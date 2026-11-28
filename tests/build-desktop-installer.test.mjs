@@ -19,7 +19,8 @@ import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources } from '../scripts/lib/desktop-payload.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
-import { adaptInstallSection, checkStockTemplates, directExtractMacro, installDirectExtraction, readInstallerReceipt, readStockTemplates, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { adaptInstallSection, archiveFileCount, checkStockTemplates, countFiles, countFilesScript, countGuard, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { runCountFunction, SimulationError } from './support/nsis-count-simulator.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -607,16 +608,25 @@ test('安装器直接解到安装目录：覆盖宏落在定义它的 include �
   assert.equal(macro.trimEnd().endsWith('!macroend'), true);
   // The plugin reports nothing: it pushes no result and sets no error flag, so nothing is read off the stack. A Pop would take an
   // unrelated value. The error flag is read as the stock macro reads it, and the outcome is what tells.
-  assert.equal(/\bPop\b/u.test(macro), false, 'nothing is popped after the plugin call');
+  assert.equal(macro.includes('  Nsis7z::Extract "${FILE}"' + '\n  Pop'), false, 'nothing is popped right after the plugin call: the count is taken off the stack later, after the call that counts');
   assert.equal(macro.includes('ClearErrors'), true, 'the error flag is cleared before the call');
   assert.equal(macro.includes('${if} ${Errors}'), true, 'and read after it');
   assert.equal(macro.includes('${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"'), true, 'the application has to be on disk afterwards');
   assert.equal(macro.includes('${FileExists} "$INSTDIR\\resources\\app.asar"'), true, 'and so has the archive its code lives in');
+  // And all of it: the files on disk are counted and compared from below with the package's file count, a constant of the script.
+  assert.equal(macro.includes('Call heluoCountFiles'), true, 'the installation directory is counted');
+  assert.equal(macro.includes('${if} $R0 < ${HELUO_ARCHIVE_FILES}'), true, 'from below against the package, never for equality: whatever else lies in the directory can only add to the count');
+  assert.equal(macro.includes('Push "\\\\?\\$INSTDIR"'), true, 'through the long-path prefix');
 
   const adapted = adaptInstallSection(stockTemplates().section).split('\n');
   assert.equal(adapted[0], '!include installer.nsh', 'the include that defines the stock macro stays first');
   const macroLines = macro.split('\n');
   assert.deepEqual(adapted.slice(1, 1 + macroLines.length), macroLines, 'the override follows it at once');
+  // The file count has to be defined by the time the macro is compiled: NSIS takes one that is not for an empty one and only warns.
+  const guard = countGuard();
+  assert.deepEqual(macroLines.slice(0, guard.length), guard, 'the override starts by refusing to compile without the count');
+  assert.equal(guard.at(-1), '!endif');
+  assert.equal(guard.some((line) => line.includes('!error') && line.includes('HELUO_ARCHIVE_FILES')), true, 'it is an error, not a warning, that names the count');
   assert.equal(adapted.filter((line) => line === '  !insertmacro installApplicationFiles').length, 1, 'the section still installs the application files, once');
   assert.ok(adapted.indexOf('!macroundef extractUsing7za') < adapted.indexOf('  !insertmacro installApplicationFiles'), 'and the override precedes that call');
 
@@ -653,16 +663,28 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
 test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘；脚本里没有锚点时即停且不落盘（正反向）', (t) => {
   const templates = stockTemplateDir(t);
   const directory = join(temp(t), 'adapted');
-  const script = withDirectExtraction(stockTemplates().installer, { templates, directory });
+  const script = withDirectExtraction(stockTemplates().installer, { templates, directory, archiveFiles: 5850 });
   const copy = join(directory, 'installSection.nsh');
   assert.equal(script.includes(`!include "${copy}"`), true, 'the installer includes the copy');
   assert.equal(script.includes('!include "installSection.nsh"'), false, 'and no longer the stock section');
   assert.equal(script.includes('!ifndef BUILD_UNINSTALLER'), true, 'everything else of the script is as it was');
   assert.equal(readFileSync(copy, 'utf8'), adaptInstallSection(stockTemplates().section), 'the copy is the stock section with the override');
+  // The package's file count is a constant before the section that compares against it; the function that counts is defined at the end.
+  assert.equal(script.startsWith('!define HELUO_ARCHIVE_FILES 5850\n'), true, 'the count is defined first');
+  assert.ok(script.indexOf('!define HELUO_ARCHIVE_FILES 5850') < script.indexOf(`!include "${copy}"`), 'before the section that reads it');
+  const counter = join(directory, 'count-files.nsh');
+  assert.equal(script.endsWith(`!ifndef BUILD_UNINSTALLER\n!include "${counter}"\n!endif\n`), true, 'the function is included at the end, for the installer only');
+  assert.equal(readFileSync(counter, 'utf8'), countFilesScript(), 'as this module writes it');
 
   const untouched = join(temp(t), 'untouched');
-  assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
+  assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched, archiveFiles: 5850 }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
   assert.equal(existsSync(untouched), false, 'a script not recognized writes nothing');
+
+  // Reverse: without a count to compare against there is no check, so nothing is written.
+  for (const archiveFiles of [undefined, 0, -1, 1.5, '5850']) {
+    assert.throws(() => withDirectExtraction(stockTemplates().installer, { templates, directory: untouched, archiveFiles }), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', String(archiveFiles));
+  }
+  assert.equal(existsSync(untouched), false, 'a count that is not a positive integer writes nothing');
 });
 
 test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过滤器并指定回执路径，其他目标原样启动，传入的环境不被修改', () => {
@@ -683,8 +705,9 @@ test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过
 test('回执：只有写着直接解压的回执才算数，缺失、读不出或内容不符都返回 null（反向）', (t) => {
   const path = join(temp(t), 'out', 'installer-direct-extract.json');
   assert.equal(readInstallerReceipt(path), null, 'no receipt yet');
-  writeInstallerReceipt(path);
+  writeInstallerReceipt(path, { archiveFiles: 5850 });
   assert.equal(readInstallerReceipt(path)?.extraction, 'direct');
+  assert.equal(readInstallerReceipt(path)?.archiveFiles, 5850, 'the receipt says what the installed directory is compared with');
   for (const text of ['{ not json', '{}', JSON.stringify({ schema: 'other', extraction: 'direct' }), JSON.stringify({ schema: 'heluo-nsis-direct-extract/1', extraction: 'temp-then-copy' })]) {
     writeFileSync(path, text);
     assert.equal(readInstallerReceipt(path), null, text);
@@ -696,7 +719,7 @@ test('钉住的 electron-builder：真实的 NSIS 模板带着全部锚点，真
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
   const directory = join(temp(t), 'adapted');
-  const script = withDirectExtraction(stock.installer, { templates, directory });
+  const script = withDirectExtraction(stock.installer, { templates, directory, archiveFiles: 5850 });
   assert.equal(script.includes(`!include "${join(directory, 'installSection.nsh')}"`), true);
   assert.equal(readFileSync(join(directory, 'installSection.nsh'), 'utf8'), adaptInstallSection(stock.section));
 
@@ -735,4 +758,95 @@ test('预加载参数是 Node 认得的形式：按 Windows 目标算出的 --im
   assert.equal(readFileSync(marker, 'utf8'), 'loaded', 'the preload module ran');
   // The launch never passes the bare path, which is what a drive letter would break on.
   assert.equal(launch.preload.includes(preload), false);
+});
+
+test('解压完整性的核对：归档的文件数取自 electron-builder 刚归档的应用目录，只数普通文件；不是恰好一个应用目录，或目录里没有文件，即停（正反向）', (t) => {
+  const root = temp(t);
+  const app = join(root, 'win-unpacked');
+  for (const file of ['heluo-forge-enterprise.exe', 'resources/app.asar', 'resources/app.asar.unpacked/dsh/x.node', 'locales/en-US.pak']) {
+    mkdirSync(dirname(join(app, ...file.split('/'))), { recursive: true });
+    writeFileSync(join(app, ...file.split('/')), 'x');
+  }
+  mkdirSync(join(app, 'resources', 'empty'), { recursive: true });
+  symlinkSync(join(app, 'heluo-forge-enterprise.exe'), join(app, 'link.exe'));
+  assert.equal(countFiles(app), 4, 'files only: a directory, an empty one too, and a link are not files');
+  assert.equal(archiveFileCount(new Map([['x64', app]])), 4);
+
+  // Reverse: the installer is compared against exactly one application directory, and that one holds files.
+  for (const archs of [undefined, new Map(), new Map([['x64', app], ['arm64', app]]), [['x64', app]], { x64: app }]) {
+    assert.throws(() => archiveFileCount(archs), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', `archs ${JSON.stringify(archs)}`);
+  }
+  const bare = join(root, 'bare');
+  mkdirSync(bare);
+  assert.throws(() => archiveFileCount(new Map([['x64', bare]])), (error) => error instanceof InstallerLayoutError && error.message.includes('no file'));
+});
+
+test('计数函数按它自己的文本执行：嵌套、空目录、点开头的名字、空目录与长路径前缀下数出的都是文件数，栈上只留下计数，用过的变量原样放回', () => {
+  const script = countFilesScript();
+  const tree = (root, entries) => ({ root, entries: new Map(Object.entries(entries)) });
+  const cases = [
+    ['flat', tree('C:\\app', { 'C:\\app': ['a.exe', 'b.dll'] }), 2],
+    // An empty directory counts as a file: the function tells a directory by something lying below it.
+    ['nested', tree('C:\\app', { 'C:\\app': ['a.exe', 'resources', 'locales'], 'C:\\app\\resources': ['app.asar', 'unpacked'], 'C:\\app\\resources\\unpacked': ['x.node', 'y.dll'], 'C:\\app\\locales': [] }), 5],
+    ['deep', tree('C:\\app', { 'C:\\app': ['d1'], 'C:\\app\\d1': ['d2'], 'C:\\app\\d1\\d2': ['d3'], 'C:\\app\\d1\\d2\\d3': ['d4'], 'C:\\app\\d1\\d2\\d3\\d4': ['leaf.txt'] }), 1],
+    ['names that look like this directory and the one above', tree('C:\\app', { 'C:\\app': ['.gitkeep', '..weird', 'normal'] }), 3],
+    ['nothing below the directory', tree('C:\\app', { 'C:\\app': [] }), 0],
+    ['the long-path prefix', tree('\\\\?\\C:\\app', { 'C:\\app': ['a', 'b'] }), 2],
+  ];
+  for (const [name, shape, expected] of cases) {
+    const outcome = runCountFunction(script, shape);
+    assert.equal(outcome.count, expected, name);
+    assert.equal(outcome.stackDepth, 1, `${name}: the count alone is left on the stack`);
+    for (const variable of ['HELUO_COUNT_DIR', 'HELUO_COUNT_HANDLE', 'HELUO_COUNT_NAME', 'R8']) assert.equal(outcome.variables.get(variable), '', `${name}: ${variable} is as it was`);
+  }
+
+  // Against another way of counting, over trees made at random: every name is counted but one with something below it.
+  let seed = 0x5eed;
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let round = 0; round < 200; round += 1) {
+    const entries = new Map([['C:\\app', []]]);
+    const growing = ['C:\\app'];
+    while (growing.length > 0 && entries.size < 60) {
+      const at = Math.floor(next() * growing.length);
+      const dir = growing[at];
+      for (let added = 0, wanted = Math.floor(next() * 6); added < wanted; added += 1) {
+        const name = `n${Math.floor(next() * 1000)}`;
+        if (entries.get(dir).includes(name)) continue;
+        entries.get(dir).push(name);
+        if (next() < 0.3) {
+          entries.set(`${dir}\\${name}`, []);
+          growing.push(`${dir}\\${name}`);
+        }
+      }
+      if (next() < 0.5) growing.splice(at, 1);
+    }
+    const counted = [...entries].reduce((sum, [dir, names]) => sum + names.filter((name) => (entries.get(`${dir}\\${name}`) ?? []).length === 0).length, 0);
+    assert.equal(runCountFunction(script, { root: 'C:\\app', entries }).count, counted, `random tree ${round}`);
+  }
+
+  // Reverse: a register put back out of turn either leaves the stack in a state the function does not account for, or
+  // hands back a wrong count — what the simulator found in this function's first version, before it was ever run on Windows.
+  const clean = (text) => {
+    try {
+      const outcome = runCountFunction(text, cases[1][1]);
+      return outcome.count === cases[1][2] && outcome.stackDepth === 1 && ['HELUO_COUNT_DIR', 'HELUO_COUNT_HANDLE', 'HELUO_COUNT_NAME', 'R8'].every((variable) => outcome.variables.get(variable) === '');
+    } catch (error) {
+      if (error instanceof SimulationError) return false;
+      throw error;
+    }
+  };
+  assert.equal(clean(script), true, 'the function as written');
+  for (const [name, line] of [
+    ['a register not put back', '    Pop $R8\n'],
+    ['the count and the directory not swapped', '    Exch\n'],
+    ['the count not parked', '    StrCpy $HELUO_COUNT_HANDLE $R8\n'],
+    ['the directory not given back', '    Exch $HELUO_COUNT_DIR\n'],
+    ['a directory not descended into', '        Call heluoCountFiles\n'],
+  ]) {
+    assert.equal(script.includes(line), true, `${name}: the line is there to remove`);
+    assert.equal(clean(script.replace(line, '')), false, name);
+  }
 });
