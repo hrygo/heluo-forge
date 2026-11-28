@@ -28,7 +28,8 @@ import { DSH_ENTRY_PARTS } from '../../services/forge-desktop/src/layout.mjs';
 /** The embedded runtime's tree, from the resources root. */
 export const DSH_DIR = DSH_ENTRY_PARTS[0];
 const RUNTIME_MODULES = `${DSH_DIR}/node_modules`;
-const DEEPSEEK_SCOPE = `${RUNTIME_MODULES}/@deepseek-ai`;
+const SCOPE_NAME = '@deepseek-ai';
+const DEEPSEEK_SCOPE = `${RUNTIME_MODULES}/${SCOPE_NAME}`;
 
 /**
  * File types the packaged runtime never reads. TypeScript sources and
@@ -42,9 +43,11 @@ const DEEPSEEK_SCOPE = `${RUNTIME_MODULES}/@deepseek-ai`;
 const RUNTIME_EXCLUDED_EXTENSIONS = ['.ts', '.cts', '.mts', '.map', '.pdb', '.flow', '.c', '.cc', '.cpp', '.h', '.hpp', '.gyp', '.gypi', '.tsbuildinfo'];
 
 /**
- * Third-party packages inside `dsh/node_modules` (outside `@deepseek-ai/`)
- * carry test suites, docs, examples and changelogs that are never needed at
- * runtime; license/notice files are always preserved.
+ * Third-party packages in the runtime's tree carry test suites, docs, examples
+ * and changelogs that are never needed at runtime; license/notice files are
+ * always preserved. A package is third-party wherever it lies (`withinFirstParty`):
+ * beside the `@deepseek-ai` scope, nested in another package, or — a dependency
+ * the first-party packages share — at the scope's own `node_modules`.
  */
 const THIRD_PARTY_EXCLUDED_DIRS = [
   'test',
@@ -69,7 +72,7 @@ const THIRD_PARTY_EXCLUDED_DOC_PREFIXES = ['CHANGELOG', 'HISTORY'];
 const anyCase = (word) => [...word].map((letter) => `[${letter.toLowerCase()}${letter.toUpperCase()}]`).join('');
 const THIRD_PARTY_EXCLUDED_DOC_GLOBS = [...THIRD_PARTY_EXCLUDED_DOC_EXTS].map((extension) => `*.${anyCase(extension.slice(1))}`);
 const THIRD_PARTY_EXCLUDED_DOC_PREFIX_GLOBS = THIRD_PARTY_EXCLUDED_DOC_PREFIXES.map((prefix) => `${anyCase(prefix)}*`);
-/** What a third-party package keeps for its own toolchain, by file name: linter and formatter settings, build files, test and TypeScript configuration. */
+/** What a third-party package keeps for its own toolchain, by file name: linter and formatter settings, build files, test and TypeScript configuration; and npm's own record of the tree it installed, which nothing but npm reads. */
 const THIRD_PARTY_EXCLUDED_CONFIG_GLOBS = [
   '.eslintrc*',
   '.prettier*',
@@ -85,6 +88,7 @@ const THIRD_PARTY_EXCLUDED_CONFIG_GLOBS = [
   'biome.jsonc',
   'jest.config.*',
   'vitest.config.*',
+  '.package-lock.json',
   '.DS_Store',
   'Thumbs.db',
 ];
@@ -102,6 +106,7 @@ function isExcludedConfigFile(file) {
     file === 'CMakeLists.txt' ||
     file === 'biome.json' ||
     file === 'biome.jsonc' ||
+    file === '.package-lock.json' ||
     file === '.DS_Store' ||
     file === 'Thumbs.db'
   ) {
@@ -128,6 +133,16 @@ function isExcludedConfigFile(file) {
 const VERBATIM_DSH_DIR = `${DEEPSEEK_SCOPE}/${DSH_ENTRY_PARTS[3]}/`;
 
 /**
+ * Whether a path in the runtime's tree stays within packages of the first-party
+ * scope: every `node_modules` in it is followed by one. Anything else in the
+ * tree belongs to a third-party package, wherever it lies.
+ */
+function withinFirstParty(relativePath) {
+  const segments = relativePath.split('/');
+  return segments.every((segment, index) => segment !== 'node_modules' || segments[index + 1] === SCOPE_NAME);
+}
+
+/**
  * Whether a staged file reaches the package. `relativePath` is `/`-separated
  * from the resources root; the filters say the same to electron-builder.
  *
@@ -142,9 +157,7 @@ export function isPackaged(relativePath) {
   if (!relativePath.startsWith(`${DSH_DIR}/`)) return true;
   if (relativePath.startsWith(VERBATIM_DSH_DIR)) return true;
   if (RUNTIME_EXCLUDED_EXTENSIONS.includes(extname(relativePath))) return false;
-  if (!relativePath.startsWith(`${RUNTIME_MODULES}/`) || relativePath.startsWith(`${DEEPSEEK_SCOPE}/`)) {
-    return true;
-  }
+  if (withinFirstParty(relativePath)) return true;
   const segments = relativePath.slice(`${RUNTIME_MODULES}/`.length).split('/');
   const file = segments.at(-1) ?? '';
   const upperFile = file.toUpperCase();
@@ -225,6 +238,16 @@ export const ASAR_UNPACK = Object.freeze([
 ]);
 
 /**
+ * Where a third-party package lies in the runtime's tree, as electron-builder's
+ * matcher sees it: how a path continues after the root `node_modules`. A
+ * package beside the first-party scope, or one nested under a package outside
+ * the scope — the scope's own `node_modules` included, where their shared
+ * dependencies sit.
+ */
+const THIRD_PARTY_ANCHORS = Object.freeze([`!(${SCOPE_NAME})`, `**/node_modules/!(${SCOPE_NAME})`]);
+const thirdParty = (tail) => THIRD_PARTY_ANCHORS.map((anchor) => `!${RUNTIME_MODULES}/${anchor}/**/${tail}`);
+
+/**
  * The archive's content, as the file set's filter: the runtime's tree minus the
  * trees that are unpacked whole, which travel as file sets of their own.
  * electron-builder applies its patterns in order and lets a later pattern
@@ -238,13 +261,12 @@ export const ASAR_UNPACK = Object.freeze([
 export function payloadFilter() {
   return [
     `${DSH_DIR}/**`,
-    ...THIRD_PARTY_EXCLUDED_DIRS.flatMap((dir) => [
-      `!${RUNTIME_MODULES}/!(@deepseek-ai)/**/${dir}`,
-      `!${RUNTIME_MODULES}/!(@deepseek-ai)/**/${dir}/**`,
-    ]),
-    ...THIRD_PARTY_EXCLUDED_DOC_GLOBS.map((glob) => `!${RUNTIME_MODULES}/!(@deepseek-ai)/**/${glob}`),
-    ...THIRD_PARTY_EXCLUDED_DOC_PREFIX_GLOBS.map((glob) => `!${RUNTIME_MODULES}/!(@deepseek-ai)/**/${glob}`),
-    ...THIRD_PARTY_EXCLUDED_CONFIG_GLOBS.map((glob) => `!${RUNTIME_MODULES}/!(@deepseek-ai)/**/${glob}`),
+    ...THIRD_PARTY_EXCLUDED_DIRS.flatMap((dir) => [...thirdParty(dir), ...thirdParty(`${dir}/**`)]),
+    ...THIRD_PARTY_EXCLUDED_DOC_GLOBS.flatMap(thirdParty),
+    ...THIRD_PARTY_EXCLUDED_DOC_PREFIX_GLOBS.flatMap(thirdParty),
+    ...THIRD_PARTY_EXCLUDED_CONFIG_GLOBS.flatMap(thirdParty),
+    // npm's record sits at the root of the closure, where no package directory precedes it.
+    `!${RUNTIME_MODULES}/.package-lock.json`,
     ...THIRD_PARTY_LICENSE_GLOBS.map((glob) => `${RUNTIME_MODULES}/**/${glob}`),
     ...RUNTIME_EXCLUDED_EXTENSIONS.map((extension) => `!${DSH_DIR}/**/*${extension}`),
     `${VERBATIM_DSH_DIR}**`,

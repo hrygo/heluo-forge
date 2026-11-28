@@ -117,10 +117,18 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
     'dsh/node_modules/pkg/notes.MarkDown',
     'dsh/node_modules/pkg/Changelog.rst',
     'dsh/node_modules/pkg/history.txt',
+    // 第三方包不论嵌在哪都按第三方过滤：一方包自己嵌的依赖，以及一方包共享后放在作用域 node_modules 下的那一份。
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/README.md',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/test/x.js',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/Changelog.rst',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/docs/guide.md',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/tsconfig.json',
+    // npm 安装后留在闭包根目录的隐藏锁文件：只有 npm 读它，运行时的包操作走的是 pnpm。
+    'dsh/node_modules/.package-lock.json',
   ]) {
     assert.equal(isPackaged(excluded), false, excluded);
   }
-  // 第三方包的许可证文件与 @deepseek-ai 作用域下的文档/技能文本必须保留。
+  // 第三方包的许可证文件与 @deepseek-ai 作用域下的文档/技能文本必须保留；嵌在作用域里的第三方代码本身照常进包。
   for (const kept of [
     'dsh/node_modules/zod/LICENSE.md',
     'dsh/node_modules/pkg/license.txt',
@@ -128,7 +136,12 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
     'dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js',
     'dsh/node_modules/@deepseek-ai/dsh-llm/README.md',
     'dsh/node_modules/@deepseek-ai/dsh-llm/docs/prompt.md',
-    'dsh/node_modules/.package-lock.json',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/index.js',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE.md',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/index.js',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/NOTICE',
+    // 嵌在谁下面的都算：一方包嵌的一方包，它的技能文本仍是一方包的资源。
+    'dsh/node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-skill-office/assets/office/SKILL.md',
     'brand/tray.png',
     'brand/status.html',
     'enterprise-assets/employee-manifest.json',
@@ -188,6 +201,14 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
       'dsh/node_modules/pkg/history.txt',
       'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.d.ts',
       'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.js.map',
+      'dsh/node_modules/@deepseek-ai/node_modules/zod/README.md',
+      'dsh/node_modules/@deepseek-ai/node_modules/zod/index.js',
+      'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE.md',
+      'dsh/node_modules/@deepseek-ai/node_modules/zod/test/x.js',
+      'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/docs/guide.md',
+      'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/index.js',
+      'dsh/node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-skill-office/assets/office/SKILL.md',
+      'dsh/node_modules/.package-lock.json',
       'dsh/package.json',
       'primary-runtime/dependencies/pnpm/dist/node_modules/fdir/dist/index.d.mts',
       'brand/app.js.map',
@@ -222,9 +243,11 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
     ]) {
       assert.equal(unpacked(`/app/.staged/resources/${rel}`, file), isUnpacked(rel), `unpack pattern parity for ${rel}`);
     }
-    // 目录决定会不会被走到：归档里的 node_modules 要走到，归档旁的 dsh 整棵不走到。
+    // 目录决定会不会被走到：归档里的 node_modules 要走到，归档旁的 dsh 整棵不走到；一方包共享依赖所在的目录也要走到。
     assert.equal(packed('/res/dsh/node_modules', directory), true);
     assert.equal(packed('/res/dsh/node_modules/pkg/node_modules', directory), true);
+    assert.equal(packed('/res/dsh/node_modules/@deepseek-ai/node_modules', directory), true);
+    assert.equal(packed('/res/dsh/node_modules/@deepseek-ai/node_modules/zod', directory), true);
     assert.equal(packed('/res/primary-runtime', directory), false);
     assert.equal(loose('/res/dsh', directory), false);
     assert.equal(loose('/res/primary-runtime', directory), true);
@@ -251,6 +274,13 @@ test('安装包内容（真实目录树）：electron-builder 的遍历器对目
     'dsh/node_modules/pkg/Changelog.rst',
     'dsh/node_modules/pkg/history.txt',
     'dsh/node_modules/open/README.md',
+    'dsh/node_modules/.package-lock.json',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/index.js',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/README.md',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/test/x.js',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/index.js',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/README.md',
     'primary-runtime/dependencies/node/bin/node',
   ];
   for (const rel of planted) {

@@ -15,7 +15,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, TITLE_BAR_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
-import { dedupeDshClosure, inspectDshClosure, parseArguments, pruneForeignPrebuilds, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
+import { dedupeDshClosure, inspectDshClosure, parseArguments, pruneForeignPrebuilds, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
@@ -283,6 +283,9 @@ test('闭包去重、外平台 prebuilds 裁剪、Top 20 统计与预算门禁�
   assert.deepEqual(record.dshClosure.prunedPrebuilds, { removedDirs: 3, removedFiles: 3, removedBytes: 245 });
   assert.equal(record.dshClosure.hoisted, 1);
   assert.equal(record.dshClosure.deduped, 3);
+  // This closure has no same-version copies nested by the first-party scope, and no Office kit: both steps leave nothing to record.
+  assert.deepEqual(record.dshClosure.sharedDependencies, []);
+  assert.equal(record.dshClosure.prunedOfficeEngine, null);
   assert.equal(record.dshClosure.topPackages.length, 20);
   assert.ok(record.dshClosure.topPackages[0].bytes >= record.dshClosure.topPackages[1].bytes);
   assert.match(record.dshClosure.digest, /^[0-9a-f]{64}$/u);
@@ -326,6 +329,168 @@ test('闭包去重、外平台 prebuilds 裁剪、Top 20 统计与预算门禁�
   // Installed dsh version mismatch fails closed.
   writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact, { dsh: { version: '9.9.9' } }), null, 2)}\n`);
   assert.throws(() => stagePayload(args), refused('STAGE_DSH_IDENTITY_MISMATCH'));
+});
+
+/** A package directory with a manifest and an entry file, the way a registry install leaves it. */
+function installedPackage(dir, manifest) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), `${JSON.stringify(manifest)}\n`);
+  writeFileSync(join(dir, 'index.js'), 'x'.repeat(16));
+  return dir;
+}
+
+/** The Office kit as the registry publishes it: every engine an optional dependency, the WASM one for targets with no native engine. */
+const OFFICE_KIT = {
+  name: '@deepseek-ai/libreoffice-kit',
+  version: '0.2.3-test',
+  dependencies: { fflate: '0.8.2' },
+  optionalDependencies: {
+    '@deepseek-ai/libreoffice-kit-darwin-arm64': '0.2.3-test',
+    '@deepseek-ai/libreoffice-kit-darwin-x64': '0.2.3-test',
+    '@deepseek-ai/libreoffice-kit-wasm': '0.2.3-test',
+    '@deepseek-ai/libreoffice-kit-win32-x64': '0.2.3-test',
+  },
+};
+
+test('一方包各自嵌着的同版本依赖合并为一份，每个依赖方解析到的版本与合并前相同；作用域里有谁声明的不是这个精确版本、副本只一份、共享位置已占用或清单读不出，就不动（正反向）', (t) => {
+  const PINNING = ['dsh-agent', 'dsh-llm', 'dsh-tool-todo'];
+  /** What npm lays down: `zod@4.6.7` hoisted for the packages that accept a range, `zod@4.6.6` nested under each first-party package that pins it. */
+  const closure = () => {
+    const root = temp(t);
+    const modules = join(root, 'node_modules');
+    const scope = join(modules, '@deepseek-ai');
+    installedPackage(join(modules, 'zod'), { name: 'zod', version: '4.6.7' });
+    installedPackage(join(modules, '@modelcontextprotocol', 'client'), { name: '@modelcontextprotocol/client', version: '1.0.0', dependencies: { zod: '^4.2.0' } });
+    for (const name of PINNING) {
+      installedPackage(join(scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.2-test', dependencies: { zod: '4.6.6' } });
+      installedPackage(join(scope, name, 'node_modules', 'zod'), { name: 'zod', version: '4.6.6' });
+    }
+    // A dependency of dsh-agent's own that neither hoisting nor pruning touches (the root holds another version of what lies below it):
+    // the `node_modules` it shares with the nested zod has to stay.
+    // A first-party package that does not declare zod at all, for a third-party package to nest under.
+    installedPackage(join(scope, 'dsh-plain'), { name: '@deepseek-ai/dsh-plain', version: '0.2.2-test' });
+    installedPackage(join(modules, 'inner'), { name: 'inner', version: '2.0.0' });
+    installedPackage(join(scope, 'dsh-agent', 'node_modules', 'with-below'), { name: 'with-below', version: '1.0.0' });
+    installedPackage(join(scope, 'dsh-agent', 'node_modules', 'with-below', 'node_modules', 'inner'), { name: 'inner', version: '1.0.0' });
+    return { modules, scope };
+  };
+  /** The `zod` a package resolves, the way Node looks a package up from where the dependent lies: each `node_modules` up from it. */
+  const zodFoundFrom = (packageDir) => {
+    for (let dir = packageDir; ; dir = dirname(dir)) {
+      const candidate = join(dir, 'node_modules', 'zod', 'package.json');
+      if (existsSync(candidate)) return candidate;
+      if (dirname(dir) === dir) return null;
+    }
+  };
+  const zodVersionFor = (packageDir) => JSON.parse(readFileSync(zodFoundFrom(packageDir), 'utf8')).version;
+  const dependents = ({ modules, scope }) => [...PINNING.map((name) => join(scope, name)), join(modules, '@modelcontextprotocol', 'client')];
+
+  const shared = closure();
+  const before = dependents(shared).map(zodVersionFor);
+  assert.deepEqual(dedupeDshClosure(shared.modules), { removedPackages: 0, hoistedPackages: 0, sharedDependencies: [{ name: 'zod', version: '4.6.6', copies: 3 }] });
+  assert.deepEqual(dependents(shared).map(zodVersionFor), before, 'every dependent resolves the version it resolved before');
+  const copy = join(shared.scope, 'node_modules', 'zod');
+  assert.equal(existsSync(copy), true, "one copy at the scope's own node_modules");
+  for (const name of PINNING) {
+    assert.equal(existsSync(join(shared.scope, name, 'node_modules', 'zod')), false, `${name}'s own copy is gone`);
+    assert.equal(zodFoundFrom(join(shared.scope, name)), join(copy, 'package.json'), `${name} resolves the shared copy`);
+  }
+  assert.equal(existsSync(join(shared.scope, 'dsh-llm', 'node_modules')), false, 'a node_modules left empty goes');
+  assert.equal(existsSync(join(shared.scope, 'dsh-agent', 'node_modules', 'with-below')), true, 'a node_modules with something else in it stays');
+  assert.equal(existsSync(join(shared.modules, 'zod')), true, "the root copy is another version's and stays");
+
+  // A first-party package that accepts a range resolves the root's copy today: a shared copy would hand it another version.
+  const ranged = closure();
+  installedPackage(join(ranged.scope, 'dsh-range'), { name: '@deepseek-ai/dsh-range', version: '0.2.2-test', dependencies: { zod: '^4.6.0' } });
+  assert.deepEqual(dedupeDshClosure(ranged.modules).sharedDependencies, []);
+  assert.equal(existsSync(join(ranged.scope, 'dsh-agent', 'node_modules', 'zod')), true, 'nothing moved');
+  assert.equal(zodVersionFor(join(ranged.scope, 'dsh-range')), '4.6.7');
+
+  // The same for a third-party package nested under a first-party one that has no zod of its own: it resolves the root's copy today.
+  const nested = closure();
+  const third = join(nested.scope, 'dsh-plain', 'node_modules', 'third');
+  installedPackage(third, { name: 'third', version: '1.0.0', dependencies: { zod: '^4.6.0' } });
+  installedPackage(join(third, 'node_modules', 'inner'), { name: 'inner', version: '1.0.0' });
+  assert.deepEqual(dedupeDshClosure(nested.modules).sharedDependencies, []);
+  assert.equal(zodVersionFor(third), '4.6.7');
+
+  // One copy is not a duplicate; a shared location already taken is not this step's to replace.
+  const single = closure();
+  for (const name of ['dsh-llm', 'dsh-tool-todo']) rmSync(join(single.scope, name, 'node_modules'), { recursive: true, force: true });
+  assert.deepEqual(dedupeDshClosure(single.modules).sharedDependencies, []);
+  assert.equal(existsSync(join(single.scope, 'dsh-agent', 'node_modules', 'zod')), true, 'a single copy stays where it is');
+  const taken = closure();
+  installedPackage(join(taken.scope, 'node_modules', 'zod'), { name: 'zod', version: '3.25.0' });
+  assert.deepEqual(dedupeDshClosure(taken.modules).sharedDependencies, []);
+  assert.equal(existsSync(join(taken.scope, 'dsh-agent', 'node_modules', 'zod')), true, "the scope's copy is left alone");
+
+  // A declaration that cannot be read is a declaration unknown: nothing is shared on a guess.
+  const unreadable = closure();
+  writeFileSync(join(unreadable.scope, 'dsh-llm', 'node_modules', 'zod', 'package.json'), '{ not json\n');
+  assert.deepEqual(dedupeDshClosure(unreadable.modules).sharedDependencies, []);
+  assert.equal(existsSync(join(unreadable.scope, 'dsh-agent', 'node_modules', 'zod')), true, 'nothing moved');
+});
+
+test('Office 引擎只留一个：kit 为目标声明了原生引擎就只留原生，没声明则留 WASM；声明的引擎闭包里没有即停，没有目标或没有 kit 时不动（正反向）', (t) => {
+  /** A closure with the kit and the engine packages named. */
+  const closureWith = (engines) => {
+    const root = temp(t);
+    const scope = join(root, 'node_modules', '@deepseek-ai');
+    installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
+    for (const engine of engines) installedPackage(join(scope, engine), { name: `@deepseek-ai/${engine}`, version: '0.2.3-test' });
+    return { modules: join(root, 'node_modules'), scope };
+  };
+
+  // A native target: npm installed the WASM engine beside the native one, and only the native one stays.
+  const mac = closureWith(['libreoffice-kit-darwin-arm64', 'libreoffice-kit-wasm']);
+  assert.deepEqual(pruneRedundantOfficeEngine(mac.modules, 'mac-arm64'), { engine: 'libreoffice-kit-darwin-arm64', removed: ['libreoffice-kit-wasm'] });
+  assert.equal(existsSync(join(mac.scope, 'libreoffice-kit-darwin-arm64')), true);
+  assert.equal(existsSync(join(mac.scope, 'libreoffice-kit-wasm')), false);
+  // The kit declares no engine for Linux: there the WASM engine is the engine.
+  const linux = closureWith(['libreoffice-kit-wasm']);
+  assert.deepEqual(pruneRedundantOfficeEngine(linux.modules, 'linux-x64'), { engine: 'libreoffice-kit-wasm', removed: [] });
+  assert.equal(existsSync(join(linux.scope, 'libreoffice-kit-wasm')), true);
+  // A declared engine the closure lacks is refused: the app could not convert a document.
+  const broken = closureWith(['libreoffice-kit-wasm']);
+  assert.throws(() => pruneRedundantOfficeEngine(broken.modules, 'win-x64'), refused('STAGE_LAYOUT_INVALID'));
+  assert.equal(existsSync(join(broken.scope, 'libreoffice-kit-wasm')), true, 'a refused closure is left as it was');
+  // A kit whose manifest cannot be read declares nothing: nothing is decided, and nothing removed.
+  const unreadable = closureWith(['libreoffice-kit-darwin-arm64', 'libreoffice-kit-wasm']);
+  writeFileSync(join(unreadable.scope, 'libreoffice-kit', 'package.json'), '{ not json\n');
+  assert.equal(pruneRedundantOfficeEngine(unreadable.modules, 'mac-arm64'), null);
+  assert.equal(existsSync(join(unreadable.scope, 'libreoffice-kit-wasm')), true);
+  // Without a target, or without the kit, there is nothing this rule decides.
+  const untargeted = closureWith(['libreoffice-kit-darwin-arm64', 'libreoffice-kit-wasm']);
+  assert.equal(pruneRedundantOfficeEngine(untargeted.modules, 'solaris-x64'), null);
+  assert.equal(existsSync(join(untargeted.scope, 'libreoffice-kit-wasm')), true);
+  assert.equal(pruneRedundantOfficeEngine(join(temp(t), 'node_modules'), 'mac-arm64'), null);
+});
+
+test('暂存把这两步记入记录：一方包共享了哪个依赖、为目标留了哪个 Office 引擎', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const installer = (tgz, dest) => {
+    fakeInstaller()(tgz, dest);
+    const scope = join(dest, 'node_modules', '@deepseek-ai');
+    installedPackage(join(dest, 'node_modules', 'zod'), { name: 'zod', version: '4.6.7' });
+    for (const name of ['dsh-agent', 'dsh-llm']) {
+      installedPackage(join(scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.2-test', dependencies: { zod: '4.6.6' } });
+      installedPackage(join(scope, name, 'node_modules', 'zod'), { name: 'zod', version: '4.6.6' });
+    }
+    installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
+    installedPackage(join(scope, 'libreoffice-kit-darwin-arm64'), { name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.3-test' });
+    installedPackage(join(scope, 'libreoffice-kit-wasm'), { name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.3-test' });
+  };
+  const args = { ...stageArgs(root, artifact), target: 'mac-arm64', installer };
+  writeFileSync(args.lockPath, `${JSON.stringify(ledger(artifact), null, 2)}\n`);
+  const record = stagePayload(args);
+  const scope = join(root, 'out', 'resources', 'dsh', 'node_modules', '@deepseek-ai');
+  assert.deepEqual(record.dshClosure.sharedDependencies, [{ name: 'zod', version: '4.6.6', copies: 2 }]);
+  assert.deepEqual(record.dshClosure.prunedOfficeEngine, { engine: 'libreoffice-kit-darwin-arm64', removed: ['libreoffice-kit-wasm'] });
+  assert.equal(existsSync(join(scope, 'node_modules', 'zod')), true);
+  assert.equal(existsSync(join(scope, 'dsh-agent', 'node_modules', 'zod')), false);
+  assert.equal(existsSync(join(scope, 'libreoffice-kit-wasm')), false);
+  assert.equal(existsSync(join(scope, 'libreoffice-kit-darwin-arm64')), true);
 });
 
 test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，macOS 产 dmg、Windows 产 exe、Linux 产 deb', () => {
