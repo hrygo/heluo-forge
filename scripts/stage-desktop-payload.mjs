@@ -292,8 +292,11 @@ export function dedupeDshClosure(rootNodeModules) {
  * of these resolved its own copy before.
  *
  * It is done only when every package under the scope that declares the
- * dependency declares exactly that version: a range satisfied by the root's
- * copy today would resolve the shared copy tomorrow.
+ * dependency declares exactly that version — a range satisfied by the root's
+ * copy today would resolve the shared copy tomorrow — and when the dependency
+ * declares none of its own: such a package resolves nothing from where it
+ * lies, so its new place cannot change what it loads, where one that declares
+ * dependencies resolves them beside whichever copy of itself is loaded.
  *
  * @param {string} root the closure's `node_modules`
  * @returns {Array<{name: string, version: string, copies: number}>} what was shared, by name
@@ -328,12 +331,13 @@ function shareScopeDependencies(root) {
     return true;
   };
   if (!read(scope)) return [];
-  // A leaf package nested by a package of the scope itself: `<scope>/<package>/node_modules/<name>`.
+  // A leaf package nested by a package of the scope itself, `<scope>/<package>/node_modules/<name>`, that
+  // declares no dependency of its own and has no package below it: nothing it loads depends on where it lies.
   const groups = new Map();
   for (const item of collectInstalledPackages(root)) {
     if (item.ancestors.length !== 1 || item.name === DSH_PACKAGE_NAME) continue;
     const owner = resolve(item.dir, ...Array(item.name.startsWith('@') ? 3 : 2).fill('..'));
-    if (dirname(owner) !== scope || hasSubPackages(join(item.dir, 'node_modules'))) continue;
+    if (dirname(owner) !== scope || hasSubPackages(join(item.dir, 'node_modules')) || declaresDependencies(item.dir)) continue;
     const group = groups.get(`${item.name}@${item.version}`) ?? [];
     group.push({ dir: item.dir, ownerModules: join(owner, 'node_modules') });
     groups.set(`${item.name}@${item.version}`, group);
@@ -395,6 +399,24 @@ export function pruneRedundantOfficeEngine(rootNodeModules, target = defaultStag
   const removed = engines.filter((name) => name !== engine);
   for (const name of removed) rmSync(join(scope, name), { recursive: true, force: true });
   return { engine, removed: removed.sort() };
+}
+
+/**
+ * Whether a package declares dependencies of its own, which it resolves from
+ * where it lies. A manifest that cannot be read counts as declaring them: a
+ * package whose declarations are unknown is not one to move.
+ */
+function declaresDependencies(pkgDir) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
+  } catch {
+    return true;
+  }
+  return ['dependencies', 'peerDependencies', 'optionalDependencies'].some((section) => {
+    const declared = manifest?.[section];
+    return declared !== null && typeof declared === 'object' && Object.keys(declared).length > 0;
+  });
 }
 
 /** Count regular files and bytes inside a directory tree (skipping any nested `node_modules`). */
