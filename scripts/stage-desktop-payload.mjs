@@ -18,6 +18,9 @@
  *   - the dsh tarball must match `runtime-lock.json` by bytes and SHA-256;
  *   - the dsh dependency closure is deduplicated and checked for identity/lock
  *     agreement when pinned;
+ *   - the closure keeps one Office engine, the one the kit declares for the
+ *     target (WASM where it declares none); a declared engine missing from the
+ *     closure is refused;
  *   - the tray icon must match the brand manifest ledger;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
@@ -41,6 +44,11 @@ const TRAY_ICON_SOURCE = 'sizes/app-icon-256.png';
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_LOCK = join('services', 'forge-desktop', 'runtime-lock.json');
 const DSH_PACKAGE_NAME = '@deepseek-ai/dsh';
+const FIRST_PARTY_SCOPE = DSH_PACKAGE_NAME.split('/')[0];
+/** The Office kit, by its directory under the first-party scope, and how every engine package it lists as an optional dependency is named. */
+const OFFICE_KIT_DIR = 'libreoffice-kit';
+const OFFICE_ENGINE_PREFIX = 'libreoffice-kit-';
+const OFFICE_WASM_ENGINE = 'libreoffice-kit-wasm';
 const TOP_PACKAGES_LIMIT = 20;
 
 const PREBUILD_RULES = Object.freeze({
@@ -200,12 +208,18 @@ function pruneEmptyModulesTree(pkgDir, parentNm, root) {
  *      ancestor shadows it, hoist its first leaf copy to `rootNodeModules`.
  *   2. Remove any leaf nested copy whose nearest shadowing ancestor in Node's
  *      upward `node_modules` resolution carries the exact same `name@version`.
+ *   3. Keep one copy of a leaf package that several packages of the first-party
+ *      scope nest at the same version (`shareScopeDependencies`).
  *
  * `@deepseek-ai/dsh` at the root stays verbatim and is never moved or pruned.
+ *
+ * @param {string} rootNodeModules the closure's `node_modules`
+ * @returns {{removedPackages: number, hoistedPackages: number, sharedDependencies: Array<{name: string, version: string, copies: number}>}}
+ *   `sharedDependencies` names what the third step kept one copy of
  */
 export function dedupeDshClosure(rootNodeModules) {
   const root = resolve(rootNodeModules);
-  if (!existsSync(root)) return { removedPackages: 0, hoistedPackages: 0 };
+  if (!existsSync(root)) return { removedPackages: 0, hoistedPackages: 0, sharedDependencies: [] };
   let removedPackages = 0;
   let hoistedPackages = 0;
 
@@ -258,7 +272,129 @@ export function dedupeDshClosure(rootNodeModules) {
     removedPackages += 1;
   }
 
-  return { removedPackages, hoistedPackages };
+  // Pass 3: one copy of what the packages of the first-party scope each nest at the same version.
+  const sharedDependencies = shareScopeDependencies(root);
+
+  return { removedPackages, hoistedPackages, sharedDependencies };
+}
+
+/**
+ * One copy, at the first-party scope's own `node_modules`, of a leaf package
+ * that several packages of the scope nest at the same version.
+ *
+ * npm hoists one version of a package to the root and nests, under every
+ * dependent that cannot use it, the version that dependent declares. A package
+ * declaring an exact version carries its own copy as soon as the root holds
+ * another one: with dozens of such packages, dozens of identical copies, each
+ * a module of its own where the runtime loads it. Nothing changes for a
+ * dependent when one of them moves up to `<root>/@deepseek-ai/node_modules/
+ * <name>`: every package of the scope resolves that before the root, and each
+ * of these resolved its own copy before.
+ *
+ * It is done only when every package under the scope that declares the
+ * dependency declares exactly that version: a range satisfied by the root's
+ * copy today would resolve the shared copy tomorrow.
+ *
+ * @param {string} root the closure's `node_modules`
+ * @returns {Array<{name: string, version: string, copies: number}>} what was shared, by name
+ */
+function shareScopeDependencies(root) {
+  const scope = join(root, FIRST_PARTY_SCOPE);
+  if (!existsSync(scope)) return [];
+  // Every spec that any package under the scope declares, by dependency name. A manifest that cannot be read
+  // is one whose declarations are unknown: nothing is shared then.
+  const declared = new Map();
+  const read = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (!read(path)) return false;
+      } else if (entry.isFile() && entry.name === 'package.json') {
+        let manifest;
+        try {
+          manifest = JSON.parse(readFileSync(path, 'utf8'));
+        } catch {
+          return false;
+        }
+        for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+          for (const [name, spec] of Object.entries(manifest?.[section] ?? {})) {
+            const specs = declared.get(name) ?? new Set();
+            specs.add(spec);
+            declared.set(name, specs);
+          }
+        }
+      }
+    }
+    return true;
+  };
+  if (!read(scope)) return [];
+  // A leaf package nested by a package of the scope itself: `<scope>/<package>/node_modules/<name>`.
+  const groups = new Map();
+  for (const item of collectInstalledPackages(root)) {
+    if (item.ancestors.length !== 1 || item.name === DSH_PACKAGE_NAME) continue;
+    const owner = resolve(item.dir, ...Array(item.name.startsWith('@') ? 3 : 2).fill('..'));
+    if (dirname(owner) !== scope || hasSubPackages(join(item.dir, 'node_modules'))) continue;
+    const group = groups.get(`${item.name}@${item.version}`) ?? [];
+    group.push({ dir: item.dir, ownerModules: join(owner, 'node_modules') });
+    groups.set(`${item.name}@${item.version}`, group);
+  }
+  const shared = [];
+  for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    if (group.length < 2) continue;
+    const at = key.lastIndexOf('@');
+    const name = key.slice(0, at);
+    const version = key.slice(at + 1);
+    const specs = declared.get(name);
+    if (specs === undefined || specs.size !== 1 || !specs.has(version)) continue;
+    const target = join(scope, 'node_modules', ...name.split('/'));
+    if (existsSync(target)) continue;
+    mkdirSync(dirname(target), { recursive: true });
+    const [kept, ...others] = group;
+    renameSync(kept.dir, target);
+    for (const item of others) rmSync(item.dir, { recursive: true, force: true });
+    // The `node_modules` a copy left behind goes when nothing else lies in it.
+    for (const item of group) {
+      if (existsSync(item.ownerModules) && readdirSync(item.ownerModules).length === 0) rmSync(item.ownerModules, { recursive: true, force: true });
+    }
+    shared.push({ name, version, copies: group.length });
+  }
+  return shared;
+}
+
+/**
+ * Leave the closure one Office engine: the native one the kit declares for the
+ * target, or the WASM one where it declares none — the rule upstream packs by.
+ *
+ * The kit lists every engine as an optional dependency, and the WASM one names
+ * no platform, so npm installs it beside the native one on every target: a
+ * second engine in the archive that nothing reads there. A kit that declares
+ * an engine for the target and has none in the closure is refused: the app
+ * could not convert a document.
+ *
+ * @param {string} rootNodeModules the closure's `node_modules`
+ * @param {string} [target] the staging target; nothing is decided without one
+ * @returns {{engine: string, removed: string[]}|null} the engine kept and the engine packages removed; null without a target or without the kit
+ */
+export function pruneRedundantOfficeEngine(rootNodeModules, target = defaultStagingTarget()) {
+  const rule = target === undefined ? undefined : PREBUILD_RULES[target];
+  const root = resolve(rootNodeModules);
+  if (rule === undefined || !existsSync(root)) return null;
+  const scope = join(root, FIRST_PARTY_SCOPE);
+  const kitManifest = join(scope, OFFICE_KIT_DIR, 'package.json');
+  let kit = null;
+  try {
+    kit = JSON.parse(readFileSync(kitManifest, 'utf8'));
+  } catch {
+    // No kit, or one whose manifest cannot be read: it declares nothing this rule can rely on.
+  }
+  if (kit === null || typeof kit !== 'object') return null;
+  const native = `${OFFICE_ENGINE_PREFIX}${rule.os}-${target.split('-')[1]}`;
+  const engine = Object.hasOwn(kit.optionalDependencies ?? {}, `${FIRST_PARTY_SCOPE}/${native}`) ? native : OFFICE_WASM_ENGINE;
+  const engines = existsSync(scope) ? readdirSync(scope).filter((name) => name.startsWith(OFFICE_ENGINE_PREFIX)) : [];
+  if (!engines.includes(engine)) fail('STAGE_LAYOUT_INVALID', `${FIRST_PARTY_SCOPE}/${OFFICE_KIT_DIR} declares ${engine} for ${target}, and the closure carries none`);
+  const removed = engines.filter((name) => name !== engine);
+  for (const name of removed) rmSync(join(scope, name), { recursive: true, force: true });
+  return { engine, removed: removed.sort() };
 }
 
 /** Count regular files and bytes inside a directory tree (skipping any nested `node_modules`). */
@@ -411,8 +547,8 @@ function verifiedArtifact(tgz, entry, label) {
 
 /**
  * Install the verified artifact with its dependency closure under
- * `<resources>/dsh/node_modules`, prune foreign-platform prebuilds, and
- * deduplicate identical nested copies.
+ * `<resources>/dsh/node_modules`, prune foreign-platform prebuilds, leave one
+ * Office engine, and deduplicate identical nested copies.
  */
 function installDshClosure(tgz, destination, { installer, deduper, target } = {}) {
   mkdirSync(destination, { recursive: true });
@@ -422,9 +558,10 @@ function installDshClosure(tgz, destination, { installer, deduper, target } = {}
   install(tgz, destination);
   const rootModules = join(destination, 'node_modules');
   const prunedPrebuilds = pruneForeignPrebuilds(rootModules, target);
+  const prunedOfficeEngine = pruneRedundantOfficeEngine(rootModules, target);
   const runDedupe = deduper ?? dedupeDshClosure;
   const deduped = runDedupe(rootModules) ?? { removedPackages: 0, hoistedPackages: 0 };
-  return { ...deduped, prunedPrebuilds };
+  return { ...deduped, prunedPrebuilds, prunedOfficeEngine };
 }
 
 /**
@@ -521,7 +658,9 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         duplicates: closure.duplicates,
         deduped: closureResult.removedPackages,
         hoisted: closureResult.hoistedPackages,
+        sharedDependencies: closureResult.sharedDependencies ?? [],
         prunedPrebuilds: closureResult.prunedPrebuilds,
+        prunedOfficeEngine: closureResult.prunedOfficeEngine,
         files: closure.files,
         bytes: closure.bytes,
         digest: closure.digest,
