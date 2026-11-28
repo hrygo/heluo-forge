@@ -18,6 +18,13 @@
  * refuses a file whose real location is outside the tree it packs. They are
  * therefore staged there (`services/forge-desktop/.staged/`, ignored by git).
  *
+ * The Windows installer extracts its application package straight into the
+ * installation directory, each file written once: electron-builder is started
+ * with `scripts/lib/desktop-nsis-direct-extract.mjs` preloaded, which swaps
+ * the stock extraction macro, and the build reads the receipt it writes before
+ * it reports an installer. The 7-Zip filter of the package archive is pinned
+ * to BCJ, the one the installer's own decoder reads.
+ *
  * 用法：
  *   node scripts/build-desktop-installer.mjs --identity <app-identity.json> \
  *     --resources <app-dir 内的 staged resources dir> --version <vX.Y.Z | x.y.z> --output <dir> \
@@ -25,13 +32,14 @@
  *     [--target dir|mac|win|linux] [--arch x64|arm64|universal] [--config-only] [--json]
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ASAR_UNPACK, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from './lib/desktop-payload.mjs';
 import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
 import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
+import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 
 const WIN_ICON = 'icons/app-icon.ico';
 const MAC_ICON = 'icons/app-icon.icns';
@@ -39,6 +47,7 @@ const LINUX_ICON = join('sizes', 'app-icon-512.png');
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_APP_DIR = join('services', 'forge-desktop');
 const DEFAULT_AFTER_PACK = fileURLToPath(new URL('./lib/desktop-after-pack.mjs', import.meta.url));
+const DEFAULT_DIRECT_EXTRACT = fileURLToPath(new URL('./lib/desktop-nsis-direct-extract.mjs', import.meta.url));
 
 const TARGET_ARCHES = Object.freeze({
   dir: ['arm64', 'x64', 'universal'],
@@ -282,6 +291,33 @@ export function builderEntry(builderDir, exists = existsSync, read = readFileSyn
   return exists(cli) ? cli : null;
 }
 
+/** Where the preload writes that it redirected the installer's extraction, for the build to read back. */
+export function installerReceiptPath(outputDir) {
+  return join(outputDir, 'installer-direct-extract.json');
+}
+
+/**
+ * How electron-builder is started for one target. Only the Windows installer's
+ * extraction is redirected: its process is started with the preload and told
+ * where to write the receipt, and the 7-Zip filter of its package archive is
+ * pinned to BCJ, which the installer's own decoder reads where the automatic
+ * one may pick a filter it cannot (an ARM64 executable a dependency carries).
+ * Every other target is started as it was.
+ *
+ * @param {string} target `dir`, `mac`, `win` or `linux`
+ * @param {string} outputDir the build's output directory
+ * @param {NodeJS.ProcessEnv} environment the environment to start from; not modified
+ * @param {string} preload the module to preload, `scripts/lib/desktop-nsis-direct-extract.mjs`
+ * @returns {{env: NodeJS.ProcessEnv, preload: string[]}} the environment and the arguments that go before electron-builder's entry
+ */
+export function builderLaunch(target, outputDir, environment = process.env, preload = DEFAULT_DIRECT_EXTRACT) {
+  if (target !== 'win') return { env: environment, preload: [] };
+  return {
+    env: { ...environment, ELECTRON_BUILDER_7Z_FILTER: 'BCJ', HELUO_NSIS_DIRECT_EXTRACT: installerReceiptPath(outputDir) },
+    preload: ['--import', preload],
+  };
+}
+
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -331,7 +367,10 @@ async function main() {
   else if (options.target === 'win') args.push('--win');
   else args.push('--linux');
   args.push(`--${options.arch}`);
-  const run = spawnSync(process.execPath, [builder, ...args], { cwd: appDir, encoding: 'utf8' });
+  const launch = builderLaunch(options.target, outputDir);
+  // A receipt is only this run's: one a previous run left behind says nothing about the installer just built.
+  if (options.target === 'win') rmSync(installerReceiptPath(outputDir), { force: true });
+  const run = spawnSync(process.execPath, [...launch.preload, builder, ...args], { cwd: appDir, encoding: 'utf8', env: launch.env });
   if (run.error !== undefined || run.status !== 0) {
     const outcome = run.error === undefined ? `exited ${run.status}` : `could not start (${run.error.message})`;
     fail('BUILDER_FAILED', `electron-builder ${outcome}\n${(run.stdout ?? '').slice(-4000)}\n${(run.stderr ?? '').slice(-4000)}`);
@@ -340,6 +379,11 @@ async function main() {
   const verified = new RegExp(`^.*${ARCHIVE_VERIFIED_PREFIX}(\\{[^\\n]*\\})`, 'mu').exec(run.stdout ?? '')?.[1];
   if (verified === undefined) fail('ARCHIVE_UNVERIFIED', 'electron-builder finished without the afterPack check of the packed runtime reporting');
   summary.archive = JSON.parse(verified);
+  if (options.target === 'win') {
+    const receipt = readInstallerReceipt(installerReceiptPath(outputDir));
+    if (receipt === null) fail('INSTALLER_UNVERIFIED', "electron-builder finished without the preload reporting that it redirected the installer's extraction");
+    summary.installer = receipt;
+  }
   summary.builderLog = `${run.stdout ?? ''}`.trim().split('\n').slice(-3).join(' | ');
   process.stdout.write(options.json ? `${JSON.stringify(summary, null, 2)}\n` : `built: ${outputDir} (${options.target}/${options.arch})\n`);
 }
