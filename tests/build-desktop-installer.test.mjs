@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources } from '../scripts/lib/desktop-payload.mjs';
-import { builderConfig, builderEntry, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
+import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
+import { adaptInstallSection, checkStockTemplates, directExtractMacro, installDirectExtraction, readInstallerReceipt, readStockTemplates, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -575,4 +576,137 @@ test('构建器入口取自包自身声明的 bin：任何平台都由当前 Nod
   if (existsSync(join(installed, 'package.json'))) {
     assert.equal(existsSync(builderEntry(installed) ?? ''), true);
   }
+});
+
+/** The stock NSIS templates, reduced to the lines the redirected extraction is anchored to. */
+function stockTemplates() {
+  return {
+    section: ['!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID', '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', ''].join('\n'),
+    helpers: ['!include "extractAppPackage.nsh"', '!macro installApplicationFiles', '  !insertmacro extractEmbeddedAppPackage', '!macroend', ''].join('\n'),
+    extract: ['!macro decompress', '  !insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '!macroend', '!macro extractUsing7za FILE', '  Nsis7z::Extract "${FILE}"', '!macroend', ''].join('\n'),
+    installer: ['!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
+  };
+}
+
+/** The stock templates as files under a temp directory, as electron-builder ships them: `installer.nsi` with CRLF line endings. */
+function stockTemplateDir(t, stock = stockTemplates()) {
+  const dir = join(temp(t), 'templates', 'nsis');
+  for (const [name, text] of [['installer.nsi', stock.installer.replaceAll('\n', '\r\n')], ['installSection.nsh', stock.section], ['include/installer.nsh', stock.helpers], ['include/extractAppPackage.nsh', stock.extract]]) {
+    mkdirSync(dirname(join(dir, ...name.split('/'))), { recursive: true });
+    writeFileSync(join(dir, ...name.split('/')), text);
+  }
+  return dir;
+}
+
+test('安装器直接解到安装目录：覆盖宏落在定义它的 include 之后、展开它的调用之前，宏里只剩一次解压（正反向）', () => {
+  const macro = directExtractMacro();
+  assert.equal(macro.includes('Nsis7z::Extract "${FILE}"'), true, 'the package is extracted, by the plugin the stock macro uses');
+  assert.equal(macro.includes('SetOutPath "$INSTDIR"'), true, 'into the installation directory');
+  for (const gone of ['7z-out', 'CopyFiles', 'RMDir']) assert.equal(macro.includes(gone), false, `${gone} is the stock way: extract beside, then copy`);
+  assert.equal(macro.trimEnd().endsWith('!macroend'), true);
+
+  const adapted = adaptInstallSection(stockTemplates().section).split('\n');
+  assert.equal(adapted[0], '!include installer.nsh', 'the include that defines the stock macro stays first');
+  const macroLines = macro.split('\n');
+  assert.deepEqual(adapted.slice(1, 1 + macroLines.length), macroLines, 'the override follows it at once');
+  assert.equal(adapted.filter((line) => line === '  !insertmacro installApplicationFiles').length, 1, 'the section still installs the application files, once');
+  assert.ok(adapted.indexOf('!macroundef extractUsing7za') < adapted.indexOf('  !insertmacro installApplicationFiles'), 'and the override precedes that call');
+
+  // Reverse: a section that does not include the helpers where it did, or includes them twice, is not the section this change is anchored to.
+  const templateChanged = (text) => (error) => error instanceof TemplateChangedError && error.code === 'TEMPLATE_CHANGED' && error.message.includes(text);
+  assert.throws(() => adaptInstallSection('InitPluginsDir\n'), templateChanged('installSection.nsh'));
+  assert.throws(() => adaptInstallSection('!include installer.nsh\n!include installer.nsh\n'), templateChanged('found 2'));
+});
+
+test('失效保护：模板里的每一处锚点缺失或重复都点名是哪个文件；读模板时 CRLF 按 LF 对待（变异证明）', (t) => {
+  checkStockTemplates(stockTemplates());
+  const anchors = [
+    ['section', '!include installer.nsh\n'],
+    ['section', '!insertmacro installApplicationFiles'],
+    ['helpers', '!include "extractAppPackage.nsh"'],
+    ['helpers', '!insertmacro extractEmbeddedAppPackage'],
+    ['extract', '!macro extractUsing7za FILE'],
+    ['extract', '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"'],
+    ['installer', '!include "installSection.nsh"'],
+  ];
+  const names = { section: 'installSection.nsh', helpers: 'include/installer.nsh', extract: 'include/extractAppPackage.nsh', installer: 'installer.nsi' };
+  for (const [file, anchor] of anchors) {
+    for (const [how, text] of [['missing', (stock) => stock[file].replace(anchor, '')], ['repeated', (stock) => stock[file].replace(anchor, anchor + anchor)]]) {
+      const stock = stockTemplates();
+      stock[file] = text(stock);
+      assert.throws(() => checkStockTemplates(stock), (error) => error instanceof TemplateChangedError && error.message.includes(names[file]), `${names[file]}: ${how} ${JSON.stringify(anchor)}`);
+    }
+  }
+  const read = readStockTemplates(stockTemplateDir(t));
+  assert.equal(read.installer.includes('\r'), false, 'CRLF is read as LF');
+  assert.deepEqual(read, stockTemplates());
+});
+
+test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘；脚本里没有锚点时即停且不落盘（正反向）', (t) => {
+  const templates = stockTemplateDir(t);
+  const directory = join(temp(t), 'adapted');
+  const script = withDirectExtraction(stockTemplates().installer, { templates, directory });
+  const copy = join(directory, 'installSection.nsh');
+  assert.equal(script.includes(`!include "${copy}"`), true, 'the installer includes the copy');
+  assert.equal(script.includes('!include "installSection.nsh"'), false, 'and no longer the stock section');
+  assert.equal(script.includes('!ifndef BUILD_UNINSTALLER'), true, 'everything else of the script is as it was');
+  assert.equal(readFileSync(copy, 'utf8'), adaptInstallSection(stockTemplates().section), 'the copy is the stock section with the override');
+
+  const untouched = join(temp(t), 'untouched');
+  assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
+  assert.equal(existsSync(untouched), false, 'a script not recognized writes nothing');
+});
+
+test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过滤器并指定回执路径，其他目标原样启动，传入的环境不被修改', () => {
+  const environment = { PATH: '/usr/bin' };
+  assert.deepEqual(builderLaunch('win', '/out', environment, '/preload.mjs'), {
+    env: { PATH: '/usr/bin', ELECTRON_BUILDER_7Z_FILTER: 'BCJ', HELUO_NSIS_DIRECT_EXTRACT: installerReceiptPath('/out') },
+    preload: ['--import', '/preload.mjs'],
+  });
+  assert.equal(installerReceiptPath('/out'), '/out/installer-direct-extract.json');
+  assert.deepEqual(environment, { PATH: '/usr/bin' }, 'the environment it starts from is not modified');
+  for (const target of ['dir', 'mac', 'linux']) {
+    const launch = builderLaunch(target, '/out', environment, '/preload.mjs');
+    assert.equal(launch.env, environment, `${target} keeps the environment as it is`);
+    assert.deepEqual(launch.preload, [], `${target} is started without the preload`);
+  }
+});
+
+test('回执：只有写着直接解压的回执才算数，缺失、读不出或内容不符都返回 null（反向）', (t) => {
+  const path = join(temp(t), 'out', 'installer-direct-extract.json');
+  assert.equal(readInstallerReceipt(path), null, 'no receipt yet');
+  writeInstallerReceipt(path);
+  assert.equal(readInstallerReceipt(path)?.extraction, 'direct');
+  for (const text of ['{ not json', '{}', JSON.stringify({ schema: 'other', extraction: 'direct' }), JSON.stringify({ schema: 'heluo-nsis-direct-extract/1', extraction: 'temp-then-copy' })]) {
+    writeFileSync(path, text);
+    assert.equal(readInstallerReceipt(path), null, text);
+  }
+});
+
+test('钉住的 electron-builder：真实的 NSIS 模板带着全部锚点，真实的安装脚本经改写指向副本；模板换一种写法即停', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, (t) => {
+  const templates = join(dirname(appBuilderPackage()), 'templates', 'nsis');
+  const stock = readStockTemplates(templates);
+  checkStockTemplates(stock);
+  const directory = join(temp(t), 'adapted');
+  const script = withDirectExtraction(stock.installer, { templates, directory });
+  assert.equal(script.includes(`!include "${join(directory, 'installSection.nsh')}"`), true);
+  assert.equal(readFileSync(join(directory, 'installSection.nsh'), 'utf8'), adaptInstallSection(stock.section));
+
+  // The pinned templates written another way: the anchor is no longer there.
+  const quoted = readStockTemplates(templates);
+  quoted.section = quoted.section.replace('!include installer.nsh\n', '!include "installer.nsh"\n');
+  assert.throws(() => checkStockTemplates(quoted), (error) => error instanceof TemplateChangedError && error.message.includes('installSection.nsh'));
+});
+
+test('预加载在真实的 electron-builder 上装得上：包一层、装两次仍是同一层（未安装时跳过）', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, (t) => {
+  const entry = builderEntry(join(REPO_ROOT, 'services', 'forge-desktop', 'node_modules', 'electron-builder'));
+  assert.equal(typeof entry, 'string', 'electron-builder declares its CLI');
+  const receipt = join(temp(t), 'receipt.json');
+  const wrapper = installDirectExtraction({ builderEntry: entry, receipt });
+  const require = createRequire(realpathSync(entry));
+  require('app-builder-lib');
+  const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js');
+  assert.equal(NsisTarget.prototype.computeFinalScript, wrapper, 'the method electron-builder calls is the wrapper');
+  assert.equal(installDirectExtraction({ builderEntry: entry, receipt }), wrapper, 'a second load wraps nothing more');
+  assert.equal(existsSync(receipt), false, 'the receipt says a script was redirected: none was assembled here');
 });
