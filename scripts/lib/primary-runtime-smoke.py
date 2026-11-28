@@ -100,6 +100,20 @@ def check_libraries():
         assert not any(path.is_dir() for path in root.rglob("tests")), root
 
 
+def check_pruned():
+    """On Windows the interpreter carries no Tcl/Tk and none of the modules that only serve it: the staging left them out,
+    and everything above ran without them. Elsewhere the payload is staged as upstream lays it out."""
+    import importlib.util
+
+    if sys.platform != "win32":
+        return
+    root = Path(sys.executable).parent
+    for name in ("tcl", "include", "libs"):
+        assert not (root / name).exists(), root / name
+    for name in ("tkinter", "idlelib", "lib2to3", "turtledemo"):
+        assert importlib.util.find_spec(name) is None, name
+
+
 def check_documents(root):
     """Write and read back one document of each Office kind with the bundled libraries."""
     from docx import Document
@@ -166,6 +180,7 @@ def main():
     check_records(installed)
     check_interpreters(Path(sys.executable))
     check_libraries()
+    check_pruned()
     with tempfile.TemporaryDirectory(prefix="heluo office smoke-") as directory:
         check_documents(Path(directory))
     print("primary runtime smoke passed")

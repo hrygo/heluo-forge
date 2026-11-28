@@ -32,7 +32,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LEDGER_SCHEMA, TARGETS, lockedArchives, lockProblems, readPinnedLock } from '../scripts/lib/primary-runtime.mjs';
-import { measure, parseArguments, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock } from '../scripts/stage-primary-runtime.mjs';
+import { measure, parseArguments, prunePythonRuntime, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock } from '../scripts/stage-primary-runtime.mjs';
 import { PRIMARY_RUNTIME_DIR } from '../services/forge-desktop/src/layout.mjs';
 import * as helpers from './fixtures/primary-runtime-helpers.mjs';
 import { writeZip } from './fixtures/zip-writer.mjs';
@@ -48,6 +48,9 @@ const NODE_ARCHIVE = { 'mac-arm64': 'darwin-arm64.tar.gz', 'mac-x64': 'darwin-x6
 const PYTHON_VERSION = '3.12.14';
 const PNPM_VERSION = '11.28.5-test';
 const PYTHON_PACKAGES = { numpy: '2.3.5', pandas: '3.0.1', lxml: '6.1.3', 'python-docx': '1.2.0' };
+/** What the Windows interpreter carries and the payload leaves out, where the locked archive puts it under `python/`. */
+const PYTHON_PRUNED_DIRS = ['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter'];
+const PRUNED_FILE = 'left out of the payload\n';
 
 const refused = (code) => (error) => typeof error?.code === 'string' && error.code === code;
 const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -387,7 +390,7 @@ test('载荷布局：runtime.json 与上游工具读取的三个解释器落在�
 });
 
 test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 bin/node.exe，并跳过非 Windows 主机冒烟（回归）', { skip: !POSIX }, async (t) => {
-  const buildWinFixture = (nodeEntries) => {
+  const buildWinFixture = (nodeEntries, pythonDirs = PYTHON_PRUNED_DIRS) => {
     const f = fixture(t);
     const root = temp(t);
     const cache = join(root, 'win-cache');
@@ -401,6 +404,11 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
     mkdirSync(join(pythonSource, 'Lib'), { recursive: true });
     writeFileSync(join(pythonSource, 'python.exe'), 'MZ-standin-python');
     writeFileSync(join(pythonSource, 'Lib', 'os.py'), '# stand-in stdlib\n');
+    // What the real archive carries beside the interpreter, each directory with a file of its own.
+    for (const directory of pythonDirs) {
+      mkdirSync(join(pythonSource, ...directory.split('/')), { recursive: true });
+      writeFileSync(join(pythonSource, ...directory.split('/'), 'standin.txt'), PRUNED_FILE);
+    }
     const pythonArchive = `cpython-${PYTHON_VERSION}+20260901-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`;
     const pythonEntry = cached(cache, archiveTree(pythonSource, 'python', join(root, 'win-python.tgz')), `https://github.example.invalid/astral-sh/python-build-standalone/releases/download/20260901/${pythonArchive}`);
 
@@ -445,6 +453,11 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
   assert.equal(existsSync(join(valid.f.payload, 'dependencies', 'node', 'npm.cmd')), false);
   assert.equal(readFileSync(paths.python, 'utf8'), 'MZ-standin-python');
   assert.equal(existsSync(join(paths.pythonPackages, 'numpy', '__init__.py')), true);
+  // What nothing in the payload runs is left out of the Windows payload, and the record says what.
+  assert.deepEqual(record.prunedPython, PYTHON_PRUNED_DIRS.map((path) => ({ path, files: 1, bytes: PRUNED_FILE.length })));
+  const pythonHome = join(valid.f.payload, 'dependencies', 'python');
+  for (const directory of PYTHON_PRUNED_DIRS) assert.equal(existsSync(join(pythonHome, ...directory.split('/'))), false, directory);
+  assert.equal(readFileSync(join(pythonHome, 'Lib', 'os.py'), 'utf8'), '# stand-in stdlib\n', 'the standard library itself stays');
 
   // Reverse: a Windows zip missing `<root>/node.exe` (e.g. only under `bin/`) fails closed.
   const wrongLayout = buildWinFixture((nodeRoot) => [
@@ -455,6 +468,53 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
     stagePrimaryRuntime(wrongLayout.f.args({ target: 'win-x64', cache: wrongLayout.cache, lockPath: wrongLayout.lockPath, smoke: false })),
     (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('node.exe'),
   );
+
+  // Reverse: an archive without one of the listed directories is not the archive the list describes. Staging stops and leaves nothing.
+  const withoutTcl = buildWinFixture(
+    (nodeRoot) => [
+      { path: `${nodeRoot}/node.exe`, content: 'MZ-standin-node' },
+      { path: `${nodeRoot}/LICENSE`, content: 'Node.js MIT\n' },
+    ],
+    PYTHON_PRUNED_DIRS.filter((path) => path !== 'tcl'),
+  );
+  await assert.rejects(
+    stagePrimaryRuntime(withoutTcl.f.args({ target: 'win-x64', cache: withoutTcl.cache, lockPath: withoutTcl.lockPath, smoke: false })),
+    (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/tcl'),
+  );
+  assert.equal(existsSync(withoutTcl.f.payload), false, 'a refused staging leaves no payload');
+});
+
+test('Windows 解释器带着而载荷用不到的目录不随包：七个目录先逐个核对再删除，缺一个即停且一个都不删；别的平台不动（正反向）', (t) => {
+  const build = (directories) => {
+    const python = join(temp(t), 'python');
+    mkdirSync(join(python, 'Lib'), { recursive: true });
+    writeFileSync(join(python, 'python.exe'), 'MZ');
+    writeFileSync(join(python, 'Lib', 'os.py'), '# the standard library itself\n');
+    for (const directory of directories) {
+      mkdirSync(join(python, ...directory.split('/')), { recursive: true });
+      writeFileSync(join(python, ...directory.split('/'), 'file.txt'), 'x'.repeat(10));
+    }
+    return python;
+  };
+  const at = (python, directory) => join(python, ...directory.split('/'));
+
+  const windows = build(PYTHON_PRUNED_DIRS);
+  assert.deepEqual(prunePythonRuntime(windows, 'win32'), PYTHON_PRUNED_DIRS.map((path) => ({ path, files: 1, bytes: 10 })));
+  for (const directory of PYTHON_PRUNED_DIRS) assert.equal(existsSync(at(windows, directory)), false, directory);
+  assert.equal(existsSync(join(windows, 'Lib', 'os.py')), true, 'the standard library stays');
+  assert.equal(existsSync(join(windows, 'python.exe')), true, 'the interpreter stays');
+
+  // Without one of them the archive is another one than the list describes: nothing is removed, not even the directories that are there.
+  const partial = build(PYTHON_PRUNED_DIRS.filter((path) => path !== 'tcl'));
+  assert.throws(() => prunePythonRuntime(partial, 'win32'), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/tcl'));
+  for (const directory of PYTHON_PRUNED_DIRS.slice(1)) assert.equal(existsSync(at(partial, directory)), true, `${directory} stays when the list does not fit`);
+
+  // The other platforms are staged as upstream lays them out.
+  for (const platform of ['darwin', 'linux']) {
+    const other = build(PYTHON_PRUNED_DIRS);
+    assert.deepEqual(prunePythonRuntime(other, platform), []);
+    assert.equal(existsSync(at(other, 'tcl', 'file.txt')), true, platform);
+  }
 });
 
 test('只有解释器与许可证进入载荷：Node.js 发行包里的其余成员不随包', { skip: !POSIX }, async (t) => {

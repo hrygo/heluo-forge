@@ -22,6 +22,10 @@
  *     and `<resources>/pnpm` are the same bytes unpacked the same way;
  *   - the layout helpers are the ones in the staged dsh closure, so the payload
  *     is laid out the way the locked dsh reads it;
+ *   - on Windows, what the interpreter carries but nothing in the payload runs
+ *     is left out (the Tcl/Tk toolkit with tkinter, IDLE and the turtle demo,
+ *     lib2to3, the headers and import libraries); a listed directory the
+ *     archive does not carry stops the staging;
  *   - a payload built for the build machine's own platform and architecture
  *     runs before the staging is reported: its Python imports the Office
  *     libraries and writes and reads back a document of each kind, `pip check`
@@ -86,6 +90,17 @@ const HELPER_EXPORTS = ['copyPrimaryRuntime', 'parsePrimaryRuntime', 'primaryRun
 
 /** Distributions whose upstream test suites are left out of the payload. */
 const PRUNED_DISTRIBUTIONS = ['numpy', 'pandas'];
+
+/**
+ * What the Windows interpreter carries that nothing in the payload runs, left
+ * out of the staged Python: the Tcl/Tk toolkit and the modules that only serve
+ * it (tkinter, IDLE, the turtle demo), the converter of Python 2 sources, and
+ * what compiling a C extension needs (headers and import libraries), which
+ * takes a compiler the payload does not carry. Over a thousand of them are
+ * Tcl/Tk data files: an installer writes each one. The other platforms are
+ * staged as upstream lays them out.
+ */
+const PYTHON_PRUNED_WINDOWS_DIRS = Object.freeze(['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter']);
 
 const DOWNLOAD_ATTEMPTS = 4;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -440,6 +455,32 @@ function prunePythonTests(sitePackages, pythonPackages) {
   return pruned;
 }
 
+/**
+ * Leave what the Windows interpreter carries but nothing in the payload runs
+ * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS`). Every directory is
+ * checked before any is removed: one that is not where the archive puts it
+ * means the list describes another archive, and staging stops instead of
+ * shipping a payload nobody described.
+ *
+ * @param {string} python the staged interpreter's directory, `dependencies/python`
+ * @param {string} platform the payload's platform, `process.platform` of the target
+ * @returns {Array<{path: string, files: number, bytes: number}>} what was removed, in the list's order
+ * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed directory is missing
+ */
+export function prunePythonRuntime(python, platform = process.platform) {
+  if (platform !== 'win32') return [];
+  const directories = PYTHON_PRUNED_WINDOWS_DIRS.map((path) => ({ path, directory: join(python, ...path.split('/')) }));
+  const missing = directories.find(({ directory }) => !existsSync(directory));
+  if (missing !== undefined) {
+    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${missing.path}: the list of what is left out of the Windows payload describes another archive`);
+  }
+  return directories.map(({ path, directory }) => {
+    const { fileCount, bytes } = measure(directory);
+    rmSync(directory, { recursive: true, force: true });
+    return { path, files: fileCount, bytes };
+  });
+}
+
 /** The package directories directly under a `node_modules`, scoped packages one level down; `.bin` holds command shims, not packages. */
 function packageDirectories(modules) {
   const directories = (parent) => readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== '.bin').map((entry) => join(parent, entry.name));
@@ -629,6 +670,7 @@ export async function stagePrimaryRuntime({
     const dependencies = join(payload, 'dependencies');
     stageNode(archives.find((archive) => archive.kind === 'node'), dependencies, platform);
     stagePython(archives.find((archive) => archive.kind === 'python'), dependencies);
+    const prunedPython = prunePythonRuntime(join(dependencies, 'python'), platform);
     const bundled = stagePnpm(pnpm.bytes, dependencies, platform, arch, pnpm.version);
 
     const digest = payloadDigest({ target, lock, pnpmVersion: bundled.version, archives });
@@ -684,6 +726,7 @@ export async function stagePrimaryRuntime({
       wheels: archives.filter((archive) => archive.kind === 'wheel').map(summarize),
       pnpm: { version: bundled.version, sha256: sha256Hex(pnpm.bytes), bytes: pnpm.bytes.length, pruned: bundled.pruned },
       prunedPythonTests: pruned,
+      prunedPython: prunedPython,
       payload: { directory: PRIMARY_RUNTIME_DIR, ...staged },
       smoke: result,
     };
