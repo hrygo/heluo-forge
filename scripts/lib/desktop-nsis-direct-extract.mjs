@@ -17,10 +17,20 @@
  * `Extract` ignores what `DoExtract` returns; the stock macro relies on that
  * when it pops, after the call, the output directory it pushed before it). So
  * there is no plugin result to read. The error flag is read the way the stock
- * macro reads it, and the outcome is what tells: the application's executable
- * and the archive its code lives in have to be on disk afterwards. An
- * extraction that stops half way is not detected by this, as it is not by the
- * stock flow either.
+ * macro reads it, and the outcome is what tells:
+ *
+ *   - the application's executable and the archive its code lives in are on disk;
+ *   - the installation directory holds at least as many files as the package
+ *     does. The count is taken when the script is assembled, from the
+ *     application directory electron-builder has just archived, and written
+ *     into the script as a constant. Compared from below, never for equality:
+ *     a complete extraction always reaches it, and whatever else lies in the
+ *     directory (a previous installation, the installer's own files) can only
+ *     add to the count. An extraction that stops half way into an installation
+ *     directory that did not already hold as much is caught this way; one that
+ *     stops half way over a previous installation is not, as it is not by the
+ *     stock flow. Nothing but the count is compared: a file written short is
+ *     not detected.
  *
  * This module is preloaded into the electron-builder process
  * (`node --import <this file> <electron-builder> …`) by
@@ -31,11 +41,12 @@
  *
  * Fail-closed: the stock templates must carry the lines this change is anchored
  * to, each exactly once — an electron-builder whose templates changed fails the
- * build here, instead of quietly installing the old way — and the build reads a
- * receipt this module writes when it made the substitution.
+ * build here, instead of quietly installing the old way — the script has to be
+ * assembled for exactly the one application directory whose files are counted,
+ * and the build reads a receipt this module writes when it made the substitution.
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /** The receipt's schema: what the build reads back says the extraction was redirected in a script electron-builder assembled. */
@@ -53,6 +64,15 @@ export class TemplateChangedError extends Error {
   }
 }
 
+/** Thrown when electron-builder assembles the installer for anything but the one application directory whose files are compared. */
+export class InstallerLayoutError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'InstallerLayoutError';
+    this.code = 'INSTALLER_LAYOUT';
+  }
+}
+
 const occurrences = (text, part) => text.split(part).length - 1;
 
 /** `text` with its one `before` replaced by `after`; anything but exactly one is a template this change is not anchored to. */
@@ -65,13 +85,30 @@ function replaceOnce(text, before, after, where) {
 }
 
 /**
+ * The section refuses to compile without the package's file count. NSIS takes a
+ * constant that was never defined for an empty one and warns, which would make
+ * the comparison in the macro always false: a script that lacks the count would
+ * install without the check instead of failing.
+ *
+ * @returns {string} NSIS source, for the front of the macro that compares
+ */
+export function countGuard() {
+  return ['!ifndef HELUO_ARCHIVE_FILES', "  !error The package's file count (HELUO_ARCHIVE_FILES) is not defined: the extraction could not be checked for completeness", '!endif'];
+}
+
+/**
  * The stock extraction macro, redefined: the package goes straight into the
- * installation directory.
+ * installation directory, and what it holds is counted afterwards.
+ *
+ * Needs `${HELUO_ARCHIVE_FILES}`, the package's file count, defined before the
+ * section that expands it — it refuses to compile without it — and
+ * `heluoCountFiles` (`countFilesScript`), defined anywhere in the script.
  *
  * @returns {string} NSIS source, to be placed where the stock macro is already defined
  */
 export function directExtractMacro() {
   return [
+    ...countGuard(),
     '; Each file is written once: straight into the installation directory, not extracted under the plugins directory and copied from there.',
     '; The plugin reports nothing, so there is no result to read: the error flag is read as the stock macro reads it, and the outcome is what is checked.',
     '!macroundef extractUsing7za',
@@ -91,7 +128,81 @@ export function directExtractMacro() {
     '    SetErrorLevel 2',
     '    Quit',
     '  ${endif}',
+    '  ; And all of it: fewer files than the package holds means the extraction stopped. The directory is named with the \\\\?\\ prefix,',
+    '  ; so that long paths are counted too. Whatever else lies in it can only add to the count, which is why it is compared from below.',
+    '  Push "\\\\?\\$INSTDIR"',
+    '  Call heluoCountFiles',
+    '  Pop $R0',
+    '  ${if} $R0 < ${HELUO_ARCHIVE_FILES}',
+    '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK',
+    '    SetErrorLevel 2',
+    '    Quit',
+    '  ${endif}',
     '!macroend',
+  ].join('\n');
+}
+
+/**
+ * A function for the installer script that counts the files below a directory,
+ * with what it needs to run.
+ *
+ * The directory is named on the top of the stack; the count is left there. A
+ * directory is told from a file by looking for something below it, which is
+ * why an empty directory counts as a file — harmless, the count is only ever
+ * compared from below. The function calls itself for every directory below the
+ * first, saving and restoring what it uses, so that each level finds its own
+ * enumeration where it left it.
+ *
+ * @returns {string} NSIS source, to be included where a function may be defined, after LogicLib and FileFunc
+ */
+export function countFilesScript() {
+  return [
+    'Var HELUO_COUNT_DIR',
+    'Var HELUO_COUNT_HANDLE',
+    'Var HELUO_COUNT_NAME',
+    '',
+    'Function heluoCountFiles',
+    '  ; The directory comes off the stack into the variable, which keeps a place on the stack for what it held.',
+    '  Exch $HELUO_COUNT_DIR',
+    '  Push $HELUO_COUNT_HANDLE',
+    '  Push $HELUO_COUNT_NAME',
+    '  Push $R8',
+    '  Push $R9',
+    '  StrCpy $R8 0',
+    '  ClearErrors',
+    '  FindFirst $HELUO_COUNT_HANDLE $HELUO_COUNT_NAME "$HELUO_COUNT_DIR\\*.*"',
+    '  heluoCountLoop:',
+    '    StrCmp $HELUO_COUNT_NAME "" heluoCountDone',
+    '    ${if} $HELUO_COUNT_NAME != "."',
+    '    ${andif} $HELUO_COUNT_NAME != ".."',
+    '      ${if} ${FileExists} "$HELUO_COUNT_DIR\\$HELUO_COUNT_NAME\\*.*"',
+    '        Push "$HELUO_COUNT_DIR\\$HELUO_COUNT_NAME"',
+    '        Call heluoCountFiles',
+    '        Pop $R9',
+    '        IntOp $R8 $R8 + $R9',
+    '      ${else}',
+    '        IntOp $R8 $R8 + 1',
+    '      ${endif}',
+    '    ${endif}',
+    '    ClearErrors',
+    '    FindNext $HELUO_COUNT_HANDLE $HELUO_COUNT_NAME',
+    '    IfErrors heluoCountDone',
+    '    Goto heluoCountLoop',
+    '  heluoCountDone:',
+    '    FindClose $HELUO_COUNT_HANDLE',
+    '    ; Everything this level saved goes back where it came from, in the order it was saved, and the count is left where',
+    '    ; the directory was. The closed handle keeps the count meanwhile; R9 ends holding the directory, which the caller',
+    '    ; replaces with the count it takes off the stack.',
+    '    StrCpy $HELUO_COUNT_HANDLE $R8',
+    '    Pop $R9',
+    '    Pop $R8',
+    '    Pop $HELUO_COUNT_NAME',
+    '    Exch $HELUO_COUNT_HANDLE',
+    '    Exch',
+    '    Exch $HELUO_COUNT_DIR',
+    '    Pop $R9',
+    'FunctionEnd',
+    '',
   ].join('\n');
 }
 
@@ -138,28 +249,70 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.installer, '!include "installSection.nsh"', '', 'installer.nsi');
 }
 
+/** How many regular files are below a directory; a directory and a link are not files. */
+export function countFiles(directory) {
+  let files = 0;
+  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) files += 1;
+  }
+  return files;
+}
+
 /**
- * The NSIS script electron-builder assembled, with the section it includes swapped for the adapted copy.
+ * How many files the application package holds: those of the application
+ * directory electron-builder archives it from, which is what `computeFinalScript`
+ * is handed after it archived it.
+ *
+ * @param {Map<*, string>} archs the application directory by architecture
+ * @returns {number} at least one
+ * @throws {InstallerLayoutError} for anything but one application directory holding files
+ */
+export function archiveFileCount(archs) {
+  if (!(archs instanceof Map) || archs.size !== 1) {
+    throw new InstallerLayoutError(`electron-builder assembles the installer from ${archs instanceof Map ? archs.size : 'no'} application directories; the extraction is checked against exactly one`);
+  }
+  const files = countFiles(archs.values().next().value);
+  if (files === 0) throw new InstallerLayoutError('the application directory electron-builder archives holds no file to count');
+  return files;
+}
+
+/**
+ * The NSIS script electron-builder assembled, with the section it includes swapped for the adapted copy,
+ * the package's file count as a constant, and the function that counts.
  *
  * @param {string} script what `computeFinalScript` returned
- * @param {{templates: string, directory: string}} input `templates` is electron-builder's `templates/nsis`; `directory` takes the adapted copy
+ * @param {{templates: string, directory: string, archiveFiles: number}} input `templates` is electron-builder's `templates/nsis`;
+ *   `directory` takes the adapted copy and the function; `archiveFiles` is `archiveFileCount` of what was archived
  * @returns {string} the script to compile
- * @throws {TemplateChangedError} when the stock templates or the script are not what this change is anchored to; nothing is written then
+ * @throws {TemplateChangedError} when the stock templates or the script are not what this change is anchored to,
+ *   {InstallerLayoutError} when the file count is not a positive integer; nothing is written in either case
  */
-export function withDirectExtraction(script, { templates, directory }) {
+export function withDirectExtraction(script, { templates, directory, archiveFiles }) {
+  if (!Number.isSafeInteger(archiveFiles) || archiveFiles < 1) {
+    throw new InstallerLayoutError(`the package's file count is ${JSON.stringify(archiveFiles)}, not a positive integer`);
+  }
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
   const adapted = replaceOnce(script, '!include "installSection.nsh"', `!include "${join(directory, 'installSection.nsh')}"`, 'the NSIS script');
   const section = adaptInstallSection(stock.section);
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'installSection.nsh'), section);
-  return adapted;
+  writeFileSync(join(directory, 'count-files.nsh'), countFilesScript());
+  // The count is defined before the section that compares against it. A function is defined where LogicLib and
+  // FileFunc are already included, at the end, and not for the uninstaller, which has no installation section.
+  return `!define HELUO_ARCHIVE_FILES ${archiveFiles}\n${adapted}\n!ifndef BUILD_UNINSTALLER\n!include "${join(directory, 'count-files.nsh')}"\n!endif\n`;
 }
 
-/** Write the receipt: the extraction was redirected in a script electron-builder assembled. */
-export function writeInstallerReceipt(path) {
+/**
+ * Write the receipt: the extraction was redirected in a script electron-builder assembled.
+ *
+ * @param {string} path
+ * @param {{archiveFiles: number}} what the script compares the installed directory against
+ */
+export function writeInstallerReceipt(path, { archiveFiles }) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ schema: RECEIPT_SCHEMA, extraction: 'direct', stockMacro: 'extractUsing7za', destination: '$INSTDIR', outcome: ['${APP_EXECUTABLE_FILENAME}', 'resources/app.asar'] }, null, 2)}\n`);
+  const receipt = { schema: RECEIPT_SCHEMA, extraction: 'direct', stockMacro: 'extractUsing7za', destination: '$INSTDIR', onDisk: ['${APP_EXECUTABLE_FILENAME}', 'resources/app.asar'], archiveFiles };
+  writeFileSync(path, `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
 /**
@@ -180,8 +333,8 @@ export function readInstallerReceipt(path) {
 
 /**
  * Wrap electron-builder's assembly of the NSIS script so that the section it
- * includes extracts straight into the installation directory. Loading it twice
- * wraps once.
+ * includes extracts straight into the installation directory and counts what
+ * it extracted. Loading it twice wraps once.
  *
  * @param {{builderEntry: string, receipt: string}} input `builderEntry` is electron-builder's CLI, whose dependencies are resolved the way its own requires are; `receipt` is written when a script was redirected
  * @returns {Function} the wrapper, installed as `NsisTarget.prototype.computeFinalScript`
@@ -196,10 +349,11 @@ export function installDirectExtraction({ builderEntry, receipt }) {
   const prototype = NsisTarget.prototype;
   if (typeof prototype[PATCHED] === 'function') return prototype[PATCHED];
   const assemble = prototype.computeFinalScript;
-  const wrapper = async function computeFinalScript(source, ...rest) {
-    const script = await assemble.call(this, source, ...rest);
-    const redirected = withDirectExtraction(script, { templates, directory: dirname(receipt) });
-    writeInstallerReceipt(receipt);
+  const wrapper = async function computeFinalScript(source, isInstaller, archs) {
+    const script = await assemble.call(this, source, isInstaller, archs);
+    const archiveFiles = archiveFileCount(archs);
+    const redirected = withDirectExtraction(script, { templates, directory: dirname(receipt), archiveFiles });
+    writeInstallerReceipt(receipt, { archiveFiles });
     return redirected;
   };
   Object.defineProperty(prototype, PATCHED, { value: wrapper, configurable: true });
