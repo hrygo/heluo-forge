@@ -119,6 +119,78 @@ test('stale Delegra verification cannot replace the newer IAM scope or advance i
   assert.deepEqual(changes, [SCOPE_A.subject, SCOPE_B.subject]);
 });
 
+for (const [field, nextValue] of [['orgId', 'org-next'], ['instanceId', 'inst-next']]) {
+  test('a delayed Delegra ' + field + ' verification cannot replace a newer binding for the same IAM identity', async () => {
+    const iamRereadStarted = Promise.withResolvers();
+    const releaseIamReread = Promise.withResolvers();
+    const events = [];
+    const session = { state: 'ready', issuer: SCOPE_A.issuer, subject: SCOPE_A.subject };
+    let binding = SCOPE_A;
+    let delayOldVerification = false;
+    let pauseNextIamRead = false;
+    const manager = createScopeManager({
+      getIamSession() {
+        if (!pauseNextIamRead) return session;
+        pauseNextIamRead = false;
+        iamRereadStarted.resolve();
+        return releaseIamReread.promise;
+      },
+      resolveDelegraScope() {
+        if (delayOldVerification) {
+          delayOldVerification = false;
+          pauseNextIamRead = true;
+        }
+        return binding;
+      },
+      onScopeChanged: (event) => events.push(event),
+    });
+    const initial = await manager.resolveForRequest();
+
+    delayOldVerification = true;
+    const stale = manager.resolveForRequest();
+    await iamRereadStarted.promise;
+
+    binding = { ...SCOPE_A, [field]: nextValue };
+    const current = await manager.resolveForRequest();
+    assert.equal(current[field], nextValue);
+    assert.equal(current.scopeEpoch, initial.scopeEpoch + 1);
+    const snapshot = manager.getSnapshot();
+
+    releaseIamReread.resolve(session);
+    await assert.rejects(stale, { code: 'EXPERT_SCOPE_MISMATCH' });
+    assert.deepEqual(manager.getSnapshot(), snapshot);
+    await manager.assertIamIdentityCurrent(current.scopeEpoch, current);
+    assert.equal(events.length, 2);
+    assert.equal(events[1].scope[field], nextValue);
+  });
+}
+
+test('overlapping verification of the same binding returns the already committed snapshot', async () => {
+  const lookupStarted = Promise.withResolvers();
+  const oldBinding = Promise.withResolvers();
+  const events = [];
+  let first = true;
+  const manager = createScopeManager({
+    getIamSession: () => ({ state: 'ready', issuer: SCOPE_A.issuer, subject: SCOPE_A.subject }),
+    resolveDelegraScope() {
+      if (!first) return SCOPE_A;
+      first = false;
+      lookupStarted.resolve();
+      return oldBinding.promise;
+    },
+    onScopeChanged: (event) => events.push(event),
+  });
+
+  const delayed = manager.resolveForRequest();
+  await lookupStarted.promise;
+  const current = await manager.resolveForRequest();
+  oldBinding.resolve({ ...SCOPE_A, validUntil: '2026-11-30T00:00:00Z' });
+
+  assert.deepEqual(await delayed, current);
+  assert.equal(manager.getSnapshot().scope.validUntil, SCOPE_A.validUntil);
+  assert.equal(events.length, 1);
+});
+
 test('catalog separates directory vs callable views, deduplicates in-flight reads, and discards late responses after scope change', async () => {
   let activeSession = { state: 'ready', issuer: SCOPE_A.issuer, subject: SCOPE_A.subject };
   let activeBound = SCOPE_A;

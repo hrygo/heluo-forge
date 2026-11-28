@@ -131,6 +131,7 @@ export function createScopeManager(ports) {
   }
 
   async function resolveForRequest() {
+    const startEpoch = scopeEpoch;
     const session = await readIamSession();
     if (!session) {
       if (currentScope !== null) advanceEpoch(null);
@@ -157,7 +158,13 @@ export function createScopeManager(ports) {
     const iamOrgId = session.orgId ?? null;
     const liveSession = await readIamSession();
     assertIamIdentity(liveSession, session, iamOrgId);
-    if (!sameScope(currentScope, normalized) || iamOrgId !== currentIamOrgId) {
+    const matchesCurrent = sameScope(currentScope, normalized) && iamOrgId === currentIamOrgId;
+    if (scopeEpoch !== startEpoch) {
+      // A newer verification has committed. Reuse its snapshot if the binding agrees.
+      if (!matchesCurrent) {
+        throw new ExpertsError('EXPERT_SCOPE_MISMATCH', 'Active scope changed during Delegra verification');
+      }
+    } else if (!matchesCurrent) {
       advanceEpoch(normalized, iamOrgId);
     } else if (currentScope.validUntil !== normalized.validUntil) {
       currentScope = normalized;
