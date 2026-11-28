@@ -2673,6 +2673,62 @@ for (const pendingFollowup of [true, false]) {
   });
 }
 
+test('a matching batch notFound clears a known task projection and invalidates an older result read (#484)', async (t) => {
+  const resultStarted = Promise.withResolvers();
+  const resultReply = Promise.withResolvers();
+  const initialTask = {
+    taskId: 'task-a', requestId: 'request-a', status: 'waiting_user', runGeneration: 1,
+    summary: 'Cached summary', rawResult: 'Cached original', result: 'Cached result',
+    sources: [{ authorized: true, title: 'Cached source' }],
+    artifacts: [{ authorized: true, label: 'Cached artifact' }],
+  };
+  let resultReads = 0;
+  let batchReads = 0;
+  const card = mountReviewTaskCard(t, {
+    initialTask,
+    async fetchImpl(url) {
+      if (url.endsWith('/tasks/reconcile')) {
+        batchReads += 1;
+        return cardJson(200, { reconciled: [], notFound: ['request-a'], stillPending: [] });
+      }
+      if (url.endsWith('/tasks/task-a/result')) {
+        if (++resultReads === 1) {
+          resultStarted.resolve();
+          return resultReply.promise;
+        }
+        return cardJson(200, { runGeneration: 1, result: 'Fresh authorized result' });
+      }
+      assert.ok(url.endsWith('/tasks/task-a'), url);
+      return cardJson(200, { status: 'waiting_user', runGeneration: 1 });
+    },
+  });
+
+  cardElement(card.render(), 'fexp-followup-box').children[0].props.onChange({ target: { value: 'Retain this draft' } });
+  cardElement(card.render(), 'fexp-raw-toggle').props.onClick();
+  assert.equal(cardElement(card.render(), 'fexp-raw-content').children[0], 'Cached original');
+  const refresh = cardElement(card.render(), 'fexp-task-refresh').props.onClick();
+  await resultStarted.promise;
+
+  card.emitEvent({ type: 'ready', scopeEpoch: 4, hostInstanceId: 'host-a' });
+  await new Promise(setImmediate);
+  const unavailable = card.render();
+  assert.equal(batchReads, 1);
+  for (const part of ['fexp-task-summary', 'fexp-task-result', 'fexp-task-sources', 'fexp-task-artifacts', 'fexp-raw-drawer']) {
+    assert.equal(cardElement(unavailable, part), null, part);
+  }
+  assert.match(cardElement(unavailable, 'fexp-task-notice').children[0], /未找到.*无权查看/u);
+  assert.match(JSON.stringify(unavailable), /请求号：request-a/u);
+  assert.equal(cardElement(unavailable, 'fexp-followup-box').children[0].props.value, 'Retain this draft');
+
+  resultReply.resolve(cardJson(200, { runGeneration: 1, result: 'Late previous result', rawResult: 'Late previous original' }));
+  await refresh;
+  assert.equal(cardElement(card.render(), 'fexp-task-result'), null);
+  assert.equal(cardElement(card.render(), 'fexp-raw-drawer'), null);
+
+  await cardElement(card.render(), 'fexp-task-refresh').props.onClick();
+  assert.equal(cardElement(card.render(), 'fexp-task-result').children[0], 'Fresh authorized result');
+});
+
 test('PR #484 review: a late refresh cannot roll a reconciled task back in the same generation', async (t) => {
   const resultStarted = Promise.withResolvers();
   const resultReply = Promise.withResolvers();

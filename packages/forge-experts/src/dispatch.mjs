@@ -260,6 +260,7 @@ export const FollowupTaskBodySchema = Object.freeze({
  *   assertScopeCurrent: (epoch: number, scope: object) => void,
  *   assertIamIdentityCurrent?: (epoch: number, scope: object) => Promise<void>,
  *   consumeSelection: (params: object) => object,
+ *   runBoundDelegation?: (selectionToken: string, send: () => Promise<object>) => Promise<object>,
  *   runInPreferenceBoundary: <T>(fn: () => Promise<T>) => Promise<T>,
  *   listConfirmedEnabled: (params: { scope: object, expertIds: string[] }) => Promise<Array<object>>,
  *   isPreferencePending: (params: { scope: object, expertId: string }) => boolean,
@@ -431,7 +432,7 @@ export function createDispatchService(ports) {
     }
   }
 
-  async function writeCorrelation(scope, record, { stagePending = false } = {}) {
+  async function writeCorrelation(scope, record, { stagePending = false, preservePendingIndex = false } = {}) {
     if (closed || !table) {
       throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Request correlation storage is unavailable', {
         retryable: true,
@@ -453,16 +454,16 @@ export function createDispatchService(ports) {
         retryable: true,
       });
     }
-    if (!stagePending) await syncPendingIndex(scope, requestId, status);
+    if (!stagePending && !preservePendingIndex) await syncPendingIndex(scope, requestId, status);
   }
 
   function stagePendingCorrelation(scope, record) {
     return runInRequestStorageBoundary(scope, () => writeCorrelation(scope, record, { stagePending: true }));
   }
 
-  async function writeCorrelationBestEffort(scope, record) {
+  async function writeCorrelationBestEffort(scope, record, options) {
     try {
-      await writeCorrelation(scope, record);
+      await writeCorrelation(scope, record, options);
       return true;
     } catch (persistError) {
       // Surface minimal diagnostic metadata so stuck pending records remain observable.
@@ -598,6 +599,11 @@ export function createDispatchService(ports) {
     const input = parsed.data;
 
     const scope = await ports.resolveScope();
+    const send = () => dispatchSelected(input, scope);
+    return ports.runBoundDelegation ? ports.runBoundDelegation(input.selectionToken, send) : send();
+  }
+
+  async function dispatchSelected(input, scope) {
     const startEpoch = scope.scopeEpoch;
 
     // 1. Consume single-use selection binding (verifies scope, session, expiry, and draft digest).
@@ -793,11 +799,12 @@ export function createDispatchService(ports) {
         assertReadbackCurrent();
         if (notFound) {
           if (isPendingStatus(record?.status)) {
+            // A 404 can hide a committed task under its ACL. Keep the index for one more lookup.
             await writeCorrelationBestEffort(scope, {
               ...record,
               status: 'not_found',
               updatedAt: new Date(now()).toISOString(),
-            });
+            }, { preservePendingIndex: true });
           } else if (record?.status === 'not_found') {
             await syncPendingIndex(scope, cleanId, 'not_found');
           }
@@ -1026,7 +1033,7 @@ export function createDispatchService(ports) {
           requestId: record.requestId,
           originSessionRef: record.originSessionRef,
           expertId: record.expertId,
-          status: record.status === 'not_found' ? 'unknown' : record.status,
+          status: record.status,
           createdAt: record.createdAt,
           updatedAt: record.updatedAt,
         }));
@@ -1051,7 +1058,7 @@ export function createDispatchService(ports) {
     });
   }
 
-  // Startup/reconnect recovery (#247): reconciles pending_delivery/unknown requestIds
+  // Startup/reconnect recovery (#247): reconciles indexed request IDs
   // against Delegra via by-request with per-scope in-flight dedup, bounded concurrency,
   // and per-call timeout, without ever blindly re-sending createDelegraTask.
   async function reconcilePendingRequests() {

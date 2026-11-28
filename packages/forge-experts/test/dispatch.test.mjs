@@ -93,6 +93,7 @@ function makeHarness({
   evaluatePolicy = async () => ({ decision: 'allow' }),
   backend = null,
   iamOrgId = 'org-alpha',
+  beforeCreate,
   lookupByRequest,
   onCorrelationPersistError,
 } = {}) {
@@ -153,6 +154,7 @@ function makeHarness({
     generateRequestId: () => `req-000${++nextRequestSeq}`,
     createDelegraTask: async (params) => {
       createCalls += 1;
+      if (beforeCreate) await beforeCreate(params);
       if (createBehavior === 'unknown') {
         // Simulate server committed the task, but response was lost on the wire.
         const committed = {
@@ -271,6 +273,101 @@ async function submitUnknownTask(h) {
   assert.equal(submitted.body.error.code, 'EXPERT_ACCEPTANCE_UNKNOWN');
   return submitted.body.error.details.requestId;
 }
+
+for (const error of [null, new Error('Host cancelled before invoking the handler')]) {
+  test(`a cancelled guarded delegate that never starts restores its draft (${error ? 'host error' : 'no result'}) (#484)`, async (t) => {
+    const h = makeHarness();
+    await h.host.open();
+    t.after(() => h.host.close());
+    await h.enableExpert();
+    const draft = { sessionId: 'sess-1', taskText: 'Retain this cancelled draft', draftVersion: 2 };
+    const selected = await invokeRoute(h.host, {
+      method: 'POST',
+      path: `${API_PREFIX}/selections`,
+      headers: mutationHeaders(),
+      body: { ...draft, expertId: 'exp-fin-1', scopeEpoch: 2 },
+    });
+    assert.equal(selected.status, 201);
+    const toolInput = { ...draft, selectionToken: selected.body.selectionToken };
+    const turn = await h.host.prestep.prepareTurn(toolInput);
+    assert.equal(turn.expertBound, true);
+    assert.equal(h.host.prestep.beforeToolCall({
+      turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput,
+    }).allowed, true);
+
+    const outcome = h.host.prestep.finalizeTurn({ turnId: turn.turnId, error });
+    assert.equal(outcome.status, error ? 'failed' : 'model_did_not_delegate');
+    assert.equal(outcome.preserveDraft, true);
+    assert.equal(outcome.draft.taskText, draft.taskText);
+    assert.equal(outcome.draft.draftVersion, draft.draftVersion);
+
+    await assert.rejects(() => h.host.tools.delegate(toolInput), { code: 'EXPERT_SELECTION_INVALID' });
+    const pending = await invokeRoute(h.host, { path: `${API_PREFIX}/tasks/pending` });
+    assert.equal(pending.status, 200);
+    assert.deepEqual(pending.body.items, []);
+    assert.equal(h.getCreateCalls(), 0);
+  });
+}
+
+test('a duplicate guarded delegate cannot turn an in-flight first attempt into a retryable draft (#484)', async (t) => {
+  const outbound = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const h = makeHarness({
+    beforeCreate: ({ requestId }) => {
+      outbound.resolve(requestId);
+      return reply.promise;
+    },
+  });
+  await h.host.open();
+  t.after(() => h.host.close());
+  await h.enableExpert();
+  const draft = { sessionId: 'sess-1', taskText: 'Keep this delivery single', draftVersion: 2 };
+  const selected = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/selections`,
+    headers: mutationHeaders(),
+    body: { ...draft, expertId: 'exp-fin-1', scopeEpoch: 2 },
+  });
+  assert.equal(selected.status, 201);
+  const toolInput = { ...draft, selectionToken: selected.body.selectionToken };
+  const turn = await h.host.prestep.prepareTurn(toolInput);
+  assert.equal(turn.expertBound, true);
+  const call = { turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput };
+  assert.equal(h.host.prestep.beforeToolCall(call).allowed, true);
+  const first = h.host.tools.delegate(toolInput);
+  let requestId;
+  try {
+    requestId = await outbound.promise;
+    let duplicateError;
+    let duplicateReachedTool = false;
+    try {
+      h.host.prestep.beforeToolCall(call);
+      duplicateReachedTool = true;
+      await h.host.tools.delegate(toolInput);
+    } catch (error) {
+      duplicateError = error;
+    }
+    assert.equal(duplicateError?.code, 'EXPERT_SELECTION_INVALID');
+    const outcome = h.host.prestep.finalizeTurn({ turnId: turn.turnId, error: duplicateError });
+    assert.equal(outcome.status, 'acceptance_unknown');
+    assert.equal(outcome.preserveDraft, false);
+    assert.equal(Object.hasOwn(outcome, 'draft'), false);
+    assert.equal(duplicateReachedTool, false);
+
+    const pending = await invokeRoute(h.host, { path: `${API_PREFIX}/tasks/pending` });
+    assert.equal(pending.status, 200);
+    assert.deepEqual(pending.body.items.map((item) => item.requestId), [requestId]);
+  } finally {
+    reply.resolve();
+    await first;
+  }
+
+  const receipt = await first;
+  const reconciled = await invokeRoute(h.host, { path: `${API_PREFIX}/tasks/by-request/${requestId}` });
+  assert.equal(reconciled.status, 200);
+  assert.equal(reconciled.body.taskId, receipt.taskId);
+  assert.equal(h.getCreateCalls(), 1);
+});
 
 test('end-to-end dispatch route flow: prepare, dispatch, readback, result, followup, cancel, and minimal #247 correlation persistence', async () => {
   const h = makeHarness({ dispatchEnabled: true });
@@ -1606,6 +1703,48 @@ for (const kv of ['synchronous', 'asynchronous']) {
   });
 }
 
+test('the first 404 keeps the original request discoverable after access returns and the Host restarts (#484)', async () => {
+  const storage = createMemoryStorage();
+  const backend = { tasksByRequest: new Map(), tasksById: new Map() };
+  const reconcile = (host) => invokeRoute(host, {
+    method: 'POST', path: `${API_PREFIX}/tasks/reconcile`, headers: mutationHeaders(),
+  });
+  const first = makeHarness({
+    storage,
+    backend,
+    lookupByRequest: async () => { throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Task currently inaccessible'); },
+  });
+
+  await first.host.open();
+  let requestId;
+  try {
+    requestId = await submitUnknownTask(first);
+    assert.equal(first.getCreateCalls(), 1);
+    assert.ok(backend.tasksByRequest.has(requestId));
+    const denied = await reconcile(first.host);
+    assert.equal(denied.status, 200);
+    assert.deepEqual(denied.body, { reconciled: [], notFound: [requestId], stillPending: [] });
+    const pending = await invokeRoute(first.host, { path: `${API_PREFIX}/tasks/pending` });
+    assert.deepEqual(pending.body.items.map((item) => [item.requestId, item.status]), [[requestId, 'not_found']]);
+    assert.equal(Object.hasOwn(pending.body.items[0], 'taskId'), false);
+  } finally {
+    await first.host.close();
+  }
+
+  const restarted = makeHarness({ storage, backend, dispatchEnabled: false });
+  await restarted.host.open();
+  try {
+    const recovered = await reconcile(restarted.host);
+    assert.equal(recovered.status, 200);
+    assert.deepEqual(recovered.body.reconciled.map((item) => [item.requestId, item.taskId]), [[requestId, 'task-lost-1']]);
+    assert.deepEqual((await invokeRoute(restarted.host, { path: `${API_PREFIX}/tasks/pending` })).body.items, []);
+    assert.equal(restarted.getCreateCalls(), 0);
+    assert.equal(backend.tasksByRequest.size, 1);
+  } finally {
+    await restarted.host.close();
+  }
+});
+
 test('an authoritative success after a settled 404 reopens recovery if its acceptance write fails (#484)', async () => {
   let failAcceptanceWrite = true;
   let failCorrelationRead = false;
@@ -1624,7 +1763,7 @@ test('an authoritative success after a settled 404 reopens recovery if its accep
   const h = makeHarness({
     storage,
     lookupByRequest: async ({ requestId }) => {
-      if (++lookupCount === 1) throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Task unavailable');
+      if (++lookupCount <= 2) throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Task unavailable');
       return { taskId: 'task-accepted', requestId, status: 'running' };
     },
   });
@@ -1640,7 +1779,13 @@ test('an authoritative success after a settled 404 reopens recovery if its accep
     const notFound = await batch();
     assert.equal(notFound.status, 200);
     assert.deepEqual(notFound.body, { reconciled: [], notFound: [requestId], stillPending: [] });
+    const confirmed = await batch();
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(confirmed.body, notFound.body);
     assert.deepEqual((await pending()).body.items, []);
+    const exhausted = await batch();
+    assert.deepEqual(exhausted.body, { reconciled: [], notFound: [], stillPending: [] });
+    assert.equal(lookupCount, 2);
 
     const manual = () => invokeRoute(h.host, { path: `${API_PREFIX}/tasks/by-request/${requestId}` });
     failIndexWrite = true;
@@ -1655,12 +1800,12 @@ test('an authoritative success after a settled 404 reopens recovery if its accep
     assert.equal(definitive.body.taskId, 'task-accepted');
     assert.equal(definitive.body.correlation, null);
     failCorrelationRead = false;
-    assert.deepEqual((await pending()).body.items.map(({ requestId, status }) => [requestId, status]), [[requestId, 'unknown']]);
+    assert.deepEqual((await pending()).body.items.map(({ requestId, status }) => [requestId, status]), [[requestId, 'not_found']]);
 
     const late = await manual();
     assert.equal(late.status, 200);
     assert.equal(late.body.taskId, 'task-accepted');
-    assert.deepEqual((await pending()).body.items.map(({ requestId, status }) => [requestId, status]), [[requestId, 'unknown']]);
+    assert.deepEqual((await pending()).body.items.map(({ requestId, status }) => [requestId, status]), [[requestId, 'not_found']]);
 
     failAcceptanceWrite = false;
     const recovered = await batch();
@@ -1683,7 +1828,7 @@ for (const indexFault of ['write failure', 'capacity']) {
     const h = makeHarness({
       storage,
       lookupByRequest: async ({ requestId }) => {
-        if (++lookupCount === 1) throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Task unavailable');
+        if (++lookupCount <= 2) throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Task unavailable');
         return { taskId: 'task-recovered', requestId, status: 'completed' };
       },
     });
@@ -1691,6 +1836,7 @@ for (const indexFault of ['write failure', 'capacity']) {
     try {
       const requestId = await submitUnknownTask(h);
       const manual = () => invokeRoute(h.host, { path: `${API_PREFIX}/tasks/by-request/${requestId}` });
+      assert.equal((await manual()).status, 404);
       assert.equal((await manual()).status, 404);
       const index = storage.domains.get('forge_experts_requests').get('pending_index');
       const [scopeKey] = index.keys();
