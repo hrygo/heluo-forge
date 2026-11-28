@@ -7,12 +7,13 @@
  * the plugin brand can never drift apart.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
@@ -604,6 +605,13 @@ test('安装器直接解到安装目录：覆盖宏落在定义它的 include �
   assert.equal(macro.includes('SetOutPath "$INSTDIR"'), true, 'into the installation directory');
   for (const gone of ['7z-out', 'CopyFiles', 'RMDir']) assert.equal(macro.includes(gone), false, `${gone} is the stock way: extract beside, then copy`);
   assert.equal(macro.trimEnd().endsWith('!macroend'), true);
+  // The plugin reports nothing: it pushes no result and sets no error flag, so nothing is read off the stack. A Pop would take an
+  // unrelated value. The error flag is read as the stock macro reads it, and the outcome is what tells.
+  assert.equal(/\bPop\b/u.test(macro), false, 'nothing is popped after the plugin call');
+  assert.equal(macro.includes('ClearErrors'), true, 'the error flag is cleared before the call');
+  assert.equal(macro.includes('${if} ${Errors}'), true, 'and read after it');
+  assert.equal(macro.includes('${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"'), true, 'the application has to be on disk afterwards');
+  assert.equal(macro.includes('${FileExists} "$INSTDIR\\resources\\app.asar"'), true, 'and so has the archive its code lives in');
 
   const adapted = adaptInstallSection(stockTemplates().section).split('\n');
   assert.equal(adapted[0], '!include installer.nsh', 'the include that defines the stock macro stays first');
@@ -661,7 +669,7 @@ test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过
   const environment = { PATH: '/usr/bin' };
   assert.deepEqual(builderLaunch('win', '/out', environment, '/preload.mjs'), {
     env: { PATH: '/usr/bin', ELECTRON_BUILDER_7Z_FILTER: 'BCJ', HELUO_NSIS_DIRECT_EXTRACT: installerReceiptPath('/out') },
-    preload: ['--import', '/preload.mjs'],
+    preload: ['--import', pathToFileURL('/preload.mjs').href],
   });
   assert.equal(installerReceiptPath('/out'), '/out/installer-direct-extract.json');
   assert.deepEqual(environment, { PATH: '/usr/bin' }, 'the environment it starts from is not modified');
@@ -709,4 +717,22 @@ test('预加载在真实的 electron-builder 上装得上：包一层、装两�
   assert.equal(NsisTarget.prototype.computeFinalScript, wrapper, 'the method electron-builder calls is the wrapper');
   assert.equal(installDirectExtraction({ builderEntry: entry, receipt }), wrapper, 'a second load wraps nothing more');
   assert.equal(existsSync(receipt), false, 'the receipt says a script was redirected: none was assembled here');
+});
+
+test('预加载参数是 Node 认得的形式：按 Windows 目标算出的 --import 参数真实启动一个 Node，预加载模块确实被加载', (t) => {
+  // `--import` takes a specifier: a path that starts with a drive letter would read as a URL scheme, so the argument is a file URL.
+  // A drive letter cannot be had on every platform; what is checked here is the form of the argument and that Node loads it.
+  const root = temp(t);
+  const marker = join(root, 'loaded.txt');
+  const preload = join(root, 'preloads with spaces', 'preload.mjs');
+  mkdirSync(dirname(preload), { recursive: true });
+  writeFileSync(preload, `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'loaded');\n`);
+  const launch = builderLaunch('win', join(root, 'out'), {}, preload);
+  assert.deepEqual(launch.preload.slice(0, 1), ['--import']);
+  assert.match(launch.preload[1], /^file:/u, 'the preload is a file URL, whatever its path starts with');
+  const run = spawnSync(process.execPath, [...launch.preload, '--eval', ''], { env: launch.env, encoding: 'utf8' });
+  assert.equal(run.status, 0, `node starts with the preload: ${run.stderr}`);
+  assert.equal(readFileSync(marker, 'utf8'), 'loaded', 'the preload module ran');
+  // The launch never passes the bare path, which is what a drive letter would break on.
+  assert.equal(launch.preload.includes(preload), false);
 });

@@ -34,7 +34,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ASAR_UNPACK, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from './lib/desktop-payload.mjs';
 import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
@@ -308,13 +308,14 @@ export function installerReceiptPath(outputDir) {
  * @param {string} outputDir the build's output directory
  * @param {NodeJS.ProcessEnv} environment the environment to start from; not modified
  * @param {string} preload the module to preload, `scripts/lib/desktop-nsis-direct-extract.mjs`
- * @returns {{env: NodeJS.ProcessEnv, preload: string[]}} the environment and the arguments that go before electron-builder's entry
+ * @returns {{env: NodeJS.ProcessEnv, preload: string[]}} the environment and the arguments that go before electron-builder's entry;
+ *   the preload is one of them as a `file:` URL, since `--import` takes a specifier and a Windows drive letter would read as its scheme
  */
 export function builderLaunch(target, outputDir, environment = process.env, preload = DEFAULT_DIRECT_EXTRACT) {
   if (target !== 'win') return { env: environment, preload: [] };
   return {
     env: { ...environment, ELECTRON_BUILDER_7Z_FILTER: 'BCJ', HELUO_NSIS_DIRECT_EXTRACT: installerReceiptPath(outputDir) },
-    preload: ['--import', preload],
+    preload: ['--import', pathToFileURL(preload).href],
   };
 }
 

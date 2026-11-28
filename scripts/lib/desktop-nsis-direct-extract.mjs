@@ -11,6 +11,17 @@
  * did; upstream's desktop installer replaces the same macro for a directory it
  * renames into place.
  *
+ * What the plugin reports: nothing. `Nsis7z::Extract` takes the archive path
+ * off the stack, extracts into the output directory and discards the result of
+ * the extraction: it pushes nothing onto the stack and sets no error flag (its
+ * `Extract` ignores what `DoExtract` returns; the stock macro relies on that
+ * when it pops, after the call, the output directory it pushed before it). So
+ * there is no plugin result to read. The error flag is read the way the stock
+ * macro reads it, and the outcome is what tells: the application's executable
+ * and the archive its code lives in have to be on disk afterwards. An
+ * extraction that stops half way is not detected by this, as it is not by the
+ * stock flow either.
+ *
  * This module is preloaded into the electron-builder process
  * (`node --import <this file> <electron-builder> …`) by
  * `scripts/build-desktop-installer.mjs`, for the Windows target only. It wraps
@@ -62,14 +73,21 @@ function replaceOnce(text, before, after, where) {
 export function directExtractMacro() {
   return [
     '; Each file is written once: straight into the installation directory, not extracted under the plugins directory and copied from there.',
+    '; The plugin reports nothing, so there is no result to read: the error flag is read as the stock macro reads it, and the outcome is what is checked.',
     '!macroundef extractUsing7za',
     '!macro extractUsing7za FILE',
     '  ClearErrors',
     '  SetOutPath "$INSTDIR"',
     '  Nsis7z::Extract "${FILE}"',
-    '  Pop $R0',
-    '  ${if} $R0 != 0',
-    '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)$\\n$R0" /SD IDOK',
+    '  ${if} ${Errors}',
+    '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK',
+    '    SetErrorLevel 2',
+    '    Quit',
+    '  ${endif}',
+    '  ; What the package holds has to be on disk: the application, and the archive its code lives in.',
+    '  ${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"',
+    '  ${orifnot} ${FileExists} "$INSTDIR\\resources\\app.asar"',
+    '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK',
     '    SetErrorLevel 2',
     '    Quit',
     '  ${endif}',
@@ -141,7 +159,7 @@ export function withDirectExtraction(script, { templates, directory }) {
 /** Write the receipt: the extraction was redirected in a script electron-builder assembled. */
 export function writeInstallerReceipt(path) {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ schema: RECEIPT_SCHEMA, extraction: 'direct', stockMacro: 'extractUsing7za', destination: '$INSTDIR' }, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify({ schema: RECEIPT_SCHEMA, extraction: 'direct', stockMacro: 'extractUsing7za', destination: '$INSTDIR', outcome: ['${APP_EXECUTABLE_FILENAME}', 'resources/app.asar'] }, null, 2)}\n`);
 }
 
 /**
