@@ -435,7 +435,7 @@ test('Stage C4-C default-off fail-closed: apply() with default config disables m
   }
 });
 
-test('Stage C4-C cross-package IAM + Policy + Experts E2E: real forge-policy deny/allow/unload, real RFC 8693 token exchange, pre-step guard, and synthesis envelope', async () => {
+test('Stage C4-C IAM + Policy + Experts E2E: RFC 8693 exchange, content-aware egress, policy unload, pre-step guard, and synthesis envelope', async () => {
   const storage = createMemoryStorage();
   const backend = createMockDelegraBackend();
   const iam = await createSignedInIam({ fetchImpl: backend.fetchImpl });
@@ -523,14 +523,14 @@ test('Stage C4-C cross-package IAM + Policy + Experts E2E: real forge-policy den
     assert.equal(deniedOutOfScope.body.error.code, 'EXPERT_POLICY_DENIED');
     assert.equal(backend.getCreateTaskCalls(), 0, 'generic out-of-scope policy fallback must never authorize expert egress');
 
-    // 3. Explicit egress policy authorization -> full prestep + tool bridge + RFC 8693 E2E succeeds.
-    // Note: @heluo/forge-policy uses a closed builtin write-action catalog (catalog.mjs:166) where
-    // `expert.dispatch` is unregistered and always returns `rule: 'out-of-scope'` (fail-closed above).
-    // This PR stays scoped to @heluo/forge-experts without modifying @heluo/forge-policy, so explicit
-    // allow + unload fail-closed is exercised via the host `forgePolicy.decideEgress` egress gate.
+    // Exercise the explicit host egress port with a synthetic content-aware provider.
+    let egressInput;
     disposePolicy();
     disposePolicy = host.ctx.provide('forgePolicy', {
-      decideEgress: async () => ({ decision: 'allow', reason: 'explicit-expert-egress-grant' }),
+      decideEgress: async (params) => {
+        egressInput = params;
+        return { decision: params.taskText === 'Analyze Q4 margins' ? 'allow' : 'deny' };
+      },
     });
 
     const sel2 = await host.invokeHttp({
@@ -570,6 +570,10 @@ test('Stage C4-C cross-package IAM + Policy + Experts E2E: real forge-policy den
     assert.equal(dispatched.completed, false);
     assert.equal(dispatched.taskId, 'task-e2e-1');
     assert.equal(backend.getCreateTaskCalls(), 1);
+    assert.equal(egressInput.action, 'expert.dispatch');
+    assert.equal(egressInput.expertId, 'exp-fin-1');
+    assert.equal(egressInput.taskText, 'Analyze Q4 margins');
+    assert.deepEqual(egressInput.reuseRefs, []);
     assert.ok(backend.exchangeCalls.length >= 3);
     assert.equal(backend.exchangeCalls[0].grantType, TOKEN_EXCHANGE_GRANT_TYPE);
     assert.equal(backend.exchangeCalls[0].scope, 'employee:experts org:org-alpha');
@@ -601,7 +605,7 @@ test('Stage C4-C cross-package IAM + Policy + Experts E2E: real forge-policy den
     assert.ok(!serializedAll.includes('iam-subject-secret-e2e'));
     assert.ok(!serializedAll.includes(backend.exchangedToken));
 
-    // 3. Unloading real @heluo/forge-policy immediately fails closed on next dispatch.
+    // Removing the explicit egress service restores fail-closed dispatch.
     disposePolicy();
     const sel3 = await host.invokeHttp({
       method: 'POST',
@@ -724,53 +728,56 @@ for (const failure of ['wire drop', 'internal server error', 'unverifiable recei
     verifyUnknownAcceptanceRecovery(t, failure));
 }
 
-test('Stage C4-C policy.decide unknown verdict string fails closed as EXPERT_POLICY_DENIED (#484)', async () => {
-  const storage = createMemoryStorage();
-  const backend = createMockDelegraBackend();
-  const iam = await createSignedInIam({ fetchImpl: backend.fetchImpl });
-  const host = createSyntheticCordisHost({ storage, iam });
+for (const verdict of ['audit', 'allow', 'confirm']) {
+  test(`Stage C4-C generic policy.decide ${verdict} cannot authorize expert egress (#484)`, async () => {
+    const storage = createMemoryStorage();
+    const backend = createMockDelegraBackend();
+    const iam = await createSignedInIam({ fetchImpl: backend.fetchImpl });
+    const host = createSyntheticCordisHost({ storage, iam });
 
-  try {
-    // Provide a custom policy service returning an unrecognized verdict string ('audit').
-    host.ctx.provide('policy', {
-      decide: () => ({ action: 'audit', reason: 'unexpected-verdict' }),
-    });
-    await applyExperts(host.ctx, {
-      managementEnabled: true,
-      dispatchEnabled: true,
-      delegraTarget: 'delegra',
-      delegraOrgId: 'org-alpha',
-      resolveSessionScope: async () => ({ delegationScope: 'proj-fin' }),
-    });
+    try {
+      host.ctx.provide('policy', { decide: () => ({ action: verdict, rule: 'expert-action' }) });
+      await applyExperts(host.ctx, {
+        managementEnabled: true,
+        dispatchEnabled: true,
+        delegraTarget: 'delegra',
+        delegraOrgId: 'org-alpha',
+        resolveSessionScope: async () => ({ delegationScope: 'proj-fin' }),
+      });
 
-    const cat = await host.invokeHttp({ path: `${API_PREFIX}/catalog?view=callable` });
-    await host.invokeHttp({
-      method: 'PUT',
-      path: `${API_PREFIX}/preferences/exp-fin-1`,
-      headers: mutationHeaders(),
-      body: { enabled: true, editToken: cat.body.items[0].preference.editToken },
-    });
-    const mentions = await host.invokeHttp({ path: `${API_PREFIX}/mentions?sessionId=sess-e2e-3` });
-    const sel = await host.invokeHttp({
-      method: 'POST',
-      path: `${API_PREFIX}/selections`,
-      headers: mutationHeaders(),
-      body: { expertId: 'exp-fin-1', sessionId: 'sess-e2e-3', scopeEpoch: mentions.body.scopeEpoch, taskText: 'Unknown verdict test' },
-    });
-    const res = await host.invokeHttp({
-      method: 'POST',
-      path: `${API_PREFIX}/tasks`,
-      headers: mutationHeaders(),
-      body: { selectionToken: sel.body.selectionToken, sessionId: 'sess-e2e-3', taskText: 'Unknown verdict test' },
-    });
-    assert.equal(res.status, 403);
-    assert.equal(res.body.error.code, 'EXPERT_POLICY_DENIED');
-    assert.equal(backend.getCreateTaskCalls(), 0);
-  } finally {
-    await host.disposeAll();
-    await iam.dispose();
-  }
-});
+      const cat = await host.invokeHttp({ path: `${API_PREFIX}/catalog?view=callable` });
+      const enabled = await host.invokeHttp({
+        method: 'PUT',
+        path: `${API_PREFIX}/preferences/exp-fin-1`,
+        headers: mutationHeaders(),
+        body: { enabled: true, editToken: cat.body.items[0].preference.editToken },
+      });
+      assert.equal(enabled.status, 200);
+      const sessionId = 'sess-e2e-3';
+      const taskText = 'Verify expert egress policy';
+      const mentions = await host.invokeHttp({ path: `${API_PREFIX}/mentions?sessionId=${sessionId}` });
+      const sel = await host.invokeHttp({
+        method: 'POST',
+        path: `${API_PREFIX}/selections`,
+        headers: mutationHeaders(),
+        body: { expertId: 'exp-fin-1', sessionId, scopeEpoch: mentions.body.scopeEpoch, taskText },
+      });
+      assert.equal(sel.status, 201);
+      const res = await host.invokeHttp({
+        method: 'POST',
+        path: `${API_PREFIX}/tasks`,
+        headers: mutationHeaders(),
+        body: { selectionToken: sel.body.selectionToken, sessionId, taskText },
+      });
+      assert.equal(backend.getCreateTaskCalls(), 0);
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error.code, 'EXPERT_POLICY_DENIED');
+    } finally {
+      await host.disposeAll();
+      await iam.dispose();
+    }
+  });
+}
 
 test('Stage C4-C contradictory IAM session (state: ready with signedIn: false) fails closed as EXPERT_UNAUTHENTICATED (#484)', async () => {
   const storage = createMemoryStorage();

@@ -21,10 +21,6 @@ export const name = 'forge-experts';
 // "required", so the plugin never activates.
 export const inject = ['webServer', 'connection', 'storageDomain', 'iam'];
 
-// Contract constants for @heluo/forge-policy `policy.decide()` responses.
-const FORGE_POLICY_OUT_OF_SCOPE_RULE = 'out-of-scope';
-const ALLOWED_POLICY_DECISIONS = Object.freeze(['allow', 'confirm']);
-
 function readService(ctx, serviceName) {
   try {
     return typeof ctx?.get === 'function' ? ctx.get(serviceName) : ctx?.[serviceName];
@@ -135,6 +131,7 @@ export function createExpertsHost(ports) {
     assertScopeCurrent: (epoch, expectedScope) => scope.assertCurrent(epoch, expectedScope),
     assertIamIdentityCurrent: (epoch, expectedScope) => scope.assertIamIdentityCurrent(epoch, expectedScope),
     consumeSelection: (params) => selection.consume(params),
+    runBoundDelegation: (token, send) => prestep.runBoundDelegation(token, send),
     runInPreferenceBoundary: (fn) => preferences.runSerialized(fn),
     listConfirmedEnabled: (params) => preferences.listConfirmedEnabled(params),
     isPreferencePending: (params) => preferences.isPending(params),
@@ -308,40 +305,9 @@ export async function apply(ctx, config = {}) {
   const evaluatePolicy = typeof config?.evaluatePolicy === 'function'
     ? config.evaluatePolicy
     : async (params) => {
-      const customPolicy = readService(ctx, 'forgePolicy');
-      if (customPolicy && typeof customPolicy.decideEgress === 'function') {
-        return customPolicy.decideEgress(params);
-      }
-      const policy = readService(ctx, 'policy');
-      if (policy && typeof policy.decide === 'function') {
-        let verdict;
-        try {
-          verdict = await policy.decide({
-            action: params.action,
-            target: params.expertId ?? params.taskId ?? 'expert',
-          });
-        } catch (error) {
-          if (error instanceof ExpertsError) throw error;
-          if (typeof ctx.logger?.warn === 'function') {
-            ctx.logger.warn('[forge-experts] policy.decide threw; failing closed', error?.message ?? String(error));
-          }
-          throw new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress check failed closed');
-        }
-        // Never treat generic forge-policy 'out-of-scope' fallback as explicit expert egress authorization.
-        if (verdict?.rule === FORGE_POLICY_OUT_OF_SCOPE_RULE) {
-          return {
-            decision: 'deny',
-            reason: 'Action is out-of-scope in Forge Policy catalog; explicit egress policy is required',
-          };
-        }
-        const rawDecision = verdict?.action ?? verdict?.decision;
-        // Fail-closed allowlist: only explicit 'allow' or 'confirm' passes through; any other value becomes 'deny'.
-        const decision = ALLOWED_POLICY_DECISIONS.includes(rawDecision) ? rawDecision : 'deny';
-        return {
-          decision,
-          reason: verdict?.reason,
-          ...(decision === 'confirm' ? { confirmationScope: params.action } : {}),
-        };
+      const egressPolicy = readService(ctx, 'forgePolicy');
+      if (egressPolicy && typeof egressPolicy.decideEgress === 'function') {
+        return egressPolicy.decideEgress(params);
       }
       if (typeof ctx.logger?.warn === 'function') {
         ctx.logger.warn('[forge-experts] no egress policy configured; dispatch fail-closed');

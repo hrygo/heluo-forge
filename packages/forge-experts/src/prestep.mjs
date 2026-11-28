@@ -133,6 +133,7 @@ export function createPreStepGuard(ports) {
       draftDigest: entry.draftDigest ?? null,
       draftRecoveryId: entry.draftRecoveryId,
       draft: entry.draft,
+      delegateAttempt: entry.delegateAttempt,
     });
     while (expiredAttemptedTurns.size > maxActiveTurns) {
       const oldest = expiredAttemptedTurns.keys().next().value;
@@ -153,7 +154,7 @@ export function createPreStepGuard(ports) {
         if (entry?.selectionToken) {
           try { ports.discardSelection?.(entry.selectionToken); } catch { /* best effort */ }
         }
-        if (entry.delegateAttempted) {
+        if (entry.delegateAttempt) {
           rememberExpiredAttempted(id, entry);
           emitTurnFinalized(entry, {
             status: 'acceptance_unknown',
@@ -307,7 +308,8 @@ export function createPreStepGuard(ports) {
       draftDigest: binding.draftDigest ?? null,
       draftRecoveryId,
       draft,
-      delegateAttempted: false,
+      delegateClaimed: false,
+      delegateAttempt: null,
       createdAt,
       expiresAt: createdAt + turnTtlMs,
     });
@@ -349,15 +351,39 @@ export function createPreStepGuard(ports) {
     if (isNonEmptyString(toolInput.sessionId) && toolInput.sessionId.trim() !== turn.sessionId) {
       throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Delegate tool call sessionId does not match bound user session');
     }
-    turn.delegateAttempted = true;
+    if (turn.delegateClaimed || turn.delegateAttempt) {
+      throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert delegation was already claimed for this turn');
+    }
+    turn.delegateClaimed = true;
     return Object.freeze({ allowed: true, expertId: turn.expertId });
+  }
+
+  // Called immediately before token consumption by both the tool and HTTP dispatch entrances.
+  async function runBoundDelegation(selectionToken, send) {
+    pruneExpiredTurns();
+    const turn = activeTurns.get(activeTokens.get(selectionToken));
+    if (!turn) return send();
+    if (turn.delegateAttempt) {
+      throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert delegation already started for this turn');
+    }
+
+    const attempt = { taskId: null, errorCode: null };
+    turn.delegateAttempt = attempt;
+    try {
+      const receipt = await send();
+      attempt.taskId = receipt?.taskId;
+      return receipt;
+    } catch (error) {
+      attempt.errorCode = error instanceof ExpertsError ? error.code : 'EXPERT_INTERNAL_ERROR';
+      throw error;
+    }
   }
 
   /**
    * Finalizes a bound turn after main-assistant execution:
-   * - If delegation succeeded (`delegatedTaskId`), clears the turn without preserving draft.
-   * - If the tool passed the guard and its outcome is missing or unclassified, acceptance stays unknown.
-   * - If the model never invoked `forge_experts.delegate`, discards the unused single-use
+   * - Once dispatch starts, settles against that attempt's own receipt or error.
+   * - If the attempt's outcome is missing or unclassified, acceptance stays unknown.
+   * - If dispatch never starts, discards the unused single-use
    *   `selectionToken` (preventing replay), marks `expertParticipated: false, completed: false`,
    *   and returns `preserveDraft: true` with the original draft and an explicit notice (#245/#247).
    */
@@ -380,7 +406,9 @@ export function createPreStepGuard(ports) {
       try { ports.discardSelection?.(turn.selectionToken); } catch { /* best effort */ }
     }
 
-    if (isNonEmptyString(delegatedTaskId)) {
+    const attempt = turn.delegateAttempt;
+    const taskId = attempt ? attempt.taskId : delegatedTaskId;
+    if (isNonEmptyString(taskId)) {
       emitTurnFinalized(turn, {
         status: 'delegated',
         preserveDraft: false,
@@ -389,17 +417,18 @@ export function createPreStepGuard(ports) {
         status: 'delegated',
         expertParticipated: true,
         completed: false,
-        taskId: delegatedTaskId.trim(),
+        taskId: taskId.trim(),
         expertId: turn.expertId,
         sessionId: turn.sessionId,
         preserveDraft: false,
       });
     }
 
-    const errorCode = error instanceof ExpertsError ? error.code : null;
-    const wasAttempted = Boolean(expiredAttempted) || turn.delegateAttempted === true;
+    const errorCode = attempt
+      ? attempt.errorCode
+      : (error instanceof ExpertsError ? error.code : error ? 'EXPERT_INTERNAL_ERROR' : null);
     const outcomeUnclassified = errorCode === null || errorCode === 'EXPERT_INTERNAL_ERROR';
-    if (errorCode === 'EXPERT_ACCEPTANCE_UNKNOWN' || (wasAttempted && outcomeUnclassified)) {
+    if (errorCode === 'EXPERT_ACCEPTANCE_UNKNOWN' || (attempt && outcomeUnclassified)) {
       const unknownOutcome = Object.freeze({
         status: 'acceptance_unknown',
         code: 'EXPERT_ACCEPTANCE_UNKNOWN',
@@ -421,10 +450,10 @@ export function createPreStepGuard(ports) {
       return unknownOutcome;
     }
 
-    const outcome = error
+    const outcome = errorCode
       ? Object.freeze({
         status: 'failed',
-        code: errorCode ?? 'EXPERT_INTERNAL_ERROR',
+        code: errorCode,
         expertParticipated: false,
         completed: false,
         expertId: turn.expertId,
@@ -452,6 +481,7 @@ export function createPreStepGuard(ports) {
   return Object.freeze({
     prepareTurn,
     beforeToolCall,
+    runBoundDelegation,
     finalizeTurn,
     listRecentFinalized,
     clear,

@@ -329,12 +329,16 @@ test('active turns are never evicted by capacity; expired turns are pruned by TT
   );
 
   // An attempted turn without a receipt emits only non-sensitive pending outcome metadata.
+  const reply = Promise.withResolvers();
+  const dispatch = prestep.runBoundDelegation(p1.selectionToken, () => reply.promise);
   const f1 = prestep.finalizeTurn({ turnId: t1.turnId });
   assert.equal(f1.status, 'acceptance_unknown');
   assert.equal(finalizedEvents.length, 1);
   assert.equal(finalizedEvents[0].sessionId, 'sess-1');
   assert.equal(finalizedEvents[0].preserveDraft, false);
   assert.equal(Object.hasOwn(finalizedEvents[0], 'draft'), false, 'SSE metadata must not broadcast raw draft text');
+  reply.resolve({ taskId: 'late-task' });
+  await dispatch;
 
   // After TTL expires, an unfinalized turn is automatically pruned and frees capacity.
   const t3 = await prestep.prepareTurn({ sessionId: 'sess-2', selectionToken: p2.selectionToken, taskText: 'Second task', draftVersion: 1 });
@@ -423,6 +427,8 @@ test('delegated turn finalizing past TTL preserves delegatedTaskId and never pro
     toolInput: { selectionToken: prep.selectionToken, expertId: 'exp-fin-1', sessionId: 'sess-ttl' },
   });
   assert.equal(guard.allowed, true);
+  const reply = Promise.withResolvers();
+  const dispatch = prestep.runBoundDelegation(prep.selectionToken, () => reply.promise);
 
   // Clock advances past TTL and background pruning runs before finalizeTurn arrives.
   clock += 15_000;
@@ -432,8 +438,12 @@ test('delegated turn finalizing past TTL preserves delegatedTaskId and never pro
   assert.equal(events[0].preserveDraft, false, 'attempted delegation past TTL must not restore draft for blind resend');
   assert.doesNotMatch(events[0].notice, /未发起远端任务/u);
 
-  // Late finalizeTurn carrying delegatedTaskId still resolves as delegated instead of unbound.
-  const outcome = prestep.finalizeTurn({ turnId: turn.turnId, delegatedTaskId: 'task-late-42' });
+  reply.resolve({ taskId: 'task-late-42' });
+  await dispatch;
+  // The first receipt settles the turn even if the host reports another tool's error.
+  const outcome = prestep.finalizeTurn({
+    turnId: turn.turnId, error: new ExpertsError('EXPERT_SELECTION_INVALID', 'Duplicate call'),
+  });
   assert.equal(outcome.status, 'delegated');
   assert.equal(outcome.expertParticipated, true);
   assert.equal(outcome.taskId, 'task-late-42');
@@ -456,6 +466,12 @@ for (const [name, error] of [
     const turn = await h.prestep.prepareTurn(input);
     const guard = h.prestep.beforeToolCall({ turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput: input });
     assert.equal(guard.allowed, true);
+    const reply = Promise.withResolvers();
+    const dispatch = h.prestep.runBoundDelegation(selection.selectionToken, () => reply.promise);
+    if (error) {
+      reply.reject(error);
+      await assert.rejects(dispatch, (actual) => actual === error);
+    }
 
     const outcome = h.prestep.finalizeTurn({ turnId: turn.turnId, error });
     assert.equal(outcome.status, 'acceptance_unknown');
@@ -470,6 +486,10 @@ for (const [name, error] of [
     assert.equal(h.prestep.listRecentFinalized(h.getScope())[0].status, outcome.status);
     assert.equal(h.prestep.finalizeTurn({ turnId: turn.turnId }).status, 'unbound');
     assert.equal(events.length, 1);
+    if (!error) {
+      reply.resolve({ taskId: 'late-task' });
+      await dispatch;
+    }
   });
 }
 
@@ -484,6 +504,8 @@ test('late definite denial restores the original draft after a recent-turn poll 
   const turn = await h.prestep.prepareTurn(turnInput);
   assert.equal(turn.allowed, true);
   h.prestep.beforeToolCall({ turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput: turnInput });
+  const reply = Promise.withResolvers();
+  const dispatch = h.prestep.runBoundDelegation(selection.selectionToken, () => reply.promise);
 
   h.advanceTime(15_000);
   const scope = h.getScope();
@@ -494,10 +516,9 @@ test('late definite denial restores the original draft after a recent-turn poll 
   assert.equal('draft' in interim, false);
   const pendingAfterPrune = h.selection.pendingCount();
 
-  const outcome = h.prestep.finalizeTurn({
-    turnId: turn.turnId,
-    error: new ExpertsError('EXPERT_POLICY_DENIED', 'Policy rejected the transfer'),
-  });
+  reply.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Policy rejected the transfer'));
+  await assert.rejects(dispatch, { code: 'EXPERT_POLICY_DENIED' });
+  const outcome = h.prestep.finalizeTurn({ turnId: turn.turnId });
   assert.deepEqual(outcome, {
     status: 'failed',
     code: 'EXPERT_POLICY_DENIED',
@@ -545,6 +566,8 @@ for (const secondVersion of [7, 8]) {
     assert.equal(firstTurn.allowed, true);
     assert.equal(secondTurn.allowed, true);
     h.prestep.beforeToolCall({ turnId: firstTurn.turnId, toolName: 'forge_experts.delegate', toolInput: firstInput });
+    const reply = Promise.withResolvers();
+    const dispatch = h.prestep.runBoundDelegation(first.selectionToken, () => reply.promise);
 
     h.advanceTime(9_000);
     const skipped = h.prestep.finalizeTurn({ turnId: secondTurn.turnId });
@@ -555,10 +578,9 @@ for (const secondVersion of [7, 8]) {
     assert.deepEqual(interim.map((event) => event.status), ['model_did_not_delegate', 'acceptance_unknown']);
     assert.deepEqual(interim.map((event) => event.draftRecoveryId), [second.draftRecoveryId, first.draftRecoveryId]);
 
-    const denied = h.prestep.finalizeTurn({
-      turnId: firstTurn.turnId,
-      error: new ExpertsError('EXPERT_POLICY_DENIED', 'Policy rejected the transfer'),
-    });
+    reply.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Policy rejected the transfer'));
+    await assert.rejects(dispatch, { code: 'EXPERT_POLICY_DENIED' });
+    const denied = h.prestep.finalizeTurn({ turnId: firstTurn.turnId });
     assert.deepEqual(denied.draft, firstDraft);
     assert.equal(denied.preserveDraft, true);
 
@@ -641,20 +663,26 @@ test('finalizeTurn treats EXPERT_ACCEPTANCE_UNKNOWN and expired attempted turns 
   const p1 = await selection.prepare({ expertId: 'exp-fin-1', sessionId: 'sess-u1', scopeEpoch: 1, viewVersion: 1, taskText: 'Wire drop turn', draftVersion: 1 });
   const t1 = await prestep.prepareTurn({ sessionId: 'sess-u1', selectionToken: p1.selectionToken, taskText: 'Wire drop turn', draftVersion: 1 });
   prestep.beforeToolCall({ turnId: t1.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: p1.selectionToken, expertId: 'exp-fin-1', sessionId: 'sess-u1' } });
-  const out1 = prestep.finalizeTurn({ turnId: t1.turnId, error: new ExpertsError('EXPERT_ACCEPTANCE_UNKNOWN', 'timeout', { status: 503, retryable: true }) });
+  const timeout = new ExpertsError('EXPERT_ACCEPTANCE_UNKNOWN', 'timeout', { status: 503, retryable: true });
+  await assert.rejects(prestep.runBoundDelegation(p1.selectionToken, () => Promise.reject(timeout)), { code: timeout.code });
+  const out1 = prestep.finalizeTurn({ turnId: t1.turnId });
   assert.equal(out1.status, 'acceptance_unknown');
   assert.equal(out1.code, 'EXPERT_ACCEPTANCE_UNKNOWN');
   assert.equal(out1.preserveDraft, false);
   assert.equal('draft' in out1, false);
 
-  // 2. Direct finalizeTurn past TTL with delegateAttempted: true and no delegatedTaskId -> acceptance_unknown, preserveDraft: false
+  // 2. Direct finalizeTurn past TTL while dispatch is still awaiting a receipt.
   const p2 = await selection.prepare({ expertId: 'exp-fin-1', sessionId: 'sess-u2', scopeEpoch: 1, viewVersion: 1, taskText: 'Expired attempted turn', draftVersion: 1 });
   const t2 = await prestep.prepareTurn({ sessionId: 'sess-u2', selectionToken: p2.selectionToken, taskText: 'Expired attempted turn', draftVersion: 1 });
   prestep.beforeToolCall({ turnId: t2.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: p2.selectionToken, expertId: 'exp-fin-1', sessionId: 'sess-u2' } });
+  const pending = Promise.withResolvers();
+  const secondDispatch = prestep.runBoundDelegation(p2.selectionToken, () => pending.promise);
   clock += 15_000;
   const out2 = prestep.finalizeTurn({ turnId: t2.turnId });
   assert.equal(out2.status, 'acceptance_unknown');
   assert.equal(out2.preserveDraft, false);
+  pending.resolve({ taskId: 'late-task' });
+  await secondDispatch;
 
   // 3. listRecentFinalized returns Alice's recent finalized events without raw draft text, and isolates Bob's scope.
   const aliceRecent = prestep.listRecentFinalized(aliceScope);
@@ -667,9 +695,13 @@ test('finalizeTurn treats EXPERT_ACCEPTANCE_UNKNOWN and expired attempted turns 
   const p3 = await selection.prepare({ expertId: 'exp-fin-1', sessionId: 'sess-u3', scopeEpoch: 1, viewVersion: 1, taskText: 'Late wire drop', draftVersion: 1 });
   const t3 = await prestep.prepareTurn({ sessionId: 'sess-u3', selectionToken: p3.selectionToken, taskText: 'Late wire drop', draftVersion: 1 });
   prestep.beforeToolCall({ turnId: t3.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: p3.selectionToken } });
+  const lateReply = Promise.withResolvers();
+  const thirdDispatch = prestep.runBoundDelegation(p3.selectionToken, () => lateReply.promise);
   clock += 15_000;
   const recentBeforeLateResult = prestep.listRecentFinalized(aliceScope);
-  const out3 = prestep.finalizeTurn({ turnId: t3.turnId, error: new ExpertsError('EXPERT_ACCEPTANCE_UNKNOWN', 'timeout') });
+  lateReply.reject(timeout);
+  await assert.rejects(thirdDispatch, { code: timeout.code });
+  const out3 = prestep.finalizeTurn({ turnId: t3.turnId });
   assert.equal(out3.status, 'acceptance_unknown');
   assert.equal(out3.preserveDraft, false);
   assert.equal('draft' in out3, false);

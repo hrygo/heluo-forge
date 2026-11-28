@@ -448,21 +448,29 @@ window.__ModuleLoader__.load({
           || (operation.reconcileVersion !== reconcileVersionRef.current && !advancesTaskGeneration(current, patch));
       }
 
-      function clearDeniedResult(response) {
-        const taskNotFound = response?.status === 404 && resultCode(response) === 'EXPERT_TASK_NOT_FOUND';
-        if (!taskNotFound && response?.status !== 401 && response?.status !== 403) return false;
+      function clearResultAccess(notice) {
         resultAccessDeniedRef.current = true;
         resultAccessRevisionRef.current += 1;
         updateTask(taskRef.current);
         setRawExpanded(false);
-        setNotice(resultNotice(response));
+        setNotice(notice);
+      }
+
+      function clearDeniedResult(response) {
+        const taskNotFound = response?.status === 404 && resultCode(response) === 'EXPERT_TASK_NOT_FOUND';
+        if (!taskNotFound && response?.status !== 401 && response?.status !== 403) return false;
+        clearResultAccess(resultNotice(response));
         return true;
       }
 
       function applyNotFound() {
         const current = taskRef.current;
         if (current?.status === 'not_found') return false;
-        if (normalizeCardId(current?.taskId) && current.status !== 'unknown' && current.status !== 'pending_delivery') return false;
+        if (normalizeCardId(current?.taskId) && current.status !== 'unknown' && current.status !== 'pending_delivery') {
+          // A request-level denial has no run version. Clear the result while preserving known task state.
+          clearResultAccess(ERROR_NOTICE.EXPERT_TASK_NOT_FOUND);
+          return true;
+        }
         // A by-request 404 can be an ACL denial even after a follow-up was accepted.
         if (pendingFollowupRef.current) resultAccessDeniedRef.current = true;
         updateTask(mergeTaskGeneration(current, { status: 'not_found' }, { resetPreviousResult: true }));
