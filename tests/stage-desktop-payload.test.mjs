@@ -424,6 +424,31 @@ test('一方包各自嵌着的同版本依赖合并为一份，每个依赖方�
   assert.deepEqual(dedupeDshClosure(taken.modules).sharedDependencies, []);
   assert.equal(existsSync(join(taken.scope, 'dsh-agent', 'node_modules', 'zod')), true, "the scope's copy is left alone");
 
+  // A dependency that declares dependencies of its own resolves them beside whichever copy of itself is loaded:
+  // `with-peer` finds `left@1.0.0` beside its copy under each package, where the root holds `left@2.0.0`. Moving it
+  // would change what it resolves, so it is not shared, even though both packages pin it exactly.
+  const declaring = closure();
+  installedPackage(join(declaring.modules, 'left'), { name: 'left', version: '2.0.0' });
+  installedPackage(join(declaring.modules, 'with-peer'), { name: 'with-peer', version: '2.0.0' });
+  for (const name of ['dsh-agent', 'dsh-llm']) {
+    installedPackage(join(declaring.scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.2-test', dependencies: { zod: '4.6.6', 'with-peer': '1.0.0' } });
+    installedPackage(join(declaring.scope, name, 'node_modules', 'with-peer'), { name: 'with-peer', version: '1.0.0', peerDependencies: { left: '*' } });
+    installedPackage(join(declaring.scope, name, 'node_modules', 'left'), { name: 'left', version: '1.0.0' });
+  }
+  assert.deepEqual(dedupeDshClosure(declaring.modules).sharedDependencies, [{ name: 'zod', version: '4.6.6', copies: 3 }], 'zod, which declares nothing, is still shared');
+  for (const name of ['dsh-agent', 'dsh-llm']) {
+    const found = (from, wanted) => {
+      for (let dir = from; ; dir = dirname(dir)) {
+        const candidate = join(dir, 'node_modules', wanted, 'package.json');
+        if (existsSync(candidate)) return candidate;
+        if (dirname(dir) === dir) return null;
+      }
+    };
+    assert.equal(existsSync(join(declaring.scope, name, 'node_modules', 'with-peer')), true, `${name}'s copy of with-peer stays where it is`);
+    assert.equal(JSON.parse(readFileSync(found(join(declaring.scope, name, 'node_modules', 'with-peer'), 'left'), 'utf8')).version, '1.0.0', `${name}'s with-peer still resolves the left beside it`);
+  }
+  assert.equal(existsSync(join(declaring.scope, 'node_modules', 'with-peer')), false, 'nothing of with-peer sits at the scope');
+
   // A declaration that cannot be read is a declaration unknown: nothing is shared on a guess.
   const unreadable = closure();
   writeFileSync(join(unreadable.scope, 'dsh-llm', 'node_modules', 'zod', 'package.json'), '{ not json\n');
