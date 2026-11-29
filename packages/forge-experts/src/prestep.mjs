@@ -70,9 +70,14 @@ export function createPreStepGuard(ports) {
 
   const activeTurns = new Map();
   const activeTokens = new Map();
+  const pendingDelegations = new Map();
   const endedAttempts = new Map();
   const recentFinalized = new Map();
   let finalizedSeq = 0;
+
+  function isAtCapacity() {
+    return activeTurns.size + pendingDelegations.size >= maxActiveTurns;
+  }
 
   function emitTurnFinalized(turn, { status, code, preserveDraft, notice }) {
     const { scope, sessionId, expertId, draftDigest, draftRecoveryId } = turn;
@@ -124,9 +129,8 @@ export function createPreStepGuard(ports) {
     return Object.freeze(items);
   }
 
-  function rememberEndedAttempt(id, entry, hostFinalized = false) {
-    endedAttempts.delete(id);
-    endedAttempts.set(id, {
+  function snapshotEndedAttempt(entry, hostFinalized = false) {
+    return {
       scope: entry.scope ?? null,
       sessionId: entry.sessionId,
       expertId: entry.expertId,
@@ -135,7 +139,17 @@ export function createPreStepGuard(ports) {
       draft: entry.draft,
       delegateAttempt: entry.delegateAttempt,
       hostFinalized,
-    });
+    };
+  }
+
+  function rememberPendingDelegation(id, entry, hostFinalized = false) {
+    pendingDelegations.delete(id);
+    pendingDelegations.set(id, snapshotEndedAttempt(entry, hostFinalized));
+  }
+
+  function rememberEndedAttempt(id, entry, hostFinalized = false) {
+    endedAttempts.delete(id);
+    endedAttempts.set(id, snapshotEndedAttempt(entry, hostFinalized));
     while (endedAttempts.size > maxActiveTurns) {
       const oldest = endedAttempts.keys().next().value;
       if (oldest === undefined) break;
@@ -156,7 +170,11 @@ export function createPreStepGuard(ports) {
           try { ports.discardSelection?.(entry.selectionToken); } catch { /* best effort */ }
         }
         if (entry.delegateAttempt) {
-          rememberEndedAttempt(id, entry);
+          if (!entry.delegateAttempt.settled) {
+            rememberPendingDelegation(id, entry, false);
+          } else {
+            rememberEndedAttempt(id, entry, false);
+          }
           emitTurnFinalized(entry, {
             status: 'acceptance_unknown',
             code: 'EXPERT_ACCEPTANCE_UNKNOWN',
@@ -183,6 +201,7 @@ export function createPreStepGuard(ports) {
     }
     activeTurns.clear();
     activeTokens.clear();
+    pendingDelegations.clear();
     endedAttempts.clear();
     recentFinalized.clear();
   }
@@ -234,9 +253,9 @@ export function createPreStepGuard(ports) {
       });
     }
 
-    // Reclaim expired turns first; never evict a still-active in-flight turn by capacity.
+    // Reclaim expired turns first; never evict a still-active turn or unsettled delegation by capacity.
     pruneExpiredTurns();
-    if (activeTurns.size >= maxActiveTurns) {
+    if (isAtCapacity()) {
       return Object.freeze({
         allowed: false,
         expertBound: false,
@@ -287,6 +306,19 @@ export function createPreStepGuard(ports) {
         allowed: false,
         expertBound: false,
         code: 'EXPERT_SELECTION_INVALID',
+        preserveDraft: true,
+        draft,
+      });
+    }
+
+    // Re-check shared capacity at the post-await registration point so concurrent
+    // prepareTurn calls cannot exceed maxActiveTurns while awaiting resolveScope.
+    pruneExpiredTurns();
+    if (isAtCapacity()) {
+      return Object.freeze({
+        allowed: false,
+        expertBound: false,
+        code: 'EXPERT_RATE_LIMITED',
         preserveDraft: true,
         draft,
       });
@@ -381,10 +413,14 @@ export function createPreStepGuard(ports) {
       throw error;
     } finally {
       attempt.settled = true;
-      const ended = endedAttempts.get(turn.turnId);
-      if (ended?.delegateAttempt === attempt && ended.hostFinalized) {
-        endedAttempts.delete(turn.turnId);
-        settleTurn(ended, { unknownAlreadyPublished: true });
+      const pending = pendingDelegations.get(turn.turnId);
+      if (pending?.delegateAttempt === attempt) {
+        pendingDelegations.delete(turn.turnId);
+        if (pending.hostFinalized) {
+          settleTurn(pending, { unknownAlreadyPublished: true });
+        } else {
+          rememberEndedAttempt(turn.turnId, pending, false);
+        }
       }
     }
   }
@@ -404,9 +440,10 @@ export function createPreStepGuard(ports) {
     if (!cleanTurnId) {
       return Object.freeze({ status: 'unbound', expertParticipated: false, completed: false, preserveDraft: false });
     }
+    const pending = pendingDelegations.get(cleanTurnId);
     const ended = endedAttempts.get(cleanTurnId);
-    const turn = activeTurns.get(cleanTurnId) ?? ended;
-    if (!turn || ended?.hostFinalized) {
+    const turn = activeTurns.get(cleanTurnId) ?? pending ?? ended;
+    if (!turn || pending?.hostFinalized || ended?.hostFinalized) {
       return Object.freeze({ status: 'unbound', expertParticipated: false, completed: false, preserveDraft: false });
     }
     activeTurns.delete(cleanTurnId);
@@ -417,11 +454,13 @@ export function createPreStepGuard(ports) {
     }
 
     if (turn.delegateAttempt && !turn.delegateAttempt.settled) {
-      rememberEndedAttempt(cleanTurnId, turn, true);
+      rememberPendingDelegation(cleanTurnId, turn, true);
+      endedAttempts.delete(cleanTurnId);
     } else {
+      pendingDelegations.delete(cleanTurnId);
       endedAttempts.delete(cleanTurnId);
     }
-    return settleTurn(turn, { delegatedTaskId, error, unknownAlreadyPublished: Boolean(ended) });
+    return settleTurn(turn, { delegatedTaskId, error, unknownAlreadyPublished: Boolean(pending || ended) });
   }
 
   function settleTurn(turn, { delegatedTaskId = null, error = null, unknownAlreadyPublished = false } = {}) {
