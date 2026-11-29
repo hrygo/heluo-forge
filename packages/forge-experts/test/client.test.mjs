@@ -3970,3 +3970,192 @@ test('PR #543 round-3 review fixes: pre-ready gate, post-token SSE disconnect re
   const remountedTree = instB.renderWith(registeredPicker, { sessionId: 'sess-unmount' });
   assert.equal(remountedTree.props['data-picker-phase'], 'IDLE_LOCAL');
 });
+
+test('PR #543 round-4 review fixes: pending submission survives A->B->A, post-token invalidation stays stale on default confirmRejected, direct host switch ready invalidates old selection/in-flight, bindingStatus loading blocks local send, and menu renders responsibility description', async (t) => {
+  const hostSwitchDeferred = Promise.withResolvers();
+  let selectionCalls = 0;
+
+  const state = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex;
+  let refIndex;
+  let effectIndex;
+  let pendingEffects;
+  let renderAgain;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+      return [state[idx], (update) => {
+        const next = typeof update === 'function' ? update(state[idx]) : update;
+        if (!Object.is(state[idx], next)) {
+          state[idx] = next;
+          renderAgain = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      return refs[idx] ??= { current: initial };
+    },
+    useMemo: (fn) => fn(),
+    useEffect(effect, deps) {
+      const idx = effectIndex++;
+      const prev = effects[idx];
+      if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+      pendingEffects.push(() => {
+        prev?.cleanup?.();
+        effects[idx] = { deps, cleanup: effect() };
+      });
+    },
+  };
+
+  const streams = [];
+  const { exported, restore } = loadClientModule({
+    eventSources: streams,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        return cardJson(200, {
+          scopeEpoch: 20,
+          viewVersion: 1,
+          candidates: [
+            { expertId: 'exp-r4', displayName: '税务专家', responsibility: '跨境税务筹划与申报复核', scopeEpoch: 20, viewVersion: 1 },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        const body = JSON.parse(init.body);
+        if (body.sessionId === 'sess-host-switch') return hostSwitchDeferred.promise;
+        return cardJson(201, { selectionToken: `tok-r4-${selectionCalls}`, expertId: 'exp-r4', sessionId: body.sessionId });
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let registeredPicker = null;
+  let dispose;
+  t.after(() => {
+    for (const eff of effects) eff?.cleanup?.();
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: {
+      inject(_n, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta.id === 'forge-experts-picker') registeredPicker = comp;
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  const ctrl = { current: null };
+  const renderPicker = (props) => {
+    let tree;
+    do {
+      stateIndex = refIndex = effectIndex = 0;
+      pendingEffects = [];
+      renderAgain = false;
+      const el = registeredPicker({ controllerRef: ctrl, ...props });
+      tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+      for (const eff of pendingEffects) eff();
+    } while (renderAgain);
+    return tree;
+  };
+
+  streams[0].emit({ type: 'ready', scopeEpoch: 20, hostInstanceId: 'host-A' });
+
+  // 1. bindingStatus: 'loading' must NOT return mode: 'local'; once resolved, bound -> 'bound', unbound -> 'local'.
+  renderPicker({ sessionId: 'sess-bind-load', bindingStatus: 'loading' });
+  const whileLoading = await ctrl.current.prepareSubmit({ taskText: 'Draft while binding loads' });
+  assert.equal(whileLoading.ok, false);
+  assert.equal(whileLoading.mode, 'binding_pending');
+  assert.equal(whileLoading.preserveDraft, true);
+  assert.equal(selectionCalls, 0);
+
+  renderPicker({
+    sessionId: 'sess-bind-load',
+    bindingStatus: 'ready',
+    boundExpert: { expertId: 'exp-r4', displayName: '税务专家', scopeEpoch: 20, viewVersion: 1 },
+  });
+  const afterBound = await ctrl.current.prepareSubmit({ taskText: 'Draft after bound readback' });
+  assert.equal(afterBound.ok, true);
+  assert.equal(afterBound.mode, 'bound');
+
+  renderPicker({ sessionId: 'sess-confirmed-unbound', bindingStatus: 'ready' });
+  const confirmedLocal = await ctrl.current.prepareSubmit({ taskText: 'New unbound local message' });
+  assert.equal(confirmedLocal.ok, true);
+  assert.equal(confirmedLocal.mode, 'local');
+
+  // 2. Menu renders option.description for non-disambiguated candidates (P2).
+  cardElement(renderPicker({ sessionId: 'sess-pend-A' }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  const menuTree = renderPicker({ sessionId: 'sess-pend-A' });
+  const descNode = cardElement(menuTree, 'fexp-picker-option-desc');
+  assert.ok(descNode, 'menu option must render responsibility description');
+  assert.equal(descNode.children[0], '跨境税务筹划与申报复核');
+
+  // 3. Pending submission survives A -> B -> A session switch without falling back to local or issuing a 2nd POST.
+  cardElement(menuTree, 'fexp-picker-option').props.onClick();
+  renderPicker({ sessionId: 'sess-pend-A' });
+  const issuedA = await ctrl.current.prepareSubmit({ taskText: 'Pending A draft' });
+  assert.equal(issuedA.ok, true);
+  assert.equal(selectionCalls, 1);
+
+  renderPicker({ sessionId: 'sess-pend-B' });
+  const returnedA = renderPicker({ sessionId: 'sess-pend-A' });
+  assert.equal(returnedA.props['data-picker-phase'], 'PREPARING_SUBMIT', 'switching A->B->A must restore pending submission');
+  const dupAfterReturn = await ctrl.current.prepareSubmit({ taskText: 'Retry A while pending' });
+  assert.equal(dupAfterReturn.ok, false);
+  assert.equal(dupAfterReturn.inFlight, true);
+  assert.equal(selectionCalls, 1);
+  assert.equal(issuedA.confirmAccepted(), true);
+  assert.equal(renderPicker({ sessionId: 'sess-pend-A' }).props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // 4. Token issued -> preference-updated -> native default confirmRejected() moves to SELECTION_STALE (never restores stale selection).
+  cardElement(renderPicker({ sessionId: 'sess-stale-rej' }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(renderPicker({ sessionId: 'sess-stale-rej' }), 'fexp-picker-option').props.onClick();
+  renderPicker({ sessionId: 'sess-stale-rej' });
+  const issuedRej = await ctrl.current.prepareSubmit({ taskText: 'Stale reject draft' });
+  assert.equal(issuedRej.ok, true);
+  assert.equal(selectionCalls, 2);
+
+  streams[0].emit({ type: 'preference-updated', scopeEpoch: 20, viewVersion: 2 });
+  assert.equal(renderPicker({ sessionId: 'sess-stale-rej' }).props['data-picker-phase'], 'PREPARING_SUBMIT');
+  assert.equal(issuedRej.confirmRejected(), true);
+  assert.equal(renderPicker({ sessionId: 'sess-stale-rej' }).props['data-picker-phase'], 'SELECTION_STALE');
+  const retryAfterStaleRej = await ctrl.current.prepareSubmit({ taskText: 'Keep stale draft' });
+  assert.equal(retryAfterStaleRej.ok, false);
+  assert.equal(retryAfterStaleRej.preserveDraft, true);
+  assert.equal(selectionCalls, 2, 'must not POST /selections again after post-token invalidation + reject');
+
+  // 5. Direct Host/scope switch via ready (without prior SSE fail) invalidates old selection & in-flight pre-token request.
+  cardElement(renderPicker({ sessionId: 'sess-host-switch' }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(renderPicker({ sessionId: 'sess-host-switch' }), 'fexp-picker-option').props.onClick();
+  renderPicker({ sessionId: 'sess-host-switch' });
+  const pendingHostSwitch = ctrl.current.prepareSubmit({ taskText: 'Old host draft' });
+  assert.equal(selectionCalls, 3);
+
+  // Direct ready from host-B without prior disconnect.
+  streams[0].emit({ type: 'ready', scopeEpoch: 20, hostInstanceId: 'host-B' });
+  assert.equal(renderPicker({ sessionId: 'sess-host-switch' }).props['data-picker-phase'], 'SELECTION_STALE');
+
+  hostSwitchDeferred.resolve(cardJson(201, { selectionToken: 'tok-old-host', expertId: 'exp-r4', sessionId: 'sess-host-switch' }));
+  const oldHostRes = await pendingHostSwitch;
+  assert.equal(oldHostRes.ok, false);
+  assert.equal(oldHostRes.code, 'EXPERT_SELECTION_INVALID');
+
+  const submitAfterHostSwitch = await ctrl.current.prepareSubmit({ taskText: 'Draft after host switch' });
+  assert.equal(submitAfterHostSwitch.ok, false);
+  assert.equal(submitAfterHostSwitch.preserveDraft, true);
+  assert.equal(selectionCalls, 3, 'old selection must not trigger a new POST after direct host switch');
+});
