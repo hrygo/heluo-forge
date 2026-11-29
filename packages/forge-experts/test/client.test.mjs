@@ -4159,3 +4159,225 @@ test('PR #543 round-4 review fixes: pending submission survives A->B->A, post-to
   assert.equal(submitAfterHostSwitch.preserveDraft, true);
   assert.equal(selectionCalls, 3, 'old selection must not trigger a new POST after direct host switch');
 });
+
+test('PR #543 round-5 review fixes: remounted picker unlocks on late reject/accept, old-scope confirmAccepted cannot pollute new scope, cross-scope reconnect refreshes open menu, and pending capacity fails closed without evicting unsettled entries', async (t) => {
+  let selectionCalls = 0;
+  let mentionsCalls = 0;
+  let activeScopeEpoch = 30;
+
+  const createMountedPicker = (Component, baseReact) => {
+    const state = [];
+    const refs = [];
+    const effects = [];
+    let stateIndex;
+    let refIndex;
+    let effectIndex;
+    let pendingEffects;
+    let renderAgain;
+    const hooks = {
+      useState(initial) {
+        const idx = stateIndex++;
+        if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+        return [state[idx], (update) => {
+          const next = typeof update === 'function' ? update(state[idx]) : update;
+          if (!Object.is(state[idx], next)) {
+            state[idx] = next;
+            renderAgain = true;
+          }
+        }];
+      },
+      useRef(initial) {
+        const idx = refIndex++;
+        return refs[idx] ??= { current: initial };
+      },
+      useMemo: (fn) => fn(),
+      useEffect(effect, deps) {
+        const idx = effectIndex++;
+        const prev = effects[idx];
+        if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+        pendingEffects.push(() => {
+          prev?.cleanup?.();
+          effects[idx] = { deps, cleanup: effect() };
+        });
+      },
+    };
+    return {
+      render(props) {
+        Object.assign(baseReact, hooks);
+        let tree;
+        do {
+          stateIndex = refIndex = effectIndex = 0;
+          pendingEffects = [];
+          renderAgain = false;
+          const el = Component(props);
+          tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+          for (const eff of pendingEffects) eff();
+        } while (renderAgain);
+        return tree;
+      },
+      unmount() {
+        for (const eff of effects) eff?.cleanup?.();
+      },
+    };
+  };
+
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (fn) => fn(),
+    useEffect: () => {},
+  };
+
+  const streams = [];
+  const { exported, restore } = loadClientModule({
+    eventSources: streams,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        mentionsCalls += 1;
+        return cardJson(200, {
+          scopeEpoch: activeScopeEpoch,
+          viewVersion: 1,
+          candidates: [
+            { expertId: `exp-e${activeScopeEpoch}`, displayName: `专家E${activeScopeEpoch}`, scopeEpoch: activeScopeEpoch, viewVersion: 1 },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        const body = JSON.parse(init.body);
+        return cardJson(201, {
+          selectionToken: `tok-r5-${selectionCalls}`,
+          expertId: body.expertId,
+          sessionId: body.sessionId,
+        });
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let registeredPicker = null;
+  let dispose;
+  t.after(() => {
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: {
+      inject(_n, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta.id === 'forge-experts-picker') registeredPicker = comp;
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  streams[0].emit({ type: 'ready', scopeEpoch: 30, hostInstanceId: 'host-30A' });
+
+  // 1a. Unmount & remount before native REJECT -> remounted instance immediately unlocks & allows retry.
+  const instRej1 = createMountedPicker(registeredPicker, react);
+  const ctrlRej1 = { current: null };
+  cardElement(instRej1.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej1 }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instRej1.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej1 }), 'fexp-picker-option').props.onClick();
+  instRej1.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej1 });
+  const issuedRej = await ctrlRej1.current.prepareSubmit({ taskText: 'Remount reject draft' });
+  assert.equal(issuedRej.ok, true);
+  instRej1.unmount();
+
+  const instRej2 = createMountedPicker(registeredPicker, react);
+  t.after(() => instRej2.unmount());
+  const ctrlRej2 = { current: null };
+  assert.equal(instRej2.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej2 }).props['data-picker-phase'], 'PREPARING_SUBMIT');
+  assert.equal(issuedRej.confirmRejected({ stale: false }), true);
+  assert.equal(instRej2.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej2 }).props['data-picker-phase'], 'SELECTED_EXPERT');
+  const retryAfterRemount = await ctrlRej2.current.prepareSubmit({ taskText: 'Retry after remount unlock' });
+  assert.equal(retryAfterRemount.ok, true);
+  assert.equal(retryAfterRemount.confirmAccepted(), true);
+  assert.equal(instRej2.render({ sessionId: 'sess-rm-rej', controllerRef: ctrlRej2 }).props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // 1b. Unmount & remount before native ACCEPT -> remounted instance transitions to LOCKED_BOUND.
+  const instAcc1 = createMountedPicker(registeredPicker, react);
+  const ctrlAcc1 = { current: null };
+  cardElement(instAcc1.render({ sessionId: 'sess-rm-acc', controllerRef: ctrlAcc1 }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instAcc1.render({ sessionId: 'sess-rm-acc', controllerRef: ctrlAcc1 }), 'fexp-picker-option').props.onClick();
+  instAcc1.render({ sessionId: 'sess-rm-acc', controllerRef: ctrlAcc1 });
+  const issuedAcc = await ctrlAcc1.current.prepareSubmit({ taskText: 'Remount accept draft' });
+  assert.equal(issuedAcc.ok, true);
+  instAcc1.unmount();
+
+  const instAcc2 = createMountedPicker(registeredPicker, react);
+  t.after(() => instAcc2.unmount());
+  const ctrlAcc2 = { current: null };
+  assert.equal(instAcc2.render({ sessionId: 'sess-rm-acc', controllerRef: ctrlAcc2 }).props['data-picker-phase'], 'PREPARING_SUBMIT');
+  assert.equal(issuedAcc.confirmAccepted(), true);
+  assert.equal(instAcc2.render({ sessionId: 'sess-rm-acc', controllerRef: ctrlAcc2 }).props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // 2. Direct Host switch while token is pending -> picker leaves PREPARING_SUBMIT & late old-scope confirmAccepted is rejected without polluting new scope.
+  const instScope = createMountedPicker(registeredPicker, react);
+  t.after(() => instScope.unmount());
+  const ctrlScope = { current: null };
+  cardElement(instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope }), 'fexp-picker-option').props.onClick();
+  instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope });
+  const oldScopeIssued = await ctrlScope.current.prepareSubmit({ taskText: 'Old scope pending' });
+  assert.equal(oldScopeIssued.ok, true);
+
+  activeScopeEpoch = 31;
+  streams[0].emit({ type: 'ready', scopeEpoch: 31, hostInstanceId: 'host-31B' });
+  assert.equal(instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope }).props['data-picker-phase'], 'SELECTION_STALE');
+  assert.equal(oldScopeIssued.confirmAccepted(), false, 'late old-scope confirmAccepted must be rejected');
+  assert.equal(instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope }).props['data-picker-phase'], 'SELECTION_STALE');
+  // Switching away and back must NOT show stale bound session in the new scope.
+  instScope.render({ sessionId: 'sess-other', controllerRef: ctrlScope });
+  assert.equal(instScope.render({ sessionId: 'sess-old-scope', controllerRef: ctrlScope }).props['data-picker-phase'], 'IDLE_LOCAL');
+
+  // 3. Open menu during SSE disconnect automatically reloads on cross-scope reconnect ready.
+  const instMenu = createMountedPicker(registeredPicker, react);
+  t.after(() => instMenu.unmount());
+  cardElement(instMenu.render({ sessionId: 'sess-menu-xscope' }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  streams[0].fail();
+  assert.ok(cardElement(instMenu.render({ sessionId: 'sess-menu-xscope' }), 'fexp-picker-load-error'));
+  const mentionsBeforeCrossScope = mentionsCalls;
+  activeScopeEpoch = 32;
+  streams[0].emit({ type: 'ready', scopeEpoch: 32, hostInstanceId: 'host-32C' });
+  await new Promise(setImmediate);
+  const refreshedCrossScope = instMenu.render({ sessionId: 'sess-menu-xscope' });
+  assert.equal(mentionsCalls, mentionsBeforeCrossScope + 1, 'cross-scope reconnect must reload open menu');
+  assert.equal(cardElement(refreshedCrossScope, 'fexp-picker-load-error'), null);
+  assert.equal(cardElement(refreshedCrossScope, 'fexp-picker-option')?.props['data-expert-id'], 'exp-e32');
+
+  // 4. Pending submissions cap (64) fails closed on the 65th session without evicting unsettled entries.
+  const instCap = createMountedPicker(registeredPicker, react);
+  t.after(() => instCap.unmount());
+  const ctrlCap = { current: null };
+  let firstPending = null;
+  for (let i = 0; i < 64; i += 1) {
+    const sid = `sess-cap-${i}`;
+    cardElement(instCap.render({ sessionId: sid, controllerRef: ctrlCap }), 'fexp-picker-trigger').props.onClick();
+    await new Promise(setImmediate);
+    cardElement(instCap.render({ sessionId: sid, controllerRef: ctrlCap }), 'fexp-picker-option').props.onClick();
+    instCap.render({ sessionId: sid, controllerRef: ctrlCap });
+    const res = await ctrlCap.current.prepareSubmit({ taskText: `Cap draft ${i}` });
+    assert.equal(res.ok, true);
+    if (i === 0) firstPending = res;
+  }
+  const callsAtCap = selectionCalls;
+  cardElement(instCap.render({ sessionId: 'sess-cap-64', controllerRef: ctrlCap }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instCap.render({ sessionId: 'sess-cap-64', controllerRef: ctrlCap }), 'fexp-picker-option').props.onClick();
+  instCap.render({ sessionId: 'sess-cap-64', controllerRef: ctrlCap });
+  const capped = await ctrlCap.current.prepareSubmit({ taskText: 'Cap overflow draft' });
+  assert.equal(capped.ok, false);
+  assert.equal(capped.code, 'EXPERT_RATE_LIMITED');
+  assert.equal(capped.preserveDraft, true);
+  assert.equal(selectionCalls, callsAtCap, 'capacity overflow must fail closed with zero extra POST');
+  assert.equal(firstPending.confirmAccepted(), true, 'first unsettled submission must never be evicted');
+});
