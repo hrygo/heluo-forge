@@ -411,6 +411,8 @@ window.__ModuleLoader__.load({
         sessionId: cleanId,
         selected: null,
         previousPhase: null,
+        staleReason: null,
+        pendingToken: null,
         notice: null,
       };
     }
@@ -436,7 +438,7 @@ window.__ModuleLoader__.load({
           if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
           }
-          return { ...current, phase: PICKER_STATES.IDLE_LOCAL, selected: null, previousPhase: null, notice: null };
+          return { ...current, phase: PICKER_STATES.IDLE_LOCAL, selected: null, previousPhase: null, staleReason: null, pendingToken: null, notice: null };
         case 'SELECT_EXPERT':
           if (!event.expert?.expertId || current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
@@ -451,30 +453,65 @@ window.__ModuleLoader__.load({
               viewVersion: event.expert.viewVersion,
             },
             previousPhase: null,
+            staleReason: null,
+            pendingToken: null,
             notice: null,
           };
-        case 'INVALIDATE':
+        case 'INVALIDATE': {
           // Fail-closed: never silently fall back to IDLE_LOCAL when an expert was selected.
           if (current.selected && current.phase !== PICKER_STATES.LOCKED_BOUND) {
+            const nextReason = event.reason === 'sse-disconnected' && current.staleReason !== 'invalidated'
+              ? 'sse-disconnected'
+              : 'invalidated';
             return {
               ...current,
               phase: PICKER_STATES.SELECTION_STALE,
               previousPhase: null,
+              staleReason: nextReason,
+              pendingToken: null,
               notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+            };
+          }
+          return current;
+        }
+        case 'RECONNECT_READY':
+          // Recover only when stale was caused solely by a transient SSE disconnect in the same scopeEpoch.
+          if (current.phase === PICKER_STATES.SELECTION_STALE
+            && current.staleReason === 'sse-disconnected'
+            && current.selected
+            && current.selected.scopeEpoch === event.scopeEpoch) {
+            return {
+              ...current,
+              phase: PICKER_STATES.SELECTED_EXPERT,
+              staleReason: null,
+              notice: null,
             };
           }
           return current;
         case 'SUBMIT_START':
           if (current.phase !== PICKER_STATES.SELECTED_EXPERT || !current.selected) return current;
-          return { ...current, phase: PICKER_STATES.PREPARING_SUBMIT, notice: null };
+          return { ...current, phase: PICKER_STATES.PREPARING_SUBMIT, pendingToken: null, notice: null };
+        case 'TOKEN_ISSUED':
+          if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
+          return { ...current, pendingToken: event.selectionToken ?? null };
+        case 'NATIVE_ACCEPTED':
         case 'SUBMIT_SUCCEEDED':
           if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
-          return { ...current, phase: PICKER_STATES.LOCKED_BOUND, notice: null };
+          if (event.selectionToken && current.pendingToken && event.selectionToken !== current.pendingToken) return current;
+          return { ...current, phase: PICKER_STATES.LOCKED_BOUND, pendingToken: null, staleReason: null, notice: null };
+        case 'NATIVE_REJECTED':
+          if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
+          if (event.selectionToken && current.pendingToken && event.selectionToken !== current.pendingToken) return current;
+          return event.stale === true
+            ? { ...current, phase: PICKER_STATES.SELECTION_STALE, staleReason: 'invalidated', pendingToken: null, notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID }
+            : { ...current, phase: PICKER_STATES.SELECTED_EXPERT, pendingToken: null, notice: event.notice ?? null };
         case 'SUBMIT_FAILED':
           if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
           return {
             ...current,
             phase: PICKER_STATES.SELECTION_STALE,
+            staleReason: 'invalidated',
+            pendingToken: null,
             notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
           };
         default:
@@ -546,6 +583,8 @@ window.__ModuleLoader__.load({
     const taskScopeChangedListeners = new Set();
     const taskAccessDeniedListeners = new Set();
     const pickerInvalidationListeners = new Set();
+    const pickerReconnectedListeners = new Set();
+    const activePickerControllers = new Map();
     let taskScopeRevision = 0;
     function notifyTaskReconciled(entry) {
       if (!entry || typeof entry !== 'object') return;
@@ -555,6 +594,11 @@ window.__ModuleLoader__.load({
     }
     function notifyPickerInvalidated(payload = {}) {
       for (const listener of pickerInvalidationListeners) {
+        try { listener(payload); } catch { /* best effort */ }
+      }
+    }
+    function notifyPickerReconnected(payload = {}) {
+      for (const listener of pickerReconnectedListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
     }
@@ -1095,7 +1139,9 @@ window.__ModuleLoader__.load({
       if (typeof document !== 'undefined' && document.body && typeof globalThis !== 'undefined' && typeof globalThis.ReactDOM?.createPortal === 'function') {
         return globalThis.ReactDOM.createPortal(node, document.body);
       }
-      return node;
+      // Inline fallback when no portal host is available (e.g. headless test runtime);
+      // host CSS must provide a positioning context for .fexp-picker in fallback mode.
+      return h('div', { className: 'fexp-picker-portal-fallback', 'data-portal-fallback': 'true' }, node);
     }
 
     function ExpertSessionPicker(props = {}) {
@@ -1107,37 +1153,40 @@ window.__ModuleLoader__.load({
       const [loadError, setLoadError] = React.useState(null);
       const pickerRef = React.useRef(picker);
       const sessionRef = React.useRef(cleanSessionId);
+      const dispatchEnabledRef = React.useRef(props.dispatchEnabled === true);
       const inFlightRef = React.useRef(false);
       const fetchSeqRef = React.useRef(0);
-
-      const switchedSession = cleanSessionId !== sessionRef.current;
-      const effectivePicker = switchedSession ? createPickerInitialState(cleanSessionId) : picker;
-      if (switchedSession) {
-        sessionRef.current = cleanSessionId;
-        pickerRef.current = effectivePicker;
-        inFlightRef.current = false;
-        fetchSeqRef.current += 1;
-      } else {
-        pickerRef.current = picker;
-      }
+      const submitSeqRef = React.useRef(0);
+      const rootRef = React.useRef(null);
+      const menuRef = React.useRef(null);
 
       const dispatchPicker = (event) => {
         const next = reducePickerState(pickerRef.current, event);
-        pickerRef.current = next;
-        setPicker(next);
+        if (next !== pickerRef.current) {
+          pickerRef.current = next;
+          setPicker(next);
+        }
         return next;
       };
 
       React.useEffect(() => {
-        if (picker.sessionId !== cleanSessionId) {
-          const reset = createPickerInitialState(cleanSessionId);
-          pickerRef.current = reset;
-          setPicker(reset);
-          setCandidates([]);
-          setQuery('');
-          setLoadError(null);
-          setLoading(false);
-        }
+        dispatchEnabledRef.current = props.dispatchEnabled === true;
+      }, [props.dispatchEnabled]);
+
+      // Single authoritative session reset path (no render-phase ref mutation).
+      React.useEffect(() => {
+        if (sessionRef.current === cleanSessionId && pickerRef.current.sessionId === cleanSessionId) return;
+        sessionRef.current = cleanSessionId;
+        fetchSeqRef.current += 1;
+        submitSeqRef.current += 1;
+        inFlightRef.current = false;
+        const reset = createPickerInitialState(cleanSessionId);
+        pickerRef.current = reset;
+        setPicker(reset);
+        setCandidates([]);
+        setQuery('');
+        setLoadError(null);
+        setLoading(false);
       }, [cleanSessionId]);
 
       React.useEffect(() => {
@@ -1145,17 +1194,39 @@ window.__ModuleLoader__.load({
           fetchSeqRef.current += 1;
           setCandidates([]);
           setLoading(false);
-          const next = reducePickerState(pickerRef.current, { type: 'INVALIDATE', notice: payload?.notice });
-          if (next !== pickerRef.current) {
-            pickerRef.current = next;
-            setPicker(next);
-          }
+          dispatchPicker({ type: 'INVALIDATE', reason: payload?.reason, notice: payload?.notice });
+        };
+        const onReconnected = (payload) => {
+          dispatchPicker({ type: 'RECONNECT_READY', scopeEpoch: payload?.scopeEpoch });
         };
         pickerInvalidationListeners.add(onInvalidated);
+        pickerReconnectedListeners.add(onReconnected);
         return () => {
           pickerInvalidationListeners.delete(onInvalidated);
+          pickerReconnectedListeners.delete(onReconnected);
         };
       }, []);
+
+      // Dismiss menu on Escape or outside pointerdown (§3.7.2).
+      React.useEffect(() => {
+        if (picker.phase !== PICKER_STATES.MENU_OPEN || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+          return undefined;
+        }
+        const onKeyDown = (event) => {
+          if (event?.key === 'Escape') dispatchPicker({ type: 'CLOSE_MENU' });
+        };
+        const onPointerDown = (event) => {
+          const target = event?.target;
+          if (rootRef.current?.contains?.(target) || menuRef.current?.contains?.(target)) return;
+          dispatchPicker({ type: 'CLOSE_MENU' });
+        };
+        document.addEventListener('keydown', onKeyDown);
+        document.addEventListener('pointerdown', onPointerDown);
+        return () => {
+          document.removeEventListener('keydown', onKeyDown);
+          document.removeEventListener('pointerdown', onPointerDown);
+        };
+      }, [picker.phase]);
 
       const loadCandidates = async () => {
         const targetSessionId = sessionRef.current;
@@ -1207,11 +1278,50 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const confirmNativeAccepted = (selectionToken = null, expectedSeq = null) => {
+        if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
+        if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
+        const next = dispatchPicker({ type: 'NATIVE_ACCEPTED', selectionToken });
+        if (next.phase === PICKER_STATES.LOCKED_BOUND) {
+          inFlightRef.current = false;
+          return true;
+        }
+        return false;
+      };
+
+      const confirmNativeRejected = ({ selectionToken = null, stale = false, notice = null } = {}, expectedSeq = null) => {
+        if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
+        if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
+        const next = dispatchPicker({ type: 'NATIVE_REJECTED', selectionToken, stale, notice });
+        if (next.phase !== PICKER_STATES.PREPARING_SUBMIT) {
+          inFlightRef.current = false;
+          return true;
+        }
+        return false;
+      };
+
       const handlePrepareSubmit = async ({ taskText = '', draftVersion = null, reuseRefs = [] } = {}) => {
-        const cur = pickerRef.current;
+        let cur = pickerRef.current;
         const draft = { taskText: typeof taskText === 'string' ? taskText : '', draftVersion, reuseRefs: Array.isArray(reuseRefs) ? [...reuseRefs] : [] };
-        if (cur.phase === PICKER_STATES.IDLE_LOCAL || (cur.phase === PICKER_STATES.MENU_OPEN && !cur.selected)) {
+        // If menu is open when user submits, close it first so the underlying selection phase applies.
+        if (cur.phase === PICKER_STATES.MENU_OPEN) {
+          cur = dispatchPicker({ type: 'CLOSE_MENU' });
+        }
+        if (cur.phase === PICKER_STATES.IDLE_LOCAL) {
           return { ok: true, mode: 'local', preserveDraft: false };
+        }
+        if (cur.phase === PICKER_STATES.LOCKED_BOUND) {
+          return { ok: true, mode: 'bound', expertId: cur.selected?.expertId ?? null, preserveDraft: false };
+        }
+        if (dispatchEnabledRef.current !== true) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_DISPATCH_DISABLED',
+            preserveDraft: true,
+            draft,
+            notice: ERROR_NOTICE.EXPERT_DISPATCH_DISABLED,
+          };
         }
         if (cur.phase === PICKER_STATES.SELECTION_STALE) {
           return {
@@ -1238,6 +1348,7 @@ window.__ModuleLoader__.load({
         }
         const submitSessionId = cur.sessionId;
         const selected = cur.selected;
+        const submitSeq = ++submitSeqRef.current;
         inFlightRef.current = true;
         dispatchPicker({ type: 'SUBMIT_START' });
         try {
@@ -1250,7 +1361,8 @@ window.__ModuleLoader__.load({
             ...(Number.isInteger(draft.draftVersion) ? { draftVersion: draft.draftVersion } : {}),
             ...(draft.reuseRefs.length > 0 ? { reuseRefs: draft.reuseRefs } : {}),
           });
-          if (sessionRef.current !== submitSessionId || pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) {
+          // Isolate late responses across A -> B -> A session switches using monotonic submitSeq.
+          if (submitSeq !== submitSeqRef.current || sessionRef.current !== submitSessionId || pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) {
             return {
               ok: false,
               mode: 'expert',
@@ -1262,6 +1374,7 @@ window.__ModuleLoader__.load({
           }
           if (!res.ok || !res.body?.selectionToken) {
             const notice = resultNotice(res);
+            inFlightRef.current = false;
             dispatchPicker({ type: 'SUBMIT_FAILED', notice });
             return {
               ok: false,
@@ -1272,20 +1385,26 @@ window.__ModuleLoader__.load({
               notice,
             };
           }
-          dispatchPicker({ type: 'SUBMIT_SUCCEEDED' });
+          const token = res.body.selectionToken;
+          dispatchPicker({ type: 'TOKEN_ISSUED', selectionToken: token });
           return {
             ok: true,
             mode: 'expert',
-            selectionToken: res.body.selectionToken,
+            selectionToken: token,
             expertId: res.body.expertId,
             sessionId: res.body.sessionId,
             draftDigest: res.body.draftDigest,
             expiresAt: res.body.expiresAt,
             preserveDraft: false,
+            confirmAccepted: () => confirmNativeAccepted(token, submitSeq),
+            confirmRejected: (opts) => confirmNativeRejected({ ...(opts ?? {}), selectionToken: token }, submitSeq),
           };
         } catch {
-          if (sessionRef.current === submitSessionId && pickerRef.current.phase === PICKER_STATES.PREPARING_SUBMIT) {
-            dispatchPicker({ type: 'SUBMIT_FAILED', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE });
+          if (submitSeq === submitSeqRef.current) {
+            inFlightRef.current = false;
+            if (sessionRef.current === submitSessionId && pickerRef.current.phase === PICKER_STATES.PREPARING_SUBMIT) {
+              dispatchPicker({ type: 'SUBMIT_FAILED', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE });
+            }
           }
           return {
             ok: false,
@@ -1295,32 +1414,52 @@ window.__ModuleLoader__.load({
             draft,
             notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE,
           };
-        } finally {
-          inFlightRef.current = false;
         }
       };
 
-      if (props.controllerRef && typeof props.controllerRef === 'object') {
-        props.controllerRef.current = {
+      // Commit-phase controller & native-submission bridge registration (no render-phase mutation).
+      React.useEffect(() => {
+        const controller = {
           prepareSubmit: handlePrepareSubmit,
+          confirmAccepted: (token) => confirmNativeAccepted(token),
+          confirmRejected: (opts) => confirmNativeRejected(opts),
           getState: () => pickerRef.current,
           closeMenu: () => dispatchPicker({ type: 'CLOSE_MENU' }),
         };
-      }
+        if (props.controllerRef && typeof props.controllerRef === 'object') {
+          props.controllerRef.current = controller;
+        }
+        if (cleanSessionId) {
+          activePickerControllers.set(cleanSessionId, controller);
+        }
+        return () => {
+          if (cleanSessionId && activePickerControllers.get(cleanSessionId) === controller) {
+            activePickerControllers.delete(cleanSessionId);
+          }
+          if (props.controllerRef && typeof props.controllerRef === 'object' && props.controllerRef.current === controller) {
+            props.controllerRef.current = null;
+          }
+        };
+      }, [cleanSessionId, props.controllerRef]);
 
-      if (effectivePicker.phase === PICKER_STATES.UNBOUND) return null;
+      const filteredOptions = typeof React.useMemo === 'function'
+        ? React.useMemo(() => filterAndRankExperts(candidates, query), [candidates, query])
+        : filterAndRankExperts(candidates, query);
 
-      const isLocked = props.locked === true || effectivePicker.phase === PICKER_STATES.PREPARING_SUBMIT || effectivePicker.phase === PICKER_STATES.LOCKED_BOUND;
-      const isSelected = Boolean(effectivePicker.selected);
-      const isStale = effectivePicker.phase === PICKER_STATES.SELECTION_STALE;
-      const triggerLabel = isSelected ? effectivePicker.selected.label : PICKER_DEFAULT_OPTION.label;
-      const filteredOptions = filterAndRankExperts(candidates, query);
+      if (picker.phase === PICKER_STATES.UNBOUND) return null;
 
-      const menuNode = effectivePicker.phase === PICKER_STATES.MENU_OPEN
+      const isLocked = props.locked === true || picker.phase === PICKER_STATES.PREPARING_SUBMIT || picker.phase === PICKER_STATES.LOCKED_BOUND;
+      const isSelected = Boolean(picker.selected);
+      const isStale = picker.phase === PICKER_STATES.SELECTION_STALE;
+      const triggerLabel = isSelected ? picker.selected.label : PICKER_DEFAULT_OPTION.label;
+
+      const menuNode = picker.phase === PICKER_STATES.MENU_OPEN
         ? renderInPortal(h('div', {
+          ref: menuRef,
           className: 'fexp-picker-menu',
           role: 'menu',
           'data-testid': 'fexp-picker-menu',
+          onKeyDown: (e) => { if (e?.key === 'Escape') dispatchPicker({ type: 'CLOSE_MENU' }); },
         },
           h('input', {
             type: 'search',
@@ -1346,11 +1485,12 @@ window.__ModuleLoader__.load({
             key: option.expertId,
             type: 'button',
             role: 'menuitemradio',
-            'aria-checked': effectivePicker.selected?.expertId === option.expertId,
+            'aria-checked': picker.selected?.expertId === option.expertId,
             'data-testid': 'fexp-picker-option',
             'data-expert-id': option.expertId,
             onClick: () => handleSelectExpert(option),
           }, option.label)),
+          // onOpenSettings is optional and supplied by host shells exposing settings navigation.
           typeof props.onOpenSettings === 'function'
             ? h('button', {
               type: 'button',
@@ -1365,18 +1505,19 @@ window.__ModuleLoader__.load({
         : null;
 
       return h('div', {
+        ref: rootRef,
         className: 'fexp-picker',
         'data-testid': 'fexp-picker-root',
-        'data-picker-phase': effectivePicker.phase,
-        'data-expert-id': effectivePicker.selected?.expertId ?? 'local',
+        'data-picker-phase': picker.phase,
+        'data-expert-id': picker.selected?.expertId ?? 'local',
       },
         h('button', {
           type: 'button',
           disabled: isLocked,
           'aria-haspopup': 'menu',
-          'aria-expanded': effectivePicker.phase === PICKER_STATES.MENU_OPEN,
+          'aria-expanded': picker.phase === PICKER_STATES.MENU_OPEN,
           'data-testid': 'fexp-picker-trigger',
-          title: effectivePicker.phase === PICKER_STATES.LOCKED_BOUND
+          title: picker.phase === PICKER_STATES.LOCKED_BOUND
             ? '新建会话可更换专家'
             : (isSelected ? triggerLabel : PICKER_DEFAULT_OPTION.description),
           onClick: handleToggleMenu,
@@ -1389,8 +1530,8 @@ window.__ModuleLoader__.load({
             onClick: handleSelectLocal,
           }, '×')
           : null,
-        isStale && effectivePicker.notice
-          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, effectivePicker.notice)
+        isStale && picker.notice
+          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, picker.notice)
           : null,
         menuNode,
       );
@@ -1668,6 +1809,14 @@ window.__ModuleLoader__.load({
             };
           };
           sourceSpec.prepareSubmit = async ({ picked, sessionId, taskText, draftVersion, reuseRefs = [] } = {}) => {
+            // Native submission bridge (§3.7): when no inline @-mention was picked, consult the mounted session picker.
+            if (!picked) {
+              const cleanSession = normalizeCardId(sessionId);
+              const pickerController = cleanSession ? activePickerControllers.get(cleanSession) : null;
+              if (pickerController && typeof pickerController.prepareSubmit === 'function') {
+                return pickerController.prepareSubmit({ taskText, draftVersion, reuseRefs });
+              }
+            }
             const draft = { taskText: typeof taskText === 'string' ? taskText : '', draftVersion: draftVersion ?? null, reuseRefs: Array.isArray(reuseRefs) ? [...reuseRefs] : [] };
             const submitEpoch = recoveryScope.epoch;
             const submitScopeGeneration = scopeGeneration;
@@ -1789,7 +1938,9 @@ window.__ModuleLoader__.load({
             const hostInstanceId = normalizeCardId(payload.hostInstanceId);
             if (hostInstanceId && hostInstanceId === recoveryScope.hostInstanceId && payload.scopeEpoch < recoveryScope.epoch) return;
             streamConnected = true;
-            if (recoveryScope.update(payload.scopeEpoch, { hostInstanceId })) dropGroup();
+            const scopeChanged = recoveryScope.update(payload.scopeEpoch, { hostInstanceId });
+            if (scopeChanged) dropGroup();
+            else notifyPickerReconnected({ scopeEpoch: recoveryScope.epoch });
             registerGroup();
             if (enableSelectionBinding) {
               triggerReconcile();

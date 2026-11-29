@@ -16,7 +16,8 @@
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-11-20 |
 | 确认事项 | 在管理页通过按钮手动启用希望在 DSH 中 `@` 的专家。V0.5.0 第 1 至 5 节作为独立设计评审依据 |
-| 适用范围 | 首次使用与新增调用权限的个人启用规则、新建会话非阻塞专家选择器、本模块目标、责任边界、技术方案、取舍及实施验收计划 |
+| 适用范围 | 首次使用与新增调用权限的个人启用规则、本模块目标、责任边界、技术方案、取舍及实施验收计划 |
+| §3.7 确认状态 | 代拟（新建会话非阻塞专家选择器，待项目负责人确认，未纳入 2026-11-20 V0.5.0 评审范围） |
 | 最后更新 | 2026-11-29 |
 | 门禁 | 管理页按范围、专家目录与目标宿主取证准入。生产 `@` 点选与真实委派共用可信提交和受限受理门禁 |
 | 模块状态 | 规划 |
@@ -190,9 +191,9 @@ Host 在实际发送入口将外发动作、目标及内容交给配置的 `eval
 | `IDLE_LOCAL` | 默认态（`selectedExpertId = null`，走 `main` / `local`） | 点击胶囊 → `MENU_OPEN`；直接发送 → 走原生本地提交流程（状态保持） | 低对比中性胶囊（`默认助手`），不抢占焦点 |
 | `MENU_OPEN` | 候选面板通过 Portal 展开 | 选回 `local` → `IDLE_LOCAL`；选专家 `E` → `SELECTED_EXPERT(E)`；点外部 / Esc → 回退至打开前状态；收到 SSE 失效事件 → 撤下旧快照并重查 | 默认项 + 即时过滤框 + 当前范围可接单已启用列表 + 管理入口 |
 | `SELECTED_EXPERT` | 已暂存专家 `{ expertId, scopeEpoch, viewVersion }` | 点击 `×` 或选回 `local` → `IDLE_LOCAL`；提交发送 → `PREPARING_SUBMIT`；收到 `scope-changed` / `preference-updated` / `mentions-invalidated` / SSE 断开 → `SELECTION_STALE` | 主色高亮胶囊（专家名 + `×` 重置按钮） |
-| `SELECTION_STALE` | 已选专家在发送前失效或作用域已变更 | 用户重选有效专家 → `SELECTED_EXPERT`；用户显式切回 `local` → `IDLE_LOCAL`；用户尝试发送 → 阻断并保留草稿 | 警示态胶囊 + 非侵入式提示（来自 `resultNotice`），禁止静默发送 |
-| `PREPARING_SUBMIT` | 串行申请单次 `selectionToken`（单飞锁） | Host 返回有效 token 且原生提交受理 → `LOCKED_BOUND`；Host 拒绝或网络异常 → `SELECTION_STALE`（保留草稿） | 控件禁用，忽略重复触发（防并发双发） |
-| `LOCKED_BOUND` | 会话首轮已成功绑定该专家 | 切换会话 → 按目标 `sessionId` 恢复或重置各自状态 | 只读状态标签，禁止会话中途静默改绑 |
+| `SELECTION_STALE` | 已选专家在发送前失效、作用域变更或 SSE 断开 | 用户重选有效专家 → `SELECTED_EXPERT`；用户显式切回 `local` → `IDLE_LOCAL`；若仅因瞬态 SSE 断开且同作用域重连 `ready` → 恢复 `SELECTED_EXPERT`；用户尝试发送 → 阻断并保留草稿 | 警示态胶囊 + 非侵入式提示（来自 `resultNotice`），禁止静默发送 |
+| `PREPARING_SUBMIT` | 串行申请单次 `selectionToken` 并等待原生提交受理（按提交代次隔离） | Host 返回 token 后仅在原生提交显式受理（`NATIVE_ACCEPTED`）时 → `LOCKED_BOUND`；原生提交拒绝（`NATIVE_REJECTED`）→ 释放锁并回退 `SELECTED_EXPERT`（或 `SELECTION_STALE`）保留草稿；Host 拒绝或网络异常 → `SELECTION_STALE`（保留草稿） | 控件禁用，忽略重复触发（防并发双发与跨会话迟到回包） |
+| `LOCKED_BOUND` | 会话首轮已由原生提交确认绑定该专家 | 后续轮次正常继续发送（`mode: 'bound'`）；切换会话 → 按目标 `sessionId` 恢复或重置各自状态 | 只读状态标签，禁止会话中途静默改绑 |
 
 #### 3.7.3 DSH 插槽方案与工程约束
 
