@@ -2927,3 +2927,298 @@ test('PR #484 recheck: a duplicate completed announcement cannot discard a same-
   assert.equal(current.props['data-task-status'], 'completed');
   assert.equal(cardElement(current, 'fexp-task-result')?.children[0], 'first authorized result');
 });
+
+test('SM-Picker pure reducer covers full lifecycle, session reset, locked guard, and fail-closed invalidation (§3.7)', () => {
+  const { exported, restore } = loadClientModule();
+  try {
+    const { PICKER_STATES, createPickerInitialState, reducePickerState } = exported;
+
+    // 1. Blank homepage without sessionId starts UNBOUND; binding a session enters IDLE_LOCAL.
+    const unbound = createPickerInitialState(null);
+    assert.equal(unbound.phase, PICKER_STATES.UNBOUND);
+    assert.equal(reducePickerState(unbound, { type: 'OPEN_MENU' }).phase, PICKER_STATES.UNBOUND);
+
+    const idle = reducePickerState(unbound, { type: 'SESSION_CHANGED', sessionId: 'sess-1' });
+    assert.equal(idle.phase, PICKER_STATES.IDLE_LOCAL);
+    assert.equal(idle.selected, null);
+
+    // 2. Open -> select expert -> close/reopen -> select local -> re-select expert -> submit -> lock.
+    const opened = reducePickerState(idle, { type: 'OPEN_MENU' });
+    assert.equal(opened.phase, PICKER_STATES.MENU_OPEN);
+    assert.equal(reducePickerState(opened, { type: 'CLOSE_MENU' }).phase, PICKER_STATES.IDLE_LOCAL);
+
+    const picked = reducePickerState(opened, {
+      type: 'SELECT_EXPERT',
+      expert: { expertId: 'exp-fin-1', label: '财务分析专家', scopeEpoch: 3, viewVersion: 2 },
+    });
+    assert.equal(picked.phase, PICKER_STATES.SELECTED_EXPERT);
+    assert.equal(picked.selected.expertId, 'exp-fin-1');
+
+    // 3. Fail-closed: INVALIDATE moves SELECTED_EXPERT -> SELECTION_STALE (never silently back to IDLE_LOCAL).
+    const stale = reducePickerState(picked, { type: 'INVALIDATE' });
+    assert.equal(stale.phase, PICKER_STATES.SELECTION_STALE);
+    assert.equal(stale.selected.expertId, 'exp-fin-1');
+    assert.equal(reducePickerState(stale, { type: 'SUBMIT_START' }).phase, PICKER_STATES.SELECTION_STALE);
+
+    // Explicit reset to local is allowed from SELECTION_STALE.
+    const backToLocal = reducePickerState(stale, { type: 'SELECT_LOCAL' });
+    assert.equal(backToLocal.phase, PICKER_STATES.IDLE_LOCAL);
+    assert.equal(backToLocal.selected, null);
+
+    // 4. Submit succeeds -> LOCKED_BOUND ignores subsequent open/select/invalidate.
+    const submitting = reducePickerState(picked, { type: 'SUBMIT_START' });
+    assert.equal(submitting.phase, PICKER_STATES.PREPARING_SUBMIT);
+    const locked = reducePickerState(submitting, { type: 'SUBMIT_SUCCEEDED' });
+    assert.equal(locked.phase, PICKER_STATES.LOCKED_BOUND);
+    assert.equal(reducePickerState(locked, { type: 'OPEN_MENU' }).phase, PICKER_STATES.LOCKED_BOUND);
+    assert.equal(reducePickerState(locked, { type: 'SELECT_LOCAL' }).phase, PICKER_STATES.LOCKED_BOUND);
+    assert.equal(reducePickerState(locked, { type: 'INVALIDATE' }).phase, PICKER_STATES.LOCKED_BOUND);
+
+    // Switching to a new session resets back to IDLE_LOCAL.
+    const nextSession = reducePickerState(locked, { type: 'SESSION_CHANGED', sessionId: 'sess-2' });
+    assert.equal(nextSession.phase, PICKER_STATES.IDLE_LOCAL);
+    assert.equal(nextSession.selected, null);
+  } finally {
+    restore();
+  }
+});
+
+test('filterAndRankExperts follows DSH search ranking (prefix > substring > word-start fuzzy > description) and disambiguates homonyms (§3.7)', () => {
+  const { exported, restore } = loadClientModule();
+  try {
+    const candidates = [
+      { expertId: 'exp-desc', displayName: '法务助手', responsibility: 'review contract cpt clauses', scopeEpoch: 1, viewVersion: 1 },
+      { expertId: 'exp-fuzzy', displayName: 'Code Performance Tuner', responsibility: 'benchmarking', scopeEpoch: 1, viewVersion: 1 },
+      { expertId: 'exp-sub', displayName: 'My Cpt Helper', responsibility: 'general', scopeEpoch: 1, viewVersion: 1 },
+      { expertId: 'exp-prefix', displayName: 'CPT Auditor', responsibility: 'audit', scopeEpoch: 1, viewVersion: 1 },
+      { expertId: 'exp-dup-1', displayName: '经营分析专家', disambiguation: '华东区', responsibility: '区域报表', scopeEpoch: 1, viewVersion: 1 },
+      { expertId: 'exp-dup-2', displayName: '经营分析专家', responsibility: '集团汇总', scopeEpoch: 1, viewVersion: 1 },
+    ];
+
+    const ranked = exported.filterAndRankExperts(candidates, 'ＣＰＴ');
+    assert.deepEqual(
+      ranked.map((r) => r.expertId),
+      ['exp-prefix', 'exp-sub', 'exp-fuzzy', 'exp-desc'],
+      'full-width query must normalize and rank prefix -> substring -> word-start fuzzy -> description',
+    );
+
+    const all = exported.filterAndRankExperts(candidates, '');
+    const dup1 = all.find((r) => r.expertId === 'exp-dup-1');
+    const dup2 = all.find((r) => r.expertId === 'exp-dup-2');
+    assert.equal(dup1.label, '经营分析专家 · 华东区');
+    assert.equal(dup2.label, '经营分析专家 · 集团汇总');
+  } finally {
+    restore();
+  }
+});
+
+test('conversation.input.right slot is gated by isolatedMentionsPreview/dispatchEnabled and disposes cleanly (§3.7)', () => {
+  const { exported, restore } = loadClientModule();
+  try {
+    for (const [label, opts, expectPicker] of [
+      ['default', {}, false],
+      ['isolated', { isolatedMentionsPreview: true }, true],
+      ['production', { dispatchEnabled: true }, true],
+    ]) {
+      const registered = [];
+      let disposedCount = 0;
+      const disposers = [];
+      const ctx = {
+        slots: {
+          inject(_slotName, fn) {
+            fn();
+            return () => { disposedCount += 1; };
+          },
+          register(meta, component) {
+            registered.push({ meta, component });
+            return () => {};
+          },
+        },
+        inputTriggers: { registerSource: () => () => {} },
+        effect(register) {
+          const d = register();
+          if (typeof d === 'function') disposers.push(d);
+        },
+      };
+
+      exported.apply(ctx, opts);
+      const pickerEntry = registered.find((r) => r.meta.name === 'conversation.input.right');
+      assert.equal(Boolean(pickerEntry), expectPicker, `${label} mode picker registration mismatch`);
+      if (expectPicker) {
+        assert.equal(pickerEntry.meta.id, 'forge-experts-picker');
+        assert.equal(pickerEntry.meta.order, 10);
+      }
+      for (const fn of disposers) fn();
+      assert.equal(disposedCount, expectPicker ? 3 : 2, `${label} mode must release every slot registration`);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('ExpertSessionPicker defaults to non-blocking local send, enforces single-flight submit, renders menu via portal, and fails closed on SSE invalidation (§3.7)', async (t) => {
+  const selectionDeferred = Promise.withResolvers();
+  let selectionCalls = 0;
+  let mentionsCalls = 0;
+  let portalCalls = 0;
+
+  const state = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex;
+  let refIndex;
+  let effectIndex;
+  let pendingEffects;
+  let renderAgain;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+      return [state[idx], (update) => {
+        const next = typeof update === 'function' ? update(state[idx]) : update;
+        if (!Object.is(state[idx], next)) {
+          state[idx] = next;
+          renderAgain = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      return refs[idx] ??= { current: initial };
+    },
+    useEffect(effect, deps) {
+      const idx = effectIndex++;
+      const prev = effects[idx];
+      if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+      pendingEffects.push(() => {
+        prev?.cleanup?.();
+        effects[idx] = { deps, cleanup: effect() };
+      });
+    },
+  };
+
+  const eventSources = [];
+  const { exported, restore } = loadClientModule({
+    eventSources,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        mentionsCalls += 1;
+        return cardJson(200, {
+          scopeEpoch: 4,
+          viewVersion: 2,
+          candidates: [
+            { expertId: 'exp-1', displayName: '经营分析专家', disambiguation: '财务组', responsibility: '报表分析', scopeEpoch: 4, viewVersion: 2 },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        return selectionDeferred.promise;
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let dispose;
+  t.after(() => {
+    for (const eff of effects) eff.cleanup?.();
+    dispose?.();
+    restore();
+  });
+
+  exported.apply({
+    slots: { inject(_n, fn) { return fn(); }, register() { return () => {}; } },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  const controllerRef = { current: null };
+  let activeSessionId = 'sess-new-1';
+  const renderPicker = (nextSessionId = activeSessionId) => {
+    activeSessionId = nextSessionId;
+    let tree;
+    do {
+      stateIndex = refIndex = effectIndex = 0;
+      pendingEffects = [];
+      renderAgain = false;
+      tree = exported.ExpertSessionPicker({
+        sessionId: activeSessionId,
+        dispatchEnabled: true,
+        controllerRef,
+        renderPortal(node) {
+          portalCalls += 1;
+          return { type: 'portal', props: { 'data-testid': 'fexp-portal-host' }, children: [node] };
+        },
+      });
+      for (const eff of pendingEffects) eff();
+    } while (renderAgain);
+    return tree;
+  };
+
+  // 1. Default IDLE_LOCAL: non-blocking send returns mode:'local' with zero HTTP requests.
+  const initialTree = renderPicker('sess-new-1');
+  assert.equal(initialTree.props['data-picker-phase'], 'IDLE_LOCAL');
+  assert.equal(initialTree.props['data-expert-id'], 'local');
+  const localRes = await controllerRef.current.prepareSubmit({ taskText: 'Hello local' });
+  assert.equal(localRes.ok, true);
+  assert.equal(localRes.mode, 'local');
+  assert.equal(selectionCalls, 0);
+  assert.equal(mentionsCalls, 0);
+
+  // 2. Open menu -> loads mentions & renders via portal -> select expert.
+  cardElement(initialTree, 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  const menuTree = renderPicker();
+  assert.equal(menuTree.props['data-picker-phase'], 'MENU_OPEN');
+  assert.ok(portalCalls >= 1, 'menu must render through portal boundary');
+  assert.ok(cardElement(menuTree, 'fexp-picker-option-local'));
+  const expertOption = cardElement(menuTree, 'fexp-picker-option');
+  assert.ok(expertOption);
+  expertOption.props.onClick();
+
+  const selectedTree = renderPicker();
+  assert.equal(selectedTree.props['data-picker-phase'], 'SELECTED_EXPERT');
+  assert.equal(selectedTree.props['data-expert-id'], 'exp-1');
+
+  // 3. SSE invalidation moves SELECTED_EXPERT -> SELECTION_STALE (fail-closed, zero POST, draft preserved).
+  eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 4, viewVersion: 3 });
+  const staleTree = renderPicker();
+  assert.equal(staleTree.props['data-picker-phase'], 'SELECTION_STALE');
+  assert.ok(cardElement(staleTree, 'fexp-picker-notice'));
+  const blockedRes = await controllerRef.current.prepareSubmit({ taskText: 'Keep my draft' });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.preserveDraft, true);
+  assert.equal(blockedRes.draft.taskText, 'Keep my draft');
+  assert.equal(selectionCalls, 0, 'stale selection must never issue POST /selections or silently fall back to local');
+
+  // 4. Re-open & re-select -> concurrent submit is single-flight (only 1 POST) -> LOCKED_BOUND.
+  cardElement(staleTree, 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(renderPicker(), 'fexp-picker-option').props.onClick();
+  renderPicker();
+
+  const submit1 = controllerRef.current.prepareSubmit({ taskText: 'Run analysis', draftVersion: 1 });
+  const submit2 = controllerRef.current.prepareSubmit({ taskText: 'Run analysis', draftVersion: 1 });
+  assert.equal(selectionCalls, 1, 'concurrent submit must be serialized (single-flight)');
+  const dupRes = await submit2;
+  assert.equal(dupRes.inFlight, true);
+
+  selectionDeferred.resolve(cardJson(201, {
+    selectionToken: 'sel-picker-1',
+    expertId: 'exp-1',
+    sessionId: 'sess-new-1',
+    draftDigest: 'sha256:picker',
+  }));
+  const okRes = await submit1;
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.mode, 'expert');
+  assert.equal(okRes.selectionToken, 'sel-picker-1');
+
+  const lockedTree = renderPicker();
+  assert.equal(lockedTree.props['data-picker-phase'], 'LOCKED_BOUND');
+  assert.equal(cardElement(lockedTree, 'fexp-picker-trigger').props.disabled, true);
+  assert.equal(cardElement(lockedTree, 'fexp-picker-clear'), null);
+});
