@@ -495,15 +495,16 @@ window.__ModuleLoader__.load({
             if (current.staleReason === nextReason && current.notice === nextNotice) return current;
             return { ...current, staleReason: nextReason, notice: nextNotice };
           }
-          // Fail-closed: never silently fall back to IDLE_LOCAL when an expert was selected.
-          if (current.selected && current.phase !== PICKER_STATES.LOCKED_BOUND) {
+          // On scope-changed, even a previously LOCKED_BOUND session must leave the old scope's binding
+          // fail-closed (never continue returning mode:'bound' or silently fall back to IDLE_LOCAL).
+          if (current.selected && (current.phase !== PICKER_STATES.LOCKED_BOUND || event.reason === 'scope-changed')) {
             return {
               ...current,
               phase: PICKER_STATES.SELECTION_STALE,
               previousPhase: null,
               staleReason: nextReason,
               pendingToken: null,
-              notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+              notice: event.notice ?? (event.reason === 'scope-changed' ? ERROR_NOTICE.EXPERT_SCOPE_MISMATCH : ERROR_NOTICE.EXPERT_SELECTION_INVALID),
             };
           }
           return current;
@@ -628,6 +629,7 @@ window.__ModuleLoader__.load({
     const MAX_PENDING_PICKER_SUBMISSIONS = 64;
     const boundPickerSessions = new Map();
     const pendingPickerSubmissions = new Map();
+    const settledRejectedPickerSessions = new Map();
     const ctxStreamStates = new WeakMap();
     // Fail-closed fallback for standalone component mounts without apply(ctx); apply(ctx) mounts read
     // exclusively from per-ctx ctxStreamStates via props.isStreamReady.
@@ -648,6 +650,7 @@ window.__ModuleLoader__.load({
       const cleanId = normalizeCardId(sessionId);
       if (!cleanId || !selected?.expertId) return;
       pendingPickerSubmissions.delete(cleanId);
+      settledRejectedPickerSessions.delete(cleanId);
       rememberBoundedSessionEntry(boundPickerSessions, cleanId, { ...selected });
     }
     function rememberPendingPickerSubmission(sessionId, { selected, selectionToken, scopeRevision }) {
@@ -657,6 +660,7 @@ window.__ModuleLoader__.load({
       if (!pendingPickerSubmissions.has(cleanId) && pendingPickerSubmissions.size >= MAX_PENDING_PICKER_SUBMISSIONS) {
         return false;
       }
+      settledRejectedPickerSessions.delete(cleanId);
       pendingPickerSubmissions.set(cleanId, {
         selected: { ...selected },
         selectionToken,
@@ -667,10 +671,14 @@ window.__ModuleLoader__.load({
       return true;
     }
     function notifyPickerSettled(payload) {
-      if (!payload || typeof payload !== 'object') return;
+      if (!payload || typeof payload !== 'object') return false;
+      let handled = false;
       for (const listener of pickerSettlementListeners) {
-        try { listener(payload); } catch { /* best effort */ }
+        try {
+          if (listener(payload) === true) handled = true;
+        } catch { /* best effort */ }
       }
+      return handled;
     }
     function notifyTaskReconciled(entry) {
       if (!entry || typeof entry !== 'object') return;
@@ -687,6 +695,14 @@ window.__ModuleLoader__.load({
         entry.staleReason = nextReason;
         entry.notice = payload?.notice ?? entry.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID;
       }
+      for (const entry of settledRejectedPickerSessions.values()) {
+        const nextReason = payload?.reason === 'sse-disconnected' && entry.staleReason !== 'invalidated'
+          ? 'sse-disconnected'
+          : 'invalidated';
+        entry.phase = PICKER_STATES.SELECTION_STALE;
+        entry.staleReason = nextReason;
+        entry.notice = payload?.notice ?? entry.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID;
+      }
       for (const listener of pickerInvalidationListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
@@ -696,6 +712,13 @@ window.__ModuleLoader__.load({
       if (payload?.scopeChanged !== true) {
         for (const entry of pendingPickerSubmissions.values()) {
           if (entry.staleReason === 'sse-disconnected' && entry.selected?.scopeEpoch === payload?.scopeEpoch) {
+            entry.staleReason = null;
+            entry.notice = null;
+          }
+        }
+        for (const entry of settledRejectedPickerSessions.values()) {
+          if (entry.staleReason === 'sse-disconnected' && entry.selected?.scopeEpoch === payload?.scopeEpoch) {
+            entry.phase = PICKER_STATES.SELECTED_EXPERT;
             entry.staleReason = null;
             entry.notice = null;
           }
@@ -1253,7 +1276,7 @@ window.__ModuleLoader__.load({
         const bound = sid ? (props.boundExpert ?? boundPickerSessions.get(sid) ?? null) : null;
         if (bound?.expertId) return createPickerInitialState(sid, bound);
         const pending = sid ? pendingPickerSubmissions.get(sid) : null;
-        if (pending?.selectionToken && pending.selected?.expertId) {
+        if (pending?.selectionToken && pending.selected?.expertId && pending.scopeRevision === taskScopeRevision) {
           return {
             phase: PICKER_STATES.PREPARING_SUBMIT,
             sessionId: sid,
@@ -1262,6 +1285,18 @@ window.__ModuleLoader__.load({
             staleReason: pending.staleReason ?? null,
             pendingToken: pending.selectionToken,
             notice: pending.notice ?? null,
+          };
+        }
+        const rejected = sid ? settledRejectedPickerSessions.get(sid) : null;
+        if (rejected?.selected?.expertId && rejected.scopeRevision === taskScopeRevision) {
+          return {
+            phase: rejected.phase,
+            sessionId: sid,
+            selected: { ...rejected.selected },
+            previousPhase: null,
+            staleReason: rejected.staleReason ?? null,
+            pendingToken: null,
+            notice: rejected.notice ?? null,
           };
         }
         return createPickerInitialState(sid);
@@ -1411,10 +1446,11 @@ window.__ModuleLoader__.load({
           }
         };
         const onSettled = (event) => {
-          if (!mountedRef.current || !event || event.sessionId !== sessionRef.current) return;
-          if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return;
+          if (!mountedRef.current || !event || event.sessionId !== sessionRef.current) return false;
+          if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
           if (event.outcome === 'accepted') {
             dispatchPicker({ type: 'NATIVE_ACCEPTED', selectionToken: event.selectionToken });
+            return true;
           } else if (event.outcome === 'rejected') {
             dispatchPicker({
               type: 'NATIVE_REJECTED',
@@ -1422,7 +1458,9 @@ window.__ModuleLoader__.load({
               stale: event.stale,
               notice: event.notice,
             });
+            return true;
           }
+          return false;
         };
         pickerInvalidationListeners.add(onInvalidated);
         pickerReconnectedListeners.add(onReconnected);
@@ -1473,6 +1511,7 @@ window.__ModuleLoader__.load({
         const prev = pickerRef.current;
         const next = dispatchPicker({ type: 'SELECT_LOCAL' });
         if (next !== prev && next.phase === PICKER_STATES.IDLE_LOCAL && next.selected === null) {
+          if (sessionRef.current) settledRejectedPickerSessions.delete(sessionRef.current);
           props.onSelectionChange?.(null);
         }
       };
@@ -1480,6 +1519,7 @@ window.__ModuleLoader__.load({
       const handleSelectExpert = (option) => {
         const next = dispatchPicker({ type: 'SELECT_EXPERT', expert: option });
         if (next.phase === PICKER_STATES.SELECTED_EXPERT) {
+          if (sessionRef.current) settledRejectedPickerSessions.delete(sessionRef.current);
           props.onSelectionChange?.(next.selected);
         }
       };
@@ -1509,13 +1549,26 @@ window.__ModuleLoader__.load({
           const effectiveStale = stale === true || Boolean(pending.staleReason);
           const effectiveNotice = notice ?? pending.notice ?? null;
           pendingPickerSubmissions.delete(sid);
-          notifyPickerSettled({
+          const handled = notifyPickerSettled({
             outcome: 'rejected',
             sessionId: sid,
             selectionToken: pending.selectionToken,
             stale: effectiveStale,
             notice: effectiveNotice,
           });
+          if (!handled) {
+            // Preserve the rejected selection (or stale fail-closed state) while unmounted/switched away
+            // so remounting or returning to this session never silently falls back to IDLE_LOCAL.
+            rememberBoundedSessionEntry(settledRejectedPickerSessions, sid, {
+              selected: { ...pending.selected },
+              phase: effectiveStale ? PICKER_STATES.SELECTION_STALE : PICKER_STATES.SELECTED_EXPERT,
+              staleReason: effectiveStale ? (pending.staleReason ?? 'invalidated') : null,
+              notice: effectiveNotice ?? (effectiveStale ? ERROR_NOTICE.EXPERT_SELECTION_INVALID : null),
+              scopeRevision: taskScopeRevision,
+            });
+          } else {
+            settledRejectedPickerSessions.delete(sid);
+          }
           return true;
         }
         return false;
@@ -1924,6 +1977,7 @@ window.__ModuleLoader__.load({
           taskScopeRevision += 1;
           boundPickerSessions.clear();
           pendingPickerSubmissions.clear();
+          settledRejectedPickerSessions.clear();
           for (const listener of taskScopeChangedListeners) {
             try { listener(); } catch { /* observer isolation */ }
           }
