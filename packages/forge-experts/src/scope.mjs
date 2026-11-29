@@ -130,14 +130,7 @@ export function createScopeManager(ports) {
     assertIamIdentity(session, expectedScope, currentIamOrgId);
   }
 
-  async function resolveForRequest() {
-    const startEpoch = scopeEpoch;
-    const session = await readIamSession();
-    if (!session) {
-      if (currentScope !== null) advanceEpoch(null);
-      throw new ExpertsError('EXPERT_UNAUTHENTICATED', 'Employee sign-in is required');
-    }
-
+  async function verifyBinding(session) {
     let bound;
     try {
       bound = await ports.resolveDelegraScope(session);
@@ -154,20 +147,42 @@ export function createScopeManager(ports) {
       throw new ExpertsError('EXPERT_SCOPE_MISMATCH', 'Delegra scope binding does not match active IAM identity');
     }
 
+    return normalized;
+  }
+
+  async function resolveForRequest() {
+    let expectedEpoch = scopeEpoch;
+    const session = await readIamSession();
+    if (!session) {
+      if (currentScope !== null) advanceEpoch(null);
+      throw new ExpertsError('EXPERT_UNAUTHENTICATED', 'Employee sign-in is required');
+    }
+
     // The IAM input and the verified Delegra organization can differ. Track changes to each independently.
     const iamOrgId = session.orgId ?? null;
-    const liveSession = await readIamSession();
-    assertIamIdentity(liveSession, session, iamOrgId);
-    const matchesCurrent = sameScope(currentScope, normalized) && iamOrgId === currentIamOrgId;
-    if (scopeEpoch !== startEpoch) {
-      // A newer verification has committed. Reuse its snapshot if the binding agrees.
+    const matchesCurrentBinding = (scope) => sameScope(currentScope, scope) && iamOrgId === currentIamOrgId;
+    let binding = await verifyBinding(session);
+    assertIamIdentity(await readIamSession(), session, iamOrgId);
+    if (scopeEpoch !== expectedEpoch && currentScope && !matchesCurrentBinding(binding)) {
+      // A conflicting response can arrive on either side of a binding change. Confirm it with a fresh lookup.
+      expectedEpoch = scopeEpoch;
+      const refreshed = await verifyBinding(session);
+      assertIamIdentity(await readIamSession(), session, iamOrgId);
+      if (!sameScope(binding, refreshed)) {
+        throw new ExpertsError('EXPERT_SCOPE_MISMATCH', 'Delegra scope changed on re-verification');
+      }
+      binding = refreshed;
+    }
+
+    const matchesCurrent = matchesCurrentBinding(binding);
+    if (scopeEpoch !== expectedEpoch) {
       if (!matchesCurrent) {
         throw new ExpertsError('EXPERT_SCOPE_MISMATCH', 'Active scope changed during Delegra verification');
       }
     } else if (!matchesCurrent) {
-      advanceEpoch(normalized, iamOrgId);
-    } else if (currentScope.validUntil !== normalized.validUntil) {
-      currentScope = normalized;
+      advanceEpoch(binding, iamOrgId);
+    } else if (currentScope.validUntil !== binding.validUntil) {
+      currentScope = binding;
     }
 
     return Object.freeze({

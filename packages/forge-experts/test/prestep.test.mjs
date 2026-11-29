@@ -493,6 +493,27 @@ for (const [name, error] of [
   });
 }
 
+test('clearing the guard discards an early finalization before a late attempt can publish (#535)', async () => {
+  const events = [];
+  const h = makeHarness({ onTurnFinalized: (event) => events.push(event) });
+  const draft = { expertId: 'exp-fin-1', sessionId: 'sess-close', taskText: 'Draft from a closed guard' };
+  const selection = await h.selection.prepare({ ...draft, scopeEpoch: 1, viewVersion: 1 });
+  const input = { ...draft, selectionToken: selection.selectionToken };
+  const turn = await h.prestep.prepareTurn(input);
+  assert.equal(turn.expertBound, true);
+  h.prestep.beforeToolCall({ turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput: input });
+  const reply = Promise.withResolvers();
+  const dispatch = h.prestep.runBoundDelegation(selection.selectionToken, () => reply.promise);
+
+  assert.equal(h.prestep.finalizeTurn({ turnId: turn.turnId }).status, 'acceptance_unknown');
+  h.prestep.clear();
+  reply.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Policy rejected the transfer'));
+  await assert.rejects(dispatch, { code: 'EXPERT_POLICY_DENIED' });
+
+  assert.deepEqual(events.map(({ status }) => status), ['acceptance_unknown']);
+  assert.deepEqual(h.prestep.listRecentFinalized(h.getScope()), []);
+});
+
 test('late definite denial restores the original draft after a recent-turn poll prunes the attempted binding (#484)', async () => {
   const events = [];
   const h = makeHarness({ turnTtlMs: 10_000, onTurnFinalized: (event) => events.push(event) });

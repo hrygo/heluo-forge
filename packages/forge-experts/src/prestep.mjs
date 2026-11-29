@@ -70,7 +70,7 @@ export function createPreStepGuard(ports) {
 
   const activeTurns = new Map();
   const activeTokens = new Map();
-  const expiredAttemptedTurns = new Map();
+  const endedAttempts = new Map();
   const recentFinalized = new Map();
   let finalizedSeq = 0;
 
@@ -124,9 +124,9 @@ export function createPreStepGuard(ports) {
     return Object.freeze(items);
   }
 
-  function rememberExpiredAttempted(id, entry) {
-    expiredAttemptedTurns.delete(id);
-    expiredAttemptedTurns.set(id, {
+  function rememberEndedAttempt(id, entry, hostFinalized = false) {
+    endedAttempts.delete(id);
+    endedAttempts.set(id, {
       scope: entry.scope ?? null,
       sessionId: entry.sessionId,
       expertId: entry.expertId,
@@ -134,11 +134,12 @@ export function createPreStepGuard(ports) {
       draftRecoveryId: entry.draftRecoveryId,
       draft: entry.draft,
       delegateAttempt: entry.delegateAttempt,
+      hostFinalized,
     });
-    while (expiredAttemptedTurns.size > maxActiveTurns) {
-      const oldest = expiredAttemptedTurns.keys().next().value;
+    while (endedAttempts.size > maxActiveTurns) {
+      const oldest = endedAttempts.keys().next().value;
       if (oldest === undefined) break;
-      expiredAttemptedTurns.delete(oldest);
+      endedAttempts.delete(oldest);
     }
   }
 
@@ -155,7 +156,7 @@ export function createPreStepGuard(ports) {
           try { ports.discardSelection?.(entry.selectionToken); } catch { /* best effort */ }
         }
         if (entry.delegateAttempt) {
-          rememberExpiredAttempted(id, entry);
+          rememberEndedAttempt(id, entry);
           emitTurnFinalized(entry, {
             status: 'acceptance_unknown',
             code: 'EXPERT_ACCEPTANCE_UNKNOWN',
@@ -182,7 +183,7 @@ export function createPreStepGuard(ports) {
     }
     activeTurns.clear();
     activeTokens.clear();
-    expiredAttemptedTurns.clear();
+    endedAttempts.clear();
     recentFinalized.clear();
   }
 
@@ -351,6 +352,7 @@ export function createPreStepGuard(ports) {
     if (isNonEmptyString(toolInput.sessionId) && toolInput.sessionId.trim() !== turn.sessionId) {
       throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Delegate tool call sessionId does not match bound user session');
     }
+    // This guard reserves the tool call. The dispatch entry records the attempt when it reaches token consumption.
     if (turn.delegateClaimed || turn.delegateAttempt) {
       throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert delegation was already claimed for this turn');
     }
@@ -367,21 +369,30 @@ export function createPreStepGuard(ports) {
       throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert delegation already started for this turn');
     }
 
-    const attempt = { taskId: null, errorCode: null };
+    const attempt = { taskId: null, errorCode: null, settled: false };
     turn.delegateAttempt = attempt;
     try {
       const receipt = await send();
       attempt.taskId = receipt?.taskId;
       return receipt;
     } catch (error) {
+      // An unclassified dispatch error gives no proof that delivery was rejected.
       attempt.errorCode = error instanceof ExpertsError ? error.code : 'EXPERT_INTERNAL_ERROR';
       throw error;
+    } finally {
+      attempt.settled = true;
+      const ended = endedAttempts.get(turn.turnId);
+      if (ended?.delegateAttempt === attempt && ended.hostFinalized) {
+        endedAttempts.delete(turn.turnId);
+        settleTurn(ended, { unknownAlreadyPublished: true });
+      }
     }
   }
 
   /**
    * Finalizes a bound turn after main-assistant execution:
    * - Once dispatch starts, settles against that attempt's own receipt or error.
+   * - An attempt still running after finalization can publish its eventual definite outcome.
    * - If the attempt's outcome is missing or unclassified, acceptance stays unknown.
    * - If dispatch never starts, discards the unused single-use
    *   `selectionToken` (preventing replay), marks `expertParticipated: false, completed: false`,
@@ -393,12 +404,11 @@ export function createPreStepGuard(ports) {
     if (!cleanTurnId) {
       return Object.freeze({ status: 'unbound', expertParticipated: false, completed: false, preserveDraft: false });
     }
-    const expiredAttempted = expiredAttemptedTurns.get(cleanTurnId);
-    const turn = activeTurns.get(cleanTurnId) ?? expiredAttempted;
-    if (!turn) {
+    const ended = endedAttempts.get(cleanTurnId);
+    const turn = activeTurns.get(cleanTurnId) ?? ended;
+    if (!turn || ended?.hostFinalized) {
       return Object.freeze({ status: 'unbound', expertParticipated: false, completed: false, preserveDraft: false });
     }
-    expiredAttemptedTurns.delete(cleanTurnId);
     activeTurns.delete(cleanTurnId);
     if (turn.selectionToken) {
       if (activeTokens.get(turn.selectionToken) === cleanTurnId) activeTokens.delete(turn.selectionToken);
@@ -406,6 +416,15 @@ export function createPreStepGuard(ports) {
       try { ports.discardSelection?.(turn.selectionToken); } catch { /* best effort */ }
     }
 
+    if (turn.delegateAttempt && !turn.delegateAttempt.settled) {
+      rememberEndedAttempt(cleanTurnId, turn, true);
+    } else {
+      endedAttempts.delete(cleanTurnId);
+    }
+    return settleTurn(turn, { delegatedTaskId, error, unknownAlreadyPublished: Boolean(ended) });
+  }
+
+  function settleTurn(turn, { delegatedTaskId = null, error = null, unknownAlreadyPublished = false } = {}) {
     const attempt = turn.delegateAttempt;
     const taskId = attempt ? attempt.taskId : delegatedTaskId;
     if (isNonEmptyString(taskId)) {
@@ -439,7 +458,7 @@ export function createPreStepGuard(ports) {
         preserveDraft: false,
         notice: DELEGATE_ACCEPTANCE_UNKNOWN_NOTICE,
       });
-      if (!expiredAttempted) {
+      if (!unknownAlreadyPublished) {
         emitTurnFinalized(turn, {
           status: 'acceptance_unknown',
           code: 'EXPERT_ACCEPTANCE_UNKNOWN',

@@ -369,6 +369,69 @@ test('a duplicate guarded delegate cannot turn an in-flight first attempt into a
   assert.equal(h.getCreateCalls(), 1);
 });
 
+for (const decision of ['deny', 'allow']) {
+  test(`the first delegate can publish its ${decision === 'deny' ? 'late refusal' : 'late receipt'} after early finalization (#535)`, async (t) => {
+    const policyStarted = Promise.withResolvers();
+    const policyReply = Promise.withResolvers();
+    const h = makeHarness({
+      evaluatePolicy: () => {
+        policyStarted.resolve();
+        return policyReply.promise;
+      },
+    });
+    await h.host.open();
+    t.after(() => h.host.close());
+    await h.enableExpert();
+    const draft = { sessionId: 'sess-1', taskText: 'Retain this draft until the first response', draftVersion: 3 };
+    const selected = await invokeRoute(h.host, {
+      method: 'POST',
+      path: `${API_PREFIX}/selections`,
+      headers: mutationHeaders(),
+      body: { ...draft, expertId: 'exp-fin-1', scopeEpoch: 2 },
+    });
+    assert.equal(selected.status, 201);
+    const toolInput = { ...draft, selectionToken: selected.body.selectionToken };
+    const turn = await h.host.prestep.prepareTurn(toolInput);
+    assert.equal(turn.expertBound, true);
+    const call = { turnId: turn.turnId, toolName: 'forge_experts.delegate', toolInput };
+    assert.equal(h.host.prestep.beforeToolCall(call).allowed, true);
+    const first = h.host.tools.delegate(toolInput);
+    const result = decision === 'deny' ? assert.rejects(first, { code: 'EXPERT_POLICY_DENIED' }) : first;
+    const readFinalized = () => invokeRoute(h.host, { path: `${API_PREFIX}/turns/finalized` });
+
+    try {
+      await policyStarted.promise;
+      let duplicate;
+      assert.throws(() => h.host.prestep.beforeToolCall(call), (error) => {
+        duplicate = error;
+        return error.code === 'EXPERT_SELECTION_INVALID';
+      });
+      const interim = h.host.prestep.finalizeTurn({ turnId: turn.turnId, error: duplicate });
+      assert.equal(interim.status, 'acceptance_unknown');
+      assert.equal(interim.preserveDraft, false);
+      assert.equal((await readFinalized()).body.items[0].status, 'acceptance_unknown');
+    } finally {
+      policyReply.resolve({ decision });
+      await result;
+    }
+
+    const finalized = await readFinalized();
+    assert.equal(finalized.status, 200);
+    assert.equal(finalized.body.items.length, 1);
+    const [item] = finalized.body.items;
+    assert.equal(item.status, decision === 'deny' ? 'failed' : 'delegated');
+    assert.equal(item.code, decision === 'deny' ? 'EXPERT_POLICY_DENIED' : undefined);
+    assert.equal(item.preserveDraft, decision === 'deny');
+    assert.equal(item.draftRecoveryId, selected.body.draftRecoveryId);
+    assert.equal(item.sessionId, draft.sessionId);
+    assert.equal(Object.hasOwn(item, 'draft'), false);
+    assert.equal(h.getCreateCalls(), decision === 'deny' ? 0 : 1);
+    assert.equal(h.host.prestep.finalizeTurn({ turnId: turn.turnId }).status, 'unbound');
+    const pending = await invokeRoute(h.host, { path: `${API_PREFIX}/tasks/pending` });
+    assert.deepEqual(pending.body.items, []);
+  });
+}
+
 test('end-to-end dispatch route flow: prepare, dispatch, readback, result, followup, cancel, and minimal #247 correlation persistence', async () => {
   const h = makeHarness({ dispatchEnabled: true });
   await h.host.open();

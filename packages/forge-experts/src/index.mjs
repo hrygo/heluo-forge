@@ -310,7 +310,7 @@ export async function apply(ctx, config = {}) {
         return egressPolicy.decideEgress(params);
       }
       if (typeof ctx.logger?.warn === 'function') {
-        ctx.logger.warn('[forge-experts] no egress policy configured; dispatch fail-closed');
+        ctx.logger.warn('[forge-experts] expert egress requires forgePolicy.decideEgress or an evaluatePolicy adapter');
       }
       throw new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress gate is not configured; dispatch is fail-closed');
     };
