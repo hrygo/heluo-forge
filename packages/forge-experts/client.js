@@ -69,6 +69,23 @@ window.__ModuleLoader__.load({
       EXPERT_REQUEST_FAILED: '操作未完成，请稍后重试。',
     }));
 
+    const PICKER_STATES = Object.freeze({
+      UNBOUND: 'UNBOUND',
+      IDLE_LOCAL: 'IDLE_LOCAL',
+      MENU_OPEN: 'MENU_OPEN',
+      SELECTED_EXPERT: 'SELECTED_EXPERT',
+      SELECTION_STALE: 'SELECTION_STALE',
+      PREPARING_SUBMIT: 'PREPARING_SUBMIT',
+      LOCKED_BOUND: 'LOCKED_BOUND',
+    });
+
+    const PICKER_DEFAULT_OPTION = Object.freeze({
+      expertId: null,
+      label: '默认助手',
+      sublabel: 'local / main',
+      description: '不使用专家智能体，由本地主会话直接处理',
+    });
+
     // §2 唯一错误码解包（P5：全文件唯一读取口）
     function resultCode(result) {
       return result?.body?.error?.code ?? 'EXPERT_REQUEST_FAILED';
@@ -311,6 +328,160 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function normalizeSearchText(value) {
+      return typeof value === 'string' ? value.normalize('NFKC').toLowerCase().trim() : '';
+    }
+
+    function isWordStartSubsequence(text, term) {
+      if (!text || !term) return false;
+      const tokens = text.split(/[\s\-_/.·:]+/u).filter(Boolean);
+      if (tokens.length === 0) return false;
+      let termIdx = 0;
+      for (const token of tokens) {
+        if (termIdx >= term.length) break;
+        if (token[0] === term[termIdx]) {
+          let ti = 0;
+          while (ti < token.length && termIdx < term.length && token[ti] === term[termIdx]) {
+            ti += 1;
+            termIdx += 1;
+          }
+        }
+      }
+      return termIdx === term.length;
+    }
+
+    function rankCandidateMatch(nameNorm, descNorm, terms) {
+      if (terms.length === 0) return 0;
+      let worstRank = 0;
+      for (const term of terms) {
+        let termRank = -1;
+        if (nameNorm.startsWith(term)) termRank = 0;
+        else if (nameNorm.includes(term)) termRank = 1;
+        else if (isWordStartSubsequence(nameNorm, term)) termRank = 2;
+        else if (descNorm.includes(term)) termRank = 3;
+        if (termRank < 0) return -1;
+        if (termRank > worstRank) worstRank = termRank;
+      }
+      return worstRank;
+    }
+
+    function filterAndRankExperts(candidates, rawQuery = '') {
+      if (!Array.isArray(candidates)) return [];
+      const valid = candidates.filter((item) => Boolean(item) && typeof item === 'object' && typeof item.expertId === 'string' && item.expertId.trim().length > 0);
+      const nameCounts = Object.create(null);
+      for (const item of valid) {
+        if (typeof item.displayName === 'string') {
+          nameCounts[item.displayName] = (nameCounts[item.displayName] ?? 0) + 1;
+        }
+      }
+      const terms = normalizeSearchText(rawQuery).split(/\s+/u).filter(Boolean);
+      const scored = [];
+      for (let index = 0; index < valid.length; index += 1) {
+        const item = valid[index];
+        const displayName = typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : item.expertId;
+        const duplicateName = typeof item.displayName === 'string' && nameCounts[item.displayName] > 1;
+        const suffix = typeof item.disambiguation === 'string' && item.disambiguation.trim()
+          ? item.disambiguation.trim()
+          : (duplicateName ? (item.responsibility || item.expertId) : '');
+        const label = suffix ? `${displayName} · ${suffix}` : displayName;
+        const description = typeof item.responsibility === 'string' ? item.responsibility : '';
+        const rank = rankCandidateMatch(normalizeSearchText(label), normalizeSearchText(description), terms);
+        if (rank < 0) continue;
+        scored.push({
+          rank,
+          index,
+          option: {
+            expertId: item.expertId,
+            displayName,
+            label,
+            description,
+            scopeEpoch: item.scopeEpoch,
+            viewVersion: item.viewVersion,
+          },
+        });
+      }
+      scored.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+      return scored.map((entry) => entry.option);
+    }
+
+    function createPickerInitialState(sessionId) {
+      const cleanId = normalizeCardId(sessionId);
+      return {
+        phase: cleanId ? PICKER_STATES.IDLE_LOCAL : PICKER_STATES.UNBOUND,
+        sessionId: cleanId,
+        selected: null,
+        previousPhase: null,
+        notice: null,
+      };
+    }
+
+    function reducePickerState(state, event) {
+      const current = state ?? createPickerInitialState(null);
+      switch (event?.type) {
+        case 'SESSION_CHANGED':
+          return createPickerInitialState(event.sessionId);
+        case 'OPEN_MENU':
+          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+            return current;
+          }
+          return { ...current, phase: PICKER_STATES.MENU_OPEN, previousPhase: current.phase };
+        case 'CLOSE_MENU':
+          if (current.phase !== PICKER_STATES.MENU_OPEN) return current;
+          return {
+            ...current,
+            phase: current.previousPhase ?? (current.selected ? PICKER_STATES.SELECTED_EXPERT : PICKER_STATES.IDLE_LOCAL),
+            previousPhase: null,
+          };
+        case 'SELECT_LOCAL':
+          if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+            return current;
+          }
+          return { ...current, phase: PICKER_STATES.IDLE_LOCAL, selected: null, previousPhase: null, notice: null };
+        case 'SELECT_EXPERT':
+          if (!event.expert?.expertId || current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
+            return current;
+          }
+          return {
+            ...current,
+            phase: PICKER_STATES.SELECTED_EXPERT,
+            selected: {
+              expertId: event.expert.expertId,
+              label: event.expert.label ?? event.expert.displayName ?? event.expert.expertId,
+              scopeEpoch: event.expert.scopeEpoch,
+              viewVersion: event.expert.viewVersion,
+            },
+            previousPhase: null,
+            notice: null,
+          };
+        case 'INVALIDATE':
+          // Fail-closed: never silently fall back to IDLE_LOCAL when an expert was selected.
+          if (current.selected && current.phase !== PICKER_STATES.LOCKED_BOUND) {
+            return {
+              ...current,
+              phase: PICKER_STATES.SELECTION_STALE,
+              previousPhase: null,
+              notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+            };
+          }
+          return current;
+        case 'SUBMIT_START':
+          if (current.phase !== PICKER_STATES.SELECTED_EXPERT || !current.selected) return current;
+          return { ...current, phase: PICKER_STATES.PREPARING_SUBMIT, notice: null };
+        case 'SUBMIT_SUCCEEDED':
+          if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
+          return { ...current, phase: PICKER_STATES.LOCKED_BOUND, notice: null };
+        case 'SUBMIT_FAILED':
+          if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
+          return {
+            ...current,
+            phase: PICKER_STATES.SELECTION_STALE,
+            notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+          };
+        default:
+          return current;
+      }
+    }
+
     // §5 管理页与异步任务状态/恢复卡片视图（#246 / #247）
     function pickTaskFields(body, keys) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) return {};
@@ -374,11 +545,17 @@ window.__ModuleLoader__.load({
     const taskReconciledListeners = new Set();
     const taskScopeChangedListeners = new Set();
     const taskAccessDeniedListeners = new Set();
+    const pickerInvalidationListeners = new Set();
     let taskScopeRevision = 0;
     function notifyTaskReconciled(entry) {
       if (!entry || typeof entry !== 'object') return;
       for (const listener of taskReconciledListeners) {
         try { listener(entry); } catch { /* best effort */ }
+      }
+    }
+    function notifyPickerInvalidated(payload = {}) {
+      for (const listener of pickerInvalidationListeners) {
+        try { listener(payload); } catch { /* best effort */ }
       }
     }
 
@@ -913,6 +1090,312 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function renderInPortal(node, portalFn) {
+      if (typeof portalFn === 'function') return portalFn(node);
+      if (typeof document !== 'undefined' && document.body && typeof globalThis !== 'undefined' && typeof globalThis.ReactDOM?.createPortal === 'function') {
+        return globalThis.ReactDOM.createPortal(node, document.body);
+      }
+      return node;
+    }
+
+    function ExpertSessionPicker(props = {}) {
+      const cleanSessionId = normalizeCardId(props.sessionId);
+      const [picker, setPicker] = React.useState(() => createPickerInitialState(cleanSessionId));
+      const [candidates, setCandidates] = React.useState([]);
+      const [query, setQuery] = React.useState('');
+      const [loading, setLoading] = React.useState(false);
+      const [loadError, setLoadError] = React.useState(null);
+      const pickerRef = React.useRef(picker);
+      const sessionRef = React.useRef(cleanSessionId);
+      const inFlightRef = React.useRef(false);
+      const fetchSeqRef = React.useRef(0);
+
+      const switchedSession = cleanSessionId !== sessionRef.current;
+      const effectivePicker = switchedSession ? createPickerInitialState(cleanSessionId) : picker;
+      if (switchedSession) {
+        sessionRef.current = cleanSessionId;
+        pickerRef.current = effectivePicker;
+        inFlightRef.current = false;
+        fetchSeqRef.current += 1;
+      } else {
+        pickerRef.current = picker;
+      }
+
+      const dispatchPicker = (event) => {
+        const next = reducePickerState(pickerRef.current, event);
+        pickerRef.current = next;
+        setPicker(next);
+        return next;
+      };
+
+      React.useEffect(() => {
+        if (picker.sessionId !== cleanSessionId) {
+          const reset = createPickerInitialState(cleanSessionId);
+          pickerRef.current = reset;
+          setPicker(reset);
+          setCandidates([]);
+          setQuery('');
+          setLoadError(null);
+          setLoading(false);
+        }
+      }, [cleanSessionId]);
+
+      React.useEffect(() => {
+        const onInvalidated = (payload) => {
+          fetchSeqRef.current += 1;
+          setCandidates([]);
+          setLoading(false);
+          const next = reducePickerState(pickerRef.current, { type: 'INVALIDATE', notice: payload?.notice });
+          if (next !== pickerRef.current) {
+            pickerRef.current = next;
+            setPicker(next);
+          }
+        };
+        pickerInvalidationListeners.add(onInvalidated);
+        return () => {
+          pickerInvalidationListeners.delete(onInvalidated);
+        };
+      }, []);
+
+      const loadCandidates = async () => {
+        const targetSessionId = sessionRef.current;
+        if (!targetSessionId) return;
+        const seq = ++fetchSeqRef.current;
+        setLoading(true);
+        setLoadError(null);
+        try {
+          const res = await fetchMentions({ sessionId: targetSessionId, query: '' });
+          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
+          if (!res.ok) {
+            setCandidates([]);
+            setLoadError(resultNotice(res));
+            return;
+          }
+          setCandidates(Array.isArray(res.body?.candidates) ? res.body.candidates : []);
+        } catch {
+          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
+          setCandidates([]);
+          setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+        } finally {
+          if (seq === fetchSeqRef.current) setLoading(false);
+        }
+      };
+
+      const handleToggleMenu = () => {
+        if (props.locked === true) return;
+        const cur = pickerRef.current;
+        if (cur.phase === PICKER_STATES.MENU_OPEN) {
+          dispatchPicker({ type: 'CLOSE_MENU' });
+          return;
+        }
+        const next = dispatchPicker({ type: 'OPEN_MENU' });
+        if (next.phase === PICKER_STATES.MENU_OPEN) {
+          setQuery('');
+          loadCandidates();
+        }
+      };
+
+      const handleSelectLocal = () => {
+        dispatchPicker({ type: 'SELECT_LOCAL' });
+        props.onSelectionChange?.(null);
+      };
+
+      const handleSelectExpert = (option) => {
+        const next = dispatchPicker({ type: 'SELECT_EXPERT', expert: option });
+        if (next.phase === PICKER_STATES.SELECTED_EXPERT) {
+          props.onSelectionChange?.(next.selected);
+        }
+      };
+
+      const handlePrepareSubmit = async ({ taskText = '', draftVersion = null, reuseRefs = [] } = {}) => {
+        const cur = pickerRef.current;
+        const draft = { taskText: typeof taskText === 'string' ? taskText : '', draftVersion, reuseRefs: Array.isArray(reuseRefs) ? [...reuseRefs] : [] };
+        if (cur.phase === PICKER_STATES.IDLE_LOCAL || (cur.phase === PICKER_STATES.MENU_OPEN && !cur.selected)) {
+          return { ok: true, mode: 'local', preserveDraft: false };
+        }
+        if (cur.phase === PICKER_STATES.SELECTION_STALE) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_SELECTION_INVALID',
+            preserveDraft: true,
+            draft,
+            notice: cur.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+          };
+        }
+        if (cur.phase === PICKER_STATES.PREPARING_SUBMIT || inFlightRef.current) {
+          return { ok: false, mode: 'expert', inFlight: true, preserveDraft: true, draft };
+        }
+        if (cur.phase !== PICKER_STATES.SELECTED_EXPERT || !cur.selected) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_SELECTION_INVALID',
+            preserveDraft: true,
+            draft,
+            notice: ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+          };
+        }
+        const submitSessionId = cur.sessionId;
+        const selected = cur.selected;
+        inFlightRef.current = true;
+        dispatchPicker({ type: 'SUBMIT_START' });
+        try {
+          const res = await postSelectionPrepare({
+            expertId: selected.expertId,
+            sessionId: submitSessionId,
+            scopeEpoch: selected.scopeEpoch,
+            viewVersion: selected.viewVersion,
+            taskText: draft.taskText,
+            ...(Number.isInteger(draft.draftVersion) ? { draftVersion: draft.draftVersion } : {}),
+            ...(draft.reuseRefs.length > 0 ? { reuseRefs: draft.reuseRefs } : {}),
+          });
+          if (sessionRef.current !== submitSessionId || pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) {
+            return {
+              ok: false,
+              mode: 'expert',
+              code: 'EXPERT_SELECTION_INVALID',
+              preserveDraft: true,
+              draft,
+              notice: ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+            };
+          }
+          if (!res.ok || !res.body?.selectionToken) {
+            const notice = resultNotice(res);
+            dispatchPicker({ type: 'SUBMIT_FAILED', notice });
+            return {
+              ok: false,
+              mode: 'expert',
+              code: resultCode(res),
+              preserveDraft: true,
+              draft,
+              notice,
+            };
+          }
+          dispatchPicker({ type: 'SUBMIT_SUCCEEDED' });
+          return {
+            ok: true,
+            mode: 'expert',
+            selectionToken: res.body.selectionToken,
+            expertId: res.body.expertId,
+            sessionId: res.body.sessionId,
+            draftDigest: res.body.draftDigest,
+            expiresAt: res.body.expiresAt,
+            preserveDraft: false,
+          };
+        } catch {
+          if (sessionRef.current === submitSessionId && pickerRef.current.phase === PICKER_STATES.PREPARING_SUBMIT) {
+            dispatchPicker({ type: 'SUBMIT_FAILED', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE });
+          }
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_DIRECTORY_UNAVAILABLE',
+            preserveDraft: true,
+            draft,
+            notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE,
+          };
+        } finally {
+          inFlightRef.current = false;
+        }
+      };
+
+      if (props.controllerRef && typeof props.controllerRef === 'object') {
+        props.controllerRef.current = {
+          prepareSubmit: handlePrepareSubmit,
+          getState: () => pickerRef.current,
+          closeMenu: () => dispatchPicker({ type: 'CLOSE_MENU' }),
+        };
+      }
+
+      if (effectivePicker.phase === PICKER_STATES.UNBOUND) return null;
+
+      const isLocked = props.locked === true || effectivePicker.phase === PICKER_STATES.PREPARING_SUBMIT || effectivePicker.phase === PICKER_STATES.LOCKED_BOUND;
+      const isSelected = Boolean(effectivePicker.selected);
+      const isStale = effectivePicker.phase === PICKER_STATES.SELECTION_STALE;
+      const triggerLabel = isSelected ? effectivePicker.selected.label : PICKER_DEFAULT_OPTION.label;
+      const filteredOptions = filterAndRankExperts(candidates, query);
+
+      const menuNode = effectivePicker.phase === PICKER_STATES.MENU_OPEN
+        ? renderInPortal(h('div', {
+          className: 'fexp-picker-menu',
+          role: 'menu',
+          'data-testid': 'fexp-picker-menu',
+        },
+          h('input', {
+            type: 'search',
+            value: query,
+            placeholder: '搜索专家名称或职责…',
+            'aria-label': '搜索会话专家',
+            'data-testid': 'fexp-picker-search',
+            onChange: (e) => setQuery(e?.target?.value ?? ''),
+          }),
+          h('button', {
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': !isSelected,
+            'data-testid': 'fexp-picker-option-local',
+            onClick: handleSelectLocal,
+          }, `${PICKER_DEFAULT_OPTION.label} (${PICKER_DEFAULT_OPTION.sublabel})`),
+          loading ? h('div', { 'data-testid': 'fexp-picker-loading' }, '正在加载可用专家…') : null,
+          loadError ? h('div', { role: 'status', 'data-testid': 'fexp-picker-load-error' }, loadError) : null,
+          !loading && !loadError && filteredOptions.length === 0
+            ? h('div', { 'data-testid': 'fexp-picker-empty' }, '当前会话暂无可选专家')
+            : null,
+          ...filteredOptions.map((option) => h('button', {
+            key: option.expertId,
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': effectivePicker.selected?.expertId === option.expertId,
+            'data-testid': 'fexp-picker-option',
+            'data-expert-id': option.expertId,
+            onClick: () => handleSelectExpert(option),
+          }, option.label)),
+          typeof props.onOpenSettings === 'function'
+            ? h('button', {
+              type: 'button',
+              'data-testid': 'fexp-picker-manage',
+              onClick: () => {
+                dispatchPicker({ type: 'CLOSE_MENU' });
+                props.onOpenSettings();
+              },
+            }, '管理专家…')
+            : null,
+        ), props.renderPortal)
+        : null;
+
+      return h('div', {
+        className: 'fexp-picker',
+        'data-testid': 'fexp-picker-root',
+        'data-picker-phase': effectivePicker.phase,
+        'data-expert-id': effectivePicker.selected?.expertId ?? 'local',
+      },
+        h('button', {
+          type: 'button',
+          disabled: isLocked,
+          'aria-haspopup': 'menu',
+          'aria-expanded': effectivePicker.phase === PICKER_STATES.MENU_OPEN,
+          'data-testid': 'fexp-picker-trigger',
+          title: effectivePicker.phase === PICKER_STATES.LOCKED_BOUND
+            ? '新建会话可更换专家'
+            : (isSelected ? triggerLabel : PICKER_DEFAULT_OPTION.description),
+          onClick: handleToggleMenu,
+        }, triggerLabel),
+        isSelected && !isLocked
+          ? h('button', {
+            type: 'button',
+            'aria-label': '恢复默认助手',
+            'data-testid': 'fexp-picker-clear',
+            onClick: handleSelectLocal,
+          }, '×')
+          : null,
+        isStale && effectivePicker.notice
+          ? h('span', { role: 'status', 'data-testid': 'fexp-picker-notice' }, effectivePicker.notice)
+          : null,
+        menuNode,
+      );
+    }
+
     // §6 出口（管理包默认只注册设置页；隔离预览仅挂载候选组，dispatchEnabled 开放生产 @ 选择绑定与草稿保护）
     function createReconcileTrigger() {
       const RECONCILE_COOLDOWN_MS = 5_000;
@@ -1046,6 +1529,7 @@ window.__ModuleLoader__.load({
         }
         if (payload.type === 'scope-changed') {
           scope.update(payload.scopeEpoch, { scopeChanged: true });
+          notifyPickerInvalidated({ reason: 'scope-changed' });
           return;
         }
         if (payload.type === 'task-reconciled') {
@@ -1336,6 +1820,7 @@ window.__ModuleLoader__.load({
           }
           if (payload.type === 'scope-changed' || payload.type === 'preference-updated' || payload.type === 'mentions-invalidated') {
             if (payload.type === 'scope-changed') recoveryScope.update(payload.scopeEpoch, { scopeChanged: true });
+            notifyPickerInvalidated({ reason: payload.type });
             dropGroup();
             registerGroup();
           }
@@ -1344,6 +1829,7 @@ window.__ModuleLoader__.load({
           if (disposed) return;
           streamConnected = false;
           pollGeneration += 1;
+          notifyPickerInvalidated({ reason: 'sse-disconnected' });
           // SSE 断开时立即撤下旧专家组，待重连 ready 后恢复，防止过期候选留驻已开菜单。
           dropGroup();
         },
@@ -1372,10 +1858,16 @@ window.__ModuleLoader__.load({
       // Compatibility alias retained for existing callers and tests.
       deriveTaskCardState: deriveTaskCardModel,
       ExpertTaskStatusCard,
+      PICKER_STATES,
+      createPickerInitialState,
+      reducePickerState,
+      filterAndRankExperts,
+      ExpertSessionPicker,
       apply(ctx, options = {}) {
         const disposers = [];
         if (ctx.slots && typeof ctx.slots.inject === 'function') {
           const dispatchEnabled = options?.dispatchEnabled === true;
+          const pickerEnabled = options?.isolatedMentionsPreview === true || dispatchEnabled;
           const BoundManagementPanel = (props) => h(ExpertsManagementPanel, { ...(props ?? {}), dispatchEnabled });
           const disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
             name: 'settings.section',
@@ -1393,6 +1885,18 @@ window.__ModuleLoader__.load({
             label: () => '专家任务状态',
           }, ExpertTaskStatusCard));
           if (typeof disposeTaskCard === 'function') disposers.push(disposeTaskCard);
+
+          // 新建会话非阻塞专家选择器（§3.7）：仅在隔离预览或生产委派启用时注册到模型选择器左侧。
+          if (pickerEnabled) {
+            const BoundExpertPicker = (props) => h(ExpertSessionPicker, { ...(props ?? {}), dispatchEnabled });
+            const disposePicker = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+              name: 'conversation.input.right',
+              id: 'forge-experts-picker',
+              order: 10,
+              label: () => '专家选择器',
+            }, BoundExpertPicker));
+            if (typeof disposePicker === 'function') disposers.push(disposePicker);
+          }
         }
         if (options?.isolatedMentionsPreview === true) {
           disposers.push(mountIsolatedMentionsSource(ctx));

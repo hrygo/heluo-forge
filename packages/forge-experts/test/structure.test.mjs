@@ -42,6 +42,13 @@ function assertIsolatedMentionsGate(source) {
   assert.match(source, /if \(options\?\.isolatedMentionsPreview === true\)\s*\{\s*disposers\.push\(mountIsolatedMentionsSource\(ctx\)\);/u);
 }
 
+function assertComposerPickerSlotGuard(source) {
+  assert.match(source, /const pickerEnabled = options\?\.isolatedMentionsPreview === true \|\| dispatchEnabled;/u);
+  assert.match(source, /if \(pickerEnabled\)\s*\{[\s\S]*?ctx\.slots\.inject\('conversation\.input\.right'/u);
+  assert.doesNotMatch(source, /ctx\.slots\.inject\('conversation\.input\.model'/u, 'must never overwrite single slot conversation.input.model');
+  assert.doesNotMatch(source, /ctx\.slots\.inject\('conversation\.hero\.agentPreset'/u, 'must never overwrite single slot conversation.hero.agentPreset');
+}
+
 function assertRoutesSecurityGuards(source) {
   assert.match(source, /connectionRejection\(req, ports\.getConnection\)/u);
   assert.match(source, /if \(!hasMutationHeader\(req\)\)/u);
@@ -93,9 +100,10 @@ test('P2: src/index.mjs holds zero mutable business state and all business axes 
   });
 });
 
-test('P1 / P3 / P5 / P7: client.js is a single bundle with a single error reader and gated @ trigger registration', () => {
+test('P1 / P3 / P5 / P7: client.js is a single bundle with a single error reader and gated @ trigger & composer picker registration', () => {
   assertSingleErrorReaderInClient(clientSrc);
   assertIsolatedMentionsGate(clientSrc);
+  assertComposerPickerSlotGuard(clientSrc);
   assert.doesNotMatch(clientSrc, /localStorage/u);
 });
 
@@ -116,6 +124,9 @@ test('P9 mutation proofs: every structural guard fails when deliberately violate
   assert.throws(() => assertSingleErrorReaderInClient(`${clientSrc}\nconst dup = res.body?.error?.code;\n`));
   assert.throws(() => assertSingleErrorReaderInClient(`import './src/scope.mjs';\n${clientSrc}`));
   assert.throws(() => assertIsolatedMentionsGate(clientSrc.replace('if (options?.isolatedMentionsPreview === true)', 'if (true)')));
+  assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace("ctx.slots.inject('conversation.input.right'", "ctx.slots.register({ name: 'conversation.input.right'")));
+  assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace('if (pickerEnabled)', 'if (true)')));
+  assert.throws(() => assertComposerPickerSlotGuard(`${clientSrc}\nctx.slots.inject('conversation.input.model', () => {});\n`));
   assert.throws(() => assertRoutesSecurityGuards(routesSrc.replaceAll('if (!hasMutationHeader(req))', 'if (false)')));
 
   const groupedInject = indexSrc.replace("export const inject = ['webServer', 'connection', 'storageDomain', 'iam'];", "export const inject = { required: ['webServer'] };");
