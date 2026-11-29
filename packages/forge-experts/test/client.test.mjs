@@ -3403,3 +3403,343 @@ test('PR #543 review fixes: preview mode blocks POST /selections, A->B->A isolat
   assert.equal(resA2.confirmAccepted(), true);
   assert.equal(prod.render().props['data-picker-phase'], 'LOCKED_BOUND');
 });
+
+test('PR #543 follow-up: guards handleSelectLocal callback, retains LOCKED_BOUND across A->B->A (purged on scope-changed), and auto-refreshes open menu on invalidation/reconnect', async (t) => {
+  let mentionsVersion = 1;
+  let mentionsCalls = 0;
+  const selectionChanges = [];
+  const state = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex;
+  let refIndex;
+  let effectIndex;
+  let pendingEffects;
+  let renderAgain;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+      return [state[idx], (update) => {
+        const next = typeof update === 'function' ? update(state[idx]) : update;
+        if (!Object.is(state[idx], next)) {
+          state[idx] = next;
+          renderAgain = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      return refs[idx] ??= { current: initial };
+    },
+    useMemo: (fn) => fn(),
+    useEffect(effect, deps) {
+      const idx = effectIndex++;
+      const prev = effects[idx];
+      if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+      pendingEffects.push(() => {
+        prev?.cleanup?.();
+        effects[idx] = { deps, cleanup: effect() };
+      });
+    },
+  };
+
+  const eventSources = [];
+  const { exported, restore } = loadClientModule({
+    eventSources,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        mentionsCalls += 1;
+        return cardJson(200, {
+          scopeEpoch: 9,
+          viewVersion: mentionsVersion,
+          candidates: [
+            { expertId: `exp-v${mentionsVersion}`, displayName: `专家v${mentionsVersion}`, scopeEpoch: 9, viewVersion: mentionsVersion },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        return cardJson(201, { selectionToken: 'tok-bound-1', expertId: 'exp-v2', sessionId: 'sess-bound-A' });
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let dispose;
+  t.after(() => {
+    for (const eff of effects) eff.cleanup?.();
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: { inject(_n, fn) { return fn(); }, register() { return () => {}; } },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  const controllerRef = { current: null };
+  let curSession = 'sess-bound-A';
+  const render = (nextSession = curSession) => {
+    curSession = nextSession;
+    let tree;
+    do {
+      stateIndex = refIndex = effectIndex = 0;
+      pendingEffects = [];
+      renderAgain = false;
+      tree = exported.ExpertSessionPicker({
+        sessionId: curSession,
+        dispatchEnabled: true,
+        controllerRef,
+        onSelectionChange: (sel) => selectionChanges.push(sel),
+      });
+      for (const eff of pendingEffects) eff();
+    } while (renderAgain);
+    return tree;
+  };
+
+  // 1. Open menu from IDLE_LOCAL -> non-disconnect preference-updated auto-reloads fresh candidates.
+  eventSources[0].emit({ type: 'ready', scopeEpoch: 9, hostInstanceId: 'host-9' });
+  cardElement(render('sess-bound-A'), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(cardElement(render(), 'fexp-picker-option')?.props['data-expert-id'], 'exp-v1');
+  const callsAfterOpen = mentionsCalls;
+
+  mentionsVersion = 2;
+  eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 9, viewVersion: 2 });
+  await new Promise(setImmediate);
+  const refreshedMenu = render();
+  assert.equal(refreshedMenu.props['data-picker-phase'], 'MENU_OPEN');
+  assert.equal(mentionsCalls, callsAfterOpen + 1, 'non-disconnect invalidation must auto-refresh open menu');
+  assert.equal(cardElement(refreshedMenu, 'fexp-picker-option')?.props['data-expert-id'], 'exp-v2');
+
+  // 2. Select exp-v2 -> submit -> confirmAccepted -> LOCKED_BOUND.
+  const localOptionBeforeLock = cardElement(refreshedMenu, 'fexp-picker-option-local');
+  cardElement(refreshedMenu, 'fexp-picker-option').props.onClick();
+  render();
+  const submitRes = await controllerRef.current.prepareSubmit({ taskText: 'Bind session A' });
+  assert.equal(submitRes.ok, true);
+  assert.equal(submitRes.confirmAccepted(), true);
+  assert.equal(render().props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // Calling stale local option handler after LOCKED_BOUND must NOT invoke onSelectionChange(null).
+  const changesBefore = selectionChanges.length;
+  localOptionBeforeLock.props.onClick();
+  assert.equal(selectionChanges.length, changesBefore, 'ignored SELECT_LOCAL in LOCKED_BOUND must not emit onSelectionChange(null)');
+
+  // 3. Switch A -> B -> A preserves LOCKED_BOUND for A while B starts IDLE_LOCAL, and follow-up submits do not POST /selections.
+  const treeB = render('sess-bound-B');
+  assert.equal(treeB.props['data-picker-phase'], 'IDLE_LOCAL');
+  const treeABack = render('sess-bound-A');
+  assert.equal(treeABack.props['data-picker-phase'], 'LOCKED_BOUND');
+  assert.equal(treeABack.props['data-expert-id'], 'exp-v2');
+  const boundFollowup = await controllerRef.current.prepareSubmit({ taskText: 'Follow-up after A->B->A' });
+  assert.equal(boundFollowup.ok, true);
+  assert.equal(boundFollowup.mode, 'bound');
+  assert.equal(boundFollowup.expertId, 'exp-v2');
+
+  // 4. scope-changed clears bound session cache so switching back does not leak across scopes.
+  eventSources[0].emit({ type: 'scope-changed', scopeEpoch: 10 });
+  render('sess-bound-B');
+  const treeAAfterScope = render('sess-bound-A');
+  assert.equal(treeAAfterScope.props['data-picker-phase'], 'IDLE_LOCAL');
+});
+
+test('PR #543 round-2 review fixes: in-flight invalidation releases lock, SSE disconnect blocks load/submit while local still works, confirmAccepted enforces pendingToken, and homonymous suffix does not inflate search rank', async (t) => {
+  // 1. Homonymous trimmed nameCounts (OCR LOW) + disambiguation suffix never inflates rank above displayName fuzzy match (P2).
+  {
+    const { exported, restore } = loadClientModule();
+    try {
+      const candidates = [
+        { expertId: 'exp-hom-1', displayName: '专家A ', responsibility: 'cpt 财务核对', scopeEpoch: 1, viewVersion: 1 },
+        { expertId: 'exp-hom-2', displayName: '专家A', responsibility: '通用问答', scopeEpoch: 1, viewVersion: 1 },
+        { expertId: 'exp-fuzzy', displayName: 'Code Performance Tuner', responsibility: 'benchmarking', scopeEpoch: 1, viewVersion: 1 },
+      ];
+      const all = exported.filterAndRankExperts(candidates, '');
+      assert.equal(all.find((c) => c.expertId === 'exp-hom-1')?.label, '专家A · cpt 财务核对');
+      assert.equal(all.find((c) => c.expertId === 'exp-hom-2')?.label, '专家A · 通用问答');
+      const ranked = exported.filterAndRankExperts(candidates, 'cpt');
+      assert.deepEqual(
+        ranked.map((r) => r.expertId),
+        ['exp-fuzzy', 'exp-hom-1'],
+        'displayName word-start fuzzy match must rank above homonymous responsibility suffix match',
+      );
+    } finally {
+      restore();
+    }
+  }
+
+  // 2. In-flight invalidation releases lock + strict confirmAccepted token check + SSE disconnect gate.
+  const firstDeferred = Promise.withResolvers();
+  const secondDeferred = Promise.withResolvers();
+  let selectionCalls = 0;
+  let mentionsCalls = 0;
+
+  const state = [];
+  const refs = [];
+  const effects = [];
+  let stateIndex;
+  let refIndex;
+  let effectIndex;
+  let pendingEffects;
+  let renderAgain;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState(initial) {
+      const idx = stateIndex++;
+      if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+      return [state[idx], (update) => {
+        const next = typeof update === 'function' ? update(state[idx]) : update;
+        if (!Object.is(state[idx], next)) {
+          state[idx] = next;
+          renderAgain = true;
+        }
+      }];
+    },
+    useRef(initial) {
+      const idx = refIndex++;
+      return refs[idx] ??= { current: initial };
+    },
+    useMemo: (fn) => fn(),
+    useEffect(effect, deps) {
+      const idx = effectIndex++;
+      const prev = effects[idx];
+      if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+      pendingEffects.push(() => {
+        prev?.cleanup?.();
+        effects[idx] = { deps, cleanup: effect() };
+      });
+    },
+  };
+
+  const eventSources = [];
+  const { exported, restore } = loadClientModule({
+    eventSources,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        mentionsCalls += 1;
+        return cardJson(200, {
+          scopeEpoch: 11,
+          viewVersion: mentionsCalls,
+          candidates: [{ expertId: 'exp-r2', displayName: '风控专家', scopeEpoch: 11, viewVersion: mentionsCalls }],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        return selectionCalls === 1 ? firstDeferred.promise : secondDeferred.promise;
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let dispose;
+  t.after(() => {
+    for (const eff of effects) eff.cleanup?.();
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: { inject(_n, fn) { return fn(); }, register() { return () => {}; } },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  const controllerRef = { current: null };
+  const render = () => {
+    let tree;
+    do {
+      stateIndex = refIndex = effectIndex = 0;
+      pendingEffects = [];
+      renderAgain = false;
+      tree = exported.ExpertSessionPicker({ sessionId: 'sess-r2', dispatchEnabled: true, controllerRef });
+      for (const eff of pendingEffects) eff();
+    } while (renderAgain);
+    return tree;
+  };
+
+  eventSources[0].emit({ type: 'ready', scopeEpoch: 11, hostInstanceId: 'host-11' });
+  cardElement(render(), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(render(), 'fexp-picker-option').props.onClick();
+  render();
+
+  // Start submission #1 (stays in PREPARING_SUBMIT with pendingToken === null).
+  const req1 = controllerRef.current.prepareSubmit({ taskText: 'Draft 1' });
+  assert.equal(selectionCalls, 1);
+  assert.equal(render().props['data-picker-phase'], 'PREPARING_SUBMIT');
+
+  // Calling confirmAccepted before TOKEN_ISSUED must fail (OCR MEDIUM).
+  assert.equal(controllerRef.current.confirmAccepted('forged-token'), false);
+  assert.equal(controllerRef.current.confirmAccepted(''), false);
+  assert.equal(render().props['data-picker-phase'], 'PREPARING_SUBMIT');
+
+  // SSE invalidation arrives while submission #1 is in flight -> transitions to SELECTION_STALE & releases lock.
+  eventSources[0].emit({ type: 'preference-updated', scopeEpoch: 11, viewVersion: 2 });
+  assert.equal(render().props['data-picker-phase'], 'SELECTION_STALE');
+
+  // User re-opens menu, selects fresh expert, and starts submission #2 -> must NOT be blocked by inFlight!
+  cardElement(render(), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(render(), 'fexp-picker-option').props.onClick();
+  render();
+  const req2 = controllerRef.current.prepareSubmit({ taskText: 'Draft 2' });
+  assert.equal(selectionCalls, 2);
+
+  // Late response for submission #1 resolves -> rejected, does NOT return token, does NOT release req2's lock.
+  firstDeferred.resolve(cardJson(201, { selectionToken: 'tok-stale-1', expertId: 'exp-r2', sessionId: 'sess-r2' }));
+  const res1 = await req1;
+  assert.equal(res1.ok, false);
+  assert.equal(res1.code, 'EXPERT_SELECTION_INVALID');
+  assert.equal(render().props['data-picker-phase'], 'PREPARING_SUBMIT');
+
+  // While req2 is still in flight, a 3rd concurrent submit is still blocked by req2's active lock.
+  const dupWhileReq2 = await controllerRef.current.prepareSubmit({ taskText: 'Draft 3' });
+  assert.equal(dupWhileReq2.inFlight, true);
+
+  // Resolve req2, then reject natively to return to SELECTED_EXPERT so we can test SSE disconnect gate.
+  secondDeferred.resolve(cardJson(201, { selectionToken: 'tok-fresh-2', expertId: 'exp-r2', sessionId: 'sess-r2' }));
+  const res2 = await req2;
+  assert.equal(res2.ok, true);
+  assert.equal(res2.confirmRejected({ stale: false }), true);
+  assert.equal(render().props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  // SSE disconnects -> opening menu must NOT call /mentions, and expert submit must fail closed with 0 POST; local send still works.
+  const mentionsBeforeDrop = mentionsCalls;
+  const selectionsBeforeDrop = selectionCalls;
+  eventSources[0].fail();
+  assert.equal(render().props['data-picker-phase'], 'SELECTION_STALE');
+
+  cardElement(render(), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  const offlineMenu = render();
+  assert.equal(offlineMenu.props['data-picker-phase'], 'MENU_OPEN');
+  assert.equal(mentionsCalls, mentionsBeforeDrop, 'offline menu must not fetch /mentions before SSE ready');
+  assert.ok(cardElement(offlineMenu, 'fexp-picker-load-error'));
+
+  // Expert submit while SSE disconnected is blocked with draft preserved & 0 POST.
+  const offlineSubmit = await controllerRef.current.prepareSubmit({ taskText: 'Offline expert draft' });
+  assert.equal(offlineSubmit.ok, false);
+  assert.equal(offlineSubmit.preserveDraft, true);
+  assert.equal(offlineSubmit.draft.taskText, 'Offline expert draft');
+  assert.equal(selectionCalls, selectionsBeforeDrop);
+
+  // Switching to local during SSE disconnect still allows immediate local send.
+  cardElement(render(), 'fexp-picker-clear').props.onClick();
+  render();
+  const offlineLocal = await controllerRef.current.prepareSubmit({ taskText: 'Offline local draft' });
+  assert.equal(offlineLocal.ok, true);
+  assert.equal(offlineLocal.mode, 'local');
+  assert.equal(selectionCalls, selectionsBeforeDrop);
+
+  // Reconnect ready restores stream -> opening menu reloads candidates.
+  cardElement(render(), 'fexp-picker-trigger').props.onClick();
+  render();
+  eventSources[0].emit({ type: 'ready', scopeEpoch: 11, hostInstanceId: 'host-11' });
+  await new Promise(setImmediate);
+  assert.equal(mentionsCalls, mentionsBeforeDrop + 1, 'SSE ready must reload open menu');
+  assert.ok(cardElement(render(), 'fexp-picker-option'));
+});
