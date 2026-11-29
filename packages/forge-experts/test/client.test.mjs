@@ -4381,3 +4381,191 @@ test('PR #543 round-5 review fixes: remounted picker unlocks on late reject/acce
   assert.equal(selectionCalls, callsAtCap, 'capacity overflow must fail closed with zero extra POST');
   assert.equal(firstPending.confirmAccepted(), true, 'first unsettled submission must never be evicted');
 });
+
+test('PR #543 round-6 review fixes: scope-changed invalidates currently mounted LOCKED_BOUND picker, and reject while unmounted preserves SELECTED_EXPERT/SELECTION_STALE on remount', async (t) => {
+  let selectionCalls = 0;
+  let activeScopeEpoch = 40;
+
+  const createMountedPicker = (Component, baseReact) => {
+    const state = [];
+    const refs = [];
+    const effects = [];
+    let stateIndex;
+    let refIndex;
+    let effectIndex;
+    let pendingEffects;
+    let renderAgain;
+    const hooks = {
+      useState(initial) {
+        const idx = stateIndex++;
+        if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+        return [state[idx], (update) => {
+          const next = typeof update === 'function' ? update(state[idx]) : update;
+          if (!Object.is(state[idx], next)) {
+            state[idx] = next;
+            renderAgain = true;
+          }
+        }];
+      },
+      useRef(initial) {
+        const idx = refIndex++;
+        return refs[idx] ??= { current: initial };
+      },
+      useMemo: (fn) => fn(),
+      useEffect(effect, deps) {
+        const idx = effectIndex++;
+        const prev = effects[idx];
+        if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+        pendingEffects.push(() => {
+          prev?.cleanup?.();
+          effects[idx] = { deps, cleanup: effect() };
+        });
+      },
+    };
+    return {
+      render(props) {
+        Object.assign(baseReact, hooks);
+        let tree;
+        do {
+          stateIndex = refIndex = effectIndex = 0;
+          pendingEffects = [];
+          renderAgain = false;
+          const el = Component(props);
+          tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+          for (const eff of pendingEffects) eff();
+        } while (renderAgain);
+        return tree;
+      },
+      unmount() {
+        for (const eff of effects) eff?.cleanup?.();
+      },
+    };
+  };
+
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (fn) => fn(),
+    useEffect: () => {},
+  };
+
+  const streams = [];
+  const { exported, restore } = loadClientModule({
+    eventSources: streams,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        return cardJson(200, {
+          scopeEpoch: activeScopeEpoch,
+          viewVersion: 1,
+          candidates: [
+            { expertId: `exp-r6-e${activeScopeEpoch}`, displayName: `R6专家E${activeScopeEpoch}`, scopeEpoch: activeScopeEpoch, viewVersion: 1 },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        const body = JSON.parse(init.body);
+        return cardJson(201, {
+          selectionToken: `tok-r6-${selectionCalls}`,
+          expertId: body.expertId,
+          sessionId: body.sessionId,
+        });
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let registeredPicker = null;
+  let dispose;
+  t.after(() => {
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: {
+      inject(_n, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta.id === 'forge-experts-picker') registeredPicker = comp;
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  streams[0].emit({ type: 'ready', scopeEpoch: 40, hostInstanceId: 'host-40A' });
+
+  // 1. Currently mounted LOCKED_BOUND picker must NOT keep reusing old binding after scope-changed.
+  const instBound = createMountedPicker(registeredPicker, react);
+  t.after(() => instBound.unmount());
+  const ctrlBound = { current: null };
+  cardElement(instBound.render({ sessionId: 'sess-r6-bound', controllerRef: ctrlBound }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instBound.render({ sessionId: 'sess-r6-bound', controllerRef: ctrlBound }), 'fexp-picker-option').props.onClick();
+  instBound.render({ sessionId: 'sess-r6-bound', controllerRef: ctrlBound });
+  const boundIssued = await ctrlBound.current.prepareSubmit({ taskText: 'Bind in old scope' });
+  assert.equal(boundIssued.ok, true);
+  assert.equal(boundIssued.confirmAccepted(), true);
+  assert.equal(instBound.render({ sessionId: 'sess-r6-bound', controllerRef: ctrlBound }).props['data-picker-phase'], 'LOCKED_BOUND');
+
+  // Switch Host/scope while the LOCKED_BOUND picker remains mounted on the same sessionId.
+  activeScopeEpoch = 41;
+  streams[0].emit({ type: 'ready', scopeEpoch: 41, hostInstanceId: 'host-41B' });
+  const afterScopeTree = instBound.render({ sessionId: 'sess-r6-bound', controllerRef: ctrlBound });
+  assert.equal(afterScopeTree.props['data-picker-phase'], 'SELECTION_STALE', 'mounted LOCKED_BOUND must leave old binding fail-closed on scope-changed');
+  assert.equal(cardElement(afterScopeTree, 'fexp-picker-trigger').props.disabled, false);
+  const blockedBoundSubmit = await ctrlBound.current.prepareSubmit({ taskText: 'Must not reuse old bound expert' });
+  assert.equal(blockedBoundSubmit.ok, false);
+  assert.equal(blockedBoundSubmit.preserveDraft, true);
+  assert.equal(selectionCalls, 1);
+
+  // 2a. Native reject while unmounted (non-stale) preserves SELECTED_EXPERT on remount (never silently IDLE_LOCAL).
+  const instUnm1 = createMountedPicker(registeredPicker, react);
+  const ctrlUnm1 = { current: null };
+  cardElement(instUnm1.render({ sessionId: 'sess-r6-unm-ok', controllerRef: ctrlUnm1 }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instUnm1.render({ sessionId: 'sess-r6-unm-ok', controllerRef: ctrlUnm1 }), 'fexp-picker-option').props.onClick();
+  instUnm1.render({ sessionId: 'sess-r6-unm-ok', controllerRef: ctrlUnm1 });
+  const issuedUnmOk = await ctrlUnm1.current.prepareSubmit({ taskText: 'Unmounted reject non-stale' });
+  assert.equal(issuedUnmOk.ok, true);
+  instUnm1.unmount();
+
+  // Reject arrives WHILE unmounted.
+  assert.equal(issuedUnmOk.confirmRejected({ stale: false }), true);
+
+  // Remounting restores SELECTED_EXPERT (not IDLE_LOCAL) and retrying submits to expert.
+  const instUnm2 = createMountedPicker(registeredPicker, react);
+  t.after(() => instUnm2.unmount());
+  const ctrlUnm2 = { current: null };
+  const remountOkTree = instUnm2.render({ sessionId: 'sess-r6-unm-ok', controllerRef: ctrlUnm2 });
+  assert.equal(remountOkTree.props['data-picker-phase'], 'SELECTED_EXPERT');
+  assert.equal(remountOkTree.props['data-expert-id'], 'exp-r6-e41');
+  const retryUnmOk = await ctrlUnm2.current.prepareSubmit({ taskText: 'Retry after unmounted reject' });
+  assert.equal(retryUnmOk.ok, true);
+  assert.equal(retryUnmOk.mode, 'expert');
+  assert.equal(retryUnmOk.confirmAccepted(), true);
+
+  // 2b. Native reject while unmounted (stale / invalidated) preserves SELECTION_STALE fail-closed on remount.
+  const instStale1 = createMountedPicker(registeredPicker, react);
+  const ctrlStale1 = { current: null };
+  cardElement(instStale1.render({ sessionId: 'sess-r6-unm-stale', controllerRef: ctrlStale1 }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instStale1.render({ sessionId: 'sess-r6-unm-stale', controllerRef: ctrlStale1 }), 'fexp-picker-option').props.onClick();
+  instStale1.render({ sessionId: 'sess-r6-unm-stale', controllerRef: ctrlStale1 });
+  const issuedUnmStale = await ctrlStale1.current.prepareSubmit({ taskText: 'Unmounted reject stale' });
+  assert.equal(issuedUnmStale.ok, true);
+  instStale1.unmount();
+
+  assert.equal(issuedUnmStale.confirmRejected({ stale: true }), true);
+  const instStale2 = createMountedPicker(registeredPicker, react);
+  t.after(() => instStale2.unmount());
+  const ctrlStale2 = { current: null };
+  const remountStaleTree = instStale2.render({ sessionId: 'sess-r6-unm-stale', controllerRef: ctrlStale2 });
+  assert.equal(remountStaleTree.props['data-picker-phase'], 'SELECTION_STALE');
+  const blockedStaleRemount = await ctrlStale2.current.prepareSubmit({ taskText: 'Keep stale draft' });
+  assert.equal(blockedStaleRemount.ok, false);
+  assert.equal(blockedStaleRemount.preserveDraft, true);
+});
