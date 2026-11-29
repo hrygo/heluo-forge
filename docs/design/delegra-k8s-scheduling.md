@@ -6,20 +6,20 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-024 |
 | 文档名称 | Delegra 专家智能体 Kubernetes 智能调度设计 |
-| 版本 | V2.0.0 |
+| 版本 | V2.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 作者 | hrygo |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-22 |
+| 最后更新 | 2026-11-29 |
 | 门禁 | 三阶段按 §5 逐阶段验收；目标集群、Cilium、沙箱控制器与企业网关按 §7 取证前不开放生产 |
 | 模块状态 | 规划 |
 
 > 编制依据：项目负责人提交的《Forge 专家智能体结合 Kubernetes 智能调度方案》（V0.2.0 架构审查修订稿，2026-11-22）、五份分模块独立落地详设与交叉评审结论，以及对 Delegra `origin/deploy` 提交 `2c54db803edcb118c56660cd883c9306e218d1cc4` 中 `packages/plugins/sandbox-providers/kubernetes/` 的静态读码核验。读码只证明当前源码形态，不证明集群行为；本机没有目标集群、Cilium、沙箱控制器与企业网关的运行证据，冷启动与池命中数据均为设计目标值。
 >
-> 关联文档：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022）、[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[专家接入方案](../plans/2026-11-18-forge-experts-integration-proposal.md)、[专家智能体管理插件详细设计](plugins/forge-experts.md)、[网关契约](../contracts/gateway-contract.md)、[需求基线](../requirements/requirements-baseline.md)。跨仓库跟踪见 [issue #420](https://github.com/hrygo/heluo-forge/issues/420)。
+> 关联文档：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022 V1.3.0）、[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[专家接入方案](../plans/2026-11-18-forge-experts-integration-proposal.md)、[专家智能体管理插件详细设计](plugins/forge-experts.md)、[网关契约](../contracts/gateway-contract.md)、[需求基线](../requirements/requirements-baseline.md)。跨仓库跟踪见 [issue #420](https://github.com/hrygo/heluo-forge/issues/420)。
 
 ### 分模块独立落地详设索引
 
@@ -43,6 +43,21 @@ V2.0.0 相对 V1.0.0 完成四项关键架构收敛：
 4. **SSA 依赖升级与存量配额兼容**：`@kubernetes/client-node` 必须由 `^1.0.0` 升级至 `^1.1.1` 修复 SSA HTTP 400 缺陷；沿用存量资源名 `paperclip-quota` / `paperclip-limits` 并新增 `kata-fc` 裸金属 Karpenter `NodePool`。
 
 四项能力由 `hrygo/Delegra` 的阶段 issue 承接：路由与画像为 #72，集群级代理与租户 SSA 调谐为 #73 与 #74，单向预热池与容量反压/Kata 隔离为 #75 与 #76；本仓库继续承担设计准入、按摘要选用与真实 Runner 验收。
+
+### 1.1 专家智能体双层定义与五层企业架构映射
+
+V2.1.0 对齐[运行时镜像设计 V1.3.0](delegra-runtime-images.md#1-概述)与 Google Doc 总方案 V0.3.0，将专家智能体统一为双层定义：
+
+- **基础设施交付视角（专家执行单元）**：`通用基础镜像 + 领域 Skills + 短期委托身份（OBO） + 隔离弹性运行时`（少量通用/场景基础镜像 + 动态 Skills 防 Warm Pool 膨胀；Skill 不构成授权边界；Actor ∩ Subject 短期 OBO 委托取代静态凭据；强隔离与弹性并重）。
+- **企业级产品与架构完整视角（专家智能体）**：`能力契约（职责 + MCP/工具边界） + 领域知识（Skills） + 身份与门禁（OBO 委托 + Policy/HITL） + 有状态隔离运行时（基础镜像 + 沙箱 + 会话上下文） + 评测观测（Evals + OTel）`。
+
+| 架构层 | 核心职责与边界 | 当前方案与落地映射 | 状态与后续补齐 |
+| --- | --- | --- | --- |
+| 能力契约 | 职责边界、输入输出与 MCP/工具能力清单（向 A2A Agent Card 演进） | HeLuoForge PRD 与专家目录管理闭环（#243 / #484 / #535）、工具集合版本绑定 | 已有只读目录与工具版本声明；待演进标准化 Agent Card 与能力契约校验 |
+| 领域知识（Skills） | 可组合工作方法与上下文渐进加载（Skill ≠ 授权边界） | Delegra 专家 skills 版本绑定、模块 6（Stage B3）五层上下文构建 | 已落地版本绑定与上下文分层；严禁以 Skill 替代服务端鉴权 |
+| 身份与门禁 | 短期 OBO 委托、逐请求撤权与 Policy/HITL 审批 | 模块 3 集群级零信任代理（#395）、AIGS/RFC 8693 演进、DSH 本机人工确认 | 零信任代理与撤权控制面已详设；待补齐独立运行时 Policy/HITL 策略引擎层（#540） |
+| 有状态隔离运行时 | 不可变 ARM64 基础镜像、单向 Warm Pool、Cilium/Kata 隔离与三层会话持久化 | 模块 1–5 K8s 调度（#420）+ 模块 6 会话持久化与调度 Worker（Delegra Stage B3 #101） | 执行面与会话持久化已体系化覆盖，按三阶段推进集群实测 |
+| 评测与可观测性 | 离线/在线 Evals 回归门禁、OTel 轨迹与零正文审计 | 网关零正文日志（C4）、运行回执与自动对账（#484） | 待补齐专家级 Evals 评测集、工具调用成功率/成本指标与 OTel 链路追踪（#541） |
 
 ## 2. 现状与工程断层
 
@@ -135,6 +150,7 @@ flowchart LR
 | 阶段一 | Delegra [#72](https://github.com/hrygo/Delegra/issues/72) | [模块 1](delegra-k8s-scheduling/01-profile-routing-arm64.md) | 同一入口按 `name@digest` 分别调度 `codex-min` 与 `codex-java-21` 到原生 ARM64 节点；错误摘要、错误平台与非白名单镜像在创建 CR 前失败；[#394](https://github.com/hrygo/heluo-forge/issues/394) 验收通过 |
 | 阶段二 | Delegra [#73](https://github.com/hrygo/Delegra/issues/73)、[#74](https://github.com/hrygo/Delegra/issues/74) | [模块 3](delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md)、[模块 4](delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[模块 5](delegra-k8s-scheduling/05-ssa-quota-backpressure.md) | 集群级代理零用户凭据、两用户并发零串扰、撤权 `< 100ms` 斩断在途流且网关零入站；SSA 与 Cilium 零断流切换通过；[#395](https://github.com/hrygo/heluo-forge/issues/395) 验收通过 |
 | 阶段三 | Delegra [#75](https://github.com/hrygo/Delegra/issues/75)、[#76](https://github.com/hrygo/Delegra/issues/76) | [模块 2](delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md)、[模块 4](delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[模块 5](delegra-k8s-scheduling/05-ssa-quota-backpressure.md) | `v1beta1` 热池命中耗时以实测记录（目标 `< 500ms`）；压测下无失控 Pending；脏 Pod 零复用、TTL 零泄露、`kata-fc` 渗透测试全过；[#397](https://github.com/hrygo/heluo-forge/issues/397) 验收通过 |
+| 阶段四 | HeLuoForge #540、#541 | 运行时 Policy/HITL 策略引擎 + 专家级 Evals/OTel 零正文观测 | 高风险写动作与越权工具调用 100% 经运行时策略拦截或触发 HITL；核心专家通过 Evals 回归基线；OTel 链路完整串联且零正文落盘（C4） |
 
 本仓库的实测证据登记在 `docs/design/verification/delegra-k8s-scheduling.md`（待阶段一开始取证后建立）；证据缺失的能力不得改写为「可用」。
 
@@ -145,6 +161,8 @@ flowchart LR
 - **凭据不落盘且不进环境变量**：短效代理令牌仅经 `stdin` 写入 `/run/delegra-auth/lease-token`（`tmpfs 0600`），真实上游 API Key 永不离开 `paperclip` 命名空间。
 - **`job` 模式仅作降级兜底**：`batch/v1` Job 不支持多命令 exec 与原生流式文件同步，主路线锁定 `sandbox-cr`。
 - **门禁只能收紧**：`requireImmutableDigest`、`egressMode: "cilium"`、`kata-fc` 密级路由缺失时一律 fail closed。
+- **严禁“一专家一镜像”**：通过少量通用/场景基础镜像（共享 `codex-min` 公共父层）+ 动态挂载 Skills 支撑多类专家，避免 Warm Pool 镜像膨胀与冷启动退化。
+- **Skill 不构成授权边界**：Skill 仅定义领域工作方法；真实工具与数据访问权限必须由目标服务、短期 OBO 委托身份（Actor ∩ Subject）及运行时 Policy/HITL 策略引擎强制裁决（见 #540）。
 
 ## 7. 证据边界与待确认
 
