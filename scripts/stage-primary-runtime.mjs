@@ -455,24 +455,31 @@ function prunePythonTests(sitePackages, pythonPackages) {
   return pruned;
 }
 
+/** Whether `path` is a directory and nothing else: absent, a file and a link all answer no. */
+function isDirectory(path) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
 /**
  * Leave what the Windows interpreter carries but nothing in the payload runs
- * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS`). Every directory is
- * checked before any is removed: one that is not where the archive puts it
- * means the list describes another archive, and staging stops instead of
- * shipping a payload nobody described.
+ * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS`). Every listed path is
+ * checked to be a directory before any is removed: one that is missing, or is
+ * a file or a link, means the list describes another archive, and staging
+ * stops instead of shipping a payload nobody described. A link is not a
+ * directory here: removing it would leave the tree it points to, which the
+ * record would count as removed.
  *
  * @param {string} python the staged interpreter's directory, `dependencies/python`
  * @param {string} platform the payload's platform, `process.platform` of the target
  * @returns {Array<{path: string, files: number, bytes: number}>} what was removed, in the list's order
- * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed directory is missing
+ * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed path is not a directory
  */
 export function prunePythonRuntime(python, platform = process.platform) {
   if (platform !== 'win32') return [];
   const directories = PYTHON_PRUNED_WINDOWS_DIRS.map((path) => ({ path, directory: join(python, ...path.split('/')) }));
-  const missing = directories.find(({ directory }) => !existsSync(directory));
-  if (missing !== undefined) {
-    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${missing.path}: the list of what is left out of the Windows payload describes another archive`);
+  const unfit = directories.find(({ directory }) => !isDirectory(directory));
+  if (unfit !== undefined) {
+    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${unfit.path} directory: the list of what is left out of the Windows payload describes another archive`);
   }
   return directories.map(({ path, directory }) => {
     const { fileCount, bytes } = measure(directory);

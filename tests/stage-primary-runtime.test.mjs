@@ -484,7 +484,7 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
   assert.equal(existsSync(withoutTcl.f.payload), false, 'a refused staging leaves no payload');
 });
 
-test('Windows 解释器带着而载荷用不到的目录不随包：七个目录先逐个核对再删除，缺一个即停且一个都不删；别的平台不动（正反向）', (t) => {
+test('Windows 解释器带着而载荷用不到的目录不随包：七个目录先逐个核对再删除，缺一个或有一个不是目录即停且一个都不删；别的平台不动（正反向）', (t) => {
   const build = (directories) => {
     const python = join(temp(t), 'python');
     mkdirSync(join(python, 'Lib'), { recursive: true });
@@ -508,6 +508,29 @@ test('Windows 解释器带着而载荷用不到的目录不随包：七个目录
   const partial = build(PYTHON_PRUNED_DIRS.filter((path) => path !== 'tcl'));
   assert.throws(() => prunePythonRuntime(partial, 'win32'), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/tcl'));
   for (const directory of PYTHON_PRUNED_DIRS.slice(1)) assert.equal(existsSync(at(partial, directory)), true, `${directory} stays when the list does not fit`);
+
+  // Something that is there but not a directory is refused the same way, wherever it stands in the list:
+  // as the last of the seven it must not cost the six before it. A link is not a directory either: removing it
+  // would leave the tree it points to, which the record would count as removed.
+  const notDirectories = [['a file', (python, replaced) => writeFileSync(at(python, replaced), 'not a directory\n')]];
+  if (POSIX) {
+    notDirectories.push(['a link', (python, replaced) => symlinkSync(join(python, 'elsewhere'), at(python, replaced), 'dir')]);
+  }
+  for (const [kind, place] of notDirectories) {
+    for (const [replaced, kept] of [
+      ['tcl', PYTHON_PRUNED_DIRS.slice(1)],
+      ['Lib/tkinter', PYTHON_PRUNED_DIRS.slice(0, -1)],
+    ]) {
+      const unfit = build([...kept, 'elsewhere']);
+      place(unfit, replaced);
+      assert.throws(
+        () => prunePythonRuntime(unfit, 'win32'),
+        (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${replaced}`),
+        `${kind} as ${replaced} is refused with the path named`,
+      );
+      for (const path of [...kept, replaced, 'elsewhere']) assert.equal(existsSync(at(unfit, path)), true, `${path} stays when ${replaced} is ${kind}`);
+    }
+  }
 
   // The other platforms are staged as upstream lays them out.
   for (const platform of ['darwin', 'linux']) {

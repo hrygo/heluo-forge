@@ -4,7 +4,7 @@
 
 **实现边界**：
 
-- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库），清单里的目录缺失即拒绝暂存；其他目标按上游布局原样暂存。
+- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库），清单里的每个路径都是目录才删，缺一个或有一个不是目录即拒绝暂存、一个都不删；其他目标按上游布局原样暂存。
 - 两行覆盖位于 `packages/forge-enterprise/cordis.patch.yml`：按 id 命中上游的 `workspace-dependencies` 与 `skill-office`，带 `name` 守卫，只在 `DSH_PRIMARY_RUNTIME` 有值时生效。
 - 壳只交出位置：`layout.mjs` 的两个常量、`src/primary-runtime.mjs` 的校验、`shell-env.mjs` 对继承环境里同名变量的剥离、`main.mjs` 合并环境后的一处写入。载荷缺失、清单不可读或不是为本机构建时拒绝启动。
 - 打包与流水线：内置运行时所在的目录原样随包；`release-bundle` 的两个桌面任务先核对台账与上游一致，再在 dsh 闭包之后、打包之前暂存载荷。
@@ -33,7 +33,7 @@
 | 验证 | 结果 |
 |---|---|
 | 锁定的 Windows CPython 归档过裁剪函数 | 删 1,714 个文件、10.4 MiB：`tcl` 1,265、`include` 214、`libs` 34、`idlelib` 90、`lib2to3` 75、`turtledemo` 22、`tkinter` 14；解释器、标准库、`ensurepip`、pip 与 `DLLs` 保留 |
-| 离线用例 | 载荷暂存 28 全部通过；`win-x64` 夹具按真实归档补全七个目录。四种变异（不接线、去掉删除前的核对、对所有目标裁剪、清单去掉 `tcl`）各有用例失败 |
+| 离线用例 | 载荷暂存 28 全部通过；`win-x64` 夹具按真实归档补全七个目录。五种变异（不接线、去掉删除前的核对、对所有目标裁剪、清单去掉 `tcl`、删除前的核对只看路径是否存在）各有用例失败。最后一种于 2026-11-30 补上（基于 `6b170eb`）：核对只看路径是否存在时，最后一个路径是普通文件，前六个目录被删后才由统计抛出 `ENOTDIR`；改为逐个核对是目录（文件与链接都不算）之后，同样的输入以 `ARCHIVE_LAYOUT_INVALID` 拒绝，七个目录原样保留 |
 | 运行期代理 | macOS 载荷的副本删去对应目录（`tkinter`、`idlelib`、`lib2to3`、`turtledemo`、`include` 与 Tcl/Tk，共 619 个文件）后，载荷自己的 Python 跑同一份冒烟脚本通过，对照组也通过 |
 | 未验 | Windows 上的真实暂存、安装与 Office 文档转换。CI 的 Windows 任务运行载荷冒烟，冒烟新增一项核对被裁的目录确已不在；`primary-runtime` 的文件数按 CI v0.1.21 的基线应由 6,126 降到约 4,412，以本分支的 CI 产物为准 |
 
