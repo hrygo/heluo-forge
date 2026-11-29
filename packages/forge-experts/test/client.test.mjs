@@ -3217,8 +3217,189 @@ test('ExpertSessionPicker defaults to non-blocking local send, enforces single-f
   assert.equal(okRes.mode, 'expert');
   assert.equal(okRes.selectionToken, 'sel-picker-1');
 
+  // Token issuance alone must NOT lock before native acceptance; native rejection unlocks for retry.
+  const awaitingNativeTree = renderPicker();
+  assert.equal(awaitingNativeTree.props['data-picker-phase'], 'PREPARING_SUBMIT');
+  assert.equal(okRes.confirmRejected({ stale: false }), true);
+  const unlockedTree = renderPicker();
+  assert.equal(unlockedTree.props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  // Re-open menu while valid expert is selected, press Escape -> restores SELECTED_EXPERT; submitting while MENU_OPEN closes & submits.
+  cardElement(unlockedTree, 'fexp-picker-trigger').props.onClick();
+  const reopenedTree = renderPicker();
+  assert.equal(reopenedTree.props['data-picker-phase'], 'MENU_OPEN');
+  cardElement(reopenedTree, 'fexp-picker-menu').props.onKeyDown({ key: 'Escape' });
+  assert.equal(renderPicker().props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  // Re-open menu and submit while MENU_OPEN -> closes menu and succeeds, then confirmAccepted locks to LOCKED_BOUND.
+  cardElement(renderPicker(), 'fexp-picker-trigger').props.onClick();
+  renderPicker();
+  const retrySubmit = await controllerRef.current.prepareSubmit({ taskText: 'Retry analysis', draftVersion: 2 });
+  assert.equal(retrySubmit.ok, true);
+  assert.equal(retrySubmit.confirmAccepted(), true);
+
   const lockedTree = renderPicker();
   assert.equal(lockedTree.props['data-picker-phase'], 'LOCKED_BOUND');
   assert.equal(cardElement(lockedTree, 'fexp-picker-trigger').props.disabled, true);
   assert.equal(cardElement(lockedTree, 'fexp-picker-clear'), null);
+
+  // Subsequent turn in an already-bound session succeeds with mode:'bound' and zero extra /selections POST.
+  const boundCountBefore = selectionCalls;
+  const boundNext = await controllerRef.current.prepareSubmit({ taskText: 'Follow-up turn' });
+  assert.equal(boundNext.ok, true);
+  assert.equal(boundNext.mode, 'bound');
+  assert.equal(boundNext.expertId, 'exp-1');
+  assert.equal(selectionCalls, boundCountBefore);
+});
+
+test('PR #543 review fixes: preview mode blocks POST /selections, A->B->A isolates late responses, SSE disconnect recovers on same-scope ready, and native prepareSubmit bridge delegates to picker', async (t) => {
+  const deferredA1 = Promise.withResolvers();
+  const deferredA2 = Promise.withResolvers();
+  let selectionCalls = 0;
+
+  const createHarness = ({ dispatchEnabled }) => {
+    const state = [];
+    const refs = [];
+    const effects = [];
+    let stateIndex;
+    let refIndex;
+    let effectIndex;
+    let pendingEffects;
+    let renderAgain;
+    const react = {
+      createElement: (type, props, ...children) => ({ type, props, children }),
+      useState(initial) {
+        const idx = stateIndex++;
+        if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+        return [state[idx], (update) => {
+          const next = typeof update === 'function' ? update(state[idx]) : update;
+          if (!Object.is(state[idx], next)) {
+            state[idx] = next;
+            renderAgain = true;
+          }
+        }];
+      },
+      useRef(initial) {
+        const idx = refIndex++;
+        return refs[idx] ??= { current: initial };
+      },
+      useMemo: (fn) => fn(),
+      useEffect(effect, deps) {
+        const idx = effectIndex++;
+        const prev = effects[idx];
+        if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+        pendingEffects.push(() => {
+          prev?.cleanup?.();
+          effects[idx] = { deps, cleanup: effect() };
+        });
+      },
+    };
+    const eventSources = [];
+    let registeredSource = null;
+    const { exported, restore } = loadClientModule({
+      eventSources,
+      react,
+      async fetchImpl(url, init) {
+        if (url.includes('/mentions')) {
+          return cardJson(200, {
+            scopeEpoch: 7,
+            viewVersion: 1,
+            candidates: [{ expertId: 'exp-a', displayName: '研发专家', scopeEpoch: 7, viewVersion: 1 }],
+          });
+        }
+        if (url.endsWith('/selections') && init?.method === 'POST') {
+          selectionCalls += 1;
+          return selectionCalls === 1 ? deferredA1.promise : deferredA2.promise;
+        }
+        if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+        assert.fail(`Unexpected request: ${url}`);
+      },
+    });
+    let dispose;
+    t.after(() => {
+      for (const eff of effects) eff.cleanup?.();
+      dispose?.();
+      restore();
+    });
+    exported.apply({
+      slots: { inject(_n, fn) { return fn(); }, register() { return () => {}; } },
+      inputTriggers: {
+        registerSource(spec) {
+          registeredSource = spec;
+          return () => { registeredSource = null; };
+        },
+      },
+      effect(register) { dispose = register(); },
+    }, dispatchEnabled ? { dispatchEnabled: true } : { isolatedMentionsPreview: true });
+
+    const controllerRef = { current: null };
+    let curSession = 'sess-A';
+    const render = (nextSession = curSession) => {
+      curSession = nextSession;
+      let tree;
+      do {
+        stateIndex = refIndex = effectIndex = 0;
+        pendingEffects = [];
+        renderAgain = false;
+        tree = exported.ExpertSessionPicker({ sessionId: curSession, dispatchEnabled, controllerRef });
+        for (const eff of pendingEffects) eff();
+      } while (renderAgain);
+      return tree;
+    };
+    return { render, controllerRef, getSource: () => registeredSource, stream: eventSources[0] };
+  };
+
+  // 1. Preview mode (dispatchEnabled: false) allows browsing/selecting but rejects prepareSubmit with zero POST.
+  const preview = createHarness({ dispatchEnabled: false });
+  cardElement(preview.render('sess-preview'), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(preview.render(), 'fexp-picker-option').props.onClick();
+  preview.render();
+  const previewBlocked = await preview.controllerRef.current.prepareSubmit({ taskText: 'Preview draft' });
+  assert.equal(previewBlocked.ok, false);
+  assert.equal(previewBlocked.code, 'EXPERT_DISPATCH_DISABLED');
+  assert.equal(previewBlocked.preserveDraft, true);
+  assert.equal(previewBlocked.draft.taskText, 'Preview draft');
+  assert.equal(selectionCalls, 0);
+
+  // 2. Production mode: transient SSE disconnect -> SELECTION_STALE -> same-scope ready recovers to SELECTED_EXPERT.
+  const prod = createHarness({ dispatchEnabled: true });
+  prod.stream.emit({ type: 'ready', scopeEpoch: 7, hostInstanceId: 'host-1' });
+  cardElement(prod.render('sess-A'), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(prod.render(), 'fexp-picker-option').props.onClick();
+  assert.equal(prod.render().props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  prod.stream.fail();
+  assert.equal(prod.render().props['data-picker-phase'], 'SELECTION_STALE');
+  prod.stream.emit({ type: 'ready', scopeEpoch: 7, hostInstanceId: 'host-1' });
+  assert.equal(prod.render().props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  // 3. A -> B -> A late response isolation + native prepareSubmit bridge (without picked).
+  const reqA1 = prod.getSource().prepareSubmit({ sessionId: 'sess-A', taskText: 'Old A draft', draftVersion: 1 });
+  assert.equal(selectionCalls, 1);
+
+  // Switch A -> B -> A and start a new submission A2 before A1 resolves.
+  prod.render('sess-B');
+  cardElement(prod.render('sess-A'), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(prod.render(), 'fexp-picker-option').props.onClick();
+  prod.render();
+  const reqA2 = prod.getSource().prepareSubmit({ sessionId: 'sess-A', taskText: 'New A draft', draftVersion: 2 });
+  assert.equal(selectionCalls, 2);
+
+  // Late A1 resolves first -> must NOT mutate state or release A2's lock.
+  deferredA1.resolve(cardJson(201, { selectionToken: 'tok-A1-stale', expertId: 'exp-a', sessionId: 'sess-A' }));
+  const resA1 = await reqA1;
+  assert.equal(resA1.ok, false);
+  assert.equal(resA1.code, 'EXPERT_SELECTION_INVALID');
+  assert.equal(prod.render().props['data-picker-phase'], 'PREPARING_SUBMIT');
+
+  // Now A2 resolves -> accepted cleanly and locks only after confirmAccepted().
+  deferredA2.resolve(cardJson(201, { selectionToken: 'tok-A2-fresh', expertId: 'exp-a', sessionId: 'sess-A' }));
+  const resA2 = await reqA2;
+  assert.equal(resA2.ok, true);
+  assert.equal(resA2.selectionToken, 'tok-A2-fresh');
+  assert.equal(resA2.confirmAccepted(), true);
+  assert.equal(prod.render().props['data-picker-phase'], 'LOCKED_BOUND');
 });
