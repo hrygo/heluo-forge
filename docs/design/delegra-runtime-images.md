@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-022 |
 | 文档名称 | Delegra 专家智能体运行时镜像设计 |
-| 版本 | V1.2.3 |
+| 版本 | V1.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 作者 | hrygo |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-11-29 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-11-20 |
 | 确认事项 | Delegra 组装和调度专家。所有镜像包含 Codex、Python 和 uv，构建、验收与交付统一使用 `linux/arm64`。镜像构建、测试和发布归属 `hrygo/Delegra`。Heluo Forge 按发布回执登记和验证 `name@digest`。镜像方案覆盖受监管机构开发、测试、运维和办公，按 DRY 与 SOLID 复用公共层，在保全 Agent 与 Codex 必需能力的前提下压缩体积。首版使用发起用户的授权，允许把 DSH IAM 获取的网关连接交给本次任务的 Harness 使用。接入 AIGS 后按用户与 Agent 两种身份的权限交集执行。 |
@@ -26,7 +26,12 @@
 
 ## 1. 概述
 
-**专家智能体 = 镜像 + skills + 工具集合 + 用户令牌。** Delegra 管理专家配置、组装这四项并调度任务。镜像提供 Codex Harness 和本地工具链，skills 定义工作方法，工具集合规定专家可调用的工具和动作。“用户令牌”指本次任务获准的用户凭据。首版网关使用同一用户的个人 Key 与 IAM access token，目标服务按实际用户和动作判定权限。
+V1.3.0 将专家智能体统一为**双层架构定义**，以区分“运行时最小交付单元”与“企业级完整产品形态”：
+
+- **基础设施交付视角（专家执行单元）**：`通用基础镜像 + 领域 Skills + 短期委托身份（OBO） + 隔离弹性运行时`。V1.2.3 中的旧四要素表述（`镜像 + skills + 工具集合 + 用户令牌`）对应本层的首期简写。本设计严格遵循四项边界：以“少量通用/场景基础镜像 + 动态挂载 Skills”避免“一专家一镜像”引发的预热池镜像爆炸；明确 Skill 是工作方法而非授权边界；用短期委托身份（On-Behalf-Of，区分 Actor 与 Subject，首版在网关侧使用同一用户的个人 Key 与 IAM access token，后续演进至 AIGS 与 [RFC 8693 Token Exchange](https://workos.com/blog/oauth-on-behalf-of-ai-agents) / [IETF AI Agent 授权框架](https://www.ietf.org/archive/id/draft-liu-ai-agent-authorization-integration-00.html)）取代静态用户凭据；在弹性调度之外显式纳入容器/网络/微虚拟机强隔离（参考 [Kubernetes SIG Agent Sandbox 架构实践](https://github.com/runzhliu/aik8s/blob/main/docs/ai-k8s/rag-agent/agent-sandbox-selection.md)）。
+- **企业级产品与架构完整视角（专家智能体）**：`能力契约（职责 + MCP/工具边界） + 领域知识（Skills） + 身份与门禁（OBO 委托 + Policy/HITL） + 有状态隔离运行时（基础镜像 + 沙箱 + 会话上下文） + 评测观测（Evals + OTel）`（对标 [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents)、[Anthropic Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills)、[Anthropic Demystifying Evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) 与 [Google A2A 协议](https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/)）。
+
+Delegra 管理专家配置、组装运行环境并调度任务。本文档聚焦“有状态隔离运行时”中的不可变 `linux/arm64` 基础镜像与场景派生矩阵，以及首版“用户令牌”向零信任受控代理与 AIGS 双主体委托的演进边界；企业级五层映射与 Policy/HITL、Evals/OTel 补齐项见 [K8s 智能调度设计 §1.1](delegra-k8s-scheduling.md#11-专家智能体双层定义与五层企业架构映射)。
 
 Delegra 维护 ARM64 镜像的 Dockerfile、Bake、锁文件、测试夹具、冒烟与发布工作流。Heluo Forge 负责接入设计、按发布摘要选用和真实 Runner 联调。 [Delegra 镜像源目录](https://github.com/hrygo/Delegra/tree/deploy/docker/expert-runtime) · [Delegra 镜像工作流](https://github.com/hrygo/Delegra/actions/workflows/delegra-expert-images.yml)
 
