@@ -19,7 +19,7 @@
 
 > 编制依据：项目负责人提交的《Forge 专家智能体结合 Kubernetes 智能调度方案》（V0.2.0 架构审查修订稿，2026-11-22）、五份分模块独立落地详设与交叉评审结论，以及对 Delegra `origin/deploy` 提交 `2c54db803edcb118c56660cd883c9306e218d1cc4` 中 `packages/plugins/sandbox-providers/kubernetes/` 的静态读码核验。读码只证明当前源码形态，不证明集群行为；本机没有目标集群、Cilium、沙箱控制器与企业网关的运行证据，冷启动与池命中数据均为设计目标值。
 >
-> 关联文档：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022 V1.3.0）、[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[专家接入方案](../plans/2026-11-18-forge-experts-integration-proposal.md)、[专家智能体管理插件详细设计](plugins/forge-experts.md)、[网关契约](../contracts/gateway-contract.md)、[需求基线](../requirements/requirements-baseline.md)。跨仓库跟踪见 [issue #420](https://github.com/hrygo/heluo-forge/issues/420)。
+> 关联文档：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022）、[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[专家接入方案](../plans/2026-11-18-forge-experts-integration-proposal.md)、[专家智能体管理插件详细设计](plugins/forge-experts.md)、[网关契约](../contracts/gateway-contract.md)、[需求基线](../requirements/requirements-baseline.md)。跨仓库跟踪见 [issue #420](https://github.com/hrygo/heluo-forge/issues/420)。
 
 ### 分模块独立落地详设索引
 
@@ -46,7 +46,7 @@ V2.0.0 相对 V1.0.0 完成四项关键架构收敛：
 
 ### 1.1 专家智能体双层定义与五层企业架构映射
 
-V2.1.0 对齐[运行时镜像设计 V1.3.0](delegra-runtime-images.md#1-概述)与 Google Doc 总方案 V0.3.0，将专家智能体统一为双层定义：
+专家智能体采用双层架构定义（与[运行时镜像设计](delegra-runtime-images.md#1-概述)保持一致）：
 
 - **基础设施交付视角（专家执行单元）**：`通用基础镜像 + 领域 Skills + 短期委托身份（OBO） + 隔离弹性运行时`（少量通用/场景基础镜像 + 动态 Skills 防 Warm Pool 膨胀；Skill 不构成授权边界；Actor ∩ Subject 短期 OBO 委托取代静态凭据；强隔离与弹性并重）。
 - **企业级产品与架构完整视角（专家智能体）**：`能力契约（职责 + MCP/工具边界） + 领域知识（Skills） + 身份与门禁（OBO 委托 + Policy/HITL） + 有状态隔离运行时（基础镜像 + 沙箱 + 会话上下文） + 评测观测（Evals + OTel）`。
@@ -61,7 +61,7 @@ V2.1.0 对齐[运行时镜像设计 V1.3.0](delegra-runtime-images.md#1-概述)�
 
 ```mermaid
 flowchart TB
-    subgraph Enterprise["企业级专家智能体五层架构（V2.1.0 / V0.3.0）"]
+    subgraph Enterprise["企业级专家智能体五层架构"]
       L1["1. 能力契约层<br/>DSH 专家目录 · 职责边界 · MCP/工具版本绑定 · 向 A2A Agent Card 演进 (#243/#484)"]
       L2["2. 领域知识层 (Skills)<br/>可组合工作方法 · 上下文渐进加载 · 红线：Skill ≠ 授权边界 (模块 6)"]
       L3["3. 身份与门禁层<br/>OBO 短期委托 (Actor ∩ Subject / RFC 8693) · 集群级零信任代理 (#395) · 运行时 Policy/HITL (#540)"]
