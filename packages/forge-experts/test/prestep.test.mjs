@@ -728,3 +728,115 @@ test('finalizeTurn treats EXPERT_ACCEPTANCE_UNKNOWN and expired attempted turns 
   assert.equal('draft' in out3, false);
   assert.deepEqual(prestep.listRecentFinalized(aliceScope), recentBeforeLateResult);
 });
+
+test('timed-out unsettled delegation retains capacity until settled and Host clear isolates late denial (#539)', async () => {
+  let clock = 1_700_000_000_000;
+  const scope = makeScope();
+  const selection = createSelectionService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent: () => {},
+    resolveSessionScope: async (sessionId) => ({ delegationScope: `dsh:session:${sessionId}` }),
+    getMentionVersion: () => 1,
+    now: () => clock,
+    selectionTtlMs: 300_000,
+  });
+  const events = [];
+  const prestep = createPreStepGuard({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    inspectSelection: (params) => selection.inspect(params),
+    discardSelection: (token) => selection.discard(token),
+    onTurnFinalized: (evt) => events.push(evt),
+    now: () => clock,
+    turnTtlMs: 10_000,
+    maxActiveTurns: 1,
+  });
+
+  // 1. Delegation A times out past TTL while still unsettled -> keeps capacity slot occupied.
+  const pA = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-ttl-cap', scopeEpoch: 1, viewVersion: 1, taskText: 'Timed-out pending A', draftVersion: 1 });
+  const tA = await prestep.prepareTurn({ sessionId: 'sess-ttl-cap', selectionToken: pA.selectionToken, taskText: 'Timed-out pending A', draftVersion: 1 });
+  assert.equal(tA.allowed, true);
+  prestep.beforeToolCall({ turnId: tA.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: pA.selectionToken } });
+  const replyA = Promise.withResolvers();
+  const dispatchA = prestep.runBoundDelegation(pA.selectionToken, () => replyA.promise);
+
+  clock += 15_000;
+  assert.equal(prestep.activeTurnCount(), 0);
+  const pB = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-ttl-cap', scopeEpoch: 1, viewVersion: 1, taskText: 'Blocked B while A timed out', draftVersion: 2 });
+  const blockedB = await prestep.prepareTurn({ sessionId: 'sess-ttl-cap', selectionToken: pB.selectionToken, taskText: 'Blocked B while A timed out', draftVersion: 2 });
+  assert.equal(blockedB.allowed, false);
+  assert.equal(blockedB.code, 'EXPERT_RATE_LIMITED');
+  assert.equal(blockedB.preserveDraft, true);
+  assert.equal(blockedB.draft.taskText, 'Blocked B while A timed out');
+
+  // Once A settles with explicit denial, capacity is freed and A's finalization still restores its draft.
+  replyA.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Denied after TTL'));
+  await assert.rejects(dispatchA, { code: 'EXPERT_POLICY_DENIED' });
+  const outcomeA = prestep.finalizeTurn({ turnId: tA.turnId });
+  assert.equal(outcomeA.status, 'failed');
+  assert.equal(outcomeA.code, 'EXPERT_POLICY_DENIED');
+  assert.equal(outcomeA.preserveDraft, true);
+  assert.equal(outcomeA.draft.taskText, 'Timed-out pending A');
+
+  // 2. B now enters, early-finalizes while unsettled, and Host clear() releases capacity + isolates late response.
+  const tB = await prestep.prepareTurn({ sessionId: 'sess-ttl-cap', selectionToken: pB.selectionToken, taskText: 'Blocked B while A timed out', draftVersion: 2 });
+  assert.equal(tB.allowed, true);
+  prestep.beforeToolCall({ turnId: tB.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: pB.selectionToken } });
+  const replyB = Promise.withResolvers();
+  const dispatchB = prestep.runBoundDelegation(pB.selectionToken, () => replyB.promise);
+  assert.equal(prestep.finalizeTurn({ turnId: tB.turnId }).status, 'acceptance_unknown');
+
+  const eventsBeforeClear = events.length;
+  prestep.clear();
+
+  // After clear(), capacity is immediately available and B's late denial is completely isolated.
+  const pC = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-ttl-cap', scopeEpoch: 1, viewVersion: 1, taskText: 'Fresh turn C after clear', draftVersion: 3 });
+  const tC = await prestep.prepareTurn({ sessionId: 'sess-ttl-cap', selectionToken: pC.selectionToken, taskText: 'Fresh turn C after clear', draftVersion: 3 });
+  assert.equal(tC.allowed, true);
+  replyB.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Late denial after clear'));
+  await assert.rejects(dispatchB, { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(events.length, eventsBeforeClear);
+  assert.deepEqual(prestep.listRecentFinalized(scope), []);
+});
+
+test('concurrent prepareTurn re-checks shared capacity after async resolveScope before registering (#539)', async () => {
+  const scope = makeScope();
+  const gate = Promise.withResolvers();
+  let resolveCalls = 0;
+  const selection = createSelectionService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent: () => {},
+    resolveSessionScope: async (sessionId) => ({ delegationScope: `dsh:session:${sessionId}` }),
+    getMentionVersion: () => 1,
+  });
+  const prestep = createPreStepGuard({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => {
+      resolveCalls += 1;
+      await gate.promise;
+      return scope;
+    },
+    inspectSelection: (params) => selection.inspect(params),
+    discardSelection: (token) => selection.discard(token),
+    maxActiveTurns: 1,
+  });
+
+  const p1 = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-race', scopeEpoch: 1, viewVersion: 1, taskText: 'Concurrent draft 1', draftVersion: 1 });
+  const p2 = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-race', scopeEpoch: 1, viewVersion: 1, taskText: 'Concurrent draft 2', draftVersion: 2 });
+
+  const pending1 = prestep.prepareTurn({ sessionId: 'sess-race', selectionToken: p1.selectionToken, taskText: 'Concurrent draft 1', draftVersion: 1 });
+  const pending2 = prestep.prepareTurn({ sessionId: 'sess-race', selectionToken: p2.selectionToken, taskText: 'Concurrent draft 2', draftVersion: 2 });
+  assert.equal(resolveCalls, 2);
+
+  gate.resolve();
+  const [r1, r2] = await Promise.all([pending1, pending2]);
+  const allowed = [r1, r2].filter((r) => r.allowed);
+  const limited = [r1, r2].filter((r) => !r.allowed);
+  assert.equal(allowed.length, 1);
+  assert.equal(limited.length, 1);
+  assert.equal(limited[0].code, 'EXPERT_RATE_LIMITED');
+  assert.equal(limited[0].preserveDraft, true);
+  assert.equal(prestep.activeTurnCount(), 1);
+});

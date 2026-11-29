@@ -96,6 +96,7 @@ function makeHarness({
   beforeCreate,
   lookupByRequest,
   onCorrelationPersistError,
+  maxActiveTurns,
 } = {}) {
   const scope = {
     instanceId: 'delegra-prod-01',
@@ -116,6 +117,7 @@ function makeHarness({
 
   const host = createExpertsHost({
     config: { managementEnabled: true, dispatchEnabled },
+    ...(maxActiveTurns === undefined ? {} : { maxActiveTurns }),
     getIamSession: () => ({ state: 'ready', issuer: scope.issuer, subject: scope.subject, orgId: iamOrgId }),
     getConnection: () => ({ requestRejection: () => undefined }),
     openStorageDomain: (spec) => storage.open(spec),
@@ -2332,4 +2334,103 @@ test('reconcilePendingRequests pins scope and drops stale lookup results without
   } finally {
     await dispatch.close();
   }
+});
+
+test('unsettled early-finalized delegation retains shared capacity so late policy denial still recovers its draft (#539)', async (t) => {
+  const policyStarted = Promise.withResolvers();
+  const policyReply = Promise.withResolvers();
+  let policyCalls = 0;
+  const h = makeHarness({
+    maxActiveTurns: 1,
+    evaluatePolicy: () => {
+      policyCalls += 1;
+      if (policyCalls === 1) {
+        policyStarted.resolve();
+        return policyReply.promise;
+      }
+      return Promise.resolve({ decision: 'allow' });
+    },
+  });
+  await h.host.open();
+  t.after(() => h.host.close());
+  await h.enableExpert();
+
+  // 1. Start delegation A, suspend its outbound policy check, and early-finalize A via duplicate call.
+  const draftA = { sessionId: 'sess-1', taskText: 'Draft A awaiting policy', draftVersion: 1 };
+  const selA = await invokeRoute(h.host, {
+    method: 'POST',
+    path: `${API_PREFIX}/selections`,
+    headers: mutationHeaders(),
+    body: { ...draftA, expertId: 'exp-fin-1', scopeEpoch: 2 },
+  });
+  assert.equal(selA.status, 201);
+  const inputA = { ...draftA, selectionToken: selA.body.selectionToken };
+  const turnA = await h.host.prestep.prepareTurn(inputA);
+  assert.equal(turnA.allowed, true);
+  const callA = { turnId: turnA.turnId, toolName: 'forge_experts.delegate', toolInput: inputA };
+  assert.equal(h.host.prestep.beforeToolCall(callA).allowed, true);
+  const dispatchA = h.host.tools.delegate(inputA);
+
+  const readFinalized = () => invokeRoute(h.host, { path: `${API_PREFIX}/turns/finalized` });
+  const draftB = { sessionId: 'sess-1', taskText: 'Draft B while A is pending', draftVersion: 2 };
+  let selB;
+  try {
+    await policyStarted.promise;
+    let duplicateError;
+    assert.throws(() => h.host.prestep.beforeToolCall(callA), (err) => {
+      duplicateError = err;
+      return err.code === 'EXPERT_SELECTION_INVALID';
+    });
+    const earlyA = h.host.prestep.finalizeTurn({ turnId: turnA.turnId, error: duplicateError });
+    assert.equal(earlyA.status, 'acceptance_unknown');
+    assert.equal(earlyA.preserveDraft, false);
+
+    // 2. While A is still pending policy, B must be rate-limited with its draft preserved.
+    selB = await invokeRoute(h.host, {
+      method: 'POST',
+      path: `${API_PREFIX}/selections`,
+      headers: mutationHeaders(),
+      body: { ...draftB, expertId: 'exp-fin-1', scopeEpoch: 2 },
+    });
+    assert.equal(selB.status, 201);
+    const blockedB = await h.host.prestep.prepareTurn({
+      ...draftB,
+      selectionToken: selB.body.selectionToken,
+    });
+    assert.equal(blockedB.allowed, false);
+    assert.equal(blockedB.code, 'EXPERT_RATE_LIMITED');
+    assert.equal(blockedB.preserveDraft, true);
+    assert.equal(blockedB.draft.taskText, draftB.taskText);
+  } finally {
+    // 3. Release A with explicit policy denial.
+    policyReply.resolve({ decision: 'deny', reason: 'C4 policy blocked' });
+    await assert.rejects(dispatchA, { code: 'EXPERT_POLICY_DENIED' });
+  }
+
+  // A's draftRecoveryId must be recoverable via GET /turns/finalized with zero remote creates or pending requests.
+  const finalized = await readFinalized();
+  assert.equal(finalized.status, 200);
+  const recoveredA = finalized.body.items.find((item) => item.draftRecoveryId === selA.body.draftRecoveryId);
+  assert.ok(recoveredA, 'A must remain recoverable by draftRecoveryId after late policy denial');
+  assert.equal(recoveredA.status, 'failed');
+  assert.equal(recoveredA.code, 'EXPERT_POLICY_DENIED');
+  assert.equal(recoveredA.preserveDraft, true);
+  assert.equal(h.getCreateCalls(), 0);
+  const pending = await invokeRoute(h.host, { path: `${API_PREFIX}/tasks/pending` });
+  assert.deepEqual(pending.body.items, []);
+
+  // 4. Once A settles, capacity is released and B can enter and complete delegation.
+  const turnB = await h.host.prestep.prepareTurn({
+    ...draftB,
+    selectionToken: selB.body.selectionToken,
+  });
+  assert.equal(turnB.allowed, true);
+  assert.equal(turnB.expertBound, true);
+  const inputB = { ...draftB, selectionToken: selB.body.selectionToken };
+  assert.equal(h.host.prestep.beforeToolCall({ turnId: turnB.turnId, toolName: 'forge_experts.delegate', toolInput: inputB }).allowed, true);
+  const receiptB = await h.host.tools.delegate(inputB);
+  assert.equal(receiptB.taskId, 'task-1');
+  const doneB = h.host.prestep.finalizeTurn({ turnId: turnB.turnId });
+  assert.equal(doneB.status, 'delegated');
+  assert.equal(doneB.taskId, 'task-1');
 });
