@@ -19,7 +19,7 @@
 
 > 编制依据包括 2026-11-18 的固定版本组件测试与合成探针，以及 2026-11-20 的管理插件源码核验。组件证据见 §2，接入验收见 §6.1，管理与启停依据见[管理插件概念简报](../engineering/reviews/2026-11-20-forge-expert-manager-concepts-brief.md)。
 >
-> 关联文档包括[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[需求与场景基线](../requirements/requirements-baseline.md)、[运行时镜像设计](../design/delegra-runtime-images.md)（CORP-DSH-DESIGN-022 V1.3.0）和[K8s 智能调度设计](../design/delegra-k8s-scheduling.md)（CORP-DSH-DESIGN-024 V2.1.0，含企业级五层专家智能体架构映射）。工作由 [issue #243](https://github.com/hrygo/heluo-forge/issues/243) 跟踪。
+> 关联文档包括[专家智能体 PRD](../requirements/delegra-experts-prd.md)、[需求与场景基线](../requirements/requirements-baseline.md)、[运行时镜像设计](../design/delegra-runtime-images.md)（CORP-DSH-DESIGN-022）和[K8s 智能调度设计](../design/delegra-k8s-scheduling.md)（CORP-DSH-DESIGN-024，含企业级五层专家智能体架构映射）。工作由 [issue #243](https://github.com/hrygo/heluo-forge/issues/243) 跟踪。
 
 ## 1. 建议与推进状态
 
