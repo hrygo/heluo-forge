@@ -1,13 +1,13 @@
 # Delegra Kubernetes 智能调度实现与验证记录
 
-设计规格与验收判据见 [Delegra Kubernetes 智能调度总体设计](../delegra-k8s-scheduling.md) 及其 5 份子文档：[镜像路由与 ARM64](../delegra-k8s-scheduling/01-profile-routing-arm64.md)、[暖池与 SandboxClaim](../delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md)、[集群零信任代理与逐请求鉴权](../delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md)、[Cilium 隔离与 Kata-FC](../delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[SSA 协调与容量反压](../delegra-k8s-scheduling/05-ssa-quota-backpressure.md)。本页汇总当前已落地的代码静态与单元测试证据，并对缺乏真实 Kubernetes 集群、Cilium CNI、v1beta1 控制器与 Kata-FC 节点池的验收项如实标记为 `BLOCKED`；在真集群实测闭环前，本页不替代生产准入（追踪见 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420)）。
+设计规格与验收判据见 [Delegra Kubernetes 智能调度总体设计](../delegra-k8s-scheduling.md) 及其 5 份子文档：[镜像路由与 ARM64](../delegra-k8s-scheduling/01-profile-routing-arm64.md)、[暖池与 SandboxClaim](../delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md)、[集群零信任代理与逐请求鉴权](../delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md)、[Cilium 隔离与 Kata-FC](../delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[SSA 协调与容量反压](../delegra-k8s-scheduling/05-ssa-quota-backpressure.md)。本页汇总已落地的代码静态与单元测试证据、2026-11-29 本机 Docker Desktop Kubernetes 阶段性实测证据，以及仍依赖目标预发/生产集群的 `BLOCKED` 项；在目标集群剩余项实测闭环前，本页不替代生产准入（追踪见 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420)）。
 
 ## 固定代码基线
 
-核验日期为 2026-11-24。
+核验日期为 2026-11-29。
 
-- **Delegra 控制面与 K8s 沙箱插件**：`hrygo/Delegra:deploy` 已合入 `#77`–`#85`（生产主链路接线 `bbe2aebaa906`）与 `#87`（真集群验收手册与一键巡检脚本，合并提交 `31630b0272a2`），各补丁登记于 `.delegra/patches.json`。
-- **Heluo Forge 设计、契约与插件侧**：`hrygo/heluo-forge:main` 已合入 `#422`（`CORP-DSH-DESIGN-024` V2.0.0 总体与 5 份子设计）、`#423`（宿主预检探针）、`#424`（`CORP-DSH-EXPERT-001` 受限员工访问契约）与 `#425`（`@heluo/forge-experts` 独立管理包）；`#426`（`@heluo/forge-iam` RFC 8693 换票与不透明句柄）与 `#446`（`@heluo/forge-experts` Delegra 连接器与离线 Contract Harness）已完成代码实现与单测，待最终合入。
+- **Delegra 控制面与 K8s 沙箱插件**：`hrygo/Delegra:deploy` 基线 `6cc57240d626d1c0a062f5b6d3c0f3e2780a6f1b`（已合入 `#77`–`#87` 及 Stage B3 `#104`–`#109`），各补丁登记于 `.delegra/patches.json`。
+- **Heluo Forge 设计、契约与插件侧**：`hrygo/heluo-forge:main` 已合入 `#422`（`CORP-DSH-DESIGN-024` V2.0.0 总体与 5 份子设计）、`#423`（宿主预检探针）、`#424`（`CORP-DSH-EXPERT-001` 受限员工访问契约）、`#425`（`@heluo/forge-experts` 独立管理包）及 Stage C4-C `#484`。
 
 ## 已落地静态与单元测试证据
 
@@ -20,18 +20,31 @@
 | 派发前 `ResourceQuota` 反压与 C3/C4 `kata-fc` 强隔离（`04`/`05`） | `delegra-k8s-backpressure-kata`（`099afadd` 等 3 笔提交，关单 `Delegra#76`）与 `delegra-k8s-production-wiring`（`Delegra#85`） | 租户配额水位准入、`CapacityAdmissionDeferredError` 排队重试分类、老化优先级队列、C3/C4 无 `kata-fc` 时 `KataIsolationRequiredError` fail-closed 阻断（`requests.memory === limits.memory`、`>= 512Mi` offset、`NoSchedule` toleration）与 Karpenter v1 双池清单均由单测覆盖 | 静态与单测 PASS |
 | 生产主链路接线与真集群巡检脚本 | `delegra-k8s-production-wiring`（`Delegra#85`）、`delegra-k8s-e2e-acceptance`（`a782e7b0`，`Delegra#87`） | `plugin-production-wiring.test.ts` 验证 `v1beta1` 暖池认领 + stdin 令牌投递 + 单向销毁、配额反压排队、C3/C4 fail-closed 与冷启动零凭证拆分；已合入只读安全默认巡检脚本 `scripts/verify-k8s-scheduling-e2e.sh` 与验收清单 `E2E-CLUSTER-ACCEPTANCE.md` | 静态与单测 PASS |
 
-## 真集群联调阻断项（BLOCKED）
+## 2026-11-29 Docker Desktop Kubernetes 阶段性实测证据
 
-以下验收项依赖真实 Kubernetes `>= 1.29` 集群与对应数据面组件，当前环境不具备真集群条件，全部如实标记为 `BLOCKED`，待目标集群就绪后使用 `Delegra` 仓库内 `scripts/verify-k8s-scheduling-e2e.sh` 与 `packages/plugins/sandbox-providers/kubernetes/E2E-CLUSTER-ACCEPTANCE.md` 实测回填：
+- **验收日期 / Git SHA**：2026-11-29 / `hrygo/Delegra:deploy` `6cc57240d626d1c0a062f5b6d3c0f3e2780a6f1b`
+- **集群环境**：Docker Desktop Kubernetes `v1.36.4`（单节点 `desktop-control-plane`）/ `kubernetes-sigs/agent-sandbox`（`sandbox-with-extensions.yaml`，4 个 `v1beta1` CRD 与 `agent-sandbox-controller` 就绪）/ Cilium：否 / Kata-FC：否
+- **执行命令**：`scripts/verify-k8s-scheduling-e2e.sh --context docker-desktop --namespace paperclip-smoke --control-plane-url http://127.0.0.1:3101 --proxy-url http://127.0.0.1:8080 --warm-pool-name expert-light-pool --run-claim-smoke`
+- **自动化脚本结果**：`PASS=17 WARN=3 FAIL=0`
+  - **集群与 CRD**：4 个 `v1beta1` CRD（`sandboxes.agents.x-k8s.io`、`sandboxclaims.extensions.agents.x-k8s.io`、`sandboxtemplates.extensions.agents.x-k8s.io`、`sandboxwarmpools.extensions.agents.x-k8s.io`）与 3 个 `PriorityClass`（`paperclip-expert-interactive`、`paperclip-expert-batch`、`paperclip-warm-pool`）全部通过。
+  - **租户基线**：`paperclip-smoke` 强制 `pod-security.kubernetes.io/enforce=restricted` 并挂载 `ResourceQuota/paperclip-quota`。
+  - **控制面与 `delegra-gateway-proxy`**：控制面未鉴权 `POST /internal/runner/v1/gateway-authorize` 返回 `401`（fail-closed）、认证 `GET /internal/runner/v1/gateway-reconcile` 返回 `200`；Proxy `/healthz` 返回 `200`、非白名单 `/v1/models` 返回 `404`、无 Bearer `POST /v1/responses` 返回 `401`。
+  - **`v1beta1` 暖池认领与单向销毁**：`SandboxWarmPool/expert-light-pool`（1/1 Ready）产出的 `Sandbox/expert-light-pool-g2ngw` 被 `SandboxClaim/pc-e2e-smoke-1795932428` 成功认领并就绪，随后按 `DeleteForeground` 单向销毁干净删除。
+  - **实测发现并修复的清单缺口**：`priority-classes.yaml` 原漏定义 `paperclip-warm-pool`，已在 Delegra 补齐（`delegra-k8s-warm-pool-priority-class`）。
+  - **3 个预期内 `WARN`**：Cilium CRD 未安装、`kata-fc` RuntimeClass 未安装（C3/C4 按设计 fail-closed）、`paperclip-smoke` 当前无活跃 `agent-session` Secret。
+
+## 目标预发/生产集群剩余阻断项（BLOCKED）
+
+以下验收项依赖真实多节点/专用预发或生产集群能力，Docker Desktop 无法覆盖，继续如实标记为 `BLOCKED`，待目标集群就绪后按 `E2E-CLUSTER-ACCEPTANCE.md` 模块 A–D 补测：
 
 | 验收项 | 依赖环境组件 | 当前状态 | 解除阻断判据 |
 | --- | --- | --- | --- |
-| `v1beta1` `SandboxClaim` / `SandboxWarmPool` 真实认领与单向销毁 | Kubernetes `>= 1.29` + `kubernetes-sigs/agent-sandbox >= v1.0.12` 控制器 | `BLOCKED` | 实测 `SandboxClaim` 认领 P50/P95 延迟，确认 `releaseLease`/`destroyLease` 后 `SandboxClaim`、`Sandbox` 与 Pod 彻底删除且零回池 |
+| `v1beta1` `SandboxClaim` / `SandboxWarmPool` 生产镜像认领与延迟基准 | 目标 ARM64 集群 + 真实专家镜像 digest + `agent-sandbox >= v1.0.12` | `PARTIAL`（Docker Desktop 单向认领+销毁 PASS；待测 P50/P95 基准） | 在目标 ARM64 集群实测真实专家镜像 `SandboxClaim` 认领 P50/P95 延迟，确认 `releaseLease`/`destroyLease` 零回池 |
 | `CiliumNetworkPolicy` 精确 FQDN 放行与 Standard/Cilium 零停机切换 | Cilium CNI（含 `CiliumNetworkPolicy` CRD） | `BLOCKED` | 实测 `standard` ↔ `cilium` 切换期间在途 Pod 零断连，且未放行外网域名与集群内其他租户被阻断 |
-| `delegra-gateway-proxy` 实网逐请求鉴权、撤销断流与零凭证 Secret 审计 | 真实集群控制面 + `delegra-gateway-proxy` Deployment + 租户 Pod | `BLOCKED` | 实测 5 类拒绝码零上游穿透、撤销后 SSE 断流 `< 100ms`、Secret 零模型 Key 落地且容器内 `/run/delegra-auth/lease-token` 权限为 `0600` |
+| `delegra-gateway-proxy` 5 类拒绝码、撤销断流与零凭证 Secret 审计 | 集群内 `delegra-gateway-proxy` Deployment + 活跃租户任务 Pod | `PARTIAL`（控制面鉴权/reconcile 与 Proxy 探针/白名单/无 Bearer 拒绝 PASS） | 实测 5 类拒绝码零上游穿透、撤销后 SSE 断流 `< 100ms`、活跃 `agent-session` Secret 零模型 Key 落地且容器内 `/run/delegra-auth/lease-token` 权限为 `0600` |
 | `ResourceQuota` 满额派发前反压与 Karpenter/KEDA 弹性扩缩容 | 真实租户 `ResourceQuota` + Karpenter v1 / KEDA 控制器 | `BLOCKED` | 配额填满后新任务进入 `queued` 且集群不产生新 Pending Pod；潮汐负载触发暖池与 ARM64 节点池扩缩容 |
 | C3/C4 `kata-fc` 微虚拟机强隔离调度 | 已安装 Kata Containers（`kata-fc` RuntimeClass）的专用节点池 | `BLOCKED` | 无 `kata-fc` 时拒绝启动且不降级至 `runc`；具备 `kata-fc` 时 Pod 调度至隔离节点并验证微虚拟机运行时 |
 
 ## 解除阻断与关单条件
 
-在具备上述组件的真集群中运行 `scripts/verify-k8s-scheduling-e2e.sh`（含 `--run-claim-smoke`）并完成 `E2E-CLUSTER-ACCEPTANCE.md` 模块 A–D 全部用例后，将实测日期、Git SHA、脚本输出与延迟/断流指标回填至本页并替换对应 `BLOCKED` 状态，方可解除 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420) 的 `status: blocked` 标签并推进关单。
+在具备上述组件的预发/生产集群中补齐剩余 `BLOCKED` / `PARTIAL` 项并将实测日期、Git SHA、脚本输出与延迟/断流指标回填至本页后，方可解除 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420) 的 `status: blocked` 标签并推进关单。
