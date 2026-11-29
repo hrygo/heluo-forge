@@ -42,9 +42,26 @@ function assertIsolatedMentionsGate(source) {
   assert.match(source, /if \(options\?\.isolatedMentionsPreview === true\)\s*\{\s*disposers\.push\(mountIsolatedMentionsSource\(ctx\)\);/u);
 }
 
+function extractIfBlockBody(source, conditionRegex) {
+  const match = conditionRegex.exec(source);
+  if (!match) return null;
+  const openIdx = source.indexOf('{', match.index + match[0].length - 1);
+  if (openIdx < 0) return null;
+  let depth = 0;
+  for (let i = openIdx; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIdx + 1, i);
+    }
+  }
+  return null;
+}
+
 function assertComposerPickerSlotGuard(source) {
   assert.match(source, /const pickerEnabled = options\?\.isolatedMentionsPreview === true \|\| dispatchEnabled;/u);
-  assert.match(source, /if \(pickerEnabled\)\s*\{[\s\S]*?ctx\.slots\.inject\('conversation\.input\.right'/u);
+  const gatedBody = extractIfBlockBody(source, /if \(pickerEnabled\)\s*\{/u);
+  assert.ok(gatedBody && gatedBody.includes("ctx.slots.inject('conversation.input.right'"), 'conversation.input.right registration must stay inside if (pickerEnabled) block');
   assert.doesNotMatch(source, /ctx\.slots\.inject\('conversation\.input\.model'/u, 'must never overwrite single slot conversation.input.model');
   assert.doesNotMatch(source, /ctx\.slots\.inject\('conversation\.hero\.agentPreset'/u, 'must never overwrite single slot conversation.hero.agentPreset');
 }
@@ -126,6 +143,7 @@ test('P9 mutation proofs: every structural guard fails when deliberately violate
   assert.throws(() => assertIsolatedMentionsGate(clientSrc.replace('if (options?.isolatedMentionsPreview === true)', 'if (true)')));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace("ctx.slots.inject('conversation.input.right'", "ctx.slots.register({ name: 'conversation.input.right'")));
   assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace('if (pickerEnabled)', 'if (true)')));
+  assert.throws(() => assertComposerPickerSlotGuard(clientSrc.replace(/if \(pickerEnabled\)\s*\{[\s\S]*?if \(typeof disposePicker === 'function'\) disposers\.push\(disposePicker\);\s*\}/u, "if (pickerEnabled) {} ctx.slots.inject('conversation.input.right', () => {});")));
   assert.throws(() => assertComposerPickerSlotGuard(`${clientSrc}\nctx.slots.inject('conversation.input.model', () => {});\n`));
   assert.throws(() => assertRoutesSecurityGuards(routesSrc.replaceAll('if (!hasMutationHeader(req))', 'if (false)')));
 
