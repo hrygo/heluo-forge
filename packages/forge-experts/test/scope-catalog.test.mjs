@@ -165,6 +165,47 @@ for (const [field, nextValue] of [['orgId', 'org-next'], ['instanceId', 'inst-ne
   });
 }
 
+test('a confirmed new binding can publish after the older concurrent verification completes first (#535)', async () => {
+  const oldLookupStarted = Promise.withResolvers();
+  const newLookupStarted = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  const newReply = Promise.withResolvers();
+  const next = { ...SCOPE_A, instanceId: 'inst-rebound' };
+  const events = [];
+  let reads = 0;
+  const manager = createScopeManager({
+    getIamSession: () => ({ state: 'ready', issuer: SCOPE_A.issuer, subject: SCOPE_A.subject }),
+    resolveDelegraScope() {
+      reads += 1;
+      if (reads === 1) {
+        oldLookupStarted.resolve();
+        return oldReply.promise;
+      }
+      if (reads === 2) {
+        newLookupStarted.resolve();
+        return newReply.promise;
+      }
+      return next;
+    },
+    onScopeChanged: (event) => events.push(event),
+  });
+
+  const first = manager.resolveForRequest();
+  await oldLookupStarted.promise;
+  const second = manager.resolveForRequest();
+  await newLookupStarted.promise;
+  oldReply.resolve(SCOPE_A);
+  const older = await first;
+  newReply.resolve(next);
+
+  const current = await second;
+  assert.equal(current.instanceId, next.instanceId);
+  assert.equal(current.scopeEpoch, older.scopeEpoch + 1);
+  assert.equal(manager.getSnapshot().scope.instanceId, next.instanceId);
+  assert.equal(reads, 3, 'the conflicting result must be verified against the current Delegra binding');
+  assert.deepEqual(events.map(({ scope }) => scope.instanceId), [SCOPE_A.instanceId, next.instanceId]);
+});
+
 test('overlapping verification of the same binding returns the already committed snapshot', async () => {
   const lookupStarted = Promise.withResolvers();
   const oldBinding = Promise.withResolvers();

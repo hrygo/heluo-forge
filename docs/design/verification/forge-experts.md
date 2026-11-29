@@ -4,7 +4,7 @@
 
 ## 固定代码基线
 
-Forge 本地回归核验日期为 2026-11-28。Delegra 后端核验日期见对应验收项。
+Forge 本地回归核验日期为 2026-11-29。Delegra 后端核验日期见对应验收项。
 
 - **Heluo Forge（`hrygo/heluo-forge`）**：
   - 主干（`main`）已合入 `#423`（宿主预检探针）、`#424`（`CORP-DSH-EXPERT-001` 契约）、`#425`（`@heluo/forge-experts` Stage 3A）、`#426`/`#451`（`@heluo/forge-iam` RFC 8693 换票与加固）、`#446`（Stage C1）、`#450`（Stage C2 可信选择绑定、Forge Policy 外发门禁与 `#247` 请求关联持久化）、`#452`（独立安装验证）、`#453`（Stage C3 主助手受限工具桥接与 `#247` 合成信封）及 `#479`（DSH 基线升级至 `0.2.2-rc.5`）。
@@ -17,7 +17,7 @@ Forge 本地回归核验日期为 2026-11-28。Delegra 后端核验日期见对�
 
 | 验收面（对应设计 §5.2） | 复跑命令与覆盖范围 | 已验证结果 | 当前状态 |
 | --- | --- | --- | --- |
-| 管理包单测、Stage C4-A/C4-B/C4-C 跨包仿真、P1–P9 架构守卫与变异证明 | `DSH_BIN="$(command -v dsh)" node --test packages/forge-experts/test/*.test.mjs tests/forge-experts-enterprise-e2e.test.mjs` | 2026-11-28 使用 DSH `0.2.2-rc.5` 实跑 `192 passed, 0 failed`，含 Web profile 装配探针：覆盖目录/可调用视图分离、`editToken` 并发与撤权重授重置、生产 `@` 选择绑定与 SSE 草稿恢复、`chat.taskCard` 异步状态/折叠原文抽屉/对账/追问/取消/`waiting_user` 只读卡片、启动期 `by-request` 自动对账、状态、结果、追问、取消及手动和自动对账的任务卡撤权清理与旧刷新回包隔离，作用域变化时清除旧卡片及在途响应、异步响应隔离、原请求重查及只读草稿、重复对账通知隔离、Host 列表与 SSE 的实时身份复核、陈旧委托核验隔离、交叠 404 与受理写入失败后的重启对账、通用 500 及无法核验的回执按原请求号重启对账、索引故障或满额下的权威受理、同摘要轮次独立恢复、跨身份及跨 Host 实例隔离草稿、拒绝旧候选回包、同作用域重连恢复、登录后重建永久关闭的事件流、追问幂等并发及关联记录读取失败保全、委派缺回执或异常未分类时保持受理未知、冲突 IAM 状态和身份拒绝、同一 IAM 身份下旧组织与旧实例绑定的并发隔离、已放行未启动和重复委派的独立结算、批量 `notFound` 清理已挂载卡片并拒绝迟到结果、首次 404 后重启沿原请求号恢复、跨包 IAM 换票、通用策略放行和确认均拒绝外发、注入专家外发策略对正文的核验及卸载拒绝仿真及 P1–P9 结构守卫与变异证明 | 离线/跨包仿真 PASS |
+| 管理包单测、Stage C4-A/C4-B/C4-C 跨包仿真、P1–P9 架构守卫与变异证明 | `DSH_BIN="$(command -v dsh)" node --test packages/forge-experts/test/*.test.mjs tests/forge-experts-enterprise-e2e.test.mjs` | 2026-11-29 使用 DSH `0.2.2-rc.5` 实跑 `196 passed, 0 failed`，含 Web profile 装配探针：覆盖目录/可调用视图分离、`editToken` 并发与撤权重授重置、生产 `@` 选择绑定与 SSE 草稿恢复、`chat.taskCard` 异步状态/折叠原文抽屉/对账/追问/取消/`waiting_user` 只读卡片、启动期 `by-request` 自动对账、状态、结果、追问、取消及手动和自动对账的任务卡撤权清理与旧刷新回包隔离，作用域变化时清除旧卡片及在途响应、异步响应隔离、原请求重查及只读草稿、重复对账通知隔离、Host 列表与 SSE 的实时身份复核、陈旧委托核验隔离、交叠 404 与受理写入失败后的重启对账、通用 500 及无法核验的回执按原请求号重启对账、索引故障或满额下的权威受理、同摘要轮次独立恢复、跨身份及跨 Host 实例隔离草稿、拒绝旧候选回包、同作用域重连恢复、登录后重建永久关闭的事件流、追问幂等并发及关联记录读取失败保全、委派缺回执或异常未分类时保持受理未知、冲突 IAM 状态和身份拒绝、同一 IAM 身份下旧组织与旧实例绑定的并发隔离、旧核验先完成时复核并发布新绑定、已放行未启动和重复委派的独立结算、提前结算后的迟到拒绝与受理回执、Guard 清除后的迟到回包隔离、批量 `notFound` 清理已挂载卡片并拒绝迟到结果、首次 404 后重启沿原请求号恢复、跨包 IAM 换票、通用策略放行和确认均拒绝外发、注入专家外发策略对正文的核验及卸载拒绝仿真及 P1–P9 结构守卫与变异证明 | 离线/跨包仿真 PASS |
 | Delegra 员工契约连接器与 RFC 8693 换票 | `packages/forge-experts/test/delegra-client.test.mjs`、`packages/forge-iam/test/service-token-exchange.test.mjs` | 单次不透明凭据句柄零明文泄露、`scope` 信封复核、3xx 重定向拒绝、分页超限 fail-closed、幂等重放与 `409` 摘要冲突、传输失败、通用 5xx 和无法核验的成功回执按受理未知处理、明确拒绝保持原码、`by-request` 对账及 `apply()` 装配接线均已通过 | 离线单测 PASS |
 | Delegra Stage B2 后端生产化与迁移快照校验 | `vitest run`（`check-migration-safety.test.ts`、`migration-snapshot-drift.test.ts`、`employee-token-exchange.test.ts`、`employee-experts-routes.test.ts`、`employee-experts-persistence.test.ts`、`employee-experts-acl-matrix.test.ts`、`employee-experts-isolation.test.ts`）+ `check-delegra-branch-policy.mjs` | 2026-11-25 实跑全部通过（DB 迁移安全 25/25 + 快照零漂移 1/1 + 服务端 19/19，`ok: 50 active patch(es)`），已提 PR 待 CI 全绿合入 `deploy` | 离线/合成 PASS（待合入） |
 | 独立制品构建、离线安装、重启回读与未知格式保全 | `node --test packages/forge-experts/test/host-install.test.mjs` | 通过 `scripts/build-enterprise-bundle.mjs --entry @heluo/forge-experts` 构建独立 tarball，在隔离目录离线安装并通过 `auditReleaseClosure` 闭包审计；验证启用偏好经卸载重装与重启后完整回读，以及 `schemaVersion: 99` 未知格式文件 fail-closed 且原字节零改动 | 合成宿主 PASS |

@@ -10,6 +10,12 @@
 - **默认关闭（Fail-Closed）**：`cordis.patch.yml` 中 `managementEnabled`、`isolatedMentionsPreviewEnabled` 与 `dispatchEnabled` 默认均为 `false`。生产 `@` 点选与真实委派须待 [#244](https://github.com/hrygo/heluo-forge/issues/244)、[#245](https://github.com/hrygo/heluo-forge/issues/245)、[#247](https://github.com/hrygo/heluo-forge/issues/247) 准入通过后方可在后续批次开放。
 - **架构约束**：遵循 [DSH 插件高阶规范（P1–P9）](../../docs/engineering/dsh-plugin-conventions.md)：浏览器侧单 bundle `client.js`、Host 入口 `src/index.mjs` 仅做装配、业务轴间零互导、`storageDomain` 为唯一偏好真源。
 
+## 专家外发升级要求
+
+启用 `dispatchEnabled` 前，宿主须挂载按外发动作、目标和任务内容裁决的 `forgePolicy.decideEgress`，或在程序化装配插件时传入等效的 `evaluatePolicy`。仅装配内置通用 `policy.decide` 的部署需要先接入显式外发策略。缺少该策略时，新建任务和追问返回 `403 EXPERT_POLICY_DENIED`，目录与既有任务按各自的鉴权条件访问。
+
+准入验收使用目标宿主中的实际策略实现，验证授权后只创建一次任务、卸载策略后拒绝新的外发。企业环境的装配和实测由 [#244](https://github.com/hrygo/heluo-forge/issues/244) 跟踪。
+
 ## 关联文档
 
 - [Forge 专家智能体管理插件详细设计](../../docs/design/plugins/forge-experts.md)
