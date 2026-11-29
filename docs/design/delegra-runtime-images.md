@@ -28,7 +28,7 @@
 
 专家智能体采用**双层架构定义**，分别界定基础设施交付单元与企业级完整产品形态：
 
-- **基础设施交付视角（专家执行单元）**：`通用基础镜像 + 领域 Skills + 短期委托身份（OBO） + 隔离弹性运行时`。本设计遵循四项硬边界：以“少量通用/场景基础镜像 + 动态挂载 Skills”避免“一专家一镜像”引发的预热池镜像膨胀；Skill 仅定义工作方法而不构成授权边界；采用短期委托身份（On-Behalf-Of，区分 Actor 与 Subject，首期在网关侧使用同一用户的个人 Key 与 IAM access token，企业网关统一后接入 AIGS 与 [RFC 8693 Token Exchange](https://workos.com/blog/oauth-on-behalf-of-ai-agents) / [IETF AI Agent 授权框架](https://www.ietf.org/archive/id/draft-liu-ai-agent-authorization-integration-00.html)）替代静态用户凭据；在弹性调度之外显式纳入容器、网络与微虚拟机强隔离（参考 [Kubernetes SIG Agent Sandbox 架构实践](https://github.com/runzhliu/aik8s/blob/main/docs/ai-k8s/rag-agent/agent-sandbox-selection.md)）。
+- **基础设施交付视角（专家执行单元）**：`通用基础镜像 + 领域 Skills + 短期委托身份（OBO） + 隔离弹性运行时`。本设计遵循四项硬边界：以“少量通用/场景基础镜像 + 动态挂载 Skills”避免“一专家一镜像”引发的预热池镜像膨胀；Skill 仅定义工作方法而不构成授权边界；采用短期委托身份（On-Behalf-Of，区分 Actor 与 Subject，首期在网关侧使用同一用户的个人 Key 与 IAM access token，企业网关统一后接入 AIGS 与 [RFC 8693 Token Exchange](https://datatracker.ietf.org/doc/html/rfc8693)（实践解读见 [WorkOS OAuth OBO](https://workos.com/blog/oauth-on-behalf-of-ai-agents)）及 [IETF AI Agent 授权框架](https://www.ietf.org/archive/id/draft-liu-ai-agent-authorization-integration-00.html)）替代静态用户凭据；在弹性调度之外显式纳入容器、网络与微虚拟机强隔离（参考 [Kubernetes SIG Agent Sandbox 架构实践](https://github.com/runzhliu/aik8s/blob/main/docs/ai-k8s/rag-agent/agent-sandbox-selection.md)）。
 - **企业级产品与架构完整视角（专家智能体）**：`能力契约（职责 + MCP/工具边界） + 领域知识（Skills） + 身份与门禁（OBO 委托 + Policy/HITL） + 有状态隔离运行时（基础镜像 + 沙箱 + 会话上下文） + 评测观测（Evals + OTel）`（参考 [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents)、[Anthropic Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills)、[Anthropic Demystifying Evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) 与 [Google A2A 协议](https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/)）。
 
 Delegra 管理专家配置、组装运行环境并调度任务。本文档聚焦“有状态隔离运行时”中的不可变 `linux/arm64` 基础镜像与场景派生矩阵，以及用户令牌与集群级零信任代理、AIGS 双主体委托之间的边界；企业级五层映射与治理闭环见 [K8s 智能调度设计 §1.1](delegra-k8s-scheduling.md#11-专家智能体双层定义与五层企业架构映射)。
@@ -103,6 +103,14 @@ sequenceDiagram
     G->>G: 校验用户与模型授权并记录计量
     G-->>P: SSE 流式响应
     P-->>R: 透传流式结果 (撤权 <100ms 斩断)
+    R->>S: 拟执行写入/外发工具动作前发起逐动作策略裁决 (#540)
+    alt 越权调用 (超出 Actor∩Subject) 或策略拒绝
+        S-->>R: 一律拒绝执行 (即使有人批准仍拒绝)
+    else 已获授权的高风险写动作 / C3-C4 外发 (需 HITL)
+        S->>D: 发起本机/审批端 HITL 确认
+        D-->>S: 明确批准后放行 (待批或拒批均不执行)
+        S-->>R: 返回单次放行回执，执行动作
+    end
     R-->>S: 返回运行结果，销毁沙箱绝不回池
     D->>S: 按原任务回执查询
     S-->>D: 返回获准查看的结果
