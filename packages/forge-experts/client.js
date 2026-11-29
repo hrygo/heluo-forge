@@ -370,22 +370,24 @@ window.__ModuleLoader__.load({
       const valid = candidates.filter((item) => Boolean(item) && typeof item === 'object' && typeof item.expertId === 'string' && item.expertId.trim().length > 0);
       const nameCounts = Object.create(null);
       for (const item of valid) {
-        if (typeof item.displayName === 'string') {
-          nameCounts[item.displayName] = (nameCounts[item.displayName] ?? 0) + 1;
+        const trimmedName = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+        if (trimmedName) {
+          nameCounts[trimmedName] = (nameCounts[trimmedName] ?? 0) + 1;
         }
       }
       const terms = normalizeSearchText(rawQuery).split(/\s+/u).filter(Boolean);
       const scored = [];
       for (let index = 0; index < valid.length; index += 1) {
         const item = valid[index];
-        const displayName = typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : item.expertId;
-        const duplicateName = typeof item.displayName === 'string' && nameCounts[item.displayName] > 1;
-        const suffix = typeof item.disambiguation === 'string' && item.disambiguation.trim()
-          ? item.disambiguation.trim()
-          : (duplicateName ? (item.responsibility || item.expertId) : '');
+        const trimmedName = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+        const displayName = trimmedName || item.expertId;
+        const duplicateName = Boolean(trimmedName) && nameCounts[trimmedName] > 1;
+        const disambiguation = typeof item.disambiguation === 'string' ? item.disambiguation.trim() : '';
+        const suffix = disambiguation || (duplicateName ? (item.responsibility || item.expertId) : '');
         const label = suffix ? `${displayName} · ${suffix}` : displayName;
         const description = typeof item.responsibility === 'string' ? item.responsibility : '';
-        const rank = rankCandidateMatch(normalizeSearchText(label), normalizeSearchText(description), terms);
+        const descSearchText = disambiguation ? `${disambiguation} ${description}` : description;
+        const rank = rankCandidateMatch(normalizeSearchText(displayName), normalizeSearchText(descSearchText), terms);
         if (rank < 0) continue;
         scored.push({
           rank,
@@ -404,8 +406,24 @@ window.__ModuleLoader__.load({
       return scored.map((entry) => entry.option);
     }
 
-    function createPickerInitialState(sessionId) {
+    function createPickerInitialState(sessionId, boundExpert = null) {
       const cleanId = normalizeCardId(sessionId);
+      if (cleanId && boundExpert?.expertId) {
+        return {
+          phase: PICKER_STATES.LOCKED_BOUND,
+          sessionId: cleanId,
+          selected: {
+            expertId: boundExpert.expertId,
+            label: boundExpert.label ?? boundExpert.displayName ?? boundExpert.expertId,
+            scopeEpoch: boundExpert.scopeEpoch,
+            viewVersion: boundExpert.viewVersion,
+          },
+          previousPhase: null,
+          staleReason: null,
+          pendingToken: null,
+          notice: null,
+        };
+      }
       return {
         phase: cleanId ? PICKER_STATES.IDLE_LOCAL : PICKER_STATES.UNBOUND,
         sessionId: cleanId,
@@ -421,7 +439,7 @@ window.__ModuleLoader__.load({
       const current = state ?? createPickerInitialState(null);
       switch (event?.type) {
         case 'SESSION_CHANGED':
-          return createPickerInitialState(event.sessionId);
+          return createPickerInitialState(event.sessionId, event.boundExpert ?? null);
         case 'OPEN_MENU':
           if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
@@ -495,13 +513,15 @@ window.__ModuleLoader__.load({
           if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
           return { ...current, pendingToken: event.selectionToken ?? null };
         case 'NATIVE_ACCEPTED':
+          if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
+          if (!current.pendingToken || event.selectionToken !== current.pendingToken) return current;
+          return { ...current, phase: PICKER_STATES.LOCKED_BOUND, pendingToken: null, staleReason: null, notice: null };
         case 'SUBMIT_SUCCEEDED':
           if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
-          if (event.selectionToken && current.pendingToken && event.selectionToken !== current.pendingToken) return current;
           return { ...current, phase: PICKER_STATES.LOCKED_BOUND, pendingToken: null, staleReason: null, notice: null };
         case 'NATIVE_REJECTED':
           if (current.phase !== PICKER_STATES.PREPARING_SUBMIT) return current;
-          if (event.selectionToken && current.pendingToken && event.selectionToken !== current.pendingToken) return current;
+          if (current.pendingToken && event.selectionToken !== current.pendingToken) return current;
           return event.stale === true
             ? { ...current, phase: PICKER_STATES.SELECTION_STALE, staleReason: 'invalidated', pendingToken: null, notice: event.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID }
             : { ...current, phase: PICKER_STATES.SELECTED_EXPERT, pendingToken: null, notice: event.notice ?? null };
@@ -585,7 +605,21 @@ window.__ModuleLoader__.load({
     const pickerInvalidationListeners = new Set();
     const pickerReconnectedListeners = new Set();
     const activePickerControllers = new Map();
+    const MAX_BOUND_PICKER_SESSIONS = 64;
+    const boundPickerSessions = new Map();
+    let pickerStreamDisconnected = false;
     let taskScopeRevision = 0;
+    function rememberBoundPickerSession(sessionId, selected) {
+      const cleanId = normalizeCardId(sessionId);
+      if (!cleanId || !selected?.expertId) return;
+      boundPickerSessions.delete(cleanId);
+      boundPickerSessions.set(cleanId, { ...selected });
+      while (boundPickerSessions.size > MAX_BOUND_PICKER_SESSIONS) {
+        const oldest = boundPickerSessions.keys().next().value;
+        if (oldest === undefined) break;
+        boundPickerSessions.delete(oldest);
+      }
+    }
     function notifyTaskReconciled(entry) {
       if (!entry || typeof entry !== 'object') return;
       for (const listener of taskReconciledListeners) {
@@ -593,11 +627,13 @@ window.__ModuleLoader__.load({
       }
     }
     function notifyPickerInvalidated(payload = {}) {
+      if (payload?.reason === 'sse-disconnected') pickerStreamDisconnected = true;
       for (const listener of pickerInvalidationListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
     }
     function notifyPickerReconnected(payload = {}) {
+      pickerStreamDisconnected = false;
       for (const listener of pickerReconnectedListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
@@ -1146,7 +1182,11 @@ window.__ModuleLoader__.load({
 
     function ExpertSessionPicker(props = {}) {
       const cleanSessionId = normalizeCardId(props.sessionId);
-      const [picker, setPicker] = React.useState(() => createPickerInitialState(cleanSessionId));
+      const resolveSessionState = (sid) => createPickerInitialState(
+        sid,
+        sid ? (props.boundExpert ?? boundPickerSessions.get(sid) ?? null) : null,
+      );
+      const [picker, setPicker] = React.useState(() => resolveSessionState(cleanSessionId));
       const [candidates, setCandidates] = React.useState([]);
       const [query, setQuery] = React.useState('');
       const [loading, setLoading] = React.useState(false);
@@ -1161,12 +1201,49 @@ window.__ModuleLoader__.load({
       const menuRef = React.useRef(null);
 
       const dispatchPicker = (event) => {
-        const next = reducePickerState(pickerRef.current, event);
-        if (next !== pickerRef.current) {
+        const prev = pickerRef.current;
+        const next = reducePickerState(prev, event);
+        if (next !== prev) {
+          // Leaving PREPARING_SUBMIT (e.g. via INVALIDATE, NATIVE_ACCEPTED/REJECTED, or SUBMIT_FAILED)
+          // invalidates the previous submission sequence and releases its single-flight lock.
+          if (prev.phase === PICKER_STATES.PREPARING_SUBMIT && next.phase !== PICKER_STATES.PREPARING_SUBMIT) {
+            submitSeqRef.current += 1;
+            inFlightRef.current = false;
+          }
           pickerRef.current = next;
           setPicker(next);
         }
         return next;
+      };
+
+      const loadCandidates = async () => {
+        const targetSessionId = sessionRef.current;
+        if (!targetSessionId) return;
+        if (pickerStreamDisconnected) {
+          setCandidates([]);
+          setLoading(false);
+          setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+          return;
+        }
+        const seq = ++fetchSeqRef.current;
+        setLoading(true);
+        setLoadError(null);
+        try {
+          const res = await fetchMentions({ sessionId: targetSessionId, query: '' });
+          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId || pickerStreamDisconnected) return;
+          if (!res.ok) {
+            setCandidates([]);
+            setLoadError(resultNotice(res));
+            return;
+          }
+          setCandidates(Array.isArray(res.body?.candidates) ? res.body.candidates : []);
+        } catch {
+          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
+          setCandidates([]);
+          setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+        } finally {
+          if (seq === fetchSeqRef.current) setLoading(false);
+        }
       };
 
       React.useEffect(() => {
@@ -1180,7 +1257,7 @@ window.__ModuleLoader__.load({
         fetchSeqRef.current += 1;
         submitSeqRef.current += 1;
         inFlightRef.current = false;
-        const reset = createPickerInitialState(cleanSessionId);
+        const reset = resolveSessionState(cleanSessionId);
         pickerRef.current = reset;
         setPicker(reset);
         setCandidates([]);
@@ -1194,10 +1271,20 @@ window.__ModuleLoader__.load({
           fetchSeqRef.current += 1;
           setCandidates([]);
           setLoading(false);
-          dispatchPicker({ type: 'INVALIDATE', reason: payload?.reason, notice: payload?.notice });
+          const next = dispatchPicker({ type: 'INVALIDATE', reason: payload?.reason, notice: payload?.notice });
+          if (next.phase === PICKER_STATES.MENU_OPEN) {
+            if (payload?.reason === 'sse-disconnected' || pickerStreamDisconnected) {
+              setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
+            } else {
+              loadCandidates();
+            }
+          }
         };
         const onReconnected = (payload) => {
-          dispatchPicker({ type: 'RECONNECT_READY', scopeEpoch: payload?.scopeEpoch });
+          const next = dispatchPicker({ type: 'RECONNECT_READY', scopeEpoch: payload?.scopeEpoch });
+          if (next.phase === PICKER_STATES.MENU_OPEN) {
+            loadCandidates();
+          }
         };
         pickerInvalidationListeners.add(onInvalidated);
         pickerReconnectedListeners.add(onReconnected);
@@ -1228,30 +1315,6 @@ window.__ModuleLoader__.load({
         };
       }, [picker.phase]);
 
-      const loadCandidates = async () => {
-        const targetSessionId = sessionRef.current;
-        if (!targetSessionId) return;
-        const seq = ++fetchSeqRef.current;
-        setLoading(true);
-        setLoadError(null);
-        try {
-          const res = await fetchMentions({ sessionId: targetSessionId, query: '' });
-          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
-          if (!res.ok) {
-            setCandidates([]);
-            setLoadError(resultNotice(res));
-            return;
-          }
-          setCandidates(Array.isArray(res.body?.candidates) ? res.body.candidates : []);
-        } catch {
-          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
-          setCandidates([]);
-          setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
-        } finally {
-          if (seq === fetchSeqRef.current) setLoading(false);
-        }
-      };
-
       const handleToggleMenu = () => {
         if (props.locked === true) return;
         const cur = pickerRef.current;
@@ -1267,8 +1330,11 @@ window.__ModuleLoader__.load({
       };
 
       const handleSelectLocal = () => {
-        dispatchPicker({ type: 'SELECT_LOCAL' });
-        props.onSelectionChange?.(null);
+        const prev = pickerRef.current;
+        const next = dispatchPicker({ type: 'SELECT_LOCAL' });
+        if (next !== prev && next.phase === PICKER_STATES.IDLE_LOCAL && next.selected === null) {
+          props.onSelectionChange?.(null);
+        }
       };
 
       const handleSelectExpert = (option) => {
@@ -1279,11 +1345,12 @@ window.__ModuleLoader__.load({
       };
 
       const confirmNativeAccepted = (selectionToken = null, expectedSeq = null) => {
+        if (typeof selectionToken !== 'string' || !selectionToken) return false;
         if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
         if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
         const next = dispatchPicker({ type: 'NATIVE_ACCEPTED', selectionToken });
         if (next.phase === PICKER_STATES.LOCKED_BOUND) {
-          inFlightRef.current = false;
+          if (next.sessionId && next.selected) rememberBoundPickerSession(next.sessionId, next.selected);
           return true;
         }
         return false;
@@ -1293,11 +1360,7 @@ window.__ModuleLoader__.load({
         if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
         if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
         const next = dispatchPicker({ type: 'NATIVE_REJECTED', selectionToken, stale, notice });
-        if (next.phase !== PICKER_STATES.PREPARING_SUBMIT) {
-          inFlightRef.current = false;
-          return true;
-        }
-        return false;
+        return next.phase !== PICKER_STATES.PREPARING_SUBMIT;
       };
 
       const handlePrepareSubmit = async ({ taskText = '', draftVersion = null, reuseRefs = [] } = {}) => {
@@ -1321,6 +1384,16 @@ window.__ModuleLoader__.load({
             preserveDraft: true,
             draft,
             notice: ERROR_NOTICE.EXPERT_DISPATCH_DISABLED,
+          };
+        }
+        if (pickerStreamDisconnected) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_SELECTION_INVALID',
+            preserveDraft: true,
+            draft,
+            notice: ERROR_NOTICE.EXPERT_SELECTION_INVALID,
           };
         }
         if (cur.phase === PICKER_STATES.SELECTION_STALE) {
@@ -1645,6 +1718,7 @@ window.__ModuleLoader__.load({
         epoch = nextEpoch;
         if (changed) {
           taskScopeRevision += 1;
+          boundPickerSessions.clear();
           for (const listener of taskScopeChangedListeners) {
             try { listener(); } catch { /* observer isolation */ }
           }
@@ -1939,8 +2013,12 @@ window.__ModuleLoader__.load({
             if (hostInstanceId && hostInstanceId === recoveryScope.hostInstanceId && payload.scopeEpoch < recoveryScope.epoch) return;
             streamConnected = true;
             const scopeChanged = recoveryScope.update(payload.scopeEpoch, { hostInstanceId });
-            if (scopeChanged) dropGroup();
-            else notifyPickerReconnected({ scopeEpoch: recoveryScope.epoch });
+            if (scopeChanged) {
+              pickerStreamDisconnected = false;
+              dropGroup();
+            } else {
+              notifyPickerReconnected({ scopeEpoch: recoveryScope.epoch });
+            }
             registerGroup();
             if (enableSelectionBinding) {
               triggerReconcile();
@@ -1988,6 +2066,7 @@ window.__ModuleLoader__.load({
 
       return () => {
         disposed = true;
+        pickerStreamDisconnected = false;
         closeStream();
         reconciler.dispose();
         clearRecovery();
