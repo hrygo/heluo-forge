@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     // §1 常量与文案
     const React = require('react');
     const h = React.createElement;
+    const useMemo = typeof React.useMemo === 'function' ? React.useMemo : (fn) => fn();
     const API_BASE = '/api/forge-experts';
     const EDIT_TOKEN_HEADER = 'x-forge-experts-edit-token';
     const REQUEST_HEADERS = Object.freeze({
@@ -332,6 +333,8 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' ? value.normalize('NFKC').toLowerCase().trim() : '';
     }
 
+    // 匹配语义：term 的每个字符必须按序消耗；命中某个 token 首字符后可在该 token 内连续消耗，
+    // 不支持跨 token 拼接中途字符（即「词首子序列」模糊匹配）。
     function isWordStartSubsequence(text, term) {
       if (!text || !term) return false;
       const tokens = text.split(/[\s\-_/.·:]+/u).filter(Boolean);
@@ -440,10 +443,14 @@ window.__ModuleLoader__.load({
       switch (event?.type) {
         case 'SESSION_CHANGED':
           return createPickerInitialState(event.sessionId, event.boundExpert ?? null);
+        case 'HOST_BOUND':
+          if (!current.sessionId || !event.expert?.expertId) return current;
+          return createPickerInitialState(current.sessionId, event.expert);
         case 'OPEN_MENU':
           if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
           }
+          if (current.phase === PICKER_STATES.MENU_OPEN) return current;
           return { ...current, phase: PICKER_STATES.MENU_OPEN, previousPhase: current.phase };
         case 'CLOSE_MENU':
           if (current.phase !== PICKER_STATES.MENU_OPEN) return current;
@@ -456,6 +463,7 @@ window.__ModuleLoader__.load({
           if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
           }
+          if (current.phase === PICKER_STATES.IDLE_LOCAL && current.selected === null) return current;
           return { ...current, phase: PICKER_STATES.IDLE_LOCAL, selected: null, previousPhase: null, staleReason: null, pendingToken: null, notice: null };
         case 'SELECT_EXPERT':
           if (!event.expert?.expertId || current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
@@ -476,6 +484,11 @@ window.__ModuleLoader__.load({
             notice: null,
           };
         case 'INVALIDATE': {
+          // Once a selectionToken has been delivered to native submit, keep PREPARING_SUBMIT locked
+          // while awaiting authoritative acceptance/rejection so duplicate submits cannot occur.
+          if (current.phase === PICKER_STATES.PREPARING_SUBMIT && current.pendingToken) {
+            return current;
+          }
           // Fail-closed: never silently fall back to IDLE_LOCAL when an expert was selected.
           if (current.selected && current.phase !== PICKER_STATES.LOCKED_BOUND) {
             const nextReason = event.reason === 'sse-disconnected' && current.staleReason !== 'invalidated'
@@ -607,7 +620,9 @@ window.__ModuleLoader__.load({
     const activePickerControllers = new Map();
     const MAX_BOUND_PICKER_SESSIONS = 64;
     const boundPickerSessions = new Map();
-    let pickerStreamDisconnected = false;
+    const ctxStreamStates = new WeakMap();
+    // Fail-closed: require a verified SSE ready frame before allowing expert candidate loads or submissions.
+    let pickerStreamReady = false;
     let taskScopeRevision = 0;
     function rememberBoundPickerSession(sessionId, selected) {
       const cleanId = normalizeCardId(sessionId);
@@ -627,13 +642,13 @@ window.__ModuleLoader__.load({
       }
     }
     function notifyPickerInvalidated(payload = {}) {
-      if (payload?.reason === 'sse-disconnected') pickerStreamDisconnected = true;
+      if (payload?.reason === 'sse-disconnected') pickerStreamReady = false;
       for (const listener of pickerInvalidationListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
     }
     function notifyPickerReconnected(payload = {}) {
-      pickerStreamDisconnected = false;
+      pickerStreamReady = true;
       for (const listener of pickerReconnectedListeners) {
         try { listener(payload); } catch { /* best effort */ }
       }
@@ -1194,17 +1209,23 @@ window.__ModuleLoader__.load({
       const pickerRef = React.useRef(picker);
       const sessionRef = React.useRef(cleanSessionId);
       const dispatchEnabledRef = React.useRef(props.dispatchEnabled === true);
+      const isStreamReadyRef = React.useRef(props.isStreamReady);
+      isStreamReadyRef.current = props.isStreamReady;
+      const mountedRef = React.useRef(true);
       const inFlightRef = React.useRef(false);
       const fetchSeqRef = React.useRef(0);
       const submitSeqRef = React.useRef(0);
       const rootRef = React.useRef(null);
       const menuRef = React.useRef(null);
 
+      const checkStreamReady = () => (typeof isStreamReadyRef.current === 'function' ? isStreamReadyRef.current() : pickerStreamReady);
+
       const dispatchPicker = (event) => {
+        if (!mountedRef.current) return pickerRef.current;
         const prev = pickerRef.current;
         const next = reducePickerState(prev, event);
         if (next !== prev) {
-          // Leaving PREPARING_SUBMIT (e.g. via INVALIDATE, NATIVE_ACCEPTED/REJECTED, or SUBMIT_FAILED)
+          // Leaving PREPARING_SUBMIT (e.g. via pre-token INVALIDATE, NATIVE_ACCEPTED/REJECTED, or SUBMIT_FAILED)
           // invalidates the previous submission sequence and releases its single-flight lock.
           if (prev.phase === PICKER_STATES.PREPARING_SUBMIT && next.phase !== PICKER_STATES.PREPARING_SUBMIT) {
             submitSeqRef.current += 1;
@@ -1218,8 +1239,8 @@ window.__ModuleLoader__.load({
 
       const loadCandidates = async () => {
         const targetSessionId = sessionRef.current;
-        if (!targetSessionId) return;
-        if (pickerStreamDisconnected) {
+        if (!targetSessionId || !mountedRef.current) return;
+        if (!checkStreamReady()) {
           setCandidates([]);
           setLoading(false);
           setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
@@ -1230,7 +1251,7 @@ window.__ModuleLoader__.load({
         setLoadError(null);
         try {
           const res = await fetchMentions({ sessionId: targetSessionId, query: '' });
-          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId || pickerStreamDisconnected) return;
+          if (!mountedRef.current || seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId || !checkStreamReady()) return;
           if (!res.ok) {
             setCandidates([]);
             setLoadError(resultNotice(res));
@@ -1238,13 +1259,24 @@ window.__ModuleLoader__.load({
           }
           setCandidates(Array.isArray(res.body?.candidates) ? res.body.candidates : []);
         } catch {
-          if (seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
+          if (!mountedRef.current || seq !== fetchSeqRef.current || sessionRef.current !== targetSessionId) return;
           setCandidates([]);
           setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
         } finally {
-          if (seq === fetchSeqRef.current) setLoading(false);
+          if (mountedRef.current && seq === fetchSeqRef.current) setLoading(false);
         }
       };
+
+      // Mark unmounted and invalidate any in-flight fetch/submission sequence so late responses cannot deliver tokens.
+      React.useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+          mountedRef.current = false;
+          fetchSeqRef.current += 1;
+          submitSeqRef.current += 1;
+          inFlightRef.current = false;
+        };
+      }, []);
 
       React.useEffect(() => {
         dispatchEnabledRef.current = props.dispatchEnabled === true;
@@ -1266,14 +1298,33 @@ window.__ModuleLoader__.load({
         setLoading(false);
       }, [cleanSessionId]);
 
+      // Sync asynchronous authoritative binding updates from Host for the same session (§3.7).
+      React.useEffect(() => {
+        if (!cleanSessionId || !props.boundExpert?.expertId) return;
+        rememberBoundPickerSession(cleanSessionId, props.boundExpert);
+        if (pickerRef.current.phase === PICKER_STATES.LOCKED_BOUND
+          && pickerRef.current.selected?.expertId === props.boundExpert.expertId) {
+          return;
+        }
+        dispatchPicker({ type: 'HOST_BOUND', expert: props.boundExpert });
+      }, [
+        cleanSessionId,
+        props.boundExpert?.expertId,
+        props.boundExpert?.label,
+        props.boundExpert?.displayName,
+        props.boundExpert?.scopeEpoch,
+        props.boundExpert?.viewVersion,
+      ]);
+
       React.useEffect(() => {
         const onInvalidated = (payload) => {
+          if (!mountedRef.current) return;
           fetchSeqRef.current += 1;
           setCandidates([]);
           setLoading(false);
           const next = dispatchPicker({ type: 'INVALIDATE', reason: payload?.reason, notice: payload?.notice });
           if (next.phase === PICKER_STATES.MENU_OPEN) {
-            if (payload?.reason === 'sse-disconnected' || pickerStreamDisconnected) {
+            if (payload?.reason === 'sse-disconnected' || !checkStreamReady()) {
               setLoadError(ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE);
             } else {
               loadCandidates();
@@ -1281,6 +1332,7 @@ window.__ModuleLoader__.load({
           }
         };
         const onReconnected = (payload) => {
+          if (!mountedRef.current) return;
           const next = dispatchPicker({ type: 'RECONNECT_READY', scopeEpoch: payload?.scopeEpoch });
           if (next.phase === PICKER_STATES.MENU_OPEN) {
             loadCandidates();
@@ -1316,7 +1368,7 @@ window.__ModuleLoader__.load({
       }, [picker.phase]);
 
       const handleToggleMenu = () => {
-        if (props.locked === true) return;
+        if (props.locked === true || props.bindingStatus === 'loading') return;
         const cur = pickerRef.current;
         if (cur.phase === PICKER_STATES.MENU_OPEN) {
           dispatchPicker({ type: 'CLOSE_MENU' });
@@ -1345,7 +1397,7 @@ window.__ModuleLoader__.load({
       };
 
       const confirmNativeAccepted = (selectionToken = null, expectedSeq = null) => {
-        if (typeof selectionToken !== 'string' || !selectionToken) return false;
+        if (!mountedRef.current || typeof selectionToken !== 'string' || !selectionToken) return false;
         if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
         if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
         const next = dispatchPicker({ type: 'NATIVE_ACCEPTED', selectionToken });
@@ -1357,6 +1409,7 @@ window.__ModuleLoader__.load({
       };
 
       const confirmNativeRejected = ({ selectionToken = null, stale = false, notice = null } = {}, expectedSeq = null) => {
+        if (!mountedRef.current) return false;
         if (expectedSeq !== null && expectedSeq !== submitSeqRef.current) return false;
         if (pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) return false;
         const next = dispatchPicker({ type: 'NATIVE_REJECTED', selectionToken, stale, notice });
@@ -1366,6 +1419,16 @@ window.__ModuleLoader__.load({
       const handlePrepareSubmit = async ({ taskText = '', draftVersion = null, reuseRefs = [] } = {}) => {
         let cur = pickerRef.current;
         const draft = { taskText: typeof taskText === 'string' ? taskText : '', draftVersion, reuseRefs: Array.isArray(reuseRefs) ? [...reuseRefs] : [] };
+        if (!mountedRef.current) {
+          return {
+            ok: false,
+            mode: 'expert',
+            code: 'EXPERT_SELECTION_INVALID',
+            preserveDraft: true,
+            draft,
+            notice: ERROR_NOTICE.EXPERT_SELECTION_INVALID,
+          };
+        }
         // If menu is open when user submits, close it first so the underlying selection phase applies.
         if (cur.phase === PICKER_STATES.MENU_OPEN) {
           cur = dispatchPicker({ type: 'CLOSE_MENU' });
@@ -1375,6 +1438,9 @@ window.__ModuleLoader__.load({
         }
         if (cur.phase === PICKER_STATES.LOCKED_BOUND) {
           return { ok: true, mode: 'bound', expertId: cur.selected?.expertId ?? null, preserveDraft: false };
+        }
+        if (cur.phase === PICKER_STATES.PREPARING_SUBMIT || inFlightRef.current) {
+          return { ok: false, mode: 'expert', inFlight: true, preserveDraft: true, draft };
         }
         if (dispatchEnabledRef.current !== true) {
           return {
@@ -1386,7 +1452,7 @@ window.__ModuleLoader__.load({
             notice: ERROR_NOTICE.EXPERT_DISPATCH_DISABLED,
           };
         }
-        if (pickerStreamDisconnected) {
+        if (!checkStreamReady()) {
           return {
             ok: false,
             mode: 'expert',
@@ -1405,9 +1471,6 @@ window.__ModuleLoader__.load({
             draft,
             notice: cur.notice ?? ERROR_NOTICE.EXPERT_SELECTION_INVALID,
           };
-        }
-        if (cur.phase === PICKER_STATES.PREPARING_SUBMIT || inFlightRef.current) {
-          return { ok: false, mode: 'expert', inFlight: true, preserveDraft: true, draft };
         }
         if (cur.phase !== PICKER_STATES.SELECTED_EXPERT || !cur.selected) {
           return {
@@ -1434,8 +1497,8 @@ window.__ModuleLoader__.load({
             ...(Number.isInteger(draft.draftVersion) ? { draftVersion: draft.draftVersion } : {}),
             ...(draft.reuseRefs.length > 0 ? { reuseRefs: draft.reuseRefs } : {}),
           });
-          // Isolate late responses across A -> B -> A session switches using monotonic submitSeq.
-          if (submitSeq !== submitSeqRef.current || sessionRef.current !== submitSessionId || pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) {
+          // Isolate late responses across unmount and A -> B -> A session switches using monotonic submitSeq.
+          if (!mountedRef.current || submitSeq !== submitSeqRef.current || sessionRef.current !== submitSessionId || pickerRef.current.phase !== PICKER_STATES.PREPARING_SUBMIT) {
             return {
               ok: false,
               mode: 'expert',
@@ -1447,7 +1510,6 @@ window.__ModuleLoader__.load({
           }
           if (!res.ok || !res.body?.selectionToken) {
             const notice = resultNotice(res);
-            inFlightRef.current = false;
             dispatchPicker({ type: 'SUBMIT_FAILED', notice });
             return {
               ok: false,
@@ -1473,10 +1535,11 @@ window.__ModuleLoader__.load({
             confirmRejected: (opts) => confirmNativeRejected({ ...(opts ?? {}), selectionToken: token }, submitSeq),
           };
         } catch {
-          if (submitSeq === submitSeqRef.current) {
-            inFlightRef.current = false;
+          if (mountedRef.current && submitSeq === submitSeqRef.current) {
             if (sessionRef.current === submitSessionId && pickerRef.current.phase === PICKER_STATES.PREPARING_SUBMIT) {
               dispatchPicker({ type: 'SUBMIT_FAILED', notice: ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE });
+            } else {
+              inFlightRef.current = false;
             }
           }
           return {
@@ -1503,6 +1566,9 @@ window.__ModuleLoader__.load({
           props.controllerRef.current = controller;
         }
         if (cleanSessionId) {
+          if (activePickerControllers.has(cleanSessionId) && activePickerControllers.get(cleanSessionId) !== controller && typeof console !== 'undefined') {
+            console.warn('[forge-experts] duplicate ExpertSessionPicker mounted for session:', cleanSessionId);
+          }
           activePickerControllers.set(cleanSessionId, controller);
         }
         return () => {
@@ -1515,13 +1581,11 @@ window.__ModuleLoader__.load({
         };
       }, [cleanSessionId, props.controllerRef]);
 
-      const filteredOptions = typeof React.useMemo === 'function'
-        ? React.useMemo(() => filterAndRankExperts(candidates, query), [candidates, query])
-        : filterAndRankExperts(candidates, query);
+      const filteredOptions = useMemo(() => filterAndRankExperts(candidates, query), [candidates, query]);
 
       if (picker.phase === PICKER_STATES.UNBOUND) return null;
 
-      const isLocked = props.locked === true || picker.phase === PICKER_STATES.PREPARING_SUBMIT || picker.phase === PICKER_STATES.LOCKED_BOUND;
+      const isLocked = props.locked === true || props.bindingStatus === 'loading' || picker.phase === PICKER_STATES.PREPARING_SUBMIT || picker.phase === PICKER_STATES.LOCKED_BOUND;
       const isSelected = Boolean(picker.selected);
       const isStale = picker.phase === PICKER_STATES.SELECTION_STALE;
       const triggerLabel = isSelected ? picker.selected.label : PICKER_DEFAULT_OPTION.label;
@@ -1760,6 +1824,7 @@ window.__ModuleLoader__.load({
     function mountMentionsSource(ctx, { enableSelectionBinding }) {
       const triggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : ctx.inputTriggers;
       if (!triggers || typeof triggers.registerSource !== 'function') return mountTaskReconcileStream();
+      const streamState = ctx && typeof ctx === 'object' ? (ctxStreamStates.get(ctx) ?? null) : null;
 
       let unregister = null;
       let generation = 0;
@@ -1769,6 +1834,8 @@ window.__ModuleLoader__.load({
       let pollGeneration = 0;
       let streamConnected = true;
       let disposed = false;
+      if (streamState) streamState.ready = false;
+      pickerStreamReady = false;
       const MAX_PENDING_DRAFTS = 32;
       // Reconnect and candidate invalidation retain drafts for the same verified scope.
       const pendingDrafts = new Map();
@@ -2012,9 +2079,10 @@ window.__ModuleLoader__.load({
             const hostInstanceId = normalizeCardId(payload.hostInstanceId);
             if (hostInstanceId && hostInstanceId === recoveryScope.hostInstanceId && payload.scopeEpoch < recoveryScope.epoch) return;
             streamConnected = true;
+            if (streamState) streamState.ready = true;
             const scopeChanged = recoveryScope.update(payload.scopeEpoch, { hostInstanceId });
             if (scopeChanged) {
-              pickerStreamDisconnected = false;
+              pickerStreamReady = true;
               dropGroup();
             } else {
               notifyPickerReconnected({ scopeEpoch: recoveryScope.epoch });
@@ -2057,6 +2125,7 @@ window.__ModuleLoader__.load({
         () => {
           if (disposed) return;
           streamConnected = false;
+          if (streamState) streamState.ready = false;
           pollGeneration += 1;
           notifyPickerInvalidated({ reason: 'sse-disconnected' });
           // SSE 断开时立即撤下旧专家组，待重连 ready 后恢复，防止过期候选留驻已开菜单。
@@ -2066,7 +2135,8 @@ window.__ModuleLoader__.load({
 
       return () => {
         disposed = true;
-        pickerStreamDisconnected = false;
+        if (streamState) streamState.ready = false;
+        pickerStreamReady = false;
         closeStream();
         reconciler.dispose();
         clearRecovery();
@@ -2095,6 +2165,8 @@ window.__ModuleLoader__.load({
       ExpertSessionPicker,
       apply(ctx, options = {}) {
         const disposers = [];
+        const streamState = { ready: false };
+        if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
         if (ctx.slots && typeof ctx.slots.inject === 'function') {
           const dispatchEnabled = options?.dispatchEnabled === true;
           const pickerEnabled = options?.isolatedMentionsPreview === true || dispatchEnabled;
@@ -2118,7 +2190,8 @@ window.__ModuleLoader__.load({
 
           // 新建会话非阻塞专家选择器（§3.7）：仅在隔离预览或生产委派启用时注册到模型选择器左侧。
           if (pickerEnabled) {
-            const BoundExpertPicker = (props) => h(ExpertSessionPicker, { ...(props ?? {}), dispatchEnabled });
+            const isStreamReady = () => streamState.ready;
+            const BoundExpertPicker = (props) => h(ExpertSessionPicker, { ...(props ?? {}), dispatchEnabled, isStreamReady });
             const disposePicker = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
               name: 'conversation.input.right',
               id: 'forge-experts-picker',
