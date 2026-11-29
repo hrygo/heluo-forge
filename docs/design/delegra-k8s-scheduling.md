@@ -59,6 +59,20 @@ V2.1.0 对齐[运行时镜像设计 V1.3.0](delegra-runtime-images.md#1-概述)�
 | 有状态隔离运行时 | 不可变 ARM64 基础镜像、单向 Warm Pool、Cilium/Kata 隔离与三层会话持久化 | 模块 1–5 K8s 调度（#420）+ 模块 6 会话持久化与调度 Worker（Delegra Stage B3 #101） | 执行面与会话持久化已体系化覆盖，按三阶段推进集群实测 |
 | 评测与可观测性 | 离线/在线 Evals 回归门禁、OTel 轨迹与零正文审计 | 网关零正文日志（C4）、运行回执与自动对账（#484） | 待补齐专家级 Evals 评测集、工具调用成功率/成本指标与 OTel 链路追踪（#541） |
 
+```mermaid
+flowchart TB
+    subgraph Enterprise["企业级专家智能体五层架构（V2.1.0 / V0.3.0）"]
+      L1["1. 能力契约层<br/>DSH 专家目录 · 职责边界 · MCP/工具版本绑定 · 向 A2A Agent Card 演进 (#243/#484)"]
+      L2["2. 领域知识层 (Skills)<br/>可组合工作方法 · 上下文渐进加载 · 红线：Skill ≠ 授权边界 (模块 6)"]
+      L3["3. 身份与门禁层<br/>OBO 短期委托 (Actor ∩ Subject / RFC 8693) · 集群级零信任代理 (#395) · 运行时 Policy/HITL (#540)"]
+      L4["4. 有状态隔离运行时层<br/>17 个 ARM64 基础镜像 · 单向 Warm Pool v1beta1 · Cilium/Kata-FC 硬隔离 · Stage B3 三层会话持久化"]
+      L5["5. 评测与可观测性层<br/>离线/在线 Evals 回归门禁 · OpenTelemetry 全链路追踪 · C4 零正文审计 (#541)"]
+      L1 --> L2 --> L3 --> L4 --> L5
+    end
+    EU["基础设施交付视角（专家执行单元）<br/>通用基础镜像 + 领域 Skills + 短期 OBO 委托身份 + 隔离弹性运行时（严禁一专家一镜像）"]
+    L4 -. 执行单元底座 .-> EU
+```
+
 ## 2. 现状与工程断层
 
 2026-11-21 对 Delegra `origin/deploy`（`2c54db803e`）静态读码，确认以下六处与生产调度要求不匹配。源码位置以该提交为准，集群侧行为待目标环境核验。
@@ -84,25 +98,31 @@ V2.1.0 对齐[运行时镜像设计 V1.3.0](delegra-runtime-images.md#1-概述)�
 ```mermaid
 flowchart LR
     subgraph 终端层
-      DSH[DSH 插件<br/>@ 选人与委派]
+      DSH[DSH 插件<br/>@ 选人 / 个人启停 / C3 确认]
     end
     subgraph 控制面
-      Q[持久队列<br/>容量准入与反压]
-      R[画像路由<br/>name@digest 与资源画像]
-      A[expert-gateway-authorization<br/>逐请求授权与 Redis 撤权]
+      Q[持久队列与容量反压<br/>Stage B3 会话持久化]
+      P[Policy / HITL 策略门禁<br/>高风险写动作与外发裁决 #540]
+      R[画像路由<br/>name@sha256: 与五档画像]
+      A[expert-gateway-authorization<br/>OBO 逐请求授权与 Redis 撤权]
     end
     subgraph 执行面
-      WP[SandboxWarmPool v1beta1<br/>干净态单向预热池]
-      SB[Sandbox Pod<br/>单容器 agent 零用户凭据]
+      WP[SandboxWarmPool v1beta1<br/>干净态单向领用 / 用完即毁]
+      SB[隔离执行 Pod UID 1000<br/>通用基础镜像 + 动态 Skills<br/>零用户凭据]
       PX[delegra-gateway-proxy<br/>paperclip 命名空间 :18080]
-      T[租户资源<br/>SSA 调谐与 Cilium 硬隔离]
+      T[Cilium 硬隔离 + Kata-FC<br/>SSA 租户调谐与 egressDeny]
     end
-    GW[企业 AI 网关]
-    DSH --> Q --> R --> SB
+    subgraph 企业边界
+      GW[企业 AI 网关<br/>OBO / RFC 8693 鉴权与计量]
+      OBS[Evals + OTel 零正文观测<br/>C4 合规审计 #541]
+    end
+    DSH --> Q --> P --> R --> SB
     R --> WP --> SB
     SB --> PX --> GW
     PX <--> A
-    T -. 配额与出站边界 .-> SB
+    T -. 配额与出站红线 .-> SB
+    PX -. 零正文轨迹 .-> OBS
+    Q -. 回执与指标 .-> OBS
 ```
 
 ## 4. 分层方案概览

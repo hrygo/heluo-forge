@@ -87,20 +87,23 @@ Delegra 的发布工作流产出容器镜像和 `expert-images-release.json`。H
 sequenceDiagram
     participant B as Delegra 镜像发布
     participant H as Heluo Forge 接入
-    participant D as DSH Host 和 IAM
-    participant S as Delegra
-    participant R as Runner 和 Codex Harness
+    participant D as DSH Host / IAM / Policy
+    participant S as Delegra 控制面 (Stage B3)
+    participant P as 集群级零信任代理 (OBO)
+    participant R as 隔离沙箱 (基础镜像 + Skills)
     participant G as 企业 AI 网关
-    B->>H: 提供发布回执和制品引用
-    H->>S: 登记已验证的镜像引用
-    D->>S: 提交已授权的委派并绑定本次网关连接
-    S->>S: 固定专家配置，核对发起用户与本次运行
-    S->>R: 启动已选镜像并交接本次授权
-    R->>R: 核验当前运行与本次模型授权
-    R->>G: 通过私有 Provider 使用该用户的两项凭据
-    G->>G: 校验用户和模型授权并记录计量
-    G-->>R: 流式结果
-    R-->>S: 运行结果和回收状态
+    B->>H: 发布不可变基础镜像回执 (name@sha256:)
+    H->>S: 登记已验证的基础镜像与画像基线
+    D->>S: 经本机确认/Policy 门禁提交受权委派 (#540)
+    S->>S: 固定基础镜像、Skills、工具契约与 runGeneration
+    S->>R: 单向领用隔离沙箱并挂载动态 Skills (零用户凭据)
+    R->>P: 携带短效会话令牌发起 /responses 请求
+    P->>S: 逐请求核验 runGeneration、OBO 授权与撤权状态
+    P->>G: 代用户出示 OBO/首版双凭据 (零正文审计 #541)
+    G->>G: 校验用户与模型授权并记录计量
+    G-->>P: SSE 流式响应
+    P-->>R: 透传流式结果 (撤权 <100ms 斩断)
+    R-->>S: 返回运行结果，销毁沙箱绝不回池
     D->>S: 按原任务回执查询
     S-->>D: 返回获准查看的结果
 ```
