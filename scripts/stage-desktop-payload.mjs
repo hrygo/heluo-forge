@@ -294,9 +294,11 @@ export function dedupeDshClosure(rootNodeModules) {
  * It is done only when every package under the scope that declares the
  * dependency declares exactly that version — a range satisfied by the root's
  * copy today would resolve the shared copy tomorrow — and when the dependency
- * declares none of its own: such a package resolves nothing from where it
- * lies, so its new place cannot change what it loads, where one that declares
- * dependencies resolves them beside whichever copy of itself is loaded.
+ * declares none of its own: by its manifest such a package resolves nothing
+ * from beside where it lies, so its new place cannot change what it loads,
+ * where one that declares dependencies resolves them beside whichever copy of
+ * itself is loaded. The manifest is all that is checked: a package that loads
+ * what it does not declare (a sibling nested beside it, say) is not caught.
  *
  * @param {string} root the closure's `node_modules`
  * @returns {Array<{name: string, version: string, copies: number}>} what was shared, by name
