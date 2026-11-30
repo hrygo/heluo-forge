@@ -13,8 +13,15 @@ export const USER_HEADER = 'x-deepseek-harness-user-id';
 /** Native DeepSeek credentials that must never ride the enterprise channel. */
 export const LEGACY_AUTH_HEADERS = Object.freeze(['x-dsh-auth-token', 'x-api-key']);
 
+export const AUTHORIZATION_HEADER = 'authorization';
+
 /** Every fixed request header this package writes or removes by name. */
 export const ENTERPRISE_HEADERS = Object.freeze([CLIENT_HEADER, SESSION_HEADER, COMPACT_HEADER, USER_HEADER]);
+
+/** Names a configurable identity header must never shadow. */
+export const RESERVED_REQUEST_HEADERS = Object.freeze([
+  ...ENTERPRISE_HEADERS, ...LEGACY_AUTH_HEADERS, AUTHORIZATION_HEADER,
+]);
 
 // Header values the transport can actually send: visible ASCII without control
 // characters. A value outside it is omitted rather than allowed to fail the
@@ -35,8 +42,8 @@ export function sessionHeaderValue(value) {
 }
 
 /**
- * Normalise a Headers init to a Headers instance, ignoring values that cannot
- * be a header record (strings, arrays, numbers, ...). Callers can then fall back
+ * Normalise a Headers init to a Headers instance: Headers, a key/value record,
+ * or an iterable of pairs. Malformed values are ignored so callers can fall back
  * to the incoming headers instead of failing the whole model call.
  * @param {unknown} value
  * @returns {Headers | undefined}
@@ -44,6 +51,6 @@ export function sessionHeaderValue(value) {
 export function normalizeHeaders(value) {
   if (value instanceof Headers) return value;
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+  if (typeof value !== 'object') return undefined;
   try { return new Headers(value); } catch { return undefined; }
 }
