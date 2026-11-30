@@ -26,6 +26,8 @@
  *     edited archive therefore cannot publish a tarball under a claimed digest.
  *   - The enterprise base is mandatory (`PACKAGE_INCOMPLETE`): a package
  *     without the install unit is not one this step can publish from.
+ *   - A download that is not a readable zip is refused under this tool's own
+ *     code (`ARCHIVE_INVALID`), never as a library error.
  *   - Nothing is written into `--output` until every check passed, and an
  *     output directory that already holds files is refused (`OUTPUT_EXISTS`).
  *   - The token is read from GH_TOKEN only. It is never a parameter, and it
@@ -173,7 +175,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     } catch (error) {
       fail('ASSET_DOWNLOAD_FAILED', `the employee package download was interrupted (${failureClass(error)})`);
     }
-    if (Buffer.isBuffer(expectedBytes) === false && bytes.length !== expectedBytes) {
+    if (bytes.length !== expectedBytes) {
       fail('ASSET_DOWNLOAD_MISMATCH', `the Release reports ${expectedBytes} bytes for the employee package, the download returned ${bytes.length}`);
     }
     return bytes;
@@ -282,7 +284,14 @@ export async function extractPluginAssets(input) {
   const source = sourceAssetOf(release);
   const archive = await github.downloadAsset(source.url, source.size);
 
-  const entries = readZipEntries(archive, { withContent: true });
+  let entries;
+  try {
+    entries = readZipEntries(archive, { withContent: true });
+  } catch (error) {
+    // A truncated or tampered download must not surface as a library error
+    // code: callers key on this tool's codes.
+    fail('ARCHIVE_INVALID', `the employee package is not a readable zip (${error?.code ?? error?.name ?? 'UNKNOWN'})`);
+  }
   // The archive holds one directory named after the package; the manifest and
   // every declared path are relative to that directory, not to the archive.
   const manifests = entries.filter((entry) => entry.path.split('/').length === 2 && entry.path.endsWith(`/${EMPLOYEE_MANIFEST_FILE}`));
@@ -314,6 +323,9 @@ export async function extractPluginAssets(input) {
 
   // Staged in a temporary directory and moved in only when every byte is
   // verified: a failed run leaves no half-published file behind.
+  // Checked again just before writing: a path that appeared during the download
+  // belongs to someone else and never shares a directory with these assets.
+  checkOutput(output);
   mkdirSync(output, { recursive: true });
   const staging = mkdtempSync(join(tmpdir(), 'forge-plugin-assets-'));
   try {

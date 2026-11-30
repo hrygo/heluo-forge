@@ -122,7 +122,7 @@ function fakeGitHub({ releases = [], faults = {} } = {}) {
   return { calls, fetchImpl, state };
 }
 
-function draftWith(archive, { draft = true, published = false } = {}) {
+function draftWith(archive, { draft = true } = {}) {
   return {
     id: 7,
     tag_name: TAG,
@@ -231,6 +231,26 @@ test('the neutral engineering extension is published when the package carries it
   assert.deepEqual(result.assets.map((asset) => asset.name).sort(), [ENGINEERING_TARBALL, ENTERPRISE_TARBALL].sort());
 });
 
+test('a download that does not match the declared size is refused', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)], faults: { body: () => bytes.subarray(0, 64) } });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_DOWNLOAD_MISMATCH', /the Release reports/u);
+  assert.equal(publishesNothing(output), true);
+});
+
+test('an archive that is not a readable zip is refused under this tool\'s own code', async (t) => {
+  const root = directory(t);
+  const notAZip = Buffer.from('this is not a zip archive\n');
+  const github = fakeGitHub({ releases: [draftWith(notAZip)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ARCHIVE_INVALID', /not a readable zip/u);
+  assert.equal(publishesNothing(output), true);
+});
+
 test('a published Release, a missing Release and a dirty output are refused before writing', async (t) => {
   const root = directory(t);
   const { bytes } = employeePackage(t);
@@ -250,6 +270,22 @@ test('a published Release, a missing Release and a dirty output are refused befo
   await rejects(extract({ output: dirty, fetchImpl: blocked.fetchImpl }), 'OUTPUT_EXISTS');
   // Refused before any request: a stale directory is not worth a network round trip.
   assert.equal(blocked.calls.length, 0);
+});
+
+test('a directory that gains files during the download is not written into', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+  // Another writer claims the directory between the first check and the write.
+  const fetchImpl = async (url, init) => {
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, 'stale.tgz'), 'stale');
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(extract({ output, fetchImpl }), 'OUTPUT_EXISTS');
+  assert.deepEqual(readdirSync(output), ['stale.tgz']);
 });
 
 test('an unusable token or repository sends nothing at all', async () => {
