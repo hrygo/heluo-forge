@@ -148,3 +148,13 @@ test('overlong header values are omitted instead of sent', () => {
   assert.equal(headers.get('x-deepseek-harness-session-id'), null);
   assert.equal(headers.get('x-deepseek-harness-user-id'), null);
 });
+
+test('the wrapper does not mutate a host-owned Headers instance', () => {
+  const original = new Headers({ 'x-host': 'one', 'x-dsh-auth-token': 'native' });
+  const prepare = createEnterprisePrepareHeaders(() => original, () => 'person-a');
+  const outgoing = new Headers(prepare({}, new Headers()));
+  assert.equal(original.get('x-heluo-client'), null);
+  assert.equal(original.get('x-dsh-auth-token'), 'native');
+  assert.equal(outgoing.get('x-heluo-client'), CLIENT_IDENTIFIER);
+  assert.equal(outgoing.get('x-dsh-auth-token'), null);
+});

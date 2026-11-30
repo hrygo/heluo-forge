@@ -103,10 +103,12 @@ export function applyEnterpriseHeaders(headers, request, userId) {
 
 /**
  * Remove every host-prefilled identity header before the transport writes its
- * own. The catalogue already uses this boundary; inference must not trust a
- * host hook that filled an old Authorization or a differently named IAM token.
+ * own. Covers Authorization, native DeepSeek credentials and the default or
+ * configured IAM/consumer names; applyEnterpriseHeaders separately owns the
+ * fixed enterprise fields. Both paths intentionally compose them.
  */
 function stripIdentityHeaders(headers, config) {
+  for (const name of LEGACY_AUTH_HEADERS) headers.delete(name);
   headers.delete(AUTHORIZATION_HEADER);
   headers.delete(DEFAULT_IAM_TOKEN_HEADER);
   headers.delete(DEFAULT_CONSUMER_TYPE_HEADER);
@@ -1351,8 +1353,9 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // declaration (#198), even when the host hook pre-filled them with a
         // different casing or a configured header name.
         stripIdentityHeaders(hostHeaders, config);
-        // discover receives a plain record: it spreads the headers object and
-        // then writes its own authorization/accept fields.
+        // discover spreads this lowercase-key record and then writes its own
+        // lowercase authorization/accept fields; keeping every key lowercase
+        // prevents a case-duplicate header on the wire.
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
@@ -1691,6 +1694,9 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         } else {
           // Ready with a sendable/absent principal, or explicitly not ready:
           // the previous fault no longer describes this request.
+          if (identityDiagnostic !== undefined) {
+            try { logFailure?.('ENTERPRISE_IDENTITY_RECOVERED', 'ENTERPRISE_IDENTITY_FAULT'); } catch { /* logger failure is deliberately ignored */ }
+          }
           setIdentityDiagnostic(undefined);
         }
       }
