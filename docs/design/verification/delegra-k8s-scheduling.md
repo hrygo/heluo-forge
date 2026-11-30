@@ -39,9 +39,9 @@
 
 | 验收项 | 依赖环境组件 | 当前状态 | 解除阻断判据 |
 | --- | --- | --- | --- |
-| `v1beta1` `SandboxClaim` / `SandboxWarmPool` 生产镜像认领、跨命名空间 `warmPoolRef`（门禁 G-2）与延迟基准 | 目标 ARM64 集群 + 真实专家镜像 digest + `agent-sandbox >= v1.0.12` | `PARTIAL`（Docker Desktop 同命名空间单向认领+销毁 PASS；待测跨命名空间 `warmPoolRef` 与 P50/P95 基准） | 在目标 ARM64 集群执行 `kubectl explain sandboxclaim.spec.warmPoolRef` 与 `--run-claim-smoke` 确认跨命名空间引用行为，并实测真实专家镜像认领 P50/P95 延迟与零回池 |
+| `v1beta1` `SandboxClaim` / `SandboxWarmPool` 生产镜像认领、跨命名空间 `warmPoolRef`（门禁 G-2）与延迟基准 | 目标 ARM64 集群 + 真实专家镜像 digest + `agent-sandbox >= v1.0.12` | `PARTIAL`（Docker Desktop 同命名空间单向认领+销毁 PASS；待测跨命名空间 `warmPoolRef` 与 P50/P95 基准） | 在目标 ARM64 集群中使 `SandboxClaim` 与目标 `SandboxWarmPool` 位于**不同命名空间**，实测验证实际认领的 `Sandbox` 来自指定暖池（仅有字段说明或同命名空间通过时保持阻断），并记录真实专家镜像认领 P50/P95 延迟与零回池 |
 | `CiliumNetworkPolicy` 精确 FQDN 放行与 Standard/Cilium 零停机切换 | Cilium CNI（含 `CiliumNetworkPolicy` CRD） | `BLOCKED` | 实测 `standard` ↔ `cilium` 切换期间在途 Pod 零断连，且未放行外网域名与集群内其他租户被阻断 |
-| `delegra-gateway-proxy` 5 类拒绝码、多副本撤销断流与零凭证 Secret 审计 | 集群内 `delegra-gateway-proxy` Deployment（HPA 多副本）+ 活跃租户任务 Pod | `PARTIAL`（控制面鉴权/reconcile、Proxy 探针/白名单/无 Bearer 拒绝及 DNS 多副本扇出单测 PASS） | 实测 5 类拒绝码零上游穿透、HPA 多副本下撤销后 SSE 断流 `< 100ms`、活跃 `agent-session` Secret 零模型 Key 落地且容器内 `/run/delegra-auth/lease-token` 权限为 `0600` |
+| `delegra-gateway-proxy` 5 类拒绝码、逐副本撤销断流与零凭证 Secret 审计 | 集群内 `delegra-gateway-proxy` Deployment（HPA 多副本）+ 活跃租户任务 Pod | `PARTIAL`（控制面鉴权/reconcile、Proxy 探针/白名单/无 Bearer 拒绝及 DNS 多副本扇出单测 PASS；单测不替代生产准入） | 实测 5 类拒绝码零上游穿透；撤销前在**每个就绪副本**上建立并确认同一租约的 SSE 流，单次撤销后**逐副本断言**均在 `< 100ms` 内断流；活跃 `agent-session` Secret 零模型 Key 落地且容器内 `/run/delegra-auth/lease-token` 权限为 `0600` |
 | `ResourceQuota` 满额派发前反压与 Karpenter/KEDA 弹性扩缩容 | 真实租户 `ResourceQuota` + Karpenter v1 / KEDA 控制器 | `BLOCKED` | 配额填满后新任务进入 `queued` 且集群不产生新 Pending Pod；潮汐负载触发暖池与 ARM64 节点池扩缩容 |
 | C3/C4 `kata-fc` 微虚拟机强隔离调度 | 已安装 Kata Containers（`kata-fc` RuntimeClass）的专用节点池 | `BLOCKED` | 无 `kata-fc` 时拒绝启动且不降级至 `runc`；具备 `kata-fc` 时 Pod 调度至隔离节点并验证微虚拟机运行时 |
 
