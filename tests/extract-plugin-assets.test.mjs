@@ -21,6 +21,7 @@ import {
   extractPluginAssets,
   parseArguments,
   PluginAssetError,
+  runCli,
   sourceAssetOf,
 } from '../scripts/extract-plugin-assets.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
@@ -56,6 +57,7 @@ async function rejects(promise, code, pattern) {
     assert.ok(error instanceof PluginAssetError, `expected PluginAssetError, got ${error?.name}: ${error?.message}`);
     assert.equal(error.code, code, `expected ${code}, got ${error.code}: ${error.message}`);
     if (pattern instanceof RegExp) assert.match(error.message, pattern);
+    if (typeof pattern === 'function') assert.equal(pattern(error.message), true, 'the message assertion failed');
     return true;
   });
 }
@@ -400,6 +402,32 @@ test('the token never reaches an error message', async (t) => {
     assert.match(message, /\[redacted\]/u);
     return true;
   });
+});
+
+test('the command line hands the asset name through and prints the receipt', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+  const printed = [];
+  const io = {
+    argv: ['--tag', TAG, '--output', output, '--repo', REPO, '--source-asset', EMPLOYEE_ZIP],
+    env: { GH_TOKEN: TOKEN },
+    stdout: { write: (chunk) => printed.push(chunk) },
+    fetchImpl: github.fetchImpl,
+    apiBase: API,
+  };
+
+  const result = await runCli(io);
+
+  assert.equal(result.releaseId, 7);
+  assert.deepEqual(result.assets.map((asset) => asset.name), [ENTERPRISE_TARBALL]);
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
+  assert.match(printed.join(''), new RegExp(`${ENTERPRISE_TARBALL} \\d+ bytes`, 'u'));
+
+  // The flag is required on the command line as well, not only in the library call.
+  await rejects(runCli({ ...io, argv: ['--tag', TAG, '--output', join(root, 'second'), '--repo', REPO] }), 'BAD_ARGUMENT', /--source-asset is required/u);
+  assert.equal(existsSync(join(root, 'second')), false);
 });
 
 test('the command line refuses a branch dispatch and prints the receipt', (t) => {

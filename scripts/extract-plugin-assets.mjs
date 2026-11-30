@@ -374,28 +374,41 @@ export async function extractPluginAssets(input) {
   };
 }
 
-async function main() {
-  const options = parseArguments(process.argv.slice(2));
+/**
+ * The command line, with its collaborators injectable so the wiring itself is
+ * tested: the previous version parsed `--source-asset` and never passed it on.
+ *
+ * @param {{argv?: string[], env?: NodeJS.ProcessEnv, stdout?: {write: Function},
+ *   fetchImpl?: typeof fetch, apiBase?: string}} [io]
+ */
+export async function runCli(io = {}) {
+  const options = parseArguments(io.argv ?? process.argv.slice(2));
+  const env = io.env ?? process.env;
   const result = await extractPluginAssets({
     tag: options.tag,
     output: options.output,
-    repo: options.repo ?? process.env.GITHUB_REPOSITORY,
+    sourceAsset: options.sourceAsset,
+    repo: options.repo ?? env.GITHUB_REPOSITORY,
     // The only place the token is read. It is passed in memory and never logged.
-    token: process.env.GH_TOKEN,
+    token: env.GH_TOKEN,
+    fetchImpl: io.fetchImpl,
+    apiBase: io.apiBase,
   });
+  const stdout = io.stdout ?? process.stdout;
   if (options.json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else {
     const lines = [
       `tag ${result.tag}: ${result.assets.length} plugin asset(s) from ${result.source.name}`,
       ...result.assets.map((asset) => `${asset.name} ${asset.bytes} bytes ${asset.sha256}`),
     ];
-    process.stdout.write(`${lines.join('\n')}\n`);
+    stdout.write(`${lines.join('\n')}\n`);
   }
+  return result;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
+  runCli().catch((error) => {
     const code = typeof error?.code === 'string' ? error.code : 'FAILED';
     process.stderr.write(`${code}: ${error?.message ?? error}\n`);
     process.exitCode = 1;

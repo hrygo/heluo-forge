@@ -206,6 +206,29 @@ test('an existing draft is reused and its same-name assets are replaced', async 
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), ['a.zip', 'b.zip']);
 });
 
+test('an upload bound to a release id refuses a different draft', async (t) => {
+  const draft = (id) => ({ id, tag_name: TAG, draft: true, upload_url: uploadUrlOf(id), assets: [] });
+  const dir = directory(t, { 'a.zip': '01234567' });
+
+  const matching = fakeGitHub({ releases: [draft(7)] });
+  assert.equal((await run(matching, dir, { expectReleaseId: 7 })).releaseId, 7);
+  assert.equal(matching.of('POST', /\/assets$/u).length, 1);
+
+  // The draft the files were read from is gone and another one took its place.
+  const replaced = fakeGitHub({ releases: [draft(8)] });
+  await rejects(run(replaced, dir, { expectReleaseId: 7 }), 'RELEASE_MISMATCH', /the files were read from 7/u);
+  assert.equal(writes(replaced).length, 0);
+
+  // No Release at all is a mismatch too: creating a fresh draft would attach
+  // files that belong to the previous one.
+  const absent = fakeGitHub();
+  await rejects(run(absent, dir, { expectReleaseId: 7 }), 'RELEASE_MISMATCH', /has no Release any more/u);
+  assert.equal(writes(absent).length, 0);
+
+  assert.throws(() => parseArguments(['--tag', TAG, '--directory', 'd', '--expect-release-id', 'x']), (error) => error.code === 'BAD_ARGUMENT');
+  assert.equal(parseArguments(['--tag', TAG, '--directory', 'd', '--expect-release-id', '12']).expectReleaseId, 12);
+});
+
 test('a published Release is refused and nothing is uploaded or deleted', async (t) => {
   const github = fakeGitHub({
     releases: [{ id: 9, tag_name: TAG, draft: false, upload_url: uploadUrlOf(9), assets: [{ id: 3, name: 'a.zip', size: 3 }] }],

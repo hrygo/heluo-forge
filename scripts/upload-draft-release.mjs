@@ -19,7 +19,12 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
- *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] [--json]
+ *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
+ *     [--expect-release-id <id>] [--json]
+ *
+ * `--expect-release-id` binds the upload to the draft the files were read from:
+ * a draft deleted and recreated for the same tag between the two steps would
+ * otherwise receive assets that belong to the previous one.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -47,11 +52,12 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, directory: undefined, repo: undefined, name: undefined, notes: undefined, json: false };
+  const options = { tag: undefined, directory: undefined, repo: undefined, name: undefined, notes: undefined, expectReleaseId: undefined, json: false };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--directory', 'directory'],
     ['--repo', 'repo'],
+    ['--expect-release-id', 'expectReleaseId'],
     ['--name', 'name'],
     ['--notes', 'notes'],
   ]);
@@ -75,6 +81,10 @@ export function parseArguments(argv) {
   }
   for (const [flag, key] of [['--tag', 'tag'], ['--directory', 'directory']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
+  }
+  if (options.expectReleaseId !== undefined) {
+    if (!/^[1-9]\d*$/u.test(options.expectReleaseId)) fail('BAD_ARGUMENT', '--expect-release-id must be a positive integer');
+    options.expectReleaseId = Number(options.expectReleaseId);
   }
   return options;
 }
@@ -245,8 +255,19 @@ export async function uploadDraftRelease(input) {
     repo: input.repo,
   });
 
+  if (input.expectReleaseId !== undefined && (!Number.isSafeInteger(input.expectReleaseId) || input.expectReleaseId <= 0)) {
+    fail('BAD_ARGUMENT', '--expect-release-id must be a positive integer');
+  }
   let release = await github.findRelease(input.tag);
   let created = false;
+  if (input.expectReleaseId !== undefined) {
+    if (release === null) {
+      fail('RELEASE_MISMATCH', `tag ${input.tag} has no Release any more; the files were read from Release ${input.expectReleaseId}`);
+    }
+    if (release.id !== input.expectReleaseId) {
+      fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
+    }
+  }
   if (release === null) {
     await github.requireTag(input.tag);
     ({ release, created } = await github.createDraft({ tag: input.tag, name: input.name ?? input.tag, notes: input.notes ?? '' }));
@@ -289,6 +310,7 @@ async function main() {
   const result = await uploadDraftRelease({
     tag: options.tag,
     directory: options.directory,
+    expectReleaseId: options.expectReleaseId,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
     notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),

@@ -145,6 +145,7 @@ jobs:
       # (`heluo-forge-employee-assets`); the asset is read by this exact name so
       # that another lane's archive is never mistaken for the employee package.
       - name: Extract the install unit from the employee package
+        id: extract
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -153,15 +154,26 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --source-asset heluo-forge-employee-assets.zip \
             --output "$RUNNER_TEMP/upload" \
-            --json
+            --json > "$RUNNER_TEMP/plugin-assets.json"
+          cat "$RUNNER_TEMP/plugin-assets.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/plugin-assets.json`, "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\n`);
+          '
+      # The upload is bound to the draft the assets were read from: a draft
+      # deleted and recreated for the same tag between the steps would otherwise
+      # receive assets that belong to the previous one.
       - name: Attach the install unit to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.extract.outputs.release_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID"
 
   # The desktop lanes rebuild the employee package themselves: workflow
   # artifacts are downloadable by any reader of a public repository, so the
