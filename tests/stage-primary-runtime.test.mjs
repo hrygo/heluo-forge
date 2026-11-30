@@ -32,7 +32,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LEDGER_SCHEMA, TARGETS, lockedArchives, lockProblems, readPinnedLock } from '../scripts/lib/primary-runtime.mjs';
-import { measure, parseArguments, prunePythonRuntime, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock } from '../scripts/stage-primary-runtime.mjs';
+import { measure, parseArguments, prunePythonRuntime, pruneSitePackagesDevFiles, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock } from '../scripts/stage-primary-runtime.mjs';
 import { PRIMARY_RUNTIME_DIR } from '../services/forge-desktop/src/layout.mjs';
 import * as helpers from './fixtures/primary-runtime-helpers.mjs';
 import { writeZip } from './fixtures/zip-writer.mjs';
@@ -817,4 +817,63 @@ test('反向：Windows 上的 tar 必须带 --force-local——GNU tar 把 `C:` 
   if (process.platform !== 'win32') {
     assert.deepEqual(tarPlatformOptions(), [], 'the default follows the host, so no unknown option reaches BSD tar');
   }
+});
+
+test('Windows site-packages 裁剪开发用件：去掉头文件、类型桩、导入库与 Cython 声明并同步更新 RECORD，保留运行时代码、许可证与元数据；非 Windows 保持原样', (t) => {
+  const root = temp(t);
+  const setupTree = (dir) => {
+    const files = [
+      ['numpy/__init__.py', 'pass\n'],
+      ['numpy/core.cp312-win_amd64.pyd', 'pyd'],
+      ['numpy/include/numpy/arrayobject.h', 'h'],
+      ['numpy/include/numpy/arrayobject.hpp', 'hpp'],
+      ['numpy/__init__.pyi', 'pyi'],
+      ['numpy/core/lib/npymath.lib', 'lib'],
+      ['numpy/__init__.pxd', 'pxd'],
+      ['numpy/core.pxi', 'pxi'],
+      ['numpy/core.pyx', 'pyx'],
+      ['numpy/LICENSE.h', 'license-like-ext'],
+      ['numpy-2.0.0.dist-info/METADATA', 'Name: numpy\n'],
+      ['numpy-2.0.0.dist-info/RECORD', [
+        'numpy/__init__.py,sha256=a,5',
+        'numpy/include/numpy/arrayobject.h,sha256=b,1',
+        'numpy/__init__.pyi,sha256=c,3',
+        'numpy/core/lib/npymath.lib,sha256=d,3',
+        'numpy/__init__.pxd,sha256=e,3',
+        'numpy/LICENSE.h,sha256=f,15',
+      ].join('\n') + '\n'],
+    ];
+    for (const [rel, content] of files) {
+      const full = join(dir, ...rel.split('/'));
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, content);
+    }
+  };
+
+  const winSite = join(root, 'win-site');
+  setupTree(winSite);
+  const pruned = pruneSitePackagesDevFiles(winSite, 'win32');
+  assert.equal(pruned.files, 7);
+  assert.equal(pruned.bytes, 1 + 3 + 3 + 3 + 3 + 3 + 3);
+  for (const gone of [
+    'numpy/include/numpy/arrayobject.h',
+    'numpy/include/numpy/arrayobject.hpp',
+    'numpy/__init__.pyi',
+    'numpy/core/lib/npymath.lib',
+    'numpy/__init__.pxd',
+    'numpy/core.pxi',
+    'numpy/core.pyx',
+  ]) {
+    assert.equal(existsSync(join(winSite, ...gone.split('/'))), false, `${gone} should be pruned`);
+  }
+  for (const kept of ['numpy/__init__.py', 'numpy/core.cp312-win_amd64.pyd', 'numpy/LICENSE.h', 'numpy-2.0.0.dist-info/METADATA']) {
+    assert.equal(existsSync(join(winSite, ...kept.split('/'))), true, `${kept} must stay`);
+  }
+  const record = readFileSync(join(winSite, 'numpy-2.0.0.dist-info', 'RECORD'), 'utf8');
+  assert.equal(record, 'numpy/__init__.py,sha256=a,5\nnumpy/LICENSE.h,sha256=f,15\n');
+
+  const macSite = join(root, 'mac-site');
+  setupTree(macSite);
+  assert.deepEqual(pruneSitePackagesDevFiles(macSite, 'darwin'), { files: 0, bytes: 0 });
+  assert.equal(existsSync(join(macSite, 'numpy/__init__.pyi')), true);
 });

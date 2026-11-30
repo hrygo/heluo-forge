@@ -102,6 +102,14 @@ const PRUNED_DISTRIBUTIONS = ['numpy', 'pandas'];
  */
 const PYTHON_PRUNED_WINDOWS_DIRS = Object.freeze(['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter']);
 
+/**
+ * Extensions under Windows `site-packages` that nothing in the payload reads at
+ * runtime: C/C++ headers, PEP 561 type stubs, Windows import libraries, and
+ * Cython declarations/sources.
+ */
+const PRUNED_SITE_PACKAGE_EXTENSIONS = new Set(['.h', '.hpp', '.pyi', '.lib', '.pxd', '.pxi', '.pyx']);
+const LICENSE_PREFIXES = ['license', 'licence', 'notice', 'copying'];
+
 const DOWNLOAD_ATTEMPTS = 4;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const DOWNLOAD_BACKOFF_MS = 2_000;
@@ -488,6 +496,64 @@ export function prunePythonRuntime(python, platform = process.platform) {
   });
 }
 
+function isLicenseFile(name) {
+  const lower = name.toLowerCase();
+  return LICENSE_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function fileExtension(name) {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot).toLowerCase() : '';
+}
+
+/**
+ * Remove Windows `site-packages` development-only files (headers, type stubs,
+ * import libraries, and Cython declarations/sources) and keep `*.dist-info/RECORD`
+ * consistent with what remains.
+ *
+ * @param {string} sitePackages path to `site-packages`
+ * @param {string} [platform] target platform
+ * @returns {{files: number, bytes: number}}
+ */
+export function pruneSitePackagesDevFiles(sitePackages, platform = process.platform) {
+  if (platform !== 'win32' || !isDirectory(sitePackages)) return { files: 0, bytes: 0 };
+  const removedPaths = new Set();
+  let files = 0;
+  let bytes = 0;
+
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name.endsWith('.dist-info') || entry.name.endsWith('.egg-info')) continue;
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile() || isLicenseFile(entry.name)) continue;
+      if (!PRUNED_SITE_PACKAGE_EXTENSIONS.has(fileExtension(entry.name))) continue;
+      bytes += statSync(full).size;
+      files += 1;
+      rmSync(full);
+      removedPaths.add(relative(sitePackages, full).split('\\').join('/'));
+    }
+  };
+  walk(sitePackages);
+
+  if (removedPaths.size > 0) {
+    for (const entry of readdirSync(sitePackages, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.endsWith('.dist-info')) continue;
+      const record = join(sitePackages, entry.name, 'RECORD');
+      if (!existsSync(record)) continue;
+      const rows = parseRecord(readFileSync(record, 'utf8'));
+      const retained = rows.filter(([path]) => !removedPaths.has(path));
+      if (retained.length !== rows.length) {
+        writeFileSync(record, formatRecord(retained));
+      }
+    }
+  }
+  return { files, bytes };
+}
+
 /** The package directories directly under a `node_modules`, scoped packages one level down; `.bin` holds command shims, not packages. */
 function packageDirectories(modules) {
   const directories = (parent) => readdirSync(parent, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== '.bin').map((entry) => join(parent, entry.name));
@@ -690,6 +756,7 @@ export async function stagePrimaryRuntime({
     const paths = tool.workspaceDependencyPaths(payload, manifest);
     stageWheels(archives.filter((archive) => archive.kind === 'wheel'), paths.pythonPackages);
     const pruned = prunePythonTests(paths.pythonPackages, lock.pythonPackages);
+    const prunedDevFiles = pruneSitePackagesDevFiles(paths.pythonPackages, platform);
     writeFileSync(join(payload, 'runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     // What the tool resolves must be what was staged: its paths, not this script's, name the entries.
     // Links are followed, as the tool follows them: `bin/python3` is an alias of the versioned interpreter.
@@ -734,6 +801,7 @@ export async function stagePrimaryRuntime({
       pnpm: { version: bundled.version, sha256: sha256Hex(pnpm.bytes), bytes: pnpm.bytes.length, pruned: bundled.pruned },
       prunedPythonTests: pruned,
       prunedPython: prunedPython,
+      prunedSitePackagesDevFiles: prunedDevFiles,
       payload: { directory: PRIMARY_RUNTIME_DIR, ...staged },
       smoke: result,
     };

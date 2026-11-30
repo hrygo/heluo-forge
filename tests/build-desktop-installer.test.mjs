@@ -19,8 +19,7 @@ import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources } from '../scripts/lib/desktop-payload.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
-import { adaptInstallSection, archiveFileCount, checkStockTemplates, countArchiveFiles, countFilesScript, countGuard, directExtractMacro, InstallerLayoutError, installDirectExtraction, parseArchiveFiles, readInstallerReceipt, readStockTemplates, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
-import { runCountFunction, SimulationError } from './support/nsis-count-simulator.mjs';
+import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -345,7 +344,8 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
 test('打包配置：内嵌运行时整棵进归档，其余资源原样随包，解包清单是规则的那一份；maximum 压缩、关闭差分包、afterPack 钩子与中英文语言包', (t) => {
   const root = temp(t);
   const resourcesDir = join(root, 'resources');
-  const config = builderConfig({ identity: readAppIdentity(identityFile(root)), version: '1.2.3', resourcesDir, iconsDir: join(BRAND_DIR, 'icons'), appDir: join(REPO_ROOT, 'services', 'forge-desktop'), outputDir: join(root, 'dist') });
+  const identity = readAppIdentity(identityFile(root));
+  const config = builderConfig({ identity, version: '1.2.3', resourcesDir, iconsDir: join(BRAND_DIR, 'icons'), appDir: join(REPO_ROOT, 'services', 'forge-desktop'), outputDir: join(root, 'dist') });
   // 壳自己的代码，加上暂存资源里的 `dsh/` 一棵：归档里只有这两样。
   assert.deepEqual(config.files.slice(0, -1), ['src/**/*', 'package.json', 'runtime-lock.json']);
   assert.deepEqual(config.files.at(-1), { from: resolve(resourcesDir), to: '.', filter: payloadFilter() });
@@ -366,6 +366,8 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
   assert.deepEqual(config.asarUnpack, ASAR_UNPACK);
   assert.equal(new Set(ASAR_UNPACK).size, ASAR_UNPACK.length);
   assert.equal(config.compression, 'maximum');
+  const winConfig = builderConfig({ identity, version: '1.2.3', resourcesDir, iconsDir: join(BRAND_DIR, 'icons'), appDir: REPO_ROOT, outputDir: join(root, 'dist'), target: 'win', arch: 'x64' });
+  assert.equal(winConfig.compression, 'normal');
   assert.equal(config.dmg.writeUpdateInfo, false);
   assert.equal(existsSync(config.afterPack), true, 'afterPack hook script must exist');
   // 本应用不建自动更新 feed，差分形式的归档比 solid 归档大三分之一。
@@ -587,7 +589,14 @@ test('构建器入口取自包自身声明的 bin：任何平台都由当前 Nod
 function stockTemplates() {
   return {
     section: ['!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID', '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', ''].join('\n'),
-    helpers: ['!include "extractAppPackage.nsh"', '!macro installApplicationFiles', '  !insertmacro extractEmbeddedAppPackage', '!macroend', ''].join('\n'),
+    helpers: [
+      '!include "extractAppPackage.nsh"',
+      '!macro installApplicationFiles',
+      '  !insertmacro extractEmbeddedAppPackage',
+      '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"',
+      '!macroend',
+      '',
+    ].join('\n'),
     extract: ['!macro decompress', '  !insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '!macroend', '!macro extractUsing7za FILE', '  Nsis7z::Extract "${FILE}"', '!macroend', ''].join('\n'),
     installer: ['!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
   };
@@ -603,37 +612,30 @@ function stockTemplateDir(t, stock = stockTemplates()) {
   return dir;
 }
 
-test('安装器直接解到安装目录：覆盖宏落在定义它的 include 之后、展开它的调用之前，宏里只剩一次解压（正反向）', () => {
+test('安装器直接解到安装目录：用 7za.exe 替代 Nsis7z，覆盖宏落在定义它的 include 之后、展开它的调用之前（正反向）', () => {
   const macro = directExtractMacro();
-  assert.equal(macro.includes('Nsis7z::Extract "${FILE}"'), true, 'the package is extracted, by the plugin the stock macro uses');
+  assert.equal(macro.includes('nsExec::ExecToStack \'"$PLUGINSDIR\\heluo-7za.exe" x -y -bd -bb0 "-o$INSTDIR\\." "${FILE}"\''), true, 'extracts straight into $INSTDIR via 7za.exe');
+  assert.equal(macro.includes('File "/oname=$PLUGINSDIR\\heluo-7za.exe" "${HELUO_SEVENZIP_PATH}"'), true, 'embeds 7za.exe into $PLUGINSDIR');
   assert.equal(macro.includes('SetOutPath "$INSTDIR"'), true, 'into the installation directory');
-  for (const gone of ['7z-out', 'CopyFiles', 'RMDir']) assert.equal(macro.includes(gone), false, `${gone} is the stock way: extract beside, then copy`);
+  for (const gone of ['Nsis7z::Extract', 'heluoCountFiles', '7z-out', 'CopyFiles', 'RMDir']) assert.equal(macro.includes(gone), false, `${gone} must not be present`);
   assert.equal(macro.trimEnd().endsWith('!macroend'), true);
-  // The plugin reports nothing: it pushes no result and sets no error flag, so nothing is read off the stack. A Pop would take an
-  // unrelated value. The error flag is read as the stock macro reads it, and the outcome is what tells.
-  assert.equal(macro.includes('  Nsis7z::Extract "${FILE}"' + '\n  Pop'), false, 'nothing is popped right after the plugin call: the count is taken off the stack later, after the call that counts');
   assert.equal(macro.includes('ClearErrors'), true, 'the error flag is cleared before the call');
-  assert.equal(macro.includes('${if} ${Errors}'), true, 'and read after it');
+  assert.equal(macro.includes('Pop $R0\n  Pop $R1'), true, 'exit code and output are popped from nsExec::ExecToStack');
+  assert.equal(macro.includes('${if} $R0 != "0"'), true, 'checks string exit code so non-zero and launch errors ("error"/"timeout") both fail');
   assert.equal(macro.includes('${ifnot} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"'), true, 'the application has to be on disk afterwards');
   assert.equal(macro.includes('${FileExists} "$INSTDIR\\resources\\app.asar"'), true, 'and so has the archive its code lives in');
-  // And all of it: the files on disk are counted and compared from below with the package's file count, a constant of the script.
-  assert.equal(macro.includes('Call heluoCountFiles'), true, 'the installation directory is counted');
-  assert.equal(macro.includes('${if} $R0 < ${HELUO_ARCHIVE_FILES}'), true, 'from below against the package, never for equality: whatever else lies in the directory can only add to the count');
-  assert.equal(macro.includes('Push "\\\\?\\$INSTDIR"'), true, 'through the long-path prefix');
 
   const adapted = adaptInstallSection(stockTemplates().section).split('\n');
   assert.equal(adapted[0], '!include installer.nsh', 'the include that defines the stock macro stays first');
   const macroLines = macro.split('\n');
   assert.deepEqual(adapted.slice(1, 1 + macroLines.length), macroLines, 'the override follows it at once');
-  // The file count has to be defined by the time the macro is compiled: NSIS takes one that is not for an empty one and only warns.
-  const guard = countGuard();
-  assert.deepEqual(macroLines.slice(0, guard.length), guard, 'the override starts by refusing to compile without the count');
+  const guard = sevenZipGuard();
+  assert.deepEqual(macroLines.slice(0, guard.length), guard, 'the override starts by refusing to compile without HELUO_SEVENZIP_PATH');
   assert.equal(guard.at(-1), '!endif');
-  assert.equal(guard.some((line) => line.includes('!error') && line.includes('HELUO_ARCHIVE_FILES')), true, 'it is an error, not a warning, that names the count');
+  assert.equal(guard.some((line) => line.includes('!error') && line.includes('HELUO_SEVENZIP_PATH')), true, 'it is an error, not a warning, that names HELUO_SEVENZIP_PATH');
   assert.equal(adapted.filter((line) => line === '  !insertmacro installApplicationFiles').length, 1, 'the section still installs the application files, once');
   assert.ok(adapted.indexOf('!macroundef extractUsing7za') < adapted.indexOf('  !insertmacro installApplicationFiles'), 'and the override precedes that call');
 
-  // Reverse: a section that does not include the helpers where it did, or includes them twice, is not the section this change is anchored to.
   const templateChanged = (text) => (error) => error instanceof TemplateChangedError && error.code === 'TEMPLATE_CHANGED' && error.message.includes(text);
   assert.throws(() => adaptInstallSection('InitPluginsDir\n'), templateChanged('installSection.nsh'));
   assert.throws(() => adaptInstallSection('!include installer.nsh\n!include installer.nsh\n'), templateChanged('found 2'));
@@ -646,6 +648,7 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
     ['section', '!insertmacro installApplicationFiles'],
     ['helpers', '!include "extractAppPackage.nsh"'],
     ['helpers', '!insertmacro extractEmbeddedAppPackage'],
+    ['helpers', '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"'],
     ['extract', '!macro extractUsing7za FILE'],
     ['extract', '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"'],
     ['installer', '!include "installSection.nsh"'],
@@ -663,39 +666,37 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
   assert.deepEqual(read, stockTemplates());
 });
 
-test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘，路径里的美元符号原样写入；脚本里没有锚点时即停且不落盘（正反向）', (t) => {
+test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘，路径里的美元符号原样写入；脚本里没有锚点或 7za 路径为空时即停且不落盘（正反向）', (t) => {
   const templates = stockTemplateDir(t);
   const directory = join(temp(t), 'adapted');
-  const script = withDirectExtraction(stockTemplates().installer, { templates, directory, archiveFiles: 5850 });
+  const sevenZipPath = 'C:\\tools\\7za.exe';
+  const script = withDirectExtraction(stockTemplates().installer, { templates, directory, sevenZipPath });
   const copy = join(directory, 'installSection.nsh');
+  const helpersCopy = join(directory, 'installer.nsh');
   assert.equal(script.includes(`!include "${copy}"`), true, 'the installer includes the copy');
   assert.equal(script.includes('!include "installSection.nsh"'), false, 'and no longer the stock section');
   assert.equal(script.includes('!ifndef BUILD_UNINSTALLER'), true, 'everything else of the script is as it was');
-  assert.equal(readFileSync(copy, 'utf8'), adaptInstallSection(stockTemplates().section), 'the copy is the stock section with the override');
-  // The package's file count is a constant before the section that compares against it; the function that counts is defined at the end.
-  assert.equal(script.startsWith('!define HELUO_ARCHIVE_FILES 5850\n'), true, 'the count is defined first');
-  assert.ok(script.indexOf('!define HELUO_ARCHIVE_FILES 5850') < script.indexOf(`!include "${copy}"`), 'before the section that reads it');
-  const counter = join(directory, 'count-files.nsh');
-  assert.equal(script.endsWith(`!ifndef BUILD_UNINSTALLER\n!include "${counter}"\n!endif\n`), true, 'the function is included at the end, for the installer only');
-  assert.equal(readFileSync(counter, 'utf8'), countFilesScript(), 'as this module writes it');
+  assert.equal(readFileSync(copy, 'utf8'), adaptInstallSection(stockTemplates().section, { helpersInclude: helpersCopy }), 'the copy is the stock section with the override');
+  assert.equal(readFileSync(helpersCopy, 'utf8'), adaptInstallerHelpers(stockTemplates().helpers), 'the helpers copy omits the installer self-copy');
+  assert.equal(readFileSync(helpersCopy, 'utf8').includes('APP_INSTALLER_STORE_FILE'), false, 'no self-copy into $LOCALAPPDATA remains');
+  assert.equal(script.startsWith(`!define HELUO_SEVENZIP_PATH "${sevenZipPath}"\n`), true, 'HELUO_SEVENZIP_PATH is defined first');
+  assert.ok(script.indexOf('!define HELUO_SEVENZIP_PATH') < script.indexOf(`!include "${copy}"`), 'before the section that reads it');
+  assert.equal(existsSync(join(directory, 'count-files.nsh')), false, 'no recursive NSIS file counter is written');
 
-  // The path reaches the script as it is: a directory whose name carries what `String.replace` reads as a
-  // replacement marker (`$&`, `$$`, `` $` ``, `$'`) must arrive unchanged, in both of the includes.
   const marked = join(temp(t), "out $& $$ $` $' end");
-  const markedScript = withDirectExtraction(stockTemplates().installer, { templates, directory: marked, archiveFiles: 5850 });
+  const markedScript = withDirectExtraction(stockTemplates().installer, { templates, directory: marked, sevenZipPath });
   assert.equal(markedScript.includes(`!include "${join(marked, 'installSection.nsh')}"`), true, 'the section include carries the directory as it is');
-  assert.equal(markedScript.endsWith(`!ifndef BUILD_UNINSTALLER\n!include "${join(marked, 'count-files.nsh')}"\n!endif\n`), true, 'and so does the include of the function');
   assert.equal(existsSync(join(marked, 'installSection.nsh')), true, 'the copy is where the script looks for it');
+  assert.equal(readFileSync(join(marked, 'installSection.nsh'), 'utf8').includes(`!include "${join(marked, 'installer.nsh')}"`), true, 'the section include of installer.nsh keeps $ intact');
 
   const untouched = join(temp(t), 'untouched');
-  assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched, archiveFiles: 5850 }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
+  assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched, sevenZipPath }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
   assert.equal(existsSync(untouched), false, 'a script not recognized writes nothing');
 
-  // Reverse: without a count to compare against there is no check, so nothing is written.
-  for (const archiveFiles of [undefined, 0, -1, 1.5, '5850']) {
-    assert.throws(() => withDirectExtraction(stockTemplates().installer, { templates, directory: untouched, archiveFiles }), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', String(archiveFiles));
+  for (const badPath of [undefined, null, '', '   ', 123]) {
+    assert.throws(() => withDirectExtraction(stockTemplates().installer, { templates, directory: untouched, sevenZipPath: badPath }), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', String(badPath));
   }
-  assert.equal(existsSync(untouched), false, 'a count that is not a positive integer writes nothing');
+  assert.equal(existsSync(untouched), false, 'a missing 7za path writes nothing');
 });
 
 test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过滤器并指定回执路径，其他目标原样启动，传入的环境不被修改', () => {
@@ -716,9 +717,12 @@ test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过
 test('回执：只有写着直接解压的回执才算数，缺失、读不出或内容不符都返回 null（反向）', (t) => {
   const path = join(temp(t), 'out', 'installer-direct-extract.json');
   assert.equal(readInstallerReceipt(path), null, 'no receipt yet');
-  writeInstallerReceipt(path, { archiveFiles: 5850 });
-  assert.equal(readInstallerReceipt(path)?.extraction, 'direct');
-  assert.equal(readInstallerReceipt(path)?.archiveFiles, 5850, 'the receipt says what the installed directory is compared with');
+  writeInstallerReceipt(path, { sevenZipPath: 'C:\\7za.exe' });
+  const receipt = readInstallerReceipt(path);
+  assert.equal(receipt?.extraction, 'direct');
+  assert.equal(receipt?.extractor, '7za');
+  assert.equal(receipt?.skipSelfCopy, true);
+  assert.equal(receipt?.sevenZipPath, 'C:\\7za.exe');
   for (const text of ['{ not json', '{}', JSON.stringify({ schema: 'other', extraction: 'direct' }), JSON.stringify({ schema: 'heluo-nsis-direct-extract/1', extraction: 'temp-then-copy' })]) {
     writeFileSync(path, text);
     assert.equal(readInstallerReceipt(path), null, text);
@@ -730,11 +734,11 @@ test('钉住的 electron-builder：真实的 NSIS 模板带着全部锚点，真
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
   const directory = join(temp(t), 'adapted');
-  const script = withDirectExtraction(stock.installer, { templates, directory, archiveFiles: 5850 });
+  const script = withDirectExtraction(stock.installer, { templates, directory, sevenZipPath: 'C:\\7za.exe' });
   assert.equal(script.includes(`!include "${join(directory, 'installSection.nsh')}"`), true);
-  assert.equal(readFileSync(join(directory, 'installSection.nsh'), 'utf8'), adaptInstallSection(stock.section));
+  assert.equal(readFileSync(join(directory, 'installSection.nsh'), 'utf8'), adaptInstallSection(stock.section, { helpersInclude: join(directory, 'installer.nsh') }));
+  assert.equal(readFileSync(join(directory, 'installer.nsh'), 'utf8').includes('APP_INSTALLER_STORE_FILE'), false);
 
-  // The pinned templates written another way: the anchor is no longer there.
   const quoted = readStockTemplates(templates);
   quoted.section = quoted.section.replace('!include installer.nsh\n', '!include "installer.nsh"\n');
   assert.throws(() => checkStockTemplates(quoted), (error) => error instanceof TemplateChangedError && error.message.includes('installSection.nsh'));
@@ -742,96 +746,43 @@ test('钉住的 electron-builder：真实的 NSIS 模板带着全部锚点，真
 
 /** Takes the preload off a real prototype again when the test ends, so that the next test starts from electron-builder's own methods. Call it before the preload goes on. */
 function restorePrototype(t, NsisTarget) {
-  const originals = { computeFinalScript: NsisTarget.prototype.computeFinalScript, buildAppPackage: NsisTarget.prototype.buildAppPackage };
+  const original = NsisTarget.prototype.computeFinalScript;
   t.after(() => {
-    NsisTarget.prototype.computeFinalScript = originals.computeFinalScript;
-    NsisTarget.prototype.buildAppPackage = originals.buildAppPackage;
+    NsisTarget.prototype.computeFinalScript = original;
     delete NsisTarget.prototype[Symbol.for('heluo.forge.desktop.nsisDirectExtract')];
   });
 }
 
-test('预加载在真实的 electron-builder 上装得上：脚本组装与打包各包一层，装两次仍是同一层（未安装时跳过）', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, (t) => {
+test('预加载在真实的 electron-builder 上装得上：脚本组装包一层，装两次仍是同一层；解析出 Windows 7za.exe 并改写脚本与回执（未安装时跳过）', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, async (t) => {
   const entry = builderEntry(join(REPO_ROOT, 'services', 'forge-desktop', 'node_modules', 'electron-builder'));
   assert.equal(typeof entry, 'string', 'electron-builder declares its CLI');
-  const receipt = join(temp(t), 'receipt.json');
+  const root = temp(t);
+  const receipt = join(root, 'receipt', 'installer-direct-extract.json');
   const require = createRequire(realpathSync(entry));
   require('app-builder-lib');
+  const templates = join(dirname(require.resolve('app-builder-lib/package.json')), 'templates', 'nsis');
   const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js');
   restorePrototype(t, NsisTarget);
-  const own = { computeFinalScript: NsisTarget.prototype.computeFinalScript, buildAppPackage: NsisTarget.prototype.buildAppPackage };
+
+  const sevenZip = await resolveWindowsSevenZip(require);
+  assert.equal(sevenZip.endsWith('7za.exe'), true, `resolved Windows 7za.exe: ${sevenZip}`);
+  assert.equal(existsSync(sevenZip), true);
+
+  NsisTarget.prototype.computeFinalScript = async () => readFileSync(join(templates, 'installer.nsi'), 'utf8');
   const wrapper = installDirectExtraction({ builderEntry: entry, receipt });
   assert.equal(NsisTarget.prototype.computeFinalScript, wrapper, 'the method electron-builder calls to assemble the script is the wrapper');
-  const packer = NsisTarget.prototype.buildAppPackage;
-  assert.notEqual(packer, own.buildAppPackage, 'the packer is wrapped too: it is where the archive the installer embeds is learned');
   assert.equal(installDirectExtraction({ builderEntry: entry, receipt }), wrapper, 'a second load wraps nothing more');
-  assert.equal(NsisTarget.prototype.buildAppPackage, packer, 'and the packer is not wrapped a second time either');
   assert.equal(existsSync(receipt), false, 'the receipt says a script was redirected: none was assembled here');
-});
 
-test('交给安装脚本的常数取自安装器内嵌的那个归档，不取自应用目录：留在归档外、解压之后才写的文件不算进去（真实原型上打包与组装换成桩，归档由 electron-builder 的 7-Zip 按它的排除规则打出；正反向）', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, async (t) => {
-  const entry = builderEntry(join(REPO_ROOT, 'services', 'forge-desktop', 'node_modules', 'electron-builder'));
-  const require = createRequire(realpathSync(entry));
-  require('app-builder-lib');
-  const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js');
-  const templates = join(dirname(require.resolve('app-builder-lib/package.json')), 'templates', 'nsis');
-  const sevenZip = await require('builder-util').getPath7za();
-  restorePrototype(t, NsisTarget);
-
-  // An application directory, packed the way `buildAppPackage` packs it: with electron-builder's own masks for what is
-  // already compressed. Its default list is read off the target, not copied here.
-  const root = temp(t);
-  const app = join(root, 'win-unpacked');
-  const inTheArchive = ['heluo-forge-enterprise.exe', 'resources/app.asar', 'resources/primary-runtime/dependencies/node/node.exe', 'resources/primary-runtime/dependencies/node/LICENSE'];
-  // The first of these the installer writes after the extraction; the other two it drops altogether.
-  const leftOut = ['resources/intro.mp4', 'resources/dsh/node_modules/x/sample.webm', 'outside.mov'];
-  for (const file of [...inTheArchive, ...leftOut]) {
-    mkdirSync(dirname(join(app, ...file.split('/'))), { recursive: true });
-    writeFileSync(join(app, ...file.split('/')), 'x');
-  }
-  mkdirSync(join(app, 'resources', 'empty'), { recursive: true });
-  const out = join(root, 'out');
-  mkdirSync(out);
-  const masks = new NsisTarget({ config: {}, info: { metadata: {} } }, out, 'nsis', { refCount: 0 }).getPreCompressedFileExtensions().map((extension) => `-xr!*${extension}`);
-  const archive = join(out, 'app-1.0.0-x64.nsis.7z');
-  const packed = spawnSync(sevenZip, ['a', '-mx=1', archive, '.', ...masks], { cwd: app, encoding: 'utf8' });
-  assert.equal(packed.status, 0, packed.stderr);
-
-  // The two steps the preload wraps are replaced by stands: the packer hands back the archive it is told to, the assembly hands back the stock installer script.
-  let handedBack = archive;
-  NsisTarget.prototype.buildAppPackage = async () => ({ path: handedBack, size: 0, sha512: '' });
-  NsisTarget.prototype.computeFinalScript = async () => readFileSync(join(templates, 'installer.nsi'), 'utf8');
-  const receipt = join(root, 'receipt', 'installer-direct-extract.json');
-  installDirectExtraction({ builderEntry: entry, receipt });
-  assert.deepEqual(await NsisTarget.prototype.buildAppPackage(app, 1), { path: archive, size: 0, sha512: '' }, 'the packer hands back what it handed back');
-
-  // The directory holds seven files and the archive four: a complete extraction puts four on disk where the count is taken.
-  const archs = new Map([[1, app]]);
-  const constant = (script) => script.split('\n')[0];
-  const script = await NsisTarget.prototype.computeFinalScript.call({}, 'the assembled script', true, archs);
-  assert.equal(constant(script), '!define HELUO_ARCHIVE_FILES 4', 'the constant is what the archive holds, not what the application directory holds');
-  assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).archiveFiles, 4, 'and the receipt says the same');
-  assert.equal(script.includes('!include "installSection.nsh"'), false, 'the rest of the redirection is as it was');
-  // The uninstaller's script is assembled against the same package.
-  assert.equal(constant(await NsisTarget.prototype.computeFinalScript.call({}, 'the assembled script', false, archs)), '!define HELUO_ARCHIVE_FILES 4');
-
-  // Reverse: a directory the installer was assembled for without having been packed has no archive to count.
-  const neverPacked = join(root, 'never-packed');
-  mkdirSync(neverPacked);
-  const assembledFor = new Map([[1, neverPacked]]);
-  const refused = (text) => (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT' && error.message.includes(text);
-  await assert.rejects(NsisTarget.prototype.computeFinalScript.call({}, 'the assembled script', true, assembledFor), refused('archive'));
-  assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).archiveFiles, 4, 'the assembly that was refused writes no receipt: the one before it stands');
-
-  // Reverse: what 7-Zip cannot list as an archive is not read as a package of any size.
-  handedBack = join(app, 'resources', 'app.asar');
-  await NsisTarget.prototype.buildAppPackage(neverPacked, 1);
-  await assert.rejects(NsisTarget.prototype.computeFinalScript.call({}, 'the assembled script', true, assembledFor), refused('list'));
-  assert.equal(JSON.parse(readFileSync(receipt, 'utf8')).archiveFiles, 4, 'nor does this one');
+  const script = await NsisTarget.prototype.computeFinalScript.call({}, 'the assembled script', true, new Map([['x64', '/app']]));
+  assert.equal(script.startsWith(`!define HELUO_SEVENZIP_PATH "${sevenZip}"\n`), true);
+  assert.equal(script.includes('!include "installSection.nsh"'), false);
+  const saved = readInstallerReceipt(receipt);
+  assert.equal(saved?.extractor, '7za');
+  assert.equal(saved?.sevenZipPath, sevenZip);
 });
 
 test('预加载参数是 Node 认得的形式：按 Windows 目标算出的 --import 参数真实启动一个 Node，预加载模块确实被加载', (t) => {
-  // `--import` takes a specifier: a path that starts with a drive letter would read as a URL scheme, so the argument is a file URL.
-  // A drive letter cannot be had on every platform; what is checked here is the form of the argument and that Node loads it.
   const root = temp(t);
   const marker = join(root, 'loaded.txt');
   const preload = join(root, 'preloads with spaces', 'preload.mjs');
@@ -843,178 +794,5 @@ test('预加载参数是 Node 认得的形式：按 Windows 目标算出的 --im
   const run = spawnSync(process.execPath, [...launch.preload, '--eval', ''], { env: launch.env, encoding: 'utf8' });
   assert.equal(run.status, 0, `node starts with the preload: ${run.stderr}`);
   assert.equal(readFileSync(marker, 'utf8'), 'loaded', 'the preload module ran');
-  // The launch never passes the bare path, which is what a drive letter would break on.
   assert.equal(launch.preload.includes(preload), false);
-});
-
-test('解压完整性的核对：常数读自归档的清单——钉住的 7-Zip 打出的汇总行读得出，目录条目不算文件，名字长得像汇总行的条目不误读，没有汇总行即停；不是恰好一个应用目录、没有可数的归档、归档里没有文件，都即停（正反向）', async () => {
-  // What the 7-Zip electron-builder pins on a Mac (16.02 on Apple silicon, 17.03 on Intel) prints for a package of five files.
-  const pinned = [
-    '',
-    '7-Zip (a) [64] 16.02 : Copyright (c) 1999-2016 Igor Pavlov : 2016-05-21',
-    '',
-    'Scanning the drive for archives:',
-    '1 file, 288 bytes (1 KiB)',
-    '',
-    'Listing archive: /out/app.nsis.7z',
-    '',
-    '--',
-    'Path = /out/app.nsis.7z',
-    'Type = 7z',
-    'Physical Size = 288',
-    'Headers Size = 274',
-    'Method = LZMA2:12',
-    'Solid = +',
-    'Blocks = 1',
-    '',
-    '   Date      Time    Attr         Size   Compressed  Name',
-    '------------------- ----- ------------ ------------  ------------------------',
-    '                    D....            0            0  resources',
-    '                    D....            0            0  resources/primary-runtime',
-    '                    ....A            0            0  resources/dsh/node_modules/x/empty.dll',
-    '                    ....A            3           14  heluo.exe',
-    '                    ....A            4               resources/app.asar',
-    '                    ....A            2               resources/primary-runtime/.keep',
-    '                    ....A            1               resources/primary-runtime/node.exe',
-    '------------------- ----- ------------ ------------  ------------------------',
-    '                                    10           14  5 files, 6 folders',
-    '',
-  ].join('\n');
-  // 7-Zip 21, the Windows build electron-builder pins, prints the summary twice, the first under a date. An entry may be
-  // named like a summary; its attribute column is what tells it from one.
-  const windows = [
-    '',
-    '   Date      Time    Attr         Size   Compressed  Name',
-    '------------------- ----- ------------ ------------  ------------------------',
-    '2021-12-26 09:30:00 D....            0            0  resources',
-    '2021-12-26 09:30:00 ....A     383377269    138272186  resources/app-64.7z',
-    '2021-12-26 09:30:00 ....A         1085      108544  7 files, 2 folders',
-    '2021-12-26 09:30:00 ....A           42          999  12 files',
-    '------------------- ----- ------------ ------------  ------------------------',
-    '2021-12-26 09:30:00         383378396    138372789  8078 files, 497 folders',
-    '',
-    '383378396    138372789  8078 files, 497 folders',
-    '',
-  ].join('\n');
-  assert.equal(parseArchiveFiles(pinned), 5, 'directories are not files');
-  assert.equal(parseArchiveFiles(windows), 8078, "the archive's summary, not an entry named like one");
-
-  // Reverse: a listing without a summary is not read as a package of any size — not even when its entries were
-  // printed, one of them named like a summary, before 7-Zip gave up.
-  const technical = ['----------', 'Path = resources', 'Folder = +', 'Size = 0', '', 'Path = heluo.exe', 'Folder = -', 'Size = 3', ''].join('\n');
-  const cutBeforeTheSummary = pinned.slice(0, pinned.lastIndexOf('------------------- -----')) + 'x';
-  const entriesThenAnError = windows.slice(0, windows.lastIndexOf('------------------- -----')) + '\nERROR: Data Error : resources/app-64.7z\n';
-  for (const [name, listing] of [['empty', ''], ['an error report', '7-Zip (a) [64] 16.02\n\nScanning the drive for archives:\n\nERROR: No more files\n'], ['cut before the summary', cutBeforeTheSummary], ['the technical listing', technical], ['entries, one named like a summary, then an error', entriesThenAnError]]) {
-    assert.throws(() => parseArchiveFiles(listing), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', name);
-  }
-
-  // The constant is the count of the archive the installer embeds for the one application directory the script is assembled for.
-  const app = '/build/win-unpacked';
-  const archive = '/dist/app-1.0.0-x64.nsis.7z';
-  const archives = new Map([[app, archive]]);
-  const listed = [];
-  const count = async (path) => {
-    listed.push(path);
-    return 5850;
-  };
-  assert.equal(await archiveFileCount(new Map([['x64', app]]), { archives, count }), 5850);
-  assert.deepEqual(listed, [archive], "the installer's own archive is the one listed");
-  // Reverse: compared against exactly one application directory, and nothing is listed for any other shape.
-  for (const archs of [undefined, new Map(), new Map([['x64', app], ['arm64', app]]), [['x64', app]], { x64: app }]) {
-    await assert.rejects(archiveFileCount(archs, { archives, count }), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', `archs ${JSON.stringify(archs)}`);
-  }
-  assert.deepEqual(listed, [archive], 'nothing was listed for any of them');
-  // Reverse: a directory that was not packed has no archive to count, and a package without files is not compared against.
-  const refused = (text) => (error) => error instanceof InstallerLayoutError && error.message.includes(text);
-  await assert.rejects(archiveFileCount(new Map([['x64', '/build/never-packed']]), { archives, count }), refused('archive'));
-  await assert.rejects(archiveFileCount(new Map([['x64', app]]), { archives, count: async () => 0 }), refused('no file'));
-});
-
-test('真实 7-Zip 列出的归档：文件数取自汇总行，空目录与名字长得像汇总行的文件都不添乱；7-Zip 列不了的文件不当成归档（钉住的 7-Zip，未安装 electron-builder 时跳过）', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, async (t) => {
-  const sevenZip = await createRequire(appBuilderPackage())('builder-util').getPath7za();
-  const root = temp(t);
-  const app = join(root, 'app');
-  const files = ['a.exe', 'resources/app.asar', 'resources/deep/deeper/leaf.txt', 'resources/7 files, 2 folders', 'resources/10           14  5 files'];
-  for (const file of files) {
-    mkdirSync(dirname(join(app, ...file.split('/'))), { recursive: true });
-    writeFileSync(join(app, ...file.split('/')), 'x');
-  }
-  mkdirSync(join(app, 'resources', 'void'));
-  writeFileSync(join(app, 'zero-byte'), '');
-  const archive = join(root, 'p.nsis.7z');
-  const packed = spawnSync(sevenZip, ['a', '-mx=1', archive, '.'], { cwd: app, encoding: 'utf8' });
-  assert.equal(packed.status, 0, packed.stderr);
-  assert.equal(await countArchiveFiles(archive, sevenZip), files.length + 1, 'the six files, neither the empty directory nor the look-alike names');
-  // Reverse: a file 7-Zip cannot list as an archive is not a package.
-  await assert.rejects(countArchiveFiles(join(app, 'a.exe'), sevenZip), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT' && error.message.includes('list'));
-});
-
-test('计数函数按它自己的文本执行：嵌套、空目录、点开头的名字、空目录与长路径前缀下数出的都是文件数，栈上只留下计数，用过的变量原样放回', () => {
-  const script = countFilesScript();
-  const tree = (root, entries) => ({ root, entries: new Map(Object.entries(entries)) });
-  const cases = [
-    ['flat', tree('C:\\app', { 'C:\\app': ['a.exe', 'b.dll'] }), 2],
-    // An empty directory counts as a file: the function tells a directory by something lying below it.
-    ['nested', tree('C:\\app', { 'C:\\app': ['a.exe', 'resources', 'locales'], 'C:\\app\\resources': ['app.asar', 'unpacked'], 'C:\\app\\resources\\unpacked': ['x.node', 'y.dll'], 'C:\\app\\locales': [] }), 5],
-    ['deep', tree('C:\\app', { 'C:\\app': ['d1'], 'C:\\app\\d1': ['d2'], 'C:\\app\\d1\\d2': ['d3'], 'C:\\app\\d1\\d2\\d3': ['d4'], 'C:\\app\\d1\\d2\\d3\\d4': ['leaf.txt'] }), 1],
-    ['names that look like this directory and the one above', tree('C:\\app', { 'C:\\app': ['.gitkeep', '..weird', 'normal'] }), 3],
-    ['nothing below the directory', tree('C:\\app', { 'C:\\app': [] }), 0],
-    ['the long-path prefix', tree('\\\\?\\C:\\app', { 'C:\\app': ['a', 'b'] }), 2],
-  ];
-  for (const [name, shape, expected] of cases) {
-    const outcome = runCountFunction(script, shape);
-    assert.equal(outcome.count, expected, name);
-    assert.equal(outcome.stackDepth, 1, `${name}: the count alone is left on the stack`);
-    for (const variable of ['HELUO_COUNT_DIR', 'HELUO_COUNT_HANDLE', 'HELUO_COUNT_NAME', 'R8']) assert.equal(outcome.variables.get(variable), '', `${name}: ${variable} is as it was`);
-  }
-
-  // Against another way of counting, over trees made at random: every name is counted but one with something below it.
-  let seed = 0x5eed;
-  const next = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
-  };
-  for (let round = 0; round < 200; round += 1) {
-    const entries = new Map([['C:\\app', []]]);
-    const growing = ['C:\\app'];
-    while (growing.length > 0 && entries.size < 60) {
-      const at = Math.floor(next() * growing.length);
-      const dir = growing[at];
-      for (let added = 0, wanted = Math.floor(next() * 6); added < wanted; added += 1) {
-        const name = `n${Math.floor(next() * 1000)}`;
-        if (entries.get(dir).includes(name)) continue;
-        entries.get(dir).push(name);
-        if (next() < 0.3) {
-          entries.set(`${dir}\\${name}`, []);
-          growing.push(`${dir}\\${name}`);
-        }
-      }
-      if (next() < 0.5) growing.splice(at, 1);
-    }
-    const counted = [...entries].reduce((sum, [dir, names]) => sum + names.filter((name) => (entries.get(`${dir}\\${name}`) ?? []).length === 0).length, 0);
-    assert.equal(runCountFunction(script, { root: 'C:\\app', entries }).count, counted, `random tree ${round}`);
-  }
-
-  // Reverse: a register put back out of turn either leaves the stack in a state the function does not account for, or
-  // hands back a wrong count — what the simulator found in this function's first version, before it was ever run on Windows.
-  const clean = (text) => {
-    try {
-      const outcome = runCountFunction(text, cases[1][1]);
-      return outcome.count === cases[1][2] && outcome.stackDepth === 1 && ['HELUO_COUNT_DIR', 'HELUO_COUNT_HANDLE', 'HELUO_COUNT_NAME', 'R8'].every((variable) => outcome.variables.get(variable) === '');
-    } catch (error) {
-      if (error instanceof SimulationError) return false;
-      throw error;
-    }
-  };
-  assert.equal(clean(script), true, 'the function as written');
-  for (const [name, line] of [
-    ['a register not put back', '    Pop $R8\n'],
-    ['the count and the directory not swapped', '    Exch\n'],
-    ['the count not parked', '    StrCpy $HELUO_COUNT_HANDLE $R8\n'],
-    ['the directory not given back', '    Exch $HELUO_COUNT_DIR\n'],
-    ['a directory not descended into', '        Call heluoCountFiles\n'],
-  ]) {
-    assert.equal(script.includes(line), true, `${name}: the line is there to remove`);
-    assert.equal(clean(script.replace(line, '')), false, name);
-  }
 });
