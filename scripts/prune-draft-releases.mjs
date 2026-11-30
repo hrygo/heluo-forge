@@ -21,6 +21,13 @@
  *   - The token comes from GH_TOKEN only. It is never a parameter and appears in
  *     no message, receipt or log line.
  *
+ * Residual window: the REST API has no conditional delete (no If-Match on
+ * `DELETE /releases/{id}`), so a Release published between the last read and the
+ * request is deleted like a draft. Two signals are checked on the read that
+ * immediately precedes each delete (`draft` and `published_at`), which catches a
+ * publication that reaches either field, but the last instant cannot be closed by
+ * a client. That is why deletion is opt-in per run and a dry run is the default.
+ *
  * 用法：
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
  *     [--repo <owner/name>] [--apply] [--json]
@@ -81,11 +88,21 @@ export function parseArguments(argv) {
   return options;
 }
 
-/** Drafts newest first: the N that stay, and the rest. Published Releases are in neither list. */
+/**
+ * Drafts newest first: the N that stay, and the rest. Published Releases are in
+ * neither list.
+ *
+ * Listed pages can repeat an entry: a Release created while the pages are being
+ * read shifts everything by one, so the last item of one page can appear again at
+ * the top of the next. Without deduplicating, one draft could be both kept and
+ * removed — and the removal wins.
+ */
 export function splitDrafts(releases, keep) {
-  const drafts = releases
-    .filter((release) => release?.draft === true)
-    .sort((left, right) => (String(right.created_at) > String(left.created_at) ? 1 : String(right.created_at) < String(left.created_at) ? -1 : 0));
+  const unique = new Map();
+  for (const release of releases) {
+    if (release?.draft === true && !unique.has(release.id)) unique.set(release.id, release);
+  }
+  const drafts = [...unique.values()].sort((left, right) => (String(right.created_at) > String(left.created_at) ? 1 : String(right.created_at) < String(left.created_at) ? -1 : 0));
   return { kept: drafts.slice(0, keep), removed: drafts.slice(keep) };
 }
 
@@ -165,7 +182,9 @@ export async function pruneDraftReleases(input) {
       receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'not found any more' });
       continue;
     }
-    if (current.draft !== true) {
+    // Both fields must say draft: `published_at` is set the moment a Release is
+    // published, and a read that catches only one of them should stop the delete.
+    if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
       receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
       continue;
     }

@@ -120,6 +120,61 @@ test('the kept set is the newest by creation time, not by list order', () => {
   assert.deepEqual(removed.map((item) => item.tag_name), ['v0.0.5']);
 });
 
+test('an entry repeated across pages is counted once', () => {
+  // A Release created while the pages are being read shifts the list by one, and
+  // the last entry of page 1 shows up again at the top of page 2.
+  const pages = [
+    release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+    release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+    release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+  ];
+  const { kept, removed } = splitDrafts(pages, 2);
+  assert.deepEqual(kept.map((item) => item.tag_name), ['v0.0.9', 'v0.0.8']);
+  assert.deepEqual(removed.map((item) => item.tag_name), ['v0.0.7']);
+});
+
+test('a duplicated kept entry never reaches the delete', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7']);
+  assert.deepEqual(state.deleted, [7]);
+});
+
+test('a draft whose published_at is set is left alone even when the flag disagrees', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(String(url)).pathname)) {
+      const target = state.releases.find((item) => item.id === 7);
+      target.published_at = '2026-11-30T18:00:00Z';
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
+  assert.deepEqual(receipt.deleted, []);
+  assert.equal(state.releases.some((item) => item.id === 7), true);
+});
+
 test('a dry run reads the Releases but writes nothing', async () => {
   const state = base();
   const github = fakeGitHub(state);
