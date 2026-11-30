@@ -119,6 +119,10 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
     if (method === 'POST' && upload !== null) {
       if (faults.upload !== undefined) return json(faults.upload, { message: 'Bad Gateway' });
       const name = new URLSearchParams(parsed.search).get('name');
+      // GitHub refuses a second asset with a name that is already taken.
+      if (byId(Number(upload[1])).assets.some((asset) => asset.name === name && asset.state !== 'new')) {
+        return json(422, { message: 'Validation Failed', errors: [{ code: 'already_exists', field: 'name' }] });
+      }
       const asset = {
         id: state.nextId,
         name: faults.rename === undefined ? name : faults.rename(name),
@@ -459,19 +463,64 @@ test('a package swapped after the first read-back is caught by the final check',
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [employee.name]);
 });
 
-test('a failed re-upload keeps the asset that was already good', async (t) => {
+test('a re-upload replaces the namesake, because GitHub keeps names unique', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const previous = { id: 55, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 10 };
   const github = fakeGitHub({
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, previous] }],
-    faults: { upload: 502 },
   });
   const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
 
-  await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED');
-  const ids = github.state.releases[0].assets.map((asset) => asset.id);
-  assert.equal(ids.includes(55), true, 'the previous asset was deleted before the new one landed');
-  assert.equal(github.of('DELETE', /\/releases\/assets\/55$/u).length, 0);
+  await run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42 });
+  const names = github.state.releases[0].assets.map((asset) => asset.name).sort();
+  assert.deepEqual(names, [employee.name, previous.name].sort(), 'the draft must end up with one asset per name');
+  assert.equal(github.of('POST', /\/assets$/u).every((call) => call.path.endsWith('/releases/7/assets')), true);
+});
+
+test('a failed re-upload leaves the hole it made, and the run says so', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const previous = { id: 55, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 10 };
+  const releases = [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, previous] }];
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // The name has to be freed before the upload, so a failed upload cannot keep
+  // the old file; the next run is what restores it.
+  const failing = fakeGitHub({ releases: structuredClone(releases), faults: { upload: 502 } });
+  await rejects(run(failing, dir, { expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED');
+  assert.deepEqual(failing.state.releases[0].assets.map((asset) => asset.id), [42]);
+
+  const retry = fakeGitHub({ releases: structuredClone(releases) });
+  await run(retry, dir, { expectReleaseId: 7, expectSourceAssetId: 42 });
+  assert.deepEqual(retry.state.releases[0].assets.map((asset) => asset.name).sort(), [employee.name, previous.name].sort());
+});
+
+test('a failure after the Release was published deletes nothing', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }],
+  });
+  const dir = directory(t, {
+    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+  });
+
+  // The first asset lands, the Release is published, the second upload fails.
+  let uploads = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      uploads += 1;
+      if (uploads === 1) {
+        const response = await github.fetchImpl(url, init);
+        github.state.releases[0].draft = false;
+        return response;
+      }
+      return new Response(JSON.stringify({ message: 'Bad Gateway' }), { status: 502 });
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED', /still attached/u);
+  assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0, 'a published Release was rolled back');
 });
 
 test('a replaced asset of the same name and size fails the final check', async (t) => {

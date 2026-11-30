@@ -243,20 +243,21 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   }
 
   async function replaceAsset(release, asset) {
-    // Upload first and drop the older namesake afterwards: the reverse order
-    // would lose a working asset whenever the upload fails, and a re-run after a
-    // failed upload must not leave the draft with nothing.
-    //
+    // The older namesake has to go first: GitHub refuses a second asset with the
+    // same name (HTTP 422), so the draft briefly holds neither. A failed upload
+    // therefore leaves a hole that the next run fills, which is why the failure
+    // and the hole are both reported instead of being hidden.
+    for (const stale of release.assets.filter((item) => item.name === asset.name)) {
+      if (!(await deleteAsset(stale.id))) fail('ASSET_REPLACE_FAILED', `removing the previous ${asset.name}`);
+    }
     // The upload endpoint answers "400 Bad Content-Length" unless the request
     // carries a concrete length, which fetch only generates for a buffered
     // body; a stream would go out chunked with no length at all.
-    const previous = release.assets.filter((item) => item.name === asset.name).map((item) => item.id);
     const uploaded = await call('POST', uploadUrl(release.upload_url, asset.name), {
       body: readFileSync(asset.path),
       headers: { 'content-type': 'application/octet-stream' },
     });
     const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
-    for (const id of previous) await deleteAsset(id);
     // The id of the asset this run created: a rollback removes exactly these,
     // never an asset it merely shares a name with.
     return created_?.id;
@@ -397,10 +398,17 @@ export async function uploadDraftRelease(input) {
     }
   } catch (error) {
     // A later upload failing must not leave the earlier ones on the draft next
-    // to a package they were not built for.
-    const remaining = await removeAttached(github, attachedIds);
+    // to a package they were not built for — but a Release published meanwhile
+    // is not this run's to delete from, so the state is read again first.
+    let stillDraft = false;
+    try {
+      stillDraft = (await github.getRelease(release.id)).draft === true;
+    } catch {
+      stillDraft = false;
+    }
+    const remaining = stillDraft ? await removeAttached(github, attachedIds) : attachedIds.filter((id) => id !== undefined).map(String);
     if (remaining.length > 0) {
-      error.message = `${error.message} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
+      error.message = `${error.message} (assets ${remaining.join(', ')} are still attached)`;
     }
     throw error;
   }
