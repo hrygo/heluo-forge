@@ -16,6 +16,8 @@
  *     meantime is left alone.
  *   - Deletion is opt-in. Without `--apply` the run prints what it would remove
  *     and sends no write request at all.
+ *   - A delete whose answer never arrived is reported as unknown, not as "not
+ *     deleted": the server may have carried it out.
  *   - `--keep` is a positive integer; `--keep 0` would delete the newest draft
  *     too, so it is refused (`BAD_ARGUMENT`).
  *   - The token comes from GH_TOKEN only. It is never a parameter and appears in
@@ -25,6 +27,9 @@
  *
  * Order of the reads: per candidate the kept set is re-read first and the
  * candidate itself last, so a publication during the kept reads is still seen.
+ * After any deletion the listing is read once more: a Release that disappeared
+ * from a page already read can hide the next draft, and the run reports that it
+ * needs a new preview instead of deleting from a stale plan.
  * Both fields are checked (`draft` and `published_at`).
  *
  * Residual window: the REST API has no conditional delete (no If-Match on
@@ -147,7 +152,10 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     for (let page = 1; page <= 100; page += 1) {
       const result = await call('GET', `${api('/releases')}?per_page=100&page=${page}`);
       if (result.status !== 200) fail('RELEASE_LIST_FAILED', `listing Releases answered HTTP ${result.status}`);
-      const batch = Array.isArray(result.data) ? result.data : [];
+      // A proxy error page arrives as 200 with HTML. Reading it as an empty page
+      // would report "nothing to prune" and, on `--apply`, delete from a partial list.
+      if (!Array.isArray(result.data)) fail('RELEASE_LIST_FAILED', 'listing Releases answered 200 without an array');
+      const batch = result.data;
       all.push(...batch);
       if (batch.length < 100) break;
       if (page === 100) fail('RELEASE_LIST_FAILED', 'listing Releases did not finish within 100 pages');
@@ -205,7 +213,7 @@ export async function pruneDraftReleases(input) {
   const releases = await client.listReleases();
   const { kept, removed } = splitDrafts(releases, keep);
   const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
-  const receipt = { kept, removed, deleted: [], failed: [], totalBytes };
+  const receipt = { kept, removed, deleted: [], failed: [], unknown: [], totalBytes };
   if (input.apply !== true) return receipt;
 
   for (const release of removed) {
@@ -233,7 +241,17 @@ export async function pruneDraftReleases(input) {
         receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
         continue;
       }
-      if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
+      let deleted;
+      try {
+        deleted = await client.deleteRelease(release.id);
+      } catch (error) {
+        // The request left the client, so the server may have deleted it anyway.
+        // "Failed" would be a lie in the one direction that matters.
+        receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the request was sent but no answer arrived (${SAFE_TEXT(error?.name ?? 'Error')})` });
+        receipt.aborted = true;
+        break;
+      }
+      if (deleted) receipt.deleted.push({ id: release.id, tag: release.tag_name });
       else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
     } catch (error) {
       // A request that dies mid-run must not swallow the deletions already done:
@@ -246,11 +264,24 @@ export async function pruneDraftReleases(input) {
       break;
     }
   }
+  // Deleting entries while paging can hide a draft: a Release that vanished from a
+  // page already read pulls the next one forward, out of sight. The run is checked
+  // against a fresh listing instead of deleting more on a guess.
+  if (receipt.deleted.length > 0) {
+    const after = splitDrafts(await client.listReleases(), keep);
+    if (after.removed.length > 0) {
+      receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length, remaining: after.removed.map((release) => release.tag_name) };
+    }
+  }
   return receipt;
 }
 
-/** A run that reported any failure must not exit 0: a caller that checks only the code would read it as done. */
-export const exitCodeFor = (receipt) => (Array.isArray(receipt?.failed) && receipt.failed.length > 0 ? 1 : 0);
+/** A run that reported anything unresolved must not exit 0: a caller that checks only the code would read it as done. */
+export const exitCodeFor = (receipt) => {
+  if (Array.isArray(receipt?.unknown) && receipt.unknown.length > 0) return 1;
+  if (Array.isArray(receipt?.failed) && receipt.failed.length > 0) return 1;
+  return receipt?.needsRePreview === undefined ? 0 : 1;
+};
 
 const MiB = (bytes) => `${(bytes / 1048576).toFixed(1)} MiB`;
 
@@ -272,6 +303,8 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
       remove: receipt.removed.map((release) => release.tag_name),
       deleted: receipt.deleted.map((entry) => entry.tag),
       failed: receipt.failed,
+      unknown: receipt.unknown,
+      needsRePreview: receipt.needsRePreview ?? null,
       totalBytes: receipt.totalBytes,
     }, null, 2)}\n`);
     return receipt;
@@ -292,9 +325,16 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
     return receipt;
   }
   stdout.write(`\n已删除 ${receipt.deleted.length} 个：${receipt.deleted.map((entry) => entry.tag).join(', ') || '(none)'}\n`);
+  for (const entry of receipt.unknown) stdout.write(`  结果未知 ${entry.tag}（${entry.reason}）\n`);
   if (receipt.failed.length > 0) {
     for (const entry of receipt.failed) stdout.write(`  未删除 ${entry.tag}（${entry.reason}）\n`);
-    stdout.write('\n本次运行有未完成的删除：退出码为 1。\n');
+  }
+  if (receipt.needsRePreview !== undefined) {
+    stdout.write(`\n仍有 ${receipt.needsRePreview.stillDrafts} 个草稿（保留上限 ${receipt.needsRePreview.keep}）：${receipt.needsRePreview.remaining.join(', ')}\n`);
+    stdout.write('清单与计划不一致，请重新运行一次预览再决定是否清理；本次不再扩大删除范围。\n');
+  }
+  if (receipt.failed.length > 0 || receipt.unknown.length > 0 || receipt.needsRePreview !== undefined) {
+    stdout.write('\n本次运行未完全收口：退出码为 1。\n');
   }
   return receipt;
 }

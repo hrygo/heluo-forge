@@ -200,8 +200,66 @@ test('a request that dies after one deletion keeps the deletions already made', 
   const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.equal(receipt.aborted, true);
-  assert.match(receipt.failed.at(-1).reason, /request failed \(Error\)/u);
+  // The request left the client, so the outcome is unknown, not "not deleted".
+  assert.deepEqual(receipt.failed, []);
+  assert.deepEqual(receipt.unknown.map((item) => item.tag), ['v0.0.7']);
   assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a listing that answers 200 without an array stops the run', async (t) => {
+  const state = { releases: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' })], deleted: [] };
+  const github = fakeGitHub(state);
+  const fetchImpl = async () => ({ status: 200, text: async () => '<html>proxy error</html>' });
+  await assert.rejects(
+    pruneDraftReleases({ keep: 5, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl }),
+    (error) => error.code === 'RELEASE_LIST_FAILED',
+  );
+  assert.deepEqual(state.deleted, []);
+  assert.equal(github.calls.length, 0);
+});
+
+test('a run that leaves more drafts than allowed asks for a new preview', async (t) => {
+  // The listing that follows the run shows a draft the plan never saw: it must be
+  // reported, not deleted on a guess.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) {
+      listed += 1;
+      if (listed > 1) {
+        return { status: 200, text: async () => JSON.stringify([...state.releases, release('v0.0.6', { created: '2026-11-30T06:00:00Z' })]) };
+      }
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.deepEqual(receipt.needsRePreview.remaining, ['v0.0.6']);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a clean run does not ask for another preview', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.needsRePreview, undefined);
+  assert.equal(exitCodeFor(receipt), 0);
 });
 
 test('refused deletions do not read as a successful run', () => {
@@ -515,6 +573,8 @@ test('--json reports the plan as data', async () => {
     remove: ['v0.0.6'],
     deleted: [],
     failed: [],
+    unknown: [],
+    needsRePreview: null,
     totalBytes: 50,
   });
 });
