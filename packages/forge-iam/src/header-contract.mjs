@@ -61,7 +61,7 @@ export function sessionHeaderValue(value) {
  * @returns {Headers | undefined}
  */
 export function normalizeHeaders(value) {
-  if (value instanceof Headers) return value;
+  if (value instanceof Headers) return new Headers(value);
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'object') return undefined;
   try { return new Headers(value); } catch { return undefined; }
