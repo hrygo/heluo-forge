@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   RetentionError,
+  exitCodeFor,
   parseArguments,
   pruneDraftReleases,
   reportFailure,
@@ -149,6 +150,86 @@ test('a duplicated kept entry never reaches the delete', async (t) => {
   const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7']);
   assert.deepEqual(state.deleted, [7]);
+});
+
+test('a 503 while re-reading is reported, and the item is not deleted', async (t) => {
+  // Treating every non-200 as "gone" would report an outage as a vanished
+  // Release and skip it without a word.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      return { status: 503, text: async () => '{"message":"unavailable"}' };
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(state.deleted, []);
+  assert.deepEqual(receipt.deleted, []);
+  assert.match(receipt.failed[0].reason, /HTTP 503/u);
+});
+
+test('a request that dies after one deletion keeps the deletions already made', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') {
+      deletes += 1;
+      if (deletes === 2) throw new Error(`connection reset while deleting ${String(url)}`);
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.aborted, true);
+  assert.match(receipt.failed.at(-1).reason, /request failed \(Error\)/u);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('refused deletions do not read as a successful run', () => {
+  assert.equal(exitCodeFor({ failed: [], deleted: [] }), 0);
+  assert.equal(exitCodeFor({ failed: [{ tag: 'v0.0.1', reason: 'delete was refused' }], deleted: [] }), 1);
+  assert.equal(exitCodeFor(undefined), 0);
+});
+
+test('a run where every delete is refused reports HTTP failures and a non-zero code', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') return { status: 403, text: async () => '{"message":"forbidden"}' };
+    return original(url, init);
+  };
+
+  const stdout = { text: '', write(chunk) { this.text += chunk; } };
+  const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1', '--apply'], env: { GH_TOKEN: TOKEN }, stdout, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.match(stdout.text, /退出码为 1/u);
+  assert.equal(exitCodeFor(receipt), 1);
 });
 
 test('the target is read after the kept set, so a publication during those reads wins', async (t) => {

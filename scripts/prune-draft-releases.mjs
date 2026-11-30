@@ -151,7 +151,11 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
 
   async function getRelease(id) {
     const result = await call('GET', api(`/releases/${id}`));
-    return result.status === 200 ? result.data : undefined;
+    if (result.status === 200) return result.data;
+    // 404 is the only answer that means "gone". A 429/503 must not be reported as
+    // "the Release disappeared": that would hide the outage and skip the item.
+    if (result.status === 404) return undefined;
+    fail('RELEASE_READ_FAILED', `reading Release ${id} answered HTTP ${result.status}`);
   }
 
   async function deleteRelease(id) {
@@ -199,33 +203,48 @@ export async function pruneDraftReleases(input) {
   if (input.apply !== true) return receipt;
 
   for (const release of removed) {
-    // The plan is a snapshot and `keep` counts drafts: a kept draft that stops
-    // being a draft promotes the next one into the kept set, so deleting the
-    // planned remainder would delete a draft that now belongs to `keep`. Checked
-    // before the target, because only the target's own read must be the last one.
-    const stale = await stalePlan(client, kept);
-    if (stale !== undefined) {
-      receipt.failed.push({ id: stale.id, tag: stale.tag_name, reason: 'a kept Release is no longer a draft; the plan is stale, nothing more was deleted' });
+    try {
+      // The plan is a snapshot and `keep` counts drafts: a kept draft that stops
+      // being a draft promotes the next one into the kept set, so deleting the
+      // planned remainder would delete a draft that now belongs to `keep`.
+      // Checked before the target, because only the target's own read must be the
+      // last one before the delete.
+      const stale = await stalePlan(client, kept);
+      if (stale !== undefined) {
+        receipt.failed.push({ id: stale.id, tag: stale.tag_name, reason: 'a kept Release is no longer a draft; the plan is stale, nothing more was deleted' });
+        break;
+      }
+      // Read again right before the delete: a draft published since the listing
+      // is a product now, and this tool never removes a product.
+      const current = await client.getRelease(release.id);
+      if (current === undefined) {
+        receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'not found any more' });
+        continue;
+      }
+      // Both fields must say draft: `published_at` is set the moment a Release is
+      // published, and a read that catches only one of them should stop the delete.
+      if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
+        receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
+        continue;
+      }
+      if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
+      else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
+    } catch (error) {
+      // A request that dies mid-run must not swallow the deletions already done:
+      // the receipt is the record, so the failure joins it and the run ends.
+      const reason = error instanceof RetentionError
+        ? `${error.code}: ${SAFE_TEXT(error.message)}`
+        : `request failed (${SAFE_TEXT(error?.name ?? 'Error')})`;
+      receipt.failed.push({ id: release.id, tag: release.tag_name, reason });
+      receipt.aborted = true;
       break;
     }
-    // Read again right before the delete: a draft published since the listing is
-    // a product now, and this tool never removes a product.
-    const current = await client.getRelease(release.id);
-    if (current === undefined) {
-      receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'not found any more' });
-      continue;
-    }
-    // Both fields must say draft: `published_at` is set the moment a Release is
-    // published, and a read that catches only one of them should stop the delete.
-    if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
-      receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
-      continue;
-    }
-    if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
-    else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
   }
   return receipt;
 }
+
+/** A run that reported any failure must not exit 0: a caller that checks only the code would read it as done. */
+export const exitCodeFor = (receipt) => (Array.isArray(receipt?.failed) && receipt.failed.length > 0 ? 1 : 0);
 
 const MiB = (bytes) => `${(bytes / 1048576).toFixed(1)} MiB`;
 
@@ -269,6 +288,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   stdout.write(`\n已删除 ${receipt.deleted.length} 个：${receipt.deleted.map((entry) => entry.tag).join(', ') || '(none)'}\n`);
   if (receipt.failed.length > 0) {
     for (const entry of receipt.failed) stdout.write(`  未删除 ${entry.tag}（${entry.reason}）\n`);
+    stdout.write('\n本次运行有未完成的删除：退出码为 1。\n');
   }
   return receipt;
 }
@@ -291,8 +311,12 @@ export function reportFailure(error, stderr = process.stderr) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  runCli().catch((error) => {
-    reportFailure(error);
-    process.exitCode = 1;
-  });
+  runCli()
+    .then((receipt) => {
+      process.exitCode = exitCodeFor(receipt);
+    })
+    .catch((error) => {
+      reportFailure(error);
+      process.exitCode = 1;
+    });
 }
