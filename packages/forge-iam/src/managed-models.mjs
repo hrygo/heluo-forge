@@ -1337,6 +1337,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // different casing or a configured header name.
         hostHeaders.delete('X-IAM-Token');
         hostHeaders.delete('X-Consumer-Type');
+        hostHeaders.delete('authorization');
         if (config?.iamTokenHeader) hostHeaders.delete(config.iamTokenHeader);
         if (config?.consumerTypeHeader) hostHeaders.delete(config.consumerTypeHeader);
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));

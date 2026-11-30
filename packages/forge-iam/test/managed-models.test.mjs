@@ -1630,6 +1630,7 @@ test('catalogue requests keep host attribution headers and add only the admissio
       'x-deepseek-harness-user-id': 'stale-user',
       'X-IAM-Token': 'host-token', 'x-consumer-type': 'personal',
       'x-dsh-auth-token': 'host-native-token', 'X-API-Key': 'host-native-key',
+      'Authorization': 'Bearer host-value',
     }),
     fetch: async (url, init) => {
       capturedInit = init;
@@ -1652,6 +1653,8 @@ test('catalogue requests keep host attribution headers and add only the admissio
   assert.equal(wire.has('x-consumer-type'), false);
   assert.equal(wire.has('x-dsh-auth-token'), false);
   assert.equal(wire.has('x-api-key'), false);
+  assert.equal(wire.get('authorization'), 'Bearer synthetic-only');
+  assert.equal(capturedInit.headers.Authorization, undefined);
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
