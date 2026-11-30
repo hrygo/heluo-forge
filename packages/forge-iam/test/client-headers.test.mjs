@@ -116,3 +116,14 @@ test('a non-function host hook is treated as absent', () => {
   const headers = new Headers(prepare({}, new Headers()));
   assert.equal(headers.get('x-heluo-client'), CLIENT_IDENTIFIER);
 });
+
+test('the wrapper returns the Headers shape the native adapter flattens', () => {
+  const prepare = createEnterprisePrepareHeaders(undefined, () => 'person-a');
+  const prepared = prepare({ sessionId: 'session-1', purpose: 'compaction' }, new Headers());
+  assert.ok(prepared instanceof Headers);
+  const wire = Object.fromEntries(prepared);
+  assert.equal(wire['x-heluo-client'], CLIENT_IDENTIFIER);
+  assert.equal(wire['x-deepseek-harness-session-id'], 'session-1');
+  assert.equal(wire['x-deepseek-harness-compact'], '1');
+  assert.equal(wire['x-deepseek-harness-user-id'], 'person-a');
+});
