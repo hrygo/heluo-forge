@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import process from 'node:process';
+import test from 'node:test';
+
+import {
+  RetentionError,
+  parseArguments,
+  pruneDraftReleases,
+  runCli,
+  splitDrafts,
+} from '../scripts/prune-draft-releases.mjs';
+
+const TOKEN = 'example-token-value-not-a-credential';
+
+const rejects = async (promise, code, pattern) => {
+  await assert.rejects(promise, (error) => {
+    assert.equal(error instanceof RetentionError, true);
+    assert.equal(error.code, code);
+    if (pattern !== undefined) assert.match(error.message, pattern);
+    return true;
+  });
+};
+
+const release = (tag, { draft = true, created, assets = [] } = {}) => ({
+  id: Number(tag.replace(/\D/gu, '')),
+  tag_name: tag,
+  draft,
+  created_at: created,
+  assets: assets.map((size, index) => ({ id: index + 1, name: `asset-${index}.bin`, size })),
+});
+
+/** A fake API: records every request, and the state is mutable so a race can be staged. */
+function fakeGitHub(state) {
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    calls.push({ method, url: String(url) });
+    const path = new URL(String(url)).pathname;
+    const reply = (status, body) => ({
+      status,
+      text: async () => (body === undefined ? '' : JSON.stringify(body)),
+    });
+
+    const listMatch = /\/releases$/u.test(path);
+    if (listMatch && method === 'GET') {
+      const page = Number(new URL(String(url)).searchParams.get('page') ?? '1');
+      const perPage = Number(new URL(String(url)).searchParams.get('per_page') ?? '30');
+      return reply(200, state.releases.slice((page - 1) * perPage, page * perPage));
+    }
+    const one = /\/releases\/(\d+)$/u.exec(path);
+    if (one !== null) {
+      const found = state.releases.find((item) => item.id === Number(one[1]));
+      if (method === 'GET') return found === undefined ? reply(404, { message: 'Not Found' }) : reply(200, found);
+      if (method === 'DELETE') {
+        if (state.refuseDelete === true) return reply(403, { message: 'Forbidden' });
+        state.releases = state.releases.filter((item) => item.id !== Number(one[1]));
+        state.deleted.push(Number(one[1]));
+        return reply(204, undefined);
+      }
+    }
+    return reply(404, { message: 'Not Found' });
+  };
+  return { fetchImpl, calls };
+}
+
+const base = () => ({
+  repository: 'owner/name',
+  releases: [
+    release('v0.0.9', { created: '2026-11-30T09:00:00Z', assets: [10] }),
+    release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [20, 30] }),
+    release('v0.0.7', { created: '2026-11-30T07:00:00Z', assets: [40] }),
+    release('v0.0.6', { created: '2026-11-30T06:00:00Z', assets: [50] }),
+  ],
+  deleted: [],
+});
+
+test('the defaults are a dry run that keeps five drafts', () => {
+  const options = parseArguments([]);
+  assert.deepEqual(options, { keep: 5, repo: undefined, apply: false, json: false });
+});
+
+test('--keep, --repo, --apply and --json are read', () => {
+  assert.deepEqual(parseArguments(['--keep', '2', '--repo', 'owner/name', '--apply', '--json']), {
+    keep: 2,
+    repo: 'owner/name',
+    apply: true,
+    json: true,
+  });
+});
+
+test('--keep 0 is refused, because the newest draft is never removed', () => {
+  for (const argument of ['0', '-1', '2.5', 'abc', '']) {
+    assert.throws(() => parseArguments(['--keep', argument]), (error) => error.code === 'BAD_ARGUMENT');
+  }
+});
+
+test('an unknown flag and a missing value are refused', () => {
+  assert.throws(() => parseArguments(['--applyy']), (error) => error.code === 'BAD_ARGUMENT' && /unknown argument/u.test(error.message));
+  assert.throws(() => parseArguments(['--keep']), (error) => error.code === 'BAD_ARGUMENT' && /requires a value/u.test(error.message));
+  assert.throws(() => parseArguments(['--repo', 'not-a-repo']), (error) => error.code === 'BAD_ARGUMENT');
+});
+
+test('published Releases are never candidates and never count toward the kept set', () => {
+  const { kept, removed } = splitDrafts([
+    release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+    release('v0.0.8', { draft: false, created: '2026-11-30T08:00:00Z' }),
+    release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+  ], 1);
+  assert.deepEqual(kept.map((item) => item.tag_name), ['v0.0.9']);
+  assert.deepEqual(removed.map((item) => item.tag_name), ['v0.0.7']);
+});
+
+test('the kept set is the newest by creation time, not by list order', () => {
+  const { kept, removed } = splitDrafts([
+    release('v0.0.5', { created: '2026-11-30T05:00:00Z' }),
+    release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+    release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+  ], 2);
+  assert.deepEqual(kept.map((item) => item.tag_name), ['v0.0.9', 'v0.0.7']);
+  assert.deepEqual(removed.map((item) => item.tag_name), ['v0.0.5']);
+});
+
+test('a dry run reads the Releases but writes nothing', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  assert.deepEqual(receipt.removed.map((item) => item.tag_name), ['v0.0.7', 'v0.0.6']);
+  assert.deepEqual(receipt.deleted, []);
+  assert.equal(github.calls.some((call) => call.method !== 'GET'), false, 'a dry run sent a write request');
+  assert.equal(state.releases.length, 4);
+});
+
+test('--apply deletes exactly the drafts beyond the kept set', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7', 'v0.0.6']);
+  assert.deepEqual(receipt.failed, []);
+  assert.deepEqual(state.deleted, [7, 6], 'a draft outside the removal set was deleted');
+  assert.deepEqual(state.releases.map((item) => item.tag_name), ['v0.0.9', 'v0.0.8']);
+});
+
+test('a draft published between the listing and the delete is left alone', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    // Published just before the re-read that guards the delete.
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(String(url)).pathname)) {
+      state.releases.find((item) => item.id === 7).draft = false;
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.6']);
+  assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
+  assert.equal(receipt.failed[0].reason, 'no longer a draft');
+  assert.equal(state.releases.some((item) => item.id === 7), true, 'a Release that became published was deleted');
+});
+
+test('a draft that disappeared before the delete is reported, not retried', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    const path = new URL(String(url)).pathname;
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(path)) {
+      state.releases = state.releases.filter((item) => item.id !== 7);
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
+  assert.equal(receipt.failed[0].reason, 'not found any more');
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.6']);
+});
+
+test('a refused delete is reported and the rest still runs', async () => {
+  const state = { ...base(), refuseDelete: true };
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7', 'v0.0.6']);
+  assert.equal(receipt.failed[0].reason, 'delete was refused');
+});
+
+test('more than a page of Releases is read completely', async () => {
+  const many = Array.from({ length: 130 }, (_, index) => release(`v0.2.${index}`, { created: `2026-11-30T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}Z` }));
+  const state = { releases: many, deleted: [] };
+  const github = fakeGitHub(state);
+  const receipt = await pruneDraftReleases({ keep: 5, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+  assert.equal(receipt.kept.length + receipt.removed.length, 130);
+  assert.equal(receipt.removed.length, 125);
+});
+
+test('a missing token fails closed before any request', async () => {
+  const github = fakeGitHub(base());
+  await rejects(pruneDraftReleases({ keep: 2, repo: 'owner/name', token: '', fetchImpl: github.fetchImpl }), 'MISSING_TOKEN');
+  assert.deepEqual(github.calls, []);
+});
+
+test('the CLI prints the plan and the token never appears in it', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  const chunks = [];
+  const receipt = await runCli({
+    argv: ['--keep', '2', '--repo', 'owner/name'],
+    env: { GH_TOKEN: TOKEN },
+    stdout: { write: (text) => chunks.push(text) },
+    fetchImpl: github.fetchImpl,
+  });
+
+  const output = chunks.join('');
+  assert.match(output, /保留 2 个草稿：v0\.0\.9, v0\.0\.8/u);
+  assert.match(output, /待清理 2 个草稿/u);
+  assert.match(output, /dry-run/u);
+  assert.equal(output.includes(TOKEN), false);
+  assert.deepEqual(receipt.deleted, []);
+});
+
+test('--json reports the plan as data', async () => {
+  const github = fakeGitHub(base());
+  const chunks = [];
+  await runCli({
+    argv: ['--keep', '3', '--repo', 'owner/name', '--json'],
+    env: { GH_TOKEN: TOKEN },
+    stdout: { write: (text) => chunks.push(text) },
+    fetchImpl: github.fetchImpl,
+  });
+  const parsed = JSON.parse(chunks.join(''));
+  assert.deepEqual(parsed, {
+    keep: 3,
+    applied: false,
+    kept: ['v0.0.9', 'v0.0.8', 'v0.0.7'],
+    remove: ['v0.0.6'],
+    deleted: [],
+    failed: [],
+    totalBytes: 50,
+  });
+});
+
+test('the CLI needs a repository, from the flag or the environment', async () => {
+  const github = fakeGitHub(base());
+  await rejects(runCli({ argv: [], env: { GH_TOKEN: TOKEN }, fetchImpl: github.fetchImpl }), 'BAD_ARGUMENT', /GITHUB_REPOSITORY/u);
+
+  const chunks = [];
+  const receipt = await runCli({
+    argv: [],
+    env: { GH_TOKEN: TOKEN, GITHUB_REPOSITORY: 'owner/name' },
+    stdout: { write: (text) => chunks.push(text) },
+    fetchImpl: github.fetchImpl,
+  });
+  assert.equal(receipt.kept.length, 4, 'the default keep of 5 covers four drafts');
+});
+
+test('a token is required, and --apply without one stops before any request', async () => {
+  const state = base();
+  const github = fakeGitHub(state);
+  await rejects(runCli({ argv: ['--apply', '--repo', 'owner/name'], env: {}, fetchImpl: github.fetchImpl }), 'MISSING_TOKEN');
+  assert.equal(state.releases.length, 4);
+  assert.deepEqual(github.calls, []);
+});
+
+test('nothing to remove is not an error', async () => {
+  const state = { releases: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' })], deleted: [] };
+  const github = fakeGitHub(state);
+  const chunks = [];
+  const receipt = await runCli({
+    argv: ['--keep', '5', '--repo', 'owner/name'],
+    env: { GH_TOKEN: TOKEN },
+    stdout: { write: (text) => chunks.push(text) },
+    fetchImpl: github.fetchImpl,
+  });
+  assert.equal(receipt.removed.length, 0);
+  assert.match(chunks.join(''), /没有需要清理的草稿/u);
+});
+
+test('a hosting error while listing stops the run', async () => {
+  const fetchImpl = async () => ({ status: 500, text: async () => '{"message":"boom"}' });
+  await rejects(pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl }), 'RELEASE_LIST_FAILED', /HTTP 500/u);
+});

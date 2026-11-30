@@ -1,0 +1,229 @@
+#!/usr/bin/env node
+/**
+ * Draft Release retention (CORP-DSH-PLAN-026 §4.0).
+ *
+ * Every `v*` tag leaves a draft Release behind, and drafts keep every asset they
+ * ever received. Left alone, the repository accumulates superseded previews: on
+ * 2026-11-30 thirteen drafts held 8.05 GiB, of which only the newest mattered.
+ * This tool keeps the newest N drafts and removes the rest.
+ *
+ * Fail-closed rules:
+ *
+ *   - Published Releases are never candidates and never deleted, whatever
+ *     `--keep` says: a published Release is a product, not a preview.
+ *   - Only drafts are deleted, and the draft flag is read again immediately
+ *     before each delete (`RELEASE_NOT_DRAFT`): a draft published in the
+ *     meantime is left alone.
+ *   - Deletion is opt-in. Without `--apply` the run prints what it would remove
+ *     and sends no write request at all.
+ *   - `--keep` is a positive integer; `--keep 0` would delete the newest draft
+ *     too, so it is refused (`BAD_ARGUMENT`).
+ *   - The token comes from GH_TOKEN only. It is never a parameter and appears in
+ *     no message, receipt or log line.
+ *
+ * 用法：
+ *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
+ *     [--repo <owner/name>] [--apply] [--json]
+ *
+ * Without `--apply` this is a dry run: it lists the drafts that would be deleted
+ * and exits 0. `--apply` deletes them and their assets; the tags stay.
+ */
+import { fileURLToPath } from 'node:url';
+
+import { GITHUB_API } from './upload-draft-release.mjs';
+
+export class RetentionError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'RetentionError';
+    this.code = code;
+  }
+}
+
+const fail = (code, message) => {
+  throw new RetentionError(code, message);
+};
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const SAFE_TEXT = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/gu, ' ');
+
+export function parseArguments(argv) {
+  const options = { keep: 5, repo: undefined, apply: false, json: false };
+  const valued = new Map([
+    ['--keep', 'keep'],
+    ['--repo', 'repo'],
+  ]);
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (valued.has(argument)) {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) fail('BAD_ARGUMENT', `${argument} requires a value`);
+      options[valued.get(argument)] = value;
+      index += 1;
+      continue;
+    }
+    if (argument === '--apply') {
+      options.apply = true;
+      continue;
+    }
+    if (argument === '--json') {
+      options.json = true;
+      continue;
+    }
+    fail('BAD_ARGUMENT', `unknown argument ${SAFE_TEXT(argument)}`);
+  }
+  const rawKeep = String(options.keep).trim();
+  if (!/^\d+$/u.test(rawKeep)) fail('BAD_ARGUMENT', '--keep must be a whole number');
+  options.keep = Number(rawKeep);
+  if (!Number.isSafeInteger(options.keep)) fail('BAD_ARGUMENT', '--keep is too large');
+  if (options.keep < 1) fail('BAD_ARGUMENT', '--keep must be at least 1: the newest draft is never removed');
+  if (options.repo !== undefined && !REPO.test(options.repo)) fail('BAD_ARGUMENT', '--repo must look like owner/name');
+  return options;
+}
+
+/** Drafts newest first: the N that stay, and the rest. Published Releases are in neither list. */
+export function splitDrafts(releases, keep) {
+  const drafts = releases
+    .filter((release) => release?.draft === true)
+    .sort((left, right) => (String(right.created_at) > String(left.created_at) ? 1 : String(right.created_at) < String(left.created_at) ? -1 : 0));
+  return { kept: drafts.slice(0, keep), removed: drafts.slice(keep) };
+}
+
+function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GITHUB_API }) {
+  const api = (path) => `${apiBase}/repos/${repo}${path}`;
+  async function call(method, url) {
+    const response = await fetchImpl(url, {
+      method,
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'user-agent': 'heluo-forge-retention',
+        'x-github-api-version': '2022-11-28',
+      },
+    });
+    const text = await response.text();
+    let data;
+    try {
+      data = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      data = { message: SAFE_TEXT(text).slice(0, 200) };
+    }
+    return { status: response.status, data };
+  }
+
+  async function listReleases() {
+    const all = [];
+    for (let page = 1; page <= 100; page += 1) {
+      const result = await call('GET', `${api('/releases')}?per_page=100&page=${page}`);
+      if (result.status !== 200) fail('RELEASE_LIST_FAILED', `listing Releases answered HTTP ${result.status}`);
+      const batch = Array.isArray(result.data) ? result.data : [];
+      all.push(...batch);
+      if (batch.length < 100) break;
+      if (page === 100) fail('RELEASE_LIST_FAILED', 'listing Releases did not finish within 100 pages');
+    }
+    return all;
+  }
+
+  async function getRelease(id) {
+    const result = await call('GET', api(`/releases/${id}`));
+    return result.status === 200 ? result.data : undefined;
+  }
+
+  async function deleteRelease(id) {
+    const result = await call('DELETE', api(`/releases/${id}`));
+    return result.status === 204;
+  }
+
+  return { listReleases, getRelease, deleteRelease };
+}
+
+/**
+ * @param {{
+ *   keep?: number, repo: string, apply?: boolean, token: string,
+ *   fetchImpl?: typeof fetch, apiBase?: string,
+ * }} input
+ * @returns {Promise<{kept: Array, removed: Array, deleted: Array, failed: Array, totalBytes: number}>}
+ */
+export async function pruneDraftReleases(input) {
+  if (typeof input?.token !== 'string' || input.token === '') fail('MISSING_TOKEN', 'GH_TOKEN is required to read and delete draft Releases');
+  if (typeof input?.repo !== 'string' || !REPO.test(input.repo)) fail('BAD_ARGUMENT', '--repo must look like owner/name');
+  const keep = input.keep ?? 5;
+  if (!Number.isInteger(keep) || keep < 1) fail('BAD_ARGUMENT', '--keep must be a positive integer');
+  const client = createClient({ token: input.token, repo: input.repo, fetchImpl: input.fetchImpl, apiBase: input.apiBase });
+
+  const releases = await client.listReleases();
+  const { kept, removed } = splitDrafts(releases, keep);
+  const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
+  const receipt = { kept, removed, deleted: [], failed: [], totalBytes };
+  if (input.apply !== true) return receipt;
+
+  for (const release of removed) {
+    // Read again right before the delete: a draft published since the listing is
+    // a product now, and this tool never removes a product.
+    const current = await client.getRelease(release.id);
+    if (current === undefined) {
+      receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'not found any more' });
+      continue;
+    }
+    if (current.draft !== true) {
+      receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
+      continue;
+    }
+    if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
+    else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
+  }
+  return receipt;
+}
+
+const MiB = (bytes) => `${(bytes / 1048576).toFixed(1)} MiB`;
+
+/** @param {{argv?: string[], env?: NodeJS.ProcessEnv, stdout?: {write: Function}, fetchImpl?: typeof fetch, apiBase?: string}} [input] */
+export async function runCli({ argv = process.argv.slice(2), env = process.env, stdout = process.stdout, fetchImpl, apiBase } = {}) {
+  const options = parseArguments(argv);
+  const repo = options.repo ?? env.GITHUB_REPOSITORY;
+  if (repo === undefined) fail('BAD_ARGUMENT', '--repo or GITHUB_REPOSITORY is required');
+  const token = env.GH_TOKEN;
+  if (token === undefined || token === '') fail('MISSING_TOKEN', 'GH_TOKEN is required to read and delete draft Releases');
+
+  const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, token, fetchImpl, apiBase });
+  if (options.json) {
+    stdout.write(`${JSON.stringify({
+      keep: options.keep,
+      applied: options.apply,
+      kept: receipt.kept.map((release) => release.tag_name),
+      remove: receipt.removed.map((release) => release.tag_name),
+      deleted: receipt.deleted.map((entry) => entry.tag),
+      failed: receipt.failed,
+      totalBytes: receipt.totalBytes,
+    }, null, 2)}\n`);
+    return receipt;
+  }
+
+  stdout.write(`保留 ${receipt.kept.length} 个草稿：${receipt.kept.map((release) => release.tag_name).join(', ') || '(none)'}\n`);
+  if (receipt.removed.length === 0) {
+    stdout.write('没有需要清理的草稿。\n');
+    return receipt;
+  }
+  stdout.write(`\n待清理 ${receipt.removed.length} 个草稿（${MiB(receipt.totalBytes)}）：\n`);
+  for (const release of receipt.removed) {
+    const bytes = Array.isArray(release.assets) ? release.assets.reduce((sum, asset) => sum + (asset.size ?? 0), 0) : 0;
+    stdout.write(`  ${release.tag_name}  id=${release.id}  ${release.assets?.length ?? 0} 项  ${MiB(bytes)}\n`);
+  }
+  if (options.apply !== true) {
+    stdout.write('\n这是 dry-run：未删除任何 Release。确认后加 --apply 执行。\n');
+    return receipt;
+  }
+  stdout.write(`\n已删除 ${receipt.deleted.length} 个：${receipt.deleted.map((entry) => entry.tag).join(', ') || '(none)'}\n`);
+  if (receipt.failed.length > 0) {
+    for (const entry of receipt.failed) stdout.write(`  未删除 ${entry.tag}（${entry.reason}）\n`);
+  }
+  return receipt;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  runCli().catch((error) => {
+    const code = error instanceof RetentionError ? error.code : 'UNEXPECTED';
+    process.stderr.write(`prune-draft-releases: ${code}: ${SAFE_TEXT(error?.message ?? error)}\n`);
+    process.exitCode = 1;
+  });
+}
