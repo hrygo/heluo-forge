@@ -73,7 +73,9 @@ export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
  * and the user identity are enterprise-owned. Always returns a `Headers` so the
  * pi-ai adapter can append attribution headers to it. Values the transport
  * cannot send are omitted deliberately; a missing audit field never fails the
- * model call.
+ * model call. Callers that accept host-prefilled headers must also run
+ * stripIdentityHeaders: this function owns the fixed enterprise fields, not
+ * Authorization or configured IAM header names.
  * @param {Headers | Record<string, string> | undefined} headers
  * @param {{ sessionId?: unknown, purpose?: unknown } | undefined} request
  * @param {string | undefined} userId IAM subject for audit only; omitted when absent.
@@ -1349,6 +1351,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // declaration (#198), even when the host hook pre-filled them with a
         // different casing or a configured header name.
         stripIdentityHeaders(hostHeaders, config);
+        // discover receives a plain record: it spreads the headers object and
+        // then writes its own authorization/accept fields.
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
@@ -1660,26 +1664,29 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // The managed route owns the headers its gateway requires, so the wrapper is
     // installed even for a host hook that is absent or returns a plain record.
     let identityDiagnostic;
-    const noteIdentityDiagnostic = code => {
+    const setIdentityDiagnostic = code => {
       if (identityDiagnostic === code) return;
       identityDiagnostic = code;
-      try { logFailure?.(code, 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
+      if (code === undefined) return;
+      // Identity trouble is not a gateway-call failure; keep it out of the
+      // warn-level gateway bucket.
+      try { logFailure?.(code, 'ENTERPRISE_IDENTITY_FAULT'); } catch { /* logger failure is deliberately ignored */ }
     };
     const enterprisePrepareHeaders = createEnterprisePrepareHeaders(prepareHeaders, () => {
       let view;
       try { view = iam.getView?.(); } catch {
         // Missing audit identity must not fail the call, but it must not be
         // invisible either. Log once per failure state, not per request.
-        noteIdentityDiagnostic('ENTERPRISE_IDENTITY_RESOLVE_FAILED');
+        setIdentityDiagnostic('ENTERPRISE_IDENTITY_RESOLVE_FAILED');
         view = undefined;
       }
       const principal = view?.state === 'ready' ? view.principal : undefined;
       if (principal !== undefined && headerValue(principal) === undefined) {
         // The audit identity exists but cannot be sent; make the loss visible
         // instead of silently dropping the user header.
-        noteIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
+        setIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
       } else if (view?.state === 'ready') {
-        identityDiagnostic = undefined;
+        setIdentityDiagnostic(undefined);
       }
       return principal;
     });
