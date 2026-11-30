@@ -1792,6 +1792,28 @@ test('inference requests merge the enterprise header set after the host hook (is
   }
 });
 
+test('a non-sendable audit identity is omitted with a diagnostic (issue #560 review)', async t => {
+  const logs = [];
+  const received = [];
+  const adapter = () => ({
+    providerInfo: id => ({ id, name: '企业模型' }),
+    listModels: async () => [],
+    resolveModel: async (provider, model) => ({ provider, id: model, name: model }),
+    prepareCall: async (provider, model) => ({ model: { provider, id: model }, stream: () => (async function* () { })() }),
+    stream: () => (async function* () { })(),
+  });
+  const f = fixture({
+    logFailure: (detailCode, code) => logs.push([detailCode, code]),
+    createAdapter: async options => { received.push(options); return adapter(); },
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  f.change({ principal: 'person-非ASCII' });
+  const headers = new Headers(received.at(-1).prepareHeaders({}, new Headers()));
+  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_HEADER_DROPPED', 'ENTERPRISE_GATEWAY_CALL_FAILED']);
+});
+
 test('a failing IAM view omits the user header and records a diagnostic (issue #560 review)', async t => {
   const logs = [];
   const received = [];
