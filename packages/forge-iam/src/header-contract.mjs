@@ -29,12 +29,21 @@ export const RESERVED_REQUEST_HEADERS = Object.freeze([
 // trims field values anyway.
 const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
 
+/**
+ * Trim a value down to what the transport can send. A missing, blank or
+ * non-ASCII/control-character value returns undefined deliberately: the caller
+ * omits that header instead of failing the request (fail-local audit fields).
+ */
 export function headerValue(value) {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
   return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
 }
 
+/**
+ * Session ids are strings or safe integers; anything else (float, bigint,
+ * object) is omitted rather than stringified into a misleading audit id.
+ */
 export function sessionHeaderValue(value) {
   if (typeof value === 'string') return headerValue(value);
   if (typeof value === 'number' && Number.isSafeInteger(value)) return headerValue(String(value));

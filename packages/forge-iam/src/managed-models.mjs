@@ -71,7 +71,9 @@ export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
  * The header names, triggers and semantics are the host's (session id only when
  * the caller has one, compact only for compaction); only the admission marker
  * and the user identity are enterprise-owned. Always returns a `Headers` so the
- * pi-ai adapter can append attribution headers to it.
+ * pi-ai adapter can append attribution headers to it. Values the transport
+ * cannot send are omitted deliberately; a missing audit field never fails the
+ * model call.
  * @param {Headers | Record<string, string> | undefined} headers
  * @param {{ sessionId?: unknown, purpose?: unknown } | undefined} request
  * @param {string | undefined} userId IAM subject for audit only; omitted when absent.
