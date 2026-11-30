@@ -6,6 +6,7 @@ import {
   RetentionError,
   parseArguments,
   pruneDraftReleases,
+  reportFailure,
   runCli,
   splitDrafts,
 } from '../scripts/prune-draft-releases.mjs';
@@ -148,6 +149,65 @@ test('a duplicated kept entry never reaches the delete', async (t) => {
   const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7']);
   assert.deepEqual(state.deleted, [7]);
+});
+
+test('the target is read after the kept set, so a publication during those reads wins', async (t) => {
+  // The kept set is read first and the target last: anything that happens while
+  // the kept entries are being read is still visible on the target's own read.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let keptRead = false;
+  const fetchImpl = async (url, init = {}) => {
+    const path = new URL(String(url)).pathname;
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/9$/u.test(path)) keptRead = true;
+    if (keptRead && (init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(path)) {
+      const target = state.releases.find((item) => item.id === 8);
+      target.draft = false;
+      target.published_at = '2026-11-30T18:00:00Z';
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.deepEqual(state.deleted, []);
+  assert.equal(receipt.failed.some((entry) => entry.reason === 'no longer a draft'), true);
+});
+
+test('a token that cannot be a header value is refused before any request', async (t) => {
+  const state = { releases: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' })], deleted: [] };
+  const github = fakeGitHub(state);
+  const broken = 'first-line\nsecond-line';
+  await assert.rejects(
+    pruneDraftReleases({ keep: 5, repo: 'owner/name', token: broken, fetchImpl: github.fetchImpl }),
+    (error) => {
+      assert.equal(error.code, 'MISSING_TOKEN');
+      assert.equal(error.message.includes(broken), false);
+      assert.equal(error.message.includes('second-line'), false);
+      return true;
+    },
+  );
+  assert.equal(github.calls.length, 0);
+});
+
+test('an unexpected failure is reported without its message', () => {
+  const token = 'first-line\nsecond-line';
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  reportFailure(new Error(`cannot send header value ${token}`), stderr);
+  assert.equal(stderr.text.includes(token), false);
+  assert.equal(stderr.text.includes('second-line'), false);
+  assert.match(stderr.text, /UNEXPECTED: Error \(details withheld/u);
+  // A failure this module raises keeps its message: those are written by hand.
+  const own = { text: '', write(chunk) { this.text += chunk; } };
+  reportFailure(new RetentionError('BAD_ARGUMENT', '--keep must be a positive integer'), own);
+  assert.match(own.text, /BAD_ARGUMENT: --keep must be a positive integer/u);
 });
 
 test('a kept draft published after the listing stops the whole run', async (t) => {

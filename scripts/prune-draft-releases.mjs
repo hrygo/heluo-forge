@@ -19,14 +19,19 @@
  *   - `--keep` is a positive integer; `--keep 0` would delete the newest draft
  *     too, so it is refused (`BAD_ARGUMENT`).
  *   - The token comes from GH_TOKEN only. It is never a parameter and appears in
- *     no message, receipt or log line.
+ *     no message, receipt or log line: a value that cannot be one header value is
+ *     refused before any request, and an unexpected failure is reported by class
+ *     name only, because Node quotes the offending header value.
+ *
+ * Order of the reads: per candidate the kept set is re-read first and the
+ * candidate itself last, so a publication during the kept reads is still seen.
+ * Both fields are checked (`draft` and `published_at`).
  *
  * Residual window: the REST API has no conditional delete (no If-Match on
- * `DELETE /releases/{id}`), so a Release published between the last read and the
- * request is deleted like a draft. Two signals are checked on the read that
- * immediately precedes each delete (`draft` and `published_at`), which catches a
- * publication that reaches either field, but the last instant cannot be closed by
- * a client. That is why deletion is opt-in per run and a dry run is the default.
+ * `DELETE /releases/{id}`), so a Release published between that last read and the
+ * request is deleted like a draft. No client can close the last instant; closing
+ * it needs the publish and the prune to share a lock. That is why deletion is
+ * opt-in per run and a dry run is the default.
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
@@ -52,6 +57,9 @@ const fail = (code, message) => {
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+// A token is one header value. Anything with whitespace or a control character
+// cannot be sent, and the failure Node raises for it quotes the value.
+const TOKEN = /^[A-Za-z0-9_.-]+$/u;
 const SAFE_TEXT = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/gu, ' ');
 
 export function parseArguments(argv) {
@@ -178,6 +186,7 @@ async function stalePlan(client, kept) {
  */
 export async function pruneDraftReleases(input) {
   if (typeof input?.token !== 'string' || input.token === '') fail('MISSING_TOKEN', 'GH_TOKEN is required to read and delete draft Releases');
+  if (!TOKEN.test(input.token)) fail('MISSING_TOKEN', 'GH_TOKEN must be a single token without whitespace or control characters');
   if (typeof input?.repo !== 'string' || !REPO.test(input.repo)) fail('BAD_ARGUMENT', '--repo must look like owner/name');
   const keep = input.keep ?? 5;
   if (!Number.isInteger(keep) || keep < 1) fail('BAD_ARGUMENT', '--keep must be a positive integer');
@@ -190,6 +199,15 @@ export async function pruneDraftReleases(input) {
   if (input.apply !== true) return receipt;
 
   for (const release of removed) {
+    // The plan is a snapshot and `keep` counts drafts: a kept draft that stops
+    // being a draft promotes the next one into the kept set, so deleting the
+    // planned remainder would delete a draft that now belongs to `keep`. Checked
+    // before the target, because only the target's own read must be the last one.
+    const stale = await stalePlan(client, kept);
+    if (stale !== undefined) {
+      receipt.failed.push({ id: stale.id, tag: stale.tag_name, reason: 'a kept Release is no longer a draft; the plan is stale, nothing more was deleted' });
+      break;
+    }
     // Read again right before the delete: a draft published since the listing is
     // a product now, and this tool never removes a product.
     const current = await client.getRelease(release.id);
@@ -202,14 +220,6 @@ export async function pruneDraftReleases(input) {
     if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
       receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
       continue;
-    }
-    // The plan is a snapshot and `keep` counts drafts: a kept draft that stops
-    // being a draft promotes the next one into the kept set, so deleting the
-    // planned remainder would delete a draft that now belongs to `keep`.
-    const stale = await stalePlan(client, kept);
-    if (stale !== undefined) {
-      receipt.failed.push({ id: stale.id, tag: stale.tag_name, reason: 'a kept Release is no longer a draft; the plan is stale, nothing more was deleted' });
-      break;
     }
     if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
     else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
@@ -226,6 +236,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   if (repo === undefined) fail('BAD_ARGUMENT', '--repo or GITHUB_REPOSITORY is required');
   const token = env.GH_TOKEN;
   if (token === undefined || token === '') fail('MISSING_TOKEN', 'GH_TOKEN is required to read and delete draft Releases');
+  if (!TOKEN.test(token)) fail('MISSING_TOKEN', 'GH_TOKEN must be a single token without whitespace or control characters');
 
   const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, token, fetchImpl, apiBase });
   if (options.json) {
@@ -262,10 +273,26 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   return receipt;
 }
 
+/**
+ * Print a failure without ever echoing the token. Messages this module raises are
+ * written by hand and safe; the message of an unexpected error is not, because
+ * Node quotes the offending header value.
+ *
+ * @param {unknown} error
+ * @param {{write: Function}} [stderr]
+ */
+export function reportFailure(error, stderr = process.stderr) {
+  if (error instanceof RetentionError) {
+    stderr.write(`prune-draft-releases: ${error.code}: ${SAFE_TEXT(error.message)}\n`);
+    return;
+  }
+  const name = error instanceof Error ? error.name : 'Error';
+  stderr.write(`prune-draft-releases: UNEXPECTED: ${SAFE_TEXT(name)} (details withheld: they can echo the token)\n`);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   runCli().catch((error) => {
-    const code = error instanceof RetentionError ? error.code : 'UNEXPECTED';
-    process.stderr.write(`prune-draft-releases: ${code}: ${SAFE_TEXT(error?.message ?? error)}\n`);
+    reportFailure(error);
     process.exitCode = 1;
   });
 }
