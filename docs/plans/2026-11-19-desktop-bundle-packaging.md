@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.8.15 |
+| 版本 | V0.8.16 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -132,8 +132,9 @@
 6. **人工确认**：统一构建放在受保护的 GitHub 环境中，审批人批准后构建才运行；无人批准不产出员工包。
 7. **交付**：有仓库写权限的人从草稿 Release 下载员工包后上传企业内网下载站，不指定固定机器，也不设内网侧预检环节；员工包附 SHA-256 摘要清单，可独立核对。工作流不发布 Release：上传时遇同名 Release 已发布即拒绝，上传后回读 Release 核对资产名与大小，不一致即报告失败。是否公开发布是另行的人工决定，没有防止误发布的技术开关。
 8. **CI 纪律**：固定 Action SHA、最小权限、构建日志不含敏感值；工作流变更配套正反向用例，遵循仓库 CI 约定。
-9. **公开仓写权限边界**：仅 `release-bundle` 工作流声明 `contents: write`，用于创建草稿 Release 与上传资产，其余工作流一律只读。例外按构造收窄：顶层权限仅 `contents: write` 一项，触发仅推 `v*` tag 与手动触发，检出步骤不持久化凭据；`secrets` 只以环境变量映射的形式出现在配置注入步骤，键名限定为配置清单；令牌只经环境变量提供给需要写权限的步骤。
+9. **公开仓写权限边界**：仅 `release-bundle` 工作流声明 `contents: write`，用于创建草稿 Release 与上传资产，其余工作流一律只读。例外按构造收窄：顶层权限仅 `contents: write` 一项，触发仅推 `v*` tag 与手动触发，检出步骤不持久化凭据；`secrets` 只以环境变量映射的形式出现在配置注入步骤，键名限定为配置清单；令牌只经环境变量提供给需要读草稿或写权限的步骤。
 10. **可追溯性**：员工包清单记录源提交、插件包摘要与配置键名，不记录配置值。
+11. **独立插件资产**：企业底座插件 tgz 另作为该草稿 Release 的独立资产挂载，终端只装插件时不必下载并解包整个员工包。字节直接取自员工包本身（`scripts/extract-plugin-assets.mjs` 下载该草稿的员工包，按包内 `employee-manifest.json` 声明的路径与 SHA-256 取出 `<role>-plugin/*.tgz`），不重新构建：重新构建会在任一打包环节失去可复现性时产出「同版本不同字节」，而 Release 说明里列的是员工包内那份摘要。该作业只读 `github.token`，不读配置密钥；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 自身没有补丁层（挂载行由企业底座补丁层插入），私版工具链只接受企业底座为产物根（`buildPrivateTarball` 拒绝其他包名），IAM 校验器按 `node_modules/@heluo/forge-iam/` 绑定，且单独挂载会绕开企业底座的七行官方停用（O3）与值级加密凭据。要让 IAM 成为可独立发布的单安装单元，须先把这四条一并设计并复核。
 
 **统一构建改造清单**（P1 实施，先于壳构建接入）：
 
@@ -148,6 +149,7 @@
 | 7 | 约定文档 | [开发约定](<../engineering/development-conventions.md>)补充 `contents: write` 窄例外与 `secrets` 引用形式说明 |
 | 8 | 旧流程处置 | 公版发布与私版制作的两段式流程（`build-public-release`、`make-private-bundle`、`release-delivery`）不再参与统一构建；它们是路线 B 的实现，过渡期保留作回退路径，三平台桌面端在企业真实终端验收通过后（#123）连同用例与文档一并退役，见 §4.6 |
 | 9 | 验证 | 单测、变异验证（去掉写权限禁令、清单外键禁令、已发布拒绝或资产核对之一，对应用例必须失败）与 `pnpm check` 全量；远端实测在首次推 tag 时取证 |
+| 10 | 独立插件资产 | 新增 `scripts/extract-plugin-assets.mjs` 与 `release-bundle.yml` 的 `plugin` 作业：从草稿 Release 的员工包取出插件 tgz，按包内清单核对摘要后作为独立资产挂回同一草稿；员工包缺失、非草稿、未含企业底座或摘要不符时失败且不写产物 |
 
 **公开仓 Environment Secrets 配置清单**：值不写入本计划，由打包人员逐键存为 `release-bundle` 环境的 Environment Secrets，不存仓库级 Secrets——只有进入该环境的作业能读取，进入须审批。下表预留键位、注入位置与约束。
 
@@ -170,7 +172,7 @@
 
 仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。
 
-现状：`release-bundle` 已自 `v0.1.1` 起完成远端实测（含 `release-bundle` 环境进入、Secrets 读取、草稿创建与资产上传校验），后续 tag 已接入 `desktop-mac`（arm64 `.zip`）与 `desktop-windows`（x64 NSIS `.exe`）草稿构建；工作流窄例外条件由 `tests/check-repo.test.mjs` 断言。桌面安装包的独立 `.sha256` 校验产物与目标终端实测仍待后续完善。
+现状：`release-bundle` 已自 `v0.1.1` 起完成远端实测（含 `release-bundle` 环境进入、Secrets 读取、草稿创建与资产上传校验），后续 tag 已接入 `desktop-mac`（arm64 `.zip`）与 `desktop-windows`（x64 NSIS `.exe`）草稿构建；`plugin` 作业（企业底座插件 tgz 独立资产，见第 11 条）与 `scripts/extract-plugin-assets.mjs` 及 12 条离线用例已就位，尚未在 tag 上远端实测。工作流窄例外条件由 `tests/check-repo.test.mjs` 断言。桌面安装包的独立 `.sha256` 校验产物与目标终端实测仍待后续完善。
 
 ### 4.1 P0 前置验证（G0）
 

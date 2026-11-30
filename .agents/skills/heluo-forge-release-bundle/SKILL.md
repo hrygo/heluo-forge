@@ -10,7 +10,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 现有 `release-delivery` 脚本负责预览、配置注入、校验和组装员工 zip。下文的本机步骤用于两段式私版制作（已核验的公版制品加本机 `.env`）及排查，是统一构建的回退路径。
 
-公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
+公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；独立插件资产作业尚未在 tag 上远端实测，Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
 
 ## 角色
 
