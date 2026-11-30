@@ -254,7 +254,10 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
       body: readFileSync(asset.path),
       headers: { 'content-type': 'application/octet-stream' },
     });
-    expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
+    const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
+    // The id of the asset this run created: a rollback removes exactly these,
+    // never an asset it merely shares a name with.
+    return created_?.id;
   }
 
   async function deleteAsset(id) {
@@ -356,14 +359,32 @@ export async function uploadDraftRelease(input) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; this uploader only replaces the assets of a draft`);
   }
 
+  const attachedIds = [];
   for (const asset of assets) {
-    await github.replaceAsset(release, asset);
+    attachedIds.push(await github.replaceAsset(release, asset));
+  }
+
+  // The source package is checked again before anything is pruned: if it was
+  // replaced while the uploads ran, the stale tarballs of the previous build are
+  // still the ones that match it, and removing them would leave nothing.
+  const afterUpload = await github.getRelease(release.id);
+  const drifted = describeSourceProblem(afterUpload.assets, input);
+  if (drifted !== null) {
+    const remaining = [];
+    for (const id of attachedIds) {
+      if (id === undefined) continue;
+      if (!(await github.deleteAsset(id))) remaining.push(String(id));
+    }
+    const note = remaining.length === 0
+      ? 'the assets this run attached were removed'
+      : `assets ${remaining.join(', ')} could not be removed and are still attached`;
+    fail('SOURCE_ASSET_MISMATCH', `${drifted} (${note})`);
   }
 
   if (input.pruneTarballs === true) {
-    // `.tgz` assets on a draft are the plugin tarballs this job owns; one the
-    // current package no longer carries must not stay on offer. Runs only after
-    // every upload succeeded, so a failed run never removes the good copy.
+    // A stale tarball is one this job owns by name and the current package no
+    // longer carries; anything else on the draft stays. Runs only after every
+    // upload succeeded and the source package was confirmed.
     const keep = new Set(assets.map((asset) => asset.name));
     const stale = release.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
     for (const item of stale) {
@@ -375,17 +396,6 @@ export async function uploadDraftRelease(input) {
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const after = await github.getRelease(release.id);
-  // The same check again, now on what the Release holds after the uploads: a
-  // package swapped in that window must not end up next to these assets.
-  const drifted = describeSourceProblem(after.assets, input);
-  if (drifted !== null) {
-    for (const asset of assets) {
-      for (const item of after.assets.filter((entry) => entry.name === asset.name)) {
-        await github.deleteAsset(item.id);
-      }
-    }
-    fail('SOURCE_ASSET_MISMATCH', `${drifted} (the assets this run attached were removed)`);
-  }
   const problems = [];
   for (const asset of assets) {
     const attached = after.assets.filter((item) => item.name === asset.name);

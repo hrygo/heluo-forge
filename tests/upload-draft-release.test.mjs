@@ -105,6 +105,7 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
       return release === undefined ? json(404, { message: 'Not Found' }) : json(200, release);
     }
     if (method === 'DELETE' && /\/releases\/assets\/\d+$/u.test(path)) {
+      if (faults.delete !== undefined) return json(faults.delete, { message: 'Forbidden' });
       const id = Number(path.slice(path.lastIndexOf('/') + 1));
       for (const release of state.releases) {
         const index = release.assets.findIndex((asset) => asset.id === id);
@@ -319,6 +320,66 @@ test('a package swapped while the assets upload is detected and rolled back', as
     ['heluo-forge-employee-assets.zip'],
     'the assets attached by the failed run must be removed',
   );
+});
+
+test('a rollback removes the assets this run created, never a namesake', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  let tampered = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!tampered && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      tampered = true;
+      const release = github.state.releases[0];
+      release.assets = release.assets.filter((asset) => asset.id !== 42);
+      release.assets.push({ id: 77, name: employee.name, size: 9 });
+      // Someone else's asset happens to carry the name this run uploaded under.
+      release.assets.push({ id: 999, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 9 });
+    }
+    return response;
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
+    'SOURCE_ASSET_MISMATCH',
+    /removed/u,
+  );
+  const remaining = github.state.releases[0].assets.map((asset) => asset.id);
+  assert.equal(remaining.includes(999), true, 'a namesake this run did not create was removed');
+  assert.deepEqual(remaining.sort(), [77, 999]);
+});
+
+test('a rollback that cannot remove its assets says so, and the source package is not pruned', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }],
+    faults: { delete: 403 },
+  });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  let tampered = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!tampered && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      tampered = true;
+      const release = github.state.releases[0];
+      release.assets = release.assets.filter((asset) => asset.id !== 42);
+      release.assets.push({ id: 77, name: employee.name, size: 9 });
+    }
+    return response;
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name, pruneTarballs: true }),
+    'SOURCE_ASSET_MISMATCH',
+    /could not be removed and are still attached/u,
+  );
+  // Pruning must wait for the source check: the stale tarball still matches the
+  // package that is on the draft now.
+  assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 11), true, 'the stale tarball was pruned despite the drift');
 });
 
 test('the source asset is bound by name as well as by id', async (t) => {
