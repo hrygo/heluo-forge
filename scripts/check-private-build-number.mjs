@@ -33,16 +33,27 @@ const fail = (code, message) => {
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const CORP_IN_NAME = /-corp\.(\d+)\./gu;
+const CORPORATE_NAME = /^heluo-forge-enterprise-(.+)-corp\.(\d+)\.tgz$/u;
 
-/** @param {Array<{name?: string}>} assets @returns {number} the highest build number any asset name carries, or 0 */
-export function buildNumberIn(assets) {
+/**
+ * The highest build number this tag's own plugin asset carries, or 0.
+ *
+ * Only `heluo-forge-enterprise-<tag>-corp.<n>.tgz` counts: an unrelated asset
+ * (another tag's tarball left on the draft) must not raise the floor and block
+ * every later build.
+ *
+ * @param {Array<{name?: string}>} assets
+ * @param {string} tag the tag whose asset is being looked for, `v1.2.3`
+ * @returns {number}
+ */
+export function buildNumberIn(assets, tag) {
+  const version = String(tag ?? '').replace(/^v/u, '');
   let highest = 0;
   for (const asset of Array.isArray(assets) ? assets : []) {
-    for (const match of String(asset?.name ?? '').matchAll(CORP_IN_NAME)) {
-      const value = Number(match[1]);
-      if (Number.isSafeInteger(value) && value > highest) highest = value;
-    }
+    const match = CORPORATE_NAME.exec(String(asset?.name ?? ''));
+    if (match === null || match[1] !== version) continue;
+    const value = Number(match[2]);
+    if (Number.isSafeInteger(value) && value > highest) highest = value;
   }
   return highest;
 }
@@ -58,20 +69,28 @@ export async function checkPrivateBuildNumber(input) {
   if (!Number.isSafeInteger(input?.privateBuild) || input.privateBuild < 1) fail('BAD_ARGUMENT', '--corp must be a positive integer');
 
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
-  const url = `${input.apiBase ?? GITHUB_API}/repos/${input.repo}/releases/tags/${encodeURIComponent(input.tag)}`;
-  const response = await fetchImpl(url, {
-    headers: {
-      accept: 'application/vnd.github+json',
-      authorization: `Bearer ${input.token}`,
-      'user-agent': 'heluo-forge-build-number',
-      'x-github-api-version': '2022-11-28',
-    },
-  });
-  // No draft yet: nothing to be behind.
-  if (response.status === 404) return { existing: 0, behind: false };
-  if (response.status !== 200) fail('RELEASE_READ_FAILED', `reading the draft answered HTTP ${response.status}`);
-  const release = JSON.parse(await response.text());
-  const existing = buildNumberIn(release?.assets);
+  const apiBase = input.apiBase ?? GITHUB_API;
+  const headers = {
+    accept: 'application/vnd.github+json',
+    authorization: `Bearer ${input.token}`,
+    'user-agent': 'heluo-forge-build-number',
+    'x-github-api-version': '2022-11-28',
+  };
+
+  // `GET /releases/tags/{tag}` documents only published Releases, so a draft for
+  // this tag answers 404 there. The list is the source that includes drafts.
+  let release;
+  for (let page = 1; page <= 100 && release === undefined; page += 1) {
+    const response = await fetchImpl(`${apiBase}/repos/${input.repo}/releases?per_page=100&page=${page}`, { headers });
+    if (response.status !== 200) fail('RELEASE_READ_FAILED', `listing Releases answered HTTP ${response.status}`);
+    const list = JSON.parse(await response.text());
+    if (!Array.isArray(list)) fail('RELEASE_READ_FAILED', 'listing Releases answered 200 without an array');
+    release = list.find((item) => item?.tag_name === input.tag);
+    if (list.length < 100) break;
+  }
+  // No Release for this tag yet: nothing to be behind.
+  if (release === undefined) return { existing: 0, behind: false };
+  const existing = buildNumberIn(release.assets, input.tag);
   if (existing > input.privateBuild) {
     fail('BUILD_NUMBER_BEHIND', `the draft already carries build ${existing}; raising it is required, --corp ${input.privateBuild} would roll the version back`);
   }

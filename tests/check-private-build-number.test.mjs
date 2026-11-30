@@ -12,7 +12,7 @@ const TOKEN = 'example-token-value-not-a-credential';
 
 const reply = (status, body) => ({ status, text: async () => JSON.stringify(body) });
 
-const draft = (assets) => reply(200, { tag_name: 'v1.2.3', draft: true, assets });
+const draft = (assets) => reply(200, [{ tag_name: 'v1.2.3', draft: true, assets }]);
 
 const rejects = (promise, code, pattern) => assert.rejects(promise, (error) => {
   assert.equal(error instanceof BuildNumberError, true);
@@ -21,17 +21,43 @@ const rejects = (promise, code, pattern) => assert.rejects(promise, (error) => {
   return true;
 });
 
-test('the highest build number carried by an asset name wins', () => {
-  assert.equal(buildNumberIn([]), 0);
-  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }, { name: 'heluo-forge-employee-assets.zip' }]), 2);
-  assert.equal(buildNumberIn([{ name: 'a-1.2.3-corp.10.tgz' }, { name: 'a-1.2.3-corp.9.tgz' }]), 10);
-  // A neutral name has no build number, and neither does a tag that happens to
-  // contain the word.
-  assert.equal(buildNumberIn([{ name: 'heluo-forge-engineering-1.2.3.tgz' }, { name: 'corp.7' }]), 0);
+test('the highest build number of this tag\'s own asset wins', () => {
+  assert.equal(buildNumberIn([], 'v1.2.3'), 0);
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }, { name: 'heluo-forge-employee-assets.zip' }], 'v1.2.3'), 2);
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.3-corp.10.tgz' }, { name: 'heluo-forge-enterprise-1.2.3-corp.9.tgz' }], 'v1.2.3'), 10);
+  // Another tag's tarball on the same draft must not raise the floor, and a
+  // neutral name carries no build number at all.
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.2-corp.9.tgz' }, { name: 'heluo-forge-engineering-1.2.3.tgz' }], 'v1.2.3'), 0);
+  assert.equal(buildNumberIn([{ name: 'corp.7' }], 'v1.2.3'), 0);
 });
 
-test('no draft yet means nothing to be behind', async () => {
-  const result = await checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl: async () => reply(404, {}) });
+test('no Release for the tag yet means nothing to be behind', async () => {
+  const result = await checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl: async () => reply(200, []) });
+  assert.deepEqual(result, { existing: 0, behind: false });
+});
+
+test('a draft is found through the list, which the tags endpoint would not return', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return reply(200, [{ tag_name: 'v1.2.3', draft: true, assets: [{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }] }]);
+  };
+  await rejects(
+    checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl }),
+    'BUILD_NUMBER_BEHIND',
+  );
+  assert.equal(calls.some((url) => url.includes('/releases/tags/')), false, 'the tags endpoint does not return drafts');
+  assert.equal(calls[0].includes('/releases?per_page=100'), true);
+});
+
+test('a Release for another tag is not this tag\'s floor', async () => {
+  const result = await checkPrivateBuildNumber({
+    tag: 'v1.2.3',
+    privateBuild: 1,
+    repo: 'owner/name',
+    token: TOKEN,
+    fetchImpl: async () => reply(200, [{ tag_name: 'v1.2.2', assets: [{ name: 'heluo-forge-enterprise-1.2.2-corp.9.tgz' }] }]),
+  });
   assert.deepEqual(result, { existing: 0, behind: false });
 });
 
