@@ -140,14 +140,25 @@ window.__ModuleLoader__.load({
       return typeof el?.closest === 'function' && Boolean(el.closest(INTERACTIVE_ANCESTORS));
     }
 
+    function pruneDisconnectedRestorers(restorers) {
+      if (!(restorers instanceof Map)) return;
+      for (const [node] of restorers) {
+        if (node && node !== 'title' && node.isConnected === false) {
+          restorers.delete(node);
+        }
+      }
+    }
+
     function syncTitle(doc, restorers) {
       if (!doc) return;
       if (!doc.title || DEEPSEEK_RE.test(doc.title)) {
         const prevTitle = doc.title;
         if (prevTitle !== PRODUCT_TITLE) {
-          restorers?.push(() => {
-            if (doc.title === PRODUCT_TITLE) doc.title = prevTitle;
-          });
+          if (restorers instanceof Map && !restorers.has('title')) {
+            restorers.set('title', () => {
+              if (doc.title === PRODUCT_TITLE) doc.title = prevTitle;
+            });
+          }
           doc.title = PRODUCT_TITLE;
         }
       }
@@ -156,15 +167,19 @@ window.__ModuleLoader__.load({
     function replaceSiblingLogo(doc, textEl, restorers) {
       const parent = textEl?.parentElement;
       if (!parent || isExcluded(parent)) return false;
+      // Do not replace a second icon if this container already has a branded logo.
+      if (parent.querySelector(`.heluo-brand-icon, .heluo-brand-mark`)) return false;
       for (const logo of parent.querySelectorAll(`svg:not([${BRANDED_ATTR}]), img:not([${BRANDED_ATTR}])`)) {
         if (isExcluded(logo) || isInsideInteractive(logo)) continue;
         const rect = typeof logo.getBoundingClientRect === 'function' ? logo.getBoundingClientRect() : null;
         const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
         const replacement = createCyberLongIcon(doc, size);
         logo.replaceWith(replacement);
-        restorers?.push(() => {
-          if (replacement.parentElement) replacement.replaceWith(logo);
-        });
+        if (restorers instanceof Map) {
+          restorers.set(replacement, () => {
+            if (replacement.parentElement) replacement.replaceWith(logo);
+          });
+        }
         return true;
       }
       return false;
@@ -172,6 +187,7 @@ window.__ModuleLoader__.load({
 
     function applyBranding(doc, restorers) {
       if (!doc) return;
+      pruneDisconnectedRestorers(restorers);
       syncTitle(doc, restorers);
       const root = doc.body || doc.documentElement;
       if (!root) return;
@@ -179,30 +195,34 @@ window.__ModuleLoader__.load({
       for (const el of root.querySelectorAll(
         `img[alt*="DeepSeek Harness" i]:not([${BRANDED_ATTR}]), svg[aria-label*="DeepSeek Harness" i]:not([${BRANDED_ATTR}])`,
       )) {
-        if (isExcluded(el)) continue;
+        if (isExcluded(el) || isInsideInteractive(el)) continue;
         const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
         const wide = rect ? rect.width > rect.height * 1.8 : false;
         const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
         const replacement = createBrandMark(doc, { withWordmark: wide, size });
         el.replaceWith(replacement);
-        restorers?.push(() => {
-          if (replacement.parentElement) replacement.replaceWith(el);
-        });
+        if (restorers instanceof Map) {
+          restorers.set(replacement, () => {
+            if (replacement.parentElement) replacement.replaceWith(el);
+          });
+        }
       }
 
       for (const container of root.querySelectorAll(BRAND_CONTAINERS)) {
         if (isExcluded(container)) continue;
-        for (const el of container.querySelectorAll(`*:not([${BRANDED_ATTR}])`)) {
+        for (const el of container.querySelectorAll('*')) {
           if (isExcluded(el)) continue;
           if (el.children && el.children.length > 0) continue;
           const prevText = el.textContent || '';
           if (!BRAND_TEXT_RE.test(prevText.trim())) continue;
           el.textContent = PRODUCT_SHORT;
           el.setAttribute(BRANDED_ATTR, '1');
-          restorers?.push(() => {
-            if (el.textContent === PRODUCT_SHORT) el.textContent = prevText;
-            el.removeAttribute?.(BRANDED_ATTR);
-          });
+          if (restorers instanceof Map && !restorers.has(el)) {
+            restorers.set(el, () => {
+              if (el.textContent === PRODUCT_SHORT) el.textContent = prevText;
+              el.removeAttribute?.(BRANDED_ATTR);
+            });
+          }
           replaceSiblingLogo(doc, el, restorers);
         }
       }
@@ -211,7 +231,7 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       if (typeof document === 'undefined') return;
       const doc = document;
-      const restorers = [];
+      const restorers = new Map();
       let disposeStyle = null;
       let rafId = null;
       let disposed = false;
@@ -245,9 +265,11 @@ window.__ModuleLoader__.load({
           if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
           rafId = null;
           observer?.disconnect();
-          while (restorers.length > 0) {
+          const fns = [...restorers.values()];
+          restorers.clear();
+          while (fns.length > 0) {
             try {
-              restorers.pop()();
+              fns.pop()();
             } catch {
               // Best-effort restore on dispose.
             }

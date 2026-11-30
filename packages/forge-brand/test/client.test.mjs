@@ -41,6 +41,10 @@ function makeElement(tag, { id = '', className = '', attrs = {}, text = '', chil
     _replacedWith: null,
     _excluded: excluded,
     _brandContainer: brandContainer,
+    get isConnected() {
+      if (this.tagName === 'BODY' || this.tagName === 'HEAD') return true;
+      return this.parentElement ? this.parentElement.isConnected : false;
+    },
     setAttribute(k, v) {
       attributes.set(k, String(v));
       if (k === 'class') this.className = String(v);
@@ -103,10 +107,13 @@ function makeElement(tag, { id = '', className = '', attrs = {}, text = '', chil
 }
 
 function matchesSelector(el, selector) {
+  if (selector.includes('.heluo-brand-icon')) {
+    return el.className === 'heluo-brand-icon' || el.className === 'heluo-brand-mark' || el.getAttribute('class') === 'heluo-brand-icon';
+  }
   if (selector.includes('data-heluo-branded') && el.hasAttribute('data-heluo-branded')) {
     if (selector.includes(':not([data-heluo-branded])')) return false;
   }
-  if (selector.startsWith('*:not')) return true;
+  if (selector === '*' || selector.startsWith('*:not')) return true;
   if (selector.includes('img[alt*="DeepSeek Harness"') || selector.includes('svg[aria-label*="DeepSeek Harness"')) {
     const alt = el.getAttribute('alt') ?? '';
     const aria = el.getAttribute('aria-label') ?? '';
@@ -225,4 +232,46 @@ test('client leaves model names and interactive button icons untouched, and rest
   assert.equal(brandLabel.textContent, 'DeepSeek Harness');
   assert.equal(brandLabel.hasAttribute('data-heluo-branded'), false);
   assert.equal(header.children[1], brandLogo);
+});
+
+test('client protects labeled button icons, coexisting status icons, re-brands reused nodes, and prunes detached restorers', async () => {
+  const mod = await loadBrandClient();
+  const { applyBranding } = mod.__test__;
+
+  const labeledBtnIcon = makeElement('svg', { attrs: { 'aria-label': 'DeepSeek Harness' } });
+  const labeledBtn = makeElement('button', { children: [labeledBtnIcon] });
+  const brandLogo = makeElement('svg');
+  const statusBadge = makeElement('svg');
+  const brandLabel = makeElement('span', { text: 'DeepSeek Harness' });
+  const header = makeElement('header', { brandContainer: true, children: [brandLogo, brandLabel, statusBadge] });
+  const doc = makeDocument({ title: 'DeepSeek Harness', children: [labeledBtn, header] });
+
+  const restorers = new Map();
+  applyBranding(doc, restorers);
+
+  // Labeled button icon is untouched.
+  assert.equal(labeledBtn.children[0], labeledBtnIcon);
+  // Brand logo replaced, status badge untouched.
+  assert.equal(header.children[0].getAttribute('class'), 'heluo-brand-icon');
+  assert.equal(header.children[2], statusBadge);
+
+  // Host overwrites text on reused node -> re-branded, status badge still untouched, restorer count unchanged.
+  const sizeBefore = restorers.size;
+  brandLabel.textContent = 'DeepSeek Harness';
+  applyBranding(doc, restorers);
+  assert.equal(brandLabel.textContent, '河洛 Forge');
+  assert.equal(header.children[2], statusBadge);
+  assert.equal(restorers.size, sizeBefore);
+
+  // Repeatedly detach and rebuild header -> detached restorers are pruned.
+  for (let i = 0; i < 5; i += 1) {
+    header.remove();
+    const nextHeader = makeElement('header', {
+      brandContainer: true,
+      children: [makeElement('svg'), makeElement('span', { text: 'DeepSeek Harness' })],
+    });
+    doc.body.appendChild(nextHeader);
+    applyBranding(doc, restorers);
+  }
+  assert.ok(restorers.size <= 3, `expected pruned restorers <= 3, got ${restorers.size}`);
 });
