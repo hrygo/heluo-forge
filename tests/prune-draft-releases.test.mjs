@@ -206,6 +206,89 @@ test('a request that dies after one deletion keeps the deletions already made', 
   assert.equal(exitCodeFor(receipt), 1);
 });
 
+test('a failing re-read after the deletions keeps the receipt', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) {
+      listed += 1;
+      if (listed > 1) return { status: 503, text: async () => '{"message":"unavailable"}' };
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.match(receipt.recheckFailed, /HTTP 503/u);
+  assert.equal(receipt.needsRePreview, undefined);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a gateway error on the delete is unknown, and the run stops there', async (t) => {
+  // 504 usually means the server did the work and the answer was lost.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') {
+      deletes += 1;
+      return { status: 504, text: async () => '{"message":"gateway timeout"}' };
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.deepEqual(receipt.failed, []);
+  assert.deepEqual(receipt.unknown.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.aborted, true);
+  // Not one more DELETE was sent after the unknown outcome.
+  assert.equal(deletes, 1);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a 403 on the delete stays a refusal', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => ((init.method ?? 'GET') === 'DELETE'
+    ? { status: 403, text: async () => '{"message":"forbidden"}' }
+    : original(url, init));
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.unknown, []);
+  assert.equal(receipt.failed[0].reason, 'delete was refused');
+});
+
+test('an empty listing warns that drafts are only visible to a writer', async () => {
+  const github = fakeGitHub({ releases: [], deleted: [] });
+  const chunks = [];
+  await runCli({ argv: ['--repo', 'owner/name'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  assert.match(chunks.join(''), /草稿只对有推送权限的身份可见/u);
+});
+
 test('a listing that answers 200 without an array stops the run', async (t) => {
   const state = { releases: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' })], deleted: [] };
   const github = fakeGitHub(state);
@@ -575,6 +658,7 @@ test('--json reports the plan as data', async () => {
     failed: [],
     unknown: [],
     needsRePreview: null,
+    recheckFailed: null,
     totalBytes: 50,
   });
 });

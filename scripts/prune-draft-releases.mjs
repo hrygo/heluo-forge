@@ -174,7 +174,12 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
 
   async function deleteRelease(id) {
     const result = await call('DELETE', api(`/releases/${id}`));
-    return result.status === 204;
+    // 204 means done; 403/404/422 mean the server refused. A gateway or server
+    // error (504 after the delete already happened, 502, 5xx) means the outcome
+    // is unknown, and calling that "refused" would misreport it as still there.
+    if (result.status === 204) return 'deleted';
+    if ([403, 404, 422].includes(result.status)) return 'refused';
+    return `unknown: HTTP ${result.status}`;
   }
 
   return { listReleases, getRelease, deleteRelease };
@@ -251,8 +256,13 @@ export async function pruneDraftReleases(input) {
         receipt.aborted = true;
         break;
       }
-      if (deleted) receipt.deleted.push({ id: release.id, tag: release.tag_name });
-      else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
+      if (deleted === 'deleted') receipt.deleted.push({ id: release.id, tag: release.tag_name });
+      else if (deleted === 'refused') receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
+      else {
+        receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the outcome is unknown (${deleted})` });
+        receipt.aborted = true;
+        break;
+      }
     } catch (error) {
       // A request that dies mid-run must not swallow the deletions already done:
       // the receipt is the record, so the failure joins it and the run ends.
@@ -268,9 +278,15 @@ export async function pruneDraftReleases(input) {
   // page already read pulls the next one forward, out of sight. The run is checked
   // against a fresh listing instead of deleting more on a guess.
   if (receipt.deleted.length > 0) {
-    const after = splitDrafts(await client.listReleases(), keep);
-    if (after.removed.length > 0) {
-      receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length, remaining: after.removed.map((release) => release.tag_name) };
+    try {
+      const after = splitDrafts(await client.listReleases(), keep);
+      if (after.removed.length > 0) {
+        receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length, remaining: after.removed.map((release) => release.tag_name) };
+      }
+    } catch (error) {
+      // The deletions already happened and are the record; a failing re-read must
+      // not throw them away with the exception.
+      receipt.recheckFailed = error instanceof RetentionError ? `${error.code}: ${SAFE_TEXT(error.message)}` : `request failed (${SAFE_TEXT(error?.name ?? 'Error')})`;
     }
   }
   return receipt;
@@ -280,6 +296,7 @@ export async function pruneDraftReleases(input) {
 export const exitCodeFor = (receipt) => {
   if (Array.isArray(receipt?.unknown) && receipt.unknown.length > 0) return 1;
   if (Array.isArray(receipt?.failed) && receipt.failed.length > 0) return 1;
+  if (receipt?.recheckFailed !== undefined) return 1;
   return receipt?.needsRePreview === undefined ? 0 : 1;
 };
 
@@ -305,11 +322,17 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
       failed: receipt.failed,
       unknown: receipt.unknown,
       needsRePreview: receipt.needsRePreview ?? null,
+      recheckFailed: receipt.recheckFailed ?? null,
       totalBytes: receipt.totalBytes,
     }, null, 2)}\n`);
     return receipt;
   }
 
+  if (receipt.kept.length + receipt.removed.length === 0) {
+    // Drafts are listed only for an identity with push access. An empty listing is
+    // therefore not proof that the retention policy is satisfied.
+    stdout.write('列表里没有草稿。草稿只对有推送权限的身份可见：若不确定当前令牌的可见性，不要把这次空结果当成保留策略已满足。\n');
+  }
   stdout.write(`保留 ${receipt.kept.length} 个草稿：${receipt.kept.map((release) => release.tag_name).join(', ') || '(none)'}\n`);
   if (receipt.removed.length === 0) {
     stdout.write('没有需要清理的草稿。\n');
@@ -328,6 +351,9 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   for (const entry of receipt.unknown) stdout.write(`  结果未知 ${entry.tag}（${entry.reason}）\n`);
   if (receipt.failed.length > 0) {
     for (const entry of receipt.failed) stdout.write(`  未删除 ${entry.tag}（${entry.reason}）\n`);
+  }
+  if (receipt.recheckFailed !== undefined) {
+    stdout.write(`\n删除后的复核没有完成（${receipt.recheckFailed}）：请重新预览，确认剩余草稿数量。\n`);
   }
   if (receipt.needsRePreview !== undefined) {
     stdout.write(`\n仍有 ${receipt.needsRePreview.stillDrafts} 个草稿（保留上限 ${receipt.needsRePreview.keep}）：${receipt.needsRePreview.remaining.join(', ')}\n`);
