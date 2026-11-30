@@ -21,12 +21,17 @@
  *
  *   - the application's executable and the archive its code lives in are on disk;
  *   - the installation directory holds at least as many files as the package
- *     does. The count is taken when the script is assembled, from the
- *     application directory electron-builder has just archived, and written
- *     into the script as a constant. Compared from below, never for equality:
- *     a complete extraction always reaches it, and whatever else lies in the
- *     directory (a previous installation, the installer's own files) can only
- *     add to the count. An extraction that stops half way into an installation
+ *     does. The count is read off the archive electron-builder hands the
+ *     installer, from 7-Zip's own listing of it, when the script is assembled,
+ *     and written into the script as a constant. It is the archive that is
+ *     counted, not the application directory it was packed from: electron-builder
+ *     leaves files of already compressed formats (video, by a default list) out
+ *     of the archive and writes them after the extraction, so that a complete
+ *     extraction would fall short of the directory's count. Compared from below,
+ *     never for equality: a complete extraction always reaches it, and whatever
+ *     else lies in the directory (a previous installation, the installer's own
+ *     files, an empty directory, which the count reads as a file) can only add
+ *     to the count. An extraction that stops half way into an installation
  *     directory that did not already hold as much is caught this way; one that
  *     stops half way over a previous installation is not, as it is not by the
  *     stock flow. Nothing but the count is compared: a file written short is
@@ -35,19 +40,24 @@
  * This module is preloaded into the electron-builder process
  * (`node --import <this file> <electron-builder> …`) by
  * `scripts/build-desktop-installer.mjs`, for the Windows target only. It wraps
- * the one method that assembles the NSIS script and swaps the stock
- * `installSection.nsh` for a copy with the extraction macro redefined. Nothing
- * else of electron-builder's is touched.
+ * the method that packs the application into its archive, to know which archive
+ * the installer embeds, and the one that assembles the NSIS script, where it
+ * swaps the stock `installSection.nsh` for a copy with the extraction macro
+ * redefined. Nothing else of electron-builder's is touched.
  *
  * Fail-closed: the stock templates must carry the lines this change is anchored
  * to, each exactly once — an electron-builder whose templates changed fails the
  * build here, instead of quietly installing the old way — the script has to be
- * assembled for exactly the one application directory whose files are counted,
- * and the build reads a receipt this module writes when it made the substitution.
+ * assembled for exactly the one application directory whose archive was
+ * counted, and the build reads a receipt this module writes when it made the substitution.
  */
+import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
 
 /** The receipt's schema: what the build reads back says the extraction was redirected in a script electron-builder assembled. */
 export const RECEIPT_SCHEMA = 'heluo-nsis-direct-extract/1';
@@ -252,30 +262,70 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.installer, '!include "installSection.nsh"', '', 'installer.nsi');
 }
 
-/** How many regular files are below a directory; a directory and a link are not files. */
-export function countFiles(directory) {
-  let files = 0;
-  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile()) files += 1;
+/**
+ * How many files the package archive holds, from 7-Zip's own listing of it: what
+ * `Nsis7z::Extract` is handed. A directory is not a file to 7-Zip, and not to
+ * the function that counts the installation directory either. The summary is
+ * the line electron-builder reads the package's size off; 7-Zip 16 and 21
+ * differ in whether it is printed once or twice, under a date or not.
+ *
+ * @param {string} listing what `7za l <archive>` printed
+ * @returns {number} the file count of the listing's summary
+ * @throws {InstallerLayoutError} when the listing carries no summary: a 7-Zip that reports another way
+ *   must not pass for a package of any size
+ */
+export function parseArchiveFiles(listing) {
+  const summaries = [...listing.matchAll(/^\s*(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+)?\d+\s+\d+\s+(\d+)\s+files\b/gm)];
+  if (summaries.length === 0) {
+    throw new InstallerLayoutError(`7-Zip's listing of the package carries no file count: ${JSON.stringify(listing.trim().split('\n').at(-1) ?? '')}`);
   }
-  return files;
+  return Number(summaries.at(-1)[1]);
 }
 
 /**
- * How many files the application package holds: those of the application
- * directory electron-builder archives it from, which is what `computeFinalScript`
- * is handed after it archived it.
+ * The package's file count, read off the archive as the 7-Zip that packed it lists it.
+ *
+ * @param {string} archive the package electron-builder hands the installer
+ * @param {string} sevenZip the 7-Zip binary electron-builder packs with
+ * @returns {Promise<number>} the archive's file count
+ * @throws {InstallerLayoutError} when 7-Zip cannot list it, or lists it without a summary
+ */
+export async function countArchiveFiles(archive, sevenZip) {
+  let stdout;
+  try {
+    // Every entry is a line of the listing: a package of tens of thousands of files is well past the default limit.
+    ({ stdout } = await run(sevenZip, ['l', archive], { maxBuffer: 64 * 1024 * 1024 }));
+  } catch (error) {
+    throw new InstallerLayoutError(`7-Zip could not list the package ${JSON.stringify(archive)}: ${error?.stderr?.trim().split('\n').at(-1) || error?.message}`);
+  }
+  return parseArchiveFiles(stdout);
+}
+
+/**
+ * How many files the installer's package holds, so that the installation
+ * directory can be compared with it: the archive electron-builder hands the
+ * installer for the one application directory the script is assembled for.
+ * The directory is not what is compared against. electron-builder leaves files
+ * of already compressed formats (video, by a default list) out of the archive
+ * and writes them after the extraction, and drops such files it finds under
+ * `node_modules` or outside `resources` altogether: a complete extraction
+ * falls short of the directory's count by as many.
  *
  * @param {Map<*, string>} archs the application directory by architecture
- * @returns {number} at least one
- * @throws {InstallerLayoutError} for anything but one application directory holding files
+ * @param {{archives: Map<string, string>, count: (archive: string) => Promise<number>}} input `archives` is the
+ *   package archive by application directory, as `buildAppPackage` returned it; `count` counts an archive
+ * @returns {Promise<number>} at least one
+ * @throws {InstallerLayoutError} for anything but one application directory that was packed into a package holding files
  */
-export function archiveFileCount(archs) {
+export async function archiveFileCount(archs, { archives, count }) {
   if (!(archs instanceof Map) || archs.size !== 1) {
     throw new InstallerLayoutError(`electron-builder assembles the installer from ${archs instanceof Map ? archs.size : 'no'} application directories; the extraction is checked against exactly one`);
   }
-  const files = countFiles(archs.values().next().value);
-  if (files === 0) throw new InstallerLayoutError('the application directory electron-builder archives holds no file to count');
+  const appOutDir = archs.values().next().value;
+  const archive = archives.get(appOutDir);
+  if (archive === undefined) throw new InstallerLayoutError('electron-builder assembled the installer for an application directory it did not archive: there is no package to count');
+  const files = await count(archive);
+  if (files === 0) throw new InstallerLayoutError('the package electron-builder hands the installer holds no file to count');
   return files;
 }
 
@@ -335,9 +385,10 @@ export function readInstallerReceipt(path) {
 }
 
 /**
- * Wrap electron-builder's assembly of the NSIS script so that the section it
- * includes extracts straight into the installation directory and counts what
- * it extracted. Loading it twice wraps once.
+ * Wrap electron-builder's packing of the application and its assembly of the
+ * NSIS script so that the section the script includes extracts straight into
+ * the installation directory and is checked against the package that was
+ * packed. Loading it twice wraps once.
  *
  * @param {{builderEntry: string, receipt: string}} input `builderEntry` is electron-builder's CLI, whose dependencies are resolved the way its own requires are; `receipt` is written when a script was redirected
  * @returns {Function} the wrapper, installed as `NsisTarget.prototype.computeFinalScript`
@@ -351,10 +402,29 @@ export function installDirectExtraction({ builderEntry, receipt }) {
   const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js');
   const prototype = NsisTarget.prototype;
   if (typeof prototype[PATCHED] === 'function') return prototype[PATCHED];
+  // The package is counted off the archive the installer embeds: which archive each application directory was
+  // packed into is kept from what the packer itself hands back.
+  const archives = new Map();
+  const pack = prototype.buildAppPackage;
+  prototype.buildAppPackage = async function buildAppPackage(appOutDir, arch) {
+    const packed = await pack.call(this, appOutDir, arch);
+    archives.set(appOutDir, packed?.path);
+    return packed;
+  };
+  // Listed once: the uninstaller's script and the installer's are assembled against the same package.
+  const listed = new Map();
+  const count = async (archive) => {
+    let files = listed.get(archive);
+    if (files === undefined) {
+      files = await countArchiveFiles(archive, await require('builder-util').getPath7za());
+      listed.set(archive, files);
+    }
+    return files;
+  };
   const assemble = prototype.computeFinalScript;
   const wrapper = async function computeFinalScript(source, isInstaller, archs) {
     const script = await assemble.call(this, source, isInstaller, archs);
-    const archiveFiles = archiveFileCount(archs);
+    const archiveFiles = await archiveFileCount(archs, { archives, count });
     const redirected = withDirectExtraction(script, { templates, directory: dirname(receipt), archiveFiles });
     writeInstallerReceipt(receipt, { archiveFiles });
     return redirected;
