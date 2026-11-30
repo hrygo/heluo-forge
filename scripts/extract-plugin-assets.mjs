@@ -18,8 +18,12 @@
  *
  *   - The tag names an existing draft; this step never creates a Release and
  *     never touches a published one (`RELEASE_MISSING`, `RELEASE_PUBLISHED`).
- *   - The source asset is the single `.zip` on that draft (`SOURCE_ASSET_INVALID`):
- *     one employee package, no guessing between candidates.
+ *   - The employee package is named on the command line (`--source-asset`) and
+ *     must exist on that draft (`SOURCE_ASSET_INVALID`). Matching by extension
+ *     would silently pick another lane's archive the day one ships a `.zip`.
+ *   - Only the install unit and the optional engineering extension are exported
+ *     (`PACKAGE_UNEXPECTED`): the distribution boundary is a contract, and a
+ *     manifest row the plan does not cover must not become a public asset.
  *   - Every published tarball must be declared by the employee manifest that
  *     travels inside the same package, and its bytes must match that manifest's
  *     SHA-256 (`PACKAGE_INCOMPLETE`, `ASSET_DIGEST_MISMATCH`). A truncated or
@@ -35,11 +39,11 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/extract-plugin-assets.mjs --tag <v-semver> \
- *     --output <dir> [--repo <owner/name>] [--json]
+ *     --source-asset <asset-name> --output <dir> \
+ *     [--repo <owner/name>] [--json]
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
@@ -48,6 +52,9 @@ import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
 import { ASSET_NAME, GITHUB_API } from './upload-draft-release.mjs';
 
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
+export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
+/** What may become a standalone asset. Anything else stays inside the package. */
+export const EXPORTABLE_ENTRIES = Object.freeze([ENTERPRISE_ENTRY, ENGINEERING_ENTRY]);
 /** `<role>-plugin/<tarball>.tgz`: the layout the employee package builds. */
 export const PLUGIN_DIRECTORY = /^[a-z][a-z0-9-]*-plugin$/u;
 const TARBALL = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/u;
@@ -71,11 +78,12 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, output: undefined, repo: undefined, json: false };
+  const options = { tag: undefined, output: undefined, repo: undefined, sourceAsset: undefined, json: false };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--repo', 'repo'],
+    ['--source-asset', 'sourceAsset'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -94,7 +102,7 @@ export function parseArguments(argv) {
     // token lands in process listings and shell history.
     fail('BAD_ARGUMENT', `unknown argument ${argument}`);
   }
-  for (const [flag, key] of [['--tag', 'tag'], ['--output', 'output']]) {
+  for (const [flag, key] of [['--tag', 'tag'], ['--output', 'output'], ['--source-asset', 'sourceAsset']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
   }
   return options;
@@ -184,14 +192,17 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   return { findRelease, downloadAsset };
 }
 
-/** The single employee package on the draft: one `.zip`, so nothing is guessed. */
-export function sourceAssetOf(release) {
-  const candidates = (Array.isArray(release?.assets) ? release.assets : []).filter((asset) => typeof asset?.name === 'string' && asset.name.endsWith('.zip'));
+/** The employee package by name: the archive of another lane must never be read. */
+export function sourceAssetOf(release, name) {
+  if (typeof name !== 'string' || !ASSET_NAME.test(name)) {
+    fail('BAD_ARGUMENT', '--source-asset must be a plain asset name (ASCII letters, digits, dot, dash and underscore)');
+  }
+  const candidates = (Array.isArray(release?.assets) ? release.assets : []).filter((asset) => asset?.name === name);
   if (candidates.length === 0) {
-    fail('SOURCE_ASSET_INVALID', `the draft Release of ${release?.tag_name ?? 'the tag'} carries no employee package (no .zip asset)`);
+    fail('SOURCE_ASSET_INVALID', `the draft Release of ${release?.tag_name ?? 'the tag'} carries no ${name}`);
   }
   if (candidates.length > 1) {
-    fail('SOURCE_ASSET_INVALID', `the draft Release carries ${candidates.length} .zip assets; exactly one employee package is expected`);
+    fail('SOURCE_ASSET_INVALID', `the draft Release carries ${candidates.length} assets named ${name}`);
   }
   const asset = candidates[0];
   if (typeof asset.url !== 'string' || asset.url === '') fail('SOURCE_ASSET_INVALID', `${asset.name} has no download URL`);
@@ -233,24 +244,29 @@ export function declaredPluginTarballs(manifest) {
   if (!declared.some((entry) => entry.package === ENTERPRISE_ENTRY)) {
     fail('PACKAGE_INCOMPLETE', `the employee package carries no ${ENTERPRISE_ENTRY} install unit`);
   }
+  for (const entry of declared) {
+    if (!EXPORTABLE_ENTRIES.includes(entry.package)) {
+      fail('PACKAGE_UNEXPECTED', `${entry.package} is not a standalone asset of this release; expected ${EXPORTABLE_ENTRIES.join(' and ')}`);
+    }
+  }
   return declared;
 }
 
 /**
- * `output` must be absent or an empty directory: stale files would be uploaded
- * too. Checked before any request and created only once everything verified, so
- * a failed run leaves no directory behind.
+ * `output` must be absent. A directory that already exists — even an empty one —
+ * is someone else's: what it holds, or will hold, would be uploaded along with
+ * these assets. Checked before any request and created only when everything
+ * verified, so a failed run leaves no directory behind.
  */
 function checkOutput(output) {
   if (!existsSync(output)) return;
-  if (!statSync(output).isDirectory()) fail('OUTPUT_INVALID', 'the output path exists and is not a directory');
-  if (readdirSync(output).length > 0) fail('OUTPUT_EXISTS', 'the output directory is not empty; use a directory of its own');
+  fail('OUTPUT_EXISTS', 'the output path already exists; use a directory of its own');
 }
 
 /**
  * Publish the plugin tarballs of the draft's employee package into `output`.
  *
- * @param {{tag: string, output: string, token: string, repo: string,
+ * @param {{tag: string, output: string, token: string, repo: string, sourceAsset: string,
  *   fetchImpl?: typeof fetch, apiBase?: string}} input
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
@@ -281,7 +297,7 @@ export async function extractPluginAssets(input) {
   if (release.draft !== true) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; plugin assets are only published to a draft`);
   }
-  const source = sourceAssetOf(release);
+  const source = sourceAssetOf(release, input.sourceAsset);
   const archive = await github.downloadAsset(source.url, source.size);
 
   let entries;
@@ -321,18 +337,31 @@ export async function extractPluginAssets(input) {
     assets.push({ ...item, bytes: entry.content.length, digest });
   }
 
-  // Staged in a temporary directory and moved in only when every byte is
-  // verified: a failed run leaves no half-published file behind.
+  // The directory is built beside its destination and moved into place as one
+  // operation, so a failure part-way through cannot leave a partial set of
+  // assets behind. Staging beside the destination, not in the temporary
+  // directory, keeps the move on one filesystem.
+  //
   // Checked again just before writing: a path that appeared during the download
   // belongs to someone else and never shares a directory with these assets.
   checkOutput(output);
-  mkdirSync(output, { recursive: true });
-  const staging = mkdtempSync(join(tmpdir(), 'forge-plugin-assets-'));
+  const parent = dirname(output);
+  mkdirSync(parent, { recursive: true });
+  const staging = mkdtempSync(join(parent, `.${basename(output)}-`));
   try {
     for (const asset of assets) {
       writeFileSync(join(staging, asset.name), byPath.get(`${root}/${asset.path}`).content);
     }
-    for (const asset of assets) renameSync(join(staging, asset.name), join(output, asset.name));
+    try {
+      renameSync(staging, output);
+    } catch (error) {
+      // The path appeared while the package was read: it belongs to another
+      // writer, and their directory is never replaced.
+      if (error?.code === 'ENOTEMPTY' || error?.code === 'EEXIST') {
+        fail('OUTPUT_EXISTS', 'the output path appeared while the package was read; nothing was written');
+      }
+      throw error;
+    }
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,8 +34,10 @@ const TAG = 'v1.2.3';
 const API = 'https://api.github.test';
 const SCRIPT = fileURLToPath(new URL('../scripts/extract-plugin-assets.mjs', import.meta.url));
 
+const EMPLOYEE_ZIP = 'heluo-forge-employee-assets.zip';
 const ENTERPRISE_TARBALL = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
 const ENGINEERING_TARBALL = 'heluo-forge-engineering-0.1.0.tgz';
+const IAM_TARBALL = 'heluo-forge-iam-1.2.3-corp.1.tgz';
 const ENTERPRISE_BYTES = Buffer.from('enterprise plugin bytes\n');
 
 /** A failed run publishes nothing: the output is absent or empty. */
@@ -122,25 +124,29 @@ function fakeGitHub({ releases = [], faults = {} } = {}) {
   return { calls, fetchImpl, state };
 }
 
-function draftWith(archive, { draft = true } = {}) {
+function draftWith(archive, { draft = true, extraAssets = [] } = {}) {
   return {
     id: 7,
     tag_name: TAG,
     draft,
-    assets: [{ id: 42, name: 'heluo-forge-employee-assets.zip', size: archive.length, url: `${API}/repos/${REPO}/releases/assets/42`, bytes: archive }],
+    assets: [
+      { id: 42, name: EMPLOYEE_ZIP, size: archive.length, url: `${API}/repos/${REPO}/releases/assets/42`, bytes: archive },
+      ...extraAssets,
+    ],
   };
 }
 
 async function extract(overrides = {}) {
-  return extractPluginAssets({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, ...overrides });
+  return extractPluginAssets({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, sourceAsset: EMPLOYEE_ZIP, ...overrides });
 }
 
 test('arguments demand a tag and an output, and never take the token from the command line', () => {
-  assert.deepEqual(parseArguments(['--tag', TAG, '--output', 'out']).tag, TAG);
-  assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--json']).json, true);
-  assert.throws(() => parseArguments(['--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
-  assert.throws(() => parseArguments(['--tag', TAG]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
-  assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--token', TOKEN]), (error) => {
+  assert.deepEqual(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP]).tag, TAG);
+  assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP, '--json']).json, true);
+  assert.throws(() => parseArguments(['--output', 'out', '--source-asset', EMPLOYEE_ZIP]), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG, '--source-asset', EMPLOYEE_ZIP]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--source-asset is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP, '--token', TOKEN]), (error) => {
     assert.equal(error.code, 'BAD_ARGUMENT');
     // The value after an unknown flag must not be repeated back: it may be a token.
     assert.equal(error.message.includes(TOKEN), false);
@@ -148,24 +154,27 @@ test('arguments demand a tag and an output, and never take the token from the co
   });
 });
 
-test('exactly one employee package is the source, and one is never guessed', () => {
+test('the employee package is read by name, never by extension', () => {
   const release = (assets) => ({ tag_name: TAG, assets });
-  assert.deepEqual(
-    sourceAssetOf(release([{ name: 'bundle.zip', size: 10, url: 'https://api.github.test/x' }])).name,
-    'bundle.zip',
-  );
-  assert.throws(() => sourceAssetOf(release([])), (error) => error.code === 'SOURCE_ASSET_INVALID');
-  assert.throws(() => sourceAssetOf(release([{ name: 'a.zip', size: 1, url: 'u' }, { name: 'b.zip', size: 2, url: 'u' }])), (error) => {
+  const employee = { name: EMPLOYEE_ZIP, size: 10, url: 'https://api.github.test/x' };
+  const desktopArchive = { name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.zip', size: 20, url: 'https://api.github.test/y' };
+
+  assert.deepEqual(sourceAssetOf(release([employee]), EMPLOYEE_ZIP).name, EMPLOYEE_ZIP);
+  // Another lane's archive may be on the draft; it is not the employee package.
+  assert.deepEqual(sourceAssetOf(release([desktopArchive, employee]), EMPLOYEE_ZIP).name, EMPLOYEE_ZIP);
+  assert.throws(() => sourceAssetOf(release([desktopArchive]), EMPLOYEE_ZIP), (error) => error.code === 'SOURCE_ASSET_INVALID');
+  assert.throws(() => sourceAssetOf(release([employee, employee]), EMPLOYEE_ZIP), (error) => {
     assert.equal(error.code, 'SOURCE_ASSET_INVALID');
-    assert.match(error.message, /2 \.zip assets/u);
+    assert.match(error.message, /2 assets named/u);
     return true;
   });
-  assert.throws(() => sourceAssetOf(release([{ name: 'a.zip', size: 0, url: 'u' }])), (error) => error.code === 'SOURCE_ASSET_INVALID');
-  assert.throws(() => sourceAssetOf(release([{ name: 'a.zip', size: 1, url: '' }])), (error) => error.code === 'SOURCE_ASSET_INVALID');
+  assert.throws(() => sourceAssetOf(release([{ ...employee, size: 0 }]), EMPLOYEE_ZIP), (error) => error.code === 'SOURCE_ASSET_INVALID');
+  assert.throws(() => sourceAssetOf(release([{ ...employee, url: '' }]), EMPLOYEE_ZIP), (error) => error.code === 'SOURCE_ASSET_INVALID');
   assert.throws(
-    () => sourceAssetOf(release([{ name: 'a.zip', size: 129 * 1024 * 1024, url: 'u' }])),
+    () => sourceAssetOf(release([{ ...employee, size: 129 * 1024 * 1024 }]), EMPLOYEE_ZIP),
     (error) => error.code === 'ARCHIVE_TOO_LARGE',
   );
+  assert.throws(() => sourceAssetOf(release([employee]), '../etc/passwd'), (error) => error.code === 'BAD_ARGUMENT');
 });
 
 test('a tarball is published only where the employee manifest declares it', () => {
@@ -193,6 +202,24 @@ test('a tarball is published only where the employee manifest declares it', () =
   });
   // No install unit at all: nothing here may be published.
   broken({ schema: 'heluo-employee-package/1', packages: [{ file: `engineering-plugin/${ENGINEERING_TARBALL}`, name: '@heluo/forge-engineering', sha256: 'a'.repeat(64) }] });
+});
+
+test('a package outside the distribution boundary is not exported', async (t) => {
+  const root = directory(t);
+  const iamBytes = Buffer.from('iam plugin bytes\n');
+  const iam = {
+    role: 'enterprise',
+    name: '@heluo/forge-iam',
+    version: '1.2.3-corp.1',
+    file: `enterprise-plugin/${IAM_TARBALL}`,
+    sha256: sha256(iamBytes),
+  };
+  const { bytes } = employeePackage(t, { packages: packagesOf({ engineering: iam }), bytes: { [IAM_TARBALL]: iamBytes } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_UNEXPECTED', /@heluo\/forge-iam is not a standalone asset/u);
+  assert.equal(publishesNothing(output), true);
 });
 
 test('the install unit is republished byte for byte, as the manifest declares it', async (t) => {
@@ -229,6 +256,33 @@ test('the neutral engineering extension is published when the package carries it
 
   const result = await extract({ output: join(root, 'upload'), fetchImpl: github.fetchImpl });
   assert.deepEqual(result.assets.map((asset) => asset.name).sort(), [ENGINEERING_TARBALL, ENTERPRISE_TARBALL].sort());
+});
+
+test('the output directory is committed whole and nothing is staged beside it afterwards', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await extract({ output, fetchImpl: github.fetchImpl });
+
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
+  assert.deepEqual(readdirSync(join(output, '..')).filter((name) => name.startsWith('.upload-')), []);
+  assert.deepEqual(readdirSync(output).filter((name) => name.endsWith('.tmp')), []);
+});
+
+test('an output path that already exists is refused, empty or not', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+
+  for (const [name, fill] of [['empty', false], ['filled', true]]) {
+    const output = join(root, `upload-${name}`);
+    mkdirSync(output);
+    if (fill) writeFileSync(join(output, 'stale.tgz'), 'stale');
+    const github = fakeGitHub({ releases: [draftWith(bytes)] });
+    await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'OUTPUT_EXISTS');
+    assert.deepEqual(readdirSync(output), fill ? ['stale.tgz'] : [], 'the directory was replaced');
+  }
 });
 
 test('a download that does not match the declared size is refused', async (t) => {
@@ -350,7 +404,7 @@ test('the token never reaches an error message', async (t) => {
 
 test('the command line refuses a branch dispatch and prints the receipt', (t) => {
   const root = directory(t);
-  const branch = spawnSync(process.execPath, [SCRIPT, '--tag', TAG, '--output', join(root, 'upload'), '--repo', REPO], {
+  const branch = spawnSync(process.execPath, [SCRIPT, '--tag', TAG, '--output', join(root, 'upload'), '--repo', REPO, '--source-asset', EMPLOYEE_ZIP], {
     encoding: 'utf8',
     env: { ...process.env, GH_TOKEN: '' },
   });

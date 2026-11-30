@@ -141,6 +141,9 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      # The employee lane names its archive after its output directory
+      # (`heluo-forge-employee-assets`); the asset is read by this exact name so
+      # that another lane's archive is never mistaken for the employee package.
       - name: Extract the install unit from the employee package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,6 +151,7 @@ jobs:
           node scripts/extract-plugin-assets.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
+            --source-asset heluo-forge-employee-assets.zip \
             --output "$RUNNER_TEMP/upload" \
             --json
       - name: Attach the install unit to the draft Release
