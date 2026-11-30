@@ -85,7 +85,13 @@ export function parseArguments(argv) {
       options.json = true;
       continue;
     }
-    fail('BAD_ARGUMENT', `unknown argument ${SAFE_TEXT(argument)}`);
+    // Never echo the argument: a token pasted as an argument (or as `--token=…`)
+    // would then sit in the terminal and in the CI log. Only the option's own
+    // name is safe to repeat, and a value passed positionally is not.
+    const name = /^--[A-Za-z][A-Za-z0-9-]*/u.exec(argument)?.[0];
+    fail('BAD_ARGUMENT', name === undefined
+      ? 'unexpected positional argument (the value is not echoed: it may be a credential)'
+      : `unknown option ${name} (the value is not echoed: it may be a credential)`);
   }
   const rawKeep = String(options.keep).trim();
   if (!/^\d+$/u.test(rawKeep)) fail('BAD_ARGUMENT', '--keep must be a whole number');

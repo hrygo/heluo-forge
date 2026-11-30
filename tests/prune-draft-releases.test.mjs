@@ -97,7 +97,7 @@ test('--keep 0 is refused, because the newest draft is never removed', () => {
 });
 
 test('an unknown flag and a missing value are refused', () => {
-  assert.throws(() => parseArguments(['--applyy']), (error) => error.code === 'BAD_ARGUMENT' && /unknown argument/u.test(error.message));
+  assert.throws(() => parseArguments(['--applyy']), (error) => error.code === 'BAD_ARGUMENT' && /unknown option --applyy/u.test(error.message));
   assert.throws(() => parseArguments(['--keep']), (error) => error.code === 'BAD_ARGUMENT' && /requires a value/u.test(error.message));
   assert.throws(() => parseArguments(['--repo', 'not-a-repo']), (error) => error.code === 'BAD_ARGUMENT');
 });
@@ -260,6 +260,21 @@ test('the target is read after the kept set, so a publication during those reads
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(state.deleted, []);
   assert.equal(receipt.failed.some((entry) => entry.reason === 'no longer a draft'), true);
+});
+
+test('a token mistyped as an argument is not echoed back', () => {
+  // The three ways a credential can reach the argument list by mistake.
+  const token = 'example-token-value-not-a-credential';
+  for (const argv of [[token], [`--token=${token}`], ['--repo', 'owner/name', '--token', token]]) {
+    assert.throws(() => parseArguments(argv), (error) => {
+      assert.equal(error.code, 'BAD_ARGUMENT');
+      assert.equal(error.message.includes(token), false, `argv ${JSON.stringify(argv)} echoed the token`);
+      assert.match(error.message, /not echoed/u);
+      return true;
+    });
+  }
+  // The option name itself is safe and stays useful for the operator.
+  assert.throws(() => parseArguments(['--keep', '2', '--tokn', 'x']), (error) => /unknown option --tokn/u.test(error.message));
 });
 
 test('a token that cannot be a header value is refused before any request', async (t) => {
