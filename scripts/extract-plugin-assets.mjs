@@ -512,7 +512,8 @@ export function readTarballPackage(bytes, { prefix = 'package/' } = {}) {
       offset = next;
       continue;
     }
-    const name = paxPath ?? `${readString(345, 155)}${readString(0, 100)}`;
+    // `./x` and `x` are the same entry to an extractor, so they are the same here.
+    const name = (paxPath ?? `${readString(345, 155)}${readString(0, 100)}`).replace(/^\.\//u, '');
     paxPath = undefined;
     if ((type === '0' || type === '') && name === `${prefix}package.json`) manifests.push(body);
     offset = next;

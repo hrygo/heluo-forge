@@ -496,7 +496,19 @@ export async function uploadDraftRelease(input) {
     // The snapshot read after the uploads, not the one from before them: an asset
     // attached by that upload must not be a pruning candidate.
     const stale = afterUpload.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
-    for (const item of stale) {
+    for (const [index, item] of stale.entries()) {
+      if (index > 0) {
+        // Each removal is another window: the set being pruned must still be the
+        // set this run read, or the next delete could hit a re-enabled extension.
+        const between = await github.getRelease(release.id);
+        if (between.draft !== true) {
+          fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the stale tarballs were removed; ${stale.length - index} were left`);
+        }
+        const swapped = describeSourceProblem(between.assets, input);
+        if (swapped !== null) {
+          fail('SOURCE_ASSET_MISMATCH', `${swapped}; ${stale.length - index} stale tarball(s) were left in place`);
+        }
+      }
       const removed = await github.deleteAsset(item.id);
       if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
     }

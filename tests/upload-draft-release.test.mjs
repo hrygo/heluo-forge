@@ -661,6 +661,38 @@ test('pruning works from the fresh snapshot when a stale tarball disappears', as
   ]);
 });
 
+test('a package swapped between two prunings leaves the rest in place', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const staleOne = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const staleTwo = { id: 12, name: 'heluo-forge-engineering-0.0.9.tgz', size: 9 };
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, staleOne, staleTwo] }],
+  });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // The first removal frees the name; then the employee package is replaced.
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') {
+      deletes += 1;
+      const response = await github.fetchImpl(url, init);
+      if (deletes === 1) {
+        const release = github.state.releases[0];
+        release.assets = release.assets.filter((asset) => asset.id !== 42).concat({ id: 77, name: employee.name, size: 9 });
+      }
+      return response;
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name, pruneTarballs: true }),
+    'SOURCE_ASSET_MISMATCH',
+    /were left in place/u,
+  );
+  assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 12), true, 'pruning continued past the swap');
+});
+
 test('a Release published before the final check ends the run without a rollback', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });

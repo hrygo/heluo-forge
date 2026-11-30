@@ -554,6 +554,24 @@ test('a tarball carrying a GNU long-name entry is refused', (t) => {
   assert.throws(() => readTarballPackage(gzipSync(mutated)), (error) => error.code === 'TARBALL_INVALID' && /carries a L entry/u.test(error.message));
 });
 
+test('a manifest repeated under ./ is still a duplicate', (t) => {
+  // `./package/package.json` and `package/package.json` are the same entry to an
+  // extractor; counting only the literal path would miss the second copy.
+  const honest = gunzipSync(tarballOf(ENTERPRISE_ENTRY));
+  const entry = Buffer.from(honest.subarray(0, 1024));
+  const name = './package/package.json';
+  entry.fill(0, 0, 100);
+  entry.write(name, 0, 'utf8');
+  // Recompute the header checksum, or the entry is invalid for another reason.
+  entry.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const byte of entry.subarray(0, 512)) sum += byte;
+  entry.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'latin1');
+  const doubled = gzipSync(Buffer.concat([honest.subarray(0, honest.length - 1024), entry, Buffer.alloc(1024)]));
+
+  assert.throws(() => readTarballPackage(doubled), (error) => error.code === 'TARBALL_INVALID' && /2 entries/u.test(error.message));
+});
+
 test('a package without the employee manifest publishes nothing', async (t) => {
   const root = directory(t);
   const name = 'heluo-forge-employee-assets';
