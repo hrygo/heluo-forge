@@ -1621,7 +1621,7 @@ test('header-unsafety follows the transport, not a stricter local rule (issue #1
   }
 });
 
-test('catalogue requests keep the host attribution headers untouched (issue #198)', async t => {
+test('catalogue requests keep host attribution headers and add only the admission marker (issue #198)', async t => {
   let capturedInit;
   const f = fixture({
     requestHeaders: async () => ({ 'user-agent': 'deepseek-harness/1.2.3', 'x-trace': 'one' }),
@@ -1634,11 +1634,16 @@ test('catalogue requests keep the host attribution headers untouched (issue #198
   await f.runtime.ready;
   // The client never rewrites User-Agent and adds no identity header to the
   // catalogue: dual-factor is scoped to inference calls pending gateway
-  // written confirmation (issue #198).
+  // written confirmation (issue #198). The admission marker applies to every
+  // gateway request (issue #557).
   assert.equal(capturedInit.headers['user-agent'], 'deepseek-harness/1.2.3');
   assert.equal(capturedInit.headers['x-trace'], 'one');
+  assert.equal(capturedInit.headers['X-Heluo-Client'], 'heluo-forge-dsh/1');
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
+  assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
+  assert.equal(capturedInit.headers['x-deepseek-harness-compact'], undefined);
+  assert.equal(capturedInit.headers['x-deepseek-harness-user-id'], undefined);
   // The stored key and any IAM token never reach a view surface.
   assert.equal(JSON.stringify(f.runtime.getView()).includes('synthetic-only'), false);
 });
@@ -1703,13 +1708,51 @@ test('the runtime forwards the attachment service and header hook to the adapter
   await f.runtime.ready;
   assert.equal(received.length, 1);
   assert.equal(received[0].resolveAttachments(), store);
-  assert.equal(received[0].prepareHeaders({}, { a: '1' }).a, '1');
-  // Absent seams stay absent: the factory decides, not a placeholder function.
+  assert.equal(new Headers(received[0].prepareHeaders({}, { a: '1' })).get('a'), '1');
+  // The enterprise wrapper is part of the managed route, not the caller's hook:
+  // it is installed even when the host supplies none, so the gateway still sees
+  // the admission marker (issue #557).
   const plain = fixture({ createAdapter: async options => { received.push(options); return adapter(options); } });
   t.after(() => plain.runtime.dispose());
   await plain.runtime.ready;
   assert.equal('resolveAttachments' in received.at(-1), false);
-  assert.equal('prepareHeaders' in received.at(-1), false);
+  const headers = new Headers(received.at(-1).prepareHeaders({ sessionId: 'session-1' }, {}));
+  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
+});
+
+test('inference requests merge the enterprise header set after the host hook (issue #557)', async t => {
+  const received = [];
+  const adapter = () => ({
+    providerInfo: id => ({ id, name: '企业模型' }),
+    listModels: async () => [],
+    resolveModel: async (provider, model) => ({ provider, id: model, name: model }),
+    prepareCall: async (provider, model) => ({ model: { provider, id: model }, stream: () => (async function* () { })() }),
+    stream: () => (async function* () { })(),
+  });
+  const f = fixture({
+    prepareHeaders: (request, headers) => { headers.set('x-host-hook', 'one'); return headers; },
+    createAdapter: async options => { received.push(options); return adapter(); },
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const prepare = received.at(-1).prepareHeaders;
+  const headers = new Headers(prepare({ sessionId: 'session-1', purpose: 'compaction' }, new Headers()));
+  assert.equal(headers.get('x-host-hook'), 'one');
+  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-deepseek-harness-compact'), '1');
+  assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
+  // Native triggers stay triggers: no session and no compaction means no header.
+  const ordinary = new Headers(prepare({}, new Headers()));
+  assert.equal(ordinary.get('x-deepseek-harness-session-id'), null);
+  assert.equal(ordinary.get('x-deepseek-harness-compact'), null);
+  // Signed out: the audit identity disappears, the admission marker stays.
+  f.change({ state: 'signed-out', principal: null });
+  const signedOut = new Headers(prepare({ sessionId: 'session-1' }, new Headers()));
+  assert.equal(signedOut.get('x-deepseek-harness-user-id'), null);
+  assert.equal(signedOut.get('x-heluo-client'), 'heluo-forge-dsh/1');
 });
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {
