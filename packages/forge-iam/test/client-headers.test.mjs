@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CLIENT_IDENTIFIER,
+  applyEnterpriseHeaders,
+  createEnterprisePrepareHeaders,
+} from '../src/managed-models.mjs';
+
+test('the admission marker is fixed and sent on every managed request', () => {
+  assert.equal(CLIENT_IDENTIFIER, 'heluo-forge-dsh/1');
+  assert.equal(new Headers(applyEnterpriseHeaders(undefined, undefined, undefined)).get('x-heluo-client'), CLIENT_IDENTIFIER);
+  assert.equal(new Headers(applyEnterpriseHeaders({}, {}, 'person-a')).get('x-heluo-client'), CLIENT_IDENTIFIER);
+});
+
+test('the session header follows the host session id and nothing else', () => {
+  const withString = new Headers(applyEnterpriseHeaders({}, { sessionId: 'session-1' }, undefined));
+  assert.equal(withString.get('x-deepseek-harness-session-id'), 'session-1');
+  const withNumber = new Headers(applyEnterpriseHeaders({}, { sessionId: 42 }, undefined));
+  assert.equal(withNumber.get('x-deepseek-harness-session-id'), '42');
+  for (const absent of [undefined, null, '']) {
+    const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: absent }, undefined));
+    assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+  }
+});
+
+test('the compact header is set only for compaction requests', () => {
+  assert.equal(new Headers(applyEnterpriseHeaders({}, { purpose: 'compaction' }, undefined)).get('x-deepseek-harness-compact'), '1');
+  assert.equal(new Headers(applyEnterpriseHeaders({}, { purpose: 'chat' }, undefined)).get('x-deepseek-harness-compact'), null);
+  assert.equal(new Headers(applyEnterpriseHeaders({}, {}, undefined)).get('x-deepseek-harness-compact'), null);
+});
+
+test('the user header carries the IAM subject that is available at request time', () => {
+  assert.equal(new Headers(applyEnterpriseHeaders({}, {}, 'person-a')).get('x-deepseek-harness-user-id'), 'person-a');
+  for (const absent of [undefined, null, '']) {
+    const headers = new Headers(applyEnterpriseHeaders({}, {}, absent));
+    assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+  }
+});
+
+test('the enterprise wrapper applies after the host hook and keeps a Headers result', () => {
+  const host = (request, headers) => {
+    headers.set('x-host-hook', 'one');
+    return headers;
+  };
+  const prepare = createEnterprisePrepareHeaders(host, () => 'person-a');
+  const headers = prepare({ sessionId: 'session-1' }, new Headers());
+  assert.ok(headers instanceof Headers);
+  assert.equal(headers.get('x-host-hook'), 'one');
+  assert.equal(headers.get('x-heluo-client'), CLIENT_IDENTIFIER);
+  assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
+});
+
+test('a host hook that returns a plain record cannot drop the enterprise headers', () => {
+  const prepare = createEnterprisePrepareHeaders(() => ({ 'x-host-hook': 'one' }), () => undefined);
+  const headers = new Headers(prepare({ purpose: 'compaction' }, new Headers()));
+  assert.equal(headers.get('x-host-hook'), 'one');
+  assert.equal(headers.get('x-heluo-client'), CLIENT_IDENTIFIER);
+  assert.equal(headers.get('x-deepseek-harness-compact'), '1');
+  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+});
+test('values the transport cannot send are omitted instead of failing the request', () => {
+  const dirty = new Headers(applyEnterpriseHeaders({}, { sessionId: 'bad\nvalue' }, 'bad\nvalue'));
+  assert.equal(dirty.get('x-deepseek-harness-session-id'), null);
+  assert.equal(dirty.get('x-deepseek-harness-user-id'), null);
+  const nonAscii = new Headers(applyEnterpriseHeaders({}, { sessionId: '会话' }, '张三'));
+  assert.equal(nonAscii.get('x-deepseek-harness-session-id'), null);
+  assert.equal(nonAscii.get('x-deepseek-harness-user-id'), null);
+  const padded = new Headers(applyEnterpriseHeaders({}, {}, '  person-a  '));
+  assert.equal(padded.get('x-deepseek-harness-user-id'), 'person-a');
+});
+
+test('only string or numeric session ids are accepted', () => {
+  for (const value of [{}, [], true, Symbol('x')]) {
+    const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: value }, undefined));
+    assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+  }
+  assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 0 }, undefined)).get('x-deepseek-harness-session-id'), '0');
+});

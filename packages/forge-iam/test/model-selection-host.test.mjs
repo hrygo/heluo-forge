@@ -410,8 +410,9 @@ test('apply hands the enterprise adapter a live attachments binding and the requ
   assert.equal(options[0].resolveAttachments(), undefined);
   // The header hook reaches the host waterfall with this call's metadata and
   // returns what the waterfall produced.
-  const returned = options[0].prepareHeaders({ provider: 'enterprise', model: 'corp-model' }, { 'x-base': 'one' });
+  const returned = new Headers(options[0].prepareHeaders({ provider: 'enterprise', model: 'corp-model' }, { 'x-base': 'one' }));
   assert.equal(headerEvents.at(-1).event, 'llm-pi-ai/request-headers');
   assert.equal(headerEvents.at(-1).headers['x-base'], 'one');
-  assert.equal(returned['x-hooked'], 'one');
+  assert.equal(returned.get('x-hooked'), 'one');
+  assert.equal(returned.get('x-heluo-client'), 'heluo-forge-dsh/1');
 });

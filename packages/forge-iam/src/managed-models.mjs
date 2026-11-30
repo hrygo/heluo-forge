@@ -47,6 +47,65 @@ export {
   pickDefaultModel,
 };
 
+/**
+ * Enterprise admission marker sent on every gateway request. Fixed, exact-match
+ * value: it names the client generation, not the product version, so an upgrade
+ * never forces a gateway rule change.
+ */
+export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
+const CLIENT_HEADER = 'X-Heluo-Client';
+const SESSION_HEADER = 'x-deepseek-harness-session-id';
+const COMPACT_HEADER = 'x-deepseek-harness-compact';
+const USER_HEADER = 'x-deepseek-harness-user-id';
+// Header values the transport can actually send: visible ASCII without control
+// characters. A value outside it is omitted rather than allowed to fail the
+// whole request with an undici header error (the credential path has the same
+// fail-local rule). Values are trimmed because HTTP trims field values anyway.
+const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
+function headerValue(value) {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
+}
+
+/**
+ * Keep the native request-header design and fill its values the enterprise way.
+ * The header names, triggers and semantics are the host's (session id only when
+ * the caller has one, compact only for compaction); only the admission marker
+ * and the user identity are enterprise-owned. Always returns a `Headers` so the
+ * pi-ai adapter can append attribution headers to it.
+ * @param {Headers | Record<string, string> | undefined} headers
+ * @param {{ sessionId?: unknown, purpose?: unknown } | undefined} request
+ * @param {string | undefined} userId IAM subject for audit only; omitted when absent.
+ * @returns {Headers}
+ */
+export function applyEnterpriseHeaders(headers, request, userId) {
+  const outgoing = headers instanceof Headers ? headers : new Headers(headers ?? undefined);
+  outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
+  const rawSessionId = request?.sessionId;
+  const sessionId = typeof rawSessionId === 'string' || typeof rawSessionId === 'number' ? headerValue(String(rawSessionId)) : undefined;
+  if (sessionId !== undefined) outgoing.set(SESSION_HEADER, sessionId);
+  if (request?.purpose === 'compaction') outgoing.set(COMPACT_HEADER, '1');
+  const user = headerValue(userId);
+  if (user !== undefined) outgoing.set(USER_HEADER, user);
+  return outgoing;
+}
+
+/**
+ * Wrap the host's header hook so enterprise headers are applied last: a plugin
+ * listener cannot drop the admission marker or the audit fields. The wrapper is
+ * installed even when the host supplies no hook, because the managed route —
+ * not the caller — owns the headers its gateway requires.
+ * @param {((request: object, headers: Headers) => Headers) | undefined} prepareHeaders
+ * @param {() => string | undefined} resolveUserId
+ */
+export function createEnterprisePrepareHeaders(prepareHeaders, resolveUserId) {
+  return (request, headers) => applyEnterpriseHeaders(
+    prepareHeaders === undefined ? headers : prepareHeaders(request, headers),
+    request, resolveUserId(),
+  );
+}
+
 export const MESSAGES = Object.freeze({
   IAM_GATEWAY_URL_INVALID: IAM_GATEWAY_URL_INVALID_MESSAGE,
   ENTERPRISE_MODEL_CATALOG_INVALID: '网关返回的模型列表无法识别，请联系管理员检查网关。',
@@ -1253,8 +1312,14 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
 
       let directory;
       try {
-        // The gateway contract scopes the second factor to inference requests.
-        const headers = await requestHeaders();
+        // The gateway contract scopes the second factor to inference requests;
+        // the catalogue still carries the admission marker, and no IAM identity
+        // header (issue #198).
+        const hostHeaders = await requestHeaders();
+        const headers = {
+          ...(hostHeaders instanceof Headers ? Object.fromEntries(hostHeaders) : hostHeaders ?? {}),
+          [CLIENT_HEADER]: CLIENT_IDENTIFIER,
+        };
         if (settings) await settings.verify();
         current();
         directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers);
@@ -1562,6 +1627,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     catch { if (!disposed) { lease.abort(); cancelRetry(); markFailed('ENTERPRISE_MODELS_UNAVAILABLE'); publish(); } }
   })();
   async function buildAdapter(connection, entries) {
+    // The managed route owns the headers its gateway requires, so the wrapper is
+    // installed even for a host hook that is absent or returns a plain record.
+    const enterprisePrepareHeaders = createEnterprisePrepareHeaders(prepareHeaders, () => {
+      let view;
+      try { view = iam.getView?.(); } catch { view = undefined; }
+      return view?.state === 'ready' ? view.principal ?? undefined : undefined;
+    });
     return createAdapter({
       host,
       config: { ...config, managedModels: { baseURL: connection.baseURL, models: entries } },
@@ -1571,7 +1643,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         ? undefined : resolveIamToken,
       resolveKey: createKeyResolver(connection),
       ...resolveAttachments === undefined ? {} : { resolveAttachments },
-      ...prepareHeaders === undefined ? {} : { prepareHeaders },
+      prepareHeaders: enterprisePrepareHeaders,
     });
   }
   /**
