@@ -660,7 +660,7 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
   assert.deepEqual(read, stockTemplates());
 });
 
-test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘；脚本里没有锚点时即停且不落盘（正反向）', (t) => {
+test('脚本改写：只把安装脚本的 section include 换成副本的绝对路径，副本落盘，路径里的美元符号原样写入；脚本里没有锚点时即停且不落盘（正反向）', (t) => {
   const templates = stockTemplateDir(t);
   const directory = join(temp(t), 'adapted');
   const script = withDirectExtraction(stockTemplates().installer, { templates, directory, archiveFiles: 5850 });
@@ -675,6 +675,14 @@ test('脚本改写：只把安装脚本的 section include 换成副本的绝对
   const counter = join(directory, 'count-files.nsh');
   assert.equal(script.endsWith(`!ifndef BUILD_UNINSTALLER\n!include "${counter}"\n!endif\n`), true, 'the function is included at the end, for the installer only');
   assert.equal(readFileSync(counter, 'utf8'), countFilesScript(), 'as this module writes it');
+
+  // The path reaches the script as it is: a directory whose name carries what `String.replace` reads as a
+  // replacement marker (`$&`, `$$`, `` $` ``, `$'`) must arrive unchanged, in both of the includes.
+  const marked = join(temp(t), "out $& $$ $` $' end");
+  const markedScript = withDirectExtraction(stockTemplates().installer, { templates, directory: marked, archiveFiles: 5850 });
+  assert.equal(markedScript.includes(`!include "${join(marked, 'installSection.nsh')}"`), true, 'the section include carries the directory as it is');
+  assert.equal(markedScript.endsWith(`!ifndef BUILD_UNINSTALLER\n!include "${join(marked, 'count-files.nsh')}"\n!endif\n`), true, 'and so does the include of the function');
+  assert.equal(existsSync(join(marked, 'installSection.nsh')), true, 'the copy is where the script looks for it');
 
   const untouched = join(temp(t), 'untouched');
   assert.throws(() => withDirectExtraction('Name "no installer here"', { templates, directory: untouched, archiveFiles: 5850 }), (error) => error instanceof TemplateChangedError && error.message.includes('the NSIS script'));
