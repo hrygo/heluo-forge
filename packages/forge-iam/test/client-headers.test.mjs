@@ -134,3 +134,10 @@ test('a hook returning a non-record falls back to the incoming headers', () => {
   assert.equal(outgoing.get('x-host'), 'one');
   assert.equal(outgoing.get('x-heluo-client'), CLIENT_IDENTIFIER);
 });
+
+test('a hook returning header pairs is preserved', () => {
+  const prepare = createEnterprisePrepareHeaders(() => [['x-host', 'one']], () => undefined);
+  const outgoing = new Headers(prepare({}, new Headers()));
+  assert.equal(outgoing.get('x-host'), 'one');
+  assert.equal(outgoing.get('x-heluo-client'), CLIENT_IDENTIFIER);
+});

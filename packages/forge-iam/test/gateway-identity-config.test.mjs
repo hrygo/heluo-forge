@@ -66,7 +66,7 @@ test('header names and consumer type must be HTTP tokens', () => {
 
 test('configured identity headers cannot shadow fixed enterprise headers', () => {
   for (const name of ['x-heluo-client', 'x-deepseek-harness-session-id',
-    'x-deepseek-harness-compact', 'x-deepseek-harness-user-id', 'x-dsh-auth-token', 'x-api-key']) {
+    'x-deepseek-harness-compact', 'x-deepseek-harness-user-id', 'x-dsh-auth-token', 'x-api-key', 'authorization']) {
     assert.equal('issues' in validateConfig({ iamTokenHeader: name }), true, `iamTokenHeader ${name}`);
     assert.equal('issues' in validateConfig({ consumerTypeHeader: name }), true, `consumerTypeHeader ${name}`);
   }

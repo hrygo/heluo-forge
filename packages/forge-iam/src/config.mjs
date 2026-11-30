@@ -1,6 +1,6 @@
 import { validateManagedModels } from './model-options.mjs';
 import { parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
-import { ENTERPRISE_HEADERS, LEGACY_AUTH_HEADERS } from './header-contract.mjs';
+import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 
 // RFC 7230 token: the only shape accepted for a header name, a header value and
 // a claim name. A field-value may legally carry obs-text and separators, so this
@@ -230,7 +230,7 @@ export function validateConfig(input) {
   // The transport writes the identity fields after the enterprise header set;
   // a configured name that shadows it would replace the fixed admission marker
   // or put a token into the audit field. Reject the configuration up front.
-  const reserved = new Map([...ENTERPRISE_HEADERS, ...LEGACY_AUTH_HEADERS].map(name => [name.toLowerCase(), name]));
+  const reserved = new Map(RESERVED_REQUEST_HEADERS.map(name => [name.toLowerCase(), name]));
   for (const key of ['iamTokenHeader', 'consumerTypeHeader']) {
     const configured = value[key];
     if (typeof configured !== 'string') continue;

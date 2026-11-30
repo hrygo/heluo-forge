@@ -8,6 +8,7 @@ import {
   COMPACT_HEADER,
   USER_HEADER,
   LEGACY_AUTH_HEADERS,
+  AUTHORIZATION_HEADER,
   headerValue,
   sessionHeaderValue,
   normalizeHeaders,
@@ -1333,7 +1334,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // different casing or a configured header name.
         hostHeaders.delete(DEFAULT_IAM_TOKEN_HEADER);
         hostHeaders.delete(DEFAULT_CONSUMER_TYPE_HEADER);
-        hostHeaders.delete('authorization');
+        hostHeaders.delete(AUTHORIZATION_HEADER);
         if (config?.iamTokenHeader) hostHeaders.delete(config.iamTokenHeader);
         if (config?.consumerTypeHeader) hostHeaders.delete(config.consumerTypeHeader);
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
