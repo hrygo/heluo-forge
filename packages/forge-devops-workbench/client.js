@@ -339,7 +339,7 @@ ${CFG_CSS}`;
       status: {
         loading: '正在加载 DOP 工作台数据...',
         configMissingTitle: '未配置 DOP 服务地址',
-        configMissingDesc: '请设置环境变量 HELUO_DOP_BASE_URL，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。',
+        configMissingDesc: '请设置环境变量 FORGE_DEVOPS_DOP_ENDPOINT，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。',
         unauthorizedTitle: '尚未登录企业账号',
         unauthorizedDesc: '请先前往「设置 → 企业账号」完成统一认证登录，然后刷新状态。',
         unauthorizedSignInGuide: '请依次进入「设置 → 企业账号」完成企业账号登录，完成后点击「刷新状态」。',
@@ -369,7 +369,7 @@ ${CFG_CSS}`;
       status: {
         loading: 'Loading DOP Workbench...',
         configMissingTitle: 'DOP Base URL Required',
-        configMissingDesc: 'Set HELUO_DOP_BASE_URL or save your DOP service URL (apiBaseUrl) in Connection Settings below.',
+        configMissingDesc: 'Set FORGE_DEVOPS_DOP_ENDPOINT or save your DOP service URL (apiBaseUrl) in Connection Settings below.',
         unauthorizedTitle: 'Sign-In Required',
         unauthorizedDesc: 'Please sign in under Settings → Enterprise Account (IAM), then click Refresh Status.',
         unauthorizedSignInGuide: 'Open Settings → Enterprise Account to complete corporate sign-in, then click Refresh Status.',
@@ -1436,7 +1436,7 @@ ${CFG_CSS}`;
           setOkMsg(
             res?.inheritedApiBaseUrl
               ? `已清除本机覆写，恢复为继承地址 (${res.inheritedApiBaseUrl})`
-              : '已清除本机覆写（如需切换内网，请填写地址或设置 HELUO_DOP_BASE_URL）',
+              : '已清除本机覆写（如需切换内网，请填写地址或设置 FORGE_DEVOPS_DOP_ENDPOINT）',
           );
           if (typeof onSaved === 'function') await onSaved(res);
         } catch (e) {
@@ -1449,7 +1449,7 @@ ${CFG_CSS}`;
       const sourceLabel = (() => {
         if (configSource === 'local-override') return '本机覆写';
         if (configSource === 'plugin-config') return '企业包预置';
-        if (configSource === 'env') return `环境变量 (${inheritedEnvKey || 'HELUO_DOP_BASE_URL'})`;
+        if (configSource === 'env') return `环境变量 (${inheritedEnvKey || 'FORGE_DEVOPS_DOP_ENDPOINT'})`;
         return '未配置';
       })();
 
@@ -1487,7 +1487,7 @@ ${CFG_CSS}`;
                 value: apiBaseUrl,
                 onChange: (e) => setApiBaseUrl(e.target.value),
               }),
-              h('span', { className: 'heluo-wb-cfg-hint' }, '公版默认不内置内网域名；内网可通过企业私版预置、环境变量 HELUO_DOP_BASE_URL（或 FORGE_DEVOPS_DOP_ENDPOINT）自动生效，也可在此保存热切换'),
+              h('span', { className: 'heluo-wb-cfg-hint' }, '公版默认不内置内网域名；内网可通过企业私版预置、环境变量 FORGE_DEVOPS_DOP_ENDPOINT 自动生效，也可在此保存热切换'),
             ),
             h(
               'div',

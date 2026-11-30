@@ -241,7 +241,7 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
   // 运行时 3 层内网切换：env -> local-override (https://dop.corp.example) -> resetToDefault 回退到 env
   const svcFromEnv = createWorkbenchService({
     baseConfig: validateConfig({}),
-    envConfig: { apiBaseUrl: baseUrl, matchedEnvKey: 'HELUO_DOP_BASE_URL' },
+    envConfig: { apiBaseUrl: baseUrl, matchedEnvKey: 'FORGE_DEVOPS_DOP_ENDPOINT' },
     getIam: () => ({
       getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
       getAccessToken: async () => 'mock-dop-token',
@@ -252,7 +252,7 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
 
   const envCfgInit = svcFromEnv.getRuntimeConfig();
   assert.equal(envCfgInit.configSource, 'env');
-  assert.equal(envCfgInit.inheritedEnvKey, 'HELUO_DOP_BASE_URL');
+  assert.equal(envCfgInit.inheritedEnvKey, 'FORGE_DEVOPS_DOP_ENDPOINT');
   assert.equal(envCfgInit.config.apiBaseUrl, baseUrl);
 
   const updatedCfg = await svcFromEnv.updateRuntimeConfig({ apiBaseUrl: 'https://dop.corp.example' });

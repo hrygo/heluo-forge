@@ -11,4 +11,4 @@
 - 认证方式统一自动复用「企业账号（IAM）」。公版默认不含企业内网域名，切换内网环境支持三种快捷方式（优先级由高到低）：
   1. 在插件详情页下方「连接配置」或工作台右上角「⚙ 定制 → 连接设置」填写 `apiBaseUrl`（示例 `https://dop.corp.example`）并保存热生效；
   2. 由企业私版发布配置直接注入 `apiBaseUrl`；
-  3. 设置系统环境变量 `HELUO_DOP_BASE_URL`（或复用 `@heluo/forge-devops` 的 `FORGE_DEVOPS_DOP_ENDPOINT`），重启后自动生效。
+  3. 设置系统环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`（直接复用 `@heluo/forge-devops` 的端点配置；超时可复用 `FORGE_DEVOPS_TIMEOUT_MS`），重启后自动生效。

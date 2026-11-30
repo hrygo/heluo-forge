@@ -4,14 +4,14 @@
  * 严格遵循零内置 Mock 与纯 IAM 统一认证红线：
  *   1. 公版仅保留脱敏占位符（PLACEHOLDER_API_BASE_URL），绝不硬编码任何真实企业内网域名；
  *   2. 认证方式固定为企业账号（IAM），拒绝任何 mock/credential/分队/明文凭据字段；
- *   3. 支持 3 层内网快速切换：本机连接配置覆写 > 插件配置 (apiBaseUrl) > 环境变量 (HELUO_DOP_BASE_URL / FORGE_DEVOPS_DOP_ENDPOINT)。
+ *   3. 支持 3 层内网快速切换：本机连接配置覆写 > 插件配置 (apiBaseUrl) > 环境变量 (FORGE_DEVOPS_DOP_ENDPOINT / FORGE_DEVOPS_TIMEOUT_MS)。
  */
 
 export const PLACEHOLDER_API_BASE_URL = 'https://dop.corp.example';
 
 export const ENV_KEYS = Object.freeze({
-  apiBaseUrl: Object.freeze(['HELUO_DOP_BASE_URL', 'FORGE_DEVOPS_DOP_ENDPOINT']),
-  requestTimeoutMs: Object.freeze(['HELUO_DOP_TIMEOUT_MS']),
+  apiBaseUrl: Object.freeze(['FORGE_DEVOPS_DOP_ENDPOINT']),
+  requestTimeoutMs: Object.freeze(['FORGE_DEVOPS_TIMEOUT_MS']),
 });
 
 export const CONFIG_FIELDS = Object.freeze([
@@ -174,8 +174,8 @@ export function validateConfig(raw) {
 export const normalizeConfig = validateConfig;
 
 /**
- * 从环境变量按优先级解析 DOP 工作台连接配置（HELUO_DOP_BASE_URL > FORGE_DEVOPS_DOP_ENDPOINT），
- * 用于企业内网一键切换，格式不合法的环境变量不盲用。
+ * 从环境变量解析 DOP 工作台连接配置（直接复用 @heluo/forge-devops 的 FORGE_DEVOPS_DOP_ENDPOINT / FORGE_DEVOPS_TIMEOUT_MS），
+ * 用于企业内网统一切换，格式不合法的环境变量不盲用。
  *
  * @param {Record<string, string | undefined>} [env]
  */

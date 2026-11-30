@@ -69,29 +69,23 @@ test('config: rejects unsafe schemes, userinfo, query/hash, and out-of-range tim
   assert.ok('issues' in Config['~standard'].validate({ requestTimeoutMs: 1000.5 }));
 });
 
-test('resolveEnvConfig prioritizes HELUO_DOP_BASE_URL over FORGE_DEVOPS_DOP_ENDPOINT and ignores invalid values', () => {
-  const preferred = resolveEnvConfig({
-    HELUO_DOP_BASE_URL: 'https://dop.corp.example/',
-    FORGE_DEVOPS_DOP_ENDPOINT: 'https://legacy.corp.example',
-    HELUO_DOP_TIMEOUT_MS: '15000',
+test('resolveEnvConfig reuses FORGE_DEVOPS_DOP_ENDPOINT and FORGE_DEVOPS_TIMEOUT_MS and ignores invalid values', () => {
+  const valid = resolveEnvConfig({
+    FORGE_DEVOPS_DOP_ENDPOINT: 'https://dop.corp.example/',
+    FORGE_DEVOPS_TIMEOUT_MS: '15000',
   });
-  assert.equal(preferred.apiBaseUrl, 'https://dop.corp.example');
-  assert.equal(preferred.matchedEnvKey, 'HELUO_DOP_BASE_URL');
-  assert.equal(preferred.requestTimeoutMs, 15000);
-
-  const fallback = resolveEnvConfig({
-    FORGE_DEVOPS_DOP_ENDPOINT: 'https://legacy.corp.example/',
-  });
-  assert.equal(fallback.apiBaseUrl, 'https://legacy.corp.example');
-  assert.equal(fallback.matchedEnvKey, 'FORGE_DEVOPS_DOP_ENDPOINT');
+  assert.equal(valid.apiBaseUrl, 'https://dop.corp.example');
+  assert.equal(valid.matchedEnvKey, 'FORGE_DEVOPS_DOP_ENDPOINT');
+  assert.equal(valid.requestTimeoutMs, 15000);
+  assert.deepEqual(valid.matchedEnvKeys, ['FORGE_DEVOPS_DOP_ENDPOINT', 'FORGE_DEVOPS_TIMEOUT_MS']);
 
   const invalid = resolveEnvConfig({
-    HELUO_DOP_BASE_URL: 'javascript:alert(1)',
-    HELUO_DOP_TIMEOUT_MS: '999999',
+    FORGE_DEVOPS_DOP_ENDPOINT: 'javascript:alert(1)',
+    FORGE_DEVOPS_TIMEOUT_MS: '999999',
   });
   assert.equal(invalid.apiBaseUrl, '');
   assert.equal(invalid.requestTimeoutMs, undefined);
-  assert.deepEqual(invalid.invalidEnvKeys, ['HELUO_DOP_BASE_URL', 'HELUO_DOP_TIMEOUT_MS']);
+  assert.deepEqual(invalid.invalidEnvKeys, ['FORGE_DEVOPS_DOP_ENDPOINT', 'FORGE_DEVOPS_TIMEOUT_MS']);
 });
 
 test('runtime-config: persists only apiBaseUrl and requestTimeoutMs and strips credentialRef/token/squadId', (t) => {

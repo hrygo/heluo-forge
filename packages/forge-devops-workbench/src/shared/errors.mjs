@@ -20,7 +20,7 @@ export const ERROR_CODES = Object.freeze({
 });
 
 const SAFE_MESSAGES = Object.freeze({
-  [ERROR_CODES.CONFIG_MISSING]: '未配置 DOP 服务地址 apiBaseUrl，请填写地址或设置 HELUO_DOP_BASE_URL 后重试',
+  [ERROR_CODES.CONFIG_MISSING]: '未配置 DOP 服务地址 apiBaseUrl，请填写地址或设置 FORGE_DEVOPS_DOP_ENDPOINT 后重试',
   [ERROR_CODES.UNAUTHORIZED]: '尚未登录企业账号或 IAM 会话已过期，请登录后重试',
   [ERROR_CODES.UPSTREAM_AUTH_DENIED]: 'DOP 认证凭据已失效（HTTP 403），请前往企业账号重新登录后重试',
   [ERROR_CODES.RMP_SSO_EXCHANGE_FAILED]: 'RMP 单点换票失败或令牌已失效，请重新登录后重试',
