@@ -362,6 +362,12 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     rejected(RELEASE_BUNDLE.replace('permissions:\n  contents: write\n', 'permissions:\n  contents: read\n'), /permissions must be exactly one entry/);
     // A PR or branch trigger lets any pushed commit reach the write grant.
     rejected(RELEASE_BUNDLE.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n  pull_request:\n'), /may only trigger/);
+    // Anything else under the dispatch is a trigger or a grant in disguise.
+    rejected(RELEASE_BUNDLE.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n    schedule:\n      - cron: \'0 0 * * *\'\n'), /may only trigger/);
+    // Inputs are part of the dispatch, not a second trigger: a rebuild needs the
+    // private build number and must still be admitted.
+    write(root, path, RELEASE_BUNDLE.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n    inputs:\n      corp:\n        default: \'1\'\n'));
+    assert.deepEqual(checkRepo(root).errors, []);
     rejected(RELEASE_BUNDLE.replace("    tags: ['v*']\n", '    branches: [main]\n'), /may only trigger/);
     // A checkout that keeps the token in the git config exposes it to every later step.
     rejected(RELEASE_BUNDLE.replace('          persist-credentials: false\n', ''), /persist-credentials: false/);

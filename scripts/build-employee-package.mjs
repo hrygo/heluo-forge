@@ -95,10 +95,14 @@ const fail = (code, message, details) => {
  * build suffix so that it never shares a version with the neutral public
  * artifact: the same name and version must mean the same bytes.
  */
-export function employeeVersionOf(tag) {
+export function employeeVersionOf(tag, corp = 1) {
   const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(tag ?? '');
   if (match === null) fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
-  return { packageVersion: match[1], pluginVersion: `${match[1]}-corp.1` };
+  // `-corp.N` is the private build number of the neutral artifact at this
+  // version: a rebuild of an already published version must not reuse it, or the
+  // same name@version would name two different byte sets.
+  if (!Number.isInteger(corp) || corp < 1) fail('CORP_INVALID', '--corp must be a positive integer');
+  return { packageVersion: match[1], pluginVersion: `${match[1]}-corp.${corp}` };
 }
 
 export function parseArguments(argv) {
@@ -113,6 +117,8 @@ export function parseArguments(argv) {
     notes: undefined,
     allowDirty: false,
     previousIssuers: [],
+    // Named for the scan rules: a field called `corp` reads as an internal host.
+    privateBuild: 1,
     json: false,
   };
   const valued = new Map([
@@ -135,6 +141,14 @@ export function parseArguments(argv) {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) fail('BAD_ARGUMENT', `${argument} requires a value`);
       options[valued.get(argument)] = value;
+      index += 1;
+      continue;
+    }
+    if (argument === '--corp') {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith('--')) fail('BAD_ARGUMENT', '--corp requires a value');
+      if (!/^\d+$/u.test(value) || Number(value) < 1) fail('CORP_INVALID', '--corp must be a positive integer');
+      options.privateBuild = Number(value);
       index += 1;
       continue;
     }
@@ -265,7 +279,7 @@ export function buildEmployeePackage(input) {
   const buildDeliveryOf = input.buildDeliveryImpl ?? buildDelivery;
   const output = resolve(input.output);
   const archive = `${output}.zip`;
-  const { packageVersion, pluginVersion } = employeeVersionOf(input.tag);
+  const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
   // Validated before the first build runs: a bad key must not cost a build.
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];

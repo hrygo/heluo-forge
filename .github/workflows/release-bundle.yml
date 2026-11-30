@@ -33,6 +33,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      private_build:
+        description: '企业私版构建号；重建已发布的同一版本时提高，默认 1'
+        required: false
+        default: '1'
 
 permissions:
   contents: write
@@ -69,6 +74,7 @@ jobs:
         env:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
+          PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
           HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
@@ -90,6 +96,7 @@ jobs:
           fi
           options=()
           if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
+          if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --config-from-env \

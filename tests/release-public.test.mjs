@@ -102,11 +102,11 @@ function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow 
   return tree;
 }
 
-function taggedTree(t, options = {}) {
+function taggedTree(t, options = {}, tag = `v${VERSION}`) {
   const tree = licensedTree(t, options);
   git(tree.root, ['init', '-q']);
   commitAll(tree.root, 'fixture release tree');
-  git(tree.root, ['tag', `v${VERSION}`]);
+  git(tree.root, ['tag', tag]);
   return tree;
 }
 
@@ -162,6 +162,34 @@ function toolTree(t, { omit } = {}) {
   }
   return root;
 }
+
+test('every package in the artifact carries the version the tag names', (t) => {
+  // The source packages say 0.1.0 and the tag says 2.5.0: the artifact must say
+  // 2.5.0 everywhere, so name@version identifies one release and not a frozen
+  // placeholder that later tags reuse for different bytes.
+  const tree = taggedTree(t, {}, 'v2.5.0');
+  const release = buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag: 'v2.5.0', license: 'Apache-2.0', includeSource: false });
+
+  assert.equal(release.version, '2.5.0');
+  const manifest = JSON.parse(readFileSync(release.manifest, 'utf8'));
+  assert.equal(manifest.entry.version, '2.5.0');
+
+  const shipped = new Map();
+  for (const entry of readBundleEntries(release.tarball, { withContent: true })) {
+    const match = /^(?:node_modules\/((?:@[^/]+\/)?[^/]+))?\/?package\.json$/u.exec(entry.path);
+    if (match === null) continue;
+    shipped.set(match[1] ?? manifest.entry.name, JSON.parse(String(entry.content)).version);
+  }
+  assert.equal(shipped.size > 1, true, 'the fixture artifact ships no dependency to check');
+  for (const [name, version] of shipped) assert.equal(version, '2.5.0', `${name} kept ${version}`);
+
+  // The sidecar records the same version for the entry and every member, or the
+  // artifact would fail its own verifier.
+  const sidecar = JSON.parse(readFileSync(join(release.output, 'bundle-manifest.json'), 'utf8'));
+  assert.equal(sidecar.entry.version, '2.5.0');
+  for (const [name, version] of Object.entries(sidecar.members ?? {})) assert.equal(version, '2.5.0', `${name} kept ${version}`);
+  assert.equal(Object.keys(sidecar.members ?? {}).length > 1, true, 'the sidecar records no dependency');
+});
 
 test('builds a configuration-neutral public release from a tagged checkout', (t) => {
   const tree = taggedTree(t);

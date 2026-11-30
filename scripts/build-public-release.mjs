@@ -64,6 +64,15 @@ function assertCleanTag(root, { tag, allowDirty }) {
   return { commit, tag: tag ?? null, dirty: status !== '', git: true };
 }
 
+/**
+ * The release version a tag names, without the leading `v`.
+ */
+export function versionOfTag(tag) {
+  const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(tag ?? '');
+  if (match === null) fail('TAG_INVALID', `tag must be v<semver>, for example v1.2.3`);
+  return match[1];
+}
+
 function licenseOf(manifest) {
   const license = typeof manifest?.license === 'string' ? manifest.license.trim() : '';
   return license === '' || license === 'UNLICENSED' ? undefined : license;
@@ -216,7 +225,12 @@ export function buildPublicRelease(input) {
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
     const bundleDirectory = join(staging, 'artifact');
-    const built = buildBundle({ root, entry: input.entry, destination: bundleDirectory });
+    // The tag names the release; every package in the artifact carries that one
+    // version (CORP-DSH-PLAN-026 §7), so a member's name@version never means two
+    // different byte sets across releases. Without a tag (the fallback path) the
+    // source versions are kept as they are.
+    const releaseVersion = input.tag === undefined ? undefined : versionOfTag(input.tag);
+    const built = buildBundle({ root, entry: input.entry, destination: bundleDirectory, version: releaseVersion });
     // Windows runners join with backslashes; extracting the name must survive
     // either separator or the whole absolute path becomes the "name" and the
     // rename below joins it into a nonexistent destination.
@@ -259,7 +273,7 @@ export function buildPublicRelease(input) {
 
     let source = null;
     if (gitState.git && input.includeSource !== false) {
-      const archive = createReleaseSource({ root, version: rootManifest.version, destination: staging });
+      const archive = createReleaseSource({ root, version: releaseVersion ?? rootManifest.version, destination: staging });
       // Read the bytes the archive actually holds rather than re-deriving the file
       // list: the gate below must judge what would be published.
       const sourceProblems = scanReleaseFiles(

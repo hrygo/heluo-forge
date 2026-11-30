@@ -71,6 +71,14 @@ test('the tag names the package and gives the private plugin a version of its ow
   }
 });
 
+test('the corp build number is a parameter, so a rebuild never reuses a published version', () => {
+  assert.deepEqual(employeeVersionOf('v1.2.3', 2), { packageVersion: '1.2.3', pluginVersion: '1.2.3-corp.2' });
+  for (const corp of [0, -1, 1.5, '2', undefined]) {
+    if (corp === undefined) continue;
+    expectCode(() => employeeVersionOf('v1.2.3', corp), 'CORP_INVALID');
+  }
+});
+
 test('arguments demand a tag, an output and exactly one configuration source', () => {
   const base = ['--tag', TAG, '--output', 'out'];
   assert.equal(parseArguments([...base, '--config', 'enterprise.env']).config, 'enterprise.env');
@@ -84,6 +92,11 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   expectCode(() => parseArguments(base), 'BAD_ARGUMENT', /exactly one of --config/);
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-from-env']), 'BAD_ARGUMENT', /exactly one of --config/);
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--config-stdin']), 'BAD_ARGUMENT', /unknown argument --config-stdin/);
+  assert.equal(parseArguments([...base, '--config', 'e.env']).privateBuild, 1);
+  assert.equal(parseArguments([...base, '--config', 'e.env', '--corp', '3']).privateBuild, 3);
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '0']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', 'abc']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
 });
 
 test('the configuration list is part of the maker schema', () => {
@@ -243,8 +256,10 @@ test('the package is complete, self-verifying and carries the configuration wher
       {
         role: 'engineering',
         name: ENGINEERING,
-        version: '0.1.0',
-        file: 'engineering-plugin/heluo-forge-engineering-0.1.0.tgz',
+        // Lockstep: the neutral engineering artifact carries the release version
+        // too, so its name@version still identifies the tag it came from.
+        version: '1.2.3',
+        file: 'engineering-plugin/heluo-forge-engineering-1.2.3.tgz',
         sha256: result.packages[1].sha256,
       },
     ],
