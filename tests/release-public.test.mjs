@@ -163,6 +163,26 @@ function toolTree(t, { omit } = {}) {
   return root;
 }
 
+test('a tag that npm could not publish is refused', (t) => {
+  // Leading zeros and empty prerelease identifiers are not SemVer 2.0.0, and the
+  // version now reaches every package.json in the artifact.
+  // `v1.2.3-rc..1` cannot be a git tag at all, so it is covered where the rule
+  // lives (tests/release-support.test.mjs).
+  for (const tag of ['v01.2.3', 'v1.02.3', 'v1.2.03', 'v1.2.3-01', 'v1.2.3-']) {
+    const tree = taggedTree(t, {}, tag);
+    expectCode(
+      () => buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag, license: 'Apache-2.0', includeSource: false }),
+      'TAG_INVALID',
+    );
+  }
+  // The valid shapes still pass, including a numeric identifier that is just 0.
+  for (const tag of ['v0.0.1', 'v1.2.3-rc.1', 'v1.2.3-0', 'v1.2.3-rc.0.1']) {
+    const tree = taggedTree(t, {}, tag);
+    const release = buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: join(temp(t, 'forge-tag-'), 'release'), tag, license: 'Apache-2.0', includeSource: false });
+    assert.equal(release.version, tag.slice(1));
+  }
+});
+
 test('a tag carrying the private build suffix is refused', (t) => {
   // `1.2.3-corp.1` is the private build of the neutral version 1.2.3. A public
   // release tagged that way would put the private name on neutral bytes, and the

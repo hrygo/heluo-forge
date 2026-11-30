@@ -101,7 +101,9 @@ export function employeeVersionOf(tag, corp = 1) {
   // `-corp.N` is the private build number of the neutral artifact at this
   // version: a rebuild of an already published version must not reuse it, or the
   // same name@version would name two different byte sets.
-  if (!Number.isInteger(corp) || corp < 1) fail('CORP_INVALID', '--corp must be a positive integer');
+  // isSafeInteger, not isInteger: 9007199254740993 rounds to the same Number as
+  // 9007199254740992, so two different build numbers would name one version.
+  if (!Number.isSafeInteger(corp) || corp < 1) fail('CORP_INVALID', '--corp must be a positive integer');
   return { packageVersion: version, pluginVersion: `${version}-corp.${corp}` };
 }
 
@@ -147,7 +149,7 @@ export function parseArguments(argv) {
     if (argument === '--corp') {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) fail('BAD_ARGUMENT', '--corp requires a value');
-      if (!/^\d+$/u.test(value) || Number(value) < 1) fail('CORP_INVALID', '--corp must be a positive integer');
+      if (!/^\d+$/u.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) fail('CORP_INVALID', '--corp must be a positive integer');
       options.privateBuild = Number(value);
       index += 1;
       continue;

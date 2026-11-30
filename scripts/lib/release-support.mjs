@@ -67,9 +67,15 @@ const ALLOW_MARKER = 'security-scan: allow';
  * artifact with the private namespace, so the same name@version could then mean
  * two different byte sets.
  */
-export const RELEASE_TAG = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u;
+// Strict SemVer 2.0.0 on the version part: no leading zeros in the numeric parts,
+// and a prerelease is dot-separated identifiers that are never empty. A tag that
+// npm could not publish must not become the version of every package in the
+// artifact.
+export const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/u;
 /** The private build suffix: `<version>-corp.<n>`, the only place that name shape may appear. */
 const PRIVATE_SUFFIX = /-corp\./u;
+/** A numeric prerelease identifier carries no leading zero (SemVer 2.0.0 rule 9). */
+const LEADING_ZERO = /(?:^|\.)0\d/u;
 
 /**
  * @param {string} tag
@@ -81,7 +87,11 @@ const PRIVATE_SUFFIX = /-corp\./u;
 export function versionFromTag(tag) {
   const match = RELEASE_TAG.exec(tag ?? '');
   if (match === null) return null;
-  return PRIVATE_SUFFIX.test(match[1]) ? null : match[1];
+  const version = match[1];
+  if (PRIVATE_SUFFIX.test(version)) return null;
+  const prerelease = version.slice(version.indexOf('-') + 1);
+  if (version.includes('-') && LEADING_ZERO.test(prerelease)) return null;
+  return version;
 }
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');

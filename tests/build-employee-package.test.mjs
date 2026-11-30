@@ -80,8 +80,7 @@ test('the tag names the package and gives the private plugin a version of its ow
 
 test('the corp build number is a parameter, so a rebuild never reuses a published version', () => {
   assert.deepEqual(employeeVersionOf('v1.2.3', 2), { packageVersion: '1.2.3', pluginVersion: '1.2.3-corp.2' });
-  for (const corp of [0, -1, 1.5, '2', undefined]) {
-    if (corp === undefined) continue;
+  for (const corp of [0, -1, 1.5, '2', 2 ** 53, 2 ** 53 + 1]) {
     expectCode(() => employeeVersionOf('v1.2.3', corp), 'CORP_INVALID');
   }
 });
@@ -103,6 +102,10 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   assert.equal(parseArguments([...base, '--config', 'e.env', '--corp', '3']).privateBuild, 3);
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '0']), 'CORP_INVALID');
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', 'abc']), 'CORP_INVALID');
+  // 9007199254740993 rounds to 9007199254740992 as a Number: refusing it keeps two
+  // build numbers from naming one version.
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '9007199254740993']), 'CORP_INVALID');
+  expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp', '99999999999999999999']), 'CORP_INVALID');
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
 });
 
