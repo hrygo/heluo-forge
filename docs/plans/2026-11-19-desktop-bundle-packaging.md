@@ -172,7 +172,7 @@
 
 仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。
 
-现状：`release-bundle` 已自 `v0.1.1` 起完成远端实测（含 `release-bundle` 环境进入、Secrets 读取、草稿创建与资产上传校验），后续 tag 已接入 `desktop-mac`（arm64 `.zip`）与 `desktop-windows`（x64 NSIS `.exe`）草稿构建；`plugin` 作业（企业底座插件 tgz 独立资产，见第 11 条）与 `scripts/extract-plugin-assets.mjs` 已就位：提取按资产名选定员工包并核对包内 `tag`，上传以 `--expect-release-id`、`--expect-source-asset-id` 与 `--expect-source-asset-name` 绑定提取时的草稿与员工包资产，并以 `--prune-tarballs` 清掉本轮不再导出的 tgz；配套离线用例提取 22 条、上传 16 条。该作业尚未在 tag 上远端实测。工作流窄例外条件由 `tests/check-repo.test.mjs` 断言。桌面安装包的独立 `.sha256` 校验产物与目标终端实测仍待后续完善。
+现状：`release-bundle` 已自 `v0.1.1` 起完成远端实测（含 `release-bundle` 环境进入、Secrets 读取、草稿创建与资产上传校验），后续 tag 已接入 `desktop-mac`（arm64 `.zip`）与 `desktop-windows`（x64 NSIS `.exe`）草稿构建；`plugin` 作业（企业底座插件 tgz 独立资产，见第 11 条）与 `scripts/extract-plugin-assets.mjs` 已就位：提取按资产名选定员工包并核对包内 `tag`，上传以 `--expect-release-id`、`--expect-source-asset-id` 与 `--expect-source-asset-name` 绑定提取时的草稿与员工包资产，并以 `--prune-tarballs` 清掉本轮不再导出的 tgz（只认 `heluo-forge-enterprise-*` 与 `heluo-forge-engineering-*`，其他 tgz 不动），上传后在回读中再次核对员工包，换包则删除本次所挂资产并失败；配套离线用例提取 23 条、上传 17 条。该作业尚未在 tag 上远端实测。工作流窄例外条件由 `tests/check-repo.test.mjs` 断言。桌面安装包的独立 `.sha256` 校验产物与目标终端实测仍待后续完善。
 
 ### 4.1 P0 前置验证（G0）
 

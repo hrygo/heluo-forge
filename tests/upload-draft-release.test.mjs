@@ -262,6 +262,8 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
       { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 },
       { id: 12, name: 'heluo-forge-employee-assets.zip', size: 9 },
       { id: 13, name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', size: 9 },
+      // Someone else's tarball: not named after a package this job installs.
+      { id: 15, name: 'release-tools-1.0.0.tgz', size: 9 },
       { id: 14, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 9 },
     ],
   };
@@ -277,6 +279,7 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
   assert.deepEqual(pruned.state.releases[0].assets.map((asset) => asset.name), [
     'heluo-forge-employee-assets.zip',
     'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg',
+    'release-tools-1.0.0.tgz',
     'heluo-forge-enterprise-1.2.3-corp.1.tgz',
   ]);
 
@@ -284,7 +287,38 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
   const plain = fakeGitHub({ releases: [structuredClone(draft)] });
   await run(plain, dir);
   assert.equal(plain.of('DELETE', /\/assets\/11$/u).length, 0);
-  assert.equal(plain.state.releases[0].assets.length, 4);
+  assert.equal(plain.state.releases[0].assets.length, 5);
+});
+
+test('a package swapped while the assets upload is detected and rolled back', async (t) => {
+  const draft = (assets) => ({ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets });
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [draft([employee])] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // The maintainer swaps the employee package right after the upload lands.
+  let swapped = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!swapped && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      swapped = true;
+      const release = github.state.releases[0];
+      release.assets = release.assets.filter((asset) => asset.id !== 42);
+      release.assets.push({ id: 77, name: 'heluo-forge-employee-assets.zip', size: 9 });
+    }
+    return response;
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
+    'SOURCE_ASSET_MISMATCH',
+    /no longer carries employee package asset 42.*removed/u,
+  );
+  assert.deepEqual(
+    github.state.releases[0].assets.map((asset) => asset.name),
+    ['heluo-forge-employee-assets.zip'],
+    'the assets attached by the failed run must be removed',
+  );
 });
 
 test('the source asset is bound by name as well as by id', async (t) => {

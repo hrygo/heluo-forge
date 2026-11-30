@@ -42,6 +42,12 @@ import { fileURLToPath } from 'node:url';
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
 export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+/**
+ * The tarballs this job owns: they are named after the package they install.
+ * Pruning never claims a `.tgz` outside this shape, so a tarball someone else
+ * attached to the draft stays.
+ */
+export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const PER_PAGE = 100;
@@ -271,6 +277,31 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
  *   name?: string, notes?: string, fetchImpl?: typeof fetch, apiBase?: string}} input
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
+/**
+ * Whether the draft still carries the employee package this run read, under the
+ * name it read it from. `null` means it does.
+ *
+ * Checked before the first write and again after the read-back: a package
+ * replaced in that window would leave these assets beside a different build.
+ */
+function describeSourceProblem(assets, input) {
+  if (input.expectSourceAssetId === undefined && input.expectSourceAssetName === undefined) return null;
+  const list = Array.isArray(assets) ? assets : [];
+  const byId = input.expectSourceAssetId === undefined ? undefined : list.find((asset) => asset?.id === input.expectSourceAssetId);
+  if (input.expectSourceAssetId !== undefined && byId === undefined) {
+    return `the draft no longer carries employee package asset ${input.expectSourceAssetId}; the extracted files are stale`;
+  }
+  if (input.expectSourceAssetName === undefined) return null;
+  const byName = list.filter((asset) => asset?.name === input.expectSourceAssetName);
+  if (byName.length !== 1) {
+    return `the draft carries ${byName.length} assets named ${input.expectSourceAssetName}; exactly one employee package is expected`;
+  }
+  if (byId !== undefined && byName[0].id !== byId.id) {
+    return `asset ${input.expectSourceAssetName} is ${byName[0].id}, the extracted one was ${byId.id}; the employee package was replaced`;
+  }
+  return null;
+}
+
 export async function uploadDraftRelease(input) {
   if (typeof input.tag !== 'string' || !TAG.test(input.tag)) {
     fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
@@ -306,24 +337,16 @@ export async function uploadDraftRelease(input) {
       fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
     }
   }
-  if (input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined) {
-    // The draft is the same, its employee package may not be: the extracted
-    // files belong to the package that was read, so that exact asset must still
-    // be on the draft, under that name.
-    const assets = Array.isArray(release?.assets) ? release.assets : [];
-    const byId = input.expectSourceAssetId === undefined ? undefined : assets.find((asset) => asset?.id === input.expectSourceAssetId);
-    const byName = input.expectSourceAssetName === undefined ? undefined : assets.filter((asset) => asset?.name === input.expectSourceAssetName);
-    if (release === null || byId === undefined && input.expectSourceAssetId !== undefined) {
-      fail('SOURCE_ASSET_MISMATCH', `the draft no longer carries employee package asset ${input.expectSourceAssetId}; the extracted files are stale`);
+  // A draft created here cannot be the one the files were read from. When the
+  // caller names its source package, that draft must still exist; the check runs
+  // again on the read-back, after the uploads.
+  if (release === null) {
+    if (input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined) {
+      fail('SOURCE_ASSET_MISMATCH', 'the draft no longer exists; the files were read from it');
     }
-    if (input.expectSourceAssetName !== undefined) {
-      if (byName.length !== 1) {
-        fail('SOURCE_ASSET_MISMATCH', `the draft carries ${byName.length} assets named ${input.expectSourceAssetName}; exactly one employee package is expected`);
-      }
-      if (byId !== undefined && byName[0].id !== byId.id) {
-        fail('SOURCE_ASSET_MISMATCH', `asset ${input.expectSourceAssetName} is ${byName[0].id}, the extracted one was ${byId.id}; the employee package was replaced`);
-      }
-    }
+  } else {
+    const sourceProblem = describeSourceProblem(release.assets, input);
+    if (sourceProblem !== null) fail('SOURCE_ASSET_MISMATCH', sourceProblem);
   }
   if (release === null) {
     await github.requireTag(input.tag);
@@ -342,7 +365,7 @@ export async function uploadDraftRelease(input) {
     // current package no longer carries must not stay on offer. Runs only after
     // every upload succeeded, so a failed run never removes the good copy.
     const keep = new Set(assets.map((asset) => asset.name));
-    const stale = release.assets.filter((item) => typeof item.name === 'string' && item.name.endsWith('.tgz') && !keep.has(item.name));
+    const stale = release.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
     for (const item of stale) {
       const removed = await github.deleteAsset(item.id);
       if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
@@ -352,6 +375,17 @@ export async function uploadDraftRelease(input) {
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const after = await github.getRelease(release.id);
+  // The same check again, now on what the Release holds after the uploads: a
+  // package swapped in that window must not end up next to these assets.
+  const drifted = describeSourceProblem(after.assets, input);
+  if (drifted !== null) {
+    for (const asset of assets) {
+      for (const item of after.assets.filter((entry) => entry.name === asset.name)) {
+        await github.deleteAsset(item.id);
+      }
+    }
+    fail('SOURCE_ASSET_MISMATCH', `${drifted} (the assets this run attached were removed)`);
+  }
   const problems = [];
   for (const asset of assets) {
     const attached = after.assets.filter((item) => item.name === asset.name);

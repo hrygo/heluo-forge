@@ -109,7 +109,9 @@ function fakeGitHub({ releases = [], faults = {} } = {}) {
   const state = { releases: releases.map((release) => ({ assets: [], ...release })) };
   const calls = [];
   const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
-  const releaseAsset = (id) => state.releases.flatMap((release) => release.assets.map((asset) => ({ ...asset, id }))).find((asset) => asset.id === id);
+  // The id comes from the asset, never from the request: a lookup for an id no
+  // asset carries must miss, or the tests would not notice a wrong download.
+  const releaseAsset = (id) => state.releases.flatMap((release) => release.assets).find((asset) => asset.id === id);
 
   const fetchImpl = async (url, init = {}) => {
     const parsed = new URL(url);
@@ -317,6 +319,33 @@ test('a failed commit leaves no partial set and the same path can be retried', (
   writeFileSync(join(staging, 'b.tgz'), 'b');
   commitStagedAssets(output, staging, ['a.tgz', 'b.tgz']);
   assert.deepEqual(readdirSync(output), ['a.tgz', 'b.tgz']);
+});
+
+test('the employee package is downloaded by its own asset id, wherever it sits', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  // The employee package is last: an id-insensitive download would fetch the
+  // first asset and fail on the archive, not on the choice.
+  const decoy = {
+    id: 43,
+    name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.zip',
+    size: 4,
+    url: `${API}/repos/${REPO}/releases/assets/43`,
+    bytes: Buffer.from('junk'),
+  };
+  const github = fakeGitHub({ releases: [draftWith(bytes, { extraAssets: [decoy] })] });
+  github.state.releases[0].assets.reverse();
+  const output = join(root, 'upload');
+
+  await extract({ output, fetchImpl: github.fetchImpl });
+  assert.deepEqual(readdirSync(output), [ENTERPRISE_TARBALL]);
+  assert.ok(github.calls.some((call) => call.path.endsWith('/assets/42')), 'the employee asset id was not requested');
+
+  // An id no asset carries is a miss, not a hit on whatever came first.
+  const missing = fakeGitHub({ releases: [draftWith(bytes)] });
+  missing.state.releases[0].assets[0] = { ...missing.state.releases[0].assets[0], id: 99 };
+  await rejects(extract({ output: join(root, 'second'), fetchImpl: missing.fetchImpl }), 'ASSET_DOWNLOAD_FAILED', /HTTP 404/u);
+  assert.equal(existsSync(join(root, 'second')), false);
 });
 
 test('a download that does not match the declared size is refused', async (t) => {
