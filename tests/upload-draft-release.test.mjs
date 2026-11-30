@@ -229,6 +229,29 @@ test('an upload bound to a release id refuses a different draft', async (t) => {
   assert.equal(parseArguments(['--tag', TAG, '--directory', 'd', '--expect-release-id', '12']).expectReleaseId, 12);
 });
 
+test('an upload bound to the source asset refuses a replaced employee package', async (t) => {
+  const draft = (assetId) => ({
+    id: 7,
+    tag_name: TAG,
+    draft: true,
+    upload_url: uploadUrlOf(7),
+    assets: [{ id: assetId, name: 'heluo-forge-employee-assets.zip', size: 5 }],
+  });
+  const dir = directory(t, { 'a.zip': '01234567' });
+
+  const same = fakeGitHub({ releases: [draft(42)] });
+  assert.equal((await run(same, dir, { expectReleaseId: 7, expectSourceAssetId: 42 })).releaseId, 7);
+  assert.equal(same.of('POST', /\/assets$/u).length, 1);
+
+  // Same draft, new employee package: the extracted files belong to the old one.
+  const replaced = fakeGitHub({ releases: [draft(43)] });
+  await rejects(run(replaced, dir, { expectReleaseId: 7, expectSourceAssetId: 42 }), 'SOURCE_ASSET_MISMATCH', /no longer carries/u);
+  assert.equal(writes(replaced).length, 0);
+
+  assert.throws(() => parseArguments(['--tag', TAG, '--directory', 'd', '--expect-source-asset-id', '0']), (error) => error.code === 'BAD_ARGUMENT');
+  assert.equal(parseArguments(['--tag', TAG, '--directory', 'd', '--expect-source-asset-id', '43']).expectSourceAssetId, 43);
+});
+
 test('a published Release is refused and nothing is uploaded or deleted', async (t) => {
   const github = fakeGitHub({
     releases: [{ id: 9, tag_name: TAG, draft: false, upload_url: uploadUrlOf(9), assets: [{ id: 3, name: 'a.zip', size: 3 }] }],

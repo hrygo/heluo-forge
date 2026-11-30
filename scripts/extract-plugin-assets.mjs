@@ -322,6 +322,11 @@ export async function extractPluginAssets(input) {
   } catch {
     fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} is not valid JSON`);
   }
+  if (manifest?.tag !== input.tag) {
+    // A hand-uploaded package from another tag is internally consistent — its
+    // digests match its own manifest — and would otherwise ship the wrong version.
+    fail('PACKAGE_TAG_MISMATCH', `the employee package belongs to tag ${String(manifest?.tag ?? '(none)')}, not ${input.tag}`);
+  }
   const declared = declaredPluginTarballs(manifest);
 
   const byPath = new Map(entries.map((entry) => [entry.path, entry]));
@@ -342,9 +347,6 @@ export async function extractPluginAssets(input) {
   // assets behind. Staging beside the destination, not in the temporary
   // directory, keeps the move on one filesystem.
   //
-  // Checked again just before writing: a path that appeared during the download
-  // belongs to someone else and never shares a directory with these assets.
-  checkOutput(output);
   const parent = dirname(output);
   mkdirSync(parent, { recursive: true });
   const staging = mkdtempSync(join(parent, `.${basename(output)}-`));
@@ -352,16 +354,18 @@ export async function extractPluginAssets(input) {
     for (const asset of assets) {
       writeFileSync(join(staging, asset.name), byPath.get(`${root}/${asset.path}`).content);
     }
+    // Claiming the name is the check: `mkdir` never replaces anything, so a
+    // directory that appeared after the first check (even an empty one, which a
+    // rename would have replaced) is refused rather than adopted.
     try {
-      renameSync(staging, output);
+      mkdirSync(output);
     } catch (error) {
-      // The path appeared while the package was read: it belongs to another
-      // writer, and their directory is never replaced.
-      if (error?.code === 'ENOTEMPTY' || error?.code === 'EEXIST') {
+      if (error?.code === 'EEXIST') {
         fail('OUTPUT_EXISTS', 'the output path appeared while the package was read; nothing was written');
       }
       throw error;
     }
+    for (const asset of assets) renameSync(join(staging, asset.name), join(output, asset.name));
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -369,7 +373,7 @@ export async function extractPluginAssets(input) {
   return {
     tag: input.tag,
     releaseId: release.id,
-    source: { name: source.name, bytes: source.size },
+    source: { id: source.id, name: source.name, bytes: source.size },
     assets: assets.map((asset) => ({ name: asset.name, bytes: asset.bytes, sha256: asset.digest, package: asset.package, version: asset.version })),
   };
 }

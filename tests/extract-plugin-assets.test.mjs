@@ -372,12 +372,25 @@ test('a package that is missing the declared tarball publishes nothing', async (
   const root = directory(t);
   const packages = packagesOf();
   // The manifest declares the install unit; the archive does not carry it.
-  const manifest = { schema: 'heluo-employee-package/1', packages };
+  const manifest = { schema: 'heluo-employee-package/1', tag: TAG, packages };
   const { bytes } = employeePackage(t, { packages: [], manifest });
   const github = fakeGitHub({ releases: [draftWith(bytes)] });
   const output = join(root, 'upload');
 
   await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_INCOMPLETE', /does not contain/u);
+  assert.equal(publishesNothing(output), true);
+});
+
+test('a package built for another tag is refused even when its digests agree', async (t) => {
+  const root = directory(t);
+  const packages = packagesOf();
+  // Every digest matches its own manifest: only the tag says it is the wrong build.
+  const manifest = { schema: 'heluo-employee-package/1', tag: 'v9.9.9', packages };
+  const { bytes } = employeePackage(t, { manifest });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_TAG_MISMATCH', /belongs to tag v9\.9\.9, not v1\.2\.3/u);
   assert.equal(publishesNothing(output), true);
 });
 

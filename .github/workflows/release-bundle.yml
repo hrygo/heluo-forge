@@ -158,8 +158,8 @@ jobs:
           cat "$RUNNER_TEMP/plugin-assets.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/plugin-assets.json`, "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\n`);
+            const { releaseId, source } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/plugin-assets.json`, "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\nsource_asset_id=${source.id}\n`);
           '
       # The upload is bound to the draft the assets were read from: a draft
       # deleted and recreated for the same tag between the steps would otherwise
@@ -168,12 +168,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.extract.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.extract.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
-            --expect-release-id "$RELEASE_ID"
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID"
 
   # The desktop lanes rebuild the employee package themselves: workflow
   # artifacts are downloadable by any reader of a public repository, so the

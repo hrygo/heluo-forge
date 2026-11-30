@@ -20,11 +20,14 @@
  * 用法：
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
- *     [--expect-release-id <id>] [--json]
+ *     [--expect-release-id <id>] [--expect-source-asset-id <id>] [--json]
  *
  * `--expect-release-id` binds the upload to the draft the files were read from:
  * a draft deleted and recreated for the same tag between the two steps would
  * otherwise receive assets that belong to the previous one.
+ * `--expect-source-asset-id` binds it to the source asset on that draft: an
+ * employee package replaced in place keeps the draft id but not this one, and
+ * the extracted assets would then sit beside a different package.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -52,12 +55,22 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, directory: undefined, repo: undefined, name: undefined, notes: undefined, expectReleaseId: undefined, json: false };
+  const options = {
+    tag: undefined,
+    directory: undefined,
+    repo: undefined,
+    name: undefined,
+    notes: undefined,
+    expectReleaseId: undefined,
+    expectSourceAssetId: undefined,
+    json: false,
+  };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--directory', 'directory'],
     ['--repo', 'repo'],
     ['--expect-release-id', 'expectReleaseId'],
+    ['--expect-source-asset-id', 'expectSourceAssetId'],
     ['--name', 'name'],
     ['--notes', 'notes'],
   ]);
@@ -82,9 +95,10 @@ export function parseArguments(argv) {
   for (const [flag, key] of [['--tag', 'tag'], ['--directory', 'directory']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
   }
-  if (options.expectReleaseId !== undefined) {
-    if (!/^[1-9]\d*$/u.test(options.expectReleaseId)) fail('BAD_ARGUMENT', '--expect-release-id must be a positive integer');
-    options.expectReleaseId = Number(options.expectReleaseId);
+  for (const [flag, key] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
+    if (options[key] === undefined) continue;
+    if (!/^[1-9]\d*$/u.test(options[key])) fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
+    options[key] = Number(options[key]);
   }
   return options;
 }
@@ -255,8 +269,11 @@ export async function uploadDraftRelease(input) {
     repo: input.repo,
   });
 
-  if (input.expectReleaseId !== undefined && (!Number.isSafeInteger(input.expectReleaseId) || input.expectReleaseId <= 0)) {
-    fail('BAD_ARGUMENT', '--expect-release-id must be a positive integer');
+  for (const [flag, name] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
+    const value = input[name];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+      fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
+    }
   }
   let release = await github.findRelease(input.tag);
   let created = false;
@@ -266,6 +283,14 @@ export async function uploadDraftRelease(input) {
     }
     if (release.id !== input.expectReleaseId) {
       fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
+    }
+  }
+  if (input.expectSourceAssetId !== undefined) {
+    // The draft is the same, its employee package is not: the extracted assets
+    // belong to the package that was replaced.
+    const present = (Array.isArray(release?.assets) ? release.assets : []).some((asset) => asset?.id === input.expectSourceAssetId);
+    if (release === null || !present) {
+      fail('SOURCE_ASSET_MISMATCH', `the draft no longer carries employee package asset ${input.expectSourceAssetId}; the extracted files are stale`);
     }
   }
   if (release === null) {
@@ -311,6 +336,7 @@ async function main() {
     tag: options.tag,
     directory: options.directory,
     expectReleaseId: options.expectReleaseId,
+    expectSourceAssetId: options.expectSourceAssetId,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
     notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),
