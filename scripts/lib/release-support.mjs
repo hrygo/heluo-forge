@@ -74,8 +74,11 @@ const ALLOW_MARKER = 'security-scan: allow';
 export const RELEASE_TAG = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/u;
 /** The private build suffix: `<version>-corp.<n>`, the only place that name shape may appear. */
 const PRIVATE_SUFFIX = /-corp\./u;
-/** A numeric prerelease identifier carries no leading zero (SemVer 2.0.0 rule 9). */
-const LEADING_ZERO = /(?:^|\.)0\d/u;
+/**
+ * A prerelease identifier that is *only* digits carries no leading zero (SemVer
+ * 2.0.0 rule 9). `01fix` is alphanumeric and legal, `01` is not.
+ */
+const numericWithLeadingZero = (identifier) => /^\d+$/u.test(identifier) && identifier.length > 1 && identifier.startsWith('0');
 
 /**
  * @param {string} tag
@@ -89,8 +92,10 @@ export function versionFromTag(tag) {
   if (match === null) return null;
   const version = match[1];
   if (PRIVATE_SUFFIX.test(version)) return null;
-  const prerelease = version.slice(version.indexOf('-') + 1);
-  if (version.includes('-') && LEADING_ZERO.test(prerelease)) return null;
+  if (version.includes('-')) {
+    const prerelease = version.slice(version.indexOf('-') + 1).split('.');
+    if (prerelease.some(numericWithLeadingZero)) return null;
+  }
   return version;
 }
 

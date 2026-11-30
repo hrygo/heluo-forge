@@ -4,7 +4,8 @@ import test from 'node:test';
 import { RELEASE_TAG, versionFromTag } from '../scripts/lib/release-support.mjs';
 
 test('only a publishable SemVer tag names a release version', () => {
-  for (const tag of ['v0.1.0', 'v1.2.3', 'v1.2.3-rc.1', 'v1.2.3-0', 'v1.2.3-rc.0.1', 'v10.20.30-alpha.beta-1']) {
+  // `01fix` is alphanumeric, so the no-leading-zero rule does not apply to it.
+  for (const tag of ['v0.1.0', 'v1.2.3', 'v1.2.3-rc.1', 'v1.2.3-0', 'v1.2.3-rc.0.1', 'v10.20.30-alpha.beta-1', 'v1.2.3-rc.01fix', 'v1.2.3-0fix']) {
     assert.equal(versionFromTag(tag), tag.slice(1), `${tag} must be accepted`);
   }
   // Not SemVer 2.0.0: leading zeros, empty identifiers, a trailing separator.
