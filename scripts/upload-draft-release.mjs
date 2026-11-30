@@ -243,26 +243,34 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   }
 
   async function replaceAsset(release, asset) {
-    for (const stale of release.assets.filter((item) => item.name === asset.name)) {
-      const removed = await call('DELETE', api(`/releases/assets/${stale.id}`));
-      expect(removed, 204, 'ASSET_REPLACE_FAILED', `replacing ${asset.name}`);
-    }
+    // Upload first and drop the older namesake afterwards: the reverse order
+    // would lose a working asset whenever the upload fails, and a re-run after a
+    // failed upload must not leave the draft with nothing.
+    //
     // The upload endpoint answers "400 Bad Content-Length" unless the request
     // carries a concrete length, which fetch only generates for a buffered
     // body; a stream would go out chunked with no length at all.
+    const previous = release.assets.filter((item) => item.name === asset.name).map((item) => item.id);
     const uploaded = await call('POST', uploadUrl(release.upload_url, asset.name), {
       body: readFileSync(asset.path),
       headers: { 'content-type': 'application/octet-stream' },
     });
     const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
+    for (const id of previous) await deleteAsset(id);
     // The id of the asset this run created: a rollback removes exactly these,
     // never an asset it merely shares a name with.
     return created_?.id;
   }
 
   async function deleteAsset(id) {
-    const removed = await call('DELETE', api(`/releases/assets/${id}`));
-    return removed.status === 204;
+    try {
+      const removed = await call('DELETE', api(`/releases/assets/${id}`));
+      return removed.status === 204;
+    } catch {
+      // A transport failure is "not removed", not a reason to abandon the rest
+      // of a rollback.
+      return false;
+    }
   }
 
   async function getRelease(id) {
@@ -424,20 +432,30 @@ export async function uploadDraftRelease(input) {
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const after = await github.getRelease(release.id);
+  if (after.draft !== true) {
+    // Publishing made the assets public; they are not this uploader's to remove
+    // any more, so the run stops without a rollback.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
+  }
   // Checked once more, because pruning itself took time: the assets are only
   // correct next to the package they were read from. The window that remains is
   // the job's own end — the draft can always be edited after this run.
   const driftedLate = describeSourceProblem(after.assets, input);
   if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
   const problems = [];
-  for (const asset of assets) {
+  assets.forEach((asset, index) => {
+    const id = attachedIds[index];
     const attached = after.assets.filter((item) => item.name === asset.name);
     if (attached.length === 0) problems.push(`${asset.name}: not attached after upload`);
     else if (attached.length > 1) problems.push(`${asset.name}: attached ${attached.length} times`);
-    else if (attached[0].size !== asset.bytes) {
+    // The id this run created: a namesake of the same size but other bytes would
+    // pass a name and size comparison.
+    else if (id !== undefined && attached[0].id !== id) {
+      problems.push(`${asset.name}: asset ${attached[0].id} is on the Release, this run uploaded ${id}`);
+    } else if (attached[0].size !== asset.bytes) {
       problems.push(`${asset.name}: ${attached[0].size} bytes on the Release, ${asset.bytes} bytes uploaded`);
     }
-  }
+  });
   if (problems.length > 0) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
   }

@@ -459,6 +459,89 @@ test('a package swapped after the first read-back is caught by the final check',
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [employee.name]);
 });
 
+test('a failed re-upload keeps the asset that was already good', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const previous = { id: 55, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 10 };
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, previous] }],
+    faults: { upload: 502 },
+  });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED');
+  const ids = github.state.releases[0].assets.map((asset) => asset.id);
+  assert.equal(ids.includes(55), true, 'the previous asset was deleted before the new one landed');
+  assert.equal(github.of('DELETE', /\/releases\/assets\/55$/u).length, 0);
+});
+
+test('a replaced asset of the same name and size fails the final check', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // After the read-back confirms the source, someone swaps the tarball for one
+  // of the same name and size but other bytes.
+  let readbacks = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+      readbacks += 1;
+      if (readbacks === 2) {
+        const release = github.state.releases[0];
+        const ours = release.assets.find((asset) => asset.name.endsWith('.tgz'));
+        release.assets = release.assets.filter((asset) => asset !== ours).concat({ ...ours, id: 900 });
+      }
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_MISMATCH', /this run uploaded/u);
+});
+
+test('a Release published before the final check ends the run without a rollback', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  let readbacks = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+      readbacks += 1;
+      if (readbacks === 2) github.state.releases[0].draft = false;
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'RELEASE_PUBLISHED', /before the run finished/u);
+  assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0, 'a published Release was rolled back');
+});
+
+test('a rollback survives a transport failure on one of its deletes', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  let readbacks = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') throw new TypeError('fetch failed: ECONNRESET');
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+      readbacks += 1;
+      if (readbacks === 2) {
+        const release = github.state.releases[0];
+        release.assets = release.assets.filter((asset) => asset.id !== 42);
+        release.assets.push({ id: 77, name: employee.name, size: 9 });
+      }
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  // The rollback reports what it could not remove instead of dying on it.
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }),
+    'SOURCE_ASSET_MISMATCH',
+    /could not be removed and are still attached/u,
+  );
+});
+
 test('the source asset is bound by name as well as by id', async (t) => {
   const draft = (assets) => ({ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets });
   const dir = directory(t, { 'a.zip': '01234567' });
