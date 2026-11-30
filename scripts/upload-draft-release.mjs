@@ -479,7 +479,13 @@ export async function uploadDraftRelease(input) {
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const prelimit = attachedProblems(afterUpload, assets, attachedIds);
   if (prelimit.length > 0) {
-    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${prelimit.join('\n- ')}`);
+    // A set that did not land cleanly is not left on the draft when this run
+    // named the package it read: these are the only assets it is allowed to
+    // replace, and a broken one would look like a successful attach.
+    const bound = input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined;
+    const remaining = bound ? await removeAttached(github, attachedIds) : [];
+    const note = bound && remaining.length === 0 ? ' (the assets this run attached were removed)' : '';
+    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${prelimit.join('\n- ')}${note}`);
   }
 
   if (input.pruneTarballs === true) {
@@ -487,7 +493,9 @@ export async function uploadDraftRelease(input) {
     // longer carries; anything else on the draft stays. Runs only after every
     // upload succeeded and the source package was confirmed.
     const keep = new Set(assets.map((asset) => asset.name));
-    const stale = release.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
+    // The snapshot read after the uploads, not the one from before them: an asset
+    // attached by that upload must not be a pruning candidate.
+    const stale = afterUpload.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
     for (const item of stale) {
       const removed = await github.deleteAsset(item.id);
       if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);

@@ -386,6 +386,11 @@ export async function extractPluginAssets(input) {
     if (self === null || self.name !== item.package) {
       fail('PACKAGE_NAME_MISMATCH', `${item.path} contains ${self?.name ?? '(no package.json)'}, the manifest declares ${item.package}`);
     }
+    // The version too: a manifest row for another build would otherwise pass as
+    // the version the tag names.
+    if (self.version !== item.version) {
+      fail('PACKAGE_VERSION_MISMATCH', `${item.path} contains version ${self.version || '(none)'}, the manifest declares ${item.version}`);
+    }
     assets.push({ ...item, bytes: entry.content.length, digest });
   }
 
@@ -498,7 +503,10 @@ export function readTarballPackage(bytes, { prefix = 'package/' } = {}) {
       if (name === `${prefix}package.json`) {
         try {
           const parsed = JSON.parse(body.toString('utf8'));
-          return { name: typeof parsed?.name === 'string' ? parsed.name : '' };
+          return {
+            name: typeof parsed?.name === 'string' ? parsed.name : '',
+            version: typeof parsed?.version === 'string' ? parsed.version : '',
+          };
         } catch {
           fail('TARBALL_INVALID', 'a plugin tarball carries an unreadable package.json');
         }

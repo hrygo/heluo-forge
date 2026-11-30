@@ -503,6 +503,24 @@ test('a package built for another tag is refused even when its digests agree', a
   assert.equal(publishesNothing(output), true);
 });
 
+test("a tarball whose own version disagrees with the manifest is refused", async (t) => {
+  const otherVersion = tarballOf(ENTERPRISE_ENTRY, '9.9.9');
+  const wrong = {
+    role: 'enterprise',
+    name: ENTERPRISE_ENTRY,
+    version: '1.2.3-corp.1',
+    file: `enterprise-plugin/${ENTERPRISE_TARBALL}`,
+    sha256: sha256(otherVersion),
+  };
+  const root = directory(t);
+  const { bytes } = employeePackage(t, { packages: [wrong], bytes: { [ENTERPRISE_TARBALL]: otherVersion } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_VERSION_MISMATCH', /contains version 9\.9\.9, the manifest declares 1\.2\.3-corp\.1/u);
+  assert.equal(publishesNothing(output), true);
+});
+
 test('a package without the employee manifest publishes nothing', async (t) => {
   const root = directory(t);
   const name = 'heluo-forge-employee-assets';

@@ -573,8 +573,13 @@ test('the old tarball is pruned only after the new one is verified on the Releas
   });
   const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
 
-  await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }), 'ASSET_MISMATCH');
+  await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }), 'ASSET_MISMATCH', /were removed/u);
   assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'the old tarball was pruned before the new one was verified');
+  // The asset that did not match is not left behind either; the stale one stays,
+  // because pruning is what would have removed it and pruning never ran.
+  const names = github.state.releases[0].assets.map((asset) => asset.name);
+  assert.equal(names.includes('heluo-forge-enterprise-1.2.3-corp.1.tgz'), false);
+  assert.equal(names.includes('heluo-forge-engineering-0.1.0.tgz'), true);
 });
 
 test('a package swapped between two uploads stops the next one', async (t) => {
@@ -628,6 +633,32 @@ test('an unbound upload keeps what it already attached when a later file fails',
   await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7 }), 'ASSET_UPLOAD_FAILED', /are still attached/u);
   assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0);
   assert.equal(github.state.releases[0].assets.filter((asset) => asset.name.endsWith('.tgz')).length, 1);
+});
+
+test('pruning works from the fresh snapshot when a stale tarball disappears', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // Someone removed the stale tarball while this run was uploading: the id from
+  // the pre-upload snapshot is gone, and deleting it again would 404.
+  let removed = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!removed && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      removed = true;
+      github.state.releases[0].assets = github.state.releases[0].assets.filter((asset) => asset.id !== 11);
+    }
+    return response;
+  };
+
+  const receipt = await run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true });
+  assert.equal(receipt.releaseId, 7);
+  assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name).sort(), [
+    'heluo-forge-employee-assets.zip',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz',
+  ]);
 });
 
 test('a Release published before the final check ends the run without a rollback', async (t) => {
