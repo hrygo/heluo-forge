@@ -84,9 +84,13 @@ export function applyEnterpriseHeaders(headers, request, userId) {
   // The host hook may pre-fill native fields for another request; delete them
   // first so a request without a session, compaction or identity never carries
   // a stale value. Native semantics are "present only when applicable".
+  // DeepSeek-native credentials never ride the enterprise channel, even when a
+  // host hook pre-filled them.
   outgoing.delete(SESSION_HEADER);
   outgoing.delete(COMPACT_HEADER);
   outgoing.delete(USER_HEADER);
+  outgoing.delete('x-dsh-auth-token');
+  outgoing.delete('x-api-key');
   outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
   const rawSessionId = request?.sessionId;
   const sessionId = typeof rawSessionId === 'string' ? headerValue(rawSessionId)

@@ -1629,6 +1629,7 @@ test('catalogue requests keep host attribution headers and add only the admissio
       'x-deepseek-harness-session-id': 'stale-session', 'x-deepseek-harness-compact': '1',
       'x-deepseek-harness-user-id': 'stale-user',
       'X-IAM-Token': 'host-token', 'x-consumer-type': 'personal',
+      'x-dsh-auth-token': 'host-native-token', 'X-API-Key': 'host-native-key',
     }),
     fetch: async (url, init) => {
       capturedInit = init;
@@ -1649,6 +1650,8 @@ test('catalogue requests keep host attribution headers and add only the admissio
   const wire = new Headers(capturedInit.headers);
   assert.equal(wire.has('x-iam-token'), false);
   assert.equal(wire.has('x-consumer-type'), false);
+  assert.equal(wire.has('x-dsh-auth-token'), false);
+  assert.equal(wire.has('x-api-key'), false);
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
@@ -1747,6 +1750,8 @@ test('inference requests merge the enterprise header set after the host hook (is
       headers.set('x-deepseek-harness-session-id', 'stale-session');
       headers.set('x-deepseek-harness-compact', '1');
       headers.set('x-deepseek-harness-user-id', 'stale-user');
+      headers.set('x-dsh-auth-token', 'host-native-token');
+      headers.set('x-api-key', 'host-native-key');
       return headers;
     },
     createAdapter: async options => { received.push(options); return adapter(); },
