@@ -2,7 +2,7 @@
  * 总览域业务编排（顶部 7 路并发待办 + 5 路三大进展板聚合 + ITSM 单实例免密换链）。
  */
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
-import { sanitizePortalUrl } from '../../shared/url-safety.mjs';
+import { sanitizePortalUrl, sanitizeTrustedPortalUrl } from '../../shared/url-safety.mjs';
 import {
   createOverviewApi,
   IMPL_PROGRESS_VIEWS,
@@ -117,15 +117,17 @@ function summarizeTodoCategories(results, existingProfileName = '', portalLinks 
         return {
           count: Number(d?.data?.totalRecord ?? d?.total ?? list.length),
           items: list.slice(0, 10).map((it) => {
-            const wjbiid = String(it.WJBIID ?? '').trim();
+            const wjbiid = String(it.WJBIID ?? it.wjbiid ?? '').trim();
+            const bizId = it.BUSINESS_ID ?? it.businessId ?? '';
+            const rowId = it.ID_ ?? it.id ?? '';
             return {
-              id: it.BUSINESS_ID ?? it.ID_ ?? wjbiid,
-              code: it.BUSINESS_ID ?? '',
+              id: bizId || rowId || wjbiid,
+              code: bizId,
               wjbiid,
               title: it.title ?? 'ITSM 工单',
-              state: it.USERTASK_NAME ?? it.typeName ?? '',
-              date: it.ASSIGN_TIME ?? it.CREATETIME ?? '',
-              portalUrl: portalLinks?.itsmUrl?.(wjbiid || it.BUSINESS_ID || it.ID_) ?? '',
+              state: it.USERTASK_NAME ?? it.userTaskName ?? it.typeName ?? '',
+              date: it.ASSIGN_TIME ?? it.assignTime ?? it.CREATETIME ?? it.createTime ?? '',
+              portalUrl: portalLinks?.itsmUrl?.(wjbiid || bizId || rowId) ?? '',
             };
           }),
         };
@@ -202,7 +204,6 @@ export function createOverviewDomain({ runtime, logger }) {
     () => runtime.rmpClient,
   );
 
-  let summarySeq = 0;
   /** @type {Map<string, Promise<object>>} */
   const inFlightSummary = new Map();
 
@@ -237,8 +238,7 @@ export function createOverviewDomain({ runtime, logger }) {
       return inFlightSummary.get(cacheKey);
     }
 
-    summarySeq += 1;
-    const mySeq = summarySeq;
+    // 共享 in-flight 任务使用 runtime 生命周期控制器，避免单请求取消误伤其他并发调用方
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
     const portalLinks = runtime.portalLinks;
@@ -297,10 +297,10 @@ export function createOverviewDomain({ runtime, logger }) {
           logger?.('workbench.api.partial_error', todoErr);
         }
 
+        const reqLoginCode = userName || String(boardData[0]?.data?.userId ?? '').trim();
+
         return {
           ok: true,
-          requestSeq: mySeq,
-          isLatest: mySeq === summarySeq,
           endpointKind,
           isLoopbackEndpoint,
           todos: {
@@ -313,16 +313,16 @@ export function createOverviewDomain({ runtime, logger }) {
               progress: boardData[0].data,
               inProgress: boardData[1].data,
               links: {
-                total: portalLinks.boardLink('requirement', 'total', reqView),
-                abnormal: portalLinks.boardLink('requirement', 'abnormal', reqView),
-                avgAccept: portalLinks.boardLink('requirement', 'avgAccept', reqView),
-                avgAnalyze: portalLinks.boardLink('requirement', 'avgAnalyze', reqView),
-                inProgress: portalLinks.boardLink('requirement', 'inProgress', reqView),
-                pending: portalLinks.boardLink('requirement', 'pending', reqView),
-                reviewed: portalLinks.boardLink('requirement', 'reviewed', reqView),
-                inOperation: portalLinks.boardLink('requirement', 'inOperation', reqView),
-                accepted: portalLinks.boardLink('requirement', 'accepted', reqView),
-                released: portalLinks.boardLink('requirement', 'released', reqView),
+                total: portalLinks.boardLink('requirement', 'total', reqView, { loginCode: reqLoginCode }),
+                abnormal: portalLinks.boardLink('requirement', 'abnormal', reqView, { loginCode: reqLoginCode }),
+                avgAccept: portalLinks.boardLink('requirement', 'avgAccept', reqView, { loginCode: reqLoginCode }),
+                avgAnalyze: portalLinks.boardLink('requirement', 'avgAnalyze', reqView, { loginCode: reqLoginCode }),
+                inProgress: portalLinks.boardLink('requirement', 'inProgress', reqView, { loginCode: reqLoginCode }),
+                pending: portalLinks.boardLink('requirement', 'pending', reqView, { loginCode: reqLoginCode }),
+                reviewed: portalLinks.boardLink('requirement', 'reviewed', reqView, { loginCode: reqLoginCode }),
+                inOperation: portalLinks.boardLink('requirement', 'inOperation', reqView, { loginCode: reqLoginCode }),
+                accepted: portalLinks.boardLink('requirement', 'accepted', reqView, { loginCode: reqLoginCode }),
+                released: portalLinks.boardLink('requirement', 'released', reqView, { loginCode: reqLoginCode }),
               },
               errors: [boardData[0].error, boardData[1].error].filter(Boolean),
             },
@@ -392,9 +392,15 @@ export function createOverviewDomain({ runtime, logger }) {
     const portalLinks = runtime.portalLinks;
     try {
       const res = await api.getOnlineProcessUrl({ wjbiid: cleanId, signal: tracked.controller.signal });
-      const safeUrl = sanitizePortalUrl(res?.data ?? '');
-      if (safeUrl) {
-        return { ok: true, url: safeUrl, source: 'itsm-sso' };
+      const rawUrl = String(res?.data ?? '').trim();
+      if (rawUrl) {
+        const trustedUrl = sanitizeTrustedPortalUrl(rawUrl, runtime.apiBaseUrl, {
+          allowedCrossOriginPathPrefixes: ['/ssologin', '/backstage/workflow/'],
+        });
+        if (trustedUrl) {
+          return { ok: true, url: trustedUrl, source: 'itsm-sso' };
+        }
+        throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, 'ITSM 跳转链接未通过可信源校验', { upstream: 'dop-odo' });
       }
       const fallback = sanitizePortalUrl(portalLinks.itsmUrl(cleanId));
       if (fallback) {

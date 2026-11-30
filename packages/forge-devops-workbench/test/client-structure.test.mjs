@@ -38,32 +38,38 @@ function collectMjsFiles(dir) {
   return out.sort();
 }
 
-function createReactStub() {
+function createReactStub(hooksRuntime = null) {
   return {
     Fragment: Symbol('Fragment'),
     createElement(type, props, ...children) {
       return { type, props: props ?? null, children };
     },
     useState(init) {
+      if (hooksRuntime?.useState) return hooksRuntime.useState(init);
       const val = typeof init === 'function' ? init() : init;
       return [val, () => {}];
     },
-    useEffect() {},
+    useEffect(fn, deps) {
+      if (hooksRuntime?.useEffect) return hooksRuntime.useEffect(fn, deps);
+    },
     useRef(init) {
+      if (hooksRuntime?.useRef) return hooksRuntime.useRef(init);
       return { current: init };
     },
-    useCallback(fn) {
+    useCallback(fn, deps) {
+      if (hooksRuntime?.useCallback) return hooksRuntime.useCallback(fn, deps);
       return fn;
     },
-    useMemo(fn) {
+    useMemo(fn, deps) {
+      if (hooksRuntime?.useMemo) return hooksRuntime.useMemo(fn, deps);
       return fn();
     },
   };
 }
 
-function loadClientModule(source) {
+function loadClientModule(source, { hooksRuntime = null, fetchImpl = null } = {}) {
   let loaded = null;
-  const reactStub = createReactStub();
+  const reactStub = createReactStub(hooksRuntime);
   const openedUrls = [];
   const sandbox = {
     window: {
@@ -77,6 +83,7 @@ function loadClientModule(source) {
       },
     },
     location: { origin: 'http://127.0.0.1:48388' },
+    fetch: fetchImpl ?? undefined,
     globalThis: undefined,
     URL,
     URLSearchParams,
@@ -536,4 +543,178 @@ test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部小火箭唯�
   for (const disposer of effects) {
     if (typeof disposer === 'function') disposer();
   }
+});
+
+test('client.js UI & i18n guard: no duplicate CFG_CSS style tag, nested locale parity, safe append reject, and friendly unauthorized view', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+
+  // 1. CFG_CSS <style> id 仅在独立的 BundleConfigPanel 出现 1 次
+  const cfgStyleMatches = source.match(/heluo-forge-devops-workbench-cfg-style/gu) ?? [];
+  assert.equal(cfgStyleMatches.length, 1, 'WorkbenchRoot 与模态框不得重复注入 CFG_CSS style 标签');
+
+  // 2. locale/zh.json 与 locale/en.json 运行期键结构严格同构
+  const zhJson = JSON.parse(readFileSync(join(PKG_DIR, 'locale', 'zh.json'), 'utf8'));
+  const enJson = JSON.parse(readFileSync(join(PKG_DIR, 'locale', 'en.json'), 'utf8'));
+  for (const nsGroup of ['entry', 'banner', 'status', 'topbar']) {
+    assert.deepEqual(Object.keys(zhJson[nsGroup]).sort(), Object.keys(enJson[nsGroup]).sort(), `locale ${nsGroup} 中英文键必须对齐`);
+    for (const subKey of Object.keys(zhJson[nsGroup])) {
+      assert.ok(source.includes(`${subKey}:`), `client.js 内联字典缺少键 ${nsGroup}.${subKey}`);
+    }
+  }
+
+  // 3. resolveDraftBridge 缺少 state.getSnapshot 时禁止 append 静默覆盖
+  const { plugin: bridgePlugin } = loadClientModule(source);
+  const noSnapshotCalls = [];
+  const bridgeNoSnap = bridgePlugin.resolveDraftBridge({
+    ctx: {
+      conversation: {
+        input: {
+          for: () => ({
+            setDraft(v) {
+              noSnapshotCalls.push(v);
+            },
+          }),
+        },
+      },
+      sessions: { binding: () => ({ ctx: {} }) },
+    },
+    sessionId: 's-no-snap',
+  });
+  assert.equal(bridgeNoSnap.canWriteDraft, true);
+  assert.equal(bridgeNoSnap.canAppendDraft, false);
+  const appendRes = bridgeNoSnap.writeDraft('new prompt', 'append');
+  assert.deepEqual({ ...appendRes }, { ok: false, target: 'append-unsupported' });
+  assert.equal(noSnapshotCalls.length, 0, '不支持读取已有草稿时绝对不得调用 setDraft 覆盖');
+
+  // 4. 验证 WorkbenchRoot 未登录 vs CONFIG_MISSING 状态渲染与「前往企业账号登录」跳转行为
+  let mockBootstrapResponse = { ok: true, ready: false, reason: 'UNAUTHORIZED' };
+  const stateSlots = [];
+  const pendingEffects = [];
+  let hookCursor = 0;
+
+  const hooksRuntime = {
+    useState(init) {
+      const idx = hookCursor++;
+      if (!(idx in stateSlots)) {
+        stateSlots[idx] = typeof init === 'function' ? init() : init;
+      }
+      const setState = (updater) => {
+        stateSlots[idx] = typeof updater === 'function' ? updater(stateSlots[idx]) : updater;
+      };
+      return [stateSlots[idx], setState];
+    },
+    useRef(init) {
+      const idx = hookCursor++;
+      if (!(idx in stateSlots)) {
+        stateSlots[idx] = { current: init };
+      }
+      return stateSlots[idx];
+    },
+    useEffect(fn) {
+      pendingEffects.push(fn);
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useMemo(fn) {
+      return fn();
+    },
+  };
+
+  const { plugin: uiPlugin } = loadClientModule(source, {
+    hooksRuntime,
+    fetchImpl: async (url) => {
+      assert.ok(url.includes('/bootstrap'));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => mockBootstrapResponse,
+      };
+    },
+  });
+
+  const openSectionCalls = [];
+  let mountedBodyFn = null;
+  function buildUiCtx({ withSettings = true } = {}) {
+    const fakeCtx = createFakeClientContext({ withSidebarRight: true, withDraftFace: false });
+    if (withSettings) {
+      fakeCtx.settings = {
+        openSection(id) {
+          openSectionCalls.push(id);
+        },
+      };
+    }
+    return fakeCtx;
+  }
+
+  function findByTestId(node, targetId) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findByTestId(item, targetId);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === targetId) return node;
+    if (typeof node.type === 'function') {
+      return findByTestId(node.type(node.props ?? {}), targetId);
+    }
+    if (node.children) return findByTestId(node.children, targetId);
+    return null;
+  }
+
+  const ctxWithSettings = buildUiCtx({ withSettings: true });
+  uiPlugin.apply(ctxWithSettings);
+  const tabSlot = ctxWithSettings.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
+  mountedBodyFn = tabSlot.component;
+
+  function renderWorkbench(ctxObj) {
+    hookCursor = 0;
+    pendingEffects.length = 0;
+    const bodyEl = mountedBodyFn({ sessionId: 's-1' });
+    const rootTree = bodyEl.type({ ...bodyEl.props, ctx: ctxObj });
+    // 只展开 TopBar 而不破坏其独立 hooks 槽：直接手动以局部游标展开 TopBar 与正文
+    return rootTree;
+  }
+
+  function renderExpanded(ctxObj) {
+    hookCursor = 0;
+    pendingEffects.length = 0;
+    const bodyEl = mountedBodyFn({ sessionId: 's-1' });
+    return bodyEl.type({ ...bodyEl.props, ctx: ctxObj });
+  }
+
+  // 初次渲染触发 useEffect 拉取 bootstrap (UNAUTHORIZED)
+  renderExpanded(ctxWithSettings);
+  for (const eff of pendingEffects) eff();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const treeUnauth = renderExpanded(ctxWithSettings);
+  assert.equal(findByTestId(treeUnauth, 'wb-connection-settings'), null, '未登录态严禁平铺底层连接配置表单');
+  assert.equal(findByTestId(treeUnauth, 'wb-todos-btn'), null, '未就绪态不显示待办 0 胶囊');
+  assert.equal(findByTestId(treeUnauth, 'wb-customize-btn'), null, '未登录态不显示定制按钮');
+  const goSignInBtn = findByTestId(treeUnauth, 'wb-goto-signin-btn');
+  assert.ok(goSignInBtn, '未登录态应展示「前往企业账号登录」主按钮');
+  assert.ok(findByTestId(treeUnauth, 'wb-refresh-status-btn'), '未登录态应展示「刷新状态」次按钮');
+
+  // 点击主按钮应跳转设置 -> forge-iam
+  goSignInBtn.props.onClick();
+  assert.deepEqual(openSectionCalls, ['forge-iam']);
+
+  // 无 settings 服务时点击主按钮应显示人工引导提示
+  const ctxNoSettings = buildUiCtx({ withSettings: false });
+  const treeNoSettings = renderExpanded(ctxNoSettings);
+  const goBtnNoSvc = findByTestId(treeNoSettings, 'wb-goto-signin-btn');
+  goBtnNoSvc.props.onClick();
+  const treeWithGuide = renderExpanded(ctxNoSettings);
+  assert.ok(findByTestId(treeWithGuide, 'wb-signin-manual-guide'), '不支持设置跳转时应展示人工登录路径引导');
+
+  // 切换到 CONFIG_MISSING 态，应展示连接配置表单
+  mockBootstrapResponse = { ok: true, ready: false, reason: 'CONFIG_MISSING' };
+  const refreshBtn = findByTestId(treeWithGuide, 'wb-refresh-status-btn');
+  await refreshBtn.props.onClick();
+  const treeConfigMissing = renderExpanded(ctxWithSettings);
+  assert.ok(findByTestId(treeConfigMissing, 'wb-connection-settings'), 'CONFIG_MISSING 态应展示连接配置表单');
+  assert.ok(findByTestId(treeConfigMissing, 'wb-customize-btn'), 'CONFIG_MISSING 态保留定制入口');
 });

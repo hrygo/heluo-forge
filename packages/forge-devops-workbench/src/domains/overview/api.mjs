@@ -28,7 +28,7 @@ export function createOverviewApi(getDopOrPorts, getRmpArg) {
 
   const rmp = () => {
     const client = typeof getRmpClient === 'function' ? getRmpClient() : getRmpClient;
-    if (!client) {
+    if (!client || typeof client.listAllTodoTask !== 'function') {
       throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'rmp-api' });
     }
     return client;

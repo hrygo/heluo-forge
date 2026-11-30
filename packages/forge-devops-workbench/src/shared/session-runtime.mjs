@@ -76,7 +76,8 @@ export function createSessionRuntime(options) {
   let portalLinks = buildPortalLinks(config.apiBaseUrl);
 
   let lastSessionKey = '';
-  let profileCache = null; // { sessionKey, expiresAtMs, profile }
+  /** @type {Map<string, { expiresAtMs: number, profile: object }>} */
+  const profileCache = new Map();
   let disposed = false;
 
   /** @type {Set<AbortController>} */
@@ -97,13 +98,13 @@ export function createSessionRuntime(options) {
 
   function resetCachesIfSessionChanged(sessionKey) {
     if (lastSessionKey && lastSessionKey !== sessionKey) {
-      profileCache = null;
+      profileCache.delete(lastSessionKey);
       rmpClient?.clearCache(lastSessionKey);
     }
     lastSessionKey = sessionKey;
   }
 
-  async function resolveAuthSession({ allowSignedOut = false } = {}) {
+  function resolveAuthSession({ allowSignedOut = false } = {}) {
     if (!config.enabled || !config.apiBaseUrl) {
       if (allowSignedOut) {
         return { ready: false, reason: ERROR_CODES.CONFIG_MISSING, sessionKey: 'unconfigured' };
@@ -122,8 +123,11 @@ export function createSessionRuntime(options) {
 
     const session = iam.getSession();
     if (!session || session.signedIn !== true) {
-      rmpClient.clearCache();
-      profileCache = null;
+      if (lastSessionKey) {
+        rmpClient?.clearCache(lastSessionKey);
+        profileCache.delete(lastSessionKey);
+        lastSessionKey = '';
+      }
       if (allowSignedOut) {
         return { ready: false, reason: ERROR_CODES.UNAUTHORIZED, sessionKey: 'iam:signed_out' };
       }
@@ -159,7 +163,7 @@ export function createSessionRuntime(options) {
         // ignore
       }
     }
-    profileCache = null;
+    profileCache.clear();
     for (const listener of configChangeListeners) {
       try {
         listener();
@@ -242,16 +246,34 @@ export function createSessionRuntime(options) {
   }
 
   async function loadCachedProfile(sessionKey, { refresh = false, signal } = {}) {
-    if (!refresh && profileCache && profileCache.sessionKey === sessionKey && profileCache.expiresAtMs > now()) {
-      return profileCache.profile;
+    const cached = profileCache.get(sessionKey);
+    if (!refresh && cached && cached.expiresAtMs > now()) {
+      return cached.profile;
     }
     const profile = await dopClient.getMyProfile({ signal });
-    profileCache = {
-      sessionKey,
+    profileCache.set(sessionKey, {
       expiresAtMs: now() + PROFILE_CACHE_TTL_MS,
       profile,
-    };
+    });
     return profile;
+  }
+
+  async function resolvePreferenceUserKey(authState, { profile = null, fetchIfMissing = true, signal } = {}) {
+    if (!authState?.ready) return 'default';
+    if (profile?.loginCode) return profile.loginCode;
+    const cached = profileCache.get(authState.sessionKey);
+    if (cached && cached.expiresAtMs > now() && cached.profile?.loginCode) {
+      return cached.profile.loginCode;
+    }
+    if (fetchIfMissing) {
+      try {
+        const loaded = await loadCachedProfile(authState.sessionKey, { refresh: false, signal });
+        if (loaded?.loginCode) return loaded.loginCode;
+      } catch {
+        // profile 不可达时按 sessionKey 隔离回退
+      }
+    }
+    return authState.sessionKey;
   }
 
   function trackController() {
@@ -274,7 +296,7 @@ export function createSessionRuntime(options) {
       devopsAvailable: false,
       giteeAvailable: false,
     });
-    const authState = await resolveAuthSession({ allowSignedOut: true });
+    const authState = resolveAuthSession({ allowSignedOut: true });
 
     if (!authState.ready) {
       const prefs = await preferencesStore.get('default').catch(() => DEFAULT_PREFERENCES);
@@ -308,7 +330,7 @@ export function createSessionRuntime(options) {
       tracked.release();
     }
 
-    const userKey = profile?.loginCode || authState.sessionKey;
+    const userKey = await resolvePreferenceUserKey(authState, { profile, fetchIfMissing: false });
     const preferences = await preferencesStore.get(userKey);
 
     logger?.('workbench.bootstrap.loaded', {
@@ -361,13 +383,9 @@ export function createSessionRuntime(options) {
     }
     let userKey = 'default';
     try {
-      const authState = await resolveAuthSession({ allowSignedOut: true });
+      const authState = resolveAuthSession({ allowSignedOut: true });
       if (authState.ready) {
-        if (profileCache?.sessionKey === authState.sessionKey && profileCache.profile?.loginCode) {
-          userKey = profileCache.profile.loginCode;
-        } else {
-          userKey = authState.sessionKey;
-        }
+        userKey = await resolvePreferenceUserKey(authState);
       }
     } catch {
       userKey = 'default';
@@ -401,11 +419,14 @@ export function createSessionRuntime(options) {
         // ignore
       }
     }
-    profileCache = null;
+    profileCache.clear();
     rmpClient.clearCache();
   }
 
   return Object.freeze({
+    get apiBaseUrl() {
+      return config.apiBaseUrl;
+    },
     get isLoopbackEndpoint() {
       return isLoopbackEndpoint;
     },

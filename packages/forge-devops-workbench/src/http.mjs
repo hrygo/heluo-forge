@@ -121,7 +121,10 @@ async function readRequestBody(req) {
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
     size += buf.length;
-    if (size > MAX_BODY_BYTES) return { text: '', tooLarge: true };
+    if (size > MAX_BODY_BYTES) {
+      if (typeof req.destroy === 'function') req.destroy();
+      return { text: '', tooLarge: true };
+    }
     chunks.push(buf);
   }
   return { text: Buffer.concat(chunks).toString('utf8'), tooLarge: false };
@@ -161,24 +164,23 @@ function toIntOrDefault(val, fallback, min = 1, max = 200) {
 }
 
 /**
- * 复用 DSH Connection 同源鉴权（与 @heluo/forge-iam 一致，CORP-DSH-DESIGN-028 / issue #260 §3.2）。
- * 若当前宿主未注册 connection（如离线单测或简化环境），不额外拦截，保留自定义请求头校验。
+ * 复用 DSH Connection 同源鉴权（与 @heluo/forge-iam 一致，CORP-DSH-DESIGN-028 / CORP-DSH-ENG-003 P3）。
+ * Connection seam 为同步契约：宿主未注册 connection、非同步返回或抛出异常时一律 fail-closed 返回 503，
+ * 绝不仅凭可伪造的自定义请求头放行。
  *
  * @param {unknown} headers
  * @param {(() => object | undefined) | undefined} getConnection
  * @returns {401 | 403 | 503 | undefined}
  */
 function connectionRejection(headers, getConnection) {
-  if (typeof getConnection !== 'function') return undefined;
   let connection;
   try {
-    connection = getConnection();
+    connection = typeof getConnection === 'function' ? getConnection() : undefined;
   } catch {
     return 503;
   }
-  if (connection === undefined || connection === null) return undefined;
   try {
-    if (typeof connection.requestRejection !== 'function') return 503;
+    if (!connection || typeof connection.requestRejection !== 'function') return 503;
     const result = connection.requestRejection({ headers: isPlainObject(headers) ? headers : {} });
     if (result === undefined || result === 401 || result === 403) return result;
     if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
@@ -192,7 +194,7 @@ function buildCoreRoutes(service) {
   return [
     {
       path: '/bootstrap',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         const refresh = params?.get('refresh') === '1' || params?.get('refresh') === 'true';
@@ -201,10 +203,10 @@ function buildCoreRoutes(service) {
     },
     {
       path: '/config',
-      methods: ['GET', 'HEAD', 'PUT', 'POST'],
+      methods: ['GET', 'PUT', 'POST'],
       allow: 'GET, PUT',
       async handler({ method, rawBody }) {
-        if (method === 'GET' || method === 'HEAD') {
+        if (method === 'GET') {
           return service.getRuntimeConfig();
         }
         return service.updateRuntimeConfig(parseJsonBody(rawBody));

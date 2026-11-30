@@ -83,6 +83,7 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
   const disposers = [];
   const fakeCtx = {
     iam: mockIam,
+    connection: { requestRejection: () => undefined },
     devops: { available: true },
     gitee: { available: true },
     webServer: {

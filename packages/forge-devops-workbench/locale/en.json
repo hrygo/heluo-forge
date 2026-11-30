@@ -22,8 +22,13 @@
     "configMissingTitle": "DOP Base URL Required",
     "configMissingDesc": "Set HELUO_DOP_BASE_URL or save your DOP service URL (apiBaseUrl) in Connection Settings below.",
     "unauthorizedTitle": "Sign-In Required",
-    "unauthorizedDesc": "Please sign in under Settings → Enterprise Account (IAM), then click Retry.",
-    "retry": "Retry"
+    "unauthorizedDesc": "Please sign in under Settings → Enterprise Account (IAM), then click Refresh Status.",
+    "unauthorizedSignInGuide": "Open Settings → Enterprise Account to complete corporate sign-in, then click Refresh Status.",
+    "goToSignIn": "Go to Enterprise Account",
+    "refreshStatus": "Refresh Status",
+    "openConnectionSettings": "Open Connection Settings",
+    "retry": "Retry",
+    "phase2Notice": "Phase 2 pending clarification: domain APIs and prompt actions for this domain will be wired after Phase 2 alignment."
   },
   "topbar": {
     "refresh": "Refresh",

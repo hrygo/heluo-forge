@@ -41,7 +41,25 @@ export function buildOverviewTools(service) {
             todoCounts: Object.fromEntries(
               Object.entries(sum.todos.categories).map(([k, v]) => [k, { label: v.label, count: v.count, degraded: v.degraded }]),
             ),
-            boards: sum.boards,
+            boards: {
+              requirement: {
+                view: sum.boards.requirement.view,
+                progress: sum.boards.requirement.progress,
+                inProgress: sum.boards.requirement.inProgress,
+                errors: sum.boards.requirement.errors,
+              },
+              implementation: {
+                view: sum.boards.implementation.view,
+                release: sum.boards.implementation.release,
+                story: sum.boards.implementation.story,
+                errors: sum.boards.implementation.errors,
+              },
+              project: {
+                view: sum.boards.project.view,
+                progress: sum.boards.project.progress,
+                errors: sum.boards.project.errors,
+              },
+            },
             partialErrors: sum.partialErrors,
           });
         } catch (err) {

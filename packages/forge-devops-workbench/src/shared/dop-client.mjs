@@ -128,7 +128,7 @@ export function createDopClient(options) {
         authorization: bareToken,
         accept: 'application/json',
       };
-      const init = { method, headers };
+      const init = { method, headers, redirect: 'manual' };
       if (body !== undefined) {
         headers['content-type'] = 'application/json';
         init.body = JSON.stringify(body);
@@ -143,9 +143,9 @@ export function createDopClient(options) {
       } catch (err) {
         linked.cleanup();
         if (linked.wasOuterAborted()) {
-          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, undefined, {
+          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
             upstream: 'dop-api',
-            retryable: true,
+            retryable: false,
             requestId,
             cause: err,
           });
@@ -158,6 +158,15 @@ export function createDopClient(options) {
       }
 
       try {
+        // 禁止自动跟随重定向，防止携带裸 Authorization 令牌跳转到非预期目标
+        if (response.status >= 300 && response.status < 400) {
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, 'DOP 接口返回非预期重定向，已阻断转发认证头', {
+            httpStatus: 502,
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+          });
+        }
         const text = await response.text();
         const durationMs = Date.now() - started;
 
@@ -249,12 +258,6 @@ export function createDopClient(options) {
         linked.cleanup();
       }
     }
-
-    throw new WorkbenchError(ERROR_CODES.UPSTREAM_AUTH_DENIED, undefined, {
-      httpStatus: 403,
-      upstream: 'dop-api',
-      requestId,
-    });
   }
 
   return Object.freeze({

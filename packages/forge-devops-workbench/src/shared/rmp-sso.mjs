@@ -59,26 +59,66 @@ function linkAbortSignals(outerSignal, timeoutMs) {
 }
 
 /**
+ * 从 Fetch Response Headers 提取 `_tk` Cookie 值及有效 TTL（毫秒）。
+ * 优先逐条读取 `headers.getSetCookie()`，只提取分号前的 `name=value`，避免 `Expires=Wed, ...` 日期逗号干扰。
+ *
+ * @param {Headers | Record<string, unknown>} headers
+ * @param {number} [nowMs]
+ * @param {number} [maxTtlMs]
+ * @returns {{ tk: string, ttlMs: number }}
+ */
+function extractTkCookieMeta(headers, nowMs = Date.now(), maxTtlMs = MAX_RMP_TK_TTL_MS) {
+  if (!headers) return { tk: '', ttlMs: maxTtlMs };
+  const candidates = [];
+  if (typeof headers.getSetCookie === 'function') {
+    candidates.push(...headers.getSetCookie());
+  } else {
+    const single = typeof headers.get === 'function' ? headers.get('set-cookie') : headers['set-cookie'];
+    if (typeof single === 'string' && single !== '') {
+      // 仅当无 getSetCookie() 且为多条合并字符串时按 cookie 前瞻拆段（容许逗号后带空白），避免 Expires 逗号截断
+      candidates.push(...single.split(/,\s*(?=[^;,\s]+=)/u));
+    } else if (Array.isArray(single)) {
+      candidates.push(...single);
+    }
+  }
+
+  for (const rawCookie of candidates) {
+    const line = String(rawCookie ?? '').trim();
+    const parts = line.split(';');
+    const nameVal = (parts[0] ?? '').trim();
+    if (!nameVal.startsWith('_tk=')) continue;
+    const tk = nameVal.slice(4).trim();
+    if (!tk) continue;
+
+    let parsedTtlMs = maxTtlMs;
+    for (let i = 1; i < parts.length; i += 1) {
+      const attr = parts[i].trim();
+      const lower = attr.toLowerCase();
+      if (lower.startsWith('max-age=')) {
+        const sec = Number(attr.slice(8).trim());
+        if (Number.isFinite(sec)) {
+          parsedTtlMs = Math.min(parsedTtlMs, Math.max(1000, Math.floor(sec * 1000)));
+        }
+      } else if (lower.startsWith('expires=')) {
+        const expMs = Date.parse(attr.slice(8).trim());
+        if (Number.isFinite(expMs)) {
+          parsedTtlMs = Math.min(parsedTtlMs, Math.max(1000, expMs - nowMs));
+        }
+      }
+    }
+    return { tk, ttlMs: Math.min(maxTtlMs, parsedTtlMs) };
+  }
+  return { tk: '', ttlMs: maxTtlMs };
+}
+
+/**
  * 从 Fetch Response Headers 提取 `_tk` Cookie 值。
  *
  * @param {Headers | Record<string, unknown>} headers
  * @returns {string}
  */
 export function extractTkCookie(headers) {
-  if (!headers) return '';
-  const candidates = [];
-  if (typeof headers.getSetCookie === 'function') {
-    candidates.push(...headers.getSetCookie());
-  }
-  const single = typeof headers.get === 'function' ? headers.get('set-cookie') : headers['set-cookie'];
-  if (typeof single === 'string' && single !== '') candidates.push(single);
-  if (Array.isArray(single)) candidates.push(...single);
-
-  for (const rawCookie of candidates) {
-    const match = /(?:^|[,\s])_tk=([^;,\s]+)/u.exec(String(rawCookie));
-    if (match && match[1]) return match[1].trim();
-  }
-  return '';
+  return extractTkCookieMeta(headers).tk;
 }
 
 function parseRetryAfter(headers) {
@@ -110,6 +150,8 @@ export function createRmpClient(options) {
   const tkCache = new Map();
   /** @type {Map<string, Promise<string>>} */
   const inFlightExchange = new Map();
+  /** @type {Map<string, Promise<string>>} */
+  const inFlightForceExchange = new Map();
 
   function clearCache(sessionKey) {
     if (sessionKey) {
@@ -134,15 +176,18 @@ export function createRmpClient(options) {
         return hit.tk;
       }
       tkCache.delete(sessionKey);
+      const existingForceFlight = inFlightForceExchange.get(sessionKey);
+      if (existingForceFlight) return existingForceFlight;
+      const existingFlight = inFlightExchange.get(sessionKey);
+      if (existingFlight) return existingFlight;
     } else {
       tkCache.delete(sessionKey);
+      // 并发 401 强制刷新复用同一条 in-flight，避免缓存踩踏
+      const existingForceFlight = inFlightForceExchange.get(sessionKey);
+      if (existingForceFlight) return existingForceFlight;
     }
 
-    const existingFlight = inFlightExchange.get(sessionKey);
-    if (existingFlight && !forceRefresh) {
-      return existingFlight;
-    }
-
+    const targetMap = forceRefresh ? inFlightForceExchange : inFlightExchange;
     const flight = (async () => {
       const ssoToken = await getSsoToken({ forceRefresh });
       if (typeof ssoToken !== 'string' || ssoToken.trim() === '') {
@@ -150,6 +195,7 @@ export function createRmpClient(options) {
         throw new WorkbenchError(ERROR_CODES.UNAUTHORIZED, undefined, { upstream: 'rmp-sso', requestId });
       }
       const cleanToken = ssoToken.trim().replace(/^bearer\s+/iu, '');
+      // 上游 RMP /sso 契约要求 query 传 token=；严禁将该 URL 写入日志或 WorkbenchError
       const url = buildUrl(apiBaseUrl, '/rdp/vpgatway/vrmprovider/rms/api/sso', {
         page: 'createRequirement',
         token: cleanToken,
@@ -163,7 +209,7 @@ export function createRmpClient(options) {
           signal: linked.signal,
         });
 
-        const tk = extractTkCookie(response.headers);
+        const { tk, ttlMs: cookieTtlMs } = extractTkCookieMeta(response.headers, now(), effectiveTtlMs);
         if (!tk || (response.status !== 302 && response.status !== 301 && response.status !== 200)) {
           logger?.('workbench.rmp.sso_exchange', { outcome: 'failed', httpStatus: response.status, requestId });
           throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
@@ -174,7 +220,7 @@ export function createRmpClient(options) {
           });
         }
 
-        tkCache.set(sessionKey, { tk, expiresAtMs: now() + effectiveTtlMs });
+        tkCache.set(sessionKey, { tk, expiresAtMs: now() + cookieTtlMs });
         logger?.('workbench.rmp.sso_exchange', {
           outcome: forceRefresh ? 'refreshed' : 'exchanged',
           httpStatus: response.status,
@@ -184,9 +230,9 @@ export function createRmpClient(options) {
       } catch (err) {
         if (err instanceof WorkbenchError) throw err;
         if (linked.wasOuterAborted()) {
-          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, undefined, {
+          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
             upstream: 'rmp-sso',
-            retryable: true,
+            retryable: false,
             requestId,
             cause: err,
           });
@@ -203,12 +249,12 @@ export function createRmpClient(options) {
       }
     })();
 
-    inFlightExchange.set(sessionKey, flight);
+    targetMap.set(sessionKey, flight);
     try {
       return await flight;
     } finally {
-      if (inFlightExchange.get(sessionKey) === flight) {
-        inFlightExchange.delete(sessionKey);
+      if (targetMap.get(sessionKey) === flight) {
+        targetMap.delete(sessionKey);
       }
     }
   }
@@ -236,7 +282,7 @@ export function createRmpClient(options) {
         authorization: `Bearer ${tk}`,
         accept: 'application/json',
       };
-      const init = { method, headers };
+      const init = { method, headers, redirect: 'manual' };
 
       if (formBody !== undefined) {
         headers['content-type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
@@ -258,9 +304,9 @@ export function createRmpClient(options) {
       } catch (err) {
         linked.cleanup();
         if (linked.wasOuterAborted()) {
-          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, undefined, {
+          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
             upstream: 'rmp-api',
-            retryable: true,
+            retryable: false,
             requestId,
             cause: err,
           });
@@ -273,11 +319,20 @@ export function createRmpClient(options) {
       }
 
       try {
+        if (response.status >= 300 && response.status < 400) {
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, 'RMP 接口返回非预期重定向，已阻断转发票据', {
+            httpStatus: 502,
+            upstream: 'rmp-api',
+            retryable: false,
+            requestId,
+          });
+        }
         const text = await response.text();
 
         if (response.status === 401) {
           clearCache(sessionKey);
           if (attempt === 0) {
+            logger?.('workbench.rmp.token_expired_retry', { routeKey, requestId });
             attempt += 1;
             continue;
           }
@@ -355,12 +410,6 @@ export function createRmpClient(options) {
         linked.cleanup();
       }
     }
-
-    throw new WorkbenchError(ERROR_CODES.RMP_SSO_EXCHANGE_FAILED, undefined, {
-      httpStatus: 401,
-      upstream: 'rmp-api',
-      requestId,
-    });
   }
 
   return Object.freeze({

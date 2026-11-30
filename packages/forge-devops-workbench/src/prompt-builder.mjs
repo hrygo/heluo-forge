@@ -22,13 +22,22 @@ export {
   truncateUtf8Bytes,
 };
 
-const DOMAIN_PROMPT_BUILDERS = Object.freeze([
-  { keys: REQUIREMENT_PROMPT_ACTION_KEYS, build: buildRequirementPrompt },
+export const DOMAIN_PROMPT_SPECS = Object.freeze([
+  Object.freeze({ domain: 'requirement', keys: REQUIREMENT_PROMPT_ACTION_KEYS, build: buildRequirementPrompt }),
 ]);
 
 export const PROMPT_ACTION_KEYS = Object.freeze(
-  DOMAIN_PROMPT_BUILDERS.flatMap((entry) => entry.keys),
+  DOMAIN_PROMPT_SPECS.flatMap((entry) => entry.keys),
 );
+
+/**
+ * 按 actionKey 查找所属领域提示词注册项（单一真源）。
+ *
+ * @param {string} actionKey
+ */
+export function findPromptDomainSpec(actionKey) {
+  return DOMAIN_PROMPT_SPECS.find((item) => item.keys.includes(actionKey)) ?? null;
+}
 
 /**
  * 统一提示词构建入口（按 actionKey 路由至所属领域构造器）。
@@ -39,7 +48,7 @@ export function buildWorkbenchPrompt(spec) {
   if (!spec || typeof spec !== 'object') {
     throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '提示词构造参数必须为对象');
   }
-  const entry = DOMAIN_PROMPT_BUILDERS.find((item) => item.keys.includes(spec.actionKey));
+  const entry = findPromptDomainSpec(spec.actionKey);
   if (entry) {
     return entry.build(spec);
   }

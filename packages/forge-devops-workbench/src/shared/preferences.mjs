@@ -179,7 +179,7 @@ export function validatePreferencesPatch(input, base = DEFAULT_PREFERENCES) {
 export function createPreferencesStore({ storage = null } = {}) {
   const memory = new Map();
 
-  async function get(userKey = 'default') {
+  async function get(userKey = 'default', { throwOnError = false } = {}) {
     const key = String(userKey || 'default');
     if (storage && typeof storage.get === 'function') {
       try {
@@ -187,8 +187,15 @@ export function createPreferencesStore({ storage = null } = {}) {
         if (isPlainObject(stored)) {
           return validatePreferencesPatch(stored, DEFAULT_PREFERENCES);
         }
-      } catch {
-        // 读失败回退默认布局，不阻塞工作台展示（CORP-DSH-DESIGN-028 §6）
+      } catch (err) {
+        if (throwOnError) {
+          throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, '读取工作台已有定制偏好失败，已中止保存', {
+            upstream: 'preferences-store',
+            retryable: true,
+            cause: err,
+          });
+        }
+        // 只读查询失败回退默认布局，不阻塞工作台展示（CORP-DSH-DESIGN-028 §6）
       }
     }
     return memory.get(key) ?? DEFAULT_PREFERENCES;
@@ -196,7 +203,7 @@ export function createPreferencesStore({ storage = null } = {}) {
 
   async function save(userKey = 'default', patch = {}) {
     const key = String(userKey || 'default');
-    const current = await get(key);
+    const current = await get(key, { throwOnError: true });
     const next = validatePreferencesPatch(patch, current);
     if (storage && typeof storage.set === 'function') {
       try {

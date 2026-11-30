@@ -14,8 +14,18 @@ export const ASK_USER_QUESTION_GUIDE = [
   '让我直接在对话框中点选；待我提交选择后再输出最终澄清结论或拆分方案。严禁自行编造缺失业务口径，严禁只发纯文本长问卷。',
 ].join('');
 
+const HTML_ENTITIES = Object.freeze({
+  '&nbsp;': ' ',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&',
+  '&quot;': '"',
+  '&#39;': "'",
+});
+
 /**
  * 清洗上游 HTML 片段为可读纯文本，精准识别 `<p class="nodata"></p>` 占位。
+ * 使用单遍实体映射替换，避免 `&amp;lt;` 被二次解码为 `<`。
  *
  * @param {unknown} rawHtml
  * @returns {{ text: string, isEmptyPlaceholder: boolean }}
@@ -33,12 +43,7 @@ export function stripHtmlToText(rawHtml) {
     .replace(/<\s*br\s*\/?>/giu, '\n')
     .replace(/<\/\s*(?:p|div|li|h[1-6]|tr)\s*>/giu, '\n')
     .replace(/<[^>]+>/gu, '')
-    .replace(/&nbsp;/giu, ' ')
-    .replace(/&lt;/giu, '<')
-    .replace(/&gt;/giu, '>')
-    .replace(/&amp;/giu, '&')
-    .replace(/&quot;/giu, '"')
-    .replace(/&#39;/giu, "'")
+    .replace(/&(?:nbsp|lt|gt|amp|quot|#39);/giu, (m) => HTML_ENTITIES[m.toLowerCase()] ?? m)
     .replace(/[ \t]+\n/gu, '\n')
     .replace(/\n{3,}/gu, '\n\n')
     .trim();

@@ -62,7 +62,8 @@ export function isLoopbackUrl(urlString) {
   try {
     const parsed = new URL(urlString);
     const host = parsed.hostname.toLowerCase();
-    return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+    // Node.js WHATWG URL.hostname 对 IPv6 字面量保留方括号（如 "[::1]"）
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
   } catch {
     return false;
   }

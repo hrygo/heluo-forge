@@ -22,6 +22,46 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'heluo-forge-devops-workbench-style';
     const API_PREFIX = '/api/forge-devops-workbench';
     const REQUEST_HEADER = 'x-forge-workbench-request';
+    const SECTION_FORGE_IAM = 'forge-iam';
+    const NAV_METHODS = Object.freeze(['openSection', 'selectSection']);
+
+    const CFG_CSS = `
+.heluo-wb-cfg-wrap{
+  box-sizing:border-box;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;
+  padding:14px 16px;display:flex;flex-direction:column;gap:12px;color:#111827;
+  font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+}
+.heluo-wb-cfg-wrap *,.heluo-wb-cfg-wrap *::before,.heluo-wb-cfg-wrap *::after{box-sizing:border-box}
+.heluo-wb-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.heluo-wb-cfg-heading{margin:0;font-size:14px;font-weight:700;color:#111827}
+.heluo-wb-cfg-sub{margin:0;font-size:12px;color:#6B7280}
+.heluo-wb-cfg-field{display:flex;flex-direction:column;gap:5px}
+.heluo-wb-cfg-label{font-size:12px;font-weight:600;color:#374151;display:flex;align-items:center;justify-content:space-between;gap:6px}
+.heluo-wb-cfg-hint{font-size:11.5px;color:#6B7280}
+.heluo-wb-cfg-input{
+  width:100%;height:34px;border:1px solid #CBD5E1;border-radius:8px;padding:0 10px;
+  font:inherit;font-size:12.5px;background:#FFFFFF;color:#111827;outline:none;transition:border-color .14s;
+}
+.heluo-wb-cfg-input:focus{border-color:#3B6CF5;box-shadow:0 0 0 2px rgba(59,108,245,.14)}
+.heluo-wb-cfg-seg{display:inline-flex;background:#EEF2F6;padding:3px;border-radius:8px;gap:3px;align-self:flex-start}
+.heluo-wb-cfg-seg-btn{
+  height:26px;padding:0 12px;border-radius:6px;border:none;background:transparent;color:#475569;
+  font-size:12px;font-weight:500;cursor:pointer;transition:all .13s;
+}
+.heluo-wb-cfg-seg-btn.active{background:#FFFFFF;color:#3B6CF5;font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.heluo-wb-cfg-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:2px}
+.heluo-wb-cfg-btn{
+  height:30px;padding:0 12px;border-radius:8px;border:1px solid #CBD5E1;background:#FFFFFF;color:#374151;
+  font-size:12.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .14s;
+}
+.heluo-wb-cfg-btn:hover:not(:disabled){background:#F8FAFC;border-color:#94A3B8}
+.heluo-wb-cfg-btn.solid{background:#3B6CF5;border-color:#3B6CF5;color:#FFFFFF;font-weight:600}
+.heluo-wb-cfg-btn.solid:hover:not(:disabled){background:#2C5BE0}
+.heluo-wb-cfg-btn:disabled{opacity:.52;cursor:not-allowed}
+.heluo-wb-cfg-msg{padding:7px 10px;border-radius:8px;font-size:12px;line-height:1.45}
+.heluo-wb-cfg-msg.ok{background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46}
+.heluo-wb-cfg-msg.err{background:#FEF2F2;border:1px solid #FECACA;color:#991B1B}
+`;
 
     const CSS = `
 .heluo-wb-root{
@@ -283,82 +323,122 @@ window.__ModuleLoader__.load({
 .heluo-wb-clickable{cursor:pointer}
 .heluo-wb-clickable:focus-visible{outline:2px solid var(--wb-blue);outline-offset:1px}
 @media (max-width:340px){.heluo-wb-kpi-4{grid-template-columns:repeat(2,minmax(0,1fr))}.heluo-wb-rail-5{grid-template-columns:repeat(3,minmax(0,1fr))}}
-`;
-
-    const CFG_CSS = `
-.heluo-wb-cfg-wrap{
-  box-sizing:border-box;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;
-  padding:14px 16px;display:flex;flex-direction:column;gap:12px;color:#111827;
-  font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
-}
-.heluo-wb-cfg-wrap *,.heluo-wb-cfg-wrap *::before,.heluo-wb-cfg-wrap *::after{box-sizing:border-box}
-.heluo-wb-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.heluo-wb-cfg-heading{margin:0;font-size:14px;font-weight:700;color:#111827}
-.heluo-wb-cfg-sub{margin:0;font-size:12px;color:#6B7280}
-.heluo-wb-cfg-field{display:flex;flex-direction:column;gap:5px}
-.heluo-wb-cfg-label{font-size:12px;font-weight:600;color:#374151;display:flex;align-items:center;justify-content:space-between;gap:6px}
-.heluo-wb-cfg-hint{font-size:11.5px;color:#6B7280}
-.heluo-wb-cfg-input{
-  width:100%;height:34px;border:1px solid #CBD5E1;border-radius:8px;padding:0 10px;
-  font:inherit;font-size:12.5px;background:#FFFFFF;color:#111827;outline:none;transition:border-color .14s;
-}
-.heluo-wb-cfg-input:focus{border-color:#3B6CF5;box-shadow:0 0 0 2px rgba(59,108,245,.14)}
-.heluo-wb-cfg-seg{display:inline-flex;background:#EEF2F6;padding:3px;border-radius:8px;gap:3px;align-self:flex-start}
-.heluo-wb-cfg-seg-btn{
-  height:26px;padding:0 12px;border-radius:6px;border:none;background:transparent;color:#475569;
-  font-size:12px;font-weight:500;cursor:pointer;transition:all .13s;
-}
-.heluo-wb-cfg-seg-btn.active{background:#FFFFFF;color:#3B6CF5;font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.08)}
-.heluo-wb-cfg-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:2px}
-.heluo-wb-cfg-btn{
-  height:30px;padding:0 12px;border-radius:8px;border:1px solid #CBD5E1;background:#FFFFFF;color:#374151;
-  font-size:12.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .14s;
-}
-.heluo-wb-cfg-btn:hover:not(:disabled){background:#F8FAFC;border-color:#94A3B8}
-.heluo-wb-cfg-btn.solid{background:#3B6CF5;border-color:#3B6CF5;color:#FFFFFF;font-weight:600}
-.heluo-wb-cfg-btn.solid:hover:not(:disabled){background:#2C5BE0}
-.heluo-wb-cfg-btn:disabled{opacity:.52;cursor:not-allowed}
-.heluo-wb-cfg-msg{padding:7px 10px;border-radius:8px;font-size:12px;line-height:1.45}
-.heluo-wb-cfg-msg.ok{background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46}
-.heluo-wb-cfg-msg.err{background:#FEF2F2;border:1px solid #FECACA;color:#991B1B}
-`;
+${CFG_CSS}`;
 
     // §2 Locales & Icons
     const zh = {
-      entryLabel: 'DOP 工作台',
-      entryTooltip: '打开 DOP 工作台（右侧多页签）',
-      tabTitle: 'DOP 工作台',
-      localLoopback: '本地联调',
-      drawerNotice: '正在独立抽屉中展示 DOP 工作台。',
-      refresh: '刷新',
-      todos: '待办',
-      customize: '定制',
-      loading: '正在加载 DOP 工作台数据...',
-      retry: '重试',
-      configMissingTitle: '未配置 DOP 服务地址',
-      configMissingDesc: '请设置环境变量 HELUO_DOP_BASE_URL，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。',
-      unauthorizedTitle: '尚未登录企业账号',
-      unauthorizedDesc: '请先前往「设置 → 企业账号」完成 IAM 登录，然后点击重试。',
-      phase2Notice: '二期待澄清：该领域业务接口与提示词动作将在二期评审对齐后接入，一期暂不发起上游查询或写操作。',
+      entry: {
+        buttonLabel: 'DOP 工作台',
+        buttonTooltip: '打开 DOP 工作台（右侧多页签）',
+        tabTitle: 'DOP 工作台',
+      },
+      banner: {
+        localLoopback: '本地联调',
+        drawerFallback: '正在独立抽屉中展示 DOP 工作台。',
+      },
+      status: {
+        loading: '正在加载 DOP 工作台数据...',
+        configMissingTitle: '未配置 DOP 服务地址',
+        configMissingDesc: '请设置环境变量 HELUO_DOP_BASE_URL，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。',
+        unauthorizedTitle: '尚未登录企业账号',
+        unauthorizedDesc: '请先前往「设置 → 企业账号」完成统一认证登录，然后刷新状态。',
+        unauthorizedSignInGuide: '请依次进入「设置 → 企业账号」完成企业账号登录，完成后点击「刷新状态」。',
+        goToSignIn: '前往企业账号登录',
+        refreshStatus: '刷新状态',
+        openConnectionSettings: '打开连接设置',
+        retry: '重试',
+        phase2Notice: '二期待澄清：该领域业务接口与提示词动作将在二期评审对齐后接入，一期暂不发起上游查询或写操作。',
+      },
+      topbar: {
+        refresh: '刷新',
+        todos: '待办',
+        customize: '定制',
+      },
     };
 
     const en = {
-      entryLabel: 'DOP Workbench',
-      entryTooltip: 'Open DOP Workbench (Right Sidebar Tab)',
-      tabTitle: 'DOP Workbench',
-      localLoopback: 'Local Endpoint',
-      drawerNotice: 'Showing DOP Workbench in standalone drawer.',
-      refresh: 'Refresh',
-      todos: 'Todos',
-      customize: 'Customize',
-      loading: 'Loading DOP Workbench...',
-      retry: 'Retry',
-      configMissingTitle: 'DOP Base URL Required',
-      configMissingDesc: 'Set HELUO_DOP_BASE_URL or save your DOP base URL under Connection Settings below.',
-      unauthorizedTitle: 'Sign-In Required',
-      unauthorizedDesc: 'Please sign in under Settings → Enterprise Account (IAM), then click Retry.',
-      phase2Notice: 'Phase-2 pending clarification: domain APIs and prompt templates will be added after Phase-2 alignment.',
+      entry: {
+        buttonLabel: 'DOP Workbench',
+        buttonTooltip: 'Open DOP Workbench (Right Sidebar Tab)',
+        tabTitle: 'DOP Workbench',
+      },
+      banner: {
+        localLoopback: 'Local Endpoint',
+        drawerFallback: 'Showing DOP Workbench in standalone drawer.',
+      },
+      status: {
+        loading: 'Loading DOP Workbench...',
+        configMissingTitle: 'DOP Base URL Required',
+        configMissingDesc: 'Set HELUO_DOP_BASE_URL or save your DOP service URL (apiBaseUrl) in Connection Settings below.',
+        unauthorizedTitle: 'Sign-In Required',
+        unauthorizedDesc: 'Please sign in under Settings → Enterprise Account (IAM), then click Refresh Status.',
+        unauthorizedSignInGuide: 'Open Settings → Enterprise Account to complete corporate sign-in, then click Refresh Status.',
+        goToSignIn: 'Go to Enterprise Account',
+        refreshStatus: 'Refresh Status',
+        openConnectionSettings: 'Open Connection Settings',
+        retry: 'Retry',
+        phase2Notice: 'Phase 2 pending clarification: domain APIs and prompt actions for this domain will be added after Phase 2 alignment.',
+      },
+      topbar: {
+        refresh: 'Refresh',
+        todos: 'Todos',
+        customize: 'Customize',
+      },
     };
+
+    function lookupLocaleKey(dict, key) {
+      if (!dict || typeof dict !== 'object') return undefined;
+      if (Object.prototype.hasOwnProperty.call(dict, key) && typeof dict[key] === 'string') {
+        return dict[key];
+      }
+      const parts = String(key).split('.');
+      let cur = dict;
+      for (const part of parts) {
+        if (cur && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part)) {
+          cur = cur[part];
+        } else {
+          return undefined;
+        }
+      }
+      return typeof cur === 'string' ? cur : undefined;
+    }
+
+    function createTranslator(ctx) {
+      const rawBind = typeof ctx?.locale?.bind === 'function' ? ctx.locale.bind(NS) : null;
+      return (key) => {
+        if (rawBind) {
+          const bound = rawBind(key);
+          if (typeof bound === 'string' && bound !== key) return bound;
+        }
+        return lookupLocaleKey(zh, key) ?? String(key);
+      };
+    }
+
+    function sectionNavigatorOf(ctx) {
+      const candidates = [];
+      try {
+        const service = typeof ctx?.get === 'function' ? ctx.get('settings') : null;
+        if (service && typeof service === 'object') candidates.push(service);
+        if (ctx?.settings && typeof ctx.settings === 'object') candidates.push(ctx.settings);
+      } catch {
+        // 探测失败按未提供设置导航服务处理，降级展示人工引导文案。
+      }
+      for (const service of candidates) {
+        for (const method of NAV_METHODS) {
+          if (typeof service[method] === 'function') {
+            return (id) => {
+              try {
+                service[method](id);
+                return true;
+              } catch {
+                return false;
+              }
+            };
+          }
+        }
+      }
+      return null;
+    }
 
     function WorkbenchIcon(props) {
       const size = Number.isFinite(props?.size) ? props.size : 16;
@@ -644,15 +724,18 @@ window.__ModuleLoader__.load({
       }
 
       const canSetDraft = Boolean(face && typeof face.setDraft === 'function');
+      const canAppendDraft = Boolean(canSetDraft && typeof face.state?.getSnapshot === 'function');
       return {
         canWriteDraft: canSetDraft,
+        canAppendDraft,
         writeDraft(promptText, mode = 'replace') {
           if (!canSetDraft) return { ok: false, target: 'unsupported' };
           let nextText = String(promptText ?? '');
           if (mode === 'append') {
-            const currentDraft = typeof face.state?.getSnapshot === 'function'
-              ? String(face.state.getSnapshot()?.draft ?? '')
-              : '';
+            if (!canAppendDraft) {
+              return { ok: false, target: 'append-unsupported' };
+            }
+            const currentDraft = String(face.state.getSnapshot()?.draft ?? '');
             if (currentDraft.trim() !== '') {
               nextText = `${currentDraft.replace(/\s+$/u, '')}\n\n${nextText}`;
             }
@@ -822,6 +905,8 @@ window.__ModuleLoader__.load({
       loading,
       t,
     }) {
+      const isReady = Boolean(bootstrap?.ready);
+      const isConfigMissing = bootstrap?.reason === 'CONFIG_MISSING';
       const totalTodos = summary?.todos?.totalCount ?? 0;
       return h(
         'div',
@@ -829,27 +914,29 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'heluo-wb-top-left' },
-          h(
-            'div',
-            { className: 'heluo-wb-todo-wrap' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `heluo-wb-todo-capsule${showTodos ? ' open' : ''}`,
-                onClick: onToggleTodos,
-                'aria-expanded': showTodos,
-                'data-testid': 'wb-todos-btn',
-                title: '点击查看跨平台 7 路待办汇聚',
-              },
-              h('span', null, t('todos')),
-              h('span', { className: 'heluo-wb-todo-badge' }, String(totalTodos)),
-              h('span', { style: { fontSize: '10px' } }, '▾'),
-            ),
-            showTodos && summary ? h(TodosPopover, { summary, onClose: onCloseTodos }) : null,
-          ),
+          isReady
+            ? h(
+              'div',
+              { className: 'heluo-wb-todo-wrap' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `heluo-wb-todo-capsule${showTodos ? ' open' : ''}`,
+                  onClick: onToggleTodos,
+                  'aria-expanded': showTodos,
+                  'data-testid': 'wb-todos-btn',
+                  title: '点击查看跨平台 7 路待办汇聚',
+                },
+                h('span', null, t('topbar.todos')),
+                h('span', { className: 'heluo-wb-todo-badge' }, String(totalTodos)),
+                h('span', { style: { fontSize: '10px' } }, '▾'),
+              ),
+              showTodos && summary ? h(TodosPopover, { summary, onClose: onCloseTodos }) : null,
+            )
+            : null,
           bootstrap?.isLoopbackEndpoint
-            ? h('span', { className: 'heluo-wb-badge-local', title: '127.0.0.1 / localhost' }, t('localLoopback'))
+            ? h('span', { className: 'heluo-wb-badge-local', title: '127.0.0.1 / localhost' }, t('banner.localLoopback'))
             : null,
         ),
         h(
@@ -863,23 +950,25 @@ window.__ModuleLoader__.load({
               onClick: onRefresh,
               disabled: loading,
               'data-testid': 'wb-refresh-btn',
-              'aria-label': t('refresh'),
-              title: t('refresh'),
+              'aria-label': t('topbar.refresh'),
+              title: t('topbar.refresh'),
             },
             loading ? '…' : '↻',
           ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'heluo-wb-custom-btn',
-              onClick: onOpenCustomize,
-              'data-testid': 'wb-customize-btn',
-              title: '按角色预设或自定义进展看板与业务域页签',
-            },
-            '⚙ ',
-            t('customize'),
-          ),
+          (isReady || isConfigMissing)
+            ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'heluo-wb-custom-btn',
+                onClick: onOpenCustomize,
+                'data-testid': 'wb-customize-btn',
+                title: '按角色预设或自定义进展看板与业务域页签',
+              },
+              '⚙ ',
+              t('topbar.customize'),
+            )
+            : null,
         ),
       );
     }
@@ -910,11 +999,13 @@ window.__ModuleLoader__.load({
       const p = data?.progress;
       const ip = data?.inProgress;
       const links = data?.links || {};
-      const hasAbnormal = p && (p.unAnalyzed != null || p.notAccepted != null);
+      const hasAbnormal = p && (p.unAnalyzed != null || p.notAccepted != null || p.notCompleteAcceptance != null);
       const unAnalyzed = Number(p?.unAnalyzed ?? 0);
       const notAccepted = Number(p?.notAccepted ?? 0);
-      const abnormalTotal = hasAbnormal ? String(unAnalyzed + notAccepted) : '--';
-      const abnormalDanger = hasAbnormal && (unAnalyzed + notAccepted) > 0;
+      const notCompleteAcceptance = Number(p?.notCompleteAcceptance ?? 0);
+      const abnormalSum = unAnalyzed + notAccepted + notCompleteAcceptance;
+      const abnormalTotal = hasAbnormal ? String(abnormalSum) : '--';
+      const abnormalDanger = hasAbnormal && abnormalSum > 0;
       const acceptDaysText = p?.averageAcceptDays != null ? `${formatNullable(p.averageAcceptDays)}天` : '--';
       const analyzeDaysText = p?.averageAnalyzeDays != null ? `${formatNullable(p.averageAnalyzeDays)}天` : '--';
 
@@ -977,7 +1068,7 @@ window.__ModuleLoader__.load({
             'div',
             {
               className: `heluo-wb-kpi-lite${abnormalDanger ? ' danger' : ''}${links.abnormal ? ' heluo-wb-clickable' : ''}`,
-              ...makePortalClickProps(links.abnormal, hasAbnormal ? `未分析 ${unAnalyzed} · 未验收 ${notAccepted}` : '未分析 / 未验收'),
+              ...makePortalClickProps(links.abnormal, hasAbnormal ? `未分析 ${unAnalyzed} · 未受理 ${notAccepted} · 未完结验收 ${notCompleteAcceptance}` : '未分析 / 未受理 / 未完结验收'),
             },
             h('div', { className: 'heluo-wb-kpi-top' }, h(DuotoneIcon, { name: 'alertTri', tone: abnormalDanger ? 'red' : 'muted' }), h('span', { className: 'heluo-wb-kpi-val' }, abnormalTotal)),
             h('span', { className: 'heluo-wb-kpi-lbl' }, '异常需求'),
@@ -1023,11 +1114,11 @@ window.__ModuleLoader__.load({
               h('polyline', { points: '106,21.5 111,25 106,28.5', stroke: '#6B9BF5', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
               h('polyline', { points: '111,77.5 106,81 111,84.5', stroke: '#6B9BF5', strokeWidth: 1.7, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round' }),
             ),
-            uNode(ip?.pending, '待分析', 'inbox', { gridColumn: '1', gridRow: '1' }, links.pending),
+            uNode(ip?.pending, '待受理', 'inbox', { gridColumn: '1', gridRow: '1' }, links.pending),
             uNode(ip?.reviewed, '已评审', 'shield', { gridColumn: '2', gridRow: '1' }, links.reviewed),
             uNode(ip?.inOperation, '实施中', 'gear', { gridColumn: '3', gridRow: '1 / 3', justifySelf: 'center', width: '72px' }, links.inOperation),
-            uNode(ip?.accepted, '已验收', 'clipboard', { gridColumn: '2', gridRow: '2' }, links.accepted),
-            uNode(ip?.released, '已发布', 'rocket', { gridColumn: '1', gridRow: '2' }, links.released),
+            uNode(ip?.accepted, '已受理', 'clipboard', { gridColumn: '2', gridRow: '2' }, links.accepted),
+            uNode(ip?.released, '上线完成', 'rocket', { gridColumn: '1', gridRow: '2' }, links.released),
           ),
         ),
       );
@@ -1520,7 +1611,6 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'heluo-wb-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '定制工作台' },
-        h('style', { id: 'heluo-forge-devops-workbench-cfg-style' }, CFG_CSS),
         h(
           'div',
           { className: 'heluo-wb-modal' },
@@ -1681,12 +1771,20 @@ window.__ModuleLoader__.load({
     function PromptConfirmModal({ result, draftBridge, onClose, onDelivered }) {
       const [editedPrompt, setEditedPrompt] = useState(result.prompt);
       const [copyFeedback, setCopyFeedback] = useState('');
+      const [deliverError, setDeliverError] = useState('');
       const meta = result.meta || {};
 
       const handleDeliverDraft = (mode) => {
+        setDeliverError('');
         const outcome = draftBridge.writeDraft(editedPrompt, mode);
         if (outcome.ok) {
           onDelivered('已写入当前会话草稿箱（未自动发送）');
+        } else {
+          setDeliverError(
+            outcome.target === 'append-unsupported'
+              ? '当前宿主未暴露草稿读取接口，无法安全追加，请改用「写入草稿」或「复制提示词」。'
+              : '写入草稿箱失败，请改用「复制提示词」。',
+          );
         }
       };
 
@@ -1727,6 +1825,7 @@ window.__ModuleLoader__.load({
               onChange: (e) => setEditedPrompt(e.target.value),
             }),
             copyFeedback ? h('div', { className: 'heluo-wb-banner', style: { margin: 0 } }, copyFeedback) : null,
+            deliverError ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err', style: { margin: 0 } }, deliverError) : null,
             !draftBridge.canWriteDraft
               ? h('div', { className: 'heluo-wb-banner', style: { margin: 0 } }, '当前宿主视图未暴露直写草稿接口，请使用「复制提示词」后粘贴至对话输入框。')
               : null,
@@ -1736,7 +1835,7 @@ window.__ModuleLoader__.load({
             { className: 'heluo-wb-modal-foot' },
             h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
             h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: handleCopy, 'data-testid': 'wb-copy-prompt-btn' }, '复制提示词'),
-            draftBridge.canWriteDraft
+            draftBridge.canWriteDraft && draftBridge.canAppendDraft
               ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => handleDeliverDraft('append') }, '追加到草稿')
               : null,
             draftBridge.canWriteDraft
@@ -2062,34 +2161,69 @@ window.__ModuleLoader__.load({
       const [localContent, setLocalContent] = useState('');
       const [statusErr, setStatusErr] = useState('');
       const [searching, setSearching] = useState(false);
+      const [localReading, setLocalReading] = useState(false);
+      const searchAbortRef = useRef(null);
+      const searchSeqRef = useRef(0);
+      const outlineAbortRef = useRef(null);
+      const outlineSeqRef = useRef(0);
+      const fileSeqRef = useRef(0);
 
       const doSearch = useCallback(async () => {
+        const mySeq = ++searchSeqRef.current;
+        if (searchAbortRef.current) searchAbortRef.current.abort();
+        const ac = new AbortController();
+        searchAbortRef.current = ac;
         setSearching(true);
         setStatusErr('');
         try {
-          const res = await workbenchApi.searchRmpDocs({ quickSearch, latestOnly });
-          setDocs(Array.isArray(res?.items) ? res.items : []);
+          const res = await workbenchApi.searchRmpDocs({ quickSearch, latestOnly }, { signal: ac.signal });
+          if (mySeq === searchSeqRef.current) {
+            setDocs(Array.isArray(res?.items) ? res.items : []);
+          }
         } catch (err) {
-          setStatusErr(err.message);
+          if (err?.name !== 'AbortError' && mySeq === searchSeqRef.current) {
+            setStatusErr(err.message);
+          }
         } finally {
-          setSearching(false);
+          if (mySeq === searchSeqRef.current) {
+            setSearching(false);
+          }
         }
       }, [quickSearch, latestOnly]);
 
       useEffect(() => {
-        if (mode === 'rmp') void doSearch();
+        if (mode !== 'rmp') return undefined;
+        const timer = setTimeout(() => {
+          void doSearch();
+        }, 300);
+        return () => {
+          clearTimeout(timer);
+          if (searchAbortRef.current) searchAbortRef.current.abort();
+        };
       }, [mode, doSearch]);
 
+      useEffect(() => () => {
+        if (outlineAbortRef.current) outlineAbortRef.current.abort();
+      }, []);
+
       const loadOutline = async (doc) => {
+        const mySeq = ++outlineSeqRef.current;
+        if (outlineAbortRef.current) outlineAbortRef.current.abort();
+        const ac = new AbortController();
+        outlineAbortRef.current = ac;
         setSelectedDoc(doc);
         setOutline([]);
         setSelectedIids([]);
         setStatusErr('');
         try {
-          const res = await workbenchApi.getRmpOutline({ docId: doc.docid || doc.iid });
-          setOutline(Array.isArray(res?.nodes) ? res.nodes : []);
+          const res = await workbenchApi.getRmpOutline({ docId: doc.docid || doc.iid }, { signal: ac.signal });
+          if (mySeq === outlineSeqRef.current) {
+            setOutline(Array.isArray(res?.nodes) ? res.nodes : []);
+          }
         } catch (err) {
-          setStatusErr(err.message);
+          if (err?.name !== 'AbortError' && mySeq === outlineSeqRef.current) {
+            setStatusErr(err.message);
+          }
         }
       };
 
@@ -2104,19 +2238,33 @@ window.__ModuleLoader__.load({
       const handleLocalFile = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const mySeq = ++fileSeqRef.current;
         setLocalFileName(file.name);
+        setLocalContent('');
+        setLocalReading(true);
+        setStatusErr('');
         const reader = new globalThis.FileReader();
         reader.onload = () => {
+          if (mySeq !== fileSeqRef.current) return;
           const text = String(reader.result ?? '').slice(0, 32000);
           setLocalContent(text);
+          setLocalReading(false);
         };
-        reader.onerror = () => setStatusErr('读取本地文件失败');
+        reader.onerror = () => {
+          if (mySeq !== fileSeqRef.current) return;
+          setLocalReading(false);
+          setStatusErr('读取本地文件失败');
+        };
         reader.readAsText(file, 'utf-8');
       };
 
       const handleGenerate = async () => {
         setStatusErr('');
         if (mode === 'local') {
+          if (localReading) {
+            setStatusErr('本地文件正在读取中，请稍候...');
+            return;
+          }
           if (!localFileName || !localContent.trim()) {
             setStatusErr('请先选择一个非空文本或 Markdown 文件');
             return;
@@ -2272,14 +2420,22 @@ window.__ModuleLoader__.load({
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
                 h('input', { type: 'file', accept: '.txt,.md,.markdown,.json,.csv,.html,.xml', onChange: handleLocalFile }),
-                localFileName ? h('div', { style: { fontSize: '12px', color: 'var(--wb-text-sub)' } }, `已读取《${localFileName}》（${localContent.length} 字符，注入上限 16 KiB）`) : null,
+                localFileName
+                  ? h(
+                    'div',
+                    { style: { fontSize: '12px', color: 'var(--wb-text-sub)' } },
+                    localReading
+                      ? `正在读取《${localFileName}》...`
+                      : `已读取《${localFileName}》（${localContent.length} 字符，注入上限 16 KiB）`,
+                  )
+                  : null,
               ),
           ),
           h(
             'div',
             { className: 'heluo-wb-modal-foot' },
             h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onClose }, '取消'),
-            h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: handleGenerate, disabled: busy }, busy ? '读取正文中...' : '生成澄清提示词'),
+            h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: handleGenerate, disabled: busy || localReading }, busy ? '读取正文中...' : (localReading ? '文件读取中...' : '生成澄清提示词')),
           ),
         ),
       );
@@ -2299,7 +2455,7 @@ window.__ModuleLoader__.load({
 
     // §6.6 Domain View Registry
     function renderPhase2Placeholder(t) {
-      return h('div', { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder' }, t('phase2Notice'));
+      return h('div', { className: 'heluo-wb-card', 'data-testid': 'wb-phase2-placeholder' }, t('status.phase2Notice'));
     }
 
     const DOMAIN_VIEW_RENDERERS = {
@@ -2333,12 +2489,8 @@ window.__ModuleLoader__.load({
         fallbackMode = false,
         onCloseFallback,
       } = props;
-      const t = useMemo(() => {
-        if (typeof ctx?.locale?.bind === 'function') {
-          return ctx.locale.bind(NS);
-        }
-        return (k) => zh[k] ?? k;
-      }, [ctx]);
+      const t = useMemo(() => createTranslator(ctx), [ctx]);
+      const navToSection = useMemo(() => sectionNavigatorOf(ctx), [ctx]);
 
       const [bootstrap, setBootstrap] = useState(null);
       const [summary, setSummary] = useState(null);
@@ -2353,6 +2505,7 @@ window.__ModuleLoader__.load({
       const [showOneSentence, setShowOneSentence] = useState(false);
       const [showDocModal, setShowDocModal] = useState(false);
       const [pendingPrompt, setPendingPrompt] = useState(null);
+      const [showManualSignInGuide, setShowManualSignInGuide] = useState(false);
 
       const [activeBoardTab, setActiveBoardTab] = useState('requirement');
       const [progressCollapsed, setProgressCollapsed] = useState(false);
@@ -2366,6 +2519,8 @@ window.__ModuleLoader__.load({
 
       const summarySeqRef = useRef(0);
       const summaryAbortRef = useRef(null);
+      const reqSearchRef = useRef(reqSearch);
+      reqSearchRef.current = reqSearch;
 
       useEffect(() => {
         if (!showTodos || typeof document === 'undefined') return undefined;
@@ -2379,21 +2534,25 @@ window.__ModuleLoader__.load({
       }, [showTodos]);
 
       const loadAll = useCallback(async ({ refresh = false } = {}) => {
+        const mySeq = ++summarySeqRef.current;
+        if (summaryAbortRef.current) summaryAbortRef.current.abort();
+        const ac = new AbortController();
+        summaryAbortRef.current = ac;
+
         setLoading(true);
         setGlobalError('');
         try {
-          const boot = await workbenchApi.getBootstrap(refresh ? { query: { refresh: '1' } } : {});
+          const boot = await workbenchApi.getBootstrap(
+            refresh ? { query: { refresh: '1' }, signal: ac.signal } : { signal: ac.signal },
+          );
+          if (mySeq !== summarySeqRef.current) return;
           setBootstrap(boot);
           if (!boot?.ready) {
             setSummary(null);
             setReqData(null);
-            setLoading(false);
             return;
           }
-          const mySeq = ++summarySeqRef.current;
-          if (summaryAbortRef.current) summaryAbortRef.current.abort();
-          const ac = new AbortController();
-          summaryAbortRef.current = ac;
+          setShowManualSignInGuide(false);
 
           const [sumRes, reqRes] = await Promise.all([
             workbenchApi.getSummary(
@@ -2401,7 +2560,7 @@ window.__ModuleLoader__.load({
               { signal: ac.signal },
             ),
             workbenchApi.getRequirements(
-              { view: reqListView, search: reqSearch },
+              { view: reqListView, search: reqSearchRef.current },
               { signal: ac.signal },
             ),
           ]);
@@ -2410,20 +2569,22 @@ window.__ModuleLoader__.load({
             setReqData(reqRes);
           }
         } catch (err) {
-          if (err?.name !== 'AbortError') {
+          if (err?.name !== 'AbortError' && mySeq === summarySeqRef.current) {
             setGlobalError(err?.message || '工作台加载失败');
           }
         } finally {
-          setLoading(false);
+          if (mySeq === summarySeqRef.current) {
+            setLoading(false);
+          }
         }
-      }, [reqView, implView, projView, reqListView, reqSearch]);
+      }, [reqView, implView, projView, reqListView]);
 
       useEffect(() => {
         void loadAll();
         return () => {
           if (summaryAbortRef.current) summaryAbortRef.current.abort();
         };
-      }, [reqView, implView, projView, reqListView]);
+      }, [loadAll]);
 
       const prefs = bootstrap?.preferences || {
         rolePreset: 'req_mgr',
@@ -2474,24 +2635,90 @@ window.__ModuleLoader__.load({
 
       const renderNotReady = () => {
         const isConfigMissing = bootstrap?.reason === 'CONFIG_MISSING';
+        if (isConfigMissing) {
+          return h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+            h(
+              'div',
+              { className: 'heluo-wb-card', 'data-testid': 'wb-fail-closed-card' },
+              h('strong', null, t('status.configMissingTitle')),
+              h(
+                'p',
+                { style: { margin: 0, fontSize: '12px', color: 'var(--wb-text-sub)' } },
+                t('status.configMissingDesc'),
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+                h(
+                  'button',
+                  { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: () => loadAll({ refresh: true }) },
+                  t('status.retry'),
+                ),
+                h(
+                  'button',
+                  { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => setShowCustomize(true) },
+                  t('status.openConnectionSettings'),
+                ),
+              ),
+            ),
+            h(ConnectionSettingsForm, { compact: true, onSaved: () => loadAll({ refresh: true }) }),
+          );
+        }
+
+        const handleGoToSignIn = () => {
+          if (navToSection && navToSection(SECTION_FORGE_IAM)) {
+            setShowManualSignInGuide(false);
+            return;
+          }
+          setShowManualSignInGuide(true);
+        };
+
         return h(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
           h(
             'div',
             { className: 'heluo-wb-card', 'data-testid': 'wb-fail-closed-card' },
-            h('strong', null, isConfigMissing ? t('configMissingTitle') : t('unauthorizedTitle')),
-            h('p', { style: { margin: 0, fontSize: '12px', color: 'var(--wb-text-sub)' } },
-              isConfigMissing ? t('configMissingDesc') : (bootstrap?.error?.message || t('unauthorizedDesc'))),
+            h('strong', null, t('status.unauthorizedTitle')),
+            h(
+              'p',
+              { style: { margin: 0, fontSize: '12px', color: 'var(--wb-text-sub)' } },
+              bootstrap?.error?.message || t('status.unauthorizedDesc'),
+            ),
             h(
               'div',
               { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-              h('button', { type: 'button', className: 'heluo-wb-btn-sm solid', onClick: () => loadAll({ refresh: true }) }, t('retry')),
-              h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: () => setShowCustomize(true) }, '打开连接设置'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm solid',
+                  'data-testid': 'wb-goto-signin-btn',
+                  onClick: handleGoToSignIn,
+                },
+                t('status.goToSignIn'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'heluo-wb-btn-sm',
+                  'data-testid': 'wb-refresh-status-btn',
+                  onClick: () => loadAll({ refresh: true }),
+                },
+                t('status.refreshStatus'),
+              ),
             ),
+            showManualSignInGuide
+              ? h(
+                'div',
+                { className: 'heluo-wb-banner', style: { margin: 0 }, 'data-testid': 'wb-signin-manual-guide' },
+                t('status.unauthorizedSignInGuide'),
+              )
+              : null,
           ),
-          h('style', { id: 'heluo-forge-devops-workbench-cfg-style' }, CFG_CSS),
-          h(ConnectionSettingsForm, { compact: true, onSaved: () => loadAll({ refresh: true }) }),
         );
       };
 
@@ -2537,7 +2764,7 @@ window.__ModuleLoader__.load({
           ? h(
             'div',
             { className: 'heluo-wb-banner heluo-wb-banner-warn' },
-            h('span', null, t('drawerNotice')),
+            h('span', null, t('banner.drawerFallback')),
             onCloseFallback ? h('button', { type: 'button', className: 'heluo-wb-btn-sm', onClick: onCloseFallback }, '关闭') : null,
           )
           : null,
@@ -2561,7 +2788,7 @@ window.__ModuleLoader__.load({
           )
           : null,
         globalError ? h('div', { className: 'heluo-wb-banner heluo-wb-banner-err' }, globalError) : null,
-        loading && !bootstrap ? h('div', { className: 'heluo-wb-body' }, h('div', { className: 'heluo-wb-card' }, t('loading'))) : null,
+        loading && !bootstrap ? h('div', { className: 'heluo-wb-body' }, h('div', { className: 'heluo-wb-card' }, t('status.loading'))) : null,
         bootstrap && !bootstrap.ready
           ? h('div', { className: 'heluo-wb-body' }, renderNotReady())
           : (bootstrap?.ready
@@ -2745,9 +2972,7 @@ window.__ModuleLoader__.load({
         activeSessionId: sidebarRightRef?.mounted?.getSnapshot?.() ?? null,
       });
 
-      const t = typeof ctx?.locale?.bind === 'function'
-        ? ctx.locale.bind(NS)
-        : (k) => zh[k] ?? k;
+      const t = createTranslator(ctx);
 
       if (typeof ctx?.locale?.register === 'function') {
         ctx.effect(
@@ -2859,13 +3084,13 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'heluo-wb-entry-btn',
-            title: t('entryTooltip'),
-            'aria-label': t('entryLabel'),
+            title: t('entry.buttonTooltip'),
+            'aria-label': t('entry.buttonLabel'),
             'data-testid': 'sidebar-workbench-entry',
             onClick: openWorkbench,
           },
           h(WorkbenchIcon, { size: 16 }),
-          wide ? h('span', null, t('entryLabel')) : null,
+          wide ? h('span', null, t('entry.buttonLabel')) : null,
         );
       }
 
@@ -2879,7 +3104,7 @@ window.__ModuleLoader__.load({
       }
 
       function WorkbenchPaneTitle() {
-        return h('span', null, t('tabTitle'));
+        return h('span', null, t('entry.tabTitle'));
       }
 
       function FallbackDrawer() {
@@ -2888,7 +3113,7 @@ window.__ModuleLoader__.load({
         if (!isOpen) return null;
         return h(
           'div',
-          { className: 'heluo-wb-drawer-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('tabTitle') },
+          { className: 'heluo-wb-drawer-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('entry.tabTitle') },
           h(
             'div',
             { className: 'heluo-wb-drawer' },
@@ -2940,7 +3165,7 @@ window.__ModuleLoader__.load({
                   name: 'sidebar.panellist',
                   id: TAB_KIND,
                   order: 20,
-                  label: () => t('entryLabel'),
+                  label: () => t('entry.buttonLabel'),
                   locale: NS,
                 },
                 SidebarPanelIcon,
@@ -3021,7 +3246,7 @@ window.__ModuleLoader__.load({
               kind: TAB_KIND,
               multiple: false,
               priority: 'extension',
-              title: () => t('tabTitle'),
+              title: () => t('entry.tabTitle'),
             }),
             'forge-devops-workbench: right-tab-def',
           );

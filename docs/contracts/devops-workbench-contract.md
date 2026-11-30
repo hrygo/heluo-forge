@@ -16,7 +16,7 @@
 | 最后更新 | 2026-11-28 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
-> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)，并结合 2026-11-26 内网DOP 前端源码分析、真实 HTTP 探针样本以及 2026-11-27 内网补充语料（P0-1~P0-5 外链真实路由、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list` 真实路径与 `/odo/api/online/process/url` 单一换票接口）定版；三大进展板数字点击跳转的精准筛选列表页 URL 路由尚待内网补采（当前统一映射 `/dop/asd/dashboard`），RMP `/sso` 令牌同源性待内网联调确认。
+> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
 >
 > 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
 
@@ -131,7 +131,11 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | RMP 文档正文页 | `rmpDocUrl(docId)` | `${apiBaseUrl}/rdp/vpgatway/vrmprovider/rms/api/viewDocContent?docId=<encodeURIComponent(docId)>` | 仅传 `docId`，不拼接 `_tk`/`token`；网关按需 302 跳转 `/rdp/#/sso_login` |
 | ITSM 工单详情页 | `itsmUrl(wjbiid)` | `${apiBaseUrl}/backstage/workflow/serviceApply/applyCopyView?wjbiid=<encodeURIComponent(wjbiid)>` | 优先调 `GET /api/forge-devops-workbench/itsm/open-url` 换取单一实例免密链接，不可用时安全回退本模板 |
 | 流程审批任务页 | `bizFlowUrl(key, taskId)` | `${apiBaseUrl}/dop/asd/<definitionKey>?taskId=<taskId>` | 缺参数时回退 `${apiBaseUrl}/dop/asd/dashboard` |
-| 全局待办中心 & 三大进展板指标 | `todoCenterUrl()` / `boardLink(boardKey, metricKey, view)` | `${apiBaseUrl}/dop/asd/dashboard` | 三大进展板统计数字与 U 型阶段节点当前统一跳转DOP全局中心，预留 `boardLink` 参数待内网补采精准筛选列表路由后单点切换 |
+| 全局待办中心 | `todoCenterUrl()` | `${apiBaseUrl}/dop/asd/dashboard` | 兜底全局 DOP 工作台中心 |
+| 需求进展 5 阶段节点 | `boardLink('requirement', metric, view, { loginCode })` | `${apiBaseUrl}/dop/asd/listmode?stageId=<pending\|accepted\|reviewed\|in_operation\|released>&from=dashboard&<managerUserId\|businessOwnerUserId>=<loginCode>` | `inOperation` 映射 `stageId=in_operation`；`total`/`abnormal`/`avgAccept`/`avgAnalyze`/`inProgress` 为只读展示指标（返回空串不跳转） |
+| 实施进展 · 排期状态 | `boardLink('implementation', 'release.*', view)` | `${apiBaseUrl}/dop/asd/relManage?<processStateId\|progressStatusId>=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | `waitReleasing` 映射 `processStateId=approved`，`delayed` 映射 `progressStatusId=delay`，其余 3 项走 `processStateId` |
+| 实施进展 · 故事状态 | `boardLink('implementation', 'story.*', view)` | `${apiBaseUrl}/dop/asd/story?paramName=<progressState\|delayState>&paramValue=<val>&personnelId=<1\|2\|3>&personnelValue=<responsible\|creator\|participate>&activeName=person` | 正常/暂停走 `progressState`，规划延期/实施延期走 `delayState`；`story.total` 返回空串不跳转 |
+| 项目进展阶段节点 | `boardLink('project', stage, view)` | `${apiBaseUrl}/dop/asd/projectManage?stageId=<snake_case_stage>&tabName=<responsible\|participant>` | 9 个阶段节点映射为蛇形小写 `stageId`；`total`/`delay` 返回空串不跳转 |
 
 ## 4. 一期接口、CLI 与工具复用边界
 
