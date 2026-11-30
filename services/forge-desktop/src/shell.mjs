@@ -90,6 +90,7 @@ export function startShell(electron, options) {
     retrying: false,
     pendingRetry: false,
     trustedOrigin: null,
+    onStatusPage: false,
     chrome: windowChrome({ platform, dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
   };
   const now = options.now ?? (() => new Date());
@@ -148,6 +149,10 @@ export function startShell(electron, options) {
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query) {
     if (typeof options.statusPage !== 'string' || context.window === null) return;
+    context.onStatusPage = true;
+    if (platform === 'win32') {
+      context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: true }));
+    }
     context.content.webContents.loadFile(options.statusPage, { query }).then(
       () => present(),
       () => present(),
@@ -181,6 +186,10 @@ export function startShell(electron, options) {
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
     context.trustedOrigin = launch.origin;
+    context.onStatusPage = false;
+    if (platform === 'win32' && context.window !== null) {
+      context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
+    }
     createTray();
     context.content.webContents.loadURL(launch.href).then(
       () => present(),
@@ -304,7 +313,8 @@ export function startShell(electron, options) {
       if (platform === 'win32' && typeof electron.nativeTheme?.on === 'function') {
         electron.nativeTheme.on('updated', () => {
           if (window.isDestroyed()) return;
-          window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme.shouldUseDarkColors) }));
+          const dark = context.onStatusPage ? true : Boolean(electron.nativeTheme.shouldUseDarkColors);
+          window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
         });
       }
     }

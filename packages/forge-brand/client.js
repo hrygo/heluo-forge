@@ -6,9 +6,10 @@ window.__ModuleLoader__.load({
     const PRODUCT_TITLE = '河洛 Forge 企业版';
     const PRODUCT_SHORT = '河洛 Forge';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
-    const BRAND_TEXT_RE = /^deepseek(?:\s+harness)?$/i;
+    const BRAND_TEXT_RE = /^deepseek\s+harness$/i;
     const EXCLUDED_ANCESTORS =
-      'pre, code, textarea, input, select, [contenteditable="true"], [class*="message" i], [class*="markdown" i], [class*="prose" i]';
+      'pre, code, textarea, input, select, [contenteditable="true"], [role="listbox"], [role="option"], [role="combobox"], [class*="message" i], [class*="markdown" i], [class*="prose" i], [class*="model" i]';
+    const INTERACTIVE_ANCESTORS = 'button, a, [role="button"], [role="menuitem"], [role="tab"]';
     const BRAND_CONTAINERS =
       'header, aside, nav, .dcu-sb-root, .dcu-sidebar-nav-root, [class*="sidebar" i], [class*="brand" i], [class*="logo" i], [class*="welcome" i], [class*="empty" i], [class*="hero" i]';
 
@@ -135,38 +136,58 @@ window.__ModuleLoader__.load({
       return typeof el?.closest === 'function' && Boolean(el.closest(EXCLUDED_ANCESTORS));
     }
 
-    function syncTitle(doc) {
+    function isInsideInteractive(el) {
+      return typeof el?.closest === 'function' && Boolean(el.closest(INTERACTIVE_ANCESTORS));
+    }
+
+    function syncTitle(doc, restorers) {
       if (!doc) return;
       if (!doc.title || DEEPSEEK_RE.test(doc.title)) {
-        doc.title = PRODUCT_TITLE;
+        const prevTitle = doc.title;
+        if (prevTitle !== PRODUCT_TITLE) {
+          restorers?.push(() => {
+            if (doc.title === PRODUCT_TITLE) doc.title = prevTitle;
+          });
+          doc.title = PRODUCT_TITLE;
+        }
       }
     }
 
-    function replaceSiblingLogo(doc, textEl) {
+    function replaceSiblingLogo(doc, textEl, restorers) {
       const parent = textEl?.parentElement;
       if (!parent || isExcluded(parent)) return false;
-      const logo = parent.querySelector(`svg:not([${BRANDED_ATTR}]), img:not([${BRANDED_ATTR}])`);
-      if (!logo || isExcluded(logo)) return false;
-      const rect = typeof logo.getBoundingClientRect === 'function' ? logo.getBoundingClientRect() : null;
-      const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
-      logo.replaceWith(createCyberLongIcon(doc, size));
-      return true;
+      for (const logo of parent.querySelectorAll(`svg:not([${BRANDED_ATTR}]), img:not([${BRANDED_ATTR}])`)) {
+        if (isExcluded(logo) || isInsideInteractive(logo)) continue;
+        const rect = typeof logo.getBoundingClientRect === 'function' ? logo.getBoundingClientRect() : null;
+        const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
+        const replacement = createCyberLongIcon(doc, size);
+        logo.replaceWith(replacement);
+        restorers?.push(() => {
+          if (replacement.parentElement) replacement.replaceWith(logo);
+        });
+        return true;
+      }
+      return false;
     }
 
-    function applyBranding(doc) {
+    function applyBranding(doc, restorers) {
       if (!doc) return;
-      syncTitle(doc);
+      syncTitle(doc, restorers);
       const root = doc.body || doc.documentElement;
       if (!root) return;
 
       for (const el of root.querySelectorAll(
-        `img[alt*="DeepSeek" i]:not([${BRANDED_ATTR}]), img[src*="deepseek" i]:not([${BRANDED_ATTR}]), svg[aria-label*="DeepSeek" i]:not([${BRANDED_ATTR}])`,
+        `img[alt*="DeepSeek Harness" i]:not([${BRANDED_ATTR}]), svg[aria-label*="DeepSeek Harness" i]:not([${BRANDED_ATTR}])`,
       )) {
         if (isExcluded(el)) continue;
         const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
         const wide = rect ? rect.width > rect.height * 1.8 : false;
         const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
-        el.replaceWith(createBrandMark(doc, { withWordmark: wide, size }));
+        const replacement = createBrandMark(doc, { withWordmark: wide, size });
+        el.replaceWith(replacement);
+        restorers?.push(() => {
+          if (replacement.parentElement) replacement.replaceWith(el);
+        });
       }
 
       for (const container of root.querySelectorAll(BRAND_CONTAINERS)) {
@@ -174,11 +195,15 @@ window.__ModuleLoader__.load({
         for (const el of container.querySelectorAll(`*:not([${BRANDED_ATTR}])`)) {
           if (isExcluded(el)) continue;
           if (el.children && el.children.length > 0) continue;
-          const text = (el.textContent || '').trim();
-          if (!BRAND_TEXT_RE.test(text)) continue;
+          const prevText = el.textContent || '';
+          if (!BRAND_TEXT_RE.test(prevText.trim())) continue;
           el.textContent = PRODUCT_SHORT;
           el.setAttribute(BRANDED_ATTR, '1');
-          replaceSiblingLogo(doc, el);
+          restorers?.push(() => {
+            if (el.textContent === PRODUCT_SHORT) el.textContent = prevText;
+            el.removeAttribute?.(BRANDED_ATTR);
+          });
+          replaceSiblingLogo(doc, el, restorers);
         }
       }
     }
@@ -186,32 +211,49 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       if (typeof document === 'undefined') return;
       const doc = document;
+      const restorers = [];
       let disposeStyle = null;
-      let scheduled = false;
+      let rafId = null;
+      let disposed = false;
 
       const schedule = () => {
-        if (scheduled) return;
-        scheduled = true;
-        const run = () => {
-          scheduled = false;
-          applyBranding(doc);
-        };
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
-        else Promise.resolve().then(run);
+        if (disposed || rafId !== null) return;
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            if (!disposed) applyBranding(doc, restorers);
+          });
+        } else {
+          rafId = 1;
+          Promise.resolve().then(() => {
+            rafId = null;
+            if (!disposed) applyBranding(doc, restorers);
+          });
+        }
       };
 
       const start = () => {
         disposeStyle = ensureStyle(doc);
-        applyBranding(doc);
-        if (typeof MutationObserver === 'function') {
-          const observer = new MutationObserver(() => schedule());
-          observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true });
-          return () => {
-            observer.disconnect();
-            disposeStyle?.();
-          };
-        }
-        return () => disposeStyle?.();
+        applyBranding(doc, restorers);
+        const observer =
+          typeof MutationObserver === 'function'
+            ? new MutationObserver(() => schedule())
+            : null;
+        observer?.observe(doc.documentElement, { childList: true, subtree: true, characterData: true });
+        return () => {
+          disposed = true;
+          if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+          rafId = null;
+          observer?.disconnect();
+          while (restorers.length > 0) {
+            try {
+              restorers.pop()();
+            } catch {
+              // Best-effort restore on dispose.
+            }
+          }
+          disposeStyle?.();
+        };
       };
 
       if (typeof ctx?.effect === 'function') {

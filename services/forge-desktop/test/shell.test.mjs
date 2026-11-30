@@ -1010,6 +1010,23 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+test('on win32 status page uses light overlay symbols on its dark background, then workspace follows nativeTheme', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' }, firstRunNeeded: true });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  // First call on status.html uses dark: true (#f2f2f2), then startWorkspace restores dark: false (#1a1a1a).
+  assert.deepEqual(window.titleBarOverlays?.[0], {
+    color: '#00000000',
+    symbolColor: '#f2f2f2',
+    height: OVERLAY_HEIGHT,
+  });
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: '#1a1a1a',
+    height: OVERLAY_HEIGHT,
+  });
+});
+
 test('on win32 nativeTheme updates update the titleBarOverlay symbolColor', async (t) => {
   const fx = world(t, { electron: { platform: 'win32' } });
   await fx.shell.outcome;

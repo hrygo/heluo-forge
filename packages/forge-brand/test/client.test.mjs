@@ -69,7 +69,19 @@ function makeElement(tag, { id = '', className = '', attrs = {}, text = '', chil
     },
     closest(selector) {
       if (selector.includes('message') && this._excluded) return this;
+      if (selector.includes('button') && (this.tagName === 'BUTTON' || this.tagName === 'A' || this.getAttribute('role') === 'button')) {
+        return this;
+      }
       return this.parentElement ? this.parentElement.closest(selector) : null;
+    },
+    removeAttribute(k) {
+      attributes.delete(k);
+    },
+    remove() {
+      if (this.parentElement) {
+        const idx = this.parentElement.children.indexOf(this);
+        if (idx !== -1) this.parentElement.children.splice(idx, 1);
+      }
     },
     querySelector(selector) {
       return this.querySelectorAll(selector)[0] ?? null;
@@ -95,13 +107,12 @@ function matchesSelector(el, selector) {
     if (selector.includes(':not([data-heluo-branded])')) return false;
   }
   if (selector.startsWith('*:not')) return true;
-  if (selector.includes('img[alt*="DeepSeek"') || selector.includes('svg[aria-label*="DeepSeek"')) {
+  if (selector.includes('img[alt*="DeepSeek Harness"') || selector.includes('svg[aria-label*="DeepSeek Harness"')) {
     const alt = el.getAttribute('alt') ?? '';
-    const src = el.getAttribute('src') ?? '';
     const aria = el.getAttribute('aria-label') ?? '';
     return (
-      (el.tagName === 'IMG' && (/deepseek/i.test(alt) || /deepseek/i.test(src))) ||
-      (el.tagName === 'SVG' && /deepseek/i.test(aria))
+      (el.tagName === 'IMG' && /deepseek harness/i.test(alt)) ||
+      (el.tagName === 'SVG' && /deepseek harness/i.test(aria))
     );
   }
   if (selector.includes('.dcu-sb-root')) return el._brandContainer;
@@ -161,4 +172,57 @@ test('client replaces DeepSeek Harness title, sidebar logo/text, and standalone 
   const replacedIcon = sidebarHeader.children[0];
   applyBranding(doc);
   assert.equal(sidebarHeader.children[0], replacedIcon);
+});
+
+test('client leaves model names and interactive button icons untouched, and restores on dispose', async () => {
+  const toggleSvg = makeElement('svg');
+  const toggleBtn = makeElement('button', { children: [toggleSvg] });
+  const brandLogo = makeElement('svg');
+  const brandLabel = makeElement('span', { text: 'DeepSeek Harness' });
+  const header = makeElement('header', { brandContainer: true, children: [toggleBtn, brandLogo, brandLabel] });
+  const modelLabel = makeElement('span', { text: 'DeepSeek' });
+  const modelHeader = makeElement('header', { brandContainer: true, children: [modelLabel] });
+  const doc = makeDocument({ title: 'DeepSeek Harness', children: [header, modelHeader] });
+
+  let disposeEffect = null;
+  let rafQueue = [];
+  const context = {
+    document: doc,
+    requestAnimationFrame: (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame: () => {
+      rafQueue = [];
+    },
+    window: {
+      __ModuleLoader__: {
+        load(entry) {
+          context._loaded = entry;
+        },
+      },
+    },
+  };
+  vm.createContext(context);
+  const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
+  vm.runInContext(source, context, { filename: 'client.js' });
+  context._loaded.factory().apply({
+    effect(fn) {
+      disposeEffect = fn();
+    },
+  });
+
+  // Toggle button SVG and model label "DeepSeek" are untouched; brand logo & label are replaced.
+  assert.equal(toggleBtn.children[0], toggleSvg);
+  assert.equal(modelLabel.textContent, 'DeepSeek');
+  assert.equal(brandLabel.textContent, '河洛 Forge');
+  assert.equal(header.children[1].getAttribute('class'), 'heluo-brand-icon');
+  assert.equal(doc.title, '河洛 Forge 企业版');
+
+  // Disposing restores original title, text, and logo.
+  disposeEffect();
+  assert.equal(doc.title, 'DeepSeek Harness');
+  assert.equal(brandLabel.textContent, 'DeepSeek Harness');
+  assert.equal(brandLabel.hasAttribute('data-heluo-branded'), false);
+  assert.equal(header.children[1], brandLogo);
 });
