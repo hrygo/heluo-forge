@@ -545,6 +545,15 @@ test('a tarball that ends inside an entry is refused', (t) => {
   assert.throws(() => readTarballPackage(truncated), (error) => error.code === 'TARBALL_INVALID' && /ends inside an entry/u.test(error.message));
 });
 
+test('a tarball carrying a GNU long-name entry is refused', (t) => {
+  // The name inside such an entry is what some extractors use and others ignore;
+  // a package whose identity depends on that is not accepted.
+  const whole = gunzipSync(tarballOf(ENTERPRISE_ENTRY));
+  const mutated = Buffer.from(whole);
+  mutated[156] = 'L'.charCodeAt(0);
+  assert.throws(() => readTarballPackage(gzipSync(mutated)), (error) => error.code === 'TARBALL_INVALID' && /carries a L entry/u.test(error.message));
+});
+
 test('a package without the employee manifest publishes nothing', async (t) => {
   const root = directory(t);
   const name = 'heluo-forge-employee-assets';

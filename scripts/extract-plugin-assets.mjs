@@ -497,6 +497,12 @@ export function readTarballPackage(bytes, { prefix = 'package/' } = {}) {
       fail('TARBALL_INVALID', 'a plugin tarball ends inside an entry');
     }
     const type = readString(156, 1) || '0';
+    if (type === 'L' || type === 'K' || type === '1' || type === '2') {
+      // GNU long names and links are resolved differently by different
+      // extractors, so an archive carrying them can install as something other
+      // than what was checked here. The build never writes them.
+      fail('TARBALL_INVALID', `a plugin tarball carries a ${type} entry, which the build never writes`);
+    }
     const body = tar.subarray(offset + 512, offset + 512 + size);
     const next = offset + 512 + Math.ceil(size / 512) * 512;
     if (type === 'x') {
