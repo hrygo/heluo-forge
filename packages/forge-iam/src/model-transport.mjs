@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { IamError } from './errors.mjs';
 import { gatewayResponseAuthFailure } from './gateway-failure.mjs';
+import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
 
 const scope = new AsyncLocalStorage();
 const transportFaults = new Set([
@@ -62,8 +63,8 @@ export function retryAfterHint(value) {
  *   than a code change; the defaults are what the deployed gateway accepts.
  */
 export function modelFetchOptions(options, baseURL, resolveIamToken, identity = {}) {
-  const tokenHeader = identity.tokenHeader ?? 'X-IAM-Token';
-  const consumerHeader = identity.consumerHeader ?? 'X-Consumer-Type';
+  const tokenHeader = identity.tokenHeader ?? DEFAULT_IAM_TOKEN_HEADER;
+  const consumerHeader = identity.consumerHeader ?? DEFAULT_CONSUMER_TYPE_HEADER;
   const consumerType = identity.consumerType ?? 'personal';
   const attempt = scope.getStore();
   const directFetch = options?.fetch === undefined;

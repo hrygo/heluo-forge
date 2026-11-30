@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { IamError, IAM_GATEWAY_URL_INVALID_MESSAGE } from './errors.mjs';
+import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
 import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
@@ -57,6 +58,8 @@ const CLIENT_HEADER = 'X-Heluo-Client';
 const SESSION_HEADER = 'x-deepseek-harness-session-id';
 const COMPACT_HEADER = 'x-deepseek-harness-compact';
 const USER_HEADER = 'x-deepseek-harness-user-id';
+// Native DeepSeek credentials that must never ride the enterprise channel.
+const LEGACY_AUTH_HEADERS = Object.freeze(['x-dsh-auth-token', 'x-api-key']);
 // Header values the transport can actually send: visible ASCII without control
 // characters. A value outside it is omitted rather than allowed to fail the
 // whole request with an undici header error (the credential path has the same
@@ -66,6 +69,12 @@ function headerValue(value) {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
   return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
+}
+
+function sessionHeaderValue(value) {
+  if (typeof value === 'string') return headerValue(value);
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return headerValue(String(value));
+  return undefined;
 }
 
 /**
@@ -80,7 +89,9 @@ function headerValue(value) {
  * @returns {Headers}
  */
 export function applyEnterpriseHeaders(headers, request, userId) {
-  const outgoing = headers instanceof Headers ? headers : new Headers(headers ?? undefined);
+  const usable = headers instanceof Headers || headers === undefined || headers === null
+    || (typeof headers === 'object' && !Array.isArray(headers)) ? headers : undefined;
+  const outgoing = usable instanceof Headers ? usable : new Headers(usable ?? undefined);
   // The host hook may pre-fill native fields for another request; delete them
   // first so a request without a session, compaction or identity never carries
   // a stale value. Native semantics are "present only when applicable".
@@ -89,13 +100,9 @@ export function applyEnterpriseHeaders(headers, request, userId) {
   outgoing.delete(SESSION_HEADER);
   outgoing.delete(COMPACT_HEADER);
   outgoing.delete(USER_HEADER);
-  outgoing.delete('x-dsh-auth-token');
-  outgoing.delete('x-api-key');
+  for (const name of LEGACY_AUTH_HEADERS) outgoing.delete(name);
   outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
-  const rawSessionId = request?.sessionId;
-  const sessionId = typeof rawSessionId === 'string' ? headerValue(rawSessionId)
-    : typeof rawSessionId === 'number' && Number.isSafeInteger(rawSessionId) ? headerValue(String(rawSessionId))
-    : undefined;
+  const sessionId = sessionHeaderValue(request?.sessionId);
   if (sessionId !== undefined) outgoing.set(SESSION_HEADER, sessionId);
   if (request?.purpose === 'compaction') outgoing.set(COMPACT_HEADER, '1');
   const user = headerValue(userId);
@@ -112,10 +119,14 @@ export function applyEnterpriseHeaders(headers, request, userId) {
  * @param {() => string | undefined} resolveUserId
  */
 export function createEnterprisePrepareHeaders(prepareHeaders, resolveUserId) {
-  return (request, headers) => applyEnterpriseHeaders(
-    typeof prepareHeaders === 'function' ? prepareHeaders(request, headers) : headers,
-    request, resolveUserId(),
-  );
+  return (request, headers) => {
+    const hostHeaders = typeof prepareHeaders === 'function' ? prepareHeaders(request, headers) : headers;
+    // A hook that returns a non-record value must not fail the whole call;
+    // fall back to the incoming headers and still inject the enterprise set.
+    const usable = hostHeaders instanceof Headers || hostHeaders === undefined || hostHeaders === null
+      || (typeof hostHeaders === 'object' && !Array.isArray(hostHeaders)) ? hostHeaders : headers;
+    return applyEnterpriseHeaders(usable, request, resolveUserId());
+  };
 }
 
 export const MESSAGES = Object.freeze({
@@ -1335,8 +1346,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // The catalogue must not carry the second factor or the consumer
         // declaration (#198), even when the host hook pre-filled them with a
         // different casing or a configured header name.
-        hostHeaders.delete('X-IAM-Token');
-        hostHeaders.delete('X-Consumer-Type');
+        hostHeaders.delete(DEFAULT_IAM_TOKEN_HEADER);
+        hostHeaders.delete(DEFAULT_CONSUMER_TYPE_HEADER);
         hostHeaders.delete('authorization');
         if (config?.iamTokenHeader) hostHeaders.delete(config.iamTokenHeader);
         if (config?.consumerTypeHeader) hostHeaders.delete(config.consumerTypeHeader);
