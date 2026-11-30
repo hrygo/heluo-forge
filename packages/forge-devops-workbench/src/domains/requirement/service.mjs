@@ -4,7 +4,7 @@
 import { Buffer } from 'node:buffer';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from '../../shared/errors.mjs';
 import { MAX_DOC_INJECT_BYTES, stripHtmlToText, truncateUtf8Bytes } from '../../shared/prompt-utils.mjs';
-import { createRequirementApi, EXCLUSIVE_REQ_VIEWS } from './api.mjs';
+import { createRequirementApi } from './api.mjs';
 import { buildRequirementPrompt, REQUIREMENT_PROMPT_ACTION_KEYS } from './prompts.mjs';
 
 const MAX_LOCAL_CONTENT_BYTES = 32 * 1024;
@@ -23,10 +23,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
 
   async function getRequirements({ view = 'managedByMe', search = '', pageNum = 1, pageSize = 20 } = {}) {
     runtime.assertActive();
-    if (!EXCLUSIVE_REQ_VIEWS.includes(view)) {
-      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `不支持的需求视角: ${String(view)}`);
-    }
-    await runtime.resolveAuthSession({ allowSignedOut: false });
+    runtime.resolveAuthSession({ allowSignedOut: false });
 
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
@@ -34,10 +31,15 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     const endpointKind = runtime.endpointKind;
 
     try {
+      // 提前校验 view（由 api.queryRequirements 统一维护白名单规则）并并发拉取故事列表
+      const reqPromise = api.queryRequirements({ view, search, pageNum, pageSize, signal });
       const [reqSettled, storySettled] = await Promise.allSettled([
-        api.queryRequirements({ view, search, pageNum, pageSize, signal }),
+        reqPromise,
         api.getMyIssues({ pageNum, pageSize, signal }),
       ]);
+      if (reqSettled.status === 'rejected' && reqSettled.reason?.code === ERROR_CODES.BAD_REQUEST) {
+        throw reqSettled.reason;
+      }
 
       const partialErrors = [];
       let requirements = { items: [], totalItems: 0, pageNum, pageSize };
@@ -99,6 +101,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     const portalLinks = runtime.portalLinks;
     try {
       let raw;
+      // 仅按需求号精确关联查询时走 listRelDocByReqCode；若同时传入关键词则走全文/最新版检索并透传 reqCode 过滤
       if (reqCode && !quickSearch) {
         raw = await api.listRelDocByReqCode({
           sessionKey: authState.sessionKey,
@@ -261,10 +264,9 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
         // story.card.design_and_prep
         const story = await api.getStoryOne({ id: input.storyId, signal });
         const sprintId = story?.sprint?.id ?? story?.sprintId ?? '';
-        const [sprintSettled, reqItemsSettled] = await Promise.allSettled([
-          sprintId ? api.getSprintIssueListBySprint({ sprintId, signal }) : Promise.resolve(null),
-          api.getStoryReqItems({ storyId: input.storyId, signal }),
-        ]);
+        const sprintIssue = sprintId
+          ? await api.getSprintIssueListBySprint({ sprintId, signal }).catch(() => null)
+          : null;
         const changeCodes = Array.isArray(story?.systemChanges)
           ? story.systemChanges.map((item) => (typeof item === 'string' ? item : item?.code)).filter(Boolean)
           : [];
@@ -272,8 +274,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
         promptResult = buildRequirementPrompt({
           actionKey,
           story,
-          sprintIssue: sprintSettled.status === 'fulfilled' ? sprintSettled.value : null,
-          reqItems: reqItemsSettled.status === 'fulfilled' ? reqItemsSettled.value : null,
+          sprintIssue,
           cliHints,
         });
       }

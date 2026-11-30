@@ -190,7 +190,7 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
   };
   const strictCtx = new Proxy(strictProxyTarget, {
     get(target, prop, receiver) {
-      if (typeof prop === 'string' && ['iam', 'devops', 'gitee', 'webServer', 'tools'].includes(prop)) {
+      if (typeof prop === 'string' && ['iam', 'connection', 'devops', 'gitee', 'webServer', 'tools'].includes(prop)) {
         throw new Error(`cannot get property "${prop}" without inject`);
       }
       return Reflect.get(target, prop, receiver);
@@ -214,6 +214,12 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
         iam: {
           getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
           getAccessToken: async () => 'mock-dop-token',
+        },
+      });
+    } else if (deps.includes('connection')) {
+      cb({
+        connection: {
+          requestRejection: () => undefined,
         },
       });
     } else if (deps.includes('tools')) {

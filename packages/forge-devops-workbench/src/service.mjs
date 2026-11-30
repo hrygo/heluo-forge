@@ -10,9 +10,9 @@ import { createCliBridge } from './shared/cli-bridge.mjs';
 import { ERROR_CODES, WorkbenchError } from './shared/errors.mjs';
 import { createSessionRuntime } from './shared/session-runtime.mjs';
 import { createOverviewDomain } from './domains/overview/service.mjs';
-import { REQUIREMENT_PROMPT_ACTION_KEYS } from './domains/requirement/prompts.mjs';
 import { createRequirementDomain } from './domains/requirement/service.mjs';
 import { buildPortalLinks } from './portal-links.mjs';
+import { findPromptDomainSpec } from './prompt-builder.mjs';
 import { WORKBENCH_TOOLS } from './tools.mjs';
 
 /**
@@ -34,21 +34,20 @@ export function createWorkbenchService(options = {}) {
 
   const overview = createOverviewDomain({ runtime, logger: options.logger });
   const requirement = createRequirementDomain({ runtime, cliBridge, logger: options.logger });
-
-  const PROMPT_DISPATCHERS = Object.freeze([
-    { keys: REQUIREMENT_PROMPT_ACTION_KEYS, handle: (input) => requirement.buildPrompt(input) },
-  ]);
+  const domainServices = Object.freeze({ requirement });
 
   function buildPrompt(input = {}) {
     runtime.assertActive();
     if (!input || typeof input !== 'object') {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '提示词请求参数必须为对象');
     }
-    const dispatcher = PROMPT_DISPATCHERS.find((entry) => entry.keys.includes(input.actionKey));
-    if (!dispatcher) {
+    // 复用 prompt-builder.mjs 的单一注册表决定领域归属，避免双份分派表漂移
+    const spec = findPromptDomainSpec(input.actionKey);
+    const domainSvc = spec ? domainServices[spec.domain] : null;
+    if (!domainSvc) {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `一期不支持的提示词动作键: ${String(input.actionKey ?? '')}`);
     }
-    return dispatcher.handle(input);
+    return domainSvc.buildPrompt(input);
   }
 
   return Object.freeze({

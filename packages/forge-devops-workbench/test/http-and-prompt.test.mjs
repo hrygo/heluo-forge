@@ -16,6 +16,10 @@ test('prompt-builder: stripHtmlToText recognizes nodata placeholder and plain HT
   const parsed = stripHtmlToText('<p>前置条件&amp;口径</p><p>第二行</p>');
   assert.equal(parsed.isEmptyPlaceholder, false);
   assert.equal(parsed.text, '前置条件&口径\n第二行');
+
+  // 防止二次解码：&amp;lt; 必须仅解码为 &lt;，不能被二次解码为 <
+  const singlePass = stripHtmlToText('<p>&amp;lt;script&amp;gt;&amp;amp;</p>');
+  assert.equal(singlePass.text, '&lt;script&gt;&amp;');
 });
 
 test('prompt-builder: builds all 4 phase-1 prompts and enforces 2000-char / 16 KiB caps', () => {
@@ -108,6 +112,20 @@ test('prompt-builder: builds all 4 phase-1 prompts and enforces 2000-char / 16 K
   assert.ok(p4.prompt.includes('forge_devops_change_context'));
   assert.ok(p4.prompt.includes('ask_user_question'));
   assert.ok(p4.prompt.includes('forge_workbench_story_read'));
+
+  // 卡片超长正文截断需准确反映在 meta.truncated
+  const longHtml = '<p>' + '用户故事设计上下文详情说明。'.repeat(1500) + '</p>';
+  const p3Trunc = buildWorkbenchPrompt({
+    actionKey: 'req.card.clarify_and_split',
+    mode: 'split',
+    requirement: { no: 'REQ-TRUNC', name: '超长需求', backGround: longHtml, description: longHtml },
+  });
+  assert.equal(p3Trunc.meta.truncated, true);
+  const p4Trunc = buildWorkbenchPrompt({
+    actionKey: 'story.card.design_and_prep',
+    story: { code: 'STORY-TRUNC', summary: '超长故事', description: longHtml },
+  });
+  assert.equal(p4Trunc.meta.truncated, true);
 });
 
 test('portal-links: builds safe http/https URLs aligned with internal DOP routes without tokens', () => {
@@ -120,7 +138,42 @@ test('portal-links: builds safe http/https URLs aligned with internal DOP routes
   assert.equal(links.bizFlowUrl('reqFlow', 'T-9'), 'http://127.0.0.1:5610/dop/asd/reqFlow?taskId=T-9');
   assert.equal(links.bizFlowUrl('', ''), 'http://127.0.0.1:5610/dop/asd/dashboard');
   assert.equal(links.todoCenterUrl(), 'http://127.0.0.1:5610/dop/asd/dashboard');
-  assert.equal(links.boardLink('requirement', 'total', 'manager'), 'http://127.0.0.1:5610/dop/asd/dashboard');
+
+  // 需求进展板：仅 5 个进行中阶段可点，inOperation 映射为 in_operation，视角切分 managerUserId / businessOwnerUserId
+  assert.equal(links.boardLink('requirement', 'total', 'manager', { loginCode: '000001' }), '');
+  assert.equal(links.boardLink('requirement', 'abnormal', 'manager', { loginCode: '000001' }), '');
+  assert.equal(links.boardLink('requirement', 'inProgress', 'manager', { loginCode: '000001' }), '');
+  assert.equal(
+    links.boardLink('requirement', 'inOperation', 'manager', { loginCode: '000001' }),
+    'http://127.0.0.1:5610/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',
+  );
+  assert.equal(
+    links.boardLink('requirement', 'pending', 'business', { loginCode: '000001' }),
+    'http://127.0.0.1:5610/dop/asd/listmode?stageId=pending&from=dashboard&businessOwnerUserId=000001',
+  );
+
+  // 实施进展板：排期与故事映射及 personnelId / personnelValue
+  assert.equal(
+    links.boardLink('implementation', 'release.waitReleasing', 'responsible'),
+    'http://127.0.0.1:5610/dop/asd/relManage?processStateId=approved&personnelId=1&personnelValue=responsible&activeName=person',
+  );
+  assert.equal(
+    links.boardLink('implementation', 'release.delayed', 'creator'),
+    'http://127.0.0.1:5610/dop/asd/relManage?progressStatusId=delay&personnelId=2&personnelValue=creator&activeName=person',
+  );
+  assert.equal(
+    links.boardLink('implementation', 'story.scheduleDelay', 'participate'),
+    'http://127.0.0.1:5610/dop/asd/story?paramName=delayState&paramValue=scheduleDelay&personnelId=3&personnelValue=participate&activeName=person',
+  );
+  assert.equal(links.boardLink('implementation', 'story.total', 'responsible'), '');
+
+  // 项目进展板：阶段节点带 stageId 与 tabName，total / delay 不可点返回空串
+  assert.equal(
+    links.boardLink('project', 'designAndDevelopment', 'participant'),
+    'http://127.0.0.1:5610/dop/asd/projectManage?stageId=design_and_development&tabName=participant',
+  );
+  assert.equal(links.boardLink('project', 'total', 'responsible'), '');
+  assert.equal(links.boardLink('project', 'delay', 'responsible'), '');
 
   assert.equal(sanitizePortalUrl('javascript:alert(1)'), '');
   assert.equal(sanitizePortalUrl('data:text/html,hi'), '');
@@ -189,7 +242,9 @@ test('http adapter: enforces x-forge-workbench-request header, security headers,
     },
   };
 
-  const api = createWorkbenchHttpApi(stubService);
+  const api = createWorkbenchHttpApi(stubService, {
+    getConnection: () => ({ requestRejection: () => undefined }),
+  });
   const handler = toNodeRoute(api);
 
   async function invoke(method, url, headers = {}, bodyObj = null) {
@@ -262,6 +317,15 @@ test('http adapter: enforces x-forge-workbench-request header, security headers,
   const badMethod = await invoke('GET', `${WORKBENCH_API_PREFIX}/prompt/build`, authHeaders);
   assert.equal(badMethod.status, 405);
 
+  const headBoot = await invoke('HEAD', `${WORKBENCH_API_PREFIX}/bootstrap`, authHeaders);
+  assert.equal(headBoot.status, 405);
+
+  const headCfg = await invoke('HEAD', `${WORKBENCH_API_PREFIX}/config`, authHeaders);
+  assert.equal(headCfg.status, 405);
+
+  const headItsm = await invoke('HEAD', `${WORKBENCH_API_PREFIX}/itsm/open-url?wjbiid=WJBI-1`, authHeaders);
+  assert.equal(headItsm.status, 405);
+
   const notFound = await invoke('GET', `${WORKBENCH_API_PREFIX}/nonexistent`, authHeaders);
   assert.equal(notFound.status, 404);
 
@@ -325,4 +389,10 @@ test('http adapter: enforces DSH connection guard (401 / 403 / 503 / pass) along
   const rOk = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
   assert.equal(rOk.status, 200);
   assert.equal(rOk.body.ok, true);
+
+  // 未提供 connection 服务时必须 fail-closed 返回 503
+  api = createWorkbenchHttpApi(stubService);
+  const rMissingConn = await api.dispatch({ method: 'GET', pathname: `${WORKBENCH_API_PREFIX}/config`, headers });
+  assert.equal(rMissingConn.status, 503);
+  assert.equal(rMissingConn.body.error.code, ERROR_CODES.UNAVAILABLE);
 });

@@ -18,14 +18,17 @@ export const name = 'forge-devops-workbench';
 export const inject = [];
 export { Config, validateConfig };
 
-function pickService(ctx, serviceName) {
+function pickService(ctx, serviceName, warnLog = null) {
   if (!ctx) return null;
   if (typeof ctx.get === 'function') {
     try {
       const svc = ctx.get(serviceName);
       if (svc && typeof svc === 'object') return svc;
-    } catch {
-      // Cordis 在服务未就绪或未声明依赖时可能抛错，交由动态 ctx.inject 绑定
+    } catch (err) {
+      warnLog?.('workbench.service.lookup_failed', {
+        service: serviceName,
+        reason: String(err?.message ?? err),
+      });
     }
   }
   try {
@@ -46,11 +49,6 @@ export function apply(ctx, rawConfig = {}) {
   const baseConfig = validateConfig(rawConfig);
   const envConfig = resolveEnvConfig(process.env);
 
-  let iamRef = pickService(ctx, 'iam');
-  let devopsRef = pickService(ctx, 'devops');
-  let giteeRef = pickService(ctx, 'gitee');
-  let connectionRef = pickService(ctx, 'connection');
-
   const logEvent = (eventName, fields) => {
     try {
       ctx?.logger?.info?.({ event: eventName, ...fields });
@@ -58,6 +56,22 @@ export function apply(ctx, rawConfig = {}) {
       // 忽略 logger 不可用
     }
   };
+  const warnEvent = (eventName, fields) => {
+    try {
+      ctx?.logger?.warn?.({ event: eventName, ...fields });
+    } catch {
+      // 忽略 logger 不可用
+    }
+  };
+
+  if (envConfig.invalidEnvKeys.length > 0) {
+    warnEvent('workbench.env_config.invalid', { invalidEnvKeys: envConfig.invalidEnvKeys });
+  }
+
+  let iamRef = pickService(ctx, 'iam', warnEvent);
+  let devopsRef = pickService(ctx, 'devops', warnEvent);
+  let giteeRef = pickService(ctx, 'gitee', warnEvent);
+  let connectionRef = pickService(ctx, 'connection', warnEvent);
 
   const preferencesStore = createPreferencesStore();
   const runtimeConfigStore = createRuntimeConfigStore();
@@ -103,6 +117,8 @@ export function apply(ctx, rawConfig = {}) {
           // 忽略重复注销
         }
       });
+    } else if (typeof reg === 'function') {
+      warnEvent('workbench.http.route_dispose_skipped', { reason: 'ctx.effect unavailable' });
     }
   };
 

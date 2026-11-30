@@ -11,7 +11,7 @@ export function createOverviewRoutes(service) {
   return [
     {
       path: '/summary',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         return service.getSummary({
@@ -24,7 +24,7 @@ export function createOverviewRoutes(service) {
     },
     {
       path: '/itsm/open-url',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         return service.resolveItsmPortalUrl({ wjbiid: params?.get('wjbiid') || '' });

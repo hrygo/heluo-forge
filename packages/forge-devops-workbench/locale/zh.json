@@ -22,8 +22,13 @@
     "configMissingTitle": "未配置 DOP 服务地址",
     "configMissingDesc": "请设置环境变量 HELUO_DOP_BASE_URL，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。",
     "unauthorizedTitle": "尚未登录企业账号",
-    "unauthorizedDesc": "请先前往「设置 → 企业账号」完成 IAM 统一登录，然后点击重试。",
-    "retry": "重试"
+    "unauthorizedDesc": "请先前往「设置 → 企业账号」完成统一认证登录，然后刷新状态。",
+    "unauthorizedSignInGuide": "请依次进入「设置 → 企业账号」完成企业账号登录，完成后点击「刷新状态」。",
+    "goToSignIn": "前往企业账号登录",
+    "refreshStatus": "刷新状态",
+    "openConnectionSettings": "打开连接设置",
+    "retry": "重试",
+    "phase2Notice": "二期待澄清：该领域业务接口与提示词动作将在二期评审对齐后接入，一期暂不发起上游查询或写操作。"
   },
   "topbar": {
     "refresh": "刷新",

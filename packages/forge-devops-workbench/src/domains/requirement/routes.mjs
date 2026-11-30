@@ -14,7 +14,7 @@ export function createRequirementRoutes(service, helpers) {
   return [
     {
       path: '/requirements',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         return service.getRequirements({
@@ -27,7 +27,7 @@ export function createRequirementRoutes(service, helpers) {
     },
     {
       path: '/rmp/docs',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         return service.searchRmpDocs({
@@ -41,7 +41,7 @@ export function createRequirementRoutes(service, helpers) {
     },
     {
       path: '/rmp/outline',
-      methods: ['GET', 'HEAD'],
+      methods: ['GET'],
       allow: 'GET',
       async handler({ params }) {
         return service.getRmpOutline({

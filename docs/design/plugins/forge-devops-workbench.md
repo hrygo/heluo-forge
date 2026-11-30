@@ -229,13 +229,12 @@ flowchart TD
 2. **产物严格隔离**：发布 tarball 仅包含 `package.json`、`README.md`、`client.js`、`src/**/*.mjs`（含 `src/shared/*` 与 `src/domains/*`）、`locale/*.json` 与可选补丁层/说明文档；`scripts/probe/` 下的独立挡板与脱敏夹具、`test/` 与 `node_modules/@deepseek-ai/` 均被 `auditTarball` 物理阻断进入发布包。
 3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `HELUO_DOP_BASE_URL` / `FORGE_DEVOPS_DOP_ENDPOINT`」三层内网快速切换，企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
 4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-devops`、`@heluo/forge-gitee` 与 `@heluo/forge-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
-5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、三大进展板统计数字精准筛选列表页 URL 路由（P0-1~P0-5 外链及公告/迭代报文已完成补采对齐）、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、Windows/麒麟/UOS 实机布局。
+5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
 
 ## 12. 未决事项
 
 | 问题 | 需要谁回答 | 影响 | 门禁 |
 |---|---|---|---|
-| 三大进展板（需求进展 KPI/5 阶段、实施进展排期/故事健康度、项目进展 9 里程碑）各数字点击跳转的精准筛选列表页 URL 路由 | 内网智能体 | 决定 `boardLink(boardKey, metricKey, view)` 能否从通用中心 `/dop/asd/dashboard` 细化为带筛选条件的目标列表路由（P0-1~P0-5 与公告/迭代已于 2026-11-27 对齐） | G1 |
 | 仓库基线 DSH 版本（见 [.dsh-version](../../../.dsh-version)）是否已包含 `0.2.2-rc.3` 同等 `sidebarRightTabs` / `sidebarRight.openTab` 与 `conversation.input` 接口，或是否需走 `shell.overlay` 降级通道 | DSH 宿主团队 / 本机基线实测 | 决定右侧多页签原生直连还是启用一级兼容降级视图 | G1 / G2 |
 | RMP `/rdp/vpgatway/vrmprovider/rms/api/sso` 所需的 `<SSO token>` 是否直接复用当前 IAM / DOP 同一令牌 | DOP / RMP 提供方 / 内网探针实测 | 决定 `src/shared/rmp-sso.mjs` 换票入参是直接取 `ctx.iam.getAccessToken()` 还是经前序 SSO 接口获取 | G1 |
 | 「项目」「研发」「效能」「测试」四个领域页签的具体卡片交互、HTTP API 与提示词场景范围 | 业务需求方 | 决定二期扩展接口列表与页签组件范围，不影响一期上线 | 需求澄清 |
@@ -245,6 +244,6 @@ flowchart TD
 
 **实现边界**：`@heluo/forge-devops-workbench`（「DOP 工作台」）一期 MVP 已实现并完成内部结构分层收口（`src/shared/` 11 个基础设施模块 + `src/domains/{overview,requirement}/` 业务域隔离 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.6` `DOMAIN_VIEW_RENDERERS` 视图注册表），提供顶部 7 路待办与三大进展板聚合、「需求」页签（我的需求/故事、RMP 文档检索与大纲正文澄清、四类提示词二次确认写入草稿箱）、6 个 `forge_workbench_*` 只读模型工具、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具、零分队开关。
 
-**本地离线与隔离闭环测试**：包内 7 个单元测试/结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 共 **27 / 27 通过**；受控文档、版本规则与包体闭包/tarball 审计均通过。此前在隔离临时 `DSH_HOME`（候选 Web 宿主 + 外网挡板 + 外网推理模型）走通真浏览器全链路 E2E 闭环（零控制台与页面报错）。
+**本地离线与隔离闭环测试**：包内单元测试/结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归验证；受控文档、版本规则与包体闭包/tarball 审计均通过。此前在隔离临时 `DSH_HOME`（候选 Web 宿主 + 外网挡板 + 外网推理模型）走通真浏览器全链路 E2E 闭环（零控制台与页面报错）。
 
-**未验证项**：[.dsh-version](../../../.dsh-version) 目标基线版本实机联调、内网企业 DOP/RMP 真实服务接口与 `/sso` `<SSO token>` 同源性、三大进展板精确列表筛选外链 URL、Windows/银河麒麟/UOS 双端生产打包与布局实测均未执行，不以离线挡板或隔离候选结果代替基线实机与企业生产验收。
+**未验证项**：[.dsh-version](../../../.dsh-version) 目标基线版本实机联调、内网企业 DOP/RMP 真实服务接口与 `/sso` `<SSO token>` 同源性、Windows/银河麒麟/UOS 双端生产打包与布局实测均未执行，不以离线挡板或隔离候选结果代替基线实机与企业生产验收。

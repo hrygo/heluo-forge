@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { validateConfig } from '../src/shared/config.mjs';
 import { createDopClient } from '../src/shared/dop-client.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
-import { createRmpClient } from '../src/shared/rmp-sso.mjs';
+import { createPreferencesStore } from '../src/shared/preferences.mjs';
+import { createRmpClient, extractTkCookie } from '../src/shared/rmp-sso.mjs';
+import { sanitizeTrustedPortalUrl } from '../src/shared/url-safety.mjs';
 import { createOverviewApi } from '../src/domains/overview/api.mjs';
 import { createWorkbenchService } from '../src/service.mjs';
 
@@ -187,13 +189,27 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
   assert.equal(summaryBiz.boards.requirement.progress.averageAcceptDays, null);
   assert.equal(summaryBiz.boards.requirement.progress.averageAnalyzeDays, null);
 
-  // 验证真实纯数组公告报文与三大进展板可点击外链映射
+  // 验证真实纯数组公告报文与三大进展板精准路由映射（不可点指标返回空串）
   assert.ok(summaryBiz.todos.categories.announcements.count >= 1);
   assert.ok(summaryBiz.todos.categories.announcements.items[0].title);
-  assert.equal(summaryBiz.boards.requirement.links.total, `${baseUrl}/dop/asd/dashboard`);
-  assert.equal(summaryBiz.boards.implementation.links.release.delayed, `${baseUrl}/dop/asd/dashboard`);
-  assert.equal(summaryBiz.boards.implementation.links.story.normal, `${baseUrl}/dop/asd/dashboard`);
-  assert.equal(summaryBiz.boards.project.links.delay, `${baseUrl}/dop/asd/dashboard`);
+  assert.equal(summaryBiz.boards.requirement.links.total, '');
+  assert.equal(
+    summaryBiz.boards.requirement.links.inOperation,
+    `${baseUrl}/dop/asd/listmode?stageId=in_operation&from=dashboard&businessOwnerUserId=000001`,
+  );
+  assert.equal(
+    summaryBiz.boards.implementation.links.release.delayed,
+    `${baseUrl}/dop/asd/relManage?progressStatusId=delay&personnelId=3&personnelValue=participate&activeName=person`,
+  );
+  assert.equal(
+    summaryBiz.boards.implementation.links.story.normal,
+    `${baseUrl}/dop/asd/story?paramName=progressState&paramValue=normal&personnelId=3&personnelValue=participate&activeName=person`,
+  );
+  assert.equal(summaryBiz.boards.project.links.delay, '');
+  assert.equal(
+    summaryBiz.boards.project.links.newCreate,
+    `${baseUrl}/dop/asd/projectManage?stageId=new_create&tabName=participant`,
+  );
 
   // ITSM 工单实时换票外链解析
   const itsmOpen = await svc.resolveItsmPortalUrl({ wjbiid: 'WJBI-MOCK-001' });
@@ -246,9 +262,138 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
   assert.equal(svcFromEnv.endpointKind, 'enterprise');
 
   const resetCfg = await svcFromEnv.updateRuntimeConfig({ resetToDefault: true });
+  const itsmOpenRes = await svcFromEnv.resolveItsmPortalUrl({ wjbiid: 'WJBI-MOCK-002' });
+  assert.equal(itsmOpenRes.ok, true);
+
   assert.equal(resetCfg.hasOverride, false);
   assert.equal(resetCfg.configSource, 'env');
   assert.equal(resetCfg.config.apiBaseUrl, baseUrl);
   assert.equal(svcFromEnv.isLoopbackEndpoint, true);
   assert.equal(svcFromEnv.endpointKind, 'local-loopback');
+});
+
+test('url-safety: sanitizeTrustedPortalUrl allows same-origin/allowlisted/ITSM paths and blocks open redirects', () => {
+  const base = 'https://dop.corp.example';
+  assert.equal(
+    sanitizeTrustedPortalUrl('https://dop.corp.example/backstage/workflow/x?id=1', base),
+    'https://dop.corp.example/backstage/workflow/x?id=1',
+  );
+  assert.equal(
+    sanitizeTrustedPortalUrl('https://itsm.corp.example/ssologin?ticket=1', base, {
+      allowedCrossOriginPathPrefixes: ['/ssologin', '/backstage/workflow/'],
+    }),
+    'https://itsm.corp.example/ssologin?ticket=1',
+  );
+  assert.equal(
+    sanitizeTrustedPortalUrl('https://evil.example/phish?next=dop', base, {
+      allowedCrossOriginPathPrefixes: ['/ssologin', '/backstage/workflow/'],
+    }),
+    '',
+  );
+  assert.equal(sanitizeTrustedPortalUrl('javascript:alert(1)', base), '');
+});
+
+test('rmp-sso: parses Set-Cookie with Expires comma and dedupes concurrent forceRefresh exchanges', async () => {
+  assert.equal(
+    extractTkCookie({
+      'set-cookie': 'foo=bar; Expires=Wed, 21 Oct 2030 07:28:00 GMT, _tk=tk-comma-safe; Path=/; Expires=Wed, 21 Oct 2030 07:28:00 GMT; Max-Age=600',
+    }),
+    'tk-comma-safe',
+  );
+
+  let ssoCount = 0;
+  let forceFlagSeen = [];
+  const rmp = createRmpClient({
+    apiBaseUrl: 'https://dop.corp.example',
+    getSsoToken: async ({ forceRefresh }) => {
+      forceFlagSeen.push(Boolean(forceRefresh));
+      return forceRefresh ? 'sso-new' : 'sso-init';
+    },
+    fetchImpl: async (url, init) => {
+      if (url.includes('/rms/api/sso')) {
+        ssoCount += 1;
+        await new Promise((r) => setTimeout(r, 20));
+        return {
+          ok: false,
+          status: 302,
+          headers: {
+            getSetCookie: () => [
+              'Path=/; Expires=Wed, 21 Oct 2030 07:28:00 GMT',
+              `_tk=tk-round-${ssoCount}; Expires=Wed, 21 Oct 2030 07:28:00 GMT; Max-Age=120`,
+            ],
+            get: () => '',
+          },
+          text: async () => '',
+        };
+      }
+      const auth = init?.headers?.authorization ?? '';
+      if (auth === 'Bearer tk-round-1') {
+        return { ok: false, status: 401, headers: { get: () => 'application/json' }, text: async () => '' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ ok: true, auth }),
+      };
+    },
+  });
+
+  // 先填充 tk-round-1，然后并发触发两条带 401 强制刷新的请求，应合并成一次 forceRefresh 换票
+  await rmp.exchangeTk({ sessionKey: 'u1' });
+  const [r1, r2] = await Promise.all([
+    rmp.getTabContent({ iid: 'iid-1', sessionKey: 'u1' }),
+    rmp.getTabContent({ iid: 'iid-2', sessionKey: 'u1' }),
+  ]);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true);
+  assert.equal(ssoCount, 2, '两次并发 401 刷新应合并为单次 sso 换票');
+  assert.deepEqual(forceFlagSeen, [false, true]);
+});
+
+test('preferences & service: aborts preference overwrite on read failure and isolates profileCache by sessionKey', async () => {
+  const brokenStore = createPreferencesStore({
+    storage: {
+      async get() {
+        throw new Error('disk io err');
+      },
+      async set() {
+        throw new Error('should not write');
+      },
+    },
+  });
+  await assert.rejects(
+    () => brokenStore.save('user-a', { rolePreset: 'dev_owner' }),
+    (err) => err.code === ERROR_CODES.UNAVAILABLE,
+  );
+
+  let currentSubject = 'user-a';
+  let profileFetchCount = 0;
+  const svc = createWorkbenchService({
+    config: { enabled: true, apiBaseUrl: 'https://dop.corp.example', authMode: 'iam', requestTimeoutMs: 5000 },
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { issuer: 'https://iam.corp.example', subject: currentSubject } }),
+      getAccessToken: async () => `tok-${currentSubject}`,
+    }),
+    fetchImpl: async (url) => {
+      if (url.includes('/uam/api/user/myProfile')) {
+        profileFetchCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ name: `Name-${currentSubject}`, loginCode: currentSubject }),
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' };
+    },
+  });
+
+  const bootA = await svc.getBootstrap();
+  assert.equal(bootA.profile.loginCode, 'user-a');
+  currentSubject = 'user-b';
+  const bootB = await svc.getBootstrap();
+  assert.equal(bootB.profile.loginCode, 'user-b');
+  assert.equal(profileFetchCount, 2);
+  svc.dispose();
 });

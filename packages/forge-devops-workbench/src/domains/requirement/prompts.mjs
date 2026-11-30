@@ -179,16 +179,21 @@ function buildRequirementCardPrompt(input) {
     ? req.reqDocs.map((d) => String(d?.docName ?? d?.docname ?? d?.name ?? d?.code ?? '')).filter(Boolean)
     : [];
 
+  const backgroundTrunc = truncateUtf8Bytes(background, 2048);
+  const descriptionTrunc = truncateUtf8Bytes(description, 4096);
+  const benefitTrunc = benefit ? truncateUtf8Bytes(benefit, 1024) : { text: '', truncated: false };
+  const truncated = backgroundTrunc.truncated || descriptionTrunc.truncated || benefitTrunc.truncated;
+
   const contextLines = [
     `需求编号：${reqNo}`,
     `需求标题：${reqName}`,
     `阶段/状态：${stageName} / ${stateName}`,
     `需求经理：${managerText}｜业务负责人：${bizOwnerText}`,
     `计划上线日：${req.onlineDate ? String(req.onlineDate) : '--'}`,
-    `业务背景：${truncateUtf8Bytes(background, 2048).text}`,
-    `需求描述：${truncateUtf8Bytes(description, 4096).text}`,
+    `业务背景：${backgroundTrunc.text}`,
+    `需求描述：${descriptionTrunc.text}`,
   ];
-  if (benefit) contextLines.push(`预期收益：${truncateUtf8Bytes(benefit, 1024).text}`);
+  if (benefit) contextLines.push(`预期收益：${benefitTrunc.text}`);
   if (reqDocs.length > 0) contextLines.push(`关联文档目录：${reqDocs.join('、')}`);
 
   const taskInstruction = mode === 'qa'
@@ -226,7 +231,7 @@ function buildRequirementCardPrompt(input) {
       docCount: reqDocs.length,
       byteLength: Buffer.byteLength(prompt, 'utf8'),
       charLength: prompt.length,
-      truncated: false,
+      truncated,
       emptySections: [],
       warnings: [],
       deliveryNote: `已携带需求 ${reqNo} 核心 77 字段白名单摘要，确认后写入草稿箱。`,
@@ -271,6 +276,10 @@ function buildStoryCardPrompt(input) {
     ? String(sprintEntry.storyPoints)
     : (story.storyPoint != null ? String(story.storyPoint) : '未估算/null');
 
+  const descTrunc = truncateUtf8Bytes(desc, 4096);
+  const acTrunc = ac ? truncateUtf8Bytes(ac, 3072) : { text: '', truncated: false };
+  const truncated = descTrunc.truncated || acTrunc.truncated;
+
   const lines = [
     '[来源：DOP 工作台 · 用户故事设计与 AC 准备]',
     `故事编号：${code}`,
@@ -279,8 +288,8 @@ function buildStoryCardPrompt(input) {
     `状态/计划上线：${stateName} / ${story.planOnlineDate ? String(story.planOnlineDate) : '--'}`,
     `迭代与故事点：${sprintLabel} / ${pointLabel}`,
     `经办人：${assigneeText}｜业务负责人：${bizOwnerText}`,
-    `故事描述：${truncateUtf8Bytes(desc, 4096).text}`,
-    `现有验收准则（AC）：${ac ? truncateUtf8Bytes(ac, 3072).text : '（缺失，待澄清补充）'}`,
+    `故事描述：${descTrunc.text}`,
+    `现有验收准则（AC）：${ac ? acTrunc.text : '（缺失，待澄清补充）'}`,
     `关联系统变更单：${changeCodes.length > 0 ? changeCodes.join('、') : '（暂无关联系统变更单）'}`,
   ];
 
@@ -312,7 +321,7 @@ function buildStoryCardPrompt(input) {
       docCount: changeCodes.length,
       byteLength: Buffer.byteLength(prompt, 'utf8'),
       charLength: prompt.length,
-      truncated: false,
+      truncated,
       emptySections: [],
       warnings: ac ? [] : ['当前用户故事缺少 AC，已提示引导优先补全'],
       deliveryNote: `已附带故事 ${code} 上下文与关联变更信息，确认后写入草稿箱。`,

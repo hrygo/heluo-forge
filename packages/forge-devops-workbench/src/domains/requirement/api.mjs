@@ -31,7 +31,14 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
 
   const rmp = () => {
     const client = typeof getRmpClient === 'function' ? getRmpClient() : getRmpClient;
-    if (!client) {
+    if (
+      !client
+      || typeof client.listAllVerDoc !== 'function'
+      || typeof client.listAllNewVerDoc !== 'function'
+      || typeof client.listRelDocByReqCode !== 'function'
+      || typeof client.getOutlineTree !== 'function'
+      || typeof client.getTabContent !== 'function'
+    ) {
       throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'rmp-api' });
     }
     return client;
@@ -112,21 +119,6 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
         method: 'GET',
         path: `/asd/api/sprint/${encodeURIComponent(cleanSprintId)}/issue/list`,
         query: { pageNum, pageSize, search, assignToUserId },
-        routeKey: 'story.sprintIssues',
-        signal,
-        requestId,
-      });
-    },
-
-    getSprintIssueList({ sprintId, signal, requestId } = {}) {
-      const cleanSprintId = String(sprintId ?? '').trim();
-      if (cleanSprintId === '') {
-        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少迭代标识 sprintId', { requestId });
-      }
-      return dop().requestDop({
-        method: 'GET',
-        path: `/asd/api/sprint/${encodeURIComponent(cleanSprintId)}/issue/list`,
-        query: { pageNum: 1, pageSize: 20, search: '', assignToUserId: '' },
         routeKey: 'story.sprintIssues',
         signal,
         requestId,
