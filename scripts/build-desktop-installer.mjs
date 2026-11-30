@@ -25,11 +25,18 @@
  * it reports an installer. The 7-Zip filter of the package archive is pinned
  * to BCJ, the one the installer's own decoder reads.
  *
+ * The Windows zip is the same build in its other form: `--target win-dir`
+ * stops electron-builder at the unpacked application, and
+ * `scripts/lib/desktop-directory-zip.mjs` packs that directory as one zip,
+ * under a folder named after the application, to unpack and run with no
+ * installer. The same afterPack check of the archive runs first, and the zip
+ * is counted against the directory it was made from before it is reported.
+ *
  * 用法：
  *   node scripts/build-desktop-installer.mjs --identity <app-identity.json> \
  *     --resources <app-dir 内的 staged resources dir> --version <vX.Y.Z | x.y.z> --output <dir> \
  *     [--app-dir <services/forge-desktop>] [--brand-dir <dir>] \
- *     [--target dir|mac|win|linux] [--arch x64|arm64|universal] [--config-only] [--json]
+ *     [--target dir|mac|win|win-dir|linux] [--arch x64|arm64|universal] [--config-only] [--json]
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,6 +47,7 @@ import { ASAR_UNPACK, payloadFilter, resourcesFilter, summarizeResources, treeFi
 import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
 import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
+import { packDirectory, resolveSevenZip, WINDOWS_UNPACKED_DIR, zipArtifactName } from './lib/desktop-directory-zip.mjs';
 
 const WIN_ICON = 'icons/app-icon.ico';
 const MAC_ICON = 'icons/app-icon.icns';
@@ -53,8 +61,27 @@ const TARGET_ARCHES = Object.freeze({
   dir: ['arm64', 'x64', 'universal'],
   mac: ['arm64', 'x64', 'universal'],
   win: ['x64'],
+  'win-dir': ['x64'],
   linux: ['x64', 'arm64'],
 });
+
+/** The platform each target is built for; `dir` and `win-dir` stop at the unpacked application. */
+const PLATFORM_OF_TARGET = Object.freeze({ dir: 'mac', mac: 'mac', win: 'win', 'win-dir': 'win', linux: 'linux' });
+const UNPACKED_TARGETS = new Set(['dir', 'win-dir']);
+
+/**
+ * The platform arguments electron-builder is started with for one target.
+ *
+ * @param {string} target `dir`, `mac`, `win`, `win-dir` or `linux`
+ * @param {string} arch as `resolveTargetArch` returned it
+ * @returns {string[]} the platform, `--dir` for the targets that stop at the unpacked application, then the architecture
+ * @throws {InstallerBuildError} for a target that is none of these
+ */
+export function builderPlatformArguments(target, arch) {
+  const platform = PLATFORM_OF_TARGET[target];
+  if (platform === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win, win-dir or linux');
+  return [`--${platform}`, ...(UNPACKED_TARGETS.has(target) ? ['--dir'] : []), `--${arch}`];
+}
 
 /**
  * The locales Electron keeps, each named the way the platform names its locale
@@ -84,7 +111,7 @@ const fail = (code, message) => {
  */
 export function resolveTargetArch(target, arch) {
   const supported = TARGET_ARCHES[target];
-  if (supported === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win or linux');
+  if (supported === undefined) fail('BAD_ARGUMENT', '--target must be dir, mac, win, win-dir or linux');
   if (arch === undefined) return supported[0];
   if (!supported.includes(arch)) {
     fail('BAD_ARGUMENT', `--arch ${arch} is not supported for --target ${target} (allowed: ${supported.join(', ')})`);
@@ -224,7 +251,8 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     extraResources: [{ from: resolve(resourcesDir), to: '.', filter: resourcesFilter() }],
     asar: true,
     asarUnpack: [...ASAR_UNPACK],
-    compression: target === 'win' ? 'normal' : 'maximum',
+    // Both Windows forms come from this one configuration: the installer and the zip of a build differ only in where the command line stops.
+    compression: PLATFORM_OF_TARGET[target] === 'win' ? 'normal' : 'maximum',
     afterPack: afterPackPath,
     extraMetadata: { version },
     electronLanguages: [...ELECTRON_LANGUAGES],
@@ -362,12 +390,7 @@ async function main() {
 
   const builder = builderEntry(join(appDir, 'node_modules', 'electron-builder'));
   if (builder === null) fail('BUILDER_MISSING', `electron-builder not installed under ${appDir} (pnpm install first)`);
-  const args = ['--config', configPath];
-  if (options.target === 'dir') args.push('--mac', '--dir');
-  else if (options.target === 'mac') args.push('--mac');
-  else if (options.target === 'win') args.push('--win');
-  else args.push('--linux');
-  args.push(`--${options.arch}`);
+  const args = ['--config', configPath, ...builderPlatformArguments(options.target, options.arch)];
   const launch = builderLaunch(options.target, outputDir);
   // A receipt is only this run's: one a previous run left behind says nothing about the installer just built.
   if (options.target === 'win') rmSync(installerReceiptPath(outputDir), { force: true });
@@ -384,6 +407,19 @@ async function main() {
     const receipt = readInstallerReceipt(installerReceiptPath(outputDir));
     if (receipt === null) fail('INSTALLER_UNVERIFIED', "electron-builder finished without the preload reporting that it redirected the installer's extraction");
     summary.installer = receipt;
+  }
+  if (options.target === 'win-dir') {
+    // electron-builder wrote the application beside where the zip goes; the folder inside the zip is named after the application.
+    summary.zip = await packDirectory({
+      directory: join(outputDir, WINDOWS_UNPACKED_DIR),
+      archive: join(outputDir, zipArtifactName(identity.executableName, version, 'win', options.arch)),
+      topLevel: identity.executableName,
+      sevenZip: await resolveSevenZip(builder),
+    });
+    // A zip that is good is delivered even when its directory could not be removed. The build log says so, on the stream a summary does not use.
+    if (summary.zip.cleanup.removed === false) {
+      process.stderr.write(`ZIP_DIRECTORY_LEFT: the zip was verified, but its directory could not be removed: ${summary.zip.cleanup.error}\n`);
+    }
   }
   summary.builderLog = `${run.stdout ?? ''}`.trim().split('\n').slice(-3).join(' | ');
   process.stdout.write(options.json ? `${JSON.stringify(summary, null, 2)}\n` : `built: ${outputDir} (${options.target}/${options.arch})\n`);
