@@ -100,6 +100,20 @@ export function applyEnterpriseHeaders(headers, request, userId) {
 }
 
 /**
+ * Remove every host-prefilled identity header before the transport writes its
+ * own. The catalogue already uses this boundary; inference must not trust a
+ * host hook that filled an old Authorization or a differently named IAM token.
+ */
+function stripIdentityHeaders(headers, config) {
+  headers.delete(AUTHORIZATION_HEADER);
+  headers.delete(DEFAULT_IAM_TOKEN_HEADER);
+  headers.delete(DEFAULT_CONSUMER_TYPE_HEADER);
+  if (config?.iamTokenHeader) headers.delete(config.iamTokenHeader);
+  if (config?.consumerTypeHeader) headers.delete(config.consumerTypeHeader);
+  return headers;
+}
+
+/**
  * Wrap the host's header hook so enterprise headers are applied last: a plugin
  * listener cannot drop the admission marker or the audit fields. The wrapper is
  * installed even when the host supplies no hook, because the managed route —
@@ -1334,11 +1348,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // The catalogue must not carry the second factor or the consumer
         // declaration (#198), even when the host hook pre-filled them with a
         // different casing or a configured header name.
-        hostHeaders.delete(DEFAULT_IAM_TOKEN_HEADER);
-        hostHeaders.delete(DEFAULT_CONSUMER_TYPE_HEADER);
-        hostHeaders.delete(AUTHORIZATION_HEADER);
-        if (config?.iamTokenHeader) hostHeaders.delete(config.iamTokenHeader);
-        if (config?.consumerTypeHeader) hostHeaders.delete(config.consumerTypeHeader);
+        stripIdentityHeaders(hostHeaders, config);
         const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
@@ -1653,12 +1663,15 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       let view;
       try { view = iam.getView?.(); } catch {
         // Missing audit identity must not fail the call, but it must not be
-        // invisible either: keep the failure in the host diagnostic log.
-        try { logFailure?.('ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* diagnostics never change the answer */ }
+        // invisible either: keep the failure in the host diagnostic log. A
+        // logger failure is ignored: diagnostics must never change the answer.
+        try { logFailure?.('ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
         view = undefined;
       }
       return view?.state === 'ready' ? view.principal ?? undefined : undefined;
     });
+    const prepareHeadersWithBoundary = (request, headers) =>
+      stripIdentityHeaders(enterprisePrepareHeaders(request, headers), config);
     return createAdapter({
       host,
       config: { ...config, managedModels: { baseURL: connection.baseURL, models: entries } },
@@ -1668,7 +1681,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         ? undefined : resolveIamToken,
       resolveKey: createKeyResolver(connection),
       ...resolveAttachments === undefined ? {} : { resolveAttachments },
-      prepareHeaders: enterprisePrepareHeaders,
+      prepareHeaders: prepareHeadersWithBoundary,
     });
   }
   /**

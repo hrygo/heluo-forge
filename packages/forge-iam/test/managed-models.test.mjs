@@ -1755,6 +1755,9 @@ test('inference requests merge the enterprise header set after the host hook (is
       headers.set('x-deepseek-harness-user-id', 'stale-user');
       headers.set('x-dsh-auth-token', 'host-native-token');
       headers.set('x-api-key', 'host-native-key');
+      headers.set('authorization', 'Bearer host-old');
+      headers.set('X-IAM-Token', 'host-old-token');
+      headers.set('X-Consumer-Type', 'personal');
       return headers;
     },
     createAdapter: async options => { received.push(options); return adapter(); },
@@ -1783,6 +1786,9 @@ test('inference requests merge the enterprise header set after the host hook (is
   for (const headers of [ordinary, signedOut]) {
     assert.equal(headers.get('x-dsh-auth-token'), null);
     assert.equal(headers.get('x-api-key'), null);
+    assert.equal(headers.get('authorization'), null);
+    assert.equal(headers.get('x-iam-token'), null);
+    assert.equal(headers.get('x-consumer-type'), null);
   }
 });
 
