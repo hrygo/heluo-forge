@@ -50,7 +50,7 @@ import { gunzipSync } from 'node:zlib';
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import { sha256 } from './lib/release-support.mjs';
 import { ZIP_LIMITS, readZipEntries } from './lib/zip-archive.mjs';
-import { ASSET_NAME, GITHUB_API } from './upload-draft-release.mjs';
+import { ASSET_NAME, GITHUB_API, managedTarballName } from './upload-draft-release.mjs';
 
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
@@ -367,6 +367,13 @@ export async function extractPluginAssets(input) {
     const entry = byPath.get(`${root}/${item.path}`);
     if (entry === undefined) fail('PACKAGE_INCOMPLETE', `the employee package does not contain ${item.path}`);
     if (!ASSET_NAME.test(item.name)) fail('ASSET_NAME_INVALID', `${item.name} is not a safe asset name`);
+    // The name is derived from the package, not chosen by the manifest: a
+    // hand-built package cannot publish under a name the uploader would not
+    // recognise later, which is what keeps pruning and exporting the same set.
+    const canonical = managedTarballName(item.package, item.version);
+    if (item.name !== canonical) {
+      fail('ASSET_NAME_INVALID', `${item.name} is not the name this package publishes under (${canonical})`);
+    }
     const digest = sha256(entry.content);
     if (digest !== item.sha256) {
       fail('ASSET_DIGEST_MISMATCH', `${item.path} has SHA-256 ${digest}, but the employee manifest declares ${item.sha256}`);

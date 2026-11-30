@@ -456,6 +456,27 @@ test('bytes that disagree with the manifest publish nothing', async (t) => {
   assert.equal(publishesNothing(output), true);
 });
 
+test('a tarball published under a name the uploader would not recognise is refused', async (t) => {
+  // Extraction and pruning must name the same set: a renamed engineering tarball
+  // would be attached and then never be cleaned up.
+  const engineeringBytes = tarballOf(ENGINEERING_ENTRY, '0.1.0');
+  const renamed = 'engineering-bundle.tgz';
+  const engineering = {
+    role: 'engineering',
+    name: '@heluo/forge-engineering',
+    version: '0.1.0',
+    file: `engineering-plugin/${renamed}`,
+    sha256: sha256(engineeringBytes),
+  };
+  const root = directory(t);
+  const { bytes } = employeePackage(t, { packages: packagesOf({ engineering }), bytes: { [renamed]: engineeringBytes } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'ASSET_NAME_INVALID', /is not the name this package publishes under \(heluo-forge-engineering-0\.1\.0\.tgz\)/u);
+  assert.equal(publishesNothing(output), true);
+});
+
 test('a package that is missing the declared tarball publishes nothing', async (t) => {
   const root = directory(t);
   const packages = packagesOf();

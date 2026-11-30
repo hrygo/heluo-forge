@@ -48,6 +48,15 @@ export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
  * attached to the draft stays.
  */
 export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
+
+/**
+ * The asset name of a package tarball: the name the build gives it, and the only
+ * one the extraction accepts, so what can be attached is exactly what pruning
+ * recognises.
+ */
+export function managedTarballName(packageName, version) {
+  return `heluo-forge-${String(packageName).replace(/^@heluo\/forge-/u, '')}-${version}.tgz`;
+}
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const PER_PAGE = 100;
