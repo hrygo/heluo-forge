@@ -31,9 +31,11 @@ const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
 const MAX_HEADER_VALUE_LENGTH = 4096;
 
 /**
- * Trim a value down to what the transport can send. A missing, blank or
- * non-ASCII/control-character value returns undefined deliberately: the caller
- * omits that header instead of failing the request (fail-local audit fields).
+ * Reduce a value to what the transport can send, or drop it entirely. A
+ * missing, blank, non-ASCII/control-character or over-length value returns
+ * undefined deliberately: values are never truncated, because a clipped audit
+ * id is worse than an absent one. The caller omits that header instead of
+ * failing the request (fail-local audit fields).
  */
 export function headerValue(value) {
   if (typeof value !== 'string') return undefined;

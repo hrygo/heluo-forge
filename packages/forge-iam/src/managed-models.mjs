@@ -1674,19 +1674,25 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
     const enterprisePrepareHeaders = createEnterprisePrepareHeaders(prepareHeaders, () => {
       let view;
+      let readFailed = false;
       try { view = iam.getView?.(); } catch {
         // Missing audit identity must not fail the call, but it must not be
         // invisible either. Log once per failure state, not per request.
         setIdentityDiagnostic('ENTERPRISE_IDENTITY_RESOLVE_FAILED');
+        readFailed = true;
         view = undefined;
       }
       const principal = view?.state === 'ready' ? view.principal : undefined;
-      if (principal !== undefined && headerValue(principal) === undefined) {
-        // The audit identity exists but cannot be sent; make the loss visible
-        // instead of silently dropping the user header.
-        setIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
-      } else if (view?.state === 'ready') {
-        setIdentityDiagnostic(undefined);
+      if (!readFailed) {
+        if (principal !== undefined && headerValue(principal) === undefined) {
+          // The audit identity exists but cannot be sent; make the loss visible
+          // instead of silently dropping the user header.
+          setIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
+        } else {
+          // Ready with a sendable/absent principal, or explicitly not ready:
+          // the previous fault no longer describes this request.
+          setIdentityDiagnostic(undefined);
+        }
       }
       return principal;
     });
