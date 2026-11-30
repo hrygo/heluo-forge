@@ -840,3 +840,88 @@ test('concurrent prepareTurn re-checks shared capacity after async resolveScope 
   assert.equal(limited[0].preserveDraft, true);
   assert.equal(prestep.activeTurnCount(), 1);
 });
+
+test('hung unsettled delegation releases shared capacity after pendingDelegationTtlMs while preserving acceptance_unknown (#539)', async () => {
+  let clock = 1_700_000_000_000;
+  const scope = makeScope();
+  const selection = createSelectionService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent: () => {},
+    resolveSessionScope: async (sessionId) => ({ delegationScope: `dsh:session:${sessionId}` }),
+    getMentionVersion: () => 1,
+    now: () => clock,
+    selectionTtlMs: 300_000,
+  });
+  const events = [];
+  const prestep = createPreStepGuard({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    inspectSelection: (params) => selection.inspect(params),
+    discardSelection: (token) => selection.discard(token),
+    onTurnFinalized: (evt) => events.push(evt),
+    now: () => clock,
+    turnTtlMs: 10_000,
+    pendingDelegationTtlMs: 10_000,
+    maxActiveTurns: 1,
+  });
+
+  // Case A: Early-finalized delegation whose downstream dependency hangs forever.
+  const pA = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-hang-a', scopeEpoch: 1, viewVersion: 1, taskText: 'Hung early-finalized A', draftVersion: 1 });
+  const tA = await prestep.prepareTurn({ sessionId: 'sess-hang-a', selectionToken: pA.selectionToken, taskText: 'Hung early-finalized A', draftVersion: 1 });
+  assert.equal(tA.allowed, true);
+  prestep.beforeToolCall({ turnId: tA.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: pA.selectionToken } });
+  const hungA = Promise.withResolvers();
+  const dispatchA = prestep.runBoundDelegation(pA.selectionToken, () => hungA.promise);
+  const earlyA = prestep.finalizeTurn({ turnId: tA.turnId });
+  assert.equal(earlyA.status, 'acceptance_unknown');
+  assert.equal(earlyA.preserveDraft, false);
+
+  // Before pendingDelegationTtlMs elapses, B is still rate-limited.
+  const pB = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-hang-b', scopeEpoch: 1, viewVersion: 1, taskText: 'Turn B after hung A', draftVersion: 2 });
+  const blockedB = await prestep.prepareTurn({ sessionId: 'sess-hang-b', selectionToken: pB.selectionToken, taskText: 'Turn B after hung A', draftVersion: 2 });
+  assert.equal(blockedB.allowed, false);
+  assert.equal(blockedB.code, 'EXPERT_RATE_LIMITED');
+
+  // Once pendingDelegationTtlMs elapses, capacity is released and B succeeds while A stays acceptance_unknown.
+  clock += 10_000;
+  const eventsBeforeRelease = events.length;
+  const tB = await prestep.prepareTurn({ sessionId: 'sess-hang-b', selectionToken: pB.selectionToken, taskText: 'Turn B after hung A', draftVersion: 2 });
+  assert.equal(tB.allowed, true);
+  assert.equal(events.length, eventsBeforeRelease);
+
+  // Even if A's hung promise rejects much later, it cannot emit a spurious recovery event or mutate state.
+  hungA.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Too-late denial after bounded expiry'));
+  await assert.rejects(dispatchA, { code: 'EXPERT_POLICY_DENIED' });
+  assert.equal(events.length, eventsBeforeRelease);
+  prestep.finalizeTurn({ turnId: tB.turnId });
+
+  // Case B: TTL-expired delegation whose downstream dependency hangs forever.
+  const pC = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-hang-c', scopeEpoch: 1, viewVersion: 1, taskText: 'Hung TTL-expired C', draftVersion: 3 });
+  const tC = await prestep.prepareTurn({ sessionId: 'sess-hang-c', selectionToken: pC.selectionToken, taskText: 'Hung TTL-expired C', draftVersion: 3 });
+  assert.equal(tC.allowed, true);
+  prestep.beforeToolCall({ turnId: tC.turnId, toolName: 'forge_experts.delegate', toolInput: { selectionToken: pC.selectionToken } });
+  const hungC = Promise.withResolvers();
+  const dispatchC = prestep.runBoundDelegation(pC.selectionToken, () => hungC.promise);
+
+  // Past turnTtlMs -> moves to pendingDelegations (acceptance_unknown emitted, capacity still held).
+  clock += 10_000;
+  assert.equal(prestep.activeTurnCount(), 0);
+  const pD = await selection.prepare({ expertId: 'exp-1', sessionId: 'sess-hang-d', scopeEpoch: 1, viewVersion: 1, taskText: 'Turn D after hung C', draftVersion: 4 });
+  const blockedD = await prestep.prepareTurn({ sessionId: 'sess-hang-d', selectionToken: pD.selectionToken, taskText: 'Turn D after hung C', draftVersion: 4 });
+  assert.equal(blockedD.allowed, false);
+  assert.equal(blockedD.code, 'EXPERT_RATE_LIMITED');
+
+  // Past pendingDelegationTtlMs -> capacity released, D succeeds, and finalizeTurn(C) stays acceptance_unknown with preserveDraft: false.
+  clock += 10_000;
+  const tD = await prestep.prepareTurn({ sessionId: 'sess-hang-d', selectionToken: pD.selectionToken, taskText: 'Turn D after hung C', draftVersion: 4 });
+  assert.equal(tD.allowed, true);
+
+  hungC.reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Late denial after bounded expiry'));
+  await assert.rejects(dispatchC, { code: 'EXPERT_POLICY_DENIED' });
+  const outcomeC = prestep.finalizeTurn({ turnId: tC.turnId });
+  assert.equal(outcomeC.status, 'acceptance_unknown');
+  assert.equal(outcomeC.code, 'EXPERT_ACCEPTANCE_UNKNOWN');
+  assert.equal(outcomeC.preserveDraft, false);
+  assert.equal('draft' in outcomeC, false);
+});

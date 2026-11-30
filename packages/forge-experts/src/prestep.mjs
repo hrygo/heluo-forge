@@ -52,6 +52,7 @@ function snapshotDraft({ taskText, draftVersion, reuseRefs }) {
  *   onTurnFinalized?: (event: object) => void,
  *   now?: () => number,
  *   turnTtlMs?: number,
+ *   pendingDelegationTtlMs?: number,
  *   maxActiveTurns?: number,
  * }} ports
  */
@@ -64,6 +65,9 @@ export function createPreStepGuard(ports) {
   const turnTtlMs = Number.isInteger(ports.turnTtlMs) && ports.turnTtlMs > 0
     ? ports.turnTtlMs
     : DEFAULT_TURN_TTL_MS;
+  const pendingDelegationTtlMs = Number.isInteger(ports.pendingDelegationTtlMs) && ports.pendingDelegationTtlMs > 0
+    ? ports.pendingDelegationTtlMs
+    : turnTtlMs;
   const maxActiveTurns = Number.isInteger(ports.maxActiveTurns) && ports.maxActiveTurns > 0
     ? ports.maxActiveTurns
     : DEFAULT_MAX_ACTIVE_TURNS;
@@ -144,7 +148,9 @@ export function createPreStepGuard(ports) {
 
   function rememberPendingDelegation(id, entry, hostFinalized = false) {
     pendingDelegations.delete(id);
-    pendingDelegations.set(id, snapshotEndedAttempt(entry, hostFinalized));
+    const snapshot = snapshotEndedAttempt(entry, hostFinalized);
+    snapshot.pendingExpiresAt = now() + pendingDelegationTtlMs;
+    pendingDelegations.set(id, snapshot);
   }
 
   function rememberEndedAttempt(id, entry, hostFinalized = false) {
@@ -189,6 +195,21 @@ export function createPreStepGuard(ports) {
           preserveDraft: true,
           notice: EXPIRED_TURN_NOTICE,
         });
+      }
+    }
+    for (const [id, pending] of pendingDelegations.entries()) {
+      if (skipTurnId && id === skipTurnId) continue;
+      if (at >= pending.pendingExpiresAt) {
+        pendingDelegations.delete(id);
+        // Bounded settlement: release shared capacity once pendingDelegationTtlMs elapses
+        // while keeping delivery outcome as acceptance_unknown (never recover draft).
+        if (pending.delegateAttempt && !pending.delegateAttempt.settled) {
+          pending.delegateAttempt.settled = true;
+          pending.delegateAttempt.errorCode = 'EXPERT_ACCEPTANCE_UNKNOWN';
+        }
+        if (!pending.hostFinalized) {
+          rememberEndedAttempt(id, pending, false);
+        }
       }
     }
   }
@@ -405,11 +426,13 @@ export function createPreStepGuard(ports) {
     turn.delegateAttempt = attempt;
     try {
       const receipt = await send();
-      attempt.taskId = receipt?.taskId;
+      if (!attempt.settled) attempt.taskId = receipt?.taskId;
       return receipt;
     } catch (error) {
       // An unclassified dispatch error gives no proof that delivery was rejected.
-      attempt.errorCode = error instanceof ExpertsError ? error.code : 'EXPERT_INTERNAL_ERROR';
+      if (!attempt.settled) {
+        attempt.errorCode = error instanceof ExpertsError ? error.code : 'EXPERT_INTERNAL_ERROR';
+      }
       throw error;
     } finally {
       attempt.settled = true;
