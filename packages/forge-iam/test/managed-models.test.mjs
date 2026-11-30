@@ -1844,6 +1844,7 @@ test('a failing IAM view omits the user header and records a diagnostic (issue #
   f.change({ state: 'signed-out', principal: null });
   received.at(-1).prepareHeaders({}, new Headers());
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
+  assert.equal(logs.some(([detail]) => detail === 'ENTERPRISE_IDENTITY_RECOVERED'), false);
 });
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {

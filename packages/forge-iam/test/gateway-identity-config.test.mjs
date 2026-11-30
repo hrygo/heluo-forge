@@ -55,6 +55,14 @@ test('identity defaults are exposed as config values', () => {
   assert.equal(value.profileFields, null);
 });
 
+test('transport ignores identity header overrides that shadow reserved names', async () => {
+  const headers = await sentHeaders({ tokenHeader: 'authorization', consumerHeader: 'x-heluo-client' });
+  assert.equal(headers.get('X-IAM-Token'), 'access-token-value');
+  assert.equal(headers.get('X-Consumer-Type'), 'personal');
+  assert.equal(headers.get('authorization'), null);
+  assert.equal(headers.get('x-heluo-client'), null);
+});
+
 test('header names and consumer type must be HTTP tokens', () => {
   for (const bad of ['X-IAM-Token\r\nX-Evil: 1', 'X-IAM Token', '', 42]) {
     const result = validateConfig({ iamTokenHeader: bad });

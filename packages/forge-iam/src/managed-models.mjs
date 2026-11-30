@@ -1693,8 +1693,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           setIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
         } else {
           // Ready with a sendable/absent principal, or explicitly not ready:
-          // the previous fault no longer describes this request.
-          if (identityDiagnostic !== undefined) {
+          // the previous fault no longer describes this request. Log recovery
+          // only when an identity is sendable again; a move to signed-out is
+          // not a recovery.
+          if (identityDiagnostic !== undefined && principal !== undefined) {
             try { logFailure?.('ENTERPRISE_IDENTITY_RECOVERED', 'ENTERPRISE_IDENTITY_FAULT'); } catch { /* logger failure is deliberately ignored */ }
           }
           setIdentityDiagnostic(undefined);
