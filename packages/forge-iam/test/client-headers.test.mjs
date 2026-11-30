@@ -77,3 +77,41 @@ test('only string or numeric session ids are accepted', () => {
   }
   assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 0 }, undefined)).get('x-deepseek-harness-session-id'), '0');
 });
+
+test('host-prefilled native fields are removed when this request has no value', () => {
+  const stale = new Headers({
+    'x-deepseek-harness-session-id': 'stale-session',
+    'x-deepseek-harness-compact': '1',
+    'x-deepseek-harness-user-id': 'stale-user',
+    'x-heluo-client': 'stale-client',
+  });
+  const headers = new Headers(applyEnterpriseHeaders(stale, {}, undefined));
+  assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+  assert.equal(headers.get('x-deepseek-harness-compact'), null);
+  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+  assert.equal(headers.get('x-heluo-client'), CLIENT_IDENTIFIER);
+});
+
+test('the wrapper removes host prefill and writes only the current request values', () => {
+  const host = (request, headers) => {
+    headers.set('x-deepseek-harness-session-id', 'stale-session');
+    headers.set('x-deepseek-harness-compact', '1');
+    headers.set('x-deepseek-harness-user-id', 'stale-user');
+    return headers;
+  };
+  const prepare = createEnterprisePrepareHeaders(host, () => undefined);
+  const ordinary = new Headers(prepare({}, new Headers()));
+  assert.equal(ordinary.get('x-deepseek-harness-session-id'), null);
+  assert.equal(ordinary.get('x-deepseek-harness-compact'), null);
+  assert.equal(ordinary.get('x-deepseek-harness-user-id'), null);
+  const compaction = new Headers(prepare({ sessionId: 'session-1', purpose: 'compaction' }, new Headers()));
+  assert.equal(compaction.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(compaction.get('x-deepseek-harness-compact'), '1');
+  assert.equal(compaction.get('x-deepseek-harness-user-id'), null);
+});
+
+test('a non-function host hook is treated as absent', () => {
+  const prepare = createEnterprisePrepareHeaders('not-a-function', () => undefined);
+  const headers = new Headers(prepare({}, new Headers()));
+  assert.equal(headers.get('x-heluo-client'), CLIENT_IDENTIFIER);
+});

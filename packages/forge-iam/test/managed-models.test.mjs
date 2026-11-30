@@ -1624,7 +1624,11 @@ test('header-unsafety follows the transport, not a stricter local rule (issue #1
 test('catalogue requests keep host attribution headers and add only the admission marker (issue #198)', async t => {
   let capturedInit;
   const f = fixture({
-    requestHeaders: async () => ({ 'user-agent': 'deepseek-harness/1.2.3', 'x-trace': 'one' }),
+    requestHeaders: async () => ({
+      'user-agent': 'deepseek-harness/1.2.3', 'x-trace': 'one', 'x-heluo-client': 'stale',
+      'x-deepseek-harness-session-id': 'stale-session', 'x-deepseek-harness-compact': '1',
+      'x-deepseek-harness-user-id': 'stale-user',
+    }),
     fetch: async (url, init) => {
       capturedInit = init;
       return new Response(JSON.stringify({ data: [{ id: 'enterprise-chat' }] }));
@@ -1638,7 +1642,9 @@ test('catalogue requests keep host attribution headers and add only the admissio
   // gateway request (issue #557).
   assert.equal(capturedInit.headers['user-agent'], 'deepseek-harness/1.2.3');
   assert.equal(capturedInit.headers['x-trace'], 'one');
-  assert.equal(capturedInit.headers['X-Heluo-Client'], 'heluo-forge-dsh/1');
+  assert.equal(capturedInit.headers['x-heluo-client'], 'heluo-forge-dsh/1');
+  assert.equal(capturedInit.headers['x-heluo-client'].includes(','), false);
+  assert.equal(capturedInit.headers['X-Heluo-Client'], undefined);
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
@@ -1732,7 +1738,13 @@ test('inference requests merge the enterprise header set after the host hook (is
     stream: () => (async function* () { })(),
   });
   const f = fixture({
-    prepareHeaders: (request, headers) => { headers.set('x-host-hook', 'one'); return headers; },
+    prepareHeaders: (request, headers) => {
+      headers.set('x-host-hook', 'one');
+      headers.set('x-deepseek-harness-session-id', 'stale-session');
+      headers.set('x-deepseek-harness-compact', '1');
+      headers.set('x-deepseek-harness-user-id', 'stale-user');
+      return headers;
+    },
     createAdapter: async options => { received.push(options); return adapter(); },
   });
   t.after(() => f.runtime.dispose());
@@ -1744,15 +1756,22 @@ test('inference requests merge the enterprise header set after the host hook (is
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-compact'), '1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
-  // Native triggers stay triggers: no session and no compaction means no header.
+  // Native triggers stay triggers: no session and no compaction means no header,
+  // even when the host hook pre-filled stale values for another request.
   const ordinary = new Headers(prepare({}, new Headers()));
   assert.equal(ordinary.get('x-deepseek-harness-session-id'), null);
   assert.equal(ordinary.get('x-deepseek-harness-compact'), null);
+  assert.equal(ordinary.get('x-deepseek-harness-user-id'), 'person-a');
   // Signed out: the audit identity disappears, the admission marker stays.
   f.change({ state: 'signed-out', principal: null });
   const signedOut = new Headers(prepare({ sessionId: 'session-1' }, new Headers()));
   assert.equal(signedOut.get('x-deepseek-harness-user-id'), null);
   assert.equal(signedOut.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  // DeepSeek-native credentials never ride the enterprise channel.
+  for (const headers of [ordinary, signedOut]) {
+    assert.equal(headers.get('x-dsh-auth-token'), null);
+    assert.equal(headers.get('x-api-key'), null);
+  }
 });
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {

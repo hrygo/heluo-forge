@@ -81,6 +81,12 @@ function headerValue(value) {
  */
 export function applyEnterpriseHeaders(headers, request, userId) {
   const outgoing = headers instanceof Headers ? headers : new Headers(headers ?? undefined);
+  // The host hook may pre-fill native fields for another request; delete them
+  // first so a request without a session, compaction or identity never carries
+  // a stale value. Native semantics are "present only when applicable".
+  outgoing.delete(SESSION_HEADER);
+  outgoing.delete(COMPACT_HEADER);
+  outgoing.delete(USER_HEADER);
   outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
   const rawSessionId = request?.sessionId;
   const sessionId = typeof rawSessionId === 'string' || typeof rawSessionId === 'number' ? headerValue(String(rawSessionId)) : undefined;
@@ -101,7 +107,7 @@ export function applyEnterpriseHeaders(headers, request, userId) {
  */
 export function createEnterprisePrepareHeaders(prepareHeaders, resolveUserId) {
   return (request, headers) => applyEnterpriseHeaders(
-    prepareHeaders === undefined ? headers : prepareHeaders(request, headers),
+    typeof prepareHeaders === 'function' ? prepareHeaders(request, headers) : headers,
     request, resolveUserId(),
   );
 }
@@ -1315,11 +1321,11 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // The gateway contract scopes the second factor to inference requests;
         // the catalogue still carries the admission marker, and no IAM identity
         // header (issue #198).
+        // Normalise through Headers: the marker is set case-insensitively once,
+        // host-prefilled session/identity fields are removed, and `discover`
+        // still receives the plain record it spreads.
         const hostHeaders = await requestHeaders();
-        const headers = {
-          ...(hostHeaders instanceof Headers ? Object.fromEntries(hostHeaders) : hostHeaders ?? {}),
-          [CLIENT_HEADER]: CLIENT_IDENTIFIER,
-        };
+        const headers = Object.fromEntries(applyEnterpriseHeaders(new Headers(hostHeaders ?? undefined), undefined, undefined));
         if (settings) await settings.verify();
         current();
         directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers);
