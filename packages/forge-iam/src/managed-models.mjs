@@ -1659,20 +1659,27 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   async function buildAdapter(connection, entries) {
     // The managed route owns the headers its gateway requires, so the wrapper is
     // installed even for a host hook that is absent or returns a plain record.
+    let identityDiagnostic;
+    const noteIdentityDiagnostic = code => {
+      if (identityDiagnostic === code) return;
+      identityDiagnostic = code;
+      try { logFailure?.(code, 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
+    };
     const enterprisePrepareHeaders = createEnterprisePrepareHeaders(prepareHeaders, () => {
       let view;
       try { view = iam.getView?.(); } catch {
         // Missing audit identity must not fail the call, but it must not be
-        // invisible either: keep the failure in the host diagnostic log. A
-        // logger failure is ignored: diagnostics must never change the answer.
-        try { logFailure?.('ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
+        // invisible either. Log once per failure state, not per request.
+        noteIdentityDiagnostic('ENTERPRISE_IDENTITY_RESOLVE_FAILED');
         view = undefined;
       }
       const principal = view?.state === 'ready' ? view.principal : undefined;
       if (principal !== undefined && headerValue(principal) === undefined) {
         // The audit identity exists but cannot be sent; make the loss visible
         // instead of silently dropping the user header.
-        try { logFailure?.('ENTERPRISE_IDENTITY_HEADER_DROPPED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
+        noteIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
+      } else if (view !== undefined) {
+        identityDiagnostic = undefined;
       }
       return principal;
     });

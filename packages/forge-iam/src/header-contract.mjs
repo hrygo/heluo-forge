@@ -5,7 +5,7 @@
  */
 
 /** Enterprise admission marker; fixed, exact-match value. */
-export const CLIENT_HEADER = 'X-Heluo-Client';
+export const CLIENT_HEADER = 'x-heluo-client';
 export const SESSION_HEADER = 'x-deepseek-harness-session-id';
 export const COMPACT_HEADER = 'x-deepseek-harness-compact';
 export const USER_HEADER = 'x-deepseek-harness-user-id';
