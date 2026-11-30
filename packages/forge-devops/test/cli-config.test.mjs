@@ -896,3 +896,35 @@ test('源码静态纪律：无 node:fs 导入、无子进程、无 URL 字面量
     );
   }
 });
+
+test('resolveCliAccess 环境变量层兼容回退 HELUO_DOP_BASE_URL，主键优先且仍低于配置层', () => {
+  const fromHeluo = resolveCliAccess({
+    config: { dopBin: CONF_DOP },
+    env: { HELUO_DOP_BASE_URL: ENDPOINT },
+    platform: WIN,
+  });
+  assert.equal(fromHeluo.ready, true);
+  assert.equal(fromHeluo.entries.dopEndpoint.origin, CLI_ORIGINS.ENV);
+  assert.equal(fromHeluo.value.dopEndpoint, ENDPOINT);
+
+  const primaryWins = resolveCliAccess({
+    config: { dopBin: CONF_DOP },
+    env: {
+      [ENV_KEYS.dopEndpoint]: 'https://primary.corp.example/dop',
+      HELUO_DOP_BASE_URL: ENDPOINT,
+    },
+    platform: WIN,
+  });
+  assert.equal(primaryWins.ready, true);
+  assert.equal(primaryWins.value.dopEndpoint, 'https://primary.corp.example/dop');
+
+  const configOverrides = resolveCliAccess({
+    config: { dopBin: CONF_DOP, dopEndpoint: 'https://conf.corp.example/dop' },
+    env: { HELUO_DOP_BASE_URL: ENDPOINT },
+    platform: WIN,
+  });
+  assert.equal(configOverrides.ready, true);
+  assert.equal(configOverrides.entries.dopEndpoint.origin, CLI_ORIGINS.CONFIG);
+  assert.deepEqual(configOverrides.entries.dopEndpoint.overrides, [CLI_ORIGINS.ENV]);
+  assert.equal(configOverrides.value.dopEndpoint, 'https://conf.corp.example/dop');
+});

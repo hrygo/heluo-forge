@@ -50,6 +50,14 @@ export const ENV_KEYS = Object.freeze({
 });
 
 /**
+ * 环境变量兼容回退键（保持 ENV_KEYS 主表稳定不变的同时，统一兼容工作台主变量名）。
+ * 仅当主键缺失或归一化为空时按序读取回退键；主键已填写但格式非法时不回退。
+ */
+const ENV_KEY_FALLBACKS = Object.freeze({
+  dopEndpoint: Object.freeze(['HELUO_DOP_BASE_URL']),
+});
+
+/**
  * r10 退役键：gh 侧字段已随模块删除。历史 profile 里可能还留着 `ghBin`/`ghOwner`，
  * **必须静默忽略**——若按未知配置项报 issue，宿主装配期会整条 entry 不激活（插件消失），
  * 与「已保存的 ghBin 被忽略且不报错」的契约直接冲突。其余未知键仍按非法处理。
@@ -121,6 +129,30 @@ function readText(env, key) {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   return trimmed.length === 0 ? undefined : trimmed;
+}
+
+/**
+ * 按主键（ENV_KEYS）→ 兼容回退键（ENV_KEY_FALLBACKS）顺序从 `env` 取值。
+ * 仅当主键未设、纯空白或成对空引号（`hasConfigValue` 为 false）时才读取回退键；
+ * 若主键带有实质内容但格式非法（如单边引号、非法协议等），直接命中主键以暴露真实错误。
+ *
+ * @param {Record<string, string | undefined> | null | undefined} env
+ * @param {string} field
+ * @returns {{ key: string | undefined, raw: string | undefined }}
+ */
+export function resolveEnvFieldValue(env, field) {
+  const primaryKey = ENV_KEYS[field];
+  if (!primaryKey || env === null || env === undefined || typeof env !== 'object') {
+    return { key: primaryKey, raw: undefined };
+  }
+  const candidates = [primaryKey, ...(ENV_KEY_FALLBACKS[field] ?? [])];
+  for (const candidateKey of candidates) {
+    const raw = readText(env, candidateKey);
+    if (raw !== undefined && hasConfigValue(raw)) {
+      return { key: candidateKey, raw };
+    }
+  }
+  return { key: primaryKey, raw: undefined };
 }
 
 /**
@@ -251,8 +283,10 @@ export function resolveRuntimeConfig(env = {}) {
   const invalid = [];
   const value = {};
 
-  for (const [field, key] of Object.entries(ENV_KEYS)) {
-    const verdict = validateConfigField(field, readText(env, key) ?? null);
+  for (const field of Object.keys(ENV_KEYS)) {
+    const primaryKey = ENV_KEYS[field];
+    const { key, raw } = resolveEnvFieldValue(env, field);
+    const verdict = validateConfigField(field, raw ?? null);
     if (verdict.ok !== true) {
       invalid.push(key);
       continue;
@@ -263,7 +297,7 @@ export function resolveRuntimeConfig(env = {}) {
     }
     // 未配置：`dopBin` 是无默认的必填项，缺失单独点名；其余取基线缺省，`dopEndpoint`
     // 既无缺省也不报缺失（显式给 undefined 占位，让返回值的键集合与字段表一致）。
-    if (REQUIRED_FIELDS.includes(field)) missing.push(key);
+    if (REQUIRED_FIELDS.includes(field)) missing.push(primaryKey);
     value[field] = Object.prototype.hasOwnProperty.call(DEFAULT_FIELD_VALUES, field)
       ? DEFAULT_FIELD_VALUES[field]
       : undefined;

@@ -436,3 +436,47 @@ test('ConfigStandard 与 validateConfigField 结论一致（一份规则，两�
     assert.equal(objectOk, fieldOk, `${item.field}=${String(item.raw)}`);
   }
 });
+
+test('resolveRuntimeConfig 在未设 FORGE_DEVOPS_DOP_ENDPOINT 时兼容读取 HELUO_DOP_BASE_URL（不改 ENV_KEYS 主表）', () => {
+  // 1. 仅配 HELUO_DOP_BASE_URL 时生效
+  const fromHeluo = resolveRuntimeConfig({
+    FORGE_DEVOPS_DOP_BIN: DOP_BIN,
+    HELUO_DOP_BASE_URL: ENDPOINT,
+  });
+  assert.equal(fromHeluo.ok, true);
+  assert.equal(fromHeluo.value.dopEndpoint, ENDPOINT);
+
+  // 2. 两者同时配时 FORGE_DEVOPS_DOP_ENDPOINT 优先
+  const primaryWins = resolveRuntimeConfig({
+    FORGE_DEVOPS_DOP_BIN: DOP_BIN,
+    FORGE_DEVOPS_DOP_ENDPOINT: ENDPOINT,
+    HELUO_DOP_BASE_URL: 'https://fallback.corp.example/dop',
+  });
+  assert.equal(primaryWins.ok, true);
+  assert.equal(primaryWins.value.dopEndpoint, ENDPOINT);
+
+  // 3. 主键为空白或成对空引号时视为未配置，回退 HELUO_DOP_BASE_URL
+  const emptyPrimary = resolveRuntimeConfig({
+    FORGE_DEVOPS_DOP_BIN: DOP_BIN,
+    FORGE_DEVOPS_DOP_ENDPOINT: `''`,
+    HELUO_DOP_BASE_URL: 'https://fallback.corp.example/dop',
+  });
+  assert.equal(emptyPrimary.ok, true);
+  assert.equal(emptyPrimary.value.dopEndpoint, 'https://fallback.corp.example/dop');
+
+  // 4. 主键格式非法时不静默跳过到回退键；仅回退键格式非法时精准点名 HELUO_DOP_BASE_URL
+  const badPrimary = resolveRuntimeConfig({
+    FORGE_DEVOPS_DOP_BIN: DOP_BIN,
+    FORGE_DEVOPS_DOP_ENDPOINT: 'ftp://invalid.corp.example',
+    HELUO_DOP_BASE_URL: ENDPOINT,
+  });
+  assert.equal(badPrimary.ok, false);
+  assert.deepEqual(badPrimary.invalid, ['FORGE_DEVOPS_DOP_ENDPOINT']);
+
+  const badFallback = resolveRuntimeConfig({
+    FORGE_DEVOPS_DOP_BIN: DOP_BIN,
+    HELUO_DOP_BASE_URL: 'ftp://invalid.corp.example',
+  });
+  assert.equal(badFallback.ok, false);
+  assert.deepEqual(badFallback.invalid, ['HELUO_DOP_BASE_URL']);
+});

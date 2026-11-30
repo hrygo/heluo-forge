@@ -82,7 +82,7 @@ dsh --profile web --dump-config | grep -A2 "id: forge-devops"
 | 配置项（camelCase） | 配置页 | 环境变量 | 缺省 | 说明 |
 |---|---|---|---|---|
 | `dopBin` | dop 可执行文件 | `FORGE_DEVOPS_DOP_BIN` | 自动发现；三层都没有则未就绪 | 完整地址，或已在 PATH 内的可执行文件名（如 `dop`）；**保存**只要求「存在且是普通文件」（Windows 上不限扩展名），**生效**还要求该入口能按本插件方式启动——包装脚本会沿包内原生程序解析 |
-| `dopEndpoint` | —（仅环境变量 / 配置文件） | `FORGE_DEVOPS_DOP_ENDPOINT` | 留空即不配置 | 绝对 http(s) 地址，地址里不能带用户名密码；凭据不进地址、不进配置页 |
+| `dopEndpoint` | —（仅环境变量 / 配置文件） | `FORGE_DEVOPS_DOP_ENDPOINT`（未设时兼容回退 `HELUO_DOP_BASE_URL`） | 留空即不配置 | 绝对 http(s) 地址，地址里不能带用户名密码；凭据不进地址、不进配置页 |
 | `sourceType` | —（后端推导） | `FORGE_DEVOPS_SOURCE_TYPE` | 推导 | `mock`（本地模拟）/ `enterprise`（企业实测）：`dopBin` 从配置 / 环境变量 / 自动发现解析到可执行文件才算 `enterprise`；报告按此分记事实来源 |
 | `timeoutMs` | 超时（毫秒） | `FORGE_DEVOPS_TIMEOUT_MS` | `20000` | 单次调用上限，取值 1000–600000 |
 
@@ -126,7 +126,7 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `FORGE_DEVOPS_DOP_BIN` | 无（走自动发现） | dop 可执行文件（PATH 名或完整地址） |
-| `FORGE_DEVOPS_DOP_ENDPOINT` | 无 | 只接受绝对 http(s)，不接受内嵌凭据 |
+| `FORGE_DEVOPS_DOP_ENDPOINT` | 无 | 只接受绝对 http(s)，不接受内嵌凭据；未配置时兼容回退读取 `HELUO_DOP_BASE_URL` |
 | `FORGE_DEVOPS_SOURCE_TYPE` | 推导 | `mock`（本地模拟）/ `enterprise`（企业实测）；设了就以它为准，覆盖后端推导结果 |
 | `FORGE_DEVOPS_TIMEOUT_MS` | `20000` | 单次调用上限，取值 1000–600000 |
 

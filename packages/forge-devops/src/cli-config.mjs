@@ -33,8 +33,8 @@
  */
 import {
   DEFAULT_FIELD_VALUES,
-  ENV_KEYS,
   hasConfigValue,
+  resolveEnvFieldValue,
   validateConfigField,
 } from './runtime-config.mjs';
 // 入口形态的唯一真源（AC-4 / r18）：保存侧只问"存不存得下"（`isStorableEntry`），
@@ -173,9 +173,7 @@ function layerValue(layer, field, sources) {
     return raw;
   }
   if (layer === 'env') {
-    const env = sources.env;
-    const raw = isPlainObject(env) ? env[ENV_KEYS[field]] : undefined;
-    return typeof raw === 'string' && hasConfigValue(raw) ? raw : undefined;
+    return resolveEnvFieldValue(sources.env, field).raw;
   }
   // discovered：发现结果只贡献路径类字段；`found` 按 tier、path 升序，取首个。
   // r18 起 `found` 只含"能按本插件方式启动"的入口（`cli-discovery` 已把 shim 解析成包内原生
