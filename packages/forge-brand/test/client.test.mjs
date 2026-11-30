@@ -169,16 +169,20 @@ test('client replaces DeepSeek Harness title, sidebar logo/text, and standalone 
   assert.equal(doc.title, '河洛 Forge 企业版');
   assert.equal(brandLabel.textContent, '河洛 Forge');
   assert.equal(brandLabel.getAttribute('data-heluo-branded'), '1');
-  assert.equal(oldLogo._replacedWith?.getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(standaloneImg._replacedWith?.className, 'heluo-brand-mark');
+  // Host-owned logo remains in parent DOM (hidden visually) and replacement sits right after it.
+  assert.equal(sidebarHeader.children[0], oldLogo);
+  assert.equal(oldLogo.getAttribute('data-heluo-brand-hidden'), '1');
+  assert.equal(sidebarHeader.children[1]?.getAttribute('class'), 'heluo-brand-icon');
+  assert.equal(standaloneImg.getAttribute('data-heluo-brand-hidden'), '1');
+  assert.equal(doc.body.children[2]?.className, 'heluo-brand-mark');
   // Chat content is untouched.
   assert.equal(chatText.textContent, 'DeepSeek Harness');
   assert.equal(chatText.hasAttribute('data-heluo-branded'), false);
 
   // Idempotent on second run.
-  const replacedIcon = sidebarHeader.children[0];
+  const replacedIcon = sidebarHeader.children[1];
   applyBranding(doc);
-  assert.equal(sidebarHeader.children[0], replacedIcon);
+  assert.equal(sidebarHeader.children[1], replacedIcon);
 });
 
 test('client leaves model names and interactive button icons untouched, and restores on dispose', async () => {
@@ -223,15 +227,18 @@ test('client leaves model names and interactive button icons untouched, and rest
   assert.equal(toggleBtn.children[0], toggleSvg);
   assert.equal(modelLabel.textContent, 'DeepSeek');
   assert.equal(brandLabel.textContent, '河洛 Forge');
-  assert.equal(header.children[1].getAttribute('class'), 'heluo-brand-icon');
+  assert.equal(header.children[1], brandLogo);
+  assert.equal(brandLogo.getAttribute('data-heluo-brand-hidden'), '1');
+  assert.equal(header.children[2].getAttribute('class'), 'heluo-brand-icon');
   assert.equal(doc.title, '河洛 Forge 企业版');
 
-  // Disposing restores original title, text, and logo.
+  // Disposing restores original title, text, and unhides host logo while removing injected icon.
   disposeEffect();
   assert.equal(doc.title, 'DeepSeek Harness');
   assert.equal(brandLabel.textContent, 'DeepSeek Harness');
   assert.equal(brandLabel.hasAttribute('data-heluo-branded'), false);
-  assert.equal(header.children[1], brandLogo);
+  assert.equal(brandLogo.hasAttribute('data-heluo-brand-hidden'), false);
+  assert.deepEqual(header.children, [toggleBtn, brandLogo, brandLabel]);
 });
 
 test('client protects labeled button icons, coexisting status icons, re-brands reused nodes, and prunes detached restorers', async () => {
@@ -251,16 +258,18 @@ test('client protects labeled button icons, coexisting status icons, re-brands r
 
   // Labeled button icon is untouched.
   assert.equal(labeledBtn.children[0], labeledBtnIcon);
-  // Brand logo replaced, status badge untouched.
-  assert.equal(header.children[0].getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(header.children[2], statusBadge);
+  // Brand logo kept hidden in place with replacement next to it; status badge untouched.
+  assert.equal(header.children[0], brandLogo);
+  assert.equal(brandLogo.getAttribute('data-heluo-brand-hidden'), '1');
+  assert.equal(header.children[1].getAttribute('class'), 'heluo-brand-icon');
+  assert.equal(header.children[3], statusBadge);
 
   // Host overwrites text on reused node -> re-branded, status badge still untouched, restorer count unchanged.
   const sizeBefore = restorers.size;
   brandLabel.textContent = 'DeepSeek Harness';
   applyBranding(doc, restorers);
   assert.equal(brandLabel.textContent, '河洛 Forge');
-  assert.equal(header.children[2], statusBadge);
+  assert.equal(header.children[3], statusBadge);
   assert.equal(restorers.size, sizeBefore);
 
   // Repeatedly detach and rebuild header -> detached restorers are pruned.

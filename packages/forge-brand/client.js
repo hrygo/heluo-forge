@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   factory() {
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
+    const HIDDEN_ATTR = 'data-heluo-brand-hidden';
     const PRODUCT_TITLE = '河洛 Forge 企业版';
     const PRODUCT_SHORT = '河洛 Forge';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
@@ -44,6 +45,9 @@ window.__ModuleLoader__.load({
     const brandCss = `
       :root {
         --heluo-brand-accent: #2563eb;
+      }
+      [data-heluo-brand-hidden="1"] {
+        display: none !important;
       }
       .heluo-brand-mark {
         display: inline-flex;
@@ -164,22 +168,39 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function mountReplacement(hostEl, replacement, restorers) {
+      // Keep the host-owned node in its parent DOM so React/framework unmounts never hit NotFoundError.
+      hostEl.setAttribute(HIDDEN_ATTR, '1');
+      hostEl.setAttribute(BRANDED_ATTR, '1');
+      if (typeof hostEl.insertAdjacentElement === 'function') {
+        hostEl.insertAdjacentElement('afterend', replacement);
+      } else if (hostEl.parentElement) {
+        const siblings = hostEl.parentElement.children;
+        const idx = siblings.indexOf(hostEl);
+        replacement.parentElement = hostEl.parentElement;
+        if (idx === -1) siblings.push(replacement);
+        else siblings.splice(idx + 1, 0, replacement);
+      }
+      if (restorers instanceof Map) {
+        restorers.set(replacement, () => {
+          replacement.remove?.();
+          hostEl.removeAttribute?.(HIDDEN_ATTR);
+          hostEl.removeAttribute?.(BRANDED_ATTR);
+        });
+      }
+    }
+
     function replaceSiblingLogo(doc, textEl, restorers) {
       const parent = textEl?.parentElement;
       if (!parent || isExcluded(parent)) return false;
       // Do not replace a second icon if this container already has a branded logo.
-      if (parent.querySelector(`.heluo-brand-icon, .heluo-brand-mark`)) return false;
+      if (parent.querySelector('.heluo-brand-icon, .heluo-brand-mark')) return false;
       for (const logo of parent.querySelectorAll(`svg:not([${BRANDED_ATTR}]), img:not([${BRANDED_ATTR}])`)) {
         if (isExcluded(logo) || isInsideInteractive(logo)) continue;
         const rect = typeof logo.getBoundingClientRect === 'function' ? logo.getBoundingClientRect() : null;
         const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
         const replacement = createCyberLongIcon(doc, size);
-        logo.replaceWith(replacement);
-        if (restorers instanceof Map) {
-          restorers.set(replacement, () => {
-            if (replacement.parentElement) replacement.replaceWith(logo);
-          });
-        }
+        mountReplacement(logo, replacement, restorers);
         return true;
       }
       return false;
@@ -200,12 +221,7 @@ window.__ModuleLoader__.load({
         const wide = rect ? rect.width > rect.height * 1.8 : false;
         const size = rect && rect.height >= 16 && rect.height <= 48 ? Math.round(rect.height) : 22;
         const replacement = createBrandMark(doc, { withWordmark: wide, size });
-        el.replaceWith(replacement);
-        if (restorers instanceof Map) {
-          restorers.set(replacement, () => {
-            if (replacement.parentElement) replacement.replaceWith(el);
-          });
-        }
+        mountReplacement(el, replacement, restorers);
       }
 
       for (const container of root.querySelectorAll(BRAND_CONTAINERS)) {
