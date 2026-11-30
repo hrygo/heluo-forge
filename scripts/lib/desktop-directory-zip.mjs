@@ -18,6 +18,8 @@
  * by 7-Zip itself; a zip that falls short is removed, so that no incomplete
  * archive is left where a release would pick it up, and the directory is kept.
  * An empty application directory is refused: there is nothing to deliver.
+ * Removing the directory once the zip is good is the one step that does not
+ * fail the build: the zip stays, and the summary says the directory was left.
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -55,18 +57,23 @@ export const WINDOWS_UNPACKED_DIR = 'win-unpacked';
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 /**
- * The zip's file name: the application's executable name, the version and the architecture.
+ * The zip's file name: the application's executable name, the version, the platform and the architecture.
+ *
+ * It is the name the release workflow moves to the draft Release, and the one its upload step waits for: a zip
+ * named anything else stays behind, and so does everything the job built before it.
  *
  * @param {string} executableName from the app identity
  * @param {string} version without a leading `v`, as `normalizeVersion` returns it
+ * @param {string} platform
  * @param {string} arch
  * @returns {string}
- * @throws {DirectoryZipError} when the executable name is not one name token
+ * @throws {DirectoryZipError} when the executable name, the platform or the architecture is not one name token
  */
-export function zipArtifactName(executableName, version, arch) {
+export function zipArtifactName(executableName, version, platform, arch) {
   if (typeof executableName !== 'string' || !TOKEN.test(executableName)) fail('ZIP_NAME_INVALID', `the application's executable name ${JSON.stringify(executableName)} is not usable as a file name`);
+  if (typeof platform !== 'string' || !TOKEN.test(platform)) fail('ZIP_NAME_INVALID', `the platform ${JSON.stringify(platform)} is not usable in a file name`);
   if (typeof arch !== 'string' || !TOKEN.test(arch)) fail('ZIP_NAME_INVALID', `the architecture ${JSON.stringify(arch)} is not usable in a file name`);
-  return `${executableName}-${version}-${arch}.zip`;
+  return `${executableName}-${version}-${platform}-${arch}.zip`;
 }
 
 /** The arguments that write the zip: one top-level directory, every entry below it. */
@@ -109,7 +116,7 @@ export function directoryFiles(root) {
 /**
  * What `7za l -slt` printed about one zip: the files it holds, by their path from the top-level directory, with their sizes.
  *
- * The listing has a head, a line of dashes, then one block per entry and a last block that sums the archive up. A directory entry is marked by 7-Zip itself (`Folder = +`, or an attribute that starts with `D`); every other entry is a file. Nothing may lie outside `topLevel`: the zip is one folder to unpack.
+ * The listing has a head, a line of dashes, then one block per entry and a last block that sums the archive up. A directory entry is marked by 7-Zip itself (`Folder = +`, or an attribute that starts with `D`): its trailing separator is not there to tell it by. An entry's separators are the host's own — 7-Zip prints `/` on a Unix host and `\` on Windows — so both are read as one. Nothing may lie outside `topLevel`: the zip is one folder to unpack.
  *
  * @param {string} text the listing
  * @param {string} topLevel
@@ -135,7 +142,7 @@ export function parseZipListing(text, topLevel) {
       continue;
     }
     if (fields.Path === undefined) continue;
-    const path = fields.Path;
+    const path = fields.Path.replaceAll('\\', '/');
     const isDirectory = fields.Folder === '+' || /^D/u.test(fields.Attributes ?? '') || path.endsWith('/');
     if (path !== topLevel && !path.startsWith(`${topLevel}/`)) {
       fail('ZIP_ENTRY_OUTSIDE', `the zip holds ${JSON.stringify(path)}, which is not below ${JSON.stringify(topLevel)}`);
@@ -191,15 +198,15 @@ const sha256File = (path) => new Promise((resolveHash, reject) => {
  *
  * The directory is renamed to `topLevel` beside the archive first, so that the zip holds one folder named after the application: what a person unpacks is one folder to put anywhere and one to delete. A zip left by an earlier build is removed before anything is written, so that it can never pass for this build's.
  *
- * The order is what makes the failure safe. The directory is counted, then packed, then listed against that count and tested. Whatever fails after the zip was begun removes the zip; the directory stays, renamed, for whoever looks into the failure. Only a zip that held is followed by removing the directory.
+ * The order is what makes the failure safe. The directory is counted, then packed, then listed against that count and tested. Whatever fails after the zip was begun removes the zip; the directory stays, renamed, for whoever looks into the failure. Removing the directory comes only once the zip is known to be good, and is the one step that cannot fail the build: a directory that a scanner keeps a hold of is reported as left behind, and the zip stays with it.
  *
- * @param {{directory: string, archive: string, topLevel: string, sevenZip: string, run?: Function, digest?: Function}} input `directory` is where electron-builder wrote the application, in the same directory as `archive`;
- *   `run` and `digest` are injection points for the offline tests
- * @returns {Promise<{path: string, bytes: number, sha256: string, files: number, unpackedBytes: number, topLevel: string, compressionLevel: number}>}
+ * @param {{directory: string, archive: string, topLevel: string, sevenZip: string, run?: Function, digest?: Function, remove?: Function}} input `directory` is where electron-builder wrote the application, in the same directory as `archive`;
+ *   `run`, `digest` and `remove` are injection points for the offline tests
+ * @returns {Promise<{path: string, bytes: number, sha256: string, files: number, unpackedBytes: number, topLevel: string, compressionLevel: number, cleanup: {removed: true} | {removed: false, error: string}}>}
  * @throws {DirectoryZipError} when there is nothing to pack, when the place the directory would go is taken, when 7-Zip fails,
  *   or when the zip does not hold what the directory held; the zip is then removed and the directory kept
  */
-export async function packDirectory({ directory, archive, topLevel, sevenZip, run = runSevenZip, digest = sha256File }) {
+export async function packDirectory({ directory, archive, topLevel, sevenZip, run = runSevenZip, digest = sha256File, remove = rmSync }) {
   if (statSync(directory, { throwIfNoEntry: false })?.isDirectory() !== true) {
     fail('APP_DIRECTORY_MISSING', `the unpacked application is not a directory: ${JSON.stringify(directory)}`);
   }
@@ -215,6 +222,7 @@ export async function packDirectory({ directory, archive, topLevel, sevenZip, ru
   }
   if (named !== directory) renameSync(directory, named);
 
+  let verified;
   try {
     const packed = run(sevenZip, zipArguments({ archive, topLevel }), parent);
     if (packed.status !== 0) fail('ZIP_PACK_FAILED', `7-Zip could not pack the application: ${lastLine(packed.stderr)}`);
@@ -226,15 +234,23 @@ export async function packDirectory({ directory, archive, topLevel, sevenZip, ru
     if (tested.status !== 0) fail('ZIP_TEST_FAILED', `7-Zip could not decode the whole zip: ${lastLine(tested.stderr)}`);
     const bytes = statSync(archive).size;
     const sha256 = await digest(archive);
-    // A scanner on Windows may hold a just-written file for a moment: the removal waits for it, a bounded number of times.
-    rmSync(named, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     let unpackedBytes = 0;
     for (const size of expected.values()) unpackedBytes += size;
-    return { path: archive, bytes, sha256, files: expected.size, unpackedBytes, topLevel, compressionLevel: ZIP_COMPRESSION_LEVEL };
+    verified = { path: archive, bytes, sha256, files: expected.size, unpackedBytes, topLevel, compressionLevel: ZIP_COMPRESSION_LEVEL };
   } catch (error) {
     rmSync(archive, { force: true });
     throw error;
   }
+
+  // The zip is good, so from here on nothing is allowed to undo it. A scanner on Windows may hold a just-written
+  // file for a moment: the removal waits for it, a bounded number of times, and one that still fails is reported.
+  let cleanup = { removed: true };
+  try {
+    remove(named, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (error) {
+    cleanup = { removed: false, error: String(error?.message ?? error) };
+  }
+  return { ...verified, cleanup };
 }
 
 /**

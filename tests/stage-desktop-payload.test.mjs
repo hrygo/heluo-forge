@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { dedupeDshClosure, inspectDshClosure, parseArguments, pruneForeignPrebuilds, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
+import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
+import { zipArtifactName } from '../scripts/lib/desktop-directory-zip.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
@@ -511,7 +513,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const checkDesktopJobs = (text) => {
     const expectedJobs = [
       { id: 'desktop-mac', runner: 'macos-15', target: 'mac-arm64', installerTarget: 'mac', installerArch: 'arm64', debArch: null, artifactPattern: /heluo-forge-enterprise-\*-arm64\.dmg/u },
-      { id: 'desktop-windows', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u, zip: { target: 'win-dir', artifactPattern: /heluo-forge-enterprise-\*-win-x64\.zip/u } },
+      { id: 'desktop-windows', runner: 'windows-2025', target: 'win-x64', installerTarget: 'win', installerArch: null, debArch: null, artifactPattern: /heluo-forge-enterprise-\*-setup-\*\.exe/u, zip: { target: 'win-dir', platform: 'win', arch: 'x64', artifactPattern: /heluo-forge-enterprise-\*-win-x64\.zip/u } },
       { id: 'desktop-linux-x64', runner: 'ubuntu-24.04', target: 'linux-x64', installerTarget: 'linux', installerArch: 'x64', debArch: 'amd64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
       { id: 'desktop-linux-arm64', runner: 'ubuntu-24.04', target: 'linux-arm64', installerTarget: 'linux', installerArch: 'arm64', debArch: 'arm64', artifactPattern: /heluo-forge-enterprise-\*\.deb/u },
     ];
@@ -544,6 +546,16 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
         assert.notEqual(argument(zip, 'output'), argument(installer, 'output'), `${job.id} zip writes to an output directory of its own`);
         assert.ok(block.indexOf(installer) < block.indexOf(zip), `${job.id} zip is built after the installer`);
         assert.match(block, job.zip.artifactPattern, `${job.id} zip artifact glob`);
+        // The upload step takes what a glob names, and the build script names the zip on its own: the name has to be one the glob
+        // takes, or the step stops there and the installer built before it is not attached either.
+        const moved = [...block.matchAll(/mv "[^"\n]*\/"([A-Za-z0-9.*_-]+) "\$RUNNER_TEMP\/upload\/"/gu)].map((match) => match[1]).filter((glob) => glob.endsWith('.zip'));
+        assert.equal(moved.length, 1, `${job.id} moves one zip to the upload directory`);
+        const takes = (glob, name) => new RegExp(`^${glob.split('*').map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('[^/]+')}$`, 'u').test(name);
+        for (const version of ['1.2.3', '1.2.3-rc.1']) {
+          const name = zipArtifactName(APP_IDENTITY.executableName, version, job.zip.platform, job.zip.arch);
+          assert.equal(takes(moved[0], name), true, `${job.id} moves the zip the build script names: ${name} against ${moved[0]}`);
+        }
+        assert.equal(takes(moved[0], zipArtifactName(APP_IDENTITY.executableName, '1.2.3', job.zip.platform, job.zip.arch).replace(`-${job.zip.platform}-`, '-')), false, `${job.id} does not move a zip named without its platform`);
       }
       if (job.debArch !== null) {
         assert.match(block, new RegExp(`dpkg-deb -f "\\$DEB_FILE" Architecture[\\s\\S]*\\$ARCH" != '${job.debArch}'`, 'u'), `${job.id} deb Architecture check`);

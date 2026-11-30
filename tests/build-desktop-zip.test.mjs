@@ -113,12 +113,13 @@ test('打包配置：zip 形态与安装包来自同一份 electron-builder 配�
   assert.equal(builderConfig({ ...common, target: 'win-dir', arch: 'x64' }).afterPack.endsWith('desktop-after-pack.mjs'), true);
 });
 
-test('产物名：可执行名、版本与架构；当不了文件名的可执行名或架构被拒', () => {
-  assert.equal(zipArtifactName(APP, '0.1.23', 'x64'), 'heluo-forge-enterprise-0.1.23-x64.zip');
+test('产物名：可执行名、版本、平台与架构；当不了文件名的可执行名、平台或架构被拒', () => {
+  assert.equal(zipArtifactName(APP, '0.1.23', 'win', 'x64'), 'heluo-forge-enterprise-0.1.23-win-x64.zip');
   for (const bad of ['../x', 'a/b', '', '.hidden', '-lead', 'a b']) {
-    assert.throws(() => zipArtifactName(bad, '1.0.0', 'x64'), code('ZIP_NAME_INVALID'), JSON.stringify(bad));
+    assert.throws(() => zipArtifactName(bad, '1.0.0', 'win', 'x64'), code('ZIP_NAME_INVALID'), JSON.stringify(bad));
   }
-  assert.throws(() => zipArtifactName(APP, '1.0.0', 'x64/..'), code('ZIP_NAME_INVALID'));
+  assert.throws(() => zipArtifactName(APP, '1.0.0', 'win', 'x64/..'), code('ZIP_NAME_INVALID'));
+  assert.throws(() => zipArtifactName(APP, '1.0.0', 'win/x', 'x64'), code('ZIP_NAME_INVALID'));
 });
 
 test('压缩参数：deflate、固定的压缩等级、UTF-8 文件名，归档路径与顶层目录名在最后', () => {
@@ -200,6 +201,22 @@ test('列表解析反向：条目在顶层目录之外、或根本没有列表�
   assert.throws(() => parseZipListing('', APP), code('ZIP_LISTING_UNREADABLE'));
 });
 
+/**
+ * The same listing as the Windows 7-Zip prints it. An entry's separators are the host's own — the zip handler
+ * rewrites `/` into `\` there — and a directory entry has lost its trailing separator on the way.
+ */
+const WINDOWS_LISTING = LISTING.replaceAll(`Path = ${APP}/`, `Path = ${APP}\\`).replaceAll('\n', '\r\n');
+
+test('清单分隔符跟着宿主走：Windows 上 7-Zip 把条目分隔符打成反斜杠，读出来与 Unix 上的是同一批文件；反斜杠形态下顶层目录之外的条目照样拦住', () => {
+  const unix = parseZipListing(LISTING, APP);
+  const windows = parseZipListing(WINDOWS_LISTING, APP);
+  assert.deepEqual([...windows.files], [...unix.files]);
+  assert.equal(windows.directories, unix.directories);
+  assert.equal(windows.summary.Files, unix.summary.Files);
+  assert.notEqual(WINDOWS_LISTING.includes(`${APP}\\hello.txt`), false);
+  assert.throws(() => parseZipListing(WINDOWS_LISTING.replace(`Path = ${APP}\\hello.txt`, 'Path = hello.txt'), APP), (error) => code('ZIP_ENTRY_OUTSIDE')(error) && /"hello\.txt"/u.test(error.message));
+});
+
 test('核对：zip 少一个文件、多一个文件、大小不同、或 7-Zip 的汇总数对不上，都点名第一处差异；逐个一致才通过', () => {
   const expected = new Map([['a', 1], ['b/c', 2]]);
   assert.doesNotThrow(() => assertZipHolds(new Map([['b/c', 2], ['a', 1]]), expected, { Files: '2' }));
@@ -244,7 +261,7 @@ test('真实打包：目录改名为应用名压成一个 zip，顶层只有一�
     mkdirSync(dirname(join(directory, ...path.split('/'))), { recursive: true });
     writeFileSync(join(directory, ...path.split('/')), text);
   }
-  const archive = join(output, zipArtifactName(APP, '1.2.3', 'x64'));
+  const archive = join(output, zipArtifactName(APP, '1.2.3', 'win', 'x64'));
 
   const result = await packDirectory({ directory, archive, topLevel: APP, sevenZip: sevenZip });
 
@@ -258,9 +275,10 @@ test('真实打包：目录改名为应用名压成一个 zip，顶层只有一�
   assert.equal(result.topLevel, APP);
   assert.equal(result.compressionLevel, 5);
   // The directory went into the zip under the application's name, and was removed once the zip held.
+  assert.deepEqual(result.cleanup, { removed: true });
   assert.equal(existsSync(directory), false);
   assert.equal(existsSync(join(output, APP)), false);
-  assert.deepEqual(readdirSync(output), [`${APP}-1.2.3-x64.zip`]);
+  assert.deepEqual(readdirSync(output), [`${APP}-1.2.3-win-x64.zip`]);
 
   // The same 7-Zip unpacks it again: one folder, every file as it was, the empty directory back.
   const unpacked = join(root, 'unpacked');
@@ -291,11 +309,16 @@ test('打包反向：没有应用目录、应用目录是空的、顶层文件�
   assert.equal(existsSync(archive), false);
 });
 
-test('打包反向：7-Zip 压不出来、列出来的与目录对不上、整包解不出来，都不留下 zip，目录留着供排查', async (t) => {
+test('打包反向：7-Zip 压不出来、列出来的与目录对不上、整包解不出来，都不留下 zip，目录留着供排查，也轮不到清理这一步', async (t) => {
   const sevenZip = await needSevenZip(t);
+  // The removal of the directory comes only after the zip is known to be good: a run that never gets there must not reach for it.
+  let removals = 0;
+  const counting = () => {
+    removals += 1;
+  };
   // Packed nowhere: the tool fails, and no archive is left for a release to pick up.
   let where = unpackedApp(temp(t));
-  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, run: () => ({ status: 2, stdout: '', stderr: 'ERROR: disk full' }) }), (error) => code('ZIP_PACK_FAILED')(error) && /disk full/u.test(error.message));
+  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, remove: counting, run: () => ({ status: 2, stdout: '', stderr: 'ERROR: disk full' }) }), (error) => code('ZIP_PACK_FAILED')(error) && /disk full/u.test(error.message));
   assert.equal(existsSync(where.archive), false);
   assert.equal(existsSync(join(where.named, 'a.txt')), true);
 
@@ -306,7 +329,7 @@ test('打包反向：7-Zip 压不出来、列出来的与目录对不上、整�
     if (args[0] !== 'l') return result;
     return { ...result, stdout: result.stdout.split(/\r?\n[ \t]*\r?\n/u).filter((block) => !block.includes('Path = app/resources/b.txt')).join('\n\n') };
   };
-  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, run: losing }), (error) => code('ZIP_CONTENT_MISMATCH')(error) && /does not hold "resources\/b\.txt"/u.test(error.message));
+  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, remove: counting, run: losing }), (error) => code('ZIP_CONTENT_MISMATCH')(error) && /does not hold "resources\/b\.txt"/u.test(error.message));
   assert.equal(existsSync(where.archive), false);
   assert.equal(existsSync(join(where.named, 'resources', 'b.txt')), true);
 
@@ -316,8 +339,29 @@ test('打包反向：7-Zip 压不出来、列出来的与目录对不上、整�
     const result = realRun(sevenZip, args, cwd);
     return args[0] === 't' ? { ...result, status: 2, stderr: 'ERROR: CRC Failed' } : result;
   };
-  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, run: failingTest }), (error) => code('ZIP_TEST_FAILED')(error) && /CRC Failed/u.test(error.message));
+  await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, remove: counting, run: failingTest }), (error) => code('ZIP_TEST_FAILED')(error) && /CRC Failed/u.test(error.message));
   assert.equal(existsSync(where.archive), false);
+  assert.equal(removals, 0);
+});
+
+test('清理反向：zip 核对通过之后应用目录删不掉，不撤销 zip——zip 留下并且完整，目录留着，结果里说明没删掉及原因', async (t) => {
+  const sevenZip = await needSevenZip(t);
+  const where = unpackedApp(temp(t));
+  // A scanner on Windows holding a file: the removal gives up, as the real one does after its retries.
+  const held = (target) => {
+    throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), { code: 'EBUSY' });
+  };
+  const result = await packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, remove: held });
+  assert.equal(existsSync(where.archive), true);
+  assert.equal(existsSync(join(where.named, 'a.txt')), true);
+  assert.equal(result.path, where.archive);
+  assert.equal(result.files, 2);
+  assert.deepEqual(result.cleanup, { removed: false, error: `EBUSY: resource busy or locked, rmdir '${where.named}'` });
+  // The zip is whole: the same 7-Zip unpacks it.
+  const unpacked = join(where.output, 'unpacked');
+  const extracted = spawnSync(sevenZip, ['x', '-y', `-o${unpacked}`, where.archive], { encoding: 'utf8' });
+  assert.equal(extracted.status, 0, extracted.stderr);
+  assert.equal(readFileSync(join(unpacked, 'app', 'resources', 'b.txt'), 'utf8'), 'beta');
 });
 
 test('真实打包反向：目录里有链接时拒绝打包——zip 带不走它本身，解出来的与原目录不同', async (t) => {

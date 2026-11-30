@@ -412,10 +412,14 @@ async function main() {
     // electron-builder wrote the application beside where the zip goes; the folder inside the zip is named after the application.
     summary.zip = await packDirectory({
       directory: join(outputDir, WINDOWS_UNPACKED_DIR),
-      archive: join(outputDir, zipArtifactName(identity.executableName, version, options.arch)),
+      archive: join(outputDir, zipArtifactName(identity.executableName, version, 'win', options.arch)),
       topLevel: identity.executableName,
       sevenZip: await resolveSevenZip(builder),
     });
+    // A zip that is good is delivered even when its directory could not be removed. The build log says so, on the stream a summary does not use.
+    if (summary.zip.cleanup.removed === false) {
+      process.stderr.write(`ZIP_DIRECTORY_LEFT: the zip was verified, but its directory could not be removed: ${summary.zip.cleanup.error}\n`);
+    }
   }
   summary.builderLog = `${run.stdout ?? ''}`.trim().split('\n').slice(-3).join(' | ');
   process.stdout.write(options.json ? `${JSON.stringify(summary, null, 2)}\n` : `built: ${outputDir} (${options.target}/${options.arch})\n`);
