@@ -382,6 +382,83 @@ test('a rollback that cannot remove its assets says so, and the source package i
   assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 11), true, 'the stale tarball was pruned despite the drift');
 });
 
+test('a failed upload removes the assets already attached by this run', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({
+    releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }],
+  });
+  const dir = directory(t, {
+    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+  });
+
+  // The first upload lands, the second one fails.
+  let uploads = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      uploads += 1;
+      if (uploads === 2) return new Response(JSON.stringify({ message: 'Bad Gateway' }), { status: 502 });
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED');
+  const ids = github.state.releases[0].assets.map((asset) => asset.id);
+  assert.deepEqual(ids, [42], 'an asset from the failed run was left on the draft');
+});
+
+test('a Release published while the assets upload stops the run before any pruning', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  let published = false;
+  const fetchImpl = async (url, init = {}) => {
+    const response = await github.fetchImpl(url, init);
+    if (!published && (init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      published = true;
+      github.state.releases[0].draft = false;
+    }
+    return response;
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }),
+    'RELEASE_PUBLISHED',
+    /was published while the assets were attached/u,
+  );
+  assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'a published Release was pruned');
+});
+
+test('a package swapped after the first read-back is caught by the final check', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  // The swap lands after the post-upload read-back has already seen a match.
+  let readbacks = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+      readbacks += 1;
+      // Before the second read-back answers, the package is already gone.
+      if (readbacks === 2) {
+        const release = github.state.releases[0];
+        release.assets = release.assets.filter((asset) => asset.id !== 42);
+        release.assets.push({ id: 77, name: employee.name, size: 9 });
+      }
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
+    'SOURCE_ASSET_MISMATCH',
+    /removed/u,
+  );
+  assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [employee.name]);
+});
+
 test('the source asset is bound by name as well as by id', async (t) => {
   const draft = (assets) => ({ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets });
   const dir = directory(t, { 'a.zip': '01234567' });

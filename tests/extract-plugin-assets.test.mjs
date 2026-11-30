@@ -299,8 +299,11 @@ test('the output directory and its files are private to the runner user', async 
   await extract({ output, fetchImpl: github.fetchImpl });
 
   // The tarball carries enterprise configuration; umask must not widen it.
-  assert.equal(statSync(output).mode & 0o777, 0o700);
-  for (const name of readdirSync(output)) assert.equal(statSync(join(output, name)).mode & 0o777, 0o600, name);
+  // Windows reports a synthetic mode, so the permission bits are a POSIX check.
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(output).mode & 0o777, 0o700);
+    for (const name of readdirSync(output)) assert.equal(statSync(join(output, name)).mode & 0o777, 0o600, name);
+  }
 });
 
 test('a failed commit leaves no partial set and the same path can be retried', (t) => {

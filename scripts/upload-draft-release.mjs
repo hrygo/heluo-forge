@@ -281,6 +281,21 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
 /**
+ * Remove the assets this run created, and report the ids that stayed: a rollback
+ * that silently half-fails would leave a maintainer believing the draft is clean.
+ *
+ * @returns {Promise<string[]>} ids that could not be removed
+ */
+async function removeAttached(github, ids) {
+  const remaining = [];
+  for (const id of ids) {
+    if (id === undefined) continue;
+    if (!(await github.deleteAsset(id))) remaining.push(String(id));
+  }
+  return remaining;
+}
+
+/**
  * Whether the draft still carries the employee package this run read, under the
  * name it read it from. `null` means it does.
  *
@@ -303,6 +318,14 @@ function describeSourceProblem(assets, input) {
     return `asset ${input.expectSourceAssetName} is ${byName[0].id}, the extracted one was ${byId.id}; the employee package was replaced`;
   }
   return null;
+}
+
+/** The failure message of a rollback: what was removed, and what stayed. */
+async function rollbackReason(github, ids, problem) {
+  const remaining = await removeAttached(github, ids);
+  return remaining.length === 0
+    ? `${problem} (the assets this run attached were removed)`
+    : `${problem} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
 }
 
 export async function uploadDraftRelease(input) {
@@ -360,26 +383,31 @@ export async function uploadDraftRelease(input) {
   }
 
   const attachedIds = [];
-  for (const asset of assets) {
-    attachedIds.push(await github.replaceAsset(release, asset));
+  try {
+    for (const asset of assets) {
+      attachedIds.push(await github.replaceAsset(release, asset));
+    }
+  } catch (error) {
+    // A later upload failing must not leave the earlier ones on the draft next
+    // to a package they were not built for.
+    const remaining = await removeAttached(github, attachedIds);
+    if (remaining.length > 0) {
+      error.message = `${error.message} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
+    }
+    throw error;
   }
 
   // The source package is checked again before anything is pruned: if it was
   // replaced while the uploads ran, the stale tarballs of the previous build are
   // still the ones that match it, and removing them would leave nothing.
   const afterUpload = await github.getRelease(release.id);
-  const drifted = describeSourceProblem(afterUpload.assets, input);
-  if (drifted !== null) {
-    const remaining = [];
-    for (const id of attachedIds) {
-      if (id === undefined) continue;
-      if (!(await github.deleteAsset(id))) remaining.push(String(id));
-    }
-    const note = remaining.length === 0
-      ? 'the assets this run attached were removed'
-      : `assets ${remaining.join(', ')} could not be removed and are still attached`;
-    fail('SOURCE_ASSET_MISMATCH', `${drifted} (${note})`);
+  if (afterUpload.draft !== true) {
+    // Published between the uploads and now: its assets are not this uploader's
+    // to prune any more, so nothing is deleted and the run stops here.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the assets were attached; nothing was pruned`);
   }
+  const drifted = describeSourceProblem(afterUpload.assets, input);
+  if (drifted !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, drifted));
 
   if (input.pruneTarballs === true) {
     // A stale tarball is one this job owns by name and the current package no
@@ -396,6 +424,11 @@ export async function uploadDraftRelease(input) {
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const after = await github.getRelease(release.id);
+  // Checked once more, because pruning itself took time: the assets are only
+  // correct next to the package they were read from. The window that remains is
+  // the job's own end — the draft can always be edited after this run.
+  const driftedLate = describeSourceProblem(after.assets, input);
+  if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
   const problems = [];
   for (const asset of assets) {
     const attached = after.assets.filter((item) => item.name === asset.name);
