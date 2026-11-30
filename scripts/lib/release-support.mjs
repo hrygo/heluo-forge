@@ -61,6 +61,29 @@ const PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{0,65
 
 const ALLOW_MARKER = 'security-scan: allow';
 
+/**
+ * The version a release tag names. `-corp.N` is reserved for the private build of
+ * a neutral artifact at that version: a tag carrying it would stamp the neutral
+ * artifact with the private namespace, so the same name@version could then mean
+ * two different byte sets.
+ */
+export const RELEASE_TAG = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u;
+/** The private build suffix: `<version>-corp.<n>`, the only place that name shape may appear. */
+const PRIVATE_SUFFIX = /-corp\./u;
+
+/**
+ * @param {string} tag
+ * @returns {string|null} the version the tag names, without the leading `v`, or
+ *   `null` when the tag is not a release tag — including any tag that already
+ *   carries the private build suffix, which would stamp a neutral artifact with
+ *   the private namespace and let one name@version mean two byte sets.
+ */
+export function versionFromTag(tag) {
+  const match = RELEASE_TAG.exec(tag ?? '');
+  if (match === null) return null;
+  return PRIVATE_SUFFIX.test(match[1]) ? null : match[1];
+}
+
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const sha256Of = (text) => sha256(Buffer.from(text, 'utf8'));
 

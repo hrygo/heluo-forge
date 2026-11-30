@@ -69,6 +69,13 @@ test('the tag names the package and gives the private plugin a version of its ow
   for (const tag of ['1.2.3', 'v1.2', 'v1.2.3+build', 'main', undefined]) {
     expectCode(() => employeeVersionOf(tag), 'TAG_INVALID');
   }
+  // `-corp.N` belongs to the private build of a neutral version, never to a tag:
+  // a tag carrying it would stamp the neutral artifact with the private name.
+  for (const tag of ['v1.2.3-corp.1', 'v1.2.3-corp.2', 'v1.2.3-rc.1-corp.1']) {
+    expectCode(() => employeeVersionOf(tag), 'TAG_INVALID', /private-build suffix/u);
+  }
+  assert.deepEqual(employeeVersionOf('v1.2.3-rc.1'), { packageVersion: '1.2.3-rc.1', pluginVersion: '1.2.3-rc.1-corp.1' });
+  assert.deepEqual(employeeVersionOf('v1.2.3-corp', 1).packageVersion, '1.2.3-corp');
 });
 
 test('the corp build number is a parameter, so a rebuild never reuses a published version', () => {

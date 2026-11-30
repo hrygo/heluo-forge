@@ -163,6 +163,17 @@ function toolTree(t, { omit } = {}) {
   return root;
 }
 
+test('a tag carrying the private build suffix is refused', (t) => {
+  // `1.2.3-corp.1` is the private build of the neutral version 1.2.3. A public
+  // release tagged that way would put the private name on neutral bytes, and the
+  // two artifacts would then share a name@version.
+  const tree = taggedTree(t, {}, 'v1.2.3-corp.1');
+  expectCode(
+    () => buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag: 'v1.2.3-corp.1', license: 'Apache-2.0', includeSource: false }),
+    'TAG_INVALID',
+  );
+});
+
 test('every package in the artifact carries the version the tag names', (t) => {
   // The source packages say 0.1.0 and the tag says 2.5.0: the artifact must say
   // 2.5.0 everywhere, so name@version identifies one release and not a frozen

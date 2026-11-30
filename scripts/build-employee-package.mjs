@@ -66,7 +66,7 @@ import {
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
 import { configTextFromEnv } from './lib/release-config.mjs';
-import { sha256, stableJson, zipDirectory } from './lib/release-support.mjs';
+import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
@@ -96,13 +96,13 @@ const fail = (code, message, details) => {
  * artifact: the same name and version must mean the same bytes.
  */
 export function employeeVersionOf(tag, corp = 1) {
-  const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(tag ?? '');
-  if (match === null) fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
+  const version = versionFromTag(tag);
+  if (version === null) fail('TAG_INVALID', 'tag must be v<semver> without a private-build suffix, for example v1.2.3');
   // `-corp.N` is the private build number of the neutral artifact at this
   // version: a rebuild of an already published version must not reuse it, or the
   // same name@version would name two different byte sets.
   if (!Number.isInteger(corp) || corp < 1) fail('CORP_INVALID', '--corp must be a positive integer');
-  return { packageVersion: match[1], pluginVersion: `${match[1]}-corp.${corp}` };
+  return { packageVersion: version, pluginVersion: `${version}-corp.${corp}` };
 }
 
 export function parseArguments(argv) {

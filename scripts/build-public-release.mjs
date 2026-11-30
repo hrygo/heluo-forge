@@ -24,7 +24,7 @@ import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
 import { IAM_VALIDATOR_MODULES, NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry } from './lib/private-bundle.mjs';
 import { NACOS_PACKAGING_GUIDE } from './lib/nacos-release.mjs';
-import { baseNameOf, scanReleaseFiles, sha256, stableJson } from './lib/release-support.mjs';
+import { baseNameOf, scanReleaseFiles, sha256, stableJson, versionFromTag } from './lib/release-support.mjs';
 
 export const PUBLIC_RELEASE_SCHEMA = 'heluo-public-release/1';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -68,9 +68,9 @@ function assertCleanTag(root, { tag, allowDirty }) {
  * The release version a tag names, without the leading `v`.
  */
 export function versionOfTag(tag) {
-  const match = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(tag ?? '');
-  if (match === null) fail('TAG_INVALID', `tag must be v<semver>, for example v1.2.3`);
-  return match[1];
+  const version = versionFromTag(tag);
+  if (version === null) fail('TAG_INVALID', 'tag must be v<semver> without a private-build suffix, for example v1.2.3');
+  return version;
 }
 
 function licenseOf(manifest) {
