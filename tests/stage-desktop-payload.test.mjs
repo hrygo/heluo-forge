@@ -14,8 +14,8 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
-import { dedupeDshClosure, inspectDshClosure, parseArguments, pruneForeignPrebuilds, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { zipArtifactName } from '../scripts/lib/desktop-directory-zip.mjs';
 
@@ -471,19 +471,30 @@ test('Office 引擎只留一个：kit 为目标声明了原生引擎就只留原
   assert.equal(pruneRedundantOfficeEngine(join(temp(t), 'node_modules'), 'mac-arm64'), null);
 });
 
-test('暂存把这两步记入记录：一方包共享了哪个依赖、为目标留了哪个 Office 引擎', (t) => {
+test('暂存把这几步记入记录：一方包共享了哪个依赖、为目标留了哪个 Office 引擎并裁了它什么、哪些许可文件没有随包', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
+  const put = (dir, name, content) => {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), content);
+  };
   const installer = (tgz, dest) => {
     fakeInstaller()(tgz, dest);
     const scope = join(dest, 'node_modules', '@deepseek-ai');
-    installedPackage(join(dest, 'node_modules', 'zod'), { name: 'zod', version: '4.6.7' });
+    const zod = installedPackage(join(dest, 'node_modules', 'zod'), { name: 'zod', version: '4.6.7' });
+    put(zod, 'LICENSE.md', 'MIT\n');
     for (const name of ['dsh-agent', 'dsh-llm']) {
-      installedPackage(join(scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.2-test', dependencies: { zod: '4.6.6' } });
+      const agent = installedPackage(join(scope, name), { name: `@deepseek-ai/${name}`, version: '0.2.2-test', dependencies: { zod: '4.6.6' } });
+      put(agent, 'LICENSE', 'Apache-2.0\n');
+      put(agent, 'lib/types/notice.d.ts', 'declare const notice: number;\n');
+      put(agent, 'lib/notice.js', 'export const notice = 1;\n');
       installedPackage(join(scope, name, 'node_modules', 'zod'), { name: 'zod', version: '4.6.6' });
     }
-    installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
-    installedPackage(join(scope, 'libreoffice-kit-darwin-arm64'), { name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.3-test' });
+    const kit = installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
+    put(kit, 'licenses/LibreOffice-MPL-2.0.txt', 'MPL-2.0\n');
+    const engine = installedPackage(join(scope, 'libreoffice-kit-darwin-arm64'), { name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.3-test' });
+    put(engine, 'sources/core-changes.patch', 'a change\n');
+    put(engine, 'licenses/DeepSeek-Harness-MIT.txt', 'MIT\n');
     installedPackage(join(scope, 'libreoffice-kit-wasm'), { name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.3-test' });
   };
   const args = { ...stageArgs(root, artifact), target: 'mac-arm64', installer };
@@ -492,10 +503,117 @@ test('暂存把这两步记入记录：一方包共享了哪个依赖、为目�
   const scope = join(root, 'out', 'resources', 'dsh', 'node_modules', '@deepseek-ai');
   assert.deepEqual(record.dshClosure.sharedDependencies, [{ name: 'zod', version: '4.6.6', copies: 2 }]);
   assert.deepEqual(record.dshClosure.prunedOfficeEngine, { engine: 'libreoffice-kit-darwin-arm64', removed: ['libreoffice-kit-wasm'] });
+  // The macOS engine is a bundle: it carries its sources, and no `program/share`; only the sources go.
+  assert.deepEqual(record.dshClosure.prunedOfficeData, { engine: 'libreoffice-kit-darwin-arm64', version: '0.2.3-test', removed: [{ path: 'sources', files: 1, bytes: 'a change\n'.length }] });
+  assert.equal(existsSync(join(scope, 'libreoffice-kit-darwin-arm64', 'sources')), false);
+  // Where the engine's source is published is written beside it, named in the record by its path in the resources.
+  assert.equal(record.thirdPartySources, THIRD_PARTY_SOURCES_PARTS.join('/'));
+  const notice = join(root, 'out', 'resources', ...THIRD_PARTY_SOURCES_PARTS);
+  assert.equal(existsSync(notice), true);
+  assert.equal(readFileSync(notice, 'utf8'), officeEngineSourceNotice(record.dshClosure.prunedOfficeData));
+  // Licence documents go, first-party ones and the kit's with the rest; a module or a declaration named like a notice stays.
+  const licences = ['dsh-agent/LICENSE', 'dsh-llm/LICENSE', 'libreoffice-kit-darwin-arm64/licenses/DeepSeek-Harness-MIT.txt', 'libreoffice-kit/licenses/LibreOffice-MPL-2.0.txt'];
+  assert.deepEqual(record.dshClosure.prunedLicences, {
+    files: 5,
+    bytes: 'MIT\n'.length * 2 + 'Apache-2.0\n'.length * 2 + 'MPL-2.0\n'.length,
+    examples: [...licences.map((path) => `node_modules/@deepseek-ai/${path}`), 'node_modules/zod/LICENSE.md'].sort(),
+  });
+  for (const gone of [...licences.map((path) => join(scope, ...path.split('/'))), join(root, 'out', 'resources', 'dsh', 'node_modules', 'zod', 'LICENSE.md')]) {
+    assert.equal(existsSync(gone), false, gone);
+  }
+  for (const kept of ['dsh-agent/lib/notice.js', 'dsh-agent/lib/types/notice.d.ts', 'dsh-agent/index.js']) {
+    assert.equal(existsSync(join(scope, ...kept.split('/'))), true, `${kept} is code, and is the packaging rule's to decide`);
+  }
+  assert.equal(existsSync(join(scope, 'libreoffice-kit', 'licenses')), false, 'a directory the removal left empty goes');
   assert.equal(existsSync(join(scope, 'node_modules', 'zod')), true);
   assert.equal(existsSync(join(scope, 'dsh-agent', 'node_modules', 'zod')), false);
   assert.equal(existsSync(join(scope, 'libreoffice-kit-wasm')), false);
   assert.equal(existsSync(join(scope, 'libreoffice-kit-darwin-arm64')), true);
+});
+
+/** A closure holding the kit and one native engine, laid out the way the Windows engine is: sources, and interface data under `program/share` beside what a conversion reads. */
+function engineClosure(t, engine = 'libreoffice-kit-win32-x64', { sources = true, share = OFFICE_SHARE_PRUNED } = {}) {
+  const root = temp(t);
+  const scope = join(root, 'node_modules', '@deepseek-ai');
+  installedPackage(join(scope, 'libreoffice-kit'), OFFICE_KIT);
+  const directory = installedPackage(join(scope, engine), { name: `@deepseek-ai/${engine}`, version: '0.2.3-test' });
+  const put = (name, content = 'x'.repeat(10)) => {
+    mkdirSync(dirname(join(directory, name)), { recursive: true });
+    writeFileSync(join(directory, name), content);
+  };
+  if (sources) {
+    put('sources/core-changes.patch');
+    put('sources/engine/native/bootstrap.ps1');
+  }
+  if (share !== null) {
+    for (const path of share) put(`program/share/${path}/data`);
+    // What a converted document depends on stays where it is, under the same directory.
+    for (const kept of ['registry', 'fingerprint', 'liblangtag/common', 'dtd/officedocument', 'fonts/truetype']) put(`program/share/${kept}/data`);
+  }
+  put('program/program/soffice.bin');
+  return { modules: join(root, 'node_modules'), scope, directory, engine };
+}
+
+/** What the Windows engine carries under `program/share` that only the interface reads. */
+const OFFICE_SHARE_PRUNED = ['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels', 'numbertext'];
+
+test('Office 引擎只留转换读得上的：sources 与 program/share 下的界面数据不随包，转换依赖的目录不动；清单对不上即停且一个都不删（正反向）', (t) => {
+  const windows = engineClosure(t);
+  const removed = [{ path: 'sources', files: 2, bytes: 20 }, ...OFFICE_SHARE_PRUNED.map((path) => ({ path: `program/share/${path}`, files: 1, bytes: 10 }))];
+  assert.deepEqual(pruneOfficeEngineData(windows.modules, 'win-x64'), { engine: windows.engine, version: '0.2.3-test', removed });
+  assert.equal(existsSync(join(windows.directory, 'sources')), false);
+  for (const path of OFFICE_SHARE_PRUNED) assert.equal(existsSync(join(windows.directory, 'program', 'share', ...path.split('/'))), false, path);
+  for (const kept of ['registry', 'fingerprint', 'liblangtag/common', 'dtd/officedocument', 'fonts/truetype']) {
+    assert.equal(existsSync(join(windows.directory, 'program', 'share', ...kept.split('/'), 'data')), true, `${kept} shapes a converted document, and stays`);
+  }
+  assert.equal(existsSync(join(windows.directory, 'program', 'program', 'soffice.bin')), true);
+
+  // Reverse: an engine without its sources is not the kit the list describes. Nothing is removed, the interface data included.
+  const noSources = engineClosure(t, windows.engine, { sources: false });
+  assert.throws(() => pruneOfficeEngineData(noSources.modules, 'win-x64'), (error) => refused('STAGE_LAYOUT_INVALID')(error) && error.message.includes('carries no sources/ directory'));
+  for (const path of OFFICE_SHARE_PRUNED) assert.equal(existsSync(join(noSources.directory, 'program', 'share', ...path.split('/'), 'data')), true, `${path} stays when the list does not fit`);
+  // Reverse: one listed directory missing under `program/share` says the same, and costs the sources nothing either.
+  const short = engineClosure(t, windows.engine, { share: OFFICE_SHARE_PRUNED.filter((path) => path !== 'palette') });
+  assert.throws(() => pruneOfficeEngineData(short.modules, 'win-x64'), (error) => refused('STAGE_LAYOUT_INVALID')(error) && error.message.includes('program/share/palette'));
+  assert.equal(existsSync(join(short.directory, 'sources', 'core-changes.patch')), true);
+  for (const path of OFFICE_SHARE_PRUNED.filter((path) => path !== 'palette')) assert.equal(existsSync(join(short.directory, 'program', 'share', ...path.split('/'), 'data')), true, `${path} stays when the list does not fit`);
+  // Reverse: a `program/share` that is not a directory.
+  const misplaced = engineClosure(t, windows.engine, { share: null });
+  writeFileSync(join(misplaced.directory, 'program', 'share'), 'not a directory\n');
+  assert.throws(() => pruneOfficeEngineData(misplaced.modules, 'win-x64'), (error) => refused('STAGE_LAYOUT_INVALID')(error) && error.message.includes('program/share that is not a directory'));
+  assert.equal(existsSync(join(misplaced.directory, 'sources', 'core-changes.patch')), true);
+
+  // An engine laid out without `program/share` — the macOS bundle — has only its sources removed.
+  const mac = engineClosure(t, 'libreoffice-kit-darwin-arm64', { share: null });
+  putMacBundle(mac.directory);
+  assert.deepEqual(pruneOfficeEngineData(mac.modules, 'mac-arm64'), { engine: 'libreoffice-kit-darwin-arm64', version: '0.2.3-test', removed: [{ path: 'sources', files: 2, bytes: 20 }] });
+  assert.equal(existsSync(join(mac.directory, 'program', 'LibreOfficeDev.app')), true);
+  // Nothing is decided without exactly one native engine: the WASM engine is laid out its own way, two native engines
+  // say the redundant ones were not pruned first, and without a target or a kit there is nothing to read.
+  const wasm = temp(t);
+  installedPackage(join(wasm, 'node_modules', '@deepseek-ai', 'libreoffice-kit'), OFFICE_KIT);
+  installedPackage(join(wasm, 'node_modules', '@deepseek-ai', 'libreoffice-kit-wasm'), { name: '@deepseek-ai/libreoffice-kit-wasm', version: '0.2.3-test' });
+  assert.equal(pruneOfficeEngineData(join(wasm, 'node_modules'), 'linux-x64'), null);
+  const two = engineClosure(t);
+  installedPackage(join(two.scope, 'libreoffice-kit-darwin-arm64'), { name: '@deepseek-ai/libreoffice-kit-darwin-arm64', version: '0.2.3-test' });
+  assert.equal(pruneOfficeEngineData(two.modules, 'win-x64'), null);
+  assert.equal(existsSync(join(two.directory, 'sources', 'core-changes.patch')), true, 'nothing is removed of engines that were not decided about');
+  assert.equal(pruneOfficeEngineData(windows.modules, 'solaris-x64'), null);
+  assert.equal(pruneOfficeEngineData(join(temp(t), 'node_modules'), 'win-x64'), null);
+});
+
+/** What the macOS engine's `program` holds: the application bundle. */
+function putMacBundle(directory) {
+  mkdirSync(join(directory, 'program', 'LibreOfficeDev.app', 'Contents', 'MacOS'), { recursive: true });
+  writeFileSync(join(directory, 'program', 'LibreOfficeDev.app', 'Contents', 'MacOS', 'soffice'), 'bundle');
+}
+
+test('源码说明文件：写出引擎的包名与版本，以及源码在包里的位置', () => {
+  const text = officeEngineSourceNotice({ engine: 'libreoffice-kit-win32-x64', version: '0.2.2-rc.5' });
+  assert.equal(text.includes('@deepseek-ai/libreoffice-kit-win32-x64@0.2.2-rc.5'), true);
+  assert.equal(text.includes('sources/'), true);
+  assert.equal(text.includes('core-changes.patch'), true);
+  assert.equal(officeEngineSourceNotice({ engine: 'x', version: null }).split('\n')[2], '@deepseek-ai/x');
 });
 
 test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，macOS 产 dmg、Windows 产 exe 与 zip、Linux 产 deb', () => {

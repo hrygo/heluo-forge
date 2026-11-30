@@ -4,7 +4,8 @@
  *
  * 回答一个问题：桌面壳随包携带的运行时，能否在不修改上游的前提下到达 `web` profile 的 agent。
  * 在临时 `DSH_HOME` 里引导 `web` profile，把探针插件挂在末尾，在宿主进程内核对
- * `load_workspace_dependencies` 的注册、可见性、首次调用的安装、Office 技能的指向，
+ * `load_workspace_dependencies` 的注册、可见性、首次调用后载荷在哪里（Windows 原地使用、
+ * 不复制；其他平台装到 Harness home 下）、Office 技能的指向，
  * 以及 agent 自己的 shell 能否用返回的 Python 跑起 Office 库；再跑一组不带解锁的基线作对照。
  *
  * 解锁有两种交付方式，探针默认用第一种，给出 `--bundle` 时用第二种：
@@ -30,7 +31,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_DIR } from '../../services/forge-desktop/src/layout.mjs';
@@ -43,6 +44,11 @@ const plugin = pathToFileURL(resolve(here, 'primary-runtime-probe-plugin.mjs')).
 const enterprisePatch = join(repo, 'packages', 'forge-enterprise', 'cordis.patch.yml');
 const PROFILE = 'web';
 const INSTALL_ROOT = ['dsh-runtimes', 'dsh-primary-runtime'];
+/**
+ * Windows 在桌面壳交出的位置上原地使用载荷，不复制；其他平台由上游工具装到 Harness home 下。
+ * 两种形态都来自 `packages/forge-enterprise/cordis.patch.yml` 里 `root` 一行的取值，探针按所在平台核对对应的一种。
+ */
+const IN_PLACE = process.platform === 'win32';
 const TIMEOUT_MS = 180_000;
 const TOOL = 'load_workspace_dependencies';
 
@@ -262,10 +268,15 @@ async function scenario({ unlocked, label }) {
   record('解锁：工具在宿主层注册', facts.hostSeesTool === true, { hostSeesTool: facts.hostSeesTool, primaryRuntime: facts.primaryRuntime });
   record('解锁：工具对 agent 可见', facts.agentSeesTool === true);
   record('解锁：agent 的调用成功', load.isError === false && /"python"/u.test(textOf(load)), textOf(load).slice(0, 300));
-  record('解锁：首次调用把载荷安装到 Harness home', typeof facts.python === 'string' && facts.python.startsWith(`${root}/`) && existsSync(join(root, 'runtime.json')), { python: facts.python, root });
-  if (existsSync(join(root, 'runtime.json'))) {
-    record('解锁：安装后的 runtime.json 与暂存的一致', JSON.stringify(JSON.parse(readFileSync(join(root, 'runtime.json'), 'utf8'))) === JSON.stringify(JSON.parse(readFileSync(join(payload, 'runtime.json'), 'utf8'))));
-    record('解锁：安装后的解释器别名是相对链接', ['python', 'python3'].every((name) => lstatSync(join(root, 'dependencies', 'python', 'bin', name)).isSymbolicLink()));
+  if (IN_PLACE) {
+    // 原地使用：工具报出的解释器就是载荷里的那一个，Harness home 下没有装任何东西。
+    record('解锁：首次调用原地使用载荷，Harness home 下什么都没建', typeof facts.python === 'string' && resolve(facts.python).startsWith(`${resolve(payload)}${sep}`) && !existsSync(join(home, ...INSTALL_ROOT.slice(0, 1))), { python: facts.python, payload });
+  } else {
+    record('解锁：首次调用把载荷安装到 Harness home', typeof facts.python === 'string' && facts.python.startsWith(`${root}/`) && existsSync(join(root, 'runtime.json')), { python: facts.python, root });
+    if (existsSync(join(root, 'runtime.json'))) {
+      record('解锁：安装后的 runtime.json 与暂存的一致', JSON.stringify(JSON.parse(readFileSync(join(root, 'runtime.json'), 'utf8'))) === JSON.stringify(JSON.parse(readFileSync(join(payload, 'runtime.json'), 'utf8'))));
+      record('解锁：安装后的解释器别名是相对链接', ['python', 'python3'].every((name) => lstatSync(join(root, 'dependencies', 'python', 'bin', name)).isSymbolicLink()));
+    }
   }
   record('解锁：报出 node、pnpm 与各发行包版本', /"node"/u.test(textOf(load)) && /"pnpm"/u.test(textOf(load)) && /"numpy"\s*:\s*"[^"]+"/u.test(textOf(load)), textOf(load).slice(0, 600));
   record('解锁：再次调用返回相同路径', facts.loadAgain?.text === load.text, textOf(facts.loadAgain).slice(0, 200));
@@ -279,11 +290,19 @@ async function scenario({ unlocked, label }) {
     } catch (error) {
       output = `FAILED ${error?.message}`;
     }
-    record('解锁：安装后的解释器导入的是锁定的库', /^3\.\d+\.\d+ \S+ \S+$/u.test(output), output);
+    record('解锁：工具报出的解释器导入的是锁定的库', /^3\.\d+\.\d+ \S+ \S+$/u.test(output), output);
   }
+  // The state of the installed copy is taken before the second session runs: one that installed again would leave a new time behind.
   const before = existsSync(root) ? lstatSync(root).mtimeMs : undefined;
   const again = await launch(home, { unlocked, label: `${label}-again` });
-  record('解锁：之后的会话复用已安装的载荷', again.ok && again.facts?.load?.isError === false && existsSync(root) && lstatSync(root).mtimeMs === before, `status=${again.facts?.load?.isError} mtime ${before} -> ${existsSync(root) ? lstatSync(root).mtimeMs : 'gone'}`);
+  const againRan = again.ok && again.facts?.load?.isError === false;
+  const nothingInstalled = !existsSync(join(home, ...INSTALL_ROOT.slice(0, 1)));
+  if (IN_PLACE) {
+    const againPython = /"python"\s*:\s*"([^"]+)"/u.exec(again.facts?.load?.text ?? '')?.[1];
+    record('解锁：之后的会话仍在原处使用载荷，Harness home 下依旧什么都没建', againRan && againPython === facts.python && nothingInstalled, `status=${again.facts?.load?.isError} python ${facts.python} -> ${againPython}`);
+  } else {
+    record('解锁：之后的会话复用已安装的载荷', againRan && existsSync(root) && lstatSync(root).mtimeMs === before, `status=${again.facts?.load?.isError} mtime ${before} -> ${existsSync(root) ? lstatSync(root).mtimeMs : 'gone'}`);
+  }
 }
 
 const stagedFiles = fileCount(payload);

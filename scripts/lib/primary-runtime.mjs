@@ -221,6 +221,12 @@ export function retainRecordRows(rows, removed) {
   return rows.filter(([path]) => !removed.some((directory) => path.startsWith(`${directory}/`)));
 }
 
+/** The RECORD rows that name a file other than the removed ones, each by its exact path. */
+export function retainRecordFiles(rows, removed) {
+  const gone = new Set(removed);
+  return rows.filter(([path]) => !gone.has(path));
+}
+
 /** The RECORD as wheels write it: one row per line, LF, a final newline. */
 export function formatRecord(rows) {
   return `${rows.map((row) => row.join(',')).join('\n')}\n`;

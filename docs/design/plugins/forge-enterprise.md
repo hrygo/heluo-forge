@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.10.5 |
+| 版本 | V1.10.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-26 |
+| 最后更新 | 2026-12-01 |
 | 门禁 | G2 |
 | 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，插入 `forge-credentials-keychain`、`forge-policy`（共享 6 动作目录）、`forge-iam` 与 `forge-brand`；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
 
@@ -187,10 +187,10 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 | 行 | 覆盖内容 | 没有变量时 | 有变量时 |
 |---|---|---|---|
-| `workspace-dependencies` | `disabled` 取反于 `DSH_PRIMARY_RUNTIME`；`source` 为该变量的值；`root` 为 Harness home 下的 `dsh-runtimes/dsh-primary-runtime` | 保持停用 | 读取该位置的载荷，首次调用时安装到 `root` 下并复用 |
+| `workspace-dependencies` | `disabled` 取反于 `DSH_PRIMARY_RUNTIME`；`source` 为该变量的值；`root` 按平台取值——Windows 不设，macOS 与 Linux 为 Harness home 下的 `dsh-runtimes/dsh-primary-runtime` | 保持停用 | 读取该位置的载荷：Windows 原地使用、不复制，macOS 与 Linux 首次调用时安装到 `root` 下并复用 |
 | `skill-office` | `pythonEnvironment` 按变量在 `workspace-dependencies` 与 `user` 之间选择 | 指向用户自己的 Python | 指向内置依赖 |
 
-两行都带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行。变量由桌面壳设置（[CORP-DSH-DESIGN-025](../services/desktop-shell.md)）；终端 CLI 使用同一个 `web` profile 而没有这个变量，行为与上游默认一致。sdk profile 里由 `@deepseek-ai/dsh-sdk-app` 插入的同名行同样被命中，差别只在多了 `root`：载荷首次被调用时复制到 Harness home，而不是原地使用。
+两行都带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行。变量由桌面壳设置（[CORP-DSH-DESIGN-025](../services/desktop-shell.md)）；终端 CLI 使用同一个 `web` profile 而没有这个变量，行为与上游默认一致。sdk profile 里由 `@deepseek-ai/dsh-sdk-app` 插入的同名行同样被命中，差别只在 `root`：Windows 上它与 sdk profile 一样原地使用载荷，macOS 与 Linux 上则多了 Harness home 下的安装目录，载荷首次被调用时复制过去。`root` 的表达式读 `process.platform`，与 `process.env` 同出 Loader 挂载该行时的求值环境。Windows 不设是项目负责人的裁决：按用户安装的目录用户可写，原地使用省掉首次调用时把整个载荷再写一遍；`.app` 包与 deb 的安装目录不该被运行中的解释器写入，所以另两个平台保持复制。原地使用的代价与未验项见[桌面壳详细设计 §12](../services/desktop-shell.md#12-未决事项)。
 
 这两行不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定：启用与否取决于环境变量，而不是 `disabled: true` 有没有落地，`rowsFromDump` 读不出它们的状态。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明；运行层的核验由 `scripts/probe/run-primary-runtime-probe.mjs` 承担。
 

@@ -7,7 +7,10 @@
  * files is slow, an installer that writes one archive is not. What the runtime
  * hands to the operating system is unpacked beside the archive, under the same
  * relative path (`services/forge-desktop/src/physical-paths.mjs`). The bundled
- * runtime, the brand and the employee package travel as they were staged.
+ * runtime travels as it was staged; the brand and the employee package travel
+ * as their manifests hand them over. Licence and notice documents are left out
+ * of the runtime's tree and of the primary runtime, wherever in them they lie
+ * (`isLicenceDocument`); the brand and the employee package are not that rule's.
  *
  * One rule, two projections. `isPackaged` and `isUnpacked` decide for a
  * `/`-separated path from the resources root; the filters and `ASAR_UNPACK` say
@@ -23,7 +26,8 @@
 import { readdirSync, readlinkSync, statSync } from 'node:fs';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
 
-import { DSH_ENTRY_PARTS } from '../../services/forge-desktop/src/layout.mjs';
+import { DSH_ENTRY_PARTS, PRIMARY_RUNTIME_DIR } from '../../services/forge-desktop/src/layout.mjs';
+import { isLicenceDocument } from './licence-documents.mjs';
 
 /** The embedded runtime's tree, from the resources root. */
 export const DSH_DIR = DSH_ENTRY_PARTS[0];
@@ -92,10 +96,8 @@ const THIRD_PARTY_EXCLUDED_CONFIG_GLOBS = [
   '.DS_Store',
   'Thumbs.db',
 ];
-const THIRD_PARTY_LICENSE_PREFIXES = ['LICENSE', 'LICENCE', 'NOTICE', 'COPYING'];
-const THIRD_PARTY_LICENSE_GLOBS = ['[Ll][Ii][Cc][Ee][Nn][SsCc][Ee]*', '[Nn][Oo][Tt][Ii][Cc][Ee]*', '[Cc][Oo][Pp][Yy][Ii][Nn][Gg]*'];
 
-/** Whether `file`, by its name alone, is one of `THIRD_PARTY_EXCLUDED_CONFIG_GLOBS`; the license and notice files are decided before it is asked. */
+/** Whether `file`, by its name alone, is one of `THIRD_PARTY_EXCLUDED_CONFIG_GLOBS`. */
 function isExcludedConfigFile(file) {
   if (
     file === '.editorconfig' ||
@@ -142,18 +144,27 @@ function withinFirstParty(relativePath) {
   return segments.every((segment, index) => segment !== 'node_modules' || segments[index + 1] === SCOPE_NAME);
 }
 
+/** The staged trees the licence rule reads, each by its `/`-separated path from the resources root. */
+const LICENCE_FREE_TREES = Object.freeze([DSH_DIR, PRIMARY_RUNTIME_DIR]);
+
 /**
  * Whether a staged file reaches the package. `relativePath` is `/`-separated
  * from the resources root; the filters say the same to electron-builder.
  *
+ * A licence or notice document never does, in the runtime's tree or in the
+ * primary runtime: staging removes it before the filters run, and the check
+ * after packing refuses an archive that holds one. The filters are not told
+ * about it — a pattern that names `LICENSE` also names a directory so called,
+ * and the packager prunes what its patterns exclude.
+ *
  * Beside the archive, the staged resources travel as they were staged. Inside
  * the runtime's tree, in order: the verbatim directory as it is; then the file
  * types the runtime never reads, whatever they are named — a type declaration
- * is not a notice file for being called `notice`; then, of the rest, license
- * and notice files always, wherever they lie; then what the third-party
+ * is not a notice file for being called `notice`; then what the third-party
  * packages carry for their own development.
  */
 export function isPackaged(relativePath) {
+  if (LICENCE_FREE_TREES.some((root) => relativePath.startsWith(`${root}/`)) && isLicenceDocument(relativePath)) return false;
   if (!relativePath.startsWith(`${DSH_DIR}/`)) return true;
   if (relativePath.startsWith(VERBATIM_DSH_DIR)) return true;
   if (RUNTIME_EXCLUDED_EXTENSIONS.includes(extname(relativePath))) return false;
@@ -161,7 +172,6 @@ export function isPackaged(relativePath) {
   const segments = relativePath.slice(`${RUNTIME_MODULES}/`.length).split('/');
   const file = segments.at(-1) ?? '';
   const upperFile = file.toUpperCase();
-  if (THIRD_PARTY_LICENSE_PREFIXES.some((prefix) => upperFile.startsWith(prefix))) return true;
   if (segments.slice(0, -1).some((segment) => THIRD_PARTY_EXCLUDED_DIR_SET.has(segment))) {
     return false;
   }
@@ -254,11 +264,11 @@ const thirdParty = (tail) => THIRD_PARTY_ANCHORS.map((anchor) => `!${RUNTIME_MOD
  * trees that are unpacked whole, which travel as file sets of their own.
  * electron-builder applies its patterns in order and lets a later pattern
  * override an earlier one, so the order is the rule's: what the third-party
- * packages carry for their own development is excluded, license and notice
- * files are re-included after that, the file types the runtime never reads are
- * excluded after those (a declaration is not a notice for being named like
- * one), and the unpacked trees are excluded last: a license inside one belongs
- * to its tree alone, not to both.
+ * packages carry for their own development is excluded, the file types the
+ * runtime never reads are excluded after that (a declaration is not a notice
+ * for being named like one), the verbatim directory is kept whole, and the
+ * unpacked trees are excluded last: a file inside one belongs to its tree
+ * alone, not to both.
  */
 export function payloadFilter() {
   return [
@@ -269,7 +279,6 @@ export function payloadFilter() {
     ...THIRD_PARTY_EXCLUDED_CONFIG_GLOBS.flatMap(thirdParty),
     // npm's record sits at the root of the closure, where no package directory precedes it.
     `!${RUNTIME_MODULES}/.package-lock.json`,
-    ...THIRD_PARTY_LICENSE_GLOBS.map((glob) => `${RUNTIME_MODULES}/**/${glob}`),
     ...RUNTIME_EXCLUDED_EXTENSIONS.map((extension) => `!${DSH_DIR}/**/*${extension}`),
     `${VERBATIM_DSH_DIR}**`,
     ...UNPACKED_TREE_GLOBS.map((glob) => `!${DEEPSEEK_SCOPE}/${glob}/{,/**}`),

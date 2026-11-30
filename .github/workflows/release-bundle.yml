@@ -406,13 +406,16 @@ jobs:
         shell: bash
         run: |
           # After the dsh closure: the payload is laid out the way the locked dsh reads it.
+          # --stdlib-archive: the interpreter of this runner packs its own standard library into one archive,
+          # so the installer writes one file where it wrote several hundred, and imports need no cache written.
           node scripts/stage-primary-runtime.mjs \
             --target win-x64 \
             --output "$STAGED_DIR/resources" \
             --pnpm-tgz "$PNPM_TGZ" \
             --dsh-modules "$STAGED_DIR/resources/dsh/node_modules" \
             --version "$GITHUB_REF_NAME" \
-            --record "$STAGED_DIR/primary-runtime-record.json"
+            --record "$STAGED_DIR/primary-runtime-record.json" \
+            --stdlib-archive
       - name: Build the NSIS installer
         shell: bash
         run: |

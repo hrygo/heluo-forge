@@ -32,8 +32,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { LEDGER_SCHEMA, TARGETS, lockedArchives, lockProblems, readPinnedLock } from '../scripts/lib/primary-runtime.mjs';
-import { measure, parseArguments, prunePythonRuntime, pruneSitePackagesDevFiles, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock } from '../scripts/stage-primary-runtime.mjs';
+import { measure, packStdlibArchive, parseArguments, prunePythonRuntime, pruneSitePackagesDevFiles, smokePayload, stagePrimaryRuntime, tarPlatformOptions, verifyPinnedLock, verifyStdlibArchive } from '../scripts/stage-primary-runtime.mjs';
 import { PRIMARY_RUNTIME_DIR } from '../services/forge-desktop/src/layout.mjs';
+import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import * as helpers from './fixtures/primary-runtime-helpers.mjs';
 import { writeZip } from './fixtures/zip-writer.mjs';
 
@@ -48,8 +49,22 @@ const NODE_ARCHIVE = { 'mac-arm64': 'darwin-arm64.tar.gz', 'mac-x64': 'darwin-x6
 const PYTHON_VERSION = '3.12.14';
 const PNPM_VERSION = '11.28.5-test';
 const PYTHON_PACKAGES = { numpy: '2.3.5', pandas: '3.0.1', lxml: '6.1.3', 'python-docx': '1.2.0' };
-/** What the Windows interpreter carries and the payload leaves out, where the locked archive puts it under `python/`. */
+/** What the Windows interpreter carries and the payload leaves out, where the locked archive puts it under `python/`: directories, and single files. */
 const PYTHON_PRUNED_DIRS = ['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter'];
+const PYTHON_PRUNED_FILES = [
+  'DLLs/_ctypes_test.pyd',
+  'DLLs/_testbuffer.pyd',
+  'DLLs/_testcapi.pyd',
+  'DLLs/_testclinic.pyd',
+  'DLLs/_testconsole.pyd',
+  'DLLs/_testimportmultiple.pyd',
+  'DLLs/_testinternalcapi.pyd',
+  'DLLs/_testmultiphase.pyd',
+  'DLLs/_testsinglephase.pyd',
+  'DLLs/_tkinter.pyd',
+  'DLLs/tcl86t.dll',
+  'DLLs/tk86t.dll',
+];
 const PRUNED_FILE = 'left out of the payload\n';
 
 const refused = (code) => (error) => typeof error?.code === 'string' && error.code === code;
@@ -135,6 +150,8 @@ function fixture(t, { smoke = false, python = 'ok', numpy, native, extraWheel } 
   symlinkSync('python3.12', join(pythonSource, 'bin', 'python'));
   symlinkSync('python3.12', join(pythonSource, 'bin', 'python3'));
   writeFileSync(join(pythonSource, 'lib', 'python3.12', 'os.py'), '# stand-in standard library\n');
+  // Each distribution ships a licence beside its program; none of them travels with the payload.
+  writeFileSync(join(pythonSource, 'LICENSE.txt'), 'Python License\n');
   const pythonArchive = `cpython-${PYTHON_VERSION}+20260901-standin-install_only_stripped.tar.gz`;
   const pythonArchiveEntry = cached(cache, archiveTree(pythonSource, 'python', join(root, 'python.tgz')), `https://github.example.invalid/astral-sh/python-build-standalone/releases/download/20260901/${pythonArchive}`);
 
@@ -180,6 +197,7 @@ function fixture(t, { smoke = false, python = 'ok', numpy, native, extraWheel } 
   const pnpmSource = join(root, 'pnpm-source');
   mkdirSync(join(pnpmSource, 'bin'), { recursive: true });
   mkdirSync(join(pnpmSource, 'dist', 'node_modules', '.bin'), { recursive: true });
+  writeFileSync(join(pnpmSource, 'LICENSE'), 'MIT\n');
   writeFileSync(join(pnpmSource, 'package.json'), `${JSON.stringify({ name: 'pnpm', version: PNPM_VERSION })}\n`);
   writeFileSync(join(pnpmSource, 'bin', 'pnpm.mjs'), `console.log(${JSON.stringify(PNPM_VERSION)});\n`, { mode: 0o755 });
   writeFileSync(join(pnpmSource, 'dist', 'node_modules', '.bin', 'pnpm'), 'command shim, not a package\n');
@@ -264,9 +282,12 @@ test('参数：暂存必填四项，未知参数与缺值即拒，--verify-lock 
     lock: undefined,
     runtimeLock: undefined,
     record: undefined,
+    stdlibArchive: false,
     json: false,
   });
   assert.equal(parseArguments([...full, '--cache', 'cache', '--version', 'v2', '--lock', 'a.json', '--runtime-lock', 'b.json', '--record', 'c.json', '--json']).json, true);
+  // 标准库打包是显式开启的：不开就按上游布局散装暂存。
+  assert.equal(parseArguments([...full, '--stdlib-archive']).stdlibArchive, true);
   for (const flag of ['--target', '--output', '--pnpm-tgz', '--dsh-modules']) {
     const index = full.indexOf(flag);
     assert.throws(() => parseArguments([...full.slice(0, index), ...full.slice(index + 2)]), refused('BAD_ARGUMENT'), `${flag} is required`);
@@ -274,9 +295,10 @@ test('参数：暂存必填四项，未知参数与缺值即拒，--verify-lock 
     assert.throws(() => parseArguments([...full.slice(0, index), flag, '--json']), refused('BAD_ARGUMENT'), `${flag} does not take another flag as its value`);
   }
   assert.throws(() => parseArguments(['--target', 'mac-arm64', '--no-smoke']), refused('BAD_ARGUMENT'));
-  assert.deepEqual(parseArguments(['--verify-lock', '--json']), { mode: 'verify-lock', json: true, target: undefined, output: undefined, pnpmTgz: undefined, dshModules: undefined, cache: undefined, version: undefined, lock: undefined, runtimeLock: undefined, record: undefined });
+  assert.deepEqual(parseArguments(['--verify-lock', '--json']), { mode: 'verify-lock', json: true, target: undefined, output: undefined, pnpmTgz: undefined, dshModules: undefined, cache: undefined, version: undefined, lock: undefined, runtimeLock: undefined, record: undefined, stdlibArchive: false });
   assert.throws(() => parseArguments(['--verify-lock', '--target', 'mac-arm64']), refused('BAD_ARGUMENT'));
   assert.throws(() => parseArguments(['--verify-lock', '--record', 'r.json']), refused('BAD_ARGUMENT'));
+  assert.throws(() => parseArguments(['--verify-lock', '--stdlib-archive']), refused('BAD_ARGUMENT'));
 });
 
 test('measure：文件与链接计入个数，链接不计字节，目录不计个数', (t) => {
@@ -390,7 +412,7 @@ test('载荷布局：runtime.json 与上游工具读取的三个解释器落在�
 });
 
 test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 bin/node.exe，并跳过非 Windows 主机冒烟（回归）', { skip: !POSIX }, async (t) => {
-  const buildWinFixture = (nodeEntries, pythonDirs = PYTHON_PRUNED_DIRS) => {
+  const buildWinFixture = (nodeEntries, pythonDirs = PYTHON_PRUNED_DIRS, pythonFiles = PYTHON_PRUNED_FILES) => {
     const f = fixture(t);
     const root = temp(t);
     const cache = join(root, 'win-cache');
@@ -404,11 +426,14 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
     mkdirSync(join(pythonSource, 'Lib'), { recursive: true });
     writeFileSync(join(pythonSource, 'python.exe'), 'MZ-standin-python');
     writeFileSync(join(pythonSource, 'Lib', 'os.py'), '# stand-in stdlib\n');
-    // What the real archive carries beside the interpreter, each directory with a file of its own.
+    // What the real archive carries beside the interpreter: each directory with a file of its own, and each file of the list.
     for (const directory of pythonDirs) {
       mkdirSync(join(pythonSource, ...directory.split('/')), { recursive: true });
       writeFileSync(join(pythonSource, ...directory.split('/'), 'standin.txt'), PRUNED_FILE);
     }
+    mkdirSync(join(pythonSource, 'DLLs'), { recursive: true });
+    for (const file of pythonFiles) writeFileSync(join(pythonSource, ...file.split('/')), PRUNED_FILE);
+    writeFileSync(join(pythonSource, 'DLLs', '_ssl.pyd'), 'kept: an extension the payload runs\n');
     const pythonArchive = `cpython-${PYTHON_VERSION}+20260901-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`;
     const pythonEntry = cached(cache, archiveTree(pythonSource, 'python', join(root, 'win-python.tgz')), `https://github.example.invalid/astral-sh/python-build-standalone/releases/download/20260901/${pythonArchive}`);
 
@@ -449,14 +474,16 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
   assert.equal(record.smoke.status, 'skipped');
   assert.equal(manifest.platform, 'win32');
   assert.equal(readFileSync(paths.node, 'utf8'), 'MZ-standin-node');
-  assert.equal(readFileSync(join(valid.f.payload, 'dependencies', 'node', 'LICENSE'), 'utf8'), 'Node.js MIT\n');
+  assert.equal(existsSync(join(valid.f.payload, 'dependencies', 'node', 'LICENSE')), false, 'the licence of the distribution does not travel with the payload');
   assert.equal(existsSync(join(valid.f.payload, 'dependencies', 'node', 'npm.cmd')), false);
   assert.equal(readFileSync(paths.python, 'utf8'), 'MZ-standin-python');
   assert.equal(existsSync(join(paths.pythonPackages, 'numpy', '__init__.py')), true);
-  // What nothing in the payload runs is left out of the Windows payload, and the record says what.
-  assert.deepEqual(record.prunedPython, PYTHON_PRUNED_DIRS.map((path) => ({ path, files: 1, bytes: PRUNED_FILE.length })));
+  // What nothing in the payload runs is left out of the Windows payload, and the record says what: the directories, then the single files.
+  const pruned = [...PYTHON_PRUNED_DIRS, ...PYTHON_PRUNED_FILES];
+  assert.deepEqual(record.prunedPython, pruned.map((path) => ({ path, files: 1, bytes: PRUNED_FILE.length })));
   const pythonHome = join(valid.f.payload, 'dependencies', 'python');
-  for (const directory of PYTHON_PRUNED_DIRS) assert.equal(existsSync(join(pythonHome, ...directory.split('/'))), false, directory);
+  for (const path of pruned) assert.equal(existsSync(join(pythonHome, ...path.split('/'))), false, path);
+  assert.equal(readFileSync(join(pythonHome, 'DLLs', '_ssl.pyd'), 'utf8'), 'kept: an extension the payload runs\n', 'an extension not on the list stays');
   assert.equal(readFileSync(join(pythonHome, 'Lib', 'os.py'), 'utf8'), '# stand-in stdlib\n', 'the standard library itself stays');
 
   // Reverse: a Windows zip missing `<root>/node.exe` (e.g. only under `bin/`) fails closed.
@@ -482,53 +509,84 @@ test('win-x64 载荷布局：从 Windows Node zip 根目录取 node.exe 落到 b
     (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/tcl'),
   );
   assert.equal(existsSync(withoutTcl.f.payload), false, 'a refused staging leaves no payload');
+
+  // Reverse: the same for one of the listed files.
+  const withoutBridge = buildWinFixture(
+    (nodeRoot) => [
+      { path: `${nodeRoot}/node.exe`, content: 'MZ-standin-node' },
+      { path: `${nodeRoot}/LICENSE`, content: 'Node.js MIT\n' },
+    ],
+    PYTHON_PRUNED_DIRS,
+    PYTHON_PRUNED_FILES.filter((path) => path !== 'DLLs/_tkinter.pyd'),
+  );
+  await assert.rejects(
+    stagePrimaryRuntime(withoutBridge.f.args({ target: 'win-x64', cache: withoutBridge.cache, lockPath: withoutBridge.lockPath, smoke: false })),
+    (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/DLLs/_tkinter.pyd file'),
+  );
+  assert.equal(existsSync(withoutBridge.f.payload), false, 'a refused staging leaves no payload');
 });
 
-test('Windows 解释器带着而载荷用不到的目录不随包：七个目录先逐个核对再删除，缺一个或有一个不是目录即停且一个都不删；别的平台不动（正反向）', (t) => {
-  const build = (directories) => {
+test('Windows 解释器带着而载荷用不到的目录与文件不随包：先逐个核对再删除，缺一个或有一个名不符实即停且一个都不删；别的平台不动（正反向）', (t) => {
+  const build = (directories, files = PYTHON_PRUNED_FILES) => {
     const python = join(temp(t), 'python');
     mkdirSync(join(python, 'Lib'), { recursive: true });
+    mkdirSync(join(python, 'DLLs'), { recursive: true });
     writeFileSync(join(python, 'python.exe'), 'MZ');
     writeFileSync(join(python, 'Lib', 'os.py'), '# the standard library itself\n');
+    writeFileSync(join(python, 'DLLs', '_ssl.pyd'), 'kept\n');
     for (const directory of directories) {
       mkdirSync(join(python, ...directory.split('/')), { recursive: true });
       writeFileSync(join(python, ...directory.split('/'), 'file.txt'), 'x'.repeat(10));
     }
+    for (const file of files) writeFileSync(join(python, ...file.split('/')), 'x'.repeat(10));
     return python;
   };
-  const at = (python, directory) => join(python, ...directory.split('/'));
+  const at = (python, path) => join(python, ...path.split('/'));
+  const listed = [...PYTHON_PRUNED_DIRS, ...PYTHON_PRUNED_FILES];
 
   const windows = build(PYTHON_PRUNED_DIRS);
-  assert.deepEqual(prunePythonRuntime(windows, 'win32'), PYTHON_PRUNED_DIRS.map((path) => ({ path, files: 1, bytes: 10 })));
-  for (const directory of PYTHON_PRUNED_DIRS) assert.equal(existsSync(at(windows, directory)), false, directory);
+  assert.deepEqual(prunePythonRuntime(windows, 'win32'), listed.map((path) => ({ path, files: 1, bytes: 10 })));
+  for (const path of listed) assert.equal(existsSync(at(windows, path)), false, path);
   assert.equal(existsSync(join(windows, 'Lib', 'os.py')), true, 'the standard library stays');
+  assert.equal(existsSync(join(windows, 'DLLs', '_ssl.pyd')), true, 'an extension that is not on the list stays');
   assert.equal(existsSync(join(windows, 'python.exe')), true, 'the interpreter stays');
 
-  // Without one of them the archive is another one than the list describes: nothing is removed, not even the directories that are there.
-  const partial = build(PYTHON_PRUNED_DIRS.filter((path) => path !== 'tcl'));
-  assert.throws(() => prunePythonRuntime(partial, 'win32'), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes('python/tcl'));
-  for (const directory of PYTHON_PRUNED_DIRS.slice(1)) assert.equal(existsSync(at(partial, directory)), true, `${directory} stays when the list does not fit`);
-
-  // Something that is there but not a directory is refused the same way, wherever it stands in the list:
-  // as the last of the seven it must not cost the six before it. A link is not a directory either: removing it
-  // would leave the tree it points to, which the record would count as removed.
-  const notDirectories = [['a file', (python, replaced) => writeFileSync(at(python, replaced), 'not a directory\n')]];
-  if (POSIX) {
-    notDirectories.push(['a link', (python, replaced) => symlinkSync(join(python, 'elsewhere'), at(python, replaced), 'dir')]);
+  // Without one of them the archive is another one than the list describes: nothing is removed, not even what is there.
+  // The directories are checked before the files, and a file missing at the end of its list costs none of the directories either.
+  for (const [missing, message] of [
+    ['tcl', 'python/tcl directory'],
+    ['DLLs/tk86t.dll', 'python/DLLs/tk86t.dll file'],
+  ]) {
+    const partial = build(PYTHON_PRUNED_DIRS.filter((path) => path !== missing), PYTHON_PRUNED_FILES.filter((path) => path !== missing));
+    assert.throws(() => prunePythonRuntime(partial, 'win32'), (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(message));
+    for (const path of listed.filter((path) => path !== missing)) assert.equal(existsSync(at(partial, path)), true, `${path} stays when the list does not fit`);
   }
-  for (const [kind, place] of notDirectories) {
-    for (const [replaced, kept] of [
-      ['tcl', PYTHON_PRUNED_DIRS.slice(1)],
-      ['Lib/tkinter', PYTHON_PRUNED_DIRS.slice(0, -1)],
-    ]) {
-      const unfit = build([...kept, 'elsewhere']);
-      place(unfit, replaced);
-      assert.throws(
-        () => prunePythonRuntime(unfit, 'win32'),
-        (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${replaced}`),
-        `${kind} as ${replaced} is refused with the path named`,
-      );
-      for (const path of [...kept, replaced, 'elsewhere']) assert.equal(existsSync(at(unfit, path)), true, `${path} stays when ${replaced} is ${kind}`);
+
+  // Something that is there but not what the list says is refused the same way, wherever it stands in the list:
+  // as the last of the directories it must not cost the six before it, and as the last of the files none of the
+  // directories. A link is neither: removing it would leave the tree it points to, which the record would count as removed.
+  const lastFile = PYTHON_PRUNED_FILES.at(-1);
+  const cases = [
+    ['a file', (python, replaced) => writeFileSync(at(python, replaced), 'not a directory\n'), 'tcl'],
+    ['a file', (python, replaced) => writeFileSync(at(python, replaced), 'not a directory\n'), 'Lib/tkinter'],
+    ['a directory', (python, replaced) => mkdirSync(at(python, replaced)), lastFile],
+  ];
+  if (POSIX) {
+    cases.push(['a link', (python, replaced) => symlinkSync(join(python, 'elsewhere'), at(python, replaced), 'dir'), 'Lib/tkinter']);
+    cases.push(['a link', (python, replaced) => symlinkSync(join(python, 'elsewhere-file'), at(python, replaced), 'file'), lastFile]);
+  }
+  for (const [kind, place, replaced] of cases) {
+    const wrong = build(PYTHON_PRUNED_DIRS.filter((path) => path !== replaced), PYTHON_PRUNED_FILES.filter((path) => path !== replaced));
+    mkdirSync(join(wrong, 'elsewhere'));
+    writeFileSync(join(wrong, 'elsewhere-file'), 'the target of a link\n');
+    place(wrong, replaced);
+    assert.throws(
+      () => prunePythonRuntime(wrong, 'win32'),
+      (error) => refused('ARCHIVE_LAYOUT_INVALID')(error) && error.message.includes(`python/${replaced}`),
+      `${kind} as ${replaced} is refused with the path named`,
+    );
+    for (const path of [...listed.filter((path) => path !== replaced), replaced, 'elsewhere', 'elsewhere-file']) {
+      assert.equal(existsSync(at(wrong, path)), true, `${path} stays when ${replaced} is ${kind}`);
     }
   }
 
@@ -537,15 +595,16 @@ test('Windows 解释器带着而载荷用不到的目录不随包：七个目录
     const other = build(PYTHON_PRUNED_DIRS);
     assert.deepEqual(prunePythonRuntime(other, platform), []);
     assert.equal(existsSync(at(other, 'tcl', 'file.txt')), true, platform);
+    assert.equal(existsSync(at(other, PYTHON_PRUNED_FILES[0])), true, platform);
   }
 });
 
-test('只有解释器与许可证进入载荷：Node.js 发行包里的其余成员不随包', { skip: !POSIX }, async (t) => {
+test('只有解释器进入载荷：Node.js 发行包里的其余成员不随包，许可证也在其中', { skip: !POSIX }, async (t) => {
   const f = fixture(t);
   await stagePrimaryRuntime(f.args());
   const node = join(f.payload, 'dependencies', 'node');
-  assert.equal(readdirSync(node).sort().join(','), 'LICENSE,bin,node_modules', 'the interpreter, its license and the reserved packages directory, nothing else');
-  assert.equal(readFileSync(join(node, 'LICENSE'), 'utf8'), 'Node.js is MIT licensed\n');
+  assert.equal(readdirSync(node).sort().join(','), 'bin,node_modules', 'the interpreter and the reserved packages directory, nothing else');
+  assert.equal(existsSync(join(node, 'LICENSE')), false, 'the licence of the distribution does not travel with the payload');
   assert.equal(existsSync(join(node, 'share')), false, 'the documentation of the distribution is left out');
   assert.equal(statSync(join(node, 'bin', 'node')).isFile(), true, 'the interpreter is a file, not a link into the cache');
 });
@@ -781,6 +840,11 @@ function workflowProblems(workflow) {
     for (const flag of [`--target ${target}`, '--output "$STAGED_DIR/resources"', '--pnpm-tgz "$PNPM_TGZ"', '--dsh-modules "$STAGED_DIR/resources/dsh/node_modules"', '--version "$GITHUB_REF_NAME"']) {
       if (commands.length === 1 && !commands[0].command.includes(flag)) problems.push(`${name}: the staging must pass ${flag}`);
     }
+    // The standard library archive is packed on Windows only: there the runner is the payload's own platform, and
+    // the installer writes what the payload holds file by file.
+    if (commands.length === 1 && commands[0].command.includes('--stdlib-archive') !== (name === 'desktop-windows')) {
+      problems.push(`${name}: ${name === 'desktop-windows' ? 'the Windows staging must pack the standard library with --stdlib-archive' : 'only the Windows staging packs the standard library'}`);
+    }
   }
   return problems;
 }
@@ -800,6 +864,8 @@ test('反向：流水线里运行时暂缺的任何一环都被识别（变异�
     ['the payload is staged outside the app directory', workflow.replaceAll('echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged"', 'echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-mac: the payload must be staged inside the app directory/u],
     ['only one Linux job stages outside the app directory', workflow.replace(/(  desktop-linux-arm64:\n(?:[^\n]*\n)*?[^\S\n]*)echo "STAGED_DIR=\$GITHUB_WORKSPACE\/services\/forge-desktop\/\.staged"/u, '$1echo "STAGED_DIR=$RUNNER_TEMP/staged"'), /desktop-linux-arm64: the payload must be staged inside the app directory/u],
     ['the installer is built from somewhere else', workflow.replace('--resources "$STAGED_DIR/resources"', '--resources "$RUNNER_TEMP/staged/resources"'), /desktop-mac: the installer must be built from the staged payload/u],
+    ['the Windows job leaves the standard library loose', workflow.replace(/(primary-runtime-record\.json" \\\n\s+)--stdlib-archive\n/u, '$1--record-unused\n'), /desktop-windows: the Windows staging must pack the standard library with --stdlib-archive/u],
+    ['the macOS job packs the standard library too', workflow.replace(/(  desktop-mac:\n(?:[^\n]*\n)*?[^\n]*primary-runtime-record\.json")\n/u, '$1 \\\n            --stdlib-archive\n'), /desktop-mac: only the Windows staging packs the standard library/u],
   ];
   for (const [label, variant, pattern] of variants) {
     assert.notEqual(variant, workflow, `${label}: the mutation must change the workflow`);
@@ -853,8 +919,9 @@ test('Windows site-packages 裁剪开发用件：去掉头文件、类型桩、�
   const winSite = join(root, 'win-site');
   setupTree(winSite);
   const pruned = pruneSitePackagesDevFiles(winSite, 'win32');
-  assert.equal(pruned.files, 7);
-  assert.equal(pruned.bytes, 1 + 3 + 3 + 3 + 3 + 3 + 3);
+  // A header is a header whatever it is named: `LICENSE.h` goes with the others, and its row with it.
+  assert.equal(pruned.files, 8);
+  assert.equal(pruned.bytes, 1 + 3 + 3 + 3 + 3 + 3 + 3 + 'license-like-ext'.length);
   for (const gone of [
     'numpy/include/numpy/arrayobject.h',
     'numpy/include/numpy/arrayobject.hpp',
@@ -863,17 +930,244 @@ test('Windows site-packages 裁剪开发用件：去掉头文件、类型桩、�
     'numpy/__init__.pxd',
     'numpy/core.pxi',
     'numpy/core.pyx',
+    'numpy/LICENSE.h',
   ]) {
     assert.equal(existsSync(join(winSite, ...gone.split('/'))), false, `${gone} should be pruned`);
   }
-  for (const kept of ['numpy/__init__.py', 'numpy/core.cp312-win_amd64.pyd', 'numpy/LICENSE.h', 'numpy-2.0.0.dist-info/METADATA']) {
+  for (const kept of ['numpy/__init__.py', 'numpy/core.cp312-win_amd64.pyd', 'numpy-2.0.0.dist-info/METADATA']) {
     assert.equal(existsSync(join(winSite, ...kept.split('/'))), true, `${kept} must stay`);
   }
   const record = readFileSync(join(winSite, 'numpy-2.0.0.dist-info', 'RECORD'), 'utf8');
-  assert.equal(record, 'numpy/__init__.py,sha256=a,5\nnumpy/LICENSE.h,sha256=f,15\n');
+  assert.equal(record, 'numpy/__init__.py,sha256=a,5\n');
 
   const macSite = join(root, 'mac-site');
   setupTree(macSite);
   assert.deepEqual(pruneSitePackagesDevFiles(macSite, 'darwin'), { files: 0, bytes: 0 });
   assert.equal(existsSync(join(macSite, 'numpy/__init__.pyi')), true);
+});
+
+test('许可与声明文件不进载荷：按文件名判定，代码不动，wheel 的 RECORD 同步；解释器、Node 与 pnpm 自带的许可也一样', { skip: !POSIX }, async (t) => {
+  const f = fixture(t, {
+    extraWheel: (cache) => putWheel(cache, 'extra-1.0.0', [
+      { path: 'extra/__init__.py', content: '' },
+      { path: 'extra/packaging/licenses/__init__.py', content: '# a module under a directory named for licences\n' },
+      { path: 'extra/notice.js', content: '// a module named like a notice\n' },
+      { path: 'extra-1.0.0.dist-info/LICENSE', content: 'MIT\n' },
+      { path: 'extra-1.0.0.dist-info/licenses/COPYING.txt', content: 'MIT again\n' },
+      { path: 'extra-1.0.0.dist-info/licenses/src/extra/LICENSE.APACHE', content: 'Apache\n' },
+    ]),
+  });
+  const record = await stagePrimaryRuntime(f.args());
+  const site = join(f.payload, 'dependencies', 'python', 'lib', 'python3.12', 'site-packages');
+  for (const gone of ['extra-1.0.0.dist-info/LICENSE', 'extra-1.0.0.dist-info/licenses/COPYING.txt', 'extra-1.0.0.dist-info/licenses/src/extra/LICENSE.APACHE']) {
+    assert.equal(existsSync(join(site, ...gone.split('/'))), false, `${gone} is not staged`);
+  }
+  for (const kept of ['extra/__init__.py', 'extra/packaging/licenses/__init__.py', 'extra/notice.js', 'extra-1.0.0.dist-info/METADATA']) {
+    assert.equal(existsSync(join(site, ...kept.split('/'))), true, `${kept} is code or metadata, and stays`);
+  }
+  assert.equal(existsSync(join(site, 'extra-1.0.0.dist-info', 'licenses')), false, 'a directory the removal left empty goes');
+  // The RECORD no longer names what is gone, and still names what is there.
+  const rows = readFileSync(join(site, 'extra-1.0.0.dist-info', 'RECORD'), 'utf8').split('\n').filter((line) => line !== '').map((line) => line.split(',')[0]);
+  assert.deepEqual(rows.sort(), ['extra-1.0.0.dist-info/RECORD', 'extra/__init__.py', 'extra/notice.js', 'extra/packaging/licenses/__init__.py']);
+  // What each interpreter distribution ships beside its program goes the same way; the Node licence is no longer
+  // unpacked at all, so it is not among what was removed.
+  for (const own of ['dependencies/node/LICENSE', 'dependencies/pnpm/LICENSE', 'dependencies/python/LICENSE.txt']) {
+    assert.equal(existsSync(join(f.payload, ...own.split('/'))), false, own);
+  }
+  assert.equal(record.prunedLicences.files, 5);
+  assert.deepEqual(record.prunedLicences.examples, [
+    'dependencies/pnpm/LICENSE',
+    'dependencies/python/LICENSE.txt',
+    'dependencies/python/lib/python3.12/site-packages/extra-1.0.0.dist-info/LICENSE',
+    'dependencies/python/lib/python3.12/site-packages/extra-1.0.0.dist-info/licenses/COPYING.txt',
+    'dependencies/python/lib/python3.12/site-packages/extra-1.0.0.dist-info/licenses/src/extra/LICENSE.APACHE',
+  ]);
+});
+
+/** A Python that can run the packer: the host's own, whatever its version — the bytecode it writes is its own to read. */
+const HOST_PYTHON = ['python3', 'python'].find((candidate) => {
+  try {
+    execFileSync(candidate, ['-I', '-c', 'import py_compile, zipfile'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+});
+const NEEDS_PYTHON = HOST_PYTHON === undefined ? 'no Python on this host to run the packer' : false;
+const HOST_MAGIC = HOST_PYTHON === undefined ? null : execFileSync(HOST_PYTHON, ['-I', '-c', 'import importlib.util; print(importlib.util.MAGIC_NUMBER.hex())'], { encoding: 'utf8' }).trim();
+
+/** A stand-in standard library with what the packer has to tell apart. */
+function standInStdlib(python) {
+  const stdlib = join(python, 'lib', 'python3.12');
+  const write = (path, content = 'x = 1\n') => {
+    const full = join(stdlib, ...path.split('/'));
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  };
+  for (const path of ['os.py', 'this.py', 'json/__init__.py', 'json/decoder.py', 'venv/__init__.py', 'ensurepip/__init__.py', 'encodings/__init__.py']) write(path);
+  write('venv/scripts/nt/activate.bat', '@echo off\n');
+  write('ensurepip/_bundled/pip-25.0.1-py3-none-any.whl', 'PK');
+  write('encodings/__pycache__/__init__.cpython-312.pyc', 'a cache the interpreter shipped');
+  write('site-packages/numpy/__init__.py');
+  write('lib-dynload/_ssl.so', 'native');
+  write('tcl8.6/init.tcl', 'a directory that holds no module');
+  write('config-3.12/Makefile', 'all:');
+  return stdlib;
+}
+
+test('标准库的纯 Python 打成一个归档：整包进归档，模块旁带哈希校验的字节码，散装文件与缓存撤下，同样的输入得到同一个归档，宿主的 Python 从归档里导入不重新编译', { skip: !POSIX || NEEDS_PYTHON }, (t) => {
+  const build = () => {
+    const python = join(temp(t), 'python');
+    return { python, stdlib: standInStdlib(python), archive: join(python, 'lib', 'python312.zip') };
+  };
+  // The interpreter is asked where it looks, and answers for the payload; the packing itself runs on the host's Python.
+  const answering = (archive) => (interpreter, args, options) => (args.includes('-c') ? `${archive}\n` : execFileSync(HOST_PYTHON, args, options));
+
+  const first = build();
+  const packed = packStdlibArchive({ python: first.python, stdlib: first.stdlib, interpreter: join(first.python, 'bin', 'python3.12'), scratch: join(first.python, 'scratch'), run: answering(first.archive) });
+  assert.equal(packed.archive, first.archive);
+  assert.deepEqual([packed.sources, packed.dataFiles, packed.bytecode, packed.entries, packed.removed], [7, 2, 7, 16, 17]);
+  const entries = new Map(readZipEntries(first.archive, { withContent: true }).map((entry) => [entry.path, entry]));
+  assert.deepEqual(
+    [...entries.keys()].sort(),
+    [
+      'encodings/__init__.py', 'encodings/__init__.pyc', 'ensurepip/__init__.py', 'ensurepip/__init__.pyc', 'ensurepip/_bundled/pip-25.0.1-py3-none-any.whl',
+      'json/__init__.py', 'json/__init__.pyc', 'json/decoder.py', 'json/decoder.pyc', 'os.py', 'os.pyc', 'this.py', 'this.pyc',
+      'venv/__init__.py', 'venv/__init__.pyc', 'venv/scripts/nt/activate.bat',
+    ],
+    'a package goes in whole, its data files with its modules, and each module with its bytecode under its own name',
+  );
+  // The bytecode is the interpreter's own, and is validated by the source's hash and not by a timestamp.
+  for (const [name, entry] of entries) {
+    if (!name.endsWith('.pyc')) continue;
+    assert.equal(entry.content.subarray(0, 4).toString('hex'), HOST_MAGIC, name);
+    assert.equal(entry.content.readUInt32LE(4) & 0b11, 0b01, name);
+    // The name embedded in the bytecode is the module's path in the library, not the directory the packing ran in.
+    assert.equal(entry.content.includes(Buffer.from(temp(t))), false, `${name} names no directory of the build machine`);
+  }
+  // The loose files and the caches are gone, with the directories the removal emptied; what is not the library's pure Python stays.
+  for (const gone of ['os.py', 'json', 'venv', 'ensurepip', 'encodings', 'this.py']) assert.equal(existsSync(join(first.stdlib, gone)), false, gone);
+  for (const kept of ['site-packages/numpy/__init__.py', 'lib-dynload/_ssl.so', 'tcl8.6/init.tcl', 'config-3.12/Makefile']) assert.equal(existsSync(join(first.stdlib, ...kept.split('/'))), true, kept);
+
+  // Every entry carries one fixed time: an archive stamped with the time of packing differs from one packed a second later.
+  const stamps = execFileSync(HOST_PYTHON, ['-I', '-c', 'import sys, zipfile; print(sorted({entry.date_time for entry in zipfile.ZipFile(sys.argv[1]).infolist()}))', first.archive], { encoding: 'utf8' }).trim();
+  assert.equal(stamps, '[(1980, 1, 1, 0, 0, 0)]');
+  // The same inputs give the same archive, whatever directory the packing ran in.
+  const again = build();
+  packStdlibArchive({ python: again.python, stdlib: again.stdlib, interpreter: join(again.python, 'bin', 'python3.12'), scratch: join(again.python, 'scratch'), run: answering(again.archive) });
+  assert.equal(sha256Hex(readFileSync(again.archive)), sha256Hex(readFileSync(first.archive)));
+
+  // The host's Python imports from the archive without compiling: with bytecode beside every module, nothing is
+  // compiled at import, in a time zone other than the one the packing ran in.
+  const compileCount = (archive, modules = 'json, venv, ensurepip, encodings') => {
+    const script = 'import builtins; count = [0]; compile_ = builtins.compile\n'
+      + 'builtins.compile = lambda *args, **kwargs: (count.__setitem__(0, count[0] + 1), compile_(*args, **kwargs))[1]\n'
+      + `import sys; sys.path.insert(0, ${JSON.stringify(archive)}); import ${modules}\n`
+      + 'print(count[0], sys.modules["json"].__file__)';
+    return execFileSync(HOST_PYTHON, ['-B', '-c', script], { encoding: 'utf8', env: { ...process.env, TZ: 'Asia/Shanghai' } }).trim().split(' ');
+  };
+  const [compiled, from] = compileCount(first.archive);
+  assert.equal(compiled, '0', 'nothing was compiled at import');
+  assert.equal(from.startsWith(first.archive), true, from);
+  // The counterpart, on the interpreter itself: bytecode that an archive validates by a timestamp is compiled again
+  // at every import for which the timestamp does not match. That is what a timestamp costs a payload read in a time
+  // zone other than the one it was written in, and why the packer writes a hash.
+  const source = join(first.python, 'source.py');
+  writeFileSync(source, 'x = 1\n');
+  const stampedPyc = join(first.python, 'source.pyc');
+  execFileSync(HOST_PYTHON, ['-I', '-B', '-c', 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)', source, stampedPyc], { stdio: 'ignore' });
+  const stamped = join(first.python, 'lib', 'stamped.zip');
+  writeFileSync(stamped, writeZip([{ path: 'json/__init__.py', content: 'x = 1\n' }, { path: 'json/__init__.pyc', content: readFileSync(stampedPyc) }]));
+  // `json` itself is compiled again, and so are the modules it imports from the host's own library, which carry no bytecode here.
+  const [recompiled] = compileCount(stamped, 'json');
+  assert.equal(Number(recompiled) >= 1, true, 'a module whose timestamp does not match is compiled at import');
+});
+
+test('反向：归档读回来不是打包器说的那样就不动散装文件——时间戳校验的字节码、被校验的哈希、别的解释器的字节码、没有源文件的字节码、多报的条目', (t) => {
+  const magic = Buffer.from('cb0d0d0a', 'hex');
+  const bytecode = (flags) => Buffer.concat([magic, Buffer.from([flags, 0, 0, 0]), Buffer.alloc(8), Buffer.from('code')]);
+  const reported = { magic: magic.toString('hex'), entries: ['json/__init__.py', 'json/__init__.pyc'] };
+  assert.deepEqual(verifyStdlibArchive(writeZip([{ path: 'json/__init__.py', content: 'x = 1\n' }, { path: 'json/__init__.pyc', content: bytecode(0b01) }]), reported), { entries: 2, bytecode: 1 });
+  const refusedWith = (code, words) => (error) => refused(code)(error) && words.every((word) => error.message.includes(word));
+  const cases = [
+    ['a timestamp', bytecode(0), 'not validated by its source'],
+    ['a checked hash', bytecode(0b11), 'not validated by its source'],
+    ['another interpreter', Buffer.concat([Buffer.from('deadbeef', 'hex'), Buffer.alloc(12), Buffer.from('code')]), 'not bytecode of the interpreter'],
+  ];
+  for (const [what, content, words] of cases) {
+    assert.throws(() => verifyStdlibArchive(writeZip([{ path: 'json/__init__.py', content: 'x = 1\n' }, { path: 'json/__init__.pyc', content }]), reported), refusedWith('STDLIB_ARCHIVE_INVALID', ['json/__init__.pyc', words]), what);
+  }
+  assert.throws(() => verifyStdlibArchive(writeZip([{ path: 'json/__init__.pyc', content: bytecode(0b01) }]), { ...reported, entries: ['json/__init__.pyc'] }), refusedWith('STDLIB_ARCHIVE_INVALID', ['json/__init__.pyc', 'no source beside']), 'bytecode without its source');
+  assert.throws(() => verifyStdlibArchive(writeZip([{ path: 'json/__init__.py', content: 'x = 1\n' }, { path: 'json/__init__.pyc', content: bytecode(0b01) }]), { ...reported, entries: ['json/__init__.py', 'json/__init__.pyc', 'os.py'] }), refusedWith('STDLIB_ARCHIVE_INVALID', ['holds 2 entries', 'reported 3']), 'an entry the archive lacks');
+
+  // What the packer reports is checked before a loose file goes: an archive that falls short leaves the tree as it was.
+  const python = join(temp(t), 'python');
+  const stdlib = standInStdlib(python);
+  const archive = join(python, 'lib', 'python312.zip');
+  const short = writeZip([{ path: 'json/__init__.py', content: 'x = 1\n' }, { path: 'json/__init__.pyc', content: bytecode(0) }]);
+  assert.throws(
+    () => packStdlibArchive({
+      python,
+      stdlib,
+      interpreter: 'python',
+      scratch: join(python, 'scratch'),
+      run: (interpreter, args) => {
+        if (args.includes('-c')) return `${archive}\n`;
+        writeFileSync(args.at(-1), short);
+        return JSON.stringify(reported);
+      },
+    }),
+    refusedWith('STDLIB_ARCHIVE_INVALID', ['json/__init__.pyc']),
+  );
+  assert.equal(existsSync(join(stdlib, 'json', '__init__.py')), true, 'nothing was removed on the strength of an archive that was refused');
+  assert.equal(existsSync(join(stdlib, 'os.py')), true);
+});
+
+test('反向：解释器说不出归档位置、说在载荷之外，或载荷里已有归档，就不打包；打包器跑不起来如实报告', (t) => {
+  const base = { interpreter: 'python', scratch: join(temp(t), 'scratch') };
+  const refusedWith = (code) => (error) => refused(code)(error);
+  // A stand-in that says nothing, as one that is not the payload's interpreter does.
+  const python = join(temp(t), 'python');
+  const stdlib = standInStdlib(python);
+  assert.throws(() => packStdlibArchive({ ...base, python, stdlib, run: () => '' }), refusedWith('STDLIB_ARCHIVE_LOCATION_UNKNOWN'));
+  for (const said of ['/elsewhere/python312.zip', 'lib/python312.zip']) {
+    assert.throws(() => packStdlibArchive({ ...base, python, stdlib, run: () => `${said}\n` }), refusedWith('STDLIB_ARCHIVE_LOCATION_UNKNOWN'), said);
+  }
+  // An archive the payload carries already is not written over.
+  const carried = join(python, 'lib', 'python312.zip');
+  writeFileSync(carried, 'the archive the interpreter ships with');
+  assert.throws(() => packStdlibArchive({ ...base, python, stdlib, run: () => `${carried}\n` }), refusedWith('STDLIB_ARCHIVE_LOCATION_UNKNOWN'));
+  assert.equal(readFileSync(carried, 'utf8'), 'the archive the interpreter ships with');
+  // A packer that does not run.
+  const other = join(temp(t), 'python');
+  const otherStdlib = standInStdlib(other);
+  assert.throws(
+    () => packStdlibArchive({ ...base, python: other, stdlib: otherStdlib, run: (interpreter, args) => { if (args.includes('-c')) return `${join(other, 'lib', 'python312.zip')}\n`; throw new Error('python: not found'); } }),
+    (error) => refused('STDLIB_ARCHIVE_FAILED')(error) && error.message.includes('python: not found'),
+  );
+  assert.equal(existsSync(join(otherStdlib, 'os.py')), true);
+  for (const tree of [stdlib, otherStdlib]) assert.equal(existsSync(join(tree, 'os.py')), true);
+});
+
+test('暂存按 --stdlib-archive 打包标准库：只为构建机自己的目标，替身解释器说不出位置即停且不留载荷，记录写出归档', { skip: !POSIX || NEEDS_PYTHON }, async (t) => {
+  const f = fixture(t);
+  // The stand-in interpreter says nothing: the staging stops, and the payload it had placed is removed.
+  await assert.rejects(stagePrimaryRuntime(f.args({ stdlibArchive: true })), refused('STDLIB_ARCHIVE_LOCATION_UNKNOWN'));
+  assert.equal(existsSync(f.payload), false);
+  // Not for a payload built for another platform: its interpreter does not run here, and nothing is fetched for it.
+  await assert.rejects(stagePrimaryRuntime(f.args({ target: 'win-x64', stdlibArchive: true })), (error) => refused('BAD_ARGUMENT')(error) && error.message.includes('win32-x64'));
+  // An interpreter that answers for the payload, and a packer that runs: the archive is where the payload looks.
+  // The interpreter answers for wherever it is: the staging tree while it is staged, the payload once it is copied.
+  const answering = (interpreter, args, options) => (args.includes('-c') ? `${join(dirname(dirname(interpreter)), 'lib', 'python312.zip')}\n` : execFileSync(HOST_PYTHON, args, options));
+  const record = await stagePrimaryRuntime(f.args({ stdlibArchive: true, runner: answering }));
+  const archive = join(f.payload, 'dependencies', 'python', 'lib', 'python312.zip');
+  assert.equal(record.stdlibArchive.path, 'dependencies/python/lib/python312.zip');
+  assert.deepEqual([record.stdlibArchive.sources, record.stdlibArchive.bytecode, record.stdlibArchive.entries, record.stdlibArchive.removed], [1, 1, 2, 2]);
+  assert.equal(readZipEntries(archive).length, 2);
+  assert.equal(existsSync(join(f.payload, 'dependencies', 'python', 'lib', 'python3.12', 'os.py')), false, 'the module is in the archive now');
+  assert.equal(existsSync(join(f.payload, 'dependencies', 'python', 'lib', 'python3.12', 'site-packages', 'numpy', '__init__.py')), true, 'the packages installed into the library stay');
+  // Without the flag the library is staged as upstream lays it out.
+  const loose = await stagePrimaryRuntime(f.args());
+  assert.equal(loose.stdlibArchive, null);
+  assert.equal(existsSync(join(f.payload, 'dependencies', 'python', 'lib', 'python3.12', 'os.py')), true);
 });

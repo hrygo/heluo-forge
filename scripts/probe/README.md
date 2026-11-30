@@ -346,7 +346,8 @@ node scripts/probe/run-primary-runtime-probe.mjs --app <staged 以外打出来�
 
 解锁的两种交付方式都要成立：默认由 `--patch` 覆盖层携带两行（原文取自
 `packages/forge-enterprise/cordis.patch.yml`）；给出 `--bundle` 时改为安装该企业底座包，由它的补丁层
-交付这两行。`--electron` 让 dsh 以 Electron 的 Node 模式运行，与桌面壳一致。给出 `--app` 时以打出来的应用包为准，
+交付这两行。`root` 一行按平台取值：Windows 不设，载荷在桌面壳交出的位置上被原地使用、不复制；macOS 与 Linux
+设为 Harness home 下的目录，首次调用时复制过去。探针按所在平台核对对应的一种。`--electron` 让 dsh 以 Electron 的 Node 模式运行，与桌面壳一致。给出 `--app` 时以打出来的应用包为准，
 与桌面壳的启动方式一致。退出码：0 全部通过；
 1 有失败项；2 前置条件不具备。
 
@@ -357,11 +358,12 @@ node scripts/probe/run-primary-runtime-probe.mjs --app <staged 以外打出来�
 | `建出带默认 preset 的真实 agent 会话` | 按 web 会话控制器的方式组装：解析默认 preset，在 agent 的 setup 里挂载 |
 | `Loader 对这两行没有告警` | 两行按 id 命中，没有 `not found` 或 `name` 不匹配 |
 | `工具在宿主层注册`、`工具对 agent 可见` | `ctx.tools.get` 在宿主层与 agent 作用域都取得到 |
-| `agent 的调用成功`、`首次调用把载荷安装到 Harness home` | 返回绝对路径，路径在 `$DSH_HOME/dsh-runtimes/` 之下 |
-| `安装后的 runtime.json 与暂存的一致` 等四条 | 清单相同、别名是相对链接、报出 node / pnpm 与各发行包版本、再次调用路径不变 |
+| `agent 的调用成功`；`首次调用把载荷安装到 Harness home`（macOS 与 Linux）或 `首次调用原地使用载荷，Harness home 下什么都没建`（Windows） | 返回绝对路径：macOS 与 Linux 上在 `$DSH_HOME/dsh-runtimes/` 之下，Windows 上在桌面壳交出的载荷目录之内 |
+| `安装后的 runtime.json 与暂存的一致`、`安装后的解释器别名是相对链接`（仅 macOS 与 Linux） | 安装目录里的清单相同，别名是相对链接 |
+| `报出 node、pnpm 与各发行包版本`、`再次调用返回相同路径`、`工具报出的解释器导入的是锁定的库` | 工具的回答带 node、pnpm 与各发行包的版本，再次调用不变，报出的 Python 导入的是锁定的库 |
 | `Office 技能把模型指向内置依赖` | 技能正文让模型调用 `load_workspace_dependencies`，而不是找 PATH 上的 Python |
 | `agent 的 shell 用内置 Python 跑起 Office 库` | 在 agent 作用域里派发 `bash`，跑通 numpy、pandas 与三个 Office 库 |
-| `之后的会话复用已安装的载荷` | 第二个进程再调用时，安装目录没有被重建 |
+| `之后的会话复用已安装的载荷`（macOS 与 Linux）或 `之后的会话仍在原处使用载荷，Harness home 下依旧什么都没建`（Windows） | 第二个进程再调用时：安装目录没有被重建，或 Harness home 下仍然什么都没建 |
 | `基线：…` 四条 | 不带解锁时工具未注册、调用被拒、技能指向用户自己的 Python、没有安装任何东西 |
 | `暂存的载荷没有被写入，也没有变大` | 工具运行期间暂存目录的文件数不变 |
 

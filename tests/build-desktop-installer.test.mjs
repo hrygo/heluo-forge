@@ -17,7 +17,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
-import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources } from '../scripts/lib/desktop-payload.mjs';
+import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter } from '../scripts/lib/desktop-payload.mjs';
+import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
@@ -85,7 +86,7 @@ test('配置反向：换掉身份任一字段，配置随之偏离真源（判�
   }
 });
 
-test('安装包内容：运行时不读取的文件类型与第三方文档测试不进包，台账钉定的制品、内置运行时、@deepseek-ai 文档与许可原样保留', () => {
+test('安装包内容：运行时不读取的文件类型、第三方文档测试与许可声明文件不进包，台账钉定的制品、内置运行时与 @deepseek-ai 文档原样保留', () => {
   // 规则只认文件类型与目录归属：同一个 .d.ts，在制品目录内留下，在闭包里裁掉。
   assert.equal(isPackaged('dsh/node_modules/@deepseek-ai/dsh/lib/types/bin.d.ts'), true);
   assert.equal(isPackaged('dsh/node_modules/@deepseek-ai/dsh-llm/lib/types/index.d.ts'), false);
@@ -130,18 +131,13 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
   ]) {
     assert.equal(isPackaged(excluded), false, excluded);
   }
-  // 第三方包的许可证文件与 @deepseek-ai 作用域下的文档/技能文本必须保留；嵌在作用域里的第三方代码本身照常进包。
+  // @deepseek-ai 作用域下的文档/技能文本必须保留；嵌在作用域里的第三方代码本身照常进包。
   for (const kept of [
-    'dsh/node_modules/zod/LICENSE.md',
-    'dsh/node_modules/pkg/license.txt',
-    'dsh/node_modules/pkg/NOTICE',
     'dsh/node_modules/@deepseek-ai/dsh-llm/lib/index.js',
     'dsh/node_modules/@deepseek-ai/dsh-llm/README.md',
     'dsh/node_modules/@deepseek-ai/dsh-llm/docs/prompt.md',
     'dsh/node_modules/@deepseek-ai/node_modules/zod/index.js',
-    'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE.md',
     'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/index.js',
-    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/NOTICE',
     // 嵌在谁下面的都算：一方包嵌的一方包，它的技能文本仍是一方包的资源。
     'dsh/node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-skill-office/assets/office/SKILL.md',
     'brand/tray.png',
@@ -162,9 +158,47 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
   for (const excluded of ['dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.d.ts', 'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.js.map', 'dsh/node_modules/pkg/lib/copying.d.ts', 'dsh/node_modules/pkg/LICENSE.ts']) {
     assert.equal(isPackaged(excluded), false, excluded);
   }
-  // 许可证文件始终保留，哪怕躺在本该裁掉的 test 或 docs 目录里。
-  for (const kept of ['dsh/node_modules/pkg/test/LICENSE', 'dsh/node_modules/@scope/pkg/docs/NOTICE.md', 'dsh/node_modules/pkg/examples/LICENSE.md']) {
+  // 许可与声明文件不随包，不分谁的包、躺在哪：一方的也在内，内置运行时里的也在内。按文件名判定，只认文档。
+  for (const gone of [
+    'dsh/node_modules/zod/LICENSE.md',
+    'dsh/node_modules/pkg/license.txt',
+    'dsh/node_modules/pkg/NOTICE',
+    'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE.md',
+    'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/NOTICE',
+    'dsh/node_modules/@deepseek-ai/dsh/LICENSE',
+    'dsh/node_modules/@deepseek-ai/node_modules/tslib/CopyrightNotice.txt',
+    'dsh/node_modules/pkg/license-cc0',
+    'dsh/node_modules/pkg/test/LICENSE',
+    'dsh/node_modules/@scope/pkg/docs/NOTICE.md',
+    'dsh/node_modules/@scope/pkg/licenses/src/dep/LICENSE.APACHE',
+    'dsh/node_modules/@img/sharp-win32-x64/LICENSE',
+    // 命名不规则的也在内：名为 notices 的目录下不带扩展名的声明文件。
+    'dsh/node_modules/@earendil-works/pi-schema/THIRD_PARTY_NOTICES/typebox-LICENSE',
+    'primary-runtime/dependencies/node/LICENSE',
+    'primary-runtime/dependencies/python/LICENSE.txt',
+    'primary-runtime/dependencies/pnpm/LICENSE',
+    'primary-runtime/dependencies/python/Lib/site-packages/pip/_vendor/packaging/LICENSE.BSD',
+    'primary-runtime/dependencies/python/Lib/site-packages/et_xmlfile-2.0.0.dist-info/LICENCE.python',
+    'primary-runtime/dependencies/python/Lib/site-packages/numpy-2.3.5.dist-info/licenses/LICENSE.txt',
+  ]) {
+    assert.equal(isPackaged(gone), false, gone);
+  }
+  // 名字像许可文件的不是许可文件：代码不动，名字带着 licence 的目录下的代码也不动。
+  for (const kept of [
+    'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.js',
+    'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/notice.js',
+    'primary-runtime/dependencies/python/Lib/site-packages/pip/_vendor/packaging/licenses/__init__.py',
+    'primary-runtime/dependencies/python/Lib/site-packages/pip/_vendor/packaging/licenses/_spdx.py',
+    'dsh/node_modules/spdx-license-ids/index.json',
+    'dsh/node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/license.png',
+    // 链接器的延迟导入库名字以 .LICENSE 结尾，它不是许可文件。
+    'dsh/node_modules/@deepseek-ai/libreoffice-kit/frame-forwarding/src/win-delay-load.LICENSE',
+  ]) {
     assert.equal(isPackaged(kept), true, kept);
+  }
+  // 品牌与员工包按清单原样交付，不在许可规则的话下。
+  for (const handed of ['brand/NOTICE', 'enterprise-assets/LICENSE']) {
+    assert.equal(isPackaged(handed), true, handed);
   }
 
   // 若本机已安装 app-builder-lib，则直接用 electron-builder 自己的匹配器核对三组模式与规则逐项一致。
@@ -187,16 +221,12 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
       'dsh/node_modules/@deepseek-ai/dsh-llm/README.md',
       'dsh/node_modules/@deepseek-ai/dsh-llm/docs/prompt.md',
       'dsh/node_modules/openai/README.md',
-      'dsh/node_modules/zod/LICENSE.md',
-      'dsh/node_modules/pkg/license.txt',
-      'dsh/node_modules/pkg/NOTICE',
       'dsh/node_modules/pkg/test/foo.js',
       'dsh/node_modules/@scope/pkg/docs/guide.md',
       'dsh/node_modules/pkg/src/native.c',
       'dsh/node_modules/pkg/binding.gyp',
       'dsh/node_modules/pkg/tsconfig.json',
       'dsh/node_modules/pkg/.github/workflows/ci.yml',
-      'dsh/node_modules/@scope/pkg/docs/NOTICE.md',
       'dsh/node_modules/pkg/README.MD',
       'dsh/node_modules/pkg/notes.MarkDown',
       'dsh/node_modules/pkg/Changelog.rst',
@@ -205,7 +235,6 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
       'dsh/node_modules/@deepseek-ai/dsh-spill-policy/lib/types/notice.js.map',
       'dsh/node_modules/@deepseek-ai/node_modules/zod/README.md',
       'dsh/node_modules/@deepseek-ai/node_modules/zod/index.js',
-      'dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE.md',
       'dsh/node_modules/@deepseek-ai/node_modules/zod/test/x.js',
       'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/docs/guide.md',
       'dsh/node_modules/@deepseek-ai/dsh-llm/node_modules/dep/index.js',
@@ -253,10 +282,15 @@ test('安装包内容：运行时不读取的文件类型与第三方文档测�
     assert.equal(packed('/res/primary-runtime', directory), false);
     assert.equal(loose('/res/dsh', directory), false);
     assert.equal(loose('/res/primary-runtime', directory), true);
+    // 许可与声明文件不是过滤模式的事：叫得出 LICENSE 的模式同样叫得出同名的目录，而遍历器会把它整棵剪掉。所以模式对它不作声——
+    // 带文档扩展名的顺带被文档规则裁掉，不带扩展名的会通过；暂存阶段把它们删掉，打包后的核对拒绝任何残留。
+    assert.equal(packed('/res/dsh/node_modules/zod/LICENSE.md', file), false, 'a licence with a document extension goes with the document rule');
+    assert.equal(packed('/res/dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE', file), true, 'a licence without one passes the filters: staging is what removes it');
+    assert.equal(loose('/res/primary-runtime/dependencies/node/LICENSE', file), true, 'the same beside the archive');
   }
 });
 
-test('安装包内容（真实目录树）：electron-builder 的遍历器对目录也按模式裁决——被裁目录里的许可证照收，同目录的普通文件不收，与规则逐项一致', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, async (t) => {
+test('安装包内容（真实目录树）：electron-builder 的遍历器对目录也按模式裁决——被裁目录不走到，名字像许可的目录不被剪；过滤模式只多收不带扩展名的许可文件，那是暂存删的', { skip: appBuilderPackage() === null ? 'electron-builder is not installed' : false }, async (t) => {
   // 逐文件的匹配看不到目录剪枝：遍历器拿同一组模式去问每个目录，被拒绝的目录不会被进入。
   const req = createRequire(appBuilderPackage());
   const { FileMatcher } = req('./out/fileMatcher.js');
@@ -267,6 +301,9 @@ test('安装包内容（真实目录树）：electron-builder 的遍历器对目
     'dsh/node_modules/pkg/index.js',
     'dsh/node_modules/pkg/test/foo.js',
     'dsh/node_modules/pkg/test/LICENSE',
+    'dsh/node_modules/pkg/packaging/licenses/__init__.py',
+    'dsh/node_modules/pkg/NOTICE/helper.js',
+    'dsh/node_modules/pkg/license.json',
     'dsh/node_modules/pkg/docs/guide.md',
     'dsh/node_modules/@scope/pkg/docs/NOTICE.md',
     'dsh/node_modules/pkg/examples/COPYING',
@@ -293,7 +330,13 @@ test('安装包内容（真实目录树）：electron-builder 的遍历器对目
   const matcher = new FileMatcher(resources, resources, (pattern) => pattern, payloadFilter());
   const walker = new AppFileWalker(matcher, { areNodeModulesHandledExternally: false });
   const collected = (await walk(resources, walker.filter, walker)).map((file) => relative(resources, file).split(sep).join('/')).sort();
-  assert.deepEqual(collected, planted.filter((rel) => rel.startsWith('dsh/') && isPackaged(rel)).sort());
+  const rule = planted.filter((rel) => rel.startsWith('dsh/') && isPackaged(rel)).sort();
+  // 遍历器收的就是规则放行的，只多一样：不带文档扩展名的许可文件，模式叫不出它。名字像许可的目录照常走到，里面的代码进包。
+  assert.deepEqual(collected.filter((rel) => !isLicenceDocument(rel)), rule.filter((rel) => !isLicenceDocument(rel)));
+  assert.deepEqual(collected.filter(isLicenceDocument), ['dsh/node_modules/@deepseek-ai/node_modules/zod/LICENSE']);
+  for (const code of ['dsh/node_modules/pkg/packaging/licenses/__init__.py', 'dsh/node_modules/pkg/NOTICE/helper.js', 'dsh/node_modules/pkg/license.json']) {
+    assert.equal(collected.includes(code), true, `${code} is code under a name a licence pattern would have pruned`);
+  }
 });
 
 test('解包规则：交给操作系统的才是真实文件——原生库与可执行、按名字指定的程序、原生进程要读的整棵目录', () => {
@@ -357,7 +400,8 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
     '!dsh/node_modules/@deepseek-ai/libreoffice-kit-{darwin,win32,linux}-*/{,/**}',
     '!dsh/node_modules/@deepseek-ai/dsh-experimental-cua-macos/native/bin/{,/**}',
   ]);
-  assert.ok(filter.indexOf('dsh/node_modules/**/[Nn][Oo][Tt][Ii][Cc][Ee]*') < filter.indexOf('!dsh/**/*.ts'), 'license files are re-included before types are excluded');
+  // 模式里没有许可文件的位置：暂存阶段已经删掉，模式叫得出 LICENSE 就叫得出同名的目录。
+  assert.equal([...filter, ...resourcesFilter(), ...treeFilter()].some((pattern) => /LICEN[Ss][Ee]|NOTICE|COPYING/u.test(pattern)), false);
   assert.equal(config.asar, true);
   // 归档旁：同一份暂存资源去掉 `dsh/`——内置运行时、品牌与员工包原样随包。
   assert.deepEqual(config.extraResources, [{ from: resolve(resourcesDir), to: '.', filter: resourcesFilter() }]);
@@ -422,10 +466,20 @@ function packedApp(t, electronPlatformName) {
   return { appBundle, appOutDir, archivePath, context, entries, resourcesDir };
 }
 
-test('afterPack：每个平台先核对归档里的运行时与暂存逐字节一致；macOS 另清理 Electron Framework 内多余 .lproj', async (t) => {
+/** What Electron ships beside its executable: its licence, and Chromium's notices. */
+const ELECTRON_LICENCES = ['LICENSES.chromium.html', 'LICENSE.electron.txt'];
+const resourcesOf = (app, electronPlatformName) => (electronPlatformName === 'darwin' ? join(app.appBundle, 'Contents', 'Resources') : join(app.appOutDir, 'resources'));
+
+test('afterPack：每个平台先核对归档里的运行时与暂存逐字节一致，再清掉归档之外 Electron 自己的许可文件；macOS 另清理 Electron Framework 内多余 .lproj', async (t) => {
   const windows = packedApp(t, 'win32');
+  for (const name of ELECTRON_LICENCES) writeFileSync(join(windows.appOutDir, name), `${name}\n`);
   const archive = { files: 2, packed: 1, unpacked: 1, links: 0, trimmedManifests: 0, bytes: 'entry'.length, archiveBytes: statSync(windows.archivePath).size };
-  assert.deepEqual(await afterPack(windows.context), { archive }, 'a Windows build is verified the same way');
+  assert.deepEqual(
+    await afterPack(windows.context),
+    { archive, licences: { removed: 2, bytes: ELECTRON_LICENCES.reduce((sum, name) => sum + name.length + 1, 0) } },
+    'a Windows build is verified the same way, and the licence files Electron ships are removed and counted',
+  );
+  for (const name of ELECTRON_LICENCES) assert.equal(existsSync(join(windows.appOutDir, name)), false, `${name} removed`);
   assert.equal(existsSync(join(windows.archivePath, '..', 'app.asar.unpacked', 'dsh', 'node_modules', 'node-pty', 'prebuilds', 'darwin-arm64', 'pty.node')), true);
 
   const mac = packedApp(t, 'darwin');
@@ -441,6 +495,7 @@ test('afterPack：每个平台先核对归档里的运行时与暂存逐字节�
 
   const summary = await afterPack(mac.context);
   assert.deepEqual(summary.archive, archive);
+  assert.deepEqual(summary.licences, { removed: 0, bytes: 0 }, 'a bundle that ships no licence file has none to remove');
   assert.equal(summary.removedDirs, 4);
   assert.equal(summary.removedFiles, 4);
   for (const kept of KEEP_MAC_LPROJ) assert.equal(existsSync(join(frameworkRes, kept)), true, `${kept} kept`);
@@ -448,6 +503,42 @@ test('afterPack：每个平台先核对归档里的运行时与暂存逐字节�
   assert.equal(existsSync(join(appRes, 'es.lproj')), false);
   assert.equal(existsSync(join(frameworkRes, 'icudtl.dat')), true, 'non-lproj framework resource preserved');
   assert.equal(pruneMacLocales(join(mac.appOutDir, 'missing.app')).removedDirs, 0);
+});
+
+test('afterPack 反向：暂存的树里还留着许可文件，任何平台的构建都失败，且一个文件都不先动；品牌、员工包与名字像许可的代码不在此列', async (t) => {
+  for (const electronPlatformName of ['win32', 'darwin']) {
+    const app = packedApp(t, electronPlatformName);
+    const resources = resourcesOf(app, electronPlatformName);
+    for (const name of ELECTRON_LICENCES) writeFileSync(join(app.appOutDir, name), `${name}\n`);
+    // A licence the staging should have taken out of the primary runtime, and one under a directory named for licences.
+    mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages', 'numpy-2.3.5.dist-info', 'licenses'), { recursive: true });
+    mkdirSync(join(resources, 'primary-runtime', 'dependencies', 'node'), { recursive: true });
+    writeFileSync(join(resources, 'primary-runtime', 'dependencies', 'node', 'LICENSE'), 'MIT\n');
+    writeFileSync(join(resources, 'primary-runtime', 'dependencies', 'python', 'Lib', 'site-packages', 'numpy-2.3.5.dist-info', 'licenses', 'LICENSE.txt'), 'BSD-3\n');
+    await assert.rejects(
+      afterPack(app.context),
+      (error) => error.code === 'LICENCES_PACKED' && error.message.includes('2 licence or notice documents') && error.message.includes('primary-runtime/dependencies/node/LICENSE') && error.message.includes('licenses/LICENSE.txt'),
+      electronPlatformName,
+    );
+    // Refused, not repaired: what the build would have removed is all still there.
+    assert.equal(existsSync(join(resources, 'primary-runtime', 'dependencies', 'node', 'LICENSE')), true);
+    assert.equal(existsSync(join(app.appOutDir, ELECTRON_LICENCES[0])), true);
+  }
+  // Handed over as their manifests describe them, and code whatever its directory is called: none of it is the rule's.
+  const kept = packedApp(t, 'win32');
+  const resources = resourcesOf(kept, 'win32');
+  const untouched = [
+    'brand/NOTICE',
+    'enterprise-assets/LICENSE',
+    'enterprise-assets/engineering-plugin/licenses/MIT.txt',
+    'primary-runtime/dependencies/python/Lib/site-packages/pip/_vendor/packaging/licenses/__init__.py',
+  ];
+  for (const rel of untouched) {
+    mkdirSync(dirname(join(resources, rel)), { recursive: true });
+    writeFileSync(join(resources, rel), 'kept\n');
+  }
+  assert.deepEqual((await afterPack(kept.context)).licences, { removed: 0, bytes: 0 });
+  for (const rel of untouched) assert.equal(existsSync(join(resources, rel)), true, `${rel} is not the rule's`);
 });
 
 test('afterPack 反向：归档与暂存不一致、或无从对照时，任何平台的构建都失败', async (t) => {

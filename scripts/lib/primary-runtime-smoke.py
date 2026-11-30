@@ -10,14 +10,37 @@ import csv
 import importlib.metadata
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 # The distributions whose upstream test suites the staging removes.
 PRUNED = {"numpy", "pandas"}
+# What the Windows interpreter carries and the payload leaves out as single files, under `DLLs/`.
+PRUNED_DLLS = (
+    "_ctypes_test.pyd",
+    "_testbuffer.pyd",
+    "_testcapi.pyd",
+    "_testclinic.pyd",
+    "_testconsole.pyd",
+    "_testimportmultiple.pyd",
+    "_testinternalcapi.pyd",
+    "_testmultiphase.pyd",
+    "_testsinglephase.pyd",
+    "_tkinter.pyd",
+    "tcl86t.dll",
+    "tk86t.dll",
+)
+# What the archive check imports to see it at work: the modules a script written against the payload's libraries commonly reaches.
+ARCHIVE_MODULES = (
+    "argparse", "asyncio", "cProfile", "ctypes", "doctest", "email", "email.mime", "http.client", "inspect", "json",
+    "logging", "logging.handlers", "multiprocessing", "pdb", "pstats", "pydoc", "shelve", "ssl", "sqlite3", "tomllib",
+    "traceback", "unittest", "urllib.request", "venv", "xml.etree.ElementTree", "xmlrpc.client", "zipfile",
+)
 
 
 def normalized(name):
@@ -101,8 +124,9 @@ def check_libraries():
 
 
 def check_pruned():
-    """On Windows the interpreter carries no Tcl/Tk and none of the modules that only serve it: the staging left them out,
-    and everything above ran without them. Elsewhere the payload is staged as upstream lays it out."""
+    """On Windows the interpreter carries no Tcl/Tk and none of the modules that only serve it, and none of CPython's
+    own test extensions: the staging left them out, and everything above ran without them. Elsewhere the payload is
+    staged as upstream lays it out."""
     import importlib.util
 
     if sys.platform != "win32":
@@ -110,8 +134,55 @@ def check_pruned():
     root = Path(sys.executable).parent
     for name in ("tcl", "include", "libs"):
         assert not (root / name).exists(), root / name
+    for name in PRUNED_DLLS:
+        assert not (root / "DLLs" / name).exists(), name
     for name in ("tkinter", "idlelib", "lib2to3", "turtledemo"):
         assert importlib.util.find_spec(name) is None, name
+
+
+def check_stdlib_archive():
+    """When the standard library was packed, the imports come from the archive, with bytecode that no time zone finds stale.
+
+    A payload staged without the archive runs loose, and there is nothing to check.
+    """
+    import importlib.util
+
+    archives = [entry for entry in sys.path if entry.endswith(".zip") and os.path.isfile(entry)]
+    if not archives:
+        return
+    assert len(archives) == 1, archives
+    archive = archives[0]
+    for name in ("argparse", "email", "json", "logging", "sqlite3", "zipfile"):
+        module = importlib.import_module(name)
+        assert module.__file__ is not None and module.__file__.startswith(archive), (name, module.__file__)
+    with zipfile.ZipFile(archive) as packed:
+        names = set(packed.namelist())
+        bytecode = 0
+        for name in names:
+            if not name.endswith(".pyc"):
+                continue
+            bytecode += 1
+            header = packed.read(name)[:16]
+            # The interpreter's own bytecode, validated by the source's hash and not by a timestamp.
+            assert header[:4] == importlib.util.MAGIC_NUMBER, name
+            assert int.from_bytes(header[4:8], "little") & 0b11 == 0b01, name
+            assert name[:-1] in names, name
+    assert bytecode > 0, archive
+    # An archive records local time, and a timestamp read in another zone is stale: then every process compiles every
+    # module again. Run under a zone of the payload's users and under UTC, and no module may be found stale in either.
+    for zone in ("Asia/Shanghai", "UTC"):
+        child = subprocess.run(
+            [sys.executable, "-I", "-B", "-v", "-c", "import " + ", ".join(ARCHIVE_MODULES)],
+            env=dict(os.environ, TZ=zone),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert child.returncode == 0, (zone, child.stderr[-2000:])
+        # A module found stale says so; a module taken from the archive is logged with a zipimporter as its finder.
+        assert "bytecode is stale" not in child.stderr, zone
+        assert child.stderr.count("<zipimporter object") >= len(ARCHIVE_MODULES) // 2, zone
 
 
 def check_documents(root):
@@ -181,6 +252,7 @@ def main():
     check_interpreters(Path(sys.executable))
     check_libraries()
     check_pruned()
+    check_stdlib_archive()
     with tempfile.TemporaryDirectory(prefix="heluo office smoke-") as directory:
         check_documents(Path(directory))
     print("primary runtime smoke passed")
