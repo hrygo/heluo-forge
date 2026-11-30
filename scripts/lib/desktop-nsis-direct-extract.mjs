@@ -75,13 +75,16 @@ export class InstallerLayoutError extends Error {
 
 const occurrences = (text, part) => text.split(part).length - 1;
 
-/** `text` with its one `before` replaced by `after`; anything but exactly one is a template this change is not anchored to. */
+/**
+ * `text` with its one `before` replaced by `after`; anything but exactly one is a template this change is
+ * not anchored to. `after` is passed as a function: it carries paths, and a `$` in a path is not a marker.
+ */
 function replaceOnce(text, before, after, where) {
   const found = occurrences(text, before);
   if (found !== 1) {
     throw new TemplateChangedError(`${where}: expected exactly one ${JSON.stringify(before)}, found ${found}; electron-builder's NSIS templates changed, and the installer's extraction is no longer redirected`);
   }
-  return text.replace(before, after);
+  return text.replace(before, () => after);
 }
 
 /**
