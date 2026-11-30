@@ -20,7 +20,7 @@
   "status": {
     "loading": "Loading DOP Workbench...",
     "configMissingTitle": "DOP Base URL Required",
-    "configMissingDesc": "Set HELUO_DOP_BASE_URL or save your DOP service URL (apiBaseUrl) in Connection Settings below.",
+    "configMissingDesc": "Set FORGE_DEVOPS_DOP_ENDPOINT or save your DOP service URL (apiBaseUrl) in Connection Settings below.",
     "unauthorizedTitle": "Sign-In Required",
     "unauthorizedDesc": "Please sign in under Settings → Enterprise Account (IAM), then click Refresh Status.",
     "unauthorizedSignInGuide": "Open Settings → Enterprise Account to complete corporate sign-in, then click Refresh Status.",

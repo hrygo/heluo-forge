@@ -17,7 +17,7 @@
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
 | 模块状态 | 可用（一期分层重整：`src/shared/` 基础设施 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.6` 前端视图注册表，6 个只读工具、可视化连接配置与实测外链闭环；含隔离候选 DSH 实测，待基线实机与内网 DOP 平台验收） |
 
-> 编制依据：基于 [总体架构](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 及 [工作台数据与模拟契约](../../contracts/devops-workbench-contract.md) 起草；2026-11-26 根据内网 DOP 前端逆向与 34 份实测样本确认 19 条真实 HTTP 接口、统一基准域分发、DOP/RMP 双轨鉴权及取消分队下拉框，并按仓库零内置 Mock 规范定版（外网独立挡板位于 `scripts/probe/mock-dop-server.mjs`）；2026-11-27 吸收内网补充语料完成 P0-1~P0-5 外链真实路由、纯数组公告、迭代路径 `/asd/api/sprint/<sprintId>/issue/list` 与 ITSM 换票 `/odo/api/online/process/url` 对齐，并收口为纯企业 IAM 认证、面向需求/项目/研发/测试/效能全流程的「DOP 工作台」、三层内网快速切换（本机覆写 > 包配置 > `HELUO_DOP_BASE_URL` / `FORGE_DEVOPS_DOP_ENDPOINT`）与 `docs/DETAIL.zh.md` 详情文档。
+> 编制依据：基于 [总体架构](../../architecture/platform-architecture.md)、[需求与场景基线](../../requirements/requirements-baseline.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) 及 [工作台数据与模拟契约](../../contracts/devops-workbench-contract.md) 起草；结合内网 DOP 前端逆向与 HTTP 探针样本确认真实 HTTP 接口、统一基准域分发、DOP/RMP 双轨鉴权及取消分队下拉框，并按仓库零内置 Mock 规范定版（外网独立挡板位于 `scripts/probe/mock-dop-server.mjs`）；对齐 P0-1~P0-5 外链与三大进展板精准跳转路由、纯数组公告、迭代路径 `/asd/api/sprint/<sprintId>/issue/list` 与 ITSM 换票 `/odo/api/online/process/url`，并收口为纯企业 IAM 认证、面向全流程的「DOP 工作台」、三层内网快速切换（本机覆写 > 包配置 > 复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`）与 `docs/DETAIL.zh.md` 详情文档。
 >
 > 关联文档：[总体架构](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展规范](../../engineering/sqlite-storage-conventions.md)、[工作台数据与模拟契约](../../contracts/devops-workbench-contract.md)、[DevOps 插件设计](forge-devops.md)、[企业研发套件设计](forge-engineering.md)。
 
@@ -79,7 +79,7 @@
 | `src/shared/session-runtime.mjs` | 核心运行时与会话状态轴（P2） | 唯一持有配置、端点诊断、IAM 无参 `getAccessToken()` 解析、`myProfile` 白名单缓存、`AbortController` 跟踪、偏好读写与变更/卸载钩子的核心模块；绝不反向导入任何 `domains/*` |
 | `src/shared/dop-client.mjs` | DOP 域通用裸头客户端 | 封装 `/uam\|asd\|ppm\|bpm\|odo\|tmp/api/**` 通用 `requestDop()` 与 `myProfile` 白名单投影：注入裸 `Authorization` 头（无 `Bearer `）、处理 HTTP `403 Access Denied` 刷新重试 1 次、拦截 HTML/JSON 漂移 |
 | `src/shared/rmp-sso.mjs` | RMP 域 SSO 与通用客户端 | 面向 `/rdp/vpgatway/**`：调用 `/sso` 取 302 `_tk` 并按用户隔离缓存（TTL ≤ 11.5h）、注入 `Authorization: Bearer <_tk>`、支持 `x-www-form-urlencoded` 传参、`401` 重换 1 次，并暴露 `request()` 供新域扩展 |
-| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与 3 层环境变量解析（`HELUO_DOP_BASE_URL` / `FORGE_DEVOPS_DOP_ENDPOINT` / `HELUO_DOP_TIMEOUT_MS`）、2 个非敏参数本地持久化、`rolePreset`/布局偏好存储（禁分队字段）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
+| `src/shared/{config,runtime-config,preferences,errors,cli-bridge,url-safety,prompt-utils,tool-helpers}.mjs` | 公共底座基元 | 配置校验与统一环境变量解析（复用 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`）、2 个非敏参数本地持久化、`rolePreset`/布局偏好存储（禁分队字段）、统一错误信封、`cliBridge` 公开复用、HTML 清洗与 UTF-8 16 KiB 安全裁剪 |
 | `src/domains/overview/` | 总览业务域（5 模块） | `api.mjs` / `links.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：聚合顶部 7 路并发待办、三大进展板（含分路超时降级与 Last-Request-Wins 去抖）、`/summary`、`/itsm/open-url` 与 `forge_workbench_todo_summary` |
 | `src/domains/requirement/` | 需求业务域（6 模块，二期标准样板） | `api.mjs` / `links.mjs` / `prompts.mjs` / `service.mjs` / `routes.mjs` / `tools.mjs`：封装我的需求/故事列表、RMP 文档检索与大纲正文读取、4 类需求/故事提示词模板、`/requirements` & `/rmp/*` 路由与 5 个只读模型工具 |
 
@@ -90,9 +90,9 @@
 | 配置项 | 类型 | 默认值 | 必填 | 说明 |
 |---|---|---|---|---|
 | `enabled` | `boolean` | `true` | 否 | 控制工作台插件是否向左侧动作槽位与右侧多页签栏注册入口 |
-| `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `HELUO_DOP_BASE_URL` / `FORGE_DEVOPS_DOP_ENDPOINT`」生效，均缺失则 Fail-Closed 不发起请求 |
+| `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`」生效，均缺失则 Fail-Closed 不发起请求 |
 | `authMode` | `'iam'` | `'iam'` | 否 | 统一企业认证模式：固定为 `'iam'`（自动复用 `@heluo/forge-iam` 会话），拒绝 `credential`/`mock` 模式 |
-| `requestTimeoutMs` | `number` | `10000` | 否 | 单次上游 HTTP API 请求上限毫秒数（1,000–60,000），可用 `HELUO_DOP_TIMEOUT_MS` 覆盖 |
+| `requestTimeoutMs` | `number` | `10000` | 否 | 单次上游 HTTP API 请求上限毫秒数（1,000–60,000），可复用 `FORGE_DEVOPS_TIMEOUT_MS` 覆盖 |
 
 视觉防混淆提示（非开关）：当 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost` 时，`/bootstrap` 响应向前端透出 `isLoopbackEndpoint: true`，UI 顶栏据此渲染只读徽标「当前连接本地联调端点」，不改变插件任何数据请求逻辑。
 
@@ -227,7 +227,7 @@ flowchart TD
 
 1. **包与入口约定**：包名 `@heluo/forge-devops-workbench`，目录 `packages/forge-devops-workbench/`，声明 `"private": true` 与 `"engines": { "dsh": "..." }`；`peerDependencies` 仅可按宿主规范将 `react` 声明为可选对等依赖，禁止将 `@deepseek-ai/dsh` 打入依赖闭包或运行 `install` 生命周期脚本。
 2. **产物严格隔离**：发布 tarball 仅包含 `package.json`、`README.md`、`client.js`、`src/**/*.mjs`（含 `src/shared/*` 与 `src/domains/*`）、`locale/*.json` 与可选补丁层/说明文档；`scripts/probe/` 下的独立挡板与脱敏夹具、`test/` 与 `node_modules/@deepseek-ai/` 均被 `auditTarball` 物理阻断进入发布包。
-3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `HELUO_DOP_BASE_URL` / `FORGE_DEVOPS_DOP_ENDPOINT`」三层内网快速切换，企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
+3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`」三层内网快速切换，企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
 4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-devops`、`@heluo/forge-gitee` 与 `@heluo/forge-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
 5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
 
