@@ -11,4 +11,4 @@
 - 认证方式统一自动复用「企业账号（IAM）」。公版默认不含企业内网域名，切换内网环境支持三种快捷方式（优先级由高到低）：
   1. 在插件详情页下方「连接配置」或工作台右上角「⚙ 定制 → 连接设置」填写 `apiBaseUrl`（示例 `https://dop.corp.example`）并保存热生效；
   2. 由企业私版发布配置直接注入 `apiBaseUrl`；
-  3. 设置系统环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`（直接复用 `@heluo/forge-devops` 的端点配置；超时可复用 `FORGE_DEVOPS_TIMEOUT_MS`），重启后自动生效。若配置不带 `bg` 后缀的多段域名（如 `https://devops.corp.example`），插件会自动并发探测原域名与首段追加 `bg` 后缀的办公网变体（如 `https://devopsbg.corp.example`），并锁定最先返回 HTTP `200` 的连通地址。
+  3. 设置系统环境变量 `HELUO_DOP_BASE_URL`（同时兼容复用 `@heluo/forge-devops` 的 `FORGE_DEVOPS_DOP_ENDPOINT`，超时可复用 `FORGE_DEVOPS_TIMEOUT_MS`），重启后自动生效。若配置具备独立企业父域且首段不以 `bg` 结尾的多级域名（如 `https://devops.corp.example` 或 `https://devops.org.com.cn`），插件会自动并发探测原域名与首段追加 `bg` 后缀的同父域办公网变体（如 `https://devopsbg.corp.example`），并锁定最先返回 HTTP `200` 的已授权连通地址；当刷新时均未返回 `200` 则安全回退回显式配置原地址而不缓存未匹配结果。

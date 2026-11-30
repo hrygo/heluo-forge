@@ -11,12 +11,18 @@ import { validateConfigResult } from './config.mjs';
 const DEFAULT_PROBE_TIMEOUT_MS = 4000;
 const MIN_PROBE_TIMEOUT_MS = 1000;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
+const TWO_LABEL_PUBLIC_SUFFIX_RE = /^(?:com|net|org|gov|edu|ac|mil)\.[a-z]{2}$|^co\.(?:uk|jp|kr|nz|za|id|il|th)$|^(?:org|gov|ac|ltd|plc)\.uk$/u;
 
 function isNonDerivableHost(hostname) {
   const lower = String(hostname ?? '').toLowerCase();
   if (!lower) return true;
   if (lower === 'localhost' || lower.includes(':') || IPV4_RE.test(lower)) return true;
-  return !lower.includes('.');
+  const labels = lower.split('.').filter(Boolean);
+  // 禁止仅两段域名（如 corp.example）跨注册父域派生；若末两段为公共二级后缀（如 com.cn），至少要求 4 段（sub.org.com.cn）
+  if (labels.length < 3) return true;
+  const lastTwo = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`;
+  if (TWO_LABEL_PUBLIC_SUFFIX_RE.test(lastTwo) && labels.length < 4) return true;
+  return false;
 }
 
 function normalizeUrlBase(urlString) {
@@ -25,9 +31,21 @@ function normalizeUrlBase(urlString) {
   return 'value' in res ? res.value.apiBaseUrl : '';
 }
 
+function normalizeOrigin(urlString) {
+  const clean = normalizeUrlBase(urlString);
+  if (!clean) return '';
+  try {
+    return new URL(clean).origin;
+  } catch {
+    return '';
+  }
+}
+
 /**
- * 若 baseUrl 为多段域名且首段子域名不以 `bg` 结尾，在首个 `.` 前追加 `bg` 后缀生成办公网候选地址。
+ * 若 baseUrl 具备独立企业父域（普通后缀 ≥ 3 段、公共二级后缀 ≥ 4 段）且首段子域名不以 `bg` 结尾，
+ * 在首个 `.` 前追加 `bg` 后缀生成同父域办公网候选地址。
  * 示例：`https://devops.corp.example` -> `https://devopsbg.corp.example`。
+ * 拒绝：`https://corp.example` 或 `https://org.com.cn`（防止改变可注册父域）。
  *
  * @param {string} baseUrl
  * @returns {string} 派生的 bg 域名 URL；不满足条件返回空串
@@ -47,10 +65,48 @@ export function deriveBgVariantUrl(baseUrl) {
 
     const variant = new URL(clean);
     variant.hostname = `${firstLabel}bg${rest}`;
-    return normalizeUrlBase(variant.toString());
+    const normalized = normalizeUrlBase(variant.toString());
+    if (!normalized) return '';
+    // 二次校验同协议、同端口且去掉首段后的企业父域未改变
+    const variantParsed = new URL(normalized);
+    if (variantParsed.protocol !== parsed.protocol || variantParsed.port !== parsed.port) return '';
+    if (variantParsed.hostname.slice(variantParsed.hostname.indexOf('.')) !== rest.toLowerCase()) return '';
+    return normalized;
   } catch {
     return '';
   }
+}
+
+/**
+ * 校验目标端点是否被允许接收当前会话的 IAM 凭据：
+ * - 若显式提供 `allowedOrigins`（企业策略批准来源清单），仅精确匹配白名单中的 `origin`；
+ * - 否则仅允许显式配置的 `baseUrl` 本身，或其满足同父域/同协议/同端口规则的唯一 `+bg` 派生 `origin`。
+ *
+ * @param {string} baseUrl
+ * @param {string} candidateUrl
+ * @param {{ allowedOrigins?: Iterable<string> | null }} [options]
+ * @returns {boolean}
+ */
+export function isAuthorizedAuthTarget(baseUrl, candidateUrl, options = {}) {
+  const cleanBase = normalizeUrlBase(baseUrl);
+  const candidateOrigin = normalizeOrigin(candidateUrl);
+  if (!cleanBase || !candidateOrigin) return false;
+
+  const { allowedOrigins = null } = options;
+  if (allowedOrigins !== null && allowedOrigins !== undefined) {
+    const allowedSet = new Set();
+    for (const item of allowedOrigins) {
+      const org = normalizeOrigin(item);
+      if (org) allowedSet.add(org);
+    }
+    return allowedSet.has(candidateOrigin);
+  }
+
+  const baseOrigin = normalizeOrigin(cleanBase);
+  if (candidateOrigin === baseOrigin) return true;
+  const bgUrl = deriveBgVariantUrl(cleanBase);
+  const bgOrigin = bgUrl ? normalizeOrigin(bgUrl) : '';
+  return Boolean(bgOrigin && candidateOrigin === bgOrigin);
 }
 
 /**
@@ -85,7 +141,17 @@ export async function raceEndpoint200(candidates, options = {}) {
     timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
     signal: outerSignal,
     probePath = '/',
+    allowedOrigins = null,
   } = options;
+
+  let allowedOriginSet = null;
+  if (allowedOrigins !== null && allowedOrigins !== undefined) {
+    allowedOriginSet = new Set();
+    for (const item of allowedOrigins) {
+      const org = normalizeOrigin(item);
+      if (org) allowedOriginSet.add(org);
+    }
+  }
 
   if (list.length === 1 || typeof fetchImpl !== 'function') {
     return { resolvedUrl: list[0], probed: false, matched: false };
@@ -130,6 +196,9 @@ export async function raceEndpoint200(candidates, options = {}) {
     const status = Number(res?.status ?? 0);
     await res?.body?.cancel?.().catch?.(() => {});
     if (status === 200) {
+      if (allowedOriginSet && !allowedOriginSet.has(normalizeOrigin(candidate))) {
+        throw new Error(`Probe unauthorized candidate ${candidate}`);
+      }
       return candidate;
     }
     throw new Error(`Probe non-200 status (${status}) for ${candidate}`);

@@ -9,7 +9,7 @@
  */
 import { isLoopbackUrl, PLACEHOLDER_API_BASE_URL, validateConfig } from './config.mjs';
 import { createDopClient } from './dop-client.mjs';
-import { deriveEndpointCandidates, raceEndpoint200 } from './endpoint-resolver.mjs';
+import { deriveEndpointCandidates, isAuthorizedAuthTarget, raceEndpoint200 } from './endpoint-resolver.mjs';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from './errors.mjs';
 import { createPreferencesStore, DEFAULT_PREFERENCES } from './preferences.mjs';
 import { createRmpClient } from './rmp-sso.mjs';
@@ -38,6 +38,8 @@ export function createSessionRuntime(options) {
     envConfig = null,
     cliBridge = null,
     buildPortalLinks = () => Object.freeze({}),
+    allowedEndpointOrigins = null,
+    endpointRaceImpl = raceEndpoint200,
     fetchImpl = globalThis.fetch,
     now = Date.now,
     logger,
@@ -209,12 +211,25 @@ export function createSessionRuntime(options) {
     rebuildClientsForEndpoint(config.apiBaseUrl, { notifyConfigListeners: true });
   }
 
+  function authorizedCandidatesFor(baseUrl) {
+    return deriveEndpointCandidates(baseUrl).filter((candidate) => (
+      isAuthorizedAuthTarget(baseUrl, candidate, { allowedOrigins: allowedEndpointOrigins })
+    ));
+  }
+
   async function ensureResolvedEndpoint({ refresh = false, signal } = {}) {
     if (disposed || !config.enabled || !config.apiBaseUrl) {
       return '';
     }
-    const candidates = deriveEndpointCandidates(config.apiBaseUrl);
+    const candidates = authorizedCandidatesFor(config.apiBaseUrl);
     if (candidates.length <= 1) {
+      // 确保未获派生授权（或仅有单一合法源）时回落原配置地址，不滞留旧派生客户端
+      if (resolvedApiBaseUrl && !isAuthorizedAuthTarget(config.apiBaseUrl, resolvedApiBaseUrl, { allowedOrigins: allowedEndpointOrigins })) {
+        resolvedApiBaseUrl = '';
+      }
+      if (effectiveApiBaseUrl !== config.apiBaseUrl && !isAuthorizedAuthTarget(config.apiBaseUrl, effectiveApiBaseUrl, { allowedOrigins: allowedEndpointOrigins })) {
+        rebuildClientsForEndpoint(config.apiBaseUrl);
+      }
       return effectiveApiBaseUrl;
     }
 
@@ -233,19 +248,40 @@ export function createSessionRuntime(options) {
 
     const myGeneration = endpointResolveGeneration;
     const flight = (async () => {
-      const outcome = await raceEndpoint200(candidates, {
+      const outcome = await endpointRaceImpl(candidates, {
         fetchImpl,
         timeoutMs: config.requestTimeoutMs,
         signal,
+        allowedOrigins: allowedEndpointOrigins,
       });
       if (disposed || myGeneration !== endpointResolveGeneration) {
         return effectiveApiBaseUrl;
       }
-      if (outcome.matched && outcome.resolvedUrl) {
+      if (
+        outcome.matched
+        && outcome.resolvedUrl
+        && isAuthorizedAuthTarget(config.apiBaseUrl, outcome.resolvedUrl, { allowedOrigins: allowedEndpointOrigins })
+      ) {
         resolvedApiBaseUrl = outcome.resolvedUrl;
         if (outcome.resolvedUrl !== effectiveApiBaseUrl) {
           rebuildClientsForEndpoint(outcome.resolvedUrl);
-          logger?.('workbench.endpoint.resolved', { switchedToBg: true, endpointKind });
+          logger?.('workbench.endpoint.resolved', {
+            switchedToBg: outcome.resolvedUrl !== config.apiBaseUrl,
+            endpointKind,
+          });
+        }
+      } else {
+        // 探测全败或命中未授权来源时：绝不缓存未匹配结果，并立即恢复回显式原地址与客户端/外链
+        resolvedApiBaseUrl = '';
+        if (outcome.matched && outcome.resolvedUrl) {
+          logger?.('workbench.endpoint.unauthorized_rejected', { endpointKind });
+        }
+        if (effectiveApiBaseUrl !== config.apiBaseUrl) {
+          rebuildClientsForEndpoint(config.apiBaseUrl);
+          logger?.('workbench.endpoint.fallback', {
+            reason: outcome.matched ? 'unauthorized' : 'probe_unmatched',
+            endpointKind,
+          });
         }
       }
       return effectiveApiBaseUrl;
@@ -273,7 +309,7 @@ export function createSessionRuntime(options) {
         requestTimeoutMs: config.requestTimeoutMs,
       },
       effectiveApiBaseUrl,
-      candidateEndpoints: deriveEndpointCandidates(config.apiBaseUrl),
+      candidateEndpoints: authorizedCandidatesFor(config.apiBaseUrl),
       placeholderApiBaseUrl: PLACEHOLDER_API_BASE_URL,
       configSource,
       inheritedSource,
