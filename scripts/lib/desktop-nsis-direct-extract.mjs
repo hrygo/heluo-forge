@@ -1,69 +1,40 @@
 /**
  * The NSIS installer extracts its application package straight into the
- * installation directory, each file written once.
+ * installation directory using 7za.exe, each file written once.
  *
  * electron-builder 26's stock installer extracts the package into a directory
  * under the plugins directory (`%TEMP%`) first, then copies every file from
  * there into the installation directory, so that an app holding its files does
  * not end up half overwritten. For an app of thousands of files that writes
- * each file twice and deletes it once. The stock macro's own last resort
- * extracts straight into the output directory, as every installer before 26
- * did; upstream's desktop installer replaces the same macro for a directory it
- * renames into place.
- *
- * What the plugin reports: nothing. `Nsis7z::Extract` takes the archive path
- * off the stack, extracts into the output directory and discards the result of
- * the extraction: it pushes nothing onto the stack and sets no error flag (its
- * `Extract` ignores what `DoExtract` returns; the stock macro relies on that
- * when it pops, after the call, the output directory it pushed before it). So
- * there is no plugin result to read. The error flag is read the way the stock
- * macro reads it, and the outcome is what tells:
- *
- *   - the application's executable and the archive its code lives in are on disk;
- *   - the installation directory holds at least as many files as the package
- *     does. The count is read off the archive electron-builder hands the
- *     installer, from 7-Zip's own listing of it, when the script is assembled,
- *     and written into the script as a constant. It is the archive that is
- *     counted, not the application directory it was packed from: electron-builder
- *     leaves files of already compressed formats (video, by a default list) out
- *     of the archive and writes them after the extraction, so that a complete
- *     extraction would fall short of the directory's count. Compared from below,
- *     never for equality: a complete extraction always reaches it, and whatever
- *     else lies in the directory (a previous installation, the installer's own
- *     files, an empty directory, which the count reads as a file) can only add
- *     to the count. An extraction that stops half way into an installation
- *     directory that did not already hold as much is caught this way; one that
- *     stops half way over a previous installation is not, as it is not by the
- *     stock flow. Nothing but the count is compared: a file written short is
- *     not detected.
+ * each file twice and deletes it once. Moreover, the stock `Nsis7z::Extract`
+ * plugin is single-threaded, pumps UI callbacks per file, and discards its
+ * return code without setting the error flag.
  *
  * This module is preloaded into the electron-builder process
  * (`node --import <this file> <electron-builder> …`) by
  * `scripts/build-desktop-installer.mjs`, for the Windows target only. It wraps
- * the method that packs the application into its archive, to know which archive
- * the installer embeds, and the one that assembles the NSIS script, where it
- * swaps the stock `installSection.nsh` for a copy with the extraction macro
- * redefined. Nothing else of electron-builder's is touched.
+ * `NsisTarget.prototype.computeFinalScript`, swapping the stock
+ * `installSection.nsh` for a copy whose `extractUsing7za` macro embeds
+ * electron-builder's own `7za.exe` into `$PLUGINSDIR\heluo-7za.exe` and runs
+ * it via `nsExec::ExecToStack` straight into `$INSTDIR`, checking the process
+ * exit code and verifying that the application executable and `resources/app.asar`
+ * are on disk. Nothing else of electron-builder's is touched.
  *
  * Fail-closed: the stock templates must carry the lines this change is anchored
  * to, each exactly once — an electron-builder whose templates changed fails the
- * build here, instead of quietly installing the old way — the script has to be
- * assembled for exactly the one application directory whose archive was
- * counted, and the build reads a receipt this module writes when it made the substitution.
+ * build here, instead of quietly installing the old way — and the build reads
+ * a receipt this module writes when it made the substitution.
  */
-import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
-
-const run = promisify(execFile);
 
 /** The receipt's schema: what the build reads back says the extraction was redirected in a script electron-builder assembled. */
 export const RECEIPT_SCHEMA = 'heluo-nsis-direct-extract/1';
 /** The environment variable that arms the preload: the path of the receipt to write. */
 export const RECEIPT_VARIABLE = 'HELUO_NSIS_DIRECT_EXTRACT';
 const PATCHED = Symbol.for('heluo.forge.desktop.nsisDirectExtract');
+const SELF_COPY_LINE = '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"';
 
 /** Thrown when the stock templates are not what this change is anchored to. */
 export class TemplateChangedError extends Error {
@@ -74,7 +45,7 @@ export class TemplateChangedError extends Error {
   }
 }
 
-/** Thrown when electron-builder assembles the installer for anything but the one application directory whose files are compared. */
+/** Thrown when the 7-Zip binary required by the installer cannot be resolved. */
 export class InstallerLayoutError extends Error {
   constructor(message) {
     super(message);
@@ -98,38 +69,41 @@ function replaceOnce(text, before, after, where) {
 }
 
 /**
- * The section refuses to compile without the package's file count. NSIS takes a
+ * The section refuses to compile without the 7-Zip binary path. NSIS takes a
  * constant that was never defined for an empty one and warns, which would make
- * the comparison in the macro always false: a script that lacks the count would
- * install without the check instead of failing.
+ * `File` fail or embed nothing.
  *
- * @returns {string} NSIS source, for the front of the macro that compares
+ * @returns {string}[] NSIS source, for the front of the macro
  */
-export function countGuard() {
-  return ['!ifndef HELUO_ARCHIVE_FILES', "  !error The package's file count (HELUO_ARCHIVE_FILES) is not defined: the extraction could not be checked for completeness", '!endif'];
+export function sevenZipGuard() {
+  return ['!ifndef HELUO_SEVENZIP_PATH', '  !error "7-Zip binary (HELUO_SEVENZIP_PATH) is not defined: the installer cannot extract the package"', '!endif'];
 }
 
 /**
- * The stock extraction macro, redefined: the package goes straight into the
- * installation directory, and what it holds is counted afterwards.
+ * The stock extraction macro, redefined: embeds `7za.exe` into `$PLUGINSDIR`
+ * and extracts the package straight into `$INSTDIR` via `nsExec::ExecToStack`,
+ * checking both the 7-Zip exit code and that key files are on disk.
  *
- * Needs `${HELUO_ARCHIVE_FILES}`, the package's file count, defined before the
- * section that expands it — it refuses to compile without it — and
- * `heluoCountFiles` (`countFilesScript`), defined anywhere in the script.
+ * Needs `${HELUO_SEVENZIP_PATH}` defined before the section that expands it.
  *
  * @returns {string} NSIS source, to be placed where the stock macro is already defined
  */
 export function directExtractMacro() {
   return [
-    ...countGuard(),
-    '; Each file is written once: straight into the installation directory, not extracted under the plugins directory and copied from there.',
-    '; The plugin reports nothing, so there is no result to read: the error flag is read as the stock macro reads it, and the outcome is what is checked.',
+    ...sevenZipGuard(),
+    '; Each file is written once: straight into the installation directory via 7za.exe, not extracted under the plugins directory and copied from there.',
+    '; nsExec::ExecToStack runs 7za.exe without a console window and pushes exit code then output onto the stack.',
     '!macroundef extractUsing7za',
     '!macro extractUsing7za FILE',
     '  ClearErrors',
+    '  InitPluginsDir',
+    '  File "/oname=$PLUGINSDIR\\heluo-7za.exe" "${HELUO_SEVENZIP_PATH}"',
     '  SetOutPath "$INSTDIR"',
-    '  Nsis7z::Extract "${FILE}"',
-    '  ${if} ${Errors}',
+    '  nsExec::ExecToStack \'"$PLUGINSDIR\\heluo-7za.exe" x -y -bd -bb0 "-o$INSTDIR\\." "${FILE}"\'',
+    '  Pop $R0',
+    '  Pop $R1',
+    '  ${if} $R0 != "0"',
+    '    DetailPrint $R1',
     '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK',
     '    SetErrorLevel 2',
     '    Quit',
@@ -141,82 +115,25 @@ export function directExtractMacro() {
     '    SetErrorLevel 2',
     '    Quit',
     '  ${endif}',
-    '  ; And all of it: fewer files than the package holds means the extraction stopped. The directory is named with the \\\\?\\ prefix,',
-    '  ; so that long paths are counted too. Whatever else lies in it can only add to the count, which is why it is compared from below.',
-    '  Push "\\\\?\\$INSTDIR"',
-    '  Call heluoCountFiles',
-    '  Pop $R0',
-    '  ${if} $R0 < ${HELUO_ARCHIVE_FILES}',
-    '    MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK',
-    '    SetErrorLevel 2',
-    '    Quit',
-    '  ${endif}',
     '!macroend',
   ].join('\n');
 }
 
 /**
- * A function for the installer script that counts the files below a directory,
- * with what it needs to run.
+ * The stock `include/installer.nsh` without copying the 200+ MB setup
+ * executable into `$LOCALAPPDATA` (no update feed is shipped).
  *
- * The directory is named on the top of the stack; the count is left there. A
- * directory is told from a file by looking for something below it, which is
- * why an empty directory counts as a file — harmless, the count is only ever
- * compared from below. The function calls itself for every directory below the
- * first, saving and restoring what it uses, so that each level finds its own
- * enumeration where it left it.
- *
- * @returns {string} NSIS source, to be included where a function may be defined, after LogicLib and FileFunc
+ * @param {string} helpers the stock `include/installer.nsh`, as `readStockTemplates` reads it
+ * @returns {string} the adapted helpers
+ * @throws {TemplateChangedError} when the self-copy line is missing or repeated
  */
-export function countFilesScript() {
-  return [
-    'Var HELUO_COUNT_DIR',
-    'Var HELUO_COUNT_HANDLE',
-    'Var HELUO_COUNT_NAME',
-    '',
-    'Function heluoCountFiles',
-    '  ; The directory comes off the stack into the variable, which keeps a place on the stack for what it held.',
-    '  Exch $HELUO_COUNT_DIR',
-    '  Push $HELUO_COUNT_HANDLE',
-    '  Push $HELUO_COUNT_NAME',
-    '  Push $R8',
-    '  Push $R9',
-    '  StrCpy $R8 0',
-    '  ClearErrors',
-    '  FindFirst $HELUO_COUNT_HANDLE $HELUO_COUNT_NAME "$HELUO_COUNT_DIR\\*.*"',
-    '  heluoCountLoop:',
-    '    StrCmp $HELUO_COUNT_NAME "" heluoCountDone',
-    '    ${if} $HELUO_COUNT_NAME != "."',
-    '    ${andif} $HELUO_COUNT_NAME != ".."',
-    '      ${if} ${FileExists} "$HELUO_COUNT_DIR\\$HELUO_COUNT_NAME\\*.*"',
-    '        Push "$HELUO_COUNT_DIR\\$HELUO_COUNT_NAME"',
-    '        Call heluoCountFiles',
-    '        Pop $R9',
-    '        IntOp $R8 $R8 + $R9',
-    '      ${else}',
-    '        IntOp $R8 $R8 + 1',
-    '      ${endif}',
-    '    ${endif}',
-    '    ClearErrors',
-    '    FindNext $HELUO_COUNT_HANDLE $HELUO_COUNT_NAME',
-    '    IfErrors heluoCountDone',
-    '    Goto heluoCountLoop',
-    '  heluoCountDone:',
-    '    FindClose $HELUO_COUNT_HANDLE',
-    '    ; Everything this level saved goes back where it came from, in the order it was saved, and the count is left where',
-    '    ; the directory was. The closed handle keeps the count meanwhile; R9 ends holding the directory, which the caller',
-    '    ; replaces with the count it takes off the stack.',
-    '    StrCpy $HELUO_COUNT_HANDLE $R8',
-    '    Pop $R9',
-    '    Pop $R8',
-    '    Pop $HELUO_COUNT_NAME',
-    '    Exch $HELUO_COUNT_HANDLE',
-    '    Exch',
-    '    Exch $HELUO_COUNT_DIR',
-    '    Pop $R9',
-    'FunctionEnd',
-    '',
-  ].join('\n');
+export function adaptInstallerHelpers(helpers) {
+  return replaceOnce(
+    helpers,
+    SELF_COPY_LINE,
+    '      ; Skipped: this installer ships no update feed, so do not copy itself into $LOCALAPPDATA.',
+    'include/installer.nsh',
+  );
 }
 
 /**
@@ -224,12 +141,14 @@ export function countFilesScript() {
  * after the include that defines it, and before the section expands it.
  *
  * @param {string} section the stock `installSection.nsh`, as `readStockTemplates` reads it
+ * @param {{helpersInclude?: string}} [options] path to the adapted `installer.nsh`
  * @returns {string} the adapted section
  * @throws {TemplateChangedError} when its first include is not where it was
  */
-export function adaptInstallSection(section) {
+export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
-  return replaceOnce(section, include, `${include}${directExtractMacro()}\n`, 'installSection.nsh');
+  const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
+  return replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n`, 'installSection.nsh');
 }
 
 /**
@@ -257,114 +176,57 @@ export function checkStockTemplates(stock) {
   replaceOnce(stock.section, '!insertmacro installApplicationFiles', '', 'installSection.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, '!insertmacro extractEmbeddedAppPackage', '', 'include/installer.nsh');
+  replaceOnce(stock.helpers, SELF_COPY_LINE, '', 'include/installer.nsh');
   replaceOnce(stock.extract, '!macro extractUsing7za FILE', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.extract, '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.installer, '!include "installSection.nsh"', '', 'installer.nsi');
 }
 
 /**
- * How many files the package archive holds, from 7-Zip's own listing of it: what
- * `Nsis7z::Extract` is handed. A directory is not a file to 7-Zip, and not to
- * the function that counts the installation directory either. The summary is
- * the line electron-builder reads the package's size off; 7-Zip 16 and 21
- * differ in whether it is printed once or twice, under a date or not.
- *
- * @param {string} listing what `7za l <archive>` printed
- * @returns {number} the file count of the listing's summary
- * @throws {InstallerLayoutError} when the listing carries no summary: a 7-Zip that reports another way
- *   must not pass for a package of any size
- */
-export function parseArchiveFiles(listing) {
-  const summaries = [...listing.matchAll(/^\s*(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+)?\d+\s+\d+\s+(\d+)\s+files\b/gm)];
-  if (summaries.length === 0) {
-    throw new InstallerLayoutError(`7-Zip's listing of the package carries no file count: ${JSON.stringify(listing.trim().split('\n').at(-1) ?? '')}`);
-  }
-  return Number(summaries.at(-1)[1]);
-}
-
-/**
- * The package's file count, read off the archive as the 7-Zip that packed it lists it.
- *
- * @param {string} archive the package electron-builder hands the installer
- * @param {string} sevenZip the 7-Zip binary electron-builder packs with
- * @returns {Promise<number>} the archive's file count
- * @throws {InstallerLayoutError} when 7-Zip cannot list it, or lists it without a summary
- */
-export async function countArchiveFiles(archive, sevenZip) {
-  let stdout;
-  try {
-    // Every entry is a line of the listing: a package of tens of thousands of files is well past the default limit.
-    ({ stdout } = await run(sevenZip, ['l', archive], { maxBuffer: 64 * 1024 * 1024 }));
-  } catch (error) {
-    throw new InstallerLayoutError(`7-Zip could not list the package ${JSON.stringify(archive)}: ${error?.stderr?.trim().split('\n').at(-1) || error?.message}`);
-  }
-  return parseArchiveFiles(stdout);
-}
-
-/**
- * How many files the installer's package holds, so that the installation
- * directory can be compared with it: the archive electron-builder hands the
- * installer for the one application directory the script is assembled for.
- * The directory is not what is compared against. electron-builder leaves files
- * of already compressed formats (video, by a default list) out of the archive
- * and writes them after the extraction, and drops such files it finds under
- * `node_modules` or outside `resources` altogether: a complete extraction
- * falls short of the directory's count by as many.
- *
- * @param {Map<*, string>} archs the application directory by architecture
- * @param {{archives: Map<string, string>, count: (archive: string) => Promise<number>}} input `archives` is the
- *   package archive by application directory, as `buildAppPackage` returned it; `count` counts an archive
- * @returns {Promise<number>} at least one
- * @throws {InstallerLayoutError} for anything but one application directory that was packed into a package holding files
- */
-export async function archiveFileCount(archs, { archives, count }) {
-  if (!(archs instanceof Map) || archs.size !== 1) {
-    throw new InstallerLayoutError(`electron-builder assembles the installer from ${archs instanceof Map ? archs.size : 'no'} application directories; the extraction is checked against exactly one`);
-  }
-  const appOutDir = archs.values().next().value;
-  const archive = archives.get(appOutDir);
-  if (archive === undefined) throw new InstallerLayoutError('electron-builder assembled the installer for an application directory it did not archive: there is no package to count');
-  const files = await count(archive);
-  if (files === 0) throw new InstallerLayoutError('the package electron-builder hands the installer holds no file to count');
-  return files;
-}
-
-/**
- * The NSIS script electron-builder assembled, with the section it includes swapped for the adapted copy,
- * the package's file count as a constant, and the function that counts.
+ * The NSIS script electron-builder assembled, with the section it includes
+ * swapped for the adapted copy and `HELUO_SEVENZIP_PATH` defined at the top.
  *
  * @param {string} script what `computeFinalScript` returned
- * @param {{templates: string, directory: string, archiveFiles: number}} input `templates` is electron-builder's `templates/nsis`;
- *   `directory` takes the adapted copy and the function; `archiveFiles` is `archiveFileCount` of what was archived
+ * @param {{templates: string, directory: string, sevenZipPath: string}} input `templates` is electron-builder's `templates/nsis`;
+ *   `directory` takes the adapted copy; `sevenZipPath` is the Windows `7za.exe` binary to embed
  * @returns {string} the script to compile
  * @throws {TemplateChangedError} when the stock templates or the script are not what this change is anchored to,
- *   {InstallerLayoutError} when the file count is not a positive integer; nothing is written in either case
+ *   {InstallerLayoutError} when `sevenZipPath` is missing or blank; nothing is written in either case
  */
-export function withDirectExtraction(script, { templates, directory, archiveFiles }) {
-  if (!Number.isSafeInteger(archiveFiles) || archiveFiles < 1) {
-    throw new InstallerLayoutError(`the package's file count is ${JSON.stringify(archiveFiles)}, not a positive integer`);
+export function withDirectExtraction(script, { templates, directory, sevenZipPath }) {
+  if (typeof sevenZipPath !== 'string' || sevenZipPath.trim() === '') {
+    throw new InstallerLayoutError(`7-Zip binary path is ${JSON.stringify(sevenZipPath)}, not a non-empty path`);
   }
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
   const adapted = replaceOnce(script, '!include "installSection.nsh"', `!include "${join(directory, 'installSection.nsh')}"`, 'the NSIS script');
-  const section = adaptInstallSection(stock.section);
+  const helpersPath = join(directory, 'installer.nsh');
+  const helpers = adaptInstallerHelpers(stock.helpers);
+  const section = adaptInstallSection(stock.section, { helpersInclude: helpersPath });
   mkdirSync(directory, { recursive: true });
+  writeFileSync(helpersPath, helpers);
   writeFileSync(join(directory, 'installSection.nsh'), section);
-  writeFileSync(join(directory, 'count-files.nsh'), countFilesScript());
-  // The count is defined before the section that compares against it. A function is defined where LogicLib and
-  // FileFunc are already included, at the end, and not for the uninstaller, which has no installation section.
-  return `!define HELUO_ARCHIVE_FILES ${archiveFiles}\n${adapted}\n!ifndef BUILD_UNINSTALLER\n!include "${join(directory, 'count-files.nsh')}"\n!endif\n`;
+  return `!define HELUO_SEVENZIP_PATH "${sevenZipPath}"\n${adapted}`;
 }
 
 /**
  * Write the receipt: the extraction was redirected in a script electron-builder assembled.
  *
  * @param {string} path
- * @param {{archiveFiles: number}} what the script compares the installed directory against
+ * @param {{sevenZipPath: string}} input
  */
-export function writeInstallerReceipt(path, { archiveFiles }) {
+export function writeInstallerReceipt(path, { sevenZipPath }) {
   mkdirSync(dirname(path), { recursive: true });
-  const receipt = { schema: RECEIPT_SCHEMA, extraction: 'direct', stockMacro: 'extractUsing7za', destination: '$INSTDIR', onDisk: ['${APP_EXECUTABLE_FILENAME}', 'resources/app.asar'], archiveFiles };
+  const receipt = {
+    schema: RECEIPT_SCHEMA,
+    extraction: 'direct',
+    extractor: '7za',
+    skipSelfCopy: true,
+    stockMacro: 'extractUsing7za',
+    destination: '$INSTDIR',
+    onDisk: ['${APP_EXECUTABLE_FILENAME}', 'resources/app.asar'],
+    sevenZipPath,
+  };
   writeFileSync(path, `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
@@ -385,10 +247,32 @@ export function readInstallerReceipt(path) {
 }
 
 /**
- * Wrap electron-builder's packing of the application and its assembly of the
- * NSIS script so that the section the script includes extracts straight into
- * the installation directory and is checked against the package that was
- * packed. Loading it twice wraps once.
+ * Resolve the Windows `7za.exe` binary from `7zip-bin` (via `builder-util`) so
+ * the NSIS installer embeds the pinned Windows executable regardless of host OS.
+ *
+ * @param {NodeJS.Require} requireFromBuilder
+ * @returns {Promise<string>}
+ */
+export async function resolveWindowsSevenZip(requireFromBuilder) {
+  try {
+    const builderUtilRequire = createRequire(requireFromBuilder.resolve('builder-util/package.json'));
+    const sevenZipBinDir = dirname(builderUtilRequire.resolve('7zip-bin/package.json'));
+    const winSevenZip = join(sevenZipBinDir, 'win', 'x64', '7za.exe');
+    if (existsSync(winSevenZip)) return winSevenZip;
+  } catch {
+    // Fall back to builder-util's platform helper below.
+  }
+  const sevenZip = await requireFromBuilder('builder-util').getPath7za();
+  if (typeof sevenZip !== 'string' || !existsSync(sevenZip)) {
+    throw new InstallerLayoutError(`7-Zip binary could not be resolved (${JSON.stringify(sevenZip)})`);
+  }
+  return sevenZip;
+}
+
+/**
+ * Wrap electron-builder's assembly of the NSIS script so that the section the
+ * script includes extracts straight into the installation directory via `7za.exe`.
+ * Loading it twice wraps once.
  *
  * @param {{builderEntry: string, receipt: string}} input `builderEntry` is electron-builder's CLI, whose dependencies are resolved the way its own requires are; `receipt` is written when a script was redirected
  * @returns {Function} the wrapper, installed as `NsisTarget.prototype.computeFinalScript`
@@ -402,31 +286,16 @@ export function installDirectExtraction({ builderEntry, receipt }) {
   const { NsisTarget } = require('app-builder-lib/out/targets/nsis/NsisTarget.js');
   const prototype = NsisTarget.prototype;
   if (typeof prototype[PATCHED] === 'function') return prototype[PATCHED];
-  // The package is counted off the archive the installer embeds: which archive each application directory was
-  // packed into is kept from what the packer itself hands back.
-  const archives = new Map();
-  const pack = prototype.buildAppPackage;
-  prototype.buildAppPackage = async function buildAppPackage(appOutDir, arch) {
-    const packed = await pack.call(this, appOutDir, arch);
-    archives.set(appOutDir, packed?.path);
-    return packed;
-  };
-  // Listed once: the uninstaller's script and the installer's are assembled against the same package.
-  const listed = new Map();
-  const count = async (archive) => {
-    let files = listed.get(archive);
-    if (files === undefined) {
-      files = await countArchiveFiles(archive, await require('builder-util').getPath7za());
-      listed.set(archive, files);
-    }
-    return files;
-  };
+
+  let cachedSevenZip;
   const assemble = prototype.computeFinalScript;
   const wrapper = async function computeFinalScript(source, isInstaller, archs) {
     const script = await assemble.call(this, source, isInstaller, archs);
-    const archiveFiles = await archiveFileCount(archs, { archives, count });
-    const redirected = withDirectExtraction(script, { templates, directory: dirname(receipt), archiveFiles });
-    writeInstallerReceipt(receipt, { archiveFiles });
+    if (cachedSevenZip === undefined) {
+      cachedSevenZip = await resolveWindowsSevenZip(require);
+    }
+    const redirected = withDirectExtraction(script, { templates, directory: dirname(receipt), sevenZipPath: cachedSevenZip });
+    writeInstallerReceipt(receipt, { sevenZipPath: cachedSevenZip });
     return redirected;
   };
   Object.defineProperty(prototype, PATCHED, { value: wrapper, configurable: true });

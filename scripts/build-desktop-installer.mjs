@@ -224,7 +224,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     extraResources: [{ from: resolve(resourcesDir), to: '.', filter: resourcesFilter() }],
     asar: true,
     asarUnpack: [...ASAR_UNPACK],
-    compression: 'maximum',
+    compression: target === 'win' ? 'normal' : 'maximum',
     afterPack: afterPackPath,
     extraMetadata: { version },
     electronLanguages: [...ELECTRON_LANGUAGES],
