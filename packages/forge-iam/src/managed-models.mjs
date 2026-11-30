@@ -89,7 +89,9 @@ export function applyEnterpriseHeaders(headers, request, userId) {
   outgoing.delete(USER_HEADER);
   outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
   const rawSessionId = request?.sessionId;
-  const sessionId = typeof rawSessionId === 'string' || typeof rawSessionId === 'number' ? headerValue(String(rawSessionId)) : undefined;
+  const sessionId = typeof rawSessionId === 'string' ? headerValue(rawSessionId)
+    : typeof rawSessionId === 'number' && Number.isSafeInteger(rawSessionId) ? headerValue(String(rawSessionId))
+    : undefined;
   if (sessionId !== undefined) outgoing.set(SESSION_HEADER, sessionId);
   if (request?.purpose === 'compaction') outgoing.set(COMPACT_HEADER, '1');
   const user = headerValue(userId);
@@ -1324,8 +1326,16 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // Normalise through Headers: the marker is set case-insensitively once,
         // host-prefilled session/identity fields are removed, and `discover`
         // still receives the plain record it spreads.
-        const hostHeaders = await requestHeaders();
-        const headers = Object.fromEntries(applyEnterpriseHeaders(new Headers(hostHeaders ?? undefined), undefined, undefined));
+        const rawHeaders = await requestHeaders();
+        const hostHeaders = new Headers(rawHeaders ?? undefined);
+        // The catalogue must not carry the second factor or the consumer
+        // declaration (#198), even when the host hook pre-filled them with a
+        // different casing or a configured header name.
+        hostHeaders.delete('X-IAM-Token');
+        hostHeaders.delete('X-Consumer-Type');
+        if (config?.iamTokenHeader) hostHeaders.delete(config.iamTokenHeader);
+        if (config?.consumerTypeHeader) hostHeaders.delete(config.consumerTypeHeader);
+        const headers = Object.fromEntries(applyEnterpriseHeaders(hostHeaders, undefined, undefined));
         if (settings) await settings.verify();
         current();
         directory = await discover(connection, AbortSignal.any([lifetime.signal, renewLease().signal]), fetcher, headers);
@@ -1637,7 +1647,12 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // installed even for a host hook that is absent or returns a plain record.
     const enterprisePrepareHeaders = createEnterprisePrepareHeaders(prepareHeaders, () => {
       let view;
-      try { view = iam.getView?.(); } catch { view = undefined; }
+      try { view = iam.getView?.(); } catch {
+        // Missing audit identity must not fail the call, but it must not be
+        // invisible either: keep the failure in the host diagnostic log.
+        try { logFailure?.('ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* diagnostics never change the answer */ }
+        view = undefined;
+      }
       return view?.state === 'ready' ? view.principal ?? undefined : undefined;
     });
     return createAdapter({

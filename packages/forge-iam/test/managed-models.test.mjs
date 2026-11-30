@@ -1628,6 +1628,7 @@ test('catalogue requests keep host attribution headers and add only the admissio
       'user-agent': 'deepseek-harness/1.2.3', 'x-trace': 'one', 'x-heluo-client': 'stale',
       'x-deepseek-harness-session-id': 'stale-session', 'x-deepseek-harness-compact': '1',
       'x-deepseek-harness-user-id': 'stale-user',
+      'X-IAM-Token': 'host-token', 'x-consumer-type': 'personal',
     }),
     fetch: async (url, init) => {
       capturedInit = init;
@@ -1645,6 +1646,9 @@ test('catalogue requests keep host attribution headers and add only the admissio
   assert.equal(capturedInit.headers['x-heluo-client'], 'heluo-forge-dsh/1');
   assert.equal(capturedInit.headers['x-heluo-client'].includes(','), false);
   assert.equal(capturedInit.headers['X-Heluo-Client'], undefined);
+  const wire = new Headers(capturedInit.headers);
+  assert.equal(wire.has('x-iam-token'), false);
+  assert.equal(wire.has('x-consumer-type'), false);
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
@@ -1772,6 +1776,31 @@ test('inference requests merge the enterprise header set after the host hook (is
     assert.equal(headers.get('x-dsh-auth-token'), null);
     assert.equal(headers.get('x-api-key'), null);
   }
+});
+
+test('a failing IAM view omits the user header and records a diagnostic (issue #560 review)', async t => {
+  const logs = [];
+  const received = [];
+  const adapter = () => ({
+    providerInfo: id => ({ id, name: '企业模型' }),
+    listModels: async () => [],
+    resolveModel: async (provider, model) => ({ provider, id: model, name: model }),
+    prepareCall: async (provider, model) => ({ model: { provider, id: model }, stream: () => (async function* () { })() }),
+    stream: () => (async function* () { })(),
+  });
+  const f = fixture({
+    logFailure: (detailCode, code) => logs.push([detailCode, code]),
+    createAdapter: async options => { received.push(options); return adapter(); },
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  const view = f.iam.getView;
+  f.iam.getView = () => { throw new Error('view unavailable'); };
+  const headers = new Headers(received.at(-1).prepareHeaders({ sessionId: 'session-1' }, new Headers()));
+  f.iam.getView = view;
+  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED']);
 });
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {

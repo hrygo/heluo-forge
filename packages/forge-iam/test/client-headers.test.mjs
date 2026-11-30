@@ -70,12 +70,13 @@ test('values the transport cannot send are omitted instead of failing the reques
   assert.equal(padded.get('x-deepseek-harness-user-id'), 'person-a');
 });
 
-test('only string or numeric session ids are accepted', () => {
-  for (const value of [{}, [], true, Symbol('x')]) {
+test('only string or safe-integer session ids are accepted', () => {
+  for (const value of [{}, [], true, Symbol('x'), 1.5, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY]) {
     const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: value }, undefined));
     assert.equal(headers.get('x-deepseek-harness-session-id'), null);
   }
   assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 0 }, undefined)).get('x-deepseek-harness-session-id'), '0');
+  assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 42 }, undefined)).get('x-deepseek-harness-session-id'), '42');
 });
 
 test('host-prefilled native fields are removed when this request has no value', () => {
