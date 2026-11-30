@@ -12,6 +12,11 @@ import {
   resolveEnvConfig,
   validateConfig,
 } from '../src/shared/config.mjs';
+import {
+  deriveBgVariantUrl,
+  deriveEndpointCandidates,
+  raceEndpoint200,
+} from '../src/shared/endpoint-resolver.mjs';
 import { createRuntimeConfigStore } from '../src/shared/runtime-config.mjs';
 
 test('config: undefined / null / {} normalize to DEFAULTS (empty apiBaseUrl, pure iam) and carry corp.example placeholder', () => {
@@ -131,4 +136,54 @@ test('isLoopbackUrl distinguishes loopback endpoints from enterprise domains', (
   assert.equal(isLoopbackUrl('https://corp.example'), false);
   assert.equal(isLoopbackUrl(''), false);
   assert.equal(isLoopbackUrl('not-a-url'), false);
+});
+
+test('endpoint-resolver: derives +bg subdomain variant for multi-label domains and skips IP/loopback/existing-bg', async () => {
+  assert.equal(deriveBgVariantUrl('https://devops.corp.example'), 'https://devopsbg.corp.example');
+  assert.equal(deriveBgVariantUrl('https://devops.corp.example:8443/gw/'), 'https://devopsbg.corp.example:8443/gw');
+  assert.equal(deriveBgVariantUrl('https://devopsbg.corp.example'), '');
+  assert.equal(deriveBgVariantUrl('http://127.0.0.1:5610'), '');
+  assert.equal(deriveBgVariantUrl('http://localhost:5610'), '');
+  assert.equal(deriveBgVariantUrl('http://[::1]:5610'), '');
+
+  assert.deepEqual(
+    deriveEndpointCandidates('https://devops.corp.example'),
+    ['https://devops.corp.example', 'https://devopsbg.corp.example'],
+  );
+  assert.deepEqual(deriveEndpointCandidates('http://127.0.0.1:5610'), ['http://127.0.0.1:5610']);
+
+  // 竞速 200：devops.corp.example 不通/挂起，devopsbg.corp.example 先返回 200 -> 立即选定 bg 并取消前者
+  let abortedUrls = [];
+  const resBg = await raceEndpoint200(
+    ['https://devops.corp.example', 'https://devopsbg.corp.example'],
+    {
+      fetchImpl: (url, init) => {
+        if (url.startsWith('https://devops.corp.example/')) {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              abortedUrls.push(url);
+              const e = new Error('aborted');
+              e.name = 'AbortError';
+              reject(e);
+            }, { once: true });
+          });
+        }
+        return Promise.resolve({ status: 200, body: null });
+      },
+      timeoutMs: 3000,
+    },
+  );
+  assert.equal(resBg.matched, true);
+  assert.equal(resBg.resolvedUrl, 'https://devopsbg.corp.example');
+  assert.deepEqual(abortedUrls, ['https://devops.corp.example/']);
+
+  // 全部返回非 200 或异常时安全回落原始地址且 matched=false
+  const resNone = await raceEndpoint200(
+    ['https://devops.corp.example', 'https://devopsbg.corp.example'],
+    {
+      fetchImpl: async () => ({ status: 503, body: null }),
+    },
+  );
+  assert.equal(resNone.matched, false);
+  assert.equal(resNone.resolvedUrl, 'https://devops.corp.example');
 });

@@ -27,7 +27,7 @@
 1. **取数主通道与分域路由**：工作台所有看板与需求/RMP 数据均由 Host 后端直调企业 DOP 服务唯一基准地址（`apiBaseUrl`），按 Path 前缀区分后台域：
    - **DOP 域**：`/uam/api/**`、`/asd/api/**`、`/ppm/api/**`、`/bpm/api/**`、`/odo/api/**`、`/tmp/api/**`；
    - **RMP 域**：同一 DOP 服务入口下的反向代理路径 `/rdp/vpgatway/**`（无独立域名，不另配 Base URL）。
-2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持三层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT`（与 `@heluo/forge-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。
+2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持三层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT`（与 `@heluo/forge-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。当生效基址为非回环且首段子域不以 `bg` 结尾的多段域名（如 `https://devops.corp.example`）时，运行时会自动并发竞速探测原地址与首段追加 `bg` 的办公网变体（`https://devopsbg.corp.example`），选用最先返回 HTTP `200` 的连通端点。
 3. **工作台简化（取消分队切换）**：经实测核对，DOP 工作台各进展板视角完全由各自 Query 参数与 `myProfile` 驱动，原原型中的分队/小组列表（`/uam/api/team/list`、`/uam/api/group/list`）仅为冗余展开，不参与面板过滤。顶部工作台仅保留「待办[N]▾」与「⚙ 定制」，彻底取消分队下拉框、`squadId` 请求参数与相关状态字段。
 4. **零内置 Mock 红线**：与 `@heluo/forge-iam` 一致，工作台插件源码（`packages/forge-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
 5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试与效能研发全流程；P0 开放顶部待办汇聚、三大进展板及「需求」页签（含需求/故事深读与提示词构造），「项目」「研发」「效能」「测试」四页签留待二期澄清。卡片快捷动作严格只生成标准化工程提示词交由用户二次确认后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。

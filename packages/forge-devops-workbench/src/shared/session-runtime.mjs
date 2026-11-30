@@ -9,6 +9,7 @@
  */
 import { isLoopbackUrl, PLACEHOLDER_API_BASE_URL, validateConfig } from './config.mjs';
 import { createDopClient } from './dop-client.mjs';
+import { deriveEndpointCandidates, raceEndpoint200 } from './endpoint-resolver.mjs';
 import { ERROR_CODES, toErrorEnvelope, WorkbenchError } from './errors.mjs';
 import { createPreferencesStore, DEFAULT_PREFERENCES } from './preferences.mjs';
 import { createRmpClient } from './rmp-sso.mjs';
@@ -71,9 +72,13 @@ export function createSessionRuntime(options) {
   let config = initialOverride ? validateConfig({ ...inheritedConfig, ...initialOverride }) : inheritedConfig;
   let hasConfigOverride = Boolean(initialOverride);
   let configSource = hasConfigOverride ? 'local-override' : inheritedSource;
-  let isLoopbackEndpoint = isLoopbackUrl(config.apiBaseUrl);
+  let effectiveApiBaseUrl = config.apiBaseUrl;
+  let resolvedApiBaseUrl = '';
+  let endpointResolveGeneration = 0;
+  let inFlightEndpointResolve = null;
+  let isLoopbackEndpoint = isLoopbackUrl(effectiveApiBaseUrl);
   let endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
-  let portalLinks = buildPortalLinks(config.apiBaseUrl);
+  let portalLinks = buildPortalLinks(effectiveApiBaseUrl);
 
   let lastSessionKey = '';
   /** @type {Map<string, { expiresAtMs: number, profile: object }>} */
@@ -155,7 +160,7 @@ export function createSessionRuntime(options) {
   let dopClient;
   let rmpClient;
 
-  function applyRuntimeConfig(nextCfg, nextOverride) {
+  function rebuildClientsForEndpoint(nextBaseUrl, { notifyConfigListeners = false } = {}) {
     if (rmpClient) {
       try {
         rmpClient.clearCache();
@@ -164,34 +169,96 @@ export function createSessionRuntime(options) {
       }
     }
     profileCache.clear();
-    for (const listener of configChangeListeners) {
-      try {
-        listener();
-      } catch {
-        // ignore
+    if (notifyConfigListeners) {
+      for (const listener of configChangeListeners) {
+        try {
+          listener();
+        } catch {
+          // ignore
+        }
       }
     }
-    config = nextCfg;
-    hasConfigOverride = Boolean(nextOverride);
-    configSource = hasConfigOverride ? 'local-override' : inheritedSource;
-    isLoopbackEndpoint = isLoopbackUrl(config.apiBaseUrl);
+    effectiveApiBaseUrl = nextBaseUrl;
+    isLoopbackEndpoint = isLoopbackUrl(effectiveApiBaseUrl);
     endpointKind = isLoopbackEndpoint ? 'local-loopback' : 'enterprise';
-    portalLinks = buildPortalLinks(config.apiBaseUrl);
+    portalLinks = buildPortalLinks(effectiveApiBaseUrl);
     dopClient = createDopClient({
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveApiBaseUrl,
       requestTimeoutMs: config.requestTimeoutMs,
       getToken: resolveRawToken,
       fetchImpl,
       logger,
     });
     rmpClient = createRmpClient({
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveApiBaseUrl,
       requestTimeoutMs: config.requestTimeoutMs,
       getSsoToken: resolveRawToken,
       fetchImpl,
       now,
       logger,
     });
+  }
+
+  function applyRuntimeConfig(nextCfg, nextOverride) {
+    endpointResolveGeneration += 1;
+    resolvedApiBaseUrl = '';
+    inFlightEndpointResolve = null;
+    config = nextCfg;
+    hasConfigOverride = Boolean(nextOverride);
+    configSource = hasConfigOverride ? 'local-override' : inheritedSource;
+    rebuildClientsForEndpoint(config.apiBaseUrl, { notifyConfigListeners: true });
+  }
+
+  async function ensureResolvedEndpoint({ refresh = false, signal } = {}) {
+    if (disposed || !config.enabled || !config.apiBaseUrl) {
+      return '';
+    }
+    const candidates = deriveEndpointCandidates(config.apiBaseUrl);
+    if (candidates.length <= 1) {
+      return effectiveApiBaseUrl;
+    }
+
+    if (refresh) {
+      endpointResolveGeneration += 1;
+      resolvedApiBaseUrl = '';
+      inFlightEndpointResolve = null;
+    }
+
+    if (resolvedApiBaseUrl) {
+      return resolvedApiBaseUrl;
+    }
+    if (inFlightEndpointResolve) {
+      return inFlightEndpointResolve;
+    }
+
+    const myGeneration = endpointResolveGeneration;
+    const flight = (async () => {
+      const outcome = await raceEndpoint200(candidates, {
+        fetchImpl,
+        timeoutMs: config.requestTimeoutMs,
+        signal,
+      });
+      if (disposed || myGeneration !== endpointResolveGeneration) {
+        return effectiveApiBaseUrl;
+      }
+      if (outcome.matched && outcome.resolvedUrl) {
+        resolvedApiBaseUrl = outcome.resolvedUrl;
+        if (outcome.resolvedUrl !== effectiveApiBaseUrl) {
+          rebuildClientsForEndpoint(outcome.resolvedUrl);
+          logger?.('workbench.endpoint.resolved', { switchedToBg: true, endpointKind });
+        }
+      }
+      return effectiveApiBaseUrl;
+    })();
+
+    inFlightEndpointResolve = flight;
+    try {
+      return await flight;
+    } finally {
+      if (inFlightEndpointResolve === flight) {
+        inFlightEndpointResolve = null;
+      }
+    }
   }
 
   applyRuntimeConfig(config, hasConfigOverride);
@@ -205,6 +272,8 @@ export function createSessionRuntime(options) {
         authMode: 'iam',
         requestTimeoutMs: config.requestTimeoutMs,
       },
+      effectiveApiBaseUrl,
+      candidateEndpoints: deriveEndpointCandidates(config.apiBaseUrl),
       placeholderApiBaseUrl: PLACEHOLDER_API_BASE_URL,
       configSource,
       inheritedSource,
@@ -304,7 +373,7 @@ export function createSessionRuntime(options) {
         ok: true,
         ready: false,
         reason: authState.reason,
-        apiBaseUrl: config.apiBaseUrl,
+        apiBaseUrl: effectiveApiBaseUrl,
         configSource,
         inheritedEnvKey,
         hasConfigOverride,
@@ -322,6 +391,7 @@ export function createSessionRuntime(options) {
     let profile = null;
     let profileError = null;
     try {
+      await ensureResolvedEndpoint({ refresh, signal: tracked.controller.signal });
       profile = await loadCachedProfile(authState.sessionKey, { refresh, signal: tracked.controller.signal });
     } catch (err) {
       const env = toErrorEnvelope(err, { endpointKind });
@@ -345,7 +415,7 @@ export function createSessionRuntime(options) {
         ready: false,
         reason: profileError.code,
         error: profileError,
-        apiBaseUrl: config.apiBaseUrl,
+        apiBaseUrl: effectiveApiBaseUrl,
         configSource,
         inheritedEnvKey,
         hasConfigOverride,
@@ -363,7 +433,7 @@ export function createSessionRuntime(options) {
       ok: true,
       ready: true,
       reason: null,
-      apiBaseUrl: config.apiBaseUrl,
+      apiBaseUrl: effectiveApiBaseUrl,
       configSource,
       inheritedEnvKey,
       hasConfigOverride,
@@ -425,6 +495,9 @@ export function createSessionRuntime(options) {
 
   return Object.freeze({
     get apiBaseUrl() {
+      return effectiveApiBaseUrl;
+    },
+    get configuredApiBaseUrl() {
       return config.apiBaseUrl;
     },
     get isLoopbackEndpoint() {
@@ -448,6 +521,7 @@ export function createSessionRuntime(options) {
     preferencesStore,
     runtimeConfigStore,
     assertActive,
+    ensureResolvedEndpoint,
     resolveAuthSession,
     loadCachedProfile,
     trackController,

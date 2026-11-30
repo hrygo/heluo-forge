@@ -397,3 +397,66 @@ test('preferences & service: aborts preference overwrite on read failure and iso
   assert.equal(profileFetchCount, 2);
   svc.dispose();
 });
+
+test('endpoint-resolver integration: races base vs +bg domain, switches API & portalLinks to winning 200 endpoint, and re-probes on refresh', async () => {
+  let activeHost = 'devopsbg.corp.example';
+  const apiHits = [];
+
+  const svc = createWorkbenchService({
+    baseConfig: validateConfig({}),
+    envConfig: { apiBaseUrl: 'https://devops.corp.example', matchedEnvKey: 'FORGE_DEVOPS_DOP_ENDPOINT' },
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname !== activeHost) {
+        throw new Error(`ENOTFOUND ${parsed.hostname}`);
+      }
+      if (parsed.pathname === '/') {
+        return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => '<html>OK</html>' };
+      }
+      apiHits.push(`${parsed.origin}${parsed.pathname}`);
+      if (parsed.pathname === '/uam/api/user/myProfile') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ loginCode: '000001', name: '示例用户' }),
+        };
+      }
+      if (parsed.pathname === '/asd/api/dashboard/requirement/inProgress') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ pending: 1, inOperation: 2 }),
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' };
+    },
+  });
+
+  // 1. 当前处于办公网（仅 devopsbg.corp.example 返回 200），自动切换有效域名至 +bg
+  const bootBg = await svc.getBootstrap();
+  assert.equal(bootBg.ready, true);
+  assert.equal(bootBg.apiBaseUrl, 'https://devopsbg.corp.example');
+  const cfgBg = svc.getRuntimeConfig();
+  assert.equal(cfgBg.config.apiBaseUrl, 'https://devops.corp.example');
+  assert.equal(cfgBg.effectiveApiBaseUrl, 'https://devopsbg.corp.example');
+
+  const summaryBg = await svc.getSummary();
+  assert.equal(
+    summaryBg.boards.requirement.links.inOperation,
+    'https://devopsbg.corp.example/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',
+  );
+  assert.ok(apiHits.every((hit) => hit.startsWith('https://devopsbg.corp.example/')));
+
+  // 2. 切回测试网（devops.corp.example 返回 200），调用 refresh=true 重新竞速并切回
+  activeHost = 'devops.corp.example';
+  const bootTest = await svc.getBootstrap({ refresh: true });
+  assert.equal(bootTest.ready, true);
+  assert.equal(bootTest.apiBaseUrl, 'https://devops.corp.example');
+  svc.dispose();
+});
