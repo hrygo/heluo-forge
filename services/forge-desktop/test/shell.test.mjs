@@ -16,7 +16,7 @@ import { ShellError } from '../src/errors.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA } from '../src/first-run.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
-import { BRIDGE_TYPE, STATE_CHANNEL } from '../src/window-chrome.mjs';
+import { chromeInjectionCss, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 
 const TOKEN = 'process-token-7f3a9c';
 const ORIGIN = 'http://127.0.0.1:43210';
@@ -108,9 +108,16 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     setWindowOpenHandler(handler) {
       this.open = handler;
     }
+    insertCSS(css) {
+      this.insertedCss ??= [];
+      this.insertedCss.push(css);
+      return Promise.resolve('css-key');
+    }
     loadURL(url) {
       this.loads.push(url);
-      return this.failLoads ? Promise.reject(new Error('ERR_CONNECTION_REFUSED')) : Promise.resolve();
+      if (this.failLoads) return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+      this.own['did-finish-load']?.();
+      return Promise.resolve();
     }
     loadFile(path, { query } = {}) {
       this.fileLoads ??= [];
@@ -160,6 +167,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     setWindowButtonVisibility(visible) {
       this.systemButtons = visible;
+    }
+    setTitleBarOverlay(overlay) {
+      this.titleBarOverlays ??= [];
+      this.titleBarOverlays.push(overlay);
     }
     minimize() {
       this.minimized = true;
@@ -218,7 +229,15 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
   };
+  const nativeThemeListeners = [];
+  const nativeTheme = {
+    shouldUseDarkColors: false,
+    on: (event, handler) => {
+      if (event === 'updated') nativeThemeListeners.push(handler);
+    },
+  };
   const electron = {
+    nativeTheme,
     app: {
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
@@ -261,7 +280,23 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
   };
-  return { electron, log, handlers, windows, views, trays, messages, externals, session, ipc, answerNext: (...values) => { answers = values; } };
+  return {
+    electron,
+    log,
+    handlers,
+    windows,
+    views,
+    trays,
+    messages,
+    externals,
+    session,
+    ipc,
+    emitThemeUpdated: (dark) => {
+      nativeTheme.shouldUseDarkColors = dark;
+      for (const listener of nativeThemeListeners) listener();
+    },
+    answerNext: (...values) => { answers = values; },
+  };
 }
 
 /** A web profile process that announces at once and exits only when told. */
@@ -943,179 +978,63 @@ test('quitting is confirmed first, then waits for the web profile to exit', asyn
   assert.equal(again.prevented, false);
 });
 
-/** The platforms that drop the system title bar for the shell's own, and how tall that bar is. */
-const FRAMELESS = [['darwin', 28], ['win32', 32]];
-
-for (const [platform, bar] of FRAMELESS) {
-  test(`on ${platform} the window's own page is the title bar, and the work sits below it without a bridge`, async (t) => {
+for (const platform of ['darwin', 'win32']) {
+  test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
     const fx = world(t, { electron: { platform } });
     assert.equal((await fx.shell.outcome).started, true);
     const [window] = fx.windows;
     const [content] = fx.views;
     assert.equal(fx.windows.length, 1);
-    // The system title bar is gone. On macOS its lights go with it: the bar draws its own.
     assert.equal(window.options.titleBarStyle, 'hidden');
-    assert.equal(window.systemButtons, platform === 'darwin' ? false : undefined);
+    assert.equal(window.systemButtons, undefined);
+    if (platform === 'darwin') {
+      assert.deepEqual(window.options.trafficLightPosition, { x: 14, y: 14 });
+    } else {
+      assert.deepEqual(window.options.titleBarOverlay, {
+        color: '#00000000',
+        symbolColor: '#1a1a1a',
+        height: OVERLAY_HEIGHT,
+      });
+    }
     assert.deepEqual(window.contentView.children, [content]);
-    // The title bar is the window's own page, told which buttons to draw and what to call the window.
-    assert.deepEqual(window.webContents.fileLoads, [
-      { path: '/brand/titlebar.html', query: { platform, bar: String(bar), title: '河洛 Forge 企业版' } },
-    ]);
-    // Before anything was shown, the shell asked that page whether its bridge took.
-    assert.deepEqual(window.webContents.probes, [BRIDGE_TYPE]);
-    // It is the one page with a bridge to the shell, and hardened like every other.
-    assert.equal(window.options.webPreferences.preload, '/apps/window-chrome.preload.cjs');
-    assert.equal(window.options.webPreferences.sandbox, true);
-    assert.equal(window.options.webPreferences.contextIsolation, true);
-    // The content is what it always was — no Node, no preload, an isolated context — on the launch address.
+    assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
     assert.deepEqual(content.options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
-    assert.equal(Object.hasOwn(content.options.webPreferences, 'preload'), false);
     assert.deepEqual(content.webContents.loads, [LAUNCH]);
-    // It sits below the bar, and follows the window.
-    assert.deepEqual(content.bounds, { x: 0, y: bar, width: 1280, height: 800 - bar });
+    assert.deepEqual(content.webContents.insertedCss, [chromeInjectionCss({ platform })]);
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
     window.size = [900, 600];
     window.own.resize();
-    assert.deepEqual(content.bounds, { x: 0, y: bar, width: 900, height: 600 - bar });
-    // The launch address is the content's alone: the title bar is never told it.
-    assert.equal(JSON.stringify(window.webContents.fileLoads).includes(TOKEN), false);
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 900, height: 600 });
     assert.equal(window.visible, true);
-    // The keyboard starts in the content, not in the title bar over it: once the status page is up, once the workspace is.
     assert.equal(content.webContents.focusCount, 2);
   });
 }
 
-test('a window action is done for the title bar, and for nothing else that asks', async (t) => {
-  const fx = world(t, { electron: { platform: 'darwin' } });
-  await fx.shell.outcome;
-  const [window] = fx.windows;
-  const [content] = fx.views;
-  const ask = (sender, frame, action) => fx.ipc['forge:window-action']({ sender, senderFrame: frame }, action);
-  const fromTitleBar = (action) => ask(window.webContents, window.webContents.mainFrame, action);
-  const state = () => JSON.stringify([window.minimized, window.maximized, window.hidden, window.destroyed, fx.log.includes('quit')]);
-
-  // Another page, another frame, or an action the title bar was not given: nothing happens.
-  ask(content.webContents, content.webContents.mainFrame, 'minimize');
-  ask(content.webContents, content.webContents.mainFrame, 'close');
-  ask(window.webContents, content.webContents.mainFrame, 'toggle-maximize');
-  ask(window.webContents, {}, 'close');
-  ask(undefined, undefined, 'minimize');
-  for (const action of ['destroy', 'show', 'load', '', 'MINIMIZE', undefined, null, 0, {}, ['minimize']]) fromTitleBar(action);
-  // The window as it started: not minimized, not zoomed, never hidden, never closed.
-  assert.equal(state(), JSON.stringify([undefined, undefined, 0, false, false]));
-
-  // The window came up with the keyboard in the content. Only an action that
-  // leaves it on screen hands the keyboard back: asking for focus into a window
-  // that was just minimized or hidden brings it straight back.
-  const { focusCount } = content.webContents;
-  fromTitleBar('minimize');
-  assert.equal(window.minimized, true);
-  assert.equal(content.webContents.focusCount, focusCount);
-  fromTitleBar('toggle-maximize');
-  assert.equal(window.isMaximized(), true);
-  assert.equal(content.webContents.focusCount, focusCount + 1);
-  fromTitleBar('toggle-maximize');
-  assert.equal(window.isMaximized(), false);
-  assert.equal(content.webContents.focusCount, focusCount + 2);
-  // Close is the window's own close: with a tray behind it the window hides, and the web profile keeps running.
-  fromTitleBar('close');
-  assert.equal(window.hidden, 1);
-  assert.equal(window.destroyed, false);
-  assert.deepEqual(fx.processes[0].kills, []);
-  assert.equal(content.webContents.focusCount, focusCount + 2);
-  // Coming back from the tray puts the keyboard in the content again.
-  fx.trays[0].menu[0].click();
-  assert.equal(window.visible, true);
-  assert.equal(content.webContents.focusCount, focusCount + 3);
-});
-
-test('the title bar is told what the window came to, and full screen takes the bar away', async (t) => {
+test('on win32 nativeTheme updates update the titleBarOverlay symbolColor', async (t) => {
   const fx = world(t, { electron: { platform: 'win32' } });
   await fx.shell.outcome;
   const [window] = fx.windows;
-  const [content] = fx.views;
-  const told = () => window.webContents.sent.map((message) => message.state);
-  // It is told the state it starts in, so the bar never has to guess.
-  assert.deepEqual(window.webContents.sent, [{ channel: STATE_CHANNEL, state: { maximized: false, focused: true } }]);
-  window.own.maximize();
-  window.own.blur();
-  assert.deepEqual(told().slice(-2), [
-    { maximized: true, focused: true },
-    { maximized: true, focused: false },
-  ]);
-  window.own.unmaximize();
-  window.own.focus();
-  assert.deepEqual(told().at(-1), { maximized: false, focused: true });
-  // A window that comes to the front would start with the keyboard in the title bar: it is handed to the content.
-  const focused = content.webContents.focusCount;
-  window.own.focus();
-  assert.equal(content.webContents.focusCount, focused + 1);
-
-  // Full screen has no title bar: the content takes the whole window.
-  window.fullscreen = true;
-  window.own['enter-full-screen']();
-  assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
-  // The layout asks the window what it is. It does not remember an event: a
-  // resize in full screen stays full even if that event never came, and one
-  // after the window left full screen gets the bar its place back.
-  window.own.resize();
-  assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
-  window.fullscreen = false;
-  window.own.resize();
-  assert.deepEqual(content.bounds, { x: 0, y: 32, width: 1280, height: 768 });
-  // The bar is not told about full screen: it is covered the whole time.
-  assert.equal(JSON.stringify(window.webContents.sent).includes('fullscreen'), false);
+  fx.emitThemeUpdated(true);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: '#f2f2f2',
+    height: OVERLAY_HEIGHT,
+  });
+  fx.emitThemeUpdated(false);
+  assert.deepEqual(window.titleBarOverlays?.at(-1), {
+    color: '#00000000',
+    symbolColor: '#1a1a1a',
+    height: OVERLAY_HEIGHT,
+  });
 });
 
-test('a title bar whose bridge did not take is said before anything is shown', async (t) => {
-  // The page loads and the bridge's file is there; the bridge just is not on the page.
-  const fx = world(t, { electron: { platform: 'darwin', bridgeMissing: true } });
-  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'TITLE_BAR_MISSING' });
-  assert.match(fx.messages[0].message, /窗口组件缺失/);
-  assert.deepEqual(fx.windows[0].webContents.probes, [BRIDGE_TYPE]);
-  assert.equal(fx.windows[0].visible, false, 'a window whose buttons do nothing is never shown');
-  assert.equal(fx.installs.length, 0);
-  assert.equal(fx.processes.length, 0);
-  assert.equal(fx.log.at(-1), 'quit');
-});
-
-test('nothing navigates the title bar and nothing opens from it: it is the page that carries the bridge', async (t) => {
-  const fx = world(t, { electron: { platform: 'darwin' } });
-  await fx.shell.outcome;
-  const [window] = fx.windows;
-  const navigated = { prevented: false, preventDefault: () => { navigated.prevented = true; } };
-  window.webContents.own['will-navigate'](navigated, 'https://example.corp.example/');
-  assert.equal(navigated.prevented, true);
-  // Even an address of the local service is not the title bar's to go to.
-  const redirected = { prevented: false, preventDefault: () => { redirected.prevented = true; } };
-  window.webContents.own['will-redirect'](redirected, `${ORIGIN}/next`);
-  assert.equal(redirected.prevented, true);
-  assert.deepEqual(window.webContents.open({ url: 'https://example.corp.example/doc' }), { action: 'deny' });
-  // Not even the system browser: nothing there is a link the user followed.
-  assert.deepEqual(fx.externals, []);
-});
-
-test('a platform that keeps its system title bar gets none of this: the work has the whole window, and there is no bridge at all', async (t) => {
+test('a platform that keeps its system title bar gets none of the overlay options', async (t) => {
   const fx = world(t);
   assert.equal((await fx.shell.outcome).started, true);
   const [window] = fx.windows;
   assert.equal(Object.hasOwn(window.options, 'titleBarStyle'), false);
   assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
-  assert.equal(window.webContents.fileLoads, undefined);
   assert.equal(window.systemButtons, undefined);
   assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, width: 1280, height: 800 });
-  // No title bar to tell, and nothing that answers the bridge.
-  window.own.maximize();
-  assert.deepEqual(window.webContents.sent, []);
-  assert.deepEqual(fx.ipc, {});
-});
-
-test('a title bar that cannot be loaded is said before anything is shown or started', async (t) => {
-  const fx = world(t, { electron: { platform: 'darwin', titleBarFails: true } });
-  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'TITLE_BAR_MISSING' });
-  assert.match(fx.messages[0].message, /窗口组件缺失/);
-  assert.equal(fx.windows[0].visible, false, 'a window without controls is never shown');
-  // Not a state the tray can retry: no installer runs and no service starts.
-  assert.equal(fx.installs.length, 0);
-  assert.equal(fx.processes.length, 0);
-  assert.equal(fx.log.at(-1), 'quit');
+  assert.equal(fx.views[0].webContents.insertedCss, undefined);
 });

@@ -4,8 +4,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 形态 | 配置 bundle（无 client 面） |
-| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退 |
+| 形态 | 配置 bundle + Web client 品牌接管（`client.js`，`immediately: true`） |
+| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 页面内品牌标识与标题替换为「河洛 Forge 企业版」 |
 | 身份默认 | 产品名「河洛 Forge 企业版」、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「企业内部使用」、Logo 为河洛苍螭彩色图文组合 |
 | 挂载 | `apply(ctx, config)` 校验归一后经 `ctx.provide('forge-brand')` 暴露令牌与 Logo 字节；缺宿主接缝降级为记录 `HOST_SEAM_UNAVAILABLE`，不失败装载 |
 | 随包资产 | `icon.svg` 与 `assets/wordmark-color.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试） |

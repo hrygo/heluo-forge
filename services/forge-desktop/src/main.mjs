@@ -18,7 +18,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TITLE_BAR_PARTS, TRAY_ICON_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
@@ -57,8 +57,6 @@ const DSH_ENTRY = join(process.resourcesPath, ...APP_ARCHIVE_PARTS, ...DSH_ENTRY
 const RUNTIME_NODE = join(process.resourcesPath, ...primaryRuntimeNodeParts(process.platform));
 const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
-// The title bar's bridge is app code, not a staged resource: it ships beside this file.
-const TITLE_BAR_PRELOAD = join(dirname(fileURLToPath(import.meta.url)), 'window-chrome.preload.cjs');
 
 /** The user's login shell, asked for its environment the way a terminal has it. */
 async function environmentForChildren() {
@@ -126,7 +124,6 @@ async function main() {
     preflight: () => {
       if (!existsSync(DSH_ENTRY)) fail('EMBEDDED_RUNTIME_MISSING', 'the embedded runtime entry is missing');
       if (!existsSync(RUNTIME_NODE) || !existsSync(RUNTIME_PNPM)) fail('EMBEDDED_RUNTIME_MISSING', 'the bundled runtime entry the package operations run from is missing');
-      if (!existsSync(TITLE_BAR_PRELOAD)) fail('TITLE_BAR_MISSING', 'the title bar bridge is missing');
     },
     embeddedCommand: process.execPath,
     env,
@@ -148,8 +145,6 @@ async function main() {
     spawnProfile: spawnProfile(env),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
-    titleBarPage: join(process.resourcesPath, ...TITLE_BAR_PARTS),
-    titleBarPreload: TITLE_BAR_PRELOAD,
   }).outcome;
 }
 
