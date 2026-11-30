@@ -171,15 +171,14 @@ permissionAllowed(permission)    // 恒为 false
 
 页面的导航请求与新窗口请求经上表判定：同源加载，http(s) 的其他地址交系统浏览器，其余拦截。服务端重定向（`will-redirect`）只拦截，不代用户打开系统浏览器：它不是用户在页面上的操作触发的。
 
-```js title="window-chrome：窗口外观与标题栏的桥接"
-windowChrome({ platform })                            // { frameless, barHeight, controls, hideSystemButtons, window }
-contentBounds({ width, height, barHeight, fullscreen })  // 内容视图在窗口中的位置：标题栏下方，全屏时占满
-isWindowAction(action)                                // 只有 minimize、toggle-maximize、close
-isTitleBarRequest(sender, frame, window)              // 请求是否来自标题栏页面的主框架
-hasTitleBarBridge(type)                               // 标题栏页面加载后，typeof window.forgeWindow 是否为 object
+```js title="window-chrome：窗口外观与内嵌控制区"
+windowChrome({ platform, dark })                      // { frameless, barHeight: 0, controls, hideSystemButtons: false, window }
+titleBarOverlayOptions({ dark })                      // Windows 透明标题栏覆盖层配色与高度
+contentBounds({ width, height, barHeight, fullscreen })  // 内容视图占满窗口客户区
+chromeInjectionCss({ platform })                      // 注入内容视图的拖拽区与按钮避让样式
 ```
 
-标题栏页面经它的 preload（`src/window-chrome.preload.cjs`）得到 `window.forgeWindow`：`minimize()`、`toggleMaximize()`、`close()` 三个无参动作，和 `onState()` 状态订阅。动作经 `forge:window-action` 送达主进程，主进程只在调用方是标题栏页面的主框架、且动作在白名单内时执行，并回传空值；窗口是否最大化、是否在前台经 `forge:window-state` 推给标题栏。全屏不在此列：那时标题栏被内容盖住，布局直接向窗口询问全屏状态。启动等标题栏页面加载完成，并在页面上确认桥接已注入才继续——页面能加载而桥接没有生效，那时按钮不起作用。标题栏页面不可导航、不可打开新窗口。关闭沿用关窗语义（§8），macOS 上的缩放按钮执行最大化，全屏经系统快捷键或菜单进入。
+macOS 与 Windows 均采用 `titleBarStyle: 'hidden'` 隐藏系统标题栏，并将原生窗口控制按钮直接悬浮融入内容视图（macOS 保留原生红绿灯并设 `trafficLightPosition: { x: 14, y: 14 }`；Windows 启用透明 `titleBarOverlay` 并随 `nativeTheme` 切换明暗图标色）。内容视图 `WebContentsView` 始终铺满窗口（`barHeight: 0`），不额外加载独立外壳标题栏页或 preload 桥接；壳在内容页 `did-finish-load` 时通过 `insertCSS` 注入顶部拖拽区（`-webkit-app-region: drag`）、交互控件放行（`no-drag`）与平台控制按钮避让留白。关闭沿用关窗语义（§8），全屏经系统快捷键或菜单进入。
 
 ## 6. 权限、凭据与数据
 

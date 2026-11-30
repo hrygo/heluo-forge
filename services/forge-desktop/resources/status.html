@@ -14,7 +14,9 @@
     background: #070C16; color: #FFFFFF;
     font: 15px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   }
-  main { max-width: 600px; margin: auto; padding: 48px 40px; text-align: center; }
+  /* Integrated top drag region matching the overlay window controls. */
+  .drag-region { position: fixed; inset: 0 0 auto; height: 40px; app-region: drag; -webkit-app-region: drag; }
+  main { max-width: 600px; margin: auto; padding: 56px 40px 48px; text-align: center; }
   .mark {
     font-size: 30px; font-weight: 700; letter-spacing: 1px;
     background: linear-gradient(90deg, #1D4ED8, #00D2FE, #00F5FF);
@@ -39,6 +41,7 @@
 </style>
 </head>
 <body>
+<div class="drag-region" aria-hidden="true"></div>
 <main>
   <div class="mark">河洛 Forge<small>企业版</small></div>
   <h1 id="title">正在初始化企业配置</h1>

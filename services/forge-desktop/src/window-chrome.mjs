@@ -1,98 +1,105 @@
 /**
- * Window chrome of the shell: which platforms show the shell's own title bar
- * in place of the system's, how the window is then shared between that bar and
- * the content, and what the bar may ask the shell for. Pure, so each rule is
- * tested without Electron; `shell.mjs` only applies it to the interface.
- *
- * The workspace page is left as it is. It keeps the layout of an ordinary
- * browser page and sits below the bar; the bar is the shell's own page.
+ * Window chrome of the shell: native overlay window controls integrated directly
+ * into the content view on macOS and Windows, with no separate outer title bar.
+ * Pure, so each rule is tested without Electron; `shell.mjs` only applies it.
  */
 
-/** Renderer to main: a window action. Main to renderer: the state of the window. */
-export const ACTION_CHANNEL = 'forge:window-action';
-export const STATE_CHANNEL = 'forge:window-state';
+export const OVERLAY_HEIGHT = 36;
 
-/** Everything the title bar may ask for. An action takes no argument. */
-export const WINDOW_ACTIONS = Object.freeze(['minimize', 'toggle-maximize', 'close']);
+/**
+ * Windows caption overlay colors matching light and dark appearance.
+ *
+ * @param {{dark?: boolean}} [options]
+ * @returns {{color: string, symbolColor: string, height: number}}
+ */
+export function titleBarOverlayOptions({ dark = false } = {}) {
+  return {
+    color: '#00000000',
+    symbolColor: dark ? '#f2f2f2' : '#1a1a1a',
+    height: OVERLAY_HEIGHT,
+  };
+}
 
 /**
  * The chrome on a platform.
  *
- * On a `frameless` platform the system title bar is gone and the window's own
- * page is the shell's title bar, `barHeight` pixels tall. `controls` says which
- * set of buttons it draws. Any other platform keeps the system frame and has no bar.
+ * On macOS (`darwin`) and Windows (`win32`), the system title bar is hidden
+ * while native overlay controls (traffic lights / caption overlay) float
+ * directly over the content view (`barHeight: 0`). Any other platform keeps
+ * the system frame.
  *
- * @param {{platform: string}} options
+ * @param {{platform: string, dark?: boolean}} options
  * @returns {{frameless: boolean, barHeight: number, controls: 'traffic-lights' | 'caption' | null,
  *   hideSystemButtons: boolean, window: object}}
  */
-export function windowChrome({ platform }) {
-  // A hidden title bar keeps what the system does for a window: the shadow,
-  // resizing from the edges, snapping on Windows, the menu and the Dock on macOS.
+export function windowChrome({ platform, dark = false }) {
   if (platform === 'darwin') {
-    return { frameless: true, barHeight: 28, controls: 'traffic-lights', hideSystemButtons: true, window: { titleBarStyle: 'hidden' } };
+    return {
+      frameless: true,
+      barHeight: 0,
+      controls: 'traffic-lights',
+      hideSystemButtons: false,
+      window: {
+        titleBarStyle: 'hidden',
+        trafficLightPosition: { x: 14, y: 14 },
+      },
+    };
   }
   if (platform === 'win32') {
-    return { frameless: true, barHeight: 32, controls: 'caption', hideSystemButtons: false, window: { titleBarStyle: 'hidden' } };
+    return {
+      frameless: true,
+      barHeight: 0,
+      controls: 'caption',
+      hideSystemButtons: false,
+      window: {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: titleBarOverlayOptions({ dark }),
+      },
+    };
   }
   return { frameless: false, barHeight: 0, controls: null, hideSystemButtons: false, window: {} };
 }
 
 /**
- * Where the content sits in a window of this size: below the bar, or over the
- * whole window when there is none. A full-screen window has no bar.
+ * Where the content sits in a window of this size.
  *
- * @param {{width: number, height: number, barHeight: number, fullscreen?: boolean}} options
+ * @param {{width: number, height: number, barHeight?: number, fullscreen?: boolean}} options
  * @returns {{x: number, y: number, width: number, height: number}}
  */
-export function contentBounds({ width, height, barHeight, fullscreen = false }) {
+export function contentBounds({ width, height, barHeight = 0, fullscreen = false }) {
   const bar = fullscreen ? 0 : barHeight;
   return { x: 0, y: bar, width, height: Math.max(0, height - bar) };
 }
 
-/** What the title bar page is started with: the buttons it draws, its height, and the title it shows. */
-export function titleBarQuery({ platform, barHeight, title }) {
-  return { platform, bar: String(barHeight), title };
-}
-
 /**
- * Evaluated in the title bar page once it has loaded, before anything is shown:
- * what its bridge came to. The bridge reaches the page from outside it and can
- * fail to; a page without it loads all the same, with buttons that do nothing.
- */
-export const BRIDGE_TYPE = 'typeof window.forgeWindow';
-
-/** Whether what the probe found is the bridge. Nothing else will do. */
-export function hasTitleBarBridge(type) {
-  return type === 'object';
-}
-
-/**
- * Whether an action is one the title bar may ask for. Anything else — another
- * name, an object, a missing value — is not.
- */
-export function isWindowAction(action) {
-  return typeof action === 'string' && WINDOW_ACTIONS.includes(action);
-}
-
-/**
- * Whether a request comes from the title bar's own page, in its main frame.
- * That page is the only one given the bridge, so nothing else has a reason to
- * ask; a frame inside the title bar is refused all the same.
+ * CSS injected into the content WebContentsView on frameless platforms so the
+ * top header / sidebar header acts as a drag region while interactive controls
+ * remain clickable, and native overlay controls have clean clearance.
  *
- * @param {object} sender the web contents the request arrived on
- * @param {object} frame the frame it was sent from
- * @param {object} window the shell's window, whose own web contents is the title bar
+ * @param {{platform: string}} options
+ * @returns {string}
  */
-export function isTitleBarRequest(sender, frame, window) {
-  return window !== null && sender === window.webContents && frame === window.webContents.mainFrame;
-}
-
-/**
- * What the title bar is told about the window: which glyph the zoom button
- * carries, and whether its buttons look active. Full screen is not among them:
- * the bar is covered then, and the window is asked directly when it is laid out.
- */
-export function chromeState({ maximized, focused }) {
-  return { maximized: maximized === true, focused: focused !== false };
+export function chromeInjectionCss({ platform }) {
+  const base = [
+    'header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child {',
+    '  -webkit-app-region: drag;',
+    '}',
+    'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="link"], [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
+    '  -webkit-app-region: no-drag;',
+    '}',
+  ];
+  if (platform === 'darwin') {
+    base.push(
+      '.dcu-sb-root, .dcu-sidebar-nav-root, aside[class*="sidebar" i], nav[class*="panelList"] {',
+      '  padding-top: 38px !important;',
+      '}',
+    );
+  } else if (platform === 'win32') {
+    base.push(
+      'header, [class*="topbar" i], [class*="titlebar" i] {',
+      '  padding-right: 144px;',
+      '}',
+    );
+  }
+  return base.join('\n');
 }
