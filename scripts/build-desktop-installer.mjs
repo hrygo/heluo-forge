@@ -84,6 +84,23 @@ export function builderPlatformArguments(target, arch) {
 }
 
 /**
+ * The zip of the `win-dir` target and the directory it is made from: where electron-builder wrote the application,
+ * the archive beside it under the name the release workflow moves, and the folder inside the zip named after the
+ * application. The build and the tests that check the name against the workflow read it from here, so the
+ * platform is written once.
+ *
+ * @param {{outputDir: string, identity: object, version: string, arch: string}} input
+ * @returns {{directory: string, archive: string, topLevel: string}}
+ */
+export function zipLayout({ outputDir, identity, version, arch }) {
+  return {
+    directory: join(outputDir, WINDOWS_UNPACKED_DIR),
+    archive: join(outputDir, zipArtifactName(identity.executableName, version, 'win', arch)),
+    topLevel: identity.executableName,
+  };
+}
+
+/**
  * The locales Electron keeps, each named the way the platform names its locale
  * file: Windows and Linux write `en-US.pak`, `zh-CN.pak`, `zh-TW.pak`; macOS
  * writes `en.lproj`, `zh_CN.lproj`, `zh_TW.lproj`. A system in any other locale
@@ -409,13 +426,7 @@ async function main() {
     summary.installer = receipt;
   }
   if (options.target === 'win-dir') {
-    // electron-builder wrote the application beside where the zip goes; the folder inside the zip is named after the application.
-    summary.zip = await packDirectory({
-      directory: join(outputDir, WINDOWS_UNPACKED_DIR),
-      archive: join(outputDir, zipArtifactName(identity.executableName, version, 'win', options.arch)),
-      topLevel: identity.executableName,
-      sevenZip: await resolveSevenZip(builder),
-    });
+    summary.zip = await packDirectory({ ...zipLayout({ outputDir, identity, version, arch: options.arch }), sevenZip: await resolveSevenZip(builder) });
     // A zip that is good is delivered even when its directory could not be removed. The build log says so, on the stream a summary does not use.
     if (summary.zip.cleanup.removed === false) {
       process.stderr.write(`ZIP_DIRECTORY_LEFT: the zip was verified, but its directory could not be removed: ${summary.zip.cleanup.error}\n`);

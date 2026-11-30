@@ -323,13 +323,19 @@ test('打包反向：7-Zip 压不出来、列出来的与目录对不上、整�
   assert.equal(existsSync(join(where.named, 'a.txt')), true);
 
   // Packed for real, but the listing the module reads has lost one entry: the zip does not hold what the directory held.
+  // The listing carries the host's own separator, so the fault is put in in whichever form it is found.
   where = unpackedApp(temp(t));
+  let dropped = 0;
   const losing = (sevenZip, args, cwd) => {
     const result = realRun(sevenZip, args, cwd);
     if (args[0] !== 'l') return result;
-    return { ...result, stdout: result.stdout.split(/\r?\n[ \t]*\r?\n/u).filter((block) => !block.includes('Path = app/resources/b.txt')).join('\n\n') };
+    const blocks = String(result.stdout ?? '').split(/\r?\n[ \t]*\r?\n/u);
+    const kept = blocks.filter((block) => !/^Path = app[\\/]resources[\\/]b\.txt$/mu.test(block));
+    dropped += blocks.length - kept.length;
+    return { ...result, stdout: kept.join('\n\n') };
   };
   await assert.rejects(packDirectory({ ...where, topLevel: 'app', sevenZip: sevenZip, remove: counting, run: losing }), (error) => code('ZIP_CONTENT_MISMATCH')(error) && /does not hold "resources\/b\.txt"/u.test(error.message));
+  assert.equal(dropped, 1, 'the fault took exactly that one entry out of the listing');
   assert.equal(existsSync(where.archive), false);
   assert.equal(existsSync(join(where.named, 'resources', 'b.txt')), true);
 
