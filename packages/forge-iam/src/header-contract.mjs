@@ -1,0 +1,49 @@
+/**
+ * Header names and value rules shared by the request boundary, the transport and
+ * configuration validation. Keeping them here prevents a fixed enterprise
+ * header name from drifting between the three call sites.
+ */
+
+/** Enterprise admission marker; fixed, exact-match value. */
+export const CLIENT_HEADER = 'X-Heluo-Client';
+export const SESSION_HEADER = 'x-deepseek-harness-session-id';
+export const COMPACT_HEADER = 'x-deepseek-harness-compact';
+export const USER_HEADER = 'x-deepseek-harness-user-id';
+
+/** Native DeepSeek credentials that must never ride the enterprise channel. */
+export const LEGACY_AUTH_HEADERS = Object.freeze(['x-dsh-auth-token', 'x-api-key']);
+
+/** Every fixed request header this package writes or removes by name. */
+export const ENTERPRISE_HEADERS = Object.freeze([CLIENT_HEADER, SESSION_HEADER, COMPACT_HEADER, USER_HEADER]);
+
+// Header values the transport can actually send: visible ASCII without control
+// characters. A value outside it is omitted rather than allowed to fail the
+// whole request with an undici header error. Values are trimmed because HTTP
+// trims field values anyway.
+const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
+
+export function headerValue(value) {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
+}
+
+export function sessionHeaderValue(value) {
+  if (typeof value === 'string') return headerValue(value);
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return headerValue(String(value));
+  return undefined;
+}
+
+/**
+ * Normalise a Headers init to a Headers instance, ignoring values that cannot
+ * be a header record (strings, arrays, numbers, ...). Callers can then fall back
+ * to the incoming headers instead of failing the whole model call.
+ * @param {unknown} value
+ * @returns {Headers | undefined}
+ */
+export function normalizeHeaders(value) {
+  if (value instanceof Headers) return value;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+  try { return new Headers(value); } catch { return undefined; }
+}
