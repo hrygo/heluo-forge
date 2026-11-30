@@ -20,7 +20,8 @@
  * 用法：
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
- *     [--expect-release-id <id>] [--expect-source-asset-id <id>] [--json]
+ *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
+ *     [--expect-source-asset-name <name>] [--prune-tarballs] [--json]
  *
  * `--expect-release-id` binds the upload to the draft the files were read from:
  * a draft deleted and recreated for the same tag between the two steps would
@@ -28,6 +29,11 @@
  * `--expect-source-asset-id` binds it to the source asset on that draft: an
  * employee package replaced in place keeps the draft id but not this one, and
  * the extracted assets would then sit beside a different package.
+ * `--expect-source-asset-name` adds the name: the same asset id must still be
+ * the one that name points at, so a renamed leftover is not mistaken for it.
+ * `--prune-tarballs` removes `.tgz` assets that this run did not upload: the
+ * plugin assets are the only `.tgz` files a draft carries, and one dropped from
+ * the build (an engineering extension switched off) must not linger.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -63,6 +69,8 @@ export function parseArguments(argv) {
     notes: undefined,
     expectReleaseId: undefined,
     expectSourceAssetId: undefined,
+    expectSourceAssetName: undefined,
+    pruneTarballs: false,
     json: false,
   };
   const valued = new Map([
@@ -71,6 +79,7 @@ export function parseArguments(argv) {
     ['--repo', 'repo'],
     ['--expect-release-id', 'expectReleaseId'],
     ['--expect-source-asset-id', 'expectSourceAssetId'],
+    ['--expect-source-asset-name', 'expectSourceAssetName'],
     ['--name', 'name'],
     ['--notes', 'notes'],
   ]);
@@ -87,6 +96,10 @@ export function parseArguments(argv) {
       options.json = true;
       continue;
     }
+    if (argument === '--prune-tarballs') {
+      options.pruneTarballs = true;
+      continue;
+    }
     // Named by flag only: a value that follows an unknown flag (a token, say)
     // must not be repeated back. A token on the command line also lands in
     // process listings and shell history, which is why there is no such flag.
@@ -94,6 +107,9 @@ export function parseArguments(argv) {
   }
   for (const [flag, key] of [['--tag', 'tag'], ['--directory', 'directory']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
+  }
+  if (options.expectSourceAssetName !== undefined && !ASSET_NAME.test(options.expectSourceAssetName)) {
+    fail('BAD_ARGUMENT', '--expect-source-asset-name must be a plain asset name');
   }
   for (const [flag, key] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
     if (options[key] === undefined) continue;
@@ -235,12 +251,17 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
   }
 
+  async function deleteAsset(id) {
+    const removed = await call('DELETE', api(`/releases/assets/${id}`));
+    return removed.status === 204;
+  }
+
   async function getRelease(id) {
     const result = await call('GET', api(`/releases/${id}`));
     return expect(result, 200, 'RELEASE_LOOKUP_FAILED', `reading back Release ${id}`);
   }
 
-  return { findRelease, requireTag, createDraft, replaceAsset, getRelease };
+  return { findRelease, requireTag, createDraft, replaceAsset, deleteAsset, getRelease };
 }
 
 /**
@@ -285,12 +306,23 @@ export async function uploadDraftRelease(input) {
       fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
     }
   }
-  if (input.expectSourceAssetId !== undefined) {
-    // The draft is the same, its employee package is not: the extracted assets
-    // belong to the package that was replaced.
-    const present = (Array.isArray(release?.assets) ? release.assets : []).some((asset) => asset?.id === input.expectSourceAssetId);
-    if (release === null || !present) {
+  if (input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined) {
+    // The draft is the same, its employee package may not be: the extracted
+    // files belong to the package that was read, so that exact asset must still
+    // be on the draft, under that name.
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const byId = input.expectSourceAssetId === undefined ? undefined : assets.find((asset) => asset?.id === input.expectSourceAssetId);
+    const byName = input.expectSourceAssetName === undefined ? undefined : assets.filter((asset) => asset?.name === input.expectSourceAssetName);
+    if (release === null || byId === undefined && input.expectSourceAssetId !== undefined) {
       fail('SOURCE_ASSET_MISMATCH', `the draft no longer carries employee package asset ${input.expectSourceAssetId}; the extracted files are stale`);
+    }
+    if (input.expectSourceAssetName !== undefined) {
+      if (byName.length !== 1) {
+        fail('SOURCE_ASSET_MISMATCH', `the draft carries ${byName.length} assets named ${input.expectSourceAssetName}; exactly one employee package is expected`);
+      }
+      if (byId !== undefined && byName[0].id !== byId.id) {
+        fail('SOURCE_ASSET_MISMATCH', `asset ${input.expectSourceAssetName} is ${byName[0].id}, the extracted one was ${byId.id}; the employee package was replaced`);
+      }
     }
   }
   if (release === null) {
@@ -303,6 +335,18 @@ export async function uploadDraftRelease(input) {
 
   for (const asset of assets) {
     await github.replaceAsset(release, asset);
+  }
+
+  if (input.pruneTarballs === true) {
+    // `.tgz` assets on a draft are the plugin tarballs this job owns; one the
+    // current package no longer carries must not stay on offer. Runs only after
+    // every upload succeeded, so a failed run never removes the good copy.
+    const keep = new Set(assets.map((asset) => asset.name));
+    const stale = release.assets.filter((item) => typeof item.name === 'string' && item.name.endsWith('.tgz') && !keep.has(item.name));
+    for (const item of stale) {
+      const removed = await github.deleteAsset(item.id);
+      if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
+    }
   }
 
   // Read the Release back: what counts is what is attached now, not what the
@@ -337,6 +381,8 @@ async function main() {
     directory: options.directory,
     expectReleaseId: options.expectReleaseId,
     expectSourceAssetId: options.expectSourceAssetId,
+    expectSourceAssetName: options.expectSourceAssetName,
+    pruneTarballs: options.pruneTarballs,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
     notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),

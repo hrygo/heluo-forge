@@ -16,6 +16,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  commitStagedAssets,
   declaredPluginTarballs,
   ENTERPRISE_ENTRY,
   extractPluginAssets,
@@ -285,6 +286,37 @@ test('an output path that already exists is refused, empty or not', async (t) =>
     await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'OUTPUT_EXISTS');
     assert.deepEqual(readdirSync(output), fill ? ['stale.tgz'] : [], 'the directory was replaced');
   }
+});
+
+test('the output directory and its files are private to the runner user', async (t) => {
+  const root = directory(t);
+  const { bytes } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await extract({ output, fetchImpl: github.fetchImpl });
+
+  // The tarball carries enterprise configuration; umask must not widen it.
+  assert.equal(statSync(output).mode & 0o777, 0o700);
+  for (const name of readdirSync(output)) assert.equal(statSync(join(output, name)).mode & 0o777, 0o600, name);
+});
+
+test('a failed commit leaves no partial set and the same path can be retried', (t) => {
+  const root = directory(t);
+  const output = join(root, 'upload');
+  const staging = join(root, 'staging');
+  mkdirSync(staging);
+  writeFileSync(join(staging, 'a.tgz'), 'a');
+  // The second file never made it into staging: the move fails half-way.
+  assert.throws(() => commitStagedAssets(output, staging, ['a.tgz', 'b.tgz']), (error) => error.code === 'ENOENT');
+  assert.equal(existsSync(output), false, 'a partial set was left behind');
+
+  // A retry stages its files again; the first move took `a.tgz` with the
+  // directory that was removed.
+  writeFileSync(join(staging, 'a.tgz'), 'a');
+  writeFileSync(join(staging, 'b.tgz'), 'b');
+  commitStagedAssets(output, staging, ['a.tgz', 'b.tgz']);
+  assert.deepEqual(readdirSync(output), ['a.tgz', 'b.tgz']);
 });
 
 test('a download that does not match the declared size is refused', async (t) => {

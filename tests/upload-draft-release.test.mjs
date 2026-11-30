@@ -252,6 +252,63 @@ test('an upload bound to the source asset refuses a replaced employee package', 
   assert.equal(parseArguments(['--tag', TAG, '--directory', 'd', '--expect-source-asset-id', '43']).expectSourceAssetId, 43);
 });
 
+test('a stale plugin tarball is pruned after the uploads, and only when asked', async (t) => {
+  const draft = {
+    id: 7,
+    tag_name: TAG,
+    draft: true,
+    upload_url: uploadUrlOf(7),
+    assets: [
+      { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 },
+      { id: 12, name: 'heluo-forge-employee-assets.zip', size: 9 },
+      { id: 13, name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', size: 9 },
+      { id: 14, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 9 },
+    ],
+  };
+  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+
+  const pruned = fakeGitHub({ releases: [structuredClone(draft)] });
+  await run(pruned, dir, { pruneTarballs: true });
+  assert.deepEqual(
+    pruned.of('DELETE', /\/releases\/assets\/11$/u).length,
+    1,
+    'the dropped engineering tarball must be removed',
+  );
+  assert.deepEqual(pruned.state.releases[0].assets.map((asset) => asset.name), [
+    'heluo-forge-employee-assets.zip',
+    'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz',
+  ]);
+
+  // Without the flag nothing is pruned: the default stays non-destructive.
+  const plain = fakeGitHub({ releases: [structuredClone(draft)] });
+  await run(plain, dir);
+  assert.equal(plain.of('DELETE', /\/assets\/11$/u).length, 0);
+  assert.equal(plain.state.releases[0].assets.length, 4);
+});
+
+test('the source asset is bound by name as well as by id', async (t) => {
+  const draft = (assets) => ({ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets });
+  const dir = directory(t, { 'a.zip': '01234567' });
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+
+  const same = fakeGitHub({ releases: [draft([employee])] });
+  await run(same, dir, { expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name });
+  assert.equal(same.of('POST', /\/assets$/u).length, 1);
+
+  // The old asset was renamed and a new package took the name: the id is still
+  // on the draft, but the name no longer points at it.
+  const renamed = fakeGitHub({
+    releases: [draft([{ ...employee, id: 42, name: 'old-employee.zip' }, { ...employee, id: 99 }])],
+  });
+  await rejects(
+    run(renamed, dir, { expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
+    'SOURCE_ASSET_MISMATCH',
+    /the employee package was replaced/u,
+  );
+  assert.equal(writes(renamed).length, 0);
+});
+
 test('a published Release is refused and nothing is uploaded or deleted', async (t) => {
   const github = fakeGitHub({
     releases: [{ id: 9, tag_name: TAG, draft: false, upload_url: uploadUrlOf(9), assets: [{ id: 3, name: 'a.zip', size: 3 }] }],

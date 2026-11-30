@@ -264,6 +264,37 @@ function checkOutput(output) {
 }
 
 /**
+ * Move verified files out of `staging` into `output`, as one step.
+ *
+ * The name is claimed with `mkdir`: it never replaces a target, so a directory
+ * that appeared after the first check — even an empty one, which a rename would
+ * have replaced — is refused instead of adopted. Modes are private because the
+ * tarball carries enterprise configuration; umask would otherwise leave it
+ * readable by every local user. A failed move removes the claimed directory, so
+ * a partial set is never left behind and the same path can be retried.
+ *
+ * @param {string} output
+ * @param {string} staging
+ * @param {string[]} names
+ */
+export function commitStagedAssets(output, staging, names) {
+  try {
+    mkdirSync(output, { mode: 0o700 });
+  } catch (error) {
+    if (error?.code === 'EEXIST') {
+      fail('OUTPUT_EXISTS', 'the output path appeared while the package was read; nothing was written');
+    }
+    throw error;
+  }
+  try {
+    for (const name of names) renameSync(join(staging, name), join(output, name));
+  } catch (error) {
+    rmSync(output, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
  * Publish the plugin tarballs of the draft's employee package into `output`.
  *
  * @param {{tag: string, output: string, token: string, repo: string, sourceAsset: string,
@@ -352,20 +383,9 @@ export async function extractPluginAssets(input) {
   const staging = mkdtempSync(join(parent, `.${basename(output)}-`));
   try {
     for (const asset of assets) {
-      writeFileSync(join(staging, asset.name), byPath.get(`${root}/${asset.path}`).content);
+      writeFileSync(join(staging, asset.name), byPath.get(`${root}/${asset.path}`).content, { mode: 0o600 });
     }
-    // Claiming the name is the check: `mkdir` never replaces anything, so a
-    // directory that appeared after the first check (even an empty one, which a
-    // rename would have replaced) is refused rather than adopted.
-    try {
-      mkdirSync(output);
-    } catch (error) {
-      if (error?.code === 'EEXIST') {
-        fail('OUTPUT_EXISTS', 'the output path appeared while the package was read; nothing was written');
-      }
-      throw error;
-    }
-    for (const asset of assets) renameSync(join(staging, asset.name), join(output, asset.name));
+    commitStagedAssets(output, staging, assets.map((asset) => asset.name));
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

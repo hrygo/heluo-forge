@@ -175,7 +175,9 @@ jobs:
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
             --expect-release-id "$RELEASE_ID" \
-            --expect-source-asset-id "$SOURCE_ASSET_ID"
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip \
+            --prune-tarballs
 
   # The desktop lanes rebuild the employee package themselves: workflow
   # artifacts are downloadable by any reader of a public repository, so the
