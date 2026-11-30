@@ -1812,7 +1812,7 @@ test('a non-sendable audit identity is omitted with a diagnostic (issue #560 rev
   const headers = new Headers(received.at(-1).prepareHeaders({}, new Headers()));
   received.at(-1).prepareHeaders({}, new Headers());
   assert.equal(headers.get('x-deepseek-harness-user-id'), null);
-  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_HEADER_DROPPED', 'ENTERPRISE_GATEWAY_CALL_FAILED']);
+  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_HEADER_DROPPED', 'ENTERPRISE_IDENTITY_FAULT']);
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_HEADER_DROPPED').length, 1);
 });
 
@@ -1839,7 +1839,7 @@ test('a failing IAM view omits the user header and records a diagnostic (issue #
   f.iam.getView = view;
   assert.equal(headers.get('x-deepseek-harness-user-id'), null);
   assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
-  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED']);
+  assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_IDENTITY_FAULT']);
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
   f.change({ state: 'signed-out', principal: null });
   received.at(-1).prepareHeaders({}, new Headers());
