@@ -297,6 +297,9 @@ export function createDispatchService(ports) {
   const reconcileTimeoutMs = Number.isInteger(ports.reconcileTimeoutMs) && ports.reconcileTimeoutMs > 0
     ? ports.reconcileTimeoutMs
     : 10_000;
+  const policyTimeoutMs = Number.isInteger(ports.policyTimeoutMs) && ports.policyTimeoutMs > 0
+    ? ports.policyTimeoutMs
+    : 30_000;
   const RECONCILE_CONCURRENCY = 5;
   // Bounded in-memory taskId -> { originSessionRef, expertId, delegationScope } index
   // populated by local dispatches/reconciliations so follow-ups reuse full preference
@@ -520,11 +523,22 @@ export function createDispatchService(ports) {
       throw new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress gate is not configured; dispatch is fail-closed');
     }
     let verdict;
+    let policyTimer = null;
     try {
-      verdict = await ports.evaluatePolicy(policyInput);
+      const policyPromise = Promise.resolve().then(() => ports.evaluatePolicy(policyInput));
+      // Sink late rejections after timeout so a hung policy adapter never triggers unhandledRejection.
+      policyPromise.catch(() => {});
+      const policyTimeout = new Promise((_, reject) => {
+        policyTimer = setTimeout(() => {
+          reject(new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress check timed out; dispatch is fail-closed'));
+        }, policyTimeoutMs);
+      });
+      verdict = await Promise.race([policyPromise, policyTimeout]);
     } catch (error) {
       if (error instanceof ExpertsError) throw error;
       throw new ExpertsError('EXPERT_POLICY_DENIED', 'Forge Policy egress check failed closed');
+    } finally {
+      if (policyTimer) clearTimeout(policyTimer);
     }
     const decision = verdict?.decision;
     if (decision === 'allow') return;
