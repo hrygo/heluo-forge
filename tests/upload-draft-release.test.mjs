@@ -577,6 +577,59 @@ test('the old tarball is pruned only after the new one is verified on the Releas
   assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'the old tarball was pruned before the new one was verified');
 });
 
+test('a package swapped between two uploads stops the next one', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, {
+    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+  });
+
+  let uploads = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      uploads += 1;
+      const response = await github.fetchImpl(url, init);
+      const release = github.state.releases[0];
+      release.assets = release.assets.filter((asset) => asset.id !== 42);
+      release.assets.push({ id: 77, name: employee.name, size: 9 });
+      return response;
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  await rejects(
+    run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42, expectSourceAssetName: employee.name }),
+    'SOURCE_ASSET_MISMATCH',
+    /asset\(s\) were not attached/u,
+  );
+  assert.equal(uploads, 1, 'the second asset was attached beside the new package');
+});
+
+test('an unbound upload keeps what it already attached when a later file fails', async (t) => {
+  const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
+  const dir = directory(t, {
+    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+  });
+
+  let uploads = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'POST' && /\/assets$/u.test(new URL(url).pathname)) {
+      uploads += 1;
+      if (uploads === 2) return new Response(JSON.stringify({ message: 'Bad Gateway' }), { status: 502 });
+    }
+    return github.fetchImpl(url, init);
+  };
+
+  // No source binding: this is not the plugin job, so the file that did land is
+  // reported rather than removed.
+  await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7 }), 'ASSET_UPLOAD_FAILED', /are still attached/u);
+  assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0);
+  assert.equal(github.state.releases[0].assets.filter((asset) => asset.name.endsWith('.tgz')).length, 1);
+});
+
 test('a Release published before the final check ends the run without a rollback', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });

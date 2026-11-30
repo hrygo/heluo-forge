@@ -428,10 +428,17 @@ export async function uploadDraftRelease(input) {
   const attachedIds = [];
   try {
     for (const [index, asset] of assets.entries()) {
-      if (index > 0 && (await github.getRelease(release.id)).draft !== true) {
-        // Publishing part-way through the set leaves the rest of it unwritten on
-        // purpose: the remaining assets must not land on a public Release.
-        fail('RELEASE_PUBLISHED', `Release ${input.tag} was published between uploads; ${assets.length - index} asset(s) were not attached`);
+      if (index > 0) {
+        const between = await github.getRelease(release.id);
+        if (between.draft !== true) {
+          // Publishing part-way through the set leaves the rest of it unwritten
+          // on purpose: the remaining assets must not land on a public Release.
+          fail('RELEASE_PUBLISHED', `Release ${input.tag} was published between uploads; ${assets.length - index} asset(s) were not attached`);
+        }
+        const swapped = describeSourceProblem(between.assets, input);
+        if (swapped !== null) {
+          fail('SOURCE_ASSET_MISMATCH', `${swapped}; ${assets.length - index} asset(s) were not attached`);
+        }
       }
       attachedIds.push(await github.replaceAsset(release, asset));
     }
@@ -445,7 +452,11 @@ export async function uploadDraftRelease(input) {
     } catch {
       stillDraft = false;
     }
-    const remaining = stillDraft ? await removeAttached(github, attachedIds) : attachedIds.filter((id) => id !== undefined).map(String);
+    // Rolling back is only this run's business when it named the package it read;
+    // an uploader replacing a set it did not extract leaves the earlier files in
+    // place and reports them, so a retry has less to redo.
+    const bound = input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined;
+    const remaining = stillDraft && bound ? await removeAttached(github, attachedIds) : attachedIds.filter((id) => id !== undefined).map(String);
     if (remaining.length > 0) {
       error.message = `${error.message} (assets ${remaining.join(', ')} are still attached)`;
     }
