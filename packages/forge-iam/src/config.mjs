@@ -87,6 +87,11 @@ const STRING_FIELDS = [
   'defaultModel',
 ];
 
+// The deployed gateway's identity header names. Exported so the transport and
+// the managed-model boundary share one source instead of repeating literals.
+export const DEFAULT_IAM_TOKEN_HEADER = 'X-IAM-Token';
+export const DEFAULT_CONSUMER_TYPE_HEADER = 'X-Consumer-Type';
+
 const DEFAULTS = {
   authMode: 'public',
   clientAuthMethod: 'none',
@@ -108,8 +113,8 @@ const DEFAULTS = {
   gatewayConsoleUrl: '',
   // Gateway identity headers stay configurable so the AIGS switch is a config
   // change; the defaults are the values the deployed gateway accepts today.
-  iamTokenHeader: 'X-IAM-Token',
-  consumerTypeHeader: 'X-Consumer-Type',
+  iamTokenHeader: DEFAULT_IAM_TOKEN_HEADER,
+  consumerTypeHeader: DEFAULT_CONSUMER_TYPE_HEADER,
   consumerType: 'personal',
   // Host services whose presence proves an official login path is still mounted.
   exclusiveServices: [...DEFAULT_EXCLUSIVE_SERVICES],

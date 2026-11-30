@@ -127,3 +127,10 @@ test('the wrapper returns the Headers shape the native adapter flattens', () => 
   assert.equal(wire['x-deepseek-harness-compact'], '1');
   assert.equal(wire['x-deepseek-harness-user-id'], 'person-a');
 });
+
+test('a hook returning a non-record falls back to the incoming headers', () => {
+  const prepare = createEnterprisePrepareHeaders(() => 'not-a-record', () => undefined);
+  const outgoing = new Headers(prepare({}, new Headers({ 'x-host': 'one' })));
+  assert.equal(outgoing.get('x-host'), 'one');
+  assert.equal(outgoing.get('x-heluo-client'), CLIENT_IDENTIFIER);
+});
