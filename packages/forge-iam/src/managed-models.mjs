@@ -2,6 +2,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { IamError, IAM_GATEWAY_URL_INVALID_MESSAGE } from './errors.mjs';
 import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
+import {
+  CLIENT_HEADER,
+  SESSION_HEADER,
+  COMPACT_HEADER,
+  USER_HEADER,
+  LEGACY_AUTH_HEADERS,
+  headerValue,
+  sessionHeaderValue,
+  normalizeHeaders,
+} from './header-contract.mjs';
 import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
@@ -54,28 +64,6 @@ export {
  * never forces a gateway rule change.
  */
 export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
-const CLIENT_HEADER = 'X-Heluo-Client';
-const SESSION_HEADER = 'x-deepseek-harness-session-id';
-const COMPACT_HEADER = 'x-deepseek-harness-compact';
-const USER_HEADER = 'x-deepseek-harness-user-id';
-// Native DeepSeek credentials that must never ride the enterprise channel.
-const LEGACY_AUTH_HEADERS = Object.freeze(['x-dsh-auth-token', 'x-api-key']);
-// Header values the transport can actually send: visible ASCII without control
-// characters. A value outside it is omitted rather than allowed to fail the
-// whole request with an undici header error (the credential path has the same
-// fail-local rule). Values are trimmed because HTTP trims field values anyway.
-const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
-function headerValue(value) {
-  if (typeof value !== 'string') return undefined;
-  const text = value.trim();
-  return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
-}
-
-function sessionHeaderValue(value) {
-  if (typeof value === 'string') return headerValue(value);
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return headerValue(String(value));
-  return undefined;
-}
 
 /**
  * Keep the native request-header design and fill its values the enterprise way.
@@ -89,9 +77,7 @@ function sessionHeaderValue(value) {
  * @returns {Headers}
  */
 export function applyEnterpriseHeaders(headers, request, userId) {
-  const usable = headers instanceof Headers || headers === undefined || headers === null
-    || (typeof headers === 'object' && !Array.isArray(headers)) ? headers : undefined;
-  const outgoing = usable instanceof Headers ? usable : new Headers(usable ?? undefined);
+  const outgoing = normalizeHeaders(headers) ?? new Headers();
   // The host hook may pre-fill native fields for another request; delete them
   // first so a request without a session, compaction or identity never carries
   // a stale value. Native semantics are "present only when applicable".
@@ -123,8 +109,7 @@ export function createEnterprisePrepareHeaders(prepareHeaders, resolveUserId) {
     const hostHeaders = typeof prepareHeaders === 'function' ? prepareHeaders(request, headers) : headers;
     // A hook that returns a non-record value must not fail the whole call;
     // fall back to the incoming headers and still inject the enterprise set.
-    const usable = hostHeaders instanceof Headers || hostHeaders === undefined || hostHeaders === null
-      || (typeof hostHeaders === 'object' && !Array.isArray(hostHeaders)) ? hostHeaders : headers;
+    const usable = normalizeHeaders(hostHeaders) ?? normalizeHeaders(headers) ?? new Headers();
     return applyEnterpriseHeaders(usable, request, resolveUserId());
   };
 }
@@ -1342,7 +1327,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // host-prefilled session/identity fields are removed, and `discover`
         // still receives the plain record it spreads.
         const rawHeaders = await requestHeaders();
-        const hostHeaders = new Headers(rawHeaders ?? undefined);
+        const hostHeaders = normalizeHeaders(rawHeaders) ?? new Headers();
         // The catalogue must not carry the second factor or the consumer
         // declaration (#198), even when the host hook pre-filled them with a
         // different casing or a configured header name.

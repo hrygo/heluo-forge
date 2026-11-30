@@ -64,6 +64,16 @@ test('header names and consumer type must be HTTP tokens', () => {
   assert.equal('issues' in injected, true);
 });
 
+test('configured identity headers cannot shadow fixed enterprise headers', () => {
+  for (const name of ['x-heluo-client', 'x-deepseek-harness-session-id',
+    'x-deepseek-harness-compact', 'x-deepseek-harness-user-id', 'x-dsh-auth-token', 'x-api-key']) {
+    assert.equal('issues' in validateConfig({ iamTokenHeader: name }), true, `iamTokenHeader ${name}`);
+    assert.equal('issues' in validateConfig({ consumerTypeHeader: name }), true, `consumerTypeHeader ${name}`);
+  }
+  assert.equal('issues' in validateConfig({ iamTokenHeader: 'X-Identity-A', consumerTypeHeader: 'x-identity-a' }), true);
+  assert.equal('issues' in validateConfig({ iamTokenHeader: 'X-IAM-Ticket', consumerTypeHeader: 'X-Consumer-Kind' }), false);
+});
+
 test('exclusive services must be a non-empty token list', () => {
   assert.equal('issues' in validateConfig({ exclusiveServices: [] }), true);
   assert.equal('issues' in validateConfig({ exclusiveServices: ['deepseekAccount', 'bad name'] }), true);
