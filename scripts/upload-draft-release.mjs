@@ -393,7 +393,12 @@ export async function uploadDraftRelease(input) {
 
   const attachedIds = [];
   try {
-    for (const asset of assets) {
+    for (const [index, asset] of assets.entries()) {
+      if (index > 0 && (await github.getRelease(release.id)).draft !== true) {
+        // Publishing part-way through the set leaves the rest of it unwritten on
+        // purpose: the remaining assets must not land on a public Release.
+        fail('RELEASE_PUBLISHED', `Release ${input.tag} was published between uploads; ${assets.length - index} asset(s) were not attached`);
+      }
       attachedIds.push(await github.replaceAsset(release, asset));
     }
   } catch (error) {
@@ -425,18 +430,6 @@ export async function uploadDraftRelease(input) {
   const drifted = describeSourceProblem(afterUpload.assets, input);
   if (drifted !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, drifted));
 
-  if (input.pruneTarballs === true) {
-    // A stale tarball is one this job owns by name and the current package no
-    // longer carries; anything else on the draft stays. Runs only after every
-    // upload succeeded and the source package was confirmed.
-    const keep = new Set(assets.map((asset) => asset.name));
-    const stale = release.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
-    for (const item of stale) {
-      const removed = await github.deleteAsset(item.id);
-      if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
-    }
-  }
-
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
   const after = await github.getRelease(release.id);
@@ -467,6 +460,19 @@ export async function uploadDraftRelease(input) {
   if (problems.length > 0) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
   }
+
+  if (input.pruneTarballs === true) {
+    // A stale tarball is one this job owns by name and the current package no
+    // longer carries; anything else on the draft stays. Runs only after every
+    // upload succeeded and the source package was confirmed.
+    const keep = new Set(assets.map((asset) => asset.name));
+    const stale = release.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
+    for (const item of stale) {
+      const removed = await github.deleteAsset(item.id);
+      if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
+    }
+  }
+
 
   return {
     tag: input.tag,

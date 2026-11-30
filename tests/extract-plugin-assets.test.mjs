@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import {
   commitStagedAssets,
   declaredPluginTarballs,
+  ENGINEERING_ENTRY,
   ENTERPRISE_ENTRY,
   extractPluginAssets,
   parseArguments,
@@ -26,6 +27,7 @@ import {
   sourceAssetOf,
 } from '../scripts/extract-plugin-assets.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
@@ -40,7 +42,9 @@ const EMPLOYEE_ZIP = 'heluo-forge-employee-assets.zip';
 const ENTERPRISE_TARBALL = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
 const ENGINEERING_TARBALL = 'heluo-forge-engineering-0.1.0.tgz';
 const IAM_TARBALL = 'heluo-forge-iam-1.2.3-corp.1.tgz';
-const ENTERPRISE_BYTES = Buffer.from('enterprise plugin bytes\n');
+const tarballOf = (name, version = '1.2.3-corp.1') =>
+  writeBundleTarball([{ path: 'package.json', body: `${JSON.stringify({ name, version }, null, 2)}\n` }]);
+const ENTERPRISE_BYTES = tarballOf(ENTERPRISE_ENTRY);
 
 /** A failed run publishes nothing: the output is absent or empty. */
 function publishesNothing(output) {
@@ -211,7 +215,7 @@ test('a tarball is published only where the employee manifest declares it', () =
 
 test('a package outside the distribution boundary is not exported', async (t) => {
   const root = directory(t);
-  const iamBytes = Buffer.from('iam plugin bytes\n');
+  const iamBytes = tarballOf('@heluo/forge-iam');
   const iam = {
     role: 'enterprise',
     name: '@heluo/forge-iam',
@@ -247,7 +251,7 @@ test('the install unit is republished byte for byte, as the manifest declares it
 });
 
 test('the neutral engineering extension is published when the package carries it', async (t) => {
-  const engineeringBytes = Buffer.from('engineering plugin bytes\n');
+  const engineeringBytes = tarballOf(ENGINEERING_ENTRY, '0.1.0');
   const engineering = {
     role: 'engineering',
     name: '@heluo/forge-engineering',
@@ -261,6 +265,26 @@ test('the neutral engineering extension is published when the package carries it
 
   const result = await extract({ output: join(root, 'upload'), fetchImpl: github.fetchImpl });
   assert.deepEqual(result.assets.map((asset) => asset.name).sort(), [ENGINEERING_TARBALL, ENTERPRISE_TARBALL].sort());
+});
+
+test('a tarball whose own package.json disagrees with the manifest is refused', async (t) => {
+  // The manifest and the digest agree — this is a hand-built package, and the
+  // manifest inside it is the attacker's. Only the tarball's own name catches it.
+  const iamBytes = tarballOf('@heluo/forge-iam');
+  const mislabelled = {
+    role: 'enterprise',
+    name: ENTERPRISE_ENTRY,
+    version: '1.2.3-corp.1',
+    file: `enterprise-plugin/${ENTERPRISE_TARBALL}`,
+    sha256: sha256(iamBytes),
+  };
+  const root = directory(t);
+  const { bytes } = employeePackage(t, { packages: [mislabelled], bytes: { [ENTERPRISE_TARBALL]: iamBytes } });
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'upload');
+
+  await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_NAME_MISMATCH', /contains @heluo\/forge-iam, the manifest declares @heluo\/forge-enterprise/u);
+  assert.equal(publishesNothing(output), true);
 });
 
 test('the output directory is committed whole and nothing is staged beside it afterwards', async (t) => {

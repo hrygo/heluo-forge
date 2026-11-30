@@ -45,6 +45,7 @@
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import { sha256 } from './lib/release-support.mjs';
@@ -370,6 +371,14 @@ export async function extractPluginAssets(input) {
     if (digest !== item.sha256) {
       fail('ASSET_DIGEST_MISMATCH', `${item.path} has SHA-256 ${digest}, but the employee manifest declares ${item.sha256}`);
     }
+    // The manifest is not a trust anchor: whoever hand-builds a package controls
+    // it, digests included. What the tarball declares about itself is checked as
+    // well, so a package mislabelled in the manifest does not ship as another
+    // install unit.
+    const self = readTarballPackage(entry.content);
+    if (self === null || self.name !== item.package) {
+      fail('PACKAGE_NAME_MISMATCH', `${item.path} contains ${self?.name ?? '(no package.json)'}, the manifest declares ${item.package}`);
+    }
     assets.push({ ...item, bytes: entry.content.length, digest });
   }
 
@@ -437,4 +446,58 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     process.stderr.write(`${code}: ${error?.message ?? error}\n`);
     process.exitCode = 1;
   });
+}
+/**
+ * Read `<prefix>/package.json` out of a published tarball.
+ *
+ * The manifest says which package a tarball is; this reads what the tarball
+ * itself declares, so a package mislabelled in the manifest cannot pass as an
+ * install unit it is not. Only what `scripts/lib/bundle-write.mjs` writes is
+ * understood: ustar headers, pax `path` records for long names, gzip.
+ *
+ * @param {Buffer} bytes
+ * @returns {{name: string} | null}
+ */
+export function readTarballPackage(bytes, { prefix = 'package/' } = {}) {
+  let tar;
+  try {
+    tar = gunzipSync(bytes);
+  } catch {
+    fail('TARBALL_INVALID', 'a plugin tarball is not readable gzip');
+  }
+  let offset = 0;
+  let paxPath;
+  while (offset + 512 <= tar.length) {
+    const header_ = tar.subarray(offset, offset + 512);
+    if (header_.every((byte) => byte === 0)) break;
+    const readString = (start, length) => header_.subarray(start, start + length).toString('utf8').replace(/\0.*$/su, '');
+    const sizeField = readString(124, 12).trim();
+    const size = sizeField === '' ? 0 : Number.parseInt(sizeField, 8);
+    if (!Number.isFinite(size) || size < 0) fail('TARBALL_INVALID', 'a plugin tarball has a header this tool cannot read');
+    const type = readString(156, 1) || '0';
+    const body = tar.subarray(offset + 512, offset + 512 + size);
+    const next = offset + 512 + Math.ceil(size / 512) * 512;
+    if (type === 'x') {
+      // pax record: "<len> path=<value>\n"
+      const text = body.toString('utf8');
+      const match = /(?:^|\n)\d+ path=([^\n]*)/u.exec(text);
+      if (match !== null) paxPath = match[1];
+      offset = next;
+      continue;
+    }
+    const name = paxPath ?? `${readString(345, 155)}${readString(0, 100)}`;
+    paxPath = undefined;
+    if (type === '0' || type === '') {
+      if (name === `${prefix}package.json`) {
+        try {
+          const parsed = JSON.parse(body.toString('utf8'));
+          return { name: typeof parsed?.name === 'string' ? parsed.name : '' };
+        } catch {
+          fail('TARBALL_INVALID', 'a plugin tarball carries an unreadable package.json');
+        }
+      }
+    }
+    offset = next;
+  }
+  return null;
 }
