@@ -125,6 +125,22 @@ export function splitDrafts(releases, keep) {
   return { kept: drafts.slice(0, keep), removed: drafts.slice(keep) };
 }
 
+/**
+ * What a draft carried when the plan was made. A build that re-runs the same tag
+ * uploads a new employee package, or replaces one in place: the Release stays a
+ * draft and `published_at` stays empty, so the asset set is the only signal that
+ * the thing being deleted is no longer the thing that was planned.
+ *
+ * @param {Array<{id?: number, name?: string, size?: number}>} [assets]
+ * @returns {string}
+ */
+export function assetSignature(assets) {
+  return (Array.isArray(assets) ? assets : [])
+    .map((asset) => `${asset?.id ?? ''}:${asset?.name ?? ''}:${asset?.size ?? ''}`)
+    .sort()
+    .join('|');
+}
+
 function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GITHUB_API }) {
   const api = (path) => `${apiBase}/repos/${repo}${path}`;
   async function call(method, url) {
@@ -218,6 +234,7 @@ export async function pruneDraftReleases(input) {
   const releases = await client.listReleases();
   const { kept, removed } = splitDrafts(releases, keep);
   const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
+  const planned = new Map(removed.map((release) => [release.id, assetSignature(release.assets)]));
   const receipt = { kept, removed, deleted: [], failed: [], unknown: [], totalBytes };
   if (input.apply !== true) return receipt;
 
@@ -245,6 +262,13 @@ export async function pruneDraftReleases(input) {
       if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
         receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
         continue;
+      }
+      // A build that ran for this tag meanwhile changed what the draft carries.
+      // Deleting it would delete the delivery that just arrived.
+      if (assetSignature(current.assets) !== planned.get(release.id)) {
+        receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'the assets changed since the listing; the plan is stale, nothing more was deleted' });
+        receipt.aborted = true;
+        break;
       }
       let deleted;
       try {
@@ -312,6 +336,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   if (!TOKEN.test(token)) fail('MISSING_TOKEN', 'GH_TOKEN must be a single token without whitespace or control characters');
 
   const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, token, fetchImpl, apiBase });
+  const blind = receipt.kept.length + receipt.removed.length === 0;
   if (options.json) {
     stdout.write(`${JSON.stringify({
       keep: options.keep,
@@ -323,12 +348,15 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
       unknown: receipt.unknown,
       needsRePreview: receipt.needsRePreview ?? null,
       recheckFailed: receipt.recheckFailed ?? null,
+      // Drafts are listed only for an identity with push access, so an empty
+      // listing is not proof that the retention policy is satisfied.
+      warnings: blind ? ['no drafts were listed; drafts are visible only to identities with push access'] : [],
       totalBytes: receipt.totalBytes,
     }, null, 2)}\n`);
     return receipt;
   }
 
-  if (receipt.kept.length + receipt.removed.length === 0) {
+  if (blind) {
     // Drafts are listed only for an identity with push access. An empty listing is
     // therefore not proof that the retention policy is satisfied.
     stdout.write('列表里没有草稿。草稿只对有推送权限的身份可见：若不确定当前令牌的可见性，不要把这次空结果当成保留策略已满足。\n');

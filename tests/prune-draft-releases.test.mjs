@@ -232,6 +232,45 @@ test('a failing re-read after the deletions keeps the receipt', async (t) => {
   assert.equal(exitCodeFor(receipt), 1);
 });
 
+test('a build that uploads to the draft after the listing stops the delete', async (t) => {
+  // Re-running the same tag replaces or adds assets without touching `draft` or
+  // `published_at`, so the asset set is the only sign that the draft is now the
+  // delivery that just arrived.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [100] }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = false;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) listed = true;
+    if (listed && (init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      const target = state.releases.find((item) => item.id === 8);
+      target.assets = [...target.assets, { id: 99, name: 'heluo-forge-employee-assets.zip', size: 1695018 }];
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.deepEqual(state.deleted, []);
+  assert.match(receipt.failed[0].reason, /assets changed since the listing/u);
+  assert.equal(state.releases.find((item) => item.id === 8).assets.length, 2);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('the JSON receipt warns when no draft is listed at all', async () => {
+  const github = fakeGitHub({ releases: [], deleted: [] });
+  const chunks = [];
+  await runCli({ argv: ['--repo', 'owner/name', '--json'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  const parsed = JSON.parse(chunks.join(''));
+  assert.deepEqual(parsed.warnings, ['no drafts were listed; drafts are visible only to identities with push access']);
+});
+
 test('a gateway error on the delete is unknown, and the run stops there', async (t) => {
   // 504 usually means the server did the work and the answer was lost.
   const state = {
@@ -659,6 +698,7 @@ test('--json reports the plan as data', async () => {
     unknown: [],
     needsRePreview: null,
     recheckFailed: null,
+    warnings: [],
     totalBytes: 50,
   });
 });
