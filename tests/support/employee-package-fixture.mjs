@@ -108,7 +108,7 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
       path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-skills-manager/lib/nacos.js')),
     }] : []),
-    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs'].map((module) => ({
+    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((module) => ({
       path: `node_modules/@heluo/forge-iam/src/${module}`,
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-iam/src', module)),
     })),

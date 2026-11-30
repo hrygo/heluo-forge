@@ -84,7 +84,7 @@ function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow 
     put(tree.root, `packages/${name}/README.md`, `# ${name} fixture\n`);
     put(tree.root, `packages/${name}/src/index.mjs`, 'export const fixture = true;\n');
   }
-  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs']) {
+  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
     put(tree.root, `packages/forge-iam/src/${name}`, readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url)));
   }
   const enterprisePath = join(tree.root, 'packages/forge-enterprise/package.json');
@@ -132,7 +132,7 @@ function expectCode(fn, code) {
  * pattern into the source archive it is scanned from.
  */
 const TOOL_TOKEN = ['ghp', 'syntheticreleasefixturetoken1234'].join('_');
-const IAM_VALIDATOR_FILES = ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs']
+const IAM_VALIDATOR_FILES = ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']
   .map((name) => `packages/forge-iam/src/${name}`);
 const TOOL_TREE_FILES = [
   '.agents/skills/heluo-forge-release-bundle/SKILL.md',
@@ -198,7 +198,7 @@ test('builds a configuration-neutral public release from a tagged checkout', (t)
     true,
     'the packager delivery builder must ship with the toolchain',
   );
-  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs']) {
+  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
     const entry = tools.find((item) => item.path === `toolchain/packages/forge-iam/src/${name}`);
     assert.ok(entry, `the standalone maker must include IAM validation dependency ${name}`);
     assert.deepEqual(entry.content, readFileSync(join(TOOL_ROOT, 'packages/forge-iam/src', name)));
