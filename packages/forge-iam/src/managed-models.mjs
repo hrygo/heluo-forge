@@ -1668,7 +1668,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         try { logFailure?.('ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
         view = undefined;
       }
-      return view?.state === 'ready' ? view.principal ?? undefined : undefined;
+      const principal = view?.state === 'ready' ? view.principal : undefined;
+      if (principal !== undefined && headerValue(principal) === undefined) {
+        // The audit identity exists but cannot be sent; make the loss visible
+        // instead of silently dropping the user header.
+        try { logFailure?.('ENTERPRISE_IDENTITY_HEADER_DROPPED', 'ENTERPRISE_GATEWAY_CALL_FAILED'); } catch { /* logger failure is deliberately ignored */ }
+      }
+      return principal;
     });
     const prepareHeadersWithBoundary = (request, headers) =>
       stripIdentityHeaders(enterprisePrepareHeaders(request, headers), config);
