@@ -21,12 +21,15 @@ import {
   ENGINEERING_ENTRY,
   ENTERPRISE_ENTRY,
   extractPluginAssets,
+  readTarballPackage,
   parseArguments,
   PluginAssetError,
   runCli,
   sourceAssetOf,
 } from '../scripts/extract-plugin-assets.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
+import { gunzipSync, gzipSync } from 'node:zlib';
+
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 
@@ -519,6 +522,27 @@ test("a tarball whose own version disagrees with the manifest is refused", async
 
   await rejects(extract({ output, fetchImpl: github.fetchImpl }), 'PACKAGE_VERSION_MISMATCH', /contains version 9\.9\.9, the manifest declares 1\.2\.3-corp\.1/u);
   assert.equal(publishesNothing(output), true);
+});
+
+test('a tarball with two manifests is refused, whatever the first one says', (t) => {
+  // The first manifest passes, the second contradicts it; extractors disagree on
+  // which duplicate wins, so the archive is refused rather than interpreted.
+  const honest = gunzipSync(tarballOf(ENTERPRISE_ENTRY));
+  const liar = gunzipSync(tarballOf('@heluo/forge-iam'));
+  const entry = liar.subarray(0, liar.length - 1024);
+  const doubled = gzipSync(Buffer.concat([honest.subarray(0, honest.length - 1024), entry, Buffer.alloc(1024)]));
+
+  assert.throws(() => readTarballPackage(doubled), (error) => error.code === 'TARBALL_INVALID' && /2 entries for package\/package\.json/u.test(error.message));
+});
+
+test('a tarball that ends inside an entry is refused', (t) => {
+  // A body large enough that chopping the tail lands inside it, not after it.
+  const whole = gunzipSync(writeBundleTarball([
+    { path: 'package.json', body: `${JSON.stringify({ name: ENTERPRISE_ENTRY, version: '1.2.3-corp.1' }, null, 2)}\n` },
+    { path: 'assets/blob.bin', body: Buffer.alloc(4096, 7) },
+  ]));
+  const truncated = gzipSync(whole.subarray(0, whole.length - 2500));
+  assert.throws(() => readTarballPackage(truncated), (error) => error.code === 'TARBALL_INVALID' && /ends inside an entry/u.test(error.message));
 });
 
 test('a package without the employee manifest publishes nothing', async (t) => {

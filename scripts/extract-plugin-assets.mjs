@@ -477,42 +477,54 @@ export function readTarballPackage(bytes, { prefix = 'package/' } = {}) {
   } catch {
     fail('TARBALL_INVALID', 'a plugin tarball is not readable gzip');
   }
+  const manifests = [];
   let offset = 0;
   let paxPath;
+  let ended = false;
   while (offset + 512 <= tar.length) {
     const header_ = tar.subarray(offset, offset + 512);
-    if (header_.every((byte) => byte === 0)) break;
-    const readString = (start, length) => header_.subarray(start, start + length).toString('utf8').replace(/\0.*$/su, '');
+    if (header_.every((byte) => byte === 0)) {
+      ended = true;
+      break;
+    }
+    const readString = (from, length) => header_.subarray(from, from + length).toString('utf8').replace(/\0.*$/su, '');
     const sizeField = readString(124, 12).trim();
     const size = sizeField === '' ? 0 : Number.parseInt(sizeField, 8);
     if (!Number.isFinite(size) || size < 0) fail('TARBALL_INVALID', 'a plugin tarball has a header this tool cannot read');
+    if (offset + 512 + size > tar.length) {
+      // A truncated entry would extract as garbage or fail at install time, after
+      // the digest check had passed.
+      fail('TARBALL_INVALID', 'a plugin tarball ends inside an entry');
+    }
     const type = readString(156, 1) || '0';
     const body = tar.subarray(offset + 512, offset + 512 + size);
     const next = offset + 512 + Math.ceil(size / 512) * 512;
     if (type === 'x') {
       // pax record: "<len> path=<value>\n"
-      const text = body.toString('utf8');
-      const match = /(?:^|\n)\d+ path=([^\n]*)/u.exec(text);
+      const match = /(?:^|\n)\d+ path=([^\n]*)/u.exec(body.toString('utf8'));
       if (match !== null) paxPath = match[1];
       offset = next;
       continue;
     }
     const name = paxPath ?? `${readString(345, 155)}${readString(0, 100)}`;
     paxPath = undefined;
-    if (type === '0' || type === '') {
-      if (name === `${prefix}package.json`) {
-        try {
-          const parsed = JSON.parse(body.toString('utf8'));
-          return {
-            name: typeof parsed?.name === 'string' ? parsed.name : '',
-            version: typeof parsed?.version === 'string' ? parsed.version : '',
-          };
-        } catch {
-          fail('TARBALL_INVALID', 'a plugin tarball carries an unreadable package.json');
-        }
-      }
-    }
+    if ((type === '0' || type === '') && name === `${prefix}package.json`) manifests.push(body);
     offset = next;
   }
-  return null;
+  if (!ended) fail('TARBALL_INVALID', 'a plugin tarball has no end-of-archive marker');
+  if (manifests.length === 0) return null;
+  if (manifests.length > 1) {
+    // Extractors disagree on which duplicate wins; a package whose identity
+    // depends on that is not installable on purpose.
+    fail('TARBALL_INVALID', `a plugin tarball carries ${manifests.length} entries for ${prefix}package.json`);
+  }
+  try {
+    const parsed = JSON.parse(manifests[0].toString('utf8'));
+    return {
+      name: typeof parsed?.name === 'string' ? parsed.name : '',
+      version: typeof parsed?.version === 'string' ? parsed.version : '',
+    };
+  } catch {
+    fail('TARBALL_INVALID', 'a plugin tarball carries an unreadable package.json');
+  }
 }
