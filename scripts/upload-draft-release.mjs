@@ -299,6 +299,31 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
 /**
+ * What is still wrong with the attached set: a missing, duplicated, replaced or
+ * resized asset. Checked before pruning and again after it, so a prune never runs
+ * on a set that did not land.
+ *
+ * @returns {string[]} one line per problem
+ */
+function attachedProblems(snapshot, assets, ids) {
+  const problems = [];
+  assets.forEach((asset, index) => {
+    const id = ids[index];
+    const attached = snapshot.assets.filter((item) => item.name === asset.name);
+    if (attached.length === 0) problems.push(`${asset.name}: not attached after upload`);
+    else if (attached.length > 1) problems.push(`${asset.name}: attached ${attached.length} times`);
+    // The id this run created: a namesake of the same size but other bytes would
+    // pass a name and size comparison.
+    else if (id !== undefined && attached[0].id !== id) {
+      problems.push(`${asset.name}: asset ${attached[0].id} is on the Release, this run uploaded ${id}`);
+    } else if (attached[0].size !== asset.bytes) {
+      problems.push(`${asset.name}: ${attached[0].size} bytes on the Release, ${asset.bytes} bytes uploaded`);
+    }
+  });
+  return problems;
+}
+
+/**
  * Remove the assets this run created, and report the ids that stayed: a rollback
  * that silently half-fails would leave a maintainer believing the draft is clean.
  *
@@ -441,33 +466,9 @@ export async function uploadDraftRelease(input) {
 
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
-  const after = await github.getRelease(release.id);
-  if (after.draft !== true) {
-    // Publishing made the assets public; they are not this uploader's to remove
-    // any more, so the run stops without a rollback.
-    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
-  }
-  // Checked once more, because pruning itself took time: the assets are only
-  // correct next to the package they were read from. The window that remains is
-  // the job's own end — the draft can always be edited after this run.
-  const driftedLate = describeSourceProblem(after.assets, input);
-  if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
-  const problems = [];
-  assets.forEach((asset, index) => {
-    const id = attachedIds[index];
-    const attached = after.assets.filter((item) => item.name === asset.name);
-    if (attached.length === 0) problems.push(`${asset.name}: not attached after upload`);
-    else if (attached.length > 1) problems.push(`${asset.name}: attached ${attached.length} times`);
-    // The id this run created: a namesake of the same size but other bytes would
-    // pass a name and size comparison.
-    else if (id !== undefined && attached[0].id !== id) {
-      problems.push(`${asset.name}: asset ${attached[0].id} is on the Release, this run uploaded ${id}`);
-    } else if (attached[0].size !== asset.bytes) {
-      problems.push(`${asset.name}: ${attached[0].size} bytes on the Release, ${asset.bytes} bytes uploaded`);
-    }
-  });
-  if (problems.length > 0) {
-    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
+  const prelimit = attachedProblems(afterUpload, assets, attachedIds);
+  if (prelimit.length > 0) {
+    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${prelimit.join('\n- ')}`);
   }
 
   if (input.pruneTarballs === true) {
@@ -482,6 +483,22 @@ export async function uploadDraftRelease(input) {
     }
   }
 
+
+  const after = await github.getRelease(release.id);
+  if (after.draft !== true) {
+    // Publishing made the assets public; they are not this uploader's to remove
+    // any more, so the run stops without a rollback.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
+  }
+  // Checked once more, because pruning itself took time: the assets are only
+  // correct next to the package they were read from. The window that remains is
+  // the job's own end — the draft can always be edited after this run.
+  const driftedLate = describeSourceProblem(after.assets, input);
+  if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
+  const problems = attachedProblems(after, assets, attachedIds);
+  if (problems.length > 0) {
+    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
+  }
 
   return {
     tag: input.tag,
