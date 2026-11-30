@@ -141,3 +141,10 @@ test('a hook returning header pairs is preserved', () => {
   assert.equal(outgoing.get('x-host'), 'one');
   assert.equal(outgoing.get('x-heluo-client'), CLIENT_IDENTIFIER);
 });
+
+test('overlong header values are omitted instead of sent', () => {
+  const long = 'x'.repeat(4097);
+  const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: long }, long));
+  assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+});

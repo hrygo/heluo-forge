@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { IamError } from './errors.mjs';
 import { gatewayResponseAuthFailure } from './gateway-failure.mjs';
-import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
+import { DEFAULT_CONSUMER_TYPE, DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
 
 const scope = new AsyncLocalStorage();
 const transportFaults = new Set([
@@ -65,7 +65,7 @@ export function retryAfterHint(value) {
 export function modelFetchOptions(options, baseURL, resolveIamToken, identity = {}) {
   const tokenHeader = identity.tokenHeader ?? DEFAULT_IAM_TOKEN_HEADER;
   const consumerHeader = identity.consumerHeader ?? DEFAULT_CONSUMER_TYPE_HEADER;
-  const consumerType = identity.consumerType ?? 'personal';
+  const consumerType = identity.consumerType ?? DEFAULT_CONSUMER_TYPE;
   const attempt = scope.getStore();
   const directFetch = options?.fetch === undefined;
   const fetcher = options?.fetch ?? globalThis.fetch;

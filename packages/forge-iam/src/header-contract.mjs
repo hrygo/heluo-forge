@@ -28,6 +28,7 @@ export const RESERVED_REQUEST_HEADERS = Object.freeze([
 // whole request with an undici header error. Values are trimmed because HTTP
 // trims field values anyway.
 const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
+const MAX_HEADER_VALUE_LENGTH = 4096;
 
 /**
  * Trim a value down to what the transport can send. A missing, blank or
@@ -37,7 +38,7 @@ const SAFE_HEADER_VALUE = /^[\x20-\x7E]+$/u;
 export function headerValue(value) {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
-  return text.length > 0 && SAFE_HEADER_VALUE.test(text) ? text : undefined;
+  return text.length > 0 && text.length <= MAX_HEADER_VALUE_LENGTH && SAFE_HEADER_VALUE.test(text) ? text : undefined;
 }
 
 /**

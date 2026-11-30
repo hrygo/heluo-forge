@@ -1841,6 +1841,9 @@ test('a failing IAM view omits the user header and records a diagnostic (issue #
   assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
   assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_GATEWAY_CALL_FAILED']);
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
+  f.change({ state: 'signed-out', principal: null });
+  received.at(-1).prepareHeaders({}, new Headers());
+  assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
 });
 
 test('a gateway that refuses images downgrades that conversation instead of poisoning every later turn (issue #321)', async t => {

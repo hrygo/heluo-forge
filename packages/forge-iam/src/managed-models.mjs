@@ -1678,7 +1678,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         // The audit identity exists but cannot be sent; make the loss visible
         // instead of silently dropping the user header.
         noteIdentityDiagnostic('ENTERPRISE_IDENTITY_HEADER_DROPPED');
-      } else if (view !== undefined) {
+      } else if (view?.state === 'ready') {
         identityDiagnostic = undefined;
       }
       return principal;
