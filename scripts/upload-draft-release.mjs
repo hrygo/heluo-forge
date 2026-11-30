@@ -19,7 +19,21 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
- *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] [--json]
+ *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
+ *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
+ *     [--expect-source-asset-name <name>] [--prune-tarballs] [--json]
+ *
+ * `--expect-release-id` binds the upload to the draft the files were read from:
+ * a draft deleted and recreated for the same tag between the two steps would
+ * otherwise receive assets that belong to the previous one.
+ * `--expect-source-asset-id` binds it to the source asset on that draft: an
+ * employee package replaced in place keeps the draft id but not this one, and
+ * the extracted assets would then sit beside a different package.
+ * `--expect-source-asset-name` adds the name: the same asset id must still be
+ * the one that name points at, so a renamed leftover is not mistaken for it.
+ * `--prune-tarballs` removes `.tgz` assets that this run did not upload: the
+ * plugin assets are the only `.tgz` files a draft carries, and one dropped from
+ * the build (an engineering extension switched off) must not linger.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -28,6 +42,21 @@ import { fileURLToPath } from 'node:url';
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
 export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+/**
+ * The tarballs this job owns: they are named after the package they install.
+ * Pruning never claims a `.tgz` outside this shape, so a tarball someone else
+ * attached to the draft stays.
+ */
+export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
+
+/**
+ * The asset name of a package tarball: the name the build gives it, and the only
+ * one the extraction accepts, so what can be attached is exactly what pruning
+ * recognises.
+ */
+export function managedTarballName(packageName, version) {
+  return `heluo-forge-${String(packageName).replace(/^@heluo\/forge-/u, '')}-${version}.tgz`;
+}
 const TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const PER_PAGE = 100;
@@ -47,11 +76,25 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, directory: undefined, repo: undefined, name: undefined, notes: undefined, json: false };
+  const options = {
+    tag: undefined,
+    directory: undefined,
+    repo: undefined,
+    name: undefined,
+    notes: undefined,
+    expectReleaseId: undefined,
+    expectSourceAssetId: undefined,
+    expectSourceAssetName: undefined,
+    pruneTarballs: false,
+    json: false,
+  };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--directory', 'directory'],
     ['--repo', 'repo'],
+    ['--expect-release-id', 'expectReleaseId'],
+    ['--expect-source-asset-id', 'expectSourceAssetId'],
+    ['--expect-source-asset-name', 'expectSourceAssetName'],
     ['--name', 'name'],
     ['--notes', 'notes'],
   ]);
@@ -68,6 +111,10 @@ export function parseArguments(argv) {
       options.json = true;
       continue;
     }
+    if (argument === '--prune-tarballs') {
+      options.pruneTarballs = true;
+      continue;
+    }
     // Named by flag only: a value that follows an unknown flag (a token, say)
     // must not be repeated back. A token on the command line also lands in
     // process listings and shell history, which is why there is no such flag.
@@ -75,6 +122,14 @@ export function parseArguments(argv) {
   }
   for (const [flag, key] of [['--tag', 'tag'], ['--directory', 'directory']]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
+  }
+  if (options.expectSourceAssetName !== undefined && !ASSET_NAME.test(options.expectSourceAssetName)) {
+    fail('BAD_ARGUMENT', '--expect-source-asset-name must be a plain asset name');
+  }
+  for (const [flag, key] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
+    if (options[key] === undefined) continue;
+    if (!/^[1-9]\d*$/u.test(options[key])) fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
+    options[key] = Number(options[key]);
   }
   return options;
 }
@@ -197,9 +252,12 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   }
 
   async function replaceAsset(release, asset) {
+    // The older namesake has to go first: GitHub refuses a second asset with the
+    // same name (HTTP 422), so the draft briefly holds neither. A failed upload
+    // therefore leaves a hole that the next run fills, which is why the failure
+    // and the hole are both reported instead of being hidden.
     for (const stale of release.assets.filter((item) => item.name === asset.name)) {
-      const removed = await call('DELETE', api(`/releases/assets/${stale.id}`));
-      expect(removed, 204, 'ASSET_REPLACE_FAILED', `replacing ${asset.name}`);
+      if (!(await deleteAsset(stale.id))) fail('ASSET_REPLACE_FAILED', `removing the previous ${asset.name}`);
     }
     // The upload endpoint answers "400 Bad Content-Length" unless the request
     // carries a concrete length, which fetch only generates for a buffered
@@ -208,7 +266,21 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
       body: readFileSync(asset.path),
       headers: { 'content-type': 'application/octet-stream' },
     });
-    expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
+    const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
+    // The id of the asset this run created: a rollback removes exactly these,
+    // never an asset it merely shares a name with.
+    return created_?.id;
+  }
+
+  async function deleteAsset(id) {
+    try {
+      const removed = await call('DELETE', api(`/releases/assets/${id}`));
+      return removed.status === 204;
+    } catch {
+      // A transport failure is "not removed", not a reason to abandon the rest
+      // of a rollback.
+      return false;
+    }
   }
 
   async function getRelease(id) {
@@ -216,7 +288,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     return expect(result, 200, 'RELEASE_LOOKUP_FAILED', `reading back Release ${id}`);
   }
 
-  return { findRelease, requireTag, createDraft, replaceAsset, getRelease };
+  return { findRelease, requireTag, createDraft, replaceAsset, deleteAsset, getRelease };
 }
 
 /**
@@ -226,6 +298,79 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
  *   name?: string, notes?: string, fetchImpl?: typeof fetch, apiBase?: string}} input
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
+/**
+ * What is still wrong with the attached set: a missing, duplicated, replaced or
+ * resized asset. Checked before pruning and again after it, so a prune never runs
+ * on a set that did not land.
+ *
+ * @returns {string[]} one line per problem
+ */
+function attachedProblems(snapshot, assets, ids) {
+  const problems = [];
+  assets.forEach((asset, index) => {
+    const id = ids[index];
+    const attached = snapshot.assets.filter((item) => item.name === asset.name);
+    if (attached.length === 0) problems.push(`${asset.name}: not attached after upload`);
+    else if (attached.length > 1) problems.push(`${asset.name}: attached ${attached.length} times`);
+    // The id this run created: a namesake of the same size but other bytes would
+    // pass a name and size comparison.
+    else if (id !== undefined && attached[0].id !== id) {
+      problems.push(`${asset.name}: asset ${attached[0].id} is on the Release, this run uploaded ${id}`);
+    } else if (attached[0].size !== asset.bytes) {
+      problems.push(`${asset.name}: ${attached[0].size} bytes on the Release, ${asset.bytes} bytes uploaded`);
+    }
+  });
+  return problems;
+}
+
+/**
+ * Remove the assets this run created, and report the ids that stayed: a rollback
+ * that silently half-fails would leave a maintainer believing the draft is clean.
+ *
+ * @returns {Promise<string[]>} ids that could not be removed
+ */
+async function removeAttached(github, ids) {
+  const remaining = [];
+  for (const id of ids) {
+    if (id === undefined) continue;
+    if (!(await github.deleteAsset(id))) remaining.push(String(id));
+  }
+  return remaining;
+}
+
+/**
+ * Whether the draft still carries the employee package this run read, under the
+ * name it read it from. `null` means it does.
+ *
+ * Checked before the first write and again after the read-back: a package
+ * replaced in that window would leave these assets beside a different build.
+ */
+function describeSourceProblem(assets, input) {
+  if (input.expectSourceAssetId === undefined && input.expectSourceAssetName === undefined) return null;
+  const list = Array.isArray(assets) ? assets : [];
+  const byId = input.expectSourceAssetId === undefined ? undefined : list.find((asset) => asset?.id === input.expectSourceAssetId);
+  if (input.expectSourceAssetId !== undefined && byId === undefined) {
+    return `the draft no longer carries employee package asset ${input.expectSourceAssetId}; the extracted files are stale`;
+  }
+  if (input.expectSourceAssetName === undefined) return null;
+  const byName = list.filter((asset) => asset?.name === input.expectSourceAssetName);
+  if (byName.length !== 1) {
+    return `the draft carries ${byName.length} assets named ${input.expectSourceAssetName}; exactly one employee package is expected`;
+  }
+  if (byId !== undefined && byName[0].id !== byId.id) {
+    return `asset ${input.expectSourceAssetName} is ${byName[0].id}, the extracted one was ${byId.id}; the employee package was replaced`;
+  }
+  return null;
+}
+
+/** The failure message of a rollback: what was removed, and what stayed. */
+async function rollbackReason(github, ids, problem) {
+  const remaining = await removeAttached(github, ids);
+  return remaining.length === 0
+    ? `${problem} (the assets this run attached were removed)`
+    : `${problem} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
+}
+
 export async function uploadDraftRelease(input) {
   if (typeof input.tag !== 'string' || !TAG.test(input.tag)) {
     fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
@@ -245,8 +390,33 @@ export async function uploadDraftRelease(input) {
     repo: input.repo,
   });
 
+  for (const [flag, name] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
+    const value = input[name];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
+      fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
+    }
+  }
   let release = await github.findRelease(input.tag);
   let created = false;
+  if (input.expectReleaseId !== undefined) {
+    if (release === null) {
+      fail('RELEASE_MISMATCH', `tag ${input.tag} has no Release any more; the files were read from Release ${input.expectReleaseId}`);
+    }
+    if (release.id !== input.expectReleaseId) {
+      fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
+    }
+  }
+  // A draft created here cannot be the one the files were read from. When the
+  // caller names its source package, that draft must still exist; the check runs
+  // again on the read-back, after the uploads.
+  if (release === null) {
+    if (input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined) {
+      fail('SOURCE_ASSET_MISMATCH', 'the draft no longer exists; the files were read from it');
+    }
+  } else {
+    const sourceProblem = describeSourceProblem(release.assets, input);
+    if (sourceProblem !== null) fail('SOURCE_ASSET_MISMATCH', sourceProblem);
+  }
   if (release === null) {
     await github.requireTag(input.tag);
     ({ release, created } = await github.createDraft({ tag: input.tag, name: input.name ?? input.tag, notes: input.notes ?? '' }));
@@ -255,22 +425,108 @@ export async function uploadDraftRelease(input) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; this uploader only replaces the assets of a draft`);
   }
 
-  for (const asset of assets) {
-    await github.replaceAsset(release, asset);
+  const attachedIds = [];
+  try {
+    for (const [index, asset] of assets.entries()) {
+      if (index > 0) {
+        const between = await github.getRelease(release.id);
+        if (between.draft !== true) {
+          // Publishing part-way through the set leaves the rest of it unwritten
+          // on purpose: the remaining assets must not land on a public Release.
+          fail('RELEASE_PUBLISHED', `Release ${input.tag} was published between uploads; ${assets.length - index} asset(s) were not attached`);
+        }
+        const swapped = describeSourceProblem(between.assets, input);
+        if (swapped !== null) {
+          fail('SOURCE_ASSET_MISMATCH', `${swapped}; ${assets.length - index} asset(s) were not attached`);
+        }
+      }
+      attachedIds.push(await github.replaceAsset(release, asset));
+    }
+  } catch (error) {
+    // A later upload failing must not leave the earlier ones on the draft next
+    // to a package they were not built for — but a Release published meanwhile
+    // is not this run's to delete from, so the state is read again first.
+    let stillDraft = false;
+    try {
+      stillDraft = (await github.getRelease(release.id)).draft === true;
+    } catch {
+      stillDraft = false;
+    }
+    // Rolling back is only this run's business when it named the package it read;
+    // an uploader replacing a set it did not extract leaves the earlier files in
+    // place and reports them, so a retry has less to redo.
+    const bound = input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined;
+    const remaining = stillDraft && bound ? await removeAttached(github, attachedIds) : attachedIds.filter((id) => id !== undefined).map(String);
+    if (remaining.length > 0) {
+      error.message = `${error.message} (assets ${remaining.join(', ')} are still attached)`;
+    }
+    throw error;
   }
+
+  // The source package is checked again before anything is pruned: if it was
+  // replaced while the uploads ran, the stale tarballs of the previous build are
+  // still the ones that match it, and removing them would leave nothing.
+  const afterUpload = await github.getRelease(release.id);
+  if (afterUpload.draft !== true) {
+    // Published between the uploads and now: its assets are not this uploader's
+    // to prune any more, so nothing is deleted and the run stops here.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the assets were attached; nothing was pruned`);
+  }
+  const drifted = describeSourceProblem(afterUpload.assets, input);
+  if (drifted !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, drifted));
 
   // Read the Release back: what counts is what is attached now, not what the
   // upload answered. A renamed or dropped asset would otherwise ship silently.
-  const after = await github.getRelease(release.id);
-  const problems = [];
-  for (const asset of assets) {
-    const attached = after.assets.filter((item) => item.name === asset.name);
-    if (attached.length === 0) problems.push(`${asset.name}: not attached after upload`);
-    else if (attached.length > 1) problems.push(`${asset.name}: attached ${attached.length} times`);
-    else if (attached[0].size !== asset.bytes) {
-      problems.push(`${asset.name}: ${attached[0].size} bytes on the Release, ${asset.bytes} bytes uploaded`);
+  const prelimit = attachedProblems(afterUpload, assets, attachedIds);
+  if (prelimit.length > 0) {
+    // A set that did not land cleanly is not left on the draft when this run
+    // named the package it read: these are the only assets it is allowed to
+    // replace, and a broken one would look like a successful attach.
+    const bound = input.expectSourceAssetId !== undefined || input.expectSourceAssetName !== undefined;
+    const remaining = bound ? await removeAttached(github, attachedIds) : [];
+    const note = bound && remaining.length === 0 ? ' (the assets this run attached were removed)' : '';
+    fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${prelimit.join('\n- ')}${note}`);
+  }
+
+  if (input.pruneTarballs === true) {
+    // A stale tarball is one this job owns by name and the current package no
+    // longer carries; anything else on the draft stays. Runs only after every
+    // upload succeeded and the source package was confirmed.
+    const keep = new Set(assets.map((asset) => asset.name));
+    // The snapshot read after the uploads, not the one from before them: an asset
+    // attached by that upload must not be a pruning candidate.
+    const stale = afterUpload.assets.filter((item) => typeof item.name === 'string' && MANAGED_TARBALL.test(item.name) && !keep.has(item.name));
+    for (const [index, item] of stale.entries()) {
+      if (index > 0) {
+        // Each removal is another window: the set being pruned must still be the
+        // set this run read, or the next delete could hit a re-enabled extension.
+        const between = await github.getRelease(release.id);
+        if (between.draft !== true) {
+          fail('RELEASE_PUBLISHED', `Release ${input.tag} was published while the stale tarballs were removed; ${stale.length - index} were left`);
+        }
+        const swapped = describeSourceProblem(between.assets, input);
+        if (swapped !== null) {
+          fail('SOURCE_ASSET_MISMATCH', `${swapped}; ${stale.length - index} stale tarball(s) were left in place`);
+        }
+      }
+      const removed = await github.deleteAsset(item.id);
+      if (!removed) fail('ASSET_PRUNE_FAILED', `removing the stale tarball ${item.name}`);
     }
   }
+
+
+  const after = await github.getRelease(release.id);
+  if (after.draft !== true) {
+    // Publishing made the assets public; they are not this uploader's to remove
+    // any more, so the run stops without a rollback.
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} was published before the run finished; the assets were attached before that`);
+  }
+  // Checked once more, because pruning itself took time: the assets are only
+  // correct next to the package they were read from. The window that remains is
+  // the job's own end — the draft can always be edited after this run.
+  const driftedLate = describeSourceProblem(after.assets, input);
+  if (driftedLate !== null) fail('SOURCE_ASSET_MISMATCH', await rollbackReason(github, attachedIds, driftedLate));
+  const problems = attachedProblems(after, assets, attachedIds);
   if (problems.length > 0) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
   }
@@ -289,6 +545,10 @@ async function main() {
   const result = await uploadDraftRelease({
     tag: options.tag,
     directory: options.directory,
+    expectReleaseId: options.expectReleaseId,
+    expectSourceAssetId: options.expectSourceAssetId,
+    expectSourceAssetName: options.expectSourceAssetName,
+    pruneTarballs: options.pruneTarballs,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
     notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),
