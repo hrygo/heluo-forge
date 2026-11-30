@@ -446,6 +446,9 @@ window.__ModuleLoader__.load({
         case 'HOST_BOUND':
           if (!current.sessionId || !event.expert?.expertId) return current;
           return createPickerInitialState(current.sessionId, event.expert);
+        case 'HOST_UNBOUND':
+          if (!current.sessionId || current.phase !== PICKER_STATES.LOCKED_BOUND) return current;
+          return createPickerInitialState(current.sessionId, null);
         case 'OPEN_MENU':
           if (current.phase === PICKER_STATES.UNBOUND || current.phase === PICKER_STATES.PREPARING_SUBMIT || current.phase === PICKER_STATES.LOCKED_BOUND) {
             return current;
@@ -1273,7 +1276,11 @@ window.__ModuleLoader__.load({
     function ExpertSessionPicker(props = {}) {
       const cleanSessionId = normalizeCardId(props.sessionId);
       const resolveSessionState = (sid) => {
-        const bound = sid ? (props.boundExpert ?? boundPickerSessions.get(sid) ?? null) : null;
+        if (sid && props.bindingStatus === 'ready' && !props.boundExpert?.expertId) {
+          boundPickerSessions.delete(sid);
+        }
+        const allowCachedBound = props.bindingStatus !== 'ready' && props.bindingStatus !== 'loading';
+        const bound = sid ? (props.boundExpert ?? (allowCachedBound ? boundPickerSessions.get(sid) : null) ?? null) : null;
         if (bound?.expertId) return createPickerInitialState(sid, bound);
         const pending = sid ? pendingPickerSubmissions.get(sid) : null;
         if (pending?.selectionToken && pending.selected?.expertId && pending.scopeRevision === taskScopeRevision) {
@@ -1403,15 +1410,25 @@ window.__ModuleLoader__.load({
 
       // Sync asynchronous authoritative binding updates from Host for the same session (§3.7).
       React.useEffect(() => {
-        if (!cleanSessionId || !props.boundExpert?.expertId) return;
-        rememberBoundPickerSession(cleanSessionId, props.boundExpert);
-        if (pickerRef.current.phase === PICKER_STATES.LOCKED_BOUND
-          && pickerRef.current.selected?.expertId === props.boundExpert.expertId) {
+        if (!cleanSessionId) return;
+        if (props.boundExpert?.expertId) {
+          rememberBoundPickerSession(cleanSessionId, props.boundExpert);
+          if (pickerRef.current.phase === PICKER_STATES.LOCKED_BOUND
+            && pickerRef.current.selected?.expertId === props.boundExpert.expertId) {
+            return;
+          }
+          dispatchPicker({ type: 'HOST_BOUND', expert: props.boundExpert });
           return;
         }
-        dispatchPicker({ type: 'HOST_BOUND', expert: props.boundExpert });
+        if (props.bindingStatus === 'ready') {
+          boundPickerSessions.delete(cleanSessionId);
+          if (pickerRef.current.phase === PICKER_STATES.LOCKED_BOUND) {
+            dispatchPicker({ type: 'HOST_UNBOUND' });
+          }
+        }
       }, [
         cleanSessionId,
+        props.bindingStatus,
         props.boundExpert?.expertId,
         props.boundExpert?.label,
         props.boundExpert?.displayName,
@@ -1549,26 +1566,23 @@ window.__ModuleLoader__.load({
           const effectiveStale = stale === true || Boolean(pending.staleReason);
           const effectiveNotice = notice ?? pending.notice ?? null;
           pendingPickerSubmissions.delete(sid);
-          const handled = notifyPickerSettled({
+          // Always persist the rejected selection (or stale fail-closed state) regardless of whether
+          // a picker instance is currently mounted so switching away and back (A -> B -> A) or
+          // remounting never silently falls back to IDLE_LOCAL.
+          rememberBoundedSessionEntry(settledRejectedPickerSessions, sid, {
+            selected: { ...pending.selected },
+            phase: effectiveStale ? PICKER_STATES.SELECTION_STALE : PICKER_STATES.SELECTED_EXPERT,
+            staleReason: effectiveStale ? (pending.staleReason ?? 'invalidated') : null,
+            notice: effectiveNotice ?? (effectiveStale ? ERROR_NOTICE.EXPERT_SELECTION_INVALID : null),
+            scopeRevision: taskScopeRevision,
+          });
+          notifyPickerSettled({
             outcome: 'rejected',
             sessionId: sid,
             selectionToken: pending.selectionToken,
             stale: effectiveStale,
             notice: effectiveNotice,
           });
-          if (!handled) {
-            // Preserve the rejected selection (or stale fail-closed state) while unmounted/switched away
-            // so remounting or returning to this session never silently falls back to IDLE_LOCAL.
-            rememberBoundedSessionEntry(settledRejectedPickerSessions, sid, {
-              selected: { ...pending.selected },
-              phase: effectiveStale ? PICKER_STATES.SELECTION_STALE : PICKER_STATES.SELECTED_EXPERT,
-              staleReason: effectiveStale ? (pending.staleReason ?? 'invalidated') : null,
-              notice: effectiveNotice ?? (effectiveStale ? ERROR_NOTICE.EXPERT_SELECTION_INVALID : null),
-              scopeRevision: taskScopeRevision,
-            });
-          } else {
-            settledRejectedPickerSessions.delete(sid);
-          }
           return true;
         }
         return false;

@@ -4569,3 +4569,209 @@ test('PR #543 round-6 review fixes: scope-changed invalidates currently mounted 
   assert.equal(blockedStaleRemount.ok, false);
   assert.equal(blockedStaleRemount.preserveDraft, true);
 });
+
+test('PR #543 round-7 review fixes: mounted reject survives A->B->A session switch, and authoritative Host unbound (bindingStatus ready + boundExpert null) clears cached LOCKED_BOUND on mounted & remounted instances', async (t) => {
+  let selectionCalls = 0;
+
+  const createMountedPicker = (Component, baseReact) => {
+    const state = [];
+    const refs = [];
+    const effects = [];
+    let stateIndex;
+    let refIndex;
+    let effectIndex;
+    let pendingEffects;
+    let renderAgain;
+    const hooks = {
+      useState(initial) {
+        const idx = stateIndex++;
+        if (!(idx in state)) state[idx] = typeof initial === 'function' ? initial() : initial;
+        return [state[idx], (update) => {
+          const next = typeof update === 'function' ? update(state[idx]) : update;
+          if (!Object.is(state[idx], next)) {
+            state[idx] = next;
+            renderAgain = true;
+          }
+        }];
+      },
+      useRef(initial) {
+        const idx = refIndex++;
+        return refs[idx] ??= { current: initial };
+      },
+      useMemo: (fn) => fn(),
+      useEffect(effect, deps) {
+        const idx = effectIndex++;
+        const prev = effects[idx];
+        if (prev && deps?.every((v, i) => Object.is(v, prev.deps?.[i]))) return;
+        pendingEffects.push(() => {
+          prev?.cleanup?.();
+          effects[idx] = { deps, cleanup: effect() };
+        });
+      },
+    };
+    return {
+      render(props) {
+        Object.assign(baseReact, hooks);
+        let tree;
+        do {
+          stateIndex = refIndex = effectIndex = 0;
+          pendingEffects = [];
+          renderAgain = false;
+          const el = Component(props);
+          tree = typeof el?.type === 'function' ? el.type(el.props) : el;
+          for (const eff of pendingEffects) eff();
+        } while (renderAgain);
+        return tree;
+      },
+      unmount() {
+        for (const eff of effects) eff?.cleanup?.();
+      },
+    };
+  };
+
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (fn) => fn(),
+    useEffect: () => {},
+  };
+
+  const streams = [];
+  const { exported, restore } = loadClientModule({
+    eventSources: streams,
+    react,
+    async fetchImpl(url, init) {
+      if (url.includes('/mentions')) {
+        return cardJson(200, {
+          scopeEpoch: 50,
+          viewVersion: 1,
+          candidates: [
+            { expertId: 'exp-r7', displayName: 'R7专家', scopeEpoch: 50, viewVersion: 1 },
+          ],
+        });
+      }
+      if (url.endsWith('/selections') && init?.method === 'POST') {
+        selectionCalls += 1;
+        const body = JSON.parse(init.body);
+        return cardJson(201, {
+          selectionToken: `tok-r7-${selectionCalls}`,
+          expertId: body.expertId,
+          sessionId: body.sessionId,
+        });
+      }
+      if (url.endsWith('/tasks/reconcile')) return cardJson(200, { reconciled: [], notFound: [] });
+      assert.fail(`Unexpected request: ${url}`);
+    },
+  });
+
+  let registeredPicker = null;
+  let dispose;
+  t.after(() => {
+    dispose?.();
+    restore();
+  });
+  exported.apply({
+    slots: {
+      inject(_n, fn) { return fn(); },
+      register(meta, comp) {
+        if (meta.id === 'forge-experts-picker') registeredPicker = comp;
+        return () => {};
+      },
+    },
+    inputTriggers: { registerSource: () => () => {} },
+    effect(register) { dispose = register(); },
+  }, { dispatchEnabled: true });
+
+  streams[0].emit({ type: 'ready', scopeEpoch: 50, hostInstanceId: 'host-50' });
+
+  // 1a. Mounted native reject (non-stale) -> switch A -> B -> A -> preserves SELECTED_EXPERT and retries expert (never local).
+  const instSwitch = createMountedPicker(registeredPicker, react);
+  t.after(() => instSwitch.unmount());
+  const ctrlSwitch = { current: null };
+  cardElement(instSwitch.render({ sessionId: 'sess-r7-A', controllerRef: ctrlSwitch }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instSwitch.render({ sessionId: 'sess-r7-A', controllerRef: ctrlSwitch }), 'fexp-picker-option').props.onClick();
+  instSwitch.render({ sessionId: 'sess-r7-A', controllerRef: ctrlSwitch });
+  const issuedA = await ctrlSwitch.current.prepareSubmit({ taskText: 'Mounted reject A' });
+  assert.equal(issuedA.ok, true);
+  assert.equal(issuedA.confirmRejected({ stale: false }), true);
+  assert.equal(instSwitch.render({ sessionId: 'sess-r7-A', controllerRef: ctrlSwitch }).props['data-picker-phase'], 'SELECTED_EXPERT');
+
+  // Switch away to B and back to A -> must stay SELECTED_EXPERT, NOT reset to IDLE_LOCAL.
+  assert.equal(instSwitch.render({ sessionId: 'sess-r7-B', controllerRef: ctrlSwitch }).props['data-picker-phase'], 'IDLE_LOCAL');
+  const returnedA = instSwitch.render({ sessionId: 'sess-r7-A', controllerRef: ctrlSwitch });
+  assert.equal(returnedA.props['data-picker-phase'], 'SELECTED_EXPERT');
+  assert.equal(returnedA.props['data-expert-id'], 'exp-r7');
+  const retryA = await ctrlSwitch.current.prepareSubmit({ taskText: 'Retry A after switch' });
+  assert.equal(retryA.ok, true);
+  assert.equal(retryA.mode, 'expert');
+  assert.equal(retryA.confirmAccepted(), true);
+
+  // 1b. Mounted native reject (stale) -> switch C -> B -> C -> stays SELECTION_STALE and blocks local fallback.
+  cardElement(instSwitch.render({ sessionId: 'sess-r7-C', controllerRef: ctrlSwitch }), 'fexp-picker-trigger').props.onClick();
+  await new Promise(setImmediate);
+  cardElement(instSwitch.render({ sessionId: 'sess-r7-C', controllerRef: ctrlSwitch }), 'fexp-picker-option').props.onClick();
+  instSwitch.render({ sessionId: 'sess-r7-C', controllerRef: ctrlSwitch });
+  const issuedC = await ctrlSwitch.current.prepareSubmit({ taskText: 'Mounted stale reject C' });
+  assert.equal(issuedC.ok, true);
+  assert.equal(issuedC.confirmRejected({ stale: true }), true);
+  instSwitch.render({ sessionId: 'sess-r7-B', controllerRef: ctrlSwitch });
+  const returnedC = instSwitch.render({ sessionId: 'sess-r7-C', controllerRef: ctrlSwitch });
+  assert.equal(returnedC.props['data-picker-phase'], 'SELECTION_STALE');
+  const blockedC = await ctrlSwitch.current.prepareSubmit({ taskText: 'Must block stale C' });
+  assert.equal(blockedC.ok, false);
+  assert.equal(blockedC.preserveDraft, true);
+
+  // 2. Host confirms session is unbound (bindingStatus: 'ready', boundExpert: null) -> clears cache & LOCKED_BOUND on both mounted and remounted instances.
+  const instBind = createMountedPicker(registeredPicker, react);
+  t.after(() => instBind.unmount());
+  const ctrlBind = { current: null };
+  const boundTree = instBind.render({
+    sessionId: 'sess-r7-unbound',
+    controllerRef: ctrlBind,
+    bindingStatus: 'ready',
+    boundExpert: { expertId: 'exp-r7', displayName: 'R7专家', scopeEpoch: 50, viewVersion: 1 },
+  });
+  assert.equal(boundTree.props['data-picker-phase'], 'LOCKED_BOUND');
+  assert.equal(boundTree.props['data-expert-id'], 'exp-r7');
+
+  // While Host re-reads binding (loading + null), do NOT leak cached bound expert on remount.
+  const instLoading = createMountedPicker(registeredPicker, react);
+  t.after(() => instLoading.unmount());
+  const ctrlLoading = { current: null };
+  const loadingTree = instLoading.render({
+    sessionId: 'sess-r7-unbound',
+    controllerRef: ctrlLoading,
+    bindingStatus: 'loading',
+    boundExpert: null,
+  });
+  assert.notEqual(loadingTree.props['data-picker-phase'], 'LOCKED_BOUND');
+  const loadingRes = await ctrlLoading.current.prepareSubmit({ taskText: 'While re-reading binding' });
+  assert.equal(loadingRes.ok, false);
+  assert.equal(loadingRes.mode, 'binding_pending');
+
+  // Host authoritatively confirms unbound: mounted instance leaves LOCKED_BOUND -> IDLE_LOCAL and clears cache.
+  const unboundTree = instBind.render({
+    sessionId: 'sess-r7-unbound',
+    controllerRef: ctrlBind,
+    bindingStatus: 'ready',
+    boundExpert: null,
+  });
+  assert.equal(unboundTree.props['data-picker-phase'], 'IDLE_LOCAL');
+  assert.equal(unboundTree.props['data-expert-id'], 'local');
+  const localAfterUnbound = await ctrlBind.current.prepareSubmit({ taskText: 'Local after host unbound' });
+  assert.equal(localAfterUnbound.ok, true);
+  assert.equal(localAfterUnbound.mode, 'local');
+
+  // Remounted instance (even without bindingStatus prop) must NOT resurrect old cached expert.
+  const instRemount = createMountedPicker(registeredPicker, react);
+  t.after(() => instRemount.unmount());
+  const ctrlRemount = { current: null };
+  const remountTree = instRemount.render({ sessionId: 'sess-r7-unbound', controllerRef: ctrlRemount });
+  assert.equal(remountTree.props['data-picker-phase'], 'IDLE_LOCAL');
+  assert.equal(remountTree.props['data-expert-id'], 'local');
+  const remountSubmit = await ctrlRemount.current.prepareSubmit({ taskText: 'Local on remount' });
+  assert.equal(remountSubmit.ok, true);
+  assert.equal(remountSubmit.mode, 'local');
+});
