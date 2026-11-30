@@ -155,6 +155,21 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
 }
 
 /**
+ * The first kept entry that is no longer an untouched draft, or `undefined`.
+ *
+ * Re-read before every delete and before the first one: a kept draft published
+ * while the plan is running makes the remaining drafts newer than the plan
+ * assumed, so the delete set itself is wrong.
+ */
+async function stalePlan(client, kept) {
+  for (const release of kept) {
+    const current = await client.getRelease(release.id);
+    if (current === undefined || current.draft !== true || current.published_at !== null && current.published_at !== undefined) return release;
+  }
+  return undefined;
+}
+
+/**
  * @param {{
  *   keep?: number, repo: string, apply?: boolean, token: string,
  *   fetchImpl?: typeof fetch, apiBase?: string,
@@ -187,6 +202,14 @@ export async function pruneDraftReleases(input) {
     if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
       receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
       continue;
+    }
+    // The plan is a snapshot and `keep` counts drafts: a kept draft that stops
+    // being a draft promotes the next one into the kept set, so deleting the
+    // planned remainder would delete a draft that now belongs to `keep`.
+    const stale = await stalePlan(client, kept);
+    if (stale !== undefined) {
+      receipt.failed.push({ id: stale.id, tag: stale.tag_name, reason: 'a kept Release is no longer a draft; the plan is stale, nothing more was deleted' });
+      break;
     }
     if (await client.deleteRelease(release.id)) receipt.deleted.push({ id: release.id, tag: release.tag_name });
     else receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });

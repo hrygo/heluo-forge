@@ -150,6 +150,71 @@ test('a duplicated kept entry never reaches the delete', async (t) => {
   assert.deepEqual(state.deleted, [7]);
 });
 
+test('a kept draft published after the listing stops the whole run', async (t) => {
+  // `--keep 1` planned to keep v0.0.9 and delete v0.0.8. Publishing v0.0.9 makes
+  // v0.0.8 the newest draft, so deleting it would break the retention promise.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = false;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases$/u.test(new URL(String(url)).pathname)) {
+      listed = true;
+      return original(url, init);
+    }
+    if (listed && (init.method ?? 'GET') === 'GET' && /\/releases\/9$/u.test(new URL(String(url)).pathname)) {
+      const target = state.releases.find((item) => item.id === 9);
+      target.draft = false;
+      target.published_at = '2026-11-30T18:00:00Z';
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.deepEqual(state.deleted, []);
+  assert.equal(receipt.failed.length, 1);
+  assert.match(receipt.failed[0].reason, /plan is stale/u);
+  assert.equal(state.releases.some((item) => item.id === 8 && item.draft === true), true);
+});
+
+test('a kept draft published between two deletes stops the rest', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') {
+      deletes += 1;
+      if (deletes === 1) {
+        const kept = state.releases.find((item) => item.id === 9);
+        kept.draft = false;
+        kept.published_at = '2026-11-30T18:00:00Z';
+      }
+    }
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.deepEqual(state.deleted, [8]);
+  assert.match(receipt.failed.at(-1).reason, /plan is stale/u);
+  assert.equal(state.releases.some((item) => item.id === 7 && item.draft === true), true);
+});
+
 test('a draft whose published_at is set is left alone even when the flag disagrees', async (t) => {
   const state = {
     releases: [
