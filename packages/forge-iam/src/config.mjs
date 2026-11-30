@@ -92,6 +92,7 @@ const STRING_FIELDS = [
 // the managed-model boundary share one source instead of repeating literals.
 export const DEFAULT_IAM_TOKEN_HEADER = 'X-IAM-Token';
 export const DEFAULT_CONSUMER_TYPE_HEADER = 'X-Consumer-Type';
+export const DEFAULT_CONSUMER_TYPE = 'personal';
 
 const DEFAULTS = {
   authMode: 'public',
@@ -116,7 +117,7 @@ const DEFAULTS = {
   // change; the defaults are the values the deployed gateway accepts today.
   iamTokenHeader: DEFAULT_IAM_TOKEN_HEADER,
   consumerTypeHeader: DEFAULT_CONSUMER_TYPE_HEADER,
-  consumerType: 'personal',
+  consumerType: DEFAULT_CONSUMER_TYPE,
   // Host services whose presence proves an official login path is still mounted.
   exclusiveServices: [...DEFAULT_EXCLUSIVE_SERVICES],
   // UserInfo claim mapping. Empty keeps the profile absent instead of guessing.
