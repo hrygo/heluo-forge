@@ -126,7 +126,7 @@ function publicTarball({ patch, patches, declaredPatches, validatorOverride, omi
     { path: 'src/index.mjs', body: 'export const fixture = true;\n' },
     { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
-    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs'].filter((name) => name !== omitValidator).map((name) => ({
+    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].filter((name) => name !== omitValidator).map((name) => ({
       path: `node_modules/@heluo/forge-iam/src/${name}`,
       body: name === 'config.mjs' && validatorOverride !== undefined ? validatorOverride : readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url)),
     })),
@@ -160,7 +160,7 @@ test('IAM validator comparison accepts LF and CRLF without accepting changed byt
   const localDirectory = join(root, 'tool', 'packages', 'forge-iam', 'src');
   mkdirSync(localDirectory, { recursive: true });
   const entries = readBundleEntries(publicTarball(), { withContent: true });
-  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs']) {
+  for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
     const source = readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url), 'utf8');
     writeFileSync(join(localDirectory, name), source.replace(/\r?\n/gu, '\r\n'));
   }

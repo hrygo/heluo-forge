@@ -115,7 +115,7 @@ function publicTarball({ extraFiles = [] } = {}) {
     // the toolchain it is paired with, so the fixture ships the real modules.
     { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
-    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs'].map((name) => ({
+    ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
       path: `node_modules/@heluo/forge-iam/src/${name}`,
       body: readFileSync(join(repo, 'packages', 'forge-iam', 'src', name)),
     })),
