@@ -367,6 +367,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   assert.equal(existsSync(join(PKG_DIR, 'icon.png')), false, '插件包禁止包含二进制 icon.png');
   assert.equal(readdirSync(PKG_DIR).some((f) => f.toLowerCase().endsWith('.png')), false, '插件包根不得残留 .png 二进制文件');
   assert.match(clientSource, /function WorkbenchIcon\(/, '缺少玄螭中枢矢量图标组件 WorkbenchIcon');
+  assert.ok(clientSource.includes('CYBER_LONG_VIEWBOX_SCALE'), 'WorkbenchIcon 应使用命名缩放常量 CYBER_LONG_VIEWBOX_SCALE');
   assert.equal(clientSource.includes('#F97316'), false, 'client.js 不得残留旧版蓝橙火箭配色');
   assert.equal(clientSource.includes('data:image/png;base64,'), false, 'client.js 不得内嵌二进制 PNG Data URI');
   assert.ok(clientSource.includes('plugins.bundle.config'), '缺少插件详情页配置插槽');
@@ -525,6 +526,16 @@ test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部玄螭中枢�
   assert.ok(panelSlot, '新版 DSH 应注册 sidebar.panellist 顶部入口');
   assert.equal(panelSlot.meta.order, 20);
   assert.equal(panelSlot.meta.label(), 'DOP 工作台');
+  // 连续渲染两次 WorkbenchIcon，渐变 ID 必须唯一以避免同页双入口冲突
+  const iconEl1 = panelSlot.component({ size: 16 });
+  const iconEl2 = panelSlot.component({ size: 20 });
+  const wb1 = iconEl1.children[0];
+  const wb2 = iconEl2.children[0];
+  const svg1 = JSON.stringify(wb1.type(wb1.props));
+  const svg2 = JSON.stringify(wb2.type(wb2.props));
+  const id1 = svg1.match(/heluoWbDragonGrad-\d+/)?.[0];
+  const id2 = svg2.match(/heluoWbDragonGrad-\d+/)?.[0];
+  assert.ok(id1 && id2 && id1 !== id2, '多实例挂载 WorkbenchIcon 应生成唯一 SVG 渐变 ID');
 
   const activeFooterSlots = registeredSlots.filter((s) => s.meta.name === 'sidebar.footer.action' && !s.disposed);
   assert.equal(activeFooterSlots.length, 0, '具备顶部入口时不得保留底部重复入口');

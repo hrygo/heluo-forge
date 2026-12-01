@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | 河洛 · Heluo Forge 品牌影响力、产品格调与用户接受度升级实施方案 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-01 |
-| 门禁 | W0 设计对齐 → W1 触点去穿帮与门面升级 → W2 视觉族谱与宣介闭环 → W3 试点采纳与口碑飞轮 |
+| 门禁 | W0 已过 → W1 已落代码/资产 → W2（1 已交付，4 待真机截图） → W3 文档与清单就绪（待真机实测） |
 
 > 编制依据：2026-12-01 核验仓库现状（[根 README](../../README.md)、[产品手册](../product-manual.md)、[品牌与外观详细设计](../design/plugins/forge-brand.md)、[品牌全景页](../assets/branding/cyber-long/index.html)、[品牌生图规范](../assets/branding/prompts.md)、[品牌资产清单](../assets/branding/cyber-long/manifest.json)，以及 `packages/forge-brand/`、`packages/forge-iam/`、`services/forge-desktop/`、`scripts/release-delivery.mjs` 源码）与 2025–2026 年企业 AI 研发平台及智能个人助理最佳实践调研；并记录负责人于 2026-12-01 确认采用四项推荐品牌决策（UI 与日常主称谓「河洛」、正式抬头「河洛 · Heluo Forge」并取消客户端「企业版」后缀；视觉主调「精密藏蓝 + 瓷白/深石板双模式」；Slogan 方案 A；按 P0→P1→P2 分波次落地）。**未验项**：所有真机浅/深双模式渲染、企业内网 IAM 回调实测、银河麒麟 Web 应用窗口实机体验与 800 人试点口碑指标均待对应门禁实测，本方案落盘不构成生产就绪声明。
 >
@@ -295,7 +295,7 @@ git diff --check
 
 | # | 问题 | 需要谁回答 | 截止门禁 |
 |---|---|---|---|
-| 1 | `scripts/release-delivery.mjs` 中的 `APP_IDENTITY.displayName` 改为「河洛」时，Windows NSIS 安装目录名与 macOS `.app` 包名是同步切换为「河洛」，还是为兼容早期预览版保留底层安装目录名不变、仅更新应用内与说明文案？ | 项目负责人 / 平台组 | **W0 结束前**（阻塞 Wave 1 工作包 D 改名范围） |
+| 1 | `scripts/release-delivery.mjs` 中的 `APP_IDENTITY.displayName` 改为「河洛」时，Windows NSIS 安装目录名与 macOS `.app` 包名是同步切换为「河洛」，还是为兼容早期预览版保留底层安装目录名不变、仅更新应用内与说明文案？ | 项目负责人 / 平台组 | **W0 已裁决（PR #576）**：保留底层 `appId` / `upgradeGuid` / `productName` / `executableName` 不变，仅将面向用户展示的 `displayName` 切换为「河洛」 |
 | 2 | `@heluo/forge-brand` 中的 `brand.supportLink` 在内部试点时指向哪一处内部门户或帮助中心占位域名（如 `https://help.corp.example/heluo`）？ | 平台组 / IT 支持 | **W1 结束前** |
 | 3 | 银河麒麟（aarch64）试点终端预装浏览器是否稳定支持独立应用窗口参数（`--app=`）及桌面 `.desktop` 图标刷新，以保证 Web 端观感与桌面客户端拉平？ | 平台组（麒麟实机探针） | **W2 / G2 试点准入前** |
 | 4 | 一期 3 个试点部门的「河洛共创官（种子用户）」名单及《河洛双周志》企业内部发布渠道（如企业 IM 公告群或内部社区）由谁对接？ | 项目负责人 / PMO | **W3 / 试点进场前 2 周** |
@@ -310,10 +310,10 @@ git diff --check
 
 ### 8.1 跟踪 Issue 映射
 
-| 跟踪项 | 范围 | GitHub Issue |
-|---|---|---|
-| **总跟踪（Epic）** | 全方案 W0–W3 总控与门禁收口 | [issue #570](https://github.com/hrygo/heluo-forge/issues/570) |
-| **W0 / W1（A–D）** | 设计契约对齐、统一称谓「河洛」、清除 IAM 宿主穿帮、桌面壳引导页与 Favicon 接管 | [issue #571](https://github.com/hrygo/heluo-forge/issues/571) |
-| **W1（E）/ W2（2–4）** | 重构 README 与产品手册叙事、双模式设计语言手册、一页纸赋能资产与实景截图 | [issue #572](https://github.com/hrygo/heluo-forge/issues/572) |
-| **W2（1）** | 补齐河洛苍螭子组件图标族谱并归档已退役 `forge-sdd` | [issue #573](https://github.com/hrygo/heluo-forge/issues/573) |
-| **W3** | 800 人试点 Day-1 黄金路径、银河麒麟 Web 质感拉平与内部口碑运营机制 | [issue #574](https://github.com/hrygo/heluo-forge/issues/574) |
+| 跟踪项 | 范围 | GitHub Issue | 关联 PR 与当前状态（核对日期：2026-12-01） |
+|---|---|---|---|
+| **总跟踪（Epic）** | 全方案 W0–W3 总控与门禁收口 | [issue #570](https://github.com/hrygo/heluo-forge/issues/570) | 实施总方案已通过 PR #575 合入 `main` |
+| **W0 / W1（A–D）** | 设计契约对齐、统一称谓「河洛」、清除 IAM 宿主穿帮、桌面壳引导页与 Favicon 接管 | [issue #571](https://github.com/hrygo/heluo-forge/issues/571) | PR #576 已合并（本地与 CI 校验通过；PR #578 补充应用内正式插槽接管，待合并） |
+| **W1（E）/ W2（2–4）** | 重构 README 与产品手册叙事、双模式设计语言手册、一页纸赋能资产与实景截图 | [issue #572](https://github.com/hrygo/heluo-forge/issues/572) | PR #577（离线叙事、手册与赋能资产已就绪，18/18 CI 绿灯待合并）；W2-4 真机截图待实机补齐 |
+| **W2（1）** | 补齐河洛苍螭子组件图标族谱并归档已退役 `forge-sdd`，并完成客户端运行时与员工交付包端到端闭环 | [issue #573](https://github.com/hrygo/heluo-forge/issues/573) | PR #580（4 套新组件 48 个资产、5 包逐字节绑定、运行时 SVG 与交付包闭环守卫，待合并） |
+| **W3** | 800 人试点 Day-1 黄金路径、银河麒麟 Web 质感拉平与内部口碑运营机制 | [issue #574](https://github.com/hrygo/heluo-forge/issues/574) | PR #579（试点实施资产已就绪，待合并）；10 人 TTFV 实测与麒麟真机核验待落地 |
