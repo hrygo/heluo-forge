@@ -486,6 +486,24 @@ test('an asset label change is part of the plan', () => {
   assert.notEqual(one, two);
 });
 
+test('the preview names the assets that go with each draft', async () => {
+  const github = fakeGitHub({
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 1, name: 'heluo-forge-enterprise-0.0.8-corp.1.tgz', size: 2048 }, { id: 2, name: 'heluo-forge-employee-assets.zip', size: 4096 }] }),
+    ],
+    deleted: [],
+  });
+  const chunks = [];
+  const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  const text = chunks.join('');
+  assert.match(text, /heluo-forge-enterprise-0\.0\.8-corp\.1\.tgz/u);
+  assert.match(text, /heluo-forge-employee-assets\.zip/u);
+  // The dry run still writes nothing.
+  assert.equal(github.calls.some((call) => call.method !== 'GET'), false);
+  assert.equal(receipt.removed.length, 1);
+});
+
 test('a draft marked as a prerelease is not the draft that was planned', async (t) => {
   const state = {
     releases: [
@@ -1166,7 +1184,7 @@ test('--json reports the plan as data', async () => {
     applied: false,
     kept: ['v0.0.9', 'v0.0.8', 'v0.0.7'],
     preserved: [],
-    remove: ['v0.0.6'],
+    remove: [{ tag: 'v0.0.6', assets: [{ name: 'asset-0.bin', size: 50 }] }],
     deleted: [],
     failed: [],
     unknown: [],

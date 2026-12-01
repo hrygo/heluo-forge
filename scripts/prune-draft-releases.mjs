@@ -538,7 +538,12 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
       fingerprint: receipt.fingerprint,
       kept: receipt.kept.map((release) => release.tag_name),
       preserved: receipt.preserved,
-      remove: receipt.removed.map((release) => release.tag_name),
+      // The operator confirms a fingerprint: the assets that go with each draft
+      // have to be visible, or the confirmation covers something unseen.
+      remove: receipt.removed.map((release) => ({
+        tag: release.tag_name,
+        assets: (Array.isArray(release.assets) ? release.assets : []).map((asset) => ({ name: asset.name, size: asset.size })),
+      })),
       deleted: receipt.deleted.map((entry) => entry.tag),
       failed: receipt.failed,
       unknown: receipt.unknown,
@@ -569,6 +574,9 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   for (const release of receipt.removed) {
     const bytes = Array.isArray(release.assets) ? release.assets.reduce((sum, asset) => sum + (asset.size ?? 0), 0) : 0;
     stdout.write(`  ${release.tag_name}  id=${release.id}  ${release.assets?.length ?? 0} 项  ${MiB(bytes)}\n`);
+    for (const asset of Array.isArray(release.assets) ? release.assets : []) {
+      stdout.write(`    - ${SAFE_TEXT(String(asset.name))}  ${MiB(asset.size ?? 0)}\n`);
+    }
   }
   if (options.apply !== true) {
     stdout.write(`\n计划指纹：${receipt.fingerprint}\n`);
