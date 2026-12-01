@@ -239,10 +239,17 @@ class RevisionMismatch(RuntimeError):
         self.conditions = tuple(conditions)
 
 
-def revision_mismatch(expected, observed, incremental=False, answer=False):
+def revision_mismatch(expected, observed, incremental=False, answer=False, fields=REVISION_FIELDS):
     """Name the conditions that make the reviewer unsafe to scope or prove."""
-    return ([name for name in REVISION_FIELDS if expected.get(name) != observed.get(name)] +
+    return ([name for name in fields if expected.get(name) != observed.get(name)] +
             (["incremental"] if incremental else []) + (["answer"] if answer else []))
+
+
+def bound_revision(pr, captured_base):
+    """Bind the proof to the captured target base, naming the merge base it diffed from."""
+    if not isinstance(captured_base, str) or pr.get("base") == captured_base:
+        return pr
+    return {**pr, "base": captured_base, "mergeBase": pr["base"]}
 
 
 def revision(reviewer):
@@ -351,6 +358,7 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
             pr = revision(reviewer)
             if attempt.revision != pr or pr["provider"] != "github":
                 return markdown
+            pr = bound_revision(pr, context.get("base") if isinstance(context, dict) else None)
             kind, review, _ = reviewer._pending_sink_output
             if kind != "review" or not isinstance(review, dict):
                 return markdown
@@ -640,8 +648,10 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
             provider = reviewer.git_provider
             expected = {"provider": "github", "repo": context["repository"], "number": context["prNumber"],
                         "head": context["head"], "base": context["base"], "baseRef": context["baseRef"]}
+            # The target branch moves independently of the PR: the provider reports
+            # the merge base, while the capture records the tip it reviewed against.
             conditions = revision_mismatch(
-                expected, revision(reviewer),
+                expected, revision(reviewer), fields=("provider", "repo", "number", "head", "baseRef"),
                 incremental=bool(reviewer.incremental.is_incremental), answer=bool(reviewer.is_answer))
             if conditions:
                 # Record at the guard: a diagnostics file is proof-inert, so no

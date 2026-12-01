@@ -148,8 +148,8 @@ class StubReviewer:
 class SelectedReview(unittest.TestCase):
     def run_review(self, finish="stop", sent=RENDERED, replace_result=False, second_attempt=False,
                    action_failed=False, missing_observer_state=False, context=None, include_context=True,
-                   chunk_count=1, source=None, extra_context="", schema_valid=True):
-        reviewer = StubReviewer(finish, sent)
+                   chunk_count=1, source=None, extra_context="", schema_valid=True, reviewer=None):
+        reviewer = (reviewer or StubReviewer)(finish, sent)
         reviewer.schema_valid = schema_valid
         reviewer.review_chunk_count = chunk_count
         if source is not None:
@@ -199,6 +199,17 @@ class SelectedReview(unittest.TestCase):
                        "left": digest("2\told\n"), "right": digest("2\t河洛  \n")}],
         })
         self.assertNotIn("unchanged", proof)
+
+    def test_target_branch_advance_is_outside_the_guard_and_binds_the_capture(self):
+        expected = {"provider": "github", "repo": "corp/example", "number": 42, "head": "a" * 40,
+                    "base": "b" * 40, "baseRef": "main"}
+        observed = {**expected, "base": "c" * 40}
+        fields = ("provider", "repo", "number", "head", "baseRef")
+        self.assertEqual(coverage["revision_mismatch"](expected, observed, fields=fields), [])
+        self.assertEqual(coverage["bound_revision"](observed, "b" * 40),
+                         {**observed, "base": "b" * 40, "mergeBase": "c" * 40})
+        self.assertEqual(coverage["bound_revision"](observed, None), observed)
+        self.assertEqual(coverage["bound_revision"](observed, "c" * 40), observed)
 
     def test_multichunk_ordinary_review_exposes_bound_diagnostic_only(self):
         proof = json.loads(self.run_review(chunk_count=2, second_attempt=True))
