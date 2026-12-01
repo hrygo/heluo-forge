@@ -2555,6 +2555,7 @@ test('the review budget spends P0/P1 first and keeps P2 bounded', async () => {
   assert.match(config, /^num_max_findings = 10$/mu);
   assert.match(config, /P0\/P1 不设条数预算/u);
   assert.match(config, /P2 每轮最多 4 条/u);
+  assert.match(config, /首次审查逐文件核对变更范围/u);
   assert.match(config, /硬上限 10 条/u);
   assert.match(config, /核对修复是否覆盖全部触发路径/u);
 });
