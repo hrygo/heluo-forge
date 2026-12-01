@@ -6,6 +6,8 @@
 
 公开 tag 工作流固定为 `rehearsal`。员工、独立插件、macOS、Windows 和两个 Linux 作业在各自 runner 回读最终文件。可信步骤通过 GitHub job output 传递回执摘要。回执绑定仓库、tag、源提交、运行及重跑号、作业、说明摘要和每项资产的名称、格式、目标、字节数及 SHA-256。
 
+2026-12-01 从 GitHub 回读的 `release-bundle` 自定义部署规则只接受 `v*` tag，与桌面成套打包计划记录的发布环境设置一致。
+
 仓库检查拒绝公开工作流引用 `HELUO_COREMAIL_REPOSITORY_URL` 或 `HELUO_COREMAIL_PROBE_URL`。回归覆盖发布与普通工作流的点号和括号访问。私有环境的实际变量设置、受控选版及 profile 注入属于 S1 取证。
 
 员工闭包逐项核对清单和摘要，并验内嵌 tarball、包体闭包与源码。桌面回读检查安装容器中的员工闭包和 ASAR 成员。独立插件作业先核对下载的员工 ZIP 与同一次运行的员工资产摘要。上传进程持有校验过的字节快照，收到无效回执或实物差异时在首个 API 请求前拒绝，并在有效回执后解析远端 tag 指向的提交。
@@ -31,7 +33,15 @@ pnpm check:repo
 | Linux x64 DEB | Debian x64 容器构建，`dpkg-deb` 回读 `amd64` 并解包核验员工闭包和 ASAR。 |
 | Linux arm64 DEB | 同一 Debian x64 容器交叉制包，`dpkg-deb` 回读 `arm64` 并解包核验员工闭包和 ASAR。 |
 
-Windows NSIS 实物与正式目标 runner 的 tag 草稿发布保持待验。发布 API 的零请求及字节校验使用内存夹具。
+Windows 制包与回读复用正式作业的员工包、锁定运行时、安装器、目录 ZIP 和封存入口。`repository checks` 在分支上手动启用 `windows_release_rehearsal` 时，以合成配置和 runner 本地测试 tag 执行。作业以 `contents: read` 运行，制品及封存回执只存于 runner 临时目录。
+
+```sh
+gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
+```
+
+2026-12-01 在 `windows-2025` 对 `496cda0b` 完成原生演练。实际 Windows x64 NSIS 和目录 ZIP 均通过 7-Zip 封存回读，校验内嵌员工闭包及 ASAR。生成及封存步骤耗时约 6 分 14 秒。作业回读令牌权限为 `contents: read`，运行的 Actions Artifact 计数为 0。普通 PR 的同名作业处于跳过状态。 [Windows 实包作业](https://github.com/hrygo/heluo-forge/actions/runs/46596877949/job/142468080143)
+
+正式目标 runner 的 tag 草稿发布保持待验。发布 API 的零请求及字节校验使用内存夹具。
 
 ```sh
 npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version dist.integrity \
