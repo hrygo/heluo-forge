@@ -6,6 +6,7 @@ import {
   RetentionError,
   exitCodeFor,
   parseArguments,
+  planFingerprint,
   pruneDraftReleases,
   reportFailure,
   runCli,
@@ -78,16 +79,18 @@ const base = () => ({
 
 test('the defaults are a dry run that keeps five drafts', () => {
   const options = parseArguments([]);
-  assert.deepEqual(options, { keep: 5, repo: undefined, apply: false, json: false });
+  assert.deepEqual(options, { keep: 5, repo: undefined, expectPlan: undefined, apply: false, json: false });
 });
 
 test('--keep, --repo, --apply and --json are read', () => {
-  assert.deepEqual(parseArguments(['--keep', '2', '--repo', 'owner/name', '--apply', '--json']), {
+  assert.deepEqual(parseArguments(['--keep', '2', '--repo', 'owner/name', '--apply', '--expect-plan', 'abc', '--json']), {
     keep: 2,
     repo: 'owner/name',
+    expectPlan: 'abc',
     apply: true,
     json: true,
   });
+
 });
 
 test('--keep 0 is refused, because the newest draft is never removed', () => {
@@ -230,6 +233,61 @@ test('a failing re-read after the deletions keeps the receipt', async (t) => {
   assert.match(receipt.recheckFailed, /HTTP 503/u);
   assert.equal(receipt.needsRePreview, undefined);
   assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a plan that changed since the dry run is not executed', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  // A new draft arrives after the preview: v0.0.8 is now inside `--keep 1` and
+  // must not be deleted, so the confirmed plan no longer describes this state.
+  state.releases.unshift(release('v0.1.0', { created: '2026-11-30T10:00:00Z' }));
+  await assert.rejects(
+    pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl: github.fetchImpl }),
+    (error) => error.code === 'PLAN_CHANGED',
+  );
+  assert.deepEqual(state.deleted, []);
+
+  // The same fingerprint still works while the plan is unchanged.
+  const again = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: again.fingerprint, fetchImpl: github.fetchImpl });
+  // v0.1.0 is kept, so both older drafts are now outside the keep set.
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.9', 'v0.0.8']);
+});
+
+test('the fingerprint covers the assets, so a replaced asset is also a new plan', () => {
+  const one = planFingerprint({ repo: 'owner/name', keep: 1, removed: [release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [100] })] });
+  const two = planFingerprint({ repo: 'owner/name', keep: 1, removed: [release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [100, { id: 99, name: 'heluo-forge-employee-assets.zip', size: 1695018 }] })] });
+  assert.notEqual(one, two);
+  // Same plan, same fingerprint: the order the entries come in must not matter.
+  const a = planFingerprint({ repo: 'owner/name', keep: 1, removed: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })] });
+  const b = planFingerprint({ repo: 'owner/name', keep: 1, removed: [release('v0.0.8', { created: '2026-11-30T08:00:00Z' }), release('v0.0.9', { created: '2026-11-30T09:00:00Z' })] });
+  assert.equal(a, b);
+  // A different keep count is a different plan.
+  assert.notEqual(a, planFingerprint({ repo: 'owner/name', keep: 2, removed: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })] }));
+});
+
+test('the CLI refuses to delete without the fingerprint the preview printed', async () => {
+  const github = fakeGitHub(base());
+  await assert.rejects(
+    runCli({ argv: ['--repo', 'owner/name', '--apply'], env: { GH_TOKEN: TOKEN }, stdout: { write: () => {} }, fetchImpl: github.fetchImpl }),
+    (error) => error.code === 'BAD_ARGUMENT' && /--expect-plan/u.test(error.message),
+  );
+  assert.equal(github.calls.some((call) => call.method === 'DELETE'), false);
+});
+
+test('the dry run prints the fingerprint the apply needs', async () => {
+  const github = fakeGitHub(base());
+  const chunks = [];
+  const dry = await runCli({ argv: ['--repo', 'owner/name', '--keep', '3'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  assert.match(chunks.join(''), new RegExp(`--apply --expect-plan ${dry.fingerprint}`, 'u'));
 });
 
 test('a build that uploads to the draft after the listing stops the delete', async (t) => {
@@ -406,7 +464,8 @@ test('a run where every delete is refused reports HTTP failures and a non-zero c
   };
 
   const stdout = { text: '', write(chunk) { this.text += chunk; } };
-  const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1', '--apply'], env: { GH_TOKEN: TOKEN }, stdout, fetchImpl });
+  const dry = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: () => {} }, fetchImpl });
+  const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1', '--apply', '--expect-plan', dry.fingerprint], env: { GH_TOKEN: TOKEN }, stdout, fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.match(stdout.text, /退出码为 1/u);
   assert.equal(exitCodeFor(receipt), 1);
@@ -688,7 +747,10 @@ test('--json reports the plan as data', async () => {
     fetchImpl: github.fetchImpl,
   });
   const parsed = JSON.parse(chunks.join(''));
-  assert.deepEqual(parsed, {
+  assert.equal(typeof parsed.fingerprint, 'string');
+  assert.match(parsed.fingerprint, /^[0-9a-f]{64}$/u);
+  const { fingerprint, ...rest } = parsed;
+  assert.deepEqual(rest, {
     keep: 3,
     applied: false,
     kept: ['v0.0.9', 'v0.0.8', 'v0.0.7'],

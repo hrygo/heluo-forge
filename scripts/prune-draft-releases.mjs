@@ -45,9 +45,11 @@
  * Without `--apply` this is a dry run: it lists the drafts that would be deleted
  * and exits 0. `--apply` deletes them and their assets; the tags stay.
  */
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { GITHUB_API } from './upload-draft-release.mjs';
+import { stableJson } from './lib/release-support.mjs';
 
 export class RetentionError extends Error {
   constructor(code, message) {
@@ -68,10 +70,11 @@ const TOKEN = /^[A-Za-z0-9_.-]+$/u;
 const SAFE_TEXT = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/gu, ' ');
 
 export function parseArguments(argv) {
-  const options = { keep: 5, repo: undefined, apply: false, json: false };
+  const options = { keep: 5, repo: undefined, expectPlan: undefined, apply: false, json: false };
   const valued = new Map([
     ['--keep', 'keep'],
     ['--repo', 'repo'],
+    ['--expect-plan', 'expectPlan'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -116,6 +119,21 @@ export function parseArguments(argv) {
  * the top of the next. Without deduplicating, one draft could be both kept and
  * removed — and the removal wins.
  */
+/**
+ * What the operator confirmed. A dry run prints it; `--apply` refuses to run
+ * against a plan the operator has not seen, because a draft created in between
+ * can move a kept draft into the delete set.
+ *
+ * @param {{repo: string, keep: number, removed: Array}} plan
+ * @returns {string}
+ */
+export function planFingerprint(plan) {
+  const candidates = (plan?.removed ?? [])
+    .map((release) => ({ id: release.id, tag: release.tag_name, assets: assetSignature(release.assets) }))
+    .sort((left, right) => left.id - right.id);
+  return createHash('sha256').update(stableJson({ repo: plan?.repo ?? '', keep: plan?.keep ?? 0, candidates })).digest('hex');
+}
+
 export function splitDrafts(releases, keep) {
   const unique = new Map();
   for (const release of releases) {
@@ -235,8 +253,14 @@ export async function pruneDraftReleases(input) {
   const { kept, removed } = splitDrafts(releases, keep);
   const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
   const planned = new Map(removed.map((release) => [release.id, assetSignature(release.assets)]));
-  const receipt = { kept, removed, deleted: [], failed: [], unknown: [], totalBytes };
+  const fingerprint = planFingerprint({ repo: input.repo, keep, removed });
+  const receipt = { kept, removed, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
   if (input.apply !== true) return receipt;
+  // The confirmation is the fingerprint: a new draft shifts the keep boundary, so
+  // the set the operator approved is not the set this run would delete.
+  if (input.expectPlan !== undefined && input.expectPlan !== fingerprint) {
+    fail('PLAN_CHANGED', 'the plan changed since the dry run: run the preview again and confirm the new fingerprint');
+  }
 
   for (const release of removed) {
     try {
@@ -335,12 +359,16 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   if (token === undefined || token === '') fail('MISSING_TOKEN', 'GH_TOKEN is required to read and delete draft Releases');
   if (!TOKEN.test(token)) fail('MISSING_TOKEN', 'GH_TOKEN must be a single token without whitespace or control characters');
 
-  const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, token, fetchImpl, apiBase });
+  if (options.apply === true && options.expectPlan === undefined) {
+    fail('BAD_ARGUMENT', '--apply requires --expect-plan <fingerprint printed by the dry run>');
+  }
+  const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, expectPlan: options.expectPlan, token, fetchImpl, apiBase });
   const blind = receipt.kept.length + receipt.removed.length === 0;
   if (options.json) {
     stdout.write(`${JSON.stringify({
       keep: options.keep,
       applied: options.apply,
+      fingerprint: receipt.fingerprint,
       kept: receipt.kept.map((release) => release.tag_name),
       remove: receipt.removed.map((release) => release.tag_name),
       deleted: receipt.deleted.map((entry) => entry.tag),
@@ -372,7 +400,8 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
     stdout.write(`  ${release.tag_name}  id=${release.id}  ${release.assets?.length ?? 0} 项  ${MiB(bytes)}\n`);
   }
   if (options.apply !== true) {
-    stdout.write('\n这是 dry-run：未删除任何 Release。确认后加 --apply 执行。\n');
+    stdout.write(`\n计划指纹：${receipt.fingerprint}\n`);
+    stdout.write(`这是 dry-run：未删除任何 Release。确认后执行：--apply --expect-plan ${receipt.fingerprint}\n`);
     return receipt;
   }
   stdout.write(`\n已删除 ${receipt.deleted.length} 个：${receipt.deleted.map((entry) => entry.tag).join(', ') || '(none)'}\n`);
