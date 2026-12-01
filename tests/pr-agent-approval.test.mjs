@@ -696,7 +696,7 @@ function priorApproval({ id, author = approvalBot, reviewHead = head, reviewBase
     commit_id: reviewHead,
     state,
     body: [
-      '洛神自动审批。完整审查未发现 P0、P1 或 P2 问题。',
+      '洛神自动审批。全量审查未发现阻断问题。',
       '[查看 GitHub Actions 审查运行](https://github.test/corp/example/actions/runs/999)',
       `<!-- heluo-forge-pr-agent-approval:v1 42 ${reviewHead} ${reviewBase} ${Buffer.from(target).toString('base64url')} -->`,
     ].join('\n\n'),

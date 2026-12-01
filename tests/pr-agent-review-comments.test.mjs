@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildReviewComments, getReviewCommentMarker } from '../scripts/pr-agent-review-comments.mjs';
+import { buildReviewComments, getReviewCommentMarker, planReviewComments } from '../scripts/pr-agent-review-comments.mjs';
 
 const head = 'a'.repeat(40);
 const modified = {
@@ -137,7 +137,7 @@ test('requires the same-side range to be present in one hunk and picks its first
 test('counts only same-side rows and accepts long changed lines and blank additions', () => {
   const file = {
     ...modified,
-    patch: `@@ -10,4 +10,3 @@\n context\n-one\n-two\n+${'x'.repeat(16_000)}\n\\ No newline at end of file\n-previous tail\n+`,
+    patch: `@@ -10,4 +10,3 @@\n context\n-one\n-two\n+${'x'.repeat(16_000)}\n-previous tail\n+\n\\ No newline at end of file`,
   };
   const issues = [
     finding('[P3] [RIGHT] Long line'),
@@ -219,6 +219,7 @@ test('deduplicates exact comment markers and includes revision, location, headin
   const options = { issues: [issue, { ...issue }], files: [modified], head };
   const comments = buildReviewComments(options);
   assert.equal(comments.length, 1);
+  assert.deepEqual(planReviewComments(options), { comments, duplicates: 1, unanchored: 0 });
   const [{ body }] = comments;
   const marker = getReviewCommentMarker(body);
   assert.match(marker, /^<!-- heluo-forge-pr-agent-comment:v1 [a-f0-9]{64} -->$/u);

@@ -3,6 +3,32 @@ import { isSha, pages, validId } from './pr-agent-github.mjs';
 const codeOwnersPath = '.github/CODEOWNERS';
 const githubLogin = /^(?!.*--)[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u;
 
+const sensitivePaths = [
+  ['workflows', /^\.github\/workflows\//u],
+  ['codeowners', /^(?:\.github\/|docs\/)?CODEOWNERS$/u],
+  ['review_config', /^\.pr_agent\.toml$/u],
+  ['review_scripts', /^scripts\/pr-agent/u],
+  ['sensitive_scan', /^scripts\/sensitive-scan\//u],
+  ['lockfile', /^pnpm-lock\.yaml$/u],
+  ['git_attributes', /(?:^|\/)\.gitattributes$/u],
+  ['iam', /^packages\/forge-iam\//u],
+  ['policy', /^packages\/forge-policy\//u],
+  ['credential_keychain', /^packages\/forge-credentials-keychain\//u],
+];
+const clearSecurityConclusions = new Set([
+  'no', 'none', '无', '没有', '无安全问题', '未发现安全问题', '未发现安全隐患', '未发现安全风险',
+]);
+
+export function matchesSensitivePathGuard(files) {
+  for (const [rule, pattern] of sensitivePaths) {
+    if (files.some((file) => [file?.filename, file?.previous_filename].some((path) => typeof path === 'string' && pattern.test(path)))) return rule;
+  }
+}
+
+export function hasNoSecurityConcerns(value) {
+  return typeof value === 'string' && clearSecurityConclusions.has(value.trim().toLowerCase().replace(/[.。]$/u, ''));
+}
+
 function parseHumanLogins(configuredHumanLogins) {
   if (typeof configuredHumanLogins !== 'string') return null;
   const logins = configuredHumanLogins.split(',').map((login) => login.replace(/^[\t ]+|[\t ]+$/gu, ''));

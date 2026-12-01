@@ -24,7 +24,9 @@ const identity = {
 };
 const input = { ...identity, review, files: [modified, added, removed], changedFileCount: 3 };
 const proof = {
-  version: 1,
+  version: 3,
+  mode: 'full',
+  excludedFiles: [],
   runId: identity.runId,
   runAttempt: identity.runAttempt,
   invocation: identity.invocation,
@@ -34,9 +36,9 @@ const proof = {
   },
   review: structuredClone(review),
   files: [
-    { path: removed.filename, left: digest('1\tdeleted\n'), right: digest('') },
-    { path: modified.filename, left: digest('2\tbefore \t\r\n10\told end\n'), right: digest('2\t之后 \t\r\n10\t\n') },
-    { path: added.filename, left: digest(''), right: digest('1\tfirst\n2\tsecond\n') },
+    { path: removed.filename, status: 'removed', left: digest('1\tdeleted\n'), right: digest('') },
+    { path: modified.filename, status: 'modified', left: digest('2\tbefore \t\r\n10\told end\n'), right: digest('2\t之后 \t\r\n10\t\n') },
+    { path: added.filename, status: 'added', left: digest(''), right: digest('1\tfirst\n2\tsecond\n') },
   ],
 };
 
@@ -45,7 +47,7 @@ test('full and incremental coverage cannot substitute for each other', () => {
   for (const extra of [{ previousHead }, { mode: 'incremental' }]) {
     assert.equal(verifyReviewCoverage({ ...proof, ...extra }, input), false);
   }
-  const delta = { ...proof, version: 2, mode: 'incremental', previousHead };
+  const delta = { ...proof, mode: 'incremental', previousHead };
   assert.equal(verifyReviewCoverage(delta, { ...input, previousHead }), true);
   assert.equal(verifyReviewCoverage(delta, input), false);
   assert.equal(verifyReviewCoverage(delta, { ...input, previousHead: 'e'.repeat(40) }), false);
@@ -67,9 +69,27 @@ const removedDiff = [
   '--- a/removed.js', '+++ /dev/null', removed.patch, '',
 ].join('\n');
 
-test('matches raw Git sections for unchanged regular modes and default-mode additions or removals', () => {
+test('matches raw Git sections for regular modes including executable additions and removals', () => {
   assert.equal(verifyReviewFileModes(removedDiff + addedDiff + modifiedDiff, input.files), true);
   assert.equal(verifyReviewFileModes(modifiedDiff.replace('100644', '100755'), [modified]), true);
+  assert.equal(verifyReviewFileModes(addedDiff.replace('100644', '100755'), [added]), true);
+  assert.equal(verifyReviewFileModes(removedDiff.replace('100644', '100755'), [removed]), true);
+});
+
+test('empty regular additions and removals require exact empty blob metadata in the raw diff', () => {
+  const files = [{ filename: 'pkg/__init__.py', status: 'added', additions: 0, deletions: 0 },
+    { filename: 'bin/empty', status: 'removed', additions: 0, deletions: 0 }];
+  const manifest = files.map(({ filename, status }) => ({ path: filename, status, left: digest(''), right: digest('') }));
+  const raw = [
+    'diff --git a/pkg/__init__.py b/pkg/__init__.py', 'new file mode 100644', 'index 0000000..e69de29',
+    'diff --git a/bin/empty b/bin/empty', 'deleted file mode 100755', 'index e69de29..0000000', '',
+  ].join('\n');
+  assert.equal(verifyReviewCoverage({ ...proof, files: manifest }, { ...input, files, changedFileCount: files.length }), true);
+  assert.equal(verifyReviewFileModes(raw, files, new Map(), []), true);
+  for (const diff of [raw.replace('e69de29', '1843a8d'), raw.replace('100755', '120000'), raw.replace('deleted file mode 100755\n', '')]) {
+    assert.equal(verifyReviewFileModes(diff, files, new Map(), []), false);
+  }
+  assert.equal(verifyReviewFileModes(raw + modifiedDiff, [...files, modified]), true);
 });
 
 test('allows GitHub to shorten hunk context labels while matching their coordinates and rows', () => {
@@ -96,17 +116,17 @@ test('requires a complete and corresponding raw Git section with explicit regula
     diff.replace('index e652251..1843a8d 100644', 'old mode 100644\nnew mode 100755\nindex e652251..1843a8d'),
     diff.replace('index e652251..1843a8d 100644', 'index e652251..1843a8d'),
     diff.replace('index e652251..1843a8d 100644', 'index e652251..1843a8d 120000'),
-    diff.replace('new file mode 100644', 'new file mode 100755'),
-    diff.replace('deleted file mode 100644', 'deleted file mode 100755'),
+    diff.replace('new file mode 100644', 'new file mode 120000'),
+    diff.replace('deleted file mode 100644', 'deleted file mode 160000'),
     diff.replace('index 0000000..1843a8d', 'index e652251..1843a8d'),
   ]) {
     assert.equal(verifyReviewFileModes(raw, input.files), false, raw);
   }
 });
 
-function verifiesPatch(patch, additions, deletions, left, right) {
+function verifiesPatch(patch, additions, deletions, left, right, metadata = {}) {
   const files = [{ ...modified, patch, additions, deletions }];
-  const manifest = [{ path: modified.filename, left: digest(left), right: digest(right) }];
+  const manifest = [{ path: modified.filename, status: 'modified', left: digest(left), right: digest(right), ...metadata }];
   return verifyReviewCoverage({ ...proof, files: manifest }, { ...input, files, changedFileCount: files.length });
 }
 
@@ -117,10 +137,15 @@ test('matches full changed rows and both empty sides by current API path in eith
     '4\tdeleted\n', '2\tinserted\n'), true);
 });
 
-test('rejects a standalone no-final-newline marker while retaining the comment anchor', () => {
+test('requires the actual side and line of a no-final-newline marker while retaining the comment anchor', () => {
   const text = '\\ No newline at end of file';
   const patch = `@@ -1 +1 @@\n-value\n+value\n${text}`;
   assert.equal(verifiesPatch(patch, 1, 1, '1\tvalue\n', '1\tvalue\n'), false);
+  assert.equal(verifiesPatch(patch, 1, 1, '1\tvalue\n', '1\tvalue\n', { rightNoNewline: 1 }), true);
+  assert.equal(verifiesPatch(patch, 1, 1, '1\tvalue\n', '1\tvalue\n', { leftNoNewline: 1 }), false);
+  const raw = modifiedDiff.split('\n').slice(0, 4).join('\n') + '\n' + patch + '\n';
+  assert.equal(verifyReviewFileModes(raw, [{ ...modified, patch, additions: 1, deletions: 1 }]), true);
+  assert.equal(verifyReviewFileModes(raw.replace('\n' + text, ''), [{ ...modified, patch, additions: 1, deletions: 1 }]), false);
   assert.equal(verifiesPatch(`@@ -1 +1 @@\n-value\n+${text}`, 1, 1, '1\tvalue\n', `1\t${text}\n`), true);
   const issues = [{ issue_header: '[P1] [RIGHT] Inspect EOF', issue_content: 'Inspect the ending.',
     relevant_file: modified.filename, start_line: 1, end_line: 1 }];
@@ -132,6 +157,62 @@ test('rejects a standalone no-final-newline marker while retaining the comment a
 test('rejects content-matching proof for a rename when the previous path is outside the manifest', () => {
   const file = { ...modified, status: 'renamed', previous_filename: 'src/旧文件.js' };
   assert.equal(verifyReviewCoverage(proof, { ...input, files: [file, added, removed] }), false);
+});
+
+
+test('raw binary exclusions require a matching regular-file section and disjoint scoped files', () => {
+  const filename = 'docs/assets/example.png';
+  const asset = { filename, status: 'added', additions: 0, deletions: 0 };
+  const raw = [
+    'diff --git a/' + filename + ' b/' + filename, 'new file mode 100644',
+    'index 0000000..1843a8d', 'Binary files /dev/null and b/' + filename + ' differ', '',
+  ].join('\n');
+  const options = { ...input, files: [...input.files, asset], changedFileCount: 4 };
+  assert.equal(verifyReviewCoverage({ ...proof, excludedFiles: [filename] }, options), true);
+  assert.equal(verifyReviewCoverage({ ...proof, excludedFiles: [filename, filename] }, options), false);
+  assert.equal(verifyReviewCoverage({ ...proof, excludedFiles: [filename, added.filename] }, options), false);
+  for (const path of ['pnpm-lock.yaml', 'docs/assets/script.svg', 'src/example.png']) {
+    assert.equal(verifyReviewCoverage({ ...proof, excludedFiles: [path] }, {
+      ...options, files: [...input.files, { ...asset, filename: path }],
+    }), false);
+  }
+  assert.equal(verifyReviewFileModes(raw, [asset]), true);
+  assert.equal(verifyReviewFileModes(raw, [asset], new Map(), []), false);
+  assert.equal(verifyReviewFileModes(raw, [asset], new Map(), [filename]), true);
+  for (const mode of ['120000', '160000']) assert.equal(verifyReviewFileModes(raw.replace('100644', mode), [asset]), false);
+  assert.equal(verifyReviewFileModes(raw.replace('Binary files', 'Mismatched files'), [asset]), false);
+  assert.equal(verifyReviewFileModes(raw.replace('and b/docs/assets', 'and b/docs/other'), [asset]), false);
+});
+
+test('a pure regular rename requires both reviewed paths and immutable matching Git tree entries', () => {
+  const file = { filename: 'doc/new.md', previous_filename: 'doc/old.md', status: 'renamed', additions: 0, deletions: 0 };
+  const raw = ['diff --git a/doc/old.md b/doc/new.md', 'similarity index 100%', 'rename from doc/old.md',
+    'rename to doc/new.md', ''].join('\n');
+  const entry = { mode: '100755', type: 'blob', sha: 'd'.repeat(40) };
+  const entries = new Map([[file.filename, { from: entry, to: entry }]]);
+  const record = { path: file.filename, status: file.status, previousPath: file.previous_filename, left: digest(''), right: digest('') };
+  const options = { ...input, files: [file], changedFileCount: 1 };
+  assert.equal(verifyReviewCoverage({ ...proof, files: [record] }, options), true);
+  assert.equal(verifyReviewCoverage({ ...proof, files: [{ ...record, previousPath: 'doc/other.md' }] }, options), false);
+  assert.equal(verifyReviewFileModes(raw, [file], entries), true);
+  assert.equal(verifyReviewFileModes(raw, [file]), false);
+  assert.equal(verifyReviewFileModes(raw.replace('100%', '99%'), [file], entries), false);
+  assert.equal(verifyReviewFileModes(raw.replace('rename from doc/old.md', 'rename from doc/other.md'), [file], entries), false);
+  for (const to of [{ ...entry, mode: '120000' }, { ...entry, sha: 'e'.repeat(40) }, { ...entry, mode: '100644' }]) {
+    assert.equal(verifyReviewFileModes(raw, [file], new Map([[file.filename, { from: entry, to }]])), false);
+  }
+});
+
+test('a rename with content changes must match the old path, raw index mode and both sides of the patch', () => {
+  const patch = '@@ -1 +1 @@\n-previous\n+current';
+  const file = { filename: 'new.md', previous_filename: 'old.md', status: 'renamed', additions: 1, deletions: 1, patch };
+  const raw = ['diff --git a/old.md b/new.md', 'similarity index 55%', 'rename from old.md', 'rename to new.md',
+    'index e652251..1843a8d 100644', '--- a/old.md', '+++ b/new.md', patch, ''].join('\n');
+  assert.equal(verifyReviewFileModes(raw, [file]), true);
+  for (const altered of [
+    raw.replace('100644', '160000'), raw.replace('--- a/old.md', '--- a/other.md'),
+    raw.replace('+current', '+different'), raw.replace('rename to new.md', 'rename to other.md'),
+  ]) assert.equal(verifyReviewFileModes(altered, [file]), false);
 });
 
 test('rejects a mismatched run, invocation, PR revision, or native review result', () => {
