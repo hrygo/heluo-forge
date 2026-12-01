@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-029 |
 | 文档名称 | 专家智能体运行时策略、Guardrails 与 HITL 门禁设计 |
-| 版本 | V0.7.0 |
+| 版本 | V0.8.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -122,7 +122,7 @@ sequenceDiagram
     FP-->>U: deny（保留草稿，零远端调用）
   else 终端放行
     FP->>DC: 提交任务（携带 policyVersion 与 contentDigest）
-    DC->>DC: 启动前云端裁决（任务动作、引用资料密级、reuseRefs 授权）
+    DC->>DC: 启动前云端裁决（任务动作、引用资料密级、reuseRefs 授权、任务载荷摘要重算与 HARD 扫描）
     alt 启动前裁决拒绝
       DC-->>FP: deny（不启动/恢复 Run，不加载引用资料）
     else 启动前裁决放行
@@ -133,8 +133,14 @@ sequenceDiagram
         DC-->>RB: deny（零副作用，写零正文审计）
       else 裁决为 allow
         DC-->>RB: allow（只读或低风险动作直接执行，不生成挑战）
-        opt allow 动作为高风险写或受控外发
-          RB->>DC: 最终发送门：撤权/代次/策略复验与一次性许可核销
+        opt allow 动作为受控写或受控外发
+          DC-->>RB: 直接签发一次性执行收据（无 challengeId，绑定同一 6 字段摘要）
+          RB->>DC: 原子裁决点：撤权/代次/策略版本校验 → 收据核销与载荷冻结（Allowed -> Executing）
+          alt 核销成功且发送门放行
+            RB->>RB: 按已冻结 payloadRef 快照执行一次写请求或释放一次受控外发
+          else 核销失败或发送门拒绝
+            DC-->>RB: Revoked（零目标调用或零释放字节）
+          end
         end
         RB-->>DC: 上报执行结果（Executed 或 AcceptanceUnknown 待对账）
       else 裁决为 require_hitl
@@ -182,10 +188,10 @@ sequenceDiagram
 
 1. **Skill 隔离防线**：Skill 文件仅注入提示词上下文的领域方法区，不参与工具白名单生成，也不得覆盖 `allowedActions`、`dataClassification` 或 `isolationClass`。
 2. **可信边界内容扫描与参数注入防线**：工具调用的 `actor`、`orgId`、`runId`、`runGeneration` 全部由控制面从会话上下文注入；可信执行边界在提交策略引擎前必须对实际载荷计算 `contentDigest` 并执行 HARD 内容规则扫描，命中即阻断且不进入 HITL。
-3. **最终执行边界的串行原子裁决与一次性收据核销**：`allow` 或 HITL 批准后签发短时一次性收据（默认 TTL 30s，携带与 §3.3 完全一致的 6 字段 `bindingDigest`）。可信执行边界在发出目标系统外部写请求前，必须通过控制面的**单次串行原子裁决事务**（例如按 `challengeId` / `receiptId` 行锁或条件更新）：
+3. **最终执行边界的串行原子裁决与一次性收据核销**：`allow`（仅受控写与受控外发动作）或 HITL 批准后签发短时一次性收据（默认 TTL 30s，携带与 §3.3 完全一致的 6 字段 `bindingDigest`；`allow` 收据不含 `challengeId`，由控制面直接签发）。可信执行边界在发出目标系统外部写请求前，必须通过控制面的**单次串行原子裁决事务**（例如按 `challengeId` / `receiptId` 行锁或条件更新）：
    - **步骤 ①（撤权与代次优先检查）**：校验当前任务未取消、用户未撤权、且 `runGeneration` 仍为最新代次；若撤权已先发生，直接将状态置为 `Revoked` 并返回拒绝，**严格保证目标外部系统调用计数为 `0`**。
    - **步骤 ②（6 字段摘要复验、策略新鲜度与收据原子核销）**：校验 `receipt.bindingDigest === sha256(canonicalJson([actualRunId, String(actualRunGeneration), actualAction, actualTarget, actualContentDigest, receipt.policyVersion]))` 且收据未过期、未消费；同时要求 `receipt.policyVersion` 等于当前生效策略版本及其规则集摘要——组织策略在签发与核销之间收紧或版本漂移时，旧收据一律失效，按最新策略重新裁决，严禁凭旧收据放行。校验通过后在同一事务内冻结已复验载荷的不可变快照（`payloadRef` 与 `contentDigest`）、持久化幂等 `requestId`、标记收据已核销，并把状态从 `Approved` 原子迁移为 `Executing`（防并发重放、TOCTOU 与执行中断后丢失对账标识）。快照一经冻结不可再读工作区或原始来源，后续发送只能使用该快照。
-   - **步骤 ③（最终发送门与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带步骤 ② 已持久化的 `requestId`）。发出前必须经过**最终发送门**：在同一串行状态机内再次校验撤权、代次、收据状态，以及当前生效策略版本与规则集摘要是否仍与步骤 ② 一致；策略在核销后收紧或规则集漂移时，同样将状态置为 `Revoked` 并放弃发送并重新裁决，目标调用计数严格为 `0`。通过发送门时必须在同一原子事务内按 `requestId` 一次性消耗发送许可（`sendPermitConsumed`），保证同一执行记录至多一次网络发出；重复或并发的发送门调用只能读取既有状态或转入对账，绝不再授予发送权。发送门通过后才发起网络发出，且发送器只能使用步骤 ② 冻结的 `payloadRef` 快照，严禁重新读取工作区或原始来源；此后到达的撤权不再承诺零调用，而是立即触发推理流断流并将该写入转入对账态收敛，禁止盲目重发。
+   - **步骤 ③（最终发送门与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带步骤 ② 已持久化的 `requestId`）。发出前必须经过**最终发送门**：在同一串行状态机内再次校验撤权、代次、收据状态，以及当前生效策略版本与规则集摘要是否仍与步骤 ② 一致；策略在核销后收紧或规则集漂移时，同样将状态置为 `Revoked` 并放弃发送并重新裁决，目标调用计数严格为 `0`。通过发送门时必须在同一原子事务内按 `requestId` 一次性消耗发送许可（`sendPermitConsumed`）并完成不可撤回的发送交接（`handoffCommitted`）：事务内顺序固定为许可消耗 → 交接标记，两者之间不得插入可中断的等待或任何外部 I/O；交接前检出撤权、代次变化或策略收紧时整个事务回滚并转 `Revoked`，目标调用与释放字节均为 `0`。交接完成后撤权不再承诺零调用，只触发断流并将结果转入对账态收敛，禁止盲目重发。重复或并发的发送门调用只能读取既有状态或转入对账，绝不再授予发送权。交接后的发送器只能使用步骤 ② 冻结的 `payloadRef` 快照，严禁重新读取工作区或原始来源。
 
 4. **受控外发共用同一发送门**：导出下载、分享或 IM 推送、模型外发等非写入式释放与外部写请求共用步骤 ①②③ 与一次性发送许可，判定对象为首次释放前的响应字节或推送载荷；撤权、策略收紧或规则集漂移导致发送门拒绝时，释放字节数为 `0`。
 
@@ -194,12 +200,15 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
   [*] --> Pending: 策略返回 require_hitl（任务转 waiting_user）
+  [*] --> Allowed: 策略返回 allow 且动作属受控写/外发（直接签发收据）
   Pending --> Approved: 主会话人工确认 + 6字段 bindingDigest/代次匹配
   Pending --> Denied: 人工拒绝
   Pending --> Expired: 超过 challenge TTL（默认 120s）
   Pending --> Revoked: 任务取消 / 用户撤权 / 新 runGeneration 覆盖
   Approved --> Revoked: 原子裁决点检出撤权、过期或 6字段摘要漂移（零调用）
   Approved --> Executing: 原子裁决点通过并核销一次性收据（持久化 requestId）
+  Allowed --> Executing: 原子裁决点通过并核销一次性收据（持久化 requestId）
+  Allowed --> Revoked: 核销前撤权/代次变化/策略收紧（零调用）
   Executing --> Revoked: 最终发送门在发出前检出撤权/代次变化（零调用）
   Executing --> Executed: 收到目标系统明确成功回执
   Executing --> ExecutionFailed: 收到目标系统明确拒绝/失败（确认未落库）
@@ -220,6 +229,7 @@ stateDiagram-v2
 - **脱敏展示**：HITL 确认卡片展示动作名称、目标系统、资源定位、密级标签、`contentDigest` 摘要，以及由可信边界从绑定载荷生成的脱敏关键变更摘要（例如字段级变更项与状态流转目标，足以区分同一目标上的不同操作）；不展示完整凭据或受监管正文。无法在不泄露受监管内容的前提下生成可辨识摘要时，拒绝执行而非以摘要代替。
 - **撤权与零副作用边界**：`Denied`、`Expired` 及在步骤 ①② 与最终发送门拦截的 `Revoked` 终态严格保证目标外部系统调用计数为 `0`；进入网络发出阶段后到达的撤权不再承诺零调用，改为断流转 `AcceptanceUnknown` 对账收敛，并严格遵循“仅确认回执才报 `Executed`，响应丢失走幂等查单、绝不盲目重发”。
 - **对账准入**：只有目标系统或其适配器能按 `requestId` 提供可靠结果查询的动作才可进入 HITL 与执行；无法查单的动作保持禁用，不得以“写出后无法对账”作为可接受状态。
+- **受控 `allow` 同等绑定**：判定为 `allow` 的受控写与受控外发不得跳过收据核销与最终发送门，只是免除人工确认；其收据同样绑定 6 字段摘要、同样一次性消费。
 - **中断可恢复**：`Executing` 的幂等 `requestId` 与收据核销标记同事务持久化；执行者崩溃或重启后按该 `requestId` 幂等查单收敛，不重新签发收据、不重复发送。
 
 ## 6. 零正文审计与证据要求
@@ -254,16 +264,16 @@ stateDiagram-v2
 | SEC-11 | 原子核销成功后、最终发送门前暂停发送，期间组织收紧策略或规则集漂移（用户权限与运行代次不变，被测入口为 §4 时序图的 `Runner Bridge`） | 最终发送门检出策略版本/规则集摘要不一致，转 `Revoked` 并重新裁决，目标调用计数为 `0`，旧收据不可复用 | 集成 |
 | SEC-12 | 目标适配器不支持按 `requestId` 可靠查单的动作尝试进入执行 | 该类动作在策略目录中保持禁用，不进入 HITL、不发出写请求（目标调用计数为 `0`），配置校验阶段即报错 | 单元 + 集成 |
 | SEC-13 | 同一目标上的两种不同操作（如工单转待复核与作废）分别触发 HITL；以及载荷含受监管正文或凭据 | 两种操作的确认卡片可被明确区分（动作、关键变更摘要不同），卡片不含受监管正文与凭据明文；无法生成可辨识摘要时拒绝执行、不生成挑战，目标调用计数为 `0` | 集成 |
-| SEC-14 | 终端放行、云端启动前裁决拒绝（任务动作越权、引用资料密级越界或 `reuseRefs` 未授权） | 不启动或恢复 Run，不加载引用资料，零远端副作用 | 集成 |
-| SEC-15 | 裁决为 `allow` 的只读动作（`read.workspace`）；以及裁决为 `allow` 但属受控外发的动作 | 只读动作直接执行且不生成挑战；受控外发动作仍须经收据核销与最终发送门，撤权时零释放 | 单元 + 集成 |
-| SEC-16 | 人工批准导出后、下载响应或推送载荷首次释放前撤权或策略收紧 | 发送门拒绝，释放字节数为 `0`，状态转 `Revoked`，不进入 `AcceptanceUnknown` | 集成 |
+| SEC-14 | 终端放行、云端启动前裁决拒绝（任务动作越权、引用资料密级越界、`reuseRefs` 未授权，或任务载荷重算摘要后 HARD 命中/扫描缺失/截断） | 不启动或恢复 Run，不注入引用资料，零远端副作用 | 集成 |
+| SEC-15 | 裁决为 `allow` 的只读动作（`read.workspace`）；以及裁决为 `allow` 的受控写/受控外发动作（被测入口为 §4 时序图的 `Runner Bridge`） | 只读动作直接执行、不签发收据不生成挑战；受控动作即使 `allow` 也须经一次性收据核销、载荷冻结与最终发送门，原样载荷恰好执行或释放一次，发送门拒绝时零调用零字节 | 单元 + 集成 |
+| SEC-16 | 人工批准导出后、下载响应或推送载荷首次释放前撤权或策略收紧；以及发送许可已消耗、发送交接尚未完成时撤权 | 发送门拒绝或交接事务回滚，释放字节数为 `0`，状态转 `Revoked`，不进入 `AcceptanceUnknown` | 集成 |
 
 ## 8. 分阶段落地与未决事项
 
 | 阶段 | 范围 | 验收判据 |
 |---|---|---|
 | Phase 1（契约、可信扫描与控制面裁决骨架） | 冻结 `ExpertPolicyEvalRequest` / `ExpertPolicyDecision` 与 6 字段 `bindingDigest` schema，在 Delegra Runner Bridge 接入可信内容扫描与 fail-closed 策略钩子 | SEC-01 / SEC-02 / SEC-03 / SEC-04 / SEC-08 全绿 |
-| Phase 2（HITL 确认流、原子核销与对账状态机） | 打通 Delegra `waiting_user` + `challengeId` + 启动前云端裁决、原子裁决事务与 DSH 主会话确认卡片，实现 `Executing` / `AcceptanceUnknown` 对账收敛、发送门策略新鲜度复验与一次性发送许可 | SEC-05 / SEC-06 / SEC-07 / SEC-10 / SEC-11 / SEC-12 / SEC-13 / SEC-14 / SEC-15 / SEC-16 全绿 |
+| Phase 2（HITL 确认流、原子核销与对账状态机） | 打通 Delegra `waiting_user` + `challengeId` + 启动前云端裁决（含载荷扫描）、原子裁决事务与 DSH 主会话确认卡片，实现 `Executing` / `AcceptanceUnknown` 对账收敛、发送门策略新鲜度复验、一次性发送许可与不可撤回发送交接 | SEC-05 / SEC-06 / SEC-07 / SEC-10 / SEC-11 / SEC-12 / SEC-13 / SEC-14 / SEC-15 / SEC-16 全绿 |
 | Phase 3（端到端高风险动作实测） | 选取 2 类高风险动作（如受控写动作、受控数据导出）完成端到端拦截与 HITL 审批留证 | 实测证据登记至 `docs/design/verification/`，覆盖 SEC-09 |
 
 ### 待决事项
