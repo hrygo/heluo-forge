@@ -159,16 +159,19 @@ window.__ModuleLoader__.load({
       return { href: FAVICON_DATA_URI, type: 'image/svg+xml' };
     }
 
-    /** 文档 → 宿主清单所在的应用根。只缓存解析成功的结果：清单链接还没就绪时下次同步重算。 */
+    /** 文档 → 最近一次按宿主清单地址算出的应用根；只缓存解析成功的结果。 */
     const appRootByDocument = new WeakMap();
 
-    /** 宿主清单链接相对文档解析后所在的目录。链接已被接管（data: 地址）或地址无法解析时为 null。 */
+    /**
+     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向河洛清单的
+     * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算。文档没有地址或链接地址无法解析时为 null。
+     */
     function appRootOf(doc, link) {
-      if (appRootByDocument.has(doc)) return appRootByDocument.get(doc);
+      const href = link?.getAttribute?.('href');
+      if (typeof href === 'string' && /^data:/iu.test(href)) return appRootByDocument.get(doc) ?? null;
       let root = null;
       try {
-        const href = link?.getAttribute?.('href');
-        if (typeof href === 'string' && href !== '' && !/^data:/iu.test(href) && typeof doc.baseURI === 'string') {
+        if (typeof href === 'string' && href !== '' && typeof doc.baseURI === 'string') {
           root = new URL('./', new URL(href, doc.baseURI)).href;
         }
       } catch (error) {
@@ -183,16 +186,33 @@ window.__ModuleLoader__.load({
     const APP_TITLE_METAS = Object.freeze(['apple-mobile-web-app-title', 'application-name']);
     const metaTakeover = (name) => (APP_TITLE_METAS.includes(String(name ?? '').toLowerCase()) ? PRODUCT_SHORT : null);
 
-    /** 记下节点若干属性的原值并交给还原器，之后调用方直接改写这些属性。 */
-    function preserveForRestore(node, names, restorers) {
+    /** 节点 → 卸载时写回的宿主原值（按属性）。 */
+    const hostValues = new WeakMap();
+
+    /**
+     * 记下节点各属性的宿主原值并交给还原器，之后调用方直接改写这些属性。
+     * `own` 是本插件即将写入的值：再次接管时，与它不同的当前值是宿主后来写入的新值，取代先前记下的原值，
+     * 卸载时写回的是宿主最近一次设置的值。
+     */
+    function preserveForRestore(node, own, restorers) {
+      let saved = hostValues.get(node);
+      if (saved === undefined) {
+        saved = new Map(Object.keys(own).map((name) => [name, node.getAttribute?.(name) ?? null]));
+        hostValues.set(node, saved);
+      } else {
+        for (const [name, value] of Object.entries(own)) {
+          const current = node.getAttribute?.(name) ?? null;
+          if (current !== value) saved.set(name, current);
+        }
+      }
       if (!isRestorerMap(restorers) || restorers.has(node)) return;
-      const previous = names.map((name) => [name, node.getAttribute?.(name) ?? null]);
       restorers.set(node, () => {
-        for (const [name, value] of previous) {
+        for (const [name, value] of saved) {
           if (value === null) node.removeAttribute?.(name);
           else node.setAttribute?.(name, value);
         }
         node.removeAttribute?.(BRANDED_ATTR);
+        hostValues.delete(node);
       });
     }
 
@@ -207,7 +227,7 @@ window.__ModuleLoader__.load({
         const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
         if (kind === 'icon') iconTaken = true;
         if (link.getAttribute?.(BRANDED_ATTR) === '1' && link.getAttribute?.('href') === takeover.href) continue;
-        preserveForRestore(link, ['href', 'type'], restorers);
+        preserveForRestore(link, kind === 'icon' ? { href: takeover.href, type: takeover.type } : { href: takeover.href }, restorers);
         if (kind === 'icon') link.setAttribute?.('type', takeover.type);
         link.setAttribute?.('href', takeover.href);
         link.setAttribute?.(BRANDED_ATTR, '1');
@@ -216,7 +236,7 @@ window.__ModuleLoader__.load({
         const content = metaTakeover(meta.getAttribute?.('name'));
         if (content === null) continue;
         if (meta.getAttribute?.(BRANDED_ATTR) === '1' && meta.getAttribute?.('content') === content) continue;
-        preserveForRestore(meta, ['content'], restorers);
+        preserveForRestore(meta, { content }, restorers);
         meta.setAttribute?.('content', content);
         meta.setAttribute?.(BRANDED_ATTR, '1');
       }
@@ -313,9 +333,13 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    /** 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。宿主 React 按 peer 约定不低于 18，自带 useId。 */
+    /**
+     * 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。宿主 React 按 peer 约定不低于 18，自带 useId。
+     * useId 的返回值带标点（18 为 `:r1:`，19 为 `«r1»`），逐字符无损转义而不是删掉：删标点会让只差标点的两个 id 撞在一起。
+     */
     const useEmblemKey = React.useId;
-    const emblemGradientId = (key) => `heluo-cangchi-${String(key).replace(/[^A-Za-z0-9_-]/g, '')}`;
+    const emblemGradientId = (key) =>
+      `heluo-cangchi-${String(key).replace(/[^A-Za-z0-9_-]/gu, (char) => `_${char.codePointAt(0).toString(16)}_`)}`;
 
     function CangchiEmblem({ size = 24, className } = {}) {
       const gradientId = emblemGradientId(useEmblemKey());

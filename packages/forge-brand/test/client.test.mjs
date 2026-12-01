@@ -54,7 +54,7 @@ function render(node) {
   return [{ ...node, children: render(node.children) }];
 }
 
-function loadBrandClient({ globals = {} } = {}) {
+function loadBrandClient({ globals = {}, useId = null } = {}) {
   let loaded = null;
   const warnings = [];
   const sandbox = {
@@ -67,7 +67,7 @@ function loadBrandClient({ globals = {} } = {}) {
   assert.ok(loaded, 'window.__ModuleLoader__.load 应被调用');
   assert.equal(loaded.id, CLIENT_ID);
   let nextId = 0;
-  const react = { createElement, useId: () => `r${(nextId += 1)}` };
+  const react = { createElement, useId: useId ?? (() => `r${(nextId += 1)}`) };
   const required = [];
   const plugin = loaded.factory((dep) => {
     required.push(dep);
@@ -507,19 +507,23 @@ test('声明稍后才到时侧栏品牌名冲突：成对的侧栏两位一起�
 
 test('清单链接的读取失败只有 URL 解析一种可以被吞掉，其余错误保持可见', () => {
   const { plugin } = loadBrandClient();
+  // 解析应用根时读到的文档地址本身就出错（try 内部、`new URL` 之外）：不得伪装成“拿不到应用根”。
+  const unreadable = makeDocument();
+  Object.defineProperty(unreadable, 'baseURI', {
+    get() {
+      throw new Error('boom: baseURI unreadable');
+    },
+  });
+  assert.throws(() => plugin.__test__.applyBranding(unreadable, new Map()), /boom: baseURI unreadable/u);
+  // 清单链接上的读取失败发生在解析之外，同样照常暴露。
   const doc = makeDocument();
   const [manifest] = linksOf(doc.head, 'manifest');
   const getAttribute = manifest.getAttribute;
-  // 只有解析应用根时的那一次读取失败；之后的读取照常，错误不会再从别处冒出来。
-  let unreadable = true;
   manifest.getAttribute = (name) => {
-    if (name === 'href' && unreadable) {
-      unreadable = false;
-      throw new Error('boom: link unreadable');
-    }
+    if (name === 'href') throw new Error('boom: link unreadable');
     return getAttribute(name);
   };
-  assert.throws(() => plugin.__test__.applyBranding(doc, new Map()), /boom: link unreadable/u, '未知异常不得伪装成“拿不到应用根”');
+  assert.throws(() => plugin.__test__.applyBranding(doc, new Map()), /boom: link unreadable/u);
 });
 
 test('同页多个主标的渐变 id 互不相同', () => {
@@ -528,6 +532,23 @@ test('同页多个主标的渐变 id 互不相同', () => {
     ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
   const ids = new Set([renderMark(), renderMark(), renderMark()]);
   assert.equal(ids.size, 3, '渐变 id 取自宿主 React 的 useId：文档内重复的 id 会让后出现的主标引用到别处的渐变定义');
+});
+
+test('渐变 id 对 useId 的返回值做无损转义：只差标点的两个 id 不会撞在一起', () => {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  // React 18 的 useId 形如 `:r1:`，19 形如 `«r1»`：把标点删掉会得到同一个 id。
+  const keys = [':r1:', '«r1»'];
+  const { plugin } = loadBrandClient({ useId: () => keys.shift() });
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+  const Mark = seatRecord(facade, 'sidebar.brand.mark').component;
+  const gradients = [Mark({ size: 24 }), Mark({ size: 24 })].map((tree) => ofType(render(tree), 'linearGradient')[0].props.id);
+  assert.equal(new Set(gradients).size, 2);
+  for (const tree of [Mark({ size: 24 })]) {
+    const gradient = ofType(render(tree), 'linearGradient')[0].props.id;
+    assert.equal(ofType(render(tree), 'g')[0].props.fill, `url(#${gradient})`, '引用的是自己的渐变定义');
+  }
 });
 
 test('Favicon 与品牌位共用同一份主标定义', async () => {
@@ -681,6 +702,13 @@ test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所
   link.setAttribute('href', './manifest.webmanifest');
   plugin.__test__.applyBranding(doc, new Map());
   assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/', '解析失败不缓存，链接就绪后重算');
+  // 宿主在同一文档里把清单换到另一个目录：应用根跟着新地址走，而不是沿用先前算出的值。
+  link.setAttribute('href', './ui/manifest.webmanifest');
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
+  // 链接已是河洛清单（data: 地址）时沿用接管那一刻算出的应用根。
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
 });
 
 // ── 生命周期与结构守卫 ────────────────────────────────────────────────────────
@@ -739,8 +767,8 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
   const favicon = linksOf(doc.head, 'icon')[0];
   const brandedHref = favicon.getAttribute('href');
-  appleTitle.setAttribute('content', 'DSH');
-  favicon.setAttribute('href', './favicon.svg');
+  appleTitle.setAttribute('content', '上游新名字');
+  favicon.setAttribute('href', './favicon-new.svg');
   observed[0].observer.callback();
   assert.equal(frames.length, 1, '通知合并成一帧');
   frames.shift()();
@@ -759,10 +787,13 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   assert.equal(appleTitle.getAttribute('content'), '河洛');
 
   // 只经插件卸载入口：席位注册随 inject 的控制器撤回，页面身份随效果还原。
+  // 卸载写回的是宿主最近一次设置的值，而不是首次接管时的旧值。
   for (const dispose of ctx.disposers.reverse()) dispose();
   assert.equal(disconnected, 1);
   assert.equal(doc.title, 'DeepSeek Harness');
-  assert.equal(appleTitle.getAttribute('content'), 'DSH');
+  assert.equal(appleTitle.getAttribute('content'), '上游新名字', '宿主后来写入的安装名在卸载时保留');
+  assert.equal(favicon.getAttribute('href'), './favicon-new.svg', '宿主后来换上的图标在卸载时保留');
+  assert.equal(favicon.getAttribute('type'), 'image/svg+xml', '本插件没改过的属性保持宿主的值');
   assert.equal(doc.getElementById('heluo-forge-brand-style'), null);
   for (const [name, upstream] of [
     ['sidebar.brand.mark', OfficialWhale],
