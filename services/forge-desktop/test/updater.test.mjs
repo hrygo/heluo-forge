@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { gzipSync } from 'node:zlib';
 import {
   compareSemver,
   createUpdater,
+  manifestSigningPayload,
   parseBlockmap,
   parseUpdateManifest,
   planBlockmapDownload,
@@ -317,4 +318,102 @@ test('createUpdater transitions to error state when cacheDir is a regular file',
   const res = await updater.downloadUpdate();
   assert.equal(res.status, 'error');
   assert.equal(res.error.code, 'EEXIST');
+});
+
+test('createUpdater verifies Ed25519 manifest signature and rejects tampered manifest+artifact pairs', async (t) => {
+  const dir = tempDir(t);
+  const cacheDir = join(dir, 'cache');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+  const goodExe = Buffer.from('signed-good-exe');
+  const badExe = Buffer.from('tampered-evil-exe');
+  const goodManifest = [
+    'version: 0.5.0',
+    'path: heluo-forge-enterprise-0.5.0-setup-x64.exe',
+    `sha512: ${sha512Base64(goodExe)}`,
+  ].join('\n');
+  const parsedGood = parseUpdateManifest(goodManifest, 'win32');
+  const sig = cryptoSign(
+    null,
+    Buffer.from(manifestSigningPayload({ platform: 'win32', channel: 'stable', manifest: parsedGood }), 'utf8'),
+    privateKey,
+  ).toString('base64');
+
+  // Tampered server swaps both manifest sha512 and artifact without valid signature.
+  const tamperedManifest = [
+    'version: 0.5.0',
+    'path: heluo-forge-enterprise-0.5.0-setup-x64.exe',
+    `sha512: ${sha512Base64(badExe)}`,
+  ].join('\n');
+
+  const tamperedUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    publicKey: publicPem,
+    requireSignature: true,
+    cacheDir,
+    fetchText: async (url) => (url.endsWith('.sig') ? sig : tamperedManifest),
+  });
+  const blocked = await tamperedUpdater.checkForUpdates();
+  assert.equal(blocked.status, 'error');
+  assert.equal(blocked.error.code, 'UPDATE_SIGNATURE_INVALID');
+
+  const validUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    publicKey: publicPem,
+    requireSignature: true,
+    cacheDir,
+    fetchText: async (url) => (url.endsWith('.sig') ? sig : goodManifest),
+  });
+  const ok = await validUpdater.checkForUpdates();
+  assert.equal(ok.status, 'available');
+  assert.equal(ok.available.version, '0.5.0');
+});
+
+test('createUpdater aborts hanging checkForUpdates on timeout and preserves persisted force-update policy offline', async (t) => {
+  const dir = tempDir(t);
+  const cacheDir = join(dir, 'cache');
+
+  // 1. Hanging feed times out cleanly when no force policy is persisted.
+  const hangingUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    checkTimeoutMs: 30,
+    cacheDir,
+    fetchText: () => new Promise(() => {}),
+  });
+  const timedOut = await hangingUpdater.checkForUpdates();
+  assert.equal(timedOut.status, 'error');
+  assert.equal(timedOut.error.code, 'UPDATE_CHECK_TIMEOUT');
+
+  // 2. A valid forced update persists policy.json.
+  const forceUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => 'version: 0.6.0\npath: setup.exe\nsha512: abc==\nminSupportedVersion: 0.6.0\n',
+  });
+  const forced = await forceUpdater.checkForUpdates();
+  assert.equal(forced.status, 'available');
+  assert.equal(forced.available.force, true);
+
+  // 3. Subsequent restart while offline still enforces persisted UPDATE_REQUIRED.
+  const offlineUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    feedUrl: 'https://update.corp.example/desktop',
+    checkTimeoutMs: 30,
+    cacheDir,
+    fetchText: async () => { throw new Error('ECONNREFUSED'); },
+  });
+  const stillForced = await offlineUpdater.checkForUpdates();
+  assert.equal(stillForced.status, 'available');
+  assert.equal(stillForced.available.force, true);
+  assert.equal(stillForced.available.fromPersistedPolicy, true);
 });

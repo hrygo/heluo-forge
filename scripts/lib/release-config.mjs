@@ -36,6 +36,7 @@ export const RELEASE_CONFIG_KEYS = Object.freeze([
 export const DESKTOP_UPDATE_CONFIG_KEYS = Object.freeze([
   'HELUO_DESKTOP_UPDATE_URL',
   'HELUO_DESKTOP_UPDATE_CHANNEL',
+  'HELUO_DESKTOP_UPDATE_PUBLIC_KEY',
 ]);
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
@@ -88,10 +89,13 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     error.code = 'CONFIG_INVALID';
     throw error;
   }
+  const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
+  const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? rawPublicKey.trim() : undefined;
   return {
     schema: 'heluo-desktop-update/1',
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,
+    ...(publicKey === undefined ? {} : { publicKey }),
   };
 }
 

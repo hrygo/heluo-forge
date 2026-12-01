@@ -188,9 +188,13 @@ export function startShell(electron, options) {
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
   async function startWorkspace() {
     if (context.updater === null && typeof options.resolveUpdater === 'function') {
-      // Only read desktop-update.json from a package directory verified against SHA256SUMS.
-      const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
-      context.updater = await options.resolveUpdater(verifiedAssets.directory);
+      // Optional update discovery must never block an already-initialized workspace if assets are absent or invalid.
+      try {
+        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
+        context.updater = await options.resolveUpdater(verifiedAssets.directory);
+      } catch {
+        context.updater = null;
+      }
     }
     const checked = await checkBeforeWorkspace();
     if (checked?.status === 'available' && checked.available?.force === true) {

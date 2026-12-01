@@ -1118,7 +1118,26 @@ test('tampered package prevents resolveUpdater from loading untrusted update con
       return null;
     },
   });
-  // First run succeeds, then tamper with manifest after marker is written.
   assert.equal((await fx.shell.outcome).started, true);
   assert.equal(resolverCalled, true);
+
+  // Subsequent start with marker already present and tampered SHA256SUMS still launches workspace without loading updater.
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  const fxFirst = world(t, { assets: pkg.directory, markerPath });
+  assert.equal((await fxFirst.shell.outcome).started, true);
+  writeFileSync(join(pkg.directory, 'SHA256SUMS'), '0000000000000000000000000000000000000000000000000000000000000000  employee-manifest.json\n');
+
+  let calledWhenBroken = false;
+  const fxSecond = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    resolveUpdater: async () => {
+      calledWhenBroken = true;
+      return null;
+    },
+  });
+  assert.equal((await fxSecond.shell.outcome).started, true);
+  assert.equal(calledWhenBroken, false);
 });

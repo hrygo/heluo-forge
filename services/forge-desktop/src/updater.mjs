@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { copyFile, mkdir, open, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -9,6 +9,8 @@ import { gunzipSync } from 'node:zlib';
 export const UPDATE_CONFIG_FILE = 'desktop-update.json';
 export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
 const BASELINE_FILE = 'baseline.json';
+const POLICY_FILE = 'policy.json';
+const DEFAULT_CHECK_TIMEOUT_MS = 4_000;
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 
 function updaterError(code, message) {
@@ -49,10 +51,12 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   if (!CHANNEL_RE.test(channel)) {
     throw updaterError('UPDATE_CONFIG_INVALID', 'invalid update channel');
   }
+  const publicKey = typeof raw.publicKey === 'string' && raw.publicKey.trim() !== '' ? raw.publicKey.trim() : undefined;
   return {
     schema: UPDATE_CONFIG_SCHEMA,
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,
+    ...(publicKey === undefined ? {} : { publicKey }),
   };
 }
 
@@ -237,6 +241,41 @@ export function manifestNameForPlatform(platform = process.platform) {
 }
 
 /**
+ * Canonical string signed by the independent release Ed25519 key.
+ */
+export function manifestSigningPayload({ platform, channel, manifest }) {
+  return [
+    platform,
+    channel,
+    manifest.version,
+    manifest.path,
+    manifest.sha512,
+    manifest.forceUpdate ? '1' : '0',
+    manifest.minSupportedVersion ?? '',
+  ].join('\n');
+}
+
+export function verifyManifestSignature({ publicKey, signatureText, platform, channel, manifest }) {
+  if (typeof publicKey !== 'string' || publicKey.trim() === '') {
+    throw updaterError('UPDATE_SIGNATURE_INVALID', 'release public key is missing');
+  }
+  if (typeof signatureText !== 'string' || signatureText.trim() === '') {
+    throw updaterError('UPDATE_SIGNATURE_INVALID', 'release manifest signature is missing');
+  }
+  const payload = Buffer.from(manifestSigningPayload({ platform, channel, manifest }), 'utf8');
+  let valid = false;
+  try {
+    valid = cryptoVerify(null, payload, publicKey, Buffer.from(signatureText.trim(), 'base64'));
+  } catch {
+    valid = false;
+  }
+  if (!valid) {
+    throw updaterError('UPDATE_SIGNATURE_INVALID', 'release manifest signature verification failed');
+  }
+  return true;
+}
+
+/**
  * Decode a gzipped electron-builder `.blockmap` buffer.
  */
 export function parseBlockmap(buffer) {
@@ -329,14 +368,14 @@ export async function verifySha512(filePath, expected) {
   return true;
 }
 
-async function defaultFetchText(url) {
-  const response = await fetch(url, { redirect: 'error' });
+async function defaultFetchText(url, { signal } = {}) {
+  const response = await fetch(url, { redirect: 'error', signal });
   if (!response.ok) throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
   return response.text();
 }
 
-async function defaultFetchBuffer(url, headers = {}) {
-  const response = await fetch(url, { headers, redirect: 'error' });
+async function defaultFetchBuffer(url, headers = {}, { signal } = {}) {
+  const response = await fetch(url, { headers, redirect: 'error', signal });
   if (!response.ok && response.status !== 206) {
     throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
   }
@@ -377,6 +416,46 @@ async function writeBaseline(cacheDir, installerPath, blockmapBuffer) {
   }
 }
 
+async function readForcePolicy(cacheDir, { feedUrl, channel }) {
+  if (!cacheDir) return null;
+  try {
+    const raw = JSON.parse(await readFile(join(cacheDir, POLICY_FILE), 'utf8'));
+    if (raw?.feedUrl === feedUrl && raw?.channel === channel && typeof raw?.targetVersion === 'string') {
+      return raw;
+    }
+  } catch {
+    // No persisted force policy.
+  }
+  return null;
+}
+
+async function writeForcePolicy(cacheDir, policy) {
+  if (!cacheDir) return;
+  try {
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(join(cacheDir, POLICY_FILE), JSON.stringify(policy));
+  } catch {
+    // Best-effort persistence.
+  }
+}
+
+async function clearForcePolicy(cacheDir) {
+  if (!cacheDir) return;
+  await rm(join(cacheDir, POLICY_FILE), { force: true }).catch(() => {});
+}
+
+function withTimeout(promiseFactory, timeoutMs) {
+  const controller = new AbortController();
+  let timer;
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(updaterError('UPDATE_CHECK_TIMEOUT', `update check timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  return Promise.race([promiseFactory(controller.signal), timeoutPromise]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Create the desktop updater state machine.
  */
@@ -385,6 +464,9 @@ export function createUpdater({
   platform = process.platform,
   feedUrl,
   channel = 'stable',
+  publicKey = null,
+  requireSignature = false,
+  checkTimeoutMs = DEFAULT_CHECK_TIMEOUT_MS,
   cacheDir,
   previousInstallerPath = null,
   previousBlockmapPath = null,
@@ -408,20 +490,51 @@ export function createUpdater({
     return { ...state };
   };
 
+  function isForcedByPolicy(policy) {
+    if (!policy) return false;
+    if (policy.minSupportedVersion && compareSemver(policy.minSupportedVersion, currentVersion) > 0) return true;
+    if (policy.forceUpdate === true && compareSemver(policy.targetVersion, currentVersion) > 0) return true;
+    return false;
+  }
+
   async function checkForUpdates() {
     if (state.status === 'checking' || state.status === 'downloading') return { ...state };
     setState({ status: 'checking', error: null });
     try {
       const manifestUrl = `${feedUrl}/${channel}/${manifestNameForPlatform(platform)}`;
-      const text = await fetchText(manifestUrl);
+      const { text, sigText } = await withTimeout(async (signal) => {
+        const fetchedText = await fetchText(manifestUrl, { signal });
+        const needSig = requireSignature || (typeof publicKey === 'string' && publicKey.trim() !== '');
+        const fetchedSig = needSig ? await fetchText(`${manifestUrl}.sig`, { signal }) : null;
+        return { text: fetchedText, sigText: fetchedSig };
+      }, checkTimeoutMs);
+
       const manifest = parseUpdateManifest(text, platform);
+      if (requireSignature || (typeof publicKey === 'string' && publicKey.trim() !== '')) {
+        verifyManifestSignature({ publicKey, signatureText: sigText, platform, channel, manifest });
+      }
+
       const hasNewer = compareSemver(manifest.version, currentVersion) > 0;
+      const force =
+        hasNewer &&
+        (manifest.forceUpdate === true ||
+          (manifest.minSupportedVersion !== null && compareSemver(manifest.minSupportedVersion, currentVersion) > 0));
+
+      if (force) {
+        await writeForcePolicy(cacheDir, {
+          feedUrl,
+          channel,
+          targetVersion: manifest.version,
+          minSupportedVersion: manifest.minSupportedVersion,
+          forceUpdate: manifest.forceUpdate,
+        });
+      } else {
+        await clearForcePolicy(cacheDir);
+      }
+
       if (!hasNewer) {
         return setState({ status: 'idle', available: null });
       }
-      const force =
-        manifest.forceUpdate === true ||
-        (manifest.minSupportedVersion !== null && compareSemver(manifest.minSupportedVersion, currentVersion) > 0);
       return setState({
         status: 'available',
         available: {
@@ -432,6 +545,25 @@ export function createUpdater({
         },
       });
     } catch (error) {
+      const persisted = await readForcePolicy(cacheDir, { feedUrl, channel });
+      if (isForcedByPolicy(persisted)) {
+        return setState({
+          status: 'available',
+          available: {
+            version: persisted.targetVersion,
+            path: '',
+            sha512: '',
+            size: 0,
+            forceUpdate: persisted.forceUpdate === true,
+            minSupportedVersion: persisted.minSupportedVersion ?? null,
+            force: true,
+            fromPersistedPolicy: true,
+            downloadUrl: null,
+            blockmapUrl: null,
+          },
+          error: { code: error?.code ?? 'UPDATE_CHECK_FAILED', message: error?.message ?? String(error) },
+        });
+      }
       return setState({ status: 'error', error: { code: error?.code ?? 'UPDATE_CHECK_FAILED', message: error?.message ?? String(error) } });
     }
   }
@@ -481,6 +613,13 @@ export function createUpdater({
   async function downloadUpdate() {
     if (state.status !== 'available' || !state.available) {
       throw updaterError('UPDATE_NOT_AVAILABLE', 'no available update to download');
+    }
+    if (!state.available.downloadUrl || !state.available.path) {
+      return setState({
+        status: 'error',
+        downloadedPath: null,
+        error: state.error ?? { code: 'UPDATE_OFFLINE', message: 'update feed is unreachable' },
+      });
     }
     setState({ status: 'downloading', error: null });
     const targetPath = join(cacheDir, state.available.path);

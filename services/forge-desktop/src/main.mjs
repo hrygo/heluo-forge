@@ -117,6 +117,8 @@ async function resolveUpdater(trustedPackageDir) {
     platform: process.platform,
     feedUrl: config.feedUrl,
     channel: config.channel,
+    publicKey: config.publicKey ?? null,
+    requireSignature: Boolean(config.publicKey),
     cacheDir: join(electron.app.getPath('userData'), 'updates'),
   });
 }
