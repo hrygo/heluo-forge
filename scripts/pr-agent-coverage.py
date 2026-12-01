@@ -401,6 +401,15 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
             write_coverage_record(evidence_path, evidence[0])
 
 
+def record_mismatch(evidence_path, invocation, conditions):
+    """Persist the reason no proof exists, bound to the run and invocation."""
+    if evidence_path is None or not isinstance(invocation, dict) or invocation.get("invocation") not in {"initial", "retry"}:
+        return
+    write_coverage_record(evidence_path, {
+        "version": 3, **invocation, "diagnostic": "revision_mismatch", "conditions": list(conditions),
+    })
+
+
 def write_coverage_record(evidence_path, record):
     try:
         payload = json.dumps(record, ensure_ascii=True, allow_nan=False)
@@ -592,7 +601,8 @@ def metadata_only_diff(result, source):
     return METADATA_ONLY_DIFF if result == "" else result
 
 
-def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None):
+def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None,
+                            evidence_path=None, invocation=None):
     """Limit the pinned native review to the captured input and scope its publication."""
     reviewer_type = module.PRReviewer
     initialize = reviewer_type.__init__
@@ -634,6 +644,9 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
                 expected, revision(reviewer),
                 incremental=bool(reviewer.incremental.is_incremental), answer=bool(reviewer.is_answer))
             if conditions:
+                # Record at the guard: a diagnostics file is proof-inert, so no
+                # approval follows, and the workflow can still refresh the capture.
+                record_mismatch(evidence_path, invocation, conditions)
                 raise RevisionMismatch(conditions)
             if incremental:
                 files, excluded = incremental_review_files(context["files"], patch_type, edit_type)
@@ -759,15 +772,12 @@ def main():
         if context is None:
             observe()
         else:
-            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing)
+            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
+                                    Path(path) if path else None, invocation)
     except RevisionMismatch as mismatch:
-        # A reviewer that moved away from the capture cannot scope or prove coverage.
-        # Record the reason so the workflow refreshes the revision once and reports it.
-        if path and phase in {"initial", "retry"}:
-            write_coverage_record(Path(path), {
-                "version": 3, **invocation, "diagnostic": "revision_mismatch",
-                "conditions": list(mismatch.conditions),
-            })
+        # The guard already recorded the reason; repeat it here in case an
+        # upstream layer swallowed the exception before it reached this frame.
+        record_mismatch(Path(path) if path else None, invocation, mismatch.conditions)
         print("::warning::Native reviewer did not match the captured revision: " +
               (", ".join(mismatch.conditions) or "unknown"))
 

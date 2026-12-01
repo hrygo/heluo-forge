@@ -980,6 +980,21 @@ test('a reviewer revision mismatch refreshes the captured revision once', async 
   });
 });
 
+test('a manual review reports a reviewer revision mismatch without retrying', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = await commentEvent(env, '/review');
+    const revision = await capture(mode);
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, JSON.stringify({
+      version: 3, runId: mode.GITHUB_RUN_ID, runAttempt: mode.GITHUB_RUN_ATTEMPT, invocation: 'initial',
+      diagnostic: 'revision_mismatch', conditions: ['base'],
+    }) + '\n');
+    await assert.rejects(submit(mode, revision, ''),
+      { stderr: /PR-Agent reviewer did not match the captured revision/u });
+    assert.doesNotMatch(await readFile(mode.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
+  });
+});
+
 test('a mismatch diagnostic from another run attempt does not schedule a retry', async () => {
   await withGitHub(async ({ env }) => {
     const mode = { ...env, PR_AGENT_ALLOW_RETRY: 'true' };

@@ -623,6 +623,18 @@ class ReviewerRevisionGuard(unittest.TestCase):
                          ["incremental"])
         self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected), answer=True), ["answer"])
 
+    def test_mismatch_record_binds_the_run_and_invocation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "review.json"
+            coverage["record_mismatch"](target, {"runId": "7", "runAttempt": "2", "invocation": "initial"}, ["head"])
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {
+                "version": 3, "runId": "7", "runAttempt": "2", "invocation": "initial",
+                "diagnostic": "revision_mismatch", "conditions": ["head"],
+            })
+            skipped = Path(temp) / "absent.json"
+            coverage["record_mismatch"](skipped, {"runId": "7", "runAttempt": "2", "invocation": "unbound"}, ["head"])
+            self.assertFalse(skipped.exists())
+
     def test_the_guard_carries_its_conditions(self):
         mismatch = coverage["RevisionMismatch"](["head", "incremental"])
         self.assertEqual(mismatch.conditions, ("head", "incremental"))
