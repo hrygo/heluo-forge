@@ -80,11 +80,13 @@ function loadBrandClient({ globals = {} } = {}) {
 /**
  * 照 `SlotRegistry.inject` 的契约包一层真实 SlotCore：声明已存在时同步执行回调，否则等声明落地；
  * 生成器回调逐个 yield、逐个安装 disposer，中途抛错时逆序撤回已安装的部分（上游：事务安装、逆序卸载）。
+ * 控制器挂在调用方插件的 `ctx.effect` 上：插件卸载即撤回这一席已装的注册、取消尚未等到的声明。
  */
-function createSlotsFacade(core) {
+function createSlotsFacade(core, ctx = null) {
   const injected = [];
   const registered = [];
   const delayedFailures = [];
+  /** 等待声明的回调：`{ callback, stopped, disposeActive }`。 */
   const waiting = new Map();
   const install = (callback) => {
     const disposers = [];
@@ -108,12 +110,13 @@ function createSlotsFacade(core) {
     if (flushing) return;
     flushing = true;
     try {
-      for (const [key, callbacks] of waiting) {
+      for (const [key, entries] of waiting) {
         if (core.spec(key) === undefined) continue;
         waiting.delete(key);
-        for (const callback of callbacks) {
+        for (const entry of entries) {
+          if (entry.stopped) continue;
           try {
-            install(callback);
+            entry.disposeActive = install(entry.callback);
           } catch (error) {
             delayedFailures.push(error);
           }
@@ -141,8 +144,19 @@ function createSlotsFacade(core) {
     },
     inject(key, callback) {
       injected.push(key);
-      if (core.spec(key) !== undefined) install(callback);
-      else (waiting.get(key) ?? waiting.set(key, []).get(key)).push(callback);
+      // 上游 SlotRegistry.inject：控制器经调用方插件的 ctx.effect 安装，停用即撤回与取消等待。
+      const adopt = () => {
+        const entry = { callback, stopped: false, disposeActive: null };
+        const stop = () => {
+          if (entry.stopped) return;
+          entry.stopped = true;
+          entry.disposeActive?.();
+        };
+        if (core.spec(key) !== undefined) entry.disposeActive = install(callback);
+        else (waiting.get(key) ?? waiting.set(key, []).get(key)).push(entry);
+        return stop;
+      };
+      return ctx ? ctx.effect(adopt) : adopt();
     },
   };
   return facade;
@@ -242,17 +256,20 @@ function makeDocument({ title = 'DeepSeek Harness', head = upstreamHead(), baseU
 const manifestOf = (plugin, doc) =>
   JSON.parse(decodeURIComponent(linksOf(doc.head, 'manifest')[0].getAttribute('href').slice('data:application/manifest+json,'.length)));
 
-function createEffectContext(slots) {
+/** 插件的 Cordis 上下文：效果登记在 `disposers`，`slots` 即挂在同一上下文上的替身。 */
+function createEffectContext(core) {
   const disposers = [];
-  return {
-    slots,
+  const ctx = {
     disposers,
+    slots: null,
     effect(fn) {
       const dispose = fn();
       disposers.push(dispose);
       return dispose;
     },
   };
+  ctx.slots = createSlotsFacade(core, ctx);
+  return ctx;
 }
 
 async function packagedEmblem() {
@@ -394,11 +411,11 @@ test('插槽注册失败不拖垮其余品牌位与页面身份，并把错误�
   core.register({ name: 'conversation.hero.brand.mark' }, OfficialWhale);
   const doc = makeDocument();
   const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
-  const facade = createSlotsFacade(core);
-  plugin.apply(createEffectContext(facade));
+  const ctx = createEffectContext(core);
+  plugin.apply(ctx);
   assert.equal(core.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale, '成对的侧栏占位事务安装：品牌名失败时品牌标一并撤回，不留半套品牌');
   assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, OfficialWordmark);
-  assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, seatRecord(facade, 'conversation.hero.brand.mark').component, '首页品牌位独立注册，不受侧栏冲突影响');
+  assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, seatRecord(ctx.slots, 'conversation.hero.brand.mark').component, '首页品牌位独立注册，不受侧栏冲突影响');
   assert.equal(doc.title, '河洛', '页面身份不因插槽冲突丢失');
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0].at(-1)?.message ?? warnings[0].at(-1)), /already has a registration/u, '冲突原因必须可见');
@@ -444,10 +461,11 @@ test('声明稍后才到时某一席冲突：其余席位照常注册，页面�
   const core = new SlotCore();
   const doc = makeDocument();
   const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
-  const facade = createSlotsFacade(core);
+  const ctx = createEffectContext(core);
+  const facade = ctx.slots;
   // 另一个插件同样在等首页品牌位声明，而且排在前面：声明一到，它先以同优先级占住。
   facade.inject('conversation.hero.brand.mark', () => core.register({ name: 'conversation.hero.brand.mark', priority: -10 }, OfficialWhale));
-  plugin.apply(createEffectContext(facade));
+  plugin.apply(ctx);
   assert.deepEqual(facade.registered, [], '上游尚未声明品牌位时不注册');
   facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
 
@@ -467,10 +485,11 @@ test('声明稍后才到时侧栏品牌名冲突：成对的侧栏两位一起�
   const core = new SlotCore();
   const doc = makeDocument();
   const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
-  const facade = createSlotsFacade(core);
+  const ctx = createEffectContext(core);
+  const facade = ctx.slots;
   // 另一个插件同样在等侧栏品牌标声明，而且排在前面：声明一到，它先以同优先级占住品牌名。
   facade.inject('sidebar.brand.mark', () => core.register({ name: 'sidebar.brand.name', priority: -10 }, OfficialWordmark));
-  plugin.apply(createEffectContext(facade));
+  plugin.apply(ctx);
   facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
 
   assert.deepEqual(core.entries('sidebar.brand.mark'), [], '品牌名占不上时，已装上的品牌标一并撤回，侧栏不留半套品牌');
@@ -507,22 +526,8 @@ test('同页多个主标的渐变 id 互不相同', () => {
   const { facade } = applyWithUpstream();
   const renderMark = () =>
     ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
-  const [first, second] = [renderMark(), renderMark()];
-  assert.notEqual(first, second, '文档内重复的 id 会让后出现的主标引用到别处的渐变定义');
-});
-
-test('宿主 React 没有 useId 时，渐变 id 按实例编号，仍然互不相同', () => {
-  const core = new SlotCore();
-  declareUpstreamSeats(core);
-  let loaded = null;
-  vm.runInNewContext(source, { window: { __ModuleLoader__: { load(entry) { loaded = entry; } } }, URL }, { filename: 'client.js' });
-  const plugin = loaded.factory(() => ({ createElement })); // 没有 useId 的旧 React
-  const facade = createSlotsFacade(core);
-  plugin.apply({ slots: facade });
-  const renderMark = () =>
-    ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
   const ids = new Set([renderMark(), renderMark(), renderMark()]);
-  assert.equal(ids.size, 3);
+  assert.equal(ids.size, 3, '渐变 id 取自宿主 React 的 useId：文档内重复的 id 会让后出现的主标引用到别处的渐变定义');
 });
 
 test('Favicon 与品牌位共用同一份主标定义', async () => {
@@ -666,6 +671,16 @@ test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所
   const broken = manifestAfter({ baseURI: 'http://app.corp.example/', href: 'http://[not-a-host/' });
   assert.equal(broken.start_url, undefined);
   assert.equal(broken.name, '河洛');
+  // 清单链接先没有地址、随后宿主补上：第一次同步拿不到应用根，之后的同步补齐启动入口。
+  const head = upstreamHead();
+  const link = linksOf(head, 'manifest')[0];
+  link.removeAttribute('href');
+  const doc = makeDocument({ baseURI: 'http://app.corp.example/', head });
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, undefined);
+  link.setAttribute('href', './manifest.webmanifest');
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/', '解析失败不缓存，链接就绪后重算');
 });
 
 // ── 生命周期与结构守卫 ────────────────────────────────────────────────────────
@@ -676,37 +691,98 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   occupyAsUpstream(core, undefined);
   const doc = makeDocument();
   const observed = [];
+  const frames = [];
   let disconnected = 0;
   class MutationObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
     observe(target, options) {
-      observed.push({ target, options });
+      observed.push({ observer: this, target, options });
     }
     disconnect() {
       disconnected += 1;
     }
   }
-  const { plugin } = loadBrandClient({ globals: { document: doc, MutationObserver } });
-  const facade = createSlotsFacade(core);
-  const ctx = createEffectContext(facade);
+  const { plugin } = loadBrandClient({
+    globals: {
+      document: doc,
+      MutationObserver,
+      requestAnimationFrame: (callback) => {
+        frames.push(callback);
+        return frames.length;
+      },
+      cancelAnimationFrame: () => {},
+    },
+  });
+  const ctx = createEffectContext(core);
   plugin.apply(ctx);
 
-  assert.equal(facade.registered.length, 3);
+  assert.equal(ctx.slots.registered.length, 3);
   assert.equal(doc.title, '河洛');
   assert.equal(observed.length, 1, '只装一个观察器');
   assert.equal(observed[0].target, doc.head, '对话正文每帧都在变，品牌客户端不观察它');
   assert.equal(
     JSON.stringify(observed[0].options),
-    JSON.stringify({ childList: true, subtree: true, characterData: true }),
-    'head 内的增删与标题文本变化都要触发重新同步',
+    JSON.stringify({
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['href', 'content', 'rel', 'type'],
+    }),
+    'head 内的增删、标题文本变化，以及宿主复用节点时对链接与 meta 的属性改写，都要触发重新同步',
   );
   assert.ok(doc.getElementById('heluo-forge-brand-style'), '品牌样式随插件注入');
 
+  // 宿主复用同一个 meta 节点、只改 content：观察器通知后下一帧同步回河洛。
+  const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
+  const favicon = linksOf(doc.head, 'icon')[0];
+  const brandedHref = favicon.getAttribute('href');
+  appleTitle.setAttribute('content', 'DSH');
+  favicon.setAttribute('href', './favicon.svg');
+  observed[0].observer.callback();
+  assert.equal(frames.length, 1, '通知合并成一帧');
+  frames.shift()();
+  assert.equal(appleTitle.getAttribute('content'), '河洛');
+  assert.equal(favicon.getAttribute('href'), brandedHref);
+  // 同步本身就是属性写入：再通知一轮不会再次写入，不会成环。
+  let writes = 0;
+  const setAttribute = appleTitle.setAttribute;
+  appleTitle.setAttribute = function (name, value) {
+    writes += 1;
+    return setAttribute.call(this, name, value);
+  };
+  observed[0].observer.callback();
+  frames.shift()();
+  assert.equal(writes, 0, '已是河洛的值不再写入');
+  assert.equal(appleTitle.getAttribute('content'), '河洛');
+
+  // 只经插件卸载入口：席位注册随 inject 的控制器撤回，页面身份随效果还原。
   for (const dispose of ctx.disposers.reverse()) dispose();
-  for (const record of facade.registered) record.dispose();
   assert.equal(disconnected, 1);
   assert.equal(doc.title, 'DeepSeek Harness');
+  assert.equal(appleTitle.getAttribute('content'), 'DSH');
   assert.equal(doc.getElementById('heluo-forge-brand-style'), null);
-  assert.equal(core.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale);
+  for (const [name, upstream] of [
+    ['sidebar.brand.mark', OfficialWhale],
+    ['sidebar.brand.name', OfficialWordmark],
+    ['conversation.hero.brand.mark', OfficialWhale],
+  ]) {
+    assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [upstream], `${name}：卸载后交还给上游占位`);
+  }
+});
+
+test('只经插件卸载：尚未等到的声明在卸载后出现，也不再注册', () => {
+  const core = new SlotCore();
+  const { plugin } = loadBrandClient();
+  const ctx = createEffectContext(core);
+  plugin.apply(ctx);
+  assert.deepEqual(ctx.slots.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark']);
+  for (const dispose of ctx.disposers.reverse()) dispose();
+  ctx.slots.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
+  assert.deepEqual(ctx.slots.registered, [], '卸载取消了等待，迟到的声明不会把品牌位占回去');
+  for (const name of Object.keys(UPSTREAM_SEATS)) assert.deepEqual(core.entries(name), []);
 });
 
 test('品牌客户端不扫描、不改写页面正文（变异证明）', () => {

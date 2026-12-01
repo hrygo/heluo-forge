@@ -125,9 +125,9 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 
 - `<title>` 中的宿主名换为 `河洛`。
 - `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向包内主标（SVG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
-- `rel="manifest"` 的链接指向河洛清单（`name` 与 `short_name` 为「河洛」，图标为主标）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。
+- `rel="manifest"` 的链接指向河洛清单（`name` 与 `short_name` 为「河洛」，图标为主标）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。解析失败不缓存，清单链接就绪后的下一次同步补齐。
 - `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「河洛」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
-- 客户端只观察 `<head>`；卸载时标题、各链接与各 `meta` 按原值还原。
+- 客户端只观察 `<head>`：节点增删、标题文本，以及链接与 `meta` 的 `href`、`content`、`rel`、`type` 属性；宿主复用节点只改属性时也会重新同步，写入前先比对原值，不会自激成环。卸载时标题、各链接与各 `meta` 按原值还原。
 
 ## 6. 权限、凭据与数据
 
@@ -202,6 +202,7 @@ flowchart TD
 |---|---|---|
 | 桌面壳（Electron 封装）内与 Windows 端上三个品牌位、页面身份与深浅色主题的渲染取证 | 平台组（实测） | 上线前验收 |
 | 浏览器对 `data:` 形式 Web 清单的解析与安装行为 | 平台组（实测） | 浏览器直接访问时的安装身份 |
+| 部署方自行下发 CSP（如 `manifest-src 'self'`）时，`data:` 形式的清单链接会被拦截，页面不再满足安装条件，但不会露出上游身份；上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
 | iOS 添加到主屏的图标：`apple-touch-icon` 链接同样指向 SVG 主标，而 iOS 不支持 SVG 主屏图标，会回退为页面快照；包内目前只有 SVG 资产 | 平台组（是否随包提供 180px PNG） | iOS 主屏图标 |
 | 主题 token 的覆盖粒度 | 平台组（实测） | 第 5 节字段范围 |
 | 是否需要按部门区分子品牌 | PMO、平台组 | 多套配置 |
@@ -224,7 +225,7 @@ flowchart TD
 - `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
 - W0-2 安装包兼容性裁决（2026-12-01）：`scripts/release-delivery.mjs` 中 `APP_IDENTITY` 保持底层安装标识符稳态（`appId`、`upgradeGuid`、`productName: 'Heluo Forge Enterprise'`、`executableName: 'heluo-forge-enterprise'` 不变，确保 Windows NSIS 与 macOS `.app` 升级路径不断裂），仅将 `displayName` 及用户可见界面标题、引导页与安装说明统一升级为「河洛」。
 - 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性；同一补丁层停用上游官方品牌占位 `ui-brand-official`（[组合包设计 §5.1.5](forge-enterprise.md)）。
-- 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 37 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 18 项受控变异（去掉优先级、调高优先级、观察整个文档、渐变 id 回退共用、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、吞掉非 URL 解析错误、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
+- 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 37 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 20 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、解析失败也永久缓存、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、吞掉非 URL 解析错误、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
 - 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，清单的 `start_url` 与 `scope` 解析为应用根，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
 
 ## 准入核对要点

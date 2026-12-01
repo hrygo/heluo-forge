@@ -159,25 +159,24 @@ window.__ModuleLoader__.load({
       return { href: FAVICON_DATA_URI, type: 'image/svg+xml' };
     }
 
-    /** 文档 → 宿主清单所在的应用根；拿不到时为 null。同一文档只算一次。 */
+    /** 文档 → 宿主清单所在的应用根。只缓存解析成功的结果：清单链接还没就绪时下次同步重算。 */
     const appRootByDocument = new WeakMap();
 
     /** 宿主清单链接相对文档解析后所在的目录。链接已被接管（data: 地址）或地址无法解析时为 null。 */
     function appRootOf(doc, link) {
-      if (!appRootByDocument.has(doc)) {
-        let root = null;
-        try {
-          const href = link?.getAttribute?.('href');
-          if (typeof href === 'string' && href !== '' && !/^data:/iu.test(href) && typeof doc.baseURI === 'string') {
-            root = new URL('./', new URL(href, doc.baseURI)).href;
-          }
-        } catch (error) {
-          // 只吞 URL 解析失败（`new URL` 对非法地址抛 TypeError），其余错误照常暴露。
-          if (error?.name !== 'TypeError') throw error;
+      if (appRootByDocument.has(doc)) return appRootByDocument.get(doc);
+      let root = null;
+      try {
+        const href = link?.getAttribute?.('href');
+        if (typeof href === 'string' && href !== '' && !/^data:/iu.test(href) && typeof doc.baseURI === 'string') {
+          root = new URL('./', new URL(href, doc.baseURI)).href;
         }
-        appRootByDocument.set(doc, root);
+      } catch (error) {
+        // 只吞 URL 解析失败（`new URL` 对非法地址抛 TypeError），其余错误照常暴露。
+        if (error?.name !== 'TypeError') throw error;
       }
-      return appRootByDocument.get(doc);
+      if (root !== null) appRootByDocument.set(doc, root);
+      return root;
     }
 
     /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「河洛」。 */
@@ -270,7 +269,15 @@ window.__ModuleLoader__.load({
             ? new MutationObserver(() => schedule())
             : null;
         // 只观察 head：标题与链接都在这里；对话正文每帧都在变，与页面身份无关。
-        observer?.observe(doc.head ?? doc.documentElement, { childList: true, subtree: true, characterData: true });
+        // 连属性一起看：宿主复用同一个节点、只改 href 或 content 时也要重新同步；
+        // 写入前先比对原值，自己触发的通知不会再产生写入，不会成环。
+        observer?.observe(doc.head ?? doc.documentElement, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['href', 'content', 'rel', 'type'],
+        });
         return () => {
           disposed = true;
           if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
@@ -306,12 +313,8 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    /**
-     * 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。
-     * 宿主 React 没有 useId 时（18 之前的版本）退回按次序编号，同页各实例仍不重名。
-     */
-    let emblemKeySeed = 0;
-    const useEmblemKey = typeof React.useId === 'function' ? React.useId : () => `shared-${(emblemKeySeed += 1)}`;
+    /** 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。宿主 React 按 peer 约定不低于 18，自带 useId。 */
+    const useEmblemKey = React.useId;
     const emblemGradientId = (key) => `heluo-cangchi-${String(key).replace(/[^A-Za-z0-9_-]/g, '')}`;
 
     function CangchiEmblem({ size = 24, className } = {}) {
