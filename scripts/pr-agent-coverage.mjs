@@ -105,6 +105,8 @@ function matchesChangedRows(left, right) {
 
 export function verifyReviewCoverage(proof, options) {
   if (!isObject(options) || !matchesInvocation(proof, options)) return false;
+  // The proof binds the captured target base; the reviewer's merge base travels in mergeBase.
+  if (isSha(options.base) && proof.pr?.base !== options.base) return false;
   const { files, changedFileCount } = options;
   if (!hasCompleteReviewFiles(files, changedFileCount) || !Array.isArray(proof.files) || !proof.files.length ||
       !Array.isArray(proof.excludedFiles) || proof.files.length + proof.excludedFiles.length !== changedFileCount) return false;

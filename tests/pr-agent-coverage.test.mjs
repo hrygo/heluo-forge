@@ -42,6 +42,13 @@ const proof = {
   ],
 };
 
+test('the proof is bound to the captured target base', () => {
+  assert.equal(verifyReviewCoverage(proof, input), true);
+  const rebound = { ...proof, pr: { ...proof.pr, base: 'c'.repeat(40) } };
+  assert.equal(verifyReviewCoverage(rebound, input), false);
+  assert.equal(verifyReviewCoverage({ ...proof, pr: { ...proof.pr, base: input.base, mergeBase: 'c'.repeat(40) } }, input), true);
+});
+
 test('full and incremental coverage cannot substitute for each other', () => {
   const previousHead = 'c'.repeat(40);
   for (const extra of [{ previousHead }, { mode: 'incremental' }]) {
