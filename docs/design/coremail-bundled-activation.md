@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-030 |
 | 文档名称 | Coremail 完整套件随包交付与自动激活设计 |
-| 版本 | V0.3.6 |
+| 版本 | V0.3.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -60,6 +60,8 @@
 2. **每批选版并锁定。** 每个新企业交付批次开始时，受控备料以受信上游的 `GET /repos/{owner}/{repo}/releases/latest` 返回为准，校验已发布、非草稿且非预发布，并按 Release ID 回读确认。备料作业按 `tag + privateBuild + sourceCommit` 为每批分配受控存储中的唯一选版回执。回执一次写入，包含构建标识、仓库 ID、Release ID、解析时间和规范化元数据的 SHA-256。制品锁签验前的重跑凭同批回执按 ID 复验候选。查询失败、身份不符或摘要变化时暂停本批。 [GitHub Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 
    受控备料凭选版回执逐项按 Asset ID 流式暂存原件，核对字节数和 GitHub 已提供的 SHA-256。GitHub API 的下载跳转只允许一次，目标限定于 GitHub 的 Release Asset HTTPS 域，跳转请求省略凭据。确认本批元数据未变化后，原子发布暂存回执。回执含同批构建标识、元数据摘要和每件原件的相对位置、实测字节数、实测摘要与声明摘要。缺少声明摘要时记录为空，由后续签验确认原件身份。 [GitHub Release Asset API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) · [GitHub runner 网络要求](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#communication-requirements-for-github-hosted-runners)
+
+   受控存储以同一构建标识保存选版回执、暂存回执和原件目录，保持回执到原件的相对路径。恢复后按固定 Release ID 核对元数据，将两份回执绑定到同一批次，再逐件校验完整文件集、字节数和 SHA-256。复验只读取原件，成功后可进入独立签验。
 
    制品锁记录上游仓库身份、Release ID、标签、发布与解析时间，以及每项资产的身份、版本、用途、目标、字节数、实物 SHA-256、签名绑定和许可证。签验步骤重新核对暂存原件，并验证签名和信任锚。审批回执绑定制品锁与员工和 Desktop 的共同构建标识。发布构建及其重跑消费同批制品锁和原件。终端安装与 Host 启动使用随包已锁定的闭包。下一交付批次重新解析。
 3. **验证闭包与兼容性。** 缺件、版本冲突、重复或越界路径、链接、错平台及解压超限拒绝构建。原件签名分别核对平台外包、内层运行时、内嵌插件与浏览器。优先采用该 Release 原件已支持的接缝，其次使用单独签名的同版伴随件。最新正式版的目标闭包、签名或受管兼容性未通过时，该目标本批暂停放行，待补足后按同一制品锁或新批次复验。每版原件始终按字节可追溯。

@@ -91,6 +91,19 @@ node --test tests/coremail-release.test.mjs
 
 2026-12-01 的 CLI 合成验收覆盖 GitHub API 直接供给字节和一次凭据隔离的 302 跳转。回读暂存文件与实测 SHA-256 一致，声明摘要缺失的资产保留实测摘要及空声明值。拒绝外部或带凭据的跳转、二次跳转、同尺寸错摘要、截断、超量和流中断。最后复验时发生换件仍会清理已暂存文件。并发测试验证两个进程都能完成传输且只有一个回执和完整数据集落地。本机 HTTP 流另外验证原生 fetch 读取两个样件、跳转无读取凭据及后续跳转拒绝。
 
+### F1 恢复与复验
+
+按 `tag + privateBuild + sourceCommit` 从受控存储恢复选版回执、暂存回执和原件目录。两份回执位于检出目录外，保留暂存回执与原件目录的相对位置。恢复入口核对两份回执及固定 Release 的元数据，复验清单、普通文件类型、字节数和 SHA-256。通过时返回 `verified: true`。签名、信任锚和批准由下一步签验确认。
+
+```sh
+batch_root="$CONTROLLED_COREMAIL_STORE/$FORGE_TAG/corp.$FORGE_PRIVATE_BUILD/$FORGE_SOURCE_COMMIT"
+node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSITORY_ID" \
+  --resume-selection "$batch_root/candidate.json" --verify-staged-assets "$batch_root/stage.json" \
+  --tag "$FORGE_TAG" --corp "$FORGE_PRIVATE_BUILD" --source-commit "$FORGE_SOURCE_COMMIT"
+```
+
+2026-12-01 将合成原件与回执移至新批次目录，并在独立进程复验。Latest 前移后，GitHub 请求仍仅包含仓库与原 Release ID 的元数据读取。复验前后的两个回执和全部原件字节一致。无效批次与元数据摘要在联网前被拒绝。更换 Release 元数据、缺件、未列原件、越界、目录或文件符号链接、截断及同尺寸替换均被拒绝。测试中的缺声明摘要原件同样按暂存回执中的实测摘要复验。
+
 S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实际 Release 资产传输、上游签名与成品字节校验，以及正式制品锁的签发和消费。
 
 ## DSH S0 样机

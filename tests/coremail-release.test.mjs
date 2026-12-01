@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -195,7 +197,7 @@ function selectionCli(t) {
       return list;
     },
     async run(mode, path, {
-      releases = [release()], build = batch, pinnedUnavailable = false, participant, stage, transfers = {}, afterTransfer,
+      releases = [release()], build = batch, pinnedUnavailable = false, participant, stage, verify, transfers = {}, afterTransfer,
     } = {}) {
       const settings = { api, slug, repositoryId: input.repositoryId, releases, log, directory, pinnedUnavailable, participant,
         stage, transfers, afterTransfer, token: input.token };
@@ -253,12 +255,17 @@ function selectionCli(t) {
         '--import', shim, selector, '--repository-id', String(input.repositoryId), mode, path,
         '--tag', build.tag, '--corp', String(build.privateBuild), '--source-commit', build.sourceCommit,
         ...(stage === undefined ? [] : ['--stage-assets', stage]),
+        ...(verify === undefined ? [] : ['--verify-staged-assets', verify]),
       ], {
         env: { HELUO_COREMAIL_REPOSITORY_URL: input.repositoryUrl, GH_TOKEN: input.token, SystemRoot: process.env.SystemRoot },
         timeout: 12_000,
       });
       assert.equal(stderr, '');
-      assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2, ...(stage === undefined ? {} : { staged: true }) });
+      assert.deepEqual(JSON.parse(stdout), {
+        selected: true, assetCount: 2,
+        ...(stage === undefined ? {} : { staged: true }),
+        ...(verify === undefined ? {} : { verified: true }),
+      });
     },
   };
 }
@@ -410,6 +417,131 @@ test('asset staging streams both binary responses and publishes a batch receipt 
   await refusedSelection(cli.run('--resume-selection', cli.path, { stage }), 'COREMAIL_STAGE_EXISTS');
   assert.deepEqual(cli.calls(), []);
   assert.equal(readFileSync(stage, 'utf8'), receiptBytes);
+});
+
+test('restored staged originals verify from a new batch directory by pinned ID and without downloads', async (t) => {
+  const cli = selectionCli(t);
+  const { original, transfers } = assetTransferFixture();
+  const prepared = join(cli.directory, 'prepared');
+  mkdirSync(prepared);
+  const selection = join(prepared, 'candidate.json');
+  const stage = join(prepared, 'stage.json');
+  await cli.run('--record-selection', selection, { releases: [original] });
+  await cli.run('--resume-selection', selection, { stage, releases: [original], transfers });
+  cli.calls();
+  const { assets } = JSON.parse(readFileSync(stage, 'utf8'));
+  const names = ['candidate.json', 'stage.json', ...assets.map(({ file }) => file)];
+  const recorded = names.map((name) => readFileSync(join(prepared, name)));
+  const batchRoot = join(cli.directory, batch.tag, `corp.${batch.privateBuild}`, batch.sourceCommit);
+  mkdirSync(join(cli.directory, batch.tag, `corp.${batch.privateBuild}`), { recursive: true });
+  renameSync(prepared, batchRoot);
+
+  const recovered = join(batchRoot, 'candidate.json');
+  const verify = join(batchRoot, 'stage.json');
+  await cli.run('--resume-selection', recovered, { verify, releases: [original, release(52)] });
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  assert.deepEqual(names.map((name) => readFileSync(join(batchRoot, name))), recorded);
+
+  const drift = { ...original, assets: [{ ...original.assets[0], name: 'replacement.zip' }, original.assets[1]] };
+  await refusedSelection(cli.run('--resume-selection', recovered, { verify, releases: [drift, release(52)] }),
+    'COREMAIL_CANDIDATE_CHANGED');
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+});
+
+test('staged asset verification rejects mismatched receipts and incomplete or changed originals', async (t) => {
+  const cli = selectionCli(t);
+  const { original, windows, transfers } = assetTransferFixture();
+  const verify = join(cli.directory, 'stage.json');
+  const releases = [original];
+  await cli.run('--record-selection', cli.path, { releases });
+  await cli.run('--resume-selection', cli.path, { stage: verify, releases, transfers });
+  cli.calls();
+  const options = { verify, releases };
+  const receiptBytes = readFileSync(verify, 'utf8');
+  const receipt = JSON.parse(receiptBytes);
+  const [first, second] = receipt.assets;
+  for (const bad of [
+    '{invalid',
+    JSON.stringify({ ...receipt, batch: { ...batch, privateBuild: 3 } }),
+    JSON.stringify({ ...receipt, metadataSha256: '0'.repeat(64) }),
+  ]) {
+    writeFileSync(verify, bad);
+    await refusedSelection(cli.run('--resume-selection', cli.path, options), 'COREMAIL_STAGE_INVALID');
+    assert.deepEqual(cli.calls(), []);
+  }
+  for (const assets of [
+    [first],
+    [first, second, { ...second, assetId: 63 }],
+    [{ ...first, file: '../asset-61' }, second],
+    [first, { ...second, file: '.coremail-stage-other/asset-62' }],
+    [{ ...first, declaredSha256: null }, second],
+    [{ ...first, sha256: '0'.repeat(64) }, second],
+  ]) {
+    writeFileSync(verify, JSON.stringify({ ...receipt, assets }));
+    await refusedSelection(cli.run('--resume-selection', cli.path, options), 'COREMAIL_STAGE_INVALID');
+    assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  }
+  writeFileSync(verify, receiptBytes);
+  const file = join(cli.directory, second.file);
+  for (const payload of [Buffer.alloc(windows.length), windows.subarray(1)]) {
+    writeFileSync(file, payload);
+    await refusedSelection(cli.run('--resume-selection', cli.path, options), 'COREMAIL_STAGE_ASSET_INVALID');
+    assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  }
+  rmSync(file);
+  await refusedSelection(cli.run('--resume-selection', cli.path, options), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  writeFileSync(file, windows);
+  const unrelated = join(cli.directory, second.file.split('/')[0], 'unlisted');
+  writeFileSync(unrelated, '');
+  await refusedSelection(cli.run('--resume-selection', cli.path, options), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  rmSync(unrelated);
+  await cli.run('--resume-selection', cli.path, options);
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+});
+
+test('staged asset verification rejects linked directories and files even when byte content matches', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const cli = selectionCli(t);
+  const { original, transfers } = assetTransferFixture();
+  const verify = join(cli.directory, 'stage.json');
+  const releases = [original];
+  await cli.run('--record-selection', cli.path, { releases });
+  await cli.run('--resume-selection', cli.path, { stage: verify, releases, transfers });
+  cli.calls();
+  const { assets: [asset] } = JSON.parse(readFileSync(verify, 'utf8'));
+  const file = join(cli.directory, asset.file);
+  const relocated = join(cli.directory, 'relocated');
+  renameSync(file, relocated);
+  symlinkSync(relocated, file, 'file');
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify, releases }), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  rmSync(file);
+  renameSync(relocated, file);
+  const directory = join(cli.directory, asset.file.split('/')[0]);
+  renameSync(directory, relocated);
+  symlinkSync(relocated, directory, 'dir');
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify, releases }), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+});
+
+test('staged asset verification requires a selection and a separate read-only action', async (t) => {
+  const cli = selectionCli(t);
+  const verify = join(cli.directory, 'stage.json');
+  const stage = join(cli.directory, 'other.json');
+  await refusedSelection(cli.run('--record-selection', cli.path, { verify }), 'COREMAIL_RELEASE_CONFIG');
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify, stage }), 'COREMAIL_RELEASE_CONFIG');
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify }), 'COREMAIL_SELECTION_INVALID');
+  const checkout = fileURLToPath(new URL('../package.json', import.meta.url));
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify: checkout }), 'COREMAIL_RELEASE_CONFIG');
+  await cli.run('--record-selection', cli.path);
+  cli.calls();
+  await refusedSelection(cli.run('--resume-selection', cli.path, { verify }), 'COREMAIL_STAGE_INVALID');
+  assert.deepEqual(cli.calls(), []);
+  assert.equal(existsSync(stage), false);
+  assert.equal(existsSync(verify), false);
 });
 
 test('an unsafe response or changed candidate publishes no files and the same receipt path can retry', async (t) => {

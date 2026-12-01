@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  constants, createWriteStream, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { open } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -150,20 +153,23 @@ function argsOf(argv) {
       'record-selection': { type: 'string' },
       'resume-selection': { type: 'string' },
       'stage-assets': { type: 'string' },
+      'verify-staged-assets': { type: 'string' },
       tag: { type: 'string' },
       corp: { type: 'string' },
       'source-commit': { type: 'string' },
     } }));
   } catch {
-    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --record-selection or --resume-selection with --tag, --corp and --source-commit. Staging requires --resume-selection');
+    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --record-selection or --resume-selection with --tag, --corp and --source-commit. Only --resume-selection accepts --stage-assets or --verify-staged-assets');
   }
   const repositoryId = /^\d+$/u.test(values['repository-id'] ?? '') ? Number(values['repository-id']) : undefined;
   if (!isId(repositoryId)) fail('COREMAIL_RELEASE_CONFIG', 'a trusted numeric repository ID is required');
   const output = values['record-selection'];
   const resume = values['resume-selection'];
-  const { tag, corp, 'source-commit': sourceCommit, 'stage-assets': stageOutput } = values;
-  if (stageOutput !== undefined && (!resume || stageOutput === '')) {
-    fail('COREMAIL_RELEASE_CONFIG', 'staging assets requires a selection receipt and an output receipt path');
+  const { tag, corp, 'source-commit': sourceCommit, 'stage-assets': stageOutput, 'verify-staged-assets': stageInput } = values;
+  const stageReceipt = stageOutput ?? stageInput;
+  const verifyStage = stageInput !== undefined;
+  if (stageReceipt !== undefined && (!resume || stageReceipt === '' || (verifyStage && stageOutput !== undefined))) {
+    fail('COREMAIL_RELEASE_CONFIG', 'use one staging action with a selection receipt and a stage receipt path');
   }
   if (output === undefined && resume === undefined && tag === undefined && corp === undefined && sourceCommit === undefined) {
     return { repositoryId };
@@ -179,11 +185,11 @@ function argsOf(argv) {
   let stage;
   try {
     path = assertOutsideDirectory(output ?? resume, CHECKOUT, 'selection receipt');
-    if (stageOutput !== undefined) stage = assertOutsideDirectory(stageOutput, CHECKOUT, 'stage receipt');
+    if (stageReceipt !== undefined) stage = assertOutsideDirectory(stageReceipt, CHECKOUT, 'stage receipt');
   } catch {
     fail('COREMAIL_RELEASE_CONFIG', 'receipt paths must be outside the checkout');
   }
-  return { repositoryId, record: output !== undefined, path, stage, batch: { tag, privateBuild, sourceCommit } };
+  return { repositoryId, record: output !== undefined, path, stage, verifyStage, batch: { tag, privateBuild, sourceCommit } };
 }
 
 function receiptError(kind, reason, message) {
@@ -200,13 +206,17 @@ function requireNewReceipt(path, kind) {
   if (found !== undefined) receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
 }
 
-function readSelection(path, batch, repositoryId) {
-  let stored;
+function readReceipt(path, kind) {
   try {
-    if (lstatSync(path).isFile()) stored = JSON.parse(readFileSync(path, 'utf8'));
+    if (!lstatSync(path).isFile()) throw new Error('expected a regular receipt file');
+    return JSON.parse(readFileSync(path, 'utf8'));
   } catch {
-    fail('COREMAIL_SELECTION_INVALID', 'cannot read a valid selection receipt');
+    receiptError(kind, 'INVALID', `cannot read a valid ${kind} receipt`);
   }
+}
+
+function readSelection(path, batch, repositoryId) {
+  const stored = readReceipt(path, 'selection');
   const { releaseId, resolvedAt, metadataSha256 } = stored ?? {};
   const receipt = { schema: SELECTION_SCHEMA, batch, repositoryId, releaseId, resolvedAt, metadataSha256 };
   if (!isDeepStrictEqual(stored, receipt) || !isId(releaseId) || typeof resolvedAt !== 'string' || utcTime(resolvedAt) !== resolvedAt
@@ -294,9 +304,21 @@ async function downloadAsset(endpoint, token, asset, destination) {
   return digest;
 }
 
-async function stageAssets(path, batch, candidate, input) {
+function stagingReceipt({ batch, repositoryId, releaseId, metadataSha256 }, assets) {
+  return { schema: STAGE_SCHEMA, batch, repositoryId, releaseId, metadataSha256, assets };
+}
+
+function readStage(path, selection) {
+  const receipt = readReceipt(path, 'stage');
+  const assets = receipt?.assets;
+  if (!Array.isArray(assets) || !isDeepStrictEqual(receipt, stagingReceipt(selection, assets))) {
+    receiptError('stage', 'INVALID', 'the stage receipt does not match the selection receipt');
+  }
+  return assets;
+}
+
+async function stageAssets(path, selection, candidate, input) {
   const endpoint = `https://api.github.com/repos/${repositorySlug(input.repositoryUrl)}/releases/assets`;
-  const { repositoryId, releaseId } = candidate;
   const directory = receiptDirectory(path, 'stage');
   let published = false;
   try {
@@ -309,12 +331,58 @@ async function stageAssets(path, batch, candidate, input) {
     }
     // Confirm the selected set is still current for this Release before publishing evidence.
     await resolveCoremailReleaseCandidate({ ...input, pinned: candidate });
-    publishReceipt(directory, path, {
-      schema: STAGE_SCHEMA, batch, repositoryId, releaseId, metadataSha256: selectionDigest(candidate), assets,
-    }, 'stage');
+    publishReceipt(directory, path, stagingReceipt(selection, assets), 'stage');
     published = true;
   } finally {
     if (!published) rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function matchesStagedAsset(path, asset) {
+  const file = lstatSync(path);
+  if (!file.isFile() || file.size !== asset.bytes) return false;
+
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== file.dev || opened.ino !== file.ino || opened.size !== asset.bytes) return false;
+    const sha256 = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      bytes += chunk.byteLength;
+      if (bytes > asset.bytes) return false;
+      sha256.update(chunk);
+    }
+    return bytes === asset.bytes && sha256.digest('hex') === asset.sha256;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function verifyStagedAssets(path, stagedAssets, selectedAssets) {
+  const file = stagedAssets[0]?.file;
+  const folder = typeof file === 'string' ? /^(\.coremail-stage-[A-Za-z0-9]+)\//u.exec(file)?.[1] : undefined;
+  if (folder === undefined || stagedAssets.length !== selectedAssets.length || selectedAssets.some(({ id, bytes, sha256: declaredSha256 }, index) => {
+    const asset = stagedAssets[index];
+    const sha256 = asset?.sha256;
+    return typeof sha256 !== 'string' || sha256.length !== 64 || !SHA256.test(sha256)
+      || (declaredSha256 !== null && sha256 !== declaredSha256)
+      || !isDeepStrictEqual(asset, { assetId: id, file: `${folder}/asset-${id}`, bytes, sha256, declaredSha256 });
+  })) {
+    receiptError('stage', 'INVALID', 'the stage receipt does not describe the complete selected asset set');
+  }
+  const directory = join(dirname(path), folder);
+  const allowed = new Set(['receipt.json', ...selectedAssets.map(({ id }) => `asset-${id}`)]);
+  try {
+    if (!lstatSync(directory).isDirectory()
+        || readdirSync(directory, { withFileTypes: true }).some((entry) => !entry.isFile() || !allowed.has(entry.name))) {
+      throw new Error('invalid staged asset directory');
+    }
+    for (const asset of stagedAssets) {
+      if (!await matchesStagedAsset(join(dirname(path), asset.file), asset)) throw new Error('staged asset mismatch');
+    }
+  } catch {
+    receiptError('stage', 'ASSET_INVALID', 'the staged files do not match the receipt');
   }
 }
 
@@ -326,12 +394,22 @@ async function main() {
     token: process.env.GH_TOKEN,
   };
   let candidate;
+  let stageResult;
   if (args.path !== undefined && !args.record) {
-    const { repositoryId, releaseId, resolvedAt, metadataSha256 } = readSelection(args.path, args.batch, args.repositoryId);
-    if (args.stage !== undefined) requireNewReceipt(args.stage, 'stage');
+    const selection = readSelection(args.path, args.batch, args.repositoryId);
+    const { repositoryId, releaseId, resolvedAt, metadataSha256 } = selection;
+    const stagedAssets = args.verifyStage ? readStage(args.stage, selection) : undefined;
+    if (args.stage !== undefined && !args.verifyStage) requireNewReceipt(args.stage, 'stage');
     candidate = await fetchCandidate(input, { schema: CANDIDATE_SCHEMA, repositoryId, releaseId, resolvedAt });
     if (selectionDigest(candidate) !== metadataSha256) {
       fail('COREMAIL_CANDIDATE_CHANGED', 'the selected Release or its assets have changed');
+    }
+    if (args.verifyStage) {
+      await verifyStagedAssets(args.stage, stagedAssets, candidate.assets);
+      stageResult = { verified: true };
+    } else if (args.stage !== undefined) {
+      await stageAssets(args.stage, selection, candidate, input);
+      stageResult = { staged: true };
     }
   } else {
     if (args.record) requireNewReceipt(args.path, 'selection');
@@ -339,8 +417,7 @@ async function main() {
     candidate = await resolveCoremailReleaseCandidate({ ...input, pinned: selected });
     if (args.record) writeSelection(args.path, args.batch, candidate);
   }
-  if (args.stage !== undefined) await stageAssets(args.stage, args.batch, candidate, input);
-  console.log(JSON.stringify({ selected: true, assetCount: candidate.assets.length, ...(args.stage === undefined ? {} : { staged: true }) }));
+  console.log(JSON.stringify({ selected: true, assetCount: candidate.assets.length, ...stageResult }));
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
