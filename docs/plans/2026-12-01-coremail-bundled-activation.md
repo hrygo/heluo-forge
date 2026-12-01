@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.5 |
+| 版本 | V0.3.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -58,6 +58,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 公开仓工作流引用 `HELUO_COREMAIL_REPOSITORY_URL` 或 `HELUO_COREMAIL_PROBE_URL` 时仓库检查失败，验证点号和括号两种变量访问方式。
 - [x] `node --test tests/upload-draft-release.test.mjs tests/check-repo.test.mjs` 和 `pnpm check:repo` 通过。受信回执及闭包回归观察到修复前失败、修复后通过。
 - [x] 在隔离构建中回读实际员工 ZIP 和由其提取的两个插件 tgz。同尺寸替换在员工上传前及独立插件提取前被拒绝。草稿 API 使用内存夹具。
+- [x] 草稿回读在清理旧插件前和作业结束前核对资产身份、大小和 SHA-256。内存夹具验证同尺寸摘要不符及缺失摘要均触发 `ASSET_MISMATCH`。
 - [x] 以同一锁定 DSH 完成 macOS arm64 DMG 和 Linux x64／arm64 DEB 的实际封存回读。macOS DMG 的内置 DSH 通过双 profile Chromium 样机。
 - [x] 在 `windows-2025` 以合成配置完成实际 Windows x64 NSIS 和目录 ZIP 封存回读。手动演练作业只读，运行的 Actions Artifact 计数为 0。
 - [ ] 补齐正式目标 runner 的 tag 草稿发布取证，通过后按 S1 导入真实组件。

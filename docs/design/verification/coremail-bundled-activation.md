@@ -12,6 +12,8 @@
 
 员工闭包逐项核对清单和摘要，并验内嵌 tarball、包体闭包与源码。桌面回读检查安装容器中的员工闭包和 ASAR 成员。独立插件作业先核对下载的员工 ZIP 与同一次运行的员工资产摘要。上传进程持有校验过的字节快照，收到无效回执或实物差异时在首个 API 请求前拒绝，并在有效回执后解析远端 tag 指向的提交。
 
+草稿上传完成后，上传器在清理旧插件前和作业结束前对照封存快照验证资产名称、上传 ID、字节数与 GitHub 返回的 SHA-256。摘要缺失或不一致触发 `ASSET_MISMATCH`。内存夹具保留同一名称、ID 与大小，分别注入首轮摘要不符和最终回读缺失，两例均被拒绝。2026-12-01 的 GitHub 只读检查覆盖 5 个现有草稿的 23 项已上传资产，每项都具备 SHA-256 字段。
+
 ```sh
 node --test tests/upload-draft-release.test.mjs tests/extract-plugin-assets.test.mjs tests/check-repo.test.mjs tests/public-release-seal.test.mjs tests/stage-desktop-payload.test.mjs
 pnpm check:repo
