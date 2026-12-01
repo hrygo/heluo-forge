@@ -66,9 +66,13 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     error.code = 'CONFIG_INVALID';
     throw error;
   }
-  const allowHttp = env.HELUO_IAM_ALLOW_INSECURE_HTTP === 'true';
-  if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
-    const error = new Error('HELUO_DESKTOP_UPDATE_URL must use https:// (or http:// with HELUO_IAM_ALLOW_INSECURE_HTTP=true)');
+  if (parsed.protocol !== 'https:') {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must use https://');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must not contain embedded credentials');
     error.code = 'CONFIG_INVALID';
     throw error;
   }

@@ -165,10 +165,14 @@ async function main() {
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updater,
-    spawnInstaller: (installerPath, args) => {
+    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
-      child.unref();
-    },
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    }),
   }).outcome;
 }
 

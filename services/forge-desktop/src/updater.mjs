@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, open, readFile, rm, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { gunzipSync } from 'node:zlib';
 
 export const UPDATE_CONFIG_FILE = 'desktop-update.json';
 export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
+const BASELINE_FILE = 'baseline.json';
 const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 
 function updaterError(code, message) {
@@ -35,6 +38,9 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   }
   if (parsed.protocol !== 'https:' && !(allowInsecureHttp && parsed.protocol === 'http:')) {
     throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must use https://');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must not contain embedded credentials');
   }
   if (parsed.search || parsed.hash) {
     throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must not contain query or hash');
@@ -150,13 +156,17 @@ export function parseUpdateManifest(text, platform = process.platform) {
     if (parseSemver(json.version) === null) {
       throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing valid version');
     }
+    const sha512 = typeof json.sha512 === 'string' ? json.sha512.trim() : '';
+    if (sha512 === '') {
+      throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
+    }
     return {
       version: json.version,
       path: assertSafeArtifactName(json.path),
-      sha512: typeof json.sha512 === 'string' && json.sha512.trim() !== '' ? json.sha512.trim() : '',
+      sha512,
       size: typeof json.size === 'number' ? json.size : 0,
       forceUpdate: json.forceUpdate === true,
-      minSupportedVersion: typeof json.minSupportedVersion === 'string' ? json.minSupportedVersion : null,
+      minSupportedVersion: typeof json.minSupportedVersion === 'string' && parseSemver(json.minSupportedVersion) ? json.minSupportedVersion : null,
     };
   }
 
@@ -299,6 +309,9 @@ export function planBlockmapDownload({ oldBlockmap, newBlockmap }) {
 }
 
 export async function verifySha512(filePath, expected) {
+  if (typeof expected !== 'string' || expected.trim() === '') {
+    throw updaterError('UPDATE_CHECKSUM_MISMATCH', 'expected SHA-512 is missing');
+  }
   const hash = createHash('sha512');
   await new Promise((resolve, reject) => {
     const stream = createReadStream(filePath);
@@ -317,13 +330,13 @@ export async function verifySha512(filePath, expected) {
 }
 
 async function defaultFetchText(url) {
-  const response = await fetch(url);
+  const response = await fetch(url, { redirect: 'error' });
   if (!response.ok) throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
   return response.text();
 }
 
 async function defaultFetchBuffer(url, headers = {}) {
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, redirect: 'error' });
   if (!response.ok && response.status !== 206) {
     throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
   }
@@ -331,18 +344,37 @@ async function defaultFetchBuffer(url, headers = {}) {
 }
 
 async function defaultDownloadFile(url, destPath) {
-  const response = await fetch(url);
+  const response = await fetch(url, { redirect: 'error' });
   if (!response.ok || !response.body) {
     throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} downloading ${url}`);
   }
-  const writer = createWriteStream(destPath);
-  for await (const chunk of response.body) {
-    writer.write(chunk);
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(destPath));
+}
+
+async function readBaseline(cacheDir) {
+  if (!cacheDir) return null;
+  try {
+    const raw = JSON.parse(await readFile(join(cacheDir, BASELINE_FILE), 'utf8'));
+    if (typeof raw?.installerPath === 'string' && typeof raw?.blockmapPath === 'string') {
+      return raw;
+    }
+  } catch {
+    // Missing or unreadable baseline simply skips incremental reuse.
   }
-  await new Promise((resolve, reject) => {
-    writer.end(resolve);
-    writer.on('error', reject);
-  });
+  return null;
+}
+
+async function writeBaseline(cacheDir, installerPath, blockmapBuffer) {
+  if (!cacheDir || !blockmapBuffer) return;
+  try {
+    const baseInstaller = join(cacheDir, 'baseline-installer.bin');
+    const baseBlockmap = join(cacheDir, 'baseline-installer.blockmap');
+    await copyFile(installerPath, baseInstaller);
+    await writeFile(baseBlockmap, blockmapBuffer);
+    await writeFile(join(cacheDir, BASELINE_FILE), JSON.stringify({ installerPath: baseInstaller, blockmapPath: baseBlockmap }));
+  } catch {
+    // Baseline caching is best-effort.
+  }
 }
 
 /**
@@ -404,11 +436,11 @@ export function createUpdater({
     }
   }
 
-  async function downloadWithBlockmap(targetPath) {
-    if (!previousInstallerPath || !previousBlockmapPath || !state.available?.blockmapUrl) return null;
+  async function downloadWithBlockmap(targetPath, oldInstaller, oldBlockmap) {
+    if (!oldInstaller || !oldBlockmap || !state.available?.blockmapUrl) return null;
     try {
       const [oldMapBuf, newMapBuf] = await Promise.all([
-        readFile(previousBlockmapPath),
+        readFile(oldBlockmap),
         fetchBuffer(state.available.blockmapUrl),
       ]);
       const plan = planBlockmapDownload({
@@ -417,7 +449,7 @@ export function createUpdater({
       });
       if (plan.totalBytes === 0 || plan.reusedBytes === 0) return null;
 
-      const oldHandle = await open(previousInstallerPath, 'r');
+      const oldHandle = await open(oldInstaller, 'r');
       const newHandle = await open(targetPath, 'w');
       try {
         for (const op of plan.operations) {
@@ -436,7 +468,10 @@ export function createUpdater({
         await oldHandle.close();
         await newHandle.close();
       }
-      return { reusedBytes: plan.reusedBytes, fetchBytes: plan.fetchBytes, totalBytes: plan.totalBytes };
+      return {
+        incremental: { reusedBytes: plan.reusedBytes, fetchBytes: plan.fetchBytes, totalBytes: plan.totalBytes },
+        newMapBuf,
+      };
     } catch {
       await rm(targetPath, { force: true }).catch(() => {});
       return null;
@@ -448,16 +483,38 @@ export function createUpdater({
       throw updaterError('UPDATE_NOT_AVAILABLE', 'no available update to download');
     }
     setState({ status: 'downloading', error: null });
-    await mkdir(cacheDir, { recursive: true });
     const targetPath = join(cacheDir, state.available.path);
     try {
-      const incremental = await downloadWithBlockmap(targetPath);
+      await mkdir(cacheDir, { recursive: true });
+      const storedBaseline = (!previousInstallerPath || !previousBlockmapPath) ? await readBaseline(cacheDir) : null;
+      const oldInstaller = previousInstallerPath ?? storedBaseline?.installerPath ?? null;
+      const oldBlockmap = previousBlockmapPath ?? storedBaseline?.blockmapPath ?? null;
+
+      let incremental = null;
+      let cachedBlockmap = null;
+
+      const diffResult = await downloadWithBlockmap(targetPath, oldInstaller, oldBlockmap);
+      if (diffResult !== null) {
+        try {
+          await verifySha512(targetPath, state.available.sha512);
+          incremental = diffResult.incremental;
+          cachedBlockmap = diffResult.newMapBuf;
+        } catch {
+          // Corrupted old baseline or partial diff: clean up and fall back once to full download.
+          await unlink(targetPath).catch(() => {});
+          incremental = null;
+        }
+      }
+
       if (incremental === null) {
         await downloadFile(state.available.downloadUrl, targetPath);
-      }
-      if (state.available.sha512) {
         await verifySha512(targetPath, state.available.sha512);
+        if (state.available.blockmapUrl) {
+          cachedBlockmap = await fetchBuffer(state.available.blockmapUrl).catch(() => null);
+        }
       }
+
+      await writeBaseline(cacheDir, targetPath, cachedBlockmap);
       return setState({ status: 'ready', downloadedPath: targetPath, incremental });
     } catch (error) {
       await unlink(targetPath).catch(() => {});
@@ -476,7 +533,7 @@ export function createUpdater({
     // Always stop the dsh runtime first so 127.0.0.1:30810 and file locks are released.
     await stopRuntime();
     if (platform === 'win32') {
-      spawnInstaller(state.downloadedPath, ['/S']);
+      await spawnInstaller(state.downloadedPath, ['/S']);
       return { action: 'silent-install', path: state.downloadedPath };
     }
     if (platform === 'darwin') {
@@ -484,7 +541,7 @@ export function createUpdater({
       return { action: 'reveal-dmg', path: state.downloadedPath };
     }
     if (typeof installDeb === 'function') {
-      installDeb(state.downloadedPath);
+      await installDeb(state.downloadedPath);
       return { action: 'deb-install', path: state.downloadedPath };
     }
     showInFolder(state.downloadedPath);

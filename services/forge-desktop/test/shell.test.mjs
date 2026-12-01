@@ -1089,16 +1089,17 @@ test('staged optional update adds tray action, stops runtime before spawning ins
   assert.equal(fx.log.at(-1), 'quit');
 });
 
-test('forced update blocks workspace on status page with UPDATE_REQUIRED', async (t) => {
+test('forced update blocks workspace immediately even when download fails and offers tray retry', async (t) => {
   const updater = {
     checkForUpdates: async () => ({ status: 'available', available: { version: '0.4.0', force: true } }),
-    downloadUpdate: async () => ({ status: 'ready', available: { version: '0.4.0', force: true }, downloadedPath: '/tmp/setup.exe' }),
+    downloadUpdate: async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } }),
     applyUpdate: async () => ({ action: 'silent-install' }),
   };
   const fx = world(t, { updater });
   assert.equal((await fx.shell.outcome).started, true);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const lastFileLoad = fx.windows[0].page.webContents.fileLoads.at(-1);
-  assert.ok(lastFileLoad, 'status page should be loaded when forced update is ready');
+  assert.ok(lastFileLoad, 'status page must block workspace when forced update download fails');
   assert.equal(lastFileLoad.query.code, 'UPDATE_REQUIRED');
+  assert.ok(fx.trays[0].menu.some((item) => item.label === '重试下载更新'));
 });

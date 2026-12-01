@@ -210,11 +210,33 @@ export function startShell(electron, options) {
     if (!updater || context.quitting) return;
     const checked = await updater.checkForUpdates();
     if (checked.status !== 'available' || context.quitting) return;
+    context.updateVersion = checked.available?.version ?? null;
+    context.updateForce = checked.available?.force === true;
+    if (context.updateForce) {
+      context.updateReady = false;
+      createTray();
+      showStatus({
+        state: 'failed',
+        code: 'UPDATE_REQUIRED',
+        reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
+        remedy: '下载完成后请点击托盘菜单「安装更新」继续使用',
+      });
+    }
     const ready = await updater.downloadUpdate();
-    if (ready.status !== 'ready' || context.quitting) return;
+    if (context.quitting) return;
+    if (ready.status !== 'ready') {
+      if (context.updateForce) {
+        createTray();
+        showStatus({
+          state: 'failed',
+          code: 'UPDATE_REQUIRED',
+          reason: `强制更新 ${context.updateVersion ?? ''} 下载失败（${ready.error?.code ?? 'UNKNOWN'}）`,
+          remedy: '请检查内网连接后点击托盘菜单「重试下载更新」',
+        });
+      }
+      return;
+    }
     context.updateReady = true;
-    context.updateVersion = ready.available?.version ?? null;
-    context.updateForce = ready.available?.force === true;
     createTray();
     if (context.updateForce) {
       showStatus({
@@ -230,12 +252,22 @@ export function startShell(electron, options) {
     const updater = options.updater;
     if (!updater || !context.updateReady || context.quitting) return;
     context.quitting = true;
-    await updater.applyUpdate({
-      stopRuntime: () => (context.runtime !== null ? context.runtime.stop() : Promise.resolve()),
-      spawnInstaller: options.spawnInstaller ?? (() => {}),
-      showInFolder: options.showInFolder ?? ((targetPath) => electron.shell?.showItemInFolder?.(targetPath)),
-    });
-    app.quit();
+    try {
+      await updater.applyUpdate({
+        stopRuntime: () => (context.runtime !== null ? context.runtime.stop() : Promise.resolve()),
+        spawnInstaller: options.spawnInstaller ?? (() => {}),
+        showInFolder: options.showInFolder ?? ((targetPath) => electron.shell?.showItemInFolder?.(targetPath)),
+      });
+      app.quit();
+    } catch (error) {
+      context.quitting = false;
+      showStatus({
+        state: 'failed',
+        code: 'UPDATE_APPLY_FAILED',
+        reason: `启动安装器失败：${error?.message ?? 'unknown'}`,
+        remedy: '请从托盘菜单重试「安装更新」或联系管理员',
+      });
+    }
   }
 
   /** Tray-driven retry: the same idempotent first run, then the normal start. */
@@ -406,6 +438,7 @@ export function startShell(electron, options) {
     const template = [
       { label: '显示窗口', click: reveal },
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
+      ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void checkAndStageUpdate() }] : []),
       ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
     ];

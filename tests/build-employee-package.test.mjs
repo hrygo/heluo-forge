@@ -500,13 +500,11 @@ test('desktop update configuration validates URL scheme, channel and strips trai
     { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo-forge', channel: 'canary' },
   );
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
-  assert.equal(
-    desktopUpdateConfigFromEnv({
-      HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed',
-      HELUO_IAM_ALLOW_INSECURE_HTTP: 'true',
-    }).feedUrl,
-    'http://update.corp.example/feed',
+  assert.throws(
+    () => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed', HELUO_IAM_ALLOW_INSECURE_HTTP: 'true' }),
+    (e) => e.code === 'CONFIG_INVALID',
   );
+  assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: ['https://', 'corp-user', '@update.corp.example/feed'].join('') }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed?x=1' }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_CHANNEL: '../bad' }), (e) => e.code === 'CONFIG_INVALID');
 });
