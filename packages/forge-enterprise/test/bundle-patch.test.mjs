@@ -50,7 +50,7 @@ const RUNTIME_ROW_TEXT = Object.freeze({
     'disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"',
     'config:',
     'source: !!js process.env.DSH_PRIMARY_RUNTIME',
-    "root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')",
+    "root: !!js \"process.platform === 'win32' ? undefined : dshHomePath('dsh-runtimes', 'dsh-primary-runtime')\"",
   ],
   'skill-office': [
     "name: '@deepseek-ai/dsh-skill-office'",
@@ -75,10 +75,10 @@ function runtimeRowProblems(rows) {
 /** 取某行一个键的 `!!js` 表达式原文。 */
 const expressionOf = (rows, id, key) => rows.get(id).find((line) => line.startsWith(`${key}: !!js `)).slice(key.length + 6).trim().replace(/^"|"$/gu, '');
 
-/** 按 Loader 挂载该行时的样子求值一个表达式：`process.env` 与 `dshHomePath`。 */
-function evaluate(expression, env) {
+/** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
+function evaluate(expression, env, platform = process.platform) {
   const home = [];
-  const value = new Function('process', 'dshHomePath', `return (${expression});`)({ env }, (...parts) => {
+  const value = new Function('process', 'dshHomePath', `return (${expression});`)({ env, platform }, (...parts) => {
     home.push(parts);
     return `/harness/${parts.join('/')}`;
   });
@@ -86,6 +86,8 @@ function evaluate(expression, env) {
 }
 
 const PAYLOAD = { DSH_PRIMARY_RUNTIME: '/resources/primary-runtime' };
+const INSTALLED_ROOT = { value: '/harness/dsh-runtimes/dsh-primary-runtime', home: [['dsh-runtimes', 'dsh-primary-runtime']] };
+const IN_PLACE_ROOT = { value: undefined, home: [] };
 
 /** `insert:` 段里的 `id` → `name` 映射（缩进四级）。 */
 function insertedRows(text) {
@@ -126,10 +128,15 @@ test('内置运行时两行只在桌面壳交出载荷时生效，否则与上�
   // Without the variable nothing changes for a terminal CLI or a machine without the payload.
   assert.equal(evaluate(disabled, {}).value, true, 'the tool row stays disabled');
   assert.equal(evaluate(python, {}).value, 'user', "the Office skills keep pointing the model at the user's Python");
-  // With it the tool reads the payload where the shell put it and installs it under the Harness home.
+  // With it the tool reads the payload where the shell put it. Where it goes from there is the platform's:
+  // Windows uses it in place and copies nothing; macOS and Linux install it under the Harness home.
   assert.equal(evaluate(disabled, PAYLOAD).value, false);
   assert.equal(evaluate(source, PAYLOAD).value, PAYLOAD.DSH_PRIMARY_RUNTIME);
-  assert.deepEqual(evaluate(root, PAYLOAD), { value: '/harness/dsh-runtimes/dsh-primary-runtime', home: [['dsh-runtimes', 'dsh-primary-runtime']] });
+  assert.deepEqual(evaluate(root, PAYLOAD, 'win32'), IN_PLACE_ROOT, 'Windows: no root, the payload is used where it lies');
+  for (const platform of ['darwin', 'linux']) {
+    assert.deepEqual(evaluate(root, PAYLOAD, platform), INSTALLED_ROOT, `${platform}: the payload is installed under the Harness home`);
+  }
+  assert.equal(evaluate(python, PAYLOAD, 'win32').value, 'workspace-dependencies');
   assert.equal(evaluate(python, PAYLOAD).value, 'workspace-dependencies');
   // Both rows name the upstream package they override, so a replaced package is skipped, not patched.
   assert.equal(rows.get(tool)[0], RUNTIME_ROW_TEXT[tool][0]);
@@ -142,12 +149,15 @@ test('反向：内置运行时两行的任何一处改动都被识别，并说�
   const rows = topRows(await read(BASE_PATCH));
   const replace = (id, from, to) => (variant) => variant.set(id, variant.get(id).map((line) => (line === from ? to : line)));
   const disabledLine = RUNTIME_ROW_TEXT['workspace-dependencies'][1];
+  const rootLine = RUNTIME_ROW_TEXT['workspace-dependencies'][4];
   const pythonLine = RUNTIME_ROW_TEXT['skill-office'][2];
   const variants = [
     ['工具行失去停用条件', (variant) => variant.set('workspace-dependencies', variant.get('workspace-dependencies').filter((line) => !line.startsWith('disabled:')))],
     ['工具行无条件启用', replace('workspace-dependencies', disabledLine, 'disabled: false')],
     ['工具行换个包也照命中', replace('workspace-dependencies', RUNTIME_ROW_TEXT['workspace-dependencies'][0], "name: '@deepseek-ai/dsh-tool-other'")],
-    ['载荷装到 Harness home 之外', replace('workspace-dependencies', RUNTIME_ROW_TEXT['workspace-dependencies'][4], "root: !!js '/tmp/elsewhere'")],
+    ['载荷装到 Harness home 之外', replace('workspace-dependencies', rootLine, "root: !!js '/tmp/elsewhere'")],
+    ['Windows 也把载荷复制到 Harness home', replace('workspace-dependencies', rootLine, "root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')")],
+    ['各平台都原地使用载荷', replace('workspace-dependencies', rootLine, 'root: !!js undefined')],
     ['Office 技能无条件用内置依赖', replace('skill-office', pythonLine, "pythonEnvironment: 'workspace-dependencies'")],
     ['Office 技能被整体停用', (variant) => variant.set('skill-office', ['disabled: true'])],
     ['去掉 name 守卫', (variant) => variant.set('skill-office', variant.get('skill-office').slice(1))],
@@ -157,13 +167,19 @@ test('反向：内置运行时两行的任何一处改动都被识别，并说�
     mutate(variant);
     assert.ok(runtimeRowProblems(variant).length > 0, label);
   }
-  // The two edits that matter most are spelled out by what they would do on a machine without the payload.
+  // The edits that matter most are spelled out by what they would do.
   const alwaysOn = new Map(rows);
   replace('workspace-dependencies', disabledLine, 'disabled: !!js "false"')(alwaysOn);
   assert.equal(evaluate(expressionOf(alwaysOn, 'workspace-dependencies', 'disabled'), {}).value, false, 'a tool with no payload behind it would be offered to the model');
   const alwaysBundled = new Map(rows);
   replace('skill-office', pythonLine, "pythonEnvironment: 'workspace-dependencies'")(alwaysBundled);
   assert.equal(alwaysBundled.get('skill-office').at(-1), "pythonEnvironment: 'workspace-dependencies'", 'the Office skills would send the model to a tool that is not there');
+  const copiedOnWindows = new Map(rows);
+  replace('workspace-dependencies', rootLine, "root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')")(copiedOnWindows);
+  assert.deepEqual(evaluate(expressionOf(copiedOnWindows, 'workspace-dependencies', 'root'), PAYLOAD, 'win32'), INSTALLED_ROOT, 'every first call on Windows would write the whole payload a second time');
+  const inPlaceEverywhere = new Map(rows);
+  replace('workspace-dependencies', rootLine, 'root: !!js undefined')(inPlaceEverywhere);
+  assert.deepEqual(evaluate(expressionOf(inPlaceEverywhere, 'workspace-dependencies', 'root'), PAYLOAD, 'darwin'), IN_PLACE_ROOT, 'an app bundle would be written into by the interpreters it carries');
 });
 
 test('the base bundle mounts universal account, keychain, policy, and brand rows without optional plugins', async () => {

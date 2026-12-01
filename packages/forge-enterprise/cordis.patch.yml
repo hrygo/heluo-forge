@@ -40,14 +40,16 @@
 # 交出它的位置。上游自己把这两行只对名为 desktop 的 profile 打开；这里只去掉 profile 名这一条限制，
 # 其余语义与上游一致——没有该变量时工具行保持停用、Office 技能照旧指向用户自己的 Python，
 # 所以终端 CLI 与不带载荷的环境不受影响。两行都带 name 守卫：上游更换实现包时补丁警告跳过，
-# 而不是命中一个恰好同 id 的别的行。sdk profile 里由 @deepseek-ai/dsh-sdk-app 插入的同名行同样被命中，
-# 差别只在多了 root：载荷首次被调用时复制到 Harness home，而不是原地使用。
+# 而不是命中一个恰好同 id 的别的行。sdk profile 里由 @deepseek-ai/dsh-sdk-app 插入的同名行同样被命中。
+# `root` 按平台取值。Windows 不设：工具在桌面壳交出的位置上原地使用载荷，不复制——按用户安装的目录
+# 用户可写，首次调用也就不必把整个载荷再写一遍。macOS 与 Linux 设为 Harness home 下的目录：载荷首次
+# 被调用时复制过去，因为 .app 包与 deb 的安装目录不该被运行中的解释器写入。
 - id: workspace-dependencies
   name: '@deepseek-ai/dsh-tool-workspace-dependencies'
   disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
   config:
     source: !!js process.env.DSH_PRIMARY_RUNTIME
-    root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')
+    root: !!js "process.platform === 'win32' ? undefined : dshHomePath('dsh-runtimes', 'dsh-primary-runtime')"
 
 - id: skill-office
   name: '@deepseek-ai/dsh-skill-office'

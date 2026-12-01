@@ -20,7 +20,10 @@
  *     agreement when pinned;
  *   - the closure keeps one Office engine, the one the kit declares for the
  *     target (WASM where it declares none); a declared engine missing from the
- *     closure is refused;
+ *     closure is refused, and what a conversion never reads of the engine kept
+ *     is left out, with a file naming where its source is published;
+ *   - licence and notice documents are not staged, wherever in the closure
+ *     they lie;
  *   - the tray icon must match the brand manifest ledger;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
@@ -37,7 +40,8 @@ import { fileURLToPath } from 'node:url';
 
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const TRAY_ICON_SOURCE = 'sizes/app-icon-256.png';
@@ -403,6 +407,100 @@ export function pruneRedundantOfficeEngine(rootNodeModules, target = defaultStag
   return { engine, removed: removed.sort() };
 }
 
+/** Native engines, as the kit names them; the WASM engine is laid out its own way and is not this rule's. */
+const NATIVE_ENGINE = /^libreoffice-kit-(?:darwin|win32|linux)-[^/]+$/u;
+/**
+ * Under `program/share` of an engine that carries that directory — the
+ * Windows one does, the macOS bundle does not: what the interface reads and a
+ * conversion never does — menu and toolbar definitions, the setup wizard,
+ * themes, palettes, the iOS theme definitions, the classification policies,
+ * the Glade and label templates, and the number-to-text functions of Calc.
+ * What shapes a converted document is
+ * left alone, under the same directory: the Word compatibility fingerprints,
+ * the registry, the language tags, the filters, the DTDs, the fonts.
+ */
+const OFFICE_SHARE_PRUNED = Object.freeze(['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels', 'numbertext']);
+
+/** Whether `path` is a directory and nothing else. */
+function isDirectory(path) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * Leave out of the Office engine the closure keeps what a conversion never
+ * reads: the sources the kit publishes beside the binaries, and the interface's
+ * own data under `program/share` where the engine has that directory.
+ *
+ * Fail-closed. `sources` has to be a directory of the engine, and a listed
+ * directory under `program/share` a directory of any engine that has
+ * `program/share` at all: one that is missing says the kit was laid out
+ * another way, and nothing is removed. An engine laid out without
+ * `program/share` — the macOS bundle — has only its sources removed. Where the
+ * sources went is written into the package (`officeEngineSourceNotice`).
+ *
+ * @param {string} rootNodeModules the closure's `node_modules`
+ * @param {string} [target] the staging target; nothing is decided without one
+ * @returns {{engine: string, version: string|null, removed: Array<{path: string, files: number, bytes: number}>}|null}
+ *   what was removed, by path under the engine; null without a target, without exactly one native engine
+ * @throws {StageError} `STAGE_LAYOUT_INVALID` when the engine is not laid out as the lists describe
+ */
+export function pruneOfficeEngineData(rootNodeModules, target = defaultStagingTarget()) {
+  const rule = target === undefined ? undefined : PREBUILD_RULES[target];
+  const root = resolve(rootNodeModules);
+  if (rule === undefined || !existsSync(root)) return null;
+  const scope = join(root, FIRST_PARTY_SCOPE);
+  if (!isDirectory(scope)) return null;
+  const engines = readdirSync(scope).filter((name) => NATIVE_ENGINE.test(name)).sort();
+  // None is left — the target converts with the WASM engine, or there is no kit — or more than one, which says the
+  // redundant engines were not pruned first. Either way nothing is decided here.
+  if (engines.length !== 1) return null;
+  const engine = engines[0];
+  const directory = join(scope, engine);
+  const sources = join(directory, 'sources');
+  if (!isDirectory(sources)) {
+    fail('STAGE_LAYOUT_INVALID', `${FIRST_PARTY_SCOPE}/${engine} carries no sources/ directory: the kit was laid out another way, and what a conversion never reads is no longer known`);
+  }
+  const share = join(directory, 'program', 'share');
+  const hasShare = isDirectory(share);
+  if (existsSync(share) && !hasShare) {
+    fail('STAGE_LAYOUT_INVALID', `${FIRST_PARTY_SCOPE}/${engine} carries a program/share that is not a directory`);
+  }
+  const listed = OFFICE_SHARE_PRUNED.map((path) => ({ path: `program/share/${path}`, directory: join(share, ...path.split('/')) }));
+  if (hasShare) {
+    const unfit = listed.find(({ directory: path }) => !isDirectory(path));
+    if (unfit !== undefined) {
+      fail('STAGE_LAYOUT_INVALID', `${FIRST_PARTY_SCOPE}/${engine} carries no ${unfit.path} directory: the kit was laid out another way, and what a conversion never reads is no longer known`);
+    }
+  }
+  const removed = [{ path: 'sources', ...measurePackageTree(sources) }, ...(hasShare ? listed.map(({ path, directory: at }) => ({ path, ...measurePackageTree(at) })) : [])];
+  rmSync(sources, { recursive: true, force: true });
+  if (hasShare) {
+    for (const { directory: at } of listed) rmSync(at, { recursive: true, force: true });
+  }
+  return { engine, version: readPackageManifest(directory)?.version ?? null, removed };
+}
+
+/**
+ * What the package says of the Office engine's source, for whoever has to
+ * obtain it: the engine is published with it, and the package names the package.
+ *
+ * @param {{engine: string, version: string|null}} engine what the closure keeps
+ * @returns {string} the text of `THIRD-PARTY-SOURCES.txt`
+ */
+export function officeEngineSourceNotice({ engine, version }) {
+  return [
+    'Source code of the Office engine',
+    '',
+    `@deepseek-ai/${engine}${version === null ? '' : `@${version}`}`,
+    '',
+    'The engine is LibreOffice with the changes its publisher made for it. Its source,',
+    'those changes included, is published in the npm package of this name and version',
+    'under sources/ (core-changes.patch, engine/, packages/, scripts/). This package',
+    'leaves that directory out and names the package instead.',
+    '',
+  ].join('\n');
+}
+
 /**
  * Whether a package declares dependencies of its own, which it resolves from
  * where it lies. A manifest that cannot be read counts as declaring them: a
@@ -572,7 +670,9 @@ function verifiedArtifact(tgz, entry, label) {
 /**
  * Install the verified artifact with its dependency closure under
  * `<resources>/dsh/node_modules`, prune foreign-platform prebuilds, leave one
- * Office engine, and deduplicate identical nested copies.
+ * Office engine and what a conversion never reads of it, deduplicate identical
+ * nested copies, and leave the licence and notice documents out. The record
+ * keeps what each step took.
  */
 function installDshClosure(tgz, destination, { installer, deduper, target } = {}) {
   mkdirSync(destination, { recursive: true });
@@ -583,9 +683,17 @@ function installDshClosure(tgz, destination, { installer, deduper, target } = {}
   const rootModules = join(destination, 'node_modules');
   const prunedPrebuilds = pruneForeignPrebuilds(rootModules, target);
   const prunedOfficeEngine = pruneRedundantOfficeEngine(rootModules, target);
+  const prunedOfficeData = pruneOfficeEngineData(rootModules, target);
   const runDedupe = deduper ?? dedupeDshClosure;
   const deduped = runDedupe(rootModules) ?? { removedPackages: 0, hoistedPackages: 0 };
-  return { ...deduped, prunedPrebuilds, prunedOfficeEngine };
+  const prunedLicences = pruneLicenceDocuments(destination);
+  return {
+    ...deduped,
+    prunedPrebuilds,
+    prunedOfficeEngine,
+    prunedOfficeData,
+    prunedLicences: { files: prunedLicences.files, bytes: prunedLicences.bytes, examples: prunedLicences.examples },
+  };
 }
 
 /**
@@ -665,6 +773,13 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       assets = ASSETS_DIR;
     }
 
+    // The engine's sources were left out: the package says where they are published instead.
+    let sourceNotice = null;
+    if (closureResult.prunedOfficeData?.removed.length > 0) {
+      sourceNotice = officeEngineSourceNotice(closureResult.prunedOfficeData);
+      writeFileSync(join(resources, ...THIRD_PARTY_SOURCES_PARTS), sourceNotice);
+    }
+
     const record = {
       schema: 'heluo-desktop-staging/1',
       target: resolvedTarget ?? null,
@@ -678,6 +793,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         sharedDependencies: closureResult.sharedDependencies ?? [],
         prunedPrebuilds: closureResult.prunedPrebuilds,
         prunedOfficeEngine: closureResult.prunedOfficeEngine,
+        prunedOfficeData: closureResult.prunedOfficeData,
+        prunedLicences: closureResult.prunedLicences,
         files: closure.files,
         bytes: closure.bytes,
         digest: closure.digest,
@@ -685,6 +802,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       },
       tray: { source: TRAY_ICON_SOURCE, bytes: trayBytes.length, sha256: sha256Hex(trayBytes) },
       statusPage: { source: STATUS_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...STATUS_PAGE_PARTS)).length },
+      // Where the source of the Office engine is published: written when the staging left the engine's sources out.
+      thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       assets,
       layout: { dshEntry: DSH_ENTRY_PARTS.join('/'), trayIcon: TRAY_ICON_PARTS.join('/') },
     };

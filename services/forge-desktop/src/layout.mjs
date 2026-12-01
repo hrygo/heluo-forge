@@ -65,3 +65,11 @@ export const ASSETS_DIR = 'enterprise-assets';
 
 /** The shell's own setup page, resources-relative: no preload, no links, no values. */
 export const STATUS_PAGE_PARTS = ['brand', 'status.html'];
+
+/**
+ * Where the source of the Office engine is published, resources-relative: the
+ * staging leaves the engine's sources out of the package, and this file names
+ * the package that carries them. Nothing in the app reads it; it is for whoever
+ * obtains the source.
+ */
+export const THIRD_PARTY_SOURCES_PARTS = ['THIRD-PARTY-SOURCES.txt'];

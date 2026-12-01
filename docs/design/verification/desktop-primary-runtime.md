@@ -4,10 +4,10 @@
 
 **实现边界**：
 
-- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库），清单里的每个路径都是目录才删，缺一个或有一个不是目录即拒绝暂存、一个都不删；其他目标按上游布局原样暂存。
-- 两行覆盖位于 `packages/forge-enterprise/cordis.patch.yml`：按 id 命中上游的 `workspace-dependencies` 与 `skill-office`，带 `name` 守卫，只在 `DSH_PRIMARY_RUNTIME` 有值时生效。
+- 载荷由 `scripts/stage-primary-runtime.mjs` 组装，输入是 `services/forge-desktop/primary-runtime-lock.json` 里逐字节钉住的上游锁：Node.js、CPython、13 个 wheel 与 `runtime-lock.json` 已锁定的同一个 pnpm 制品，每个归档按 SHA-256 核对，布局取自暂存好的 dsh 闭包里上游自己导出的函数。`--verify-lock` 把钉住的锁与上游为当前 dsh 版本发布的文件比对。zip 读取（`scripts/lib/zip-archive.mjs`）不依赖外部解压工具，逐成员校验 CRC-32。Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库），清单里的每个路径都是目录才删，缺一个或有一个不是目录即拒绝暂存、一个都不删；`DLLs/` 里的 12 个文件（CPython 自带的测试扩展与 Tcl/Tk 运行库）同理；其他目标按上游布局原样暂存。`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档（`scripts/lib/primary-runtime-stdlib-archive.py`），只在构建机自己的目标上执行，`release-bundle` 的 Windows 任务传入。许可与声明文件不随包（`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档）：两个暂存器在暂存阶段删除 dsh 闭包与载荷里的许可文档，wheel 的 RECORD 同步。
+- 两行覆盖位于 `packages/forge-enterprise/cordis.patch.yml`：按 id 命中上游的 `workspace-dependencies` 与 `skill-office`，带 `name` 守卫，只在 `DSH_PRIMARY_RUNTIME` 有值时生效；`root` 按平台取值，Windows 不设（原地使用载荷），macOS 与 Linux 为 Harness home 下的 `dsh-runtimes/dsh-primary-runtime`（首次调用时复制）。
 - 壳只交出位置：`layout.mjs` 的两个常量、`src/primary-runtime.mjs` 的校验、`shell-env.mjs` 对继承环境里同名变量的剥离、`main.mjs` 合并环境后的一处写入。载荷缺失、清单不可读或不是为本机构建时拒绝启动。
-- 打包与流水线：内置运行时所在的目录原样随包；`release-bundle` 的两个桌面任务先核对台账与上游一致，再在 dsh 闭包之后、打包之前暂存载荷。
+- 打包与流水线：内置运行时所在的目录随包（许可文档除外）；`release-bundle` 的四个桌面任务先核对台账与上游一致，再在 dsh 闭包之后、打包之前暂存载荷；`afterPack` 在核对归档之后拒绝暂存树里的许可残留，并清掉 Electron 自己的两份许可文件。dsh 闭包的暂存另从留下的 Office 引擎里去掉 `sources/` 与 Windows 布局下 `program/share` 的界面数据，并写出 `THIRD-PARTY-SOURCES.txt`。
 - 运行层核对由 `scripts/probe/run-primary-runtime-probe.mjs` 承担，见 [探针说明](../../../scripts/probe/README.md)：`--resources` 对暂存目录核对，`--app` 对打出来的应用包核对。
 - 不在范围内：Windows 与 Linux 上的构建与运行；安装包签名与公证；首启安装器的界面流程；包操作改用载荷里的 Node.js 与 pnpm。
 
@@ -37,11 +37,11 @@
 | 运行期代理 | macOS 载荷的副本删去对应目录（`tkinter`、`idlelib`、`lib2to3`、`turtledemo`、`include` 与 Tcl/Tk，共 619 个文件）后，载荷自己的 Python 跑同一份冒烟脚本通过，对照组也通过 |
 | 未验 | Windows 上的真实暂存、安装与 Office 文档转换。CI 的 Windows 任务运行载荷冒烟，冒烟新增一项核对被裁的目录确已不在；`primary-runtime` 的文件数按 CI v0.1.21 的基线应由 6,126 降到约 4,412，以本分支的 CI 产物为准 |
 
-**随包第三方组件与许可（代拟，待项目负责人确认）**：下表的 Python 发行包许可取自上游为同一 dsh 版本生成的第三方声明，并逐项核对了载荷内各 wheel 的元数据。
+**随包第三方组件与许可**：下表的 Python 发行包许可取自上游为同一 dsh 版本生成的第三方声明，并逐项核对了载荷内各 wheel 的元数据。许可文本一栏记的是各制品原本携带的情况；自 2026-12-01 起安装包不附带任何许可与声明文件（见本节末）。
 
-| 组件 | 版本 | 许可 | 载荷内的许可文本 |
+| 组件 | 版本 | 许可 | 制品携带的许可文本 |
 |---|---|---|---|
-| Node.js | 24.21.0 | MIT，另有随包第三方组件声明 | 有（`dependencies/node/LICENSE`） |
+| Node.js | 24.21.0 | MIT，另有随包第三方组件声明 | 有（`LICENSE`） |
 | pnpm | 11.28.5 | MIT | 有 |
 | CPython（python-build-standalone 构建） | 3.12.14 | PSF-2.0 | **没有**：上游的独立发行归档不附带许可文本，载荷里也找不到 PSF 许可协议 |
 | numpy | 2.3.5 | BSD-3-Clause | 有 |
@@ -59,4 +59,25 @@
 | tzdata | 2025.2 | Apache-2.0 | 有 |
 | pip（随解释器） | 26.2.1 | MIT | 有 |
 
-需要裁决的一项：随企业安装包分发前是否补入 CPython 的 PSF 许可文本。另有一项与本记录无关的既有义务，属于 dsh 闭包而不属于本载荷：Office 转换引擎（LibreOffice Kit 各平台包）为 MPL-2.0，上游的第三方声明写明它不在宽松许可白名单内，接收方须能获得对应源码与声明。
+许可文本的去留由项目负责人于 2026-12-01 裁决：安装包不附带任何许可与声明文件，适用范围为 dsh 闭包与内置运行时里的全部组件（品牌与员工包按清单原样交付，不在此列）。裁决时已知其代价：上表各许可都要求 copies 附带许可文本与版权声明，包内没有它们，这一要求即未满足；第三方再分发许可的书面结论仍未出，对外分发的前提不变。Office 转换引擎（LibreOffice Kit 各平台包）为 MPL-2.0，上游的第三方声明写明它不在宽松许可白名单内，接收方须能获得对应源码：引擎的 `sources/` 目录不再随包，`resources/THIRD-PARTY-SOURCES.txt` 写明源码所在的 npm 包、版本与目录。
+
+**补充记录：安装包减项（许可与声明文件、Office 引擎、Windows 标准库归档、Windows 原地使用）**：2026-12-01，分支 `perf/desktop-payload-slim`（基于 `3a25d631`），取证于 macOS arm64，Node 24.21.0，宿主 Python 3.9.6；Windows 载荷未能在本机构建或运行。
+
+| 验证 | 结果 |
+|---|---|
+| 对 v0.1.23 Windows 包的只读清单 | zip 共 4,847 个文件、961.7 MiB。许可文档在 `app.asar` 内 625 个（一方包 368、第三方 257，1.32 MiB），归档之外 101 个（内置运行时 85、解包的 Office 引擎 14、Electron 自己的 2 个），其中 Electron 的两份占 19.5 MiB，其余 99 个共约 1.2 MiB。Office 引擎的 `sources/` 有 137 个文件，`program/share` 下只服务图形界面的十个目录有 410 个。标准库 `Lib/` 下有 695 个文件（522 个 `.py`、159 个 `.pyc`、14 个数据文件，15.6 MiB）。`DLLs/` 里有 12 个用不到的文件 |
+| 判定规则对真实文件名 | 磁盘上 105 个名字带许可字样的文件里规则判中 101 个，归档内 633 个里判中 625 个；没有判中的只有代码与构建产物——pip 内置 `packaging/licenses/` 下的模块与缓存、名字带 notice 的 `tsx`/`css`/`js` 源文件，以及链接器的延迟导入库 `win-delay-load.LICENSE`。核对中补上一类目录：`THIRD_PARTY_NOTICES` 下不带扩展名的声明文件 |
+| 标准库归档：同一解释器的对照实验 | 用本机暂存过的同一锁定版本解释器（mac-arm64 的 CPython 3.12.14）复制成四份：散装、归档加时间戳校验的字节码、归档加哈希校验的字节码、归档不带字节码。导入 84 个标准库模块：散装 55 ms，哈希校验 78 ms，时间戳校验在另一个时区 577 ms，不带字节码 558 ms；进程启动 8 ms 对 12 ms。归档在 UTC 下生成、在东八区下运行。两处做错时的表现：只把 `.py` 放进归档，`python -m venv` 失败（`ensurepip` 取不到包内的 wheel）；`.pyc` 放在 `__pycache__/` 下则从不被采用，每次导入都重新编译。22 项功能检查（traceback 源码行、`inspect.getsource`、`pdb`、`doctest`、`unittest`、多进程、`cProfile`、`pydoc`、建虚拟环境装 pip 等）与仓库的载荷冒烟在修正后的三份上全部通过 |
+| 载荷冒烟在打包后的真实载荷上 | macOS arm64，CPython 3.12.14：把本机暂存过的 mac-arm64 载荷复制一份，经 `packStdlibArchive` 打包（685 个源文件、45 个数据文件、685 个字节码，10.2 MB），整份冒烟通过，8 秒——包括从归档建虚拟环境并装 pip、读写三种 Office 文档，以及归档检查在东八区与 UTC 下的结果。反向：把归档换成按时间戳校验的字节码后，冒烟在头部标志检查处拒绝；解释器自己对此的表现是 `import json, argparse` 就有 46 个模块的字节码被判失效并重新编译，哈希归档为 0。冒烟脚本第一版断言的 `-v` 输出标记写错了（归档里的导入只打印找到器是 zipimporter，没有 `loaded from Zip` 一句），由这次真实运行改正 |
+| 离线用例 | 载荷暂存 34、dsh 暂存 13、安装器与归档及契约 36、企业包 20，全部通过。标准库打包由宿主的 Python 真实执行：两次打包字节一致，另一时区下导入零编译，时间戳校验的字节码每次导入重新编译；归档读回与打包器所报不符时不撤散装文件；解释器说不出归档位置、说在载荷之外或载荷里已有归档时不打包。对实现做了 29 处有效变异，各有用例失败（每轮先确认基线全绿）：许可规则五处（不认以所依许可命名的文件、去掉只认文档的限制、暂存不删、RECORD 不同步、许可文件算进包）、归档检查四处（接受时间戳校验的字节码、不比魔数、不按打包器所报核对、先撤文件后核对）、打包器八处（被校验的哈希、字节码里嵌入构建目录、字节码不放在模块旁、只打包模块不带数据文件、自带缓存进归档、归档记录打包时刻、`site-packages` 进归档、无模块的目录进归档）、暂存七处（清单里的文件缺失不拒、不删散装缓存、不删空目录、非本机目标不拒、载荷之外的归档照收、已有的归档被覆盖、记录不写归档）、Office 引擎三处（删前不核对、`sources/` 留下、转换依赖的目录也裁）、afterPack 不删 Electron 的许可文件、源码说明不写版本 |
+| afterPack | Electron 自己的两份许可文件删除并计数；暂存树里留有许可文档时两个平台的构建都失败，且一个文件都不先动；品牌、员工包与名字像许可的代码不在此列 |
+| Office 引擎 | Windows 布局的引擎去掉 `sources/` 与十个目录后，转换依赖的目录与 `program/program` 原样保留；缺 `sources/`、缺清单里的任一目录，或 `program/share` 不是目录，都拒绝且一个都不删；macOS 布局的引擎只去 `sources/`；WASM 引擎与原生引擎不止一个时不动。说明文件写出引擎的包名、版本与 `sources/` 目录 |
+| 企业补丁层 | `root` 的表达式在 win32 上不求 `dshHomePath`、取值为空，在 darwin 与 linux 上取 Harness home 下的目录；把它改回无条件安装或无条件原地使用的两种变体都被用例识别。探针按所在平台核对对应的一种 |
+| 流水线契约 | Windows 桌面任务的载荷暂存带 `--stdlib-archive`，其余三个桌面任务不带；去掉它或给 macOS 任务加上都被识别 |
+
+**未验**：
+
+- Windows 上 `python.exe` 同目录的 `python312.zip` 是否在 `sys.path` 首位（依据 CPython 3.12 的路径计算源码）、由它建的虚拟环境能否找到归档、冒烟里东八区与 UTC 下的导入检查。CI 的 Windows 任务在原生运行器上暂存并运行冒烟时才见分晓。
+- Windows 上原地使用的真机表现：首次调用返回的路径、Harness home 下不再有副本、agent 正运行安装目录里的脚本时升级应用；此前版本复制到 `$DSH_HOME/dsh-runtimes/` 的旧副本不会被清理。
+- Office 引擎去掉 `sources/` 与十个界面数据目录后的文档转换结果，没有逐项比对；`numbertext` 是其中唯一带运行期函数的目录。
+- 许可与声明文件不随包之后，第三方再分发许可的书面结论。

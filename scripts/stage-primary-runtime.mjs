@@ -8,7 +8,7 @@
  * payload for one target and puts it where the shell hands it to dsh:
  *
  *   <output>/primary-runtime/runtime.json                 what upstream's tool validates
- *   <output>/primary-runtime/dependencies/node/bin/node   the interpreter and its license, nothing else
+ *   <output>/primary-runtime/dependencies/node/bin/node   the interpreter, nothing else
  *   <output>/primary-runtime/dependencies/pnpm/           the locked npm archive, other targets' native packages removed
  *   <output>/primary-runtime/dependencies/python/         the standalone CPython with the wheels unpacked into it
  *
@@ -24,20 +24,29 @@
  *     is laid out the way the locked dsh reads it;
  *   - on Windows, what the interpreter carries but nothing in the payload runs
  *     is left out (the Tcl/Tk toolkit with tkinter, IDLE and the turtle demo,
- *     lib2to3, the headers and import libraries); a listed directory the
- *     archive does not carry stops the staging;
+ *     lib2to3, the headers and import libraries, and the extension modules of
+ *     CPython's own test suite); a listed directory or file the archive does
+ *     not carry stops the staging;
+ *   - licence and notice documents are not staged, wherever in the payload
+ *     they lie, and the wheels' RECORDs say so;
+ *   - with `--stdlib-archive`, and only for the build machine's own platform
+ *     and architecture, the standard library's pure Python is packed into the
+ *     one archive the interpreter names first on `sys.path`: whole packages,
+ *     each module with hash-checked bytecode beside it. The archive is read
+ *     back and held to what the packer says it packed before a loose file goes;
  *   - a payload built for the build machine's own platform and architecture
  *     runs before the staging is reported: its Python imports the Office
  *     libraries and writes and reads back a document of each kind, `pip check`
- *     passes, Node reports the locked version and pnpm starts. A payload that
- *     fails is removed again, and one built for another target is reported as
- *     not run.
+ *     passes, a virtual environment carries pip, the standard library archive
+ *     is where the imports come from with bytecode no time zone finds stale,
+ *     Node reports the locked version and pnpm starts. A payload that fails is
+ *     removed again, and one built for another target is reported as not run.
  *
  * 用法：
  *   node scripts/stage-primary-runtime.mjs --target <mac-arm64|mac-x64|win-x64|linux-x64|linux-arm64> \
  *     --output <resources dir> --pnpm-tgz <path.tgz> --dsh-modules <resources/dsh/node_modules> \
  *     [--version <carrier version>] [--cache <dir>] [--lock <ledger>] [--runtime-lock <runtime-lock.json>] \
- *     [--record <path>] [--json]
+ *     [--record <path>] [--stdlib-archive] [--json]
  *   node scripts/stage-primary-runtime.mjs --verify-lock [--lock <ledger>] [--json]
  */
 import { createHash } from 'node:crypto';
@@ -51,12 +60,13 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { readDshVersion } from './lib/dsh-version.mjs';
@@ -70,11 +80,13 @@ import {
   payloadDigest,
   PrimaryRuntimeError,
   readPinnedLock,
+  retainRecordFiles,
   retainRecordRows,
   TARGETS,
   upstreamLockUrl,
   wheelEntryProblem,
 } from './lib/primary-runtime.mjs';
+import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { readZipEntries, ZipError } from './lib/zip-archive.mjs';
 import { unpackPnpm } from './stage-desktop-payload.mjs';
 import { PRIMARY_RUNTIME_DIR } from '../services/forge-desktop/src/layout.mjs';
@@ -83,6 +95,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_LOCK = join('services', 'forge-desktop', 'primary-runtime-lock.json');
 const DEFAULT_RUNTIME_LOCK = join('services', 'forge-desktop', 'runtime-lock.json');
 const SMOKE_SCRIPT = join(HERE, 'lib', 'primary-runtime-smoke.py');
+const STDLIB_ARCHIVE_SCRIPT = join(HERE, 'lib', 'primary-runtime-stdlib-archive.py');
 
 /** The upstream package whose exported helpers define and copy the payload. */
 const HELPER_PACKAGE = 'dsh-tool-workspace-dependencies';
@@ -103,12 +116,40 @@ const PRUNED_DISTRIBUTIONS = ['numpy', 'pandas'];
 const PYTHON_PRUNED_WINDOWS_DIRS = Object.freeze(['tcl', 'include', 'libs', 'Lib/idlelib', 'Lib/lib2to3', 'Lib/turtledemo', 'Lib/tkinter']);
 
 /**
+ * What else the Windows interpreter carries and nothing in the payload runs,
+ * as single files: the extension modules of CPython's own test suite, and the
+ * Tcl/Tk runtime with its bridge, which has nothing left to serve once
+ * `Lib/tkinter` is gone.
+ */
+const PYTHON_PRUNED_WINDOWS_FILES = Object.freeze([
+  'DLLs/_ctypes_test.pyd',
+  'DLLs/_testbuffer.pyd',
+  'DLLs/_testcapi.pyd',
+  'DLLs/_testclinic.pyd',
+  'DLLs/_testconsole.pyd',
+  'DLLs/_testimportmultiple.pyd',
+  'DLLs/_testinternalcapi.pyd',
+  'DLLs/_testmultiphase.pyd',
+  'DLLs/_testsinglephase.pyd',
+  'DLLs/_tkinter.pyd',
+  'DLLs/tcl86t.dll',
+  'DLLs/tk86t.dll',
+]);
+
+/**
  * Extensions under Windows `site-packages` that nothing in the payload reads at
  * runtime: C/C++ headers, PEP 561 type stubs, Windows import libraries, and
  * Cython declarations/sources.
  */
 const PRUNED_SITE_PACKAGE_EXTENSIONS = new Set(['.h', '.hpp', '.pyi', '.lib', '.pxd', '.pxi', '.pyx']);
-const LICENSE_PREFIXES = ['license', 'licence', 'notice', 'copying'];
+
+/** What the interpreter is asked for the place it looks for its standard library archive: the first such name on `sys.path`. */
+const STDLIB_ARCHIVE_LOCATION = 'import os, sys; print(next((entry for entry in sys.path if os.path.basename(entry).startswith("python") and entry.endswith(".zip")), ""))';
+/** A bytecode file's header: the interpreter's magic number, then the flags as a 32-bit little-endian word. */
+const BYTECODE_HEADER = 16;
+const BYTECODE_HEADER_BYTES = 4;
+const HASH_BASED = 0b01;
+const HASH_CHECKED = 0b10;
 
 const DOWNLOAD_ATTEMPTS = 4;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
@@ -152,6 +193,7 @@ export function parseArguments(argv) {
     lock: undefined,
     runtimeLock: undefined,
     record: undefined,
+    stdlibArchive: false,
     json: false,
   };
   const valued = new Map([
@@ -179,6 +221,10 @@ export function parseArguments(argv) {
       options.json = true;
       continue;
     }
+    if (argument === '--stdlib-archive') {
+      options.stdlibArchive = true;
+      continue;
+    }
     if (argument === '--verify-lock') {
       options.mode = 'verify-lock';
       continue;
@@ -189,6 +235,7 @@ export function parseArguments(argv) {
     for (const flag of staging) {
       if (options[valued.get(flag)] !== undefined) fail('BAD_ARGUMENT', `${flag} stages a payload and cannot accompany --verify-lock`);
     }
+    if (options.stdlibArchive) fail('BAD_ARGUMENT', '--stdlib-archive stages a payload and cannot accompany --verify-lock');
     return options;
   }
   for (const flag of ['--target', '--output', '--pnpm-tgz', '--dsh-modules']) {
@@ -340,21 +387,22 @@ function tarExtract(file, name, destination, members) {
 /**
  * The standalone interpreter under `dependencies/node`: upstream's payload
  * carries `bin/node` (`bin/node.exe` on Windows, unpacked from the zip root
- * where official Windows Node.js archives place `node.exe`) and the license,
- * never the npm, headers or documentation a Node.js distribution also holds.
+ * where official Windows Node.js archives place `node.exe`) and nothing else of
+ * a Node.js distribution — neither its npm, headers or documentation, nor its
+ * licence, which the package does not carry.
  */
 function stageNode(archive, dependencies, platform) {
   const root = archive.name.replace(/\.(?:zip|tar\.gz)$/u, '');
   const executable = platform === 'win32' ? 'node.exe' : 'node';
   const archiveExecutable = platform === 'win32' ? `${root}/${executable}` : `${root}/bin/${executable}`;
-  const members = [archiveExecutable, `${root}/LICENSE`];
+  const members = [archiveExecutable];
   const node = join(dependencies, 'node');
   mkdirSync(join(node, 'bin'), { recursive: true });
   // Reserved the way upstream reserves it: the directory the tool reports for bundled Node packages.
   mkdirSync(join(node, 'node_modules'), { recursive: true });
   writeFileSync(join(node, 'node_modules', 'README.txt'), 'Reserved for bundled Node packages. pnpm uses its default installation directories.\n');
 
-  const placed = [join(node, 'bin', executable), join(node, 'LICENSE')];
+  const placed = [join(node, 'bin', executable)];
   if (archive.name.endsWith('.zip')) {
     let entries;
     try {
@@ -468,37 +516,42 @@ function isDirectory(path) {
   return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
+/** Whether `path` is a regular file and nothing else: absent, a directory and a link all answer no. */
+function isRegularFile(path) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+}
+
 /**
  * Leave what the Windows interpreter carries but nothing in the payload runs
- * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS`). Every listed path is
- * checked to be a directory before any is removed: one that is missing, or is
- * a file or a link, means the list describes another archive, and staging
- * stops instead of shipping a payload nobody described. A link is not a
- * directory here: removing it would leave the tree it points to, which the
- * record would count as removed.
+ * out of the staged Python (`PYTHON_PRUNED_WINDOWS_DIRS` and
+ * `PYTHON_PRUNED_WINDOWS_FILES`). Every listed path is checked to be what its
+ * list says before any is removed: one that is missing, or is something else,
+ * means the lists describe another archive, and staging stops instead of
+ * shipping a payload nobody described. A link is neither: removing it would
+ * leave the tree it points to, which the record would count as removed.
  *
  * @param {string} python the staged interpreter's directory, `dependencies/python`
  * @param {string} platform the payload's platform, `process.platform` of the target
- * @returns {Array<{path: string, files: number, bytes: number}>} what was removed, in the list's order
- * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed path is not a directory
+ * @returns {Array<{path: string, files: number, bytes: number}>} what was removed, in the lists' order
+ * @throws {RuntimeStageError} `ARCHIVE_LAYOUT_INVALID` when the platform is Windows and a listed path is not what its list says
  */
 export function prunePythonRuntime(python, platform = process.platform) {
   if (platform !== 'win32') return [];
-  const directories = PYTHON_PRUNED_WINDOWS_DIRS.map((path) => ({ path, directory: join(python, ...path.split('/')) }));
-  const unfit = directories.find(({ directory }) => !isDirectory(directory));
+  const at = (path) => join(python, ...path.split('/'));
+  const listed = [
+    ...PYTHON_PRUNED_WINDOWS_DIRS.map((path) => ({ path, kind: 'directory' })),
+    ...PYTHON_PRUNED_WINDOWS_FILES.map((path) => ({ path, kind: 'file' })),
+  ];
+  const unfit = listed.find(({ path, kind }) => (kind === 'directory' ? isDirectory(at(path)) : isRegularFile(at(path))) === false);
   if (unfit !== undefined) {
-    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${unfit.path} directory: the list of what is left out of the Windows payload describes another archive`);
+    fail('ARCHIVE_LAYOUT_INVALID', `the python archive carries no python/${unfit.path} ${unfit.kind}: the list of what is left out of the Windows payload describes another archive`);
   }
-  return directories.map(({ path, directory }) => {
-    const { fileCount, bytes } = measure(directory);
-    rmSync(directory, { recursive: true, force: true });
-    return { path, files: fileCount, bytes };
+  return listed.map(({ path, kind }) => {
+    const target = at(path);
+    const measured = kind === 'directory' ? measure(target) : { fileCount: 1, bytes: statSync(target).size };
+    rmSync(target, { recursive: true, force: true });
+    return { path, files: measured.fileCount, bytes: measured.bytes };
   });
-}
-
-function isLicenseFile(name) {
-  const lower = name.toLowerCase();
-  return LICENSE_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
 function fileExtension(name) {
@@ -529,8 +582,7 @@ export function pruneSitePackagesDevFiles(sitePackages, platform = process.platf
         walk(full);
         continue;
       }
-      if (!entry.isFile() || isLicenseFile(entry.name)) continue;
-      if (!PRUNED_SITE_PACKAGE_EXTENSIONS.has(fileExtension(entry.name))) continue;
+      if (!entry.isFile() || !PRUNED_SITE_PACKAGE_EXTENSIONS.has(fileExtension(entry.name))) continue;
       bytes += statSync(full).size;
       files += 1;
       rmSync(full);
@@ -539,19 +591,163 @@ export function pruneSitePackagesDevFiles(sitePackages, platform = process.platf
   };
   walk(sitePackages);
 
-  if (removedPaths.size > 0) {
-    for (const entry of readdirSync(sitePackages, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !entry.name.endsWith('.dist-info')) continue;
-      const record = join(sitePackages, entry.name, 'RECORD');
-      if (!existsSync(record)) continue;
-      const rows = parseRecord(readFileSync(record, 'utf8'));
-      const retained = rows.filter(([path]) => !removedPaths.has(path));
-      if (retained.length !== rows.length) {
-        writeFileSync(record, formatRecord(retained));
-      }
+  rewriteRecords(sitePackages, removedPaths);
+  return { files, bytes };
+}
+
+/**
+ * Take out of every wheel's RECORD the rows that name a removed file, and
+ * write back the ones that changed. Both a row's path and `removed` are
+ * counted from `site-packages`; a row is dropped when its path is one of them.
+ *
+ * @param {string} sitePackages path to `site-packages`
+ * @param {Iterable<string>} removed paths from `site-packages`
+ * @returns {number} the RECORDs rewritten
+ */
+function rewriteRecords(sitePackages, removed) {
+  const gone = [...removed];
+  if (gone.length === 0) return 0;
+  let rewritten = 0;
+  for (const entry of readdirSync(sitePackages, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.endsWith('.dist-info')) continue;
+    const record = join(sitePackages, entry.name, 'RECORD');
+    if (!existsSync(record)) continue;
+    const rows = parseRecord(readFileSync(record, 'utf8'));
+    const retained = retainRecordFiles(rows, gone);
+    if (retained.length === rows.length) continue;
+    writeFileSync(record, formatRecord(retained));
+    rewritten += 1;
+  }
+  return rewritten;
+}
+
+/**
+ * Hold the packed standard library to what the packer says it packed.
+ *
+ * The archive is read back whole, every member to its CRC-32. Each module has
+ * its bytecode beside it under its own name, where `zipimport` looks; each
+ * bytecode file is the interpreter's — its magic number — and is validated by
+ * the source's hash and not by a timestamp, which another time zone finds
+ * stale. A mismatch refuses: nothing is removed from the payload on the
+ * strength of an archive that was not read.
+ *
+ * @param {Buffer} bytes the archive
+ * @param {{magic: string, entries: string[]}} packed what the packer reported
+ * @returns {{entries: number, bytecode: number}}
+ * @throws {RuntimeStageError} `ARCHIVE_INVALID` or `ARCHIVE_UNSUPPORTED` when the archive cannot be read,
+ *   `STDLIB_ARCHIVE_INVALID` when it is not what the packer reported
+ */
+export function verifyStdlibArchive(bytes, packed) {
+  let entries;
+  try {
+    entries = readZipEntries(bytes, { withContent: true });
+  } catch (error) {
+    return fail(zipCode(error), `the standard library archive was not read back: ${error.message}`);
+  }
+  const listed = new Map(entries.map((entry) => [entry.path, entry]));
+  const names = new Set(packed.entries);
+  if (listed.size !== names.size || [...names].some((name) => !listed.has(name))) {
+    fail('STDLIB_ARCHIVE_INVALID', `the standard library archive holds ${listed.size} entries where the packer reported ${names.size}`);
+  }
+  const magic = Buffer.from(packed.magic, 'hex');
+  let bytecode = 0;
+  for (const [name, entry] of listed) {
+    if (!name.endsWith('.pyc')) continue;
+    bytecode += 1;
+    const header = entry.content.subarray(0, BYTECODE_HEADER);
+    if (header.length < BYTECODE_HEADER || !header.subarray(0, BYTECODE_HEADER_BYTES).equals(magic)) {
+      fail('STDLIB_ARCHIVE_INVALID', `${name} is not bytecode of the interpreter that packs the archive`);
+    }
+    const flags = header.readUInt32LE(BYTECODE_HEADER_BYTES);
+    if ((flags & HASH_CHECKED) !== 0 || (flags & HASH_BASED) === 0) {
+      fail('STDLIB_ARCHIVE_INVALID', `${name} is not validated by its source's hash: a timestamp goes stale in another time zone`);
+    }
+    if (!listed.has(name.slice(0, -1))) fail('STDLIB_ARCHIVE_INVALID', `${name} has no source beside it in the archive`);
+  }
+  return { entries: listed.size, bytecode };
+}
+
+/** What under the standard library is not the standard library's pure Python and keeps its bytecode caches. */
+const STDLIB_KEEPS = new Set(['site-packages', 'lib-dynload', 'DLLs']);
+
+/** Whether `directory`, counted from `stdlib`, lies in or under a directory the packing leaves alone. */
+const underKept = (directory, stdlib) => relative(stdlib, directory).split(sep).some((segment) => STDLIB_KEEPS.has(segment));
+
+/**
+ * Pack the standard library's pure Python into the archive the interpreter
+ * looks for first, and take the loose files out.
+ *
+ * The interpreter is asked where it looks (`sys.path`): the place is the
+ * interpreter's to say, not this script's to assume — on Windows the archive
+ * sits beside `python.exe`, elsewhere in the library's parent directory, and
+ * it has to be inside the payload's Python. Only once the archive was read
+ * back and held to what the packer reported are the loose files removed, with
+ * the bytecode caches left under the library and the directories the removal
+ * empties.
+ *
+ * @param {{python: string, stdlib: string, interpreter: string, scratch: string, run?: Function}} input
+ *   `python` is `dependencies/python`, `stdlib` the directory `site-packages` sits in, `interpreter` the Python
+ *   executable of the payload, `scratch` a directory the packer may write into; `run` is an injection point
+ *   for the offline tests
+ * @returns {{archive: string, entries: number, sources: number, bytecode: number, dataFiles: number, bytes: number, removed: number}}
+ * @throws {RuntimeStageError} `STDLIB_ARCHIVE_LOCATION_UNKNOWN` when the interpreter names no archive inside the payload
+ *   or the payload carries one already, `STDLIB_ARCHIVE_FAILED` when the packer did not run, and what
+ *   `verifyStdlibArchive` throws
+ */
+export function packStdlibArchive({ python, stdlib, interpreter, scratch, run = execFileSync }) {
+  if (typeof scratch !== 'string' || scratch === '') fail('BAD_ARGUMENT', 'the packer needs a scratch directory');
+  // The packer imports the standard library it is about to pack: its bytecode caches go to the scratch directory, not into the payload.
+  const execute = (args) => run(interpreter, ['-I', '-B', '-X', `pycache_prefix=${join(scratch, 'pycache')}`, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: SMOKE_TIMEOUT_MS }).trim();
+  let location;
+  try {
+    location = execute(['-c', STDLIB_ARCHIVE_LOCATION]);
+  } catch (error) {
+    return fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter did not say where it looks for its standard library archive: ${tail(error?.stderr ?? error?.message)}`);
+  }
+  if (location === '' || !isAbsolute(location)) {
+    fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter names no standard library archive on sys.path: it said ${JSON.stringify(location)}`);
+  }
+  const archive = resolve(location);
+  const home = resolve(python);
+  // Windows names a path with either case of its drive letter and of its letters: what is compared is one case.
+  const folded = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
+  if (!folded(archive).startsWith(`${folded(home)}${sep}`)) {
+    fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the interpreter looks for its standard library archive outside the payload's Python: ${archive}`);
+  }
+  if (existsSync(archive)) fail('STDLIB_ARCHIVE_LOCATION_UNKNOWN', `the payload already carries a standard library archive: ${archive}`);
+  let packed;
+  try {
+    packed = JSON.parse(execute([STDLIB_ARCHIVE_SCRIPT, resolve(stdlib), archive]));
+  } catch (error) {
+    return fail('STDLIB_ARCHIVE_FAILED', `the standard library was not packed: ${tail(error?.stderr ?? error?.message)}`);
+  }
+  const bytes = readFileSync(archive);
+  const verified = verifyStdlibArchive(bytes, packed);
+  // The archive is what the packer said: from here on the loose files go, and the count of what went is kept.
+  const library = resolve(stdlib);
+  const caches = [];
+  for (const entry of readdirSync(library, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name === '__pycache__' && !underKept(join(entry.parentPath, entry.name), library)) caches.push(join(entry.parentPath, entry.name));
+  }
+  let removed = packed.entries.length;
+  for (const name of packed.entries) rmSync(join(library, ...name.split('/')), { force: true });
+  for (const cache of caches) {
+    removed += measure(cache).fileCount;
+    rmSync(cache, { recursive: true, force: true });
+  }
+  // Deepest first, so that a directory left empty by its children goes too; the library itself and what is kept stay.
+  const directories = [];
+  for (const entry of readdirSync(library, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== '__pycache__' && !underKept(join(entry.parentPath, entry.name), library)) directories.push(join(entry.parentPath, entry.name));
+  }
+  for (const directory of directories.sort((left, right) => right.length - left.length)) {
+    try {
+      rmdirSync(directory);
+    } catch {
+      // Not empty: something the packing left alone is still in it.
     }
   }
-  return { files, bytes };
+  return { archive, entries: verified.entries, sources: packed.sources, bytecode: verified.bytecode, dataFiles: packed.dataFiles, bytes: bytes.length, removed };
 }
 
 /** The package directories directly under a `node_modules`, scoped packages one level down; `.bin` holds command shims, not packages. */
@@ -705,7 +901,7 @@ export async function smokePayload(root, manifest, helpers, { environment = proc
  * Build the payload for one target and put it under `<output>/primary-runtime`.
  *
  * @param {object} input
- *   `helpers`, `fetchImpl`, `wait` and `smoke` are injection points for the
+ *   `helpers`, `fetchImpl`, `wait`, `smoke` and `runner` are injection points for the
  *   offline tests; `repoRoot` resolves the default ledgers.
  */
 export async function stagePrimaryRuntime({
@@ -722,7 +918,9 @@ export async function stagePrimaryRuntime({
   fetchImpl = fetch,
   wait = sleep,
   smoke = true,
+  stdlibArchive = false,
   environment = process.env,
+  runner = execFileSync,
 }) {
   const root = resolve(repoRoot ?? join(HERE, '..'));
   const lock = readPinnedLock(readLedger(lockPath ?? join(root, DEFAULT_LOCK)));
@@ -732,9 +930,14 @@ export async function stagePrimaryRuntime({
   const pnpm = verifiedPnpm(pnpmTgz, runtimeLock.pnpm);
   const tool = helpers ?? (await loadHelpers(dshModules));
 
+  const { platform, arch } = TARGETS[target];
+  // The standard library is packed by the payload's own interpreter, so only where that interpreter runs.
+  if (stdlibArchive && (platform !== process.platform || arch !== process.arch)) {
+    fail('BAD_ARGUMENT', `--stdlib-archive packs the standard library with the payload's own interpreter, which does not run here: the payload is built for ${platform}-${arch}`);
+  }
+
   const archives = [];
   for (const archive of lockedArchives(lock, target)) archives.push(await fetchLockedArchive(archive, resolve(cache ?? join(tmpdir(), 'heluo-primary-runtime-cache')), fetchImpl, wait));
-  const { platform, arch } = TARGETS[target];
 
   const staging = mkdtempSync(join(tmpdir(), 'heluo-primary-runtime-'));
   const destination = join(resolve(output), PRIMARY_RUNTIME_DIR);
@@ -757,6 +960,18 @@ export async function stagePrimaryRuntime({
     stageWheels(archives.filter((archive) => archive.kind === 'wheel'), paths.pythonPackages);
     const pruned = prunePythonTests(paths.pythonPackages, lock.pythonPackages);
     const prunedDevFiles = pruneSitePackagesDevFiles(paths.pythonPackages, platform);
+    const prunedLicences = pruneLicenceDocuments(payload);
+    // A wheel's RECORD stays true to what is installed: the rows of the licence files taken out beside it go with them.
+    const sitePackages = relative(payload, paths.pythonPackages).split(sep).join('/');
+    rewriteRecords(paths.pythonPackages, prunedLicences.removed.filter((path) => path.startsWith(`${sitePackages}/`)).map((path) => path.slice(sitePackages.length + 1)));
+    // The standard library's pure Python in one archive, packed by the payload's own interpreter on the machine that runs it.
+    let stdlib = null;
+    if (stdlibArchive) {
+      mkdirSync(join(staging, 'stdlib-archive'), { recursive: true });
+      stdlib = packStdlibArchive({ python: join(dependencies, 'python'), stdlib: dirname(paths.pythonPackages), interpreter: paths.python, scratch: join(staging, 'stdlib-archive'), run: runner });
+    }
+    // The record names the archive by its path in the payload, as it names everything else.
+    const { archive: archivePath, ...packedArchive } = stdlib ?? {};
     writeFileSync(join(payload, 'runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     // What the tool resolves must be what was staged: its paths, not this script's, name the entries.
     // Links are followed, as the tool follows them: `bin/python3` is an alias of the versioned interpreter.
@@ -802,6 +1017,8 @@ export async function stagePrimaryRuntime({
       prunedPythonTests: pruned,
       prunedPython: prunedPython,
       prunedSitePackagesDevFiles: prunedDevFiles,
+      prunedLicences: { files: prunedLicences.files, bytes: prunedLicences.bytes, examples: prunedLicences.examples },
+      stdlibArchive: stdlib === null ? null : { path: relative(payload, archivePath).split(sep).join('/'), ...packedArchive },
       payload: { directory: PRIMARY_RUNTIME_DIR, ...staged },
       smoke: result,
     };
