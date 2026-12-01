@@ -32,11 +32,71 @@ export const RELEASE_CONFIG_KEYS = Object.freeze([
   'HELUO_IAM_CLIENT_SECRET',
 ]);
 
+/** Desktop shell update feed keys (not part of the IAM plugin patch layer). */
+export const DESKTOP_UPDATE_CONFIG_KEYS = Object.freeze([
+  'HELUO_DESKTOP_UPDATE_URL',
+  'HELUO_DESKTOP_UPDATE_CHANNEL',
+  'HELUO_DESKTOP_UPDATE_PUBLIC_KEY',
+]);
+
 /** The runner token: the only secret the workflow may map that is not configuration. */
 export const RELEASE_TOKEN_SECRET = 'GITHUB_TOKEN';
 
 export function isReleaseSecret(name) {
-  return name === RELEASE_TOKEN_SECRET || RELEASE_CONFIG_KEYS.includes(name);
+  return (
+    name === RELEASE_TOKEN_SECRET ||
+    RELEASE_CONFIG_KEYS.includes(name) ||
+    DESKTOP_UPDATE_CONFIG_KEYS.includes(name)
+  );
+}
+
+const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
+
+/**
+ * Extract validated desktop update configuration from environment variables.
+ * Returns null when `HELUO_DESKTOP_UPDATE_URL` is unset or empty.
+ */
+export function desktopUpdateConfigFromEnv(env = {}) {
+  const rawUrl = env.HELUO_DESKTOP_UPDATE_URL;
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must be a valid absolute URL');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  if (parsed.protocol !== 'https:') {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must use https://');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must not contain embedded credentials');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  if (parsed.search || parsed.hash) {
+    const error = new Error('HELUO_DESKTOP_UPDATE_URL must not contain query or hash');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  const rawChannel = env.HELUO_DESKTOP_UPDATE_CHANNEL;
+  const channel = typeof rawChannel === 'string' && rawChannel.trim() !== '' ? rawChannel.trim() : 'stable';
+  if (!CHANNEL_RE.test(channel)) {
+    const error = new Error('HELUO_DESKTOP_UPDATE_CHANNEL must match ^[a-z0-9][a-z0-9-]*$');
+    error.code = 'CONFIG_INVALID';
+    throw error;
+  }
+  const rawPublicKey = env.HELUO_DESKTOP_UPDATE_PUBLIC_KEY;
+  const publicKey = typeof rawPublicKey === 'string' && rawPublicKey.trim() !== '' ? rawPublicKey.trim() : undefined;
+  return {
+    schema: 'heluo-desktop-update/1',
+    feedUrl: parsed.href.replace(/\/+$/u, ''),
+    channel,
+    ...(publicKey === undefined ? {} : { publicKey }),
+  };
 }
 
 /**

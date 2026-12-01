@@ -268,15 +268,12 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       // keeping user app data ensures profile markers, logs and local state
       // survive uninstall/reinstall and rollback.
       deleteAppDataOnUninstall: false,
-      // The differential form exists for electron-updater, and this app ships
-      // no update feed: an upgrade reinstalls. Its block-map layout (non-solid,
-      // 1 MB dictionary) is what makes the archive a third larger than a solid
-      // one, which also decodes faster.
-      differentialPackage: false,
+      // Enable blockmap differential updates for Windows NSIS (requires non-solid `normal` compression).
+      differentialPackage: true,
     },
     mac: { icon: join(iconsDir, basename(MAC_ICON)), target: macTargets.map((kind) => ({ target: kind, arch: [macArch] })) },
-    // `compression: maximum` selects UDBZ (bzip2) DMG; skip blockmap since there is no update feed.
-    dmg: { writeUpdateInfo: false },
+    // Emit update metadata for macOS feed checking (unsigned app still prompts user replacement).
+    dmg: { writeUpdateInfo: true },
     linux: {
       icon: join(dirname(iconsDir), LINUX_ICON),
       target: [{ target: 'deb', arch: [linuxArch] }],

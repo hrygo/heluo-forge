@@ -43,7 +43,7 @@
 
 范围边界：
 
-- 内嵌的官方 dsh 运行时制品字节原样并附摘要校验；自有壳不签名、不公证、不建自动更新 feed，升级沿用「异版本先卸载再安装」的版本收敛语义。
+- 内嵌的官方 dsh 运行时制品字节原样并附摘要校验；自有壳不签名、不公证；内网静态更新源由 `HELUO_DESKTOP_UPDATE_URL` 注入随包企业资产，Windows 支持 `.blockmap` 块级差分与静默更新，macOS 与麒麟保持下载校验与引导/包管理器升级。
 - 白标边界（[需求基线 N3](<../requirements/requirements-baseline.md>)）：交付物为自有壳 + 原样官方运行时；基线 N3 的约束对象为官方宿主名称 / 图标，其措辞随 G0 后同步澄清。
 - 桌面客户端为单一自有壳工程覆盖全平台：不编译、不修改上游 `apps/desktop` 与 DSH 源码（不构成 fork）；壳独占 `heluo-desktop` profile，不读写终端的 `web` profile，与终端 CLI 共享 `$DSH_HOME` 下的会话与登录态（profile 级设置各自保存）；壳内加载本机服务仅绑定 `127.0.0.1` 的固定端口 30810，[需求基线 N5](<../requirements/requirements-baseline.md>) 不变；Electron 精确钉 44.7.0（指纹白名单，§3 #8）。预设预案：麒麟 Electron 探针失败时先降级版本线重试，仍 BLOCKED 则该平台恢复 web 形态 deb 兜底。
 - 功能范围：系统托盘与后台驻留（关窗隐藏至托盘，运行中任务不中断；退出前确认）；内置运行时（Python 与 Office 库、Node、pnpm，首次使用时离线安装到 `$DSH_HOME`，接入方式以 §3 #9 探针结论为准）；首启企业配置初始化。企业登录在应用内完成，不设独立欢迎窗口。

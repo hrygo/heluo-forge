@@ -103,6 +103,9 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
+          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
+          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -263,6 +266,9 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
+          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
+          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -379,6 +385,9 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
+          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
+          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -510,6 +519,9 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
+          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
+          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
@@ -628,6 +640,9 @@ jobs:
           HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
           HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
           HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
+          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
+          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
+          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
             echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2

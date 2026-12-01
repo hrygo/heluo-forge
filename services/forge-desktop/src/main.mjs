@@ -25,6 +25,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from './shell-env.mjs';
+import { createUpdater, readUpdateConfig } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -108,11 +109,26 @@ function spawnProfile(env) {
   };
 }
 
+async function resolveUpdater(trustedPackageDir) {
+  const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
+  if (config === null) return null;
+  return createUpdater({
+    currentVersion: electron.app.getVersion(),
+    platform: process.platform,
+    feedUrl: config.feedUrl,
+    channel: config.channel,
+    publicKey: config.publicKey ?? null,
+    requireSignature: Boolean(config.publicKey),
+    cacheDir: join(electron.app.getPath('userData'), 'updates'),
+  });
+}
+
 async function main() {
   const env = await environmentForChildren();
+  const assetsCandidates = [join(process.resourcesPath, ASSETS_DIR), join(dirname(process.execPath), ASSETS_DIR)];
   await startShell(electron, {
     platform: process.platform,
-    assetsCandidates: [join(process.resourcesPath, ASSETS_DIR), join(dirname(process.execPath), ASSETS_DIR)],
+    assetsCandidates,
     markerPath: join(electron.app.getPath('userData'), 'first-run.json'),
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(electron.app.getPath('userData')),
@@ -145,6 +161,15 @@ async function main() {
     spawnProfile: spawnProfile(env),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
+    resolveUpdater,
+    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
+      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    }),
   }).outcome;
 }
 
