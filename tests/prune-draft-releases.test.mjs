@@ -33,11 +33,13 @@ const rejects = async (promise, code, pattern) => {
   });
 };
 
-const release = (tag, { draft = true, created, assets = [] } = {}) => ({
+const release = (tag, { draft = true, created, assets = [], name = undefined, body = undefined } = {}) => ({
   id: Number(tag.replace(/\D/gu, '')),
   tag_name: tag,
   draft,
   created_at: created,
+  name,
+  body,
   assets: assets.map((asset, index) => (typeof asset === 'number'
     ? { id: index + 1, name: `asset-${index}.bin`, size: asset }
     : { id: index + 1, ...asset })),
@@ -395,6 +397,54 @@ test('the preview says why a numbered draft is kept', async () => {
   const chunks = [];
   await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
   assert.match(chunks.join(''), /保留 v0\.0\.8（携带构建号 2/u);
+});
+
+test('notes rewritten after the preview are not deleted by the old plan', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', body: 'first draft of the notes' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  // Only the body changes: same tag, same assets, same draft state.
+  state.releases[1].body = 'notes rewritten after the preview';
+  await rejects(
+    pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl: github.fetchImpl }),
+    'PLAN_CHANGED',
+  );
+  assert.deepEqual(state.deleted, []);
+});
+
+test('notes rewritten between the listing and the delete stop the run', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', body: 'first draft of the notes' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) listed += 1;
+    // The apply run's listing has already happened when the notes are rewritten.
+    if (listed > 1 && (init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      state.releases[1].body = 'rewritten while the run was deleting';
+    }
+    return original(url, init);
+  };
+
+  // Both runs go through the wrapper, so the apply listing is the second one.
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(state.deleted, []);
+  assert.match(receipt.failed[0].reason, /notes changed since the listing/u);
+  assert.equal(exitCodeFor(receipt), 1);
 });
 
 test('a draft rebound to another tag is not the draft that was planned', async (t) => {

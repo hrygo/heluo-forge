@@ -18,6 +18,9 @@
  *     and sends no write request at all.
  *   - A delete whose answer never arrived is reported as unknown, not as "not
  *     deleted": the server may have carried it out.
+ *   - The plan covers what a draft says as well as what it holds: `name` and
+ *     `body` enter the fingerprint as a digest (never the text itself), so notes
+ *     rewritten after the preview make the plan stale instead of being deleted.
  *   - A draft that carries `<tag>-corp.N` (N > 1) is kept: it is the only record
  *     of the build number its tag was delivered with, and
  *     `check-private-build-number.mjs` reads it to refuse a lower one. Deleting
@@ -143,7 +146,7 @@ export function parseArguments(argv) {
  */
 export function planFingerprint(plan) {
   const candidates = (plan?.removed ?? [])
-    .map((release) => ({ id: release.id, tag: release.tag_name, assets: assetSignature(release.assets) }))
+    .map((release) => ({ id: release.id, tag: release.tag_name, assets: assetSignature(release.assets), meta: metaSignature(release) }))
     .sort((left, right) => left.id - right.id);
   return createHash('sha256').update(stableJson({ repo: plan?.repo ?? '', keep: plan?.keep ?? 0, candidates })).digest('hex');
 }
@@ -205,6 +208,19 @@ export function buildNumberInRelease(release) {
  * @param {Array<{id?: number, name?: string, size?: number}>} [assets]
  * @returns {string}
  */
+/**
+ * The editable metadata a draft carries, as a digest: an operator can rewrite the
+ * release notes after the preview without touching the tag or the assets, and
+ * deleting then throws that work away. The digest is what enters the fingerprint,
+ * so the body itself is never echoed or stored in a receipt.
+ *
+ * @param {{name?: string, body?: string}} release
+ * @returns {string}
+ */
+export function metaSignature(release) {
+  return createHash('sha256').update(`${release?.name ?? ''}\u0000${release?.body ?? ''}`).digest('hex').slice(0, 16);
+}
+
 export function assetSignature(assets) {
   return (Array.isArray(assets) ? assets : [])
     .map((asset) => `${asset?.id ?? ''}:${asset?.name ?? ''}:${asset?.size ?? ''}`)
@@ -306,6 +322,7 @@ export async function pruneDraftReleases(input) {
   const { kept, removed, preserved } = splitDrafts(releases, keep, { pruneNumbered: input.pruneNumbered === true });
   const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
   const planned = new Map(removed.map((release) => [release.id, assetSignature(release.assets)]));
+  const plannedMeta = new Map(removed.map((release) => [release.id, metaSignature(release)]));
   const fingerprint = planFingerprint({ repo: input.repo, keep, removed });
   const keptNumbers = preserved.map((release) => ({ id: release.id, tag: release.tag_name, build: buildNumberInRelease(release) }));
   const receipt = { kept, removed, preserved: keptNumbers, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
@@ -349,6 +366,13 @@ export async function pruneDraftReleases(input) {
       // id still matches, the thing it points at does not.
       if (current.tag_name !== release.tag_name) {
         receipt.failed.push({ id: release.id, tag: release.tag_name, reason: `the draft is now bound to ${SAFE_TEXT(String(current.tag_name))}; the plan is stale` });
+        receipt.aborted = true;
+        break;
+      }
+      // The notes or the name were rewritten after the plan was made: the draft is
+      // no longer the one the operator agreed to delete.
+      if (metaSignature(current) !== plannedMeta.get(release.id)) {
+        receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'the draft notes changed since the listing; the plan is stale, nothing more was deleted' });
         receipt.aborted = true;
         break;
       }
