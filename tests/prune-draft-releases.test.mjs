@@ -15,6 +15,15 @@ import {
 
 const TOKEN = 'example-token-value-not-a-credential';
 
+/**
+ * The two steps the CLI makes an operator run: preview, then apply the plan the
+ * preview printed. Deleting without the fingerprint is refused on purpose.
+ */
+const applyPlan = async (options) => {
+  const dry = await pruneDraftReleases({ ...options, apply: false });
+  return pruneDraftReleases({ ...options, apply: true, expectPlan: dry.fingerprint });
+};
+
 const rejects = async (promise, code, pattern) => {
   await assert.rejects(promise, (error) => {
     assert.equal(error instanceof RetentionError, true);
@@ -150,7 +159,7 @@ test('a duplicated kept entry never reaches the delete', async (t) => {
     deleted: [],
   };
   const github = fakeGitHub(state);
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7']);
   assert.deepEqual(state.deleted, [7]);
 });
@@ -174,7 +183,7 @@ test('a 503 while re-reading is reported, and the item is not deleted', async (t
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(state.deleted, []);
   assert.deepEqual(receipt.deleted, []);
   assert.match(receipt.failed[0].reason, /HTTP 503/u);
@@ -200,7 +209,7 @@ test('a request that dies after one deletion keeps the deletions already made', 
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.equal(receipt.aborted, true);
   // The request left the client, so the outcome is unknown, not "not deleted".
@@ -223,12 +232,13 @@ test('a failing re-read after the deletions keeps the receipt', async (t) => {
   const fetchImpl = async (url, init = {}) => {
     if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) {
       listed += 1;
-      if (listed > 1) return { status: 503, text: async () => '{"message":"unavailable"}' };
+      // Listing 1 is the preview, 2 is the apply, 3 is the re-read after the deletes.
+      if (listed > 2) return { status: 503, text: async () => '{"message":"unavailable"}' };
     }
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.match(receipt.recheckFailed, /HTTP 503/u);
   assert.equal(receipt.needsRePreview, undefined);
@@ -274,6 +284,43 @@ test('the fingerprint covers the assets, so a replaced asset is also a new plan'
   assert.notEqual(a, planFingerprint({ repo: 'owner/name', keep: 2, removed: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })] }));
 });
 
+test('a draft rebound to another tag is not the draft that was planned', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  // The same id now names another tag: matching on the id alone would delete the
+  // wrong draft.
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    const target = state.releases.find((item) => item.id === 8);
+    if (target !== undefined && (init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) target.tag_name = 'v0.1.0';
+    return original(url, init);
+  };
+
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(state.deleted, []);
+  assert.match(receipt.failed[0].reason, /no longer a draft|now bound to v0\.1\.0|plan is stale/u);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('the library refuses to delete without the fingerprint too', async () => {
+  const state = { releases: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })], deleted: [] };
+  const github = fakeGitHub(state);
+  await rejects(
+    pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl }),
+    'BAD_ARGUMENT',
+    /expectPlan/u,
+  );
+  assert.deepEqual(state.deleted, []);
+});
+
 test('the CLI refuses to delete without the fingerprint the preview printed', async () => {
   const github = fakeGitHub(base());
   await assert.rejects(
@@ -313,7 +360,7 @@ test('a build that uploads to the draft after the listing stops the delete', asy
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(state.deleted, []);
   assert.match(receipt.failed[0].reason, /assets changed since the listing/u);
@@ -350,7 +397,7 @@ test('a gateway error on the delete is unknown, and the run stops there', async 
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(receipt.failed, []);
   assert.deepEqual(receipt.unknown.map((item) => item.tag), ['v0.0.8']);
@@ -374,7 +421,7 @@ test('a 403 on the delete stays a refusal', async (t) => {
     ? { status: 403, text: async () => '{"message":"forbidden"}' }
     : original(url, init));
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.unknown, []);
   assert.equal(receipt.failed[0].reason, 'delete was refused');
 });
@@ -391,7 +438,7 @@ test('a listing that answers 200 without an array stops the run', async (t) => {
   const github = fakeGitHub(state);
   const fetchImpl = async () => ({ status: 200, text: async () => '<html>proxy error</html>' });
   await assert.rejects(
-    pruneDraftReleases({ keep: 5, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl }),
+    applyPlan({ keep: 5, repo: 'owner/name', token: TOKEN, fetchImpl }),
     (error) => error.code === 'RELEASE_LIST_FAILED',
   );
   assert.deepEqual(state.deleted, []);
@@ -414,14 +461,15 @@ test('a run that leaves more drafts than allowed asks for a new preview', async 
   const fetchImpl = async (url, init = {}) => {
     if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) {
       listed += 1;
-      if (listed > 1) {
+      // Listing 1 is the preview, 2 is the apply, 3 is the re-read after the deletes.
+      if (listed > 2) {
         return { status: 200, text: async () => JSON.stringify([...state.releases, release('v0.0.6', { created: '2026-11-30T06:00:00Z' })]) };
       }
     }
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.deepEqual(receipt.needsRePreview.remaining, ['v0.0.6']);
   assert.equal(exitCodeFor(receipt), 1);
@@ -436,7 +484,7 @@ test('a clean run does not ask for another preview', async (t) => {
     deleted: [],
   };
   const github = fakeGitHub(state);
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.equal(receipt.needsRePreview, undefined);
   assert.equal(exitCodeFor(receipt), 0);
@@ -495,7 +543,7 @@ test('the target is read after the kept set, so a publication during those reads
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(state.deleted, []);
   assert.equal(receipt.failed.some((entry) => entry.reason === 'no longer a draft'), true);
@@ -571,7 +619,7 @@ test('a kept draft published after the listing stops the whole run', async (t) =
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(state.deleted, []);
   assert.equal(receipt.failed.length, 1);
@@ -603,7 +651,7 @@ test('a kept draft published between two deletes stops the rest', async (t) => {
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
   assert.deepEqual(state.deleted, [8]);
   assert.match(receipt.failed.at(-1).reason, /plan is stale/u);
@@ -629,7 +677,7 @@ test('a draft whose published_at is set is left alone even when the flag disagre
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
   assert.deepEqual(receipt.deleted, []);
   assert.equal(state.releases.some((item) => item.id === 7), true);
@@ -649,7 +697,7 @@ test('a dry run reads the Releases but writes nothing', async () => {
 test('--apply deletes exactly the drafts beyond the kept set', async () => {
   const state = base();
   const github = fakeGitHub(state);
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
 
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7', 'v0.0.6']);
   assert.deepEqual(receipt.failed, []);
@@ -669,7 +717,7 @@ test('a draft published between the listing and the delete is left alone', async
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.6']);
   assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
   assert.equal(receipt.failed[0].reason, 'no longer a draft');
@@ -688,7 +736,7 @@ test('a draft that disappeared before the delete is reported, not retried', asyn
     return original(url, init);
   };
 
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl });
   assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7']);
   assert.equal(receipt.failed[0].reason, 'not found any more');
   assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.6']);
@@ -697,7 +745,7 @@ test('a draft that disappeared before the delete is reported, not retried', asyn
 test('a refused delete is reported and the rest still runs', async () => {
   const state = { ...base(), refuseDelete: true };
   const github = fakeGitHub(state);
-  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, fetchImpl: github.fetchImpl });
+  const receipt = await applyPlan({ keep: 2, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
   assert.deepEqual(receipt.deleted, []);
   assert.deepEqual(receipt.failed.map((item) => item.tag), ['v0.0.7', 'v0.0.6']);
   assert.equal(receipt.failed[0].reason, 'delete was refused');

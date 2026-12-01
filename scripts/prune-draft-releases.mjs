@@ -40,10 +40,14 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
- *     [--repo <owner/name>] [--apply] [--json]
+ *     [--repo <owner/name>] [--json]
+ *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs --apply \
+ *     --expect-plan <fingerprint> [--keep 5] [--repo <owner/name>]
  *
- * Without `--apply` this is a dry run: it lists the drafts that would be deleted
- * and exits 0. `--apply` deletes them and their assets; the tags stay.
+ * Without `--apply` this is a dry run: it lists the drafts that would be deleted,
+ * prints the plan fingerprint and exits 0. `--apply` needs that fingerprint and
+ * deletes the drafts listed by the run that printed it, together with their
+ * assets; the tags stay.
  */
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -257,8 +261,12 @@ export async function pruneDraftReleases(input) {
   const receipt = { kept, removed, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
   if (input.apply !== true) return receipt;
   // The confirmation is the fingerprint: a new draft shifts the keep boundary, so
-  // the set the operator approved is not the set this run would delete.
-  if (input.expectPlan !== undefined && input.expectPlan !== fingerprint) {
+  // the set the operator approved is not the set this run would delete. Enforced
+  // here rather than only in the CLI, so no entry point can skip it.
+  if (input.expectPlan === undefined) {
+    fail('BAD_ARGUMENT', 'apply requires expectPlan: pass the fingerprint the dry run printed');
+  }
+  if (input.expectPlan !== fingerprint) {
     fail('PLAN_CHANGED', 'the plan changed since the dry run: run the preview again and confirm the new fingerprint');
   }
 
@@ -286,6 +294,13 @@ export async function pruneDraftReleases(input) {
       if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
         receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
         continue;
+      }
+      // A draft rebound to another tag is no longer the one that was planned: the
+      // id still matches, the thing it points at does not.
+      if (current.tag_name !== release.tag_name) {
+        receipt.failed.push({ id: release.id, tag: release.tag_name, reason: `the draft is now bound to ${SAFE_TEXT(String(current.tag_name))}; the plan is stale` });
+        receipt.aborted = true;
+        break;
       }
       // A build that ran for this tag meanwhile changed what the draft carries.
       // Deleting it would delete the delivery that just arrived.
