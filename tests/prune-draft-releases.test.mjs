@@ -287,6 +287,71 @@ test('the fingerprint covers the assets, so a replaced asset is also a new plan'
   assert.notEqual(a, planFingerprint({ repo: 'owner/name', keep: 2, removed: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })] }));
 });
 
+test('an entry that contradicts itself takes neither a keep slot nor a delete slot', async (t) => {
+  // `draft: true` with a `published_at` is not a draft by the stricter rule, so it
+  // must not push a real draft out of `--keep` nor appear in the delete list.
+  const contradictory = { ...release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), published_at: '2026-11-30T09:30:00Z' };
+  const state = {
+    releases: [contradictory, release('v0.0.8', { created: '2026-11-30T08:00:00Z' })],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.kept.map((item) => item.tag_name), ['v0.0.8']);
+  assert.deepEqual(receipt.removed, []);
+  assert.deepEqual(state.deleted, []);
+});
+
+test('the re-check counts the drafts kept for their build number', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) {
+      listed += 1;
+      if (listed > 2) {
+        // After the run: one deletable draft came back, plus a numbered one that
+        // the rule keeps. The total must count both.
+        return {
+          status: 200,
+          text: async () => JSON.stringify([
+            ...state.releases,
+            release('v0.0.6', { created: '2026-11-30T06:00:00Z' }),
+            release('v0.0.5', { created: '2026-11-30T05:00:00Z', assets: [{ id: 15, name: 'heluo-forge-enterprise-0.0.5-corp.2.tgz', size: 1024 }] }),
+          ]),
+        };
+      }
+    }
+    return original(url, init);
+  };
+
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  assert.deepEqual(receipt.needsRePreview.remaining, ['v0.0.6']);
+  // v0.0.9 (kept) + v0.0.6 (deletable) + v0.0.5 (kept for its build number).
+  assert.equal(receipt.needsRePreview.stillDrafts, 3);
+});
+
+test('the two steps pass the fingerprint when they use the same options', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1', '--prune-numbered'], env: { GH_TOKEN: TOKEN }, stdout: { write: () => {} }, fetchImpl: github.fetchImpl });
+  const receipt = await runCli({ argv: ['--repo', 'owner/name', '--keep', '1', '--prune-numbered', '--apply', '--expect-plan', dry.fingerprint], env: { GH_TOKEN: TOKEN }, stdout: { write: () => {} }, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+});
+
 test('a draft carrying an elevated build number is kept, because it is the floor', async (t) => {
   // `check-private-build-number.mjs` reads this draft to refuse a lower build
   // number. Deleting it would erase the floor and let a rebuild roll back.

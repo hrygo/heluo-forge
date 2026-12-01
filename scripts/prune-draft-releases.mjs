@@ -47,7 +47,8 @@
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
  *     [--repo <owner/name>] [--prune-numbered] [--json]
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs --apply \
- *     --expect-plan <fingerprint> [--keep 5] [--repo <owner/name>]
+ *     --expect-plan <fingerprint> [same options as the preview, e.g. --keep 5 \
+ *     --repo <owner/name> --prune-numbered]
  *
  * Without `--apply` this is a dry run: it lists the drafts that would be deleted,
  * prints the plan fingerprint and exits 0. `--apply` needs that fingerprint and
@@ -147,10 +148,22 @@ export function planFingerprint(plan) {
   return createHash('sha256').update(stableJson({ repo: plan?.repo ?? '', keep: plan?.keep ?? 0, candidates })).digest('hex');
 }
 
+/**
+ * Whether a Release is a draft, by the same rule the pre-delete check applies.
+ * `draft: true` with a `published_at` is a contradiction the API can return; the
+ * stricter answer keeps such an entry from taking a keep slot.
+ *
+ * @param {{draft?: boolean, published_at?: string|null}} release
+ * @returns {boolean}
+ */
+export function isDraft(release) {
+  return release?.draft === true && (release?.published_at === null || release?.published_at === undefined);
+}
+
 export function splitDrafts(releases, keep, { pruneNumbered = false } = {}) {
   const unique = new Map();
   for (const release of releases) {
-    if (release?.draft === true && !unique.has(release.id)) unique.set(release.id, release);
+    if (isDraft(release) && !unique.has(release.id)) unique.set(release.id, release);
   }
   const drafts = [...unique.values()].sort((left, right) => (String(right.created_at) > String(left.created_at) ? 1 : String(right.created_at) < String(left.created_at) ? -1 : 0));
   const older = drafts.slice(keep);
@@ -328,7 +341,7 @@ export async function pruneDraftReleases(input) {
       }
       // Both fields must say draft: `published_at` is set the moment a Release is
       // published, and a read that catches only one of them should stop the delete.
-      if (current.draft !== true || current.published_at !== null && current.published_at !== undefined) {
+      if (!isDraft(current)) {
         receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'no longer a draft' });
         continue;
       }
@@ -381,7 +394,7 @@ export async function pruneDraftReleases(input) {
     try {
       const after = splitDrafts(await client.listReleases(), keep, { pruneNumbered: input.pruneNumbered === true });
       if (after.removed.length > 0) {
-        receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length, remaining: after.removed.map((release) => release.tag_name) };
+        receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length + after.preserved.length, remaining: after.removed.map((release) => release.tag_name) };
       }
     } catch (error) {
       // The deletions already happened and are the record; a failing re-read must
