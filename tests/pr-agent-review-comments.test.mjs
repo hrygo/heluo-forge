@@ -137,7 +137,7 @@ test('requires the same-side range to be present in one hunk and picks its first
 test('counts only same-side rows and accepts long changed lines and blank additions', () => {
   const file = {
     ...modified,
-    patch: `@@ -10,4 +10,3 @@\n context\n-one\n-two\n+${'x'.repeat(16_000)}\n\\ No newline at end of file\n-previous tail\n+`,
+    patch: `@@ -10,4 +10,3 @@\n context\n-one\n-two\n+${'x'.repeat(16_000)}\n-previous tail\n+\n\\ No newline at end of file`,
   };
   const issues = [
     finding('[P3] [RIGHT] Long line'),

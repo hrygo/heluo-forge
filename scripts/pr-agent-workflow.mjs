@@ -1,14 +1,17 @@
+import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { publishApproval, readApprovalReceipt, reconcileMainApprovals, recordWorkflowWithdrawal } from './pr-agent-approval.mjs';
-import { verifyReviewCoverage, verifyReviewFileModes } from './pr-agent-coverage.mjs';
-import { buildReviewComments, getReviewCommentKey, reviewPriority } from './pr-agent-review-comments.mjs';
-import { baselineKey, captureReviewContext, hasHistoricalReviewEvidence, hasReviewIdentity, openBlockers, readReviewThreads,
-  reviewFindingLimit, reviewMarker, reviewReceipt } from './pr-agent-review-context.mjs';
+import { isIncrementalApproval, publishApproval, readApprovalReceipt, reconcileMainApprovals, recordWorkflowWithdrawal } from './pr-agent-approval.mjs';
+import { hasNoSecurityConcerns, matchesSensitivePathGuard } from './pr-agent-approval-policy.mjs';
+import { hasCompleteReviewFiles, isGitPath, reviewCoverageDiagnostic, verifyGitHubReviewFileModes, verifyReviewCoverage } from './pr-agent-coverage.mjs';
+import { getReviewCommentKey, planReviewComments, reviewPriority } from './pr-agent-review-comments.mjs';
+import { approvalThreadReason, baselineKey, captureReviewContext, hasConfirmedApprovalCoverage, hasHistoricalReviewEvidence,
+  hasReviewIdentity, openBlockers, readReviewThreads, reviewFindingLimit, reviewMarker, reviewReceipt } from './pr-agent-review-context.mjs';
 import { handleChangeRequests, parseChangeRequest } from './pr-agent-change-request.mjs';
-import { isBranch, isSha, listReviews, pages, targetTip, validId } from './pr-agent-github.mjs';
+import { hasCurrentCommandComment, isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, targetTip, validId } from './pr-agent-github.mjs';
 
 const allowedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+const pauseLabel = 'luoshen:pause';
 const signalPath = '.github/workflows/pr-agent-signal.yml';
 const summaryMarker = '<!-- pr-agent:describe:persistent -->';
 const scopeOnlyMarker = '<!-- heluo-forge-pr-agent-review-scope-only:v1 -->';
@@ -55,6 +58,7 @@ function githubClient(env, token = env.GH_TOKEN, scopeSignal) {
       'Cannot verify the approval App installation scope', { base: env.GITHUB_API_URL }),
     post: (path, body) => request('POST', path, body),
     put: (path, body) => request('PUT', path, body),
+    delete: (path) => request('DELETE', path),
   };
 }
 
@@ -71,10 +75,55 @@ function eventScope(event, eventName, github) {
     return { prNumber: pr.number, head: run.head_sha, signalId: run.id, automatic: true };
   }
   if (eventName === 'issue_comment' && event.action === 'created' && event.issue?.pull_request &&
-      Number.isSafeInteger(event.issue.number) && event.issue.number > 0 && event.sender?.type === 'User' &&
-      allowedAssociations.has(event.comment?.author_association)) {
-    const body = typeof event.comment.body === 'string' ? event.comment.body : '';
+      Number.isSafeInteger(event.issue.number) && event.issue.number > 0 && event.sender?.type === 'User') {
+    const body = typeof event.comment?.body === 'string' ? event.comment.body : '';
+    if (!allowedAssociations.has(event.comment?.author_association) && !pauseCommand(body)) return;
     return { prNumber: event.issue.number, body, automatic: false };
+  }
+}
+
+function pauseCommand(body) {
+  return /^[ \t]*\/review[ \t]+(pause|resume)[ \t]*(?:\r?\n)?$/iu.exec(body)?.[1].toLowerCase();
+}
+
+function isReviewPaused(pr) {
+  if (!Array.isArray(pr.labels) || pr.labels.some((label) => typeof label?.name !== 'string')) {
+    throw new Error('Cannot verify PR labels');
+  }
+  return pr.labels.some(({ name }) => name.toLowerCase() === pauseLabel);
+}
+
+async function setReviewPause(github, prNumber, event, command) {
+  const pull = `/pulls/${prNumber}`;
+  const pr = await readPull(github, pull, prNumber);
+  if (pr.state !== 'open' || pr.head.repo?.full_name !== github.repository ||
+      pr.base.repo?.full_name !== github.repository || !await hasCurrentCommandComment(github, prNumber, event)) return 'rejected';
+  if (!sameUser(event.sender, pr.user)) {
+    const access = await github.get(`/collaborators/${encodeURIComponent(event.sender.login)}/permission`).catch((error) => {
+      if (error.status !== 404) throw error;
+    });
+    if (!sameUser(access?.user, event.sender) || !['write', 'maintain', 'admin'].includes(access.permission)) return 'rejected';
+  }
+  const paused = command === 'pause';
+  if (isReviewPaused(pr) === paused) return 'confirmed';
+  const labels = `/issues/${prNumber}/labels`;
+  try {
+    if (paused) await github.post(labels, { labels: [pauseLabel] });
+    else await github.delete(`${labels}/${encodeURIComponent(pauseLabel)}`);
+  } catch {
+    // Confirm current labels even when GitHub lost a successful write response.
+  }
+  const observed = await readPull(github, pull, prNumber);
+  return isReviewPaused(observed) === paused ? 'confirmed' : 'write_unverified';
+}
+
+async function handleReviewPause(github, env, scope, event, command) {
+  const status = (env.GITHUB_RUN_ATTEMPT ?? '1') === '1'
+    ? await setReviewPause(github, scope.prNumber, event, command).catch(() => 'write_unverified')
+    : 'skipped_repeat';
+  console.log(JSON.stringify({ command, status }));
+  if (env.GITHUB_STEP_SUMMARY) {
+    await appendFile(env.GITHUB_STEP_SUMMARY, `## 洛神自动评审命令\n\n${command} · ${status}\n\n`);
   }
 }
 
@@ -98,13 +147,23 @@ function usesNativeReview(scope) {
   return scope.automatic || (name === 'review' && !args);
 }
 
-function reviewCanBeApproved(review) {
-  const issues = review.key_issues_to_review;
-  if (review.merge_recommendation.trim() !== 'no_concerns_found' ||
-      typeof review.security_concerns !== 'string' || review.security_concerns.trim() !== 'No' ||
-      !Array.isArray(issues) || issues.length >= reviewFindingLimit) return false;
-  return issues.every((issue) => reviewPriority(issue) === 'P3' &&
-    typeof issue.issue_content === 'string' && Boolean(issue.issue_content.trim()));
+const manualReviewP2Count = 4;
+
+function assessReview(review) {
+  const rawIssues = review.key_issues_to_review;
+  const issues = Array.isArray(rawIssues) ? rawIssues : [];
+  const priorities = issues.map(reviewPriority);
+  const blockers = issues.filter((_, index) => ['P0', 'P1'].includes(priorities[index]));
+  const p2ThresholdReached = priorities.filter((priority) => priority === 'P2').length >= manualReviewP2Count;
+  const completeList = Array.isArray(rawIssues) && issues.length < reviewFindingLimit && priorities.every(Boolean) &&
+    issues.every(({ issue_content: evidence, relevant_file: path, start_line: start, end_line: end }) =>
+      typeof evidence === 'string' && Boolean(evidence.trim()) && isGitPath(path) &&
+      ((start === 0 && end === 0) || (validId(start) && validId(end) && end >= start)));
+  const clearSecurity = hasNoSecurityConcerns(review.security_concerns);
+  const recommendation = review.merge_recommendation.trim();
+  const conclusive = completeList && clearSecurity && !p2ThresholdReached &&
+    recommendation === (blockers.length ? 'changes_required' : 'no_concerns_found');
+  return { issues, priorities, blockers, p2ThresholdReached, clearSecurity, recommendation, conclusive };
 }
 
 function contextRevision(github, env, prNumber, head, base, baseRef) {
@@ -118,7 +177,10 @@ async function readContext(path, revision) {
   const context = JSON.parse(await readFile(path, 'utf8'));
   if (context?.version !== 1 || Object.entries(revision).some(([key, value]) => context[key] !== value) ||
       context.receipt !== reviewReceipt(revision) || !['full', 'incremental'].includes(context.mode) ||
-      (context.mode === 'incremental' && (!isSha(context.previousHead) || !Array.isArray(context.files)))) {
+      (context.mode === 'incremental' && (!isSha(context.previousHead) || context.previousHead === context.head ||
+        !isSha(context.baselineBase) || typeof context.approvalBaseline !== 'boolean' ||
+        (context.approvalBaseline && context.baselineBase !== context.base) ||
+        !hasCompleteReviewFiles(context.files, context.files?.length)))) {
     throw new Error('Invalid captured review context');
   }
   return context;
@@ -133,32 +195,41 @@ async function readReviewCoverage(path) {
   }
 }
 
+function isActionsBot(user) {
+  return user?.id === 41898282 && user.type === 'Bot' && user.login === 'github-actions[bot]';
+}
+
 async function publishReviewComments(github, prPath, head, comments, currentRevision) {
-  const seen = new Set();
-  try {
+  const expected = new Map(comments.map((comment) => [getReviewCommentKey(comment), comment]));
+  async function presentKeys() {
+    const seen = new Set();
     for await (const comment of pages(github, `${prPath}/comments`, 'Cannot read PR review comments')) {
-      if (comment?.user?.login === 'github-actions[bot]' && comment.commit_id === head) {
-        const key = getReviewCommentKey(comment);
-        if (key) seen.add(key);
-      }
+      if (!validId(comment?.id) || !isActionsBot(comment.user) || comment.commit_id !== head || comment.in_reply_to_id != null) continue;
+      const key = getReviewCommentKey(comment);
+      const wanted = expected.get(key);
+      if (wanted && comment.path === wanted.path && comment.side === wanted.side &&
+          comment.line === wanted.line && comment.body.trimEnd() === wanted.body) seen.add(key);
     }
-  } catch {
+    return seen;
+  }
+
+  const present = await presentKeys().catch(() => null);
+  if (!present) {
     console.log('::warning::Unable to read existing inline comments. Findings are available in the review summary.');
     return 'incomplete';
   }
-  const unpublished = comments.filter((comment) => !seen.has(getReviewCommentKey(comment)));
+  const unpublished = [...expected].filter(([key]) => !present.has(key)).map(([, comment]) => comment);
   if (!unpublished.length) return 'complete';
   if (!await currentRevision()) return 'revision-changed';
   try {
-    const posted = await github.post(`${prPath}/reviews`, {
-      event: 'COMMENT', commit_id: head, body: '洛神审查意见', comments: unpublished,
-    });
-    if (posted?.state !== 'COMMENTED' || posted.commit_id !== head) throw new Error('Invalid GitHub COMMENT response');
+    await github.post(`${prPath}/reviews`, { event: 'COMMENT', commit_id: head, body: '洛神审查意见', comments: unpublished });
   } catch {
-    console.log('::warning::Unable to confirm inline comments. Findings are available in the review summary.');
-    return 'incomplete';
+    // An accepted COMMENT can lose its response. The anchored roots are the publication evidence.
   }
-  return 'complete';
+  const confirmed = await presentKeys().catch(() => null);
+  if (confirmed?.size === expected.size) return 'complete';
+  console.log('::warning::Unable to confirm inline comments. Findings are available in the review summary.');
+  return 'incomplete';
 }
 
 async function alreadyReviewed(github, env, scope, base, ref) {
@@ -186,6 +257,8 @@ async function alreadyReviewed(github, env, scope, base, ref) {
 
 async function capture(github, env, scope, event) {
   const { prNumber, automatic, body = '' } = scope;
+  const pause = !automatic && pauseCommand(body);
+  if (pause) return handleReviewPause(github, env, scope, event, pause);
   if (/^\s*\/request-changes(?:\s|$)/iu.test(body)) {
     const command = parseChangeRequest(body);
     if (!command) throw new Error('Use /request-changes P0|P1 <head SHA> <base SHA> <target branch>.');
@@ -224,6 +297,10 @@ async function capture(github, env, scope, event) {
     console.log('Skipping an outdated or ineligible review event.');
     return;
   }
+  if (automatic && isReviewPaused(pr)) {
+    console.log('Skipping an automatic review while the PR is paused.');
+    return;
+  }
   const base = await targetTip(github, baseRef, 'Cannot read target branch');
   if (automatic && !env.EXPECTED_HEAD && await alreadyReviewed(github, env, scope, base, baseRef)) return;
 
@@ -236,7 +313,8 @@ async function capture(github, env, scope, event) {
   if (contextPath) {
     const context = await captureReviewContext(github, contextRevision(github, env, prNumber, head, base, baseRef), { automatic });
     await writeFile(contextPath, JSON.stringify(context), { flag: 'wx' });
-    console.log(context.mode === 'incremental' ? `Reviewing the patch since ${context.previousHead}.` : 'Reviewing the complete PR diff.');
+    console.log(context.mode === 'incremental' ? `Reviewing the patch since ${context.previousHead}.` :
+      `Reviewing the complete PR diff (${context.fallbackReason ?? 'manual_review'}).`);
   }
   await appendFile(env.GITHUB_OUTPUT, [
     `head=${head}`, `base=${base}`, `base_ref=${baseRef}`, `started=${new Date().toISOString()}`,
@@ -264,7 +342,32 @@ async function hasFreshReviewPublications(github, prNumber, { automatic, started
   return false;
 }
 
-async function validateReview(github, env, scope) {
+async function withApprovalDiagnostics(env, stage, run) {
+  const diagnostic = { status: 'skipped', reasons: new Set() };
+  try {
+    await run(diagnostic);
+  } catch (error) {
+    diagnostic.status = 'failed';
+    diagnostic.reasons.add(stage === 'Validate' ? 'validation_failed' : 'approval_failed');
+    throw error;
+  } finally {
+    const invocation = diagnostic.invocation ?? (env.PR_AGENT_COVERAGE_INVOCATION === 'retry' ? 'retry' : 'initial');
+    const approvalGateReasons = [...diagnostic.reasons];
+    console.log(JSON.stringify({ stage, invocation, status: diagnostic.status, approvalGateReasons }));
+    if (env.GITHUB_STEP_SUMMARY) {
+      const reasons = approvalGateReasons.map((reason) => '- ' + '`' + reason + '`');
+      try {
+        await appendFile(env.GITHUB_STEP_SUMMARY, [
+          '## 洛神自动批准', '', stage + ' (' + invocation + ') · ' + diagnostic.status, '', ...reasons, '', '',
+        ].join('\n'));
+      } catch {
+        console.log('::warning::Unable to write the approval job summary.');
+      }
+    }
+  }
+}
+
+async function validateReview(github, env, scope, diagnostic) {
   const { prNumber, automatic, body = '' } = scope;
   const { REVIEW_RESULT, REVIEWED_HEAD: head, REVIEWED_BASE: base, REVIEWED_BASE_REF: ref } = env;
   const prPath = `/pulls/${prNumber}`;
@@ -273,6 +376,7 @@ async function validateReview(github, env, scope) {
   const expectReview = (title) => !/^\[Auto\]/u.test(title ?? '') &&
     (automatic || (request.name === 'review' && !incremental));
   if (!REVIEW_RESULT && !expectReview(env.PR_TITLE) && !automatic) {
+    diagnostic.reasons.add('no_native_review');
     if (incremental) {
       console.log('::warning::Incremental review produced no structured output; check whether PR-Agent skipped unchanged files.');
     }
@@ -285,6 +389,7 @@ async function validateReview(github, env, scope) {
   async function currentRevision() {
     const pr = await github.get(prPath, 'Cannot verify PR revision');
     if (pr.head?.repo?.full_name !== github.repository) {
+      diagnostic.reasons.add('ineligible_repository');
       console.log('Skipping a fork or deleted head repository');
       return undefined;
     }
@@ -294,6 +399,7 @@ async function validateReview(github, env, scope) {
     }
     const currentBase = await targetTip(github, ref, 'Cannot verify target branch');
     if (currentBase !== base) {
+      diagnostic.reasons.add('revision_changed');
       if (env.PR_AGENT_ALLOW_RETRY === 'true' && automatic) {
         await appendFile(env.GITHUB_OUTPUT, 'retry=true\n');
         console.log('::warning::Target branch advanced during review; retrying the PR-Agent run.');
@@ -324,6 +430,7 @@ async function validateReview(github, env, scope) {
     : undefined;
   const started = Date.parse(env.REVIEW_STARTED_AT ?? '');
   if (!review) {
+    diagnostic.reasons.add('no_review_result');
     if (!expectReview(pr.title ?? env.PR_TITLE)) return;
     if (context?.mode === 'incremental' && Number.isFinite(started) &&
         await hasFreshReviewPublications(github, prNumber, { automatic, started, context, scopeOnly: true })) {
@@ -348,17 +455,56 @@ async function validateReview(github, env, scope) {
   const checkApprovals = nativeReview && env.PR_AGENT_APPROVAL_CONFIGURED === 'true' &&
     validId(pr.user?.id) && pr.user.type === 'User';
   const canCreateApproval = env.PR_AGENT_AUTO_APPROVE === 'true' && !pr.draft;
-  const favorable = ref === 'main' && reviewCanBeApproved(review);
-  const eligible = checkApprovals && canCreateApproval && favorable && validId(pr.changed_files) && !deltaFiles;
+  const { issues, priorities, blockers, p2ThresholdReached, clearSecurity, recommendation, conclusive } = assessReview(review);
+  const positiveReview = conclusive && !blockers.length;
+  const files = [];
+  const readFiles = async () => {
+    try {
+      for await (const file of pages(github, `${prPath}/files`, 'Cannot read PR files')) files.push(file);
+      return true;
+    } catch {
+      files.length = 0;
+      console.log('::warning::Unable to read complete PR files for inline comments or approval coverage.');
+      return false;
+    }
+  };
+  const approvalScope = checkApprovals && ref === 'main';
+  const fileListRead = approvalScope ? await readFiles() : false;
+  const completeFiles = fileListRead && hasCompleteReviewFiles(files, pr.changed_files);
+  const sensitiveRule = fileListRead && matchesSensitivePathGuard(files);
+  if (sensitiveRule) diagnostic.reasons.add('sensitive_path_guard:' + sensitiveRule);
+  if (approvalScope && !completeFiles) diagnostic.reasons.add('coverage_unverified:file_list');
+  const favorable = ref === 'main' && positiveReview && !sensitiveRule;
+  const approvalCoverageScope = approvalScope && Boolean(context) && !pr.draft && conclusive && !sensitiveRule && completeFiles;
+  if (approvalScope && !context) diagnostic.reasons.add('coverage_unverified:context');
+  const eligible = approvalCoverageScope && canCreateApproval && positiveReview;
+  if (!nativeReview) diagnostic.reasons.add('no_native_review');
+  if (env.PR_AGENT_APPROVAL_CONFIGURED !== 'true') diagnostic.reasons.add('app_not_configured');
+  else if (nativeReview && !checkApprovals) diagnostic.reasons.add('invalid_pr_author');
+  if (env.PR_AGENT_AUTO_APPROVE !== 'true') diagnostic.reasons.add('auto_approve_disabled');
+  if (pr.draft) diagnostic.reasons.add('draft_pr');
+  if (ref !== 'main') diagnostic.reasons.add('non_main_base');
+  if (!validId(pr.changed_files)) diagnostic.reasons.add('coverage_unverified:file_count');
+  if (deltaFiles && !context.approvalBaseline) {
+    diagnostic.reasons.add(context.baselineBase !== base ? 'baseline_base_changed' : 'approval_baseline_unverified');
+  }
+  if (!positiveReview) {
+    if (blockers.length) diagnostic.reasons.add('has_p0_p1');
+    if (p2ThresholdReached) diagnostic.reasons.add('p2_threshold_reached');
+    if (issues.length >= reviewFindingLimit) diagnostic.reasons.add('finding_limit_reached');
+    if (!clearSecurity) diagnostic.reasons.add('security_concerns_flagged');
+    diagnostic.reasons.add('review_not_eligible');
+  }
 
-  async function emitApprovalRevision(allowApproval) {
+  async function emitApprovalRevision(allowApproval, withdrawForThreads = false) {
     if (!checkApprovals) return 'no-work';
     let previousReviews;
     if (!allowApproval) {
       try {
         previousReviews = await listReviews(github, prPath);
         if (!previousReviews.some((previous) =>
-          previous?.state === 'APPROVED' && previous.user?.type === 'Bot' && readApprovalReceipt(previous, prNumber))) {
+          previous?.state === 'APPROVED' && previous.user?.type === 'Bot' && readApprovalReceipt(previous, prNumber) &&
+          (!withdrawForThreads || isIncrementalApproval(previous)))) {
           return 'no-work';
         }
       } catch {
@@ -369,9 +515,13 @@ async function validateReview(github, env, scope) {
     const revision = {
       prNumber, head, base, baseRef: ref, allowApproval,
       runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
+      ...(allowApproval ? { mode: context.mode, invocation: context.invocation } : {}),
+      ...(withdrawForThreads ? { withdrawal: 'incremental_threads' } : {}),
+      ...(!allowApproval && env.PR_AGENT_COVERAGE_INVOCATION === 'retry' ? { invocation: 'retry' } : {}),
     };
     await appendFile(env.GITHUB_OUTPUT, `approval_revision=${JSON.stringify(revision)}\n`);
-    if (!allowApproval && ref === 'main') {
+    diagnostic.status = allowApproval ? 'queued' : 'withdrawal_queued';
+    if (!allowApproval && !withdrawForThreads && ref === 'main') {
       try {
         await recordWorkflowWithdrawal(github, revision, previousReviews);
       } catch {
@@ -389,6 +539,7 @@ async function validateReview(github, env, scope) {
         throw new Error('PR-Agent summary and review were not both refreshed for this run');
       }
     } catch (error) {
+      diagnostic.reasons.add('publication_unverified');
       if (favorable) throw error;
       const withdrawal = await emitApprovalRevision(false);
       if (withdrawal === 'no-work') throw error;
@@ -404,54 +555,72 @@ async function validateReview(github, env, scope) {
   // Options on a manual review are handled by the pinned upstream runner.
   let verifiedCoverage = false;
   let confirmBaseline = false;
+  let confirmApprovalCoverage = false;
+  let threadReason;
   let inlineCommentStatus = 'complete';
   if (nativeReview) {
-    const issues = Array.isArray(review.key_issues_to_review) ? review.key_issues_to_review : [];
-    const priorities = issues.map(reviewPriority);
-    const blockers = issues.filter((_, index) => priorities[index] === 'P0' || priorities[index] === 'P1');
-    const coverage = (eligible || context) && await readReviewCoverage(env.PR_AGENT_COVERAGE_PATH);
-    const threads = context?.threads && await readReviewThreads(github.withSignal(AbortSignal.timeout(12_000)), context)
-      .catch(() => null);
-    const files = [];
-    if (blockers.length || (coverage && !deltaFiles)) {
-      try {
-        for await (const file of pages(github, `${prPath}/files`, 'Cannot read PR files')) files.push(file);
-      } catch {
-        files.length = 0;
-        if (blockers.length) inlineCommentStatus = 'incomplete';
-        console.log('::warning::Unable to read complete PR files for inline comments or approval coverage.');
-      }
+    const coverage = (approvalCoverageScope || context) && await readReviewCoverage(env.PR_AGENT_COVERAGE_PATH);
+    const reader = github.withSignal(AbortSignal.timeout(12_000));
+    const threads = (approvalCoverageScope || context?.threads) ? await readReviewThreads(reader, { prNumber, head }).catch(() => null) : null;
+    if (approvalCoverageScope && threads === null) diagnostic.reasons.add('threads_unverified');
+    if (!fileListRead && (blockers.length || (coverage && !deltaFiles)) && !await readFiles() && blockers.length) {
+      inlineCommentStatus = 'incomplete';
     }
+    const coverageDiagnostic = reviewCoverageDiagnostic(coverage, {
+      runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, invocation: env.PR_AGENT_COVERAGE_INVOCATION,
+    });
+    if (coverageDiagnostic) diagnostic.reasons.add('coverage_unverified:' + coverageDiagnostic);
     const textCovered = Boolean(coverage) && verifyReviewCoverage(coverage, {
         repository: github.repository, prNumber, head, base, baseRef: ref, review, files,
         ...(deltaFiles ? { files: deltaFiles, changedFileCount: deltaFiles.length, previousHead: context.previousHead }
           : { changedFileCount: pr.changed_files }),
         runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, invocation: env.PR_AGENT_COVERAGE_INVOCATION,
     });
-    const comments = buildReviewComments({ issues: blockers, files, head, base, deltaFiles, threads: threads ?? [] });
+    const { comments, unanchored } = planReviewComments({ issues: blockers, files, head, base,
+      previousHead: context?.previousHead, deltaFiles, threads: threads ?? [] });
     if (comments.length) {
       inlineCommentStatus = await publishReviewComments(github, prPath, head, comments, currentRevision);
       if (inlineCommentStatus === 'revision-changed') return;
     }
-    if (textCovered && !deltaFiles) {
-      try {
-        verifiedCoverage = verifyReviewFileModes(await github.getDiff(prPath), files);
-      } catch {
-        console.log('::warning::Unable to verify file modes for complete review coverage.');
-      }
+    const modeReader = github.withSignal(AbortSignal.timeout(12_000));
+    const scopeCovered = textCovered && (!deltaFiles ||
+      await verifyGitHubReviewFileModes(modeReader, `/compare/${context.previousHead}...${head}`, deltaFiles, {
+        base: context.previousHead, head, previousHead: context.previousHead, excludedFiles: coverage.excludedFiles,
+      }).catch(() => false));
+    if (scopeCovered && (!deltaFiles || (approvalCoverageScope && context.approvalBaseline))) {
+      verifiedCoverage = await verifyGitHubReviewFileModes(modeReader, prPath, files, {
+        base, head, excludedFiles: deltaFiles ? [] : coverage.excludedFiles,
+      }).catch(() => false);
     }
-    const recommendation = review.merge_recommendation.trim();
+    if (eligible && (!deltaFiles || context.approvalBaseline) && !verifiedCoverage && !coverageDiagnostic) {
+      const detail = !coverage ? 'missing' : textCovered ? 'file_modes' : 'file_rows';
+      diagnostic.reasons.add('coverage_unverified:' + detail);
+    }
     const historicalBlockers = threads && openBlockers(threads);
-    confirmBaseline = Boolean(context && (deltaFiles ? textCovered : verifiedCoverage) && historicalBlockers &&
-      isDeepStrictEqual(historicalBlockers, openBlockers(context.threads)) &&
-      (!deltaFiles || hasHistoricalReviewEvidence(review.history_recheck, historicalBlockers)) &&
+    const verifiedHistory = Boolean(historicalBlockers && (
+      !context || (Array.isArray(context.threads) &&
+        isDeepStrictEqual(historicalBlockers, openBlockers(context.threads)) &&
+        (!deltaFiles || hasHistoricalReviewEvidence(review.history_recheck, historicalBlockers)))
+    ));
+    const publishedBlockers = unanchored === 0 && inlineCommentStatus === 'complete';
+    confirmBaseline = Boolean(context && (deltaFiles ? scopeCovered : verifiedCoverage) && verifiedHistory &&
       Array.isArray(review.key_issues_to_review) && priorities.every(Boolean) && issues.length < reviewFindingLimit &&
-      comments.length === blockers.length && review.security_concerns?.trim?.() === 'No' &&
+      publishedBlockers && clearSecurity &&
       (recommendation === 'no_concerns_found' || (recommendation === 'changes_required' && blockers.length > 0)));
+    if (approvalCoverageScope && threads && !verifiedHistory) diagnostic.reasons.add('historical_evidence_unverified');
+    if (approvalCoverageScope && !publishedBlockers) diagnostic.reasons.add('blocker_publication_unverified');
+    confirmApprovalCoverage = approvalCoverageScope && verifiedCoverage && verifiedHistory && publishedBlockers &&
+      (!deltaFiles || (confirmBaseline && context.approvalBaseline));
+    if (approvalScope && deltaFiles) {
+      threadReason = await approvalThreadReason(github.withSignal(AbortSignal.timeout(12_000)), threads);
+      if (threadReason) diagnostic.reasons.add(threadReason);
+    }
   }
   let publicationFailed = inlineCommentStatus === 'incomplete';
-  if (!favorable || (eligible && verifiedCoverage && !publicationFailed)) {
-    const status = await emitApprovalRevision(favorable);
+  if (publicationFailed) diagnostic.reasons.add('publication_unverified');
+  const withdrawForThreads = favorable && threadReason === 'open_blockers_remaining';
+  if (!favorable || withdrawForThreads || (eligible && confirmApprovalCoverage && !threadReason && !publicationFailed)) {
+    const status = await emitApprovalRevision(favorable && !withdrawForThreads, withdrawForThreads);
     if (status === 'revision-changed') return;
     publicationFailed ||= status === 'withdrawal-unrecorded';
   } else if (eligible && !await currentRevision()) {
@@ -460,11 +629,66 @@ async function validateReview(github, env, scope) {
   if (publicationFailed) {
     await appendFile(env.GITHUB_OUTPUT, 'publication_failed=true\n');
   } else {
-    if (confirmBaseline) {
+    if (confirmBaseline || confirmApprovalCoverage) {
       if (!await currentRevision()) return;
-      await appendFile(env.GITHUB_OUTPUT, `baseline_key=${baselineKey(context)}\n`);
+      if (confirmBaseline) await appendFile(env.GITHUB_OUTPUT, `baseline_key=${baselineKey(context)}\n`);
+      if (confirmApprovalCoverage) {
+        const key = baselineKey(context);
+        await appendFile(env.GITHUB_OUTPUT, `approval_baseline_key=${key}\n`);
+      }
     }
     if (automatic) await appendFile(env.GITHUB_OUTPUT, `review_key=${revisionKey(base, ref)}\n`);
+  }
+}
+
+function evidenceReplyBody(evidence, marker) {
+  const text = evidence.trim().replace(/\s+/gu, ' ').slice(0, 400).toWellFormed()
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('@', '&#64;');
+  return `模型发现修复证据，待维护者确认。\n\n<pre><code>${text}</code></pre>\n\n${marker}`;
+}
+
+async function publishReviewEvidence(github, env, scope) {
+  if (!usesNativeReview(scope) || !env.REVIEW_BASELINE_KEY || !env.PR_AGENT_REVIEW_CONTEXT_PATH) return;
+  const revision = contextRevision(github, env, scope.prNumber, env.REVIEWED_HEAD, env.REVIEWED_BASE, env.REVIEWED_BASE_REF);
+  const context = await readContext(env.PR_AGENT_REVIEW_CONTEXT_PATH, revision);
+  if (context.mode !== 'incremental' || baselineKey(context) !== env.REVIEW_BASELINE_KEY) return;
+  const { history_recheck: rechecks } = JSON.parse(env.REVIEW_RESULT);
+  const pending = openBlockers(context.threads);
+  if (!Array.isArray(rechecks) || !hasHistoricalReviewEvidence(rechecks, pending)) return;
+  const evidence = new Map(rechecks.filter((item) =>
+    item?.status === 'fix_evidence_found' && pending.some((thread) => thread.id === item.thread_id)).map((item) => [item.thread_id, item.evidence]));
+  if (!evidence.size) return;
+
+  const reader = github.withSignal(AbortSignal.timeout(25_000));
+  const pull = `/pulls/${context.prNumber}`;
+  const commentPath = pull + '/comments';
+  const observed = new Map();
+  const fromReviewBot = (comment) => validId(comment?.id) && isActionsBot(comment.user);
+  async function readExistingReplies() {
+    for await (const comment of pages(reader, commentPath, 'Cannot read PR evidence replies')) {
+      const root = comment?.in_reply_to_id;
+      if (!evidence.has(root) || !fromReviewBot(comment) || typeof comment.body !== 'string') continue;
+      if (!observed.has(root)) observed.set(root, new Set());
+      observed.get(root).add(comment.body.trimEnd().split('\n').at(-1));
+    }
+  }
+  await readExistingReplies();
+  for (const [id, text] of evidence) {
+    const key = createHash('sha256').update(JSON.stringify([context.prNumber, context.head, context.base, context.baseRef, id])).digest('hex');
+    const marker = `<!-- heluo-forge-pr-agent-fix-evidence:v1 ${key} -->`;
+    if (observed.get(id)?.has(marker)) continue;
+    const threads = await readReviewThreads(reader, context);
+    if (!openBlockers(threads).some((thread) => thread.id === id)) continue;
+    if (!await isCurrent(reader, github.repository, pull, context.prNumber, context)) return;
+    const body = evidenceReplyBody(text, marker);
+    try {
+      const response = await reader.post(`${commentPath}/${id}/replies`, { body });
+      if (fromReviewBot(response) && response.in_reply_to_id === id && response.body === body) continue;
+    } catch {
+      // An accepted reply can lose its response. Recover from the PR before attempting any further writes.
+    }
+    await readExistingReplies();
+    if (!observed.get(id)?.has(marker)) console.log('::warning::reply_unverified');
   }
 }
 
@@ -480,26 +704,49 @@ function approvalCredential(env) {
   return { approver: githubClient(env, env.PR_AGENT_APPROVAL_TOKEN), appSlug };
 }
 
-async function approve(github, env, scope) {
-  if (env.GITHUB_REF !== 'refs/heads/main' || !usesNativeReview(scope) || !env.APPROVAL_REVISION) return;
+async function approve(github, env, scope, diagnostic) {
+  if (env.GITHUB_REF !== 'refs/heads/main' || !usesNativeReview(scope) || !env.APPROVAL_REVISION) {
+    diagnostic.reasons.add('no_approval_decision');
+    return;
+  }
   const revision = JSON.parse(env.APPROVAL_REVISION);
+  if (revision?.invocation === 'retry') diagnostic.invocation = 'retry';
   if (revision?.prNumber !== scope.prNumber || (scope.automatic && revision.head !== scope.head) ||
       !isSha(revision.head) || !isSha(revision.base) || !isBranch(revision.baseRef) ||
-      typeof revision.allowApproval !== 'boolean') {
+      typeof revision.allowApproval !== 'boolean' || (revision.withdrawal !== undefined &&
+        (revision.allowApproval || revision.withdrawal !== 'incremental_threads'))) {
     throw new Error('Invalid PR revision for approval');
   }
-  if (revision.allowApproval && env.PR_AGENT_AUTO_APPROVE !== 'true') return;
+  if (revision.allowApproval && env.PR_AGENT_AUTO_APPROVE !== 'true') {
+    diagnostic.reasons.add('auto_approve_disabled');
+    return;
+  }
   // GitHub can rerun this job using successful dependencies from a previous attempt.
   if (revision.runId !== env.GITHUB_RUN_ID || revision.runAttempt !== env.GITHUB_RUN_ATTEMPT ||
       !/^[1-9][0-9]*$/u.test(env.GITHUB_RUN_ATTEMPT ?? '')) {
+    diagnostic.reasons.add('stale_approval_decision');
     if (!revision.allowApproval) throw new Error('An automatic approval withdrawal needs a fresh review. Re-run all jobs to complete it.');
     console.log('Skipping automatic approval without a review from this workflow attempt.');
     return;
   }
+  if (revision.allowApproval && (!['full', 'incremental'].includes(revision.mode) ||
+      !['initial', 'retry'].includes(revision.invocation))) throw new Error('Invalid approval coverage selection');
+  const credential = approvalCredential(env);
+  if (revision.allowApproval && !await hasConfirmedApprovalCoverage(github, revision).catch(() => false)) {
+    diagnostic.reasons.add('approval_baseline_unverified');
+    return;
+  }
   const status = await publishApproval({
-    github, ...approvalCredential(env), revision, humanOwners: env.PR_AGENT_HUMAN_CODEOWNERS,
+    github, ...credential, revision, humanOwners: env.PR_AGENT_HUMAN_CODEOWNERS,
     runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, allowApproval: revision.allowApproval,
   });
+  diagnostic.status = status;
+  if (status.endsWith('-protection')) diagnostic.reasons.add('protection_policy_mismatch');
+  if (status.endsWith('-changes-requested')) diagnostic.reasons.add('changes_requested');
+  if (status.endsWith('-stale')) diagnostic.reasons.add('revision_changed');
+  if (status === 'skipped-threads-unverified') diagnostic.reasons.add('threads_unverified');
+  if (status === 'skipped-open-blockers-remaining') diagnostic.reasons.add('open_blockers_remaining');
+  if (status === 'dismissed-threads') diagnostic.reasons.add('thread_verification_changed');
   console.log(`GitHub approval for PR #${scope.prNumber}: ${status}`);
 }
 
@@ -514,13 +761,20 @@ const cleanup = env.GITHUB_EVENT_NAME === 'schedule' ||
     (env.GITHUB_EVENT_NAME === 'branch_protection_rule' && ['created', 'edited', 'deleted'].includes(event.action))));
 if (scope) {
   if (action === 'capture') await capture(github, env, scope, event);
-  else if (action === 'validate') await validateReview(github, env, scope);
-  else if (action === 'approve') await approve(github, env, scope);
+  else if (action === 'validate') await withApprovalDiagnostics(env, 'Validate', (diagnostic) =>
+    validateReview(github, env, scope, diagnostic));
+  else if (action === 'reply') await publishReviewEvidence(github, env, scope).catch(() =>
+    console.log('::warning::reply_unverified'));
+  else if (action === 'approve') await withApprovalDiagnostics(env, 'Approve', (diagnostic) =>
+    approve(github, env, scope, diagnostic));
   else throw new Error('Unknown PR-Agent workflow command');
 } else if (action === 'approve' && env.GITHUB_REF === 'refs/heads/main' && cleanup) {
-  const dismissed = await reconcileMainApprovals({
-    github, ...approvalCredential(env), humanOwners: env.PR_AGENT_HUMAN_CODEOWNERS,
+  await withApprovalDiagnostics(env, 'Approve', async (diagnostic) => {
+    const dismissed = await reconcileMainApprovals({
+      github, ...approvalCredential(env), humanOwners: env.PR_AGENT_HUMAN_CODEOWNERS,
+    });
+    diagnostic.status = 'cleanup_complete';
+    const trigger = { push: 'main changed', branch_protection_rule: 'branch protection changed', schedule: 'a scheduled check' };
+    console.log(`Dismissed ${dismissed} stale Luoshen approval(s) after ${trigger[env.GITHUB_EVENT_NAME]}.`);
   });
-  const trigger = { push: 'main changed', branch_protection_rule: 'branch protection changed', schedule: 'a scheduled check' };
-  console.log(`Dismissed ${dismissed} stale Luoshen approval(s) after ${trigger[env.GITHUB_EVENT_NAME]}.`);
 }

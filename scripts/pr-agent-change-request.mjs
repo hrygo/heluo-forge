@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isBranch, isCurrent, listReviews, readPull, sameUser, validId } from './pr-agent-github.mjs';
+import { hasCurrentCommandComment, isBranch, isCurrent, listReviews, readPull, sameUser, validId } from './pr-agent-github.mjs';
 
 const bot = 'github-actions[bot]';
 const shaPattern = '[a-f0-9]{40}';
@@ -19,29 +19,11 @@ export function parseChangeRequest(body) {
   if (match && isBranch(match[4])) return { priority: match[1], head: match[2], base: match[3], baseRef: match[4] };
 }
 
-function commentIsOnPull(comment, repository, prNumber) {
-  if (typeof comment?.issue_url !== 'string') return false;
-  try {
-    const url = new URL(comment.issue_url);
-    return url.pathname.endsWith(`/repos/${repository}/issues/${prNumber}`);
-  } catch {
-    return false;
-  }
-}
-
-async function authorize(github, repository, prNumber, command, event) {
-  const comment = event?.comment;
-  const actual = parseChangeRequest(comment?.body);
-  if (event?.action !== 'created' || event.repository?.full_name !== repository ||
-      event.issue?.number !== prNumber || !event.issue?.pull_request ||
-      !validId(comment?.id) || !sameUser(event.sender, comment.user) ||
-      !actual || actual.priority !== command.priority || actual.head !== command.head ||
-      actual.base !== command.base || actual.baseRef !== command.baseRef) {
-    return false;
-  }
-  const current = await github.get(`/issues/comments/${comment.id}`);
-  if (current?.id !== comment.id || current.body !== comment.body ||
-      !sameUser(current.user, event.sender) || !commentIsOnPull(current, repository, prNumber)) return false;
+async function authorize(github, prNumber, command, event) {
+  const actual = parseChangeRequest(event?.comment?.body);
+  if (!actual || actual.priority !== command.priority || actual.head !== command.head ||
+      actual.base !== command.base || actual.baseRef !== command.baseRef ||
+      !await hasCurrentCommandComment(github, prNumber, event)) return false;
   const access = await github.get(`/collaborators/${encodeURIComponent(event.sender.login)}/permission`);
   return sameUser(access?.user, event.sender) && ['write', 'maintain', 'admin'].includes(access.permission);
 }
@@ -156,7 +138,7 @@ export async function handleChangeRequests({ github, prNumber, command, event })
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, 'Could not recover pending change requests');
   if (!command) return { status: 'reconciled' };
-  if (!await authorize(github, repository, number, command, event)) return { status: 'rejected' };
+  if (!await authorize(github, number, command, event)) return { status: 'rejected' };
 
   const pr = await readPull(github, pull, number);
   const { priority, head, base, baseRef } = command;

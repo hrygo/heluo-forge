@@ -19,6 +19,21 @@ export function sameUser(left, right) {
     left.type === 'User' && right.type === 'User' && /^[a-zA-Z0-9_-]+$/u.test(left.login ?? '');
 }
 
+export async function hasCurrentCommandComment(github, prNumber, event) {
+  const comment = event?.comment;
+  if (event?.action !== 'created' || event.repository?.full_name !== github.repository ||
+      event.issue?.number !== prNumber || !event.issue?.pull_request ||
+      !validId(comment?.id) || !sameUser(event.sender, comment.user)) return false;
+  const current = await github.get(`/issues/comments/${comment.id}`);
+  if (current?.id !== comment.id || current.body !== comment.body ||
+      !sameUser(current.user, event.sender) || typeof current.issue_url !== 'string') return false;
+  try {
+    return new URL(current.issue_url).pathname.endsWith(`/repos/${github.repository}/issues/${prNumber}`);
+  } catch {
+    return false;
+  }
+}
+
 export async function* pages(github, path, label) {
   const separator = path.includes('?') ? '&' : '?';
   for (let page = 1; page <= 100; page++) {

@@ -1,12 +1,18 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isActiveLuoshenChangeRequest } from './pr-agent-change-request.mjs';
 import { hasIndependentApprovalGate } from './pr-agent-approval-policy.mjs';
+import { approvalThreadReason, readReviewThreads } from './pr-agent-review-context.mjs';
 import { isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, validId } from './pr-agent-github.mjs';
 
 const approvalPrefix = '<!-- heluo-forge-pr-agent-approval:v1';
 const executionPrefix = '<!-- heluo-forge-pr-agent-approval-run:v1';
 const pendingDismissalMarker = '<!-- heluo-forge-pr-agent-approval-dismissal-pending:v1 -->';
-const approvalSummary = '洛神自动审批。完整审查未发现 P0、P1 或 P2 问题。';
+const legacyApprovalSummary = '洛神自动审批。完整审查未发现 P0、P1 或 P2 问题。';
+const approvalSummaries = {
+  full: '洛神自动审批。全量审查未发现阻断问题。',
+  incremental: '洛神自动审批。同一目标版本的全量审查及增量复核未发现未决阻断问题。',
+};
+const validApprovalSummaries = new Set([legacyApprovalSummary, ...Object.values(approvalSummaries)]);
 const verificationDismissal = '洛神未能核对发布后的状态，撤销本次自动审批。';
 const protectionDismissal = '洛神未能核对人工审批要求，撤销自动审批。';
 const ineligibleDismissal = '当前审查结论不满足自动审批条件，撤销此前的洛神自动审批。';
@@ -43,9 +49,13 @@ async function readApprovalBot(github, approver, appSlug) {
   return account;
 }
 
+export function isIncrementalApproval(review) {
+  return typeof review?.body === 'string' && review.body.startsWith(`${approvalSummaries.incremental}\n\n`);
+}
+
 export function readApprovalReceipt(review, prNumber) {
   if (!validId(review?.id) || !validId(prNumber) || typeof review.body !== 'string' ||
-      !review.body.startsWith(`${approvalSummary}\n\n`)) return;
+      !validApprovalSummaries.has(review.body.split('\n\n', 1)[0])) return;
   const match = receiptPattern.exec(review.body.slice(review.body.lastIndexOf('\n') + 1));
   if (!match) return;
   const [, recordedNumber, head, base, encodedRef] = match;
@@ -325,9 +335,10 @@ export async function reconcileMainApprovals({ github, approver, appSlug, humanO
 
 export async function publishApproval({ github, approver, revision, appSlug, humanOwners, runId, runAttempt, allowApproval = true }) {
   const { repository, serverUrl } = github;
-  const { prNumber, head, base, baseRef } = revision;
+  const { prNumber, head, base, baseRef, mode = 'full' } = revision;
+  const threadWithdrawal = revision.withdrawal === 'incremental_threads';
   if (typeof allowApproval !== 'boolean') throw new Error('Invalid automatic approval verdict');
-  if (!validId(prNumber) || !isSha(head) || !isSha(base) || !isBranch(baseRef)) {
+  if (!validId(prNumber) || !isSha(head) || !isSha(base) || !isBranch(baseRef) || !Object.hasOwn(approvalSummaries, mode)) {
     throw new Error('Invalid automatic approval revision');
   }
   if (typeof runId !== 'string' || !/^[1-9][0-9]*$/u.test(runId)) throw new Error('Invalid automatic approval run ID');
@@ -345,6 +356,25 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   const owner = await readApprovalBot(github, approver, appSlug);
 
   const pull = `/pulls/${prNumber}`;
+  const threadReason = async () => {
+    if (mode !== 'incremental' && !threadWithdrawal) return;
+    const reader = github.withSignal(AbortSignal.timeout(12_000));
+    const threads = await readReviewThreads(reader, revision).catch(() => null);
+    return approvalThreadReason(reader, threads);
+  };
+  async function checkThreadGuard(reviews) {
+    const reason = await threadReason();
+    if (!reason) return;
+    if (reason !== 'open_blockers_remaining') return 'skipped-threads-unverified';
+    let dismissed = false;
+    for (const review of reviews) {
+      const receipt = isIncrementalApproval(review) && readActiveApproval(review, owner, prNumber);
+      if (!receipt || !matchesRevision(receipt, revision)) continue;
+      const pending = await recordPendingDismissal(github, approver, pull, review, reviewedRevisionIsCurrent);
+      if (pending && await dismissApproval(github, approver, pull, pending, verificationDismissal)) dismissed = true;
+    }
+    return dismissed ? 'dismissed-threads' : 'skipped-open-blockers-remaining';
+  }
   const changeRequestReason = async () => {
     if (await hasBlockingChangeRequest(github, await readReviewHistory(github, pull))) return changeRequestDismissal;
   };
@@ -361,7 +391,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   };
   const readWithdrawalPull = () => readWithRetry(() => readPull(github, pull, prNumber), [1000]);
   const preserveWithdrawal = async (cause) => {
-    if (allowApproval || baseRef !== 'main') throw cause;
+    if (allowApproval || threadWithdrawal || baseRef !== 'main') throw cause;
     try {
       const { user } = await readWithdrawalPull();
       if (validId(user?.id) && user.id !== owner.id && await reviewedRevisionIsCurrent()) {
@@ -384,7 +414,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   const marker = `${approvalPrefix} ${formatRevision(revision)} -->`;
   const execution = `${executionPrefix} ${runId} ${runAttempt} -->`;
   const body = [
-    approvalSummary,
+    approvalSummaries[mode],
     `[查看 GitHub Actions 审查运行](${reviewUrl})`,
     `${execution}\n${marker}`,
   ].join('\n\n');
@@ -392,6 +422,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   const currentAtStart = allowApproval ? await isCurrent(github, repository, pull, prNumber, revision) :
     await reviewedRevisionIsCurrent().catch(preserveWithdrawal);
   if (!currentAtStart) return 'skipped-stale';
+  if (threadWithdrawal) return await checkThreadGuard(previousReviews) ?? 'skipped-ineligible';
 
   const withdrawn = new Set();
   for (const review of previousReviews) {
@@ -438,8 +469,9 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   }
   // The dismissal request may have raced a maintainer. Verify its actor before replacing an approval.
   const latestReviews = dismissedUnverified ? await readReviewHistory(github, pull) : reviews;
+  const threadStatus = await checkThreadGuard(latestReviews);
+  if (threadStatus) return threadStatus;
   if (await hasPriorApproval(github, latestReviews, owner, revision)) return 'skipped-existing';
-
   if (!await isCurrent(github, repository, pull, prNumber, revision)) return 'skipped-stale';
   const approval = await postApproval(github, approver, pull, latestReviews, owner, head, body);
   if (approval.state === 'DISMISSED') return 'skipped-existing';
@@ -447,7 +479,9 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   // The review REST API binds the head commit only. Check the base and PR again after the write.
   let current;
   let blocked;
+  let threadsAfter;
   try {
+    threadsAfter = await threadReason();
     blocked = Boolean(await changeRequestReason());
     current = await isCurrent(github, repository, pull, prNumber, revision, { allowDraft: true });
   } catch (cause) {
@@ -458,6 +492,11 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
       throw new AggregateError([cause, dismissalError], `Could not verify or dismiss automatic approval ${approval.id}`);
     }
     throw new Error(`Could not verify automatic approval ${approval.id}; the approval was dismissed`, { cause });
+  }
+  if (threadsAfter) {
+    const pending = await recordPendingDismissal(github, approver, pull, approval);
+    await dismissApproval(github, approver, pull, pending, verificationDismissal);
+    return 'dismissed-threads';
   }
   if (!current && await dismissApproval(github, approver, pull, approval, () => staleReason(revision))) {
     return 'dismissed-stale';
