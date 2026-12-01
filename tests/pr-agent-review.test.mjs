@@ -2549,6 +2549,16 @@ test('the review budget spends P0/P1 first and keeps P2 bounded', async () => {
   assert.match(config, /核对修复是否覆盖全部触发路径/u);
 });
 
+test('each validation run records per-priority finding counts for later sampling', async () => {
+  await withGitHub(async ({ env }) => {
+    const revision = await capture(env);
+    const { stdout } = await submit(env, revision, prioritizedReview('P1'));
+    assert.match(stdout, /"review":\{"mode":"full","findings":1,"P0":0,"P1":1,"P2":0,"P3":0/u);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'),
+      /发现 1（P0 0 \/ P1 1 \/ P2 0 \/ P3 0）/u);
+  });
+});
+
 test('the #484 replay selects the last reviewed head and only publishes comments anchored in the delta', async () => {
   await withGitHub(async ({ state, env }) => {
     const { mode, files } = configureIncrementalReplay(state, env);

@@ -361,12 +361,18 @@ async function withApprovalDiagnostics(env, stage, run) {
   } finally {
     const invocation = diagnostic.invocation ?? (env.PR_AGENT_COVERAGE_INVOCATION === 'retry' ? 'retry' : 'initial');
     const approvalGateReasons = [...diagnostic.reasons];
-    console.log(JSON.stringify({ stage, invocation, status: diagnostic.status, approvalGateReasons }));
+    console.log(JSON.stringify({ stage, invocation, status: diagnostic.status, approvalGateReasons,
+      ...(diagnostic.review ? { review: diagnostic.review } : {}) }));
     if (env.GITHUB_STEP_SUMMARY) {
       const reasons = approvalGateReasons.map((reason) => '- ' + '`' + reason + '`');
       try {
+        const reviewed = diagnostic.review;
         await appendFile(env.GITHUB_STEP_SUMMARY, [
-          '## 洛神自动批准', '', stage + ' (' + invocation + ') · ' + diagnostic.status, '', ...reasons, '', '',
+          '## 洛神自动批准', '', stage + ' (' + invocation + ') · ' + diagnostic.status, '',
+          ...(reviewed ? [`评审: ${reviewed.mode} · 发现 ${reviewed.findings}` +
+            `（P0 ${reviewed.P0} / P1 ${reviewed.P1} / P2 ${reviewed.P2} / P3 ${reviewed.P3}）` +
+            (reviewed.truncated ? ' · 达到硬上限' : ''), ''] : []),
+          ...reasons, '', '',
         ].join('\n'));
       } catch {
         console.log('::warning::Unable to write the approval job summary.');
@@ -480,6 +486,14 @@ async function validateReview(github, env, scope, diagnostic) {
   const expandedApprovalEnabled = env.PR_AGENT_EXPANDED_APPROVAL === 'true';
   const { issues, priorities, blockers, p2ThresholdReached, clearSecurity, recommendation, conclusive,
     securityUnverified, inconclusiveSecurity } = assessReview(review);
+  const count = (priority) => priorities.filter((value) => value === priority).length;
+  diagnostic.review = {
+    mode: context?.mode ?? (incremental ? 'incremental' : 'full'),
+    findings: issues.length,
+    P0: count('P0'), P1: count('P1'), P2: count('P2'), P3: count('P3'),
+    truncated: issues.length >= reviewFindingLimit,
+    p2ThresholdReached,
+  };
   const positiveReview = conclusive && !blockers.length;
   const expandedConclusion = priorities.includes('P2') || (clearSecurity && review.security_concerns.trim() !== 'No');
   const files = [];
