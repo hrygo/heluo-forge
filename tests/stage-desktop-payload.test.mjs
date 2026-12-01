@@ -555,14 +555,15 @@ function engineClosure(t, engine = 'libreoffice-kit-win32-x64', { sources = true
 }
 
 /** What the Windows engine carries under `program/share` that only the interface reads. */
-const OFFICE_SHARE_PRUNED = ['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels', 'numbertext'];
+const OFFICE_SHARE_PRUNED = ['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels'];
 
 test('Office 引擎只留转换读得上的：sources 与 program/share 下的界面数据不随包，转换依赖的目录不动；清单对不上即停且一个都不删（正反向）', (t) => {
-  const windows = engineClosure(t);
+  const windows = engineClosure(t, 'libreoffice-kit-win32-x64', { share: [...OFFICE_SHARE_PRUNED, 'numbertext'] });
   const removed = [{ path: 'sources', files: 2, bytes: 20 }, ...OFFICE_SHARE_PRUNED.map((path) => ({ path: `program/share/${path}`, files: 1, bytes: 10 }))];
   assert.deepEqual(pruneOfficeEngineData(windows.modules, 'win-x64'), { engine: windows.engine, version: '0.2.3-test', removed });
   assert.equal(existsSync(join(windows.directory, 'sources')), false);
   for (const path of OFFICE_SHARE_PRUNED) assert.equal(existsSync(join(windows.directory, 'program', 'share', ...path.split('/'))), false, path);
+  assert.equal(existsSync(join(windows.directory, 'program', 'share', 'numbertext', 'data')), true, 'Calc number-to-text data stays');
   for (const kept of ['registry', 'fingerprint', 'liblangtag/common', 'dtd/officedocument', 'fonts/truetype']) {
     assert.equal(existsSync(join(windows.directory, 'program', 'share', ...kept.split('/'), 'data')), true, `${kept} shapes a converted document, and stays`);
   }

@@ -419,7 +419,7 @@ const NATIVE_ENGINE = /^libreoffice-kit-(?:darwin|win32|linux)-[^/]+$/u;
  * left alone, under the same directory: the Word compatibility fingerprints,
  * the registry, the language tags, the filters, the DTDs, the fonts.
  */
-const OFFICE_SHARE_PRUNED = Object.freeze(['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels', 'numbertext']);
+const OFFICE_SHARE_PRUNED = Object.freeze(['config/soffice.cfg', 'config/wizard', 'toolbarmode', 'palette', 'themes', 'theme_definitions/ios', 'classification', 'glade', 'labels']);
 
 /** Whether `path` is a directory and nothing else. */
 function isDirectory(path) {

@@ -10,6 +10,9 @@ through ``importlib.resources`` must find it where its modules are: half of a
 package in the archive is a package without its wheel, its grammar or its
 scripts. A directory that holds no module is not Python's and stays where it is,
 as do the packages installed into the library and the platform's extensions.
+``venv`` and ``ensurepip`` also stay unpacked: CPython's venv copies its launcher
+and activation scripts from its package directory, and ensurepip writes pip from
+its bundled wheel.
 
 Each module travels with its bytecode beside it, under the module's own name
 (``json/__init__.pyc``): that is where ``zipimport`` looks, and nothing is ever
@@ -35,6 +38,10 @@ import zipfile
 
 # Not the standard library's pure Python: what is installed into it, the platform's extensions, and what an interpreter at work writes.
 SKIPPED = {"site-packages", "lib-dynload", "__pycache__", "DLLs"}
+# CPython's venv copies its launcher and activation scripts from its own package
+# directory, and ensurepip writes pip out of the bundled wheel: both read files
+# from disk, so both stay unpacked instead of moving into the archive.
+UNPACKED = {"venv", "ensurepip"}
 TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 COMPRESSION = zipfile.ZIP_DEFLATED
 LEVEL = 6
@@ -58,7 +65,7 @@ def members(stdlib):
     found = []
     for name in sorted(os.listdir(stdlib)):
         path = os.path.join(stdlib, name)
-        if name in SKIPPED or name.startswith("config-"):
+        if name in SKIPPED or name in UNPACKED or name.startswith("config-"):
             continue
         if os.path.isfile(path):
             if is_module(name):
