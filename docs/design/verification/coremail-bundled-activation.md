@@ -78,7 +78,20 @@ node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSIT
 
 2026-12-01 用同一个临时回执在两个独立进程复验真实 Release 元数据。首次解析 Latest 并按 ID 回读确认，共 8 项。重跑只读取固定 ID，回执字节保持一致。合成回归覆盖 Latest 前移、元数据变化、不同批次、无效回执与并发写入。将首写改为可覆盖的重命名、将重跑改查 Latest、跳过元数据摘要比较的三个独立变异均触发对应失败。
 
-S1 继续核验私有 Actions 环境内的回执保存和恢复、实际原件下载、上游签名与成品字节校验，以及正式制品锁的签发和消费。
+### F1 原件暂存
+
+受控备料在选版复验时指定新的暂存回执路径。路径及回执所引用的相对目录留在同一个检出目录外的受控文件系统。每份原件以 Asset ID 写到私有暂存目录，单件传输上限为 15 分钟。完整传输后核对字节数和 GitHub 提供的摘要，再按同一 Release ID 回读当前元数据。所有资产与回读均通过后一次发布回执，并发写入只保留一个完整结果。传输或校验失败清理本次暂存，原选版回执可用于重跑。
+
+```sh
+node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSITORY_ID" \
+  --resume-selection "$COREMAIL_SELECTION_FILE" --stage-assets "$COREMAIL_STAGE_RECEIPT" \
+  --tag "$FORGE_TAG" --corp "$FORGE_PRIVATE_BUILD" --source-commit "$FORGE_SOURCE_COMMIT"
+node --test tests/coremail-release.test.mjs
+```
+
+2026-12-01 的 CLI 合成验收覆盖 GitHub API 直接供给字节和一次凭据隔离的 302 跳转。回读暂存文件与实测 SHA-256 一致，声明摘要缺失的资产保留实测摘要及空声明值。拒绝外部或带凭据的跳转、二次跳转、同尺寸错摘要、截断、超量和流中断。最后复验时发生换件仍会清理已暂存文件。并发测试验证两个进程都能完成传输且只有一个回执和完整数据集落地。
+
+S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实际 Release 资产传输、上游签名与成品字节校验，以及正式制品锁的签发和消费。
 
 ## DSH S0 样机
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -193,18 +194,47 @@ function selectionCli(t) {
       rmSync(log);
       return list;
     },
-    async run(mode, path, { releases = [release()], build = batch, pinnedUnavailable = false, participant } = {}) {
-      const settings = { api, slug, repositoryId: input.repositoryId, releases, log, directory, pinnedUnavailable, participant };
+    async run(mode, path, {
+      releases = [release()], build = batch, pinnedUnavailable = false, participant, stage, transfers = {}, afterTransfer,
+    } = {}) {
+      const settings = { api, slug, repositoryId: input.repositoryId, releases, log, directory, pinnedUnavailable, participant,
+        stage, transfers, afterTransfer, token: input.token };
       const script = `
+        import assert from 'node:assert/strict';
         import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
         import { join } from 'node:path';
         import { setTimeout as sleep } from 'node:timers/promises';
         const config = ${JSON.stringify(settings)};
-        globalThis.fetch = async (url) => {
+        let transferStarted = false;
+        globalThis.fetch = async (url, request) => {
           appendFileSync(config.log, url + '\\n');
           if (url === config.api) return Response.json({ id: config.repositoryId, full_name: config.slug });
           if (url === config.api + '/releases/latest') return Response.json(config.releases.at(-1));
-          if (config.participant !== undefined) {
+          const transfer = config.transfers[url];
+          if (transfer !== undefined) {
+            transferStarted = true;
+            assert.equal(request.method, 'GET');
+            assert.ok(request.signal instanceof AbortSignal);
+            const headers = new Headers(request.headers);
+            if (url.startsWith(config.api + '/releases/assets/')) {
+              assert.equal(request.redirect, 'manual');
+              assert.equal(headers.get('authorization'), 'Bearer ' + config.token);
+              assert.equal(headers.get('accept'), 'application/octet-stream');
+            } else {
+              assert.equal(request.redirect, 'error');
+              assert.equal(request.credentials, 'omit');
+              assert.equal(headers.has('authorization'), false);
+              assert.equal(headers.has('cookie'), false);
+            }
+            if (transfer.location !== undefined) return Response.redirect(transfer.location, 302);
+            const bytes = Buffer.from(transfer.base64, 'base64');
+            const body = transfer.interrupt ? new ReadableStream({
+              start(controller) { controller.enqueue(bytes); },
+              pull(controller) { controller.error(new Error('interrupted at https://mail.corp.example')); },
+            }) : bytes;
+            return new Response(body);
+          }
+          if (config.participant !== undefined && (config.stage === undefined || transferStarted)) {
             writeFileSync(join(config.directory, config.participant + '.ready'), '');
             const deadline = Date.now() + 5_000;
             while (!(existsSync(join(config.directory, 'one.ready')) && existsSync(join(config.directory, 'two.ready')))) {
@@ -212,7 +242,9 @@ function selectionCli(t) {
               await sleep(10);
             }
           }
-          const item = config.releases.find(({ id }) => url === config.api + '/releases/' + id);
+          const item = transferStarted && url === config.api + '/releases/' + config.afterTransfer?.id
+            ? config.afterTransfer
+            : config.releases.find(({ id }) => url === config.api + '/releases/' + id);
           return item && !config.pinnedUnavailable ? Response.json(item) : new Response('', { status: 404 });
         };
       `;
@@ -220,12 +252,13 @@ function selectionCli(t) {
       const { stdout, stderr } = await execute(process.execPath, [
         '--import', shim, selector, '--repository-id', String(input.repositoryId), mode, path,
         '--tag', build.tag, '--corp', String(build.privateBuild), '--source-commit', build.sourceCommit,
+        ...(stage === undefined ? [] : ['--stage-assets', stage]),
       ], {
         env: { HELUO_COREMAIL_REPOSITORY_URL: input.repositoryUrl, GH_TOKEN: input.token, SystemRoot: process.env.SystemRoot },
         timeout: 12_000,
       });
       assert.equal(stderr, '');
-      assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2 });
+      assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2, ...(stage === undefined ? {} : { staged: true }) });
     },
   };
 }
@@ -234,7 +267,7 @@ async function refusedSelection(promise, code) {
   await assert.rejects(promise, (error) => {
     assert.equal(error.stdout, '');
     assert.ok(error.stderr.startsWith(`${code}:`), error.stderr);
-    assert.doesNotMatch(error.stderr, /corp\.example|coremail-provider|synthetic-read-key/u);
+    assert.doesNotMatch(error.stderr, /corp\.example|coremail-provider|synthetic-read-key|temporary-fixture/u);
     return true;
   });
 }
@@ -321,4 +354,128 @@ test('two processes choosing different releases can publish only one receipt', a
   const published = JSON.parse(readFileSync(cli.path, 'utf8'));
   assert.equal(published.releaseId, [51, 52][winner]);
   assert.equal(cli.calls().filter((url) => url.endsWith('/releases/latest')).length, 2);
+});
+
+const downloadById = (id) => api + '/releases/assets/' + id;
+const downloadObject = 'https://release-assets.githubusercontent.com/fixture/object?marker=temporary-fixture';
+const binary = (bytes) => ({ base64: Buffer.from(bytes).toString('base64') });
+const digestOfBytes = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function assetTransferFixture() {
+  const unix = Buffer.from([1, 2, 0, 255, 254]);
+  const windows = Buffer.from('other original bytes');
+  const original = release(51, { assets: [
+    { ...release().assets[0], size: windows.length, digest: null },
+    { ...release().assets[1], size: unix.length, digest: 'sha256:' + digestOfBytes(unix) },
+  ] });
+  const transfers = {
+    [downloadById(61)]: binary(unix),
+    [downloadById(62)]: { location: downloadObject },
+    [downloadObject]: binary(windows),
+  };
+  return { original, unix, windows, transfers };
+}
+
+test('asset staging streams both binary responses and publishes a batch receipt after a pinned recheck', async (t) => {
+  const cli = selectionCli(t);
+  const { original, unix, windows, transfers } = assetTransferFixture();
+  await cli.run('--record-selection', cli.path, { releases: [original] });
+  const selection = readFileSync(cli.path);
+  cli.calls();
+
+  const stage = join(cli.directory, 'stage.json');
+  await cli.run('--resume-selection', cli.path, { stage, releases: [original, release(52)], transfers });
+  assert.deepEqual(cli.calls(), [
+    api, api + '/releases/51', downloadById(61), downloadById(62), downloadObject, api, api + '/releases/51',
+  ]);
+  const receiptBytes = readFileSync(stage, 'utf8');
+  const receipt = JSON.parse(receiptBytes);
+  assert.equal(receipt.schema, 'heluo-coremail-asset-staging/1');
+  assert.deepEqual(receipt.batch, batch);
+  assert.equal(receipt.repositoryId, input.repositoryId);
+  assert.equal(receipt.releaseId, 51);
+  assert.equal(receipt.metadataSha256, JSON.parse(selection).metadataSha256);
+  assert.deepEqual(receipt.assets.map(({ assetId, bytes, sha256, declaredSha256 }) => ({ assetId, bytes, sha256, declaredSha256 })), [
+    { assetId: 61, bytes: unix.length, sha256: digestOfBytes(unix), declaredSha256: digestOfBytes(unix) },
+    { assetId: 62, bytes: windows.length, sha256: digestOfBytes(windows), declaredSha256: null },
+  ]);
+  for (const [i, payload] of [unix, windows].entries()) {
+    const file = join(cli.directory, receipt.assets[i].file);
+    assert.deepEqual(readFileSync(file), payload);
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+  }
+  if (process.platform !== 'win32') assert.equal(statSync(stage).mode & 0o777, 0o600);
+  assert.doesNotMatch(receiptBytes, /https:\/\/|coremail-(win\.zip|unix\.tgz)|temporary-fixture|synthetic-read-key/u);
+  assert.deepEqual(readFileSync(cli.path), selection);
+  await refusedSelection(cli.run('--resume-selection', cli.path, { stage }), 'COREMAIL_STAGE_EXISTS');
+  assert.deepEqual(cli.calls(), []);
+  assert.equal(readFileSync(stage, 'utf8'), receiptBytes);
+});
+
+test('an unsafe response or changed candidate publishes no files and the same receipt path can retry', async (t) => {
+  const cli = selectionCli(t);
+  const { original, unix, transfers } = assetTransferFixture();
+  await cli.run('--record-selection', cli.path, { releases: [original] });
+  cli.calls();
+  const stage = join(cli.directory, 'stage.json');
+  const selection = readFileSync(cli.path);
+  const before = readdirSync(cli.directory);
+  const drift = { ...original, assets: [{ ...original.assets[0], name: 'replacement.zip' }, original.assets[1]] };
+  const foreign = 'https://mail.corp.example/leak';
+  const credentialed = new URL(downloadObject);
+  credentialed.username = 'fixture-read-key';
+  const failures = [
+    [downloadById(61), binary(Buffer.alloc(unix.length)), 'COREMAIL_ASSET_DIGEST_MISMATCH'],
+    [downloadById(61), binary(unix.subarray(1)), 'COREMAIL_ASSET_SIZE_MISMATCH'],
+    [downloadById(61), binary(Buffer.concat([unix, Buffer.alloc(1)])), 'COREMAIL_ASSET_SIZE_MISMATCH'],
+    [downloadObject, { ...transfers[downloadObject], interrupt: true }, 'COREMAIL_ASSET_TRANSFER_FAILED'],
+    [downloadById(62), { location: foreign }, 'COREMAIL_ASSET_REDIRECT_INVALID'],
+    [downloadById(62), { location: credentialed.href }, 'COREMAIL_ASSET_REDIRECT_INVALID'],
+    [downloadObject, { location: foreign }, 'COREMAIL_ASSET_TRANSFER_FAILED'],
+  ];
+  for (const [endpoint, response, code] of failures) {
+    await refusedSelection(cli.run('--resume-selection', cli.path, {
+      stage, releases: [original], transfers: { ...transfers, [endpoint]: response },
+    }), code);
+    const calls = cli.calls();
+    assert.ok(!calls.includes(foreign) && !calls.includes(credentialed.href));
+    assert.deepEqual(readdirSync(cli.directory), before);
+  }
+  await refusedSelection(cli.run('--resume-selection', cli.path, {
+    stage, releases: [original], transfers, afterTransfer: drift,
+  }), 'COREMAIL_CANDIDATE_CHANGED');
+  assert.equal(cli.calls().at(-1), api + '/releases/51');
+  assert.deepEqual(readdirSync(cli.directory), before);
+  assert.deepEqual(readFileSync(cli.path), selection);
+  await cli.run('--resume-selection', cli.path, { stage, releases: [original], transfers });
+  assert.ok(existsSync(stage));
+});
+
+test('asset staging requires a recorded batch and an output receipt outside the checkout', async (t) => {
+  const cli = selectionCli(t);
+  const stage = join(cli.directory, 'stage.json');
+  await refusedSelection(cli.run('--record-selection', cli.path, { stage }), 'COREMAIL_RELEASE_CONFIG');
+  await refusedSelection(cli.run('--resume-selection', cli.path, { stage }), 'COREMAIL_SELECTION_INVALID');
+  const checkout = fileURLToPath(new URL('../package.json', import.meta.url));
+  await refusedSelection(cli.run('--resume-selection', cli.path, { stage: checkout }), 'COREMAIL_RELEASE_CONFIG');
+  assert.deepEqual(cli.calls(), []);
+  assert.equal(existsSync(stage), false);
+});
+
+test('two concurrent downloads publish only one complete staged asset set', async (t) => {
+  const cli = selectionCli(t);
+  const { original, unix, windows, transfers } = assetTransferFixture();
+  await cli.run('--record-selection', cli.path, { releases: [original] });
+  cli.calls();
+  const stage = join(cli.directory, 'stage.json');
+  const results = await Promise.allSettled(['one', 'two'].map((participant) =>
+    cli.run('--resume-selection', cli.path, { stage, releases: [original], transfers, participant })));
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  const lost = results.find(({ status }) => status === 'rejected');
+  await refusedSelection(Promise.reject(lost.reason), 'COREMAIL_STAGE_EXISTS');
+  const receipt = JSON.parse(readFileSync(stage, 'utf8'));
+  assert.equal(receipt.assets.length, 2);
+  assert.deepEqual(receipt.assets.map(({ file }) => readFileSync(join(cli.directory, file))), [unix, windows]);
+  assert.equal(readdirSync(cli.directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).length, 1);
+  assert.equal(cli.calls().filter((url) => url === downloadById(61)).length, 2);
 });

@@ -1,5 +1,8 @@
-import { linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createWriteStream, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { assertOutsideDirectory, SHA256, sha256Of, stableJson, versionFromTag } from './release-support.mjs';
@@ -7,6 +10,8 @@ import { assertOutsideDirectory, SHA256, sha256Of, stableJson, versionFromTag } 
 const GITHUB_REPOSITORY_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})\/?$/u;
 const CANDIDATE_SCHEMA = 'heluo-coremail-release-candidate/1';
 const SELECTION_SCHEMA = 'heluo-coremail-release-selection/1';
+const STAGE_SCHEMA = 'heluo-coremail-asset-staging/1';
+const GITHUB_RELEASE_ASSET_ORIGIN = 'https://release-assets.githubusercontent.com';
 const SHA256_DIGEST = /^sha256:[a-f0-9]{64}$/u;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
@@ -144,18 +149,22 @@ function argsOf(argv) {
       'repository-id': { type: 'string' },
       'record-selection': { type: 'string' },
       'resume-selection': { type: 'string' },
+      'stage-assets': { type: 'string' },
       tag: { type: 'string' },
       corp: { type: 'string' },
       'source-commit': { type: 'string' },
     } }));
   } catch {
-    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --record-selection or --resume-selection with --tag, --corp and --source-commit');
+    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --record-selection or --resume-selection with --tag, --corp and --source-commit. Staging requires --resume-selection');
   }
   const repositoryId = /^\d+$/u.test(values['repository-id'] ?? '') ? Number(values['repository-id']) : undefined;
   if (!isId(repositoryId)) fail('COREMAIL_RELEASE_CONFIG', 'a trusted numeric repository ID is required');
   const output = values['record-selection'];
   const resume = values['resume-selection'];
-  const { tag, corp, 'source-commit': sourceCommit } = values;
+  const { tag, corp, 'source-commit': sourceCommit, 'stage-assets': stageOutput } = values;
+  if (stageOutput !== undefined && (!resume || stageOutput === '')) {
+    fail('COREMAIL_RELEASE_CONFIG', 'staging assets requires a selection receipt and an output receipt path');
+  }
   if (output === undefined && resume === undefined && tag === undefined && corp === undefined && sourceCommit === undefined) {
     return { repositoryId };
   }
@@ -167,22 +176,28 @@ function argsOf(argv) {
     fail('COREMAIL_RELEASE_CONFIG', 'a selection requires one action and the Forge release tag, private build number and source commit');
   }
   let path;
+  let stage;
   try {
     path = assertOutsideDirectory(output ?? resume, CHECKOUT, 'selection receipt');
+    if (stageOutput !== undefined) stage = assertOutsideDirectory(stageOutput, CHECKOUT, 'stage receipt');
   } catch {
-    fail('COREMAIL_RELEASE_CONFIG', 'the selection receipt path must be outside the checkout');
+    fail('COREMAIL_RELEASE_CONFIG', 'receipt paths must be outside the checkout');
   }
-  return { repositoryId, record: output !== undefined, path, batch: { tag, privateBuild, sourceCommit } };
+  return { repositoryId, record: output !== undefined, path, stage, batch: { tag, privateBuild, sourceCommit } };
 }
 
-function requireNewSelection(path) {
+function receiptError(kind, reason, message) {
+  fail(`COREMAIL_${kind.toUpperCase()}_${reason}`, message);
+}
+
+function requireNewReceipt(path, kind) {
   let found;
   try {
     found = lstatSync(path, { throwIfNoEntry: false });
   } catch {
-    fail('COREMAIL_SELECTION_IO', 'cannot inspect the selection receipt path');
+    receiptError(kind, 'IO', `cannot inspect the ${kind} receipt path`);
   }
-  if (found !== undefined) fail('COREMAIL_SELECTION_EXISTS', 'this selection receipt already exists');
+  if (found !== undefined) receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
 }
 
 function readSelection(path, batch, repositoryId) {
@@ -201,21 +216,105 @@ function readSelection(path, batch, repositoryId) {
   return receipt;
 }
 
+function receiptDirectory(path, kind) {
+  try {
+    return mkdtempSync(join(dirname(path), `.coremail-${kind}-`));
+  } catch {
+    receiptError(kind, 'IO', `cannot create a private directory for the ${kind} receipt`);
+  }
+}
+
+function publishReceipt(directory, path, receipt, kind) {
+  try {
+    const temporary = join(directory, 'receipt.json');
+    writeFileSync(temporary, stableJson(receipt), { mode: 0o600, flag: 'wx', flush: true });
+    // Publish the complete file in one operation with no overwrite, even with concurrent writers.
+    linkSync(temporary, path);
+  } catch (error) {
+    if (error.code === 'EEXIST') receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
+    receiptError(kind, 'IO', `cannot publish the ${kind} receipt`);
+  }
+}
+
 function writeSelection(path, batch, candidate) {
   const { repositoryId, releaseId, resolvedAt } = candidate;
   const receipt = { schema: SELECTION_SCHEMA, batch, repositoryId, releaseId, resolvedAt, metadataSha256: selectionDigest(candidate) };
-  let directory;
+  const directory = receiptDirectory(path, 'selection');
   try {
-    directory = mkdtempSync(join(dirname(path), '.coremail-selection-'));
-    const temporary = join(directory, 'receipt.json');
-    writeFileSync(temporary, stableJson(receipt), { mode: 0o600, flag: 'wx', flush: true });
-    // Publish the complete file in one operation with no overwrite, even on a concurrent selection.
-    linkSync(temporary, path);
-  } catch (error) {
-    if (error.code === 'EEXIST') fail('COREMAIL_SELECTION_EXISTS', 'this selection receipt already exists');
-    fail('COREMAIL_SELECTION_IO', 'cannot publish the selection receipt');
+    publishReceipt(directory, path, receipt, 'selection');
   } finally {
-    if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+async function assetBody(endpoint, token, signal) {
+  let response = await fetch(endpoint, {
+    method: 'GET', signal, redirect: 'manual',
+    headers: { accept: 'application/octet-stream', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28' },
+  });
+  if (response.status === 302) {
+    await response.body?.cancel().catch(() => {});
+    const location = URL.parse(response.headers.get('location') ?? '');
+    if (location?.origin !== GITHUB_RELEASE_ASSET_ORIGIN || location.username || location.password || location.hash) {
+      fail('COREMAIL_ASSET_REDIRECT_INVALID', 'the download redirect is outside the GitHub Release asset origin');
+    }
+    response = await fetch(location.href, { method: 'GET', signal, redirect: 'error', credentials: 'omit' });
+  }
+  if (response.status !== 200 || response.body === null) {
+    await response.body?.cancel().catch(() => {});
+    fail('COREMAIL_ASSET_TRANSFER_FAILED', 'the selected Release asset did not return a download');
+  }
+  return response.body;
+}
+
+async function downloadAsset(endpoint, token, asset, destination) {
+  const signal = AbortSignal.timeout(15 * 60_000);
+  const sha256 = createHash('sha256');
+  let bytes = 0;
+  const measure = new Transform({
+    transform(chunk, _encoding, done) {
+      bytes += chunk.byteLength;
+      if (bytes > asset.bytes) return done(new CoremailReleaseError('COREMAIL_ASSET_SIZE_MISMATCH', 'the asset exceeds the selected size'));
+      sha256.update(chunk);
+      done(null, chunk);
+    },
+  });
+  try {
+    const body = await assetBody(endpoint, token, signal);
+    await pipeline(body, measure, createWriteStream(destination, { mode: 0o600, flags: 'wx', flush: true }), { signal });
+  } catch (error) {
+    if (error instanceof CoremailReleaseError) throw error;
+    fail('COREMAIL_ASSET_TRANSFER_FAILED', 'the selected Release asset could not be read and saved completely');
+  }
+  if (bytes !== asset.bytes) fail('COREMAIL_ASSET_SIZE_MISMATCH', 'the asset does not match the selected size');
+  const digest = sha256.digest('hex');
+  if (asset.sha256 !== null && digest !== asset.sha256) {
+    fail('COREMAIL_ASSET_DIGEST_MISMATCH', 'the asset does not match the selected SHA-256');
+  }
+  return digest;
+}
+
+async function stageAssets(path, batch, candidate, input) {
+  const endpoint = `https://api.github.com/repos/${repositorySlug(input.repositoryUrl)}/releases/assets`;
+  const { repositoryId, releaseId } = candidate;
+  const directory = receiptDirectory(path, 'stage');
+  let published = false;
+  try {
+    const assets = [];
+    for (const asset of candidate.assets) {
+      const { id, bytes, sha256: declaredSha256 } = asset;
+      const name = `asset-${id}`;
+      const sha256 = await downloadAsset(`${endpoint}/${id}`, input.token, asset, join(directory, name));
+      assets.push({ assetId: id, file: `${basename(directory)}/${name}`, bytes, sha256, declaredSha256 });
+    }
+    // Confirm the selected set is still current for this Release before publishing evidence.
+    await resolveCoremailReleaseCandidate({ ...input, pinned: candidate });
+    publishReceipt(directory, path, {
+      schema: STAGE_SCHEMA, batch, repositoryId, releaseId, metadataSha256: selectionDigest(candidate), assets,
+    }, 'stage');
+    published = true;
+  } finally {
+    if (!published) rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -229,17 +328,19 @@ async function main() {
   let candidate;
   if (args.path !== undefined && !args.record) {
     const { repositoryId, releaseId, resolvedAt, metadataSha256 } = readSelection(args.path, args.batch, args.repositoryId);
+    if (args.stage !== undefined) requireNewReceipt(args.stage, 'stage');
     candidate = await fetchCandidate(input, { schema: CANDIDATE_SCHEMA, repositoryId, releaseId, resolvedAt });
     if (selectionDigest(candidate) !== metadataSha256) {
       fail('COREMAIL_CANDIDATE_CHANGED', 'the selected Release or its assets have changed');
     }
   } else {
-    if (args.record) requireNewSelection(args.path);
+    if (args.record) requireNewReceipt(args.path, 'selection');
     const selected = await resolveCoremailReleaseCandidate(input);
     candidate = await resolveCoremailReleaseCandidate({ ...input, pinned: selected });
     if (args.record) writeSelection(args.path, args.batch, candidate);
   }
-  console.log(JSON.stringify({ selected: true, assetCount: candidate.assets.length }));
+  if (args.stage !== undefined) await stageAssets(args.stage, args.batch, candidate, input);
+  console.log(JSON.stringify({ selected: true, assetCount: candidate.assets.length, ...(args.stage === undefined ? {} : { staged: true }) }));
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
