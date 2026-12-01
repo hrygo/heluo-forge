@@ -136,7 +136,7 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 | 冷机从同一员工包进入回环工作区 | 三种场景均可进入工作区，各执行一次核心安装且无错误弹窗。首次修复前，篡改及缺件两种场景均阻断工作区。 |
 | 移除组件目录后重启 | 工作区仍可用，核心安装器执行零次，首启标记逐字节相同。 |
 | 完整制品检查 | 三个故障样件均被拒绝，包含指向同摘要文件的符号链接。 |
-| 桌面首启边界 | 摘要表的重复和非规范路径均被拒绝。组件目录外的同名前缀文件被篡改时也被拒绝。企业主插件不得声明到组件目录。 |
+| 桌面首启边界 | 摘要表的重复和非规范路径均被拒绝。组件目录外的同名前缀文件被篡改时也被拒绝。企业主插件声明到组件目录时返回 `ASSETS_INVALID`，诊断标出保留目录冲突。 |
 
 ```sh
 node --test services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs

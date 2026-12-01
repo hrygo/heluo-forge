@@ -131,9 +131,11 @@ export function inspectEmployeePackage(directory, { deferCoremail = false } = {}
   }
   if (manifest?.schema !== EMPLOYEE_PACKAGE_SCHEMA) return { ok: false, problems: [`${MANIFEST_FILE} is not an employee package manifest`] };
   const enterprise = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'enterprise') : undefined;
-  if (enterprise === undefined || typeof enterprise.file !== 'string'
-    || enterprise.file.startsWith(COREMAIL_PAYLOAD_PREFIX) || !SHA256.test(enterprise.sha256 ?? '')) {
+  if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
+  }
+  if (enterprise.file.startsWith(COREMAIL_PAYLOAD_PREFIX)) {
+    return { ok: false, problems: [`${MANIFEST_FILE} places the enterprise plugin in the reserved Coremail subtree`] };
   }
   const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
   if (engineering !== undefined && (typeof engineering.file !== 'string' || engineering.file.startsWith(COREMAIL_PAYLOAD_PREFIX) || !SHA256.test(engineering.sha256 ?? ''))) {
@@ -186,6 +188,9 @@ export function inspectEmployeePackage(directory, { deferCoremail = false } = {}
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const [relative, digest] of listed) {
+    // Core startup defers both path and digest checks for this subtree. Component
+    // preparation must check the path and file type before reading and verify the
+    // digest before handing a payload to the runtime.
     if (deferCoremail && relative.startsWith(COREMAIL_PAYLOAD_PREFIX)) continue;
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything

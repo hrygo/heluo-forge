@@ -217,7 +217,9 @@ test('the employee manifest must name the enterprise plugin outside the Coremail
     writeSums(entries());
   } });
   const error = refusedCode(() => locateEnterpriseAssets({ candidates: [dir], deferCoremail: true }), 'ASSETS_INVALID');
-  assert.match(error.details.problems.join('\n'), /names no enterprise plugin/u);
+  assert.deepEqual(error.details.problems, [
+    'employee-manifest.json places the enterprise plugin in the reserved Coremail subtree',
+  ]);
 });
 
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {
