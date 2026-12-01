@@ -89,7 +89,7 @@ node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSIT
 node --test tests/coremail-release.test.mjs
 ```
 
-2026-12-01 的 CLI 合成验收覆盖 GitHub API 直接供给字节和一次凭据隔离的 302 跳转。回读暂存文件与实测 SHA-256 一致，声明摘要缺失的资产保留实测摘要及空声明值。拒绝外部或带凭据的跳转、二次跳转、同尺寸错摘要、截断、超量和流中断。最后复验时发生换件仍会清理已暂存文件。并发测试验证两个进程都能完成传输且只有一个回执和完整数据集落地。
+2026-12-01 的 CLI 合成验收覆盖 GitHub API 直接供给字节和一次凭据隔离的 302 跳转。回读暂存文件与实测 SHA-256 一致，声明摘要缺失的资产保留实测摘要及空声明值。拒绝外部或带凭据的跳转、二次跳转、同尺寸错摘要、截断、超量和流中断。最后复验时发生换件仍会清理已暂存文件。并发测试验证两个进程都能完成传输且只有一个回执和完整数据集落地。本机 HTTP 流另外验证原生 fetch 读取两个样件、跳转无读取凭据及后续跳转拒绝。
 
 S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实际 Release 资产传输、上游签名与成品字节校验，以及正式制品锁的签发和消费。
 
@@ -150,6 +150,8 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 | 移除组件目录后重启 | 工作区仍可用，核心安装器执行零次，首启标记逐字节相同。 |
 | 完整制品检查 | 三个故障样件均被拒绝，包含指向同摘要文件的符号链接。 |
 | 桌面首启边界 | 摘要表的重复和非规范路径均被拒绝。组件目录外的同名前缀文件被篡改时也被拒绝。保留目录的大小写别名均适用相同的首启和主插件准入规则。企业主插件声明到组件目录时返回 `ASSETS_INVALID`，诊断标出保留目录冲突。 |
+
+用同摘要的包外符号链接复跑实际 `init-enterprise-plugin.mjs` 的 dry-run。桌面核心初始化只将 `enterprise-plugin/` 交给安装器，计划仅包含该目录中的企业插件归档。完整制品校验拒绝组件链接。独立后台准备在读取组件前执行其自己的路径与文件类型校验，按 F3 验收。
 
 ```sh
 node --test services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs

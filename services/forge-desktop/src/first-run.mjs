@@ -97,14 +97,13 @@ export function employeePackageHasCli(directory) {
 }
 
 /**
- * Read an employee package and prove it is intact: the manifest names the
- * enterprise plugin, the digest list covers every file the shell will rely on,
- * and every listed file is a regular file of the package with its digest.
- * Desktop startup can defer reads within the reserved Coremail subtree. The
- * entire digest list still has to be well formed and cover all core files.
+ * Validate the employee manifest and digest list. Full verification checks the
+ * path, file type and digest of each listed asset. Deferred verification covers
+ * core assets and the structure of the entire digest list. The Coremail
+ * preparation step owns the checks for deferred assets before using them.
  *
- * Trust model: the digests prove the package is as it was written, nothing
- * more. The manifest and the digest list carry no signature, so whoever can
+ * Trust model: the digests establish byte equality for the assets verified in
+ * this call. The manifest and the digest list carry no signature, so whoever can
  * rewrite the package can rewrite both; the shell's own code sits in the same
  * install directory and relies on the same protection. Integrity here is
  * guarded by the distribution channel and the install location, not by this
