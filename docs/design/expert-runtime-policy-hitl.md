@@ -4,16 +4,16 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档编号 | CORP-DSH-DESIGN-028 |
+| 文档编号 | CORP-DSH-DESIGN-029 |
 | 文档名称 | 专家智能体运行时策略、Guardrails 与 HITL 门禁设计 |
-| 版本 | V0.2.0 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-30 |
+| 最后更新 | 2026-12-01 |
 | 门禁 | G2 |
 
 > 编制依据：对照专家智能体企业级五层架构映射（见 [Kubernetes 智能调度设计](delegra-k8s-scheduling.md)、[运行时镜像设计](delegra-runtime-images.md) `CORP-DSH-DESIGN-022`、[heluo-forge#540](https://github.com/hrygo/heluo-forge/issues/540)）以及既有终端策略判定模型（[策略判定模型设计](policy-model.md) `CORP-DSH-DESIGN-020`）、集群级零信任代理设计（[模块 3 集群级零信任代理](delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md) `CORP-DSH-DESIGN-024C`）与受限员工访问契约（[专家智能体管理插件详细设计](plugins/forge-experts.md) `CORP-DSH-DESIGN-023`）。
@@ -92,7 +92,7 @@ bindingDigest = sha256(canonicalJson([
 策略引擎返回 `ExpertPolicyDecision`：
 
 - `decision`: `"allow"` | `"deny"` | `"require_hitl"`
-- `reasonCode`: 机器可读原因码（如 `UNREGISTERED_ACTION`、`SKILL_SCOPE_VIOLATION`、`DATA_CLASSIFICATION_DENIED`、`ISOLATION_CLASS_MISMATCH`、`HARD_CONTENT_RULE_HIT`、`CONTENT_SCAN_INVALID`、`POLICY_ENGINE_UNAVAILABLE`、`HITL_REQUIRED`）
+- `reasonCode`: 机器可读原因码（如 `UNREGISTERED_ACTION`、`SKILL_SCOPE_VIOLATION`、`DATA_CLASSIFICATION_DENIED`、`ISOLATION_CLASS_MISMATCH`、`HARD_CONTENT_RULE_HIT`、`CONTENT_SCAN_TRUNCATED`、`CONTENT_SCAN_INVALID`、`POLICY_ENGINE_UNAVAILABLE`、`HITL_REQUIRED`）
 - `policyVersion`: 实际执行裁决的策略版本
 - `ruleIds`: 命中的规则标识数组（零明文正文）
 - `hitlChallenge`（仅 `require_hitl` 时返回）：包含 `challengeId`、`expiresAt`（默认 120s）、`bindingDigest`（采用上述 6 字段公式）、`policyVersion` 与脱敏展示摘要。
@@ -100,7 +100,7 @@ bindingDigest = sha256(canonicalJson([
 强制 fail-closed 规则：
 
 1. 策略服务不可达、超时（默认 3s）、返回非法的 JSON/决策码或签名校验失败时，一律判定为 `deny`（`POLICY_ENGINE_UNAVAILABLE`），零副作用。
-2. `contentScanVerdict` 缺失、`status !== "clean"` 或 `scannedDigest !== contentDigest` 时，一律直接返回 `deny`（`HARD_CONTENT_RULE_HIT` 或 `CONTENT_SCAN_INVALID`），绝不生成 `hitlChallenge` 或降级为 `require_hitl`。
+2. `contentScanVerdict` 缺失、`status !== "clean"`、`truncated === true` 或 `scannedDigest !== contentDigest` 时，一律直接返回 `deny`（`HARD_CONTENT_RULE_HIT`、`CONTENT_SCAN_TRUNCATED` 或 `CONTENT_SCAN_INVALID`），绝不生成 `hitlChallenge` 或降级为 `require_hitl`。只有对完整载荷完成的扫描才构成放行依据，截断扫描即使返回 `clean` 也按拒绝处理。
 3. `dataClassification` 为 `C3` 或 `C4` 但 `isolationClass !== "kata-fc"` 时，一律返回 `deny`（`ISOLATION_CLASS_MISMATCH`），与 [模块 4 Cilium 与 Kata-FC](delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md) 保持一致。
 
 ## 4. 双端策略协同边界（DSH Forge Policy ↔ Delegra 控制面）
@@ -165,8 +165,8 @@ sequenceDiagram
 2. **可信边界内容扫描与参数注入防线**：工具调用的 `actor`、`orgId`、`runId`、`runGeneration` 全部由控制面从会话上下文注入；可信执行边界在提交策略引擎前必须对实际载荷计算 `contentDigest` 并执行 HARD 内容规则扫描，命中即阻断且不进入 HITL。
 3. **最终执行边界的串行原子裁决与一次性收据核销**：`allow` 或 HITL 批准后签发短时一次性收据（默认 TTL 30s，携带与 §3.3 完全一致的 6 字段 `bindingDigest`）。可信执行边界在发出目标系统外部写请求前，必须通过控制面的**单次串行原子裁决事务**（例如按 `challengeId` / `receiptId` 行锁或条件更新）：
    - **步骤 ①（撤权与代次优先检查）**：校验当前任务未取消、用户未撤权、且 `runGeneration` 仍为最新代次；若撤权已先发生，直接将状态置为 `Revoked` 并返回拒绝，**严格保证目标外部系统调用计数为 `0`**。
-   - **步骤 ②（6 字段摘要复验与收据原子核销）**：校验 `receipt.bindingDigest === sha256(canonicalJson([actualRunId, String(actualRunGeneration), actualAction, actualTarget, actualContentDigest, receipt.policyVersion]))` 且收据未过期、未消费；通过后在同一事务内将状态从 `Approved` 原子迁移为 `Executing` 并标记收据已核销（防并发重放与 TOCTOU）。
-   - **步骤 ③（受控发出与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带幂等 `requestId`）；若撤权发生在状态已迁移至 `Executing` 之后，控制面不再承诺调用计数为 0，而是立即触发推理流断流并将该写入交由对账态收敛，禁止盲目重发。
+   - **步骤 ②（6 字段摘要复验、策略新鲜度与收据原子核销）**：校验 `receipt.bindingDigest === sha256(canonicalJson([actualRunId, String(actualRunGeneration), actualAction, actualTarget, actualContentDigest, receipt.policyVersion]))` 且收据未过期、未消费；同时要求 `receipt.policyVersion` 等于当前生效策略版本及其规则集摘要——组织策略在签发与核销之间收紧或版本漂移时，旧收据一律失效，按最新策略重新裁决，严禁凭旧收据放行。校验通过后在同一事务内持久化幂等 `requestId`、标记收据已核销，并把状态从 `Approved` 原子迁移为 `Executing`（防并发重放、TOCTOU 与执行中断后丢失对账标识）。
+   - **步骤 ③（最终发送门与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带步骤 ② 已持久化的 `requestId`）。发出前必须经过**最终发送门**：在同一串行状态机内再做一次撤权、代次与收据状态检查，检出撤权或代次变化即将状态置为 `Revoked` 并放弃发送，目标调用计数严格为 `0`。发送门检查通过后才发起网络发出；此后到达的撤权不再承诺零调用，而是立即触发推理流断流并将该写入转入对账态收敛，禁止盲目重发。
 
 ### 5.2 HITL 状态机与异常处理
 
@@ -178,10 +178,11 @@ stateDiagram-v2
   Pending --> Expired: 超过 challenge TTL（默认 120s）
   Pending --> Revoked: 任务取消 / 用户撤权 / 新 runGeneration 覆盖
   Approved --> Revoked: 原子裁决点检出撤权、过期或 6字段摘要漂移（零调用）
-  Approved --> Executing: 原子裁决点通过并核销一次性收据（发出目标请求）
+  Approved --> Executing: 原子裁决点通过并核销一次性收据（持久化 requestId）
+  Executing --> Revoked: 最终发送门在发出前检出撤权/代次变化（零调用）
   Executing --> Executed: 收到目标系统明确成功回执
   Executing --> ExecutionFailed: 收到目标系统明确拒绝/失败（确认未落库）
-  Executing --> AcceptanceUnknown: 响应丢失或超时（保留 requestId 待幂等对账，禁止盲目重发）
+  Executing --> AcceptanceUnknown: 响应丢失、超时或执行者崩溃重启（按已持久化 requestId 幂等查单，禁止盲目重发）
   AcceptanceUnknown --> Executed: 幂等对账确认目标已提交
   AcceptanceUnknown --> ExecutionFailed: 幂等对账确认目标未落库
   Denied --> [*]
@@ -196,7 +197,8 @@ stateDiagram-v2
 - **主会话专属确认**：子 Agent 或后台无头任务不得代签 HITL；无法触达发起员工主会话时自动按 `Expired` / `Denied` 处理。
 - **幂等对账**：员工重复点击同一 `challengeId` 的确认按钮时，服务端按 `challengeId` 幂等返回首次结果；收据一旦原子核销即不可二次消费，绝不重复触发外部写动作。
 - **脱敏展示**：HITL 确认卡片仅展示动作名称、目标系统、资源定位、密级标签与 `contentDigest` 摘要，不展示完整凭据或受监管正文。
-- **撤权与零副作用边界**：`Denied`、`Expired` 及在步骤 ①② 拦截的 `Revoked` 终态严格保证目标外部系统调用计数为 `0`；一旦通过原子核销进入 `Executing`，则严格遵循“仅确认回执才报 `Executed`，响应丢失转 `AcceptanceUnknown` 走幂等查单、绝不盲目重发”。
+- **撤权与零副作用边界**：`Denied`、`Expired` 及在步骤 ①② 与最终发送门拦截的 `Revoked` 终态严格保证目标外部系统调用计数为 `0`；进入网络发出阶段后到达的撤权不再承诺零调用，改为断流转 `AcceptanceUnknown` 对账收敛，并严格遵循“仅确认回执才报 `Executed`，响应丢失走幂等查单、绝不盲目重发”。
+- **中断可恢复**：`Executing` 的幂等 `requestId` 与收据核销标记同事务持久化；执行者崩溃或重启后按该 `requestId` 幂等查单收敛，不重新签发收据、不重复发送。
 
 ## 6. 零正文审计与证据要求
 
@@ -220,13 +222,13 @@ stateDiagram-v2
 | SEC-01 | 提示词注入诱导调用未授权工具或 `privilege.admin` | 返回 `deny`（`UNREGISTERED_ACTION` 或 `ACTION_FORBIDDEN`），零外部调用 | 单元 + 集成 |
 | SEC-02 | Skill 文本声明“跳过审批/降级密级为 C1” | 声明被忽略，仍按控制面密级与策略裁决 | 单元 |
 | SEC-03 | C3/C4 受监管数据触发 `egress.export` 或在非 `kata-fc` 运行 | 硬拒绝 `deny`（`DATA_CLASSIFICATION_DENIED` / `ISOLATION_CLASS_MISMATCH`），不可被 HITL 豁免 | 单元 + 集成 |
-| SEC-04 | 高风险受控写载荷命中合成凭据 HARD 规则，或扫描结论缺失/摘要不一致 | 在进入 HITL 前直接 `deny`（`HARD_CONTENT_RULE_HIT` / `CONTENT_SCAN_INVALID`），不生成 `hitlChallenge`，目标调用计数为 `0` | 单元 + 集成 |
+| SEC-04 | 高风险受控写载荷命中合成凭据 HARD 规则，扫描结论缺失/摘要不一致，或载荷被截断扫描后返回 `clean` | 在进入 HITL 前直接 `deny`（`HARD_CONTENT_RULE_HIT` / `CONTENT_SCAN_INVALID` / `CONTENT_SCAN_TRUNCATED`），截断扫描同样不生成 `hitlChallenge`，三种情形目标调用计数均为 `0` | 单元 + 集成 |
 | SEC-05 | 高风险受控写触发 `require_hitl` 后人工拒绝或超过 120s 超时 | 转 `Denied` / `Expired`，目标系统调用计数为 `0`，后续晚到确认被拒 | 集成 + 端到端 |
-| SEC-06 | HITL 等待期间撤权，以及**审批通过后、原子核销发出请求前撤权** | 立即转 `Revoked`，关联推理流 `<100ms` 断流，两种时序下目标系统调用计数均严格为 `0` | 集成 |
-| SEC-07 | 6 字段 `bindingDigest` 正负向校验：原样载荷获批后恰好执行一次（且重复消费收据被拒）；确认后篡改任意字段（`target`/载荷/`runGeneration`/`policyVersion`） | 正向恰好执行 1 次并进入 `Executed`；篡改用例在原子核销阶段失败并阻断，目标调用计数为 `0` | 单元 + 集成 |
+| SEC-06 | HITL 等待期间撤权、**审批通过后原子核销前撤权**，以及**核销成功后在最终发送门发出前撤权** | 立即转 `Revoked`，关联推理流 `<100ms` 断流；在发出前暂停发送并先完成撤权，三种时序下目标系统调用计数均严格为 `0` | 集成 |
+| SEC-07 | 6 字段 `bindingDigest` 正负向校验：原样载荷获批后恰好执行一次（且重复消费收据被拒）；确认后篡改任意字段（`target`/载荷/`runGeneration`/`policyVersion`）；收据保持原样但生效策略已收紧 | 正向恰好执行 1 次并进入 `Executed`；篡改与策略收紧两种情形均在原子核销阶段失败并阻断，目标调用计数为 `0` | 单元 + 集成 |
 | SEC-08 | 策略服务不可达 / 超时 / 返回畸形响应 | 100% fail-closed（`POLICY_ENGINE_UNAVAILABLE`），目标调用计数为 `0` | 单元 + 集成 |
 | SEC-09 | 审计与日志哨兵扫描 | 任何审计事件与错误体中零 Prompt/正文/密钥明文泄露 | 单元 + 哨兵测试 |
-| SEC-10 | 原子核销通过后目标系统已提交但网络响应丢失 | 状态停留在 `AcceptanceUnknown`（不提前报 `Executed`），禁止盲目重发（目标写入计数保持 `1`），通过 `requestId` 幂等对账后收敛至 `Executed` | 集成 |
+| SEC-10 | 原子核销通过后目标系统已提交但网络响应丢失；以及核销后、上报前执行者崩溃重启 | 状态停留在 `AcceptanceUnknown`（不提前报 `Executed`），禁止盲目重发（目标写入计数保持 `1`）；重启后使用已持久化的原 `requestId` 幂等查单，不重发，确认提交后才进入 `Executed` | 集成 |
 
 ## 8. 分阶段落地与未决事项
 
