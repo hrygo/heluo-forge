@@ -65,8 +65,9 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { configTextFromEnv } from './lib/release-config.mjs';
+import { configTextFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
+
 
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
@@ -344,6 +345,11 @@ export function buildEmployeePackage(input) {
       });
     }
 
+    const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
+    if (desktopUpdate !== null) {
+      writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
+    }
+
     // Key names only: `config` is never read below this point.
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
@@ -353,7 +359,7 @@ export function buildEmployeePackage(input) {
       host: { dshVersion: hostVersion(root) },
       packages,
       branding: delivery.branding,
-      configKeys: delivery.configKeys,
+      configKeys: desktopUpdate !== null ? [...delivery.configKeys, 'desktopUpdate'] : delivery.configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
       discovery: DISCOVERY_NOT_RUN,
     };

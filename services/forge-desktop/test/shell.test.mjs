@@ -383,7 +383,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, spawnInstaller } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -417,6 +417,8 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     statusPage: '/brand/status.html',
     titleBarPage: '/brand/titlebar.html',
     titleBarPreload: '/apps/window-chrome.preload.cjs',
+    ...(updater === undefined ? {} : { updater }),
+    ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
     ...(preflight === undefined ? {} : { preflight }),
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
@@ -1054,4 +1056,49 @@ test('a platform that keeps its system title bar gets none of the overlay option
   assert.equal(window.systemButtons, undefined);
   assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, width: 1280, height: 800 });
   assert.equal(fx.views[0].webContents.insertedCss, undefined);
+});
+
+test('staged optional update adds tray action, stops runtime before spawning installer, and quits', async (t) => {
+  const events = [];
+  const updater = {
+    checkForUpdates: async () => ({ status: 'available', available: { version: '0.3.0', force: false } }),
+    downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false }, downloadedPath: '/tmp/setup.exe' }),
+    applyUpdate: async ({ stopRuntime, spawnInstaller }) => {
+      await stopRuntime();
+      events.push('after-stop');
+      spawnInstaller('/tmp/setup.exe', ['/S']);
+      return { action: 'silent-install', path: '/tmp/setup.exe' };
+    },
+  };
+  const fx = world(t, {
+    updater,
+    spawnInstaller: (path, args) => events.push(['spawn', path, args]),
+  });
+  assert.equal((await fx.shell.outcome).started, true);
+  // Allow background update check + download microtasks to settle.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const menu = fx.trays[0].menu;
+  const updateItem = menu.find((item) => item.label.includes('安装更新 0.3.0'));
+  assert.ok(updateItem, 'tray menu should include staged update action');
+  updateItem.click();
+  await tick();
+  fx.processes[0].exit();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(events[0], 'after-stop');
+  assert.deepEqual(events[1], ['spawn', '/tmp/setup.exe', ['/S']]);
+  assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('forced update blocks workspace on status page with UPDATE_REQUIRED', async (t) => {
+  const updater = {
+    checkForUpdates: async () => ({ status: 'available', available: { version: '0.4.0', force: true } }),
+    downloadUpdate: async () => ({ status: 'ready', available: { version: '0.4.0', force: true }, downloadedPath: '/tmp/setup.exe' }),
+    applyUpdate: async () => ({ action: 'silent-install' }),
+  };
+  const fx = world(t, { updater });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const lastFileLoad = fx.windows[0].page.webContents.fileLoads.at(-1);
+  assert.ok(lastFileLoad, 'status page should be loaded when forced update is ready');
+  assert.equal(lastFileLoad.query.code, 'UPDATE_REQUIRED');
 });

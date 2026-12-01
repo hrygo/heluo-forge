@@ -1,0 +1,500 @@
+import { createHash } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, open, readFile, rm, unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+
+export const UPDATE_CONFIG_FILE = 'desktop-update.json';
+export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
+const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
+
+function updaterError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+/**
+ * Validate and normalize an intranet update feed configuration.
+ */
+export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
+  if (raw === null || typeof raw !== 'object') {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'desktop update config must be an object');
+  }
+  if (raw.schema !== UPDATE_CONFIG_SCHEMA) {
+    throw updaterError('UPDATE_CONFIG_INVALID', `unexpected update config schema: ${String(raw.schema)}`);
+  }
+  if (typeof raw.feedUrl !== 'string' || raw.feedUrl.trim() === '') {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl is required');
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw.feedUrl.trim());
+  } catch {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must be an absolute URL');
+  }
+  if (parsed.protocol !== 'https:' && !(allowInsecureHttp && parsed.protocol === 'http:')) {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must use https://');
+  }
+  if (parsed.search || parsed.hash) {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must not contain query or hash');
+  }
+  const channel = typeof raw.channel === 'string' && raw.channel.trim() !== '' ? raw.channel.trim() : 'stable';
+  if (!CHANNEL_RE.test(channel)) {
+    throw updaterError('UPDATE_CONFIG_INVALID', 'invalid update channel');
+  }
+  return {
+    schema: UPDATE_CONFIG_SCHEMA,
+    feedUrl: parsed.href.replace(/\/+$/u, ''),
+    channel,
+  };
+}
+
+/**
+ * Read optional `desktop-update.json` from an employee package directory.
+ * Returns null if the file does not exist (intranet auto-update disabled).
+ */
+export async function readUpdateConfig(packageDir, options = {}) {
+  let text;
+  try {
+    text = await readFile(join(packageDir, UPDATE_CONFIG_FILE), 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw updaterError('UPDATE_CONFIG_INVALID', `failed to read ${UPDATE_CONFIG_FILE}: ${error?.message ?? 'unknown'}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw updaterError('UPDATE_CONFIG_INVALID', `${UPDATE_CONFIG_FILE} is not valid JSON`);
+  }
+  return validateUpdateConfig(parsed, options);
+}
+
+function parseSemver(version) {
+  if (typeof version !== 'string') return null;
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version.trim());
+  if (match === null) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    pre: match[4] ? match[4].split('.') : [],
+  };
+}
+
+/**
+ * Compare two semver strings. Returns 1 if a > b, -1 if a < b, 0 if equal.
+ */
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (pa === null || pb === null) {
+    throw updaterError('UPDATE_VERSION_INVALID', `invalid semver comparison: ${String(a)} vs ${String(b)}`);
+  }
+  for (const field of ['major', 'minor', 'patch']) {
+    if (pa[field] !== pb[field]) return pa[field] > pb[field] ? 1 : -1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const max = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < max; i += 1) {
+    const ai = pa.pre[i];
+    const bi = pb.pre[i];
+    if (ai === undefined) return -1;
+    if (bi === undefined) return 1;
+    const an = /^\d+$/u.test(ai);
+    const bn = /^\d+$/u.test(bi);
+    if (an && bn) {
+      const diff = Number(ai) - Number(bi);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+    } else if (an !== bn) {
+      return an ? -1 : 1;
+    } else if (ai !== bi) {
+      return ai > bi ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function stripQuotes(value) {
+  const trimmed = value.trim();
+  if ((trimmed.startsWith("'") && trimmed.endsWith("'")) || (trimmed.startsWith('"') && trimmed.endsWith('"'))) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function assertSafeArtifactName(name) {
+  if (typeof name !== 'string' || name.trim() === '' || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+    throw updaterError('UPDATE_MANIFEST_INVALID', `unsafe artifact path in manifest: ${String(name)}`);
+  }
+  return basename(name.trim());
+}
+
+/**
+ * Parse electron-builder `latest.yml` / `latest-mac.yml` or custom `latest-linux.json`.
+ */
+export function parseUpdateManifest(text, platform = process.platform) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw updaterError('UPDATE_MANIFEST_INVALID', 'empty update manifest');
+  }
+  if (platform === 'linux') {
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw updaterError('UPDATE_MANIFEST_INVALID', 'latest-linux.json is not valid JSON');
+    }
+    if (parseSemver(json.version) === null) {
+      throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing valid version');
+    }
+    return {
+      version: json.version,
+      path: assertSafeArtifactName(json.path),
+      sha512: typeof json.sha512 === 'string' && json.sha512.trim() !== '' ? json.sha512.trim() : '',
+      size: typeof json.size === 'number' ? json.size : 0,
+      forceUpdate: json.forceUpdate === true,
+      minSupportedVersion: typeof json.minSupportedVersion === 'string' ? json.minSupportedVersion : null,
+    };
+  }
+
+  // Minimal safe line-based YAML parser for electron-builder latest*.yml
+  const top = {};
+  let firstFileUrl = '';
+  let firstFileSha512 = '';
+  let firstFileSize = 0;
+  let inFiles = false;
+  let firstFileDone = false;
+
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trimEnd();
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    if (/^files:\s*$/u.test(line)) {
+      inFiles = true;
+      continue;
+    }
+    if (inFiles && /^\s+-\s+/u.test(line)) {
+      if (firstFileUrl !== '') firstFileDone = true;
+      if (!firstFileDone) {
+        const rest = line.replace(/^\s+-\s+/u, '');
+        const kv = /^([A-Za-z0-9_]+):\s*(.+)$/u.exec(rest);
+        if (kv && kv[1] === 'url') firstFileUrl = stripQuotes(kv[2]);
+      }
+      continue;
+    }
+    if (inFiles && /^\s+/u.test(line)) {
+      if (!firstFileDone) {
+        const kv = /^\s+([A-Za-z0-9_]+):\s*(.+)$/u.exec(line);
+        if (kv) {
+          if (kv[1] === 'url') firstFileUrl = stripQuotes(kv[2]);
+          else if (kv[1] === 'sha512') firstFileSha512 = stripQuotes(kv[2]);
+          else if (kv[1] === 'size') firstFileSize = Number(stripQuotes(kv[2])) || 0;
+        }
+      }
+      continue;
+    }
+    inFiles = false;
+    const kv = /^([A-Za-z0-9_]+):\s*(.+)$/u.exec(line);
+    if (kv) {
+      top[kv[1]] = stripQuotes(kv[2]);
+    }
+  }
+
+  if (parseSemver(top.version) === null) {
+    throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing valid version');
+  }
+  const artifactPath = assertSafeArtifactName(top.path || firstFileUrl);
+  const sha512 = (top.sha512 || firstFileSha512 || '').trim();
+  if (sha512 === '') {
+    throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
+  }
+  return {
+    version: top.version,
+    path: artifactPath,
+    sha512,
+    size: firstFileSize,
+    forceUpdate: top.forceUpdate === 'true',
+    minSupportedVersion: top.minSupportedVersion && parseSemver(top.minSupportedVersion) ? top.minSupportedVersion : null,
+  };
+}
+
+export function manifestNameForPlatform(platform = process.platform) {
+  if (platform === 'win32') return 'latest.yml';
+  if (platform === 'darwin') return 'latest-mac.yml';
+  return 'latest-linux.json';
+}
+
+/**
+ * Decode a gzipped electron-builder `.blockmap` buffer.
+ */
+export function parseBlockmap(buffer) {
+  let json;
+  try {
+    json = JSON.parse(gunzipSync(buffer).toString('utf8'));
+  } catch {
+    throw updaterError('UPDATE_BLOCKMAP_INVALID', 'failed to decode blockmap');
+  }
+  if (!Array.isArray(json?.files) || json.files.length === 0) {
+    throw updaterError('UPDATE_BLOCKMAP_INVALID', 'blockmap contains no files');
+  }
+  return json;
+}
+
+/**
+ * Compute byte-level copy/fetch operations to reconstruct the new artifact from an old artifact
+ * using electron-builder `.blockmap` descriptors.
+ */
+export function planBlockmapDownload({ oldBlockmap, newBlockmap }) {
+  const oldIndex = new Map();
+  for (const file of oldBlockmap.files ?? []) {
+    let offset = file.offset ?? 0;
+    const sizes = file.sizes ?? [];
+    const checksums = file.checksums ?? [];
+    for (let i = 0; i < sizes.length; i += 1) {
+      const hash = checksums[i];
+      const size = sizes[i];
+      if (hash && typeof size === 'number' && !oldIndex.has(hash)) {
+        oldIndex.set(hash, { offset, size });
+      }
+      offset += size;
+    }
+  }
+
+  const operations = [];
+  let reusedBytes = 0;
+  let fetchBytes = 0;
+
+  for (const file of newBlockmap.files ?? []) {
+    let newOffset = file.offset ?? 0;
+    const sizes = file.sizes ?? [];
+    const checksums = file.checksums ?? [];
+    for (let i = 0; i < sizes.length; i += 1) {
+      const size = sizes[i];
+      const hash = checksums[i];
+      const match = hash ? oldIndex.get(hash) : undefined;
+      if (match && match.size === size) {
+        const last = operations[operations.length - 1];
+        if (last && last.type === 'reuse' && last.oldOffset + last.length === match.offset && last.newOffset + last.length === newOffset) {
+          last.length += size;
+        } else {
+          operations.push({ type: 'reuse', oldOffset: match.offset, newOffset, length: size });
+        }
+        reusedBytes += size;
+      } else {
+        const last = operations[operations.length - 1];
+        if (last && last.type === 'fetch' && last.newOffset + last.length === newOffset) {
+          last.length += size;
+        } else {
+          operations.push({ type: 'fetch', newOffset, length: size });
+        }
+        fetchBytes += size;
+      }
+      newOffset += size;
+    }
+  }
+
+  return { operations, reusedBytes, fetchBytes, totalBytes: reusedBytes + fetchBytes };
+}
+
+export async function verifySha512(filePath, expected) {
+  const hash = createHash('sha512');
+  await new Promise((resolve, reject) => {
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', resolve);
+    stream.on('error', reject);
+  });
+  const digest = hash.digest();
+  const expectedNorm = expected.trim();
+  const actualBase64 = digest.toString('base64');
+  const actualHex = digest.toString('hex');
+  if (actualBase64 !== expectedNorm && actualHex !== expectedNorm.toLowerCase()) {
+    throw updaterError('UPDATE_CHECKSUM_MISMATCH', 'downloaded update failed SHA-512 verification');
+  }
+  return true;
+}
+
+async function defaultFetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
+  return response.text();
+}
+
+async function defaultFetchBuffer(url, headers = {}) {
+  const response = await fetch(url, { headers });
+  if (!response.ok && response.status !== 206) {
+    throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} fetching ${url}`);
+  }
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function defaultDownloadFile(url, destPath) {
+  const response = await fetch(url);
+  if (!response.ok || !response.body) {
+    throw updaterError('UPDATE_HTTP_ERROR', `HTTP ${response.status} downloading ${url}`);
+  }
+  const writer = createWriteStream(destPath);
+  for await (const chunk of response.body) {
+    writer.write(chunk);
+  }
+  await new Promise((resolve, reject) => {
+    writer.end(resolve);
+    writer.on('error', reject);
+  });
+}
+
+/**
+ * Create the desktop updater state machine.
+ */
+export function createUpdater({
+  currentVersion,
+  platform = process.platform,
+  feedUrl,
+  channel = 'stable',
+  cacheDir,
+  previousInstallerPath = null,
+  previousBlockmapPath = null,
+  fetchText = defaultFetchText,
+  fetchBuffer = defaultFetchBuffer,
+  downloadFile = defaultDownloadFile,
+  onStateChange = () => {},
+} = {}) {
+  let state = {
+    status: 'idle',
+    currentVersion,
+    available: null,
+    downloadedPath: null,
+    incremental: null,
+    error: null,
+  };
+
+  const setState = (patch) => {
+    state = { ...state, ...patch };
+    onStateChange({ ...state });
+    return { ...state };
+  };
+
+  async function checkForUpdates() {
+    if (state.status === 'checking' || state.status === 'downloading') return { ...state };
+    setState({ status: 'checking', error: null });
+    try {
+      const manifestUrl = `${feedUrl}/${channel}/${manifestNameForPlatform(platform)}`;
+      const text = await fetchText(manifestUrl);
+      const manifest = parseUpdateManifest(text, platform);
+      const hasNewer = compareSemver(manifest.version, currentVersion) > 0;
+      if (!hasNewer) {
+        return setState({ status: 'idle', available: null });
+      }
+      const force =
+        manifest.forceUpdate === true ||
+        (manifest.minSupportedVersion !== null && compareSemver(manifest.minSupportedVersion, currentVersion) > 0);
+      return setState({
+        status: 'available',
+        available: {
+          ...manifest,
+          force,
+          downloadUrl: `${feedUrl}/${channel}/${manifest.path}`,
+          blockmapUrl: platform === 'win32' ? `${feedUrl}/${channel}/${manifest.path}.blockmap` : null,
+        },
+      });
+    } catch (error) {
+      return setState({ status: 'error', error: { code: error?.code ?? 'UPDATE_CHECK_FAILED', message: error?.message ?? String(error) } });
+    }
+  }
+
+  async function downloadWithBlockmap(targetPath) {
+    if (!previousInstallerPath || !previousBlockmapPath || !state.available?.blockmapUrl) return null;
+    try {
+      const [oldMapBuf, newMapBuf] = await Promise.all([
+        readFile(previousBlockmapPath),
+        fetchBuffer(state.available.blockmapUrl),
+      ]);
+      const plan = planBlockmapDownload({
+        oldBlockmap: parseBlockmap(oldMapBuf),
+        newBlockmap: parseBlockmap(newMapBuf),
+      });
+      if (plan.totalBytes === 0 || plan.reusedBytes === 0) return null;
+
+      const oldHandle = await open(previousInstallerPath, 'r');
+      const newHandle = await open(targetPath, 'w');
+      try {
+        for (const op of plan.operations) {
+          if (op.type === 'reuse') {
+            const buf = Buffer.allocUnsafe(op.length);
+            await oldHandle.read(buf, 0, op.length, op.oldOffset);
+            await newHandle.write(buf, 0, op.length, op.newOffset);
+          } else {
+            const end = op.newOffset + op.length - 1;
+            const buf = await fetchBuffer(state.available.downloadUrl, { Range: `bytes=${op.newOffset}-${end}` });
+            if (buf.length !== op.length) throw updaterError('UPDATE_RANGE_INVALID', 'unexpected range response length');
+            await newHandle.write(buf, 0, op.length, op.newOffset);
+          }
+        }
+      } finally {
+        await oldHandle.close();
+        await newHandle.close();
+      }
+      return { reusedBytes: plan.reusedBytes, fetchBytes: plan.fetchBytes, totalBytes: plan.totalBytes };
+    } catch {
+      await rm(targetPath, { force: true }).catch(() => {});
+      return null;
+    }
+  }
+
+  async function downloadUpdate() {
+    if (state.status !== 'available' || !state.available) {
+      throw updaterError('UPDATE_NOT_AVAILABLE', 'no available update to download');
+    }
+    setState({ status: 'downloading', error: null });
+    await mkdir(cacheDir, { recursive: true });
+    const targetPath = join(cacheDir, state.available.path);
+    try {
+      const incremental = await downloadWithBlockmap(targetPath);
+      if (incremental === null) {
+        await downloadFile(state.available.downloadUrl, targetPath);
+      }
+      if (state.available.sha512) {
+        await verifySha512(targetPath, state.available.sha512);
+      }
+      return setState({ status: 'ready', downloadedPath: targetPath, incremental });
+    } catch (error) {
+      await unlink(targetPath).catch(() => {});
+      return setState({
+        status: 'error',
+        downloadedPath: null,
+        error: { code: error?.code ?? 'UPDATE_DOWNLOAD_FAILED', message: error?.message ?? String(error) },
+      });
+    }
+  }
+
+  async function applyUpdate({ stopRuntime, spawnInstaller, showInFolder, installDeb }) {
+    if (state.status !== 'ready' || !state.downloadedPath) {
+      throw updaterError('UPDATE_NOT_READY', 'update has not been downloaded and verified');
+    }
+    // Always stop the dsh runtime first so 127.0.0.1:30810 and file locks are released.
+    await stopRuntime();
+    if (platform === 'win32') {
+      spawnInstaller(state.downloadedPath, ['/S']);
+      return { action: 'silent-install', path: state.downloadedPath };
+    }
+    if (platform === 'darwin') {
+      showInFolder(state.downloadedPath);
+      return { action: 'reveal-dmg', path: state.downloadedPath };
+    }
+    if (typeof installDeb === 'function') {
+      installDeb(state.downloadedPath);
+      return { action: 'deb-install', path: state.downloadedPath };
+    }
+    showInFolder(state.downloadedPath);
+    return { action: 'reveal-deb', path: state.downloadedPath };
+  }
+
+  return {
+    getState: () => ({ ...state }),
+    checkForUpdates,
+    downloadUpdate,
+    applyUpdate,
+  };
+}

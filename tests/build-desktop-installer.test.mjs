@@ -412,10 +412,10 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
   assert.equal(config.compression, 'maximum');
   const winConfig = builderConfig({ identity, version: '1.2.3', resourcesDir, iconsDir: join(BRAND_DIR, 'icons'), appDir: REPO_ROOT, outputDir: join(root, 'dist'), target: 'win', arch: 'x64' });
   assert.equal(winConfig.compression, 'normal');
-  assert.equal(config.dmg.writeUpdateInfo, false);
+  assert.equal(config.dmg.writeUpdateInfo, true);
   assert.equal(existsSync(config.afterPack), true, 'afterPack hook script must exist');
-  // 本应用不建自动更新 feed，差分形式的归档比 solid 归档大三分之一。
-  assert.equal(config.nsis.differentialPackage, false);
+  // 开启差分归档与 blockmap 元数据以支持内网块级增量升级。
+  assert.equal(config.nsis.differentialPackage, true);
   // 两种拼写各对应一种平台的语言文件名：macOS 用 en / zh_CN / zh_TW，Windows 与 Linux 用 en-US / zh-CN / zh-TW，无重复项。
   assert.deepEqual(config.electronLanguages, ['en', 'en-US', 'zh-CN', 'zh-TW', 'zh_CN', 'zh_TW']);
   assert.equal(new Set(config.electronLanguages).size, config.electronLanguages.length);

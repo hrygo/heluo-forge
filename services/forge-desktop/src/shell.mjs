@@ -89,6 +89,9 @@ export function startShell(electron, options) {
     quitting: false,
     retrying: false,
     pendingRetry: false,
+    updateReady: false,
+    updateVersion: null,
+    updateForce: false,
     trustedOrigin: null,
     onStatusPage: false,
     chrome: windowChrome({ platform, dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
@@ -192,11 +195,47 @@ export function startShell(electron, options) {
     }
     createTray();
     context.content.webContents.loadURL(launch.href).then(
-      () => present(),
+      () => {
+        present();
+        void checkAndStageUpdate();
+      },
       // A page that cannot be loaded means the service is gone: that is a startup failure, not a quit.
       () => void report({ code: context.runtime.snapshot().failure?.code ?? 'EXITED' }),
     );
     return launch;
+  }
+
+  async function checkAndStageUpdate() {
+    const updater = options.updater;
+    if (!updater || context.quitting) return;
+    const checked = await updater.checkForUpdates();
+    if (checked.status !== 'available' || context.quitting) return;
+    const ready = await updater.downloadUpdate();
+    if (ready.status !== 'ready' || context.quitting) return;
+    context.updateReady = true;
+    context.updateVersion = ready.available?.version ?? null;
+    context.updateForce = ready.available?.force === true;
+    createTray();
+    if (context.updateForce) {
+      showStatus({
+        state: 'failed',
+        code: 'UPDATE_REQUIRED',
+        reason: `当前版本过低，请安装更新 ${context.updateVersion ?? ''} 后继续使用`,
+        remedy: '点击托盘菜单「安装更新」完成更新',
+      });
+    }
+  }
+
+  async function applyPendingUpdate() {
+    const updater = options.updater;
+    if (!updater || !context.updateReady || context.quitting) return;
+    context.quitting = true;
+    await updater.applyUpdate({
+      stopRuntime: () => (context.runtime !== null ? context.runtime.stop() : Promise.resolve()),
+      spawnInstaller: options.spawnInstaller ?? (() => {}),
+      showInFolder: options.showInFolder ?? ((targetPath) => electron.shell?.showItemInFolder?.(targetPath)),
+    });
+    app.quit();
   }
 
   /** Tray-driven retry: the same idempotent first run, then the normal start. */
@@ -367,6 +406,7 @@ export function startShell(electron, options) {
     const template = [
       { label: '显示窗口', click: reveal },
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
+      ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
     ];
     const menu = electron.Menu.buildFromTemplate(template);

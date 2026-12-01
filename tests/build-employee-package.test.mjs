@@ -22,7 +22,7 @@ import {
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { desktopUpdateConfigFromEnv, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
@@ -488,4 +488,25 @@ test('a build whose record does not match the request is refused before the pack
   // A record for another tag: the traceability chain is broken.
   expectCode(() => buildWith(fakePublicBuilder({ commit, tag: 'v9.9.9' })), 'TAG_MISMATCH', /v9\.9\.9/);
   assert.deepEqual(readdirSync(out), []);
+});
+
+test('desktop update configuration validates URL scheme, channel and strips trailing slash', () => {
+  assert.equal(desktopUpdateConfigFromEnv({}), null);
+  assert.deepEqual(
+    desktopUpdateConfigFromEnv({
+      HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/heluo-forge/',
+      HELUO_DESKTOP_UPDATE_CHANNEL: 'canary',
+    }),
+    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo-forge', channel: 'canary' },
+  );
+  assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
+  assert.equal(
+    desktopUpdateConfigFromEnv({
+      HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed',
+      HELUO_IAM_ALLOW_INSECURE_HTTP: 'true',
+    }).feedUrl,
+    'http://update.corp.example/feed',
+  );
+  assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed?x=1' }), (e) => e.code === 'CONFIG_INVALID');
+  assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_CHANNEL: '../bad' }), (e) => e.code === 'CONFIG_INVALID');
 });
