@@ -4,8 +4,8 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
     const HIDDEN_ATTR = 'data-heluo-brand-hidden';
-    const PRODUCT_TITLE = '河洛 Forge 企业版';
-    const PRODUCT_SHORT = '河洛 Forge';
+    const PRODUCT_TITLE = '河洛';
+    const PRODUCT_SHORT = '河洛';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
     const BRAND_TEXT_RE = /^deepseek\s+harness$/i;
     const EXCLUDED_ANCESTORS =
@@ -144,8 +144,17 @@ window.__ModuleLoader__.load({
       return typeof el?.closest === 'function' && Boolean(el.closest(INTERACTIVE_ANCESTORS));
     }
 
+    function isRestorerMap(restorers) {
+      return Boolean(
+        restorers &&
+          typeof restorers.set === 'function' &&
+          typeof restorers.has === 'function' &&
+          typeof restorers.delete === 'function',
+      );
+    }
+
     function pruneDisconnectedRestorers(restorers) {
-      if (!(restorers instanceof Map)) return;
+      if (!isRestorerMap(restorers)) return;
       for (const [node] of restorers) {
         if (node && node !== 'title' && node.isConnected === false) {
           restorers.delete(node);
@@ -158,13 +167,57 @@ window.__ModuleLoader__.load({
       if (!doc.title || DEEPSEEK_RE.test(doc.title)) {
         const prevTitle = doc.title;
         if (prevTitle !== PRODUCT_TITLE) {
-          if (restorers instanceof Map && !restorers.has('title')) {
+          if (isRestorerMap(restorers) && !restorers.has('title')) {
             restorers.set('title', () => {
               if (doc.title === PRODUCT_TITLE) doc.title = prevTitle;
             });
           }
           doc.title = PRODUCT_TITLE;
         }
+      }
+    }
+
+    const FAVICON_DATA_URI =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><defs><linearGradient id="g" x1="15%" y1="90%" x2="85%" y2="10%"><stop offset="0%" stop-color="#003584"/><stop offset="35%" stop-color="#1D4ED8"/><stop offset="70%" stop-color="#2563EB"/><stop offset="100%" stop-color="#00D2FE"/></linearGradient></defs><g transform="translate(160,160) scale(0.04241491363092184,-0.04241491363092184) translate(-5153.5,23.5)" fill="url(#g)"><path d="${CYBER_LONG_PATH}"/></g><path d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z" fill="#090E1A"/></svg>`,
+      );
+
+    function syncFavicon(doc, restorers) {
+      const head = doc?.head || doc?.documentElement;
+      if (!head || typeof head.querySelectorAll !== 'function') return;
+      const icons = [...head.querySelectorAll('link[rel*="icon"]')];
+      if (icons.length === 0) {
+        if (typeof doc.createElement !== 'function' || typeof head.appendChild !== 'function') return;
+        const link = doc.createElement('link');
+        link.setAttribute('rel', 'icon');
+        link.setAttribute('type', 'image/svg+xml');
+        link.setAttribute('href', FAVICON_DATA_URI);
+        link.setAttribute(BRANDED_ATTR, '1');
+        head.appendChild(link);
+        if (isRestorerMap(restorers)) {
+          restorers.set(link, () => {
+            link.remove?.();
+          });
+        }
+        return;
+      }
+      for (const link of icons) {
+        if (link.getAttribute?.(BRANDED_ATTR) === '1' && link.getAttribute?.('href') === FAVICON_DATA_URI) continue;
+        const prevHref = link.getAttribute?.('href') ?? null;
+        const prevType = link.getAttribute?.('type') ?? null;
+        if (isRestorerMap(restorers) && !restorers.has(link)) {
+          restorers.set(link, () => {
+            if (prevHref === null) link.removeAttribute?.('href');
+            else link.setAttribute?.('href', prevHref);
+            if (prevType === null) link.removeAttribute?.('type');
+            else link.setAttribute?.('type', prevType);
+            link.removeAttribute?.(BRANDED_ATTR);
+          });
+        }
+        link.setAttribute?.('type', 'image/svg+xml');
+        link.setAttribute?.('href', FAVICON_DATA_URI);
+        link.setAttribute?.(BRANDED_ATTR, '1');
       }
     }
 
@@ -181,7 +234,7 @@ window.__ModuleLoader__.load({
         if (idx === -1) siblings.push(replacement);
         else siblings.splice(idx + 1, 0, replacement);
       }
-      if (restorers instanceof Map) {
+      if (isRestorerMap(restorers)) {
         restorers.set(replacement, () => {
           replacement.remove?.();
           hostEl.removeAttribute?.(HIDDEN_ATTR);
@@ -210,6 +263,7 @@ window.__ModuleLoader__.load({
       if (!doc) return;
       pruneDisconnectedRestorers(restorers);
       syncTitle(doc, restorers);
+      syncFavicon(doc, restorers);
       const root = doc.body || doc.documentElement;
       if (!root) return;
 
@@ -233,7 +287,7 @@ window.__ModuleLoader__.load({
           if (!BRAND_TEXT_RE.test(prevText.trim())) continue;
           el.textContent = PRODUCT_SHORT;
           el.setAttribute(BRANDED_ATTR, '1');
-          if (restorers instanceof Map && !restorers.has(el)) {
+          if (isRestorerMap(restorers) && !restorers.has(el)) {
             restorers.set(el, () => {
               if (el.textContent === PRODUCT_SHORT) el.textContent = prevText;
               el.removeAttribute?.(BRANDED_ATTR);
@@ -304,7 +358,7 @@ window.__ModuleLoader__.load({
     return {
       name: 'forge-brand',
       apply,
-      __test__: { applyBranding, syncTitle, createBrandMark, createCyberLongIcon },
+      __test__: { applyBranding, syncTitle, syncFavicon, createBrandMark, createCyberLongIcon },
     };
   },
 });

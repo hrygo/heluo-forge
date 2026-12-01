@@ -5,10 +5,10 @@
 | 项 | 内容 |
 |---|---|
 | 形态 | 配置 bundle + Web client 品牌接管（`client.js`，`immediately: true`） |
-| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 页面内品牌标识与标题替换为「河洛 Forge 企业版」 |
-| 身份默认 | 产品名「河洛 Forge 企业版」、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「企业内部使用」、Logo 为河洛苍螭彩色图文组合 |
+| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 页面内品牌标识、标题与 Favicon 替换为「河洛」 |
+| 身份默认 | 产品名「河洛」、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「河洛 · 企业专属安全工作空间」、Logo 为河洛苍螭双模式自适应字标 |
 | 挂载 | `apply(ctx, config)` 校验归一后经 `ctx.provide('forge-brand')` 暴露令牌与 Logo 字节；缺宿主接缝降级为记录 `HOST_SEAM_UNAVAILABLE`，不失败装载 |
-| 随包资产 | `icon.svg` 与 `assets/wordmark-color.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试） |
+| 随包资产 | `icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试） |
 | 不负责 | 不隐含白标客户端发行授权，不修改核心界面结构，不隐藏安全提示、审批与审计入口 |
 | 衔接点 | `forge-brand` 服务、宿主品牌/主题面（待实测） |
 | 详细设计 | [详细设计](../../docs/design/plugins/forge-brand.md)（状态见[设计索引](../../docs/design/README.md)） |

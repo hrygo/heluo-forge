@@ -85,6 +85,7 @@ function makeElement(tag, { id = '', className = '', attrs = {}, text = '', chil
       if (this.parentElement) {
         const idx = this.parentElement.children.indexOf(this);
         if (idx !== -1) this.parentElement.children.splice(idx, 1);
+        this.parentElement = null;
       }
     },
     querySelector(selector) {
@@ -121,6 +122,10 @@ function matchesSelector(el, selector) {
       (el.tagName === 'IMG' && /deepseek harness/i.test(alt)) ||
       (el.tagName === 'SVG' && /deepseek harness/i.test(aria))
     );
+  }
+  if (selector.includes('link[rel*="icon"]')) {
+    const rel = el.getAttribute('rel') ?? '';
+    return el.tagName === 'LINK' && rel.includes('icon');
   }
   if (selector.includes('.dcu-sb-root')) return el._brandContainer;
   if (selector.includes('svg:not') || selector.includes('img:not')) {
@@ -166,9 +171,12 @@ test('client replaces DeepSeek Harness title, sidebar logo/text, and standalone 
   const doc = makeDocument({ title: 'DeepSeek Harness', children: [sidebarHeader, standaloneImg, chatMessage] });
   applyBranding(doc);
 
-  assert.equal(doc.title, '河洛 Forge 企业版');
-  assert.equal(brandLabel.textContent, '河洛 Forge');
+  assert.equal(doc.title, '河洛');
+  assert.equal(brandLabel.textContent, '河洛');
   assert.equal(brandLabel.getAttribute('data-heluo-branded'), '1');
+  const injectedFavicon = doc.head.querySelectorAll('link[rel*="icon"]')[0];
+  assert.ok(injectedFavicon, 'favicon link should be created when absent');
+  assert.match(injectedFavicon.getAttribute('href'), /^data:image\/svg\+xml,/u);
   // Host-owned logo remains in parent DOM (hidden visually) and replacement sits right after it.
   assert.equal(sidebarHeader.children[0], oldLogo);
   assert.equal(oldLogo.getAttribute('data-heluo-brand-hidden'), '1');
@@ -226,18 +234,19 @@ test('client leaves model names and interactive button icons untouched, and rest
   // Toggle button SVG and model label "DeepSeek" are untouched; brand logo & label are replaced.
   assert.equal(toggleBtn.children[0], toggleSvg);
   assert.equal(modelLabel.textContent, 'DeepSeek');
-  assert.equal(brandLabel.textContent, '河洛 Forge');
+  assert.equal(brandLabel.textContent, '河洛');
   assert.equal(header.children[1], brandLogo);
   assert.equal(brandLogo.getAttribute('data-heluo-brand-hidden'), '1');
   assert.equal(header.children[2].getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(doc.title, '河洛 Forge 企业版');
+  assert.equal(doc.title, '河洛');
 
-  // Disposing restores original title, text, and unhides host logo while removing injected icon.
+  // Disposing restores original title, text, favicon, and unhides host logo while removing injected icon.
   disposeEffect();
   assert.equal(doc.title, 'DeepSeek Harness');
   assert.equal(brandLabel.textContent, 'DeepSeek Harness');
   assert.equal(brandLabel.hasAttribute('data-heluo-branded'), false);
   assert.equal(brandLogo.hasAttribute('data-heluo-brand-hidden'), false);
+  assert.equal(doc.head.querySelectorAll('link[rel*="icon"]').length, 0);
   assert.deepEqual(header.children, [toggleBtn, brandLogo, brandLabel]);
 });
 
@@ -268,19 +277,44 @@ test('client protects labeled button icons, coexisting status icons, re-brands r
   const sizeBefore = restorers.size;
   brandLabel.textContent = 'DeepSeek Harness';
   applyBranding(doc, restorers);
-  assert.equal(brandLabel.textContent, '河洛 Forge');
+  assert.equal(brandLabel.textContent, '河洛');
   assert.equal(header.children[3], statusBadge);
   assert.equal(restorers.size, sizeBefore);
 
   // Repeatedly detach and rebuild header -> detached restorers are pruned.
+  let activeHeader = header;
   for (let i = 0; i < 5; i += 1) {
-    header.remove();
+    activeHeader.remove();
     const nextHeader = makeElement('header', {
       brandContainer: true,
       children: [makeElement('svg'), makeElement('span', { text: 'DeepSeek Harness' })],
     });
     doc.body.appendChild(nextHeader);
+    activeHeader = nextHeader;
     applyBranding(doc, restorers);
   }
-  assert.ok(restorers.size <= 3, `expected pruned restorers <= 3, got ${restorers.size}`);
+  assert.ok(restorers.size <= 4, `expected pruned restorers <= 4, got ${restorers.size}`);
+});
+
+test('syncFavicon replaces existing host favicon and restores original href/type on dispose', async () => {
+  const mod = await loadBrandClient();
+  const { syncFavicon } = mod.__test__;
+  const doc = makeDocument({ title: 'DeepSeek Harness' });
+  const existing = makeElement('link', { attrs: { rel: 'icon', type: 'image/png', href: '/upstream.png' } });
+  doc.head.appendChild(existing);
+  const restorers = new Map();
+
+  syncFavicon(doc, restorers);
+  assert.equal(existing.getAttribute('type'), 'image/svg+xml');
+  assert.match(existing.getAttribute('href'), /^data:image\/svg\+xml,/u);
+  assert.equal(existing.getAttribute('data-heluo-branded'), '1');
+
+  // Idempotent on second call.
+  syncFavicon(doc, restorers);
+  assert.equal(restorers.size, 1);
+
+  for (const restore of restorers.values()) restore();
+  assert.equal(existing.getAttribute('href'), '/upstream.png');
+  assert.equal(existing.getAttribute('type'), 'image/png');
+  assert.equal(existing.hasAttribute('data-heluo-branded'), false);
 });

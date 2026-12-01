@@ -11,7 +11,7 @@
  */
 
 /** The two surfaces an accent must remain visible on (brand palette). */
-export const BRAND_BACKGROUNDS = Object.freeze(['#FFFFFF', '#070C16']);
+export const BRAND_BACKGROUNDS = Object.freeze(['#FFFFFF', '#090E1A']);
 
 /** WCAG 2.x non-text contrast floor for a UI accent colour. */
 export const MIN_ACCENT_CONTRAST = 3;
@@ -20,12 +20,12 @@ export const THEMES = Object.freeze(['light', 'dark', 'system']);
 
 export const PRODUCT_NAME_MAX = 32;
 
-/** The shipped Heluo Forge Enterprise identity (accent passes both backgrounds). */
+/** The shipped Heluo Forge identity (accent passes both backgrounds). */
 export const BRAND_DEFAULTS = Object.freeze({
-  productName: '河洛 Forge 企业版',
+  productName: '河洛',
   accent: '#2563eb',
   theme: 'system',
-  footerText: '企业内部使用',
+  footerText: '河洛 · 企业专属安全工作空间',
   supportLink: '',
   logoPath: './assets/wordmark-color.svg',
 });

@@ -19,7 +19,9 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./assets/wordmark-color.svg": "./assets/wordmark-color.svg"
+    "./assets/wordmark-color.svg": "./assets/wordmark-color.svg",
+    "./assets/wordmark-light.svg": "./assets/wordmark-light.svg",
+    "./assets/wordmark-dark.svg": "./assets/wordmark-dark.svg"
   },
   "files": [
     "src",
