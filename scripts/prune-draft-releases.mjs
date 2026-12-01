@@ -291,14 +291,22 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     });
     const headers = response.headers?.get;
     const header = (name) => (typeof headers === 'function' ? headers.call(response.headers, name) : undefined);
-    const text = await response.text();
+    // The status and the headers are known before the body is. A body that dies
+    // mid-read must not take them with it: a 429 with `Retry-After` is still a
+    // throttle even when the payload never arrives.
     let data;
+    let bodyLost = false;
     try {
-      data = text === '' ? undefined : JSON.parse(text);
+      const text = await response.text();
+      try {
+        data = text === '' ? undefined : JSON.parse(text);
+      } catch {
+        data = { message: SAFE_TEXT(text).slice(0, 200) };
+      }
     } catch {
-      data = { message: SAFE_TEXT(text).slice(0, 200) };
+      bodyLost = true;
     }
-    return { status: response.status, data, retryAfter: header('retry-after'), remaining: header('x-ratelimit-remaining') };
+    return { status: response.status, data, bodyLost, retryAfter: header('retry-after'), remaining: header('x-ratelimit-remaining') };
   }
 
   async function listReleases() {
@@ -579,8 +587,13 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
     }
   }
   if (options.apply !== true) {
+    // The confirmation runs the same plan: repeating only `--apply` would change
+    // the candidate set and fail with PLAN_CHANGED.
+    const again = ['--repo', repo, '--keep', String(options.keep)];
+    if (options.pruneNumbered === true) again.push('--prune-numbered');
+    again.push('--apply', '--expect-plan', receipt.fingerprint);
     stdout.write(`\n计划指纹：${receipt.fingerprint}\n`);
-    stdout.write(`这是 dry-run：未删除任何 Release。确认后执行：--apply --expect-plan ${receipt.fingerprint}\n`);
+    stdout.write(`这是 dry-run：未删除任何 Release。确认后执行：\n  GH_TOKEN=... node scripts/prune-draft-releases.mjs ${again.join(' ')}\n`);
     return receipt;
   }
   stdout.write(`\n已删除 ${receipt.deleted.length} 个：${receipt.deleted.map((entry) => entry.tag).join(', ') || '(none)'}\n`);

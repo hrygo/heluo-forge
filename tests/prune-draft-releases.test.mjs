@@ -486,6 +486,61 @@ test('an asset label change is part of the plan', () => {
   assert.notEqual(one, two);
 });
 
+test('a throttle whose body dies is still a throttle', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let lists = 0;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    if (method === 'DELETE') {
+      deletes += 1;
+      if (deletes === 2) {
+        return {
+          status: 429,
+          headers: { get: (name) => (String(name).toLowerCase() === 'retry-after' ? '30' : null) },
+          text: async () => { throw new Error('connection reset'); },
+        };
+      }
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.throttled, true);
+  assert.equal(lists, 2);
+});
+
+test('the confirmation hint repeats the options the preview used', async () => {
+  const github = fakeGitHub({
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  });
+  const chunks = [];
+  const dry = await runCli({ argv: ['--repo', 'owner/name', '--keep', '2', '--prune-numbered'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  const text = chunks.join('');
+  assert.match(text, /--repo owner\/name --keep 2 --prune-numbered --apply --expect-plan/u);
+  // And the printed command really works.
+  const receipt = await pruneDraftReleases({ keep: 2, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, pruneNumbered: true, fetchImpl: github.fetchImpl });
+  // keep 2 of the three drafts, so one goes.
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.7']);
+});
+
 test('the preview names the assets that go with each draft', async () => {
   const github = fakeGitHub({
     releases: [
