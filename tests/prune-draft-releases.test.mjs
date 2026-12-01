@@ -38,7 +38,9 @@ const release = (tag, { draft = true, created, assets = [] } = {}) => ({
   tag_name: tag,
   draft,
   created_at: created,
-  assets: assets.map((size, index) => ({ id: index + 1, name: `asset-${index}.bin`, size })),
+  assets: assets.map((asset, index) => (typeof asset === 'number'
+    ? { id: index + 1, name: `asset-${index}.bin`, size: asset }
+    : { id: index + 1, ...asset })),
 });
 
 /** A fake API: records every request, and the state is mutable so a race can be staged. */
@@ -88,7 +90,7 @@ const base = () => ({
 
 test('the defaults are a dry run that keeps five drafts', () => {
   const options = parseArguments([]);
-  assert.deepEqual(options, { keep: 5, repo: undefined, expectPlan: undefined, apply: false, json: false });
+  assert.deepEqual(options, { keep: 5, repo: undefined, expectPlan: undefined, apply: false, pruneNumbered: false, json: false });
 });
 
 test('--keep, --repo, --apply and --json are read', () => {
@@ -97,6 +99,7 @@ test('--keep, --repo, --apply and --json are read', () => {
     repo: 'owner/name',
     expectPlan: 'abc',
     apply: true,
+    pruneNumbered: false,
     json: true,
   });
 
@@ -282,6 +285,51 @@ test('the fingerprint covers the assets, so a replaced asset is also a new plan'
   assert.equal(a, b);
   // A different keep count is a different plan.
   assert.notEqual(a, planFingerprint({ repo: 'owner/name', keep: 2, removed: [release('v0.0.9', { created: '2026-11-30T09:00:00Z' }), release('v0.0.8', { created: '2026-11-30T08:00:00Z' })] }));
+});
+
+test('a draft carrying an elevated build number is kept, because it is the floor', async (t) => {
+  // `check-private-build-number.mjs` reads this draft to refuse a lower build
+  // number. Deleting it would erase the floor and let a rebuild roll back.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.3.tgz', size: 2048 }] }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+  assert.deepEqual(state.deleted, []);
+  assert.deepEqual(receipt.removed, []);
+  assert.deepEqual(receipt.preserved, [{ id: 8, tag: 'v0.0.8', build: 3 }]);
+  assert.equal(exitCodeFor(receipt), 0);
+});
+
+test('--prune-numbered deletes those drafts, but only when asked', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.3.tgz', size: 2048 }] }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, pruneNumbered: true, fetchImpl: github.fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.deepEqual(receipt.preserved, []);
+});
+
+test('the preview says why a numbered draft is kept', async () => {
+  const github = fakeGitHub({
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', assets: [{ id: 11, name: 'heluo-forge-enterprise-0.0.8-corp.2.tgz', size: 2048 }] }),
+    ],
+    deleted: [],
+  });
+  const chunks = [];
+  await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
+  assert.match(chunks.join(''), /保留 v0\.0\.8（携带构建号 2/u);
 });
 
 test('a draft rebound to another tag is not the draft that was planned', async (t) => {
@@ -802,6 +850,7 @@ test('--json reports the plan as data', async () => {
     keep: 3,
     applied: false,
     kept: ['v0.0.9', 'v0.0.8', 'v0.0.7'],
+    preserved: [],
     remove: ['v0.0.6'],
     deleted: [],
     failed: [],

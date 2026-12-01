@@ -18,6 +18,11 @@
  *     and sends no write request at all.
  *   - A delete whose answer never arrived is reported as unknown, not as "not
  *     deleted": the server may have carried it out.
+ *   - A draft that carries `<tag>-corp.N` (N > 1) is kept: it is the only record
+ *     of the build number its tag was delivered with, and
+ *     `check-private-build-number.mjs` reads it to refuse a lower one. Deleting
+ *     it would let a rebuild roll the version back. `--prune-numbered` overrides
+ *     that, per run and on purpose.
  *   - `--keep` is a positive integer; `--keep 0` would delete the newest draft
  *     too, so it is refused (`BAD_ARGUMENT`).
  *   - The token comes from GH_TOKEN only. It is never a parameter and appears in
@@ -40,7 +45,7 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs [--keep 5] \
- *     [--repo <owner/name>] [--json]
+ *     [--repo <owner/name>] [--prune-numbered] [--json]
  *   GH_TOKEN=<token> node scripts/prune-draft-releases.mjs --apply \
  *     --expect-plan <fingerprint> [--keep 5] [--repo <owner/name>]
  *
@@ -74,7 +79,7 @@ const TOKEN = /^[A-Za-z0-9_.-]+$/u;
 const SAFE_TEXT = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]/gu, ' ');
 
 export function parseArguments(argv) {
-  const options = { keep: 5, repo: undefined, expectPlan: undefined, apply: false, json: false };
+  const options = { keep: 5, repo: undefined, expectPlan: undefined, apply: false, pruneNumbered: false, json: false };
   const valued = new Map([
     ['--keep', 'keep'],
     ['--repo', 'repo'],
@@ -91,6 +96,10 @@ export function parseArguments(argv) {
     }
     if (argument === '--apply') {
       options.apply = true;
+      continue;
+    }
+    if (argument === '--prune-numbered') {
+      options.pruneNumbered = true;
       continue;
     }
     if (argument === '--json') {
@@ -138,13 +147,40 @@ export function planFingerprint(plan) {
   return createHash('sha256').update(stableJson({ repo: plan?.repo ?? '', keep: plan?.keep ?? 0, candidates })).digest('hex');
 }
 
-export function splitDrafts(releases, keep) {
+export function splitDrafts(releases, keep, { pruneNumbered = false } = {}) {
   const unique = new Map();
   for (const release of releases) {
     if (release?.draft === true && !unique.has(release.id)) unique.set(release.id, release);
   }
   const drafts = [...unique.values()].sort((left, right) => (String(right.created_at) > String(left.created_at) ? 1 : String(right.created_at) < String(left.created_at) ? -1 : 0));
-  return { kept: drafts.slice(0, keep), removed: drafts.slice(keep) };
+  const older = drafts.slice(keep);
+  // The draft is the only record of the build number its tag was delivered with:
+  // `check-private-build-number.mjs` reads it to refuse a lower one. Deleting a
+  // draft that carries `<tag>-corp.N` (N > 1) would erase that floor and let a
+  // rebuild roll the version back, so those drafts stay unless asked for.
+  const preserved = [];
+  const removed = [];
+  for (const release of older) {
+    if (pruneNumbered || buildNumberInRelease(release) <= 1) removed.push(release);
+    else preserved.push(release);
+  }
+  return { kept: drafts.slice(0, keep), removed, preserved };
+}
+
+/**
+ * The highest `-corp.<n>` any asset of the draft carries, or 0.
+ * @param {{assets?: Array<{name?: string}>}} release
+ * @returns {number}
+ */
+export function buildNumberInRelease(release) {
+  let highest = 0;
+  for (const asset of Array.isArray(release?.assets) ? release.assets : []) {
+    for (const match of String(asset?.name ?? '').matchAll(/-corp\.(\d+)\./gu)) {
+      const value = Number(match[1]);
+      if (Number.isSafeInteger(value) && value > highest) highest = value;
+    }
+  }
+  return highest;
 }
 
 /**
@@ -254,11 +290,12 @@ export async function pruneDraftReleases(input) {
   const client = createClient({ token: input.token, repo: input.repo, fetchImpl: input.fetchImpl, apiBase: input.apiBase });
 
   const releases = await client.listReleases();
-  const { kept, removed } = splitDrafts(releases, keep);
+  const { kept, removed, preserved } = splitDrafts(releases, keep, { pruneNumbered: input.pruneNumbered === true });
   const totalBytes = removed.reduce((sum, release) => sum + (Array.isArray(release.assets) ? release.assets.reduce((inner, asset) => inner + (asset.size ?? 0), 0) : 0), 0);
   const planned = new Map(removed.map((release) => [release.id, assetSignature(release.assets)]));
   const fingerprint = planFingerprint({ repo: input.repo, keep, removed });
-  const receipt = { kept, removed, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
+  const keptNumbers = preserved.map((release) => ({ id: release.id, tag: release.tag_name, build: buildNumberInRelease(release) }));
+  const receipt = { kept, removed, preserved: keptNumbers, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
   if (input.apply !== true) return receipt;
   // The confirmation is the fingerprint: a new draft shifts the keep boundary, so
   // the set the operator approved is not the set this run would delete. Enforced
@@ -342,7 +379,7 @@ export async function pruneDraftReleases(input) {
   // against a fresh listing instead of deleting more on a guess.
   if (receipt.deleted.length > 0) {
     try {
-      const after = splitDrafts(await client.listReleases(), keep);
+      const after = splitDrafts(await client.listReleases(), keep, { pruneNumbered: input.pruneNumbered === true });
       if (after.removed.length > 0) {
         receipt.needsRePreview = { keep, stillDrafts: after.kept.length + after.removed.length, remaining: after.removed.map((release) => release.tag_name) };
       }
@@ -377,7 +414,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
   if (options.apply === true && options.expectPlan === undefined) {
     fail('BAD_ARGUMENT', '--apply requires --expect-plan <fingerprint printed by the dry run>');
   }
-  const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, expectPlan: options.expectPlan, token, fetchImpl, apiBase });
+  const receipt = await pruneDraftReleases({ keep: options.keep, repo, apply: options.apply, expectPlan: options.expectPlan, pruneNumbered: options.pruneNumbered, token, fetchImpl, apiBase });
   const blind = receipt.kept.length + receipt.removed.length === 0;
   if (options.json) {
     stdout.write(`${JSON.stringify({
@@ -385,6 +422,7 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
       applied: options.apply,
       fingerprint: receipt.fingerprint,
       kept: receipt.kept.map((release) => release.tag_name),
+      preserved: receipt.preserved,
       remove: receipt.removed.map((release) => release.tag_name),
       deleted: receipt.deleted.map((entry) => entry.tag),
       failed: receipt.failed,
@@ -399,6 +437,9 @@ export async function runCli({ argv = process.argv.slice(2), env = process.env, 
     return receipt;
   }
 
+  for (const entry of receipt.preserved) {
+    stdout.write(`  保留 ${entry.tag}（携带构建号 ${entry.build}，删除会抹掉构建号下限；确认要删加 --prune-numbered）\n`);
+  }
   if (blind) {
     // Drafts are listed only for an identity with push access. An empty listing is
     // therefore not proof that the retention policy is satisfied.
