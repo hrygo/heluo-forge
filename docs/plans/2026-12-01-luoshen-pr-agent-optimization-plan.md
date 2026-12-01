@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-031 |
 | 文档名称 | 洛神 PR-Agent 全量优化方案 |
-| 版本 | V0.5.0 |
+| 版本 | V0.5.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -65,6 +65,7 @@
 - **单块边界。** 只有 `review_chunk_count === 1`、单个被选用的模型请求完整返回、无失败块、剩余文件或部分文件，且未经过 `prediction_data` 合并的结果才能出具批准覆盖证明。多块普通评审保留，诊断使用 `coverage_unverified:multi_chunk_pr`。仅刷新覆盖说明的全排除增量没有结构化结论，无法签发批准或确认覆盖。
 - **排除白名单。** `ALLOWED_EXCLUDED_PATTERNS` 初始限于 `docs/assets/**/*.png` 和 `docs/assets/**/*.ico`（含目录直下文件，扩展名精确小写）。分支守卫覆盖 `pnpm-lock.yaml`。静态资源只有 raw diff 可证为二进制且相关模式为普通文件时才可排除。重命名前后均须满足同一白名单。SVG、文本脚本及其余未审文件须通过审查覆盖校验。排除路径与原因继续在普通评审摘要披露。
 - **模式与行证据。** `verifyReviewFileModes` 验证完整 raw diff 与文件条目一一对应。只接受 `100644` 和 `100755`，支持以这两种模式新增或删除，拒绝符号链接 `120000`、子模块 `160000`、模式转换及无法确证的条目。对白名单二进制核对原始二进制标志、路径及 Git 模式。文本继续核对增删行号、原文和数量，缺尾换行标记按侧别和相邻行纳入对账，并确保对应事实出现在实际模型请求里。单纯删除标记或只比较相同行文不能形成覆盖证据。
+- **文件状态。** 实际模型请求记录新增、删除和重命名的 Git 状态。删除文件与仅清空内容即使具有相同的文本变更，也各自按不同状态核验。删除文件的自动批准属于扩大范围。
 - **空文件。** 空的普通文件新增或删除由实际模型请求中的路径和变更类型、GitHub 文件清单的零行变更，以及 raw diff 的普通文件模式与空 blob 标识共同证明。仅包含已知无文本变更的文件时，以文件元数据评审。当前证明的二进制排除清单须与 raw diff 逐项相符。
 - **重命名。** `readDelta` 保留 `previous_filename`，Python 适配器用 `FilePatchInfo.old_filename` 保留旧路径并映射 `EDIT_TYPE.DELETED`、`EDIT_TYPE.RENAMED`。有内容修改时 `changedRowFingerprint`、`matchesDiffFile` 和 Python `diff_files` 核对两条路径与变更行。纯重命名仅在零增删、raw diff 确认 `similarity index 100%` 及匹配的 `rename from/to` 后接受空行哈希，并在实际模型请求里列明路径变更。纯重命名的 raw diff 缺模式时，从准确的比较左端提交（PR 的 merge base 或增量的 `previousHead`）和 `head` 的 Git tree 核对两端 blob 一致、模式为同一种普通文件。提交、路径、模式或请求中的元数据无法对账时，普通评审仍可发布，批准覆盖失败。[PR-Agent 文件类型（v0.50.0）](https://github.com/The-PR-Agent/pr-agent/blob/v0.50.0/pr_agent/algo/types.py) · [GitHub PR 文件接口](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
 
@@ -95,7 +96,7 @@
 - 每条发现说明可见的触发条件、后果与直接证据。证据不足但影响可能较大的问题写明待核对的文件或契约，输出 `needs_review`。纯风格偏好、可由既有检查覆盖的格式问题、与本次改动无因果关系的存量问题和无触发条件的泛化建议不进入发现列表。
 - 每轮软预算为 6 条，优先报出所有有实质证据的 P0/P1，随后列 P2。证据充分的问题为零时返回空列表。同一根因只列一次。`.pr_agent.toml` 的 `num_max_findings`、工作流注入的 `PR_REVIEWER__NUM_MAX_FINDINGS` 和 Node `reviewFindingLimit` 的硬上限均维持 10，达到上限时按可能截断处理，拒绝确认基线和自动批准。
 - 有新的确定性 P0/P1 时输出 `changes_required`。无新 P0/P1 但需人工核实或 P2 达到 4 条时输出 `needs_review`。其余审查范围内无重要发现时输出 `no_concerns_found`。没有安全问题时写作 `security_concerns: "No"`，使 YAML 保留字符串类型。若其余结构化结论明确且无阻断项，仅安全字段类型无效或为空时拒绝新批准，已有同版本批准待后续核验。明确的安全警告仍触发撤回。
-- 增量只提出本轮差异可证实的新 P0/P1，并用 `history_recheck` 的整数 ID 复核旧线程。`fix_evidence_found` 与 `still_present` 均须有可见证据，缺证据时填 `insufficient_evidence` 和空证据。Python 只在渲染副本隐藏增量 P2/P3，保留原始条目、数量、结论及所有 P0/P1。不能锚定到当前 PR 的 P0/P1 保留在摘要并阻断批准。
+- 增量只提出本轮差异可证实的新 P0、P1、P2，并用 `history_recheck` 的整数 ID 复核旧线程。`fix_evidence_found` 与 `still_present` 均须有可见证据，缺证据时填 `insufficient_evidence` 和空证据。Python 只在渲染副本隐藏增量 P2/P3，保留原始条目、数量、结论及所有 P0/P1。不能锚定到当前 PR 的 P0/P1 保留在摘要并阻断批准。
 
 ### 4.3 敏感路径守卫
 
@@ -178,6 +179,8 @@ git diff --check
 V0.4.0 复核 [PR #569](https://github.com/hrygo/heluo-forge/pull/569) 的三条评审意见。定向回归 13 项、PR-Agent Node 专项 395 项和固定镜像断网运行的 Python 专项 24 项全部通过。全仓离线 `pnpm check` 在相同的 `DSH_BIN` 设置下通过，单元测试 6,315 项通过、7 项跳过。GitHub App 的实际撤回和计票留待 §7.2 取证。
 
 V0.5.0 由三位零上下文审查者对固定的 PR 差异独立审查。针对可信运行、同版本撤回、默认关闭门禁、评论去重、证据一致性、空文件和 YAML 安全字段补充回归。Node 专项 414 项全部通过（54.4 秒），固定镜像断网运行的 Python 专项 26 项全部通过（2.9 秒）。同一离线环境的 `pnpm check` 通过（87.4 秒），单元测试 6,334 项通过、7 项跳过。两份工作流 YAML、评审配置 TOML 和 `git diff --check` 通过。实际 GitHub App 写入、线程权限和计票留待 §7.2 取证。
+
+V0.5.1 增加删除文件状态的请求取证和默认批准范围校验，并覆盖增量 P2 达到 4 条时拒绝批准的门禁。新增回归在修复前复现，修复后定向 Node 用例 3 项通过，固定镜像断网运行的 Python 专项 26 项通过（4.2 秒）。同一离线环境的 `pnpm check` 通过（69.9 秒），单元测试 6,335 项通过、7 项跳过。
 
 ### 7.2 远端验收与待确认
 

@@ -639,6 +639,17 @@ test('the existing approval switch alone cannot approve newly eligible verdicts 
     assert.match(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^baseline_key=/mu);
     assert.equal((await approvalRevision({ ...mode, PR_AGENT_EXPANDED_APPROVAL: 'true' },
       revision, cleanReview(), { excludedFiles: [asset] }))?.allowApproval, true);
+
+    const removed = { filename: 'src/obsolete.js', status: 'removed', additions: 0, deletions: 1,
+      patch: '@@ -1 +0,0 @@\n-unused\n' };
+    state.files = [removed];
+    state.pr.changed_files = 1;
+    state.diff = 'diff --git a/src/obsolete.js b/src/obsolete.js\n' +
+      'deleted file mode 100644\nindex 9aabbcc..0000000\n--- a/src/obsolete.js\n+++ /dev/null\n' + removed.patch;
+    const proof = { files: [{ path: removed.filename, status: 'removed', left: digest('1\tunused\n'), right: digest('') }] };
+    assert.equal(await approvalRevision(mode, revision, cleanReview(), proof), undefined);
+    assert.equal((await approvalRevision({ ...mode, PR_AGENT_EXPANDED_APPROVAL: 'true' },
+      revision, cleanReview(), proof))?.allowApproval, true);
   });
 });
 
@@ -2674,6 +2685,32 @@ function simulatedReviewJob(state, runId, output, attempt = '1', event = 'workfl
   const sha = /^baseline_key=([a-f0-9]{40}) /mu.exec(output)?.[1];
   if (sha) mockBaselineRun(state, runId, attempt, sha, event);
 }
+
+test('native incremental review requests evidenced P2 findings and applies the same approval threshold', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const { mode, files } = configureIncrementalReplay(state, env);
+    state.diff = rawDiff(state.files);
+    state.attemptJobs['12101/2'][0].steps.push({
+      name: `Confirm approval coverage ${replayPrevious} ${replayBase} main initial`, conclusion: 'success',
+    });
+    Object.assign(mode, approvalEnv);
+    const revision = await capture(mode);
+    assert.equal(JSON.parse(await readFile(revision.review_context, 'utf8')).mode, 'incremental');
+    state.comments.push(persistentReview(replayHead, replayBase));
+    const findings = files.map(({ filename }, index) => ({
+      issue_header: `[P2] [RIGHT] Local issue ${index + 1}`, issue_content: 'The change has a localized cost.',
+      relevant_file: filename, start_line: index + 11, end_line: index + 11,
+    }));
+    const proof = incrementalProof(files);
+    assert.equal((await approvalRevision(mode, revision, cleanReview({ key_issues_to_review: findings.slice(0, 3) }),
+      proof))?.allowApproval, true);
+    assert.equal(await approvalRevision(mode, revision, cleanReview({ key_issues_to_review: findings }), proof), undefined);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /p2_threshold_reached/u);
+    assert.doesNotMatch(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^approval_baseline_key=/mu);
+    const policy = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
+    assert.match(policy, /mode 为 incremental 时，仅报告本轮增量可证实的新 P0、P1、P2/u);
+  });
+});
 
 test('continuous approval coverage requires the same base until a full review resets the chain', async () => {
   await withGitHub(async ({ state, env }) => {

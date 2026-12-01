@@ -444,9 +444,6 @@ class PinnedReviewRenderer(unittest.TestCase):
         from pr_agent.tools import pr_reviewer
 
         path = "src/example.py"
-        delta = "@@ -1 +1 @@\n-old\n+new\n"
-        file = FilePatchInfo("old\n", "new\n", delta, path, edit_type=EDIT_TYPE.MODIFIED,
-                             num_minus_lines=1, num_plus_lines=1)
         base = SimpleNamespace(sha="b" * 40, ref="main")
         invocation = {"runId": "7", "runAttempt": "1", "invocation": "initial"}
         settings = pr_reviewer.get_settings()
@@ -460,14 +457,25 @@ class PinnedReviewRenderer(unittest.TestCase):
             self.addCleanup(settings.set, key, value)
 
         variants = [
-            ("full", '"No"', None, True),
-            ("full", "|\n    No", None, True),
-            ("full", "No", None, False),
-            ("incremental", '"No"', "11", True),
-            ("incremental", '"No"', "11.0", False),
+            ("full", '"No"', None, "edited", True, True),
+            ("full", "|\n    No", None, "edited", True, True),
+            ("full", "No", None, "edited", True, False),
+            ("incremental", '"No"', "11", "edited", True, True),
+            ("incremental", '"No"', "11.0", "edited", True, False),
         ]
-        for mode, security, thread_id, verified in variants:
-            with self.subTest(mode=mode, security=security, thread_id=thread_id), tempfile.TemporaryDirectory() as temp:
+        for mode in ("full", "incremental"):
+            variants.extend([(mode, '"No"', None, "removed", True, True),
+                             (mode, '"No"', None, "removed", False, False),
+                             (mode, '"No"', None, "cleared", True, True)])
+        for mode, security, thread_id, change, include_status, verified in variants:
+            with self.subTest(mode=mode, security=security, thread_id=thread_id, change=change,
+                              include_status=include_status), tempfile.TemporaryDirectory() as temp:
+                new_text = "new\n" if change == "edited" else ""
+                delta = "@@ -1 +1 @@\n-old\n+new\n" if new_text else "@@ -1 +0,0 @@\n-old\n"
+                status = "removed" if change == "removed" else "modified"
+                kind = EDIT_TYPE.DELETED if change == "removed" else EDIT_TYPE.MODIFIED
+                file = FilePatchInfo("old\n", new_text, delta, path, edit_type=kind,
+                                     num_minus_lines=1, num_plus_lines=int(bool(new_text)))
                 context = {"mode": mode, "repository": "corp/example", "prNumber": 42, "head": "a" * 40,
                            "base": base.sha, "baseRef": base.ref, "checks": None, "threads": [],
                            "receipt": "<!-- captured review -->"}
@@ -475,10 +483,12 @@ class PinnedReviewRenderer(unittest.TestCase):
                               "  relevant_tests: 'No'\n  merge_recommendation: no_concerns_found\n"
                               "  review_priority_files: []\n  key_issues_to_review: []\n"
                               f"  security_concerns: {security}\n")
-                if thread_id is not None:
+                if mode == "incremental":
                     context.update(previousHead="c" * 40, baselineBase=base.sha, files=[{
-                        "filename": path, "patch": delta, "status": "modified", "additions": 1, "deletions": 1,
+                        "filename": path, "patch": delta, "status": status,
+                        "additions": int(bool(new_text)), "deletions": 1,
                     }])
+                if thread_id is not None:
                     context["threads"] = [{"id": 11, "priority": "P1", "resolved": False, "path": path, "end": 1}]
                     prediction += (f"  history_recheck:\n  - thread_id: {thread_id}\n"
                                    "    status: fix_evidence_found\n    evidence: The guard now covers this case.\n")
@@ -492,11 +502,16 @@ class PinnedReviewRenderer(unittest.TestCase):
                     publish_persistent_comment_full=lambda *_args, **_kwargs: None,
                 )
 
+                requests = []
+
                 class LocalModelTransport:
-                    async def _get_completion(self, **_request):
+                    async def _get_completion(self, **request):
+                        requests.append(request)
                         return prediction, "stop", None
 
                     async def chat_completion(self, model, system, user, temperature):
+                        if not include_status:
+                            user = user.replace(',"status":"removed"', "")
                         response, reason, _ = await self._get_completion(model=model, messages=[
                             {"role": "system", "content": system}, {"role": "user", "content": user},
                         ])
@@ -522,10 +537,15 @@ class PinnedReviewRenderer(unittest.TestCase):
                 with patch.object(pr_reviewer, "get_git_provider_with_context", return_value=provider):
                     coverage["run_with_review_context"](run, pr_reviewer, context,
                                                         FilePatchInfo, EDIT_TYPE, pr_processing)
+                self.assertEqual(len(requests), 1)
+                prompt = requests[0]["messages"][1]["content"]
+                self.assertEqual(f'"path":"{path}","status":"removed"' in prompt,
+                                 change == "removed" and include_status)
                 self.assertEqual(evidence.exists(), verified)
                 if verified:
                     proof = json.loads(evidence.read_text())
                     self.assertEqual((proof["version"], proof["mode"]), (3, mode))
+                    self.assertEqual(proof["files"][0]["status"], status)
                     self.assertEqual(proof["review"]["security_concerns"].strip(), "No")
 
     def test_actual_prompt_accounts_for_deletions_eof_renames_and_filtered_files(self):

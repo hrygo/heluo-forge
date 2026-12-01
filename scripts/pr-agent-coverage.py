@@ -142,11 +142,13 @@ def file_metadata_text(source):
     metadata = []
     for file in source:
         fields = file_fields(file)
-        status = fields.pop("status")
+        status = fields["status"]
         if is_pure_rename(file):
             fields["pureRename"] = True
         elif is_empty_file_change(file):
             fields["emptyFile"] = status
+        if status == "modified":
+            del fields["status"]
         if len(fields) > 1:
             metadata.append(fields)
     return FILE_METADATA_HEADER + json.dumps(metadata, ensure_ascii=False, separators=(",", ":")) if metadata else ""

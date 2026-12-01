@@ -177,7 +177,7 @@ export async function verifyGitHubReviewFileModes(github, path, files, { base, h
   }
   if (!verifyReviewFileModes(diff, files, renames, excludedFiles)) return;
   const expanded = Boolean(excludedFiles?.length) ||
-    files.some((file) => file.status === 'renamed' || isEmptyFileChange(file) ||
+    files.some((file) => ['removed', 'renamed'].includes(file.status) || isEmptyFileChange(file) ||
       typeof file.patch === 'string' && /^\\ No newline at end of file\r?$/mu.test(file.patch)) ||
     /^(?:new|deleted) file mode 100755$/mu.test(diff);
   return { expanded };
