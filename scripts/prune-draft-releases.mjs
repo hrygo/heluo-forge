@@ -345,6 +345,11 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     // "the Release disappeared": that would hide the outage and skip the item.
     if (result.status === 404) return undefined;
     if (isThrottled(result)) fail('RELEASE_READ_FAILED', `reading Release ${id} was throttled (HTTP ${result.status})`, { throttled: true });
+    // Same ambiguity as on the delete path: a 403 whose body never arrived cannot
+    // be told from the secondary rate limit, so the run stops spending requests.
+    if (result.status === 403 && result.bodyLost === true) {
+      fail('RELEASE_READ_FAILED', `reading Release ${id} answered 403 with no readable body; it may have been a throttle`, { throttled: true });
+    }
     fail('RELEASE_READ_FAILED', `reading Release ${id} answered HTTP ${result.status}`);
   }
 

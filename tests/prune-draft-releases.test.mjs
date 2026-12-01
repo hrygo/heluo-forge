@@ -557,6 +557,39 @@ test('a 403 with no readable body is unknown, not a refusal', async (t) => {
   assert.equal(lists, 2);
 });
 
+test('an ambiguous 403 on the re-read skips the re-check as well', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let lists = 0;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    if (method === 'DELETE') deletes += 1;
+    // The second candidate's pre-delete read: 403, no throttle header, body lost.
+    if (method === 'GET' && /\/releases\/7$/u.test(new URL(String(url)).pathname)) {
+      return { status: 403, headers: { get: () => null }, text: async () => { throw new Error('connection reset'); } };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(deletes, 1);
+  assert.equal(receipt.throttled, true);
+  assert.equal(exitCodeFor(receipt), 1);
+  assert.equal(lists, 2);
+});
+
 test('an ambiguous 403 also skips the re-check', async (t) => {
   const state = {
     releases: [
