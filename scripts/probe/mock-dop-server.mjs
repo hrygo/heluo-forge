@@ -191,7 +191,7 @@ function selectByKey(mapping, value, fallbackKey) {
 
 /**
  * 创建独立DOP 平台挡板 HTTP Server 实例（仅监听 127.0.0.1）。
- * @param {{ fixturesDir?: string, validTokens?: string[], acceptAtPrefix?: boolean, host?: string, port?: number }} [options]
+ * @param {{ fixturesDir?: string, validTokens?: string[], acceptAtPrefix?: boolean, acceptHost?: string, host?: string, port?: number }} [options]
  */
 export function createMockDopServer(options = {}) {
   const fixturesDir = resolve(options.fixturesDir ?? DEFAULT_FIXTURES_DIR);
@@ -202,6 +202,7 @@ export function createMockDopServer(options = {}) {
       .filter(Boolean),
   );
   const acceptAtPrefix = Boolean(options.acceptAtPrefix);
+  const acceptHost = String(options.acceptHost ?? '').trim().toLowerCase();
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? DEFAULT_PORT;
 
@@ -644,7 +645,7 @@ export function createMockDopServer(options = {}) {
       return true;
     }
 
-    if (pathname === '/dop/asd/dashboard' || pathname === '/dop/todo') {
+    if (pathname === '/' || pathname === '/dop/asd/dashboard' || pathname === '/dop/todo') {
       const html = renderPortalPage({
         title: 'DOP 平台 · 全局工作台中心示意页',
         badge: '仪表盘与待办汇聚',
@@ -657,12 +658,37 @@ export function createMockDopServer(options = {}) {
       return true;
     }
 
+    if (
+      pathname === '/dop/asd/listmode'
+      || pathname === '/dop/asd/relManage'
+      || pathname === '/dop/asd/story'
+      || pathname === '/dop/asd/projectManage'
+    ) {
+      const html = renderPortalPage({
+        title: `DOP 平台 · 进展板列表筛选示意页 (${pathname})`,
+        badge: '筛选列表路由',
+        rows: [
+          ['路由确认', `${pathname}${url.search}`],
+          ['说明', '外网挡板示意页：对应进展板点击后的筛选列表页面'],
+        ],
+      });
+      sendHtml(res, 200, html);
+      return true;
+    }
+
     return false;
   };
 
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', `http://${host}:${port}`);
+
+      if (acceptHost) {
+        const reqHost = String(req.headers.host ?? '').trim().toLowerCase().split(':')[0];
+        if (reqHost !== acceptHost) {
+          return sendJson(res, 503, { status: 503, error: 'Host Mismatch', expectedHost: acceptHost, gotHost: reqHost });
+        }
+      }
 
       if (req.method === 'GET' && url.pathname === '/__mock/health') {
         return sendJson(res, 200, {
@@ -711,6 +737,7 @@ if (invokedDirectly) {
     port,
     validTokens: extraTokens.length > 0 ? extraTokens : DEFAULT_TOKENS,
     acceptAtPrefix: process.env.MOCK_DOP_ACCEPT_AT_PREFIX === '1',
+    acceptHost: process.env.MOCK_DOP_ACCEPT_HOST ?? '',
   });
   server.listen(port, '127.0.0.1', () => {
     const addr = server.address();

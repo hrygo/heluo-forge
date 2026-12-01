@@ -241,12 +241,13 @@ export function createOverviewDomain({ runtime, logger }) {
     // 共享 in-flight 任务使用 runtime 生命周期控制器，避免单请求取消误伤其他并发调用方
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
-    const portalLinks = runtime.portalLinks;
-    const endpointKind = runtime.endpointKind;
-    const isLoopbackEndpoint = runtime.isLoopbackEndpoint;
 
     const task = (async () => {
       try {
+        await runtime.ensureResolvedEndpoint({ refresh, signal });
+        const portalLinks = runtime.portalLinks;
+        const endpointKind = runtime.endpointKind;
+        const isLoopbackEndpoint = runtime.isLoopbackEndpoint;
         const profile = await runtime.loadCachedProfile(authState.sessionKey, { refresh: false, signal }).catch(() => null);
         const userName = profile?.loginCode || '';
 
@@ -389,8 +390,9 @@ export function createOverviewDomain({ runtime, logger }) {
     }
     await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
-    const portalLinks = runtime.portalLinks;
     try {
+      await runtime.ensureResolvedEndpoint({ signal: tracked.controller.signal });
+      const portalLinks = runtime.portalLinks;
       const res = await api.getOnlineProcessUrl({ wjbiid: cleanId, signal: tracked.controller.signal });
       const rawUrl = String(res?.data ?? '').trim();
       if (rawUrl) {

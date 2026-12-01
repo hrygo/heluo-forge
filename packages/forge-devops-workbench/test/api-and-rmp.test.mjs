@@ -238,10 +238,10 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
     (err) => err.code === ERROR_CODES.BAD_REQUEST,
   );
 
-  // 运行时 3 层内网切换：env -> local-override (https://dop.corp.example) -> resetToDefault 回退到 env
+  // 运行时 3 层内网切换：env (HELUO_DOP_BASE_URL) -> local-override (https://dop.corp.example) -> resetToDefault 回退到 env
   const svcFromEnv = createWorkbenchService({
     baseConfig: validateConfig({}),
-    envConfig: { apiBaseUrl: baseUrl, matchedEnvKey: 'FORGE_DEVOPS_DOP_ENDPOINT' },
+    envConfig: { apiBaseUrl: baseUrl, matchedEnvKey: 'HELUO_DOP_BASE_URL' },
     getIam: () => ({
       getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
       getAccessToken: async () => 'mock-dop-token',
@@ -252,7 +252,7 @@ test('service aggregates 7-channel todos, 3 boards (incl. null avgDays), exclusi
 
   const envCfgInit = svcFromEnv.getRuntimeConfig();
   assert.equal(envCfgInit.configSource, 'env');
-  assert.equal(envCfgInit.inheritedEnvKey, 'FORGE_DEVOPS_DOP_ENDPOINT');
+  assert.equal(envCfgInit.inheritedEnvKey, 'HELUO_DOP_BASE_URL');
   assert.equal(envCfgInit.config.apiBaseUrl, baseUrl);
 
   const updatedCfg = await svcFromEnv.updateRuntimeConfig({ apiBaseUrl: 'https://dop.corp.example' });
@@ -396,4 +396,155 @@ test('preferences & service: aborts preference overwrite on read failure and iso
   assert.equal(bootB.profile.loginCode, 'user-b');
   assert.equal(profileFetchCount, 2);
   svc.dispose();
+});
+
+test('endpoint-resolver integration: races base vs +bg domain, switches API & portalLinks to winning 200 endpoint, falls back cleanly on unmatched refresh, and never caches fallback', async () => {
+  let activeHost = 'devopsbg.corp.example';
+  let rootStatus = 200;
+  let apiHits = [];
+
+  const svc = createWorkbenchService({
+    baseConfig: validateConfig({}),
+    envConfig: { apiBaseUrl: 'https://devops.corp.example', matchedEnvKey: 'HELUO_DOP_BASE_URL' },
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'mock-dop-token',
+    }),
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.hostname !== activeHost) {
+        throw new Error(`ENOTFOUND ${parsed.hostname}`);
+      }
+      if (parsed.pathname === '/') {
+        return { ok: rootStatus === 200, status: rootStatus, headers: { get: () => 'text/html' }, text: async () => '<html>OK</html>' };
+      }
+      apiHits.push(`${parsed.origin}${parsed.pathname}`);
+      if (parsed.pathname === '/uam/api/user/myProfile') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ loginCode: '000001', name: '示例用户' }),
+        };
+      }
+      if (parsed.pathname === '/asd/api/dashboard/requirement/inProgress') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ pending: 1, inOperation: 2 }),
+        };
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' };
+    },
+  });
+
+  // 1. 当前处于办公网（仅 devopsbg.corp.example 返回 200），自动切换有效域名至 +bg
+  const bootBg = await svc.getBootstrap();
+  assert.equal(bootBg.ready, true);
+  assert.equal(bootBg.apiBaseUrl, 'https://devopsbg.corp.example');
+  const cfgBg = svc.getRuntimeConfig();
+  assert.equal(cfgBg.config.apiBaseUrl, 'https://devops.corp.example');
+  assert.equal(cfgBg.effectiveApiBaseUrl, 'https://devopsbg.corp.example');
+
+  const summaryBg = await svc.getSummary();
+  assert.equal(
+    summaryBg.boards.requirement.links.inOperation,
+    'https://devopsbg.corp.example/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',
+  );
+  assert.ok(apiHits.every((hit) => hit.startsWith('https://devopsbg.corp.example/')));
+
+  // 2. 切回测试网且原地址根路径返回 302（探测全未返回 200），但业务 API 可用：
+  //    refresh=true 必须将客户端与外链恢复回原配置地址，且不缓存未匹配结果
+  apiHits = [];
+  activeHost = 'devops.corp.example';
+  rootStatus = 302;
+  const bootFallback = await svc.getBootstrap({ refresh: true });
+  assert.equal(bootFallback.ready, true);
+  assert.equal(bootFallback.apiBaseUrl, 'https://devops.corp.example');
+  const summaryFallback = await svc.getSummary();
+  assert.equal(
+    summaryFallback.boards.requirement.links.inOperation,
+    'https://devops.corp.example/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',
+  );
+  assert.ok(apiHits.length > 0 && apiHits.every((hit) => hit.startsWith('https://devops.corp.example/')));
+
+  // 3. 上一步未缓存未匹配结果，后续切回办公网返回 200 时（无需再次 reset 配置）仍可重新选通 +bg
+  apiHits = [];
+  activeHost = 'devopsbg.corp.example';
+  rootStatus = 200;
+  const summaryReBg = await svc.getSummary();
+  assert.equal(
+    summaryReBg.boards.requirement.links.inOperation,
+    'https://devopsbg.corp.example/dop/asd/listmode?stageId=in_operation&from=dashboard&managerUserId=000001',
+  );
+  assert.ok(apiHits.length > 0 && apiHits.every((hit) => hit.startsWith('https://devopsbg.corp.example/')));
+
+  // 4. 切回测试网并根路径返回 200，调用 refresh=true 再次显式切回
+  activeHost = 'devops.corp.example';
+  rootStatus = 200;
+  const bootTest = await svc.getBootstrap({ refresh: true });
+  assert.equal(bootTest.ready, true);
+  assert.equal(bootTest.apiBaseUrl, 'https://devops.corp.example');
+  svc.dispose();
+});
+
+test('endpoint-resolver security: unapproved candidates never receive IAM credentials even if returning 200', async () => {
+  const requests = [];
+  const captureFetch = async (url, init) => {
+    const parsed = new URL(url);
+    requests.push({
+      origin: parsed.origin,
+      pathname: parsed.pathname,
+      hasAuth: Boolean(init?.headers?.authorization || init?.headers?.Authorization),
+    });
+    if (parsed.pathname === '/') {
+      return { ok: true, status: 200, headers: { get: () => 'text/html' }, text: async () => 'OK' };
+    }
+    if (parsed.pathname === '/uam/api/user/myProfile') {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ loginCode: '000001', name: '示例用户' }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{}' };
+  };
+
+  // A. 两段域名（如 https://corp.example）绝不派生 https://corpbg.example，且即便注入异常竞速返回也绝不向其发送凭据
+  const svcTwoLabel = createWorkbenchService({
+    baseConfig: validateConfig({}),
+    envConfig: { apiBaseUrl: 'https://corp.example', matchedEnvKey: 'HELUO_DOP_BASE_URL' },
+    endpointRaceImpl: async () => ({ resolvedUrl: 'https://corpbg.example', probed: true, matched: true }),
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'secret-iam-token',
+    }),
+    fetchImpl: captureFetch,
+  });
+  const bootA = await svcTwoLabel.getBootstrap();
+  assert.equal(bootA.apiBaseUrl, 'https://corp.example');
+  assert.equal(requests.some((r) => r.origin === 'https://corpbg.example'), false);
+  assert.equal(requests.some((r) => r.hasAuth && r.origin === 'https://corp.example'), true);
+  svcTwoLabel.dispose();
+
+  // B. 企业策略仅批准原域名（allowedEndpointOrigins）时，即便未授权候选在竞速中先返回 200，也绝不重建带凭据客户端指向它
+  requests.length = 0;
+  const svcRestricted = createWorkbenchService({
+    baseConfig: validateConfig({}),
+    envConfig: { apiBaseUrl: 'https://devops.corp.example', matchedEnvKey: 'HELUO_DOP_BASE_URL' },
+    allowedEndpointOrigins: ['https://devops.corp.example'],
+    endpointRaceImpl: async () => ({ resolvedUrl: 'https://devopsbg.corp.example', probed: true, matched: true }),
+    getIam: () => ({
+      getSession: () => ({ signedIn: true, principal: { subject: '000001' } }),
+      getAccessToken: async () => 'secret-iam-token',
+    }),
+    fetchImpl: captureFetch,
+  });
+  const bootB = await svcRestricted.getBootstrap();
+  assert.equal(bootB.apiBaseUrl, 'https://devops.corp.example');
+  assert.equal(requests.some((r) => r.origin === 'https://devopsbg.corp.example' && r.hasAuth), false);
+  assert.equal(requests.some((r) => r.origin === 'https://devops.corp.example' && r.hasAuth), true);
+  svcRestricted.dispose();
 });

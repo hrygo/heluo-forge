@@ -27,10 +27,11 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
 
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
-    const portalLinks = runtime.portalLinks;
-    const endpointKind = runtime.endpointKind;
 
     try {
+      await runtime.ensureResolvedEndpoint({ signal });
+      const portalLinks = runtime.portalLinks;
+      const endpointKind = runtime.endpointKind;
       // 提前校验 view（由 api.queryRequirements 统一维护白名单规则）并并发拉取故事列表
       const reqPromise = api.queryRequirements({ view, search, pageNum, pageSize, signal });
       const [reqSettled, storySettled] = await Promise.allSettled([
@@ -98,8 +99,9 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     runtime.assertActive();
     const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
-    const portalLinks = runtime.portalLinks;
     try {
+      await runtime.ensureResolvedEndpoint({ signal: tracked.controller.signal });
+      const portalLinks = runtime.portalLinks;
       let raw;
       // 仅按需求号精确关联查询时走 listRelDocByReqCode；若同时传入关键词则走全文/最新版检索并透传 reqCode 过滤
       if (reqCode && !quickSearch) {
@@ -150,6 +152,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
     try {
+      await runtime.ensureResolvedEndpoint({ signal: tracked.controller.signal });
       const raw = await api.getOutlineTree({
         sessionKey: authState.sessionKey,
         docId,
@@ -183,6 +186,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     const signal = tracked.controller.signal;
 
     try {
+      await runtime.ensureResolvedEndpoint({ signal });
       let promptResult;
 
       if (actionKey === 'req.create.one_sentence') {
@@ -297,8 +301,9 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     runtime.assertActive();
     await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
-    const portalLinks = runtime.portalLinks;
     try {
+      await runtime.ensureResolvedEndpoint({ signal: tracked.controller.signal });
+      const portalLinks = runtime.portalLinks;
       const req = await api.getRequirementOne({ id: requirementId, signal: tracked.controller.signal });
       return {
         ok: true,
@@ -337,8 +342,9 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
     const signal = tracked.controller.signal;
-    const portalLinks = runtime.portalLinks;
     try {
+      await runtime.ensureResolvedEndpoint({ signal });
+      const portalLinks = runtime.portalLinks;
       const story = await api.getStoryOne({ id: storyId, signal });
       const sprintId = story?.sprint?.id ?? story?.sprintId ?? '';
       const [sprintSettled, reqItemsSettled] = await Promise.allSettled([
@@ -384,6 +390,7 @@ export function createRequirementDomain({ runtime, cliBridge = null, logger }) {
     const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
     const tracked = runtime.trackController();
     try {
+      await runtime.ensureResolvedEndpoint({ signal: tracked.controller.signal });
       const raw = await api.getTabContent({
         sessionKey: authState.sessionKey,
         iid,

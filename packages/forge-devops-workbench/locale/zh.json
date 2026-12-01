@@ -20,7 +20,7 @@
   "status": {
     "loading": "正在加载 DOP 工作台数据...",
     "configMissingTitle": "未配置 DOP 服务地址",
-    "configMissingDesc": "请设置环境变量 FORGE_DEVOPS_DOP_ENDPOINT，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。",
+    "configMissingDesc": "请设置环境变量 HELUO_DOP_BASE_URL，或在下方「连接配置」填写 DOP 服务地址（apiBaseUrl）并保存生效。",
     "unauthorizedTitle": "尚未登录企业账号",
     "unauthorizedDesc": "请先前往「设置 → 企业账号」完成统一认证登录，然后刷新状态。",
     "unauthorizedSignInGuide": "请依次进入「设置 → 企业账号」完成企业账号登录，完成后点击「刷新状态」。",

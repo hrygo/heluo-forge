@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
+import http from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -276,12 +277,17 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
   );
   assert.equal((await tabNode3Empty.json()).data.html, '<p class="nodata"></p>');
 
-  // 5.1 仿真 DOP HTML 页面（用于外链直接弹出浏览器示意，全面对齐内网真实路由）
+  // 5.1 仿真 DOP HTML 页面（含根路径 / 200 连通探测及外链/进展板路由示意）
   for (const pagePath of [
+    '/',
     '/dop/asd/requirement?id=a6524d93122e4aab96022254da0c05cf',
     '/dop/asd/storyDetail?id=STORY-MOCK-1004',
     '/backstage/workflow/serviceApply/applyCopyView?wjbiid=WJBI-MOCK-01',
     '/dop/asd/dashboard',
+    '/dop/asd/listmode?stageId=in_operation&from=dashboard',
+    '/dop/asd/relManage?processStateId=approved&activeName=person',
+    '/dop/asd/story?paramName=progressState&paramValue=normal',
+    '/dop/asd/projectManage?stageId=new_create&tabName=responsible',
     '/rdp/',
   ]) {
     const htmlRes = await fetch(`${base}${pagePath}`);
@@ -290,6 +296,42 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
     const bodyText = await htmlRes.text();
     assert.ok(bodyText.includes('外网独立挡板示意页'), `${pagePath} 应含挡板提示`);
   }
+
+  // 5.2 仿真多域（如办公网 +bg 域名）Mock 开关：MOCK_DOP_ACCEPT_HOST 仅对指定 Host 返回 200
+  const bgPort = await freePort();
+  const bgChild = spawn(process.execPath, [SCRIPT], {
+    env: {
+      ...process.env,
+      MOCK_DOP_PORT: String(bgPort),
+      MOCK_DOP_TOKEN: TOKEN,
+      MOCK_DOP_ACCEPT_HOST: 'devopsbg.corp.example',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => bgChild.kill('SIGKILL'));
+  await new Promise((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error('bg mock timeout')), 8000);
+    bgChild.stdout.on('data', (chunk) => {
+      if (chunk.toString('utf8').includes('listening on')) {
+        clearTimeout(timer);
+        resolveReady();
+      }
+    });
+  });
+
+  const probeWithHost = (hostHeader) => new Promise((resolveStatus, rejectStatus) => {
+    const req = http.request(
+      { host: '127.0.0.1', port: bgPort, path: '/', method: 'GET', headers: { Host: hostHeader } },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolveStatus(res.statusCode));
+      },
+    );
+    req.on('error', rejectStatus);
+    req.end();
+  });
+  assert.equal(await probeWithHost('devopsbg.corp.example'), 200);
+  assert.equal(await probeWithHost('devops.corp.example'), 503);
 
   const rmpViewDocRes = await fetch(
     `${base}/rdp/vpgatway/vrmprovider/rms/api/viewDocContent?docId=90001001`,
