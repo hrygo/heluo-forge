@@ -50,6 +50,17 @@ npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version dist.integrity
   --registry=https://registry.npmjs.org/ --cache "$CACHE_DIR" --prefer-online
 ```
 
+## S0 交接候选选版
+
+受控备料使用企业交付提供的独立仓库 ID 校验 `HELUO_COREMAIL_REPOSITORY_URL` 指向的 GitHub 仓库。GitHub 读取凭据由受控作业通过 `GH_TOKEN` 注入。入口核验正式 Release，并按 Release ID 复验名称、资产 ID、大小及 GitHub 已提供的 SHA-256。命令输出是选版结果和资产数。
+
+```sh
+node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSITORY_ID"
+node --test tests/coremail-release.test.mjs
+```
+
+2026-12-01 用已认证 GitHub 只读会话驱动选版入口，Latest 与按 ID 回读的同一候选通过身份校验，共 8 项资产元数据。合成夹具证明新批次跟随 Latest，原候选复验使用已选 ID，同标签的资产身份或摘要变化会被拒绝。实际原件下载、签名校验、跨进程持久化制品锁和私有 Actions 环境仍按 S1 验证。
+
 ## DSH S0 样机
 
 2026-12-01 在 macOS arm64 上使用从仓库 `.dsh-version` 和 `.node-version` 读取的锁定版本复跑。宿主为官方 DSH `0.2.2-rc.5`，Node 为 `24.21.0`。样机使用两个临时 DSH home，分别初始化 `web` 和基于 web 模板的 `heluo-desktop`。每个 profile 以同一真实 DSH 进程和同一 `workspace-write` Agent 完成整组验证。样机使用合成资源和持有权。
