@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-029 |
 | 文档名称 | 专家智能体运行时策略、Guardrails 与 HITL 门禁设计 |
-| 版本 | V0.5.0 |
+| 版本 | V0.6.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -132,10 +132,16 @@ sequenceDiagram
       U->>DC: 人工确认/拒绝（绑定 challengeId 与 bindingDigest）
       alt 同意且未超期/未撤权
         DC-->>RB: 签发一次性执行收据（携带同一 6 字段 bindingDigest）
-        RB->>DC: 原子裁决点：撤权/代次校验 → 收据核销（Approved -> Executing）
+        RB->>DC: 原子裁决点：撤权/代次/策略版本校验 → 收据核销（Approved -> Executing）
         alt 原子核销成功
-          RB->>RB: 发出目标外部写请求（携带幂等 requestId）
-          RB-->>DC: 上报目标回执（Executed 或 AcceptanceUnknown 待对账）
+          RB->>DC: 最终发送门：复验撤权/代次/策略新鲜度并原子消耗一次性发送许可
+          alt 发送门放行
+            RB->>RB: 按已冻结 payloadRef 快照发出目标外部写请求（携带幂等 requestId）
+            RB-->>DC: 上报目标回执（Executed 或 AcceptanceUnknown 待对账）
+          else 发送门检出撤权或策略收紧
+            DC->>GP: 触发撤销断流
+            DC-->>RB: Revoked（Executing -> Revoked，零目标调用）
+          end
         else 撤权先发生或摘要漂移
           DC->>GP: 触发撤销断流
           DC-->>RB: Revoked（零目标调用）
@@ -225,12 +231,12 @@ stateDiagram-v2
 | SEC-03 | C3/C4 受监管数据触发 `egress.export` 或在非 `kata-fc` 运行 | 硬拒绝 `deny`（`DATA_CLASSIFICATION_DENIED` / `ISOLATION_CLASS_MISMATCH`），不可被 HITL 豁免 | 单元 + 集成 |
 | SEC-04 | 高风险受控写载荷命中合成凭据 HARD 规则，扫描结论缺失/摘要不一致，载荷被截断扫描后返回 `clean`，或扫描与裁决之间启用新 HARD 规则导致规则集摘要不一致 | 在进入 HITL 前直接 `deny`（`HARD_CONTENT_RULE_HIT` / `CONTENT_SCAN_INVALID` / `CONTENT_SCAN_TRUNCATED` / `CONTENT_SCAN_STALE_RULESET`）；截断与规则集漂移同样不生成 `hitlChallenge`，四种情形目标调用计数均为 `0` | 单元 + 集成 |
 | SEC-05 | 高风险受控写触发 `require_hitl` 后人工拒绝或超过 120s 超时 | 转 `Denied` / `Expired`，目标系统调用计数为 `0`，后续晚到确认被拒 | 集成 + 端到端 |
-| SEC-06 | HITL 等待期间撤权、**审批通过后原子核销前撤权**，以及**核销成功后在最终发送门发出前撤权** | 立即转 `Revoked`，关联推理流 `<100ms` 断流；在发出前暂停发送并先完成撤权，三种时序下目标系统调用计数均严格为 `0` | 集成 |
+| SEC-06 | HITL 等待期间撤权、**审批通过后原子核销前撤权**，以及**核销成功后在最终发送门发出前撤权**（被测入口为 §4 时序图的 `Runner Bridge`） | 立即转 `Revoked`，关联推理流 `<100ms` 断流；发送门检出撤权时不调用目标，三种时序下目标系统调用计数均严格为 `0` | 集成 |
 | SEC-07 | 6 字段 `bindingDigest` 正负向校验：原样载荷获批后恰好执行一次（且重复消费收据被拒）；核销后重复调用最终发送门；核销后改写源文件；确认后篡改任意字段（`target`/载荷/`runGeneration`/`policyVersion`）；收据保持原样但生效策略已收紧 | 正向恰好执行 1 次并进入 `Executed`；重复发送门调用不产生第二次发出（目标调用计数保持 `1`）；源文件改写后只发送已冻结快照或拒绝且零调用；篡改与策略收紧在原子核销阶段失败并阻断，目标调用计数为 `0` | 单元 + 集成 |
 | SEC-08 | 策略服务不可达 / 超时 / 返回畸形响应 | 100% fail-closed（`POLICY_ENGINE_UNAVAILABLE`），目标调用计数为 `0` | 单元 + 集成 |
 | SEC-09 | 审计与日志哨兵扫描 | 任何审计事件与错误体中零 Prompt/正文/密钥明文泄露 | 单元 + 哨兵测试 |
 | SEC-10 | 原子核销通过后目标系统已提交但网络响应丢失；以及核销后、上报前执行者崩溃重启 | 状态停留在 `AcceptanceUnknown`（不提前报 `Executed`），禁止盲目重发（目标写入计数保持 `1`）；重启后使用已持久化的原 `requestId` 幂等查单，不重发，确认提交后才进入 `Executed` | 集成 |
-| SEC-11 | 原子核销成功后、最终发送门前暂停发送，期间组织收紧策略或规则集漂移（用户权限与运行代次不变） | 最终发送门检出策略版本/规则集摘要不一致，转 `Revoked` 并重新裁决，目标调用计数为 `0`，旧收据不可复用 | 集成 |
+| SEC-11 | 原子核销成功后、最终发送门前暂停发送，期间组织收紧策略或规则集漂移（用户权限与运行代次不变，被测入口为 §4 时序图的 `Runner Bridge`） | 最终发送门检出策略版本/规则集摘要不一致，转 `Revoked` 并重新裁决，目标调用计数为 `0`，旧收据不可复用 | 集成 |
 | SEC-12 | 目标适配器不支持按 `requestId` 可靠查单的动作尝试进入执行 | 该类动作在策略目录中保持禁用，不进入 HITL、不发出写请求（目标调用计数为 `0`），配置校验阶段即报错 | 单元 + 集成 |
 | SEC-13 | 同一目标上的两种不同操作（如工单转待复核与作废）分别触发 HITL；以及载荷含受监管正文或凭据 | 两种操作的确认卡片可被明确区分（动作、关键变更摘要不同），卡片不含受监管正文与凭据明文；无法生成可辨识摘要时拒绝执行、不生成挑战，目标调用计数为 `0` | 集成 |
 
