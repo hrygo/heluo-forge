@@ -98,8 +98,8 @@ function neutralPatch({ skills = false } = {}) {
 }
 
 /** The tarball a real public build produces for `name`: neutral, verifier-matched, closable. */
-export function publicTarball(name = '@heluo/forge-enterprise', { skills = false } = {}) {
-  const manifest = { name, version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } };
+export function publicTarball(name = '@heluo/forge-enterprise', { skills = false, version = '0.1.0' } = {}) {
+  const manifest = { name, version, license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } };
   return writeBundleTarball([
     { path: 'package.json', body: `${JSON.stringify(manifest, null, 2)}\n` },
     { path: 'cordis.patch.yml', body: neutralPatch({ skills }) },
@@ -115,27 +115,34 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
   ]);
 }
 
-/** Stands in for `buildPublicRelease`: same output shape, no packing work. */
+/**
+ * Stands in for `buildPublicRelease`: same output shape, no packing work.
+ *
+ * The real builder stamps every package in the artifact with the release version
+ * the tag names, so the stand-in does too; a fixture that shipped `0.1.0` under
+ * every tag would hide exactly the drift this versioning rule removes.
+ */
 export function fakePublicBuilder({ commit, calls = [], tag }) {
   return (input) => {
     calls.push(input);
     const name = input.entry ?? '@heluo/forge-enterprise';
-    const bytes = publicTarball(name);
-    const tarballName = `heluo-${name.slice('@heluo/'.length)}-0.1.0.tgz`;
+    const version = String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
+    const bytes = publicTarball(name, { version });
+    const tarballName = `heluo-${name.slice('@heluo/'.length)}-${version}.tgz`;
     mkdirSync(input.output, { recursive: true });
     const tarball = join(input.output, tarballName);
     const manifest = join(input.output, 'release-manifest.json');
     writeFileSync(tarball, bytes);
-    writeFileSync(join(input.output, 'bundle-manifest.json'), `${JSON.stringify({ entry: { name, version: '0.1.0' }, tarball: tarballName }, null, 2)}\n`);
+    writeFileSync(join(input.output, 'bundle-manifest.json'), `${JSON.stringify({ entry: { name, version }, tarball: tarballName }, null, 2)}\n`);
     writeFileSync(
       manifest,
       `${JSON.stringify({
         tag: tag ?? input.tag,
         commit,
-        entry: { name, version: '0.1.0' },
+        entry: { name, version },
         artifact: { name: tarballName, sha256: sha256Of(bytes), bytes: bytes.length },
       }, null, 2)}\n`,
     );
-    return { output: input.output, tarball, sha256: sha256Of(bytes), version: '0.1.0', manifest };
+    return { output: input.output, tarball, sha256: sha256Of(bytes), version, manifest };
   };
 }

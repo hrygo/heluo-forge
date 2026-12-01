@@ -33,6 +33,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      private_build:
+        description: '企业私版构建号；重建已发布的同一版本时提高，默认 1'
+        required: false
+        default: '1'
 
 permissions:
   contents: write
@@ -65,10 +70,25 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      # The build number only moves forward: the draft for this tag may already
+      # carry `-corp.2`, and rebuilding `-corp.1` would replace the same-named
+      # asset with an older version (and, after a configuration change, older
+      # version with new bytes).
+      - name: Refuse a build number behind the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
+        run: |
+          node scripts/check-private-build-number.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --corp "$PRIVATE_BUILD" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json
       - name: Build the employee package
         env:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
+          PRIVATE_BUILD: ${{ inputs.private_build || '1' }}
           HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
           HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
           HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
@@ -90,6 +110,7 @@ jobs:
           fi
           options=()
           if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
+          if [[ -n "$PRIVATE_BUILD" ]]; then options+=(--corp "$PRIVATE_BUILD"); fi
           node scripts/build-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --config-from-env \

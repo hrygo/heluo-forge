@@ -73,7 +73,11 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
       if (source === undefined) fail(`missing workspace member ${name}`);
       const manifest = readManifest(source);
       if (members.has(name)) return;
-      members.set(name, manifest.version);
+      // Lockstep: one release version for the entry and every member it bundles,
+      // so a member's name@version is unique per release instead of a frozen
+      // placeholder that different tags reuse for different bytes.
+      const effectiveVersion = version ?? manifest.version;
+      members.set(name, effectiveVersion);
       for (const binTarget of Object.values(manifest.bin ?? {})) {
         if (typeof binTarget !== 'string' || binTarget.includes('*')) continue;
         binPaths.add(`${name === entry ? '' : `node_modules/${name}/`}${binTarget.replace(/^\.\//u, '')}`);
@@ -109,9 +113,11 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
       // The terminal never runs source scripts or sees workspace references.
       delete released.scripts;
       delete released.devDependencies;
-      if (name === entry && version !== undefined) released.version = version;
+      released.version = effectiveVersion;
       if (deps.length > 0) {
-        released.dependencies = Object.fromEntries(deps.map(([dep]) => [dep, readManifest(sources.get(dep)).version]));
+        // The dependency pins must name the version the bundle actually ships,
+        // or the installed tree would point at a version that does not exist.
+        released.dependencies = Object.fromEntries(deps.map(([dep]) => [dep, version ?? readManifest(sources.get(dep)).version]));
         released.bundledDependencies = deps.map(([dep]) => dep);
       } else {
         delete released.dependencies;

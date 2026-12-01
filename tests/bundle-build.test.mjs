@@ -52,6 +52,12 @@ test('build closes workspace dependencies, is reproducible, and installs offline
   assert.deepEqual(readdirSync(join(root, 'one')), ['heluo-forge-enterprise-0.1.0.tgz']);
   const upgrade = buildEnterpriseBundle({ root, destination: join(root, 'upgrade'), version: '0.1.1' });
   assert.equal(upgrade.manifest.version, '0.1.1');
+  // Lockstep: the version applies to the bundled members too, and the pins the
+  // entry declares name that version rather than the frozen source value.
+  assert.deepEqual(upgrade.members, { '@heluo/forge-member': '0.1.1' });
+  assert.equal(upgrade.manifest.dependencies['@heluo/forge-member'], '0.1.1');
+  const memberManifest = JSON.parse(String(readBundleEntries(upgrade.tarball, { withContent: true }).find((entry) => entry.path === 'node_modules/@heluo/forge-member/package.json')?.content));
+  assert.equal(memberManifest.version, '0.1.1');
 });
 
 test('host peer（react）留在清单里但不进包，非宿主 peer 与未标 optional 仍被拒绝', (t) => {

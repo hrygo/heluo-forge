@@ -184,6 +184,43 @@ function nestedLines(lines, index) {
   return nested;
 }
 
+/** The direct children of the block opened at `index`: one level in, keys only. */
+function directChildren(lines, index) {
+  const base = indentOf(lines[index]);
+  const children = [];
+  let childIndent;
+  for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+    const line = lines[cursor];
+    if (line.trim() === '' || isComment(line)) continue;
+    const indent = indentOf(line);
+    if (indent <= base) break;
+    if (childIndent === undefined) childIndent = indent;
+    if (indent === childIndent) children.push({ line: line.trim(), index: cursor });
+  }
+  return children;
+}
+
+/**
+ * What may start a write-privileged run. `workflow_dispatch` may carry inputs (a
+ * rebuild needs the private build number); nothing else may be added, because any
+ * further trigger widens which commits can reach the write grant.
+ */
+function releaseTriggerProblems(lines, index, label) {
+  const problems = [];
+  const children = directChildren(lines, index);
+  const keys = children.map((child) => keyOf(child.line));
+  if (keys.length !== 2 || !keys.includes('push') || !keys.includes('workflow_dispatch')) {
+    return [`${label} may only trigger on push of v* tags and workflow_dispatch`];
+  }
+  const push = children[keys.indexOf('push')];
+  const pushed = directChildren(lines, push.index).map((child) => child.line);
+  if (pushed.join(' ') !== "tags: ['v*']") problems.push(`${label} may only trigger on push of v* tags and workflow_dispatch`);
+  const dispatch = children[keys.indexOf('workflow_dispatch')];
+  const extra = directChildren(lines, dispatch.index).filter((child) => keyOf(child.line) !== 'inputs');
+  if (extra.length > 0) problems.push(`${label} may only trigger on push of v* tags and workflow_dispatch`);
+  return problems;
+}
+
 /** The keys of the step that owns `index`, up to a `run:` block: script text is not configuration. */
 function stepKeys(lines, index) {
   const start = indentOf(lines[index]);
@@ -230,8 +267,8 @@ export function checkReleaseBundleWorkflow(lines) {
   const triggerBlock = lines.findIndex((line) => /^on:\s*$/u.test(line));
   if (triggerBlock === -1) {
     problems.push(`${label} must declare an on: trigger block`);
-  } else if (nestedLines(lines, triggerBlock).map((line) => line.trim()).join(' ') !== RELEASE_TRIGGERS.join(' ')) {
-    problems.push(`${label} may only trigger on push of v* tags and workflow_dispatch`);
+  } else {
+    problems.push(...releaseTriggerProblems(lines, triggerBlock, label));
   }
 
   // The grant is the single top-level entry. A job-level block would re-scope
