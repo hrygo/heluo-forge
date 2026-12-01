@@ -6,7 +6,8 @@ import { hasNoSecurityConcerns, matchesSensitivePathGuard } from './pr-agent-app
 import { hasCompleteReviewFiles, isGitPath, reviewCoverageDiagnostic, verifyGitHubReviewFileModes, verifyReviewCoverage } from './pr-agent-coverage.mjs';
 import { getReviewCommentKey, planReviewComments, reviewPriority } from './pr-agent-review-comments.mjs';
 import { approvalThreadReason, baselineKey, captureReviewContext, hasConfirmedApprovalCoverage, hasHistoricalReviewEvidence,
-  hasReviewIdentity, openBlockers, readReviewThreads, reviewFindingLimit, reviewMarker, reviewReceipt } from './pr-agent-review-context.mjs';
+  hasReviewIdentity, isConfirmedThreadFailure, openBlockers, readReviewThreads, reviewFindingLimit, reviewMarker,
+  reviewReceipt } from './pr-agent-review-context.mjs';
 import { handleChangeRequests, parseChangeRequest } from './pr-agent-change-request.mjs';
 import { hasCurrentCommandComment, isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, targetTip, validId } from './pr-agent-github.mjs';
 
@@ -47,7 +48,7 @@ function githubClient(env, token = env.GH_TOKEN, scopeSignal) {
   }
   return {
     api, repository, serverUrl: env.GITHUB_SERVER_URL,
-    withSignal: (signal) => githubClient(env, token, signal),
+    withSignal: (signal) => githubClient(env, token, scopeSignal ? AbortSignal.any([scopeSignal, signal]) : signal),
     get: (path, label) => request('GET', path, undefined, label),
     getDiff: (path) => request('GET', path, undefined, 'Cannot read raw diff', { accept: diffMediaType }),
     graphql: (query, variables) => request('POST', '', { query, variables }, 'Cannot read GitHub review threads',
@@ -77,7 +78,8 @@ function eventScope(event, eventName, github) {
   if (eventName === 'issue_comment' && event.action === 'created' && event.issue?.pull_request &&
       Number.isSafeInteger(event.issue.number) && event.issue.number > 0 && event.sender?.type === 'User') {
     const body = typeof event.comment?.body === 'string' ? event.comment.body : '';
-    if (!allowedAssociations.has(event.comment?.author_association) && !pauseCommand(body)) return;
+    if (!allowedAssociations.has(event.comment?.author_association) &&
+        (!sameUser(event.sender, event.issue.user) || !pauseCommand(body))) return;
     return { prNumber: event.issue.number, body, automatic: false };
   }
 }
@@ -618,7 +620,7 @@ async function validateReview(github, env, scope, diagnostic) {
   }
   let publicationFailed = inlineCommentStatus === 'incomplete';
   if (publicationFailed) diagnostic.reasons.add('publication_unverified');
-  const withdrawForThreads = favorable && threadReason === 'open_blockers_remaining';
+  const withdrawForThreads = favorable && isConfirmedThreadFailure(threadReason);
   if (!favorable || withdrawForThreads || (eligible && confirmApprovalCoverage && !threadReason && !publicationFailed)) {
     const status = await emitApprovalRevision(favorable && !withdrawForThreads, withdrawForThreads);
     if (status === 'revision-changed') return;
@@ -746,6 +748,7 @@ async function approve(github, env, scope, diagnostic) {
   if (status.endsWith('-stale')) diagnostic.reasons.add('revision_changed');
   if (status === 'skipped-threads-unverified') diagnostic.reasons.add('threads_unverified');
   if (status === 'skipped-open-blockers-remaining') diagnostic.reasons.add('open_blockers_remaining');
+  if (status === 'skipped-thread-resolver-unauthorized') diagnostic.reasons.add('thread_resolver_unauthorized');
   if (status === 'dismissed-threads') diagnostic.reasons.add('thread_verification_changed');
   console.log(`GitHub approval for PR #${scope.prNumber}: ${status}`);
 }

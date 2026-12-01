@@ -243,19 +243,36 @@ export async function approvalThreadReason(github, threads) {
   if (!Array.isArray(threads)) return 'threads_unverified';
   const blockers = threads.filter(({ priority }) => priority === 'P0' || priority === 'P1');
   if (blockers.some(({ resolved }) => !resolved)) return 'open_blockers_remaining';
-  if (blockers.some(({ resolvedBy }) => !sameUser(resolvedBy, resolvedBy))) return 'threads_unverified';
-  const resolvers = new Map(blockers.map(({ resolvedBy }) => [resolvedBy.login, resolvedBy]));
-  if (blockers.some(({ resolvedBy }) => !sameUser(resolvedBy, resolvers.get(resolvedBy.login)))) return 'threads_unverified';
-  try {
-    const permissions = await Promise.all([...resolvers.values()].map(async (resolver) => {
-      const access = await github.get(`/collaborators/${encodeURIComponent(resolver.login)}/permission`, 'Cannot verify a thread resolver');
-      if (sameUser(access?.user, resolver)) return access.permission;
-    }));
-    if (permissions.some((permission) => ['none', 'read', 'triage'].includes(permission))) return 'open_blockers_remaining';
-    if (!permissions.every((permission) => ['write', 'maintain', 'admin'].includes(permission))) return 'threads_unverified';
-  } catch {
-    return 'threads_unverified';
+  const resolvers = new Map();
+  let unverifiedResolver = false;
+  for (const { resolvedBy } of blockers) {
+    if (sameUser(resolvedBy, resolvedBy)) resolvers.set(`${resolvedBy.login}:${resolvedBy.id}`, resolvedBy);
+    else unverifiedResolver = true;
   }
+
+  const pendingReads = new AbortController();
+  const reader = github.withSignal(pendingReads.signal);
+  const unauthorized = Promise.withResolvers();
+  const checks = [...resolvers.values()].map(async (resolver) => {
+    const access = await reader.get(`/collaborators/${encodeURIComponent(resolver.login)}/permission`, 'Cannot verify a thread resolver')
+      .catch(() => null);
+    if (!sameUser(access?.user, resolver)) return false;
+    if (['none', 'read', 'triage'].includes(access.permission)) unauthorized.resolve('thread_resolver_unauthorized');
+    return ['write', 'maintain', 'admin'].includes(access.permission);
+  });
+  const completed = Promise.all(checks).then((verified) => {
+    if (unverifiedResolver || verified.includes(false)) return 'threads_unverified';
+  });
+  try {
+    // One verified denial suffices. Leave time to withdraw the approval if another read has stalled.
+    return await Promise.race([unauthorized.promise, completed]);
+  } finally {
+    pendingReads.abort();
+  }
+}
+
+export function isConfirmedThreadFailure(reason) {
+  return reason === 'open_blockers_remaining' || reason === 'thread_resolver_unauthorized';
 }
 
 export function hasHistoricalReviewEvidence(rechecks, blockers) {

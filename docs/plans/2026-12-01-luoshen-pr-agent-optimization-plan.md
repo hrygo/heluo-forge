@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-031 |
 | 文档名称 | 洛神 PR-Agent 全量优化方案 |
-| 版本 | V0.3.0 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -52,9 +52,9 @@
 
 **批准覆盖的来源。** `Confirm incremental baseline` 继续确认评论复核的起点。增加独立的 `Confirm approval coverage <head> <base> <baseRef> <invocation>` 步骤，复用现有 Actions 作业查询并核对 PR receipt、运行尝试、评审作业和对应步骤。全量评审在覆盖、安全、结论与发布完整性门禁通过后建立批准覆盖，后续增量须通过相同门禁且前一轮已有同 base 的批准覆盖才可续接。有可定位并已成功发布的 P0/P1 时仍可确认**覆盖**，本轮批准资格另行判定。跨 base、达到硬上限、结论待人工核实或阻断评论无法核验的轮次均不得续接。现有 receipt 继续用于选择评论基线，批准覆盖缺失时使用无参数 `/review` 重新建立。`validateReview` 生成绑定本次运行尝试和调用阶段的候选决定，`approve` 在同一次评审作业与对应覆盖确认步骤均成功后才使用该决定。
 
-**线程复核。** 增量批准要求 `validateReview` 和 App 发出批准前分别复读同一 PR 和 head 的线程。用 `isResolved`、`resolvedBy` 及操作者当前的 `write`、`maintain` 或 `admin` 权限核对维护者身份。作者回复和模型 `fix_evidence_found` 仅用于复核展示与评论。批准发布后再核对线程和修改请求，状态不符或读取失败时按既有补偿流程撤回该 App 的批准。[GitHub 线程字段](https://docs.github.com/en/graphql/reference/pulls#pullrequestreviewthread) · [GitHub 讨论解决权限](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations)
+**线程复核。** 增量批准要求 `validateReview` 和 App 发出批准前分别复读同一 PR 和 head 的线程。用 `isResolved`、`resolvedBy` 及操作者当前的 `write`、`maintain` 或 `admin` 权限核对维护者身份。作者回复和模型 `fix_evidence_found` 仅用于复核展示与评论。批准发布后再核对线程和修改请求。线程复核失败时记录待撤回，核对对应批准已为 `DISMISSED`。无法确认撤回时，作业失败并由清理作业继续处理。[GitHub 线程字段](https://docs.github.com/en/graphql/reference/pulls#pullrequestreviewthread) · [GitHub 仓库权限查询](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user) · [GitHub 审查撤回接口](https://docs.github.com/en/rest/pulls/reviews#dismiss-a-review-for-a-pull-request)
 
-**批准文案和撤回。** 全量首段使用 `洛神自动审批。全量审查未发现阻断问题。`，增量首段使用 `洛神自动审批。同一目标版本的全量审查及增量复核未发现未决阻断问题。`。`readApprovalReceipt` 按固定首段识别旧文案和这两条新文案，继续验证审查提交与 receipt。调用方继续核对 App 身份，三种文案均覆盖去重、查回与过期撤回。明确的不合格结论及已证实命中的敏感路径走既有同版本撤回流程。暂缺覆盖证据的正面结论沿用同版本批准保留规则。同版本确认历史阻断线程重新打开或解决者已失去维护权限，撤回该版本的增量批准。旧版本批准继续由清理作业对账。
+**批准文案和撤回。** 全量首段使用 `洛神自动审批。全量审查未发现阻断问题。`，增量首段使用 `洛神自动审批。同一目标版本的全量审查及增量复核未发现未决阻断问题。`。`readApprovalReceipt` 按固定首段识别旧文案和这两条新文案，继续验证审查提交与 receipt。调用方继续核对 App 身份，三种文案均覆盖去重、查回与过期撤回。明确的不合格结论及已证实命中的敏感路径走既有同版本撤回流程。暂缺覆盖证据的正面结论沿用同版本批准保留规则。评审复核和定时清理确认历史阻断线程重新打开，或确认对应解决者已失去维护权限时，仅撤回当前版本的增量批准。权限查询暂时失败时保留已有批准并拒绝签发新批准。其他解决者的查询故障不影响已经证实的降权结论。旧版本批准由清理作业对账。
 
 ### 3.2 覆盖证明与文件类型
 
@@ -123,7 +123,7 @@
 
 ### 5.4 暂停与恢复
 
-`capture` 在上游命令分发前独立消费单独一行的 `/review pause` 和 `/review resume`。按既有人工命令入口重新核对评论身份、正文和归属，接受同仓开放 PR 的作者或经实时权限核验的维护者。只增删 `luoshen:pause` 一个标签并回读确认，操作结果写入 Actions 摘要。处理完成后提前返回，两条命令均不调用上游容器。重跑不重放旧标签写入。
+`capture` 在上游命令分发前独立消费单独一行的 `/review pause` 和 `/review resume`。工作流的文本预筛只决定是否运行 `capture`。来自可信关联名单以外的留言，须同时匹配事件中的 PR 作者身份和完整命令才会进入本地处理。写入前重新核对评论身份、正文、归属及当前 PR，接受同仓开放 PR 的作者或经实时权限核验的维护者。只增删 `luoshen:pause` 一个标签并回读确认，操作结果写入 Actions 摘要。处理完成后提前返回，两条命令均不调用上游容器。重跑不重放旧标签写入。
 
 只读信号遇到暂停标签时跳过。`capture` 按当前 PR 标签复核已排队的自动事件。有标签时暂停自动评审，无参数 `/review` 仍可发起全量；恢复仅移除标签，后续有效推送或无参数 `/review` 启动下一轮。分支保护和批准过期清理继续处理。[GitHub 标签接口](https://docs.github.com/en/rest/issues/labels#remove-a-label-from-an-issue)
 
@@ -156,9 +156,9 @@
 | 覆盖证明 | `tests/pr-agent-coverage.test.mjs`、`tests/pr-agent-coverage.test.py` | 文本、可执行文件增删、缺尾换行、带改动或纯重命名、白名单二进制可按证据通过。缺块、重复或遗漏文件、假豁免、模式异常、任一侧路径或 EOF 证据不符均失败。多 chunk 拒绝批准并给出专用原因。 |
 | 分级与结论 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-coverage.test.py` | 3 条 P2 可通过结论门禁，4 条 P2 交人工复核，6 条未构成截断，10 条拒绝确认。中文安全结论只接受完整短语。作者回复中的伪指令留在工作流本地。P0/P1 即使无法锚定也保留在结构化结论和摘要。展示过滤后结构化结果与覆盖证明仍一致。 |
 | 增量批准 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-approval-policy.test.mjs` | 同 base 的有效全量证据可连续覆盖多轮，维护者实际关闭全部历史 P0/P1 后可批准。跨 base 后连续两轮增量均不能恢复批准资格，全量重审可恢复。旧敏感文件和重命名的任一敏感路径都拦截。文件列表分页异常、线程为 null、只有模型修复证据、作者无维护权限时关闭线程、有效修改请求、重跑仅批准 job 均不能授权。 |
-| 诊断与撤回 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-approval.test.mjs` | 审查摘要 receipt 保持末块。Validate 候选不会被记录为实际批准。保护不符、App 失败、同版本正面但缺证据分别可诊断。旧与新文案均可识别和撤回，版本、线程或权限在发布窗口发生变化时可补偿。 |
+| 诊断与撤回 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-approval.test.mjs` | 审查摘要 receipt 保持末块。Validate 候选不会被记录为实际批准。保护不符、App 失败、同版本正面但缺证据分别可诊断。复核和定时清理只按已证实的线程失效撤回同版本增量批准。发布后撤回未获确认时作业失败，保留待撤回状态供后续清理。 |
 | 评论 | `tests/pr-agent-review-comments.test.mjs`、`tests/pr-agent-review.test.mjs` | 同因且旧位置未改才去重。邻域内的新 P0/P1、不同证据、优先级提高或原行已改均可发表。证据回复绑定版本并幂等，回复失败不改变线程与批准状态。 |
-| 命令 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-change-request.test.mjs` | 作者与维护者可变更暂停标签，越权、评论已编辑、标签写入失败及旧事件重跑不启动容器或改错状态。排队的自动信号复读标签。恢复后首次有效推送可评审，无参数 `/review` 仍走全量，原有修改请求与批准清理正常。 |
+| 命令 | `tests/pr-agent-review.test.mjs`、`tests/pr-agent-change-request.test.mjs` | 作者与维护者可变更暂停标签。只命中文本预筛的作者留言在分发前退出。合法的作者命令仅变更暂停标签，其他标签保留。越权、评论已编辑、标签写入失败及旧事件重跑不启动容器或改错状态。排队的自动信号复读标签。恢复后首次有效推送可评审，无参数 `/review` 仍走全量，原有修改请求与批准清理正常。 |
 
 按仓库固定工具链执行专项与全量检查。使用基线失败和修复通过的证据验收，工作流、解析器、权限和发布时序变更须覆盖可观察副作用。
 
@@ -169,7 +169,9 @@ pnpm check
 git diff --check
 ```
 
-2026-12-01 使用 Node.js 24.21.0、pnpm 11.28.5 验收。PR-Agent Node 专项 385 项全通过。固定镜像断网运行 Python 专项 24 项全通过。`DSH_BIN` 指向不可用路径时，`pnpm check` 通过文档、仓库和版本检查，单元测试 6,305 项通过、7 项跳过。启用本机 DSH 的宿主探针复测 4 项通过、2 项失败，两项均复现 `delegation-service-start-activation` 失败。宿主探针文件与原执行入口保留基线实现。两份工作流 YAML 语法解析和 `git diff --check` 通过。
+2026-12-01，V0.3.0 使用 Node.js 24.21.0、pnpm 11.28.5 完成首轮验收。PR-Agent Node 专项 385 项和固定镜像断网运行的 Python 专项 24 项全部通过。`DSH_BIN` 指向不可用路径时，`pnpm check` 的单元测试 6,305 项通过、7 项跳过。启用本机 DSH 的宿主探针复测 4 项通过、2 项失败，两项均复现 `delegation-service-start-activation` 失败。两份工作流 YAML 语法解析和 `git diff --check` 通过。
+
+V0.4.0 复核 [PR #569](https://github.com/hrygo/heluo-forge/pull/569) 的三条评审意见。定向回归 13 项、PR-Agent Node 专项 395 项和固定镜像断网运行的 Python 专项 24 项全部通过。全仓离线 `pnpm check` 在相同的 `DSH_BIN` 设置下通过，单元测试 6,315 项通过、7 项跳过。GitHub App 的实际撤回和计票留待 §7.2 取证。
 
 ### 7.2 远端验收与待确认
 

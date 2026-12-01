@@ -55,6 +55,8 @@ permissions:
 jobs:
   review:
     name: 洛神 (ubuntu-x64)
+    # The author prefilter is coarse. capture checks identity and the complete local command
+    # before emitting any revision outputs or starting a model step.
     if: >-
       vars.PR_AGENT_ENABLED == 'true' &&
       (
