@@ -709,6 +709,12 @@ test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所
   // 链接已是河洛清单（data: 地址）时沿用接管那一刻算出的应用根。
   plugin.__test__.applyBranding(doc, new Map());
   assert.equal(manifestOf(plugin, doc).start_url, 'http://app.corp.example/ui/');
+  // 清单地址由合法变为无法解析：本轮省略启动入口，过期的应用根也不会在本插件自己触发的下一轮被写回。
+  link.setAttribute('href', 'http://[not-a-host/');
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, undefined);
+  plugin.__test__.applyBranding(doc, new Map());
+  assert.equal(manifestOf(plugin, doc).start_url, undefined, '链接已是 data: 地址，不读回过期的应用根');
 });
 
 // ── 生命周期与结构守卫 ────────────────────────────────────────────────────────
@@ -763,17 +769,18 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   );
   assert.ok(doc.getElementById('heluo-forge-brand-style'), '品牌样式随插件注入');
 
-  // 宿主复用同一个 meta 节点、只改 content：观察器通知后下一帧同步回河洛。
+  // 宿主复用同一个 meta 节点、只改 content；图标链接只改了 type：观察器通知后下一帧同步回河洛。
   const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
   const favicon = linksOf(doc.head, 'icon')[0];
   const brandedHref = favicon.getAttribute('href');
   appleTitle.setAttribute('content', '上游新名字');
-  favicon.setAttribute('href', './favicon-new.svg');
+  favicon.setAttribute('type', 'image/png');
   observed[0].observer.callback();
   assert.equal(frames.length, 1, '通知合并成一帧');
   frames.shift()();
   assert.equal(appleTitle.getAttribute('content'), '河洛');
   assert.equal(favicon.getAttribute('href'), brandedHref);
+  assert.equal(favicon.getAttribute('type'), 'image/svg+xml', '只改 type 也会重新同步');
   // 同步本身就是属性写入：再通知一轮不会再次写入，不会成环。
   let writes = 0;
   const setAttribute = appleTitle.setAttribute;
@@ -792,8 +799,8 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   assert.equal(disconnected, 1);
   assert.equal(doc.title, 'DeepSeek Harness');
   assert.equal(appleTitle.getAttribute('content'), '上游新名字', '宿主后来写入的安装名在卸载时保留');
-  assert.equal(favicon.getAttribute('href'), './favicon-new.svg', '宿主后来换上的图标在卸载时保留');
-  assert.equal(favicon.getAttribute('type'), 'image/svg+xml', '本插件没改过的属性保持宿主的值');
+  assert.equal(favicon.getAttribute('href'), linksOf(upstreamHead(), 'icon')[0].getAttribute('href'));
+  assert.equal(favicon.getAttribute('type'), 'image/png', '宿主后来换上的图标类型在卸载时保留');
   assert.equal(doc.getElementById('heluo-forge-brand-style'), null);
   for (const [name, upstream] of [
     ['sidebar.brand.mark', OfficialWhale],
@@ -802,6 +809,25 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   ]) {
     assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [upstream], `${name}：卸载后交还给上游占位`);
   }
+});
+
+test('宿主改写后、下一帧还没跑就卸载：保留宿主刚写入的值', () => {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  const doc = makeDocument();
+  const { plugin } = loadBrandClient({ globals: { document: doc, MutationObserver: class { observe() {} disconnect() {} } } });
+  const ctx = createEffectContext(core);
+  plugin.apply(ctx);
+  const appleTitle = metaOf(doc.head, 'apple-mobile-web-app-title');
+  const favicon = linksOf(doc.head, 'icon')[0];
+  assert.equal(appleTitle.getAttribute('content'), '河洛');
+  appleTitle.setAttribute('content', '上游刚写的名字');
+  favicon.setAttribute('href', './favicon-latest.svg');
+  for (const dispose of ctx.disposers.reverse()) dispose();
+  assert.equal(appleTitle.getAttribute('content'), '上游刚写的名字');
+  assert.equal(favicon.getAttribute('href'), './favicon-latest.svg');
+  assert.equal(favicon.hasAttribute('data-heluo-branded'), false, '节点上不再留本插件的标记');
+  assert.equal(doc.title, 'DeepSeek Harness', '没被动过的属性照常还原');
 });
 
 test('只经插件卸载：尚未等到的声明在卸载后出现，也不再注册', () => {

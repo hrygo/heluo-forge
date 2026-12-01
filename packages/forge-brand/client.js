@@ -164,7 +164,8 @@ window.__ModuleLoader__.load({
 
     /**
      * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向河洛清单的
-     * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算。文档没有地址或链接地址无法解析时为 null。
+     * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算，地址失效时作废。
+     * 文档没有地址或链接地址无法解析时为 null。
      */
     function appRootOf(doc, link) {
       const href = link?.getAttribute?.('href');
@@ -178,7 +179,9 @@ window.__ModuleLoader__.load({
         // 只吞 URL 解析失败（`new URL` 对非法地址抛 TypeError），其余错误照常暴露。
         if (error?.name !== 'TypeError') throw error;
       }
+      // 宿主清单地址失效时连同先前的应用根一并作废：之后链接已是 data: 地址，不会把过期的根写回清单。
       if (root !== null) appRootByDocument.set(doc, root);
+      else appRootByDocument.delete(doc);
       return root;
     }
 
@@ -188,31 +191,38 @@ window.__ModuleLoader__.load({
 
     /** 节点 → 卸载时写回的宿主原值（按属性）。 */
     const hostValues = new WeakMap();
+    /** 节点 → 本插件最近一次写入的值（按属性）。 */
+    const ownValues = new WeakMap();
 
     /**
-     * 记下节点各属性的宿主原值并交给还原器，之后调用方直接改写这些属性。
-     * `own` 是本插件即将写入的值：再次接管时，与它不同的当前值是宿主后来写入的新值，取代先前记下的原值，
-     * 卸载时写回的是宿主最近一次设置的值。
+     * 记下节点各属性的宿主原值并交给还原器，之后调用方直接改写这些属性。`own` 是本插件即将写入的值。
+     * 再次接管时，与上次写入值不同的当前值是宿主后来写入的新值，取代先前记下的原值。
+     * 卸载时只还原当前值仍是本插件写入值的属性：宿主在最后一次同步之后改过的，保留宿主的值。
      */
     function preserveForRestore(node, own, restorers) {
       let saved = hostValues.get(node);
+      const mine = ownValues.get(node) ?? new Map();
       if (saved === undefined) {
         saved = new Map(Object.keys(own).map((name) => [name, node.getAttribute?.(name) ?? null]));
         hostValues.set(node, saved);
       } else {
-        for (const [name, value] of Object.entries(own)) {
+        for (const name of Object.keys(own)) {
           const current = node.getAttribute?.(name) ?? null;
-          if (current !== value) saved.set(name, current);
+          if (current !== mine.get(name)) saved.set(name, current);
         }
       }
+      for (const [name, value] of Object.entries(own)) mine.set(name, value);
+      ownValues.set(node, mine);
       if (!isRestorerMap(restorers) || restorers.has(node)) return;
       restorers.set(node, () => {
         for (const [name, value] of saved) {
+          if ((node.getAttribute?.(name) ?? null) !== mine.get(name)) continue;
           if (value === null) node.removeAttribute?.(name);
           else node.setAttribute?.(name, value);
         }
         node.removeAttribute?.(BRANDED_ATTR);
         hostValues.delete(node);
+        ownValues.delete(node);
       });
     }
 
@@ -226,7 +236,12 @@ window.__ModuleLoader__.load({
         // 应用根要在改写链接之前读：改写之后链接指向的已是河洛清单。
         const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
         if (kind === 'icon') iconTaken = true;
-        if (link.getAttribute?.(BRANDED_ATTR) === '1' && link.getAttribute?.('href') === takeover.href) continue;
+        // 宿主动了已接管链接的任一属性（href 或图标的 type）都要重新同步。
+        const unchanged =
+          link.getAttribute?.(BRANDED_ATTR) === '1' &&
+          link.getAttribute?.('href') === takeover.href &&
+          (kind !== 'icon' || link.getAttribute?.('type') === takeover.type);
+        if (unchanged) continue;
         preserveForRestore(link, kind === 'icon' ? { href: takeover.href, type: takeover.type } : { href: takeover.href }, restorers);
         if (kind === 'icon') link.setAttribute?.('type', takeover.type);
         link.setAttribute?.('href', takeover.href);

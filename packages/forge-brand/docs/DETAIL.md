@@ -14,4 +14,4 @@ Provides the Heluo Forge brand tokens: product name, in-app logo, accent colour,
 ## Boundaries
 
 - Branding never hides or weakens safety notices, approval or audit entries; no white labelling and no multi-tenant theming.
-- Verified on a real DSH `0.2.2-rc.5` web host on macOS (light and dark themes); rendering inside the desktop shell and on Windows, browser install behaviour and the theme token coverage are pending real-host probing (design §12 open items). The upstream host does not read the `forge-brand` token service, and without that seam the bundle degrades to providing tokens only and never fails the mount.
+- Verified on a real DSH `0.2.2-rc.5` web host on macOS (light and dark themes); the scope and evidence are in the [implementation and verification record](../../docs/design/plugins/forge-brand.md#实现与验证记录). Rendering inside the desktop shell and on Windows, browser install behaviour and the theme token coverage are pending real-host probing (design §12 open items). The upstream host does not read the `forge-brand` token service, and without that seam the bundle degrades to providing tokens only and never fails the mount.
