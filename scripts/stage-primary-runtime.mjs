@@ -34,6 +34,8 @@
  *     one archive the interpreter names first on `sys.path`: whole packages,
  *     each module with hash-checked bytecode beside it. The archive is read
  *     back and held to what the packer says it packed before a loose file goes;
+ *     `venv` and `ensurepip` stay loose because CPython's venv copies its
+ *     launcher and activation scripts from disk;
  *   - a payload built for the build machine's own platform and architecture
  *     runs before the staging is reported: its Python imports the Office
  *     libraries and writes and reads back a document of each kind, `pip check`
@@ -675,7 +677,9 @@ const underKept = (directory, stdlib) => relative(stdlib, directory).split(sep).
 
 /**
  * Pack the standard library's pure Python into the archive the interpreter
- * looks for first, and take the loose files out.
+ * looks for first, and take the loose files out. `venv` and `ensurepip` stay
+ * loose: CPython's venv copies its launcher and activation scripts from its
+ * package directory, and ensurepip writes pip from its bundled wheel.
  *
  * The interpreter is asked where it looks (`sys.path`): the place is the
  * interpreter's to say, not this script's to assume — on Windows the archive

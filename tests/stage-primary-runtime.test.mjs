@@ -1015,7 +1015,7 @@ function standInStdlib(python) {
   return stdlib;
 }
 
-test('标准库的纯 Python 打成一个归档：整包进归档，模块旁带哈希校验的字节码，散装文件与缓存撤下，同样的输入得到同一个归档，宿主的 Python 从归档里导入不重新编译', { skip: !POSIX || NEEDS_PYTHON }, (t) => {
+test('标准库的纯 Python 打成一个归档：venv 与 ensurepip 之外的包整包进归档，模块旁带哈希校验的字节码，散装文件与缓存撤下，同样的输入得到同一个归档，宿主的 Python 从归档里导入不重新编译', { skip: !POSIX || NEEDS_PYTHON }, (t) => {
   const build = () => {
     const python = join(temp(t), 'python');
     return { python, stdlib: standInStdlib(python), archive: join(python, 'lib', 'python312.zip') };
@@ -1026,14 +1026,13 @@ test('标准库的纯 Python 打成一个归档：整包进归档，模块旁带
   const first = build();
   const packed = packStdlibArchive({ python: first.python, stdlib: first.stdlib, interpreter: join(first.python, 'bin', 'python3.12'), scratch: join(first.python, 'scratch'), run: answering(first.archive) });
   assert.equal(packed.archive, first.archive);
-  assert.deepEqual([packed.sources, packed.dataFiles, packed.bytecode, packed.entries, packed.removed], [7, 2, 7, 16, 17]);
+  assert.deepEqual([packed.sources, packed.dataFiles, packed.bytecode, packed.entries, packed.removed], [5, 0, 5, 10, 11]);
   const entries = new Map(readZipEntries(first.archive, { withContent: true }).map((entry) => [entry.path, entry]));
   assert.deepEqual(
     [...entries.keys()].sort(),
     [
-      'encodings/__init__.py', 'encodings/__init__.pyc', 'ensurepip/__init__.py', 'ensurepip/__init__.pyc', 'ensurepip/_bundled/pip-25.0.1-py3-none-any.whl',
+      'encodings/__init__.py', 'encodings/__init__.pyc',
       'json/__init__.py', 'json/__init__.pyc', 'json/decoder.py', 'json/decoder.pyc', 'os.py', 'os.pyc', 'this.py', 'this.pyc',
-      'venv/__init__.py', 'venv/__init__.pyc', 'venv/scripts/nt/activate.bat',
     ],
     'a package goes in whole, its data files with its modules, and each module with its bytecode under its own name',
   );
@@ -1046,8 +1045,8 @@ test('标准库的纯 Python 打成一个归档：整包进归档，模块旁带
     assert.equal(entry.content.includes(Buffer.from(temp(t))), false, `${name} names no directory of the build machine`);
   }
   // The loose files and the caches are gone, with the directories the removal emptied; what is not the library's pure Python stays.
-  for (const gone of ['os.py', 'json', 'venv', 'ensurepip', 'encodings', 'this.py']) assert.equal(existsSync(join(first.stdlib, gone)), false, gone);
-  for (const kept of ['site-packages/numpy/__init__.py', 'lib-dynload/_ssl.so', 'tcl8.6/init.tcl', 'config-3.12/Makefile']) assert.equal(existsSync(join(first.stdlib, ...kept.split('/'))), true, kept);
+  for (const gone of ['os.py', 'json', 'encodings', 'this.py']) assert.equal(existsSync(join(first.stdlib, gone)), false, gone);
+  for (const kept of ['venv/__init__.py', 'venv/scripts/nt/activate.bat', 'ensurepip/__init__.py', 'ensurepip/_bundled/pip-25.0.1-py3-none-any.whl', 'site-packages/numpy/__init__.py', 'lib-dynload/_ssl.so', 'tcl8.6/init.tcl', 'config-3.12/Makefile']) assert.equal(existsSync(join(first.stdlib, ...kept.split('/'))), true, kept);
 
   // Every entry carries one fixed time: an archive stamped with the time of packing differs from one packed a second later.
   const stamps = execFileSync(HOST_PYTHON, ['-I', '-c', 'import sys, zipfile; print(sorted({entry.date_time for entry in zipfile.ZipFile(sys.argv[1]).infolist()}))', first.archive], { encoding: 'utf8' }).trim();
@@ -1059,7 +1058,7 @@ test('标准库的纯 Python 打成一个归档：整包进归档，模块旁带
 
   // The host's Python imports from the archive without compiling: with bytecode beside every module, nothing is
   // compiled at import, in a time zone other than the one the packing ran in.
-  const compileCount = (archive, modules = 'json, venv, ensurepip, encodings') => {
+  const compileCount = (archive, modules = 'json, encodings') => {
     const script = 'import builtins; count = [0]; compile_ = builtins.compile\n'
       + 'builtins.compile = lambda *args, **kwargs: (count.__setitem__(0, count[0] + 1), compile_(*args, **kwargs))[1]\n'
       + `import sys; sys.path.insert(0, ${JSON.stringify(archive)}); import ${modules}\n`
