@@ -92,3 +92,23 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --chromium "$CHROMIUM
 - 在隔离副本将 Client effect 的清理函数改为空操作，浏览器样机在 `withdrawn-effect` 退出失败。仅省略第二次清理时，样机在 `withdrawn-again-effect` 退出失败。
 - 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式均通过上表判据。首次查询包内 DSH 版本实测约 10.4 秒，样机将该查询的上限设为 30 秒。
 - 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。
+
+## F3 桌面核心首启
+
+2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。两种合成故障分别替换组件运行时文件和移除该文件。
+
+| 判据 | 结果 |
+| --- | --- |
+| 冷机从同一员工包进入回环工作区 | 两种故障都通过，各执行一次核心安装且无错误弹窗。加入首启回归后，修复前两种故障均阻断工作区。 |
+| 移除组件目录后重启 | 工作区仍可用，核心安装器执行零次，首启标记逐字节相同。 |
+| 完整制品检查 | 两种故障均被拒绝。 |
+| 桌面首启边界 | 摘要表的重复和非规范路径均被拒绝。组件目录外的同名前缀文件被篡改时也被拒绝。企业主插件不得声明到组件目录。 |
+
+```sh
+node --test services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs
+node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs tests/desktop-shell-contract.test.mjs
+```
+
+在隔离副本恢复首启全量读取、扩大匹配前缀、移除主插件位置校验、让完整校验默认延后组件读取，各自触发对应回归失败。
+
+Coremail 独立后台准备、挂起时取消、运行时预检和真实组件签名仍需分别取证。

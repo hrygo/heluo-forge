@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
 import { beginCliUpdate } from '../../../scripts/lib/cli-registration.mjs';
-import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
+import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, inspectEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
@@ -39,7 +39,7 @@ function temp(t) {
 }
 
 /** An employee package as the unified build leaves it, client secret included. */
-function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n' } = {}) {
+function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n', extraFiles = {} } = {}) {
   mkdirSync(directory, { recursive: true });
   const put = (relative, content) => {
     mkdirSync(dirname(join(directory, relative)), { recursive: true });
@@ -60,6 +60,7 @@ function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper 
     }),
   } : null;
   if (launcher !== null) put('installer/cli-registration.mjs', cliHelper);
+  for (const [relative, content] of Object.entries(extraFiles)) put(relative, content);
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
@@ -502,7 +503,13 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime } = {}) {
+function world(t, {
+  electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile,
+  assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore,
+  runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam,
+  updatePage, updateStatePath, updateProcessRunning,
+  allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime,
+} = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -1617,6 +1624,47 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   repair.click();
   await tick();
   assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
+});
+
+test('damaged or absent Coremail files do not stop the desktop workspace or repeat core setup', async (t) => {
+  const profile = 'heluo-desktop';
+  const payload = 'components/coremail/runtime/browser.bin';
+  for (const damage of ['altered', 'missing']) {
+    await t.test(damage, async (t) => {
+      const root = temp(t);
+      const markerPath = join(root, '用户 配置', 'first-run.json');
+      const pkg = employeePackage(join(root, '员工 制品'), {
+        extraFiles: {
+          'components/coremail/manifest.json': '{"schema":"heluo-coremail-component/1"}\n',
+          [payload]: 'original synthetic bytes',
+        },
+      });
+      if (damage === 'altered') writeFileSync(join(pkg.directory, payload), 'changed synthetic bytes!');
+      else rmSync(join(pkg.directory, payload));
+      const inspected = inspectEmployeePackage(pkg.directory);
+      assert.equal(inspected.ok, false, 'the complete employee package must be rejected');
+      assert.match(inspected.problems.join('\n'), /components\/coremail\/runtime\/browser\.bin/u);
+
+      const first = world(t, { assets: pkg.directory, markerPath, profile });
+      assert.deepEqual(await first.shell.outcome, { started: true, origin: ORIGIN });
+      assert.equal(first.installs.length, 1);
+      assert.deepEqual(first.views[0].webContents.loads, [LAUNCH]);
+      assert.equal(first.messages.length, 0);
+      const marker = readFileSync(markerPath, 'utf8');
+      assert.deepEqual(JSON.parse(marker), {
+        schema: 'heluo-first-run/1',
+        manifestDigest: sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))),
+        profile,
+      });
+
+      rmSync(join(pkg.directory, 'components', 'coremail'), { recursive: true });
+      const restarted = world(t, { assets: pkg.directory, markerPath, profile });
+      assert.deepEqual(await restarted.shell.outcome, { started: true, origin: ORIGIN });
+      assert.equal(restarted.installs.length, 0);
+      assert.deepEqual(restarted.views[0].webContents.loads, [LAUNCH]);
+      assert.equal(readFileSync(markerPath, 'utf8'), marker);
+    });
+  }
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {

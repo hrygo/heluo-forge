@@ -26,11 +26,12 @@ const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
+const COREMAIL_PAYLOAD_PREFIX = 'components/coremail/';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
-// Inside the package only: no absolute path, no `..` segment, no empty segment.
-const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\\0\r\n]+$/u;
+// ZIP member paths use forward slashes and canonical relative file names.
+const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -97,8 +98,9 @@ export function employeePackageHasCli(directory) {
 /**
  * Read an employee package and prove it is intact: the manifest names the
  * enterprise plugin, the digest list covers every file the shell will rely on,
- * and every listed file is a regular file of the package with its digest. Any
- * doubt is reported; the caller refuses the directory.
+ * and every listed file is a regular file of the package with its digest.
+ * Desktop startup can defer reads within the reserved Coremail subtree. The
+ * entire digest list still has to be well formed and cover all core files.
  *
  * Trust model: the digests prove the package is as it was written, nothing
  * more. The manifest and the digest list carry no signature, so whoever can
@@ -110,7 +112,7 @@ export function employeePackageHasCli(directory) {
  * @returns {{ok: true, manifest: object, manifestDigest: string, installerPath: string,
  *   pluginDirectory: string} | {ok: false, problems: string[]}}
  */
-export function inspectEmployeePackage(directory) {
+export function inspectEmployeePackage(directory, { deferCoremail = false } = {}) {
   const root = resolve(directory);
   const problems = [];
   const required = [MANIFEST_FILE, SUMS_FILE, INSTALLER_PATH, RELEASE_SIDECAR];
@@ -129,11 +131,12 @@ export function inspectEmployeePackage(directory) {
   }
   if (manifest?.schema !== EMPLOYEE_PACKAGE_SCHEMA) return { ok: false, problems: [`${MANIFEST_FILE} is not an employee package manifest`] };
   const enterprise = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'enterprise') : undefined;
-  if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
+  if (enterprise === undefined || typeof enterprise.file !== 'string'
+    || enterprise.file.startsWith(COREMAIL_PAYLOAD_PREFIX) || !SHA256.test(enterprise.sha256 ?? '')) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
   }
   const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
-  if (engineering !== undefined && (typeof engineering.file !== 'string' || !SHA256.test(engineering.sha256 ?? ''))) {
+  if (engineering !== undefined && (typeof engineering.file !== 'string' || engineering.file.startsWith(COREMAIL_PAYLOAD_PREFIX) || !SHA256.test(engineering.sha256 ?? ''))) {
     return { ok: false, problems: [`${MANIFEST_FILE} names an invalid engineering plugin`] };
   }
 
@@ -183,6 +186,7 @@ export function inspectEmployeePackage(directory) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const [relative, digest] of listed) {
+    if (deferCoremail && relative.startsWith(COREMAIL_PAYLOAD_PREFIX)) continue;
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything
       // else must be a regular file of the package: missing is not accepted,
@@ -268,14 +272,13 @@ export function identifyEmployeePackage({ candidates = [] } = {}) {
 }
 
 /**
- * The identified package, verified whole. Without a package there is nothing
- * to initialize the profile from (`ASSETS_NOT_FOUND`); a package that is not
- * intact is refused (`ASSETS_INVALID`).
+ * The identified package, verified with the scope required by the caller.
+ * A missing package gives `ASSETS_NOT_FOUND`. Failed verification gives `ASSETS_INVALID`.
  */
-export function locateEnterpriseAssets({ candidates = [] } = {}) {
+export function locateEnterpriseAssets({ candidates = [], deferCoremail = false } = {}) {
   const identified = identifyEmployeePackage({ candidates });
   if (identified === null) fail('ASSETS_NOT_FOUND', 'no employee package was found');
-  const inspected = inspectEmployeePackage(identified.directory);
+  const inspected = inspectEmployeePackage(identified.directory, { deferCoremail });
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
 }

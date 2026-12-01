@@ -177,6 +177,49 @@ test('the first candidate that carries a manifest is the package; a broken one i
   refusedCode(() => locateEnterpriseAssets({ candidates: [] }), 'ASSETS_NOT_FOUND');
 });
 
+test('deferring Coremail still validates the digest list and files outside the reserved root', (t) => {
+  const options = (directory) => ({ candidates: [directory], deferCoremail: true });
+  const path = 'components/coremail/runtime.bin';
+  const sibling = 'components/coremail-help/runtime.bin';
+  const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(path, 'synthetic payload');
+    put(sibling, 'other bytes');
+    writeSums(entries());
+  } });
+  rmSync(join(dir, path));
+  assert.equal(locateEnterpriseAssets(options(dir)).ok, true);
+  writeFileSync(join(dir, sibling), 'tampered bytes');
+  const rejected = refusedCode(() => locateEnterpriseAssets(options(dir)), 'ASSETS_INVALID');
+  assert.deepEqual(rejected.details.problems, [`${sibling} does not match its digest`]);
+
+  for (const relative of ['components/coremail/../runtime.bin', 'components/coremail/./runtime.bin', 'components/coremail/runtime\\browser.bin']) {
+    const malformed = employeePackage(t, { beforeSums: ({ entries, writeSums }) => writeSums([...entries(), ['a'.repeat(64), relative]]) });
+    const problem = refusedCode(() => locateEnterpriseAssets(options(malformed)), 'ASSETS_INVALID');
+    assert.match(problem.details.problems.join('\n'), /names a path outside the package/u);
+  }
+
+  const duplicate = employeePackage(t, { beforeSums: ({ entries, writeSums }) => writeSums([
+    ...entries(), ['a'.repeat(64), path], ['b'.repeat(64), path],
+  ]) });
+  const problem = refusedCode(() => locateEnterpriseAssets(options(duplicate)), 'ASSETS_INVALID');
+  assert.deepEqual(problem.details.problems, [`${path} is listed twice in SHA256SUMS`]);
+});
+
+test('the employee manifest must name the enterprise plugin outside the Coremail payload', (t) => {
+  const file = 'components/coremail/enterprise.tgz';
+  const content = 'synthetic tarball';
+  const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+    put(file, content);
+    put('employee-manifest.json', JSON.stringify({
+      schema: EMPLOYEE_PACKAGE_SCHEMA,
+      packages: [{ role: 'enterprise', file, sha256: sha256Of(content) }],
+    }));
+    writeSums(entries());
+  } });
+  const error = refusedCode(() => locateEnterpriseAssets({ candidates: [dir], deferCoremail: true }), 'ASSETS_INVALID');
+  assert.match(error.details.problems.join('\n'), /names no enterprise plugin/u);
+});
+
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {
   const link = (target, path, type) => {
     try {

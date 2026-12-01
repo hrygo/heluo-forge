@@ -381,7 +381,7 @@ export function startShell(electron, options) {
     if (context.quitting) return false;
     updateStatusStep(1);
     if (!requiresFirstRun()) return true;
-    const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    const assets = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {
       context.allowedHttpOrigin = readDesktopIamPolicy(assets.directory).allowedHttpOrigin;
