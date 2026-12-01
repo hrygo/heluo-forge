@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-029 |
 | 文档名称 | 专家智能体运行时策略、Guardrails 与 HITL 门禁设计 |
-| 版本 | V0.9.0 |
+| 版本 | V0.10.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -58,7 +58,7 @@
 | `run` | `runId`、`runGeneration`、`expertId`、`imageDigest`、`isolationClass`（`runc` / `kata-fc`） | 用于代次防重放与强隔离核对 |
 | `action` | 标准化动作标识（见 §3.2）与工具名 | 必须在策略目录中已登记；未登记动作默认 `deny` |
 | `target` | 目标系统标识、资源 URI/仓库/分支、出网域名或导出目的地 | 缺省或格式非法即 `deny` |
-| `dataClassification` | `C1`（公开）/ `C2`（内部）/ `C3`（机密）/ `C4`（核心受监管） | 由会话输入、引用资料与运行中已读取资源及其派生产物的最高密级取 `max`，随读取实时收紧，严禁模型降级 |
+| `dataClassification` | `C1`（公开）/ `C2`（内部）/ `C3`（机密）/ `C4`（核心受监管） | 由会话输入、引用资料、本轮即将读取的目标资源及其密级，以及已读取资源与派生产物的最高密级取 `max`；读取类动作必须在交付数据前取得目标资源的权威密级，无法确定即拒绝，不得先交付后提级；严禁模型降级 |
 | `contentDigest` | 可信执行边界对规范化载荷（参数 + 外发正文/补丁）计算的 SHA-256 摘要 | 策略引擎与 HITL 卡片只绑定摘要，审计日志零正文（C4 红线） |
 | `contentScanVerdict` | 可信执行边界对同一实际载荷执行 HARD/SOFT 内容规则扫描后的结构化结论（`status: "clean" \| "hard_hit" \| "unavailable"`、`scannedDigest`、`rulesetDigest`、`ruleIds`、`scannerVersion`、`truncated`） | 必须满足 `scannedDigest === contentDigest` 且 `rulesetDigest` 等于裁决时生效策略的规则集摘要（不一致须以当前规则集重新扫描，无法重扫即拒绝）；缺失、扫描失败、摘要不一致或 `status === "hard_hit"` 一律直接 `deny`，严禁进入 HITL |
 | `policyVersion` | 当前生效的组织策略版本号与规则集摘要 | 用于防双端策略漂移 |
@@ -92,7 +92,7 @@ bindingDigest = sha256(canonicalJson([
 策略引擎返回 `ExpertPolicyDecision`：
 
 - `decision`: `"allow"` | `"deny"` | `"require_hitl"`
-- `reasonCode`: 机器可读原因码（如 `UNREGISTERED_ACTION`、`SKILL_SCOPE_VIOLATION`、`DATA_CLASSIFICATION_DENIED`、`ISOLATION_CLASS_MISMATCH`、`HARD_CONTENT_RULE_HIT`、`CONTENT_SCAN_TRUNCATED`、`CONTENT_SCAN_STALE_RULESET`、`CONTENT_SCAN_INVALID`、`POLICY_ENGINE_UNAVAILABLE`、`HITL_REQUIRED`）
+- `reasonCode`: 机器可读原因码（如 `UNREGISTERED_ACTION`、`SKILL_SCOPE_VIOLATION`、`DATA_CLASSIFICATION_DENIED`、`ISOLATION_CLASS_MISMATCH`、`HARD_CONTENT_RULE_HIT`、`CONTENT_SCAN_TRUNCATED`、`CONTENT_SCAN_STALE_RULESET`、`CONTENT_SCAN_INVALID`、`POLICY_ENGINE_UNAVAILABLE`、`CLIENT_DECISION_UNTRUSTED`、`HITL_REQUIRED`）
 - `policyVersion`: 实际执行裁决的策略版本
 - `ruleIds`: 命中的规则标识数组（零明文正文）
 - `hitlChallenge`（仅 `require_hitl` 时返回）：包含 `challengeId`、`expiresAt`（默认 120s）、`bindingDigest`（采用上述 6 字段公式）、`policyVersion` 与脱敏展示摘要。
@@ -121,11 +121,15 @@ sequenceDiagram
   alt 终端拒绝
     FP-->>U: deny（保留草稿，零远端调用）
   else 终端放行
-    FP->>DC: 提交任务（携带 policyVersion、contentDigest 与终端裁决）
-    DC->>DC: 启动前云端裁决（任务动作、引用资料密级、reuseRefs 授权、任务载荷摘要重算与 HARD 扫描）
-    alt 启动前裁决拒绝
+    FP->>DC: 提交任务（携带 policyVersion、contentDigest、终端裁决与终端裁决证明）
+    DC->>DC: 启动前云端裁决（任务动作、引用资料密级、reuseRefs 授权、任务载荷摘要重算与 HARD 扫描）并与终端裁决合成
+    alt 合成 deny、终端裁决证明无效或任务级确认被拒/超时
       DC-->>FP: deny（不启动/恢复 Run，不加载引用资料）
-    else 启动前裁决放行
+    else 合成 allow，或 require_hitl 且于启动前确认通过
+      opt 合成结果为 require_hitl
+        DC-->>U: 任务级 HITL 确认（waiting_user，绑定任务摘要、策略版本与终端裁决）
+        U->>DC: 人工确认/拒绝
+      end
       DC->>RB: 启动隔离 Run（无用户凭据，仅注入已授权引用资料）
       RB->>RB: 对实际工具或外发载荷计算 contentDigest 并执行 HARD 扫描
       RB->>DC: PolicyEval(action, target, contentDigest, contentScanVerdict)
@@ -172,7 +176,7 @@ sequenceDiagram
   end
 ```
 
-双端裁决按 `deny > require_hitl > allow` 合成且只允许收紧：终端侧门禁同样可返回 `require_hitl`，该结论随任务提交到云端并参与合成，云端不得将其降级为自动放行；任一端 `deny` 即终局阻断。
+双端裁决按 `deny > require_hitl > allow` 合成且只允许收紧：任务级合成发生在启动或恢复 `Run`、注入引用资料之前，任一端为 `require_hitl` 时必须先完成人工确认，任一端 `deny` 即终局阻断且不启动运行。终端裁决的真实性由云端校验：必须由可信终端签发、绑定本次任务摘要与 `contentDigest`、`policyVersion`，且不可跨任务复用；缺失、篡改、跨任务复用或无法验证时按 `deny` 处理（`CLIENT_DECISION_UNTRUSTED`），不启动或恢复 `Run`。
 
 `allow` 与 `require_hitl` 的执行路径差异固定为：默认矩阵（§3.2）中判为 `allow` 的只读或低风险动作（`read.workspace`、`compute.sandbox`）在裁决后直接执行并上报结果，不签发收据、不生成挑战；`write.controlled`、`egress.export` 以及任何受控外发动作即使裁决为 `allow`，仍须经过一次性收据核销与最终发送门后才能产生外部副作用。启动前云端裁决是独立于工具裁决的前置门：任务动作、引用资料密级与 `reuseRefs` 授权未通过时，不得启动或恢复 Run，也不得加载引用资料。
 
@@ -270,15 +274,16 @@ stateDiagram-v2
 | SEC-14 | 终端放行、云端启动前裁决拒绝（任务动作越权、引用资料密级越界、`reuseRefs` 未授权，或任务载荷重算摘要后 HARD 命中/扫描缺失/截断） | 不启动或恢复 Run，不注入引用资料，零远端副作用 | 集成 |
 | SEC-15 | 裁决为 `allow` 的只读动作（`read.workspace`）；以及裁决为 `allow` 的受控写/受控外发动作（被测入口为 §4 时序图的 `Runner Bridge`） | 只读动作直接执行、不签发收据不生成挑战；受控动作即使 `allow` 也须经一次性收据核销、载荷冻结与最终发送门，原样载荷恰好执行或释放一次，发送门拒绝时零调用零字节 | 单元 + 集成 |
 | SEC-16 | 人工批准导出后、下载响应或推送载荷首次释放前撤权或策略收紧；以及发送许可已消耗、发送交接尚未完成时撤权 | 发送门拒绝或交接事务回滚，释放字节数为 `0`，状态转 `Revoked`，不进入 `AcceptanceUnknown` | 集成 |
-| SEC-17 | 终端门禁返回 `require_hitl`、云端裁决为 `allow`；以及终端 `allow`、云端 `require_hitl` | 合成结果均为 `require_hitl`，必须经人工确认后才能执行，云端不得降级为自动放行 | 单元 + 集成 |
-| SEC-18 | 运行中读取 C3 资料后再发起 `egress.export`，以及由该资料派生的产物进入后续动作 | 后续裁决按 `max` 取到 `C3`，导出被硬拒绝或在不满足 `kata-fc` 时拒绝，派生内容不降级 | 单元 + 集成 |
+| SEC-17 | 终端门禁返回 `require_hitl`、云端裁决为 `allow`；以及终端 `allow`、云端 `require_hitl` | 合成结果均为 `require_hitl`，确认前启动、恢复与引用资料注入次数均为 `0`，确认后才允许启动；云端不得降级为自动放行 | 单元 + 集成 |
+| SEC-18 | 已获 ACL 授权的 C3 文档在 `runc` 运行中首次读取；同一读取在 `kata-fc` 运行中执行；以及读取后发起 `egress.export` 与派生内容进入后续动作 | `runc` 中读取前即按目标资源密级拒绝且不返回正文；`kata-fc` 中允许并提升运行密级；后续导出与派生内容按 `max` 始终保持 `C3`，不降级 | 单元 + 集成 |
+| SEC-19 | 终端裁决缺失证明、证明被篡改、或复用其他任务的裁决证明 | 云端校验失败按 `deny`（`CLIENT_DECISION_UNTRUSTED`）处理，不启动或恢复 `Run`，不注入引用资料 | 单元 + 集成 |
 
 ## 8. 分阶段落地与未决事项
 
 | 阶段 | 范围 | 验收判据 |
 |---|---|---|
 | Phase 1（契约、可信扫描与控制面裁决骨架） | 冻结 `ExpertPolicyEvalRequest` / `ExpertPolicyDecision` 与 6 字段 `bindingDigest` schema，在 Delegra Runner Bridge 接入可信内容扫描与 fail-closed 策略钩子 | SEC-01 / SEC-02 / SEC-03 / SEC-04 / SEC-08 全绿 |
-| Phase 2（HITL 确认流、原子核销与对账状态机） | 打通 Delegra `waiting_user` + `challengeId` + 启动前云端裁决（含载荷扫描）、双端裁决合成、原子裁决事务与 DSH 主会话确认卡片，实现 `Executing` / `AcceptanceUnknown` 对账收敛、发送门策略新鲜度复验、一次性发送许可与不可撤回发送交接 | SEC-05 / SEC-06 / SEC-07 / SEC-10 / SEC-11 / SEC-12 / SEC-13 / SEC-14 / SEC-15 / SEC-16 / SEC-17 / SEC-18 全绿 |
+| Phase 2（HITL 确认流、原子核销与对账状态机） | 打通 Delegra `waiting_user` + `challengeId` + 启动前云端裁决（含载荷扫描）、双端裁决合成与终端裁决证明校验、原子裁决事务与 DSH 主会话确认卡片，实现 `Executing` / `AcceptanceUnknown` 对账收敛、发送门策略新鲜度复验、一次性发送许可与不可撤回发送交接 | SEC-05 / SEC-06 / SEC-07 / SEC-10 / SEC-11 / SEC-12 / SEC-13 / SEC-14 / SEC-15 / SEC-16 / SEC-17 / SEC-18 / SEC-19 全绿 |
 | Phase 3（端到端高风险动作实测） | 选取 2 类高风险动作（如受控写动作、受控数据导出）完成端到端拦截与 HITL 审批留证 | 实测证据登记至 `docs/design/verification/`，覆盖 SEC-09 |
 
 ### 待决事项
