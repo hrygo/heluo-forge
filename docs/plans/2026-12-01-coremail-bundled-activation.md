@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.8 |
+| 版本 | V0.3.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -35,14 +35,14 @@ S0 不以关闭双方整单为前提。真实邮箱、原生设备与生产放�
 
 公开 Forge Issue 回填目标、版本、阶段、结果和受控证据编号。上游私有工单引用 Forge 工作项并提供实际交付位置。真实端点、签名材料、制品下载地址和摘要、原始日志及回执留在受控记录。
 
-Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。锁定 DSH 双 profile 的同页启停和失败补偿已从官方 CLI 和实际 DMG 内置宿主复跑。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
+Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。锁定 DSH 双 profile 的同页启停、重新授予后拒绝旧引用和失败补偿已从官方 CLI 和实际 DMG 内置宿主复跑。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
 
 ## 2. 文件与接口所有权
 
 | 任务 | 新增文件 | 修改文件和负责的接口 |
 | --- | --- | --- |
 | F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/verify-public-draft-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业封存实物，上传器核验回执与字节，最终作业只读核对整份草稿。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口。 |
-| S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个隔离 profile，回读受限 Agent 工具、Host 资源、Client 图及同一 Chromium 页面的 effect，验证动态启停、撤回与补偿。 |
+| S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个隔离 profile，回读受限 Agent 工具、Host 资源、Client 图及同一 Chromium 页面的 effect，验证两次启停、旧引用撤回及部分挂载失败补偿。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
 | F3 本机准备 | — | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{first-run,main,shell}.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/bundle-install-rehearsal.test.mjs`、`services/forge-desktop/test/{first-run,shell}.test.mjs`。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |

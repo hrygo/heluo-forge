@@ -17,7 +17,9 @@ PHASES = (
     ("inert", None, []),
     ("enabled", "active", [None]),
     ("withdrawn", None, [None, "active"]),
-    ("compensated", None, [None, "active"]),
+    ("reenabled", "active", [None, "active", None]),
+    ("withdrawn-again", None, [None, "active", None, "active"]),
+    ("compensated", None, [None, "active", None, "active"]),
 )
 
 

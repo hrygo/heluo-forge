@@ -73,18 +73,22 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)"
 node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --chromium "$CHROMIUM"
 ```
 
-Host 与浏览器模式均退出 0。浏览器模式使用 Chromium `158.0.8127.88`、Playwright `1.64.0`，双 profile 耗时约 6.2 秒。两个 profile 分别在同一页面收到本地 SSE，观察到组件 effect 仅安装和清理各一次。
+官方 CLI 的 Host 和浏览器模式均通过。浏览器模式使用 Chromium `158.0.8127.88` 和 Playwright `1.64.0`。两个 profile 分别在同一页面收到本地 SSE，并观察到组件 effect 安装和清理各两次。部分挂载失败时没有 Client effect 产生。
 
 | 相位 | Host 资源 | 工具可见及持有者派发 | Client boot graph | Chromium effect |
 | --- | --- | --- | --- | --- |
 | 休眠 | 404 | 关闭 | 缺席 | 缺席 |
 | 启用 | 200 | 可见且派发成功 | 已发布 | 已安装 |
 | 撤回 | 404 | 关闭 | 已撤回 | 已清理 |
+| 重新启用 | 新请求 200，旧请求 403 | 当前工具可用，旧句柄被拒 | 已发布 | 再次安装 |
+| 再次撤回 | 404 | 关闭 | 已撤回 | 再次清理 |
 | 部分挂载失败并补偿 | 404 | 关闭 | 已撤回 | 缺席 |
 
 - `ctx.loader.create` 使用内存 root 条目，`ctx.loader.remove` 回收条目。样机校验 `package.json`、`cordis.yml`、`cordis.patch.yml` 前后 SHA-256 一致。
-- 原生禁用哨兵从 `pluginManager.listPlugins()` 回读为禁用，且未执行。另一 Agent 的工具派发与撤回前保存的处理器调用被拒。两次合成持有权均收到释放回执。
+- 同一受限 Agent 保留首次启用时从 DSH 工具注册表取得的句柄和对同一路径的请求。撤回时该句柄被拒，请求收到 404。重新启用后仍拒绝该句柄，旧请求收到 403，当前授予的工具和请求均可用。样机用合成授予验证代次隔离。
+- 原生禁用哨兵从 `pluginManager.listPlugins()` 回读为禁用，且未执行。另一 Agent 的工具派发被拒，三次合成持有权均收到释放记录。
 - 在隔离副本删去 Loader 回收操作后，真实宿主返回 403，样机因撤回判据要求 404 而失败。
-- 在隔离副本将 Client effect 的清理函数改为空操作，浏览器样机在 `withdrawn-effect` 退出失败。
-- 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式复跑均通过上表判据。
+- 在隔离副本删去资源的代次匹配后，旧请求在重新启用后收到 200，样机因预期 403 而失败。改用当前授予执行已捕获的工具句柄时，样机因旧句柄成功而失败。
+- 在隔离副本将 Client effect 的清理函数改为空操作，浏览器样机在 `withdrawn-effect` 退出失败。仅省略第二次清理时，样机在 `withdrawn-again-effect` 退出失败。
+- 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式均通过上表判据。首次查询包内 DSH 版本实测约 10.4 秒，样机将该查询的上限设为 30 秒。
 - 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。

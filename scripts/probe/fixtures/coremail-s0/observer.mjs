@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EXPECTED_FAILURE, ROUTE, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
+import { EXPECTED_FAILURE, GRANT_HEADER, ROUTE, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
 
 export const name = 'forge-coremail-s0-observer';
 export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'tools', 'webServer'];
@@ -25,6 +25,14 @@ async function exercise(ctx) {
   const released = [];
   const phases = [];
   const graphHasComponent = () => ctx.clientModules.graph().entries.some(({ id }) => id === componentId);
+  const requestFor = (grant) => new Request(`http://127.0.0.1${ROUTE}`, {
+    headers: grant ? { [GRANT_HEADER]: grant.ticket } : undefined,
+  });
+  const readResource = (request) => ctx.webServer.readResource(request, { id: 's0-peer' });
+  const executeCaptured = (tool) => tool.execute({}, {
+    agent: owner.agent,
+    signal: new AbortController().signal,
+  });
 
   async function dispatch(agent) {
     const result = await ctx.tools.execute({
@@ -36,8 +44,9 @@ async function exercise(ctx) {
     return !value.isError && value.content[0]?.text === VALUE;
   }
 
-  async function observe(phase, active) {
-    const response = await ctx.webServer.readResource(new Request(`http://127.0.0.1${ROUTE}`), { id: 's0-peer' });
+  async function observe(phase, request) {
+    const active = request !== undefined;
+    const response = await readResource(request ?? requestFor());
     const facts = {
       phase,
       resourceStatus: response.status,
@@ -47,6 +56,7 @@ async function exercise(ctx) {
     };
     assert.deepEqual([facts.resourceStatus, facts.toolVisible, facts.ownerDispatch, facts.clientGraph],
       [active ? 200 : 404, active, active, active]);
+    if (active) assert.equal(await response.text(), VALUE);
     phases.push(facts);
     await waitForBrowser(phase);
   }
@@ -88,26 +98,45 @@ async function exercise(ctx) {
     const role = ctx.sandboxPolicy.resolve({ session: owner.agent.session }).mode;
     assert.equal(role, 'workspace-write');
     assert.equal(await disabled(), true);
-    await observe('inert', false);
+    await observe('inert');
     const grant = prepare(owner.agent);
+    const oldRequest = requestFor(grant);
+    let oldTool;
     await cycle('withdrawn', grant, async (fiber) => {
       await settle(fiber, true);
-      await observe('enabled', true);
+      oldTool = ctx.tools.get(TOOL, owner.agent);
+      assert.ok(oldTool, 'the original tool was not registered');
+      assert.equal(await executeCaptured(oldTool), VALUE);
+      await observe('enabled', oldRequest);
       assert.equal(await dispatch(other.agent), false);
     });
-    assert.throws(() => grant.use(owner.agent), /synthetic grant unavailable/u);
-    assert.equal(grant.calls, 1);
-    await observe('withdrawn', false);
+    const assertOldToolRejected = () => assert.rejects(async () => executeCaptured(oldTool), /synthetic grant unavailable/u);
+    await assertOldToolRejected();
+    assert.equal((await readResource(oldRequest)).status, 404, 'withdrawn request route was still registered');
+    await observe('withdrawn');
+
+    const replacement = prepare(owner.agent);
+    let supersededResourceStatus;
+    await cycle('withdrawn-again', replacement, async (fiber) => {
+      await settle(fiber, true);
+      await assertOldToolRejected();
+      supersededResourceStatus = (await readResource(oldRequest)).status;
+      assert.equal(supersededResourceStatus, 403, 'superseded request reached the replacement grant');
+      await observe('reenabled', requestFor(replacement));
+    });
+    assert.equal(grant.calls, 2);
+    assert.equal(replacement.calls, 1);
+    await observe('withdrawn-again');
 
     const partial = prepare(owner.agent, true);
     await assert.rejects(cycle('compensated', partial, () => assert.fail('the synthetic attachment should fail')),
       { message: EXPECTED_FAILURE });
-    await observe('compensated', false);
+    await observe('compensated');
     assert.equal(await disabled(), true);
-    assert.deepEqual(released, ['withdrawn', 'compensated']);
+    assert.deepEqual(released, ['withdrawn', 'withdrawn-again', 'compensated']);
     return {
       ok: true, node: process.version, pid: process.pid, role, phases, nativeDisabledReadback: true,
-      oldReferenceRejected: true, otherAgentDispatchRejected: true, syntheticReleases: released,
+      oldReferenceRejected: true, supersededResourceStatus, otherAgentDispatchRejected: true, syntheticReleases: released,
     };
   } finally {
     try {

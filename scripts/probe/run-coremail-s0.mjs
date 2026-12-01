@@ -147,7 +147,8 @@ async function main() {
   try {
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
-    const version = spawnSync(dsh, ['--version'], { env: environment(versionHome), encoding: 'utf8', timeout: 10_000 });
+    // The first launch from a freshly mounted disk image can take more than 10 seconds.
+    const version = spawnSync(dsh, ['--version'], { env: environment(versionHome), encoding: 'utf8', timeout: 30_000 });
     assert.equal(version.status, 0, 'unable to query the DSH version');
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
