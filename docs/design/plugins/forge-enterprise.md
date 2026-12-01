@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.10.6 |
+| 版本 | V1.10.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-01 |
 | 门禁 | G2 |
-| 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，插入 `forge-credentials-keychain`、`forge-policy`（共享 6 动作目录）、`forge-iam` 与 `forge-brand`；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
+| 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，停用上游官方品牌占位一行，插入 `forge-credentials-keychain`、`forge-policy`（共享 6 动作目录）、`forge-iam` 与 `forge-brand`；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
 
 > 编制依据：2026-10-20 依据 DSH 组合层公开语义核验——补丁层叠加在包入口列表之上；`insert` 追加行，带 `id` 的补丁覆盖既有行且 `config` 整体替换、不深合并；`group: true` 配 `name: cordis:group` 使 `config` 成为可再插入的嵌套列表；`cordis:include` 载入外部 YAML 或 JSON 入口列表；`disabled` 接受布尔、null 或按挂载时机求值的 `!!js` 表达式；`!!js` 仅在 `config` 内按插件上下文求值；`isolate` 按服务名划分实例域。2026-10-21 用户确认采用 O3「企业 IAM 独占登录」，官方登录在企业内网不可用；本包据此默认禁用官方账号、官方模型、官方 API Key 与官方账户 UI 行。**未核验**：`engines` 版本断言在挂载期的具体报错形态、`fiberPhase` 的取值集合、禁用官方行后 shell/onboarding 是否完整。
 >
@@ -193,6 +193,14 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 两行都带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行。变量由桌面壳设置（[CORP-DSH-DESIGN-025](../services/desktop-shell.md)）；终端 CLI 使用同一个 `web` profile 而没有这个变量，行为与上游默认一致。sdk profile 里由 `@deepseek-ai/dsh-sdk-app` 插入的同名行同样被命中，差别只在 `root`：Windows 上它与 sdk profile 一样原地使用载荷，macOS 与 Linux 上则多了 Harness home 下的安装目录，载荷首次被调用时复制过去。`root` 的表达式读 `process.platform`，与 `process.env` 同出 Loader 挂载该行时的求值环境。Windows 不设是项目负责人的裁决：按用户安装的目录用户可写，原地使用省掉首次调用时把整个载荷再写一遍；`.app` 包与 deb 的安装目录不该被运行中的解释器写入，所以另两个平台保持复制。原地使用的代价与未验项见[桌面壳详细设计 §12](../services/desktop-shell.md#12-未决事项)。
 
 这两行不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定：启用与否取决于环境变量，而不是 `disabled: true` 有没有落地，`rowsFromDump` 读不出它们的状态。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明；运行层的核验由 `scripts/probe/run-primary-runtime-probe.mjs` 承担。
+
+#### 5.1.5 上游官方品牌占位停用
+
+通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-brand-official` 行（`@deepseek-ai/dsh-client-ui-brand-official`）。该插件给侧栏品牌标、品牌名与首页品牌位提供 DeepSeek Harness 的官方占位；停用后，应用内品牌由 `@heluo/forge-brand` 经正式插槽占成河洛苍螭与「河洛」（占位规则见[品牌与外观详细设计 §5](forge-brand.md)）。
+
+这一行与七个官方行的性质不同：它管的是应用内品牌，不是账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行；此时 `@heluo/forge-brand` 的占位以更小的遮蔽优先级盖过官方占位，不与它同优先级冲突。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
+
+本机实测（DSH `0.2.2-rc.5`，2026-12-01，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与安装企业包后的 dump 中，该行均带 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后侧栏与首页品牌位为河洛苍螭与「河洛」。`desktop` profile 与 Windows 端未复测。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering`）
 
@@ -460,12 +468,12 @@ flowchart TD
 
 ## 实现与验证记录
 
-**实现边界**：企业账号与模型组合 bundle：七个官方行禁用补丁（`OFFICIAL_ROWS`）、配置整体替换、回灌检测（未知状态按 fail-closed 处理）、自包含构建与品牌/凭据/策略/IAM 四插件挂载；内置运行时的两行条件启用（`RUNTIME_ROWS`）；2 个源文件。两行条件启用的到达性证据见[验证记录](../verification/desktop-primary-runtime.md)。
+**实现边界**：企业账号与模型组合 bundle：七个官方行禁用补丁（`OFFICIAL_ROWS`）、上游官方品牌占位停用（§5.1.5）、配置整体替换、回灌检测（未知状态按 fail-closed 处理）、自包含构建与品牌/凭据/策略/IAM 四插件挂载；内置运行时的两行条件启用（`RUNTIME_ROWS`）；2 个源文件。两行条件启用的到达性证据见[验证记录](../verification/desktop-primary-runtime.md)。
 
-**验证结果与限制**：`node --test packages/forge-enterprise/test/*.test.mjs`、`tests/bundle-build`/`bundle-closure` 离线闭环；真机安装/升级/回滚/卸载与 `--from-default-profile` 历史实测（2026-10-24 五行口径）；七行扩行后仅由单测覆盖，未复测 DSH 组合层。**未验**：界面功能与角色 preset 粒度；`desktop` profile 在本机不可 dump，按 NOT RUN 记账。
+**验证结果与限制**：`node --test packages/forge-enterprise/test/*.test.mjs`、`tests/bundle-build`/`bundle-closure` 离线闭环；真机安装/升级/回滚/卸载与 `--from-default-profile` 历史实测（2026-10-24 五行口径）；七行扩行后仅由单测覆盖，未复测 DSH 组合层；官方品牌占位一行在 DSH `0.2.2-rc.5` 的 `web` profile 上已核对 dump 与实际渲染（§5.1.5）。**未验**：界面功能与角色 preset 粒度；`desktop` profile 在本机不可 dump，按 NOT RUN 记账。
 
 ## 准入核对要点
 
-**设计与接入边界**：通用底座独立打包发布：`cordis.patch.yml` 禁用七个官方行，按 id 覆盖内置运行时的两行（条件启用，§5.1.4），并插入 `forge-brand`、`forge-credentials-keychain`、`forge-policy`（共享 6 动作目录，无 `isolate`）与 `forge-iam`；零研发文件/导出/补丁行；官方行禁用（2026-10-24 五行实测；2026-11-04 扩至七行后仅单测未复测 dump）与装/升/退/卸演练已实测。
+**设计与接入边界**：通用底座独立打包发布：`cordis.patch.yml` 禁用七个官方行，停用上游官方品牌占位一行（§5.1.5），按 id 覆盖内置运行时的两行（条件启用，§5.1.4），并插入 `forge-brand`、`forge-credentials-keychain`、`forge-policy`（共享 6 动作目录，无 `isolate`）与 `forge-iam`；零研发文件/导出/补丁行；官方行禁用（2026-10-24 五行实测；2026-11-04 扩至七行后仅单测未复测 dump）与装/升/退/卸演练已实测。
 
 **准入关注点**：版本断言报错形态、`fiberPhase`、七行禁用组合层复测、`desktop` profile。

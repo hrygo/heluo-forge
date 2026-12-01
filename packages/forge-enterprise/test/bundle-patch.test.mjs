@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { RUNTIME_ROWS } from '../src/reflow.mjs';
+import { OFFICIAL_ROWS, RUNTIME_ROWS } from '../src/reflow.mjs';
 
 const here = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(here, '..', '..');
@@ -75,6 +75,22 @@ function runtimeRowProblems(rows) {
 /** 取某行一个键的 `!!js` 表达式原文。 */
 const expressionOf = (rows, id, key) => rows.get(id).find((line) => line.startsWith(`${key}: !!js `)).slice(key.length + 6).trim().replace(/^"|"$/gu, '');
 
+/**
+ * 上游官方品牌占位那一行（`ui-brand-official`：DeepSeek Harness 的侧栏鲸鱼标、字标与首页鲸鱼框层），
+ * 逐行写明停用形态。应用内品牌由 `@heluo/forge-brand` 经正式插槽占位（CORP-DSH-DESIGN-006 §5）。
+ */
+const BRAND_ROW_TEXT = Object.freeze(["name: '@deepseek-ai/dsh-client-ui-brand-official'", 'disabled: true']);
+
+/** 官方品牌占位行为什么不是停用形态；空列表表示逐行一致。保持纯函数，以便对变体复用。 */
+function brandRowProblems(rows) {
+  const id = 'ui-brand-official';
+  const body = rows.get(id) ?? [];
+  if (body.length !== BRAND_ROW_TEXT.length) return [`${id}: carries ${body.length} lines, not ${BRAND_ROW_TEXT.length}`];
+  return BRAND_ROW_TEXT.flatMap((line, index) =>
+    body[index] === line ? [] : [`${id}: line ${index + 1} is ${JSON.stringify(body[index])}, not ${JSON.stringify(line)}`],
+  );
+}
+
 /** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
 function evaluate(expression, env, platform = process.platform) {
   const home = [];
@@ -105,9 +121,37 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
-    '顶层行只有七个禁用行与内置运行时的两个条件启用行',
+    ['credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    '顶层行只有七个纯禁用行、带 name 守卫的官方品牌占位一行与内置运行时的两个条件启用行',
   );
+});
+
+test('the upstream official brand occupants are disabled behind a name guard', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(brandRowProblems(rows), []);
+  // 这一行管的是应用内品牌，不是账号、模型或凭据旁路：它不进回灌检测，品牌停用与否不改变企业准入判定。
+  assert.equal(OFFICIAL_ROWS.includes('ui-brand-official'), false);
+});
+
+test('反向：官方品牌占位行的任何一处改动都被识别，并说出它造成的后果（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const replace = (from, to) => (variant) => variant.set('ui-brand-official', variant.get('ui-brand-official').map((line) => (line === from ? to : line)));
+  const variants = [
+    ['整行删除：上游鲸鱼标回到侧栏', (variant) => variant.delete('ui-brand-official')],
+    ['去掉 name 守卫：上游换了包也照命中', (variant) => variant.set('ui-brand-official', ['disabled: true'])],
+    ['改为启用：官方占位重新进场', replace('disabled: true', 'disabled: false')],
+    ['只写守卫不停用', (variant) => variant.set('ui-brand-official', [BRAND_ROW_TEXT[0]])],
+    ['换成别的包', replace(BRAND_ROW_TEXT[0], "name: '@deepseek-ai/dsh-client-ui-other'")],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(brandRowProblems(variant).length > 0, label);
+  }
+  // 品牌行停用后，侧栏与首页品牌位只剩 forge-brand 一个占位者；forge-brand 的占位带更小的遮蔽优先级，
+  // 即便这一行没停用也是遮蔽而不是冲突（遮蔽语义见 packages/forge-brand/test/client.test.mjs）。
+  assert.ok(rows.has('heluo-brand') === false, 'forge-brand 以 insert 行挂载，不在这张顶层覆盖表里');
+  assert.match(await read(BASE_PATCH), /^ {4}- id: heluo-brand\n {6}name: '@heluo\/forge-brand'$/mu);
 });
 
 test('the local credentials row is disabled rather than removed or re-enabled', async () => {

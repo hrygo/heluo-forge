@@ -1,3 +1,11 @@
+/**
+ * `@heluo/forge-brand` Web 客户端（`client.js`）用例。
+ *
+ * 品牌位走宿主的正式插槽。上游把侧栏品牌标、品牌名与首页品牌位声明为三个 single 槽，由官方插件
+ * `@deepseek-ai/dsh-client-ui-brand-official` 以默认优先级占位。遮蔽是否成立、同优先级是否被拒，
+ * 这里跑在上游真实的 SlotCore（`@deepseek-ai/dsh-client-ui-slots`，钉在 `.dsh-version` 基线）上，
+ * 不是一份照着实现写出来的模型。
+ */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -5,316 +13,582 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');
+const REPO_ROOT = join(PKG_ROOT, '..', '..');
+const CLIENT_ID = '@heluo/forge-brand';
+const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
 
-function loadBrandClient() {
-  let loaded = null;
-  const context = {
-    window: {
-      __ModuleLoader__: {
-        load(entry) {
-          loaded = entry;
-        },
-      },
-    },
-  };
-  vm.createContext(context);
-  return readFile(join(PKG_ROOT, 'client.js'), 'utf8').then((source) => {
-    vm.runInContext(source, context, { filename: 'client.js' });
-    assert.ok(loaded && typeof loaded.factory === 'function');
-    return loaded.factory();
-  });
+/** 上游 rc.5 声明的三个 single 槽：侧栏两个随 ui-sidebar 的 children 表，首页品牌位随 ui-conversation。 */
+const UPSTREAM_SEATS = Object.freeze({
+  'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+  'sidebar.brand.name': { kind: 'single', scope: 'root' },
+  'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+});
+
+const normalize = (text) => text.split(/\s+/).join(' ').trim();
+
+// ── 宿主替身：React、SlotCore 之外的 Cordis 面、文档 ──────────────────────────
+
+function createElement(type, props, ...children) {
+  return { type, props: props ?? {}, children };
 }
 
-function makeElement(tag, { id = '', className = '', attrs = {}, text = '', children = [], excluded = false, brandContainer = false } = {}) {
+const isElement = (value) => value !== null && typeof value === 'object' && 'type' in value && 'props' in value;
+function descendants(node) {
+  if (Array.isArray(node)) return node.flatMap(descendants);
+  if (!isElement(node)) return [];
+  return [node, ...descendants(node.children)];
+}
+const ofType = (node, type) => descendants(node).filter((element) => element.type === type);
+const textOf = (node) =>
+  Array.isArray(node) ? node.map(textOf).join('') : isElement(node) ? textOf(node.children) : typeof node === 'string' ? node : '';
+/** 把组件类型的元素逐层调用到底，得到一张只有宿主标签与文本的树。 */
+function render(node) {
+  if (Array.isArray(node)) return node.flatMap(render);
+  if (typeof node === 'string' || typeof node === 'number') return [String(node)];
+  if (!isElement(node)) return [];
+  if (typeof node.type === 'function') return render(node.type(node.props));
+  return [{ ...node, children: render(node.children) }];
+}
+
+function loadBrandClient({ globals = {} } = {}) {
+  let loaded = null;
+  const warnings = [];
+  const sandbox = {
+    window: { __ModuleLoader__: { load(entry) { loaded = entry; } } },
+    console: { warn: (...args) => warnings.push(args), error: (...args) => warnings.push(args) },
+    ...globals,
+  };
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' });
+  assert.ok(loaded, 'window.__ModuleLoader__.load 应被调用');
+  assert.equal(loaded.id, CLIENT_ID);
+  let nextId = 0;
+  const react = { createElement, useId: () => `r${(nextId += 1)}` };
+  const required = [];
+  const plugin = loaded.factory((dep) => {
+    required.push(dep);
+    if (dep !== 'react') throw new Error(`unexpected require(${dep})`);
+    return react;
+  });
+  return { plugin, required, warnings, sandbox };
+}
+
+/**
+ * 照 `SlotRegistry.inject` 的契约包一层真实 SlotCore：声明已存在时同步执行回调，否则等声明落地；
+ * 生成器回调逐个 yield、逐个安装 disposer，中途抛错时逆序撤回已安装的部分（上游：事务安装、逆序卸载）。
+ */
+function createSlotsFacade(core) {
+  const injected = [];
+  const registered = [];
+  const waiting = new Map();
+  const install = (callback) => {
+    const disposers = [];
+    try {
+      const effect = callback();
+      if (typeof effect === 'function') disposers.push(effect);
+      else if (effect) for (const dispose of effect) disposers.push(dispose);
+    } catch (error) {
+      for (const dispose of disposers.reverse()) dispose?.();
+      throw error;
+    }
+    return () => {
+      for (const dispose of disposers.reverse()) dispose?.();
+    };
+  };
+  // 上游：声明提交之后才运行等待该槽的回调。一次刷新内不再嵌套刷新——回调里新落的注册
+  // 不改变本轮各槽的触发顺序。
+  let flushing = false;
+  const runWaiting = () => {
+    if (flushing) return;
+    flushing = true;
+    try {
+      for (const [key, callbacks] of waiting) {
+        if (core.spec(key) === undefined) continue;
+        waiting.delete(key);
+        for (const callback of callbacks) install(callback);
+      }
+    } finally {
+      flushing = false;
+    }
+  };
+  const facade = {
+    injected,
+    registered,
+    /** 宿主一侧的声明：进真实 SlotCore，不计入河洛占位。 */
+    declare(options, component) {
+      const dispose = core.register(options, component);
+      runWaiting();
+      return dispose;
+    },
+    register(options, component) {
+      const dispose = core.register(options, component);
+      registered.push({ options, component, dispose });
+      runWaiting();
+      return dispose;
+    },
+    inject(key, callback) {
+      injected.push(key);
+      if (core.spec(key) !== undefined) install(callback);
+      else (waiting.get(key) ?? waiting.set(key, []).get(key)).push(callback);
+    },
+  };
+  return facade;
+}
+
+const Null = () => null;
+function OfficialWhale() {
+  return createElement('svg', { 'aria-hidden': 'true' }, createElement('path', { d: 'whale' }));
+}
+function OfficialWordmark() {
+  return createElement('svg', { 'aria-hidden': 'true' }, createElement('path', { d: 'wordmark' }));
+}
+
+/** 上游 `@deepseek-ai/dsh-client-ui-brand-official` 做的事：不给 priority（即 0）占三个品牌位。 */
+function declareUpstreamSeats(core) {
+  core.register({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
+}
+function occupyAsUpstream(core, priority) {
+  const options = (name) => (priority === undefined ? { name } : { name, priority });
+  core.register(options('sidebar.brand.mark'), OfficialWhale);
+  core.register(options('sidebar.brand.name'), OfficialWordmark);
+  core.register(options('conversation.hero.brand.mark'), OfficialWhale);
+}
+
+function makeElement(tag, attrs = {}) {
   const attributes = new Map(Object.entries(attrs));
-  if (id) attributes.set('id', id);
-  if (className) attributes.set('class', className);
-  const el = {
+  return {
     tagName: tag.toUpperCase(),
-    id,
-    className,
-    textContent: text,
-    children,
+    // 与真实 DOM 一致：id 属性与 attribute 互为映射。
+    get id() {
+      return attributes.get('id') ?? '';
+    },
+    set id(value) {
+      attributes.set('id', String(value));
+    },
     parentElement: null,
-    _replacedWith: null,
-    _excluded: excluded,
-    _brandContainer: brandContainer,
-    get isConnected() {
-      if (this.tagName === 'BODY' || this.tagName === 'HEAD') return true;
-      return this.parentElement ? this.parentElement.isConnected : false;
+    children: [],
+    textContent: '',
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
     },
-    setAttribute(k, v) {
-      attributes.set(k, String(v));
-      if (k === 'class') this.className = String(v);
-      if (k === 'id') this.id = String(v);
+    getAttribute(name) {
+      return attributes.get(name) ?? null;
     },
-    getAttribute(k) {
-      return attributes.get(k) ?? null;
+    hasAttribute(name) {
+      return attributes.has(name);
     },
-    hasAttribute(k) {
-      return attributes.has(k);
+    removeAttribute(name) {
+      attributes.delete(name);
     },
     appendChild(child) {
       child.parentElement = this;
       this.children.push(child);
       return child;
     },
-    replaceWith(next) {
-      this._replacedWith = next;
-      if (this.parentElement) {
-        const idx = this.parentElement.children.indexOf(this);
-        if (idx !== -1) {
-          next.parentElement = this.parentElement;
-          this.parentElement.children[idx] = next;
-        }
-      }
-    },
-    closest(selector) {
-      if (selector.includes('message') && this._excluded) return this;
-      if (selector.includes('button') && (this.tagName === 'BUTTON' || this.tagName === 'A' || this.getAttribute('role') === 'button')) {
-        return this;
-      }
-      return this.parentElement ? this.parentElement.closest(selector) : null;
-    },
-    removeAttribute(k) {
-      attributes.delete(k);
-    },
     remove() {
-      if (this.parentElement) {
-        const idx = this.parentElement.children.indexOf(this);
-        if (idx !== -1) this.parentElement.children.splice(idx, 1);
-        this.parentElement = null;
-      }
-    },
-    querySelector(selector) {
-      return this.querySelectorAll(selector)[0] ?? null;
+      if (!this.parentElement) return;
+      this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+      this.parentElement = null;
     },
     querySelectorAll(selector) {
-      const results = [];
-      const walk = (node) => {
-        for (const child of node.children) {
-          if (matchesSelector(child, selector)) results.push(child);
-          walk(child);
-        }
-      };
-      walk(this);
-      return results;
+      return this.children.filter((child) => child.tagName === selector.toUpperCase());
+    },
+    get isConnected() {
+      return this.parentElement === null ? this.tagName === 'HTML' : this.parentElement.isConnected;
     },
   };
-  for (const child of children) child.parentElement = el;
-  return el;
 }
 
-function matchesSelector(el, selector) {
-  if (selector.includes('.heluo-brand-icon')) {
-    return el.className === 'heluo-brand-icon' || el.className === 'heluo-brand-mark' || el.getAttribute('class') === 'heluo-brand-icon';
-  }
-  if (selector.includes('data-heluo-branded') && el.hasAttribute('data-heluo-branded')) {
-    if (selector.includes(':not([data-heluo-branded])')) return false;
-  }
-  if (selector === '*' || selector.startsWith('*:not')) return true;
-  if (selector.includes('img[alt*="DeepSeek Harness"') || selector.includes('svg[aria-label*="DeepSeek Harness"')) {
-    const alt = el.getAttribute('alt') ?? '';
-    const aria = el.getAttribute('aria-label') ?? '';
-    return (
-      (el.tagName === 'IMG' && /deepseek harness/i.test(alt)) ||
-      (el.tagName === 'SVG' && /deepseek harness/i.test(aria))
-    );
-  }
-  if (selector.includes('link[rel*="icon"]')) {
-    const rel = el.getAttribute('rel') ?? '';
-    return el.tagName === 'LINK' && rel.includes('icon');
-  }
-  if (selector.includes('.dcu-sb-root')) return el._brandContainer;
-  if (selector.includes('svg:not') || selector.includes('img:not')) {
-    return (el.tagName === 'SVG' || el.tagName === 'IMG') && !el.hasAttribute('data-heluo-branded');
-  }
-  return false;
-}
-
-function makeDocument({ title = 'DeepSeek Harness', children = [] } = {}) {
-  const body = makeElement('body', { children });
+/** 上游 rc.5 `dsh-web-frontend/dist/index.html` 的 `<head>`，逐条照抄。 */
+function upstreamHead() {
   const head = makeElement('head');
-  const doc = {
+  head.appendChild(makeElement('link', { rel: 'manifest', href: './manifest.webmanifest' }));
+  head.appendChild(makeElement('link', { rel: 'apple-touch-icon', href: './apple-touch-icon.png' }));
+  head.appendChild(makeElement('meta', { name: 'mobile-web-app-capable', content: 'yes' }));
+  head.appendChild(makeElement('meta', { name: 'apple-mobile-web-app-title', content: 'DSH' }));
+  head.appendChild(makeElement('link', { rel: 'icon', type: 'image/svg+xml', href: './favicon-dark.svg', media: '(prefers-color-scheme: dark)' }));
+  head.appendChild(makeElement('link', { rel: 'icon', type: 'image/svg+xml', href: './favicon.svg', media: '(prefers-color-scheme: light)' }));
+  return head;
+}
+const linksOf = (head, rel) => head.querySelectorAll('link').filter((link) => link.getAttribute('rel') === rel);
+const metaOf = (head, name) => head.querySelectorAll('meta').find((meta) => meta.getAttribute('name') === name);
+
+function makeDocument({ title = 'DeepSeek Harness', head = upstreamHead() } = {}) {
+  const html = makeElement('html');
+  html.appendChild(head);
+  return {
     title,
     head,
-    body,
-    documentElement: body,
+    documentElement: html,
     createElement: (tag) => makeElement(tag),
-    createElementNS: (_ns, tag) => makeElement(tag),
-    getElementById: (id) => (head.children.find((c) => c.id === id) ?? body.children.find((c) => c.id === id) ?? null),
+    getElementById: (id) => head.children.find((child) => child.getAttribute('id') === id) ?? null,
   };
-  return doc;
 }
 
-test('package.json exposes ./client and registers immediate web client load', async () => {
+function createEffectContext(slots) {
+  const disposers = [];
+  return {
+    slots,
+    disposers,
+    effect(fn) {
+      const dispose = fn();
+      disposers.push(dispose);
+      return dispose;
+    },
+  };
+}
+
+async function packagedEmblem() {
+  const icon = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
+  const [dragon, eye] = [...icon.matchAll(/<path\s+d="([^"]+)"/gu)].map((match) => normalize(match[1]));
+  const transform = normalize(/<g transform="([^"]*scale[^"]*)"/u.exec(icon)[1]);
+  return { dragon, eye, transform };
+}
+
+/** 上游官方品牌位与桌面引导页内联主标共用的渐变（品牌 palette 的 navyAnchor → electricBlue → cyan）。 */
+const EMBLEM_STOPS = Object.freeze([
+  ['0%', '#003584'],
+  ['40%', '#1D4ED8'],
+  ['75%', '#2563EB'],
+  ['100%', '#00D2FE'],
+]);
+
+function seatRecord(facade, name) {
+  const records = facade.registered.filter((record) => record.options.name === name);
+  assert.equal(records.length, 1, `${name} 应恰好注册一次`);
+  return records[0];
+}
+
+function applyWithUpstream() {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  occupyAsUpstream(core, undefined);
+  const { plugin } = loadBrandClient();
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+  return { core, plugin, facade };
+}
+
+// ── 清单与模块形态 ────────────────────────────────────────────────────────────
+
+test('清单形态：Web 客户端注入 slots，测试用的 SlotCore 钉在 DSH 基线', async () => {
   const pkg = JSON.parse(await readFile(join(PKG_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.exports['./client'], './client.js');
   assert.equal(pkg.files.includes('client.js'), true);
-  assert.deepEqual(pkg.dsh?.client, { platform: 'web', immediately: true, inject: [] });
+  assert.deepEqual(pkg.dsh?.client, { platform: 'web', immediately: true, inject: ['slots'] }, '品牌位经 ctx.slots 注册，客户端必须声明注入 slots');
+  const baseline = (await readFile(join(REPO_ROOT, '.dsh-version'), 'utf8')).trim();
+  assert.equal(pkg.devDependencies?.['@deepseek-ai/dsh-client-ui-slots'], baseline, '遮蔽语义随上游版本走，SlotCore 必须钉在基线版本');
 });
 
-test('client replaces DeepSeek Harness title, sidebar logo/text, and standalone logos without touching chat messages', async () => {
-  const mod = await loadBrandClient();
-  const { applyBranding } = mod.__test__;
-
-  const oldLogo = makeElement('svg');
-  const brandLabel = makeElement('span', { text: 'DeepSeek Harness' });
-  const sidebarHeader = makeElement('div', { className: 'dcu-sb-root', brandContainer: true, children: [oldLogo, brandLabel] });
-  const standaloneImg = makeElement('img', { attrs: { alt: 'DeepSeek Harness' } });
-  standaloneImg.getBoundingClientRect = () => ({ width: 160, height: 28 });
-  const chatText = makeElement('span', { text: 'DeepSeek Harness', excluded: true });
-  const chatMessage = makeElement('div', { className: 'message-content', excluded: true, children: [chatText] });
-
-  const doc = makeDocument({ title: 'DeepSeek Harness', children: [sidebarHeader, standaloneImg, chatMessage] });
-  applyBranding(doc);
-
-  assert.equal(doc.title, '河洛');
-  assert.equal(brandLabel.textContent, '河洛');
-  assert.equal(brandLabel.getAttribute('data-heluo-branded'), '1');
-  const injectedFavicon = doc.head.querySelectorAll('link[rel*="icon"]')[0];
-  assert.ok(injectedFavicon, 'favicon link should be created when absent');
-  assert.match(injectedFavicon.getAttribute('href'), /^data:image\/svg\+xml,/u);
-  // Host-owned logo remains in parent DOM (hidden visually) and replacement sits right after it.
-  assert.equal(sidebarHeader.children[0], oldLogo);
-  assert.equal(oldLogo.getAttribute('data-heluo-brand-hidden'), '1');
-  assert.equal(sidebarHeader.children[1]?.getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(standaloneImg.getAttribute('data-heluo-brand-hidden'), '1');
-  assert.equal(doc.body.children[2]?.className, 'heluo-brand-mark');
-  // Chat content is untouched.
-  assert.equal(chatText.textContent, 'DeepSeek Harness');
-  assert.equal(chatText.hasAttribute('data-heluo-branded'), false);
-
-  // Idempotent on second run.
-  const replacedIcon = sidebarHeader.children[1];
-  applyBranding(doc);
-  assert.equal(sidebarHeader.children[1], replacedIcon);
+test('插件声明 slots 服务，只向宿主要 React', () => {
+  const { plugin, required } = loadBrandClient();
+  assert.equal(typeof plugin.apply, 'function');
+  assert.deepEqual([...(plugin.inject ?? [])], ['slots'], '未声明的服务读取会被客户端运行器拒绝');
+  assert.deepEqual(required, ['react'], '单文件、无构建步骤：除宿主 React 外不 require 任何模块');
 });
 
-test('client leaves model names and interactive button icons untouched, and restores on dispose', async () => {
-  const toggleSvg = makeElement('svg');
-  const toggleBtn = makeElement('button', { children: [toggleSvg] });
-  const brandLogo = makeElement('svg');
-  const brandLabel = makeElement('span', { text: 'DeepSeek Harness' });
-  const header = makeElement('header', { brandContainer: true, children: [toggleBtn, brandLogo, brandLabel] });
-  const modelLabel = makeElement('span', { text: 'DeepSeek' });
-  const modelHeader = makeElement('header', { brandContainer: true, children: [modelLabel] });
-  const doc = makeDocument({ title: 'DeepSeek Harness', children: [header, modelHeader] });
-
-  let disposeEffect = null;
-  let rafQueue = [];
-  const context = {
-    document: doc,
-    requestAnimationFrame: (cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    },
-    cancelAnimationFrame: () => {
-      rafQueue = [];
-    },
-    window: {
-      __ModuleLoader__: {
-        load(entry) {
-          context._loaded = entry;
-        },
-      },
-    },
-  };
-  vm.createContext(context);
-  const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
-  vm.runInContext(source, context, { filename: 'client.js' });
-  context._loaded.factory().apply({
-    effect(fn) {
-      disposeEffect = fn();
-    },
+test('单文件内的边界锚点齐全，段序单向依赖', () => {
+  const anchors = ['// §1 品牌常量', '// §2 页面身份：标题、图标链接、Web 应用清单与安装名', '// §3 品牌位占位：上游声明的三个 single 槽', '// §4 装配'];
+  const positions = anchors.map((anchor) => {
+    const at = source.indexOf(anchor);
+    assert.ok(at >= 0, `缺少锚点 ${anchor}`);
+    return at;
   });
-
-  // Toggle button SVG and model label "DeepSeek" are untouched; brand logo & label are replaced.
-  assert.equal(toggleBtn.children[0], toggleSvg);
-  assert.equal(modelLabel.textContent, 'DeepSeek');
-  assert.equal(brandLabel.textContent, '河洛');
-  assert.equal(header.children[1], brandLogo);
-  assert.equal(brandLogo.getAttribute('data-heluo-brand-hidden'), '1');
-  assert.equal(header.children[2].getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(doc.title, '河洛');
-
-  // Disposing restores original title, text, favicon, and unhides host logo while removing injected icon.
-  disposeEffect();
-  assert.equal(doc.title, 'DeepSeek Harness');
-  assert.equal(brandLabel.textContent, 'DeepSeek Harness');
-  assert.equal(brandLabel.hasAttribute('data-heluo-branded'), false);
-  assert.equal(brandLogo.hasAttribute('data-heluo-brand-hidden'), false);
-  assert.equal(doc.head.querySelectorAll('link[rel*="icon"]').length, 0);
-  assert.deepEqual(header.children, [toggleBtn, brandLogo, brandLabel]);
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b), '常量 ← 页面身份 ← 品牌位 ← 装配，顺序不得倒置');
+  assert.doesNotMatch(source, /^\s*(?:import|export)\s/mu, '客户端是 __ModuleLoader__ 单文件 bundle，不进 Node 模块图');
 });
 
-test('client protects labeled button icons, coexisting status icons, re-brands reused nodes, and prunes detached restorers', async () => {
-  const mod = await loadBrandClient();
-  const { applyBranding } = mod.__test__;
+// ── 品牌位注册 ────────────────────────────────────────────────────────────────
 
-  const labeledBtnIcon = makeElement('svg', { attrs: { 'aria-label': 'DeepSeek Harness' } });
-  const labeledBtn = makeElement('button', { children: [labeledBtnIcon] });
-  const brandLogo = makeElement('svg');
-  const statusBadge = makeElement('svg');
-  const brandLabel = makeElement('span', { text: 'DeepSeek Harness' });
-  const header = makeElement('header', { brandContainer: true, children: [brandLogo, brandLabel, statusBadge] });
-  const doc = makeDocument({ title: 'DeepSeek Harness', children: [labeledBtn, header] });
-
-  const restorers = new Map();
-  applyBranding(doc, restorers);
-
-  // Labeled button icon is untouched.
-  assert.equal(labeledBtn.children[0], labeledBtnIcon);
-  // Brand logo kept hidden in place with replacement next to it; status badge untouched.
-  assert.equal(header.children[0], brandLogo);
-  assert.equal(brandLogo.getAttribute('data-heluo-brand-hidden'), '1');
-  assert.equal(header.children[1].getAttribute('class'), 'heluo-brand-icon');
-  assert.equal(header.children[3], statusBadge);
-
-  // Host overwrites text on reused node -> re-branded, status badge still untouched, restorer count unchanged.
-  const sizeBefore = restorers.size;
-  brandLabel.textContent = 'DeepSeek Harness';
-  applyBranding(doc, restorers);
-  assert.equal(brandLabel.textContent, '河洛');
-  assert.equal(header.children[3], statusBadge);
-  assert.equal(restorers.size, sizeBefore);
-
-  // Repeatedly detach and rebuild header -> detached restorers are pruned.
-  let activeHeader = header;
-  for (let i = 0; i < 5; i += 1) {
-    activeHeader.remove();
-    const nextHeader = makeElement('header', {
-      brandContainer: true,
-      children: [makeElement('svg'), makeElement('span', { text: 'DeepSeek Harness' })],
-    });
-    doc.body.appendChild(nextHeader);
-    activeHeader = nextHeader;
-    applyBranding(doc, restorers);
+test('品牌位：等三个 single 槽声明后注册河洛占位，优先级低于上游默认值', () => {
+  const { facade } = applyWithUpstream();
+  assert.deepEqual(facade.injected, Object.keys(UPSTREAM_SEATS), '每个品牌位都经 slots.inject 等待声明，不在声明前注册');
+  assert.deepEqual(
+    facade.registered.map((record) => record.options.name),
+    Object.keys(UPSTREAM_SEATS),
+  );
+  for (const record of facade.registered) {
+    assert.equal(typeof record.component, 'function', `${record.options.name} 的占位应是组件`);
+    assert.ok(Number.isInteger(record.options.priority) && record.options.priority < 0, `${record.options.name} 必须带小于 0 的显式优先级，实际 ${record.options.priority}`);
   }
-  assert.ok(restorers.size <= 4, `expected pruned restorers <= 4, got ${restorers.size}`);
 });
 
-test('syncFavicon replaces existing host favicon and restores original href/type on dispose', async () => {
-  const mod = await loadBrandClient();
-  const { syncFavicon } = mod.__test__;
-  const doc = makeDocument({ title: 'DeepSeek Harness' });
-  const existing = makeElement('link', { attrs: { rel: 'icon', type: 'image/png', href: '/upstream.png' } });
-  doc.head.appendChild(existing);
+test('声明未到时不注册，声明落地后补齐', () => {
+  const core = new SlotCore();
+  const { plugin } = loadBrandClient();
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+  assert.deepEqual(facade.registered, [], '上游尚未声明品牌位时不注册，否则 SlotCore 会抛 “slot … is not declared”');
+  assert.deepEqual(facade.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark'], '品牌名随品牌标成对注册，它的等待挂在品牌标的声明之后');
+  facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
+  assert.deepEqual(
+    facade.registered.map((record) => record.options.name),
+    Object.keys(UPSTREAM_SEATS),
+  );
+});
+
+test('遮蔽：上游官方占位仍在时，河洛占位胜出而不抛错，卸载后原样交还', () => {
+  const { core, facade } = applyWithUpstream();
+  const seats = [
+    ['sidebar.brand.mark', OfficialWhale],
+    ['sidebar.brand.name', OfficialWordmark],
+    ['conversation.hero.brand.mark', OfficialWhale],
+  ];
+  for (const [name, upstream] of seats) {
+    const heluo = seatRecord(facade, name).component;
+    assert.deepEqual(core.entries(name).map((entry) => entry.component), [heluo, upstream], `${name}：河洛优先级在前`);
+    assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [heluo], `${name}：single 槽只有一个 cell，渲染的是河洛占位`);
+  }
+  for (const record of facade.registered) record.dispose();
+  for (const [name, upstream] of seats) {
+    assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [upstream], `${name}：卸载后交还给上游占位`);
+  }
+});
+
+test('反向（变异证明）：去掉优先级会被 SlotCore 拒绝，调高优先级则让位给上游', () => {
+  const { facade } = applyWithUpstream();
+  const { options, component } = seatRecord(facade, 'sidebar.brand.mark');
+  const withUpstreamOccupant = () => {
+    const core = new SlotCore();
+    declareUpstreamSeats(core);
+    core.register({ name: 'sidebar.brand.mark' }, OfficialWhale);
+    return core;
+  };
+  assert.doesNotThrow(() => withUpstreamOccupant().register(options, component), '客户端实际给出的优先级应能遮蔽上游');
+  assert.throws(
+    () => withUpstreamOccupant().register({ ...options, priority: undefined }, component),
+    /already has a registration.*register at a different priority to shadow it/u,
+    '与上游同优先级会让整个插件激活失败',
+  );
+  const overshadowed = withUpstreamOccupant();
+  overshadowed.register({ ...options, priority: 10 }, component);
+  assert.equal(overshadowed.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale, '数值更大即渲染在后，侧栏仍是上游鲸鱼标');
+});
+
+test('插槽注册失败不拖垮其余品牌位与页面身份，并把错误留在控制台', () => {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  core.register({ name: 'sidebar.brand.mark' }, OfficialWhale);
+  // 品牌名位已被同优先级占住：河洛在这一位的注册必然冲突。
+  core.register({ name: 'sidebar.brand.name', priority: -10 }, OfficialWordmark);
+  core.register({ name: 'conversation.hero.brand.mark' }, OfficialWhale);
+  const doc = makeDocument();
+  const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
+  const facade = createSlotsFacade(core);
+  plugin.apply(createEffectContext(facade));
+  assert.equal(core.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale, '成对的侧栏占位事务安装：品牌名失败时品牌标一并撤回，不留半套品牌');
+  assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, OfficialWordmark);
+  assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, seatRecord(facade, 'conversation.hero.brand.mark').component, '首页品牌位独立注册，不受侧栏冲突影响');
+  assert.equal(doc.title, '河洛', '页面身份不因插槽冲突丢失');
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0].at(-1)?.message ?? warnings[0].at(-1)), /already has a registration/u, '冲突原因必须可见');
+});
+
+// ── 占位组件 ──────────────────────────────────────────────────────────────────
+
+test('占位组件渲染随包苍螭主标，并尊重宿主给的尺寸与类名', async () => {
+  const { dragon, eye, transform } = await packagedEmblem();
+  const { facade } = applyWithUpstream();
+
+  const mark = render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 }))[0];
+  assert.equal(mark.type, 'svg');
+  assert.equal(mark.props.width, 24);
+  assert.equal(mark.props.height, 24);
+  assert.equal(mark.props.viewBox, '0 0 320 320');
+  assert.equal(mark.props['aria-hidden'], 'true', '与上游一致：品牌位是装饰图形，宿主容器已对读屏隐藏');
+  const [body] = ofType(mark, 'path').filter((path) => normalize(path.props.d) === dragon);
+  assert.ok(body, '主体必须是随包 icon.svg 的苍螭路径');
+  assert.equal(ofType(mark, 'g')[0].props.transform, transform);
+  const notch = ofType(mark, 'path').find((path) => path !== body);
+  assert.equal(notch?.props.d, eye, '气动的眼隙与品牌源一致');
+  assert.deepEqual(
+    ofType(mark, 'stop').map((stop) => [stop.props.offset, stop.props.stopColor]),
+    EMBLEM_STOPS,
+  );
+  const gradient = ofType(mark, 'linearGradient')[0];
+  assert.equal(ofType(mark, 'g')[0].props.fill, `url(#${gradient.props.id})`);
+  assert.ok(!/deepseek|harness/iu.test(JSON.stringify(mark)), '占位里不得残留上游标识');
+
+  const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
+  assert.equal(hero.props.width, 34);
+  assert.equal(hero.props.height, 34);
+  assert.equal(hero.props.className, 'host-hero-mark', '首页品牌位必须带上宿主类名，几何与悬停动效由它维持');
+
+  const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];
+  assert.equal(name.type, 'span');
+  assert.equal(textOf(name), '河洛');
+  assert.equal(typeof name.props.className, 'string');
+});
+
+test('同页多个主标的渐变 id 互不相同', () => {
+  const { facade } = applyWithUpstream();
+  const renderMark = () =>
+    ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
+  const [first, second] = [renderMark(), renderMark()];
+  assert.notEqual(first, second, '文档内重复的 id 会让后出现的主标引用到别处的渐变定义');
+});
+
+test('Favicon 与品牌位共用同一份主标定义', async () => {
+  const { dragon, eye } = await packagedEmblem();
+  const { plugin } = loadBrandClient();
+  const favicon = decodeURIComponent(plugin.__test__.FAVICON_DATA_URI.slice('data:image/svg+xml,'.length));
+  assert.ok(normalize(/<path d="([^"]+)"/u.exec(favicon)[1]) === dragon, 'Favicon 的主体与品牌位是同一条苍螭路径');
+  assert.ok(favicon.includes(eye), 'Favicon 带同一处眼隙');
+  assert.deepEqual(
+    [...favicon.matchAll(/<stop offset="([^"]+)" stop-color="([^"]+)"/gu)].map((match) => [match[1], match[2]]),
+    EMBLEM_STOPS,
+  );
+});
+
+// ── 页面身份 ──────────────────────────────────────────────────────────────────
+
+test('页面身份：标题、图标链接、Web 清单与安装名接到河洛，卸载时还原', () => {
+  const { plugin } = loadBrandClient();
+  const doc = makeDocument();
+  const [manifest] = linksOf(doc.head, 'manifest');
+  const [touch] = linksOf(doc.head, 'apple-touch-icon');
+  const [dark] = linksOf(doc.head, 'icon');
+  const [light] = linksOf(doc.head, 'icon').slice(1);
+  const [appleTitle] = [metaOf(doc.head, 'apple-mobile-web-app-title')];
+  const capable = metaOf(doc.head, 'mobile-web-app-capable');
   const restorers = new Map();
+  plugin.__test__.applyBranding(doc, restorers);
 
-  syncFavicon(doc, restorers);
-  assert.equal(existing.getAttribute('type'), 'image/svg+xml');
-  assert.match(existing.getAttribute('href'), /^data:image\/svg\+xml,/u);
-  assert.equal(existing.getAttribute('data-heluo-branded'), '1');
+  assert.equal(doc.title, '河洛');
+  for (const link of [touch, dark, light]) {
+    assert.match(link.getAttribute('href'), /^data:image\/svg\+xml,/u);
+    assert.equal(link.getAttribute('type'), 'image/svg+xml');
+    assert.equal(link.getAttribute('data-heluo-branded'), '1');
+  }
+  assert.equal(dark.getAttribute('media'), '(prefers-color-scheme: dark)', '只换身份，不动宿主的深浅色选择');
+  assert.match(manifest.getAttribute('href'), /^data:application\/manifest\+json,/u);
+  const webApp = JSON.parse(decodeURIComponent(manifest.getAttribute('href').slice('data:application/manifest+json,'.length)));
+  assert.equal(webApp.name, '河洛');
+  assert.equal(webApp.short_name, '河洛');
+  assert.equal(webApp.start_url, undefined, 'data: 清单解析不了相对地址，省略即取当前页面');
+  assert.equal(webApp.scope, undefined);
+  assert.equal(webApp.icons[0].src, plugin.__test__.FAVICON_DATA_URI);
+  assert.doesNotMatch(JSON.stringify(webApp), /deepseek|harness|\bdsh\b/iu, '清单里不得残留上游名称或图标');
+  assert.equal(appleTitle.getAttribute('content'), '河洛', 'iOS 添加到主屏时的名称');
+  assert.equal(capable.getAttribute('content'), 'yes', '能力声明类 meta 不碰');
 
-  // Idempotent on second call.
-  syncFavicon(doc, restorers);
-  assert.equal(restorers.size, 1);
+  plugin.__test__.applyBranding(doc, restorers);
+  assert.equal(restorers.size, 6, '重复同步不叠加还原器：标题、四条链接与一条安装名 meta');
 
   for (const restore of restorers.values()) restore();
-  assert.equal(existing.getAttribute('href'), '/upstream.png');
-  assert.equal(existing.getAttribute('type'), 'image/png');
-  assert.equal(existing.hasAttribute('data-heluo-branded'), false);
+  assert.equal(doc.title, 'DeepSeek Harness');
+  assert.deepEqual(
+    doc.head.querySelectorAll('link').map((link) => [link.getAttribute('href'), link.getAttribute('type')]),
+    [
+      ['./manifest.webmanifest', null],
+      ['./apple-touch-icon.png', null],
+      ['./favicon-dark.svg', 'image/svg+xml'],
+      ['./favicon.svg', 'image/svg+xml'],
+    ],
+  );
+  assert.equal(appleTitle.getAttribute('content'), 'DSH');
+  for (const node of [...doc.head.querySelectorAll('link'), ...doc.head.querySelectorAll('meta')]) {
+    assert.equal(node.hasAttribute('data-heluo-branded'), false);
+  }
+});
+
+test('没有图标链接时补一条，并随卸载移除', () => {
+  const { plugin } = loadBrandClient();
+  const head = makeElement('head');
+  head.appendChild(makeElement('link', { rel: 'stylesheet', href: './assets/vendor.css' }));
+  const doc = makeDocument({ head });
+  const restorers = new Map();
+  plugin.__test__.applyBranding(doc, restorers);
+  const icons = () => head.querySelectorAll('link').filter((link) => link.getAttribute('rel') === 'icon');
+  assert.equal(icons().length, 1);
+  assert.match(icons()[0].getAttribute('href'), /^data:image\/svg\+xml,/u);
+  assert.equal(head.children[0].getAttribute('href'), './assets/vendor.css', '样式表等其他链接不碰');
+  plugin.__test__.applyBranding(doc, restorers);
+  assert.equal(icons().length, 1, '重复同步不重复补链接');
+  for (const restore of restorers.values()) restore();
+  assert.equal(icons().length, 0);
+});
+
+test('链接与 meta 的分类按词元和名称：图标类、清单与安装名各自接管，其余不碰', () => {
+  const { plugin } = loadBrandClient();
+  const { linkTakeover } = plugin.__test__;
+  const kinds = Object.fromEntries(['manifest', 'icon', 'shortcut icon', 'apple-touch-icon', 'Icon', 'stylesheet', 'modulepreload', '', null].map((rel) => [String(rel), linkTakeover(rel)?.kind ?? null]));
+  assert.deepEqual(kinds, {
+    manifest: 'manifest',
+    icon: 'icon',
+    'shortcut icon': 'icon',
+    'apple-touch-icon': 'icon',
+    Icon: 'icon',
+    stylesheet: null,
+    modulepreload: null,
+    '': null,
+    null: null,
+  });
+  assert.match(linkTakeover('icon').href, /^data:image\/svg\+xml,/u);
+  assert.match(linkTakeover('manifest').href, /^data:application\/manifest\+json,/u);
+  // meta 按名称精确匹配：只有承载安装名的两项接成「河洛」，能力声明、主题色等一律不碰。
+  assert.deepEqual(
+    ['apple-mobile-web-app-title', 'Application-Name', 'theme-color', 'mobile-web-app-capable', '', null].map((name) =>
+      plugin.__test__.metaTakeover(name),
+    ),
+    ['河洛', '河洛', null, null, null, null],
+  );
+});
+
+// ── 生命周期与结构守卫 ────────────────────────────────────────────────────────
+
+test('apply：品牌位与页面身份都挂在插件效果下，只观察 head，卸载后全部撤回', () => {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  occupyAsUpstream(core, undefined);
+  const doc = makeDocument();
+  const observed = [];
+  let disconnected = 0;
+  class MutationObserver {
+    observe(target, options) {
+      observed.push({ target, options });
+    }
+    disconnect() {
+      disconnected += 1;
+    }
+  }
+  const { plugin } = loadBrandClient({ globals: { document: doc, MutationObserver } });
+  const facade = createSlotsFacade(core);
+  const ctx = createEffectContext(facade);
+  plugin.apply(ctx);
+
+  assert.equal(facade.registered.length, 3);
+  assert.equal(doc.title, '河洛');
+  assert.equal(observed.length, 1, '只装一个观察器');
+  assert.equal(observed[0].target, doc.head, '对话正文每帧都在变，品牌客户端不观察它');
+  assert.equal(
+    JSON.stringify(observed[0].options),
+    JSON.stringify({ childList: true, subtree: true, characterData: true }),
+    'head 内的增删与标题文本变化都要触发重新同步',
+  );
+  assert.ok(doc.getElementById('heluo-forge-brand-style'), '品牌样式随插件注入');
+
+  for (const dispose of ctx.disposers.reverse()) dispose();
+  for (const record of facade.registered) record.dispose();
+  assert.equal(disconnected, 1);
+  assert.equal(doc.title, 'DeepSeek Harness');
+  assert.equal(doc.getElementById('heluo-forge-brand-style'), null);
+  assert.equal(core.entriesOfSlot('sidebar.brand.mark')[0].component, OfficialWhale);
+});
+
+test('品牌客户端不扫描、不改写页面正文（变异证明）', () => {
+  const bodyAccess = /\b(?:document|doc)\.body\b/u;
+  const wholeTreeScan = /querySelectorAll\(\s*['"`]\*['"`]/u;
+  const hostLabelGuess = /(?:aria-label|alt)\*=/u;
+  for (const [label, guard] of [
+    ['正文访问', bodyAccess],
+    ['整树扫描', wholeTreeScan],
+    ['按 alt / aria-label 猜宿主标志', hostLabelGuess],
+  ]) {
+    assert.doesNotMatch(source, guard, label);
+    assert.match(`${source}\n// ${label}: document.body querySelectorAll('*') alt*=`, guard, `守卫自身要能认出${label}`);
+  }
 });

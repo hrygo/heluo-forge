@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.2.0 |
+| 版本 | V0.2.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,11 +15,11 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-01 |
 | 门禁 | G2 |
-| 模块状态 | 可用（开发骨架；宿主消费面待实测） |
+| 模块状态 | 可用（品牌位遮蔽、占位渲染与页面身份有离线用例，并在 DSH `0.2.2-rc.5` 的真实 Web 宿主上完成 macOS 本机验证；桌面壳内与 Windows 端的渲染、浏览器安装行为与主题 token 覆盖粒度待实测） |
 
-> 编制依据：2026-10-20 片段级核验 `dsh-brand` 与 `dsh-client-ui-*` 系列包的存在性，确认品牌信息可由插件覆盖。**未核验**：可覆盖的 token 清单、Logo 资源解析路径、深浅色主题的覆盖粒度。
+> 编制依据：2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
 >
-> 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)。
+> 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[品牌升级实施方案](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md)。
 
 ## 1. 结论
 
@@ -27,15 +27,16 @@
 
 边界：可改名称、Logo、主色调、默认主题与页脚；不可改功能文案、安全提示、审批与审计入口。白标对外发行不在范围内。
 
-`packages/forge-brand` 已按本设计实现离线骨架（令牌校验、回退语义、随包资产字节一致性与 manifest 交叉校验，16 项单元用例）；可覆盖 token 清单与 Logo 双端解析路径仍待真实宿主实测，实测前宿主消费面按缺接缝降级处理（仅提供令牌，不影响装载）。
+`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「河洛」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例，并已在 DSH `0.2.2-rc.5` 的真实 Web 宿主上完成 macOS 本机的浅/深主题验证；桌面壳内与 Windows 端的渲染、浏览器安装行为与主题 token 覆盖粒度待实测（§12）。
 
 ## 2. 目标与非目标
 
 **目标**
 
 - 一处配置换掉产品名、Logo 与主色，双端表现一致。
+- 应用内品牌位（侧栏、首页）、页面标题、浏览器标签页与安装身份一律是「河洛」，不出现宿主标识。
 - 深浅色模式下对比度不下降，不影响可读性。
-- 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称。
+- 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称；品牌位声明缺失或注册冲突时保留宿主或上游回退，页面身份不受影响。
 
 **非目标**
 
@@ -49,21 +50,27 @@
 |---|---|---|
 | REQ 统一入口与形态 | 支撑 | 用户看到企业品牌 |
 | 验收 A2 安装后可用 | 支撑 | 品牌缺失不影响启动 |
+| 品牌升级实施方案的称谓规范 | 支撑 | 产品 UI 顶栏、侧边栏与浏览器标签页显示「河洛」，面向最终用户的界面不出现宿主原名 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
-| `dsh-brand` | 上游包 | 随目标 DSH | 用上游默认品牌 |
+| `@deepseek-ai/dsh-client-ui-slots` | 上游包（`slots` 服务的注册核心） | 随目标 DSH；测试以 devDependency 钉在 `.dsh-version` 基线 | Web 客户端保持等待（`inject: ['slots']`），不注册品牌位 |
+| `@deepseek-ai/dsh-client-ui-sidebar` | 上游包 | 随目标 DSH | 声明 `sidebar.brand.mark` 与 `sidebar.brand.name`；未声明时这两个位不注册，宿主渲染自身回退 |
+| `@deepseek-ai/dsh-client-ui-conversation` | 上游包 | 随目标 DSH | 声明 `conversation.hero.brand.mark`；未声明时首页品牌位不注册 |
+| `@deepseek-ai/dsh-client-ui-brand-official` | 上游包（官方占位） | 随目标 DSH | 由 `@heluo/forge-enterprise` 补丁层停用；仍在组合里时被更小优先级遮蔽 |
 | 客户端主题包 | 上游包 | 随目标 DSH | 用上游默认主题 |
+
+`@deepseek-ai/dsh-brand` 只提供 TypeScript 名义类型辅助函数（`brandString`、`brandNumber`），与产品名、Logo 无关，不是本包的依赖，宿主也没有可读取品牌令牌的同名服务。
 
 ## 4. 扩展形态与边界
 
 | 项 | 内容 |
 |---|---|
-| 形态 | 配置 bundle：品牌 token 与主题默认值 |
-| 运行位置 | Host 配置 + 客户端渲染 |
+| 形态 | 配置 bundle + Web 客户端插件：品牌 token、主题默认值、品牌位占位与页面身份 |
+| 运行位置 | Host 配置 + 客户端渲染（经 `ctx.slots`） |
 | 目标 DSH 与 SDK | 随目标版本 |
-| 使用的 seam 或服务 | 品牌服务、主题 token、客户端设置页 |
-| 不修改的核心 | 组件结构、交互逻辑、安全提示组件 |
+| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`）；页面 `<head>`（标题、图标链接、manifest、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
+| 不修改的核心 | 组件结构、交互逻辑、安全提示组件、页面正文 |
 
 ## 5. 接口与配置
 
@@ -91,12 +98,36 @@ brand:
 
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
-| `icon.svg` | `primary/symbol-color.svg` | 插件列表图标与 Web Favicon 数据源 |
+| `icon.svg` | `primary/symbol-color.svg` | 插件列表图标；Web Favicon 与应用内品牌位的主标数据源（路径、变换与眼隙） |
 | `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 应用内 Logo（`logoPath` 默认指向，浅/深自适应） |
 | `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 浅色模式专用纯字标 |
 | `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 暗色模式专用纯字标 |
 
-挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`；宿主无接缝时记录 `HOST_SEAM_UNAVAILABLE` 并保持装载。Web 客户端脚本（`client.js`）在替换宿主页面标题与标志的同时接管页面 `<link rel="icon">`（Favicon），并在卸载时通过还原器完整恢复原 Favicon 与标题。
+挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
+
+Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声明的三个 single 槽：
+
+| 槽 | 声明方 | 宿主传入 | 占位组件 |
+|---|---|---|---|
+| `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 苍螭主标（渐变与眼隙），`aria-hidden` |
+| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 「河洛」字标文本 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 苍螭主标，沿用宿主类名以保留几何与悬停动效 |
+
+占位规则：
+
+- 每个位经 `slots.inject` 等宿主声明该槽之后再注册；声明未到时不注册。
+- `priority` 取 `-10`，小于缺省的 `0`。single 槽按优先级升序渲染第一个，同优先级重复注册抛错；上游官方占位仍在组合里时被遮蔽，而不是让本插件激活失败。该插件附带的首页像素鲸鱼框层（点击触发的动画层）不在品牌位之列，会随它一起出现；停用 `ui-brand-official` 行是移除该层的途径。
+- 侧栏两位在一个生成器效果里成对注册，事务安装：一位冲突则两位都不占。某一位注册失败只影响该位，原因写入浏览器控制台，页面身份照常生效。
+- 主标的渐变 id 逐实例唯一，同页的侧栏、折叠栏与首页主标各引用自己的定义。
+- 品牌位不扫描、不改写宿主组件渲染出来的节点。
+
+页面身份：
+
+- `<title>` 中的宿主名换为 `河洛`。
+- `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向包内主标（SVG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
+- `rel="manifest"` 的链接指向河洛清单（`name` 与 `short_name` 为「河洛」，图标为主标）。清单不带 `start_url` 与 `scope`：`data:` 地址无法解析相对路径，省略即取当前页面。
+- `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「河洛」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
+- 客户端只观察 `<head>`；卸载时标题、各链接与各 `meta` 按原值还原。
 
 ## 6. 权限、凭据与数据
 
@@ -104,6 +135,7 @@ brand:
 |---|---|---|---|
 | 品牌资源 | 随包分发，本地读取 | 随包版本 | 回退上游默认 |
 | 用户主题选择 | 用户级设置 | 持久 | 回退 `system` |
+| 品牌位占位与页面身份 | 只存在于客户端内存，不持久 | 随插件生命周期 | 还原宿主原值 |
 | 日志 | 只记加载成功或回退，不记用户选择明细 | 30 天 | 不影响渲染 |
 
 ## 7. 流程
@@ -120,6 +152,8 @@ flowchart TD
   F --> G
 ```
 
+**品牌位**：等宿主声明该槽 → 注册占位 → 宿主渲染优先级最小的占位者；注册冲突时该位保留原占位并告警。
+
 **并发**：渲染只读配置，无共享状态。
 
 **超时**：Logo 读取失败按缺失处理，不阻塞界面。
@@ -132,6 +166,9 @@ flowchart TD
 | 主色对比度不足 | 回退默认主色 | 颜色与预期不同 | 修配置后重试 |
 | 名称超长 | 截断并省略 | 名称显示不全 | 修配置后重试 |
 | 资源路径为外链 | 拒绝加载 | 保持默认 | 改用本地资源 |
+| 品牌位尚未声明 | 不注册，等待声明 | 该位显示宿主自身回退 | 声明落地后自动注册 |
+| 品牌位注册冲突 | 该位保留原占位并告警 | 该位显示上游或宿主标识，其余位与页面身份不受影响 | 修正后重载 |
+| 宿主没有图标链接 | 补一条指向包内主标 | 标签页显示河洛图标 | — |
 
 ## 9. 可观测性
 
@@ -139,30 +176,33 @@ flowchart TD
 |---|---|---|---|
 | 品牌加载 | 结果、回退原因 | 本机日志 | 30 天 |
 | 对比度回退 | 原色、回退色（不含用户数据） | 本机日志 | 30 天 |
+| 品牌位注册失败 | 槽名、原因（不含用户数据） | 浏览器控制台 | 随页面 |
 
 ## 10. 测试矩阵
 
 | 层级 | 覆盖 | 命令 | 状态 |
 |---|---|---|---|
-| 单元 | 配置校验、对比度计算与回退、缺失回退、外链拒绝、装载接缝 | `node --test`（packages/forge-brand/test） | 16 项通过 |
-| 契约 | token 名称与上游一致 | 契约用例 | 待真实宿主 |
-| 集成 | 深浅色两种模式下渲染 | 视觉抽查 | 待真实宿主 |
-| 端到端 | 双端各完成一次启动与切换主题 | 手工 | 待真实宿主（GB） |
+| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、占位渲染、页面身份与还原 | `node --test`（packages/forge-brand/test） | 32 项通过 |
+| 渲染抽查 | 上游 SlotCore + 最小渲染器的 Chromium 夹具：浅/深两种底色下三个品牌位与 Favicon | 本机夹具 | 已通过 |
+| 契约 | 槽名、宿主传入与上游 `0.2.2-rc.5` 一致 | 对照上游包源码 | 已核对（离线） |
+| 集成 | 真实 Web 宿主（DSH `0.2.2-rc.5`，macOS 本机，已装企业包）浅/深两种主题下三个品牌位、页面身份与补丁行落地 | `dsh --profile web` + 浏览器 DOM 核对 | 已通过（macOS 本机）；桌面壳内与 Windows 端待实测 |
+| 端到端 | 桌面壳双端各完成一次启动与切换主题；浏览器安装行为 | 手工 | 待实机（GB） |
 
 ## 11. 打包、升级与回退
 
-包名 `@heluo/forge-brand`，`private: true`，仅含配置与本地资源，声明 `engines.dsh`。
+包名 `@heluo/forge-brand`，`private: true`，含配置、本地资源与 Web 客户端脚本，声明 `engines.dsh`。`@deepseek-ai/dsh-client-ui-slots` 只是测试依赖，发布清单不携带。
 
 升级：资源路径保持不变，替换文件即可；新增 token 时保留旧默认。
 
-回退：禁用本包回到上游默认外观，不影响功能与数据。
+回退：禁用本包后页面标题与图标链接回到宿主原值，品牌位回到宿主自身回退；如需恢复上游官方品牌，同时恢复 `@heluo/forge-enterprise` 补丁层中的 `ui-brand-official` 行。
 
 ## 12. 未决事项
 
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
-| 可覆盖 token 的完整清单 | 平台组（实测） | 第 5 节字段范围 |
-| Logo 在双端的解析路径 | 平台组（实测） | 资源分发方式 |
+| 桌面壳（Electron 封装）内与 Windows 端上三个品牌位、页面身份与深浅色主题的渲染取证 | 平台组（实测） | 上线前验收 |
+| 浏览器对 `data:` 形式 Web 清单的解析与安装行为 | 平台组（实测） | 浏览器直接访问时的安装身份 |
+| 主题 token 的覆盖粒度 | 平台组（实测） | 第 5 节字段范围 |
 | 是否需要按部门区分子品牌 | PMO、平台组 | 多套配置 |
 | 页脚是否需要合规声明 | 法务、安全 | `footerText` 内容 |
 
@@ -180,11 +220,12 @@ flowchart TD
 
 ## 实现与验证记录
 
-- `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端 Favicon 接管与卸载还原，以及双模式字标随包资产；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
+- `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
 - W0-2 安装包兼容性裁决（2026-12-01）：`scripts/release-delivery.mjs` 中 `APP_IDENTITY` 保持底层安装标识符稳态（`appId`、`upgradeGuid`、`productName: 'Heluo Forge Enterprise'`、`executableName: 'heluo-forge-enterprise'` 不变，确保 Windows NSIS 与 macOS `.app` 升级路径不断裂），仅将 `displayName` 及用户可见界面标题、引导页与安装说明统一升级为「河洛」。
-- 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性。
-- 未验项：可覆盖 token 清单与 Logo 双端解析路径（§12）待真实宿主实测；宿主消费面与深浅色渲染覆盖属 GB 双端联调，缺接缝时按 `HOST_SEAM_UNAVAILABLE` 降级，不影响装载。
+- 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性；同一补丁层停用上游官方品牌占位 `ui-brand-official`（[组合包设计 §5.1.5](forge-enterprise.md)）。
+- 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 32 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 12 项受控变异（去掉优先级、调高优先级、观察整个文档、共用渐变 id、更换主体路径、放弃清单、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、跳过图标类型还原、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
+- 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
 
 ## 准入核对要点
 
-**准入关注点**：token 清单实测、双端资源路径、子品牌与合规页脚。
+**准入关注点**：桌面壳内与 Windows 端上的品牌位与页面身份实测、浏览器安装行为、子品牌与合规页脚。

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.9.3 |
+| 版本 | V3.9.4 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-30 |
+| 最后更新 | 2026-12-01 |
 | 门禁 | G0 |
 | 文档层级 | L1 总体架构；字段级契约与运行手册由子文档承担（见 §12） |
 
@@ -261,7 +261,7 @@ flowchart TB
 | `@heluo/forge-gitee` | CLI 接入（工具面） | 复用 Gitee 的 `gh` 兼容 CLI，经白名单开放只读命令；不自建 MCP 或交叉编译 | bash seam、策略门禁、凭据注入、审计 |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除，2026-11-03） | 历史规则与 freeze/verify 语义仅留档；无在库实现 | 已从 enterprise 依赖、bundledDependencies 与 bin 移除；非 Host 行；已安装 profile／发布制品不动 |
 | DSH 原生插件市场 | DSH 内置 | 读取 AIHUB 索引、展示插件并调用官方 manager 安装 | `pluginMarket`、`pluginManager` |
-| `@heluo/forge-brand` | 配置 bundle | 产品名、Logo、主题 token | `brand`、`client-ui-theme` |
+| `@heluo/forge-brand` | 配置 bundle + Web 客户端插件 | 产品名、Logo、主题 token；应用内品牌位与页面身份 | `slots`（侧栏与首页品牌位）；页面 `<head>`（标题、图标链接、manifest）；主题 token 消费面待实测 |
 
 组合方式区分目标职责与实际交付：当前 enterprise patch 既有官方行 `disabled` 覆写，也以 `insert` 插入 credentials-keychain、policy、IAM、brand 四个 Host。`@heluo/forge-sdd` 已于 2026-11-03 从依赖、bundledDependencies 与 bin 移除并删除包，不属于 Host。已安装 profile 与已发布制品不动；历史兼容语义见[SDD 兼容与退役设计](../design/plugins/forge-sdd.md)。**可被关闭不等于关闭后仍保持依赖权限**：IAM、policy 和必要审计须在相关操作时满足安全依赖，缺失则拒绝；可执行性仍须按门禁取得负向验收证据。
 
