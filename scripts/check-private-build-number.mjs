@@ -33,6 +33,8 @@ const fail = (code, message) => {
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const PER_PAGE = 100;
+const MAX_PAGES = 100;
 const CORPORATE_NAME = /^heluo-forge-enterprise-(.+)-corp\.(\d+)\.tgz$/u;
 
 /**
@@ -80,14 +82,19 @@ export async function checkPrivateBuildNumber(input) {
   // `GET /releases/tags/{tag}` documents only published Releases, so a draft for
   // this tag answers 404 there. The list is the source that includes drafts.
   let release;
-  for (let page = 1; page <= 100 && release === undefined; page += 1) {
-    const response = await fetchImpl(`${apiBase}/repos/${input.repo}/releases?per_page=100&page=${page}`, { headers });
+  let exhausted = false;
+  for (let page = 1; page <= MAX_PAGES && release === undefined; page += 1) {
+    const response = await fetchImpl(`${apiBase}/repos/${input.repo}/releases?per_page=${PER_PAGE}&page=${page}`, { headers });
     if (response.status !== 200) fail('RELEASE_READ_FAILED', `listing Releases answered HTTP ${response.status}`);
     const list = JSON.parse(await response.text());
     if (!Array.isArray(list)) fail('RELEASE_READ_FAILED', 'listing Releases answered 200 without an array');
     release = list.find((item) => item?.tag_name === input.tag);
-    if (list.length < 100) break;
+    if (list.length < PER_PAGE) break;
+    // The cap was hit with a full page: the tag may be further down, so "no
+    // draft" would be a guess. Refusing to build is the safe answer.
+    if (page === MAX_PAGES) exhausted = true;
   }
+  if (release === undefined && exhausted) fail('RELEASE_READ_FAILED', `listing Releases did not finish within ${MAX_PAGES} pages`);
   // No Release for this tag yet: nothing to be behind.
   if (release === undefined) return { existing: 0, behind: false };
   const existing = buildNumberIn(release.assets, input.tag);

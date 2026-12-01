@@ -50,6 +50,28 @@ test('a draft is found through the list, which the tags endpoint would not retur
   assert.equal(calls[0].includes('/releases?per_page=100'), true);
 });
 
+test('running out of pages is a failure, not "no draft"', async () => {
+  // Every page is full and the tag never shows up: the tag could be page 101, so
+  // treating the empty result as "nothing to be behind" would be a guess.
+  const fetchImpl = async () => reply(200, Array.from({ length: 100 }, (_, index) => ({ tag_name: `v0.0.${index}`, assets: [] })));
+  await rejects(
+    checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl }),
+    'RELEASE_READ_FAILED',
+    /did not finish within 100 pages/u,
+  );
+});
+
+test('a short page ends the listing', async () => {
+  let pages = 0;
+  const fetchImpl = async () => {
+    pages += 1;
+    return reply(200, [{ tag_name: 'v0.0.1', assets: [] }]);
+  };
+  const result = await checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  assert.deepEqual(result, { existing: 0, behind: false });
+  assert.equal(pages, 1);
+});
+
 test('a Release for another tag is not this tag\'s floor', async () => {
   const result = await checkPrivateBuildNumber({
     tag: 'v1.2.3',
