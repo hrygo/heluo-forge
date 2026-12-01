@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import {
   RetentionError,
+  assetSignature,
   exitCodeFor,
   isThrottled,
   parseArguments,
@@ -446,6 +447,43 @@ test('repointing the commit during the run stops the delete', async (t) => {
   assert.deepEqual(state.deleted, []);
   assert.match(receipt.failed[0].reason, /notes changed since the listing/u);
   assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a throttled read stops the run without spending the re-check', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let lists = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    // The re-read of the second candidate hits the limit.
+    if (method === 'GET' && /\/releases\/7$/u.test(new URL(String(url)).pathname)) {
+      return { status: 429, headers: { get: () => null }, text: async () => '{"message":"rate limited"}' };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.throttled, true);
+  assert.match(receipt.failed[0].reason, /throttled/u);
+  // preview + apply listing; the cool-down gets no further request.
+  assert.equal(lists, 2);
+});
+
+test('an asset label change is part of the plan', () => {
+  const one = assetSignature([{ id: 1, name: 'a.tgz', size: 10, label: undefined }]);
+  const two = assetSignature([{ id: 1, name: 'a.tgz', size: 10, label: 'enterprise plugin' }]);
+  assert.notEqual(one, two);
 });
 
 test('a draft marked as a prerelease is not the draft that was planned', async (t) => {

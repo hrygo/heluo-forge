@@ -69,15 +69,18 @@ import { GITHUB_API } from './upload-draft-release.mjs';
 import { stableJson } from './lib/release-support.mjs';
 
 export class RetentionError extends Error {
-  constructor(code, message) {
+  constructor(code, message, { throttled = false } = {}) {
     super(message);
     this.name = 'RetentionError';
     this.code = code;
+    // A read that hit the limit is a throttle like any other: the run must not go
+    // on to spend requests in the cool-down.
+    this.throttled = throttled === true;
   }
 }
 
-const fail = (code, message) => {
-  throw new RetentionError(code, message);
+const fail = (code, message, extra) => {
+  throw new RetentionError(code, message, extra);
 };
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
@@ -269,7 +272,7 @@ export function metaSignature(release) {
 
 export function assetSignature(assets) {
   return (Array.isArray(assets) ? assets : [])
-    .map((asset) => `${asset?.id ?? ''}:${asset?.name ?? ''}:${asset?.size ?? ''}`)
+    .map((asset) => `${asset?.id ?? ''}:${asset?.name ?? ''}:${asset?.size ?? ''}:${asset?.label ?? ''}`)
     .sort()
     .join('|');
 }
@@ -302,6 +305,7 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     const all = [];
     for (let page = 1; page <= 100; page += 1) {
       const result = await call('GET', `${api('/releases')}?per_page=100&page=${page}`);
+      if (isThrottled(result)) fail('RELEASE_LIST_FAILED', `listing Releases was throttled (HTTP ${result.status})`, { throttled: true });
       if (result.status !== 200) fail('RELEASE_LIST_FAILED', `listing Releases answered HTTP ${result.status}`);
       // A proxy error page arrives as 200 with HTML. Reading it as an empty page
       // would report "nothing to prune" and, on `--apply`, delete from a partial list.
@@ -320,6 +324,7 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     // 404 is the only answer that means "gone". A 429/503 must not be reported as
     // "the Release disappeared": that would hide the outage and skip the item.
     if (result.status === 404) return undefined;
+    if (isThrottled(result)) fail('RELEASE_READ_FAILED', `reading Release ${id} was throttled (HTTP ${result.status})`, { throttled: true });
     fail('RELEASE_READ_FAILED', `reading Release ${id} answered HTTP ${result.status}`);
   }
 
@@ -475,6 +480,7 @@ export async function pruneDraftReleases(input) {
     } catch (error) {
       // A request that dies mid-run must not swallow the deletions already done:
       // the receipt is the record, so the failure joins it and the run ends.
+      if (error instanceof RetentionError && error.throttled === true) receipt.throttled = true;
       const reason = error instanceof RetentionError
         ? `${error.code}: ${SAFE_TEXT(error.message)}`
         : `request failed (${SAFE_TEXT(error?.name ?? 'Error')})`;
