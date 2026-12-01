@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   RetentionError,
   exitCodeFor,
+  isThrottled,
   parseArguments,
   planFingerprint,
   pruneDraftReleases,
@@ -399,6 +400,25 @@ test('the preview says why a numbered draft is kept', async () => {
   assert.match(chunks.join(''), /保留 v0\.0\.8（携带构建号 2/u);
 });
 
+test('the library receipt does not carry the release prose', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z', name: 'Nightly', body: 'internal notes for v0.0.9' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', name: 'Older', body: 'internal notes for v0.0.8' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+  const serialized = JSON.stringify(dry);
+  assert.equal(serialized.includes('internal notes'), false);
+  assert.equal(serialized.includes('Nightly'), false);
+  // The plan still knows what it is about.
+  assert.deepEqual(dry.kept.map((item) => item.tag_name), ['v0.0.9']);
+  assert.deepEqual(dry.removed.map((item) => item.tag_name), ['v0.0.8']);
+  assert.equal(dry.removed[0].assets.length, 0);
+});
+
 test('notes rewritten after the preview are not deleted by the old plan', async (t) => {
   const state = {
     releases: [
@@ -568,6 +588,48 @@ test('a gateway error on the delete is unknown, and the run stops there', async 
   // Not one more DELETE was sent after the unknown outcome.
   assert.equal(deletes, 1);
   assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a throttling 403 stops the run instead of deleting on', async (t) => {
+  // GitHub reports the secondary rate limit as 403 with `Retry-After`. Treating it
+  // as a plain refusal would keep sending DELETEs into the cool-down.
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'DELETE') {
+      deletes += 1;
+      return {
+        status: 403,
+        headers: { get: (name) => (String(name).toLowerCase() === 'retry-after' ? '60' : null) },
+        text: async () => '{"message":"You have exceeded a secondary rate limit"}',
+      };
+    }
+    return original(url, init);
+  };
+
+  const receipt = await applyPlan({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  assert.equal(deletes, 1);
+  assert.deepEqual(receipt.failed, []);
+  assert.deepEqual(receipt.unknown.map((item) => item.tag), ['v0.0.8']);
+  assert.match(receipt.unknown[0].reason, /throttled/u);
+  assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('throttling is read from the message and the quota header too', () => {
+  assert.equal(isThrottled({ status: 403, data: { message: 'API rate limit exceeded' } }), true);
+  assert.equal(isThrottled({ status: 403, data: {}, remaining: '0' }), true);
+  assert.equal(isThrottled({ status: 429, data: {} }), true);
+  assert.equal(isThrottled({ status: 403, data: { message: 'Resource not accessible by integration' } }), false);
+  assert.equal(isThrottled({ status: 404, data: {} }), false);
 });
 
 test('a 403 on the delete stays a refusal', async (t) => {

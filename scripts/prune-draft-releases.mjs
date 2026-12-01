@@ -18,6 +18,10 @@
  *     and sends no write request at all.
  *   - A delete whose answer never arrived is reported as unknown, not as "not
  *     deleted": the server may have carried it out.
+ *   - A 403 carrying `Retry-After`, an exhausted quota, or rate-limit wording is a
+ *     throttle, not a refusal: the run stops instead of deleting on into the
+ *     cool-down.
+ *   - The receipt carries ids, tags and asset names — never the release notes.
  *   - The plan covers what a draft says as well as what it holds: `name` and
  *     `body` enter the fingerprint as a digest (never the text itself), so notes
  *     rewritten after the preview make the plan stale instead of being deleted.
@@ -200,6 +204,42 @@ export function buildNumberInRelease(release) {
 }
 
 /**
+ * The fields a receipt may carry about a draft. `name` and `body` are the
+ * maintainer's words: they take part in the fingerprint as a digest, but the
+ * receipt is not a place to republish them.
+ *
+ * @param {{id: number, tag_name?: string, created_at?: string, draft?: boolean, published_at?: string|null, assets?: Array<{id?: number, name?: string, size?: number}>}} release
+ * @returns {object}
+ */
+export function redactRelease(release) {
+  return {
+    id: release?.id,
+    tag_name: release?.tag_name,
+    created_at: release?.created_at,
+    draft: release?.draft === true,
+    published_at: release?.published_at ?? null,
+    assets: (Array.isArray(release?.assets) ? release.assets : []).map((asset) => ({ id: asset?.id, name: asset?.name, size: asset?.size })),
+  };
+}
+
+/**
+ * Whether a failed call is a throttle rather than a refusal: GitHub answers the
+ * secondary rate limit with 403 (and the primary one with 429), usually with a
+ * `Retry-After` or an exhausted quota header, and says so in the message.
+ *
+ * @param {{status: number, data?: unknown, retryAfter?: string|null, remaining?: string|null}} result
+ * @returns {boolean}
+ */
+export function isThrottled(result) {
+  if (result?.status === 429) return true;
+  if (result?.status !== 403) return false;
+  if (result.retryAfter !== null && result.retryAfter !== undefined) return true;
+  if (result.remaining === '0') return true;
+  const message = typeof result.data?.message === 'string' ? result.data.message : '';
+  return /rate limit|abuse detection/iu.test(message);
+}
+
+/**
  * What a draft carried when the plan was made. A build that re-runs the same tag
  * uploads a new employee package, or replaces one in place: the Release stays a
  * draft and `published_at` stays empty, so the asset set is the only signal that
@@ -240,6 +280,8 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
         'x-github-api-version': '2022-11-28',
       },
     });
+    const headers = response.headers?.get;
+    const header = (name) => (typeof headers === 'function' ? headers.call(response.headers, name) : undefined);
     const text = await response.text();
     let data;
     try {
@@ -247,7 +289,7 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     } catch {
       data = { message: SAFE_TEXT(text).slice(0, 200) };
     }
-    return { status: response.status, data };
+    return { status: response.status, data, retryAfter: header('retry-after'), remaining: header('x-ratelimit-remaining') };
   }
 
   async function listReleases() {
@@ -281,6 +323,10 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     // error (504 after the delete already happened, 502, 5xx) means the outcome
     // is unknown, and calling that "refused" would misreport it as still there.
     if (result.status === 204) return 'deleted';
+    // 403 is also how GitHub says "you are being throttled": deleting on into the
+    // cool-down would extend it. `Retry-After`, an exhausted quota, or the wording
+    // of the message separate that from a permission refusal.
+    if (isThrottled(result)) return `throttled: HTTP ${result.status}${result.retryAfter === null || result.retryAfter === undefined ? '' : ` (retry after ${SAFE_TEXT(String(result.retryAfter))}s)`}`;
     if ([403, 404, 422].includes(result.status)) return 'refused';
     return `unknown: HTTP ${result.status}`;
   }
@@ -325,7 +371,18 @@ export async function pruneDraftReleases(input) {
   const plannedMeta = new Map(removed.map((release) => [release.id, metaSignature(release)]));
   const fingerprint = planFingerprint({ repo: input.repo, keep, removed });
   const keptNumbers = preserved.map((release) => ({ id: release.id, tag: release.tag_name, build: buildNumberInRelease(release) }));
-  const receipt = { kept, removed, preserved: keptNumbers, fingerprint, deleted: [], failed: [], unknown: [], totalBytes };
+  // The receipt is a report, not a copy of the drafts: `name` and `body` are the
+  // maintainer's text and must not travel with it.
+  const receipt = {
+    kept: kept.map(redactRelease),
+    removed: removed.map(redactRelease),
+    preserved: keptNumbers,
+    fingerprint,
+    deleted: [],
+    failed: [],
+    unknown: [],
+    totalBytes,
+  };
   if (input.apply !== true) return receipt;
   // The confirmation is the fingerprint: a new draft shifts the keep boundary, so
   // the set the operator approved is not the set this run would delete. Enforced
@@ -395,7 +452,13 @@ export async function pruneDraftReleases(input) {
       }
       if (deleted === 'deleted') receipt.deleted.push({ id: release.id, tag: release.tag_name });
       else if (deleted === 'refused') receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
-      else {
+      else if (deleted.startsWith('throttled')) {
+        // Deleting on into the cool-down extends it, and the outcome of this one
+        // is unknown: stop the run rather than retry.
+        receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the request was throttled; the outcome is unknown (${deleted.replace('throttled: ', '')})` });
+        receipt.aborted = true;
+        break;
+      } else {
         receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the outcome is unknown (${deleted})` });
         receipt.aborted = true;
         break;
