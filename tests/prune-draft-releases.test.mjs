@@ -557,6 +557,65 @@ test('a 403 with no readable body is unknown, not a refusal', async (t) => {
   assert.equal(lists, 2);
 });
 
+test('an ambiguous 403 also skips the re-check', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let lists = 0;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    if (method === 'DELETE') {
+      deletes += 1;
+      if (deletes === 2) {
+        return { status: 403, headers: { get: () => null }, text: async () => { throw new Error('connection reset'); } };
+      }
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  assert.equal(receipt.throttled, true);
+  // preview + apply listing; the cool-down gets nothing more.
+  assert.equal(lists, 2);
+});
+
+test('a proxy error page on the re-read stops the run before any delete', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'DELETE') deletes += 1;
+    if (method === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      return { status: 200, headers: { get: () => ({ 'content-type': 'text/html' }) }, text: async () => '<html><body>proxy error</body></html>' };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.equal(deletes, 0);
+  assert.match(receipt.failed[0].reason, /without a Release body/u);
+});
+
 test('a 200 whose body never arrived is a read failure, not a vanished draft', async (t) => {
   const state = {
     releases: [

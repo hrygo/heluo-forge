@@ -333,7 +333,14 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     if (result.status === 200 && (result.bodyLost === true || result.data === undefined)) {
       fail('RELEASE_READ_FAILED', `reading Release ${id} returned 200 without a readable body`);
     }
-    if (result.status === 200) return result.data;
+    if (result.status === 200) {
+      // A proxy error page arrives as 200 with HTML: without the fields every
+      // caller reads, it is a failed read, not a Release that lost its draft flag.
+      if (typeof result.data?.draft !== 'boolean') {
+        fail('RELEASE_READ_FAILED', `reading Release ${id} answered 200 without a Release body`);
+      }
+      return result.data;
+    }
     // 404 is the only answer that means "gone". A 429/503 must not be reported as
     // "the Release disappeared": that would hide the outage and skip the item.
     if (result.status === 404) return undefined;
@@ -479,7 +486,13 @@ export async function pruneDraftReleases(input) {
       }
       if (deleted === 'deleted') receipt.deleted.push({ id: release.id, tag: release.tag_name });
       else if (deleted === 'refused') receipt.failed.push({ id: release.id, tag: release.tag_name, reason: 'delete was refused' });
-      else if (deleted.startsWith('throttled')) {
+      else if (deleted.includes('it may have been a throttle')) {
+        // Unknown and possibly throttled: stop, and do not spend the re-check.
+        receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the outcome is unknown (${deleted.replace('unknown: ', '')})` });
+        receipt.aborted = true;
+        receipt.throttled = true;
+        break;
+      } else if (deleted.startsWith('throttled')) {
         // Deleting on into the cool-down extends it, and the outcome of this one
         // is unknown: stop the run rather than retry.
         receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the request was throttled; the outcome is unknown (${deleted.replace('throttled: ', '')})` });
