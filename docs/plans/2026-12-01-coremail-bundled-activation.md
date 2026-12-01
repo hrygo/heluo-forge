@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.7 |
+| 版本 | V0.3.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -41,7 +41,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 
 | 任务 | 新增文件 | 修改文件和负责的接口 |
 | --- | --- | --- |
-| F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业回读实物并生成回执，上传器核验同作业回执和实际字节。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口。 |
+| F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/verify-public-draft-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业封存实物，上传器核验回执与字节，最终作业只读核对整份草稿。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口。 |
 | S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个隔离 profile，回读受限 Agent 工具、Host 资源、Client 图及同一 Chromium 页面的 effect，验证动态启停、撤回与补偿。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
@@ -59,6 +59,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] `node --test tests/upload-draft-release.test.mjs tests/check-repo.test.mjs` 和 `pnpm check:repo` 通过。受信回执及闭包回归观察到修复前失败、修复后通过。
 - [x] 在隔离构建中回读实际员工 ZIP 和由其提取的两个插件 tgz。同尺寸替换在员工上传前及独立插件提取前被拒绝。草稿 API 使用内存夹具。
 - [x] 草稿回读在清理旧插件前和作业结束前核对资产身份、大小和 SHA-256。内存夹具验证同尺寸摘要不符及缺失摘要均触发 `ASSET_MISMATCH`。
+- [x] 六个上传作业成功后，最终作业核对同一草稿的全量资产。夹具覆盖七件及含可选研发扩展的八件批次，拒绝缺件、残留、被替换的附件、跨运行回执和已发布 Release。仓库检查约束依赖、回执映射和必执行的核验命令。
 - [x] 以同一锁定 DSH 完成 macOS arm64 DMG 和 Linux x64／arm64 DEB 的实际封存回读。macOS DMG 的内置 DSH 通过双 profile Chromium 样机。
 - [x] 在 `windows-2025` 以合成配置完成实际 Windows x64 NSIS 和目录 ZIP 封存回读。手动演练作业只读，运行的 Actions Artifact 计数为 0。
 - [ ] 补齐正式目标 runner 的 tag 草稿发布取证，通过后按 S1 导入真实组件。

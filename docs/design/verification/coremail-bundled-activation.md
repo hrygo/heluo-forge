@@ -14,6 +14,8 @@
 
 草稿上传完成后，上传器在清理旧插件前和作业结束前对照封存快照验证资产名称、上传 ID、字节数与 GitHub 返回的 SHA-256。摘要缺失或不一致触发 `ASSET_MISMATCH`。内存夹具保留同一名称、ID 与大小，分别注入首轮摘要不符和最终回读缺失，两例均被拒绝。2026-12-01 的 GitHub 只读检查覆盖 5 个现有草稿的 23 项已上传资产，每项都具备 SHA-256 字段。
 
+最终作业通过六个成功作业的输出读取挂载回执。回执绑定同一源提交、运行与草稿 ID，并列出各资产的 ID、名称、大小和摘要。最终作业解析远端 tag，回读草稿状态和全量资产列表。内存 GitHub 夹具从实际上传入口获取回执，七件与八件成功路径均通过。残留、缺件、ID 或摘要变化、未上传完成、跨运行回执和提前发布均失败。最终作业在成功与失败路径只使用 GET，残留附件名称留在草稿中供维护者检查。2026-12-01 在一个八件历史草稿上实测独立资产列表回读，ID 和摘要与 GitHub 的草稿详情一致。
+
 ```sh
 node --test tests/upload-draft-release.test.mjs tests/extract-plugin-assets.test.mjs tests/check-repo.test.mjs tests/public-release-seal.test.mjs tests/stage-desktop-payload.test.mjs
 pnpm check:repo
