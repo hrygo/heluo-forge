@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.10 |
+| 版本 | V0.3.11 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -35,14 +35,14 @@ S0 不以关闭双方整单为前提。真实邮箱、原生设备与生产放�
 
 公开 Forge Issue 回填目标、版本、阶段、结果和受控证据编号。上游私有工单引用 Forge 工作项并提供实际交付位置。真实端点、签名材料、制品下载地址和摘要、原始日志及回执留在受控记录。
 
-Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。锁定 DSH 双 profile 的同页启停、重新授予后拒绝旧引用和失败补偿已从官方 CLI 和实际 DMG 内置宿主复跑。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
+Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。官方 CLI 和实际 DMG 内置宿主均通过锁定 DSH 样机，覆盖同页启停、旧引用拒绝、失败补偿以及同一 DSH home 中两端共享后逐端撤回。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
 
 ## 2. 文件与接口所有权
 
 | 任务 | 新增文件 | 修改文件和负责的接口 |
 | --- | --- | --- |
 | F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/verify-public-draft-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业封存实物，上传器核验回执与字节，最终作业只读核对整份草稿。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口。 |
-| S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个隔离 profile，回读受限 Agent 工具、Host 资源、Client 图及同一 Chromium 页面的 effect，验证两次启停、旧引用撤回及部分挂载失败补偿。 |
+| S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个测试 profile 回读受限 Agent 工具、Host 资源、Client 图及 Chromium effect。并行模式验证撤回一端后另一端继续使用共享合成服务，最后释放时观察该进程退出。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
 | F3 本机准备 | — | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{first-run,main,shell}.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/bundle-install-rehearsal.test.mjs`、`services/forge-desktop/test/{first-run,shell}.test.mjs`。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
@@ -98,6 +98,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 
 ### F4 会话装配、补偿与升级
 
+- [x] 在同一隔离 DSH home 内并行运行 `web` 和 `heluo-desktop`。两端同时持有一个合成服务进程，撤回一端时核对旧访问拒绝和另一端同页可用，最后一端释放时核对进程退出。官方 CLI 和实际 DMG 内置宿主均已复跑。
 - [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。

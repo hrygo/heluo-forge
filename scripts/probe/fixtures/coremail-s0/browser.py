@@ -32,7 +32,10 @@ def wait_on_page(page, predicate):
 
 
 def main():
-    chromium, checkpoints = sys.argv[1:]
+    chromium, checkpoints, *options = sys.argv[1:]
+    phases = PHASES
+    if options == ["--peer-withdrawal"]:
+        phases = PHASES[:2] + (("peer-withdrawn", "active", [None]),) + PHASES[2:]
     checkpoints = Path(checkpoints)
     url = urlsplit(sys.stdin.readline().strip())
     if url.scheme != "http" or url.hostname != "127.0.0.1" or url.port is None:
@@ -80,7 +83,7 @@ def main():
                 wait_on_page(page, lambda: saw_stream)
                 document_start = page.evaluate("performance.timeOrigin")
                 evidence = []
-                for phase, attribute, changes in PHASES:
+                for phase, attribute, changes in phases:
                     stage = f"{phase}-checkpoint"
                     ready = checkpoints / f"{phase}.ready"
                     wait_on_page(page, ready.is_file)

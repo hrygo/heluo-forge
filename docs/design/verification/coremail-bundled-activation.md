@@ -93,6 +93,23 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --chromium "$CHROMIUM
 - 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式均通过上表判据。首次查询包内 DSH 版本实测约 10.4 秒，样机将该查询的上限设为 30 秒。
 - 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。
 
+### 双 profile 并行撤回
+
+`--shared` 在同一临时 DSH home 中启动 `web` 和 `heluo-desktop` 的两个锁定 DSH 进程。两端分别持有一份合成授予。样机以真实子进程 PID 核对两端所用的回环合成服务。阶段闸门等到两端的工具和资源完成装载后才开始撤回。
+
+| 阶段 | 实测 |
+| --- | --- |
+| 两端均启用 | 两端的 DSH 资源和受限 Agent 工具均可用，合成服务对两份持有权均返回 200，所读 PID 与实际子进程一致。 |
+| 撤回 `web` | `web` 捕获的旧工具句柄被拒，旧 DSH 资源请求返回 404，旧授予直接请求合成服务返回 403。`heluo-desktop` 仍用同一进程访问服务，工具、资源和 Client 图可用，原 Chromium 页面保有该组件的 effect。 |
+| 撤回 `heluo-desktop` | Desktop 旧工具、资源和 Client effect 均撤回。共享进程退出码为 0，随后连接失败。两个 DSH 进程继续各自验证重新授予与失败补偿，profile 的配置文件摘要保持一致。 |
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "$CHROMIUM"
+```
+
+2026-12-01 在 macOS arm64 上，官方 CLI 的 Host 模式耗时约 5.6 秒，Chromium 模式约 6.1 秒。实际 DMG 只读挂载后，内置宿主的并行 Chromium 模式约 25.5 秒。隔离变异覆盖提前停服、已撤授予仍可访问、最后释放后进程仍存活，以及跳过存续端校验，四项均触发预期失败。真实组件的共享持有权和崩溃回收按 S2 验收。
+
 ## F3 桌面核心首启
 
 2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。两种合成故障分别替换组件运行时文件和移除该文件。
@@ -110,5 +127,7 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 ```
 
 在隔离副本恢复首启全量读取、扩大匹配前缀、移除主插件位置校验、让完整校验默认延后组件读取，各自触发对应回归失败。
+
+锁定 DSH `0.2.2-rc.5` 的离线安装演练在 `sdk`、`web` 上通过安装、升级、卸载与回退，四项测试通过，耗时约 20.6 秒。
 
 Coremail 独立后台准备、挂起时取消、运行时预检和真实组件签名仍需分别取证。

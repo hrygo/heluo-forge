@@ -5,21 +5,23 @@ import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EXPECTED_FAILURE, GRANT_HEADER, ROUTE, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
+import { requestService } from './shared-service.mjs';
 
 export const name = 'forge-coremail-s0-observer';
 export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'tools', 'webServer'];
 
-async function waitForBrowser(phase) {
-  const directory = process.env.FORGE_COREMAIL_S0_BROWSER_PHASES;
+async function checkpoint(directory, phase, timeout, observer) {
   if (!directory) return;
-  const checkpoint = join(directory, phase);
-  await writeFile(`${checkpoint}.ready`, '');
-  const deadline = Date.now() + 12_000;
-  while (!existsSync(`${checkpoint}.ack`) && Date.now() < deadline) await sleep(20);
-  assert.ok(existsSync(`${checkpoint}.ack`), `Chromium did not finish ${phase}`);
+  const path = join(directory, phase);
+  await writeFile(`${path}.ready`, '');
+  const deadline = Date.now() + timeout;
+  while (!existsSync(`${path}.ack`) && Date.now() < deadline) await sleep(20);
+  assert.ok(existsSync(`${path}.ack`), `${observer} did not finish ${phase}`);
 }
 
 async function exercise(ctx) {
+  const browserPhases = process.env.FORGE_COREMAIL_S0_BROWSER_PHASES;
+  const shared = JSON.parse(process.env.FORGE_COREMAIL_S0_SHARED ?? 'null');
   const owner = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
   const other = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
   const released = [];
@@ -58,7 +60,18 @@ async function exercise(ctx) {
       [active ? 200 : 404, active, active, active]);
     if (active) assert.equal(await response.text(), VALUE);
     phases.push(facts);
-    await waitForBrowser(phase);
+    await checkpoint(browserPhases, phase, 12_000, 'Chromium');
+  }
+
+  async function changeLease(method) {
+    const response = await requestService(shared, method);
+    assert.equal(response.status, 204, 'synthetic lease update failed');
+  }
+
+  async function readSharedValue() {
+    const response = await requestService(shared);
+    assert.equal(response.status, 200, 'synthetic service rejected its current holder');
+    return response.text();
   }
 
   async function settle(fiber, expected) {
@@ -99,21 +112,31 @@ async function exercise(ctx) {
     assert.equal(role, 'workspace-write');
     assert.equal(await disabled(), true);
     await observe('inert');
-    const grant = prepare(owner.agent);
+    const grant = prepare(owner.agent, { readValue: shared ? readSharedValue : undefined });
     const oldRequest = requestFor(grant);
     let oldTool;
-    await cycle('withdrawn', grant, async (fiber) => {
-      await settle(fiber, true);
-      oldTool = ctx.tools.get(TOOL, owner.agent);
-      assert.ok(oldTool, 'the original tool was not registered');
-      assert.equal(await executeCaptured(oldTool), VALUE);
-      await observe('enabled', oldRequest);
-      assert.equal(await dispatch(other.agent), false);
-    });
+    if (shared) await changeLease('PUT');
+    try {
+      await cycle('withdrawn', grant, async (fiber) => {
+        await settle(fiber, true);
+        oldTool = ctx.tools.get(TOOL, owner.agent);
+        assert.ok(oldTool, 'the original tool was not registered');
+        assert.equal(await executeCaptured(oldTool), VALUE);
+        await observe('enabled', oldRequest);
+        assert.equal(await dispatch(other.agent), false);
+        if (shared) {
+          await checkpoint(shared.checkpoints, 'mounted', 30_000, 'shared service driver');
+          if (shared.verifySurvivor) await observe('peer-withdrawn', oldRequest);
+        }
+      });
+    } finally {
+      if (shared) await changeLease('DELETE');
+    }
     const assertOldToolRejected = () => assert.rejects(async () => executeCaptured(oldTool), /synthetic grant unavailable/u);
     await assertOldToolRejected();
     assert.equal((await readResource(oldRequest)).status, 404, 'withdrawn request route was still registered');
     await observe('withdrawn');
+    await checkpoint(shared?.checkpoints, 'withdrawn', 30_000, 'shared service driver');
 
     const replacement = prepare(owner.agent);
     let supersededResourceStatus;
@@ -124,11 +147,11 @@ async function exercise(ctx) {
       assert.equal(supersededResourceStatus, 403, 'superseded request reached the replacement grant');
       await observe('reenabled', requestFor(replacement));
     });
-    assert.equal(grant.calls, 2);
+    assert.equal(grant.calls, shared?.verifySurvivor ? 3 : 2);
     assert.equal(replacement.calls, 1);
     await observe('withdrawn-again');
 
-    const partial = prepare(owner.agent, true);
+    const partial = prepare(owner.agent, { failAfterResource: true });
     await assert.rejects(cycle('compensated', partial, () => assert.fail('the synthetic attachment should fail')),
       { message: EXPECTED_FAILURE });
     await observe('compensated');

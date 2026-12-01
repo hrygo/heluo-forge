@@ -1,7 +1,8 @@
 /** Run the synthetic lifecycle fixture through the repository's locked DSH. */
 import assert from 'node:assert/strict';
-import { execFile, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { execFile, fork, spawn, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -9,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { findLaunchUrl } from '../../services/forge-desktop/src/launch-url.mjs';
+import { INSTANCE_HEADER, requestService } from './fixtures/coremail-s0/shared-service.mjs';
 
 const fixture = new URL('./fixtures/coremail-s0/', import.meta.url);
 const pin = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8').trim();
@@ -40,9 +42,43 @@ function profileFiles(root) {
     createHash('sha256').update(readFileSync(join(root, name))).digest('hex'));
 }
 
-async function probeBrowser(chromium, address, phaseDir, env) {
-  const browserResult = exec('python3', [fileURLToPath(new URL('browser.py', fixture)), chromium, phaseDir], {
-    env, timeout: 38_000, windowsHide: true,
+async function withDeadline(promise, timeout, message) {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([
+      promise,
+      sleep(timeout, undefined, { signal: timer.signal }).then(() => assert.fail(message)),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
+
+function observeExit(child) {
+  return new Promise((done) => {
+    child.once('error', () => done({ spawnFailure: true }));
+    child.once('exit', (code, signal) => done({ code, signal }));
+  });
+}
+
+async function stopChild(child, exited) {
+  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  const grace = new AbortController();
+  try {
+    if (await Promise.race([exited.then(() => false), sleep(2_500, true, { signal: grace.signal })])) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+  } finally {
+    grace.abort();
+  }
+}
+
+async function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) {
+  const driver = fileURLToPath(new URL('browser.py', fixture));
+  const flags = verifySurvivor ? ['--peer-withdrawal'] : [];
+  const browserResult = exec('python3', [driver, chromium, phaseDir, ...flags], {
+    env, signal, timeout: 38_000, windowsHide: true,
   });
   browserResult.child.stdin.on('error', () => {}); // The driver may exit before it reads the address.
   browserResult.child.stdin.end(`${address.href}\n`);
@@ -55,7 +91,7 @@ async function probeBrowser(chromium, address, phaseDir, env) {
   }
 }
 
-async function probeProfile(launcher, home, profile, chromium) {
+function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, shared } = {}) {
   const cwd = join(home, 'workspace');
   mkdirSync(cwd, { recursive: true });
   const resultFile = join(home, 'result.json');
@@ -63,7 +99,7 @@ async function probeProfile(launcher, home, profile, chromium) {
   const phaseDir = chromium === undefined ? undefined : join(home, 'browser-phases');
   if (phaseDir) mkdirSync(phaseDir);
   const env = {
-    ...environment(home),
+    ...environment(runtimeHome),
     FORGE_COREMAIL_S0_RESULT: resultFile,
     FORGE_COREMAIL_S0_DISABLED_MARKER: disabledMarker,
     FORGE_COREMAIL_S0_BROWSER_PHASES: phaseDir,
@@ -72,6 +108,11 @@ async function probeProfile(launcher, home, profile, chromium) {
   const setup = spawnSync(launcher, [...profileArgs, '--dump-config'], { cwd, env, stdio: 'ignore', timeout: 15_000 });
   assert.equal(setup.status, 0, `could not initialize ${profile}`);
   const root = join(env.DSH_HOME, 'profiles', profile);
+  return { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared };
+}
+
+async function probeProfile(launcher, setup, chromium, signal) {
+  const { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared } = setup;
   const nativePatch = join(root, 'cordis.patch.yml');
   const initialPatch = readFileSync(nativePatch, 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n').trim();
   const row = '- insert:\n    - id: forge-coremail-s0-native-disabled\n' +
@@ -83,12 +124,11 @@ async function probeProfile(launcher, home, profile, chromium) {
     `      name: ${JSON.stringify(new URL('observer.mjs', fixture).href)}\n`);
   const before = profileFiles(root);
   const daemon = spawn(launcher, ['--profile', profile, '--patch', overlay, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
-    cwd, env, stdio: ['ignore', chromium === undefined ? 'ignore' : 'pipe', 'ignore'],
+    cwd,
+    env: { ...env, FORGE_COREMAIL_S0_SHARED: shared === undefined ? undefined : JSON.stringify(shared) },
+    stdio: ['ignore', chromium === undefined ? 'ignore' : 'pipe', 'ignore'],
   });
-  const exited = new Promise((done) => {
-    daemon.once('error', done);
-    daemon.once('exit', done);
-  });
+  const exited = observeExit(daemon);
   let browser;
   try {
     if (chromium !== undefined) {
@@ -105,24 +145,15 @@ async function probeProfile(launcher, home, profile, chromium) {
         }
       });
       const launchDeadline = Date.now() + 12_000;
-      while (!address && daemon.exitCode === null && Date.now() < launchDeadline) await sleep(25);
+      while (!address && daemon.exitCode === null && Date.now() < launchDeadline) await sleep(25, undefined, { signal });
       assert.ok(address, `${profile} did not announce its loopback browser URL`);
-      browser = await probeBrowser(chromium, address, phaseDir, env);
+      browser = await probeBrowser(chromium, address, phaseDir, env, signal, shared?.verifySurvivor);
     }
-    const deadline = Date.now() + 15_000;
-    while (!existsSync(resultFile) && daemon.exitCode === null && Date.now() < deadline) await sleep(60);
+    const deadline = Date.now() + (signal ? 45_000 : 15_000);
+    while (!existsSync(resultFile) && daemon.exitCode === null && Date.now() < deadline) await sleep(60, undefined, { signal });
     assert.ok(existsSync(resultFile), `${profile} did not produce a probe result`);
   } finally {
-    if (daemon.pid !== undefined) daemon.kill('SIGTERM');
-    const grace = new AbortController();
-    try {
-      if (await Promise.race([exited.then(() => false), sleep(2_500, true, { signal: grace.signal })])) {
-        daemon.kill('SIGKILL');
-        await exited;
-      }
-    } finally {
-      grace.abort();
-    }
+    await stopChild(daemon, exited);
   }
   const result = JSON.parse(readFileSync(resultFile, 'utf8'));
   assert.equal(result.ok, true, result.error);
@@ -137,10 +168,79 @@ async function probeProfile(launcher, home, profile, chromium) {
   };
 }
 
+async function probeSharedProfiles(launcher, temp, chromium) {
+  const service = fork(new URL('shared-service.mjs', fixture), [], { env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const exited = observeExit(service);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const tasks = [];
+  try {
+    const tickets = profiles.map(() => randomUUID());
+    const ready = Promise.race([
+      once(service, 'message').then(([port]) => port),
+      exited.then(() => assert.fail('synthetic service exited before readiness')),
+    ]);
+    service.send(tickets);
+    const port = await withDeadline(ready, 5_000, 'synthetic service did not listen');
+    assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, 'invalid fixture port');
+    const address = `http://127.0.0.1:${port}/`;
+    const runtimeHome = join(temp, 'shared-home');
+    const connections = profiles.map((profile, index) => ({
+      address,
+      ticket: tickets[index],
+      checkpoints: join(temp, profile, 'shared-phases'),
+      verifySurvivor: index === 1,
+    }));
+    for (const { checkpoints } of connections) mkdirSync(checkpoints, { recursive: true });
+    const setups = profiles.map((profile, index) => initializeProfile(
+      launcher, join(temp, profile), profile, chromium, { runtimeHome, shared: connections[index] },
+    ));
+    for (const setup of setups) tasks.push(probeProfile(launcher, setup, chromium, signal));
+
+    async function waitFor(connection, phase) {
+      const path = join(connection.checkpoints, `${phase}.ready`);
+      const deadline = Date.now() + 25_000;
+      while (!existsSync(path) && Date.now() < deadline) await sleep(25, undefined, { signal });
+      assert.ok(existsSync(path), `profile did not reach shared ${phase}`);
+    }
+    const proceed = (connection, phase) => writeFileSync(join(connection.checkpoints, `${phase}.ack`), '');
+    async function verifyRequest(connection, expected) {
+      const response = await requestService(connection);
+      const instance = response.headers.get(INSTANCE_HEADER);
+      await response.body?.cancel();
+      assert.equal(response.status, expected, 'shared service admitted the wrong holder');
+      if (expected === 200) assert.equal(instance, String(service.pid), 'profiles did not reach the same process');
+    }
+
+    const [web, desktop] = connections;
+    const verify = async () => {
+      await Promise.all(connections.map((connection) => waitFor(connection, 'mounted')));
+      await Promise.all(connections.map((connection) => verifyRequest(connection, 200)));
+      proceed(web, 'mounted');
+      await waitFor(web, 'withdrawn');
+      await Promise.all([verifyRequest(web, 403), verifyRequest(desktop, 200)]);
+      proceed(desktop, 'mounted');
+      await waitFor(desktop, 'withdrawn');
+      assert.deepEqual(await withDeadline(exited, 5_000, 'synthetic service survived the final release'), { code: 0, signal: null });
+      await assert.rejects(() => requestService(desktop), 'the stopped synthetic service still accepted a connection');
+      for (const connection of connections) proceed(connection, 'withdrawn');
+    };
+    const [evidence] = await Promise.all([Promise.all(tasks), verify()]);
+    assert.equal(evidence[1].phases.filter(({ phase }) => phase === 'peer-withdrawn').length, 1);
+    return evidence;
+  } finally {
+    controller.abort();
+    await Promise.allSettled(tasks);
+    await stopChild(service, exited);
+  }
+}
+
 async function main() {
   assert.equal(process.version, nodeVersion);
-  const { values, positionals } = parseArgs({ options: { chromium: { type: 'string' } }, allowPositionals: true });
-  assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh> [--chromium <path>]');
+  const { values, positionals } = parseArgs({
+    options: { chromium: { type: 'string' }, shared: { type: 'boolean' } }, allowPositionals: true,
+  });
+  assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh> [--chromium <path>] [--shared]');
   const dsh = resolve(positionals[0]);
   const chromium = values.chromium === undefined ? undefined : resolve(values.chromium);
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
@@ -152,8 +252,16 @@ async function main() {
     assert.equal(version.status, 0, 'unable to query the DSH version');
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
-    for (const profile of profiles) evidence.push(await probeProfile(dsh, join(temp, profile), profile, chromium));
-    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', dsh: dshVersion, node: nodeVersion, evidence }, null, 2));
+    if (values.shared) {
+      evidence.push(...await probeSharedProfiles(dsh, temp, chromium));
+    } else {
+      for (const profile of profiles) {
+        const setup = initializeProfile(dsh, join(temp, profile), profile, chromium);
+        evidence.push(await probeProfile(dsh, setup, chromium));
+      }
+    }
+    const shared = values.shared ? { sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true } : undefined;
+    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', dsh: dshVersion, node: nodeVersion, shared, evidence }, null, 2));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
