@@ -153,6 +153,31 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 
 2026-12-01 在 macOS arm64 上，官方 CLI 的 Host 模式耗时约 5.6 秒，Chromium 模式约 6.1 秒。实际 DMG 只读挂载后，内置宿主的并行 Chromium 模式约 25.5 秒。隔离变异覆盖提前停服、已撤授予仍可访问、最后释放后进程仍存活，以及跳过存续端校验，四项均触发预期失败。真实组件的共享持有权和崩溃回收按 S2 验收。
 
+### Linux 容器宿主复跑
+
+2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。
+
+| 环境 | 顺序模式 | 双 profile 并行模式 | 两次运行合计 |
+| --- | --- | --- | --- |
+| Debian 12 x64 | 两个 profile 各通过六个相位 | `web` 通过六个相位，`heluo-desktop` 通过七个相位 | 30 秒 |
+| Debian 13 arm64 | 两个 profile 各通过六个相位 | `web` 通过六个相位，`heluo-desktop` 通过七个相位 | 18 秒 |
+
+两种架构均回读了 Host 资源、受限 Agent 工具和 Client boot graph。原生禁用哨兵未执行，profile 配置摘要一致。重新授予后旧工具被拒，旧请求返回 403。并行模式核对两端读到同一回环合成服务进程，撤回 `web` 后 `heluo-desktop` 继续可用，最后释放后进程退出且连接失败。
+
+在各架构的独立目录准备锁定 Node 和 DSH 后，分别以顺序和并行模式启动断网容器。
+
+```sh
+docker run --rm --pull=never --network none --user 1000:1000 --platform "$LINUX_PLATFORM" \
+  --mount "type=bind,source=$FORGE_CHECKOUT,target=/repo,readonly" \
+  --mount "type=bind,source=$PROBE_RUNTIME,target=/probe,readonly" \
+  --workdir /repo "$LINUX_NODE_IMAGE" sh -c '
+    export PATH="/probe/node/bin:$PATH"
+    node scripts/probe/run-coremail-s0.mjs /probe/node_modules/.bin/dsh "$@"
+  ' probe --shared
+```
+
+`/probe/node_modules` 含从 npm 官方仓库安装的锁定 DSH。Node 由镜像或 `/probe/node/bin` 提供，样机对实际版本验收。省略 `--shared` 即运行顺序模式。Linux Chromium 与最终 DEB 内置宿主按目标分别复跑。
+
 ## F3 桌面核心首启
 
 2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。合成故障包括组件文件被篡改、缺失，以及被替换为指向同摘要包外文件的符号链接。
