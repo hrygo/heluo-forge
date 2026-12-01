@@ -17,24 +17,37 @@ pnpm check:repo
 
 本机验证覆盖员工 ZIP、独立包闭包、通过 7-Zip 回读的目录 ZIP，以及 `hdiutil` 对合成 DMG 的只读挂载、回读和卸载。合成场景覆盖无回执、错渠道、混装、嵌套受限件、清单摘要变化、ASAR 受限成员、同尺寸资产替换和远端 tag 移动。Linux CI 用 `dpkg-deb` 生成两种架构的合成样件；目标 runner 的实际 DMG、NSIS、DEB 发布作业及真实受控制品放行仍按各自环境取证。
 
+### 制包实物演练
+
+2026-12-01 在 macOS arm64 隔离检出 `d8b8d560`，以本地测试 tag 和合成企业配置运行 `build-employee-package.mjs --with-engineering`。实际员工 ZIP 通过 `seal-public-release.mjs`。上传器向内存中的草稿 API 送出的字节与回执一致，同尺寸篡改触发 `PUBLIC_RECEIPT_MISMATCH`，API 请求数为 0。独立插件入口拒绝同尺寸替换的下载，随后从回执匹配的 ZIP 提取两个实际 tgz 并通过封存校验。
+
+macOS 安装包演练通过了员工包与锁定运行时原件下载。运行 `stage-desktop-payload.mjs` 时，npm 返回 `ETARGET`，缺少精确依赖 `@deepseek-ai/dsh-llm-pi-ai@0.2.2-rc.5`。同日查询公共 npm 注册表返回 `E404`。实际 DMG 构建尚未到达，桌面目标实物回读和草稿发布保持待验。
+
+```sh
+npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version --registry=https://registry.npmjs.org/
+```
+
 ## DSH S0 样机
 
 2026-12-01 在 macOS arm64 上使用从仓库 `.dsh-version` 和 `.node-version` 读取的锁定版本复跑。宿主为官方 DSH `0.2.2-rc.5`，Node 为 `24.21.0`。样机使用两个临时 DSH home，分别初始化 `web` 和基于 web 模板的 `heluo-desktop`。每个 profile 以同一真实 DSH 进程和同一 `workspace-write` Agent 完成整组验证。样机使用合成资源和持有权。
 
 ```sh
 node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)"
+# Python 3 已安装 Playwright，CHROMIUM 为本机 Chromium 可执行文件路径。
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --chromium "$CHROMIUM"
 ```
 
-两个 profile 均通过，命令退出码为 0。每相位读取 Host 工具注册表、真实工具派发、资源结果及 Host 的 Client boot graph。
+Host 与浏览器模式均退出 0。浏览器模式使用 Chromium `158.0.8127.88`、Playwright `1.64.0`，双 profile 耗时约 6.2 秒。两个 profile 分别在同一页面收到本地 SSE，观察到组件 effect 仅安装和清理各一次。
 
-| 相位 | Host 资源 | 工具可见及持有者派发 | Client boot graph |
-| --- | --- | --- | --- |
-| 休眠 | 404 | 关闭 | 缺席 |
-| 启用 | 200 | 可见且派发成功 | 已发布 |
-| 撤回 | 404 | 关闭 | 已撤回 |
-| 部分挂载失败并补偿 | 404 | 关闭 | 已撤回 |
+| 相位 | Host 资源 | 工具可见及持有者派发 | Client boot graph | Chromium effect |
+| --- | --- | --- | --- | --- |
+| 休眠 | 404 | 关闭 | 缺席 | 缺席 |
+| 启用 | 200 | 可见且派发成功 | 已发布 | 已安装 |
+| 撤回 | 404 | 关闭 | 已撤回 | 已清理 |
+| 部分挂载失败并补偿 | 404 | 关闭 | 已撤回 | 缺席 |
 
 - `ctx.loader.create` 使用内存 root 条目，`ctx.loader.remove` 回收条目。样机校验 `package.json`、`cordis.yml`、`cordis.patch.yml` 前后 SHA-256 一致。
 - 原生禁用哨兵从 `pluginManager.listPlugins()` 回读为禁用，且未执行。另一 Agent 的工具派发与撤回前保存的处理器调用被拒。两次合成持有权均收到释放回执。
 - 在隔离副本删去 Loader 回收操作后，真实宿主返回 403，样机因撤回判据要求 404 而失败。
-- 当前证据覆盖 Host 侧 Client 图。浏览器 SSE 与 Client effect 注销、安装后 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。
+- 在隔离副本将 Client effect 的清理函数改为空操作，浏览器样机在 `withdrawn-effect` 退出失败。
+- 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。

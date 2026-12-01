@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EXPECTED_FAILURE, ROUTE, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
 
 export const name = 'forge-coremail-s0-observer';
 export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'tools', 'webServer'];
+
+async function waitForBrowser(phase) {
+  const directory = process.env.FORGE_COREMAIL_S0_BROWSER_PHASES;
+  if (!directory) return;
+  const checkpoint = join(directory, phase);
+  await writeFile(`${checkpoint}.ready`, '');
+  const deadline = Date.now() + 12_000;
+  while (!existsSync(`${checkpoint}.ack`) && Date.now() < deadline) await sleep(20);
+  assert.ok(existsSync(`${checkpoint}.ack`), `Chromium did not finish ${phase}`);
+}
 
 async function exercise(ctx) {
   const owner = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
@@ -36,6 +48,7 @@ async function exercise(ctx) {
     assert.deepEqual([facts.resourceStatus, facts.toolVisible, facts.ownerDispatch, facts.clientGraph],
       [active ? 200 : 404, active, active, active]);
     phases.push(facts);
+    await waitForBrowser(phase);
   }
 
   async function settle(fiber, expected) {
