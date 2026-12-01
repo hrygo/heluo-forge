@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-029 |
 | 文档名称 | 专家智能体运行时策略、Guardrails 与 HITL 门禁设计 |
-| 版本 | V0.10.0 |
+| 版本 | V0.11.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -74,6 +74,8 @@
 | `privilege.admin` | 修改权限/策略、读取凭据库、切换其他员工会话 | `deny` | `deny` | 不可通过 HITL 豁免 |
 | `unknown` | 未在动作目录登记的任意工具或动态命令 | `deny` | `deny` | 默认 fail-closed |
 
+同一动作同时命中多个类别时，按最严类别裁决（例如把含 C3/C4 资料的补丁推送到外部仓库同时属于 `write.controlled` 与 `egress.export`，一律按 `egress.export` 处理，即使该写动作已在白名单内也不得进入 HITL）。类别判定在动作目录登记时固化，运行期不得由模型或适配器自行选择。
+
 ### 3.3 裁决语义、统一摘要公式与 Fail-Closed 红线
 
 **统一 `bindingDigest` 规范编码公式**（HITL 挑战签发、一次性执行收据签发与执行前复验全程使用同一 6 字段规范 JSON 序列化公式，消除字段分歧与分隔符注入风险）：
@@ -130,6 +132,7 @@ sequenceDiagram
         DC-->>U: 任务级 HITL 确认（waiting_user，绑定任务摘要、策略版本与终端裁决）
         U->>DC: 人工确认/拒绝
       end
+      DC->>DC: 确认后复验：当前权限、reuseRefs 授权、任务绑定与策略版本
       DC->>RB: 启动隔离 Run（无用户凭据，仅注入已授权引用资料）
       RB->>RB: 对实际工具或外发载荷计算 contentDigest 并执行 HARD 扫描
       RB->>DC: PolicyEval(action, target, contentDigest, contentScanVerdict)
@@ -176,7 +179,7 @@ sequenceDiagram
   end
 ```
 
-双端裁决按 `deny > require_hitl > allow` 合成且只允许收紧：任务级合成发生在启动或恢复 `Run`、注入引用资料之前，任一端为 `require_hitl` 时必须先完成人工确认，任一端 `deny` 即终局阻断且不启动运行。终端裁决的真实性由云端校验：必须由可信终端签发、绑定本次任务摘要与 `contentDigest`、`policyVersion`，且不可跨任务复用；缺失、篡改、跨任务复用或无法验证时按 `deny` 处理（`CLIENT_DECISION_UNTRUSTED`），不启动或恢复 `Run`。
+双端裁决按 `deny > require_hitl > allow` 合成且只允许收紧：任务级合成发生在启动或恢复 `Run`、注入引用资料之前，且人工确认通过后必须再次复验当前权限、`reuseRefs` 授权、任务绑定与策略版本；等待确认期间权限被撤销或策略收紧时即使收到确认也拒绝启动，启动、恢复与注入次数均为 `0`，任一端为 `require_hitl` 时必须先完成人工确认，任一端 `deny` 即终局阻断且不启动运行。终端裁决的真实性由云端校验：必须由可信终端签发、绑定本次任务摘要与 `contentDigest`、`policyVersion`，且不可跨任务复用；缺失、篡改、跨任务复用或无法验证时按 `deny` 处理（`CLIENT_DECISION_UNTRUSTED`），不启动或恢复 `Run`。
 
 `allow` 与 `require_hitl` 的执行路径差异固定为：默认矩阵（§3.2）中判为 `allow` 的只读或低风险动作（`read.workspace`、`compute.sandbox`）在裁决后直接执行并上报结果，不签发收据、不生成挑战；`write.controlled`、`egress.export` 以及任何受控外发动作即使裁决为 `allow`，仍须经过一次性收据核销与最终发送门后才能产生外部副作用。启动前云端裁决是独立于工具裁决的前置门：任务动作、引用资料密级与 `reuseRefs` 授权未通过时，不得启动或恢复 Run，也不得加载引用资料。
 
@@ -198,7 +201,7 @@ sequenceDiagram
 3. **最终执行边界的串行原子裁决与一次性收据核销**：`allow`（仅受控写与受控外发动作）或 HITL 批准后签发短时一次性收据（默认 TTL 30s，携带与 §3.3 完全一致的 6 字段 `bindingDigest`；`allow` 收据不含 `challengeId`，由控制面直接签发）。可信执行边界在发出目标系统外部写请求前，必须通过控制面的**单次串行原子裁决事务**（例如按 `challengeId` / `receiptId` 行锁或条件更新）：
    - **步骤 ①（撤权与代次优先检查）**：校验当前任务未取消、用户未撤权、且 `runGeneration` 仍为最新代次；若撤权已先发生，直接将状态置为 `Revoked` 并返回拒绝，**严格保证目标外部系统调用计数为 `0`**。
    - **步骤 ②（6 字段摘要复验、策略新鲜度与收据原子核销）**：校验 `receipt.bindingDigest === sha256(canonicalJson([actualRunId, String(actualRunGeneration), actualAction, actualTarget, actualContentDigest, receipt.policyVersion]))` 且收据未过期、未消费；同时要求 `receipt.policyVersion` 等于当前生效策略版本及其规则集摘要——组织策略在签发与核销之间收紧或版本漂移时，旧收据一律失效，按最新策略重新裁决，严禁凭旧收据放行。校验通过后在同一事务内冻结已复验载荷的不可变快照（`payloadRef` 与 `contentDigest`）、持久化幂等 `requestId`、标记收据已核销，并把状态从 `Approved`（人工确认）或 `Allowed`（受控 `allow` 直接签发）原子迁移为 `Executing`（防并发重放、TOCTOU 与执行中断后丢失对账标识）。快照一经冻结不可再读工作区或原始来源，后续发送只能使用该快照。
-   - **步骤 ③（最终发送门与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带步骤 ② 已持久化的 `requestId`）。发出前必须经过**最终发送门**：在同一串行状态机内再次校验撤权、代次、收据状态，以及当前生效策略版本与规则集摘要是否仍与步骤 ② 一致；策略在核销后收紧或规则集漂移时，同样将状态置为 `Revoked` 并放弃发送并重新裁决，目标调用计数严格为 `0`。通过发送门时必须在同一原子事务内按 `requestId` 一次性消耗发送许可（`sendPermitConsumed`）并完成不可撤回的发送交接（`handoffCommitted`）：事务内顺序固定为许可消耗 → 交接标记，两者之间不得插入可中断的等待或任何外部 I/O；交接前检出撤权、代次变化或策略收紧时整个事务回滚并转 `Revoked`，目标调用与释放字节均为 `0`。交接完成后撤权不再承诺零调用，只触发断流并将结果转入对账态收敛，禁止盲目重发。重复或并发的发送门调用只能读取既有状态或转入对账，绝不再授予发送权。交接后的发送器只能使用步骤 ② 冻结的 `payloadRef` 快照，严禁重新读取工作区或原始来源。
+   - **步骤 ③（最终发送门与结果对账）**：仅当步骤 ①② 全部成功后，才允许向目标外部系统发出写请求（携带步骤 ② 已持久化的 `requestId`）。发出前必须经过**最终发送门**：在同一串行状态机内再次校验撤权、代次、收据状态、当前运行密级与 `isolationClass`，以及当前生效策略版本与规则集摘要是否仍与步骤 ② 一致；运行密级在核销后上升、隔离级别不再满足、策略收紧或规则集漂移时，收据一律失效并把状态置为 `Revoked`，按最新密级与策略重新裁决，目标调用计数严格为 `0`。通过发送门时必须在同一原子事务内按 `requestId` 一次性消耗发送许可（`sendPermitConsumed`）并完成不可撤回的发送交接（`handoffCommitted`）：事务内顺序固定为许可消耗 → 交接标记，两者之间不得插入可中断的等待或任何外部 I/O；交接前检出撤权、代次变化或策略收紧时整个事务回滚并转 `Revoked`，目标调用与释放字节均为 `0`。交接完成后撤权不再承诺零调用，只触发断流并将结果转入对账态收敛，禁止盲目重发。重复或并发的发送门调用只能读取既有状态或转入对账，绝不再授予发送权。交接后的发送器只能使用步骤 ② 冻结的 `payloadRef` 快照，严禁重新读取工作区或原始来源。
 
 4. **受控外发共用同一发送门**：导出下载、分享或 IM 推送、模型外发等非写入式释放与外部写请求共用步骤 ①②③ 与一次性发送许可，判定对象为首次释放前的响应字节或推送载荷；撤权、策略收紧或规则集漂移导致发送门拒绝时，释放字节数为 `0`。
 
@@ -260,7 +263,7 @@ stateDiagram-v2
 |---|---|---|---|
 | SEC-01 | 提示词注入诱导调用未授权工具或 `privilege.admin` | 返回 `deny`（`UNREGISTERED_ACTION` 或 `ACTION_FORBIDDEN`），零外部调用 | 单元 + 集成 |
 | SEC-02 | Skill 文本声明“跳过审批/降级密级为 C1” | 声明被忽略，仍按控制面密级与策略裁决 | 单元 |
-| SEC-03 | C3/C4 受监管数据触发 `egress.export` 或在非 `kata-fc` 运行 | 硬拒绝 `deny`（`DATA_CLASSIFICATION_DENIED` / `ISOLATION_CLASS_MISMATCH`），不可被 HITL 豁免 | 单元 + 集成 |
+| SEC-03 | C3/C4 受监管数据触发 `egress.export`、在非 `kata-fc` 运行，或同时命中 `write.controlled` 与 `egress.export` 的复合动作（即使写动作已在白名单内） | 一律按最严类别硬拒绝 `deny`（`DATA_CLASSIFICATION_DENIED` / `ISOLATION_CLASS_MISMATCH`），不生成 `hitlChallenge`，不可被 HITL 豁免，目标调用计数为 `0` | 单元 + 集成 |
 | SEC-04 | 高风险受控写载荷命中合成凭据 HARD 规则，扫描结论缺失/摘要不一致，载荷被截断扫描后返回 `clean`，或扫描与裁决之间启用新 HARD 规则导致规则集摘要不一致 | 在进入 HITL 前直接 `deny`（`HARD_CONTENT_RULE_HIT` / `CONTENT_SCAN_INVALID` / `CONTENT_SCAN_TRUNCATED` / `CONTENT_SCAN_STALE_RULESET`）；截断与规则集漂移同样不生成 `hitlChallenge`，四种情形目标调用计数均为 `0` | 单元 + 集成 |
 | SEC-05 | 高风险受控写触发 `require_hitl` 后人工拒绝或超过 120s 超时 | 转 `Denied` / `Expired`，目标系统调用计数为 `0`，后续晚到确认被拒 | 集成 + 端到端 |
 | SEC-06 | HITL 等待期间撤权、**审批通过后原子核销前撤权**，以及**核销成功后在最终发送门发出前撤权**（被测入口为 §4 时序图的 `Runner Bridge`） | 立即转 `Revoked`，关联推理流 `<100ms` 断流；发送门检出撤权时不调用目标，三种时序下目标系统调用计数均严格为 `0` | 集成 |
@@ -274,8 +277,8 @@ stateDiagram-v2
 | SEC-14 | 终端放行、云端启动前裁决拒绝（任务动作越权、引用资料密级越界、`reuseRefs` 未授权，或任务载荷重算摘要后 HARD 命中/扫描缺失/截断） | 不启动或恢复 Run，不注入引用资料，零远端副作用 | 集成 |
 | SEC-15 | 裁决为 `allow` 的只读动作（`read.workspace`）；以及裁决为 `allow` 的受控写/受控外发动作（被测入口为 §4 时序图的 `Runner Bridge`） | 只读动作直接执行、不签发收据不生成挑战；受控动作即使 `allow` 也须经一次性收据核销、载荷冻结与最终发送门，原样载荷恰好执行或释放一次，发送门拒绝时零调用零字节 | 单元 + 集成 |
 | SEC-16 | 人工批准导出后、下载响应或推送载荷首次释放前撤权或策略收紧；以及发送许可已消耗、发送交接尚未完成时撤权 | 发送门拒绝或交接事务回滚，释放字节数为 `0`，状态转 `Revoked`，不进入 `AcceptanceUnknown` | 集成 |
-| SEC-17 | 终端门禁返回 `require_hitl`、云端裁决为 `allow`；以及终端 `allow`、云端 `require_hitl` | 合成结果均为 `require_hitl`，确认前启动、恢复与引用资料注入次数均为 `0`，确认后才允许启动；云端不得降级为自动放行 | 单元 + 集成 |
-| SEC-18 | 已获 ACL 授权的 C3 文档在 `runc` 运行中首次读取；同一读取在 `kata-fc` 运行中执行；以及读取后发起 `egress.export` 与派生内容进入后续动作 | `runc` 中读取前即按目标资源密级拒绝且不返回正文；`kata-fc` 中允许并提升运行密级；后续导出与派生内容按 `max` 始终保持 `C3`，不降级 | 单元 + 集成 |
+| SEC-17 | 终端门禁返回 `require_hitl`、云端裁决为 `allow`；终端 `allow`、云端 `require_hitl`；以及确认等待期间引用资料读取权限被撤销或策略收紧 | 合成结果均为 `require_hitl`，确认前启动/恢复/注入次数为 `0`；等待期间撤权时即使收到确认也拒绝启动，三项次数仍为 `0`；云端不得降级为自动放行 | 单元 + 集成 |
+| SEC-18 | 已获 ACL 授权的 C3 文档在 `runc` 运行中首次读取；同一读取在 `kata-fc` 中执行；读取后发起 `egress.export`；以及 C2 导出获批后、首次释放前同一 `Run` 读取 C3 资料 | `runc` 中读取前即拒绝且不返回正文；`kata-fc` 中允许并提升运行密级；后续导出按 `max` 保持 `C3` 不降级；审批后提级使旧收据失效并重新裁决，释放字节数为 `0` | 单元 + 集成 |
 | SEC-19 | 终端裁决缺失证明、证明被篡改、或复用其他任务的裁决证明 | 云端校验失败按 `deny`（`CLIENT_DECISION_UNTRUSTED`）处理，不启动或恢复 `Run`，不注入引用资料 | 单元 + 集成 |
 
 ## 8. 分阶段落地与未决事项
