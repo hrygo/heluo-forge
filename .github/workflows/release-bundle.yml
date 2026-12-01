@@ -42,6 +42,9 @@ on:
 permissions:
   contents: write
 
+env:
+  HELUO_COREMAIL_BUILD_MODE: rehearsal
+
 concurrency:
   group: release-bundle-${{ github.ref }}
   cancel-in-progress: false
@@ -49,6 +52,8 @@ concurrency:
 jobs:
   employee:
     name: employee package (ubuntu-x64)
+    outputs:
+      asset_sha256: ${{ steps.receipt.outputs.asset_sha256 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release-bundle
@@ -122,13 +127,22 @@ jobs:
           # Only the archive is an asset: the Release body comes from the notes file.
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" "$RUNNER_TEMP/upload/"
+      - name: Verify and seal the finished assets
+        id: receipt
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" --notes "$RUNNER_TEMP/release-notes.md"
       - name: Attach the package to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY" \
             --notes "$RUNNER_TEMP/release-notes.md"
 
@@ -169,11 +183,13 @@ jobs:
         id: extract
         env:
           GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.asset_sha256 }}
         run: |
           node scripts/extract-plugin-assets.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --source-asset heluo-forge-employee-assets.zip \
+            --expect-source-sha256 "$EMPLOYEE_SHA256" \
             --output "$RUNNER_TEMP/upload" \
             --json > "$RUNNER_TEMP/plugin-assets.json"
           cat "$RUNNER_TEMP/plugin-assets.json"
@@ -185,15 +201,24 @@ jobs:
       # The upload is bound to the draft the assets were read from: a draft
       # deleted and recreated for the same tag between the steps would otherwise
       # receive assets that belong to the previous one.
+      - name: Verify and seal the finished assets
+        id: receipt
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json"
       - name: Attach the install unit to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
           RELEASE_ID: ${{ steps.extract.outputs.release_id }}
           SOURCE_ASSET_ID: ${{ steps.extract.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY" \
             --expect-release-id "$RELEASE_ID" \
             --expect-source-asset-id "$SOURCE_ASSET_ID" \
@@ -307,13 +332,22 @@ jobs:
             --json
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-arm64.dmg "$RUNNER_TEMP/upload/"
+      - name: Verify and seal the finished assets
+        id: receipt
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json"
       - name: Attach the desktop bundle to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY"
 
   desktop-windows:
@@ -442,14 +476,24 @@ jobs:
             --target win-dir \
             --json
           mv "$RUNNER_TEMP/dist-zip/"heluo-forge-enterprise-*-win-x64.zip "$RUNNER_TEMP/upload/"
+      - name: Verify and seal the finished assets
+        id: receipt
+        shell: bash
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json"
       - name: Attach the installer and the zip to the draft Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY"
 
   desktop-linux-x64:
@@ -560,13 +604,22 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
+      - name: Verify and seal the finished assets
+        id: receipt
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json"
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY"
 
   desktop-linux-arm64:
@@ -678,11 +731,20 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
+      - name: Verify and seal the finished assets
+        id: receipt
+        run: |
+          node scripts/seal-public-release.mjs \
+            --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json"
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_SHA256: ${{ steps.receipt.outputs.sha256 }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
+            --receipt "$RUNNER_TEMP/public-release-receipt.json" \
+            --expect-receipt-sha256 "$RECEIPT_SHA256" \
             --repo "$GITHUB_REPOSITORY"

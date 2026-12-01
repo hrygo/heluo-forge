@@ -79,12 +79,13 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, output: undefined, repo: undefined, sourceAsset: undefined, json: false };
+  const options = { tag: undefined, output: undefined, repo: undefined, sourceAsset: undefined, expectSourceSha256: undefined, json: false };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--repo', 'repo'],
     ['--source-asset', 'sourceAsset'],
+    ['--expect-source-sha256', 'expectSourceSha256'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -313,6 +314,9 @@ export async function extractPluginAssets(input) {
   if (typeof input.token !== 'string' || input.token.trim() === '') {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; reading the draft needs a token that can see it');
   }
+  if (input.expectSourceSha256 !== undefined && !SHA256.test(input.expectSourceSha256)) {
+    fail('BAD_ARGUMENT', '--expect-source-sha256 must be the employee job SHA-256');
+  }
   const output = resolve(input.output);
   checkOutput(output);
 
@@ -331,6 +335,9 @@ export async function extractPluginAssets(input) {
   }
   const source = sourceAssetOf(release, input.sourceAsset);
   const archive = await github.downloadAsset(source.url, source.size);
+  if (input.expectSourceSha256 !== undefined && sha256(archive) !== input.expectSourceSha256) {
+    fail('SOURCE_ASSET_MISMATCH', 'the downloaded employee package differs from the employee job receipt');
+  }
 
   let entries;
   try {
@@ -429,10 +436,14 @@ export async function extractPluginAssets(input) {
 export async function runCli(io = {}) {
   const options = parseArguments(io.argv ?? process.argv.slice(2));
   const env = io.env ?? process.env;
+  if (env.HELUO_COREMAIL_BUILD_MODE === 'rehearsal' && !SHA256.test(options.expectSourceSha256)) {
+    fail('BAD_ARGUMENT', 'the public build must bind the employee job SHA-256');
+  }
   const result = await extractPluginAssets({
     tag: options.tag,
     output: options.output,
     sourceAsset: options.sourceAsset,
+    expectSourceSha256: options.expectSourceSha256,
     repo: options.repo ?? env.GITHUB_REPOSITORY,
     // The only place the token is read. It is passed in memory and never logged.
     token: env.GH_TOKEN,

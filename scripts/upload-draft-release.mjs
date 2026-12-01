@@ -21,6 +21,7 @@
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
  *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
+ *     --receipt <file> --expect-receipt-sha256 <hex> \
  *     [--expect-source-asset-name <name>] [--prune-tarballs] [--json]
  *
  * `--expect-release-id` binds the upload to the draft the files were read from:
@@ -38,6 +39,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildIdentity, PublicReleaseError, verifyPublicReleaseReceipt } from './lib/public-release-receipt.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
@@ -85,6 +87,8 @@ export function parseArguments(argv) {
     expectReleaseId: undefined,
     expectSourceAssetId: undefined,
     expectSourceAssetName: undefined,
+    receipt: undefined,
+    expectReceiptSha256: undefined,
     pruneTarballs: false,
     json: false,
   };
@@ -97,6 +101,8 @@ export function parseArguments(argv) {
     ['--expect-source-asset-name', 'expectSourceAssetName'],
     ['--name', 'name'],
     ['--notes', 'notes'],
+    ['--receipt', 'receipt'],
+    ['--expect-receipt-sha256', 'expectReceiptSha256'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -231,10 +237,18 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     return null;
   }
 
-  async function requireTag(tag) {
+  async function requireTag(tag, commit) {
     const result = await call('GET', api(`/git/ref/tags/${encodeURIComponent(tag)}`));
     if (result.status === 404) fail('TAG_MISSING', `tag ${tag} does not exist; this uploader never creates a tag`);
-    expect(result, 200, 'TAG_LOOKUP_FAILED', `looking up tag ${tag}`);
+    let object = expect(result, 200, 'TAG_LOOKUP_FAILED', `looking up tag ${tag}`)?.object;
+    if (commit === undefined) return;
+    for (let depth = 0; object?.type === 'tag' && /^[a-f0-9]{40}$/u.test(object.sha) && depth < 8; depth += 1) {
+      const annotated = await call('GET', api(`/git/tags/${object.sha}`));
+      object = expect(annotated, 200, 'TAG_LOOKUP_FAILED', 'reading the annotated tag')?.object;
+    }
+    if (object?.type !== 'commit' || object.sha !== commit) {
+      fail('TAG_COMMIT_MISMATCH', 'the tag no longer points to the commit attested by this build');
+    }
   }
 
   /** The draft of `tag` and whether this call created it. */
@@ -263,7 +277,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     // carries a concrete length, which fetch only generates for a buffered
     // body; a stream would go out chunked with no length at all.
     const uploaded = await call('POST', uploadUrl(release.upload_url, asset.name), {
-      body: readFileSync(asset.path),
+      body: asset.body,
       headers: { 'content-type': 'application/octet-stream' },
     });
     const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
@@ -371,7 +385,24 @@ async function rollbackReason(github, ids, problem) {
     : `${problem} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
 }
 
+/** The public job entry always verifies the independently authorized byte snapshot. */
 export async function uploadDraftRelease(input) {
+  requireUploadInput(input);
+  const assets = snapshotReleaseAssets(input.directory);
+  try {
+    verifyPublicReleaseReceipt(input, assets);
+  } catch (error) {
+    if (error instanceof PublicReleaseError) fail(error.code, error.message);
+    throw error;
+  }
+  return attachDraftRelease(input, assets);
+}
+
+export function snapshotReleaseAssets(directory) {
+  return listAssets(directory).map((asset) => ({ ...asset, body: readFileSync(asset.path) }));
+}
+
+function requireUploadInput(input) {
   if (typeof input.tag !== 'string' || !TAG.test(input.tag)) {
     fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
   }
@@ -382,7 +413,12 @@ export async function uploadDraftRelease(input) {
   if (typeof input.token !== 'string' || input.token.trim() === '') {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; the upload needs a token with contents: write');
   }
-  const assets = listAssets(input.directory);
+}
+
+/** Draft transport. The public entry hands it only the checked snapshot. */
+export async function attachDraftRelease(input, assets) {
+  requireUploadInput(input);
+  assets ??= snapshotReleaseAssets(input.directory);
   const github = githubClient({
     token: input.token,
     fetchImpl: input.fetchImpl ?? globalThis.fetch,
@@ -396,6 +432,7 @@ export async function uploadDraftRelease(input) {
       fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
     }
   }
+  if (input.build?.commit !== undefined) await github.requireTag(input.tag, input.build.commit);
   let release = await github.findRelease(input.tag);
   let created = false;
   if (input.expectReleaseId !== undefined) {
@@ -418,7 +455,7 @@ export async function uploadDraftRelease(input) {
     if (sourceProblem !== null) fail('SOURCE_ASSET_MISMATCH', sourceProblem);
   }
   if (release === null) {
-    await github.requireTag(input.tag);
+    if (input.build?.commit === undefined) await github.requireTag(input.tag);
     ({ release, created } = await github.createDraft({ tag: input.tag, name: input.name ?? input.tag, notes: input.notes ?? '' }));
   }
   if (release.draft !== true) {
@@ -550,8 +587,11 @@ async function main() {
     expectSourceAssetName: options.expectSourceAssetName,
     pruneTarballs: options.pruneTarballs,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
+    build: buildIdentity(),
+    receipt: options.receipt,
+    expectReceiptSha256: options.expectReceiptSha256,
     name: options.name,
-    notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),
+    notes: options.notes === undefined ? undefined : readFileSync(resolve(options.notes), 'utf8'),
     // The only place the token is read. It is passed in memory and never logged.
     token: process.env.GH_TOKEN,
   });

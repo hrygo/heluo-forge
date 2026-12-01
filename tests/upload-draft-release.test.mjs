@@ -8,13 +8,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { listAssets, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
+import { attachDraftRelease, listAssets, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
 // source archive is scanned without the test-line exemption.
@@ -78,7 +79,13 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
     }
     if (method === 'GET' && /\/git\/ref\/tags\//u.test(path)) {
       const name = decodeURIComponent(path.slice(path.lastIndexOf('/') + 1));
-      return state.tags.has(name) ? json(200, { ref: `refs/tags/${name}` }) : json(404, { message: 'Not Found' });
+      const object = faults.annotatedTag
+        ? { type: 'tag', sha: 'c'.repeat(40) }
+        : { type: 'commit', sha: faults.tagCommit ?? 'a'.repeat(40) };
+      return state.tags.has(name) ? json(200, { ref: `refs/tags/${name}`, object }) : json(404, { message: 'Not Found' });
+    }
+    if (method === 'GET' && path.endsWith(`/git/tags/${'c'.repeat(40)}`) && faults.annotatedTag) {
+      return json(200, { object: { type: 'commit', sha: faults.tagCommit ?? 'a'.repeat(40) } });
     }
     if (method === 'POST' && /\/releases$/u.test(path)) {
       if (faults.create !== undefined) {
@@ -141,8 +148,88 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
 }
 
 const run = (github, dir, extra = {}) =>
-  uploadDraftRelease({ tag: TAG, directory: dir, token: TOKEN, repo: REPO, fetchImpl: github.fetchImpl, apiBase: github.api, ...extra });
+  attachDraftRelease({ tag: TAG, directory: dir, token: TOKEN, repo: REPO, fetchImpl: github.fetchImpl, apiBase: github.api, ...extra });
 const writes = (github) => github.calls.filter((call) => call.method !== 'GET');
+const publicRun = (github, dir, extra) =>
+  uploadDraftRelease({ tag: TAG, directory: dir, token: TOKEN, repo: REPO, fetchImpl: github.fetchImpl, apiBase: github.api, ...extra });
+
+const PUBLIC_ZIP = 'heluo-forge-employee-assets.zip';
+const publicBuild = {
+  channel: 'public-rehearsal',
+  repo: REPO,
+  tag: TAG,
+  commit: 'a'.repeat(40),
+  runId: '101',
+  runAttempt: '1',
+  lane: 'employee',
+};
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+function publicProof(t, bytes, { build = publicBuild, target = 'employee', format = 'zip' } = {}) {
+  const manifest = JSON.stringify({
+    schema: 'heluo-public-release-assets/1',
+    build,
+    assets: [{ name: PUBLIC_ZIP, format, target, bytes: Buffer.byteLength(bytes), sha256: sha256(bytes) }],
+    notesSha256: null,
+  });
+  const proof = directory(t, { 'receipt.json': manifest });
+  return { receipt: join(proof, 'receipt.json'), expectReceiptSha256: sha256(manifest), build: publicBuild };
+}
+
+test('public draft requires an independent build receipt before any GitHub request', async (t) => {
+  const github = fakeGitHub();
+  const input = directory(t, { [PUBLIC_ZIP]: 'synthetic-public-archive' });
+  await rejects(publicRun(github, input, { build: publicBuild }), 'PUBLIC_RECEIPT_REQUIRED');
+  assert.deepEqual(github.calls, []);
+});
+
+test('public draft rejects replaced, mixed or misbound candidates before any GitHub request', async (t) => {
+  const bytes = 'synthetic-public-archive';
+  const receipt = publicProof(t, bytes);
+  const checks = [
+    [{ [PUBLIC_ZIP]: 'synthetic-hidden-archive' }, receipt],
+    [{ [PUBLIC_ZIP]: bytes, 'another-asset.zip': 'synthetic-mixed' }, receipt],
+    [{ [PUBLIC_ZIP]: bytes }, { ...receipt, expectReceiptSha256: 'b'.repeat(64) }],
+    [{ [PUBLIC_ZIP]: bytes }, publicProof(t, bytes, { build: { ...publicBuild, channel: 'controlled' } })],
+    [{ [PUBLIC_ZIP]: bytes }, publicProof(t, bytes, { build: { ...publicBuild, runAttempt: '2' } })],
+    [{ [PUBLIC_ZIP]: bytes }, publicProof(t, bytes, { target: 'win-x64' })],
+    [{ [PUBLIC_ZIP]: bytes }, publicProof(t, bytes, { format: 'exe' })],
+    [{ [PUBLIC_ZIP]: bytes }, { ...receipt, notes: 'synthetic unapproved notes' }],
+  ];
+  for (const [assets, expected] of checks) {
+    const github = fakeGitHub();
+    await rejects(publicRun(github, directory(t, assets), expected), 'PUBLIC_RECEIPT_MISMATCH');
+    assert.deepEqual(github.calls, []);
+  }
+});
+
+test('public draft uploads the bytes checked before the first request', async (t) => {
+  const bytes = 'synthetic-public-archive';
+  const input = directory(t, { [PUBLIC_ZIP]: bytes });
+  const github = fakeGitHub();
+  const result = await publicRun(github, input, {
+    ...publicProof(t, bytes),
+    async fetchImpl(url, request) {
+      if (github.calls.length === 0) writeFileSync(join(input, PUBLIC_ZIP), 'synthetic-hidden-archive');
+      return github.fetchImpl(url, request);
+    },
+  });
+  assert.equal(result.assets[0].name, PUBLIC_ZIP);
+  assert.equal(github.of('POST', /\/assets$/u)[0].body.toString(), bytes);
+});
+
+test('a public build is attached only to the tag that still resolves to its checked commit', async (t) => {
+  const bytes = 'synthetic-public-archive';
+  const input = directory(t, { [PUBLIC_ZIP]: bytes });
+  const expected = publicProof(t, bytes);
+  const releases = [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7) }];
+  const moved = fakeGitHub({ releases, faults: { tagCommit: 'b'.repeat(40) } });
+  await rejects(publicRun(moved, input, expected), 'TAG_COMMIT_MISMATCH');
+  assert.deepEqual(moved.calls.map(({ method, path }) => [method, path]), [['GET', `/repos/${REPO}/git/ref/tags/${TAG}`]]);
+  const annotated = fakeGitHub({ releases, faults: { annotatedTag: true } });
+  assert.equal((await publicRun(annotated, input, expected)).releaseId, 7);
+  assert.ok(annotated.of('GET', /\/git\/tags\//u).length > 0);
+});
 
 test('a new draft is created for an existing tag and every file is attached and read back', async (t) => {
   const github = fakeGitHub();

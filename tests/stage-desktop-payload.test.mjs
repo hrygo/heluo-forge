@@ -682,6 +682,8 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.match(block, job.artifactPattern, `${job.id} artifact glob`);
       const uploads = commands(block, 'upload-draft-release');
       assert.equal(uploads.length, 1, `${job.id} must attach its artifact to the draft release`);
+      assert.equal(commands(block, 'seal-public-release').length, 1, `${job.id} must seal its final artifacts`);
+      assert.match(uploads[0], /--expect-receipt-sha256 "\$RECEIPT_SHA256"/u, `${job.id} requires its seal receipt digest`);
     }
   };
 
@@ -715,11 +717,13 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     .replace('--target linux \\\n            --arch arm64', '--target linux \\\n            --arch x64')
     .replace('--target linux \\\n            --arch __TMP_ARCH__', '--target linux \\\n            --arch arm64');
   assert.throws(() => checkDesktopJobs(swappedArch), /desktop-linux-x64 installer arch/u);
-  const missingUpload = workflow.replace(
-    '      - name: Attach the deb installer to the draft Release\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          node scripts/upload-draft-release.mjs \\\n            --tag "$GITHUB_REF_NAME" \\\n            --directory "$RUNNER_TEMP/upload" \\\n            --repo "$GITHUB_REPOSITORY"',
-    '      - name: Attach skipped',
-  );
+  const linuxStart = workflow.indexOf('  desktop-linux-x64:\n');
+  const missingUpload = workflow.slice(0, linuxStart) +
+    workflow.slice(linuxStart).replace('node scripts/upload-draft-release.mjs', 'node scripts/attach-skipped.mjs');
   assert.throws(() => checkDesktopJobs(missingUpload), /desktop-linux-x64 must attach its artifact/u);
+  const missingReceipt = workflow.slice(0, linuxStart) +
+    workflow.slice(linuxStart).replace('--expect-receipt-sha256 "$RECEIPT_SHA256"', '');
+  assert.throws(() => checkDesktopJobs(missingReceipt), /desktop-linux-x64 requires its seal receipt digest/u);
   const wrongRunner = workflow.replace('  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04\n', '  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04-arm\n');
   assert.throws(() => checkDesktopJobs(wrongRunner), /desktop-linux-x64 runner/u);
   // ...and on a Windows job without its zip step, or with one that packs another staging than its installer did.

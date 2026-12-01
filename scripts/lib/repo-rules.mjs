@@ -262,6 +262,16 @@ export function checkReleaseBundleWorkflow(lines) {
   const problems = [];
   const label = RELEASE_BUNDLE_WORKFLOW.slice(RELEASE_BUNDLE_WORKFLOW.lastIndexOf('/') + 1);
 
+  const modes = lines.map((line, index) => ({ line, index }))
+    .filter(({ line }) => /^\s*HELUO_COREMAIL_BUILD_MODE\s*:/u.test(line));
+  if (modes.length !== 1 || modes[0].line.trimEnd() !== '  HELUO_COREMAIL_BUILD_MODE: rehearsal' ||
+      ancestorsOf(lines, modes[0].index)[0] !== 'env') {
+    problems.push(`${label} must use the top-level public rehearsal mode without overrides`);
+  }
+  if (lines.some((line) => /^\s*(?:-\s*)?uses:\s*['"]?actions\/upload-artifact(?:@|['"]|\s|$)/iu.test(line))) {
+    problems.push(`${label} must not upload Actions artifacts`);
+  }
+
   // Only a pushed v* tag or a human dispatch may start a write-privileged run:
   // a PR or branch trigger would let any pushed commit reach the grant.
   const triggerBlock = lines.findIndex((line) => /^on:\s*$/u.test(line));
@@ -434,6 +444,10 @@ export function checkRepo(root) {
       if (/^\s+contents:\s*write\s*$/m.test(text)) {
         errors.push(`repo: ${name} must not declare contents: write; only ${RELEASE_BUNDLE_WORKFLOW} may`);
       }
+    }
+    // These inputs belong to the private delivery environment.
+    if (/\bHELUO_COREMAIL_(?:PROBE_URL|REPOSITORY_URL)\b/iu.test(text)) {
+      errors.push(`repo: ${name} must not reference a controlled Coremail variable`);
     }
     for (const match of text.matchAll(/^[ \t]*(?:-[ \t]*)?uses:[ \t]*([^\r\n]*)$/gm)) {
       const reference = match[1].replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');

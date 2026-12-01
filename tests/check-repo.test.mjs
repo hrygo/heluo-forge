@@ -315,6 +315,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  HELUO_COREMAIL_BUILD_MODE: rehearsal
 concurrency:
   group: release-bundle-\${{ github.ref }}
 jobs:
@@ -360,6 +362,9 @@ test('release-bundle is admitted under its narrow conditions and nothing else', 
     // A job-level block re-scopes the grant per job.
     rejected(RELEASE_BUNDLE.replace('    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n'), /must not declare job-level permissions/);
     rejected(RELEASE_BUNDLE.replace('permissions:\n  contents: write\n', 'permissions:\n  contents: read\n'), /permissions must be exactly one entry/);
+    rejected(RELEASE_BUNDLE.replace('HELUO_COREMAIL_BUILD_MODE: rehearsal', 'HELUO_COREMAIL_BUILD_MODE: controlled'), /public rehearsal mode/);
+    rejected(RELEASE_BUNDLE.replace('    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-24.04\n    env:\n      HELUO_COREMAIL_BUILD_MODE: controlled\n'), /public rehearsal mode/);
+    rejected(RELEASE_BUNDLE + '      - uses: actions/upload-artifact@11d5960a326750d5838078e36cf38b85af677262\n', /must not upload Actions artifacts/);
     // A PR or branch trigger lets any pushed commit reach the write grant.
     rejected(RELEASE_BUNDLE.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n  pull_request:\n'), /may only trigger/);
     // Anything else under the dispatch is a trigger or a grant in disguise.
@@ -408,6 +413,28 @@ test('any other workflow that declares contents: write is rejected', () => {
     write(root, '.github/workflows/check.yml', WORKFLOW.replace('    runs-on: ubuntu-24.04\n', '    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n'));
     const { errors } = checkRepo(root);
     assert.ok(errors.some((error) => error.includes('must not declare contents: write')), errors.join('\n'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('public workflows reject both controlled Actions variables in either access syntax', () => {
+  const root = fixture();
+  try {
+    for (const [path, workflow] of [
+      ['.github/workflows/check.yml', WORKFLOW],
+      ['.github/workflows/release-bundle.yml', RELEASE_BUNDLE],
+    ]) {
+      for (const key of ['HELUO_COREMAIL_REPOSITORY_URL', 'HELUO_COREMAIL_PROBE_URL']) {
+        for (const access of [`vars.${key}`, `vars['${key}']`]) {
+          const step = `      - name: Read controlled input\n        env:\n          INPUT: \${{ ${access} }}\n        run: node scripts/check-docs.mjs\n`;
+          write(root, path, workflow.replace('    steps:\n', `    steps:\n${step}`));
+          assert.match(checkRepo(root).errors.join('\n'), /must not reference a controlled Coremail variable/u, access);
+        }
+      }
+      write(root, path, workflow);
+      assert.deepEqual(checkRepo(root).errors, []);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

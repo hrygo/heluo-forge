@@ -152,6 +152,18 @@ async function extract(overrides = {}) {
   return extractPluginAssets({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, sourceAsset: EMPLOYEE_ZIP, ...overrides });
 }
 
+test('a same-sized employee asset with a different digest cannot become a standalone upload', async (t) => {
+  const { bytes, root } = employeePackage(t);
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const output = join(root, 'publish');
+  await assert.rejects(
+    extract({ output, fetchImpl: github.fetchImpl, expectSourceSha256: 'a'.repeat(64) }),
+    (error) => error.code === 'SOURCE_ASSET_MISMATCH',
+  );
+  assert.equal(existsSync(output), false);
+  assert.equal(github.calls.every(({ method }) => method === 'GET'), true);
+});
+
 test('arguments demand a tag and an output, and never take the token from the command line', () => {
   assert.deepEqual(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP]).tag, TAG);
   assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP, '--json']).json, true);
