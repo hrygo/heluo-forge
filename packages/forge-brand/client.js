@@ -82,19 +82,23 @@ window.__ModuleLoader__.load({
         ).join('')}</linearGradient></defs><g transform="${CYBER_LONG_TRANSFORM}" fill="url(#heluoCangchi)"><path d="${CYBER_LONG_PATH}"/></g><path d="${CYBER_LONG_EYE_PATH}" fill="${CYBER_LONG_EYE_FILL}"/></svg>`,
       );
 
-    // 清单不带 start_url 与 scope：data: 地址解析不了相对路径，省略即取当前页面。
-    const MANIFEST_DATA_URI =
-      'data:application/manifest+json,' +
-      encodeURIComponent(
-        JSON.stringify({
-          name: PRODUCT_TITLE,
-          short_name: PRODUCT_SHORT,
-          display: 'standalone',
-          background_color: '#FFFFFF',
-          theme_color: '#2563EB',
-          icons: [{ src: FAVICON_DATA_URI, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
-        }),
-      );
+    /**
+     * 河洛清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
+     * 解析 data: 清单里的相对引用，解析成绝对地址后，从任何路由安装都从应用根启动，与宿主清单一致；
+     * 拿不到应用根时省略这两项，浏览器取当前页面。
+     */
+    function manifestDataUri(appRoot) {
+      const webApp = {
+        name: PRODUCT_TITLE,
+        short_name: PRODUCT_SHORT,
+        display: 'standalone',
+        background_color: '#FFFFFF',
+        theme_color: '#2563EB',
+        icons: [{ src: FAVICON_DATA_URI, sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+        ...(appRoot ? { start_url: appRoot, scope: appRoot } : {}),
+      };
+      return 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(webApp));
+    }
 
     // §2 页面身份：标题、图标链接、Web 应用清单与安装名
     function ensureStyle(doc) {
@@ -139,16 +143,41 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 按 rel 词元判定一条链接接成什么：图标类接苍螭 Favicon，manifest 接河洛清单，其余不碰。 */
-    function linkTakeover(rel) {
+    /** 按 rel 词元判定一条链接是哪一类：图标类、manifest，或与页面身份无关。 */
+    function linkKind(rel) {
       const tokens = String(rel ?? '')
         .toLowerCase()
         .split(/\s+/);
-      if (tokens.includes('manifest')) return { kind: 'manifest', href: MANIFEST_DATA_URI };
-      if (tokens.includes('icon') || tokens.includes('apple-touch-icon')) {
-        return { kind: 'icon', href: FAVICON_DATA_URI, type: 'image/svg+xml' };
-      }
+      if (tokens.includes('manifest')) return 'manifest';
+      if (tokens.includes('icon') || tokens.includes('apple-touch-icon')) return 'icon';
       return null;
+    }
+
+    /** 一类链接接成什么：图标类接苍螭 Favicon，manifest 接河洛清单。 */
+    function linkTakeover(kind, appRoot = null) {
+      if (kind === 'manifest') return { href: manifestDataUri(appRoot) };
+      return { href: FAVICON_DATA_URI, type: 'image/svg+xml' };
+    }
+
+    /** 文档 → 宿主清单所在的应用根；拿不到时为 null。同一文档只算一次。 */
+    const appRootByDocument = new WeakMap();
+
+    /** 宿主清单链接相对文档解析后所在的目录。链接已被接管（data: 地址）或地址无法解析时为 null。 */
+    function appRootOf(doc, link) {
+      if (!appRootByDocument.has(doc)) {
+        let root = null;
+        try {
+          const href = link?.getAttribute?.('href');
+          if (typeof href === 'string' && href !== '' && !/^data:/iu.test(href) && typeof doc.baseURI === 'string') {
+            root = new URL('./', new URL(href, doc.baseURI)).href;
+          }
+        } catch (error) {
+          // 只吞 URL 解析失败（`new URL` 对非法地址抛 TypeError），其余错误照常暴露。
+          if (error?.name !== 'TypeError') throw error;
+        }
+        appRootByDocument.set(doc, root);
+      }
+      return appRootByDocument.get(doc);
     }
 
     /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「河洛」。 */
@@ -173,12 +202,14 @@ window.__ModuleLoader__.load({
       if (!head || typeof head.querySelectorAll !== 'function') return;
       let iconTaken = false;
       for (const link of [...head.querySelectorAll('link')]) {
-        const takeover = linkTakeover(link.getAttribute?.('rel'));
-        if (!takeover) continue;
-        if (takeover.kind === 'icon') iconTaken = true;
+        const kind = linkKind(link.getAttribute?.('rel'));
+        if (kind === null) continue;
+        // 应用根要在改写链接之前读：改写之后链接指向的已是河洛清单。
+        const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
+        if (kind === 'icon') iconTaken = true;
         if (link.getAttribute?.(BRANDED_ATTR) === '1' && link.getAttribute?.('href') === takeover.href) continue;
         preserveForRestore(link, ['href', 'type'], restorers);
-        if (takeover.kind === 'icon') link.setAttribute?.('type', takeover.type);
+        if (kind === 'icon') link.setAttribute?.('type', takeover.type);
         link.setAttribute?.('href', takeover.href);
         link.setAttribute?.(BRANDED_ATTR, '1');
       }
@@ -275,8 +306,12 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    /** 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。 */
-    const useEmblemKey = typeof React.useId === 'function' ? React.useId : () => 'shared';
+    /**
+     * 渐变 id 逐实例唯一：同一页里侧栏、折叠栏与首页的主标各引用自己的定义。
+     * 宿主 React 没有 useId 时（18 之前的版本）退回按次序编号，同页各实例仍不重名。
+     */
+    let emblemKeySeed = 0;
+    const useEmblemKey = typeof React.useId === 'function' ? React.useId : () => `shared-${(emblemKeySeed += 1)}`;
     const emblemGradientId = (key) => `heluo-cangchi-${String(key).replace(/[^A-Za-z0-9_-]/g, '')}`;
 
     function CangchiEmblem({ size = 24, className } = {}) {
@@ -313,9 +348,25 @@ window.__ModuleLoader__.load({
       return h(CangchiEmblem, { size, className });
     }
 
+    /** 已报告过的席位注册失败：同步路径上内外两层都会遇到同一个错误，只报一次。 */
+    const reportedSeatFailures = new WeakSet();
+
+    /**
+     * 把席位注册失败的原因留在控制台，再原样抛出。宿主照常回滚该效果的安装，
+     * 其余席位与页面身份不受影响。声明稍后才到时，注册发生在最初那次调用返回之后，
+     * 只有在回调内部报告才能看到原因。
+     */
+    function reportSeatFailure(error) {
+      if (error !== null && typeof error === 'object') {
+        if (reportedSeatFailures.has(error)) return;
+        reportedSeatFailures.add(error);
+      }
+      console.warn(`${PLUGIN_ID}: brand seat not taken (${error?.message ?? error})`);
+    }
+
     /**
      * 每个位都经 `slots.inject` 等宿主声明该槽之后再注册。侧栏两个位成对注册：生成器效果是事务安装，
-     * 一个占不上就两个都不占，侧栏不会出现一半河洛一半上游。某一位冲突只影响它自己，原因留在控制台。
+     * 一个占不上就两个都不占，侧栏不会出现一半河洛一半上游。某一位冲突只影响它自己。
      */
     function registerBrandSeats(slots) {
       const seats = [
@@ -324,21 +375,32 @@ window.__ModuleLoader__.load({
             slots.inject(
               'sidebar.brand.name',
               function* () {
-                yield slots.register({ name: 'sidebar.brand.mark', priority: SEAT_PRIORITY }, SidebarBrandMark);
-                yield slots.register({ name: 'sidebar.brand.name', priority: SEAT_PRIORITY }, SidebarBrandName);
+                try {
+                  yield slots.register({ name: 'sidebar.brand.mark', priority: SEAT_PRIORITY }, SidebarBrandMark);
+                  yield slots.register({ name: 'sidebar.brand.name', priority: SEAT_PRIORITY }, SidebarBrandName);
+                } catch (error) {
+                  reportSeatFailure(error);
+                  throw error;
+                }
               },
             ),
           ),
         () =>
-          slots.inject('conversation.hero.brand.mark', () =>
-            slots.register({ name: 'conversation.hero.brand.mark', priority: SEAT_PRIORITY }, HeroBrandMark),
-          ),
+          slots.inject('conversation.hero.brand.mark', () => {
+            try {
+              return slots.register({ name: 'conversation.hero.brand.mark', priority: SEAT_PRIORITY }, HeroBrandMark);
+            } catch (error) {
+              reportSeatFailure(error);
+              throw error;
+            }
+          }),
       ];
       for (const register of seats) {
         try {
           register();
         } catch (error) {
-          console.warn(`${PLUGIN_ID}: brand seat not taken (${error?.message ?? error})`);
+          // 走到这里说明宿主在这次调用里就同步执行了回调：品牌位注册失败不能让整个插件激活失败。
+          reportSeatFailure(error);
         }
       }
     }
@@ -353,7 +415,7 @@ window.__ModuleLoader__.load({
       name: 'forge-brand',
       inject,
       apply,
-      __test__: { applyBranding, linkTakeover, metaTakeover, FAVICON_DATA_URI, MANIFEST_DATA_URI },
+      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri, FAVICON_DATA_URI },
     };
   },
 });

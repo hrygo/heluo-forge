@@ -60,6 +60,7 @@ function loadBrandClient({ globals = {} } = {}) {
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { loaded = entry; } } },
     console: { warn: (...args) => warnings.push(args), error: (...args) => warnings.push(args) },
+    URL,
     ...globals,
   };
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
@@ -83,6 +84,7 @@ function loadBrandClient({ globals = {} } = {}) {
 function createSlotsFacade(core) {
   const injected = [];
   const registered = [];
+  const delayedFailures = [];
   const waiting = new Map();
   const install = (callback) => {
     const disposers = [];
@@ -99,7 +101,8 @@ function createSlotsFacade(core) {
     };
   };
   // 上游：声明提交之后才运行等待该槽的回调。一次刷新内不再嵌套刷新——回调里新落的注册
-  // 不改变本轮各槽的触发顺序。
+  // 不改变本轮各槽的触发顺序。某个回调失败只终结它自己的等待，不拦住其余回调
+  //（上游 `SlotRegistry.inject` 的 changed：stop 后经微任务重新抛出）。
   let flushing = false;
   const runWaiting = () => {
     if (flushing) return;
@@ -108,7 +111,13 @@ function createSlotsFacade(core) {
       for (const [key, callbacks] of waiting) {
         if (core.spec(key) === undefined) continue;
         waiting.delete(key);
-        for (const callback of callbacks) install(callback);
+        for (const callback of callbacks) {
+          try {
+            install(callback);
+          } catch (error) {
+            delayedFailures.push(error);
+          }
+        }
       }
     } finally {
       flushing = false;
@@ -117,6 +126,7 @@ function createSlotsFacade(core) {
   const facade = {
     injected,
     registered,
+    delayedFailures,
     /** 宿主一侧的声明：进真实 SlotCore，不计入河洛占位。 */
     declare(options, component) {
       const dispose = core.register(options, component);
@@ -216,17 +226,21 @@ function upstreamHead() {
 const linksOf = (head, rel) => head.querySelectorAll('link').filter((link) => link.getAttribute('rel') === rel);
 const metaOf = (head, name) => head.querySelectorAll('meta').find((meta) => meta.getAttribute('name') === name);
 
-function makeDocument({ title = 'DeepSeek Harness', head = upstreamHead() } = {}) {
+function makeDocument({ title = 'DeepSeek Harness', head = upstreamHead(), baseURI = 'http://app.corp.example/' } = {}) {
   const html = makeElement('html');
   html.appendChild(head);
   return {
     title,
     head,
+    baseURI,
     documentElement: html,
     createElement: (tag) => makeElement(tag),
     getElementById: (id) => head.children.find((child) => child.getAttribute('id') === id) ?? null,
   };
 }
+
+const manifestOf = (plugin, doc) =>
+  JSON.parse(decodeURIComponent(linksOf(doc.head, 'manifest')[0].getAttribute('href').slice('data:application/manifest+json,'.length)));
 
 function createEffectContext(slots) {
   const disposers = [];
@@ -281,6 +295,9 @@ test('清单形态：Web 客户端注入 slots，测试用的 SlotCore 钉在 DS
   assert.deepEqual(pkg.dsh?.client, { platform: 'web', immediately: true, inject: ['slots'] }, '品牌位经 ctx.slots 注册，客户端必须声明注入 slots');
   const baseline = (await readFile(join(REPO_ROOT, '.dsh-version'), 'utf8')).trim();
   assert.equal(pkg.devDependencies?.['@deepseek-ai/dsh-client-ui-slots'], baseline, '遮蔽语义随上游版本走，SlotCore 必须钉在基线版本');
+  // 浏览器半只向宿主要 React：按发布闭包规则写成可选的宿主 peer，装错环境时报错而不是在页面里炸。
+  assert.deepEqual(pkg.peerDependencies, { react: '>=18' });
+  assert.deepEqual(pkg.peerDependenciesMeta, { react: { optional: true } });
 });
 
 test('插件声明 slots 服务，只向宿主要 React', () => {
@@ -423,12 +440,89 @@ test('占位组件渲染随包苍螭主标，并尊重宿主给的尺寸与类�
   assert.equal(typeof name.props.className, 'string');
 });
 
+test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {
+  const core = new SlotCore();
+  const doc = makeDocument();
+  const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
+  const facade = createSlotsFacade(core);
+  // 另一个插件同样在等首页品牌位声明，而且排在前面：声明一到，它先以同优先级占住。
+  facade.inject('conversation.hero.brand.mark', () => core.register({ name: 'conversation.hero.brand.mark', priority: -10 }, OfficialWhale));
+  plugin.apply(createEffectContext(facade));
+  assert.deepEqual(facade.registered, [], '上游尚未声明品牌位时不注册');
+  facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
+
+  assert.deepEqual(
+    facade.registered.map((record) => record.options.name),
+    ['sidebar.brand.mark', 'sidebar.brand.name'],
+    '首页席位的冲突不拦住侧栏两位',
+  );
+  assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, OfficialWhale, '冲突的席位保留原占位');
+  assert.equal(doc.title, '河洛', '页面身份不受影响');
+  assert.equal(warnings.length, 1, '注册发生在最初那次调用返回之后，也要报告一次');
+  assert.match(String(warnings[0][0]), /brand seat not taken.*already has a registration/u);
+  assert.equal(facade.delayedFailures.length, 1, '错误照常抛回给宿主，由它终结这一席的等待');
+});
+
+test('声明稍后才到时侧栏品牌名冲突：成对的侧栏两位一起撤回，首页席位与页面身份不受影响', () => {
+  const core = new SlotCore();
+  const doc = makeDocument();
+  const { plugin, warnings } = loadBrandClient({ globals: { document: doc } });
+  const facade = createSlotsFacade(core);
+  // 另一个插件同样在等侧栏品牌标声明，而且排在前面：声明一到，它先以同优先级占住品牌名。
+  facade.inject('sidebar.brand.mark', () => core.register({ name: 'sidebar.brand.name', priority: -10 }, OfficialWordmark));
+  plugin.apply(createEffectContext(facade));
+  facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
+
+  assert.deepEqual(core.entries('sidebar.brand.mark'), [], '品牌名占不上时，已装上的品牌标一并撤回，侧栏不留半套品牌');
+  assert.equal(core.entriesOfSlot('sidebar.brand.name')[0].component, OfficialWordmark);
+  assert.equal(
+    core.entriesOfSlot('conversation.hero.brand.mark')[0].component,
+    seatRecord(facade, 'conversation.hero.brand.mark').component,
+    '首页席位独立注册',
+  );
+  assert.equal(doc.title, '河洛');
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0][0]), /brand seat not taken.*already has a registration/u);
+  assert.equal(facade.delayedFailures.length, 1);
+});
+
+test('清单链接的读取失败只有 URL 解析一种可以被吞掉，其余错误保持可见', () => {
+  const { plugin } = loadBrandClient();
+  const doc = makeDocument();
+  const [manifest] = linksOf(doc.head, 'manifest');
+  const getAttribute = manifest.getAttribute;
+  // 只有解析应用根时的那一次读取失败；之后的读取照常，错误不会再从别处冒出来。
+  let unreadable = true;
+  manifest.getAttribute = (name) => {
+    if (name === 'href' && unreadable) {
+      unreadable = false;
+      throw new Error('boom: link unreadable');
+    }
+    return getAttribute(name);
+  };
+  assert.throws(() => plugin.__test__.applyBranding(doc, new Map()), /boom: link unreadable/u, '未知异常不得伪装成“拿不到应用根”');
+});
+
 test('同页多个主标的渐变 id 互不相同', () => {
   const { facade } = applyWithUpstream();
   const renderMark = () =>
     ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
   const [first, second] = [renderMark(), renderMark()];
   assert.notEqual(first, second, '文档内重复的 id 会让后出现的主标引用到别处的渐变定义');
+});
+
+test('宿主 React 没有 useId 时，渐变 id 按实例编号，仍然互不相同', () => {
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  let loaded = null;
+  vm.runInNewContext(source, { window: { __ModuleLoader__: { load(entry) { loaded = entry; } } }, URL }, { filename: 'client.js' });
+  const plugin = loaded.factory(() => ({ createElement })); // 没有 useId 的旧 React
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+  const renderMark = () =>
+    ofType(render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 })), 'linearGradient')[0].props.id;
+  const ids = new Set([renderMark(), renderMark(), renderMark()]);
+  assert.equal(ids.size, 3);
 });
 
 test('Favicon 与品牌位共用同一份主标定义', async () => {
@@ -465,11 +559,11 @@ test('页面身份：标题、图标链接、Web 清单与安装名接到河洛�
   }
   assert.equal(dark.getAttribute('media'), '(prefers-color-scheme: dark)', '只换身份，不动宿主的深浅色选择');
   assert.match(manifest.getAttribute('href'), /^data:application\/manifest\+json,/u);
-  const webApp = JSON.parse(decodeURIComponent(manifest.getAttribute('href').slice('data:application/manifest+json,'.length)));
+  const webApp = manifestOf(plugin, doc);
   assert.equal(webApp.name, '河洛');
   assert.equal(webApp.short_name, '河洛');
-  assert.equal(webApp.start_url, undefined, 'data: 清单解析不了相对地址，省略即取当前页面');
-  assert.equal(webApp.scope, undefined);
+  assert.equal(webApp.start_url, 'http://app.corp.example/', '启动入口取宿主清单所在的应用根');
+  assert.equal(webApp.scope, 'http://app.corp.example/');
   assert.equal(webApp.icons[0].src, plugin.__test__.FAVICON_DATA_URI);
   assert.doesNotMatch(JSON.stringify(webApp), /deepseek|harness|\bdsh\b/iu, '清单里不得残留上游名称或图标');
   assert.equal(appleTitle.getAttribute('content'), '河洛', 'iOS 添加到主屏时的名称');
@@ -514,8 +608,8 @@ test('没有图标链接时补一条，并随卸载移除', () => {
 
 test('链接与 meta 的分类按词元和名称：图标类、清单与安装名各自接管，其余不碰', () => {
   const { plugin } = loadBrandClient();
-  const { linkTakeover } = plugin.__test__;
-  const kinds = Object.fromEntries(['manifest', 'icon', 'shortcut icon', 'apple-touch-icon', 'Icon', 'stylesheet', 'modulepreload', '', null].map((rel) => [String(rel), linkTakeover(rel)?.kind ?? null]));
+  const { linkKind, linkTakeover, metaTakeover } = plugin.__test__;
+  const kinds = Object.fromEntries(['manifest', 'icon', 'shortcut icon', 'apple-touch-icon', 'Icon', 'stylesheet', 'modulepreload', '', null].map((rel) => [String(rel), linkKind(rel)]));
   assert.deepEqual(kinds, {
     manifest: 'manifest',
     icon: 'icon',
@@ -532,10 +626,46 @@ test('链接与 meta 的分类按词元和名称：图标类、清单与安装�
   // meta 按名称精确匹配：只有承载安装名的两项接成「河洛」，能力声明、主题色等一律不碰。
   assert.deepEqual(
     ['apple-mobile-web-app-title', 'Application-Name', 'theme-color', 'mobile-web-app-capable', '', null].map((name) =>
-      plugin.__test__.metaTakeover(name),
+      metaTakeover(name),
     ),
     ['河洛', '河洛', null, null, null, null],
   );
+});
+
+test('清单保留宿主的启动入口：start_url 与 scope 取宿主清单所在的应用根', () => {
+  const { plugin } = loadBrandClient();
+  const manifestAfter = ({ baseURI, href = './manifest.webmanifest' } = {}) => {
+    const head = upstreamHead();
+    linksOf(head, 'manifest')[0].setAttribute('href', href);
+    const doc = makeDocument({ head });
+    // baseURI 传 null 表示文档根本没有地址可用。
+    if (baseURI === null) delete doc.baseURI;
+    else doc.baseURI = baseURI;
+    plugin.__test__.applyBranding(doc, new Map());
+    return manifestOf(plugin, doc);
+  };
+  // 上游清单写的是 `./`：应用根就是清单所在目录。
+  const atRoot = manifestAfter({ baseURI: 'http://app.corp.example/' });
+  assert.equal(atRoot.start_url, 'http://app.corp.example/');
+  assert.equal(atRoot.scope, 'http://app.corp.example/');
+  // 从深层路由安装：启动地址仍是应用根，而不是安装时所在的页面。
+  const deep = manifestAfter({ baseURI: 'http://app.corp.example/session/abc?tab=chat' });
+  assert.equal(deep.start_url, 'http://app.corp.example/session/');
+  assert.equal(deep.scope, 'http://app.corp.example/session/');
+  // 宿主把清单挂在带路径的地址下：应用根跟着清单走，而不是跟着页面走。
+  const nested = manifestAfter({ baseURI: 'http://app.corp.example/', href: './assets/manifest.webmanifest' });
+  assert.equal(nested.start_url, 'http://app.corp.example/assets/');
+  // 拿不到文档地址时省略这两项，交给浏览器取当前页面；名称与图标照常接管。
+  for (const [label, baseURI] of [['没有 baseURI', null], ['空地址', ''], ['不可解析的地址', 'about:blank']]) {
+    const webApp = manifestAfter({ baseURI });
+    assert.equal(webApp.start_url, undefined, label);
+    assert.equal(webApp.scope, undefined, label);
+    assert.equal(webApp.name, '河洛', label);
+  }
+  // 清单链接本身不是合法地址：同样省略，而不是让页面身份接管整体失败。
+  const broken = manifestAfter({ baseURI: 'http://app.corp.example/', href: 'http://[not-a-host/' });
+  assert.equal(broken.start_url, undefined);
+  assert.equal(broken.name, '河洛');
 });
 
 // ── 生命周期与结构守卫 ────────────────────────────────────────────────────────

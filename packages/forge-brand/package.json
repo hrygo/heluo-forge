@@ -41,6 +41,14 @@
       ]
     }
   },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.5"
   }
