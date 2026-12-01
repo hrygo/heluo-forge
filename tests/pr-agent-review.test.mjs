@@ -2540,6 +2540,15 @@ test('a first full review can publish seven distinct blockers in one batch and s
   });
 });
 
+test('the review budget spends P0/P1 first and keeps P2 bounded', async () => {
+  const config = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
+  assert.match(config, /^num_max_findings = 10$/mu);
+  assert.match(config, /P0\/P1 不设条数预算/u);
+  assert.match(config, /P2 每轮最多 3 条/u);
+  assert.match(config, /硬上限 10 条/u);
+  assert.match(config, /核对修复是否覆盖全部触发路径/u);
+});
+
 test('the #484 replay selects the last reviewed head and only publishes comments anchored in the delta', async () => {
   await withGitHub(async ({ state, env }) => {
     const { mode, files } = configureIncrementalReplay(state, env);
