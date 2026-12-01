@@ -169,8 +169,8 @@ async function readDelta(github, previousHead, head) {
     ({ filename, previous_filename, status, additions, deletions, patch }));
 }
 
-function excerpt(value) {
-  return typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, 400).toWellFormed() : '';
+function excerpt(value, limit = 400) {
+  return typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ').slice(0, limit).toWellFormed() : '';
 }
 
 function graphqlDatabaseId(value) {
@@ -211,7 +211,7 @@ function readThread(thread, author) {
     fingerprint: readFindingFingerprint(root.body, { head: originalHead, path: thread.path, side, line: originalLine, originalBase }) ?? null,
     resolved: thread.isResolved, outdated: thread.isOutdated, priority,
     resolvedBy: thread.resolvedBy ? { id: graphqlDatabaseId(thread.resolvedBy.databaseId), login: thread.resolvedBy.login, type: 'User' } : null,
-    finding: excerpt(root.body.split('\n\n').slice(0, originalBase ? -2 : -1).join(' ')), lastReply: excerpt(reply?.bodyText),
+    finding: excerpt(root.body.split('\n\n').slice(0, originalBase ? -2 : -1).join(' '), 1000), lastReply: excerpt(reply?.bodyText),
   };
 }
 

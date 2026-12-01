@@ -2476,6 +2476,20 @@ test('CI snapshot is unavailable when a requested page returns too few runs', as
   });
 });
 
+test('open blockers keep enough of the original finding to judge a whole fix', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const scoped = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
+    const finding = 'The guard reads the cached manifest before revalidation. '.repeat(12).trim();
+    state.threads = [historicalThread({ resolved: false, evidence: finding, authorReplied: false })];
+    const revision = await capture(scoped);
+    const context = JSON.parse(await readFile(revision.review_context, 'utf8'));
+    const blocker = context.threads.find((thread) => !thread.resolved);
+    assert.equal(context.threads.length, 1);
+    assert.equal(blocker.finding, `**[P1] Existing finding** ${finding}`);
+    assert.ok(blocker.finding.length > 400);
+  });
+});
+
 test('a resolved P1 suppresses the same finding but permits different evidence on the same revision', async () => {
   await withGitHub(async ({ state, env }) => {
     const scoped = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
