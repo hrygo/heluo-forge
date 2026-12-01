@@ -380,7 +380,10 @@ export function startShell(electron, options) {
     const resolvedEnv = await ensureEnv();
     if (context.quitting) return false;
     updateStatusStep(1);
+    // Inspect the entire core package only before installation. The installer may
+    // have consumed assets when a successful marker already exists.
     if (!requiresFirstRun()) return true;
+    // F3 in issue #565 tracks Coremail preparation and its separate validation.
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     if (context.allowedHttpOrigin === null) {

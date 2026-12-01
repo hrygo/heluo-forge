@@ -34,6 +34,7 @@ const SHA256 = /^[0-9a-f]{64}$/u;
 const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const inCoremailSubtree = (relative) => relative.toLowerCase().startsWith(COREMAIL_PAYLOAD_PREFIX);
 
 /** True when nothing, not even a link, sits at `path`. */
 function absent(path) {
@@ -134,7 +135,7 @@ export function inspectEmployeePackage(directory, { deferCoremail = false } = {}
   if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
   }
-  if (enterprise.file.startsWith(COREMAIL_PAYLOAD_PREFIX)) {
+  if (inCoremailSubtree(enterprise.file)) {
     return { ok: false, problems: [`${MANIFEST_FILE} places the enterprise plugin in the reserved Coremail subtree`] };
   }
   const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
@@ -188,10 +189,10 @@ export function inspectEmployeePackage(directory, { deferCoremail = false } = {}
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const [relative, digest] of listed) {
-    // Core startup defers both path and digest checks for this subtree. Component
-    // preparation must check the path and file type before reading and verify the
-    // digest before handing a payload to the runtime.
-    if (deferCoremail && relative.startsWith(COREMAIL_PAYLOAD_PREFIX)) continue;
+    // Core startup defers path and digest checks for this subtree. The F3
+    // preparation work in issue #565 owns checking path and file type before
+    // reading, then verifying the digest before handing files to the runtime.
+    if (deferCoremail && inCoremailSubtree(relative)) continue;
     if (!regularFileWithin(root, relative)) {
       // The client secret is gone once the installer has stored it. Anything
       // else must be a regular file of the package: missing is not accepted,

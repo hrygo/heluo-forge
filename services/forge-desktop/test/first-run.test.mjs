@@ -180,13 +180,18 @@ test('the first candidate that carries a manifest is the package; a broken one i
 test('deferring Coremail still validates the digest list and files outside the reserved root', (t) => {
   const options = (directory) => ({ candidates: [directory], deferCoremail: true });
   const path = 'components/coremail/runtime.bin';
+  const aliased = 'Components/Coremail/browser.bin';
   const sibling = 'components/coremail-help/runtime.bin';
   const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
     put(path, 'synthetic payload');
+    put(aliased, 'another synthetic payload');
     put(sibling, 'other bytes');
-    writeSums(entries());
+    writeSums(entries().map(([digest, relative]) => [
+      digest, relative.toLowerCase() === aliased.toLowerCase() ? aliased : relative,
+    ]));
   } });
   rmSync(join(dir, path));
+  rmSync(join(dir, aliased));
   assert.equal(locateEnterpriseAssets(options(dir)).ok, true);
   writeFileSync(join(dir, sibling), 'tampered bytes');
   const rejected = refusedCode(() => locateEnterpriseAssets(options(dir)), 'ASSETS_INVALID');
@@ -206,20 +211,21 @@ test('deferring Coremail still validates the digest list and files outside the r
 });
 
 test('the employee manifest must name the enterprise plugin outside the Coremail payload', (t) => {
-  const file = 'components/coremail/enterprise.tgz';
   const content = 'synthetic tarball';
-  const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
-    put(file, content);
-    put('employee-manifest.json', JSON.stringify({
-      schema: EMPLOYEE_PACKAGE_SCHEMA,
-      packages: [{ role: 'enterprise', file, sha256: sha256Of(content) }],
-    }));
-    writeSums(entries());
-  } });
-  const error = refusedCode(() => locateEnterpriseAssets({ candidates: [dir], deferCoremail: true }), 'ASSETS_INVALID');
-  assert.deepEqual(error.details.problems, [
-    'employee-manifest.json places the enterprise plugin in the reserved Coremail subtree',
-  ]);
+  for (const file of ['components/coremail/enterprise.tgz', 'Components/Coremail/enterprise.tgz']) {
+    const dir = employeePackage(t, { beforeSums: ({ put, writeSums, entries }) => {
+      put(file, content);
+      put('employee-manifest.json', JSON.stringify({
+        schema: EMPLOYEE_PACKAGE_SCHEMA,
+        packages: [{ role: 'enterprise', file, sha256: sha256Of(content) }],
+      }));
+      writeSums(entries());
+    } });
+    const error = refusedCode(() => locateEnterpriseAssets({ candidates: [dir], deferCoremail: true }), 'ASSETS_INVALID');
+    assert.deepEqual(error.details.problems, [
+      'employee-manifest.json places the enterprise plugin in the reserved Coremail subtree',
+    ]);
+  }
 });
 
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {
