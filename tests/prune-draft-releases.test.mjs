@@ -522,6 +522,67 @@ test('a throttle whose body dies is still a throttle', async (t) => {
   assert.equal(lists, 2);
 });
 
+test('a 403 with no readable body is unknown, not a refusal', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let deletes = 0;
+  let lists = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    if (method === 'DELETE') {
+      deletes += 1;
+      return {
+        status: 403,
+        headers: { get: () => null },
+        text: async () => { throw new Error('connection reset'); },
+      };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.equal(deletes, 1);
+  assert.deepEqual(receipt.failed, []);
+  assert.match(receipt.unknown[0].reason, /no readable body/u);
+  assert.equal(lists, 2);
+});
+
+test('a 200 whose body never arrived is a read failure, not a vanished draft', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      return { status: 200, headers: { get: () => null }, text: async () => { throw new Error('connection reset'); } };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(receipt.deleted, []);
+  assert.match(receipt.failed[0].reason, /without a readable body/u);
+  assert.equal(receipt.aborted, true);
+});
+
 test('the confirmation hint repeats the options the preview used', async () => {
   const github = fakeGitHub({
     releases: [

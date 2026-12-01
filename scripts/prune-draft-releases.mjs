@@ -328,6 +328,11 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
 
   async function getRelease(id) {
     const result = await call('GET', api(`/releases/${id}`));
+    // A 200 with an unreadable body is a failed read: answering `undefined` would
+    // be indistinguishable from 404 and would report the draft as gone.
+    if (result.status === 200 && (result.bodyLost === true || result.data === undefined)) {
+      fail('RELEASE_READ_FAILED', `reading Release ${id} returned 200 without a readable body`);
+    }
     if (result.status === 200) return result.data;
     // 404 is the only answer that means "gone". A 429/503 must not be reported as
     // "the Release disappeared": that would hide the outage and skip the item.
@@ -346,6 +351,9 @@ function createClient({ token, repo, fetchImpl = globalThis.fetch, apiBase = GIT
     // cool-down would extend it. `Retry-After`, an exhausted quota, or the wording
     // of the message separate that from a permission refusal.
     if (isThrottled(result)) return `throttled: HTTP ${result.status}${result.retryAfter === null || result.retryAfter === undefined ? '' : ` (retry after ${SAFE_TEXT(String(result.retryAfter))}s)`}`;
+    // A 403 whose body never arrived cannot be told from the secondary rate limit:
+    // the message that would say so is exactly what was lost.
+    if (result.status === 403 && result.bodyLost === true) return `unknown: HTTP ${result.status} with no readable body; it may have been a throttle`;
     if ([403, 404, 422].includes(result.status)) return 'refused';
     return `unknown: HTTP ${result.status}`;
   }
