@@ -1,17 +1,20 @@
 {
   "brand": "河洛 / Heluo Forge",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.1.5",
-  "date": "2026-11-24",
+  "version": "V2.2.0",
+  "date": "2026-12-01",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
-    "primaryDark": "#070C16",
+    "primaryDark": "#090E1A",
     "royalBlue": "#1D4ED8",
     "electricBlue": "#2563EB",
     "cyan": "#00D2FE",
     "neonAqua": "#00F5FF",
     "textWhite": "#FFFFFF",
-    "textMuted": "#94A3B8"
+    "textMuted": "#94A3B8",
+    "navyAnchor": "#003584",
+    "lightCanvas": "#F4F8FC",
+    "lightInk": "#0E2A52"
   },
   "assets": [
     {
@@ -710,14 +713,34 @@
       "sha256": "1d00b5b0c635d523004c52feb4060a61f20e79e3169f643a0c0d25db87954c14"
     },
     {
+      "path": "primary/lockup-horizontal-dark.png",
+      "bytes": 33136,
+      "sha256": "21f1c5a85ee8f9bfd3ad1657946d967f2c0347bf8546b0f880fd0a146d9057ed"
+    },
+    {
+      "path": "primary/lockup-horizontal-dark.svg",
+      "bytes": 3414,
+      "sha256": "c5ad7651ba9f53d219cc64f08e6929276af44a1b7d7a0bb5a14a3ed9a17c6ca1"
+    },
+    {
+      "path": "primary/lockup-horizontal-light.png",
+      "bytes": 36707,
+      "sha256": "361b07e8eba9ef555ab5f0d8ed2b64e66f750df885dcc6fd83196ebfe4a61d00"
+    },
+    {
+      "path": "primary/lockup-horizontal-light.svg",
+      "bytes": 3416,
+      "sha256": "8ccccee28cf18a5e1a0f179eb0d9b3cda11659b583ffe4bb409971f21d40646a"
+    },
+    {
       "path": "primary/lockup-horizontal.png",
-      "bytes": 73446,
-      "sha256": "19baf7b7b1ef8d792bf2d8cc40d4967d4f8a6a592c8bbc18b919d813fa18f710"
+      "bytes": 36359,
+      "sha256": "2d4669cb92a98399f273aee4dfc8d7b3a9d9d161ba5ff38bada95fdfcd19cdb1"
     },
     {
       "path": "primary/lockup-horizontal.svg",
-      "bytes": 4031,
-      "sha256": "9d7d08f8fd375a0e94ad1128cd6bc6d28338eff93c588cc2694e0f65c250c4ab"
+      "bytes": 3731,
+      "sha256": "2588119325d0b74c482e5aa10a6f4c95e7f713bf5c07c03eb5819764c907e097"
     },
     {
       "path": "primary/lockup-vertical.png",
@@ -771,13 +794,33 @@
     },
     {
       "path": "primary/wordmark-color.png",
-      "bytes": 24420,
-      "sha256": "d6c3055cefdc741ea6d603e63b0aa882c70220b50b261367fbca20a4b51cdffb"
+      "bytes": 15373,
+      "sha256": "f5cc91b113647e5f2c1e2465fe0cf4a26396c6f5a1a3698c617c8e234d872a88"
     },
     {
       "path": "primary/wordmark-color.svg",
-      "bytes": 823,
-      "sha256": "d5fb752ddfc91fd86440c60459b054c2f6741b4cc098a7a8f1268c09061f5b58"
+      "bytes": 1075,
+      "sha256": "0f2236c2bf020886b2da5914c86778a93b82da59299c5b2f7e2cfae02060d070"
+    },
+    {
+      "path": "primary/wordmark-dark.png",
+      "bytes": 13765,
+      "sha256": "c3a27d69e3ff6479f33008e370d4b97e6a1b1e64538d8cc1a7a26e404c572f02"
+    },
+    {
+      "path": "primary/wordmark-dark.svg",
+      "bytes": 805,
+      "sha256": "1678e2dca0e0c864eef6132e4d0246c978b6920300eb94778fe565bc35233d34"
+    },
+    {
+      "path": "primary/wordmark-light.png",
+      "bytes": 15373,
+      "sha256": "f5cc91b113647e5f2c1e2465fe0cf4a26396c6f5a1a3698c617c8e234d872a88"
+    },
+    {
+      "path": "primary/wordmark-light.svg",
+      "bytes": 805,
+      "sha256": "0fe41c956bfdfda4d3118cc790eb7e003667eb6b6b4a82df1c29eb5ef525bfd8"
     },
     {
       "path": "primary/wordmark-mono.png",

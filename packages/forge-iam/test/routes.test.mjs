@@ -283,7 +283,9 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.match(success.text(), /登录完成/);
   assert.doesNotMatch(success.text(), /access|refresh/i);
   assert.match(success.text(), /name="viewport"/);
-  assert.match(success.text(), /返回 DeepSeek Harness/);
+  assert.match(success.text(), /返回河洛工作台/);
+  assert.doesNotMatch(success.text(), /DeepSeek Harness/i);
+  assert.match(success.text(), /class="brand-emblem"/);
   assert.match(success.text(), /@media \(prefers-color-scheme: dark\)/);
   assert.match(success.text(), /--dsw-alias-bg-layer-1/);
   // The success page ships exactly one nonce-guarded script: it can close a
@@ -306,7 +308,9 @@ test('callback success and failure are HTML and do not expose details', async ()
   const failed = await call(failure, 'GET', '/iam/callback?code=c&state=s');
   assert.equal(failed.statusCode, 400);
   assert.match(failed.text(), /登录失败/);
-  assert.match(failed.text(), /返回 DeepSeek Harness/);
+  assert.match(failed.text(), /返回河洛工作台/);
+  assert.doesNotMatch(failed.text(), /DeepSeek Harness/i);
+  assert.match(failed.text(), /class="brand-emblem"/);
   assert.doesNotMatch(failed.text(), /登录成功|登录已完成/);
   assert.doesNotMatch(failed.text(), /state mismatch|IAM_STATE_MISMATCH/i);
   // A failed attempt never auto-closes or pretends to be done: no script, and

@@ -1010,19 +1010,20 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
-test('on win32 status page uses light overlay symbols on its dark background, then workspace follows nativeTheme', async (t) => {
+test('on win32 status page and workspace both follow nativeTheme for overlay symbols', async (t) => {
   const fx = world(t, { electron: { platform: 'win32' }, firstRunNeeded: true });
   await fx.shell.outcome;
   const [window] = fx.windows;
-  // First call on status.html uses dark: true (#f2f2f2), then startWorkspace restores dark: false (#1a1a1a).
+  // Status page now supports both light and dark modes, matching nativeTheme.shouldUseDarkColors (#1a1a1a when light).
   assert.deepEqual(window.titleBarOverlays?.[0], {
     color: '#00000000',
-    symbolColor: '#f2f2f2',
+    symbolColor: '#1a1a1a',
     height: OVERLAY_HEIGHT,
   });
+  fx.emitThemeUpdated(true);
   assert.deepEqual(window.titleBarOverlays?.at(-1), {
     color: '#00000000',
-    symbolColor: '#1a1a1a',
+    symbolColor: '#f2f2f2',
     height: OVERLAY_HEIGHT,
   });
 });

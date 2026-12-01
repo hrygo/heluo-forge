@@ -1780,7 +1780,7 @@ window.__ModuleLoader__.load({
     }
 
     const CREDENTIAL_SAVE_TIMEOUT_MS = 60000;
-    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端仍可能完成。请勿重复操作，关闭并重启 DeepSeek Harness 后核查当前状态。';
+    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启河洛后核查当前状态。';
     // A single in-page barrier covers both entry points. An unknown outcome has
     // no safe local resolution; a view refresh cannot attribute a write.
     const credentialWrite = { state: 'idle', listeners: new Set() };
@@ -5323,7 +5323,7 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '授权全程在系统默认安全浏览器中进行，DeepSeek Harness 不收集或存储您的企业账号密码。'),
+            h('span', null, '全程经企业统一认证安全完成，河洛不接触、不保存你的企业账号密码。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },

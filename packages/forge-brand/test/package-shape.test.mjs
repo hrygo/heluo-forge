@@ -41,6 +41,8 @@ test('清单形态：私有、图标导出、engines 与测试入口齐备', asy
   assert.equal(pkg.icon, './icon.svg');
   assert.equal(pkg.exports['./icon'], './icon.svg');
   assert.equal(pkg.exports['./assets/wordmark-color.svg'], './assets/wordmark-color.svg');
+  assert.equal(pkg.exports['./assets/wordmark-light.svg'], './assets/wordmark-light.svg');
+  assert.equal(pkg.exports['./assets/wordmark-dark.svg'], './assets/wordmark-dark.svg');
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   assert.ok(pkg.engines.dsh);
   assert.equal(typeof pkg.scripts.test, 'string');
@@ -48,13 +50,17 @@ test('清单形态：私有、图标导出、engines 与测试入口齐备', asy
   await access(join(PKG_ROOT, pkg.main));
 });
 
-test('品牌资源随包：icon 与 wordmark 与品牌源文件逐字节一致且源在 manifest 账本内', async () => {
+test('品牌资源随包：icon 与双模式 wordmark 与品牌源文件逐字节一致且源在 manifest 账本内', async () => {
   const icon = await assertIdenticalToSource('icon.svg', 'primary/symbol-color.svg');
   const wordmark = await assertIdenticalToSource('assets/wordmark-color.svg', 'primary/wordmark-color.svg');
+  const wordmarkLight = await assertIdenticalToSource('assets/wordmark-light.svg', 'primary/wordmark-light.svg');
+  const wordmarkDark = await assertIdenticalToSource('assets/wordmark-dark.svg', 'primary/wordmark-dark.svg');
   assert.match(icon.toString('utf8'), /^<svg/u);
-  assert.match(wordmark.toString('utf8'), /^<svg/u);
+  for (const wm of [wordmark, wordmarkLight, wordmarkDark]) {
+    assert.match(wm.toString('utf8'), /^<svg/u);
+    assert.ok(wm.length <= 256 * 1024);
+  }
   assert.ok(icon.length <= 256 * 1024);
-  assert.ok(wordmark.length <= 256 * 1024);
 });
 
 test('locale 成对且指向存在的明细文档', async () => {
@@ -69,7 +75,7 @@ test('locale 成对且指向存在的明细文档', async () => {
 
 test('默认主色通过双底对比度门槛（品牌令牌自洽）', async () => {
   const { BRAND_DEFAULTS, passesAccentContrast } = await import(join(PKG_ROOT, 'src', 'index.mjs'));
-  assert.equal(BRAND_DEFAULTS.productName, '河洛 Forge 企业版');
+  assert.equal(BRAND_DEFAULTS.productName, '河洛');
   assert.equal(passesAccentContrast(BRAND_DEFAULTS.accent), true);
   assert.equal(passesAccentContrast('#1D4ED8'), false);
 });

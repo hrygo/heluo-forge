@@ -225,7 +225,7 @@ export const APP_IDENTITY = Object.freeze({
   upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
   productName: 'Heluo Forge Enterprise',
   executableName: 'heluo-forge-enterprise',
-  displayName: '河洛 Forge 企业版',
+  displayName: '河洛',
 });
 
 /**
@@ -258,7 +258,7 @@ export function writeBrandingAssets(content, toolRoot, version) {
 
 const LAUNCHERS = {
   'install-macos.command': `#!/bin/sh
-# 河洛 Forge 企业版 · 双击运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
+# 河洛 · 双击运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
 # HASH 是同一交付包内 tgz 的自算摘要：只能发现制品损坏，不构成独立来源。
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -271,7 +271,7 @@ HASH=$(/usr/bin/shasum -a 256 "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
 exec /usr/bin/env node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
 `,
   'install-linux.sh': `#!/bin/sh
-# 河洛 Forge 企业版 · 终端运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
+# 河洛 · 终端运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
 # HASH 是同一交付包内 tgz 的自算摘要：只能发现制品损坏，不构成独立来源。
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -334,9 +334,9 @@ pause
 `,
 };
 
-const EMPLOYEE_GUIDE = `# 河洛 Forge 企业版 · 安装说明
+const EMPLOYEE_GUIDE = `# 河洛 · 安装说明
 
-整个目录是「河洛 Forge 企业版」交付包，不需要再向管理员索取配置。
+整个目录是「河洛」交付包，不需要再向管理员索取配置。
 
 ## 安装前
 
@@ -346,7 +346,7 @@ const EMPLOYEE_GUIDE = `# 河洛 Forge 企业版 · 安装说明
 > 官方 Desktop 应用由 Electron 独占 desktop profile，命令行无法管理它
 > （锁定基线版实测：profile "desktop" is managed exclusively by the Electron application）。
 > 本启动器默认把插件装进 web profile；Desktop 用户按下文「Desktop 用户」单独安装。
-> 河洛 Forge 企业版桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
+> 河洛桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
 > 由应用首次启动时自行安装企业插件，不需要运行本启动器。
 
 ## 安装（任选当前系统）
@@ -383,7 +383,7 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 如果本包包含企业技能库，其连接和只读账号已由管理员预置，无需设置 Nacos 环境变量；如不可用请联系管理员。
 
 **不要用「打开 Desktop」代替第 1 步**：Desktop 使用自己的 desktop profile，看不到本次
-装进 web profile 的插件。河洛 Forge 企业版桌面应用同理：它使用 heluo-desktop profile，
+装进 web profile 的插件。河洛桌面应用同理：它使用 heluo-desktop profile，
 与 web profile 各自安装、各自升级，在本启动器装好插件后仍需单独打开应用完成它自己的安装。
 
 ## Desktop 用户

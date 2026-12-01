@@ -27,11 +27,12 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 
 const codesOf = (result) => result.notes.map((note) => note.code);
 
-test('默认令牌即「河洛 Forge 企业版」身份，且自身通过对比度门槛', () => {
-  assert.equal(BRAND_DEFAULTS.productName, '河洛 Forge 企业版');
+test('默认令牌即「河洛」身份，且自身通过对比度门槛', () => {
+  assert.equal(BRAND_DEFAULTS.productName, '河洛');
+  assert.equal(BRAND_DEFAULTS.footerText, '河洛 · 企业专属安全工作空间');
   assert.ok(passesAccentContrast(BRAND_DEFAULTS.accent));
   assert.ok(contrastRatio(BRAND_DEFAULTS.accent, '#FFFFFF') >= MIN_ACCENT_CONTRAST);
-  assert.ok(contrastRatio(BRAND_DEFAULTS.accent, '#070C16') >= MIN_ACCENT_CONTRAST);
+  assert.ok(contrastRatio(BRAND_DEFAULTS.accent, '#090E1A') >= MIN_ACCENT_CONTRAST);
   const { brand, notes } = normalizeBrandConfig({});
   assert.deepEqual(brand, { ...BRAND_DEFAULTS });
   assert.deepEqual(notes, []);
@@ -140,7 +141,7 @@ test('装载：结构垃圾拒绝，正常输入经 ctx.provide 暴露品牌与 
   const mounted = apply(ctx, {});
   assert.equal(provided.length, 1);
   assert.equal(provided[0].name, BRAND_SERVICE);
-  assert.equal(provided[0].payload.brand.productName, '河洛 Forge 企业版');
+  assert.equal(provided[0].payload.brand.productName, '河洛');
   const packaged = readFileSync(join(HERE, '..', 'assets', 'wordmark-color.svg'));
   assert.ok(provided[0].payload.logoBytes.equals(packaged));
   assert.equal(mounted.logoBytes.equals(packaged), true);

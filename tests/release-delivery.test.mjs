@@ -461,7 +461,7 @@ test('builder writes the employee package and a zip', (t) => {
   }
   assert.equal(existsSync(`${output}.zip`), true);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /^# 河洛 Forge 企业版 · 安装说明$/mu);
+  assert.match(guide, /^# 河洛 · 安装说明$/mu);
   assert.match(guide, /install-macos\.command/u);
   assert.match(guide, /mounted=unknown/u);
   assert.match(guide, /有旧版本时先执行\s*$/mu, '安装流程必须说明异版本先卸载再安装');

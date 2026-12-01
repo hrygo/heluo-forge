@@ -17,7 +17,7 @@ import {
   windowChrome,
 } from './window-chrome.mjs';
 
-const TITLE = '河洛 Forge 企业版';
+const TITLE = '河洛';
 
 // What the user can do about each failure. The code is always shown with it,
 // and every code the modules can raise has an entry (asserted by the tests).
@@ -151,7 +151,7 @@ export function startShell(electron, options) {
     if (typeof options.statusPage !== 'string' || context.window === null) return;
     context.onStatusPage = true;
     if (platform === 'win32') {
-      context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: true }));
+      context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
     context.content.webContents.loadFile(options.statusPage, { query }).then(
       () => present(),
@@ -313,7 +313,7 @@ export function startShell(electron, options) {
       if (platform === 'win32' && typeof electron.nativeTheme?.on === 'function') {
         electron.nativeTheme.on('updated', () => {
           if (window.isDestroyed()) return;
-          const dark = context.onStatusPage ? true : Boolean(electron.nativeTheme.shouldUseDarkColors);
+          const dark = Boolean(electron.nativeTheme.shouldUseDarkColors);
           window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
         });
       }

@@ -52,8 +52,9 @@ function sendHtml(res, status, title, body, { closeable = false } = {}) {
   const symbol = success
     ? '<path d="m5 12 4.5 4.5L19 7"/>'
     : '<path d="M12 7v6m0 4h.01"/>';
-  const badgeText = success ? '企业统一认证 · 已完成' : '企业统一认证 · 未完成';
-  const instruction = success ? '登录完成，请关闭此页面，返回 DeepSeek Harness 继续操作。' : '回到应用后重新尝试登录。';
+  const badgeText = success ? '河洛 · 企业统一认证已完成' : '河洛 · 企业统一认证未完成';
+  const instruction = success ? '身份已核验，请关闭此页面，返回河洛继续工作。' : '回到河洛工作台后重新尝试登录。';
+  const brandMark = `<span class="brand-badge"><svg class="brand-emblem" viewBox="0 0 320 320" aria-hidden="true"><defs><linearGradient id="heluoCbGrad" x1="15%" y1="90%" x2="85%" y2="10%"><stop offset="0%" stop-color="#003584"/><stop offset="40%" stop-color="#1D4ED8"/><stop offset="75%" stop-color="#2563EB"/><stop offset="100%" stop-color="#00D2FE"/></linearGradient></defs><g transform="translate(160,160) scale(0.04241491363092184,-0.04241491363092184) translate(-5153.5,23.5)" fill="url(#heluoCbGrad)"><path d="m3441 2750 c102 -64 184 -104 339 -165 183 -73 304 -108 500 -144 215 -41 361 -54 600 -54 312 1 562 35 1000 138 262 61 353 77 486 82 220 10 346 -26 531 -151 129 -87 153 -96 251 -96 125 0 279 40 579 151 103 38 185 17 259 -63 62 -67 85 -127 91 -233 5 -95 -14 -245 -43 -332 -25 -76 -109 -243 -153 -305 -41 -56 -41 -56 -113 -68 -349 -55 -696 -215 -1001 -463 -56 -45 -156 -127 -222 -182 -296 -247 -626 -406 -986 -474 -219 -42 -669 -70 -669 -42 0 5 37 24 82 41 121 47 265 122 335 175 78 58 187 176 232 249 157 260 147 604 -23 835 -136 183 -333 278 -656 316 -283 34 -489 79 -690 152 -157 57 -246 101 -384 193 -162 107 -292 240 -387 395 -60 99 -55 105 42 45z m864 -895 c126 -41 297 -76 500 -104 166 -24 249 -48 330 -96 148 -89 238 -228 260 -400 17 -136 -51 -313 -162 -424 -88 -87 -187 -135 -399 -196 -206 -58 -541 -176 -611 -214 -10 -6 -72 -35 -138 -66 -191 -89 -457 -252 -557 -342 -30 -26 -87 -75 -127 -108 -61 -51 -129 -125 -268 -296 -34 -41 -170 -280 -194 -341 -34 -86 -70 -207 -91 -303 -24 -113 -35 -390 -19 -490 44 -276 91 -408 229 -639 58 -95 89 -133 222 -267 85 -86 178 -175 205 -198 65 -56 41 -49 -140 39 -246 120 -477 305 -696 560 -71 82 -108 137 -191 280 -114 196 -167 325 -228 555 -168 629 -59 1290 303 1835 304 458 820 880 1392 1138 125 57 251 110 265 111 3 0 55 -15 115 -34z m-629 -2116 c-76 -161 -95 -231 -110 -409 -13 -158 -6 -256 29 -387 36 -138 78 -230 158 -350 130 -195 301 -345 517 -453 138 -69 177 -84 335 -125 140 -36 256 -49 430 -48 189 1 272 11 460 59 293 74 485 166 770 370 121 87 244 204 382 364 64 75 207 301 264 418 33 67 62 122 66 122 20 0 -32 -303 -82 -473 -27 -96 -117 -309 -169 -401 -196 -350 -497 -666 -836 -877 -330 -205 -724 -331 -1074 -346 -402 -16 -798 87 -1093 284 -196 131 -268 196 -376 339 -150 197 -195 291 -254 524 -25 96 -27 122 -27 300 0 148 4 212 17 266 19 80 76 249 111 327 22 50 142 250 176 294 30 39 184 206 226 246 50 46 138 107 142 98 1 -4 -26 -68 -62 -142z"/></g><path class="brand-eye" d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z"/></svg><span class="brand-name">河洛</span></span>`;
   // Only a dedicated login window may close itself. The same page can also be
   // the tab the person is working in (the popup fallback navigates this tab),
   // so closing is opt-in by name, and a blocked close always leaves the manual
@@ -90,34 +91,34 @@ function sendHtml(res, status, title, body, { closeable = false } = {}) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>${title}</title>
+  <title>河洛 · ${title}</title>
   <style>
     :root {
       color-scheme: light dark;
-      --dsw-alias-bg-base: #f8fafc;
-      --dsw-alias-bg-layer-1: #fff;
-      --dsw-alias-label-primary: #0f1115;
-      --dsw-alias-label-secondary: #61666b;
-      --dsw-alias-border-l2: #00000014;
+      --dsw-alias-bg-base: #f4f8fc;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-label-primary: #0e2a52;
+      --dsw-alias-label-secondary: #48607e;
+      --dsw-alias-border-l2: #d7e3f0;
       --dsw-alias-state-business-primary: #2563eb;
-      --dsw-alias-state-success-primary: #10b981;
+      --dsw-alias-state-success-primary: #059669;
       --dsw-alias-state-success-tertiary: #e6faed;
-      --dsw-alias-state-error-primary: #ec1313;
+      --dsw-alias-state-error-primary: #dc2626;
       --dsw-radius-lg: 16px;
-      --dsw-elevation-panel: 0 0 0 .5px #0000001f, 0 12px 32px -4px #00000012, 0 4px 12px 0 #00000008;
+      --dsw-elevation-panel: 0 0 0 .5px #d7e3f0, 0 12px 32px -4px #0e2a5214, 0 4px 12px 0 #0e2a520a;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --dsw-alias-bg-base: #151517;
-        --dsw-alias-bg-layer-1: #232324;
-        --dsw-alias-label-primary: #f9fafb;
-        --dsw-alias-label-secondary: #cfd3d6;
-        --dsw-alias-border-l2: #ffffff1f;
+        --dsw-alias-bg-base: #090e1a;
+        --dsw-alias-bg-layer-1: #111827;
+        --dsw-alias-label-primary: #f1f5f9;
+        --dsw-alias-label-secondary: #94a3b8;
+        --dsw-alias-border-l2: #94a3b82e;
         --dsw-alias-state-business-primary: #3b82f6;
         --dsw-alias-state-success-primary: #34d399;
-        --dsw-alias-state-success-tertiary: #233c2c;
+        --dsw-alias-state-success-tertiary: #113025;
         --dsw-alias-state-error-primary: #f25a5a;
-        --dsw-elevation-panel: 0 0 0 .5px #fff3, 0 12px 32px -4px #00000040, 0 4px 12px 0 #00000020;
+        --dsw-elevation-panel: 0 0 0 .5px #94a3b833, 0 12px 32px -4px #00000059, 0 4px 12px 0 #00000033;
       }
     }
     * { box-sizing: border-box; }
@@ -128,15 +129,23 @@ function sendHtml(res, status, title, body, { closeable = false } = {}) {
       font: 14px/22px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
     }
     main {
-      width: min(100%, 460px); padding: 36px 36px 32px;
+      width: min(100%, 460px); padding: 32px 36px 32px;
       border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1);
       box-shadow: var(--dsw-elevation-panel);
     }
-    .top {
+    .brand-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--dsw-alias-border-l2);
+    }
+    .brand-badge { display: inline-flex; align-items: center; gap: 8px; }
+    .brand-emblem { width: 22px; height: 22px; display: block; flex: none; }
+    .brand-eye { fill: var(--dsw-alias-bg-layer-1); }
+    .brand-name { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--dsw-alias-label-primary); }
+    .top {
+      display: flex; align-items: center; gap: 12px;
     }
     .status {
-      display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
+      display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; flex: none;
       background: var(--dsw-alias-state-success-tertiary); color: var(--dsw-alias-state-success-primary);
     }
     .status.error { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-state-error-primary); box-shadow: 0 0 0 1px var(--dsw-alias-border-l2); }
@@ -145,7 +154,7 @@ function sendHtml(res, status, title, body, { closeable = false } = {}) {
       font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary);
       border: 1px solid var(--dsw-alias-border-l2);
     }
-    svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .status svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     h1 { margin: 20px 0 8px; font-size: 22px; line-height: 30px; letter-spacing: -.02em; }
     p { margin: 0; color: var(--dsw-alias-label-secondary); }
     .next {
@@ -168,13 +177,13 @@ function sendHtml(res, status, title, body, { closeable = false } = {}) {
 </head>
 <body>
   <main>
+    <div class="brand-bar">${brandMark}<span class="pill">${badgeText}</span></div>
     <div class="top">
       <div class="status${success ? '' : ' error'}" aria-hidden="true"><svg viewBox="0 0 24 24">${symbol}</svg></div>
-      <span class="pill">${badgeText}</span>
+      <h1>${title}</h1>
     </div>
-    <h1>${title}</h1>
     <p>${body}</p>
-    <div class="next"><strong>返回 DeepSeek Harness</strong><p>${instruction}</p>${closeMarkup}</div>
+    <div class="next"><strong>返回河洛工作台</strong><p>${instruction}</p>${closeMarkup}</div>
   </main>${closeScript}
 </body>
 </html>`);

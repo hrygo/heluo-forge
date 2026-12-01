@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.1.2 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-24 |
+| 最后更新 | 2026-12-01 |
 | 门禁 | G2 |
 | 模块状态 | 可用（开发骨架；宿主消费面待实测） |
 
@@ -67,34 +67,36 @@
 
 ## 5. 接口与配置
 
-字段缺省即取包内品牌默认（缺省输入等价于完整「河洛 Forge 企业版」身份）；字段存在但非法时回退品牌默认并记录回执。
+字段缺省即取包内品牌默认（缺省输入等价于完整「河洛」身份）；字段存在但非法时回退品牌默认并记录回执。
 
 | 配置项 | 类型 | 包内默认 | 必填 | 说明 |
 |---|---|---|---|---|
-| `brand.productName` | string | `河洛 Forge 企业版` | 否 | 标题栏与关于页显示名；超 32 字符截断加省略号 |
-| `brand.logoPath` | string | `./assets/wordmark-color.svg` | 否 | 包内相对路径；外链（含协议、协议相对 `//`）与越界 `..` 一律拒绝并回退上游 |
-| `brand.accent` | string | `#2563eb` | 否 | 主色；须在品牌浅底 `#FFFFFF` 与深底 `#070C16` 上同时保持 ≥3:1 非文本对比度，不足即回退默认 |
+| `brand.productName` | string | `河洛` | 否 | 标题栏与关于页显示名；超 32 字符截断加省略号 |
+| `brand.logoPath` | string | `./assets/wordmark-color.svg` | 否 | 包内相对路径（内置浅/深双模式自适应，随包另提供静态 `wordmark-light.svg` / `wordmark-dark.svg`）；外链（含协议、协议相对 `//`）与越界 `..` 一律拒绝并回退上游 |
+| `brand.accent` | string | `#2563eb` | 否 | 主色；须在品牌浅底 `#FFFFFF` 与深底 `#090E1A` 上同时保持 ≥3:1 非文本对比度，不足即回退默认 |
 | `brand.theme` | `light` \| `dark` \| `system` | `system` | 否 | 默认主题 |
-| `brand.footerText` | string | `企业内部使用` | 否 | 页脚补充说明 |
+| `brand.footerText` | string | `河洛 · 企业专属安全工作空间` | 否 | 页脚补充说明 |
 | `brand.supportLink` | string | 空 | 否 | 支持入口，仅接受 `http(s)` URL；格式非法即丢弃（内网约束由企业配置侧保证） |
 
 ```yaml title="品牌配置（缺省即本套默认，无需补丁层下发）"
 brand:
-  productName: 河洛 Forge 企业版
+  productName: 河洛
   logoPath: ./assets/wordmark-color.svg
   accent: '#2563eb'
   theme: system
-  footerText: 企业内部使用
+  footerText: 河洛 · 企业专属安全工作空间
 ```
 
 随包资产清单（与品牌源文件逐字节一致，经 `docs/assets/branding/cyber-long/manifest.json` SHA-256 交叉校验）：
 
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
-| `icon.svg` | `primary/symbol-color.svg` | 插件列表图标 |
-| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 应用内 Logo（`logoPath` 默认指向） |
+| `icon.svg` | `primary/symbol-color.svg` | 插件列表图标与 Web Favicon 数据源 |
+| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 应用内 Logo（`logoPath` 默认指向，浅/深自适应） |
+| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 浅色模式专用纯字标 |
+| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 暗色模式专用纯字标 |
 
-挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`；宿主无接缝时记录 `HOST_SEAM_UNAVAILABLE` 并保持装载。
+挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`；宿主无接缝时记录 `HOST_SEAM_UNAVAILABLE` 并保持装载。Web 客户端脚本（`client.js`）在替换宿主页面标题与标志的同时接管页面 `<link rel="icon">`（Favicon），并在卸载时通过还原器完整恢复原 Favicon 与标题。
 
 ## 6. 权限、凭据与数据
 
@@ -178,7 +180,8 @@ flowchart TD
 
 ## 实现与验证记录
 
-- `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 ≥3:1 门槛、产品名 32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）与随包资产。离线证据：`packages/forge-brand/test` 16 项单元用例通过；`icon.svg` 与 `assets/wordmark-color.svg` 和品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验（package-shape 测试）。
+- `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端 Favicon 接管与卸载还原，以及双模式字标随包资产；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
+- W0-2 安装包兼容性裁决（2026-12-01）：`scripts/release-delivery.mjs` 中 `APP_IDENTITY` 保持底层安装标识符稳态（`appId`、`upgradeGuid`、`productName: 'Heluo Forge Enterprise'`、`executableName: 'heluo-forge-enterprise'` 不变，确保 Windows NSIS 与 macOS `.app` 升级路径不断裂），仅将 `displayName` 及用户可见界面标题、引导页与安装说明统一升级为「河洛」。
 - 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性。
 - 未验项：可覆盖 token 清单与 Logo 双端解析路径（§12）待真实宿主实测；宿主消费面与深浅色渲染覆盖属 GB 双端联调，缺接缝时按 `HOST_SEAM_UNAVAILABLE` 降级，不影响装载。
 

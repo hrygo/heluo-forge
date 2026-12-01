@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Heluo Brand Appearance",
-    "description": "Provides the Heluo Forge Enterprise brand tokens — product name, logo, accent colour and default theme — with upstream fallbacks for invalid values.",
+    "description": "Provides the Heluo Forge brand tokens — product name, dual-mode logo, accent colour, default theme and Web favicon — with upstream fallbacks for invalid values.",
     "detail": "docs/DETAIL.md"
   }
 }
