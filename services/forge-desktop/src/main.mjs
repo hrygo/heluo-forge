@@ -109,26 +109,21 @@ function spawnProfile(env) {
   };
 }
 
-async function resolveUpdater(assetsCandidates) {
-  for (const dir of assetsCandidates) {
-    const config = await readUpdateConfig(dir).catch(() => null);
-    if (config !== null) {
-      return createUpdater({
-        currentVersion: electron.app.getVersion(),
-        platform: process.platform,
-        feedUrl: config.feedUrl,
-        channel: config.channel,
-        cacheDir: join(electron.app.getPath('userData'), 'updates'),
-      });
-    }
-  }
-  return null;
+async function resolveUpdater(trustedPackageDir) {
+  const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
+  if (config === null) return null;
+  return createUpdater({
+    currentVersion: electron.app.getVersion(),
+    platform: process.platform,
+    feedUrl: config.feedUrl,
+    channel: config.channel,
+    cacheDir: join(electron.app.getPath('userData'), 'updates'),
+  });
 }
 
 async function main() {
   const env = await environmentForChildren();
   const assetsCandidates = [join(process.resourcesPath, ASSETS_DIR), join(dirname(process.execPath), ASSETS_DIR)];
-  const updater = await resolveUpdater(assetsCandidates);
   await startShell(electron, {
     platform: process.platform,
     assetsCandidates,
@@ -164,7 +159,7 @@ async function main() {
     spawnProfile: spawnProfile(env),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
-    updater,
+    resolveUpdater,
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
       child.once('error', reject);

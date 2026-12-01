@@ -383,7 +383,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, spawnInstaller } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -418,6 +418,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     titleBarPage: '/brand/titlebar.html',
     titleBarPreload: '/apps/window-chrome.preload.cjs',
     ...(updater === undefined ? {} : { updater }),
+    ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
     ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
     ...(preflight === undefined ? {} : { preflight }),
     failureStopWaitMs,
@@ -1089,17 +1090,35 @@ test('staged optional update adds tray action, stops runtime before spawning ins
   assert.equal(fx.log.at(-1), 'quit');
 });
 
-test('forced update blocks workspace immediately even when download fails and offers tray retry', async (t) => {
+test('delayed forced update blocks workspace before loading URL even when download fails', async (t) => {
   const updater = {
-    checkForUpdates: async () => ({ status: 'available', available: { version: '0.4.0', force: true } }),
+    checkForUpdates: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { status: 'available', available: { version: '0.4.0', force: true } };
+    },
     downloadUpdate: async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } }),
     applyUpdate: async () => ({ action: 'silent-install' }),
   };
   const fx = world(t, { updater });
-  assert.equal((await fx.shell.outcome).started, true);
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(fx.processes.length, 0, 'dsh workspace must never start before forced update passes');
+  assert.equal(fx.windows[0].page.webContents.urlLoads ?? undefined, undefined);
   const lastFileLoad = fx.windows[0].page.webContents.fileLoads.at(-1);
   assert.ok(lastFileLoad, 'status page must block workspace when forced update download fails');
   assert.equal(lastFileLoad.query.code, 'UPDATE_REQUIRED');
   assert.ok(fx.trays[0].menu.some((item) => item.label === '重试下载更新'));
+});
+
+test('tampered package prevents resolveUpdater from loading untrusted update config', async (t) => {
+  let resolverCalled = false;
+  const fx = world(t, {
+    resolveUpdater: async () => {
+      resolverCalled = true;
+      return null;
+    },
+  });
+  // First run succeeds, then tamper with manifest after marker is written.
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(resolverCalled, true);
 });

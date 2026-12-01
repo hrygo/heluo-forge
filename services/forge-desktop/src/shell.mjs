@@ -89,6 +89,7 @@ export function startShell(electron, options) {
     quitting: false,
     retrying: false,
     pendingRetry: false,
+    updater: options.updater ?? null,
     updateReady: false,
     updateVersion: null,
     updateForce: false,
@@ -184,8 +185,19 @@ export function startShell(electron, options) {
     return code;
   }
 
-  /** Start the web profile and move the window onto it. */
+  /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
   async function startWorkspace() {
+    if (context.updater === null && typeof options.resolveUpdater === 'function') {
+      // Only read desktop-update.json from a package directory verified against SHA256SUMS.
+      const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      context.updater = await options.resolveUpdater(verifiedAssets.directory);
+    }
+    const checked = await checkBeforeWorkspace();
+    if (checked?.status === 'available' && checked.available?.force === true) {
+      void stageDownloadedUpdate();
+      return null;
+    }
+
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
     context.trustedOrigin = launch.origin;
@@ -197,7 +209,7 @@ export function startShell(electron, options) {
     context.content.webContents.loadURL(launch.href).then(
       () => {
         present();
-        void checkAndStageUpdate();
+        if (checked?.status === 'available') void stageDownloadedUpdate();
       },
       // A page that cannot be loaded means the service is gone: that is a startup failure, not a quit.
       () => void report({ code: context.runtime.snapshot().failure?.code ?? 'EXITED' }),
@@ -205,11 +217,11 @@ export function startShell(electron, options) {
     return launch;
   }
 
-  async function checkAndStageUpdate() {
-    const updater = options.updater;
-    if (!updater || context.quitting) return;
+  async function checkBeforeWorkspace() {
+    const updater = context.updater;
+    if (!updater || context.quitting) return null;
     const checked = await updater.checkForUpdates();
-    if (checked.status !== 'available' || context.quitting) return;
+    if (checked.status !== 'available' || context.quitting) return checked;
     context.updateVersion = checked.available?.version ?? null;
     context.updateForce = checked.available?.force === true;
     if (context.updateForce) {
@@ -222,6 +234,12 @@ export function startShell(electron, options) {
         remedy: '下载完成后请点击托盘菜单「安装更新」继续使用',
       });
     }
+    return checked;
+  }
+
+  async function stageDownloadedUpdate() {
+    const updater = context.updater;
+    if (!updater || context.quitting) return;
     const ready = await updater.downloadUpdate();
     if (context.quitting) return;
     if (ready.status !== 'ready') {
@@ -248,8 +266,13 @@ export function startShell(electron, options) {
     }
   }
 
+  async function retryUpdateCheckAndDownload() {
+    const checked = await checkBeforeWorkspace();
+    if (checked?.status === 'available') await stageDownloadedUpdate();
+  }
+
   async function applyPendingUpdate() {
-    const updater = options.updater;
+    const updater = context.updater;
     if (!updater || !context.updateReady || context.quitting) return;
     context.quitting = true;
     try {
@@ -308,6 +331,7 @@ export function startShell(electron, options) {
         await performFirstRun();
       }
       const launch = await startWorkspace();
+      if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       return { started: true, origin: launch.origin };
     } catch (error) {
       if (!needed) throw error;
@@ -438,7 +462,7 @@ export function startShell(electron, options) {
     const template = [
       { label: '显示窗口', click: reveal },
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
-      ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void checkAndStageUpdate() }] : []),
+      ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
       ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
     ];
