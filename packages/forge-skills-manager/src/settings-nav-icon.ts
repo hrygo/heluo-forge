@@ -19,7 +19,10 @@ export const NAV_ICON_MARKER = "data-dssm-nav-icon";
  */
 export const NAV_ROW_SELECTOR = '[role="dialog"] nav button, .dcu-settings-page .dcu-settings-link';
 
-const SKILL_BOOK_PATH = "M8 4.25C6.25 3 4 2.75 1.5 3.25v9c2.5-.5 4.75-.25 6.5 1 1.75-1.25 4-1.5 6.5-1v-9c-2.5-.5-4.75-.25-6.5 1Zm0 0v9M4 6h1.5M4 8.5h1.5M10.5 6H12m-1.5 2.5H12";
+// 「藏卷衔珠」16x16 单色线性图标：上方浮珠 + 双页拱卷典籍（同步 forge-skills-manager-symbol 语义）
+const SKILL_BOOK_PATH =
+  "M8 2a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 1 0 0-2.7Z" +
+  "M8 7.1C6.4 5.95 4.2 5.7 1.75 6.2v6.9c2.45-.5 4.65-.25 6.25.9 1.6-1.15 3.8-1.4 6.25-.9V6.2c-2.45-.5-4.65-.25-6.25.9Zm0 0v6.9";
 
 export const SKILL_PATHS = `<path d="${SKILL_BOOK_PATH}" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`;
 

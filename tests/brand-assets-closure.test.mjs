@@ -1,0 +1,180 @@
+/**
+ * End-to-end brand asset closure tests (CORP-DSH-PLAN-032).
+ *
+ * Ensures zero drift across:
+ *   1. docs/assets/branding/cyber-long/ files <-> manifest.json SHA-256 ledger
+ *   2. Active user-facing packages' bundled icons <-> registered brand assets
+ *   3. cyber-long/index.html links/cards <-> manifest.json & active/retired status
+ *   4. docs/assets/branding/prompts.md <-> active/reserved/retired component specs
+ */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
+const MANIFEST_PATH = join(BRAND_DIR, 'manifest.json');
+const PACKAGES_DIR = join(REPO_ROOT, 'packages');
+
+function walkBrandFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkBrandFiles(full));
+    } else if (entry.isFile() && entry.name !== 'manifest.json' && entry.name !== '.DS_Store') {
+      out.push(relative(BRAND_DIR, full).split('\\').join('/'));
+    }
+  }
+  return out.sort();
+}
+
+function sha256Hex(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function verifyPackageIconsAgainstManifest(manifestBytesMap) {
+  const checked = [];
+  for (const entry of readdirSync(PACKAGES_DIR, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('forge-')) continue;
+    const pkgRoot = join(PACKAGES_DIR, entry.name);
+    const pkgJsonPath = join(pkgRoot, 'package.json');
+    if (!existsSync(pkgJsonPath)) continue;
+
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+    const declaredIcon = pkg.icon ?? pkg.exports?.['./icon'];
+    if (!declaredIcon) continue;
+
+    const iconRel = declaredIcon.replace(/^\.\//u, '');
+    const iconFull = join(pkgRoot, iconRel);
+    assert.equal(existsSync(iconFull), true, `${pkg.name} 声明的图标文件不存在：${iconRel}`);
+
+    const filesList = Array.isArray(pkg.files) ? pkg.files : [];
+    const coveredByFiles = filesList.some(
+      (item) => iconRel === item || iconRel.startsWith(`${item.replace(/\/$/u, '')}/`),
+    );
+    assert.equal(coveredByFiles, true, `${pkg.name} 的 package.json#files 未覆盖 ${iconRel}`);
+
+    const actualBuf = readFileSync(iconFull);
+    const matched = manifestBytesMap.some(({ path: assetPath, buf }) => assetPath.endsWith('.svg') && Buffer.compare(actualBuf, buf) === 0);
+    assert.equal(matched, true, `${pkg.name}/${iconRel} 必须与 cyber-long/manifest.json 中某条已登记 SVG 逐字节一致`);
+    checked.push(pkg.name);
+  }
+  return checked.sort();
+}
+
+test('双向账本闭环：cyber-long 目录全部文件与 manifest.json 字节/SHA-256 精确一一对应', () => {
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  const diskFiles = walkBrandFiles(BRAND_DIR);
+  const manifestPaths = manifest.assets.map((asset) => asset.path).sort();
+
+  assert.deepEqual(manifestPaths, diskFiles, 'manifest.json 资产条目必须与磁盘文件集合双向一致');
+
+  for (const asset of manifest.assets) {
+    const buf = readFileSync(join(BRAND_DIR, asset.path));
+    assert.equal(buf.length, asset.bytes, `${asset.path} 字节长度与 manifest 不一致`);
+    assert.equal(sha256Hex(buf), asset.sha256, `${asset.path} SHA-256 与 manifest 不一致`);
+  }
+
+  for (const slug of [
+    'forge-skills-manager',
+    'forge-devops-workbench',
+    'forge-engineering',
+    'forge-experts',
+  ]) {
+    for (const variant of [
+      'symbol',
+      'app-icon',
+      'symbol-mono-dark',
+      'symbol-mono-light',
+      'symbol-outline',
+      'lockup',
+    ]) {
+      for (const ext of ['svg', 'png']) {
+        const expected = `components/${slug}-${variant}.${ext}`;
+        assert.equal(manifestPaths.includes(expected), true, `缺少新组件资产记录：${expected}`);
+      }
+    }
+  }
+
+  for (const primaryFile of [
+    'primary/wordmark-color.svg',
+    'primary/wordmark-light.svg',
+    'primary/wordmark-dark.svg',
+    'primary/lockup-horizontal.svg',
+    'primary/lockup-horizontal-light.svg',
+    'primary/lockup-horizontal-dark.svg',
+  ]) {
+    assert.equal(manifestPaths.includes(primaryFile), true, `缺少双模式主视觉记录：${primaryFile}`);
+  }
+});
+
+test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节源自已登记苍螭 SVG（含变异反证）', () => {
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  const manifestBytes = manifest.assets
+    .filter((asset) => asset.path.endsWith('.svg'))
+    .map((asset) => ({ path: asset.path, buf: readFileSync(join(BRAND_DIR, asset.path)) }));
+
+  const checked = verifyPackageIconsAgainstManifest(manifestBytes);
+  assert.deepEqual(checked, [
+    '@heluo/forge-brand',
+    '@heluo/forge-devops',
+    '@heluo/forge-devops-workbench',
+    '@heluo/forge-engineering',
+    '@heluo/forge-enterprise',
+    '@heluo/forge-experts',
+    '@heluo/forge-gitee',
+    '@heluo/forge-iam',
+    '@heluo/forge-market',
+    '@heluo/forge-policy',
+    '@heluo/forge-skills-manager',
+  ]);
+
+  // 变异反证：任意源资产变动 1 字节，逐字节闭环判据必须失败
+  const mutated = manifestBytes.map((item) =>
+    item.path === 'components/forge-experts-symbol.svg'
+      ? { ...item, buf: Buffer.concat([item.buf, Buffer.from(' ')]) }
+      : item,
+  );
+  assert.throws(() => verifyPackageIconsAgainstManifest(mutated), /逐字节一致/);
+});
+
+test('设计语言手册 index.html 零断链且完整展示新现役组件与已退役 forge-sdd', () => {
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  const registered = new Set(manifest.assets.map((asset) => asset.path));
+  const html = readFileSync(join(BRAND_DIR, 'index.html'), 'utf8');
+
+  for (const match of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    const target = match[1];
+    if (target.startsWith('#') || target === 'manifest.json') continue;
+    assert.equal(registered.has(target), true, `index.html 引用了未登记在 manifest.json 中的路径：${target}`);
+    assert.equal(existsSync(join(BRAND_DIR, target)), true, `index.html 引用的本地文件不存在：${target}`);
+  }
+
+  for (const activePkg of [
+    '@heluo/forge-skills-manager',
+    '@heluo/forge-devops-workbench',
+    '@heluo/forge-engineering',
+    '@heluo/forge-experts',
+  ]) {
+    assert.equal(html.includes(`<code>${activePkg}</code>`), true, `index.html 现役展柜缺少 ${activePkg}`);
+  }
+  assert.match(html, /class="comp-card retired"[\s\S]*已退役归档[\s\S]*@heluo\/forge-sdd/u);
+});
+
+test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
+  const prompts = readFileSync(join(REPO_ROOT, 'docs', 'assets', 'branding', 'prompts.md'), 'utf8');
+  assert.match(prompts, /06\.\s*`@heluo\/forge-sdd`[^#\n]*已退役归档/u);
+  for (const spec of [
+    '12. `@heluo/forge-skills-manager`',
+    '13. `@heluo/forge-devops-workbench`',
+    '14. `@heluo/forge-engineering`',
+    '15. `@heluo/forge-experts`',
+    '16. `@heluo/forge-hindsight`',
+  ]) {
+    assert.equal(prompts.includes(spec), true, `prompts.md 缺少规范章节：${spec}`);
+  }
+});

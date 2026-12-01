@@ -186,3 +186,9 @@ test('client traversal follows runtime reexports and dynamic imports', () => {
 test('bundled Markdown only uses public Host React APIs', () => {
   assert.equal(/__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED|decode-named-character-reference\/index\.dom\.js/.test(files['bundle.js']), false);
 });
+
+test('packaged icon matches official forge-skills-manager Cyber-Long symbol', async () => {
+  const packaged = await readFile(new URL('../assets/icon.svg', import.meta.url));
+  const canonical = await readFile(new URL('../../../docs/assets/branding/cyber-long/components/forge-skills-manager-symbol.svg', import.meta.url));
+  assert.equal(Buffer.compare(packaged, canonical), 0);
+});

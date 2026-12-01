@@ -50,6 +50,14 @@ test('package manifest, files, and locale parity satisfy bundle closure rules', 
   assert.deepEqual(keyTree(localeEn), keyTree(localeZh));
 });
 
+test('bundled icon.svg is byte-identical to official forge-experts-symbol branding asset', () => {
+  const actual = readFileSync(join(pkgDir, 'icon.svg'));
+  const canonical = readFileSync(
+    join(pkgDir, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-experts-symbol.svg'),
+  );
+  assert.equal(Buffer.compare(actual, canonical), 0);
+});
+
 test('cordis.patch.yml keeps management and dispatch disabled by default without isolate', () => {
   checkPatchLayer(patchText);
 });

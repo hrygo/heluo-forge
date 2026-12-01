@@ -453,6 +453,11 @@ test('builder writes the employee package and a zip', (t) => {
     'branding/app-icon.icns',
     ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => `branding/app-icon-${size}.png`),
     'branding/wordmark-color.svg',
+    'branding/wordmark-light.svg',
+    'branding/wordmark-dark.svg',
+    'branding/lockup-horizontal.svg',
+    'branding/lockup-horizontal-light.svg',
+    'branding/lockup-horizontal-dark.svg',
     'branding/app-identity.json',
     'INSTALL.md',
     'SHA256SUMS',
@@ -1012,6 +1017,11 @@ const BRAND_SOURCES = [
   'icons/app-icon.icns',
   ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => `sizes/app-icon-${size}.png`),
   'primary/wordmark-color.svg',
+  'primary/wordmark-light.svg',
+  'primary/wordmark-dark.svg',
+  'primary/lockup-horizontal.svg',
+  'primary/lockup-horizontal-light.svg',
+  'primary/lockup-horizontal-dark.svg',
 ];
 
 test('外层品牌：材料与品牌套件逐字节一致，身份五元组写入 app-identity.json', (t) => {

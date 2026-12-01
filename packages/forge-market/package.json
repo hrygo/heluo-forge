@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Point the DSH plugin market at the enterprise registry and enforce install policy",
+  "icon": "./icon.svg",
   "engines": {
     "dsh": ">=0.2.0"
   },
@@ -13,11 +14,13 @@
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
-    "./client": "./client.js"
+    "./client": "./client.js",
+    "./icon": "./icon.svg"
   },
   "files": [
     "src",
     "client.js",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md"
   ],

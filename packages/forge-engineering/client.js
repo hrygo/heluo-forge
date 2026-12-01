@@ -122,7 +122,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** Settings navigation icon, addressed by the matching section id. */
+    /** Settings navigation icon (玄螭矩尺 L-square & datum block), addressed by the matching section id. */
     function EngineeringIcon(props) {
       const size = Number.isFinite(props?.size) && props.size > 0 ? props.size : 16;
       return h(
@@ -140,8 +140,9 @@ window.__ModuleLoader__.load({
           'aria-hidden': 'true',
           focusable: 'false',
         },
-        h('path', { d: 'M2 4.75h4.25M2 8h2.75M2 11.25h4.25' }),
-        h('path', { d: 'M12.6 2.6a3.05 3.05 0 0 1 0 4.31l-4.2 4.2-2.83.6.6-2.83 4.2-4.2a3.05 3.05 0 0 1 4.31 0Z' }),
+        h('path', { d: 'M3 2.5v10a1 1 0 0 0 1 1h9.5' }),
+        h('path', { d: 'M3 6h1.5M3 9.25h1.5M9.25 13.5V12' }),
+        h('rect', { x: 7.75, y: 2.75, width: 5.25, height: 5.25, rx: 1.2 }),
       );
     }
 

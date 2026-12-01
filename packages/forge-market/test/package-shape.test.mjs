@@ -56,3 +56,15 @@ test('the panel renders the summary view without the full list', async () => {
   const summary = client.slice(client.indexOf("view === 'summary'"), client.indexOf("state.status === 'loading'"));
   assert.doesNotMatch(summary, /<ul|h\('ul'/);
 });
+
+test('the packaged icon matches the official forge-market Cyber-Long symbol', async () => {
+  const manifest = JSON.parse(await read('package.json'));
+  assert.equal(manifest.icon, './icon.svg');
+  assert.equal(manifest.exports['./icon'], './icon.svg');
+  assert.ok(manifest.files.includes('icon.svg'));
+  const packaged = await readFile(join(here, 'icon.svg'));
+  const canonical = await readFile(
+    join(here, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-market-symbol.svg'),
+  );
+  assert.equal(Buffer.compare(packaged, canonical), 0);
+});

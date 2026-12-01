@@ -198,6 +198,126 @@
       "sha256": "b7226ed4556b1bf0d0de358f3bd9000a649f3ad4e59679c54b58bf1bf23b586e"
     },
     {
+      "path": "components/forge-devops-workbench-app-icon.png",
+      "bytes": 19489,
+      "sha256": "3f5e8e31648a67772a33ff0b733ced21860fe6fb70c679b3a40286a2eccfbab4"
+    },
+    {
+      "path": "components/forge-devops-workbench-app-icon.svg",
+      "bytes": 2748,
+      "sha256": "19fbdcdc8b85d6f64291b91530f342aa73e19b39dff51ccd80e0f030d2f107ea"
+    },
+    {
+      "path": "components/forge-devops-workbench-lockup.png",
+      "bytes": 26153,
+      "sha256": "19f370230963390dfec2741acf2fac653bd873084d3b557dd5c5224698d313c6"
+    },
+    {
+      "path": "components/forge-devops-workbench-lockup.svg",
+      "bytes": 3417,
+      "sha256": "57b06b26ee8fc4f07cd76957bbafe18f162167085e1544bf7bc69fd3567aca5e"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-mono-dark.png",
+      "bytes": 9959,
+      "sha256": "54f504ab8b10f26d0e377530ee08dc3d272253184b92298ff85e7d9d69c358a5"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-mono-dark.svg",
+      "bytes": 2652,
+      "sha256": "314775300c95a7cec11c653d83c105fd6e783ef2a8b41cc831f168334836d35d"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-mono-light.png",
+      "bytes": 7699,
+      "sha256": "bf5e816f7543017e8242027967e7c21212ab91043b42e45beecbb13fac094e74"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-mono-light.svg",
+      "bytes": 2652,
+      "sha256": "fe7f1cc10fe5cb03ca23e99cd7f700082decf39fb43a5e1bdf7e653ae7496306"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-outline.png",
+      "bytes": 12791,
+      "sha256": "caa5c26ff3e4da360f8574397c9d46cbc4eefa61e4f2966544e59146ed5caabe"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol-outline.svg",
+      "bytes": 2765,
+      "sha256": "8c2b67161da5dc28887e711d78b9af2e029588595afa5cce90ad37987d4b9108"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol.png",
+      "bytes": 15809,
+      "sha256": "b7f6882a6e19f94875d93f4869d905263eb868a80f7c5554c0329013cdeda69c"
+    },
+    {
+      "path": "components/forge-devops-workbench-symbol.svg",
+      "bytes": 2693,
+      "sha256": "92b82165cd5b4e10bdb310daaf2bffef01042ab7b743ab2e99107a9f05d68979"
+    },
+    {
+      "path": "components/forge-engineering-app-icon.png",
+      "bytes": 19136,
+      "sha256": "1113125dc4f0f4abaa47629f5ec81fcf28ea851042950a3ffa9984cccdbe53b9"
+    },
+    {
+      "path": "components/forge-engineering-app-icon.svg",
+      "bytes": 2629,
+      "sha256": "d3309143f6d826c88d6f6c20f8a4fc1df043a37b3da20e83e749d33889ec85d7"
+    },
+    {
+      "path": "components/forge-engineering-lockup.png",
+      "bytes": 23481,
+      "sha256": "50d71d92ccfb73342c55190577d3e7fb5246fae6a8d667d3cfc189ee85e99831"
+    },
+    {
+      "path": "components/forge-engineering-lockup.svg",
+      "bytes": 3288,
+      "sha256": "4470b48a38e33ede27d2baf7f5f3ab8e1bc7cfaca1dea3d82606a555ab5f48ee"
+    },
+    {
+      "path": "components/forge-engineering-symbol-mono-dark.png",
+      "bytes": 9953,
+      "sha256": "fe023ef68323f64507fc294611fb672df455f0c43cded7643c2ea2eb3f8d03d5"
+    },
+    {
+      "path": "components/forge-engineering-symbol-mono-dark.svg",
+      "bytes": 2541,
+      "sha256": "2a59e740e0c38c8c18fbfe044c79ce2f2c8a805eb3f5add6c7042dea8e350552"
+    },
+    {
+      "path": "components/forge-engineering-symbol-mono-light.png",
+      "bytes": 7654,
+      "sha256": "af9615510a87f078855645ae5a993cd63933266d597f4d1a7fd8ff89329c3568"
+    },
+    {
+      "path": "components/forge-engineering-symbol-mono-light.svg",
+      "bytes": 2541,
+      "sha256": "e686ca14a70d0e5687fe437f498007201fd2eb5f71c02e0f8fb2a52a226c00e5"
+    },
+    {
+      "path": "components/forge-engineering-symbol-outline.png",
+      "bytes": 12824,
+      "sha256": "865b200d630d37c1ff4cf01a24c133eb2128e00f64e75371b6fe27f3815be4b6"
+    },
+    {
+      "path": "components/forge-engineering-symbol-outline.svg",
+      "bytes": 2654,
+      "sha256": "f190d5148a3d3a459f655ae1f4581a80d7e86ee56b05990c4f08f4cdcd719749"
+    },
+    {
+      "path": "components/forge-engineering-symbol.png",
+      "bytes": 15508,
+      "sha256": "29a0f147e6d2c608aca3af237a1734ed108901a86b987d5e17fe6754e3853cfa"
+    },
+    {
+      "path": "components/forge-engineering-symbol.svg",
+      "bytes": 2574,
+      "sha256": "93fd2e713c4a559559996e91c489d918229c3c9317f1765b0aeed75999b22acc"
+    },
+    {
       "path": "components/forge-enterprise-app-icon.png",
       "bytes": 69867,
       "sha256": "221a949d700001a3de2c948af2a588e7707ee64be00ad56e6f7ddbdfe17f050c"
@@ -256,6 +376,66 @@
       "path": "components/forge-enterprise-symbol.svg",
       "bytes": 3267,
       "sha256": "a931c097b3397f04f97720601f4bd5930779370bbe6b2562429a780aef09eba0"
+    },
+    {
+      "path": "components/forge-experts-app-icon.png",
+      "bytes": 19583,
+      "sha256": "a383232cdfdc04f7d5c47201fd65ecc7f5b020841b7aef4c5545416d7842ff06"
+    },
+    {
+      "path": "components/forge-experts-app-icon.svg",
+      "bytes": 2512,
+      "sha256": "6459ab3a001efec9ef6e5de7d48d61b6dab31957937b28be5fd5abc7a536b156"
+    },
+    {
+      "path": "components/forge-experts-lockup.png",
+      "bytes": 25486,
+      "sha256": "4895785136eee0f62e6e1bef6cade9b08a1d35e8593d98a6d42a76f007cecaf9"
+    },
+    {
+      "path": "components/forge-experts-lockup.svg",
+      "bytes": 3174,
+      "sha256": "f3f3ad3e18f4f97b7f5e44d6c1376627f9963266d7b1621f438edeacdad4ee2c"
+    },
+    {
+      "path": "components/forge-experts-symbol-mono-dark.png",
+      "bytes": 10450,
+      "sha256": "e5819857f01aa9672646a8d29ee1f1ff51fd3ca54979ef60871e784e300d87ba"
+    },
+    {
+      "path": "components/forge-experts-symbol-mono-dark.svg",
+      "bytes": 2432,
+      "sha256": "bd606b0aa6dd485bdc3ed8219c6d05beff8f446bf792ef25c0d9f9aecd433e9a"
+    },
+    {
+      "path": "components/forge-experts-symbol-mono-light.png",
+      "bytes": 7970,
+      "sha256": "a9b92847cb5aa48c072b87bdae6fb11a1d81a44b861b5a1ad0d38b88b3160e64"
+    },
+    {
+      "path": "components/forge-experts-symbol-mono-light.svg",
+      "bytes": 2432,
+      "sha256": "c2852cbdbce3629daacd9fdfbbab2d764a4199683af57f75513424fda682ba8b"
+    },
+    {
+      "path": "components/forge-experts-symbol-outline.png",
+      "bytes": 13349,
+      "sha256": "2fe770dbae60de9ab551dbf892420cd40af9a742f8b6c4667414cc700ce6b75c"
+    },
+    {
+      "path": "components/forge-experts-symbol-outline.svg",
+      "bytes": 2545,
+      "sha256": "fba11ded76c9992acefc11323d32fa3e305fd6feda466f7b73d437bb58d83da0"
+    },
+    {
+      "path": "components/forge-experts-symbol.png",
+      "bytes": 16052,
+      "sha256": "8c8cec851e51385ecfd22a33da9079914e8ec7754ea0ccecdb22e35483d92396"
+    },
+    {
+      "path": "components/forge-experts-symbol.svg",
+      "bytes": 2457,
+      "sha256": "1231eaf9351e8dddd584e7195311cefcffe6ddead890830d71e513dc16678dcc"
     },
     {
       "path": "components/forge-gateway-app-icon.png",
@@ -618,6 +798,66 @@
       "sha256": "18058d67319592faf6e88dd72da559b630dca76879b6053aff14a8ec7ec0f01a"
     },
     {
+      "path": "components/forge-skills-manager-app-icon.png",
+      "bytes": 19884,
+      "sha256": "e4acfa716a64bb5409a597e775821dc534278938fa43a938a81ff9f81db4cbb9"
+    },
+    {
+      "path": "components/forge-skills-manager-app-icon.svg",
+      "bytes": 2671,
+      "sha256": "7a67892d19cc46ebd353432d1bea5b5536d128d99fd7a678973e6ea6ff085c14"
+    },
+    {
+      "path": "components/forge-skills-manager-lockup.png",
+      "bytes": 26228,
+      "sha256": "67454fca677d1b382e47f5525e363b759f95e5ddf2ddbfda4561644cd10beb84"
+    },
+    {
+      "path": "components/forge-skills-manager-lockup.svg",
+      "bytes": 3343,
+      "sha256": "e85ee401813c74d58428c183df81d2896005ed9866be3b959b84b5424e848d75"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-mono-dark.png",
+      "bytes": 10538,
+      "sha256": "c9b2267dfdcdc8e2aa0d701a64187b43e25a762e9232dd08ebd4e838298ceccb"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-mono-dark.svg",
+      "bytes": 2579,
+      "sha256": "89d0b063071e2c33646911007bedac718f5b1e3cc91823b0979af5d9473e5c7d"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-mono-light.png",
+      "bytes": 8021,
+      "sha256": "a1be3770d02197b6ff5d6b425da32c2831f60f7f9e9487e2c1a0c40099ca863d"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-mono-light.svg",
+      "bytes": 2579,
+      "sha256": "e82a18c9c39b9bb65a3d86b373fcc442d1952f2d2e0090f7a9ed01db85285a8e"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-outline.png",
+      "bytes": 13643,
+      "sha256": "7a38fe768302450d5bc5dc3b1ab830b69d63e75daffcdcfbbd5460d2f794ebe4"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol-outline.svg",
+      "bytes": 2692,
+      "sha256": "676ec6f0b60c3bf503bbc1b133193d115f01d70cbf38bc8be5471c4cd499e9e1"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol.png",
+      "bytes": 16218,
+      "sha256": "95b7d5abe5b72ba3630cfbb69752541dd13d33311f73198919bc17493f557c15"
+    },
+    {
+      "path": "components/forge-skills-manager-symbol.svg",
+      "bytes": 2616,
+      "sha256": "b7162498d7adb1368b3b9541675a1110911ff76275d33a6181599127e29fdd49"
+    },
+    {
       "path": "components/market-index-app-icon.png",
       "bytes": 38050,
       "sha256": "b01ccf419cc96b3539e2e00a3b233c8b4793cb3ce3dc78620444579e5a33010f"
@@ -689,8 +929,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 38998,
-      "sha256": "d84b578738670a96892b5530f1a12829b4d8154e0596404303b1240b3f901d5a"
+      "bytes": 41848,
+      "sha256": "be8a726745267d3b6df0270849b876c91f501cb4102fc492e664629a35bc2325"
     },
     {
       "path": "primary/app-icon-white.png",

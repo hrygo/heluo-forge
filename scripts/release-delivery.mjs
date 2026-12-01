@@ -217,6 +217,11 @@ const BRAND_FILES = [
   ['app-icon.icns', 'icons/app-icon.icns'],
   ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => [`app-icon-${size}.png`, `sizes/app-icon-${size}.png`]),
   ['wordmark-color.svg', 'primary/wordmark-color.svg'],
+  ['wordmark-light.svg', 'primary/wordmark-light.svg'],
+  ['wordmark-dark.svg', 'primary/wordmark-dark.svg'],
+  ['lockup-horizontal.svg', 'primary/lockup-horizontal.svg'],
+  ['lockup-horizontal-light.svg', 'primary/lockup-horizontal-light.svg'],
+  ['lockup-horizontal-dark.svg', 'primary/lockup-horizontal-dark.svg'],
 ];
 
 /** 桌面壳 §1.1 应用标识：外层快捷方式、deb 元数据与安装包统一以此为准（首个安装包发布后不可更改）。 */
