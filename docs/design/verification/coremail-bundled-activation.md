@@ -15,16 +15,27 @@ node --test tests/upload-draft-release.test.mjs tests/extract-plugin-assets.test
 pnpm check:repo
 ```
 
-本机验证覆盖员工 ZIP、独立包闭包、通过 7-Zip 回读的目录 ZIP，以及 `hdiutil` 对合成 DMG 的只读挂载、回读和卸载。合成场景覆盖无回执、错渠道、混装、嵌套受限件、清单摘要变化、ASAR 受限成员、同尺寸资产替换和远端 tag 移动。Linux CI 用 `dpkg-deb` 生成两种架构的合成样件；目标 runner 的实际 DMG、NSIS、DEB 发布作业及真实受控制品放行仍按各自环境取证。
+本机验证覆盖员工 ZIP、独立包闭包、通过 7-Zip 回读的目录 ZIP，以及 `hdiutil` 对合成 DMG 的只读挂载、回读和卸载。合成场景覆盖无回执、错渠道、混装、嵌套受限件、清单摘要变化、ASAR 受限成员、同尺寸资产替换和远端 tag 移动。Linux CI 用 `dpkg-deb` 生成两种架构的合成样件。目标 runner 的 tag 工作流和真实受控制品放行按各自环境取证。
 
 ### 制包实物演练
 
 2026-12-01 在 macOS arm64 隔离检出 `d8b8d560`，以本地测试 tag 和合成企业配置运行 `build-employee-package.mjs --with-engineering`。实际员工 ZIP 通过 `seal-public-release.mjs`。上传器向内存中的草稿 API 送出的字节与回执一致，同尺寸篡改触发 `PUBLIC_RECEIPT_MISMATCH`，API 请求数为 0。独立插件入口拒绝同尺寸替换的下载，随后从回执匹配的 ZIP 提取两个实际 tgz 并通过封存校验。
 
-macOS 安装包演练通过了员工包与锁定运行时原件下载。运行 `stage-desktop-payload.mjs` 时，npm 返回 `ETARGET`，缺少精确依赖 `@deepseek-ai/dsh-llm-pi-ai@0.2.2-rc.5`。同日查询公共 npm 注册表返回 `E404`。实际 DMG 构建尚未到达，桌面目标实物回读和草稿发布保持待验。
+首轮暂存锁定 DSH 闭包时，npm 对精确依赖 `@deepseek-ai/dsh-llm-pi-ai@0.2.2-rc.5` 返回 `ETARGET`，随后注册表查询返回 `E404`。以隔离 npm 缓存重新查询同一官方注册表后取得精确版本和 `dist.integrity`。官方下载 tarball 的 SHA-512 与该完整性值一致，重跑沿用原锁。
+
+2026-12-01 使用 `e17d702a`、本地测试 tag 和合成企业配置完成下列实际安装容器演练。制品均由 Forge 制包入口生成，最终文件通过 `seal-public-release.mjs`。
+
+| 目标 | 实物回读 |
+| --- | --- |
+| macOS arm64 DMG | `hdiutil` 只读挂载并回读员工闭包和 ASAR，文件 SHA-256 与封存回执一致。 |
+| Linux x64 DEB | Debian x64 容器构建，`dpkg-deb` 回读 `amd64` 并解包核验员工闭包和 ASAR。 |
+| Linux arm64 DEB | 同一 Debian x64 容器交叉制包，`dpkg-deb` 回读 `arm64` 并解包核验员工闭包和 ASAR。 |
+
+Windows NSIS 实物与正式目标 runner 的 tag 草稿发布保持待验。发布 API 的零请求及字节校验使用内存夹具。
 
 ```sh
-npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version --registry=https://registry.npmjs.org/
+npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version dist.integrity \
+  --registry=https://registry.npmjs.org/ --cache "$CACHE_DIR" --prefer-online
 ```
 
 ## DSH S0 样机
@@ -50,4 +61,5 @@ Host 与浏览器模式均退出 0。浏览器模式使用 Chromium `158.0.8127.
 - 原生禁用哨兵从 `pluginManager.listPlugins()` 回读为禁用，且未执行。另一 Agent 的工具派发与撤回前保存的处理器调用被拒。两次合成持有权均收到释放回执。
 - 在隔离副本删去 Loader 回收操作后，真实宿主返回 403，样机因撤回判据要求 404 而失败。
 - 在隔离副本将 Client effect 的清理函数改为空操作，浏览器样机在 `withdrawn-effect` 退出失败。
+- 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式复跑均通过上表判据。
 - 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。
