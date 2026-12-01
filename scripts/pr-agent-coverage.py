@@ -228,6 +228,23 @@ def diff_files(diff, source_files, changed_files, excluded_files=()):
     return files
 
 
+REVISION_FIELDS = ("provider", "repo", "number", "head", "base", "baseRef")
+
+
+class RevisionMismatch(RuntimeError):
+    """The native reviewer no longer matches the revision captured for this run."""
+
+    def __init__(self, conditions):
+        super().__init__("Native reviewer does not match the captured revision")
+        self.conditions = tuple(conditions)
+
+
+def revision_mismatch(expected, observed, incremental=False, answer=False):
+    """Name the conditions that make the reviewer unsafe to scope or prove."""
+    return ([name for name in REVISION_FIELDS if expected.get(name) != observed.get(name)] +
+            (["incremental"] if incremental else []) + (["answer"] if answer else []))
+
+
 def revision(reviewer):
     provider = reviewer.git_provider
     identity = provider.get_pr_identity()
@@ -613,8 +630,11 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
             provider = reviewer.git_provider
             expected = {"provider": "github", "repo": context["repository"], "number": context["prNumber"],
                         "head": context["head"], "base": context["base"], "baseRef": context["baseRef"]}
-            if revision(reviewer) != expected or reviewer.incremental.is_incremental or reviewer.is_answer:
-                raise ValueError("Native reviewer does not match the captured revision")
+            conditions = revision_mismatch(
+                expected, revision(reviewer),
+                incremental=bool(reviewer.incremental.is_incremental), answer=bool(reviewer.is_answer))
+            if conditions:
+                raise RevisionMismatch(conditions)
             if incremental:
                 files, excluded = incremental_review_files(context["files"], patch_type, edit_type)
                 override(provider, "get_diff_files", lambda: files)
@@ -735,10 +755,21 @@ def main():
         else:
             run()
 
-    if context is None:
-        observe()
-    else:
-        run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing)
+    try:
+        if context is None:
+            observe()
+        else:
+            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing)
+    except RevisionMismatch as mismatch:
+        # A reviewer that moved away from the capture cannot scope or prove coverage.
+        # Record the reason so the workflow refreshes the revision once and reports it.
+        if path and phase in {"initial", "retry"}:
+            write_coverage_record(Path(path), {
+                "version": 3, **invocation, "diagnostic": "revision_mismatch",
+                "conditions": list(mismatch.conditions),
+            })
+        print("::warning::Native reviewer did not match the captured revision: " +
+              (", ".join(mismatch.conditions) or "unknown"))
 
 
 if __name__ == "__main__":

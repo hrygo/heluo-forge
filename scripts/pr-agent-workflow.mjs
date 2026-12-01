@@ -439,6 +439,20 @@ async function validateReview(github, env, scope, diagnostic) {
   const started = Date.parse(env.REVIEW_STARTED_AT ?? '');
   if (!review) {
     diagnostic.reasons.add('no_review_result');
+    // The observer records a reviewer that moved off the capture instead of
+    // publishing. Refresh the capture once; a second mismatch is a real fault.
+    const reviewerMismatch = reviewCoverageDiagnostic(await readReviewCoverage(env.PR_AGENT_COVERAGE_PATH), {
+      runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, invocation: env.PR_AGENT_COVERAGE_INVOCATION,
+    }) === 'revision_mismatch';
+    if (reviewerMismatch) {
+      diagnostic.reasons.add('revision_changed');
+      if (env.PR_AGENT_ALLOW_RETRY === 'true' && automatic && env.PR_AGENT_COVERAGE_INVOCATION !== 'retry') {
+        await appendFile(env.GITHUB_OUTPUT, 'retry=true\n');
+        console.log('::warning::The native reviewer moved off the captured revision; refreshing the capture once.');
+        return;
+      }
+      throw new Error('PR-Agent reviewer did not match the captured revision');
+    }
     if (!expectReview(pr.title ?? env.PR_TITLE)) return;
     if (context?.mode === 'incremental' && Number.isFinite(started) &&
         await hasFreshReviewPublications(github, prNumber, { automatic, started, context, scopeOnly: true })) {

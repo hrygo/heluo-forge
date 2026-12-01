@@ -612,5 +612,22 @@ class PinnedReviewRenderer(unittest.TestCase):
                                                         FilePatchInfo, EDIT_TYPE, pr_processing)
 
 
+class ReviewerRevisionGuard(unittest.TestCase):
+    expected = {"provider": "github", "repo": "corp/example", "number": 42, "head": "a" * 40,
+                "base": "b" * 40, "baseRef": "main"}
+
+    def test_mismatch_names_only_the_differing_conditions(self):
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected)), [])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, {**self.expected, "base": "c" * 40}), ["base"])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected), incremental=True),
+                         ["incremental"])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected), answer=True), ["answer"])
+
+    def test_the_guard_carries_its_conditions(self):
+        mismatch = coverage["RevisionMismatch"](["head", "incremental"])
+        self.assertEqual(mismatch.conditions, ("head", "incremental"))
+        self.assertIsInstance(mismatch, RuntimeError)
+
+
 if __name__ == "__main__":
     unittest.main()

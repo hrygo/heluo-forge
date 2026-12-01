@@ -957,6 +957,44 @@ test('a target branch change while obtaining file-mode evidence causes a retry',
   });
 });
 
+test('a reviewer revision mismatch refreshes the captured revision once', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = { ...env, PR_AGENT_ALLOW_RETRY: 'true' };
+    const revision = await capture(mode);
+    const mismatch = (target, invocation) => JSON.stringify({
+      version: 3, runId: target.GITHUB_RUN_ID, runAttempt: target.GITHUB_RUN_ATTEMPT, invocation,
+      diagnostic: 'revision_mismatch', conditions: ['head'],
+    }) + '\n';
+
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, mismatch(mode, 'initial'));
+    await submit(mode, revision, '');
+    assert.equal(await readFile(mode.GITHUB_OUTPUT, 'utf8'), 'retry=true\n');
+
+    const retry = { ...mode, PR_AGENT_COVERAGE_INVOCATION: 'retry' };
+    await writeFile(retry.GITHUB_OUTPUT, '');
+    await writeFile(retry.PR_AGENT_COVERAGE_PATH, mismatch(retry, 'retry'));
+    await assert.rejects(submit(retry, revision, ''),
+      { stderr: /PR-Agent reviewer did not match the captured revision/u });
+    assert.doesNotMatch(await readFile(retry.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
+  });
+});
+
+test('a mismatch diagnostic from another run attempt does not schedule a retry', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = { ...env, PR_AGENT_ALLOW_RETRY: 'true' };
+    const revision = await capture(mode);
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, JSON.stringify({
+      version: 3, runId: mode.GITHUB_RUN_ID, runAttempt: '9', invocation: 'initial',
+      diagnostic: 'revision_mismatch', conditions: ['head'],
+    }) + '\n');
+    await assert.rejects(submit(mode, revision, ''),
+      { stderr: /PR-Agent did not produce structured review output/u });
+    assert.doesNotMatch(await readFile(mode.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
+  });
+});
+
 test('a favorable review without coverage proof preserves an existing approval while P1 still withdraws it', async () => {
   await withGitHub(async ({ state, env }) => {
     const mode = { ...env, ...approvalEnv, PR_AGENT_APPROVAL_TOKEN: 'approval-test-token' };
