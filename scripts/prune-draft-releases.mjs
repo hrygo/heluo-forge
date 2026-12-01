@@ -250,15 +250,20 @@ export function isThrottled(result) {
  */
 /**
  * The editable metadata a draft carries, as a digest: an operator can rewrite the
- * release notes after the preview without touching the tag or the assets, and
- * deleting then throws that work away. The digest is what enters the fingerprint,
+ * release notes or repoint the target commit after the preview without touching
+ * the tag or the assets, and deleting then throws that work away. The digest is what enters the fingerprint,
  * so the body itself is never echoed or stored in a receipt.
  *
  * @param {{name?: string, body?: string}} release
  * @returns {string}
  */
 export function metaSignature(release) {
-  return createHash('sha256').update(`${release?.name ?? ''}\u0000${release?.body ?? ''}`).digest('hex').slice(0, 16);
+  // `target_commitish` decides which branch or commit the tag is created from when
+  // the draft is published: repointing it is an edit like any other.
+  return createHash('sha256')
+    .update(`${release?.name ?? ''}\u0000${release?.body ?? ''}\u0000${release?.target_commitish ?? ''}`)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 export function assetSignature(assets) {

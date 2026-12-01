@@ -34,13 +34,14 @@ const rejects = async (promise, code, pattern) => {
   });
 };
 
-const release = (tag, { draft = true, created, assets = [], name = undefined, body = undefined } = {}) => ({
+const release = (tag, { draft = true, created, assets = [], name = undefined, body = undefined, target = undefined } = {}) => ({
   id: Number(tag.replace(/\D/gu, '')),
   tag_name: tag,
   draft,
   created_at: created,
   name,
   body,
+  target_commitish: target,
   assets: assets.map((asset, index) => (typeof asset === 'number'
     ? { id: index + 1, name: `asset-${index}.bin`, size: asset }
     : { id: index + 1, ...asset })),
@@ -398,6 +399,52 @@ test('the preview says why a numbered draft is kept', async () => {
   const chunks = [];
   await runCli({ argv: ['--repo', 'owner/name', '--keep', '1'], env: { GH_TOKEN: TOKEN }, stdout: { write: (text) => chunks.push(text) }, fetchImpl: github.fetchImpl });
   assert.match(chunks.join(''), /保留 v0\.0\.8（携带构建号 2/u);
+});
+
+test('a draft repointed to another commit is not the draft that was planned', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', target: 'main' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  // Only the branch the tag will be created from changes.
+  state.releases[1].target_commitish = 'release/0.0.x';
+  await rejects(
+    pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl: github.fetchImpl }),
+    'PLAN_CHANGED',
+  );
+  assert.deepEqual(state.deleted, []);
+});
+
+test('repointing the commit during the run stops the delete', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z', target: 'main' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let listed = 0;
+  const fetchImpl = async (url, init = {}) => {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\?/u.test(String(url))) listed += 1;
+    if (listed > 1 && (init.method ?? 'GET') === 'GET' && /\/releases\/8$/u.test(new URL(String(url)).pathname)) {
+      state.releases[1].target_commitish = 'hotfix/urgent';
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.deepEqual(state.deleted, []);
+  assert.match(receipt.failed[0].reason, /notes changed since the listing/u);
+  assert.equal(exitCodeFor(receipt), 1);
 });
 
 test('the library receipt does not carry the release prose', async (t) => {
