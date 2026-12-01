@@ -61,7 +61,24 @@ node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSIT
 node --test tests/coremail-release.test.mjs
 ```
 
-2026-12-01 用已认证 GitHub 只读会话驱动选版入口，Latest 与按 ID 回读的同一候选通过身份校验，共 8 项资产元数据。合成夹具证明新批次跟随 Latest，原候选复验使用已选 ID，同标签的资产身份或摘要变化会被拒绝。实际原件下载、签名校验、跨进程持久化制品锁和私有 Actions 环境仍按 S1 验证。
+2026-12-01 用已认证 GitHub 只读会话驱动选版入口，Latest 与按 ID 回读的同一候选通过身份校验，共 8 项资产元数据。
+
+### F1 批次选版回执
+
+每个批次使用检出目录外的受控回执路径。首次运行查 Latest 并按 ID 复验，以单次原子写入记录回执。记录中含 Forge tag、私版构建号、源提交、仓库 ID、Release ID、解析时间和选版元数据 SHA-256。重跑从同一路径读取回执并按固定 ID 复验。GitHub 地址、读凭据、原始资产名称留在受控来源。
+
+```sh
+node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSITORY_ID" \
+  --record-selection "$COREMAIL_SELECTION_FILE" \
+  --tag "$FORGE_TAG" --corp "$FORGE_PRIVATE_BUILD" --source-commit "$FORGE_SOURCE_COMMIT"
+node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSITORY_ID" \
+  --resume-selection "$COREMAIL_SELECTION_FILE" \
+  --tag "$FORGE_TAG" --corp "$FORGE_PRIVATE_BUILD" --source-commit "$FORGE_SOURCE_COMMIT"
+```
+
+2026-12-01 用同一个临时回执在两个独立进程复验真实 Release 元数据。首次解析 Latest 并按 ID 回读确认，共 8 项。重跑只读取固定 ID，回执字节保持一致。合成回归覆盖 Latest 前移、元数据变化、不同批次、无效回执与并发写入。将首写改为可覆盖的重命名、将重跑改查 Latest、跳过元数据摘要比较的三个独立变异均触发对应失败。
+
+S1 继续核验私有 Actions 环境内的回执保存和恢复、实际原件下载、上游签名与成品字节校验，以及正式制品锁的签发和消费。
 
 ## DSH S0 样机
 
@@ -112,13 +129,13 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 
 ## F3 桌面核心首启
 
-2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。两种合成故障分别替换组件运行时文件和移除该文件。
+2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。合成故障包括组件文件被篡改、缺失，以及被替换为指向同摘要包外文件的符号链接。
 
 | 判据 | 结果 |
 | --- | --- |
-| 冷机从同一员工包进入回环工作区 | 两种故障都通过，各执行一次核心安装且无错误弹窗。加入首启回归后，修复前两种故障均阻断工作区。 |
+| 冷机从同一员工包进入回环工作区 | 三种场景均可进入工作区，各执行一次核心安装且无错误弹窗。首次修复前，篡改及缺件两种场景均阻断工作区。 |
 | 移除组件目录后重启 | 工作区仍可用，核心安装器执行零次，首启标记逐字节相同。 |
-| 完整制品检查 | 两种故障均被拒绝。 |
+| 完整制品检查 | 三个故障样件均被拒绝，包含指向同摘要文件的符号链接。 |
 | 桌面首启边界 | 摘要表的重复和非规范路径均被拒绝。组件目录外的同名前缀文件被篡改时也被拒绝。企业主插件不得声明到组件目录。 |
 
 ```sh

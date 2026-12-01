@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { resolveCoremailReleaseCandidate } from '../scripts/lib/coremail-release.mjs';
 
@@ -168,4 +174,151 @@ test('same-tag asset replacement, digest drift and a missing pinned release all 
   releases.shift();
   await rejects(resolveCoremailReleaseCandidate({ ...input, fetchImpl, pinned: selected }), 'COREMAIL_RELEASE_UNAVAILABLE');
   assert.equal(calls.filter((url) => url.endsWith('/latest')).length, 0);
+});
+
+const selector = fileURLToPath(new URL('../scripts/lib/coremail-release.mjs', import.meta.url));
+const execute = promisify(execFile);
+const batch = { tag: 'v1.2.3', privateBuild: 2, sourceCommit: 'a'.repeat(40) };
+
+function selectionCli(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'forge-release-selection-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const log = join(directory, 'requests');
+  return {
+    path: join(directory, 'candidate.json'),
+    directory,
+    calls() {
+      if (!existsSync(log)) return [];
+      const list = readFileSync(log, 'utf8').trim().split('\n');
+      rmSync(log);
+      return list;
+    },
+    async run(mode, path, { releases = [release()], build = batch, pinnedUnavailable = false, participant } = {}) {
+      const settings = { api, slug, repositoryId: input.repositoryId, releases, log, directory, pinnedUnavailable, participant };
+      const script = `
+        import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        import { setTimeout as sleep } from 'node:timers/promises';
+        const config = ${JSON.stringify(settings)};
+        globalThis.fetch = async (url) => {
+          appendFileSync(config.log, url + '\\n');
+          if (url === config.api) return Response.json({ id: config.repositoryId, full_name: config.slug });
+          if (url === config.api + '/releases/latest') return Response.json(config.releases.at(-1));
+          if (config.participant !== undefined) {
+            writeFileSync(join(config.directory, config.participant + '.ready'), '');
+            const deadline = Date.now() + 5_000;
+            while (!(existsSync(join(config.directory, 'one.ready')) && existsSync(join(config.directory, 'two.ready')))) {
+              if (Date.now() >= deadline) throw new Error('both distinct selections must reach the write race');
+              await sleep(10);
+            }
+          }
+          const item = config.releases.find(({ id }) => url === config.api + '/releases/' + id);
+          return item && !config.pinnedUnavailable ? Response.json(item) : new Response('', { status: 404 });
+        };
+      `;
+      const shim = `data:text/javascript;base64,${Buffer.from(script).toString('base64')}`;
+      const { stdout, stderr } = await execute(process.execPath, [
+        '--import', shim, selector, '--repository-id', String(input.repositoryId), mode, path,
+        '--tag', build.tag, '--corp', String(build.privateBuild), '--source-commit', build.sourceCommit,
+      ], {
+        env: { HELUO_COREMAIL_REPOSITORY_URL: input.repositoryUrl, GH_TOKEN: input.token, SystemRoot: process.env.SystemRoot },
+        timeout: 12_000,
+      });
+      assert.equal(stderr, '');
+      assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2 });
+    },
+  };
+}
+
+async function refusedSelection(promise, code) {
+  await assert.rejects(promise, (error) => {
+    assert.equal(error.stdout, '');
+    assert.ok(error.stderr.startsWith(`${code}:`), error.stderr);
+    assert.doesNotMatch(error.stderr, /corp\.example|coremail-provider|synthetic-read-key/u);
+    return true;
+  });
+}
+
+test('a fresh process resumes the recorded selection by ID as Latest advances', async (t) => {
+  const cli = selectionCli(t);
+  await cli.run('--record-selection', cli.path);
+  assert.deepEqual(cli.calls(), [api, `${api}/releases/latest`, api, `${api}/releases/51`]);
+  const bytes = readFileSync(cli.path, 'utf8');
+  const saved = JSON.parse(bytes);
+  assert.deepEqual(saved.batch, batch);
+  assert.equal(saved.releaseId, 51);
+  assert.equal(saved.repositoryId, input.repositoryId);
+  assert.match(saved.metadataSha256, /^[a-f0-9]{64}$/u);
+  assert.doesNotMatch(bytes, /https:\/\/|release-51|coremail-win\.zip|coremail-unix\.tgz|synthetic-read-key/u);
+  if (process.platform !== 'win32') assert.equal(statSync(cli.path).mode & 0o777, 0o600);
+
+  const earlier = release();
+  const releases = [{ ...earlier, assets: [...earlier.assets].reverse() }, release(52)];
+  await cli.run('--resume-selection', cli.path, { releases });
+  assert.deepEqual(cli.calls(), [api, `${api}/releases/51`]);
+  assert.equal(readFileSync(cli.path, 'utf8'), bytes);
+  await refusedSelection(cli.run('--record-selection', cli.path, { releases }), 'COREMAIL_SELECTION_EXISTS');
+  assert.deepEqual(cli.calls(), []);
+
+  const next = join(cli.directory, 'next.json');
+  await cli.run('--record-selection', next, { releases, build: { ...batch, privateBuild: 3 } });
+  assert.equal(JSON.parse(readFileSync(next, 'utf8')).releaseId, 52);
+  assert.deepEqual(cli.calls(), [api, `${api}/releases/latest`, api, `${api}/releases/52`]);
+});
+
+test('missing or malformed receipts and a different batch make no upstream requests', async (t) => {
+  const cli = selectionCli(t);
+  await refusedSelection(cli.run('--resume-selection', cli.path), 'COREMAIL_SELECTION_INVALID');
+  assert.deepEqual(cli.calls(), []);
+  assert.equal(existsSync(cli.path), false);
+
+  writeFileSync(cli.path, '{"schema":\n');
+  await refusedSelection(cli.run('--resume-selection', cli.path), 'COREMAIL_SELECTION_INVALID');
+  await refusedSelection(cli.run('--resume-selection', cli.directory), 'COREMAIL_SELECTION_INVALID');
+  const checkoutFile = fileURLToPath(new URL('../package.json', import.meta.url));
+  await refusedSelection(cli.run('--record-selection', checkoutFile), 'COREMAIL_RELEASE_CONFIG');
+  assert.deepEqual(cli.calls(), []);
+  const recorded = join(cli.directory, 'recorded.json');
+  await cli.run('--record-selection', recorded);
+  cli.calls();
+  for (const build of [
+    { ...batch, tag: 'v1.2.4' },
+    { ...batch, privateBuild: 3 },
+    { ...batch, sourceCommit: 'b'.repeat(40) },
+  ]) {
+    await refusedSelection(cli.run('--resume-selection', recorded, { build }), 'COREMAIL_SELECTION_INVALID');
+    assert.deepEqual(cli.calls(), []);
+  }
+});
+
+test('an unconfirmed candidate leaves no receipt and a recorded selection rejects changed metadata', async (t) => {
+  const cli = selectionCli(t);
+  await refusedSelection(cli.run('--record-selection', cli.path, { pinnedUnavailable: true }), 'COREMAIL_RELEASE_UNAVAILABLE');
+  assert.equal(existsSync(cli.path), false);
+  cli.calls();
+
+  await cli.run('--record-selection', cli.path);
+  cli.calls();
+  const bytes = readFileSync(cli.path, 'utf8');
+  const original = release();
+  const changed = release(51, { assets: [{ ...original.assets[0], size: 105 }, original.assets[1]] });
+  await refusedSelection(cli.run('--resume-selection', cli.path, { releases: [changed, release(52)] }), 'COREMAIL_CANDIDATE_CHANGED');
+  assert.deepEqual(cli.calls(), [api, `${api}/releases/51`]);
+  assert.equal(readFileSync(cli.path, 'utf8'), bytes);
+});
+
+test('two processes choosing different releases can publish only one receipt', async (t) => {
+  const cli = selectionCli(t);
+  const outcomes = await Promise.allSettled([
+    cli.run('--record-selection', cli.path, { releases: [release()], participant: 'one' }),
+    cli.run('--record-selection', cli.path, { releases: [release(52)], participant: 'two' }),
+  ]);
+  const winner = outcomes.findIndex(({ status }) => status === 'fulfilled');
+  assert.notEqual(winner, -1);
+  const losing = outcomes[1 - winner];
+  assert.equal(losing.status, 'rejected');
+  await refusedSelection(Promise.reject(losing.reason), 'COREMAIL_SELECTION_EXISTS');
+  const published = JSON.parse(readFileSync(cli.path, 'utf8'));
+  assert.equal(published.releaseId, [51, 52][winner]);
+  assert.equal(cli.calls().filter((url) => url.endsWith('/releases/latest')).length, 2);
 });

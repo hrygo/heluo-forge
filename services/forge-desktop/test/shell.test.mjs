@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
@@ -1626,24 +1626,37 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
 });
 
-test('damaged or absent Coremail files do not stop the desktop workspace or repeat core setup', async (t) => {
+test('unusable Coremail files do not stop the desktop workspace or repeat core setup', async (t) => {
   const profile = 'heluo-desktop';
   const payload = 'components/coremail/runtime/browser.bin';
-  for (const damage of ['altered', 'missing']) {
+  const original = 'original synthetic bytes';
+  for (const damage of ['altered', 'missing', 'symbolic link']) {
     await t.test(damage, async (t) => {
       const root = temp(t);
       const markerPath = join(root, '用户 配置', 'first-run.json');
       const pkg = employeePackage(join(root, '员工 制品'), {
         extraFiles: {
           'components/coremail/manifest.json': '{"schema":"heluo-coremail-component/1"}\n',
-          [payload]: 'original synthetic bytes',
+          [payload]: original,
         },
       });
       if (damage === 'altered') writeFileSync(join(pkg.directory, payload), 'changed synthetic bytes!');
       else rmSync(join(pkg.directory, payload));
+      if (damage === 'symbolic link') {
+        const outside = join(root, 'outside.bin');
+        writeFileSync(outside, original);
+        try {
+          symlinkSync(outside, join(pkg.directory, payload), 'file');
+        } catch (error) {
+          if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+          t.skip('Windows disallows creating file symbolic links');
+          return;
+        }
+      }
       const inspected = inspectEmployeePackage(pkg.directory);
       assert.equal(inspected.ok, false, 'the complete employee package must be rejected');
       assert.match(inspected.problems.join('\n'), /components\/coremail\/runtime\/browser\.bin/u);
+      if (damage === 'symbolic link') assert.match(inspected.problems.join('\n'), /symbolic link/u);
 
       const first = world(t, { assets: pkg.directory, markerPath, profile });
       assert.deepEqual(await first.shell.outcome, { started: true, origin: ORIGIN });
