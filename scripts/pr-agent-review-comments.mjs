@@ -169,18 +169,18 @@ export function readFindingFingerprint(body, { head, path, side, line, originalB
   })) return findingFingerprint(heading[2], content);
 }
 
-function projectUnchangedLine(hunks, line) {
+function previousUnchangedLine(hunks, line) {
   let offset = 0;
-  for (const { LEFT: left, RIGHT: right } of hunks) {
-    const first = left.start + Number(left.start === left.end);
+  for (const { LEFT: previous, RIGHT: current } of hunks) {
+    const first = current.start + Number(current.start === current.end);
     if (line < first) break;
-    if (line >= left.end) {
-      offset = right.end + Number(right.start === right.end) - left.end - Number(left.start === left.end);
+    if (line >= current.end) {
+      offset = previous.end + Number(previous.start === previous.end) - current.end - Number(current.start === current.end);
       continue;
     }
-    if (left.lines.some(({ number }) => number === line)) return;
-    let translated = right.start + line - left.start - left.lines.filter(({ number }) => number < line).length;
-    for (const { number } of right.lines) {
+    if (current.lines.some(({ number }) => number === line)) return;
+    let translated = previous.start + line - current.start - current.lines.filter(({ number }) => number < line).length;
+    for (const { number } of previous.lines) {
       if (number > translated) break;
       translated++;
     }
@@ -190,16 +190,19 @@ function projectUnchangedLine(hunks, line) {
 }
 
 function hasContinuousAnchor(thread, deltaPatch, previousHead) {
-  if (!isSha(previousHead) || thread.originalHead !== previousHead || deltaPatch?.status !== 'modified' ||
-      !deltaPatch.complete || !validId(thread.start) || !validId(thread.end)) return false;
+  if (!isSha(previousHead) || deltaPatch?.status !== 'modified' || !deltaPatch.complete) return false;
   const oldEnd = thread.originalLine;
   const oldStart = thread.originalStartLine ?? oldEnd;
   if (!validId(oldStart) || oldStart > oldEnd || oldEnd - oldStart !== thread.end - thread.start) return false;
+  // GitHub still locates this thread at the current head. Map that anchor back
+  // through this delta, including when it was created before the last baseline.
+  const previousStart = previousUnchangedLine(deltaPatch.hunks, thread.start);
+  const previousEnd = previousUnchangedLine(deltaPatch.hunks, thread.end);
+  if (!validId(previousStart) || !validId(previousEnd) || previousEnd - previousStart !== thread.end - thread.start ||
+      (thread.originalHead === previousHead && (previousStart !== oldStart || previousEnd !== oldEnd))) return false;
   const inRange = (lines, start, end) => lines.some(({ number }) => start <= number && number <= end);
-  if (deltaPatch.hunks.some(({ LEFT, RIGHT }) =>
-    inRange(LEFT.lines, oldStart, oldEnd) || inRange(RIGHT.lines, thread.start, thread.end))) return false;
-  return projectUnchangedLine(deltaPatch.hunks, oldStart) === thread.start &&
-    projectUnchangedLine(deltaPatch.hunks, oldEnd) === thread.end;
+  return !deltaPatch.hunks.some(({ LEFT, RIGHT }) =>
+    inRange(LEFT.lines, previousStart, previousEnd) || inRange(RIGHT.lines, thread.start, thread.end));
 }
 
 function isResolvedDuplicate(threads, finding, { path, side, head, base, previousHead, deltaPatch }) {
@@ -211,11 +214,11 @@ function isResolvedDuplicate(threads, finding, { path, side, head, base, previou
         !thread.marker || !isSha(thread.originalHead) ||
         !validId(thread.originalLine) || !validId(thread.start) || !validId(thread.end) || thread.end < thread.start) return false;
 
-    const distance = Math.max(start - thread.end, thread.start - end, 0);
+    if (start > thread.end || end < thread.start) return false;
     const unchanged = thread.originalHead === head
       ? side === 'RIGHT' || (isSha(base) && thread.originalBase === base)
       : side === 'RIGHT' && hasContinuousAnchor(thread, deltaPatch, previousHead);
-    if (!unchanged || distance > 5) return false;
+    if (!unchanged) return false;
 
     return thread.fingerprint === findingFingerprint(title, content) || thread.marker === reviewCommentMarker({
       head: thread.originalHead, path, side, line: thread.originalLine,
@@ -263,6 +266,10 @@ export function planReviewComments({ issues, files, head, base, previousHead, de
     }
 
     const marker = reviewCommentMarker({ head, path, side, line, heading, content });
+    if (comments.has(marker)) {
+      result.duplicates++;
+      continue;
+    }
     const baseMarker = side === 'LEFT' && isSha(base) ? `<!-- heluo-forge-pr-agent-comment-base:v1 ${base} -->\n\n` : '';
     const body = `**${heading}**\n\n${content}\n\n${baseMarker}${marker}`;
     comments.set(marker, { path, line, side, body });

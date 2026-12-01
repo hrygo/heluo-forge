@@ -24,7 +24,8 @@ RENDERED = (
 
 def source_file(path, removed, added, status="MODIFIED", patch_text="", old_path=None):
     return SimpleNamespace(filename=path, num_minus_lines=removed, num_plus_lines=added,
-                           edit_type=SimpleNamespace(name=status), patch=patch_text, old_filename=old_path)
+                           edit_type=SimpleNamespace(name=status), patch=patch_text, old_filename=old_path,
+                           base_file="", head_file="")
 
 
 def digest(rows):
@@ -61,6 +62,21 @@ class DiffCoverage(unittest.TestCase):
             diff_files(RENDERED + footer.replace(asset, "src/other.py"), source, 3, [asset])
         with self.assertRaises(ValueError):
             diff_files(RENDERED + footer, source, 4, [asset, asset])
+
+    def test_manifest_accounts_for_empty_additions_and_deletions(self):
+        empty = [source_file("pkg/__init__.py", 0, 0, "ADDED"), source_file("bin/empty", 0, 0, "DELETED")]
+        metadata = coverage["file_metadata_text"](empty)
+        self.assertIn('"emptyFile":"added"', metadata)
+        self.assertIn('"emptyFile":"removed"', metadata)
+        expected = [{"path": file.filename, "status": status, "left": digest(""), "right": digest("")}
+                    for file, status in zip(empty, ("added", "removed"))]
+        metadata_only = coverage["METADATA_ONLY_DIFF"]
+        self.assertEqual(diff_files(metadata_only, empty, len(empty)), expected)
+        text = source_file("src/example.py", 1, 1)
+        self.assertEqual(diff_files(RENDERED, [text, *empty], 3)[1:], expected)
+        empty[0].head_file = "content unavailable in the patch"
+        with self.assertRaises(ValueError):
+            diff_files(metadata_only, empty, len(empty))
 
     def test_refuses_filtered_files_and_a_deletion_notice(self):
         source = [source_file("src/example.py", 1, 1)]
@@ -422,6 +438,96 @@ class NativeReviewContext(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("pr_agent"), "Run with the pinned PR-Agent image")
 class PinnedReviewRenderer(unittest.TestCase):
+    def test_actual_yaml_and_schema_bound_the_coverage_record_in_both_modes(self):
+        from pr_agent.algo import pr_processing
+        from pr_agent.algo.types import EDIT_TYPE, FilePatchInfo
+        from pr_agent.tools import pr_reviewer
+
+        path = "src/example.py"
+        delta = "@@ -1 +1 @@\n-old\n+new\n"
+        file = FilePatchInfo("old\n", "new\n", delta, path, edit_type=EDIT_TYPE.MODIFIED,
+                             num_minus_lines=1, num_plus_lines=1)
+        base = SimpleNamespace(sha="b" * 40, ref="main")
+        invocation = {"runId": "7", "runAttempt": "1", "invocation": "initial"}
+        settings = pr_reviewer.get_settings()
+        overrides = {"CONFIG.ENABLE_CUSTOM_LABELS": False, "CONFIG.REPO_CONTEXT_FILES": [],
+                     "PR_REVIEWER.REQUIRE_MERGE_RECOMMENDATION": True, "PR_REVIEWER.REQUIRE_SECURITY_REVIEW": True,
+                     "PR_REVIEWER.REQUIRE_PRIORITY_FILES": True}
+        original = {key: settings.get(key) for key in overrides}
+        for key, value in overrides.items():
+            settings.set(key, value)
+        for key, value in original.items():
+            self.addCleanup(settings.set, key, value)
+
+        variants = [
+            ("full", '"No"', None, True),
+            ("full", "|\n    No", None, True),
+            ("full", "No", None, False),
+            ("incremental", '"No"', "11", True),
+            ("incremental", '"No"', "11.0", False),
+        ]
+        for mode, security, thread_id, verified in variants:
+            with self.subTest(mode=mode, security=security, thread_id=thread_id), tempfile.TemporaryDirectory() as temp:
+                context = {"mode": mode, "repository": "corp/example", "prNumber": 42, "head": "a" * 40,
+                           "base": base.sha, "baseRef": base.ref, "checks": None, "threads": [],
+                           "receipt": "<!-- captured review -->"}
+                prediction = ("review:\n  estimated_effort_to_review_[1-5]: 1\n  risk_level: low\n"
+                              "  relevant_tests: 'No'\n  merge_recommendation: no_concerns_found\n"
+                              "  review_priority_files: []\n  key_issues_to_review: []\n"
+                              f"  security_concerns: {security}\n")
+                if thread_id is not None:
+                    context.update(previousHead="c" * 40, baselineBase=base.sha, files=[{
+                        "filename": path, "patch": delta, "status": "modified", "additions": 1, "deletions": 1,
+                    }])
+                    context["threads"] = [{"id": 11, "priority": "P1", "resolved": False, "path": path, "end": 1}]
+                    prediction += (f"  history_recheck:\n  - thread_id: {thread_id}\n"
+                                   "    status: fix_evidence_found\n    evidence: The guard now covers this case.\n")
+                identity = {"provider": "github", "repo": context["repository"], "number": 42, "head_sha": context["head"]}
+                provider = SimpleNamespace(
+                    pr=SimpleNamespace(base=base, title="Synthetic PR", changed_files=1),
+                    get_pr_identity=lambda: identity, get_pr_branch=lambda: "feature", get_files=lambda: [path],
+                    get_languages=lambda: {"Python": 100}, get_pr_description=lambda **_: ("Synthetic PR", []),
+                    get_num_of_files=lambda: 1, get_commit_messages=lambda: "", get_diff_files=lambda: [file],
+                    get_filtered_diff_file_names=lambda: [], is_supported=lambda _: False,
+                    publish_persistent_comment_full=lambda *_args, **_kwargs: None,
+                )
+
+                class LocalModelTransport:
+                    async def _get_completion(self, **_request):
+                        return prediction, "stop", None
+
+                    async def chat_completion(self, model, system, user, temperature):
+                        response, reason, _ = await self._get_completion(model=model, messages=[
+                            {"role": "system", "content": system}, {"role": "user", "content": user},
+                        ])
+                        return response, reason
+
+                async def review():
+                    reviewer = pr_reviewer.PRReviewer("https://github.com/corp/example/pull/42", is_auto=True,
+                                                      ai_handler=LocalModelTransport)
+                    await reviewer._prepare_prediction("gpt-4o")
+                    markdown = reviewer._prepare_pr_review()
+                    self.assertTrue(markdown)
+                    self.assertEqual(reviewer._pending_sink_output[0], "review")
+                    if thread_id is not None:
+                        expected = "模型发现修复证据" if verified else "待人工复核"
+                        self.assertIn(expected, markdown)
+
+                evidence = Path(temp) / "coverage.json"
+
+                def run():
+                    coverage["run_with_coverage"](lambda: asyncio.run(review()), pr_reviewer.PRReviewer,
+                                                  LocalModelTransport, evidence, invocation, context)
+
+                with patch.object(pr_reviewer, "get_git_provider_with_context", return_value=provider):
+                    coverage["run_with_review_context"](run, pr_reviewer, context,
+                                                        FilePatchInfo, EDIT_TYPE, pr_processing)
+                self.assertEqual(evidence.exists(), verified)
+                if verified:
+                    proof = json.loads(evidence.read_text())
+                    self.assertEqual((proof["version"], proof["mode"]), (3, mode))
+                    self.assertEqual(proof["review"]["security_concerns"].strip(), "No")
+
     def test_actual_prompt_accounts_for_deletions_eof_renames_and_filtered_files(self):
         from jinja2 import Environment
         from pr_agent.algo import pr_processing
@@ -439,7 +545,9 @@ class PinnedReviewRenderer(unittest.TestCase):
         renamed = FilePatchInfo("same\n", "same\n", "", "src/new.py", old_filename="src/old.py",
                                 edit_type=EDIT_TYPE.RENAMED, num_minus_lines=0, num_plus_lines=0)
         token_handler = SimpleNamespace(prompt_tokens=50, count_tokens=lambda text: len(text))
-        for files, excluded in [([deleted, renamed], [asset]), ([renamed], [])]:
+        empty = FilePatchInfo("", "", "", "src/__init__.py", edit_type=EDIT_TYPE.ADDED,
+                              num_minus_lines=0, num_plus_lines=0)
+        for files, excluded in [([deleted, renamed, empty], [asset]), ([renamed, empty], []), ([empty], [])]:
             with self.subTest(paths=[file.filename for file in files]):
                 provider = SimpleNamespace(
                     get_pr_identity=lambda: identity, pr=SimpleNamespace(base=base),
@@ -467,14 +575,17 @@ class PinnedReviewRenderer(unittest.TestCase):
                     self.assertTrue(coverage["diff_in_messages"](packed.diff, request, file_metadata=metadata))
                     rows = diff_files(packed.diff, files, len(files) + len(excluded), excluded)
                     records = {row["path"]: row for row in rows}
-                    self.assertEqual(records[renamed.filename]["previousPath"], "src/old.py")
-                    self.assertEqual(records[renamed.filename]["right"], digest(""))
+                    self.assertEqual(records[empty.filename]["status"], "added")
+                    self.assertEqual(records[empty.filename]["right"], digest(""))
+                    if renamed in files:
+                        self.assertEqual(records[renamed.filename]["previousPath"], "src/old.py")
+                        self.assertEqual(records[renamed.filename]["right"], digest(""))
                     if excluded:
                         self.assertIn(asset, packed.diff)
                         self.assertEqual(records[deleted.filename]["left"], digest("1\told\n"))
                         self.assertEqual(records[deleted.filename]["leftNoNewline"], 1)
                     else:
-                        self.assertEqual(packed.diff, coverage["RENAME_ONLY_DIFF"])
+                        self.assertEqual(packed.diff, coverage["METADATA_ONLY_DIFF"])
 
                 with patch.object(pr_reviewer.PRReviewer, "__init__", init):
                     coverage["run_with_review_context"](check_prompt, pr_reviewer, context,

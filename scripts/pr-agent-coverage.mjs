@@ -9,6 +9,7 @@ const recommendations = new Set(['changes_required', 'needs_review', 'no_concern
 const fileStatuses = new Set(['modified', 'added', 'removed', 'renamed']);
 const regularFileModes = new Set(['100644', '100755']);
 const ALLOWED_EXCLUDED_PATTERNS = [/^docs\/assets\/(?:[^/]+\/)*[^/]+\.(?:png|ico)$/u];
+const emptyBlob = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
 
 export function isGitPath(path) {
   return typeof path === 'string' && path.isWellFormed() && path === path.trim() &&
@@ -34,6 +35,10 @@ function hasNoTextPatch(file) {
 
 function isPureRename(file) {
   return file.status === 'renamed' && hasNoTextPatch(file);
+}
+
+function isEmptyFileChange(file) {
+  return (file.status === 'added' || file.status === 'removed') && hasNoTextPatch(file);
 }
 
 function isAllowedExclusion(file) {
@@ -64,10 +69,10 @@ function matchesInvocation(proof, options) {
 }
 
 function changedRowFingerprint(file) {
-  const pureRename = isPureRename(file);
-  if (!pureRename && (typeof file.patch !== 'string' || !file.patch.isWellFormed())) return;
+  const metadataOnly = isPureRename(file) || isEmptyFileChange(file);
+  if (!metadataOnly && (typeof file.patch !== 'string' || !file.patch.isWellFormed())) return;
   const { hunks, complete, leftNoNewline, rightNoNewline } = parseReviewPatch(file.patch);
-  if (!pureRename && (!complete || !hunks.length)) return;
+  if (!metadataOnly && (!complete || !hunks.length)) return;
   const leftHash = createHash('sha256');
   const rightHash = createHash('sha256');
   let deletions = 0;
@@ -150,8 +155,8 @@ function treeReader(github) {
   };
 }
 
-export async function verifyGitHubReviewFileModes(github, path, files, { base, head, previousHead, excludedFiles = [] }) {
-  if (!hasCompleteReviewFiles(files, files?.length) || !isSha(head) || !isSha(base)) return false;
+export async function verifyGitHubReviewFileModes(github, path, files, { base, head, previousHead, excludedFiles }) {
+  if (!hasCompleteReviewFiles(files, files?.length) || !isSha(head) || !isSha(base)) return;
   const diff = await github.getDiff(path);
   const renamed = files.filter(isPureRename);
   const renames = new Map();
@@ -159,18 +164,23 @@ export async function verifyGitHubReviewFileModes(github, path, files, { base, h
     let left = previousHead;
     if (left === undefined) {
       const comparison = await github.get(`/compare/${base}...${head}?per_page=1`, 'Cannot verify the PR merge base');
-      if (comparison?.base_commit?.sha !== base || !['ahead', 'diverged'].includes(comparison.status)) return false;
+      if (comparison?.base_commit?.sha !== base || !['ahead', 'diverged'].includes(comparison.status)) return;
       left = comparison.merge_base_commit?.sha;
     }
     const [fromTree, toTree] = await Promise.all([readCommitTree(github, left), readCommitTree(github, head)]);
-    if (!fromTree || !toTree) return false;
+    if (!fromTree || !toTree) return;
     const readTree = treeReader(github);
     for (const { filename, previous_filename: previousPath } of renamed) {
       const [from, to] = await Promise.all([readTree(fromTree, previousPath), readTree(toTree, filename)]);
       renames.set(filename, { from, to });
     }
   }
-  return verifyReviewFileModes(diff, files, renames, excludedFiles);
+  if (!verifyReviewFileModes(diff, files, renames, excludedFiles)) return;
+  const expanded = Boolean(excludedFiles?.length) ||
+    files.some((file) => file.status === 'renamed' || isEmptyFileChange(file) ||
+      typeof file.patch === 'string' && /^\\ No newline at end of file\r?$/mu.test(file.patch)) ||
+    /^(?:new|deleted) file mode 100755$/mu.test(diff);
+  return { expanded };
 }
 
 export function reviewCoverageDiagnostic(coverage, { runId, runAttempt, invocation }) {
@@ -208,7 +218,7 @@ function matchesDiffFile(lines, { file, left, right }, renameEntries, excludedPa
     if (!similarity || lines.shift() !== 'rename from ' + gitDiffPath(file.previous_filename) ||
         lines.shift() !== 'rename to ' + gitDiffPath(file.filename)) return false;
     if (lines.length === 1 && lines[0] === '') {
-      return !excludedPaths.has(file.filename) && similarity[1] === '100' && isPureRename(file) &&
+      return !excludedPaths?.has(file.filename) && similarity[1] === '100' && isPureRename(file) &&
         sameRegularBlob(renameEntries.get(file.filename));
     }
   }
@@ -219,10 +229,15 @@ function matchesDiffFile(lines, { file, left, right }, renameEntries, excludedPa
       /^0+$/u.test(oldBlob) !== added || /^0+$/u.test(newBlob) !== removed) return false;
   const oldPath = added ? '/dev/null' : left;
   const newPath = removed ? '/dev/null' : right;
-  if (isAllowedExclusion(file) && lines.length === 2 && lines[1] === '') {
-    return lines[0] === 'Binary files ' + oldPath + ' and ' + newPath + ' differ';
+  const excluded = excludedPaths?.has(file.filename);
+  if (isAllowedExclusion(file) && excluded !== false && lines.length === 2 && lines[1] === '' &&
+      lines[0] === 'Binary files ' + oldPath + ' and ' + newPath + ' differ') {
+    return true;
   }
-  if (excludedPaths.has(file.filename)) return false;
+  if (excluded) return false;
+  if (isEmptyFileChange(file) && lines.length === 1 && lines[0] === '') {
+    return emptyBlob.startsWith(added ? newBlob : oldBlob);
+  }
   const from = '--- ' + oldPath;
   const to = '+++ ' + newPath;
   const fromLine = lines.shift();
@@ -234,10 +249,12 @@ function matchesDiffFile(lines, { file, left, right }, renameEntries, excludedPa
 
 // Bind each raw Git header to the same file and changed rows already checked against the review proof.
 // Absent or truncated metadata cannot authorize approval.
-export function verifyReviewFileModes(diff, files, renameEntries = new Map(), excludedFiles = []) {
+export function verifyReviewFileModes(diff, files, renameEntries = new Map(), excludedFiles) {
   if (typeof diff !== 'string' || !diff.endsWith('\n') || !hasCompleteReviewFiles(files, files?.length)) return false;
-  const excludedPaths = new Set(excludedFiles);
-  if (excludedPaths.size !== excludedFiles.length || !excludedFiles.every((path) => files.some(({ filename }) => filename === path))) return false;
+  // Mode-only checks infer allowed binary sections. A current proof must list them exactly.
+  const excludedPaths = excludedFiles && new Set(excludedFiles);
+  if (excludedFiles && (excludedPaths.size !== excludedFiles.length ||
+      !excludedFiles.every((path) => files.some(({ filename }) => filename === path)))) return false;
   const sections = diff.split(/(?<=\n)(?=diff --git )/u);
   if (sections.length !== files.length) return false;
   const expected = new Map(files.map((file) => {

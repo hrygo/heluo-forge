@@ -16,7 +16,7 @@ DIFF_LABEL = "The PR code diff:\n======\n"
 REVIEW_END = "\n======\n"
 FILE_METADATA_HEADER = "洛神 Git 文件元数据（评审资料）\n"
 FILTERED_FILES_HEADER = "Files changed but omitted from the diff by file-type filtering:\n"
-RENAME_ONLY_DIFF = "No text rows changed. Review the old and new paths listed in the Git file metadata."
+METADATA_ONLY_DIFF = "No text rows changed. Review the paths and changes listed in the Git file metadata."
 EOF_MARKER = r"\ No newline at end of file"
 FILE_STATUSES = {"MODIFIED": "modified", "ADDED": "added", "DELETED": "removed", "RENAMED": "renamed"}
 NEW_HUNK = "__new hunk__"
@@ -115,6 +115,16 @@ def is_pure_rename(file):
             and file.num_minus_lines == 0 and file.num_plus_lines == 0)
 
 
+def is_empty_file_change(file):
+    return (file.edit_type.name in {"ADDED", "DELETED"} and not file.patch
+            and not getattr(file, "content_fetch_failed", False) and file.base_file == file.head_file == ""
+            and file.num_minus_lines == 0 and file.num_plus_lines == 0)
+
+
+def is_metadata_only(file):
+    return is_pure_rename(file) or is_empty_file_change(file)
+
+
 def file_fields(file):
     status = FILE_STATUSES.get(file.edit_type.name)
     if not status or getattr(file, "content_fetch_failed", False):
@@ -132,9 +142,11 @@ def file_metadata_text(source):
     metadata = []
     for file in source:
         fields = file_fields(file)
-        del fields["status"]
+        status = fields.pop("status")
         if is_pure_rename(file):
             fields["pureRename"] = True
+        elif is_empty_file_change(file):
+            fields["emptyFile"] = status
         if len(fields) > 1:
             metadata.append(fields)
     return FILE_METADATA_HEADER + json.dumps(metadata, ensure_ascii=False, separators=(",", ":")) if metadata else ""
@@ -166,10 +178,11 @@ def diff_files(diff, source_files, changed_files, excluded_files=()):
     ):
         raise ValueError("Incomplete source file list")
 
-    pure_renames = {file.filename for file in source_files if is_pure_rename(file)}
-    if diff == RENAME_ONLY_DIFF and pure_renames == source.keys():
+    metadata_only = {file.filename for file in source_files if is_metadata_only(file)}
+    diff = remove_filtered_footer(diff, excluded)
+    if diff == METADATA_ONLY_DIFF and metadata_only == source.keys():
         diff = ""
-    lines = remove_filtered_footer(diff, excluded).split("\n")
+    lines = diff.split("\n")
     files = []
     covered = set()
     index = 0
@@ -205,11 +218,11 @@ def diff_files(diff, source_files, changed_files, excluded_files=()):
             raise ValueError("Incomplete changed rows")
         files.append({**file_fields(file), "left": digest_rows(left), "right": digest_rows(right)})
 
-    if covered != source.keys() - pure_renames:
+    if covered != source.keys() - metadata_only:
         raise ValueError("Missing changed files")
     empty_digest = digest_rows({})
     files.extend({**file_fields(file), "left": empty_digest, "right": empty_digest}
-                 for file in source_files if file.filename in pure_renames)
+                 for file in source_files if file.filename in metadata_only)
     return files
 
 
@@ -321,6 +334,11 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
                 return markdown
             kind, review, _ = reviewer._pending_sink_output
             if kind != "review" or not isinstance(review, dict):
+                return markdown
+            # JSON's number type would make model output such as 11.0 equal to an integer ID.
+            rechecks = review.get("history_recheck")
+            if delta and isinstance(rechecks, list) and any(
+                    not isinstance(item, dict) or type(item.get("thread_id")) is not int for item in rechecks):
                 return markdown
             provider = reviewer.git_provider
             file_count = len(delta["files"]) if delta else provider.pr.changed_files
@@ -544,15 +562,15 @@ def incremental_review_files(source, patch_type, edit_type):
     return included, [file.filename for file in files if file.filename not in included_paths]
 
 
-def rename_only_diff(result, source):
-    """Give the pinned renderer a reviewable input when it skipped only pure renames."""
-    if not source or not all(is_pure_rename(file) for file in source):
+def metadata_only_diff(result, source):
+    """Give the pinned renderer a reviewable input when the diff has only path metadata."""
+    if not source or not all(is_metadata_only(file) for file in source):
         return result
     if isinstance(result, tuple) and len(result) == 2 and not result[0] and not result[1]:
-        return RENAME_ONLY_DIFF, result[1]
+        return METADATA_ONLY_DIFF, result[1]
     if getattr(result, "diff", None) == "" and not result.remaining_files_list:
-        return replace(result, diff=RENAME_ONLY_DIFF)
-    return RENAME_ONLY_DIFF if result == "" else result
+        return replace(result, diff=METADATA_ONLY_DIFF)
+    return METADATA_ONLY_DIFF if result == "" else result
 
 
 def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None):
@@ -575,7 +593,7 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
 
             def scoped_diff(provider, *args, **kwargs):
                 result = native_diff(provider, *args, **kwargs)
-                return rename_only_diff(result, provider.get_diff_files())
+                return metadata_only_diff(result, provider.get_diff_files())
 
             def render_with_deleted_rows(patch, file):
                 if file is not None and file.edit_type == edit_type.DELETED:

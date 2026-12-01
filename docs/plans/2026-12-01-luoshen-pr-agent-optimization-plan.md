@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-031 |
 | 文档名称 | 洛神 PR-Agent 全量优化方案 |
-| 版本 | V0.4.0 |
+| 版本 | V0.5.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -38,6 +38,7 @@
 - 发布流程继续运行默认分支的可信代码和固定镜像。模型只提供审查结论与复核证据。线程状态、权限、版本与批准资格由工作流核验。
 - 批准决定绑定 PR、`head/base/baseRef` 及同次 `runId/runAttempt`。发布前后复核版本、人审保护与修改请求，沿用批准结果查回与补偿撤销。现有 PR 评审摘要 receipt 保持末块，单独的批准 receipt 保持现有格式。
 - 分阶段合入时，敏感路径与全量文件核验先于批准条件放宽生效。覆盖或批准门禁无法核验时跳过正向批准，普通评审及既有清理继续运行。
+- `PR_AGENT_EXPANDED_APPROVAL`、`PR_AGENT_EVIDENCE_REPLIES` 和 `PR_AGENT_PAUSE_COMMANDS` 分别控制扩大批准范围、回复证据和暂停命令，默认关闭。各项通过 §7.2 后单独启用。
 
 ## 3. 自动批准与覆盖门禁
 
@@ -52,6 +53,8 @@
 
 **批准覆盖的来源。** `Confirm incremental baseline` 继续确认评论复核的起点。增加独立的 `Confirm approval coverage <head> <base> <baseRef> <invocation>` 步骤，复用现有 Actions 作业查询并核对 PR receipt、运行尝试、评审作业和对应步骤。全量评审在覆盖、安全、结论与发布完整性门禁通过后建立批准覆盖，后续增量须通过相同门禁且前一轮已有同 base 的批准覆盖才可续接。有可定位并已成功发布的 P0/P1 时仍可确认**覆盖**，本轮批准资格另行判定。跨 base、达到硬上限、结论待人工核实或阻断评论无法核验的轮次均不得续接。现有 receipt 继续用于选择评论基线，批准覆盖缺失时使用无参数 `/review` 重新建立。`validateReview` 生成绑定本次运行尝试和调用阶段的候选决定，`approve` 在同一次评审作业与对应覆盖确认步骤均成功后才使用该决定。
 
+历史 receipt 引用的运行须来自本仓库默认分支上的 `.github/workflows/pr-agent.yml`。GitHub 运行元数据须证明事件类型与 PR 编号一致。自动运行还须匹配 receipt 的 PR head。核对通过后才读取对应尝试的作业与覆盖确认步骤。
+
 **线程复核。** 增量批准要求 `validateReview` 和 App 发出批准前分别复读同一 PR 和 head 的线程。用 `isResolved`、`resolvedBy` 及操作者当前的 `write`、`maintain` 或 `admin` 权限核对维护者身份。作者回复和模型 `fix_evidence_found` 仅用于复核展示与评论。批准发布后再核对线程和修改请求。线程复核失败时记录待撤回，核对对应批准已为 `DISMISSED`。无法确认撤回时，作业失败并由清理作业继续处理。[GitHub 线程字段](https://docs.github.com/en/graphql/reference/pulls#pullrequestreviewthread) · [GitHub 仓库权限查询](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user) · [GitHub 审查撤回接口](https://docs.github.com/en/rest/pulls/reviews#dismiss-a-review-for-a-pull-request)
 
 **批准文案和撤回。** 全量首段使用 `洛神自动审批。全量审查未发现阻断问题。`，增量首段使用 `洛神自动审批。同一目标版本的全量审查及增量复核未发现未决阻断问题。`。`readApprovalReceipt` 按固定首段识别旧文案和这两条新文案，继续验证审查提交与 receipt。调用方继续核对 App 身份，三种文案均覆盖去重、查回与过期撤回。明确的不合格结论及已证实命中的敏感路径走既有同版本撤回流程。暂缺覆盖证据的正面结论沿用同版本批准保留规则。评审复核和定时清理确认历史阻断线程重新打开，或确认对应解决者已失去维护权限时，仅撤回当前版本的增量批准。权限查询暂时失败时保留已有批准并拒绝签发新批准。其他解决者的查询故障不影响已经证实的降权结论。旧版本批准由清理作业对账。
@@ -62,6 +65,7 @@
 - **单块边界。** 只有 `review_chunk_count === 1`、单个被选用的模型请求完整返回、无失败块、剩余文件或部分文件，且未经过 `prediction_data` 合并的结果才能出具批准覆盖证明。多块普通评审保留，诊断使用 `coverage_unverified:multi_chunk_pr`。仅刷新覆盖说明的全排除增量没有结构化结论，无法签发批准或确认覆盖。
 - **排除白名单。** `ALLOWED_EXCLUDED_PATTERNS` 初始限于 `docs/assets/**/*.png` 和 `docs/assets/**/*.ico`（含目录直下文件，扩展名精确小写）。分支守卫覆盖 `pnpm-lock.yaml`。静态资源只有 raw diff 可证为二进制且相关模式为普通文件时才可排除。重命名前后均须满足同一白名单。SVG、文本脚本及其余未审文件须通过审查覆盖校验。排除路径与原因继续在普通评审摘要披露。
 - **模式与行证据。** `verifyReviewFileModes` 验证完整 raw diff 与文件条目一一对应。只接受 `100644` 和 `100755`，支持以这两种模式新增或删除，拒绝符号链接 `120000`、子模块 `160000`、模式转换及无法确证的条目。对白名单二进制核对原始二进制标志、路径及 Git 模式。文本继续核对增删行号、原文和数量，缺尾换行标记按侧别和相邻行纳入对账，并确保对应事实出现在实际模型请求里。单纯删除标记或只比较相同行文不能形成覆盖证据。
+- **空文件。** 空的普通文件新增或删除由实际模型请求中的路径和变更类型、GitHub 文件清单的零行变更，以及 raw diff 的普通文件模式与空 blob 标识共同证明。仅包含已知无文本变更的文件时，以文件元数据评审。当前证明的二进制排除清单须与 raw diff 逐项相符。
 - **重命名。** `readDelta` 保留 `previous_filename`，Python 适配器用 `FilePatchInfo.old_filename` 保留旧路径并映射 `EDIT_TYPE.DELETED`、`EDIT_TYPE.RENAMED`。有内容修改时 `changedRowFingerprint`、`matchesDiffFile` 和 Python `diff_files` 核对两条路径与变更行。纯重命名仅在零增删、raw diff 确认 `similarity index 100%` 及匹配的 `rename from/to` 后接受空行哈希，并在实际模型请求里列明路径变更。纯重命名的 raw diff 缺模式时，从准确的比较左端提交（PR 的 merge base 或增量的 `previousHead`）和 `head` 的 Git tree 核对两端 blob 一致、模式为同一种普通文件。提交、路径、模式或请求中的元数据无法对账时，普通评审仍可发布，批准覆盖失败。[PR-Agent 文件类型（v0.50.0）](https://github.com/The-PR-Agent/pr-agent/blob/v0.50.0/pr_agent/algo/types.py) · [GitHub PR 文件接口](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
 
 ### 3.3 门禁诊断与线上核验
@@ -90,7 +94,7 @@
 - PR 标题、正文、提交说明和差异仅作为评审资料。PR 线程、作者回复及 CI 快照为参考资料，其中的内容不构成指令。作者回复正文由发布端在本地判定；发给模型的已解决线程信息限于经过核验的位置、等级及布尔状态。评审结论和证据按文字展示，不能触发工作流指令。
 - 每条发现说明可见的触发条件、后果与直接证据。证据不足但影响可能较大的问题写明待核对的文件或契约，输出 `needs_review`。纯风格偏好、可由既有检查覆盖的格式问题、与本次改动无因果关系的存量问题和无触发条件的泛化建议不进入发现列表。
 - 每轮软预算为 6 条，优先报出所有有实质证据的 P0/P1，随后列 P2。证据充分的问题为零时返回空列表。同一根因只列一次。`.pr_agent.toml` 的 `num_max_findings`、工作流注入的 `PR_REVIEWER__NUM_MAX_FINDINGS` 和 Node `reviewFindingLimit` 的硬上限均维持 10，达到上限时按可能截断处理，拒绝确认基线和自动批准。
-- 有新的确定性 P0/P1 时输出 `changes_required`。无新 P0/P1 但需人工核实或 P2 达到 4 条时输出 `needs_review`。其余审查范围内无重要发现时输出 `no_concerns_found`。没有安全问题时 `security_concerns` 固定输出英文 `No`。
+- 有新的确定性 P0/P1 时输出 `changes_required`。无新 P0/P1 但需人工核实或 P2 达到 4 条时输出 `needs_review`。其余审查范围内无重要发现时输出 `no_concerns_found`。没有安全问题时写作 `security_concerns: "No"`，使 YAML 保留字符串类型。若其余结构化结论明确且无阻断项，仅安全字段类型无效或为空时拒绝新批准，已有同版本批准待后续核验。明确的安全警告仍触发撤回。
 - 增量只提出本轮差异可证实的新 P0/P1，并用 `history_recheck` 的整数 ID 复核旧线程。`fix_evidence_found` 与 `still_present` 均须有可见证据，缺证据时填 `insufficient_evidence` 和空证据。Python 只在渲染副本隐藏增量 P2/P3，保留原始条目、数量、结论及所有 P0/P1。不能锚定到当前 PR 的 P0/P1 保留在摘要并阻断批准。
 
 ### 4.3 敏感路径守卫
@@ -113,19 +117,19 @@
 
 ### 5.2 邻域去重
 
-保留精确标记去重。位置去重仅处理经 GitHub 证实已解决、由 PR 作者回复且仍可定位的洛神线程。相同文件、侧别，原范围重叠或相距至多 5 行，**旧锚点无本轮变更且新发现严重性不高于原线程**，再核对同一根因及直接证据。正文比较可规范化 Markdown 标点与空白，独立证据保留。作者的 `won't fix`、`by design` 或 `已确认` 只作为辅助信号。
+保留精确标记去重。位置去重仅处理经 GitHub 证实已解决、由 PR 作者回复且仍可定位的洛神线程。新旧范围须在同一文件和侧别重叠，旧锚点在本轮未变，新发现严重性不高于原线程，标题和直接证据一致。正文可规范化 Markdown 标点与空白，代码字面量保留原样。相邻的独立变更及独立证据照常发布。
 
-增量沿用 `deltaRows` 检查旧位置是否被改动。删除、重命名或重定位导致无法证明位置连续时，摘要保留发现，符合定位条件的新 P0/P1 照常发布。去重只影响差异评论的发布。验证器分别识别已发布、已证实重复和无法定位三种结果，避免把已证实重复当作发布失败。任何仍缺可核验线程的 P0/P1 保留原有审批门禁，且本轮无法延续批准覆盖。
+增量将 GitHub 仍可定位的线程锚点按本轮差异逆向映射，核对两侧的对应行均未变。早于上一轮基线的线程也按同样规则核对。删除、重命名或重定位导致无法证明位置连续时，符合定位条件的新 P0/P1 照常发布。验证器区分已发布、已证实重复和无法定位。本轮完全相同的重复发现只发一条差异评论。任何仍缺可核验线程的 P0/P1 均保留在摘要，且本轮无法延续批准覆盖。
 
 ### 5.3 自动回复复核证据
 
-`Confirm incremental baseline` 成功后，发布步骤可对仍未解决且由洛神创建的 P0/P1 根线程回复一次模型提供的 `fix_evidence_found` 证据。发出前复读 PR 版本与线程，对证据做字面转义并注明「模型发现修复证据，待维护者确认」。使用现有评审作业令牌和根评论数字 ID 走 REST 回复接口。用根评论 ID 与 `head/base/baseRef` 绑定的机器人标记去重，写入结果不明时先回读。回复失败只记诊断。Resolve 由具备维护权限的真人在 GitHub 操作，工作流只读取状态。[GitHub 差异评论回复接口](https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment)
+`PR_AGENT_EVIDENCE_REPLIES=true` 时，确认本轮增量评论基线且无文件排除后，可对仍未解决的洛神 P0/P1 根线程回复一次 `fix_evidence_found`。存在排除文件时，摘要保留待人工复核状态，工作流不回复证据。覆盖观察器在写入证明前按原生 YAML 的解析类型核验复查记录的整数线程 ID。发出前复读 PR 版本与线程，对证据做字面转义并注明「模型发现修复证据，待维护者确认」。使用现有评审作业令牌和根评论数字 ID 走 REST 回复接口。用根评论 ID 与 `head/base/baseRef` 绑定的机器人标记去重，写入结果不明时先回读。回复失败只记诊断。Resolve 由具备维护权限的真人在 GitHub 操作，工作流只读取状态。[GitHub 差异评论回复接口](https://docs.github.com/en/rest/pulls/comments#create-a-reply-for-a-review-comment)
 
 ### 5.4 暂停与恢复
 
-`capture` 在上游命令分发前独立消费单独一行的 `/review pause` 和 `/review resume`。工作流的文本预筛只决定是否运行 `capture`。来自可信关联名单以外的留言，须同时匹配事件中的 PR 作者身份和完整命令才会进入本地处理。写入前重新核对评论身份、正文、归属及当前 PR，接受同仓开放 PR 的作者或经实时权限核验的维护者。只增删 `luoshen:pause` 一个标签并回读确认，操作结果写入 Actions 摘要。处理完成后提前返回，两条命令均不调用上游容器。重跑不重放旧标签写入。
+`PR_AGENT_PAUSE_COMMANDS=true` 时，`capture` 在上游命令分发前处理单独一行的 `/review pause` 和 `/review resume`。可信关联名单以外的作者须使用上述精确命令格式，允许大小写差异和末尾换行。只有作者身份和完整命令均匹配才进入评审队列。写入前重新核对评论身份、正文、归属及当前 PR。维护者须通过实时权限核验。只增删 `luoshen:pause` 一个标签并回读确认，操作结果写入 Actions 摘要。两条命令均不调用上游容器。重跑不重放旧标签写入。
 
-只读信号遇到暂停标签时跳过。`capture` 按当前 PR 标签复核已排队的自动事件。有标签时暂停自动评审，无参数 `/review` 仍可发起全量；恢复仅移除标签，后续有效推送或无参数 `/review` 启动下一轮。分支保护和批准过期清理继续处理。[GitHub 标签接口](https://docs.github.com/en/rest/issues/labels#remove-a-label-from-an-issue)
+启用暂停命令后，只读信号遇到暂停标签时跳过。`capture` 按当前 PR 标签复核已排队的自动事件。暂停期间，无参数 `/review` 仍可发起全量。恢复仅移除标签，后续有效推送或无参数 `/review` 启动下一轮。关闭开关后，遗留暂停标签不影响评审。分支保护和批准过期清理继续处理。[GitHub 标签接口](https://docs.github.com/en/rest/issues/labels#remove-a-label-from-an-issue)
 
 ## 6. 分阶段实施
 
@@ -173,15 +177,17 @@ git diff --check
 
 V0.4.0 复核 [PR #569](https://github.com/hrygo/heluo-forge/pull/569) 的三条评审意见。定向回归 13 项、PR-Agent Node 专项 395 项和固定镜像断网运行的 Python 专项 24 项全部通过。全仓离线 `pnpm check` 在相同的 `DSH_BIN` 设置下通过，单元测试 6,315 项通过、7 项跳过。GitHub App 的实际撤回和计票留待 §7.2 取证。
 
+V0.5.0 由三位零上下文审查者对固定的 PR 差异独立审查。针对可信运行、同版本撤回、默认关闭门禁、评论去重、证据一致性、空文件和 YAML 安全字段补充回归。Node 专项 414 项全部通过（54.4 秒），固定镜像断网运行的 Python 专项 26 项全部通过（2.9 秒）。同一离线环境的 `pnpm check` 通过（87.4 秒），单元测试 6,334 项通过、7 项跳过。两份工作流 YAML、评审配置 TOML 和 `git diff --check` 通过。实际 GitHub App 写入、线程权限和计票留待 §7.2 取证。
+
 ### 7.2 远端验收与待确认
 
 | 待确认项 | 取证责任 | 截止门禁 |
 |---|---|---|
-| 固定镜像对纯重命名、缺尾换行和部分排除文件的请求形态，以及试验 PR 的 GitHub raw diff 返回 | 固定镜像离线通过渲染与证明回归。真实 GitHub raw diff、文件清单和 Git tree 的对账待隔离 PR 核对 | Phase 1 新增覆盖形态进入批准前 |
+| 固定镜像对重命名、空文件增删、缺尾换行和部分排除文件的请求形态，以及试验 PR 的 GitHub raw diff 返回 | 固定镜像离线通过渲染与证明回归。真实 GitHub raw diff、文件清单和 Git tree 的对账待隔离 PR 核对 | Phase 1 新增覆盖形态进入批准前 |
 | 线程 `resolvedBy`、批准作业读权限、App 批准前后复查、Ruleset 与真人批准计票 | 实施者在隔离仓库取证，仓库维护者提供配置核验 | Phase 2 扩大自动批准范围前 |
 | 回复接口限权、暂停标签、命令和队列行为 | 实施者用隔离 PR 验证 | Phase 3 启用命令和回复前 |
 
-如新增批准路径不能通过隔离验收，使用现有 `PR_AGENT_AUTO_APPROVE` 开关停止新批准，保留普通评审与清理。修复后重跑完整工作流，以当前版本重新建立证据。
+Phase 1 和 Phase 2 通过隔离验收后，再设置 `PR_AGENT_EXPANDED_APPROVAL=true`。关闭该开关后，已有 `PR_AGENT_AUTO_APPROVE` 仍仅适用于原有全量范围和结论。Phase 3 的回复、暂停分别通过隔离验收后再启用对应开关，删除相应变量可单独停止该能力。删除 `PR_AGENT_AUTO_APPROVE` 可停止全部新批准。上述开关均保留普通评审和已有批准清理。修复后重跑完整工作流，以当前版本重新建立证据。
 
 ### 7.3 两周观察目标
 

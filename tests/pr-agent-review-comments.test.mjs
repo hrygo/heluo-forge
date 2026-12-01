@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildReviewComments, getReviewCommentMarker } from '../scripts/pr-agent-review-comments.mjs';
+import { buildReviewComments, getReviewCommentMarker, planReviewComments } from '../scripts/pr-agent-review-comments.mjs';
 
 const head = 'a'.repeat(40);
 const modified = {
@@ -219,6 +219,7 @@ test('deduplicates exact comment markers and includes revision, location, headin
   const options = { issues: [issue, { ...issue }], files: [modified], head };
   const comments = buildReviewComments(options);
   assert.equal(comments.length, 1);
+  assert.deepEqual(planReviewComments(options), { comments, duplicates: 1, unanchored: 0 });
   const [{ body }] = comments;
   const marker = getReviewCommentMarker(body);
   assert.match(marker, /^<!-- heluo-forge-pr-agent-comment:v1 [a-f0-9]{64} -->$/u);

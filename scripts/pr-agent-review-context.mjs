@@ -5,6 +5,7 @@ import { getReviewCommentBase, getReviewCommentMarker, readFindingFingerprint, r
 export const reviewFindingLimit = 10;
 export const reviewMarker = '<!-- pr-agent:review:full -->';
 const receiptPattern = /^<!-- heluo-forge-pr-agent-review-run:v1 ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40}) (\S+) (initial|retry) -->$/u;
+const reviewWorkflowPath = '.github/workflows/pr-agent.yml';
 const reviewJobName = '洛神 (ubuntu-x64)';
 const threadQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -47,6 +48,17 @@ async function reviewJob(github, runId, runAttempt) {
   const matching = jobs.filter((job) => job?.name === reviewJobName && job.run_id === Number(runId) &&
     job.run_attempt === Number(runAttempt));
   if (matching.length === 1) return matching[0];
+}
+
+async function isTrustedBaselineRun(github, { prNumber, runId, runAttempt, head }) {
+  const run = await github.get(`/actions/runs/${runId}`, 'Cannot verify the baseline workflow run');
+  if (run?.id !== Number(runId) || !validId(run.run_attempt) || run.run_attempt < Number(runAttempt) ||
+      run.repository?.full_name !== github.repository || run.head_repository?.full_name !== github.repository ||
+      run.head_branch !== 'main' || ![reviewWorkflowPath, reviewWorkflowPath + '@main',
+        reviewWorkflowPath + '@refs/heads/main'].includes(run.path)) return false;
+  const title = `洛神 · PR #${prNumber}`;
+  return (run.event === 'workflow_run' && run.display_title === `${title} ${head}`) ||
+    (run.event === 'issue_comment' && run.display_title === title);
 }
 
 function failedReviewAttemptSince(job, updated) {
@@ -137,6 +149,7 @@ async function previousReviewBaseline(github, revision) {
   const [, prNumber, runId, runAttempt, head, base, ref, invocation] = match;
   if (Number(prNumber) !== revision.prNumber || ref !== encodeURIComponent(revision.baseRef) ||
       head === revision.head || !validId(Number(runId)) || !validId(Number(runAttempt))) return;
+  if (!await isTrustedBaselineRun(github, { prNumber, runId, runAttempt, head })) return;
   const job = await reviewJob(github, runId, runAttempt);
   const key = baselineKey({ head, base, baseRef: revision.baseRef, invocation });
   if (passedStep(job, `Confirm incremental baseline ${key}`) &&

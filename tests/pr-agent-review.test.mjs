@@ -48,6 +48,7 @@ const reviewStates = new Map();
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const approvalEnv = {
   PR_AGENT_AUTO_APPROVE: 'true',
+  PR_AGENT_EXPANDED_APPROVAL: 'true',
   PR_AGENT_APPROVAL_CONFIGURED: 'true',
   PR_AGENT_APPROVAL_APP_SLUG: 'luoshen',
   PR_AGENT_APPROVAL_EXPECTED_APP_SLUG: 'luoshen',
@@ -240,6 +241,10 @@ async function withGitHub(run) {
       response.statusCode = history?.status ?? state.runListStatus;
       const runs = Object.values(state.runs).filter((run) => (!event || run.event === event) && (!status || run.conclusion === status));
       response.end(JSON.stringify(history?.data ?? { workflow_runs: pageOf(runs), total_count: runs.length }));
+    } else if (request.method === 'GET' && /^\/actions\/runs\/\d+$/u.test(path)) {
+      const run = state.baselineRuns?.[path.split('/').at(-1)];
+      response.statusCode = run ? 200 : 404;
+      response.end(JSON.stringify(run ?? {}));
     } else if (request.method === 'GET' && /^\/actions\/runs\/\d+\/jobs$/u.test(path)) {
       const jobs = state.jobs[path.split('/').at(-2)] ?? [];
       response.end(JSON.stringify({ total_count: jobs.length, jobs: pageOf(jobs) }));
@@ -465,7 +470,7 @@ async function approvalRevision(env, revision, review, evidence = {}, setContext
   }
   const output = await readFile(env.GITHUB_OUTPUT, 'utf8');
   if (output.includes('approval_baseline_key=')) {
-    simulatedReviewJob(reviewStates.get(env.GITHUB_OUTPUT), env.GITHUB_RUN_ID, output, env.GITHUB_RUN_ATTEMPT);
+    simulatedReviewJob(state, env.GITHUB_RUN_ID, output, env.GITHUB_RUN_ATTEMPT, env.GITHUB_EVENT_NAME);
   }
   const line = output.split('\n').find((item) => item.startsWith('approval_revision='));
   return line ? JSON.parse(line.slice('approval_revision='.length)) : undefined;
@@ -614,6 +619,26 @@ test('a complete automatic or bare review with zero findings or P3 only emits an
       cleanReview({ key_issues_to_review: [issue] })), expected);
     assert.deepEqual(reviewWrites(state), []);
     assert.equal(state.approverRequests, undefined);
+  });
+});
+
+test('the existing approval switch alone cannot approve newly eligible verdicts or diff shapes', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const mode = { ...env, ...approvalEnv, PR_AGENT_EXPANDED_APPROVAL: '' };
+    const revision = await capture(mode);
+    assert.equal((await approvalRevision(mode, revision, cleanReview()))?.allowApproval, true);
+    const p2 = JSON.parse(prioritizedReview('P2')).key_issues_to_review[0];
+    assert.equal(await approvalRevision(mode, revision, cleanReview({ key_issues_to_review: [p2] })), undefined);
+    assert.equal(await approvalRevision(mode, revision, cleanReview({ security_concerns: '无安全问题' })), undefined);
+    const asset = 'docs/assets/test/logo.png';
+    state.files.push({ filename: asset, status: 'added', additions: 0, deletions: 0 });
+    state.pr.changed_files++;
+    state.diff += `diff --git a/${asset} b/${asset}\nnew file mode 100644\nindex 0000000..aabbccd\nBinary files /dev/null and b/${asset} differ\n`;
+    assert.equal(await approvalRevision(mode, revision, cleanReview(), { excludedFiles: [asset] }), undefined);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /expanded_approval_disabled/u);
+    assert.match(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^baseline_key=/mu);
+    assert.equal((await approvalRevision({ ...mode, PR_AGENT_EXPANDED_APPROVAL: 'true' },
+      revision, cleanReview(), { excludedFiles: [asset] }))?.allowApproval, true);
   });
 });
 
@@ -798,6 +823,27 @@ test('the approval gate requires a complete live thread query, a complete file l
     state.threadStatus = 200;
     state.pr.changed_files = 2;
     assert.equal(await call(cleanReview()), undefined);
+  });
+});
+
+test('an invalid security field cannot approve or withdraw a review that is otherwise clean', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const mode = { ...env, ...approvalEnv, PR_AGENT_APPROVAL_TOKEN: 'approval-test-token' };
+    const candidate = await approvalRevision(mode, await capture(mode), cleanReview());
+    await execute('approve', { ...mode, APPROVAL_REVISION: JSON.stringify(candidate) });
+    assert.equal(state.reviews[0]?.state, 'APPROVED');
+
+    const next = await commentEvent({ ...mode, GITHUB_RUN_ID: '12346' }, '/review');
+    const revision = await capture(next);
+    assert.equal(await approvalRevision(next, revision, cleanReview({ security_concerns: false })), undefined);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /security_concerns_unverified/u);
+    assert.equal(state.reviews[0].state, 'APPROVED');
+    assert.equal(reviewWrites(state).length, 1);
+
+    const decision = await approvalRevision(next, revision, cleanReview({ security_concerns: 'Explicit security concern' }));
+    assert.equal(decision?.allowApproval, false);
+    await execute('approve', { ...next, APPROVAL_REVISION: JSON.stringify(decision) });
+    assert.equal(state.reviews[0].state, 'DISMISSED');
   });
 });
 
@@ -1155,6 +1201,7 @@ test('a later cleanup can withdraw an earlier approval when App identity was una
       state[endpoint] = 503;
       state.disconnectWithdrawalPost = true;
       const captured = await capture(next);
+      state.comments = [freshComment('pr-agent:describe:persistent'), freshComment('pr-agent:review:full')];
       const withdrawal = await approvalRevision(next, captured, prioritizedReview('P1'));
       assert.equal(withdrawal?.allowApproval, false);
       assert.match(await readFile(next.GITHUB_OUTPUT, 'utf8'), /^review_key=/mu);
@@ -1395,7 +1442,7 @@ test('the workflow and check display the 洛神 name', () => {
 
 test('the review job stays off until the repository variable enables it', () => {
   const folded = /\n    if: >-\n((?: {6}[^\n]*\n)+)/u.exec(workflow)?.[1] ?? '';
-  const condition = folded.replace(/\s+/gu, ' ').trim();
+  const condition = folded.replace(/\s+/gu, ' ').trim().replaceAll('\\', '\\\\');
   const decide = (vars, event) => {
     const github = { event_name: event.name, repository: 'corp/example', event: event.payload };
     const contains = (haystack, needle) => Array.isArray(haystack)
@@ -1444,11 +1491,13 @@ test('the review job stays off until the repository variable enables it', () => 
     ...reviewComment,
     payload: { ...reviewComment.payload, comment: { author_association: 'CONTRIBUTOR', body: '/review pause' } },
   }), false);
-  assert.equal(decide(enabled, {
+  const authorCommand = {
     ...reviewComment,
     payload: { ...reviewComment.payload, sender: { type: 'User', id: 1 },
       comment: { author_association: 'CONTRIBUTOR', body: '/review resume' } },
-  }), true);
+  };
+  assert.equal(decide(enabled, authorCommand), false);
+  assert.equal(decide({ ...enabled, PR_AGENT_PAUSE_COMMANDS: 'true' }, authorCommand), true);
 });
 
 test('the header documents how to turn the review back on and off', () => {
@@ -1667,7 +1716,7 @@ test('signal scope checks canonical workflow, repository, PR and immutable head 
 test('authors and maintainers can pause and resume without running the model', async () => {
   await withGitHub(async ({ state, env }) => {
     const author = state.pr.user;
-    const mode = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
+    const mode = { ...env, PR_AGENT_PAUSE_COMMANDS: 'true', PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
     state.pr.labels = [{ name: 'keep-this-label' }];
     state.disconnectLabel = true;
     assert.deepEqual(await capture(await commentEvent(mode, '/review pause', author, 'NONE')), {});
@@ -1691,6 +1740,21 @@ test('authors and maintainers can pause and resume without running the model', a
   });
 });
 
+test('pause commands have no effect before opt-in and a leftover label does not silence reviews', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const mode = { ...env, PR_AGENT_PAUSE_COMMANDS: '', PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
+    const author = await commentEvent(mode, '/review pause', state.pr.user, 'NONE');
+    assert.deepEqual(await capture(author), {});
+    const maintainerCommand = await commentEvent(mode, '/review pause');
+    assert.deepEqual(await capture(maintainerCommand), {});
+    assert.deepEqual(state.pr.labels, []);
+    assert.deepEqual(state.requests, []);
+
+    state.pr.labels = [{ name: 'luoshen:pause' }];
+    assert.equal((await capture(mode)).head, head);
+  });
+});
+
 test('pause commands consume edited, unauthorized, misplaced and failed label writes safely', async (t) => {
   for (const name of ['edited comment', 'read-only account', 'wrong PR', 'closed PR', 'fork', 'label write failed']) {
     await t.test(name, async () => {
@@ -1701,7 +1765,7 @@ test('pause commands consume edited, unauthorized, misplaced and failed label wr
         if (name === 'closed PR') state.pr.state = 'closed';
         if (name === 'fork') state.pr.head.repo.full_name = 'another/fork';
         if (name === 'label write failed') state.labelStatus = 422;
-        const command = await commentEvent(env, '/review pause');
+        const command = await commentEvent({ ...env, PR_AGENT_PAUSE_COMMANDS: 'true' }, '/review pause');
         assert.deepEqual(await capture(command), {});
         assert.deepEqual(state.pr.labels, []);
         const summary = await readFile(env.GITHUB_STEP_SUMMARY, 'utf8');
@@ -1724,7 +1788,7 @@ test('the untrusted author route only consumes standalone pause commands and nev
     state.pr.labels = [{ name: 'keep-this-label' }];
     const author = state.pr.user;
     const run = async (body, actor = author) => {
-      const result = await capture(await commentEvent(env, body, actor, 'NONE'));
+      const result = await capture(await commentEvent({ ...env, PR_AGENT_PAUSE_COMMANDS: 'true' }, body, actor, 'NONE'));
       assert.deepEqual(result, {});
       const github = { event_name: 'issue_comment' };
       const revision = { outcome: 'success', outputs: { head: '', manual_summary: '', ...result } };
@@ -1732,14 +1796,15 @@ test('the untrusted author route only consumes standalone pause commands and nev
       assert.deepEqual(canRunModel.map((canRun) => canRun(github, steps, () => false)), [false, false, false, false]);
     };
 
-    for (const body of ['I could /review pause', '/review pause after lunch', '/review resume\nPlease confirm']) {
+    for (const body of ['I could /review pause', '/review pause after lunch', '/review resume\nPlease confirm',
+      '  /review\tPAUSE\r\n']) {
       await run(body);
     }
     await run('/review pause', maintainer);
     assert.deepEqual(state.requests, []);
     assert.deepEqual(state.pr.labels.map(({ name }) => name), ['keep-this-label']);
 
-    await run('  /review\tPAUSE\r\n');
+    await run('/review PAUSE\r\n');
     assert.deepEqual(state.pr.labels.map(({ name }) => name), ['keep-this-label', 'luoshen:pause']);
     await run('/review resume');
     assert.deepEqual(state.pr.labels.map(({ name }) => name), ['keep-this-label']);
@@ -1925,25 +1990,30 @@ test('automatic reviews and authorized review or RC comments share a queue', () 
   const group = /^  group: >-\n((?: {4}[^\n]*\n)+)/mu.exec(concurrency)?.[1]
     .trim().replace(/\n +/gu, ' ');
   assert.ok(group);
-  const groupFor = (github) => group.replace(/\$\{\{ (.*?) \}\}/gu, (_, expression) =>
-    new Function('github', 'contains', 'fromJSON', 'return (' + expression + ');')(
-      github, (haystack, needle) => haystack.includes(needle), JSON.parse,
+  const groupFor = (github, vars = {}) => group.replace(/\$\{\{ (.*?) \}\}/gu, (_, expression) =>
+    new Function('github', 'vars', 'contains', 'fromJSON', 'return (' + expression.replaceAll('\\', '\\\\') + ');')(
+      github, vars, (haystack, needle) => Array.isArray(haystack)
+        ? haystack.some((value) => value.toLowerCase() === needle.toLowerCase())
+        : haystack.toLowerCase().includes(needle.toLowerCase()), JSON.parse,
     ));
   const automatic = (number) => groupFor({
     event_name: 'workflow_run',
     event: { workflow_run: { pull_requests: [{ number }] }, issue: {} },
   });
-  const comment = (body, association = 'OWNER', type = 'User', isAuthor = false) => groupFor({
+  const comment = (body, association = 'OWNER', type = 'User', isAuthor = false, pauseEnabled = true) => groupFor({
     event_name: 'issue_comment',
     event: { workflow_run: { pull_requests: [{}] }, issue: { number: 42, user: { id: 1 } },
       sender: { type, id: isAuthor ? 1 : 2 }, comment: { body, author_association: association } },
-  });
+  }, { PR_AGENT_PAUSE_COMMANDS: String(pauseEnabled) });
   assert.equal(comment('  /review'), automatic(42));
   assert.equal(comment('/"ReVIEW"'), automatic(42));
   assert.equal(comment('/"review" -i'), automatic(42));
   assert.equal(comment('/request-changes P1 ' + head + ' ' + base + ' main'), automatic(42));
   assert.equal(comment('/review pause', 'NONE', 'User', true), automatic(42));
   assert.equal(comment('/review resume', 'CONTRIBUTOR', 'User', true), automatic(42));
+  assert.equal(comment('/review PAUSE\r\n', 'NONE', 'User', true), automatic(42));
+  assert.notEqual(comment('Discussion about /review pause', 'NONE', 'User', true), automatic(42));
+  assert.notEqual(comment('/review pause', 'NONE', 'User', true, false), automatic(42));
   assert.notEqual(comment('/review pause', 'NONE'), automatic(42));
   assert.notEqual(automatic(43), automatic(42));
   assert.notEqual(comment('已更新'), automatic(42));
@@ -2227,12 +2297,22 @@ function rawDiff(files) {
   ].join('\n')).join('');
 }
 
+function mockBaselineRun(state, runId, attempt, sha, event = 'workflow_run') {
+  const number = state.pr.number;
+  return (state.baselineRuns ??= {})[runId] ??= {
+    id: Number(runId), run_attempt: Number(attempt), path: '.github/workflows/pr-agent.yml',
+    head_branch: 'main', repository: { full_name: repository }, head_repository: { full_name: repository }, event,
+    display_title: '洛神 · PR #' + number + (event === 'workflow_run' ? ' ' + sha : ''),
+  };
+}
+
 function configureIncrementalReplay(state, env) {
   const last = { runId: '12101', attempt: '2' };
   const mode = { ...env, EVENT_HEAD: replayHead, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
   state.pr.head.sha = replayHead;
   state.pr.base.sha = state.refs.main = replayBase;
   state.comments.push(persistentReview(replayPrevious, replayBase, last));
+  mockBaselineRun(state, last.runId, last.attempt, replayPrevious);
   state.attemptJobs = { '12101/2': [{ name: '洛神 (ubuntu-x64)', run_id: 12101, run_attempt: 2, conclusion: 'success',
     steps: [{ name: `Confirm incremental baseline ${replayPrevious} ${replayBase} main initial`, conclusion: 'success' }] }] };
   const files = replayDeltaPaths.map((filename, index) => fixtureFile(filename, index + 11));
@@ -2245,6 +2325,24 @@ function configureIncrementalReplay(state, env) {
   state.threads = [historicalThread({ path: replayResolvedPath, line: 519, sha: replayPrevious, priority: 'P2' })];
   return { mode, files };
 }
+
+test('a matching baseline step from the wrong workflow, branch or PR cannot authorize delta review', async (t) => {
+  for (const [name, fields] of [
+    ['a different workflow', { path: '.github/workflows/other.yml' }],
+    ['a different checkout branch', { head_branch: 'topic' }],
+    ['a different triggering event', { event: 'push' }],
+    ['a different PR', { display_title: '洛神 · PR #43 ' + replayPrevious }],
+    ['a different PR head', { display_title: '洛神 · PR #42 ' + replayHead }],
+    ['a different repository', { head_repository: { full_name: 'corp/other' } }],
+  ]) await t.test(name, async () => {
+    await withGitHub(async ({ state, env }) => {
+      const { mode } = configureIncrementalReplay(state, env);
+      Object.assign(state.baselineRuns['12101'], fields);
+      const revision = await capture(mode);
+      assert.equal(JSON.parse(await readFile(revision.review_context, 'utf8')).mode, 'full');
+    });
+  });
+});
 
 test('CI snapshot counts only distinct runs from consistent pages', async (t) => {
   const original = Array.from({ length: 101 }, (_, index) => ({ id: 101 - index, head_sha: replayHead,
@@ -2404,13 +2502,17 @@ test('the #484 replay selects the last reviewed head and only publishes comments
 test('resolved delta positions suppress matching evidence and preserve independent findings', async (t) => {
   const cases = [
     { name: 'matching evidence overlaps an unchanged resolved line', start: 519, threadLineChanged: false, expected: [] },
+    { name: 'an earlier resolved anchor stays deduplicated across a later valid baseline', start: 519, threadLineChanged: false,
+      threadHead: replayFirst, expected: [] },
     { name: 'different evidence overlaps the same resolved line', start: 519, threadLineChanged: false,
       evidence: 'The new result handling drops the valid response.', expected: [520] },
+    { name: 'matching generic evidence on a separate changed line is still published', start: 520, threadLineChanged: false,
+      expected: [520] },
     { name: 'independent evidence is on the next changed line', start: 520, threadLineChanged: false,
       evidence: 'Independent evidence on the next line.', expected: [520] },
     { name: 'the previously resolved line actually changed', start: 519, threadLineChanged: true, expected: [519] },
   ];
-  for (const { name, start, threadLineChanged, evidence = 'Evidence', expected } of cases) await t.test(name, async () => {
+  for (const { name, start, threadLineChanged, threadHead = replayPrevious, evidence = 'Evidence', expected } of cases) await t.test(name, async () => {
     await withGitHub(async ({ state, env }) => {
       const { mode, files } = configureIncrementalReplay(state, env);
       const full = { ...fixtureFile(replayResolvedPath, 519), additions: 2, deletions: 2,
@@ -2420,7 +2522,7 @@ test('resolved delta positions suppress matching evidence and preserve independe
       files.push(threadLineChanged ? full : delta);
       state.files.splice(-1, 1, full);
       state.compareDiff = rawDiff(files);
-      state.threads = [historicalThread({ path: replayResolvedPath, line: 519, sha: replayPrevious })];
+      state.threads = [historicalThread({ path: replayResolvedPath, line: 519, sha: threadHead })];
       const revision = await capture(mode);
       const context = JSON.parse(await readFile(revision.review_context, 'utf8'));
       assert.equal(context.mode, 'incremental');
@@ -2434,13 +2536,13 @@ test('resolved delta positions suppress matching evidence and preserve independe
   });
 });
 
-test('neighboring resolved comment suppression preserves new evidence, stronger findings and changed anchors', async (t) => {
+test('overlapping resolved comment suppression preserves new evidence, stronger findings and changed anchors', async (t) => {
   for (const [name, options, expected] of [
     ['same evidence with Markdown formatting', {}, []],
     ['different evidence', { evidence: 'The follow-up returns a different value.' }, [520]],
     ['different literal whitespace', { oldEvidence: 'Now returns `hello world`.', evidence: 'Now returns `hello  world`.' }, [520]],
     ['stronger severity', { priority: 'P0' }, [520]],
-    ['old anchor changed', { oldChanged: true }, [520]],
+    ['old anchor changed', { oldChanged: true }, [519]],
     ['no author reply', { authorReplied: false }, [520]],
   ]) await t.test(name, async () => {
     await withGitHub(async ({ state, env }) => {
@@ -2457,7 +2559,7 @@ test('neighboring resolved comment suppression preserves new evidence, stronger 
       state.comments.push(persistentReview(replayHead, replayBase));
       const priority = options.priority ?? 'P1';
       await submit(mode, revision, prioritizedReview(priority, {
-        relevant_file: replayResolvedPath, start_line: 520, end_line: 520,
+        relevant_file: replayResolvedPath, start_line: 519, end_line: 520,
         issue_header: `[${priority}] [RIGHT] Existing  **finding**`, issue_content: options.evidence ?? '`Evidence`',
       }));
       assert.deepEqual(state.inlineComments.map(({ line }) => line), expected);
@@ -2476,13 +2578,15 @@ test('a verified incremental fix reply is literal and idempotent even when GitHu
     const review = cleanReview({ history_recheck: [{ thread_id: 4730000001, status: 'fix_evidence_found',
       evidence: 'Guard added, see [spoof](https://corp.example/) and @maintainer with `markup`.' }] });
     await approvalRevision(mode, revision, review, incrementalProof(files));
-    const key = /^baseline_key=(.+)$/mu.exec(await readFile(env.GITHUB_OUTPUT, 'utf8'))?.[1];
+    const key = /^evidence_reply_key=(.+)$/mu.exec(await readFile(env.GITHUB_OUTPUT, 'utf8'))?.[1];
     assert.ok(key);
-    const args = { ...mode, REVIEW_BASELINE_KEY: key, REVIEW_RESULT: review, REVIEWED_HEAD: revision.head,
+    const args = { ...mode, PR_AGENT_EVIDENCE_REPLIES: 'true', REVIEW_EVIDENCE_KEY: key, REVIEW_RESULT: review, REVIEWED_HEAD: revision.head,
       REVIEWED_BASE: revision.base, REVIEWED_BASE_REF: revision.base_ref };
     const reply = (overrides = {}) => execute('reply', { ...args, ...overrides });
-    await reply({ REVIEW_BASELINE_KEY: '' });
-    await reply({ REVIEW_BASELINE_KEY: key.replace('initial', 'retry') });
+    await reply({ PR_AGENT_EVIDENCE_REPLIES: '' });
+    assert.equal(state.replyWrites, 0);
+    await reply({ REVIEW_EVIDENCE_KEY: '' });
+    await reply({ REVIEW_EVIDENCE_KEY: key.replace('initial', 'retry') });
     assert.equal(state.replyWrites, 0);
     blocker.isResolved = true;
     await reply();
@@ -2498,6 +2602,31 @@ test('a verified incremental fix reply is literal and idempotent even when GitHu
     assert.equal(blocker.isResolved, false);
     assert.deepEqual(reviewWrites(state), []);
     assert.match(stepDefinition('Reply with review evidence'), /steps\.baseline_confirmation\.outcome == 'success'/u);
+  });
+});
+
+test('a filtered asset can belong to a confirmed delta without public fix-evidence replies', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const { mode, files } = configureIncrementalReplay(state, env);
+    const proof = incrementalProof(files);
+    const asset = 'docs/assets/test/logo.png';
+    const assetFile = { filename: asset, status: 'added', additions: 0, deletions: 0 };
+    files.push(assetFile);
+    state.files.push(assetFile);
+    state.pr.changed_files++;
+    state.compareDiff += `diff --git a/${asset} b/${asset}\nnew file mode 100644\nindex 0000000..aabbccd\nBinary files /dev/null and b/${asset} differ\n`;
+    const blocker = historicalThread({ sha: replayPrevious, resolved: false });
+    state.threads = [blocker];
+    const revision = await capture(mode);
+    assert.equal(JSON.parse(await readFile(revision.review_context, 'utf8')).mode, 'incremental');
+    state.comments.push(persistentReview(replayHead, replayBase));
+    const review = cleanReview({ history_recheck: [{ thread_id: blocker.root.nodes[0].databaseId,
+      status: 'fix_evidence_found', evidence: 'The changed guard handles the earlier case.' }] });
+    await approvalRevision(mode, revision, review, { ...proof, excludedFiles: [asset] });
+    const output = await readFile(env.GITHUB_OUTPUT, 'utf8');
+    assert.match(output, /^baseline_key=/mu);
+    assert.doesNotMatch(output, /^evidence_reply_key=/mu);
+    assert.equal(state.replyWrites, 0);
   });
 });
 
@@ -2534,7 +2663,7 @@ function captureKeys(output, head, base, approval, ordinary = true) {
   assert.equal(output.includes(`approval_baseline_key=${key}\n`), approval);
 }
 
-function simulatedReviewJob(state, runId, output, attempt = '1') {
+function simulatedReviewJob(state, runId, output, attempt = '1', event = 'workflow_run') {
   const names = [['baseline_key', 'Confirm incremental baseline'], ['approval_baseline_key', 'Confirm approval coverage']];
   const steps = names.flatMap(([key, name]) => {
     const value = output.split('\n').find((line) => line.startsWith(key + '='))?.slice(key.length + 1);
@@ -2542,6 +2671,8 @@ function simulatedReviewJob(state, runId, output, attempt = '1') {
   });
   (state.attemptJobs ??= {})[runId + '/' + attempt] = [{ name: '洛神 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(attempt),
     status: 'completed', conclusion: 'success', steps }];
+  const sha = /^baseline_key=([a-f0-9]{40}) /mu.exec(output)?.[1];
+  if (sha) mockBaselineRun(state, runId, attempt, sha, event);
 }
 
 test('continuous approval coverage requires the same base until a full review resets the chain', async () => {
@@ -2693,10 +2824,11 @@ async function prepareIncrementalApproval(state, env, threads) {
   state.threads = threads;
   const revision = await capture(mode);
   state.comments.push(persistentReview(replayHead, replayBase));
-  const validate = () => approvalRevision(mode, revision, cleanReview(), incrementalProof(files));
+  const validate = (overrides = {}) => approvalRevision({ ...mode, ...overrides }, revision, cleanReview(), incrementalProof(files));
   const candidate = await validate();
   assert.equal(candidate?.mode, 'incremental');
-  const runApproval = (decision) => execute('approve', { ...mode, APPROVAL_REVISION: JSON.stringify(decision) });
+  const runApproval = (decision, overrides = {}) =>
+    execute('approve', { ...mode, ...overrides, APPROVAL_REVISION: JSON.stringify(decision) });
   const reconcile = () => execute('approve', { ...mode, GITHUB_EVENT_NAME: 'schedule' });
   return { candidate, runApproval, reconcile, validate };
 }
@@ -2707,6 +2839,43 @@ function addMatchingFullApproval(state, incrementalApproval) {
   state.reviews.push(fullApproval);
   return fullApproval;
 }
+
+test('incremental approval requires explicit opt-in both at validation and publication', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const { candidate, runApproval, validate } = await prepareIncrementalApproval(state, env, []);
+    assert.equal(await validate({ PR_AGENT_EXPANDED_APPROVAL: '' }), undefined);
+    const { stdout } = await runApproval(candidate, { PR_AGENT_EXPANDED_APPROVAL: '' });
+    assert.match(stdout, /expanded_approval_disabled/u);
+    assert.deepEqual(reviewWrites(state), []);
+  });
+});
+
+test('a real bare review rechecks an earlier incremental approval for reopened threads', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const thread = historicalThread({ sha: replayPrevious, resolvedBy: { login: maintainer.login, databaseId: maintainer.id } });
+    const { candidate, runApproval } = await prepareIncrementalApproval(state, env, [thread]);
+    assert.match((await runApproval(candidate)).stdout, /"status":"approved"/u);
+    const [incrementalApproval] = state.reviews;
+    const fullApproval = addMatchingFullApproval(state, incrementalApproval);
+    thread.isResolved = false;
+
+    const runId = String(Number(env.GITHUB_RUN_ID) + 1);
+    const manual = await commentEvent({ ...env, ...approvalEnv, GITHUB_RUN_ID: runId,
+      PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.full', PR_AGENT_APPROVAL_TOKEN: 'approval-test-token' }, '/review');
+    const revision = await capture(manual);
+    assert.equal(JSON.parse(await readFile(revision.review_context, 'utf8')).mode, 'full');
+    state.comments.push(persistentReview(replayHead, replayBase, { runId }));
+    const proof = { files: state.files.map(({ filename, status, patch }) => {
+      const [, line] = /@@ -(\d+)/u.exec(patch);
+      return { path: filename, status, left: digest(`${line}\told row\n`), right: digest(`${line}\tnew row\n`) };
+    }) };
+    const decision = await approvalRevision(manual, revision, cleanReview(), proof);
+    assert.equal(decision?.withdrawal, 'incremental_threads');
+    assert.match((await runApproval(decision, manual)).stdout, /"status":"dismissed-threads"/u);
+    assert.equal(incrementalApproval.state, 'DISMISSED');
+    assert.equal(fullApproval.state, 'APPROVED');
+  });
+});
 
 test('a confirmed reopened thread withdraws only the incremental approval of the same revision', async () => {
   await withGitHub(async ({ state, env }) => {
@@ -2725,6 +2894,22 @@ test('a confirmed reopened thread withdraws only the incremental approval of the
     assert.match((await runApproval(decision)).stdout, /"status":"dismissed-threads"/u);
     assert.equal(incrementalApproval.state, 'DISMISSED');
     assert.equal(fullApproval.state, 'APPROVED');
+  });
+});
+
+test('a thread resolved again before the pending withdrawal write preserves the approval', async (t) => {
+  for (const scheduled of [false, true]) await t.test(scheduled ? 'cleanup' : 'review', async () => {
+    await withGitHub(async ({ state, env }) => {
+      const thread = historicalThread({ sha: replayPrevious, resolvedBy: { login: maintainer.login, databaseId: maintainer.id } });
+      const { candidate, runApproval, validate, reconcile } = await prepareIncrementalApproval(state, env, [thread]);
+      assert.match((await runApproval(candidate)).stdout, /"status":"approved"/u);
+      thread.isResolved = false;
+      state.beforeReadReview = () => { thread.isResolved = true; };
+      if (scheduled) await reconcile();
+      else await runApproval(await validate());
+      assert.equal(state.reviews[0].state, 'APPROVED');
+      assert.deepEqual(reviewWrites(state).map(({ body }) => body.event), ['APPROVE']);
+    });
   });
 });
 

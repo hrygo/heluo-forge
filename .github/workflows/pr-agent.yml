@@ -32,7 +32,7 @@ on:
   schedule:
     - cron: '17 * * * *'
 
-# Serialize publication and recovery for each PR, including quoted commands.
+# Serialize publication and recovery for each PR, including quoted maintainer commands.
 concurrency:
   group: >-
     pr-agent-${{ (github.event_name == 'push' || github.event_name == 'branch_protection_rule' || github.event_name == 'schedule') &&
@@ -40,8 +40,9 @@ concurrency:
     github.event_name == 'issue_comment' &&
     (github.event.sender.type != 'User' || !contains(github.event.comment.body, '/') ||
      (!contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
-      !(github.event.sender.id == github.event.issue.user.id && contains(github.event.comment.body, '/review') &&
-        (contains(github.event.comment.body, 'pause') || contains(github.event.comment.body, 'resume'))))) &&
+      !(vars.PR_AGENT_PAUSE_COMMANDS == 'true' && github.event.sender.id == github.event.issue.user.id &&
+        contains(fromJSON('["/review pause","/review resume","/review pause\n","/review resume\n","/review pause\r\n","/review resume\r\n"]'),
+          github.event.comment.body)))) &&
     'other-comment' || 'review' }}
   queue: max
 
@@ -55,8 +56,8 @@ permissions:
 jobs:
   review:
     name: 洛神 (ubuntu-x64)
-    # The author prefilter is coarse. capture checks identity and the complete local command
-    # before emitting any revision outputs or starting a model step.
+    # Only canonical pause commands from external authors share the publication queue.
+    # Capture independently checks identity and the current comment before writing.
     if: >-
       vars.PR_AGENT_ENABLED == 'true' &&
       (
@@ -69,8 +70,9 @@ jobs:
          github.event.sender.type == 'User' &&
          github.event.issue.pull_request != null &&
          (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) ||
-          (github.event.sender.id == github.event.issue.user.id && contains(github.event.comment.body, '/review') &&
-           (contains(github.event.comment.body, 'pause') || contains(github.event.comment.body, 'resume')))))
+          (vars.PR_AGENT_PAUSE_COMMANDS == 'true' && github.event.sender.id == github.event.issue.user.id &&
+           contains(fromJSON('["/review pause","/review resume","/review pause\n","/review resume\n","/review pause\r\n","/review resume\r\n"]'),
+             github.event.comment.body))))
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -79,6 +81,9 @@ jobs:
       publication_failed: ${{ (steps.validation.outputs.retry == 'true' && steps.retry_validation.outputs.publication_failed) || (steps.validation.outputs.retry != 'true' && steps.validation.outputs.publication_failed) || '' }}
     env:
       PR_AGENT_AUTO_APPROVE: ${{ vars.PR_AGENT_AUTO_APPROVE == 'true' }}
+      PR_AGENT_EXPANDED_APPROVAL: ${{ vars.PR_AGENT_EXPANDED_APPROVAL == 'true' }}
+      PR_AGENT_PAUSE_COMMANDS: ${{ vars.PR_AGENT_PAUSE_COMMANDS == 'true' }}
+      PR_AGENT_EVIDENCE_REPLIES: ${{ vars.PR_AGENT_EVIDENCE_REPLIES == 'true' }}
       PR_AGENT_APPROVAL_CONFIGURED: ${{ vars.PR_AGENT_APPROVAL_APP_CLIENT_ID != '' }}
       # Native OpenAI endpoint with the runner's API key preflight.
       # Mirror the model and budget so runs also work with older base settings.
@@ -254,11 +259,11 @@ jobs:
         run: echo 'Approval coverage verified for the captured revision.'
 
       - name: Reply with review evidence
-        if: ${{ steps.baseline_confirmation.outcome == 'success' }}
+        if: ${{ vars.PR_AGENT_EVIDENCE_REPLIES == 'true' && steps.baseline_confirmation.outcome == 'success' && (steps.retry_validation.outputs.evidence_reply_key != '' || (steps.validation.outputs.retry != 'true' && steps.validation.outputs.evidence_reply_key != '')) }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REVIEW_BASELINE_KEY: ${{ steps.retry_validation.outputs.baseline_key || steps.validation.outputs.baseline_key }}
+          REVIEW_EVIDENCE_KEY: ${{ steps.retry_validation.outputs.evidence_reply_key || steps.validation.outputs.evidence_reply_key }}
           REVIEW_RESULT: ${{ steps.validation.outputs.retry == 'true' && steps.pr_agent_retry.outputs.review || steps.pr_agent.outputs.review }}
           PR_AGENT_COVERAGE_INVOCATION: ${{ steps.validation.outputs.retry == 'true' && 'retry' || 'initial' }}
           PR_AGENT_REVIEW_CONTEXT_PATH: ${{ steps.retry_revision.outputs.review_context || steps.revision.outputs.review_context }}
@@ -289,6 +294,7 @@ jobs:
            (needs.review.result == 'failure' && needs.review.outputs.publication_failed == 'true'))) ||
          (needs.review.result == 'success' && needs.review.outputs.publication_failed != 'true' &&
           vars.PR_AGENT_AUTO_APPROVE == 'true' &&
+          (fromJSON(needs.review.outputs.approval_revision).expanded != true || vars.PR_AGENT_EXPANDED_APPROVAL == 'true') &&
           fromJSON(needs.review.outputs.approval_revision).runAttempt == github.run_attempt))))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -326,6 +332,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_AGENT_AUTO_APPROVE: ${{ vars.PR_AGENT_AUTO_APPROVE == 'true' }}
+          PR_AGENT_EXPANDED_APPROVAL: ${{ vars.PR_AGENT_EXPANDED_APPROVAL == 'true' }}
           PR_AGENT_HUMAN_CODEOWNERS: ${{ vars.PR_AGENT_HUMAN_CODEOWNERS }}
           PR_AGENT_APPROVAL_TOKEN: ${{ steps.approval_app.outputs.token }}
           PR_AGENT_APPROVAL_APP_SLUG: ${{ steps.approval_app.outputs.app-slug }}

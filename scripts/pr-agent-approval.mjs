@@ -327,9 +327,13 @@ export async function reconcileMainApprovals({ github, approver, appSlug, humanO
         };
         if (await reason(reviews)) {
           if (await dismissApproval(scopedGitHub, scopedApprover, pull, review, reason)) dismissed++;
-        } else if (isIncrementalApproval(review) && isConfirmedThreadFailure(await readApprovalThreadReason(scopedGitHub, receipt)) &&
-            await recordAndDismissApproval(scopedGitHub, scopedApprover, pull, review, threadDismissal, revisionIsCurrent)) {
-          dismissed++;
+        } else if (isIncrementalApproval(review)) {
+          const threadFailureIsCurrent = async () =>
+            await revisionIsCurrent() && isConfirmedThreadFailure(await readApprovalThreadReason(scopedGitHub, receipt));
+          if (isConfirmedThreadFailure(await readApprovalThreadReason(scopedGitHub, receipt)) &&
+              await recordAndDismissApproval(scopedGitHub, scopedApprover, pull, review, threadDismissal, threadFailureIsCurrent)) {
+            dismissed++;
+          }
         }
       }
     } catch (cause) {
@@ -384,10 +388,12 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
     if (!reason) return;
     if (!isConfirmedThreadFailure(reason)) return 'skipped-threads-unverified';
     let dismissed = false;
+    const threadFailureIsCurrent = async () =>
+      await reviewedRevisionIsCurrent() && isConfirmedThreadFailure(await threadReason());
     for (const review of reviews) {
       const receipt = isIncrementalApproval(review) && readActiveApproval(review, owner, prNumber);
       if (!receipt || !matchesRevision(receipt, revision)) continue;
-      if (await recordAndDismissApproval(github, approver, pull, review, threadDismissal, reviewedRevisionIsCurrent)) dismissed = true;
+      if (await recordAndDismissApproval(github, approver, pull, review, threadDismissal, threadFailureIsCurrent)) dismissed = true;
     }
     return dismissed ? 'dismissed-threads' : `skipped-${reason.replaceAll('_', '-')}`;
   }

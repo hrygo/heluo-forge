@@ -76,6 +76,22 @@ test('matches raw Git sections for regular modes including executable additions 
   assert.equal(verifyReviewFileModes(removedDiff.replace('100644', '100755'), [removed]), true);
 });
 
+test('empty regular additions and removals require exact empty blob metadata in the raw diff', () => {
+  const files = [{ filename: 'pkg/__init__.py', status: 'added', additions: 0, deletions: 0 },
+    { filename: 'bin/empty', status: 'removed', additions: 0, deletions: 0 }];
+  const manifest = files.map(({ filename, status }) => ({ path: filename, status, left: digest(''), right: digest('') }));
+  const raw = [
+    'diff --git a/pkg/__init__.py b/pkg/__init__.py', 'new file mode 100644', 'index 0000000..e69de29',
+    'diff --git a/bin/empty b/bin/empty', 'deleted file mode 100755', 'index e69de29..0000000', '',
+  ].join('\n');
+  assert.equal(verifyReviewCoverage({ ...proof, files: manifest }, { ...input, files, changedFileCount: files.length }), true);
+  assert.equal(verifyReviewFileModes(raw, files, new Map(), []), true);
+  for (const diff of [raw.replace('e69de29', '1843a8d'), raw.replace('100755', '120000'), raw.replace('deleted file mode 100755\n', '')]) {
+    assert.equal(verifyReviewFileModes(diff, files, new Map(), []), false);
+  }
+  assert.equal(verifyReviewFileModes(raw + modifiedDiff, [...files, modified]), true);
+});
+
 test('allows GitHub to shorten hunk context labels while matching their coordinates and rows', () => {
   const diff = modifiedDiff.replace('@@ function f()', '@@ function');
   assert.equal(verifyReviewFileModes(diff, [modified]), true);
@@ -161,6 +177,8 @@ test('raw binary exclusions require a matching regular-file section and disjoint
     }), false);
   }
   assert.equal(verifyReviewFileModes(raw, [asset]), true);
+  assert.equal(verifyReviewFileModes(raw, [asset], new Map(), []), false);
+  assert.equal(verifyReviewFileModes(raw, [asset], new Map(), [filename]), true);
   for (const mode of ['120000', '160000']) assert.equal(verifyReviewFileModes(raw.replace('100644', mode), [asset]), false);
   assert.equal(verifyReviewFileModes(raw.replace('Binary files', 'Mismatched files'), [asset]), false);
   assert.equal(verifyReviewFileModes(raw.replace('and b/docs/assets', 'and b/docs/other'), [asset]), false);
