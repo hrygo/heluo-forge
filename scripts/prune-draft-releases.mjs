@@ -250,8 +250,9 @@ export function isThrottled(result) {
  */
 /**
  * The editable metadata a draft carries, as a digest: an operator can rewrite the
- * release notes or repoint the target commit after the preview without touching
- * the tag or the assets, and deleting then throws that work away. The digest is what enters the fingerprint,
+ * release notes, repoint the target commit, or mark the draft as a prerelease
+ * after the preview without touching the tag or the assets, and deleting then
+ * throws that work away. The digest is what enters the fingerprint,
  * so the body itself is never echoed or stored in a receipt.
  *
  * @param {{name?: string, body?: string}} release
@@ -261,7 +262,7 @@ export function metaSignature(release) {
   // `target_commitish` decides which branch or commit the tag is created from when
   // the draft is published: repointing it is an edit like any other.
   return createHash('sha256')
-    .update(`${release?.name ?? ''}\u0000${release?.body ?? ''}\u0000${release?.target_commitish ?? ''}`)
+    .update(`${release?.name ?? ''}\u0000${release?.body ?? ''}\u0000${release?.target_commitish ?? ''}\u0000${release?.prerelease === true ? 'pre' : ''}`)
     .digest('hex')
     .slice(0, 16);
 }
@@ -462,6 +463,9 @@ export async function pruneDraftReleases(input) {
         // is unknown: stop the run rather than retry.
         receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the request was throttled; the outcome is unknown (${deleted.replace('throttled: ', '')})` });
         receipt.aborted = true;
+        // The cool-down covers the whole token: the re-check must not spend a
+        // request in it either.
+        receipt.throttled = true;
         break;
       } else {
         receipt.unknown.push({ id: release.id, tag: release.tag_name, reason: `the outcome is unknown (${deleted})` });
@@ -482,7 +486,7 @@ export async function pruneDraftReleases(input) {
   // Deleting entries while paging can hide a draft: a Release that vanished from a
   // page already read pulls the next one forward, out of sight. The run is checked
   // against a fresh listing instead of deleting more on a guess.
-  if (receipt.deleted.length > 0) {
+  if (receipt.deleted.length > 0 && receipt.throttled !== true) {
     try {
       const after = splitDrafts(await client.listReleases(), keep, { pruneNumbered: input.pruneNumbered === true });
       if (after.removed.length > 0) {

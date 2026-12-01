@@ -34,7 +34,7 @@ const rejects = async (promise, code, pattern) => {
   });
 };
 
-const release = (tag, { draft = true, created, assets = [], name = undefined, body = undefined, target = undefined } = {}) => ({
+const release = (tag, { draft = true, created, assets = [], name = undefined, body = undefined, target = undefined, prerelease = false } = {}) => ({
   id: Number(tag.replace(/\D/gu, '')),
   tag_name: tag,
   draft,
@@ -42,6 +42,7 @@ const release = (tag, { draft = true, created, assets = [], name = undefined, bo
   name,
   body,
   target_commitish: target,
+  prerelease,
   assets: assets.map((asset, index) => (typeof asset === 'number'
     ? { id: index + 1, name: `asset-${index}.bin`, size: asset }
     : { id: index + 1, ...asset })),
@@ -445,6 +446,58 @@ test('repointing the commit during the run stops the delete', async (t) => {
   assert.deepEqual(state.deleted, []);
   assert.match(receipt.failed[0].reason, /notes changed since the listing/u);
   assert.equal(exitCodeFor(receipt), 1);
+});
+
+test('a draft marked as a prerelease is not the draft that was planned', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl: github.fetchImpl });
+
+  state.releases[1].prerelease = true;
+  await rejects(
+    pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl: github.fetchImpl }),
+    'PLAN_CHANGED',
+  );
+  assert.deepEqual(state.deleted, []);
+});
+
+test('a throttle stops the re-check from spending a request too', async (t) => {
+  const state = {
+    releases: [
+      release('v0.0.9', { created: '2026-11-30T09:00:00Z' }),
+      release('v0.0.8', { created: '2026-11-30T08:00:00Z' }),
+      release('v0.0.7', { created: '2026-11-30T07:00:00Z' }),
+    ],
+    deleted: [],
+  };
+  const github = fakeGitHub(state);
+  const original = github.fetchImpl;
+  let lists = 0;
+  let deletes = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    if (method === 'GET' && /\/releases\?/u.test(String(url))) lists += 1;
+    if (method === 'DELETE') {
+      deletes += 1;
+      // The first delete goes through, the second hits the limit.
+      if (deletes === 2) return { status: 429, headers: { get: () => null }, text: async () => '{"message":"rate limited"}' };
+    }
+    return original(url, init);
+  };
+
+  const dry = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, fetchImpl });
+  const receipt = await pruneDraftReleases({ keep: 1, repo: 'owner/name', token: TOKEN, apply: true, expectPlan: dry.fingerprint, fetchImpl });
+  assert.equal(receipt.throttled, true);
+  assert.deepEqual(receipt.deleted.map((item) => item.tag), ['v0.0.8']);
+  // preview + apply listing, and no re-check while the token is in the cool-down.
+  assert.equal(lists, 2);
+  assert.equal(receipt.needsRePreview, undefined);
 });
 
 test('the library receipt does not carry the release prose', async (t) => {
