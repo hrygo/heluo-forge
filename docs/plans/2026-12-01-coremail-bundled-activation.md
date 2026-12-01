@@ -1,0 +1,113 @@
+# Coremail 随包交付与自动激活实施计划
+
+## 文档信息
+
+| 项 | 内容 |
+| --- | --- |
+| 文档编号 | CORP-DSH-PLAN-032 |
+| 文档名称 | Coremail 随包交付与自动激活实施计划 |
+| 版本 | V0.3.2 |
+| 文档状态 | 草案 |
+| 密级 | — |
+| 编制 | Agent（代拟） |
+| 负责 | Heluo Forge 集成维护者 |
+| 审核 | 待定 |
+| 批准 | 待定 |
+| 最后更新 | 2026-12-01 |
+| 门禁 | S0 接缝与发布隔离、S1 私版闭包、S2 合成与真组件集成、S3 目标设备与企业试点 |
+
+> 编制依据包括详细设计所列 2026-12-01 上游制品取证及 Forge `af852cdd` 的发布、打包、首启与 profile 入口。运行时、信任链及企业邮箱待验。
+>
+> 关联文档：[Coremail 完整套件随包交付与自动激活设计](../design/coremail-bundled-activation.md)、[桌面成套打包计划](2026-11-19-desktop-bundle-packaging.md)、[Forge 工作项](https://github.com/hrygo/heluo-forge/issues/565)。
+
+## 1. 开工、交接与放行
+
+Forge 提供锁定 DSH 的可复跑样机、目标矩阵和受控构建入口。每个新企业交付批次在备料时解析上游最新正式 Release 并锁定候选，员工和 Desktop 各目标复用该锁。Coremail 提供受管契约与所选 Release 原件的可用证据，必要时提供同版签名伴随件。企业交付提供信任配置、探测 profile 与设备。现有制品和宿主行为的确认证据按设计第 1 节读取。
+
+| 门禁 | 负责人、前置及可关闭判据 |
+| --- | --- |
+| S0 接缝与隔离 | Forge 先完成 F0 的公开负向验证并交锁定 DSH `0.2.2-rc.5` 样机。受控备料执行 F1 的选版步骤。Coremail 提供所选正式版原件接缝或同版伴随件及签名范围。双方回读受限角色下同会话装配、撤回和失败补偿的证据，冻结受管接口和信任锚。目标端点路径与响应判据由企业交付确认。S0 可用合成网络完成接缝测试。 |
+| S1 私版闭包 | F0 通过后才能导入真实资产。S0 冻结后按所选版本和目标完成 F1 制品锁校验与 F2。上游签名、企业批准凭证、离线依赖、浏览器与再分发条件有证据，真实物理包通过最终回读。 |
+| S2 集成 | F3–F4 合成夹具可并行准备。S0 冻结并有 S1 目标资产后，用锁定真实组件重跑状态机、权限撤回、故障补偿与升级恢复用例。 |
+| S3 设备与试点 | 该目标的 S0、S1、S2 均已通过。目标设备验证冷机安装、企业网络、用户授权、停用和恢复，形成独立结果。正式放行要求该目标的 S0–S3 全部通过。 |
+
+S0 不以关闭双方整单为前提。真实邮箱、原生设备与生产放行由 S3 记录。上游受管契约及候选交接记录明确命令、输入输出 Schema、版本和授权字段、错误映射、截止与取消、签名信任链、平台支持及锁定 DSH 装配判据。S0 签收时补齐本文和设计 §4 的复跑入口。所选版缺少闭包或同会话启停条件时暂停对应目标的放行。采用新的 Release 或替换锁定资产，按新批次重新核验受影响的门禁。
+
+公开 Forge Issue 回填目标、版本、阶段、结果和受控证据编号。上游私有工单引用 Forge 工作项并提供实际交付位置。真实端点、签名材料、制品下载地址和摘要、原始日志及回执留在受控记录。
+
+Forge 的发布隔离用例、隔离 DSH 样机入口和目标 runner 待验项见[集成验证记录](../design/verification/coremail-bundled-activation.md)。S0 联合签收依赖上游受管接口、签名和平台闭包回执。
+
+## 2. 文件与接口所有权
+
+| 任务 | 新增文件 | 修改文件和负责的接口 |
+| --- | --- | --- |
+| F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业回读实物并生成回执，上传器核验同作业回执和实际字节。独立插件绑定员工作业产物。 |
+| S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个隔离 profile，回读受限 Agent 工具、Host 资源和 Client 图，验证动态启停、撤回与补偿。 |
+| F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
+| F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
+| F3 本机准备 | — | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{first-run,main,shell}.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/bundle-install-rehearsal.test.mjs`、`services/forge-desktop/test/{first-run,shell}.test.mjs`。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
+| F4 Host 启停及状态 | `packages/forge-enterprise/src/coremail-component.mjs`、`packages/forge-enterprise/test/coremail-component.test.mjs` | `packages/forge-enterprise/package.json`、`scripts/lib/private-bundle.mjs`。导出中性 Host 入口，私版制作只在受管层接线。S0 冻结后选定 DSH 端口及相应覆盖层的测试文件。 |
+| F5 验收与运维 | `docs/design/verification/coremail-bundled-activation.md` | `docs/requirements/requirements-baseline.md`、`docs/architecture/public-enterprise-bundle.md`、`docs/design/services/desktop-shell.md` 和 `scripts/release-delivery.mjs` 的随包说明。仅在取得相应事实后同步范围、使用入口、可复跑结果与回退。 |
+
+## 3. 可复跑的实现任务
+
+### F0 公共和受控渠道先隔离
+
+- [x] 用合成归档证明缺回执、混装、摘要变更、错渠道或错目标时上传器发送零 API 请求。正例上传回读过的字节，包含外层闭包、嵌套插件和 ASAR 的负例可复跑。
+- [x] 公开 tag 工作流固定演练模式，每个作业从独立的 runner output 取得受信回执摘要。公开可上传候选只带核验过的原有内容，上传器匹配回执及其实际名称、格式、目标和摘要，检查器拒绝添加 Actions Artifact 上传步骤。
+- [x] 公开仓工作流引用 `HELUO_COREMAIL_REPOSITORY_URL` 或 `HELUO_COREMAIL_PROBE_URL` 时仓库检查失败，验证点号和括号两种变量访问方式。
+- [x] `node --test tests/upload-draft-release.test.mjs tests/check-repo.test.mjs` 和 `pnpm check:repo` 通过。受信回执及闭包回归观察到修复前失败、修复后通过。
+- [ ] 在目标 runner 补齐实际安装包的发布与回读取证，通过后按 S1 导入真实组件。
+
+### F1 私版选版、制品锁与确认摘要
+
+- [ ] 在指定的私有制品环境设置 `HELUO_COREMAIL_REPOSITORY_URL` 和 `HELUO_COREMAIL_PROBE_URL`。仅对应的受控备料步骤通过 `vars` 映射至 `env` 取值。覆盖缺值、无效 URL、仓库身份不匹配和真实地址不进入输出或日志。
+- [ ] 受控备料验证配置的仓库地址与受信仓库 ID，调用 `/releases/latest` 核验正式发布状态并锁定 Release ID、标签、时间及资产身份。按资产身份取得原件，写出含大小、SHA-256 与签名绑定的锁。测试无正式版、读取失败、草稿或预发布响应、同标签换件，以及 Latest 从旧版变到新版时原批次重试使用原锁、新批次选到新版。
+- [ ] 按 S0 确认的端点契约校验探测的 HTTPS origin 和匿名路径，将地址写入签名私版 profile，再将其摘要绑定本批回执。变更地址后重新生成 profile 和回执，并验证终端只从校验通过的 profile 读取。
+- [ ] 增加坏签名、缺完整 app／WebUI／同版插件、错浏览器、同版异摘要、目录或链接越界、归档超限的回归。所选版目标闭包或受管接口未通过时暂停对应放行。合成模式独立运行。
+- [ ] `verifyCoremailComponent(input)` 消费受控文件锁，返回规范化组件清单、平台匹配文件和签名结果。`planDigest` 绑定制品锁、企业策略摘要及构建标识，批准后重复核对。终端使用现有企业信任起点核验批准凭证。制包重试、离线安装和 Host 启动只消费所锁定输入，公版与单独插件包路径仅消费原有输入。
+- [ ] 执行 `node --test tests/coremail-release.test.mjs tests/release-delivery.test.mjs tests/build-employee-package.test.mjs tests/private-bundle-boundary.test.mjs`。回读生成的员工 ZIP，断言失败不产生成功输出。独立提交。
+
+### F2 物理包闭包与逐目标验收
+
+- [ ] 在 `resources/enterprise-assets/components/coremail/` 下暂存当前目标的一份有效载荷，以签核的员工子清单和 `SHA256SUMS` 描述。统一从同一 `tag + privateBuild + sourceCommit` 和 Coremail 制品锁生成员工和各 Desktop 目标。已发布字节变化按既有规则提高构建号或版本。
+- [ ] 为最终打包加回读和拒绝测试。对每个容器缺件、错架构、多份、改字节或缺许可逐项失败，记录浏览器冷启、必要系统库、压缩与安装后体积。保留回读失败的受控作业证据。
+- [ ] 运行 `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/build-desktop-zip.test.mjs`。当次制品用下表回读，独立提交。
+
+| 制品 | 用于复跑的入口 |
+| --- | --- |
+| 员工 ZIP | `unzip -t <zip>` 后解至隔离目录，核对 `components/coremail/manifest.json`、全部声明目标和 `SHA256SUMS`。 |
+| macOS arm64 DMG | `hdiutil attach -readonly -nobrowse <dmg>` 后读取 `.app/Contents/Resources/enterprise-assets`，结束后卸载镜像。 |
+| Windows x64 NSIS／目录 ZIP | 在隔离 Windows 用户下执行安装器 `/S`，检查实际安装目录。目录 ZIP 解压后检查。两者都在 `resources/enterprise-assets` 回读。 |
+| Linux x64／arm64 DEB | `dpkg-deb -f <deb> Architecture`，`dpkg-deb -x <deb> <temp-dir>`，核对对应 `resources/enterprise-assets`。银河麒麟另做对应设备 GUI／Web 实测。 |
+
+Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或宿主没有目标证据时保留该目标的待验状态。
+
+### F3 在线无关的准备与核心首启
+
+- [ ] 扩展现有包和 `--dry-run` 用例，加冷机、无公网、非 ASCII／含空格路径、组件准备挂起、校验错误与重启重试。证明旧包和普通自定义 profile 继续走核心路径，邮件错误只影响组件结果。
+- [ ] 员工三平台启动器用已确定的交付根和 Node 进入 `init-enterprise-plugin.mjs`，验证实际 Node 24 LTS 与 `node:sqlite` 后独立准备邮件。Desktop 以 `main.mjs` 中的独立 `RUNTIME_NODE` 调用后台准备器。`shell.mjs` 先完成核心验证与工作区启动，随后单飞后台校验和准备，发生退出／升级时取消。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
+- [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`。用慢回执夹具断言工作区正常启动，安装介质移除后再测。独立提交。
+
+### F4 会话装配、补偿与升级
+
+- [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
+- [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
+- [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
+- [ ] 执行 `node --test packages/forge-enterprise/test/coremail-component.test.mjs tests/desktop-shell-contract.test.mjs` 和 `pnpm check`。锁定 DSH 的两个受管 profiles 分别联验实质入口。独立提交。
+
+### F5 私版试点与状态回写
+
+- [ ] 员工 Web 和 Desktop 按目标分别验收。禁止公网时做冷机准备，分别取企业邮箱不可达、真实可达、切换、授权和故障恢复的证据。只有达到发信授权门禁的独立夹具才执行投递验证。
+- [ ] 收据包含门禁编号、目标、构建、锁定产品和宿主版本、命令、预期及实际结果、限制。公开验证记录和 Forge Issue 仅引用脱敏编号。受控制品域保存实际资产摘要、浏览器和测试详情。
+- [ ] 回读内部交付件，证明暂停策略和恢复步骤生效，登记本目标 S0–S3。同步已确认的范围与实测记录。每批验证单独提交。发布走既有授权通道。
+
+## 4. 待验事实
+
+| 待验事实 | 归属 | 截止门禁 |
+| --- | --- | --- |
+| 所选最新正式版的受管接缝或同版签名伴随件，签名／再分发范围与支持平台 | Coremail 与 Forge 交付维护者 | S0／S1 |
+| 私有 Actions 环境、上游仓库身份、企业端点判据、受管 CA 与代理 | Coremail 与企业交付 | S0 契约，S1 配置，S3 实测 |
+| DSH 同会话启停、限制角色、副作用撤回 | Forge 集成维护者 | S0 样机，S2 集成 |
+| 迁移、数据完整性和跨代次恢复 | Coremail 与 Forge 集成维护者 | S2 |
+| 物理包、原生浏览器与 Windows ARM64 Web 候选 | Forge 与目标设备提供方 | S3 |
