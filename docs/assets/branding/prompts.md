@@ -20,7 +20,7 @@
 
 ---
 
-## 二、主标与 11 个子组件标识规则（10 个独立变体）
+## 二、主标与子组件标识家族规则（现役、预留与归档）
 
 ### 00. 平台主标 · 河洛苍螭（潜龙出渊）
 * **定位**：河洛 (Heluo Forge) 核心母标、全平台主标识、应用商店主图标
@@ -82,8 +82,9 @@ A world-class minimalist tech logo emblem for Heluo Forge Policy representing en
 
 ---
 
-### 06. `@heluo/forge-sdd` · 阶梯升腾
-* **所属模块**：架构驱动设计引擎（Spec-Driven Development）
+### 06. `@heluo/forge-sdd` · 阶梯升腾（已退役归档）
+* **生命周期状态**：**已于 2026-11-03 退役归档**，仅保留历史视觉资产与提示词归档，不再作为现役扩展包展示或分发。
+* **所属模块**：架构驱动设计引擎（Spec-Driven Development，历史）
 * **动势构想**：螭龙沿三级阶梯状的等轴测蓝图棱面凌空跃升，身躯起伏形成架构分层骨架，表达自底向上的规范化系统工程演进。
 
 ```text
@@ -139,23 +140,73 @@ A world-class minimalist tech logo emblem for Heluo Forge DevOps-MCP representin
 
 ---
 
+### 12. `@heluo/forge-skills-manager` · 藏卷衔珠
+* **所属模块**：本地技能管理与企业 Nacos 公共技能库（Local Skills & Enterprise Registry）
+* **动势构想**：苍螭昂首衔浮珠，新月龙躯环护中央双页拱卷典籍；明珠象征精选共享技能节点，卷册象征本地与企业公共技能沉淀，32px 小尺寸下仍保持清晰脊缝与珠形剪影。
+
+```text
+A world-class minimalist tech logo emblem for Heluo Forge Skills Manager representing enterprise AI skill library and codex management. A cyber water dragon (螭龙) curving its sleek crescent body around a minimalist dual-page open scroll folio beneath one floating luminous pearl. Strictly in the iconic DeepSeek minimalist vector aesthetic. Smooth aerodynamic curves, electric cobalt blue to luminous cyber cyan gradient (#1D4ED8 to #00F5FF). Minimalist negative space eye notch. Centered on a dark obsidian slate navy background (#070C16). Clean vector emblem, 1:1 square canvas, no text, no watermark.
+```
+
+---
+
+### 13. `@heluo/forge-devops-workbench` · 玄螭中枢
+* **所属模块**：DOP 研发协同工作台（Unified DevOps Workbench & Delivery Flow）
+* **动势构想**：以河洛苍螭新月躯壳环抱三联精炼中枢轻轨看板（1 枚左纵主栏 + 2 枚右叠卡片模块），全面取代早期的蓝橙小火箭图标，呼应工作台「跨平台待办 + 三大进展看板」产品形态。
+
+```text
+A world-class minimalist tech logo emblem for Heluo Forge DevOps Workbench representing an integrated R&D control plane and Kanban progress hub. A cyber water dragon (螭龙) cradling three crisp rounded geometric Bento dashboard tiles (one vertical focus column beside two stacked progress modules) inside its sweeping crescent arc. Strictly in the iconic DeepSeek minimalist vector aesthetic. Clean modular proportions readable at 16px, electric cobalt blue to luminous neon cyan gradient (#1D4ED8 to #00F5FF). Dark obsidian slate navy background (#070C16). Clean vector emblem, 1:1 square canvas, no text, no watermark.
+```
+
+---
+
+### 14. `@heluo/forge-engineering` · 玄螭矩尺
+* **所属模块**：研发工程套件与交付流水线聚合包（Full-Lifecycle R&D Engineering Suite）
+* **动势构想**：苍螭新月环抱一枚建筑与精密制造级的 L 型工程矩尺与校准方标，从视觉上与 `@heluo/forge-cli` 的终端锐角符号 `>` 明确区隔，体现系统级工程规范、多包装配与交付准星。
+
+```text
+A world-class minimalist tech logo emblem for Heluo Forge Engineering representing a full-lifecycle R&D engineering suite and precision calibration. A cyber water dragon (螭龙) curving gracefully around a bold chamfered architectural L-square drafting ruler paired with one floating square datum node. Strictly in the iconic DeepSeek minimalist vector aesthetic. Geometric precision with smooth G2 dragon silhouette, electric cobalt blue to luminous neon cyan gradient (#1D4ED8 to #00F5FF). Dark obsidian slate navy background (#070C16). Clean vector emblem, 1:1 square canvas, no text, no watermark.
+```
+
+---
+
+### 15. `@heluo/forge-experts` · 群螭协鸣
+* **所属模块**：专家智能体路由与多角色协同（Specialist Agent Routing & Collaboration）
+* **动势构想**：苍螭龙躯温柔环护三枚呈等边共鸣阵列排布的精炼节点，喻示多位领域专家智能体协同呼应与汇聚决策，取代早期白底单人轮廓方块。
+
+```text
+A world-class minimalist tech logo emblem for Heluo Forge Experts representing specialist AI agent orchestration and collaborative intelligence. A cyber water dragon (螭龙) cradling a balanced equilateral triad of three clean luminous circular agent nodes within open negative space. Strictly in the iconic DeepSeek minimalist vector aesthetic. Fluid aerodynamic silhouette, electric cobalt blue to luminous cyber cyan gradient (#1D4ED8 to #00F5FF). Dark obsidian slate navy background (#070C16). Clean vector emblem, 1:1 square canvas, no text, no watermark.
+```
+
+---
+
+### 16. `@heluo/forge-hindsight` · 回澜溯影（规划预留）
+* **生命周期状态**：规划预留规范（待对应包立项后按本规范衍生矢量资产与包内 `icon.svg`）。
+* **所属模块**：个人记忆检索与跨会话沉淀（Personal Memory & Retrospective Recall）
+* **动势构想**：苍螭龙尾回环激起双道同心涟漪波弧，喻示从历史决策与过往研发脉络中回澜溯源、温故知新。
+
+```text
+A world-class minimalist tech logo emblem for Heluo Forge Hindsight representing persistent engineering memory and contextual recall. A cyber water dragon (螭龙) gracefully sweeping backward into two smooth concentric echo ripple arcs that suggest retrospective wave resonance. Strictly in the iconic DeepSeek minimalist vector aesthetic. Pure flowing curves with generous spacing, electric cobalt blue to luminous cyan gradient (#1D4ED8 to #00F5FF). Minimalist negative space eye notch. Dark obsidian slate navy background (#070C16). Clean vector emblem, 1:1 square canvas, no text, no watermark.
+```
+
+---
+
 ## 三、生成后落盘与自动化工程转化流程
 
-当您使用 AI 生图工具完成母图生成后：
-
-1. **母图保存命名规范**：
-   将生成的最佳母图（JPG 或 PNG 格式）重命名后存入 `docs/assets/branding/cyber-long/reference/`：
-   * `concept-00-master.png`
-   * `concept-01-iam-v2.png`（当前精炼版）
-   * `concept-02-gateway.png`
-   * `concept-03-market-v2.png`（当前精炼版）
-   * `concept-04-devops.png`
-   * `concept-05-policy.png`
-   * `concept-06-sdd.png`
-   * `concept-07-gitee.png`
-   * `concept-09-cli.png`
-   * `concept-10-market-index.png`
-   * `concept-11-devops-mcp.png`
+1. **母图 / 同源矢量来源说明**：
+   - **母图派生组件**：存放在 `docs/assets/branding/cyber-long/reference/`：
+     * `concept-00-master.png`
+     * `concept-01-iam-v2.png`（当前精炼版）
+     * `concept-02-gateway.png`
+     * `concept-03-market-v2.png`（当前精炼版）
+     * `concept-04-devops.png`
+     * `concept-05-policy.png`
+     * `concept-06-sdd.png`（已退役归档）
+     * `concept-07-gitee.png`
+     * `concept-09-cli.png`
+     * `concept-10-market-index.png`
+     * `concept-11-devops-mcp.png`
+   - **同源苍螭直出矢量组件（`12`–`15`）**：直接沿用经 `potrace` G2 连续曲率校准的苍螭龙首与新月龙躯路径组合精密几何语义元素，保证曲线零毛刺、文件体积极简，与母图派生组件严格共享同一色彩与缩放规范。
 
 2. **本地自动化转化流水线**：
    直接通知我或运行工程脚本，系统将自动执行：

@@ -355,10 +355,19 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   assert.ok(clientSource.includes('wb-prog-pill-') && clientSource.includes('wb-prog-collapse'), '缺少进展板切换胶囊或折叠开关');
   assert.ok(clientSource.includes('wb-subtab-reqs') && clientSource.includes('wb-subtab-stories'), '缺少需求/用户故事分段子页签');
   assert.ok(clientSource.includes('heluo-wb-todo-capsule') && clientSource.includes('heluo-wb-todo-pop'), '缺少红色待办胶囊或悬浮浮层');
-  assert.equal(existsSync(join(PKG_DIR, 'icon.svg')), true, '缺少蓝橙小火箭图标文件 icon.svg');
+  assert.equal(existsSync(join(PKG_DIR, 'icon.svg')), true, '缺少玄螭中枢图标文件 icon.svg');
+  assert.equal(
+    Buffer.compare(
+      readFileSync(join(PKG_DIR, 'icon.svg')),
+      readFileSync(join(PKG_DIR, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-devops-workbench-symbol.svg')),
+    ),
+    0,
+    'icon.svg 必须与品牌源文档 forge-devops-workbench-symbol.svg 逐字节一致',
+  );
   assert.equal(existsSync(join(PKG_DIR, 'icon.png')), false, '插件包禁止包含二进制 icon.png');
   assert.equal(readdirSync(PKG_DIR).some((f) => f.toLowerCase().endsWith('.png')), false, '插件包根不得残留 .png 二进制文件');
-  assert.match(clientSource, /function WorkbenchIcon\(/, '缺少蓝橙小火箭矢量图标组件 WorkbenchIcon');
+  assert.match(clientSource, /function WorkbenchIcon\(/, '缺少玄螭中枢矢量图标组件 WorkbenchIcon');
+  assert.equal(clientSource.includes('#F97316'), false, 'client.js 不得残留旧版蓝橙火箭配色');
   assert.equal(clientSource.includes('data:image/png;base64,'), false, 'client.js 不得内嵌二进制 PNG Data URI');
   assert.ok(clientSource.includes('plugins.bundle.config'), '缺少插件详情页配置插槽');
   assert.ok(clientSource.includes('sidebar.panellist'), '缺少顶部侧栏 sidebar.panellist 插槽');
@@ -397,7 +406,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   }
 });
 
-test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部小火箭唯一入口、插件配置槽及全屏页签切换防误弹抽屉', () => {
+test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部玄螭中枢唯一入口、插件配置槽及全屏页签切换防误弹抽屉', () => {
   const source = readFileSync(CLIENT_PATH, 'utf8');
   const { plugin } = loadClientModule(source);
 
