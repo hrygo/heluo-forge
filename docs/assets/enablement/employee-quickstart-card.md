@@ -41,4 +41,4 @@
 - **首次启动未就绪**：先确认本机已接入企业网络或可用内网 VPN，随后点击系统托盘图标选择「**重试企业配置**」（已完成步骤不会重复）。
 - **仍然受阻**：复制状态页显示的错误码与日志路径（应用数据目录下的 `logs/first-run.log`），反馈给 IT 支持或试点群接口人。
 
-> 更多用法请参阅：[产品手册](../../product-manual.md) · [品牌视觉手册](../branding/cyber-long/index.html)
+> 更多用法请参阅：[产品手册](../../product-manual.md) · [Day-1 黄金路径（分岗位实操）](../pilot/day1-golden-paths.md) · [银河麒麟终端质感核验](../pilot/kylin-web-app-polish-checklist.md) · [品牌视觉手册](../branding/cyber-long/index.html)

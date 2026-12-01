@@ -72,7 +72,13 @@
   .progress-step {
     padding: 10px 8px; border-radius: 10px; border: 1px solid var(--card-border);
     background: var(--bg); font-size: 12px; color: var(--muted);
+    transition: border-color 0.2s, background-color 0.2s;
   }
+  .progress-step.is-active {
+    border-color: var(--accent); background: var(--pill-bg); color: var(--ink); font-weight: 600;
+  }
+  .progress-step.is-active strong { animation: heluoPulse 1.8s ease-in-out infinite; }
+  @keyframes heluoPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
   .progress-step strong {
     display: block; font-size: 11px; letter-spacing: 0.06em; color: var(--navy); margin-bottom: 2px;
   }
@@ -124,9 +130,9 @@
     <h1 id="title">正在为你准备河洛工作台</h1>
     <p id="detail">正在同步企业能力与安全环境，片刻即好。</p>
     <div class="progress" id="progress">
-      <div class="progress-step"><strong>01</strong>准备本地环境</div>
-      <div class="progress-step"><strong>02</strong>装配企业能力</div>
-      <div class="progress-step"><strong>03</strong>启动河洛工作台</div>
+      <div class="progress-step is-active" data-step="1"><strong>01</strong>准备本地环境</div>
+      <div class="progress-step" data-step="2"><strong>02</strong>装配企业能力</div>
+      <div class="progress-step" data-step="3"><strong>03</strong>启动河洛工作台</div>
     </div>
     <span class="code" id="code" hidden></span>
     <ol class="steps" id="steps" hidden>
@@ -140,11 +146,17 @@
       <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
     </dl>
   </div>
-  <footer>河洛 · 企业专属安全工作空间</footer>
+  <footer>河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
 </main>
 <script>
   const query = new URLSearchParams(location.search);
   const state = query.get('state') ?? 'initializing';
+  const activeStep = query.get('step');
+  if (activeStep) {
+    for (const el of document.querySelectorAll('.progress-step')) {
+      el.classList.toggle('is-active', el.dataset.step === activeStep);
+    }
+  }
   const title = document.getElementById('title');
   const detail = document.getElementById('detail');
   const progress = document.getElementById('progress');

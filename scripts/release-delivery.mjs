@@ -300,7 +300,7 @@ for %%I in ("%HERE%..") do set "ROOT=%%~fI"
 set "LOG=%TEMP%\\heluo-enterprise-install.log"
 if not defined DSH_HOME set "DSH_HOME=%USERPROFILE%\\.dsh"
 if not defined HELUO_PROFILE set "HELUO_PROFILE=auto"
-echo [heluo] Heluo Forge Enterprise - employee plugin installer
+echo [heluo] Heluo Forge - employee plugin installer
 echo [heluo] DSH_HOME=%DSH_HOME%
 where node >nul 2>nul
 if errorlevel 1 if exist "%ProgramFiles%\\nodejs\\node.exe" set "PATH=%ProgramFiles%\\nodejs;%PATH%"
@@ -386,6 +386,14 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
    恢复网络后重跑安装即可重新预置。按企业身份登录后录入**你个人**的网关 Key。
 
 如果本包包含企业技能库，其连接和只读账号已由管理员预置，无需设置 Nacos 环境变量；如不可用请联系管理员。
+
+### 首次启用 3 件事（5 分钟上手）
+
+完成企业登录并打开工作台后，可以直接复制下面任意一句话开始首日体验：
+
+1. **摸清任务或代码脉络**：「帮我梳理当前工作目录的结构，或归纳指定 Issue 的目标、影响范围与验收条件。」
+2. **梳理邮件与待办**（需已授权邮箱技能）：「找出本周和这个项目有关的邮件，按事项、责任人和截止时间列出待办。」
+3. **按需启用团队技能**：打开「技能管理」，浏览已安装的本地或企业公共技能库，开启团队常用规范。
 
 **不要用「打开 Desktop」代替第 1 步**：Desktop 使用自己的 desktop profile，看不到本次
 装进 web profile 的插件。河洛桌面应用同理：它使用 heluo-desktop profile，
