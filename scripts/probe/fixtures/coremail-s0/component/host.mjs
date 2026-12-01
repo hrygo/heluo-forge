@@ -1,0 +1,44 @@
+export const name = 'forge-coremail-s0-component';
+export const inject = ['tools', 'webServer'];
+export const TOOL = 'forge_coremail_s0_fixture';
+export const ROUTE = '/api/forge-coremail-s0-fixture';
+export const VALUE = 'synthetic-grant-accepted';
+export const EXPECTED_FAILURE = 'synthetic failure after resource attachment';
+let pending;
+
+/** Queue a synthetic grant for the next in-memory load in this probe process. */
+export function prepare(owner, failAfterResource = false) {
+  let active = true;
+  const grant = {
+    calls: 0,
+    failAfterResource,
+    granted: () => active,
+    withdraw: () => { active = false; },
+    use(agent) {
+      if (!active || agent !== owner) throw new Error('synthetic grant unavailable');
+      grant.calls += 1;
+      return VALUE;
+    },
+  };
+  pending = grant;
+  return grant;
+}
+
+export function apply(ctx) {
+  const grant = pending;
+  pending = undefined;
+  if (!grant?.granted()) throw new Error('fixture started without a grant');
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ROUTE,
+    resource: () => grant.granted() ? new Response(VALUE) : new Response('', { status: 403 }),
+  }));
+  if (grant.failAfterResource) throw new Error(EXPECTED_FAILURE);
+  ctx.tools.register({
+    name: TOOL,
+    description: 'Synthetic Forge lifecycle fixture',
+    parameters: { type: 'object', additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: (_args, exec) => grant.use(exec.agent),
+  });
+}
