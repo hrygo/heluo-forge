@@ -401,17 +401,17 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
         : (Array.isArray(items?.items) ? items.items : []);
     const matches = list.filter((item) => sameTitle(item?.title, title)
       && (head === '' || text(item?.source_branch) === '' || text(item.source_branch) === head));
-    // 只接受"写前不存在"且正文一致的候选，且必须唯一：历史同名、他人并发创建的同名对象
-    // 都不能被认成本次结果。
+    // 先按"写前不存在"收敛，再判唯一，最后才校验唯一候选的正文：
+    // 若先按正文过滤，本次条目缺失正文时会被丢掉，剩下他人同正文的条目反而变成"唯一"候选
+    // （issue #599 review）。
     const fresh = matches.filter((item) => {
       const number = Number.parseInt(String(item?.number ?? item?.iid ?? item?.id ?? ''), 10);
-      if (!Number.isSafeInteger(number) || number <= 0 || before.has(number)) return false;
-      if (expectedBody === '') return false;
-      return sameBody(item, expectedBody);
+      return Number.isSafeInteger(number) && number > 0 && !before.has(number);
     });
     if (fresh.length > 1) return null;
     if (fresh.length === 0) continue;
     const [hit] = fresh;
+    if (expectedBody === '' || !sameBody(hit, expectedBody)) continue;
     const number = Number.parseInt(String(hit?.number ?? hit?.iid ?? hit?.id ?? ''), 10);
     return { ref: `${repo}#${number}`, link: '', number };
   }

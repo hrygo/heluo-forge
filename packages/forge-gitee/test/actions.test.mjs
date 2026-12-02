@@ -1419,3 +1419,32 @@ test('清单项没有正文时无法证明归属，保持 READBACK_PENDING（iss
   assert.equal(body.status, 'unknown');
   assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
 });
+
+test('两个新候选（本次无正文、他人同模板正文）不猜，保持 READBACK_PENDING（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.issue.list') {
+          lists += 1;
+          return {
+            kind: 'list',
+            items: lists === 1 ? [] : [
+              // 本次创建的条目尚未带上正文。
+              { id: 31, title: ISSUE_CREATE.title },
+              // 他人并发创建、正文恰好相同的条目。
+              { id: 32, title: ISSUE_CREATE.title, description: ISSUE_CREATE.body },
+            ],
+          };
+        }
+        return { object: {}, source_revision: 'r1' };
+      };
+    })(),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.object_ref, null);
+  assert.equal(harness.counters.invoke, 1, '不重放写入');
+});
