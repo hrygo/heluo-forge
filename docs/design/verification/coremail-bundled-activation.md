@@ -143,6 +143,12 @@ node scripts/probe/run-coremail-closure-s0.mjs --candidate "$COREMAIL_CANDIDATE"
 
 2026-12-02，macOS arm64 上的合成联验覆盖 Linux arm64 目标的同版伴随件和 macOS arm64 目标的内置受管入口。两个目标各完整消费六件合成原件，均验证 Coremail 运行闭包与同版 `dsh-mail`。Forge 在请求前拒绝错误的构建批次，签验器拒绝生产模式中的合成闭包、错误公钥、不同 Release 锁及签名后改写的同尺寸 Node 文件。macOS arm64、断网 Linux arm64 和 Linux x64 跨架构容器均通过。两个 Linux 容器以普通用户执行并只读挂载 Forge 与候选。正式签名材料、设备证据和企业信任按 S0 交接与 S1 验收。
 
+### 受控制品锁与离线复验
+
+Forge 仅在受信验签器确认本批全部目标，并且整批原件最终复验通过后写入 `release-lock.json`。并发写入只能有一个成功。已有锁按实际字节的批准摘要读回。重建从锁、选版回执与暂存回执恢复原件，离线复验同一签名闭包，经绑定的 Asset ID 读取实物。合成锁的证据类别保持独立，生产信任要求生产发布索引和闭包签发密钥匹配各自独立配置。
+
+锁定 Node `24.21.0` 的 macOS arm64 样机沿用上述复跑入口。Linux arm64 目标的同版伴随件和 macOS arm64 目标的内置受管入口各写入一份合成锁，锁定原件各六件。两案的重建摘要均与原锁一致，GitHub 请求均为零，八项拒绝判据通过。定向回归覆盖无上游声明摘要的资产、多个目标、签验拒绝、暂存原件在验签中改变、锁格式被改写及并发写入。写锁与离线重建均在验签结束后拒绝原件变化，重建同时拒绝验签期间锁字节被改写。生产签名、跨 runner 持久存储和制包入口的批准摘要接入按 S1 取证。
+
 ## DSH S0 样机
 
 2026-12-01 在 macOS arm64 上使用从仓库 `.dsh-version` 和 `.node-version` 读取的锁定版本复跑。宿主为官方 DSH `0.2.2-rc.5`，Node 为 `24.21.0`。样机使用两个临时 DSH home，分别初始化 `web` 和基于 web 模板的 `heluo-desktop`。每个 profile 以同一真实 DSH 进程和同一 `workspace-write` Agent 完成整组验证。样机使用合成资源和持有权。

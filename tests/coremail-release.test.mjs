@@ -10,7 +10,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { resolveCoremailReleaseCandidate, verifyCoremailStagedBatch } from '../scripts/lib/coremail-release.mjs';
+import {
+  recordCoremailReleaseLock, resolveCoremailReleaseCandidate, verifyCoremailReleaseLock, verifyCoremailStagedBatch,
+} from '../scripts/lib/coremail-release.mjs';
 
 const slug = 'corp-example/coremail-provider';
 const api = `https://api.github.com/repos/${slug}`;
@@ -385,6 +387,378 @@ function assetTransferFixture() {
   };
   return { original, unix, windows, transfers };
 }
+
+const closureKeyId = 'b'.repeat(64);
+const officialIndexSpkiSha256 = 'c'.repeat(64);
+const releaseLockDigest = (lock) => digestOfBytes(JSON.stringify(lock));
+
+async function readAssetBytes(source) {
+  const chunks = [];
+  for await (const bytes of source) chunks.push(bytes);
+  return Buffer.concat(chunks);
+}
+
+async function releaseLockFixture(t) {
+  const cli = selectionCli(t);
+  const { original, unix, windows, transfers } = assetTransferFixture();
+  original.tag_name = 'v9.10.3';
+  await cli.run('--batch-store', cli.directory, { releases: [original], transfers, batchResult: { staged: true } });
+  const batchRoot = join(cli.directory, batch.tag, `corp.${batch.privateBuild}`, batch.sourceCommit);
+  const materialsParent = join(cli.directory, 'signing');
+  mkdirSync(materialsParent);
+  const { fetchImpl, calls } = transport({ releases: [original, release(52)] });
+  const verifications = [];
+  const options = {
+    ...input,
+    fetchImpl,
+    batch,
+    selectionPath: join(batchRoot, 'candidate.json'),
+    stagePath: join(batchRoot, 'stage.json'),
+    materialsParent,
+    sourceRevision: batch.sourceCommit,
+    targets: ['linux-arm64'],
+    trust: { evidence: 'native', closureKeyId, officialIndexSpkiSha256 },
+    digestReleaseLock: releaseLockDigest,
+    async verifyClosure({ lock, target, directory }) {
+      assert.deepEqual(readdirSync(directory).sort(), ['coremail-unix.tgz', 'coremail-win.zip']);
+      assert.deepEqual(readFileSync(join(directory, 'coremail-unix.tgz')), unix);
+      assert.deepEqual(readFileSync(join(directory, 'coremail-win.zip')), windows);
+      verifications.push({ lock, target, directory });
+      return {
+        keyId: closureKeyId,
+        result: {
+          schema: 'coremail-forge-verification-v1',
+          status: 'verified',
+          target,
+          evidence: 'native',
+          release_id: original.id,
+          version: '9.10.3',
+          lock_sha256: releaseLockDigest(lock),
+          closure_sha256: 'd'.repeat(64),
+          runtime: { official_index: {
+            index_sha256: 'e'.repeat(64), key_id: 'f'.repeat(64), spki_sha256: officialIndexSpkiSha256, channel: 'production',
+          } },
+        },
+      };
+    },
+  };
+  return { options, calls, verifications, batchRoot, lockPath: join(batchRoot, 'release-lock.json'), unix, windows };
+}
+
+test('release lock records signer-verified native materials and verifies the same batch offline', async (t) => {
+  const { options, calls, verifications, lockPath, unix, windows } = await releaseLockFixture(t);
+  options.targets.push('linux-x64');
+  const recorded = await recordCoremailReleaseLock(options);
+  const bytes = readFileSync(lockPath);
+  assert.deepEqual(JSON.parse(bytes), recorded.lock);
+  assert.equal(recorded.digest, digestOfBytes(bytes));
+  assert.equal(recorded.lock.schema, 'heluo-coremail-release-lock/1');
+  assert.deepEqual(recorded.lock.batch, batch);
+  assert.equal(recorded.lock.sourceRevision, batch.sourceCommit);
+  assert.equal(recorded.lock.evidence, 'native');
+  assert.equal(recorded.lock.upstreamLockSha256, releaseLockDigest(verifications[0].lock));
+  const selection = JSON.parse(readFileSync(options.selectionPath, 'utf8'));
+  assert.deepEqual(recorded.lock.release, {
+    repositoryId: 41,
+    releaseId: 51,
+    tag: 'v9.10.3',
+    publishedAt: '2026-12-01T01:02:03.000Z',
+    resolvedAt: selection.resolvedAt,
+    metadataSha256: selection.metadataSha256,
+  });
+  assert.deepEqual(recorded.lock.assets, [
+    { id: 61, name: 'coremail-unix.tgz', bytes: unix.length, sha256: digestOfBytes(unix), declaredSha256: digestOfBytes(unix) },
+    { id: 62, name: 'coremail-win.zip', bytes: windows.length, sha256: digestOfBytes(windows), declaredSha256: null },
+  ]);
+  assert.deepEqual(recorded.lock.closures, options.targets.map((target) => ({
+    target,
+    closureSha256: 'd'.repeat(64),
+    keyId: closureKeyId,
+    officialIndex: { sha256: 'e'.repeat(64), keyId: 'f'.repeat(64), spkiSha256: officialIndexSpkiSha256, channel: 'production' },
+  })));
+  assert.doesNotMatch(bytes.toString(), /https:\/\/|restricted notes|synthetic-read-key/u);
+  assert.deepEqual(calls, [api, api + '/releases/51']);
+  assert.deepEqual(verifications.map(({ target }) => target), options.targets);
+  assert.deepEqual(await recorded.readAsset(61, readAssetBytes), unix);
+  assert.deepEqual(await recorded.readAsset(62, readAssetBytes), windows);
+  if (process.platform !== 'win32') assert.equal(statSync(lockPath).mode & 0o777, 0o600);
+
+  const offline = {
+    ...options, repositoryUrl: undefined, token: undefined, expectedDigest: recorded.digest,
+  };
+  const verified = await verifyCoremailReleaseLock(offline);
+  assert.deepEqual(verified.lock, recorded.lock);
+  assert.equal(verified.digest, recorded.digest);
+  assert.deepEqual(verifications.map(({ target }) => target), [...options.targets, ...options.targets]);
+  assert.deepEqual(await verified.readAsset(61, readAssetBytes), unix);
+  assert.deepEqual(await verified.readAsset(62, readAssetBytes), windows);
+  assert.deepEqual(calls, [api, api + '/releases/51']);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+  assert.deepEqual(readFileSync(lockPath), bytes);
+});
+
+test('release lock rejects malformed gate options and upstream digest without publishing a file', async (t) => {
+  const { options, verifications, batchRoot, lockPath } = await releaseLockFixture(t);
+  const initialEntries = readdirSync(batchRoot);
+  for (const [name, patch] of [
+    ['malformed revision', { sourceRevision: 'A'.repeat(40) }],
+    ['empty target set', { targets: [] }],
+    ['duplicate target', { targets: ['linux-arm64', 'linux-arm64'] }],
+    ['unknown target', { targets: ['darwin-arm64'] }],
+    ['native without official pin', { trust: { evidence: 'native', closureKeyId } }],
+    ['invalid upstream lock digest', { digestReleaseLock: () => 'invalid-digest' }],
+  ]) {
+    await t.test(name, async () => {
+      await rejects(recordCoremailReleaseLock({ ...options, ...patch }), 'COREMAIL_LOCK_INVALID');
+      assert.equal(existsSync(lockPath), false);
+      assert.deepEqual(readdirSync(batchRoot), initialEntries);
+      assert.deepEqual(readdirSync(options.materialsParent), []);
+    });
+  }
+  assert.deepEqual(verifications, []);
+});
+
+test('release lock requires same-directory batch receipts and intact staged originals', async (t) => {
+  const { options, verifications, batchRoot, lockPath, unix } = await releaseLockFixture(t);
+  const foreignStage = join(options.materialsParent, 'stage.json');
+  const stage = readFileSync(options.stagePath);
+  writeFileSync(foreignStage, stage);
+  await rejects(recordCoremailReleaseLock({ ...options, stagePath: foreignStage }), 'COREMAIL_LOCK_INVALID');
+  assert.equal(existsSync(lockPath), false);
+  assert.equal(existsSync(join(options.materialsParent, 'release-lock.json')), false);
+  assert.deepEqual(readFileSync(foreignStage), stage);
+  rmSync(foreignStage);
+
+  writeFileSync(options.stagePath, '{');
+  await rejects(recordCoremailReleaseLock(options), 'COREMAIL_STAGE_INVALID');
+  assert.equal(existsSync(lockPath), false);
+  writeFileSync(options.stagePath, stage);
+
+  const [asset] = JSON.parse(stage).assets;
+  writeFileSync(join(batchRoot, asset.file), Buffer.alloc(unix.length));
+  await rejects(recordCoremailReleaseLock(options), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.equal(existsSync(lockPath), false);
+  assert.deepEqual(verifications, []);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+});
+
+test('release lock refuses publication when an original changes during closure verification', async (t) => {
+  const { options, verifications, batchRoot, lockPath, unix } = await releaseLockFixture(t);
+  const initialEntries = readdirSync(batchRoot);
+  const [asset] = JSON.parse(readFileSync(options.stagePath, 'utf8')).assets;
+  const original = join(batchRoot, asset.file);
+  const replacement = Buffer.alloc(unix.length);
+  const unrelatedMaterial = join(options.materialsParent, 'unrelated');
+  writeFileSync(unrelatedMaterial, 'keep');
+  await rejects(recordCoremailReleaseLock({
+    ...options,
+    async verifyClosure(context) {
+      const proof = await options.verifyClosure(context);
+      writeFileSync(original, replacement);
+      assert.deepEqual(readFileSync(join(context.directory, 'coremail-unix.tgz')), unix);
+      return proof;
+    },
+  }), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.equal(verifications.length, 1);
+  assert.equal(existsSync(lockPath), false);
+  assert.deepEqual(readFileSync(original), replacement);
+  assert.deepEqual(readdirSync(batchRoot), initialEntries);
+  assert.deepEqual(readdirSync(options.materialsParent), ['unrelated']);
+  assert.equal(readFileSync(unrelatedMaterial, 'utf8'), 'keep');
+});
+
+test('release lock publishes nothing after a signer rejects or returns an unbound receipt', async (t) => {
+  const { options, lockPath, batchRoot } = await releaseLockFixture(t);
+  const initialEntries = readdirSync(batchRoot);
+  const invalidProofs = [
+    ['different signature key', (proof) => { proof.keyId = '0'.repeat(64); }],
+    ['wrong target', ({ result }) => { result.target = 'linux-x64'; }],
+    ['wrong release ID', ({ result }) => { result.release_id += 1; }],
+    ['wrong release version', ({ result }) => { result.version = '9.10.4'; }],
+    ['wrong signed lock', ({ result }) => { result.lock_sha256 = '0'.repeat(64); }],
+    ['synthetic evidence at a native gate', ({ result }) => { result.evidence = 'synthetic'; }],
+    ['unapproved official index key', ({ result }) => { result.runtime.official_index.spki_sha256 = '0'.repeat(64); }],
+    ['development index at a native gate', ({ result }) => { result.runtime.official_index.channel = 'development'; }],
+    ['missing native official index', ({ result }) => { delete result.runtime.official_index; }],
+  ];
+  for (const [name, alterProof] of invalidProofs) {
+    await t.test(name, async () => {
+      await rejects(recordCoremailReleaseLock({
+        ...options,
+        async verifyClosure(context) {
+          const proof = await options.verifyClosure(context);
+          alterProof(proof);
+          return proof;
+        },
+      }), 'COREMAIL_LOCK_INVALID');
+      assert.equal(existsSync(lockPath), false);
+      assert.deepEqual(readdirSync(batchRoot), initialEntries);
+      assert.deepEqual(readdirSync(options.materialsParent), []);
+    });
+  }
+  await rejects(recordCoremailReleaseLock({
+    ...options,
+    async verifyClosure() { throw new Error('verifier refused at https://mail.corp.example'); },
+  }), 'COREMAIL_LOCK_VERIFICATION_FAILED');
+  assert.equal(existsSync(lockPath), false);
+  assert.deepEqual(readdirSync(batchRoot), initialEntries);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+});
+
+test('release lock preserves synthetic evidence and rejects it under native trust offline', async (t) => {
+  const { options, calls, verifications, lockPath } = await releaseLockFixture(t);
+  const synthetic = {
+    ...options,
+    trust: { evidence: 'synthetic', closureKeyId },
+    async verifyClosure(context) {
+      const proof = await options.verifyClosure(context);
+      proof.result.evidence = 'synthetic';
+      delete proof.result.runtime;
+      return proof;
+    },
+  };
+  const recorded = await recordCoremailReleaseLock(synthetic);
+  const bytes = readFileSync(lockPath);
+  assert.equal(recorded.lock.evidence, 'synthetic');
+  assert.deepEqual(recorded.lock.closures, [{ target: 'linux-arm64', closureSha256: 'd'.repeat(64), keyId: closureKeyId }]);
+  calls.length = 0;
+  await rejects(verifyCoremailReleaseLock({ ...options, expectedDigest: recorded.digest }), 'COREMAIL_LOCK_INVALID');
+  assert.equal(verifications.length, 1);
+  const verified = await verifyCoremailReleaseLock({ ...synthetic, expectedDigest: recorded.digest });
+  assert.equal(verified.digest, recorded.digest);
+  assert.equal(verifications.length, 2);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readFileSync(lockPath), bytes);
+});
+
+test('release lock rejects an unapproved digest, changed payload, signer drift, and modified staged bytes offline', async (t) => {
+  const { options, calls, verifications, batchRoot, lockPath, unix } = await releaseLockFixture(t);
+  const recorded = await recordCoremailReleaseLock(options);
+  const original = readFileSync(lockPath);
+  const offline = { ...options, repositoryUrl: undefined, token: undefined, expectedDigest: recorded.digest };
+  calls.length = 0;
+  for (const expectedDigest of [undefined, 'malformed', '0'.repeat(64)]) {
+    await rejects(verifyCoremailReleaseLock({ ...offline, expectedDigest }), 'COREMAIL_LOCK_INVALID');
+  }
+  for (const rewritten of [
+    original.toString() + '\n',
+    JSON.stringify(Object.fromEntries(Object.entries(recorded.lock).reverse())),
+  ]) {
+    assert.deepEqual(JSON.parse(rewritten), recorded.lock);
+    writeFileSync(lockPath, rewritten);
+    await rejects(verifyCoremailReleaseLock(offline), 'COREMAIL_LOCK_INVALID');
+    assert.equal(readFileSync(lockPath, 'utf8'), rewritten);
+  }
+  const changed = { ...recorded.lock, sourceRevision: '0'.repeat(40) };
+  writeFileSync(lockPath, JSON.stringify(changed));
+  await rejects(verifyCoremailReleaseLock(offline), 'COREMAIL_LOCK_INVALID');
+  assert.deepEqual(JSON.parse(readFileSync(lockPath)), changed);
+  writeFileSync(lockPath, '{');
+  await rejects(verifyCoremailReleaseLock(offline), 'COREMAIL_LOCK_INVALID');
+  assert.equal(readFileSync(lockPath, 'utf8'), '{');
+  writeFileSync(lockPath, original);
+  assert.equal(verifications.length, 1);
+
+  await rejects(verifyCoremailReleaseLock({
+    ...offline,
+    async verifyClosure(context) {
+      const proof = await options.verifyClosure(context);
+      proof.result.closure_sha256 = '0'.repeat(64);
+      return proof;
+    },
+  }), 'COREMAIL_LOCK_INVALID');
+  assert.equal(verifications.length, 2);
+
+  const [asset] = JSON.parse(readFileSync(options.stagePath, 'utf8')).assets;
+  writeFileSync(join(batchRoot, asset.file), Buffer.alloc(unix.length));
+  await rejects(verifyCoremailReleaseLock(offline), 'COREMAIL_STAGE_ASSET_INVALID');
+  await rejects(recorded.readAsset(61, readAssetBytes), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.equal(verifications.length, 2);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readFileSync(lockPath), original);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+});
+
+test('release lock detects staged originals changed during offline closure verification', async (t) => {
+  const { options, calls, verifications, batchRoot, lockPath, unix } = await releaseLockFixture(t);
+  const recorded = await recordCoremailReleaseLock(options);
+  const lockBytes = readFileSync(lockPath);
+  const [asset] = JSON.parse(readFileSync(options.stagePath, 'utf8')).assets;
+  const original = join(batchRoot, asset.file);
+  const replacement = Buffer.alloc(unix.length);
+  calls.length = 0;
+
+  await rejects(verifyCoremailReleaseLock({
+    ...options, repositoryUrl: undefined, token: undefined, expectedDigest: recorded.digest,
+    async verifyClosure(context) {
+      const proof = await options.verifyClosure(context);
+      writeFileSync(original, replacement);
+      assert.deepEqual(readFileSync(join(context.directory, 'coremail-unix.tgz')), unix);
+      return proof;
+    },
+  }), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.equal(verifications.length, 2);
+  assert.deepEqual(readFileSync(original), replacement);
+  assert.deepEqual(readFileSync(lockPath), lockBytes);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+});
+
+test('release lock detects its approved file changed during offline closure verification', async (t) => {
+  const { options, calls, verifications, lockPath } = await releaseLockFixture(t);
+  const recorded = await recordCoremailReleaseLock(options);
+  const rewritten = readFileSync(lockPath, 'utf8') + '\n';
+  calls.length = 0;
+
+  await rejects(verifyCoremailReleaseLock({
+    ...options, repositoryUrl: undefined, token: undefined, expectedDigest: recorded.digest,
+    async verifyClosure(context) {
+      const proof = await options.verifyClosure(context);
+      writeFileSync(lockPath, rewritten);
+      return proof;
+    },
+  }), 'COREMAIL_LOCK_INVALID');
+  assert.equal(verifications.length, 2);
+  assert.equal(readFileSync(lockPath, 'utf8'), rewritten);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+});
+
+test('release lock keeps the first complete result when concurrent recorders race', async (t) => {
+  const { options, lockPath, batchRoot } = await releaseLockFixture(t);
+  const initialEntries = readdirSync(batchRoot);
+  const bothStarted = Promise.withResolvers();
+  const timeout = setTimeout(() => bothStarted.reject(new Error('both signers must reach the write race')), 3_000);
+  const closureDigests = ['0'.repeat(64), '1'.repeat(64)];
+  let participants = 0;
+  const results = await Promise.allSettled(closureDigests.map((closureDigest) =>
+    recordCoremailReleaseLock({
+      ...options,
+      async verifyClosure(context) {
+        const proof = await options.verifyClosure(context);
+        participants += 1;
+        if (participants === 2) bothStarted.resolve();
+        await bothStarted.promise;
+        proof.result.closure_sha256 = closureDigest;
+        return proof;
+      },
+    }))).finally(() => clearTimeout(timeout));
+  assert.equal(participants, 2);
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  const winner = results.findIndex(({ status }) => status === 'fulfilled');
+  const loser = results[1 - winner];
+  assert.equal(loser.status, 'rejected');
+  await rejects(Promise.reject(loser.reason), 'COREMAIL_LOCK_EXISTS');
+  const bytes = readFileSync(lockPath);
+  const stored = JSON.parse(bytes);
+  assert.deepEqual(stored, results[winner].value.lock);
+  assert.equal(stored.closures[0].closureSha256, closureDigests[winner]);
+  assert.deepEqual(readdirSync(batchRoot).sort(), [...initialEntries, 'release-lock.json'].sort());
+  assert.deepEqual(readdirSync(options.materialsParent), []);
+
+  await rejects(recordCoremailReleaseLock({ ...options, verifyClosure: assert.fail }), 'COREMAIL_LOCK_EXISTS');
+  assert.deepEqual(readFileSync(lockPath), bytes);
+});
 
 test('asset staging streams both binary responses and publishes a batch receipt after a pinned recheck', async (t) => {
   const cli = selectionCli(t);

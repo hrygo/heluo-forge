@@ -14,12 +14,16 @@ const GITHUB_REPOSITORY_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{
 const CANDIDATE_SCHEMA = 'heluo-coremail-release-candidate/1';
 const SELECTION_SCHEMA = 'heluo-coremail-release-selection/1';
 const STAGE_SCHEMA = 'heluo-coremail-asset-staging/1';
+const LOCK_SCHEMA = 'heluo-coremail-release-lock/1';
+const UPSTREAM_LOCK_SCHEMA = 'coremail-forge-lock-v1';
+const VERIFICATION_SCHEMA = 'coremail-forge-verification-v1';
 const GITHUB_RELEASE_ASSET_ORIGIN = 'https://release-assets.githubusercontent.com';
 const SHA256_DIGEST = /^sha256:[a-f0-9]{64}$/u;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/u;
 const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
+const isSha256 = (value) => typeof value === 'string' && SHA256.test(value);
 
 class CoremailReleaseError extends Error {
   constructor(code, message) {
@@ -227,14 +231,17 @@ function requireNewReceipt(path, kind) {
   if (receiptExists(path, kind)) receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
 }
 
-function readReceipt(path, kind) {
+function readReceiptDocument(path, kind) {
   try {
     if (!lstatSync(path).isFile()) throw new Error('expected a regular receipt file');
-    return JSON.parse(readFileSync(path, 'utf8'));
+    const bytes = readFileSync(path);
+    return { bytes, receipt: JSON.parse(bytes.toString('utf8')) };
   } catch {
     receiptError(kind, 'INVALID', `cannot read a valid ${kind} receipt`);
   }
 }
+
+const readReceipt = (path, kind) => readReceiptDocument(path, kind).receipt;
 
 function readSelection(path, batch, repositoryId) {
   const stored = readReceipt(path, 'selection');
@@ -533,12 +540,18 @@ async function withSigningMaterials(assets, readAsset, parent, use) {
  * are verified. Its absolute parent must be a controlled directory outside the
  * checkout. The consumer may use the created child for the awaited callback.
  */
-export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batch, ...input }) {
+export async function verifyCoremailStagedBatch(input) {
+  const { recheckOriginals, ...verification } = await verifiedStagedBatch(input, (selection) => recheckBatchCandidate(selection, input));
+  return verification;
+}
+
+async function verifiedStagedBatch({ selectionPath, stagePath, batch, repositoryId: trustedRepositoryId }, recoverCandidate) {
   if (!batch || !validBatch(batch)) fail('COREMAIL_RELEASE_CONFIG', 'a valid Forge release batch is required');
   const stage = outsideReceiptPath(stagePath);
-  const selection = readSelection(outsideReceiptPath(selectionPath), batch, input.repositoryId);
+  const selectionFile = outsideReceiptPath(selectionPath);
+  const selection = readSelection(selectionFile, batch, trustedRepositoryId);
   const stagedAssets = readStage(stage, selection);
-  const candidate = await recheckBatchCandidate(selection, input);
+  const candidate = await recoverCandidate(selection);
   await verifyStagedAssets(stage, stagedAssets, candidate.assets);
 
   const { repositoryId, releaseId, tag, publishedAt, resolvedAt } = candidate;
@@ -549,6 +562,14 @@ export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batc
     }
     return readStagedAsset(join(dirname(stage), asset.file), asset, read);
   }
+  async function recheckOriginals() {
+    const current = readSelection(selectionFile, selection.batch, trustedRepositoryId);
+    if (!isDeepStrictEqual(current, selection)) receiptError('selection', 'INVALID', 'the selection changed during verification');
+    if (!isDeepStrictEqual(readStage(stage, current), stagedAssets)) {
+      receiptError('stage', 'INVALID', 'the stage receipt changed during verification');
+    }
+    await verifyStagedAssets(stage, stagedAssets, candidate.assets);
+  }
   return {
     batch: { ...selection.batch },
     release: { repositoryId, releaseId, tag, publishedAt, resolvedAt, metadataSha256: selection.metadataSha256 },
@@ -556,8 +577,155 @@ export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batc
       id, name, bytes, sha256: stagedAssets[index].sha256, declaredSha256,
     })),
     readAsset,
+    recheckOriginals,
     withSigningMaterials: (parent, use) => withSigningMaterials(candidate.assets, readAsset, parent, use),
   };
+}
+
+function lockConfiguration({ selectionPath, stagePath, repositoryId, sourceRevision, targets, trust, digestReleaseLock, verifyClosure }) {
+  const selection = outsideReceiptPath(selectionPath);
+  const stage = outsideReceiptPath(stagePath);
+  if (dirname(selection) !== dirname(stage) || !isId(repositoryId)
+      || typeof sourceRevision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sourceRevision)
+      || !Array.isArray(targets) || targets.length === 0 || new Set(targets).size !== targets.length
+      || targets.some((target) => typeof target !== 'string' || !/^(?:linux|macos|windows)-(?:x64|arm64)$/u.test(target))
+      || !['native', 'synthetic'].includes(trust?.evidence) || !isSha256(trust.closureKeyId)
+      || (trust.evidence === 'native' && !isSha256(trust.officialIndexSpkiSha256))
+      || typeof digestReleaseLock !== 'function' || typeof verifyClosure !== 'function') {
+    receiptError('lock', 'INVALID', 'a batch, target list and independently trusted verification inputs are required');
+  }
+  return {
+    path: join(dirname(stage), 'release-lock.json'),
+    sourceRevision,
+    targets: [...targets].sort(),
+    evidence: trust.evidence,
+    closureKeyId: trust.closureKeyId,
+    officialIndexSpkiSha256: trust.officialIndexSpkiSha256,
+  };
+}
+
+function lockedCandidate(stored, selection) {
+  const { repositoryId, releaseId, resolvedAt, metadataSha256 } = selection;
+  const release = stored.release;
+  if (release?.repositoryId !== repositoryId || release.releaseId !== releaseId || release.resolvedAt !== resolvedAt
+      || release.metadataSha256 !== metadataSha256 || !Array.isArray(stored.assets) || stored.assets.length === 0) {
+    receiptError('lock', 'INVALID', 'the locked Release does not match the selection receipt');
+  }
+  const candidate = {
+    schema: CANDIDATE_SCHEMA, repositoryId, releaseId, tag: release.tag, publishedAt: release.publishedAt, resolvedAt,
+    assets: stored.assets.map((asset) => ({
+      id: asset?.id, name: asset?.name, bytes: asset?.bytes, sha256: asset?.declaredSha256,
+    })),
+  };
+  if (selectionDigest(candidate) !== metadataSha256) {
+    receiptError('lock', 'INVALID', 'the locked Release metadata differs from the original selection');
+  }
+  return candidate;
+}
+
+function upstreamLockFor(verified, sourceRevision) {
+  const { repositoryId, releaseId, tag } = verified.release;
+  const version = versionFromTag(tag);
+  if (version === null || !/^\d+\.\d+\.\d+$/u.test(version) || verified.assets.some(({ bytes }) => bytes <= 0)) {
+    receiptError('lock', 'INVALID', 'the formal Release version and original assets must be valid for closure verification');
+  }
+  return Object.freeze({
+    schema: UPSTREAM_LOCK_SCHEMA, repository_id: repositoryId, release_id: releaseId, tag, version,
+    source_revision: sourceRevision,
+    assets: Object.freeze(verified.assets.map(({ id, name, bytes, sha256 }) => Object.freeze({ id, name, bytes, sha256 }))),
+  });
+}
+
+function confirmedClosure(proof, target, lock, lockSha256, policy) {
+  const { result, keyId } = proof ?? {};
+  if (result?.schema !== VERIFICATION_SCHEMA || result.status !== 'verified' || result.target !== target
+      || result.evidence !== policy.evidence || result.release_id !== lock.release_id || result.version !== lock.version
+      || result.lock_sha256 !== lockSha256 || !isSha256(result.closure_sha256) || keyId !== policy.closureKeyId) {
+    receiptError('lock', 'INVALID', 'the verification result is not bound to this Release, target and signing key');
+  }
+  const closure = { target, closureSha256: result.closure_sha256, keyId };
+  const index = result.runtime?.official_index;
+  if (policy.evidence === 'native' &&
+      (index?.channel !== 'production' || index.spki_sha256 !== policy.officialIndexSpkiSha256)) {
+    receiptError('lock', 'INVALID', 'a verified production Release index with the trusted key is required');
+  }
+  if (index !== undefined) {
+    const { index_sha256: sha256, key_id: keyId, spki_sha256: spkiSha256, channel } = index ?? {};
+    if (!isSha256(sha256) || !isSha256(spkiSha256) || typeof keyId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/u.test(keyId)
+        || !['production', 'development'].includes(channel)) {
+      receiptError('lock', 'INVALID', 'the verified Release index has invalid evidence fields');
+    }
+    closure.officialIndex = { sha256, keyId, spkiSha256, channel };
+  }
+  return closure;
+}
+
+async function checkedReleaseLock(verified, policy, { digestReleaseLock, verifyClosure, materialsParent }) {
+  const upstream = upstreamLockFor(verified, policy.sourceRevision);
+  let upstreamLockSha256;
+  try {
+    upstreamLockSha256 = digestReleaseLock(upstream);
+  } catch {
+    receiptError('lock', 'INVALID', 'the selected assets do not form a valid upstream lock');
+  }
+  if (!isSha256(upstreamLockSha256)) receiptError('lock', 'INVALID', 'the upstream lock digest is invalid');
+  const closures = [];
+  for (const target of policy.targets) {
+    const proof = await verified.withSigningMaterials(materialsParent, async (directory) => {
+      try {
+        return await verifyClosure({ lock: upstream, target, directory });
+      } catch {
+        receiptError('lock', 'VERIFICATION_FAILED', 'the configured closure verifier refused the target');
+      }
+    });
+    closures.push(confirmedClosure(proof, target, upstream, upstreamLockSha256, policy));
+  }
+  const lock = {
+    schema: LOCK_SCHEMA, batch: verified.batch, release: verified.release, sourceRevision: policy.sourceRevision,
+    evidence: policy.evidence, assets: verified.assets, upstreamLockSha256, closures,
+  };
+  return { lock, digest: sha256Of(stableJson(lock)), readAsset: verified.readAsset };
+}
+
+/**
+ * Seal the checked batch once in controlled storage. The private composition
+ * resolves the upstream source revision and supplies the pinned verifier,
+ * trusted key fingerprints and signed evidence for every requested target.
+ */
+export async function recordCoremailReleaseLock(input) {
+  const policy = lockConfiguration(input);
+  requireNewReceipt(policy.path, 'lock');
+  const verified = await verifiedStagedBatch(input, (selection) => recheckBatchCandidate(selection, input));
+  const checked = await checkedReleaseLock(verified, policy, input);
+  await verified.recheckOriginals();
+  const directory = receiptDirectory(policy.path, 'lock');
+  try {
+    publishReceipt(directory, policy.path, checked.lock, 'lock');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  return checked;
+}
+
+/** Recheck a locked batch and its signed closures without consulting GitHub. */
+export async function verifyCoremailReleaseLock(input) {
+  const policy = lockConfiguration(input);
+  const { bytes, receipt: stored } = readReceiptDocument(policy.path, 'lock');
+  if (!isSha256(input.expectedDigest) || stored?.schema !== LOCK_SCHEMA || stored.evidence !== policy.evidence
+      || stored.sourceRevision !== policy.sourceRevision || sha256Of(bytes) !== input.expectedDigest) {
+    receiptError('lock', 'INVALID', 'the stored lock does not match the approved digest and verification policy');
+  }
+  const verified = await verifiedStagedBatch(input, (selection) => lockedCandidate(stored, selection));
+  const checked = await checkedReleaseLock(verified, policy, input);
+  if (checked.digest !== input.expectedDigest) {
+    receiptError('lock', 'INVALID', 'the current verified inputs differ from the sealed batch');
+  }
+  await verified.recheckOriginals();
+  const current = readReceiptDocument(policy.path, 'lock');
+  if (sha256Of(current.bytes) !== input.expectedDigest) {
+    receiptError('lock', 'INVALID', 'the stored lock changed during verification');
+  }
+  return checked;
 }
 
 async function resumeBatch({ path, stage, verifyStage, batch }, input) {
