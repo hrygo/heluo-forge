@@ -10,7 +10,7 @@
   <style>
     :root {
       color-scheme: light;
-      /* 品牌与深色 Hero 色阶（对齐河洛苍螭） */
+      /* 品牌与深色 Hero 色阶（对齐小原办公品牌色板） */
       --navy: #070c16;
       --navy-elevated: #0e1a30;
       --cyber-blue: #2563eb;
@@ -2176,12 +2176,12 @@
         </figure>
 
         <dl class="layers">
-          <div><dt><span class="layer-badge layer-badge--1">L1 · 入口层</span>个人工作环境</dt><dd>员工在小原办公交办任务、核对资料、确认操作和获取结果。河洛 · Heluo Forge 工程采用官方 DeepSeek Harness（DSH）宿主，通过公开接口装配插件，面向 Windows、macOS、银河麒麟和统信 UOS 等工作终端。</dd></div>
+          <div><dt><span class="layer-badge layer-badge--1">L1 · 入口层</span>个人工作环境</dt><dd>员工在小原办公交办任务、核对资料、确认操作和获取结果。小原办公通过公开接口按需装配插件，面向 Windows、macOS、银河麒麟和统信 UOS 等工作终端。</dd></div>
           <div><dt><span class="layer-badge layer-badge--2">L2 · 能力层</span>个人助理及岗位能力</dt><dd>助理组织邮件、记忆、日常办公与专家协作。研发场景在同一助理上叠加企业研发工具和工作流，其他岗位可按业务场景接入专家及其工具。</dd></div>
           <div><dt><span class="layer-badge layer-badge--3">L3 · 协同层</span>企业 IM</dt><dd>同事沟通侧连接单聊、群聊和个人总结。远程交办侧连接企业 IM 中的小原和员工的桌面工作台，传递任务、进展、确认请求和结果。</dd></div>
-          <div><dt><span class="layer-badge layer-badge--4">L4 · 生态层</span>能力发现与分发</dt><dd>AIHUB 聚合 MCP、Skills、CLI 和插件目录。Nacos AI 注册中心负责 MCP 注册与发现及 Skills 注册与获取。AIHUB 提供经策展的插件版本索引，DSH 原生市场提供安装入口，企业私有 npm 提供制品。</dd></div>
+          <div><dt><span class="layer-badge layer-badge--4">L4 · 生态层</span>能力发现与分发</dt><dd>AIHUB 聚合 MCP、Skills、CLI 和插件目录。Nacos AI 注册中心负责 MCP 注册与发现及 Skills 注册与获取。AIHUB 提供经策展的插件版本索引，工作台原生市场提供安装入口，企业私有 npm 提供制品。</dd></div>
           <div><dt><span class="layer-badge layer-badge--5">L5 · 治理层</span>企业接入与控制</dt><dd>企业 IAM 管理身份及授权生命周期，AI 网关负责模型准入、路由、限流及个人和团队预算。终端保护凭据，通过策略、沙箱和人工确认约束助理操作。业务系统在服务端执行资源权限，审计记录重要动作与决策。</dd></div>
-          <div><dt><span class="layer-badge layer-badge--6">L6 · 底座层</span>企业系统与服务</dt><dd>DevOps 和 Gitee 提供研发数据，Coremail、企业 IM、OA 及可扩展接入的 HR、合同审批系统提供业务记录与流程。Hindsight 提供个人记忆服务，Delegra 承载专家配置和任务执行，DSH 插件提供员工侧的发现、委派和结果呈现。</dd></div>
+          <div><dt><span class="layer-badge layer-badge--6">L6 · 底座层</span>企业系统与服务</dt><dd>DevOps 和 Gitee 提供研发数据，Coremail、企业 IM、OA 及可扩展接入的 HR、合同审批系统提供业务记录与流程。Hindsight 提供个人记忆服务，Delegra 承载专家配置和任务执行，工作台插件提供员工侧的发现、委派和结果呈现。</dd></div>
         </dl>
 
         <div class="flow-showcase">
@@ -2259,7 +2259,7 @@
           </div>
           <div>
             <dt><span>企业能力生态</span><span class="status-badge status-done">大部分完成</span></dt>
-            <dd><strong>大部分能力已完成。</strong>AIHUB、Nacos AI 注册中心和 DSH 原生市场共同支撑企业工具、技能和插件的发现、获取与分发。</dd>
+            <dd><strong>大部分能力已完成。</strong>AIHUB、Nacos AI 注册中心和工作台原生市场共同支撑企业工具、技能和插件的发现、获取与分发。</dd>
           </div>
           <div>
             <dt><span>专家智能体</span><span class="status-badge status-plan">后续扩展</span></dt>
@@ -2282,13 +2282,13 @@
       <details id="references">
         <summary>资料出处与要点</summary>
         <dl class="reference-notes">
-          <div id="ref-architecture"><div class="ref-head"><dt>《河洛企业级智能研发平台总体架构设计》§3.1、§4.1</dt></div><dd>通过公开扩展机制复用企业规则和工具。身份、模型和业务资源分别由对应服务裁决。</dd></div>
+          <div id="ref-architecture"><div class="ref-head"><dt>《企业级智能研发平台总体架构设计》§3.1、§4.1</dt></div><dd>通过公开扩展机制复用企业规则和工具。身份、模型和业务资源分别由对应服务裁决。</dd></div>
           <div id="ref-chat"><div class="ref-head"><dt>《Agent 增强的企业聊天产品方案》</dt></div><dd>单聊、群聊优先与现有企业 IM 互通。员工主动选取聊天文字，个人总结仅本人可见。</dd></div>
           <div id="ref-memory"><div class="ref-head"><dt>《员工智能助理个人记忆产品方案》</dt></div><dd>员工设置记忆采集方式，管理自己的记忆，并控制助理是否可以调用。</dd></div>
           <div id="ref-experts"><div class="ref-head"><dt>《Forge 专家智能体产品需求文档》与《Forge 专家智能体接入方案》</dt></div><dd>员工选定专家后，由个人助理发起委派、跟踪任务并综合结果。具体系统接入取决于业务范围和授权。</dd></div>
-          <div id="ref-scope"><div class="ref-head"><dt>《河洛企业级智能研发平台需求与场景基线》§2、§2.3</dt></div><dd>研发以 Issue 为交付单元，保留实际代码版本、本地验证和独立审查证据，由用户验收。企业研发工具以只读查询为接入基线，受控写入按对应规则开放。</dd></div>
+          <div id="ref-scope"><div class="ref-head"><dt>《企业级智能研发平台需求与场景基线》§2、§2.3</dt></div><dd>研发以 Issue 为交付单元，保留实际代码版本、本地验证和独立审查证据，由用户验收。企业研发工具以只读查询为接入基线，受控写入按对应规则开放。</dd></div>
           <div id="ref-gateway"><div class="ref-head"><dt>《AI 网关契约》</dt></div><dd>网关承担模型访问、用途校验和配额控制。生产正文零留存与五分钟撤权属于联调验收目标。</dd></div>
-          <div id="ref-market"><div class="ref-head"><dt>《企业插件市场（轻量原生索引模式）》</dt></div><dd>AIHUB 提供版本索引，DSH 原生市场提供安装入口，企业私有 npm 提供制品。</dd></div>
+          <div id="ref-market"><div class="ref-head"><dt>《企业插件市场（轻量原生索引模式）》</dt></div><dd>AIHUB 提供版本索引，工作台原生市场提供安装入口，企业私有 npm 提供制品。</dd></div>
           <div id="ref-rollout"><div class="ref-head"><dt>《企业级智能研发平台推广实施方案》</dt></div><dd>首批推广从真实研发任务入手，观察员工首次使用和持续使用的体验，为后续岗位场景扩展提供依据。</dd></div>
         </dl>
       </details>
