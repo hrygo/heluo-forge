@@ -74,7 +74,7 @@ export function guidanceFor(code) {
  * The Electron interface is passed in, so the wiring is tested against a stand-in.
  *
  * @param {{app: object, BrowserWindow: Function, WebContentsView: Function, ipcMain: object, Tray?: Function,
- *   Menu: object, nativeImage: object, session: object, shell: object, dialog: object}} electron
+ *   Menu: object, nativeImage: object, screen?: object, session: object, shell: object, dialog: object}} electron
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
  *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function,
  *   createRuntime: Function, spawnProfile: Function, runtimeOptions?: object, trayIcon?: string,
@@ -106,6 +106,7 @@ export function startShell(electron, options) {
     trustedOrigin: null,
     onStatusPage: false,
     statusAction: null,
+    statusLoad: null,
     statusStep: null,
     resolvedEnv: options.env ?? null,
     envPromise: null,
@@ -253,21 +254,26 @@ export function startShell(electron, options) {
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query) {
-    if (typeof options.statusPage !== 'string' || context.window === null || context.quitting) return;
+    if (context.quitting) return;
+    context.statusAction = query?.action ?? null;
+    if (typeof options.statusPage !== 'string' || context.window === null) return;
     context.trustedOrigin = null;
     context.onStatusPage = true;
-    context.statusAction = query?.action ?? null;
     context.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
     const nextQuery = { platform, ...query };
-    context.content.webContents.loadFile(options.statusPage, { query: nextQuery }).then(
+    const load = context.content.webContents.loadFile(options.statusPage, { query: nextQuery });
+    context.statusLoad = load;
+    // A later status page or the workspace may cancel this navigation.
+    load.then(
       () => {
+        if (context.statusLoad !== load) return;
         replayStatusStep();
         present();
       },
-      () => present(),
+      () => { if (context.statusLoad === load) present(); },
     );
   }
 
@@ -365,6 +371,7 @@ export function startShell(electron, options) {
     context.trustedOrigin = launch.origin;
     context.onStatusPage = false;
     context.statusAction = null;
+    context.statusLoad = null;
     context.statusStep = null;
     context.pendingWorkspaceRetry = false;
     context.pendingProfileReset = false;
@@ -407,13 +414,13 @@ export function startShell(electron, options) {
     context.updateForce = checked.available?.force === true;
     if (context.updateForce) {
       context.updateReady = false;
-      createTray();
       showStatus({
         state: 'failed',
         code: 'UPDATE_REQUIRED',
         reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
         remedy: '下载完成后请点击页面「安装更新并重启」或托盘菜单「安装更新」继续使用',
       });
+      createTray();
     }
     return checked;
   }
@@ -425,7 +432,6 @@ export function startShell(electron, options) {
     if (context.quitting) return;
     if (ready.status !== 'ready') {
       if (context.updateForce) {
-        createTray();
         showStatus({
           state: 'failed',
           code: 'UPDATE_REQUIRED',
@@ -433,11 +439,11 @@ export function startShell(electron, options) {
           reason: `强制更新 ${context.updateVersion ?? ''} 下载失败（${ready.error?.code ?? 'UNKNOWN'}）`,
           remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
         });
+        createTray();
       }
       return;
     }
     context.updateReady = true;
-    createTray();
     if (context.updateForce) {
       showStatus({
         state: 'failed',
@@ -447,11 +453,19 @@ export function startShell(electron, options) {
         remedy: '点击「安装更新并重启」或托盘菜单「安装更新」完成更新',
       });
     }
+    createTray();
+  }
+
+  function canRetryUpdate() {
+    return context.statusAction === 'retry-update' && context.updateForce && !context.updateReady
+      && !context.retryingUpdate && !context.quitting;
   }
 
   async function retryUpdateCheckAndDownload() {
-    if (context.retryingUpdate || context.quitting) return;
+    if (!canRetryUpdate()) return;
     context.retryingUpdate = true;
+    showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
+    createTray();
     try {
       const checked = await checkBeforeWorkspace();
       if (context.quitting) return;
@@ -480,6 +494,7 @@ export function startShell(electron, options) {
       if (!context.quitting) await report(error);
     } finally {
       context.retryingUpdate = false;
+      if (!context.quitting) createTray();
     }
   }
 
@@ -643,12 +658,17 @@ export function startShell(electron, options) {
   function openWindow() {
     if (context.window !== null) return;
     const chrome = context.chrome;
+    const workArea = electron.screen?.getPrimaryDisplay().workAreaSize;
+    const width = Math.min(1280, workArea?.width ?? 1280);
+    const height = Math.min(800, workArea?.height ?? 800);
     const window = new electron.BrowserWindow({
-      width: 1280,
-      height: 800,
+      ...chrome.window,
+      width,
+      height,
+      minWidth: Math.min(chrome.window.minWidth, width),
+      minHeight: Math.min(chrome.window.minHeight, height),
       title: TITLE,
       show: false,
-      ...chrome.window,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
     });
     context.window = window;
@@ -687,7 +707,7 @@ export function startShell(electron, options) {
           void retryFirstRun();
         } else if (context.statusAction === 'retry-workspace' && context.pendingWorkspaceRetry) {
           void retryWorkspaceStart();
-        } else if (context.statusAction === 'retry-update' && context.updateForce && !context.updateReady) {
+        } else if (canRetryUpdate()) {
           void retryUpdateCheckAndDownload();
         }
       } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && context.updateReady) {
@@ -752,7 +772,7 @@ export function startShell(electron, options) {
       ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
-      ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
+      ...(canRetryUpdate() ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
       ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
     ];
