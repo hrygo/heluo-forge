@@ -142,6 +142,7 @@ async function exercise(ctx) {
       ['another-request-receipt', { foreignRequest: true }, {}, [1, 1, 0, 0]],
       ['unhealthy-service', { healthy: false }, {}, [1, 1, 0, 1]],
       ['expired-while-mounting', { expireInMount: true }, {}, [1, 1, 1, 1]],
+      ['clock-rollback-while-mounting', { clockRollbackInMount: true }, {}, [1, 1, 1, 1]],
       ['valid-proof', {}, {}, [1, 1, 1, 1]],
     ]) {
       const state = { staged: true, disabled: false, now: 100, generation: 1, installId: 'fixture-installation', ...initial };
@@ -196,8 +197,9 @@ async function exercise(ctx) {
             assert.equal((await dispatch(owner.agent)).isError, true, 'prepared tool must stay closed before commit');
             assert.equal(sessionMarker(owner.agent), undefined, 'prepared ShellEnv must stay closed before commit');
             if (initial.expireInMount) state.now = 110;
+            if (initial.clockRollbackInMount) state.now -= 1;
             const committed = commit();
-            assert.equal(committed, !initial.expireInMount, 'commit must use current proof');
+            assert.equal(committed, !initial.expireInMount && !initial.clockRollbackInMount, 'commit must use current proof');
             if (!committed) return;
             await observe('guard-enabled', request);
             const tool = ctx.tools.get(TOOL, owner.agent);

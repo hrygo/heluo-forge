@@ -1,4 +1,5 @@
 const MANAGED_PROFILES = new Set(['web', 'heluo-desktop']);
+// The design's 300-second recheck fits inside the six-minute proof lifetime.
 const MAX_PROOF_TTL_MS = 360_000;
 
 const nonempty = (value) => typeof value === 'string' && value.trim() !== '';
@@ -22,8 +23,10 @@ function authorizedScope(value) {
  *
  * withMount installs inert entries, commits after readback, and revokes before
  * disposing even a partial mount. Each entry checks isActive at use and again
- * before delivering async results. Release receives the original held receipt
- * without the canceled attempt's signal.
+ * before delivering async results. This call settles after the mount lifetime
+ * and release, with its entries closed. Release receives the original held
+ * receipt without the canceled attempt's signal. A release error leaves the
+ * caller responsible for confirming the outcome of this same request.
  */
 export async function runManagedActivation({ readScope, now = Date.now, signal, requestId, probe, acquire, withMount, release }) {
   if (signal?.aborted || !nonempty(requestId)) return;
@@ -34,11 +37,14 @@ export async function runManagedActivation({ readScope, now = Date.now, signal, 
   if (!sameScope(scope, proof?.scope) || !Number.isFinite(proof.expiresAt)) return;
   const expiresAt = proof.expiresAt;
   let revoked = false;
+  let lastObservedAt;
   function current() {
     if (revoked) return false;
     const time = now();
+    const earliest = lastObservedAt ?? expiresAt - MAX_PROOF_TTL_MS;
     revoked = signal?.aborted === true || !sameScope(scope, readScope())
-      || !Number.isFinite(time) || expiresAt <= time || expiresAt - time > MAX_PROOF_TTL_MS;
+      || !Number.isFinite(time) || time < earliest || expiresAt <= time;
+    lastObservedAt = time;
     return !revoked;
   }
   if (!current()) return;
@@ -55,8 +61,9 @@ export async function runManagedActivation({ readScope, now = Date.now, signal, 
     await withMount(lease, {
       signal,
       commit: () => {
-        committed = current();
-        return committed;
+        if (!current()) return false;
+        committed = true;
+        return true;
       },
       revoke,
       isActive: () => committed && current(),
@@ -70,8 +77,12 @@ export async function runManagedActivation({ readScope, now = Date.now, signal, 
     try {
       await release(lease);
     } catch (error) {
-      if (failed) throw new AggregateError([failure, error], 'Managed activation and release failed');
-      throw error;
+      const unconfirmed = new AggregateError(
+        failed ? [failure, error] : [error],
+        'Managed activation release requires confirmation',
+      );
+      unconfirmed.code = 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED';
+      throw unconfirmed;
     }
   }
 }

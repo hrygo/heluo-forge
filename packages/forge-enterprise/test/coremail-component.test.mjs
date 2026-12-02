@@ -160,6 +160,28 @@ test('Coremail 证明在取得持有权期间到期时关闭入口并释放本�
   assert.equal(receipts[0], lease);
 });
 
+test('Coremail 观察到时钟回拨后关闭已提交的入口，时间恢复也不能重新开放', async () => {
+  let time = startTime;
+  const { receipts, release } = recordReleases();
+  await runManagedActivation(options({
+    now: () => time,
+    acquire: async () => lease,
+    withMount: async (_, { commit, isActive }) => {
+      assert.equal(commit(), true);
+      time += 1_000;
+      assert.equal(commit(), true);
+      assert.equal(isActive(), true);
+      time -= 1;
+      assert.equal(isActive(), false);
+      time = startTime + 2_000;
+      assert.equal(commit(), false);
+      assert.equal(isActive(), false);
+    },
+    release,
+  }));
+  assert.deepEqual(receipts, [lease]);
+});
+
 test('Coremail 延迟挂载期间保持关闭，撤回后拒绝提交并先反挂载再释放', async () => {
   let currentScope = scope;
   const mounted = Promise.withResolvers();
@@ -294,7 +316,7 @@ test('Coremail 挂载抛错时清理部分挂载，再释放原回执并传播�
   assert.equal(mountControls.commit(), false);
 });
 
-test('Coremail 正常退出后旧引用失效，释放失败仍向调用方传播', async () => {
+test('Coremail 正常退出后旧引用失效，释放失败单独标记为待查证', async () => {
   const failure = new Error('fixture release failed');
   let mountControls;
   let releaseCount = 0;
@@ -312,7 +334,8 @@ test('Coremail 正常退出后旧引用失效，释放失败仍向调用方传�
       assert.equal(mountControls.isActive(), false);
       throw failure;
     },
-  })), (error) => error === failure);
+  })), (error) => error.code === 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED' &&
+    error instanceof AggregateError && error.errors.length === 1 && error.errors[0] === failure);
 
   assert.equal(releaseCount, 1);
   assert.equal(mountControls.isActive(), false);
@@ -363,6 +386,7 @@ test('Coremail 挂载与释放均失败时保留两项异常', async () => {
     release: async () => { throw releaseError; },
   })), (error) => {
     assert.ok(error instanceof AggregateError);
+    assert.equal(error.code, 'MANAGED_ACTIVATION_RELEASE_UNCONFIRMED');
     assert.deepEqual(error.errors, [mountError, releaseError]);
     return true;
   });
