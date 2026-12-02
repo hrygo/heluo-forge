@@ -5,11 +5,11 @@ import { appendDiagnostic, externalOpenFailed, failureRecord, firstRunDone, firs
 import { fail } from './errors.mjs';
 import {
   archiveIncompatibleProfile,
+  confirmProfileBackup,
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
   locateEnterpriseAssets,
-  pruneManagedBackups,
   readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
@@ -107,7 +107,6 @@ export function startShell(electron, options) {
     retryingUpdate: false,
     pendingRetry: false,
     pendingProfileReset: false,
-    lastArchivedProfile: null,
     pendingWorkspaceRetry: false,
     updater: options.updater ?? null,
     updateReady: false,
@@ -249,8 +248,7 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== ''
         && existingMarker.dshVersion !== options.dshVersion
       ) {
-        const archived = archiveIncompatibleProfile({ profileDir, markerPath, now });
-        if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
+        archiveIncompatibleProfile({ profileDir, markerPath, now });
       }
     }
     const finishing = initializeProfile({
@@ -463,8 +461,7 @@ export function startShell(electron, options) {
   }
 
   function confirmProfileStart() {
-    pruneManagedBackups({ profileDir: resolvedProfileDir(), keepPath: context.lastArchivedProfile });
-    context.lastArchivedProfile = null;
+    confirmProfileBackup(resolvedProfileDir());
     if (typeof options.dshVersion !== 'string' || options.dshVersion === '') return;
     const marker = readFirstRunMarker(markerPath);
     if (marker === null || (typeof marker.dshVersion === 'string' && marker.dshVersion !== '')) return;
@@ -602,8 +599,7 @@ export function startShell(electron, options) {
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       locateEnterpriseAssets({ candidates: assetsCandidates });
-      const archived = archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
-      if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
+      archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
     } catch (error) {
       context.pendingProfileReset = true;
       createTray();

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -15,6 +15,7 @@ export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
+const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -237,6 +238,38 @@ export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion 
   return readFirstRunMarker(path);
 }
 
+function managedBackupPattern(profileDir) {
+  const name = basename(profileDir).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`^${name}\\.bak-\\d{13,}$`, 'u');
+}
+
+function readBackupRecord(profileDir) {
+  let contents;
+  try {
+    contents = readFileSync(`${profileDir}.backup.json`, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+  const record = JSON.parse(contents);
+  if (record?.schema !== BACKUP_RECORD_SCHEMA || typeof record.startupConfirmed !== 'boolean'
+    || typeof record.archive !== 'string' || !managedBackupPattern(profileDir).test(record.archive)) {
+    fail('FIRST_RUN_MARKER', 'invalid desktop profile backup record');
+  }
+  return record;
+}
+
+function writeBackupRecord(profileDir, { archive, startupConfirmed }) {
+  const recordPath = `${profileDir}.backup.json`;
+  const temporary = `${recordPath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify({ schema: BACKUP_RECORD_SCHEMA, archive, startupConfirmed }), { mode: 0o600, flag: 'wx' });
+    renameSync(temporary, recordPath);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 /**
  * Archive an incompatible shell-owned profile directory and remove the first-run
  * marker so the next initialization rebuilds a clean profile for the current dsh
@@ -257,6 +290,10 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
       suffix += 1;
     }
     try {
+      const record = readBackupRecord(profileDir);
+      const pending = record?.startupConfirmed === false && existsSync(join(dirname(profileDir), record.archive));
+      // Record the first archive before moving it so failed rebuilds and restarts keep its identity.
+      if (!pending) writeBackupRecord(profileDir, { archive: basename(target), startupConfirmed: false });
       rename(profileDir, target);
       archivedTo = target;
     } catch (error) {
@@ -287,23 +324,20 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
 
 /**
  * Rotate older shell-managed timestamped backups after the rebuilt profile
- * has started cleanly, keeping `keepPath` (if present) or otherwise the newest
- * backup, and leaving any manual backup directories untouched.
+ * has started cleanly. Keep the identified archive, or the newest if the caller
+ * requests no specific one. Leave manual backup directories untouched.
  */
 export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSync }) {
   if (typeof profileDir !== 'string' || profileDir === '') return [];
   const parent = dirname(profileDir);
-  const name = basename(profileDir);
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  const autoBackupPattern = new RegExp(`^${escaped}\\.bak-(\\d{13,})$`, 'u');
+  const autoBackupPattern = managedBackupPattern(profileDir);
   const removed = [];
   try {
     const entries = readdirSync(parent)
       .filter((entry) => autoBackupPattern.test(entry))
       .sort((a, b) => b.localeCompare(a));
-    const keptName = typeof keepPath === 'string' && keepPath !== '' && existsSync(keepPath)
-      ? basename(keepPath)
-      : entries[0];
+    const keptName = keepPath === null ? entries[0] : basename(keepPath);
+    if (!entries.includes(keptName)) return removed;
     for (const entry of entries) {
       if (entry === keptName) continue;
       remove(join(parent, entry), { recursive: true, force: true });
@@ -313,6 +347,21 @@ export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSy
     // Best-effort cleanup after startup succeeded.
   }
   return removed;
+}
+
+/** Rotate backups only when a workbench load confirms the recovery and its original archive is known. */
+export function confirmProfileBackup(profileDir) {
+  if (typeof profileDir !== 'string' || profileDir === '') return;
+  try {
+    const record = readBackupRecord(profileDir);
+    if (record === null) return;
+    const keepPath = join(dirname(profileDir), record.archive);
+    if (!existsSync(keepPath)) return;
+    if (!record.startupConfirmed) writeBackupRecord(profileDir, { ...record, startupConfirmed: true });
+    pruneManagedBackups({ profileDir, keepPath });
+  } catch {
+    // A missing or unreadable recovery record cannot justify deleting an archive.
+  }
 }
 
 /**

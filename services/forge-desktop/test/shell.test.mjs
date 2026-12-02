@@ -1712,6 +1712,63 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   assert.equal(attempts5, 4);
 });
 
+test('a successful reopen after a failed profile upgrade keeps the pre-upgrade backup', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profiles = join(root, 'dsh', 'profiles');
+  const profile = 'heluo-desktop';
+  const profileDir = join(profiles, profile);
+  const previousBackup = join(profiles, `${profile}.bak-1900000000000`);
+  const manualBackup = join(profiles, `${profile}.bak-manual`);
+  const originalBackup = join(profiles, `${profile}.bak-1800000000000`);
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath, { manifestDigest, profile, dshVersion: '0.2.1-rc.3' });
+  for (const directory of [profileDir, previousBackup, manualBackup]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(profileDir, 'original.txt'), 'pre-upgrade profile');
+
+  const options = { assets: pkg.directory, markerPath, profile, profileDir, dshVersion: '0.2.2-rc.5' };
+  const installer = async () => {
+    mkdirSync(profileDir, { recursive: true });
+    return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+  };
+  const blocked = () => world(t, {
+    ...options,
+    now: () => new Date(1800000000000),
+    installer,
+    spawnProfile: () => {
+      const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+      setImmediate(() => stuck.exit({ code: 1, signal: null }));
+      return stuck.handle;
+    },
+  });
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const app = blocked();
+    assert.deepEqual(await app.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+    assert.equal(readFirstRunMarker(markerPath)?.dshVersion, options.dshVersion);
+    assert.equal(readFileSync(join(originalBackup, 'original.txt'), 'utf8'), 'pre-upgrade profile');
+    assert.ok(existsSync(previousBackup));
+  }
+
+  const reopened = world(t, options);
+  assert.equal((await reopened.shell.outcome).started, true);
+  assert.ok(existsSync(originalBackup), 'the pre-upgrade backup must survive the successful reopen');
+  assert.equal(existsSync(previousBackup), false);
+  assert.ok(existsSync(manualBackup));
+
+  // A later upgrade starts a new recovery and keeps the most recent working profile.
+  writeFileSync(join(profileDir, 'current.txt'), 'last working profile');
+  const laterUpgrade = world(t, {
+    ...options, installer, dshVersion: '0.2.3', now: () => new Date(1700000000000),
+  });
+  assert.equal((await laterUpgrade.shell.outcome).started, true);
+  const newBackup = join(profiles, `${profile}.bak-1700000000000`);
+  assert.equal(readFileSync(join(newBackup, 'current.txt'), 'utf8'), 'last working profile');
+  assert.equal(existsSync(originalBackup), false);
+  assert.ok(existsSync(manualBackup));
+});
+
 test('window opens immediately with status.html before resolveEnv finishes; daily start uses state=starting and first-run advances steps 1->2->3', async (t) => {
   let releaseEnv;
   const envPromise = new Promise((r) => { releaseEnv = r; });
