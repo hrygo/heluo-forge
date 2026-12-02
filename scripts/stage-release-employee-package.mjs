@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Stage the exact employee ZIP built by this release run for a desktop lane.
- * The draft is the only handoff. Its asset must match the build's SHA-256
+ * The archive comes from the draft and must match the build's SHA-256
  * before the archive reader sees any bytes.
  */
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
-import { checkOutput, commitStagedAssets, downloadDraftEmployeePackage, PluginAssetError, readEmployeeZip } from './extract-plugin-assets.mjs';
+import { checkOutput, commitStagedAssets, downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt, readEmployeeZip } from './extract-plugin-assets.mjs';
 import { EMPLOYEE_PACKAGE_ZIP } from './lib/desktop-update-feed.mjs';
 
 const EMPLOYEE_ROOT = EMPLOYEE_PACKAGE_ZIP.slice(0, -'.zip'.length);
@@ -24,20 +24,21 @@ function fail(code, message) {
 
 function parseArguments(argv) {
   const options = new Map();
-  const flags = new Set(['--tag', '--repo', '--sha256', '--output']);
+  const flags = new Set(['--tag', '--repo', '--sha256', '--source-receipt', '--output']);
   for (let index = 0; index < argv.length; index += 2) {
     const [flag, value] = [argv[index], argv[index + 1]];
     if (!flags.has(flag) || options.has(flag)) fail('BAD_ARGUMENT', 'unexpected or duplicate staging argument');
     if (value === undefined || value.trim() === '' || value.startsWith('--')) fail('BAD_ARGUMENT', `${flag} requires a value`);
     options.set(flag, value);
   }
-  for (const flag of flags) {
+  for (const flag of ['--tag', '--repo', '--output']) {
     if (!options.has(flag)) fail('BAD_ARGUMENT', `${flag} is required`);
   }
   return {
     tag: options.get('--tag'),
     repo: options.get('--repo'),
     expectedSha256: options.get('--sha256'),
+    sourceReceipt: readEmployeeSourceReceipt(options.get('--source-receipt')),
     output: options.get('--output'),
   };
 }
@@ -89,7 +90,9 @@ function requireManifest(members, tag) {
 export async function stageReleaseEmployeePackage(input) {
   const output = resolve(input.output);
   checkOutput(output);
-  if (input.expectedSha256 === undefined) fail('BAD_ARGUMENT', '--sha256 is required');
+  if (input.expectedSha256 === undefined && input.sourceReceipt === undefined) {
+    fail('BAD_ARGUMENT', '--sha256 or --source-receipt is required');
+  }
   const { release, source, archive } = await downloadDraftEmployeePackage({ ...input, sourceAsset: EMPLOYEE_PACKAGE_ZIP });
   if (!Number.isSafeInteger(release.id) || release.id < 1 || !Number.isSafeInteger(source.id) || source.id < 1) {
     fail('SOURCE_ASSET_INVALID', 'the draft or employee ZIP has no usable ID');

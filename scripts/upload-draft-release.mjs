@@ -189,7 +189,7 @@ function describe(data) {
   return details.length === 0 ? message : `${message} (${details.join(', ')})`;
 }
 
-function githubClient({ token, fetchImpl, apiBase, repo }) {
+function githubClient({ token, fetchImpl, apiBase, repo, expectedTag }) {
   // Error text is built from response fields; should a body echo the token
   // back, it is removed before the text can reach a message.
   const describe_ = (data) => describe(data).split(token).join('[redacted]');
@@ -294,7 +294,14 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
 
   async function getRelease(id) {
     const result = await call('GET', api(`/releases/${id}`));
-    return expect(result, 200, 'RELEASE_LOOKUP_FAILED', `reading back Release ${id}`);
+    if (expectedTag !== undefined && result.status === 404) {
+      fail('RELEASE_MISMATCH', `tag ${expectedTag} has no Release any more at ID ${id}`);
+    }
+    const snapshot = expect(result, 200, 'RELEASE_LOOKUP_FAILED', `reading back Release ${id}`);
+    if (expectedTag !== undefined && (snapshot?.id !== id || snapshot.tag_name !== expectedTag)) {
+      fail('RELEASE_MISMATCH', `Release ${expectedTag} changed; the files were read from ${id}`);
+    }
+    return snapshot;
   }
 
   return { findRelease, requireTag, createDraft, replaceAsset, deleteAsset, getRelease };
@@ -437,6 +444,7 @@ export async function uploadDraftRelease(input) {
     fetchImpl: input.fetchImpl ?? globalThis.fetch,
     apiBase: (input.apiBase ?? GITHUB_API).replace(/\/+$/u, ''),
     repo: input.repo,
+    expectedTag: input.expectReleaseId === undefined ? undefined : input.tag,
   });
 
   for (const [flag, name] of [['--expect-release-id', 'expectReleaseId'], ['--expect-source-asset-id', 'expectSourceAssetId']]) {
@@ -445,16 +453,10 @@ export async function uploadDraftRelease(input) {
       fail('BAD_ARGUMENT', `${flag} must be a positive integer`);
     }
   }
-  let release = await github.findRelease(input.tag);
+  let release = input.expectReleaseId === undefined
+    ? await github.findRelease(input.tag)
+    : await github.getRelease(input.expectReleaseId);
   let created = false;
-  if (input.expectReleaseId !== undefined) {
-    if (release === null) {
-      fail('RELEASE_MISMATCH', `tag ${input.tag} has no Release any more; the files were read from Release ${input.expectReleaseId}`);
-    }
-    if (release.id !== input.expectReleaseId) {
-      fail('RELEASE_MISMATCH', `Release ${input.tag} is ${release.id}, the files were read from ${input.expectReleaseId}; refusing to attach to another Release`);
-    }
-  }
   // A draft created here cannot be the one the files were read from. When the
   // caller names its source package, that draft must still exist; the check runs
   // again on the read-back, after the uploads.
@@ -610,6 +612,7 @@ export async function uploadDraftRelease(input) {
     draft: true,
     created,
     assets: assets.map(({ name, bytes }) => ({ name, bytes })),
+    ...(siteNames === undefined ? {} : { employeeAssetId: attachedIds[0] }),
   };
 }
 

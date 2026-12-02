@@ -40,9 +40,9 @@
  * 用法：
  *   GH_TOKEN=<token> node scripts/extract-plugin-assets.mjs --tag <v-semver> \
  *     --source-asset <asset-name> --output <dir> \
- *     [--repo <owner/name>] [--sha256 <build archive SHA-256>] [--json]
+ *     [--repo <owner/name>] [--sha256 <build archive SHA-256> | --source-receipt <path>] [--json]
  */
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -86,6 +86,7 @@ export function parseArguments(argv) {
     ['--repo', 'repo'],
     ['--source-asset', 'sourceAsset'],
     ['--sha256', 'expectedSha256'],
+    ['--source-receipt', 'sourceReceiptPath'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -110,6 +111,16 @@ export function parseArguments(argv) {
   return options;
 }
 
+/** Read the build digest and both identities before any request for the draft. */
+export function readEmployeeSourceReceipt(path) {
+  if (path === undefined) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    fail('BAD_ARGUMENT', 'the employee source receipt is missing or unreadable');
+  }
+}
+
 /** Only the error class of a failed request: a network error's text can echo request details. */
 function failureClass(error) {
   return error?.cause?.code ?? error?.code ?? error?.name ?? 'UNKNOWN';
@@ -132,7 +143,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   const redacted = (data) => describe(data).split(token).join('[redacted]');
   const api = (path) => `${apiBase}/repos/${repo}${path}`;
 
-  async function getJson(path, code, what) {
+  async function getJson(path, code, what, allowMissing = false) {
     let response;
     let text;
     try {
@@ -149,6 +160,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
         data = null;
       }
     }
+    if (allowMissing && response.status === 404) return null;
     if (response.status !== 200) fail(code, `${what}: HTTP ${response.status} ${redacted(data)}`);
     return data;
   }
@@ -196,7 +208,11 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     return bytes;
   }
 
-  return { findRelease, downloadAsset };
+  function getRelease(id) {
+    return getJson(`/releases/${id}`, 'RELEASE_LOOKUP_FAILED', `reading Release ${id}`, true);
+  }
+
+  return { findRelease, getRelease, downloadAsset };
 }
 
 /** The employee package by name: the archive of another lane must never be read. */
@@ -306,7 +322,8 @@ export function commitStagedAssets(output, staging, names) {
  * consume a package built by the current run also supply its SHA-256.
  *
  * @param {{tag: string, token: string, repo: string, sourceAsset: string,
- *   expectedSha256?: string, fetchImpl?: typeof fetch, apiBase?: string}} input
+ *   expectedSha256?: string, sourceReceipt?: {archiveSha256: string, releaseId: number, sourceAssetId: number},
+ *   fetchImpl?: typeof fetch, apiBase?: string}} input
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
 export async function downloadDraftEmployeePackage(input) {
@@ -323,22 +340,42 @@ export async function downloadDraftEmployeePackage(input) {
     fail('BAD_ARGUMENT', '--sha256 must be a lowercase SHA-256 digest');
   }
 
+  const { sourceReceipt } = input;
+  if (sourceReceipt !== undefined) {
+    if (input.expectedSha256 !== undefined) fail('BAD_ARGUMENT', '--source-receipt and --sha256 cannot be combined');
+    if (typeof sourceReceipt?.archiveSha256 !== 'string' || !SHA256.test(sourceReceipt.archiveSha256)
+      || !Number.isSafeInteger(sourceReceipt.releaseId) || sourceReceipt.releaseId < 1
+      || !Number.isSafeInteger(sourceReceipt.sourceAssetId) || sourceReceipt.sourceAssetId < 1
+      || Object.keys(sourceReceipt).length !== 3) {
+      fail('BAD_ARGUMENT', 'the employee source receipt has an invalid digest or asset identity');
+    }
+  }
+
   const github = githubClient({
     token: input.token,
     fetchImpl: input.fetchImpl ?? globalThis.fetch,
     apiBase: (input.apiBase ?? GITHUB_API).replace(/\/+$/u, ''),
     repo: input.repo,
   });
-  const release = await github.findRelease(input.tag);
+  const release = sourceReceipt === undefined
+    ? await github.findRelease(input.tag)
+    : await github.getRelease(sourceReceipt.releaseId);
   if (release === null) {
     fail('RELEASE_MISSING', `tag ${input.tag} has no Release; the employee job creates the draft, this step never does`);
+  }
+  if (sourceReceipt !== undefined && (release.id !== sourceReceipt.releaseId || release.tag_name !== input.tag)) {
+    fail('RELEASE_MISMATCH', 'the employee source receipt does not match the requested draft Release');
   }
   if (release.draft !== true) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; the employee package must come from a draft`);
   }
   const source = sourceAssetOf(release, input.sourceAsset);
+  if (sourceReceipt !== undefined && source.id !== sourceReceipt.sourceAssetId) {
+    fail('SOURCE_ASSET_INVALID', 'the draft employee ZIP does not match the source receipt asset ID');
+  }
   const archive = await github.downloadAsset(source.url, source.size);
-  if (input.expectedSha256 !== undefined && sha256(archive) !== input.expectedSha256) {
+  const expectedSha256 = sourceReceipt?.archiveSha256 ?? input.expectedSha256;
+  if (expectedSha256 !== undefined && sha256(archive) !== expectedSha256) {
     fail('ASSET_DIGEST_MISMATCH', 'the downloaded employee package does not match the current build SHA-256');
   }
   return { release, source, archive };
@@ -454,6 +491,7 @@ export async function runCli(io = {}) {
     output: options.output,
     sourceAsset: options.sourceAsset,
     expectedSha256: options.expectedSha256,
+    sourceReceipt: readEmployeeSourceReceipt(options.sourceReceiptPath),
     repo: options.repo ?? env.GITHUB_REPOSITORY,
     // The only place the token is read. It is passed in memory and never logged.
     token: env.GH_TOKEN,

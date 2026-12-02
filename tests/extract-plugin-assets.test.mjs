@@ -126,7 +126,12 @@ function fakeGitHub({ releases = [], faults = {} } = {}) {
     const parsed = new URL(url);
     calls.push({ method: init.method ?? 'GET', path: parsed.pathname, authorization: init.headers?.authorization });
     if (faults.lookup !== undefined) return json(faults.lookup, { message: `Forbidden for ${TOKEN}` });
-    if (/\/releases$/u.test(parsed.pathname)) return json(200, state.releases);
+    if (/\/releases$/u.test(parsed.pathname)) return json(200, faults.hiddenFromList ? [] : state.releases);
+    const release = /\/releases\/(\d+)$/u.exec(parsed.pathname);
+    if (release !== null) {
+      const found = state.releases.find(({ id }) => id === Number(release[1]));
+      return found === undefined ? json(404, { message: 'Not Found' }) : json(200, found);
+    }
     const asset = /\/releases\/assets\/(\d+)$/u.exec(parsed.pathname);
     if (asset !== null) {
       const found = releaseAsset(Number(asset[1]));
@@ -180,6 +185,66 @@ test('desktop staging reads the exact current employee asset and expands it bene
   if (process.platform !== 'win32') {
     assert.equal(statSync(output).mode & 0o777, 0o700);
     assert.equal(statSync(join(output, EMPLOYEE_MANIFEST_FILE)).mode & 0o777, 0o600);
+  }
+});
+
+test('plugin and desktop CLIs use the same build receipt when the draft is absent from the release list', async (t) => {
+  const { bytes } = employeePackage(t);
+  const root = directory(t);
+  const receipt = join(root, 'employee-source.json');
+  const valid = { archiveSha256: sha256(bytes), releaseId: 7, sourceAssetId: 42 };
+  const commands = [
+    ['plugin', runCli, ['--source-asset', EMPLOYEE_ZIP]],
+    ['desktop', runStageCli, []],
+  ];
+  for (const [name, invoke, extra] of commands) {
+    const output = join(root, name);
+    const run = (github) => invoke({
+      argv: ['--tag', TAG, '--repo', REPO, '--source-receipt', receipt, '--output', output, ...extra],
+      apiBase: API,
+      env: { GH_TOKEN: TOKEN },
+      fetchImpl: github.fetchImpl,
+      stdout: { write() {} },
+    });
+    const github = fakeGitHub({ releases: [draftWith(bytes)], faults: { hiddenFromList: true } });
+    await rejects(run(github), 'BAD_ARGUMENT', /source receipt/u);
+    assert.equal(github.calls.length, 0);
+    for (const malformed of [
+      { ...valid, archiveSha256: valid.archiveSha256.toUpperCase() },
+      { ...valid, archiveSha256: valid.archiveSha256 + '\n' },
+      { ...valid, releaseId: String(valid.releaseId) },
+      { ...valid, sourceAssetId: 0 },
+      { ...valid, extra: true },
+    ]) {
+      writeFileSync(receipt, JSON.stringify(malformed));
+      await rejects(run(github), 'BAD_ARGUMENT', /source receipt/u);
+      assert.equal(github.calls.length, 0);
+    }
+    writeFileSync(receipt, JSON.stringify({ ...valid, sourceAssetId: 43 }));
+    await rejects(run(github), 'SOURCE_ASSET_INVALID');
+    assert.deepEqual(github.calls.splice(0).map(({ path }) => path), ['/repos/corp-example/heluo-forge/releases/7']);
+    writeFileSync(receipt, JSON.stringify(valid));
+    for (const [release, code] of [
+      [{ ...draftWith(bytes), tag_name: 'v1.2.4' }, 'RELEASE_MISMATCH'],
+      [draftWith(bytes, { draft: false }), 'RELEASE_PUBLISHED'],
+      [{ ...draftWith(bytes), id: 8 }, 'RELEASE_MISSING'],
+    ]) {
+      const drifted = fakeGitHub({ releases: [release], faults: { hiddenFromList: true } });
+      await rejects(run(drifted), code);
+      assert.equal(drifted.calls.length, 1);
+    }
+    assert.equal(existsSync(output), false);
+    writeFileSync(receipt, JSON.stringify({ ...valid, archiveSha256: sha256(Buffer.from('different build')) }));
+    await rejects(run(github), 'ASSET_DIGEST_MISMATCH');
+    assert.equal(existsSync(output), false);
+    github.calls.length = 0;
+    writeFileSync(receipt, JSON.stringify(valid));
+    assert.equal((await run(github)).releaseId, valid.releaseId);
+    assert.deepEqual(github.calls.map(({ path }) => path), [
+      '/repos/corp-example/heluo-forge/releases/7',
+      '/repos/corp-example/heluo-forge/releases/assets/42',
+    ]);
+    rmSync(receipt);
   }
 });
 
