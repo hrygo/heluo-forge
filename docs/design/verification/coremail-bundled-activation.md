@@ -378,6 +378,8 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 
 CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。
 
+2026-12-02，macOS arm64 的隔离员工脚本以当前 Node 24.21.0 对同版 Web 重跑流式核对 `SHA256SUMS` 已登记的组件文件。路径含中文和空格。组件同尺寸变化、摘要表缺失或重复、同摘要的包外路径、已登记文件或整根缺失均使组件检查失败，核心安装结果保持成功。禁用 SQLite 的同尺寸变化用例在原实现报告 `SQLITE_UNAVAILABLE`，在当前实现先报告 `COMPONENT_DIGEST_MISMATCH`。原样恢复后，组件和 SQLite 都通过。校验范围是已登记成员，组件闭包、签名和准备仍按 S1、S2 分别验收。
+
 Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文和空格的路径执行 `install-windows.cmd`。合成组件标记在解包后加入。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过，测试进程耗时 0.83 秒。Windows ARM64 员工 Web 按候选设备单独验收。 [Windows x64 员工 ZIP 启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798849483/job/143179867163)
 
 ### Desktop 后台运行时预检

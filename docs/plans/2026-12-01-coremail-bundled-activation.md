@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.41 |
+| 版本 | V0.3.42 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -105,6 +105,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 桌面冷启动完整解析顶层摘要清单。只延后读取 `components/coremail/` 下的文件，保持对核心资产的校验。合成夹具覆盖含空格和中文的路径、组件文件被篡改、缺失或替换为同摘要的包外链接、移除组件后的重启，以及异常的核心或摘要清单。完整制品校验拒绝这三类组件故障。 桌面更新发现沿用核心校验边界。组件故障时仍可解析已声明且通过摘要校验的更新配置，更新文件被改写时跳过该配置。
 - [x] 宿主样机通过 macOS arm64 DMG、Windows x64 目录 ZIP 和 Linux x64／arm64 DEB 中的独立 Node 执行 `node:sqlite` 写入与回读。样机拒绝同版本但禁用了 SQLite 的运行时。
 - [x] 随包 `init-enterprise-plugin.mjs` 对核心安装成功的 `web` 检查实际 Node 24 LTS 与内存 SQLite。合成员工 ZIP 的真实启动器通过 macOS arm64 和断网 Linux x64／arm64 演练。旧包、普通 profile 和 dry-run 保持核心路径，组件预检失败保留核心退出码。 [员工 Web 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
+- [x] 员工 Web 在核心安装成功或同版本复用后，先流式核对 `SHA256SUMS` 已登记的组件文件，再执行 Node 与 SQLite 预检。回归覆盖含空格和中文路径、同尺寸改动、摘要表缺失和重复、同字节包外链接、已登记文件与整根缺失、恢复后重跑。核心安装结果和旧包、自定义 profile、dry-run 路径保持可用。 [员工 Web 完整性验证](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] 原生 Windows x64 runner 解包含成员工 ZIP 后执行 `install-windows.cmd`，分别核验 SQLite 可用和禁用时的同版 Web 安装路径。 [Windows 员工 ZIP 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] Desktop 工作区呈现后对当前组件布局与随包独立 Node 做后台预检。窗口反复唤起仍单飞，确认退出和应用更新取消当前任务，迟到结果不写入诊断。Electron 替身验证生命周期，Linux arm64 实包资源与临时重封装的当前 Desktop 源码验证工作区触发。 [Desktop 预检验证记录](../design/verification/coremail-bundled-activation.md#desktop-后台运行时预检)
 - [x] Desktop 工作区呈现后流式校验组件摘要。缺件、字节变化、链接或摘要清单打开后的文件身份失配均跳过运行时预检，只记录组件诊断。组件修复后重启复用核心首启标记。退出和更新取消完整性校验或运行时预检，并等待当前阶段结束。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)

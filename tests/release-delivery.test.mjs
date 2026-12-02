@@ -706,6 +706,16 @@ test('employee Windows launcher checks the actual Coremail runtime', async (t) =
   // Layout markers only. The fixture has no Coremail binaries or configuration.
   writeFileSync(join(employee, 'employee-manifest.json'), '{}');
   writeFileSync(join(component, 'manifest.json'), '{}');
+  const asset = join(component, 'payload.bin');
+  writeFileSync(asset, 'original');
+  const sums = join(employee, 'SHA256SUMS');
+  const checksum = (member, bytes) => createHash('sha256').update(bytes).digest('hex') + '  ' + member;
+  writeFileSync(sums, [
+    readFileSync(sums, 'utf8').trimEnd(),
+    checksum('components/coremail/manifest.json', '{}'),
+    checksum('components/coremail/payload.bin', 'original'),
+    '',
+  ].join('\n'));
 
   await t.test('execute the packaged cmd on native Windows', { skip: process.platform !== 'win32' }, async () => {
     assert.match(process.versions.node, /^24\./u);
@@ -737,10 +747,12 @@ test('employee Windows launcher checks the actual Coremail runtime', async (t) =
 
     const systemBin = join(systemRoot, 'System32');
     const cmd = join(systemBin, 'cmd.exe');
-    for (const [name, nodeOptions, runtimeLine] of [
-      ['sqlite', '', `Coremail 运行时预检通过（Node ${process.versions.node}，SQLite ${sqlite}）。`],
-      ['no-sqlite', '--no-experimental-sqlite', 'Coremail 运行时预检失败（SQLITE_UNAVAILABLE）。'],
+    for (const [name, bytes, nodeOptions, runtimeLine] of [
+      ['sqlite', 'original', '', `Coremail 运行时预检通过（Node ${process.versions.node}，SQLite ${sqlite}）。`],
+      ['no-sqlite', 'original', '--no-experimental-sqlite', 'Coremail 运行时预检失败（SQLITE_UNAVAILABLE）。'],
+      ['digest-mismatch', 'tampered', '--no-experimental-sqlite', 'Coremail 运行时预检失败（COMPONENT_DIGEST_MISMATCH）。'],
     ]) {
+      writeFileSync(asset, bytes);
       const home = join(input.root, name);
       const logDir = join(home, 'temp');
       const dshHome = join(home, 'dsh-home');

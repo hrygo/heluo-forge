@@ -25,6 +25,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -3225,17 +3226,26 @@ export async function runInit(input = {}) {
   }
 }
 
+const COREMAIL_PREFIX = 'components/coremail/';
+const COREMAIL_MANIFEST = COREMAIL_PREFIX + 'manifest.json';
+const EMPLOYEE_SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
+const EMPLOYEE_MEMBER = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
+const PACKAGE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
 /** Use the packaged script and the verified installation command to locate the delivery. */
-function hasPackagedCoremail(tarball) {
+function employeePackageRoot(tarball) {
   const installer = dirname(fileURLToPath(import.meta.url));
-  if (basename(installer) !== 'installer') return false;
+  if (basename(installer) !== 'installer') return undefined;
   const root = realpathSync(dirname(installer));
   const suppliedRelease = dirname(tarball);
   if (relative(join(root, 'enterprise-plugin'), realpathSync(suppliedRelease)) !== '' ||
       !lstatSync(suppliedRelease).isDirectory() ||
       !lstatSync(join(root, 'installer')).isDirectory() ||
-      !lstatSync(join(root, 'employee-manifest.json'), { throwIfNoEntry: false })?.isFile()) return false;
+      !lstatSync(join(root, 'employee-manifest.json'), { throwIfNoEntry: false })?.isFile()) return undefined;
+  return root;
+}
 
+function coremailDirectoryExists(root) {
   let directory = root;
   for (const part of ['components', 'coremail']) {
     directory = join(directory, part);
@@ -3243,17 +3253,91 @@ function hasPackagedCoremail(tarball) {
     if (entry === undefined) return false;
     if (!entry.isDirectory()) throw new Error('invalid component directory');
   }
-  if (!lstatSync(join(directory, 'manifest.json'), { throwIfNoEntry: false })?.isFile()) {
-    throw new Error('invalid component manifest');
-  }
   return true;
+}
+
+// The employee installer is shipped as a single file. Keep its checksum format
+// aligned with the Desktop verifier in services/forge-desktop/src/first-run.mjs.
+function coremailChecksums(content) {
+  const seen = new Set();
+  const component = new Map();
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    const match = EMPLOYEE_SUM_LINE.exec(line);
+    if (match === null) return null;
+    const [, digest, member] = match;
+    if (!EMPLOYEE_MEMBER.test(member) || isAbsolute(member) || seen.has(member)) return null;
+    seen.add(member);
+    if (member.toLowerCase().startsWith(COREMAIL_PREFIX)) {
+      if (!member.startsWith(COREMAIL_PREFIX)) return null;
+      component.set(member, digest);
+    }
+  }
+  return component;
+}
+
+async function readPackageFile(root, member, read) {
+  const parts = member.split('/');
+  const name = parts.pop();
+  let directory = root;
+  for (const part of parts) {
+    directory = join(directory, part);
+    if (!(await lstat(directory)).isDirectory()) throw new Error('invalid package directory');
+  }
+  const path = join(directory, name);
+  const entry = await lstat(path, { bigint: true });
+  if (!entry.isFile()) throw new Error('invalid package file');
+  const handle = await open(path, PACKAGE_READ_FLAGS);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) {
+      throw new Error('replaced package file');
+    }
+    return await read(handle);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function verifyEmployeeCoremail(root) {
+  const exists = coremailDirectoryExists(root);
+  if (exists && !lstatSync(join(root, COREMAIL_MANIFEST), { throwIfNoEntry: false })?.isFile()) {
+    return { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  }
+  let listed;
+  try {
+    const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
+    listed = coremailChecksums(sums);
+  } catch (error) {
+    if (!exists && error?.code === 'ENOENT') return { status: 'absent' };
+    return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  }
+  if (listed === null) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  if (!exists) {
+    return listed.size === 0 ? { status: 'absent' } : { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  }
+  if (!listed.has(COREMAIL_MANIFEST)) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+
+  for (const [member, expected] of listed) {
+    const actual = await readPackageFile(root, member, async (handle) => {
+      const hash = createHash('sha256');
+      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+      return hash.digest('hex');
+    });
+    if (actual !== expected) return { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' };
+  }
+  return { status: 'passed' };
 }
 
 /** Check the actual Node running the employee CLI before any independent preparation. */
 async function checkCoremailRuntime(install) {
   if (install.profile !== 'web' || !['installed', 'already-installed'].includes(install.status)) return undefined;
   try {
-    if (!hasPackagedCoremail(install.command.at(-1))) return undefined;
+    const root = employeePackageRoot(install.command.at(-1));
+    if (root === undefined) return undefined;
+    const integrity = await verifyEmployeeCoremail(root);
+    if (integrity.status === 'absent') return undefined;
+    if (integrity.status === 'failed') return integrity;
   } catch {
     return { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
   }

@@ -1587,10 +1587,23 @@ function runEmployeeCli(fixture, {
   return result;
 }
 
+function writeEmployeeCoremail(fixture) {
+  mkdirSync(fixture.component, { recursive: true });
+  const manifest = join(fixture.component, 'manifest.json');
+  const asset = join(fixture.component, '组件 fixture.bin');
+  const bytes = 'original';
+  writeFileSync(manifest, '{}');
+  writeFileSync(asset, bytes);
+  const sums = join(dirname(dirname(fixture.component)), 'SHA256SUMS');
+  const entry = (content, name) => createHash('sha256').update(content).digest('hex') + '  components/coremail/' + name;
+  const sumTable = [entry('{}', 'manifest.json'), entry(bytes, '组件 fixture.bin')].join('\n') + '\n';
+  writeFileSync(sums, sumTable);
+  return { asset, bytes, sums, sumTable };
+}
+
 test('包内员工 CLI 对已安装 web profile 实测 Node 24 LTS 与 SQLite', (t) => {
   const fixture = writeEmployeeCliFixture(t);
-  mkdirSync(fixture.component, { recursive: true });
-  writeFileSync(join(fixture.component, 'manifest.json'), 'synthetic marker');
+  writeEmployeeCoremail(fixture);
 
   const result = runEmployeeCli(fixture, { selected: 'auto' });
   assert.equal(result.status, 'already-installed');
@@ -1603,12 +1616,51 @@ test('包内员工 CLI 对已安装 web profile 实测 Node 24 LTS 与 SQLite', 
 
 test('包内员工 CLI 的 Node 禁用 SQLite 时保留核心安装结果', (t) => {
   const fixture = writeEmployeeCliFixture(t);
-  mkdirSync(fixture.component, { recursive: true });
-  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+  writeEmployeeCoremail(fixture);
 
   const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
   assert.equal(result.status, 'already-installed');
   assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'SQLITE_UNAVAILABLE' });
+});
+
+test('员工 Web 先核验包内组件摘要，失败保留核心安装，恢复后可重试', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  const { asset, bytes, sums, sumTable } = writeEmployeeCoremail(fixture);
+  const checkFailure = (reason) => {
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason });
+  };
+  writeFileSync(asset, 'tampered');
+  checkFailure('COMPONENT_DIGEST_MISMATCH');
+  writeFileSync(asset, bytes);
+
+  writeFileSync(sums, sumTable + sumTable);
+  checkFailure('COMPONENT_CHECKSUM_INVALID');
+  rmSync(sums);
+  checkFailure('COMPONENT_CHECKSUM_INVALID');
+  writeFileSync(sums, sumTable);
+
+  const outside = join(fixture.root, 'outside runtime');
+  const linked = join(fixture.component, 'runtime');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'asset.bin'), bytes);
+  symlinkSync(outside, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  writeFileSync(sums, sumTable + digest + '  components/coremail/runtime/asset.bin\n');
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+  rmSync(linked);
+  writeFileSync(sums, sumTable);
+
+  rmSync(asset);
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+  rmSync(fixture.component, { recursive: true });
+  checkFailure('COMPONENT_LAYOUT_INVALID');
+
+  writeEmployeeCoremail(fixture);
+  const repaired = runEmployeeCli(fixture);
+  assert.equal(repaired.status, 'already-installed');
+  assert.equal(repaired.coremailRuntime.status, 'passed');
 });
 
 test('包内员工 CLI 拒绝组件目录链接和非普通清单文件', async (t) => {
