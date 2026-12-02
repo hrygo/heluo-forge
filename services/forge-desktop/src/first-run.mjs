@@ -354,10 +354,10 @@ export function confirmProfileBackup(profileDir) {
   if (typeof profileDir !== 'string' || profileDir === '') return;
   try {
     const record = readBackupRecord(profileDir);
-    if (record === null) return;
+    if (record === null || record.startupConfirmed) return;
     const keepPath = join(dirname(profileDir), record.archive);
     if (!existsSync(keepPath)) return;
-    if (!record.startupConfirmed) writeBackupRecord(profileDir, { ...record, startupConfirmed: true });
+    writeBackupRecord(profileDir, { ...record, startupConfirmed: true });
     pruneManagedBackups({ profileDir, keepPath });
   } catch {
     // A missing or unreadable recovery record cannot justify deleting an archive.
