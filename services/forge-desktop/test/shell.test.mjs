@@ -69,7 +69,7 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, statusLoad, workAreaSize } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -125,6 +125,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       const pending = typeof workspaceLoad === 'function' ? workspaceLoad() : workspaceLoad;
       if (pending) return pending;
       this.currentUrl = url;
+      this.emit('did-navigate', {}, url, workspaceStatus());
       this.emit('did-finish-load');
       return Promise.resolve();
     }
@@ -1840,7 +1841,7 @@ test('a matching marker still initializes a missing profile from the resolved ch
   assert.equal(readFirstRunMarker(markerPath).dshVersion, dshVersion);
 });
 
-test('profile upgrade keeps fallback copies until the retried workspace finishes loading', async (t) => {
+test('profile upgrade keeps fallback copies through connection and HTTP errors until the workspace loads', async (t) => {
   const root = temp(t);
   const profiles = join(root, 'profiles');
   const profileDir = join(profiles, 'heluo-desktop');
@@ -1856,7 +1857,10 @@ test('profile upgrade keeps fallback copies until the retried workspace finishes
   let loads = 0;
   const fx = world(t, {
     assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir, dshVersion: '0.2.2-rc.5',
-    electron: { workspaceLoad: () => (++loads === 1 ? firstLoad.promise : undefined) },
+    electron: {
+      workspaceLoad: () => (++loads === 1 ? firstLoad.promise : undefined),
+      workspaceStatus: () => loads === 2 ? 503 : 200,
+    },
     installer: async () => {
       mkdirSync(profileDir, { recursive: true });
       return { code: 0, result: { ok: true } };
@@ -1875,15 +1879,28 @@ test('profile upgrade keeps fallback copies until the retried workspace finishes
   assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
   assert.equal(backups().length, 2);
 
-  const { path, query } = page.fileLoads.at(-1);
-  const statusUrl = pathToFileURL(resolve(path));
-  statusUrl.search = new URLSearchParams(query).toString();
-  statusUrl.hash = '#heluo-retry';
-  page.own['did-navigate-in-page']({}, statusUrl.href, true);
-  await tick();
+  async function retryFromStatus() {
+    const { path, query } = page.fileLoads.at(-1);
+    const statusUrl = pathToFileURL(resolve(path));
+    statusUrl.search = new URLSearchParams(query).toString();
+    statusUrl.hash = '#heluo-retry';
+    page.own['did-navigate-in-page']({}, statusUrl.href, true);
+    await tick();
+  }
+
+  await retryFromStatus();
   assert.equal(loads, 2);
+  assert.equal(backups().length, 2, 'loading a same-origin 503 page must not rotate the backups');
+  const backupStatePath = `${profileDir}.backup.json`;
+  assert.equal(JSON.parse(readFileSync(backupStatePath, 'utf8')).startupConfirmed, false);
+  assert.equal(page.fileLoads.at(-1).query.code, 'WORKSPACE_HTTP_ERROR');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+
+  await retryFromStatus();
+  assert.equal(loads, 3);
   assert.equal(backups().length, 1);
   assert.equal(readFileSync(join(profiles, backups()[0], 'old-profile.txt'), 'utf8'), 'original configuration');
+  assert.equal(JSON.parse(readFileSync(backupStatePath, 'utf8')).startupConfirmed, true);
 });
 
 test('the packaged startup and recovery page uses the employee product name', () => {
@@ -1920,6 +1937,7 @@ test('a status load replaced by the workspace cannot show it before it finishes 
     assert.equal(window.visible, false, 'only the current navigation gets to show the window');
     assert.equal(window.page.webContents.focusCount, undefined);
     window.page.webContents.currentUrl = LAUNCH;
+    window.page.webContents.emit('did-navigate', {}, LAUNCH, 200);
     workspace.resolve();
     await tick();
     assert.equal(window.visible, true);

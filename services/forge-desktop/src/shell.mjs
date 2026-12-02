@@ -35,6 +35,7 @@ const RETRYABLE_WORKSPACE_CODES = new Set([
   'SPAWN_FAILED',
   'LAUNCH_URL_INVALID',
   'LAUNCH_URL_REJECTED',
+  'WORKSPACE_HTTP_ERROR',
 ]);
 const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_REFUSED',
@@ -63,6 +64,7 @@ const GUIDANCE = Object.freeze({
   EXITED: '本机服务已经退出。重新启动应用可以再次进入工作区。',
   LAUNCH_URL_INVALID: '本机服务宣告的地址无法识别。请重新安装应用。',
   LAUNCH_URL_REJECTED: '本机服务宣告的地址不在允许的范围内。请重新安装应用。',
+  WORKSPACE_HTTP_ERROR: '本机工作台页面暂时不可用。请点击「重新检查并启动」重试。',
   STOPPED: '本机服务在就绪前被停止。请重新启动应用。',
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
@@ -367,20 +369,29 @@ export function startShell(electron, options) {
     const { webContents } = context.content;
     const isWorkspace = (url) => classifyTarget(url, { origin: launch.origin }) === 'load';
     let observing = true;
+    let responseCode = null;
 
     function stopObserving() {
       if (!observing) return false;
       observing = false;
+      webContents.removeListener('did-navigate', navigated);
       webContents.removeListener('did-finish-load', loaded);
       webContents.removeListener('did-fail-load', navigationFailed);
       webContents.removeListener('destroyed', stopObserving);
       return true;
     }
 
+    function navigated(_event, url, status) {
+      responseCode = isWorkspace(url) && Number.isInteger(status) ? status : null;
+    }
+
     function loaded() {
-      if (!observing || !isWorkspace(webContents.getURL())) return;
-      stopObserving();
-      if (context.quitting) return;
+      if (responseCode === null || !isWorkspace(webContents.getURL()) || !stopObserving() || context.quitting) return;
+      // Chromium can finish loading an HTTP error document on the same origin.
+      if (responseCode < 200 || responseCode >= 300) {
+        void handleWorkspaceStartFailure({ code: 'WORKSPACE_HTTP_ERROR', message: `HTTP ${responseCode}` });
+        return;
+      }
       present();
       afterLoad();
     }
@@ -402,6 +413,7 @@ export function startShell(electron, options) {
       if (isMainFrame && code !== 'ERR_ABORTED' && isWorkspace(url)) failed({ code });
     }
 
+    webContents.on('did-navigate', navigated);
     webContents.on('did-finish-load', loaded);
     webContents.on('did-fail-load', navigationFailed);
     webContents.on('destroyed', stopObserving);
