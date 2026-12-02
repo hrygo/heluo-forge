@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import iamManifest from '../../packages/forge-iam/package.json' with { type: 'json' };
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 import { createIamService } from '../../packages/forge-iam/test/support/trusted-service.mjs';
 import { createAtomicGatewayFixture } from '../../packages/forge-iam/test/support/atomic-gateway.mjs';
@@ -29,12 +30,31 @@ const ctx = new Context();
 const llmFiber = ctx.plugin(LlmRuntime); await llmFiber.await();
 let lists = 0; let chats = 0;
 const key = 'synthetic-probe-only';
+let directoryHeaders;
+const inferenceHeaders = [];
+function captureHeaders(req) {
+  const { headers } = req;
+  return {
+    method: req.method,
+    path: req.url,
+    httpVersion: req.httpVersion,
+    names: Object.keys(headers).sort(),
+    heluoVersion: headers['x-heluo-client'],
+    userAgent: headers['user-agent'],
+    accept: headers.accept,
+    acceptEncoding: headers['accept-encoding'],
+    consumerType: headers['x-consumer-type'],
+    compact: headers['x-deepseek-harness-compact'],
+  };
+}
 const gateway = createServer(async (req, res) => {
   if (req.headers.authorization !== `Bearer ${key}`) { res.writeHead(401).end(); return; }
-  if (req.url === '/v1/models') {
+  if (req.method === 'GET' && req.url === '/v1/models') {
+    directoryHeaders ??= captureHeaders(req);
     lists++; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ object: 'list', data: [{ id: 'synthetic-chat', object: 'model' }] })); return;
   }
-  if (req.url === '/v1/chat/completions') {
+  if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+    if (inferenceHeaders.length < 3) inferenceHeaders.push(captureHeaders(req));
     chats++; for await (const _chunk of req) { /* drain only synthetic content */ }
     res.setHeader('content-type', 'text/event-stream');
     res.end(`data: ${JSON.stringify({ id: 'synthetic', object: 'chat.completion.chunk', model: 'synthetic-chat', choices: [{ index: 0, delta: { content: '模拟对话成功' }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: 'synthetic', object: 'chat.completion.chunk', model: 'synthetic-chat', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`); return;
@@ -73,7 +93,8 @@ try {
   assert.equal((await ctx.llm.listModels('enterprise'))[0].id, 'synthetic-chat');
   const forbidden = await collect(ctx.llm.stream({ ...request, provider: 'standalone' }));
   assert.equal(forbidden.at(-1).reason.failure.code, 'ENTERPRISE_MODEL_NOT_ALLOWED'); assert.equal(standaloneCalls, 0);
-  const reply = await collect(ctx.llm.stream(request));
+  const sessionRequest = { ...request, sessionId: 'synthetic-session' };
+  const reply = await collect(ctx.llm.stream(sessionRequest));
   assert.equal(reply.filter(item => item.type === 'text-delta').map(item => item.text).join(''), '模拟对话成功');
   assert.equal(reply.at(-1).reason.kind, 'stop'); assert.equal(chats, 1);
   const preparedBeforeRefresh = await ctx.llm.prepareCall({ provider: request.provider, model: request.model });
@@ -82,7 +103,7 @@ try {
   assert.equal(chats, 2);
   await runtime.refresh();
   assert.equal(mock.counts.refresh, 1);
-  assert.equal((await collect(ctx.llm.stream(request))).at(-1).reason.kind, 'stop'); assert.equal(chats, 3);
+  assert.equal((await collect(ctx.llm.stream({ ...sessionRequest, purpose: 'compaction' }))).at(-1).reason.kind, 'stop'); assert.equal(chats, 3);
   await assert.rejects(iam.updateManualModel({ action: 'add', id: '   ' }), { code: 'IAM_MANUAL_MODEL_INVALID' });
   await iam.updateManualModel({ action: 'add', id: 'synthetic-manual-chat' });
   assert.equal((await collect(ctx.llm.stream({ ...request, model: 'synthetic-manual-chat' }))).at(-1).reason.failure.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
@@ -108,9 +129,30 @@ try {
   assert.equal(denial.at(-1).reason.failure.code, 'IAM_LOGIN_REQUIRED');
   assert.match(denial.at(-1).reason.failure.message, /重新登录/);
   assert.equal(chats, 4); assert.equal(lists, before);
+  const inferenceOnly = ['x-iam-token', 'x-consumer-type', 'x-deepseek-harness-user-id'];
+  const session = 'x-deepseek-harness-session-id';
+  const compact = 'x-deepseek-harness-compact';
+  const samples = [
+    ['directory', directoryHeaders, []],
+    ['conversation', inferenceHeaders[0], [...inferenceOnly, session]],
+    ['conversationWithoutSession', inferenceHeaders[1], inferenceOnly],
+    ['compaction', inferenceHeaders[2], [...inferenceOnly, session, compact]],
+  ];
+  const requestHeaders = Object.fromEntries(samples.map(([scenario, sample, expected]) => {
+    assert.ok(sample, scenario);
+    assert.equal(sample.heluoVersion, iamManifest.version, scenario);
+    assert.match(sample.userAgent, /^deepseek-harness\//u, scenario);
+    assert.equal(sample.accept, 'application/json', scenario);
+    assert.equal(sample.consumerType, expected.includes('x-consumer-type') ? 'personal' : undefined, scenario);
+    assert.equal(sample.compact, expected.includes(compact) ? '1' : undefined, scenario);
+    assert.deepEqual([...inferenceOnly, session, compact].filter(name => sample.names.includes(name)), expected, scenario);
+    assert.ok(['x-dsh-auth-token', 'x-api-key'].every(name => !sample.names.includes(name)), scenario);
+    return [scenario, sample];
+  }));
   console.log(JSON.stringify({ ok: true, host: 'installed Cordis + LLM + PiAiAdapter',
     scope: 'mock IAM and gateway; synthetic in-memory storage; no enterprise authorization claim',
-    login: 'passed', standardModels: 'passed', manualModels: 'passed', conversation: 'passed', refresh: 'passed', logout: 'passed', callsAfterLogout: 0 }));
+    login: 'passed', standardModels: 'passed', manualModels: 'passed', conversation: 'passed', refresh: 'passed', logout: 'passed', callsAfterLogout: 0,
+    requestHeaders }));
 } finally {
   await managedFiber?.dispose(); await runtime?.dispose(); offStandalone(); await iam.dispose(); await llmFiber.dispose();
   await mock.close(); gateway.closeAllConnections(); await new Promise(resolve => gateway.close(resolve));

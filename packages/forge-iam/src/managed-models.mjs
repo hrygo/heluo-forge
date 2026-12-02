@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
+import iamManifest from '../package.json' with { type: 'json' };
 import { IamError, IAM_GATEWAY_URL_INVALID_MESSAGE } from './errors.mjs';
 import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
 import {
@@ -59,29 +63,64 @@ export {
   pickDefaultModel,
 };
 
-/**
- * Enterprise admission marker sent on every gateway request. Fixed, exact-match
- * value: it names the client generation, not the product version, so an upgrade
- * never forces a gateway rule change.
- */
-export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
+const RELEASE_SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+
+function requireReleaseVersion(version, manifestPath) {
+  const parsed = typeof version === 'string' ? RELEASE_SEMVER.exec(version) : null;
+  const zeroPaddedPrerelease = parsed?.[1]?.split('.').some(identifier => /^0\d+$/u.test(identifier));
+  if (!parsed || parsed[0] !== version || zeroPaddedPrerelease) {
+    throw new Error(`Invalid Heluo release version in ${manifestPath}`);
+  }
+  return version;
+}
+
+function enclosingPackage(directory) {
+  const parent = dirname(directory);
+  const modules = basename(parent).startsWith('@') ? dirname(parent) : parent;
+  return basename(modules) === 'node_modules' ? dirname(modules) : undefined;
+}
+
+function clientReleaseVersion() {
+  const iamManifestPath = fileURLToPath(new URL('../package.json', import.meta.url));
+  // The private version lives in the enclosing release manifest. Walk the
+  // installed dependency chain so an intermediate package cannot hide it.
+  for (let owner = enclosingPackage(dirname(iamManifestPath)); owner !== undefined; owner = enclosingPackage(owner)) {
+    const manifestPath = join(owner, 'package.json');
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/u, ''));
+    } catch (cause) {
+      // The canonical installation path identifies the expected package when
+      // its manifest is unavailable. Readable manifests identify their owner.
+      const enterpriseInstall = basename(owner) === 'forge-enterprise' && basename(dirname(owner)) === '@heluo';
+      // A standalone dependency can live under an application whose manifest
+      // is missing, unreadable or malformed. An installed enterprise bundle
+      // needs its own manifest to report the correct release.
+      const unavailable = ['ENOENT', 'EACCES', 'EPERM'].includes(cause.code);
+      if (!enterpriseInstall && (unavailable || cause instanceof SyntaxError)) continue;
+      throw new Error(`Cannot read Heluo release manifest ${manifestPath}`, { cause });
+    }
+    if (manifest?.name !== '@heluo/forge-enterprise') continue;
+    return requireReleaseVersion(manifest.version, manifestPath);
+  }
+  return requireReleaseVersion(iamManifest.version, iamManifestPath);
+}
+
+let cachedClientReleaseVersion;
 
 /**
- * Keep the native request-header design and fill its values the enterprise way.
- * The header names, triggers and semantics are the host's (session id only when
- * the caller has one, compact only for compaction); only the admission marker
- * and the user identity are enterprise-owned. Always returns a `Headers` so the
- * pi-ai adapter can append attribution headers to it. Values the transport
- * cannot send are omitted deliberately; a missing audit field never fails the
- * model call. Callers that accept host-prefilled headers must also run
- * stripIdentityHeaders: this function owns the fixed enterprise fields, not
- * Authorization or configured IAM header names.
+ * Set the Heluo release version and populate the host's audit headers for the
+ * current request. Session and compaction headers follow their native triggers.
+ * Unusable audit values are omitted. Returns a `Headers` so the pi-ai adapter
+ * can append attribution. Callers accepting host-prefilled credentials also
+ * run stripIdentityHeaders to clear Authorization and configured IAM headers.
  * @param {Headers | Record<string, string> | undefined} headers
  * @param {{ sessionId?: unknown, purpose?: unknown } | undefined} request
  * @param {string | undefined} userId IAM subject for audit only; omitted when absent.
  * @returns {Headers}
  */
 export function applyEnterpriseHeaders(headers, request, userId) {
+  const version = cachedClientReleaseVersion ??= clientReleaseVersion();
   const outgoing = normalizeHeaders(headers) ?? new Headers();
   // The host hook may pre-fill native fields for another request; delete them
   // first so a request without a session, compaction or identity never carries
@@ -92,7 +131,7 @@ export function applyEnterpriseHeaders(headers, request, userId) {
   outgoing.delete(COMPACT_HEADER);
   outgoing.delete(USER_HEADER);
   for (const name of LEGACY_AUTH_HEADERS) outgoing.delete(name);
-  outgoing.set(CLIENT_HEADER, CLIENT_IDENTIFIER);
+  outgoing.set(CLIENT_HEADER, version);
   const sessionId = sessionHeaderValue(request?.sessionId);
   if (sessionId !== undefined) outgoing.set(SESSION_HEADER, sessionId);
   if (request?.purpose === 'compaction') outgoing.set(COMPACT_HEADER, '1');
@@ -104,8 +143,8 @@ export function applyEnterpriseHeaders(headers, request, userId) {
 /**
  * Remove every host-prefilled identity header before the transport writes its
  * own. Covers Authorization, native DeepSeek credentials and the default or
- * configured IAM/consumer names; applyEnterpriseHeaders separately owns the
- * fixed enterprise fields. Both paths intentionally compose them.
+ * configured IAM/consumer names. applyEnterpriseHeaders sets the release and
+ * audit headers. Both paths intentionally compose them.
  */
 function stripIdentityHeaders(headers, config) {
   for (const name of LEGACY_AUTH_HEADERS) headers.delete(name);
@@ -1342,9 +1381,9 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       let directory;
       try {
         // The gateway contract scopes the second factor to inference requests;
-        // the catalogue still carries the admission marker, and no IAM identity
-        // header (issue #198).
-        // Normalise through Headers: the marker is set case-insensitively once,
+        // the catalogue carries the release version and omits IAM identity
+        // headers (issue #198).
+        // Normalise through Headers so the release header is set case-insensitively once,
         // host-prefilled session/identity fields are removed, and `discover`
         // still receives the plain record it spreads.
         const rawHeaders = await requestHeaders();

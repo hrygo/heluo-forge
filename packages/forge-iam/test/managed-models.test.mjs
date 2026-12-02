@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import iamManifest from '../package.json' with { type: 'json' };
 import { IamError } from '../src/errors.mjs';
 import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, validateManagedModels } from '../src/managed-models.mjs';
 import { createModelFailureLogger } from '../src/model-failure-log.mjs';
@@ -1645,7 +1646,7 @@ test('catalogue requests keep host attribution headers and add only the admissio
   // gateway request (issue #557).
   assert.equal(capturedInit.headers['user-agent'], 'deepseek-harness/1.2.3');
   assert.equal(capturedInit.headers['x-trace'], 'one');
-  assert.equal(capturedInit.headers['x-heluo-client'], 'heluo-forge-dsh/1');
+  assert.equal(capturedInit.headers['x-heluo-client'], iamManifest.version);
   assert.equal(capturedInit.headers['x-heluo-client'].includes(','), false);
   assert.equal(capturedInit.headers['X-Heluo-Client'], undefined);
   const wire = new Headers(capturedInit.headers);
@@ -1733,7 +1734,7 @@ test('the runtime forwards the attachment service and header hook to the adapter
   await plain.runtime.ready;
   assert.equal('resolveAttachments' in received.at(-1), false);
   const headers = new Headers(received.at(-1).prepareHeaders({ sessionId: 'session-1' }, {}));
-  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(headers.get('x-heluo-client'), iamManifest.version);
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
 });
@@ -1767,7 +1768,7 @@ test('inference requests merge the enterprise header set after the host hook (is
   const prepare = received.at(-1).prepareHeaders;
   const headers = new Headers(prepare({ sessionId: 'session-1', purpose: 'compaction' }, new Headers()));
   assert.equal(headers.get('x-host-hook'), 'one');
-  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(headers.get('x-heluo-client'), iamManifest.version);
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-compact'), '1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
@@ -1781,7 +1782,7 @@ test('inference requests merge the enterprise header set after the host hook (is
   f.change({ state: 'signed-out', principal: null });
   const signedOut = new Headers(prepare({ sessionId: 'session-1' }, new Headers()));
   assert.equal(signedOut.get('x-deepseek-harness-user-id'), null);
-  assert.equal(signedOut.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(signedOut.get('x-heluo-client'), iamManifest.version);
   // DeepSeek-native credentials never ride the enterprise channel.
   for (const headers of [ordinary, signedOut]) {
     assert.equal(headers.get('x-dsh-auth-token'), null);
@@ -1838,7 +1839,7 @@ test('a failing IAM view omits the user header and records a diagnostic (issue #
   received.at(-1).prepareHeaders({}, new Headers());
   f.iam.getView = view;
   assert.equal(headers.get('x-deepseek-harness-user-id'), null);
-  assert.equal(headers.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(headers.get('x-heluo-client'), iamManifest.version);
   assert.deepEqual(logs.at(-1), ['ENTERPRISE_IDENTITY_RESOLVE_FAILED', 'ENTERPRISE_IDENTITY_FAULT']);
   assert.equal(logs.filter(([detail]) => detail === 'ENTERPRISE_IDENTITY_RESOLVE_FAILED').length, 1);
   f.change({ state: 'signed-out', principal: null });

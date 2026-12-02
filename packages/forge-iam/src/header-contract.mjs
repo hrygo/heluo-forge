@@ -4,7 +4,10 @@
  * header name from drifting between the three call sites.
  */
 
-/** Enterprise admission marker; fixed, exact-match value. */
+/**
+ * Enterprise admission header carrying the exact Heluo release version.
+ * Exact-match deployments register each active release's header value.
+ */
 export const CLIENT_HEADER = 'x-heluo-client';
 export const SESSION_HEADER = 'x-deepseek-harness-session-id';
 export const COMPACT_HEADER = 'x-deepseek-harness-compact';
