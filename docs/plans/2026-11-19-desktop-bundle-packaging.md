@@ -28,18 +28,18 @@
 
 ## 1. 目标与范围
 
-将「自建 Electron 壳 + 内嵌官方锁定版 dsh 运行时，企业插件与企业配置经首启装载」落地为 Windows x64、macOS arm64 与银河麒麟双架构的全平台桌面安装包，全部以河洛苍螭品牌呈现企业交付体验，并保持现行安全边界。
+将「自建 Electron 壳 + 内嵌官方锁定版 dsh 运行时，企业插件与企业配置经首启装载」落地为 Windows x64、macOS arm64 与银河麒麟双架构的全平台桌面安装包，公开展示使用小原办公产品名和主图标，并保持现行安全边界。
 
 | 分发目标 | 包形态 | 内容 | 状态 |
 |---|---|---|---|
-| Windows x64 | 自建壳 NSIS 安装包与解压即用的 zip（§4.3） | 自有代码 Electron 壳（本体完整河洛品牌：名称「河洛 Forge 企业版」+ 苍螭主标识）内嵌锁定版 dsh 运行时、预编译原生依赖与内置运行时（Python 与 Office 库、Node、pnpm），加载本机 `dsh --profile heluo-desktop`（仅绑定 `127.0.0.1` 的固定端口 30810）；企业插件与配置由随包企业资产在首启时装载；GitHub Actions 构建 | CI 草稿已接入；VM 与实机未验收 |
+| Windows x64 | 自建壳 NSIS 安装包与解压即用的 zip（§4.3） | 小原办公 Electron 壳内嵌锁定版 dsh 运行时、预编译原生依赖与内置运行时（Python 与 Office 库、Node、pnpm），加载本机 `dsh --profile heluo-desktop`（仅绑定 `127.0.0.1` 的固定端口 30810）；企业插件与配置由随包企业资产在首启时装载；GitHub Actions 构建 | CI 草稿已接入；VM 与实机未验收 |
 | macOS arm64 | 自建壳 dmg / zip | Apple Silicon 安装包与首开引导（Gatekeeper 未签名首开路径按实测记录）；GitHub Actions 构建 | CI 草稿已接入，目标机验收待完成 |
 | 银河麒麟 aarch64 / x86_64 | 自建壳 deb | 同一壳工程的麒麟双架构产物（deb 元数据、内部软件源双路径）；GitHub Actions 构建 | 脚本支持 `--arch`；CI 与实机未验收 |
 
 品牌定制采用两个层级（壳本体在全平台均为自有产物）：
 
-- **插件级外观**：实现 [forge-brand](<../design/plugins/forge-brand.md>)，经宿主品牌 seam 覆盖应用内标题栏 / 关于页显示名、Logo、主色调、默认主题与页脚；`productName` 为「河洛」；品牌缺失回退上游默认，不隐藏安全提示、审批与审计入口。
-- **自有产物的完整品牌**：三平台桌面壳本体（应用名称与图标）、安装器 / dmg / deb 元数据与全部外层交付材料，统一以「河洛 Forge 企业版」呈现，使用河洛苍螭资产。
+- **插件级外观**：实现 [forge-brand](<../design/plugins/forge-brand.md>)，经宿主品牌 seam 覆盖应用内标题栏 / 关于页显示名、Logo、主色调、默认主题与页脚；中文产品名为「小原办公」，英文产品名为「XiaoYuan Work」；品牌缺失回退上游默认，不隐藏安全提示、审批与审计入口。
+- **自有产物的完整品牌**：三平台桌面壳、安装器展示字段与员工安装材料使用小原办公产品名和主图标。原生 NSIS 向导页眉取 `productName`，物理制品名称按 §1.1 保留。
 
 范围边界：
 
@@ -55,7 +55,7 @@
 
 ### 1.1 应用标识
 
-以下标识写入中性制品，首个安装包发布后不可更改：
+标识和展示字段写入中性制品。安装身份与物理制品名称在首个安装包发布后保持固定，展示字段按产品命名维护。
 
 | 项 | 值 | 用途 |
 |---|---|---|
@@ -64,7 +64,7 @@
 | `productName` | `Heluo Forge Enterprise` | 可执行文件、安装目录与 app bundle 名；使用 ASCII，避免原生模块与 Python 的非 ASCII 路径问题 |
 | 可执行文件名 / deb 包名 | `heluo-forge-enterprise` | Linux 可执行文件、包名与 `StartupWMClass` |
 | 安装包文件名 | `heluo-forge-enterprise-<version>-<arch>.<ext>` | Release 与员工包内的安装包命名 |
-| 显示名 | 河洛 Forge 企业版 | 快捷方式、开始菜单、desktop entry 与关于页 |
+| 显示名 | 小原办公（`displayName`）、XiaoYuan Work（`displayNameEn`） | 中文名用于 Windows 快捷方式及安装列表、Linux desktop entry。macOS Finder 按语言选用名称 |
 
 ## 2. 现状与上游参考依据
 
@@ -197,16 +197,16 @@
 ### 4.2 P1 统一构建与品牌定制（GB）
 
 1. **forge-brand 包实现**：按[品牌与外观详细设计](<../design/plugins/forge-brand.md>)与仓库准入流程（设计已登记 → 准入核验 → 清单与测试 → 编码）实现 `@heluo/forge-brand`：配置 bundle + 本地品牌资源，`private: true`，声明 `engines.dsh`，配套正反向测试（配置校验、对比度回退、缺失回退、外链拒绝）；G0 取得的 token 清单回写设计第 5 节。
-2. **品牌资源随包**：外层图标与壳图标用彩色主标 `app-icon`（`sizes/` 已有 16–1024px 标准切图），应用内 Logo 用图文组合 `wordmark-color`；内置副本与源文件保持逐字节一致并过 package-shape 测试；不使用外链资源；深浅色模式对比度按 forge-brand 设计校验。
-3. **外层品牌资产维护**：外层 `.ico`、`.icns` 与 8 档 PNG 切图在仓内预派生并登记进品牌 `manifest.json`（SHA-256 校验闭环），构建阶段直接校验并消费仓内资产，不再要求在 CI 中动态派生；`scripts/derive-brand-icons.mjs` 保留用于品牌源图变更时在本地重建并更新 manifest。
-4. **外层品牌规范**：外层安装器名称、快捷方式名称与图标、zip / `INSTALL.md`、deb 元数据统一以「河洛 Forge 企业版」呈现并沿用河洛苍螭资产规范。
+2. **品牌资源随包**：外层图标与壳图标使用小原办公主图标（`sizes/` 内含 16–1024px 切图），应用内 Logo 使用对应字标和产品主图标；内置副本与源文件保持逐字节一致并过 package-shape 测试；不使用外链资源；深浅色模式对比度按 forge-brand 设计校验。
+3. **外层品牌资产维护**：8 档 PNG 切图登记于品牌 `manifest.json`。员工包和桌面构建校验其字节长度、SHA-256 与尺寸，再以 `scripts/derive-brand-icons.mjs` 的纯 Node 实现生成 `.ico` 和 `.icns`。
+4. **外层品牌规范**：可配置的应用显示名、快捷方式、安装列表、应用图标及员工 `INSTALL.md` 使用小原办公品牌，平台制品文件名与升级标识遵循 §1.1。
 5. **统一构建流水线**：按 §4.0 改造清单完成 `release-bundle` 的统一构建与草稿 Release 上传，作为后续各阶段的构建入口。
 
 **实施记录（2026-11-23，代码先行、验证后置）**：
 
 - 第 5 项对应 §4.0 改造清单第 1–5、7 项已实现：`.github/workflows/release-bundle.yml`、`scripts/build-employee-package.mjs`、`scripts/upload-draft-release.mjs`、`scripts/lib/release-config.mjs`（配置键清单，检查器与构建脚本共用）、`scripts/lib/repo-rules.mjs` 的窄例外，以及 `tests/check-repo.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/upload-draft-release.test.mjs` 三份用例。离线证据：用例 45 项通过，18 个规则变异全部被对应用例杀死，全量离线检查通过；真实链路本机冒烟一次通过（合成配置、隔离目录）。2026-11-24：第 6 项完成——`release-bundle` 环境建立（部署分支限定 tag `v*`，经负责人裁决不设必需评审人）、两个仓库变量（`HELUO_PUBLIC_LICENSE=UNLICENSED`、`HELUO_WITH_ENGINEERING=true`）与企业配置 Environment Secrets（12 键；显式撤销端点经负责人裁决暂缺，退出撤销降级）录入完毕；首次推 tag `v0.1.0` 远端实测：环境进入、Secrets 读取、员工包构建与自检、草稿创建全部通过，资产上传因流式请求体不携带 Content-Length 被上传端点拒绝（HTTP 400 Bad Content-Length），同日修复为缓冲请求体并补回归用例（未修版本已验证失败），端到端资产交付经 `v0.1.1` 重跑核验通过（run 45377289045；员工包资产 988254 字节挂载草稿 Release，摘要独立复算一致，草稿保持待人工发布）。
 - 壳工程的设计先行部分已完成：[桌面壳详细设计](<../design/services/desktop-shell.md>)（CORP-DSH-DESIGN-025）已登记设计索引；`services/forge-desktop/` 实现了不依赖 Electron 的判断模块（进程状态机、launch URL 解析与回环校验、导航与权限判定、登录 shell 环境合并、企业资产校验与首启、关窗与退出判定）和以注入接口装配的 `shell.mjs`。离线证据：47 项用例与 3 项构建—壳契约用例通过，24 个规则变异全部被对应用例杀死。壳已建 `package.json`（暂不声明依赖，锁文件只登记工作区成员）并标「状态：可用」，未接 Electron 运行，未打包。2026-11-24 按代码评审修正壳的七处问题（摘要来源不一致、符号链接逃逸、跨块解码、重复扫描、重定向处置、输出上限、错误码文案），并写明员工包的信任模型；新用例已在未修代码的隔离副本上确认会失败。
-- 第 3 项（外层品牌资产派生）的脚本已具备：`scripts/derive-brand-icons.mjs` 从品牌源文件派生 Windows `.ico`、macOS `.icns` 与缺失的小尺寸切图，输入按品牌 `manifest.json` 的 SHA-256 闭环校验，派生产物另记 `derivation-manifest.json`，不改写源文件；栅格化依次尝试 `rsvg-convert` 与 `sips`，两者皆无且缺尺寸时以 `MISSING_RASTERIZER` 失败。离线证据：`tests/derive-brand-icons.test.mjs` 10 项通过；对仓库真实品牌资产的本机冒烟一次通过（`file` 识别出 6 条目的 ICO 与 ICNS，源文件零改动）。2026-11-24 资产闭环（issue #459）：`sizes/app-icon-{16,32,48,64}.png` 以 sips 派生入库，`icons/app-icon.{ico,icns}` 构建入库，六件产物全部登记 `manifest.json`（V2.1.5，261 条）；此后 8 档切图齐备，重建免栅格化器（`none-needed`），新增真实套件用例断言纯 Node 重建与入库 ico/icns 逐字节一致、任一档源图变动即偏离（判据会失败）。后续主路径已确定为直接校验并消费仓内已登记的 `.ico`/`.icns`（`build-desktop-installer.mjs`），不再要求接入 CI 动态派生。
+- 第 3 项（外层品牌资产派生）的脚本已具备：`scripts/derive-brand-icons.mjs` 从品牌源文件派生 Windows `.ico`、macOS `.icns` 与缺失的小尺寸切图，输入按品牌 `manifest.json` 的 SHA-256 闭环校验，派生产物另记 `derivation-manifest.json`，不改写源文件；栅格化依次尝试 `rsvg-convert` 与 `sips`，两者皆无且缺尺寸时以 `MISSING_RASTERIZER` 失败。离线证据：`tests/derive-brand-icons.test.mjs` 10 项通过；对仓库真实品牌资产的本机冒烟一次通过（`file` 识别出 6 条目的 ICO 与 ICNS，源文件零改动）。2026-11-24 资产闭环（issue #459）：`sizes/app-icon-{16,32,48,64}.png` 以 sips 派生入库，`icons/app-icon.{ico,icns}` 构建入库，六件产物全部登记 `manifest.json`（V2.1.5，261 条）；此后 8 档切图齐备，重建免栅格化器（`none-needed`），新增真实套件用例断言纯 Node 重建与入库 ico/icns 逐字节一致、任一档源图变动即偏离（判据会失败）。当时的打包路径直接消费仓内登记的 `.ico` / `.icns`。2026-12-02 员工包与桌面制品统一从已登记 PNG 生成平台容器，两条构建路径均通过离线逐字节核对。
 - 第 1、2 项（forge-brand 包、品牌资源随包）2026-11-24 已实现（issue #459）：`packages/forge-brand` 按设计六字段交付令牌校验与安全回退（对比度双底 ≥3:1、超长截断、外链与路径逃逸拒绝、缺失回退品牌默认），`apply` 经 `ctx.provide('forge-brand')` 暴露；`icon.svg` 与 `assets/wordmark-color.svg` 和品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；16 项单元用例通过。`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认，公版保持配置中性。宿主 token 消费面与 Logo 双端解析路径经负责人裁决留 GB 双端实测（缺接缝按 `HOST_SEAM_UNAVAILABLE` 降级，不影响装载）。
 - 第 4 项（外层品牌规范）2026-11-24 已实现（issue #459）：员工包新增 `branding/` 目录——ico/icns、8 档 PNG 与 `wordmark-color.svg` 经品牌 manifest 逐件校验后复制（与源逐字节一致），并写入 `app-identity.json` 应用标识五元组（appId `com.heluo.forge.enterprise`、升级 GUID、productName、可执行名、显示名「河洛 Forge 企业版」）；`INSTALL.md` 标题与启动器文案统一品牌呈现（Windows 启动器用 ASCII `Heluo Forge Enterprise` 规避代码页风险）。品牌套件整体缺失时降级省略 `branding/`（GB 判据：不阻塞插件级品牌化），存在但登记不符则拒绝构建。员工包清单记录品牌材料来源（manifest 版本、身份五元组与文件名）。快捷方式创建与 deb 元数据落地属 P2 壳打包（electron-builder 消费 `branding/` 与身份真源），本项交付其全部品牌材料。
 
@@ -269,7 +269,7 @@
 ### 4.5 P4 麒麟双架构适配与打包（G4）
 
 1. **形态与落位**：全平台壳工程（P2 建立）的麒麟双架构平台层；不编译官方 `apps/desktop` 的 Linux 目标、不修改 DSH 源码，不构成 fork。平台层职责：deb 元数据与内部软件源（apt）双路径、`systemd --user` 自启动。
-2. **壳职责**：BrowserWindow 加载本机 `dsh --profile heluo-desktop`（仅绑定 `127.0.0.1`，固定端口 30810）；管理 dsh 子进程生命周期（启动、launch URL 与进程凭据读取、退出清理、端口冲突、单实例）；应用本体完整河洛品牌——名称「河洛 Forge 企业版」、图标用彩色主标 `app-icon` 的 `sizes/` 标准 PNG 切图；内嵌锁定版 dsh 运行时（原生依赖预编译，避免终端 `node-gyp rebuild`）。**2026-11-19 macOS 开发构建实测**（探针性质，麒麟目标机另证）：以 `ELECTRON_RUN_AS_NODE` 自承载运行随包内嵌的 dsh 可行；Electron 须精确钉 44.7.0（指纹白名单）；`dsh plugin` 经 pnpm 转发安装，GUI 进程须补 PATH；dsh web 默认自动拉起系统浏览器，壳内须传 `--no-open` 防双开；企业组合包 `plugin add` 后 `plugin list` 可见、web 服务仅回环监听、窗口正常渲染。
+2. **壳职责**：BrowserWindow 加载本机 `dsh --profile heluo-desktop`（仅绑定 `127.0.0.1`，固定端口 30810）；管理 dsh 子进程生命周期（启动、launch URL 与进程凭据读取、退出清理、端口冲突、单实例）；应用显示名为「小原办公」，使用 `sizes/` 内的主图标标准 PNG 切图；内嵌锁定版 dsh 运行时（原生依赖预编译，避免终端 `node-gyp rebuild`）。**2026-11-19 macOS 开发构建实测**（探针性质，麒麟目标机另证）：以 `ELECTRON_RUN_AS_NODE` 自承载运行随包内嵌的 dsh 可行；Electron 须精确钉 44.7.0（指纹白名单）；`dsh plugin` 经 pnpm 转发安装，GUI 进程须补 PATH；dsh web 默认自动拉起系统浏览器，壳内须传 `--no-open` 防双开；企业组合包 `plugin add` 后 `plugin list` 可见、web 服务仅回环监听、窗口正常渲染。
 3. **构建与分发**：麒麟 deb 经 Release 流水线（§4.0）由 GitHub Actions 构建 arm64 与 x86_64 产物；CI 产出中性制品（壳、预构建依赖、内置运行时、deb 骨架），麒麟员工包由同一流水线的统一构建产出（§4.0）；CI 遵循固定 Action SHA 与最小权限；ubuntu runner 产出的壳、内置运行时（Python 与 Office 库 wheel）与原生依赖和麒麟 V10 SP1 的 glibc / ABI 兼容性在目标机实测，不兼容时换老版本基础镜像 / 容器重试，仍败触发 web 兜底预案。企业内部软件源（apt）与文件交付双路径：apt 路径通过配套安装把 `enterprise-assets/` 落位到应用探测目录（不支持用户手动选包），并附静默安装参数文档。
 4. **验收**：银河麒麟 V10 SP1 aarch64 与 x86_64 实机：安装、自启动、首启企业配置、企业插件挂载、品牌外观（壳本体与应用内）、内置运行时、沙箱链 `bwrap → Landlock` 准入、凭据隔离、升级与回退（[#123](https://github.com/hrygo/heluo-forge/issues/123) 范围）。
 

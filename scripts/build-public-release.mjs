@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildBundle, writeBundleArtifacts } from './build-enterprise-bundle.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
-import { readBundleEntries } from './lib/bundle-archive.mjs';
+import { ARCHIVE_LIMITS, readBundleEntries } from './lib/bundle-archive.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
 import { IAM_VALIDATOR_MODULES, NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry } from './lib/private-bundle.mjs';
 import { NACOS_PACKAGING_GUIDE } from './lib/nacos-release.mjs';
@@ -30,6 +30,8 @@ export const PUBLIC_RELEASE_SCHEMA = 'heluo-public-release/1';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SHA256 = /^[0-9a-f]{64}$/u;
 const FORBIDDEN_SOURCE = /(^|\/)(\.env(\.|$)|\.npmrc$|id_rsa$|id_ed25519$|\.p12$|\.pfx$|\.key$|\.pem$)/u;
+// The locally built Git archive also includes documentation and artwork.
+const SOURCE_ARCHIVE_LIMITS = Object.freeze({ ...ARCHIVE_LIMITS, compressedBytes: 128 * 1024 * 1024 });
 
 const fail = (code, message, details) => {
   const error = new Error(`${code}: ${message}`);
@@ -181,7 +183,8 @@ export function createReleaseSource({ root, version, destination }) {
   const path = join(destination, name);
   const prefix = `heluo-forge-${version}/`;
   execFileSync('git', ['archive', '--format=tar.gz', `--prefix=${prefix}`, '-o', path, 'HEAD'], { cwd: root });
-  return { name, path, prefix, entries: readBundleEntries(path, { withContent: true, prefix }) };
+  const entries = readBundleEntries(path, { withContent: true, prefix, limits: SOURCE_ARCHIVE_LIMITS });
+  return { name, path, prefix, entries };
 }
 
 /**

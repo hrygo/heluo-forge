@@ -6,6 +6,10 @@
 
 **验证结果与限制**：本机合成测试不证明目标平台耐久提交、企业 IAM/UAG、真实授权或工具入口；未知 provider 不获写入信任，退出及远端撤销未知不报告成功。墓碑不等于物理删除；Client 走 interim route。
 
+**企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
+
+**首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。
+
 ## 多端与网关证据
 
 [issue #303](https://github.com/hrygo/heluo-forge/issues/303) 汇总插件已在 Windows、麒麟、UOS 与 macOS 多机真测；权限、重启、用户隔离和恢复等专项及其版本与证据仍待逐项整理，不能由多机汇总推定专项通过。网关地址、SSE 与错误处理的后续验证由 [issue #304](https://github.com/hrygo/heluo-forge/issues/304) 跟踪。
@@ -25,6 +29,7 @@
 | 机密认证基础与隔离服务 | [配置](<../../../packages/forge-iam/test/client-auth-config.test.mjs>)、[来源](<../../../packages/forge-iam/test/client-auth-source.test.mjs>)、[HTTP](<../../../packages/forge-iam/test/client-auth-transport.test.mjs>)及[格式/跨模式](<../../../packages/forge-iam/test/client-auth-record.test.mjs>)、[实际服务](<../../../packages/forge-iam/test/client-auth-service.test.mjs>)、[生命周期](<../../../packages/forge-iam/test/client-auth-lifecycle.test.mjs>)、[刷新](<../../../packages/forge-iam/test/client-auth-refresh.test.mjs>) | 受信来源驱动 Basic/Post 换票、刷新、撤销与 V2 恢复。V1/V2 与 `authContext` 分别绑定各自模式，来源或代际变化时拒绝旧操作，结果未知时保留状态。HTTPS Discovery 返回 HTTP 端点且部署未允许时，换票、刷新和回调清理均零凭据请求，刷新无 pending 写入。目标企业端点待联调 |
 | 管理 API 认证 | `routes` 测试 | 仅 Connection 同步返回 undefined 时放行；异常结果拒绝且 service 零调用 |
 | 会话同步与 provider 归属 | `provider-replacement-read`、`sync-provider-replacement` 测试 | 同步前后复查 provider，以本地采纳版本和身份快照保护结果；旧读取/错误不覆盖新会话或新确认的空状态，替换仅清本次仍持有的旧身份。`getView/getPrincipal` 只读缓存，不提供即时撤权检查 |
+| 首次向导续接与企业模型首选项 | [向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)、[模型路由](../../../packages/forge-iam/test/routes.test.mjs)、[模型运行时](../../../packages/forge-iam/test/managed-models.test.mjs) | 目录不可用、模型停用或持久化失败时可继续配置。2026-12-02 本机 Chrome 使用真实 React 和合成 Host 视图，验证直接进入第三步、明确保存失败后重选，以及写入回执丢失后核对到已保存的首选项并完成；已落盘的请求全过程只提交一次。首个请求未送达时，核对会关闭旧票据，重新选择只产生一次实际保存。完成后重载不再弹出向导。真实 IAM、网关对话与目标终端留待 PLAN-033 验收。 |
 | 刷新与重启恢复 | `dual-process-refresh`、`refresh-complete-validation`、`service-singleflight-regression` 测试 | pending/complete 协议依赖受信原子后端；内置 SQLite 组合已接入，本机离线验证不代表目标平台与企业联调通过 |
 | 后台续期与模型授权 | [renewal-lead](<../../../packages/forge-iam/test/renewal-lead.test.mjs>)、[model-transport-sqlite](<../../../packages/forge-iam/test/model-transport-sqlite.test.mjs>) | 验证提前 10 分钟排程、较早的令牌到期点和短寿命上限。真实 SQLite 与环回 HTTP 覆盖单、双 Host 的同一流续接、新请求单次发送、五秒截止、退出、网关撤权及双 Host 同时只换票一次。IAM 与网关响应使用合成数据 |
 | 会话到期与派发前续期 | [Host 期限与订阅](../../../packages/forge-iam/test/session-renewal-view.test.mjs)、[HTTP 和 SSE](../../../packages/forge-iam/test/routes.test.mjs)、[共享页面核验](../../../packages/forge-iam/test/client-shared-session-stream.test.mjs)、[调用回归](../../../packages/forge-iam/test/iam-call-recovery.test.mjs) | 受控 Host 和浏览器时钟覆盖取样与排程间的刷新截止、墙钟校准、迟到快照、限次核验、共享读取失败或在途时的旧目录响应及纯轮询。三条浏览器路由传递两种 Host 取样时间。旧目录以及取样下界早于订阅者截止的旧帧保留在途核验，含没有取样字段的旧帧。迟到的同期限回执保留计数，截止后的新取样可确认有效状态。调用回归运行本地 IAM 服务和原生适配器装配，使用模拟 IdP 和合成网关传输，覆盖直接与经 Host guard 的最后取票、确认未发送后在 SDK 错误回调及退避期间的到期。可续期时单次换票并用新令牌发送一笔 POST。最后取票前退出或替换登录时零换票、零派发。刷新耗尽、超时、取消或换 Key 时零新派发。POST 等待首个响应时到期会中止，保持单次派发和零换票。已有 HTTP 拒绝的调用保留原派发记录 |

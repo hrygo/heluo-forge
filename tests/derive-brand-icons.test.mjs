@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
+  ALL_PNG_SIZES,
   ICNS_ENTRIES,
   ICO_SIZES,
   IconError,
@@ -16,6 +17,7 @@ import {
   deriveAll,
   pngSize,
   readManifest,
+  readProductIcons,
   sha256Hex,
   verifyAsset,
 } from '../scripts/derive-brand-icons.mjs';
@@ -235,30 +237,51 @@ test('真实品牌套件：8 档 app-icon 切图全部入库，重建免栅格�
   );
 });
 
-test('真实品牌套件：入库的派生产物（小图/ico/icns）均登记 manifest 且摘要一致', () => {
-  const { byPath } = readManifest(BRAND_DIR);
-  for (const relPath of [
-    'sizes/app-icon-16.png',
-    'sizes/app-icon-32.png',
-    'sizes/app-icon-48.png',
-    'sizes/app-icon-64.png',
-    'icons/app-icon.ico',
-    'icons/app-icon.icns',
-  ]) {
-    verifyAsset(BRAND_DIR, byPath, relPath);
-  }
-});
-
-test('真实品牌套件：纯 Node 重建的 ico/icns 与入库副本逐字节一致', (t) => {
+test('真实品牌套件：产品图标由已登记 PNG 构成，并与 CLI 的重建结果逐字节一致', (t) => {
   const root = tempRoot(t);
   const output = join(root, 'out');
+  const { byPath } = readManifest(BRAND_DIR);
+  const { pngs, ico, icns } = readProductIcons(BRAND_DIR, byPath);
+  assert.deepEqual([...pngs.keys()], ALL_PNG_SIZES);
+  for (const [size, bytes] of pngs) {
+    assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, `sizes/app-icon-${size}.png`)));
+  }
+  assert.deepEqual(ico, buildIco(ICO_SIZES.map((size) => ({ size, png: pngs.get(size) }))));
+  assert.deepEqual(icns, buildIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: pngs.get(size) }))));
+
   deriveAll({ brandDir: BRAND_DIR, outputDir: output, rasterizer: 'none' });
-  assert.equal(Buffer.compare(readFileSync(join(output, 'app-icon.ico')), readFileSync(join(BRAND_DIR, 'icons/app-icon.ico'))), 0);
-  assert.equal(Buffer.compare(readFileSync(join(output, 'app-icon.icns')), readFileSync(join(BRAND_DIR, 'icons/app-icon.icns'))), 0);
+  assert.deepEqual(readFileSync(join(output, 'app-icon.ico')), ico);
+  assert.deepEqual(readFileSync(join(output, 'app-icon.icns')), icns);
 });
 
-test('真实品牌套件反向：任一档源切图变动即使重建偏离入库 ico（判据会失败）', () => {
-  const committed = ICO_SIZES.map((size) => ({ size, png: readFileSync(join(BRAND_DIR, `sizes/app-icon-${size}.png`)) }));
-  const mutated = committed.map((entry) => (entry.size === 32 ? { size: 32, png: makePng(32) } : entry));
-  assert.notEqual(Buffer.compare(buildIco(mutated), readFileSync(join(BRAND_DIR, 'icons/app-icon.ico'))), 0);
+test('产品图标的切图缺少登记、摘要不符或尺寸不符时拒绝打包', (t) => {
+  const root = tempRoot(t);
+  const brandDir = writeBrandFixture(root);
+  const { byPath } = readManifest(brandDir);
+  const relPath = 'sizes/app-icon-512.png';
+  const original = byPath.get(relPath);
+  byPath.delete(relPath);
+  assert.throws(() => readProductIcons(brandDir, byPath), (error) => error.code === 'UNREGISTERED_ASSET');
+  byPath.set(relPath, original);
+
+  const incorrectSize = makePng(256);
+  writeFileSync(join(brandDir, relPath), incorrectSize);
+  assert.throws(() => readProductIcons(brandDir, byPath), (error) => error.code === 'SOURCE_MISMATCH');
+  byPath.set(relPath, { path: relPath, bytes: incorrectSize.length, sha256: sha256Hex(incorrectSize) });
+  assert.throws(() => readProductIcons(brandDir, byPath), (error) => error.code === 'SIZE_MISMATCH');
+});
+
+test('合法切图内容变化时，产品 ICO 与 ICNS 随切图重建', (t) => {
+  const root = tempRoot(t);
+  const brandDir = writeBrandFixture(root);
+  const { byPath } = readManifest(brandDir);
+  const original = readProductIcons(brandDir, byPath);
+  const relPath = 'sizes/app-icon-32.png';
+  const changed = makePng(32, 0x3a);
+  writeFileSync(join(brandDir, relPath), changed);
+  byPath.set(relPath, { path: relPath, bytes: changed.length, sha256: sha256Hex(changed) });
+  const updated = readProductIcons(brandDir, byPath);
+  assert.deepEqual(updated.pngs.get(32), changed);
+  assert.notDeepEqual(updated.ico, original.ico);
+  assert.notDeepEqual(updated.icns, original.icns);
 });
