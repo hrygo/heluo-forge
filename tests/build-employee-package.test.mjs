@@ -541,6 +541,8 @@ test('an opted-in employee build embeds the independently approved Discovery bin
   for (const [name, contents] of [
     [basename(file), bytes],
     ['heluo-forge-employee-assets.zip', readFileSync(result.archive)],
+    ['enterprise-preview.bin', bytes],
+    ['employee-preview.bin', readFileSync(result.archive)],
   ]) {
     const directory = temp(t, 'forge-employee-draft-');
     writeFileSync(join(directory, name), contents, { mode: 0o600 });

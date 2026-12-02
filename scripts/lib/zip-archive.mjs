@@ -121,7 +121,7 @@ function memberContent(bytes, { path, localOffset, method, compressedBytes, size
  * Parse one zip archive into its entries.
  *
  * @param {string | Uint8Array} source archive path or raw bytes
- * @param {{ withContent?: boolean, limits?: object }} [options] keep each file body
+ * @param {{ withContent?: boolean | ((entry: object) => boolean), limits?: object }} [options] keep all or selected file bodies
  * @returns {Array<{ path: string, size: number, crc32: number, mode: string, directory: boolean, content?: Buffer }>}
  */
 export function readZipEntries(source, { withContent = false, limits = ZIP_LIMITS } = {}) {
@@ -172,7 +172,8 @@ export function readZipEntries(source, { withContent = false, limits = ZIP_LIMIT
     if (totalBytes > limits.totalBytes) tooLarge(`inflated content exceeds the budget of ${limits.totalBytes} bytes`);
 
     const entry = { path, size, crc32: expectedCrc, mode: (unixMode & 0o777 || 0o644).toString(8).padStart(4, '0'), directory };
-    if (withContent && !directory) entry.content = memberContent(bytes, { path, localOffset, method, compressedBytes, size, expectedCrc });
+    const keepContent = withContent === true || (typeof withContent === 'function' && withContent(entry));
+    if (keepContent && !directory) entry.content = memberContent(bytes, { path, localOffset, method, compressedBytes, size, expectedCrc });
     entries.push(entry);
   }
   return entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));

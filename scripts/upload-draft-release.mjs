@@ -37,10 +37,10 @@
  * plugin assets are the only `.tgz` files a draft carries, and one dropped from
  * the build (an engineering extension switched off) must not linger.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readBundleEntries } from './lib/bundle-archive.mjs';
+import { ARCHIVE_LIMITS, readBundleEntries } from './lib/bundle-archive.mjs';
 import { isIamClientBootstrapPath } from './lib/iam-client-bootstrap-artifact.mjs';
 import { readZipEntries } from './lib/zip-archive.mjs';
 
@@ -53,7 +53,9 @@ export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
  * attached to the draft stays.
  */
 export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
-const EMPLOYEE_ARCHIVE = /^heluo-forge-employee(?:-[A-Za-z0-9.-]+)?-assets\.zip$/u;
+// ZIP32 metadata is also inspected for the Windows application ZIP. Only
+// selected plugin members may be inflated, under the bundle archive budget.
+const DRAFT_ZIP_LIMITS = { archiveBytes: 0xffffffff, totalBytes: Number.MAX_SAFE_INTEGER, fileBytes: 0xffffffff };
 
 /**
  * The asset name of a package tarball: the name the build gives it, and the only
@@ -169,24 +171,54 @@ export function listAssets(directory) {
 
 const tarballHasIamBootstrap = (body) => readBundleEntries(body).some(entry => isIamClientBootstrapPath(entry.path));
 
-/** Inspect and keep the exact bytes which would be sent for managed archives. */
-function prepareDraftAsset(asset) {
-  const employee = EMPLOYEE_ARCHIVE.test(asset.name);
-  if (!employee && !MANAGED_TARBALL.test(asset.name)) return asset;
-  const body = readFileSync(asset.path);
-  let hasBootstrap = false;
+function archiveType(body) {
+  if (body[0] === 0x1f && body[1] === 0x8b) return 'gzip';
+  if (body.length >= 4 && [0x04034b50, 0x06054b50, 0x08074b50].includes(body.readUInt32LE(0))) return 'zip';
+  return null;
+}
+
+function zipHasIamBootstrap(body) {
+  let inspectedBytes = 0;
+  const entries = readZipEntries(body, {
+    limits: DRAFT_ZIP_LIMITS,
+    withContent: (entry) => {
+      if (entry.directory || !(/\.tgz$/iu.test(entry.path) || /(?:^|\/)(?:enterprise|engineering)-plugin\/[^/]+$/u.test(entry.path))) return false;
+      inspectedBytes += entry.size;
+      if (entry.size > ARCHIVE_LIMITS.compressedBytes || inspectedBytes > ARCHIVE_LIMITS.totalBytes) {
+        throw new Error('embedded plugins exceed the inspection budget');
+      }
+      return true;
+    },
+  });
+  return entries.some(entry => !entry.directory && (isIamClientBootstrapPath(entry.path)
+    || (entry.content && archiveType(entry.content) === 'gzip' && tarballHasIamBootstrap(entry.content))));
+}
+
+function assertDraftAsset(name, body) {
+  let hasBootstrap;
   try {
-    if (!employee && body[0] === 0x1f && body[1] === 0x8b) {
-      hasBootstrap = tarballHasIamBootstrap(body);
-    } else if (employee && body[0] === 0x50 && body[1] === 0x4b) {
-      hasBootstrap = readZipEntries(body, { withContent: true }).some(entry => !entry.directory
-        && (isIamClientBootstrapPath(entry.path) || (/\.tgz$/iu.test(entry.path) && tarballHasIamBootstrap(entry.content))));
-    }
+    const type = archiveType(body);
+    hasBootstrap = isIamClientBootstrapPath(name)
+      || (type === 'gzip' && tarballHasIamBootstrap(body)) || (type === 'zip' && zipHasIamBootstrap(body));
   } catch {
-    fail('ASSET_ARCHIVE_INVALID', `the draft asset ${asset.name} cannot be inspected as a release archive`);
+    fail('ASSET_ARCHIVE_INVALID', `the draft asset ${name} cannot be inspected as a release archive`);
   }
-  if (hasBootstrap) fail('PRIVATE_BOOTSTRAP_ASSET', `${asset.name} requires an approved private distribution channel`);
-  return { ...asset, bytes: body.length, body };
+  if (hasBootstrap) fail('PRIVATE_BOOTSTRAP_ASSET', `${name} requires an approved private distribution channel`);
+}
+
+/** Inspect archive content before any request and retain exactly those bytes. */
+function prepareDraftAsset(asset) {
+  const fd = openSync(asset.path, 'r');
+  try {
+    const header = Buffer.alloc(4);
+    readSync(fd, header, 0, header.length, 0);
+    if (archiveType(header) === null && !isIamClientBootstrapPath(asset.name)) return asset;
+    const body = readFileSync(fd);
+    assertDraftAsset(asset.name, body);
+    return { ...asset, bytes: body.length, body };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** `upload_url` is a URI template: `{?name,label}` becomes the query that names the asset. */
@@ -280,6 +312,8 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
   }
 
   async function replaceAsset(release, asset) {
+    const body = asset.body ?? readFileSync(asset.path);
+    if (asset.body === undefined) assertDraftAsset(asset.name, body);
     // The older namesake has to go first: GitHub refuses a second asset with the
     // same name (HTTP 422), so the draft briefly holds neither. A failed upload
     // therefore leaves a hole that the next run fills, which is why the failure
@@ -291,7 +325,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     // carries a concrete length, which fetch only generates for a buffered
     // body; a stream would go out chunked with no length at all.
     const uploaded = await call('POST', uploadUrl(release.upload_url, asset.name), {
-      body: asset.body ?? readFileSync(asset.path),
+      body,
       headers: { 'content-type': 'application/octet-stream' },
     });
     const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
