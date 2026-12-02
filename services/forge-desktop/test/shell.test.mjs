@@ -1858,6 +1858,51 @@ for (const [label, expected, detail] of [
   });
 }
 
+test('Coremail handles an unreadable preflight result without blocking workspace quit', { timeout: 5_000 }, async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), {
+    extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+  });
+  const diagnosticLog = join(root, 'first-run.log');
+  const reading = Promise.withResolvers();
+  let preparationCalls = 0;
+  const fx = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    diagnosticLog,
+    preflightCoremail: async () => ({
+      get status() {
+        reading.resolve();
+        throw new Error('synthetic-private-failure');
+      },
+    }),
+    prepareCoremail: async () => {
+      preparationCalls += 1;
+      return { status: 'staged' };
+    },
+  });
+  t.after(() => fx.processes[0]?.exit());
+
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  await reading.promise;
+  await tick();
+  assert.equal(fx.windows[0].visible, true);
+  assert.equal(fx.messages.length, 0);
+  assert.equal(preparationCalls, 0);
+  assert.deepEqual(coremailDiagnosticLines(diagnosticLog), [
+    'Coremail 运行时预检 {"status":"failed","reason":"RUNTIME_PROBE_FAILED"}',
+  ]);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
+
+  fx.answerNext(0);
+  fx.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
+  fx.processes[0].exit();
+  await tick();
+  assert.equal(fx.log.at(-1), 'quit');
+});
+
 test('Coremail preflight rejects a linked component directory without invoking the adapter', async (t) => {
   const root = temp(t);
   const pkg = employeePackage(join(root, 'assets'), {

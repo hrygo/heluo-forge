@@ -118,18 +118,49 @@ function parsePackageSums(content, problems) {
   return listed;
 }
 
-async function readVerifiedFile(path, signal, read) {
+async function readEntry(path, signal) {
   signal?.throwIfAborted();
   const entry = await lstat(path, { bigint: true });
   signal?.throwIfAborted();
+  return entry;
+}
+
+const sameIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino;
+
+async function readVerifiedFile(root, relative, signal, read) {
+  const segments = relative.split('/');
+  const name = segments.pop();
+  const ancestors = [root];
+  let directory = root.path;
+  for (const segment of segments) {
+    directory = join(directory, segment);
+    const entry = await readEntry(directory, signal);
+    if (!entry.isDirectory()) throw new Error('invalid package directory');
+    ancestors.push({ path: directory, entry });
+  }
+  const path = join(directory, name);
+  const entry = await readEntry(path, signal);
   if (!entry.isFile()) throw new Error('invalid package file');
+  signal?.throwIfAborted();
   const handle = await open(path, VERIFIED_READ_FLAGS);
   try {
     const opened = await handle.stat({ bigint: true });
     signal?.throwIfAborted();
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) {
+    if (!opened.isFile() || !sameIdentity(opened, entry)) {
       throw new Error('replaced package file');
     }
+    // Path lookups are separate. Recheck observed identities before reading the handle.
+    for (const ancestor of ancestors) {
+      const current = await readEntry(ancestor.path, signal);
+      if (!current.isDirectory() || !sameIdentity(current, ancestor.entry)) {
+        throw new Error('replaced package directory');
+      }
+    }
+    const current = await readEntry(path, signal);
+    if (!current.isFile() || !sameIdentity(current, opened)) {
+      throw new Error('replaced package file');
+    }
+    signal?.throwIfAborted();
     return await read(handle);
   } finally {
     await handle.close();
@@ -138,7 +169,7 @@ async function readVerifiedFile(path, signal, read) {
 
 async function readPackageSums(root, signal) {
   try {
-    const content = await readVerifiedFile(join(root, SUMS_FILE), signal, (handle) =>
+    const content = await readVerifiedFile(root, SUMS_FILE, signal, (handle) =>
       handle.readFile({ encoding: 'utf8', signal }));
     const problems = [];
     const listed = parsePackageSums(content, problems);
@@ -153,8 +184,7 @@ async function coremailDirectoryExists(root, signal) {
   const components = join(root, 'components');
   try {
     for (const path of [components, join(components, 'coremail')]) {
-      signal?.throwIfAborted();
-      if (!(await lstat(path)).isDirectory()) throw new Error('invalid component directory');
+      if (!(await readEntry(path, signal)).isDirectory()) throw new Error('invalid component directory');
     }
     return true;
   } catch (error) {
@@ -164,15 +194,7 @@ async function coremailDirectoryExists(root, signal) {
 }
 
 async function componentDigest(root, relative, signal) {
-  const segments = relative.split('/');
-  const name = segments.pop();
-  let directory = root;
-  for (const segment of segments) {
-    signal?.throwIfAborted();
-    directory = join(directory, segment);
-    if (!(await lstat(directory)).isDirectory()) throw new Error('invalid component directory');
-  }
-  return readVerifiedFile(join(directory, name), signal, async (handle) => {
+  return readVerifiedFile(root, relative, signal, async (handle) => {
     const hash = createHash('sha256');
     for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
     return hash.digest('hex');
@@ -183,17 +205,15 @@ async function componentDigest(root, relative, signal) {
 export async function verifyCoremailPayload(directory, { signal } = {}) {
   const failure = (reason) => ({ status: 'failed', reason });
   try {
-    signal?.throwIfAborted();
-    const root = resolve(directory);
-    const info = await lstat(root);
-    signal?.throwIfAborted();
-    if (!info.isDirectory()) return failure('COMPONENT_LAYOUT_INVALID');
+    const path = resolve(directory);
+    const root = { path, entry: await readEntry(path, signal) };
+    if (!root.entry.isDirectory()) return failure('COMPONENT_LAYOUT_INVALID');
     const listed = await readPackageSums(root, signal);
     signal?.throwIfAborted();
     if (listed === null) return failure('COMPONENT_CHECKSUM_INVALID');
 
     const members = [...listed].filter(([relative]) => inCoremailSubtree(relative));
-    const exists = await coremailDirectoryExists(root, signal);
+    const exists = await coremailDirectoryExists(root.path, signal);
     signal?.throwIfAborted();
     if (!exists) return members.length === 0 ? { status: 'absent' } : failure('COMPONENT_LAYOUT_INVALID');
     if (!listed.has(COREMAIL_MANIFEST) || members.some(([relative]) => !relative.startsWith(COREMAIL_PAYLOAD_PREFIX))) {

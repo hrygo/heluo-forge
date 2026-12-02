@@ -461,37 +461,33 @@ export function startShell(electron, options) {
     if (!directory || context.quitting || context.coremailTask !== null || typeof options.preflightCoremail !== 'function') return;
     const controller = new AbortController();
     const { signal } = controller;
-    const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
+    let failedStageRecord = coremailIntegrityRecord;
     const running = Promise.resolve().then(async () => {
       if (signal.aborted) return;
-      let integrity;
-      try {
-        integrity = await verify(directory, { signal });
-      } catch {
-        integrity = { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
-      }
+      const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
+      const integrity = await verify(directory, { signal });
       if (signal.aborted || integrity === null || integrity?.status === 'absent') return;
       record(coremailIntegrityRecord(integrity));
       if (integrity?.status !== 'passed') return;
 
-      let runtime;
-      try {
-        runtime = await options.preflightCoremail({ signal });
-      } catch {
-        runtime = { status: 'failed', reason: 'RUNTIME_PROBE_FAILED' };
-      }
+      failedStageRecord = coremailRuntimeRecord;
+      const runtime = await options.preflightCoremail({ signal });
       if (signal.aborted || runtime === null) return;
       record(coremailRuntimeRecord(runtime));
       if (profile !== 'heluo-desktop' || !isCoremailRuntimeReady(runtime) || typeof options.prepareCoremail !== 'function') return;
 
-      let preparation;
-      try {
-        preparation = await options.prepareCoremail(directory, { signal });
-      } catch {
-        preparation = { status: 'failed' };
-      }
+      failedStageRecord = coremailPreparationRecord;
+      const preparation = await options.prepareCoremail(directory, { signal });
       if (!signal.aborted) record(coremailPreparationRecord(preparation));
+    }).catch(() => {
+      if (signal.aborted) return;
+      try {
+        record(failedStageRecord());
+      } catch {
+        // A diagnostic failure must also leave the task settled for shutdown.
+      }
     });
+    // Keep the task after it settles so Coremail starts only once per process.
     context.coremailTask = { controller, running };
   }
 

@@ -336,6 +336,61 @@ test('Coremail background verification stops when cancelled before or during fil
   assert.equal(await verifyCoremailPayload(join(dir, 'missing'), { signal: controller.signal }), null);
 });
 
+for (const [label, file, changedEntry, reason] of [
+  ['the package root during checksum opening', 'SHA256SUMS', '.', 'COMPONENT_CHECKSUM_INVALID'],
+  ['a payload ancestor during payload opening', COREMAIL_PAYLOAD, dirname(COREMAIL_PAYLOAD), 'COMPONENT_LAYOUT_INVALID'],
+  ['the payload entry during payload opening', COREMAIL_PAYLOAD, COREMAIL_PAYLOAD, 'COMPONENT_LAYOUT_INVALID'],
+]) {
+  test(`Coremail background verification closes without reading when ${label} changes identity`, async (t) => {
+    const dir = coremailPackage(t);
+    const target = join(dir, file);
+    const changedPath = join(dir, changedEntry);
+    const { lstat, open } = fs;
+    let opened = false;
+    let reads = 0;
+    let closes = 0;
+    const mockedLstat = t.mock.method(fs, 'lstat', async (path, options) => {
+      const info = await lstat(path, options);
+      if (!opened || path !== changedPath) return info;
+      return {
+        isDirectory: () => info.isDirectory(),
+        isFile: () => info.isFile(),
+        dev: info.dev,
+        ino: typeof info.ino === 'bigint' ? info.ino + 1n : info.ino + 1,
+      };
+    });
+    const mockedOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+      const handle = await open(path, ...args);
+      if (path !== target) return handle;
+      opened = true;
+      return {
+        stat: (...args) => handle.stat(...args),
+        readFile: (...args) => {
+          reads += 1;
+          return handle.readFile(...args);
+        },
+        createReadStream: (...args) => {
+          reads += 1;
+          return handle.createReadStream(...args);
+        },
+        close: async () => {
+          closes += 1;
+          await handle.close();
+        },
+      };
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason });
+      assert.deepEqual({ reads, closes }, { reads: 0, closes: 1 });
+    } finally {
+      mockedOpen.mock.restore();
+      mockedLstat.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
 test('a listed path that is, or goes through, a symbolic link is refused even when its bytes match', (t) => {
   const link = (target, path, type) => {
     try {
