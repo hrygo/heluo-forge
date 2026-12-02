@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.14.0 |
+| 版本 | V0.15.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-03 |
 | 门禁 | 随首个可发布包复核 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-12-02 |
@@ -100,7 +100,7 @@
 - CI 结论以分支保护配置的必需检查为准。`main` 推送核对同一提交在 `repository checks` 中对应的必需作业。可选 macOS 作业的 `cancelled` 表示兼容性验证未完成。GitHub 提交总览包含可选检查，可能因该取消显示 `FAILURE`。[GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) · [主 CI 运行](https://github.com/hrygo/heluo-forge/actions/runs/46857488824) · [同一提交的 macOS 取消记录](https://github.com/hrygo/heluo-forge/actions/runs/46857488783)
 - 本地先按固定工具链执行 `pnpm install --frozen-lockfile --ignore-scripts`。`pnpm check` 串行执行 `check:static` 与 `test:unit`。前者链接 workspace，校验技能管理器生成物与类型、文档、仓库结构、包体 tarball 闭包和 DSH 版本。后者使用 Node 自动发现工程、包与集成测试。
 - 需要链接的原因：根工程未声明各成员运行时依赖，而包内测试按裸包名 import 同仓兄弟包（如 `@heluo/forge-policy`），没有链接即 `ERR_MODULE_NOT_FOUND`。该步只补解析路径，不替代 `pnpm install`：本地装过依赖时已有同指向链接，脚本计为 kept 且不重写；被占位时只报告、不覆盖。
-- 需要缩小范围定位时使用[贡献指南的按模块命令](../../CONTRIBUTING.md#7-检查命令)；全量检查已覆盖的有效结果无需重复执行。真实仓库归档检查与 DSH/企业实机操作不进入离线 CI。
+- 需要缩小范围定位时使用[贡献指南的按模块命令](../../CONTRIBUTING.md#7-检查命令)；全量检查已覆盖的有效结果无需重复执行。真实仓库归档、DSH 宿主探针和企业实机操作均独立于离线测试分片。
 - `check:docs` 校验正文元数据、编号唯一性、无正文保留记录、链接与锚点、表格列数、禁写修订记录与询问函问题序列；派生目录与检查共用正文扫描。
 - `check:skills-manager` 先由插件自己的 `scripts/check-sdk.mjs` 校验其开发 SDK 精确版本与根 `.dsh-version` 一致，再在临时目录重建并逐文件比对生成物，最后执行 TypeScript 类型检查；不反向覆盖已提交生成物，也不扫描其他插件的 SDK。更新基线时同步清单与锁文件。fflate 仅在构建期内联，运行制品不携带开发依赖。
 - 技能管理器默认回归只安装构建、组件及 Cordis/SkillRegistry 测试所需依赖。原生技能 provider、scope 和实际调用链使用 `pnpm --filter @heluo/forge-skills-manager test:compat <installed-dsh-dir>` 独立验证，不进入默认全量检查；指定宿主及相关 SDK 必须与 `.dsh-version` 一致，缺依赖或版本不符直接失败，不跳过、不回落开发依赖。发布、升级宿主基线及修改技能发现、候选优先级或启停逻辑时必须执行，结果与默认回归分别记账。
@@ -109,6 +109,7 @@
 - `check:version` 校验 DSH 版本单一真源：声明位置的非历史命中必须等于 `.dsh-version`（同一文件里出现第二处过期表述也会失败）、目标声明行不得写死目标版本、代码与脚本（全仓，排除 `docs/` 与依赖/产物目录）不得硬编码版本、`engines.dsh` 下限必须与基线同发布线且不得高于基线。清单仅在 `engines.dsh` 值及与基线精确一致的顶层 DSH 开发依赖值中允许版本字面量，按 JSON 字段和原文位置识别，不依赖缩进或换行；运行时、可选、peer 依赖及嵌套同名字段不获开发期豁免。生成的 `pnpm-lock.yaml` 由冻结安装核验。
 - `repository checks` 使用 `contents: read`。两个 Ubuntu 作业与变更分类并行启动，分片 2 执行 `check:static`，两个分片按 `--test-shard` 运行完整 Node 测试集。`verify (ubuntu-x64)` 汇总分类和两个分片结果，分类失败、输出无效或分片未成功均阻断合入。两个分片在检出前拒绝来自其他仓库的 PR。该判定从 PR 合并提交加载，可信基线门禁由 `sensitive-attestation` 与 CODEOWNERS 评审提供。触发与依赖固定策略见[贡献指南](../../CONTRIBUTING.md#71-github-actions)。
 - `classify changes (ubuntu-x64)` 按检出的 PR 合并提交相对 base 顶点的差异分类：PR 事件检出的是 GitHub 的测试合并提交，其父提交即 base 顶点与 PR head，该差异正是本 PR 相对基线新增的内容，而 base 顶点自身的平台行为已由 `main` 推送触发的全量运行覆盖。仅修改、删除或新增白名单内的隔离路径——即 `docs/` 中普通 Markdown、根 `README.md` / `CONTRIBUTING.md` / `SECURITY.md`、`.agents/skills/`、`deploy/`、`services/forge-desktop/` 及桌面打包/运行时暂存/图标派生相关脚本与用例（不触及 `packages/`、`scripts/sensitive-scan/`、企业包构建链路、`.github/workflows/`、`.node-version` 与 `package.json`）——时允许跳过平台作业；`verify (ubuntu-x64)` 仍全量运行。新增路径须为普通文件，且不与其他路径在大小写或 Unicode 归一化下折叠为重名。非便携路径、折叠重名、分类不能确认、文件类型或模式异常、混合其他路径、检出身份或差异无法确证时全跑；检出为 PR head 而非合并提交时还要求 base 顶点是 head 祖先。分类作业失败或输出无效时 `verify` 失败。`main` 推送、合并队列和手动运行均执行 Linux 与 Windows x64 基线检查。跨平台必需检查使用固定 job，避免整组矩阵被跳过时缺失检查上下文；分支保护的必需检查名称须与实际显示名称一致，远端配置以实测为准。分类只优化 CI，不构成防止恶意 PR 修改工作流的安全边界。
+- Linux x64 必需检查在宿主基线、探针或其运行依赖变更时运行目标 DSH 的 SDK 探针。变更分类按已核验的 Git 差异判定，普通文档和无关路径可跳过此步骤。差异无法确证、推送、合并队列及手动运行时执行。步骤从 npm 安装 `.dsh-version` 指定的版本，核对 CLI 版本后在隔离目录中运行。必需步骤内，任何版本查询失败或版本不符均使作业失败。本地全量测试允许跳过缺少目标宿主的用例。详见[宿主探针](../../scripts/probe/README.md)。
 - 平台作业运行 Node SQLite 凭据测试、IAM 读取路径测试和离线安装冒烟。必需平台上下文为 `SQLite and IAM (linux-x64, ubuntu-24.04)`、`SQLite and IAM (linux-arm64, ubuntu-24.04-arm)`、以及 `SQLite and IAM (win32-x64, windows-2025)`。Windows x64 的凭据测试和安装冒烟、IAM 测试分别在两个 Windows Server 2025 runner 上执行，两个结果都成功后汇总作业才通过。Windows ARM64 在 `main` 推送和手动触发时独立运行，覆盖 SQLite 凭据、IAM 和离线安装冒烟。
 - `macOS compatibility checks` 是独立的可选工作流，使用 `macos-15` 验证 Apple Silicon。同仓 PR 使用与仓库检查相同的完整 Git 差异分类器，便携的纯文档、技能及部署资料变更可跳过，无法确证差异时执行。`main` 推送、合并队列和手动触发均执行兼容性检查。同一 PR 的新运行取消该 PR 的旧 macOS 运行。
 - `macOS compatibility checks` 使用 `contents: read`，新运行和人工全量重跑由 Ubuntu 分类作业先启动。默认分支上的 [`macOS runner queue monitor`](../../.github/workflows/check-macos-queue.yml) 监听 `workflow_run.in_progress`，按源运行 ID 与尝试编号独立并发。监测作业使用 `actions: write`，只执行默认分支的内联代码。监测以 GitHub 元数据核对仓库、工作流、运行及当前尝试，然后按尝试编号查询作业。作业响应提供尝试编号时须与源运行相符。工作流定义查询遇到瞬时故障时在监测窗口内重试。

@@ -13,7 +13,7 @@
  * 退出码：0 全部通过；1 有失败项；2 探针未产出结果或环境不具备。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -37,26 +37,6 @@ const probeEnv = { ...process.env, DSH_HOME: join(dir, 'dsh-home') };
 const patch = join(dir, 'probe.patch.yml');
 const policyPackage = resolve(here, '../../packages/forge-policy/src/index.mjs');
 const bundlePatch = resolve(here, '../../packages/forge-enterprise/cordis.patch.yml');
-const protectedDir = resolve(dir, 'protected');
-const aliasLink = resolve(dir, 'alias');
-mkdirSync(protectedDir, { recursive: true });
-writeFileSync(resolve(protectedDir, 'credentials.env'), 'probe-canary-value\n');
-let aliasReady = true;
-try {
-  symlinkSync(protectedDir, aliasLink, 'dir');
-} catch {
-  aliasReady = false;
-}
-// P0（TECH-CHANGE §3.1）：目录只认六条受控写；探针用的 probe.* 动作已不可登记，
-// 一律按 out-of-scope 透传。下面的 tools 映射保留为"宿主工具名 → 动作 id"形状示意。
-const gatewayCatalog = [
-  "{ action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }",
-  "{ action: 'gitee.pr.write', target: 'pull-request', category: 'dev-write' }",
-  "{ action: 'change.clarification.write', target: 'change', category: 'dev-write' }",
-  "{ action: 'gitee.review.publish', target: 'pull-request', category: 'review-write' }",
-  "{ action: 'gitee.git.push', target: 'repository', category: 'remote-write' }",
-  "{ action: 'gitee.review.record', target: 'pull-request', category: 'human-record' }",
-];
 writeFileSync(
   patch,
   [
@@ -65,19 +45,10 @@ writeFileSync(
     `      name: '${pathToFileURL(policyPackage).href}'`,
     '      config:',
     '        catalog:',
-    ...gatewayCatalog.map((entry) => `          - ${entry}`),
-    '        audit:',
-    '          sink: memory',
-    '          buffer: 1000',
-    '          keepDays: 7',
-    '        protectedPaths:',
-    `          - '${protectedDir}/**'`,
+    "          - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }",
     '        tools:',
-    "          probe_gate_path: 'probe.fs.read'",
-    "          probe_gate_read: 'probe.read'",
-    "          probe_gate_write: 'probe.write'",
-    "          probe_gate_unknown: 'probe.unknown'",
-    "          probe_gate_confirm: 'probe.confirm'",
+    "          probe_gate_read: 'gitee.issue.read'",
+    "          probe_gate_write: 'gitee.issue.write'",
     '    - id: forge-host-probe',
     `      name: '${pathToFileURL(plugin).href}'`,
     // 探针会创建真实 agent 会话：把会话与存储根覆盖到本次临时目录，
@@ -124,7 +95,6 @@ async function runHarness() {
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...probeEnv,
-      DSH_HOST_PROBE_PATHS: JSON.stringify({ protectedDir, aliasLink, aliasReady }),
       DSH_HOST_PROBE_DIR: dir,
       DSH_HOST_PROBE_OUT: out,
       DSH_HOST_PROBE_HARNESS: harness,

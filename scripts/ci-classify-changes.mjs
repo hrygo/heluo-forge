@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const full = (reason) => ({ run_platforms: true, run_macos: true, reason });
+const full = (reason) => ({ run_platforms: true, run_macos: true, run_dsh_host_probe: true, reason });
 const isObjectId = (value) => typeof value === 'string'
   && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value)
   && !/^0+$/u.test(value);
@@ -158,6 +158,41 @@ const ISOLATED_NON_PLATFORM_FILES = new Set([
   'tests/fixtures/zip-writer.mjs',
 ]);
 
+const HOST_PROBE_INPUTS = new Set([
+  '.dsh-version',
+  '.node-version',
+  '.github/workflows/check.yml',
+  'package.json',
+  'pnpm-lock.yaml',
+  'pnpm-workspace.yaml',
+  'scripts/ci-classify-changes.mjs',
+  'scripts/lib/dsh-version.mjs',
+  'scripts/lib/host-probe-gate.mjs',
+  'scripts/link-workspace.mjs',
+  'scripts/probe/host-probe-plugin.mjs',
+  'scripts/probe/run-host-probe.mjs',
+  'tests/host-probe.test.mjs',
+]);
+
+// Packages imported by the probe or mounted by the enterprise patch it loads.
+const HOST_PROBE_PACKAGES = new Set([
+  'forge-brand',
+  'forge-credentials-keychain',
+  'forge-engineering',
+  'forge-enterprise',
+  'forge-iam',
+  'forge-policy',
+]);
+
+function isHostProbeInput(path) {
+  if (HOST_PROBE_INPUTS.has(path)) return true;
+  const [scope, name, section] = path.split('/', 3);
+  return scope === 'packages'
+    && HOST_PROBE_PACKAGES.has(name)
+    && path !== `packages/${name}/README.md`
+    && !(section === 'docs' && path.endsWith('.md'));
+}
+
 function isApprovedDocPath(path) {
   return APPROVED_ROOT_DOCS.has(path) || (path.startsWith('docs/') && path.endsWith('.md'));
 }
@@ -242,12 +277,14 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (!changes.every((entry) => isPortableRegularChange(entry, tree))) {
       return full('non-isolated or unsafe change');
     }
+    const runDshHostProbe = changes.some(({ path }) => isHostProbeInput(path));
     if (!changes.every(({ path }) => isIsolatedNonPlatformPath(path))) {
-      return full('non-isolated or unsafe change');
+      return { ...full('non-isolated or unsafe change'), run_dsh_host_probe: runDshHostProbe };
     }
     return {
       run_platforms: false,
       run_macos: !changes.every(({ path }) => isNonPlatformAsset(path)),
+      run_dsh_host_probe: runDshHostProbe,
       reason: changes.every(({ path }) => isApprovedDocPath(path)) ? 'documentation-only changes' : 'isolated non-platform changes',
     };
   } catch {
@@ -269,13 +306,19 @@ function main() {
   }
   const result = classifyChanges({ eventName: process.env.GITHUB_EVENT_NAME, event, githubSha: process.env.GITHUB_SHA });
   try {
-    appendFileSync(process.env.GITHUB_OUTPUT, `run_platforms=${result.run_platforms}\nrun_macos=${result.run_macos}\n`, 'utf8');
+    appendFileSync(process.env.GITHUB_OUTPUT, [
+      `run_platforms=${result.run_platforms}`,
+      `run_macos=${result.run_macos}`,
+      `run_dsh_host_probe=${result.run_dsh_host_probe}`,
+      '',
+    ].join('\n'), 'utf8');
   } catch {
     console.error('cannot write GITHUB_OUTPUT');
     process.exitCode = 1;
     return;
   }
   console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'} (${result.reason})`);
+  console.log(`DSH host probe: ${result.run_dsh_host_probe ? 'run' : 'skip'}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

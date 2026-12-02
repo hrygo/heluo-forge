@@ -87,7 +87,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 ### 7.1 GitHub Actions
 
-[检查工作流 `repository checks`](.github/workflows/check.yml)在 `main` 推送、PR、合并队列的 `checks_requested` 和手动运行时触发，不在工作流入口使用路径过滤。分类按检出的 PR 合并提交相对 base 顶点的差异判定：只改动[开发约定列明的隔离路径](docs/engineering/development-conventions.md#6-检查与-ci)时跳过必需平台作业；文档链接、登记、仓库规则和全部离线测试由两个 Ubuntu 分片覆盖并汇总到 `verify`。新增路径须为普通文件且不与其他路径在大小写或 Unicode 归一化下折叠重名。混合或未知路径、非便携路径、折叠重名、文件类型和模式异常，或检出身份与差异无法确证时全跑。`main` 推送、合并队列和手动运行执行全部基线检查。
+[检查工作流 `repository checks`](.github/workflows/check.yml)在 `main` 推送、PR、合并队列的 `checks_requested` 和手动运行时触发，不在工作流入口使用路径过滤。分类按检出的 PR 合并提交相对 base 顶点的差异判定：只改动[开发约定列明的隔离路径](docs/engineering/development-conventions.md#6-检查与-ci)时跳过必需平台作业；文档链接、登记、仓库规则和全部离线测试由两个 Ubuntu 分片覆盖并汇总到 `verify`。新增路径须为普通文件且不与其他路径在大小写或 Unicode 归一化下折叠重名。混合或未知路径、非便携路径、折叠重名、文件类型和模式异常，或检出身份与差异无法确证时执行全部平台作业。`main` 推送、合并队列和手动运行执行全部基线检查。
 
 使用 `gh pr checks <PR号> --required` 查看 PR 的必需检查结果。`main` 推送按同一提交在 `repository checks` 中的必需作业判定。[GitHub CLI 手册](https://cli.github.com/manual/gh_pr_checks) · [CI 判定约定](docs/engineering/development-conventions.md#6-检查与-ci)
 
@@ -95,6 +95,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 - Ubuntu 测试分片在检出前拒绝 head 仓库不是本仓库的 fork PR，并将失败汇总到 `verify`。判定只作用于 `pull_request`。工作流定义来自 PR 合并提交，可信基线门禁由 `sensitive-attestation` 和 CODEOWNERS 评审提供。
 - [`macOS compatibility checks`](.github/workflows/check-macos.yml) 使用只读权限独立验证 Apple Silicon。同仓 PR 使用完整 Git 差异分类，便携的纯文档、技能及部署资料变更可跳过。[默认分支上的排队监测](.github/workflows/check-macos-queue.yml)确认 runner 等待满 120 秒仍未分配后，取消该次尝试并复查结果。复查确认排队超时且未执行测试时，监测器在同一运行下发起一次新尝试。新尝试在 Ubuntu 复核超时记录，macOS 作业显示 `skipped`，工作流结论为 `success`。原尝试仍可在 GitHub 的尝试历史中查看。runner 分配后的执行上限为 2 分钟，实际失败由兼容性工作流报告。需要重新运行 macOS 检查时，手动选择 `Re-run all jobs` 以启用排队监测。分类已通过后的 `Re-run failed jobs` 或单作业重跑复用分类结果，排队阶段可能缺少监测。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 - Node 版本来自 `.node-version`。本地 `pnpm check` 执行 `check:static` 与 `test:unit`，CI 使用相同入口。分片 2 执行静态检查，两个分片覆盖 Node 自动发现的全部测试，单个测试超时为 120 秒。
+- Linux x64 必需检查在宿主基线、探针或运行依赖变更时运行[真实 DSH 宿主探针](scripts/probe/README.md)。无法确定差异时执行探针，普通文档和无关路径的 PR 可跳过该步骤。
 - Ubuntu 测试分片使用根 `packageManager` 固定的 pnpm 执行 `install --frozen-lockfile --ignore-scripts`。Linux 和 macOS 作业构建并离线安装企业组合包，Windows 作业打包并离线安装凭据独立包。平台作业在临时存储中使用合成数据。检查的显示名称及分支保护约定见[开发约定](docs/engineering/development-conventions.md#6-检查与-ci)。
 - 托管 runner 的结果不代替 Windows 10、UOS、银河麒麟、目标 DSH/Electron 宿主、Windows ACL 或企业 IAM 的目标环境取证。8.3 真实短名用例在卷不提供不同的短别名时跳过；需以实际运行记录区分通过与跳过。
 - `repository checks` 只授予 `contents: read`，检出不保留凭据；分类作业检出完整历史以比较 PR 的基线与 head，其余作业检出深度为 1。外部 GitHub Action 固定完整提交 SHA 并附版本注释。通过 `docker://` 直接引用的镜像固定完整 `sha256` digest。[Dependabot](.github/dependabot.yml)每周一北京时间 09:00 检查 Actions 更新，合并次版本与补丁更新为一组，主版本单独评审；不自动合并或发布。

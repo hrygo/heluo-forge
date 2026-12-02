@@ -45,6 +45,13 @@ test('dispatchTool: sends the target host one call with parsed arguments', async
   assert.deepEqual(result.shape.keys, ['isError', 'content', 'value']);
 });
 
+test('dispatchTool: preserves the calling agent', async () => {
+  const agent = { id: 'probe-child' };
+  const host = singleCallHost(() => textResult('probe ran'));
+  await dispatchTool({ tools: host.tools }, 'probe_scoped', {}, { agent });
+  assert.equal(host.seen[0].agent, agent);
+});
+
 test('dispatchTool: preserves the single result error details', async () => {
   const host = singleCallHost(() => ({
     isError: true,
@@ -79,24 +86,40 @@ const dsh = process.env.DSH_BIN ?? 'dsh';
 const root = resolve(here, '..');
 const target = readDshVersion(root);
 const version = spawnSync(dsh, ['--version'], { encoding: 'utf8' });
+if (process.env.DSH_HOST_PROBE_REQUIRED === '1') {
+  assert.ifError(version.error);
+  assert.equal(version.status, 0, `dsh --version failed (${version.signal ?? `exit ${version.status}`})`);
+  assert.equal(version.stdout.trim(), target, 'the required host probe must run with the locked DSH version');
+}
 // 探针只在目标宿主（.dsh-version）上才有判定意义：版本不符时显式 skip 并写明实际/目标版本，
 // 否则每次宿主升级都会让整棵 node --test 变红，掩盖真实回归（K-1，PRD AC-13）。
 // `DSH_HOST_PROBE_FORCE=1` 可强制在任意宿主复跑，断言本身不随门控变化。
 const gate = hostProbeGate({
-  actual: version.stdout,
+  actual: version.status === 0 ? version.stdout : undefined,
   target,
   force: process.env.DSH_HOST_PROBE_FORCE === '1',
   error: version.error,
 });
+const sdkProbeEnv = { ...process.env, DSH_HOST_PROBE_PROFILE: 'sdk', DSH_HOST_PROBE_DISABLE_OFFICIAL: '1' };
 
 test('host probe: target DSH honours the documented tool-pipeline semantics without DSH_HOME', (t) => {
   if (gate.skip) return t.skip(gate.reason);
-  const env = { ...process.env };
+  const env = { ...sdkProbeEnv };
   delete env.DSH_HOME;
   const run = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 300_000, env });
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
   assert.equal(run.status, 0, `host probe failed (exit ${run.status}):\n${output}`);
   assert.match(output, /\d+\/\d+ checks passed/, 'host probe must report a check summary');
+  const lines = output.split(/\r?\n/u);
+  for (const required of [
+    'skills-registry-discovery-and-load',
+    'agent-scoped-restriction-is-per-scope',
+    'subagent-fork-tool-scopes',
+    'delegation-initiator-scope-is-causal-only',
+    'delegation-service-start-activation',
+  ]) {
+    assert.ok(lines.includes(`ok   ${required}`), `the SDK profile must pass ${required}:\n${output}`);
+  }
   assert.doesNotMatch(output, /^FAIL /m, 'no host probe check may fail');
 });
 
@@ -107,12 +130,14 @@ test('host probe: ignores unrelated DSH_HOME profile patches', (t) => {
     const profileDir = join(home, 'profiles', 'sdk');
     mkdirSync(profileDir, { recursive: true });
     writeFileSync(join(profileDir, 'cordis.patch.yml'), '- insert:\n    - id: unrelated-broken-plugin\n      name: definitely-not-an-installed-plugin\n');
-    const env = { ...process.env, DSH_HOME: home };
+    const env = { ...sdkProbeEnv, DSH_HOME: home };
     const dump = spawnSync(dsh, ['--profile', 'sdk', '--dump-config'], { encoding: 'utf8', env });
     assert.match(dump.stdout, /unrelated-broken-plugin/, 'fixture must actually pollute the host profile');
     const run = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 300_000, env });
-    assert.equal(run.status, 0, `probe must not inherit the unrelated profile:\n${run.stdout}\n${run.stderr}`);
-    assert.match(run.stdout, /\d+\/\d+ checks passed/);
+    const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
+    assert.match(output, /^ok   isolated-dsh-home$/m, `probe must use its isolated DSH_HOME:\n${output}`);
+    assert.equal(run.status, 0, `host probe failed after checking profile isolation (exit ${run.status}):\n${output}`);
+    assert.match(output, /\d+\/\d+ checks passed/);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

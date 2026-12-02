@@ -17,8 +17,7 @@ concurrency:
   # Cancel stale PR runs, but never cancel a main-branch run mid-flight.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Platform check names describe the SQLite and IAM tests run by their steps.
-# Branch protection must use the corresponding names.
+# Platform check names are stable contexts used by branch protection.
 jobs:
   changes:
     name: classify changes (ubuntu-x64)
@@ -26,11 +25,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_platforms: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
+      run_dsh_host_probe: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
     steps:
       - name: Run all platforms for non-PR events
         id: full
         if: github.event_name != 'pull_request'
-        run: echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
+        run: |
+          echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
+          echo 'run_dsh_host_probe=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +57,15 @@ jobs:
           case "$RUN_PLATFORMS" in
             true|false) ;;
             *) echo 'Invalid platform decision.' >&2; exit 1 ;;
+          esac
+      - name: Validate DSH host probe decision
+        env:
+          RUN_PLATFORMS: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
+          RUN_DSH_HOST_PROBE: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
+        run: |
+          case "$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE" in
+            true:true|true:false|false:false) ;;
+            *) echo 'Invalid DSH host probe decision.' >&2; exit 1 ;;
           esac
 
   verify:
@@ -208,6 +219,22 @@ jobs:
             PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-credentials-keychain
           fi
           node scripts/probe/installed-credential-smoke.mjs "$PACKAGE"
+      - name: Run the locked DSH host probe
+        if: github.job == 'native-linux-x64' && (needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false')
+        run: |
+          set -euo pipefail
+          dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
+          probe_dir=$(mktemp -d "$RUNNER_TEMP/dsh-host-probe.XXXXXX")
+          npm install --prefix "$probe_dir" --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version"
+          dsh_bin="$probe_dir/node_modules/.bin/dsh"
+          mkdir "$probe_dir/home"
+          probe_env=(env -i "PATH=$PATH" "HOME=$probe_dir/home" DSH_TELEMETRY_MODE=DISABLED)
+          actual_version=$("${probe_env[@]}" "$dsh_bin" --version)
+          if [ "$actual_version" != "$dsh_version" ]; then
+            printf 'Expected DSH %s but found %s\n' "$dsh_version" "$actual_version" >&2
+            exit 1
+          fi
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs
 
   native-linux-arm64:
     name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)

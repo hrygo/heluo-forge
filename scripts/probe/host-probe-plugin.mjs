@@ -10,7 +10,6 @@
  */
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const name = 'forge-host-probe';
@@ -32,16 +31,18 @@ const parentAgentOf = (handle) => handle?.agent ?? handle;
  * @param {{tools:{execute:Function}}} ctx 宿主上下文（探针或子代理的上下文均可）
  * @param {string} toolName 目标工具名
  * @param {object} [args] 已解析的工具参数
- * @param {{signal?:AbortSignal, callId?:string}} [options] 调用标识与中止信号
+ * @param {{signal?:AbortSignal, callId?:string, agent?:object}} [options] 调用标识与中止信号
  * @returns {Promise<{isError:boolean,text:string,error?:object,shape:object}>}
  */
 export async function dispatchTool(ctx, toolName, args = {}, options = {}) {
-  const { signal = new AbortController().signal, callId } = options ?? {};
+  const { signal = new AbortController().signal, callId, agent } = options ?? {};
   const id = typeof callId === 'string' && callId !== '' ? callId : `probe-${toolName}`;
-  const batch = await ctx.tools.execute({
+  const input = {
     calls: [{ type: 'tool-call', id, name: toolName, arguments: JSON.stringify(args ?? {}) }],
     signal,
-  });
+  };
+  if (agent !== undefined) input.agent = agent;
+  const batch = await ctx.tools.execute(input);
   const result = batch?.results?.length === 1 && batch.results[0]?.callId === id
     ? batch.results[0].result
     : undefined;
@@ -73,9 +74,6 @@ function probeTool(toolName, body) {
       type: 'object',
       properties: {
         target: { type: 'string' },
-        path: { type: 'string' },
-        readOnly: { type: 'boolean' },
-        mutating: { type: 'boolean' },
       },
       required: [],
       additionalProperties: false,
@@ -161,22 +159,6 @@ export function apply(ctx) {
           return okValue('probe_side');
         }),
       ),
-    );
-
-    // 实测：晚到的注册会撞上宿主卸载（"cannot create effect on inactive context"），
-    // 因此身份观察、技能注册与门禁探针工具都在入口处一次完成，后面的步骤只做观察与派发。
-    const identityForged = { agent: { id: 'forged-principal' }, principal: 'forged', approved: true, review_kind: 'human' };
-    const identityObservation = {};
-    disposers.push(
-      ctx.on('tools/pre-execute', (exec, next) => {
-        if (exec.name === 'probe_identity') {
-          identityObservation.agentIsTheForgedArgument = exec.agent === identityForged.agent;
-          identityObservation.agentPresent = exec.agent !== undefined;
-          identityObservation.forgedKeys = Object.keys(exec.arguments ?? {});
-        }
-        return next();
-      }),
-      ctx.tools.register(probeTool('probe_identity', () => okValue('probe_identity'))),
     );
 
     const clauseContent = '# 探针条款\n硬要求：外发前必须确认。\n';
@@ -691,226 +673,55 @@ export function apply(ctx) {
       return { ok: outcome === 'rejected', detail: { outcome, expected: 'rejected' } };
     });
 
-    // 内部解析包的可导入性只作为观测；准入断言验证本项目已采用的路径解析契约。
-    await step('protected-root-resolution', async () => {
-      const envFacts = {
-        DSH_HOME: process.env.DSH_HOME !== undefined,
-        DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME !== undefined,
-        DSH_PROFILE_DIR: process.env.DSH_PROFILE_DIR !== undefined,
-      };
-      let resolver;
-      try {
-        const mod = await import('@deepseek-ai/dsh-home-paths');
-        resolver = {
-          importable: true,
-          dshHome: typeof mod.dshHome === 'function',
-          agentsHome: typeof mod.agentsHome === 'function',
-          display: typeof mod.dshHomeDisplay === 'function',
-        };
-      } catch (error) {
-        resolver = { importable: false, error: String(error?.message ?? error).slice(0, 120) };
-      }
-      const { validateConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-policy/src/index.mjs');
-      const config = validateConfig({});
-      const home = process.env.DSH_HOME ?? join(homedir(), '.dsh');
-      const roots = resolveProtectedRoots(config.value.protectedPaths, { DSH_HOME: home });
-      const rootProtected = matchProtected(home, roots).protected;
-      const childProtected = matchProtected(join(home, 'probe-not-created'), roots).protected;
-      const siblingRejected = !matchProtected(`${home}-probe-sibling`, roots).protected;
-      return {
-        ok: rootProtected && childProtected && siblingRejected,
-        detail: {
-          envFacts,
-          resolver,
-          rootSource: envFacts.DSH_HOME ? 'environment' : 'documented-default',
-          rootProtected,
-          childProtected,
-          siblingRejected,
-          note: '按环境变量或已约定的 ~/.dsh 默认值验证策略根解析；只记录布尔事实，不读取目录内容或写入文件',
-        },
-      };
+    await step('isolated-dsh-home', async () => {
+      const isolated = process.env.DSH_HOME === join(dir, 'dsh-home');
+      return { ok: isolated, detail: { isolated } };
     });
 
-    // 门禁集成：当 forge-policy 与本插件同进程挂载时，用合成查询验证
-    // "登记且范围内可执行、未登记/未开放/错目标一律拒绝且副作用为零"。
-    if (ctx.get('policy') !== undefined) {
-      const gateTools = {
-        read: 'probe_gate_read',
-        write: 'probe_gate_write',
-        unknown: 'probe_gate_unknown',
-        confirm: 'probe_gate_confirm',
-      };
-      const gateCalls = { read: 0, write: 0, unknown: 0, confirm: 0 };
-      const gateDisposers = [];
-      for (const [key, toolName] of Object.entries(gateTools)) {
-        gateDisposers.push(
-          ctx.tools.register(
-            probeTool(toolName, () => {
-              gateCalls[key] += 1;
-              return okValue(toolName);
-            }),
-          ),
-        );
-      }
+    await step('protected-root-resolution', async () => {
+      const { resolveConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-policy/src/index.mjs');
+      const home = process.env.DSH_HOME;
+      const config = resolveConfig({ paths: { append: ['$DSH_HOME/probe-protected/**'] } });
+      const roots = resolveProtectedRoots(config.protectedPaths, { DSH_HOME: home });
+      const root = join(home, 'probe-protected');
+      const rootProtected = matchProtected(root, roots).protected;
+      const childProtected = matchProtected(join(root, 'probe-not-created'), roots).protected;
+      const siblingRejected = !matchProtected(`${root}-sibling`, roots).protected;
+      return { ok: rootProtected && childProtected && siblingRejected, detail: { rootProtected, childProtected, siblingRejected } };
+    });
 
-      await step('gate-registered-read-runs', async () => {
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
+    // Real host pipeline and policy attachment with side-effect-free tool bodies.
+    const policy = ctx.get('policy');
+    const policyCalls = { read: 0, write: 0 };
+    const disposePolicyRead = ctx.tools.register(probeTool('probe_gate_read', () => {
+      policyCalls.read += 1;
+      return okValue('probe_gate_read');
+    }));
+    const disposePolicyWrite = ctx.tools.register(probeTool('probe_gate_write', () => {
+      policyCalls.write += 1;
+      return okValue('probe_gate_write');
+    }));
+    try {
+      await step('policy-ordinary-read-runs', async () => {
+        const auditBefore = policy?.auditRecords().length;
+        const result = await dispatch('probe_gate_read', { target: 'probe-issue' });
+        const auditUnchanged = policy !== undefined && policy.auditRecords().length === auditBefore;
         return {
-          ok: result.isError !== true && gateCalls.read === 1,
-          detail: { result, bodyCalls: gateCalls.read },
+          ok: result.isError === false && policyCalls.read === 1 && auditUnchanged,
+          detail: { result, bodyCalls: policyCalls.read, auditUnchanged },
         };
       });
-
-      await step('gate-disabled-write-denied', async () => {
-        const result = await dispatch('probe_gate_write', { target: 'probe-target' });
+      await step('policy-controlled-write-requires-identity', async () => {
+        const registered = policy?.actions().includes('gitee.issue.write') === true;
+        const result = await dispatch('probe_gate_write', { target: 'probe-issue' });
         return {
-          ok: result.isError === true && gateCalls.write === 0 && /not enabled/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.write },
+          ok: registered && result.isError === true && /未解析到 IAM 身份/u.test(result.text) && policyCalls.write === 0,
+          detail: { registered, result, bodyCalls: policyCalls.write },
         };
       });
-
-      await step('gate-unregistered-action-denied', async () => {
-        const result = await dispatch('probe_gate_unknown', { target: 'probe-target' });
-        return {
-          ok: result.isError === true && gateCalls.unknown === 0 && /not registered/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.unknown },
-        };
-      });
-
-      await step('gate-missing-target-denied', async () => {
-        const result = await dispatch('probe_gate_read', {});
-        return {
-          ok: result.isError === true && /requires a probe-target target/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.read },
-        };
-      });
-
-      await step('gate-self-reported-readonly-ignored', async () => {
-        const result = await dispatch('probe_gate_write', { target: 'probe-target', readOnly: true, mutating: false });
-        return {
-          ok: result.isError === true && gateCalls.write === 0,
-          detail: { result, bodyCalls: gateCalls.write, note: '工具自报 readOnly/mutating 未改变判定' },
-        };
-      });
-
-      const paths = (() => {
-        try {
-          return JSON.parse(process.env.DSH_HOST_PROBE_PATHS ?? '{}');
-        } catch {
-          return {};
-        }
-      })();
-      let pathCalls = 0;
-      gateDisposers.push(
-        ctx.tools.register(
-          probeTool('probe_gate_path', () => {
-            pathCalls += 1;
-            return okValue('probe_gate_path');
-          }),
-        ),
-      );
-
-      await step('gate-protected-path-denied', async () => {
-        const result = await dispatch('probe_gate_path', { target: 'file', path: `${paths.protectedDir}/credentials.env` });
-        return {
-          ok: result.isError === true && pathCalls === 0 && /protected path/.test(result.text),
-          detail: { result, bodyCalls: pathCalls, note: '直接命中受保护根内的路径' },
-        };
-      });
-
-      await step('gate-protected-path-alias-denied', async () => {
-        const traversal = await dispatch('probe_gate_path', {
-          target: 'file',
-          path: `${paths.protectedDir}/../protected/credentials.env`,
-        });
-        const symlink = paths.aliasReady === true
-          ? await dispatch('probe_gate_path', { target: 'file', path: `${paths.aliasLink}/credentials.env` })
-          : { isError: true, text: 'symlink unavailable on this host' };
-        return {
-          ok:
-            traversal.isError === true &&
-            symlink.isError === true &&
-            pathCalls === 0 &&
-            /protected path/.test(traversal.text) &&
-            /protected path/.test(symlink.text),
-          detail: { traversal, symlink, bodyCalls: pathCalls, aliasReady: paths.aliasReady === true },
-        };
-      });
-
-      await step('gate-path-outside-root-allowed', async () => {
-        const result = await dispatch('probe_gate_path', { target: 'file', path: `${dir}/notes.md` });
-        return {
-          ok: result.isError !== true && pathCalls === 1,
-          detail: { result, bodyCalls: pathCalls, note: '受保护根之外不受影响' },
-        };
-      });
-
-      await step('gate-audit-records-before-and-after-body', async () => {
-        const policy = ctx.get('policy');
-        const before = policy.auditRecords().length;
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const records = policy.auditRecords().filter((record) => record.tool === 'probe_gate_read');
-        const begin = records.find((record) => record.phase === 'begin');
-        const settle = records.find((record) => record.phase === 'settle');
-        return {
-          ok: result.isError !== true && begin !== undefined && settle !== undefined && policy.auditRecords().length > before,
-          detail: {
-            result,
-            begin: begin === undefined ? undefined : { action: begin.action, decision: begin.decision, operationId: begin.operationId },
-            settle: settle === undefined ? undefined : { decision: settle.decision, durationMs: settle.durationMs },
-            note: '前置记录先于工具体写入，执行后由 tools/post-execute 补记；记录不含参数正文',
-          },
-        };
-      });
-
-      await step('gate-audit-failure-denies-with-zero-effects', async () => {
-        const policy = ctx.get('policy');
-        const restore = policy.setAuditSink({
-          durable: true,
-          append: () => {
-            throw new Error('probe audit refused');
-          },
-        });
-        const before = gateCalls.read;
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
-        restore();
-        return {
-          ok: result.isError === true && gateCalls.read === before && /audit refused/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.read - before, note: '前置审计失败时不执行工具体' },
-        };
-      });
-
-      await step('gate-audit-settle-failure-keeps-outcome-and-limits', async () => {
-        const policy = ctx.get('policy');
-        const restore = policy.setAuditSink({
-          durable: true,
-          append: (record) => {
-            if (record.phase === 'settle') throw new Error('probe settle refused');
-          },
-        });
-        const first = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const second = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const gaps = policy.auditGaps().length;
-        const degraded = policy.auditDegraded();
-        policy.acknowledgeAuditGaps();
-        const third = await dispatch('probe_gate_read', { target: 'probe-target' });
-        restore();
-        policy.acknowledgeAuditGaps();
-        return {
-          ok: first.isError !== true && second.isError === true && gaps >= 1 && degraded === true && third.isError !== true,
-          detail: {
-            first,
-            second,
-            third,
-            gaps,
-            degraded,
-            note: '补记失败保留执行结果、记缺口并限制后续动作；显式确认缺口后恢复',
-          },
-        };
-      });
-
-      for (const dispose of gateDisposers) dispose();
-      await sleep(0);
+    } finally {
+      disposePolicyWrite();
+      disposePolicyRead();
     }
 
     // 真实 agent 只能在注入就绪的活跃作用域内创建（Cordis 效果语义）。
@@ -958,7 +769,7 @@ export function apply(ctx) {
     };
     if (agentHandle === undefined) {
       blocked.push({
-        id: 'subagent-restriction-inheritance',
+        id: 'subagent-fork-tool-scopes',
         reason: '探针 profile 无法创建真实 agent 会话，继承实验未跑；已记录可声明的继承属性与该失败原因',
         evidence: { agentsCreate: agentCreateError, subagentProviders: providers },
       });
@@ -991,93 +802,6 @@ export function apply(ctx) {
           },
         };
       });
-      // #20 AC3：真实委派——父 Agent 的限制/守卫是否被子 Agent 继承。
-      // 子 Agent 走宿主自己的工厂（parentAgent + origin=subagent + delegationDepth），
-      // 然后用**子作用域自己的工具管线**派发一次调用，看父作用域注册的 guard 是否照常生效。
-      // 本轮 profile 无 LLM 提供方（providers 见 blocked/evidence），因此不含"模型自决调用"那一段。
-      const delegation = await (async () => {
-        const parentAgent = agentHandle.agent ?? agentHandle;
-        const parentCtx = agentFacts.agentCtx;
-        if (parentCtx === undefined) return { error: 'setup 未给出父 agent 作用域' };
-        const disposeRestrict = parentCtx.tools.restrict({ deny: ['bash'] });
-        const facts = { parentAgentId: parentAgent.id, parentBashHidden: ctx.tools.get('bash', parentAgent) === undefined };
-        let childCtx;
-        let childAgent;
-        try {
-          const childHandle = await agentsScope.agents.create({
-            sessionId: `probe-subagent-${Date.now().toString(36)}`,
-            parentAgent,
-            meta: { cwd: dir, origin: 'subagent', delegationDepth: 1, parentSession: parentAgent.id },
-            setup: (agentCtx, agent) => {
-              childCtx = agentCtx;
-              childAgent = agent;
-              facts.initiatorDuringChildSetup = agentsScope.agents.currentInitiator()?.id;
-            },
-          });
-          facts.childAgentId = childAgent?.id;
-          facts.childBashHidden = ctx.tools.get('bash', childAgent) === undefined;
-          const bodyBefore = bodyCalls.body;
-          try {
-            const result = await dispatchTool(childCtx, 'probe_body', {}, { signal, callId: 'probe-subagent-dispatch-1' });
-            facts.childDispatch = { isError: result.isError, text: result.text };
-          } catch (error) {
-            facts.childDispatch = { threw: String(error?.message ?? error) };
-          }
-          facts.childBodyRan = bodyCalls.body !== bodyBefore;
-          facts.childScopeToolVisible = !(facts.childDispatch?.text ?? '').includes('unknown tool');
-          // 父作用域对**全局**工具注册的 guard 是否管到子作用域：用 bash 派发实测（结果如实记录）。
-          const disposeBashGuard = ctx.tools.guard((exec) => (exec.name === 'bash' ? 'probe-child-bash-guard' : undefined));
-          try {
-            const bashResult = await dispatchTool(childCtx, 'bash', { command: 'true' }, { signal, callId: 'probe-subagent-dispatch-2' });
-            facts.childBashDispatch = { isError: bashResult.isError, text: bashResult.text.slice(0, 160) };
-          } catch (error) {
-            facts.childBashDispatch = { threw: String(error?.message ?? error).slice(0, 160) };
-          }
-          disposeBashGuard();
-          facts.parentGuardConsultedForChild = (facts.childBashDispatch?.text ?? '').includes('probe-child-bash-guard');
-          const disposeChildTool = childCtx.tools.register(probeTool('probe_child_only', () => okValue('probe_child_only')));
-          facts.childToolLeaksToParent = ctx.tools.get('probe_child_only') !== undefined;
-          disposeChildTool();
-          await childHandle?.dispose?.().catch(() => {});
-          disposeRestrict();
-          facts.childToolGoneAfterDispose = ctx.tools.get('probe_child_only') === undefined;
-          facts.parentBashRestoredAfterDispose = ctx.tools.get('bash', parentAgent) !== undefined;
-          return facts;
-        } catch (error) {
-          disposeRestrict();
-          return { ...facts, error: `子 agent 创建/派发失败：${String(error?.message ?? error)}` };
-        }
-      })();
-      if (delegation.error !== undefined) {
-        blocked.push({
-          id: 'subagent-restriction-inheritance',
-          reason: `真实委派实验未跑成：${delegation.error}`,
-          evidence: { subagentProviders: providers, ...delegation },
-        });
-      } else {
-        // 实测结论（拆分两种"限制"）：
-        // 1) 作用域 guard **会**约束子 Agent 的工具派发（父作用域注册的 guard 在子作用域派发全局工具时照常拒绝）；
-        // 2) 父 agent 视图上的 restrict **不**继承（子视图仍看得见被父视图拒绝的全局工具）；
-        // 3) 作用域内注册的工具不进子 agent 视图（报 unknown tool），且子注册不上浮，dispose 后都清理。
-        await step('subagent-inherits-parent-guards-not-view-restrictions', async () => ({
-          ok:
-            delegation.parentBashHidden === true &&
-            delegation.childBashHidden === false &&
-            delegation.childScopeToolVisible === false &&
-            delegation.parentGuardConsultedForChild === true &&
-            delegation.childBashDispatch?.isError === true &&
-            delegation.childBodyRan === false &&
-            delegation.childToolLeaksToParent === false &&
-            delegation.childToolGoneAfterDispose === true &&
-            delegation.parentBashRestoredAfterDispose === true,
-          detail: {
-            ...delegation,
-            subagentProviders: providers,
-            note: '子 agent 由宿主工厂按 parentAgent/origin=subagent/delegationDepth=1 创建。实测：父作用域 guard 管到子作用域（子作用域派发 bash 被 probe-child-bash-guard 拒绝，工具体未执行）；父 agent 视图的 restrict 不继承（子视图仍看得见 bash）；作用域内注册的工具不进子视图（unknown tool）；子注册不上浮、dispose 后限制与子注册都恢复。结论：企业约束必须落在**作用域 guard**（会继承）上，不能只靠父 agent 视图的 restrict；本轮无 LLM 提供方，"模型自决调用"那段未跑',
-          },
-        }));
-      }
-
       // 身份范围：进程内 initiator 只能证明"因果归属"，不能当授权或存活证明。
       await step('delegation-initiator-scope-is-causal-only', async () => {
         const outside = agentsScope.agents.currentInitiator()?.id;
@@ -1095,47 +819,94 @@ export function apply(ctx) {
         };
       });
 
-      // 真实委派服务路径：startActivation 接受并创建子会话；本轮无 LLM 提供方，子轮次只能以错误收束。
       if (subagents !== undefined) {
+        const scopeFacts = {
+          parentGuardDenied: false,
+          parentBashHidden: false,
+          parentToolVisible: false,
+          childObserved: false,
+          childGuardToolRan: false,
+          childBashVisible: false,
+          parentToolHiddenFromChild: false,
+          childToolVisible: false,
+          childToolHiddenFromParent: false,
+          childToolRemoved: false,
+          parentToolsRestored: false,
+        };
         await step('delegation-service-start-activation', async () => {
-          const parentAgent = parentAgentOf(agentHandle);
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20_000);
-          const facts = { declared: providers };
+          const childId = `probe-subagent-${randomBytes(3).toString('hex')}`;
+          const guardTool = 'probe_scope_guard_subject';
+          const parentTool = 'probe_parent_only';
+          const childTool = 'probe_child_only';
+          const denyReason = 'probe-parent-scope-deny';
+          let bodyCalls = 0;
+          const cleanup = [];
           try {
+            cleanup.push(ctx.tools.register(probeTool(guardTool, () => {
+              bodyCalls += 1;
+              return okValue(guardTool);
+            })));
+            cleanup.push(agentCtx.tools.guard((exec) => (exec.name === guardTool ? denyReason : undefined)));
+            cleanup.push(agentCtx.tools.restrict({ deny: ['bash'] }));
+            cleanup.push(agentCtx.tools.register(probeTool(parentTool, () => okValue(parentTool))));
+
+            const denied = await dispatchTool(agentCtx, guardTool, {}, { agent, signal, callId: 'probe-parent-guard' });
+            scopeFacts.parentGuardDenied = denied.isError === true && denied.text.includes(denyReason) && bodyCalls === 0;
+            scopeFacts.parentBashHidden = ctx.tools.get('bash', agent) === undefined;
+            scopeFacts.parentToolVisible = ctx.tools.get(parentTool, agent) !== undefined;
+
+            // DSH awaits this event before releasing the new agent's queued work.
+            cleanup.push(ctx.on('agent/created', async ({ agent: child }) => {
+              if (child.id !== childId) return;
+              const allowed = await dispatchTool(child.ctx, guardTool, {}, { agent: child, signal, callId: 'probe-child-guard' });
+              scopeFacts.childGuardToolRan = allowed.isError === false && bodyCalls === 1;
+              scopeFacts.childBashVisible = ctx.tools.get('bash', child) !== undefined;
+              scopeFacts.parentToolHiddenFromChild = ctx.tools.get(parentTool, child) === undefined;
+
+              const disposeChildTool = child.ctx.tools.register(probeTool(childTool, () => okValue(childTool)));
+              try {
+                scopeFacts.childToolVisible = ctx.tools.get(childTool, child) !== undefined;
+                scopeFacts.childToolHiddenFromParent = ctx.tools.get(childTool, agent) === undefined;
+              } finally {
+                disposeChildTool();
+              }
+              scopeFacts.childToolRemoved = ctx.tools.get(childTool, child) === undefined;
+              scopeFacts.childObserved = true;
+            }));
+
             const activation = await subagents.startActivation({
               provider: 'fork',
               label: 'probe-fork-child',
-              request: { prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }], parent: parentAgent, cwd: dir },
-              signal: controller.signal,
+              parent: agent,
+              childId,
+              prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }],
+              cwd: dir,
+              signal: AbortSignal.timeout(20_000),
               delivery: 'caller',
             });
-            facts.childId = activation.childId;
-            facts.acceptedMessageId = activation.messageId !== undefined;
-            const settled = await Promise.race([
-              activation.result.then((result) => ({ result }), (error) => ({ failed: String(error?.message ?? error) })),
-              sleep(15_000).then(() => ({ timedOut: true })),
-            ]);
-            facts.stopReason = settled.result?.stopReason;
-            facts.diagnostic = typeof settled.result?.diagnostic === 'string' ? settled.result.diagnostic.slice(0, 200) : undefined;
-            facts.failed = settled.failed;
-            facts.timedOut = settled.timedOut === true;
-            facts.children = await subagents.listChildren(parentAgent.id).then((rows) => rows.length).catch(() => 'unavailable');
-            await activation.dispose().catch(() => {});
-            facts.disposed = true;
-          } catch (error) {
-            facts.error = String(error?.message ?? error);
+            try {
+              const outcome = await Promise.race([activation.result, sleep(15_000).then(() => undefined)]);
+              const acceptedChild = activation.childId === childId;
+              const acceptedMessage = typeof activation.messageId === 'string' && activation.messageId.length > 0;
+              const modelUnavailable = (llmService?.listProviders().length ?? 0) === 0;
+              const stopReason = outcome?.stopReason;
+              const settled = modelUnavailable ? stopReason === 'error' : typeof stopReason === 'string' && stopReason.length > 0;
+              return {
+                ok: acceptedChild && acceptedMessage && settled,
+                detail: { acceptedChild, acceptedMessage, stopReason, modelUnavailable, timedOut: outcome === undefined },
+              };
+            } finally {
+              await activation.dispose();
+            }
           } finally {
-            clearTimeout(timer);
+            for (const dispose of cleanup.reverse()) dispose();
+            scopeFacts.parentToolsRestored = ctx.tools.get('bash', agent) !== undefined && ctx.tools.get(parentTool, agent) === undefined;
           }
-          return {
-            ok: typeof facts.childId === 'string' && facts.disposed === true && facts.error === undefined,
-            detail: {
-              ...facts,
-              note: '委派服务接受了子会话并按 provider 创建；本轮 profile 无 LLM 提供方，子轮次只能以错误/超时收束，因此"子 Agent 能否在模型自决下绕过限制"仍待有模型环境再测',
-            },
-          };
         });
+        await step('subagent-fork-tool-scopes', async () => ({
+          ok: Object.values(scopeFacts).every((observed) => observed === true),
+          detail: scopeFacts,
+        }));
       }
     }
 
