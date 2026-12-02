@@ -874,6 +874,22 @@ for (const [description, confirmed, step] of [
   });
 }
 
+test('首次网关状态待确认时，在确认缺少凭据后打开第二步', async (t) => {
+  const stream = events();
+  const uncertain = { ...ready, gatewayCredential: { state: 'unknown' } };
+  const page = await mountPage((path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(uncertain);
+  }, { eventSource: stream.EventSource });
+  t.after(() => page.close());
+  page.mount('forge-iam-onboarding');
+  await page.settled();
+  assert.equal(page.render('forge-iam-onboarding'), null);
+  stream.streams.at(-1).emit({ ...ready, gatewayCredential: { state: 'unconfigured' } });
+  await page.settled();
+  assert.match(text(page.render('forge-iam-onboarding')), /步骤 2 \/ 3/);
+});
+
 test('迟到的共享 HTTP 新期限到达时按请求开始时间核验', async (t) => {
   const stream = events();
   const hostNow = Date.now();
