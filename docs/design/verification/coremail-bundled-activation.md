@@ -356,6 +356,18 @@ node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.t
 
 macOS 定向测试通过 105 项，跳过只在 Linux 运行的 DEB 封存用例，耗时约 46 秒。断网 Linux x64 容器复跑 `afterPack` 组件比较，通过 19 项，耗时约 2 秒。
 
+### 员工与桌面构建号
+
+公开演练工作流将手动派发的构建号或 tag 触发默认值 `1` 写入同一 `PRIVATE_BUILD`。员工草稿防降号检查、员工 ZIP 和 macOS arm64、Windows x64、Linux x64、Linux arm64 的内置员工包都使用该值。外层员工和桌面版本取 tag 的 SemVer，企业插件版本携带 `-corp.N`。独立插件以已封存员工 ZIP 的提取回执确定来源。
+
+封签在配置 `PRIVATE_BUILD` 时，从员工 ZIP 与桌面资源中的实际员工清单和插件归档核对企业插件版本。正整数以外的期望构建号以及同 tag、同提交的错号归档均被拒绝，失败时无封存回执和作业输出。工程插件沿用 tag 版本。手动封签可省略预期构建号，封存回执不包含该额外检查参数。
+
+2026-12-02，实际 CLI 在临时 Git 仓的合成 tag 上生成员工 ZIP。传入 `--corp 7` 后，修复前的员工清单声明 `corp.1`，修复后清单和实际 tgz 内的 `package.json` 均为 `corp.7`，外层版本、tag 和来源提交与输入相符。五路工作流的原始 Bash 构建步骤用命令桩执行，构建号 `1` 和 `7` 的十次交接均匹配。结构回归覆盖各路遗漏或硬编码参数及 Windows shell 漂移。
+
+独立封签回归用同 tag、同提交的 `corp.7` 员工 ZIP 与 Windows 目录 ZIP 样件，期望 `7` 通过，期望 `8` 拒绝。员工构建测试通过 16 项，桌面工作流与暂存测试通过 15 项，封签与上传测试通过 64 项并跳过 macOS 上的 Linux 专用 DEB 用例。正式 tag 工作流和受控 Coremail 制品锁的绑定仍按 F0、S1 验收。
+
+macOS arm64 原生磁盘镜像演练将 `corp.7` 员工目录放进测试 `.app` 骨架，用 `hdiutil` 生成 DMG。封签 CLI 在 `PRIVATE_BUILD=7` 时生成回执和作业输出，两层 SHA-256 分别匹配实物和回执。对同一个 DMG 设置 `PRIVATE_BUILD=8` 时以构建号不符拒绝，两个输出文件均未创建。演练使用合成配置和测试应用骨架，覆盖实际 DMG 只读挂载和封签入口。
+
 ## F3 桌面核心首启
 
 2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。合成故障包括组件文件被篡改、缺失，以及被替换为指向同摘要包外文件的符号链接。

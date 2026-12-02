@@ -288,7 +288,7 @@ function assertDestinationFree(output, archive) {
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
  *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
- *   allowDirty?: boolean, zipCommand?: string,
+ *   allowDirty?: boolean, privateBuild?: number, zipCommand?: string,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function, buildCliLaunchersImpl?: Function}} input
  *   The `*Impl` options are injection points for tests.
  */
@@ -468,6 +468,7 @@ function main() {
     configPath: options.config,
     env: options.configFromEnv ? process.env : undefined,
     license: options.license ?? process.env.HELUO_PUBLIC_LICENSE,
+    privateBuild: options.privateBuild,
     withEngineering: options.withEngineering,
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
