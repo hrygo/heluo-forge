@@ -344,4 +344,4 @@ jobs:
         if: ${{ failure() && steps.reconcile_approval.outcome != 'failure' }}
         run: |
           echo '::warning::approval_job_setup_failed'
-          printf '%s\n' '## 洛神批准判定' '' 'Approve · failed' '' '- approval_job_setup_failed' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '## 洛神批准判定' '' 'Approve · failed' '' '- 批准作业准备失败 · `approval_job_setup_failed`' >> "$GITHUB_STEP_SUMMARY"

@@ -529,7 +529,7 @@ test('the approval job reports an early workflow failure in the Actions summary'
   const report = stepDefinition('Report an early approval job failure');
   assert.match(approvalJob, /\n {8}id: reconcile_approval\n/u);
   assert.match(report, /failure\(\) && steps\.reconcile_approval\.outcome != 'failure'/u);
-  assert.match(report, /approval_job_setup_failed/u);
+  assert.match(report, /批准作业准备失败 · `approval_job_setup_failed`/u);
   assert.match(report, /\$GITHUB_STEP_SUMMARY/u);
 });
 
