@@ -206,6 +206,11 @@ async function probeProfile(launcher, setup, chromium, signal) {
     const deadline = Date.now() + (signal ? 45_000 : 15_000);
     while (!existsSync(resultFile) && daemon.exitCode === null && Date.now() < deadline) await sleep(60, undefined, { signal });
     assert.ok(existsSync(resultFile), `${profile} did not produce a probe result`);
+    if (shared?.hostExit) {
+      assert.equal(daemon.kill('SIGTERM'), true, `${profile} did not accept the stop request`);
+      assert.deepEqual(await withDeadline(exited, 5_000, `${profile} did not stop after SIGTERM`),
+        { code: 0, signal: null }, `${profile} did not shut down normally`);
+    }
   } finally {
     await stopChild(daemon, exited);
   }
@@ -222,7 +227,7 @@ async function probeProfile(launcher, setup, chromium, signal) {
   };
 }
 
-async function probeSharedProfiles(launcher, temp, chromium) {
+async function probeSharedProfiles(launcher, temp, chromium, hostExit) {
   const service = fork(new URL('shared-service.mjs', fixture), [], {
     env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -247,6 +252,7 @@ async function probeSharedProfiles(launcher, temp, chromium) {
       ticket: tickets[index],
       checkpoints: join(temp, profile, 'shared-phases'),
       verifySurvivor: index === 1,
+      hostExit,
     }));
     for (const { checkpoints } of connections) mkdirSync(checkpoints, { recursive: true });
     const setups = profiles.map((profile, index) => initializeProfile(
@@ -274,16 +280,25 @@ async function probeSharedProfiles(launcher, temp, chromium) {
       await Promise.all(connections.map((connection) => waitFor(connection, 'mounted')));
       await Promise.all(connections.map((connection) => verifyRequest(connection, 200)));
       proceed(web, 'mounted');
-      await waitFor(web, 'withdrawn');
+      if (hostExit) {
+        await waitFor(web, 'disposing');
+        proceed(web, 'disposing');
+        await tasks[0];
+      } else await waitFor(web, 'withdrawn');
       await Promise.all([verifyRequest(web, 403), verifyRequest(desktop, 200)]);
       proceed(desktop, 'mounted');
-      await waitFor(desktop, 'withdrawn');
+      if (hostExit) {
+        await waitFor(desktop, 'disposing');
+        proceed(desktop, 'disposing');
+        await tasks[1];
+      } else await waitFor(desktop, 'withdrawn');
       assert.deepEqual(await withDeadline(exited, 5_000, 'synthetic service survived the final release'), { code: 0, signal: null });
       await assert.rejects(() => requestService(desktop), 'the stopped synthetic service still accepted a connection');
-      for (const connection of connections) proceed(connection, 'withdrawn');
+      if (!hostExit) for (const connection of connections) proceed(connection, 'withdrawn');
     };
     const [evidence] = await Promise.all([Promise.all(tasks), verify()]);
-    assert.equal(evidence[1].phases.filter(({ phase }) => phase === 'peer-withdrawn').length, 1);
+    const peerPhase = hostExit ? 'peer-exited' : 'peer-withdrawn';
+    assert.equal(evidence[1].phases.filter(({ phase }) => phase === peerPhase).length, 1);
     return evidence;
   } finally {
     controller.abort();
@@ -300,10 +315,14 @@ async function main() {
       chromium: { type: 'string' },
       desktop: { type: 'boolean' },
       shared: { type: 'boolean' },
+      'host-exit': { type: 'boolean' },
     },
     allowPositionals: true,
   });
   const chromium = values.chromium === undefined ? undefined : resolve(values.chromium);
+  const hostExit = values['host-exit'] === true;
+  assert.ok(!hostExit || (values.shared && chromium === undefined && process.platform !== 'win32'),
+    '--host-exit requires --shared, no Chromium driver, and a POSIX host with graceful SIGTERM delivery');
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
   try {
     if (values['browser-preflight']) {
@@ -313,7 +332,7 @@ async function main() {
       console.log(JSON.stringify(result));
       return;
     }
-    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared]');
+    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--host-exit]]');
     const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
@@ -327,14 +346,17 @@ async function main() {
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
     if (values.shared) {
-      evidence.push(...await probeSharedProfiles(launcher, temp, chromium));
+      evidence.push(...await probeSharedProfiles(launcher, temp, chromium, hostExit));
     } else {
       for (const profile of profiles) {
         const setup = initializeProfile(launcher, join(temp, profile), profile, chromium);
         evidence.push(await probeProfile(launcher, setup, chromium));
       }
     }
-    const shared = values.shared ? { sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true } : undefined;
+    const shared = values.shared ? {
+      sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true,
+      ...(hostExit ? { gracefulHostExit: true } : {}),
+    } : undefined;
     const launchMode = values.desktop ? 'desktop' : 'command';
     console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', launchMode, dsh: dshVersion, node: nodeVersion, sqlite, shared, evidence }, null, 2));
   } finally {

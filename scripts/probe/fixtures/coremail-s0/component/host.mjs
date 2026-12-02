@@ -10,7 +10,7 @@ export const EXPECTED_FAILURE = 'synthetic failure after resource attachment';
 let pending;
 
 /** Queue a synthetic grant for the next in-memory load in this probe process. */
-export function prepare(owner, { failAfterResource = false, readValue = () => VALUE } = {}) {
+export function prepare(owner, { failAfterResource = false, readValue = () => VALUE, release } = {}) {
   let active = true;
   const grant = {
     calls: 0,
@@ -19,6 +19,7 @@ export function prepare(owner, { failAfterResource = false, readValue = () => VA
     ticket: randomUUID(),
     granted: () => active,
     withdraw: () => { active = false; },
+    release,
     use(agent) {
       if (!active || agent !== owner) throw new Error('synthetic grant unavailable');
       grant.calls += 1;
@@ -33,6 +34,12 @@ export function apply(ctx) {
   const grant = pending;
   pending = undefined;
   if (!grant?.granted()) throw new Error('fixture started without a grant');
+  if (grant.release) {
+    ctx.effect(() => async () => {
+      grant.withdraw();
+      await grant.release();
+    });
+  }
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: ROUTE,

@@ -16,6 +16,10 @@
 
 最终作业通过六个成功作业的输出读取挂载回执。回执绑定同一源提交、运行与草稿 ID，并列出各资产的 ID、名称、大小和摘要。最终作业解析远端 tag，回读草稿状态和全量资产列表。内存 GitHub 夹具从实际上传入口获取回执，七件与八件成功路径均通过。残留、缺件、ID 或摘要变化、未上传完成、跨运行回执和提前发布均失败。最终作业在成功与失败路径只使用 GET，残留附件名称留在草稿中供维护者检查。2026-12-01 在一个八件历史草稿上实测独立资产列表回读，ID 和摘要与 GitHub 的草稿详情一致。
 
+独立插件封存使用提取步骤输出的 SHA-256 验证原始提取报告，再校对报告与待封存插件的完整名称、长度和摘要。封存回执绑定提取来源的草稿 ID、员工 ZIP 资产 ID、名称、长度和实测 SHA-256。上传前后的来源回读和最终作业沿用该身份。合成回归对员工 ZIP 进行等字节重新上传，使资产 ID 改变，同时保留旧插件回执。修复前最终核验成功，现有入口在联网前拒绝。插件上传后的来源摘要缺失触发回滚，只移除本次新附件。同一运行中来源身份一致的不同重跑号通过校验。 [GitHub 作业重跑](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+2026-12-02 在隔离检出中用真实构建器生成合成员工 ZIP，串联提取、封存、上传和最终核验。独立上传的两个 tgz 与 ZIP 中对应条目逐字节相等。模拟草稿含八项资产，其中五项桌面资产使用元数据夹具。员工、独立插件和最终核验回执的 `runId` 相同，三者的 `runAttempt` 分别为 1、2、3。最终核验只发三次 GET。替换同名 tgz、改提取摘要和错配来源 ID 均被拒绝。提取 CLI 的独立回归另行对照实际 JSON 字节及 `extraction_sha256`。发布相关四个测试文件共 119 项通过，1 项既有平台条件跳过。
+
 ```sh
 node --test tests/upload-draft-release.test.mjs tests/extract-plugin-assets.test.mjs tests/check-repo.test.mjs tests/public-release-seal.test.mjs tests/stage-desktop-payload.test.mjs
 pnpm check:repo
@@ -159,6 +163,17 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 ```
 
 2026-12-01 在 macOS arm64 上，官方 CLI 的 Host 模式耗时约 5.6 秒，Chromium 模式约 6.1 秒。实际 DMG 只读挂载后，内置宿主的并行 Chromium 模式约 25.5 秒。隔离变异覆盖提前停服、已撤授予仍可访问、最后释放后进程仍存活，以及跳过存续端校验，四项均触发预期失败。真实组件的共享持有权和崩溃回收按 S2 验收。
+
+### 双 profile 的正常 Host 退出
+
+`--shared --host-exit` 在两份合成持有权都验证可用后依次向两个 POSIX DSH Host 发送 SIGTERM，要求两个宿主均以退出码 0 结束。组件销毁回调撤销本地授予并归还合成持有权。首个 Host 退出后旧授权访问返回 403。另一个 profile 的受限 Agent 工具、Host 资源和 Client 图仍可用，共享服务 PID 一致。最后一个 Host 退出后共享进程结束，后续连接失败。隔离副本去掉销毁回调时，首端退出后的旧授权返回 200，触发回归失败。
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --host-exit
+node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --host-exit
+```
+
+2026-12-02 用锁定 DSH 和 Node 在 macOS 官方 CLI 上通过，耗时约 3.3 秒。按封存回执核对 macOS arm64 DMG 后只读挂载，内嵌 CLI 路径通过，耗时约 27.8 秒。封存的 Linux x64 DEB 核配摘要和架构后，在断网、只读挂载、普通用户的 Debian amd64 跨架构容器内用内嵌 CLI 通过验证，含解包约 18.1 秒。既有顺序、共享 Host 和共享 Chromium 模式同时通过。GUI 退出、Windows、异常终止、银河麒麟实际设备和真实 Coremail 持有权分别验收。
 
 ### Linux 容器宿主复跑
 

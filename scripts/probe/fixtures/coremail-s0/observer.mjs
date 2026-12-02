@@ -112,10 +112,27 @@ async function exercise(ctx) {
     assert.equal(role, 'workspace-write');
     assert.equal(await disabled(), true);
     await observe('inert');
-    const grant = prepare(owner.agent, { readValue: shared ? readSharedValue : undefined });
+    const grant = prepare(owner.agent, {
+      readValue: shared ? readSharedValue : undefined,
+      release: shared?.hostExit ? async () => {
+        await checkpoint(shared.checkpoints, 'disposing', 4_000, 'shared service driver');
+        await changeLease('DELETE');
+      } : undefined,
+    });
     const oldRequest = requestFor(grant);
     let oldTool;
     if (shared) await changeLease('PUT');
+    if (shared?.hostExit) {
+      const id = await ctx.loader.create({ name: new URL('component/host.mjs', import.meta.url).href });
+      const fiber = ctx.loader.resolve(id).fiber;
+      await settle(fiber, true);
+      if (fiber.error) throw fiber.error;
+      await observe('enabled', oldRequest);
+      assert.equal(await dispatch(other.agent), false);
+      await checkpoint(shared.checkpoints, 'mounted', 30_000, 'shared service driver');
+      if (shared.verifySurvivor) await observe('peer-exited', oldRequest);
+      return { ok: true, node: process.version, pid: process.pid, role, phases, otherAgentDispatchRejected: true };
+    }
     try {
       await cycle('withdrawn', grant, async (fiber) => {
         await settle(fiber, true);
@@ -162,10 +179,12 @@ async function exercise(ctx) {
       oldReferenceRejected: true, supersededResourceStatus, otherAgentDispatchRejected: true, syntheticReleases: released,
     };
   } finally {
-    try {
-      await other.dispose();
-    } finally {
-      await owner.dispose();
+    if (!shared?.hostExit) {
+      try {
+        await other.dispose();
+      } finally {
+        await owner.dispose();
+      }
     }
   }
 }
