@@ -687,6 +687,57 @@ test('the banner allows an explicitly skipped, unfinished model step to be reope
   assert.equal(page.storage.get(markerKey), 'skipped');
 });
 
+test('the first screen identifies the next activation step and withdraws the banner once ready', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  let view = signedOut;
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/cancel') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const banner = 'forge-iam-banner';
+  const launcher = 'forge-iam-launcher';
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const bannerButtons = () => nodes(page.render(banner)).filter((node) => node.type === 'button');
+  const tourButton = (label) => nodes(page.render(tour)).find((node) => node.type === 'button' && text(node) === label);
+  page.storage.set(markerKey, 'skipped');
+  page.mount(tour);
+  page.mount(banner);
+  page.mount(launcher, { wide: true });
+  await page.settled();
+  assert.equal(text(page.render(banner)), '尚未登录企业账号登录');
+  assert.deepEqual(bannerButtons().map(text), ['登录']);
+  assert.match(text(page.render(launcher)), /企业账号未登录/);
+
+  view = ready;
+  await page.tick();
+  assert.equal(text(page.render(banner)), '尚未保存个人访问凭证。继续配置');
+  assert.match(text(page.render(launcher)), /已登录 · 凭证待配置/);
+  assert.deepEqual(bannerButtons().map(text), ['继续配置']);
+  await bannerButtons()[0].props.onClick();
+  assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+  assert.ok(tourButton('保存并继续'));
+  tourButton('稍后配置').props.onClick();
+  await tourButton('完成').props.onClick();
+
+  view = { ...configured, modelAccess: { ...available, defaultModelId: null } };
+  await page.tick();
+  assert.equal(text(page.render(banner)), '请选择首选企业模型。继续配置');
+  assert.match(text(page.render(launcher)), /已登录 · 模型待配置/);
+  assert.deepEqual(bannerButtons().map(text), ['继续配置']);
+  await bannerButtons()[0].props.onClick();
+  assert.match(text(page.render(tour)), /步骤 3 \/ 3/);
+  assert.ok(tourButton('刷新模型目录'));
+  await tourButton('稍后设置').props.onClick();
+
+  view = { ...configured, modelAccess: available };
+  await page.tick();
+  assert.equal(page.render(banner), null);
+  assert.match(text(page.render(launcher)), /AI 服务已就绪/);
+});
+
 test('a legacy done marker permits manual model setup once a completed directory reports no preferred model', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   let view = { ...configured, modelAccess: { state: 'loading', models: [] } };
@@ -735,9 +786,11 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     t.after(() => page.close());
     const tour = 'forge-iam-onboarding';
     const banner = 'forge-iam-banner';
+    const launcher = 'forge-iam-launcher';
     const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && node.children.includes(label));
     page.mount(tour);
     page.mount(banner);
+    page.mount(launcher, { wide: true });
     await page.settled();
     await button(tour, '登录企业账号').props.onClick();
     view = initial;
@@ -753,6 +806,7 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     if (outcome !== 'still in flight') await selecting;
     assert.ok(button(tour, '核对保存结果'));
     assert.equal(button(tour, '开始使用小原办公'), undefined);
+    assert.ok(nodes(page.render(launcher)).some((node) => node.children.includes('已登录 · 模型待核对')));
     await button(tour, '稍后设置').props.onClick();
     assert.equal(page.render(tour), null);
     await button(banner, '继续配置').props.onClick();
@@ -1136,12 +1190,14 @@ for (const confirmed of [true, false]) {
     const settings = 'forge-iam';
     const tour = 'forge-iam-onboarding';
     const banner = 'forge-iam-banner';
+    const launcher = 'forge-iam-launcher';
     const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
     const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
     page.storage.set(markerKey, 'skipped');
     page.mount(settings);
     page.mount(tour);
     page.mount(banner);
+    page.mount(launcher, { wide: true });
     await page.settled();
 
     const key = nodes(page.render(settings)).find((node) => node.props?.['aria-label'] === '个人访问凭证');
@@ -1155,6 +1211,8 @@ for (const confirmed of [true, false]) {
     await page.tick();
     assert.equal(button(tour, '保存并继续').props.disabled, true);
     assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+    assert.match(text(page.render(launcher)), /已登录 · 凭证待确认/);
+    assert.match(text(page.render(banner)), /正在确认个人访问凭证保存结果/);
     const readsBeforeReceipt = reads;
     pending.resolve(confirmed ? Response.json({ view }) : new Response(null, { status: 502 }));
     await saving;
@@ -1163,8 +1221,15 @@ for (const confirmed of [true, false]) {
     if (confirmed) {
       assert.match(text(page.render(tour)), /步骤 3 \/ 3/);
       assert.equal(button(tour, '保存并继续'), undefined);
+      assert.equal(page.render(banner), null);
+      assert.match(text(page.render(launcher)), /AI 服务已就绪/);
     } else {
       assert.match(text(page.render(tour)), /保存结果未确认/);
+      assert.equal(button(tour, '保存并继续').props.disabled, true);
+      assert.match(text(page.render(banner)), /个人访问凭证保存结果未确认/);
+      assert.match(text(page.render(launcher)), /已登录 · 凭证待核对/);
+      await button(banner, '继续配置').props.onClick();
+      assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
       assert.equal(button(tour, '保存并继续').props.disabled, true);
     }
     assert.equal(reads, readsBeforeReceipt, 'the settled write must not require another view fetch');

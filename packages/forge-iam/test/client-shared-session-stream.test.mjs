@@ -546,9 +546,10 @@ test('无流时保存推进 epoch，所有组件都丢弃操作前发出的迟�
   delayedView.resolve(Response.json(signedOut));
   await oldPoll;
   assert.match(text(page.render('forge-iam-launcher')), /synthetic-person/);
-  assert.equal(page.render('forge-iam-banner'), null);
+  assert.match(text(page.render('forge-iam-banner')), /正在确认个人访问凭证保存结果/);
   pendingSave.resolve(Response.json({ view: ready }));
   await saving;
+  assert.equal(page.render('forge-iam-banner'), null);
 });
 
 test('保存后开始的有效轮询触发同步换号时，所有仍挂载的组件收到该结果', async (t) => {
@@ -909,7 +910,7 @@ test('迟到的共享 HTTP 新期限到达时按请求开始时间核验', async
   page.mount('forge-iam-launcher', { wide: true });
   await page.settled();
   stream.streams.at(-1).emit(lasting);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
   page.focus();
   assert.equal(reads, 2);
@@ -952,7 +953,7 @@ for (const [description, checking, hostShift] of [
     await page.settled();
     const source = stream.streams.at(-1);
     source.emit(first);
-    assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+    assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
     page.advanceTime(3500, { advanceWall: false });
     assert.equal(reads, checking ? 2 : 1);
@@ -1026,7 +1027,7 @@ test('截止前取样的同期限 SSE 帧保留在途核验', async (t) => {
   await page.settled();
   const sameStream = stream.streams.at(-1);
   sameStream.emit(first);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
   page.advanceTime(1200, { advanceWall: false });
   assert.equal(reads, 2);
@@ -1041,7 +1042,7 @@ test('截止前取样的同期限 SSE 帧保留在途核验', async (t) => {
 
   confirmation.resolve(Response.json({ ...first, sampledAt: hostNow + 200, sampledMonotonicAt: 10800 }));
   await page.settled();
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.equal(reads, 2);
 });
 
@@ -1065,7 +1066,7 @@ test('无取样时间的同期限 SSE 帧保留最后一次在途核验', async 
   await page.settled();
   const sameStream = stream.streams.at(-1);
   sameStream.emit(first);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
   page.advanceTime(1000);
   await page.settled();
@@ -1100,7 +1101,7 @@ test('长连接在投影截止后采样的同期限 SSE 帧确认有效会话', 
   await page.settled();
   const sameStream = stream.streams.at(-1);
   sameStream.emit(first);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
   page.advanceTime(1000, { advanceWall: false });
   await page.settled();
@@ -1110,7 +1111,7 @@ test('长连接在投影截止后采样的同期限 SSE 帧确认有效会话', 
   assert.match(text(page.render('forge-iam-launcher')), /正在核验企业会话/);
 
   sameStream.emit(afterClockCorrection);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.equal(reads, 2);
   assert.equal(sameStream.closed, false);
 });
@@ -1133,7 +1134,7 @@ test('静默 SSE 跨访问截止时，侧栏和账号页共享一次核验且暂
   page.mount('forge-models');
   await page.settled();
   stream.streams.at(-1).emit(soon);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   const before = reads;
   hold = true;
 
@@ -1241,7 +1242,7 @@ for (const channel of ['HTTP', '新 SSE']) {
     const source = stream.streams.at(-1);
     source.emit(stillReady);
     page.advanceTime(2000);
-    assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+    assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
     assert.match(text(page.render('forge-iam')), /已登录企业账号/);
     assert.doesNotMatch(text(page.render('forge-models')), /正在核验企业会话/);
     assert.equal(verificationReads, 1, 'an unchanged deadline must not start a verification loop');
@@ -1316,7 +1317,7 @@ for (const holdEarlyRead of [false, true]) {
     page.mount('forge-iam-launcher', { wide: true });
     await page.settled();
     stream.streams.at(-1).emit(readyView);
-    assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+    assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
     const before = reads;
 
     if (holdEarlyRead) {
@@ -1326,7 +1327,7 @@ for (const holdEarlyRead of [false, true]) {
     }
     hostNow += duration - 1;
     page.advanceTime(duration - 1, { advanceWall: false });
-    assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+    assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
     hostNow++;
     page.advanceTime(1, { advanceWall: false });
     assert.match(text(page.render('forge-iam-launcher')), /正在核验企业会话/);
@@ -1479,7 +1480,7 @@ test('目录确认续期并废弃旧读取后为仍待核验的订阅者补查',
   page.advanceTime(2000);
   await page.settled();
   assert.equal(reads, 3);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 });
 
 for (const frame of ['同期限', '已退出']) {
@@ -1516,7 +1517,7 @@ for (const frame of ['同期限', '已退出']) {
     response.resolve(soon);
     await page.settled();
     assert.equal(reads, 1);
-    assert.match(text(page.render('forge-iam-launcher')), frame === '同期限' ? /企业认证有效/ : /企业账号未登录/);
+    assert.match(text(page.render('forge-iam-launcher')), frame === '同期限' ? /AI 服务已就绪/ : /企业账号未登录/);
     assert.equal(stream.maxActive, 1);
   });
 }
@@ -1573,7 +1574,7 @@ test('前台核验先采纳新视图时废弃原 SSE 排队的旧帧', async (t)
   await page.settled();
 
   source.emit({ ...first, state: 'expired', signedIn: false, renewal: 'available' });
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.doesNotMatch(text(page.render('forge-iam')), /待续期/);
   assert.equal(source.closed, true);
   assert.equal(stream.active, 1);
@@ -1597,7 +1598,7 @@ test('SSE 首帧迟到时初始读取的访问期限触发一次共享核验', a
   page.mount('forge-iam-launcher', { wide: true });
   page.mount('forge-iam');
   await page.settled();
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.match(text(page.render('forge-iam')), /已登录企业账号/);
   const before = reads;
   waiting = true;
@@ -1735,7 +1736,7 @@ test('目录先确认续期后旧 SSE 帧不能覆盖账号状态', async (t) =>
   assert.match(text(page.render('forge-iam')), /已登录企业账号/);
 
   stream.streams.at(-1).emit(renewed);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.equal(stream.maxActive, 1);
 });
 
@@ -1766,7 +1767,7 @@ test('纯轮询时目录先确认续期会废弃所有订阅者的旧共享读�
   await page.settled();
   assert.equal(page.intervalCount, 1);
   assert.match(text(page.render('forge-iam')), /已登录企业账号/);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 
   waking = true;
   page.focus();
@@ -1776,13 +1777,13 @@ test('纯轮询时目录先确认续期会废弃所有订阅者的旧共享读�
   pending.resolve(Response.json(stale));
   await page.settled();
   assert.match(text(page.render('forge-iam')), /已登录企业账号/);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
   assert.equal(signal.aborted, true);
 
   await page.tick();
   assert.equal(reads, 2);
   page.advanceTime(2000);
-  assert.match(text(page.render('forge-iam-launcher')), /企业认证有效/);
+  assert.match(text(page.render('forge-iam-launcher')), /AI 服务已就绪/);
 });
 
 test('已过期的会话跨过续期窗口后共享核验并显示重新登录入口', async (t) => {
