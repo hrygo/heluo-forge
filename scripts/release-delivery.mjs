@@ -46,6 +46,7 @@ import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
 import {
+  coremailReleaseOf,
   preflightNacosRelease,
   inspectPublicTarball,
   isLoginConfigured,
@@ -270,7 +271,7 @@ export function writeBrandingAssets(content, toolRoot, version) {
   return { manifestVersion: manifest.version ?? null, identity: { ...APP_IDENTITY }, files };
 }
 
-const LAUNCHERS = {
+const launcherBodies = (defaultProfile) => ({
   'install-macos.command': `#!/bin/sh
 # ${APP_IDENTITY.displayName} · 双击运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
 # HASH 是同一交付包内 tgz 的自算摘要：只能发现制品损坏，不构成独立来源。
@@ -285,7 +286,7 @@ HASH=$(/usr/bin/shasum -a 256 "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
 if [ -d "$ROOT/engineering-plugin" ]; then
   set -- --engineering "$ROOT/engineering-plugin" "$@"
 fi
-exec /usr/bin/env node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
+exec /usr/bin/env node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-${defaultProfile}}" --install-host --sha256 "$HASH" "$@"
 `,
   'install-linux.sh': `#!/bin/sh
 # ${APP_IDENTITY.displayName} · 终端运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
@@ -305,7 +306,7 @@ fi
 if [ -d "$ROOT/engineering-plugin" ]; then
   set -- --engineering "$ROOT/engineering-plugin" "$@"
 fi
-exec node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
+exec node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-${defaultProfile}}" --install-host --sha256 "$HASH" "$@"
 `,
   'install-windows.cmd': `@echo off
 chcp 65001 >nul
@@ -314,7 +315,7 @@ set "HERE=%~dp0"
 for %%I in ("%HERE%..") do set "ROOT=%%~fI"
 set "LOG=%TEMP%\\heluo-enterprise-install.log"
 if not defined DSH_HOME set "DSH_HOME=%USERPROFILE%\\.dsh"
-if not defined HELUO_PROFILE set "HELUO_PROFILE=auto"
+if not defined HELUO_PROFILE set "HELUO_PROFILE=${defaultProfile}"
 echo [heluo] ${APP_IDENTITY.displayName}企业插件安装程序
 echo [heluo] DSH_HOME=%DSH_HOME%
 where node >nul 2>nul
@@ -354,6 +355,12 @@ if "%CODE%"=="0" (
 )
 pause
 `,
+});
+
+const COREMAIL_INSTALLERS = {
+  macos: { system: 'macOS', launcher: 'install-macos.command' },
+  windows: { system: 'Windows', launcher: 'install-windows.cmd' },
+  linux: { system: '麒麟 / Linux', launcher: 'install-linux.sh' },
 };
 
 const EMPLOYEE_CLI_ROLLBACK = `回到不带 CLI 登记的旧版本时，先在当前员工包的目录中撤销对应登记。Web 版运行：
@@ -514,16 +521,13 @@ node "$DSH_HOME/profiles/web/node_modules/@heluo/forge-enterprise/node_modules/@
 备份都应把它当作密钥对待；本机凭据库同样无法阻止同账号进程读取（见凭据存储说明）。
 `;
 
-function launcherFiles() {
-  return Object.entries(LAUNCHERS).map(([name, body]) => ({ name, body }));
-}
-
 /**
  * Build the delivery directory and zip.
  *
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string, withCliGuide?: boolean,
+ *   coremail?: ReturnType<typeof coremailReleaseOf>,
  *   warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
@@ -547,11 +551,13 @@ export function buildDelivery(input) {
     allowSecret: input.embedClientSecret === true,
   });
   const nacosRelease = preflightNacosRelease(readBundleEntries(publicPath, { withContent: true }), config);
+  const coremail = coremailReleaseOf(input.coremail);
   const digest = planDigest({
     publicSha256: publicInfo.sha256,
     version: input.version,
     config,
     platforms: SUPPORTED_PLATFORMS,
+    coremail,
   });
   const output = resolve(input.output);
   assertOutsideRepo(output, toolRoot, 'output');
@@ -576,6 +582,7 @@ export function buildDelivery(input) {
     revocationConfigured: Boolean(config.iam.revocationEndpoint),
     discovery: input.discovery ?? { checked: false, reason: 'not-run' },
     platforms: [...SUPPORTED_PLATFORMS],
+    ...(coremail ? { coremail } : {}),
     planDigest: digest,
   };
   if (input.dryRun) return { plan, digest, written: false };
@@ -623,6 +630,7 @@ export function buildDelivery(input) {
       version: input.version,
       output: pluginDir,
       repoRoot: toolRoot,
+      coremail,
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {
@@ -657,14 +665,25 @@ export function buildDelivery(input) {
     const installerDir = join(content, 'installer');
     mkdirSync(installerDir, { recursive: true });
     for (const { source, name } of installerFiles) cpSync(source, join(installerDir, name));
-    for (const launcher of launcherFiles()) {
-      const path = join(installerDir, launcher.name);
-      const body = launcher.name.endsWith('.cmd') ? launcher.body.replace(/\n/gu, '\r\n') : launcher.body;
-      writeFileSync(path, body);
+    for (const [name, body] of Object.entries(launcherBodies(coremail ? 'web' : 'auto'))) {
+      const path = join(installerDir, name);
+      writeFileSync(path, name.endsWith('.cmd') ? body.replace(/\n/gu, '\r\n') : body);
       chmodSync(path, 0o755);
     }
     const branding = writeBrandingAssets(content, toolRoot, input.version);
     let guide = employeeGuide(input.withCliGuide === true);
+    if (coremail) {
+      const { system, launcher } = COREMAIL_INSTALLERS[coremail.target.split('-')[0]];
+      guide = guide
+        .replace(`整个目录是「${APP_IDENTITY.displayName}」交付包，不需要再向管理员索取配置。`, `**本包的 Coremail 目标为 \x60${coremail.target}\x60。请在对应架构的 ${system} 上运行 \x60installer/${launcher}\x60。**`)
+        .replace('## 安装（任选当前系统）', '## 安装（按 Coremail 目标选择系统）')
+        .replace('## 安装前\n', `## 安装前
+
+Coremail 使用与目标架构一致的 Node.js 24 LTS。
+
+企业将 Coremail 信任材料单独配发到当前用户 DSH 数据目录下的 \x60trust/coremail/\x60。配发完成后可直接使用安装器。Forge 启动后会在后台检查 Coremail 是否可用。
+`);
+    }
     if (clientSecretFile !== null) {
       guide = `${guide.replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
     }
@@ -722,6 +741,7 @@ export function buildDelivery(input) {
       privateVersion: made.version,
       configKeys: made.configKeys,
       clientSecretEmbedded: made.clientSecretEmbedded,
+      ...(made.coremail ? { coremail: made.coremail } : {}),
       verified: verified.ok,
       branding,
     };

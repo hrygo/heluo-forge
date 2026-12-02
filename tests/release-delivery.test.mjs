@@ -53,7 +53,7 @@ function neutralPatch() {
   ].join('\n');
 }
 
-function publicTarball() {
+function publicTarball({ managedActivation = false } = {}) {
   return writeBundleTarball([
     {
       path: 'package.json',
@@ -61,6 +61,7 @@ function publicTarball() {
     },
     { path: 'cordis.patch.yml', body: neutralPatch() },
     { path: 'README.md', body: '# fixture\n' },
+    ...(managedActivation ? [{ path: 'src/managed-activation.mjs', body: 'export function runManagedActivation() {}\n' }] : []),
     { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
@@ -70,10 +71,10 @@ function publicTarball() {
   ]);
 }
 
-function fixture(t) {
+function fixture(t, options) {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
-  const bytes = publicTarball();
+  const bytes = publicTarball(options);
   writeFileSync(publicPath, bytes);
   const configPath = join(root, 'enterprise.env');
   writeFileSync(
@@ -129,6 +130,41 @@ test('delivery plan distinguishes Nacos password from an explicitly embedded IAM
     assert.deepEqual(result.plan.embeddedSecrets, ['nacos.password']);
     assert.doesNotMatch(JSON.stringify(result.plan), /synthetic-client-secret|synthetic-password/);
   }
+});
+
+test('Coremail confirmation binds the approved inputs recorded in the written private artifact', (t) => {
+  const { root, publicPath, configPath, sha256 } = fixture(t, { managedActivation: true });
+  const output = join(root, 'delivery');
+  const coremail = {
+    releaseLockSha256: 'a'.repeat(64),
+    target: 'macos-arm64',
+    enterpriseProfileSha256: 'b'.repeat(64),
+    recipientPolicySha256: 'c'.repeat(64),
+  };
+  const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT, coremail };
+  const preview = buildDelivery({ ...input, dryRun: true });
+  for (const field of Object.keys(coremail)) {
+    const changed = { ...coremail, [field]: field === 'target' ? 'windows-x64' : 'd'.repeat(64) };
+    assert.notEqual(buildDelivery({ ...input, coremail: changed, dryRun: true }).digest, preview.digest, field);
+    expectCode(() => buildDelivery({ ...input, coremail: changed, confirm: preview.digest }), 'CONFIRM_MISMATCH');
+    assert.equal(existsSync(output), false);
+    assert.equal(existsSync(`${output}.zip`), false);
+  }
+  const delivered = buildDelivery({ ...input, confirm: preview.digest });
+  const entries = readBundleEntries(readFileSync(delivered.privateTarball), { withContent: true });
+  assert.deepEqual(preview.plan.coremail, coremail);
+  assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);
+  assert.deepEqual(JSON.parse(readFileSync(join(dirname(delivered.privateTarball), 'private-release.json'))).coremail, coremail);
+
+  for (const name of ['install-macos.command', 'install-linux.sh']) {
+    const launcher = readFileSync(join(output, 'installer', name), 'utf8');
+    assert.match(launcher, /--profile "\$\{HELUO_PROFILE:-web\}" --install-host/u);
+  }
+  const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
+  assert.match(windows, /if not defined HELUO_PROFILE set "HELUO_PROFILE=web"/u);
+  assert.match(windows, /--profile "%HELUO_PROFILE%" --install-host/u);
+  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
+  assert.match(guide.split('## 安装前')[0], /Coremail 目标为 `macos-arm64`。.*macOS.*`installer\/install-macos\.command`/u);
 });
 
 test('dry-run prints the redacted plan and writes nothing', (t) => {

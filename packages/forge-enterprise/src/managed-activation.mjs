@@ -35,7 +35,7 @@ export async function runManagedActivation({ readScope, now = Date.now, signal, 
 
   const proof = await probe(scope, { signal });
   if (!sameScope(scope, proof?.scope) || !Number.isFinite(proof.expiresAt)) return;
-  const expiresAt = proof.expiresAt;
+  let expiresAt = proof.expiresAt;
   let revoked = false;
   let lastObservedAt;
   function current() {
@@ -67,6 +67,13 @@ export async function runManagedActivation({ readScope, now = Date.now, signal, 
       },
       revoke,
       isActive: () => committed && current(),
+      refreshProof: (next) => {
+        if (!committed || !current() || !sameScope(scope, next?.scope)
+            || !Number.isFinite(next.expiresAt) || next.expiresAt < expiresAt
+            || next.expiresAt - lastObservedAt > MAX_PROOF_TTL_MS) return false;
+        expiresAt = next.expiresAt;
+        return true;
+      },
     });
   } catch (error) {
     failed = true;
