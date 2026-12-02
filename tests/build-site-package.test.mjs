@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 import { buildSitePackage, parseArguments, runCli, SitePackageError } from '../scripts/build-site-package.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
-import { EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, installerName, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
+import { EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { parseUpdateManifest, validateUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
@@ -501,4 +501,22 @@ test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 la
     const problems = siteJobProblems(mutated);
     assert.ok(problems.some((problem) => pattern.test(problem)), `${label}: ${problems.join('; ') || 'no problem reported'}`);
   }
+});
+
+test('nginx 示例对三份更新清单都不缓存：清单位置的正则认得每个平台、每个通道的清单名，不认安装包', () => {
+  const conf = readFileSync(join(import.meta.dirname, '..', 'deploy', 'clients', 'download-site.nginx.conf'), 'utf8');
+  const location = /location ~\* (\/latest\S*) \{/u.exec(conf);
+  assert.ok(location !== null, 'the example keeps one location for the update manifests');
+  const pattern = new RegExp(location[1], 'u');
+  for (const channel of ['stable', 'beta']) {
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      // 2026-12-02 本机 nginx 实测抓到的缺陷：正则漏了 Windows 的 latest.yml，它落到默认位置、带不上 no-cache。
+      assert.equal(pattern.test(`${channel}/${manifestNameFor(platform)}`), true, `${channel}/${manifestNameFor(platform)} must be the manifest location`);
+    }
+    for (const kind of INSTALLER_ROLES) {
+      assert.equal(pattern.test(`${channel}/${installerName(kind, { version: VERSION })}`), false, `${installerName(kind, { version: VERSION })} is not a manifest`);
+    }
+  }
+  const block = conf.slice(location.index, conf.indexOf('}', location.index));
+  assert.match(block, /add_header Cache-Control "no-cache" always;/u);
 });

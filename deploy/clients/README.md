@@ -25,7 +25,7 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
 | 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
-| 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；未做 `nginx -t`，未实机验证 |
+| 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；已过 nginx 1.28.0 的 `nginx -t` 与本机实测，未在目标 nginx 上验证 |
 
 ## Windows NSIS 静默安装与升级参数
 
@@ -87,7 +87,8 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 - 更新源走 HTTP 且不验签，是 2026-12-02 项目负责人的裁决：能改写下载站或同网段流量的人可以向所有检查更新的员工电脑推送任意安装包，下载站须限制写权限，网段须受控。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
 - 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
-- nginx 配置是代拟示例，未做 `nginx -t`，也未在目标 nginx 上验证。
+- nginx 配置是代拟示例：已对 nginx 1.28.0 做过 `nginx -t` 与本机实测（语法、三份清单不缓存、只读、Range 请求、安装包按附件下载），目标 nginx 的版本与发行版差异、企业内网上的实际表现未验证。
+- 站点根目录的路径里可以有符号链接，配置没有启用 `disable_symlinks`（它连根目录路径上的链接也拒绝）；站点根目录的写权限因此由部署的人掌握。
 
 ## 边界
 
