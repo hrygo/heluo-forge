@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.1 |
+| 版本 | V3.14.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -383,13 +383,13 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
-| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交录入时的 `expectedPrincipal`。持久登录主体不符时返回 409，原凭据保留 |
+| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交点击保存时的 `expectedPrincipal` 和 `expectedSessionBinding`。Host 读取持久授权并核对主体与登录绑定。任一绑定不符时返回 409，保留当前凭据。同一账号重新登录取得新的绑定，续期沿用本次登录绑定。既有调用方可以省略预期绑定字段 |
 | `DELETE /api/forge-iam/credential` | 同源 + Header | 清除网关凭据，返回更新后的 `IamView` |
 | `GET /api/forge-iam/models` | 同源校验 | 刷新企业模型目录并返回当前视图 |
 | `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时在写锁内合并最新持久记录，保留其他启用项、参数与手动模型。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
 | `GET /api/forge-iam/models/preference` | 同源校验、当前会话与网关绑定 | 只读核对持久首选项，返回 `{ persistedDefaultModelId, view }`。确认没有已保存的有效首选项时 ID 为 `null`，读取或绑定校验异常返回错误。此读取不会改变保存票据状态 |
 | `POST /api/forge-iam/models/preference` | 同源 + Header | 向导随 `defaultModelId` 提交点击时的 `expectedBinding`，含 `principal`、`baseURL`、`generation` 和 `sessionBinding`。Host 核对当前登录与网关绑定后签发一次性 `attemptId`，绑定变化返回 409 |
-| `POST /api/forge-iam/models/preference/check` | 同源 + Header | 核对本次保存票据。尚未受理的票据在核对时关闭，迟到的 PUT 无法使用；在途请求保持待定，已完成的选择与持久记录核对 |
+| `POST /api/forge-iam/models/preference/check` | 同源 + Header | 核对本次保存票据。核对时关闭尚未受理的票据。在途写入返回 `pending`。已结束的写入按原账号及网关绑定核对持久首选项，读失败时保留待确认状态。确认目标已持久化时可返回 `applied`。已结束且结果未知的写入在核实持久值与目标不符后返回 `inactive`，允许重新选择。终态票据拒绝再次写入 |
 | `POST /api/forge-iam/models/manual` | 同源 + Header | 增删手动模型条目（`{ action: 'add' \| 'remove', id }`），返回操作结果与最新 `IamView`；浏览器侧已在独立「企业模型」页（`forge-models`）提供手动添加与删除交互（离线单测与合成宿主探针覆盖，未实机验证） |
 | `GET /api/forge-iam/ext-credentials` | 同源校验 | 返回已注册扩展凭据的状态投影（不含令牌明文） |
 | `PUT /api/forge-iam/ext-credentials/<extensionId>` | 同源 + Header | 保存扩展托管令牌，返回投影与最新列表；令牌值不回显 |
