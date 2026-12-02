@@ -104,7 +104,7 @@ brand:
 | `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原办公浅色模式字标 |
 | `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原办公暗色模式字标 |
 
-小原办公静态主图标取自交付包的办公透明帧 `frame_038.webp`，随公开包分发。欢迎动效及其序列帧限获授权的企业私版制品。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
+小原办公静态主图标取自交付包的招手透明帧 `frame_063.webp`，保留完整角色及原色，随公开包分发。欢迎动效及其序列帧限获授权的企业私版制品。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 

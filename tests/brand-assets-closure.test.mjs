@@ -160,21 +160,27 @@ test('公开品牌清单、双语字标与锁标使用小原办公', () => {
   }
 });
 
-test('小原应用图标和锁标复用同一静帧头像', () => {
+test('小原应用图标和锁标复用同一完整招手静帧', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.productIcon.asset, 'primary/app-icon.svg');
-  assert.match(manifest.productIcon.source, /frame_038\.webp$/u);
+  assert.equal(manifest.productIcon.source, '01-素材/02-第一段-招手透明帧/frame_063.webp');
+  assert.equal(manifest.productIcon.sourceSha256, 'a22267a5a8e34bff4187658c942865c2e3eeec36d5e72262ecae2c7be21d6b7e');
 
-  const portrait = (name) => {
+  const mascot = (name) => {
     const svg = readFileSync(join(BRAND_DIR, 'primary', name), 'utf8');
     const match = svg.match(/<image\b[^>]*href="data:image\/png;base64,([^"]+)"/u);
-    assert.ok(match, `${name} 必须嵌入小原头像`);
-    return match[1];
+    assert.ok(match, `${name} 必须嵌入完整小原角色`);
+    return Buffer.from(match[1], 'base64');
   };
-  const source = portrait('app-icon.svg');
+  const source = mascot('app-icon.svg');
+  // PNG IHDR stores dimensions. The complete source silhouette is square,
+  // while the previous head crop was about twice as wide as it was tall.
+  assert.equal(source.toString('ascii', 12, 16), 'IHDR');
+  const [width, height] = [source.readUInt32BE(16), source.readUInt32BE(20)];
+  assert.ok(height > 0 && width / height >= 0.95 && width / height <= 1.05);
   for (const name of ['app-icon-white.svg', 'lockup-horizontal.svg', 'lockup-horizontal-light.svg',
     'lockup-horizontal-dark.svg', 'lockup-vertical.svg']) {
-    assert.equal(portrait(name), source, `${name} 头像必须与主图标一致`);
+    assert.deepEqual(mascot(name), source, `${name} 角色必须与主图标一致`);
   }
 });
 
