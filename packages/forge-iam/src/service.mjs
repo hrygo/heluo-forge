@@ -83,6 +83,7 @@ export function createIamService(rawConfig, options = {}) {
     logRenewal,
     getGatewaySummary: () => provider.gatewaySummary,
     getMetadataIssuer: () => grants.cachedIssuer(),
+    isRefreshRefused: (grant) => token.pendingRefused(grant),
     scheduleReconcile: () => selection.schedule(),
     scheduleRenewal: () => token.scheduleRenewal(),
     clearPendingObservation: () => { observedPending = null; },
@@ -341,7 +342,8 @@ export function createIamService(rawConfig, options = {}) {
      */
     getSession() {
       ctx.recheckExclusive();
-      return sessionView(ctx.lastGrant, ctx.state);
+      const grant = ctx.lastGrant;
+      return sessionView(token.pendingRefused(grant) ? null : grant, ctx.state);
     },
 
     hydrate: reconcile.hydrate,
@@ -402,7 +404,7 @@ clearGatewayCredential: gateway.clearCredential,
 
     /** Minimal principal for Host policy/audit; never tokens. */
     getPrincipal() {
-      if (!ctx.lastGrant) return undefined;
+      if (!ctx.lastGrant || token.pendingRefused(ctx.lastGrant)) return undefined;
       return { issuer: ctx.lastGrant.issuer, subject: ctx.lastGrant.subject };
     },
 

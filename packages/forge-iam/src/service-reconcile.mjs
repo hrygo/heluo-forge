@@ -163,13 +163,14 @@ export function createReconciler(env) {
       token.scheduleRenewal({ resumeAt: now() });
       return true;
     }
-    // Snapshot the existing timer before publishing unreachable cancels it.
+    // Snapshot the existing timer before a deferred read changes its schedule.
     const renewAt = previous ? previous.renewAt : renewalDue ? now()
       : token.scheduledRenewalAt(grant, targetStore, targetCredentials);
+    const keepReady = previous?.keepReady || (renewalDue && ctx.state === 'ready' && !isAccessExpired(grant, now()));
     const delay = observation ? Math.min(CREDENTIAL_READ_BACKOFF_MS, pendingTimeLeft(observation)) : CREDENTIAL_READ_BACKOFF_MS;
     scheduleRead({ store: targetStore, credentials: targetCredentials, authEpoch, observation,
-      grant: previous ? previous.grant : grant, renewAt, polling: false, recovery }, delay);
-    if (!observation && (ctx.state !== 'unreachable' || ctx.error !== 'IAM_CREDENTIALS_UNAVAILABLE')) {
+      grant: previous ? previous.grant : grant, renewAt, polling: false, recovery, keepReady }, delay);
+    if (!observation && !keepReady && (ctx.state !== 'unreachable' || ctx.error !== 'IAM_CREDENTIALS_UNAVAILABLE')) {
       setObservation(null);
       ctx.lastGrant = null;
       ctx.state = 'unreachable';
@@ -242,7 +243,8 @@ export function createReconciler(env) {
     if (readRetry) {
       const current = readRetry.store === targetStore && readRetry.credentials === targetCredentials
         && readRetry.authEpoch === syncEpoch && readRetry.observation === observation
-        && (observation || (ctx.state === 'unreachable' && ctx.error === 'IAM_CREDENTIALS_UNAVAILABLE'));
+        && (observation || (readRetry.keepReady && ctx.lastGrant === readRetry.grant)
+          || (ctx.state === 'unreachable' && ctx.error === 'IAM_CREDENTIALS_UNAVAILABLE'));
       if (!current) {
         cancelReadRetry();
         if (retry) return ctx.view();
@@ -356,6 +358,7 @@ export function createReconciler(env) {
       const restored = observation && marker?.state !== 'pending' && isDeepStrictEqual(identity, observation.identity)
         && refreshBaseId(record.grant, observation.id) === observation.base
         && (!isAccessExpired(record.grant, now()) || isRefreshUsable(record.grant, now()));
+      let rejected = false;
       if (observation && !restored) {
         if (!marker || marker.version !== observation.version || marker.id !== observation.id
           || marker.base !== observation.base || !isDeepStrictEqual(identity, observation.identity)) {
@@ -368,8 +371,10 @@ export function createReconciler(env) {
           if (retry) pollPending(retry, observation);
           return ctx.view();
         }
-        if (marker.state !== 'complete' || sameRefresh
-          || isAccessExpired(record.grant, now()) || !isRefreshUsable(record.grant, now())) {
+        rejected = marker.state === 'rejected' && sameRefresh
+          && refreshBaseId({ ...record.grant, refreshOperation: { ...marker, state: 'pending' } }, marker.id) === observation.pendingDigest;
+        if (isAccessExpired(record.grant, now())
+          || (!rejected && (marker.state !== 'complete' || sameRefresh || !isRefreshUsable(record.grant, now())))) {
           logRenewal?.('store-sync', { reason: 'pending-result-unmatched' });
           setObservation(null);
           return ctx.view();
@@ -393,6 +398,7 @@ export function createReconciler(env) {
         const atomicBinding = provider.atomicBinding(targetStore, targetCredentials);
         if (!isCurrent()) return ctx.view();
         const observed = atomicBinding ? { version: marker.version, id: marker.id, base: marker.base,
+          pendingDigest: refreshBaseId(record.grant, marker.id),
           identity, refreshDigest: refreshDigest(record.grant, marker.id), authEpoch: getAuthEpoch(),
           store: targetStore, credentials: targetCredentials, atomicBinding,
           deadline: monotonic() + REFRESH_TIMEOUT_MS } : null;
@@ -434,7 +440,7 @@ export function createReconciler(env) {
       adoptConsumption(consumption, record.grant);
       if (logRenewal && (fromObservation || (marker?.state === 'complete' && previousGrant
         && previousRefreshToken !== record.grant.refreshToken && isDeepStrictEqual(grantIdentity(previousGrant), identity)))) {
-        logRenewal('store-sync', { reason: restored ? 'peer-restored' : 'peer-complete',
+        logRenewal('store-sync', { reason: restored ? 'peer-restored' : rejected ? 'peer-rejected' : 'peer-complete',
           state: ctx.state, ...renewalDeadlines(record.grant) });
       }
       if (restored) token.lastBackgroundRefreshAt = now();
@@ -451,7 +457,8 @@ export function createReconciler(env) {
       if (previous !== `${ctx.state}|${ctx.error}|${ctx.lastGrant.subject ?? ''}`
         || previousExpiry !== (ctx.lastGrant.accessExpiresAt ?? null)
         || previousRefreshExpiry !== (ctx.lastGrant.refreshExpiresAt ?? null)
-        || previousRefreshToken !== (ctx.lastGrant.refreshToken ?? null)) ctx.notify();
+        || previousRefreshToken !== (ctx.lastGrant.refreshToken ?? null)
+        || (previousGrant?.refreshOperation?.state === 'rejected') !== (marker?.state === 'rejected')) ctx.notify();
       const renewAt = retry?.renewAt != null && isDeepStrictEqual(retry.grant, record.grant) ? retry.renewAt : null;
       // A cold observer can confirm an unsent attempt with no saved timer.
       if (restored && (renewAt === null || renewAt <= now()) && isCurrent()) {
@@ -475,6 +482,11 @@ export function createReconciler(env) {
       if (!isCurrent()) return ctx.view();
       if (reading && cause?.code === 'CRED_LOCK_TIMEOUT' && deferRead({ targetStore, targetCredentials,
         authEpoch: syncEpoch, grant: expectedGrant, observation, recovery }, retry)) return ctx.view();
+      if (retry?.keepReady && ctx.lastGrant === retry.grant) {
+        logRenewal?.('store-sync', { reason: reading ? 'store-read-failed' : 'rejected',
+          state: ctx.state, ...renewalErrorFields(cause) });
+        return ctx.view();
+      }
       setObservation(null);
       ctx.lastGrant = null;
       ctx.error = ['IAM_GRANT_CONTEXT_MISMATCH', 'IAM_CLIENT_AUTH_CONTEXT_INVALID', 'IAM_CLIENT_AUTH_UNVERIFIED', 'IAM_CLIENT_AUTH_CHANGED', 'CRED_KEY_UNAVAILABLE', 'CRED_DECRYPT_FAILED'].includes(cause?.code)

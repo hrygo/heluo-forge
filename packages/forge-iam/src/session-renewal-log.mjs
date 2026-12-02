@@ -45,7 +45,7 @@ const reasons = [
   'grant-invalid', 'grant-missing', 'sign-out-pending', 'preflight', 'claim-lock-timeout', 'claim-conflict', 'claim-unconfirmed',
   'rejected', 'rotation-missing', 'rotation-unchanged', 'commit-unconfirmed',
   'peer-pending', 'peer-timeout', 'peer-record-invalid', 'peer-complete', 'local-complete', 'local-pending-timeout',
-  'peer-restored', 'request-unsent',
+  'peer-restored', 'peer-rejected', 'request-unsent',
   'access-still-valid', 'store-read-failed', 'pending-window-ended', 'pending-result-unmatched', 'expired-recovery',
   'read-lock-timeout', 'store-read-recovered',
 ];
