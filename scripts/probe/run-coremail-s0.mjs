@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { execFile, fork, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
@@ -105,11 +105,11 @@ function observeExit(child) {
   });
 }
 
-async function stopChild(child, exited) {
-  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+async function stopChild(child, exited, graceMs = 2_500, signalFirst = true) {
+  if (signalFirst && child.pid !== undefined && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   const grace = new AbortController();
   try {
-    if (await Promise.race([exited.then(() => false), sleep(2_500, true, { signal: grace.signal })])) {
+    if (await Promise.race([exited.then(() => false), sleep(graceMs, true, { signal: grace.signal })])) {
       child.kill('SIGKILL');
       await exited;
     }
@@ -142,7 +142,7 @@ function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) 
   return runBrowserDriver(chromium, [phaseDir, ...flags], env, { address, signal });
 }
 
-function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, shared } = {}) {
+function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, dshHome, shared } = {}) {
   const cwd = join(home, 'workspace');
   mkdirSync(cwd, { recursive: true });
   const resultFile = join(home, 'result.json');
@@ -155,6 +155,7 @@ function initializeProfile(launcher, home, profile, chromium, { runtimeHome = ho
     FORGE_COREMAIL_S0_DISABLED_MARKER: disabledMarker,
     FORGE_COREMAIL_S0_BROWSER_PHASES: phaseDir,
   };
+  if (dshHome !== undefined) env.DSH_HOME = dshHome;
   const profileArgs = ['--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web'])];
   const setup = spawnSync(launcher.command, [...launcher.prefix, ...profileArgs, '--dump-config'], {
     cwd, env: { ...env, ...launcher.env }, stdio: 'ignore', timeout: 15_000,
@@ -227,25 +228,46 @@ async function probeProfile(launcher, setup, chromium, signal) {
   };
 }
 
-async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation }) {
-  const service = fork(new URL('shared-service.mjs', fixture), [], {
-    env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
+async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation, managedFixture }) {
+  const managed = managedFixture !== undefined;
+  const managedRoot = managed ? join(temp, 'managed-fixture') : undefined;
+  if (managed) mkdirSync(managedRoot, { mode: 0o700 });
+  const service = fork(new URL(managed ? 'managed-service.mjs' : 'shared-service.mjs', fixture),
+    managed ? [managedFixture, managedRoot] : [], {
+    env: {
+      ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
+      ...(managed ? { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter) } : {}),
+    },
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   const exited = observeExit(service);
   const controller = new AbortController();
   const { signal } = controller;
+  const cancel = () => controller.abort();
+  if (managed) {
+    process.once('SIGINT', cancel);
+    process.once('SIGTERM', cancel);
+  }
   const tasks = [];
   try {
     const tickets = profiles.map(() => randomUUID());
     const replacementTicket = lateActivation ? randomUUID() : undefined;
     const ready = Promise.race([
-      once(service, 'message').then(([port]) => port),
-      exited.then(() => assert.fail('synthetic service exited before readiness')),
+      once(service, 'message', { signal }).then(([message]) => message),
+      exited.then(() => assert.fail('shared service exited before readiness')),
     ]);
     service.send(lateActivation ? { tickets: [...tickets, replacementTicket], delayedTicket: tickets[0] } : tickets);
-    const port = await withDeadline(ready, 5_000, 'synthetic service did not listen');
+    const readiness = await withDeadline(ready, managed ? 30_000 : 5_000, 'shared service did not listen');
+    const port = managed ? readiness?.port : readiness;
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, 'invalid fixture port');
+    let dshHome;
+    if (managed) {
+      dshHome = readiness.dshHome;
+      assert.ok(typeof dshHome === 'string' && isAbsolute(dshHome), 'invalid fixture DSH home');
+      const inside = relative(realpathSync(managedRoot), dshHome);
+      assert.ok(inside && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside),
+        'the fixture DSH home must belong to this run');
+    }
     const address = `http://127.0.0.1:${port}/`;
     const runtimeHome = join(temp, 'shared-home');
     const connections = profiles.map((profile, index) => ({
@@ -256,13 +278,18 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
       hostExit,
       attachmentFailure,
       failAttachment: attachmentFailure && index === 0,
+      ...(managed ? { managed: true } : {}),
       ...(lateActivation && index === 0 ? { lateActivation: true, replacementTicket } : {}),
     }));
     for (const { checkpoints } of connections) mkdirSync(checkpoints, { recursive: true });
     const setups = profiles.map((profile, index) => initializeProfile(
-      launcher, join(temp, profile), profile, chromium, { runtimeHome, shared: connections[index] },
+      launcher, join(temp, profile), profile, chromium, { runtimeHome, dshHome, shared: connections[index] },
     ));
     const responseHeld = lateActivation ? once(service, 'message', { signal }) : null;
+    const workerStopped = managed ? Promise.race([
+      once(service, 'message', { signal }).catch(() => []),
+      exited.then(() => []),
+    ]) : null;
     for (const setup of setups) tasks.push(probeProfile(launcher, setup, chromium, signal));
 
     async function waitFor(connection, phase) {
@@ -272,12 +299,20 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
       assert.ok(existsSync(path), `profile did not reach shared ${phase}`);
     }
     const proceed = (connection, phase) => writeFileSync(join(connection.checkpoints, `${phase}.ack`), '');
+    let expectedInstance = managed ? undefined : String(service.pid);
     async function verifyRequest(connection, expected) {
       const response = await requestService(connection);
       const instance = response.headers.get(INSTANCE_HEADER);
       await response.body?.cancel();
       assert.equal(response.status, expected, 'shared service admitted the wrong holder');
-      if (expected === 200) assert.equal(instance, String(service.pid), 'profiles did not reach the same process');
+      if (expected === 200) {
+        if (managed) {
+          assert.ok(/^[1-9]\d*$/u.test(instance ?? '') && Number.isSafeInteger(Number(instance)) && instance !== String(service.pid),
+            'the managed worker did not report its process identity');
+          expectedInstance ??= instance;
+        }
+        assert.equal(instance, expectedInstance, 'profiles did not reach the same process');
+      }
     }
 
     const [web, desktop] = connections;
@@ -321,11 +356,23 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
         proceed(desktop, 'disposing');
         await tasks[1];
       } else await waitFor(desktop, 'withdrawn');
-      assert.deepEqual(await withDeadline(exited, 5_000, 'synthetic service survived the final release'), { code: 0, signal: null });
+      if (managed) {
+        const [message] = await withDeadline(workerStopped, 12_000, 'managed worker survived the final release');
+        assert.deepEqual(message, { type: 'worker-stopped' });
+      } else {
+        assert.deepEqual(await withDeadline(exited, 5_000, 'shared service survived the final release'), { code: 0, signal: null });
+      }
       await assert.rejects(() => requestService(desktop), 'the stopped synthetic service still accepted a connection');
       if (!hostExit) for (const connection of connections) proceed(connection, 'withdrawn');
     };
     const [evidence] = await Promise.all([Promise.all(tasks), verify()]);
+    if (managed) {
+      // The fixture owns the shared DSH home and removes it on EOF. Wait
+      // for both profile readbacks before allowing it to close.
+      service.send({ type: 'finish' });
+      assert.deepEqual(await withDeadline(exited, 8_000, 'managed fixture did not close'), { code: 0, signal: null });
+      assert.ok(!existsSync(dshHome), 'managed fixture left its DSH home behind');
+    }
     const peerPhase = hostExit ? 'peer-exited' : 'peer-withdrawn';
     assert.equal(evidence[1].phases.filter(({ phase }) => phase === peerPhase).length, 1);
     if (attachmentFailure) assert.equal(evidence[0].attachmentFailureCompensated, true);
@@ -334,8 +381,25 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
   } finally {
     controller.abort();
     await Promise.allSettled(tasks);
-    await stopChild(service, exited);
+    if (managed) {
+      if (service.connected) service.disconnect();
+      await stopChild(service, exited, 8_000, false);
+      process.removeListener('SIGINT', cancel);
+      process.removeListener('SIGTERM', cancel);
+    } else {
+      await stopChild(service, exited);
+    }
   }
+}
+
+function managedFixturePath(path) {
+  if (path === undefined) return undefined;
+  try {
+    if (isAbsolute(path) && lstatSync(path).isFile()) return realpathSync(path);
+  } catch {
+    // Keep the rejected path out of the diagnostic.
+  }
+  assert.fail('--managed-fixture requires an absolute path to a local fixture file');
 }
 
 async function main() {
@@ -349,6 +413,7 @@ async function main() {
       'host-exit': { type: 'boolean' },
       'attachment-failure': { type: 'boolean' },
       'late-activation': { type: 'boolean' },
+      'managed-fixture': { type: 'string' },
     },
     allowPositionals: true,
   });
@@ -362,6 +427,9 @@ async function main() {
     '--attachment-failure requires --shared without --host-exit or a Chromium driver');
   assert.ok(!lateActivation || (values.shared && !hostExit && !attachmentFailure && chromium === undefined),
     '--late-activation requires --shared and cannot use another fault mode, --host-exit, or a Chromium driver');
+  assert.ok(values['managed-fixture'] === undefined || (values.shared && !lateActivation),
+    '--managed-fixture requires --shared without --late-activation');
+  const managedFixture = managedFixturePath(values['managed-fixture']);
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
   try {
     if (values['browser-preflight']) {
@@ -371,7 +439,7 @@ async function main() {
       console.log(JSON.stringify(result));
       return;
     }
-    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--host-exit|--attachment-failure|--late-activation]]');
+    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--managed-fixture <path>] [--host-exit|--attachment-failure|--late-activation]]');
     const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
@@ -385,7 +453,7 @@ async function main() {
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
     if (values.shared) {
-      evidence.push(...await probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation }));
+      evidence.push(...await probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation, managedFixture }));
     } else {
       for (const profile of profiles) {
         const setup = initializeProfile(launcher, join(temp, profile), profile, chromium);
@@ -394,6 +462,7 @@ async function main() {
     }
     const shared = values.shared ? {
       sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true,
+      ...(managedFixture === undefined ? {} : { managedFixture: true }),
       ...(hostExit ? { gracefulHostExit: true } : {}),
       ...(attachmentFailure ? { healthyBeforeAttachmentFailure: true, failureReleasedOnlyItsHolder: true } : {}),
       ...(lateActivation ? { oldResponseAfterReplacementMounted: true, replacementSurvivedCompensation: true } : {}),

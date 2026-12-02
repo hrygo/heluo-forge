@@ -217,6 +217,18 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --la
 
 本次读取的是上游本地候选 CLI，准备和 worker 使用合成夹具，生产协议、签名伴随件、实际产品执行和受管插件入口仍按 S0 联合签收及 S1、S2 验收。
 
+Forge 样机通过 `--managed-fixture` 启动受控检出的独立夹具。夹具用本次临时目录发布合成握手，递交 CLI 入口、离线准备输入和共享 DSH home。Forge 校验候选协议、目录类型和归属，按允许列表给 CLI 传递环境变量。两份激活回执的实例 ID、PID 和监听端口必须一致。旧授予的 403 来自候选进程。最后一份释放后核对真实 PID 与监听，关闭回环转发，并等待两个 DSH profile 完成配置回读。此后关闭夹具 stdin，核对夹具退出并清理共享目录。用 `--shared --late-activation` 复跑 Forge 的合成迟到回执模式。
+
+在已限制出网的环境内指定本机夹具路径。Mac 使用回环沙箱，Linux 容器可用 `--network none`。
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$DSH_BIN" --shared --managed-fixture "$COREMAIL_FIXTURE"
+node scripts/probe/run-coremail-s0.mjs "$DSH_BIN" --shared --managed-fixture "$COREMAIL_FIXTURE" --host-exit
+node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --managed-fixture "$COREMAIL_FIXTURE" --attachment-failure
+```
+
+2026-12-02，macOS arm64 的锁定 DSH 依次通过常规撤回、挂载失败和正常 Host 退出，探针耗时约 5.8、5.8、7.4 秒。断网 Linux arm64 容器用封存 DEB 原内嵌宿主通过同三项，探针各约 4.1 秒。源码和原件只读，运行写入限于临时目录，使用普通用户。握手回归拒绝正式模式标记和指向本次目录之外的 DSH home，观察到 CLI 未执行。准备失败、实例回执不一致和父进程 IPC 断开均触发夹具退出，测试观察到 stdin 的 EOF。六项定向回归在 macOS arm64 和断网 Linux arm64 均通过。隔离副本分别移除两处握手检查，对应用例因 CLI 被调用而失败。只比较 PID 的隔离副本错误接受同 PID 的不同实例，对应用例失败。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。

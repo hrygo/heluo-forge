@@ -3,14 +3,17 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { VALUE } from './component/host.mjs';
 
-const LEASE_HEADER = 'x-forge-coremail-s0-lease';
+export const LEASE_HEADER = 'x-forge-coremail-s0-lease';
 export const INSTANCE_HEADER = 'x-forge-coremail-s0-instance';
+export const SESSION_HEADER = 'x-forge-coremail-s0-session';
 
-export function requestService({ address, ticket }, method = 'GET', { timeoutMs = 3_000 } = {}) {
+export function requestService({ address, ticket }, method = 'GET', { timeoutMs = 3_000, sessionId } = {}) {
   if (!/^http:\/\/127\.0\.0\.1:\d+\/$/u.test(address)) throw new Error('the fixture requires its loopback service');
+  const headers = { [LEASE_HEADER]: ticket };
+  if (sessionId !== undefined) headers[SESSION_HEADER] = sessionId;
   return fetch(address, {
     method,
-    headers: { [LEASE_HEADER]: ticket },
+    headers,
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   });

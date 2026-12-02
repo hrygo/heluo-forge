@@ -22,7 +22,8 @@ async function checkpoint(directory, phase, timeout, observer) {
 async function exercise(ctx) {
   const browserPhases = process.env.FORGE_COREMAIL_S0_BROWSER_PHASES;
   const shared = JSON.parse(process.env.FORGE_COREMAIL_S0_SHARED ?? 'null');
-  const owner = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
+  const ownerSessionId = randomUUID();
+  const owner = await ctx.agents.create({ sessionId: ownerSessionId, meta: { cwd: process.cwd() } });
   const other = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
   const released = [];
   const phases = [];
@@ -63,8 +64,9 @@ async function exercise(ctx) {
     await checkpoint(browserPhases, phase, 12_000, 'Chromium');
   }
 
-  async function changeLease(method, holder = shared) {
-    const response = await requestService(holder, method);
+  async function changeLease(method, holder = shared, sessionId) {
+    const options = holder?.managed === true ? { timeoutMs: 18_000, sessionId } : undefined;
+    const response = await requestService(holder, method, options);
     assert.equal(response.status, 204, 'synthetic lease update failed');
   }
 
@@ -180,7 +182,7 @@ async function exercise(ctx) {
     });
     const oldRequest = requestFor(grant);
     let oldTool;
-    if (shared) await changeLease('PUT');
+    if (shared) await changeLease('PUT', shared, ownerSessionId);
     if (shared?.failAttachment) {
       try {
         await checkpoint(shared.checkpoints, 'lease-ready', 30_000, 'shared service driver');
