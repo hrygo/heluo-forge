@@ -1,0 +1,114 @@
+name: Coremail employee package
+
+on:
+  workflow_dispatch:
+    inputs:
+      delivery_environment: { description: 私有交付环境, type: environment, required: true }
+      forge_tag: { description: Forge 源码标签, type: string, required: true }
+      forge_commit: { description: 批准的 Forge 完整提交, type: string, required: true }
+      private_build: { description: 私版批次号, type: string, required: true, default: '1' }
+      mode:
+        description: 制包渠道
+        type: choice
+        options: [private-test, private]
+        default: private-test
+      target:
+        description: 员工安装目标
+        type: choice
+        options: [macos-arm64, windows-x64, windows-arm64-employee-web, linux-x64, linux-arm64]
+        default: macos-arm64
+      approved_lock_sha256:
+        description: 正式制包批准摘要。留空时先生成正式制品锁
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  employee:
+    if: ${{ github.event.repository.private == true }}
+    runs-on: [self-hosted, Linux, forge-release]
+    timeout-minutes: 60
+    environment: ${{ inputs.delivery_environment }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: forge
+    env:
+      FORGE_TAG: ${{ inputs.forge_tag }}
+      FORGE_SOURCE_COMMIT: ${{ inputs.forge_commit }}
+      PRIVATE_BUILD: ${{ inputs.private_build }}
+      HELUO_COREMAIL_BUILD_MODE: ${{ inputs.mode }}
+      HELUO_COREMAIL_TARGET: ${{ inputs.target }}
+      HELUO_COREMAIL_ACTIONS_ENVIRONMENT: ${{ inputs.delivery_environment }}
+    steps:
+      - name: Checkout approved Forge source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hrygo/heluo-forge
+          ref: ${{ inputs.forge_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: forge
+      - name: Check source identity
+        run: |
+          [[ "$FORGE_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]]
+          [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]]
+          [[ -z "$(git status --porcelain)" ]]
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: forge/.node-version
+          package-manager-cache: false
+      - name: Select and lock the release
+        id: lock
+        env:
+          HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
+          HELUO_COREMAIL_ACTIONS_READ_TOKEN: ${{ secrets.HELUO_COREMAIL_ACTIONS_READ_TOKEN }}
+          GH_TOKEN: ${{ secrets.HELUO_COREMAIL_RELEASE_READ_TOKEN }}
+        run: |
+          batch_store=$(jq -er '.batchStore | strings | select(length > 0)' "$HELUO_COREMAIL_BUILD_INPUT")
+          repository_id=$(jq -er '.repositoryId | numbers | select(. > 0 and floor == .)' "$HELUO_COREMAIL_BUILD_INPUT")
+          locked=$(node scripts/lib/coremail-release.mjs --batch-store "$batch_store" \
+            --repository-id "$repository_id" --tag "$FORGE_TAG" --corp "$PRIVATE_BUILD" \
+            --source-commit "$FORGE_SOURCE_COMMIT" --record-lock)
+          digest=$(jq -er '.lockSha256 | strings | select(test("^[a-f0-9]{64}$"))' <<< "$locked")
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Coremail release lock SHA-256 \x60%s\x60\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Make and verify the employee ZIP
+        if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '' }}
+        id: package
+        env:
+          HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
+          HELUO_COREMAIL_ACTIONS_READ_TOKEN: ${{ secrets.HELUO_COREMAIL_ACTIONS_READ_TOKEN }}
+          HELUO_COREMAIL_RELEASE_LOCK_SHA256: ${{ steps.lock.outputs.sha256 }}
+          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
+          HELUO_EMPLOYEE_CONFIG_FILE: ${{ secrets.HELUO_EMPLOYEE_CONFIG_FILE }}
+          APPROVED_LOCK_SHA256: ${{ inputs.approved_lock_sha256 }}
+        run: |
+          if [[ "$HELUO_COREMAIL_BUILD_MODE" == private ]]; then
+            [[ "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" == "$APPROVED_LOCK_SHA256" ]]
+          fi
+          [[ -n "$HELUO_PUBLIC_LICENSE" && -f "$HELUO_EMPLOYEE_CONFIG_FILE" ]]
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/coremail-employee.XXXXXX")
+          bundle="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${HELUO_COREMAIL_TARGET}"
+          output="$work/$bundle"
+          receipt=$(node scripts/build-employee-package.mjs --tag "$FORGE_TAG" --corp "$PRIVATE_BUILD" \
+            --output "$output" --config "$HELUO_EMPLOYEE_CONFIG_FILE" --license "$HELUO_PUBLIC_LICENSE" --json)
+          checksum=$(sha256sum "$output.zip" | cut -d ' ' -f 1)
+          jq -e --arg sha "$checksum" --arg lock "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" \
+            --arg commit "$FORGE_SOURCE_COMMIT" --arg target "$HELUO_COREMAIL_TARGET" \
+            '.archiveSha256 == $sha and .source.commit == $commit and
+             .coremail.releaseLockSha256 == $lock and .coremail.target == $target' <<< "$receipt" >/dev/null
+          unzip -q "$output.zip" -d "$work/readback" >/dev/null 2>&1
+          (cd "$work/readback/$bundle" && sha256sum --status -c SHA256SUMS)
+          printf 'archive=%s.zip\n' "$output" >> "$GITHUB_OUTPUT"
+      - name: Store the employee ZIP in private Actions
+        if: ${{ steps.package.outputs.archive != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          archive: false

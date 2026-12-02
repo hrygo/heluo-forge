@@ -9,6 +9,16 @@
 | [`registry/`](<registry/README.md>) | 企业私有 npm 的接入、公网同步、内部包发布与运维边界 | 来源已定；接入待核验 |
 | [`clients/`](<clients/README.md>) | Windows 与银河麒麟客户端配置、安装与更新资产 | 待构建 |
 
+## Coremail 员工包私有构建
+
+[员工包工作流模板](clients/coremail-employee.workflow.yml)供指定私有制品仓使用。将文件放入该仓的 `.github/workflows/`，在受控 ref 上手动运行，选择交付环境和目标，再填入包含当前制包入口的 Forge 标签及对应完整提交。作业要求标签为 `forge-release` 的 Linux runner，使用该提交的 Node 版本和 runner 上的 `jq`、`zip`、`unzip`、`sha256sum`。
+
+- 环境 Variables 配置 `HELUO_COREMAIL_REPOSITORY_URL`、`HELUO_COREMAIL_PROBE_URL` 和 `HELUO_PUBLIC_LICENSE`。选版和制包分别在进程内读取各自地址。
+- 环境 Secrets 提供 `HELUO_COREMAIL_ACTIONS_READ_TOKEN` 与独立的上游 `HELUO_COREMAIL_RELEASE_READ_TOKEN`。前者只读交付仓环境变量，后者只读上游 Release。
+- `HELUO_COREMAIL_BUILD_INPUT` 和 `HELUO_EMPLOYEE_CONFIG_FILE` 两项 Secrets 保存 runner 上的文件路径。构建配置指向持久批次根、对应渠道的信任锚、目标闭包和已签发的 profile／策略。员工配置使用现有私版配置格式，IAM 凭据可按终端预置路径交付。所有文件和批次目录均位于 Forge 源码检出目录外。
+
+`private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。`private` 使用 `production` 索引，首次作业输出锁的 SHA-256，再按原标签、提交和构建号填写批准摘要运行。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+
 ## Delegra 专家运行时镜像
 
 Delegra 维护 `docker/expert-runtime/` 下的 Dockerfile、Bake、锁文件、测试夹具和冒烟入口。镜像工作流在原生 ARM64 节点验证 17 个发布目标和两个对照目标，仅使用 `expert-images-vMAJOR.MINOR.PATCH` 稳定标签向 `ghcr.io/hrygo/delegra/<target>` 发布。 [镜像源目录与复跑说明](https://github.com/hrygo/Delegra/tree/deploy/docker/expert-runtime) · [Delegra 镜像工作流](https://github.com/hrygo/Delegra/actions/workflows/delegra-expert-images.yml)
