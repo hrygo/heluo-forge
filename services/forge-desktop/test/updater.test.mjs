@@ -68,6 +68,32 @@ test('readUpdateConfig returns null when absent and validates strict schema and 
   await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
 });
 
+test('包内更新配置自带 allowInsecureHttp: true 时接受 http 更新源；开关缺失或不是布尔 true 仍拒绝', async (t) => {
+  const dir = tempDir(t);
+  const write = (extra) =>
+    writeFileSync(join(dir, UPDATE_CONFIG_FILE), JSON.stringify({ schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'http://update.corp.example/heluo', ...extra }));
+
+  write({ allowInsecureHttp: true });
+  assert.deepEqual(await readUpdateConfig(dir), { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'http://update.corp.example/heluo', channel: 'stable' });
+
+  // 只有布尔 true 算“已确认”：字符串、数字、假值或缺省都不是。
+  for (const extra of [{ allowInsecureHttp: 'true' }, { allowInsecureHttp: 1 }, { allowInsecureHttp: false }, { allowInsecureHttp: null }, {}]) {
+    write(extra);
+    await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID', JSON.stringify(extra));
+  }
+
+  // 开关只放行 http，不放行其他协议；https 源不需要它。
+  write({ feedUrl: 'ftp://update.corp.example/heluo', allowInsecureHttp: true });
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
+  write({ feedUrl: 'https://update.corp.example/heluo' });
+  assert.deepEqual(await readUpdateConfig(dir), { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://update.corp.example/heluo', channel: 'stable' });
+
+  // 壳不做自己的判断：是否接受内网 http 完全由包内配置决定，壳读取时不传任何覆盖项。
+  const main = readFileSync(join(import.meta.dirname, '..', 'src', 'main.mjs'), 'utf8');
+  assert.match(main, /readUpdateConfig\(trustedPackageDir\)/u);
+  assert.doesNotMatch(main, /allowInsecureHttp/u);
+});
+
 test('compareSemver orders release, prerelease and v-prefixed versions', () => {
   assert.equal(compareSemver('0.2.0', '0.1.9'), 1);
   assert.equal(compareSemver('v0.2.0', '0.2.0'), 0);
