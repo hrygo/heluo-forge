@@ -25,7 +25,6 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '河洛';
-const FIRST_RUN_QUIT_WAIT_MS = 5_000;
 
 // Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
 // STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.
@@ -149,12 +148,17 @@ export function startShell(electron, options) {
     return { outcome: Promise.resolve({ started: false, code: 'ANOTHER_INSTANCE' }) };
   }
   app.on('second-instance', () => reveal());
+  if (platform === 'darwin') {
+    app.on('activate', () => {
+      if (context.quitting && context.firstRunInstall !== null) reveal();
+    });
+  }
   app.on('window-all-closed', () => {
     if (closeAction({ platform, trayAttached: context.tray !== null }) === 'quit') void quit();
   });
   app.on('before-quit', (event) => {
-    // A quit the shell started itself is let through; any other is confirmed and preceded by a stop.
-    if (context.quitting) return;
+    // Keep the single-instance lock while the installer can still change the profile.
+    if (context.quitting && context.firstRunInstall === null) return;
     event.preventDefault();
     void quit();
   });
@@ -242,8 +246,6 @@ export function startShell(electron, options) {
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
     }).then((outcome) => {
-      // A confirmed success is recorded even during quit, until the quit deadline retires the attempt.
-      if (context.firstRunInstall !== finishing) return;
       if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
@@ -259,7 +261,7 @@ export function startShell(electron, options) {
 
   /** The window in front, with the keyboard in the content where the work is, not in the title bar. */
   function present() {
-    if (context.quitting || context.window === null || context.window.isDestroyed?.()) return;
+    if ((context.quitting && context.firstRunInstall === null) || context.window === null || context.window.isDestroyed?.()) return;
     context.window.show();
     context.content?.webContents.focus();
   }
@@ -763,10 +765,12 @@ export function startShell(electron, options) {
     electron.session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permissionAllowed(permission)));
     electron.session.defaultSession.setPermissionCheckHandler(() => permissionAllowed());
     window.on('close', (event) => {
-      if (context.quitting || closeAction({ platform, trayAttached: context.tray !== null }) === 'quit') return;
-      // Hiding keeps the web profile and whatever it is running alive.
+      const action = closeAction({ platform, trayAttached: context.tray !== null });
+      if (context.firstRunInstall === null && (context.quitting || action === 'quit')) return;
       event.preventDefault();
-      window.hide();
+      // With no tray, the first close requests quit without destroying the finishing window.
+      if (action === 'quit' && !context.quitting) void quit();
+      else window.hide();
     });
     window.on('resize', layoutContent);
     window.on('focus', () => {
@@ -814,28 +818,28 @@ export function startShell(electron, options) {
 
   async function quit() {
     if (context.quitting) return;
-    const confirmation = quitConfirmation();
-    if (confirmation.required) {
-      const { response } = await electron.dialog.showMessageBox({
-        type: 'question',
-        buttons: ['退出', '取消'],
-        defaultId: 1,
-        cancelId: 1,
-        title: TITLE,
-        message: confirmation.message,
-      });
-      if (response !== 0) return;
+    if (context.firstRunInstall === null) {
+      const confirmation = quitConfirmation();
+      if (confirmation.required) {
+        const { response } = await electron.dialog.showMessageBox({
+          type: 'question',
+          buttons: ['退出', '取消'],
+          defaultId: 1,
+          cancelId: 1,
+          title: TITLE,
+          message: confirmation.message,
+        });
+        if (response !== 0 || context.quitting) return;
+      }
     }
-    context.quitting = true;
     const finishing = context.firstRunInstall;
+    if (finishing !== null) showStatus({ state: 'finishing-setup' });
+    context.quitting = true;
     if (finishing !== null) {
-      let timer;
       try {
-        const deadline = new Promise((resolveWait) => { timer = setTimeout(resolveWait, FIRST_RUN_QUIT_WAIT_MS); });
-        await Promise.race([finishing.catch(() => {}), deadline]);
-      } finally {
-        clearTimeout(timer);
-        context.firstRunInstall = null;
+        await finishing;
+      } catch (error) {
+        showFailure(error);
       }
     }
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.

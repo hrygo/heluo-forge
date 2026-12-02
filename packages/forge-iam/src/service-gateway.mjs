@@ -434,12 +434,13 @@ export function createServiceGateway(env) {
     if (attempt?.state === 'claimed') return { state: 'pending' };
     const observation = await readModelPreference();
     assertPreferenceBinding(scope.binding);
+    if (attempt?.state === 'not-applied') return { state: 'not-applied', ...observation };
     if (attempt && observation.persistedDefaultModelId === attempt.defaultModelId) {
       attempt.state = 'saved';
       return { state: 'applied', ...observation };
     }
     if (attempt?.state === 'unknown') return { state: 'unknown' };
-    if (attempt?.state === 'not-applied' || attempt?.state === 'unwritten') return { state: 'not-applied', ...observation };
+    if (attempt?.state === 'unwritten') return { state: 'not-applied', ...observation };
     // A ticket retired from this namespace cannot be claimed again. It might
     // have saved a preference that a later request has already superseded.
     return { state: 'inactive', ...observation };

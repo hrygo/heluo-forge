@@ -439,6 +439,7 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   let view = signedOut;
   const page = await mountPage(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/models/preference') return Response.json({ view, persistedDefaultModelId: view.modelAccess?.defaultModelId });
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: ready });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
     throw new Error(`unexpected synthetic request: ${path}`);

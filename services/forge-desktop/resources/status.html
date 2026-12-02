@@ -272,7 +272,12 @@
     }
   }
 
-  if (state === 'starting') {
+  if (state === 'finishing-setup') {
+    progress.hidden = true;
+    shimmer.hidden = false;
+    title.textContent = '配置正在收尾';
+    detail.textContent = '企业配置结束后会自动退出。';
+  } else if (state === 'starting') {
     progress.hidden = true;
     shimmer.hidden = false;
     title.textContent = '正在启动河洛工作台';

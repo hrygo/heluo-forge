@@ -909,6 +909,15 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     assert.equal(closed.json().state, 'not-applied');
     assert.equal((await submit(abandoned)).statusCode, 409);
 
+    const unchanged = await begin('model-b');
+    assert.equal(unchanged.statusCode, 200);
+    const unchangedAttemptId = unchanged.json().attemptId;
+    const closedWithMatchingSelection = await check(unchangedAttemptId);
+    assert.equal(closedWithMatchingSelection.statusCode, 200);
+    assert.equal(closedWithMatchingSelection.json().state, 'not-applied');
+    assert.equal(closedWithMatchingSelection.json().persistedDefaultModelId, 'model-b');
+    assert.equal((await submit(unchangedAttemptId, 'model-b')).statusCode, 409);
+
     const displaced = await issue();
     const active = await issue();
     assert.notEqual(displaced, active);
