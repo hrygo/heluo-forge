@@ -441,11 +441,13 @@ export function createServiceGateway(env) {
     const observation = await readModelPreference();
     assertPreferenceBinding(scope.binding);
     if (attempt?.state === 'not-applied') return { state: 'not-applied', ...observation };
-    if (attempt && observation.persistedDefaultModelId === attempt.defaultModelId) {
+    if (attempt && attempt.state !== 'inactive' && observation.persistedDefaultModelId === attempt.defaultModelId) {
       attempt.state = 'saved';
       return { state: 'applied', ...observation };
     }
-    if (attempt?.state === 'unknown') return { state: 'unknown' };
+    // An unknown write has settled. A verified conflicting read releases the
+    // binding for a fresh choice while retiring this ticket permanently.
+    if (attempt?.state === 'unknown') attempt.state = 'inactive';
     // A ticket retired from this namespace cannot be claimed again. It might
     // have saved a preference that a later request has already superseded.
     return { state: 'inactive', ...observation };
