@@ -2102,22 +2102,48 @@ window.__ModuleLoader__.load({
     }
 
     const COPY_LOGIN_LINK_OK = '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。';
+    const COPY_LOGIN_LINK_MANUAL = '未能自动复制。请选中下方登录链接，用 Ctrl+C 或 ⌘C 复制后在浏览器打开。';
+    const EMPTY_LOGIN_LINK = { authorizationUrl: null, showManualLoginLink: false };
 
-    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState, failNotice }) {
+    function loginResponseSuperseded(view, observed) {
+      const observedSession = deriveSessionUi(observed);
+      // The Host can publish the active attempt before returning its URL.
+      if (!observed || observedSession.authenticating) return false;
+      if (Number.isSafeInteger(view?.sampledAt) && Number.isSafeInteger(observed.sampledAt)) {
+        return observed.sampledAt >= view.sampledAt;
+      }
+      return observedSession.ready || observed.error === 'IAM_ATTEMPT_EXPIRED' || observed.error === 'IAM_ATTEMPT_CANCELLED';
+    }
+
+    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState }) {
       return async () => {
         const url = getUrl();
         if (!url || isBlocked()) return;
         try {
           await writeClipboardText(url);
           setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: COPY_LOGIN_LINK_OK }
+            ? { ...current, notice: COPY_LOGIN_LINK_OK, showManualLoginLink: false }
             : current));
         } catch {
           setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: failNotice }
+            ? { ...current, notice: COPY_LOGIN_LINK_MANUAL, showManualLoginLink: true }
             : current));
         }
       };
+    }
+
+    function renderManualLoginLink(h, { authorizationUrl, showManualLoginLink }) {
+      if (!authorizationUrl || !showManualLoginLink) return null;
+      return h('input', {
+        type: 'text',
+        'aria-label': '登录链接',
+        value: authorizationUrl,
+        readOnly: true,
+        autoComplete: 'off',
+        spellCheck: false,
+        onFocus: (event) => event.currentTarget.select(),
+        style: { ...inputStyle, width: '100%', minWidth: 0 },
+      });
     }
 
     // §8 本地存储
@@ -5282,10 +5308,11 @@ window.__ModuleLoader__.load({
     }
 
     function SignedOutBanner() {
-      const [state, setState] = React.useState({ visible: false, notice: null, view: null, authorizationUrl: null });
+      const [state, setState] = React.useState({ visible: false, notice: null, view: null, ...EMPTY_LOGIN_LINK });
       const [, updateModelRecall] = React.useState(0);
       const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
+      const latestView = React.useRef(null);
 
       React.useEffect(() => {
         const update = () => updateModelRecall((revision) => revision + 1);
@@ -5318,6 +5345,7 @@ window.__ModuleLoader__.load({
         fetchView()
           .then((view) => {
             if (!live || viewRevision.current !== revision) return;
+            latestView.current = view;
             noteSessionView(view);
             setState((current) => ({ ...current, ...bannerFor(view), view }));
           })
@@ -5330,21 +5358,25 @@ window.__ModuleLoader__.load({
       // Observe for as long as the banner is mounted: display is derived from
       // the view, so keying the poll on `visible` would stop observing as soon
       // as a session becomes ready and never notice a later sign-out.
-      const noteSessionView = useSessionPoll(true, (view) => setState((current) => ({
-        ...current,
-        view,
-        ...bannerFor(view),
-        ...(deriveSessionUi(view).authenticating ? {} : {
-          authorizationUrl: null,
-          ...(deriveSessionUi(current.view).authenticating
-            ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
-            : {}),
-        }),
-      })), undefined, viewRevision);
+      const noteSessionView = useSessionPoll(true, (view) => {
+        latestView.current = view;
+        setState((current) => ({
+          ...current,
+          view,
+          ...bannerFor(view),
+          ...(deriveSessionUi(view).authenticating ? {} : {
+            ...EMPTY_LOGIN_LINK,
+            ...(deriveSessionUi(current.view).authenticating
+              ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
+              : {}),
+          }),
+        }));
+      }, undefined, viewRevision);
 
       const login = async () => {
         if (signingInRef.current) return;
         signingInRef.current = true;
+        const revision = viewRevision.current;
         const popup = openLoginWindow();
         try {
           const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
@@ -5354,6 +5386,11 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view;
+          if (viewRevision.current !== revision && loginResponseSuperseded(view, latestView.current)) {
+            try { popup?.close(); } catch { /* already closed */ }
+            return;
+          }
+          latestView.current = view;
           const authorizationUrl = result.body?.authorizationUrl ?? null;
           navigateLoginWindow(popup, authorizationUrl);
           setState((current) => ({
@@ -5361,6 +5398,7 @@ window.__ModuleLoader__.load({
             ...bannerFor(view),
             view,
             authorizationUrl,
+            showManualLoginLink: false,
             notice: deriveSessionUi(view).authenticating
               ? (popup ? '浏览器已打开，等待登录完成。' : '若未自动弹出浏览器，可点击“打开登录页”或“复制链接”到 Edge 等浏览器打开。')
               : null,
@@ -5376,7 +5414,6 @@ window.__ModuleLoader__.load({
       const copyLoginLink = makeCopyLoginLink({
         getUrl: () => state.authorizationUrl,
         setState,
-        failNotice: '未能自动复制，请右键“打开登录页”复制链接后手动在浏览器打开。',
       });
 
       const cancelLogin = async () => {
@@ -5387,7 +5424,9 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view ?? null;
-          setState((current) => ({ ...current, ...bannerFor(view), view, authorizationUrl: null, notice: null }));
+          latestView.current = view;
+          noteSessionView(view);
+          setState((current) => ({ ...current, ...bannerFor(view), view, ...EMPTY_LOGIN_LINK, notice: null }));
         } catch {
           setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         }
@@ -5456,6 +5495,7 @@ window.__ModuleLoader__.load({
           ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接')
           : null,
         state.notice ? h('span', { role: 'status', 'aria-live': 'polite', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice) : null,
+        renderManualLoginLink(h, state),
       );
     }
 
@@ -5710,11 +5750,15 @@ window.__ModuleLoader__.load({
         );
       }
       if (state.step === 1) {
-        const gatewayUi = deriveGatewayUi(state.view?.gatewayCredential, 'unconfigured');
+        const gatewayUi = deriveGatewayUi(state.view?.gatewayCredential);
         const presetBaseURL = onboardingPresetBaseURL(state.view);
         const keyPrincipal = onboardingCredentialPrincipal(state.view);
-        const inputDisabled = state.closing || state.saving || !keyPrincipal || credentialWrite.state !== 'idle';
+        const inputDisabled = state.closing || state.saving || !keyPrincipal || gatewayUi.unknown || credentialWrite.state !== 'idle';
         return h('div', { style: { marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+          keyPrincipal ? h('div', { style: muted }, '当前企业账号 ', h('strong', null, keyPrincipal)) : null,
+          gatewayUi.unknown
+            ? h('div', { role: 'status', 'aria-live': 'polite', style: muted }, '正在核对当前账号的凭证状态。')
+            : null,
           h('label', { style: fieldLabel },
             h('span', { style: { fontWeight: 500 } }, '个人访问凭证'),
             h('div', { className: 'fiam-onboarding-key-wrap' },
@@ -5803,7 +5847,7 @@ window.__ModuleLoader__.load({
     function Onboarding() {
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
-        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, authorizationUrl: null, showAdvanced: false,
+        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK, showAdvanced: false,
         saving: false, closing: false, modelAction: null, modelPersisted: true, modelSelectionPending: false,
         copiedPromptId: null, promptCopyNotice: null,
       });
@@ -5833,8 +5877,11 @@ window.__ModuleLoader__.load({
           || previous?.principal !== view?.principal)) sessionRef.current.epoch += 1;
         sessionRef.current.view = view;
         const sessionUi = presentSession(view);
-        const binding = sessionUi.ready && deriveGatewayUi(view?.gatewayCredential).configured
-          ? onboardingBindingKey(view) : sessionUi.signedOut ? null : modelBindingRef.current;
+        const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
+        const bindingEnded = sessionUi.signedOut || sessionUi.expiredUnrenewable
+          || (sessionUi.ready && (!gatewayUi.unknown || previous?.principal !== view?.principal));
+        const binding = sessionUi.ready && gatewayUi.configured
+          ? onboardingBindingKey(view) : bindingEnded ? null : modelBindingRef.current;
         if (binding === modelBindingRef.current) return;
         modelBindingRef.current = binding;
         // Transient views keep the current binding. A confirmed switch detaches the old UI task,
@@ -5870,6 +5917,7 @@ window.__ModuleLoader__.load({
           closing: false,
           saving: false,
           notice: null,
+          ...EMPTY_LOGIN_LINK,
           modelNotice: modelSelectionPending ? MODEL_SAVE_PENDING_NOTICE : null,
           modelAction: null,
           modelPersisted: !modelSelectionPending,
@@ -5905,7 +5953,7 @@ window.__ModuleLoader__.load({
             setState((current) => ({
               ...current,
               closing: false,
-              ...(openGenerationRef.current === gen ? { open: false } : {}),
+              ...(openGenerationRef.current === gen ? { open: false, ...EMPTY_LOGIN_LINK } : {}),
             }));
           }
         }
@@ -5973,7 +6021,7 @@ window.__ModuleLoader__.load({
                 showAdvanced: next.step === 1 ? !onboardingPresetBaseURL(view) : false,
                 notice: null,
                 open: next.open,
-                authorizationUrl: null,
+                ...EMPTY_LOGIN_LINK,
               }));
             })
             .catch(() => {
@@ -5989,6 +6037,7 @@ window.__ModuleLoader__.load({
       }, []);
 
       const noteSessionView = useSessionPoll(true, (view) => {
+        const hadModelBinding = modelBindingRef.current !== null;
         observeOnboardingView(view);
         const initializing = !initialized.current;
         const initialStart = initializing ? onboardingAutoStart(view) : null;
@@ -6002,29 +6051,37 @@ window.__ModuleLoader__.load({
             showAdvanced: initialStart.step === 1 ? !onboardingPresetBaseURL(view) : false,
             notice: null,
             open: initialStart.open,
-            authorizationUrl: null,
+            ...EMPTY_LOGIN_LINK,
           };
           if (!current.open) return { ...current, view };
           const sessionUi = deriveSessionUi(view);
+          const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
           const editingCredential = current.step === 1;
-          const changedAccount = editingCredential && current.view?.principal !== view?.principal;
-          const lostSession = editingCredential && !sessionUi.ready;
-          const newCredentialStep = deriveGatewayUi(view?.gatewayCredential).configured ? 2 : 1;
+          const settingUpModel = current.step === 2;
+          const changedAccount = current.step > 0 && sessionUi.ready && current.view?.principal !== view?.principal;
+          const lostSession = (editingCredential && !sessionUi.ready)
+            || (settingUpModel && (sessionUi.signedOut || sessionUi.expiredUnrenewable));
+          // A previous binding distinguishes losing a credential from choosing “稍后配置”.
+          const lostCredential = settingUpModel && hadModelBinding && sessionUi.ready
+            && !gatewayUi.configured && !gatewayUi.unknown;
+          const confirmedCredential = editingCredential && sessionUi.ready && gatewayUi.configured
+            && !deriveGatewayUi(current.view?.gatewayCredential).configured && !current.saving && credentialWrite.state === 'idle';
+          const resetCredential = lostSession || changedAccount || lostCredential || confirmedCredential;
+          const newCredentialStep = gatewayUi.configured ? 2 : 1;
           return {
             ...current,
             view,
-            ...(sessionUi.authenticating ? {} : { authorizationUrl: null }),
-            ...(sessionUi.ready && (current.step === 0 || changedAccount)
+            ...(sessionUi.authenticating ? {} : EMPTY_LOGIN_LINK),
+            ...(sessionUi.ready && (current.step === 0 || changedAccount || lostCredential || confirmedCredential)
               ? {
                 step: newCredentialStep,
-                showAdvanced: !onboardingPresetBaseURL(view),
-                authorizationUrl: null,
-                notice: changedAccount && newCredentialStep === 1 ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : null,
+                showAdvanced: newCredentialStep === 1 && !onboardingPresetBaseURL(view),
+                notice: resetCredential && newCredentialStep === 1 ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : null,
               }
               : {}),
-            ...(lostSession ? { step: 0, authorizationUrl: null, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
-            ...(lostSession || changedAccount ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
-            ...(editingCredential && !changedAccount && onboardingAddressPolicyChanged(current, view)
+            ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
+            ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
+            ...(editingCredential && !changedAccount && !confirmedCredential && onboardingAddressPolicyChanged(current, view)
               ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
             ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
           };
@@ -6034,10 +6091,12 @@ window.__ModuleLoader__.load({
       const startLogin = async () => {
         if (signingInRef.current || closingRef.current) return;
         signingInRef.current = true;
+        const { epoch } = sessionRef.current;
+        const revision = viewRevision.current;
         const popup = openLoginWindow();
         try {
           const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
-          if (closingRef.current) {
+          if (!live.current || closingRef.current || sessionRef.current.epoch !== epoch) {
             try { popup?.close(); } catch { /* already closed */ }
             return;
           }
@@ -6047,6 +6106,10 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view;
+          if (viewRevision.current !== revision && loginResponseSuperseded(view, sessionRef.current.view)) {
+            try { popup?.close(); } catch { /* already closed */ }
+            return;
+          }
           observeOnboardingView(view);
           navigateLoginWindow(popup, result.body?.authorizationUrl);
           const nextStep = deriveSessionUi(view).ready
@@ -6058,6 +6121,7 @@ window.__ModuleLoader__.load({
             step: nextStep,
             ...(nextStep === 1 ? { showAdvanced: !onboardingPresetBaseURL(view) } : {}),
             authorizationUrl: result.body?.authorizationUrl,
+            showManualLoginLink: false,
             notice: deriveSessionUi(view).ready
               ? null
               : '若未自动打开浏览器，可点击下方链接或“复制链接”到 Edge 等浏览器访问。',
@@ -6074,7 +6138,6 @@ window.__ModuleLoader__.load({
         getUrl: () => state.authorizationUrl,
         isBlocked: () => closingRef.current,
         setState,
-        failNotice: '未能自动复制，请右键链接复制后手动在浏览器打开。',
       });
 
       const renderedSessionEpoch = sessionRef.current.epoch;
@@ -6083,6 +6146,7 @@ window.__ModuleLoader__.load({
         const { epoch, view: currentView } = sessionRef.current;
         const principal = onboardingCredentialPrincipal(state.view);
         if (!principal || principal !== currentView?.principal || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
+        if (deriveGatewayUi(currentView.gatewayCredential).unknown) return;
         if (onboardingAddressPolicyChanged(state, currentView)) {
           setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
           return;
@@ -6401,7 +6465,7 @@ window.__ModuleLoader__.load({
       ];
       const step = steps[state.step] ?? steps[0];
       const primaryDisabled = !step.primary || state.closing || state.saving || Boolean(state.modelAction)
-        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || writeState !== 'idle'));
+        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || gatewayUi.unknown || writeState !== 'idle'));
       React.useEffect(() => {
         primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
       }, [primaryDisabled, step.onPrimary]);
@@ -6451,6 +6515,7 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接'),
             )
             : null,
+          state.closing ? null : renderManualLoginLink(h, state),
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 24 } },
             step.primary ? h('button', {
               type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: primaryDisabled, onClick: step.onPrimary,
