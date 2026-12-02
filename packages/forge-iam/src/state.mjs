@@ -128,6 +128,7 @@ export function createView(state, details = {}) {
     error: details.error ?? null,
     exclusive: details.exclusive ?? 'ok',
     principal: details.principal ?? null,
+    sessionBinding: details.sessionBinding ?? null,
     accessExpiresAt: details.accessExpiresAt ?? null,
     // Whether this session can still renew itself without a fresh sign-in.
     // `none` means there is no stored grant to renew.

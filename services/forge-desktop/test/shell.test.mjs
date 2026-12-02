@@ -957,8 +957,12 @@ test('a disconnected first page on daily startup offers in-place retry only afte
   assert.deepEqual(replacement.kills, [], 'later failures are outside the first-load recovery');
 });
 
-for (const staleResult of ['completion', 'failure']) {
-  test(`a late status ${staleResult} cannot show the workspace or consume its native first-load failure`, async (t) => {
+for (const [staleResult, errorNumber, errorCode] of [
+  ['completion', -7, 'ERR_TIMED_OUT'],
+  ['completion', -118, 'ERR_CONNECTION_TIMED_OUT'],
+  ['failure', -102, 'ERR_CONNECTION_REFUSED'],
+]) {
+  test(`a late status ${staleResult} cannot consume the workspace's ${errorCode}`, async (t) => {
     const status = Promise.withResolvers();
     const workspace = Promise.withResolvers();
     const old = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`] });
@@ -984,8 +988,6 @@ for (const staleResult of ['completion', 'failure']) {
     page.emit('did-fail-load', {}, -3, 'ERR_ABORTED', LAUNCH, true);
     await tick();
     assert.deepEqual(old.kills, [], 'only the target first navigation in the main frame can fail');
-    const [errorNumber, errorCode] = staleResult === 'completion'
-      ? [-7, 'ERR_TIMED_OUT'] : [-102, 'ERR_CONNECTION_REFUSED'];
     page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
     page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
     await tick();
