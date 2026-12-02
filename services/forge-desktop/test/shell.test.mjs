@@ -22,6 +22,7 @@ import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
+import { readUpdateConfig, UPDATE_CONFIG_FILE, UPDATE_CONFIG_SCHEMA } from '../src/updater.mjs';
 import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 
 const TOKEN = 'process-token-7f3a9c';
@@ -29,6 +30,7 @@ const ORIGIN = 'http://127.0.0.1:43210';
 const LAUNCH = `${ORIGIN}/?token=${TOKEN}`;
 const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
 const SECRET = 'enterprise-plugin/iam-client-secret.txt';
+const UPDATE_CONFIG = { schema: UPDATE_CONFIG_SCHEMA, feedUrl: 'https://updates.corp.example', channel: 'stable' };
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -65,7 +67,7 @@ function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper 
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
     packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
-    configKeys: ['iam.clientId'],
+    configKeys: Object.hasOwn(extraFiles, UPDATE_CONFIG_FILE) ? ['iam.clientId', 'desktopUpdate'] : ['iam.clientId'],
     clientSecretEmbedded: true,
     ...(launcher === null ? {} : { cli: launcher }),
   }, null, 2)}\n`);
@@ -1626,7 +1628,7 @@ test('a desktop without a tray can repair and copy the CLI command from Help wit
   assert.deepEqual(fx.copies, ["'" + cli.commandPath + "' --version"]);
 });
 
-test('unusable Coremail files do not stop the desktop workspace or repeat core setup', async (t) => {
+test('unusable Coremail files do not stop the desktop workspace, update discovery, or core setup reuse', async (t) => {
   const profile = 'heluo-desktop';
   const payload = 'components/coremail/runtime/browser.bin';
   const original = 'original synthetic bytes';
@@ -1636,6 +1638,7 @@ test('unusable Coremail files do not stop the desktop workspace or repeat core s
       const markerPath = join(root, '用户 配置', 'first-run.json');
       const pkg = employeePackage(join(root, '员工 制品'), {
         extraFiles: {
+          [UPDATE_CONFIG_FILE]: JSON.stringify(UPDATE_CONFIG),
           'components/coremail/manifest.json': '{"schema":"heluo-coremail-component/1"}\n',
           [payload]: original,
         },
@@ -1658,11 +1661,19 @@ test('unusable Coremail files do not stop the desktop workspace or repeat core s
       assert.match(inspected.problems.join('\n'), /components\/coremail\/runtime\/browser\.bin/u);
       if (damage === 'symbolic link') assert.match(inspected.problems.join('\n'), /symbolic link/u);
 
-      const first = world(t, { assets: pkg.directory, markerPath, profile });
+      const updates = [];
+      const resolveUpdater = async (directory) => {
+        updates.push({ directory, config: await readUpdateConfig(directory) });
+        return null;
+      };
+      const options = { assets: pkg.directory, markerPath, profile, resolveUpdater };
+      const expectedUpdate = { directory: pkg.directory, config: UPDATE_CONFIG };
+      const first = world(t, options);
       assert.deepEqual(await first.shell.outcome, { started: true, origin: ORIGIN });
       assert.equal(first.installs.length, 1);
       assert.deepEqual(first.views[0].webContents.loads, [LAUNCH]);
       assert.equal(first.messages.length, 0);
+      assert.deepEqual(updates, [expectedUpdate]);
       const marker = readFileSync(markerPath, 'utf8');
       assert.deepEqual(JSON.parse(marker), {
         schema: 'heluo-first-run/1',
@@ -1671,11 +1682,12 @@ test('unusable Coremail files do not stop the desktop workspace or repeat core s
       });
 
       rmSync(join(pkg.directory, 'components', 'coremail'), { recursive: true });
-      const restarted = world(t, { assets: pkg.directory, markerPath, profile });
+      const restarted = world(t, options);
       assert.deepEqual(await restarted.shell.outcome, { started: true, origin: ORIGIN });
       assert.equal(restarted.installs.length, 0);
       assert.deepEqual(restarted.views[0].webContents.loads, [LAUNCH]);
       assert.equal(readFileSync(markerPath, 'utf8'), marker);
+      assert.deepEqual(updates, [expectedUpdate, expectedUpdate]);
     });
   }
 });
@@ -4448,4 +4460,27 @@ test('first run passes the original delivery to the installer so provisioning co
   assert.equal(installs.length, 1);
   assert.equal(existsSync(join(pkg.directory, SECRET)), false, 'the original delivery secret must be consumed');
   assert.equal(installs[0].desktopArchiveDigest, sha256Of(readFileSync(join(pkg.directory, 'employee-manifest.json'))));
+});
+
+test('a changed, declared desktop update config is rejected without blocking an initialized workspace', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'), {
+    extraFiles: { [UPDATE_CONFIG_FILE]: JSON.stringify(UPDATE_CONFIG) },
+  });
+  const updates = [];
+  const resolveUpdater = async (directory) => {
+    updates.push(await readUpdateConfig(directory));
+    return null;
+  };
+  const options = { assets: pkg.directory, markerPath, profile: 'heluo-desktop', resolveUpdater };
+  const first = world(t, options);
+  assert.equal((await first.shell.outcome).started, true);
+  assert.deepEqual(updates, [UPDATE_CONFIG]);
+
+  writeFileSync(join(pkg.directory, UPDATE_CONFIG_FILE), JSON.stringify({ ...UPDATE_CONFIG, channel: 'changed' }));
+  const restarted = world(t, options);
+  assert.equal((await restarted.shell.outcome).started, true);
+  assert.deepEqual(updates, [UPDATE_CONFIG]);
+  assert.equal(restarted.installs.length, 0);
 });

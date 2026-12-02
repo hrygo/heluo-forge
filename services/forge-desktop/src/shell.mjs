@@ -663,7 +663,7 @@ export function startShell(electron, options) {
     if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
       // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
       try {
-        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
+        const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates, deferCoremail: true });
         if (context.allowedHttpOrigin === null) {
           context.allowedHttpOrigin = readDesktopIamPolicy(verifiedAssets.directory).allowedHttpOrigin;
         }
