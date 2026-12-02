@@ -1954,7 +1954,7 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   const page = fx.windows[0].page.webContents;
   const loads = page.fileLoads;
   assert.equal(loads.at(-1).query.action, undefined, 'downloading state has no available action');
-  const trayRetry = () => fx.trays[0].menu.find((item) => item.label === '重试下载更新');
+  const trayRetry = (fixture = fx) => fixture.trays[0].menu.find((item) => item.label === '重试下载更新');
   const prematureRetry = trayRetry();
   phase = 'revoked';
   prematureRetry?.click();
@@ -1990,14 +1990,28 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   assert.equal(applied, true);
   assert.equal(fx.log.at(-1), 'quit');
 
-  // Revoked forced update recovers into workspace on retry.
+  // Inconclusive checks retain the force gate and leave both retry entry points.
   phase = 'download-fail';
   const fx2 = world(t, { updater });
   assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
-  await new Promise((r) => setTimeout(r, 20));
+  await tick();
+  const recoveryPage = fx2.windows[0].page.webContents;
+  const retryUrl = `${statusUrl}#heluo-retry`;
+  phase = 'checking';
+  for (const checked of [{ status: 'checking' }, { status: 'available', available: { version: '0.5.0' } }, null]) {
+    recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
+    finishCheck(checked);
+    await tick();
+    assert.equal(fx2.processes.length, 0, 'an inconclusive check must not start the workspace');
+    assert.equal(recoveryPage.fileLoads.at(-1).query.code, 'UPDATE_REQUIRED');
+    assert.equal(recoveryPage.fileLoads.at(-1).query.action, 'retry-update');
+    assert.ok(trayRetry(fx2));
+  }
+
+  // A completed check confirming no newer version recovers into the workspace.
   phase = 'revoked';
   const checksBeforeRecovery = checks;
-  fx2.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
   await new Promise((resolveWait, rejectWait) => {
     const deadline = Date.now() + 5000;
     const timer = setInterval(() => {
