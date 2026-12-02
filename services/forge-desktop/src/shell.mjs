@@ -42,6 +42,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_CLOSED',
   'ERR_CONNECTION_ABORTED',
   'ERR_EMPTY_RESPONSE',
+  'ERR_TIMED_OUT',
 ]);
 
 // What the user can do about each failure. The code is always shown with it,
@@ -372,7 +373,7 @@ export function startShell(electron, options) {
       if (!observing) return false;
       observing = false;
       webContents.removeListener('did-finish-load', loaded);
-      webContents.removeListener('did-fail-load', connectionFailed);
+      webContents.removeListener('did-fail-load', navigationFailed);
       webContents.removeListener('destroyed', stopObserving);
       return true;
     }
@@ -398,12 +399,12 @@ export function startShell(electron, options) {
       }
     }
 
-    function connectionFailed(_event, _number, code, url, isMainFrame) {
-      if (isMainFrame && WORKSPACE_CONNECTION_FAILURES.has(code) && isWorkspace(url)) failed({ code });
+    function navigationFailed(_event, _number, code, url, isMainFrame) {
+      if (isMainFrame && code !== 'ERR_ABORTED' && isWorkspace(url)) failed({ code });
     }
 
     webContents.on('did-finish-load', loaded);
-    webContents.on('did-fail-load', connectionFailed);
+    webContents.on('did-fail-load', navigationFailed);
     webContents.on('destroyed', stopObserving);
     webContents.loadURL(launch.href).then(loaded, failed);
   }

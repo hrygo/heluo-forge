@@ -5538,6 +5538,7 @@ window.__ModuleLoader__.load({
       if (sessionUi.signedOut) return { open: true, step: 0 };
       if (sessionUi.ready) {
         const gatewayUi = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
+        if (gatewayUi.unknown) return { open: false, step: 1, waiting: true };
         if (gatewayUi.unconfigured) return { open: true, step: 1 };
         if (gatewayUi.configured && deriveModelUi(view).loading) return { open: false, step: 2, waiting: true };
         if (gatewayUi.configured && !confirmedPreferredModelId(view)) return { open: true, step: 2 };
