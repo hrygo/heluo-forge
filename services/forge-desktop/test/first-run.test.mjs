@@ -412,6 +412,12 @@ test('dshVersion mismatch triggers first run and archiveIncompatibleProfile only
   pruneManagedBackups({ profileDir });
   assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000000100'), false);
   assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000002000'), true);
+  // If clock rolled back so the newly archived profile has a smaller timestamp than an older backup, keepPath still wins.
+  const olderLarger = join(dshHome, 'profiles', 'heluo-desktop.bak-1800000000000');
+  mkdirSync(olderLarger, { recursive: true });
+  pruneManagedBackups({ profileDir, keepPath: res.archivedTo });
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1800000000000'), false);
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000002000'), true);
   assert.equal(readFileSync(join(manualBackupDir, 'package.json'), 'utf8'), '{"name":"manual"}');
   assert.equal(readFileSync(join(webProfileDir, 'package.json'), 'utf8'), '{"name":"web"}');
   assert.equal(readFileSync(credentials, 'utf8'), 'keep');

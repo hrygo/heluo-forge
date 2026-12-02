@@ -94,6 +94,7 @@ export function startShell(electron, options) {
     retrying: false,
     pendingRetry: false,
     pendingProfileReset: false,
+    lastArchivedProfile: null,
     updater: options.updater ?? null,
     updateReady: false,
     updateVersion: null,
@@ -146,7 +147,8 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== ''
         && existingMarker.dshVersion !== options.dshVersion
       ) {
-        archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+        const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+        if (archived.archivedTo !== null) context.lastArchivedProfile = archived.archivedTo;
       }
     }
     // The store the bundled pnpm resolves for the profile, asked of it only
@@ -220,7 +222,8 @@ export function startShell(electron, options) {
 
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
-    pruneManagedBackups({ profileDir: options.profileDir });
+    pruneManagedBackups({ profileDir: options.profileDir, keepPath: context.lastArchivedProfile });
+    context.lastArchivedProfile = null;
     if (typeof options.dshVersion === 'string' && options.dshVersion !== '') {
       const marker = readFirstRunMarker(markerPath);
       if (marker !== null && (typeof marker.dshVersion !== 'string' || marker.dshVersion === '')) {
@@ -334,7 +337,8 @@ export function startShell(electron, options) {
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       locateEnterpriseAssets({ candidates: assetsCandidates });
-      archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+      const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+      if (archived.archivedTo !== null) context.lastArchivedProfile = archived.archivedTo;
     } catch (error) {
       context.pendingProfileReset = true;
       createTray();

@@ -287,10 +287,10 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
 
 /**
  * Rotate older shell-managed timestamped backups after the rebuilt profile
- * has started cleanly, keeping only the most recent backup and leaving any
- * manual backup directories untouched.
+ * has started cleanly, keeping `keepPath` (if present) or otherwise the newest
+ * backup, and leaving any manual backup directories untouched.
  */
-export function pruneManagedBackups({ profileDir, remove = rmSync }) {
+export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSync }) {
   if (typeof profileDir !== 'string' || profileDir === '') return [];
   const parent = dirname(profileDir);
   const name = basename(profileDir);
@@ -301,7 +301,11 @@ export function pruneManagedBackups({ profileDir, remove = rmSync }) {
     const entries = readdirSync(parent)
       .filter((entry) => autoBackupPattern.test(entry))
       .sort((a, b) => b.localeCompare(a));
-    for (const entry of entries.slice(1)) {
+    const keptName = typeof keepPath === 'string' && keepPath !== '' && existsSync(keepPath)
+      ? basename(keepPath)
+      : entries[0];
+    for (const entry of entries) {
+      if (entry === keptName) continue;
       remove(join(parent, entry), { recursive: true, force: true });
       removed.push(join(parent, entry));
     }
