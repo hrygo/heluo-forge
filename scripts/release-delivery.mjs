@@ -46,6 +46,7 @@ import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
 import {
+  preflightIamClientBootstrap,
   preflightNacosRelease,
   inspectPublicTarball,
   isLoginConfigured,
@@ -496,7 +497,7 @@ function launcherFiles() {
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
- *   warn?: (message: string) => void}} input
+ *   embedClientSecretInPlugin?: boolean, warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
  */
@@ -516,14 +517,17 @@ export function buildDelivery(input) {
   const config = resolveBundleConfig({
     config: input.config,
     configPath: input.configPath,
-    allowSecret: input.embedClientSecret === true,
+    allowSecret: input.embedClientSecret === true || input.embedClientSecretInPlugin === true,
   });
-  const nacosRelease = preflightNacosRelease(readBundleEntries(publicPath, { withContent: true }), config);
+  const entries = readBundleEntries(publicPath, { withContent: true });
+  const nacosRelease = preflightNacosRelease(entries, config);
+  const clientSecretBootstrap = preflightIamClientBootstrap(entries, config, input.embedClientSecretInPlugin);
   const digest = planDigest({
     publicSha256: publicInfo.sha256,
     version: input.version,
     config,
     platforms: SUPPORTED_PLATFORMS,
+    embedClientSecretInPlugin: clientSecretBootstrap,
   });
   const output = resolve(input.output);
   assertOutsideRepo(output, toolRoot, 'output');
@@ -541,6 +545,7 @@ export function buildDelivery(input) {
     configKeys: config.keys,
     configValues: 'redacted',
     clientSecretEmbedded: config.secret !== undefined,
+    ...(clientSecretBootstrap ? { clientSecretBootstrap: true } : {}),
     loginReady: isLoginConfigured(config.iam),
     gatewayConfigured: Boolean(config.iam.managedModels && config.iam.defaultProvider),
     nacosConfigured: nacosRelease.nacosConfigured,
@@ -595,14 +600,14 @@ export function buildDelivery(input) {
       version: input.version,
       output: pluginDir,
       repoRoot: toolRoot,
+      embedClientSecretInPlugin: clientSecretBootstrap,
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {
       fail('VERIFY_FAILED', `private artifact failed verification:\n- ${verified.errors.join('\n- ')}`);
     }
 
-    // 客户端密钥只落在交付目录、不进 tgz（插件拒收内联密钥）：安装器装完后用
-    // Discovery 的 issuer 把它写入目标机凭据库，然后删除该文件。
+    // 保留安装器和桌面封装使用的独立预置文件。
     let clientSecretFile = null;
     if (config.secret !== undefined) {
       clientSecretFile = 'iam-client-secret.txt';
@@ -639,7 +644,9 @@ export function buildDelivery(input) {
     const guide = clientSecretFile === null
       ? EMPLOYEE_GUIDE
       : `${EMPLOYEE_GUIDE
-        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}${clientSecretBootstrap
+        ? '\n单独安装企业插件 TGZ 时，插件在首次 IAM 凭据请求时可使用包内密钥。TGZ、员工 ZIP 及已安装插件目录均按企业凭据保管。删除安装器使用的独立文件后，TGZ 仍含密钥。\n'
+        : ''}`;
     writeFileSync(join(content, 'INSTALL.md'), guide);
 
     const files = [];
@@ -661,6 +668,7 @@ export function buildDelivery(input) {
       fail('ARCHIVE_FAILED', `zip failed (${reason}) while packaging ${basename(output)} with ${zipCommand ?? 'the platform archiver'}; nothing was published`);
     }
     if (!existsSync(partialArchive)) fail('ARCHIVE_FAILED', `zip did not write ${partialArchive}; nothing was published`);
+    if (clientSecretBootstrap) chmodSync(partialArchive, 0o600);
     const archiveDigest = sha256(readFileSync(partialArchive));
     archiveSha256 = archiveDigest;
 

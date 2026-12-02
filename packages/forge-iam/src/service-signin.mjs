@@ -145,7 +145,7 @@ export function createSignIn(env) {
       throw new IamError('IAM_ATTEMPT_CANCELLED', 'IAM sign-in was cancelled');
     }
     provider.assertAtomic(targetStore, credentials);
-    const authentication = await grants.prepareAuthentication(meta.issuer, targetStore, credentials, { expected: null, guard: () => {
+    const authentication = await grants.prepareAuthentication(meta.issuer, targetStore, credentials, { expected: null, allowBootstrap: true, guard: () => {
       if (getAuthEpoch() !== startEpoch || isSigningOut()) throw new IamError('IAM_ATTEMPT_CANCELLED', 'IAM sign-in was cancelled');
       provider.assertAtomic(targetStore, credentials);
     } });

@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+import { IAM_CLIENT_BOOTSTRAP_FILE, isIamClientBootstrapPath } from './iam-client-bootstrap-artifact.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
 
 export const SHA256 = /^[0-9a-f]{64}$/u;
@@ -259,13 +260,14 @@ export function scanText(text, { hostPaths = true } = {}) {
  * Scan the files that will be shipped.
  *
  * @param {Array<{path: string, body: Buffer | string}>} files
- * @param {{publicOnly?: boolean}} [options]
+ * @param {{publicOnly?: boolean, iamBootstrapFile?: {path: string, body: Buffer | string}}} [options]
  */
-export function scanReleaseFiles(files, { publicOnly = false } = {}) {
+export function scanReleaseFiles(files, { publicOnly = false, iamBootstrapFile } = {}) {
   const problems = [];
   for (const file of files) {
     const path = file.path;
-    if (FORBIDDEN_NAMES.test(path) || FORBIDDEN_EXTENSIONS.test(path)) {
+    const generatedBootstrap = !publicOnly && file === iamBootstrapFile && path === IAM_CLIENT_BOOTSTRAP_FILE;
+    if (FORBIDDEN_NAMES.test(path) || FORBIDDEN_EXTENSIONS.test(path) || (!generatedBootstrap && isIamClientBootstrapPath(path))) {
       problems.push(`package/${path}: credential-like file name is not allowed in a release`);
       continue;
     }
@@ -278,7 +280,7 @@ export function scanReleaseFiles(files, { publicOnly = false } = {}) {
       problems.push(`package/${path}: private key block is not allowed in a release (value not printed)`);
       continue;
     }
-    if (!TEXT_FILE.test(path)) continue;
+    if (generatedBootstrap || !TEXT_FILE.test(path)) continue;
     for (const finding of scanText(text, { hostPaths: publicOnly })) {
       problems.push(`package/${path}: ${finding} (value not printed)`);
     }

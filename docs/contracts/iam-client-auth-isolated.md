@@ -6,19 +6,19 @@
 |---|---|
 | 文档编号 | CORP-DSH-IAM-002 |
 | 文档名称 | IAM 客户端认证契约 |
-| 版本 | V1.1.2 |
+| 版本 | V1.1.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-02 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-11-02 |
 | 确认事项 | 批准 IAM-002 与 DESIGN-016 进入 source/mock 实施 |
 | 适用范围 | 可选机密客户端的 source/mock 隔离契约 |
-| 门禁 | 目标 IAM 客户端登记、实际终端凭据预置及正常计划续期须通过 G1 核验 |
+| 门禁 | 目标 IAM 客户端登记、私版单包首次登录导入、员工包预置及正常计划续期须通过 G1 核验 |
 
 > 适用范围：使用授权码与 PKCE S256 的 IAM 登录。要求刷新请求认证客户端的企业部署采用 `authMode=confidential`。客户端认证方法与 IAM 的 `token_endpoint_auth_method` 一致。
 >
@@ -37,7 +37,7 @@
 
 公共配置出现任何 clientSecretRef（包括空、null 或显式 undefined）均拒绝；正常 public 归一化结果不产生此键。未知 mode/method、部分机密配置、原始 clientSecret/client_secret、自定义 Authorization 或认证 body 覆盖均拒绝。缺少来源、凭据或精确认可时拒绝机密登录和刷新。Discovery、401 和其他响应均不触发认证方式切换。
 
-所有模式要求 PKCE S256、state、nonce 和 code_verifier。私版注入模式、方法及非秘密引用。使用 HTTP 的企业 IAM 沿用制包项 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式的私版据此自动注入 `allowInsecureClientAuthHttp: true`，适用于 HTTP Discovery 和它选出的 HTTP 端点。密钥预置和轮换走凭据存储的独立运维入口。
+所有模式要求 PKCE S256、state、nonce 和 code_verifier。私版补丁注入模式、方法及非秘密引用。使用 HTTP 的企业 IAM 沿用制包项 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式的私版据此自动注入 `allowInsecureClientAuthHttp: true`，适用于 HTTP Discovery 和它选出的 HTTP 端点。统一制包的密钥初始化见 §2.1。
 
 **轮换**：认证上下文（method/ref/revision）变化后需新登录。Host 拒绝采用旧 AT/RT，禁止用新 secret 重放旧 RT。IAM 书面答复称 secret 由管理员轮换，后台更新最迟两分钟经缓存生效，既发 AT 自然过期。实际生效窗口与目标端点行为须联调核验。见[接入确认函 §5](<../collaboration/iam-access-confirmation.md#5-客户端注册与-secret-管理>)。
 
@@ -67,9 +67,15 @@ verifyClientSecretSource?: (
 - 当前凭据命名空间的 `iam-client-secret/<ref>` 保留给专用存储端口。通用 provider、离线记录读取和联合操作拒绝访问该域，枚举在解密前跳过。离线 CLI 的专用检查仅返回绑定与 revision 是否匹配。此边界约束凭据接口，文件保护仍依赖操作系统权限。
 - 加密记录沿用 `{ kind: 'grant', payload: { issuer, clientId, method, value } }` 的存储表示，已有预置记录和 revision 可继续使用。每次写入产生新加密信封。`revision` 取已认证信封的摘要。同步 `isCurrent` 确认当前存储可读，并按原快照核对当前行。密钥文件不可用、记录删除或重写时，快照失效。隔离 fixture 同样提供不可变快照和同步检查。
 - service 保留原快照仅用于身份检查，另取私有字段副本用于请求与 pin；每个使用边界检查原数据仍匹配副本，不能让来源改写调用方的秘密或比较基准。
-- secret 原值仅进入管理员标准输入、加密记录的读写及必要 HTTP 操作；attempt、会话 grant、pending、view、诊断、错误、日志、argv 和交付物均不携带原值。
+- 运行期 secret 原值仅进入专用初始化和运维入口、加密记录的读写及必要 HTTP 操作。attempt、会话 grant、pending、view、诊断、错误、日志、argv 和公开制品均不携带原值。
 
 管理员使用 `heluo-forge client-secret set` 在目标 Host 使用的目录和命名空间预置或轮换。该命令更新已有引用时须匹配原 issuer/clientId/method。更正同一引用的绑定使用 `client-secret replace`，从标准输入读取密钥，在同一次单记录更新中检查原 issuer/clientId/method 并写入新绑定。记录缺失或旧绑定不符时中止更新并返回 `IAM_CLIENT_SECRET_BINDING_MISMATCH`。来源直接读专用加密记录，任何环境变量、配置值和其他凭据引用都不能提供 secret。运维步骤见 [IAM 凭据接入指南](../../packages/forge-iam/docs/credential-access.md)。
+
+### 2.1 私版单包密钥初始化
+
+统一制包从受控 Secrets 将共享客户端密钥写入企业私版 TGZ 的 `node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json`（相对包根），归档权限标记为 `0600`，私版元数据以 `config.clientSecretBootstrap: true` 声明。公开及中性制品不携带该资源。取得私版 TGZ 即可提取密钥，交付限于企业内部受控渠道。
+
+首次登录确认可信 issuer 后，Host 通过专用端口核对显式 issuer 或 Discovery 地址、token 端点配置、clientId、认证方法和 ref，并仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。资源缺失时仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
 
 ## 3. HTTP 认证
 

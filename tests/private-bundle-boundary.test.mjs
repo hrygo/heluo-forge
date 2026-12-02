@@ -25,8 +25,9 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -34,9 +35,12 @@ import { fileURLToPath } from 'node:url';
 
 import { validateConfig } from '../packages/forge-iam/src/config.mjs';
 import { validateGiteeConfig } from '../packages/forge-gitee/src/runtime-config.mjs';
+import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
+import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import {
   buildConfig,
+  buildPrivateTarball,
   inspectPublicTarball,
   makePrivateBundle,
   parseEnvConfig,
@@ -48,6 +52,9 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(repo, 'scripts', 'make-private-bundle.mjs');
 const PUBLIC_VERSION = '0.1.0';
 const ENTRY = '@heluo/forge-enterprise';
+const BOOTSTRAP_FILE = 'node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json';
+const BOOTSTRAP_RUNTIME = 'node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.mjs';
+const PRIVATE_METADATA = 'heluo-private-release.json';
 
 const ENV = [
   'HELUO_IAM_ISSUER=https://iam.corp.example',
@@ -383,6 +390,100 @@ test('a successful run reports the verified artifact, not just a digest match', 
   const result = makePrivateBundle({ ...input, output: join(input.root, 'private') });
   assert.equal(result.verified, true);
   assert.match(readFileSync(join(result.output, 'bundle-manifest.json'), 'utf8'), /private-maker/u);
+});
+
+test('the explicit private TGZ maker embeds a supplied confidential secret and only exempts its new entry', (t) => {
+  const root = temp(t);
+  const publicPath = join(root, 'public.tgz');
+  const marker = { path: BOOTSTRAP_RUNTIME, body: 'export const fixture = true;\n' };
+  const secret = ['sk', 'syntheticIAMBootstrapPayload9q8j'].join('-');
+  const configPath = writeConfig(root, [
+    ...ENV,
+    'HELUO_IAM_AUTH_MODE=confidential',
+    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
+    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
+    `HELUO_IAM_CLIENT_SECRET=${secret}`,
+  ]);
+  const input = {
+    publicPath, configPath, version: '0.2.0', output: join(root, 'private'), embedClientSecretInPlugin: true,
+  };
+  const run = (extraFiles) => {
+    const bytes = publicTarball({ extraFiles });
+    writeFileSync(publicPath, bytes);
+    return makePrivateBundle({ ...input, expectedSha256: createHash('sha256').update(bytes).digest('hex') });
+  };
+
+  expectCode(() => run([]), 'PUBLIC_TARBALL_INVALID');
+  expectCode(() => run([marker, { path: 'README.md.bak.txt', body: secret }]), 'ARTIFACT_SENSITIVE');
+  assert.equal(existsSync(input.output), false);
+  const result = run([marker]);
+  assert.equal(result.verified, true);
+  assert.equal(statSync(result.tarball).mode & 0o777, 0o600);
+  const entries = readBundleEntries(result.tarball, { withContent: true });
+  const entry = entries.find(item => item.path === BOOTSTRAP_FILE);
+  assert.equal(entry.mode, '0600');
+  assert.equal(JSON.parse(entry.content).value, secret);
+  assert.equal(JSON.parse(entry.content).tokenEndpoint, 'https://iam.corp.example/token');
+  assert.equal(result.changed.includes(BOOTSTRAP_FILE), true);
+  assert.equal(JSON.parse(readFileSync(result.release)).config.clientSecretBootstrap, true);
+  assert.equal(JSON.stringify(result).includes(secret), false);
+});
+
+test('a neutral input cannot supply a reserved bootstrap file at any path', (t) => {
+  const root = temp(t);
+  const publicPath = join(root, 'public.tgz');
+  const config = buildConfig(parseEnvConfig(ENV.join('\n')));
+  for (const path of [BOOTSTRAP_FILE, 'deploy/IAM-CLIENT-BOOTSTRAP.JSON']) {
+    const rogue = { path, body: '{}' };
+    const bytes = publicTarball({ extraFiles: [rogue] });
+    writeFileSync(publicPath, bytes);
+    assert.match(scanReleaseFiles([rogue], { publicOnly: true }).join('\n'), /credential-like file name/u);
+    assert.match(scanReleaseFiles([rogue], { publicOnly: true, iamBootstrapFile: rogue }).join('\n'), /credential-like file name/u);
+    const expectedSha256 = createHash('sha256').update(bytes).digest('hex');
+    const output = join(root, 'private');
+    expectCode(() => makePrivateBundle({ publicPath, expectedSha256, config, version: '0.2.0', output }), 'PUBLIC_INCOMPLETE');
+    expectCode(() => buildPrivateTarball({ entries: readBundleEntries(bytes, { withContent: true }), config, version: '0.2.0', baseSha256: expectedSha256 }), 'PUBLIC_TARBALL_INVALID');
+    assert.equal(existsSync(output), false);
+  }
+});
+
+test('standalone verification rejects bootstrap files with the wrong root, path, mode, metadata, schema or runtime', (t) => {
+  const tarball = join(temp(t), 'mutated.tgz');
+  const bootstrap = {
+    schema: 'heluo-iam-client-bootstrap/1', issuer: 'https://iam.corp.example', discoveryUrl: null,
+    tokenEndpoint: 'https://iam.corp.example/token', clientId: 'forge-console', method: 'client_secret_post',
+    ref: 'enterprise-oidc', value: 'synthetic-bootstrap-value',
+  };
+  const verdict = ({ name = ENTRY, path = BOOTSTRAP_FILE, mode = 0o600, metadata = true, body = bootstrap, rawBody = JSON.stringify(body), runtime = true } = {}) => {
+    const bytes = writeBundleTarball([
+      { path: 'package.json', body: JSON.stringify({ name, version: '0.2.0' }) },
+      { path: PRIVATE_METADATA, body: JSON.stringify({ schema: 'heluo-private-release/1', config: { clientSecretBootstrap: metadata } }) },
+      ...(path === null ? [] : [{ path, mode, body: rawBody }]),
+      ...(runtime ? [{ path: BOOTSTRAP_RUNTIME, body: 'export const fixture = true;\n' }] : []),
+    ]);
+    writeFileSync(tarball, bytes);
+    return verifyBundle(tarball);
+  };
+  assert.equal(verdict().ok, true);
+  const cases = [
+    [{ name: '@heluo/forge-engineering' }, /enterprise/u],
+    [{ path: 'deploy/iam-client-bootstrap.json' }, /path/u],
+    [{ mode: 0o644 }, /0600/u],
+    [{ path: null }, /missing/u],
+    [{ metadata: false }, /metadata/u],
+    [{ rawBody: `invalid-json-${bootstrap.value}` }, /format/u],
+    [{ body: { ...bootstrap, schema: 'other-schema' } }, /format/u],
+    [{ body: { ...bootstrap, tokenEndpoint: null } }, /format/u],
+    [{ body: { ...bootstrap, extra: 'literal' } }, /format/u],
+    [{ body: { ...bootstrap, value: '' } }, /format/u],
+    [{ runtime: false }, /runtime/u],
+  ];
+  for (const [options, expected] of cases) {
+    const result = verdict(options);
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), expected);
+    assert.equal(result.errors.join('\n').includes(bootstrap.value), false);
+  }
 });
 
 // --- F1: the artifact gate must be at least as strong as the source gate ----

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-001 |
 | 文档名称 | 企业级智能研发平台推广实施方案 |
-| 版本 | V4.4.0 |
+| 版本 | V4.4.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | 项目负责人（Agent 代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-02 |
 | 门禁 | G0 |
 | 文档层级 | L2 实施计划；字段级契约由子文档承担（见架构设计 §12） |
 
@@ -480,7 +480,7 @@ P2 只选一个低风险、只读、单工具场景（代码检索或日志查�
 
 | 演进缝 | V1 实现 | 2027 实现 | 兼容规则 |
 |---|---|---|---|
-| 认证模式 | 目标部署 `confidential` + PKCE S256 | 保持登记一致 | `client_secret_basic` 或 `client_secret_post` 与 IAM 登记一致，私版只携带非秘密引用；`public` / `none` 用于允许无认证换票和刷新的兼容部署 |
+| 认证模式 | 目标部署 `confidential` + PKCE S256 | 保持登记一致 | `client_secret_basic` 或 `client_secret_post` 与 IAM 登记一致，统一制包的私版 TGZ 在内部受控交付时携带共享客户端密钥，首次登录仅为缺失的加密记录导入；`public` / `none` 用于允许无认证换票和刷新的兼容部署 |
 | 令牌来源 | `staticKey` | `key+token` / `delegated` | `TokenSource` 接口；不改变调用方 |
 | 策略 | 本地 policy | 本地 + AIGS PDP | decision 结构 allow/deny/approval + obligations |
 | 工具描述 | risk/resource/action | 同左 + `agentScope` | 字段只增不减；旧字段保留 |

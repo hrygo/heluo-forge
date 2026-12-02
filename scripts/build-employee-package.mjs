@@ -19,8 +19,8 @@
  *
  * What it must never do: put a configuration value into the manifest, the
  * release notes, the log or an error. The manifest carries key names only.
- * The client secret is carried as a file for first-run provisioning and never
- * enters the patch layer.
+ * A supplied client secret is carried by the credential provider's private TGZ
+ * file and the desktop/installer provisioning file. The patch carries its reference.
  *
  * The protected environment's approval is the human confirmation of a build;
  * the maker's interactive `--confirm` digest is therefore supplied by this
@@ -38,6 +38,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   closeSync,
   copyFileSync,
   existsSync,
@@ -285,6 +286,7 @@ export function buildEmployeePackage(input) {
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
   // Validated before the first build runs: a bad key must not cost a build.
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
+  const embedClientSecretInPlugin = config.secret !== undefined;
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   assertDestinationFree(output, archive);
 
@@ -311,8 +313,12 @@ export function buildEmployeePackage(input) {
       version: pluginVersion,
       output: content,
       toolRoot: repo,
-      confirm: planDigest({ publicSha256: release.artifact.sha256, version: pluginVersion, config, platforms: SUPPORTED_PLATFORMS }),
+      confirm: planDigest({
+        publicSha256: release.artifact.sha256, version: pluginVersion, config,
+        platforms: SUPPORTED_PLATFORMS, embedClientSecretInPlugin,
+      }),
       embedClientSecret: true,
+      embedClientSecretInPlugin,
       previousIssuers,
       discovery: DISCOVERY_NOT_RUN,
       zipCommand: input.zipCommand,
@@ -376,6 +382,7 @@ export function buildEmployeePackage(input) {
     }
     // Superseded by the archive above, which also holds the added files.
     rmSync(`${content}.zip`, { force: true });
+    if (embedClientSecretInPlugin) chmodSync(partial, 0o600);
     const archiveSha256 = sha256OfFile(partial);
 
     // Checked again just before publishing: a path that appeared during the

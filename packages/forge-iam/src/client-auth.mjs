@@ -119,7 +119,7 @@ export async function prepareClientAuthentication(rawConfig, options = {}, conte
   const { source, scope } = provenances.get(provenance);
   const binding = Object.freeze({ issuer: scope.issuer, clientId: scope.clientId, ref: scope.ref });
   let original;
-  try { original = await source.read(binding); }
+  try { original = await source.read(binding, { allowBootstrap: context.allowBootstrap === true }); }
   catch {
     if (context.guard) context.guard();
     assertClientAuthProvenance(provenance);

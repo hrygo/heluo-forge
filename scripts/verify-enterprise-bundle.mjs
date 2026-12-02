@@ -12,6 +12,7 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ARCHIVE_LIMITS, readBundleEntries, summarizeBundle } from './lib/bundle-archive.mjs';
 import { createBundleManifest, diffBundleManifest, parseBundleManifest } from './lib/bundle-manifest.mjs';
+import { inspectIamClientBootstrap } from './lib/iam-client-bootstrap-artifact.mjs';
 import { auditPackagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS } from './lib/native-resources.mjs';
 
 const MANIFEST_FILE = 'bundle-manifest.json';
@@ -40,6 +41,7 @@ function inspectBundle(entries) {
     if (typeof root.name !== 'string' || root.name === '') errors.push(`${shown('package.json')}: missing name`);
     if (typeof root.version !== 'string' || root.version === '') errors.push(`${shown('package.json')}: missing version`);
   }
+  errors.push(...inspectIamClientBootstrap(files, root));
   // Every shipped package manifest, with the directory its bin targets resolve against.
   const manifests = [{ dir: '', label: shown('package.json'), pkg: root }];
   const members = new Map();

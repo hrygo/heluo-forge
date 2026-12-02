@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-02 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -278,7 +278,7 @@ bash scripts/probe/run-iam-local-uat.sh
 
 要求客户端认证的企业部署使用 `authMode: confidential`、显式 `clientAuthMethod` 及非秘密 `clientSecretRef`。方法为 `client_secret_basic` 或 `client_secret_post`，须与目标 IAM 客户端的 `token_endpoint_auth_method` 一致。授权码换票与刷新使用同一方法，授权码始终使用 PKCE S256。`clientSecretRef` 匹配 `^[a-z][a-z0-9-]*$`。公开客户端默认 `public` / `none`，仅适用于允许无客户端认证换票和刷新的部署。
 
-管理员在目标 Host 使用的本机用户、凭据目录及命名空间预置密钥。[附录 A](#附录-a存储目录与命名空间)列出目录、service 与账号前缀的环境变量。`--issuer` 使用 Host 实际校验的 issuer（Discovery 模式采用文档声明的 `issuer`，不是 Discovery URL）；`--client-id`、`--method` 与 `--ref` 与部署配置精确对应。
+统一制包的企业私版 TGZ 可在首次登录时为缺失记录导入共享客户端密钥，已有记录保持原值。使用无随包密钥的私版或需要轮换时，由管理员在目标 Host 所用的本机用户、凭据目录及命名空间操作。[附录 A](#附录-a存储目录与命名空间)列出目录、service 与账号前缀的环境变量。`--issuer` 使用 Host 实际校验的 issuer（Discovery 模式采用文档声明的 `issuer`，不是 Discovery URL）；`--client-id`、`--method` 与 `--ref` 与部署配置精确对应。
 
 ```sh
 heluo-forge client-secret set --issuer https://iam.corp.example \
@@ -291,7 +291,7 @@ heluo-forge client-secret set --issuer https://iam.corp.example \
 node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
-由获准的密钥分发工具通过管道或重定向将原始 UTF-8 字节送入上述命令的标准输入。禁止在终端交互输入或回显密钥。末尾换行只有在属于密钥原文时才保留。原值不得进入命令参数、环境变量、配置补丁、制品或日志。管理员命令通过专用端口写入值级加密的 SQLite `iam-client-secret/<ref>` 记录，绑定 issuer、client ID 和方法。Host 通过独立受信端口读取，通用凭据接口拒绝访问该记录域。
+由获准的密钥分发工具通过管道或重定向将原始 UTF-8 字节送入上述命令的标准输入。禁止在终端交互输入或回显密钥。末尾换行只有在属于密钥原文时才保留。运维入口的密钥原值限定在获准的分发渠道及标准输入，禁止进入命令参数、环境变量、配置补丁或日志。随包密钥的固定资源及交付边界见 [IAM 客户端认证契约 §2.1](../../../docs/contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化)。管理员命令通过专用端口写入值级加密的 SQLite `iam-client-secret/<ref>` 记录，绑定 issuer、client ID 和方法。Host 通过独立受信端口读取，通用凭据接口拒绝访问该记录域。
 
 在 IAM 管理端轮换后，使用 `client-secret set` 更新绑定一致的记录。若首次预置填错绑定，使用 `client-secret replace` 更正同一引用。目标参数取自私版配置，`--old-issuer`、`--old-client-id`、`--old-method` 填入上次预置的值，密钥仍经标准输入提供。记录缺失或旧绑定不符时，命令中止更新并报告 `IAM_CLIENT_SECRET_BINDING_MISMATCH`。
 

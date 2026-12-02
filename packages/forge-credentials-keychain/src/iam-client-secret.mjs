@@ -1,5 +1,6 @@
 import { decodeRecord as decodeCredentialRecord } from './provider.mjs';
 import { assertCredentialValue, IAM_CLIENT_SECRET_RECORD_SCOPE } from './text.mjs';
+import { readPackagedIamClientSecret } from './iam-client-bootstrap.mjs';
 
 const IAM_SESSION_RECORD_KEY = 'heluo-iam/session';
 const METHOD = new Set(['client_secret_basic', 'client_secret_post']);
@@ -45,9 +46,16 @@ export function readIamSession(records, recordPrefix, selectBinding) {
 export function createIamClientSecretSource(records, { recordPrefix }) {
   const snapshots = new WeakMap();
   return Object.freeze({
-    async read(scope) {
+    async read(scope, { allowBootstrap = false } = {}) {
       if (!validBinding(scope)) return undefined;
-      const pinned = await records.pin(recordKey(recordPrefix, scope.ref));
+      const key = recordKey(recordPrefix, scope.ref);
+      let pinned = await records.pin(key);
+      if (!pinned && allowBootstrap === true) {
+        const value = readPackagedIamClientSecret(scope);
+        if (value === undefined) return undefined;
+        await storeIamClientSecret(records, { recordPrefix }, scope, value, { onlyIfMissing: true });
+        pinned = await records.pin(key);
+      }
       if (!pinned) return undefined;
       const value = boundSecretValue(pinned, scope);
       if (value === undefined) return undefined;
@@ -62,7 +70,7 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
   });
 }
 
-export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding) {
+export async function storeIamClientSecret(records, { recordPrefix }, scope, value, { previousBinding, onlyIfMissing = false } = {}) {
   const { issuer, clientId, method, ref } = scope;
   const binding = { issuer, clientId, method, ref };
   const url = typeof issuer === 'string' && URL.canParse(issuer) ? new URL(issuer) : undefined;
@@ -79,6 +87,9 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
   if (replacing && (await records.pin(key)) === undefined) throw bindingMismatch();
   await records.modify(key, (tx) => {
     const raw = tx.get();
+    // An administrator or another Host may have populated this record since
+    // the initial read; the packaged value never replaces an existing record.
+    if (onlyIfMissing && raw !== undefined) return;
     const record = raw === undefined ? undefined : decodeRecord(raw);
     if ((replacing || record !== undefined)
       && (record?.kind !== 'grant' || !matches(record.payload, expected))) throw bindingMismatch();

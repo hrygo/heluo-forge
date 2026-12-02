@@ -141,6 +141,7 @@ const TOOL_TREE_FILES = [
   'packages/forge-skills-manager/lib/nacos.js',
   'packages/forge-skills-manager/docs/packaging.md',
   'scripts/lib/nacos-release.mjs',
+  'scripts/lib/iam-client-bootstrap-artifact.mjs',
   'scripts/build-enterprise-bundle.mjs',
   'scripts/build-public-release.mjs',
   'scripts/init-enterprise-plugin.mjs',
@@ -497,7 +498,7 @@ test('refuses a tool tree with no release scripts', (t) => {
 
 test('refuses a tool tree missing one required script or the skill entry', (t) => {
   const tree = taggedTree(t);
-  for (const missing of ['scripts/release-delivery.mjs', '.agents/skills/heluo-forge-release-bundle/SKILL.md', 'packages/forge-iam/src/config.mjs', 'packages/forge-skills-manager/lib/nacos.js', 'packages/forge-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs']) {
+  for (const missing of ['scripts/release-delivery.mjs', '.agents/skills/heluo-forge-release-bundle/SKILL.md', 'packages/forge-iam/src/config.mjs', 'packages/forge-skills-manager/lib/nacos.js', 'packages/forge-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs', 'scripts/lib/iam-client-bootstrap-artifact.mjs']) {
     const destination = output(t);
     assert.throws(
       () => buildPublicRelease({ root: tree.root, toolRoot: toolTree(t, { omit: missing }), output: destination, tag: `v${VERSION}`, license: 'Apache-2.0' }),

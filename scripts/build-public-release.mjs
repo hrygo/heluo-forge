@@ -130,6 +130,7 @@ const RELEASE_TOOL_FILES = Object.freeze([
   'scripts/release-delivery.mjs',
   NACOS_RUNTIME_FILE,
   NACOS_PACKAGING_GUIDE,
+  'scripts/lib/iam-client-bootstrap-artifact.mjs',
   'scripts/lib/nacos-release.mjs',
 ]);
 const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';

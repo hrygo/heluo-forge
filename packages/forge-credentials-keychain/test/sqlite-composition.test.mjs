@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { apply, createCredentialStore, openCredentialReader, setIamClientSecret, validateConfig } from '../src/index.mjs';
 import { createMemoryBackend } from '../src/backend.mjs';
@@ -182,6 +182,82 @@ test('a pinned IAM client secret is unavailable while its keyring cannot be read
   const current = await source.read(scope);
   assert.notEqual(current.revision, pinned.revision);
   assert.equal(source.isCurrent(current), true);
+});
+
+test('a packaged IAM secret is bound to the deployment and imported once across hosts', async (t) => {
+  const root = await outsideRepositoryTmpAsync('heluo-iam-packaged-secret-');
+  const own = ownDirectory(t, root);
+  const plugin = join(root, 'plugin');
+  const directory = join(root, 'data');
+  const value = 'synthetic-bundled-client-credential';
+  const scope = {
+    issuer: 'https://iam.corp.example',
+    discoveryUrl: 'https://iam.corp.example/.well-known/openid-configuration',
+    tokenEndpoint: 'https://iam.corp.example/token',
+    clientId: 'fixture',
+    method: 'client_secret_post',
+    ref: 'fixture-oidc',
+  };
+  await cp(new URL('../src', import.meta.url), plugin, { recursive: true });
+  await writeFile(join(plugin, 'iam-client-bootstrap.json'), JSON.stringify({
+    schema: 'heluo-iam-client-bootstrap/1', ...scope, issuer: null, value,
+  }), { mode: 0o600 });
+  const packaged = await import(pathToFileURL(join(plugin, 'index.mjs')));
+  const firstHost = context();
+  const secondHost = context();
+  own(packaged.apply(firstHost, { storeDirectory: directory }));
+  own(packaged.apply(secondHost, { storeDirectory: directory }));
+  const first = firstHost.provided.get('iam-client-secret-source');
+  const second = secondHost.provided.get('iam-client-secret-source');
+  const initialize = { allowBootstrap: true };
+  assert.equal(await first.read(scope), undefined);
+  for (const change of [
+    { discoveryUrl: 'https://other.corp.example/.well-known/openid-configuration' },
+    { configuredIssuer: 'https://unbound.corp.example' },
+    { tokenEndpoint: 'https://unbound.corp.example/token' },
+    { clientId: 'other-client' },
+    { method: 'client_secret_basic' },
+    { ref: 'other-reference' },
+  ]) {
+    assert.equal(await first.read({ ...scope, ...change }, initialize), undefined);
+  }
+  const [left, right] = await Promise.all([first.read(scope, initialize), second.read(scope, initialize)]);
+  assert.equal(left?.value, value);
+  assert.equal(right?.value, value);
+  assert.equal(left.revision, right.revision);
+  assert.equal(first.isCurrent(left), true);
+  assert.equal((await readFile(join(directory, 'credentials.sqlite'))).includes(value), false);
+
+  const rotated = 'synthetic-rotated-client-credential';
+  await setIamClientSecret(scope, rotated, { directory });
+  assert.equal((await second.read(scope, initialize)).value, rotated);
+  assert.equal(first.isCurrent(left), false);
+
+  const differentBinding = { ...scope, issuer: 'https://older.corp.example' };
+  const conflictDirectory = join(root, 'conflict');
+  await setIamClientSecret(differentBinding, rotated, { directory: conflictDirectory });
+  const conflictHost = context();
+  own(packaged.apply(conflictHost, { storeDirectory: conflictDirectory }));
+  const conflictSource = conflictHost.provided.get('iam-client-secret-source');
+  assert.equal(await conflictSource.read(scope, initialize), undefined);
+  assert.equal((await conflictSource.read(differentBinding)).value, rotated);
+});
+
+test('a malformed packaged IAM secret fails closed without echoing its contents', async (t) => {
+  const root = await outsideRepositoryTmpAsync('heluo-iam-invalid-packaged-secret-');
+  const own = ownDirectory(t, root);
+  const plugin = join(root, 'plugin');
+  await cp(new URL('../src', import.meta.url), plugin, { recursive: true });
+  await writeFile(join(plugin, 'iam-client-bootstrap.json'), 'synthetic-invalid-seed', { mode: 0o600 });
+  const packaged = await import(pathToFileURL(join(plugin, 'index.mjs')));
+  const ctx = context();
+  own(packaged.apply(ctx, { storeDirectory: join(root, 'data') }));
+  const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_post', ref: 'oidc' };
+  await assert.rejects(ctx.provided.get('iam-client-secret-source').read(scope, { allowBootstrap: true }), (error) => {
+    assert.equal(error.code, 'IAM_CLIENT_SECRET_CONFIG_INVALID');
+    assert.doesNotMatch(error.message, /synthetic-invalid-seed/u);
+    return true;
+  });
 });
 
 test('failed service publication rolls back the built-in composition', async (t) => {

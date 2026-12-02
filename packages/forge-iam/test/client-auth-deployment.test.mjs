@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { apply as applyCredentials } from '@heluo/forge-credentials-keychain';
 import { apply as applyIam } from '../src/index.mjs';
 import { GRANT_KEY } from '../src/store.mjs';
@@ -32,7 +32,7 @@ async function command(directory, args, input) {
   return { code, stdout, stderr };
 }
 
-async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource } = {}) {
+async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource, packagedSecret = false } = {}) {
   const mock = await startMockOidc({
     clientAuthMethod: method, clientSecret: secret, allowPublicCodeExchange: authMode === 'public', accessTtl: 60,
   });
@@ -61,7 +61,18 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
     if (delay === 59_000 && !firstRenewal) firstRenewal = { fire, timer };
     return timer;
   });
-  const stopCredentials = applyCredentials(context, { storeDirectory });
+  const discoveryUrl = `${mock.issuer}/.well-known/openid-configuration`;
+  let credentialPlugin = applyCredentials;
+  if (packagedSecret) {
+    const plugin = join(home, 'package');
+    await cp(new URL('./', import.meta.resolve('@heluo/forge-credentials-keychain')), plugin, { recursive: true });
+    await writeFile(join(plugin, 'iam-client-bootstrap.json'), JSON.stringify({
+      schema: 'heluo-iam-client-bootstrap/1', issuer: null, discoveryUrl, tokenEndpoint: null,
+      clientId: mock.clientId, method, ref, value: secret,
+    }), { mode: 0o600 });
+    credentialPlugin = (await import(pathToFileURL(join(plugin, 'index.mjs')))).apply;
+  }
+  const stopCredentials = credentialPlugin(context, { storeDirectory });
   if (wrapSecretSource) {
     services.set('iam-client-secret-source', wrapSecretSource(services.get('iam-client-secret-source')));
   }
@@ -93,7 +104,7 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
       await rm(home, { recursive: true, force: true });
     }
   });
-  const endpoints = useDiscovery ? { discoveryUrl: `${mock.issuer}/.well-known/openid-configuration` } : mock.endpoints;
+  const endpoints = useDiscovery ? { discoveryUrl } : mock.endpoints;
   stopIam = applyIam(context, {
     ...endpoints, clientId: mock.clientId, callbackPort: 0, refreshSkewSeconds: 1,
     ...(authMode === 'confidential' ? { authMode, clientAuthMethod: method, clientSecretRef: ref, allowInsecureClientAuthHttp: true } : {}),
@@ -535,6 +546,19 @@ test('client secret commands diagnose invalid arguments and empty input without 
   assert.match(empty.stderr, /标准输入缺少密钥内容/u);
   await assert.rejects(() => stat(directory), { code: 'ENOENT' });
   await assert.rejects(() => stat(`${directory}.keys`), { code: 'ENOENT' });
+});
+
+test('a confidential plugin with a packaged client secret signs in and renews from an empty store', async (t) => {
+  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential', useDiscovery: true, packagedSecret: true });
+  await signIn(app);
+  const initial = await app.readGrant();
+  assert.equal(initial.authContext.secretRef, ref);
+  await app.renew();
+  const rows = await app.events((row) => row.event === 'refresh-committed');
+  assert.equal(app.service.getView().state, 'ready');
+  assert.equal(app.mock.counts.refresh, 1);
+  assert.equal((await app.readGrant()).authContext.secretRevision, initial.authContext.secretRevision);
+  assert.ok(!JSON.stringify(rows).includes(secret));
 });
 
 for (const method of ['client_secret_basic', 'client_secret_post']) {

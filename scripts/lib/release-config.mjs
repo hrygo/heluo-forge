@@ -11,7 +11,8 @@
  * together. `HELUO_IAM_ALLOW_INSECURE_HTTP` is a maker-side switch that never
  * reaches the patch layer as such; confidential mode writes it as the plugin's
  * `allowInsecureClientAuthHttp`. `HELUO_IAM_CLIENT_SECRET` never enters the
- * patch layer: it travels beside the plugin tarball for first-run provisioning.
+ * patch layer: the unified build embeds it as a private plugin resource and
+ * as a separate installer attachment inside the employee ZIP.
  * Nacos configuration belongs to the standalone Skill Manager package builder;
  * the employee build neither maps nor reads those environment variables.
  */

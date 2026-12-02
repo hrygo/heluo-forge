@@ -407,7 +407,13 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
         offClientSecret = ctx.inject(['iam-client-secret-source'], (host) => {
           const port = host['iam-client-secret-source'];
           const source = Object.freeze({
-            read: (scope) => port.read({ ...scope, method: result.value.clientAuthMethod }),
+            read: (scope, readOptions) => port.read({
+              ...scope,
+              method: result.value.clientAuthMethod,
+              configuredIssuer: result.value.issuer,
+              discoveryUrl: result.value.discoveryUrl,
+              tokenEndpoint: result.value.tokenEndpoint,
+            }, readOptions),
             isCurrent: (snapshot) => port.isCurrent(snapshot),
             ...(typeof port.retryRead === 'function' ? { retryRead: (snapshot, check) => port.retryRead(snapshot, check) } : {}),
           });

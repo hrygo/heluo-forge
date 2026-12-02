@@ -6,7 +6,7 @@
 - 使用与公版配套的制作工具链；工具检查其 IAM 校验模块与公版内的运行时一致，只允许 LF / CRLF 换行差异。
 - 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、Gitee host（可选）、交付版本号。
 - 输出目录在仓库之外，且不存在或为空；磁盘空间足够。
-- 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。制作器只接收非秘密配置。
+- 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，统一制包的共享密钥从受控 Secrets 读取。两段式制作可通过终端管理员预置，或显式选择员工 ZIP 密钥附件。
 
 ## 2. 问答（逐项确认）
 
@@ -31,7 +31,7 @@ config="<仓库根目录>/.env"
 git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
 ```
 
-忽略检查失败时停止。独立工具链没有 Git 仓库时，将 `config` 指向不受版本管理的专用文件并设置权限为 `600`。脚本只将文件按 `KEY=VALUE` 数据解析，不执行 `source` 或变量展开。允许的企业配置会写入私版中声明行所在的那一层补丁（默认 `cordis.patch.yml`，研发叠加层为 `cordis.patch.engineering.yml`）；公版包必须随包发出 `package.json` 的 `dsh.bundle.patch` 所指默认层，缺层或缺行都会在打包前置检查里被拒绝；完整 `.env`、个人 Key、令牌和 `client_secret` 不进入交付包。配置值不要放入命令行参数、提交到仓库或写入报告。
+忽略检查失败时停止。独立工具链没有 Git 仓库时，将 `config` 指向不受版本管理的专用文件并设置权限为 `600`。脚本只将文件按 `KEY=VALUE` 数据解析，不执行 `source` 或变量展开。允许的企业配置会写入私版中声明行所在的那一层补丁（默认 `cordis.patch.yml`，研发叠加层为 `cordis.patch.engineering.yml`）；公版包必须随包发出 `package.json` 的 `dsh.bundle.patch` 所指默认层，缺层或缺行都会在打包前置检查里被拒绝；完整 `.env`、个人 Key 和令牌不进入交付包。共享 IAM 客户端密钥的制品入口见 §9。配置值不要放入命令行参数、提交到仓库或写入报告。
 
 插件的 `refreshSkewSeconds`、`httpTimeoutMs` 和 `logoutMode` 使用运行时默认值 `60`、`10000` 和 `local`。制作器仅接受白名单内的 `.env` 配置。后台续期以较早的已知令牌到期点为准，目标提前量为 10 分钟，上限为排程时剩余时间的一半。`refreshSkewSeconds` 用于前台预刷新和剩余时间短于 4 分钟的后台续期。
 
@@ -60,6 +60,8 @@ heluo-enterprise-release-<version>/
   SHA256SUMS
 ```
 
+统一制包和选用 `--embed-client-secret` 的两段式员工 ZIP 在 `enterprise-plugin/` 内另附 `iam-client-secret.txt` 和绑定声明。统一制包同时将共享密钥写入固定 TGZ 资源，元数据以 `config.clientSecretBootstrap: true` 声明。
+
 zip 与目录同名；zip 的 SHA-256 作为交付摘要。启动器把同一份 tgz 的自算摘要传给 `--sha256`，属自证（只能发现拷贝损坏）；需要独立口径时须由管理员另行核对摘要。
 
 ## 5. 员工安装
@@ -71,11 +73,13 @@ zip 与目录同名；zip 的 SHA-256 作为交付摘要。启动器把同一份
 
 官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理（锁定基线版实测：`profile "desktop" is managed exclusively by the Electron application`）。Desktop 用户须在应用完全退出后于应用内插件设置中安装同一份 tgz，并在应用内确认挂载；`--profile desktop --dump-config` 可能被拒绝，不能作为核验依据。显式指定 desktop 时启动器会先探测该核验是否可用，不支持就在写入前拒绝；仅检测到 Desktop profile 时也会报 `DESKTOP_PROFILE_UNSUPPORTED`。
 
-脚本回显 `mounted=unknown` 是预期行为：运行期挂载只能在宿主内确认。
+已有 DSH 且具备插件管理权限的员工可以只安装统一制包的私版 TGZ，在宿主中完成本人登录，再录入个人网关 Key。IAM 确认可信 issuer 后仅导入缺失的加密 SQLite 记录，已有记录由受信凭据库提供。
+
+脚本回显 `mounted=unknown` 是预期行为，运行期挂载在宿主内确认。
 
 ### 5.1 终端管理员预置与轮换
 
-在员工首次登录前，管理员用目标 Host 的本机用户、凭据目录及命名空间预置密钥。通过 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 与 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 对齐 Host 的非默认配置。`--issuer` 使用实际 issuer（Discovery 模式读取文档的 `issuer`）；`--client-id`、`--method`、`--ref` 与登记和私版配置一致。
+需要为无随包密钥的私版预置密钥时，管理员在首次登录前用目标 Host 的本机用户、凭据目录及命名空间预置密钥。通过 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 与 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 对齐 Host 的非默认配置。`--issuer` 使用实际 issuer（Discovery 模式读取文档的 `issuer`）；`--client-id`、`--method`、`--ref` 与登记和私版配置一致。
 
 ```sh
 heluo-forge client-secret set --issuer https://iam.corp.example \
@@ -111,7 +115,7 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 | `CONFIG_PERMISSIONS` | `chmod 600` 后重试 |
 | `CONFIG_UNREADABLE` | 检查配置文件是否存在及可读，不在共享报告中复制文件路径 |
 | `IAM_VALIDATOR_MISMATCH` | 换用与公版配套的工具链，重新核对来源与摘要 |
-| `BUNDLE_SECRET_EMBED_UNSUPPORTED` | 不使用含 secret 的配置；修正专用 `.env` 后重新预览 |
+| `BUNDLE_SECRET_EMBED_UNSUPPORTED` | 两段式制作需单独启用 `--embed-client-secret` 才能生成 ZIP 附件。未采用附件时移除密钥输入键并重新预览 |
 | `OUTPUT_INSIDE_REPO` / `OUTPUT_EXISTS` | 换仓库外的新目录；不删除或覆盖已有文件 |
 | `VERIFY_FAILED` | 保留现场，报告错误行；不手工改清单或重新打包绕过 |
 
@@ -119,12 +123,12 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 - 官方 DSH 宿主原样使用；不重签、不公证、不修改官方载荷。
 - 回调端口默认 `0`（系统分配），这是生产形态；固定端口只是 IAM 要求精确登记时的兼容选项，不是交付前提。
-- 本交付只供企业内部使用，不对外分发。
+- 取得带共享 IAM 密钥的私版 TGZ 或员工 ZIP 可提取密钥。此类制品仅限企业内部受控交付，草稿下载沿用既有 Release 访问权限。
 - 真实 IAM 登录、PKCE、回调、个人 Key、运行期挂载、六平台与企业网络属于企业实测项，本地工具通过不代表企业联调完成。
 
 ## 9. GitHub Actions 私版制作方案
 
-方案状态为代拟。当前工作流生成公版。私版工作流的接入输入为指定的私有发布仓库、获准的制品交付位置和终端密钥分发入口。 [release-bundle 工作流](https://github.com/hrygo/heluo-forge/blob/main/.github/workflows/release-bundle.yml)
+公开源码仓库的 `release-bundle` 工作流在 `v*` tag 上从源码统一制包，使用现有 `release-bundle` 环境的受控 Secrets。它生成员工 ZIP、桌面制品和与员工包内副本字节一致的私版 TGZ，挂到该 tag 的草稿 Release。私版 TGZ 的共享密钥作为归档模式为 `0600` 的固定资源，供 IAM 首次登录导入。已发布的 Release 拒绝写入。以下两段式方案用于指定的私有发布仓库，方案状态为代拟。 [release-bundle 工作流](https://github.com/hrygo/heluo-forge/blob/main/.github/workflows/release-bundle.yml)
 
 1. **准备本机配置。** 将企业发布输入维护在仓库外的专用 `.env`，以文件权限限制读取。非秘密配置使用本 SOP §2 的键名。发布工具按 `KEY=VALUE` 解析，并按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。
 2. **在 GitHub 制作私版。** 从发布仓库的受控 ref 手动触发私版工作流，指定公版版本、可信 SHA-256 和企业版本。工作流使用与公版配套的工具链，把制包允许的配置键写入受限临时配置文件，复用 `release-delivery` 的预览、摘要校验及制作。私版配置包含企业端点、客户端认证方法和 `HELUO_IAM_CLIENT_SECRET_REF` 等运行参数。运行记录只保留校验状态、版本及公私版摘要。成品 zip 和校验和交付到获准的私有 Release 或企业制品库。

@@ -13,8 +13,8 @@
  *      add a redacted `heluo-private-release.json`;
  *   4. rebuild the archive from the original bytes and recompute the manifest.
  *
- * Confidential IAM settings carry only the method and non-secret reference.
- * The endpoint administrator supplies the secret outside the artifact.
+ * The IAM patch carries the confidential method and reference. An explicit
+ * enterprise build can add a provisioning file for the credential provider.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,11 +26,14 @@ import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseC
 import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
+import {
+  IAM_CLIENT_BOOTSTRAP_FILE, IAM_CLIENT_BOOTSTRAP_RUNTIME, IAM_CLIENT_BOOTSTRAP_SCHEMA,
+  isIamClientBootstrapPath, PRIVATE_METADATA_FILE, PRIVATE_SCHEMA,
+} from './iam-client-bootstrap-artifact.mjs';
 import { parsePatchBlocks } from './patch-layer-blocks.mjs';
 import { assertOutsideDirectory, atomicWrite, parseDigest, safeRelativePath, scanReleaseFiles, scanText, sha256, stableJson } from './release-support.mjs';
 
-export const PRIVATE_SCHEMA = 'heluo-private-release/1';
-export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
+export { PRIVATE_METADATA_FILE, PRIVATE_SCHEMA };
 export const TOOL_NAME = 'heluo-forge-release-tools';
 export const TOOL_VERSION = '1.0.0';
 export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-x64', 'macos-arm64']);
@@ -554,6 +557,18 @@ export function preflightNacosRelease(entries, config, options = {}) {
   return checkNacosRelease(entries, config, { ...options, installed, fail });
 }
 
+/** A neutral artifact may ship the reader, but only the maker can add its data. */
+export function preflightIamClientBootstrap(entries, config, embedClientSecretInPlugin = false) {
+  if (entries.some(entry => isIamClientBootstrapPath(entry.path))) {
+    fail('PUBLIC_TARBALL_INVALID', 'public tarball contains a reserved IAM client bootstrap data file');
+  }
+  const enabled = embedClientSecretInPlugin === true && config.secret !== undefined;
+  if (enabled && !entries.find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_RUNTIME)?.content.length) {
+    fail('PUBLIC_TARBALL_INVALID', 'public tarball is missing the IAM client bootstrap runtime; use a public bundle that supports it');
+  }
+  return enabled;
+}
+
 /** Only double-quoted JSON strings are emitted; JSON escapes are valid YAML scalars. */
 function emitScalar(value) {
   if (typeof value === 'string') return JSON.stringify(value);
@@ -839,15 +854,17 @@ export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
  * Build the private tarball bytes from public entries.
  *
  * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
- *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean}} input
+ *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean,
+ *   embedClientSecretInPlugin?: boolean}} input
  */
-export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true }) {
+export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, embedClientSecretInPlugin = false }) {
   requireValidatedConfig(config);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
   const { root, members } = membersOf(entries);
   if (root.name !== '@heluo/forge-enterprise') fail('PUBLIC_TARBALL_INVALID', `unexpected entry package "${root.name}"`);
+  const clientSecretBootstrap = preflightIamClientBootstrap(entries, config, embedClientSecretInPlugin);
   assertIamValidatorMatches(entries);
   if (requireVersionChange && version === root.version) {
     fail('VERSION_UNCHANGED', `private version must differ from the public version ${root.version}: same name+version must mean the same bytes`);
@@ -912,7 +929,13 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     entry: { name: root.name, version },
     base: { version: root.version, tarballSha256: baseSha256 },
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
-    config: { keys: config.keys, secretEmbedded: nacosRelease.secretEmbedded || config.secret !== undefined, clientSecretEmbedded: config.secret !== undefined, embeddedSecrets: nacosRelease.embeddedSecrets },
+    config: {
+      keys: config.keys,
+      secretEmbedded: nacosRelease.secretEmbedded || config.secret !== undefined,
+      clientSecretEmbedded: config.secret !== undefined,
+      ...(clientSecretBootstrap ? { clientSecretBootstrap: true } : {}),
+      embeddedSecrets: nacosRelease.embeddedSecrets,
+    },
   };
 
   const replaced = new Map([
@@ -920,7 +943,6 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     ...[...rewrittenLayers].map(([path, text]) => [path, Buffer.from(text, 'utf8')]),
     [PRIVATE_METADATA_FILE, Buffer.from(stableJson(metadata), 'utf8')],
   ]);
-  const changed = [...replaced.keys()].sort();
   const files = entries.map((entry) => {
     const body = replaced.get(entry.path) ?? entry.content;
     return { path: entry.path, body, mode: Number.parseInt(entry.mode, 8) };
@@ -928,8 +950,26 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   for (const [path, body] of replaced) {
     if (!entries.some((entry) => entry.path === path)) files.push({ path, body, mode: 0o644 });
   }
+  const changed = [...replaced.keys()];
+  if (clientSecretBootstrap) {
+    files.push({
+      path: IAM_CLIENT_BOOTSTRAP_FILE,
+      mode: 0o600,
+      body: Buffer.from(stableJson({
+        schema: IAM_CLIENT_BOOTSTRAP_SCHEMA,
+        issuer: runtimeIam.issuer ?? null,
+        discoveryUrl: runtimeIam.discoveryUrl ?? null,
+        tokenEndpoint: runtimeIam.tokenEndpoint ?? null,
+        clientId: runtimeIam.clientId,
+        method: runtimeIam.clientAuthMethod,
+        ref: runtimeIam.clientSecretRef,
+        value: config.secret.clientSecret,
+      }), 'utf8'),
+    });
+    changed.push(IAM_CLIENT_BOOTSTRAP_FILE);
+  }
   const tar = writeBundleTarball(files);
-  return { tar, patch, patches: injectedPatches, manifest, metadata, changed, members: releaseMembers, files };
+  return { tar, patch, patches: injectedPatches, manifest, metadata, changed: changed.sort(), members: releaseMembers, files };
 }
 
 /**
@@ -958,7 +998,7 @@ function assertArtifactClosure(bytes, { code, label }) {
  *
  * @param {{publicPath: string, expectedSha256: string, configPath?: string,
  *   config?: ReturnType<typeof buildConfig>, version: string,
- *   output: string, repoRoot?: string, requireVersionChange?: boolean}} input
+ *   output: string, repoRoot?: string, requireVersionChange?: boolean, embedClientSecretInPlugin?: boolean}} input
  */
 export function makePrivateBundle(input) {
   // 校验器可注入：默认就是交付链信任的独立验证器，测试用它证明「成功必须经过校验」。
@@ -990,7 +1030,10 @@ export function makePrivateBundle(input) {
     if (entries.length > 0) fail('OUTPUT_EXISTS', `output directory is not empty: ${output}`);
   }
   // The CLI passes the validated configuration used for Discovery and confirmation.
-  const config = resolveBundleConfig(input);
+  const config = resolveBundleConfig({
+    ...input,
+    allowSecret: input.allowSecret === true || input.embedClientSecretInPlugin === true,
+  });
   const privateEntries = readBundleEntries(publicBytes, { withContent: true });
   const built = buildPrivateTarball({
     entries: privateEntries,
@@ -998,8 +1041,12 @@ export function makePrivateBundle(input) {
     config,
     baseSha256: expected,
     requireVersionChange: input.requireVersionChange ?? true,
+    embedClientSecretInPlugin: input.embedClientSecretInPlugin,
   });
-  const scan = scanReleaseFiles(built.files.map((file) => ({ path: file.path, body: file.body })), { publicOnly: false });
+  const iamBootstrapFile = built.metadata.config.clientSecretBootstrap === true
+    ? built.files.find(file => file.path === IAM_CLIENT_BOOTSTRAP_FILE)
+    : undefined;
+  const scan = scanReleaseFiles(built.files, { iamBootstrapFile });
   if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `private artifact failed the sensitive scan:\n- ${scan.join('\n- ')}`);
 
   const digest = sha256(built.tar);
@@ -1038,7 +1085,7 @@ export function makePrivateBundle(input) {
   const staging = join(parent, `.heluo-private-${process.pid}-${Date.now().toString(36)}`);
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
-    writeFileSync(join(staging, tarName), built.tar);
+    writeFileSync(join(staging, tarName), built.tar, { mode: iamBootstrapFile === undefined ? 0o666 : 0o600 });
     writeFileSync(join(staging, 'bundle-manifest.json'), manifestText);
     writeFileSync(join(staging, 'private-release.json'), stableJson(sidecar));
     writeFileSync(join(staging, 'SHA256SUMS'), sumsText);
@@ -1069,12 +1116,13 @@ export function makePrivateBundle(input) {
 }
 
 /** Plan digest binds confirmation to the actual inputs without exposing values. */
-export function planDigest({ publicSha256, version, config, platforms }) {
+export function planDigest({ publicSha256, version, config, platforms, embedClientSecretInPlugin = false }) {
   const canonical = JSON.stringify({
     publicSha256,
     version,
     config,
     platforms: [...platforms].sort(),
+    ...(embedClientSecretInPlugin === true && config.secret !== undefined ? { clientSecretBootstrap: true } : {}),
   });
   return sha256(Buffer.from(canonical, 'utf8'));
 }

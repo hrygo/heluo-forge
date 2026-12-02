@@ -214,7 +214,7 @@ export async function setIamClientSecret(scope, value, { directory, service, acc
   const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
   try {
     if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding);
+    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, { previousBinding });
   } finally { await backend.close(); }
 }
 
@@ -308,7 +308,7 @@ export function apply(ctx, rawConfig = {}) {
     adapter: () => jointStore,
   });
   // Independent of the transaction capability, only the built-in composition
-  // can bind this read-only client secret port to the actual provider.
+  // can bind the client secret port to the actual provider.
   const clientSecretRecords = registered?.iamClientSecretRecords;
   const clientSecretPort = clientSecretRecords === undefined ? undefined : Object.freeze({
     ...createIamClientSecretSource(clientSecretRecords, prefixes),

@@ -104,6 +104,10 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
     { path: 'package.json', body: `${JSON.stringify(manifest, null, 2)}\n` },
     { path: 'cordis.patch.yml', body: neutralPatch({ skills }) },
     { path: 'README.md', body: '# fixture\n' },
+    ...(name === '@heluo/forge-enterprise' ? [{
+      path: 'node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.mjs',
+      body: readFileSync(join(TOOL_ROOT, 'packages/forge-credentials-keychain/src/iam-client-bootstrap.mjs')),
+    }] : []),
     ...(skills ? [{
       path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-skills-manager/lib/nacos.js')),

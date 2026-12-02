@@ -35,7 +35,7 @@ export function createServiceGrant(env) {
   // A weak association prevents a discarded cached grant retaining its provider.
   const grantOwners = new WeakMap();
 
-  async function prepareAuthentication(issuer, target, credentials, { grant: targetGrant, expected = state.sessionAuthentication, guard } = {}) {
+  async function prepareAuthentication(issuer, target, credentials, { grant: targetGrant, expected = state.sessionAuthentication, guard, allowBootstrap } = {}) {
     if (config.authMode !== 'confidential') return undefined;
     const current = () => {
       if (guard) guard();
@@ -48,7 +48,7 @@ export function createServiceGrant(env) {
       return true;
     };
     current();
-    const operation = await prepareClientAuthentication(config, options, { issuer, credentials,
+    const operation = await prepareClientAuthentication(config, options, { issuer, credentials, allowBootstrap,
       expectedPin: grantAuthPin(targetGrant) ?? expected?.pin, expectedProvenance: expected?.provenance, guard: current });
     await withCurrentClientAuth(operation);
     return operation;

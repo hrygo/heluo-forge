@@ -5,7 +5,7 @@
  * something employees receive. These tests pin three things: every mapped key
  * reaches its plugin field or is refused by name; the package is complete and
  * self-verifying; and a configuration value travels only where it belongs (the
- * patch layer for non-secret settings, a 0600 file for the client secret).
+ * patch layer for non-secret settings, 0600 files for the client secret).
  */
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -32,6 +32,7 @@ import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 const TAG = 'v1.2.3';
 const ENTRY = '@heluo/forge-enterprise';
 const ENGINEERING = '@heluo/forge-engineering';
+const BOOTSTRAP_FILE = 'node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json';
 
 // Historical combined artifacts retain their own Nacos contract. They do not
 // use the current employee build's environment allowlist.
@@ -216,11 +217,29 @@ test('historical combined delivery embeds Nacos input and refuses every missing 
   assert.ok(built.patch.includes(VALUES.HELUO_NACOS_PASSWORD));
   assert.equal(built.patch.includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
   assert.equal(built.metadata.config.clientSecretEmbedded, true);
+  assert.equal(built.metadata.config.clientSecretBootstrap, undefined);
+  assert.equal(built.files.some(file => file.path === BOOTSTRAP_FILE), false);
   for (const key of Object.keys(NACOS_ENV_MAP).filter(key => key !== 'HELUO_NACOS_TIMEOUT_MS')) {
     expectCode(() => buildDelivery({ ...input, config: legacySkillsConfig({ ...VALUES, [key]: undefined }) }), 'CONFIG_INVALID', new RegExp(key));
   }
   assert.equal(existsSync(input.output), false);
   assert.equal(existsSync(`${input.output}.zip`), false);
+});
+
+test('the legacy delivery confirmation cannot authorize adding a secret to the TGZ', (t) => {
+  const root = temp(t, 'forge-employee-confirm-');
+  const publicPath = join(root, 'neutral.tgz');
+  const bytes = publicTarball(ENTRY);
+  writeFileSync(publicPath, bytes);
+  const config = resolveEmployeeConfig({ env: VALUES });
+  const input = { publicPath, publicSha256: sha256Of(bytes), config, version: '1.2.3-corp.1', output: join(root, 'delivery') };
+  const legacy = buildDelivery({ ...input, dryRun: true });
+  const bootstrap = buildDelivery({ ...input, dryRun: true, embedClientSecretInPlugin: true });
+  assert.notEqual(legacy.digest, bootstrap.digest);
+  assert.equal(legacy.plan.clientSecretBootstrap, undefined);
+  assert.equal(bootstrap.plan.clientSecretBootstrap, true);
+  expectCode(() => buildDelivery({ ...input, confirm: legacy.digest, embedClientSecretInPlugin: true }), 'CONFIRM_MISMATCH');
+  assert.equal(existsSync(input.output), false);
 });
 
 test('the package is complete, self-verifying and carries the configuration where it belongs', (t) => {
@@ -245,6 +264,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   );
   assert.equal(existsSync(join(output, 'installer', 'init-enterprise-plugin.mjs')), true);
   assert.equal(existsSync(`${output}.zip`), true);
+  assert.equal(statSync(`${output}.zip`).mode & 0o777, 0o600);
   // A finished run leaves no staging directory behind.
   assert.deepEqual(readdirSync(out).sort(), ['heluo-forge-employee-1.2.3-assets', 'heluo-forge-employee-1.2.3-assets.zip']);
 
@@ -344,13 +364,26 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.ok(patch.includes(VALUES.HELUO_IAM_DISCOVERY_URL));
   assert.match(patch, /allowInsecureClientAuthHttp: true/);
   assert.doesNotMatch(patch, /allowInsecureHttp:/);
-  // The client secret does not: it travels as a 0600 file for first-run provisioning.
+  // The patch carries the reference. The credential provider gets a separate 0600 entry.
   assert.equal(patch.includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
   assert.equal(patch.includes(VALUES.HELUO_NACOS_PASSWORD), false);
   assert.doesNotMatch(patch, /heluo-skills-manager|nacos:/);
   const privateMetadata = JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content);
   assert.equal(privateMetadata.config.clientSecretEmbedded, true);
+  assert.equal(privateMetadata.config.clientSecretBootstrap, true);
   assert.deepEqual(privateMetadata.config.embeddedSecrets, []);
+  const secretEntries = entries.filter(entry => entry.content.includes(VALUES.HELUO_IAM_CLIENT_SECRET));
+  assert.deepEqual(secretEntries.map(entry => [entry.path, entry.mode]), [[BOOTSTRAP_FILE, '0600']]);
+  assert.deepEqual(JSON.parse(secretEntries[0].content), {
+    schema: 'heluo-iam-client-bootstrap/1',
+    issuer: null,
+    discoveryUrl: VALUES.HELUO_IAM_DISCOVERY_URL,
+    tokenEndpoint: null,
+    clientId: VALUES.HELUO_IAM_CLIENT_ID,
+    method: VALUES.HELUO_IAM_CLIENT_AUTH_METHOD,
+    ref: VALUES.HELUO_IAM_CLIENT_SECRET_REF,
+    value: VALUES.HELUO_IAM_CLIENT_SECRET,
+  });
   const secretPath = join(output, 'enterprise-plugin', 'iam-client-secret.txt');
   assert.equal(readFileSync(secretPath, 'utf8'), VALUES.HELUO_IAM_CLIENT_SECRET);
   assert.equal(statSync(secretPath).mode & 0o777, 0o600);
@@ -362,6 +395,25 @@ test('the package is complete, self-verifying and carries the configuration wher
     .find((entry) => entry.path === 'cordis.patch.yml')
     .content.toString('utf8');
   assert.equal(FREE_FORM.some((value) => engineeringPatch.includes(value)), false);
+});
+
+test('confidential employee packages without a supplied secret keep local provisioning', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const { HELUO_IAM_CLIENT_SECRET, ...env } = VALUES;
+  const result = buildEmployeePackage({
+    repoRoot: root,
+    tag: TAG,
+    output: join(out, 'package'),
+    env,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+  });
+  assert.equal(result.clientSecretEmbedded, false);
+  const entries = readBundleEntries(join(result.output, result.packages[0].file), { withContent: true });
+  const metadata = JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content);
+  assert.equal(metadata.config.clientSecretBootstrap, undefined);
+  assert.equal(entries.some(entry => entry.path === BOOTSTRAP_FILE), false);
+  assert.equal(existsSync(join(result.output, 'enterprise-plugin', 'iam-client-secret.txt')), false);
 });
 
 test('without the engineering extension the package holds the enterprise plugin alone', (t) => {
