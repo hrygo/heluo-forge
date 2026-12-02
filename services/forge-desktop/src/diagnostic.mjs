@@ -28,8 +28,11 @@ const OUTPUT_LINE = 600;
 const OUTPUT_CUT = '…（更早的输出已省略）';
 
 const BLANKS = /\s+/gu;
+const COREMAIL_INTEGRITY_REASONS = new Set([
+  'COMPONENT_LAYOUT_INVALID', 'COMPONENT_CHECKSUM_INVALID', 'COMPONENT_DIGEST_MISMATCH',
+]);
 const COREMAIL_PREFLIGHT_REASONS = new Set([
-  'COMPONENT_LAYOUT_INVALID', 'NODE_24_LTS_REQUIRED', 'SQLITE_UNAVAILABLE', 'RUNTIME_PATH_INVALID',
+  'NODE_24_LTS_REQUIRED', 'SQLITE_UNAVAILABLE', 'RUNTIME_PATH_INVALID',
   'RUNTIME_START_FAILED', 'RUNTIME_TIMEOUT', 'RUNTIME_PROBE_FAILED',
 ]);
 
@@ -48,6 +51,14 @@ const strings = (items) => (Array.isArray(items) ? items.filter((item) => typeof
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));
 
 const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...items.map((item) => `  ${item}`)].join('\n'));
+
+/** Only the integrity outcome and an allowlisted reason belong in diagnostics. */
+export function coremailIntegrityRecord(result) {
+  const summary = result?.status === 'passed'
+    ? { status: 'passed' }
+    : { status: 'failed', reason: COREMAIL_INTEGRITY_REASONS.has(result?.reason) ? result.reason : 'COMPONENT_LAYOUT_INVALID' };
+  return `Coremail 制品完整性 ${JSON.stringify(summary)}`;
+}
 
 /** Only fixed codes or bounded version numbers from the optional runtime check. */
 export function coremailRuntimeRecord(result) {

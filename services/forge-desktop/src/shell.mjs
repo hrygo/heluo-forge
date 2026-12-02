@@ -1,12 +1,11 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, coremailIntegrityRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
   confirmProfileBackup,
-  coremailPayloadLayout,
   discardRestoredDeliverySecret,
   employeePackageHasCli,
   firstRunNeeded,
@@ -17,6 +16,7 @@ import {
   readDesktopIamPolicy,
   readFirstRunMarker,
   repairProfileCli,
+  verifyCoremailPayload,
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
@@ -133,7 +133,7 @@ const originOf = (target) => {
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, preflightCoremail?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
@@ -459,22 +459,29 @@ export function startShell(electron, options) {
   function startCoremailPreflight(directory) {
     if (!directory || context.quitting || context.coremailPreflight !== null || typeof options.preflightCoremail !== 'function') return;
     const controller = new AbortController();
-    const task = { controller, running: null };
     const { signal } = controller;
-    context.coremailPreflight = task;
-    void coremailPayloadLayout(directory).then((layout) => {
-      if (signal.aborted || layout === 'absent') return;
-      if (layout === 'invalid') {
-        record(coremailRuntimeRecord({ status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' }));
-        return;
+    const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
+    const running = Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      let integrity;
+      try {
+        integrity = await verify(directory, { signal });
+      } catch {
+        integrity = { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
       }
-      task.running = Promise.resolve()
-        .then(() => signal.aborted ? null : options.preflightCoremail({ signal }))
-        .catch(() => ({ status: 'failed', reason: 'RUNTIME_PROBE_FAILED' }))
-        .then((result) => {
-          if (!signal.aborted && result !== null) record(coremailRuntimeRecord(result));
-        });
+      if (signal.aborted || integrity === null || integrity?.status === 'absent') return;
+      record(coremailIntegrityRecord(integrity));
+      if (integrity?.status !== 'passed') return;
+
+      let runtime;
+      try {
+        runtime = await options.preflightCoremail({ signal });
+      } catch {
+        runtime = { status: 'failed', reason: 'RUNTIME_PROBE_FAILED' };
+      }
+      if (!signal.aborted && runtime !== null) record(coremailRuntimeRecord(runtime));
     });
+    context.coremailPreflight = { controller, running };
   }
 
   function stopCoremailPreflight() {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, open, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -28,6 +28,8 @@ const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const COREMAIL_PAYLOAD_PREFIX = 'components/coremail/';
+const COREMAIL_MANIFEST = `${COREMAIL_PAYLOAD_PREFIX}manifest.json`;
+const COMPONENT_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -97,21 +99,111 @@ export function employeePackageHasCli(directory) {
   }
 }
 
-/** Check only the types of the component path entries before the runtime diagnostic. */
-export async function coremailPayloadLayout(directory) {
-  const components = join(directory, 'components');
-  const coremail = join(components, 'coremail');
-  try {
-    for (const path of [directory, components, coremail]) {
-      if (!(await lstat(path)).isDirectory()) return 'invalid';
+function parsePackageSums(content, problems) {
+  const listed = new Map();
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    const match = SUM_LINE.exec(line);
+    if (match === null) {
+      problems.push(`${SUMS_FILE} has a malformed line`);
+      continue;
     }
-  } catch (error) {
-    return error?.code === 'ENOENT' ? 'absent' : 'invalid';
+    if (!WITHIN_PACKAGE.test(match[2]) || isAbsolute(match[2])) {
+      problems.push(`${SUMS_FILE} names a path outside the package`);
+      continue;
+    }
+    if (listed.has(match[2])) problems.push(`${match[2]} is listed twice in ${SUMS_FILE}`);
+    listed.set(match[2], match[1]);
   }
+  return listed;
+}
+
+async function readPackageSums(root, signal) {
   try {
-    return (await lstat(join(coremail, 'manifest.json'))).isFile() ? 'present' : 'invalid';
+    const path = join(root, SUMS_FILE);
+    const info = await lstat(path);
+    signal?.throwIfAborted();
+    if (!info.isFile()) return null;
+    const problems = [];
+    const listed = parsePackageSums(await readFile(path, { encoding: 'utf8', signal }), problems);
+    return problems.length === 0 ? listed : null;
   } catch {
-    return 'invalid';
+    signal?.throwIfAborted();
+    return null;
+  }
+}
+
+async function coremailDirectoryExists(root, signal) {
+  const components = join(root, 'components');
+  try {
+    for (const path of [components, join(components, 'coremail')]) {
+      signal?.throwIfAborted();
+      if (!(await lstat(path)).isDirectory()) throw new Error('invalid component directory');
+    }
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return false;
+  }
+}
+
+async function componentDigest(root, relative, signal) {
+  const segments = relative.split('/');
+  const name = segments.pop();
+  let directory = root;
+  for (const segment of segments) {
+    signal?.throwIfAborted();
+    directory = join(directory, segment);
+    if (!(await lstat(directory)).isDirectory()) throw new Error('invalid component directory');
+  }
+  const path = join(directory, name);
+  const entry = await lstat(path, { bigint: true });
+  signal?.throwIfAborted();
+  if (!entry.isFile()) throw new Error('invalid component file');
+  const handle = await open(path, COMPONENT_READ_FLAGS);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    signal?.throwIfAborted();
+    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) {
+      throw new Error('replaced component file');
+    }
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Verify listed component bytes under the employee package's existing trust model. */
+export async function verifyCoremailPayload(directory, { signal } = {}) {
+  const failure = (reason) => ({ status: 'failed', reason });
+  try {
+    signal?.throwIfAborted();
+    const root = resolve(directory);
+    const info = await lstat(root);
+    signal?.throwIfAborted();
+    if (!info.isDirectory()) return failure('COMPONENT_LAYOUT_INVALID');
+    const listed = await readPackageSums(root, signal);
+    signal?.throwIfAborted();
+    if (listed === null) return failure('COMPONENT_CHECKSUM_INVALID');
+
+    const members = [...listed].filter(([relative]) => inCoremailSubtree(relative));
+    const exists = await coremailDirectoryExists(root, signal);
+    signal?.throwIfAborted();
+    if (!exists) return members.length === 0 ? { status: 'absent' } : failure('COMPONENT_LAYOUT_INVALID');
+    if (!listed.has(COREMAIL_MANIFEST) || members.some(([relative]) => !relative.startsWith(COREMAIL_PAYLOAD_PREFIX))) {
+      return failure('COMPONENT_CHECKSUM_INVALID');
+    }
+
+    for (const [relative, expected] of members) {
+      const digest = await componentDigest(root, relative, signal);
+      signal?.throwIfAborted();
+      if (digest !== expected) return failure('COMPONENT_DIGEST_MISMATCH');
+    }
+    return { status: 'passed' };
+  } catch {
+    return signal?.aborted ? null : failure('COMPONENT_LAYOUT_INVALID');
   }
 }
 
@@ -161,21 +253,7 @@ export function inspectEmployeePackage(directory, { deferCoremail = false } = {}
     return { ok: false, problems: [`${MANIFEST_FILE} names an invalid engineering plugin`] };
   }
 
-  const listed = new Map();
-  for (const line of readFileSync(join(root, SUMS_FILE), 'utf8').split('\n')) {
-    if (line.trim() === '') continue;
-    const match = SUM_LINE.exec(line);
-    if (match === null) {
-      problems.push(`${SUMS_FILE} has a malformed line`);
-      continue;
-    }
-    if (!WITHIN_PACKAGE.test(match[2]) || isAbsolute(match[2])) {
-      problems.push(`${SUMS_FILE} names a path outside the package`);
-      continue;
-    }
-    if (listed.has(match[2])) problems.push(`${match[2]} is listed twice in ${SUMS_FILE}`);
-    listed.set(match[2], match[1]);
-  }
+  const listed = parsePackageSums(readFileSync(join(root, SUMS_FILE), 'utf8'), problems);
   // The digest list cannot list itself; everything else the shell relies on must be in it.
   const requiredCovered = [...required, enterprise.file];
   if (Object.hasOwn(manifest, 'cli')) {
