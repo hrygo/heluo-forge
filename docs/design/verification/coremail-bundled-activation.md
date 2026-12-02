@@ -209,6 +209,14 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --la
 
 隔离副本将旧票释放替换为释放新票，样机发现旧票仍返回 200，并在应返回 403 的断言处失败。既有共享挂载失败与正常 Host 退出模式同时通过。`--late-activation` 要求 `--shared`，与其他故障模式、Host 退出和 Chromium 驱动互斥。
 
+### 双 profile 受管接口联合样机
+
+2026-12-02，macOS arm64 的 Node `24.21.0` 和官方 DSH `0.2.2-rc.5` 与 Coremail 本地候选的 `coremail-managed-v1` 夹具联验。上游夹具使用临时签名材料和回环 TLS，在隔离 DSH home 内离线准备。临时 Forge 样机副本从同一 home 启动 `web` 与 `heluo-desktop`。回环桥把 DSH 实际创建 Agent 时使用的会话 ID 交给受管候选，通过标准输入 JSON 调用 `probe`、`activate` 和 `deactivate`。资源访问使用候选发出的授权，由候选进程实际判定。候选资源响应通过校验后，桥返回样例值。DSH 样机回读 Host 资源、工具派发与 Client 图。两端读取同一候选进程的 PID。
+
+普通撤回与健康后挂载失败补偿分别通过，含上游夹具的完整复跑约 21 秒及 33 秒。旧授予由候选进程返回 403，另一端仍使用原进程。最后一份释放后，回执对应的 PID 已退出，回环监听拒绝新连接。隔离变异跳过 Web 的释放，本地入口已经撤回的 Web 授予仍取到资源，联合样机按预期失败。试验沙箱只放行回环网络，并验证非回环连接被拒绝。
+
+本次读取的是上游本地候选 CLI，准备和 worker 使用合成夹具，生产协议、签名伴随件、实际产品执行和受管插件入口仍按 S0 联合签收及 S1、S2 验收。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。
