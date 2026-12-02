@@ -263,6 +263,8 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ma
 
 两端的属主 Agent 均可读取状态。两次激活回读同一实例 ID 与 PID。先撤回 `web` 时旧 CLI 访问被拒绝，`heluo-desktop` 继续通过工具和 CLI 使用原进程。最后一端释放后 PID 已退出，两个 profile 的配置摘要与测试前一致。
 
+同一隔离环境也覆盖两端先后被 `SIGKILL`。两端按候选回执使用 12 秒和 22 秒的错峰租期。Web 退出后，其原 ShellEnv CLI 立即因本机 IPC 关闭而失效。worker 在租期内仍认可有效授予，租期到期后旧授予的状态请求返回 403，持有数从二减为一。Desktop 的工具、Host 资源和 ShellEnv CLI 继续使用相同实例，Client 描述符仍可读取。终止 Desktop 后，观察到末次租期到期 109 毫秒后原进程退出，原监听拒绝连接。两端均未执行正常撤回，测试驱动在核对退出后才清理。两套 profile 配置摘要保持一致，真实邮箱请求为零。该单次耗时仅作为本次观测值。
+
 实际组件返回受管 Client 描述符。同 Host 的会话隔离和浏览器内 Client 的装配、授权与撤回待验收。正式签名闭包、其余目标平台和真实邮箱取证按对应门禁执行。
 
 ### Linux 容器宿主复跑

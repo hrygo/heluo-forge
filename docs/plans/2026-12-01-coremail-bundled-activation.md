@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.40 |
+| 版本 | V0.3.41 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -115,11 +115,12 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 ### F4 会话装配、补偿与升级
 
 - [x] 在同一隔离 DSH home 内并行运行 `web` 和 `heluo-desktop`。两端同时持有一个合成服务进程，撤回一端时核对旧访问拒绝和另一端可用，最后一端释放时核对进程退出。macOS 官方 CLI、DMG 内置宿主和 Windows x64 目录 ZIP 内置宿主覆盖同页 Chromium。Linux x64 和 arm64 的断网容器通过顺序及并行宿主样机，对应 DEB 的内置 DSH 均完成断网 Chromium 复跑。
-- [x] macOS 官方 CLI、封存 DMG 和封存 Linux x64 DEB 的内嵌 DSH 通过双 profile 正常 Host 退出样机。首端退出由组件销毁回调收回其合成持有权，另一端仍用同一服务进程。最后一端退出后该进程停止。桌面 GUI 退出、Windows 信号行为与真实组件的崩溃回收仍按目标验收。
+- [x] macOS 官方 CLI、封存 DMG 和封存 Linux x64 DEB 的内嵌 DSH 通过双 profile 正常 Host 退出样机。首端退出由组件销毁回调收回其合成持有权，另一端仍用同一服务进程。最后一端退出后该进程停止。桌面 GUI 退出与 Windows 信号行为仍按目标验收。
 - [x] 合成样机确认两张票均可访问同一健康子进程，先挂载 Desktop 入口，再令 Web 挂载失败。锁定 DSH 回读失败端的 Host 资源、工具和 Client 图均已清除，失败端旧票返回 403，Desktop 入口在同一进程继续可用。最后一份持有权释放后共享进程退出。 [挂载失败实测](../design/verification/coremail-bundled-activation.md#共享服务健康后挂载失败)
 - [x] 锁定 DSH 样机在 Web 撤回旧授予并挂载替代授予后收到旧请求的成功回执。补偿只释放旧票，替代授予和 Desktop 继续使用同一进程，最后一票释放后进程退出。macOS 官方 CLI 与封存 Linux arm64 DEB 的内嵌 CLI 已通过。 [迟到成功实测](../design/verification/coremail-bundled-activation.md#旧授予的迟到成功)
 - [x] Forge 样机通过 `--managed-fixture` 读取 Coremail 独立候选夹具。锁定 DSH 的两端在同一隔离 home 内以各自的 Agent 会话授予访问同一候选进程。旧授予由进程拒绝，最后一次释放后验证退出，待两端完成回读再清理目录。macOS 官方 CLI 的常规撤回、挂载失败和正常 Host 退出通过。封存 Linux arm64 和 x64 DEB 的内嵌 DSH 在断网容器通过同三项，x64 为跨架构用户态。封存 Windows x64 目录 ZIP 在断网 ARM64 来宾机以 x64 仿真通过常规撤回与挂载失败，原生 x64 冷机稳定性和 GUI 退出待验。 [受管接口联合样机](../design/verification/coremail-bundled-activation.md#双-profile-受管接口联合样机)
 - [x] macOS arm64 的锁定 DSH 以测试签名闭包加载 Coremail 产品候选和同版 `dsh-mail`。两 profile 共享实际 worker，逐端撤回与最后一端退出通过。 [产品候选联验](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
+- [x] macOS arm64 的同一产品候选通过双 Host 强制终止。先终止 Web 后，原 CLI 立即失效，worker 在其租期到期后拒绝旧授权。Desktop 使用同一实例继续运行。终止最后一端后，worker 在末次租期到期后自行关闭进程和监听。测试签名、浏览器实际装配和其余平台的验收范围见验证记录。 [产品候选崩溃回收](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
 - [x] Forge 合成样机在锁定 DSH 的每个 Host 启动两个不同会话的 `workspace-write` Agent。启用和重新启用时只有属主能派发受管工具与取得 ShellEnv 合成标记。另一 Agent 和无 Agent 的调用在每个相位均被拒绝。 [同 Host 会话隔离复跑](../design/verification/coremail-bundled-activation.md#同-host-会话隔离)
 - [ ] 在真实 Host 中复验授予绑定到当前 profile、Agent 会话与代次。覆盖同一 Host 的两个 Agent、工具、ShellEnv、CLI、Skill 和浏览器 Client。S0 保持待签收。
 - [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
