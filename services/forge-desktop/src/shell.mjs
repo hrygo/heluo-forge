@@ -148,7 +148,7 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== options.dshVersion
       ) {
         const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
-        if (archived.archivedTo !== null) context.lastArchivedProfile = archived.archivedTo;
+        if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
       }
     }
     // The store the bundled pnpm resolves for the profile, asked of it only
@@ -338,7 +338,7 @@ export function startShell(electron, options) {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       locateEnterpriseAssets({ candidates: assetsCandidates });
       const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
-      if (archived.archivedTo !== null) context.lastArchivedProfile = archived.archivedTo;
+      if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
     } catch (error) {
       context.pendingProfileReset = true;
       createTray();

@@ -1353,6 +1353,7 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   writeFileSync(join(profileDir5, 'original.txt'), 'original-profile');
 
   let tick = 1700000010000;
+  let clockCall = 0;
   let attempts5 = 0;
   const fxConsecutive = world(t, {
     assets: pkg5.directory,
@@ -1361,8 +1362,9 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
     profileDir: profileDir5,
     dshVersion: '0.2.2-rc.5',
     now: () => {
-      tick += 1000;
-      return new Date(tick);
+      clockCall += 1;
+      // Simulate clock rollback on subsequent reset so the second archive has a smaller timestamp.
+      return new Date(clockCall === 1 ? tick : tick - clockCall * 1000);
     },
     loadInstaller: async () => ({
       CAPABILITIES: ['pnpm-from-host'],
@@ -1397,11 +1399,13 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   await new Promise((resolve) => setTimeout(resolve, 20));
   const backupsWhileFailing = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-')).sort();
   assert.equal(backupsWhileFailing.length, 2);
-  assert.equal(readFileSync(join(root5, '.dsh', 'profiles', backupsWhileFailing[0], 'original.txt'), 'utf8'), 'original-profile');
-  // Third reset succeeds and rotates older managed backups down to 1.
+  const originalBackup = backupsWhileFailing.find((name) => readdirSync(join(root5, '.dsh', 'profiles', name)).includes('original.txt'));
+  assert.ok(originalBackup, 'original backup should remain after consecutive failed resets');
+  assert.equal(readFileSync(join(root5, '.dsh', 'profiles', originalBackup, 'original.txt'), 'utf8'), 'original-profile');
+  // Third reset succeeds and rotates older managed backups down to 1, keeping the original backup.
   fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
   await new Promise((resolve) => setTimeout(resolve, 20));
   const backupsAfterSuccess = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-'));
-  assert.equal(backupsAfterSuccess.length, 1);
+  assert.deepEqual(backupsAfterSuccess, [originalBackup]);
   assert.equal(attempts5, 4);
 });
