@@ -54,7 +54,7 @@ jobs:
     environment: release-bundle
     outputs:
       archive_sha256: ${{ steps.build.outputs.archive_sha256 }}
-      client_secret_embedded: ${{ steps.build.outputs.client_secret_embedded }}
+      site_eligibility: ${{ steps.build.outputs.site_eligibility }}
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +132,9 @@ jobs:
             const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (!/^[a-f0-9]{64}$/u.test(archiveSha256 ?? "")) throw new Error("Invalid employee archive digest");
             if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
-            appendFileSync(process.env.GITHUB_OUTPUT, "archive_sha256=" + archiveSha256 + "\nclient_secret_embedded=" + clientSecretEmbedded + "\n");
+            // Raw booleans can match a masked configuration Secret.
+            const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
+            appendFileSync(process.env.GITHUB_OUTPUT, "archive_sha256=" + archiveSha256 + "\nsite_eligibility=" + siteEligibility + "\n");
             if (clientSecretEmbedded) {
               appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. This run attaches artifacts to the draft only and skips the download site.\n");
             }
@@ -148,7 +150,8 @@ jobs:
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
-            --notes "$RUNNER_TEMP/release-notes.md"
+            --notes "$RUNNER_TEMP/release-notes.md" \
+            --prune-site-package
 
   # The install unit gets an asset of its own: a terminal that only needs the
   # enterprise plugin must not download and unpack the whole employee package.
@@ -686,7 +689,7 @@ jobs:
   site:
     name: download site package (ubuntu-x64)
     needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
-    if: ${{ needs.employee.outputs.client_secret_embedded == 'false' }}
+    if: ${{ needs.employee.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle

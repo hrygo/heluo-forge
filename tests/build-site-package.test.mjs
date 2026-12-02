@@ -575,6 +575,8 @@ function siteJobProblems(workflow) {
     const next = rest.slice(1).search(/\n  [a-zA-Z0-9_-]+:\n/u);
     return next === -1 ? rest : rest.slice(0, next + 1);
   };
+  const employee = jobBlock(workflow, 'employee');
+  if (!/--prune-site-package/u.test(employee)) problems.push('replacing the employee ZIP must invalidate the previous site assets');
   const windows = jobBlock(workflow, 'desktop-windows');
   const blockmapMove = /mv "\$RUNNER_TEMP\/dist\/"heluo-forge-enterprise-\*-setup-\*\.exe\.blockmap "\$RUNNER_TEMP\/upload\/"/u;
   if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
@@ -602,19 +604,61 @@ function siteJobProblems(workflow) {
   return problems;
 }
 
+test('站点作业读取同次构建的专用准入状态，布尔配置脱敏不吞掉无密钥制品的准入', (t) => {
+  const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
+  const buildStep = workflow.split('      - name: Build the employee package\n')[1].split('\n      - name: Attach the package')[0];
+  const program = /node --input-type=module -e '([\s\S]+?)' "\$RUNNER_TEMP\/employee-package\.json"/u.exec(buildStep)?.[1];
+  assert.ok(program, 'the workflow must write outputs from the employee build result');
+  const gate = /^    if: \$\{\{ needs\.employee\.outputs\.(\w+) == '([^']+)' \}\}$/mu.exec(workflow);
+  assert.ok(gate, 'the site job must require an explicit employee output value');
+  const [, outputKey, eligibleValue] = gate;
+  assert.match(workflow, new RegExp('^      ' + outputKey + ': \\$\\{\\{ steps\\.build\\.outputs\\.' + outputKey + ' \\}\\}$', 'mu'));
+
+  const root = directory(t, 'site-job-output-');
+  const manifest = join(root, 'employee-package.json');
+  const output = join(root, 'output');
+  const summary = join(root, 'summary');
+  const maskedValue = 'false';
+  const run = (clientSecretEmbedded) => {
+    writeFileSync(manifest, JSON.stringify({ archiveSha256: 'a'.repeat(64), clientSecretEmbedded }));
+    writeFileSync(output, '');
+    writeFileSync(summary, '');
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', program, manifest], {
+      env: { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: maskedValue },
+      encoding: 'utf8',
+    });
+    const value = readFileSync(output, 'utf8').split('\n').find((line) => line.startsWith(outputKey + '='))?.slice(outputKey.length + 1);
+    // The Actions runner drops an output that would change when masked.
+    const forwarded = value?.includes(maskedValue) ? undefined : value;
+    return { status: result.status, stderr: result.stderr, forwarded, summary: readFileSync(summary, 'utf8') };
+  };
+
+  const withoutSecret = run(false);
+  assert.equal(withoutSecret.status, 0, withoutSecret.stderr);
+  assert.equal(withoutSecret.forwarded, eligibleValue, 'a Secret set to false must not suppress the eligible site output');
+  const withSecret = run(true);
+  assert.equal(withSecret.status, 0, withSecret.stderr);
+  assert.notEqual(withSecret.forwarded, eligibleValue);
+  assert.match(withSecret.summary, /skips the download site/u);
+  const missingStatus = run(undefined);
+  assert.equal(missingStatus.status, 1);
+  assert.equal(missingStatus.forwarded, undefined);
+  assert.notEqual('', eligibleValue, 'a missing job output cannot generate the site');
+});
+
 test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 lane、按 Release id 绑定上传、不读配置 Secret（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
-  const condition = /if: \$\{\{ needs\.employee\.outputs\.client_secret_embedded == 'false' \}\}/u;
+  const condition = /if: \$\{\{ needs\.employee\.outputs\.site_eligibility == 'download-site-eligible' \}\}/u;
   const site = workflow.slice(workflow.indexOf('\n  site:\n'));
   assert.match(site, condition);
-  assert.doesNotMatch(site.replace("== 'false'", "!= 'true'"), condition);
 
   const dropLast = (text, needle) => {
     const at = text.lastIndexOf(needle);
     return text.slice(0, at) + text.slice(at + needle.length);
   };
   const mutations = [
+    ['重建仍保留旧站点', workflow.replace('--prune-site-package', ''), /invalidate the previous site/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
     ['少等一个 lane', workflow.replace('needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]', 'needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64]'), /needs/u],
     // `--expect-release-id` 出现两处（plugin 作业也用）：只去掉 site 作业里的那一处。

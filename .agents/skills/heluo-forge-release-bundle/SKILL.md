@@ -12,7 +12,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 推送 `v*` tag 或在该 tag 上手动触发公开源码仓库的 `release-bundle` 工作流后，经 `release-bundle` 环境审批，`employee` 作业从源码构建企业插件、注入配置并组装一次员工包。各桌面作业从当前 tag 的草稿 Release 只读下载同一份员工 ZIP，按 `employee` 作业输出的 SHA-256 验证后展开，构建 macOS arm64 DMG、Windows x64 安装包及解压即用的 ZIP、Linux amd64 / arm64 DEB。桌面作业在挂载产物前复核源 Release ID 和员工包资产 ID。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已从 `v0.1.1` 起完成远端草稿创建、Secrets 注入与桌面端产物上传验证，桌面作业复用同一份员工包的链路待实际 tag 构建取证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
 
-其余作业全部完成后，仅在 `employee` 输出 `client_secret_embedded == 'false'` 时，`site` 作业才把同一草稿上的产物组成下载站点包 `heluo-forge-site-<tag>.zip`，与回执一起挂回该草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，更新清单、安装包、员工包与插件包、下载页和 `SHA256SUMS` 各在其位，布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。更新清单只在员工包配置了更新源时产出，通道目录名取自配置的通道；员工包内嵌客户端密钥时，员工包、插件和桌面制品留在受限草稿，GitHub Actions 作业摘要记录跳过站点。站点作业不读配置 Secret，生成器独立拒绝包含内嵌密钥的制品。生成与跳过两条路径均待实际 tag 构建取证。
+同一 tag 重建时，工作流仅按精确资产名从该 tag 草稿撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。其余作业完成后，`site` 仅在 `employee` 的 `site_eligibility` 明确为 `download-site-eligible` 时运行，生成站点 ZIP 与回执并挂回该草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，更新清单、安装包、员工包与插件包、下载页和 `SHA256SUMS` 各在其位，布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。更新清单只在员工包配置了更新源时产出，通道目录名取自配置的通道；员工包内嵌客户端密钥或状态未知时不生成站点。确认内嵌密钥时，`employee` 输出 `restricted-draft-only`，GitHub Actions 作业摘要记录跳过站点。站点作业不读配置 Secret，生成器独立拒绝包含内嵌密钥的制品。生成、跳过与重建撤下旧站点资产均待实际 tag 构建取证。
 
 ## 角色
 
@@ -29,7 +29,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 - 公版摘要必须来自发布页或另一条可信渠道，不信任制品旁边的 `SHA256SUMS`。
 - 制作器核对工具链与公版中的 IAM 配置校验模块；不一致时使用该公版配套的工具链，不能跳过检查。
 - 禁止全局文本替换；只允许工具声明的配置注入位置。
-- 令牌不属于本交付；`client_secret` 默认也不属于。未显式要求内嵌时，原始 `HELUO_IAM_CLIENT_SECRET` 和 `HELUO_IAM_CLIENT_SECRET_FILE` 键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`，未知键会被拒绝。仅 `release-delivery --embed-client-secret` 与统一构建会把客户端密钥写进交付目录（`iam-client-secret.txt`，权限 0600），安装后写入目标机凭据库并删除该文件；能取得该交付包的人都能读到密钥，轮换密钥需重新制作并分发。
+- 令牌不属于本交付；`client_secret` 默认也不属于。未显式要求内嵌时，原始 `HELUO_IAM_CLIENT_SECRET` 和 `HELUO_IAM_CLIENT_SECRET_FILE` 键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`，未知键会被拒绝。仅 `release-delivery --embed-client-secret` 与统一构建会把客户端密钥写进交付目录（`iam-client-secret.txt`，权限 0600），安装后写入目标机凭据库并删除该文件；能取得该交付包的人都能读到密钥，轮换密钥需重新制作并分发。手工交付仅将已确认无内嵌客户端密钥的制品部署到企业内网下载站。含内嵌密钥的草稿制品留在受限草稿 Release，经已批准的受限渠道交付。本机制作的含密钥制品同样只能走已批准的受限渠道。
 - 输出目录必须在仓库外；缺字段、摘要不符、目录已存在或用户取消时安全失败，不覆盖、不留半成品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
