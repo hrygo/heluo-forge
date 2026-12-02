@@ -799,3 +799,7 @@ test('CLI fails when GITHUB_OUTPUT is absent or cannot be written', async (t) =>
     });
   }
 });
+
+test('isolated CI acceptance deliberately fails exactly one shard', () => {
+  assert.fail('FORGE_CI_VALIDATION_EXPECTED_FAILURE');
+});
