@@ -698,6 +698,9 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.match(jobRuntimes[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} runtime target`);
       const jobInstallers = commands(block, 'build-desktop-installer');
       assert.equal(jobInstallers.length, job.zip === undefined ? 1 : 2, `${job.id} must have one installer build${job.zip === undefined ? '' : ' and one for the zip'}`);
+      const desktopReceipts = commands(block, 'write-desktop-receipt');
+      assert.equal(desktopReceipts.length, 1, job.id);
+      assert.ok(desktopReceipts[0].includes(receiptPath), `${job.id} records the verified employee source`);
       const [installer, zip] = jobInstallers;
       assert.match(installer, new RegExp(`--target ${job.installerTarget}\\b`, 'u'), `${job.id} installer target`);
       if (job.installerArch !== null) {

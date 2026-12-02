@@ -344,6 +344,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-arm64.dmg "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the desktop bundle to the draft Release
@@ -478,6 +479,7 @@ jobs:
             --json
           mv "$RUNNER_TEMP/dist-zip/"heluo-forge-enterprise-*-win-x64.zip "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the installer and the zip to the draft Release
@@ -592,6 +594,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
@@ -706,6 +709,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
@@ -774,9 +778,8 @@ jobs:
             --json > "$RUNNER_TEMP/site-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/site-package.json`, "utf8"));
-            const { sourceAssetId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/employee-handoff/employee-source-receipt.json`, "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\nsource_asset_id=${sourceAssetId}\n`);
+            const { releaseId, employeeSource } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/site-package.json`, "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\nsource_asset_id=${employeeSource.sourceAssetId}\n`);
           '
           mkdir -p "$RUNNER_TEMP/upload"
           # The receipt travels with the archive: the deployment checks the

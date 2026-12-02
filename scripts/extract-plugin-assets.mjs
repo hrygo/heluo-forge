@@ -111,6 +111,16 @@ export function parseArguments(argv) {
   return options;
 }
 
+export function validateEmployeeSourceReceipt(receipt) {
+  if (typeof receipt?.archiveSha256 !== 'string' || !SHA256.test(receipt.archiveSha256)
+    || !Number.isSafeInteger(receipt.releaseId) || receipt.releaseId < 1
+    || !Number.isSafeInteger(receipt.sourceAssetId) || receipt.sourceAssetId < 1
+    || Object.keys(receipt).length !== 3) {
+    fail('BAD_ARGUMENT', 'the employee source receipt has an invalid digest or asset identity');
+  }
+  return receipt;
+}
+
 /** Read the build digest and both identities before any request for the draft. */
 export function readEmployeeSourceReceipt(path) {
   if (path === undefined) return undefined;
@@ -343,12 +353,7 @@ export async function downloadDraftEmployeePackage(input) {
   const { sourceReceipt } = input;
   if (sourceReceipt !== undefined) {
     if (input.expectedSha256 !== undefined) fail('BAD_ARGUMENT', '--source-receipt and --sha256 cannot be combined');
-    if (typeof sourceReceipt?.archiveSha256 !== 'string' || !SHA256.test(sourceReceipt.archiveSha256)
-      || !Number.isSafeInteger(sourceReceipt.releaseId) || sourceReceipt.releaseId < 1
-      || !Number.isSafeInteger(sourceReceipt.sourceAssetId) || sourceReceipt.sourceAssetId < 1
-      || Object.keys(sourceReceipt).length !== 3) {
-      fail('BAD_ARGUMENT', 'the employee source receipt has an invalid digest or asset identity');
-    }
+    validateEmployeeSourceReceipt(sourceReceipt);
   }
 
   const github = githubClient({

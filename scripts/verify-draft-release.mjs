@@ -3,6 +3,7 @@
  * Verify the completed release-bundle draft against the source receipt of this
  * workflow run. Only the employee ZIP, small JSON sidecars and Windows blockmap
  * are downloaded. The other assets are checked against GitHub's asset digest.
+ * A final direct read confirms the verified assets still belong to the draft.
  */
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -49,8 +50,13 @@ function employeeManifest(archive, { tag, version, commit }) {
   return manifest;
 }
 
+function fingerprint({ id, name, size, state, digest }) {
+  return JSON.stringify([id, name, size, state, digest]);
+}
+
 function requiredAssets(release) {
   const ids = new Set();
+  const verified = new Map();
   return {
     get count() { return ids.size; },
     get names() { return release.assets.map((asset) => asset?.name); },
@@ -64,27 +70,64 @@ function requiredAssets(release) {
         fail('ASSET_INVALID', `the draft has invalid upload metadata for ${name}`);
       }
       ids.add(asset.id);
+      verified.set(name, fingerprint(asset));
       return asset;
+    },
+    verifyReadback(snapshot) {
+      const current = requiredAssets(snapshot);
+      for (const [name, expected] of verified) {
+        if (fingerprint(current.require(name)) !== expected) {
+          fail('ASSET_MISMATCH', `${name} changed while verifying the draft`);
+        }
+      }
     },
   };
 }
 
-async function readAsset(input, asset, { collect = false } = {}) {
-  if (collect && asset.size > MAX_RECEIPT_BYTES) fail('ASSET_INVALID', `${asset.name} exceeds the download limit`);
+function getReleaseResource(input, path, accept, redirect = 'error') {
   const apiBase = (input.apiBase ?? GITHUB_API).replace(/\/+$/u, '');
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
-  const url = `${apiBase}/repos/${input.repo}/releases/assets/${asset.id}`;
+  return fetchImpl(`${apiBase}/repos/${input.repo}/releases/${path}`, {
+    headers: {
+      authorization: `Bearer ${input.token}`,
+      accept,
+      'user-agent': 'heluo-forge-release-bundle',
+      'x-github-api-version': '2022-11-28',
+    },
+    redirect,
+    cache: 'no-store',
+  });
+}
+
+async function readbackRelease(input) {
+  const { releaseId } = input.sourceReceipt;
   let response;
   try {
-    response = await fetchImpl(url, {
-      headers: {
-        authorization: `Bearer ${input.token}`,
-        accept: 'application/octet-stream',
-        'user-agent': 'heluo-forge-release-bundle',
-        'x-github-api-version': '2022-11-28',
-      },
-      redirect: 'follow',
-    });
+    response = await getReleaseResource(input, releaseId, 'application/vnd.github+json');
+  } catch {
+    fail('RELEASE_LOOKUP_FAILED', 'could not read back the draft Release');
+  }
+  if (response.status === 404) fail('RELEASE_MISSING', 'the draft Release disappeared during verification');
+  if (response.status !== 200) fail('RELEASE_LOOKUP_FAILED', `reading back the draft Release returned HTTP ${response.status}`);
+  let release;
+  try {
+    release = await response.json();
+  } catch {
+    fail('RELEASE_LOOKUP_FAILED', 'the draft Release readback is not valid JSON');
+  }
+  if (release?.id !== releaseId || release.tag_name !== input.tag) {
+    fail('RELEASE_MISMATCH', 'the draft Release identity changed during verification');
+  }
+  if (release.draft !== true) fail('RELEASE_PUBLISHED', 'the Release was published during verification');
+  if (!Array.isArray(release.assets)) fail('RELEASE_LOOKUP_FAILED', 'the draft Release readback has no asset list');
+  return release;
+}
+
+async function readAsset(input, asset, { collect = false } = {}) {
+  if (collect && asset.size > MAX_RECEIPT_BYTES) fail('ASSET_INVALID', `${asset.name} exceeds the download limit`);
+  let response;
+  try {
+    response = await getReleaseResource(input, `assets/${asset.id}`, 'application/octet-stream', 'follow');
   } catch {
     fail('ASSET_DOWNLOAD_FAILED', `could not download ${asset.name}`);
   }
@@ -114,6 +157,20 @@ async function readAssetReceipt(input, asset) {
 
 function matchesMetadata(asset, name, bytes, digest) {
   return name === asset.name && bytes === asset.size && typeof digest === 'string' && `sha256:${digest}` === asset.digest;
+}
+
+function matchesEmployeeSource(actual, expected) {
+  return actual?.archiveSha256 === expected.archiveSha256 && actual.releaseId === expected.releaseId
+    && actual.sourceAssetId === expected.sourceAssetId && Object.keys(actual).length === 3;
+}
+
+function refuseUnexpectedAssets(assets, pluginNames, forbiddenSiteNames) {
+  if (assets.some((name) => MANAGED_TARBALL.test(name) && !pluginNames.has(name))) {
+    fail('ASSET_UNEXPECTED', 'the draft carries a managed plugin the employee package does not declare');
+  }
+  if (assets.some((name) => forbiddenSiteNames.includes(name))) {
+    fail('ASSET_UNEXPECTED', 'the draft carries a site asset although the site job skipped');
+  }
 }
 
 export async function verifyDraftRelease(input) {
@@ -151,26 +208,27 @@ export async function verifyDraftRelease(input) {
       fail('ASSET_MISMATCH', `${name} upload metadata does not match the employee manifest`);
     }
   }
-  if (assets.names.some((name) => MANAGED_TARBALL.test(name) && !pluginNames.has(name))) {
-    fail('ASSET_UNEXPECTED', 'the draft carries a managed plugin the employee package does not declare');
-  }
 
   const siteName = siteArchiveName(input.tag);
   const siteReceiptName = siteName.replace(/\.zip$/u, '.receipt.json');
-  if (siteExpected === 'skipped' && assets.names.some((name) => name === siteName || name === siteReceiptName)) {
-    fail('ASSET_UNEXPECTED', 'the draft carries a site asset although the site job skipped');
-  }
-  for (const role of [...INSTALLER_ROLES, 'win-zip']) {
+  const forbiddenSiteNames = siteExpected === 'skipped' ? [siteName, siteReceiptName] : [];
+  refuseUnexpectedAssets(assets.names, pluginNames, forbiddenSiteNames);
+
+  const blockmap = assets.require(installerName('blockmap', { version }));
+  for (const role of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), 'win-zip']) {
     const file = assets.require(installerName(role, { version }));
-    if (role === 'blockmap') {
-      await readAsset(input, file);
-      continue;
-    }
     const receiptAsset = assets.require(desktopReceiptName(file.name));
     const receipt = await readAssetReceipt(input, receiptAsset);
     if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA || receipt.clientSecretEmbedded !== manifest.clientSecretEmbedded
+      || !matchesEmployeeSource(receipt.employeeSource, input.sourceReceipt)
       || !matchesMetadata(file, receipt.fileName, receipt.bytes, receipt.sha256)) {
-      fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee manifest`);
+      fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the installer and employee source`);
+    }
+    if (role === 'exe') {
+      if (!matchesMetadata(blockmap, receipt.blockmap?.fileName, receipt.blockmap?.bytes, receipt.blockmap?.sha256)) {
+        fail('ASSET_MISMATCH', `${receiptAsset.name} does not match the Windows blockmap`);
+      }
+      await readAsset(input, blockmap);
     }
   }
 
@@ -178,10 +236,14 @@ export async function verifyDraftRelease(input) {
     const file = assets.require(siteName);
     const receipt = await readAssetReceipt(input, assets.require(siteReceiptName));
     if (receipt?.schema !== SITE_PACKAGE_SCHEMA || receipt.tag !== input.tag || receipt.version !== version
-      || receipt.releaseId !== release.id || !matchesMetadata(file, receipt.archive?.name, receipt.archive?.bytes, receipt.archive?.sha256)) {
+      || receipt.releaseId !== release.id || !matchesEmployeeSource(receipt.employeeSource, input.sourceReceipt)
+      || !matchesMetadata(file, receipt.archive?.name, receipt.archive?.bytes, receipt.archive?.sha256)) {
       fail('ASSET_MISMATCH', `${siteReceiptName} does not match the site archive and draft`);
     }
   }
+  const readback = await readbackRelease(input);
+  assets.verifyReadback(readback);
+  refuseUnexpectedAssets(readback.assets.map((asset) => asset?.name), pluginNames, forbiddenSiteNames);
   return { tag: input.tag, releaseId: release.id, sourceAssetId: source.id, siteResult: input.siteResult, assetCount: assets.count };
 }
 

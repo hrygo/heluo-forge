@@ -31,6 +31,7 @@ const DESKTOP = [
 function fakeDraft({ restricted = false, engineering = true, site = !restricted } = {}) {
   const release = { id: 7, tag_name: TAG, draft: true, assets: [] };
   const calls = [];
+  const releaseRequests = [];
   const contents = new Map();
   const add = (name, body) => {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -40,13 +41,17 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted 
     contents.set(asset.id, bytes);
     return asset;
   };
-  const updateReceipt = (name, update) => {
+  const replaceContents = (name, body) => {
     const asset = find(name);
-    const current = JSON.parse(contents.get(asset.id));
-    const bytes = Buffer.from(JSON.stringify(update(current)));
+    const bytes = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     contents.set(asset.id, bytes);
     asset.size = bytes.length;
     asset.digest = `sha256:${sha256(bytes)}`;
+    return asset;
+  };
+  const updateReceipt = (name, update) => {
+    const asset = find(name);
+    replaceContents(name, update(JSON.parse(contents.get(asset.id))));
   };
   const find = (name) => release.assets.find((asset) => asset.name === name);
   const roles = engineering ? ['enterprise', 'engineering'] : ['enterprise'];
@@ -60,22 +65,33 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted 
     content: JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG, version: TAG.slice(1), source: { commit: COMMIT }, clientSecretEmbedded: restricted, packages: pluginFiles }),
   }]);
   const employee = add(EMPLOYEE, archive);
-  add(BLOCKMAP, 'windows blockmap fixture');
+  const sourceReceipt = { releaseId: release.id, sourceAssetId: employee.id, archiveSha256: sha256(archive) };
+  const blockmap = add(BLOCKMAP, 'windows blockmap fixture');
   for (const name of DESKTOP) {
     const asset = add(name, `installer ${name}`);
-    add(`${name}.receipt.json`, { schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7), clientSecretEmbedded: restricted });
+    add(`${name}.receipt.json`, {
+      schema: 'heluo-desktop-artifact-receipt/1', fileName: name, bytes: asset.size, sha256: asset.digest.slice(7),
+      clientSecretEmbedded: restricted, employeeSource: sourceReceipt,
+      ...(name === DESKTOP[0] ? { blockmap: { fileName: blockmap.name, bytes: blockmap.size, sha256: blockmap.digest.slice(7) } } : {}),
+    });
   }
   if (site) {
     const asset = add(SITE, 'site zip fixture');
-    add(SITE_RECEIPT, { schema: 'heluo-site-package/1', tag: TAG, version: TAG.slice(1), releaseId: release.id, archive: { name: asset.name, bytes: asset.size, sha256: asset.digest.slice(7) } });
+    add(SITE_RECEIPT, {
+      schema: 'heluo-site-package/1', tag: TAG, version: TAG.slice(1), releaseId: release.id, employeeSource: sourceReceipt,
+      archive: { name: asset.name, bytes: asset.size, sha256: asset.digest.slice(7) },
+    });
   }
-  const sourceReceipt = { releaseId: release.id, sourceAssetId: employee.id, archiveSha256: sha256(archive) };
   const fetchImpl = async (url, init = {}) => {
     const path = new URL(url).pathname;
     calls.push(path);
     assert.equal(init.method ?? 'GET', 'GET', 'the gate is read-only');
     assert.equal(init.headers.authorization, `Bearer ${TOKEN}`);
-    if (path === `${RELEASE}/7`) return Response.json(release);
+    if (path === `${RELEASE}/7`) {
+      assert.equal(init.headers.accept, 'application/vnd.github+json');
+      releaseRequests.push({ redirect: init.redirect, cache: init.cache });
+      return Response.json(release);
+    }
     const asset = release.assets.find(({ id }) => path === `${RELEASE}/assets/${id}`);
     assert.ok(asset !== undefined, `unexpected request ${path}`);
     assert.equal(init.headers.accept, 'application/octet-stream');
@@ -83,7 +99,7 @@ function fakeDraft({ restricted = false, engineering = true, site = !restricted 
   };
   const input = { tag: TAG, commit: COMMIT, repo: REPO, token: TOKEN, apiBase: API, sourceReceipt, siteResult: site ? 'success' : 'skipped', fetchImpl };
   const remove = (name) => { release.assets = release.assets.filter((asset) => asset.name !== name); };
-  return { release, input, calls, contents, add, find, remove, updateReceipt, run: (overrides) => verifyDraftRelease({ ...input, ...overrides }) };
+  return { release, input, calls, releaseRequests, contents, add, find, remove, replaceContents, updateReceipt, run: (overrides) => verifyDraftRelease({ ...input, ...overrides }) };
 }
 
 test('final gate reads the exact draft and verifies every active asset without downloading installers', async (t) => {
@@ -103,7 +119,10 @@ test('final gate reads the exact draft and verifies every active asset without d
   assert.deepEqual(result, { tag: TAG, releaseId: 7, sourceAssetId: fixture.find(EMPLOYEE).id, siteResult: 'success', assetCount: 16 });
   assert.deepEqual(output.map(JSON.parse), [result]);
   const downloaded = [EMPLOYEE, BLOCKMAP, ...DESKTOP.map((name) => `${name}.receipt.json`), SITE_RECEIPT];
-  assert.deepEqual(fixture.calls.toSorted(), [`${RELEASE}/7`, ...downloaded.map((name) => `${RELEASE}/assets/${fixture.find(name).id}`)].toSorted());
+  assert.equal(fixture.calls[0], `${RELEASE}/7`);
+  assert.equal(fixture.calls.at(-1), `${RELEASE}/7`);
+  assert.deepEqual(fixture.releaseRequests.at(-1), { redirect: 'error', cache: 'no-store' });
+  assert.deepEqual(fixture.calls.slice(1, -1).toSorted(), downloaded.map((name) => `${RELEASE}/assets/${fixture.find(name).id}`).toSorted());
 });
 
 test('restricted draft without optional assets passes only when the site job skipped', async () => {
@@ -168,4 +187,75 @@ test('the gate rejects replaced employee archives and metadata detached from the
   const wrongSite = fakeDraft();
   wrongSite.updateReceipt(SITE_RECEIPT, (receipt) => ({ ...receipt, releaseId: 8 }));
   await assert.rejects(wrongSite.run(), { code: 'ASSET_MISMATCH' });
+});
+
+test('matching installer or site bytes cannot legitimize a receipt made from an earlier employee ZIP', async () => {
+  const staleInstaller = fakeDraft();
+  const installer = staleInstaller.replaceContents(DESKTOP[1], 'installer from an earlier build of this tag');
+  staleInstaller.updateReceipt(`${installer.name}.receipt.json`, (receipt) => ({
+    ...receipt, bytes: installer.size, sha256: installer.digest.slice(7),
+    employeeSource: { ...receipt.employeeSource, sourceAssetId: 17 },
+  }));
+  await assert.rejects(staleInstaller.run(), { code: 'ASSET_MISMATCH' });
+
+  const staleSite = fakeDraft();
+  const packageAsset = staleSite.replaceContents(SITE, 'site from an earlier build of this tag');
+  staleSite.updateReceipt(SITE_RECEIPT, (receipt) => ({
+    ...receipt, archive: { ...receipt.archive, bytes: packageAsset.size, sha256: packageAsset.digest.slice(7) },
+    employeeSource: { ...receipt.employeeSource, archiveSha256: sha256('older employee ZIP') },
+  }));
+  await assert.rejects(staleSite.run(), { code: 'ASSET_MISMATCH' });
+
+  const wrongRelease = fakeDraft();
+  wrongRelease.updateReceipt(`${DESKTOP[2]}.receipt.json`, (receipt) => ({
+    ...receipt, employeeSource: { ...receipt.employeeSource, releaseId: 8 },
+  }));
+  await assert.rejects(wrongRelease.run(), { code: 'ASSET_MISMATCH' });
+
+  const noProvenance = fakeDraft();
+  noProvenance.updateReceipt(SITE_RECEIPT, (receipt) => ({ ...receipt, employeeSource: undefined }));
+  await assert.rejects(noProvenance.run(), { code: 'ASSET_MISMATCH' });
+});
+
+test('the EXE receipt binds the matching blockmap name, size and digest', async () => {
+  for (const blockmapChange of [
+    (blockmap) => ({ ...blockmap, fileName: 'different.exe.blockmap' }),
+    (blockmap) => ({ ...blockmap, bytes: blockmap.bytes + 1 }),
+    (blockmap) => ({ ...blockmap, sha256: sha256('a different blockmap') }),
+    () => undefined,
+  ]) {
+    const fixture = fakeDraft();
+    fixture.updateReceipt(`${DESKTOP[0]}.receipt.json`, (receipt) => ({ ...receipt, blockmap: blockmapChange(receipt.blockmap) }));
+    await assert.rejects(fixture.run(), { code: 'ASSET_MISMATCH' });
+  }
+});
+
+function changeAsLastReceiptIsRead(fixture, change) {
+  const last = fixture.find(SITE_RECEIPT) ?? fixture.find(`${DESKTOP.at(-1)}.receipt.json`);
+  const fetchImpl = async (url, options) => {
+    const response = await fixture.input.fetchImpl(url, options);
+    if (new URL(url).pathname === `${RELEASE}/assets/${last.id}`) change(fixture);
+    return response;
+  };
+  return fixture.run({ fetchImpl });
+}
+
+test('final direct read fails when a required release asset changes during receipt downloads', async () => {
+  for (const [code, change] of [
+    ['ASSET_MISSING', (fixture) => fixture.remove(DESKTOP[0])],
+    ['ASSET_MISMATCH', (fixture) => { fixture.find(EMPLOYEE).id += 1000; }],
+    ['ASSET_MISMATCH', (fixture) => { fixture.find(DESKTOP[0]).size += 1; }],
+    ['ASSET_MISMATCH', (fixture) => { fixture.find(DESKTOP[0]).digest = `sha256:${sha256('replacement with the same name')}`; }],
+    ['ASSET_INVALID', (fixture) => { fixture.find(DESKTOP[0]).state = 'starter'; }],
+    ['RELEASE_MISMATCH', ({ release }) => { release.id = 8; }],
+    ['RELEASE_MISMATCH', ({ release }) => { release.tag_name = 'v1.2.4'; }],
+    ['RELEASE_PUBLISHED', ({ release }) => { release.draft = false; }],
+    ['ASSET_UNEXPECTED', (fixture) => fixture.add('heluo-forge-engineering-1.2.2.tgz', 'stale engineering')],
+  ]) {
+    await assert.rejects(changeAsLastReceiptIsRead(fakeDraft(), change), { code });
+  }
+  const restricted = fakeDraft({ restricted: true });
+  await assert.rejects(changeAsLastReceiptIsRead(restricted, (fixture) => fixture.add(SITE_RECEIPT, 'stale site receipt')), { code: 'ASSET_UNEXPECTED' });
+  const reordered = fakeDraft();
+  assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 16);
 });

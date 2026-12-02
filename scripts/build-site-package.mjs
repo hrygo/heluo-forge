@@ -40,7 +40,8 @@
  * operator who downloaded them by hand builds the same package with the same
  * checks. The directory is read flat, and files nothing names are ignored.
  * `--source-receipt <file>` binds the draft read to the employee build's
- * Release ID, ZIP asset ID and SHA-256.
+ * Release ID, ZIP asset ID and SHA-256. Desktop receipts must identify the
+ * same employee build, and the Windows EXE receipt must cover its blockmap.
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/build-site-package.mjs --tag <v-semver> --output <dir> \
@@ -179,7 +180,7 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag, sourceReceiptPath 
   });
   const redacted = (data) => describe(data).split(token).join('[redacted]');
   const api = (path) => `${apiBase}/repos/${repo}${path}`;
-  const state = { releaseId: null, assets: new Map() };
+  const state = { releaseId: null, sourceAssetId: undefined, assets: new Map() };
 
   async function getJson(path, code, what) {
     let response;
@@ -242,6 +243,9 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag, sourceReceiptPath 
     get releaseId() {
       return state.releaseId;
     },
+    get sourceAssetId() {
+      return state.sourceAssetId;
+    },
     async load() {
       let verified;
       if (sourceReceiptPath !== undefined) {
@@ -265,6 +269,7 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag, sourceReceiptPath 
       if (release.draft !== true) fail('RELEASE_PUBLISHED', `Release ${tag} is already published; the site package is only built from a draft`);
       if (!Number.isSafeInteger(release.id) || release.id <= 0) fail('RELEASE_LOOKUP_FAILED', `Release ${tag} has no usable id`);
       state.releaseId = release.id;
+      state.sourceAssetId = verified?.source.id;
       for (const asset of Array.isArray(release.assets) ? release.assets : []) {
         // An asset without a safe name, a size or an API URL is not something this step can take;
         // it is left alone rather than guessed at.
@@ -380,6 +385,11 @@ export async function buildSitePackage(input) {
     // The employee package decides the rest: the tag it names, the tarballs it
     // declares, and whether the release has an update feed at all.
     const employee = await take(EMPLOYEE_PACKAGE_ZIP, employeeArchive);
+    const employeeSource = source.sourceAssetId === undefined ? undefined : {
+      archiveSha256: employee.sha256,
+      releaseId: source.releaseId,
+      sourceAssetId: source.sourceAssetId,
+    };
     let entries;
     try {
       entries = readZipEntries(employeeArchive ?? readFileSync(employee.path), { withContent: true });
@@ -489,6 +499,20 @@ export async function buildSitePackage(input) {
       if (receipt.clientSecretEmbedded === true) {
         fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
       }
+      if (employeeSource !== undefined) {
+        const stagedSource = receipt.employeeSource;
+        if (stagedSource?.archiveSha256 !== employeeSource.archiveSha256
+          || stagedSource.releaseId !== employeeSource.releaseId
+          || stagedSource.sourceAssetId !== employeeSource.sourceAssetId) {
+          fail('ASSET_MISMATCH', `${receiptName} does not match the employee source used for the site package`);
+        }
+        if (role === 'exe') {
+          const blockmap = assets.get('blockmap');
+          if (receipt.blockmap?.fileName !== blockmap.name || receipt.blockmap.bytes !== blockmap.bytes || receipt.blockmap.sha256 !== blockmap.sha256) {
+            fail('ASSET_MISMATCH', `${receiptName} does not match ${blockmap.name} on the release`);
+          }
+        }
+      }
     }
     // A terminal that installs only the plugin takes the tarball from the release, not from the package: it must be
     // the very tarball the package holds, never a rebuild of the same version (the same version, other bytes).
@@ -564,6 +588,7 @@ export async function buildSitePackage(input) {
       version,
       channel,
       releaseId: source.releaseId,
+      ...(employeeSource === undefined ? {} : { employeeSource }),
       archive: { name: archiveName, bytes: published.bytes, sha256: published.sha256 },
       files: [...files.values()].map(({ path, bytes, sha256: digest }) => ({ path, bytes, sha256: digest })),
     };
