@@ -702,3 +702,43 @@ test('management routes use scoped connection and callback origin from injected 
   assert.equal(JSON.parse(body).state, 'signed-out');
   await dispose();
 });
+
+test('service.updateModelOptions forwards (options, settings, extra) 3-arg contract to managed model runtime', async () => {
+  const credentials = new MemoryCredentials();
+  await createGrantStore(credentials).write({
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: 'https://iam.corp.example', subject: 'E1001', clientId: 'dsh-desktop',
+    refreshToken: 'refresh-old', accessToken: 'access-old',
+    accessExpiresAt: '2030-01-01T00:05:00.000Z', obtainedAt: '2030-01-01T00:00:00.000Z',
+    scope: 'openid',
+  });
+  seedGateway(credentials, {
+    value: `uag-${'7'.repeat(32)}`,
+    ownerSubject: 'E1001',
+    enteredAt: '2030-01-01T00:00:00.000Z',
+  });
+  const calls = [];
+  const runtime = {
+    getView: () => ({ managed: true, configured: true, state: 'ready', models: [] }),
+    async updateModelOptions(nextOptions, settings, extra) {
+      calls.push({
+        nextOptions,
+        hasSettingsContract: typeof settings?.assertCurrent === 'function' && typeof settings?.verify === 'function',
+        extra,
+      });
+      return { persisted: true };
+    },
+  };
+  const service = createIamService({ ...configured, gatewayResource: '' }, {
+    credentials,
+    getManagedModelRuntime: () => runtime,
+    now: () => Date.parse('2030-01-01T00:00:00.000Z'),
+  });
+  await service.hydrate();
+  const res = await service.updateModelOptions(undefined, { defaultModelId: 'model-b' });
+  assert.deepEqual(res, { persisted: true });
+  assert.deepEqual(calls, [{
+    nextOptions: undefined,
+    hasSettingsContract: true,
+    extra: { defaultModelId: 'model-b' },
+  }]);
+});

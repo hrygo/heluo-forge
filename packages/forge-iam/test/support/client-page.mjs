@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 
 // Mount several registered slots in the same module factory, as one browser
 // page does. Each component has its own hook cells and cleanup lifecycle.
-export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
+export async function mountPage(fetch, { eventSource, now = Date.now(), navigator, trackEffectDeps = false } = {}) {
   const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
   const components = new Map();
   const instances = new Map();
@@ -22,6 +22,11 @@ export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
     getItem: (key) => persisted.get(key) ?? null,
     setItem: (key, value) => persisted.set(key, String(value)),
     removeItem: (key) => persisted.delete(key),
+  };
+  const depsChanged = (prev, next) => {
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return true;
+    for (let i = 0; i < prev.length; i += 1) if (!Object.is(prev[i], next[i])) return true;
+    return false;
   };
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
@@ -41,10 +46,18 @@ export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
       return instance.cells[index];
     },
     useCallback(fn) { current.cursor++; return fn; },
-    useEffect(fn) {
+    useEffect(fn, deps) {
       const instance = current;
       const index = instance.cursor++;
-      if (!(index in instance.cells)) { instance.cells[index] = true; instance.effects.push(fn); }
+      if (!trackEffectDeps) {
+        if (!(index in instance.cells)) { instance.cells[index] = true; instance.effects.push({ index, fn }); }
+        return;
+      }
+      const prev = instance.cells[index];
+      if (!prev || deps === undefined || depsChanged(prev.deps, deps)) {
+        instance.cells[index] = { deps, cleanup: prev?.cleanup ?? null };
+        instance.effects.push({ index, fn });
+      }
     },
   };
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
@@ -57,25 +70,44 @@ export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
       } });
     } },
     localStorage, EventSource: eventSource, AbortSignal: globalThis.AbortSignal,
-    location: { assign() {} }, open: () => null,
+    location: { assign() {} }, open: () => null, navigator,
   });
   class PageDate extends Date {
     static now() { return wall; }
   }
   runInNewContext(source, {
-    window, document, fetch, AbortController, Date: PageDate, performance: { now: () => clock },
+    window, document, fetch, navigator, AbortController, Date: PageDate, performance: { now: () => clock },
     setTimeout: (fn, delay = 0) => { const id = ++nextTimer; timeouts.set(id, { fn, at: clock + delay }); return id; },
     clearTimeout: (id) => timeouts.delete(id),
     setInterval: (fn) => { const id = ++nextTimer; intervals.set(id, fn); return id; },
     clearInterval: (id) => intervals.delete(id),
   });
+  const flushEffects = (instance) => {
+    for (const effect of instance.effects.splice(0)) {
+      if (trackEffectDeps && typeof instance.cells[effect.index]?.cleanup === 'function') {
+        const oldCleanup = instance.cells[effect.index].cleanup;
+        const pos = instance.cleanups.indexOf(oldCleanup);
+        if (pos >= 0) instance.cleanups.splice(pos, 1);
+        oldCleanup();
+        instance.cells[effect.index].cleanup = null;
+      }
+      const cleanup = effect.fn();
+      if (typeof cleanup === 'function') {
+        instance.cleanups.push(cleanup);
+        if (trackEffectDeps && instance.cells[effect.index]) instance.cells[effect.index].cleanup = cleanup;
+      }
+    }
+  };
   const render = (id) => {
     const instance = instances.get(id);
     assert.ok(instance, `component not mounted: ${id}`);
     instance.cursor = 0;
     current = instance;
-    try { return instance.component(instance.props); }
+    let tree;
+    try { tree = instance.component(instance.props); }
     finally { current = null; }
+    if (trackEffectDeps) flushEffects(instance);
+    return tree;
   };
   const mount = (id, props = {}) => {
     assert.ok(!instances.has(id));
@@ -84,10 +116,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
     const instance = { component, props, cells: [], effects: [], cleanups: [], cursor: 0, closed: false, lateUpdates: 0 };
     instances.set(id, instance);
     render(id);
-    for (const effect of instance.effects.splice(0)) {
-      const cleanup = effect();
-      if (typeof cleanup === 'function') instance.cleanups.push(cleanup);
-    }
+    if (!trackEffectDeps) flushEffects(instance);
   };
   const unmount = (id) => {
     const instance = instances.get(id);
@@ -107,6 +136,11 @@ export async function mountPage(fetch, { eventSource, now = Date.now() } = {}) {
       for (const [id, timer] of timeouts) if (timer.at <= clock) { timeouts.delete(id); timer.fn(); }
     },
     focus() { window.dispatchEvent(new Event('focus')); },
+    keyDown(props = {}) {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), props);
+      window.dispatchEvent(event);
+      return event;
+    },
     visibility(state) {
       document.visibilityState = state;
       document.dispatchEvent(new Event('visibilitychange'));

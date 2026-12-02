@@ -130,3 +130,189 @@ test('onboarding clears stale authorization link on timeout and returns from ste
   assert.match(panel.text(panel.render()), /步骤 1 \/ 3/);
   assert.match(panel.text(panel.render()), /登录状态已变化，请重新登录企业账号/);
 });
+
+test('half-completed state (signed in without gateway credential) auto-resumes at step 2', async (t) => {
+  const halfDone = {
+    state: 'ready',
+    principal: 'person-alice',
+    gatewayCredential: { state: 'unconfigured', baseURL: 'https://gw.corp.example/v1', addressAuthoritative: true },
+  };
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(halfDone);
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  const tree = panel.render();
+  assert.match(panel.text(tree), /欢迎来到河洛/);
+  assert.match(panel.text(tree), /步骤 2 \/ 3/);
+  assert.match(panel.text(tree), /启用 AI 服务/);
+  // Authoritative gateway address renders read-only without an editable URL input (issue #226).
+  assert.equal(nodes(tree).find((node) => node.props?.['aria-label'] === '网关地址'), undefined);
+  assert.match(panel.text(tree), /由企业配置统一下发，此处不可修改/);
+  // Password visibility toggle switches input type between password and text.
+  const keyInputBefore = nodes(tree).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+  assert.equal(keyInputBefore.props.type, 'password');
+  const toggleBtn = nodes(tree).find((node) => node.props?.['aria-label'] === '显示个人访问凭证');
+  assert.ok(toggleBtn);
+  toggleBtn.props.onClick();
+  const keyInputAfter = nodes(panel.render()).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+  assert.equal(keyInputAfter.props.type, 'text');
+});
+
+test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 after dismissal', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const halfDone = {
+    state: 'ready',
+    principal: 'person-bob',
+    gatewayCredential: { state: 'unconfigured', baseURL: 'https://gw.corp.example/v1' },
+  };
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(halfDone);
+    if (path === '/api/forge-iam/cancel') return Response.json({ view: halfDone });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  page.mount('forge-iam-onboarding');
+  page.mount('forge-iam-banner');
+  await page.settled();
+
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const findBtn = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
+
+  // Dismiss onboarding via 稍后配置 -> 完成 (records skipped marker and closes).
+  findBtn('forge-iam-onboarding', '稍后配置').props.onClick();
+  await findBtn('forge-iam-onboarding', '完成').props.onClick();
+  assert.equal(page.render('forge-iam-onboarding'), null);
+
+  // Reopen from SignedOutBanner 「继续配置」.
+  const resumeBtn = findBtn('forge-iam-banner', '继续配置');
+  assert.ok(resumeBtn, 'SignedOutBanner should expose 继续配置 recall button');
+  resumeBtn.props.onClick();
+  const reopened = page.render('forge-iam-onboarding');
+  assert.ok(reopened, 'Onboarding should reopen');
+  assert.match(text(reopened), /步骤 2 \/ 3/);
+  assert.match(text(reopened), /启用 AI 服务/);
+  assert.equal(findBtn('forge-iam-onboarding', '保存并继续').props.disabled, false);
+});
+
+test('step 3 selects default model via PUT /api/forge-iam/models and copies first-win prompts safely', async (t) => {
+  const modelPuts = [];
+  const copied = [];
+  let failClipboard = false;
+  const modelsView = {
+    state: 'ready',
+    principal: 'person-carol',
+    gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
+    modelAccess: {
+      state: 'ready',
+      configured: true,
+      defaultModelId: 'model-a',
+      modelOptions: { 'model-a': { maxTokens: 4096 }, 'model-b': {} },
+      models: [
+        { id: 'model-a', name: 'Model A', streaming: true, isDefault: true },
+        { id: 'model-b', name: 'Model B', streaming: true, isDefault: false },
+        { id: 'model-nostream', name: 'No Stream', streaming: false, isDefault: false },
+      ],
+    },
+  };
+  const panel = await mountPanel(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') return Response.json({ view: modelsView });
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      const body = JSON.parse(init.body);
+      modelPuts.push(body);
+      return Response.json({
+        persisted: true,
+        view: {
+          ...modelsView,
+          modelAccess: {
+            ...modelsView.modelAccess,
+            defaultModelId: body.defaultModelId,
+            models: modelsView.modelAccess.models.map((m) => ({ ...m, isDefault: m.id === body.defaultModelId })),
+          },
+        },
+      });
+    }
+    throw new Error(`unexpected request: ${path}`);
+  }, {
+    componentId: 'forge-iam-onboarding',
+    navigator: {
+      clipboard: {
+        writeText: async (text) => {
+          if (failClipboard) throw new Error('clipboard denied');
+          copied.push(text);
+        },
+      },
+    },
+  });
+  t.after(() => panel.close());
+
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  const tree = panel.render();
+  assert.match(panel.text(tree), /步骤 3 \/ 3/);
+  assert.match(panel.text(tree), /开始使用河洛/);
+
+  // Non-streamable model card is disabled.
+  const noStreamBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('No Stream'));
+  assert.equal(noStreamBtn.props.disabled, true);
+
+  // Clicking Model B switches defaultModelId while preserving existing modelOptions.
+  const modelBBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
+  await modelBBtn.props.onClick();
+  assert.equal(modelPuts.length, 1);
+  assert.equal(modelPuts[0].defaultModelId, 'model-b');
+  assert.deepEqual(modelPuts[0].options, { 'model-a': { maxTokens: 4096 }, 'model-b': {} });
+  const afterSwitch = panel.render();
+  const modelBChecked = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
+  assert.equal(modelBChecked.props['aria-checked'], true);
+
+  // First-win prompt card copies to clipboard and falls back gracefully on error.
+  const promptBtn = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('梳理当前仓库结构'));
+  await promptBtn.props.onClick();
+  assert.equal(copied.length, 1);
+  assert.match(panel.text(panel.render()), /已复制/);
+
+  failClipboard = true;
+  const officeBtn = nodes(panel.render()).find((n) => n.type === 'button' && panel.text(n).includes('汇总本周重要邮件'));
+  await officeBtn.props.onClick();
+  assert.match(panel.text(panel.render()), /复制失败，请手动选中上方场景文案复制/);
+});
+
+test('Enter shortcut submits current keyValue without stale closure and ignores Chinese IME composition', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const writes = [];
+  const halfDone = {
+    state: 'ready',
+    principal: 'person-dave',
+    gatewayCredential: { state: 'unconfigured', baseURL: 'https://gw.corp.example/v1' },
+  };
+  const page = await mountPage(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(halfDone);
+    if (path === '/api/forge-iam/credential') {
+      writes.push(JSON.parse(init.body));
+      return Response.json({ view: { ...halfDone, gatewayCredential: { state: 'configured', matchesAccount: true } } });
+    }
+    if (path === '/api/forge-iam/models') return Response.json({ view: { ...halfDone, gatewayCredential: { state: 'configured', matchesAccount: true } } });
+    throw new Error(`unexpected request: ${path}`);
+  }, { trackEffectDeps: true });
+  t.after(() => page.close());
+  page.mount('forge-iam-onboarding');
+  await page.settled();
+
+  const tree = page.render('forge-iam-onboarding');
+  const keyInput = nodes(tree).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+  keyInput.props.onChange({ target: { value: 'uag-enter-shortcut-test-key' } });
+  page.render('forge-iam-onboarding');
+
+  // Chinese IME composition Enter events must be ignored.
+  page.keyDown({ key: 'Enter', isComposing: true });
+  page.keyDown({ key: 'Enter', keyCode: 229 });
+  await page.settled();
+  assert.equal(writes.length, 0);
+
+  // Regular Enter submits the latest keyValue (no stale closure).
+  page.keyDown({ key: 'Enter', isComposing: false, keyCode: 13 });
+  await page.settled();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].key, 'uag-enter-shortcut-test-key');
+});
