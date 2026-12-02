@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
 import { appendDiagnostic, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
@@ -16,11 +19,23 @@ import { classifyTarget, permissionAllowed } from './navigation.mjs';
 import {
   chromeInjectionCss,
   contentBounds,
+  themeBackgroundColor,
   titleBarOverlayOptions,
   windowChrome,
 } from './window-chrome.mjs';
 
 const TITLE = '河洛';
+
+// Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
+// STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.
+const RETRYABLE_WORKSPACE_CODES = new Set([
+  'START_TIMEOUT',
+  'EXITED_BEFORE_READY',
+  'PORT_CONFLICT',
+  'SPAWN_FAILED',
+  'LAUNCH_URL_INVALID',
+  'LAUNCH_URL_REJECTED',
+]);
 
 // What the user can do about each failure. The code is always shown with it,
 // and every code the modules can raise has an entry (asserted by the tests).
@@ -61,30 +76,16 @@ export function guidanceFor(code) {
  * @param {{app: object, BrowserWindow: Function, WebContentsView: Function, ipcMain: object, Tray?: Function,
  *   Menu: object, nativeImage: object, session: object, shell: object, dialog: object}} electron
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
- *   embeddedCommand: string, env: object, exec: Function, loadInstaller: Function,
+ *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function,
  *   createRuntime: Function, spawnProfile: Function, runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, titleBarPage?: string, titleBarPreload?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function}} options
- *   `loadInstaller` returns the installer module of the employee package (its
- *   `runInit` is the entry, its exports the capability list); `pnpmStore` is
- *   asked for the store the bundled pnpm resolves whenever a first run is due.
- *   `statusPage` is the shell's own local setup page: loaded while the first
- *   run is pending or has failed, replaced by the workspace when it succeeds.
- *   `titleBarPage` is the shell's own title bar, loaded into the window itself
- *   on a platform without a system title bar; `titleBarPreload` is the bridge
- *   that page is given, and no other page is.
- *   `preflight` runs before anything else and fails the start by throwing; `failureStopWaitMs`
- *   bounds how long a failure report waits for the service to stop.
- *   `diagnosticLog` is the file the first run and every reported failure are
- *   written to, and whose path the status page shows; `now` supplies the time of an entry.
- *   `scriptExec` is the executor the installer runs the plugin's own CLI with
- *   (the secret provisioning commands); without it the installer uses its terminal form.
- * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string}>}}
+ *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string}} options
+ * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
-  const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, env, exec, loadInstaller, createRuntime, spawnProfile } = options;
+  const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, createRuntime, spawnProfile } = options;
   const context = {
     window: null,
     content: null,
@@ -92,15 +93,20 @@ export function startShell(electron, options) {
     runtime: null,
     quitting: false,
     retrying: false,
+    retryingUpdate: false,
     pendingRetry: false,
     pendingProfileReset: false,
     lastArchivedProfile: null,
+    pendingWorkspaceRetry: false,
     updater: options.updater ?? null,
     updateReady: false,
     updateVersion: null,
     updateForce: false,
     trustedOrigin: null,
     onStatusPage: false,
+    statusStep: null,
+    resolvedEnv: options.env ?? null,
+    envPromise: null,
     chrome: windowChrome({ platform, dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
   };
   const now = options.now ?? (() => new Date());
@@ -108,6 +114,28 @@ export function startShell(electron, options) {
   /** One entry in the log, when there is one; an entry that cannot be written is not a failure of the application. */
   function record(text) {
     return typeof options.diagnosticLog === 'string' && options.diagnosticLog !== '' ? appendDiagnostic(options.diagnosticLog, text) : false;
+  }
+
+  /** Idempotent async environment resolver shared across boot and retry flows. */
+  async function ensureEnv() {
+    if (context.resolvedEnv !== null) return context.resolvedEnv;
+    if (typeof options.resolveEnv !== 'function') {
+      context.resolvedEnv = options.env ?? {};
+      return context.resolvedEnv;
+    }
+    if (context.envPromise === null) {
+      context.envPromise = Promise.resolve()
+        .then(() => options.resolveEnv())
+        .then((resolved) => {
+          context.resolvedEnv = resolved;
+          return resolved;
+        })
+        .catch((error) => {
+          context.envPromise = null;
+          throw error;
+        });
+    }
+    return context.envPromise;
   }
 
   if (app.requestSingleInstanceLock() === false) {
@@ -126,20 +154,75 @@ export function startShell(electron, options) {
     void quit();
   });
 
+  /** Validate that an in-page navigation URL belongs to the shell's own local status page. */
+  function parseStatusPageUrl(rawUrl) {
+    if (typeof options.statusPage !== 'string' || options.statusPage === '') return null;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'file:') return null;
+    try {
+      const expectedPath = resolve(options.statusPage);
+      const expectedUrl = pathToFileURL(expectedPath);
+      const sameUrl = parsed.origin === expectedUrl.origin && parsed.pathname === expectedUrl.pathname;
+      const samePath = resolve(fileURLToPath(parsed)) === expectedPath;
+      if (!sameUrl && !samePath) return null;
+    } catch {
+      return null;
+    }
+    return parsed;
+  }
+
+  function replayStatusStep() {
+    if (!context.onStatusPage || context.statusStep === null || context.quitting) return;
+    void Promise.resolve(
+      context.content?.webContents.executeJavaScript?.(`window.__heluoSetStep?.(${context.statusStep})`),
+    ).catch(() => {});
+  }
+
+  function updateStatusStep(step) {
+    const numeric = Number(step);
+    context.statusStep = Number.isFinite(numeric) ? numeric : null;
+    replayStatusStep();
+  }
+
+  function resolvedProfileDir() {
+    return (context.resolvedEnv === null ? undefined : options.resolveProfileDir?.(context.resolvedEnv)) ?? options.profileDir;
+  }
+
+  function requiresFirstRun() {
+    return firstRunNeeded({
+      markerPath,
+      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
+      profile,
+      dshVersion: options.dshVersion,
+      profileDir: resolvedProfileDir(),
+    });
+  }
+
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
-    // One package, one identity: the first candidate that carries a manifest.
-    // Its digest decides whether the first run is done and is what the record
-    // of the first run carries, so the two can never disagree.
-    const current = identifyEmployeePackage({ candidates: assetsCandidates });
-    // A package whose first run is done is not inspected again: the installer
-    // consumed part of it. Any other package is verified whole, then installed.
-    if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile, dshVersion: options.dshVersion, profileDir: options.profileDir })) return;
+    const resolvedEnv = await ensureEnv();
+    if (context.quitting) return;
+    updateStatusStep(1);
+    // Inspect the entire package only before installation; the installer may
+    // have consumed assets when a successful marker already exists.
+    if (!requiresFirstRun()) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    updateStatusStep(2);
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
     const installer = await loadInstaller(assets.installerPath);
-    if (typeof options.profileDir === 'string' && options.profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
+    if (context.quitting) return;
+    // Resolve pnpm before archiving so quit during that probe leaves the old
+    // profile in place. The installer checks its own capabilities separately.
+    const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
+    if (context.quitting) return;
+    const profileDir = resolvedProfileDir();
+    if (typeof profileDir === 'string' && profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
       const existingMarker = readFirstRunMarker(markerPath);
       if (
         existingMarker !== null
@@ -147,15 +230,12 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== ''
         && existingMarker.dshVersion !== options.dshVersion
       ) {
-        const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+        const archived = archiveIncompatibleProfile({ profileDir, markerPath, now });
         if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
       }
     }
-    // The store the bundled pnpm resolves for the profile, asked of it only
-    // when a first run is actually due. A probe that cannot name one hands
-    // nothing over; the installer then meets a mismatching store reactively.
-    const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
-    const outcome = await initializeProfile({ assets, installer, env, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore });
+    const outcome = await initializeProfile({ assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore });
+    if (context.quitting) return;
     if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
       fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
     }
@@ -164,19 +244,26 @@ export function startShell(electron, options) {
 
   /** The window in front, with the keyboard in the content where the work is, not in the title bar. */
   function present() {
+    if (context.quitting || context.window === null || context.window.isDestroyed?.()) return;
     context.window.show();
     context.content?.webContents.focus();
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query) {
-    if (typeof options.statusPage !== 'string' || context.window === null) return;
+    if (typeof options.statusPage !== 'string' || context.window === null || context.quitting) return;
+    context.trustedOrigin = null;
     context.onStatusPage = true;
+    context.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
-    context.content.webContents.loadFile(options.statusPage, { query }).then(
-      () => present(),
+    const nextQuery = { platform, ...query };
+    context.content.webContents.loadFile(options.statusPage, { query: nextQuery }).then(
+      () => {
+        replayStatusStep();
+        present();
+      },
       () => present(),
     );
   }
@@ -199,12 +286,33 @@ export function startShell(electron, options) {
     record(context.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
       : failureRecord({ at: now(), code, message: error?.message, service: context.runtime.snapshot() }));
-    showStatus(statusQuery({ state: 'failed', code, verdict, fallback: guidanceFor(code), log: options.diagnosticLog }));
+    showStatus({
+      ...statusQuery({ state: 'failed', code, verdict, fallback: guidanceFor(code), log: options.diagnosticLog }),
+      ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
+    });
     return code;
   }
 
+  /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
+  async function stopRuntimeBounded() {
+    if (context.runtime === null) return true;
+    let timer;
+    const wait = new Promise((resolveWait) => {
+      timer = setTimeout(() => resolveWait(false), options.failureStopWaitMs ?? 5_000);
+      timer.unref?.();
+    });
+    const stopped = await Promise.race([
+      context.runtime.stop().then(() => true, () => false),
+      wait,
+    ]);
+    clearTimeout(timer);
+    return stopped;
+  }
+
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
-  async function startWorkspace() {
+  async function startWorkspace({ advanceStep = false } = {}) {
+    await ensureEnv();
+    if (context.quitting) return { started: false, code: 'STOPPED' };
     if (context.updater === null && typeof options.resolveUpdater === 'function') {
       // Optional update discovery must never block an already-initialized workspace if assets are absent or invalid.
       try {
@@ -213,42 +321,74 @@ export function startShell(electron, options) {
       } catch {
         context.updater = null;
       }
+      if (context.quitting) return { started: false, code: 'STOPPED' };
     }
     const checked = await checkBeforeWorkspace();
+    if (context.quitting) return { started: false, code: 'STOPPED' };
     if (checked?.status === 'available' && checked.available?.force === true) {
       void stageDownloadedUpdate();
       return null;
     }
+    if (advanceStep) updateStatusStep(3);
 
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
-    const launch = await context.runtime.start();
-    pruneManagedBackups({ profileDir: options.profileDir, keepPath: context.lastArchivedProfile });
-    context.lastArchivedProfile = null;
-    if (typeof options.dshVersion === 'string' && options.dshVersion !== '') {
-      const marker = readFirstRunMarker(markerPath);
-      if (marker !== null && (typeof marker.dshVersion !== 'string' || marker.dshVersion === '')) {
-        try {
-          writeFirstRunMarker(markerPath, { manifestDigest: marker.manifestDigest, profile: marker.profile, dshVersion: options.dshVersion });
-        } catch {
-          // Best-effort backfill of dshVersion on a legacy compatible marker.
-        }
+    let launch;
+    try {
+      launch = await context.runtime.start();
+    } catch (error) {
+      if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+      const stopped = await stopRuntimeBounded();
+      if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+      const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
+      const needsProfileReset = code === 'PROFILE_INCOMPATIBLE';
+      if (stopped && (needsProfileReset || RETRYABLE_WORKSPACE_CODES.has(code))) {
+        // Capture runtime.snapshot() in showFailure BEFORE clearing context.runtime.
+        showFailure(error);
+        context.runtime = null;
+        context.pendingProfileReset = needsProfileReset;
+        context.pendingWorkspaceRetry = !needsProfileReset;
+        createTray();
+        return { started: false, code, retryable: true };
       }
+      throw error;
+    }
+    if (context.quitting) {
+      await stopRuntimeBounded();
+      return { started: false, code: 'STOPPED' };
     }
     context.trustedOrigin = launch.origin;
     context.onStatusPage = false;
+    context.statusStep = null;
+    context.pendingWorkspaceRetry = false;
+    context.pendingProfileReset = false;
     if (platform === 'win32' && context.window !== null) {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
     createTray();
     context.content.webContents.loadURL(launch.href).then(
       () => {
+        if (context.quitting) return;
+        confirmProfileStart();
         present();
         if (checked?.status === 'available') void stageDownloadedUpdate();
       },
       // A page that cannot be loaded means the service is gone: that is a startup failure, not a quit.
-      () => void report({ code: context.runtime.snapshot().failure?.code ?? 'EXITED' }),
+      () => void report({ code: context.runtime?.snapshot().failure?.code ?? 'EXITED' }),
     );
     return launch;
+  }
+
+  function confirmProfileStart() {
+    pruneManagedBackups({ profileDir: resolvedProfileDir(), keepPath: context.lastArchivedProfile });
+    context.lastArchivedProfile = null;
+    if (typeof options.dshVersion !== 'string' || options.dshVersion === '') return;
+    const marker = readFirstRunMarker(markerPath);
+    if (marker === null || (typeof marker.dshVersion === 'string' && marker.dshVersion !== '')) return;
+    try {
+      writeFirstRunMarker(markerPath, { manifestDigest: marker.manifestDigest, profile: marker.profile, dshVersion: options.dshVersion });
+    } catch {
+      // A legacy compatible marker can be backfilled on a subsequent startup.
+    }
   }
 
   async function checkBeforeWorkspace() {
@@ -264,8 +404,9 @@ export function startShell(electron, options) {
       showStatus({
         state: 'failed',
         code: 'UPDATE_REQUIRED',
+        retryable: '0',
         reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
-        remedy: '下载完成后请点击托盘菜单「安装更新」继续使用',
+        remedy: '下载完成后请点击页面「安装更新并重启」或托盘菜单「安装更新」继续使用',
       });
     }
     return checked;
@@ -282,8 +423,9 @@ export function startShell(electron, options) {
         showStatus({
           state: 'failed',
           code: 'UPDATE_REQUIRED',
+          action: 'retry-update',
           reason: `强制更新 ${context.updateVersion ?? ''} 下载失败（${ready.error?.code ?? 'UNKNOWN'}）`,
-          remedy: '请检查内网连接后点击托盘菜单「重试下载更新」',
+          remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
         });
       }
       return;
@@ -294,15 +436,48 @@ export function startShell(electron, options) {
       showStatus({
         state: 'failed',
         code: 'UPDATE_REQUIRED',
+        action: 'apply-update',
         reason: `当前版本过低，请安装更新 ${context.updateVersion ?? ''} 后继续使用`,
-        remedy: '点击托盘菜单「安装更新」完成更新',
+        remedy: '点击「安装更新并重启」或托盘菜单「安装更新」完成更新',
       });
     }
   }
 
   async function retryUpdateCheckAndDownload() {
-    const checked = await checkBeforeWorkspace();
-    if (checked?.status === 'available') await stageDownloadedUpdate();
+    if (context.retryingUpdate || context.quitting) return;
+    context.retryingUpdate = true;
+    try {
+      const checked = await checkBeforeWorkspace();
+      if (context.quitting) return;
+      if (checked?.status === 'available' && checked.available?.force === true) {
+        await stageDownloadedUpdate();
+        return;
+      }
+      if (checked?.status === 'error') {
+        showStatus({
+          state: 'failed',
+          code: 'UPDATE_REQUIRED',
+          action: 'retry-update',
+          reason: `检查更新失败（${checked.error?.code ?? 'UNKNOWN'}）`,
+          remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
+        });
+        return;
+      }
+      // Forced update no longer required (idle / up-to-date / non-force): enter workspace directly.
+      context.updateForce = false;
+      createTray();
+      if (context.runtime === null) {
+        showStatus({ state: 'starting' });
+        const result = await startWorkspace();
+        if (result && result.started === false && !result.retryable && result.code !== 'STOPPED' && result.code !== 'UPDATE_REQUIRED') {
+          await report({ code: result.code });
+        }
+      }
+    } catch (error) {
+      if (!context.quitting) await report(error);
+    } finally {
+      context.retryingUpdate = false;
+    }
   }
 
   async function applyPendingUpdate() {
@@ -321,23 +496,20 @@ export function startShell(electron, options) {
       showStatus({
         state: 'failed',
         code: 'UPDATE_APPLY_FAILED',
+        action: 'apply-update',
         reason: `启动安装器失败：${error?.message ?? 'unknown'}`,
-        remedy: '请从托盘菜单重试「安装更新」或联系管理员',
+        remedy: '请点击「安装更新并重启」或从托盘菜单重试，仍然失败时请联系管理员',
       });
     }
   }
 
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
-    if (context.retrying || context.quitting) return;
-    if (context.runtime !== null) {
-      await context.runtime.stop().catch(() => {});
-      context.runtime = null;
-    }
+    if (!context.pendingProfileReset || context.retrying || context.quitting || context.runtime !== null) return;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
       locateEnterpriseAssets({ candidates: assetsCandidates });
-      const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+      const archived = archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
       if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
     } catch (error) {
       context.pendingProfileReset = true;
@@ -349,27 +521,47 @@ export function startShell(electron, options) {
     await retryFirstRun();
   }
 
-  /** Tray-driven retry: the same idempotent first run, then the normal start. */
+  /** Tray or in-page retry: the same idempotent first run, then the normal start. */
   async function retryFirstRun() {
     if (context.retrying || context.runtime !== null || context.quitting) return;
     context.retrying = true;
     context.pendingRetry = false;
     context.pendingProfileReset = false;
     createTray();
-    showStatus({ state: 'initializing' });
+    showStatus({ state: 'initializing', step: '1' });
     try {
+      await ensureEnv();
+      if (context.quitting) return;
       await performFirstRun();
-      await startWorkspace();
+      if (context.quitting) return;
+      await startWorkspace({ advanceStep: true });
     } catch (error) {
-      if (error?.code === 'PROFILE_INCOMPATIBLE') {
-        context.pendingProfileReset = true;
-        context.pendingRetry = false;
-      } else {
-        context.pendingRetry = true;
+      if (context.quitting) return;
+      if (context.runtime !== null) {
+        await report(error);
+        return;
       }
+      context.pendingRetry = true;
       createTray();
       showFailure(error);
-      if (error?.code === 'PROFILE_INCOMPATIBLE') context.runtime = null;
+    } finally {
+      context.retrying = false;
+    }
+  }
+
+  /** Tray or in-page retry for recoverable non-first-run workspace startup failures. */
+  async function retryWorkspaceStart() {
+    if (context.retrying || context.runtime !== null || context.quitting) return;
+    context.retrying = true;
+    context.pendingWorkspaceRetry = false;
+    createTray();
+    showStatus({ state: 'starting' });
+    try {
+      await ensureEnv();
+      if (context.quitting) return;
+      await startWorkspace({ advanceStep: false });
+    } catch (error) {
+      if (!context.quitting) await report(error);
     } finally {
       context.retrying = false;
     }
@@ -379,35 +571,31 @@ export function startShell(electron, options) {
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
-    const needed = firstRunNeeded({
-      markerPath,
-      manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
-      profile,
-      dshVersion: options.dshVersion,
-      profileDir: options.profileDir,
-    });
+    let needed = requiresFirstRun();
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     openWindow();
     createTray();
+    showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
     try {
-      if (needed) {
-        showStatus({ state: 'initializing' });
-        await performFirstRun();
+      await ensureEnv();
+      if (context.quitting) return { started: false, code: 'STOPPED' };
+      const resolvedNeeded = requiresFirstRun();
+      if (resolvedNeeded !== needed) {
+        needed = resolvedNeeded;
+        showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
       }
-      const launch = await startWorkspace();
+      if (needed) {
+        await performFirstRun();
+        if (context.quitting) return { started: false, code: 'STOPPED' };
+      }
+      const launch = await startWorkspace({ advanceStep: needed });
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
+      if (launch.started === false) return launch;
       return { started: true, origin: launch.origin };
     } catch (error) {
-      if (error?.code === 'PROFILE_INCOMPATIBLE') {
-        context.pendingProfileReset = true;
-        context.pendingRetry = false;
-        createTray();
-        const code = showFailure(error);
-        context.runtime = null;
-        return { started: false, code, retryable: true };
-      }
-      if (!needed) throw error;
+      if (context.quitting) return { started: false, code: 'STOPPED' };
+      if (!needed || context.runtime !== null) throw error;
       // The enterprise setup is incomplete, not broken: the window stays on the
       // status page and the tray offers an idempotent retry.
       context.pendingRetry = true;
@@ -425,13 +613,7 @@ export function startShell(electron, options) {
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
     if (context.runtime !== null) {
-      let timer;
-      const wait = new Promise((resolve) => {
-        timer = setTimeout(resolve, options.failureStopWaitMs ?? 5_000);
-        timer.unref?.();
-      });
-      await Promise.race([context.runtime.stop(), wait]);
-      clearTimeout(timer);
+      await stopRuntimeBounded();
     }
     try {
       await electron.dialog.showMessageBox({
@@ -470,6 +652,7 @@ export function startShell(electron, options) {
     // Everything the user works in — the status page, the workspace — is this
     // view. It gets nothing from the shell: no Node, no preload, an isolated context.
     const content = new electron.WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });
+    content.setBackgroundColor?.(chrome.window.backgroundColor);
     context.content = content;
     window.contentView.addChildView(content);
     layoutContent();
@@ -478,14 +661,38 @@ export function startShell(electron, options) {
       content.webContents.on('did-finish-load', () => {
         void Promise.resolve(content.webContents.insertCSS?.(css)).catch(() => {});
       });
-      if (platform === 'win32' && typeof electron.nativeTheme?.on === 'function') {
-        electron.nativeTheme.on('updated', () => {
-          if (window.isDestroyed()) return;
-          const dark = Boolean(electron.nativeTheme.shouldUseDarkColors);
-          window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
-        });
-      }
     }
+    if (typeof electron.nativeTheme?.on === 'function') {
+      electron.nativeTheme.on('updated', () => {
+        if (window.isDestroyed()) return;
+        const dark = Boolean(electron.nativeTheme.shouldUseDarkColors);
+        const nextBg = themeBackgroundColor({ dark });
+        window.setBackgroundColor?.(nextBg);
+        content.setBackgroundColor?.(nextBg);
+        if (platform === 'win32') {
+          window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
+        }
+      });
+    }
+    // Zero-preload local status-page self-heal signals: only accepted while on the shell's own local status file.
+    content.webContents.on('did-navigate-in-page', (_event, url) => {
+      if (!context.onStatusPage || context.quitting) return;
+      const parsed = parseStatusPageUrl(url);
+      if (parsed === null) return;
+      if (parsed.hash === '#heluo-retry') {
+        if (context.pendingRetry) {
+          void retryFirstRun();
+        } else if (context.pendingWorkspaceRetry) {
+          void retryWorkspaceStart();
+        } else if (context.updateForce && !context.updateReady) {
+          void retryUpdateCheckAndDownload();
+        }
+      } else if (parsed.hash === '#heluo-apply-update') {
+        if (context.updateReady === true) {
+          void applyPendingUpdate();
+        }
+      }
+    });
     const stay = (event) => event.preventDefault();
     window.webContents.on('will-navigate', stay);
     window.webContents.on('will-redirect', stay);
@@ -537,12 +744,13 @@ export function startShell(electron, options) {
     return window;
   }
 
-  /** The tray follows the shell's state: a pending setup adds the retry entry. */
+  /** The tray follows the shell's state: a pending setup or workspace retry adds the matching entry. */
   function createTray() {
     const template = [
       { label: '显示窗口', click: reveal },
       ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
-      ...(context.pendingRetry && !context.pendingProfileReset ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
+      ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
+      ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
       ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
       ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
