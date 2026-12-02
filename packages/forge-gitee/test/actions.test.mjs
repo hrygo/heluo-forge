@@ -489,7 +489,7 @@ test('AC-16 退出码 0 不算成功：输出里既没有引用也没有编号 �
   assert.equal(body.next_action, 'verify-remote-state');
   assert.equal(body.readback.ok, false);
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.read, 3, '只做有界清单回读，不读任何对象');
+  assert.equal(harness.counters.read, 4, '一次写前快照 + 三次有界清单回读，不读任何对象');
   assert.equal(harness.session.lookup(body.idempotency_key)?.status, 'unknown');
 });
 
@@ -506,18 +506,23 @@ test('输出没有链接但有编号时按编号回读（issue #599）', async (
 test('PR 创建输出没有引用时按标题+源分支在清单里回读（issue #599）', async () => {
   const harness = createHarness({
     invoke: createdStdout('prCreate', () => 'pull request created'),
-    read: ({ action }) => {
-      if (action === 'gitee.pr.list') {
-        return {
-          kind: 'list',
-          items: [
-            { iid: 9, title: '别的 PR', source_branch: 'feat/other', created_at: new Date().toISOString() },
-            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: new Date().toISOString() },
-          ],
-        };
-      }
-      return { object: { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
-    },
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.pr.list') {
+          lists += 1;
+          // 写前快照为空；写后新 PR 才出现在清单里。
+          return {
+            kind: 'list',
+            items: lists === 1 ? [] : [
+              { iid: 9, title: '别的 PR', source_branch: 'feat/other' },
+              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head },
+            ],
+          };
+        }
+        return { object: { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
+      };
+    })(),
   });
   harness.service.sleep = async () => {};
   const body = await runTool(harness.service, 'forge_gitee_pr_write', PR_CREATE);
@@ -572,13 +577,13 @@ test('AC-16 done = 写入成功 + 回读一致：标题对上才算做到，证�
   assert.equal(body.readback.via, 'gitee.issue.read');
   assert.equal(body.readback.state, 'open', 'opened 归一到既有词表');
   assert.equal(body.readback.comments, null, 'Issue 载荷没有已声明的评论计数：摘要不为它编数');
-  assert.equal(body.remote_calls, 2, '一次写 + 一次回读');
+  assert.equal(body.remote_calls, 3, '一次写 + 一次写前快照 + 一次回读');
   assert.equal(body.evidence.provider, 'gitee');
   assert.equal(body.evidence.command, 'issueCreate');
   assert.equal(body.evidence.sourceType, 'gitee-cli');
   assert.equal(body.evidence.target, 'acme/repo#12');
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.read, 1);
+  assert.equal(harness.counters.read, 2, '写前快照 + 回读');
 });
 
 test('AC-16 回读不一致 → unknown，绝不因为"退出码 0"记成功；台账记 unknown 挡住重放', async () => {
@@ -710,14 +715,15 @@ test('AC-16 超时 → unknown 且不再回读（可能已落地），第二次�
   assert.equal(first.status, 'unknown');
   assert.equal(first.reason, ACTION_REASONS.COMMAND_TIMEOUT);
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.read, 0);
+  assert.equal(harness.counters.read, 1, '写入超时前只做了写前快照，超时后不再回读');
 
   const second = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
   assert.equal(second.status, 'unknown');
   assert.equal(second.replay_blocked, true);
   assert.equal(second.remote_calls, 0);
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.execFile, 1);
+  // 首次 = 写前快照 1 次 + 写入 1 次；第二次被台账挡住，零子进程。
+  assert.equal(harness.counters.execFile, 2);
 });
 
 test('AC-16 命令没启动 → failed（确定未生效）且不写台账，同一个键可以正常重试', async () => {
@@ -756,8 +762,8 @@ test('AC-16 幂等命中：同一变更同一对象第二次调用 reused=true �
   assert.equal(second.object_ref, 'acme/repo#12');
   assert.equal(second.idempotency_key, first.idempotency_key);
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.read, 1);
-  assert.equal(harness.counters.execFile, 2, '首次调用 = 一次写 + 一次回读，两次都是同一条 CLI 出口');
+  assert.equal(harness.counters.read, 2, '首次调用 = 写前快照 + 回读');
+  assert.equal(harness.counters.execFile, 3, '首次调用 = 一次写 + 一次快照 + 一次回读，都走同一条 CLI 出口');
 });
 
 test('AC-16 预检未过（缺凭据/持久令牌）→ failed 而不是 denied，零子进程', async () => {
@@ -1309,18 +1315,22 @@ test('清单里出现多个同标题候选时不猜，保持 READBACK_PENDING（
   const now = new Date().toISOString();
   const harness = createHarness({
     invoke: createdStdout('prCreate', () => 'pull request created'),
-    read: ({ action }) => {
-      if (action === 'gitee.pr.list') {
-        return {
-          kind: 'list',
-          items: [
-            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
-            { iid: 5, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
-          ],
-        };
-      }
-      return { object: {}, source_revision: 'r1' };
-    },
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.pr.list') {
+          lists += 1;
+          return {
+            kind: 'list',
+            items: lists === 1 ? [] : [
+              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
+              { iid: 5, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
+            ],
+          };
+        }
+        return { object: {}, source_revision: 'r1' };
+      };
+    })(),
   });
   const body = await runTool(harness.service, 'forge_gitee_pr_write', PR_CREATE);
   assert.equal(body.status, 'unknown');
@@ -1331,18 +1341,25 @@ test('Issue 创建输出没有编号时按清单唯一新对象回读（issue #5
   const now = new Date().toISOString();
   const harness = createHarness({
     invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
-    read: ({ action }) => {
-      if (action === 'gitee.issue.list') {
-        return {
-          kind: 'list',
-          items: [
-            { id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' },
-            { id: 12, title: ISSUE_CREATE.title, updated_at: now },
-          ],
-        };
-      }
-      return { object: { id: 12, title: ISSUE_CREATE.title, state: 'opened' }, source_revision: 'r1' };
-    },
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.issue.list') {
+          lists += 1;
+          // 写前快照里只有历史同名 Issue；新对象写后才可见。
+          return {
+            kind: 'list',
+            items: lists === 1
+              ? [{ id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' }]
+              : [
+                  { id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' },
+                  { id: 12, title: ISSUE_CREATE.title, updated_at: now },
+                ],
+          };
+        }
+        return { object: { id: 12, title: ISSUE_CREATE.title, state: 'opened' }, source_revision: 'r1' };
+      };
+    })(),
   });
   const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
   assert.equal(body.status, 'done');

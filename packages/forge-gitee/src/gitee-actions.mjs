@@ -319,21 +319,33 @@ const CREATE_LIST_ACTION = Object.freeze({
   [GITEE_OBJECT_TYPES.PR]: 'gitee.pr.list',
 });
 
-/** 创建时间与本机时钟的容差：服务端时间略早于本地开始时刻不算"旧对象"。 */
-const CREATE_FRESH_TOLERANCE_MS = 60_000;
-
 /**
- * 候选是否**能证明是本次新增**：清单项自带 `created_at`（或 `updated_at`）且不早于本次写入
- * 开始前 60 秒。没有时间字段就不认为有证据——宁可 `READBACK_PENDING`，也不把旧对象当新对象
- * （issue #599 review）。
+ * 清单里与本次创建同名（PR 再加源分支）的对象编号集合。
+ *
+ * 写前用它取一份对照快照：写后只有"快照里没有"的编号才可能是本次新增的（issue #599 review）。
+ * 拿不到快照（清单读失败）时不返回空集合，而是 `null`——空集合会被误读成"写前一个都没有"。
  */
-function isFreshCandidate(candidate, startedAt) {
-  const stamp = text(candidate?.created_at) || text(candidate?.updated_at)
-    || text(candidate?.createdAt) || text(candidate?.updatedAt);
-  if (stamp === '') return false;
-  const created = Date.parse(stamp);
-  if (!Number.isFinite(created)) return false;
-  return created >= startedAt - CREATE_FRESH_TOLERANCE_MS;
+async function listMatchingNumbers(service, spec, { title, head }) {
+  const listAction = CREATE_LIST_ACTION[spec.objectType];
+  if (listAction === undefined || typeof title !== 'string' || title === '') return null;
+  if (typeof service.adapter !== 'function') return null;
+  let result;
+  try {
+    result = await service.adapter().read(listAction, spec.target, { list: true, state: 'all', limit: 50 });
+  } catch {
+    return null;
+  }
+  const list = Array.isArray(result?.raw) ? result.raw
+    : Array.isArray(result) ? result
+      : (Array.isArray(result?.items) ? result.items : []);
+  const numbers = new Set();
+  for (const item of list) {
+    if (!sameTitle(item?.title, title)) continue;
+    if (head !== '' && text(item?.source_branch) !== '' && text(item.source_branch) !== head) continue;
+    const number = Number.parseInt(String(item?.number ?? item?.iid ?? item?.id ?? ''), 10);
+    if (Number.isSafeInteger(number) && number > 0) numbers.add(number);
+  }
+  return numbers;
 }
 
 /**
@@ -343,10 +355,12 @@ function isFreshCandidate(candidate, startedAt) {
  * 标题（PR 再加源分支）在限定时长内查几次清单：查到就当作"创建成功、证据稍后到"，
  * 查不到就交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
  */
-async function recoverCreatedRef(service, spec, { repo, title, startedAt }) {
+async function recoverCreatedRef(service, spec, { repo, title, before }) {
   const listAction = CREATE_LIST_ACTION[spec.objectType];
   if (listAction === undefined || typeof title !== 'string' || title === '') return null;
   if (typeof service.adapter !== 'function') return null;
+  // 没有写前快照就没有归属证据：宁可 READBACK_PENDING，也不把旧对象当新对象。
+  if (before === null) return null;
   const sleep = typeof service.sleep === 'function'
     ? service.sleep
     : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -367,15 +381,16 @@ async function recoverCreatedRef(service, spec, { repo, title, startedAt }) {
         : (Array.isArray(items?.items) ? items.items : []);
     const matches = list.filter((item) => sameTitle(item?.title, title)
       && (head === '' || text(item?.source_branch) === '' || text(item.source_branch) === head));
-    // 只接受唯一、且能证明是本次新增的候选：历史同名 PR/Issue 不能被认成本次结果。
-    if (matches.length !== 1) {
-      if (matches.length > 1) return null;
-      continue;
-    }
-    const [hit] = matches;
-    if (!isFreshCandidate(hit, startedAt)) continue;
+    // 只接受"写前不存在"的候选，且必须唯一：历史同名对象不能被认成本次结果。
+    const fresh = matches.filter((item) => {
+      const number = Number.parseInt(String(item?.number ?? item?.iid ?? item?.id ?? ''), 10);
+      return Number.isSafeInteger(number) && number > 0 && !before.has(number);
+    });
+    if (fresh.length > 1) return null;
+    if (fresh.length === 0) continue;
+    const [hit] = fresh;
     const number = Number.parseInt(String(hit?.number ?? hit?.iid ?? hit?.id ?? ''), 10);
-    if (Number.isSafeInteger(number) && number > 0) return { ref: `${repo}#${number}`, link: '', number };
+    return { ref: `${repo}#${number}`, link: '', number };
   }
   return null;
 }
@@ -671,8 +686,12 @@ async function runWrite(service, spec) {
     };
   }
 
-  // 写入开始时刻：回读恢复用它判断候选是不是本次新增的（issue #599 review）。
-  const startedAt = Date.now();
+  // 写前清单对照：恢复候选只有"写入前不存在"才算本次新增（issue #599 review）。
+  const snapshotAttempted = spec.refFromOutput === true && CREATE_LIST_ACTION[spec.objectType] !== undefined;
+  const before = snapshotAttempted
+    ? await listMatchingNumbers(service, spec, { title: spec.title, head: spec.params?.head })
+    : null;
+  const baseCalls = 1 + (snapshotAttempted ? 1 : 0);
   let outcome;
   try {
     outcome = await service.invoke(command, params, spec.action);
@@ -691,7 +710,7 @@ async function runWrite(service, spec) {
   const repo = repoOf(target);
   let created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
-    created = await recoverCreatedRef(service, spec, { repo, title: spec.title, startedAt });
+    created = await recoverCreatedRef(service, spec, { repo, title: spec.title, before });
   }
   const observedRef = created?.ref ?? spec.readbackTarget ?? target;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
@@ -701,7 +720,7 @@ async function runWrite(service, spec) {
       reason: ACTION_REASONS.READBACK_PENDING,
       rule: 'readback-pending',
       detail: '写命令已执行，但立即回读看不到编号或链接（可能仍在传播）；不要重放，稍后按标题核对',
-      remote_calls: 2,
+      remote_calls: baseCalls,
       readback: { via: readback.action, ok: false, target: observedRef },
       evidence: buildEvidence({
         command: outcome?.label,
@@ -724,7 +743,7 @@ async function runWrite(service, spec) {
       reason: ACTION_REASONS.READBACK_UNAVAILABLE,
       rule: 'readback-unavailable',
       detail: `写入后回读失败，无法确认（不重放）：${describeError(error)}`,
-      remote_calls: 2,
+      remote_calls: baseCalls + 1,
       readback: { via: readback.action, ok: false, target: observedRef },
       evidence: buildEvidence({
         command: outcome?.label,
@@ -761,7 +780,7 @@ async function runWrite(service, spec) {
       reason: verification.reason ?? ACTION_REASONS.READBACK_MISMATCH,
       rule: 'readback-mismatch',
       detail: verification.detail,
-      remote_calls: 2,
+      remote_calls: baseCalls + 1,
       readback: summary,
       evidence,
     };
@@ -771,7 +790,7 @@ async function runWrite(service, spec) {
     status: 'done',
     target,
     object_ref: observedRef,
-    remote_calls: 2,
+    remote_calls: baseCalls + 1,
     readback: summary,
     evidence,
     ...(spec.closing === undefined ? {} : { closing: spec.closing }),
