@@ -532,6 +532,12 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
         return methodNotAllowed(res, 'POST');
       }
 
+      if (url.pathname === '/api/forge-iam/models/preference') {
+        if (req.method !== 'GET') return methodNotAllowed(res, 'GET');
+        try { return sendJson(res, 200, await service.readModelPreference()); }
+        catch (error) { return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error)); }
+      }
+
       if (url.pathname === '/api/forge-iam/ext-credentials') {
         if (req.method === 'GET') {
           try {

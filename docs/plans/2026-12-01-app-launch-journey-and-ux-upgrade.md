@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.1 |
+| 版本 | V0.2.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -138,7 +138,7 @@ stateDiagram-v2
    - 暗色底 `#090E1A`、暗色窗控文字 `#F1F5F9`
    - 最小窗口尺寸 `MIN_WINDOW_WIDTH = 960`、`MIN_WINDOW_HEIGHT = 640`
 2. 更新 `titleBarOverlayOptions({ dark })`：`symbolColor` 调整为 `#F1F5F9`（暗色）与 `#0E2A52`（浅色），`color` 保持 `'#00000000'`。
-3. 在 `windowChrome({ platform, dark })` 返回的 `window` 对象中为全平台增加 `backgroundColor: dark ? '#090E1A' : '#F4F8FC'`（以及 `minWidth: 960, minHeight: 640`）；同步更新 `window-chrome.test.mjs` 断言（详见 §8）。
+3. 在 `windowChrome({ platform, dark })` 返回的 `window` 对象中为全平台增加 `backgroundColor: dark ? '#090E1A' : '#F4F8FC'`（默认最小尺寸为 `960×640`，可用工作区更小时同步收窄初始与最小窗口尺寸）；同步更新 `window-chrome.test.mjs` 断言（详见 §8）。
 4. 在 `shell.mjs` `openWindow()` 与系统主题变化监听中：
    - 构造 `BrowserWindow` 时显式携带 `backgroundColor`；
    - 创建 `WebContentsView` 后同步调用 `content.setBackgroundColor?.(chrome.window.backgroundColor)`（使用可选链，保持轻量 test stub 兼容）；
@@ -215,7 +215,7 @@ stateDiagram-v2
    - **保留并发护栏**：`saving` 或 `writeState !== 'idle'` 时继续禁用主按钮、禁用「稍后配置」、阻止 `Esc` 关闭，且保存成功后立即清空 `state.keyValue` 与刷新模型目录。
 4. **Step 3（默认模型闭环 + 零空态首胜）**：
    - 向导从当前 Host 视图读取企业模型目录和 `modelAccess.defaultModelId`。该字段是当前账号在企业启用集中的首选项。新对话使用的模型由用户在 DSH 宿主中选择，见 ADR-20。
-   - 点选模型时仅提交 `{ defaultModelId }`，由 Host 在串行设置事务中合并启用集。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。保存未决或持久化失败时保留重试机会；主动跳过单独记录。
+   - 点选模型时仅提交 `{ defaultModelId }`，由 Host 在串行设置事务中合并启用集。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。Host 明确返回持久化失败时允许重试。回执不明时暂停提交，读取当前绑定的持久首选项核对本次目标；主动跳过单独记录。
    - 底部提供「**首日任务示例（点击复制）**」：提供 2 条高频示范提示词（研发：「梳理当前仓库结构与最近待办，先分析修改影响范围」；办公：「汇总本周重要邮件与待办清单，附上原文依据」），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
    - 主按钮文案优化为：当身份、凭据与首选企业模型均就绪时显示「**开始使用河洛**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
 5. **半完成态自动续接、安全重开生命周期与顶部轻条「继续配置」召回**：
@@ -253,7 +253,7 @@ stateDiagram-v2
 |---|---|---|---|---|
 | UAT-1 | 首次冷启动首帧感知与零白闪 | Windows 10/11、银河麒麟（`linux-arm64`/`linux-x64`）、macOS（`darwin-arm64`） | 双击图标 `< 600ms` 出现 `status.html` 品牌态，浅/深外观切换全程零白闪、无窗口尺寸跳变 | 待实机执行 |
 | UAT-2 | 日常热启动轻量化 | Windows / 银河麒麟 / macOS | 日常启动展示无 3 步进度条的轻量 `state=starting` 页并平滑切入工作台 | 待实机执行 |
-| UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；托盘指引方向符合平台（Windows 右下角 / macOS 右上角）；复制诊断信息有效；恢复联网后点「重新检查并启动」走完 `step=3` 进工作台 | 待实机执行 |
+| UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；托盘指引方向符合平台（Windows 右下角 / macOS 右上角）；复制诊断信息有效；恢复联网后点「重试企业配置」，确认推进到 `step=3` 并进入工作台 | 待实机执行 |
 | UAT-4 | 应用内欢迎向导与默认模型闭环 | 任一已连内网实机 | 「欢迎来到河洛」3 步向导完成登录 → 凭据 → Step 3 切换默认企业模型 → 复制首日示范提示词并收到首句回复 | 待实机执行 |
 | UAT-5 | 10 人种子用户 TTFV 内测 | 企业内网真实用户 | 从首次打开向导到收到第一句 AI 回复的总耗时 **`≤ 3 分钟`**，无一人迷路至手动设置页 | 待实机执行 |
 
