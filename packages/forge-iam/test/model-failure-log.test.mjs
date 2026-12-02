@@ -21,6 +21,23 @@ test('writes structured diagnostics without unknown codes or request values', t 
   if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o077, 0);
 });
 
+test('keeps the interruption evidence a gateway operator can join on, and nothing else', t => {
+  const home = mkdtempSync(join(tmpdir(), 'forge-diagnostics-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const log = createModelFailureLogger({ home });
+  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'fixed safe message', stage: 'unknown', request: { provider: 'p', model: 'm' }, transport: { phase: 'response', status: 200, output: true, retrying: false, lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000, ended: false, requestId: 'req-8f3a2c' } });
+  const event = JSON.parse(readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8'));
+  assert.equal(event.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+  assert.deepEqual(event.transport, {
+    phase: 'response', status: 200, lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000, requestId: 'req-8f3a2c', output: true, retrying: false,
+  });
+  // Unusable values are dropped like any other unknown code, never rewritten.
+  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'm', stage: 'unknown', request: {}, transport: { phase: 'response', lastEventAt: 'yesterday', idleMs: -1, ended: 'yes', requestId: 'bad id\nAuthorization: secret' } });
+  const second = readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))[1];
+  assert.deepEqual(second.transport, { phase: 'response', output: false, retrying: false });
+  assert.doesNotMatch(JSON.stringify(second), /secret/);
+});
+
 test('writes known internal codes and reports an unwritable log without throwing', t => {
   const home = mkdtempSync(join(tmpdir(), 'forge-diagnostics-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

@@ -53,6 +53,7 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta } = {}
         res.writeHead(307, { Location: '/other' });
         return res.end();
       }
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Request-Id': `req-${posts}` });
       res.end('ok');
     });
   });
@@ -94,7 +95,20 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta } = {}
           yield failure(mode === 'invalid-iam-token' ? 'AUTH' : 'SERVER');
           return;
         }
-        yield { type: 'text-delta', text: await response.text() };
+        const body = await response.text();
+        if (mode === 'interrupted-before-output' && attempts === 1) {
+          // The gateway accepted the call, then cut the stream before a single
+          // content event arrived.
+          yield { type: 'usage' };
+          yield failure('TIMEOUT');
+          return;
+        }
+        if (mode === 'interrupted-before-output-twice') {
+          yield { type: 'usage' };
+          yield failure('TIMEOUT');
+          return;
+        }
+        yield { type: 'text-delta', text: body };
         if (afterFirstDelta) {
           afterFirstDelta();
           yield { type: 'text-delta', text: 'continued' };
@@ -370,7 +384,6 @@ test('does not replay ambiguous delivery, HTTP failure, output or cancellation',
     ['rate-limited', 'response', { status: 429, retryAfterMs: 2000 }],
     ['unauthorized', 'response', { status: 401 }],
     ['redirect', 'response', { status: 307 }],
-    ['after-output', 'response', { status: 200, output: true }],
   ]) {
     await t.test(mode, async t => {
       const result = await fixture(t, mode);
@@ -408,4 +421,51 @@ test('exhausts the transport retry budget after two refusals to connect', async 
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
   const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(rows.map(row => row.transport.retrying), [true, false]);
+});
+
+test('a stream cut after content reports an interruption and is never replayed', async t => {
+  const result = await fixture(t, 'after-output');
+  assert.equal(result.attempts, 1);
+  assert.equal(result.posts, 1);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+  const text = readFileSync(result.log, 'utf8');
+  assert.doesNotMatch(text, /sensitive-test|127\.0\.0\.1/);
+  const { transport } = JSON.parse(text);
+  assert.equal(transport.phase, 'response');
+  assert.equal(transport.status, 200);
+  assert.equal(transport.output, true);
+  assert.equal(transport.retrying, false);
+  // The join key comes from the response headers, not the response body.
+  assert.equal(transport.requestId, 'req-1');
+  assert.ok(Number.isInteger(transport.idleMs) && transport.idleMs >= 0);
+});
+
+test('a response cut before any content is dispatched exactly once more', async t => {
+  const result = await fixture(t, 'interrupted-before-output');
+  assert.equal(result.attempts, 2);
+  assert.equal(result.posts, 2);
+  assert.equal(result.credentialReads, 2);
+  assert.deepEqual(result.chunks.map(chunk => chunk.type), ['usage', 'text-delta', 'finish']);
+  assert.equal(result.chunks.at(-1).reason.kind, 'stop');
+  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].detailCode, 'TIMEOUT');
+  assert.equal(rows[0].transport.phase, 'response');
+  assert.equal(rows[0].transport.status, 200);
+  assert.equal(rows[0].transport.output, false);
+  assert.equal(rows[0].transport.retrying, true);
+  assert.equal(rows[0].transport.requestId, 'req-1');
+  // No content event ever arrived, so the silence is measured from acceptance.
+  assert.equal(rows[0].transport.lastEventAt, undefined);
+  assert.ok(Number.isInteger(rows[0].transport.idleMs) && rows[0].transport.idleMs >= 0);
+});
+
+test('the interrupted retry is spent after one redispatch', async t => {
+  const result = await fixture(t, 'interrupted-before-output-twice');
+  assert.equal(result.attempts, 2);
+  assert.equal(result.posts, 2);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
+  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => row.transport.retrying), [true, false]);
+  assert.deepEqual(rows.map(row => row.transport.status), [200, 200]);
 });

@@ -9,6 +9,13 @@ const transportFaults = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
 ]);
 const maxRetryAfterMs = 86_400_000;
+// The gateway's own request id is the only join key its operators can search.
+// It is opaque to the plugin, so the writer accepts a bounded safe charset only.
+const MODEL_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+const requestedId = headers => {
+  const value = headers.get('x-request-id') ?? headers.get('request-id');
+  return typeof value === 'string' && MODEL_REQUEST_ID.test(value) ? value : undefined;
+};
 
 export function trackModelAttempt(dispatch, attempt) {
   const iterator = scope.run(attempt, () => dispatch()[Symbol.asyncIterator]());
@@ -106,7 +113,11 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
           const response = await fetcher(input, request);
           attempt.status = response.status;
           attempt.retryAfterMs = retryAfterMillis(response.headers.get('retry-after'));
-          if (response.ok) attempt.accept?.();
+          if (response.ok) {
+            attempt.acceptedAt ??= Date.now();
+            attempt.requestId ??= requestedId(response.headers);
+            attempt.accept?.();
+          }
           if (response.status === 401) {
             attempt.authFailure = await gatewayResponseAuthFailure(response);
             if (attempt.authFailure === 'ENTERPRISE_GATEWAY_CREDENTIAL_REVOKED') attempt.revoke?.();
@@ -147,20 +158,35 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
 
 export function modelTransportDiagnostic(attempt, output, retrying) {
   if (!attempt?.calls) return undefined;
+  // A cut mid-stream is only diagnosable with the last delivered event and the
+  // silence that followed it; the acceptance time is the fallback when no event
+  // ever arrived.
+  const accepted = Number.isFinite(attempt.acceptedAt) ? attempt.acceptedAt : undefined;
+  const lastEvent = Number.isFinite(attempt.lastEventAt) ? attempt.lastEventAt : undefined;
+  const reference = lastEvent ?? accepted;
   return {
     phase: attempt.status === undefined ? (modelPreconnectFault(attempt) ? 'before-send' : 'unknown') : 'response',
     status: attempt.status, retryAfterMs: attempt.retryAfterMs, fault: attempt.fault, output, retrying,
+    ...(lastEvent !== undefined ? { lastEventAt: new Date(lastEvent).toISOString() } : {}),
+    ...(reference !== undefined ? { idleMs: Math.max(0, Date.now() - reference) } : {}),
+    ...(attempt.ended === true ? { ended: true } : {}),
+    ...(typeof attempt.requestId === 'string' ? { requestId: attempt.requestId } : {}),
   };
 }
 
 export function sanitizeModelTransport(transport) {
   if (!['before-send', 'response', 'unknown'].includes(transport?.phase)) return undefined;
-  const { phase, fault, status, retryAfterMs, output, retrying } = transport;
+  const { phase, fault, status, retryAfterMs, output, retrying, lastEventAt, idleMs, ended, requestId } = transport;
+  const lastEvent = typeof lastEventAt === 'string' && lastEventAt.length <= 32 ? Date.parse(lastEventAt) : NaN;
   return {
     phase,
     ...(transportFaults.has(fault) ? { fault } : {}),
     ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
     ...(Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= maxRetryAfterMs ? { retryAfterMs } : {}),
+    ...(Number.isFinite(lastEvent) ? { lastEventAt: new Date(lastEvent).toISOString() } : {}),
+    ...(Number.isInteger(idleMs) && idleMs >= 0 ? { idleMs } : {}),
+    ...(ended === true ? { ended: true } : {}),
+    ...(typeof requestId === 'string' && MODEL_REQUEST_ID.test(requestId) ? { requestId } : {}),
     output: output === true,
     retrying: retrying === true,
   };
