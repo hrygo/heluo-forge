@@ -1,12 +1,12 @@
-# 小原启动旅程与员工体验实施方案
+# 小原办公启动旅程与员工体验实施方案
 
 ## 文档信息
 
 | 项 | 内容 |
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
-| 文档名称 | 小原启动旅程与员工体验实施方案 |
-| 版本 | V0.3.1 |
+| 文档名称 | 小原办公启动旅程与员工体验实施方案 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -24,35 +24,38 @@
 
 ## 1. 结论与核心架构决策
 
-本方案聚焦「**用户从双击小原桌面图标到发出第一条任务**」的端到端启动旅程闭环与首屏 UX/UI 视觉格调升级，采用以下四项核心架构决策：
+本方案聚焦「**用户从双击小原办公桌面图标到发出第一条任务**」的端到端启动旅程闭环与首屏 UX/UI 视觉格调升级，采用以下四项核心架构决策：
 
 1. **桌面壳秒现与零白闪启动（Phase 1）**：取消启动前对 `environmentForChildren()`（最长 15s 超时）的同步阻塞，改为**先开窗渲染带主题底色的启动壳页面、再并行准备子进程环境与企业初始化**；日常非首次启动改为展示轻量无步进启动态（`state=starting`），并在 `windowChrome()` 中按系统浅/深主题注入窗口与视图 `backgroundColor`，消除黑盒干等与暗色模式白闪。
 2. **零额外 preload 的受限原地自愈通道（Phase 1）**：严守 [desktop-shell.md](../design/services/desktop-shell.md) 与 `services/forge-desktop/test/diagnostic.test.mjs` 的无 Node / 无 `preload` / 无外链隔离边界；仅在 `context.onStatusPage === true` 时，通过 `WebContentsView` 的 `did-navigate-in-page` 事件识别经 `pathToFileURL(resolve(options.statusPage))` 校验的同页本地 hash 信号（`#heluo-retry` 与 `#heluo-apply-update`，触发后立即通过 `history.replaceState` 归位防止重复点击失效），在界面内直接完成重试初始化、重新拉起本机工作台或触发/安装待处理强制更新；诊断信息由纯前端 `navigator.clipboard.writeText(...)`（带 `try/catch` 兜底提示）一键复制。
-3. **企业模型首选项在欢迎向导第 3 步完成设置（Phase 2）**。小原欢迎向导显示并允许切换当前账号的企业模型首选项。接口 `PUT /api/forge-iam/models` 向下兼容地接受可选 `defaultModelId`。向导支持按当前配置状态续接、从「继续配置」入口唤回，以及复制首日任务提示词。发起新对话时，用户在 DSH 宿主选择模型。
+3. **企业模型首选项在欢迎向导第 3 步完成设置（Phase 2）**。小原办公欢迎向导显示并允许切换当前账号的企业模型首选项。接口 `PUT /api/forge-iam/models` 向下兼容地接受可选 `defaultModelId`。向导支持按当前配置状态续接、从「继续配置」入口唤回，以及复制首日任务提示词。发起新对话时，用户在 DSH 宿主选择模型。
 4. **工程底线不可突破**：不修改、不 fork DeepSeek Harness（DSH）宿主本体；不向工作台内容页暴露任何 Electron IPC 或文件读写特权；不简化或绕过现有 `enforce` 安全护栏、`stale()` 并发守卫与显式错误码契约。
 
 一期桌面壳面向 Windows 与 Apple Silicon macOS。银河麒麟一期使用本机 Web，麒麟 Electron 安装包属于条件演进。浏览器独立窗口和启动器另按品牌试点清单取证。[需求基线 §2.1](../requirements/requirements-baseline.md#21-一期范围) · [麒麟实机核验单](../assets/pilot/kylin-web-app-polish-checklist.md)
 
 ---
 
-### 1.1 小原员工入口统一实施方案
+<a id="11-小原员工入口统一实施方案"></a>
 
-跨入口称谓与欢迎语按[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)执行，首次启用与交付验收分别见该规范[§4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)和[§5](../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)。2026-12-02 负责人要求在 [PR #588](https://github.com/hrygo/heluo-forge/pull/588) 内形成方案并实施，范围为入口名称与首次使用体验。下表记录实施范围、目标端验证及企业私版工作。
+### 1.1 小原办公员工入口统一实施方案
 
-[钉钉悟空使用入口](https://wukong.dingtalk.com/docs/quick-start/entry-points/)与 [Atlassian Rovo 使用指南](https://support.atlassian.com/rovo/docs/use-rovo-as-a-rovo-standard-user/)在独立应用和消息入口沿用助手名。[Apple 命名指南](https://developer.apple.com/videos/play/wwdc2026/290/)建议用实际语句检验称谓，并确保跨入口一致。小原交付稿提供了同名首页、欢迎招手动效和按任务组织的卡片。桌面首胜沿用任务卡片，以简短任务文案引导员工开始，不承诺未接通的会议室、通讯录或请假办理。
+跨入口称谓与欢迎语按[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)执行，首次启用与交付验收分别见该规范[§4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)和[§5](../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)。2026-12-02 负责人要求在 [PR #588](https://github.com/hrygo/heluo-forge/pull/588) 内形成方案并实施，范围为入口名称与首次使用体验。负责人确认正式产品名为「小原办公 / XiaoYuan Work」，中文锁标以大字「小原」配小字「办公」；首次欢迎和会话中的 AI 助手称「小原」。下表记录实施范围、目标端验证及企业私版工作。
+
+[钉钉悟空使用入口](https://wukong.dingtalk.com/docs/quick-start/entry-points/)与 [Atlassian Rovo 使用指南](https://support.atlassian.com/rovo/docs/use-rovo-as-a-rovo-standard-user/)在独立应用和消息入口沿用助手名。[Apple 命名指南](https://developer.apple.com/videos/play/wwdc2026/290/)建议用实际语句检验称谓，并确保跨入口一致。小原 IP 交付稿提供了工作台首页、欢迎招手动效和按任务组织的卡片。桌面首胜沿用任务卡片，以简短任务文案引导员工开始，不承诺未接通的会议室、通讯录或请假办理。
 
 | 阶段 | 实施范围 | 判据 |
 |---|---|---|
-| PR #588 · 员工显示名 | `forge-brand` 接管侧栏、网页标题、Web 清单和安装名；`forge-iam` 使用同名欢迎语、首日任务和登录回执；`forge-desktop` 与员工包同步启动、恢复、退出和安装文案 | 从员工包指引、打开程序、登录到首次任务，全程能用「小原」定位；授权与恢复用例持续通过 |
+| PR #588 · 员工显示名 | `forge-brand` 接管侧栏、网页标题、Web 清单和安装名；`forge-iam` 使用助手「小原」的首次欢迎语、首日任务和登录回执；`forge-desktop` 与员工包同步启动、恢复、退出和安装文案 | 从员工包指引、打开程序、登录到首次任务，全程能用「小原办公」定位；授权与恢复用例持续通过 |
 | PR #588 · 安装兼容 | 更新 Windows 快捷方式与安装列表、macOS 应用展示元数据和条件性 Linux 制品的桌面入口，安装身份和数据位置按系统规范 §5 保留 | 打包配置测试分别断言显示名与升级身份。在 Windows/macOS 成品上按现行平台交付路径验证版本更换、配置保留、启动与卸载。Windows 异版本先卸载再安装，见[成套打包计划 §4.3](2026-11-19-desktop-bundle-packaging.md#43-p2-壳工程核心实现与-windows-x64-打包g2)。原地覆盖升级另取证 |
+| PR #588 · 小原办公主图标 | 品牌手册、产品组合标、Web 产品品牌位与桌面状态资源使用从小原 IP 素材 `01-素材/03-第二段-办公透明帧/frame_038.webp` 派生的静帧头像。桌面安装图标由品牌套件派生 | 核对图标在各入口的角色、尺寸与显示。成品和浏览器安装按目标环境验收 |
 | 企业分发 · 形象 | 授权的私版制品提供小原静态头像和欢迎动效；接在应用内首次欢迎位置，默认展示静态标识，首次显示且允许动画时以 24 fps 播放招手段 `frame_000` 至 `frame_075`，结束后显示静态头像。动效文件仅进入获授权的私版制品，交付原始视频留在素材源 | 无素材、加载失败、开启减少动态效果或再次进入时，直接使用静态标识；另验浅色、深色和原始动效来源 |
-| 企业联调 · 消息入口 | 企业 IM 接通后使用同一个「小原」入口，按实际授权呈现可交办的任务及结果 | 员工能分别在电脑和 IM 中无提示找到「小原」并发起已有权限的任务 |
+| 企业联调 · 消息入口 | 企业 IM 接通后使用「小原办公」入口，会话中的助手称「小原」，按实际授权呈现可交办的任务及结果 | 员工能分别在电脑和 IM 中无提示找到「小原办公」并发起已有权限的任务 |
 
 私版素材由企业打包人员从已授权交付稿导出，使用透明 WebP 静态头像及单次欢迎序列，通过私版插件的同源静态资源接缝加载。分发前核验资源来源、文件摘要、浅深主题和动效降级。启动状态页保留无外链、无预加载桥接的隔离方式，动效位于企业应用内容页。私版静态资源映射与打包闭包在该阶段验证。
 
 离线验收使用 `pnpm check`、`git diff --check` 与敏感扫描签名验证。实机按 §9.1 跑首次启动、日常启动、出错后重试、账号回调和首轮对话。回退显示层提交即可恢复旧称谓，沿用既有安装身份和员工数据。企业资源、真实 IAM 和跨端入口由对应试点取证。NSIS 原生向导页眉按 electron-builder 的 `productName` 显示。
 
-本地证据（2026-12-02，Node 24.21.0）：浏览器实测了首启、日常启动与错误页的「小原」标题。macOS 隔离最小包的 Finder 显示名为「小原.app」。Electron 44.7.0 在同一隔离目录下复测，包名及 `userData` 路径前后一致。完整 DMG 与 NSIS 仍按成品门禁验证。两个 DSH `0.2.2-rc.5` 宿主探针在 PR 原始 HEAD 和本变更后均复现同样的 12 项探针失败，各为 18/30，含 1 项阻塞。该宿主探针结果单独保留，员工端变更以模块测试和目标终端取证判定。
+历史本地证据（2026-12-02，Node 24.21.0，当时显示名为「小原」）：浏览器实测了首启、日常启动与错误页的「小原」标题。macOS 隔离最小包的 Finder 显示名为「小原.app」。Electron 44.7.0 在同一隔离目录下复测，包名及 `userData` 路径前后一致。完整 DMG 与 NSIS 仍按成品门禁验证。两个 DSH `0.2.2-rc.5` 宿主探针在 PR 原始 HEAD 和本变更后均复现同样的 12 项探针失败，各为 18/30，含 1 项阻塞。该宿主探针结果单独保留，员工端变更以模块测试和目标终端取证判定。
 
 ---
 
@@ -72,7 +75,7 @@
 
 ## 3. 现状代码实测诊断（10 处断点）
 
-本节保留 2026-12-01 的实施前诊断。图中称谓与源码行号对应当时的工作区，当前实施和验证状态见 [§1.1](#11-小原员工入口统一实施方案)。
+本节保留 2026-12-01 的实施前诊断。图中称谓与源码行号对应当时的工作区，当前实施和验证状态见 [§1.1](#11-小原办公员工入口统一实施方案)。
 
 ```mermaid
 flowchart LR
@@ -108,7 +111,7 @@ flowchart LR
 
 ## 4. 目标态端到端用户旅程设计
 
-平台入口、模块交接、启用状态、失败续接和首项任务判据见[小原员工启用与首项任务旅程设计](../design/employee-activation-journey.md)（CORP-DSH-DESIGN-030）。§5–§8 落实桌面壳、向导和目标终端的实现与验证。
+平台入口、模块交接、启用状态、失败续接和首项任务判据见[小原办公员工启用与首项任务旅程设计](../design/employee-activation-journey.md)（CORP-DSH-DESIGN-030）。§5–§8 落实桌面壳、向导和目标终端的实现与验证。
 
 ---
 
@@ -146,7 +149,7 @@ flowchart LR
    - 在 `context` 上记录 `context.statusStep`：每次调用 `updateStatusStep(step)` 先更新 `context.statusStep = Number(step)`，再于 `context.onStatusPage === true` 时通过 `content.webContents.executeJavaScript?.(\`window.__heluoSetStep?.(${context.statusStep})\`)?.catch?.(() => {})` 更新；同时在 `showStatus()` 的 `loadFile(...).then(...)` 回调中，若 `context.onStatusPage && context.statusStep != null` 则再重放一次 `window.__heluoSetStep?.(context.statusStep)`，消除异步 `loadFile` 尚未完成前早发步骤指令被吞掉的竞态。
    - 仅当 `needed === true` 时在 `performFirstRun()` 进入前推进 `updateStatusStep(1)` → `loadInstaller` / `initializeProfile` 前推进 `updateStatusStep(2)` → 进入 `startWorkspace()` 前推进 `updateStatusStep(3)`；日常 `!needed` 路径保持纯净微呼吸 `state=starting`，不触发 `updateStatusStep(3)`。
 2. **`status.html` 启动体验与视觉精修**（严格满足 [diagnostic.test.mjs#statusPageProblems (L285-L295)](../../services/forge-desktop/test/diagnostic.test.mjs) 规则）：
-   - 支持三种呈现状态：`state=initializing`（首次 3 步准备，展示 `.progress` 进度矩阵：已完成步显示 `✓` + 实心主题边框，当前步 `.is-active` 带柔和流光）、`state=starting`（日常启动：隐藏 3 步块，居中展示苍螭徽标 + 「正在启动小原」 + 极细 `2px` 流光条 `role="progressbar"`）、`state=failed`（排障卡片）。
+   - 支持三种呈现状态：`state=initializing`（首次 3 步准备，展示 `.progress` 进度矩阵：已完成步显示 `✓` + 实心主题边框，当前步 `.is-active` 带柔和流光）、`state=starting`（日常启动：隐藏 3 步块，居中展示小原办公主图标与「正在启动小原办公」 + 极细 `2px` 流光条 `role="progressbar"`）、`state=failed`（排障卡片）。
    - **安全红线**：`statusPageProblems` 正则（`/<a\b|https?:\/\/|<script[^>]*\bsrc=|preload|require\(/u`）**同时扫描 HTML 注释**；因此文件全文（含注释）严禁出现 `<a`、任何 `http://`/`https://`、`<script src=`、`preload`、`require(`、`innerHTML`/`outerHTML`/`document.write`；所有动态文本（含错误码、`reason`、`remedy`、`log`、`actions` 文案）严格只使用 `.textContent`。
 
 ### 5.4 原地自愈闭环与可恢复非首启失败收敛（`shell.mjs` & `status.html`）
@@ -165,9 +168,9 @@ flowchart LR
      - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）省略 `action`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`），工作台使用本次检查结果继续启动。首装期间请求退出时立即显示「配置正在收尾」，桌面程序保留现有单实例锁直到安装结束。再次启动唤回原窗口，安装成功先写完成标记再退出，失败则留待下次恢复。
      - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径），成功 2 秒内临时变为「已复制 ✓」，剪贴板写入被拒时，页面选中同一份诊断摘要并提示按 ⌘C 或 Ctrl+C 复制。
    - **修复托盘方向文案**：根据 `query.get('platform')` 动态渲染 `.steps` 第一条/第二条文案：
-     - `darwin`：「屏幕右上角菜单栏中的小原图标」
-     - `win32`：「屏幕右下角系统托盘（若被隐藏请先展开 `^` 箭头）中的小原图标」
-     - 其他桌面壳构建目标：「系统托盘中的小原图标」
+     - `darwin`：「屏幕右上角菜单栏中的小原办公图标」
+     - `win32`：「屏幕右下角系统托盘（若被隐藏请先展开 `^` 箭头）中的小原办公图标」
+     - 其他桌面壳构建目标：「系统托盘中的小原办公图标」
 3. **统一可恢复非首启启动失败体验（`shell.mjs` `boot()` 与 `retryWorkspaceStart()`）**：
    - 将可恢复运行前阶段错误集合定义为明确常量 `RETRYABLE_WORKSPACE_CODES = new Set(['START_TIMEOUT', 'EXITED_BEFORE_READY', 'PORT_CONFLICT', 'SPAWN_FAILED', 'LAUNCH_URL_INVALID', 'LAUNCH_URL_REJECTED'])`（**显式剔除 `STOPPED` 与 `STOPPING`**，防止主动退出时被误判为可重试错误重新开窗）。
    - `startWorkspace()` 在 `catch (error)` 中严格按如下 **4 步顺序** 收口：
@@ -196,10 +199,10 @@ flowchart LR
 严格遵循 `packages/forge-iam/client.js` 既有单文件结构、`fiam-*` 样式体系与 `CORP-DSH-ENG-003` 单报错解析口、`client-structure.test.mjs` 约束与防重复提交不变量：
 
 1. **品牌视觉升级与 Stepper 网格修正（「你好，我是小原，你的 AI 助手。」）**：
-   - 在 `client.js` 头部引入极简河洛苍螭内联图标组件 `HeluoEmblemIcon`（仅用于向导头部，对齐 V2.2 `#003584 → #2563EB → #00D2FE` 渐变），替换原先运维感较强的盾牌 + 「企业服务初始化向导」字样，升级为「**你好，我是小原，你的 AI 助手。**」+ 右侧胶囊 `步骤 X / 3`。
+   - 向导头部用随包同源 PNG 显示小原静态头像，同时显示「**你好，我是小原，你的 AI 助手。**」与步骤进度。登录回执使用大字「小原」配小字「办公」的文字锁标，并以「返回小原办公」指引回到应用。回执页不加载外部图像。
    - 同步修复 `.fiam-onboarding-stepper`（`client.js:885`）由 `grid-template-columns: repeat(4, 1fr)` 改为 `repeat(3, 1fr)`，消除 3 步条目下多余第 4 列的右侧留白偏移。
 2. **Step 1（企业账号登录）**：
-   - 保持 3 步预览与隐私护栏文案（「全程经企业统一认证安全完成，小原不接触、不保存你的企业账号密码」）；
+   - 保持 3 步预览与隐私护栏文案（「全程经企业统一认证安全完成，小原办公不接触、不保存你的企业账号密码。」）；
    - 点击主按钮「登录企业账号」后展示加载 spinner 与兜底登录外链；OAuth 成功后自动跳入 Step 2（若账号已有有效本地网关凭证，继续保持直接跃入 Step 3，不打扰老用户）。
 3. **Step 2（启用 AI 服务 · 渐进披露与 `addressAuthoritative` 权威约束）**：
    - 严守 `issue #226` 与 `client-managed-models.test.mjs` 的 `gatewayUi.addressAuthoritative` 权威不变量：
@@ -213,7 +216,7 @@ flowchart LR
    - 向导从当前 Host 视图读取企业模型目录和 `modelAccess.defaultModelId`。该字段是当前账号在企业启用集中的首选项。新对话使用的模型由用户在 DSH 宿主中选择，见 ADR-20。
    - 向导先按点击时的登录代次、账号、网关地址和凭据代次为 `defaultModelId` 领票，再提交 `{ defaultModelId, attemptId }`。Host 校验票据并在串行设置事务中合并启用集。未使用向导票据的既有调用方仍可只提交 `{ defaultModelId }`。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。Host 明确返回持久化失败时允许重试。回执不明时暂停提交，按本次保存票据核对宿主处理结果。已保存且与当前模型目录一致时可完成，未受理的票据关闭后可重新选择；主动跳过单独记录。
    - 底部提供「**首日任务示例（点击复制）**」：提供 2 条高频示范提示词（「写通知」「整理待办」，提示词自带示例文本），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
-   - 主按钮文案优化为：当身份、凭据与首选企业模型均就绪时显示「**开始使用小原**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
+   - 主按钮文案优化为：当身份、凭据与首选企业模型均就绪时显示「**开始使用小原办公**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
 5. **半完成态自动续接、安全重开生命周期与顶部轻条「继续配置」召回**：
    - **修复 `closingRef.current` / `state.closing` 永久锁死与 `state.view` 过期缺陷**（`client.js:5450-5580`）：
      - 引入 `openGenerationRef` 计数；在 `close(marker)` 中显式跳过沿用登录取消流程，正常完成直接记录进度；在 `finally` 中无条件重置 `closingRef.current = false` 与 `closing: false`，并仅在 `openGenerationRef.current === gen` 时提交 `open: false`。

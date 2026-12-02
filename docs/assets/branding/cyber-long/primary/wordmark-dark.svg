@@ -1,10 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 720 180" xml:lang="zh-CN" role="img" aria-label="小原 · 暗色模式纯字标">
-  <g transform="translate(360, 103)" text-anchor="middle">
-    <text font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="80" font-weight="800" fill="#FFFFFF" letter-spacing="-0.02em">
-      小原
-    </text>
-    <text y="44" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="24" font-weight="500" fill="#94A3B8" letter-spacing="0.08em">
-      你的企业智能工作台
-    </text>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="180" viewBox="0 0 720 180" xml:lang="zh-CN" role="img" aria-label="小原办公 / XiaoYuan Work · 暗色模式纯字标">
+  <g transform="translate(360, 110)" text-anchor="middle">
+    <text x="-56" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="82" font-weight="800" fill="#FFFFFF">小原</text>
+    <text x="88" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" font-size="50" font-weight="700" fill="#94A3B8">办公</text>
+    <text x="0" y="39" xml:lang="en" font-family="Arial, sans-serif" font-size="24" font-weight="600" letter-spacing="0.06em" fill="#94A3B8">XiaoYuan Work</text>
   </g>
 </svg>

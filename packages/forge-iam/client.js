@@ -1423,29 +1423,32 @@ window.__ModuleLoader__.load({
       'M9584 7936 c-797 -536 -1540 -786 -2454 -824 l-165 -7 145 -47 c80 -26 276 -85 435 -132 752 -220 1077 -392 1348 -715 676 -806 532 -1933 -377 -2951 -66 -74 -114 -130 -106 -124 735 552 1234 1222 1540 2069 254 701 311 1390 164 1993 -65 271 -299 865 -338 861 -6 -1 -92 -56 -192 -123z',
     ];
 
-    const HELUO_EMBLEM_PATH = 'm3441 2750 c102 -64 184 -104 339 -165 183 -73 304 -108 500 -144 215 -41 361 -54 600 -54 312 1 562 35 1000 138 262 61 353 77 486 82 220 10 346 -26 531 -151 129 -87 153 -96 251 -96 125 0 279 40 579 151 103 38 185 17 259 -63 62 -67 85 -127 91 -233 5 -95 -14 -245 -43 -332 -25 -76 -109 -243 -153 -305 -41 -56 -41 -56 -113 -68 -349 -55 -696 -215 -1001 -463 -56 -45 -156 -127 -222 -182 -296 -247 -626 -406 -986 -474 -219 -42 -669 -70 -669 -42 0 5 37 24 82 41 121 47 265 122 335 175 78 58 187 176 232 249 157 260 147 604 -23 835 -136 183 -333 278 -656 316 -283 34 -489 79 -690 152 -157 57 -246 101 -384 193 -162 107 -292 240 -387 395 -60 99 -55 105 42 45z m864 -895 c126 -41 297 -76 500 -104 166 -24 249 -48 330 -96 148 -89 238 -228 260 -400 17 -136 -51 -313 -162 -424 -88 -87 -187 -135 -399 -196 -206 -58 -541 -176 -611 -214 -10 -6 -72 -35 -138 -66 -191 -89 -457 -252 -557 -342 -30 -26 -87 -75 -127 -108 -61 -51 -129 -125 -268 -296 -34 -41 -170 -280 -194 -341 -34 -86 -70 -207 -91 -303 -24 -113 -35 -390 -19 -490 44 -276 91 -408 229 -639 58 -95 89 -133 222 -267 85 -86 178 -175 205 -198 65 -56 41 -49 -140 39 -246 120 -477 305 -696 560 -71 82 -108 137 -191 280 -114 196 -167 325 -228 555 -168 629 -59 1290 303 1835 304 458 820 880 1392 1138 125 57 251 110 265 111 3 0 55 -15 115 -34z m-629 -2116 c-76 -161 -95 -231 -110 -409 -13 -158 -6 -256 29 -387 36 -138 78 -230 158 -350 130 -195 301 -345 517 -453 138 -69 177 -84 335 -125 140 -36 256 -49 430 -48 189 1 272 11 460 59 293 74 485 166 770 370 121 87 244 204 382 364 64 75 207 301 264 418 33 67 62 122 66 122 20 0 -32 -303 -82 -473 -27 -96 -117 -309 -169 -401 -196 -350 -497 -666 -836 -877 -330 -205 -724 -331 -1074 -346 -402 -16 -798 87 -1093 284 -196 131 -268 196 -376 339 -150 197 -195 291 -254 524 -25 96 -27 122 -27 300 0 148 4 212 17 266 19 80 76 249 111 327 22 50 142 250 176 294 30 39 184 206 226 246 50 46 138 107 142 98 1 -4 -26 -68 -62 -142z';
+    // 小原静态头像，字节与品牌清单 sizes/app-icon-32.png 一致。
+    const ASSISTANT_AVATAR = 'data:image/png;base64,'
+      + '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';
 
-    function HeluoEmblemIcon({ size = 20 }) {
-      return h('svg', {
-        xmlns: 'http://www.w3.org/2000/svg',
-        viewBox: '0 0 320 320',
-        width: size,
-        height: size,
-        'aria-hidden': 'true',
-      },
-        h('defs', null,
-          h('linearGradient', { id: 'heluoOnboardingGrad', x1: '15%', y1: '90%', x2: '85%', y2: '10%' },
-            h('stop', { offset: '0%', stopColor: '#003584' }),
-            h('stop', { offset: '40%', stopColor: '#1D4ED8' }),
-            h('stop', { offset: '75%', stopColor: '#2563EB' }),
-            h('stop', { offset: '100%', stopColor: '#00D2FE' }),
-          ),
-        ),
-        h('g', { transform: 'translate(160,160) scale(0.04241491363092184,-0.04241491363092184) translate(-5153.5,23.5)', fill: 'url(#heluoOnboardingGrad)' },
-          h('path', { d: HELUO_EMBLEM_PATH }),
-        ),
-        h('path', { d: 'M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z', fill: 'var(--dsw-alias-bg-layer-1, #ffffff)' }),
-      );
+    function AssistantAvatar({ size }) {
+      return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
     }
 
     function IamShieldIcon({ size = 20, grayscale = false }) {
@@ -1866,7 +1869,7 @@ window.__ModuleLoader__.load({
     }
 
     const CREDENTIAL_SAVE_TIMEOUT_MS = 60000;
-    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原后核查当前状态。';
+    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原办公后核查当前状态。';
     // A single in-page barrier covers both entry points. An unknown outcome has
     // no safe local resolution; a view refresh cannot attribute a write.
     const credentialWrite = { state: 'idle', listeners: new Set() };
@@ -5572,7 +5575,7 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '全程经企业统一认证安全完成，小原不接触、不保存你的企业账号密码。'),
+            h('span', null, '全程经企业统一认证安全完成，小原办公不接触、不保存你的企业账号密码。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
@@ -6373,7 +6376,7 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: onboardingComplete ? '开始使用小原' : canSetupModel ? null : '完成',
+          primary: onboardingComplete ? '开始使用小原办公' : canSetupModel ? null : '完成',
           onPrimary: onboardingComplete ? finish : () => close('skipped'),
         },
       ];
@@ -6402,7 +6405,7 @@ window.__ModuleLoader__.load({
         h('div', { ref: dialogRef, tabIndex: -1, style: card, role: 'dialog', 'aria-modal': 'true', 'aria-label': step.title },
           h('div', { className: 'fiam-onboarding-header' },
             h('div', { className: 'fiam-onboarding-brand' },
-              h(HeluoEmblemIcon, { size: 20 }),
+              h(AssistantAvatar, { size: 20 }),
               h('span', null, '你好，我是小原，你的 AI 助手。'),
             ),
             h('span', { className: 'fiam-badge fiam-badge-authenticating' }, `步骤 ${state.step + 1} / 3`),

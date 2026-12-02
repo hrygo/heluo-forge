@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.10.1 |
+| 版本 | V3.11.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -28,6 +28,8 @@
 > 2026-10-23 需求方已确认专用访问与生命周期边界，见[评审稿](gateway-identity-review.md)与 ADR-16；个人访问路线已选定为 B（长效凭据 + 实时 IAM 身份令牌双因子协同），身份令牌能力、账号状态事件通道与五分钟撤权仍待联调核验。旧 Key-only 决策作为历史保留，不代表新目标已实现；IAM、网关及市场目标范围不因本轮交付模型调整而改变。
 
 ## 1. 背景与目标
+
+河洛 · Heluo Forge 是工程项目。面向员工的产品为「小原办公（XiaoYuan Work）」，应用内 AI 助手名为「小原」。跨端命名和员工体验见[产品品牌与员工体验规范](product-brand-and-employee-experience.md)。
 
 企业研发体系由五个域组成，本方案回答的是“每个域用什么插件形态承接、边界在哪、失败时怎么办”。一期面向 3 个部门共 800 名研发人员（Windows 与银河麒麟 aarch64 各占 50%），采用“每人一套 DSH”形态落地。
 
@@ -629,7 +631,8 @@ heluo-forge/
 | 术语 | 全称 / 说明 |
 |---|---|
 | 河洛 · Heluo Forge | 河洛企业级智能研发平台，工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
-| 小原 | 产品品牌、员工入口与 AI 助手名称，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
+| 小原办公（XiaoYuan Work） | 员工产品品牌与应用入口名，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
+| 小原 | 小原办公中的 AI 助手与角色形象 |
 | DSH | DeepSeek Harness，本方案的宿主运行时 |
 | IAM | 企业统一身份认证系统 |
 | PKCE | Proof Key for Code Exchange（RFC 7636） |

@@ -1,21 +1,21 @@
 # @heluo/forge-brand
 
-状态：可用。品牌令牌校验、回退语义、Web 品牌位与页面身份由本地测试覆盖。2026-12-01 已在 macOS 上验证 DSH `0.2.2-rc.5`，当时的显示名为「河洛」。「小原」在目标宿主、桌面壳与 Windows 端的渲染，以及浏览器安装行为和主题 token 覆盖粒度待实测（设计 §12）。
+状态：可用。品牌令牌校验、回退语义、Web 品牌位与页面身份由本地测试覆盖。2026-12-01 已在 macOS 上验证 DSH `0.2.2-rc.5`，当时的显示名为「河洛」。「小原办公」在目标宿主、桌面壳与 Windows 端的渲染，以及浏览器安装行为和主题 token 覆盖粒度待实测（设计 §12）。
 
 | 项 | 内容 |
 |---|---|
 | 形态 | 配置 bundle + Web client 品牌位占位与页面身份接管（`client.js`，`immediately: true`，`inject: ['slots']`） |
-| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 侧栏品牌名、页面标题、Web 清单与安装名使用「小原」；侧栏、首页图形位与标签页图标使用现有公开苍螭主标 |
-| 身份默认 | 产品名「小原」、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「小原 · 企业专属安全工作空间」，Logo 令牌指向随包的苍螭双模式自适应字标 |
+| 职责 | 产品名、Logo、主色、默认主题、页脚与支持链接六字段的品牌令牌：校验、归一与安全回退；Web 侧栏品牌名、页面标题、Web 清单与安装名使用「小原办公」；侧栏、首页、浏览器标签页和 Web 安装图标使用小原办公静帧图标，插件列表使用苍螭图形 |
+| 身份默认 | 产品名「小原办公」（英文 XiaoYuan Work）、主色 `#2563eb`（双底 ≥3:1）、主题 `system`、页脚「小原办公 · 企业专属安全工作空间」，Logo 令牌指向随包的双模式自适应产品字标 |
 | 挂载 | `apply(ctx, config)` 校验归一后经 `ctx.provide('forge-brand')` 暴露令牌与 Logo 字节（当前无宿主消费方；缺接缝时记录 `HOST_SEAM_UNAVAILABLE`，不失败装载）；Web 客户端经 `ctx.slots` 以 `priority: -10` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`，等宿主声明后注册，冲突时该位保留原占位并告警 |
-| 随包资产 | `icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；应用内主标与 Favicon 的路径、变换与眼隙取自 `icon.svg` |
+| 随包资产 | `icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致并经品牌 manifest SHA-256 交叉校验（package-shape 测试）；Web 产品主图标内联于 `client.js`，其 PNG 字节与登记的 `sizes/app-icon-192.png` 一致 |
 | 不负责 | 不隐含白标客户端发行授权，不修改核心界面结构，不隐藏安全提示、审批与审计入口 |
 | 衔接点 | `slots` 服务的三个品牌位；页面 `<head>` 的标题、图标链接与 manifest；`forge-brand` 令牌（供同组合成员读取） |
 | 详细设计 | [详细设计](../../docs/design/plugins/forge-brand.md)（状态见[设计索引](../../docs/design/README.md)） |
 
 ## 边界
 
-- 「河洛 · Heluo Forge」是工程项目名。IAM 向导负责首次欢迎语。小原头像与欢迎动效的分发限获授权的企业私版制品。
+- 「河洛 · Heluo Forge」是工程项目名。IAM 向导以角色名「小原」呈现首次欢迎语。欢迎动效及其序列帧限获授权的企业私版制品。
 - 只覆盖受支持的品牌与主题 token，不注入脚本或远程资源；Logo 引用只接受包内相对路径，外链与越界路径一律拒绝并回退上游默认。
 - 品牌位走宿主的正式插槽，不扫描、不改写宿主组件渲染出来的节点；上游官方占位由 `@heluo/forge-enterprise` 补丁层停用，仍在组合里时被遮蔽。
 - 品牌配置不等于可对外发行独立客户端；白标需范围变更并单独立项。

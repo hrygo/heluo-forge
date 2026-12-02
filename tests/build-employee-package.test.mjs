@@ -275,13 +275,14 @@ test('the package is complete, self-verifying and carries the configuration wher
       },
     ],
     branding: {
-      manifestVersion: 'V2.3.0',
+      manifestVersion: 'V2.4.0',
       identity: {
         appId: 'com.heluo.forge.enterprise',
         upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
         productName: 'Heluo Forge Enterprise',
         executableName: 'heluo-forge-enterprise',
-        displayName: '小原',
+        displayName: '小原办公',
+        displayNameEn: 'XiaoYuan Work',
       },
       files: [
         'branding/app-icon.ico',

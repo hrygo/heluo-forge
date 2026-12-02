@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mountPanel } from './support/client-panel.mjs';
 
 const signedOut = { state: 'signed-out', canSignIn: true };
@@ -52,7 +53,7 @@ for (const [name, access, instruction] of [
   test(`step 3 offers recovery or an explicit skip for a ${name} catalogue`, async (t) => {
     const { panel, button } = await mountModelStep(t, access);
     await button('登录企业账号').props.onClick();
-    assert.equal(button('开始使用小原'), undefined);
+    assert.equal(button('开始使用小原办公'), undefined);
     assert.match(panel.text(panel.render()), instruction);
     assert.equal(button('刷新模型目录').props.disabled, false);
     await button('稍后设置').props.onClick();
@@ -121,21 +122,21 @@ test('step 3 retries a non-persisted preferred model and verifies the current ho
   await button('登录企业账号').props.onClick();
   await card('Beta').props.onClick();
   await panel.tick(); // The host may publish the in-memory result before it is durable.
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   await card('Beta').props.onClick();
   assert.equal(writes, 2);
-  const finish = button('开始使用小原');
+  const finish = button('开始使用小原办公');
   assert.ok(finish);
   const previousConfirmations = confirmations;
   currentView = { ...configured, modelAccess: { ...betaAccess, models: [] } };
   await finish.props.onClick();
   assert.equal(confirmations, previousConfirmations + 1);
   assert.equal(panel.storage.get(markerKey), undefined);
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
   currentView = { ...configured, modelAccess: betaAccess };
   await panel.tick();
-  await button('开始使用小原').props.onClick();
+  await button('开始使用小原办公').props.onClick();
   assert.equal(panel.storage.get(markerKey), 'done');
 });
 
@@ -152,7 +153,7 @@ test('a stalled directory refresh can be retried and its late result cannot over
   await button('登录企业账号').props.onClick();
   const refreshing = button('刷新模型目录').props.onClick();
   assert.equal(button('刷新模型目录').props.disabled, true);
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
   assert.equal(button('稍后设置').props.disabled, false);
   panel.advanceTime(30000);
   await refreshing;
@@ -161,7 +162,7 @@ test('a stalled directory refresh can be retried and its late result cannot over
   stalled.resolve(Response.json({ view: { ...configured, modelAccess: { state: 'error', models: [] } } }));
   await new Promise(setImmediate);
   assert.equal(reads, 2);
-  assert.ok(button('开始使用小原'));
+  assert.ok(button('开始使用小原办公'));
 });
 
 test('the final model check rejects an empty persisted record even while the view is still ready', async (t) => {
@@ -179,7 +180,7 @@ test('the final model check rejects an empty persisted record even while the vie
   });
   await button('登录企业账号').props.onClick();
   hostView = view;
-  await button('开始使用小原').props.onClick();
+  await button('开始使用小原办公').props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
   assert.equal(preferenceReads, 1);
 });
@@ -218,7 +219,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     });
     await button('登录企业账号').props.onClick();
     const selecting = card('Beta').props.onClick();
-    assert.equal(button('开始使用小原').props.disabled, true);
+    assert.equal(button('开始使用小原办公').props.disabled, true);
     await new Promise(setImmediate);
     if (failure === 'connection failure') stalled.reject(new TypeError('connection closed'));
     else {
@@ -229,7 +230,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     await new Promise(setImmediate);
     assert.equal(card('Beta').props.disabled, true);
     assert.equal(signal?.aborted, failure !== 'connection failure');
-    assert.equal(button('开始使用小原'), undefined);
+    assert.equal(button('开始使用小原办公'), undefined);
     assert.equal(button('核对保存结果').props.disabled, false);
     assert.match(panel.text(panel.render()), /保存.*未确认/);
     assert.equal(panel.storage.get(markerKey), undefined);
@@ -249,7 +250,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
       await card('Alpha').props.onClick();
       await card('Beta').props.onClick();
       assert.deepEqual(writes, ['beta']);
-      assert.equal(button('开始使用小原'), undefined);
+      assert.equal(button('开始使用小原办公'), undefined);
     }
 
     // A confirmed write may still be ahead of the catalogue projection.
@@ -257,10 +258,10 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     persistedDefaultModelId = beta.id;
     await button('核对保存结果').props.onClick();
     assert.match(panel.text(panel.render()), /已核对保存记录/);
-    assert.equal(button('开始使用小原'), undefined);
+    assert.equal(button('开始使用小原办公'), undefined);
     hostView = checkedView = selectedView;
     await button('刷新模型目录').props.onClick();
-    assert.equal(button('开始使用小原'), undefined);
+    assert.equal(button('开始使用小原办公'), undefined);
     if (failure === 'connection failure') checkedState = 'inactive';
     await button('核对保存结果').props.onClick();
     if (failure !== 'connection failure') {
@@ -269,7 +270,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     }
     await new Promise(setImmediate);
     assert.equal(card('Beta').props['aria-checked'], true);
-    await button('开始使用小原').props.onClick();
+    await button('开始使用小原办公').props.onClick();
     assert.equal(panel.storage.get(markerKey), 'done');
     assert.deepEqual(writes, ['beta']);
   });
@@ -355,11 +356,11 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
   await button('核对保存结果').props.onClick();
   assert.equal(card('Alpha').props.disabled, false);
   assert.equal(button('核对保存结果'), undefined);
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   await card('Alpha').props.onClick();
   assert.deepEqual(writes, [beta.id, model.id]);
-  assert.ok(button('开始使用小原'));
+  assert.ok(button('开始使用小原办公'));
 });
 
 for (const changed of ['principal', 'baseURL', 'generation', 'sessionBinding']) test(`Host rejects a selection from the older ${changed} before issuing a ticket`, async (t) => {
@@ -466,7 +467,7 @@ test('a selection interrupted by temporary session loss still offers a check on 
   await selecting;
   assert.equal(card('Beta').props.disabled, true);
   assert.ok(button('核对保存结果'));
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
 });
 
 test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
@@ -485,9 +486,9 @@ test('an older selection receipt cannot restore model readiness after a newer vi
     },
   });
   await button('登录企业账号').props.onClick();
-  const originalFinish = button('开始使用小原');
+  const originalFinish = button('开始使用小原办公');
   const selecting = card('Beta').props.onClick();
-  assert.equal(button('开始使用小原').props.disabled, true);
+  assert.equal(button('开始使用小原办公').props.disabled, true);
   await originalFinish.props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
   assert.deepEqual(await putStarted.promise, { defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) });
@@ -497,7 +498,7 @@ test('an older selection receipt cannot restore model readiness after a newer vi
     ...configured, modelAccess: { ...initial, defaultModelId: beta.id },
   } }));
   await selecting;
-  assert.equal(button('开始使用小原'), undefined);
+  assert.equal(button('开始使用小原办公'), undefined);
   assert.match(panel.text(panel.render()), /暂无可选/);
   assert.equal(panel.storage.get(markerKey), undefined);
 });
@@ -548,7 +549,7 @@ for (const change of ['account', 'gateway credential']) {
     await card('Beta').props.onClick();
     assert.deepEqual(writes, ['beta', 'gamma']);
     assert.ok(button('核对保存结果'));
-    assert.equal(button('开始使用小原'), undefined);
+    assert.equal(button('开始使用小原办公'), undefined);
   });
 }
 
@@ -641,7 +642,7 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     if (outcome === 'saved after an older poll') put.resolve(receipt());
     if (outcome !== 'still in flight') await selecting;
     assert.ok(button(tour, '核对保存结果'));
-    assert.equal(button(tour, '开始使用小原'), undefined);
+    assert.equal(button(tour, '开始使用小原办公'), undefined);
     await button(tour, '稍后设置').props.onClick();
     assert.equal(page.render(tour), null);
     await button(banner, '继续配置').props.onClick();
@@ -825,7 +826,11 @@ test('half-completed state (signed in without gateway credential) auto-resumes a
   assert.match(panel.text(tree), /你好，我是小原，你的 AI 助手。/u);
   const welcome = nodes(tree).find((node) => node.props.className === 'fiam-onboarding-brand');
   const emblem = welcome.children.find((node) => typeof node.type === 'function');
-  assert.equal(emblem.type(emblem.props).props['aria-hidden'], 'true');
+  const avatar = emblem.type(emblem.props);
+  assert.equal(avatar.type, 'img');
+  assert.equal(avatar.props['aria-hidden'], 'true');
+  const source = new URL('../../../docs/assets/branding/cyber-long/sizes/app-icon-32.png', import.meta.url);
+  assert.equal(avatar.props.src, `data:image/png;base64,${readFileSync(source).toString('base64')}`);
   assert.match(panel.text(tree), /步骤 2 \/ 3/);
   assert.match(panel.text(tree), /启用 AI 服务/);
   // Authoritative gateway address renders read-only without an editable URL input (issue #226).
@@ -980,10 +985,10 @@ test('a stale banner recalls onboarding for the account already observed by the 
   await page.settled();
   view = currentAccount;
   await button(tour, '登录企业账号').props.onClick();
-  assert.ok(button(tour, '开始使用小原'));
+  assert.ok(button(tour, '开始使用小原办公'));
   button(banner, '继续配置').props.onClick();
   assert.equal(button(tour, '保存并继续'), undefined);
-  assert.ok(button(tour, '开始使用小原'));
+  assert.ok(button(tour, '开始使用小原办公'));
 });
 
 for (const observed of [true, false]) test(`an account change ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
@@ -1092,7 +1097,7 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
   const tree = panel.render();
   assert.match(panel.text(tree), /步骤 3 \/ 3/);
-  assert.match(panel.text(tree), /开始使用小原/);
+  assert.match(panel.text(tree), /开始使用小原办公/);
   assert.match(panel.text(tree), /在新对话中选择企业模型，再粘贴任务示例/);
 
   // Non-streamable model card is disabled.
@@ -1248,19 +1253,19 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   const tree = panel.render();
   // Alpha is not pre-checked and the user can leave the tour unfinished.
   assert.ok(panel.findButton(tree, '稍后设置'));
-  assert.equal(panel.findButton(tree, '开始使用小原'), undefined);
+  assert.equal(panel.findButton(tree, '开始使用小原办公'), undefined);
   const alphaBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Alpha'));
   assert.equal(alphaBtn.props['aria-checked'], false);
 
   // Clicking Alpha sends the issued attempt and keeps completion unavailable.
   const selecting = alphaBtn.props.onClick();
-  assert.equal(panel.findButton(panel.render(), '开始使用小原'), undefined);
+  assert.equal(panel.findButton(panel.render(), '开始使用小原办公'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   view = { ...noDefaultView, modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' } };
   pendingPut.resolve(Response.json({ persisted: true, view }));
   await selecting;
   assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha', attemptId: attemptIdFor('alpha') }]);
-  // Once host confirms defaultModelId, primary becomes '开始使用小原' and writes 'done'.
-  await panel.findButton(panel.render(), '开始使用小原').props.onClick();
+  // Once host confirms defaultModelId, primary becomes '开始使用小原办公' and writes 'done'.
+  await panel.findButton(panel.render(), '开始使用小原办公').props.onClick();
   assert.equal(panel.storage.get('forge-iam.onboarding.v1'), 'done');
 });

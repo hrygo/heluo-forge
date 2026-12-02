@@ -1,11 +1,11 @@
-# 小原
+# 小原办公
 
 <p align="center">
   <a href="docs/assets/branding/cyber-long/index.html">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/branding/cyber-long/primary/lockup-horizontal-dark.svg">
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/cyber-long/primary/lockup-horizontal-light.svg">
-      <img src="docs/assets/branding/cyber-long/primary/lockup-horizontal-light.svg" alt="小原 · 你的企业智能工作台" width="480">
+      <img src="docs/assets/branding/cyber-long/primary/lockup-horizontal-light.svg" alt="小原办公 · 你的企业智能工作台" width="480">
     </picture>
   </a>
   <br>
@@ -14,11 +14,11 @@
   <code>研发日常一体</code> · <code>开放标准抗迭代</code> · <code>企业边界护隐私</code>
 </p>
 
-**小原**面向企业全体员工，在同一个个人工作台中提供邮件、办公和日常协同能力，也帮助研发人员衔接需求、代码与工程交付。工作台由河洛 · Heluo Forge 工程基于 DeepSeek Harness（DSH）构建。
+**小原办公（XiaoYuan Work）**面向企业全体员工，在同一个个人工作台中提供邮件、办公和日常协同能力，也帮助研发人员衔接需求、代码与工程交付。工作台由河洛 · Heluo Forge 工程基于 DeepSeek Harness（DSH）构建。
 
-小原复用企业既有的身份、模型网关和业务系统。员工使用企业账号登录，关键操作由本人确认，沉淀的岗位知识与工程方法可在模型升级后继续使用。
+小原办公复用企业既有的身份、模型网关和业务系统。员工使用企业账号登录，关键操作由本人确认，沉淀的岗位知识与工程方法可在模型升级后继续使用。
 
-![小原产品蓝图：个人工作环境、研发与个人助理、AIHUB 和 Nacos 能力生态、企业治理及外部系统](docs/assets/product-blueprint.svg)
+![小原办公产品蓝图：个人工作环境、研发与个人助理、AIHUB 和 Nacos 能力生态、企业治理及外部系统](docs/assets/product-blueprint.svg)
 
 [查看高清蓝图](docs/assets/product-blueprint.svg) · [5 分钟上手卡片](docs/assets/enablement/employee-quickstart-card.md) · [阅读产品手册](docs/product-manual.md) · [一页价值白皮书](docs/assets/enablement/executive-value-brief.md) · [品牌视觉手册](docs/assets/branding/cyber-long/index.html)
 
@@ -42,7 +42,7 @@
 
 ### 让研发工作更连贯 `◐ 联调推进中`
 
-从理解需求和 Issue、查询研发上下文，到代码编写、验证和交付，小原围绕实际工作组织上下文。DevOps 与 Gitee 扩展对接企业已有研发工具，Skill 提供企业语义，Teamflow 承接工作流执行。
+从理解需求和 Issue、查询研发上下文，到代码编写、验证和交付，小原办公围绕实际工作组织上下文。DevOps 与 Gitee 扩展对接企业已有研发工具，Skill 提供企业语义，Teamflow 承接工作流执行。
 
 研发系统接入以**只读查询为现有能力基线**。受控写是已确认的研发目标，默认关闭，实际开放取决于具体动作的范围、用户授权、服务端权限、安全策略和验证结果。
 
@@ -58,7 +58,7 @@
 
 ### 让沟通与远程交办自然衔接 `○ 蓝图规划`
 
-小原探索企业 IM 内的同事沟通和远程交办体验。
+小原办公探索企业 IM 内的同事沟通和远程交办体验。企业 IM 接通后，员工可在会话中请 AI 助手小原协助。
 
 - **企业 IM 聊天**：在工作台中与同事单聊或群聊，优先探索与企业现有 IM 互通；员工可主动选择有权查看的聊天文字，生成仅本人可见的个人总结。
 - **远程交办桌面助理**：员工通过企业 IM 中的智能助手，向本人授权的桌面工作台交办任务，并在 IM 中查看进展、确认请求和结果。
@@ -71,7 +71,7 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 
 ### 以企业边界支撑个人体验 `● 本地可体验` / `◐ 联调推进中`
 
-员工通过企业统一身份登录小原，账号密码仅由企业身份服务处理。业务权限由各系统服务端核验，涉及敏感数据或有影响的操作遵循用户确认与企业规则。
+员工通过企业统一身份登录小原办公，账号密码仅由企业身份服务处理。业务权限由各系统服务端核验，涉及敏感数据或有影响的操作遵循用户确认与企业规则。
 
 企业组合、密文凭据隔离存储和策略审计为扩展提供基础能力，并确保安全依赖缺失时默认拒绝，不越权降级。
 
@@ -91,7 +91,7 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 
 | 状态 | 方向 | 希望带来的体验 | 当前进展 |
 |---|---|---|---|
-| `◐` | **小原品牌与桌面体验** | 打开小原即可进入双模式界面，按向导开始第一项任务。 | `@heluo/forge-brand`、双模式锁标/字标、IAM 回调页与桌面引导页已完成本地升级；双端真机渲染待实测。 |
+| `◐` | **小原办公品牌与桌面体验** | 打开小原办公即可进入双模式界面，按向导开始第一项任务。 | `@heluo/forge-brand`、双模式锁标/字标、IAM 回调页与桌面引导页已完成本地升级；双端真机渲染待实测。 |
 | `◐` | **研发工作** | 在个人工作环境中衔接需求、Issue、代码、验证和交付。 | DevOps、Gitee 等扩展已有部分本地实现；企业 CLI 与目标终端仍需验证。[实现与验证入口](docs/design/README.md#22-实现与验证入口) |
 | `◐` | **企业身份与治理** | 使用企业身份和模型，按既有权限与策略访问工作工具。 | 身份、凭据、策略及企业组合已有部分本地实现；企业 IAM、网关与目标环境需分别验证。 |
 | `●` | **企业技能** | 统一管理本地与项目 Skill，发现适用的企业 Skill，按需安装和启用。 | 技能管理器已有本地预览实现，支持其他 Agent 技能发现及 Nacos 搜索、详情和完整资源下载；企业环境与目标终端仍待验证。[技能管理](packages/forge-skills-manager/README.md) |
@@ -108,7 +108,7 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 
 ## 当前进展
 
-**小原当前处于预览阶段，尚未发布首个正式版本。** 品牌外观与端侧门面、身份、凭据、策略、企业组合和研发工具等已有部分本地实现与验证；技能管理器已提供本地预览，可体验本地技能管理及 Nacos 公共技能库。当前本地预览使用模拟 IAM 与模型网关，企业真实登录、模型访问和服务端权限仍需联调。
+**小原办公当前处于预览阶段，尚未发布首个正式版本。** 品牌外观与端侧门面、身份、凭据、策略、企业组合和研发工具等已有部分本地实现与验证；技能管理器已提供本地预览，可体验本地技能管理及 Nacos 公共技能库。当前本地预览使用模拟 IAM 与模型网关，企业真实登录、模型访问和服务端权限仍需联调。
 
 智能邮件通过 dsh-mail 融入工作环境；记忆、企业沟通、跨端协同及专家智能体等方向已有产品方案或跟踪议题。
 
@@ -122,17 +122,17 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 
 大模型约每半年跨代升级，Agent 运行宿主（Harness）以周为单位持续演进。评估企业智能研发与个人助理平台是否具有长期价值，关键不在于“当下能否跑通”，而在于**当模型更强、宿主频繁升级甚至切换运行载体时，已有的平台与组织投入是持续升值，还是迅速贬值**。
 
-行业实践与工程经验共同印证：依赖手写提示词链、僵化流程模板与宿主内核魔改的“脆性脚手架”，往往在模型跨代或宿主演进后迅速失效，甚至成为阻碍模型发挥的负担。小原据此确立了产品与架构价值取向。
+行业实践与工程经验共同印证：依赖手写提示词链、僵化流程模板与宿主内核魔改的“脆性脚手架”，往往在模型跨代或宿主演进后迅速失效，甚至成为阻碍模型发挥的负担。小原办公据此确立了产品与架构价值取向。
 
 > **把价值放在“难衰减的组织与个人事实”和“开放标准接口”上，而不是“提示词脚手架”与“宿主私有适配”上。**
 
-![小原价值主张：能力价值的时效性矩阵与三条演进检验](docs/assets/value-proposition-matrix.svg)
+![小原办公价值主张：能力价值的时效性矩阵与三条演进检验](docs/assets/value-proposition-matrix.svg)
 
 [查看高清价值矩阵](docs/assets/value-proposition-matrix.svg)
 
 ### 价值落点对比
 
-| 能力域 | 易随迭代衰减的部分（刻意做薄） | 随时间沉淀升值的核心（重点投入） | 小原的价值落点 |
+| 能力域 | 易随迭代衰减的部分（刻意做薄） | 随时间沉淀升值的核心（重点投入） | 小原办公的价值落点 |
 |---|---|---|---|
 | **工作台底座** | 宿主内核修改、私有接口耦合与表层外壳 | 宿主稳定性、通用扩展边界与独立开关能力 | 坚持**核心不改、能力全插件**，依托 DSH 公开扩展槽位装配，通用个人助理底座与研发增强能力解耦按需叠加 |
 | **身份与凭据** | 登录表单样式、跳转交互与客户端临时缓存 | 统一身份归属、授权同意、撤权闭环与本地密文隔离 | 采用 **OAuth 2.1 + PKCE** 等开放身份标准与受控本地加密存储；权限边界由企业身份源与服务端独立裁决 |
@@ -149,7 +149,7 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 2. **宿主高频迭代时，企业底座稳定不碎**：不修改、不 fork DSH 宿主源码，始终依托公开扩展机制连接企业能力，使宿主持续升级直接转化为员工体验收益而非维护负担。
 3. **跨载体或新增入口时，核心资产依然可用**：企业身份与撤权策略、网关配额边界、端侧安全门禁与 OTel 决策审计，以及按开放标准沉淀的 `SKILL.md`、MCP 能力接口与个人工作脉络，均不锁定在单一宿主内。
 
-> 以上阐述小原的核心价值主张与架构落点（详见[总体架构 §3.1](docs/architecture/platform-architecture.md#31-能力价值的时效性)）；各项能力当前的实际实现进度、本地验证范围与待联调项，以[产品路线图](#产品路线图)和[逐模块设计索引](docs/design/README.md#22-实现与验证入口)为准。
+> 以上阐述小原办公的核心价值主张与架构落点（详见[总体架构 §3.1](docs/architecture/platform-architecture.md#31-能力价值的时效性)）；各项能力当前的实际实现进度、本地验证范围与待联调项，以[产品路线图](#产品路线图)和[逐模块设计索引](docs/design/README.md#22-实现与验证入口)为准。
 
 ---
 
@@ -165,6 +165,6 @@ OA 方向则关注员工在授权范围内查看和整理办公信息。上述�
 | 企业能力门户与注册中心 | [插件市场设计](docs/design/plugins/forge-market.md) · [企业 Skill 跟踪](https://github.com/hrygo/heluo-forge/issues/97) · [Nacos MCP Registry](https://nacos.io/en/docs/latest/manual/user/ai/mcp-registry/) · [Nacos Skill Registry](https://nacos.io/en/docs/v3.2/manual/user/ai/skill-registry/) |
 | 员工个人助理的产品方向 | [邮件](https://github.com/hrygo/heluo-forge/issues/155) · [个人记忆](https://github.com/hrygo/heluo-forge/issues/264) · [企业聊天](docs/requirements/enterprise-collaboration-chat-proposal.md) · [IM 远程交办](https://github.com/hrygo/heluo-forge/issues/240) · [OA](https://github.com/hrygo/heluo-forge/issues/241) · [专家智能体](docs/requirements/delegra-experts-prd.md) |
 | 交付、部署与贡献 | [部署说明](deploy/README.md) · [贡献指南](CONTRIBUTING.md) · [文档总览](docs/README.md) |
-| 小原的视觉形象与设计规范 | [小原品牌视觉手册](docs/assets/branding/cyber-long/index.html) |
+| 小原办公的品牌视觉与角色形象 | [小原办公品牌视觉手册](docs/assets/branding/cyber-long/index.html) |
 
 本仓库存放河洛 · Heluo Forge 的方案与扩展工程，基于 DSH 构建，不修改 DSH 本体。仓库使用 `UNLICENSED`，未授予开源许可；根工程与扩展包的 `private: true` 用于防止发布到 npm，具体使用和交付以适用许可及企业要求为准。

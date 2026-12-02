@@ -41,7 +41,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## Windows zip（解压即用）
 
-与安装包同一次构建、同一份暂存产出的另一种形态：`heluo-forge-enterprise-<version>-win-x64.zip`。解压得到名为应用的单个文件夹，运行其中的 `heluo-forge-enterprise.exe`，不经过安装向导。构建在核对应用归档之后打包：打包前按目录逐文件清点，打包后逐项核对并由 7-Zip 整包解码校验，核对不过的 zip 不交付。
+与安装包同一次构建、同一份暂存产出的另一种形态：`heluo-forge-enterprise-<version>-win-x64.zip`。解压得到名为应用的单个文件夹，运行其中的 `heluo-forge-enterprise.exe`，即可打开小原办公，无需安装向导。构建在核对应用归档之后打包：打包前按目录逐文件清点，打包后逐项核对并由 7-Zip 整包解码校验，核对不过的 zip 不交付。
 
 | 项 | 说明 |
 |---|---|
