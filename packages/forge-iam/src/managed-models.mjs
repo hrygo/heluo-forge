@@ -184,6 +184,7 @@ export const MESSAGES = Object.freeze({
   ENTERPRISE_MODELS_UNAVAILABLE: '企业模型暂不可用，请联系管理员检查配置。',
   ENTERPRISE_MODEL_SYNC_CANCELLED: '模型目录同步被中断，请重试。',
   IAM_MODEL_CONTEXT_CHANGED: '账号或凭证已变化，请重新选择模型后再试。',
+  IAM_MODEL_PREFERENCE_PENDING: '上一次模型选择仍在保存，请先核对结果。',
   IAM_GATEWAY_BINDING_CHANGED: '网关地址或账号已变化，请重新选择模型后再试。',
   // The IAM service and the credential store fail before a request is sent;
   // they answer with what the person can do, not with an internal module name.
@@ -307,12 +308,12 @@ export const assertSendableCredential = key => {
  */
 function normalizeSelection(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const next = {};
+  const entries = [];
   for (const [id, option] of Object.entries(value)) {
     if (!isModelId(id)) continue;
-    next[id] = option && typeof option === 'object' && !Array.isArray(option) ? option : {};
+    entries.push([id, option && typeof option === 'object' && !Array.isArray(option) ? option : {}]);
   }
-  return next;
+  return Object.fromEntries(entries);
 }
 
 const CATALOG_ENTRY_LIMIT = 500;
@@ -1274,26 +1275,25 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   const ownsSelection = (owner) => selectionOwner === owner && settingsIdentity(iam.getView()) === owner;
 
   /** Best effort: an unwritten selection still applies to this session. */
-  async function persistSelection(settings, next) {
-    if (!settings && typeof iam.saveModelSelection !== 'function') return true;
+  async function persistSelection(settings, next, defaultSource) {
+    if (!settings && typeof iam.saveModelSelection !== 'function') return { persisted: true };
     const owner = selectionOwner;
     try {
-      if (settings) await settings.saveSelection(next);
-      else await iam.saveModelSelection(next);
+      const selection = settings ? await settings.saveSelection(next, { defaultSource }) : await iam.saveModelSelection(next);
       if (ownsSelection(owner)) {
         // The durable record is ahead of the local model state until publish.
         selectionLoaded = false;
         selectionWriteError = null;
         selectionSaved = true;
       }
-      return true;
+      return { persisted: true, selection };
     } catch (cause) {
       // A provider without verified write locking is read-only. The local
       // settings can still serve an otherwise valid gateway session.
       if (settings && !['IAM_ATOMIC_STORE_UNVERIFIED', 'IAM_MODEL_SELECTION_UNWRITTEN',
         'IAM_MODEL_SELECTION_INVALID', 'IAM_RECORD_KIND_MISMATCH'].includes(cause?.code)) throw cause;
       if (ownsSelection(owner)) selectionWriteError = cause?.code ?? 'IAM_MODEL_SELECTION_UNWRITTEN';
-      return false;
+      return { persisted: false };
     }
   }
 
@@ -1420,7 +1420,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         if (chosen) {
           nextOptions = { [chosen]: {} };
           nextDefault = chosen;
-          selectionPersisted = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: manualModels });
+          ({ persisted: selectionPersisted } = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: manualModels }));
           // Adopt a generation advanced by our own write only while the
           // catalogue and selection still belong to its original scope.
           sample();
@@ -1800,8 +1800,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     return () => installAdapter(resolved, entries);
   }
 
-  /** Apply one enabled-set submission for the person who is signed in right now. */
-  async function applyOptions(nextOptions, settings) {
+  /** Apply one enabled-set submission (and optional defaultModelId) for the person who is signed in right now. */
+  async function applyOptions(nextOptions, settings, extra = {}) {
     settings?.assertCurrent();
     if (disposed) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     const denied = permit(sample());
@@ -1813,9 +1813,20 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     if (disposed) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     // The storage read may outlive this account's local selection.
     if (settingsIdentity(iam.getView()) !== activeId || permit(iam.getView())) throw error('IAM_MODEL_CONTEXT_CHANGED');
-    // A successfully read empty catalogue still means "the gateway no longer
-    // offers these", so pruning keys off the successful read itself.
-    const catalogueKnown = catalogueRead;
+    const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
+    // A default-only request keeps existing overrides and can enable its target.
+    // When a complete map was submitted, the requested default must be in it.
+    let nextMap = nextOptions === undefined && requestedDefault ? { ...modelOptions } : normalizeSelection(nextOptions ?? {});
+    let defaultSource;
+    if (extra?.defaultModelId !== undefined) {
+      const target = rawModels.find(item => item.id === requestedDefault);
+      const targetEnabled = Object.hasOwn(nextMap, requestedDefault);
+      if (!target || target.streaming === false || (nextOptions !== undefined && !targetEnabled)) {
+        throw new IamError('IAM_REQUEST_INVALID', '请选择目录中可用且已启用的流式模型作为默认选项。');
+      }
+      if (!targetEnabled) nextMap = { ...nextMap, [requestedDefault]: {} };
+      if (nextOptions === undefined) defaultSource = target.source === 'manual' ? 'manual' : 'gateway';
+    }
     // Nothing is known about this person's models — no catalogue entry and no
     // manual declaration — so every id would look disabled and the write would
     // persist an empty selection over a real one. Refuse that, but never make
@@ -1823,31 +1834,28 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // catalogue is the fallback's reason to exist, not its gate.
     if (rawModels.length === 0 && Object.keys(modelOptions).length === 0) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     const stale = () => { sample(); return disposed || settingsIdentity(iam.getView()) !== activeId || Boolean(permit(iam.getView())); };
-    // The submitted map is the enabled set, not just an override list: an
-    // empty object enables a model with the catalogue defaults, and dropping
-    // a key disables it. Only known models can be enabled.
-    const nextMap = normalizeSelection(nextOptions);
-    for (const id of Object.keys(nextMap)) {
-      if (rawModels.some(item => item.id === id)) continue;
-      // With no catalogue in hand every stored catalogue id looks unknown, and
-      // deleting it would throw away a model that this session simply cannot
-      // see. Keep what this person had enabled; a catalogue that is in hand
-      // still prunes the ids the gateway no longer offers.
-      if (!catalogueKnown && enabled(id)) continue;
-      delete nextMap[id];
+    if (!defaultSource) {
+      for (const id of Object.keys(nextMap)) {
+        // Only a complete enabled-set submission prunes models. A failed
+        // directory read does not revoke an already enabled model.
+        if (!rawModels.some(item => item.id === id) && (catalogueRead || !enabled(id))) delete nextMap[id];
+        if (!streamable(id)) delete nextMap[id];
+      }
     }
-    // A model that declares no streaming support cannot be enabled at all:
-    // drop it from the submitted set instead of storing a dead option.
-    for (const id of Object.keys(nextMap)) if (!streamable(id)) delete nextMap[id];
-    const nextDefault = defaultModelId && Object.hasOwn(nextMap, defaultModelId)
-      ? defaultModelId : Object.keys(nextMap)[0] ?? null;
-    const persisted = await persistSelection(settings, { models: nextMap, defaultModelId: nextDefault, manual: manualModels });
+    const nextDefault = requestedDefault || (defaultModelId && Object.hasOwn(nextMap, defaultModelId)
+      ? defaultModelId : Object.keys(nextMap)[0] ?? null);
+    const { persisted, selection } = await persistSelection(settings,
+      { models: nextMap, defaultModelId: nextDefault, manual: manualModels }, defaultSource);
     // Signed out or switched account mid-save: the reset already happened;
     // never let this person's options land in the next person's state.
     if (stale()) throw error('IAM_MODEL_CONTEXT_CHANGED');
-    const nextModels = applyModelOptions(rawModels, nextMap);
+    const merged = defaultSource ? selection : undefined;
+    const nextManual = merged?.manual ?? manualModels;
+    const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
+    const savedOptions = merged?.models ?? nextMap;
+    const nextModels = applyModelOptions(nextRawModels, savedOptions);
     let install;
-    if (rawModels.length > 0) {
+    if (nextRawModels.length > 0) {
       try {
         install = await prepareAdapterUpdate(nextModels, stale);
       } catch (cause) {
@@ -1857,7 +1865,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     }
     if (settings) await settings.verify();
     if (stale()) throw error('IAM_MODEL_CONTEXT_CHANGED');
-    modelOptions = nextMap;
+    modelOptions = savedOptions;
+    manualModels = nextManual;
+    manualTruncated = merged?.manualTruncated ?? manualTruncated;
+    rawModels = nextRawModels;
     defaultModelId = nextDefault;
     models = nextModels;
     install?.();
@@ -1940,7 +1951,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const nextDefault = defaultModelId && isEnabled(defaultModelId) && nextRawModels.some(item => item.id === defaultModelId)
       ? defaultModelId : nextRawModels.find(item => isEnabled(item.id))?.id ?? Object.keys(nextOptions)[0] ?? null;
 
-    const persisted = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: nextManual });
+    const { persisted } = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: nextManual });
     if (stale()) throw error('IAM_MODEL_CONTEXT_CHANGED');
     const nextModels = applyModelOptions(nextRawModels, nextOptions);
     let install;
@@ -1981,7 +1992,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
   }
 
-  function queueSettings(apply, input, settings) {
+  function queueSettings(apply, input, settings, extra) {
     const scope = settingsIdentity(iam.getView());
     const runningRefresh = flight?.scope === scope ? flight.promise : undefined;
     const run = Promise.resolve(optionsChain).then(async () => {
@@ -1989,7 +2000,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       // A later refresh waits for this write without creating a flight of its own.
       if (runningRefresh) await runningRefresh.catch(() => {});
       if (settingsIdentity(iam.getView()) !== scope) throw error('IAM_MODEL_CONTEXT_CHANGED');
-      return apply(input, settings);
+      return apply(input, settings, extra);
     });
     const pending = run.catch(() => {}).finally(() => {
       if (optionsChain === pending) optionsChain = null;
@@ -2001,8 +2012,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   return {
     ready, refresh,
     syncDefaultModel: () => syncHostDefault(),
-    updateModelOptions(nextOptions = {}, settings = iam.captureModelSettings?.()) {
-      return queueSettings(applyOptions, nextOptions, settings);
+    updateModelOptions(nextOptions = undefined, settings = iam.captureModelSettings?.(), extra = {}) {
+      return queueSettings(applyOptions, nextOptions, settings, extra);
     },
     updateManualModel(payload = {}, settings = iam.captureModelSettings?.()) {
       return queueSettings(applyManualModel, payload, settings);

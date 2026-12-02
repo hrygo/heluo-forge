@@ -16,6 +16,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
+import { ALL_PNG_SIZES, buildIcns, buildIco, ICNS_ENTRIES, ICO_SIZES, readManifest, verifyAsset } from '../scripts/derive-brand-icons.mjs';
 import { afterPack, KEEP_MAC_LPROJ, pruneMacLocales } from '../scripts/lib/desktop-after-pack.mjs';
 import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, summarizeResources, treeFilter } from '../scripts/lib/desktop-payload.mjs';
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
@@ -48,10 +49,12 @@ function identityFile(root, overrides = {}) {
   return path;
 }
 
-test('身份读取：schema 与五元组必填，缺字段即拒', (t) => {
+test('身份读取：schema 与必要字段保持兼容，可选英文展示字段须为非空字符串', (t) => {
   const root = temp(t);
   assert.equal(readAppIdentity(identityFile(root)).appId, APP_IDENTITY.appId);
   assert.throws(() => readAppIdentity(identityFile(root, { appId: '' })), (error) => error.code === 'IDENTITY_INVALID');
+  assert.throws(() => readAppIdentity(identityFile(root, { displayNameEn: '' })), (error) => error.code === 'IDENTITY_INVALID');
+  assert.equal(readAppIdentity(identityFile(root, { displayNameEn: undefined })).displayNameEn, undefined);
   assert.throws(() => readAppIdentity(identityFile(root, { schema: 'other/1' })), (error) => error.code === 'IDENTITY_INVALID');
 });
 
@@ -59,11 +62,15 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   const root = temp(t);
   const identity = readAppIdentity(identityFile(root));
   const config = builderConfig({ identity, version: '1.2.3', resourcesDir: join(root, 'resources'), iconsDir: join(BRAND_DIR, 'icons'), appDir: join(REPO_ROOT, 'services', 'forge-desktop'), outputDir: join(root, 'dist') });
-  assert.equal(config.appId, APP_IDENTITY.appId);
-  assert.equal(config.productName, APP_IDENTITY.productName);
-  assert.equal(config.executableName, APP_IDENTITY.executableName);
-  assert.equal(config.nsis.guid, APP_IDENTITY.upgradeGuid);
-  assert.equal(config.nsis.uninstallDisplayName, `${APP_IDENTITY.displayName} \${version}`);
+  assert.equal(config.appId, 'com.heluo.forge.enterprise');
+  assert.equal(config.productName, 'Heluo Forge Enterprise');
+  assert.equal(config.executableName, 'heluo-forge-enterprise');
+  assert.equal(config.nsis.guid, '3fa730a8-e95c-45dc-9724-c525f3654136');
+  assert.equal(config.nsis.uninstallDisplayName, '小原办公 ${version}');
+  assert.equal(config.nsis.shortcutName, '小原办公');
+  assert.equal(config.extraMetadata.heluoDisplayName, '小原办公');
+  assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
+  assert.deepEqual(config.linux.desktop.entry, { Name: '小原办公' });
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
   assert.equal(config.nsis.perMachine, false);
@@ -73,8 +80,8 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.extraMetadata.version, '1.2.3');
   assert.deepEqual(config.win.target, [{ target: 'nsis', arch: ['x64'] }]);
   assert.equal(config.extraResources.length, 1);
-  assert.equal(existsSync(config.win.icon), true, 'the referenced .ico must exist in the brand suite');
-  assert.equal(existsSync(config.mac.icon), true, 'the referenced .icns must exist in the brand suite');
+  assert.equal(config.win.icon, join(BRAND_DIR, 'icons', 'app-icon.ico'));
+  assert.equal(config.mac.icon, join(BRAND_DIR, 'icons', 'app-icon.icns'));
 });
 
 test('配置反向：换掉身份任一字段，配置随之偏离真源（判据会失败）', (t) => {
@@ -443,11 +450,11 @@ test('目标与架构矩阵：macOS 只产压缩 dmg，x64 与麒麟 linux arm64
 });
 
 /** A packed app as afterPack finds it: staged resources inside the app directory, and the archive with its unpacked tree. */
-function packedApp(t, electronPlatformName) {
+function packedApp(t, electronPlatformName, { displayName = APP_IDENTITY.displayName, productFilename = APP_IDENTITY.executableName } = {}) {
   const root = temp(t);
   const resourcesDir = join(root, 'app', '.staged', 'resources');
   const appOutDir = join(root, electronPlatformName === 'darwin' ? 'mac-arm64' : 'win-unpacked');
-  const appBundle = join(appOutDir, 'Heluo Forge Enterprise.app');
+  const appBundle = join(appOutDir, `${productFilename}.app`);
   const resources = electronPlatformName === 'darwin' ? join(appBundle, 'Contents', 'Resources') : join(appOutDir, 'resources');
   const staged = (rel, content) => {
     mkdirSync(dirname(join(resourcesDir, rel)), { recursive: true });
@@ -464,7 +471,17 @@ function packedApp(t, electronPlatformName) {
     { path: NATIVE, content: MACHO, unpacked: true },
   ];
   writeAsar(archivePath, entries);
-  const context = { electronPlatformName, appOutDir, packager: { appInfo: { productFilename: 'Heluo Forge Enterprise' }, config: { extraResources: [{ from: resourcesDir, to: '.', filter: [] }] } } };
+  if (electronPlatformName === 'darwin') {
+    writeFileSync(join(appBundle, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Heluo Forge Enterprise</string>
+  <key>CFBundleDisplayName</key><string>Heluo Forge Enterprise</string>
+  <key>CFBundleIdentifier</key><string>com.heluo.forge.enterprise</string>
+</dict></plist>
+`);
+  }
+  const config = builderConfig({ identity: { ...APP_IDENTITY, displayName }, version: '1.2.3', resourcesDir, appDir: root, iconsDir: root, outputDir: appOutDir });
+  const context = { electronPlatformName, appOutDir, packager: { appInfo: { productFilename }, config } };
   return { appBundle, appOutDir, archivePath, context, entries, resourcesDir };
 }
 
@@ -505,6 +522,41 @@ test('afterPack：每个平台先核对归档里的运行时与暂存逐字节�
   assert.equal(existsSync(join(appRes, 'es.lproj')), false);
   assert.equal(existsSync(join(frameworkRes, 'icudtl.dat')), true, 'non-lproj framework resource preserved');
   assert.equal(pruneMacLocales(join(mac.appOutDir, 'missing.app')).removedDirs, 0);
+});
+
+test('afterPack：macOS 本地化 Finder 名取自发布身份，基础名称与实际 bundle 同名', async (t) => {
+  const mac = packedApp(t, 'darwin', { displayName: '小原办公 & <研发>', productFilename: 'custom-exe' });
+  const plist = join(mac.appBundle, 'Contents', 'Info.plist');
+  for (const _run of [1, 2]) {
+    await afterPack(mac.context);
+    const base = readFileSync(plist, 'utf8');
+    assert.match(base, /<key>CFBundleDisplayName<\/key><string>custom-exe<\/string>/u);
+    assert.match(base, /<key>CFBundleName<\/key><string>Heluo Forge Enterprise<\/string>/u);
+    assert.match(base, /<key>CFBundleIdentifier<\/key><string>com\.heluo\.forge\.enterprise<\/string>/u);
+    for (const [locale, name] of [
+      ['en.lproj', 'XiaoYuan Work'],
+      ['zh_CN.lproj', '小原办公 &amp; &lt;研发&gt;'],
+      ['zh_TW.lproj', '小原办公 &amp; &lt;研发&gt;'],
+    ]) {
+      const localization = readFileSync(join(resourcesOf(mac, 'darwin'), locale, 'InfoPlist.strings'), 'utf8');
+      for (const key of ['CFBundleDisplayName', 'CFBundleName']) {
+        assert.ok(localization.includes(`<key>${key}</key><string>${name}</string>`), `${locale}: ${key}`);
+      }
+    }
+  }
+  for (const platform of ['win32', 'linux']) {
+    const app = packedApp(t, platform);
+    await afterPack(app.context);
+    assert.equal(existsSync(join(resourcesOf(app, platform), 'en.lproj')), false);
+  }
+});
+
+test('afterPack：旧打包配置缺少英文显示名时沿用其既有展示名', async (t) => {
+  const mac = packedApp(t, 'darwin', { displayName: '旧版显示名' });
+  delete mac.context.packager.config.extraMetadata.heluoDisplayNameEn;
+  await afterPack(mac.context);
+  const english = readFileSync(join(resourcesOf(mac, 'darwin'), 'en.lproj', 'InfoPlist.strings'), 'utf8');
+  assert.match(english, /<key>CFBundleDisplayName<\/key>\s*<string>旧版显示名<\/string>/u);
 });
 
 test('afterPack 反向：暂存的树里还留着许可文件，任何平台的构建都失败，且一个文件都不先动；品牌、员工包与名字像许可的代码不在此列', async (t) => {
@@ -613,14 +665,44 @@ test('暂存的资源必须位于应用目录之内：electron-builder 从应用
   assert.throws(() => stagedInsideAppDir(appDir, join(sibling, 'resources')), refused);
 });
 
-test('图标与品牌 manifest 账本一致；参数解析限定目标', () => {
-  const manifest = JSON.parse(readFileSync(join(BRAND_DIR, 'manifest.json'), 'utf8'));
-  const byName = new Map(manifest.assets.map((asset) => [asset.path, asset]));
-  for (const rel of ['icons/app-icon.ico', 'icons/app-icon.icns']) {
-    const entry = byName.get(rel);
-    const bytes = readFileSync(join(BRAND_DIR, rel));
-    assert.equal(bytes.length, entry.bytes, rel);
+test('构建配置引用由已登记 PNG 生成的平台图标，品牌目录无需历史容器', (t) => {
+  const root = temp(t);
+  const appDir = join(root, 'app');
+  const resourcesDir = join(appDir, 'resources');
+  const outputDir = join(root, 'out');
+  const brandDir = join(root, 'brand');
+  mkdirSync(resourcesDir, { recursive: true });
+  mkdirSync(join(brandDir, 'sizes'), { recursive: true });
+  const { manifest, byPath } = readManifest(BRAND_DIR);
+  const pngs = new Map();
+  const assets = [];
+  for (const size of ALL_PNG_SIZES) {
+    const path = `sizes/app-icon-${size}.png`;
+    const { bytes, entry } = verifyAsset(BRAND_DIR, byPath, path);
+    writeFileSync(join(brandDir, path), bytes);
+    pngs.set(size, bytes);
+    assets.push(entry);
   }
+  writeFileSync(join(brandDir, 'manifest.json'), JSON.stringify({ ...manifest, assets }));
+  const command = [
+    join(REPO_ROOT, 'scripts', 'build-desktop-installer.mjs'), '--config-only', '--json',
+    '--identity', identityFile(root), '--resources', resourcesDir, '--version', '1.2.3',
+    '--output', outputDir, '--app-dir', appDir, '--brand-dir', brandDir,
+  ];
+  const run = spawnSync(process.execPath, command, { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const { config: configPath } = JSON.parse(run.stdout);
+  assert.equal(configPath, join(outputDir, 'builder-config.json'));
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.deepEqual(readFileSync(config.win.icon), buildIco(ICO_SIZES.map((size) => ({ size, png: pngs.get(size) }))));
+  assert.deepEqual(readFileSync(config.mac.icon), buildIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: pngs.get(size) }))));
+  assert.deepEqual(readFileSync(config.linux.icon), pngs.get(512));
+  assert.equal(existsSync(join(brandDir, 'icons')), false);
+  assert.equal(config.appId, APP_IDENTITY.appId);
+  assert.equal(config.nsis.guid, APP_IDENTITY.upgradeGuid);
+});
+
+test('参数解析限定目标', () => {
   assert.deepEqual(parseArguments(['--identity', 'i', '--resources', 'r', '--version', 'v', '--output', 'o']), {
     identity: 'i',
     resources: 'r',

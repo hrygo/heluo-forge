@@ -126,7 +126,11 @@ async function resolveUpdater(trustedPackageDir) {
 }
 
 async function main() {
-  const env = await environmentForChildren();
+  let resolvedEnv = null;
+  const requireResolvedEnv = () => {
+    if (resolvedEnv === null) fail('BAD_ARGUMENT', 'child environment was not resolved before use');
+    return resolvedEnv;
+  };
   const assetsCandidates = [join(process.resourcesPath, ASSETS_DIR), join(dirname(process.execPath), ASSETS_DIR)];
   await startShell(electron, {
     platform: process.platform,
@@ -135,7 +139,7 @@ async function main() {
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(electron.app.getPath('userData')),
     profile: PROFILE,
-    profileDir: profileDirectory(env),
+    resolveProfileDir: profileDirectory,
     dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
     bindHost: BIND_HOST,
     // The embedded runtime is where the installer put it, and every package
@@ -146,13 +150,22 @@ async function main() {
       if (!existsSync(RUNTIME_NODE) || !existsSync(RUNTIME_PNPM)) fail('EMBEDDED_RUNTIME_MISSING', 'the bundled runtime entry the package operations run from is missing');
     },
     embeddedCommand: process.execPath,
-    env,
+    resolveEnv: async () => {
+      resolvedEnv = await environmentForChildren();
+      return resolvedEnv;
+    },
     // The installer may run only the embedded runtime: this binary as Node, through the shell's entry,
     // which hands dsh the bundled pnpm for every package operation. The plugin's own CLI — the secret
     // provisioning commands — runs through the script executor instead: dsh would read that script's
     // path as a profile name, so nothing of dsh is put in front of it.
-    exec: embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env }),
-    scriptExec: embeddedScriptExec({ command: process.execPath, profileDir: profileDirectory(env), env }),
+    exec: (...args) => {
+      const env = requireResolvedEnv();
+      return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
+    },
+    scriptExec: (...args) => {
+      const env = requireResolvedEnv();
+      return embeddedScriptExec({ command: process.execPath, profileDir: profileDirectory(env), env })(...args);
+    },
     // The whole installer module, not just its entry: the first run reads from
     // it what the installer is able to accept before handing anything over.
     loadInstaller: (path) => import(pathToFileURL(path).href),
@@ -160,9 +173,12 @@ async function main() {
     // that pnpm once per first-run attempt in the setting the package
     // operations will see. A store it cannot name is simply not handed over:
     // the installer then meets a mismatching store the reactive way.
-    pnpmStore: () => resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env }),
+    pnpmStore: () => {
+      const env = requireResolvedEnv();
+      return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env });
+    },
     createRuntime,
-    spawnProfile: spawnProfile(env),
+    spawnProfile: () => spawnProfile(requireResolvedEnv())(),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     resolveUpdater,

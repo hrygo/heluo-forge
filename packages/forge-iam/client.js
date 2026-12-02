@@ -842,6 +842,15 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary);
         background: var(--dsw-alias-interactive-bg-hover);
       }
+      .fiam-office-tasks {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 6px;
+      }
+      .fiam-office-tasks button {
+        white-space: nowrap;
+      }
       .fiam-banner {
         position: fixed;
         top: 12px;
@@ -855,6 +864,7 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         gap: 8px;
         box-sizing: border-box;
+        width: max-content;
         max-width: calc(100vw - 24px);
         padding: 6px 14px;
         border-radius: 999px;
@@ -864,6 +874,15 @@ window.__ModuleLoader__.load({
         box-shadow: var(--dsw-elevation-prominent);
         font: var(--dsw-font-xs-13);
         backdrop-filter: blur(16px);
+      }
+      @supports (left: anchor(--forge-iam-conversation center, 50%)) {
+        [data-conversation-content][data-conversation-region="chat"] {
+          anchor-name: --forge-iam-conversation;
+        }
+        .fiam-banner {
+          left: anchor(--forge-iam-conversation center, 50%);
+          max-width: min(calc(100vw - 24px), calc(anchor-size(--forge-iam-conversation width, 100vw) - 24px));
+        }
       }
       .fiam-onboarding-header {
         display: flex;
@@ -882,9 +901,68 @@ window.__ModuleLoader__.load({
       }
       .fiam-onboarding-stepper {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: 8px;
         margin-bottom: 22px;
+      }
+      .fiam-onboarding-key-wrap {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .fiam-onboarding-key-wrap input {
+        flex: 1 1 auto;
+      }
+      .fiam-onboarding-model-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 180px;
+        overflow-y: auto;
+      }
+      .fiam-onboarding-model-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 12px;
+        border-radius: var(--dsw-radius-md, 8px);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .fiam-onboarding-model-card.is-default {
+        border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-1));
+      }
+      .fiam-onboarding-prompts {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .fiam-onboarding-prompt-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 12px;
+        border-radius: var(--dsw-radius-md, 8px);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.02));
+        color: var(--dsw-alias-label-primary);
+        font: inherit;
+        font-size: 12px;
+        line-height: 18px;
+        text-align: left;
+        cursor: pointer;
       }
       .fiam-onboarding-step-item {
         display: flex;
@@ -1112,6 +1190,13 @@ window.__ModuleLoader__.load({
         width: 32px;
         height: 32px;
         border-radius: var(--dsw-radius-md, 8px);
+      }
+      .fiam-launcher-account-avatar {
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+        color: var(--dsw-alias-state-business-primary);
+        font-size: var(--dsw-font-xxs-11, 11px);
+        font-weight: 700;
+        line-height: 1;
       }
       .fiam-launcher-dot {
         position: absolute;
@@ -1364,6 +1449,47 @@ window.__ModuleLoader__.load({
       'M9584 7936 c-797 -536 -1540 -786 -2454 -824 l-165 -7 145 -47 c80 -26 276 -85 435 -132 752 -220 1077 -392 1348 -715 676 -806 532 -1933 -377 -2951 -66 -74 -114 -130 -106 -124 735 552 1234 1222 1540 2069 254 701 311 1390 164 1993 -65 271 -299 865 -338 861 -6 -1 -92 -56 -192 -123z',
     ];
 
+    // 小原静态角色图标，字节与品牌清单 sizes/app-icon-32.png 一致。
+    const ASSISTANT_AVATAR = 'data:image/png;base64,'
+      + 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAJ/ElEQVR42m2XbYxc1XnHf8+5987emdmZnfV6jb1mbWyzxiEUxwYacEmg'
+      + 'xQ40QCipSSvUL60KtiMEVSOhJh+Squ2H9EMiFdEYQtKIEtrQkFCRurFCJVzb4PLit9iO7XUMBq+9Xu/b7Lzcua/n6Yc763WkHOno3HPm'
+      + 'aP7/5/05wlVj9Lg6a2+SbH7/9BmtBucantQVMwCzdTCSTxEwwKwBUwe6Z7CwIsKST1aTZ26WxhWQHeqwcwFDrpyPqrNzrWT/+GtdVhnk'
+      + 'sXbIfZOXGZ6ZygrtjhJEKmEihBF0YogiiBNI43zNLGQJaAaphdSK2kwQY2K/xPlKL7s3reCFf31ExnlCHZ7NSQjAE6fVefYGyXZe0q04'
+      + '7MRn8fQsTM/C3By0A2h3IIigE0IY5zNJIemuWQppCjaFLANrQW1OyCoYFwowdd0wO478lbw6T0J27FFn592S7ZzQh50CP23OwUwjTVqR'
+      + 'Ou0AabeFIIQghE4sdEKI4gXgefAsywlolmvDdsHzqaqZZgmeV67AyiG++MuvyGvsUEdQlW+dYAklTkWWvnojsWFqnCCEoJNLH0b57ESS'
+      + 'S95Ve5LkoFmWk7DZVdIrYIEM1Co2Z5QltmDKvpm79x7W/cfDXDaIaOyz3VaoTU4lWSs0TqMNra7aO9ECgSTObZ52wWwXOJtXfZeM2lxL'
+      + 'rZbSailZprmt1TiujbKOUtv/HttB1AVkNuT+pIPOdUSiGIIYmp0cUFMhirtq70qddO09L7XOS6zgKMw1wVHlE0ug1AOnJiBVMCgYkSxE'
+      + 'xzvh/ar6d85XD2h1Yo6vNQMqrZaVekfEQfAtpLEwF+QgcXKV3ZP8rB3lROZNFYUQTUHRV975FgyNwGkVShYujisFT1FVseqKpKEZjVov'
+      + 'uLPTrUJIjxuLx0wThn2oJRGtAZ9qqsydhQuXcymzGMTmkk8HsLwKQQK1XlheUXpLuf23fhbqvfDkPwtpBMs7iuvmeUFEMChixG2Pdwpu'
+      + 'O840UEgsNAPoqzq8+/ok7/QshqESvz+c8fnlQqigAh0rVDy4ZRBePCtsGoLhGnz/EMw40Ajhy28APwTEcuMaOHcYPG8h8yjgGCj2WnUd'
+      + 'gU6QEzARHLwEn7trgIOvT5AOreLNsw7/WwAbZhBbCCyklq9/w+PJb7cIPmn4hy0ep3/WZNEQ+E7GSI9lcNBh0UCNt054JCheNz0KICgK'
+      + 'oDVcBOIoJ6AZXLpsOTxQ5r7VPj8/eIKl1/gMVn28AvhVodAPmWt4+ewgt66bohm5/LixktvvzZCiS2xd2olwAYfNG5VDx1NmFTyjueh2'
+      + 'PkvnhFyRPK1mCmmS22yuaRnZsIzKjGHj5gorP1HiR29BpwPtGAhhz2tAsBJGL3J6TiAsQdJN8b4FG/NexaWvJlwMXayAS4wVEGMQEXSe'
+      + 'QJYIVqHRgqEiPPVHsO3fMupBH/t/5TA6FzG1P8pTHLkn9vrCbatcfucGODE9zuprCizuFa6twg92X+b9McPUqWs5earEK3+9i8Pnynzz'
+      + '9bupLQpIEUQMKLjUwSZ5nKYxRJpnPJ1twuRpZi/DbLPEfZt6eH7HNdQWLaFagbAZ4Pf7wMBCObUxmAIzaQ/vv+lxTgr87SP7+NKmb/Ol'
+      + 'de8w0/xPvntgM+UKYAVQjDGQZpAm0GPggwnl7feEW8otaAjldWth/U2s/d2VrFhT5f0jezh6/Ah+f4lmYJiaDQH4+jf+njvv2gJALA4Y'
+      + 'S1ngZ4eWwodnsB9Y9n68Bq8ExiyEg5mhWzC6zuEXhFfezbjtzuU4q9eQpRb8jCPjuX1Xr1rDtm3b+OrffI1KCRb3+wDU63Xe2r83/w/X'
+      + 'ARXKbsLBYyPc/8rr3POLQ5waX0Wfn2DtfB8guIvoptHuKPbAbAjGKisGXT6aDmFQGavnv6tCX/9i/vCBL/Dmm3s4duxXbNh4Cw8+8CAf'
+      + 'nc8vtSMHkhSbGYrLAv579FPgwkBfSpIaVKDbzuAKeb1Wm4eIkbwATc3A9cs9PhwLAMuFdk6g6jn814//Ha9S5eK58xCHfObOWwGHzVvu'
+      + 'RjXm1FwBvCInJ4CLHoUVlmLBEqcGUFRBsCAGdwZwc9++0k65Lpy7pFy/3OONCIxNiWKX7x1IeWD9EO/PwdFjGauXDjO5Ypitz8NnF7/K'
+      + 'kzc+Ah34yR3LCD6znl8Hd7Dnwzv4yhtbiKyh4Nhc0Nz/unkgL9l5huo2aJWicPgDywO3uqxd5TM6VodajcdeKsHLwOk2jz4K2zf5TM6k'
+      + 'LL2jh2uLa8h6v4N1Psazv6SUnuDmwm5ufgj2jo3yk0Mj+H2W7ErDmGvDRYC0uydn5nswMaf8YHfIQxuLnKwpZycmOHnwHIxfhHKDl/98'
+      + 'B8cn4PS08Mc3KWo20Ag3IIMQZBAIDJ5+DPf499j78Qj0dIvRFSgL1HDnQeejoLulvyoc/EA5uL/BXzzez94LFj9tEk/s4+mnNuShty/j'
+      + 'UmioeUrBZFhr8QSqvrJ8sAc3OMDRsXVMjkPfIktmBZFucyICWscNW05+1G0oxORx6jh5tvrcvRXC6zyuTxexcdsXOHbhQdavy9n+2Q2C'
+      + '6yi/t0yZCg1BLNRDKDuG0TkYjqp858yXc+c2GapObmqTmyAsuOKWV5fjbExScbq9vgHjgLGCWmHDzS4feZa4CK/sF5qzwtMnhaVbM14c'
+      + 'NfzJ9cpMB+qR4rtwUz/8zzQ89AsouG+zpgSFXsjUxZhcemsgTZ207A/F7o82m+ba/9MxT1gqGVYsjhhwXOjxDY2OcGrUcPzdDEoWjre5'
+      + 'fUvCWNDPbEcJM5gI4Ew9L1TXVZVXDyZwpEDclzLdC70lQ9qVXBFrHUzmMvbDR6XpiqC3P8uuTsRtUScPDtP1lGq/Yde+hKXXdvCShORM'
+      + 'g8/fVeabf9pPf8mycQCqjpJk8Kl+CBMFY3hoRcJLMxPQKtIu+TjFXoxnsSLY2KqUkaUD7BJBDaiMjPCcSamr6zh5Ys5dotgDc4nH8cMx'
+      + 'zvkLcHQfT/9BzOJFDs1EWVYzOCUXt+ziFl3coke5zyEMEzjyNly4QNwRdN7F1GZpwXF6LPVPj/AcqMgTj6vz7Hclu+dFfXjyMj9tNUCy'
+      + 'LFGLk1nEKsSpQxRYmjNtssYkg8U2DimlgqHkC6WiS7HHoVxy8Uo+Pz8QE0c+hWW9uL1FnB5RRLLYMV5vBVYM8cXD2+Q1tqsjAE99pM4/'
+      + 'rZRsy7/o1kuT7ExgcdLJK2Rqc3WkNm8HghCCBtABoiRvQtI0LxIWcBxYUqJQzT+NC3iAD77D1PAQO448ftXTbD72n9ymzjPPS/aXu3TZ'
+      + 'yUs81mxyX3uG4TSxBWstVlTymmEQILNCqnlXY5XfGILFiigGjGfiYpXzlRq7P72aF16697c8TufH/CP1yv6oVi+faHigCxeF3/j+rUMX'
+      + 'Liy5sZo8s/6q5/l2dXhuAeP/AWX1Ntb7YoAWAAAAAElFTkSuQmCC';
+
+    function AssistantAvatar({ size }) {
+      return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
+    }
+
     function IamShieldIcon({ size = 20, grayscale = false }) {
       return h('svg', {
         xmlns: 'http://www.w3.org/2000/svg',
@@ -1470,13 +1596,13 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    function getLauncherStatus(view, ui) {
+    function getLauncherStatus(view, ui, activation) {
       if (ui.verifying || ui.expiredRenewable) {
         const label = ui.verifying ? SESSION_VERIFYING_NOTICE : SESSION_RENEWING_NOTICE;
         const tooltip = !ui.verifying && view?.canSignIn === true ? SESSION_RELOGIN_TOOLTIP : label;
         return { kind: 'checking', dotClass: 'warn', label, tooltip };
       }
-      if (!view || ui.signedOut || ui.unconfigured) {
+      if (ui.signedOut || ui.unconfigured) {
         return { kind: 'signed-out', dotClass: 'idle', label: '企业账号未登录', tooltip: '点击登录企业账号' };
       }
       if (ui.authenticating) {
@@ -1495,26 +1621,13 @@ window.__ModuleLoader__.load({
         return { kind: 'error', dotClass: 'error', label: '授权已失效', tooltip: '登录已失效，请重新登录' };
       }
       if (ui.ready) {
-        const gw = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
         const name = view.principal || view.subject || '企业账号';
-        if (gw.configured) {
-          const catalogue = deriveModelUi(view);
-          if (catalogue.failed && catalogue.models.length === 0) {
-            return { kind: 'model-error', dotClass: 'warn', label: '模型同步异常', tooltip: `${name} · ${catalogueErrorNotice(catalogue.error)}` };
-          }
-          const modelCount = catalogue.models.length;
-          const modelSuffix = modelCount > 0 ? ` · ${modelCount} 个模型${catalogue.stale ? '待刷新' : '可用'}` : '';
-          return { kind: 'ready', dotClass: 'success', label: '企业认证有效', tooltip: `${name} · 企业认证有效${modelSuffix}` };
+        if (activation) {
+          return { dotClass: 'warn', label: `已登录 · ${activation.label}`, tooltip: `${name} · 已登录 · ${activation.banner ?? activation.label}` };
         }
-        if (gw.ownerMismatch) {
-          return { kind: 'owner-mismatch', dotClass: 'warn', label: '凭据账号不匹配', tooltip: `${name} · 网关凭据属于其他账号` };
-        }
-        if (gw.invalid) {
-          return { kind: 'invalid-key', dotClass: 'warn', label: '凭据状态需核对', tooltip: `${name} · 网关凭据记录需核对` };
-        }
-        return { kind: 'ready', dotClass: 'success', label: '企业认证有效', tooltip: `${name} · 待配置网关凭据` };
+        return { dotClass: 'success', label: 'AI 服务已就绪', tooltip: `${name} · 已登录 · AI 服务已就绪` };
       }
-      return { kind: 'unknown', dotClass: 'idle', label: '状态未知', tooltip: '企业账号' };
+      return { kind: 'unknown', dotClass: 'idle', label: '登录状态待确认', tooltip: '登录状态待确认，点击重新核验' };
     }
 
     // Keep in sync with src/model-options.mjs. client-managed-models.test.mjs checks the rendered fallbacks.
@@ -1730,6 +1843,47 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function onboardingModelCatalogueReady(modelUi) {
+      return modelUi.ready && !modelUi.stale && !modelUi.error;
+    }
+
+    function onboardingModelSelectable(modelUi, id) {
+      const model = modelUi.models.find((entry) => entry?.id === id);
+      return model?.enabled === true && model.streaming !== false;
+    }
+
+    function confirmedPreferredModelId(view, modelUi = deriveModelUi(view)) {
+      const id = view?.modelAccess?.defaultModelId;
+      if (!onboardingModelCatalogueReady(modelUi) || view?.modelAccess?.selectionError
+        || typeof id !== 'string' || !id.trim()) return null;
+      return onboardingModelSelectable(modelUi, id) ? id : null;
+    }
+
+    function deriveActivationNotice(view, writeState, modelPending) {
+      if (writeState === 'unknown') return { label: '凭证待核对', banner: '个人访问凭证保存结果未确认。' };
+
+      const gateway = deriveGatewayUi(view?.gatewayCredential);
+      if (gateway.unconfigured) return { label: '凭证待配置', banner: '尚未保存个人访问凭证。' };
+      if (gateway.ownerMismatch) return { label: '凭据账号不匹配', banner: '个人访问凭证属于其他账号。' };
+      if (gateway.rebindRequired) return { label: '凭证待更新', banner: '网关已变更，请重新录入个人访问凭证。' };
+      if (gateway.invalid) return { label: '凭据状态需核对', banner: '个人访问凭证信息需要检查，已保留。' };
+      if (!gateway.configured) return { label: '凭据状态需核对', banner: '无法确认个人访问凭证状态。' };
+      if (writeState === 'pending') return { label: '凭证待确认', banner: '正在确认个人访问凭证保存结果。' };
+
+      if (modelPending) return { label: '模型待核对', banner: '首选企业模型保存结果待核对。' };
+      const catalogue = deriveModelUi(view);
+      if (catalogue.loading) return { label: '模型同步中' };
+      if (catalogue.failed || catalogue.error) return { label: '模型同步异常', banner: '企业模型目录同步失败。' };
+      if (catalogue.stale) return { label: '模型待刷新', banner: '企业模型目录需要刷新。' };
+      if (!catalogue.ready) return { label: '模型状态待确认', banner: '无法确认企业模型状态。' };
+      if (confirmedPreferredModelId(view, catalogue)) return null;
+      const hasStreamableModel = catalogue.models.some((model) => typeof model?.id === 'string' && model.id && model.streaming !== false);
+      return {
+        label: '模型待配置',
+        banner: hasStreamableModel ? '请选择首选企业模型。' : '首选企业模型尚未就绪。',
+      };
+    }
+
     // §5 HTTP 封装
     async function readJson(response, startedAt) {
       try {
@@ -1751,20 +1905,21 @@ window.__ModuleLoader__.load({
       return view;
     }
 
-    async function getJson(path) {
+    async function getJson(path, { signal } = {}) {
       const startedAt = sessionMonotonicNow();
-      const response = await fetch(path);
+      const response = signal ? await fetch(path, { signal }) : await fetch(path);
       return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
     }
 
     // 请求超时是登录弹窗的护栏：没有它，等待中的请求会让空白窗口永远停住。
-    async function postJson(path, { timeoutMs = 0, payload } = {}) {
-      const controller = timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
+    async function postJson(path, { timeoutMs = 0, payload, signal } = {}) {
+      const controller = !signal && timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      const requestSignal = signal ?? controller?.signal;
       const body = payload === undefined ? '{}' : JSON.stringify(payload);
       try {
         const startedAt = sessionMonotonicNow();
-        const response = await fetch(path, { method: 'POST', headers: REQUEST_HEADERS, body, ...(controller ? { signal: controller.signal } : {}) });
+        const response = await fetch(path, { method: 'POST', headers: REQUEST_HEADERS, body, ...(requestSignal ? { signal: requestSignal } : {}) });
         return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
       } catch (error) {
         if (error?.name === 'AbortError') return { ok: false, status: 0, body: { error: { code: 'IAM_REQUEST_TIMEOUT' } } };
@@ -1774,14 +1929,14 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function putJson(path, payload) {
+    async function putJson(path, payload, { signal } = {}) {
       const startedAt = sessionMonotonicNow();
-      const response = await fetch(path, { method: 'PUT', headers: REQUEST_HEADERS, body: JSON.stringify(payload) });
+      const response = await fetch(path, { method: 'PUT', headers: REQUEST_HEADERS, body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
       return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
     }
 
     const CREDENTIAL_SAVE_TIMEOUT_MS = 60000;
-    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启河洛后核查当前状态。';
+    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原办公后核查当前状态。';
     // A single in-page barrier covers both entry points. An unknown outcome has
     // no safe local resolution; a view refresh cannot attribute a write.
     const credentialWrite = { state: 'idle', listeners: new Set() };
@@ -1844,7 +1999,7 @@ window.__ModuleLoader__.load({
     // Other error codes can also be raised by post-commit lifecycle checks.
     const CREDENTIAL_PRECOMMIT_ERRORS = new Set([
       'IAM_REQUEST_INVALID', 'IAM_REQUEST_TOO_LARGE', 'IAM_REQUEST_HEADER_REQUIRED',
-      'IAM_GATEWAY_KEY_INVALID', 'IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_OWNER_MISSING',
+      'IAM_GATEWAY_KEY_INVALID', 'IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_URL_MISMATCH', 'IAM_GATEWAY_OWNER_MISSING',
       'IAM_GATEWAY_ATOMIC_UNVERIFIED', 'IAM_GATEWAY_LEGACY_READ_ONLY', 'IAM_GATEWAY_CHANGED',
       'IAM_UNAUTHENTICATED', 'IAM_CONNECTION_UNAVAILABLE', 'IAM_METHOD_NOT_ALLOWED', 'IAM_NOT_FOUND',
     ]);
@@ -2000,22 +2155,48 @@ window.__ModuleLoader__.load({
     }
 
     const COPY_LOGIN_LINK_OK = '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。';
+    const COPY_LOGIN_LINK_MANUAL = '未能自动复制。请选中下方登录链接，用 Ctrl+C 或 ⌘C 复制后在浏览器打开。';
+    const EMPTY_LOGIN_LINK = { authorizationUrl: null, showManualLoginLink: false };
 
-    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState, failNotice }) {
+    function loginResponseSuperseded(view, observed) {
+      const observedSession = deriveSessionUi(observed);
+      // The Host can publish the active attempt before returning its URL.
+      if (!observed || observedSession.authenticating) return false;
+      if (Number.isSafeInteger(view?.sampledAt) && Number.isSafeInteger(observed.sampledAt)) {
+        return observed.sampledAt >= view.sampledAt;
+      }
+      return observedSession.ready || observed.error === 'IAM_ATTEMPT_EXPIRED' || observed.error === 'IAM_ATTEMPT_CANCELLED';
+    }
+
+    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState }) {
       return async () => {
         const url = getUrl();
         if (!url || isBlocked()) return;
         try {
           await writeClipboardText(url);
           setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: COPY_LOGIN_LINK_OK }
+            ? { ...current, notice: COPY_LOGIN_LINK_OK, showManualLoginLink: false }
             : current));
         } catch {
           setState((current) => (current.authorizationUrl === url && !isBlocked()
-            ? { ...current, notice: failNotice }
+            ? { ...current, notice: COPY_LOGIN_LINK_MANUAL, showManualLoginLink: true }
             : current));
         }
       };
+    }
+
+    function renderManualLoginLink(h, { authorizationUrl, showManualLoginLink }) {
+      if (!authorizationUrl || !showManualLoginLink) return null;
+      return h('input', {
+        type: 'text',
+        'aria-label': '登录链接',
+        value: authorizationUrl,
+        readOnly: true,
+        autoComplete: 'off',
+        spellCheck: false,
+        onFocus: (event) => event.currentTarget.select(),
+        style: { ...inputStyle, width: '100%', minWidth: 0 },
+      });
     }
 
     // §8 本地存储
@@ -2157,6 +2338,7 @@ window.__ModuleLoader__.load({
       ENTERPRISE_MODEL_SYNC_CANCELLED: '模型目录同步被中断，请重试。',
       ENTERPRISE_MODEL_NOT_ALLOWED: '此模型未由企业开放，请选择企业提供的模型。',
       IAM_MODEL_CONTEXT_CHANGED: '账号或凭证已变化，请重新选择模型后再试。',
+      IAM_MODEL_PREFERENCE_PENDING: '上一次模型选择仍在保存，请先核对结果。',
       IAM_GATEWAY_BINDING_CHANGED: '网关地址或账号已变化，请重新选择模型后再试。',
       // 认证服务与凭据存储在请求发出前失败：说清楚能做什么，不暴露内部模块名。
       ENTERPRISE_IAM_UNAVAILABLE: '企业认证服务暂不可达，请稍后重试。',
@@ -4836,15 +5018,21 @@ window.__ModuleLoader__.load({
     }
 
     // §15 启动器
+    function accountInitials(name) {
+      return String(name).replace(/^E/i, '').slice(0, 2).toUpperCase() || '企';
+    }
+
     function IamLauncherMenu(props) {
-      const { view, status, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
+      const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
       const isSignedIn = deriveSessionUi(view).ready;
-      const gatewayUi = deriveGatewayUi(view?.gatewayCredential, 'unconfigured');
+      const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
       const gwState = gatewayUi.state;
       const models = deriveModelUi(view);
-      const gwConfigured = gatewayUi.configured;
-      const principalName = view?.principal || view?.subject || '未登录员工';
-      const avatarInitial = String(principalName).replace(/^E/i, '').slice(0, 2).toUpperCase() || '企';
+      const gwConfigured = writeState === 'idle' && gatewayUi.configured;
+      const credentialLabel = writeState === 'pending' ? '正在保存…'
+        : writeState === 'unknown' ? '保存结果待核对'
+          : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
+      const principalName = view?.principal || view?.subject || '企业账号';
 
       // Professional Feather/Lucide-style micro SVGs
       const settingsSvg = h('svg', {
@@ -4883,12 +5071,12 @@ window.__ModuleLoader__.load({
         interactionStyle(),
         // Refined User Card Header
         h('div', { className: 'fiam-launcher-menu-header' },
-          h('div', { className: 'fiam-launcher-menu-avatar' }, avatarInitial),
+          h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' }, accountInitials(principalName)),
           h('div', { className: 'fiam-launcher-menu-userinfo' },
             h('div', { className: 'fiam-launcher-menu-username', title: principalName }, principalName),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
-              h('span', null, isSignedIn ? '企业认证有效' : '未登录企业账号'),
+              h('span', null, isSignedIn ? '企业账号已登录' : '未登录企业账号'),
             ),
           ),
         ),
@@ -4903,7 +5091,7 @@ window.__ModuleLoader__.load({
                 fontWeight: 600,
               },
             },
-              gwConfigured ? '已就绪' : (GATEWAY_STATUS[gwState] ? gatewayLabel(gwState) : '未录入')
+              credentialLabel
             ),
           ),
           isSignedIn ? h('div', { className: 'fiam-launcher-menu-row' },
@@ -4912,15 +5100,13 @@ window.__ModuleLoader__.load({
               className: 'fiam-launcher-menu-value',
               style: models.failed ? { color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 } : undefined,
             },
-              models.models.length > 0
-                ? (models.stale
-                  ? `已缓存 ${models.models.length} 个模型（待刷新）`
-                  : `已同步 ${models.models.length} 个模型`)
-                : models.loading
-                  ? '正在同步…'
-                  : models.failed
-                    ? '同步异常'
-                    : (gwConfigured ? '企业模型已就绪' : '待配置凭证')
+              !gwConfigured ? '等待凭证就绪'
+                : models.loading ? '正在同步…'
+                  : models.models.length > 0
+                    ? (models.stale
+                      ? `已缓存 ${models.models.length} 个模型（待刷新）`
+                      : `已同步 ${models.models.length} 个模型`)
+                    : models.failed ? '同步异常' : '暂无可用模型'
             ),
           ) : null,
           view?.gatewayCredential?.deviceLabel ? h('div', { className: 'fiam-launcher-menu-row' },
@@ -4985,6 +5171,8 @@ window.__ModuleLoader__.load({
 
       const noteSessionView = useSessionPoll(true, setView, undefined, viewRevision);
       const sessionUi = presentSession(view);
+      const writeState = useCredentialWriteState();
+      const activation = useActivationNotice(view, sessionUi, writeState);
       const isSignedIn = sessionUi.ready;
       React.useEffect(() => {
         if (isSignedIn) return;
@@ -5014,11 +5202,11 @@ window.__ModuleLoader__.load({
         };
       }, [menuOpen]);
 
-      const status = getLauncherStatus(view, sessionUi);
+      const status = getLauncherStatus(view, sessionUi, activation);
 
       const handleMainClick = (e) => {
         e.stopPropagation();
-        if (sessionUi.verifying || (sessionUi.expiredRenewable && view?.canSignIn !== true)) {
+        if (!sessionUi.known || sessionUi.verifying || (sessionUi.expiredRenewable && view?.canSignIn !== true)) {
           void sessionStream.revalidate();
           return;
         }
@@ -5093,6 +5281,7 @@ window.__ModuleLoader__.load({
       };
 
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
+      const principalName = view?.principal || view?.subject || '企业账号';
 
       return h('div', {
         ref: rootRef,
@@ -5108,12 +5297,15 @@ window.__ModuleLoader__.load({
           'aria-expanded': isSignedIn ? menuOpen : undefined,
           onClick: handleMainClick,
         },
-          h('div', { className: 'fiam-launcher-avatar-wrap' },
-            h(IamShieldIcon, { size: wide ? 18 : 20, grayscale: !isSignedIn }),
+          h('div', {
+            className: `fiam-launcher-avatar-wrap${isSignedIn ? ' fiam-launcher-account-avatar' : ''}`,
+            'aria-hidden': 'true',
+          },
+            isSignedIn ? accountInitials(principalName) : h(IamShieldIcon, { size: wide ? 18 : 20, grayscale: true }),
             h('span', { className: `fiam-launcher-dot ${status.dotClass}` }),
           ),
           wide ? h('div', { className: 'fiam-launcher-details' },
-            h('span', { className: 'fiam-launcher-title' }, isSignedIn ? (view.principal || view.subject || '企业账号') : '企业账号'),
+            h('span', { className: 'fiam-launcher-title' }, isSignedIn ? principalName : '企业账号'),
             h('span', { className: 'fiam-launcher-subtitle' }, status.label),
           ) : null,
         ),
@@ -5133,7 +5325,7 @@ window.__ModuleLoader__.load({
         ) : null,
         menuOpen && isSignedIn ? h(IamLauncherMenu, {
           view,
-          status,
+          writeState,
           onCopyDiagnostics,
           onSignOut,
           confirmSignOut,
@@ -5179,19 +5371,10 @@ window.__ModuleLoader__.load({
     }
 
     function SignedOutBanner() {
-      const [state, setState] = React.useState({ visible: false, notice: null, view: null, authorizationUrl: null });
+      const [state, setState] = React.useState({ notice: null, view: null, ...EMPTY_LOGIN_LINK });
       const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
-
-      const bannerFor = (view) => {
-        if (!view) return { visible: true, reason: 'signed-out', sessionState: null };
-        const ui = deriveSessionUi(view);
-        if (!ui.ready) return { visible: true, reason: 'signed-out', sessionState: ui.state };
-        const gateway = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
-        return gateway.configured
-          ? { visible: false, reason: null, gateway, sessionState: 'ready' }
-          : { visible: true, reason: 'gateway', gateway, sessionState: 'ready' };
-      };
+      const latestView = React.useRef(null);
 
       const SESSION_LABEL = {
         unconfigured: '企业登录尚未设置',
@@ -5208,11 +5391,12 @@ window.__ModuleLoader__.load({
         fetchView()
           .then((view) => {
             if (!live || viewRevision.current !== revision) return;
+            latestView.current = view;
             noteSessionView(view);
-            setState((current) => ({ ...current, ...bannerFor(view), view }));
+            setState((current) => ({ ...current, view }));
           })
           .catch(() => {
-            if (live && viewRevision.current === revision) setState((current) => ({ ...current, visible: true, notice: '无法读取登录状态，正在重试。' }));
+            if (live && viewRevision.current === revision) setState((current) => ({ ...current, notice: '无法读取登录状态，正在重试。' }));
           });
         return () => { live = false; };
       }, []);
@@ -5220,21 +5404,24 @@ window.__ModuleLoader__.load({
       // Observe for as long as the banner is mounted: display is derived from
       // the view, so keying the poll on `visible` would stop observing as soon
       // as a session becomes ready and never notice a later sign-out.
-      const noteSessionView = useSessionPoll(true, (view) => setState((current) => ({
-        ...current,
-        view,
-        ...bannerFor(view),
-        ...(deriveSessionUi(view).authenticating ? {} : {
-          authorizationUrl: null,
-          ...(deriveSessionUi(current.view).authenticating
-            ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
-            : {}),
-        }),
-      })), undefined, viewRevision);
+      const noteSessionView = useSessionPoll(true, (view) => {
+        latestView.current = view;
+        setState((current) => ({
+          ...current,
+          view,
+          ...(deriveSessionUi(view).authenticating ? {} : {
+            ...EMPTY_LOGIN_LINK,
+            ...(deriveSessionUi(current.view).authenticating
+              ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
+              : current.view ? {} : { notice: null }),
+          }),
+        }));
+      }, undefined, viewRevision);
 
       const login = async () => {
         if (signingInRef.current) return;
         signingInRef.current = true;
+        const revision = viewRevision.current;
         const popup = openLoginWindow();
         try {
           const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
@@ -5244,13 +5431,18 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view;
+          if (viewRevision.current !== revision && loginResponseSuperseded(view, latestView.current)) {
+            try { popup?.close(); } catch { /* already closed */ }
+            return;
+          }
+          latestView.current = view;
           const authorizationUrl = result.body?.authorizationUrl ?? null;
           navigateLoginWindow(popup, authorizationUrl);
           setState((current) => ({
             ...current,
-            ...bannerFor(view),
             view,
             authorizationUrl,
+            showManualLoginLink: false,
             notice: deriveSessionUi(view).authenticating
               ? (popup ? '浏览器已打开，等待登录完成。' : '若未自动弹出浏览器，可点击“打开登录页”或“复制链接”到 Edge 等浏览器打开。')
               : null,
@@ -5266,7 +5458,6 @@ window.__ModuleLoader__.load({
       const copyLoginLink = makeCopyLoginLink({
         getUrl: () => state.authorizationUrl,
         setState,
-        failNotice: '未能自动复制，请右键“打开登录页”复制链接后手动在浏览器打开。',
       });
 
       const cancelLogin = async () => {
@@ -5277,51 +5468,54 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view ?? null;
-          setState((current) => ({ ...current, ...bannerFor(view), view, authorizationUrl: null, notice: null }));
+          latestView.current = view;
+          noteSessionView(view);
+          setState((current) => ({ ...current, view, ...EMPTY_LOGIN_LINK, notice: null }));
         } catch {
           setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         }
       };
 
       const sessionUi = presentSession(state.view);
-      if (!state.visible && !sessionUi.verifying) return null;
-      const gatewayIssue = state.reason === 'gateway' && !sessionUi.verifying;
-      const dotColor = gatewayIssue || sessionUi.verifying || sessionUi.expiredRenewable
+      const writeState = useCredentialWriteState();
+      const activation = useActivationNotice(state.view, sessionUi, writeState);
+      if ((!state.view && !state.notice) || (sessionUi.ready && !activation?.banner)) return null;
+      const dotColor = activation || sessionUi.verifying || sessionUi.expiredRenewable
         ? 'var(--dsw-alias-state-warn-primary)'
-        : state.sessionState === 'authenticating'
+        : sessionUi.authenticating
           ? 'var(--dsw-alias-state-business-primary)'
-          : (state.sessionState === 'expired' || state.sessionState === 'error')
+          : (sessionUi.expired || sessionUi.failed)
             ? 'var(--dsw-alias-state-error-primary)'
             : 'var(--dsw-alias-label-tertiary)';
+      const message = activation?.banner ?? (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
+        : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
+          : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
+            : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
+              : sessionUi.signedOut ? '尚未登录企业账号'
+                : (SESSION_LABEL[sessionUi.state] ?? state.notice ?? '企业账号状态待确认'));
       return h('div', {
         className: 'fiam-banner forge-iam-ui',
       },
         interactionStyle(),
-        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 } },
+        h('span', { role: 'status', style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 } },
           h('span', {
             className: 'fiam-badge-dot',
             style: {
               background: dotColor,
-              ...(state.sessionState === 'authenticating' ? { animation: 'fiam-pulse 1.4s ease-in-out infinite' } : {}),
+              ...(sessionUi.authenticating ? { animation: 'fiam-pulse 1.4s ease-in-out infinite' } : {}),
             },
           }),
-          gatewayIssue
-            ? (state.gateway.ownerMismatch ? '个人访问凭证属于其他账号'
-              : state.gateway.invalid ? '个人访问凭证信息需要检查，已保留'
-                : state.gateway.unknown ? '无法确认个人访问凭证状态'
-                  : '尚未保存个人访问凭证，请前往“设置 → 企业账号”添加。')
-            : (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
-              : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
-                : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
-                  : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
-                    : (SESSION_LABEL[state.sessionState] ?? '尚未登录企业账号')),
+          message,
         ),
-        gatewayIssue
-          ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, state.gateway.ownerMismatch || state.gateway.invalid || state.gateway.unknown
-            ? '到“设置 → 企业账号”核对现有记录'
-            : '到“设置 → 企业账号”录入个人访问凭证')
+        activation?.banner && onboardingOpeners.size > 0
+          ? h('button', {
+            type: 'button',
+            className: 'forge-iam-primary',
+            style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 },
+            onClick: () => onboardingOpeners.values().next().value?.(),
+          }, '继续配置')
           : null,
-        !sessionUi.verifying && !gatewayIssue && state.view?.canSignIn
+        !sessionUi.verifying && !sessionUi.ready && state.view?.canSignIn
           ? h('button', { type: 'button', className: 'forge-iam-primary', style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: login }, '登录')
           : null,
         sessionUi.authenticating
@@ -5333,13 +5527,140 @@ window.__ModuleLoader__.load({
         state.authorizationUrl
           ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接')
           : null,
-        state.notice ? h('span', { role: 'status', 'aria-live': 'polite', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice) : null,
+        !sessionUi.ready && state.notice && state.notice !== message
+          ? h('span', { role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice)
+          : null,
+        renderManualLoginLink(h, state),
       );
+    }
+
+    // 模块内集合式向导召回注册：同一页面由 Onboarding 挂载注册、卸载注销，不引入全局或存储污染。
+    const onboardingOpeners = new Set();
+    const pendingOnboardingModelSelections = new Map();
+    const onboardingModelSelectionListeners = new Set();
+    function useActivationNotice(view, sessionUi, writeState) {
+      const [, updateSelection] = React.useState(0);
+      React.useEffect(() => {
+        const update = () => updateSelection((revision) => revision + 1);
+        onboardingModelSelectionListeners.add(update);
+        return () => { onboardingModelSelectionListeners.delete(update); };
+      }, []);
+      if (!sessionUi.ready) return null;
+      const modelPending = deriveGatewayUi(view?.gatewayCredential).configured
+        && pendingOnboardingModelSelections.has(onboardingBindingKey(view));
+      return deriveActivationNotice(view, writeState, modelPending);
+    }
+    const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
+    const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
+    const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
+    const EMPTY_ONBOARDING_CREDENTIAL_DRAFT = {
+      keyValue: '', keyPrincipal: null, keyTarget: null, baseURL: undefined, deviceLabel: '', showKey: false,
+    };
+    const ONBOARDING_CREDENTIAL_CONTEXT_CHANGED = '企业账号或凭证状态已变化。请核对当前账号并重新录入个人访问凭证。';
+    const ONBOARDING_CREDENTIAL_RECOVERY = new Map([
+      ['IAM_GATEWAY_URL_INVALID', { showAdvanced: true }],
+      ['IAM_GATEWAY_URL_MISMATCH', {
+        showAdvanced: true,
+        presetNotice: '企业网关地址已变化，本次未保存。请核对网关地址并重新录入个人访问凭证。',
+      }],
+      ['IAM_GATEWAY_BINDING_INCOMPLETE', { showAdvanced: true }],
+      ['IAM_GATEWAY_CHANGED', { resetDraft: true }],
+    ]);
+    const ONBOARDING_ADDRESS_POLICY_CHANGED = {
+      keyValue: '', keyPrincipal: null, keyTarget: null, baseURL: undefined, showKey: false, showAdvanced: true,
+      notice: '网关地址配置已变化。请核对网关地址并重新录入个人访问凭证。',
+    };
+    const FIRST_WIN_PROMPTS = Object.freeze([
+      { id: 'notice', tag: '写通知', text: '把这句话改成一则简短的工作通知：明天下午三点开项目例会，请带上本周进展。' },
+      { id: 'action-items', tag: '整理待办', text: '从这段记录提取待办、负责人和期限：小李周三前汇总测试结果，小王周五前更新发布清单。' },
+    ]);
+
+    function onboardingPresetBaseURL(view) {
+      return String(view?.gatewayCredential?.baseURL ?? view?.modelAccess?.baseURL ?? '').trim();
+    }
+
+    function onboardingCredentialPrincipal(view) {
+      return typeof view?.principal === 'string' && view.principal ? view.principal : null;
+    }
+
+    function advanceOnboardingAfterCredential(current, view, writeState) {
+      if (!current.open || current.step !== 1 || current.saving || current.closing || writeState !== 'idle'
+        || !onboardingCredentialPrincipal(view) || !presentSession(view).ready
+        || !deriveGatewayUi(view?.gatewayCredential).configured) return current;
+      return {
+        ...current, view, ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK,
+        step: 2, showAdvanced: false, notice: null,
+      };
+    }
+
+    function onboardingCredentialAddress(state, view) {
+      const preset = onboardingPresetBaseURL(view);
+      return (deriveGatewayUi(view?.gatewayCredential).addressAuthoritative ? preset : state.baseURL ?? preset).trim();
+    }
+
+    function onboardingCredentialAddressChanged(state, view) {
+      const next = deriveGatewayUi(view?.gatewayCredential);
+      if (!presentSession(view).ready || next.unknown) return false;
+      const previous = deriveGatewayUi(state.view?.gatewayCredential);
+      // The draft retains its address and policy through transient views.
+      const wasAuthoritative = state.keyTarget?.authoritative ?? previous.addressAuthoritative;
+      return wasAuthoritative !== next.addressAuthoritative
+        || (state.keyTarget !== null && state.keyTarget.baseURL !== onboardingCredentialAddress(state, view));
+    }
+
+    function sameOnboardingLogin(first, second) {
+      return first?.principal === second?.principal
+        && first?.sessionBinding === second?.sessionBinding;
+    }
+
+    function sameOnboardingBinding(first, second) {
+      return sameOnboardingLogin(first, second)
+        && first?.gatewayCredential?.baseURL === second?.gatewayCredential?.baseURL
+        && first?.gatewayCredential?.generation === second?.gatewayCredential?.generation;
+    }
+
+    function onboardingBindingKey(view) {
+      return JSON.stringify([view.principal, view.sessionBinding, view.gatewayCredential.baseURL, view.gatewayCredential.generation]);
+    }
+
+    function expectedOnboardingModelBinding(view) {
+      const principal = onboardingCredentialPrincipal(view);
+      const { baseURL, generation = null } = view?.gatewayCredential ?? {};
+      const sessionBinding = view?.sessionBinding;
+      if (!principal || typeof sessionBinding !== 'string' || !sessionBinding
+        || typeof baseURL !== 'string' || !baseURL.trim()
+        || (generation !== null && (typeof generation !== 'string' || !generation.trim()))) return null;
+      return { principal, baseURL, generation, sessionBinding };
+    }
+
+    async function withOnboardingModelDeadline(request) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => { resolve(null); controller?.abort(); }, ONBOARDING_MODEL_TIMEOUT_MS);
+      });
+      try { return await Promise.race([request(controller?.signal), deadline]); }
+      finally { clearTimeout(timer); }
+    }
+
+    function onboardingAutoStart(view) {
+      const sessionUi = presentSession(view);
+      if (!sessionUi.known || sessionUi.verifying || sessionUi.authenticating || sessionUi.expiredRenewable
+        || sessionUi.unreachable || sessionUi.signOutPending) return { open: false, step: 0, waiting: true };
+      if (sessionUi.signedOut) return { open: true, step: 0 };
+      if (sessionUi.ready) {
+        const gatewayUi = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
+        if (gatewayUi.unknown) return { open: false, step: 1, waiting: true };
+        if (gatewayUi.unconfigured) return { open: true, step: 1 };
+        if (gatewayUi.configured && deriveModelUi(view).loading) return { open: false, step: 2, waiting: true };
+        if (gatewayUi.configured && !confirmedPreferredModelId(view)) return { open: true, step: 2 };
+      }
+      return { open: false, step: 0 };
     }
 
     // §16.2 引导步骤详情
     function renderOnboardingStepDetail(ctx) {
-      const { h, state, setState } = ctx;
+      const { h, state, setState, onSelectDefaultModel, onRefreshModels, onCheckModelSelection, onCopyPrompt } = ctx;
       if (state.step === 0) {
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           h('div', { className: 'fiam-onboarding-preview' },
@@ -5353,7 +5674,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'fiam-onboarding-preview-row' },
               h('span', { className: 'fiam-onboarding-preview-num' }, '3'),
-              h('span', null, '完成设置并选择默认企业模型'),
+              h('span', null, '确认首选企业模型并开启首日任务'),
             ),
           ),
           h('div', { className: 'fiam-callout', style: { marginTop: 0 } },
@@ -5361,7 +5682,7 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '全程经企业统一认证安全完成，河洛不接触、不保存你的企业账号密码。'),
+            h('span', null, '全程经企业统一认证安全完成，小原办公不接触、不保存你的企业账号密码。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
@@ -5375,14 +5696,22 @@ window.__ModuleLoader__.load({
       }
       if (state.step === 2) {
         const gatewayUi = deriveGatewayUi(credentialWrite.state === 'unknown' ? null : state.view?.gatewayCredential);
+        const sessionReady = presentSession(state.view).ready;
+        const modelUi = deriveModelUi(state.view);
         const gwState = gatewayUi.state;
-        const models = state.view?.modelAccess?.models ?? [];
+        const sortedModels = modelUi.models.filter((item) => typeof item?.id === 'string' && item.id)
+          .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true, sensitivity: 'base' }));
+        const preferredId = state.modelPersisted ? confirmedPreferredModelId(state.view) : null;
+        const canSetupModel = gatewayUi.configured && sessionReady;
+        const catalogueReady = onboardingModelCatalogueReady(modelUi);
+        const interactiveModels = canSetupModel && catalogueReady && sortedModels.length > 0;
+        const hasStreamableModel = sortedModels.some((item) => item.streaming !== false);
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 } },
           h('div', { className: 'fiam-onboarding-summary' },
             h('div', { className: 'fiam-onboarding-summary-row' },
               h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, '企业身份认证'),
-              h('span', { className: `fiam-badge fiam-badge-${deriveSessionUi(state.view).ready ? 'success' : 'warn'}` },
-                deriveSessionUi(state.view).ready ? (state.view.principal || '已认证') : '待登录'
+              h('span', { className: `fiam-badge fiam-badge-${sessionReady ? 'success' : 'warn'}` },
+                sessionReady ? (state.view.principal || '已认证') : '待登录'
               ),
             ),
             h('div', { className: 'fiam-onboarding-summary-row' },
@@ -5392,67 +5721,183 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          gatewayUi.configured && deriveModelUi(state.view).loading
+          canSetupModel && (modelUi.loading || state.modelAction === 'refresh')
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
               h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
                 h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-                h('span', null, '正在同步默认企业模型列表…'),
+                h('span', null, '正在同步企业模型目录…'),
               )
             )
             : null,
-          gatewayUi.configured && deriveModelUi(state.view).error
-            ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, catalogueErrorNotice(deriveModelUi(state.view).error))
+          canSetupModel && modelUi.error
+            ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, catalogueErrorNotice(modelUi.error))
             : null,
-          models.length > 0
+          canSetupModel && catalogueReady && !hasStreamableModel
+            ? h('p', { role: 'status', style: muted }, '暂无可选的流式企业模型，请刷新模型目录。')
+            : null,
+          interactiveModels
             ? h('div', null,
-              h('div', { style: { fontSize: 13, fontWeight: 500, marginBottom: 8, color: 'var(--dsw-alias-label-primary)' } },
-                `可用企业模型（共 ${models.length} 个，可在“设置 → 企业模型”启用并设为默认）：`),
-              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 160, overflowY: 'auto' } },
-                ...[...models]
-                  .sort((a, b) => String(a?.id ?? '').localeCompare(String(b?.id ?? ''), 'en', { numeric: true, sensitivity: 'base' }))
-                  .map((m) => h('span', { key: m.id, className: 'fiam-badge fiam-badge-success' }, m.name || m.id))
-              )
+              h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } },
+                preferredId ? '首选企业模型' : state.modelSelectionPending ? '请先核对首选企业模型的保存结果。'
+                  : (state.modelPersisted && !state.view?.modelAccess?.selectionError
+                    ? '请选择一个首选企业模型。' : '请重新选择并保存首选企业模型。')),
+              h('div', { className: 'fiam-onboarding-model-list', role: 'radiogroup', 'aria-label': '首选企业模型' },
+                ...sortedModels.map((item) => {
+                  const selected = item.id === preferredId;
+                  const nonStreamable = item.streaming === false;
+                  return h('button', {
+                    key: item.id, type: 'button', role: 'radio', 'aria-checked': selected,
+                    className: `fiam-onboarding-model-card${selected ? ' is-default' : ''}`,
+                    disabled: state.closing || Boolean(state.modelAction) || state.modelSelectionPending || nonStreamable,
+                    onClick: () => { if (!selected && !nonStreamable) return onSelectDefaultModel(item.id); },
+                  },
+                    h('span', { style: { fontWeight: selected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.name || item.id),
+                    selected
+                      ? h('span', { className: 'fiam-badge fiam-badge-success' }, '已设为首选')
+                      : h('span', { style: muted }, nonStreamable ? '不支持流式' : '设为首选'),
+                  );
+                }),
+              ),
+            )
+            : null,
+          canSetupModel && (!preferredId || state.modelNotice)
+            ? h('button', {
+              type: 'button', style: secondaryButton, disabled: state.closing || Boolean(state.modelAction), onClick: onRefreshModels,
+            }, '刷新模型目录')
+            : null,
+          canSetupModel && state.modelSelectionPending
+            ? h('button', {
+              type: 'button', style: secondaryButton, disabled: state.closing || Boolean(state.modelAction), onClick: onCheckModelSelection,
+            }, state.modelAction === 'check' ? '正在核对…' : '核对保存结果')
+            : null,
+          state.modelNotice
+            ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-warn' }, state.modelNotice)
+            : null,
+          sessionReady && gatewayUi.configured
+            ? h('div', null,
+              h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--dsw-alias-label-secondary)' } }, '首日任务示例（点击复制）'),
+              h('div', { className: 'fiam-onboarding-prompts' },
+                ...FIRST_WIN_PROMPTS.map((item) => h('button', {
+                  key: item.id,
+                  type: 'button',
+                  className: 'fiam-onboarding-prompt-card',
+                  onClick: () => onCopyPrompt?.(item),
+                },
+                  h('span', null,
+                    h('strong', { style: { marginRight: 6, color: 'var(--dsw-alias-state-business-primary)' } }, `${item.tag}：`),
+                    item.text,
+                  ),
+                  h('span', { style: { ...muted, flexShrink: 0 } }, state.copiedPromptId === item.id ? '已复制' : '复制'),
+                ))
+              ),
+              state.promptCopyNotice
+                ? h('div', { role: 'status', 'aria-live': 'polite', style: { ...muted, marginTop: 6 } }, state.promptCopyNotice)
+                : null,
             )
             : null,
         );
       }
       if (state.step === 1) {
+        const gatewayUi = deriveGatewayUi(state.view?.gatewayCredential);
+        const presetBaseURL = onboardingPresetBaseURL(state.view);
+        const keyPrincipal = onboardingCredentialPrincipal(state.view);
+        const inputDisabled = state.closing || state.saving || !keyPrincipal || gatewayUi.unknown
+          || gatewayUi.configured || credentialWrite.state !== 'idle';
         return h('div', { style: { marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+          keyPrincipal ? h('div', { style: muted }, '当前企业账号 ', h('strong', null, keyPrincipal)) : null,
+          gatewayUi.unknown
+            ? h('div', { role: 'status', 'aria-live': 'polite', style: muted }, '正在核对当前账号的凭证状态。')
+            : null,
           h('label', { style: fieldLabel },
-            h('span', { style: { fontWeight: 500 } }, '网关地址'),
-            h('input', {
-              type: 'url', 'aria-label': '网关地址', autoComplete: 'off',
-              value: state.baseURL ?? state.view?.gatewayCredential?.baseURL ?? state.view?.modelAccess?.baseURL ?? '',
-              placeholder: 'https://gateway.example', disabled: state.closing || state.saving || credentialWrite.state !== 'idle',
-              onChange: (event) => setState((current) => ({ ...current, baseURL: event.target.value })), style: inputStyle,
-            }),
+            h('span', { style: { fontWeight: 500 } }, '个人访问凭证'),
+            h('div', { className: 'fiam-onboarding-key-wrap' },
+              h('input', {
+                type: state.showKey ? 'text' : 'password',
+                value: state.keyValue,
+                placeholder: '粘贴用于启用 AI 服务的个人访问凭证',
+                'aria-label': '个人访问凭证',
+                'data-fiam-credential-key': '',
+                autoComplete: 'off',
+                spellCheck: false,
+                disabled: inputDisabled,
+                onChange: (event) => {
+                  const keyValue = event.target.value;
+                  const hasKey = Boolean(keyValue.trim());
+                  setState((current) => current.step !== 1 || !keyPrincipal || !sameOnboardingLogin(current.view, state.view) ? current : {
+                    ...current, keyValue,
+                    keyPrincipal: hasKey ? keyPrincipal : null,
+                    keyTarget: hasKey ? current.keyTarget ?? {
+                      baseURL: onboardingCredentialAddress(current, state.view),
+                      authoritative: gatewayUi.addressAuthoritative,
+                    } : null,
+                  });
+                },
+                style: inputStyle,
+              }),
+              h('button', {
+                type: 'button',
+                style: { ...secondaryButton, padding: '0 10px', flexShrink: 0 },
+                'aria-label': state.showKey ? '隐藏个人访问凭证' : '显示个人访问凭证',
+                disabled: inputDisabled,
+                onClick: () => setState((current) => ({ ...current, showKey: !current.showKey })),
+              }, state.showKey ? '隐藏' : '显示'),
+            ),
           ),
-          h('span', { style: muted }, '按网关提供的完整地址填写，包括所需的路径。'),
-          h('label', { style: fieldLabel }, '个人访问凭证', h('input', {
-            type: 'password',
-            value: state.keyValue,
-            placeholder: '输入用于启用 AI 服务的个人访问凭证',
-            'aria-label': '个人访问凭证',
-            autoComplete: 'off',
-            spellCheck: false,
-            disabled: state.closing || state.saving || credentialWrite.state !== 'idle',
-            onChange: (event) => setState((current) => ({ ...current, keyValue: event.target.value })),
-            style: inputStyle,
-          })),
-          h('label', { style: fieldLabel }, '设备标签（可选）', h('input', {
-            type: 'text',
-            value: state.deviceLabel,
-            placeholder: '设备标签（可选，例如 工作站-01）',
-            'aria-label': '设备标签',
-            maxLength: 64,
-            disabled: state.closing || state.saving || credentialWrite.state !== 'idle',
-            onChange: (event) => setState((current) => ({ ...current, deviceLabel: event.target.value })),
-            style: inputStyle,
-          })),
           state.view?.gatewayConsoleUrl
-            ? h('a', { href: state.view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer' }, '前往企业 AI 网关创建凭证')
+            ? h('div', null,
+              h('a', { href: state.view.gatewayConsoleUrl, target: '_blank', rel: 'noreferrer', style: { fontWeight: 500 } }, '前往企业 AI 网关创建凭证 ↗')
+            )
             : null,
           h('div', { style: { color: 'var(--dsw-alias-label-secondary)', font: 'var(--dsw-font-xxs-12)' } }, '创建时建议开启隐私保护，并设置 90 天有效期。'),
+          h('details', {
+            className: 'fiam-details',
+            open: Boolean(state.showAdvanced),
+            onToggle: (event) => {
+              const isOpen = Boolean(event?.currentTarget?.open ?? event?.target?.open);
+              setState((current) => (current.showAdvanced === isOpen ? current : { ...current, showAdvanced: isOpen }));
+            },
+          },
+            h('summary', null, '高级设置（网关地址与设备标签）'),
+            h('div', { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10 } },
+              gatewayUi.addressAuthoritative
+                ? h('div', { style: fieldLabel },
+                  h('span', { style: { fontWeight: 500 } }, '网关地址'),
+                  h('span', { style: { ...muted, fontFamily: 'monospace' } }, presetBaseURL || '—'),
+                  h('span', { style: muted }, '由企业配置统一下发，此处不可修改。'),
+                )
+                : h('label', { style: fieldLabel },
+                  h('span', { style: { fontWeight: 500 } }, '网关地址'),
+                  h('input', {
+                    type: 'url', 'aria-label': '网关地址', autoComplete: 'off',
+                    value: state.baseURL ?? presetBaseURL,
+                    placeholder: 'https://gateway.example', disabled: inputDisabled,
+                    onChange: (event) => {
+                      const baseURL = event.target.value;
+                      setState((current) => !sameOnboardingLogin(current.view, state.view) ? current : {
+                        ...current, baseURL,
+                        keyTarget: current.keyTarget?.authoritative === false
+                          ? { ...current.keyTarget, baseURL: baseURL.trim() } : current.keyTarget,
+                      });
+                    },
+                    style: inputStyle,
+                  }),
+                  h('span', { style: muted }, '按网关提供的完整地址填写，包括所需的路径。'),
+                ),
+              h('label', { style: fieldLabel },
+                h('span', { style: { fontWeight: 500 } }, '设备标签（可选）'),
+                h('input', {
+                  type: 'text',
+                  value: state.deviceLabel,
+                  placeholder: '设备标签（可选，例如 工作站-01）',
+                  'aria-label': '设备标签',
+                  maxLength: 64,
+                  disabled: inputDisabled,
+                  onChange: (event) => setState((current) => ({ ...current, deviceLabel: event.target.value })),
+                  style: inputStyle,
+                }),
+              ),
+            ),
+          ),
         );
       }
       return null;
@@ -5461,12 +5906,20 @@ window.__ModuleLoader__.load({
     // §16.3 引导流程
     function Onboarding() {
       const [state, setState] = React.useState({
-        phase: 'loading', view: null, step: 0, notice: null, open: false,
-        authorizationUrl: null, keyValue: '', deviceLabel: '', saving: false, closing: false,
+        phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
+        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK, showAdvanced: false,
+        saving: false, closing: false, modelAction: null, modelPersisted: true, modelSelectionPending: false,
+        copiedPromptId: null, promptCopyNotice: null,
       });
       const savingRef = React.useRef(false);
       const signingInRef = React.useRef(false);
       const closingRef = React.useRef(false);
+      const modelRequestRef = React.useRef(null);
+      const modelUnconfirmedRef = React.useRef(false);
+      const modelBindingRef = React.useRef(null);
+      const copyRequestRef = React.useRef(0);
+      const openGenerationRef = React.useRef(0);
+      const primaryActionRef = React.useRef({ disabled: true, run: () => {} });
       const writeState = useCredentialWriteState();
       const sessionRef = React.useRef({ view: null, epoch: 0 });
       const viewBarrier = React.useRef({ epoch: 0, pending: false });
@@ -5481,19 +5934,90 @@ window.__ModuleLoader__.load({
       function observeOnboardingView(view) {
         const previous = sessionRef.current.view;
         if (deriveSessionUi(previous).ready && (!deriveSessionUi(view).ready
-          || (previous?.principal && previous.principal !== view?.principal))) sessionRef.current.epoch += 1;
+          || !sameOnboardingLogin(previous, view))) sessionRef.current.epoch += 1;
         sessionRef.current.view = view;
+        const sessionUi = presentSession(view);
+        const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
+        const bindingEnded = sessionUi.signedOut || sessionUi.expiredUnrenewable
+          || (sessionUi.ready && (!gatewayUi.unknown || previous?.principal !== view?.principal));
+        const binding = sessionUi.ready && gatewayUi.configured
+          ? onboardingBindingKey(view) : bindingEnded ? null : modelBindingRef.current;
+        if (binding === modelBindingRef.current) return;
+        modelBindingRef.current = binding;
+        // Transient views keep the current binding. A confirmed switch detaches the old UI task,
+        // while its pending write remains fenced if that binding is opened again.
+        modelRequestRef.current = null;
+        const modelSelectionPending = pendingOnboardingModelSelections.has(binding);
+        modelUnconfirmedRef.current = modelSelectionPending;
+        setState((current) => ({
+          ...current, modelAction: null, modelSelectionPending, modelPersisted: !modelSelectionPending,
+          modelNotice: modelSelectionPending ? MODEL_SAVE_PENDING_NOTICE : null,
+        }));
       }
 
+      const recall = React.useCallback(async () => {
+        if (!sessionRef.current.view) await sessionStream.revalidate();
+        if (!live.current || closingRef.current || savingRef.current || modelRequestRef.current) return;
+        const nextView = sessionRef.current.view;
+        const sessionUi = presentSession(nextView);
+        if (!sessionUi.ready && !sessionUi.signedOut) return;
+        const credentialReady = credentialWrite.state === 'idle' && deriveGatewayUi(nextView?.gatewayCredential).configured;
+        const step = sessionUi.ready ? (credentialReady ? 2 : 1) : 0;
+        initialized.current = true;
+        openGenerationRef.current += 1;
+        closingRef.current = false;
+        const presetUrl = onboardingPresetBaseURL(nextView);
+        const modelSelectionPending = pendingOnboardingModelSelections.has(modelBindingRef.current);
+        modelUnconfirmedRef.current = modelSelectionPending;
+        setState((current) => ({
+          ...current,
+          phase: 'ready',
+          view: nextView,
+          step,
+          open: true,
+          closing: false,
+          saving: false,
+          notice: null,
+          ...EMPTY_LOGIN_LINK,
+          modelNotice: modelSelectionPending ? MODEL_SAVE_PENDING_NOTICE : null,
+          modelAction: null,
+          modelPersisted: !modelSelectionPending,
+          modelSelectionPending,
+          ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT,
+          copiedPromptId: null,
+          promptCopyNotice: null,
+          showAdvanced: step === 1 ? !presetUrl : false,
+        }));
+      }, []);
+
+      React.useEffect(() => {
+        onboardingOpeners.add(recall);
+        return () => { onboardingOpeners.delete(recall); };
+      }, [recall]);
+
       const close = async (marker) => {
-        if (savingRef.current || closingRef.current) return;
+        if (!live.current || savingRef.current || closingRef.current) return;
         closingRef.current = true;
+        const gen = openGenerationRef.current;
         setState((current) => ({ ...current, closing: true }));
         sessionRef.current.epoch += 1;
         advanceViewEpoch(viewBarrier);
-        try { await postJson('/api/forge-iam/cancel'); } catch { /* best effort */ }
-        if (marker) writeMarker(marker);
-        setState((current) => ({ ...current, open: false }));
+        try {
+          if (marker !== 'done') {
+            modelRequestRef.current = null;
+            try { await postJson('/api/forge-iam/cancel', { timeoutMs: SIGN_IN_TIMEOUT_MS }); } catch { /* best effort */ }
+          }
+          if (live.current && openGenerationRef.current === gen && marker) writeMarker(marker);
+        } finally {
+          closingRef.current = false;
+          if (live.current) {
+            setState((current) => ({
+              ...current,
+              closing: false,
+              ...(openGenerationRef.current === gen ? { open: false, ...EMPTY_LOGIN_LINK } : {}),
+            }));
+          }
+        }
       };
       const dialogRef = React.useRef(null);
 
@@ -5505,6 +6029,16 @@ window.__ModuleLoader__.load({
           if (event.key === 'Escape') {
             event.preventDefault();
             close('skipped');
+            return;
+          }
+          if (event.key === 'Enter') {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (event.target?.closest?.('textarea, a[href], summary, button, select, [role="button"]')) return;
+            const input = event.target?.closest?.('input');
+            if (input && !input.hasAttribute('data-fiam-credential-key')) return;
+            if (primaryActionRef.current?.disabled) return;
+            event.preventDefault();
+            primaryActionRef.current.run();
             return;
           }
           if (event.key !== 'Tab' || !node) return;
@@ -5526,23 +6060,33 @@ window.__ModuleLoader__.load({
       }, [state.open, state.step, deriveSessionUi(state.view).state]);
 
       React.useEffect(() => {
-        let live = true;
+        let mounted = true;
         let timer = null;
         const marker = readMarker();
-        if (marker === 'done' || marker === 'skipped') { initialized.current = true; return () => { live = false; }; }
+        if (marker === 'done' || marker === 'skipped') { initialized.current = true; return () => { mounted = false; }; }
         const attempt = () => {
           if (initialized.current) return;
           const revision = viewRevision.current;
           fetchView()
             .then((view) => {
-              if (!live || viewRevision.current !== revision) return;
-              initialized.current = true;
+              if (!mounted || viewRevision.current !== revision) return;
               noteSessionView(view);
               observeOnboardingView(view);
-              setState((current) => ({ ...current, phase: 'ready', view, step: 0, notice: null, open: deriveSessionUi(view).signedOut, authorizationUrl: null }));
+              const next = onboardingAutoStart(view);
+              initialized.current = !next.waiting;
+              setState((current) => ({
+                ...current,
+                phase: 'ready',
+                view,
+                step: next.step,
+                showAdvanced: next.step === 1 ? !onboardingPresetBaseURL(view) : false,
+                notice: null,
+                open: next.open,
+                ...EMPTY_LOGIN_LINK,
+              }));
             })
             .catch(() => {
-              if (!live || viewRevision.current !== revision) return;
+              if (!mounted || viewRevision.current !== revision) return;
               // A transient failure at first paint must not silently disable
               // onboarding (and its completion marker) for the whole page load.
               setState((current) => ({ ...current, phase: 'ready' }));
@@ -5550,42 +6094,76 @@ window.__ModuleLoader__.load({
             });
         };
         attempt();
-        return () => { live = false; if (timer) clearTimeout(timer); };
+        return () => { mounted = false; if (timer) clearTimeout(timer); };
       }, []);
 
       const noteSessionView = useSessionPoll(true, (view) => {
+        const hadModelBinding = modelBindingRef.current !== null;
         observeOnboardingView(view);
         const initializing = !initialized.current;
-        initialized.current = true;
-        setState((current) => initializing ? {
-          ...current, phase: 'ready', view, step: 0, notice: null,
-          open: deriveSessionUi(view).signedOut, authorizationUrl: null,
-        } : (!current.open ? current : {
-        ...current,
-        view,
-        ...(deriveSessionUi(view).authenticating ? {} : { authorizationUrl: null }),
-        // Advance into AI service step once. When this account already has a
-        // matching key, skip straight to "完成"; a later identical poll must not
-        // pull the user back out of the final screen.
-        ...(deriveSessionUi(view).ready && current.step < 1
-          ? { step: deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1, authorizationUrl: null, notice: null }
-          : {}),
-        ...(current.step === 1 && !deriveSessionUi(view).ready
-          ? { step: 0, authorizationUrl: null, notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : '登录状态已变化，请重新登录企业账号。' }
-          : {}),
-        ...(deriveSessionUi(view).failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
-        }));
+        const initialStart = initializing ? onboardingAutoStart(view) : null;
+        initialized.current = !initialStart?.waiting;
+        setState((current) => {
+          if (initializing) return {
+            ...current,
+            phase: 'ready',
+            view,
+            step: initialStart.step,
+            showAdvanced: initialStart.step === 1 ? !onboardingPresetBaseURL(view) : false,
+            notice: null,
+            open: initialStart.open,
+            ...EMPTY_LOGIN_LINK,
+          };
+          if (!current.open) return { ...current, view };
+          const advanced = advanceOnboardingAfterCredential(current, view, credentialWrite.state);
+          if (advanced !== current) return advanced;
+          const sessionUi = deriveSessionUi(view);
+          const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
+          const editingCredential = current.step === 1;
+          const settingUpModel = current.step === 2;
+          const changedLogin = current.step > 0 && sessionUi.ready && !sameOnboardingLogin(current.view, view);
+          const lostSession = (editingCredential && !sessionUi.ready)
+            || (settingUpModel && (sessionUi.signedOut || sessionUi.expiredUnrenewable));
+          // A previous binding distinguishes losing a credential from choosing “稍后配置”.
+          const lostCredential = settingUpModel && hadModelBinding && sessionUi.ready
+            && !gatewayUi.configured && !gatewayUi.unknown;
+          const resetCredential = lostSession || changedLogin || lostCredential;
+          const newCredentialStep = gatewayUi.configured ? 2 : 1;
+          return {
+            ...current,
+            view,
+            ...(sessionUi.authenticating ? {} : EMPTY_LOGIN_LINK),
+            ...(sessionUi.ready && (current.step === 0 || changedLogin || lostCredential)
+              ? {
+                step: newCredentialStep,
+                showAdvanced: newCredentialStep === 1 && !onboardingPresetBaseURL(view),
+                notice: resetCredential && newCredentialStep === 1 ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : null,
+              }
+              : {}),
+            ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
+            ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
+            ...(editingCredential && !changedLogin && onboardingCredentialAddressChanged(current, view)
+              ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
+            ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
+          };
+        });
       }, viewBarrier, viewRevision);
 
-      if (!state.open) return null;
+      React.useEffect(() => {
+        if (writeState !== 'idle') return;
+        // The configured Host view can arrive before a write from Settings settles.
+        setState((current) => advanceOnboardingAfterCredential(current, current.view, credentialWrite.state));
+      }, [writeState, state.saving]);
 
       const startLogin = async () => {
         if (signingInRef.current || closingRef.current) return;
         signingInRef.current = true;
+        const { epoch } = sessionRef.current;
+        const revision = viewRevision.current;
         const popup = openLoginWindow();
         try {
           const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });
-          if (closingRef.current) {
+          if (!live.current || closingRef.current || sessionRef.current.epoch !== epoch) {
             try { popup?.close(); } catch { /* already closed */ }
             return;
           }
@@ -5595,15 +6173,22 @@ window.__ModuleLoader__.load({
             return;
           }
           const view = result.body?.view;
+          if (viewRevision.current !== revision && loginResponseSuperseded(view, sessionRef.current.view)) {
+            try { popup?.close(); } catch { /* already closed */ }
+            return;
+          }
           observeOnboardingView(view);
           navigateLoginWindow(popup, result.body?.authorizationUrl);
+          const nextStep = deriveSessionUi(view).ready
+            ? (deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1)
+            : state.step;
           setState((current) => ({
             ...current,
             view,
-            step: deriveSessionUi(view).ready
-              ? (deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1)
-              : current.step,
+            step: nextStep,
+            ...(nextStep === 1 ? { showAdvanced: !onboardingPresetBaseURL(view) } : {}),
             authorizationUrl: result.body?.authorizationUrl,
+            showManualLoginLink: false,
             notice: deriveSessionUi(view).ready
               ? null
               : '若未自动打开浏览器，可点击下方链接或“复制链接”到 Edge 等浏览器访问。',
@@ -5620,80 +6205,302 @@ window.__ModuleLoader__.load({
         getUrl: () => state.authorizationUrl,
         isBlocked: () => closingRef.current,
         setState,
-        failNotice: '未能自动复制，请右键链接复制后手动在浏览器打开。',
       });
 
+      const renderedSessionEpoch = sessionRef.current.epoch;
       const saveCredential = async () => {
-        if (closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
+        if (!live.current || closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
+        const { epoch, view: currentView } = sessionRef.current;
+        const principal = onboardingCredentialPrincipal(state.view);
+        if (!principal || !sameOnboardingLogin(state.view, currentView) || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
+        const currentGateway = deriveGatewayUi(currentView.gatewayCredential);
+        if (currentGateway.unknown || currentGateway.configured) return;
+        if (onboardingCredentialAddressChanged(state, currentView)) {
+          setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
+          return;
+        }
         const value = state.keyValue.trim();
         if (!value) {
           setState((current) => ({ ...current, notice: '请输入个人访问凭证。' }));
           return;
         }
-        if (!beginCredentialWrite()) return;
+        if (state.keyPrincipal !== principal || state.keyTarget === null || !beginCredentialWrite()) return;
         savingRef.current = true;
         advanceViewEpoch(viewBarrier);
         const viewEpoch = viewBarrier.current.epoch;
-        const epoch = sessionRef.current.epoch;
-        const principal = state.view?.principal ?? null;
         const isCurrent = () => live.current && sessionRef.current.epoch === epoch;
+        let saved = false;
         setState((current) => ({ ...current, saving: true, notice: null }));
         try {
-          const result = await putCredential({
+          const payload = {
             key: value,
-            baseURL: (state.baseURL ?? state.view?.gatewayCredential?.baseURL ?? state.view?.modelAccess?.baseURL ?? '').trim(),
+            expectedPrincipal: state.keyPrincipal,
+            expectedSessionBinding: currentView.sessionBinding,
             deviceLabel: state.deviceLabel.trim(),
-          });
+            baseURL: state.keyTarget.baseURL,
+          };
+          const result = await putCredential(payload);
           let outcome = credentialSaveOutcome(result);
-          if (outcome === 'saved' && principal && result.body.view.principal !== principal) outcome = 'unknown';
+          if (outcome === 'saved' && !sameOnboardingLogin(result.body.view, currentView)) outcome = 'unknown';
           setCredentialWriteState(outcome === 'unknown' ? 'unknown' : 'idle');
           if (!isCurrent()) return;
           if (outcome === 'unknown') {
-            setState((current) => ({ ...current, saving: false, keyValue: '', notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
+            setState((current) => ({ ...current, saving: false, keyValue: '', keyPrincipal: null, keyTarget: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
             return;
           }
           if (outcome === 'rejected') {
+            const recovery = ONBOARDING_CREDENTIAL_RECOVERY.get(resultCode(result));
+            const presetNotice = state.keyTarget.authoritative ? recovery?.presetNotice : undefined;
+            if (recovery?.resetDraft) sessionRef.current.epoch += 1;
             setState((current) => ({
               ...current,
               saving: false,
-              notice: resultNotice(result),
+              notice: recovery?.resetDraft ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : presetNotice ?? resultNotice(result),
+              ...(recovery?.resetDraft ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
+              ...(presetNotice ? { keyValue: '', keyPrincipal: null, keyTarget: null, showKey: false } : {}),
+              ...(recovery?.showAdvanced ? { showAdvanced: true } : {}),
             }));
             return;
           }
           // Do not keep the pasted value in component state once stored.
+          const nextView = result.body.view;
+          observeOnboardingView(nextView);
+          noteSessionView(nextView);
+          saved = true;
+          const modelSelectionPending = pendingOnboardingModelSelections.has(modelBindingRef.current);
+          modelUnconfirmedRef.current = modelSelectionPending;
           setState((current) => ({
             ...current,
             saving: false,
             keyValue: '',
-            view: result.body.view,
+            keyPrincipal: null,
+            keyTarget: null,
+            showKey: false,
+            view: nextView,
             step: 2,
             notice: null,
+            modelNotice: modelSelectionPending ? MODEL_SAVE_PENDING_NOTICE : null,
+            modelPersisted: !modelSelectionPending,
+            modelSelectionPending,
           }));
-          void getJson('/api/forge-iam/models').then((m) => {
-            if (m.ok && m.body?.view && isCurrent() && deriveSessionUi(m.body.view).ready
-              && (!principal || m.body.view.principal === principal)) {
-              setState((current) => ({ ...current, view: m.body.view }));
-            }
-          }).catch(() => { });
         } finally {
           savingRef.current = false;
           if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
-          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '' }) }));
+          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPrincipal: null, keyTarget: null }) }));
+        }
+        if (saved) void refreshModels();
+      };
+
+      const runModelAction = async (action, run) => {
+        if (!live.current || closingRef.current || modelRequestRef.current
+          || savingRef.current || credentialWrite.state !== 'idle' || modelBindingRef.current === null) return;
+        const request = Symbol(action);
+        modelRequestRef.current = request;
+        const gen = openGenerationRef.current;
+        const { epoch, view: startingView } = sessionRef.current;
+        const revision = viewRevision.current;
+        const isCurrent = () => modelRequestRef.current === request && live.current && openGenerationRef.current === gen
+          && sessionRef.current.epoch === epoch && !closingRef.current
+          && sameOnboardingBinding(startingView, sessionRef.current.view);
+        const adopt = (view) => {
+          if (!view || !isCurrent() || viewRevision.current !== revision
+            || !sameOnboardingBinding(startingView, view)
+            || !noteSessionView(view, { retireStream: true })) return false;
+          observeOnboardingView(view);
+          setState((current) => ({ ...current, view }));
+          return true;
+        };
+        setState((current) => ({ ...current, modelAction: action, modelNotice: null }));
+        try { await run({ isCurrent, adopt }); }
+        finally {
+          if (modelRequestRef.current === request) {
+            modelRequestRef.current = null;
+            if (live.current && openGenerationRef.current === gen) {
+              setState((current) => ({ ...current, modelAction: null }));
+            }
+          }
+        }
+      };
+
+      const refreshModels = () => runModelAction('refresh', async ({ isCurrent, adopt }) => {
+        try {
+          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models', { signal }));
+          if (!isCurrent()) return;
+          const notice = !result ? '模型目录同步超时，可再次刷新。'
+            : result.ok ? null : catalogueErrorNotice(resultCode(result));
+          if (notice) setState((current) => ({ ...current, modelNotice: notice }));
+          if (result?.ok) adopt(result.body?.view);
+        } catch {
+          if (isCurrent()) setState((current) => ({ ...current, modelNotice: '暂时无法获取模型目录，请稍后刷新。' }));
+        }
+      });
+
+      const recordModelSave = (confirmed, notice, pending = null) => {
+        modelUnconfirmedRef.current = !confirmed;
+        const binding = modelBindingRef.current;
+        const previous = pendingOnboardingModelSelections.get(binding);
+        if (pending) pendingOnboardingModelSelections.set(binding, pending);
+        else pendingOnboardingModelSelections.delete(binding);
+        if (Boolean(previous) !== Boolean(pending)) for (const notify of onboardingModelSelectionListeners) notify();
+        setState((current) => ({ ...current, modelPersisted: confirmed, modelNotice: notice, modelSelectionPending: Boolean(pending) }));
+      };
+
+      const checkModelSelection = () => runModelAction('check', async ({ isCurrent, adopt }) => {
+        const pending = pendingOnboardingModelSelections.get(modelBindingRef.current);
+        if (!pending) return;
+        try {
+          const result = await withOnboardingModelDeadline((signal) => postJson('/api/forge-iam/models/preference/check', {
+            signal, payload: { attemptId: pending.attemptId },
+          }));
+          if (!isCurrent()) return;
+          const view = result?.ok ? result.body?.view : null;
+          if (sameOnboardingBinding(pending.view, view)) {
+            adopt(view);
+            const { state: outcome, persistedDefaultModelId } = result.body;
+            if (outcome === 'not-applied') {
+              recordModelSave(false, '此次模型选择未保存，可以重新选择。');
+              return;
+            }
+            if ((outcome === 'applied' || outcome === 'inactive') && persistedDefaultModelId === pending.id) {
+              const ready = (snapshot) => presentSession(snapshot).ready && sameOnboardingBinding(pending.view, snapshot)
+                && deriveGatewayUi(snapshot.gatewayCredential).configured && confirmedPreferredModelId(snapshot) === pending.id;
+              if (ready(view) && ready(sessionRef.current.view)) {
+                recordModelSave(true, null);
+                return;
+              }
+              if (outcome === 'applied') {
+                const currentCatalogue = deriveModelUi(sessionRef.current.view);
+                if (presentSession(sessionRef.current.view).ready && onboardingModelCatalogueReady(currentCatalogue)
+                  && !onboardingModelSelectable(currentCatalogue, pending.id)) {
+                  recordModelSave(false, '首选企业模型当前不可用，请重新选择。');
+                  return;
+                }
+                recordModelSave(false, '已核对保存记录，请刷新模型目录后再次核对。', pending);
+                return;
+              }
+            }
+            if (outcome === 'inactive' && (persistedDefaultModelId === null || typeof persistedDefaultModelId === 'string')) {
+              recordModelSave(false, '此次保存尝试已结束，可以重新选择。');
+              return;
+            }
+          }
+        } catch { /* A failed read cannot resolve this model write. */ }
+        if (isCurrent()) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+      });
+
+      const selectDefaultModel = (modelId) => !pendingOnboardingModelSelections.has(modelBindingRef.current) && runModelAction('select', async ({ isCurrent, adopt }) => {
+        const viewAtSelection = sessionRef.current.view;
+        if (!sameOnboardingBinding(state.view, viewAtSelection) || !presentSession(viewAtSelection).ready
+          || !deriveGatewayUi(viewAtSelection.gatewayCredential).configured) return;
+        const expectedBinding = expectedOnboardingModelBinding(state.view);
+        if (!expectedBinding) {
+          setState((current) => ({ ...current, modelNotice: '正在重新核对企业账号与网关。请确认当前状态后再选模型。' }));
+          void sessionStream.revalidate();
+          return;
+        }
+        let pending;
+        try {
+          const result = await withOnboardingModelDeadline(async (signal) => {
+            const issued = await postJson('/api/forge-iam/models/preference', { signal, payload: { defaultModelId: modelId, expectedBinding } });
+            if (!isCurrent() || signal?.aborted || !issued.ok) return issued;
+            const attemptId = issued.body?.attemptId;
+            if (typeof attemptId !== 'string' || !attemptId.trim()) return null;
+            // Keep the ticket if the tour closes or temporarily loses session readiness after dispatch.
+            pending = { id: modelId, attemptId, view: viewAtSelection };
+            recordModelSave(false, null, pending);
+            return putJson('/api/forge-iam/models', { defaultModelId: modelId, attemptId }, { signal });
+          });
+          if (!isCurrent()) return;
+          if (!pending) {
+            const modelNotice = result && !result.ok ? resultNotice(result) : MODEL_SAVE_START_NOTICE;
+            setState((current) => ({ ...current, modelNotice }));
+            if (result?.status === 409 && resultCode(result) === 'IAM_MODEL_CONTEXT_CHANGED') void sessionStream.revalidate();
+            return;
+          }
+          if (!result) {
+            recordModelSave(false, '模型保存超时，结果未确认。请核对保存结果。', pending);
+            return;
+          }
+          if (!result.ok) {
+            recordModelSave(false, resultNotice(result), pending);
+            return;
+          }
+          const view = result.body?.view;
+          if (!sameOnboardingBinding(pending.view, view) || typeof result.body?.persisted !== 'boolean') {
+            recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+            return;
+          }
+          adopt(view);
+          if (result.body.persisted && confirmedPreferredModelId(view) === modelId && confirmedPreferredModelId(sessionRef.current.view) === modelId) {
+            recordModelSave(true, null);
+          } else recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+        } catch {
+          if (!isCurrent()) return;
+          if (pending) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+          else setState((current) => ({ ...current, modelNotice: MODEL_SAVE_START_NOTICE }));
+        }
+      });
+
+      const copyPrompt = async (item) => {
+        const gen = openGenerationRef.current;
+        const epoch = sessionRef.current.epoch;
+        const request = ++copyRequestRef.current;
+        const canUpdate = () => live.current && openGenerationRef.current === gen
+          && sessionRef.current.epoch === epoch && copyRequestRef.current === request;
+        try {
+          const clipboard = window.navigator?.clipboard;
+          if (typeof clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
+          await clipboard.writeText(item.text);
+          if (canUpdate()) setState((current) => ({ ...current, copiedPromptId: item.id, promptCopyNotice: null }));
+        } catch {
+          if (canUpdate()) setState((current) => ({ ...current, copiedPromptId: null, promptCopyNotice: '复制失败，请手动选中上方场景文案复制。' }));
         }
       };
 
       const gatewayUi = deriveGatewayUi(writeState === 'unknown' ? null : state.view?.gatewayCredential);
-      const gatewayState = gatewayUi.state;
+      const sessionReady = presentSession(state.view).ready;
+      const preferredId = confirmedPreferredModelId(state.view);
+      const canSetupModel = writeState === 'idle' && sessionReady && gatewayUi.configured;
+      const onboardingComplete = canSetupModel && state.modelPersisted && Boolean(preferredId);
+      const finish = () => runModelAction('verify', async ({ isCurrent, adopt }) => {
+        const currentView = sessionRef.current.view;
+        if (!onboardingComplete || modelUnconfirmedRef.current || confirmedPreferredModelId(currentView) !== preferredId
+          || !presentSession(currentView).ready || !deriveGatewayUi(currentView?.gatewayCredential).configured
+          || !sameOnboardingBinding(state.view, currentView)) return;
+        try {
+          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models/preference', { signal }));
+          if (!isCurrent()) return;
+          const view = result?.ok ? result.body?.view : null;
+          const sameBinding = sameOnboardingBinding(currentView, view);
+          // Advancing the shared revision fences an older SSE frame or poll.
+          if (view && adopt(view) && sameBinding && presentSession(view).ready
+            && deriveGatewayUi(view.gatewayCredential).configured && confirmedPreferredModelId(view) === preferredId) {
+            if (result.body.persistedDefaultModelId === preferredId) {
+              await close('done');
+              return;
+            }
+            if (result.body.persistedDefaultModelId === null || typeof result.body.persistedDefaultModelId === 'string') {
+              recordModelSave(false, '当前首选企业模型的保存记录已变化，请刷新目录或重新选择。');
+              return;
+            }
+          }
+        } catch { /* The Host view could not be confirmed. */ }
+        if (isCurrent()) setState((current) => ({
+          ...current, modelNotice: '企业模型尚未确认就绪，请刷新模型目录后重试。',
+        }));
+      });
       const completionTitle = gatewayUi.configured
-        ? (deriveSessionUi(state.view).ready ? '准备就绪' : '请先登录企业账号')
+        ? (sessionReady ? (onboardingComplete ? '准备就绪' : '配置企业模型') : '请先登录企业账号')
         : gatewayUi.unconfigured
-          ? (deriveSessionUi(state.view).ready ? '登录完成，尚未配置凭据' : '尚未保存个人访问凭证')
+          ? (sessionReady ? '登录完成，尚未配置凭据' : '尚未保存个人访问凭证')
           : '请检查凭证状态';
       const completionBody = writeState === 'unknown'
         ? '暂时无法确认本次保存，请先核查当前状态。'
         : gatewayUi.configured
-        ? (deriveSessionUi(state.view).ready
-          ? '个人访问凭证已保存。可在“设置 → 企业账号”中查看状态、更换或清除，并在“设置 → 企业模型”设置默认企业模型。'
+        ? (sessionReady
+          ? (onboardingComplete
+            ? '首选企业模型已就绪。在新对话中选择企业模型，再粘贴任务示例。'
+            : '个人访问凭证已保存。确认首选企业模型后，可在新对话的模型选择器中使用。')
           : '个人访问凭证已保存。请前往“设置 → 企业账号”登录后继续。')
         : gatewayUi.unconfigured
           ? '个人访问凭证尚未保存，模型暂不可用。可稍后前往“设置 → 企业账号”登录并启用 AI 服务。'
@@ -5705,7 +6512,7 @@ window.__ModuleLoader__.load({
       const steps = [
         {
           title: '登录企业账号',
-          body: '登录企业账号后，即可启用 AI 服务并选择默认企业模型。也可以先跳过，稍后在“设置 → 企业账号”中登录。',
+          body: '登录企业账号后，即可启用 AI 服务并选择首选企业模型。也可以先跳过，稍后在“设置 → 企业账号”中登录。',
           primary: '登录企业账号',
           onPrimary: startLogin,
         },
@@ -5718,13 +6525,18 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: '完成',
-          // Without a configured credential the model is not usable; record the
-          // skip rather than claiming onboarding completed.
-          onPrimary: () => close(writeState === 'idle' && deriveSessionUi(state.view).ready && gatewayUi.configured ? 'done' : 'skipped'),
+          primary: onboardingComplete ? '开始使用小原办公' : canSetupModel ? null : '完成',
+          onPrimary: onboardingComplete ? finish : () => close('skipped'),
         },
       ];
       const step = steps[state.step] ?? steps[0];
+      const primaryDisabled = !step.primary || state.closing || state.saving || Boolean(state.modelAction)
+        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || gatewayUi.unknown
+          || gatewayUi.configured || writeState !== 'idle'));
+      React.useEffect(() => {
+        primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
+      }, [primaryDisabled, step.onPrimary]);
+      if (!state.open) return null;
       const overlay = {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--dsw-alias-bg-mask-1)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
@@ -5743,8 +6555,8 @@ window.__ModuleLoader__.load({
         h('div', { ref: dialogRef, tabIndex: -1, style: card, role: 'dialog', 'aria-modal': 'true', 'aria-label': step.title },
           h('div', { className: 'fiam-onboarding-header' },
             h('div', { className: 'fiam-onboarding-brand' },
-              h(IamShieldIcon, { size: 18 }),
-              h('span', null, '企业服务初始化向导'),
+              h(AssistantAvatar, { size: 20 }),
+              h('span', null, '你好，我是小原，你的 AI 助手。'),
             ),
             h('span', { className: 'fiam-badge fiam-badge-authenticating' }, `步骤 ${state.step + 1} / 3`),
           ),
@@ -5759,7 +6571,10 @@ window.__ModuleLoader__.load({
           ),
           h('h2', { style: { margin: '0 0 10px', font: 'var(--dsw-font-l-20)' } }, step.title),
           h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', maxWidth: '42em' } }, step.body),
-          renderOnboardingStepDetail({ h, state, setState }),
+          renderOnboardingStepDetail({
+            h, state, setState, onSelectDefaultModel: selectDefaultModel, onRefreshModels: refreshModels,
+            onCheckModelSelection: checkModelSelection, onCopyPrompt: copyPrompt,
+          }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
           state.authorizationUrl && !state.closing
             ? h('p', { style: { marginTop: 10, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 } },
@@ -5767,8 +6582,14 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接'),
             )
             : null,
+          state.closing ? null : renderManualLoginLink(h, state),
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 24 } },
-            h('button', { type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: state.closing || state.saving || (state.step === 1 && writeState !== 'idle'), onClick: step.onPrimary }, state.saving ? '正在保存…' : step.primary),
+            step.primary ? h('button', {
+              type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: primaryDisabled, onClick: step.onPrimary,
+            }, state.saving ? '正在保存…' : state.modelAction === 'verify' ? '正在核验…' : step.primary) : null,
+            state.step === 2 && canSetupModel && (!onboardingComplete || state.modelAction === 'verify')
+              ? h('button', { type: 'button', style: secondaryButton, disabled: state.closing, onClick: () => close('skipped') }, '稍后设置')
+              : null,
             state.step < 2
               ? h('button', {
                 type: 'button', style: secondaryButton, disabled: state.closing || state.saving, onClick: () => {
@@ -5781,6 +6602,55 @@ window.__ModuleLoader__.load({
               : null,
           ),
         ),
+      );
+    }
+
+    // Use the resident Session instead of opening or submitting a new one.
+    // The Host keeps the draft atomically if the employee starts editing before the click is handled.
+    function officeTaskBinding(ctx, sessionId) {
+      const sessions = ctx.get('sessions');
+      const conversation = ctx.get('conversation');
+      const binding = sessions?.binding(sessionId);
+      if (!binding || !conversation) return {};
+      const composerBlock = conversation.blocks.storeFor(sessionId);
+      return {
+        composerBlock,
+        prepareOfficeTask(prompt) {
+          if (sessions.binding(sessionId) !== binding || composerBlock.getSnapshot() !== undefined) return;
+          const outcome = conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' });
+          if (outcome === 'applied') conversation.input.for(binding.ctx).focus();
+        },
+      };
+    }
+
+    const unavailableOfficeComposer = {
+      subscribe: () => () => {},
+      getSnapshot: () => true,
+    };
+
+    function OfficeTaskOptions(props) {
+      const {
+        sessionId, useSession, useWorkspaces, useInput, useAccess,
+        composerBlock = unavailableOfficeComposer, prepareOfficeTask,
+      } = props;
+      const [view, setView] = React.useState(null);
+      useSessionPoll(true, setView);
+      React.useEffect(() => { void sessionStream.revalidate(); }, []);
+      const sessionUi = presentSession(view);
+      const writeState = useCredentialWriteState();
+      const activation = useActivationNotice(view, sessionUi, writeState);
+      const blocked = React.useSyncExternalStore(composerBlock.subscribe, composerBlock.getSnapshot);
+      const sessionAvailable = useSession((session) => session?.subagent === null && !session.removed);
+      const inWorkspace = useWorkspaces((workspaces) => workspaces.items.some((workspace) => workspace.sessionIds.includes(sessionId)));
+      const input = useInput((snapshot) => snapshot);
+      const canPrompt = useAccess('session/prompt') === true;
+      if (!sessionUi.ready || activation || blocked !== undefined || !sessionAvailable || !inWorkspace || !canPrompt
+        || !prepareOfficeTask || input?.phase !== 'plain' || input.draft !== '' || input.attachmentIds.length > 0) return null;
+      return h('div', { className: 'fiam-office-tasks forge-iam-ui', role: 'group', 'aria-label': '办公任务示例' },
+        interactionStyle(),
+        ...FIRST_WIN_PROMPTS.map((item) => h('button', {
+          key: item.id, type: 'button', style: secondaryButton, onClick: () => prepareOfficeTask(item.text),
+        }, item.tag)),
       );
     }
 
@@ -5829,6 +6699,12 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay',
           id: 'forge-iam-onboarding',
         }, Onboarding));
+        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options',
+          id: 'forge-iam-office-tasks',
+          order: -20,
+          inject: (sessionId) => officeTaskBinding(ctx, sessionId),
+        }, OfficeTaskOptions));
       },
     };
   },

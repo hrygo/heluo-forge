@@ -100,7 +100,7 @@ public 使用 V1，不采用或盲删 V2；confidential 使用 V2 和完整 auth
 | `signOut()` | 返回 `{view, logoutUrl, revocation, revocationError?}`；结果可能是已清理、撤销失败或未知。 |
 | `resolveToken()` | 返回 access token 字符串或拒绝；refresh token 不通过此方法交给调用方。 |
 | `getPrincipal()` | 返回最小 `{issuer, subject}` 或 `undefined`，供 Host 使用；不是独立的服务端授权证明。 |
-| `saveGatewayCredential({key, deviceLabel, baseURL})` | 在独立受信联合存储上保存新格式值及元数据，返回 view；还要求可取得会话主体和可变更的目标 pair。 |
+| `saveGatewayCredential({key, deviceLabel?, baseURL?, expectedPrincipal?})` | 在独立受信联合存储上保存新格式值及元数据，返回 view；还要求可取得会话主体和可变更的目标 pair。 |
 | `clearGatewayCredential()` / `loadGatewayCredential({force})` | 清除同样需要独立联合能力及可变更目标；读取不自动迁移，不探测网关。 |
 | `watch(signal)` / `dispose()` | Host 内部状态观察与释放运行时资源。 |
 
@@ -117,7 +117,7 @@ view 包含 `state`、`configured`、`signedIn`、`canSignIn`、`canSignOut`、`
 | `POST /api/forge-iam/cancel` | `{}` | `{view}`。 |
 | `POST /api/forge-iam/sign-out` | `{}` | 退出结果对象；清理失败或撤销 unknown 返回 503，并清空 `logoutUrl`。 |
 | `GET /api/forge-iam/credential` | 无 | `{credential}`。 |
-| `PUT /api/forge-iam/credential` | `{key, deviceLabel?}` | `{view}`。 |
+| `PUT /api/forge-iam/credential` | `{key, deviceLabel?, baseURL?, expectedPrincipal?}` | `{view}`。向导提交草稿对应的主体。Host 若读到其他登录主体，在写入前返回 `409 IAM_GATEWAY_CHANGED`。 |
 | `DELETE /api/forge-iam/credential` | 无 | `{view}`。 |
 
 错误通常返回 `{error: {code, message?}}`；退出失败还可携带 view 与撤销结果。客户端必须检查 HTTP 状态和返回结果，不能只看是否收到 JSON。凭据原文不回显。
@@ -402,6 +402,10 @@ Host 将授权码换票失败和会话续期事件写入 `$DSH_HOME/logs/forge-i
 正在接收已被网关接受的推理响应时，Host 在旧截止时间前为活跃流共享最多两次只读授权复核。复核确认同一登录、同一受信存储且基线匹配的持久轮换后，原 HTTP 流可继续到新期限。缺少有效后继、未决轮换、授权丢失或回读迟到时不延长本机授权。该路径不写入持久授权或模型配置，也不重新派发推理。双 Host 使用独立 SQLite 句柄共享同一凭据库的用例覆盖截止时间和拒绝场景，真实企业网关的在途断流行为待联调。
 
 模型启用与参数覆盖分两层。**启用集合**决定可用性：`modelOptions` 的键即"已启用"，值为覆盖参数（可为空对象）。未启用的目录模型照旧出现在企业模型页，但 `listModels` 不返回它，`prepareCall`/`resolveModel`/`llm/stream` 都以 `ENTERPRISE_MODEL_NOT_ALLOWED` 拒绝，避免"能选不能用"。首跑（该 subject 从未保存过）自动启用目录第一个模型并尝试保存；管理员配置了 `defaultModel` 且网关仍提供时优先用它。显式保存空集合是合法状态，不会被打回默认值——区分"从未保存"与"保存为空"的是 `readModelSelection()` 返回的 `saved` 标志。
+
+`PUT /api/forge-iam/models` 的请求体为 JSON 对象，接受可选的 `options` 和 `defaultModelId`。空对象沿用空启用集的既有语义。只传首选模型 ID 时，Host 在写锁内读取当前账号的最新记录，必要时启用目标模型，并保留其他模型、参数及手动声明。两个字段一起提交时，首选模型须包含在新集合中。显式首选项须是当前可选且支持流式的模型；无效请求返回 `400 IAM_REQUEST_INVALID`，已保存的配置保持原值。向导先用 `POST /api/forge-iam/models/preference` 提交 `defaultModelId` 和点击时的 `expectedBinding: { principal, baseURL, generation, sessionBinding }`。`sessionBinding` 来自 `IamView`，是当前登录代次的摘要。同一次登录内保持稳定，重新登录会产生新的摘要。Host 在签发一次性 `attemptId` 前核对当前绑定，发生变化时返回 `409 IAM_MODEL_CONTEXT_CHANGED`。写入请求携带已签发的票据，并在存储写锁内再次核对绑定。旧版客户端仍可直接提交启用集。
+
+写入回执丢失时，向导用 `POST /api/forge-iam/models/preference/check` 核对本次票据。宿主可以关闭尚未受理的票据，迟到的写入随即被拒绝。正在处理的请求保持待定；已确认未写入时用户可重新选择；已落盘时还要核对当前目录中的启用与流式能力。`GET /api/forge-iam/models/preference` 单独读取当前绑定的持久首选项及 Host 视图。
 
 **持久化**在宿主侧凭证记录的独立键 `heluo-iam/model-selection`（`createModelSelectionStore`，`grant` 类载荷，保存 subject、模型 ID、覆盖参数与手动声明，不含凭据）。模型设置按当前会话读取持久记录并核对账号。跨 Host 换绑或同主体重新登录会让原请求失效。写入前固定登录身份和存储绑定，并在 SQLite 写入锁内回读会话，确认仍属该次登录。该记录不参与网关凭证的联合事务，同一会话的并发写入由最后一次确认提交决定。模型配置或手动声明写入失败时，本次变更可在当前运行时生效并返回 `persisted: false`，面板提示持久化失败；刷新目录或重启可能恢复旧配置。一次同步先用本机记录还原手动声明与启用集，再请求网关目录，因此目录被拒或不可达时面板仍显示已保存的条目；提交的启用集与手动列表是整条记录的替换，写入前必须先成功读取记录，存储读取失败抛 `IAM_MODEL_SELECTION_UNREADABLE`（`USER_CODE_BY_INTERNAL` 映射为 `ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE`）并拒绝写入；只有记录属于他人（`IAM_MODEL_SELECTION_FOREIGN`）或载荷不可解析（`IAM_MODEL_SELECTION_INVALID`）才按未保存处理；目录请求失败时保存启用集不删除当前不可见的已启用条目；目录成功读取后（含成功返回空列表）按目录裁剪，撤下的条目不会随保存复活。删除不存在的有效手动 ID 则是幂等成功，返回 `removed: false, persisted: false`，不发生变更或写入；调用方须区分这两种情况。`PUT /api/forge-iam/models` 只改本地 `PiAiAdapter` 目录，不写 profile 配置、不改网关目录。面板以当前账号的宿主选择为准（包括显式空集合），浏览器缓存仅作副本，不向宿主自动回推；账号或宿主选择变化时更新显示，避免旧缓存覆盖已保存选择。
 

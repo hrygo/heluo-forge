@@ -367,12 +367,10 @@ export function createIamService(rawConfig, options = {}) {
     async resolveGatewayCredential() { return (await service.resolveGatewayConnection()).key; },
 
     refreshGatewayModels: gateway.refreshModels,
-
-    async updateModelOptions(nextOptions) {
-      const runtime = options.getManagedModelRuntime?.();
-      if (!runtime) throw new IamError('ENTERPRISE_MODELS_UNAVAILABLE', '企业模型暂不可用，请联系管理员。');
-      return gateway.withModelSettings((settings) => runtime.updateModelOptions(nextOptions, settings));
-    },
+    readModelPreference: gateway.readModelPreference,
+    issueModelPreference: gateway.issueModelPreference,
+    checkModelPreference: gateway.checkModelPreference,
+    updateModelOptions: gateway.updateModelOptions,
 
     async updateManualModel(payload) {
       const runtime = options.getManagedModelRuntime?.();

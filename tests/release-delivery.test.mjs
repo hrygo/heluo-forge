@@ -466,7 +466,8 @@ test('builder writes the employee package and a zip', (t) => {
   }
   assert.equal(existsSync(`${output}.zip`), true);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /^# 河洛 · 安装说明$/mu);
+  assert.match(guide, /^# 小原办公安装说明$/mu);
+  assert.match(guide, /「小原办公」交付包/u);
   assert.match(guide, /install-macos\.command/u);
   assert.match(guide, /mounted=unknown/u);
   assert.match(guide, /有旧版本时先执行\s*$/mu, '安装流程必须说明异版本先卸载再安装');
@@ -482,6 +483,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(launcher, /--profile "\$\{HELUO_PROFILE:-auto\}" --install-host/u);
   const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
   assert.match(windows, /\r\n/u, 'Windows launcher must use CRLF line endings');
+  assert.match(windows, /^echo \[heluo\] 小原办公企业插件安装程序\r?$/mu);
   assert.match(windows, /where node/u);
   assert.match(windows, /--profile "%HELUO_PROFILE%" --install-host/u);
   assert.match(windows, /heluo-enterprise-install\.log/u);
@@ -1012,9 +1014,8 @@ test('--previous-issuer 把历史绑定写进 client-secret.json，供安装器�
 
 // ---- outer brand materials -----------------------------------------------------
 
+const BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const BRAND_SOURCES = [
-  'icons/app-icon.ico',
-  'icons/app-icon.icns',
   ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => `sizes/app-icon-${size}.png`),
   'primary/wordmark-color.svg',
   'primary/wordmark-light.svg',
@@ -1024,19 +1025,64 @@ const BRAND_SOURCES = [
   'primary/lockup-horizontal-dark.svg',
 ];
 
-test('外层品牌：材料与品牌套件逐字节一致，身份五元组写入 app-identity.json', (t) => {
+function copyBrandingInputs(root) {
+  const brandDir = join(root, BRAND_DIR);
+  const sourceDir = join(TOOL_ROOT, BRAND_DIR);
+  const manifest = JSON.parse(readFileSync(join(sourceDir, 'manifest.json'), 'utf8'));
+  manifest.assets = manifest.assets.filter((asset) => BRAND_SOURCES.includes(asset.path));
+  for (const dir of ['sizes', 'primary']) mkdirSync(join(brandDir, dir), { recursive: true });
+  for (const asset of manifest.assets) {
+    writeFileSync(join(brandDir, asset.path), readFileSync(join(sourceDir, asset.path)));
+  }
+  writeFileSync(join(brandDir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
+  return brandDir;
+}
+
+test('外层品牌：从登记 PNG 生成系统图标，按既有顺序交付品牌材料和身份记录', (t) => {
   const root = temp(t, 'forge-brand-out-');
+  const brandDir = copyBrandingInputs(root);
   const content = join(root, 'content');
-  const result = writeBrandingAssets(content, TOOL_ROOT, '0.1.0-corp.1');
-  assert.equal(result.files.length, BRAND_SOURCES.length + 1);
+  const branding = join(content, 'branding');
+  const result = writeBrandingAssets(content, root, '0.1.0-corp.1');
+  assert.deepEqual(result.files, [
+    'branding/app-icon.ico',
+    'branding/app-icon.icns',
+    ...BRAND_SOURCES.map((source) => `branding/${basename(source)}`),
+    'branding/app-identity.json',
+  ]);
   for (const source of BRAND_SOURCES) {
     const name = basename(source);
     assert.equal(
-      readFileSync(join(content, 'branding', name)).equals(readFileSync(join(TOOL_ROOT, 'docs/assets/branding/cyber-long', source))),
+      readFileSync(join(branding, name)).equals(readFileSync(join(brandDir, source))),
       true,
       `${name} 必须与品牌源逐字节一致`,
     );
   }
+
+  const png = (size) => readFileSync(join(brandDir, 'sizes', `app-icon-${size}.png`));
+  const ico = readFileSync(join(branding, 'app-icon.ico'));
+  const icoSizes = [16, 32, 48, 64, 128, 256];
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), icoSizes.length);
+  for (const [index, size] of icoSizes.entries()) {
+    const entry = 6 + 16 * index;
+    assert.equal(ico[entry] || 256, size);
+    const length = ico.readUInt32LE(entry + 8);
+    const offset = ico.readUInt32LE(entry + 12);
+    assert.ok(ico.subarray(offset, offset + length).equals(png(size)), `ICO ${size}px 条目必须来自登记 PNG`);
+  }
+
+  const icns = readFileSync(join(branding, 'app-icon.icns'));
+  assert.equal(icns.toString('ascii', 0, 4), 'icns');
+  assert.equal(icns.readUInt32BE(4), icns.length);
+  let offset = 8;
+  for (const [type, size] of [['ic11', 32], ['ic12', 64], ['ic07', 128], ['ic08', 256], ['ic09', 512], ['ic10', 1024]]) {
+    assert.equal(icns.toString('ascii', offset, offset + 4), type);
+    const end = offset + icns.readUInt32BE(offset + 4);
+    assert.ok(icns.subarray(offset + 8, end).equals(png(size)), `ICNS ${size}px 条目必须来自登记 PNG`);
+    offset = end;
+  }
+  assert.equal(offset, icns.length);
   const identity = JSON.parse(readFileSync(join(content, 'branding', 'app-identity.json'), 'utf8'));
   assert.deepEqual(
     { ...identity, version: null, brandManifest: null },
@@ -1055,21 +1101,18 @@ test('外层品牌降级：工具链缺品牌套件时返回 null 不建目录�
   assert.equal(existsSync(join(root, 'content', 'branding')), false);
 });
 
-test('外层品牌反向：套件存在但登记表被篡改时拒绝复制（fail-closed）', (t) => {
+test('外层品牌反向：登记 PNG 的内容被篡改时拒绝生成系统图标', (t) => {
   const root = temp(t, 'forge-brand-tamper-');
-  const brandDir = join(root, 'docs/assets/branding/cyber-long');
-  const sourceDir = join(TOOL_ROOT, 'docs/assets/branding/cyber-long');
-  const manifest = JSON.parse(readFileSync(join(sourceDir, 'manifest.json'), 'utf8'));
-  manifest.assets = manifest.assets.filter((asset) => BRAND_SOURCES.includes(asset.path));
-  const tampered = manifest.assets.find((asset) => asset.path === 'icons/app-icon.ico');
-  tampered.sha256 = '0'.repeat(64);
-  for (const dir of ['icons', 'sizes', 'primary']) mkdirSync(join(brandDir, dir), { recursive: true });
-  for (const asset of manifest.assets) {
-    writeFileSync(join(brandDir, asset.path), readFileSync(join(sourceDir, asset.path)));
-  }
-  writeFileSync(join(brandDir, 'manifest.json'), `${JSON.stringify(manifest)}\n`);
+  const brandDir = copyBrandingInputs(root);
+  const iconPath = join(brandDir, 'sizes', 'app-icon-32.png');
+  const tampered = readFileSync(iconPath);
+  tampered[tampered.length - 1] ^= 1;
+  writeFileSync(iconPath, tampered);
+
+  const content = join(root, 'content');
   assert.throws(
-    () => writeBrandingAssets(join(root, 'content'), root, '0.1.0-corp.1'),
-    (error) => error.code === 'SOURCE_MISMATCH',
+    () => writeBrandingAssets(content, root, '0.1.0-corp.1'),
+    (error) => error.code === 'SOURCE_MISMATCH' && /app-icon-32\.png SHA-256/u.test(error.message),
   );
+  assert.equal(existsSync(join(content, 'branding')), false);
 });

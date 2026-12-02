@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Heluo Brand Appearance",
-    "description": "Provides the Heluo Forge brand tokens — product name, dual-mode logo, accent colour, default theme and footer — takes the Web sidebar and home brand seats, and switches the page title, tab icon and web app manifest to Heluo; invalid values fall back to upstream defaults.",
+    "title": "XiaoYuan Work Brand Appearance",
+    "description": "Provides brand tokens for XiaoYuan Work. The web sidebar, page title and install name display 小原办公. The brand slots and browser icons use the static product icon.",
     "detail": "docs/DETAIL.md"
   }
 }

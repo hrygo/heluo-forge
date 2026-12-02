@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
+import { createManagedModelRuntime } from '../src/managed-models.mjs';
+import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
+import { createAtomicGatewayFixture, seedGateway } from './support/atomic-gateway.mjs';
 
 const view = {
   state: 'signed-out', configured: true, signedIn: false, canSignIn: true,
@@ -283,9 +286,11 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.match(success.text(), /登录完成/);
   assert.doesNotMatch(success.text(), /access|refresh/i);
   assert.match(success.text(), /name="viewport"/);
-  assert.match(success.text(), /返回河洛工作台/);
+  assert.match(success.text(), /<title>小原办公 · 登录完成<\/title>/u);
+  assert.match(success.text(), /企业统一认证已完成/u);
+  assert.match(success.text(), /返回小原办公/);
   assert.doesNotMatch(success.text(), /DeepSeek Harness/i);
-  assert.match(success.text(), /class="brand-emblem"/);
+  assert.match(success.text(), /class="brand-name">小原<small>办公<\/small>/u);
   assert.match(success.text(), /@media \(prefers-color-scheme: dark\)/);
   assert.match(success.text(), /--dsw-alias-bg-layer-1/);
   // The success page ships exactly one nonce-guarded script: it can close a
@@ -308,9 +313,11 @@ test('callback success and failure are HTML and do not expose details', async ()
   const failed = await call(failure, 'GET', '/iam/callback?code=c&state=s');
   assert.equal(failed.statusCode, 400);
   assert.match(failed.text(), /登录失败/);
-  assert.match(failed.text(), /返回河洛工作台/);
+  assert.match(failed.text(), /<title>小原办公 · 登录失败<\/title>/u);
+  assert.match(failed.text(), /企业统一认证未完成/u);
+  assert.match(failed.text(), /返回小原办公/);
   assert.doesNotMatch(failed.text(), /DeepSeek Harness/i);
-  assert.match(failed.text(), /class="brand-emblem"/);
+  assert.match(failed.text(), /class="brand-name">小原<small>办公<\/small>/u);
   assert.doesNotMatch(failed.text(), /登录成功|登录已完成/);
   assert.doesNotMatch(failed.text(), /state mismatch|IAM_STATE_MISMATCH/i);
   // A failed attempt never auto-closes or pretends to be done: no script, and
@@ -338,7 +345,7 @@ test('clock-related ID token failures answer 401, keep their code and name the f
     assert.match(page.text(), /登录失败/);
     assert.doesNotMatch(page.text(), /clock|IAM_ID_TOKEN/u);
     assert.match(page.text(), /身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大/u, code);
-    assert.match(page.text(), /请先校准系统时间与时区，再回到河洛工作台重新登录；仍失败请联系管理员/u, code);
+    assert.match(page.text(), /请先校准系统时间与时区，再回到小原办公重新登录。如仍失败，请联系管理员/u, code);
     // It is still a failure page: nothing auto-closes it and no script ships.
     assert.doesNotMatch(page.text(), /<script\b|关闭此页/u);
     assert.equal(page.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
@@ -355,7 +362,7 @@ test('clock-related ID token failures answer 401, keep their code and name the f
   }));
   const generic = await call(other, 'GET', '/iam/callback?code=c&state=s');
   assert.equal(generic.statusCode, 400);
-  assert.match(generic.text(), /回到河洛工作台后重新尝试登录。/u);
+  assert.match(generic.text(), /回到小原办公后重新尝试登录。/u);
   assert.doesNotMatch(generic.text(), /校准系统时间/u);
 });
 
@@ -519,6 +526,47 @@ test('the credential API saves a key without echoing it', async () => {
   assert.deepEqual(saved, { key, deviceLabel: ' 工作站-01 ' });
   assert.equal(res.text().includes(key), false);
   assert.equal(res.json().view.gatewayCredential.state, 'configured');
+});
+
+test('a delayed onboarding credential cannot overwrite a new login of the same account', async t => {
+  const issuer = 'https://iam.corp.example';
+  const subject = 'same-person';
+  const baseURL = 'https://gateway.corp.example/v1';
+  const credentials = new MemoryCredentials();
+  const grants = createGrantStore(credentials);
+  const now = Date.now();
+  const grant = {
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'),
+    issuer, subject, clientId: 'dsh-desktop', scope: 'openid',
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+    obtainedAt: new Date(now).toISOString(), accessExpiresAt: new Date(now + 300_000).toISOString(),
+  };
+  await grants.write(grant);
+  const iam = createIamService({
+    issuer, clientId: grant.clientId, redirectUri: 'http://127.0.0.1:4567/iam/callback',
+    authorizationEndpoint: `${issuer}/authorize`, tokenEndpoint: `${issuer}/token`, jwksUri: `${issuer}/jwks`,
+    managedModels: { baseURL },
+  }, { credentials, ...createAtomicGatewayFixture(credentials).options });
+  t.after(() => iam.dispose());
+  await iam.hydrate();
+  const handler = routes(iam);
+  const save = body => call(handler, 'PUT', '/api/forge-iam/credential', MUTATION, body);
+  const delayed = { key: 'synthetic-old-gateway-key', baseURL, expectedPrincipal: subject, expectedSessionBinding: iam.getView().sessionBinding };
+  assert.ok(delayed.expectedSessionBinding);
+
+  await grants.write({ ...grant, sessionInstanceId: Buffer.alloc(32, 8).toString('base64url') });
+  await iam.syncFromStore();
+  const expectedSessionBinding = iam.getView().sessionBinding;
+  assert.notEqual(expectedSessionBinding, delayed.expectedSessionBinding);
+  const fresh = await save({ ...delayed, expectedSessionBinding, key: 'synthetic-new-gateway-key' });
+  assert.equal(fresh.statusCode, 200, fresh.text());
+  const stored = await credentials.readRecord(GATEWAY_RECORD_KEY);
+  assert.ok(stored);
+
+  const late = await save(delayed);
+  assert.equal(late.statusCode, 409);
+  assert.equal(late.json().error.code, 'IAM_GATEWAY_CHANGED');
+  assert.deepEqual(await credentials.readRecord(GATEWAY_RECORD_KEY), stored);
 });
 
 test('the credential API rejects a malformed key', async () => {
@@ -759,6 +807,526 @@ test('model settings only dispatch validated requests without eager session I/O'
   assert.equal((await call(handler, 'PUT', path, headers, { options: {} })).statusCode, 200);
   assert.equal((await call(handler, 'POST', `${path}/manual`, headers, { action: 'add', id: 'synthetic' })).statusCode, 200);
   assert.deepEqual(calls, ['catalogue', 'options', 'manual']);
+});
+
+test('PUT /api/forge-iam/models forwards optional defaultModelId without requiring options', async () => {
+  const received = [];
+  const settings = service({
+    updateModelOptions: async (options, extra) => {
+      received.push({ options, extra });
+      return { ok: true };
+    },
+  });
+  const handler = routes(settings);
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+
+  const resDefaultOnly = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: ' model-b ' });
+  assert.equal(resDefaultOnly.statusCode, 200);
+  const resBoth = await call(handler, 'PUT', '/api/forge-iam/models', headers, { options: { 'model-a': {} }, defaultModelId: 'model-a' });
+  assert.equal(resBoth.statusCode, 200);
+  for (const defaultModelId of [123, '', '   ']) {
+    const response = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId });
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+  }
+
+  assert.deepEqual(received, [
+    { options: undefined, extra: { defaultModelId: 'model-b' } },
+    { options: { 'model-a': {} }, extra: { defaultModelId: 'model-a' } },
+  ]);
+});
+
+test('model settings reject malformed request bodies without changing the selection', async () => {
+  const original = { 'model-a': { maxTokens: 4096 } };
+  let saved = original;
+  let dispatched = 0;
+  const handler = routes(service({
+    async updateModelOptions(nextOptions) {
+      dispatched += 1;
+      saved = nextOptions ?? {};
+      return { ok: true };
+    },
+  }));
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+  const path = '/api/forge-iam/models';
+
+  for (const method of ['PUT', 'POST']) {
+    for (const body of [null, [], 'model-a', 1, false]) {
+      const response = await call(handler, method, path, headers, JSON.stringify(body));
+      assert.equal(response.statusCode, 400, `${method} ${JSON.stringify(body)}`);
+      assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+      assert.deepEqual(saved, original);
+    }
+    for (const options of [null, [], 'model-a', 1, false]) {
+      for (const body of [{ options }, { options, defaultModelId: 'model-a' }]) {
+        const response = await call(handler, method, path, headers, body);
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+        assert.deepEqual(saved, original);
+      }
+    }
+  }
+  assert.equal(dispatched, 0);
+
+  for (const body of [{}, { options: {} }]) {
+    saved = original;
+    assert.equal((await call(handler, 'PUT', path, headers, body)).statusCode, 200);
+    assert.deepEqual(saved, {});
+  }
+  assert.equal(dispatched, 2);
+});
+
+test('a managed model rejection returns HTTP 400 without changing the stored selection', async t => {
+  const credentials = new MemoryCredentials();
+  const issuer = 'https://iam.corp.example';
+  const subject = 'person-a';
+  const config = {
+    issuer,
+    authorizationEndpoint: `${issuer}/authorize`, tokenEndpoint: `${issuer}/token`, jwksUri: `${issuer}/jwks`,
+    clientId: 'dsh-desktop', redirectUri: 'http://127.0.0.1:4567/iam/callback', defaultProvider: 'enterprise',
+    managedModels: { baseURL: 'https://gateway.corp.example/v1' },
+  };
+  let now = Date.now();
+  await createGrantStore(credentials).write({
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer, subject, clientId: config.clientId,
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', scope: 'openid',
+    accessExpiresAt: new Date(now + 300_000).toISOString(), obtainedAt: new Date(now).toISOString(),
+  });
+  seedGateway(credentials, {
+    value: `uag-${'7'.repeat(32)}`, issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString(),
+  });
+  const models = { 'model-a': { maxTokens: 4096 } };
+  await createModelSelectionStore(credentials).save({ subject, models, defaultModelId: 'model-a' });
+  const original = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+  let runtime;
+  let tokenRequests = 0;
+  const iam = createIamService(config, {
+    credentials, now: () => now, getManagedModelRuntime: () => runtime,
+    fetch: async () => { tokenRequests += 1; throw new Error('unexpected token request'); },
+  });
+  t.after(async () => { await runtime?.dispose(); await iam.dispose(); });
+  await iam.hydrate();
+  let directoryReads = 0;
+  runtime = createManagedModelRuntime({
+    iam, config,
+    host: { llm: { registerAdapter: () => () => {} }, on: () => () => {} },
+    createAdapter: async () => ({}),
+    requestHeaders: async () => ({}),
+    fetch: async () => {
+      directoryReads += 1;
+      return Response.json({ data: [{ id: 'model-a' }, { id: 'model-b' }] });
+    },
+  });
+  await runtime.ready;
+  assert.equal(iam.getView().modelAccess.state, 'ready');
+  const handler = routes(iam);
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+  const put = body => call(handler, 'PUT', '/api/forge-iam/models', headers, body);
+
+  for (const body of [{ defaultModelId: 'unavailable' }, { options: { 'model-b': {} }, defaultModelId: 'unavailable' }]) {
+    const response = await put(body);
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+    assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), original);
+    assert.equal(iam.getView().modelAccess.defaultModelId, 'model-a');
+    assert.deepEqual(iam.getView().modelAccess.modelOptions, models);
+  }
+
+  const accepted = await put({ defaultModelId: 'model-b' });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(accepted.json().persisted, true);
+  assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
+
+  await t.test('preference tickets close undelivered writes and fence duplicate submissions', async t => {
+    const path = '/api/forge-iam/models/preference';
+    const begin = (defaultModelId = 'model-a') => call(handler, 'POST', path, headers, { defaultModelId });
+    const check = attemptId => call(handler, 'POST', `${path}/check`, headers, { attemptId });
+    const submit = (attemptId, defaultModelId = 'model-a') => put({ defaultModelId, attemptId });
+    const issue = async () => {
+      const response = await begin();
+      assert.equal(response.statusCode, 200);
+      return response.json().attemptId;
+    };
+
+    const abandoned = await issue();
+    const closed = await check(abandoned);
+    assert.equal(closed.statusCode, 200);
+    assert.equal(closed.json().state, 'not-applied');
+    assert.equal((await submit(abandoned)).statusCode, 409);
+
+    const unchanged = await begin('model-b');
+    assert.equal(unchanged.statusCode, 200);
+    const unchangedAttemptId = unchanged.json().attemptId;
+    const closedWithMatchingSelection = await check(unchangedAttemptId);
+    assert.equal(closedWithMatchingSelection.statusCode, 200);
+    assert.equal(closedWithMatchingSelection.json().state, 'not-applied');
+    assert.equal(closedWithMatchingSelection.json().persistedDefaultModelId, 'model-b');
+    assert.equal((await submit(unchangedAttemptId, 'model-b')).statusCode, 409);
+
+    const displaced = await issue();
+    const active = await issue();
+    assert.notEqual(displaced, active);
+    assert.equal((await check(displaced)).json().state, 'not-applied');
+    assert.equal((await submit(displaced)).statusCode, 409);
+    assert.equal((await submit(active, 'model-b')).statusCode, 409);
+    assert.equal((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-b');
+
+    const modify = credentials.modifyRecord.bind(credentials);
+    const read = credentials.readRecord.bind(credentials);
+    const preflightEntered = Promise.withResolvers();
+    const preflightReleased = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let selectionWrites = 0;
+    let firstGrantRead = true;
+    credentials.readRecord = async key => {
+      if (key === GRANT_KEY && firstGrantRead) {
+        firstGrantRead = false;
+        preflightEntered.resolve();
+        await preflightReleased.promise;
+      }
+      return read(key);
+    };
+    credentials.modifyRecord = async (key, mutate) => {
+      if (key === MODEL_SELECTION_KEY) {
+        selectionWrites += 1;
+        entered.resolve();
+        await release.promise;
+      }
+      return modify(key, mutate);
+    };
+    const write = submit(active);
+    try {
+      await Promise.race([preflightEntered.promise, write.then(() => assert.fail('preference write did not reach preflight'))]);
+      assert.equal((await check(active)).json().state, 'pending');
+      assert.equal((await begin('model-b')).statusCode, 409);
+      assert.equal((await submit(active)).statusCode, 409);
+      assert.equal(selectionWrites, 0);
+      preflightReleased.resolve();
+      await Promise.race([entered.promise, write.then(() => assert.fail('preference write did not reach storage'))]);
+      assert.equal((await check(active)).json().state, 'pending');
+      assert.equal((await begin('model-b')).statusCode, 409);
+      assert.equal((await submit(active)).statusCode, 409);
+      assert.equal(selectionWrites, 1);
+    } finally {
+      preflightReleased.resolve();
+      release.resolve();
+      credentials.readRecord = read;
+      credentials.modifyRecord = modify;
+    }
+    assert.equal((await write).json().persisted, true);
+    const applied = await check(active);
+    assert.equal(applied.json().state, 'applied');
+    assert.equal(applied.json().persistedDefaultModelId, 'model-a');
+    assert.equal((await submit(active)).statusCode, 409);
+    assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+
+    const superseded = await check(active);
+    assert.equal(superseded.json().state, 'inactive');
+    assert.equal(superseded.json().persistedDefaultModelId, 'model-b');
+    const retired = await issue();
+    for (let index = 0; index < 16; index++) await issue();
+    const evicted = await check(retired);
+    assert.equal(evicted.json().state, 'inactive');
+    assert.equal(evicted.json().persistedDefaultModelId, 'model-b');
+    assert.equal((await submit(retired)).statusCode, 409);
+
+    const unwritten = await issue();
+    credentials.modifyRecord = async (key, mutate) => {
+      if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+      throw new Error('synthetic failure before write admission');
+    };
+    try {
+      const failed = await submit(unwritten);
+      assert.equal(failed.statusCode, 200);
+      assert.equal(failed.json().persisted, false);
+      credentials.readRecord = async key => {
+        if (key === MODEL_SELECTION_KEY) throw new Error('synthetic read failure');
+        return read(key);
+      };
+      assert.equal((await check(unwritten)).statusCode, 503);
+    } finally {
+      credentials.modifyRecord = modify;
+      credentials.readRecord = read;
+    }
+    assert.equal((await check(unwritten)).json().state, 'not-applied');
+    assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+
+    for (const { name, target, failBeforeAdmission, failVerification } of [
+      { name: 'failure before admission with an already matching selection', target: 'model-b', failBeforeAdmission: true, failVerification: false },
+      { name: 'failure before admission followed by a failed confirmation read', target: 'model-a', failBeforeAdmission: true, failVerification: true },
+      { name: 'commit followed by a failed confirmation read', target: 'model-a', failBeforeAdmission: false, failVerification: true },
+    ]) {
+      await t.test(name, async () => {
+        const ticket = (await begin(target)).json().attemptId;
+        const update = runtime.updateModelOptions;
+        const before = structuredClone(await read(MODEL_SELECTION_KEY));
+        if (failBeforeAdmission) {
+          credentials.modifyRecord = async (key, mutate) => {
+            if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+            throw new Error('synthetic model write was not admitted');
+          };
+        }
+        if (failVerification) {
+          runtime.updateModelOptions = async (...args) => {
+            const result = await update(...args);
+            assert.equal(result.persisted, !failBeforeAdmission);
+            credentials.readRecord = async key => {
+              if (key === GRANT_KEY) throw new Error('synthetic confirmation read failure');
+              return read(key);
+            };
+            return result;
+          };
+        }
+        try {
+          const outcome = await submit(ticket, target);
+          assert.equal(outcome.statusCode, failVerification ? 503 : 200);
+          if (failVerification) assert.equal((await check(ticket)).statusCode, 503);
+          else assert.equal(outcome.json().persisted, false);
+        } finally {
+          credentials.modifyRecord = modify;
+          credentials.readRecord = read;
+          runtime.updateModelOptions = update;
+        }
+        if (failBeforeAdmission) assert.deepEqual(await read(MODEL_SELECTION_KEY), before);
+        const settled = await check(ticket);
+        assert.equal(settled.statusCode, 200);
+        assert.equal(settled.json().state, failBeforeAdmission ? 'not-applied' : 'applied');
+        assert.equal(settled.json().persistedDefaultModelId, failBeforeAdmission ? 'model-b' : target);
+        const retried = await begin('model-b');
+        assert.equal(retried.statusCode, 200);
+        assert.equal((await submit(retried.json().attemptId, 'model-b')).json().persisted, true);
+      });
+    }
+
+    await t.test('checking a preference recovers a storage receipt lost after commit', async () => {
+      const ticket = await issue();
+      credentials.modifyRecord = async (key, mutate) => {
+        const written = await modify(key, mutate);
+        if (key === MODEL_SELECTION_KEY) throw new Error('synthetic lost model write receipt');
+        return written;
+      };
+      try {
+        const result = await submit(ticket);
+        assert.equal(result.statusCode, 200);
+        assert.equal(result.json().persisted, false);
+      } finally {
+        credentials.modifyRecord = modify;
+      }
+
+      assert.equal((await read(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-a');
+      const blocked = await begin('model-b');
+      assert.equal(blocked.statusCode, 409);
+      assert.equal(blocked.json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+      const recovered = await check(ticket);
+      assert.equal(recovered.statusCode, 200);
+      assert.equal(recovered.json().state, 'applied');
+      assert.equal(recovered.json().persistedDefaultModelId, 'model-a');
+      assert.equal((await submit(ticket)).statusCode, 409);
+      const next = await begin('model-b');
+      assert.equal(next.statusCode, 200);
+      assert.equal((await submit(next.json().attemptId, 'model-b')).json().persisted, true);
+    });
+
+    await t.test('checking a settled write with a different persisted choice retires its ticket', async () => {
+      const ticket = await issue();
+      credentials.modifyRecord = async (key, mutate) => {
+        if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+        await mutate(await read(key));
+        throw new Error('synthetic failure after write admission');
+      };
+      try {
+        const failed = await submit(ticket);
+        assert.equal(failed.statusCode, 200);
+        assert.equal(failed.json().persisted, false);
+        assert.equal((await begin()).json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+        credentials.readRecord = async key => {
+          if (key === MODEL_SELECTION_KEY) throw new Error('synthetic confirmation read failure');
+          return read(key);
+        };
+        assert.equal((await check(ticket)).statusCode, 503);
+        assert.equal((await begin()).json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+      } finally {
+        credentials.modifyRecord = modify;
+        credentials.readRecord = read;
+      }
+
+      const settled = await check(ticket);
+      assert.equal(settled.statusCode, 200);
+      assert.equal(settled.json().state, 'inactive');
+      assert.equal(settled.json().persistedDefaultModelId, 'model-b');
+      assert.equal((await submit(ticket)).statusCode, 409);
+
+      const replacement = await issue();
+      assert.notEqual(replacement, ticket);
+      assert.equal((await submit(replacement)).json().persisted, true);
+      assert.equal((await check(replacement)).json().state, 'applied');
+      assert.equal((await check(ticket)).json().state, 'inactive');
+      assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+    });
+
+    const oldLogin = await issue();
+    const grants = createGrantStore(credentials);
+    const { grant } = await grants.read();
+    await grants.write({ ...grant, sessionInstanceId: Buffer.alloc(32, 8).toString('base64url') });
+    await iam.syncFromStore();
+    await runtime.refresh();
+    assert.equal((await check(oldLogin)).json().state, 'unknown');
+    assert.equal((await submit(oldLogin)).statusCode, 409);
+    assert.equal((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-b');
+  });
+
+  await t.test('preference tickets require the supplied account and gateway binding', async t => {
+    const path = '/api/forge-iam/models/preference';
+    const begin = (expectedBinding) => call(handler, 'POST', path, headers, { defaultModelId: 'model-a', expectedBinding });
+    const getBinding = async () => {
+      const response = await call(handler, 'GET', '/api/forge-iam/view');
+      assert.equal(response.statusCode, 200);
+      const { principal, gatewayCredential, sessionBinding } = response.json();
+      assert.equal(gatewayCredential.state, 'configured');
+      return { principal, baseURL: gatewayCredential.baseURL, generation: gatewayCredential.generation, sessionBinding };
+    };
+    const grants = createGrantStore(credentials);
+    const { grant } = await grants.read();
+    const baseline = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+    t.after(async () => {
+      await grants.write(grant);
+      seedGateway(credentials, { value: 'synthetic-key-a', issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString() });
+      await credentials.modifyRecord(MODEL_SELECTION_KEY, () => baseline);
+      await getBinding();
+      await runtime.refresh();
+    });
+
+    const openedForA = await getBinding();
+    assert.equal(openedForA.principal, subject);
+
+    await t.test('a delayed issuance from the same account before sign-in is rejected', async () => {
+      const nextSession = Buffer.alloc(32, 14).toString('base64url');
+      await grants.write({ ...grant, sessionInstanceId: nextSession });
+      await iam.syncFromStore();
+      const current = await getBinding();
+      assert.equal(current.principal, openedForA.principal);
+      assert.equal(current.baseURL, openedForA.baseURL);
+      assert.equal(current.generation, openedForA.generation);
+      const fresh = await begin(current);
+      assert.equal(fresh.statusCode, 200);
+      const stale = await begin(openedForA);
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+      assert.match(current.sessionBinding, /^[A-Za-z0-9_-]{43}$/);
+      assert.notEqual(current.sessionBinding, nextSession);
+      assert.notEqual(current.sessionBinding, openedForA.sessionBinding);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
+      assert.equal((await put({ defaultModelId: 'model-a', attemptId: fresh.json().attemptId })).json().persisted, true);
+      await grants.write(grant);
+      await iam.syncFromStore();
+      await credentials.modifyRecord(MODEL_SELECTION_KEY, () => baseline);
+      await runtime.refresh();
+    });
+
+    await t.test('changing a Key with the same account and address rejects the old generation and ticket', async () => {
+      const issuedBefore = await begin(openedForA);
+      assert.equal(issuedBefore.statusCode, 200);
+      seedGateway(credentials, { value: 'synthetic-rotated-key-a', issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString() });
+      await iam.loadGatewayCredential({ force: true });
+      await runtime.refresh();
+      const rotated = await getBinding();
+      assert.equal(rotated.principal, openedForA.principal);
+      assert.equal(rotated.baseURL, openedForA.baseURL);
+      assert.notEqual(rotated.generation, openedForA.generation);
+      const oldWrite = await put({ defaultModelId: 'model-a', attemptId: issuedBefore.json().attemptId });
+      assert.equal(oldWrite.statusCode, 409);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
+      const valid = await begin(rotated);
+      assert.equal(valid.statusCode, 200);
+      const stale = await begin(openedForA);
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+      assert.equal(Object.hasOwn(stale.json(), 'attemptId'), false);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
+      // A rejected request does not displace a ticket the current binding owns.
+      const submitted = await put({ defaultModelId: 'model-a', attemptId: valid.json().attemptId });
+      assert.equal(submitted.statusCode, 200);
+      assert.equal(submitted.json().persisted, true);
+    });
+
+    await t.test('changing accounts rejects a prior view and malformed expectations without writing', async () => {
+      const secondSubject = 'person-b';
+      await grants.write({ ...grant, subject: secondSubject, sessionInstanceId: Buffer.alloc(32, 9).toString('base64url') });
+      seedGateway(credentials, { value: 'synthetic-key-b', issuer, ownerSubject: secondSubject, enteredAt: new Date(now).toISOString() });
+      await createModelSelectionStore(credentials).save({ subject: secondSubject, models: { 'model-b': {} }, defaultModelId: 'model-b' });
+      const current = await getBinding();
+      assert.equal(current.principal, secondSubject);
+      const persistedForB = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+      for (const expectedBinding of [openedForA, { ...current, principal: subject }, { ...current, generation: null },
+        { ...current, baseURL: 'https://old-gateway.corp.example/v1' }]) {
+        const stale = await begin(expectedBinding);
+        assert.equal(stale.statusCode, 409);
+        assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+        assert.equal(Object.hasOwn(stale.json(), 'attemptId'), false);
+      }
+      for (const expectedBinding of [null, [], {}, { ...current, generation: '' }, { ...current, generation: 1 },
+        { ...current, generation: undefined }, { ...current, principal: '' }, { ...current, baseURL: null }]) {
+        const invalid = await begin(expectedBinding);
+        assert.equal(invalid.statusCode, 400);
+        assert.deepEqual(invalid.json(), { error: { code: 'IAM_REQUEST_INVALID' } });
+      }
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), persistedForB);
+    });
+  });
+
+  await t.test('the preference endpoint reads the verified durable selection without refreshing', async () => {
+    const path = '/api/forge-iam/models/preference';
+    const readsBefore = directoryReads;
+    const current = await call(handler, 'GET', path);
+    assert.equal(current.statusCode, 200);
+    assert.equal(current.json().persistedDefaultModelId, 'model-b');
+    assert.equal(current.json().view.modelAccess.defaultModelId, 'model-b');
+
+    // Another Host may change the durable record while this runtime retains
+    // the previous view. The durable field must not use that in-memory value.
+    await createModelSelectionStore(credentials).save({ subject, models, defaultModelId: 'model-a' });
+    const latest = await call(handler, 'GET', path);
+    assert.equal(latest.statusCode, 200);
+    assert.equal(latest.json().persistedDefaultModelId, 'model-a');
+    assert.equal(latest.json().view.modelAccess.defaultModelId, 'model-b');
+    assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, models);
+
+    await createModelSelectionStore(credentials).save({ subject, models: {}, defaultModelId: 'model-a' });
+    const empty = await call(handler, 'GET', path);
+    assert.equal(empty.statusCode, 200);
+    assert.equal(empty.json().persistedDefaultModelId, null);
+    assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, {});
+    assert.equal(directoryReads, readsBefore);
+
+    const readRecord = credentials.readRecord.bind(credentials);
+    credentials.readRecord = async key => {
+      if (key === MODEL_SELECTION_KEY) throw new Error('synthetic selection read failure');
+      return readRecord(key);
+    };
+    const unreadable = await call(handler, 'GET', path);
+    assert.equal(unreadable.statusCode, 503);
+    assert.equal(unreadable.json().error.code, 'IAM_MODEL_SELECTION_UNREADABLE');
+    assert.equal(Object.hasOwn(unreadable.json(), 'persistedDefaultModelId'), false);
+    assert.equal((await call(handler, 'PUT', path, headers, {})).statusCode, 405);
+    assert.equal((await call(routes(iam, { getConnection: () => ({ requestRejection: () => 401 }) }), 'GET', path)).statusCode, 401);
+
+    credentials.readRecord = readRecord;
+    seedGateway(credentials, {
+      value: `uag-${'8'.repeat(32)}`, issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString(),
+    });
+    const changed = await call(handler, 'GET', path);
+    assert.equal(changed.statusCode, 409);
+    assert.equal(changed.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+    assert.equal(Object.hasOwn(changed.json(), 'persistedDefaultModelId'), false);
+
+    now += 300_001;
+    const expired = await call(handler, 'GET', path);
+    assert.equal(expired.statusCode, 401);
+    assert.equal(expired.json().error.code, 'IAM_LOGIN_REQUIRED');
+    assert.equal(tokenRequests, 0);
+    assert.equal(directoryReads, readsBefore);
+  });
 });
 
 test('callback and bridge admit the same loopback peers with the bridge capability', async () => {

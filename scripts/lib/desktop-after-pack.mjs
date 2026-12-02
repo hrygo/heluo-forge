@@ -4,12 +4,12 @@
  * tree fails here; then it makes sure no licence or notice document is left
  * outside the archive, removing Electron's own; on macOS it then prunes
  * unwanted `.lproj` locale directories inside `Electron Framework.framework`
- * and `Contents/Resources`.
+ * and `Contents/Resources` and writes the localized application name.
  *
  * `electron-builder` 26 looks for `*.lproj` in `Contents/Resources`, while
  * Electron 44 stores them inside `Electron Framework.framework/Versions/A/Resources`.
  */
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { ArchiveError, verifyRuntimeArchive } from './desktop-archive.mjs';
@@ -19,6 +19,7 @@ import { APP_ARCHIVE_PARTS, ASSETS_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS } f
 
 export const KEEP_MAC_LPROJ = Object.freeze(['Base.lproj', 'en.lproj', 'zh_CN.lproj', 'zh_TW.lproj']);
 const KEEP_SET = new Set(KEEP_MAC_LPROJ);
+const MAC_DISPLAY_LOCALES = ['en.lproj', 'zh_CN.lproj', 'zh_TW.lproj'];
 /** What is handed over as its manifest describes it and is not the licence rule's, by its directory under the resources. */
 const HANDED_OVER = Object.freeze([ASSETS_DIR, TRAY_ICON_PARTS[0]]);
 /** How many of the licence documents still packed are named. */
@@ -64,6 +65,44 @@ export function pruneMacLocales(appBundlePath) {
   }
   summary.kept.sort();
   return summary;
+}
+
+function plistString(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function writeMacDisplayName(contents, productFilename, displayName, displayNameEn = displayName) {
+  if ([displayName, displayNameEn].some((name) => typeof name !== 'string' || !name.trim())) {
+    throw new ArchiveError('MAC_DISPLAY_NAME_INVALID', 'the macOS build has no employee display name');
+  }
+  // Finder uses the localized name only when the base display name matches
+  // the bundle's file name. AppInfo supplies the actual sanitized file name.
+  // electron-builder and its universal merger write this plist as XML.
+  const basePath = join(contents, 'Info.plist');
+  const base = readFileSync(basePath, 'utf8');
+  const displayKey = /(<key>CFBundleDisplayName<\/key>\s*<string>)[^<]*(<\/string>)/gu;
+  if ([...base.matchAll(displayKey)].length !== 1) {
+    throw new ArchiveError('MAC_DISPLAY_NAME_INVALID', 'expected one CFBundleDisplayName string in the macOS application Info.plist');
+  }
+  const updated = base.replace(displayKey, (_match, before, after) => `${before}${plistString(productFilename)}${after}`);
+  for (const locale of MAC_DISPLAY_LOCALES) {
+    const name = plistString(locale === 'en.lproj' ? displayNameEn : displayName);
+    const localized = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>${name}</string>
+  <key>CFBundleName</key><string>${name}</string>
+</dict>
+</plist>
+`;
+    const directory = join(contents, 'Resources', locale);
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, 'InfoPlist.strings');
+    // Both architecture builds and the merged universal bundle run this hook.
+    if (existsSync(path) && readFileSync(path, 'utf8') === localized) continue;
+    writeFileSync(path, localized, { flag: 'wx' });
+  }
+  if (base !== updated) writeFileSync(basePath, updated);
 }
 
 /**
@@ -171,6 +210,8 @@ export async function afterPack(context) {
   const appBundle = join(context.appOutDir, `${product}.app`);
   // The bundle is the packager's to create: absent, there is nothing to prune.
   if (!existsSync(appBundle)) return { archive, licences };
+  const { heluoDisplayName, heluoDisplayNameEn } = context.packager.config.extraMetadata ?? {};
+  writeMacDisplayName(join(appBundle, 'Contents'), product, heluoDisplayName, heluoDisplayNameEn);
   return { archive, licences, ...pruneMacLocales(appBundle) };
 }
 

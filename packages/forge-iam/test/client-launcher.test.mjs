@@ -71,6 +71,64 @@ test('launcher displays principal in wide mode and distinguishes owner-mismatch 
   assert.match(text, /凭据账号不匹配/);
 });
 
+for (const wide of [true, false]) {
+  test(`the ${wide ? 'wide' : 'collapsed'} account launcher reuses the signed-in account avatar`, async t => {
+    const { mountPanel } = await import('./support/client-panel.mjs');
+    const panel = await mountPanel(async () => Response.json({
+      state: 'ready', principal: 'E90210', gatewayCredential: { state: 'unconfigured' },
+    }), { componentId: 'forge-iam-launcher', componentProps: { wide } });
+    t.after(() => panel.close());
+    const main = panel.render().children.find((node) => node?.props?.className === 'fiam-launcher-btn');
+    assert.equal(panel.text(main.children[0]), '90');
+    main.props.onClick({ stopPropagation() {} });
+    const menu = panel.render().children.find((node) => node?.type?.name === 'IamLauncherMenu');
+    const header = menu.type(menu.props).children.find((node) => node?.props?.className === 'fiam-launcher-menu-header');
+    assert.equal(panel.text(header.children[0]), '90');
+  });
+}
+
+for (const [gatewayCredential, modelAccess, expectedStatus, expectedDot] of [
+  [undefined, undefined, '已登录 · 凭据状态需核对', 'warn'],
+  [{ state: 'unconfigured' }, undefined, '已登录 · 凭证待配置', 'warn'],
+  [{ state: 'configured' }, undefined, '已登录 · 模型状态待确认', 'warn'],
+  [{ state: 'configured' }, { state: 'ready', models: [] }, '已登录 · 模型待配置', 'warn'],
+  [{ state: 'configured' }, {
+    state: 'ready', defaultModelId: 'corp-chat', models: [{ id: 'corp-chat', enabled: true, streaming: true }],
+  }, 'AI 服务已就绪', 'success'],
+]) {
+  test(`the launcher indicates ${expectedStatus}`, async t => {
+    const { mountPanel } = await import('./support/client-panel.mjs');
+    const panel = await mountPanel(async () => Response.json({
+      state: 'ready', principal: 'E1001', gatewayCredential, modelAccess,
+    }), { componentId: 'forge-iam-launcher', componentProps: { wide: true } });
+    t.after(() => panel.close());
+    const launcher = panel.render();
+    const main = launcher.children.find((node) => node?.props?.className === 'fiam-launcher-btn');
+    assert.ok(panel.text(main).includes(expectedStatus));
+    assert.ok(main.children[0].children.some((node) => node.props?.className === `fiam-launcher-dot ${expectedDot}`));
+  });
+}
+
+test('an unavailable login status is distinct from a confirmed sign-out', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  let view;
+  const paths = [];
+  const panel = await mountPanel(async (path) => {
+    paths.push(path);
+    return view ? Response.json(view) : new Response(null, { status: 503 });
+  }, {
+    componentId: 'forge-iam-launcher', componentProps: { wide: true },
+  });
+  t.after(() => panel.close());
+  const button = panel.findButton(panel.render(), '企业账号登录状态待确认');
+  assert.ok(button);
+  view = { state: 'signed-out', canSignIn: true };
+  button.props.onClick({ stopPropagation() {} });
+  await new Promise(setImmediate);
+  assert.deepEqual(paths, ['/api/forge-iam/view', '/api/forge-iam/view']);
+  assert.match(panel.text(panel.render()), /企业账号未登录/);
+});
+
 test('launcher closes open menu and resets sign-out confirmation when session transitions away from ready', async t => {
   const { mountPanel } = await import('./support/client-panel.mjs');
   let currentView = {
@@ -103,7 +161,7 @@ test('launcher closes open menu and resets sign-out confirmation when session tr
   assert.equal(find(panel.render(), node => node.type?.name === 'IamLauncherMenu'), undefined);
 });
 
-test('launcher eliminates distracting token refresh count and shows stable active status', async t => {
+test('launcher shows that model synchronization is underway and omits token refresh timings', async t => {
   const { mountPanel } = await import('./support/client-panel.mjs');
   const view = {
     state: 'ready',
@@ -120,8 +178,8 @@ test('launcher eliminates distracting token refresh count and shows stable activ
   });
   t.after(() => panel.close());
   const text = panel.text(panel.render());
-  assert.match(text, /企业认证有效/);
-  assert.doesNotMatch(text, /正在同步模型/);
+  assert.match(text, /已登录 · 模型同步中/);
+  assert.doesNotMatch(text, /AI 服务已就绪/);
 
   const find = (node, predicate) => {
     if (!node || typeof node !== 'object') return undefined;
@@ -135,7 +193,8 @@ test('launcher eliminates distracting token refresh count and shows stable activ
 
   assert.doesNotMatch(menuText, /登录会话/);
   assert.doesNotMatch(menuText, /分钟后刷新/);
-  assert.match(menuText, /已同步 1 个模型/);
+  assert.match(menuText, /企业账号已登录/);
+  assert.match(menuText, /正在同步…/);
 });
 
 test('launcher names an unreachable sign-in and an empty-catalogue sync failure', async t => {

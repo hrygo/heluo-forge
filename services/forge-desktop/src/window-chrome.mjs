@@ -5,6 +5,22 @@
  */
 
 export const OVERLAY_HEIGHT = 36;
+export const LIGHT_BACKGROUND = '#F4F8FC';
+export const DARK_BACKGROUND = '#090E1A';
+export const LIGHT_SYMBOL_COLOR = '#0E2A52';
+export const DARK_SYMBOL_COLOR = '#F1F5F9';
+export const MIN_WINDOW_WIDTH = 960;
+export const MIN_WINDOW_HEIGHT = 640;
+
+/**
+ * Window and view background color matching the active light or dark appearance.
+ *
+ * @param {{dark?: boolean}} [options]
+ * @returns {string}
+ */
+export function themeBackgroundColor({ dark = false } = {}) {
+  return dark ? DARK_BACKGROUND : LIGHT_BACKGROUND;
+}
 
 /**
  * Windows caption overlay colors matching light and dark appearance.
@@ -15,7 +31,7 @@ export const OVERLAY_HEIGHT = 36;
 export function titleBarOverlayOptions({ dark = false } = {}) {
   return {
     color: '#00000000',
-    symbolColor: dark ? '#f2f2f2' : '#1a1a1a',
+    symbolColor: dark ? DARK_SYMBOL_COLOR : LIGHT_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   };
 }
@@ -26,13 +42,19 @@ export function titleBarOverlayOptions({ dark = false } = {}) {
  * On macOS (`darwin`) and Windows (`win32`), the system title bar is hidden
  * while native overlay controls (traffic lights / caption overlay) float
  * directly over the content view (`barHeight: 0`). Any other platform keeps
- * the system frame.
+ * the system frame. All platforms receive theme-matched `backgroundColor` and
+ * minimum dimensions so startup never flashes white in dark mode.
  *
  * @param {{platform: string, dark?: boolean}} options
  * @returns {{frameless: boolean, barHeight: number, controls: 'traffic-lights' | 'caption' | null,
  *   hideSystemButtons: boolean, window: object}}
  */
 export function windowChrome({ platform, dark = false }) {
+  const baseWindow = {
+    backgroundColor: themeBackgroundColor({ dark }),
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
+  };
   if (platform === 'darwin') {
     return {
       frameless: true,
@@ -40,6 +62,7 @@ export function windowChrome({ platform, dark = false }) {
       controls: 'traffic-lights',
       hideSystemButtons: false,
       window: {
+        ...baseWindow,
         titleBarStyle: 'hidden',
         trafficLightPosition: { x: 14, y: 14 },
       },
@@ -52,12 +75,19 @@ export function windowChrome({ platform, dark = false }) {
       controls: 'caption',
       hideSystemButtons: false,
       window: {
+        ...baseWindow,
         titleBarStyle: 'hidden',
         titleBarOverlay: titleBarOverlayOptions({ dark }),
       },
     };
   }
-  return { frameless: false, barHeight: 0, controls: null, hideSystemButtons: false, window: {} };
+  return {
+    frameless: false,
+    barHeight: 0,
+    controls: null,
+    hideSystemButtons: false,
+    window: baseWindow,
+  };
 }
 
 /**
@@ -90,8 +120,12 @@ export function chromeInjectionCss({ platform }) {
   ];
   if (platform === 'darwin') {
     base.push(
-      '.dcu-sb-root, .dcu-sidebar-nav-root, aside[class*="sidebar" i], nav[class*="panelList"] {',
+      // The host slot wrapper uses display: contents; its first child owns the sidebar layout.
+      '[data-slot="sidebar"] > :first-child {',
       '  padding-top: 38px !important;',
+      '}',
+      '[data-slot="sidebar"] [data-window-drag] {',
+      '  -webkit-app-region: drag;',
       '}',
     );
   } else if (platform === 'win32') {

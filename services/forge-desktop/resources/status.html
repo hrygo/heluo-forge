@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>河洛</title>
+<title>小原办公</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -14,10 +14,15 @@
     --muted: #48607E;
     --subtle: #64748B;
     --accent: #2563EB;
+    --accent-hover: #1D4ED8;
     --navy: #003584;
+    --cyan: #00D2FE;
+    --done-border: #1D4ED8;
+    --done-bg: #EFF6FF;
     --pill-bg: #EFF5FB;
     --pill-border: #C0D6EC;
-    --eye: #F4F8FC;
+    --btn-secondary-bg: #F8FAFC;
+    --btn-secondary-hover: #EEF4FA;
     --shadow: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
   }
   @media (prefers-color-scheme: dark) {
@@ -29,10 +34,15 @@
       --muted: #94A3B8;
       --subtle: #64748B;
       --accent: #3B82F6;
+      --accent-hover: #2563EB;
       --navy: #00D2FE;
+      --cyan: #38BDF8;
+      --done-border: rgba(56, 189, 248, 0.55);
+      --done-bg: rgba(37, 99, 235, 0.16);
       --pill-bg: rgba(37, 99, 235, 0.14);
       --pill-border: rgba(56, 189, 248, 0.28);
-      --eye: #090E1A;
+      --btn-secondary-bg: rgba(30, 41, 59, 0.72);
+      --btn-secondary-hover: rgba(51, 65, 85, 0.85);
       --shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
     }
   }
@@ -54,17 +64,29 @@
     padding: 36px 32px 32px; box-shadow: var(--shadow);
   }
   .brand-head { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  .emblem { width: 56px; height: 56px; display: block; }
-  .emblem-eye { fill: var(--eye); }
+  .app-icon {
+    width: 56px; height: 56px;
+    background: url("./tray.png") center / contain no-repeat;
+  }
   .mark {
     font-size: 28px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink);
   }
-  .mark small {
-    display: block; margin-top: 4px; font-size: 12px; font-weight: 500;
-    letter-spacing: 0.16em; color: var(--muted);
-  }
   h1 { margin-top: 26px; font-size: 20px; font-weight: 600; color: var(--ink); }
   p { margin-top: 10px; color: var(--muted); }
+  .shimmer-track {
+    position: relative; margin: 24px auto 0; max-width: 280px; height: 2px;
+    border-radius: 999px; background: var(--card-border); overflow: hidden;
+  }
+  .shimmer-bar {
+    position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 999px;
+    background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
+    animation: heluoShimmer 1.5s ease-in-out infinite;
+  }
+  @keyframes heluoShimmer {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(340%); }
+  }
+  [hidden] { display: none !important; }
   .progress {
     margin: 24px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
     max-width: 480px; text-align: center;
@@ -72,10 +94,14 @@
   .progress-step {
     padding: 10px 8px; border-radius: 10px; border: 1px solid var(--card-border);
     background: var(--bg); font-size: 12px; color: var(--muted);
-    transition: border-color 0.2s, background-color 0.2s;
+    transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+  }
+  .progress-step.is-done {
+    border-color: var(--done-border); background: var(--done-bg); color: var(--ink);
   }
   .progress-step.is-active {
     border-color: var(--accent); background: var(--pill-bg); color: var(--ink); font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.12);
   }
   .progress-step.is-active strong { animation: heluoPulse 1.8s ease-in-out infinite; }
   @keyframes heluoPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
@@ -103,6 +129,32 @@
   .fact dt { display: inline; margin-right: 8px; font-weight: 600; color: var(--subtle); }
   .fact dd { display: inline; word-break: break-word; }
   .fact dd.path { font: 12px/1.65 ui-monospace, monospace; word-break: break-all; }
+  .actions {
+    margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
+    justify-content: center; gap: 10px;
+  }
+  .btn {
+    appearance: none; border: 1px solid transparent; border-radius: 10px;
+    padding: 9px 18px; font: 600 13.5px/1.4 inherit; cursor: pointer;
+    transition: background-color 0.16s, border-color 0.16s, opacity 0.16s;
+  }
+  .btn-primary {
+    background: var(--accent); color: #FFFFFF;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-secondary {
+    background: var(--btn-secondary-bg); color: var(--ink); border-color: var(--card-border);
+  }
+  .btn-secondary:hover { background: var(--btn-secondary-hover); }
+  .copy-feedback {
+    margin-top: 0; font-size: 12px; color: var(--muted);
+  }
+  .copy-feedback:not(:empty) { margin-top: 10px; }
+  .copy-text {
+    width: 100%; margin-top: 8px; padding: 10px 12px; resize: vertical;
+    border: 1px solid var(--card-border); border-radius: 10px;
+    background: var(--bg); color: var(--ink); font: 12px/1.6 ui-monospace, monospace;
+  }
   footer { margin-top: 28px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
 </style>
 </head>
@@ -111,57 +163,81 @@
 <main>
   <div class="card">
     <div class="brand-head">
-      <svg class="emblem" viewBox="0 0 320 320" aria-hidden="true">
-        <defs>
-          <linearGradient id="heluoStatusGrad" x1="15%" y1="90%" x2="85%" y2="10%">
-            <stop offset="0%" stop-color="#003584"/>
-            <stop offset="40%" stop-color="#1D4ED8"/>
-            <stop offset="75%" stop-color="#2563EB"/>
-            <stop offset="100%" stop-color="#00D2FE"/>
-          </linearGradient>
-        </defs>
-        <g transform="translate(160,160) scale(0.04241491363092184,-0.04241491363092184) translate(-5153.5,23.5)" fill="url(#heluoStatusGrad)">
-          <path d="m3441 2750 c102 -64 184 -104 339 -165 183 -73 304 -108 500 -144 215 -41 361 -54 600 -54 312 1 562 35 1000 138 262 61 353 77 486 82 220 10 346 -26 531 -151 129 -87 153 -96 251 -96 125 0 279 40 579 151 103 38 185 17 259 -63 62 -67 85 -127 91 -233 5 -95 -14 -245 -43 -332 -25 -76 -109 -243 -153 -305 -41 -56 -41 -56 -113 -68 -349 -55 -696 -215 -1001 -463 -56 -45 -156 -127 -222 -182 -296 -247 -626 -406 -986 -474 -219 -42 -669 -70 -669 -42 0 5 37 24 82 41 121 47 265 122 335 175 78 58 187 176 232 249 157 260 147 604 -23 835 -136 183 -333 278 -656 316 -283 34 -489 79 -690 152 -157 57 -246 101 -384 193 -162 107 -292 240 -387 395 -60 99 -55 105 42 45z m864 -895 c126 -41 297 -76 500 -104 166 -24 249 -48 330 -96 148 -89 238 -228 260 -400 17 -136 -51 -313 -162 -424 -88 -87 -187 -135 -399 -196 -206 -58 -541 -176 -611 -214 -10 -6 -72 -35 -138 -66 -191 -89 -457 -252 -557 -342 -30 -26 -87 -75 -127 -108 -61 -51 -129 -125 -268 -296 -34 -41 -170 -280 -194 -341 -34 -86 -70 -207 -91 -303 -24 -113 -35 -390 -19 -490 44 -276 91 -408 229 -639 58 -95 89 -133 222 -267 85 -86 178 -175 205 -198 65 -56 41 -49 -140 39 -246 120 -477 305 -696 560 -71 82 -108 137 -191 280 -114 196 -167 325 -228 555 -168 629 -59 1290 303 1835 304 458 820 880 1392 1138 125 57 251 110 265 111 3 0 55 -15 115 -34z m-629 -2116 c-76 -161 -95 -231 -110 -409 -13 -158 -6 -256 29 -387 36 -138 78 -230 158 -350 130 -195 301 -345 517 -453 138 -69 177 -84 335 -125 140 -36 256 -49 430 -48 189 1 272 11 460 59 293 74 485 166 770 370 121 87 244 204 382 364 64 75 207 301 264 418 33 67 62 122 66 122 20 0 -32 -303 -82 -473 -27 -96 -117 -309 -169 -401 -196 -350 -497 -666 -836 -877 -330 -205 -724 -331 -1074 -346 -402 -16 -798 87 -1093 284 -196 131 -268 196 -376 339 -150 197 -195 291 -254 524 -25 96 -27 122 -27 300 0 148 4 212 17 266 19 80 76 249 111 327 22 50 142 250 176 294 30 39 184 206 226 246 50 46 138 107 142 98 1 -4 -26 -68 -62 -142z"/>
-        </g>
-        <path class="emblem-eye" d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z"/>
-      </svg>
-      <div class="mark">河洛<small>智能个人助理 × 企业级智能研发</small></div>
+      <div class="app-icon" aria-hidden="true"></div>
+      <div class="mark">小原办公</div>
     </div>
-    <h1 id="title">正在为你准备河洛工作台</h1>
+    <h1 id="title">正在准备小原办公</h1>
     <p id="detail">正在同步企业能力与安全环境，片刻即好。</p>
+    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原办公" hidden>
+      <div class="shimmer-bar"></div>
+    </div>
     <div class="progress" id="progress">
-      <div class="progress-step is-active" data-step="1"><strong>01</strong>准备本地环境</div>
-      <div class="progress-step" data-step="2"><strong>02</strong>装配企业能力</div>
-      <div class="progress-step" data-step="3"><strong>03</strong>启动河洛工作台</div>
+      <div class="progress-step is-active" data-step="1" data-num="01"><strong>01</strong>准备本地环境</div>
+      <div class="progress-step" data-step="2" data-num="02"><strong>02</strong>装配企业能力</div>
+      <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动小原办公</div>
     </div>
     <span class="code" id="code" hidden></span>
     <ol class="steps" id="steps" hidden>
-      <li>确认本机已接入<b>企业网络</b>（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
-      <li>点击屏幕右上角托盘图标，选择<b>「重试企业配置」</b></li>
-      <li>仍然失败时，联系管理员并提供上方错误码与日志文件</li>
+      <li id="step-network">确认本机已接入企业网络（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
+      <li id="step-tray">点击下方重试按钮，或在系统托盘中的小原办公图标菜单选择重试</li>
+      <li id="step-support">仍然失败时，可点击「复制诊断信息」并将错误码与日志文件提供给管理员</li>
     </ol>
     <dl class="facts" id="facts" hidden>
       <div class="fact" id="reason-fact" hidden><dt>原因</dt><dd id="reason"></dd></div>
       <div class="fact" id="remedy-fact" hidden><dt>处理</dt><dd id="remedy"></dd></div>
       <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
     </dl>
+    <div class="actions" id="actions" hidden>
+      <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
+      <button id="copy-diag-btn" class="btn btn-secondary" type="button">复制诊断信息</button>
+    </div>
+    <p class="copy-feedback" id="copy-feedback" role="status"></p>
+    <textarea id="copy-text" class="copy-text" rows="5" aria-label="诊断信息" aria-describedby="copy-feedback" readonly hidden></textarea>
   </div>
   <footer>河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
 </main>
 <script>
   const query = new URLSearchParams(location.search);
   const state = query.get('state') ?? 'initializing';
-  const activeStep = query.get('step');
-  if (activeStep) {
-    for (const el of document.querySelectorAll('.progress-step')) {
-      el.classList.toggle('is-active', el.dataset.step === activeStep);
-    }
-  }
+  const platform = query.get('platform') ?? '';
   const title = document.getElementById('title');
   const detail = document.getElementById('detail');
+  const shimmer = document.getElementById('shimmer');
   const progress = document.getElementById('progress');
   const steps = document.getElementById('steps');
+  const stepTray = document.getElementById('step-tray');
+  const stepNetwork = document.getElementById('step-network');
   const codeBox = document.getElementById('code');
+  const actions = document.getElementById('actions');
+  const retryBtn = document.getElementById('retry-btn');
+  const copyDiagBtn = document.getElementById('copy-diag-btn');
+  const copyFeedback = document.getElementById('copy-feedback');
+  const copyText = document.getElementById('copy-text');
+
+  function applyStep(stepValue) {
+    const current = Number(stepValue);
+    if (!Number.isFinite(current) || current < 1) return;
+    for (const el of document.querySelectorAll('.progress-step')) {
+      const idx = Number(el.dataset.step);
+      const isDone = idx < current;
+      const isActive = idx === current;
+      el.classList.toggle('is-done', isDone);
+      el.classList.toggle('is-active', isActive);
+      const badge = el.querySelector('strong');
+      if (badge) badge.textContent = isDone ? '✓' : (el.dataset.num ?? String(idx));
+    }
+  }
+  window.__heluoSetStep = applyStep;
+
+  const activeStep = query.get('step');
+  if (activeStep) applyStep(activeStep);
+
+  function trayLocationHint(p) {
+    if (p === 'darwin') return '点击下方按钮直接重试，或点击屏幕右上角菜单栏中的小原办公图标选择重试';
+    if (p === 'win32') return '点击下方按钮直接重试，或点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原办公图标选择重试';
+    return '点击下方按钮直接重试，或点击系统托盘中的小原办公图标选择重试';
+  }
+
   // One line of the account: shown only when the shell sent it, and only ever as text.
   function fact(factId, textId, text) {
     if (!text) return;
@@ -169,20 +245,99 @@
     document.getElementById(factId).hidden = false;
     document.getElementById('facts').hidden = false;
   }
-  if (state === 'failed') {
+
+  function triggerShellSignal(targetHash) {
+    location.hash = targetHash;
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch {
+      // Ignore if history replacement is unavailable.
+    }
+  }
+
+  if (state === 'finishing-setup') {
     progress.hidden = true;
-    title.textContent = '工作台环境暂未就绪';
-    detail.textContent = '请先按下方步骤排查，再从托盘重试即可续跑，已完成步骤不会重复。';
-    steps.hidden = false;
-    const code = query.get('code');
-    const installer = query.get('installer');
+    shimmer.hidden = false;
+    title.textContent = '配置正在收尾';
+    detail.textContent = '企业配置结束后会自动退出。';
+  } else if (state === 'starting') {
+    progress.hidden = true;
+    shimmer.hidden = false;
+    title.textContent = '正在启动小原办公';
+    detail.textContent = '正在进入安全工作空间，片刻即好。';
+  } else if (state === 'failed') {
+    progress.hidden = true;
+    shimmer.hidden = true;
+    title.textContent = '小原办公暂未就绪';
+    detail.textContent = '请按下方提示处理。';
+
+    const code = query.get('code') ?? '';
+    const installer = query.get('installer') ?? '';
+    const reason = query.get('reason') ?? '';
+    const remedy = query.get('remedy') ?? '';
+    const logPath = query.get('log') ?? '';
+    const action = query.get('action') ?? '';
+
     if (code) {
       codeBox.textContent = '错误码 ' + code + (installer ? '（安装器 ' + installer + '）' : '');
       codeBox.hidden = false;
     }
-    fact('reason-fact', 'reason', query.get('reason'));
-    fact('remedy-fact', 'remedy', query.get('remedy'));
-    fact('log-fact', 'log', query.get('log'));
+    fact('reason-fact', 'reason', reason);
+    fact('remedy-fact', 'remedy', remedy);
+    fact('log-fact', 'log', logPath);
+
+    const actionLabels = new Map([
+      ['retry-setup', '重试企业配置'],
+      ['retry-workspace', '重新检查并启动'],
+      ['retry-update', '重试下载更新'],
+      ['apply-update', '安装更新并重启'],
+    ]);
+    const actionLabel = actionLabels.get(action);
+    if (actionLabel) {
+      retryBtn.textContent = actionLabel;
+      retryBtn.hidden = false;
+      const targetHash = action === 'apply-update' ? '#heluo-apply-update' : '#heluo-retry';
+      retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
+    }
+    const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
+    stepTray.hidden = !canRetryHere;
+    if (canRetryHere) stepTray.textContent = trayLocationHint(platform);
+    stepNetwork.hidden = action !== 'retry-setup' && action !== 'retry-update';
+    steps.hidden = false;
+
+    let resetTimer = null;
+    copyDiagBtn.addEventListener('click', async () => {
+      const lines = [];
+      if (code) lines.push('错误码：' + code + (installer ? '（安装器 ' + installer + '）' : ''));
+      if (reason) lines.push('原因：' + reason);
+      if (remedy) lines.push('处理：' + remedy);
+      if (logPath) lines.push('日志：' + logPath);
+      if (platform) lines.push('平台：' + platform);
+      const payload = lines.join('\n') || '小原办公诊断信息';
+      try {
+        if (!window.navigator || !window.navigator.clipboard || typeof window.navigator.clipboard.writeText !== 'function') {
+          throw new Error('clipboard unavailable');
+        }
+        await window.navigator.clipboard.writeText(payload);
+        copyDiagBtn.textContent = '已复制 ✓';
+        copyFeedback.textContent = '';
+        copyText.hidden = true;
+      } catch {
+        copyDiagBtn.textContent = '复制诊断信息';
+        const shortcut = platform === 'darwin' ? '⌘C' : 'Ctrl+C';
+        copyFeedback.textContent = '已选中诊断信息，按 ' + shortcut + ' 复制。';
+        copyText.textContent = payload;
+        copyText.hidden = false;
+        copyText.focus();
+        copyText.select();
+      }
+      if (resetTimer !== null) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        copyDiagBtn.textContent = '复制诊断信息';
+      }, 2000);
+    });
+
+    actions.hidden = false;
   }
 </script>
 </body>

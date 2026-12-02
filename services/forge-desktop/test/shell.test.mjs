@@ -6,17 +6,18 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
-import { chromeInjectionCss, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
+import { chromeInjectionCss, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 
 const TOKEN = 'process-token-7f3a9c';
 const ORIGIN = 'http://127.0.0.1:43210';
@@ -68,7 +69,7 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -80,8 +81,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   let answers = [];
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
-  class Page {
+  class Page extends EventEmitter {
     constructor({ failLoads = false, failFiles = false, bridgeType = 'object' } = {}) {
+      super();
       this.failLoads = failLoads;
       this.failFiles = failFiles;
       this.bridgeType = bridgeType;
@@ -90,14 +92,18 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.loads = [];
       this.mainFrame = { page: this };
     }
-    /** What the shell asks the page directly, as it does to learn whether the bridge took. */
+    /** What the shell asks the page directly, such as step updates on status.html. */
     executeJavaScript(expression) {
       this.probes ??= [];
       this.probes.push(expression);
-      return Promise.resolve(expression === BRIDGE_TYPE ? this.bridgeType : undefined);
+      return Promise.resolve(undefined);
     }
     on(event, handler) {
-      this.own[event] = handler;
+      this.own[event] = (...args) => this.emit(event, ...args);
+      return super.on(event, handler);
+    }
+    getURL() {
+      return this.currentUrl ?? '';
     }
     send(channel, state) {
       this.sent.push({ channel, state });
@@ -115,13 +121,19 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     loadURL(url) {
       this.loads.push(url);
-      if (this.failLoads) return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
-      this.own['did-finish-load']?.();
+      if (this.failLoads) return Promise.reject(Object.assign(new Error(this.failLoads), { code: this.failLoads }));
+      const pending = typeof workspaceLoad === 'function' ? workspaceLoad() : workspaceLoad;
+      if (pending) return pending;
+      this.currentUrl = url;
+      this.emit('did-navigate', {}, url, workspaceStatus());
+      this.emit('did-finish-load');
       return Promise.resolve();
     }
     loadFile(path, { query } = {}) {
       this.fileLoads ??= [];
       this.fileLoads.push({ path, query });
+      this.currentUrl = pathToFileURL(resolve(path)).href;
+      if (statusLoad) return statusLoad;
       return this.failFiles ? Promise.reject(new Error('ERR_FILE_NOT_FOUND')) : Promise.resolve();
     }
   }
@@ -132,7 +144,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.hidden = 0;
       this.destroyed = false;
       this.own = {};
-      this.size = [1280, 800];
+      this.size = [options.width, options.height];
       // The window's own page (the title bar, where there is one), and the views laid out over it.
       this.webContents = new Page({ failFiles: titleBarFails, bridgeType: bridgeMissing ? 'undefined' : 'object' });
       this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
@@ -168,6 +180,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     setWindowButtonVisibility(visible) {
       this.systemButtons = visible;
     }
+    setBackgroundColor(color) {
+      this.backgroundColors ??= [];
+      this.backgroundColors.push(color);
+    }
     setTitleBarOverlay(overlay) {
       this.titleBarOverlays ??= [];
       this.titleBarOverlays.push(overlay);
@@ -197,6 +213,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.options = options;
       this.webContents = new Page({ failLoads: loadFails });
       views.push(this);
+    }
+    setBackgroundColor(color) {
+      this.backgroundColors ??= [];
+      this.backgroundColors.push(color);
     }
     setBounds(bounds) {
       this.bounds = bounds;
@@ -238,6 +258,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   };
   const electron = {
     nativeTheme,
+    screen: { getPrimaryDisplay: () => ({ workAreaSize }) },
     app: {
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
@@ -383,7 +404,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -397,10 +418,11 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
     profile,
     ...(profileDir === undefined ? {} : { profileDir }),
+    ...(resolveProfileDir === undefined ? {} : { resolveProfileDir }),
     ...(dshVersion === undefined ? {} : { dshVersion }),
     bindHost,
     embeddedCommand: '/apps/electron',
-    env: { PATH: '/usr/bin' },
+    ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
       installs.push(input);
@@ -408,7 +430,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
       return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
     }))),
     ...(pnpmStore === undefined ? {} : { pnpmStore }),
-    createRuntime,
+    createRuntime: makeRuntime,
     spawnProfile: spawnProfile ?? (() => {
       const process = webProfile();
       processes.push(process);
@@ -597,8 +619,10 @@ test('a failed first run keeps the window on the status page with a tray retry, 
   assert.equal(window.page.webContents.fileLoads[0].query.state, 'initializing');
   // The page names the installer's code and repeats its reason: one text for every cause said nothing about which one stopped the run.
   assert.deepEqual({ ...window.page.webContents.fileLoads.at(-1).query }, {
+    platform: 'linux',
     state: 'failed',
     code: 'FIRST_RUN_FAILED',
+    action: 'retry-setup',
     installer: 'IAM_CLIENT_SECRET_PROVISION_FAILED',
     reason: 'init: 调用 dsh 失败（/a/host/path）',
     remedy: guidanceFor('FIRST_RUN_FAILED'),
@@ -736,7 +760,7 @@ test('a service that does not come up is written to the log with what it printed
   assert.equal(entry.includes('企业配置初始化：失败'), false, 'the setup did not fail: the start after it did');
   assert.deepEqual(
     { ...timedOut.windows[0].page.webContents.fileLoads.at(-1).query },
-    { state: 'failed', code: 'START_TIMEOUT', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log') },
+    { platform: 'linux', state: 'failed', code: 'START_TIMEOUT', action: 'retry-workspace', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log') },
   );
   assert.equal(timedOut.messages.length, 0, 'no dialog: the app stays for a retry');
   assert.equal(timedOut.log.includes('quit'), false);
@@ -756,7 +780,7 @@ test('a service whose page cannot be loaded is reported with what it printed', a
   const root = temp(t);
   const log = join(root, 'report.log');
   const profile = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`], stderr: ['Error: the frontend dist is gone\n'] });
-  const fx = world(t, { electron: { loadFails: true }, failureStopWaitMs: 10, diagnosticLog: log, spawnProfile: () => profile.handle });
+  const fx = world(t, { electron: { loadFails: 'ERR_FAILED' }, failureStopWaitMs: 10, diagnosticLog: log, spawnProfile: () => profile.handle });
   assert.equal((await fx.shell.outcome).started, true);
   // Resolves once the failure is reported and the app has left.
   await new Promise((resolve, reject) => {
@@ -786,7 +810,7 @@ test('a refused employee package and a failure that ends the application are wri
   assert.match(refused, /^=== [^\n]+ 企业配置初始化：失败 ===\n错误码：ASSETS_INVALID\n说明：the employee package is not intact\n问题：\n  .+does not match its digest$/mu);
   assert.equal(refused.includes('安装器'), false);
   // The page has no installer verdict to show: the shell's guidance for the code stands in.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { state: 'failed', code: 'ASSETS_INVALID', remedy: guidanceFor('ASSETS_INVALID'), log });
+  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
 
   const fatal = world(t, { diagnosticLog: join(root, 'fatal.log'), preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); } });
   assert.deepEqual(await fatal.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
@@ -800,7 +824,7 @@ test('without a package, with a broken one, or with a forbidden bind address, no
   assert.equal(tampered.processes.length, 0);
   assert.equal(tampered.messages.length, 0, 'a retryable state is shown in the window, not a dialog');
   // No installer ran, so the shell's guidance for the code is what the page says to do.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { state: 'failed', code: 'ASSETS_INVALID', remedy: guidanceFor('ASSETS_INVALID') });
+  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID') });
 
   const none = world(t, { candidates: [join(temp(t), 'absent')] });
   assert.deepEqual(await none.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
@@ -870,16 +894,111 @@ test('a failure whose code has no guidance is still shown, and the app still lea
 });
 
 test('a service that will not stop does not keep a failure from being shown', async (t) => {
-  const fx = world(t, { electron: { loadFails: true }, failureStopWaitMs: 10 });
+  const fx = world(t, { electron: { loadFails: 'ERR_CONNECTION_REFUSED' }, failureStopWaitMs: 10 });
   assert.equal((await fx.shell.outcome).started, true);
   // The page could not be loaded: a failure of the service, reported like one.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(fx.messages.length, 1);
   assert.match(fx.messages[0].message, /EXITED/);
+  assert.equal(fx.windows[0].page.webContents.fileLoads.some(({ query }) => query.action === 'retry-workspace'), false);
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
   // The service was asked to leave, never answered, and was not waited for beyond the limit.
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.at(-1), 'quit');
 });
+
+test('a disconnected first page on daily startup offers in-place retry only after the old runtime exits', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  const firstPage = Promise.withResolvers();
+  const old = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`], stderr: ['synthetic connection closed\n'] });
+  const replacement = webProfile();
+  const diagnosticLog = join(temp(t), 'daily.log');
+  let spawns = 0;
+  let loads = 0;
+  const fx = world(t, {
+    assets: done.pkg.directory,
+    markerPath: join(done.root, 'userData', 'first-run.json'),
+    diagnosticLog,
+    electron: { workspaceLoad: () => ++loads === 1 ? firstPage.promise : undefined },
+    spawnProfile: () => ++spawns === 1 ? old.handle : replacement.handle,
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  assert.equal(loads, 1, 'the first workspace navigation has started');
+  page.emit('did-fail-load', {}, -101, 'ERR_CONNECTION_RESET', LAUNCH, true);
+  firstPage.reject(Object.assign(new Error(`ERR_CONNECTION_RESET loading ${LAUNCH}`), { code: 'ERR_CONNECTION_RESET' }));
+  await tick();
+  assert.deepEqual(old.kills, ['SIGTERM']);
+  assert.equal(page.fileLoads.at(-1).query.action, undefined, 'an unconfirmed stop cannot offer retry');
+  assert.equal(spawns, 1);
+
+  old.exit({ code: null, signal: 'SIGTERM' });
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.code, 'EXITED');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(window.visible, true);
+  assert.equal(fx.messages.length, 0);
+  assert.equal(fx.log.includes('quit'), false);
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /错误码：EXITED[\s\S]+退出信号：SIGTERM[\s\S]+synthetic connection closed/);
+  assert.equal(entry.includes(TOKEN), false);
+
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  assert.equal(spawns, 2);
+  assert.equal(loads, 2);
+  assert.equal(window.visible, true);
+  assert.equal(fx.installs.length, 0, 'retry only starts the workspace');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
+  page.emit('did-fail-load', {}, -101, 'ERR_CONNECTION_RESET', LAUNCH, true);
+  await tick();
+  assert.deepEqual(replacement.kills, [], 'later failures are outside the first-load recovery');
+});
+
+for (const [staleResult, errorNumber, errorCode] of [
+  ['completion', -7, 'ERR_TIMED_OUT'],
+  ['completion', -118, 'ERR_CONNECTION_TIMED_OUT'],
+  ['failure', -102, 'ERR_CONNECTION_REFUSED'],
+]) {
+  test(`a late status ${staleResult} cannot consume the workspace's ${errorCode}`, async (t) => {
+    const status = Promise.withResolvers();
+    const workspace = Promise.withResolvers();
+    const old = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`] });
+    const fx = world(t, {
+      electron: { statusLoad: status.promise, workspaceLoad: workspace.promise },
+      spawnProfile: () => old.handle,
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    const [window] = fx.windows;
+    const page = window.page.webContents;
+    status.reject(new Error('ERR_ABORTED'));
+    if (staleResult === 'completion') {
+      page.emit('did-finish-load');
+      workspace.resolve(); // Electron can settle loadURL while the old file page is still current.
+    } else {
+      workspace.reject(Object.assign(new Error('ERR_FILE_NOT_FOUND'), { code: 'ERR_FILE_NOT_FOUND', url: page.getURL() }));
+    }
+    await tick();
+    assert.equal(window.visible, false, 'the old status navigation cannot show the workspace');
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, false);
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:43211/', true);
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', page.getURL(), true);
+    page.emit('did-fail-load', {}, -3, 'ERR_ABORTED', LAUNCH, true);
+    await tick();
+    assert.deepEqual(old.kills, [], 'only the target first navigation in the main frame can fail');
+    page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
+    page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
+    await tick();
+    assert.deepEqual(old.kills, ['SIGTERM']);
+    old.exit();
+    await tick();
+    assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+    assert.equal(page.listenerCount('did-fail-load'), 0);
+  });
+}
 
 test('a dialog that cannot be shown does not stop the app from leaving', async (t) => {
   const fx = world(t, { electron: { dialogFails: true }, bindHost: '0.0.0.0' });
@@ -903,7 +1022,7 @@ test('every failure the modules can raise has guidance for the user', () => {
   assert.equal(guidanceFor('NO_SUCH_CODE'), null);
 });
 
-test('a web profile that cannot start is reported, and the shell leaves', async (t) => {
+test('a recoverable non-first-run workspace startup failure stays on status.html for in-place retry', async (t) => {
   const done = world(t);
   await done.shell.outcome;
   const fx = world(t, {
@@ -913,10 +1032,60 @@ test('a web profile that cannot start is reported, and the shell leaves', async 
       throw Object.assign(new Error('spawn electron ENOENT'), { code: 'ENOENT' });
     },
   });
-  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'SPAWN_FAILED' });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'SPAWN_FAILED', retryable: true });
   assert.equal(fx.processes.length, 0);
-  assert.match(fx.messages[0].message, /SPAWN_FAILED/);
-  assert.equal(fx.log.at(-1), 'quit');
+  assert.equal(fx.messages.length, 0, 'recoverable failure stays on status.html instead of modal quit');
+  assert.equal(fx.log.includes('quit'), false);
+  assert.equal(fx.windows[0].page.webContents.fileLoads.at(-1).query.code, 'SPAWN_FAILED');
+  assert.equal(fx.windows[0].page.webContents.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.ok(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'));
+});
+
+test('an unconfirmed stop on initial or daily workspace startup only waits once and offers no retry', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const daily = { assets: done.pkg.directory, markerPath: join(done.root, 'userData', 'first-run.json') };
+  for (const startup of [daily, {}]) {
+    const logPath = join(temp(t), 'startup.log');
+    let launches = 0;
+    let stops = 0;
+    const fx = world(t, {
+      ...startup,
+      diagnosticLog: logPath,
+      failureStopWaitMs: 30,
+      makeRuntime: () => ({
+        start: async () => {
+          launches += 1;
+          throw new ShellError('START_TIMEOUT', 'synthetic startup deadline');
+        },
+        stop: () => {
+          stops += 1;
+          return new Promise(() => {});
+        },
+        snapshot: () => ({ output: { stderr: 'synthetic service output' } }),
+      }),
+    });
+    await tick();
+    assert.equal(stops, 1, 'cleanup starts once when startup fails');
+    t.mock.timers.tick(29);
+    await tick();
+    assert.equal(fx.messages.length, 0, 'the original stop window is still open');
+    t.mock.timers.tick(1);
+    await tick();
+    assert.equal(stops, 1, 'the error report does not ask the same runtime to stop again');
+    assert.equal(fx.messages.length, 1, 'the first stop deadline reaches the failure dialog');
+    assert.match(fx.messages[0].message, /START_TIMEOUT/);
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT' });
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.equal(fx.trays[0].menu.some((item) => /重试企业配置|重新启动工作台/.test(item.label)), false);
+    const page = fx.windows[0].page.webContents;
+    assert.equal(page.fileLoads.some(({ query }) => query.state === 'failed'), false);
+    page.own['did-navigate-in-page']({}, `${pathToFileURL('/brand/status.html').href}#heluo-retry`, true);
+    await tick();
+    assert.equal(launches, 1);
+    assert.match(readFileSync(logPath, 'utf8'), /错误码：START_TIMEOUT[\s\S]+synthetic service output/);
+  }
 });
 
 test('a second copy of the app leaves at once: one process owns the profile', async (t) => {
@@ -963,6 +1132,8 @@ test('quitting is confirmed first, then waits for the web profile to exit', asyn
   assert.equal(cancelled.prevented, true);
   assert.equal(fx.messages.length, 1);
   assert.equal(fx.messages[0].type, 'question');
+  assert.equal(fx.messages[0].title, '小原办公');
+  assert.match(fx.messages[0].message, /退出小原办公/u);
   assert.deepEqual(fx.messages[0].buttons, ['退出', '取消']);
   assert.deepEqual(fx.processes[0].kills, []);
   assert.equal(fx.log.includes('quit'), false);
@@ -983,6 +1154,130 @@ test('quitting is confirmed first, then waits for the web profile to exit', asyn
   assert.equal(again.prevented, false);
 });
 
+test('quitting during enterprise setup waits for the installer and records only a success before leaving', async (t) => {
+  for (const succeeded of [true, false]) {
+    const entered = Promise.withResolvers();
+    const install = Promise.withResolvers();
+    const diagnosticLog = join(temp(t), 'startup.log');
+    const fx = world(t, {
+      diagnosticLog,
+      installer: async () => {
+        entered.resolve();
+        await install.promise;
+        if (succeeded) fx.pkg.consumeSecret();
+        return { code: succeeded ? 0 : 1, lines: [], warnings: [], result: { ok: succeeded, status: 'installed' } };
+      },
+    });
+    await entered.promise;
+    const markerPath = join(fx.root, 'userData', 'first-run.json');
+    let markerAtQuit = null;
+    const quit = fx.electron.app.quit;
+    fx.electron.app.quit = () => {
+      markerAtQuit = existsSync(markerPath);
+      quit();
+    };
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    await tick();
+    assert.equal(event.prevented, true);
+    assert.equal(fx.messages.length, 0, 'an in-progress first run goes straight to the finishing page');
+    assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
+    assert.equal(fx.log.includes('quit'), false, 'quitting waits for the installation already in progress');
+    assert.equal(existsSync(markerPath), false, 'an unfinished installation is never recorded as successful');
+
+    install.resolve();
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+    await tick();
+    assert.equal(markerAtQuit, succeeded);
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.equal(fx.processes.length, 0, 'quit does not start a workspace after the installer');
+    const finalQuit = { prevented: false, preventDefault: () => { finalQuit.prevented = true; } };
+    fx.handlers['before-quit'][0](finalQuit);
+    assert.equal(finalQuit.prevented, false, 'the application can quit once the installer settles');
+    if (succeeded) {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：完成/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 0, 'the next launch skips the completed first run');
+    } else {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /FIRST_RUN_FAILED/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 1, 'after a failure the next launch retries setup');
+    }
+  }
+});
+
+test('repeated quit and relaunch preserve the first-run owner and reveal its finishing status', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  let attempts = 0;
+  const fx = world(t, {
+    electron: { tray: false },
+    installer: async () => {
+      attempts += 1;
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true, 'closing the last window on Linux requests quit without destroying it');
+  await tick();
+  const page = fx.views[0].webContents;
+  assert.deepEqual(page.fileLoads.at(-1).query, { platform: 'linux', state: 'finishing-setup' });
+  assert.equal(window.visible, true);
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false, 'the finishing window can be hidden');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    assert.equal(event.prevented, true, 'repeated native quit cannot release the single-instance lock');
+  }
+  t.mock.timers.tick(15 * 60_000);
+  await tick();
+  assert.equal(fx.log.includes('quit'), false);
+  assert.equal(fx.messages.length, 0);
+  fx.handlers['second-instance'][0]();
+  assert.equal(window.visible, true, 'another launch restores the original window');
+  assert.equal(window.focused, true);
+  assert.equal(window.destroyed, false);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(page.fileLoads.filter(({ query }) => query.state === 'finishing-setup').length, 1);
+  assert.equal(attempts, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+  assert.equal(fx.log.filter((entry) => entry === 'quit').length, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), true);
+  assert.equal(fx.processes.length, 0);
+});
+
+test('activating the app from the macOS Dock restores the hidden finishing window', async (t) => {
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  const fx = world(t, {
+    electron: { platform: 'darwin' },
+    installer: async () => {
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  fx.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false);
+  fx.handlers.activate?.[0]();
+  assert.equal(window.visible, true);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+});
+
 for (const platform of ['darwin', 'win32']) {
   test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
     const fx = world(t, { electron: { platform } });
@@ -997,7 +1292,7 @@ for (const platform of ['darwin', 'win32']) {
     } else {
       assert.deepEqual(window.options.titleBarOverlay, {
         color: '#00000000',
-        symbolColor: '#1a1a1a',
+        symbolColor: LIGHT_SYMBOL_COLOR,
         height: OVERLAY_HEIGHT,
       });
     }
@@ -1019,16 +1314,15 @@ test('on win32 status page and workspace both follow nativeTheme for overlay sym
   const fx = world(t, { electron: { platform: 'win32' }, firstRunNeeded: true });
   await fx.shell.outcome;
   const [window] = fx.windows;
-  // Status page now supports both light and dark modes, matching nativeTheme.shouldUseDarkColors (#1a1a1a when light).
   assert.deepEqual(window.titleBarOverlays?.[0], {
     color: '#00000000',
-    symbolColor: '#1a1a1a',
+    symbolColor: LIGHT_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   });
   fx.emitThemeUpdated(true);
   assert.deepEqual(window.titleBarOverlays?.at(-1), {
     color: '#00000000',
-    symbolColor: '#f2f2f2',
+    symbolColor: DARK_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   });
 });
@@ -1040,13 +1334,13 @@ test('on win32 nativeTheme updates update the titleBarOverlay symbolColor', asyn
   fx.emitThemeUpdated(true);
   assert.deepEqual(window.titleBarOverlays?.at(-1), {
     color: '#00000000',
-    symbolColor: '#f2f2f2',
+    symbolColor: DARK_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   });
   fx.emitThemeUpdated(false);
   assert.deepEqual(window.titleBarOverlays?.at(-1), {
     color: '#00000000',
-    symbolColor: '#1a1a1a',
+    symbolColor: LIGHT_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   });
 });
@@ -1060,6 +1354,15 @@ test('a platform that keeps its system title bar gets none of the overlay option
   assert.equal(window.systemButtons, undefined);
   assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, width: 1280, height: 800 });
   assert.equal(fx.views[0].webContents.insertedCss, undefined);
+});
+
+test('the initial window and its minimum size fit within a small display work area', async (t) => {
+  const workAreaSize = { width: 860, height: 570 };
+  const fx = world(t, { electron: { workAreaSize } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const { width, height, minWidth, minHeight } = fx.windows[0].options;
+  assert.deepEqual({ width, height, minWidth, minHeight }, { ...workAreaSize, minWidth: 860, minHeight: 570 });
+  assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, ...workAreaSize });
 });
 
 test('staged optional update adds tray action, stops runtime before spawning installer, and quits', async (t) => {
@@ -1408,4 +1711,446 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   const backupsAfterSuccess = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-'));
   assert.deepEqual(backupsAfterSuccess, [originalBackup]);
   assert.equal(attempts5, 4);
+});
+
+test('a successful reopen after a failed profile upgrade keeps the pre-upgrade backup', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profiles = join(root, 'dsh', 'profiles');
+  const profile = 'heluo-desktop';
+  const profileDir = join(profiles, profile);
+  const previousBackup = join(profiles, `${profile}.bak-1900000000000`);
+  const manualBackup = join(profiles, `${profile}.bak-manual`);
+  const originalBackup = join(profiles, `${profile}.bak-1800000000000`);
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath, { manifestDigest, profile, dshVersion: '0.2.1-rc.3' });
+  for (const directory of [profileDir, previousBackup, manualBackup]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(profileDir, 'original.txt'), 'pre-upgrade profile');
+
+  const options = { assets: pkg.directory, markerPath, profile, profileDir, dshVersion: '0.2.2-rc.5' };
+  const installer = async () => {
+    mkdirSync(profileDir, { recursive: true });
+    return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+  };
+  const blocked = () => world(t, {
+    ...options,
+    now: () => new Date(1800000000000),
+    installer,
+    spawnProfile: () => {
+      const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+      setImmediate(() => stuck.exit({ code: 1, signal: null }));
+      return stuck.handle;
+    },
+  });
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const app = blocked();
+    assert.deepEqual(await app.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+    assert.equal(readFirstRunMarker(markerPath)?.dshVersion, options.dshVersion);
+    assert.equal(readFileSync(join(originalBackup, 'original.txt'), 'utf8'), 'pre-upgrade profile');
+    assert.ok(existsSync(previousBackup));
+  }
+
+  const reopened = world(t, options);
+  assert.equal((await reopened.shell.outcome).started, true);
+  assert.ok(existsSync(originalBackup), 'the pre-upgrade backup must survive the successful reopen');
+  assert.equal(existsSync(previousBackup), false);
+  assert.ok(existsSync(manualBackup));
+
+  // An older shell can archive a profile without writing our recovery record.
+  const laterUntrackedBackup = join(profiles, `${profile}.bak-1800000001000`);
+  mkdirSync(laterUntrackedBackup);
+  writeFileSync(join(laterUntrackedBackup, 'newer.txt'), 'newer profile archived by an older shell');
+  assert.equal((await world(t, options).shell.outcome).started, true);
+  assert.equal(readFileSync(join(laterUntrackedBackup, 'newer.txt'), 'utf8'), 'newer profile archived by an older shell');
+
+  // A later upgrade starts a new recovery and keeps the most recent working profile.
+  writeFileSync(join(profileDir, 'current.txt'), 'last working profile');
+  const laterUpgrade = world(t, {
+    ...options, installer, dshVersion: '0.2.3', now: () => new Date(1700000000000),
+  });
+  assert.equal((await laterUpgrade.shell.outcome).started, true);
+  const newBackup = join(profiles, `${profile}.bak-1700000000000`);
+  assert.equal(readFileSync(join(newBackup, 'current.txt'), 'utf8'), 'last working profile');
+  assert.equal(existsSync(originalBackup), false);
+  assert.ok(existsSync(manualBackup));
+});
+
+test('window opens immediately with status.html before resolveEnv finishes; daily start uses state=starting and first-run advances steps 1->2->3', async (t) => {
+  let releaseEnv;
+  const envPromise = new Promise((r) => { releaseEnv = r; });
+  const first = world(t, {
+    resolveEnv: () => envPromise,
+  });
+  await tick();
+  await tick();
+  assert.equal(first.windows.length, 1, 'window must open before resolveEnv settles');
+  assert.equal(first.windows[0].options.title, '小原办公');
+  assert.equal(first.trays[0].toolTip, '小原办公');
+  assert.equal(first.windows[0].page.webContents.fileLoads[0].query.state, 'initializing');
+  assert.equal(first.windows[0].page.webContents.fileLoads[0].query.step, '1');
+  releaseEnv({ PATH: '/usr/bin' });
+  assert.equal((await first.shell.outcome).started, true);
+  const probes = first.windows[0].page.webContents.probes ?? [];
+  assert.ok(probes.includes('window.__heluoSetStep?.(1)'));
+  assert.ok(probes.includes('window.__heluoSetStep?.(2)'));
+  assert.ok(probes.includes('window.__heluoSetStep?.(3)'));
+
+  // Daily non-first-run start shows lightweight state=starting and does not push step=3.
+  let releaseDailyEnv;
+  const dailyEnvPromise = new Promise((r) => { releaseDailyEnv = r; });
+  const daily = world(t, {
+    assets: first.pkg.directory,
+    markerPath: join(first.root, 'userData', 'first-run.json'),
+    resolveEnv: () => dailyEnvPromise,
+  });
+  await tick();
+  await tick();
+  assert.equal(daily.windows.length, 1);
+  assert.equal(daily.windows[0].page.webContents.fileLoads[0].query.state, 'starting');
+  releaseDailyEnv({ PATH: '/usr/bin' });
+  assert.equal((await daily.shell.outcome).started, true);
+  assert.equal((daily.windows[0].page.webContents.probes ?? []).includes('window.__heluoSetStep?.(3)'), false);
+});
+
+test('a matching marker still initializes a missing profile from the resolved child environment', async (t) => {
+  const root = temp(t);
+  const childHome = join(root, 'child-dsh');
+  const profileDir = join(childHome, 'profiles', 'heluo-desktop');
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  const dshVersion = '0.2.2-rc.5';
+  writeFirstRunMarker(markerPath, { manifestDigest, profile: 'heluo-desktop', dshVersion });
+  const environment = Promise.withResolvers();
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', dshVersion,
+    resolveEnv: () => environment.promise,
+    resolveProfileDir: (env) => join(env.DSH_HOME, 'profiles', 'heluo-desktop'),
+    installer: async ({ env }) => {
+      assert.equal(env.DSH_HOME, childHome);
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, result: { ok: true } };
+    },
+    spawnProfile: () => {
+      assert.ok(existsSync(profileDir), 'enterprise setup precedes the web profile start');
+      return webProfile().handle;
+    },
+  });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads[0].query.state, 'starting');
+  assert.equal(existsSync(profileDir), false);
+  environment.resolve({ DSH_HOME: childHome });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.ok(page.fileLoads.some(({ query }) => query.state === 'initializing'));
+  assert.equal(readFirstRunMarker(markerPath).dshVersion, dshVersion);
+});
+
+test('profile upgrade keeps fallback copies through connection and HTTP errors until the workspace loads', async (t) => {
+  const root = temp(t);
+  const profiles = join(root, 'profiles');
+  const profileDir = join(profiles, 'heluo-desktop');
+  const priorBackup = `${profileDir}.bak-1690000000000`;
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(priorBackup);
+  writeFileSync(join(profileDir, 'old-profile.txt'), 'original configuration');
+  writeFirstRunMarker(markerPath, { manifestDigest, profile: 'heluo-desktop', dshVersion: '0.1.2-rc.1' });
+  const firstLoad = Promise.withResolvers();
+  let loads = 0;
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir, dshVersion: '0.2.2-rc.5',
+    electron: {
+      workspaceLoad: () => (++loads === 1 ? firstLoad.promise : undefined),
+      workspaceStatus: () => loads === 2 ? 503 : 200,
+    },
+    installer: async () => {
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, result: { ok: true } };
+    },
+    spawnProfile: () => {
+      const running = webProfile();
+      return { ...running.handle, kill: () => running.exit() };
+    },
+  });
+  const backups = () => readdirSync(profiles).filter((name) => name.startsWith('heluo-desktop.bak-')).sort();
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(backups().length, 2, 'runtime readiness is not a usable workspace');
+  firstLoad.reject(Object.assign(new Error('connection refused'), { code: 'ERR_CONNECTION_REFUSED' }));
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(backups().length, 2);
+
+  async function retryFromStatus() {
+    const { path, query } = page.fileLoads.at(-1);
+    const statusUrl = pathToFileURL(resolve(path));
+    statusUrl.search = new URLSearchParams(query).toString();
+    statusUrl.hash = '#heluo-retry';
+    page.own['did-navigate-in-page']({}, statusUrl.href, true);
+    await tick();
+  }
+
+  await retryFromStatus();
+  assert.equal(loads, 2);
+  assert.equal(backups().length, 2, 'loading a same-origin 503 page must not rotate the backups');
+  const backupStatePath = `${profileDir}.backup.json`;
+  assert.equal(JSON.parse(readFileSync(backupStatePath, 'utf8')).startupConfirmed, false);
+  assert.equal(page.fileLoads.at(-1).query.code, 'WORKSPACE_HTTP_ERROR');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+
+  await retryFromStatus();
+  assert.equal(loads, 3);
+  assert.equal(backups().length, 1);
+  assert.equal(readFileSync(join(profiles, backups()[0], 'old-profile.txt'), 'utf8'), 'original configuration');
+  assert.equal(JSON.parse(readFileSync(backupStatePath, 'utf8')).startupConfirmed, true);
+});
+
+test('the packaged startup and recovery page uses the employee product name', () => {
+  const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
+  assert.match(page, /<title>小原办公<\/title>/u);
+  assert.match(page, /正在启动小原办公/u);
+  assert.match(page, /小原办公图标/u);
+  assert.match(page, /小原办公诊断信息/u);
+  assert.doesNotMatch(page, /河洛/u);
+});
+
+test('the status page reuses the local tray image as decoration beside the product name', () => {
+  const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
+  assert.match(page, /\.app-icon\s*\{[^}]*background:\s*url\("\.\/tray\.png"\)/u);
+  assert.match(page, /<div class="app-icon" aria-hidden="true"><\/div>\s*<div class="mark">小原办公<\/div>/u);
+  assert.doesNotMatch(page, /<svg\b/u);
+});
+
+test('a status load replaced by the workspace cannot show it before it finishes loading', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  const daily = { assets: done.pkg.directory, markerPath: join(done.root, 'userData', 'first-run.json') };
+  for (const completes of [false, true]) {
+    const status = Promise.withResolvers();
+    const workspace = Promise.withResolvers();
+    const fx = world(t, { ...daily, electron: { statusLoad: status.promise, workspaceLoad: workspace.promise } });
+    assert.equal((await fx.shell.outcome).started, true);
+    const [window] = fx.windows;
+    assert.equal(window.page.webContents.loads.length, 1, 'the workspace navigation has started');
+    assert.equal(window.visible, false);
+    if (completes) status.resolve();
+    else status.reject(new Error('ERR_ABORTED'));
+    await tick();
+    assert.equal(window.visible, false, 'only the current navigation gets to show the window');
+    assert.equal(window.page.webContents.focusCount, undefined);
+    window.page.webContents.currentUrl = LAUNCH;
+    window.page.webContents.emit('did-navigate', {}, LAUNCH, 200);
+    workspace.resolve();
+    await tick();
+    assert.equal(window.visible, true);
+    assert.equal(window.page.webContents.focusCount, 1);
+  }
+});
+
+test('in-page retry matches the loaded status page host and path and stops after workspace loads', async (t) => {
+  let firstRunShouldFail = true;
+  let attempts = 0;
+  const fx = world(t, {
+    installer: async () => {
+      attempts += 1;
+      return firstRunShouldFail
+        ? { code: 1, lines: [], warnings: [], result: { ok: false, error: { code: 'IAM_DISCOVERY_FAILED', message: 'offline' } } }
+        : { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-retry';
+  const otherHost = new URL(statusUrl);
+  otherHost.hostname = 'assets.corp.example';
+  // A different host or file path and a non-file URL are ignored.
+  page.own['did-navigate-in-page']({}, otherHost.href, true);
+  page.own['did-navigate-in-page']({}, 'https://evil.corp.example/#heluo-retry', true);
+  page.own['did-navigate-in-page']({}, 'file:///tmp/other.html#heluo-retry', true);
+  await tick();
+  assert.equal(attempts, 1);
+
+  page.own['did-navigate-in-page']({}, statusUrl.href, false);
+  await tick();
+  assert.equal(fx.processes.length, 0, 'a matching file signal from a subframe is ignored');
+
+  // Valid status page hash triggers retryFirstRun.
+  const waitFor = (predicate, label, timeoutMs = 5000) => new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + timeoutMs;
+    const timer = setInterval(() => {
+      if (predicate()) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error(`timed out waiting for ${label}`)); }
+    }, 5);
+  });
+  firstRunShouldFail = false;
+  const encodedStatusUrl = new URL(statusUrl);
+  encodedStatusUrl.pathname = statusUrl.pathname.replace(/\/status\.html$/, '/%73tatus.html');
+  assert.notEqual(encodedStatusUrl.pathname, statusUrl.pathname);
+  page.own['did-navigate-in-page']({}, encodedStatusUrl.href, true);
+  await waitFor(() => page.loads.length > 0 && fx.processes.length === 1, 'first-run retry workspace load');
+  assert.equal(attempts, 2);
+  assert.equal(page.loads.length, 1);
+
+  // Once on workspace (onStatusPage === false), #heluo-retry is permanently ignored.
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(attempts, 2);
+});
+
+test('forced update routes expose only available actions, support #heluo-apply-update, and enter workspace if force is revoked', async (t) => {
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  let phase = 'downloading';
+  let finishDownload;
+  let finishCheck;
+  let checks = 0;
+  let downloads = 0;
+  let applied = false;
+  const updater = {
+    checkForUpdates: async () => {
+      checks += 1;
+      if (phase === 'checking') return new Promise((resolveCheck) => { finishCheck = resolveCheck; });
+      if (phase === 'revoked') return { status: 'idle' };
+      return { status: 'available', available: { version: '0.5.0', force: true } };
+    },
+    downloadUpdate: async () => {
+      downloads += 1;
+      if (phase === 'downloading') return new Promise((resolveDownload) => { finishDownload = resolveDownload; });
+      if (phase === 'download-fail') return { status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } };
+      return { status: 'ready', available: { version: '0.5.0', force: true }, downloadedPath: '/tmp/up.exe' };
+    },
+    applyUpdate: async () => {
+      applied = true;
+      return { action: 'silent-install' };
+    },
+  };
+  const fx = world(t, { updater });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  const page = fx.windows[0].page.webContents;
+  const loads = page.fileLoads;
+  assert.equal(loads.at(-1).query.action, undefined, 'downloading state has no available action');
+  const trayRetry = (fixture = fx) => fixture.trays[0].menu.find((item) => item.label === '重试下载更新');
+  const prematureRetry = trayRetry();
+  phase = 'revoked';
+  prematureRetry?.click();
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  assert.equal(checks, 1, 'the initial forced download blocks all retry entry points');
+  assert.equal(downloads, 1);
+  assert.equal(fx.processes.length, 0);
+  assert.equal(prematureRetry, undefined, 'the tray does not advertise an unavailable action');
+  finishDownload({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+  await tick();
+  assert.equal(loads.at(-1).query.action, 'retry-update');
+  const afterFailure = trayRetry();
+  assert.ok(afterFailure);
+  phase = 'checking';
+  afterFailure.click();
+  afterFailure.click();
+  await tick();
+  assert.equal(checks, 2, 'a saved menu action cannot start a duplicate check');
+  assert.equal(trayRetry(), undefined);
+  assert.equal(loads.at(-1).query.action, undefined);
+  finishCheck({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+  await tick();
+  assert.ok(trayRetry(), 'a failed check restores the retry action');
+
+  // Retry via #heluo-retry succeeds download -> action=apply-update -> #heluo-apply-update quits.
+  phase = 'download-ready';
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(loads.at(-1).query.action, 'apply-update');
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`, true);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(applied, true);
+  assert.equal(fx.log.at(-1), 'quit');
+
+  // Inconclusive checks retain the force gate and leave both retry entry points.
+  phase = 'download-fail';
+  const fx2 = world(t, { updater });
+  assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  await tick();
+  const recoveryPage = fx2.windows[0].page.webContents;
+  const retryUrl = `${statusUrl}#heluo-retry`;
+  phase = 'checking';
+  for (const checked of [{ status: 'checking' }, { status: 'available', available: { version: '0.5.0' } }, null]) {
+    recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
+    finishCheck(checked);
+    await tick();
+    assert.equal(fx2.processes.length, 0, 'an inconclusive check must not start the workspace');
+    assert.equal(recoveryPage.fileLoads.at(-1).query.code, 'UPDATE_REQUIRED');
+    assert.equal(recoveryPage.fileLoads.at(-1).query.action, 'retry-update');
+    assert.ok(trayRetry(fx2));
+  }
+
+  // A completed check confirming no newer version recovers into the workspace.
+  phase = 'revoked';
+  const checksBeforeRecovery = checks;
+  recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
+  await new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + 5000;
+    const timer = setInterval(() => {
+      if (fx2.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error('timed out waiting for revoked forced-update recovery')); }
+    }, 5);
+  });
+  assert.equal(fx2.windows[0].page.webContents.loads.length, 1);
+  assert.equal(checks - checksBeforeRecovery, 1, 'workspace startup reuses the check that lifted the forced update');
+});
+
+test('non-first-run PORT_CONFLICT preserves runtime snapshot in log and recovers via #heluo-retry', async (t) => {
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  const done = world(t);
+  await done.shell.outcome;
+  const logPath = join(temp(t), 'logs', 'first-run.log');
+  let failOnce = true;
+  const fx = world(t, {
+    assets: done.pkg.directory,
+    markerPath: join(done.root, 'userData', 'first-run.json'),
+    diagnosticLog: logPath,
+    spawnProfile: () => {
+      if (failOnce) {
+        failOnce = false;
+        const stuck = stuckProfile({ stderr: ['Error: listen EADDRINUSE: address already in use 127.0.0.1:30810\n'] });
+        setImmediate(() => stuck.exit({ code: 1, signal: null }));
+        return stuck.handle;
+      }
+      const ok = webProfile();
+      fx.processes.push(ok);
+      return ok.handle;
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'PORT_CONFLICT', retryable: true });
+  const logText = readFileSync(logPath, 'utf8');
+  assert.match(logText, /PORT_CONFLICT/);
+  assert.match(logText, /EADDRINUSE/);
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + 5000;
+    const timer = setInterval(() => {
+      if (fx.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error('timed out waiting for PORT_CONFLICT retry recovery')); }
+    }, 5);
+  });
+  assert.equal(fx.windows[0].page.webContents.loads.length, 1);
+});
+
+test('all platforms including linux sync window and content backgroundColor on nativeTheme update', async (t) => {
+  const fx = world(t, { electron: { platform: 'linux' } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [window] = fx.windows;
+  const [content] = fx.views;
+  assert.equal(window.options.backgroundColor, LIGHT_BACKGROUND);
+  assert.equal(content.backgroundColors?.[0], LIGHT_BACKGROUND);
+  fx.emitThemeUpdated(true);
+  assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(content.backgroundColors?.at(-1), DARK_BACKGROUND);
+  assert.equal(window.titleBarOverlays, undefined, 'linux must not call setTitleBarOverlay');
 });

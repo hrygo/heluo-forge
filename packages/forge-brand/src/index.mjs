@@ -1,5 +1,5 @@
 /**
- * @heluo/forge-brand — the Heluo Forge Enterprise brand token bundle.
+ * @heluo/forge-brand — the XiaoYuan Work brand token bundle.
  *
  * The plugin validates and normalizes the brand fields (CORP-DSH-DESIGN-006
  * §5), then provides the token set through `ctx.provide('forge-brand')`.

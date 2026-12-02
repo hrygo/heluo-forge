@@ -2,11 +2,23 @@ import { randomBytes } from 'node:crypto';
 import { IamError } from './errors.mjs';
 import { ERROR_STATUS } from './error-contract.mjs';
 import { bridgeRejection } from './bridge.mjs';
+import { isModelId } from './model-options.mjs';
 
 const REQUEST_HEADER = 'x-forge-iam-request';
 const REQUEST_VALUE = '1';
 const API_PREFIX = '/api/forge-iam';
 const MAX_BODY_BYTES = 8 * 1024;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const isModelPreferenceAttemptId = (value) => typeof value === 'string' && value.length === 73
+  && value.slice(36, 37) === '.' && UUID_V4.test(value.slice(0, 36)) && UUID_V4.test(value.slice(37));
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
+
+function isModelPreferenceBinding(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && typeof value.principal === 'string' && value.principal.length > 0 && isNonEmptyString(value.baseURL)
+    && (value.generation === null || isNonEmptyString(value.generation))
+    && typeof value.sessionBinding === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(value.sessionBinding);
+}
 
 function clientView(view) {
   // Promote the Host timing metadata at the browser response boundary.
@@ -43,7 +55,7 @@ const LOGIN_WINDOW_NAME = 'dsh-iam-login';
  * reaches the page.
  */
 const CLOCK_ERROR_CODES = new Set(['IAM_ID_TOKEN_EXPIRED', 'IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE']);
-const CLOCK_NEXT_STEP = '身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大，请先校准系统时间与时区，再回到河洛工作台重新登录；仍失败请联系管理员。';
+const CLOCK_NEXT_STEP = '身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大，请先校准系统时间与时区，再回到小原办公重新登录。如仍失败，请联系管理员。';
 
 function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
   res.statusCode = status;
@@ -63,9 +75,8 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
   const symbol = success
     ? '<path d="m5 12 4.5 4.5L19 7"/>'
     : '<path d="M12 7v6m0 4h.01"/>';
-  const badgeText = success ? '河洛 · 企业统一认证已完成' : '河洛 · 企业统一认证未完成';
-  const instruction = next ?? (success ? '身份已核验，请关闭此页面，返回河洛继续工作。' : '回到河洛工作台后重新尝试登录。');
-  const brandMark = `<span class="brand-badge"><svg class="brand-emblem" viewBox="0 0 320 320" aria-hidden="true"><defs><linearGradient id="heluoCbGrad" x1="15%" y1="90%" x2="85%" y2="10%"><stop offset="0%" stop-color="#003584"/><stop offset="40%" stop-color="#1D4ED8"/><stop offset="75%" stop-color="#2563EB"/><stop offset="100%" stop-color="#00D2FE"/></linearGradient></defs><g transform="translate(160,160) scale(0.04241491363092184,-0.04241491363092184) translate(-5153.5,23.5)" fill="url(#heluoCbGrad)"><path d="m3441 2750 c102 -64 184 -104 339 -165 183 -73 304 -108 500 -144 215 -41 361 -54 600 -54 312 1 562 35 1000 138 262 61 353 77 486 82 220 10 346 -26 531 -151 129 -87 153 -96 251 -96 125 0 279 40 579 151 103 38 185 17 259 -63 62 -67 85 -127 91 -233 5 -95 -14 -245 -43 -332 -25 -76 -109 -243 -153 -305 -41 -56 -41 -56 -113 -68 -349 -55 -696 -215 -1001 -463 -56 -45 -156 -127 -222 -182 -296 -247 -626 -406 -986 -474 -219 -42 -669 -70 -669 -42 0 5 37 24 82 41 121 47 265 122 335 175 78 58 187 176 232 249 157 260 147 604 -23 835 -136 183 -333 278 -656 316 -283 34 -489 79 -690 152 -157 57 -246 101 -384 193 -162 107 -292 240 -387 395 -60 99 -55 105 42 45z m864 -895 c126 -41 297 -76 500 -104 166 -24 249 -48 330 -96 148 -89 238 -228 260 -400 17 -136 -51 -313 -162 -424 -88 -87 -187 -135 -399 -196 -206 -58 -541 -176 -611 -214 -10 -6 -72 -35 -138 -66 -191 -89 -457 -252 -557 -342 -30 -26 -87 -75 -127 -108 -61 -51 -129 -125 -268 -296 -34 -41 -170 -280 -194 -341 -34 -86 -70 -207 -91 -303 -24 -113 -35 -390 -19 -490 44 -276 91 -408 229 -639 58 -95 89 -133 222 -267 85 -86 178 -175 205 -198 65 -56 41 -49 -140 39 -246 120 -477 305 -696 560 -71 82 -108 137 -191 280 -114 196 -167 325 -228 555 -168 629 -59 1290 303 1835 304 458 820 880 1392 1138 125 57 251 110 265 111 3 0 55 -15 115 -34z m-629 -2116 c-76 -161 -95 -231 -110 -409 -13 -158 -6 -256 29 -387 36 -138 78 -230 158 -350 130 -195 301 -345 517 -453 138 -69 177 -84 335 -125 140 -36 256 -49 430 -48 189 1 272 11 460 59 293 74 485 166 770 370 121 87 244 204 382 364 64 75 207 301 264 418 33 67 62 122 66 122 20 0 -32 -303 -82 -473 -27 -96 -117 -309 -169 -401 -196 -350 -497 -666 -836 -877 -330 -205 -724 -331 -1074 -346 -402 -16 -798 87 -1093 284 -196 131 -268 196 -376 339 -150 197 -195 291 -254 524 -25 96 -27 122 -27 300 0 148 4 212 17 266 19 80 76 249 111 327 22 50 142 250 176 294 30 39 184 206 226 246 50 46 138 107 142 98 1 -4 -26 -68 -62 -142z"/></g><path class="brand-eye" d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z"/></svg><span class="brand-name">河洛</span></span>`;
+  const badgeText = success ? '企业统一认证已完成' : '企业统一认证未完成';
+  const instruction = next ?? (success ? '身份已核验，请关闭此页面，返回小原办公继续工作。' : '回到小原办公后重新尝试登录。');
   // Only a dedicated login window may close itself. The same page can also be
   // the tab the person is working in (the popup fallback navigates this tab),
   // so closing is opt-in by name, and a blocked close always leaves the manual
@@ -102,7 +113,7 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>河洛 · ${title}</title>
+  <title>小原办公 · ${title}</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -148,10 +159,8 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--dsw-alias-border-l2);
     }
-    .brand-badge { display: inline-flex; align-items: center; gap: 8px; }
-    .brand-emblem { width: 22px; height: 22px; display: block; flex: none; }
-    .brand-eye { fill: var(--dsw-alias-bg-layer-1); }
-    .brand-name { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--dsw-alias-label-primary); }
+    .brand-name { font-size: 18px; font-weight: 750; color: var(--dsw-alias-label-primary); white-space: nowrap; }
+    .brand-name small { font-size: .65em; color: var(--dsw-alias-label-secondary); margin-inline-start: .2em; }
     .top {
       display: flex; align-items: center; gap: 12px;
     }
@@ -188,13 +197,13 @@ function sendHtml(res, status, title, body, { closeable = false, next } = {}) {
 </head>
 <body>
   <main>
-    <div class="brand-bar">${brandMark}<span class="pill">${badgeText}</span></div>
+    <div class="brand-bar"><span class="brand-name">小原<small>办公</small></span><span class="pill">${badgeText}</span></div>
     <div class="top">
       <div class="status${success ? '' : ' error'}" aria-hidden="true"><svg viewBox="0 0 24 24">${symbol}</svg></div>
       <h1>${title}</h1>
     </div>
     <p>${body}</p>
-    <div class="next"><strong>返回河洛工作台</strong><p>${instruction}</p>${closeMarkup}</div>
+    <div class="next"><strong>返回小原办公</strong><p>${instruction}</p>${closeMarkup}</div>
   </main>${closeScript}
 </body>
 </html>`);
@@ -510,7 +519,24 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
           try {
             const body = await readJsonBody(req);
-            const result = await service.updateModelOptions(body?.options ?? {});
+            if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            const { options, defaultModelId: requestedDefault, attemptId } = body;
+            if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            const defaultModelId = typeof requestedDefault === 'string' ? requestedDefault.trim() : undefined;
+            if (requestedDefault !== undefined && !defaultModelId) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            if (attemptId !== undefined && (!isModelPreferenceAttemptId(attemptId) || !defaultModelId || options !== undefined)) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            const nextOptions = options ?? (defaultModelId === undefined ? {} : undefined);
+            const extra = defaultModelId !== undefined
+              ? { defaultModelId, ...(attemptId === undefined ? {} : { attemptId }) } : undefined;
+            const result = await service.updateModelOptions(nextOptions, extra);
             return sendJson(res, 200, { ...result, view: service.getView() });
           } catch (error) {
             return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error));
@@ -531,6 +557,27 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           }
         }
         return methodNotAllowed(res, 'POST');
+      }
+
+      if (url.pathname === '/api/forge-iam/models/preference' || url.pathname === '/api/forge-iam/models/preference/check') {
+        const checking = url.pathname.endsWith('/check');
+        try {
+          if (!checking && req.method === 'GET') return sendJson(res, 200, await service.readModelPreference());
+          if (req.method !== 'POST') return methodNotAllowed(res, checking ? 'POST' : 'GET, POST');
+          if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
+          const body = await readJsonBody(req);
+          if (checking && isModelPreferenceAttemptId(body?.attemptId)) {
+            return sendJson(res, 200, await service.checkModelPreference(body.attemptId));
+          }
+          const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
+          const expectedBinding = body?.expectedBinding;
+          if (!checking && isModelId(defaultModelId) && (expectedBinding === undefined || isModelPreferenceBinding(expectedBinding))) {
+            return sendJson(res, 200, service.issueModelPreference(defaultModelId, expectedBinding));
+          }
+          return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+        } catch (error) {
+          return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error));
+        }
       }
 
       if (url.pathname === '/api/forge-iam/ext-credentials') {
@@ -591,7 +638,12 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
             const body = await readJsonBody(req);
             const key = typeof body?.key === 'string' ? body.key.trim() : '';
             if (!key) return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
-            const view = await service.saveGatewayCredential({ key, deviceLabel: body?.deviceLabel, ...(body?.baseURL !== undefined ? { baseURL: body.baseURL } : {}) });
+            const view = await service.saveGatewayCredential({
+              key, deviceLabel: body.deviceLabel,
+              ...(body.baseURL !== undefined ? { baseURL: body.baseURL } : {}),
+              ...(body.expectedPrincipal !== undefined ? { expectedPrincipal: body.expectedPrincipal } : {}),
+              ...(body.expectedSessionBinding !== undefined ? { expectedSessionBinding: body.expectedSessionBinding } : {}),
+            });
             return sendJson(res, 200, { view });
           } catch (error) {
             const status = ERROR_STATUS[error?.code] ?? 500;
