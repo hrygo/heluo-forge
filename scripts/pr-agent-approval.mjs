@@ -1,10 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isActiveLuoshenChangeRequest } from './pr-agent-change-request.mjs';
 import { hasIndependentApprovalGate } from './pr-agent-approval-policy.mjs';
-import { approvalThreadReason, isConfirmedThreadFailure, readReviewThreads, reviewJobName } from './pr-agent-review-context.mjs';
+import { approvalThreadReason, isConfirmedThreadFailure, readReviewThreads } from './pr-agent-review-context.mjs';
 import { isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, validId } from './pr-agent-github.mjs';
 
-const approvalJobName = '洛神批准判定 (ubuntu-x64)';
+export const approvalJobName = '洛神批准判定 (ubuntu-x64)';
 const approvalPrefix = '<!-- heluo-forge-pr-agent-approval:v1';
 const executionPrefix = '<!-- heluo-forge-pr-agent-approval-run:v1';
 const pendingDismissalMarker = '<!-- heluo-forge-pr-agent-approval-dismissal-pending:v1 -->';

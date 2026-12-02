@@ -9,6 +9,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { approvalReasonLabel } from '../scripts/pr-agent-approval-labels.mjs';
+import { approvalJobName } from '../scripts/pr-agent-approval.mjs';
+import { reviewJobName } from '../scripts/pr-agent-review-context.mjs';
 
 const runFile = promisify(execFile);
 const workflow = await readFile(new URL('../.github/workflows/pr-agent.yml', import.meta.url), 'utf8');
@@ -1525,8 +1527,10 @@ test('every approval reason code has a readable label', async () => {
 
 test('the workflow name and both check names say what the job does', () => {
   assert.match(workflow, /^name: 洛神 \(PR-Agent\)$/mu);
-  assert.match(workflow, /^    name: 洛神评审 \(ubuntu-x64\)$/mu);
-  assert.match(workflow, /^    name: 洛神批准判定 \(ubuntu-x64\)$/mu);
+  for (const jobName of [reviewJobName, approvalJobName]) {
+    assert.match(workflow, new RegExp(`^ {4}name: ${jobName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'mu'));
+  }
+  assert.notEqual(reviewJobName, approvalJobName);
 });
 
 test('the review job stays off until the repository variable enables it', () => {
