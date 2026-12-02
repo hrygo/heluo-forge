@@ -466,7 +466,8 @@ test('builder writes the employee package and a zip', (t) => {
   }
   assert.equal(existsSync(`${output}.zip`), true);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
-  assert.match(guide, /^# 河洛 · 安装说明$/mu);
+  assert.match(guide, /^# 小原安装说明$/mu);
+  assert.match(guide, /「小原」交付包/u);
   assert.match(guide, /install-macos\.command/u);
   assert.match(guide, /mounted=unknown/u);
   assert.match(guide, /有旧版本时先执行\s*$/mu, '安装流程必须说明异版本先卸载再安装');
@@ -482,6 +483,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(launcher, /--profile "\$\{HELUO_PROFILE:-auto\}" --install-host/u);
   const windows = readFileSync(join(output, 'installer', 'install-windows.cmd'), 'utf8');
   assert.match(windows, /\r\n/u, 'Windows launcher must use CRLF line endings');
+  assert.match(windows, /^echo \[heluo\] 小原企业插件安装程序\r?$/mu);
   assert.match(windows, /where node/u);
   assert.match(windows, /--profile "%HELUO_PROFILE%" --install-host/u);
   assert.match(windows, /heluo-enterprise-install\.log/u);

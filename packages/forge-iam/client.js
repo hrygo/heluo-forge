@@ -1431,8 +1431,7 @@ window.__ModuleLoader__.load({
         viewBox: '0 0 320 320',
         width: size,
         height: size,
-        role: 'img',
-        'aria-label': '河洛苍螭徽标',
+        'aria-hidden': 'true',
       },
         h('defs', null,
           h('linearGradient', { id: 'heluoOnboardingGrad', x1: '15%', y1: '90%', x2: '85%', y2: '10%' },
@@ -1867,7 +1866,7 @@ window.__ModuleLoader__.load({
     }
 
     const CREDENTIAL_SAVE_TIMEOUT_MS = 60000;
-    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启河洛后核查当前状态。';
+    const CREDENTIAL_SAVE_UNKNOWN_NOTICE = '保存结果未确认，服务端可能已处理完成。请勿重复操作，关闭并重启小原后核查当前状态。';
     // A single in-page barrier covers both entry points. An unknown outcome has
     // no safe local resolution; a view refresh cannot attribute a write.
     const credentialWrite = { state: 'idle', listeners: new Set() };
@@ -5463,8 +5462,8 @@ window.__ModuleLoader__.load({
       notice: '网关地址配置已变化。请核对网关地址并重新录入个人访问凭证。',
     };
     const FIRST_WIN_PROMPTS = Object.freeze([
-      { id: 'dev', tag: '研发', text: '梳理当前仓库结构与最近待办，先分析修改影响范围' },
-      { id: 'office', tag: '办公', text: '汇总本周重要邮件与待办清单，附上原文依据' },
+      { id: 'notice', tag: '写通知', text: '把这句话改成一则简短的工作通知：明天下午三点开项目例会，请带上本周进展。' },
+      { id: 'action-items', tag: '整理待办', text: '从这段记录提取待办、负责人和期限：小李周三前汇总测试结果，小王周五前更新发布清单。' },
     ]);
 
     function onboardingPresetBaseURL(view) {
@@ -5573,7 +5572,7 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '全程经企业统一认证安全完成，河洛不接触、不保存你的企业账号密码。'),
+            h('span', null, '全程经企业统一认证安全完成，小原不接触、不保存你的企业账号密码。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
@@ -6347,7 +6346,9 @@ window.__ModuleLoader__.load({
         ? '暂时无法确认本次保存，请先核查当前状态。'
         : gatewayUi.configured
         ? (sessionReady
-          ? '个人访问凭证已保存。确认首选企业模型后，可在新对话的模型选择器中使用。'
+          ? (onboardingComplete
+            ? '首选企业模型已就绪。在新对话中选择企业模型，再粘贴任务示例。'
+            : '个人访问凭证已保存。确认首选企业模型后，可在新对话的模型选择器中使用。')
           : '个人访问凭证已保存。请前往“设置 → 企业账号”登录后继续。')
         : gatewayUi.unconfigured
           ? '个人访问凭证尚未保存，模型暂不可用。可稍后前往“设置 → 企业账号”登录并启用 AI 服务。'
@@ -6372,7 +6373,7 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: onboardingComplete ? '开始使用河洛' : canSetupModel ? null : '完成',
+          primary: onboardingComplete ? '开始使用小原' : canSetupModel ? null : '完成',
           onPrimary: onboardingComplete ? finish : () => close('skipped'),
         },
       ];
@@ -6402,7 +6403,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'fiam-onboarding-header' },
             h('div', { className: 'fiam-onboarding-brand' },
               h(HeluoEmblemIcon, { size: 20 }),
-              h('span', null, '欢迎来到河洛'),
+              h('span', null, '你好，我是小原，你的 AI 助手。'),
             ),
             h('span', { className: 'fiam-badge fiam-badge-authenticating' }, `步骤 ${state.step + 1} / 3`),
           ),

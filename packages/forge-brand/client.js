@@ -2,9 +2,9 @@
  * `@heluo/forge-brand` — Browser 单文件客户端插件（CORP-DSH-DESIGN-006）。
  *
  * 做两件事：
- *   1. 品牌位：把侧栏品牌标、品牌名与首页品牌位三个 single 槽占成河洛苍螭与「河洛」。
+ *   1. 品牌位：把侧栏品牌标、品牌名与首页品牌位三个 single 槽占成河洛苍螭与「小原」。
  *      走宿主的正式插槽（`ctx.slots`），不扫描、不改写宿主组件渲染出来的节点。
- *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到河洛身份上，卸载时原样还原。
+ *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
  */
@@ -18,8 +18,8 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = '@heluo/forge-brand';
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
-    const PRODUCT_TITLE = '河洛';
-    const PRODUCT_SHORT = '河洛';
+    const PRODUCT_TITLE = '小原';
+    const PRODUCT_SHORT = '小原';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
 
     // 苍螭主标：路径、变换与眼隙取自随包 icon.svg（品牌源 primary/symbol-color.svg）。
@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
       );
 
     /**
-     * 河洛清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
+     * 小原清单。`start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：浏览器只能按绝对地址
      * 解析 data: 清单里的相对引用，解析成绝对地址后，从任何路由安装都从应用根启动，与宿主清单一致；
      * 拿不到应用根时省略这两项，浏览器取当前页面。
      */
@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    /** 一类链接接成什么：图标类接苍螭 Favicon，manifest 接河洛清单。 */
+    /** 一类链接接成什么：图标类接苍螭 Favicon，manifest 接小原清单。 */
     function linkTakeover(kind, appRoot = null) {
       if (kind === 'manifest') return { href: manifestDataUri(appRoot) };
       return { href: FAVICON_DATA_URI, type: 'image/svg+xml' };
@@ -163,7 +163,7 @@ window.__ModuleLoader__.load({
     const appRootByDocument = new WeakMap();
 
     /**
-     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向河洛清单的
+     * 宿主清单链接相对文档解析后所在的目录。应用根跟着宿主清单的地址走：链接已被接管（指向小原清单的
      * `data:` 地址）时沿用接管那一刻算出的值，链接换成别的地址时重算，地址失效时作废。
      * 文档没有地址或链接地址无法解析时为 null。
      */
@@ -185,7 +185,7 @@ window.__ModuleLoader__.load({
       return root;
     }
 
-    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「河洛」。 */
+    /** 承载安装身份的 `meta`：iOS 主屏标题与应用名，接成「小原」。 */
     const APP_TITLE_METAS = Object.freeze(['apple-mobile-web-app-title', 'application-name']);
     const metaTakeover = (name) => (APP_TITLE_METAS.includes(String(name ?? '').toLowerCase()) ? PRODUCT_SHORT : null);
 
@@ -233,7 +233,7 @@ window.__ModuleLoader__.load({
       for (const link of [...head.querySelectorAll('link')]) {
         const kind = linkKind(link.getAttribute?.('rel'));
         if (kind === null) continue;
-        // 应用根要在改写链接之前读：改写之后链接指向的已是河洛清单。
+        // 应用根要在改写链接之前读：改写之后链接指向的已是小原清单。
         const takeover = linkTakeover(kind, kind === 'manifest' ? appRootOf(doc, link) : null);
         if (kind === 'icon') iconTaken = true;
         // 宿主动了已接管链接的任一属性（href 或图标的 type）都要重新同步。
@@ -256,7 +256,7 @@ window.__ModuleLoader__.load({
         meta.setAttribute?.(BRANDED_ATTR, '1');
       }
       if (iconTaken || typeof doc.createElement !== 'function') return;
-      // 宿主没有图标链接时补一条，标签页与快捷方式才有河洛图标。
+      // 宿主没有图标链接时补一条，标签页与快捷方式才有苍螭图标。
       const link = doc.createElement('link');
       link.setAttribute('rel', 'icon');
       link.setAttribute('type', 'image/svg+xml');
@@ -408,7 +408,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 每个位都经 `slots.inject` 等宿主声明该槽之后再注册。侧栏两个位成对注册：生成器效果是事务安装，
-     * 一个占不上就两个都不占，侧栏不会出现一半河洛一半上游。某一位冲突只影响它自己。
+     * 一个占不上就两个都不占，侧栏不会出现一半小原一半上游。某一位冲突只影响它自己。
      */
     function registerBrandSeats(slots) {
       const seats = [

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>河洛</title>
+<title>小原</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -70,10 +70,6 @@
   .emblem-eye { fill: var(--eye); }
   .mark {
     font-size: 28px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink);
-  }
-  .mark small {
-    display: block; margin-top: 4px; font-size: 12px; font-weight: 500;
-    letter-spacing: 0.16em; color: var(--muted);
   }
   h1 { margin-top: 26px; font-size: 20px; font-weight: 600; color: var(--ink); }
   p { margin-top: 10px; color: var(--muted); }
@@ -181,22 +177,22 @@
         </g>
         <path class="emblem-eye" d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z"/>
       </svg>
-      <div class="mark">河洛<small>智能个人助理 × 企业级智能研发</small></div>
+      <div class="mark">小原</div>
     </div>
-    <h1 id="title">正在为你准备河洛工作台</h1>
+    <h1 id="title">正在准备小原</h1>
     <p id="detail">正在同步企业能力与安全环境，片刻即好。</p>
-    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动河洛工作台" hidden>
+    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动小原" hidden>
       <div class="shimmer-bar"></div>
     </div>
     <div class="progress" id="progress">
       <div class="progress-step is-active" data-step="1" data-num="01"><strong>01</strong>准备本地环境</div>
       <div class="progress-step" data-step="2" data-num="02"><strong>02</strong>装配企业能力</div>
-      <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动河洛工作台</div>
+      <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动小原</div>
     </div>
     <span class="code" id="code" hidden></span>
     <ol class="steps" id="steps" hidden>
       <li id="step-network">确认本机已接入企业网络（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
-      <li id="step-tray">点击下方重试按钮，或在系统托盘中的河洛图标菜单选择重试</li>
+      <li id="step-tray">点击下方重试按钮，或在系统托盘中的小原图标菜单选择重试</li>
       <li id="step-support">仍然失败时，可点击「复制诊断信息」并将错误码与日志文件提供给管理员</li>
     </ol>
     <dl class="facts" id="facts" hidden>
@@ -250,9 +246,9 @@
   if (activeStep) applyStep(activeStep);
 
   function trayLocationHint(p) {
-    if (p === 'darwin') return '点击下方按钮直接重试，或点击屏幕右上角菜单栏中的河洛图标选择重试';
-    if (p === 'win32') return '点击下方按钮直接重试，或点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的河洛图标选择重试';
-    return '点击下方按钮直接重试，或点击系统托盘中的河洛图标选择重试';
+    if (p === 'darwin') return '点击下方按钮直接重试，或点击屏幕右上角菜单栏中的小原图标选择重试';
+    if (p === 'win32') return '点击下方按钮直接重试，或点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原图标选择重试';
+    return '点击下方按钮直接重试，或点击系统托盘中的小原图标选择重试';
   }
 
   // One line of the account: shown only when the shell sent it, and only ever as text.
@@ -280,12 +276,12 @@
   } else if (state === 'starting') {
     progress.hidden = true;
     shimmer.hidden = false;
-    title.textContent = '正在启动河洛工作台';
+    title.textContent = '正在启动小原';
     detail.textContent = '正在进入安全工作空间，片刻即好。';
   } else if (state === 'failed') {
     progress.hidden = true;
     shimmer.hidden = true;
-    title.textContent = '工作台环境暂未就绪';
+    title.textContent = '小原暂未就绪';
     detail.textContent = '请按下方提示处理。';
 
     const code = query.get('code') ?? '';
@@ -330,7 +326,7 @@
       if (remedy) lines.push('处理：' + remedy);
       if (logPath) lines.push('日志：' + logPath);
       if (platform) lines.push('平台：' + platform);
-      const payload = lines.join('\n') || '河洛工作台诊断信息';
+      const payload = lines.join('\n') || '小原诊断信息';
       try {
         if (!window.navigator || !window.navigator.clipboard || typeof window.navigator.clipboard.writeText !== 'function') {
           throw new Error('clipboard unavailable');

@@ -254,12 +254,13 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     // Both Windows forms come from this one configuration: the installer and the zip of a build differ only in where the command line stops.
     compression: PLATFORM_OF_TARGET[target] === 'win' ? 'normal' : 'maximum',
     afterPack: afterPackPath,
-    extraMetadata: { version },
+    extraMetadata: { version, heluoDisplayName: identity.displayName },
     electronLanguages: [...ELECTRON_LANGUAGES],
     win: { icon: join(iconsDir, basename(WIN_ICON)), target: [{ target: 'nsis', arch: ['x64'] }] },
     nsis: {
       guid: identity.upgradeGuid,
       artifactName: `${identity.executableName}-\${version}-setup-\${arch}.\${ext}`,
+      shortcutName: identity.displayName,
       uninstallDisplayName: `${identity.displayName} \${version}`,
       oneClick: false,
       allowToChangeInstallationDirectory: true,
@@ -271,13 +272,17 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       // Enable blockmap differential updates for Windows NSIS (requires non-solid `normal` compression).
       differentialPackage: true,
     },
-    mac: { icon: join(iconsDir, basename(MAC_ICON)), target: macTargets.map((kind) => ({ target: kind, arch: [macArch] })) },
+    mac: {
+      icon: join(iconsDir, basename(MAC_ICON)),
+      target: macTargets.map((kind) => ({ target: kind, arch: [macArch] })),
+    },
     // Emit update metadata for macOS feed checking (unsigned app still prompts user replacement).
     dmg: { writeUpdateInfo: true },
     linux: {
       icon: join(dirname(iconsDir), LINUX_ICON),
       target: [{ target: 'deb', arch: [linuxArch] }],
       category: 'Development',
+      desktop: { entry: { Name: identity.displayName } },
       maintainer: ['Heluo Forge <heluo-forge', 'corp.example>'].join('@'),
     },
   };
