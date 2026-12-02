@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { once, on } from 'node:events';
 import { appendFile, link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -421,6 +422,50 @@ test('an invalid ID token yields its exact validation code without logging the t
   assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
   assert.equal(host.posts(), 1);
   assert.doesNotMatch(JSON.stringify(rows), /synthetic-private-id-token/);
+});
+
+// A refresh response may carry an ID token, and the mock clock sits at `start`:
+// an issuer "ahead" of the device is a device whose clock runs behind.
+function renewalIdTokens() {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keys = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1', kty: 'RSA', alg: 'RS256' }] };
+  const mint = ({ iat, exp }) => {
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'k1' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ iss: issuer, sub: original.subject, aud: config.clientId, iat, exp })).toString('base64url');
+    const signature = sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url');
+    return `${header}.${payload}.${signature}`;
+  };
+  return { keys, mint };
+}
+
+test('a refresh whose ID token is minted ahead of a slow device clock is still adopted', async (t) => {
+  const { keys, mint } = renewalIdTokens();
+  // The issuer is 180 s ahead of the device: only the issued-at window covers it.
+  const now = Math.floor(start / 1000);
+  const id_token = mint({ iat: now + 180, exp: now + 180 + 7200 });
+  const host = await startHost(t, { fetchJwks: () => Response.json(keys), fetchToken: () => Response.json({ ...rotated, id_token }) });
+  t.mock.timers.tick(900);
+  await until(() => host.iam.getView(), (view) => view.state === 'ready' && view.accessExpiresAt !== original.accessExpiresAt,
+    'refresh did not finish');
+  assert.equal(host.posts(), 1);
+});
+
+test('a refresh whose ID token is past the 60 s expiry grace is rejected and nothing is committed', async (t) => {
+  const { keys, mint } = renewalIdTokens();
+  // 120 s past expiry on the device clock: inside a widened 300 s grace, outside
+  // the 60 s one the refresh path keeps.
+  const now = Math.floor(start / 1000);
+  const id_token = mint({ iat: now - 7200 - 120, exp: now - 120 });
+  const host = await startHost(t, { fetchJwks: () => Response.json(keys), fetchToken: () => Response.json({ ...rotated, id_token }) });
+  t.mock.timers.tick(900);
+  const rows = await host.events((row) => row.event === 'refresh-failed');
+  const failure = rows.find((row) => row.event === 'refresh-failed');
+  assert.equal(failure.stage, 'validate-response');
+  assert.equal(failure.causeCode, 'IAM_ID_TOKEN_EXPIRED');
+  assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
+  assert.equal((await host.credentials.readRecord(GRANT_KEY)).payload.refreshOperation.state, 'pending');
+  assert.equal(host.posts(), 1);
+  assert.doesNotMatch(JSON.stringify(rows), /synthetic-rotated-access/);
 });
 
 test('only exact known ID token validation codes pass the diagnostic allowlist', () => {

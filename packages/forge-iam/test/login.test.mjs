@@ -359,6 +359,36 @@ test('an expired attempt rejects a callback without exchanging its code', async 
   assert.equal(service.getView().state, 'error');
 });
 
+// A terminal without time sync is a few minutes behind the issuer. The issuer
+// stamps `iat` with its own clock, so the callback must still accept the token:
+// the exchange, the signature and every claim already proved it genuine, and
+// this device being slow says nothing about the token. Tolerance is 300 s.
+test('a terminal clock a few minutes behind the issuer still completes sign-in', async (t) => {
+  const mock = await startMockOidc();
+  t.after(() => mock.close());
+  let clock = Date.now() - 180_000;
+  const service = createIamService(configFor(mock), { credentials: new MemoryCredentials(), now: () => clock });
+  const { location } = await authorize(service);
+  const view = await service.handleCallback(location);
+  assert.equal(view.state, 'ready');
+  assert.equal(view.principal, 'E1001');
+});
+
+test('a terminal clock beyond the tolerance fails sign-in with the clock code and keeps the cause', async (t) => {
+  const mock = await startMockOidc();
+  t.after(() => mock.close());
+  let clock = Date.now() - 420_000;
+  const credentials = new MemoryCredentials();
+  const service = createIamService(configFor(mock), { credentials, now: () => clock });
+  const { location } = await authorize(service);
+  await assert.rejects(service.handleCallback(location), { code: 'IAM_ID_TOKEN_ISSUED_AT' });
+  // The view keeps the exact cause so the panel can tell a clock problem from a
+  // server one, and no grant was stored.
+  assert.equal(service.getView().state, 'error');
+  assert.equal(service.getView().error, 'IAM_ID_TOKEN_ISSUED_AT');
+  assert.equal(await credentials.readRecord('heluo-iam/session'), undefined);
+});
+
 test('an attempt that expires during token exchange cannot persist a late grant', async (t) => {
   const mock = await startMockOidc();
   t.after(() => mock.close());

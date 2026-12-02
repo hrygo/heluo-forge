@@ -11,7 +11,7 @@ import {
 } from './client-auth.mjs';
 import { IamError } from './errors.mjs';
 import { parseHttpUrl, parseRedirectUri } from './http-url.mjs';
-import { addSeconds, grantIdentity, ID_TOKEN_CLOCK_SKEW_SECONDS, safeMessage } from './service-helpers.mjs';
+import { addSeconds, grantIdentity, ID_TOKEN_CLOCK_SKEW_SECONDS, ID_TOKEN_ISSUED_AT_SKEW_SECONDS, safeMessage } from './service-helpers.mjs';
 
 const METADATA_TTL_MS = 5 * 60 * 1000;
 const JWKS_TTL_MS = 5 * 60 * 1000;
@@ -137,6 +137,7 @@ export function createServiceGrant(env) {
       clientId,
       accessToken,
       skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS,
+      issuedAtSkewSeconds: ID_TOKEN_ISSUED_AT_SKEW_SECONDS,
       now: now(),
       ...(nonce === undefined ? {} : { nonce }),
     };

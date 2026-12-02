@@ -41,6 +41,8 @@ export const SAFE_MESSAGES = Object.freeze({
   IAM_REVOCATION_UNKNOWN: 'IAM local session ended but token revocation is unconfirmed',
   IAM_ID_TOKEN_NONCE: 'IAM ID token nonce does not match',
   IAM_ID_TOKEN_EXPIRED: 'IAM ID token is expired',
+  IAM_ID_TOKEN_ISSUED_AT: 'IAM ID token was issued outside this device clock\'s tolerance',
+  IAM_ID_TOKEN_NOT_BEFORE: 'IAM ID token is not valid yet for this device clock',
   IAM_REFRESH_TOKEN_MISSING: 'IAM token response has no refresh token',
   IAM_REFRESH_SUBJECT_MISMATCH: 'IAM refresh response changed the subject',
 });
@@ -55,9 +57,25 @@ export function nowIso(now) {
   return new Date(now).toISOString();
 }
 
-// ID tokens are minted by another clock; both the verification path and the
-// callback path must tolerate the same skew.
+// ID tokens are minted by another clock, and both verification paths (the
+// sign-in callback and the refresh) read the same two windows.
+//
+// `iat` may lie up to 300 s in the local future. The enterprise issuer's
+// recorded tokens grant a slow client that window (`nbf` is 300 s before
+// `iat`), so under that rule a device without time sync that runs minutes
+// behind still signs in; an issuer that does not back-date `nbf` still fails
+// such a device on `nbf`. This is the only direction that is wider than
+// before: signature, `nonce` and PKCE are untouched on the sign-in path, and
+// a refresh response reaches this process only as the answer to its own
+// authenticated request.
+//
+// Everything else keeps the 60 s skew. `nbf` is the issuer's own "not before"
+// and is not accepted any earlier; expiry is not accepted any longer, which a
+// device that runs behind never needs and a refresh response, carrying no
+// nonce, could not justify. A clock that is far off is still rejected and
+// surfaces as one of the clock codes.
 export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
+export const ID_TOKEN_ISSUED_AT_SKEW_SECONDS = 300;
 
 // One refresh may take this long before it must be treated as unknown; the same
 // bound applies where a pending marker's deadline is computed and where a

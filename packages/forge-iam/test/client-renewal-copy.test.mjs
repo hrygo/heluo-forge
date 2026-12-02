@@ -42,3 +42,21 @@ test('the account card renders the renewal notice it receives', () => {
   assert.ok((body.match(/renewalNotice/g) ?? []).length >= 2,
     'renewalNotice is received but never rendered');
 });
+
+// An ID token rejected for its time claims is most often a device clock that is
+// off, but a token with a missing `iat` or `exp`, or a malformed `iat` / `nbf` /
+// `exp`, fails with the same codes. The account page renders
+// `errorNotice(view.error)` for a failed session, so the sentence must offer
+// the clock as the first check and say where to turn when it was not the
+// cause, rather than state the diagnosis.
+test('clock-related ID token codes offer the device clock as the first check, not as a verdict', () => {
+  const table = /const ERROR_NOTICE = Object\.freeze\(Object\.assign\(Object\.create\(null\), (\{[\s\S]*?\n    \})\)\);/u.exec(clientSource);
+  assert.ok(table, 'ERROR_NOTICE must be a literal table');
+  const notice = Function(`return (${table[1]})`)();
+  for (const code of ['IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE', 'IAM_ID_TOKEN_EXPIRED']) {
+    assert.equal(typeof notice[code], 'string', `${code} must have a notice`);
+    assert.match(notice[code], /常见原因是本机系统时间与企业认证服务器偏差过大/u, `${code} must present the clock as a common cause`);
+    assert.match(notice[code], /请先校准系统时间与时区后重新登录/u, `${code} must say what to try first`);
+    assert.match(notice[code], /仍失败请联系管理员/u, `${code} must say where to turn when the clock was not the cause`);
+  }
+});
