@@ -925,7 +925,10 @@ test('工具：推送正文读的是命名分支，不是当前检出的 HEAD', 
   const mergeArgs = runner.calls.find((call) => call.args[0] === 'merge-base').args;
   const listArgs = runner.calls.find((call) => call.args[0] === 'rev-list').args;
   assert.ok(mergeArgs.includes('origin/feat/other'), '基线优先取远端同名分支');
-  assert.ok(listArgs.includes(`${SHA}..refs/heads/feat/other`), '提交范围必须落在要推送的分支上');
+  // 先由命名分支解析出提交，再用这个提交做范围读取：既不是 HEAD，也不再依赖会移动的引用。
+  const resolvedArgs = runner.calls.find((call) => call.args[0] === 'rev-parse').args;
+  assert.ok(resolvedArgs.includes('refs/heads/feat/other'), '目标提交由命名分支解析');
+  assert.ok(listArgs.includes(`${SHA}..${SHA}`), '提交范围必须落在解析出的那个提交上');
   assert.equal(listArgs.some((argument) => argument.includes('HEAD')), false, '不能再用 HEAD 冒充目标分支');
 });
 
@@ -1043,7 +1046,7 @@ test('适配器：远端一个基线都没有时读该分支全部历史，而�
   const range = await adapter.readRange({ remote: 'origin', branch: 'feat/other' });
   assert.deepEqual(range.commits, []);
   const listed = runner.calls.filter((call) => call.args[0] === 'rev-list').map((call) => call.args);
-  assert.deepEqual(listed, [['rev-list', '--reverse', 'refs/heads/feat/other']], '没有可比基线时读全部历史，不带 -n 上限');
+  assert.deepEqual(listed, [['rev-list', '--reverse', SHA]], '没有可比基线时读该提交的全部历史，不带 -n 上限');
 });
 
 test('适配器：提交列表被截断即拒绝，不把残缺列表当完整证据', async () => {
@@ -1101,4 +1104,86 @@ test('工具：宿主 callId 透传到门禁，缺省时才用合成 id（复用
   assert.equal(typeof synthetic, 'string');
   assert.notEqual(synthetic, '', '没有宿主 callId 时仍要有可审计的调用标识');
   assert.notEqual(synthetic, 'call-host-13', '缺省时不能沿用上一次的 id');
+});
+
+test('适配器：合并提交按各父提交读取差异，并标记覆盖方式（issue #405）', async () => {
+  const MERGE = 'c'.repeat(40);
+  const P1 = 'd'.repeat(40);
+  const P2 = 'e'.repeat(40);
+  const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+  const runner = fakeRunner(({ args }) => {
+    if (args[0] === 'rev-parse') return ok(`${MERGE}\n`);
+    if (args[0] === 'merge-base') return ok(`${P1}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) return ok(`${MERGE} ${P1} ${P2}\n`);
+    if (args[0] === 'rev-list') return ok(`${MERGE}\n`);
+    if (args[0] === 'show') return ok('merge the two sides\n');
+    if (args[0] === 'diff') return ok(`+diff against ${args[args.length - 2]}\n`);
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  const range = await adapter.readRange({ remote: 'origin', branch: 'feat/merge' });
+  assert.equal(range.commits.length, 1);
+  assert.deepEqual([...range.commits[0].parents], [P1, P2]);
+  assert.equal(range.commits[0].diffCoverage, 'per-parent');
+  assert.match(range.commits[0].diff, new RegExp(`against ${P1}`, 'u'));
+  assert.match(range.commits[0].diff, new RegExp(`against ${P2}`, 'u'));
+  assert.equal(range.complete, true);
+  const diffs = runner.calls.filter((call) => call.args[0] === 'diff').map((call) => call.args);
+  assert.equal(diffs.length, 2, '每个父提交各一条差异读取');
+});
+
+test('适配器：写前读取超出总预算即拒绝，并给出可判定的证据状态（issue #405）', async () => {
+  const SHA2 = 'f'.repeat(40);
+  const runner = fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse' || args[0] === 'merge-base') return ok(`${SHA2}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) return ok(`${SHA2}\n`);
+    if (args[0] === 'rev-list') return ok(`${SHA2}\n`);
+    if (args[0] === 'show') return ok(`${'x'.repeat(200)}\n`);
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  await assert.rejects(
+    () => adapter.readRange({ remote: 'origin', branch: 'feat/big', budgetBytes: 64 }),
+    (error) => error.detail?.budgetExhausted === true && error.detail?.budgetBytes === 64,
+  );
+});
+
+test('适配器：读取期间分支移动时拒绝，不把两份对象混作同一证据（issue #405）', async () => {
+  const FIRST = '1'.repeat(40);
+  const MOVED = '2'.repeat(40);
+  let lookups = 0;
+  const runner = fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse') {
+      lookups += 1;
+      return ok(`${lookups === 1 ? FIRST : MOVED}\n`);
+    }
+    if (args[0] === 'merge-base') return ok(`${FIRST}\n`);
+    if (args[0] === 'rev-list' && args.includes('--parents')) return ok(`${FIRST}\n`);
+    if (args[0] === 'rev-list') return ok(`${FIRST}\n`);
+    if (args[0] === 'show') return ok('body\n\u0000+diff\n');
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  await assert.rejects(
+    () => adapter.readRange({ remote: 'origin', branch: 'feat/moving' }),
+    (error) => error.detail?.incomplete === true,
+  );
+});
+
+test('适配器：没有可比基线时显式标注 baseline=none（issue #405）', async () => {
+  const SHA3 = '3'.repeat(40);
+  const runner = fakeRunner(({ args }) => {
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', durationMs: 1, timedOut: false, truncated: false });
+    if (args[0] === 'rev-parse') return ok(`${SHA3}\n`);
+    if (args[0] === 'merge-base') return { exitCode: 1, stdout: '', stderr: 'no base', durationMs: 1, timedOut: false, truncated: false };
+    if (args[0] === 'rev-list') return ok('');
+    return ok('');
+  });
+  const adapter = createGiteeGitAdapter({ runner, cwd: '/tmp/offline-repo' });
+  const range = await adapter.readRange({ remote: 'origin', branch: 'feat/first' });
+  assert.equal(range.baseline, 'none');
+  assert.equal(range.complete, true);
+  assert.equal(range.sha, SHA3);
 });

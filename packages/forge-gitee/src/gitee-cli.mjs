@@ -640,6 +640,12 @@ export function createGiteeRunner({
   const overrides = normalizeEnv(env);
   const source = { ...process.env, ...overrides };
   const childEnv = buildChildEnv(source, authNames);
+  // 本地 git 读取不跟远端说话，也就不需要凭据：只给运行态白名单，凭据变量一律不进
+  // 它的子进程环境（issue #405：按调用面定义各自必需的执行环境）。
+  const gitChildEnv = buildChildEnv(source, []);
+  // `GITEE_TOKEN` 也在运行态白名单里（gitee CLI 需要它），所以本地 git 还要把点名的
+  // 凭据变量显式剔掉，不能只靠"不追加 authEnv"。
+  for (const name of authNames) delete gitChildEnv[name];
   const tokens = authNames.map((name) => asText(source[name])).filter((value) => value !== null);
   const detectEnv = env === null || env === undefined ? { ...process.env } : overrides;
 
@@ -673,7 +679,7 @@ export function createGiteeRunner({
   }
 
   /** 两个命令面共用的执行体：唯一调子进程的地方、有界、出口统一脱敏。 */
-  async function execute(bin, args, { cwd, extraEnv } = {}) {
+  async function execute(bin, args, { cwd, extraEnv, withAuth = true } = {}) {
     let resolvedEnv = {};
     const extraTokens = [];
     if (typeof resolveChildEnv === 'function') {
@@ -691,7 +697,8 @@ export function createGiteeRunner({
         throw new GiteeCliError(message, { code, reason: code, status: 'denied' });
       }
       if (resolved !== null && typeof resolved === 'object') {
-        const allowedKeys = new Set([...ENV_ALLOWLIST, ...authNames]);
+        // 托管注入也要按调用面裁剪：本地 git 只接受运行态白名单键。
+        const allowedKeys = new Set(withAuth ? [...ENV_ALLOWLIST, ...authNames] : [...ENV_ALLOWLIST]);
         for (const [key, rawVal] of Object.entries(resolved)) {
           if (!allowedKeys.has(key)) continue;
           const val = asText(rawVal);
@@ -706,7 +713,7 @@ export function createGiteeRunner({
     }
 
     const effectiveEnv = {
-      ...childEnv,
+      ...(withAuth ? childEnv : gitChildEnv),
       ...(extraEnv ?? {}),
       // 托管令牌最后合并：调用点给的覆盖不得静默顶掉与 owner 绑定的 hosted 值。
       // 纯防御性排序 —— 当前 `extraEnv` 只有 `GIT_TERMINAL_PROMPT`，与 resolvedEnv 不相交；
@@ -773,7 +780,7 @@ export function createGiteeRunner({
   async function runGit(invocation) {
     const { args, cwd } = normalizeGitInvocation(invocation);
     assertCredentialsOpen();
-    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES });
+    return execute(gitBin, args, { cwd: cwd ?? workdir, extraEnv: GIT_ENV_OVERRIDES, withAuth: false });
   }
 
   function describe() {
