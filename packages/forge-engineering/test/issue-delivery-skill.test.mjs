@@ -67,10 +67,12 @@ test('AC-1 注册后可枚举：provider 只有一个，摘要带取名/用途/�
   const [summary] = list;
   assert.equal(summary.name, 'enterprise-issue-delivery');
   assert.equal(summary.provider, `${SKILL_PREFIX}-clauses`);
-  assert.equal(summary.invocation.modelInvocable, false, '模型不得自行进入企业交付流程');
-  assert.equal(summary.invocation.userInvocable, true, '只能由用户显式触发');
+  assert.equal(summary.invocation.modelInvocable, true, '模型可发现该入口；可见不等于授权');
+  assert.equal(summary.invocation.userInvocable, true, '用户仍可显式触发');
   assert.equal(typeof summary.description, 'string');
   assert.ok(summary.description.length > 0);
+  assert.match(summary.description, /issue-delivery/u, '摘要带显式指令关键词，模型才认得出该走这条流程');
+  assert.match(summary.whenToUse, /交接执行前需用户确认/u, '模型可见时，触发语必须同时写明交接前要用户确认');
   assert.equal(summary.content, undefined, '发现面不得展开正文');
   assert.ok(JSON.stringify(summary).length < 1200, '摘要有界：发现面不搬正文');
 
@@ -172,5 +174,5 @@ test('AC-2 注册不写任何东西：apply 期间没有文件变化也没有子
 
 test('AC-1 入口策略常量是冻结对象：运行期改不动', () => {
   assert.equal(Object.isFrozen(INVOCATION), true);
-  assert.deepEqual({ ...INVOCATION }, { modelInvocable: false, userInvocable: true });
+  assert.deepEqual({ ...INVOCATION }, { modelInvocable: true, userInvocable: true });
 });

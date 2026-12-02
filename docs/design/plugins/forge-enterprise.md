@@ -216,14 +216,14 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 > 归属说明：研发交付 Skill（`issue-delivery-skill.mjs`、`skills.mjs`、`skills/issue-delivery/`）及五类研发开关（`switches.mjs`）由独立研发预装包 [`@heluo/forge-engineering`（CORP-DSH-DESIGN-019）](forge-engineering.md) 承载；`@heluo/forge-enterprise` 底座包本身不包含任何研发代码、Skill 或开关导出。以下保留通用底座与研发包共用的宿主 Skill 契约及既有实测基线。
 
-宿主技能服务（`ctx.skills`）探针结论（`skills-registry-discovery-and-load`，rc.2 实测通过）：直接 `register` 路径可用；`registerProvider` 懒加载路径已验证 list→get 真实往返——`list()` 只给无正文摘要（`summaryCarriesBody === false`）、`get(name)` 按需返回正文、加载零写入、`modelInvocable: false` 保持。
+宿主技能服务（`ctx.skills`）探针结论（`skills-registry-discovery-and-load`，rc.2 实测通过）：直接 `register` 路径可用；`registerProvider` 懒加载路径已验证 list→get 真实往返——`list()` 只给无正文摘要（`summaryCarriesBody === false`）、`get(name)` 按需返回正文、加载零写入、`invocation` 权限字段原样传递（研发交付 Skill 的现行取值见下方「用户入口」规则）。
 
 **FIX-09 交付状态（2026-10-26）**：`assembleEnterpriseSkills(ctx, …)` 是交付 Skill 的单一受管入口——有 provider 入口时走 `registerEnterpriseSkillsViaProvider`（与探针验证同形的 list/get 懒加载），无 provider 入口时回落到直接 `register`（正文如实嵌入，不虚构宿主能力）；一次 `dispose()` 注销全部；无宿主 skills 服务即拒绝。`skills.test.mjs` 11 例覆盖 provider 往返（发现无正文/按需取正文/未知名返回空/注销）、回落路径、发现面无正文、动作前约束可见、零写入、无合规结论、预算拒绝。`constraintsFor(action)` 给出动作前可见性的调用点，由能力入口在真实动作前调用展示。**待验（不宣称已交付）**：provider 形状在 rc.3 的重验（本轮仅 rc.2 探针 + 离线单测）；真实企业条款来源（企业提供）；安装路径的实际调用（宿主装配完成后记账）。
 
 | 规则 | 要求 |
 |---|---|
 | 发现与描述 | 技能必须给出准确的 `name` / `description` / `whenToUse`；描述与正文一致，不用空泛标题占位 |
-| 用户入口 | 企业技能默认 `modelInvocable: false`、`userInvocable: true`：只有用户显式触发才承接，模型不能自动冒用企业流程入口 |
+| 用户入口 | 企业技能默认 `modelInvocable: false`、`userInvocable: true`：只有用户显式触发才承接。研发交付 Skill（`enterprise-issue-delivery`）是显式例外：`modelInvocable: true` 让模型能看到「该走技能」的入口，但加载不等于授权，起 run 前仍须用户明确执行意图 |
 | 加载不写 | 加载只读资源与正文，不产生写动作，也不在加载时创建 Issue、分支或提交 |
 | 条款适用性 | 条款索引标明适用系统与版本区间；两个系统/规范版本合成任务时**只加载适用条款**，其余按原因归档（版本不符、已过期、系统不符） |
 | 硬要求与建议 | `level: hard \| advice` 分开呈现；硬要求必须在该动作被执行前可见 |
@@ -250,7 +250,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 | 项 | 值 / 行为 |
 |---|---|
-| 候选字段 | `name: enterprise-issue-delivery`、`description`、`whenToUse`、`invocation { modelInvocable:false, userInvocable:true }`、`source: 'bundled'`、`rank: 600`（沿用宿主随包技能优先级；本仓库不 import 宿主包）、`provider: 'enterprise-clauses'`、`locator: { clause: 'issue-delivery' }` |
+| 候选字段 | `name: enterprise-issue-delivery`、`description`、`whenToUse`、`invocation { modelInvocable:true, userInvocable:true }`、`source: 'bundled'`、`rank: 600`（沿用宿主随包技能优先级；本仓库不 import 宿主包）、`provider: 'enterprise-clauses'`、`locator: { clause: 'issue-delivery' }` |
 | 资源定位 | `resourceBase: { kind: 'directory', path: <包内>/skills/issue-delivery }`（精确到正文所在目录，`references/*.md` 才解析得对）与 `path: <包内>/skills/issue-delivery/SKILL.md`；`list()` 结果**不含** `content`，正文只在 `get()` 时读一次文件 |
 | 取正文 | `get()` 同时接受 skill 名（`enterprise-issue-delivery`）、条款 id（`issue-delivery`）与宿主候选对象（`locator.clause` 优先、其次 `name`）；未命中返回 `undefined`，由宿主报「skill not found」，不伪造正文 |
 | 幂等装配 | 模块级 `WeakMap<ctx, Map<prefix, teardown>>`：同一 `ctx` + 同一 `prefix` 重复 `apply` 直接返回已有 teardown、**不再** `registerProvider`（宿主对重名 provider 抛 `a skill provider named "…" is already registered`）；不同 prefix 允许并存；teardown 先删表再 dispose，重复 dispose 不抛 |

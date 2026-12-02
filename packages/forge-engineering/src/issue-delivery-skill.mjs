@@ -2,7 +2,7 @@
  * 正式企业研发 Skill 的 Host 注册入口（r12 §4.1）。
  *
  * 只做一件事：把随包分发的 `skills/clauses.json` 与 `skills/issue-delivery/**` 通过宿主的
- * Skill 服务注册成**用户显式触发**的只读入口，并在 Context 销毁时撤销注册。
+ * Skill 服务注册成**可按需加载**的只读入口，并在 Context 销毁时撤销注册。
  *
  * 三条边界：
  * 1. **不伪装成业务服务**。本模块不导出工具、不启动 run、不调用任何企业 API；它只是把
@@ -28,8 +28,15 @@ export const SKILL_PREFIX = 'enterprise';
 /** 包内实体资源根：`packages/forge-engineering/skills/`（打包后仍在同一相对位置）。 */
 export const RESOURCE_BASE = fileURLToPath(new URL('../skills/', import.meta.url));
 
-/** 入口的可见策略：模型不得自行进入企业交付流程，只能由用户显式触发。 */
-export const INVOCATION = Object.freeze({ modelInvocable: false, userInvocable: true });
+/**
+ * 入口的可见策略：模型与用户都能发现并加载本 Skill，但**可见不等于授权**。
+ *
+ * 宿主的技能目录只决定「模型能否看到这份说明书」，不拦任何工具：`teamflow_start` 由 Teamflow
+ * 插件独立注册，把本 Skill 藏起来既不阻止模型起 run，又让模型拿不到「该走技能、不手动执行」
+ * 的提示。授权边界因此放在正文与工具层：SKILL.md 要求起 run 前先有用户的明确执行意图，
+ * 写动作仍由 `heluo-policy` 目录与用户决定。
+ */
+export const INVOCATION = Object.freeze({ modelInvocable: true, userInvocable: true });
 
 /**
  * 本流程依赖的系统名（与 `skills/clauses.json` 的 `appliesTo.system` 一一对应）。

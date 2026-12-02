@@ -293,7 +293,7 @@ async function activateInstalled(label, host) {
       `${label}-issue-delivery-skill-discoverable`,
       listed.length === 1
         && listed[0].name === 'enterprise-issue-delivery'
-        && listed[0].invocation?.modelInvocable === false
+        && listed[0].invocation?.modelInvocable === true
         && typeof skillBody?.content === 'string'
         && skillBody.content.includes('单 Issue 可信待验收交付'),
       { providers: [...skillProviders.keys()], listed: listed.map((entry) => ({ name: entry.name, invocation: entry.invocation })) },
