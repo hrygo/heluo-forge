@@ -66,7 +66,7 @@ verifyClientSecretSource?: (
 - verifier 在当前注入作用域检查具体 credentials、source、配置的 clientId/ref/method；记录读取再精确核对 issuer/clientId/method。只有同步字面 `true` 通过。凭据的来源证明独立于 IAM grant 单记录及网关联合写入能力。
 - binding 冻结且不交给来源修改。read 只捕获一次完整内存快照，缺失不查找第二来源；service 独立核对五字段类型、精确 binding、非空 revision/value，不 trim secret。
 - 当前凭据命名空间的 `iam-client-secret/<ref>` 保留给专用存储端口。通用 provider、离线记录读取和联合操作拒绝访问该域，枚举在解密前跳过。离线 CLI 的专用检查仅返回绑定与 revision 是否匹配。此边界约束凭据接口，文件保护仍依赖操作系统权限。
-- 加密记录沿用 `{ kind: 'grant', payload: { issuer, clientId, method, value } }` 的存储表示，已有预置记录和 revision 可继续使用。每次写入产生新加密信封。`revision` 取已认证信封的摘要。同步 `isCurrent` 确认当前存储可读，并按原快照核对当前行。密钥文件不可用、记录删除或重写时，快照失效。隔离 fixture 同样提供不可变快照和同步检查。
+- 管理员预置记录沿用 `{ kind: 'grant', payload: { issuer, clientId, method, value } }` 的存储表示，已有记录和 revision 可继续使用。随包初始化的记录在同一加密信封的 `payload.bootstrap` 中保存 Discovery 地址（显式端点模式为 `null`）、token 端点及可选撤销端点。每次写入产生新加密信封。`revision` 取已认证信封的摘要。同步 `isCurrent` 确认当前存储可读，并按原快照核对当前行。密钥文件不可用、记录删除或重写时，快照失效。隔离 fixture 同样提供不可变快照和同步检查。
 - service 保留原快照仅用于身份检查，另取私有字段副本用于请求与 pin；每个使用边界检查原数据仍匹配副本，不能让来源改写调用方的秘密或比较基准。
 - 运行期 secret 原值仅进入专用初始化和运维入口、加密记录的读写及必要 HTTP 操作。attempt、会话 grant、pending、view、诊断、错误、日志、argv 和公开制品均不携带原值。
 
@@ -78,9 +78,9 @@ verifyClientSecretSource?: (
 
 Discovery 模式的制包配置通过 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT` 提供独立批准的原值。文档的 `issuer` 和 `token_endpoint` 均须与批准值逐字相同，才能固定 issuer、规范化的有效 token 端点和 Discovery URL。显式端点模式从配置直接取得 issuer 与 token 端点。制包配置中若有 `HELUO_IAM_REVOCATION_ENDPOINT`，制品同时固定该端点。Host 在交互登录准备和后续解析元数据时校验运行时绑定。配置使用 Discovery 时，显式 token 端点和 Discovery 文档中的 token 端点均受已批准绑定约束。任何失配均拒绝导入或向不匹配的端点发送请求。
 
-首次登录确认可信 issuer 和有效 token 端点后，Host 通过专用端口核对 issuer、Discovery 地址（如配置）、有效 token 端点、clientId、认证方法和 ref，仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。未启用随包初始化的制品仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
+首次登录确认可信 issuer 和有效 token 端点后，Host 通过专用端口核对 issuer、Discovery 地址（如配置）、有效 token 端点、已批准的撤销端点（如有）、clientId、认证方法和 ref，仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥及绑定。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。此后每次读取随包初始化的密钥均校验库中绑定。配置重载后，绑定缺失或不符时客户端认证返回 `IAM_CLIENT_AUTH_UNVERIFIED`。管理员的 `set` 和 `replace` 保留记录的端点绑定。未启用随包初始化的制品仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。员工 ZIP 的独立密钥附件仍由安装器预置。
 
-持有带密钥的 TGZ 即可提取密钥，交付限企业核准的内部渠道。单包的 `heluo-install.mjs` 在解包前核验受限目录，并将 Web profile、包管理器存储、缓存和临时文件限制在其中。DSH 解包可能将资源写为 `0644`，各目标平台须验证其他账户无法越过目录边界。未通过验收的终端使用管理员预置。
+持有带密钥的 TGZ 即可提取密钥，交付限企业核准的内部渠道。单包的 `heluo-install.mjs` 在解包前核验 `0700` 受限目录及无额外硬链接的 `0600` TGZ，并将 Web profile、包管理器存储、缓存和临时文件限制在受限目录中。DSH 解包可能将资源写为 `0644`，各目标平台须验证其他账户无法越过目录边界。未通过验收的终端使用管理员预置。
 
 ## 3. HTTP 认证
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DEFAULT_HOST_VERSION, runPrivateEnterpriseTgz } from '../scripts/install-private-enterprise-tgz.mjs';
@@ -11,7 +11,7 @@ test('an accessible home or redirected package store stops before invoking DSH',
   const home = temp(t, 'forge-tgz-guard-');
   const outside = temp(t, 'forge-tgz-outside-');
   const archive = join(home, 'example.tgz');
-  writeFileSync(archive, 'fixture');
+  writeFileSync(archive, 'fixture', { mode: 0o600 });
   const options = { run: () => assert.fail('DSH was called before the permission check') };
   chmodSync(home, 0o755);
   assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /0700/u);
@@ -21,10 +21,25 @@ test('an accessible home or redirected package store stops before invoking DSH',
   assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /受限目录内/u);
 });
 
+test('a shared hard link or publicly readable TGZ stops before invoking DSH', { skip }, (t) => {
+  const home = temp(t, 'forge-tgz-guard-');
+  const outside = temp(t, 'forge-tgz-outside-');
+  const archive = join(home, 'example.tgz');
+  writeFileSync(archive, 'fixture', { mode: 0o600 });
+  linkSync(archive, join(outside, 'linked.tgz'));
+  const options = { run: () => assert.fail('DSH was called before checking the TGZ') };
+  assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /硬链接/u);
+  const accessible = join(home, 'accessible.tgz');
+  writeFileSync(accessible, 'fixture', { mode: 0o644 });
+  chmodSync(accessible, 0o644);
+  assert.throws(() => runPrivateEnterpriseTgz(['install', home, accessible], options), /0600/u);
+  assert.equal(existsSync(join(home, 'dsh')), false);
+});
+
 test('guarded install and Web startup select the same private home and package-manager paths', { skip }, (t) => {
   const home = realpathSync(temp(t, 'forge-tgz-guard-'));
   const archive = join(home, 'example.tgz');
-  writeFileSync(archive, 'fixture');
+  writeFileSync(archive, 'fixture', { mode: 0o600 });
   const commands = [];
   const env = { PATH: process.env.PATH, HOME: '/another-home', DSH_HOME: '/another-profile',
     PNPM_CONFIG_STORE_DIR: '/another-store', npm_config_cache: '/another-cache' };

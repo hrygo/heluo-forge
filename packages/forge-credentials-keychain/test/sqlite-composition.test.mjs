@@ -233,6 +233,18 @@ test('a packaged IAM secret is bound to the deployment and imported once across 
   assert.equal((await second.read(scope, initialize)).value, rotated);
   assert.equal(first.isCurrent(left), false);
 
+  // A fresh Host with the neutral package still sees the binding in SQLite.
+  const reloadedHost = context();
+  own(apply(reloadedHost, { storeDirectory: directory }));
+  const reloaded = reloadedHost.provided.get('iam-client-secret-source');
+  const { discoveryUrl, tokenEndpoint, ...identity } = scope;
+  for (const unbound of [identity, { ...identity, tokenEndpoint },
+    { ...scope, tokenEndpoint: 'https://other.corp.example/token' },
+    { ...scope, revocationEndpoint: 'https://other.corp.example/revoke' }]) {
+    assert.equal(await reloaded.read(unbound), undefined);
+  }
+  assert.equal((await reloaded.read({ ...identity, discoveryUrl, tokenEndpoint })).value, rotated);
+
   const differentBinding = { ...scope, issuer: 'https://older.corp.example' };
   const conflictDirectory = join(root, 'conflict');
   await setIamClientSecret(differentBinding, rotated, { directory: conflictDirectory });

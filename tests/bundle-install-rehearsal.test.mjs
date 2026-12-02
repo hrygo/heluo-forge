@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -110,12 +110,16 @@ async function waitForValue(read, label, timeout = 15_000) {
 }
 
 test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', {
-  skip: !['darwin', 'linux'].includes(process.platform) || skip || (dsh !== 'dsh' && spawnSync('dsh', ['--version']).status !== 0),
+  skip: !['darwin', 'linux'].includes(process.platform) || skip,
   timeout: 60_000,
 }, async (t) => {
   const work = temp(t, 'forge-employee-web-rehearsal-');
   const tag = 'v0.1.0';
   const root = enterpriseSourceRepo(t, tag);
+  const selectedBin = join(work, 'selected-dsh');
+  mkdirSync(selectedBin);
+  const selected = execFileSync('/bin/sh', ['-c', 'command -v "$1"', 'sh', dsh], { encoding: 'utf8' }).trim();
+  symlinkSync(resolve(selected), join(selectedBin, 'dsh'));
   const secret = 'synthetic-standalone-client-credential';
   const method = 'client_secret_post';
   const mock = await startMockOidc({ clientAuthMethod: method, clientSecret: secret, accessTtl: 12 });
@@ -144,7 +148,9 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
     copyFileSync(tarball, privateTarball);
     const installer = readBundleEntries(tarball, { withContent: true }).find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_INSTALLER);
     const dshHome = join(home, 'dsh');
-    const options = { cwd: work, env: { PATH: process.env.PATH, DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true' } };
+    const options = { cwd: work, env: {
+      PATH: [selectedBin, process.env.PATH].filter(Boolean).join(delimiter), DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true',
+    } };
     assert.ok(installer, 'the single TGZ must carry its guarded install entry');
     execFileSync(process.execPath, ['--input-type=module', '-', 'install', home, privateTarball], {
       ...options, input: installer.content, timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'],

@@ -66,6 +66,10 @@ export function runPrivateEnterpriseTgz([action, root, archive, ...extra], { env
     if (!source.isFile() || source.uid !== uid || dirname(tgz) !== home || !tgz.endsWith('.tgz')) {
       throw new Error('TGZ 须为受限目录中由当前用户持有的普通文件。');
     }
+    if (source.nlink !== 1) throw new Error('TGZ 须为独立文件，请将硬链接替换为独立副本。');
+    if ((source.mode & 0o777) !== 0o600 || macAclAllows(tgz, /./u)) {
+      throw new Error('TGZ 须为当前用户独占的 0600 文件。');
+    }
   }
   const values = {};
   for (const key of ['PATH', 'LANG', 'LC_ALL', 'TERM', 'CI', 'DSH_TELEMETRY_MODE', 'NODE_EXTRA_CA_CERTS']) {

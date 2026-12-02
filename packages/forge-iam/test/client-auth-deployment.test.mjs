@@ -84,6 +84,7 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
     services.set('iam-client-secret-source', wrapSecretSource(services.get('iam-client-secret-source')));
   }
   let stopIam;
+  let stoppedAt = 0;
   async function events(predicate) {
     const deadline = performance.now() + 5000;
     do {
@@ -97,12 +98,16 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
     } while (performance.now() < deadline);
     assert.fail('expected IAM session renewal event');
   }
+  async function stopHost() {
+    const stop = stopIam;
+    stopIam = undefined;
+    await stop();
+    const rows = await events((row, index) => index >= stoppedAt && row.event === 'host-stop');
+    stoppedAt = rows.length;
+  }
   t.after(async () => {
     try {
-      if (stopIam) {
-        await stopIam();
-        await events((row) => row.event === 'host-stop');
-      }
+      if (stopIam) await stopHost();
     } finally {
       await stopCredentials();
       await mock.close();
@@ -112,19 +117,23 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
     }
   });
   const endpoints = useDiscovery ? { discoveryUrl } : mock.endpoints;
-  stopIam = applyIam(context, {
+  const config = {
     ...endpoints, clientId: mock.clientId, callbackPort: 0, refreshSkewSeconds: 1,
     ...(authMode === 'confidential' ? { authMode, clientAuthMethod: method, clientSecretRef: ref, allowInsecureClientAuthHttp: true } : {}),
     ...(packagedSecret ? { clientSecretBootstrap: { issuer: mock.issuer, tokenEndpoint: mock.endpoints.tokenEndpoint } } : {}),
-  });
-  const service = services.get('iam');
+  };
+  stopIam = applyIam(context, config);
   const args = ['client-secret', 'set', '--issuer', mock.issuer, '--client-id', mock.clientId, '--method', method, '--ref', ref];
   return {
-    service, mock, events, args, storeDirectory, credentials: services.get('credentials'),
+    get service() { return services.get('iam'); }, mock, events, args, storeDirectory, credentials: services.get('credentials'),
     readGrant: async () => (await services.get('credentials').readRecord(GRANT_KEY))?.payload,
     readSecret: (issuer) => services.get('iam-client-secret-source').read({ issuer, clientId: mock.clientId, method, ref }),
     setSecret: (input, commandArgs = args) => command(storeDirectory, commandArgs, input),
     auth: (...commandArgs) => command(storeDirectory, ['auth', ...commandArgs]),
+    async reloadIam(update) {
+      await stopHost();
+      stopIam = applyIam(context, update(config));
+    },
     async renew(afterDueMs = 0) {
       const rows = await events((row) => row.event === 'renewal-scheduled');
       const scheduled = rows.find((row) => row.event === 'renewal-scheduled');
@@ -566,7 +575,11 @@ test('a confidential plugin with a packaged client secret signs in and renews fr
   const rows = await app.events((row) => row.event === 'refresh-committed');
   assert.equal(app.service.getView().state, 'ready');
   assert.equal(app.mock.counts.refresh, 1);
-  assert.equal((await app.readGrant()).authContext.secretRevision, initial.authContext.secretRevision);
+  const renewed = await app.readGrant();
+  assert.equal(renewed.authContext.secretRevision, initial.authContext.secretRevision);
+  const offline = await app.auth('token');
+  assert.equal(offline.code, 0, offline.stderr);
+  assert.equal(offline.stdout, `${renewed.accessToken}\n`);
   assert.ok(!JSON.stringify(rows).includes(secret));
 });
 
@@ -606,6 +619,26 @@ test('a later Discovery change blocks renewal before claiming or sending the sto
   assert.equal(failure.causeCode, 'IAM_CONFIG_INVALID');
   assert.equal(app.mock.counts.token, 1);
   assert.equal(app.mock.counts.refresh, 0);
+  assert.deepEqual(await app.readGrant(), initial);
+});
+
+test('reloading without the packaged binding cannot reuse the saved credential at a changed endpoint', async (t) => {
+  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential', useDiscovery: true, packagedSecret: true });
+  await signIn(app);
+  const initial = await app.readGrant();
+  const moved = `${app.mock.endpoints.tokenEndpoint}/moved`;
+  const fetch = globalThis.fetch;
+  let sent = 0;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (String(url) === moved) sent++;
+    return fetch(url, options);
+  });
+  t.mock.timers.setTime(Date.now() + 61_000);
+  await app.reloadIam(({ clientSecretBootstrap, ...config }) => ({ ...config, tokenEndpoint: moved }));
+  assert.equal((await app.service.hydrate()).state, 'error');
+  await assert.rejects(() => app.service.startSignIn(), { code: 'IAM_CLIENT_AUTH_UNVERIFIED' });
+  assert.equal(sent, 0);
+  assert.equal(app.mock.counts.token, 1);
   assert.deepEqual(await app.readGrant(), initial);
 });
 

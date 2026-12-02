@@ -64,7 +64,7 @@ Remote/watch 和 tokenFor 的目标接口、凭据探测及企业授权路线仍
 
 2026-11-20 在 macOS 使用 DSH `0.2.2-rc.5` 自带的 Cordis 运行时、临时加密存储和本机模拟 IAM，以 `client_secret_post` 完成一次换票和一次正常排程刷新，收到 `refresh-committed` 后会话保持 `ready`。Node `24.21.0` 下的 [安装回归](../../../tests/bundle-install-rehearsal.test.mjs)从已安装制品直接调用管理员 CLI，验证合成密钥可写入隔离存储。
 
-2026-12-02 在 macOS arm64 的 DSH `0.2.2-rc.5` 中，[单包安装回归](../../../tests/bundle-install-rehearsal.test.mjs)以本机模拟 IAM 和合成密钥运行完整统一制包。通过 TGZ 自带的入口安装到独立 Web profile，并核验 pnpm 记录的实际内容存储在 `0700` 目录内。完成 S256 授权码换票并观察到首次 `refresh-committed`，导入与续期均使用真实 SQLite 凭据后端。[安装权限回归](../../../tests/private-tgz-install.test.mjs)确认可遍历的安装根或指向根外的缓存路径在调用 DSH 前被拒绝。此前本地试制 `0.1.24-corp.2` 缺少 issuer 和 token 端点绑定，作废。
+2026-12-02 在 macOS arm64 的 DSH `0.2.2-rc.5` 中，[单包安装回归](../../../tests/bundle-install-rehearsal.test.mjs)以本机模拟 IAM 和合成密钥运行完整统一制包。通过 TGZ 自带的入口安装到独立 Web profile，并核验 pnpm 记录的实际内容存储在 `0700` 目录内。完成 S256 授权码换票并观察到首次 `refresh-committed`，导入与续期均使用真实 SQLite 凭据后端。[安装权限回归](../../../tests/private-tgz-install.test.mjs)确认可遍历的安装根、指向根外的缓存路径或权限不符及有额外硬链接的 TGZ 在调用 DSH 前被拒绝。[机密认证回归](../../../packages/forge-iam/test/client-auth-deployment.test.mjs)确认成功导入后，重载缺少绑定且端点变更的配置会拒绝使用原记录，且不会发送认证请求。此前本地试制 `0.1.24-corp.2` 缺少 issuer 和 token 端点绑定，作废。
 
 同日在 Debian 12 x64 容器中，用同版本的 DSH 执行 `dsh plugin --profile web add` 安装带合成密钥的 TGZ。DSH 将安装资源设为 `0644`。安装账户可读该资源。父目录为 `0700` 时，另一低权限账户读取失败，且无法遍历已生成的缓存目录。父目录为 `0755` 时，该账户可读安装资源，并可遍历缓存目录。企业终端的实际 profile 与包管理器缓存 ACL、企业 IAM 和真实网关仍须按交付渠道实测，Windows、麒麟与 UOS 的本版本验收待补。
 

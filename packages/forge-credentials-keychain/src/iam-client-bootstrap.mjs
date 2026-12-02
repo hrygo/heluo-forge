@@ -4,6 +4,19 @@ const location = new URL('./iam-client-bootstrap.json', import.meta.url);
 const invalidBootstrap = () => Object.assign(new Error('packaged IAM client secret is invalid or unreadable'), {
   code: 'IAM_CLIENT_SECRET_CONFIG_INVALID',
 });
+const nonempty = (value) => typeof value === 'string' && value.length > 0;
+
+export function isPackagedIamBinding(binding) {
+  return (binding?.discoveryUrl === null || nonempty(binding?.discoveryUrl))
+    && nonempty(binding?.tokenEndpoint)
+    && (binding.revocationEndpoint === undefined || nonempty(binding.revocationEndpoint));
+}
+
+export function matchesPackagedIamBinding(binding, scope) {
+  return binding.discoveryUrl === (scope.discoveryUrl ?? null)
+    && binding.tokenEndpoint === scope.tokenEndpoint
+    && binding.revocationEndpoint === scope.revocationEndpoint;
+}
 
 export async function readPackagedIamClientSecret(scope) {
   let text;
@@ -20,20 +33,17 @@ export async function readPackagedIamClientSecret(scope) {
     // A JSON parser error can quote the credential.
     throw invalidBootstrap();
   }
-  const nonempty = (value) => typeof value === 'string' && value.length > 0;
   if (seed?.schema !== 'heluo-iam-client-bootstrap/2'
-    || (seed.discoveryUrl !== null && !nonempty(seed.discoveryUrl))
-    || (seed.revocationEndpoint !== undefined && !nonempty(seed.revocationEndpoint))
-    || ![seed.issuer, seed.tokenEndpoint, seed.clientId, seed.method, seed.ref, seed.value].every(nonempty)
-    || !seed.value.isWellFormed()) {
+    || !isPackagedIamBinding(seed)
+    || ![seed.issuer, seed.clientId, seed.method, seed.ref].every(nonempty)
+    || !(nonempty(seed.value) && seed.value.isWellFormed())) {
     throw invalidBootstrap();
   }
 
-  if (seed.issuer === scope.issuer && seed.discoveryUrl === (scope.discoveryUrl || null)
-    && seed.tokenEndpoint === scope.tokenEndpoint
-    && seed.revocationEndpoint === scope.revocationEndpoint
+  if (seed.issuer === scope.issuer && matchesPackagedIamBinding(seed, scope)
     && seed.clientId === scope.clientId && seed.method === scope.method && seed.ref === scope.ref) {
-    return seed.value;
+    const { value, discoveryUrl, tokenEndpoint, revocationEndpoint } = seed;
+    return { value, bootstrap: { discoveryUrl, tokenEndpoint, ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }) } };
   }
   return undefined;
 }

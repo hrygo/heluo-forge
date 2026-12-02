@@ -452,7 +452,7 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 /** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
 const PROTECTED_TGZ_GUIDE = `# 企业受限单包安装
 
-在企业已验收的 macOS 或 Linux 终端上使用锁定版本的 DSH。将 TGZ 放入当前用户独占的 \`0700\` 目录，并核对企业独立提供的 SHA-256。令 \`private_home\` 指向该目录，令 \`archive\` 指向其中的 TGZ。
+在企业已验收的 macOS 或 Linux 终端上使用锁定版本的 DSH。将 TGZ 作为独立的 \`0600\` 文件放入当前用户独占的 \`0700\` 目录，并核对企业独立提供的 SHA-256。令 \`private_home\` 指向该目录，令 \`archive\` 指向其中的 TGZ。
 
 \`\`\`sh
 tar -xOf "$archive" package/heluo-install.mjs | node --input-type=module - install "$private_home" "$archive"

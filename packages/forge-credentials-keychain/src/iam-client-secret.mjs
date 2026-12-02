@@ -1,6 +1,6 @@
 import { decodeRecord as decodeCredentialRecord } from './provider.mjs';
 import { assertCredentialValue, IAM_CLIENT_SECRET_RECORD_SCOPE } from './text.mjs';
-import { readPackagedIamClientSecret } from './iam-client-bootstrap.mjs';
+import { isPackagedIamBinding, matchesPackagedIamBinding, readPackagedIamClientSecret } from './iam-client-bootstrap.mjs';
 
 const IAM_SESSION_RECORD_KEY = 'heluo-iam/session';
 const METHOD = new Set(['client_secret_basic', 'client_secret_post']);
@@ -21,12 +21,14 @@ function decodeRecord(value) {
   }
 }
 
-function boundSecretValue(pinned, scope) {
+function boundSecretPayload(pinned, scope) {
   const record = decodeRecord(pinned.value);
   const payload = record?.payload;
-  if (record?.kind !== 'grant' || !matches(payload, scope) || Object.keys(payload).length !== 4
+  if (record?.kind !== 'grant' || !matches(payload, scope)
     || typeof payload.value !== 'string' || !payload.value.length) return undefined;
-  return payload.value;
+  const packaged = Object.hasOwn(payload, 'bootstrap');
+  if (Object.keys(payload).length !== (packaged ? 5 : 4) || (packaged && !isPackagedIamBinding(payload.bootstrap))) return undefined;
+  return payload;
 }
 
 /** `selectBinding` synchronously projects the binding of a usable confidential grant. */
@@ -37,8 +39,9 @@ export function readIamSession(records, recordPrefix, selectBinding) {
     if (binding === undefined) return { record, clientSecretCurrent: true };
     if (!validBinding(binding)) return { record, clientSecretCurrent: false };
     const pinned = readPin(recordKey(recordPrefix, binding.ref));
+    // The offline reader confirms the grant revision without returning the client secret.
     const clientSecretCurrent = pinned !== undefined && pinned.revision === binding.revision
-      && boundSecretValue(pinned, binding) !== undefined;
+      && boundSecretPayload(pinned, binding) !== undefined;
     return { record, clientSecretCurrent };
   });
 }
@@ -52,16 +55,16 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
       const key = recordKey(recordPrefix, scope.ref);
       let pinned = await records.pin(key);
       if (!pinned && allowBootstrap === true) {
-        const value = await readPackagedIamClientSecret(scope);
-        if (value === undefined) return undefined;
-        await storeIamClientSecret(records, { recordPrefix }, scope, value, { onlyIfMissing: true });
+        const seed = await readPackagedIamClientSecret(scope);
+        if (seed === undefined) return undefined;
+        await storeIamClientSecret(records, { recordPrefix }, scope, seed.value, { onlyIfMissing: true, bootstrap: seed.bootstrap });
         pinned = await records.pin(key);
       }
       if (!pinned) return undefined;
-      const value = boundSecretValue(pinned, scope);
-      if (value === undefined) return undefined;
+      const payload = boundSecretPayload(pinned, scope);
+      if (!payload || (payload.bootstrap && !matchesPackagedIamBinding(payload.bootstrap, scope))) return undefined;
       const snapshot = Object.freeze({
-        issuer: scope.issuer, clientId: scope.clientId, ref: scope.ref, revision: pinned.revision, value,
+        issuer: scope.issuer, clientId: scope.clientId, ref: scope.ref, revision: pinned.revision, value: payload.value,
       });
       snapshots.set(snapshot, pinned);
       return snapshot;
@@ -71,7 +74,9 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
   });
 }
 
-export async function storeIamClientSecret(records, { recordPrefix }, scope, value, { previousBinding, onlyIfMissing = false } = {}) {
+export async function storeIamClientSecret(records, { recordPrefix }, scope, value, {
+  previousBinding, onlyIfMissing = false, bootstrap,
+} = {}) {
   const { issuer, clientId, method, ref } = scope;
   const binding = { issuer, clientId, method, ref };
   const url = typeof issuer === 'string' && URL.canParse(issuer) ? new URL(issuer) : undefined;
@@ -94,6 +99,9 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
     const record = raw === undefined ? undefined : decodeRecord(raw);
     if ((replacing || record !== undefined)
       && (record?.kind !== 'grant' || !matches(record.payload, expected))) throw bindingMismatch();
-    tx.set(JSON.stringify({ kind: 'grant', payload: { issuer, clientId, method, value } }));
+    // Rotation keeps the endpoints approved for the packaged credential.
+    const pinnedBootstrap = record?.payload.bootstrap ?? bootstrap;
+    tx.set(JSON.stringify({ kind: 'grant', payload: { issuer, clientId, method, value,
+      ...(pinnedBootstrap === undefined ? {} : { bootstrap: pinnedBootstrap }) } }));
   });
 }
