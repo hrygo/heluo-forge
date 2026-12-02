@@ -249,6 +249,14 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ma
 
 2026-12-02 在 Windows 11 ARM64 来宾机断开虚拟网卡，确认默认路由无连通接口。以 Windows x64 目录 ZIP 原件的 SHA-256 `5f6fce16d5081529fd23bb79ffb2e03ec1c2e22c223497301cbc9f62bfb7b436` 复验字节。原件内的 x64 Node `24.21.0` 以仿真执行，SQLite 实测 `3.53.4`，Electron 的 Node 模式启动内置 DSH `0.2.2-rc.5`。同一独立夹具通过常规撤回和挂载失败，耗时约 27.7、31.8 秒。两端回读同一实例，失败端单独释放，末端释放后进程停止。用同一包内 Node 运行定向回归，7 项通过，用时约 5.8 秒。早期试验曾出现夹具未就绪和授权更新 HTTP 500，Windows 冷启动及并发负载下的稳定性仍待核验。Windows 原生 x64、GUI 正常退出和真实制品仍按目标验收。
 
+### 双 profile 产品候选联合验证
+
+2026-12-02 在隔离的 macOS arm64 环境中，官方 DSH `0.2.2-rc.5` 启动 `web` 和 `heluo-desktop` 两个 daemon。候选使用测试签名闭包，经受管准备与激活运行实际 Coremail worker，同版 `dsh-mail` 由 DSH Loader 加载。Node `24.21.0`、SQLite `3.53.4`，网络限于回环，真实邮箱访问为零。
+
+两端的属主 Agent 均可读取状态。两次激活回读同一实例 ID 与 PID。先撤回 `web` 时旧 CLI 访问被拒绝，`heluo-desktop` 继续通过工具和 CLI 使用原进程。最后一端释放后 PID 已退出，两个 profile 的配置摘要与测试前一致。
+
+实际组件返回受管 Client 描述符。同 Host 的会话隔离和浏览器内 Client 的装配、授权与撤回待验收。正式签名闭包、其余目标平台和真实邮箱取证按对应门禁执行。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。

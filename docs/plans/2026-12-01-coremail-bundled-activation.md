@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.36 |
+| 版本 | V0.3.37 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -118,6 +118,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 合成样机确认两张票均可访问同一健康子进程，先挂载 Desktop 入口，再令 Web 挂载失败。锁定 DSH 回读失败端的 Host 资源、工具和 Client 图均已清除，失败端旧票返回 403，Desktop 入口在同一进程继续可用。最后一份持有权释放后共享进程退出。 [挂载失败实测](../design/verification/coremail-bundled-activation.md#共享服务健康后挂载失败)
 - [x] 锁定 DSH 样机在 Web 撤回旧授予并挂载替代授予后收到旧请求的成功回执。补偿只释放旧票，替代授予和 Desktop 继续使用同一进程，最后一票释放后进程退出。macOS 官方 CLI 与封存 Linux arm64 DEB 的内嵌 CLI 已通过。 [迟到成功实测](../design/verification/coremail-bundled-activation.md#旧授予的迟到成功)
 - [x] Forge 样机通过 `--managed-fixture` 读取 Coremail 独立候选夹具。锁定 DSH 的两端在同一隔离 home 内以各自的 Agent 会话授予访问同一候选进程。旧授予由进程拒绝，最后一次释放后验证退出，待两端完成回读再清理目录。macOS 官方 CLI 的常规撤回、挂载失败和正常 Host 退出通过。封存 Linux arm64 和 x64 DEB 的内嵌 DSH 在断网容器通过同三项，x64 为跨架构用户态。封存 Windows x64 目录 ZIP 在断网 ARM64 来宾机以 x64 仿真通过常规撤回与挂载失败，原生 x64 冷机稳定性和 GUI 退出待验。 [受管接口联合样机](../design/verification/coremail-bundled-activation.md#双-profile-受管接口联合样机)
+- [x] macOS arm64 的锁定 DSH 以测试签名闭包加载 Coremail 产品候选和同版 `dsh-mail`。两 profile 共享实际 worker，逐端撤回与最后一端退出通过。 [产品候选联验](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
+- [ ] 在真实 Host 中复验授予绑定到当前 profile、Agent 会话与代次。覆盖同一 Host 的两个 Agent、工具、ShellEnv、CLI、Skill 和浏览器 Client。S0 保持待签收。
 - [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
