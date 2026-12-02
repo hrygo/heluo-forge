@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import iamManifest from '../package.json' with { type: 'json' };
 import { apply } from '../src/index.mjs';
 import { createIamService } from '../src/service.mjs';
 import { createGrantStore, GRANT_KEY, GATEWAY_REF } from '../src/store.mjs';
@@ -414,5 +415,5 @@ test('apply hands the enterprise adapter a live attachments binding and the requ
   assert.equal(headerEvents.at(-1).event, 'llm-pi-ai/request-headers');
   assert.equal(headerEvents.at(-1).headers['x-base'], 'one');
   assert.equal(returned.get('x-hooked'), 'one');
-  assert.equal(returned.get('x-heluo-client'), 'heluo-forge-dsh/1');
+  assert.equal(returned.get('x-heluo-client'), iamManifest.version);
 });

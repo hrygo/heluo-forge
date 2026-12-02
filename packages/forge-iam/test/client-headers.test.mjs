@@ -1,15 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import manifest from '../package.json' with { type: 'json' };
 import {
   CLIENT_IDENTIFIER,
   applyEnterpriseHeaders,
   createEnterprisePrepareHeaders,
 } from '../src/managed-models.mjs';
 
-test('the admission marker is fixed and sent on every managed request', () => {
-  assert.equal(CLIENT_IDENTIFIER, 'heluo-forge-dsh/1');
-  assert.equal(new Headers(applyEnterpriseHeaders(undefined, undefined, undefined)).get('x-heluo-client'), CLIENT_IDENTIFIER);
-  assert.equal(new Headers(applyEnterpriseHeaders({}, {}, 'person-a')).get('x-heluo-client'), CLIENT_IDENTIFIER);
+test('standalone managed requests carry the IAM package version', () => {
+  assert.equal(applyEnterpriseHeaders(undefined, undefined, undefined).get('x-heluo-client'), manifest.version);
+  assert.equal(applyEnterpriseHeaders({}, {}, 'person-a').get('x-heluo-client'), manifest.version);
+});
+
+test('bundled managed requests carry the exact private bundle version', async t => {
+  const bundleDir = await mkdtemp(join(tmpdir(), 'forge-iam-client-version-'));
+  t.after(() => rm(bundleDir, { recursive: true }));
+  const iamDir = join(bundleDir, 'node_modules', '@heluo', 'forge-iam');
+  const bundleVersion = '1.2.3-corp.4';
+  await mkdir(iamDir, { recursive: true });
+  await writeFile(join(bundleDir, 'package.json'), JSON.stringify({ name: '@heluo/forge-enterprise', version: bundleVersion }));
+  await writeFile(join(iamDir, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.3' }));
+  await cp(new URL('../src/', import.meta.url), join(iamDir, 'src'), { recursive: true });
+
+  const bundled = await import(pathToFileURL(join(iamDir, 'src', 'managed-models.mjs')).href);
+  const directoryHeaders = bundled.applyEnterpriseHeaders(new Headers(), undefined, undefined);
+  const prepareInference = bundled.createEnterprisePrepareHeaders(undefined, () => 'person-a');
+  const inferenceHeaders = prepareInference({ sessionId: 'session-1' }, new Headers());
+  assert.equal(directoryHeaders.get('x-heluo-client'), bundleVersion);
+  assert.equal(inferenceHeaders.get('x-heluo-client'), bundleVersion);
 });
 
 test('the session header follows the host session id and nothing else', () => {

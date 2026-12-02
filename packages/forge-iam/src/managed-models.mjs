@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
+import iamManifest from '../package.json' with { type: 'json' };
 import { IamError, IAM_GATEWAY_URL_INVALID_MESSAGE } from './errors.mjs';
 import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
 import {
@@ -59,12 +61,22 @@ export {
   pickDefaultModel,
 };
 
-/**
- * Enterprise admission marker sent on every gateway request. Fixed, exact-match
- * value: it names the client generation, not the product version, so an upgrade
- * never forces a gateway rule change.
- */
-export const CLIENT_IDENTIFIER = 'heluo-forge-dsh/1';
+function clientReleaseVersion() {
+  const iamRoot = new URL('../', import.meta.url);
+  if (!iamRoot.pathname.endsWith(`/node_modules/${iamManifest.name}/`)) return iamManifest.version;
+  // Private releases bump the containing enterprise package, while its bundled
+  // IAM member still has the public version.
+  const bundleManifest = new URL('../../../package.json', iamRoot);
+  try {
+    const { name, version } = JSON.parse(readFileSync(bundleManifest, 'utf8'));
+    if (name === '@heluo/forge-enterprise') return version;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return iamManifest.version;
+}
+
+export const CLIENT_IDENTIFIER = clientReleaseVersion();
 
 /**
  * Keep the native request-header design and fill its values the enterprise way.

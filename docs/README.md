@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-001 |
 | 文档名称 | 文档总览 |
-| 版本 | V1.50.2 |
+| 版本 | V1.50.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-02 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -64,7 +64,7 @@
 | 交付主题 | 必须先回答 |
 |---|---|
 | IAM 接入 | `resource` 支持、claims、client 注册、TTL、撤销 |
-| [AI 网关契约](contracts/gateway-contract.md) | 个人访问凭据协同、客户端 `baseUrl`、网关端点、SSE 与错误语义，以契约的阶段能力矩阵为准 |
+| [AI 网关契约](contracts/gateway-contract.md) | 个人访问凭据协同、客户端 `baseUrl`、端点、SSE 与错误语义。各端点发送的字段见 [AI 网关请求头契约](contracts/gateway-request-headers.md) |
 | 银河麒麟验证 | 内核、沙箱、原生模块、浏览器 |
 | DevOps CLI 接入 | 系统变更查询契约；澄清/进展受控写的范围、C3 分类及版本/回查待批待验；CLI 不足时另评替代形态 |
 | Gitee CLI 接入 | CLI/双端产物、查询清单、JSON/凭据；常规研发/评审写范围、C3 分类、可信来源及回查待批待验 |
@@ -103,7 +103,7 @@ IAM 隔离开发见[机密认证设计](design/iam-confidential-isolated.md)、[
 | 员工个人记忆方案 | [员工智能助理个人记忆产品方案](requirements/employee-assistant-memory-proposal.md) | 草案；DSH 员工个人 bank、采集配置与管理员可见性；范围与接入待评审 |
 | 跨模块冲突收口 | [跨模块冲突收口](<design/conflict-resolution.md>) | 五条跨模块冲突的定位与结论（责任方 2026-10-24 已确认）；确认不等于企业能力已联调 |
 | 凭据模式 | [凭据存储模式](<design/credential-modes.md>) | SQLite 值级加密、旧存储保留与不可用时的 fail-closed 口径 |
-| 客户端标识 | [DSH 客户端标识（UA）方案设计](<design/client-identification.md>) | 使用 DSH 默认 UA，网关按关键字匹配；不改写宿主 UA，匹配能力及企业链路待确认 |
+| 客户端标识 | [DSH 客户端标识（UA）方案设计](<design/client-identification.md>) | Heluo 发行版本与 DSH 默认 UA，网关匹配和代理链路待联调 |
 | 设置菜单与 Token 收敛 | [企业设置菜单统一与 Token 收敛详细设计](<design/enterprise-menu-and-token-unification.md>) | 双独立组合包、研发工具面板内置凭据与通用 IAM 边界；设计已生效，本地实现与外部验证分别见设计索引 |
 | 设置与手动模型统筹计划 | [企业设置统一、Token 收敛与手动模型统筹实施方案](<plans/2026-11-13-enterprise-settings-and-manual-model-master-plan.md>) | CORP-DSH-PLAN-022 的历史波次与当前边界；手动模型计划为 PLAN-021，写入失败与回退事项见两份计划和 issue #305 |
 | 运维入口 | [运维索引](<operations/README.md>) | 分发、发布、回滚、支持的待建交付物 |
