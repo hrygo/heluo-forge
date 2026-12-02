@@ -403,7 +403,7 @@ Host 将授权码换票失败和会话续期事件写入 `$DSH_HOME/logs/forge-i
 
 模型启用与参数覆盖分两层。**启用集合**决定可用性：`modelOptions` 的键即"已启用"，值为覆盖参数（可为空对象）。未启用的目录模型照旧出现在企业模型页，但 `listModels` 不返回它，`prepareCall`/`resolveModel`/`llm/stream` 都以 `ENTERPRISE_MODEL_NOT_ALLOWED` 拒绝，避免"能选不能用"。首跑（该 subject 从未保存过）自动启用目录第一个模型并尝试保存；管理员配置了 `defaultModel` 且网关仍提供时优先用它。显式保存空集合是合法状态，不会被打回默认值——区分"从未保存"与"保存为空"的是 `readModelSelection()` 返回的 `saved` 标志。
 
-`PUT /api/forge-iam/models` 的请求体为 JSON 对象，接受可选的 `options` 和 `defaultModelId`。空对象沿用空启用集的既有语义。只传首选模型 ID 时，Host 在写锁内读取当前账号的最新记录，必要时启用目标模型，并保留其他模型、参数及手动声明。两个字段一起提交时，首选模型须包含在新集合中。显式首选项须是当前可选且支持流式的模型；无效请求返回 `400 IAM_REQUEST_INVALID`，已保存的配置保持原值。向导先用 `POST /api/forge-iam/models/preference` 为选中的模型申请一次性 `attemptId`，再随 `PUT` 提交。旧版客户端仍可直接提交启用集。
+`PUT /api/forge-iam/models` 的请求体为 JSON 对象，接受可选的 `options` 和 `defaultModelId`。空对象沿用空启用集的既有语义。只传首选模型 ID 时，Host 在写锁内读取当前账号的最新记录，必要时启用目标模型，并保留其他模型、参数及手动声明。两个字段一起提交时，首选模型须包含在新集合中。显式首选项须是当前可选且支持流式的模型；无效请求返回 `400 IAM_REQUEST_INVALID`，已保存的配置保持原值。向导先用 `POST /api/forge-iam/models/preference` 提交 `defaultModelId` 和点击时的 `expectedBinding: { principal, baseURL, generation }`。Host 在签发一次性 `attemptId` 前核对当前绑定，发生变化时返回 `409 IAM_MODEL_CONTEXT_CHANGED`。写入请求携带已签发的票据，并在存储写锁内再次核对绑定。旧版客户端仍可直接提交启用集。
 
 写入回执丢失时，向导用 `POST /api/forge-iam/models/preference/check` 核对本次票据。宿主可以关闭尚未受理的票据，迟到的写入随即被拒绝。正在处理的请求保持待定；已确认未写入时用户可重新选择；已落盘时还要核对当前目录中的启用与流式能力。`GET /api/forge-iam/models/preference` 单独读取当前绑定的持久首选项及 Host 视图。
 

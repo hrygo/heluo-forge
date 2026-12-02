@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -80,8 +81,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   let answers = [];
 
   /** What the shell uses of a page's web contents: what it loads, what it is told, and what it asks for. */
-  class Page {
+  class Page extends EventEmitter {
     constructor({ failLoads = false, failFiles = false, bridgeType = 'object' } = {}) {
+      super();
       this.failLoads = failLoads;
       this.failFiles = failFiles;
       this.bridgeType = bridgeType;
@@ -97,7 +99,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       return Promise.resolve(undefined);
     }
     on(event, handler) {
-      this.own[event] = handler;
+      this.own[event] = (...args) => this.emit(event, ...args);
+      return super.on(event, handler);
+    }
+    getURL() {
+      return this.currentUrl ?? '';
     }
     send(channel, state) {
       this.sent.push({ channel, state });
@@ -116,14 +122,16 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     loadURL(url) {
       this.loads.push(url);
       if (this.failLoads) return Promise.reject(Object.assign(new Error(this.failLoads), { code: this.failLoads }));
-      if (typeof workspaceLoad === 'function') return workspaceLoad();
-      if (workspaceLoad) return workspaceLoad;
-      this.own['did-finish-load']?.();
+      const pending = typeof workspaceLoad === 'function' ? workspaceLoad() : workspaceLoad;
+      if (pending) return pending;
+      this.currentUrl = url;
+      this.emit('did-finish-load');
       return Promise.resolve();
     }
     loadFile(path, { query } = {}) {
       this.fileLoads ??= [];
       this.fileLoads.push({ path, query });
+      this.currentUrl = pathToFileURL(resolve(path)).href;
       if (statusLoad) return statusLoad;
       return this.failFiles ? Promise.reject(new Error('ERR_FILE_NOT_FOUND')) : Promise.resolve();
     }
@@ -911,13 +919,14 @@ test('a disconnected first page on daily startup offers in-place retry only afte
     assets: done.pkg.directory,
     markerPath: join(done.root, 'userData', 'first-run.json'),
     diagnosticLog,
-    electron: { workspaceLoad: () => ++loads === 1 ? firstPage.promise : Promise.resolve() },
+    electron: { workspaceLoad: () => ++loads === 1 ? firstPage.promise : undefined },
     spawnProfile: () => ++spawns === 1 ? old.handle : replacement.handle,
   });
   assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
   const [window] = fx.windows;
   const page = window.page.webContents;
   assert.equal(loads, 1, 'the first workspace navigation has started');
+  page.emit('did-fail-load', {}, -101, 'ERR_CONNECTION_RESET', LAUNCH, true);
   firstPage.reject(Object.assign(new Error(`ERR_CONNECTION_RESET loading ${LAUNCH}`), { code: 'ERR_CONNECTION_RESET' }));
   await tick();
   assert.deepEqual(old.kills, ['SIGTERM']);
@@ -943,7 +952,47 @@ test('a disconnected first page on daily startup offers in-place retry only afte
   assert.equal(window.visible, true);
   assert.equal(fx.installs.length, 0, 'retry only starts the workspace');
   assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
+  page.emit('did-fail-load', {}, -101, 'ERR_CONNECTION_RESET', LAUNCH, true);
+  await tick();
+  assert.deepEqual(replacement.kills, [], 'later failures are outside the first-load recovery');
 });
+
+for (const staleResult of ['completion', 'failure']) {
+  test(`a late status ${staleResult} cannot show the workspace or consume its native first-load failure`, async (t) => {
+    const status = Promise.withResolvers();
+    const workspace = Promise.withResolvers();
+    const old = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`] });
+    const fx = world(t, {
+      electron: { statusLoad: status.promise, workspaceLoad: workspace.promise },
+      spawnProfile: () => old.handle,
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    const [window] = fx.windows;
+    const page = window.page.webContents;
+    status.reject(new Error('ERR_ABORTED'));
+    if (staleResult === 'completion') {
+      page.emit('did-finish-load');
+      workspace.resolve(); // Electron can settle loadURL while the old file page is still current.
+    } else {
+      workspace.reject(Object.assign(new Error('ERR_FILE_NOT_FOUND'), { code: 'ERR_FILE_NOT_FOUND', url: page.getURL() }));
+    }
+    await tick();
+    assert.equal(window.visible, false, 'the old status navigation cannot show the workspace');
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, false);
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:43211/', true);
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', page.getURL(), true);
+    await tick();
+    assert.deepEqual(old.kills, [], 'only the target first navigation in the main frame can fail');
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, true);
+    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, true);
+    await tick();
+    assert.deepEqual(old.kills, ['SIGTERM']);
+    old.exit();
+    await tick();
+    assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+    assert.equal(page.listenerCount('did-fail-load'), 0);
+  });
+}
 
 test('a dialog that cannot be shown does not stop the app from leaving', async (t) => {
   const fx = world(t, { electron: { dialogFails: true }, bindHost: '0.0.0.0' });
@@ -1708,6 +1757,7 @@ test('a status load replaced by the workspace cannot show it before it finishes 
     await tick();
     assert.equal(window.visible, false, 'only the current navigation gets to show the window');
     assert.equal(window.page.webContents.focusCount, undefined);
+    window.page.webContents.currentUrl = LAUNCH;
     workspace.resolve();
     await tick();
     assert.equal(window.visible, true);

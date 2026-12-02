@@ -398,8 +398,12 @@ export function createServiceGateway(env) {
     if (!isDeepStrictEqual(binding, currentPreferenceBinding())) throw preferenceChanged();
   }
 
-  function issueModelPreference(defaultModelId) {
+  function issueModelPreference(defaultModelId, expectedBinding) {
     const binding = currentPreferenceBinding();
+    if (expectedBinding !== undefined && (expectedBinding?.principal !== binding.grant.subject
+      || expectedBinding.baseURL !== binding.baseURL || expectedBinding.generation !== binding.generation)) {
+      throw preferenceChanged();
+    }
     for (const attempt of preferenceAttempts.values()) {
       if ((attempt.state === 'claimed' || attempt.state === 'unknown') && isDeepStrictEqual(binding, attempt.binding)) {
         throw new IamError('IAM_MODEL_PREFERENCE_PENDING', '上一次模型选择仍在保存，请先核对结果。');
