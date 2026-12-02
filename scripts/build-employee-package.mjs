@@ -66,7 +66,7 @@ import {
   resolveBundleConfig,
   SUPPORTED_PLATFORMS,
 } from './lib/private-bundle.mjs';
-import { configTextFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
+import { configTextFromEnv, DESKTOP_UPDATE_CONFIG_FILE, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
 
 
@@ -368,7 +368,7 @@ export function buildEmployeePackage(input) {
 
     const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
     if (desktopUpdate !== null) {
-      writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
+      writeFileSync(join(content, DESKTOP_UPDATE_CONFIG_FILE), stableJson(desktopUpdate));
     }
     const desktopIam = desktopIamConfigFromConfig(config);
     if (desktopIam !== null) {

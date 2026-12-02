@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-030 |
 | 文档名称 | Coremail 完整套件随包交付与自动激活设计 |
-| 版本 | V0.3.7 |
+| 版本 | V0.3.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | Heluo Forge 集成维护者 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-01 |
+| 最后更新 | 2026-12-02 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-01 |
 | 确认事项 | 企业制品默认纳入上游最新正式 Release 的完整 Coremail。上游仓库和探测地址由受控制品环境的 GitHub Actions 变量提供。安装后静默异步探测，可达时启用完整服务及 DSH 邮件插件，不可达时保持安装。 |
@@ -56,7 +56,7 @@
 
 ## 3. 制品边界、双重验证与离线准备
 
-1. **限定发布渠道。** 受控备料负责解析上游 Release 和取得已选版的原件。生产制包从企业批准的目录读取制品锁、原件、上游和企业信任材料及目标闭包，通过已有受控文件交付。公共 tag 工作流显式选择无真实 Coremail 的构建方式，合成夹具只用于装配验收。公版和单独插件 tgz 保持现有交付形态。公开 Release、草稿 Release 和 Actions Artifact 的输出校验在导入真实资产前完成。公共上传器在第一次 API 请求前核对受信构建回执的渠道、来源和最终文件摘要。文件名、目录名或归档内自称渠道的字段无法单独通过校验。六个上传作业成功后，最终作业只读核对同一草稿的全量资产。草稿身份、资产清单和摘要须与本次运行的上传回执一致，残留、缺件或替换都会阻止验收。
+1. **限定发布渠道。** 受控备料负责解析上游 Release 和取得已选版的原件。生产制包从企业批准的目录读取制品锁、原件、上游和企业信任材料及目标闭包，通过已有受控文件交付。公共 tag 工作流显式选择无真实 Coremail 的构建方式，合成夹具只用于装配验收。公版和单独插件 tgz 保持现有交付形态。公开 Release、草稿 Release 和 Actions Artifact 的输出校验在导入真实资产前完成。公共上传器在第一次 API 请求前核对受信构建回执的渠道、来源和最终文件摘要。文件名、目录名或归档内自称渠道的字段无法单独通过校验。 员工和桌面候选按制包器定义的固定品牌文件集回读。可选桌面更新文件须由员工清单声明，并与同一构建的受信配置逐字节一致。封存回执记录制品摘要和构建证据。六个上传作业成功后，最终作业只读核对同一草稿的全量资产。草稿身份、资产清单和摘要须与本次运行的上传回执一致，残留、缺件或替换都会阻止验收。
 2. **每批选版并锁定。** 每个新企业交付批次开始时，受控备料以受信上游的 `GET /repos/{owner}/{repo}/releases/latest` 返回为准，校验已发布、非草稿且非预发布，并按 Release ID 回读确认。备料作业按 `tag + privateBuild + sourceCommit` 为每批分配受控存储中的唯一选版回执。回执一次写入，包含构建标识、仓库 ID、Release ID、解析时间和规范化元数据的 SHA-256。制品锁签验前的重跑凭同批回执按 ID 复验候选。查询失败、身份不符或摘要变化时暂停本批。 [GitHub Release API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 
    受控备料凭选版回执逐项按 Asset ID 流式暂存原件，核对字节数和 GitHub 已提供的 SHA-256。GitHub API 的下载跳转只允许一次，目标限定于 GitHub 的 Release Asset HTTPS 域，跳转请求省略凭据。确认本批元数据未变化后，原子发布暂存回执。回执含同批构建标识、元数据摘要和每件原件的相对位置、实测字节数、实测摘要与声明摘要。缺少声明摘要时记录为空，由后续签验确认原件身份。 [GitHub Release Asset API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) · [GitHub runner 网络要求](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#communication-requirements-for-github-hosted-runners)
