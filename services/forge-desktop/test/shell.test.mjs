@@ -68,7 +68,7 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, statusLoad, workAreaSize } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -116,12 +116,14 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     loadURL(url) {
       this.loads.push(url);
       if (this.failLoads) return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+      if (workspaceLoad) return workspaceLoad;
       this.own['did-finish-load']?.();
       return Promise.resolve();
     }
     loadFile(path, { query } = {}) {
       this.fileLoads ??= [];
       this.fileLoads.push({ path, query });
+      if (statusLoad) return statusLoad;
       return this.failFiles ? Promise.reject(new Error('ERR_FILE_NOT_FOUND')) : Promise.resolve();
     }
   }
@@ -132,7 +134,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.hidden = 0;
       this.destroyed = false;
       this.own = {};
-      this.size = [1280, 800];
+      this.size = [options.width, options.height];
       // The window's own page (the title bar, where there is one), and the views laid out over it.
       this.webContents = new Page({ failFiles: titleBarFails, bridgeType: bridgeMissing ? 'undefined' : 'object' });
       this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
@@ -246,6 +248,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   };
   const electron = {
     nativeTheme,
+    screen: { getPrimaryDisplay: () => ({ workAreaSize }) },
     app: {
       requestSingleInstanceLock: () => lock,
       whenReady: () => {
@@ -1122,6 +1125,15 @@ test('a platform that keeps its system title bar gets none of the overlay option
   assert.equal(fx.views[0].webContents.insertedCss, undefined);
 });
 
+test('the initial window and its minimum size fit within a small display work area', async (t) => {
+  const workAreaSize = { width: 860, height: 570 };
+  const fx = world(t, { electron: { workAreaSize } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const { width, height, minWidth, minHeight } = fx.windows[0].options;
+  assert.deepEqual({ width, height, minWidth, minHeight }, { ...workAreaSize, minWidth: 860, minHeight: 570 });
+  assert.deepEqual(fx.views[0].bounds, { x: 0, y: 0, ...workAreaSize });
+});
+
 test('staged optional update adds tray action, stops runtime before spawning installer, and quits', async (t) => {
   const events = [];
   const updater = {
@@ -1505,6 +1517,30 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
   assert.equal((daily.windows[0].page.webContents.probes ?? []).includes('window.__heluoSetStep?.(3)'), false);
 });
 
+test('a status load replaced by the workspace cannot show it before it finishes loading', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  const daily = { assets: done.pkg.directory, markerPath: join(done.root, 'userData', 'first-run.json') };
+  for (const completes of [false, true]) {
+    const status = Promise.withResolvers();
+    const workspace = Promise.withResolvers();
+    const fx = world(t, { ...daily, electron: { statusLoad: status.promise, workspaceLoad: workspace.promise } });
+    assert.equal((await fx.shell.outcome).started, true);
+    const [window] = fx.windows;
+    assert.equal(window.page.webContents.loads.length, 1, 'the workspace navigation has started');
+    assert.equal(window.visible, false);
+    if (completes) status.resolve();
+    else status.reject(new Error('ERR_ABORTED'));
+    await tick();
+    assert.equal(window.visible, false, 'only the current navigation gets to show the window');
+    assert.equal(window.page.webContents.focusCount, undefined);
+    workspace.resolve();
+    await tick();
+    assert.equal(window.visible, true);
+    assert.equal(window.page.webContents.focusCount, 1);
+  }
+});
+
 test('in-page #heluo-retry and #heluo-apply-update work on status.html and are ignored once workspace loads or for mismatched paths', async (t) => {
   const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
   let firstRunShouldFail = true;
@@ -1553,10 +1589,14 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
   let phase = 'downloading';
   let finishDownload;
+  let finishCheck;
+  let checks = 0;
   let downloads = 0;
   let applied = false;
   const updater = {
     checkForUpdates: async () => {
+      checks += 1;
+      if (phase === 'checking') return new Promise((resolveCheck) => { finishCheck = resolveCheck; });
       if (phase === 'revoked') return { status: 'idle' };
       return { status: 'available', available: { version: '0.5.0', force: true } };
     },
@@ -1576,12 +1616,31 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   const page = fx.windows[0].page.webContents;
   const loads = page.fileLoads;
   assert.equal(loads.at(-1).query.action, undefined, 'downloading state has no available action');
+  const trayRetry = () => fx.trays[0].menu.find((item) => item.label === '重试下载更新');
+  const prematureRetry = trayRetry();
+  phase = 'revoked';
+  prematureRetry?.click();
   page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await tick();
-  assert.equal(downloads, 1, 'the hidden retry action cannot interrupt an active download');
+  assert.equal(checks, 1, 'the initial forced download blocks all retry entry points');
+  assert.equal(downloads, 1);
+  assert.equal(fx.processes.length, 0);
+  assert.equal(prematureRetry, undefined, 'the tray does not advertise an unavailable action');
   finishDownload({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
   await tick();
   assert.equal(loads.at(-1).query.action, 'retry-update');
+  const afterFailure = trayRetry();
+  assert.ok(afterFailure);
+  phase = 'checking';
+  afterFailure.click();
+  afterFailure.click();
+  await tick();
+  assert.equal(checks, 2, 'a saved menu action cannot start a duplicate check');
+  assert.equal(trayRetry(), undefined);
+  assert.equal(loads.at(-1).query.action, undefined);
+  finishCheck({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+  await tick();
+  assert.ok(trayRetry(), 'a failed check restores the retry action');
 
   // Retry via #heluo-retry succeeds download -> action=apply-update -> #heluo-apply-update quits.
   phase = 'download-ready';

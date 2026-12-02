@@ -313,7 +313,7 @@ export function createServiceGateway(env) {
       throw error;
     }
   }
-  async function withModelSettings(use, { readGateway = true, signedOutCode = 'IAM_LOGIN_REQUIRED' } = {}) {
+  async function withModelSettings(use, { readGateway = true, readOnly = false, signedOutCode = 'IAM_LOGIN_REQUIRED' } = {}) {
     const epoch = getAuthEpoch();
     const assertActive = () => {
       ctx.assertExclusive();
@@ -323,7 +323,7 @@ export function createServiceGateway(env) {
     };
     assertActive();
     const cold = !ctx.lastGrant;
-    if (cold) {
+    if (cold && !readOnly) {
       const pendingAtStart = pendingObservationFor(provider.store, provider.storeCredentials);
       if (!pendingAtStart) await syncSession();
       assertActive();
@@ -343,7 +343,7 @@ export function createServiceGateway(env) {
       }
     }
     const settings = selection.captureSettings(signedOutCode);
-    const expired = isAccessExpired(ctx.lastGrant, now());
+    const expired = !readOnly && isAccessExpired(ctx.lastGrant, now());
     const modelSession = expired ? captureModelSession() : null;
     try {
       await settings.verify({ allowExpired: expired });
@@ -359,7 +359,7 @@ export function createServiceGateway(env) {
       }
       await settings.verify();
     }
-    if (readGateway) await (sessionSummaryRead ?? load({ force: cold }));
+    if (readGateway && !readOnly) await (sessionSummaryRead ?? load({ force: cold }));
     settings.assertCurrent();
     const result = await use(settings);
     await settings.verify();
@@ -370,6 +370,32 @@ export function createServiceGateway(env) {
     const runtime = getManagedModelRuntime?.();
     if (!runtime) throw new IamError('ENTERPRISE_MODELS_UNAVAILABLE', '企业模型暂不可用，请联系管理员。');
     return withModelSettings((settings) => runtime.refresh(settings));
+  }
+
+  async function readModelPreference() {
+    const epoch = provider.gatewayEpoch;
+    const binding = provider.gatewaySummary;
+    const changed = () => new IamError('IAM_MODEL_CONTEXT_CHANGED', '账号或凭证已变化，请重新核对模型设置。');
+    const saved = await withModelSettings(async (settings) => {
+      if (binding?.state !== 'configured' || binding.matchesAccount !== true) {
+        throw new IamError('IAM_GATEWAY_CREDENTIAL_REQUIRED', '请保存当前账号的个人访问凭证。');
+      }
+      const record = await settings.readSelection();
+      // Verify the persisted gateway binding too. The browser view can lag a
+      // credential change committed by another Host.
+      settings.assertCurrent();
+      const connection = await resolveConnection();
+      if (connection.baseURL !== binding.baseURL || connection.generation !== binding.generation
+        || connection.subject !== binding.ownerSubject) throw changed();
+      return record;
+    }, { readOnly: true });
+    const view = ctx.view();
+    if (provider.gatewayEpoch !== epoch || !isDeepStrictEqual(binding, view.gatewayCredential)) throw changed();
+    const id = saved.defaultModelId;
+    return {
+      persistedDefaultModelId: saved.saved && typeof id === 'string' && Object.hasOwn(saved.models, id) ? id : null,
+      view,
+    };
   }
 
   async function resolveConnection() {
@@ -601,6 +627,6 @@ export function createServiceGateway(env) {
   }
 
   return {
-    read, load, refreshSessionSummary, withModelSettings, refreshModels, resolveConnection, saveCredential, clearCredential,
+    read, load, refreshSessionSummary, withModelSettings, refreshModels, readModelPreference, resolveConnection, saveCredential, clearCredential,
   };
 }

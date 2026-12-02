@@ -841,7 +841,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     clientId: 'dsh-desktop', redirectUri: 'http://127.0.0.1:4567/iam/callback', defaultProvider: 'enterprise',
     managedModels: { baseURL: 'https://gateway.corp.example/v1' },
   };
-  const now = Date.now();
+  let now = Date.now();
   await createGrantStore(credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer, subject, clientId: config.clientId,
     accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', scope: 'openid',
@@ -854,15 +854,23 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   await createModelSelectionStore(credentials).save({ subject, models, defaultModelId: 'model-a' });
   const original = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
   let runtime;
-  const iam = createIamService(config, { credentials, now: () => now, getManagedModelRuntime: () => runtime });
+  let tokenRequests = 0;
+  const iam = createIamService(config, {
+    credentials, now: () => now, getManagedModelRuntime: () => runtime,
+    fetch: async () => { tokenRequests += 1; throw new Error('unexpected token request'); },
+  });
   t.after(async () => { await runtime?.dispose(); await iam.dispose(); });
   await iam.hydrate();
+  let directoryReads = 0;
   runtime = createManagedModelRuntime({
     iam, config,
     host: { llm: { registerAdapter: () => () => {} }, on: () => () => {} },
     createAdapter: async () => ({}),
     requestHeaders: async () => ({}),
-    fetch: async () => Response.json({ data: [{ id: 'model-a' }, { id: 'model-b' }] }),
+    fetch: async () => {
+      directoryReads += 1;
+      return Response.json({ data: [{ id: 'model-a' }, { id: 'model-b' }] });
+    },
   });
   await runtime.ready;
   assert.equal(iam.getView().modelAccess.state, 'ready');
@@ -883,6 +891,59 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   assert.equal(accepted.statusCode, 200);
   assert.equal(accepted.json().persisted, true);
   assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
+
+  await t.test('the preference endpoint reads the verified durable selection without refreshing', async () => {
+    const path = '/api/forge-iam/models/preference';
+    const readsBefore = directoryReads;
+    const current = await call(handler, 'GET', path);
+    assert.equal(current.statusCode, 200);
+    assert.equal(current.json().persistedDefaultModelId, 'model-b');
+    assert.equal(current.json().view.modelAccess.defaultModelId, 'model-b');
+
+    // Another Host may change the durable record while this runtime retains
+    // the previous view. The durable field must not use that in-memory value.
+    await createModelSelectionStore(credentials).save({ subject, models, defaultModelId: 'model-a' });
+    const latest = await call(handler, 'GET', path);
+    assert.equal(latest.statusCode, 200);
+    assert.equal(latest.json().persistedDefaultModelId, 'model-a');
+    assert.equal(latest.json().view.modelAccess.defaultModelId, 'model-b');
+    assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, models);
+
+    await createModelSelectionStore(credentials).save({ subject, models: {}, defaultModelId: 'model-a' });
+    const empty = await call(handler, 'GET', path);
+    assert.equal(empty.statusCode, 200);
+    assert.equal(empty.json().persistedDefaultModelId, null);
+    assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, {});
+    assert.equal(directoryReads, readsBefore);
+
+    const readRecord = credentials.readRecord.bind(credentials);
+    credentials.readRecord = async key => {
+      if (key === MODEL_SELECTION_KEY) throw new Error('synthetic selection read failure');
+      return readRecord(key);
+    };
+    const unreadable = await call(handler, 'GET', path);
+    assert.equal(unreadable.statusCode, 503);
+    assert.equal(unreadable.json().error.code, 'IAM_MODEL_SELECTION_UNREADABLE');
+    assert.equal(Object.hasOwn(unreadable.json(), 'persistedDefaultModelId'), false);
+    assert.equal((await call(handler, 'PUT', path, headers, {})).statusCode, 405);
+    assert.equal((await call(routes(iam, { getConnection: () => ({ requestRejection: () => 401 }) }), 'GET', path)).statusCode, 401);
+
+    credentials.readRecord = readRecord;
+    seedGateway(credentials, {
+      value: `uag-${'8'.repeat(32)}`, issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString(),
+    });
+    const changed = await call(handler, 'GET', path);
+    assert.equal(changed.statusCode, 409);
+    assert.equal(changed.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+    assert.equal(Object.hasOwn(changed.json(), 'persistedDefaultModelId'), false);
+
+    now += 300_001;
+    const expired = await call(handler, 'GET', path);
+    assert.equal(expired.statusCode, 401);
+    assert.equal(expired.json().error.code, 'IAM_LOGIN_REQUIRED');
+    assert.equal(tokenRequests, 0);
+    assert.equal(directoryReads, readsBefore);
+  });
 });
 
 test('callback and bridge admit the same loopback peers with the bridge capability', async () => {

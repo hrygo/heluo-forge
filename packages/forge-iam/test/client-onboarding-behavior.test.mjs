@@ -148,51 +148,88 @@ test('a stalled directory refresh can be retried and its late result cannot over
   assert.ok(button('开始使用河洛'));
 });
 
-for (const stage of ['request', 'response body']) {
-  test(`a stalled model selection ${stage} times out without confirming or resending the write`, async (t) => {
+for (const failure of ['request timeout', 'response body timeout', 'connection failure']) {
+  test(`model selection ${failure} requires durable readback without resending the write`, async (t) => {
     const stalled = Promise.withResolvers();
     const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
     const access = { ...available, models: [model, beta] };
-    const freshView = { ...configured, modelAccess: access };
-    const lateReceipt = { persisted: true, view: { ...configured, modelAccess: { ...access, defaultModelId: beta.id } } };
+    const gatewayCredential = { ...configured.gatewayCredential, generation: 'credential-1' };
+    const firstView = { ...configured, gatewayCredential, modelAccess: access };
+    const selectedView = { ...firstView, modelAccess: { ...access, defaultModelId: beta.id } };
+    let hostView = null;
+    let checkedView = firstView;
+    let persistedDefaultModelId = model.id;
     const writes = [];
     let signal;
     const { panel, button, card } = await mountModelStep(t, access, {
       fetch: (path, init) => {
+        if (path === '/api/forge-iam/view') return Response.json(hostView ?? signedOut);
+        if (path === '/api/forge-iam/sign-in') return Response.json({ view: firstView });
+        if (path === '/api/forge-iam/models/preference') {
+          assert.equal(init?.method ?? 'GET', 'GET');
+          return Response.json({ view: checkedView, persistedDefaultModelId });
+        }
         if (path !== '/api/forge-iam/models') return;
-        if (init?.method !== 'PUT') return Response.json({ view: freshView });
+        if (init?.method !== 'PUT') return Response.json({ view: checkedView });
         writes.push(JSON.parse(init.body).defaultModelId);
-        if (writes.length > 1) return Response.json({ persisted: true, view: freshView });
         signal = init.signal;
-        return stage === 'request' ? stalled.promise : { ok: true, status: 200, json: () => stalled.promise };
+        return failure === 'response body timeout' ? { ok: true, status: 200, json: () => stalled.promise } : stalled.promise;
       },
     });
     await button('登录企业账号').props.onClick();
     const selecting = card('Beta').props.onClick();
     assert.equal(button('开始使用河洛').props.disabled, true);
     await new Promise(setImmediate);
-    panel.advanceTime(29_999);
+    if (failure === 'connection failure') stalled.reject(new TypeError('connection closed'));
+    else {
+      panel.advanceTime(29_999);
+      assert.equal(card('Beta').props.disabled, true);
+      panel.advanceTime(1);
+    }
+    await new Promise(setImmediate);
     assert.equal(card('Beta').props.disabled, true);
-    panel.advanceTime(1);
-    await new Promise(setImmediate);
-    assert.equal(card('Beta').props.disabled, false);
-    assert.equal(signal?.aborted, true);
+    assert.equal(signal?.aborted, failure !== 'connection failure');
     assert.equal(button('开始使用河洛'), undefined);
-    assert.equal(button('刷新模型目录').props.disabled, false);
-    assert.match(panel.text(panel.render()), /保存超时.*未确认/);
+    assert.equal(button('核对保存结果').props.disabled, false);
+    assert.match(panel.text(panel.render()), /保存.*未确认/);
     assert.equal(panel.storage.get(markerKey), undefined);
-    await button('刷新模型目录').props.onClick();
-    assert.deepEqual(writes, ['beta']);
-    assert.equal(button('开始使用河洛'), undefined);
-
-    await card('Alpha').props.onClick();
-    assert.deepEqual(writes, ['beta', 'alpha']);
-    stalled.resolve(stage === 'request' ? Response.json(lateReceipt) : lateReceipt);
     await selecting;
+
+    for (const [view, storedId] of [
+      [firstView, model.id],
+      [selectedView, model.id],
+      [{ ...selectedView, principal: 'other-person' }, beta.id],
+      [{ ...selectedView, gatewayCredential: { ...gatewayCredential, generation: 'credential-2' } }, beta.id],
+      [{ ...selectedView, modelAccess: { ...selectedView.modelAccess, selectionError: 'IAM_MODEL_SELECTION_UNWRITTEN' } }, beta.id],
+    ]) {
+      checkedView = view;
+      persistedDefaultModelId = storedId;
+      await button('核对保存结果').props.onClick();
+      await card('Alpha').props.onClick();
+      await card('Beta').props.onClick();
+      assert.deepEqual(writes, ['beta']);
+      assert.equal(button('开始使用河洛'), undefined);
+    }
+
+    // A confirmed write may still be ahead of the catalogue projection.
+    checkedView = { ...selectedView, modelAccess: { ...selectedView.modelAccess, state: 'loading' } };
+    persistedDefaultModelId = beta.id;
+    await button('核对保存结果').props.onClick();
+    assert.match(panel.text(panel.render()), /已核对保存记录/);
+    assert.equal(button('开始使用河洛'), undefined);
+    hostView = checkedView = selectedView;
+    await button('刷新模型目录').props.onClick();
+    assert.equal(button('开始使用河洛'), undefined);
+    await button('核对保存结果').props.onClick();
+    if (failure !== 'connection failure') {
+      const lateReceipt = { persisted: false, view: firstView };
+      stalled.resolve(failure === 'request timeout' ? Response.json(lateReceipt) : lateReceipt);
+    }
     await new Promise(setImmediate);
-    assert.equal(card('Alpha').props['aria-checked'], true);
-    assert.equal(card('Beta').props['aria-checked'], false);
-    assert.ok(button('开始使用河洛'));
+    assert.equal(card('Beta').props['aria-checked'], true);
+    await button('开始使用河洛').props.onClick();
+    assert.equal(panel.storage.get(markerKey), 'done');
+    assert.deepEqual(writes, ['beta']);
   });
 }
 
@@ -224,6 +261,56 @@ test('an older selection receipt cannot restore model readiness after a newer vi
   assert.equal(panel.storage.get(markerKey), undefined);
 });
 
+for (const change of ['account', 'gateway credential']) {
+  test(`a pending selection remains scoped across a confirmed ${change} change`, async (t) => {
+    const stalled = Promise.withResolvers();
+    const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+    const gamma = { id: 'gamma', name: 'Gamma', streaming: true, enabled: true };
+    const first = { ...configured, gatewayCredential: { ...configured.gatewayCredential, generation: 'first' },
+      modelAccess: { ...available, models: [model, beta] } };
+    const next = { ...first,
+      principal: change === 'account' ? 'other-person' : first.principal,
+      gatewayCredential: { ...first.gatewayCredential, generation: 'second' },
+      modelAccess: { ...available, models: [model, gamma] } };
+    let view = signedOut;
+    const writes = [];
+    const { panel, button, card } = await mountModelStep(t, first.modelAccess, {
+      fetch: (path, init) => {
+        if (path === '/api/forge-iam/view') return Response.json(view);
+        if (path === '/api/forge-iam/sign-in') return Response.json({ view: first });
+        if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
+        const id = JSON.parse(init.body).defaultModelId;
+        writes.push(id);
+        if (writes.length === 1) return stalled.promise;
+        return Response.json({ persisted: true, view: { ...next, modelAccess: { ...next.modelAccess, defaultModelId: id } } });
+      },
+    });
+    await button('登录企业账号').props.onClick();
+    const selecting = card('Beta').props.onClick();
+    view = { ...first, state: 'expired', gatewayCredential: { state: 'unknown' } };
+    await panel.tick();
+    view = first;
+    await panel.tick();
+    assert.equal(card('Beta').props.disabled, true);
+    view = next;
+    await panel.tick();
+    assert.equal(card('Gamma').props.disabled, false);
+    await card('Gamma').props.onClick();
+    assert.deepEqual(writes, ['beta', 'gamma']);
+    stalled.resolve(Response.json({ persisted: false, view: first }));
+    await selecting;
+    assert.equal(card('Gamma').props['aria-checked'], true);
+
+    view = first;
+    await panel.tick();
+    assert.equal(card('Beta').props.disabled, true);
+    await card('Beta').props.onClick();
+    assert.deepEqual(writes, ['beta', 'gamma']);
+    assert.ok(button('核对保存结果'));
+    assert.equal(button('开始使用河洛'), undefined);
+  });
+}
+
 test('the banner allows an explicitly skipped, unfinished model step to be reopened', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   const view = { ...configured, modelAccess: { ...available, models: [] } };
@@ -246,6 +333,32 @@ test('the banner allows an explicitly skipped, unfinished model step to be reope
   button(banner, '继续配置').props.onClick();
   assert.ok(button(tour, '刷新模型目录'));
   assert.equal(page.storage.get(markerKey), 'skipped');
+});
+
+test('a legacy done marker permits manual model setup once a completed directory reports no preferred model', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  let view = { ...configured, modelAccess: { state: 'loading', models: [] } };
+  const page = await mountPage(async (path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const banner = 'forge-iam-banner';
+  page.storage.set(markerKey, 'done');
+  page.mount(tour);
+  page.mount(banner);
+  await page.settled();
+  assert.equal(page.render(tour), null);
+  assert.equal(page.render(banner), null);
+  view = { ...configured, modelAccess: { state: 'ready', models: [] } };
+  await page.tick();
+  assert.equal(page.render(tour), null);
+  const reopen = nodes(page.render(banner)).find((node) => node.type === 'button' && node.children.includes('继续配置'));
+  assert.ok(reopen);
+  reopen.props.onClick();
+  assert.ok(nodes(page.render(tour)).some((node) => node.children.includes('步骤 3 / 3')));
+  assert.equal(page.storage.get(markerKey), 'done');
 });
 
 test('clipboard completion from an older request cannot replace the latest prompt feedback', async (t) => {

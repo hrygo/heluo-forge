@@ -367,6 +367,7 @@ export function createIamService(rawConfig, options = {}) {
     async resolveGatewayCredential() { return (await service.resolveGatewayConnection()).key; },
 
     refreshGatewayModels: gateway.refreshModels,
+    readModelPreference: gateway.readModelPreference,
 
     async updateModelOptions(nextOptions, extra) {
       const runtime = options.getManagedModelRuntime?.();
