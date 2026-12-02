@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
-import { createGrantStore, createModelSelectionStore, MODEL_SELECTION_KEY } from '../src/store.mjs';
+import { createGrantStore, createModelSelectionStore, GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
@@ -891,6 +891,124 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   assert.equal(accepted.statusCode, 200);
   assert.equal(accepted.json().persisted, true);
   assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
+
+  await t.test('preference tickets close undelivered writes and fence duplicate submissions', async () => {
+    const path = '/api/forge-iam/models/preference';
+    const begin = (defaultModelId = 'model-a') => call(handler, 'POST', path, headers, { defaultModelId });
+    const check = attemptId => call(handler, 'POST', `${path}/check`, headers, { attemptId });
+    const submit = (attemptId, defaultModelId = 'model-a') => put({ defaultModelId, attemptId });
+    const issue = async () => {
+      const response = await begin();
+      assert.equal(response.statusCode, 200);
+      return response.json().attemptId;
+    };
+
+    const abandoned = await issue();
+    const closed = await check(abandoned);
+    assert.equal(closed.statusCode, 200);
+    assert.equal(closed.json().state, 'not-applied');
+    assert.equal((await submit(abandoned)).statusCode, 409);
+
+    const displaced = await issue();
+    const active = await issue();
+    assert.notEqual(displaced, active);
+    assert.equal((await check(displaced)).json().state, 'not-applied');
+    assert.equal((await submit(displaced)).statusCode, 409);
+    assert.equal((await submit(active, 'model-b')).statusCode, 409);
+    assert.equal((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-b');
+
+    const modify = credentials.modifyRecord.bind(credentials);
+    const read = credentials.readRecord.bind(credentials);
+    const preflightEntered = Promise.withResolvers();
+    const preflightReleased = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let selectionWrites = 0;
+    let firstGrantRead = true;
+    credentials.readRecord = async key => {
+      if (key === GRANT_KEY && firstGrantRead) {
+        firstGrantRead = false;
+        preflightEntered.resolve();
+        await preflightReleased.promise;
+      }
+      return read(key);
+    };
+    credentials.modifyRecord = async (key, mutate) => {
+      if (key === MODEL_SELECTION_KEY) {
+        selectionWrites += 1;
+        entered.resolve();
+        await release.promise;
+      }
+      return modify(key, mutate);
+    };
+    const write = submit(active);
+    try {
+      await Promise.race([preflightEntered.promise, write.then(() => assert.fail('preference write did not reach preflight'))]);
+      assert.equal((await check(active)).json().state, 'pending');
+      assert.equal((await begin('model-b')).statusCode, 409);
+      assert.equal((await submit(active)).statusCode, 409);
+      assert.equal(selectionWrites, 0);
+      preflightReleased.resolve();
+      await Promise.race([entered.promise, write.then(() => assert.fail('preference write did not reach storage'))]);
+      assert.equal((await check(active)).json().state, 'pending');
+      assert.equal((await begin('model-b')).statusCode, 409);
+      assert.equal((await submit(active)).statusCode, 409);
+      assert.equal(selectionWrites, 1);
+    } finally {
+      preflightReleased.resolve();
+      release.resolve();
+      credentials.readRecord = read;
+      credentials.modifyRecord = modify;
+    }
+    assert.equal((await write).json().persisted, true);
+    const applied = await check(active);
+    assert.equal(applied.json().state, 'applied');
+    assert.equal(applied.json().persistedDefaultModelId, 'model-a');
+    assert.equal((await submit(active)).statusCode, 409);
+    assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+
+    const superseded = await check(active);
+    assert.equal(superseded.json().state, 'inactive');
+    assert.equal(superseded.json().persistedDefaultModelId, 'model-b');
+    const retired = await issue();
+    for (let index = 0; index < 16; index++) await issue();
+    const evicted = await check(retired);
+    assert.equal(evicted.json().state, 'inactive');
+    assert.equal(evicted.json().persistedDefaultModelId, 'model-b');
+    assert.equal((await submit(retired)).statusCode, 409);
+
+    const unwritten = await issue();
+    credentials.modifyRecord = async (key, mutate) => {
+      if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+      await mutate(await read(key));
+      throw new Error('synthetic rollback after the guard');
+    };
+    try {
+      const failed = await submit(unwritten);
+      assert.equal(failed.statusCode, 200);
+      assert.equal(failed.json().persisted, false);
+      credentials.readRecord = async key => {
+        if (key === MODEL_SELECTION_KEY) throw new Error('synthetic read failure');
+        return read(key);
+      };
+      assert.equal((await check(unwritten)).statusCode, 503);
+    } finally {
+      credentials.modifyRecord = modify;
+      credentials.readRecord = read;
+    }
+    assert.equal((await check(unwritten)).json().state, 'not-applied');
+    assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+
+    const oldLogin = await issue();
+    const grants = createGrantStore(credentials);
+    const { grant } = await grants.read();
+    await grants.write({ ...grant, sessionInstanceId: Buffer.alloc(32, 8).toString('base64url') });
+    await iam.syncFromStore();
+    await runtime.refresh();
+    assert.equal((await check(oldLogin)).json().state, 'unknown');
+    assert.equal((await submit(oldLogin)).statusCode, 409);
+    assert.equal((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-b');
+  });
 
   await t.test('the preference endpoint reads the verified durable selection without refreshing', async () => {
     const path = '/api/forge-iam/models/preference';

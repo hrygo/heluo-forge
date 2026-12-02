@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { assertClientAuthCurrent } from './client-auth.mjs';
 import { isConfigured } from './config.mjs';
@@ -10,6 +11,7 @@ import { addSeconds, grantIdentity, nowIso, safeMessage } from './service-helper
 
 const GATEWAY_RELOAD_MS = 5000;
 const GATEWAY_CONFIRM_TIMEOUT_MS = 10000;
+const MODEL_PREFERENCE_HISTORY_LIMIT = 16;
 
 /**
  * The gateway credential as the panel sees it: one cached summary, one read at
@@ -27,6 +29,8 @@ export function createServiceGateway(env) {
   let cancelConfirmation = null;
   let summaryRead = null;
   let sessionSummaryRead = null;
+  let preferenceScope;
+  const preferenceAttempts = new Map();
 
   /**
    * Normalized enterprise address. `undefined` means this deployment has no
@@ -372,10 +376,126 @@ export function createServiceGateway(env) {
     return withModelSettings((settings) => runtime.refresh(settings));
   }
 
+  const preferenceChanged = () => new IamError('IAM_MODEL_CONTEXT_CHANGED', '本次模型选择已失效，请核对结果后重试。');
+
+  function currentPreferenceBinding() {
+    ctx.assertExclusive();
+    if (ctx.disposed || isSigningOut() || !ctx.lastGrant || !['ready', 'expired'].includes(ctx.state)) {
+      throw new IamError('IAM_LOGIN_REQUIRED', '请重新登录后核对模型设置。');
+    }
+    provider.require();
+    const summary = provider.gatewaySummary;
+    if (summary?.state !== 'configured' || summary.matchesAccount !== true || summary.ownerSubject !== ctx.lastGrant.subject) {
+      throw new IamError('IAM_GATEWAY_CREDENTIAL_REQUIRED', '请保存当前账号的个人访问凭证。');
+    }
+    return {
+      authEpoch: getAuthEpoch(), gatewayEpoch: provider.gatewayEpoch, grant: grantIdentity(ctx.lastGrant),
+      baseURL: summary.baseURL, generation: summary.generation,
+    };
+  }
+
+  function assertPreferenceBinding(binding) {
+    if (!isDeepStrictEqual(binding, currentPreferenceBinding())) throw preferenceChanged();
+  }
+
+  function issueModelPreference(defaultModelId) {
+    const binding = currentPreferenceBinding();
+    for (const attempt of preferenceAttempts.values()) {
+      if ((attempt.state === 'claimed' || attempt.state === 'unknown') && isDeepStrictEqual(binding, attempt.binding)) {
+        throw new IamError('IAM_MODEL_PREFERENCE_PENDING', '上一次模型选择仍在保存，请先核对结果。');
+      }
+    }
+    // Issuing again is safe if the previous response never reached the browser.
+    // The older ID remains fenced, even if its PUT reaches the Host late.
+    for (const attempt of preferenceAttempts.values()) {
+      if (attempt.state === 'issued') attempt.state = 'not-applied';
+    }
+    if (preferenceAttempts.size >= MODEL_PREFERENCE_HISTORY_LIMIT) {
+      const evictable = [...preferenceAttempts].find(([, attempt]) => attempt.state !== 'claimed'
+        && (attempt.state !== 'unknown' || !isDeepStrictEqual(binding, attempt.binding)));
+      if (!evictable) throw new IamError('IAM_MODEL_PREFERENCE_PENDING', '模型选择仍在保存，请稍后重试。');
+      preferenceAttempts.delete(evictable[0]);
+    }
+    if (!isDeepStrictEqual(binding, preferenceScope?.binding)) preferenceScope = { id: randomUUID(), binding };
+    const attemptId = `${preferenceScope.id}.${randomUUID()}`;
+    preferenceAttempts.set(attemptId, { binding, defaultModelId, state: 'issued' });
+    return { attemptId };
+  }
+
+  async function checkModelPreference(attemptId) {
+    const scope = preferenceScope;
+    if (!scope || !attemptId.startsWith(`${scope.id}.`) || !isDeepStrictEqual(scope.binding, currentPreferenceBinding())) {
+      return { state: 'unknown' };
+    }
+    const attempt = preferenceAttempts.get(attemptId);
+    // This closes an undelivered PUT before yielding to anything that could
+    // admit it. A claimed ticket can only be finished by its owning write.
+    if (attempt?.state === 'issued') attempt.state = 'not-applied';
+    if (attempt?.state === 'claimed') return { state: 'pending' };
+    const observation = await readModelPreference();
+    assertPreferenceBinding(scope.binding);
+    if (attempt && observation.persistedDefaultModelId === attempt.defaultModelId) {
+      attempt.state = 'saved';
+      return { state: 'applied', ...observation };
+    }
+    if (attempt?.state === 'unknown') return { state: 'unknown' };
+    if (attempt?.state === 'not-applied' || attempt?.state === 'unwritten') return { state: 'not-applied', ...observation };
+    // A ticket retired from this namespace cannot be claimed again. It might
+    // have saved a preference that a later request has already superseded.
+    return { state: 'inactive', ...observation };
+  }
+
+  async function updateModelOptions(nextOptions, extra) {
+    const runtime = getManagedModelRuntime?.();
+    if (!runtime) throw new IamError('ENTERPRISE_MODELS_UNAVAILABLE', '企业模型暂不可用，请联系管理员。');
+    if (extra?.attemptId === undefined) {
+      return withModelSettings(settings => runtime.updateModelOptions(nextOptions, settings, extra));
+    }
+    const { attemptId, defaultModelId } = extra;
+    const attempt = preferenceAttempts.get(attemptId);
+    if (!attempt || attempt.state !== 'issued' || defaultModelId !== attempt.defaultModelId || nextOptions !== undefined) {
+      throw preferenceChanged();
+    }
+    assertPreferenceBinding(attempt.binding);
+    attempt.state = 'claimed';
+    let enteredWrite = false;
+    let confirmedWrite = false;
+    try {
+      const result = await withModelSettings(settings => {
+        assertPreferenceBinding(attempt.binding);
+        return runtime.updateModelOptions(undefined, {
+          ...settings,
+          async saveSelection(input) {
+            assertPreferenceBinding(attempt.binding);
+            const saved = await settings.saveSelection(input, {
+              async verifyGateway() {
+                assertPreferenceBinding(attempt.binding);
+                const stored = await provider.gatewayStore.read();
+                assertPreferenceBinding(attempt.binding);
+                const credential = stored.ok && stored.credential;
+                if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
+                  || credential.issuer !== attempt.binding.grant.issuer
+                  || credential.writeOperationId !== attempt.binding.generation
+                  || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
+                enteredWrite = true;
+              },
+            });
+            confirmedWrite = true;
+            return saved;
+          },
+        }, { defaultModelId });
+      });
+      attempt.state = confirmedWrite ? 'saved' : !enteredWrite ? 'not-applied' : result.persisted === false ? 'unwritten' : 'unknown';
+      return result;
+    } catch (error) {
+      attempt.state = confirmedWrite ? 'saved' : enteredWrite ? 'unknown' : 'not-applied';
+      throw error;
+    }
+  }
+
   async function readModelPreference() {
     const epoch = provider.gatewayEpoch;
     const binding = provider.gatewaySummary;
-    const changed = () => new IamError('IAM_MODEL_CONTEXT_CHANGED', '账号或凭证已变化，请重新核对模型设置。');
     const saved = await withModelSettings(async (settings) => {
       if (binding?.state !== 'configured' || binding.matchesAccount !== true) {
         throw new IamError('IAM_GATEWAY_CREDENTIAL_REQUIRED', '请保存当前账号的个人访问凭证。');
@@ -386,11 +506,11 @@ export function createServiceGateway(env) {
       settings.assertCurrent();
       const connection = await resolveConnection();
       if (connection.baseURL !== binding.baseURL || connection.generation !== binding.generation
-        || connection.subject !== binding.ownerSubject) throw changed();
+        || connection.subject !== binding.ownerSubject) throw preferenceChanged();
       return record;
     }, { readOnly: true });
     const view = ctx.view();
-    if (provider.gatewayEpoch !== epoch || !isDeepStrictEqual(binding, view.gatewayCredential)) throw changed();
+    if (provider.gatewayEpoch !== epoch || !isDeepStrictEqual(binding, view.gatewayCredential)) throw preferenceChanged();
     const id = saved.defaultModelId;
     return {
       persistedDefaultModelId: saved.saved && typeof id === 'string' && Object.hasOwn(saved.models, id) ? id : null,
@@ -627,6 +747,7 @@ export function createServiceGateway(env) {
   }
 
   return {
-    read, load, refreshSessionSummary, withModelSettings, refreshModels, readModelPreference, resolveConnection, saveCredential, clearCredential,
+    read, load, refreshSessionSummary, withModelSettings, refreshModels, updateModelOptions,
+    readModelPreference, issueModelPreference, checkModelPreference, resolveConnection, saveCredential, clearCredential,
   };
 }

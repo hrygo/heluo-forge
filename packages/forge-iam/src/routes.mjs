@@ -2,11 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { IamError } from './errors.mjs';
 import { ERROR_STATUS } from './error-contract.mjs';
 import { bridgeRejection } from './bridge.mjs';
+import { isModelId } from './model-options.mjs';
 
 const REQUEST_HEADER = 'x-forge-iam-request';
 const REQUEST_VALUE = '1';
 const API_PREFIX = '/api/forge-iam';
 const MAX_BODY_BYTES = 8 * 1024;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const isModelPreferenceAttemptId = (value) => typeof value === 'string' && value.length === 73
+  && value.slice(36, 37) === '.' && UUID_V4.test(value.slice(0, 36)) && UUID_V4.test(value.slice(37));
 
 function clientView(view) {
   // Promote the Host timing metadata at the browser response boundary.
@@ -513,7 +517,7 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
             if (body === null || typeof body !== 'object' || Array.isArray(body)) {
               return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
             }
-            const { options, defaultModelId: requestedDefault } = body;
+            const { options, defaultModelId: requestedDefault, attemptId } = body;
             if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
               return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
             }
@@ -521,8 +525,12 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
             if (requestedDefault !== undefined && !defaultModelId) {
               return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
             }
+            if (attemptId !== undefined && (!isModelPreferenceAttemptId(attemptId) || !defaultModelId || options !== undefined)) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
             const nextOptions = options ?? (defaultModelId === undefined ? {} : undefined);
-            const extra = defaultModelId !== undefined ? { defaultModelId } : undefined;
+            const extra = defaultModelId !== undefined
+              ? { defaultModelId, ...(attemptId === undefined ? {} : { attemptId }) } : undefined;
             const result = await service.updateModelOptions(nextOptions, extra);
             return sendJson(res, 200, { ...result, view: service.getView() });
           } catch (error) {
@@ -546,10 +554,22 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
         return methodNotAllowed(res, 'POST');
       }
 
-      if (url.pathname === '/api/forge-iam/models/preference') {
-        if (req.method !== 'GET') return methodNotAllowed(res, 'GET');
-        try { return sendJson(res, 200, await service.readModelPreference()); }
-        catch (error) { return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error)); }
+      if (url.pathname === '/api/forge-iam/models/preference' || url.pathname === '/api/forge-iam/models/preference/check') {
+        const checking = url.pathname.endsWith('/check');
+        try {
+          if (!checking && req.method === 'GET') return sendJson(res, 200, await service.readModelPreference());
+          if (req.method !== 'POST') return methodNotAllowed(res, checking ? 'POST' : 'GET, POST');
+          if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
+          const body = await readJsonBody(req);
+          if (checking && isModelPreferenceAttemptId(body?.attemptId)) {
+            return sendJson(res, 200, await service.checkModelPreference(body.attemptId));
+          }
+          const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
+          if (!checking && isModelId(defaultModelId)) return sendJson(res, 200, service.issueModelPreference(defaultModelId));
+          return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+        } catch (error) {
+          return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error));
+        }
       }
 
       if (url.pathname === '/api/forge-iam/ext-credentials') {

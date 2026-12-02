@@ -25,6 +25,7 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '河洛';
+const FIRST_RUN_QUIT_WAIT_MS = 5_000;
 
 // Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
 // STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.
@@ -91,6 +92,7 @@ export function startShell(electron, options) {
     content: null,
     tray: null,
     runtime: null,
+    firstRunInstall: null,
     runtimeStopAttempted: null,
     quitting: false,
     retrying: false,
@@ -237,12 +239,22 @@ export function startShell(electron, options) {
         if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
       }
     }
-    const outcome = await initializeProfile({ assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore });
-    if (context.quitting) return;
-    if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
-      fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
+    const finishing = initializeProfile({
+      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+    }).then((outcome) => {
+      // A confirmed success is recorded even during quit, until the quit deadline retires the attempt.
+      if (context.firstRunInstall !== finishing) return;
+      if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
+        fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
+      }
+      record(firstRunDone({ at: now(), outcome }));
+    });
+    context.firstRunInstall = finishing;
+    try {
+      await finishing;
+    } finally {
+      context.firstRunInstall = null;
     }
-    record(firstRunDone({ at: now(), outcome }));
   }
 
   /** The window in front, with the keyboard in the content where the work is, not in the title bar. */
@@ -321,7 +333,7 @@ export function startShell(electron, options) {
   }
 
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
-  async function startWorkspace({ advanceStep = false } = {}) {
+  async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
     if (context.updater === null && typeof options.resolveUpdater === 'function') {
@@ -334,7 +346,7 @@ export function startShell(electron, options) {
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
     }
-    const checked = await checkBeforeWorkspace();
+    const checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
     if (context.quitting) return { started: false, code: 'STOPPED' };
     if (checked?.status === 'available' && checked.available?.force === true) {
       void stageDownloadedUpdate();
@@ -488,7 +500,7 @@ export function startShell(electron, options) {
       createTray();
       if (context.runtime === null) {
         showStatus({ state: 'starting' });
-        await startWorkspace();
+        await startWorkspace({ checkedUpdate: checked });
       }
     } catch (error) {
       if (!context.quitting) await report(error);
@@ -815,6 +827,17 @@ export function startShell(electron, options) {
       if (response !== 0) return;
     }
     context.quitting = true;
+    const finishing = context.firstRunInstall;
+    if (finishing !== null) {
+      let timer;
+      try {
+        const deadline = new Promise((resolveWait) => { timer = setTimeout(resolveWait, FIRST_RUN_QUIT_WAIT_MS); });
+        await Promise.race([finishing.catch(() => {}), deadline]);
+      } finally {
+        clearTimeout(timer);
+        context.firstRunInstall = null;
+      }
+    }
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.runtime !== null) await context.runtime.stop();
     app.quit();
