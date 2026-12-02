@@ -5573,9 +5573,13 @@ window.__ModuleLoader__.load({
       return onboardingModelSelectable(modelUi, id) ? id : null;
     }
 
-    function sameOnboardingBinding(first, second) {
+    function sameOnboardingLogin(first, second) {
       return first?.principal === second?.principal
-        && first?.sessionBinding === second?.sessionBinding
+        && first?.sessionBinding === second?.sessionBinding;
+    }
+
+    function sameOnboardingBinding(first, second) {
+      return sameOnboardingLogin(first, second)
         && first?.gatewayCredential?.baseURL === second?.gatewayCredential?.baseURL
         && first?.gatewayCredential?.generation === second?.gatewayCredential?.generation;
     }
@@ -5784,7 +5788,7 @@ window.__ModuleLoader__.load({
                 onChange: (event) => {
                   const keyValue = event.target.value;
                   const hasKey = Boolean(keyValue.trim());
-                  setState((current) => current.step !== 1 || !keyPrincipal || current.view?.principal !== keyPrincipal ? current : {
+                  setState((current) => current.step !== 1 || !keyPrincipal || !sameOnboardingLogin(current.view, state.view) ? current : {
                     ...current, keyValue,
                     keyPrincipal: hasKey ? keyPrincipal : null,
                     keyPresetBaseURL: hasKey ? current.keyPresetBaseURL ?? (gatewayUi.addressAuthoritative ? presetBaseURL : null) : null,
@@ -5884,7 +5888,7 @@ window.__ModuleLoader__.load({
       function observeOnboardingView(view) {
         const previous = sessionRef.current.view;
         if (deriveSessionUi(previous).ready && (!deriveSessionUi(view).ready
-          || previous?.principal !== view?.principal)) sessionRef.current.epoch += 1;
+          || !sameOnboardingLogin(previous, view))) sessionRef.current.epoch += 1;
         sessionRef.current.view = view;
         const sessionUi = presentSession(view);
         const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
@@ -6070,19 +6074,19 @@ window.__ModuleLoader__.load({
           const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
           const editingCredential = current.step === 1;
           const settingUpModel = current.step === 2;
-          const changedAccount = current.step > 0 && sessionUi.ready && current.view?.principal !== view?.principal;
+          const changedLogin = current.step > 0 && sessionUi.ready && !sameOnboardingLogin(current.view, view);
           const lostSession = (editingCredential && !sessionUi.ready)
             || (settingUpModel && (sessionUi.signedOut || sessionUi.expiredUnrenewable));
           // A previous binding distinguishes losing a credential from choosing “稍后配置”.
           const lostCredential = settingUpModel && hadModelBinding && sessionUi.ready
             && !gatewayUi.configured && !gatewayUi.unknown;
-          const resetCredential = lostSession || changedAccount || lostCredential;
+          const resetCredential = lostSession || changedLogin || lostCredential;
           const newCredentialStep = gatewayUi.configured ? 2 : 1;
           return {
             ...current,
             view,
             ...(sessionUi.authenticating ? {} : EMPTY_LOGIN_LINK),
-            ...(sessionUi.ready && (current.step === 0 || changedAccount || lostCredential)
+            ...(sessionUi.ready && (current.step === 0 || changedLogin || lostCredential)
               ? {
                 step: newCredentialStep,
                 showAdvanced: newCredentialStep === 1 && !onboardingPresetBaseURL(view),
@@ -6091,7 +6095,7 @@ window.__ModuleLoader__.load({
               : {}),
             ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
             ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
-            ...(editingCredential && !changedAccount && onboardingAddressPolicyChanged(current, view)
+            ...(editingCredential && !changedLogin && onboardingAddressPolicyChanged(current, view)
               ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
             ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
           };
@@ -6161,7 +6165,7 @@ window.__ModuleLoader__.load({
         if (!live.current || closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
         const { epoch, view: currentView } = sessionRef.current;
         const principal = onboardingCredentialPrincipal(state.view);
-        if (!principal || principal !== currentView?.principal || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
+        if (!principal || !sameOnboardingLogin(state.view, currentView) || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
         const currentGateway = deriveGatewayUi(currentView.gatewayCredential);
         if (currentGateway.unknown || currentGateway.configured) return;
         if (onboardingAddressPolicyChanged(state, currentView)) {
@@ -6186,12 +6190,13 @@ window.__ModuleLoader__.load({
           const payload = {
             key: value,
             expectedPrincipal: state.keyPrincipal,
+            expectedSessionBinding: currentView.sessionBinding,
             deviceLabel: state.deviceLabel.trim(),
             baseURL: (state.keyPresetBaseURL ?? (gatewayUiForSave.addressAuthoritative ? presetBaseURL : state.baseURL ?? presetBaseURL)).trim(),
           };
           const result = await putCredential(payload);
           let outcome = credentialSaveOutcome(result);
-          if (outcome === 'saved' && result.body.view.principal !== principal) outcome = 'unknown';
+          if (outcome === 'saved' && !sameOnboardingLogin(result.body.view, currentView)) outcome = 'unknown';
           setCredentialWriteState(outcome === 'unknown' ? 'unknown' : 'idle');
           if (!isCurrent()) return;
           if (outcome === 'unknown') {

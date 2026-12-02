@@ -642,6 +642,7 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
               key, deviceLabel: body.deviceLabel,
               ...(body.baseURL !== undefined ? { baseURL: body.baseURL } : {}),
               ...(body.expectedPrincipal !== undefined ? { expectedPrincipal: body.expectedPrincipal } : {}),
+              ...(body.expectedSessionBinding !== undefined ? { expectedSessionBinding: body.expectedSessionBinding } : {}),
             });
             return sendJson(res, 200, { view });
           } catch (error) {
