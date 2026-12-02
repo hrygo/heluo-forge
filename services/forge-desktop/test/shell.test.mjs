@@ -1665,8 +1665,7 @@ test('a status load replaced by the workspace cannot show it before it finishes 
   }
 });
 
-test('in-page #heluo-retry and #heluo-apply-update work on status.html and are ignored once workspace loads or for mismatched paths', async (t) => {
-  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+test('in-page retry matches the loaded status page host and path and stops after workspace loads', async (t) => {
   let firstRunShouldFail = true;
   let attempts = 0;
   const fx = world(t, {
@@ -1679,13 +1678,20 @@ test('in-page #heluo-retry and #heluo-apply-update work on status.html and are i
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
   const page = fx.windows[0].page.webContents;
-  // Mismatched file path and non-file URL are ignored.
+  const { path, query } = page.fileLoads.at(-1);
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-retry';
+  const otherHost = new URL(statusUrl);
+  otherHost.hostname = 'assets.corp.example';
+  // A different host or file path and a non-file URL are ignored.
+  page.own['did-navigate-in-page']({}, otherHost.href, true);
   page.own['did-navigate-in-page']({}, 'https://evil.corp.example/#heluo-retry', true);
   page.own['did-navigate-in-page']({}, 'file:///tmp/other.html#heluo-retry', true);
   await tick();
   assert.equal(attempts, 1);
 
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, false);
+  page.own['did-navigate-in-page']({}, statusUrl.href, false);
   await tick();
   assert.equal(fx.processes.length, 0, 'a matching file signal from a subframe is ignored');
 
@@ -1698,13 +1704,16 @@ test('in-page #heluo-retry and #heluo-apply-update work on status.html and are i
     }, 5);
   });
   firstRunShouldFail = false;
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  const encodedStatusUrl = new URL(statusUrl);
+  encodedStatusUrl.pathname = statusUrl.pathname.replace(/\/status\.html$/, '/%73tatus.html');
+  assert.notEqual(encodedStatusUrl.pathname, statusUrl.pathname);
+  page.own['did-navigate-in-page']({}, encodedStatusUrl.href, true);
   await waitFor(() => page.loads.length > 0 && fx.processes.length === 1, 'first-run retry workspace load');
   assert.equal(attempts, 2);
   assert.equal(page.loads.length, 1);
 
   // Once on workspace (onStatusPage === false), #heluo-retry is permanently ignored.
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
   await tick();
   assert.equal(attempts, 2);
 });
