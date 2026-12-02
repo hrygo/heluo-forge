@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.9 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -108,35 +108,7 @@ flowchart LR
 
 ## 4. 目标态端到端用户旅程设计
 
-目标态将桌面启动壳（`forge-desktop`）与应用内接入向导（`forge-iam` Onboarding）统一使用小原产品名称和精密藏蓝双模式主题：
-
-- **桌面启动壳（`status.html`）只负责系统级就绪（自动完成，失败才停留）**：首次显示「正在准备小原」，自动推进 `01 准备本地环境 → 02 装配企业能力 → 03 启动小原`，日常启动直接展示纯净微呼吸启动态（约 `200ms–3s` 无闪切换进工作台）。
-- **应用内欢迎向导（`Onboarding`）负责“个人身份与首胜”**：统一抬头为「**你好，我是小原，你的 AI 助手。**」，3 步完成「① 企业账号登录 → ② 粘贴个人访问凭证（已预置网关自动折叠） → ③ 确认企业模型首选项并获取首日任务示例」。
-
-```mermaid
-stateDiagram-v2
-  [*] --> WindowOpen: 双击图标立即创建带主题底色窗口
-  WindowOpen --> CheckingEnv: 首次展示 state=initializing step=1 / 日常展示 state=starting
-  CheckingEnv --> FirstRunInstall: needed=true 且环境与资产校验通过 step=2
-  CheckingEnv --> WorkspaceStarting: needed=false 并行读取环境完毕 step=3
-  FirstRunInstall --> WorkspaceStarting: 初始化写入 marker 成功 step=3
-  CheckingEnv --> RecoverableStatus: 包缺失/损坏或参数异常
-  FirstRunInstall --> RecoverableStatus: FIRST_RUN_FAILED
-  WorkspaceStarting --> WorkspaceReady: startWorkspace 成功 loadURL 无白闪呈现
-  WorkspaceStarting --> RecoverableStatus: UPDATE_REQUIRED 或可恢复服务启动失败
-  WorkspaceStarting --> FatalReport: 不可恢复致命错误
-  RecoverableStatus --> CheckingEnv: 页内点击重试 (#heluo-retry) 或托盘重试
-  WorkspaceReady --> WelcomeStep1: 未完成向导且未登录
-  WorkspaceReady --> WelcomeStep2: 未完成向导且已登录未配Key
-  WorkspaceReady --> WelcomeStep3: 未跳过、凭据已配置且企业首选模型尚未就绪
-  WelcomeStep1 --> WelcomeStep2: OAuth 回调完成
-  WelcomeStep1 --> WelcomeStep3: 已存在有效Key直接跳转
-  WelcomeStep2 --> WelcomeStep3: 保存Key并拉取模型目录
-  WelcomeStep3 --> FirstWin: 确认企业模型首选项，返回宿主选择模型并发送任务
-  WelcomeStep1 --> BannerRecall: 用户选择跳过
-  WelcomeStep2 --> BannerRecall: 用户选择稍后配置
-  BannerRecall --> WelcomeStep2: 点击顶部轻条继续配置
-```
+平台入口、模块交接、启用状态、失败续接和首项任务判据见[小原员工启用与首项任务旅程设计](../design/employee-activation-journey.md)（CORP-DSH-DESIGN-030）。§5–§8 落实桌面壳、向导和目标终端的实现与验证。
 
 ---
 
