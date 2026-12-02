@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.49 |
+| 版本 | V0.3.50 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -114,6 +114,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] Desktop 工作区呈现后对当前组件布局与随包独立 Node 做后台预检。窗口反复唤起仍单飞，确认退出和应用更新取消当前任务，迟到结果不写入诊断。Electron 替身验证生命周期，Linux arm64 实包资源与临时重封装的当前 Desktop 源码验证工作区触发。 [Desktop 预检验证记录](../design/verification/coremail-bundled-activation.md#desktop-后台运行时预检)
 - [x] Desktop 工作区呈现后流式校验组件摘要。缺件、字节变化、链接或摘要清单打开后的文件身份失配均跳过运行时预检，只记录组件诊断。组件修复后重启复用核心首启标记。退出和更新取消完整性校验或运行时预检，并等待当前阶段结束。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
 - [x] Desktop 壳在工作区可见、组件校验与 Node／SQLite 预检通过后，为 `heluo-desktop` 执行可注入的准备阶段。合成夹具覆盖含空格和中文的路径、准备挂起、退出及更新取消、失败后重启、移走组件载荷后的核心启动和合成回执保留。 [Desktop 离线准备接缝](../design/verification/coremail-bundled-activation.md#desktop-离线准备接缝)
+- [x] 员工 Web 在同包核心制品确认、完整性与运行时预检通过后，调用受控组合层提供的离线准备适配器。冷装、同版复用、失败后重跑及独立脱敏结果通过隔离进程测试。标准 CLI 仅执行预检。Desktop 在适配器结果处理失败后结束后台任务，退出流程继续。 [员工 Web 离线准备接缝](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝)
+- [x] 员工 Web 和 Desktop 在摘要表或组件文件打开后、读取前复核包根、父目录和目标文件身份。故障注入覆盖路径身份变化后停止读取、关闭句柄、跳过准备并保留核心结果。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
 - [ ] 随正式签名的员工 Web 与 Desktop 制品复跑冷机、断网准备、校验失败和重启重试。员工 Web 移除安装介质后从已安装 profile 启动并读取独立回执。保留旧包、普通 profile 和 `--dry-run` 的核心行为。
 - [ ] 员工 Web 与 Desktop 在运行时预检通过后独立准备已验签的组件。Desktop 将准备接入工作区就绪后的后台任务和退出／升级取消链。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
 - [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`，并按目标验收正常入口使用实际签名回执、离线重启及移除安装介质后的行为。独立提交。
@@ -132,6 +134,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [ ] 用正式签名闭包按目标复跑同 Host 会话、代次与浏览器 Client 门禁。核对冷启动稳定性及篡改时的错误回执。S0 待联合签收。
 - [x] 锁定 DSH 的两个隔离 profile 通过合成启用门禁。无准备回执、禁用、探测不可达、证明到期或换代、探测或取得持有权期间禁用、归属冲突和服务不健康时，当前会话均无受管入口。有效证明经同一入口实际挂载并撤回。四个独立变异核对证明到期、代次、挂载前复查和本次持有权释放。 [启用门禁证据](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
 - [x] 锁定 DSH 样机复用 Forge 单次激活编排。两个 profile 各验证 15 个启用场景，覆盖安装和会话绑定、同会话异请求回执、挂载阶段到期，以及撤回时仍在途的 HTTP 和工具结果。单测确认先撤回、再卸载、最后释放本轮持有权。 [锁定 DSH 的启用门禁](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
+- [x] 锁定 DSH 的两个 profile 各通过 16 个启用场景，包括挂载阶段时钟回拨。编排区分入口已关闭与释放尚未确认，交由组合层按本次请求键查证。 [锁定 DSH 的启用门禁](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
 - [ ] 在正式适配器中验收多会话单飞、来源签验、健康复核、证明续期及未知持有权查证。将健康后挂载失败和迟到成功接入正式会话编排，复验逐端撤回后旧 CLI、工具、HTTP 资源和进程状态。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
