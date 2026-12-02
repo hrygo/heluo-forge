@@ -19,6 +19,22 @@ async function checkpoint(directory, phase, timeout, observer) {
   assert.ok(existsSync(`${path}.ack`), `${observer} did not finish ${phase}`);
 }
 
+// The ports and clock in this S0 model are controlled by the fixture.
+async function activateWhenEligible(state, { probe, acquire, mount, release }) {
+  if (!state.staged || state.disabled) return;
+  const proof = await probe();
+  const current = () => proof !== null && state.staged && !state.disabled
+    && proof.generation === state.generation && proof.expiresAt > state.now;
+  if (!current()) return;
+  const lease = await acquire(proof);
+  if (!lease.owned) return;
+  try {
+    if (lease.healthy && current()) await mount();
+  } finally {
+    await release(lease);
+  }
+}
+
 async function exercise(ctx) {
   const browserPhases = process.env.FORGE_COREMAIL_S0_BROWSER_PHASES;
   const shared = JSON.parse(process.env.FORGE_COREMAIL_S0_SHARED ?? 'null');
@@ -122,6 +138,65 @@ async function exercise(ctx) {
   const disabled = async () => (await ctx.pluginManager.listPlugins())
     .some((row) => row.patchId === 'forge-coremail-s0-native-disabled' && row.enabled === false);
 
+  async function exerciseActivationGuards(role) {
+    const commands = [];
+    // Expected counts are probe, acquire, mount, and release in that order.
+    for (const [scenario, initial, advance, expected] of [
+      ['without-receipt', { staged: false }, {}, [0, 0, 0, 0]],
+      ['user-disabled', { disabled: true }, {}, [0, 0, 0, 0]],
+      ['probe-unreachable', { reachable: false }, {}, [1, 0, 0, 0]],
+      ['expired-proof', {}, { now: 110 }, [1, 0, 0, 0]],
+      ['superseded-proof', {}, { generation: 2 }, [1, 0, 0, 0]],
+      ['disabled-while-checking', {}, { disabled: true }, [1, 0, 0, 0]],
+      ['disabled-while-starting', { disableInAcquire: true }, {}, [1, 1, 0, 1]],
+      ['ownership-conflict', { owned: false }, {}, [1, 1, 0, 0]],
+      ['unhealthy-service', { healthy: false }, {}, [1, 1, 0, 1]],
+      ['valid-proof', {}, {}, [1, 1, 1, 1]],
+    ]) {
+      const state = { staged: true, disabled: false, now: 100, generation: 1, ...initial };
+      const calls = { probe: 0, acquire: 0, mount: 0, release: 0 };
+      const lease = { owned: initial.owned !== false, healthy: initial.healthy !== false };
+      const pending = activateWhenEligible(state, {
+        async probe() {
+          calls.probe++;
+          return initial.reachable === false ? null : { generation: state.generation, expiresAt: state.now + 10 };
+        },
+        async acquire() {
+          calls.acquire++;
+          if (initial.disableInAcquire) state.disabled = true;
+          return lease;
+        },
+        async mount() {
+          calls.mount++;
+          const grant = prepare(owner.agent);
+          const request = requestFor(grant);
+          await cycle('guard-withdrawn', grant, async (fiber) => {
+            await settle(fiber, true);
+            await observe('guard-enabled', request);
+          });
+          assert.equal(grant.granted(), false);
+          assert.equal((await readResource(request)).status, 404);
+        },
+        async release(releasedLease) {
+          assert.equal(releasedLease, lease, `${scenario} released the wrong lease`);
+          assert.equal(lease.owned, true, `${scenario} released a foreign lease`);
+          calls.release++;
+        },
+      });
+      // Advance while the caller is waiting for the anonymous probe result.
+      Object.assign(state, advance);
+      await pending;
+      assert.deepEqual(Object.values(calls), expected, `${scenario} crossed the wrong activation boundary`);
+      await observe(scenario);
+      commands.push({ scenario, ...calls });
+    }
+    assert.equal(await disabled(), true);
+    return {
+      ok: true, node: process.version, pid: process.pid, role, phases,
+      nativeDisabledReadback: true, activationGuards: { syntheticPorts: true, commands },
+    };
+  }
+
   async function exerciseLateActivation(role) {
     const replacementHolder = { address: shared.address, ticket: shared.replacementTicket };
     assert.ok(replacementHolder.ticket && replacementHolder.ticket !== shared.ticket, 'the replacement must have a separate lease');
@@ -186,6 +261,7 @@ async function exercise(ctx) {
     assert.equal(other.agent.session.header.id, otherSessionId);
     assert.equal(await disabled(), true);
     await observe('inert');
+    if (process.env.FORGE_COREMAIL_S0_ACTIVATION_GUARDS === '1') return await exerciseActivationGuards(role);
     if (shared?.lateActivation === true) return await exerciseLateActivation(role);
     const grant = prepare(owner.agent, {
       failAfterResource: shared?.failAttachment === true,

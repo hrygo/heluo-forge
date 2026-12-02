@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.43 |
+| 版本 | V0.3.44 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -125,6 +125,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] macOS arm64 的同一产品候选通过双 Host 强制终止。先终止 Web 后，原 CLI 立即失效，worker 在其租期到期后拒绝旧授权。Desktop 使用同一实例继续运行。终止最后一端后，worker 在末次租期到期后自行关闭进程和监听。测试签名、浏览器实际装配和其余平台的验收范围见验证记录。 [产品候选崩溃回收](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
 - [x] Forge 合成样机在锁定 DSH 的每个 Host 启动两个不同会话的 `workspace-write` Agent。启用和重新启用时只有属主能派发受管工具与取得 ShellEnv 合成标记。另一 Agent 和无 Agent 的调用在每个相位均被拒绝。 [同 Host 会话隔离复跑](../design/verification/coremail-bundled-activation.md#同-host-会话隔离)
 - [ ] 在真实 Host 中复验授予绑定到当前 profile、Agent 会话与代次。覆盖同一 Host 的两个 Agent、工具、ShellEnv、CLI、Skill 和浏览器 Client。S0 保持待签收。
+- [x] 锁定 DSH 的两个隔离 profile 通过合成启用门禁。无准备回执、禁用、探测不可达、证明到期或换代、探测或取得持有权期间禁用、归属冲突和服务不健康时，当前会话均无受管入口。有效证明经同一入口实际挂载并撤回。四个独立变异核对证明到期、代次、挂载前复查和本次持有权释放。 [启用门禁证据](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
 - [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。

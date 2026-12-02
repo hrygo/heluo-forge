@@ -142,7 +142,7 @@ function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) 
   return runBrowserDriver(chromium, [phaseDir, ...flags], env, { address, signal });
 }
 
-function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, dshHome, shared } = {}) {
+function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, dshHome, shared, activationGuards } = {}) {
   const cwd = join(home, 'workspace');
   mkdirSync(cwd, { recursive: true });
   const resultFile = join(home, 'result.json');
@@ -154,6 +154,7 @@ function initializeProfile(launcher, home, profile, chromium, { runtimeHome = ho
     FORGE_COREMAIL_S0_RESULT: resultFile,
     FORGE_COREMAIL_S0_DISABLED_MARKER: disabledMarker,
     FORGE_COREMAIL_S0_BROWSER_PHASES: phaseDir,
+    FORGE_COREMAIL_S0_ACTIVATION_GUARDS: activationGuards ? '1' : undefined,
   };
   if (dshHome !== undefined) env.DSH_HOME = dshHome;
   const profileArgs = ['--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web'])];
@@ -162,11 +163,11 @@ function initializeProfile(launcher, home, profile, chromium, { runtimeHome = ho
   });
   assert.equal(setup.status, 0, `could not initialize ${profile}`);
   const root = join(env.DSH_HOME, 'profiles', profile);
-  return { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared };
+  return { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared, activationGuards };
 }
 
 async function probeProfile(launcher, setup, chromium, signal) {
-  const { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared } = setup;
+  const { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared, activationGuards } = setup;
   const nativePatch = join(root, 'cordis.patch.yml');
   const initialPatch = readFileSync(nativePatch, 'utf8').split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n').trim();
   const row = '- insert:\n    - id: forge-coremail-s0-native-disabled\n' +
@@ -217,6 +218,7 @@ async function probeProfile(launcher, setup, chromium, signal) {
   }
   const result = JSON.parse(readFileSync(resultFile, 'utf8'));
   assert.equal(result.ok, true, result.error);
+  if (activationGuards) assert.equal(result.activationGuards?.syntheticPorts, true);
   assert.equal(result.pid, daemon.pid);
   assert.equal(result.node, nodeVersion);
   assert.equal(existsSync(disabledMarker), false);
@@ -413,6 +415,7 @@ async function main() {
       'host-exit': { type: 'boolean' },
       'attachment-failure': { type: 'boolean' },
       'late-activation': { type: 'boolean' },
+      'activation-guards': { type: 'boolean' },
       'managed-fixture': { type: 'string' },
     },
     allowPositionals: true,
@@ -421,6 +424,9 @@ async function main() {
   const hostExit = values['host-exit'] === true;
   const attachmentFailure = values['attachment-failure'] === true;
   const lateActivation = values['late-activation'] === true;
+  const activationGuards = values['activation-guards'] === true;
+  assert.ok(!activationGuards || (!values.shared && !values['browser-preflight'] && chromium === undefined),
+    '--activation-guards requires isolated profiles without shared service or Chromium');
   assert.ok(!hostExit || (values.shared && chromium === undefined && process.platform !== 'win32'),
     '--host-exit requires --shared, no Chromium driver, and a POSIX host with graceful SIGTERM delivery');
   assert.ok(!attachmentFailure || (values.shared && !hostExit && chromium === undefined),
@@ -439,7 +445,7 @@ async function main() {
       console.log(JSON.stringify(result));
       return;
     }
-    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--managed-fixture <path>] [--host-exit|--attachment-failure|--late-activation]]');
+    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--activation-guards|--chromium <path>|--shared [--managed-fixture <path>] [--host-exit|--attachment-failure|--late-activation]]');
     const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
@@ -456,7 +462,7 @@ async function main() {
       evidence.push(...await probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation, managedFixture }));
     } else {
       for (const profile of profiles) {
-        const setup = initializeProfile(launcher, join(temp, profile), profile, chromium);
+        const setup = initializeProfile(launcher, join(temp, profile), profile, chromium, { activationGuards });
         evidence.push(await probeProfile(launcher, setup, chromium));
       }
     }

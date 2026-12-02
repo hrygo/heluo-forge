@@ -196,6 +196,18 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --chromium "
 
 2026-12-01 在 macOS arm64 上，官方 CLI 的 Host 模式耗时约 5.6 秒，Chromium 模式约 6.1 秒。实际 DMG 只读挂载后，内置宿主的并行 Chromium 模式约 25.5 秒。隔离变异覆盖提前停服、已撤授予仍可访问、最后释放后进程仍存活，以及跳过存续端校验，四项均触发预期失败。真实组件的共享持有权和崩溃回收按 S2 验收。
 
+### 锁定 DSH 的启用门禁
+
+在隔离的锁定 DSH 宿主中运行以下命令。样机为两个 profile 各创建属主和另一位 `workspace-write` Agent，并保持 DSH 原生禁用哨兵未执行和 profile 配置摘要一致。
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --activation-guards
+```
+
+2026-12-02，macOS arm64、官方 DSH `0.2.2-rc.5` 与 Node `24.21.0` 的隔离禁网运行通过，耗时约 9 秒。两个 profile 各核对十个场景的探测、取得持有权、挂载和释放调用次数。无准备回执或起始禁用时无调用。不可达、旧证明及探测期间禁用时跳过取得持有权和挂载。取得本次持有权期间禁用或发现健康不符时释放本次持有权，归属冲突时保留对方。九个负向场景均无实际 Host 路由、Agent 工具、ShellEnv 标记和 Client 图条目。有效证明走同一入口后，路由凭授予可读，属主工具与 ShellEnv 可用，其他 Agent 和无 Agent 的调用被拒绝，Client 图出现组件。撤回后路由返回 404，工具、ShellEnv 和 Client 图消失。
+
+隔离副本分别移除证明到期校验、代次校验和取得持有权后的复查，另有一份副本向补偿接口传递不同的持有权。四个副本分别在过期证明、旧代证明、启动期间禁用和持有权身份断言失败。默认与共享迟到成功样机同时复跑通过。环境、时钟和受管调用在启用门禁模式为合成输入。实际 DSH 的入口回读与生产签名、企业探测、浏览器内 Client 及跨平台验收各有独立门禁。
+
 ### 双 profile 的正常 Host 退出
 
 `--shared --host-exit` 在两份合成持有权都验证可用后依次向两个 POSIX DSH Host 发送 SIGTERM，要求两个宿主均以退出码 0 结束。组件销毁回调撤销本地授予并归还合成持有权。首个 Host 退出后旧授权访问返回 403。另一个 profile 的受限 Agent 工具、Host 资源和 Client 图仍可用，共享服务 PID 一致。最后一个 Host 退出后共享进程结束，后续连接失败。隔离副本去掉销毁回调时，首端退出后的旧授权返回 200，触发回归失败。
@@ -268,6 +280,8 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ma
 同一隔离环境也覆盖两端先后被 `SIGKILL`。两端按候选回执使用 12 秒和 22 秒的错峰租期。Web 退出后，其原 ShellEnv CLI 立即因本机 IPC 关闭而失效。worker 在租期内仍认可有效授予，租期到期后旧授予的状态请求返回 403，持有数从二减为一。Desktop 的工具、Host 资源和 ShellEnv CLI 继续使用相同实例，Client 描述符仍可读取。终止 Desktop 后，观察到末次租期到期 109 毫秒后原进程退出，原监听拒绝连接。两端均未执行正常撤回，测试驱动在核对退出后才清理。两套 profile 配置摘要保持一致，真实邮箱请求为零。该单次耗时仅作为本次观测值。
 
 实际组件返回受管 Client 描述符。同 Host 的会话隔离和浏览器内 Client 的装配、授权与撤回待验收。正式签名闭包、其余目标平台和真实邮箱取证按对应门禁执行。
+
+实际候选受管 CLI 在同一类隔离环境使用测试签名闭包与测试签名的探测 profile。回环 TLS 连接中断与登录门户分别返回 `MANAGED_PROBE_UNREACHABLE` 和 `MANAGED_PROBE_RESPONSE`，均无证明。恢复正常响应后，匿名探测取得新证明。准备后以及三次探测后均读回 `stopped`、零持有权、无实例和无数据目录。邮箱请求为零。准备和探测验证调用激活零次。企业端点与正式签名仍按对应门禁验收。
 
 ### Linux 容器宿主复跑
 
