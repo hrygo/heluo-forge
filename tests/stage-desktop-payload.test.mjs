@@ -654,7 +654,7 @@ test('源码说明文件：写出引擎的包名与版本，以及源码在包�
   assert.equal(officeEngineSourceNotice({ engine: 'x', version: null }).split('\n')[2], '@deepseek-ai/x');
 });
 
-test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，macOS 产 dmg、Windows 产 exe 与 zip、Linux 产 deb', () => {
+test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制品、只在运行时暂存交接它，按目标裁剪 prebuilds，macOS 产 dmg、Windows 产 exe 与 zip、Linux 产 deb', (t) => {
   // The workflow runs only on a tag, behind an approval: a handover it gets wrong would be found late.
   const count = (text, pattern) => (text.match(pattern) ?? []).length;
   // A staged command is a first line ending in a backslash and the lines it is joined to; a one-line call is not a staging.
@@ -665,6 +665,13 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     const rest = text.slice(start + 1);
     const next = rest.slice(1).search(/\n  [a-zA-Z0-9_-]+:\n/u);
     return next === -1 ? rest : rest.slice(0, next + 1);
+  };
+  const receiptPath = '--source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json"';
+  const checkDraftSource = (block, command, id) => {
+    assert.match(block, /^    needs: employee$/mu, id);
+    const downloads = [...block.matchAll(/      - name: Download the employee source receipt\n        uses: actions\/download-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-handoff\n/gu)];
+    assert.equal(downloads.length, 1, id);
+    assert.ok(command?.includes(receiptPath) && downloads[0].index < block.indexOf(command), id);
   };
   const checkDesktopJobs = (text) => {
     const expectedJobs = [
@@ -679,8 +686,9 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.match(block, new RegExp(`^\\s*runs-on:[ \\t]*${job.runner}[ \\t]*$`, 'mu'), `${job.id} runner`);
       const employeeStages = commands(block, 'stage-release-employee-package');
       assert.equal(employeeStages.length, 1, job.id);
-      assert.match(block, /EMPLOYEE_SHA256: \$\{\{ needs\.employee\.outputs\.archive_sha256 \}\}/u);
-      assert.ok(employeeStages[0].includes('--sha256 "$EMPLOYEE_SHA256"'), job.id);
+      checkDraftSource(block, employeeStages[0], job.id);
+      const toolchain = block.indexOf('      - name: Install the pinned build toolchain');
+      assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
       assert.doesNotMatch(block, /secrets\.HELUO_|build-employee-package\.mjs/u);
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
@@ -690,6 +698,9 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.match(jobRuntimes[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} runtime target`);
       const jobInstallers = commands(block, 'build-desktop-installer');
       assert.equal(jobInstallers.length, job.zip === undefined ? 1 : 2, `${job.id} must have one installer build${job.zip === undefined ? '' : ' and one for the zip'}`);
+      const desktopReceipts = commands(block, 'write-desktop-receipt');
+      assert.equal(desktopReceipts.length, 1, job.id);
+      assert.ok(desktopReceipts[0].includes(receiptPath), `${job.id} records the verified employee source`);
       const [installer, zip] = jobInstallers;
       assert.match(installer, new RegExp(`--target ${job.installerTarget}\\b`, 'u'), `${job.id} installer target`);
       if (job.installerArch !== null) {
@@ -732,10 +743,52 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
 
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
+  const finalGate = jobBlock(workflow, 'verify-draft');
+  const requiredJobs = ['employee', 'plugin', 'desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
+  assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, site]`));
+  assert.ok(finalGate.includes('    if: ${{ !cancelled() }}'));
+  for (const id of requiredJobs) assert.ok(finalGate.includes(`needs.${id}.result != 'success'`));
+  assert.ok(finalGate.includes("needs.site.result != 'success' && needs.site.result != 'skipped'"));
+  assert.ok(finalGate.includes('name: employee-source-receipt'));
+  assert.ok(finalGate.includes('SITE_RESULT: ${{ needs.site.result }}'));
+  const verification = commands(finalGate, 'verify-draft-release');
+  assert.equal(verification.length, 1);
+  assert.ok(verification[0].includes(receiptPath));
+  assert.ok(verification[0].includes('--commit "$(git rev-parse HEAD)"'));
+  assert.ok(verification[0].includes('--site-result "$SITE_RESULT"'));
   assert.equal(commands(workflow, 'build-employee-package').length, 1);
-  assert.equal(commands(jobBlock(workflow, 'plugin'), 'extract-plugin-assets').filter((command) => command.includes('--sha256 "$EMPLOYEE_SHA256"')).length, 1);
+  const employee = jobBlock(workflow, 'employee');
+  const uploads = [...workflow.matchAll(/      - name: Upload the employee source receipt\n        uses: actions\/upload-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-source-receipt\.json\n          if-no-files-found: error\n          retention-days: 7\n          overwrite: true\n/gu)];
+  assert.equal(count(workflow, /uses: actions\/upload-artifact@/gu), 1, 'uploads one metadata-only artifact');
+  assert.equal(uploads.length, 1, 'uploads the one receipt file');
+  assert.ok(employee.indexOf(uploads[0][0]) > employee.indexOf(commands(employee, 'upload-draft-release')[0]));
+  assert.doesNotMatch(workflow, /archive_sha256|\$\{\{ github\.run_attempt \}\}/u);
+  // Execute the receipt writer with synthetic inputs. The uploaded JSON durably
+  // whitelists fields even though both local input files carry other metadata.
+  const writer = /node --input-type=module -e '\n([^']+)\n\s+' "\$RUNNER_TEMP\/employee-package\.json" "\$RUNNER_TEMP\/employee-upload\.json" "\$RUNNER_TEMP\/employee-source-receipt\.json"/u.exec(employee)?.[1];
+  assert.ok(writer, 'employee must write the receipt from the build and upload results');
+  const runnerTemp = temp(t);
+  const buildResult = join(runnerTemp, 'employee-package.json');
+  const uploadResult = join(runnerTemp, 'employee-upload.json');
+  const handoff = join(runnerTemp, 'employee-source-receipt.json');
+  const archiveSha256 = sha256('the employee ZIP fixture');
+  writeFileSync(buildResult, JSON.stringify({ archiveSha256, extra: 'local build fields' }));
+  writeFileSync(uploadResult, JSON.stringify({ releaseId: 7, employeeAssetId: 42, extra: 'local upload fields' }));
+  const writeReceipt = () => execFileSync(process.execPath, [
+    '--input-type=module', '-e', writer, buildResult, uploadResult, handoff,
+  ], { stdio: 'pipe' });
+  writeReceipt();
+  assert.deepEqual(JSON.parse(readFileSync(handoff, 'utf8')), { archiveSha256, releaseId: 7, sourceAssetId: 42 });
+  rmSync(handoff);
+  writeFileSync(buildResult, JSON.stringify({ archiveSha256: archiveSha256.toUpperCase() }));
+  assert.throws(writeReceipt, { status: 1 });
+  assert.equal(existsSync(handoff), false);
+  const plugin = jobBlock(workflow, 'plugin');
+  const extract = commands(plugin, 'extract-plugin-assets');
+  assert.equal(extract.length, 1);
+  checkDraftSource(plugin, extract[0], 'plugin');
   const fromDesktop = workflow.indexOf('  desktop-mac:');
-  const missingDesktopDigest = workflow.slice(0, fromDesktop) + workflow.slice(fromDesktop).replace('--sha256 "$EMPLOYEE_SHA256"', '--sha256 "$UNVERIFIED"');
+  const missingDesktopDigest = workflow.slice(0, fromDesktop) + workflow.slice(fromDesktop).replace(receiptPath, '--sha256 "$UNVERIFIED"');
   assert.throws(() => checkDesktopJobs(missingDesktopDigest), { name: 'AssertionError' });
 
   const stagings = commands(workflow, 'stage-desktop-payload');

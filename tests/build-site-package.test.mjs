@@ -135,11 +135,13 @@ test('arguments: a tag and a fresh output are required, the token is never a par
     tag: TAG,
     output: 'out',
     assetsDir: 'assets',
+    sourceReceiptPath: undefined,
     repo: undefined,
     json: true,
   });
   assert.throws(() => parseArguments(['--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--assets', 'assets', '--source-receipt', 'receipt.json']), (error) => error.code === 'BAD_ARGUMENT' && /cannot be combined/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--token', TOKEN]), (error) => {
     assert.equal(error.code, 'BAD_ARGUMENT');
     assert.equal(error.message.includes(TOKEN), false, 'the value after an unknown flag is never repeated back');
@@ -440,6 +442,11 @@ function fakeGitHub({ releases = [], faults = {} } = {}) {
     calls.push({ path: parsed.pathname, authorization: init.headers?.authorization, accept: init.headers?.accept });
     if (faults.lookup !== undefined) return json(faults.lookup, { message: `Forbidden for ${TOKEN}` });
     if (/\/releases$/u.test(parsed.pathname)) return json(200, releases);
+    const release = /\/releases\/(\d+)$/u.exec(parsed.pathname);
+    if (release !== null) {
+      const found = releases.find((item) => item.id === Number(release[1]));
+      return found === undefined ? json(404, { message: 'Not Found' }) : json(200, found);
+    }
     const asset = /\/releases\/assets\/(\d+)$/u.exec(parsed.pathname);
     if (asset !== null) {
       const found = releases.flatMap((release) => release.assets).find((item) => item.id === Number(asset[1]));
@@ -489,6 +496,108 @@ test('从草稿 Release 取件：每个产物按名字取、按 Release 报告�
     assert.equal(call.path.startsWith(`/repos/${REPO}/releases`), true);
   }
   assert.equal(JSON.stringify(receipt).includes(TOKEN), false);
+});
+
+function boundDraftOf(release, amendReceipt = (receipt) => receipt) {
+  const draft = draftOf(release);
+  const employeeSource = employeeSourceOf(draft);
+  const blockmapName = release.name('blockmap');
+  const blockmapBytes = release.files[blockmapName];
+  for (const asset of draft.assets) {
+    if (!asset.name.endsWith('.receipt.json')) continue;
+    const receipt = { ...JSON.parse(asset.bytes), employeeSource: { ...employeeSource } };
+    if (receipt.fileName === release.name('exe')) {
+      receipt.blockmap = { fileName: blockmapName, bytes: blockmapBytes.length, sha256: sha256(blockmapBytes) };
+    }
+    asset.bytes = Buffer.from(JSON.stringify(amendReceipt(receipt)));
+    asset.size = asset.bytes.length;
+  }
+  return draft;
+}
+
+function employeeSourceOf(draft) {
+  const employee = draft.assets.find(({ name }) => name === EMPLOYEE_PACKAGE_ZIP);
+  return { releaseId: draft.id, sourceAssetId: employee.id, archiveSha256: sha256(employee.bytes) };
+}
+
+function runBoundSiteBuild(release, draft, github, { overrides = {} } = {}) {
+  const employee = draft.assets.find(({ name }) => name === EMPLOYEE_PACKAGE_ZIP);
+  const sourceReceiptPath = join(release.root, 'employee-source-receipt.json');
+  writeFileSync(sourceReceiptPath, JSON.stringify({ ...employeeSourceOf(draft), ...overrides }));
+  const output = join(release.root, 'site');
+  const result = runCli({
+    argv: ['--tag', TAG, '--repo', REPO, '--source-receipt', sourceReceiptPath, '--output', output],
+    env: { GH_TOKEN: TOKEN },
+    apiBase: API,
+    fetchImpl: github.fetchImpl,
+  });
+  return { employee, output, result };
+}
+
+test('来源回执固定草稿快照，站点只下载一次员工 ZIP 并复用通过摘要校验的字节', async (t) => {
+  const release = fakeRelease(t);
+  const draft = boundDraftOf(release);
+  // A tag lookup would return this other draft of the same tag first.
+  const github = fakeGitHub({ releases: [{ id: 6, tag_name: TAG, draft: true, assets: [] }, draft] });
+  const { employee, output, result } = runBoundSiteBuild(release, draft, github);
+  const receipt = await result;
+  assert.equal(receipt.releaseId, draft.id);
+  assert.deepEqual(receipt.employeeSource, employeeSourceOf(draft));
+  assert.deepEqual(JSON.parse(readFileSync(join(output, ARCHIVE.replace(/\.zip$/u, '.receipt.json')), 'utf8')).employeeSource, receipt.employeeSource);
+  const paths = github.calls.map(({ path }) => path);
+  assert.deepEqual(paths.slice(0, 2), [
+    `/repos/${REPO}/releases/${draft.id}`,
+    `/repos/${REPO}/releases/assets/${employee.id}`,
+  ]);
+  assert.deepEqual(paths.slice(1).sort(), draft.assets.map(({ id }) => `/repos/${REPO}/releases/assets/${id}`).sort());
+  assert.deepEqual(siteFilesOf(join(output, ARCHIVE)).get(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), employee.bytes);
+});
+
+test('来源回执的 ID 或 ZIP 字节变化时拒绝组装站点，其他资产未读取', async (t) => {
+  const cases = [
+    { name: 'wrong Release ID', overrides: { releaseId: 6 }, code: 'RELEASE_MISSING' },
+    { name: 'wrong employee asset ID', overrides: { sourceAssetId: 99 }, code: 'SOURCE_ASSET_INVALID' },
+    { name: 'same size, changed ZIP bytes', faults: { body: ({ bytes }) => Buffer.alloc(bytes.length) }, code: 'ASSET_DIGEST_MISMATCH', readZip: true },
+    { name: 'verified ZIP contains a secret file', extraEnterpriseFiles: { 'iam-client-secret.txt': 'synthetic' }, code: 'CLIENT_SECRET_EMBEDDED', readZip: true },
+  ];
+  for (const { name, overrides, faults, code, readZip, extraEnterpriseFiles } of cases) {
+    await t.test(name, async (t) => {
+      const release = fakeRelease(t, { extraEnterpriseFiles });
+      const draft = draftOf(release);
+      const github = fakeGitHub({ releases: [draft], faults });
+      const { employee, output, result } = runBoundSiteBuild(release, draft, github, { overrides });
+      await rejects(result, code);
+      assert.deepEqual(github.calls.map(({ path }) => path), [
+        `/repos/${REPO}/releases/${overrides?.releaseId ?? draft.id}`,
+        ...(readZip ? [`/repos/${REPO}/releases/assets/${employee.id}`] : []),
+      ]);
+      assert.equal(existsSync(output), false);
+    });
+  }
+});
+
+test('站点拒绝旧员工包生成的桌面产物和不匹配的 Windows blockmap', async (t) => {
+  const cases = [
+    ['desktop receipt missing employeeSource', 'dmg', 'employeeSource', undefined, /employee source/u],
+    ['desktop receipt from another employee ZIP asset', 'deb-arm64', 'employeeSource', { sourceAssetId: 999 }, /employee source/u],
+    ['desktop receipt from another draft', 'deb-amd64', 'employeeSource', { releaseId: 999 }, /employee source/u],
+    ['desktop receipt from another employee ZIP digest', 'win-zip', 'employeeSource', { archiveSha256: '0'.repeat(64) }, /employee source/u],
+    ['Windows EXE receipt missing blockmap', 'exe', 'blockmap', undefined, /blockmap/u],
+    ['Windows EXE receipt binds another blockmap digest', 'exe', 'blockmap', { sha256: '0'.repeat(64) }, /blockmap/u],
+  ];
+  for (const [description, role, key, fields, errorMessage] of cases) {
+    await t.test(description, async (t) => {
+      const release = fakeRelease(t);
+      const draft = boundDraftOf(release, (receipt) => {
+        if (receipt.fileName !== release.name(role)) return receipt;
+        return { ...receipt, [key]: fields === undefined ? undefined : { ...receipt[key], ...fields } };
+      });
+      const github = fakeGitHub({ releases: [draft] });
+      const { output, result } = runBoundSiteBuild(release, draft, github);
+      await rejects(result, 'ASSET_MISMATCH', errorMessage);
+      assert.equal(existsSync(output), false);
+    });
+  }
 });
 
 test('站点包解压后人人可读：下载时落盘的 0600 与部署机的 umask 都不带进包，文件 0644、目录 0755，nginx 的工作进程读得到', async (t) => {
@@ -582,7 +691,10 @@ function siteJobProblems(workflow) {
   if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
   for (const lane of ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64']) {
     const block = jobBlock(workflow, lane);
-    if (!/node scripts\/write-desktop-receipt\.mjs/u.test(block)) problems.push(`${lane} must write per-artifact credential receipts before uploading`);
+    const write = /node scripts\/write-desktop-receipt\.mjs \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json"/u;
+    if (!write.test(block) || block.search(write) > block.indexOf('node scripts/upload-draft-release.mjs')) {
+      problems.push(`${lane} must write per-artifact receipts bound to the employee source before uploading`);
+    }
   }
   const site = jobBlock(workflow, 'site');
   if (site === '') problems.push('missing job site');
@@ -590,10 +702,16 @@ function siteJobProblems(workflow) {
   if (!site.includes(`    ${lanes}`)) problems.push(`site ${lanes}`);
   if (!/^ {4}environment: release-bundle$/mu.test(site)) problems.push('site environment: release-bundle');
   if (!/persist-credentials: false/u.test(site)) problems.push('site checkout must set persist-credentials: false');
-  const build = /node scripts\/build-site-package\.mjs \\\n {12}--tag "\$GITHUB_REF_NAME" \\\n {12}--repo "\$GITHUB_REPOSITORY" \\\n {12}--output "\$RUNNER_TEMP\/site" \\\n {12}--json > "\$RUNNER_TEMP\/site-package\.json"/u;
-  if (!build.test(site)) problems.push('site must build the package from the tag, the repository and a fresh output, writing the receipt to a file');
+  const download = /- name: Download the employee source receipt\n +uses: actions\/download-artifact@[^\n]+\n +with:\n +name: employee-source-receipt\n +path: \$\{\{ runner\.temp \}\}\/employee-handoff/u;
+  const build = /node scripts\/build-site-package\.mjs \\\n {12}--tag "\$GITHUB_REF_NAME" \\\n {12}--repo "\$GITHUB_REPOSITORY" \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json" \\\n {12}--output "\$RUNNER_TEMP\/site" \\\n {12}--json > "\$RUNNER_TEMP\/site-package\.json"/u;
+  if (!download.test(site) || site.search(download) > site.search(build) || !build.test(site)) problems.push('site must download and use the employee source receipt when building the package');
   if (!/release_id=\$\{releaseId\}/u.test(site)) problems.push('site must pass the Release the assets were read from to the upload step');
   if (!/--expect-release-id "\$RELEASE_ID"/u.test(site)) problems.push('site must upload bound to that Release');
+  const sourceOutput = /const \{ releaseId, employeeSource \} = JSON\.parse\(readFileSync\(`\$\{process\.env\.RUNNER_TEMP\}\/site-package\.json`, "utf8"\)\);.*source_asset_id=\$\{employeeSource\.sourceAssetId\}/su;
+  if (!sourceOutput.test(site) || !/SOURCE_ASSET_ID: \$\{\{ steps\.site\.outputs\.source_asset_id \}\}/u.test(site)
+    || !/--expect-source-asset-id "\$SOURCE_ASSET_ID" \\\n {12}--expect-source-asset-name heluo-forge-employee-assets\.zip/u.test(site)) {
+    problems.push('site must upload bound to the employee ZIP asset ID from the verified site receipt');
+  }
   for (const suffix of ['zip', 'receipt.json']) {
     const move = new RegExp(`mv "\\$RUNNER_TEMP\\/site\\/heluo-forge-site-\\$GITHUB_REF_NAME\\.${suffix.replace('.', '\\.')}" "\\$RUNNER_TEMP\\/upload\\/"`, 'u');
     if (!move.test(site)) problems.push(`site must move the ${suffix} to the upload directory: the archive alone leaves the draft without the receipt the deployment checks it against`);
@@ -646,26 +764,28 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
   assert.notEqual('', eligibleValue, 'a missing job output cannot generate the site');
 });
 
-test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 lane、按 Release id 绑定上传、不读配置 Secret（含变异证明）', () => {
+test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六个作业并按来源回执读取与上传（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
   const condition = /if: \$\{\{ needs\.employee\.outputs\.site_eligibility == 'download-site-eligible' \}\}/u;
-  const site = workflow.slice(workflow.indexOf('\n  site:\n'));
+  const [site] = /\n  site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
   assert.match(site, condition);
 
-  const dropLast = (text, needle) => {
-    const at = text.lastIndexOf(needle);
-    return text.slice(0, at) + text.slice(at + needle.length);
-  };
+  const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
     ['重建仍保留旧站点', workflow.replace('--prune-site-package', ''), /invalidate the previous site/u],
     ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
+    ['桌面回执缺少员工来源', workflow.replace(/(node scripts\/write-desktop-receipt\.mjs \\\n) {12}--source-receipt [^\n]+\n/u, '$1'), /receipts bound to the employee source/u],
     ['少等一个 lane', workflow.replace('needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]', 'needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64]'), /needs/u],
-    // `--expect-release-id` 出现两处（plugin 作业也用）：只去掉 site 作业里的那一处。
-    ['上传不绑定 Release', dropLast(workflow, ' \\\n            --expect-release-id "$RELEASE_ID"'), /bound/u],
+    ['站点下载了另一份回执', mutateSite('name: employee-source-receipt', 'name: other-source-receipt'), /use the employee source receipt/u],
+    ['站点读取回到按 tag 查找', mutateSite('            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \\\n'), /use the employee source receipt/u],
+    ['上传不绑定 Release', mutateSite('            --expect-release-id "$RELEASE_ID" \\\n'), /bound to that Release/u],
+    ['上传不绑定员工 ZIP', mutateSite('            --expect-source-asset-id "$SOURCE_ASSET_ID" \\\n'), /bound to the employee ZIP/u],
+    ['上传没有读取站点回执的员工 ZIP', mutateSite('source_asset_id=${employeeSource.sourceAssetId}', 'source_asset_id=${otherSourceAssetId}'), /bound to the employee ZIP/u],
+    ['上传读取了另一个来源的员工 ZIP', mutateSite('site.outputs.source_asset_id', 'site.outputs.other_asset_id'), /bound to the employee ZIP/u],
     ['site 读配置 Secret', workflow.replace('      - name: Build the download site package\n', '      - name: Build the download site package\n        env:\n          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}\n'), /token|secret/u],
-    ['不把 Release id 交给下一步', dropLast(workflow, 'release_id=${releaseId}'), /Release the assets/u],
-    ['只上传站点包、不上传回执', dropLast(workflow, '          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],
+    ['不把 Release id 交给下一步', mutateSite('release_id=${releaseId}'), /Release the assets/u],
+    ['只上传站点包、不上传回执', mutateSite('          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],
   ];
   for (const [label, mutated, pattern] of mutations) {
     assert.notEqual(mutated, workflow, `${label}: the mutation must land somewhere`);
@@ -702,7 +822,7 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.match(conf, /^\s{4}ssl_certificate\s+/mu);
 });
 
-test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest and refuses missing boolean', (t) => {
+test('writeDesktopReceipts binds installer digests, the employee source and the adjacent Windows blockmap', (t) => {
   const root = directory(t);
   const manifestPath = join(root, EMPLOYEE_MANIFEST_FILE);
   const uploadDir = join(root, 'upload');
@@ -731,4 +851,33 @@ test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest a
   const written = JSON.parse(readFileSync(join(uploadDir, desktopReceiptName(dmgName)), 'utf8'));
   assert.equal(written.sha256, sha256(dmgBytes));
   assert.equal(written.clientSecretEmbedded, false);
+  assert.equal(written.employeeSource, undefined);
+
+  const exeName = installerName('exe', { version: VERSION });
+  const blockmapName = installerName('blockmap', { version: VERSION });
+  const blockmapBytes = Buffer.from('blockmap');
+  const employeeSource = { archiveSha256: sha256(dmgBytes), releaseId: 7, sourceAssetId: 101 };
+  const boundUploadDir = join(root, 'bound-upload');
+  mkdirSync(boundUploadDir);
+  writeFileSync(join(boundUploadDir, dmgName), dmgBytes);
+  writeFileSync(join(boundUploadDir, exeName), Buffer.from('exe-payload'));
+  assert.throws(
+    () => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir: boundUploadDir, employeeSource }),
+    (error) => error?.code === 'ASSET_MISSING' && /blockmap/u.test(error.message),
+  );
+  assert.equal(readdirSync(boundUploadDir).some((name) => name.endsWith('.receipt.json')), false);
+
+  writeFileSync(join(boundUploadDir, blockmapName), blockmapBytes);
+  const sourceReceiptPath = join(root, 'employee-source-receipt.json');
+  writeFileSync(sourceReceiptPath, JSON.stringify(employeeSource));
+  const boundCli = spawnSync(process.execPath, [
+    cliScript, '--employee-manifest', manifestPath, '--upload-dir', boundUploadDir, '--source-receipt', sourceReceiptPath,
+  ], { encoding: 'utf8' });
+  assert.equal(boundCli.status, 0, boundCli.stderr);
+  const boundDmg = JSON.parse(readFileSync(join(boundUploadDir, desktopReceiptName(dmgName)), 'utf8'));
+  const boundExe = JSON.parse(readFileSync(join(boundUploadDir, desktopReceiptName(exeName)), 'utf8'));
+  assert.deepEqual(boundDmg.employeeSource, employeeSource);
+  assert.deepEqual(boundExe.employeeSource, employeeSource);
+  assert.deepEqual(boundExe.blockmap, { fileName: blockmapName, bytes: blockmapBytes.length, sha256: sha256(blockmapBytes) });
+  assert.equal(boundDmg.blockmap, undefined);
 });

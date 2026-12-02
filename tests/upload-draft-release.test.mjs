@@ -172,6 +172,7 @@ test('employee rebuilds remove only the prior site pair for the same tag after t
 
   const result = await run(github, dir, { pruneSitePackage: true });
   assert.deepEqual(result.assets, [{ name: EMPLOYEE_ZIP, bytes: 20 }]);
+  assert.equal(result.employeeAssetId, github.state.releases[0].assets.find(({ name }) => name === EMPLOYEE_ZIP).id);
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [
     'heluo-forge-site-v1.2.4.zip', `${SITE_ZIP}.bak`, 'heluo-forge-engineering-1.2.3.tgz', EMPLOYEE_ZIP,
   ]);
@@ -340,13 +341,19 @@ test('an upload bound to a release id refuses a different draft', async (t) => {
   const draft = (id) => ({ id, tag_name: TAG, draft: true, upload_url: uploadUrlOf(id), assets: [] });
   const dir = directory(t, { 'a.zip': '01234567' });
 
-  const matching = fakeGitHub({ releases: [draft(7)] });
+  // A newly created draft can be readable by ID before it appears in the collection.
+  const matching = fakeGitHub({ releases: [draft(7)], faults: { lookup: 503 } });
   assert.equal((await run(matching, dir, { expectReleaseId: 7 })).releaseId, 7);
+  assert.equal(matching.of('GET', /\/releases$/u).length, 0);
   assert.equal(matching.of('POST', /\/assets$/u).length, 1);
+
+  const retagged = fakeGitHub({ releases: [{ ...draft(7), tag_name: 'v1.2.4' }] });
+  await rejects(run(retagged, dir, { expectReleaseId: 7 }), 'RELEASE_MISMATCH', /the files were read from 7/u);
+  assert.equal(writes(retagged).length, 0);
 
   // The draft the files were read from is gone and another one took its place.
   const replaced = fakeGitHub({ releases: [draft(8)] });
-  await rejects(run(replaced, dir, { expectReleaseId: 7 }), 'RELEASE_MISMATCH', /the files were read from 7/u);
+  await rejects(run(replaced, dir, { expectReleaseId: 7 }), 'RELEASE_MISMATCH', /has no Release any more at ID 7/u);
   assert.equal(writes(replaced).length, 0);
 
   // No Release at all is a mismatch too: creating a fresh draft would attach
@@ -825,7 +832,8 @@ test('a Release published before the final check ends the run without a rollback
 
   let readbacks = 0;
   const fetchImpl = async (url, init = {}) => {
-    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)) {
+    if ((init.method ?? 'GET') === 'GET' && /\/releases\/7$/u.test(new URL(url).pathname)
+      && github.of('POST', /\/assets$/u).length > 0) {
       readbacks += 1;
       if (readbacks === 2) github.state.releases[0].draft = false;
     }

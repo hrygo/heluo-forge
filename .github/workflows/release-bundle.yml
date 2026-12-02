@@ -7,9 +7,9 @@ name: release-bundle
 # attached to the draft Release of that tag. The plugin tarball is additionally
 # attached as an asset of its own, so the install unit can be handed to a
 # terminal without the rest of the package. The draft stays a draft. This
-# workflow never publishes a Release and never uploads build output as a
-# workflow artifact, because both are public on a public repository; a draft
-# Release is visible to collaborators with write access only.
+# workflow keeps deliverable packages on the draft Release, visible only to
+# collaborators with write access. The Actions artifact holds only the build's
+# archive digest and the two GitHub IDs needed to verify that package.
 #
 # The write grant is deliberate and narrow. scripts/lib/repo-rules.mjs refuses
 # this file unless every condition below holds:
@@ -53,7 +53,6 @@ jobs:
     timeout-minutes: 30
     environment: release-bundle
     outputs:
-      archive_sha256: ${{ steps.build.outputs.archive_sha256 }}
       site_eligibility: ${{ steps.build.outputs.site_eligibility }}
     steps:
       - name: Checkout the tagged commit
@@ -130,11 +129,11 @@ jobs:
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
             const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            if (!/^[a-f0-9]{64}$/u.test(archiveSha256 ?? "")) throw new Error("Invalid employee archive digest");
+            if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) throw new Error("Invalid employee archive digest");
             if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
             // Raw booleans can match a masked configuration Secret.
             const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
-            appendFileSync(process.env.GITHUB_OUTPUT, "archive_sha256=" + archiveSha256 + "\nsite_eligibility=" + siteEligibility + "\n");
+            appendFileSync(process.env.GITHUB_OUTPUT, "site_eligibility=" + siteEligibility + "\n");
             if (clientSecretEmbedded) {
               appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. This run attaches artifacts to the draft only and skips the download site.\n");
             }
@@ -151,7 +150,31 @@ jobs:
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
             --notes "$RUNNER_TEMP/release-notes.md" \
-            --prune-site-package
+            --prune-site-package \
+            --json > "$RUNNER_TEMP/employee-upload.json"
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const [build, upload, output] = process.argv.slice(1);
+            const { archiveSha256 } = JSON.parse(readFileSync(build, "utf8"));
+            const { releaseId, employeeAssetId } = JSON.parse(readFileSync(upload, "utf8"));
+            if (typeof archiveSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(archiveSha256)) {
+              throw new Error("Invalid employee archive digest");
+            }
+            if (!Number.isSafeInteger(releaseId) || releaseId < 1 || !Number.isSafeInteger(employeeAssetId) || employeeAssetId < 1) {
+              throw new Error("Invalid employee source identity");
+            }
+            writeFileSync(output, JSON.stringify({ archiveSha256, releaseId, sourceAssetId: employeeAssetId }));
+          ' "$RUNNER_TEMP/employee-package.json" "$RUNNER_TEMP/employee-upload.json" "$RUNNER_TEMP/employee-source-receipt.json"
+      # The stable name lets a failed-only rerun reuse the successful producer's
+      # receipt. A rerun of this job replaces the receipt for the new upload.
+      - name: Upload the employee source receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-source-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   # The install unit gets an asset of its own: a terminal that only needs the
   # enterprise plugin must not download and unpack the whole employee package.
@@ -186,17 +209,21 @@ jobs:
       # The employee lane names its archive after its output directory
       # (`heluo-forge-employee-assets`); the asset is read by this exact name so
       # that another lane's archive is never mistaken for the employee package.
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
       - name: Extract the install unit from the employee package
         id: extract
         env:
           GH_TOKEN: ${{ github.token }}
-          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
           node scripts/extract-plugin-assets.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --source-asset heluo-forge-employee-assets.zip \
-            --sha256 "$EMPLOYEE_SHA256" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --output "$RUNNER_TEMP/upload" \
             --json > "$RUNNER_TEMP/plugin-assets.json"
           cat "$RUNNER_TEMP/plugin-assets.json"
@@ -250,6 +277,27 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/stage-release-employee-package.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
           corepack enable
@@ -266,23 +314,6 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Stage the draft employee package
-        id: employee-package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
-        run: |
-          node scripts/stage-release-employee-package.mjs \
-            --tag "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha256 "$EMPLOYEE_SHA256" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
-          node --input-type=module -e '
-            import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
-          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -313,6 +344,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-arm64.dmg "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the desktop bundle to the draft Release
@@ -354,6 +386,27 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/stage-release-employee-package.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         shell: bash
         run: |
@@ -373,23 +426,6 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Stage the draft employee package
-        id: employee-package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
-        run: |
-          node scripts/stage-release-employee-package.mjs \
-            --tag "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha256 "$EMPLOYEE_SHA256" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
-          node --input-type=module -e '
-            import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
-          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         shell: bash
         run: |
@@ -443,6 +479,7 @@ jobs:
             --json
           mv "$RUNNER_TEMP/dist-zip/"heluo-forge-enterprise-*-win-x64.zip "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the installer and the zip to the draft Release
@@ -484,6 +521,27 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/stage-release-employee-package.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
           corepack enable
@@ -500,23 +558,6 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Stage the draft employee package
-        id: employee-package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
-        run: |
-          node scripts/stage-release-employee-package.mjs \
-            --tag "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha256 "$EMPLOYEE_SHA256" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
-          node --input-type=module -e '
-            import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
-          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -553,6 +594,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
@@ -594,6 +636,27 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/stage-release-employee-package.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Install the pinned build toolchain
         run: |
           corepack enable
@@ -610,23 +673,6 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Stage the draft employee package
-        id: employee-package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
-        run: |
-          node scripts/stage-release-employee-package.mjs \
-            --tag "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --sha256 "$EMPLOYEE_SHA256" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
-          node --input-type=module -e '
-            import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
-          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -663,6 +709,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
           node scripts/write-desktop-receipt.mjs \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
             --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
@@ -711,6 +758,11 @@ jobs:
             echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
             exit 1
           fi
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
       - name: Build the download site package
         id: site
         env:
@@ -721,12 +773,13 @@ jobs:
           node scripts/build-site-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --output "$RUNNER_TEMP/site" \
             --json > "$RUNNER_TEMP/site-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
-            const { releaseId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/site-package.json`, "utf8"));
-            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\n`);
+            const { releaseId, employeeSource } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/site-package.json`, "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\nsource_asset_id=${employeeSource.sourceAssetId}\n`);
           '
           mkdir -p "$RUNNER_TEMP/upload"
           # The receipt travels with the archive: the deployment checks the
@@ -737,9 +790,63 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.site.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.site.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
-            --expect-release-id "$RELEASE_ID"
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip
+
+  # A successful release run proves the bound draft contains the complete set,
+  # including when the employee manifest prevents the download site build.
+  verify-draft:
+    name: verify draft asset set (ubuntu-x64)
+    needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64, site]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-bundle
+    steps:
+      - name: Refuse an incomplete release workflow
+        if: >-
+          ${{
+            needs.employee.result != 'success' ||
+            needs.plugin.result != 'success' ||
+            needs.desktop-mac.result != 'success' ||
+            needs.desktop-windows.result != 'success' ||
+            needs.desktop-linux-x64.result != 'success' ||
+            needs.desktop-linux-arm64.result != 'success' ||
+            (needs.site.result != 'success' && needs.site.result != 'skipped')
+          }}
+        run: |
+          echo 'A required release job did not succeed. Review the producer jobs before distributing this draft.' >&2
+          exit 1
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          show-progress: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Download the employee source receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: employee-source-receipt
+          path: ${{ runner.temp }}/employee-handoff
+      - name: Verify the assets of the bound draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_RESULT: ${{ needs.site.result }}
+        run: |
+          node scripts/verify-draft-release.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --commit "$(git rev-parse HEAD)" \
+            --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
+            --site-result "$SITE_RESULT"
