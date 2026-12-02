@@ -72,7 +72,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ### 部署与发布（未实机验证）
 
-示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 只监听 80。替换 `server_name` 与 `root` 两处占位后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`。
+示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 只监听 80 且默认全站 `deny all;`（403）。部署前替换 `server_name` 与 `root` 两处占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`。
 
 1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
 2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
