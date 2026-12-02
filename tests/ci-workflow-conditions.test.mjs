@@ -666,6 +666,20 @@ test('macOS runner watcher polls less often and still checks at the 120-second d
   assert.deepEqual(output.match(/^time \d+ POST$/gmu), ['time 116000 POST']);
 });
 
+test('macOS runner watcher gives a late-created job its full 120 seconds of queue time', () => {
+  const lateJob = { ...queuedMacOSJob, created_at: '2026-12-02T00:06:00Z' };
+  const beforeCreation = Array.from({ length: 24 }, () => []);
+  const output = runMacOSQueueWatcher([...beforeCreation, [lateJob]], { age: 0 });
+  assert.deepEqual(output.match(/^time \d+ POST$/gmu), ['time 480000 POST']);
+});
+
+test('macOS runner watcher stops looking when no job appears within the discovery window', () => {
+  const output = runMacOSQueueWatcher([[]], { age: 0 });
+  assert.equal(output.match(/^time \d+ GET$/gmu)?.at(-1), 'time 435000 GET');
+  assert.doesNotMatch(output, /^POST /mu);
+  assert.match(output, /::warning::Could not resolve the macOS queue state/u);
+});
+
 test('macOS runner watcher waits for Retry-After and rechecks the run and job after recovery', () => {
   const limited = { status: 429, headers: { 'retry-after': '37' } };
   const output = runMacOSQueueWatcher([limited, [queuedMacOSJob]]);
@@ -903,7 +917,7 @@ test('macOS queue cancellation uses default-branch workflow code and separate pe
   assert.deepEqual([...queueJobs.keys()], ['cancel-macos-queue']);
   const watch = queueJobs.get('cancel-macos-queue');
   assert.equal(field(watch, 'runs-on'), 'ubuntu-24.04');
-  assert.equal(field(watch, 'timeout-minutes'), '8');
+  assert.equal(field(watch, 'timeout-minutes'), '11');
   assert.match(field(watch, 'if'), /github\.ref == 'refs\/heads\/main' && github\.event\.workflow_run\.head_repository\.id == github\.event\.repository\.id/u);
   assert.match(watch, /^    permissions:\n      actions: write\n    steps:$/mu);
   assert.equal(macosQueueWorkflow.match(/^\s+actions: write$/gmu)?.length, 1);
