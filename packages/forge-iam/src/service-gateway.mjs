@@ -474,29 +474,25 @@ export function createServiceGateway(env) {
           ...settings,
           async saveSelection(input, { defaultSource } = {}) {
             assertPreferenceBinding(attempt.binding);
-            try {
-              const saved = await settings.saveSelection(input, {
-                defaultSource,
-                async verifyGateway() {
-                  assertPreferenceBinding(attempt.binding);
-                  const stored = await provider.gatewayStore.read();
-                  assertPreferenceBinding(attempt.binding);
-                  const credential = stored.ok && stored.credential;
-                  if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
-                    || credential.issuer !== attempt.binding.grant.issuer
-                    || credential.writeOperationId !== attempt.binding.generation
-                    || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
-                },
-                onWriteAdmitted() { writeOutcome = 'unknown'; },
-              });
-              writeOutcome = 'saved';
-              return saved;
-            } catch (cause) {
-              // The verified store rolled back. Keep that outcome even if a
-              // later runtime or session check fails before the HTTP response.
-              if (cause instanceof IamError && cause.code === 'IAM_MODEL_SELECTION_UNWRITTEN') writeOutcome = 'not-applied';
-              throw cause;
-            }
+            const saved = await settings.saveSelection(input, {
+              defaultSource,
+              async verifyGateway() {
+                assertPreferenceBinding(attempt.binding);
+                const stored = await provider.gatewayStore.read();
+                assertPreferenceBinding(attempt.binding);
+                const credential = stored.ok && stored.credential;
+                if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
+                  || credential.issuer !== attempt.binding.grant.issuer
+                  || credential.writeOperationId !== attempt.binding.generation
+                  || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
+              },
+              onWriteAdmitted() {
+                // An error after admission can mean the commit receipt was lost.
+                writeOutcome = 'unknown';
+              },
+            });
+            writeOutcome = 'saved';
+            return saved;
           },
         }, { defaultModelId });
       });

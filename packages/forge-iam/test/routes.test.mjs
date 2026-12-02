@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
-import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, GRANT_KEY, MODEL_SELECTION_KEY, StoreError } from '../src/store.mjs';
+import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
@@ -1034,8 +1034,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     const unwritten = await issue();
     credentials.modifyRecord = async (key, mutate) => {
       if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
-      await mutate(await read(key));
-      throw new Error('synthetic rollback after the guard');
+      throw new Error('synthetic failure before write admission');
     };
     try {
       const failed = await submit(unwritten);
@@ -1053,26 +1052,25 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     assert.equal((await check(unwritten)).json().state, 'not-applied');
     assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
 
-    for (const { name, target, rollBack, failVerification } of [
-      { name: 'rollback with an already matching selection', target: 'model-b', rollBack: true, failVerification: false },
-      { name: 'rollback followed by a failed confirmation read', target: 'model-a', rollBack: true, failVerification: true },
-      { name: 'commit followed by a failed confirmation read', target: 'model-a', rollBack: false, failVerification: true },
+    for (const { name, target, failBeforeAdmission, failVerification } of [
+      { name: 'failure before admission with an already matching selection', target: 'model-b', failBeforeAdmission: true, failVerification: false },
+      { name: 'failure before admission followed by a failed confirmation read', target: 'model-a', failBeforeAdmission: true, failVerification: true },
+      { name: 'commit followed by a failed confirmation read', target: 'model-a', failBeforeAdmission: false, failVerification: true },
     ]) {
       await t.test(name, async () => {
         const ticket = (await begin(target)).json().attemptId;
         const update = runtime.updateModelOptions;
         const before = structuredClone(await read(MODEL_SELECTION_KEY));
-        if (rollBack) {
+        if (failBeforeAdmission) {
           credentials.modifyRecord = async (key, mutate) => {
             if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
-            await mutate(await read(key));
-            throw new Error('synthetic model write rollback');
+            throw new Error('synthetic model write was not admitted');
           };
         }
         if (failVerification) {
           runtime.updateModelOptions = async (...args) => {
             const result = await update(...args);
-            assert.equal(result.persisted, !rollBack);
+            assert.equal(result.persisted, !failBeforeAdmission);
             credentials.readRecord = async key => {
               if (key === GRANT_KEY) throw new Error('synthetic confirmation read failure');
               return read(key);
@@ -1090,23 +1088,52 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
           credentials.readRecord = read;
           runtime.updateModelOptions = update;
         }
-        if (rollBack) assert.deepEqual(await read(MODEL_SELECTION_KEY), before);
+        if (failBeforeAdmission) assert.deepEqual(await read(MODEL_SELECTION_KEY), before);
         const settled = await check(ticket);
         assert.equal(settled.statusCode, 200);
-        assert.equal(settled.json().state, rollBack ? 'not-applied' : 'applied');
-        assert.equal(settled.json().persistedDefaultModelId, rollBack ? 'model-b' : target);
+        assert.equal(settled.json().state, failBeforeAdmission ? 'not-applied' : 'applied');
+        assert.equal(settled.json().persistedDefaultModelId, failBeforeAdmission ? 'model-b' : target);
         const retried = await begin('model-b');
         assert.equal(retried.statusCode, 200);
         assert.equal((await submit(retried.json().attemptId, 'model-b')).json().persisted, true);
       });
     }
 
+    await t.test('checking a preference recovers a storage receipt lost after commit', async () => {
+      const ticket = await issue();
+      credentials.modifyRecord = async (key, mutate) => {
+        const written = await modify(key, mutate);
+        if (key === MODEL_SELECTION_KEY) throw new Error('synthetic lost model write receipt');
+        return written;
+      };
+      try {
+        const result = await submit(ticket);
+        assert.equal(result.statusCode, 200);
+        assert.equal(result.json().persisted, false);
+      } finally {
+        credentials.modifyRecord = modify;
+      }
+
+      assert.equal((await read(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-a');
+      const blocked = await begin('model-b');
+      assert.equal(blocked.statusCode, 409);
+      assert.equal(blocked.json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+      const recovered = await check(ticket);
+      assert.equal(recovered.statusCode, 200);
+      assert.equal(recovered.json().state, 'applied');
+      assert.equal(recovered.json().persistedDefaultModelId, 'model-a');
+      assert.equal((await submit(ticket)).statusCode, 409);
+      const next = await begin('model-b');
+      assert.equal(next.statusCode, 200);
+      assert.equal((await submit(next.json().attemptId, 'model-b')).json().persisted, true);
+    });
+
     await t.test('checking a settled write with a different persisted choice retires its ticket', async () => {
       const ticket = await issue();
       credentials.modifyRecord = async (key, mutate) => {
         if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
         await mutate(await read(key));
-        throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'synthetic failure after write admission');
+        throw new Error('synthetic failure after write admission');
       };
       try {
         const failed = await submit(ticket);
