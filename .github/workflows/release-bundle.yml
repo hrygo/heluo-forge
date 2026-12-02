@@ -302,6 +302,8 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile
+      - name: Run macOS release smoke tests
+        run: node scripts/run-ci-platform.mjs --suite macos-arm64
       - name: Verify the pinned runtime lock against upstream
         run: node scripts/stage-primary-runtime.mjs --verify-lock
       - name: Fetch the locked runtime artifacts

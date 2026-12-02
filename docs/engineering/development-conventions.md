@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.16.0 |
+| 版本 | V0.17.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -14,15 +14,15 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-03 |
-| 门禁 | 随首个可发布包复核 |
+| 门禁 | 随首个可发布包复核，托管检查和发版按实施计划取证 |
 | 确认人 | 项目负责人 |
-| 确认日期 | 2026-12-02 |
-| 确认事项 | CI 结论以必需检查为准，macOS runner 排队超时按跳过处理 |
-| 适用范围 | 本仓库 CI 判定与 macOS 兼容性检查 |
+| 确认日期 | 2026-12-03 |
+| 确认事项 | 发版须跑全量 |
+| 适用范围 | `v*` tag 发版及同 tag 手动重建 |
 
 > 编制依据：仓库结构、`package.json`、`pnpm-workspace.yaml`、检查脚本、测试与 GitHub Actions 工作流；工具链版本以 `.node-version` 和 `package.json` 为准。托管平台的实际执行结果以对应工作流记录为准。
 >
-> 关联文档：[工程仓库结构设计](<repository-structure-design.md>)、[逐模块设计索引](../design/README.md)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)。
+> 关联文档：[工程仓库结构设计](<repository-structure-design.md>)、[逐模块设计索引](../design/README.md)、[文档总览](../README.md)、[项目协作规范](../../AGENTS.md)、[CI 实施计划](../plans/2026-12-03-ci-pragmatic-optimization.md)。
 
 当前工具链与声明不一致时，验证报告须写明实际版本；历史本机实测不作为当前环境证明。
 
@@ -97,7 +97,7 @@
 
 ## 6. 检查与 CI
 
-- CI 结论以分支保护配置的必需检查为准。`main` 推送核对同一提交在 `repository checks` 中对应的必需作业。可选 macOS 作业的 `cancelled` 表示兼容性验证未完成。GitHub 提交总览包含可选检查，可能因该取消显示 `FAILURE`。[GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) · [主 CI 运行](https://github.com/hrygo/heluo-forge/actions/runs/46857488824) · [同一提交的 macOS 取消记录](https://github.com/hrygo/heluo-forge/actions/runs/46857488783)
+- PR 合并以分支保护配置的必需状态为准。`main` 或 `v*` tag 推送核对同一提交在 `repository checks` 中的必需作业。日常 macOS 检查独立报告兼容性结果。托管结果按实际运行和步骤结论取证。[GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
 - 本地先按固定工具链执行 `pnpm install --frozen-lockfile --ignore-scripts`。`pnpm check` 串行执行 `check:static` 与 `test:unit`。前者链接 workspace，校验技能管理器生成物与类型、文档、仓库结构、包体 tarball 闭包和 DSH 版本。后者使用 Node 自动发现工程、包与集成测试。
 - 需要链接的原因：根工程未声明各成员运行时依赖，而包内测试按裸包名 import 同仓兄弟包（如 `@heluo/forge-policy`），没有链接即 `ERR_MODULE_NOT_FOUND`。该步只补解析路径，不替代 `pnpm install`：本地装过依赖时已有同指向链接，脚本计为 kept 且不重写；被占位时只报告、不覆盖。
 - 需要缩小范围定位时使用[贡献指南的按模块命令](../../CONTRIBUTING.md#7-检查命令)；全量检查已覆盖的有效结果无需重复执行。真实仓库归档、DSH 宿主探针和企业实机操作均独立于离线测试分片。
@@ -107,21 +107,30 @@
 - `check:repo` 校验必需文件、根目录入口面（未登记的一级文件与目录，含未提交的未忽略文件）、工作区配置、模块状态声明、工作流权限与动作固定、凭据与本机绝对路径，以及包体闭包（清单/入口/workspace 依赖/补丁层/locale）。
 - `check:tarballs` 校验真实 tarball 内容与模式位。Windows 源码可执行入口校验解释器声明，组合构建对清单声明的嵌套 bin 写入执行位后重新读取最终归档审计；POSIX 源码与最终归档的执行位校验保留。
 - `check:version` 校验 DSH 版本单一真源：声明位置的非历史命中必须等于 `.dsh-version`（同一文件里出现第二处过期表述也会失败）、目标声明行不得写死目标版本、代码与脚本（全仓，排除 `docs/` 与依赖/产物目录）不得硬编码版本、`engines.dsh` 下限必须与基线同发布线且不得高于基线。清单仅在 `engines.dsh` 值及与基线精确一致的顶层 DSH 开发依赖值中允许版本字面量，按 JSON 字段和原文位置识别，不依赖缩进或换行；运行时、可选、peer 依赖及嵌套同名字段不获开发期豁免。生成的 `pnpm-lock.yaml` 由冻结安装核验。
-- `repository checks` 使用 `contents: read`。两个 Ubuntu 作业与变更分类并行启动，分片 2 执行 `check:static`，两个分片按 `--test-shard` 运行完整 Node 测试集。`verify (ubuntu-x64)` 汇总分类和两个分片结果，分类失败、输出无效或分片未成功均阻断合入。两个分片在检出前拒绝来自其他仓库的 PR。该判定从 PR 合并提交加载，可信基线门禁由 `sensitive-attestation` 与 CODEOWNERS 评审提供。触发与依赖固定策略见[贡献指南](../../CONTRIBUTING.md#71-github-actions)。
-- `classify changes (ubuntu-x64)` 按检出的 PR 合并提交相对 base 顶点的差异分类：PR 事件检出的是 GitHub 的测试合并提交，其父提交即 base 顶点与 PR head，该差异正是本 PR 相对基线新增的内容，而 base 顶点自身的平台行为已由 `main` 推送触发的全量运行覆盖。仅修改、删除或新增白名单内的隔离路径——即 `docs/` 中普通 Markdown、根 `README.md` / `CONTRIBUTING.md` / `SECURITY.md`、`.agents/skills/`、`deploy/`、`services/forge-desktop/` 及桌面打包/运行时暂存/图标派生相关脚本与用例（不触及 `packages/`、`scripts/sensitive-scan/`、企业包构建链路、`.github/workflows/`、`.node-version` 与 `package.json`）——时允许跳过平台作业；`verify (ubuntu-x64)` 仍全量运行。新增路径须为普通文件，且不与其他路径在大小写或 Unicode 归一化下折叠为重名。非便携路径、折叠重名、分类不能确认、文件类型或模式异常、混合其他路径、检出身份或差异无法确证时全跑；检出为 PR head 而非合并提交时还要求 base 顶点是 head 祖先。分类作业失败或输出无效时 `verify` 失败。`main` 推送、合并队列和手动运行均执行 Linux 与 Windows x64 基线检查。跨平台必需检查使用固定 job，避免整组矩阵被跳过时缺失检查上下文；分支保护的必需检查名称须与实际显示名称一致，远端配置以实测为准。分类只优化 CI，不构成防止恶意 PR 修改工作流的安全边界。
-- Linux x64 必需检查在宿主基线、探针或其运行依赖变更时运行目标 DSH 的 SDK 探针。变更分类按已核验的 Git 差异判定，普通文档和无关路径可跳过此步骤。差异无法确证、推送、合并队列及手动运行时执行。步骤从 npm 安装 `.dsh-version` 指定的版本，核对 CLI 版本后在隔离目录中运行。必需步骤内，任何版本查询失败或版本不符均使作业失败。本地全量测试允许跳过缺少目标宿主的用例。详见[宿主探针](../../scripts/probe/README.md)。
-- 平台作业运行 Node SQLite 凭据测试、IAM 读取路径测试和离线安装冒烟。必需平台上下文为 `SQLite and IAM (linux-x64, ubuntu-24.04)`、`SQLite and IAM (linux-arm64, ubuntu-24.04-arm)`、以及 `SQLite and IAM (win32-x64, windows-2025)`。Windows x64 的凭据测试和安装冒烟、IAM 测试分别在两个 Windows Server 2025 runner 上执行，两个结果都成功后汇总作业才通过。Windows ARM64 在 `main` 推送和手动触发时独立运行，覆盖 SQLite 凭据、IAM 和离线安装冒烟。
-- `macOS compatibility checks` 是独立的可选工作流，使用 `macos-15` 验证 Apple Silicon。同仓 PR 使用与仓库检查相同的完整 Git 差异分类器，便携的纯文档、技能及部署资料变更可跳过，无法确证差异时执行。`main` 推送、合并队列和手动触发均执行兼容性检查。同一 PR 的新运行取消该 PR 的旧 macOS 运行。
-- `macOS compatibility checks` 使用 `contents: read`，新运行和人工全量重跑由 Ubuntu 分类作业先启动。默认分支上的 [`macOS runner queue monitor`](../../.github/workflows/check-macos-queue.yml) 监听 `workflow_run.in_progress`，按源运行 ID 与尝试编号独立并发。监测作业使用 `actions: write`，只执行默认分支的内联代码。监测以 GitHub 元数据核对仓库、工作流、运行及当前尝试，然后按尝试编号查询作业。作业响应提供尝试编号时须与源运行相符。工作流定义查询遇到瞬时故障时在监测窗口内重试。
-- 排队时间从 macOS 作业创建时起计算。监测作业有 7 分 20 秒的发现窗口，发现目标作业后为完整排队时长及取消复查保留至少 3 分钟，作业执行上限为 11 分钟。监测通常每 15 秒查询一次，临近阈值时按剩余时间查询。遇 GitHub API 限流时按响应头退避，缺少复位时间时从 60 秒起倍增。等待满 120 秒后，监测作业确认当前尝试的同一作业仍无 runner 或执行步骤，再请求取消。取消请求遇到连接故障、HTTP 5xx 或限流时，在窗口内复查后最多重试一次。阈值依据是 2026-11-27 至 2026-12-02 的 50 次独立运行。47 次成功作业的排队 P95 为 97 秒，其中 46 次在 120 秒内开始执行，执行最长 48 秒。 [macOS 工作流记录](https://github.com/hrygo/heluo-forge/actions/workflows/check-macos.yml) · [未分配 runner 的作业](https://github.com/hrygo/heluo-forge/actions/runs/46782016988/job/143122356716)
-- 取消请求获接受后，监测器对分类成功且支持超时记录的首次或人工全量尝试最多复查 30 秒。复查确认同一尝试的 macOS 作业已取消、排队满 120 秒且始终没有 runner 或执行步骤，才请求在同一 run ID 下追加一次尝试。GitHub Actions 发起的这次重跑使用 `actions: read` 在 Ubuntu 上复核原尝试的分类结果和作业。遇到连接失败或 HTTP 5xx 时重试一次。复核通过时工作流结论为 `success`，macOS 作业为 `skipped`。独立的并发组隔离这次重跑和 PR 的新运行。原尝试保留 `cancelled`。监测器无法确认取消状态或重跑请求结果时告警并退出。runner 分配后的执行限制为 2 分钟，测试失败和执行超时由兼容性工作流报告。GitHub 写接口以运行 ID 定位目标，读取与写入之间仍可能切换尝试或分配 runner。[GitHub 取消语义](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation) · [重跑接口](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow)
-- 人工 `Re-run all jobs` 重新执行 Ubuntu 分类并启用排队监测。分类已通过后的 `Re-run failed jobs` 或单作业重跑复用分类结果，排队阶段可能缺少 120 秒监测。托管验收在监测器进入默认分支后，核对同一 run ID 下原尝试 `cancelled`、新尝试 `success`、macOS 作业 `skipped` 与必需检查结果。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
-- Linux 和 macOS 作业构建、核验并离线安装企业组合包；Windows 作业打包并离线安装凭据独立包。安装冒烟使用临时 SQLite 存储和合成值，不代表 Windows 已安装企业组合包。凭据使用值级加密 SQLite 和文件 keyring，不使用系统钥匙串或原生 addon；文件权限与隔离边界见[凭据包说明](../../packages/forge-credentials-keychain/README.md)。
-- Ubuntu 26.04 的前瞻检查由手动运行触发。
-- `sensitive scan and IAM callback (win32-x64)` 在 Windows Server 2025 同一次 `node --test` 中运行敏感扫描、补丁层及 IAM 回调端口测试。路径测试覆盖 `icase` pathspec、反斜杠归一化和补丁层包名识别。真实 8.3 短名用例依赖卷提供独立短别名。回调测试检查平台 socket 行为。
+- [`repository checks`](../../.github/workflows/check.yml) 使用 `contents: read`，触发事件包括 `main` 与 `v*` tag 推送、`pull_request` 的 `opened`、`synchronize`、`reopened`、`edited`、`merge_group` 的 `checks_requested` 及手动运行。非 PR 事件执行全量验证。分类作业在检出前拒绝 fork PR。同仓 PR 的平台作业在分类失败时按保守范围运行。PR 工作流定义来自合并提交，可信基线门禁由 `sensitive-attestation` 与 CODEOWNERS 评审提供。[触发与依赖固定策略](../../CONTRIBUTING.md#71-github-actions)
+- `classify changes (ubuntu-x64)` 核对检出 SHA、合并提交的父提交和完整 Git 历史，再比较检出树与 PR base。直接检出 PR head 时，base 顶点必须是 head 的祖先。非便携路径、名称折叠冲突、文件类型或模式异常，以及检出身份或差异无法确证时，采用保守的全量路径。空差异同样执行全量。
+- Ubuntu 的 `docs` 路径仅适用于已有普通 Markdown 文件的修改。白名单是根 `README.md` 以及 `docs/design/verification/`、`docs/engineering/`、`docs/collaboration/`、`docs/operations/`、`docs/plans/` 下的 Markdown。新增、删除、改名及与清单外路径混改时执行 `full`。`docs` 运行文档、仓库、版本、技能和登记一致性检查。`full` 按 `--test-shard` 运行两片完整 Node 测试，分片 2 执行静态检查。`verify (ubuntu-x64)` 要求分类成功、选中的路径成功且另一条路径跳过。
+- 平台作业按独立的 `run_platforms` 判定。普通 Markdown、仓库批准的根文档、技能、部署、桌面隔离路径及列明的纯格式文件可在安全差异条件满足时跳过平台验证。共享运行时、工具链、凭据、IAM、装包、CI 入口和未识别变化采用保守判定。新增普通文件须通过大小写及 Unicode 归一化重名检查。文件级规则以[分类器](../../scripts/ci-classify-changes.mjs)为准。
+
+| PR 必需状态 | 验收信号 |
+|---|---|
+| `verify (ubuntu-x64)` | 分类成功且所选验证路径通过 |
+| `sensitive-attestation-verify` | 可信基线执行 Issue 关联与团队签名校验 |
+| `SQLite and IAM (linux-x64, ubuntu-24.04)` | Linux x64 平台检查通过或由有效分类跳过 |
+| `SQLite and IAM (linux-arm64, ubuntu-24.04-arm)` | Linux ARM64 平台检查通过或由有效分类跳过 |
+| `SQLite and IAM (win32-x64, windows-2025)` | Windows x64 的凭据与 IAM 两个作业均成功或由有效分类跳过 |
+
+2026-12-03 的分支保护核验记录见 [CI 实施计划](../plans/2026-12-03-ci-pragmatic-optimization.md#3-批次-b-的-ubuntu-必需检查提速)。合并队列启用前须单独核验 `merge_group` 的可信验签能力。
+
+- 平台作业通过 `node scripts/run-ci-platform.mjs --suite <name>` 核对锁定 Node、系统及架构，逐项报告通过、能力跳过和失败。名称缺失、重复匹配和未声明的跳过使测试失败。能力跳过须匹配已声明的探测原因，包括卷缺少独立的 8.3 别名或主机缺少 IPv6 loopback。离线凭据安装使用独立临时目录、npm tarball 与合成数据。[平台套件定义](../../scripts/run-ci-platform.mjs)
+- Linux x64 执行平台用例、企业组合包摘要核验及真实离线安装。宿主基线、探针及其依赖变化，差异无法确证，或非 PR 全量入口均执行目标 DSH 的 SDK 探针。探针从 npm 安装 `.dsh-version` 指定的版本，核对 CLI 版本并在隔离目录运行。版本查询失败或版本不符使作业失败。Linux ARM64 执行 SQLite 双进程首次写入、中断初始化恢复及凭据包离线安装。[宿主探针](../../scripts/probe/README.md)
+- Windows x64 的凭据和 IAM 套件在两个 Windows Server 2025 runner 上并行，单作业拓扑的采纳以同版本的端到端 P95 对照为门禁。IAM 作业按 `run_windows_git` 补充 Git for Windows 路径与钩子检查。扫描器、钩子、相关测试、共同依赖及差异未知时执行补充检查。补充步骤独立记录结果，必需状态取凭据和 IAM 的主验证结果。
+- 日常 macOS 优先使用本机 `macos-arm64` 套件。[macOS compatibility checks](../../.github/workflows/check-macos.yml) 使用 `contents: read`，手动运行或在同仓 PR 添加 `ci:macos` 时进入 `macos-15`。贴标运行绑定该事件的 PR 合并提交，同一 PR 的后续提交可重新贴标或手动验证。测试步骤上限为 10 分钟并以独立摘要报告通过、告警或实际跳过。日常检查的排队和结论与合并门禁独立。发版的 `desktop-mac` 使用同一套件作为必跑验证。
+- [Windows ARM64 compatibility checks](../../.github/workflows/check-windows-arm64.yml) 独立手动运行，验证原生 ARM Node、实际凭据安装、真 CLI 桥接和端口占用。[Kylin compatibility checks](../../.github/workflows/check-kylin.yml) 手动选择 `architecture`，支持 `x64` 和 `arm64`，默认 `x64`。按选择使用固定摘要容器镜像，核对 `/etc/os-release`、Node 与架构并验证凭据安装和 SQLite。openKylin 容器只提供对应用户态证据，目标桌面环境独立验收。
 - `pull_request_target` 的窄例外是 `.github/workflows/sensitive-attestation.yml`：从 PR 基线加载受信任的 Issue 校验和验签脚本及单一团队公钥，checkout 基线、只 fetch PR 的 Git 对象并校验事件 head，不 checkout、不执行 PR 代码，不读取 secrets，权限为 `contents: read`、`issues: read`、`pull-requests: read`。正文编辑时重新读取并校验当前 PR，Issue 不存在、引用 PR 或 API 失败时拒绝。工作流始终验签，基线缺少或无效公钥时失败；新门禁合入目标基线后生效，并须实测正反例。该上下文名保持不变：`pull_request_target` 工作流由基线加载，改名要先合并再同步切换必需检查，不能一步完成。团队 v2 签名绑定实际扫描的 HEAD tree，远端要求唯一父提交 tree 与签名基线一致并拒绝 v1；基线 tree 改变的 rebase 和普通 amend 须重新扫描签名。旧 `sensitive:scan` / `sensitive:install` 是不同规则格式和路径的 legacy v1，不能满足 v2。Git 仓库内容正常推送，私钥、真实规则与扫描结果不上远端；签名不证明规则有效，也不能防止扫描竞态或恶意持钥人伪造声明。共享 Git common dir 安装、引导与限制见[敏感扫描说明](../../scripts/sensitive-scan/README.md)；工作流合入、远端实测及分支保护配置均须分别取证。
 - `contents: write` 的窄例外是 `.github/workflows/release-bundle.yml`（统一构建，[CORP-DSH-PLAN-026](../plans/2026-11-19-desktop-bundle-packaging.md) §4.0）。检查器只在该工作流同时满足以下条件时放行：触发仅推 `v*` tag 与手动触发；顶层 `permissions` 仅 `contents: write` 一项，且不得声明作业级 `permissions`；每个 `actions/checkout` 写 `persist-credentials: false`，令牌只经环境变量 `GH_TOKEN` 提供给需要读草稿或上传资产的步骤。`secrets` 引用只允许环境变量映射形式，即 `env:` 之下整行为 `NAME: ${{ secrets.NAME }}`，键名限定为[统一构建配置清单](../../scripts/lib/release-config.mjs)与 `GITHUB_TOKEN`；展开进脚本、`run:` 块内形似映射的文本、`with:` 输入、清单之外的键，以及其他任何工作流出现 `contents: write`，均使 `check:repo` 失败。企业配置存为 `release-bundle` 环境的 Environment Secrets，不存仓库级 Secrets：只有进入该环境的作业能读取，进入须审批。必需评审人与部署分支限制属于仓库设置，检查器不校验，以远端实测为准。
-- Ubuntu 分片执行全量离线检查；平台作业不配置 npm 包缓存或使用系统钥匙串，离线安装使用 runner 工作区内的独立前缀，冒烟存储位于系统临时目录并使用合成数据。托管 runner 的结果不等于 Windows 10、UOS、银河麒麟、目标 DSH/Electron、Windows NTFS ACL 或企业 IAM 的实测；这些环境及企业联调分别取证。CI 不接触企业系统、不注入生产密钥、不自动发布。
+- OCR 仅由同仓非草稿 PR 显式添加 `ocr:review` 请求。实时 PR 状态与 head 在检出、报告上传及评论写入前复核。PR 展示标签同步仅接受默认分支手动运行，日志统计发生变更和无需变更的 PR。日常审查状态以 GitHub 原生结果为准。[操作入口](../../CONTRIBUTING.md#71-github-actions) · [OCR 配置](../../CONTRIBUTING.md#91-ocr-pr-自动评审)
+- 本地测试记录覆盖用例选择、失败传播及可实测的本机行为。托管触发、runner 分配、分支保护、四端资产与草稿终检分别按实际 GitHub 记录取证。Windows 10、UOS、银河麒麟、目标 DSH/Electron、Windows NTFS ACL 和企业 IAM 分别按目标环境验收。当前版本的托管验收进度见 [CI 实施计划](../plans/2026-12-03-ci-pragmatic-optimization.md)。
 
 ## 7. 版本与发布
 
@@ -132,7 +141,8 @@
 - [ADR-12](<../architecture/plugin-registry-source-decision.md>)限定首版自包含双端稳定包，不允许终端另解运行时 npm 依赖、自动补 peer 或现场编译；devDependencies/普通build脚本属于上游CI，不据键名误拒。源码workspace依赖如需进入首版，须在构建产物内闭合，不能带workspace/runtime引用发布。统一索引取双端交集，同一profile只用一个规范企业registry；展示资源仅获准内网或省略。
 - 同名同版本不可变；上传/发布权限与包名准入分开，无逐版审批。原生索引只承载目录：索引可读即可安装，没有写前授权/租约/当前许可；不要把它描述成强门禁。更版按原生能力，没有通用 upgrade 时卸载后安装；不私改 profile、不承诺原子升级或自动回滚。实际通道与角色覆盖由 G1/G2 验证，不足只读且不算准入通过。
 - 统一构建由 `release-bundle` 工作流执行，入口是 `scripts/build-employee-package.mjs` 与 `scripts/upload-draft-release.mjs`：一个 `v*` tag 对应一套员工包，从 tag 的干净检出构建企业插件包、按配置清单注入配置、组装员工包，并作为该 tag 草稿 Release 的资产交付。版本统一为 lockstep：随发布交付的每个包（企业底座、研发扩展及包内全部依赖成员）都取 tag 版本，只有私版制品追加 `-corp.N`（`--corp` 指定，默认 1）。同名同版本只对应一份字节是**发布约束**：只要重建会改变字节（改了注入配置、升级了基线、重跑了构建），就必须提高 N，哪怕对应 Release 还是草稿；tag 版本按 SemVer 2.0.0 严格校验，`-corp.N` 只能由构建号产生。构建号只升不降：构建前由 `scripts/check-private-build-number.mjs` 读取该 tag 草稿上已有的 `-corp.N`，请求值更低时以 `BUILD_NUMBER_BEHIND` 拒绝。交付制品仅挂草稿 Release。同一 tag 重跑覆盖同名资产，已发布的 Release 拒绝写入。员工包作业经草稿回读确认上传后，使用同运行 Actions artifact 向插件和桌面作业交接一份 7 天保留期的校验回执，内容限于构建时的 ZIP SHA-256、草稿 Release ID 与员工 ZIP 资产 ID。员工包清单记录源提交、插件包摘要与配置键名，不记录配置值；客户端密钥随包以 0600 明文文件携带，不进入补丁层。构建不做 Discovery 预检，回执记为未核验。员工包上传链路已由首次推 tag 远端实测（`v0.1.0`）验证环境进入、Environment Secrets 读取与草稿创建及可见性；资产上传因流式请求体不携带 Content-Length 被上传端点拒绝，已改为缓冲请求体并以回归用例锁定，端到端资产交付已由 `v0.1.1` 重跑核验。
-- tag 发布分别记录仓库必需 CI、草稿资产终检与目标机安装首启的结论。桌面作业在安装构建依赖、下载锁定运行时之前先核验员工 ZIP。草稿终检按同运行回执和员工包清单核对草稿、tag、源提交及整套资产，终检失败时停止交付。草稿说明或标题修改后按固定 ID 回读核对。重跑尽量复用原员工包字节与锁定工具链。取件、验收与恢复步骤见[统一构建验收与恢复](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复)。
+- `v*` tag 推送在同一提交分别运行 `repository checks` 全量验证和 `release-bundle` 完整制品构建。两条运行均通过后进入交付验收。同 tag 手动重建采用该提交的有效全量记录。需要重验时，在同一 tag 手动运行 `repository checks`。验收分别记录全量检查、草稿终检及目标机安装首启。
+- 桌面作业在安装构建依赖、下载锁定运行时之前核验同一员工 ZIP。macOS arm64 的 `desktop-mac` 必跑 `macos-arm64` 定向冒烟。`verify-draft` 要求员工包、独立插件和 macOS arm64、Windows x64、Linux x64、Linux ARM64 桌面作业均成功，按同运行回执及员工包清单核对草稿、tag、提交、资产与摘要。符合站点准入时验证站点制品，受限草稿确认站点资产缺席。终检失败时停止交付。草稿说明或标题修改后按固定 ID 回读核对。重跑尽量复用原员工包字节与锁定工具链。取件、验收与恢复步骤见[统一构建验收与恢复](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复)。
 - 草稿 Release 的保留策略是「保留最近 5 个、其余清理」，由 `scripts/prune-draft-releases.mjs` 执行：默认 dry-run 只列出待删草稿，加 `--apply` 才删除；已发布的 Release 永不在候选内，每次删除前先复核保留名单、再复核待删项自身的 `draft` 与 `published_at`。删除只作用于草稿及其资产，tag 保留。GitHub 的 `DELETE /releases/{id}` 没有条件删除，最后一次读取与请求之间的瞬时发布会连同资产一起被删，这个窗口无法由客户端消除，是以人工执行与默认 dry-run 兜底的已知风险。清理分两步：预览打印计划指纹（仓库、保留数量、每个待删项的 ID、资产签名与说明文本摘要），执行必须带 `--apply --expect-plan <指纹>`，指纹与当前计划不一致时以 `PLAN_CHANGED` 拒绝，不发送任何删除——预览之后新建的草稿会把保留边界往后推，按新计划删除就等于删掉了操作者没确认过的草稿。携带 `-corp.N`（N > 1）的草稿默认保留：它是该 tag 已交付构建号的唯一记录，`check-private-build-number.mjs` 依赖它拒绝降号，删掉就等于抹掉下限；确需删除时用 `--prune-numbered` 显式指定。复核还要求草稿仍绑定原 tag：同一 ID 换绑到别的 tag 时视为计划失效，不删除。带 `Retry-After`、配额耗尽或明确限流措辞的 403 视为限流而非拒绝：记结果未知并停止，不在冷却期继续发写请求。回执只带 ID、tag 与资产名，不带发布说明原文。删除请求发出但响应丢失，或服务端/网关返回 5xx 时，回执记为「结果未知」并停止后续删除，不写成「未删除」；删除之后重新列举一次，仍有超出保留上限的草稿时提示重新预览，不按陈旧清单扩大删除。预览不发写请求，但草稿只对有推送权限的身份可见，空结果不能当成保留策略已满足。2026-11-30 的首次清理把 13 个草稿、8.05 GiB 收敛到 5 个、4.32 GiB。
 - 公版发布与私版制作的两段式流程（`build-public-release`、`make-private-bundle`、`release-delivery`）不再参与统一构建，过渡期保留作路线 B 的回退路径；其中的公版构建步骤仍被统一构建复用为插件包构建与中性校验。
 - 根工程永不发布；未通过门禁的包不得出现在市场目录。

@@ -28,6 +28,7 @@ export async function syncAll(api) {
   let cursor = null;
   const seen = new Set();
   const failures = [];
+  const summary = { changed: 0, unchanged: 0 };
   do {
     const page = await api.list(cursor);
     if (!Array.isArray(page.prs) || (page.next !== null && (typeof page.next !== 'string' || !page.next || seen.has(page.next)))) throw new Error('Invalid cursor or PR list');
@@ -35,10 +36,14 @@ export async function syncAll(api) {
     for (const number of page.prs) {
       try {
         let stable = false;
+        let changed = false;
         for (let attempt = 0; attempt < 3; attempt++) {
           if (!await reconcile(api, await api.read(number))) { stable = true; break; }
+          changed = true;
         }
         if (!stable) throw new Error('state did not stabilize');
+        if (changed) summary.changed++;
+        else summary.unchanged++;
       } catch (error) {
         failures.push(number);
         console.error(`PR ${number}: ${error.message}`);
@@ -47,6 +52,7 @@ export async function syncAll(api) {
     cursor = page.next;
   } while (cursor !== null);
   if (failures.length) throw new Error(`Failed to synchronize ${failures.length} PR(s): ${failures.join(', ')}`);
+  return summary;
 }
 
 export function githubApi({ token, repository, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
@@ -84,8 +90,8 @@ export function githubApi({ token, repository, apiUrl = 'https://api.github.com'
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await syncAll(githubApi({ token: process.env.GITHUB_TOKEN, repository: process.env.GITHUB_REPOSITORY, apiUrl: process.env.GITHUB_API_URL }));
-    console.log('PR review labels synchronized');
+    const { changed, unchanged } = await syncAll(githubApi({ token: process.env.GITHUB_TOKEN, repository: process.env.GITHUB_REPOSITORY, apiUrl: process.env.GITHUB_API_URL }));
+    console.log(`PR review label synchronization: ${changed} changed, ${unchanged} no-op`);
   } catch (error) {
     console.error(`PR review label synchronization failed: ${error.message}`);
     process.exitCode = 1;

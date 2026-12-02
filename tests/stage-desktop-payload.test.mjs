@@ -743,12 +743,43 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
 
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
+  const smokeStep = 'name: Run macOS release smoke tests\n        run: node scripts/run-ci-platform.mjs --suite macos-arm64';
+  const checkMacReleaseSmoke = (text) => {
+    const [header, ...steps] = jobBlock(text, 'desktop-mac').split(/^      - /mu);
+    assert.doesNotMatch(header, /^    continue-on-error:/mu, 'the Mac release job must fail on smoke test failure');
+    const nodeSetup = steps.findIndex((step) => step.includes('node-version-file: .node-version'));
+    const toolchain = steps.findIndex((step) => step.includes('pnpm install --frozen-lockfile'));
+    const smoke = steps.findIndex((step) => step.startsWith('name: Run macOS release smoke tests\n'));
+    const installer = steps.findIndex((step) => step.includes('node scripts/build-desktop-installer.mjs'));
+    assert.equal(steps[smoke]?.trimEnd(), smokeStep, 'the Mac release smoke suite must run without a skip or failure override');
+    assert.ok(nodeSetup >= 0 && nodeSetup < toolchain && toolchain < smoke && smoke < installer, 'run the Mac release smoke suite with the pinned toolchain before building the installer');
+  };
+  checkMacReleaseSmoke(workflow);
+  const mac = jobBlock(workflow, 'desktop-mac');
+  for (const replacement of [
+    '',
+    smokeStep.replace('\n', '\n        if: false\n'),
+    `${smokeStep}\n        continue-on-error: true`,
+  ]) {
+    assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, mac.replace(smokeStep, replacement))), /Mac release smoke suite must run/u);
+  }
+  const earlySmoke = mac.replace(`      - ${smokeStep}\n`, '').replace(
+    '      - name: Install the pinned build toolchain\n',
+    `      - ${smokeStep}\n      - name: Install the pinned build toolchain\n`,
+  );
+  assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, earlySmoke)), /with the pinned toolchain/u);
+  const toleratedMac = mac.replace('    environment: release-bundle\n', '    environment: release-bundle\n    continue-on-error: true\n');
+  assert.throws(() => checkMacReleaseSmoke(workflow.replace(mac, toleratedMac)), /must fail on smoke test failure/u);
   const finalGate = jobBlock(workflow, 'verify-draft');
   const requiredJobs = ['employee', 'plugin', 'desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
   assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, site]`));
   assert.ok(finalGate.includes('    if: ${{ !cancelled() }}'));
-  for (const id of requiredJobs) assert.ok(finalGate.includes(`needs.${id}.result != 'success'`));
-  assert.ok(finalGate.includes("needs.site.result != 'success' && needs.site.result != 'skipped'"));
+  const refuseIncomplete = finalGate.split(/^      - /mu).find((step) => step.startsWith('name: Refuse an incomplete release workflow\n'));
+  assert.ok(refuseIncomplete);
+  for (const id of requiredJobs) assert.ok(refuseIncomplete.includes(`needs.${id}.result != 'success'`));
+  assert.ok(refuseIncomplete.includes("needs.site.result != 'success' && needs.site.result != 'skipped'"));
+  assert.doesNotMatch(refuseIncomplete, /^        continue-on-error:/mu);
+  assert.match(refuseIncomplete, /^          exit 1$/mu);
   assert.ok(finalGate.includes('name: employee-source-receipt'));
   assert.ok(finalGate.includes('SITE_RESULT: ${{ needs.site.result }}'));
   const verification = commands(finalGate, 'verify-draft-release');

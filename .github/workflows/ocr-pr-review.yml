@@ -2,13 +2,19 @@ name: ocr-pr-review
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [labeled]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: ocr-pr-review-${{ github.event.pull_request.number }}
+  # Skipped label events must not occupy the same slot as a requested review.
+  group: >-
+    ocr-pr-review-${{ github.event.label.name == 'ocr:review' &&
+    github.event.pull_request.draft == false &&
+    github.event.pull_request.head.repo.full_name == github.repository &&
+    format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 env:
@@ -30,11 +36,15 @@ defaults:
 
 jobs:
   review:
-    if: vars.OCR_ENABLED != 'false' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      vars.OCR_ENABLED != 'false' &&
+      github.event.label.name == 'ocr:review' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
-      ready: ${{ steps.source.outputs.ready }}
+      ready: ${{ steps.final.outputs.ready }}
       report-id: ${{ steps.report.outputs.artifact-id }}
     steps:
       - name: Check configuration
@@ -50,8 +60,22 @@ jobs:
           fi
           echo 'ready=true' >> "$GITHUB_OUTPUT"
 
-      - name: Checkout PR source
+      - name: Check current PR
         if: steps.cfg.outputs.ready == 'true'
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &check-current-pr |
+          current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$OCR_PR_NUMBER" \
+            --jq '[.state, .draft, .head.sha, .head.repo.full_name] | @tsv')"
+          if [[ "$current" != "open"$'\t'"false"$'\t'"$OCR_HEAD_SHA"$'\t'"$GITHUB_REPOSITORY" ]]; then
+            echo 'PR 已更新、关闭或转为草稿，跳过 OCR。'
+            exit 0
+          fi
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout PR source
+        if: steps.current.outputs.ready == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -60,7 +84,7 @@ jobs:
           show-progress: false
 
       - name: Prepare PR review
-        if: steps.cfg.outputs.ready == 'true'
+        if: steps.current.outputs.ready == 'true'
         id: source
         run: |
           test "$(git rev-parse HEAD)" = "$OCR_HEAD_SHA"
@@ -132,8 +156,15 @@ jobs:
           fi
           exit "$status"
 
+      - name: Recheck current PR
+        if: ${{ !cancelled() && steps.source.outputs.ready == 'true' }}
+        id: final
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: *check-current-pr
+
       - name: Upload OCR report
-        if: ${{ !cancelled() && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.final.outputs.ready == 'true' && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
         id: report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
