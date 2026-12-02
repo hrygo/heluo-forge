@@ -176,7 +176,24 @@ docker run --rm --pull=never --network none --user 1000:1000 --platform "$LINUX_
   ' probe --shared
 ```
 
-`/probe/node_modules` 含从 npm 官方仓库安装的锁定 DSH。Node 由镜像或 `/probe/node/bin` 提供，样机对实际版本验收。省略 `--shared` 即运行顺序模式。Linux Chromium 与最终 DEB 内置宿主按目标分别复跑。
+`/probe/node_modules` 含从 npm 官方仓库安装的锁定 DSH。Node 由镜像或 `/probe/node/bin` 提供，样机对实际版本验收。省略 `--shared` 即运行顺序模式。
+
+### Linux DEB 内置宿主复跑
+
+2026-12-02 以合成企业配置制包和封存，从只读 DEB 回读回执及字节，再用 `dpkg-deb -x` 解包到临时目录。样机由随包 Node `24.21.0` 驱动，经安装包内的 Electron Node 入口启动 ASAR 内的 DSH `0.2.2-rc.5`。容器使用 Debian 12、断网模式和普通用户，Chromium `156.0.8078.114` 启用浏览器沙箱。
+
+| 目标 | 实物来源与运行结果 |
+| --- | --- |
+| x64 | `68d744f9` 的合成 DEB 在跨架构容器用户态完成封存回读及内置 Host 样机。与制包并行的首轮 Chromium 超时，独立复跑通过。 |
+| arm64 | `65f7351c` 的合成员工 ZIP 与 arm64 DEB 通过封存回读，包括已配置的合成桌面更新文件。内置 Koffi 和 PTY 实际运行成功。解包、回执核验及 Chromium 样机合计约 13.9 秒。 |
+
+两种 DEB 的 `web` 各通过六个相位，`heluo-desktop` 各通过七个相位。Chromium 核对同一页面内的 effect 及事件流。两端连接同一合成服务进程，撤回一端后旧授予返回 403，另一端继续可用，最后释放后进程退出。银河麒麟目标设备上的桌面界面及企业网络另按 S3 验收。
+
+旧 arm64 交叉样件可通过封存，启动时因只带 x64 原生绑定而失败。选中 arm64 依赖后，构建机的第三方安装脚本会尝试用 x64 进程加载 arm64 预编译库。暂存工具按目标传入 npm 的 `--os` 与 `--cpu`，按目标核对闭包锁，跨目标时跳过安装脚本。实包复跑验证了 DSH 原生绑定、Koffi 和 PTY。离线 tarball 回归通过正常暂存入口覆盖依赖选择、安装脚本和错闭包锁，并核对校验失败时上一份暂存状态。
+
+```sh
+node --test tests/stage-desktop-payload.test.mjs tests/public-release-seal.test.mjs
+```
 
 ## F3 桌面核心首启
 
