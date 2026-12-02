@@ -7,7 +7,7 @@
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | CI 有效覆盖与效率优化实施方案 |
 | 版本 | V0.3.1 |
-| 文档状态 | 草案 |
+| 文档状态 | 草案，实施见 [PR #627](https://github.com/hrygo/heluo-forge/pull/627)，合入前验收证据见 §7.1 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 项目负责人（代拟） |
@@ -43,9 +43,9 @@
 
 修改 `.github/workflows/check-macos.yml`、`.github/workflows/check-macos-queue.yml`、`tests/ci-workflow-conditions.test.mjs`、`CONTRIBUTING.md` 和工程约定。该批可先独立合入。
 
-- [ ] 增加工作流回归，断言 `workflow_dispatch` 与同仓 PR 添加 `ci:macos` 各能启动一个 Apple Silicon job。普通 PR、`main` 推送、`merge_group`、无关标签和 fork PR 均不分配日常 Mac 兼容性 runner。PR 合并门禁与该可选作业独立。原实现应在触发或拓扑断言上失败。
-- [ ] `macOS compatibility checks` 采用 `workflow_dispatch` 和 `pull_request` 的 `labeled` 事件，保留 `contents: read`。在 job 级条件核对 `github.event.label.name == 'ci:macos'` 与同仓身份，在申请 runner 前排除其他标签。贴标运行绑定该事件的 PR 合并树，后续推送即使标签仍在也默认跳过。新提交需要复测时可重新贴标，或对所需 ref 手动发起。删除 Ubuntu 分类、队列记录作业和 `check-macos-queue.yml`，清理专用 `run_macos` 输出、守卫和测试。仓库检查继续使用现有路径冲突、文件模式、检出身份及异常差异判据。
-- [ ] 本批可复用现有用例。批次 C 接入同一本地和托管入口。两种触发的测试步骤均设置执行超时和 `continue-on-error: true`，摘要基于原始步骤 `outcome` 显示通过、告警或实际跳过。GitHub 自身的 runner 取消或调度故障留在独立运行历史。
+- [x] 增加工作流回归，断言 `workflow_dispatch` 与同仓 PR 添加 `ci:macos` 各能启动一个 Apple Silicon job。普通 PR、`main` 推送、`merge_group`、无关标签和 fork PR 均不分配日常 Mac 兼容性 runner。PR 合并门禁与该可选作业独立。原实现应在触发或拓扑断言上失败。
+- [x] `macOS compatibility checks` 采用 `workflow_dispatch` 和 `pull_request` 的 `labeled` 事件，保留 `contents: read`。在 job 级条件核对 `github.event.label.name == 'ci:macos'` 与同仓身份，在申请 runner 前排除其他标签。贴标运行绑定该事件的 PR 合并树，后续推送即使标签仍在也默认跳过。新提交需要复测时可重新贴标，或对所需 ref 手动发起。删除 Ubuntu 分类、队列记录作业和 `check-macos-queue.yml`，清理专用 `run_macos` 输出、守卫和测试。仓库检查继续使用现有路径冲突、文件模式、检出身份及异常差异判据。
+- [x] 本批可复用现有用例。批次 C 接入同一本地和托管入口。两种触发的测试步骤均设置执行超时和 `continue-on-error: true`，摘要基于原始步骤 `outcome` 显示通过、告警或实际跳过。GitHub 自身的 runner 取消或调度故障留在独立运行历史。
 - [ ] 本地执行 `node --test tests/ci-classify-changes.test.mjs tests/ci-workflow-conditions.test.mjs` 和 `pnpm check`。托管验收覆盖普通 PR、无关标签、`ci:macos`、贴标后推送新提交和手动运行，核对 runner 分配、已验证版本和独立告警。模拟 Mac 排队时确认五项合并必需状态仍可独立完成。发版依赖在批次 E 验收。
 
 ## 3. 批次 B 的 Ubuntu 必需检查提速
@@ -60,11 +60,11 @@
 | `SQLite and IAM (linux-arm64, ubuntu-24.04-arm)` | 需要时实际验证 Linux ARM64 运行及安装 |
 | `SQLite and IAM (win32-x64, windows-2025)` | 需要时实际验证 Windows x64 兼容性 |
 
-- [ ] 给 `classifyChanges` 增加 `test_suite`（`docs` 或 `full`）。仅已验证的 PR 差异可进 `docs`，首版白名单是根 `README.md` 和 `docs/{design/verification,engineering,collaboration,operations,plans}/` 内的普通 Markdown 修改。新增、删除、改名、模式变化或名称折叠冲突仍走 `full`。包代码、脚本、配置与发布资产混改走 `full`。`docs/contracts/`、`docs/teamflow/`、`docs/design/plugins/`、`docs/design/services/` 及 `docs/design/README.md` 有测试读取，保留全量。正文仍按当前 Source of Truth 归类。白名单新增路径先核查直接与间接文档读取。纯叙述路径也必须经过原有差异、模式和路径安全判据。
-- [ ] 新增 `verify-docs`，按锁定 Node 执行 `node --run check:docs`、`node --run check:repo`、`node --run check:version`、`node scripts/check-skills.mjs`、`node --test tests/register-consistency.test.mjs`。`verify-shard-1` 与 `verify-shard-2` 在 `full` 路径执行全部 Node 测试和现有静态检查，洛神 Python 适配检查在适用的 `full` 路径仍恰好一次。`verify` 固定名称、常驻工作流，显式校验分类成功、输出合法且选中分支为 `success`，另一分支为 `skipped`。分类作业失败时汇总失败，平台对同仓变更按原有保守策略评估。汇总读取两个固定分片的具体结论，分片未取得 runner、取消或没有执行都不能使全量验收通过。 [矩阵聚合漏报样本](https://github.com/orgs/community/discussions/211624)检出前拒绝 fork，确保分类、验证和平台 fan-out 都遵守同仓条件。
-- [ ] 保留 `pull_request.edited` 的重定向目标分支能力，验签同时继续监听正文变动。同 SHA 的普通编辑仍按有效差异验证。必需工作流不使用顶层路径过滤，选中验证失败或缺失不可用条件跳过代替。`main`、`v*` tag、手动全量及 `merge_group` 用 `full`。现行验签缺 `merge_group` 路径，启用合并队列前先补同等可信验签并独立验收。 [GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
-- [ ] 在同一版本按测试文件记录两片的耗时、队列和最终汇总。优先缩短 IAM 续期、未知结果恢复等 5–10 秒真实等待，用现有可控时钟或显式同步，保留少量真实跨进程边界用例。若耗时集中在单个测试文件，先拆热点文件或现有包装套件并验证全部测试仍恰好执行一次。默认保留两分片和 Node 自动发现机制。第三分片需有对照实测证明 P95 和 runner 分钟的收益。分类增加的串行开销计入对照。
-- [ ] 用回归覆盖纯正文、测试读取的 Markdown、混合变更、重定向 base、非法分类及通过/失败/跳过汇总。托管验收至少覆盖一个快路径、一个全量代码 PR 和一个选中分片失败的测试运行，并确认最新 SHA 的五项必需状态按预期显示。快路径漏测或汇总行为异常时，先将分类固定 `full`，保留必需状态名称。
+- [x] 给 `classifyChanges` 增加 `test_suite`（`docs` 或 `full`）。仅已验证的 PR 差异可进 `docs`，首版白名单是根 `README.md` 和 `docs/{design/verification,engineering,collaboration,operations,plans}/` 内的普通 Markdown 修改。新增、删除、改名、模式变化或名称折叠冲突仍走 `full`。包代码、脚本、配置与发布资产混改走 `full`。`docs/contracts/`、`docs/teamflow/`、`docs/design/plugins/`、`docs/design/services/` 及 `docs/design/README.md` 有测试读取，保留全量。正文仍按当前 Source of Truth 归类。白名单新增路径先核查直接与间接文档读取。纯叙述路径也必须经过原有差异、模式和路径安全判据。
+- [x] 新增 `verify-docs`，按锁定 Node 执行 `node --run check:docs`、`node --run check:repo`、`node --run check:version`、`node scripts/check-skills.mjs`、`node --test tests/register-consistency.test.mjs`。`verify-shard-1` 与 `verify-shard-2` 在 `full` 路径执行全部 Node 测试和现有静态检查，洛神 Python 适配检查在适用的 `full` 路径仍恰好一次。`verify` 固定名称、常驻工作流，显式校验分类成功、输出合法且选中分支为 `success`，另一分支为 `skipped`。分类作业失败时汇总失败，平台对同仓变更按原有保守策略评估。汇总读取两个固定分片的具体结论，分片未取得 runner、取消或没有执行都不能使全量验收通过。 [矩阵聚合漏报样本](https://github.com/orgs/community/discussions/211624)检出前拒绝 fork，确保分类、验证和平台 fan-out 都遵守同仓条件。
+- [x] 保留 `pull_request.edited` 的重定向目标分支能力，验签同时继续监听正文变动。同 SHA 的普通编辑仍按有效差异验证。必需工作流不使用顶层路径过滤，选中验证失败或缺失不可用条件跳过代替。`main`、`v*` tag、手动全量及 `merge_group` 用 `full`。现行验签缺 `merge_group` 路径，启用合并队列前先补同等可信验签并独立验收。 [GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+- [x] 在同一版本按测试文件记录两片的耗时、队列和最终汇总。优先缩短 IAM 续期、未知结果恢复等 5–10 秒真实等待，用现有可控时钟或显式同步，保留少量真实跨进程边界用例。若耗时集中在单个测试文件，先拆热点文件或现有包装套件并验证全部测试仍恰好执行一次。默认保留两分片和 Node 自动发现机制。第三分片需有对照实测证明 P95 和 runner 分钟的收益。分类增加的串行开销计入对照。
+- [x] 用回归覆盖纯正文、测试读取的 Markdown、混合变更、重定向 base、非法分类及通过/失败/跳过汇总。托管验收至少覆盖一个快路径、一个全量代码 PR 和一个选中分片失败的测试运行，并确认最新 SHA 的五项必需状态按预期显示。快路径漏测或汇总行为异常时，先将分类固定 `full`，保留必需状态名称。
 
 ## 4. 批次 C 的平台定向测试
 
@@ -91,7 +91,7 @@ Windows x64 按可观察的实际行为选取以下用例。
 | `sensitive-scan-windows-paths.test.mjs`、`sensitive-scan-full-distribution.test.mjs`、`sensitive-scan.test.mjs`、`sensitive-scan-parent-tree.test.mjs` | Git for Windows 的路径、Unicode/空格、隐藏 `.git`、旧版 hook 安装和安装后的 commit/push/rebase。补充不依赖 8.3 短名的大小写变体回归 |
 
 - [ ] 落平台选例前，在现有代码上记录实际用例名和计数，验证新入口保持所列行为。纯 YAML/文本的 `plugin-patch-layers.test.mjs`、纯路径变换、模拟错误和 Git tree/签名语义由 Ubuntu 全量承接。Linux x64 的静态闭包审计与实际安装冒烟只有在实测覆盖等价且能复用同一输出时才去掉重复构建。
-- [ ] 分类器沿用 Git 差异判据，保守地让共享运行时、`.node-version`、`.dsh-version`、锁文件、凭据/IAM、装包、CI 入口、未知变化执行相应原生检查。新增布尔输出 `run_windows_git` 调度 Windows 补充步骤，命中 `scripts/sensitive-scan/`、相关 Git hook 和测试、路径处理入口、扫描器共同依赖或差异未知时为 `true`。仅增加已查明无平台依赖的文件级白名单，首个候选为 `services/market-index/index-format.mjs` 和对应纯格式测试。分类不可证时使用所有适用原生检查。
+- [x] 分类器沿用 Git 差异判据，保守地让共享运行时、`.node-version`、`.dsh-version`、锁文件、凭据/IAM、装包、CI 入口、未知变化执行相应原生检查。新增布尔输出 `run_windows_git` 调度 Windows 补充步骤，命中 `scripts/sensitive-scan/`、相关 Git hook 和测试、路径处理入口、扫描器共同依赖或差异未知时为 `true`。仅增加已查明无平台依赖的文件级白名单，首个候选为 `services/market-index/index-format.mjs` 和对应纯格式测试。分类不可证时使用所有适用原生检查。
 - [ ] 以代码 PR 和匹配的真实主机运行核验平台名、Node、用例计数、安装来源和跳过理由。故意打破一个实际平台断言，核对必需项失败。在受控故障验收齐备后去掉旧作业。发生漏测时恢复该平台旧用例和调度，继续使用稳定状态名。
 
 ## 5. 批次 D 的辅助作业按需运行
@@ -110,16 +110,16 @@ Windows x64 按可观察的实际行为选取以下用例。
 | 四端构建 | `release-bundle` 跑 `employee`、`plugin` 与 macOS arm64、Windows x64、Linux x64、Linux arm64 全部构建。桌面制品消费同一员工 ZIP 并核验摘要和草稿身份。发版用 `desktop-mac` 执行 Mac 定向冒烟并产出 DMG，其排队和结果属于发版运行 |
 | 草稿终检 | `verify-draft` 要求员工包、插件及四端全部成功，回读资产、摘要和同源回执。包内状态符合站点准入时生成并验证站点包。受限时验证站点资产缺席 |
 
-- [ ] 在 `.github/workflows/check.yml` 的 `push` 增加 `tags: ['v*']`，保留只读权限与 `main` 推送验证。通过 `tests/ci-classify-changes.test.mjs` 和 `tests/ci-workflow-conditions.test.mjs` 验证 tag 强制 `full`、必需平台执行且 DSH 探针开启。发布验收记录核对两条工作流的同一 tag 提交。PR 合并提交或纯文档快路径的结果无法作为全量证据。
-- [ ] 沿用现有 `release-bundle.yml` 的 `verify-draft` 依赖和资产闭包。在批次 C 的平台入口可用后，将 `node scripts/run-ci-platform.mjs --suite macos-arm64` 接入 `desktop-mac` 的锁定工具链步骤，作为发版必跑验证。该步骤的失败如实阻止交付。普通 PR 的手动和 `ci:macos` 检查继续独立告警。 [#625 工作流](https://github.com/hrygo/heluo-forge/blob/3ea637de83a34a7ad59b74d92a5e8ee8e40cbc2a/.github/workflows/release-bundle.yml)
-- [ ] 在已有 `tests/verify-draft-release.test.mjs`、`tests/build-site-package.test.mjs` 和 `tests/stage-desktop-payload.test.mjs` 回归中核对 Mac 或任一制品缺失、回执不匹配、缺 Windows ZIP/blockmap、受限站点跳过和合规站点生成。任一制品待产、构建失败或核验失败时，发版保持待交付。保留 #625 的同源回执和受限草稿写入边界。 [草稿核验脚本](https://github.com/hrygo/heluo-forge/blob/3ea637de83a34a7ad59b74d92a5e8ee8e40cbc2a/scripts/verify-draft-release.mjs)
+- [x] 在 `.github/workflows/check.yml` 的 `push` 增加 `tags: ['v*']`，保留只读权限与 `main` 推送验证。通过 `tests/ci-classify-changes.test.mjs` 和 `tests/ci-workflow-conditions.test.mjs` 验证 tag 强制 `full`、必需平台执行且 DSH 探针开启。发布验收记录核对两条工作流的同一 tag 提交。PR 合并提交或纯文档快路径的结果无法作为全量证据。
+- [x] 沿用现有 `release-bundle.yml` 的 `verify-draft` 依赖和资产闭包。在批次 C 的平台入口可用后，将 `node scripts/run-ci-platform.mjs --suite macos-arm64` 接入 `desktop-mac` 的锁定工具链步骤，作为发版必跑验证。该步骤的失败如实阻止交付。普通 PR 的手动和 `ci:macos` 检查继续独立告警。 [#625 工作流](https://github.com/hrygo/heluo-forge/blob/3ea637de83a34a7ad59b74d92a5e8ee8e40cbc2a/.github/workflows/release-bundle.yml)
+- [x] 在已有 `tests/verify-draft-release.test.mjs`、`tests/build-site-package.test.mjs` 和 `tests/stage-desktop-payload.test.mjs` 回归中核对 Mac 或任一制品缺失、回执不匹配、缺 Windows ZIP/blockmap、受限站点跳过和合规站点生成。任一制品待产、构建失败或核验失败时，发版保持待交付。保留 #625 的同源回执和受限草稿写入边界。 [草稿核验脚本](https://github.com/hrygo/heluo-forge/blob/3ea637de83a34a7ad59b74d92a5e8ee8e40cbc2a/scripts/verify-draft-release.mjs)
 - [ ] 经授权用新 tag 核对全量检查、四端和草稿终检，并对允许站点和受限站点分别取证。按目标环境既有要求验证 DMG、Windows 和 Linux 安装到启动。更新[打包计划](2026-11-19-desktop-bundle-packaging.md)、[分发说明](../../deploy/clients/README.md)及工程约定的执行入口与证据。失败按既有重跑或同 tag 重建流程复核。同一 tag 的新旧员工包及回执不得混用，历史 tag 维持原指向。
 
 当前远端 `release-bundle` 环境实测仅有 `v*` tag 策略。人工批准是文档中的要求，需以负责人确认及远端配置为准。 [远端环境规则](https://api.github.com/repos/hrygo/heluo-forge/environments/release-bundle)
 
 ## 7. 验收、上线与恢复
 
-实施顺序为 **A → B → C → D**。E 可先验收现有四端发版链，合入 B/C 后接通 tag 全量触发和 Mac 发版套件。每批先以原版失败证实回归有效，再运行修改后的聚焦用例和 `pnpm check`。全部在仓库锁定工具链下执行。工作流解析用 `actionlint` 校验，涉及权限、跨包契约及发版的测试同时断言真实失败路径。交付前执行 `git diff --check`、`git status --short`，授权推送前按贡献指南验签。配置权限变更、远端跑测和实际发布按目标操作单独取证。
+实施顺序为 **A → B → C → D**。E 可先验收现有四端发版链，合入 B/C 后接通 tag 全量触发和 Mac 发版套件。每批先以原版失败证实回归有效，再运行修改后的聚焦用例和 `pnpm check`。全部在仓库锁定工具链下执行。工作流解析用 `actionlint` 校验，涉及权限、跨包契约及发版的测试同时断言真实失败路径。交付前执行 `git diff --check`、`git status --short`，推送前按贡献指南验签。任务分支和隔离 CI 验收按 [AGENTS.md §2.3](../../AGENTS.md#23-决策授权与审批边界)执行。
 
 | 交付验收 | 可观察结果 |
 |---|---|
@@ -130,7 +130,7 @@ Windows x64 按可观察的实际行为选取以下用例。
 | 低价值作业 | 常规 PR 无 OCR runner，人工触发能发布报告。轮询取舍由看板实际消费决定。记录人工确认的独有发现，复盘第二套评审的使用量 |
 | 触发用法 | [仓库 `AGENTS.md` §7](../../AGENTS.md#7-验证流与交付标准化闭环) 已写明可用的标签、手动入口和合并门禁关系。用法、命令与托管实测一致 |
 
-优化验收后，在仓库 `AGENTS.md` §7.1 补充 Agent 使用 CI 标签与手动触发的简表，并更新该文件的版本和日期。注明触发条件、被验证版本、结果是否影响合并，以及新提交如何复测。Mac 行给出在同仓 PR 添加 `ci:macos` 的用法和 Actions 的 **Run workflow** 入口，说明保留标签时后续提交默认跳过，需复测时重新贴标或选择目标 ref 手动运行。对应 CLI 示例为 `gh pr edit "$FORGE_CI_PR" --add-label ci:macos` 和 `gh workflow run check-macos.yml --ref "$FORGE_CI_REF"`。同时列出实际启用的其他 CI 标签和手动入口，详细参数链接到贡献指南。注明日常 Mac 检查独立于合并门禁，发版执行全量。按已验证的工作流合入说明并运行 `pnpm check:docs` 与 `git diff --check`。
+标签与手动触发的操作入口见 [AGENTS.md §7.1](../../AGENTS.md#71-阶梯式验证流程)。该节记录触发条件、被验证版本、结果与合并门禁的关系，以及新提交的复测方式。详细参数见[贡献指南](../../CONTRIBUTING.md#71-github-actions)。
 
 回退以相应批次的工作流与回归覆盖为单位。B/C 优先恢复 full 路由及目标平台旧覆盖，稳定状态名称在前后任一版本都可上报。Mac 需要恢复额外探针对照时仍通过手动或 `ci:macos` 显式触发。实际状态和测量结果写入各自工程约定、打包计划和验收记录。
 
@@ -141,12 +141,27 @@ Windows x64 按可观察的实际行为选取以下用例。
 | 批次 | 本地实测 | 托管验收 |
 |---|---|---|
 | A | 原工作流触发回归失败。修改后，标签、手动、同仓与其他事件的作业条件通过；macOS ARM64 定向测试 9 项全过，真实凭据包离线安装与 SQLite 轮换、备份通过 | 普通打开 PR 未创建此工作流。无关标签零步骤跳过。贴标检出事件合并提交 `68d14230` 并通过 9 项。手动分支运行排队 304 秒后检出请求时的提交并通过 9 项。保留两个标签推送后续提交时，两条可选工作流均未重跑。[无关标签](https://github.com/hrygo/heluo-forge/actions/runs/46981534691) · [贴标](https://github.com/hrygo/heluo-forge/actions/runs/46981625511) · [手动](https://github.com/hrygo/heluo-forge/actions/runs/46981613745) |
-| B | 原汇总对缺失分片缺少独立判定。新增失败、取消和缺失结论的回归通过；五项文档检查本机 1.26 秒。IAM 续期及读锁用例由 17.67 秒降至 6.62 秒；跨进程热点从单文件 47.79 秒拆为并行约 22–24 秒，20 个原用例均恰好执行一次 | 两轮代码 PR 的五个必需状态均通过，从仓库运行创建到最后一项分别耗时 209 秒和 207 秒。两个 Ubuntu 分片 180 秒及 98 秒，长分片的洛神既有测试约 104 秒，交专项处理。纯正文和失败分片托管取证、P95 与 runner 分钟待同类样本。[首轮仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46981472696) · [后续提交](https://github.com/hrygo/heluo-forge/actions/runs/46982338003) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46981472917) |
-| C | 选例漏选、强制跳过和断言失败均返回非零。Debian ARM64 2 项选例及离线凭据安装通过；本机 AMD64 模拟的 Debian 容器运行 Linux x64 定向选例、校验企业 tgz 与安装后凭据冒烟，合计 6.97 秒 | Linux x64 与 ARM64 原生检查通过。Windows x64 凭据、IAM 两腿通过，Git for Windows 附加用例 8 项通过，Windows 卷无独立 8.3 名时明确跳过 1 项。两次 openKylin 手动各只运行所选架构且通过。Windows ARM64 手动入口待默认分支注册，Windows 单 runner 待 P95 对照。[x64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525273) · [ARM64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525304) |
-| D | OCR、查看实时 PR、draft/fork/head 守卫与评论写入夹具、标签同步改动与无变更路径的 17 项回归通过 | 两个标签已注册。草稿贴标无 OCR 步骤。标签同步在非默认分支手动调度时零步骤跳过。OCR 真报告、默认分支同步和看板消费待核实。[OCR 草稿](https://github.com/hrygo/heluo-forge/actions/runs/46981535184) · [非默认 ref](https://github.com/hrygo/heluo-forge/actions/runs/46981768010) |
-| E | 51 项桌面暂存、草稿终检和站点回归通过，覆盖缺失制品、同源回执及受限站点。发版 Mac 必跑步骤删除、跳过和容错均被断言拒绝 | 已获授权的 `v0.1.27-ci.1` 两条运行均绑定 `cf7be81e`。全量汇总 168 秒通过。员工包、插件和四端制品均通过，Mac 冒烟先于 DMG 构建通过。草稿终检 673 秒通过，回读 14 项资产及摘要，站点依受限草稿准入跳过。允许站点与目标机安装、首启另行取证。[全量检查](https://github.com/hrygo/heluo-forge/actions/runs/46983024809) · [四端与草稿终检](https://github.com/hrygo/heluo-forge/actions/runs/46983024688) |
+| B | 原汇总对缺失分片缺少独立判定。新增失败、取消和缺失结论的回归通过；五项文档检查本机 1.26 秒。IAM 续期及读锁用例由 17.67 秒降至 6.62 秒；跨进程热点从单文件 47.79 秒拆为并行约 22–24 秒，20 个原用例均恰好执行一次。隔离仓库用真实 Git 合并快照运行工作流中的分类、分片和汇总命令。纯正文快路径 1.30 秒通过且未安装依赖。重定向的匹配快照走快路径，陈旧快照走全量。注入 1 个测试失败后，分片 1 返回失败、分片 2 通过，汇总如实失败 | 三轮代码 PR 的五个必需状态均通过，从仓库运行创建到最后一项分别耗时 209、207、171 秒。两个 Ubuntu 分片 180 秒及 98 秒，长分片的洛神既有测试约 104 秒，交专项处理。纯文档、目标分支改投和分片失败通过下表的托管隔离验收。P95 需至少 30 个匹配成功样本。[首轮仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46981472696) · [后续提交](https://github.com/hrygo/heluo-forge/actions/runs/46982338003) · [第三轮仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46985213746) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46981472917) |
+| C | 选例漏选、强制跳过和断言失败均返回非零。Debian ARM64 2 项选例及离线凭据安装通过；本机 AMD64 模拟的 Debian 容器运行 Linux x64 定向选例、校验企业 tgz 与安装后凭据冒烟，合计 6.97 秒 | Linux x64 与 ARM64 原生检查通过。Windows x64 凭据、IAM 两腿通过，Git for Windows 附加用例 8 项通过，Windows 卷无独立 8.3 名时明确跳过 1 项。两次 openKylin 手动各只运行所选架构且通过。Windows ARM64 手动入口待默认分支注册。Windows 单 runner 待 P95 对照，平台定向断言的受控失败已有本地回归，托管单平台失败仍待独立取证。[x64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525273) · [ARM64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525304) |
+| D | OCR、查看实时 PR、draft/fork/head 守卫与评论写入夹具、标签同步改动与无变更路径的 17 项回归通过 | 两个标签已注册。草稿贴标无 OCR 步骤。标签同步在非默认分支手动调度时零步骤跳过。OCR 真报告及默认分支同步待核实。当前令牌缺少 `read:project`，外部看板是否消费标签待负责人确认。[OCR 草稿](https://github.com/hrygo/heluo-forge/actions/runs/46981535184) · [非默认 ref](https://github.com/hrygo/heluo-forge/actions/runs/46981768010) |
+| E | 51 项桌面暂存、草稿终检和站点回归通过，覆盖缺失制品、同源回执及受限站点。发版 Mac 必跑步骤删除、跳过和容错均被断言拒绝 | 已获授权的 `v0.1.27-ci.1` 两条运行均绑定 `cf7be81e`。全量汇总 168 秒通过。员工包、插件和四端制品均通过，Mac 冒烟先于 DMG 构建通过。从四端构建工作流创建到草稿终检完成耗时 673 秒，终检作业自身耗时 24 秒。使用同次运行的员工包来源回执独立复验 14 项资产及摘要，站点依受限草稿准入跳过。允许站点与目标机安装、首启另行取证。[全量检查](https://github.com/hrygo/heluo-forge/actions/runs/46983024809) · [四端与草稿终检](https://github.com/hrygo/heluo-forge/actions/runs/46983024688) |
 
-锁定工具链的 `pnpm check` 中 6,624 项通过、3 项跳过，测试阶段 64.30 秒。修改的 7 条工作流通过 `actionlint`，受信任验签和洛神的工作流保持原边界。
+**GitHub 托管隔离验收**。2026-12-03 在[隔离草稿 PR #630](https://github.com/hrygo/heluo-forge/pull/630)完成，PR 已关闭。仓库检查耗时从 GitHub 创建运行计至完成。签名与 Issue 校验由独立工作流报出。
+
+| 场景 | 输入和判据 | GitHub 实测 |
+|---|---|---|
+| 纯文档快路径 | `f19a4b23` 对 `972cfb45`，只修改现有根 `README.md` | 路由 `docs`。分类、五项文档检查及 `verify (ubuntu-x64)` 通过，文档作业没有依赖安装步骤。两个分片和所有 Linux／Windows 平台作业均为 `skipped`，没有分配 runner。独立验签通过。仓库检查 46 秒，3 个 runner 作业合计运行 38 秒。[仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46993950348) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46993950406) |
+| PR 改投基线 | head 保持 `f19a4b23`，仅把目标改为指向 `cf7be81e` 的 `codex/ci-validation-base`。新差异包含快路径白名单外的 `AGENTS.md` | `edited` 事件生成独立运行，路由变为 `full`。文档作业跳过，两个分片、三项平台必需检查、`verify (ubuntu-x64)` 与独立验签均通过。仓库检查 206 秒，9 个 runner 作业合计运行 386 秒。[仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46994117301) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46994117254) |
+| 选中分片失败 | 目标基线保持 `cf7be81e`，隔离提交 `432a6976` 增加一个必定失败的断言 | 分片 1 只有该断言失败，分片 2 及三项平台检查通过。总门禁因 `shards=failure/success` 报失败。分类和独立验签仍通过。仓库检查 164 秒。故障提交仅在隔离分支。[仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46994755495) · [失败汇总](https://github.com/hrygo/heluo-forge/actions/runs/46994755495/job/143872419112) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46994752453) |
+
+锁定工具链的 `pnpm check` 中 6,624 项通过、3 项跳过，整条命令耗时 76.39 秒。修改的 7 条工作流通过 `actionlint`，受信任验签和洛神的工作流保持原边界。
+
+| 仓库检查样本 | 成功 runner 作业数（每轮） | 作业运行分钟（逐轮） | 尝试次数（每轮） |
+|---|---:|---|---:|
+| 三次历史代码 PR | 10 | 8.50、9.95、9.83 | 1 |
+| 同一验收 PR 的三个提交 | 9 | 7.57、7.63、7.28 | 1 |
+
+运行分钟按有 runner 的成功作业从开始到完成累加，范围为仓库检查工作流。这组快照记录作业变化与实际占用，样本构成与数量仍不足以判断整体 P95 或重跑率。 [历史样本 1](https://github.com/hrygo/heluo-forge/actions/runs/46973096373) · [历史样本 2](https://github.com/hrygo/heluo-forge/actions/runs/46928658730) · [历史样本 3](https://github.com/hrygo/heluo-forge/actions/runs/46929460906)
 
 | 待确认事项 | 决策方 | 截止门禁 |
 |---|---|---|
