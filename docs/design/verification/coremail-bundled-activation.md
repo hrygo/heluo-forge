@@ -309,4 +309,6 @@ Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文�
 
 Windows x64 原生 IAM 作业直接执行 Desktop 运行时预检测试。7 项通过、0 项跳过，耗时 0.65 秒。 [Windows Desktop 运行时预检](https://github.com/hrygo/heluo-forge/actions/runs/46800225676/job/143184658612#step:9:1)
 
-两份封存 Linux DEB 经回执复验后，由当前模块直接使用包内独立 Node。运行路径来自 `primaryRuntimeNodeParts()`，Node 文件的 SHA-256 与对应 DEB 中的条目一致。Linux arm64 和 x64 在非特权、断网、只读容器内均得到 Node 24.21.0、SQLite 3.53.4，预检分别耗时 79 和 790 毫秒。x64 使用跨架构容器。该证据覆盖包内 Node 子进程，桌面应用实包的界面与取消仍按目标验收。
+两份封存 Linux DEB 经回执复验后，由当前模块直接使用包内独立 Node。运行路径来自 `primaryRuntimeNodeParts()`，Node 文件的 SHA-256 与对应 DEB 中的条目一致。Linux arm64 和 x64 在非特权、断网、只读容器内均得到 Node 24.21.0、SQLite 3.53.4，预检分别耗时 79 和 790 毫秒。x64 使用跨架构容器。
+
+Linux arm64 工作区验证复用封存 DEB 的 Electron、包内 Node 与内嵌 DSH，在临时 ASAR 中装入 `a74bcf1e` 的 Desktop 源码。隔离 DSH profile 由内嵌 CLI 创建。合成首启标记复用该 profile，合成员工资产仅提供组件路径标记。Xvfb 上的真实 Electron 工作区启动后，后台诊断在 3.27 秒内记录 Node 24.21.0、SQLite 3.53.4 和通过结果。容器断网、只读并用非特权用户运行。真实签名组件、正式安装包冷机首装以及桌面设备上的退出或更新取消仍按目标验收。
