@@ -55,6 +55,8 @@ gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
 
 同日，分支演练以实际 Actions 作业令牌回读同一历史草稿。作业日志显示 `Contents: read`，按 ID 回读链返回 HTTP 403。正式核验作业沿用草稿访问所需的发布令牌权限。核验入口只发 GET。 [Actions 令牌演练](https://github.com/hrygo/heluo-forge/actions/runs/46790491835/job/143151401324) · [GitHub 草稿可见性](https://docs.github.com/en/rest/releases/releases#list-releases)
 
+历史 tag 批次的六个上传作业均记录 `Contents: write`，八件草稿资产均在该次运行窗口上传，回读时仍处于草稿状态。该批次早于当前六路回执和 `verify-draft` 接线。 [历史 tag 运行](https://github.com/hrygo/heluo-forge/actions/runs/46659947090)
+
 正式目标 runner 的 tag 草稿发布保持待验，包括正式作业令牌、六路实际回执和上传结果。
 
 ```sh
@@ -124,6 +126,18 @@ S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实�
 2026-12-02 合成回归复验已移入受控暂存的两份原件，其中一份缺上游声明摘要。Latest 前移不改变回读的 Release。两份原件均以原名、ID 和摘要配对。读流提前结束、未选资产和复验后同尺寸换件被拒，签验器自身拒绝按原错误返回。移除暂存回执时拒绝进入签验。实际签名及信任锚由 S0 交接，S1 验证并签发制品锁。
 
 隔离副本分别移除读流完整性判据和实测摘要判据，对应用例均因未拒绝而失败。锁定 Node `24.21.0` 的选版与暂存套件在 Linux arm64 和 Linux x64 跨架构容器各通过 27 项，耗时约 11 秒和 86 秒。容器断网，源码与运行时只读挂载，以普通用户执行。四个选版、交付及制包边界测试文件在 macOS 通过 103 项，跳过 1 项。
+
+### 同版闭包签验联验
+
+在断网环境使用锁定 Node 和受控检出的 Coremail 合成闭包夹具。`COREMAIL_CANDIDATE` 指向已安装该夹具依赖的本地候选根目录的绝对路径。
+
+```sh
+node scripts/probe/run-coremail-closure-s0.mjs --candidate "$COREMAIL_CANDIDATE"
+```
+
+样机调用 Forge 备料 CLI 选版和暂存。恢复阶段按原 Release ID 查回，核对候选仓、Release、标签、Asset ID、原名、字节数及 SHA-256。原件在 Forge 完整核对消费流后才以锁定原名交给 Coremail 签验器。签名绑定该 Release 的锁摘要、源码修订、目标及全套运行闭包。候选索引使用独立临时信任锚，目标闭包由另一组临时 Ed25519 密钥签发并验签。输出只包含合成标记、目标、原件数量、受管入口来源和判据。暂存目录在样机退出后清理。
+
+2026-12-02，macOS arm64 上的合成联验覆盖 Linux arm64 目标的同版伴随件和 macOS arm64 目标的内置受管入口。两个目标各完整消费六件合成原件，均验证 Coremail 运行闭包与同版 `dsh-mail`。Forge 在请求前拒绝错误的构建批次，签验器拒绝生产模式中的合成闭包、错误公钥、不同 Release 锁及签名后改写的同尺寸 Node 文件。macOS arm64、断网 Linux arm64 和 Linux x64 跨架构容器均通过。两个 Linux 容器以普通用户执行并只读挂载 Forge 与候选。正式签名材料、设备证据和企业信任按 S0 交接与 S1 验收。
 
 ## DSH S0 样机
 
