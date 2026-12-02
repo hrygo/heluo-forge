@@ -93,6 +93,11 @@ function audienceIncludes(audience, clientId) {
  * Verify an RS256/PS256/ES256 ID token against a JWKS document and the OIDC
  * claims this service requires. `none` and HMAC algorithms are rejected. No
  * token value is included in an error.
+ *
+ * `skewSeconds` is how long past `exp` the token is still accepted.
+ * `issuedAtSkewSeconds` is how far `iat` and `nbf` may lie in the local future,
+ * which is what a device clock running behind the issuer needs; it defaults to
+ * `skewSeconds`.
  */
 // Asymmetric algorithms only: `none` and the HMAC family must never be
 // accepted, and each supported algorithm fixes the expected key type.
@@ -129,7 +134,7 @@ function decodeBase64Any(value) {
   return Buffer.from(text, 'base64');
 }
 
-export function verifyIdToken(token, { jwks, issuer, clientId, nonce, accessToken, now = Date.now(), skewSeconds = 60 } = {}) {
+export function verifyIdToken(token, { jwks, issuer, clientId, nonce, accessToken, now = Date.now(), skewSeconds = 60, issuedAtSkewSeconds = skewSeconds } = {}) {
   const decoded = decodeJwt(token);
   // No critical JWS extensions are implemented, so none may be declared.
   if (decoded.header?.crit !== undefined) {
@@ -206,10 +211,10 @@ export function verifyIdToken(token, { jwks, issuer, clientId, nonce, accessToke
   if (!Number.isFinite(claims?.exp) || nowSeconds >= claims.exp + skewSeconds) {
     throw new OidcError('IAM_ID_TOKEN_EXPIRED', 'ID token is expired');
   }
-  if (!Number.isFinite(claims?.iat) || claims.iat > nowSeconds + skewSeconds) {
+  if (!Number.isFinite(claims?.iat) || claims.iat > nowSeconds + issuedAtSkewSeconds) {
     throw new OidcError('IAM_ID_TOKEN_ISSUED_AT', 'ID token has an invalid issuance time');
   }
-  if (claims?.nbf !== undefined && (!Number.isFinite(claims.nbf) || nowSeconds + skewSeconds < claims.nbf)) {
+  if (claims?.nbf !== undefined && (!Number.isFinite(claims.nbf) || nowSeconds + issuedAtSkewSeconds < claims.nbf)) {
     throw new OidcError('IAM_ID_TOKEN_NOT_BEFORE', 'ID token is not valid yet');
   }
   if (claims.at_hash !== undefined) {

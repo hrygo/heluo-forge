@@ -4,7 +4,7 @@ import { IamError } from './errors.mjs';
 import { credentialReadError } from './error-contract.mjs';
 import { OidcError, randomToken, refreshTokens, verifyIdToken } from './oidc.mjs';
 import { isAccessExpired, isRefreshUsable, renewalDeadline, renewalLeadMillis, shouldRefresh } from './record.mjs';
-import { AUTO_REFRESH_BACKOFF_MS, grantIdentity, ID_TOKEN_CLOCK_SKEW_SECONDS, nowIso, refreshBaseId, REFRESH_TIMEOUT_MS, RESUME_JUMP_MS, safeMessage, sameGrantIgnoringRefreshMarker } from './service-helpers.mjs';
+import { AUTO_REFRESH_BACKOFF_MS, grantIdentity, ID_TOKEN_CLOCK_SKEW_SECONDS, ID_TOKEN_ISSUED_AT_SKEW_SECONDS, nowIso, refreshBaseId, REFRESH_TIMEOUT_MS, RESUME_JUMP_MS, safeMessage, sameGrantIgnoringRefreshMarker } from './service-helpers.mjs';
 import { renewalDeadlines, renewalErrorFields, tokenEndpointFailureFields } from './session-renewal-log.mjs';
 import { StoreError } from './store.mjs';
 
@@ -1146,7 +1146,8 @@ export function createTokenResolver(env) {
         let claims = null;
         if (token.idToken) {
           const verifyOptions = { issuer: meta.issuer, clientId: config.clientId,
-            accessToken: token.accessToken, skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS, now: now() };
+            accessToken: token.accessToken, skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS,
+            issuedAtSkewSeconds: ID_TOKEN_ISSUED_AT_SKEW_SECONDS, now: now() };
           try {
             claims = verifyIdToken(token.idToken, { ...verifyOptions, jwks: keys });
           } catch (cause) {

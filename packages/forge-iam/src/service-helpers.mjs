@@ -57,14 +57,22 @@ export function nowIso(now) {
   return new Date(now).toISOString();
 }
 
-// ID tokens are minted by another clock; both the verification path and the
-// callback path must tolerate the same skew. The tolerance matches the window
-// the enterprise issuer already grants a slow client (`nbf` is 300 s before
-// `iat`), so a terminal without time sync that runs minutes behind still signs
-// in. Nonce plus PKCE bind the token to this one attempt, so the wider window
-// admits no replay the narrow one stopped; a clock that is far off is still
-// rejected and surfaces as one of the clock codes.
-export const ID_TOKEN_CLOCK_SKEW_SECONDS = 300;
+// ID tokens are minted by another clock, and both verification paths (the
+// sign-in callback and the refresh) read the same two windows.
+//
+// Expiry keeps its 60 s grace: a device whose clock runs behind never needs a
+// wider one, and a refresh response carries no nonce, so a wider grace there
+// would only accept older tokens.
+//
+// `iat` and `nbf` may lie up to 300 s in the local future. The enterprise
+// issuer already grants a slow client that window (`nbf` is 300 s before
+// `iat`), so a device without time sync that runs minutes behind still signs
+// in. Only this direction is wider than before: signature, `nonce` and PKCE
+// are untouched on the sign-in path, and a refresh response reaches this
+// process only as the answer to its own authenticated request. A clock that is
+// far off is still rejected and surfaces as one of the clock codes.
+export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
+export const ID_TOKEN_ISSUED_AT_SKEW_SECONDS = 300;
 
 // One refresh may take this long before it must be treated as unknown; the same
 // bound applies where a pending marker's deadline is computed and where a
