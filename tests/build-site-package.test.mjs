@@ -245,6 +245,16 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
       /update configuration/u,
     );
   }
+
+  const signed = fakeRelease(t, {
+    update: { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', publicKey: 'ed25519-test-public-key' },
+  });
+  await rejects(
+    buildSitePackage({ tag: TAG, assetsDir: signed.dir, output: join(signed.root, 'site'), releaseDate: RELEASE_DATE }),
+    'UPDATE_SIGNATURE_UNSUPPORTED',
+    /\.sig/u,
+  );
+  assert.equal(existsSync(join(signed.root, 'site')), false);
 });
 
 test('Windows zip 与研发扩展包是可选项：缺了不装，也照常组装', async (t) => {

@@ -86,6 +86,8 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 ### 已知边界
 
 - 更新源走 HTTP 且不验签，是 2026-12-02 项目负责人的裁决：能改写下载站或同网段流量的人可以向所有检查更新的员工电脑推送任意安装包，下载站须限制写权限，网段须受控。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
+- 员工包与站点访问控制边界：按 `scripts/build-employee-package.mjs` 的 `employee-manifest.json`，当 `clientSecretEmbedded: true` 时员工包（及随包嵌入 `enterprise-assets/` 的桌面安装包）包含首启入库的客户端密钥文件；当 `clientSecretEmbedded: false` 时仅携带非秘密配置（密钥由终端管理员预置，见下文「IAM 安装准入」）。示例 `download-site.nginx.conf` 仅演示只读静态服务，未启用鉴权与网段白名单：若交付包 `clientSecretEmbedded: true` 或网络未严格隔离到授权员工，严禁直接用无鉴权 HTTP 对外提供员工包，须将员工包移至受鉴权 HTTPS 分发路径并在站点启用网段限制 / 身份鉴权。
+- 站点构建不支持带公钥的更新配置：`scripts/build-site-package.mjs` 不产出 `.sig` 清单签名，若员工包的 `desktop-update.json` 配置了 `publicKey` 会以 `UPDATE_SIGNATURE_UNSUPPORTED` 拒绝组装（防止客户端因取不到 `.sig` 而无法检查更新）。
 - 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
 - 运行旧版壳（Linux 清单按架构分列之前）且已配置更新源的 Linux 桌面应用读不了新的 `latest-linux.json`，以 `UPDATE_MANIFEST_INVALID` 拒绝、不安装任何包，需要手动安装一次；清单不提供指向单一架构的顶层回退，那会让另一架构的旧客户端去装错的包。此前发出的员工包不带更新配置（`v0.1.24` 草稿已核对），当前没有受影响的客户端。
 - nginx 配置是代拟示例：已对 nginx 1.28.0 做过 `nginx -t` 与本机实测（语法、三份清单不缓存、只读、Range 请求、安装包按附件下载），目标 nginx 的版本与发行版差异、企业内网上的实际表现未验证。

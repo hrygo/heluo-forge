@@ -408,6 +408,9 @@ export async function buildSitePackage(input) {
       if (update?.schema !== UPDATE_CONFIG_SCHEMA || !CHANNEL_RE.test(declaredChannel)) {
         fail('PACKAGE_INCOMPLETE', `${UPDATE_CONFIG_FILE} is not a valid ${UPDATE_CONFIG_SCHEMA} update configuration`);
       }
+      if (update?.publicKey !== undefined && update?.publicKey !== null && (typeof update.publicKey !== 'string' || update.publicKey.trim() !== '')) {
+        fail('UPDATE_SIGNATURE_UNSUPPORTED', `${UPDATE_CONFIG_FILE} configures publicKey, but the site package does not produce .sig manifest signatures`);
+      }
       channel = declaredChannel;
     }
     const plan = planSite({ version, channel });

@@ -149,9 +149,17 @@ function assertSafeArtifactName(name) {
   return basename(name.trim());
 }
 
+const DEB_ARCH_MAP = { x64: 'amd64', arm64: 'arm64' };
+
 /** The Debian architecture a Node arch maps to; null when no deb is built for it. */
 export function debArchOf(arch) {
-  return arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : null;
+  return Object.hasOwn(DEB_ARCH_MAP, arch) ? DEB_ARCH_MAP[arch] : null;
+}
+
+function fileInfoOf(entry) {
+  const sha512 = typeof entry.sha512 === 'string' ? entry.sha512.trim() : '';
+  if (sha512 === '') throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
+  return { path: assertSafeArtifactName(entry.path), sha512, size: typeof entry.size === 'number' ? entry.size : 0 };
 }
 
 /**
@@ -162,20 +170,14 @@ export function debArchOf(arch) {
  * `sha512` at the top) names one package for every architecture and is still accepted.
  */
 function linuxFileOf(json, arch) {
-  if (json.files === undefined) {
-    const sha512 = typeof json.sha512 === 'string' ? json.sha512.trim() : '';
-    if (sha512 === '') throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
-    return { path: assertSafeArtifactName(json.path), sha512, size: typeof json.size === 'number' ? json.size : 0 };
-  }
+  if (json.files === undefined) return fileInfoOf(json);
   const name = debArchOf(arch);
   const files = json.files;
   const entry = name !== null && files !== null && typeof files === 'object' && !Array.isArray(files) ? files[name] : undefined;
   if (entry === null || typeof entry !== 'object') {
     throw updaterError('UPDATE_MANIFEST_INVALID', `latest-linux.json has no file for ${String(arch)}`);
   }
-  const sha512 = typeof entry.sha512 === 'string' ? entry.sha512.trim() : '';
-  if (sha512 === '') throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
-  return { path: assertSafeArtifactName(entry.path), sha512, size: typeof entry.size === 'number' ? entry.size : 0 };
+  return fileInfoOf(entry);
 }
 
 /**
