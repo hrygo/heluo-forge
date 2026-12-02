@@ -36,7 +36,10 @@ jobs:
           const active = new Set(['queued', 'in_progress', 'pending', 'waiting', 'requested']);
           const sourceEvents = new Set(['pull_request', 'push', 'merge_group', 'workflow_dispatch']);
           const queueTimeout = 120_000;
+          const pollInterval = 5000;
           const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
+          const transientFailure = (response) => !response || (response.status >= 500 && response.status < 600);
+          const waitForPoll = () => new Promise((resolve) => setTimeout(resolve, pollInterval));
 
           const request = (path, method = 'GET') => fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
             method,
@@ -49,13 +52,18 @@ jobs:
             signal: AbortSignal.timeout(5000),
           });
 
-          async function readJson(path) {
-            try {
-              const response = await request(path);
-              if (response.ok) return await response.json();
-            } catch {
-              // Leave the target alone when its state cannot be read.
-            }
+          async function readJson(path, retryUntil = 0) {
+            do {
+              const response = await request(path).catch(() => undefined);
+              if (response?.ok) {
+                const data = await response.json().catch(() => undefined);
+                if (data !== undefined) return data;
+              } else if (!transientFailure(response)) {
+                return;
+              }
+              if (Date.now() + pollInterval >= retryUntil) return;
+              await waitForPoll();
+            } while (Date.now() < retryUntil);
           }
 
           async function monitorQueue() {
@@ -68,7 +76,8 @@ jobs:
               || !sourceEvents.has(target.event) || (target.event === 'push' && target.head_branch !== 'main')
               || !/^[0-9a-f]{40}$/u.test(target.head_sha)) return;
 
-            const definition = await readJson('actions/workflows/check-macos.yml');
+            const deadline = Date.now() + 7 * 60_000 + 20_000;
+            const definition = await readJson('actions/workflows/check-macos.yml', deadline);
             if (definition?.id !== workflow.id || definition.path !== workflowPath) {
               console.log('::warning::Could not verify the optional macOS workflow identity.');
               return;
@@ -99,7 +108,6 @@ jobs:
             const queueExpired = (job) => job && active.has(job.status)
               && (job.runner_id === 0 || job.runner_id === null) && (job.runner_name === '' || job.runner_name === null)
               && Array.isArray(job.steps) && job.steps.length === 0 && Date.now() - Date.parse(job.created_at) >= queueTimeout;
-            const deadline = Date.now() + 7 * 60_000 + 20_000;
             let retryingCancellation = false;
             while (Date.now() < deadline) {
               const first = await inspectQueue();
@@ -114,12 +122,11 @@ jobs:
                   const response = await request(`${runPath}/cancel`, 'POST').catch(() => undefined);
                   if (response?.status === 202) return;
                   console.log(`::warning::GitHub cancellation could not be confirmed (${response?.status ?? 'connection failed'}).`);
-                  const canRetry = !response || (response.status >= 500 && response.status < 600);
-                  if (retryingCancellation || !canRetry) return;
+                  if (retryingCancellation || !transientFailure(response)) return;
                   retryingCancellation = true;
                 }
               }
-              await new Promise((resolve) => setTimeout(resolve, 5000));
+              await waitForPoll();
             }
             console.log('::warning::Could not resolve the macOS queue state within the monitoring window.');
           }

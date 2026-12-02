@@ -586,8 +586,12 @@ const queuedMacOSJob = {
 
 const fixtureRunUrl = 'https://api.example.test/repos/owner/repo/actions/runs/42';
 const fixtureJobsUrl = `${fixtureRunUrl}/attempts/2/jobs?per_page=100`;
+const fixtureDefinitionUrl = 'https://api.example.test/repos/owner/repo/actions/workflows/check-macos.yml';
 
-function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatuses = [202], event = fixtureEvent, ref = 'refs/heads/main', runs = [fixtureRun] } = {}) {
+function runMacOSQueueWatcher(snapshots, {
+  age = 120, definitionStatuses = [200], cancelStatuses = [202], event = fixtureEvent,
+  ref = 'refs/heads/main', runs = [fixtureRun],
+} = {}) {
   const watcher = jobsOf(macosQueueWorkflow).get('cancel-macos-queue');
   assert.ok(watcher, 'macOS needs a watcher that can cancel before a runner starts');
   const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(watcher)?.[1];
@@ -603,6 +607,7 @@ function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatuses = [202], ev
       globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
       const jobSnapshots = ${JSON.stringify(snapshots)};
       const runSnapshots = ${JSON.stringify(runs)};
+      const definitionStatuses = ${JSON.stringify(definitionStatuses)};
       const cancelStatuses = ${JSON.stringify(cancelStatuses)};
       const next = (values) => values.length > 1 ? values.shift() : values[0];
       const json = (payload) => payload === null ? { ok: false } : { ok: true, json: async () => payload };
@@ -614,7 +619,11 @@ function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatuses = [202], ev
           return { status };
         }
         if (method !== 'GET') return { ok: false };
-        if (url.endsWith('/actions/workflows/check-macos.yml')) return json(${JSON.stringify(fixtureWorkflow)});
+        if (url === '${fixtureDefinitionUrl}') {
+          const status = next(definitionStatuses);
+          if (status === null) throw new DOMException('Workflow definition request timed out', 'TimeoutError');
+          return status === 200 ? json(${JSON.stringify(fixtureWorkflow)}) : { ok: false, status };
+        }
         if (url === '${fixtureRunUrl}') return json(next(runSnapshots));
         if (url !== '${fixtureJobsUrl}') return { ok: false };
         const jobs = next(jobSnapshots);
@@ -641,7 +650,7 @@ test('macOS runner queue expiry confirms the current attempt and job before canc
   const output = runMacOSQueueWatcher([[queuedMacOSJob]], { age: 119 });
   assert.match(output, /::warning::.*120 seconds/u);
   assert.deepEqual(output.match(/^(?:GET|POST) .+$/gmu), [
-    'GET https://api.example.test/repos/owner/repo/actions/workflows/check-macos.yml',
+    `GET ${fixtureDefinitionUrl}`,
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
@@ -686,6 +695,29 @@ test('macOS runner watcher accepts a registered run path with a ref suffix', () 
   const runs = [{ ...fixtureRun, path: `${fixtureWorkflow.path}@refs/pull/601/merge` }];
   const output = runMacOSQueueWatcher([[queuedMacOSJob]], { runs });
   assert.equal(output.match(/^POST /gmu)?.length, 1);
+});
+
+test('macOS runner watcher retries transient workflow definition failures before checking the queue', () => {
+  for (const failedStatus of [503, null]) {
+    const output = runMacOSQueueWatcher([[queuedMacOSJob]], { definitionStatuses: [failedStatus, 200] });
+    assert.deepEqual(output.match(/^(?:GET|POST) .+$/gmu), [
+      `GET ${fixtureDefinitionUrl}`, `GET ${fixtureDefinitionUrl}`,
+      `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+      `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+      `POST ${fixtureRunUrl}/cancel`,
+    ]);
+  }
+});
+
+test('macOS runner watcher leaves the run alone if the workflow definition cannot be verified', () => {
+  for (const status of [404, 503]) {
+    const output = runMacOSQueueWatcher([[queuedMacOSJob]], { definitionStatuses: [status] });
+    const requests = output.match(/^(?:GET|POST) .+$/gmu);
+    if (status === 404) assert.equal(requests.length, 1);
+    else assert.ok(requests.length > 1 && requests.length <= 88, 'transient retries must stay in the monitoring window');
+    assert.ok(requests.every((request) => request === `GET ${fixtureDefinitionUrl}`));
+    assert.match(output, /::warning::Could not verify the optional macOS workflow identity/u);
+  }
 });
 
 test('macOS runner watcher authorizes only the repository, workflow and run from the default-branch trigger', () => {
