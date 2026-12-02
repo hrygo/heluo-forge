@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { findLaunchUrl } from '../../services/forge-desktop/src/launch-url.mjs';
-import { APP_ARCHIVE_PARTS, PRIMARY_RUNTIME_DIR, PRIMARY_RUNTIME_VARIABLE } from '../../services/forge-desktop/src/layout.mjs';
+import { APP_ARCHIVE_PARTS, PRIMARY_RUNTIME_DIR, PRIMARY_RUNTIME_VARIABLE, primaryRuntimeNodeParts } from '../../services/forge-desktop/src/layout.mjs';
 import { INSTANCE_HEADER, requestService } from './fixtures/coremail-s0/shared-service.mjs';
 
 const fixture = new URL('./fixtures/coremail-s0/', import.meta.url);
@@ -21,7 +21,7 @@ const profiles = ['web', 'heluo-desktop'];
 const exec = promisify(execFile);
 
 function launcherFor(command, desktop) {
-  if (!desktop) return { command, prefix: [], env: {} };
+  if (!desktop) return { command, prefix: [], env: {}, runtimeNode: process.execPath };
   const resources = process.platform === 'darwin'
     ? resolve(dirname(command), '..', 'Resources')
     : join(dirname(command), 'resources');
@@ -30,6 +30,7 @@ function launcherFor(command, desktop) {
   return {
     command,
     prefix: [join(archive, 'src', 'embedded-cli.mjs')],
+    runtimeNode: join(resources, ...primaryRuntimeNodeParts()),
     env: { ELECTRON_RUN_AS_NODE: '1', [PRIMARY_RUNTIME_VARIABLE]: join(resources, PRIMARY_RUNTIME_DIR) },
   };
 }
@@ -55,6 +56,29 @@ function environment(home) {
     TEMP: temp,
     SystemRoot: process.env.SystemRoot,
   };
+}
+
+function probeRuntimeSqlite(node, env) {
+  const probe = `
+    import { DatabaseSync } from 'node:sqlite';
+    const database = new DatabaseSync(':memory:');
+    try {
+      database.exec('CREATE TABLE probe (value INTEGER); INSERT INTO probe VALUES (42)');
+      const result = database.prepare('SELECT value, sqlite_version() AS sqlite FROM probe').get();
+      if (result?.value !== 42) throw new Error('SQLite readback mismatch');
+      console.log(JSON.stringify({ node: process.version, sqlite: result.sqlite }));
+    } finally {
+      database.close();
+    }
+  `;
+  const result = spawnSync(node, ['--input-type=module', '--eval', probe], {
+    env, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+  });
+  assert.equal(result.status, 0, 'the selected standalone Node could not run node:sqlite');
+  const versions = JSON.parse(result.stdout);
+  assert.equal(versions.node, nodeVersion, 'standalone Node differs from the repository pin');
+  assert.match(versions.sqlite, /^\d+\.\d+\.\d+$/u, 'the SQLite engine did not report a version');
+  return versions.sqlite;
 }
 
 function profileFiles(root) {
@@ -293,9 +317,11 @@ async function main() {
     const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
+    const versionEnv = environment(versionHome);
+    const sqlite = probeRuntimeSqlite(launcher.runtimeNode, versionEnv);
     // The first launch from a freshly mounted disk image can take more than 10 seconds.
     const version = spawnSync(launcher.command, [...launcher.prefix, '--version'], {
-      env: { ...environment(versionHome), ...launcher.env }, encoding: 'utf8', timeout: 30_000,
+      env: { ...versionEnv, ...launcher.env }, encoding: 'utf8', timeout: 30_000,
     });
     assert.equal(version.status, 0, 'unable to query the DSH version');
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
@@ -310,7 +336,7 @@ async function main() {
     }
     const shared = values.shared ? { sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true } : undefined;
     const launchMode = values.desktop ? 'desktop' : 'command';
-    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', launchMode, dsh: dshVersion, node: nodeVersion, shared, evidence }, null, 2));
+    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', launchMode, dsh: dshVersion, node: nodeVersion, sqlite, shared, evidence }, null, 2));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
