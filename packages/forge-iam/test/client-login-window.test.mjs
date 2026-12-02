@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
+import { mountPanel } from './support/client-panel.mjs';
 import { readClientSource } from './support/client-source.mjs';
 
 // The pre-opened login window is the only user-visible surface between the
@@ -180,3 +181,94 @@ test('banner and onboarding expose an inline copy-link fallback via shared clipb
     assert.match(missingText, /未能自动复制/);
   }
 });
+
+function findManualLoginLink(node) {
+  if (node?.type === 'input' && node.props['aria-label'] === '登录链接') return node;
+  for (const child of node?.children ?? []) {
+    const input = findManualLoginLink(child);
+    if (input) return input;
+  }
+  return undefined;
+}
+
+for (const [componentId, loginLabel] of [
+  ['forge-iam-banner', '登录'],
+  ['forge-iam-onboarding', '登录企业账号'],
+]) {
+  test(`${componentId} exposes the selectable login link after clipboard denial until authorization expires`, async (t) => {
+    const authorizationUrl = 'https://iam.corp.example/authorize?state=test-state';
+    let view = { state: 'signed-out', configured: true, canSignIn: true };
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json(view);
+      if (path === '/api/forge-iam/sign-in') {
+        view = { ...view, state: 'authenticating', canSignIn: false };
+        return Response.json({ view, authorizationUrl });
+      }
+      throw new Error(`unexpected request: ${path}`);
+    }, {
+      componentId,
+      navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } },
+    });
+    t.after(() => panel.close());
+    const button = (label) => panel.findButton(panel.render(), label);
+    const manualLink = () => findManualLoginLink(panel.render());
+
+    await button(loginLabel).props.onClick();
+    assert.equal(manualLink(), undefined, 'the URL is not shown as text before an explicit copy attempt');
+    await button('复制链接').props.onClick();
+
+    const input = manualLink();
+    assert.ok(input, 'clipboard denial must expose a login URL for keyboard copying');
+    assert.equal(input.props.value, authorizationUrl);
+    assert.equal(input.props.readOnly, true);
+    assert.ok([undefined, 'text', 'url'].includes(input.props.type));
+    assert.notEqual(input.props.disabled, true);
+    assert.ok((input.props.tabIndex ?? 0) >= 0, 'the employee can focus the URL with the keyboard');
+
+    view = { state: 'error', error: 'IAM_ATTEMPT_EXPIRED', configured: true, canSignIn: true };
+    await panel.tick();
+    assert.equal(manualLink(), undefined);
+    assert.equal(button('复制链接'), undefined);
+  });
+
+  test(`${componentId} ignores an authorization response that arrives after expiration`, async (t) => {
+    const signedOut = { state: 'signed-out', configured: true, canSignIn: true, sampledAt: 1 };
+    const authorizing = { ...signedOut, state: 'authenticating', canSignIn: false, sampledAt: 2 };
+    const authorizationUrl = 'https://iam.corp.example/authorize?state=expired-state';
+    let signIn = Promise.withResolvers();
+    let stream;
+    class EventSource {
+      constructor() { stream = this; }
+      close() {}
+      emit(view) { this.onmessage?.({ data: JSON.stringify(view) }); }
+    }
+    const panel = await mountPanel(async (path) => {
+      if (path === '/api/forge-iam/view') return Response.json(signedOut);
+      if (path === '/api/forge-iam/sign-in') return signIn.promise;
+      throw new Error(`unexpected request: ${path}`);
+    }, { componentId, eventSource: EventSource });
+    t.after(() => panel.close());
+    const button = (label) => panel.findButton(panel.render(), label);
+
+    const starting = button(loginLabel).props.onClick();
+    stream.emit(authorizing);
+    stream.emit({ ...signedOut, state: 'error', error: 'IAM_ATTEMPT_EXPIRED', sampledAt: 3 });
+    signIn.resolve(Response.json({ view: authorizing, authorizationUrl }));
+    await starting;
+
+    assert.equal(button('复制链接'), undefined);
+    assert.equal(findManualLoginLink(panel.render()), undefined);
+    assert.ok(button(loginLabel));
+
+    signIn = Promise.withResolvers();
+    const retry = button(loginLabel).props.onClick();
+    const activeAttempt = { ...authorizing, sampledAt: 5 };
+    stream.emit(activeAttempt);
+    signIn.resolve(Response.json({
+      view: { ...activeAttempt, sampledAt: 4 },
+      authorizationUrl: 'https://iam.corp.example/authorize?state=active-state',
+    }));
+    await retry;
+    assert.ok(button('复制链接'), 'an early event for an active attempt keeps its browser fallback');
+  });
+}

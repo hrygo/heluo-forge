@@ -470,6 +470,103 @@ test('a selection interrupted by temporary session loss still offers a check on 
   assert.equal(button('开始使用小原办公'), undefined);
 });
 
+test('step 3 returns to sign-in when the shared session signs out', async (t) => {
+  let view = { ...configured, modelAccess: { ...available, defaultModelId: null } };
+  const panel = await mountPanel(async (path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+
+  view = { ...signedOut, gatewayCredential: ready.gatewayCredential };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 1 \/ 3/);
+  assert.ok(panel.findButton(panel.render(), '登录企业账号'));
+  assert.equal(panel.findButton(panel.render(), '完成'), undefined);
+  assert.equal(panel.storage.get(markerKey), undefined);
+
+  view = ready;
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
+  assert.ok(panel.findButton(panel.render(), '保存并继续'));
+});
+
+test('step 3 reopens credential setup after temporary uncertainty resolves to a removed credential', async (t) => {
+  let view = { ...configured, modelAccess: { ...available, defaultModelId: null } };
+  const panel = await mountPanel(async (path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+
+  view = { ...view, gatewayCredential: { state: 'unknown' } };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+
+  view = { ...view, gatewayCredential: ready.gatewayCredential };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
+  assert.equal(panel.findButton(panel.render(), '保存并继续').props.disabled, false);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
+test('an account switch waits for gateway status and skips credential setup when already configured', async (t) => {
+  const first = { ...configured, modelAccess: { ...available, defaultModelId: null } };
+  const other = { ...first, principal: 'other-person', sessionBinding: 'other-login' };
+  let view = first;
+  const panel = await mountPanel(async (path) => {
+    assert.equal(path, '/api/forge-iam/view');
+    return Response.json(view);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+
+  view = { ...other, gatewayCredential: null };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /other-person/);
+  assert.equal(panel.findButton(panel.render(), '保存并继续').props.disabled, true);
+
+  view = other;
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+  assert.equal(panel.findButton(panel.render(), '保存并继续'), undefined);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
+test('switching accounts at step 3 lets the new account configure credentials while the old selection settles', async (t) => {
+  const writeStarted = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const access = { ...available, models: [model, beta] };
+  let view = signedOut;
+  const { panel, button, card } = await mountModelStep(t, access, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/view') return Response.json(view);
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+        writeStarted.resolve();
+        return pending.promise;
+      }
+    },
+  });
+  t.after(() => pending.resolve(Response.json({ persisted: false, view: configured })));
+  await button('登录企业账号').props.onClick();
+  const selecting = card('Beta').props.onClick();
+  await writeStarted.promise;
+
+  view = { ...ready, principal: 'other-person', sessionBinding: 'other-login' };
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
+  assert.equal(button('保存并继续').props.disabled, false);
+  assert.equal(button('完成'), undefined);
+
+  pending.resolve(Response.json({ persisted: true, view: { ...configured, modelAccess: { ...access, defaultModelId: beta.id } } }));
+  await selecting;
+  assert.match(panel.text(panel.render()), /步骤 2 \/ 3/);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
 test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
   const pending = Promise.withResolvers();
   const putStarted = Promise.withResolvers();
