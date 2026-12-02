@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { startMockOidc } from '../packages/forge-iam/test/support/mock-oidc.mjs';
+import { buildEmployeePackage } from '../scripts/build-employee-package.mjs';
 import { parsePatchLayer } from '../scripts/lib/bundle-rules.mjs';
+import { buildConfig, verifyDiscovery } from '../scripts/lib/private-bundle.mjs';
+import { sourceRepo, temp, TOOL_ROOT } from './support/employee-package-fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, '..', 'scripts', 'probe', 'run-bundle-install-rehearsal.mjs');
@@ -89,3 +96,119 @@ for (const profile of profiles) {
     assert.doesNotMatch(output, /^FAIL /mu);
   });
 }
+
+async function waitForValue(read, label, timeout = 15_000) {
+  const deadline = performance.now() + timeout;
+  do {
+    const value = read();
+    if (value) return value;
+    await delay(50);
+  } while (performance.now() < deadline);
+  assert.fail(label);
+}
+
+test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', { skip, timeout: 60_000 }, async (t) => {
+  const work = temp(t, 'forge-employee-web-rehearsal-');
+  const { root } = sourceRepo(t);
+  const tag = 'v0.1.0';
+  cpSync(join(TOOL_ROOT, 'package.json'), join(root, 'package.json'));
+  for (const name of ['forge-enterprise', 'forge-iam', 'forge-brand', 'forge-policy', 'forge-credentials-keychain']) {
+    const member = join(TOOL_ROOT, 'packages', name);
+    const destination = join(root, 'packages', name);
+    mkdirSync(destination, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(member, 'package.json'), 'utf8'));
+    for (const path of new Set(['package.json', 'README.md', ...manifest.files])) {
+      cpSync(join(member, path), join(destination, path), { recursive: true });
+    }
+  }
+  execFileSync('git', ['-C', root, 'tag', tag]);
+  const secret = 'synthetic-standalone-client-credential';
+  const method = 'client_secret_post';
+  const mock = await startMockOidc({ clientAuthMethod: method, clientSecret: secret, accessTtl: 12 });
+  let child;
+  try {
+    const config = buildConfig(Object.entries({
+      HELUO_IAM_AUTH_MODE: 'confidential',
+      HELUO_IAM_DISCOVERY_URL: `${mock.issuer}/.well-known/openid-configuration`,
+      HELUO_IAM_CLIENT_ID: mock.clientId,
+      HELUO_IAM_CLIENT_AUTH_METHOD: method,
+      HELUO_IAM_CLIENT_SECRET_REF: 'fixture-web',
+      HELUO_IAM_CLIENT_SECRET: secret,
+      HELUO_IAM_ALLOW_INSECURE_HTTP: 'true',
+      HELUO_IAM_CALLBACK_ADDRESS: '127.0.0.1',
+    }).map(([key, value]) => ({ key, value })));
+    const result = buildEmployeePackage({
+      tag, config, repoRoot: root, output: join(work, 'employee'), license: 'UNLICENSED', allowDirty: true,
+      embedClientSecretInPlugin: true, discovery: await verifyDiscovery(config.iam),
+    });
+    const tarball = join(result.output, result.packages.find((entry) => entry.role === 'enterprise').file);
+    const dshHome = join(work, 'dsh');
+    const home = join(work, 'home');
+    mkdirSync(home, { mode: 0o700 });
+    const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP'].flatMap((key) =>
+      process.env[key] === undefined ? [] : [[key, process.env[key]]]));
+    Object.assign(env, { HOME: home, USERPROFILE: home, DSH_HOME: dshHome, DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true',
+      XDG_CACHE_HOME: join(work, 'cache'), XDG_DATA_HOME: join(work, 'data'), XDG_CONFIG_HOME: join(work, 'config'),
+      npm_config_cache: join(work, 'npm-cache'), npm_config_offline: 'true', npm_config_registry: 'http://127.0.0.1:9/' });
+    const options = { cwd: work, env };
+    const run = (args) => execFileSync(dsh, args, { ...options, timeout: 20_000, stdio: 'pipe' });
+    run(['--profile', 'web', '--dump-config']);
+    run(['plugin', '--profile', 'web', 'add', tarball]);
+
+    const reservation = createServer().listen(0, '127.0.0.1');
+    await once(reservation, 'listening');
+    const { port } = reservation.address();
+    await new Promise((resolve) => reservation.close(resolve));
+    const origin = `http://127.0.0.1:${port}`;
+    child = spawn(dsh, ['--profile', 'web', '--host', '127.0.0.1', '--port', String(port), '--no-open'],
+      { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (data) => { output = (output + data).slice(-32_000); });
+    }
+    const [, session] = await waitForValue(() => {
+      assert.equal(child.exitCode, null, 'DSH web profile exited before boot');
+      return output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=([a-zA-Z0-9_%-]+)/u);
+    }, 'DSH web did not start');
+    const launch = await fetch(`${origin}/?token=${session}`, { redirect: 'manual', signal: AbortSignal.timeout(4_000) });
+    const headers = { Authorization: `Bearer ${session}`, Cookie: launch.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
+    const api = async (path, post = false) => {
+      const response = await fetch(`${origin}/api/forge-iam/${path}`, {
+        method: post ? 'POST' : 'GET',
+        headers: post ? { ...headers, 'content-type': 'application/json', 'x-forge-iam-request': '1' } : headers,
+        body: post ? '{}' : undefined, signal: AbortSignal.timeout(4_000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.equal((await api('session')).signedIn, false);
+    const authorization = new URL((await api('sign-in', true)).authorizationUrl);
+    assert.equal(authorization.origin, mock.issuer);
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(authorization.searchParams.has('client_secret'), false);
+    const redirect = await fetch(authorization, { redirect: 'manual', signal: AbortSignal.timeout(4_000) });
+    assert.equal(redirect.status, 302);
+    const callback = new URL(redirect.headers.get('location'));
+    assert.equal(callback.hostname, '127.0.0.1');
+    await fetch(callback, { redirect: 'manual', signal: AbortSignal.timeout(4_000) });
+    assert.equal((await api('session')).signedIn, true);
+    const diagnostics = join(dshHome, 'logs', 'forge-iam-session-renewal.jsonl');
+    const log = await waitForValue(() => {
+      const content = readFileSync(diagnostics, 'utf8');
+      return content.includes('"refresh-committed"') && content;
+    }, 'DSH did not commit the first scheduled renewal');
+    assert.ok(mock.counts.refresh > 0);
+    assert.equal((await api('session')).signedIn, true);
+    assert.equal(log.includes(secret) || output.includes(secret), false);
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, 'exit');
+      child.kill('SIGTERM');
+      if (!(await Promise.race([closed.then(() => true), delay(2_000, false)]))) {
+        child.kill('SIGKILL');
+        await closed;
+      }
+    }
+    await mock.close();
+  }
+});

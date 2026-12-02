@@ -497,7 +497,8 @@ function launcherFiles() {
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
  *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
- *   embedClientSecretInPlugin?: boolean, warn?: (message: string) => void}} input
+ *   embedClientSecretInPlugin?: boolean, discovery?: Awaited<ReturnType<typeof verifyDiscovery>>,
+ *   warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
  */
@@ -521,13 +522,15 @@ export function buildDelivery(input) {
   });
   const entries = readBundleEntries(publicPath, { withContent: true });
   const nacosRelease = preflightNacosRelease(entries, config);
-  const clientSecretBootstrap = preflightIamClientBootstrap(entries, config, input.embedClientSecretInPlugin);
+  const embedClientSecretInPlugin = input.embedClientSecretInPlugin === true;
+  const clientSecretBootstrap = preflightIamClientBootstrap(entries, config, { embedClientSecretInPlugin, discovery: input.discovery }) !== undefined;
   const digest = planDigest({
     publicSha256: publicInfo.sha256,
     version: input.version,
     config,
     platforms: SUPPORTED_PLATFORMS,
-    embedClientSecretInPlugin: clientSecretBootstrap,
+    embedClientSecretInPlugin,
+    discovery: input.discovery,
   });
   const output = resolve(input.output);
   assertOutsideRepo(output, toolRoot, 'output');
@@ -551,7 +554,9 @@ export function buildDelivery(input) {
     nacosConfigured: nacosRelease.nacosConfigured,
     embeddedSecrets: nacosRelease.embeddedSecrets,
     revocationConfigured: Boolean(config.iam.revocationEndpoint),
-    discovery: input.discovery ?? { checked: false, reason: 'not-run' },
+    discovery: clientSecretBootstrap && config.iam.discoveryUrl === undefined
+      ? { checked: false, reason: 'no-discovery-url' }
+      : (input.discovery ?? { checked: false, reason: 'not-run' }),
     platforms: [...SUPPORTED_PLATFORMS],
     planDigest: digest,
   };
@@ -600,7 +605,8 @@ export function buildDelivery(input) {
       version: input.version,
       output: pluginDir,
       repoRoot: toolRoot,
-      embedClientSecretInPlugin: clientSecretBootstrap,
+      embedClientSecretInPlugin,
+      discovery: input.discovery,
     });
     const verified = verifyBundle(made.tarball, { manifestPath: join(pluginDir, 'bundle-manifest.json') });
     if (!verified.ok) {

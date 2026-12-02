@@ -200,7 +200,7 @@ test('a packaged IAM secret is bound to the deployment and imported once across 
   };
   await cp(new URL('../src', import.meta.url), plugin, { recursive: true });
   await writeFile(join(plugin, 'iam-client-bootstrap.json'), JSON.stringify({
-    schema: 'heluo-iam-client-bootstrap/1', ...scope, issuer: null, value,
+    schema: 'heluo-iam-client-bootstrap/2', ...scope, value,
   }), { mode: 0o600 });
   const packaged = await import(pathToFileURL(join(plugin, 'index.mjs')));
   const firstHost = context();
@@ -213,7 +213,7 @@ test('a packaged IAM secret is bound to the deployment and imported once across 
   assert.equal(await first.read(scope), undefined);
   for (const change of [
     { discoveryUrl: 'https://other.corp.example/.well-known/openid-configuration' },
-    { configuredIssuer: 'https://unbound.corp.example' },
+    { issuer: 'https://unbound.corp.example' },
     { tokenEndpoint: 'https://unbound.corp.example/token' },
     { clientId: 'other-client' },
     { method: 'client_secret_basic' },

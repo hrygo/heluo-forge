@@ -19,21 +19,21 @@
  *
  * What it must never do: put a configuration value into the manifest, the
  * release notes, the log or an error. The manifest carries key names only.
- * A supplied client secret is carried by the credential provider's private TGZ
- * file and the desktop/installer provisioning file. The patch carries its reference.
+ * A supplied client secret is carried by the desktop/installer provisioning
+ * file. An internal build can also embed it in the enterprise TGZ explicitly.
  *
  * The protected environment's approval is the human confirmation of a build;
  * the maker's interactive `--confirm` digest is therefore supplied by this
  * script from the very inputs it passes to the delivery builder.
  *
- * Discovery is not checked here: a runner cannot reach the enterprise IAM.
- * The receipt records it as not run; the first enterprise login verifies it.
+ * Ordinary builds leave Discovery to the first enterprise login. Internal
+ * embedding requires a verified Discovery binding when Discovery is configured.
  *
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
  *     [--with-engineering] [--notes <file>] [--previous-issuer <issuer>]... \
- *     [--allow-dirty] [--json]
+ *     [--embed-client-secret-in-plugin] [--allow-dirty] [--json]
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -64,7 +64,9 @@ import {
   parseEnvConfig,
   planDigest,
   resolveBundleConfig,
+  resolveIamClientBootstrap,
   SUPPORTED_PLATFORMS,
+  verifyDiscovery,
 } from './lib/private-bundle.mjs';
 import { configTextFromEnv, desktopUpdateConfigFromEnv } from './lib/release-config.mjs';
 import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-support.mjs';
@@ -75,6 +77,7 @@ export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
 export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
 export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
+const DISCOVERY_NOT_CONFIGURED = Object.freeze({ checked: false, reason: 'no-discovery-url' });
 const COMMIT = /^[0-9a-f]{40}$/u;
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -118,6 +121,7 @@ export function parseArguments(argv) {
     repoRoot: undefined,
     license: undefined,
     withEngineering: false,
+    embedClientSecretInPlugin: false,
     notes: undefined,
     allowDirty: false,
     previousIssuers: [],
@@ -136,6 +140,7 @@ export function parseArguments(argv) {
   const FLAGS = {
     '--config-from-env': 'configFromEnv',
     '--with-engineering': 'withEngineering',
+    '--embed-client-secret-in-plugin': 'embedClientSecretInPlugin',
     '--allow-dirty': 'allowDirty',
     '--json': 'json',
   };
@@ -272,6 +277,7 @@ function assertDestinationFree(output, archive) {
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
  *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
+ *   embedClientSecretInPlugin?: boolean, discovery?: Awaited<ReturnType<typeof verifyDiscovery>>,
  *   allowDirty?: boolean, zipCommand?: string,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function}} input
  *   The two `*Impl` options are injection points for tests; production always
@@ -286,7 +292,11 @@ export function buildEmployeePackage(input) {
   const { packageVersion, pluginVersion } = employeeVersionOf(input.tag, input.privateBuild ?? 1);
   // Validated before the first build runs: a bad key must not cost a build.
   const config = resolveEmployeeConfig({ config: input.config, configPath: input.configPath, env: input.env });
-  const embedClientSecretInPlugin = config.secret !== undefined;
+  const embedClientSecretInPlugin = input.embedClientSecretInPlugin === true;
+  resolveIamClientBootstrap(config, { embedClientSecretInPlugin, discovery: input.discovery });
+  const discovery = embedClientSecretInPlugin
+    ? (config.iam.discoveryUrl === undefined ? DISCOVERY_NOT_CONFIGURED : input.discovery)
+    : DISCOVERY_NOT_RUN;
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   assertDestinationFree(output, archive);
 
@@ -315,12 +325,12 @@ export function buildEmployeePackage(input) {
       toolRoot: repo,
       confirm: planDigest({
         publicSha256: release.artifact.sha256, version: pluginVersion, config,
-        platforms: SUPPORTED_PLATFORMS, embedClientSecretInPlugin,
+        platforms: SUPPORTED_PLATFORMS, embedClientSecretInPlugin, discovery,
       }),
       embedClientSecret: true,
       embedClientSecretInPlugin,
       previousIssuers,
-      discovery: DISCOVERY_NOT_RUN,
+      discovery,
       zipCommand: input.zipCommand,
     });
     const packages = [
@@ -367,7 +377,7 @@ export function buildEmployeePackage(input) {
       branding: delivery.branding,
       configKeys: desktopUpdate !== null ? [...delivery.configKeys, 'desktopUpdate'] : delivery.configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
-      discovery: DISCOVERY_NOT_RUN,
+      discovery,
     };
     writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), stableJson(result));
 
@@ -382,7 +392,7 @@ export function buildEmployeePackage(input) {
     }
     // Superseded by the archive above, which also holds the added files.
     rmSync(`${content}.zip`, { force: true });
-    if (embedClientSecretInPlugin) chmodSync(partial, 0o600);
+    if (result.clientSecretEmbedded) chmodSync(partial, 0o600);
     const archiveSha256 = sha256OfFile(partial);
 
     // Checked again just before publishing: a path that appeared during the
@@ -429,21 +439,34 @@ export function releaseNotesOf(result) {
     '',
     ...result.configKeys.map((key) => `- \`${key}\``),
     '',
-    '未核验项：Discovery 预检未在构建时执行（runner 访问不到企业 IAM），首次企业登录时一并验证。',
+    result.discovery?.checked
+      ? 'Discovery 预检已完成。'
+      : (result.discovery?.reason === 'no-discovery-url'
+          ? 'IAM 使用显式配置的 issuer 和端点。'
+          : '未核验项：Discovery 预检未在构建时执行（runner 访问不到企业 IAM），首次企业登录时一并验证。'),
     '',
   ].join('\n');
 }
 
-function main() {
+async function main() {
   const options = parseArguments(process.argv.slice(2));
+  const env = options.configFromEnv ? process.env : undefined;
+  const config = resolveEmployeeConfig({ configPath: options.config, env });
+  let discovery;
+  if (options.embedClientSecretInPlugin) {
+    if (config.secret === undefined) fail('CLIENT_SECRET_REQUIRED', 'embedding the IAM client secret requires a supplied confidential secret');
+    discovery = await verifyDiscovery(config.iam);
+  }
   const result = buildEmployeePackage({
     repoRoot: options.repoRoot,
     tag: options.tag,
     output: options.output,
-    configPath: options.config,
-    env: options.configFromEnv ? process.env : undefined,
+    config,
+    env,
     license: options.license ?? process.env.HELUO_PUBLIC_LICENSE,
     withEngineering: options.withEngineering,
+    embedClientSecretInPlugin: options.embedClientSecretInPlugin,
+    discovery,
     previousIssuers: options.previousIssuers,
     allowDirty: options.allowDirty,
   });
@@ -471,7 +494,7 @@ function main() {
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (error) {
     const code = typeof error?.code === 'string' ? error.code : 'FAILED';
     process.stderr.write(`${code}: ${error?.message ?? error}\n`);

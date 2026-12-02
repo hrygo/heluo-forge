@@ -1,5 +1,5 @@
 import { validateManagedModels } from './model-options.mjs';
-import { parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
+import { hasQueryOrFragment, parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
 import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 
 // RFC 7230 token: the only shape accepted for a header name, a header value and
@@ -35,6 +35,7 @@ export const CONFIG_FIELDS = [
   'authMode',
   'clientAuthMethod',
   'clientSecretRef',
+  'clientSecretBootstrap',
   'allowInsecureClientAuthHttp',
   'discoveryUrl',
   'issuer',
@@ -142,6 +143,12 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function parseBootstrapUrl(value, allowInsecureHttp) {
+  const url = typeof value === 'string' ? parseHttpUrl(value) : null;
+  return url && !url.username && !url.password && !hasQueryOrFragment(url)
+    && (url.protocol === 'https:' || allowInsecureHttp) ? url : null;
+}
+
 /**
  * Validate and normalize plugin config. Unknown keys are ignored so a future
  * DSH profile can carry forward-compatible settings without failing startup.
@@ -201,6 +208,21 @@ export function validateConfig(input) {
       continue;
     }
     value[key] = raw;
+  }
+
+  if (Object.hasOwn(source, 'clientSecretBootstrap')) {
+    const binding = source.clientSecretBootstrap;
+    const allowInsecureHttp = value.allowInsecureClientAuthHttp === true;
+    const issuer = parseBootstrapUrl(binding?.issuer, allowInsecureHttp);
+    const tokenEndpoint = parseBootstrapUrl(binding?.tokenEndpoint, allowInsecureHttp);
+    if (mode !== 'confidential' || !isPlainObject(binding) || Object.keys(binding).length !== 2
+      || !Object.hasOwn(binding, 'issuer') || !Object.hasOwn(binding, 'tokenEndpoint') || !issuer || !tokenEndpoint
+      || (value.issuer && value.issuer !== binding.issuer)
+      || (value.tokenEndpoint && parseHttpUrl(value.tokenEndpoint)?.href !== tokenEndpoint.href)) {
+      issues.push(issue('clientSecretBootstrap', 'clientSecretBootstrap requires a matching confidential issuer and token endpoint'));
+    } else {
+      value.clientSecretBootstrap = Object.freeze({ issuer: binding.issuer, tokenEndpoint: tokenEndpoint.href });
+    }
   }
 
   const scopes = source.scopes;

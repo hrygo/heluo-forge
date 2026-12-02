@@ -1,16 +1,16 @@
 ---
 name: heluo-forge-release-bundle
-description: 供打包人员规划和制作企业 DSH 私版与员工包。公开仓 release-bundle 统一构建由 v* tag 产出员工包及桌面端草稿包（macOS arm64 dmg、Windows x64 NSIS exe）并挂草稿 Release（经 release-bundle 环境审批，配置取自该环境的 Secrets）；回退路径的两段式流程使用本机未跟踪的 .env、现有制包脚本及终端 SQLite 凭据预置。统一制包的企业私版 TGZ 支持已有 DSH 的员工安装单包后直接登录。
+description: 供打包人员规划和制作企业 DSH 私版与员工包。公开仓 release-bundle 统一构建由 v* tag 产出员工包及桌面端草稿包（macOS arm64 zip、Windows x64 NSIS exe）并挂草稿 Release（经 release-bundle 环境审批，配置取自该环境的 Secrets）；回退路径的两段式流程使用本机未跟踪的 .env、现有制包脚本及终端 SQLite 凭据预置。企业受控制包可显式生成含共享 IAM 密钥的私版 TGZ，仅经企业核准的内部渠道交付。
 ---
 # 企业 DSH 交付包制作
 
 ## 何时使用
 
-打包人员在 GitHub 制作企业 DSH 私版时，读取 [GitHub Actions 私版制作方案](references/sop.md#9-github-actions-私版制作方案)。统一制包使用公开源码仓的 `release-bundle` 工作流和既有受控环境，私有发布仓库的两段式流程见同节。
+打包人员在 GitHub 制作企业 DSH 私版时，读取 [GitHub Actions 私版制作方案](references/sop.md#9-github-actions-私版制作方案)。统一制包使用公开源码仓的 `release-bundle` 工作流。企业核准的单包交付使用 [SOP §10](references/sop.md#10-企业受控制包与单包交付)。
 
 现有 `release-delivery` 脚本负责预览、配置注入、校验和组装员工 zip。下文的本机步骤用于两段式私版制作（已核验的公版制品加本机 `.env`）及排查，是统一构建的回退路径。
 
-公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），已有 DSH 的员工可只下载安装该插件并完成本人登录、录入个人 Key；IAM 在首次登录时将随包共享密钥写入缺失的本机凭据记录。草稿资产沿用既有访问权限，带密钥的私版仅限企业内部受控交付。员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
+公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），独立资产及员工包内的 TGZ 均无内嵌 IAM 密钥，员工 ZIP 沿用原安装器附件。草稿资产沿用仓库访问权限。仓库写权限和工作流环境审批不足以证明接收人获企业密钥授权。员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
 
 其余作业全部完成后，`site` 作业把同一草稿上的产物组成下载站点包 `heluo-forge-site-<tag>.zip`，与回执一起挂回该草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，更新清单、安装包、员工包与插件包、下载页和 `SHA256SUMS` 各在其位，布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。更新清单只在员工包配置了更新源时产出，通道目录名取自配置的通道；该作业不读任何配置 Secret，尚未经远端实测。
 
@@ -18,7 +18,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 - **打包人员**负责配置、版本和公版摘要，按目标仓库的输入契约同步 Actions Secrets 并触发发布。
 - **终端管理员或获准的部署工具**负责轮换 IAM 客户端密钥，以及为无随包密钥的私版预置密钥。
-- **员工**：按 `INSTALL.md` 安装员工包并登录。已有 DSH 且具备插件管理权限时，可直接安装统一制包的企业私版 TGZ。
+- **员工**：按 `INSTALL.md` 安装员工包并登录。已有 DSH 且具备插件管理权限时，可单独安装面向本人授权交付的私版 TGZ。草稿 TGZ 登录使用已预置的记录。
 - Skill 只服务打包人员，不要求安装用户填写任何企业字段。
 
 ## 不可让步的边界
@@ -29,7 +29,8 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 - 公版摘要必须来自发布页或另一条可信渠道，不信任制品旁边的 `SHA256SUMS`。
 - 制作器核对工具链与公版中的 IAM 配置校验模块；不一致时使用该公版配套的工具链，不能跳过检查。
 - 禁止全局文本替换；只允许工具声明的配置注入位置。
-- 统一制包从受控 Secrets 取得 IAM 共享客户端密钥，在企业私版 TGZ 内写入模式为 `0600` 的固定资源，在私版元数据声明 `config.clientSecretBootstrap: true`，并保留员工 ZIP 的安装器附件（`iam-client-secret.txt`）。两段式 `release-delivery --embed-client-secret` 仅添加该 ZIP 附件，未显式启用时密钥输入键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`。安装器在入库成功后删除附件。取得带密钥的 TGZ 或 ZIP 可提取密钥，限企业内部受控交付。已导入的记录通过管理员入口轮换，新交付需使用当前有效密钥重新制包。
+- 公开源码仓工作流保留员工 ZIP 的安装器附件（`iam-client-secret.txt`），入库成功后安装器删除附件。两段式的 `release-delivery --embed-client-secret` 只添加 ZIP 附件。未启用时密钥输入键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`。
+- 含密钥 TGZ 只在企业受控制包中显式生成。Discovery 模式须成功预检并固定 issuer 和有效 token 端点。取得制品可提取密钥，含密钥 TGZ 禁止上传到公开源码仓草稿 Release，只能交付给企业已授权的内部接收人。安装 profile 和依赖缓存均须位于仅获授权用户可访问的文件系统边界。已导入的记录通过管理员入口轮换，新交付需使用当前有效密钥重新制包。
 - 输出目录必须在仓库外；缺字段、摘要不符、目录已存在或用户取消时安全失败，不覆盖、不留半成品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
@@ -128,7 +129,7 @@ node scripts/release-delivery.mjs --public <tgz> --public-sha256 <hex> \
 - `INSTALL.md` — 安装前、安装、安装后、回滚；
 - `SHA256SUMS` — 整包校验和。
 
-员工安装 Node.js LTS 并运行对应启动器：缺官方 DSH 时启动器用 npm 自动安装并创建 web profile，再安装插件。装好后在终端运行 `dsh web` 打开本机地址确认（默认安装写入 web profile）；Desktop 是独立 profile，不能代替这一步。河洛 Forge 企业版桌面应用同样使用独立 profile（`heluo-desktop`），由应用首启自行安装企业插件，也不代替这一步；两者与 web profile 各自安装、各自升级。官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理：Desktop 用户需在应用完全退出后于应用内插件设置中安装同一份 tgz，`--profile desktop --dump-config` 可能被拒绝；启动器在只有 Desktop profile 时明确拒绝，显式指定 desktop 时也会先探测核验能力、不支持就在写入前停止。统一制包的私版 TGZ 可以单独安装。首次登录确认可信 issuer 后，Host 仅导入缺失的客户端密钥记录，已有记录继续使用相同的加密凭据库。员工完成本人登录并首次录入个人网关 Key。无随包密钥或需轮换时，按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)处理。
+员工安装 Node.js LTS 并运行对应启动器：缺官方 DSH 时启动器用 npm 自动安装并创建 web profile，再安装插件。装好后在终端运行 `dsh web` 打开本机地址确认（默认安装写入 web profile）；Desktop 是独立 profile，不能代替这一步。河洛 Forge 企业版桌面应用同样使用独立 profile（`heluo-desktop`），由应用首启自行安装企业插件，也不代替这一步；两者与 web profile 各自安装、各自升级。官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理：Desktop 用户需在应用完全退出后于应用内插件设置中安装同一份 tgz，`--profile desktop --dump-config` 可能被拒绝；启动器在只有 Desktop profile 时明确拒绝，显式指定 desktop 时也会先探测核验能力、不支持就在写入前停止。单独安装企业核准交付的含密钥 TGZ 时，首次登录核对固定 issuer 和有效 token 端点，仅导入缺失的密钥记录。单独安装无内嵌密钥的 TGZ 时使用既有预置记录，缺失和轮换按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)处理。员工完成本人登录并首次录入个人网关 Key。
 
 ## 失败处理
 

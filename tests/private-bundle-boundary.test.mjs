@@ -45,6 +45,7 @@ import {
   makePrivateBundle,
   parseEnvConfig,
   PrivateBundleError,
+  verifyDiscovery,
 } from '../scripts/lib/private-bundle.mjs';
 import { assertOutsideDirectory, scanReleaseFiles } from '../scripts/lib/release-support.mjs';
 
@@ -422,11 +423,59 @@ test('the explicit private TGZ maker embeds a supplied confidential secret and o
   const entries = readBundleEntries(result.tarball, { withContent: true });
   const entry = entries.find(item => item.path === BOOTSTRAP_FILE);
   assert.equal(entry.mode, '0600');
-  assert.equal(JSON.parse(entry.content).value, secret);
-  assert.equal(JSON.parse(entry.content).tokenEndpoint, 'https://iam.corp.example/token');
+  const seed = JSON.parse(entry.content);
+  assert.equal(seed.schema, 'heluo-iam-client-bootstrap/2');
+  assert.equal(seed.value, secret);
+  assert.equal(seed.issuer, 'https://iam.corp.example');
+  assert.equal(seed.tokenEndpoint, 'https://iam.corp.example/token');
+  assert.match(entries.find(item => item.path === 'cordis.patch.yml').content.toString('utf8'), /clientSecretBootstrap:\n {10}issuer: "https:\/\/iam\.corp\.example"\n {10}tokenEndpoint: "https:\/\/iam\.corp\.example\/token"/u);
   assert.equal(result.changed.includes(BOOTSTRAP_FILE), true);
   assert.equal(JSON.parse(readFileSync(result.release)).config.clientSecretBootstrap, true);
   assert.equal(JSON.stringify(result).includes(secret), false);
+});
+
+test('the Discovery maker requires the original verified snapshot and a confirmed bootstrap resource in the result', async (t) => {
+  const root = temp(t);
+  const publicPath = join(root, 'public.tgz');
+  const bytes = publicTarball({ extraFiles: [{ path: BOOTSTRAP_RUNTIME, body: 'export const fixture = true;\n' }] });
+  writeFileSync(publicPath, bytes);
+  const issuer = 'https://verified.corp.example';
+  const tokenEndpoint = 'https://verified.corp.example/token';
+  const config = buildConfig(parseEnvConfig([
+    ...ENV.filter(line => !line.startsWith('HELUO_IAM_ISSUER=')),
+    'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
+    'HELUO_IAM_AUTH_MODE=confidential',
+    'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
+    'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
+    'HELUO_IAM_CLIENT_SECRET=synthetic-discovery-secret',
+  ].filter(line => !line.startsWith('HELUO_IAM_TOKEN_ENDPOINT=')).join('\n'), { allowSecret: true }));
+  const input = {
+    publicPath, config, version: '0.2.0', output: join(root, 'private'), embedClientSecretInPlugin: true,
+    expectedSha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+  const discovery = await verifyDiscovery(config.iam, {
+    fetchImpl: async () => Response.json({
+      issuer,
+      authorization_endpoint: config.iam.authorizationEndpoint,
+      token_endpoint: tokenEndpoint,
+      jwks_uri: config.iam.jwksUri,
+    }),
+  });
+  expectCode(() => makePrivateBundle(input), 'DISCOVERY_REQUIRED');
+  expectCode(() => makePrivateBundle({ ...input, discovery: { ...discovery } }), 'DISCOVERY_REQUIRED');
+  expectCode(() => makePrivateBundle({
+    ...input,
+    discovery,
+    verifyImpl: (path, options) => {
+      const verdict = verifyBundle(path, options);
+      return { ...verdict, entries: verdict.entries.filter(entry => ![BOOTSTRAP_FILE, PRIVATE_METADATA].includes(entry.path)) };
+    },
+  }), 'ARTIFACT_VERIFY_FAILED');
+  assert.equal(existsSync(input.output), false);
+  const result = makePrivateBundle({ ...input, discovery });
+  const seed = JSON.parse(readBundleEntries(result.tarball, { withContent: true }).find(entry => entry.path === BOOTSTRAP_FILE).content);
+  assert.equal(seed.issuer, issuer);
+  assert.equal(seed.tokenEndpoint, tokenEndpoint);
 });
 
 test('a neutral input cannot supply a reserved bootstrap file at any path', (t) => {
@@ -450,7 +499,7 @@ test('a neutral input cannot supply a reserved bootstrap file at any path', (t) 
 test('standalone verification rejects bootstrap files with the wrong root, path, mode, metadata, schema or runtime', (t) => {
   const tarball = join(temp(t), 'mutated.tgz');
   const bootstrap = {
-    schema: 'heluo-iam-client-bootstrap/1', issuer: 'https://iam.corp.example', discoveryUrl: null,
+    schema: 'heluo-iam-client-bootstrap/2', issuer: 'https://iam.corp.example', discoveryUrl: null,
     tokenEndpoint: 'https://iam.corp.example/token', clientId: 'forge-console', method: 'client_secret_post',
     ref: 'enterprise-oidc', value: 'synthetic-bootstrap-value',
   };
@@ -472,7 +521,8 @@ test('standalone verification rejects bootstrap files with the wrong root, path,
     [{ path: null }, /missing/u],
     [{ metadata: false }, /metadata/u],
     [{ rawBody: `invalid-json-${bootstrap.value}` }, /format/u],
-    [{ body: { ...bootstrap, schema: 'other-schema' } }, /format/u],
+    [{ body: { ...bootstrap, schema: 'heluo-iam-client-bootstrap/1' } }, /format/u],
+    [{ body: { ...bootstrap, discoveryUrl: 'https://iam.corp.example/discovery', issuer: null } }, /format/u],
     [{ body: { ...bootstrap, tokenEndpoint: null } }, /format/u],
     [{ body: { ...bootstrap, extra: 'literal' } }, /format/u],
     [{ body: { ...bootstrap, value: '' } }, /format/u],

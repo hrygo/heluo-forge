@@ -17,6 +17,23 @@ const calls = [
     token: 'synthetic-refresh', clientId, fetchImpl, clientAuthentication })],
 ];
 
+test('packaged client authentication dispatches only to the pinned token and explicit revocation endpoints', async () => {
+  const fixture = createClientSecretFixture({}, { clientId });
+  const configuredRevocation = `${fixture.binding.issuer}/revoke`;
+  const operation = await prepareClientAuthentication({
+    ...fixture.config, revocationMode: 'rfc7009', revocationEndpoint: configuredRevocation,
+    clientSecretBootstrap: { issuer: fixture.binding.issuer, tokenEndpoint: endpoint },
+  }, fixture.options);
+  const requests = [];
+  const fetch = async (url) => { requests.push(url); return new Response(null, { status: 200 }); };
+  for (const [, invoke] of calls) {
+    await assert.rejects(invoke(fetch, operation, `${fixture.binding.issuer}/unapproved`), { code: 'IAM_CLIENT_AUTH_CONTEXT_INVALID' });
+  }
+  assert.deepEqual(requests, []);
+  await calls[2][1](fetch, operation, configuredRevocation);
+  assert.deepEqual(requests, [configuredRevocation]);
+});
+
 test('cancelling revocation while the pin read waits prevents dispatch', async () => {
   const fixture = createClientSecretFixture({}, { clientId });
   const waiting = Promise.withResolvers();

@@ -1,6 +1,6 @@
 export const PRIVATE_SCHEMA = 'heluo-private-release/1';
 export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
-export const IAM_CLIENT_BOOTSTRAP_SCHEMA = 'heluo-iam-client-bootstrap/1';
+export const IAM_CLIENT_BOOTSTRAP_SCHEMA = 'heluo-iam-client-bootstrap/2';
 
 const BOOTSTRAP_BASENAME = 'iam-client-bootstrap.json';
 const KEYCHAIN_SRC = 'node_modules/@heluo/forge-credentials-keychain/src';
@@ -24,11 +24,12 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.length > 0 && !value.includes('\0');
 }
 
-function isEndpoint(value) {
-  if (!isNonEmptyString(value)) return false;
+function endpointOf(value) {
+  if (!isNonEmptyString(value)) return null;
   const url = URL.parse(value);
-  return url !== null && ['http:', 'https:'].includes(url.protocol)
-    && !url.username && !url.password && !url.search && !url.hash;
+  if (url === null || !['http:', 'https:'].includes(url.protocol)
+    || url.username || url.password || /[?#]/u.test(url.href)) return null;
+  return url;
 }
 
 function hasBootstrapFormat(value) {
@@ -36,9 +37,9 @@ function hasBootstrapFormat(value) {
   if (value === null || typeof value !== 'object' || Object.keys(value).length !== fields.length
     || !fields.every(field => Object.hasOwn(value, field))) return false;
   return value.schema === IAM_CLIENT_BOOTSTRAP_SCHEMA
-    && (value.discoveryUrl === null
-      ? isEndpoint(value.issuer) && isEndpoint(value.tokenEndpoint)
-      : value.issuer === null && isEndpoint(value.discoveryUrl) && (value.tokenEndpoint === null || isEndpoint(value.tokenEndpoint)))
+    && endpointOf(value.issuer) !== null
+    && endpointOf(value.tokenEndpoint)?.href === value.tokenEndpoint
+    && (value.discoveryUrl === null || endpointOf(value.discoveryUrl) !== null)
     && isNonEmptyString(value.clientId) && value.clientId.trim() !== ''
     && ['client_secret_basic', 'client_secret_post'].includes(value.method)
     && typeof value.ref === 'string' && /^[a-z][a-z0-9-]*$/u.test(value.ref)

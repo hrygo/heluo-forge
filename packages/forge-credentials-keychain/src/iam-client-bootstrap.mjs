@@ -21,21 +21,15 @@ export function readPackagedIamClientSecret(scope) {
     throw invalidBootstrap();
   }
   const nonempty = (value) => typeof value === 'string' && value.length > 0;
-  if (seed?.schema !== 'heluo-iam-client-bootstrap/1'
-    || [seed.issuer, seed.discoveryUrl, seed.tokenEndpoint].some((value) => value !== null && !nonempty(value))
-    || (seed.issuer === null) === (seed.discoveryUrl === null)
-    || (seed.issuer !== null && seed.tokenEndpoint === null)
-    || ![seed.clientId, seed.method, seed.ref, seed.value].every(nonempty)
+  if (seed?.schema !== 'heluo-iam-client-bootstrap/2'
+    || (seed.discoveryUrl !== null && !nonempty(seed.discoveryUrl))
+    || ![seed.issuer, seed.tokenEndpoint, seed.clientId, seed.method, seed.ref, seed.value].every(nonempty)
     || !seed.value.isWellFormed()) {
     throw invalidBootstrap();
   }
 
-  // In Discovery mode the verified issuer comes from the packaged Discovery
-  // URL. Explicit token-endpoint overrides must also match the private build.
-  const issuerMatches = seed.issuer === null
-    ? !scope.configuredIssuer && seed.discoveryUrl === scope.discoveryUrl
-    : !scope.discoveryUrl && seed.issuer === scope.issuer;
-  if (issuerMatches && seed.tokenEndpoint === (scope.tokenEndpoint || null)
+  if (seed.issuer === scope.issuer && seed.discoveryUrl === (scope.discoveryUrl || null)
+    && seed.tokenEndpoint === scope.tokenEndpoint
     && seed.clientId === scope.clientId && seed.method === scope.method && seed.ref === scope.ref) {
     return seed.value;
   }

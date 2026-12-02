@@ -117,6 +117,8 @@ export async function prepareClientAuthentication(rawConfig, options = {}, conte
   }
   const provenance = captureProvenance(config, options, context);
   const { source, scope } = provenances.get(provenance);
+  const bootstrapBinding = config.clientSecretBootstrap;
+  if (bootstrapBinding && bootstrapBinding.issuer !== scope.issuer) throw fail('IAM_CLIENT_AUTH_CONTEXT_INVALID');
   const binding = Object.freeze({ issuer: scope.issuer, clientId: scope.clientId, ref: scope.ref });
   let original;
   try { original = await source.read(binding, { allowBootstrap: context.allowBootstrap === true }); }
@@ -143,6 +145,9 @@ export async function prepareClientAuthentication(rawConfig, options = {}, conte
   operations.set(operation, {
     clientId: scope.clientId, method: scope.method, secret: copy.value, assertCurrent, retryRead,
     allowInsecureClientAuthHttp: config.allowInsecureClientAuthHttp === true,
+    packagedTokenEndpoint: bootstrapBinding?.tokenEndpoint,
+    configuredRevocationEndpoint: bootstrapBinding && config.revocationMode === 'rfc7009'
+      ? parseHttpUrl(config.revocationEndpoint)?.href : undefined,
   });
   if (retryRead) await withCurrentClientAuth(operation);
   else assertCurrent();
@@ -220,6 +225,10 @@ export function assertClientAuthEndpoint(endpoint, operation) {
   if (!url || (url.protocol !== 'https:' && !material.allowInsecureClientAuthHttp)) {
     throw new IamError('IAM_CONFIG_INVALID', 'IAM client authentication requires an HTTPS endpoint');
   }
+  // A confidential revocation endpoint may be configured explicitly. Discovery
+  // may not add another recipient for a packaged client credential.
+  if (material.packagedTokenEndpoint && url.href !== material.packagedTokenEndpoint
+    && url.href !== material.configuredRevocationEndpoint) throw fail('IAM_CLIENT_AUTH_CONTEXT_INVALID');
   return url.href;
 }
 

@@ -52,7 +52,7 @@ Skill Manager 正式交付由包内 `scripts/package.mjs` 读取下列配置。�
 
 正式制包从未跟踪、受 Git 忽略的专用配置读取上述字段；独立包分别写入有效补丁和凭据文件，完整输入文件不进入交付物。凭据 JSON 只含 `username`、`password` 两个字符串，采用 UTF-8，最大 16 KiB，归档模式为 0600；私版清单声明并校验该文件。代码及中性公版不包含部署值。员工无需注入环境变量；预检和回执只列字段名，明确标记已内嵌 Nacos 密码。
 
-私版元数据的 `config.embeddedSecrets` 仅列包内 Nacos 密码（`["nacos.password"]` 或 `[]`）；`config.clientSecretEmbedded` 单独声明是否采用现有 IAM 客户端密钥独立文件交付，`config.secretEmbedded` 是两者的合计布尔值。Nacos 密码不触发 IAM 绑定文件读取；两者同时交付时，安装器分别核验 Nacos 必填字段和 IAM 绑定文件。旧版仅以 `secretEmbedded: true` 声明的 IAM 交付继续要求有效绑定文件。统一制包另外以 `config.clientSecretBootstrap` 声明私版 TGZ 的 IAM 密钥资源。该声明不代替员工 ZIP 附件声明，密钥原值不写入插件补丁或元数据。见 [IAM 客户端认证契约 §2.1](iam-client-auth-isolated.md#21-私版单包密钥初始化)。
+私版元数据的 `config.embeddedSecrets` 仅列包内 Nacos 密码（`["nacos.password"]` 或 `[]`）；`config.clientSecretEmbedded` 单独声明是否采用现有 IAM 客户端密钥独立文件交付，`config.secretEmbedded` 是两者的合计布尔值。Nacos 密码不触发 IAM 绑定文件读取；两者同时交付时，安装器分别核验 Nacos 必填字段和 IAM 绑定文件。旧版仅以 `secretEmbedded: true` 声明的 IAM 交付继续要求有效绑定文件。企业受控制包显式启用随包初始化时，以 `config.clientSecretBootstrap` 声明私版 TGZ 的 IAM 密钥资源。该声明不代替员工 ZIP 附件声明，密钥原值不写入插件补丁或元数据。见 [IAM 客户端认证契约 §2.1](iam-client-auth-isolated.md#21-私版单包密钥初始化)。
 
 Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `scripts/lib/nacos-release.mjs`；独立制包及既有企业私版入口共用此模块。独立包核对根目录的 `lib/nacos.js`，历史组合包核对嵌套成员的同一文件，只允许 LF/CRLF 差异；缺失或不匹配报 `NACOS_RUNTIME_MISMATCH`。独立制包在写出前完成字段、包体和敏感文件校验，并生成 manifest、SHA-256 及只含字段名的预置回执。`--dry-run` 仅预检、不生成最终输出。既有企业私版工具的摘要确认语义保持。制包步骤见[包内说明](../../packages/forge-skills-manager/docs/packaging.md)。
 

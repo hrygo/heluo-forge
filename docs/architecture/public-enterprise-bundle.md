@@ -32,7 +32,7 @@ GitHub Actions 使用公开源码生成包含目标平台组件的公版 DSH 插
 | 宿主 | 保持官方 DSH 宿主及签名载荷原样，以受支持的插件机制集成企业插件；不修改 DSH 核心或创建 fork |
 | 安装 | 不要求自建双击安装器；允许企业内成套提供原样官方宿主和插件，或通过官方渠道取得宿主后执行企业初始化；由 miniceM 调研选择 |
 | 签名与公证 | 不重新签名或公证官方宿主；上游载荷来源、实际签名状态及系统信任分别核验，不预设全部平台可用 |
-| 企业 IAM | 目标企业部署显式使用 `authMode=confidential`，预注册授权码与刷新权限，两个 grant 共用 IAM 登记的客户端认证方法，授权码使用 PKCE S256。统一制包的私版 TGZ 携带共享客户端密钥，以支持已有 DSH 的员工安装单包后直接登录 |
+| 企业 IAM | 目标企业部署显式使用 `authMode=confidential`，预注册授权码与刷新权限，两个 grant 共用 IAM 登记的客户端认证方法，授权码使用 PKCE S256。企业受控制包可显式为私版 TGZ 内嵌共享客户端密钥，供已有 DSH 的员工安装单包后登录 |
 | 个人 Key | 员工首次登录后录入，不进入企业配置或私版；与 issuer / 网关地址绑定的增强另由 [issue #226](<https://github.com/hrygo/heluo-forge/issues/226>) 跟踪 |
 | 制包机与 Skill | 本地制作在 macOS 执行；制作端与员工端既有研发 Skill 按 Agent Skills 标准整理 |
 | 目标平台 | Windows x64 / ARM64、麒麟 x86_64 / ARM64、Apple Silicon macOS（见[需求基线](<../requirements/requirements-baseline.md#21-一期范围>) S9）；目标环境验收由 [issue #123](<https://github.com/hrygo/heluo-forge/issues/123>) 跟踪 |
@@ -59,7 +59,7 @@ flowchart LR
 | 制包人员 | 下载公版及工具、校验来源和摘要，在 macOS 生成私版；官方宿主按所选路径取得 |
 | 员工 / 管理员 | 通过选定的简便步骤完成宿主与企业插件集成，员工只输入个人 Key 等个人信息 |
 | 公版 `.tgz` | 中性可定制基础制品；缺少企业配置时不伪装为已接入企业环境 |
-| 私版 `.tgz` | 注入允许的非个人配置，保留平台组件和依赖闭包。统一制包的私版携带可提取的共享客户端密钥，仅经企业内部受控渠道交付 |
+| 私版 `.tgz` | 注入允许的非个人配置，保留平台组件和依赖闭包。默认制品不内嵌 IAM 共享客户端密钥。经显式选择生成的含密钥私版仅交付给企业已授权的接收人 |
 | 官方宿主 | 由官方渠道取得或在许可允许时原样随企业材料提供；不改写已签名载荷，不把外层材料的完整性与上游签名混为一谈 |
 | 制作工具 | 与公版匹配的项目级 Skill、SOP、脚本和示例；公开 Release 单独提供，不要求制包人员取得源码 |
 
@@ -83,7 +83,7 @@ flowchart LR
 使用 OIDC Discovery 时私版不固定 `issuer`：运行时采用 Discovery 文档声明的 `issuer`，并以 ID Token 的 `iss` 与其精确比对；制作器校验文档包含合法 issuer 及授权、token、JWKS 端点。显式端点模式不使用 Discovery，必须在私版中提供 `issuer`。同一份配置同时给出 `discoveryUrl` 与 `issuer` 会被制作器拒绝：企业环境已验证，两者不一致时固定 issuer 会使登录无法跳转，Discovery 已是该模式的唯一 issuer 来源。运行时在冷启动恢复已保存会话前解析该文档；文档不可达或声明的 issuer 与记录不一致时不恢复身份并保留记录，需重新启动或重新登录后重试。生产回调的路径、端口与 IPv4 / IPv6 策略按企业注册规则核验。企业 IAM 登记、S256 和回调行为均须在企业环境验证。
 
 
-Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息、可选 Gitee host 和输出位置。插件专项说明随独立工具链交付，公共 Skill 与 SOP 保持原样。`release-delivery` 从权限为 600 的专用 `.env` 读取允许的配置，制包人员可复用该文件；完整 `.env` 不进入交付物。两段式制作可显式选择将 IAM 客户端密钥作为员工 ZIP 附件交付，统一制包同时生成可独立安装的私版 TGZ。见 §6。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：员工只需有 Node.js（含 npm），缺少官方 dsh 时由脚本以 npm 全局安装锁定版本，再用 `dsh --profile web --dump-config` 无界面创建 web profile（已有 web 则复用）。随后以本次交付版本为准收敛：profile 内没有企业插件时只执行一次 `dsh plugin add`；已装版本与交付版本不同时先 `dsh plugin remove` 卸载旧版本，成功后再 `dsh plugin add`；已装版本与交付版本相同则不再写入。卸载失败即停止，不执行安装、也不留下半程状态。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 web 形态或在 Desktop 应用内插件设置中安装，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
+Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息、可选 Gitee host 和输出位置。插件专项说明随独立工具链交付，公共 Skill 与 SOP 保持原样。`release-delivery` 从权限为 600 的专用 `.env` 读取允许的配置，制包人员可复用该文件；完整 `.env` 不进入交付物。两段式制作可显式选择将 IAM 客户端密钥作为员工 ZIP 附件交付，公开源码仓的统一制包生成不含共享 IAM 密钥的私版 TGZ。企业受控制包可显式生成含密钥的私版 TGZ，见 §6。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：员工只需有 Node.js（含 npm），缺少官方 dsh 时由脚本以 npm 全局安装锁定版本，再用 `dsh --profile web --dump-config` 无界面创建 web profile（已有 web 则复用）。随后以本次交付版本为准收敛：profile 内没有企业插件时只执行一次 `dsh plugin add`；已装版本与交付版本不同时先 `dsh plugin remove` 卸载旧版本，成功后再 `dsh plugin add`；已装版本与交付版本相同则不再写入。卸载失败即停止，不执行安装、也不留下半程状态。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 web 形态或在 Desktop 应用内插件设置中安装，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
 
 ## 4. 公版构建与本地二次制作
 
@@ -163,11 +163,11 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 
 ## 6. IAM、个人 Key 与升级
 
-目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与系统浏览器、回环回调。统一制包从受控 Secrets 把 IAM 共享客户端密钥写入私版 TGZ 的固定资源，权限标记为 `0600`，并在私版元数据写入 `config.clientSecretBootstrap: true`。公开与中性制品不携带该资源。已有 DSH 的员工在具备插件管理权限时安装该单包，随后完成本人登录并录入个人网关 Key。首次登录确认可信 issuer 后，Host 仅为缺失的记录导入随包密钥。授权码换票和刷新均读取值级加密的 SQLite 凭据库，已有记录和轮换结果保留。绑定与缺件处理见[机密认证契约 §2.1](<../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化>)。
+目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与系统浏览器、回环回调。已有 DSH 且具备插件管理权限的员工可安装企业核准交付的单包，完成本人登录并录入个人网关 Key。在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 显式生成可用于此场景的含密钥 TGZ。Discovery 部署须在制包时在线确认并固定 issuer 与有效 token 端点；显式部署按配置固定两者。首次登录确认绑定后，Host 仅为缺失记录导入随包密钥。授权码换票和刷新读取值级加密的 SQLite 凭据库，已有记录和轮换结果保留。绑定与缺件处理见[机密认证契约 §2.1](<../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化>)。
 
 员工 ZIP 保留独立密钥附件。安装器按附件的绑定和摘要入库，成功后删除附件文件。两段式制作的 `--embed-client-secret` 仅为员工 ZIP 创建该附件，既有的管理员预置和轮换入口继续可用。
 
-取得私版 TGZ 可提取共享客户端密钥，带密钥的制品限企业内部受控交付。统一制包的私版 TGZ 可作为草稿 Release 独立资产下载，沿用草稿 Release 的访问权限。
+公开源码仓工作流的草稿 Release 挂载独立 TGZ，员工 ZIP 内含同一份 TGZ，并沿用既有的独立安装器附件。该独立资产及员工 ZIP 内的 TGZ 均无内嵌 IAM 密钥。草稿下载沿用仓库权限，仓库写权限及环境审批不足以证明接收人获企业密钥授权。含密钥 TGZ 禁止上传到公开源码仓的草稿 Release，只能经企业核准的内部渠道交付。持包人可提取密钥。DSH 解包可能使资源模式为 `0644`，profile 与依赖缓存均须位于仅获授权用户可访问的文件系统边界，目标端需实测其他账户无法访问。
 
 public / none 是兼容默认值，仅适用于已验证授权码换票与刷新均允许免客户端认证的部署。机密授权使用 V2，公共授权使用 V1。模式、认证方法或密钥修订变化后重新登录，旧授权禁止迁移或重放。企业登记、实际方法、回调与首次计划续期由 [#408](https://github.com/hrygo/heluo-forge/issues/408) 和平台验收 [#123](https://github.com/hrygo/heluo-forge/issues/123) 取证。
 
@@ -189,7 +189,7 @@ public / none 是兼容默认值，仅适用于已验证授权码换票与刷新
 | 制作器 | 必填项、来源摘要、特殊字符、路径越界、已有输出和取消操作均有正反例；日志和报告不含敏感值 |
 | 制品一致性 | 仅变更约定的配置、清单和私版固定密钥资源。平台组件字节、模式与依赖闭包保持，独立 TGZ 与员工包内的同名 TGZ 字节一致，摘要从最终文件计算 |
 | 宿主集成 | miniceM 对候选作记录并选定简便方式；本地可重复检查插件实际安装挂载、权限、失败提示和数据保留，不重新签名或公证 |
-| 身份与存储 | 本地核验私版资源及元数据、公开制品无该资源、单包首登导入、新旧记录保护、员工 ZIP 预置、双 grant 认证、S256、issuer、回调与凭据门禁。企业 IAM 和网关另做目标环境联调 |
+| 身份与存储 | 本地核验默认草稿路径的两个 TGZ 无内嵌资源、显式制包的资源及绑定、元数据变化后请求拒绝、单包首登仅补缺、员工 ZIP 预置、双 grant 认证、S256 与回调。企业 IAM、网关及 profile 与缓存的多用户权限在目标环境验收 |
 | 目标环境 | §1 所列目标的安装、升级、回退及安全检查由 [#123](<https://github.com/hrygo/heluo-forge/issues/123>) 独立验收；缺环境标 BLOCKED，未运行标 NOT RUN |
 | 网关地址绑定 | 由 [#226](<https://github.com/hrygo/heluo-forge/issues/226>) 独立设计、实现和验收，不作为本方案实施 issue 的关闭条件 |
 

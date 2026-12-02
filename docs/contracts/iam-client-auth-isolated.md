@@ -32,6 +32,7 @@
 |---|---|---|
 | authMode | public / confidential；省略等价 public | public 适用于 IAM 明确允许无客户端认证换票与刷新的部署；要求客户端认证时显式使用 confidential |
 | clientAuthMethod | public 省略或 none；confidential 必须显式为 client_secret_basic / client_secret_post | 授权码换票、刷新和 `rfc7009` 模式的撤销 POST 共用登记方法 |
+| clientSecretBootstrap | 仅已启用随包初始化的私版机密客户端使用，含 `issuer` 与 `tokenEndpoint` 两个字符串 | 绑定运行时 issuer 与有效 token 端点的非秘密补丁配置，详见 §2.1 |
 | clientSecretRef | 仅 confidential 必填；匹配 `^[a-z][a-z0-9-]*$` | 指向当前凭据命名空间内的 IAM 专用记录 `iam-client-secret/<ref>` |
 | allowInsecureClientAuthHttp | 仅 confidential 接受可选布尔值；缺省为 `false` | 仅在显式为 `true` 时允许通过 HTTP 读取 Discovery 或发送客户端认证 POST |
 
@@ -73,9 +74,13 @@ verifyClientSecretSource?: (
 
 ### 2.1 私版单包密钥初始化
 
-统一制包从受控 Secrets 将共享客户端密钥写入企业私版 TGZ 的 `node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json`（相对包根），归档权限标记为 `0600`，私版元数据以 `config.clientSecretBootstrap: true` 声明。公开及中性制品不携带该资源。取得私版 TGZ 即可提取密钥，交付限于企业内部受控渠道。
+在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 将共享客户端密钥写入企业私版 TGZ 的 `node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json`（相对包根）。该资源采用 `heluo-iam-client-bootstrap/2`，归档权限标记为 `0600`，私版元数据声明 `config.clientSecretBootstrap: true`，IAM 补丁写入非秘密的 `clientSecretBootstrap` 绑定。公开源码仓草稿工作流默认生成的独立 TGZ 和员工 ZIP 内的同一 TGZ 均无此资源。
 
-首次登录确认可信 issuer 后，Host 通过专用端口核对显式 issuer 或 Discovery 地址、token 端点配置、clientId、认证方法和 ref，并仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。资源缺失时仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
+Discovery 模式在成功预检后将所确认的 issuer、有效 token 端点和 Discovery URL 固定在制品中。显式端点模式从配置直接取得 issuer 与 token 端点。Host 在交互登录准备时校验运行时绑定，后续解析元数据时继续校验，任何失配均拒绝导入或向不匹配的端点发送请求。
+
+首次登录确认可信 issuer 和有效 token 端点后，Host 通过专用端口核对 issuer、Discovery 地址（如配置）、有效 token 端点、clientId、认证方法和 ref，仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。未启用随包初始化的制品仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
+
+持有带密钥的 TGZ 即可提取密钥，交付限企业核准的内部渠道。DSH 解包可能将该资源写为 `0644`，安装 profile 和依赖缓存必须均位于仅获授权用户可访问的文件系统边界。目标平台对其他账户的实际隔离须实机验证。
 
 ## 3. HTTP 认证
 

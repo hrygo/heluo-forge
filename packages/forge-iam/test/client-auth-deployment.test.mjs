@@ -32,7 +32,7 @@ async function command(directory, args, input) {
   return { code, stdout, stderr };
 }
 
-async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource, packagedSecret = false } = {}) {
+async function deployment(t, { method, authMode, useDiscovery = false, wrapSecretSource, packagedSecret = false, rewriteDiscovery } = {}) {
   const mock = await startMockOidc({
     clientAuthMethod: method, clientSecret: secret, allowPublicCodeExchange: authMode === 'public', accessTtl: 60,
   });
@@ -62,12 +62,19 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
     return timer;
   });
   const discoveryUrl = `${mock.issuer}/.well-known/openid-configuration`;
+  if (rewriteDiscovery) {
+    const fetch = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const response = await fetch(url, init);
+      return String(url) === discoveryUrl ? Response.json(rewriteDiscovery(await response.json())) : response;
+    });
+  }
   let credentialPlugin = applyCredentials;
   if (packagedSecret) {
     const plugin = join(home, 'package');
     await cp(new URL('./', import.meta.resolve('@heluo/forge-credentials-keychain')), plugin, { recursive: true });
     await writeFile(join(plugin, 'iam-client-bootstrap.json'), JSON.stringify({
-      schema: 'heluo-iam-client-bootstrap/1', issuer: null, discoveryUrl, tokenEndpoint: null,
+      schema: 'heluo-iam-client-bootstrap/2', issuer: mock.issuer, discoveryUrl, tokenEndpoint: mock.endpoints.tokenEndpoint,
       clientId: mock.clientId, method, ref, value: secret,
     }), { mode: 0o600 });
     credentialPlugin = (await import(pathToFileURL(join(plugin, 'index.mjs')))).apply;
@@ -108,19 +115,21 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
   stopIam = applyIam(context, {
     ...endpoints, clientId: mock.clientId, callbackPort: 0, refreshSkewSeconds: 1,
     ...(authMode === 'confidential' ? { authMode, clientAuthMethod: method, clientSecretRef: ref, allowInsecureClientAuthHttp: true } : {}),
+    ...(packagedSecret ? { clientSecretBootstrap: { issuer: mock.issuer, tokenEndpoint: mock.endpoints.tokenEndpoint } } : {}),
   });
   const service = services.get('iam');
   const args = ['client-secret', 'set', '--issuer', mock.issuer, '--client-id', mock.clientId, '--method', method, '--ref', ref];
   return {
     service, mock, events, args, storeDirectory, credentials: services.get('credentials'),
     readGrant: async () => (await services.get('credentials').readRecord(GRANT_KEY))?.payload,
+    readSecret: (issuer) => services.get('iam-client-secret-source').read({ issuer, clientId: mock.clientId, method, ref }),
     setSecret: (input, commandArgs = args) => command(storeDirectory, commandArgs, input),
     auth: (...commandArgs) => command(storeDirectory, ['auth', ...commandArgs]),
-    async renew() {
+    async renew(afterDueMs = 0) {
       const rows = await events((row) => row.event === 'renewal-scheduled');
       const scheduled = rows.find((row) => row.event === 'renewal-scheduled');
       assert.ok(firstRenewal, 'expected the timer set for the first scheduled renewal');
-      t.mock.timers.setTime(scheduled.dueAtMs + 1);
+      t.mock.timers.setTime(scheduled.dueAtMs + 1 + afterDueMs);
       clearTimeout(firstRenewal.timer);
       firstRenewal.fire();
     },
@@ -559,6 +568,45 @@ test('a confidential plugin with a packaged client secret signs in and renews fr
   assert.equal(app.mock.counts.refresh, 1);
   assert.equal((await app.readGrant()).authContext.secretRevision, initial.authContext.secretRevision);
   assert.ok(!JSON.stringify(rows).includes(secret));
+});
+
+for (const [field, code] of [
+  ['issuer', 'IAM_DISCOVERY_ISSUER_MISMATCH'],
+  ['token_endpoint', 'IAM_CONFIG_INVALID'],
+]) {
+  test(`a packaged secret will not initialize when Discovery changes its ${field}`, async (t) => {
+    const mismatched = (url) => `${url}/moved`;
+    const app = await deployment(t, {
+      method: 'client_secret_post', authMode: 'confidential', useDiscovery: true, packagedSecret: true,
+      rewriteDiscovery: (document) => ({ ...document, [field]: mismatched(document[field]) }),
+    });
+    await assert.rejects(() => app.service.startSignIn(), { code });
+    assert.equal(await app.readSecret(app.mock.issuer), undefined);
+    assert.equal(await app.readSecret(mismatched(app.mock.issuer)), undefined);
+    assert.equal(app.mock.counts.authorize, 0);
+    assert.equal(app.mock.counts.token, 0);
+  });
+}
+
+test('a later Discovery change blocks renewal before claiming or sending the stored secret', async (t) => {
+  let moved = false;
+  const app = await deployment(t, {
+    method: 'client_secret_post', authMode: 'confidential', useDiscovery: true, packagedSecret: true,
+    rewriteDiscovery: (document) => moved ? { ...document, token_endpoint: `${document.token_endpoint}/moved` } : document,
+  });
+  await signIn(app);
+  const initial = await app.readGrant();
+  moved = true;
+  // The active Host re-reads the provider document after its metadata TTL.
+  await app.renew(5 * 60_000);
+  const rows = await app.events((row) => row.event === 'refresh-failed');
+  const failure = rows.find((row) => row.event === 'refresh-failed');
+  assert.equal(failure.stage, 'discovery');
+  assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
+  assert.equal(failure.causeCode, 'IAM_CONFIG_INVALID');
+  assert.equal(app.mock.counts.token, 1);
+  assert.equal(app.mock.counts.refresh, 0);
+  assert.deepEqual(await app.readGrant(), initial);
 });
 
 for (const method of ['client_secret_basic', 'client_secret_post']) {

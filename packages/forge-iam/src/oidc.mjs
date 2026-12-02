@@ -382,6 +382,16 @@ export async function loadMetadata(config, { fetchImpl, timeoutMs, signal, optio
   assertHttpEndpoint(issuer, 'issuer');
   const authorizeUrl = assertHttpEndpoint(authorizationEndpoint, 'authorizationEndpoint');
   const tokenUrl = assertHttpEndpoint(tokenEndpoint, 'tokenEndpoint');
+  const binding = config.clientSecretBootstrap;
+  if (binding !== undefined) {
+    if (issuer !== binding.issuer) {
+      throw new OidcError('IAM_DISCOVERY_ISSUER_MISMATCH', 'IAM issuer does not match the packaged client binding');
+    }
+    if (tokenUrl.href !== binding.tokenEndpoint
+      || (needsDiscovery && parseHttpUrl(document.token_endpoint)?.href !== binding.tokenEndpoint)) {
+      throw new OidcError('IAM_CONFIG_INVALID', 'IAM token endpoint does not match the packaged client binding');
+    }
+  }
   const jwksUrl = assertHttpEndpoint(jwksUri, 'jwksUri');
   const revokeUrl = revocationEndpoint
     ? assertHttpEndpoint(revocationEndpoint, 'revocationEndpoint')

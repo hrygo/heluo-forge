@@ -102,6 +102,8 @@ const ALL_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_
 const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_GITEE_TIMEOUT_MS']);
 const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP']);
 const validatedConfigs = new WeakSet();
+// Keep approved endpoint values out of the public Discovery report.
+const discoveryApprovals = new WeakMap();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
 // only falls back to ::1 when that family is missing; a pinned literal is used
 // verbatim. `localhost` is not a host the IAM prefix covers, and the bracketed
@@ -192,10 +194,11 @@ export async function verifyDiscovery(iam, { fetchImpl = globalThis.fetch, timeo
   } catch {
     fail('DISCOVERY_INVALID', 'discovery response is not valid JSON');
   }
-  if (typeof document?.issuer !== 'string' || document.issuer.trim() === '') {
+  const issuer = document?.issuer;
+  if (typeof issuer !== 'string' || issuer.trim() === '') {
     fail('DISCOVERY_INVALID', 'discovery document has no issuer');
   }
-  if (!isHttpUrl(document.issuer, { allowInsecureHttp: iam.allowInsecureHttp === true })) {
+  if (!isHttpUrl(issuer, { allowInsecureHttp: iam.allowInsecureHttp === true })) {
     fail('DISCOVERY_INVALID', 'discovery issuer is not an allowed URL');
   }
   const matched = [];
@@ -220,7 +223,12 @@ export async function verifyDiscovery(iam, { fetchImpl = globalThis.fetch, timeo
     }
   }
   const revocationEndpoint = iam.revocationEndpoint ? 'configured' : (document.revocation_endpoint ? 'discovered' : 'missing');
-  return { checked: true, matched, revocationEndpoint };
+  const report = Object.freeze({ checked: true, matched: Object.freeze(matched), revocationEndpoint });
+  discoveryApprovals.set(report, {
+    iam,
+    binding: Object.freeze({ issuer, tokenEndpoint: new URL(endpoints.token_endpoint).href }),
+  });
+  return report;
 }
 
 /**
@@ -557,16 +565,49 @@ export function preflightNacosRelease(entries, config, options = {}) {
   return checkNacosRelease(entries, config, { ...options, installed, fail });
 }
 
+function runtimeIamConfig(iam, binding) {
+  const { allowInsecureHttp, ...runtime } = iam;
+  // The legacy profile switch stays inert; this opt-in applies specifically
+  // to confidential IAM requests in a private deployment.
+  if (runtime.authMode === 'confidential' && allowInsecureHttp === true) runtime.allowInsecureClientAuthHttp = true;
+  if (binding !== undefined) runtime.clientSecretBootstrap = binding;
+  return runtime;
+}
+
+/** Resolve the private binding from validated configuration or its own Discovery report. */
+export function resolveIamClientBootstrap(config, { embedClientSecretInPlugin = false, discovery } = {}) {
+  if (embedClientSecretInPlugin !== true) return undefined;
+  requireValidatedConfig(config);
+  if (config.secret === undefined) fail('CLIENT_SECRET_REQUIRED', 'embedding the IAM client secret requires a supplied confidential secret');
+  const { iam } = config;
+  let binding;
+  if (iam.discoveryUrl === undefined) {
+    binding = { issuer: iam.issuer, tokenEndpoint: new URL(iam.tokenEndpoint).href };
+  } else {
+    const approved = discoveryApprovals.get(discovery);
+    if (approved?.iam !== iam) {
+      fail('DISCOVERY_REQUIRED', 'embedding the IAM client secret requires a verified Discovery document for this configuration');
+    }
+    binding = approved.binding;
+  }
+  const runtime = validateConfig(runtimeIamConfig(iam, binding));
+  const validatedBinding = runtime.value?.clientSecretBootstrap;
+  if (runtime.issues || validatedBinding?.issuer !== binding.issuer || validatedBinding?.tokenEndpoint !== binding.tokenEndpoint) {
+    fail('CONFIG_INVALID', 'IAM runtime validation rejected the client secret bootstrap binding');
+  }
+  return binding;
+}
+
 /** A neutral artifact may ship the reader, but only the maker can add its data. */
-export function preflightIamClientBootstrap(entries, config, embedClientSecretInPlugin = false) {
+export function preflightIamClientBootstrap(entries, config, options) {
   if (entries.some(entry => isIamClientBootstrapPath(entry.path))) {
     fail('PUBLIC_TARBALL_INVALID', 'public tarball contains a reserved IAM client bootstrap data file');
   }
-  const enabled = embedClientSecretInPlugin === true && config.secret !== undefined;
-  if (enabled && !entries.find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_RUNTIME)?.content.length) {
+  const binding = resolveIamClientBootstrap(config, options);
+  if (binding !== undefined && !entries.find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_RUNTIME)?.content.length) {
     fail('PUBLIC_TARBALL_INVALID', 'public tarball is missing the IAM client bootstrap runtime; use a public bundle that supports it');
   }
-  return enabled;
+  return binding;
 }
 
 /** Only double-quoted JSON strings are emitted; JSON escapes are valid YAML scalars. */
@@ -855,16 +896,16 @@ export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
  *
  * @param {{entries: Array<{path: string, content: Buffer, mode: string}>, version: string,
  *   config: ReturnType<typeof buildConfig>, baseSha256: string, requireVersionChange?: boolean,
- *   embedClientSecretInPlugin?: boolean}} input
+ *   embedClientSecretInPlugin?: boolean, discovery?: Awaited<ReturnType<typeof verifyDiscovery>>}} input
  */
-export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, embedClientSecretInPlugin = false }) {
+export function buildPrivateTarball({ entries, version, config, baseSha256, requireVersionChange = true, embedClientSecretInPlugin = false, discovery }) {
   requireValidatedConfig(config);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) {
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
   const { root, members } = membersOf(entries);
   if (root.name !== '@heluo/forge-enterprise') fail('PUBLIC_TARBALL_INVALID', `unexpected entry package "${root.name}"`);
-  const clientSecretBootstrap = preflightIamClientBootstrap(entries, config, embedClientSecretInPlugin);
+  const binding = preflightIamClientBootstrap(entries, config, { embedClientSecretInPlugin, discovery });
   assertIamValidatorMatches(entries);
   if (requireVersionChange && version === root.version) {
     fail('VERSION_UNCHANGED', `private version must differ from the public version ${root.version}: same name+version must mean the same bytes`);
@@ -878,12 +919,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
 
-  const { allowInsecureHttp, ...runtimeIam } = config.iam;
-  // Keep the legacy profile key inert at runtime. Only a confidential private
-  // deployment with an explicit maker opt-in may send client secrets over HTTP.
-  if (runtimeIam.authMode === 'confidential' && allowInsecureHttp === true) {
-    runtimeIam.allowInsecureClientAuthHttp = true;
-  }
+  const runtimeIam = runtimeIamConfig(config.iam, binding);
   // Which layer owns which row is a bundle decision, not this tool's: find the
   // row in whichever patch carries it and rewrite there.
   const ownerOf = (id) => patchEntries.find((entry) => insertedIds(entry.content.toString('utf8')).has(id));
@@ -933,7 +969,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
       keys: config.keys,
       secretEmbedded: nacosRelease.secretEmbedded || config.secret !== undefined,
       clientSecretEmbedded: config.secret !== undefined,
-      ...(clientSecretBootstrap ? { clientSecretBootstrap: true } : {}),
+      ...(binding === undefined ? {} : { clientSecretBootstrap: true }),
       embeddedSecrets: nacosRelease.embeddedSecrets,
     },
   };
@@ -951,15 +987,15 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     if (!entries.some((entry) => entry.path === path)) files.push({ path, body, mode: 0o644 });
   }
   const changed = [...replaced.keys()];
-  if (clientSecretBootstrap) {
+  if (binding !== undefined) {
     files.push({
       path: IAM_CLIENT_BOOTSTRAP_FILE,
       mode: 0o600,
       body: Buffer.from(stableJson({
         schema: IAM_CLIENT_BOOTSTRAP_SCHEMA,
-        issuer: runtimeIam.issuer ?? null,
+        issuer: binding.issuer,
         discoveryUrl: runtimeIam.discoveryUrl ?? null,
-        tokenEndpoint: runtimeIam.tokenEndpoint ?? null,
+        tokenEndpoint: binding.tokenEndpoint,
         clientId: runtimeIam.clientId,
         method: runtimeIam.clientAuthMethod,
         ref: runtimeIam.clientSecretRef,
@@ -998,7 +1034,8 @@ function assertArtifactClosure(bytes, { code, label }) {
  *
  * @param {{publicPath: string, expectedSha256: string, configPath?: string,
  *   config?: ReturnType<typeof buildConfig>, version: string,
- *   output: string, repoRoot?: string, requireVersionChange?: boolean, embedClientSecretInPlugin?: boolean}} input
+ *   output: string, repoRoot?: string, requireVersionChange?: boolean, embedClientSecretInPlugin?: boolean,
+ *   discovery?: Awaited<ReturnType<typeof verifyDiscovery>>}} input
  */
 export function makePrivateBundle(input) {
   // 校验器可注入：默认就是交付链信任的独立验证器，测试用它证明「成功必须经过校验」。
@@ -1042,6 +1079,7 @@ export function makePrivateBundle(input) {
     baseSha256: expected,
     requireVersionChange: input.requireVersionChange ?? true,
     embedClientSecretInPlugin: input.embedClientSecretInPlugin,
+    discovery: input.discovery,
   });
   const iamBootstrapFile = built.metadata.config.clientSecretBootstrap === true
     ? built.files.find(file => file.path === IAM_CLIENT_BOOTSTRAP_FILE)
@@ -1093,6 +1131,9 @@ export function makePrivateBundle(input) {
     // independent verifier, against the manifest generated next to them.
     const verdict = verify(join(staging, tarName), { manifestPath: join(staging, 'bundle-manifest.json') });
     if (!verdict.ok) fail('ARTIFACT_VERIFY_FAILED', `private artifact failed verification:\n- ${verdict.errors.join('\n- ')}`);
+    if (input.embedClientSecretInPlugin === true && !verdict.entries?.some(entry => entry.path === IAM_CLIENT_BOOTSTRAP_FILE)) {
+      fail('ARTIFACT_VERIFY_FAILED', 'verified private artifact is missing the requested IAM client bootstrap resource');
+    }
     if (existsSync(output)) rmSync(output, { recursive: true, force: true });
     renameSync(staging, output);
   } catch (error) {
@@ -1116,13 +1157,14 @@ export function makePrivateBundle(input) {
 }
 
 /** Plan digest binds confirmation to the actual inputs without exposing values. */
-export function planDigest({ publicSha256, version, config, platforms, embedClientSecretInPlugin = false }) {
+export function planDigest({ publicSha256, version, config, platforms, embedClientSecretInPlugin = false, discovery }) {
+  const binding = resolveIamClientBootstrap(config, { embedClientSecretInPlugin, discovery });
   const canonical = JSON.stringify({
     publicSha256,
     version,
     config,
     platforms: [...platforms].sort(),
-    ...(embedClientSecretInPlugin === true && config.secret !== undefined ? { clientSecretBootstrap: true } : {}),
+    ...(binding === undefined ? {} : { clientSecretBootstrap: binding }),
   });
   return sha256(Buffer.from(canonical, 'utf8'));
 }

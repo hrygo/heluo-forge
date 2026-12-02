@@ -54,6 +54,22 @@ test('confidential config explains the record selector format', () => {
   assert.ok(invalidRef?.message.includes('^[a-z][a-z0-9-]*$'));
 });
 
+test('the packaged binding is immutable and accepts only matching confidential URLs', () => {
+  const binding = { issuer: configured.issuer, tokenEndpoint: configured.tokenEndpoint };
+  const valid = validateConfig({ ...confidential, clientSecretBootstrap: binding });
+  assert.equal(valid.issues, undefined);
+  assert.equal(Object.isFrozen(valid.value.clientSecretBootstrap), true);
+  assert.deepEqual(valid.value.clientSecretBootstrap, binding);
+  for (const other of [null, {}, { ...binding, issuer: 'https://other.corp.example' },
+    { ...binding, tokenEndpoint: `${binding.tokenEndpoint}?` },
+    { ...binding, value: 'SYNTHETIC_CONFIG_PRIVATE' }]) {
+    const { issues } = validateConfig({ ...confidential, clientSecretBootstrap: other });
+    assert.ok(issues?.some(({ path }) => path[0] === 'clientSecretBootstrap'));
+    assert.doesNotMatch(JSON.stringify(issues), /SYNTHETIC_CONFIG_PRIVATE/u);
+  }
+  assert.ok(validateConfig({ ...configured, clientSecretBootstrap: binding }).issues?.length);
+});
+
 for (const [name, input] of [
   ['public undefined ref', { clientSecretRef: undefined }], ['public null ref', { clientSecretRef: null }],
   ['public empty ref', { clientSecretRef: '' }], ['public nonempty ref', { clientSecretRef: 'fixture-client' }],

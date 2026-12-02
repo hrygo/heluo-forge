@@ -8,9 +8,12 @@
  * patch layer for non-secret settings, 0600 files for the client secret).
  */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { basename, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   buildEmployeePackage,
@@ -21,11 +24,11 @@ import {
   resolveEmployeeConfig,
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
-import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
+import { buildConfig, buildPrivateTarball, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS, verifyDiscovery } from '../scripts/lib/private-bundle.mjs';
 import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
+import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
-import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
@@ -33,6 +36,24 @@ const TAG = 'v1.2.3';
 const ENTRY = '@heluo/forge-enterprise';
 const ENGINEERING = '@heluo/forge-engineering';
 const BOOTSTRAP_FILE = 'node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json';
+const DISCOVERY_ISSUER = 'https://idp-7f3a.corp.example/oidc';
+const DISCOVERY_TOKEN = 'https://IDP-7F3A.corp.example:443/oidc/token';
+
+function checkedDiscovery(config, { issuer = DISCOVERY_ISSUER, token = DISCOVERY_TOKEN } = {}) {
+  return verifyDiscovery(config.iam, {
+    fetchImpl: async () => Response.json({
+      issuer,
+      token_endpoint: token,
+      authorization_endpoint: 'https://idp-7f3a.corp.example/oidc/authorize',
+      jwks_uri: 'https://idp-7f3a.corp.example/oidc/jwks',
+    }),
+  });
+}
+
+function employeeZipFiles(result) {
+  const prefix = `${basename(result.output)}/`;
+  return new Map(readZipEntries(result.archive, { withContent: true }).map(entry => [entry.path.slice(prefix.length), entry.content]));
+}
 
 // Historical combined artifacts retain their own Nacos contract. They do not
 // use the current employee build's environment allowlist.
@@ -91,6 +112,8 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   const base = ['--tag', TAG, '--output', 'out'];
   assert.equal(parseArguments([...base, '--config', 'enterprise.env']).config, 'enterprise.env');
   assert.equal(parseArguments([...base, '--config-from-env']).configFromEnv, true);
+  assert.equal(parseArguments([...base, '--config-from-env']).embedClientSecretInPlugin, false);
+  assert.equal(parseArguments([...base, '--config', 'enterprise.env', '--embed-client-secret-in-plugin']).embedClientSecretInPlugin, true);
   assert.deepEqual(parseArguments([...base, '--config', 'e.env', '--previous-issuer', 'https://old', '--previous-issuer', 'https://older']).previousIssuers, [
     'https://old',
     'https://older',
@@ -116,6 +139,44 @@ test('the configuration list is part of the maker schema', () => {
   const known = new Set([...Object.keys(IAM_ENV_MAP), ...SECRET_ENV_KEYS]);
   assert.deepEqual(RELEASE_CONFIG_KEYS.filter((key) => !known.has(key)), []);
   assert.equal(new Set(RELEASE_CONFIG_KEYS).size, RELEASE_CONFIG_KEYS.length);
+});
+
+test('the draft Release workflow does not opt into the private TGZ resource', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /node scripts\/build-employee-package\.mjs/u);
+  assert.doesNotMatch(workflow, /--embed-client-secret-in-plugin/u);
+});
+
+test('the employee CLI contacts Discovery only for an opted-in build with a supplied secret', async (t) => {
+  const root = temp(t, 'forge-employee-cli-');
+  const cli = fileURLToPath(new URL('../scripts/build-employee-package.mjs', import.meta.url));
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    response.writeHead(503).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const discoveryUrl = `http://127.0.0.1:${server.address().port}/discovery`;
+  const env = { ...VALUES, HELUO_IAM_DISCOVERY_URL: discoveryUrl };
+  const { HELUO_IAM_CLIENT_SECRET, ...withoutSecret } = env;
+  const args = [cli, '--config-from-env', '--tag', TAG, '--output', join(root, 'package'), '--repo-root', join(root, 'missing')];
+  const run = (settings, ...options) => new Promise(resolve => {
+    execFile(process.execPath, [...args, ...options], { env: settings }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+  });
+  for (const [settings, options, code, expectedRequests] of [
+    [env, [], 'ROOT_INVALID', 0],
+    [withoutSecret, ['--embed-client-secret-in-plugin'], 'CLIENT_SECRET_REQUIRED', 0],
+    [env, ['--embed-client-secret-in-plugin'], 'DISCOVERY_HTTP', 1],
+  ]) {
+    const result = await run(settings, ...options);
+    assert.equal(result.error?.code, 1);
+    assert.match(result.stderr, new RegExp(`^${code}:`, 'u'));
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.includes(discoveryUrl), false);
+    assert.equal(result.stderr.includes(HELUO_IAM_CLIENT_SECRET), false);
+    assert.equal(requests, expectedRequests);
+  }
 });
 
 test('every configuration key reaches its plugin field, and a bad value is refused by name', () => {
@@ -226,7 +287,7 @@ test('historical combined delivery embeds Nacos input and refuses every missing 
   assert.equal(existsSync(`${input.output}.zip`), false);
 });
 
-test('the legacy delivery confirmation cannot authorize adding a secret to the TGZ', (t) => {
+test('a delivery confirmation binds the verified Discovery targets and the exact configuration snapshot', async (t) => {
   const root = temp(t, 'forge-employee-confirm-');
   const publicPath = join(root, 'neutral.tgz');
   const bytes = publicTarball(ENTRY);
@@ -234,11 +295,25 @@ test('the legacy delivery confirmation cannot authorize adding a secret to the T
   const config = resolveEmployeeConfig({ env: VALUES });
   const input = { publicPath, publicSha256: sha256Of(bytes), config, version: '1.2.3-corp.1', output: join(root, 'delivery') };
   const legacy = buildDelivery({ ...input, dryRun: true });
-  const bootstrap = buildDelivery({ ...input, dryRun: true, embedClientSecretInPlugin: true });
+  const embed = { ...input, embedClientSecretInPlugin: true };
+  const discovery = await checkedDiscovery(config);
+  const otherDiscovery = await checkedDiscovery(config, { token: 'https://idp-7f3a.corp.example/oidc/other-token' });
+  const wrongConfig = resolveEmployeeConfig({ env: VALUES });
+  for (const invalid of [undefined, { ...discovery }, await checkedDiscovery(wrongConfig)]) {
+    expectCode(() => buildDelivery({ ...embed, dryRun: true, discovery: invalid }), 'DISCOVERY_REQUIRED');
+  }
+  const bootstrap = buildDelivery({ ...embed, dryRun: true, discovery });
+  const changed = buildDelivery({ ...embed, dryRun: true, discovery: otherDiscovery });
   assert.notEqual(legacy.digest, bootstrap.digest);
+  assert.notEqual(bootstrap.digest, changed.digest);
   assert.equal(legacy.plan.clientSecretBootstrap, undefined);
   assert.equal(bootstrap.plan.clientSecretBootstrap, true);
-  expectCode(() => buildDelivery({ ...input, confirm: legacy.digest, embedClientSecretInPlugin: true }), 'CONFIRM_MISMATCH');
+  for (const output of [discovery, bootstrap.plan]) {
+    assert.equal(JSON.stringify(output).includes(DISCOVERY_ISSUER), false);
+    assert.equal(JSON.stringify(output).includes(new URL(DISCOVERY_TOKEN).href), false);
+  }
+  expectCode(() => buildDelivery({ ...embed, confirm: legacy.digest, discovery }), 'CONFIRM_MISMATCH');
+  expectCode(() => buildDelivery({ ...embed, confirm: bootstrap.digest, discovery: otherDiscovery }), 'CONFIRM_MISMATCH');
   assert.equal(existsSync(input.output), false);
 });
 
@@ -364,26 +439,18 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.ok(patch.includes(VALUES.HELUO_IAM_DISCOVERY_URL));
   assert.match(patch, /allowInsecureClientAuthHttp: true/);
   assert.doesNotMatch(patch, /allowInsecureHttp:/);
-  // The patch carries the reference. The credential provider gets a separate 0600 entry.
+  // Draft delivery keeps the separate installer sidecar. Its TGZ carries the reference.
   assert.equal(patch.includes(VALUES.HELUO_IAM_CLIENT_SECRET), false);
   assert.equal(patch.includes(VALUES.HELUO_NACOS_PASSWORD), false);
   assert.doesNotMatch(patch, /heluo-skills-manager|nacos:/);
   const privateMetadata = JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content);
   assert.equal(privateMetadata.config.clientSecretEmbedded, true);
-  assert.equal(privateMetadata.config.clientSecretBootstrap, true);
+  assert.equal(privateMetadata.config.clientSecretBootstrap, undefined);
   assert.deepEqual(privateMetadata.config.embeddedSecrets, []);
-  const secretEntries = entries.filter(entry => entry.content.includes(VALUES.HELUO_IAM_CLIENT_SECRET));
-  assert.deepEqual(secretEntries.map(entry => [entry.path, entry.mode]), [[BOOTSTRAP_FILE, '0600']]);
-  assert.deepEqual(JSON.parse(secretEntries[0].content), {
-    schema: 'heluo-iam-client-bootstrap/1',
-    issuer: null,
-    discoveryUrl: VALUES.HELUO_IAM_DISCOVERY_URL,
-    tokenEndpoint: null,
-    clientId: VALUES.HELUO_IAM_CLIENT_ID,
-    method: VALUES.HELUO_IAM_CLIENT_AUTH_METHOD,
-    ref: VALUES.HELUO_IAM_CLIENT_SECRET_REF,
-    value: VALUES.HELUO_IAM_CLIENT_SECRET,
-  });
+  assert.equal(entries.some(entry => entry.path === BOOTSTRAP_FILE || entry.content.includes(VALUES.HELUO_IAM_CLIENT_SECRET)), false);
+  const zipFiles = employeeZipFiles(result);
+  assert.deepEqual(zipFiles.get(manifest.packages[0].file), readFileSync(join(output, manifest.packages[0].file)));
+  assert.equal(zipFiles.get('enterprise-plugin/iam-client-secret.txt').toString('utf8'), VALUES.HELUO_IAM_CLIENT_SECRET);
   const secretPath = join(output, 'enterprise-plugin', 'iam-client-secret.txt');
   assert.equal(readFileSync(secretPath, 'utf8'), VALUES.HELUO_IAM_CLIENT_SECRET);
   assert.equal(statSync(secretPath).mode & 0o777, 0o600);
@@ -397,16 +464,55 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.equal(FREE_FORM.some((value) => engineeringPatch.includes(value)), false);
 });
 
+test('an opted-in employee build embeds the approved Discovery binding in both copies of the TGZ', async (t) => {
+  const { root, commit } = sourceRepo(t);
+  const output = join(temp(t, 'forge-employee-bootstrap-'), 'package');
+  const config = resolveEmployeeConfig({ env: VALUES });
+  const discovery = await checkedDiscovery(config);
+  const result = buildEmployeePackage({
+    repoRoot: root, tag: TAG, output, config, discovery, embedClientSecretInPlugin: true,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+  });
+  const { file } = result.packages[0];
+  const bytes = readFileSync(join(output, file));
+  assert.deepEqual(employeeZipFiles(result).get(file), bytes);
+  const entries = readBundleEntries(bytes, { withContent: true });
+  const patch = entries.find(entry => entry.path === 'cordis.patch.yml').content.toString('utf8');
+  const canonicalToken = new URL(DISCOVERY_TOKEN).href;
+  assert.ok(patch.includes(`clientSecretBootstrap:\n          issuer: "${DISCOVERY_ISSUER}"\n          tokenEndpoint: "${canonicalToken}"`));
+  assert.ok(patch.includes(`discoveryUrl: "${VALUES.HELUO_IAM_DISCOVERY_URL}"`));
+  const secretEntries = entries.filter(entry => entry.content.includes(VALUES.HELUO_IAM_CLIENT_SECRET));
+  assert.deepEqual(secretEntries.map(entry => [entry.path, entry.mode]), [[BOOTSTRAP_FILE, '0600']]);
+  assert.deepEqual(JSON.parse(secretEntries[0].content), {
+    schema: 'heluo-iam-client-bootstrap/2',
+    issuer: DISCOVERY_ISSUER,
+    discoveryUrl: VALUES.HELUO_IAM_DISCOVERY_URL,
+    tokenEndpoint: canonicalToken,
+    clientId: VALUES.HELUO_IAM_CLIENT_ID,
+    method: VALUES.HELUO_IAM_CLIENT_AUTH_METHOD,
+    ref: VALUES.HELUO_IAM_CLIENT_SECRET_REF,
+    value: VALUES.HELUO_IAM_CLIENT_SECRET,
+  });
+  assert.equal(JSON.parse(entries.find(entry => entry.path === 'heluo-private-release.json').content).config.clientSecretBootstrap, true);
+  assert.equal(result.discovery.checked, true);
+  for (const serialized of [JSON.stringify(result), releaseNotesOf(result), readFileSync(join(output, EMPLOYEE_MANIFEST_FILE), 'utf8')]) {
+    assert.equal(serialized.includes(DISCOVERY_ISSUER), false);
+    assert.equal(serialized.includes(canonicalToken), false);
+  }
+});
+
 test('confidential employee packages without a supplied secret keep local provisioning', (t) => {
   const { root, commit } = sourceRepo(t);
   const out = temp(t, 'forge-employee-out-');
   const { HELUO_IAM_CLIENT_SECRET, ...env } = VALUES;
+  const output = join(out, 'package');
+  const calls = [];
+  const input = { repoRoot: root, tag: TAG, output, env, buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }) };
+  expectCode(() => buildEmployeePackage({ ...input, embedClientSecretInPlugin: true }), 'CLIENT_SECRET_REQUIRED');
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(output), false);
   const result = buildEmployeePackage({
-    repoRoot: root,
-    tag: TAG,
-    output: join(out, 'package'),
-    env,
-    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    ...input,
   });
   assert.equal(result.clientSecretEmbedded, false);
   const entries = readBundleEntries(join(result.output, result.packages[0].file), { withContent: true });

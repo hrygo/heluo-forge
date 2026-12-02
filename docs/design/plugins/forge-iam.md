@@ -290,7 +290,7 @@ DSH 内置的 `ctx.authorization` flow 面向“单次凭据唤起与 commit 录
 
 ### 4.7 client secret 生命周期与轮换规范
 
-统一制包的私版 TGZ 携带共享客户端密钥。Host 仅在交互登录准备阶段确认可信 issuer 后，经 [IAM 客户端认证契约 §2.1](../../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化) 指定的专用端口为缺失记录导入密钥。换票、恢复、刷新和退出均由内置凭据组合读专用加密记录并核对绑定。员工 ZIP 的独立附件仍由安装器预置，管理员的独立预置与轮换见[凭据接入指南](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
+企业受控制包显式启用时，私版 TGZ 携带共享客户端密钥。启用时，Host 在登录准备和后续元数据获取中持续核对固定 issuer 和有效 token 端点，绑定不符即拒绝受保护操作。仅在交互登录准备阶段确认绑定后，Host经 [IAM 客户端认证契约 §2.1](../../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化) 指定的专用端口为缺失记录导入密钥。换票、恢复、刷新和退出均由内置凭据组合读专用加密记录并核对绑定。员工 ZIP 的独立附件仍由安装器预置，管理员的独立预置与轮换见[凭据接入指南](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
 
 每次写入产生新 revision。模式、方法、引用或 revision 变化后使用新登录，Host 拒绝采用旧会话的 AT 和 RT。已经发出的刷新请求仍遵循原防重放协议。
 

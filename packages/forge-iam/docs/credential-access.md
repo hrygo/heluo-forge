@@ -278,7 +278,7 @@ bash scripts/probe/run-iam-local-uat.sh
 
 要求客户端认证的企业部署使用 `authMode: confidential`、显式 `clientAuthMethod` 及非秘密 `clientSecretRef`。方法为 `client_secret_basic` 或 `client_secret_post`，须与目标 IAM 客户端的 `token_endpoint_auth_method` 一致。授权码换票与刷新使用同一方法，授权码始终使用 PKCE S256。`clientSecretRef` 匹配 `^[a-z][a-z0-9-]*$`。公开客户端默认 `public` / `none`，仅适用于允许无客户端认证换票和刷新的部署。
 
-统一制包的企业私版 TGZ 可在首次登录时为缺失记录导入共享客户端密钥，已有记录保持原值。使用无随包密钥的私版或需要轮换时，由管理员在目标 Host 所用的本机用户、凭据目录及命名空间操作。[附录 A](#附录-a存储目录与命名空间)列出目录、service 与账号前缀的环境变量。`--issuer` 使用 Host 实际校验的 issuer（Discovery 模式采用文档声明的 `issuer`，不是 Discovery URL）；`--client-id`、`--method` 与 `--ref` 与部署配置精确对应。
+企业受控制包显式内嵌密钥的私版 TGZ，在首次登录核对固定 issuer 和有效 token 端点后可为缺失记录导入密钥，已有记录保持原值。公开源码仓草稿工作流产出的 TGZ 沿用预置记录。使用无随包密钥的私版或需要轮换时，由管理员在目标 Host 所用的本机用户、凭据目录及命名空间操作。[附录 A](#附录-a存储目录与命名空间)列出目录、service 与账号前缀的环境变量。`--issuer` 使用 Host 实际校验的 issuer（Discovery 模式采用文档声明的 `issuer`，不是 Discovery URL）；`--client-id`、`--method` 与 `--ref` 与部署配置精确对应。
 
 ```sh
 heluo-forge client-secret set --issuer https://iam.corp.example \
