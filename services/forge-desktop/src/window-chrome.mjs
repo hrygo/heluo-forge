@@ -96,8 +96,9 @@ export function chromeInjectionCss({ platform }) {
     );
   } else if (platform === 'win32') {
     base.push(
-      'header, [class*="topbar" i], [class*="titlebar" i] {',
-      '  padding-right: 144px;',
+      'header, [role="banner"], [class*="topbar" i], [class*="titlebar" i] {',
+      '  padding-right: 144px !important;',
+      '  padding-right: max(144px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) !important;',
       '}',
     );
   }

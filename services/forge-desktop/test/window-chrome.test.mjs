@@ -85,7 +85,9 @@ test('chromeInjectionCss sets drag region on headers, no-drag on interactive con
   const winCss = chromeInjectionCss({ platform: 'win32' });
   assert.match(winCss, /-webkit-app-region:\s*drag/u);
   assert.match(winCss, /-webkit-app-region:\s*no-drag/u);
-  assert.match(winCss, /padding-right:\s*144px/u);
+  assert.match(winCss, /\[role="banner"\]/u);
+  assert.match(winCss, /padding-right:\s*144px\s*!important/u);
+  assert.match(winCss, /env\(titlebar-area-width/u);
 });
 
 test('status.html includes an integrated top drag region', () => {
