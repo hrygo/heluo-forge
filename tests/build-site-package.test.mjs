@@ -296,6 +296,19 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   const other = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: 'v1.2.2', version: '1.2.2', packages: [] } });
   await rejects(buildSitePackage({ tag: TAG, assetsDir: other.dir, output: join(other.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_TAG_MISMATCH', /v1\.2\.2/u);
 
+  // A package that embeds a client secret cannot be placed on an unauthenticated HTTP site.
+  const embedded = fakeRelease(t, {
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: true,
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: VERSION, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}.tgz`, sha256: '0'.repeat(64) }],
+    },
+  });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
+  assert.equal(existsSync(join(embedded.root, 'site')), false);
+
   // A package that declares no install unit names nothing this package can publish.
   const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, packages: [] } });
   await rejects(buildSitePackage({ tag: TAG, assetsDir: bare.dir, output: join(bare.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /enterprise/u);
@@ -551,4 +564,9 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   }
   const block = conf.slice(location.index, conf.indexOf('}', location.index));
   assert.match(block, /add_header Cache-Control "no-cache" always;/u);
+
+  const employeeLocation = /location ~\* (\/heluo-forge-employee-assets\\\.zip\$) \{([^}]*)\}/u.exec(conf);
+  assert.ok(employeeLocation !== null, 'the example matches EMPLOYEE_PACKAGE_ZIP explicitly');
+  assert.equal(new RegExp(employeeLocation[1], 'u').test(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), true);
+  assert.match(employeeLocation[2], /\bdeny all;/u);
 });
