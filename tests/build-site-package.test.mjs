@@ -56,22 +56,26 @@ async function rejects(promise, code, pattern) {
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-${VERSION}-corp.1.tgz`;
   const engineeringName = `heluo-forge-engineering-${VERSION}.tgz`;
+  // The tarball on the release is the one inside the package: same bytes, and the manifest says so.
+  const enterpriseBytes = Buffer.from('enterprise tarball bytes');
+  const engineeringBytes = Buffer.from('engineering tarball bytes');
 
   const staging = join(root, 'pkg');
   const content = join(staging, PACKAGE_DIR);
   mkdirSync(join(content, 'enterprise-plugin'), { recursive: true });
-  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: 'e'.repeat(64) }];
-  if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: 'f'.repeat(64) });
+  // `packageCopy` puts other bytes inside the package; `digest` has the manifest declare another digest.
+  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
+  if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, packages }, null, 2)}\n`);
-  writeFileSync(join(content, 'enterprise-plugin', enterprise), 'enterprise-tgz');
+  writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
   if (engineering) {
     mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
-    writeFileSync(join(content, 'engineering-plugin', engineeringName), 'engineering-tgz');
+    writeFileSync(join(content, 'engineering-plugin', engineeringName), engineeringBytes);
   }
   // `update` true: the configuration of a package that has a feed, in `channel`;
   // an object: that configuration as written, for the cases the shell would refuse.
@@ -90,7 +94,7 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
 
   const files = {
     [EMPLOYEE_PACKAGE_ZIP]: readFileSync(employeeZip),
-    [enterprise]: Buffer.from('enterprise tarball bytes'),
+    [enterprise]: enterpriseBytes,
     [name('exe')]: Buffer.alloc(4000, 'E'),
     [name('blockmap')]: Buffer.from('blockmap bytes'),
     [name('dmg')]: Buffer.alloc(3000, 'D'),
@@ -98,7 +102,7 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
     [name('deb-arm64')]: Buffer.alloc(2500, 'R'),
   };
   if (winZip) files[name('win-zip')] = Buffer.alloc(1500, 'Z');
-  if (engineering) files[engineeringName] = Buffer.from('engineering tarball bytes');
+  if (engineering) files[engineeringName] = engineeringBytes;
   const dir = join(root, 'assets');
   mkdirSync(dir);
   for (const [fileName, bytes] of Object.entries(files)) writeFileSync(join(dir, fileName), bytes);
@@ -299,6 +303,19 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   writeFileSync(join(undeclared.dir, undeclared.engineeringName), 'engineering tarball bytes');
   await rejects(buildSitePackage({ tag: TAG, assetsDir: undeclared.dir, output: join(undeclared.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
 
+  // A tarball on the release with the declared name but other bytes: a rebuild of the same version, not the package's.
+  const rebuilt = fakeRelease(t);
+  writeFileSync(join(rebuilt.dir, rebuilt.enterprise), 'enterprise tarball rebuilt from the same version');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: rebuilt.dir, output: join(rebuilt.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISMATCH', /is not the tarball .* holds/u);
+
+  // A package that disagrees with itself: the copy inside is not what its manifest's digest describes.
+  const tampered = fakeRelease(t, { packageCopy: Buffer.from('another build of the enterprise tarball') });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: tampered.dir, output: join(tampered.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /digest describes/u);
+
+  // A manifest without a usable digest of its tarball.
+  const vague = fakeRelease(t, { digest: 'not-a-digest' });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: vague.dir, output: join(vague.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /SHA-256/u);
+
   // The assets directory is not there.
   const nowhere = fakeRelease(t);
   await rejects(buildSitePackage({ tag: TAG, assetsDir: join(nowhere.root, 'nope'), output: join(nowhere.root, 'site') }), 'ASSETS_INVALID', /assets/u);
@@ -474,6 +491,10 @@ function siteJobProblems(workflow) {
   if (!build.test(site)) problems.push('site must build the package from the tag, the repository and a fresh output, writing the receipt to a file');
   if (!/release_id=\$\{releaseId\}/u.test(site)) problems.push('site must pass the Release the assets were read from to the upload step');
   if (!/--expect-release-id "\$RELEASE_ID"/u.test(site)) problems.push('site must upload bound to that Release');
+  for (const suffix of ['zip', 'receipt.json']) {
+    const move = new RegExp(`mv "\\$RUNNER_TEMP\\/site\\/heluo-forge-site-\\$GITHUB_REF_NAME\\.${suffix.replace('.', '\\.')}" "\\$RUNNER_TEMP\\/upload\\/"`, 'u');
+    if (!move.test(site)) problems.push(`site must move the ${suffix} to the upload directory: the archive alone leaves the draft without the receipt the deployment checks it against`);
+  }
   const secretRefs = [...site.matchAll(/\$\{\{ (?:secrets|github)\.([A-Za-z_]+) \}\}/gu)].map((match) => match[1]);
   if (secretRefs.join(',') !== 'token,token') problems.push(`site may map the runner token twice and nothing else, got ${secretRefs.join(',') || 'nothing'}`);
   if (/secrets\.HELUO_DESKTOP_UPDATE/u.test(site)) problems.push('site must take the channel from the package, never from a secret');
@@ -495,6 +516,7 @@ test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 la
     ['上传不绑定 Release', dropLast(workflow, ' \\\n            --expect-release-id "$RELEASE_ID"'), /bound/u],
     ['site 读配置 Secret', workflow.replace('      - name: Build the download site package\n', '      - name: Build the download site package\n        env:\n          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}\n'), /token|secret/u],
     ['不把 Release id 交给下一步', dropLast(workflow, 'release_id=${releaseId}'), /Release the assets/u],
+    ['只上传站点包、不上传回执', dropLast(workflow, '          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],
   ];
   for (const [label, mutated, pattern] of mutations) {
     assert.notEqual(mutated, workflow, `${label}: the mutation must land somewhere`);

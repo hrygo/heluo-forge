@@ -28,6 +28,9 @@
  *   - A download must be exactly as long as the Release reports
  *     (`ASSET_DOWNLOAD_MISMATCH`); the employee package must be a readable zip
  *     (`ARCHIVE_INVALID`).
+ *   - A plugin tarball on the release must be the one the employee package
+ *     holds: its SHA-256 is the one the package's manifest declares and the one
+ *     of the copy inside the package (`PACKAGE_INCOMPLETE`, `ASSET_MISMATCH`).
  *   - Nothing is written into `--output` until the archive is complete, and an
  *     output path that already exists is refused (`OUTPUT_EXISTS`).
  *   - The token is read from GH_TOKEN only. It is never a parameter, and it
@@ -367,7 +370,6 @@ export async function buildSitePackage(input) {
     if (manifest.schema !== EMPLOYEE_PACKAGE_SCHEMA || !Array.isArray(manifest.packages)) {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} does not declare the ${EMPLOYEE_PACKAGE_SCHEMA} schema`);
     }
-    const entryPaths = new Set(entries.map((entry) => entry.path));
     const declared = new Map();
     for (const pkg of manifest.packages) {
       if (pkg?.role !== 'enterprise' && pkg?.role !== 'engineering') {
@@ -379,13 +381,18 @@ export async function buildSitePackage(input) {
       if (parts.length !== 2 || parts[0] !== `${pkg.role}-plugin` || !ASSET_NAME.test(parts[1]) || !parts[1].endsWith('.tgz') || pkg.name !== ROLE_ENTRIES[pkg.role]) {
         fail('PACKAGE_INCOMPLETE', `${pkg.role} does not name its tarball as ${pkg.role}-plugin/<tarball>.tgz`);
       }
-      if (!entryPaths.has(`${packageRoot}/${pkg.file}`)) fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_PACKAGE_ZIP} does not contain ${pkg.file}`);
-      declared.set(pkg.role, parts[1]);
+      const copy = entries.find((entry) => entry.path === `${packageRoot}/${pkg.file}`);
+      if (copy === undefined) fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_PACKAGE_ZIP} does not contain ${pkg.file}`);
+      const digest = typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/u.test(pkg.sha256) ? pkg.sha256 : null;
+      if (digest === null) fail('PACKAGE_INCOMPLETE', `${pkg.role} does not declare the SHA-256 of ${pkg.file}`);
+      // The package must agree with itself: the copy it holds is the tarball its manifest describes.
+      if (sha256(Buffer.from(copy.content)) !== digest) fail('PACKAGE_INCOMPLETE', `${pkg.file} inside ${EMPLOYEE_PACKAGE_ZIP} is not the tarball its digest describes`);
+      declared.set(pkg.role, { fileName: parts[1], sha256: digest });
     }
     if (!declared.has('enterprise')) fail('PACKAGE_INCOMPLETE', `the employee package declares no ${ROLE_ENTRIES.enterprise} install unit`);
     // A plugin tarball on the release that the package does not declare is not this release's to publish.
     for (const name of source.names()) {
-      if (PLUGIN_TARBALL.test(name) && ![...declared.values()].includes(name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which the employee package does not declare`);
+      if (PLUGIN_TARBALL.test(name) && ![...declared.values()].some((item) => item.fileName === name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which the employee package does not declare`);
     }
 
     let channel = null;
@@ -409,11 +416,16 @@ export async function buildSitePackage(input) {
     // the declared tarballs, and the Windows zip when the release has one.
     const roles = new Map([['employee', EMPLOYEE_PACKAGE_ZIP]]);
     for (const role of INSTALLER_ROLES) roles.set(role, installerName(role, { version }));
-    for (const [role, fileName] of declared) roles.set(`${role}-plugin`, fileName);
+    for (const [role, item] of declared) roles.set(`${role}-plugin`, item.fileName);
     const windowsZip = installerName('win-zip', { version });
     if (source.lookup(windowsZip) !== undefined) roles.set('win-zip', windowsZip);
     const assets = new Map();
     for (const [role, fileName] of roles) assets.set(role, await take(fileName));
+    // A terminal that installs only the plugin takes the tarball from the release, not from the package: it must be
+    // the very tarball the package holds, never a rebuild of the same version (the same version, other bytes).
+    for (const [role, item] of declared) {
+      if (assets.get(`${role}-plugin`).sha256 !== item.sha256) fail('ASSET_MISMATCH', `the release's ${item.fileName} is not the tarball ${EMPLOYEE_PACKAGE_ZIP} holds`);
+    }
 
     // The site: a hard link is a second name for the same bytes, never another copy.
     const site = join(staging, 'site');

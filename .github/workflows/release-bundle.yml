@@ -760,7 +760,10 @@ jobs:
             appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\n`);
           '
           mkdir -p "$RUNNER_TEMP/upload"
+          # The receipt travels with the archive: the deployment checks the
+          # archive's SHA-256 against it before unzipping.
           mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.zip" "$RUNNER_TEMP/upload/"
+          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"
       - name: Attach the site package to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
