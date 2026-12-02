@@ -237,6 +237,8 @@ function createHarness(options = {}) {
       },
     }),
     session: () => session,
+    // 有界回读的间隔在离线用例里不需要真的等待。
+    sleep: async () => {},
   };
 
   return { service, counters, decided, invoked, seen, session, guard, policy };
@@ -487,7 +489,7 @@ test('AC-16 退出码 0 不算成功：输出里既没有引用也没有编号 �
   assert.equal(body.next_action, 'verify-remote-state');
   assert.equal(body.readback.ok, false);
   assert.equal(harness.counters.invoke, 1);
-  assert.equal(harness.counters.read, 0, '没有对象可回读时不该瞎回读');
+  assert.equal(harness.counters.read, 3, '只做有界清单回读，不读任何对象');
   assert.equal(harness.session.lookup(body.idempotency_key)?.status, 'unknown');
 });
 
@@ -509,8 +511,8 @@ test('PR 创建输出没有引用时按标题+源分支在清单里回读（issu
         return {
           kind: 'list',
           items: [
-            { iid: 9, title: '别的 PR', source_branch: 'feat/other' },
-            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head },
+            { iid: 9, title: '别的 PR', source_branch: 'feat/other', created_at: new Date().toISOString() },
+            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: new Date().toISOString() },
           ],
         };
       }
@@ -1283,4 +1285,77 @@ test('确认码随策略拒绝一起交给调用方：取消、超时与无通�
   assert.equal(result.status, 'denied');
   assert.equal(result.reason, GUARD_REASONS.POLICY_DENIED);
   assert.equal(result.policyCode, 'POLICY_CONFIRM_TIMEOUT', '调用方必须能区分人工取消与超时');
+});
+
+test('清单里只有旧同名 PR 时保持 READBACK_PENDING，绝不认旧编号（issue #599 评审）', async () => {
+  const old = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => 'pull request created'),
+    read: ({ action }) => {
+      if (action === 'gitee.pr.list') {
+        return { kind: 'list', items: [{ iid: 2, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: old }] };
+      }
+      return { object: { iid: 2, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', PR_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.object_ref, null, '不得把旧编号当作本次结果');
+  assert.equal(harness.counters.invoke, 1, '只写一次，不重放');
+});
+
+test('清单里出现多个同标题候选时不猜，保持 READBACK_PENDING（issue #599 评审）', async () => {
+  const now = new Date().toISOString();
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => 'pull request created'),
+    read: ({ action }) => {
+      if (action === 'gitee.pr.list') {
+        return {
+          kind: 'list',
+          items: [
+            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
+            { iid: 5, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
+          ],
+        };
+      }
+      return { object: {}, source_revision: 'r1' };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', PR_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+});
+
+test('Issue 创建输出没有编号时按清单唯一新对象回读（issue #599 评审）', async () => {
+  const now = new Date().toISOString();
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
+    read: ({ action }) => {
+      if (action === 'gitee.issue.list') {
+        return {
+          kind: 'list',
+          items: [
+            { id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' },
+            { id: 12, title: ISSUE_CREATE.title, updated_at: now },
+          ],
+        };
+      }
+      return { object: { id: 12, title: ISSUE_CREATE.title, state: 'opened' }, source_revision: 'r1' };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'done');
+  assert.equal(body.object_ref, 'acme/repo#12');
+});
+
+test('Issue 始终不可见时返回 READBACK_PENDING，且只写一次（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
+    read: ({ action }) => (action === 'gitee.issue.list' ? { kind: 'list', items: [] } : { object: {} }),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(harness.counters.invoke, 1, '只写一次，不重放');
 });

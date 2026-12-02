@@ -315,8 +315,26 @@ export function withClosingKeywords(body, issues) {
 
 /** 清单动作：创建后输出里没有编号时，用它按标题找回刚建的对象。 */
 const CREATE_LIST_ACTION = Object.freeze({
+  [GITEE_OBJECT_TYPES.ISSUE]: 'gitee.issue.list',
   [GITEE_OBJECT_TYPES.PR]: 'gitee.pr.list',
 });
+
+/** 创建时间与本机时钟的容差：服务端时间略早于本地开始时刻不算"旧对象"。 */
+const CREATE_FRESH_TOLERANCE_MS = 60_000;
+
+/**
+ * 候选是否**能证明是本次新增**：清单项自带 `created_at`（或 `updated_at`）且不早于本次写入
+ * 开始前 60 秒。没有时间字段就不认为有证据——宁可 `READBACK_PENDING`，也不把旧对象当新对象
+ * （issue #599 review）。
+ */
+function isFreshCandidate(candidate, startedAt) {
+  const stamp = text(candidate?.created_at) || text(candidate?.updated_at)
+    || text(candidate?.createdAt) || text(candidate?.updatedAt);
+  if (stamp === '') return false;
+  const created = Date.parse(stamp);
+  if (!Number.isFinite(created)) return false;
+  return created >= startedAt - CREATE_FRESH_TOLERANCE_MS;
+}
 
 /**
  * 创建后的有界回读（issue #599）。
@@ -325,7 +343,7 @@ const CREATE_LIST_ACTION = Object.freeze({
  * 标题（PR 再加源分支）在限定时长内查几次清单：查到就当作"创建成功、证据稍后到"，
  * 查不到就交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
  */
-async function recoverCreatedRef(service, spec, { repo, title }) {
+async function recoverCreatedRef(service, spec, { repo, title, startedAt }) {
   const listAction = CREATE_LIST_ACTION[spec.objectType];
   if (listAction === undefined || typeof title !== 'string' || title === '') return null;
   if (typeof service.adapter !== 'function') return null;
@@ -342,11 +360,21 @@ async function recoverCreatedRef(service, spec, { repo, title }) {
     } catch {
       continue;
     }
-    // 适配器的清单结果有两层形状：`{kind:'list', items}` 与旧版裸数组。
-    const list = Array.isArray(items) ? items : (Array.isArray(items?.items) ? items.items : []);
-    const hit = list.find((item) => sameTitle(item?.title, title)
+    // 适配器的清单结果有两层形状：`{kind:'list', items}` 与旧版裸数组；编号与时间在未投影的
+    // `raw` 里更完整，优先用它。
+    const list = Array.isArray(items?.raw) ? items.raw
+      : Array.isArray(items) ? items
+        : (Array.isArray(items?.items) ? items.items : []);
+    const matches = list.filter((item) => sameTitle(item?.title, title)
       && (head === '' || text(item?.source_branch) === '' || text(item.source_branch) === head));
-    const number = Number.parseInt(String(hit?.iid ?? hit?.number ?? ''), 10);
+    // 只接受唯一、且能证明是本次新增的候选：历史同名 PR/Issue 不能被认成本次结果。
+    if (matches.length !== 1) {
+      if (matches.length > 1) return null;
+      continue;
+    }
+    const [hit] = matches;
+    if (!isFreshCandidate(hit, startedAt)) continue;
+    const number = Number.parseInt(String(hit?.number ?? hit?.iid ?? hit?.id ?? ''), 10);
     if (Number.isSafeInteger(number) && number > 0) return { ref: `${repo}#${number}`, link: '', number };
   }
   return null;
@@ -643,6 +671,8 @@ async function runWrite(service, spec) {
     };
   }
 
+  // 写入开始时刻：回读恢复用它判断候选是不是本次新增的（issue #599 review）。
+  const startedAt = Date.now();
   let outcome;
   try {
     outcome = await service.invoke(command, params, spec.action);
@@ -661,7 +691,7 @@ async function runWrite(service, spec) {
   const repo = repoOf(target);
   let created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
-    created = await recoverCreatedRef(service, spec, { repo, title: spec.title });
+    created = await recoverCreatedRef(service, spec, { repo, title: spec.title, startedAt });
   }
   const observedRef = created?.ref ?? spec.readbackTarget ?? target;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
