@@ -63,13 +63,13 @@ async function exercise(ctx) {
     await checkpoint(browserPhases, phase, 12_000, 'Chromium');
   }
 
-  async function changeLease(method) {
-    const response = await requestService(shared, method);
+  async function changeLease(method, holder = shared) {
+    const response = await requestService(holder, method);
     assert.equal(response.status, 204, 'synthetic lease update failed');
   }
 
-  async function readSharedValue() {
-    const response = await requestService(shared);
+  async function readSharedValue(holder = shared) {
+    const response = await requestService(holder);
     assert.equal(response.status, 200, 'synthetic service rejected its current holder');
     return response.text();
   }
@@ -107,11 +107,69 @@ async function exercise(ctx) {
   const disabled = async () => (await ctx.pluginManager.listPlugins())
     .some((row) => row.patchId === 'forge-coremail-s0-native-disabled' && row.enabled === false);
 
+  async function exerciseLateActivation(role) {
+    const replacementHolder = { address: shared.address, ticket: shared.replacementTicket };
+    assert.ok(replacementHolder.ticket && replacementHolder.ticket !== shared.ticket, 'the replacement must have a separate lease');
+    const oldGrant = prepare(owner.agent, { readValue: readSharedValue });
+    const oldRequest = requestFor(oldGrant);
+    const held = new Set();
+    let oldFinished = false;
+    const oldAcquire = requestService(shared, 'PUT', { timeoutMs: 25_000 }).catch(() => null).then((response) => {
+      oldFinished = true;
+      return response;
+    });
+    const release = async (holder) => {
+      if (held.delete(holder)) await changeLease('DELETE', holder);
+    };
+    try {
+      await checkpoint(shared.checkpoints, 'late-pending', 30_000, 'shared service driver');
+      held.add(shared);
+      assert.equal(oldFinished, false, 'the old acquisition settled before its grant was revoked');
+      oldGrant.withdraw();
+      await observe('old-revoked');
+
+      await changeLease('PUT', replacementHolder);
+      held.add(replacementHolder);
+      const replacement = prepare(owner.agent, { readValue: () => readSharedValue(replacementHolder) });
+      const request = requestFor(replacement);
+      await cycle('replacement-withdrawn', replacement, async (fiber) => {
+        await settle(fiber, true);
+        await observe('replacement-mounted', request);
+        assert.equal(oldFinished, false, 'the old acquisition settled before the replacement mounted');
+        await checkpoint(shared.checkpoints, 'replacement-mounted', 30_000, 'shared service driver');
+        const result = await oldAcquire;
+        assert.equal(result?.status, 204, 'the old acquisition did not succeed late');
+        await release(shared);
+
+        const retired = await requestService(shared);
+        await retired.body?.cancel();
+        assert.equal(retired.status, 403, 'the old acquisition retained shared service access');
+        assert.equal((await readResource(oldRequest)).status, 403, 'the old grant reached the replacement route');
+        assert.equal(oldGrant.granted(), false);
+        await observe('replacement-after-late', request);
+        assert.equal(await dispatch(other.agent), false);
+        await checkpoint(shared.checkpoints, 'late-compensated', 30_000, 'shared service driver');
+      });
+    } finally {
+      oldGrant.withdraw();
+      try {
+        await release(shared);
+      } finally {
+        await release(replacementHolder);
+      }
+    }
+    await observe('withdrawn');
+    await checkpoint(shared.checkpoints, 'withdrawn', 30_000, 'shared service driver');
+    assert.equal(await disabled(), true);
+    return { ok: true, node: process.version, pid: process.pid, role, phases, lateActivationCompensated: true };
+  }
+
   try {
     const role = ctx.sandboxPolicy.resolve({ session: owner.agent.session }).mode;
     assert.equal(role, 'workspace-write');
     assert.equal(await disabled(), true);
     await observe('inert');
+    if (shared?.lateActivation === true) return await exerciseLateActivation(role);
     const grant = prepare(owner.agent, {
       failAfterResource: shared?.failAttachment === true,
       readValue: shared ? readSharedValue : undefined,

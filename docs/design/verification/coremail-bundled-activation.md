@@ -188,6 +188,19 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --at
 
 隔离副本移除 Web 的释放动作后，旧票返回 200，样机失败。既有顺序、并行撤回及正常 Host 退出通过。Windows 原生只读制品演练已接入该路径，按目标取证。
 
+### 旧授予的迟到成功
+
+`--shared --late-activation` 使用同一个真实回环子进程。子进程登记 Web 旧票后暂缓返回 HTTP 204。Web 先撤回旧授予，再用独立票据挂载替代授予并回读资源、工具与 Client 图。驱动确认替代授予已挂载后才放行旧回执。Web 收到 204 后释放旧票，旧票和旧路由均返回 403。替代票和 Desktop 票仍返回 200，响应中的进程标识与原进程一致。释放替代票后 Desktop 继续可用，最后一票释放后进程退出且连接失败。
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --late-activation
+node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --late-activation
+```
+
+2026-12-02，macOS 官方 DSH `0.2.2-rc.5` 与 Node `24.21.0` 通过该路径，耗时约 10.8 秒。封存 Linux arm64 DEB 的原内嵌 DSH 与包内 Node 在断网、只读、普通用户容器通过，探针耗时约 5.6 秒。Windows 原生只读制品演练包含该路径，执行结果待取证。真实组件的异步回执与代次匹配按 S2 验收。
+
+隔离副本将旧票释放替换为释放新票，样机发现旧票仍返回 200，并在应返回 403 的断言处失败。既有共享挂载失败与正常 Host 退出模式同时通过。`--late-activation` 要求 `--shared`，与其他故障模式、Host 退出和 Chromium 驱动互斥。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。

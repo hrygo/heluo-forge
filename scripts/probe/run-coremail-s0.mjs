@@ -227,7 +227,7 @@ async function probeProfile(launcher, setup, chromium, signal) {
   };
 }
 
-async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure }) {
+async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation }) {
   const service = fork(new URL('shared-service.mjs', fixture), [], {
     env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -238,11 +238,12 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
   const tasks = [];
   try {
     const tickets = profiles.map(() => randomUUID());
+    const replacementTicket = lateActivation ? randomUUID() : undefined;
     const ready = Promise.race([
       once(service, 'message').then(([port]) => port),
       exited.then(() => assert.fail('synthetic service exited before readiness')),
     ]);
-    service.send(tickets);
+    service.send(lateActivation ? { tickets: [...tickets, replacementTicket], delayedTicket: tickets[0] } : tickets);
     const port = await withDeadline(ready, 5_000, 'synthetic service did not listen');
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, 'invalid fixture port');
     const address = `http://127.0.0.1:${port}/`;
@@ -255,11 +256,13 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
       hostExit,
       attachmentFailure,
       failAttachment: attachmentFailure && index === 0,
+      ...(lateActivation && index === 0 ? { lateActivation: true, replacementTicket } : {}),
     }));
     for (const { checkpoints } of connections) mkdirSync(checkpoints, { recursive: true });
     const setups = profiles.map((profile, index) => initializeProfile(
       launcher, join(temp, profile), profile, chromium, { runtimeHome, shared: connections[index] },
     ));
+    const responseHeld = lateActivation ? once(service, 'message', { signal }) : null;
     for (const setup of setups) tasks.push(probeProfile(launcher, setup, chromium, signal));
 
     async function waitFor(connection, phase) {
@@ -278,8 +281,23 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
     }
 
     const [web, desktop] = connections;
+    const replacement = { address, ticket: replacementTicket };
     const verify = async () => {
-      if (attachmentFailure) {
+      if (lateActivation) {
+        const [message] = await withDeadline(responseHeld, 25_000, 'the old service reply was not held');
+        assert.deepEqual(message, { type: 'lease-response-held' });
+        await Promise.all([waitFor(web, 'late-pending'), waitFor(desktop, 'mounted')]);
+        await Promise.all(connections.map((connection) => verifyRequest(connection, 200)));
+        proceed(web, 'late-pending');
+
+        await waitFor(web, 'replacement-mounted');
+        await Promise.all([verifyRequest(web, 200), verifyRequest(replacement, 200), verifyRequest(desktop, 200)]);
+        service.send({ type: 'release-lease-response' });
+        proceed(web, 'replacement-mounted');
+        await waitFor(web, 'late-compensated');
+        await Promise.all([verifyRequest(web, 403), verifyRequest(replacement, 200), verifyRequest(desktop, 200)]);
+        proceed(web, 'late-compensated');
+      } else if (attachmentFailure) {
         await Promise.all(connections.map((connection) => waitFor(connection, 'lease-ready')));
         await Promise.all(connections.map((connection) => verifyRequest(connection, 200)));
         proceed(desktop, 'lease-ready');
@@ -296,6 +314,7 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
         await tasks[0];
       } else await waitFor(web, 'withdrawn');
       await Promise.all([verifyRequest(web, 403), verifyRequest(desktop, 200)]);
+      if (lateActivation) await verifyRequest(replacement, 403);
       proceed(desktop, 'mounted');
       if (hostExit) {
         await waitFor(desktop, 'disposing');
@@ -310,6 +329,7 @@ async function probeSharedProfiles(launcher, temp, chromium, { hostExit, attachm
     const peerPhase = hostExit ? 'peer-exited' : 'peer-withdrawn';
     assert.equal(evidence[1].phases.filter(({ phase }) => phase === peerPhase).length, 1);
     if (attachmentFailure) assert.equal(evidence[0].attachmentFailureCompensated, true);
+    if (lateActivation) assert.equal(evidence[0].lateActivationCompensated, true);
     return evidence;
   } finally {
     controller.abort();
@@ -328,16 +348,20 @@ async function main() {
       shared: { type: 'boolean' },
       'host-exit': { type: 'boolean' },
       'attachment-failure': { type: 'boolean' },
+      'late-activation': { type: 'boolean' },
     },
     allowPositionals: true,
   });
   const chromium = values.chromium === undefined ? undefined : resolve(values.chromium);
   const hostExit = values['host-exit'] === true;
   const attachmentFailure = values['attachment-failure'] === true;
+  const lateActivation = values['late-activation'] === true;
   assert.ok(!hostExit || (values.shared && chromium === undefined && process.platform !== 'win32'),
     '--host-exit requires --shared, no Chromium driver, and a POSIX host with graceful SIGTERM delivery');
   assert.ok(!attachmentFailure || (values.shared && !hostExit && chromium === undefined),
     '--attachment-failure requires --shared without --host-exit or a Chromium driver');
+  assert.ok(!lateActivation || (values.shared && !hostExit && !attachmentFailure && chromium === undefined),
+    '--late-activation requires --shared and cannot use another fault mode, --host-exit, or a Chromium driver');
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
   try {
     if (values['browser-preflight']) {
@@ -347,7 +371,7 @@ async function main() {
       console.log(JSON.stringify(result));
       return;
     }
-    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--host-exit|--attachment-failure]]');
+    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared [--host-exit|--attachment-failure|--late-activation]]');
     const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
@@ -361,7 +385,7 @@ async function main() {
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
     if (values.shared) {
-      evidence.push(...await probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure }));
+      evidence.push(...await probeSharedProfiles(launcher, temp, chromium, { hostExit, attachmentFailure, lateActivation }));
     } else {
       for (const profile of profiles) {
         const setup = initializeProfile(launcher, join(temp, profile), profile, chromium);
@@ -372,6 +396,7 @@ async function main() {
       sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true,
       ...(hostExit ? { gracefulHostExit: true } : {}),
       ...(attachmentFailure ? { healthyBeforeAttachmentFailure: true, failureReleasedOnlyItsHolder: true } : {}),
+      ...(lateActivation ? { oldResponseAfterReplacementMounted: true, replacementSurvivedCompensation: true } : {}),
     } : undefined;
     const launchMode = values.desktop ? 'desktop' : 'command';
     console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', launchMode, dsh: dshVersion, node: nodeVersion, sqlite, shared, evidence }, null, 2));
