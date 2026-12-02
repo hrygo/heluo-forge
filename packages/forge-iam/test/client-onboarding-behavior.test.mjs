@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mountPanel } from './support/client-panel.mjs';
 
 const signedOut = { state: 'signed-out', canSignIn: true };
-const ready = { state: 'ready', gatewayCredential: { state: 'unconfigured' } };
+const ready = { state: 'ready', principal: 'synthetic-person', gatewayCredential: { state: 'unconfigured' } };
 const nodes = (node) => node && typeof node === 'object' ? [node, ...(node.children ?? []).flatMap(nodes)] : [];
 const markerKey = 'forge-iam.onboarding.v1';
 const configured = {
@@ -615,9 +615,13 @@ test('clipboard completion from an older request cannot replace the latest promp
 
 async function onboarding(t, { save, loginView = ready } = {}) {
   const writes = [];
+  let view = signedOut;
   const panel = await mountPanel(async (path, init) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
-    if (path === '/api/forge-iam/sign-in') return Response.json({ view: loginView });
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/sign-in') {
+      view = loginView;
+      return Response.json({ view });
+    }
     if (path === '/api/forge-iam/credential') {
       writes.push(JSON.parse(init.body));
       if (save) return save();
@@ -671,6 +675,8 @@ test('skipping the credential explains the remaining step and where to return', 
   assert.match(text, /个人访问凭证尚未保存/);
   assert.match(text, /设置 → 企业账号/);
   assert.equal(writes.length, 0);
+  await panel.tick();
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
 });
 
 test('onboarding saves a credential without an optional device label', async (t) => {
@@ -680,6 +686,7 @@ test('onboarding saves a credential without an optional device label', async (t)
   await button('保存并继续').props.onClick();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].deviceLabel, '');
+  assert.equal(writes[0].expectedPrincipal, ready.principal);
   assert.match(panel.text(panel.render()), /配置企业模型/);
   assert.match(panel.text(panel.render()), /个人访问凭证已保存/);
   assert.doesNotMatch(panel.text(panel.render()), /uag-00000000000000000000000000000000/);
@@ -841,7 +848,7 @@ test('an address policy change discards the credential and allows a new manual a
   key().props.onChange({ target: { value: 'uag-for-manual-address' } });
   input('网关地址').props.onChange({ target: { value: manualAddress } });
   await save();
-  assert.deepEqual(writes, [{ key: 'uag-for-manual-address', baseURL: manualAddress, deviceLabel: '' }]);
+  assert.deepEqual(writes, [{ key: 'uag-for-manual-address', expectedPrincipal: view.principal, baseURL: manualAddress, deviceLabel: '' }]);
 });
 
 test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 after dismissal', async (t) => {
@@ -878,6 +885,80 @@ test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 afte
   assert.match(text(reopened), /步骤 2 \/ 3/);
   assert.match(text(reopened), /启用 AI 服务/);
   assert.equal(findBtn('forge-iam-onboarding', '保存并继续').props.disabled, false);
+});
+
+test('a stale banner recalls onboarding for the account already observed by the tour', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const currentAccount = { ...configured, principal: 'person-bob', modelAccess: available };
+  let view = signedOut;
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/sign-in') return Response.json({ view: currentAccount });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const banner = 'forge-iam-banner';
+  const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && node.children.includes(label));
+  page.mount(tour);
+  await page.settled();
+  view = { ...currentAccount, principal: 'person-alice', gatewayCredential: { state: 'unconfigured' } };
+  page.mount(banner);
+  await page.settled();
+  view = currentAccount;
+  await button(tour, '登录企业账号').props.onClick();
+  assert.ok(button(tour, '开始使用河洛'));
+  button(banner, '继续配置').props.onClick();
+  assert.equal(button(tour, '保存并继续'), undefined);
+  assert.ok(button(tour, '开始使用河洛'));
+});
+
+for (const observed of [true, false]) test(`an account change ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
+  const alice = { ...ready, principal: 'person-alice', gatewayCredential: { ...ready.gatewayCredential, baseURL: 'https://gw.corp.example/v1' } };
+  let view = alice;
+  const writes = [];
+  const panel = await mountPanel(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/credential' && init?.method === 'PUT') {
+      const { key, expectedPrincipal } = JSON.parse(init.body);
+      writes.push({ principal: view.principal, key, expectedPrincipal });
+      if (expectedPrincipal !== view.principal) {
+        return Response.json({ error: { code: 'IAM_GATEWAY_CHANGED' } }, { status: 409 });
+      }
+      return Response.json({ view: { ...view, gatewayCredential: { ...view.gatewayCredential, state: 'configured' } } });
+    }
+    if (path === '/api/forge-iam/models') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  const key = () => nodes(panel.render()).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+  const save = () => panel.findButton(panel.render(), '保存并继续').props.onClick;
+  const staleInput = key().props.onChange;
+  staleInput({ target: { value: 'uag-for-alice' } });
+  const staleSave = save();
+  view = { ...alice, principal: 'person-bob' };
+  if (observed) await panel.tick();
+  await staleSave();
+  assert.deepEqual(writes, observed ? [] : [{ principal: 'person-bob', key: 'uag-for-alice', expectedPrincipal: 'person-alice' }]);
+  assert.equal(key().props.value, '');
+  assert.match(panel.text(panel.render()), /核对当前账号并重新录入/);
+  if (!observed) await panel.tick();
+  staleInput({ target: { value: 'uag-still-for-alice' } });
+  assert.equal(key().props.value, '');
+  key().props.onChange({ target: { value: 'uag-for-bob' } });
+  await save()();
+  assert.equal(writes.length, observed ? 1 : 2);
+  assert.deepEqual(writes.at(-1), { principal: 'person-bob', key: 'uag-for-bob', expectedPrincipal: 'person-bob' });
+});
+
+test('onboarding cannot save a credential without a confirmed account', async (t) => {
+  const { panel, button, writes } = await onboarding(t, { loginView: { ...ready, principal: null } });
+  const key = nodes(panel.render()).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+  assert.equal(key.props.disabled, true);
+  assert.equal(button('保存并继续').props.disabled, true);
+  key.props.onChange({ target: { value: 'uag-no-account-binding' } });
+  await button('保存并继续').props.onClick();
+  assert.deepEqual(writes, []);
 });
 
 test('step 3 selects default model via PUT /api/forge-iam/models and copies first-win prompts safely', async (t) => {

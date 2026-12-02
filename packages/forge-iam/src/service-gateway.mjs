@@ -464,10 +464,11 @@ export function createServiceGateway(env) {
         assertPreferenceBinding(attempt.binding);
         return runtime.updateModelOptions(undefined, {
           ...settings,
-          async saveSelection(input) {
+          async saveSelection(input, { defaultSource } = {}) {
             assertPreferenceBinding(attempt.binding);
             try {
               const saved = await settings.saveSelection(input, {
+                defaultSource,
                 async verifyGateway() {
                   assertPreferenceBinding(attempt.binding);
                   const stored = await provider.gatewayStore.read();
@@ -477,8 +478,8 @@ export function createServiceGateway(env) {
                     || credential.issuer !== attempt.binding.grant.issuer
                     || credential.writeOperationId !== attempt.binding.generation
                     || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
-                  writeOutcome = 'unknown';
                 },
+                onWriteAdmitted() { writeOutcome = 'unknown'; },
               });
               writeOutcome = 'saved';
               return saved;
@@ -581,7 +582,7 @@ export function createServiceGateway(env) {
     return { key: resolved.value, baseURL, generation: record.credential.writeOperationId ?? null, subject };
   }
 
-  async function saveCredential({ key: value, deviceLabel, baseURL: address } = {}) {
+  async function saveCredential({ key: value, deviceLabel, baseURL: address, expectedPrincipal } = {}) {
     const started = performance.now();
     const trace = (stage) => {
       try {
@@ -640,6 +641,9 @@ export function createServiceGateway(env) {
     trace('grant-read');
     assertCurrent();
     if (!record?.ok) throw new IamError('IAM_GRANT_INVALID', safeMessage('IAM_GRANT_INVALID'));
+    if (expectedPrincipal !== undefined && expectedPrincipal !== record.grant?.subject) {
+      throw new IamError('IAM_GATEWAY_CHANGED', safeMessage('IAM_GATEWAY_CHANGED'));
+    }
     grants.assertGrantContext(record.grant, expectedIssuer);
     const authentication = await grants.prepareAuthentication(expectedIssuer, targetStore, targetCredentials, { grant: record.grant, guard: assertCurrent });
     trace('authentication-ready');

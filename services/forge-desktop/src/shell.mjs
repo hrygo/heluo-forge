@@ -36,6 +36,13 @@ const RETRYABLE_WORKSPACE_CODES = new Set([
   'LAUNCH_URL_INVALID',
   'LAUNCH_URL_REJECTED',
 ]);
+const WORKSPACE_CONNECTION_FAILURES = new Set([
+  'ERR_CONNECTION_REFUSED',
+  'ERR_CONNECTION_RESET',
+  'ERR_CONNECTION_CLOSED',
+  'ERR_CONNECTION_ABORTED',
+  'ERR_EMPTY_RESPONSE',
+]);
 
 // What the user can do about each failure. The code is always shown with it,
 // and every code the modules can raise has an entry (asserted by the tests).
@@ -310,8 +317,11 @@ export function startShell(electron, options) {
     record(context.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
       : failureRecord({ at: now(), code, message: error?.message, service: context.runtime.snapshot() }));
+    const fallback = code === 'EXITED' && action === 'retry-workspace'
+      ? '本机服务连接已断开。请点击「重新检查并启动」重试。'
+      : guidanceFor(code);
     showStatus({
-      ...statusQuery({ state: 'failed', code, verdict, fallback: guidanceFor(code), log: options.diagnosticLog, action }),
+      ...statusQuery({ state: 'failed', code, verdict, fallback, log: options.diagnosticLog, action }),
       ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
     });
     return code;
@@ -333,6 +343,23 @@ export function startShell(electron, options) {
     ]);
     clearTimeout(timer);
     return stopped;
+  }
+
+  async function handleWorkspaceStartFailure(error, retryable = RETRYABLE_WORKSPACE_CODES.has(error?.code)) {
+    if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+    const stopped = await stopRuntimeBounded();
+    if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
+    // Retain the runtime while its exit is unconfirmed. Reporting reuses this stop attempt.
+    const needsProfileReset = error?.code === 'PROFILE_INCOMPATIBLE';
+    if (!stopped || (!needsProfileReset && !retryable)) return report(error);
+    context.pendingProfileReset = needsProfileReset;
+    context.pendingWorkspaceRetry = !needsProfileReset;
+    // Capture the runtime snapshot before releasing the reference for retry.
+    const code = showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
+    context.runtime = null;
+    context.runtimeStopAttempted = null;
+    createTray();
+    return { started: false, code, retryable: true };
   }
 
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
@@ -363,21 +390,7 @@ export function startShell(electron, options) {
     try {
       launch = await context.runtime.start();
     } catch (error) {
-      if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
-      const stopped = await stopRuntimeBounded();
-      if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
-      const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
-      const needsProfileReset = code === 'PROFILE_INCOMPATIBLE';
-      // Keep the runtime if its exit is unconfirmed. Reporting reuses this stop attempt.
-      if (!stopped || (!needsProfileReset && !RETRYABLE_WORKSPACE_CODES.has(code))) return report(error);
-      context.pendingProfileReset = needsProfileReset;
-      context.pendingWorkspaceRetry = !needsProfileReset;
-      // Capture the runtime snapshot before releasing the reference for retry.
-      showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
-      context.runtime = null;
-      context.runtimeStopAttempted = null;
-      createTray();
-      return { started: false, code, retryable: true };
+      return handleWorkspaceStartFailure(error);
     }
     if (context.quitting) {
       await stopRuntimeBounded();
@@ -401,8 +414,17 @@ export function startShell(electron, options) {
         present();
         if (checked?.status === 'available') void stageDownloadedUpdate();
       },
-      // A page that cannot be loaded means the service is gone: that is a startup failure, not a quit.
-      () => void report({ code: context.runtime?.snapshot().failure?.code ?? 'EXITED' }),
+      (error) => {
+        if (context.quitting) return;
+        const failure = context.runtime.snapshot().failure;
+        const code = failure?.code ?? 'EXITED';
+        // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
+        if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
+          void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
+        } else {
+          void report({ code });
+        }
+      },
     );
     return launch;
   }

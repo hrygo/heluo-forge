@@ -89,6 +89,25 @@ test('invalid input is refused instead of partially stored', async () => {
   assert.equal(credentials.records.has(MODEL_SELECTION_KEY), false);
 });
 
+test('a preferred model starts a fresh selection without adopting cached or foreign settings', async () => {
+  for (const prior of ['missing', 'foreign subject', 'unrecognised payload']) {
+    const credentials = new MemoryCredentials();
+    const store = createModelSelectionStore(credentials);
+    if (prior === 'foreign subject') {
+      await store.save({ ...selection, subject: 'person-b', manual: [{ id: 'foreign-manual' }] });
+    }
+    if (prior === 'unrecognised payload') {
+      credentials.records.set(MODEL_SELECTION_KEY, { kind: 'grant', payload: { version: 99, type: 'legacy' } });
+    }
+    const saved = await store.save({ ...selection, defaultModelId: '__proto__', manual: [{ id: 'cached-manual' }] },
+      { defaultSource: 'gateway' });
+    assert.equal(saved.selection.defaultModelId, '__proto__', prior);
+    assert.deepEqual(saved.selection.models, { ['__proto__']: {} }, prior);
+    assert.deepEqual(saved.selection.manual, [], prior);
+    assert.deepEqual((await store.read()).selection, saved.selection, prior);
+  }
+});
+
 test('a selection keeps opaque model identifiers', async () => {
   const credentials = new MemoryCredentials();
   const store = createModelSelectionStore(credentials);
