@@ -1001,6 +1001,41 @@ for (const observed of [true, false]) test(`a changed enterprise address clears 
   assert.deepEqual(accepted, [newAddress]);
 });
 
+for (const changed of [true, false]) test(`an editable prefill ${changed ? 'change requires a fresh key' : 'accepts the original key when unchanged'}`, async (t) => {
+  const oldAddress = 'https://old-gw.corp.example/v1';
+  const newAddress = changed ? 'https://new-gw.corp.example/v1' : oldAddress;
+  const gateway = { state: 'unconfigured', baseURL: oldAddress, addressAuthoritative: false };
+  let view = { ...configured, gatewayCredential: gateway };
+  const writes = [];
+  const panel = await mountPanel(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/credential') {
+      writes.push(JSON.parse(init.body));
+      return Response.json({ view: { ...view, gatewayCredential: { ...view.gatewayCredential, state: 'configured' } } });
+    }
+    if (path === '/api/forge-iam/models') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  const key = () => nodes(panel.render()).find(node => node.props?.['aria-label'] === '个人访问凭证');
+  const save = () => panel.findButton(panel.render(), '保存并继续').props.onClick();
+  key().props.onChange({ target: { value: 'uag-original-address' } });
+  const beforeAddressChanged = panel.findButton(panel.render(), '保存并继续').props.onClick;
+  view = { ...view, gatewayCredential: { ...gateway, baseURL: newAddress } };
+  await panel.tick();
+  if (changed) {
+    assert.equal(key().props.value, '');
+    assert.match(panel.text(panel.render()), /核对网关地址.*重新录入/);
+    await beforeAddressChanged();
+    assert.deepEqual(writes, []);
+    key().props.onChange({ target: { value: 'uag-new-address' } });
+  }
+  await save();
+  assert.deepEqual(writes.map(({ key, baseURL }) => ({ key, baseURL })), [
+    { key: changed ? 'uag-new-address' : 'uag-original-address', baseURL: newAddress },
+  ]);
+});
+
 test('an address policy change discards the credential and allows a new manual address', async (t) => {
   const oldAddress = 'https://preset.corp.example/v1';
   const manualAddress = 'https://manual.corp.example/v1';

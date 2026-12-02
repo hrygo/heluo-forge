@@ -5506,7 +5506,7 @@ window.__ModuleLoader__.load({
     const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
     const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
     const EMPTY_ONBOARDING_CREDENTIAL_DRAFT = {
-      keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, baseURL: undefined, deviceLabel: '', showKey: false,
+      keyValue: '', keyPrincipal: null, keyTarget: null, baseURL: undefined, deviceLabel: '', showKey: false,
     };
     const ONBOARDING_CREDENTIAL_CONTEXT_CHANGED = '企业账号或凭证状态已变化。请核对当前账号并重新录入个人访问凭证。';
     const ONBOARDING_CREDENTIAL_RECOVERY = new Map([
@@ -5519,7 +5519,7 @@ window.__ModuleLoader__.load({
       ['IAM_GATEWAY_CHANGED', { resetDraft: true }],
     ]);
     const ONBOARDING_ADDRESS_POLICY_CHANGED = {
-      keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, baseURL: undefined, showKey: false, showAdvanced: true,
+      keyValue: '', keyPrincipal: null, keyTarget: null, baseURL: undefined, showKey: false, showAdvanced: true,
       notice: '网关地址配置已变化。请核对网关地址并重新录入个人访问凭证。',
     };
     const FIRST_WIN_PROMPTS = Object.freeze([
@@ -5545,15 +5545,19 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function onboardingAddressPolicyChanged(state, view) {
+    function onboardingCredentialAddress(state, view) {
+      const preset = onboardingPresetBaseURL(view);
+      return (deriveGatewayUi(view?.gatewayCredential).addressAuthoritative ? preset : state.baseURL ?? preset).trim();
+    }
+
+    function onboardingCredentialAddressChanged(state, view) {
       const next = deriveGatewayUi(view?.gatewayCredential);
       if (!presentSession(view).ready || next.unknown) return false;
       const previous = deriveGatewayUi(state.view?.gatewayCredential);
-      // A transient view can omit the policy, while the draft retains its preset address.
-      const wasAuthoritative = previous.addressAuthoritative || Boolean(state.keyPresetBaseURL);
-      const nextAddress = onboardingPresetBaseURL(view);
+      // The draft retains its address and policy through transient views.
+      const wasAuthoritative = state.keyTarget?.authoritative ?? previous.addressAuthoritative;
       return wasAuthoritative !== next.addressAuthoritative
-        || (next.addressAuthoritative && nextAddress && state.keyPresetBaseURL !== null && state.keyPresetBaseURL !== nextAddress);
+        || (state.keyTarget !== null && state.keyTarget.baseURL !== onboardingCredentialAddress(state, view));
     }
 
     function onboardingModelCatalogueReady(modelUi) {
@@ -5791,7 +5795,10 @@ window.__ModuleLoader__.load({
                   setState((current) => current.step !== 1 || !keyPrincipal || !sameOnboardingLogin(current.view, state.view) ? current : {
                     ...current, keyValue,
                     keyPrincipal: hasKey ? keyPrincipal : null,
-                    keyPresetBaseURL: hasKey ? current.keyPresetBaseURL ?? (gatewayUi.addressAuthoritative ? presetBaseURL : null) : null,
+                    keyTarget: hasKey ? current.keyTarget ?? {
+                      baseURL: onboardingCredentialAddress(current, state.view),
+                      authoritative: gatewayUi.addressAuthoritative,
+                    } : null,
                   });
                 },
                 style: inputStyle,
@@ -5833,7 +5840,15 @@ window.__ModuleLoader__.load({
                     type: 'url', 'aria-label': '网关地址', autoComplete: 'off',
                     value: state.baseURL ?? presetBaseURL,
                     placeholder: 'https://gateway.example', disabled: inputDisabled,
-                    onChange: (event) => setState((current) => ({ ...current, baseURL: event.target.value })), style: inputStyle,
+                    onChange: (event) => {
+                      const baseURL = event.target.value;
+                      setState((current) => !sameOnboardingLogin(current.view, state.view) ? current : {
+                        ...current, baseURL,
+                        keyTarget: current.keyTarget?.authoritative === false
+                          ? { ...current.keyTarget, baseURL: baseURL.trim() } : current.keyTarget,
+                      });
+                    },
+                    style: inputStyle,
                   }),
                   h('span', { style: muted }, '按网关提供的完整地址填写，包括所需的路径。'),
                 ),
@@ -6095,7 +6110,7 @@ window.__ModuleLoader__.load({
               : {}),
             ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
             ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
-            ...(editingCredential && !changedLogin && onboardingAddressPolicyChanged(current, view)
+            ...(editingCredential && !changedLogin && onboardingCredentialAddressChanged(current, view)
               ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
             ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
           };
@@ -6168,7 +6183,7 @@ window.__ModuleLoader__.load({
         if (!principal || !sameOnboardingLogin(state.view, currentView) || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
         const currentGateway = deriveGatewayUi(currentView.gatewayCredential);
         if (currentGateway.unknown || currentGateway.configured) return;
-        if (onboardingAddressPolicyChanged(state, currentView)) {
+        if (onboardingCredentialAddressChanged(state, currentView)) {
           setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
           return;
         }
@@ -6177,7 +6192,7 @@ window.__ModuleLoader__.load({
           setState((current) => ({ ...current, notice: '请输入个人访问凭证。' }));
           return;
         }
-        if (state.keyPrincipal !== principal || !beginCredentialWrite()) return;
+        if (state.keyPrincipal !== principal || state.keyTarget === null || !beginCredentialWrite()) return;
         savingRef.current = true;
         advanceViewEpoch(viewBarrier);
         const viewEpoch = viewBarrier.current.epoch;
@@ -6185,14 +6200,12 @@ window.__ModuleLoader__.load({
         let saved = false;
         setState((current) => ({ ...current, saving: true, notice: null }));
         try {
-          const gatewayUiForSave = deriveGatewayUi(state.view?.gatewayCredential, 'unconfigured');
-          const presetBaseURL = onboardingPresetBaseURL(state.view);
           const payload = {
             key: value,
             expectedPrincipal: state.keyPrincipal,
             expectedSessionBinding: currentView.sessionBinding,
             deviceLabel: state.deviceLabel.trim(),
-            baseURL: (state.keyPresetBaseURL ?? (gatewayUiForSave.addressAuthoritative ? presetBaseURL : state.baseURL ?? presetBaseURL)).trim(),
+            baseURL: state.keyTarget.baseURL,
           };
           const result = await putCredential(payload);
           let outcome = credentialSaveOutcome(result);
@@ -6200,19 +6213,19 @@ window.__ModuleLoader__.load({
           setCredentialWriteState(outcome === 'unknown' ? 'unknown' : 'idle');
           if (!isCurrent()) return;
           if (outcome === 'unknown') {
-            setState((current) => ({ ...current, saving: false, keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
+            setState((current) => ({ ...current, saving: false, keyValue: '', keyPrincipal: null, keyTarget: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
             return;
           }
           if (outcome === 'rejected') {
             const recovery = ONBOARDING_CREDENTIAL_RECOVERY.get(resultCode(result));
-            const presetNotice = state.keyPresetBaseURL ? recovery?.presetNotice : undefined;
+            const presetNotice = state.keyTarget.authoritative ? recovery?.presetNotice : undefined;
             if (recovery?.resetDraft) sessionRef.current.epoch += 1;
             setState((current) => ({
               ...current,
               saving: false,
               notice: recovery?.resetDraft ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : presetNotice ?? resultNotice(result),
               ...(recovery?.resetDraft ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
-              ...(presetNotice ? { keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, showKey: false } : {}),
+              ...(presetNotice ? { keyValue: '', keyPrincipal: null, keyTarget: null, showKey: false } : {}),
               ...(recovery?.showAdvanced ? { showAdvanced: true } : {}),
             }));
             return;
@@ -6229,7 +6242,7 @@ window.__ModuleLoader__.load({
             saving: false,
             keyValue: '',
             keyPrincipal: null,
-            keyPresetBaseURL: null,
+            keyTarget: null,
             showKey: false,
             view: nextView,
             step: 2,
@@ -6241,7 +6254,7 @@ window.__ModuleLoader__.load({
         } finally {
           savingRef.current = false;
           if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
-          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPrincipal: null, keyPresetBaseURL: null }) }));
+          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPrincipal: null, keyTarget: null }) }));
         }
         if (saved) void refreshModels();
       };
