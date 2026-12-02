@@ -1069,11 +1069,12 @@ test('quitting during enterprise setup waits for the installer and records only 
       markerAtQuit = existsSync(markerPath);
       quit();
     };
-    fx.answerNext(0);
     const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
     fx.handlers['before-quit'][0](event);
     await tick();
     assert.equal(event.prevented, true);
+    assert.equal(fx.messages.length, 0, 'an in-progress first run goes straight to the finishing page');
+    assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
     assert.equal(fx.log.includes('quit'), false, 'quitting waits for the installation already in progress');
     assert.equal(existsSync(markerPath), false, 'an unfinished installation is never recorded as successful');
 
@@ -1083,39 +1084,91 @@ test('quitting during enterprise setup waits for the installer and records only 
     assert.equal(markerAtQuit, succeeded);
     assert.equal(fx.log.at(-1), 'quit');
     assert.equal(fx.processes.length, 0, 'quit does not start a workspace after the installer');
+    const finalQuit = { prevented: false, preventDefault: () => { finalQuit.prevented = true; } };
+    fx.handlers['before-quit'][0](finalQuit);
+    assert.equal(finalQuit.prevented, false, 'the application can quit once the installer settles');
     if (succeeded) {
       assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：完成/);
       const next = world(t, { assets: fx.pkg.directory, markerPath });
       assert.equal((await next.shell.outcome).started, true);
       assert.equal(next.installs.length, 0, 'the next launch skips the completed first run');
+    } else {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /FIRST_RUN_FAILED/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 1, 'after a failure the next launch retries setup');
     }
   }
 });
 
-test('a stalled first run cannot keep the app open or record success after the quit deadline', async (t) => {
+test('repeated quit and relaunch preserve the first-run owner and reveal its finishing status', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const entered = Promise.withResolvers();
   const install = Promise.withResolvers();
+  let attempts = 0;
   const fx = world(t, {
+    electron: { tray: false },
+    installer: async () => {
+      attempts += 1;
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true, 'closing the last window on Linux requests quit without destroying it');
+  await tick();
+  const page = fx.views[0].webContents;
+  assert.deepEqual(page.fileLoads.at(-1).query, { platform: 'linux', state: 'finishing-setup' });
+  assert.equal(window.visible, true);
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false, 'the finishing window can be hidden');
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    assert.equal(event.prevented, true, 'repeated native quit cannot release the single-instance lock');
+  }
+  t.mock.timers.tick(15 * 60_000);
+  await tick();
+  assert.equal(fx.log.includes('quit'), false);
+  assert.equal(fx.messages.length, 0);
+  fx.handlers['second-instance'][0]();
+  assert.equal(window.visible, true, 'another launch restores the original window');
+  assert.equal(window.focused, true);
+  assert.equal(window.destroyed, false);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(page.fileLoads.filter(({ query }) => query.state === 'finishing-setup').length, 1);
+  assert.equal(attempts, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+  assert.equal(fx.log.filter((entry) => entry === 'quit').length, 1);
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), true);
+  assert.equal(fx.processes.length, 0);
+});
+
+test('activating the app from the macOS Dock restores the hidden finishing window', async (t) => {
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  const fx = world(t, {
+    electron: { platform: 'darwin' },
     installer: async () => {
       entered.resolve();
       return install.promise;
     },
   });
   await entered.promise;
-  fx.answerNext(0);
   fx.trays[0].menu.find((item) => item.label === '退出').click();
   await tick();
-  t.mock.timers.tick(4_999);
-  await tick();
-  assert.equal(fx.log.includes('quit'), false);
-  t.mock.timers.tick(1);
-  await tick();
-  assert.equal(fx.log.at(-1), 'quit');
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false);
+  fx.handlers.activate?.[0]();
+  assert.equal(window.visible, true);
+  assert.equal(fx.windows.length, 1);
+  assert.equal(fx.views[0].webContents.fileLoads.at(-1).query.state, 'finishing-setup');
   install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
-  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
-  assert.equal(fx.processes.length, 0);
 });
 
 for (const platform of ['darwin', 'win32']) {
