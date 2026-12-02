@@ -1,0 +1,686 @@
+/**
+ * Download site package tests (CORP-DSH-PLAN-026 §4.0).
+ *
+ * The package is unzipped at the root of the intranet download site, so these
+ * tests pin what makes that safe to do without looking: the tree is the site,
+ * every byte is the byte the lanes attached (never rebuilt, never renamed), the
+ * update manifests are read back by the shell's own parser, the checksum list
+ * covers every file, and nothing is written when anything is off.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { buildSitePackage, parseArguments, runCli, SitePackageError } from '../scripts/build-site-package.mjs';
+import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
+import { DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopReceiptName, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
+import { writeDesktopReceipts } from '../scripts/write-desktop-receipt.mjs';
+import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
+import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
+import { parseUpdateManifest, validateUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
+
+// Assembled at runtime and deliberately unlike a real token format: the public
+// source archive is scanned without the test-line exemption.
+const TOKEN = ['synthetic', 'site', 'token', 'value'].join('-');
+const REPO = 'corp-example/heluo-forge';
+const TAG = 'v1.2.3';
+const VERSION = '1.2.3';
+const API = 'https://api.github.test';
+const SCRIPT = fileURLToPath(new URL('../scripts/build-site-package.mjs', import.meta.url));
+const RELEASE_DATE = '2026-12-02T03:04:05.000Z';
+const PACKAGE_DIR = 'heluo-forge-employee-assets';
+const ARCHIVE = siteArchiveName(TAG);
+const sha512Of = (bytes) => createHash('sha512').update(bytes).digest('base64');
+
+function directory(t, prefix = 'forge-site-test-') {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+async function rejects(promise, code, pattern) {
+  await assert.rejects(promise, (error) => {
+    assert.ok(error instanceof SitePackageError, `expected SitePackageError, got ${error?.name}: ${error?.message}`);
+    assert.equal(error.code, code, `expected ${code}, got ${error.code}: ${error.message}`);
+    if (pattern instanceof RegExp) assert.match(error.message, pattern);
+    if (typeof pattern === 'function') assert.equal(pattern(error.message), true, 'the message assertion failed');
+    return true;
+  });
+}
+
+/**
+ * The assets of one release as the lanes leave them: the employee package as a
+ * real zip of one directory, the installers as bytes of a recognisable size.
+ */
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
+  const root = directory(t);
+  const name = (kind) => installerName(kind, { version: VERSION });
+  const enterprise = `heluo-forge-enterprise-${VERSION}-corp.1.tgz`;
+  const engineeringName = `heluo-forge-engineering-${VERSION}.tgz`;
+  // The tarball on the release is the one inside the package: same bytes, and the manifest says so.
+  const enterpriseBytes = Buffer.from('enterprise tarball bytes');
+  const engineeringBytes = Buffer.from('engineering tarball bytes');
+
+  const staging = join(root, 'pkg');
+  const content = join(staging, PACKAGE_DIR);
+  mkdirSync(join(content, 'enterprise-plugin'), { recursive: true });
+  // `packageCopy` puts other bytes inside the package; `digest` has the manifest declare another digest.
+  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
+  if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
+  writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages }, null, 2)}\n`);
+  writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
+  for (const [name, body] of Object.entries(extraEnterpriseFiles)) {
+    writeFileSync(join(content, 'enterprise-plugin', name), body);
+  }
+  if (engineering) {
+    mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
+    writeFileSync(join(content, 'engineering-plugin', engineeringName), engineeringBytes);
+  }
+  // `update` true: the configuration of a package that has a feed, in `channel`;
+  // an object: that configuration as written, for the cases the shell would refuse.
+  if (update) {
+    const configuration = { schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/heluo' };
+    // No channel key at all when the package leaves it to the default.
+    if (channel !== '') configuration.channel = channel;
+    writeFileSync(join(content, 'desktop-update.json'), `${JSON.stringify(update === true ? configuration : update, null, 2)}\n`);
+  }
+  const stagingDirectory = join(root, 'staging');
+  mkdirSync(stagingDirectory);
+  // The package as one directory, zipped whole: `zip` updates an archive in place, so the directory is copied aside first.
+  cpSync(content, join(stagingDirectory, PACKAGE_DIR), { recursive: true });
+  const employeeZip = join(root, EMPLOYEE_PACKAGE_ZIP);
+  zipDirectory({ staging: stagingDirectory, name: PACKAGE_DIR, archive: employeeZip });
+
+  const files = {
+    [EMPLOYEE_PACKAGE_ZIP]: readFileSync(employeeZip),
+    [enterprise]: enterpriseBytes,
+    [name('exe')]: Buffer.alloc(4000, 'E'),
+    [name('blockmap')]: Buffer.from('blockmap bytes'),
+    [name('dmg')]: Buffer.alloc(3000, 'D'),
+    [name('deb-amd64')]: Buffer.alloc(2000, 'A'),
+    [name('deb-arm64')]: Buffer.alloc(2500, 'R'),
+  };
+  if (winZip) files[name('win-zip')] = Buffer.alloc(1500, 'Z');
+  if (engineering) files[engineeringName] = engineeringBytes;
+  for (const kind of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), ...(winZip ? ['win-zip'] : [])]) {
+    const fileName = name(kind);
+    const bytes = files[fileName];
+    files[desktopReceiptName(fileName)] = Buffer.from(`${JSON.stringify({
+      schema: DESKTOP_RECEIPT_SCHEMA,
+      fileName,
+      sha256: sha256(bytes),
+      bytes: bytes.length,
+      clientSecretEmbedded: false,
+    }, null, 2)}\n`);
+  }
+  const dir = join(root, 'assets');
+  mkdirSync(dir);
+  for (const [fileName, bytes] of Object.entries(files)) writeFileSync(join(dir, fileName), bytes);
+  return { root, dir, files, name, enterprise, engineeringName };
+}
+
+/** The files of the produced zip, by path, directories left out. */
+function siteFilesOf(archive) {
+  const entries = readZipEntries(readFileSync(archive), { withContent: true }).filter((entry) => !entry.directory);
+  return new Map(entries.map((entry) => [entry.path, Buffer.from(entry.content)]));
+}
+
+test('arguments: a tag and a fresh output are required, the token is never a parameter', () => {
+  assert.deepEqual(parseArguments(['--tag', TAG, '--output', 'out', '--assets', 'assets', '--json']), {
+    tag: TAG,
+    output: 'out',
+    assetsDir: 'assets',
+    repo: undefined,
+    json: true,
+  });
+  assert.throws(() => parseArguments(['--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
+  assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--token', TOKEN]), (error) => {
+    assert.equal(error.code, 'BAD_ARGUMENT');
+    assert.equal(error.message.includes(TOKEN), false, 'the value after an unknown flag is never repeated back');
+    return true;
+  });
+});
+
+test('离线组装：解压即站点——安装包在更新源目录、其余资产在版本目录，清单由壳的解析器读回，摘要就是包里那份字节的', async (t) => {
+  const release = fakeRelease(t);
+  const output = join(release.root, 'site');
+  const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+  const site = siteFilesOf(join(output, ARCHIVE));
+
+  const feedFiles = INSTALLER_ROLES.map((kind) => `stable/${release.name(kind)}`);
+  const versionFiles = [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName, release.name('win-zip')].map((fileName) => `v${VERSION}/${fileName}`);
+  assert.deepEqual(
+    [...site.keys()].sort(),
+    ['SHA256SUMS', 'index.html', 'stable/latest-linux.json', 'stable/latest-mac.yml', 'stable/latest.yml', ...feedFiles, ...versionFiles].sort(),
+  );
+
+  // Every byte is the lane's byte: installers in the feed directory, the rest with their version.
+  for (const kind of INSTALLER_ROLES) assert.equal(Buffer.compare(site.get(`stable/${release.name(kind)}`), release.files[release.name(kind)]), 0, `${kind} is copied as it was`);
+  for (const fileName of [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName, release.name('win-zip')]) {
+    assert.equal(Buffer.compare(site.get(`v${VERSION}/${fileName}`), release.files[fileName]), 0, `${fileName} is copied as it was`);
+  }
+
+  // The updater reads these: same names, same digests, same sizes as the files beside them.
+  const win = parseUpdateManifest(String(site.get('stable/latest.yml')), 'win32');
+  assert.equal(win.version, VERSION);
+  assert.equal(win.path, release.name('exe'));
+  assert.equal(win.sha512, sha512Of(release.files[release.name('exe')]));
+  assert.equal(win.size, release.files[release.name('exe')].length);
+  const mac = parseUpdateManifest(String(site.get('stable/latest-mac.yml')), 'darwin');
+  assert.equal(mac.path, release.name('dmg'));
+  assert.equal(mac.sha512, sha512Of(release.files[release.name('dmg')]));
+  assert.equal(mac.size, release.files[release.name('dmg')].length);
+  const linux = String(site.get('stable/latest-linux.json'));
+  for (const [arch, kind] of [['x64', 'deb-amd64'], ['arm64', 'deb-arm64']]) {
+    const parsed = parseUpdateManifest(linux, 'linux', arch);
+    assert.equal(parsed.path, release.name(kind));
+    assert.equal(parsed.sha512, sha512Of(release.files[release.name(kind)]));
+    assert.equal(parsed.size, release.files[release.name(kind)].length);
+  }
+
+  // The checksum list covers every other file of the package and verifies against them.
+  const sums = String(site.get('SHA256SUMS'))
+    .trim()
+    .split('\n')
+    .map((line) => line.split('  '));
+  assert.equal(sums.length, site.size - 1);
+  for (const [digest, path] of sums) {
+    assert.ok(site.has(path), `${path} is in the package`);
+    assert.equal(digest, sha256(site.get(path)), `${path} digest`);
+  }
+
+  // The page links to every file a person downloads, and to the checksum list.
+  const html = String(site.get('index.html'));
+  for (const path of [...feedFiles, ...versionFiles].filter((path) => !path.endsWith('.blockmap'))) assert.ok(html.includes(`href="${path}"`), `${path} is linked`);
+  assert.equal(html.includes('.blockmap'), false, 'the blockmap is the updater\'s, not a download for a person');
+  assert.ok(html.includes('href="SHA256SUMS"'));
+
+  assert.deepEqual(
+    { ...receipt, files: receipt.files.length },
+    {
+      schema: 'heluo-site-package/1',
+      tag: TAG,
+      version: VERSION,
+      channel: 'stable',
+      releaseId: null,
+      archive: { name: ARCHIVE, bytes: receipt.archive.bytes, sha256: receipt.archive.sha256 },
+      files: site.size,
+    },
+  );
+  assert.equal(receipt.archive.sha256, sha256(readFileSync(join(output, ARCHIVE))));
+  // The receipt beside the archive carries the digest a transfer can be checked against.
+  assert.equal(readFileSync(join(output, 'heluo-forge-site-v1.2.3.receipt.json'), 'utf8'), `${JSON.stringify(receipt, null, 2)}\n`);
+});
+
+test('员工包未配置更新：没有更新源目录，安装包仍在版本目录可供人工下载', async (t) => {
+  const release = fakeRelease(t, { update: false });
+  const output = join(release.root, 'site');
+  const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+  const site = siteFilesOf(join(output, ARCHIVE));
+  assert.equal(receipt.channel, null);
+  assert.equal([...site.keys()].some((path) => path.startsWith('stable/')), false);
+  for (const kind of INSTALLER_ROLES) assert.equal(site.has(`v${VERSION}/${release.name(kind)}`), true, `${kind} stays downloadable`);
+});
+
+test('通道目录取自员工包的更新配置，与壳对同一份配置的读法一致：写 beta 就落在 beta/，不写或只写空白按 stable，写得不合规即拒绝', async (t) => {
+  for (const [channel, expected] of [['beta', 'beta'], ['', 'stable'], ['   ', 'stable'], [' beta ', 'beta']]) {
+    const release = fakeRelease(t, { channel });
+    const output = join(release.root, 'site');
+    const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+    // The shell's own validator decides which directory a terminal asks; the feed must be where it looks.
+    const configuration = JSON.parse(readFileSync(join(release.root, 'pkg', PACKAGE_DIR, 'desktop-update.json'), 'utf8'));
+    assert.equal(validateUpdateConfig(configuration, { allowInsecureHttp: true }).channel, expected);
+    assert.equal(receipt.channel, expected);
+    const site = siteFilesOf(join(output, ARCHIVE));
+    assert.deepEqual(
+      [...site.keys()].filter((path) => /^(?:beta|stable)\//u.test(path)).sort(),
+      ['latest-linux.json', 'latest-mac.yml', 'latest.yml', release.name('blockmap'), release.name('deb-amd64'), release.name('deb-arm64'), release.name('dmg'), release.name('exe')].map((path) => `${expected}/${path}`).sort(),
+    );
+    assert.match(site.get('index.html').toString(), new RegExp(`href="${expected}/`, 'u'));
+  }
+
+  for (const update of [
+    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: 'Release/../x' },
+    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: 'beta/other' },
+    { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', channel: '-beta' },
+    { schema: 'heluo-desktop-update/2', feedUrl: 'https://update.corp.example/heluo' },
+    { feedUrl: 'https://update.corp.example/heluo' },
+  ]) {
+    const wayward = fakeRelease(t, { update });
+    assert.throws(() => validateUpdateConfig(update), (error) => error?.code === 'UPDATE_CONFIG_INVALID');
+    await rejects(
+      buildSitePackage({ tag: TAG, assetsDir: wayward.dir, output: join(wayward.root, 'site'), releaseDate: RELEASE_DATE }),
+      'PACKAGE_INCOMPLETE',
+      /update configuration/u,
+    );
+  }
+
+  const signed = fakeRelease(t, {
+    update: { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/heluo', publicKey: 'ed25519-test-public-key' },
+  });
+  await rejects(
+    buildSitePackage({ tag: TAG, assetsDir: signed.dir, output: join(signed.root, 'site'), releaseDate: RELEASE_DATE }),
+    'UPDATE_SIGNATURE_UNSUPPORTED',
+    /\.sig/u,
+  );
+  assert.equal(existsSync(join(signed.root, 'site')), false);
+});
+
+test('Windows zip 与研发扩展包是可选项：缺了不装，也照常组装', async (t) => {
+  const release = fakeRelease(t, { engineering: false, winZip: false });
+  const output = join(release.root, 'site');
+  const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
+  const site = siteFilesOf(join(output, ARCHIVE));
+  assert.equal(site.has(`v${VERSION}/${release.name('win-zip')}`), false);
+  assert.equal(site.has(`v${VERSION}/${release.engineeringName}`), false);
+  assert.equal(receipt.files.length, site.size);
+  // The updater's files are all there all the same.
+  for (const kind of INSTALLER_ROLES) assert.equal(site.has(`stable/${release.name(kind)}`), true, kind);
+});
+
+test('离线组装的失败关闭：缺产物、输出已存在、包不对版、包不可读，都不写出任何东西', async (t) => {
+  const missing = [
+    [INSTALLER_ROLES[0], /setup-x64\.exe\b(?!\.blockmap)/u],
+    [INSTALLER_ROLES[1], /\.exe\.blockmap/u],
+    [INSTALLER_ROLES[2], /arm64\.dmg/u],
+    [INSTALLER_ROLES[4], /arm64\.deb/u],
+  ];
+  for (const [kind, pattern] of missing) {
+    const release = fakeRelease(t);
+    rmSync(join(release.dir, release.name(kind)));
+    const output = join(release.root, 'site');
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE }), 'ASSET_MISSING', pattern);
+    assert.equal(existsSync(output), false, `${kind}: nothing is written`);
+  }
+
+  // An output that already exists is never written into.
+  const exists = fakeRelease(t);
+  const output = join(exists.root, 'site');
+  mkdirSync(output);
+  writeFileSync(join(output, 'operator-file.txt'), 'keep');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: exists.dir, output, releaseDate: RELEASE_DATE }), 'OUTPUT_EXISTS', /already exists/u);
+  assert.deepEqual(readdirSync(output), ['operator-file.txt']);
+
+  // A package of another tag is consistent with itself and would otherwise ship the wrong version.
+  const other = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: 'v1.2.2', version: '1.2.2', packages: [] } });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: other.dir, output: join(other.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_TAG_MISMATCH', /v1\.2\.2/u);
+
+  // A package that embeds a client secret cannot be placed on an unauthenticated HTTP site.
+  const embedded = fakeRelease(t, {
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: true,
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: VERSION, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}.tgz`, sha256: '0'.repeat(64) }],
+    },
+  });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
+  assert.equal(existsSync(join(embedded.root, 'site')), false);
+
+  // Missing or non-boolean clientSecretEmbedded fails closed.
+  for (const flag of [undefined, 'false', 0]) {
+    const missingFlag = fakeRelease(t, {
+      engineering: false,
+      manifest: {
+        schema: 'heluo-employee-package/1',
+        tag: TAG,
+        version: VERSION,
+        ...(flag === undefined ? {} : { clientSecretEmbedded: flag }),
+        packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+      },
+    });
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: missingFlag.dir, output: join(missingFlag.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /boolean clientSecretEmbedded/u);
+    assert.equal(existsSync(join(missingFlag.root, 'site')), false);
+  }
+
+  // Client secret files inside enterprise-plugin/ are rejected even if manifest claims clientSecretEmbedded: false.
+  for (const secretFile of ['iam-client-secret.txt', 'client-secret.json']) {
+    const smuggled = fakeRelease(t, { extraEnterpriseFiles: { [secretFile]: 'secret-material' } });
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: smuggled.dir, output: join(smuggled.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /client secret files/u);
+    assert.equal(existsSync(join(smuggled.root, 'site')), false);
+  }
+
+  // Independent employee package has clientSecretEmbedded: false, while one desktop lane rebuilt with clientSecretEmbedded: true.
+  const desktopEmbedded = fakeRelease(t, {
+    engineering: false,
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: false,
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+    },
+  });
+  const dmgName = desktopEmbedded.name('dmg');
+  writeFileSync(join(desktopEmbedded.dir, desktopReceiptName(dmgName)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: dmgName,
+    sha256: sha256(desktopEmbedded.files[dmgName]),
+    bytes: desktopEmbedded.files[dmgName].length,
+    clientSecretEmbedded: true,
+  }));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: desktopEmbedded.dir, output: join(desktopEmbedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
+  assert.equal(existsSync(join(desktopEmbedded.root, 'site')), false);
+
+  // A desktop receipt whose digest does not match the installer on the release is rejected.
+  const staleReceipt = fakeRelease(t);
+  const exeName = staleReceipt.name('exe');
+  writeFileSync(join(staleReceipt.dir, desktopReceiptName(exeName)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: exeName,
+    sha256: 'f'.repeat(64),
+    bytes: staleReceipt.files[exeName].length,
+    clientSecretEmbedded: false,
+  }));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: staleReceipt.dir, output: join(staleReceipt.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISMATCH', /does not match/u);
+  assert.equal(existsSync(join(staleReceipt.root, 'site')), false);
+
+  // A package that declares no install unit names nothing this package can publish.
+  const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages: [] } });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: bare.dir, output: join(bare.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /enterprise/u);
+
+  // The employee package is not a zip.
+  const broken = fakeRelease(t);
+  writeFileSync(join(broken.dir, EMPLOYEE_PACKAGE_ZIP), 'not a zip');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: broken.dir, output: join(broken.root, 'site'), releaseDate: RELEASE_DATE }), 'ARCHIVE_INVALID', /zip/u);
+
+  // A declared tarball must be among the assets; one nobody declared must not slip in.
+  const declaredMissing = fakeRelease(t);
+  rmSync(join(declaredMissing.dir, declaredMissing.engineeringName));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: declaredMissing.dir, output: join(declaredMissing.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISSING', /engineering/u);
+  const undeclared = fakeRelease(t, { engineering: false });
+  writeFileSync(join(undeclared.dir, undeclared.engineeringName), 'engineering tarball bytes');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: undeclared.dir, output: join(undeclared.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_UNEXPECTED', /engineering/u);
+
+  // A tarball on the release with the declared name but other bytes: a rebuild of the same version, not the package's.
+  const rebuilt = fakeRelease(t);
+  writeFileSync(join(rebuilt.dir, rebuilt.enterprise), 'enterprise tarball rebuilt from the same version');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: rebuilt.dir, output: join(rebuilt.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISMATCH', /is not the tarball .* holds/u);
+
+  // A package that disagrees with itself: the copy inside is not what its manifest's digest describes.
+  const tampered = fakeRelease(t, { packageCopy: Buffer.from('another build of the enterprise tarball') });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: tampered.dir, output: join(tampered.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /digest describes/u);
+
+  // A manifest without a usable digest of its tarball.
+  const vague = fakeRelease(t, { digest: 'not-a-digest' });
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: vague.dir, output: join(vague.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /SHA-256/u);
+
+  // The assets directory is not there.
+  const nowhere = fakeRelease(t);
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: join(nowhere.root, 'nope'), output: join(nowhere.root, 'site') }), 'ASSETS_INVALID', /assets/u);
+
+  for (const tag of ['1.2.3', 'v1.2.3-corp.1', 'main']) {
+    const release = fakeRelease(t);
+    await rejects(buildSitePackage({ tag, assetsDir: release.dir, output: join(release.root, 'site'), releaseDate: RELEASE_DATE }), 'TAG_INVALID', /tag/u);
+    assert.equal(existsSync(join(release.root, 'site')), false);
+  }
+});
+
+test('打包失败时不留半成品：输出目录与临时目录都不出现', async (t) => {
+  const release = fakeRelease(t);
+  const output = join(release.root, 'site');
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE, zipCommand: join(release.root, 'missing', 'zip') }), 'ARCHIVE_FAILED', /zip/u);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(readdirSync(release.root).filter((name) => name.startsWith('.')), [], 'the scratch directory beside the output is removed');
+});
+
+/** An in-memory GitHub: the small REST surface the site builder uses. Every request is recorded. */
+function fakeGitHub({ releases = [], faults = {} } = {}) {
+  const calls = [];
+  const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+  const fetchImpl = async (url, init = {}) => {
+    const parsed = new URL(url);
+    calls.push({ path: parsed.pathname, authorization: init.headers?.authorization, accept: init.headers?.accept });
+    if (faults.lookup !== undefined) return json(faults.lookup, { message: `Forbidden for ${TOKEN}` });
+    if (/\/releases$/u.test(parsed.pathname)) return json(200, releases);
+    const asset = /\/releases\/assets\/(\d+)$/u.exec(parsed.pathname);
+    if (asset !== null) {
+      const found = releases.flatMap((release) => release.assets).find((item) => item.id === Number(asset[1]));
+      if (found === undefined) return json(404, { message: 'Not Found' });
+      return new Response(faults.body?.(found) ?? found.bytes, { status: 200 });
+    }
+    return json(404, { message: 'Not Found' });
+  };
+  return { calls, fetchImpl };
+}
+
+/** The draft as GitHub lists it: every asset with the id, size and API URL of a real listing. */
+function draftOf(release, { draft = true, drop = [], extraAssets = [] } = {}) {
+  let id = 100;
+  const assets = Object.entries(release.files)
+    .filter(([name]) => !drop.includes(name))
+    .map(([name, bytes]) => {
+      id += 1;
+      return { id, name, size: bytes.length, url: `${API}/repos/${REPO}/releases/assets/${id}`, bytes };
+    });
+  return { id: 7, tag_name: TAG, draft, assets: [...assets, ...extraAssets] };
+}
+
+test('从草稿 Release 取件：每个产物按名字取、按 Release 报告的大小核对，回执带 Release id，令牌只发给 API', async (t) => {
+  const release = fakeRelease(t);
+  // The site archive of an earlier run of this tag, and something an operator put there, are not inputs.
+  const stale = [
+    { id: 1, name: ARCHIVE, size: 3, url: `${API}/repos/${REPO}/releases/assets/1`, bytes: Buffer.from('old') },
+    { id: 2, name: 'operator-notes.txt', size: 1, url: `${API}/x`, bytes: Buffer.from('x') },
+  ];
+  const github = fakeGitHub({ releases: [draftOf(release, { extraAssets: stale })] });
+  const output = join(release.root, 'site');
+  const receipt = await buildSitePackage({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, fetchImpl: github.fetchImpl, output, releaseDate: RELEASE_DATE });
+
+  assert.equal(receipt.releaseId, 7);
+  const site = siteFilesOf(join(output, ARCHIVE));
+  assert.equal(site.has(ARCHIVE), false);
+  assert.equal(site.has('operator-notes.txt'), false);
+  const installed = [...site.values()];
+  for (const [fileName, bytes] of Object.entries(release.files)) {
+    if (fileName.endsWith('.receipt.json')) continue;
+    assert.equal(installed.some((content) => Buffer.compare(content, bytes) === 0), true, `${fileName} came from the draft`);
+  }
+  assert.equal(github.calls.length, 1 + Object.keys(release.files).length, 'one lookup, then one download per asset');
+  for (const call of github.calls) {
+    assert.equal(call.authorization, `Bearer ${TOKEN}`);
+    assert.equal(call.path.startsWith(`/repos/${REPO}/releases`), true);
+  }
+  assert.equal(JSON.stringify(receipt).includes(TOKEN), false);
+});
+
+test('站点包解压后人人可读：下载时落盘的 0600 与部署机的 umask 都不带进包，文件 0644、目录 0755，nginx 的工作进程读得到', async (t) => {
+  const assertModes = (archive) => {
+    const entries = readZipEntries(readFileSync(archive));
+    assert.ok(entries.length > 10, 'the archive lists the site');
+    assert.ok(entries.some((entry) => entry.directory), 'the archive lists directories');
+    for (const entry of entries) {
+      assert.equal(entry.mode, entry.directory ? '0755' : '0644', `${entry.path} would unzip as ${entry.mode}`);
+    }
+  };
+
+  // From the draft: every download lands as 0600.
+  const release = fakeRelease(t);
+  const github = fakeGitHub({ releases: [draftOf(release)] });
+  const output = join(release.root, 'site');
+  await buildSitePackage({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, fetchImpl: github.fetchImpl, output, releaseDate: RELEASE_DATE });
+  assertModes(join(output, ARCHIVE));
+
+  // From a directory, under a umask that strips group and other from everything new.
+  const local = fakeRelease(t);
+  const cramped = spawnSync('sh', ['-c', 'umask 077 && exec "$0" "$@"', process.execPath, SCRIPT, '--tag', TAG, '--output', join(local.root, 'site'), '--assets', local.dir], { encoding: 'utf8' });
+  assert.equal(cramped.status, 0, cramped.stderr);
+  assertModes(join(local.root, 'site', ARCHIVE));
+});
+
+test('草稿 Release 的失败关闭：没有 Release、已发布、令牌缺失、缺产物、下载大小不符、查询失败', async (t) => {
+  const build = (release, github, overrides = {}) =>
+    buildSitePackage({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, fetchImpl: github.fetchImpl, output: join(release.root, 'site'), releaseDate: RELEASE_DATE, ...overrides });
+
+  const absent = fakeRelease(t);
+  await rejects(build(absent, fakeGitHub({ releases: [] })), 'RELEASE_MISSING', /no Release/u);
+
+  const published = fakeRelease(t);
+  await rejects(build(published, fakeGitHub({ releases: [draftOf(published, { draft: false })] })), 'RELEASE_PUBLISHED', /published/u);
+
+  const tokenless = fakeRelease(t);
+  await rejects(build(tokenless, fakeGitHub({ releases: [draftOf(tokenless)] }), { token: '' }), 'TOKEN_MISSING', /GH_TOKEN/u);
+
+  const dropped = fakeRelease(t);
+  await rejects(build(dropped, fakeGitHub({ releases: [draftOf(dropped, { drop: [dropped.name('blockmap')] })] })), 'ASSET_MISSING', /blockmap/u);
+
+  // The download returned other bytes than the Release reports: whatever it was, it is not the attached asset.
+  const truncated = fakeRelease(t);
+  await rejects(
+    build(truncated, fakeGitHub({ releases: [draftOf(truncated)], faults: { body: (asset) => asset.bytes.subarray(0, asset.bytes.length - 1) } })),
+    'ASSET_DOWNLOAD_MISMATCH',
+    /bytes/u,
+  );
+  assert.equal(existsSync(join(truncated.root, 'site')), false);
+
+  // A failed lookup reports the class and the status only: the API's message can echo the token.
+  const forbidden = fakeRelease(t);
+  await rejects(build(forbidden, fakeGitHub({ releases: [draftOf(forbidden)], faults: { lookup: 403 } })), 'RELEASE_LOOKUP_FAILED', (message) => message.includes(TOKEN) === false && /HTTP 403/u.test(message));
+
+  const unreachable = fakeRelease(t);
+  await rejects(
+    build(unreachable, { fetchImpl: async () => { throw new Error(`socket hang up ${TOKEN}`); } }),
+    'GITHUB_UNREACHABLE',
+    (message) => message.includes(TOKEN) === false,
+  );
+});
+
+test('CLI：--json 把回执写到标准输出；失败时退出码为 1、原因在标准错误、不写盘', async (t) => {
+  const release = fakeRelease(t);
+  let stdout = '';
+  const receipt = await runCli({ argv: ['--tag', TAG, '--output', join(release.root, 'cli'), '--assets', release.dir, '--json'], stdout: { write: (text) => (stdout += text) }, env: {} });
+  assert.equal(stdout, `${JSON.stringify(receipt, null, 2)}\n`);
+  assert.equal(receipt.tag, TAG);
+
+  const failed = spawnSync(process.execPath, [SCRIPT, '--tag', TAG, '--output', join(release.root, 'cli-2'), '--assets', join(release.root, 'nope')], { encoding: 'utf8' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /^ASSETS_INVALID: /mu);
+  assert.equal(existsSync(join(release.root, 'cli-2')), false);
+});
+
+/** Kept pure so the mutations below prove each agreement fails on its own. */
+function siteJobProblems(workflow) {
+  const problems = [];
+  const jobBlock = (text, jobId) => {
+    const start = text.indexOf(`\n  ${jobId}:\n`);
+    if (start === -1) return '';
+    const rest = text.slice(start + 1);
+    const next = rest.slice(1).search(/\n  [a-zA-Z0-9_-]+:\n/u);
+    return next === -1 ? rest : rest.slice(0, next + 1);
+  };
+  const windows = jobBlock(workflow, 'desktop-windows');
+  const blockmapMove = /mv "\$RUNNER_TEMP\/dist\/"heluo-forge-enterprise-\*-setup-\*\.exe\.blockmap "\$RUNNER_TEMP\/upload\/"/u;
+  if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
+  for (const lane of ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64']) {
+    const block = jobBlock(workflow, lane);
+    if (!/node scripts\/write-desktop-receipt\.mjs/u.test(block)) problems.push(`${lane} must write per-artifact credential receipts before uploading`);
+  }
+  const site = jobBlock(workflow, 'site');
+  if (site === '') problems.push('missing job site');
+  const lanes = 'needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]';
+  if (!site.includes(`    ${lanes}`)) problems.push(`site ${lanes}`);
+  if (!/^ {4}environment: release-bundle$/mu.test(site)) problems.push('site environment: release-bundle');
+  if (!/persist-credentials: false/u.test(site)) problems.push('site checkout must set persist-credentials: false');
+  const build = /node scripts\/build-site-package\.mjs \\\n {12}--tag "\$GITHUB_REF_NAME" \\\n {12}--repo "\$GITHUB_REPOSITORY" \\\n {12}--output "\$RUNNER_TEMP\/site" \\\n {12}--json > "\$RUNNER_TEMP\/site-package\.json"/u;
+  if (!build.test(site)) problems.push('site must build the package from the tag, the repository and a fresh output, writing the receipt to a file');
+  if (!/release_id=\$\{releaseId\}/u.test(site)) problems.push('site must pass the Release the assets were read from to the upload step');
+  if (!/--expect-release-id "\$RELEASE_ID"/u.test(site)) problems.push('site must upload bound to that Release');
+  for (const suffix of ['zip', 'receipt.json']) {
+    const move = new RegExp(`mv "\\$RUNNER_TEMP\\/site\\/heluo-forge-site-\\$GITHUB_REF_NAME\\.${suffix.replace('.', '\\.')}" "\\$RUNNER_TEMP\\/upload\\/"`, 'u');
+    if (!move.test(site)) problems.push(`site must move the ${suffix} to the upload directory: the archive alone leaves the draft without the receipt the deployment checks it against`);
+  }
+  const secretRefs = [...site.matchAll(/\$\{\{ (?:secrets|github)\.([A-Za-z_]+) \}\}/gu)].map((match) => match[1]);
+  if (secretRefs.join(',') !== 'token,token') problems.push(`site may map the runner token twice and nothing else, got ${secretRefs.join(',') || 'nothing'}`);
+  if (/secrets\.HELUO_DESKTOP_UPDATE/u.test(site)) problems.push('site must take the channel from the package, never from a secret');
+  return problems;
+}
+
+test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 lane、按 Release id 绑定上传、不读配置 Secret（含变异证明）', () => {
+  const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
+  assert.deepEqual(siteJobProblems(workflow), []);
+
+  const dropLast = (text, needle) => {
+    const at = text.lastIndexOf(needle);
+    return text.slice(0, at) + text.slice(at + needle.length);
+  };
+  const mutations = [
+    ['Windows 不传 blockmap', workflow.replace('.exe.blockmap "$RUNNER_TEMP/upload/"', '.exe.unneeded "$RUNNER_TEMP/upload/"'), /blockmap/u],
+    ['少等一个 lane', workflow.replace('needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]', 'needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64]'), /needs/u],
+    // `--expect-release-id` 出现两处（plugin 作业也用）：只去掉 site 作业里的那一处。
+    ['上传不绑定 Release', dropLast(workflow, ' \\\n            --expect-release-id "$RELEASE_ID"'), /bound/u],
+    ['site 读配置 Secret', workflow.replace('      - name: Build the download site package\n', '      - name: Build the download site package\n        env:\n          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}\n'), /token|secret/u],
+    ['不把 Release id 交给下一步', dropLast(workflow, 'release_id=${releaseId}'), /Release the assets/u],
+    ['只上传站点包、不上传回执', dropLast(workflow, '          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.receipt.json" "$RUNNER_TEMP/upload/"\n'), /receipt\.json/u],
+  ];
+  for (const [label, mutated, pattern] of mutations) {
+    assert.notEqual(mutated, workflow, `${label}: the mutation must land somewhere`);
+    const problems = siteJobProblems(mutated);
+    assert.ok(problems.some((problem) => pattern.test(problem)), `${label}: ${problems.join('; ') || 'no problem reported'}`);
+  }
+});
+
+test('nginx 示例对三份更新清单都不缓存：清单位置的正则认得每个平台、每个通道的清单名，不认安装包', () => {
+  const conf = readFileSync(join(import.meta.dirname, '..', 'deploy', 'clients', 'download-site.nginx.conf'), 'utf8');
+  const location = /location ~\* (\/latest\S*) \{/u.exec(conf);
+  assert.ok(location !== null, 'the example keeps one location for the update manifests');
+  const pattern = new RegExp(location[1], 'u');
+  for (const channel of ['stable', 'beta']) {
+    for (const platform of ['win32', 'darwin', 'linux']) {
+      // 2026-12-02 本机 nginx 实测抓到的缺陷：正则漏了 Windows 的 latest.yml，它落到默认位置、带不上 no-cache。
+      assert.equal(pattern.test(`${channel}/${manifestNameFor(platform)}`), true, `${channel}/${manifestNameFor(platform)} must be the manifest location`);
+    }
+    for (const kind of INSTALLER_ROLES) {
+      assert.equal(pattern.test(`${channel}/${installerName(kind, { version: VERSION })}`), false, `${installerName(kind, { version: VERSION })} is not a manifest`);
+    }
+  }
+  const block = conf.slice(location.index, conf.indexOf('}', location.index));
+  assert.match(block, /add_header Cache-Control "no-cache" always;/u);
+
+  const employeeLocation = /location ~\* (\/heluo-forge-employee-assets\\\.zip\$) \{([^}]*)\}/u.exec(conf);
+  assert.ok(employeeLocation !== null, 'the example matches EMPLOYEE_PACKAGE_ZIP explicitly');
+  assert.equal(new RegExp(employeeLocation[1], 'u').test(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), true);
+  assert.match(employeeLocation[2], /\bdeny all;/u);
+  assert.doesNotMatch(conf, /Cache-Control\s+"public/u);
+  assert.match(conf, /add_header Cache-Control "private, no-store" always;/u);
+  assert.match(conf, /^\s{4}deny all;$/mu);
+  assert.match(conf, /^\s{4}listen 443 ssl;$/mu);
+  assert.match(conf, /^\s{4}ssl_certificate\s+/mu);
+});
+
+test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest and refuses missing boolean', (t) => {
+  const root = directory(t);
+  const manifestPath = join(root, EMPLOYEE_MANIFEST_FILE);
+  const uploadDir = join(root, 'upload');
+  mkdirSync(uploadDir);
+  const dmgBytes = Buffer.from('dmg-payload');
+  const dmgName = installerName('dmg', { version: VERSION });
+  writeFileSync(join(uploadDir, dmgName), dmgBytes);
+  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false }));
+
+  const receipts = writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir });
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].fileName, dmgName);
+  assert.equal(receipts[0].sha256, sha256(dmgBytes));
+  assert.equal(receipts[0].bytes, dmgBytes.length);
+  assert.equal(receipts[0].clientSecretEmbedded, false);
+
+  writeFileSync(manifestPath, JSON.stringify({}));
+  assert.throws(() => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir }), (err) => err?.code === 'PACKAGE_INCOMPLETE');
+
+  // Direct CLI invocation must resolve entry path via pathToFileURL (not naive file:// concatenation).
+  rmSync(join(uploadDir, desktopReceiptName(dmgName)));
+  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false }));
+  const cliScript = fileURLToPath(new URL('../scripts/write-desktop-receipt.mjs', import.meta.url));
+  const cli = spawnSync(process.execPath, [cliScript, '--employee-manifest', manifestPath, '--upload-dir', uploadDir], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  const written = JSON.parse(readFileSync(join(uploadDir, desktopReceiptName(dmgName)), 'utf8'));
+  assert.equal(written.sha256, sha256(dmgBytes));
+  assert.equal(written.clientSecretEmbedded, false);
+});

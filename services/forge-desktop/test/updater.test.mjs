@@ -126,6 +126,10 @@ test('parseUpdateManifest parses win32/darwin YAML and linux JSON and rejects un
   );
 
   assert.throws(() => parseUpdateManifest(JSON.stringify({ version: '0.2.1', path: 'app.deb' }), 'linux'), (e) => e.code === 'UPDATE_MANIFEST_INVALID');
+  // 合法 JSON 但不是清单对象（null、数组、字符串、数字）：按本工具的错误码拒绝，不以库的 TypeError 冒出来。
+  for (const text of ['null', '[]', '"0.2.1"', '42', '{}']) {
+    assert.throws(() => parseUpdateManifest(text, 'linux'), (e) => e.code === 'UPDATE_MANIFEST_INVALID', text);
+  }
   const linuxJson = JSON.stringify({
     version: '0.2.1',
     path: 'heluo-forge-enterprise-0.2.1-amd64.deb',
@@ -135,6 +139,56 @@ test('parseUpdateManifest parses win32/darwin YAML and linux JSON and rejects un
   const parsedLinux = parseUpdateManifest(linuxJson, 'linux');
   assert.equal(parsedLinux.forceUpdate, true);
   assert.equal(parsedLinux.path, 'heluo-forge-enterprise-0.2.1-amd64.deb');
+});
+
+test('latest-linux.json 按本机架构选 deb：amd64 与 arm64 各取所需，缺本机架构的条目就拒绝，而不是装上另一种架构', async (t) => {
+  const perArch = JSON.stringify({
+    version: '0.5.0',
+    files: {
+      amd64: { path: 'heluo-forge-enterprise-0.5.0-amd64.deb', sha512: 'aaa==', size: 111 },
+      arm64: { path: 'heluo-forge-enterprise-0.5.0-arm64.deb', sha512: 'bbb==', size: 222 },
+    },
+  });
+  const expected = (arch, sha512, size) => ({
+    version: '0.5.0',
+    path: `heluo-forge-enterprise-0.5.0-${arch}.deb`,
+    sha512,
+    size,
+    forceUpdate: false,
+    minSupportedVersion: null,
+  });
+  assert.deepEqual(parseUpdateManifest(perArch, 'linux', 'x64'), expected('amd64', 'aaa==', 111));
+  assert.deepEqual(parseUpdateManifest(perArch, 'linux', 'arm64'), expected('arm64', 'bbb==', 222));
+
+  // 没有本机架构的条目：整份清单无效，不回落到另一种架构；条目残缺同样无效。
+  const invalid = [
+    { version: '0.5.0', files: { arm64: { path: 'x-arm64.deb', sha512: 'bbb==', size: 2 } } },
+    { version: '0.5.0', files: { amd64: { path: 'x-amd64.deb' } } },
+    { version: '0.5.0', files: { amd64: { sha512: 'aaa==', size: 1 } } },
+    { version: '0.5.0', files: { amd64: { path: '../x-amd64.deb', sha512: 'aaa==', size: 1 } } },
+    { version: '0.5.0', files: [] },
+    { version: '0.5.0', files: null },
+    { version: '0.5.0', files: 'amd64' },
+  ];
+  for (const manifest of invalid) {
+    assert.throws(() => parseUpdateManifest(JSON.stringify(manifest), 'linux', 'x64'), (e) => e.code === 'UPDATE_MANIFEST_INVALID', JSON.stringify(manifest));
+  }
+  // 旧的平铺格式（不分架构）照常可读。
+  assert.equal(parseUpdateManifest(JSON.stringify({ version: '0.5.0', path: 'x-amd64.deb', sha512: 'ccc==' }), 'linux', 'arm64').path, 'x-amd64.deb');
+
+  // 状态机把本机架构的条目变成下载地址：arm64 机器拿到的是 arm64 的 deb。
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'linux',
+    arch: 'arm64',
+    feedUrl: 'http://update.corp.example/desktop',
+    cacheDir: join(tempDir(t), 'cache'),
+    fetchText: async () => perArch,
+  });
+  const state = await updater.checkForUpdates();
+  assert.equal(state.status, 'available');
+  assert.equal(state.available.path, 'heluo-forge-enterprise-0.5.0-arm64.deb');
+  assert.equal(state.available.downloadUrl, 'http://update.corp.example/desktop/stable/heluo-forge-enterprise-0.5.0-arm64.deb');
 });
 
 test('planBlockmapDownload and createUpdater reconstruct new installer via HTTP Range and verify SHA-512', async (t) => {

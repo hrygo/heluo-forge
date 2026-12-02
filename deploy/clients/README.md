@@ -24,6 +24,8 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 待构建、未实机验证 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
+| 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
+| 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；已过 nginx 1.28.0 的 `nginx -t` 与本机实测，未在目标 nginx 上验证 |
 
 ## Windows NSIS 静默安装与升级参数
 
@@ -52,10 +54,48 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 > 注：解压耗时取决于解压工具与终端的实时扫描，Windows 上尚未实测；zip 的构建步骤已接入 `release-bundle`，产物尚未产出。
 
+## 内网下载站
+
+统一构建的 `site` 作业在其余作业全部完成后运行，把该 tag 草稿 Release 上的产物组成一个站点包 `heluo-forge-site-<tag>.zip`，与回执 `heluo-forge-site-<tag>.receipt.json` 一起挂回同一草稿。站点包的根目录就是站点：解压到下载站根目录后，每个路径都是桌面应用更新器与浏览器请求的位置。
+
+| 路径 | 内容 | 谁用 |
+|---|---|---|
+| `<通道>/latest.yml`、`latest-mac.yml`、`latest-linux.json` | 更新清单：版本、安装包文件名、SHA-512 与大小；Linux 清单按 `amd64` 与 `arm64` 分列 | 桌面应用启动时 |
+| `<通道>/<安装包>` 及 `.exe.blockmap` | 清单指向的安装包，与 Windows 差分更新用的块映射 | 桌面应用下载更新 |
+| `v<版本>/` | 员工包、企业底座与研发扩展的 tgz、Windows zip | 人工下载；只装插件的终端 |
+| `index.html` | 下载页，列出本版本可供人工下载的文件 | 员工 |
+| `SHA256SUMS` | 包内全部文件的校验清单 | 部署与下载的人 |
+
+通道目录名取自员工包的更新配置（缺省 `stable`）。员工包没有配置更新源时就没有通道目录，安装包放进 `v<版本>/` 供人工下载。安装包只存一份：更新器只能从通道目录按纯文件名取安装包，所以有通道时它们不在版本目录再放一遍，站点包因此约 1.4 GB，在 Release 单个资产 2 GiB 的上限之内。
+
+更新清单由站点包构建脚本对草稿 Release 上的最终文件算出 SHA-512 后写出；`.blockmap` 由 electron-builder 随 NSIS 安装包产出，Windows 作业随安装包一起上传，缺失即失败。
+
+### 部署与发布（未实机验证）
+
+示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 监听 `443 ssl`（与桌面壳默认的 `https://` `feedUrl` 一致）且默认全站 `deny all;`（403）。部署前替换 `server_name`、`root`、`ssl_certificate` / `ssl_certificate_key` 占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`（若构建时在 `desktop-update.json` 内置了 `http://` 协议的 `feedUrl`，站点配置须同步增加 `listen 80;` 匹配该协议，不可只监听 443）。
+
+1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
+2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
+3. 验证：按员工包 `desktop-update.json` 内置的实际 `feedUrl` 协议与地址验证——`curl -I <feedUrl>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时从内置 `feedUrl` 发现新版本。
+
+发布新版本（或同 tag 重建）重复以上步骤：新目录校验通过后再切换软链，保留旧目录供回退，避免校验完成前暴露半成品或覆盖在服目录。
+
+回退：把站点根目录软链切回上一份已校验的目录 `ln -sfn /srv/heluo-releases/<旧目录> /srv/heluo-download`，`<通道>/` 即原子切回上一版的清单与安装包。站点包随草稿 Release 保留（最近 5 个草稿），更早的版本自行留档。
+
+### 已知边界
+
+- 更新源协议与真实性边界：示例配置默认使用客户端信任的 HTTPS（`443 ssl`），与桌面壳默认的 `https://` `feedUrl` 一致；若按 2026-12-02 项目负责人裁决在构建时显式配置内网 `http://` 更新源（`allowInsecureHttp: true`），站点配置须同步增加 `listen 80;` 与随包 `feedUrl` 协议一致，且未验签时能改写下载站或同网段流量的人可推送任意安装包，下载站须限制写权限、网段须受控（或启用 `publicKey` 验签，此时 `build-site-package.mjs` 需先支持 `.sig` 产出）。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
+- 员工包与站点访问控制边界：按 `scripts/build-employee-package.mjs` 的 `employee-manifest.json`，当 `clientSecretEmbedded: true` 时员工包（及随包嵌入 `enterprise-assets/` 的桌面安装包）包含首启入库的客户端密钥文件；当 `clientSecretEmbedded: false` 时仅携带非秘密配置（密钥由终端管理员预置，见下文「IAM 安装准入」）。`scripts/build-site-package.mjs` 检测到 `clientSecretEmbedded: true` 时会以 `CLIENT_SECRET_EMBEDDED` 拒绝组装无鉴权静态站点包；`download-site.nginx.conf` 对 `heluo-forge-employee-assets.zip` 默认 `deny all;` 拒绝匿名 HTTP 下载（管理员取用或员工包分发须改走受鉴权 HTTPS 路径），其余路径也应在生产部署时启用网段限制 / 身份鉴权。
+- 站点构建不支持带公钥的更新配置：`scripts/build-site-package.mjs` 不产出 `.sig` 清单签名，若员工包的 `desktop-update.json` 配置了 `publicKey` 会以 `UPDATE_SIGNATURE_UNSUPPORTED` 拒绝组装（防止客户端因取不到 `.sig` 而无法检查更新）。
+- 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
+- 运行旧版壳（Linux 清单按架构分列之前）且已配置更新源的 Linux 桌面应用读不了新的 `latest-linux.json`，以 `UPDATE_MANIFEST_INVALID` 拒绝、不安装任何包，需要手动安装一次；清单不提供指向单一架构的顶层回退，那会让另一架构的旧客户端去装错的包。此前发出的员工包不带更新配置（`v0.1.24` 草稿已核对），当前没有受影响的客户端。
+- nginx 配置是代拟示例：已对 nginx 1.28.0 做过 `nginx -t` 与本机实测（语法、三份清单不缓存、只读、Range 请求、安装包按附件下载），目标 nginx 的版本与发行版差异、企业内网上的实际表现未验证。
+- 站点根目录的路径里可以有符号链接，配置没有启用 `disable_symlinks`（它连根目录路径上的链接也拒绝）；站点根目录的写权限因此由部署的人掌握。
+
 ## 边界
 
 - 全平台桌面客户端共用自有 Electron 壳（`services/forge-desktop/`），仅加载本机 `dsh --profile web`（仅监听 `127.0.0.1`），不修改或重编译上游 `apps/desktop`；桌面壳仅消费随包内嵌或同目录自动探测到的 `enterprise-assets/`。
-- 自有壳不签名、不公证、不建自动更新 feed；SmartScreen 与 Gatekeeper 未签名首开路径按目标环境实测记录。
+- 自有壳不签名、不公证；应用内更新走内网静态更新源（见「内网下载站」），更新清单不验签。SmartScreen 与 Gatekeeper 未签名首开路径按目标环境实测记录。
 - 两端凭据与执行隔离须实机验证，配置文本不能证明隔离有效。
 
 ## IAM 安装准入
