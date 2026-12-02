@@ -72,11 +72,11 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ### 部署与发布（未实机验证）
 
-示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 监听 `443 ssl`（客户端信任的 HTTPS）且默认全站 `deny all;`（403）。部署前替换 `server_name`、`root`、`ssl_certificate` / `ssl_certificate_key` 占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`。
+示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 监听 `443 ssl`（与桌面壳默认的 `https://` `feedUrl` 一致）且默认全站 `deny all;`（403）。部署前替换 `server_name`、`root`、`ssl_certificate` / `ssl_certificate_key` 占位，并在 `deny all;` 之前显式添加授权内网网段的 `allow <内网CIDR>;` 后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`（若构建时在 `desktop-update.json` 内置了 `http://` 协议的 `feedUrl`，站点配置须同步增加 `listen 80;` 匹配该协议，不可只监听 443）。
 
 1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
 2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
-3. 验证：浏览器打开 `https://<域名>/`；`curl -I https://<域名>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时发现新版本。
+3. 验证：按员工包 `desktop-update.json` 内置的实际 `feedUrl` 协议与地址验证——`curl -I <feedUrl>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时从内置 `feedUrl` 发现新版本。
 
 发布新版本（或同 tag 重建）重复以上步骤：新目录校验通过后再切换软链，保留旧目录供回退，避免校验完成前暴露半成品或覆盖在服目录。
 
@@ -84,7 +84,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ### 已知边界
 
-- 更新源走 HTTP 且不验签，是 2026-12-02 项目负责人的裁决：能改写下载站或同网段流量的人可以向所有检查更新的员工电脑推送任意安装包，下载站须限制写权限，网段须受控。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
+- 更新源协议与真实性边界：示例配置默认使用客户端信任的 HTTPS（`443 ssl`），与桌面壳默认的 `https://` `feedUrl` 一致；若按 2026-12-02 项目负责人裁决在构建时显式配置内网 `http://` 更新源（`allowInsecureHttp: true`），站点配置须同步增加 `listen 80;` 与随包 `feedUrl` 协议一致，且未验签时能改写下载站或同网段流量的人可推送任意安装包，下载站须限制写权限、网段须受控（或启用 `publicKey` 验签，此时 `build-site-package.mjs` 需先支持 `.sig` 产出）。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
 - 员工包与站点访问控制边界：按 `scripts/build-employee-package.mjs` 的 `employee-manifest.json`，当 `clientSecretEmbedded: true` 时员工包（及随包嵌入 `enterprise-assets/` 的桌面安装包）包含首启入库的客户端密钥文件；当 `clientSecretEmbedded: false` 时仅携带非秘密配置（密钥由终端管理员预置，见下文「IAM 安装准入」）。`scripts/build-site-package.mjs` 检测到 `clientSecretEmbedded: true` 时会以 `CLIENT_SECRET_EMBEDDED` 拒绝组装无鉴权静态站点包；`download-site.nginx.conf` 对 `heluo-forge-employee-assets.zip` 默认 `deny all;` 拒绝匿名 HTTP 下载（管理员取用或员工包分发须改走受鉴权 HTTPS 路径），其余路径也应在生产部署时启用网段限制 / 身份鉴权。
 - 站点构建不支持带公钥的更新配置：`scripts/build-site-package.mjs` 不产出 `.sig` 清单签名，若员工包的 `desktop-update.json` 配置了 `publicKey` 会以 `UPDATE_SIGNATURE_UNSUPPORTED` 拒绝组装（防止客户端因取不到 `.sig` 而无法检查更新）。
 - 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
