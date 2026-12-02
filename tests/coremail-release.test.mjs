@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { resolveCoremailReleaseCandidate } from '../scripts/lib/coremail-release.mjs';
+import { resolveCoremailReleaseCandidate, verifyCoremailStagedBatch } from '../scripts/lib/coremail-release.mjs';
 
 const slug = 'corp-example/coremail-provider';
 const api = `https://api.github.com/repos/${slug}`;
@@ -482,6 +482,57 @@ test('the controlled batch CLI prepares and then verifies the same batch as Late
   assert.equal(JSON.parse(readFileSync(nextSelection)).releaseId, 52);
   assert.equal(cli.calls().filter((url) => url.endsWith('/releases/latest')).length, 1);
   assert.deepEqual(readFileSync(selection), recordedSelection);
+});
+
+test('a controlled signing reader uses the original names and verifies the bytes it consumes', async (t) => {
+  const cli = selectionCli(t);
+  const { original, unix, windows, transfers } = assetTransferFixture();
+  const stagePath = join(cli.directory, 'stage.json');
+  await cli.run('--record-selection', cli.path, { releases: [original] });
+  await cli.run('--resume-selection', cli.path, { stage: stagePath, releases: [original], transfers });
+  const { fetchImpl, calls } = transport({ releases: [original, release(52)] });
+  const options = { ...input, fetchImpl, batch, selectionPath: cli.path, stagePath };
+  const prepared = await verifyCoremailStagedBatch(options);
+  assert.deepEqual(calls, [api, api + '/releases/51']);
+  assert.deepEqual(prepared.batch, batch);
+  assert.equal(prepared.release.releaseId, 51);
+  assert.equal(prepared.release.tag, original.tag_name);
+  assert.deepEqual(prepared.assets, [
+    { id: 61, name: 'coremail-unix.tgz', bytes: unix.length, sha256: digestOfBytes(unix), declaredSha256: digestOfBytes(unix) },
+    { id: 62, name: 'coremail-win.zip', bytes: windows.length, sha256: digestOfBytes(windows), declaredSha256: null },
+  ]);
+  const collect = async (source) => {
+    const chunks = [];
+    for await (const bytes of source) chunks.push(bytes);
+    return Buffer.concat(chunks);
+  };
+  assert.deepEqual(await prepared.readAsset(61, collect), unix);
+  assert.deepEqual(await prepared.readAsset(62, collect), windows);
+  await rejects(prepared.readAsset(99, collect), 'COREMAIL_STAGE_INVALID');
+  let incomplete;
+  await rejects(prepared.readAsset(61, async (source) => {
+    incomplete = source;
+    assert.deepEqual((await source.next()).value, unix);
+    return 'partial result';
+  }), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.equal((await incomplete.next()).done, true);
+  assert.deepEqual(await prepared.readAsset(61, collect), unix);
+  const refusal = new Error('the reader rejected its signature');
+  await assert.rejects(prepared.readAsset(61, async (source) => {
+    assert.deepEqual((await source.next()).value, unix);
+    throw refusal;
+  }), (error) => error === refusal);
+
+  const { assets } = JSON.parse(readFileSync(stagePath, 'utf8'));
+  const replaced = join(cli.directory, assets[1].file);
+  const wrongBytes = Buffer.alloc(windows.length);
+  writeFileSync(replaced, wrongBytes);
+  await rejects(prepared.readAsset(62, collect), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(calls, [api, api + '/releases/51']);
+  await rejects(verifyCoremailStagedBatch(options), 'COREMAIL_STAGE_ASSET_INVALID');
+  writeFileSync(replaced, windows);
+  assert.deepEqual(await prepared.readAsset(62, collect), windows);
+  await rejects(verifyCoremailStagedBatch({ ...options, stagePath: join(cli.directory, 'missing.json') }), 'COREMAIL_STAGE_INVALID');
 });
 
 test('the controlled batch CLI resumes after a transfer failure without choosing Latest again', async (t) => {

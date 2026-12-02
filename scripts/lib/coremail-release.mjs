@@ -145,6 +145,21 @@ export async function resolveCoremailReleaseCandidate({ pinned, ...input }) {
 
 const selectionDigest = (candidate) => sha256Of(JSON.stringify(candidate));
 
+function validBatch({ tag, privateBuild, sourceCommit } = {}) {
+  const version = versionFromTag(tag);
+  return version !== null && tag === `v${version}` && isId(privateBuild)
+    && typeof sourceCommit === 'string' && /^[a-f0-9]{40}$/u.test(sourceCommit);
+}
+
+function outsideReceiptPath(path) {
+  if (typeof path !== 'string' || path === '') fail('COREMAIL_RELEASE_CONFIG', 'a receipt path is required');
+  try {
+    return assertOutsideDirectory(path, CHECKOUT, 'receipt');
+  } catch {
+    fail('COREMAIL_RELEASE_CONFIG', 'receipt paths must be outside the checkout');
+  }
+}
+
 function argsOf(argv) {
   let parsed;
   try {
@@ -183,24 +198,15 @@ function argsOf(argv) {
     return { repositoryId };
   }
   const privateBuild = /^\d+$/u.test(corp ?? '') ? Number(corp) : undefined;
-  const version = versionFromTag(tag);
+  const batch = { tag, privateBuild, sourceCommit };
   const actions = [store, output, resume].filter((value) => value !== undefined);
-  if (actions.length !== 1 || actions[0] === ''
-      || version === null || tag !== `v${version}` || !isId(privateBuild)
-      || sourceCommit?.length !== 40 || !/^[a-f0-9]{40}$/u.test(sourceCommit)) {
+  if (actions.length !== 1 || actions[0] === '' || !validBatch(batch)) {
     fail('COREMAIL_RELEASE_CONFIG', 'a selection requires one action and the Forge release tag, private build number and source commit');
   }
-  const batch = { tag, privateBuild, sourceCommit };
   if (store !== undefined) return { repositoryId, store, batch };
 
-  let path;
-  let stage;
-  try {
-    path = assertOutsideDirectory(output ?? resume, CHECKOUT, 'selection receipt');
-    if (stageReceipt !== undefined) stage = assertOutsideDirectory(stageReceipt, CHECKOUT, 'stage receipt');
-  } catch {
-    fail('COREMAIL_RELEASE_CONFIG', 'receipt paths must be outside the checkout');
-  }
+  const path = outsideReceiptPath(output ?? resume);
+  const stage = stageReceipt === undefined ? undefined : outsideReceiptPath(stageReceipt);
   return { repositoryId, record: output !== undefined, path, stage, verifyStage, batch };
 }
 
@@ -353,24 +359,50 @@ async function stageAssets(path, selection, candidate, input) {
   }
 }
 
-async function matchesStagedAsset(path, asset) {
-  const file = lstatSync(path);
-  if (!file.isFile() || file.size !== asset.bytes) return false;
-
-  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+async function* stagedAssetBytes(path, asset) {
+  let handle;
   try {
+    assertOutsideDirectory(path, CHECKOUT, 'staged asset');
+    const file = lstatSync(path);
+    if (!lstatSync(dirname(path)).isDirectory() || !file.isFile() || file.size !== asset.bytes) {
+      throw new Error('invalid staged file');
+    }
+    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== file.dev || opened.ino !== file.ino || opened.size !== asset.bytes) return false;
+    if (!opened.isFile() || opened.dev !== file.dev || opened.ino !== file.ino || opened.size !== asset.bytes) {
+      throw new Error('replaced staged file');
+    }
     const sha256 = createHash('sha256');
     let bytes = 0;
     for await (const chunk of handle.createReadStream({ autoClose: false })) {
       bytes += chunk.byteLength;
-      if (bytes > asset.bytes) return false;
+      if (bytes > asset.bytes) throw new Error('staged file exceeds its recorded size');
       sha256.update(chunk);
+      yield chunk;
     }
-    return bytes === asset.bytes && sha256.digest('hex') === asset.sha256;
+    if (bytes !== asset.bytes || sha256.digest('hex') !== asset.sha256) {
+      throw new Error('staged file bytes differ');
+    }
+  } catch {
+    receiptError('stage', 'ASSET_INVALID', 'the staged files do not match the receipt');
   } finally {
-    await handle.close();
+    await handle?.close();
+  }
+}
+
+async function readStagedAsset(path, asset, read) {
+  let complete = false;
+  async function* chunks() {
+    yield* stagedAssetBytes(path, asset);
+    complete = true;
+  }
+  const source = chunks();
+  try {
+    const result = await read(source);
+    if (!complete) receiptError('stage', 'ASSET_INVALID', 'the staged asset reader did not consume the complete verified stream');
+    return result;
+  } finally {
+    await source.return();
   }
 }
 
@@ -394,7 +426,9 @@ async function verifyStagedAssets(path, stagedAssets, selectedAssets) {
       throw new Error('invalid staged asset directory');
     }
     for (const asset of stagedAssets) {
-      if (!await matchesStagedAsset(join(dirname(path), asset.file), asset)) throw new Error('staged asset mismatch');
+      for await (const _ of stagedAssetBytes(join(dirname(path), asset.file), asset)) {
+        // Recompute the digest before handing the batch to the signing reader.
+      }
     }
   } catch {
     receiptError('stage', 'ASSET_INVALID', 'the staged files do not match the receipt');
@@ -440,19 +474,53 @@ async function confirmedCandidate(input) {
   return resolveCoremailReleaseCandidate({ ...input, pinned: selected });
 }
 
-async function resumeBatch({ path, stage, verifyStage, batch }, input) {
-  const selection = readSelection(path, batch, input.repositoryId);
+async function recheckBatchCandidate(selection, input) {
   const { repositoryId, releaseId, resolvedAt, metadataSha256 } = selection;
-  const stagedAssets = verifyStage ? readStage(stage, selection) : undefined;
-  if (stage !== undefined && !verifyStage) requireNewReceipt(stage, 'stage');
   const candidate = await fetchCandidate(input, { schema: CANDIDATE_SCHEMA, repositoryId, releaseId, resolvedAt });
   if (selectionDigest(candidate) !== metadataSha256) {
     fail('COREMAIL_CANDIDATE_CHANGED', 'the selected Release or its assets have changed');
   }
+  return candidate;
+}
+
+/**
+ * Recover and verify inputs for a signing reader in the controlled build environment.
+ * A reader may inspect a stream provisionally. Use its result only when readAsset
+ * resolves, after all consumed bytes have matched the staged digest.
+ */
+export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batch, ...input }) {
+  if (!batch || !validBatch(batch)) fail('COREMAIL_RELEASE_CONFIG', 'a valid Forge release batch is required');
+  const stage = outsideReceiptPath(stagePath);
+  const selection = readSelection(outsideReceiptPath(selectionPath), batch, input.repositoryId);
+  const stagedAssets = readStage(stage, selection);
+  const candidate = await recheckBatchCandidate(selection, input);
+  await verifyStagedAssets(stage, stagedAssets, candidate.assets);
+
+  const { repositoryId, releaseId, tag, publishedAt, resolvedAt } = candidate;
+  return {
+    batch: { ...selection.batch },
+    release: { repositoryId, releaseId, tag, publishedAt, resolvedAt, metadataSha256: selection.metadataSha256 },
+    assets: candidate.assets.map(({ id, name, bytes, sha256: declaredSha256 }, index) => ({
+      id, name, bytes, sha256: stagedAssets[index].sha256, declaredSha256,
+    })),
+    async readAsset(id, read) {
+      const asset = stagedAssets.find(({ assetId }) => assetId === id);
+      if (asset === undefined || typeof read !== 'function') {
+        receiptError('stage', 'INVALID', 'an asset in this batch and a stream reader are required');
+      }
+      return readStagedAsset(join(dirname(stage), asset.file), asset, read);
+    },
+  };
+}
+
+async function resumeBatch({ path, stage, verifyStage, batch }, input) {
   if (verifyStage) {
-    await verifyStagedAssets(stage, stagedAssets, candidate.assets);
-    return { assetCount: candidate.assets.length, verified: true };
+    const verified = await verifyCoremailStagedBatch({ selectionPath: path, stagePath: stage, batch, ...input });
+    return { assetCount: verified.assets.length, verified: true };
   }
+  const selection = readSelection(path, batch, input.repositoryId);
+  if (stage !== undefined) requireNewReceipt(stage, 'stage');
+  const candidate = await recheckBatchCandidate(selection, input);
   if (stage !== undefined) {
     await stageAssets(stage, selection, candidate, input);
     return { assetCount: candidate.assets.length, staged: true };
