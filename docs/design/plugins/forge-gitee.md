@@ -152,11 +152,15 @@
 |---|---|---|
 | 读 | `{provider, action, status, source_revision, observed_at, target, result_refs, missing_fields, detail}` | `succeeded` / `failed` / `partial` / `unknown`；准入拒绝单列 `denied`（`rule: policy-denied` 等） |
 | 写 | `{provider, action, status, target, targetRefs, evidence, rule, reason, message}` | `done` / `failed` / `denied` / `unknown`；`done` 必须"CLI 成功 + 回读一致"；五个写的返回体**不含** `executed` 键 |
+
+创建类动作（Issue/PR）的 `done` 允许经过一次**有界回读**：命令行输出既没有链接也没有编号时（如只回一句"命令执行完毕"），先按标题（PR 再加源分支）在 `--state all` 的清单里查最多三次（间隔 300 ms，`service.sleep` 可注入）。查到即按该编号走正常回读并返回 `done`；查不到返回 `READBACK_PENDING`（`next_action: verify-remote-state`，不重放）。`MALFORMED_RESULT` 只保留给确实无法解析的输出，且同样不再给 `retry` 提示。
+
+PR 正文的关闭语义：合并时 Gitee 只认 `Closes #N` / `Fixes #N` / `关闭 #N`。`forge_gitee_pr_write(op=create)` 的 `closes` 参数会把这些关键字补到正文末尾（已存在则不重复追加），结果信封的 `closing` 字段回报 `issues`（正文最终声明的关闭列表）、`added`（本次补的编号）与可选的 `hint`（正文引用了 `#N` 却没有关闭关键字时提示"合并后不会自动关闭"）。
 | 判定 | 与写同形，另带 `executed`（仅在判定体显式声明时输出，当前只有 `gitee.delivery.judge` 声明 `executed: false`） | `done` / `failed` / `denied` / `unknown`；`executed` 恒 `false`、`remote_calls` 恒 `0`；`unknown` 不计入通过 |
 
 读载荷另带 `kind`/`command` 与 `object`（对象读）或 `items`/`count`/`total_count`（清单读，`total_count` 来自 CLI 的 `meta.total_count`；取不到时恒为 `null`，表示未知，不伪造 `0`）与 `truncated`；这些是载荷键，不占上述固定七项，也不冒充 `missing_fields`。清单读的 `source_revision` 恒为 `null`：列表是查询快照，不承诺单对象修订号，对象读才要求 `created_at`/`updated_at`/`last_activity_at`。
 
-固定原因枚举（自由文本只进 `message`/`detail`，不新增枚举值）：读侧 `AUTH_MISSING`、`GITEE_PERSISTENT_TOKEN`、`HOST_NOT_ENTERPRISE`、`SPAWN_FAILED`、`NONZERO_EXIT`、`ITEM_NOT_FOUND`、`UNSUPPORTED_FIELD`、`ARG_NOT_WHITELISTED`、`ARG_INVALID`、`JSON_FIELD_NOT_DECLARED`、`FORBIDDEN_ARGV`、`TIMEOUT`、`MALFORMED_RESULT`、`OUTPUT_TRUNCATED`、`NO_STRUCTURED_STATUS`、`MISSING_SOURCE_REVISION`、`POLICY_DENIED`、`GITEE_STATUS_DISPOSED`；写侧另有 `REPLAY_BLOCKED`、`READBACK_MISMATCH`、`READBACK_UNAVAILABLE`、`ITEM_NOT_FOUND`、`AUTH_TRANSPORT_UNAVAILABLE`、`HUMAN_CONFIRMATION_FORBIDDEN`、`COMMIT_MESSAGE_INVALID`、`REVIEW_INVALID`。没有「结果来自别的 provider」这类原因码：本包只服务 Gitee 一个平台，那不是可发生的事实。git 侧原因码由 `GIT_REASONS` 单列（提交信息不合规、argv 越界、非零退出、超时、认证传输不可用），不混进读侧枚举。`ITEM_NOT_FOUND` 只在服务端明确表达“对象不存在”（404 或 500 + 未找到文本）时出现；同样的 500 但无该文本仍归 `NONZERO_EXIT`，两者不能互借。
+固定原因枚举（自由文本只进 `message`/`detail`，不新增枚举值）：读侧 `AUTH_MISSING`、`GITEE_PERSISTENT_TOKEN`、`HOST_NOT_ENTERPRISE`、`SPAWN_FAILED`、`NONZERO_EXIT`、`ITEM_NOT_FOUND`、`UNSUPPORTED_FIELD`、`ARG_NOT_WHITELISTED`、`ARG_INVALID`、`JSON_FIELD_NOT_DECLARED`、`FORBIDDEN_ARGV`、`TIMEOUT`、`MALFORMED_RESULT`、`OUTPUT_TRUNCATED`、`NO_STRUCTURED_STATUS`、`MISSING_SOURCE_REVISION`、`POLICY_DENIED`、`GITEE_STATUS_DISPOSED`；写侧另有 `REPLAY_BLOCKED`、`READBACK_MISMATCH`、`READBACK_UNAVAILABLE`、`READBACK_PENDING`、`ITEM_NOT_FOUND`、`AUTH_TRANSPORT_UNAVAILABLE`、`HUMAN_CONFIRMATION_FORBIDDEN`、`COMMIT_MESSAGE_INVALID`、`REVIEW_INVALID`。没有「结果来自别的 provider」这类原因码：本包只服务 Gitee 一个平台，那不是可发生的事实。git 侧原因码由 `GIT_REASONS` 单列（提交信息不合规、argv 越界、非零退出、超时、认证传输不可用），不混进读侧枚举。`ITEM_NOT_FOUND` 只在服务端明确表达“对象不存在”（404 或 500 + 未找到文本）时出现；同样的 500 但无该文本仍归 `NONZERO_EXIT`，两者不能互借。
 
 ### 5.4 设置页与配置端点（r15）
 

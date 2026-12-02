@@ -87,6 +87,9 @@ export const ACTION_REASONS = Object.freeze({
   READBACK_MISMATCH: 'READBACK_MISMATCH',
   READBACK_UNAVAILABLE: 'READBACK_UNAVAILABLE',
   MALFORMED_RESULT: 'MALFORMED_RESULT',
+  // 写入已执行、但立即回读还看不到编号或链接（远端传播延迟）。它不是失败，也不是畸形
+  // 输出：语义是"证据待读"，不重放（issue #599）。
+  READBACK_PENDING: 'READBACK_PENDING',
   COMMAND_TIMEOUT: 'COMMAND_TIMEOUT',
   COMMAND_FAILED: 'COMMAND_FAILED',
   SPAWN_FAILED: 'SPAWN_FAILED',
@@ -114,6 +117,8 @@ const REPO_PATTERN = REPO_TARGET_PATTERN;
 const QUALIFIED_PATTERN = QUALIFIED_TARGET_PATTERN;
 /** 写命令输出里可能是可回读对象的链接（Issue 的 id 在 Gitee 上可能不是纯数字，一并认）。 */
 const OBJECT_LINK_PATTERN = /https?:\/\/[^\s<>"'`]+\/(?:issues|issue|pulls|pull)\/[A-Za-z0-9_-]+/u;
+/** 没有链接时的编号形状：`#12`、`!4`、`/issues/12`。 */
+const BARE_NUMBER_PATTERN = /(?:[#!](\d{1,9})\b)|(?:\/issues\/(\d{1,9})\b)/u;
 const SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
 const TRAILING_PUNCTUATION = /[.。,，;；:：!！?？、]+$/u;
 /**
@@ -198,6 +203,7 @@ function actionResult({
   key = null,
   readback,
   evidence,
+  closing,
   remoteCalls = 0,
   executed,
   nextAction,
@@ -225,6 +231,7 @@ function actionResult({
     replay_blocked: replayBlocked,
     readback,
     evidence,
+    ...(closing === undefined ? {} : { closing }),
     remote_calls: remoteCalls,
     ...(executed === undefined ? {} : { executed }),
   };
@@ -265,6 +272,86 @@ function refForCli(target) {
  * 写命令没有 `--json`（输出是人类文本），所以只能从输出里取链接与编号；两者都取不到就是
  * **畸形结果**，只能 `unknown`——绝不能因为"退出码 0"就当写成功了。
  */
+/**
+ * 正文里的关闭关键字：`Closes #12`、`Fixes #12`、`关闭 #12` 都算，大小写不敏感。
+ * Gitee 只在 PR 合并时按这些关键字关闭 Issue，普通「关联 Issue #12」不产生关闭语义（issue #600）。
+ */
+const CLOSING_PATTERN = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d{1,9})\b|关闭\s*#(\d{1,9})/giu;
+
+export function closingIssuesOf(body) {
+  const text = typeof body === 'string' ? body : '';
+  const found = [];
+  for (const match of text.matchAll(CLOSING_PATTERN)) {
+    const raw = match[1] ?? match[2];
+    const number = Number.parseInt(raw, 10);
+    if (Number.isSafeInteger(number) && number > 0 && !found.includes(number)) found.push(number);
+  }
+  return found;
+}
+
+/** 传入的关闭列表：单个数字、数字字符串或它们的数组；非法项返回 `undefined`。 */
+export function normalizeClosingIssues(value) {
+  if (value === undefined || value === null || value === '') return [];
+  const list = Array.isArray(value) ? value : [value];
+  const numbers = [];
+  for (const entry of list) {
+    const number = typeof entry === 'number' ? entry : (typeof entry === 'string' && /^\d{1,9}$/u.test(entry.trim()) ? Number.parseInt(entry.trim(), 10) : NaN);
+    if (!Number.isSafeInteger(number) || number <= 0) return undefined;
+    if (!numbers.includes(number)) numbers.push(number);
+  }
+  return numbers;
+}
+
+/** 把缺的关闭关键字补到正文末尾；已有的一律保留，不重复追加。 */
+export function withClosingKeywords(body, issues) {
+  const text = typeof body === 'string' ? body : '';
+  const existing = closingIssuesOf(text);
+  const absent = issues.filter((number) => !existing.includes(number));
+  if (absent.length === 0) return { body: text, added: [] };
+  const lines = absent.map((number) => `Closes #${number}`);
+  const separator = text === '' || text.endsWith('\n') ? '' : '\n';
+  return { body: `${text}${separator}\n${lines.join('\n')}\n`, added: absent };
+}
+
+/** 清单动作：创建后输出里没有编号时，用它按标题找回刚建的对象。 */
+const CREATE_LIST_ACTION = Object.freeze({
+  [GITEE_OBJECT_TYPES.PR]: 'gitee.pr.list',
+});
+
+/**
+ * 创建后的有界回读（issue #599）。
+ *
+ * 远端对象可能已经建成，但命令行输出里没有链接/编号，或编号在列表里还没出现。这里按
+ * 标题（PR 再加源分支）在限定时长内查几次清单：查到就当作"创建成功、证据稍后到"，
+ * 查不到就交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
+ */
+async function recoverCreatedRef(service, spec, { repo, title }) {
+  const listAction = CREATE_LIST_ACTION[spec.objectType];
+  if (listAction === undefined || typeof title !== 'string' || title === '') return null;
+  if (typeof service.adapter !== 'function') return null;
+  const sleep = typeof service.sleep === 'function'
+    ? service.sleep
+    : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const attempts = 3;
+  const head = text(spec.params?.head);
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await sleep(300);
+    let items;
+    try {
+      items = await service.adapter().read(listAction, spec.target, { list: true, state: 'all', limit: 20 });
+    } catch {
+      continue;
+    }
+    // 适配器的清单结果有两层形状：`{kind:'list', items}` 与旧版裸数组。
+    const list = Array.isArray(items) ? items : (Array.isArray(items?.items) ? items.items : []);
+    const hit = list.find((item) => sameTitle(item?.title, title)
+      && (head === '' || text(item?.source_branch) === '' || text(item.source_branch) === head));
+    const number = Number.parseInt(String(hit?.iid ?? hit?.number ?? ''), 10);
+    if (Number.isSafeInteger(number) && number > 0) return { ref: `${repo}#${number}`, link: '', number };
+  }
+  return null;
+}
+
 function parseCreatedRef(stdout, repo) {
   const raw = typeof stdout === 'string' ? stdout : '';
   const link = OBJECT_LINK_PATTERN.exec(raw)?.[0] ?? '';
@@ -280,6 +367,15 @@ function parseCreatedRef(stdout, repo) {
   }
   if (qualified !== null) {
     return { ref: `${qualified[1]}#${qualified[2]}`, link: '', number: Number.parseInt(qualified[2], 10) };
+  }
+  // 写命令未给链接时，输出里常见的还有 `#12`、`!4`、`/issues/12`：编号仍然可回读，
+  // 只是形状不同，按编号即可（issue #599）。
+  const bare = BARE_NUMBER_PATTERN.exec(raw);
+  if (bare !== null) {
+    const number = Number.parseInt(bare[1] ?? bare[2], 10);
+    if (Number.isSafeInteger(number) && number > 0 && number <= 999999) {
+      return { ref: `${repo}#${number}`, link: '', number };
+    }
   }
   return null;
 }
@@ -507,6 +603,7 @@ async function executeWrite(service, spec) {
     key,
     readback: produced.readback,
     evidence: produced.evidence,
+    closing: produced.closing,
     remoteCalls: produced.remote_calls ?? 0,
     nextAction: produced.next_action,
   });
@@ -562,16 +659,19 @@ async function runWrite(service, spec) {
   }
 
   const repo = repoOf(target);
-  const created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
+  let created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
+  if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
+    created = await recoverCreatedRef(service, spec, { repo, title: spec.title });
+  }
   const observedRef = created?.ref ?? spec.readbackTarget ?? target;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
     return {
       status: 'unknown',
       target,
-      reason: ACTION_REASONS.MALFORMED_RESULT,
-      rule: 'malformed-result',
-      detail: '写命令跑完但输出里没有可回读的编号或链接，转人工核对（不重放）',
-      remote_calls: 1,
+      reason: ACTION_REASONS.READBACK_PENDING,
+      rule: 'readback-pending',
+      detail: '写命令已执行，但立即回读看不到编号或链接（可能仍在传播）；不要重放，稍后按标题核对',
+      remote_calls: 2,
       readback: { via: readback.action, ok: false, target: observedRef },
       evidence: buildEvidence({
         command: outcome?.label,
@@ -644,6 +744,7 @@ async function runWrite(service, spec) {
     remote_calls: 2,
     readback: summary,
     evidence,
+    ...(spec.closing === undefined ? {} : { closing: spec.closing }),
   };
 }
 
@@ -799,12 +900,25 @@ export function createPrWrite() {
         const base = text(input.base);
         if (head === '') return denyInput(spec, ACTION_REASONS.MISSING_ARGUMENT, '缺少源分支（head）', { target: shape.target });
         if (base === '') return denyInput(spec, ACTION_REASONS.MISSING_ARGUMENT, '缺少目标分支（base）', { target: shape.target });
-        const params = { target: shape.target, title, body: body.body, head, base };
+        const requestedCloses = normalizeClosingIssues(input.closes);
+        if (requestedCloses === undefined) {
+          return denyInput(spec, ACTION_REASONS.INVALID_ARGUMENT, 'closes 只能是 Issue 编号（正整数）或它们的数组', {
+            target: shape.target,
+          });
+        }
+        // PR 合并时只认关闭关键字：普通「关联 Issue #N」不会关闭来源单（issue #600）。
+        const closed = withClosingKeywords(body.body, requestedCloses);
+        const declared = closingIssuesOf(closed.body);
+        const referenced = [...new Set([...closed.body.matchAll(/#(\d{1,9})\b/gu)].map((match) => Number.parseInt(match[1], 10)))];
+        const hint = requestedCloses.length === 0 && declared.length === 0 && referenced.length > 0
+          ? `正文引用了 Issue ${referenced.map((number) => `#${number}`).join('、')} 但没有关闭关键字，合并后不会自动关闭；补「Closes #N」或传 closes`
+          : null;
+        const params = { target: shape.target, title, body: closed.body, head, base };
         if (input.draft === true) params.draft = true;
         return executeWrite(service, {
           ...spec,
           ...execFields(exec),
-          content: { title, body: body.body },
+          content: { title, body: closed.body },
           op,
           change: change.changeId,
           target: shape.target,
@@ -813,6 +927,7 @@ export function createPrWrite() {
           confirm: input.confirm,
           command: 'prCreate',
           params,
+          closing: { issues: declared, added: closed.added, ...(hint === null ? {} : { hint }) },
           refFromOutput: true,
           readback: {
             action: 'gitee.pr.read',
@@ -1361,7 +1476,7 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: prWrite.tool,
       description:
-        '在 Gitee 创建 PR 或给既有 PR 追加评论（受控写）。创建必须带 head/base；done 表示写入成功且回读的标题与源分支都一致。',
+        '在 Gitee 创建 PR 或给既有 PR 追加评论（受控写）。创建必须带 head/base；正文要写关闭关键字（Closes #N）才会在合并时自动关闭来源 Issue，可用 closes 让工具补齐；done 表示写入成功且回读的标题与源分支都一致；创建后立即回读不到编号时返回 READBACK_PENDING（不重放）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1373,6 +1488,11 @@ export function writeToolDefinitions(service, resolveCwd) {
           head: { type: 'string', description: '源分支（op=create 必填）' },
           base: { type: 'string', description: '目标分支（op=create 必填）' },
           draft: { type: 'boolean', description: '是否创建为草稿 PR' },
+          closes: {
+            type: 'array',
+            items: { type: 'integer' },
+            description: '要自动关闭的 Issue 编号（正整数，op=create）。正文缺少 Closes #N 时由工具补齐；已有则不重复追加；非法编号在动作层拒绝。',
+          },
           confirm: PARAMETERS.confirm,
         },
         required: ['op', 'target', 'changeId', 'body', 'confirm'],

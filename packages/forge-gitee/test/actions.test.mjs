@@ -465,7 +465,7 @@ test('AC-11 确认是"逐字相符"：缺失或改写目标都 denied，零写�
   assert.equal(tampered.counters.execFile, 0);
 });
 
-test('AC-16 退出码 0 不算成功：写命令输出里没有可回读的引用 → unknown（且不回读、不落台账为 done）', async () => {
+test('AC-16 退出码 0 不算成功：输出里既没有引用也没有编号 → READBACK_PENDING（不回读、不落台账为 done）', async () => {
   const harness = createHarness({
     invoke: ({ command, purpose }) => ({
       provider: 'gitee',
@@ -481,12 +481,80 @@ test('AC-16 退出码 0 不算成功：写命令输出里没有可回读的引�
   });
   const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
   assert.equal(body.status, 'unknown');
-  assert.equal(body.reason, ACTION_REASONS.MALFORMED_RESULT);
-  assert.equal(body.rule, 'malformed-result');
+  // 写入可能已发生、只是回读不到：这不再是"输出畸形"，也不再给 retry 提示（issue #599）。
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.rule, 'readback-pending');
+  assert.equal(body.next_action, 'verify-remote-state');
   assert.equal(body.readback.ok, false);
   assert.equal(harness.counters.invoke, 1);
   assert.equal(harness.counters.read, 0, '没有对象可回读时不该瞎回读');
   assert.equal(harness.session.lookup(body.idempotency_key)?.status, 'unknown');
+});
+
+test('输出没有链接但有编号时按编号回读（issue #599）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '已在 Issue #12 记录本次变更。'),
+    read: doneReadback,
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'done');
+  assert.equal(body.object_ref, 'acme/repo#12');
+});
+
+test('PR 创建输出没有引用时按标题+源分支在清单里回读（issue #599）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => 'pull request created'),
+    read: ({ action }) => {
+      if (action === 'gitee.pr.list') {
+        return {
+          kind: 'list',
+          items: [
+            { iid: 9, title: '别的 PR', source_branch: 'feat/other' },
+            { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head },
+          ],
+        };
+      }
+      return { object: { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
+    },
+  });
+  harness.service.sleep = async () => {};
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', PR_CREATE);
+  assert.equal(body.status, 'done');
+  assert.equal(body.object_ref, 'acme/repo#4');
+});
+
+test('PR 创建声明 closes 时正文补关闭关键字，结果回报关闭列表（issue #600）', async () => {
+  const seen = [];
+  const harness = createHarness({
+    invoke: (request) => {
+      seen.push(request);
+      return createdStdout('prCreate', ({ target }) => `https://gitee.com/${target}/pulls/4`)(request);
+    },
+    read: () => ({ object: { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' }),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, closes: [3] });
+  assert.equal(body.status, 'done');
+  assert.deepEqual(body.closing.issues, [3]);
+  assert.deepEqual(body.closing.added, [3]);
+  assert.match(seen[0].params.body, /Closes #3/u);
+});
+
+test('正文已含关闭关键字时不重复追加，未声明 closes 时给出提示（issue #600）', async () => {
+  const seen = [];
+  const harness = createHarness({
+    invoke: (request) => {
+      seen.push(request);
+      return createdStdout('prCreate', ({ target }) => `https://gitee.com/${target}/pulls/4`)(request);
+    },
+    read: () => ({ object: { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' }),
+  });
+  const withKeyword = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, closes: [3], body: '主体\n\nCloses #3\n' });
+  assert.deepEqual(withKeyword.closing.added, []);
+  assert.equal((seen[0].params.body.match(/Closes #3/gu) ?? []).length, 1);
+
+  const hintOnly = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, changeId: 'chg-2', body: '关联 Issue #3，说明上下文' });
+  assert.equal(hintOnly.status, 'done');
+  assert.match(hintOnly.closing.hint, /不会自动关闭/u);
 });
 
 test('AC-16 done = 写入成功 + 回读一致：标题对上才算做到，证据同时落形状', async () => {
