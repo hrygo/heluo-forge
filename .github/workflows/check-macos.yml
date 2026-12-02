@@ -13,14 +13,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-compatibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # A timeout record for an older commit must not cancel a newer PR run.
+  group: ${{ github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]' && format('macos-queue-timeout-{0}', github.run_id) || format('macos-compatibility-{0}-{1}', github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Keep all macOS runs independent so queue cancellation cannot stop required checks.
 jobs:
   changes:
     name: classify macOS changes (ubuntu-x64)
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -57,10 +58,59 @@ jobs:
             *) echo 'Invalid macOS decision.' >&2; exit 1 ;;
           esac
 
+  record-queue-timeout:
+    name: record macOS runner queue timeout (ubuntu-x64)
+    if: ${{ github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+      - name: Verify that the previous attempt timed out before runner assignment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN } = process.env;
+          const run = Number(GITHUB_RUN_ID);
+          const attempt = Number(GITHUB_RUN_ATTEMPT) - 1;
+          if (![run, attempt].every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error('Invalid attempt identity.');
+          const jobsUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`;
+          const readJobs = () => fetch(jobsUrl, {
+            headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+            redirect: 'error',
+            signal: AbortSignal.timeout(5000),
+          }).catch(() => undefined);
+          let response = await readJobs();
+          if (!response || (response.status >= 500 && response.status < 600)) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            response = await readJobs();
+          }
+          if (!response?.ok) throw new Error(`Could not verify previous macOS jobs (${response ? `HTTP ${response.status}` : 'connection failed'}).`);
+          const { jobs, total_count: total } = await response.json();
+          if (!Array.isArray(jobs) || jobs.length !== total) throw new Error('Incomplete previous attempt jobs.');
+          const fromPreviousAttempt = (item) => item?.run_id === run && (item.run_attempt === undefined || item.run_attempt === attempt);
+          const [classification, duplicateClassification] = jobs.filter((item) => item?.name === 'classify macOS changes (ubuntu-x64)');
+          if (!fromPreviousAttempt(classification) || duplicateClassification
+            || classification.status !== 'completed' || classification.conclusion !== 'success') {
+            throw new Error('Previous macOS change classification did not succeed.');
+          }
+          const [job, duplicate] = jobs.filter((item) => item?.name === 'SQLite and IAM (darwin-arm64, macos-15)');
+          if (!Number.isSafeInteger(job?.id) || job.id <= 0 || duplicate || !fromPreviousAttempt(job)
+            || !Array.isArray(job.labels) || !job.labels.includes('macos-15')
+            || job.status !== 'completed' || job.conclusion !== 'cancelled'
+            || (job.runner_id !== 0 && job.runner_id !== null) || (job.runner_name !== '' && job.runner_name !== null)
+            || (job.steps !== undefined && (!Array.isArray(job.steps) || job.steps.length > 0))
+            || !(Date.parse(job.completed_at) - Date.parse(job.created_at) >= 120_000)) {
+            throw new Error('Previous macOS job does not prove a runner queue timeout.');
+          }
+          console.log(`::notice::macOS compatibility was skipped after the runner queue timed out in attempt ${attempt}.`);
+          NODE
+
   document-macos-15:
     name: SQLite and IAM (darwin-arm64, macos-15)
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
     runs-on: macos-15
     timeout-minutes: 2
     env:

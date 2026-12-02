@@ -190,6 +190,8 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token === 'needs.changes.outputs.run_platforms') return scenario.output;
     if (token === 'needs.changes.outputs.run_macos') return scenario.macos;
     if (token === 'github.event_name') return scenario.event;
+    if (token === 'github.run_attempt') return scenario.runAttempt;
+    if (token === 'github.triggering_actor') return scenario.actor;
     if (token === 'github.repository') return scenario.repository;
     if (token === 'github.event.pull_request.head.repo.full_name') return scenario.headRepo;
     if (['cancelled', 'always', 'success', 'failure'].includes(token)) {
@@ -570,7 +572,7 @@ const fixtureWorkflow = { id: 18, path: '.github/workflows/check-macos.yml', nam
 const fixtureRun = {
   id: 42, workflow_id: fixtureWorkflow.id, path: fixtureWorkflow.path, repository: fixtureRepository,
   head_repository: fixtureRepository, head_sha: 'a'.repeat(40), head_branch: 'feature',
-  run_attempt: 2, event: 'pull_request', status: 'queued',
+  run_attempt: 2, event: 'pull_request', status: 'queued', triggering_actor: { type: 'User' },
 };
 const fixtureEvent = { action: 'in_progress', repository: fixtureRepository, workflow: fixtureWorkflow, workflow_run: fixtureRun };
 const queuedMacOSJob = {
@@ -587,9 +589,22 @@ const queuedMacOSJob = {
 const fixtureRunUrl = 'https://api.example.test/repos/owner/repo/actions/runs/42';
 const fixtureJobsUrl = `${fixtureRunUrl}/attempts/2/jobs?per_page=100`;
 const fixtureDefinitionUrl = 'https://api.example.test/repos/owner/repo/actions/workflows/check-macos.yml';
+const skippedQueueTimeoutJob = {
+  id: 62, run_id: fixtureRun.id, run_attempt: fixtureRun.run_attempt,
+  name: 'record macOS runner queue timeout (ubuntu-x64)', status: 'completed', conclusion: 'skipped',
+};
+const completedMacOSClassification = {
+  id: 63, run_id: fixtureRun.id, run_attempt: fixtureRun.run_attempt,
+  name: 'classify macOS changes (ubuntu-x64)', status: 'completed', conclusion: 'success',
+};
+const currentQueueJobs = [queuedMacOSJob, skippedQueueTimeoutJob, completedMacOSClassification];
+const cancelledQueueRun = { ...fixtureRun, status: 'completed', conclusion: 'cancelled' };
+const cancelledQueueJob = {
+  ...queuedMacOSJob, status: 'completed', conclusion: 'cancelled', completed_at: '2026-12-02T00:02:00Z',
+};
 
 function runMacOSQueueWatcher(snapshots, {
-  age = 120, definitionStatuses = [200], cancelStatuses = [202], event = fixtureEvent,
+  age = 120, definitionStatuses = [200], cancelStatuses = [202], rerunStatus = 201, event = fixtureEvent,
   ref = 'refs/heads/main', runs = [fixtureRun],
 } = {}) {
   const watcher = jobsOf(macosQueueWorkflow).get('cancel-macos-queue');
@@ -621,6 +636,7 @@ function runMacOSQueueWatcher(snapshots, {
         console.log(method, url);
         console.log('time', now - started, method);
         if (method === 'POST' && url === '${fixtureRunUrl}/cancel') return respond(next(cancelStatuses));
+        if (method === 'POST' && url === '${fixtureRunUrl}/rerun') return respond(${JSON.stringify(rerunStatus)});
         if (method !== 'GET') return respond(404);
         if (url === '${fixtureDefinitionUrl}') {
           return respond(next(definitionStatuses), ${JSON.stringify(fixtureWorkflow)});
@@ -658,6 +674,125 @@ test('macOS runner queue expiry confirms the current attempt and job before canc
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
     `POST ${fixtureRunUrl}/cancel`,
   ]);
+});
+
+test('macOS queue timeout requests one new attempt of the same run after cancellation is confirmed', () => {
+  const queued = currentQueueJobs;
+  const output = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob, skippedQueueTimeoutJob]], {
+    runs: [fixtureRun, fixtureRun, cancelledQueueRun],
+  });
+  const requests = output.match(/^(?:GET|POST) .+$/gmu);
+  assert.deepEqual(requests.slice(requests.indexOf(`POST ${fixtureRunUrl}/cancel`)), [
+    `POST ${fixtureRunUrl}/cancel`, `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `GET ${fixtureRunUrl}`, `POST ${fixtureRunUrl}/rerun`,
+  ]);
+});
+
+test('macOS queue timeout retains a failure of the original change classification', () => {
+  const failedClassification = { ...completedMacOSClassification, conclusion: 'failure' };
+  const queued = [queuedMacOSJob, skippedQueueTimeoutJob, failedClassification];
+  const result = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob, failedClassification]], {
+    runs: [fixtureRun, fixtureRun, cancelledQueueRun],
+  });
+  assert.deepEqual(result.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
+  const record = checkMacOSQueueRecord([cancelledQueueJob], { classification: failedClassification });
+  assert.equal(record.status, 1, record.stderr);
+});
+
+test('macOS queue watcher does not rerun after a runner assignment or a change of attempt', () => {
+  const queued = currentQueueJobs;
+  const cases = [
+    { run: cancelledQueueRun, job: { ...cancelledQueueJob, runner_id: 15 } },
+    { run: cancelledQueueRun, job: { ...cancelledQueueJob, steps: [{ name: 'Set up job' }] } },
+    { run: { ...cancelledQueueRun, run_attempt: 3 }, job: cancelledQueueJob },
+    { run: { ...cancelledQueueRun, conclusion: 'failure' }, job: cancelledQueueJob },
+  ];
+  for (const { run, job } of cases) {
+    const output = runMacOSQueueWatcher([queued, queued, [job, skippedQueueTimeoutJob]], {
+      runs: [fixtureRun, fixtureRun, run],
+    });
+    assert.deepEqual(output.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
+  }
+  const newerAttempt = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob]], {
+    runs: [fixtureRun, fixtureRun, cancelledQueueRun, { ...cancelledQueueRun, run_attempt: 3 }],
+  });
+  assert.deepEqual(newerAttempt.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
+});
+
+test('macOS queue watcher finishes after one rerun request when GitHub reports an unknown outcome', () => {
+  const queued = currentQueueJobs;
+  const output = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob]], {
+    runs: [fixtureRun, fixtureRun, fixtureRun, cancelledQueueRun], rerunStatus: null,
+  });
+  assert.deepEqual(output.match(/^time \d+ POST$/gmu), ['time 0 POST', 'time 5000 POST']);
+  assert.match(output, /::warning::GitHub did not confirm the timeout recording attempt/u);
+});
+
+test('macOS queue watcher does not request another recording attempt for a bot rerun', () => {
+  const botRun = { ...fixtureRun, triggering_actor: { type: 'Bot' } };
+  const output = runMacOSQueueWatcher([currentQueueJobs], { runs: [botRun] });
+  assert.deepEqual(output.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
+});
+
+function checkMacOSQueueRecord(jobs, { statuses = [200], classification = completedMacOSClassification, total = jobs.length + 1 } = {}) {
+  const job = jobsOf(macosWorkflow).get('record-queue-timeout');
+  const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(job)?.[1];
+  assert.ok(program, 'timeout recording must run with read-only metadata and no checkout');
+  return spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    const statuses = ${JSON.stringify(statuses)};
+    globalThis.setTimeout = (callback) => callback();
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, ${JSON.stringify(fixtureJobsUrl)});
+      assert.equal(options.method, undefined);
+      const status = statuses.length > 1 ? statuses.shift() : statuses[0];
+      if (status === null) throw new DOMException('Request timed out', 'TimeoutError');
+      return { status, ok: status === 200, json: async () => ({ jobs: ${JSON.stringify([...jobs, classification])}, total_count: ${total} }) };
+    };
+    ${program.replace(/^ {10}/gmu, '')}
+  `], {
+    env: {
+      GITHUB_API_URL: 'https://api.example.test', GITHUB_REPOSITORY: 'owner/repo',
+      GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '3', GITHUB_TOKEN: 'fixture',
+    },
+    encoding: 'utf8', timeout: 10_000,
+  });
+}
+
+test('macOS queue record accepts only proof of an unassigned timeout from the preceding attempt', () => {
+  const result = checkMacOSQueueRecord([{ ...cancelledQueueJob, steps: undefined, run_attempt: undefined }]);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /::notice::.*skipped.*attempt 2/u);
+  const cases = [
+    [{ ...cancelledQueueJob, completed_at: '2026-12-02T00:01:59Z' }],
+    [{ ...cancelledQueueJob, runner_name: 'hosted runner' }],
+    [{ ...cancelledQueueJob, steps: [{ name: 'Set up job' }] }],
+    [{ ...cancelledQueueJob, conclusion: 'timed_out' }],
+    [{ ...cancelledQueueJob, conclusion: 'failure' }],
+    [{ ...cancelledQueueJob, run_attempt: 3 }],
+    [cancelledQueueJob, cancelledQueueJob],
+  ];
+  for (const jobs of cases) {
+    const invalid = checkMacOSQueueRecord(jobs);
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.doesNotMatch(invalid.stdout, /::notice::/u);
+  }
+  for (const options of [{ statuses: [403] }, { total: 3 }]) {
+    assert.equal(checkMacOSQueueRecord([cancelledQueueJob], options).status, 1);
+  }
+});
+
+test('macOS queue record retries one transient job read and reports a persistent failure', () => {
+  for (const statuses of [[503, 200], [null, 200]]) {
+    const result = checkMacOSQueueRecord([cancelledQueueJob], { statuses });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /::notice::.*skipped/u);
+  }
+  const unavailable = checkMacOSQueueRecord([cancelledQueueJob], { statuses: [503, 503, 200] });
+  assert.equal(unavailable.status, 1, unavailable.stderr);
+  assert.match(unavailable.stderr, /HTTP 503/u);
 });
 
 test('macOS runner watcher polls less often and still checks at the 120-second deadline', () => {
@@ -866,18 +1001,31 @@ test('macOS compatibility stays read-only and is independent of the queue watche
   assert.match(macosWorkflow, /^permissions:\n  contents: read\n\n/mu);
   const jobs = jobsOf(macosWorkflow);
   const classification = jobs.get('changes');
+  const record = jobs.get('record-queue-timeout');
   const macOS = jobs.get('document-macos-15');
-  assert.deepEqual([...jobs.keys()], ['changes', 'document-macos-15']);
+  assert.deepEqual([...jobs.keys()], ['changes', 'record-queue-timeout', 'document-macos-15']);
   assert.match(macosWorkflow, /^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/mu);
-  const pr = { event: 'pull_request', headRepo: 'owner/repo', repository: 'owner/repo', result: 'success', macos: 'true', cancelled: false };
+  assert.match(macosWorkflow, /format\('macos-queue-timeout-\{0\}', github\.run_id\)/u);
+  const pr = { event: 'pull_request', headRepo: 'owner/repo', repository: 'owner/repo',
+    result: 'success', macos: 'true', cancelled: false, runAttempt: '1', actor: 'maintainer' };
   const classificationRuns = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, classification), { ...pr, ...scenario });
+  const recordRuns = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, record), { ...pr, ...scenario });
   assert.equal(classificationRuns({}), true);
   assert.equal(classificationRuns({ headRepo: 'owner/fork' }), false);
+  const botRerun = { runAttempt: '2', actor: 'github-actions[bot]' };
+  assert.equal(classificationRuns(botRerun), false);
+  assert.equal(classificationRuns({ runAttempt: '2' }), true);
+  assert.equal(recordRuns(botRerun), true);
+  assert.equal(recordRuns({ runAttempt: '2' }), false);
+  assert.equal(recordRuns({ actor: 'github-actions[bot]' }), false);
+  assert.match(record, /^    permissions:\n      actions: read\n    steps:$/mu);
+  assert.doesNotMatch(record, /^\s+(?:-\s+)?uses:/mu);
   assert.deepEqual(dependencies(macOS), ['changes']);
   const runs = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, macOS), { ...pr, ...scenario });
   assert.equal(runs({}), true);
   assert.equal(runs({ macos: 'false' }), false);
   assert.equal(runs({ result: 'failure', macos: 'false' }), true);
+  assert.equal(runs({ ...botRerun, result: 'skipped' }), false);
   assert.equal(runs({ cancelled: true }), false);
   assert.equal(runs({ headRepo: 'owner/fork' }), false);
   for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
@@ -919,6 +1067,7 @@ test('macOS queue cancellation uses default-branch workflow code and separate pe
   assert.equal(field(watch, 'runs-on'), 'ubuntu-24.04');
   assert.equal(field(watch, 'timeout-minutes'), '11');
   assert.match(field(watch, 'if'), /github\.ref == 'refs\/heads\/main' && github\.event\.workflow_run\.head_repository\.id == github\.event\.repository\.id/u);
+  assert.match(field(watch, 'if'), /!\(github\.event\.workflow_run\.run_attempt != 1 && github\.event\.workflow_run\.triggering_actor\.login == 'github-actions\[bot\]'\)/u);
   assert.match(watch, /^    permissions:\n      actions: write\n    steps:$/mu);
   assert.equal(macosQueueWorkflow.match(/^\s+actions: write$/gmu)?.length, 1);
   assert.equal(stepBlocks(stepsOf(macosQueueWorkflow, watch)).length, 1);
