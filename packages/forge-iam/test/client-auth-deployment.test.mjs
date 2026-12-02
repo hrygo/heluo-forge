@@ -119,25 +119,28 @@ async function deployment(t, { method, authMode, useDiscovery = false, wrapSecre
 test('the enterprise endpoint rejects a public session at its first scheduled refresh without replay', async (t) => {
   const app = await deployment(t, { method: 'client_secret_post', authMode: 'public' });
   await signIn(app);
+  const original = await app.readGrant();
   assert.equal(app.mock.counts.token, 1);
   await app.renew();
-  const rows = await app.events((row) => row.event === 'renewal-failed');
+  const rows = await app.events((row) => row.event === 'refresh-failed');
   const failure = rows.find((row) => row.event === 'refresh-failed');
   assert.equal(failure.stage, 'token-endpoint');
   assert.equal(failure.httpStatus, 401);
   assert.equal(failure.oauthErrorResponse, 'empty');
   assert.equal(failure.clientAuthMethod, 'none');
-  assert.equal(failure.code, 'IAM_REAUTH_REQUIRED');
-  assert.equal(app.service.getView().state, 'error');
-  const pending = await app.readGrant();
-  assert.equal(pending.refreshOperation.state, 'pending');
-  await assert.rejects(() => app.service.getAccessToken(), { code: 'IAM_REAUTH_REQUIRED' });
+  assert.equal(failure.code, 'IAM_HTTP_ERROR');
+  assert.equal(app.service.getView().state, 'ready');
+  const retained = await app.readGrant();
+  assert.equal(retained.refreshOperation.state, 'rejected');
+  assert.equal(await app.service.getAccessToken(), original.accessToken);
   assert.equal(app.mock.counts.token, 2);
   assert.equal(app.mock.counts.refresh, 0);
 
+  t.mock.timers.setTime(Date.parse(original.accessExpiresAt));
+  assert.equal((await app.service.syncFromStore()).state, 'expired');
   await signIn(app);
   const restored = await app.readGrant();
-  assert.notEqual(restored.sessionInstanceId, pending.sessionInstanceId);
+  assert.notEqual(restored.sessionInstanceId, retained.sessionInstanceId);
   assert.equal(restored.refreshOperation, undefined);
   assert.equal(app.service.getView().state, 'ready');
   assert.equal(app.mock.counts.token, 3);
@@ -170,6 +173,42 @@ test('logs a nonstandard code exchange 401 without copying the provider response
   assert.equal(content.includes(new URL(callback).searchParams.get('code')), false);
   assert.equal(content.includes('synthetic-private-exchange-response'), false);
   assert.equal(content.includes(secret), false);
+});
+
+test('a scheduled confidential refresh rejected with a nonstandard 401 keeps the old access token', async (t) => {
+  const fetch = globalThis.fetch;
+  let refreshPosts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const form = new URLSearchParams(init?.body);
+    if (init?.method !== 'POST' || form.get('grant_type') !== 'refresh_token') return fetch(url, init);
+    assert.equal(form.has('client_secret'), true);
+    refreshPosts++;
+    return new Response('synthetic unauthorized response', { status: 401 });
+  });
+  const app = await deployment(t, { method: 'client_secret_post', authMode: 'confidential' });
+  const saved = await app.setSecret(secret);
+  assert.equal(saved.code, 0, saved.stderr);
+  await signIn(app);
+  const original = await app.readGrant();
+  await app.renew();
+  await app.events(row => row.event === 'refresh-failed');
+
+  const view = await app.service.syncFromStore();
+  assert.equal(view.state, 'ready');
+  assert.equal(view.accessExpiresAt, original.accessExpiresAt);
+  assert.equal(view.renewal, 'unavailable');
+  const retained = await app.readGrant();
+  const { refreshOperation, ...unchanged } = retained;
+  assert.equal(refreshOperation.state, 'rejected');
+  assert.deepEqual(unchanged, original);
+  assert.equal(await app.service.getAccessToken(), original.accessToken);
+  const session = app.service.captureModelSession();
+  assert.equal(await session.withDispatchAccessToken(token => token), original.accessToken);
+  t.mock.timers.setTime(Date.parse(original.accessExpiresAt));
+  assert.equal(app.service.getView().state, 'expired');
+  await assert.rejects(() => session.withDispatchAccessToken(() => assert.fail('expired token dispatched a model call')),
+    { code: 'IAM_REAUTH_REQUIRED' });
+  assert.equal(refreshPosts, 1);
 });
 
 test('logs a refresh 401 and the method that was used even after the client secret rotates', async (t) => {

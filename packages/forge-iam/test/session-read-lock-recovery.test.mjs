@@ -157,24 +157,26 @@ function assertUnavailable(service, view) {
 test('scheduled renewal retries a real SQLite read timeout before sending any refresh', sqliteTestOptions, async (t) => {
   const { blocker, store, service, posts, events, waitForRenewalLog } = await startHost(t);
   blocker.exec('BEGIN EXCLUSIVE');
+  const { renewalId } = scheduledRenewal(events);
   fireRenewal(t, events);
-  const blocked = await waitForView(t, service, (view) => view.state !== 'ready');
+  await waitForRenewalLog(() => events.some((row) => row.event === 'renewal-failed'));
   await assert.rejects(store.read(), { code: 'CRED_LOCK_TIMEOUT' });
   assert.deepEqual(posts, []);
-  assertUnavailable(service, blocked);
+  assert.equal(service.getView().state, 'ready');
+  assert.equal(service.getView().accessExpiresAt, original.accessExpiresAt);
 
   t.mock.timers.tick(1000);
   await waitForRenewalLog(() => events.filter((row) => row.event === 'store-sync' && row.reason === 'read-lock-timeout').length === 2);
-  assertUnavailable(service, service.getView());
+  assert.equal(service.getView().state, 'ready');
 
   blocker.exec('COMMIT');
   assert.deepEqual((await store.read()).grant, original);
   t.mock.timers.tick(999);
   await setImmediate();
-  assertUnavailable(service, service.getView());
+  assert.equal(service.getView().state, 'ready');
   assert.deepEqual(posts, []);
   t.mock.timers.tick(1);
-  await waitForView(t, service, (view) => view.state === 'ready');
+  await waitForRenewalLog(() => scheduledRenewal(events).renewalId !== renewalId);
   // The successful read re-arms the due renewal in a separate timer turn.
   t.mock.timers.tick(1);
   await waitForView(t, service, (view) => view.state === 'ready' && view.accessExpiresAt !== original.accessExpiresAt);
@@ -328,7 +330,7 @@ for (const startsExpired of [true, false]) {
 }
 
 test('a recovered grant renews before its refresh deadline while the gateway summary is stalled', sqliteTestOptions, async (t) => {
-  const { blocker, store, service, credentials, posts, events, handler } = await startHost(t, shortRefresh, {
+  const { blocker, store, service, credentials, posts, events, handler, waitForRenewalLog } = await startHost(t, shortRefresh, {
     refreshSkewSeconds: 3,
     getManagedModelRuntime: () => ({ getView: () => ({ managed: true, state: 'ready', models: [] }) }),
   });
@@ -351,7 +353,8 @@ test('a recovered grant renews before its refresh deadline while the gateway sum
 
   blocker.exec('BEGIN EXCLUSIVE');
   fireRenewal(t, events);
-  assertUnavailable(service, await waitForView(t, service, (view) => view.state !== 'ready'));
+  await waitForRenewalLog(() => events.some((row) => row.event === 'renewal-failed'));
+  assert.equal(service.getView().state, 'ready');
   blocker.exec('COMMIT');
   t.mock.timers.tick(1000);
   await gatewayRead.entered;
@@ -585,11 +588,10 @@ async function observePeerPendingAfterReadTimeout(t, beforeDueMs = 0, host) {
   blocker.exec('BEGIN EXCLUSIVE');
   if (beforeDueMs > 0) {
     t.mock.timers.tick(originalDueAt - Date.now() - beforeDueMs);
-    assertUnavailable(service, (await callRoute(handler, 'GET', 'view')).body);
   } else {
-    fireRenewal(t, events);
-    assertUnavailable(service, await waitForView(t, service, (view) => view.state !== 'ready'));
+    t.mock.timers.setTime(originalDueAt);
   }
+  assertUnavailable(service, (await callRoute(handler, 'GET', 'view')).body);
   blocker.exec('COMMIT');
 
   const pending = pendingPeerGrant(grant);
@@ -611,7 +613,7 @@ async function observePeerPendingAfterReadTimeout(t, beforeDueMs = 0, host) {
   return { ...host, peerStore, pending, complete, originalDueAt };
 }
 
-test('a scheduled read retry observes a peer pending marker without replaying its refresh token', sqliteTestOptions, async (t) => {
+test('a panel read retry observes a peer pending marker without replaying its refresh token', sqliteTestOptions, async (t) => {
   const { service, store, posts, pending } = await observePeerPendingAfterReadTimeout(t);
   t.mock.timers.tick(1000);
   assert.equal((await service.syncFromStore()).error, 'IAM_REAUTH_REQUIRED');
@@ -947,10 +949,11 @@ test('refresh expiry after a durable claim keeps the still-valid access grant', 
 });
 
 test('sign-out during SQLite read backoff fences the deferred renewal', sqliteTestOptions, async (t) => {
-  const { blocker, store, service, posts, events } = await startHost(t);
+  const { blocker, store, service, posts, events, waitForRenewalLog } = await startHost(t);
   blocker.exec('BEGIN EXCLUSIVE');
   fireRenewal(t, events);
-  assertUnavailable(service, await waitForView(t, service, (view) => view.state !== 'ready'));
+  await waitForRenewalLog(() => events.some((row) => row.event === 'renewal-failed'));
+  assert.equal(service.getView().state, 'ready');
   blocker.exec('COMMIT');
 
   assert.equal((await service.signOut()).view.state, 'signed-out');
@@ -966,8 +969,8 @@ test('explicit sign-in waits for the trusted store after repeated SQLite read ti
   const initial = service.getView();
   assert.equal(initial.state, 'ready');
   blocker.exec('BEGIN EXCLUSIVE');
-  fireRenewal(t, events);
-  const blocked = await waitForView(t, service, (view) => view.error === 'IAM_CREDENTIALS_UNAVAILABLE');
+  const { body: blocked } = await callRoute(handler, 'GET', 'view');
+  assertUnavailable(service, blocked);
   assert.equal(blocked.canSignIn, true, 'the user can request a verified recovery');
   for (let i = 0; i < 2; i += 1) {
     const reply = await callRoute(handler, 'POST', 'sign-in');
@@ -1036,10 +1039,9 @@ test('explicit recovery shares a durable read after a persistent storage error',
 });
 
 test('cancelling an explicit sign-in leaves the shared SQLite read able to recover', sqliteTestOptions, async (t) => {
-  const { blocker, store, credentials, service, events, handler, posts } = await startHost(t);
+  const { blocker, store, credentials, service, handler, posts } = await startHost(t);
   blocker.exec('BEGIN EXCLUSIVE');
-  fireRenewal(t, events);
-  await waitForView(t, service, (view) => view.error === 'IAM_CREDENTIALS_UNAVAILABLE');
+  assertUnavailable(service, (await callRoute(handler, 'GET', 'view')).body);
   blocker.exec('COMMIT');
   await store.clear();
 

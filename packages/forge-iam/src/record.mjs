@@ -105,7 +105,7 @@ function validateGrantFields(input) {
     const operation = input.refreshOperation;
     if (!operation || typeof operation !== 'object' || Array.isArray(operation)
       || Object.keys(operation).sort().join(',') !== 'base,id,state,version'
-      || operation.version !== 1 || !['pending', 'complete'].includes(operation.state)
+      || operation.version !== 1 || !['pending', 'complete', 'rejected'].includes(operation.state)
       || typeof operation.id !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(operation.id)
       || typeof operation.base !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(operation.base)) {
       errors.push('grant.refreshOperation is invalid');
@@ -190,7 +190,7 @@ export function shouldRefresh(grant, now = Date.now(), skewSeconds = 60) {
 }
 
 export function isRefreshUsable(grant, now = Date.now()) {
-  if (!grant?.refreshToken) return false;
+  if (!grant?.refreshToken || grant.refreshOperation?.state === 'rejected') return false;
   if (!grant.refreshExpiresAt) return true;
   const expires = Date.parse(grant.refreshExpiresAt);
   return !Number.isNaN(expires) && expires > now;

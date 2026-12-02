@@ -23,6 +23,7 @@ function refreshOutcome(pending, current) {
   if (marker?.state !== 'pending' && refreshBaseId(current, operation.id) === operation.base) return 'restored';
   if (marker?.version !== operation.version || marker.id !== operation.id || marker.base !== operation.base) return null;
   if (marker.state === 'pending') return isDeepStrictEqual(pending, current) ? 'pending' : null;
+  if (marker.state === 'rejected') return sameGrantIgnoringRefreshMarker(pending, current) ? 'rejected' : null;
   return marker.state === 'complete' && current.refreshToken !== pending.refreshToken ? 'complete' : null;
 }
 
@@ -192,6 +193,7 @@ export function createTokenResolver(env) {
   // A verified pending marker can suspend use of an adopted session without
   // forgetting its identity. One observer per Host follows the exact operation.
   function observePendingRotation(store, credentials, pending) {
+    if (pendingRefused(pending)) return null;
     const original = ctx.lastGrant;
     const existing = activeModelRotation();
     if (existing) return existing.store === store && existing.credentials === credentials
@@ -214,6 +216,7 @@ export function createTokenResolver(env) {
     };
 
     const ownFlight = ownedPendingFlight(store, credentials, pending);
+    const backgroundFlight = ownFlight && refreshPromisePending.background;
     const issuer = ctx.knownIssuer();
     const deadline = monotonic() + REFRESH_TIMEOUT_MS;
     const controller = new AbortController();
@@ -224,7 +227,7 @@ export function createTokenResolver(env) {
       if (!bindingCurrent()) return false;
       if (ownsGrant()) return true;
       const outcome = refreshOutcome(pending, ctx.lastGrant);
-      return outcome === 'complete' || outcome === 'restored';
+      return outcome !== null && outcome !== 'pending';
     };
     const onView = () => {
       if (!compatibleGrant()) controller.abort(changedSession());
@@ -263,7 +266,7 @@ export function createTokenResolver(env) {
         check();
         const latest = ctx.lastGrant;
         const outcome = refreshOutcome(pending, latest);
-        if (outcome === 'complete' || outcome === 'restored') return latest;
+        if (outcome !== null && outcome !== 'pending') return latest;
         throw unconfirmedRenewal();
       }
       while (true) {
@@ -304,6 +307,14 @@ export function createTokenResolver(env) {
       if (cause !== expiredAfterRestore && modelRotation === observation && ownsGrant()) {
         const code = cause instanceof IamError ? cause.code : credentialReadError(cause);
         const signOutPending = cause instanceof IamError && cause.details?.reason === 'sign-out-pending';
+        if ((!ownFlight || backgroundFlight) && code !== 'IAM_NOT_SIGNED_IN' && !signOutPending && atomicBindingCurrent()
+          && ctx.state === 'ready' && !isAccessExpired(original, now())) {
+          if (!ownFlight) {
+            refusePending(pending);
+            ctx.notify();
+          }
+          throw cause;
+        }
         if (code === 'IAM_REAUTH_REQUIRED') refusePending(pending);
         if (signOutPending) rememberPendingSignOut(store);
         ctx.lastGrant = null;
@@ -404,7 +415,7 @@ export function createTokenResolver(env) {
     const expiry = deadlineOf(grant, currentTime, recovering);
     if (ctx.disposed || !['ready', 'expired'].includes(ctx.state) || isSigningOut()) return blockRenewal('session-inactive', grant);
     if (!grant) return blockRenewal('no-grant', grant);
-    if (grant.refreshOperation?.state === 'pending') return blockRenewal('refresh-pending', grant);
+    if (grant.refreshOperation?.state === 'pending' || pendingRefused(grant)) return blockRenewal('refresh-pending', grant);
     if (!isRefreshUsable(grant, currentTime)) return blockRenewal('refresh-unusable', grant);
     if (expiry !== Infinity && !Number.isFinite(expiry)) return blockRenewal('deadline-unknown', grant);
     if (expiry <= currentTime) return blockRenewal('deadline-passed', grant);
@@ -653,6 +664,8 @@ export function createTokenResolver(env) {
     };
     const alive = () => !ctx.disposed && !isSigningOut() && epoch === getSessionEpoch()
       && auth === getAuthEpoch() && ctx.state !== 'authenticating';
+    const keepReady = () => trigger === 'timer' && ctx.state === 'ready' && alive()
+      && !isAccessExpired(ctx.lastGrant, now()) && isDeepStrictEqual(ctx.lastGrant, grantAtStart);
     const checkLifecycle = () => {
       if (!alive()) throw new IamError('IAM_DISPOSED', 'IAM session changed');
       ctx.assertExclusive();
@@ -674,13 +687,20 @@ export function createTokenResolver(env) {
         && alive() && current === targetStore && provider.storeCredentials === targetCredentials
         && (!ctx.lastGrant || ctx.lastGrant === grantAtStart
           || (operationGrant && sameGrantIgnoringRefreshMarker(ctx.lastGrant, operationGrant)))) {
-        if (!signOutPending && code === 'IAM_REAUTH_REQUIRED' && operationGrant) refusePending(operationGrant);
-        if (signOutPending) rememberPendingSignOut(targetStore, signOutIdentity ?? (operationGrant && grantIdentity(operationGrant)));
-        clearObservation();
-        ctx.lastGrant = null;
-        ctx.state = 'error';
-        ctx.error = signOutPending ? signOutPendingViewCode() : code;
-        ctx.notify();
+        if (!signOutPending && reason !== 'grant-missing' && keepReady()) {
+          // A terminal failure still fences token consumption. The adopted
+          // login keeps its original display and access deadline.
+          refusePending(grantAtStart);
+          ctx.notify();
+        } else {
+          if (!signOutPending && code === 'IAM_REAUTH_REQUIRED' && operationGrant) refusePending(operationGrant);
+          if (signOutPending) rememberPendingSignOut(targetStore, signOutIdentity ?? (operationGrant && grantIdentity(operationGrant)));
+          clearObservation();
+          ctx.lastGrant = null;
+          ctx.state = 'error';
+          ctx.error = signOutPending ? signOutPendingViewCode() : code;
+          ctx.notify();
+        }
       }
       if (signOutPending) throw signOutPendingError(code);
       throw new IamError(code, safeMessage(code));
@@ -745,7 +765,7 @@ export function createTokenResolver(env) {
       checkReplacement();
     };
     checkReadContext();
-    if (!expected && record.reason === 'sign-out-pending') {
+    if (record.reason === 'sign-out-pending') {
       return rejectSession('IAM_INVALID_GRANT', 'sign-out-pending', undefined, record.signOutIdentity);
     }
     if (pendingRefused(record.grant)) return useRefusedGrant(record.grant);
@@ -885,7 +905,7 @@ export function createTokenResolver(env) {
           // Remove only the view belonging to this operation while awaiting it.
           checkAlive();
           advance('wait-for-peer', renewalDeadlines(pending));
-          if ((!ctx.lastGrant || ctx.lastGrant === grantAtStart || sameGrantIgnoringRefreshMarker(ctx.lastGrant, pending))
+          if (!keepReady() && (!ctx.lastGrant || ctx.lastGrant === grantAtStart || sameGrantIgnoringRefreshMarker(ctx.lastGrant, pending))
             && (ctx.state !== 'error' || ctx.error === 'IAM_REAUTH_REQUIRED')) {
             waitingForPending = true;
             refusePending(pending);
@@ -924,15 +944,14 @@ export function createTokenResolver(env) {
             // participating owner restores it only after proving no send.
             const outcome = refreshOutcome(pending, latest.grant);
             if (outcome === 'pending') continue;
-            if (outcome !== 'restored' && (outcome !== 'complete' || isAccessExpired(latest.grant, now()))) {
+            if (outcome !== 'restored' && (!outcome || isAccessExpired(latest.grant, now()))) {
               return rejectSession(undefined, 'pending-result-unmatched');
             }
             if (remaining() <= 0) return rejectSession(undefined, 'peer-timeout');
             // The observer's pin check must finish within its existing deadline.
             checkAlive();
             if (remaining() <= 0) return rejectSession(undefined, 'peer-timeout');
-            return outcome === 'restored' ? adoptGrant(latest.grant, true, 'peer-restored')
-              : adoptGrant(latest.grant, false, 'peer-complete');
+            return adoptGrant(latest.grant, outcome === 'restored', `peer-${outcome}`);
           }
           return rejectSession(undefined, 'peer-timeout');
         };
@@ -957,7 +976,7 @@ export function createTokenResolver(env) {
         const operationId = randomToken(32);
         const operation = { version: 1, state: 'pending', id: operationId, base: refreshBaseId(initial, operationId) };
         const pending = { ...initial, refreshOperation: operation };
-        refreshPromisePending = { store: targetStore, credentials: targetCredentials, grant: pending };
+        refreshPromisePending = { store: targetStore, credentials: targetCredentials, grant: pending, background: trigger === 'timer' };
         const exchange = { store: targetStore, credentials: targetCredentials, binding: claimBinding,
           original: initial, pending, dispatched: false, signOut: false, complete: undefined };
         let claimed = false;
@@ -1032,6 +1051,11 @@ export function createTokenResolver(env) {
           if (completedFromInitial && isRefreshUsable(latest.grant, now())) {
             return await useGrant(latest.grant, false, 'peer-complete');
           }
+          const settled = latest.grant.refreshOperation;
+          if (settled?.state === 'rejected' && settled.base === refreshBaseId(initial, settled.id)
+            && sameGrantIgnoringRefreshMarker(initial, latest.grant) && !isAccessExpired(latest.grant, now())) {
+            return await useGrant(latest.grant, false, 'peer-rejected');
+          }
           // A new login without our original record binding is not our result.
           return rejectSession(undefined, 'claim-conflict');
         }
@@ -1041,7 +1065,7 @@ export function createTokenResolver(env) {
           return rejectSession(undefined, 'claim-unconfirmed');
         }
         trace('refresh-claimed');
-        const restoreUnsent = async (cause) => {
+        const settleClaim = async (replacement, cause) => {
           const checkOriginalBinding = () => {
             checkAlive();
             if (provider.atomicBinding(targetStore, targetCredentials) !== claimBinding) {
@@ -1051,18 +1075,21 @@ export function createTokenResolver(env) {
             return true;
           };
           checkOriginalBinding();
-          let restored = false;
-          advance('restore', cause ? renewalErrorFields(cause) : { reason: 'refresh-unusable' });
+          let settled = false;
           const result = await targetStore.mutate((current) => {
             checkOriginalBinding();
             if (!isDeepStrictEqual(current, pending)) return undefined;
-            restored = true;
-            return claimedGrant;
+            settled = true;
+            return replacement;
           }, { guard: checkOriginalBinding });
           checkOriginalBinding();
-          if (!restored || result.record?.kind !== 'grant' || !isDeepStrictEqual(result.record.payload, claimedGrant)) {
+          if (!settled || result.record?.kind !== 'grant' || !isDeepStrictEqual(result.record.payload, replacement)) {
             return rejectSession(undefined, 'commit-unconfirmed', cause);
           }
+        };
+        const restoreUnsent = async (cause) => {
+          advance('restore', cause ? renewalErrorFields(cause) : { reason: 'refresh-unusable' });
+          await settleClaim(claimedGrant, cause);
           if (cause) trace('refresh-retry', { reason: 'request-unsent', ...renewalErrorFields(cause) });
           else if (isAccessExpired(claimedGrant, now())) return rejectSession(undefined, 'refresh-unusable');
           return await useGrant(claimedGrant, Boolean(cause));
@@ -1132,8 +1159,21 @@ export function createTokenResolver(env) {
           // Preserve the observed HTTP response even if lifecycle checks change the local error.
           tokenEndpointFailure = tokenEndpointFailureFields(cause, clientAuthMethod);
           if (cause === expiredBeforeSend) return await restoreUnsent();
-          if (!(cause instanceof OidcError) || cause.code !== 'IAM_UNREACHABLE' || cause.details.requestUnsent !== true) throw cause;
-          return await restoreUnsent(cause);
+          if (cause instanceof OidcError && cause.code === 'IAM_UNREACHABLE' && cause.details.requestUnsent === true) {
+            return await restoreUnsent(cause);
+          }
+          const failure = tokenEndpointFailure;
+          if (keepReady() && failure?.httpStatus === 401 && !failure.timedOut
+            && (failure.oauthError === 'invalid_client' || ['empty', 'nonstandard'].includes(failure.oauthErrorResponse))) {
+            // A client-auth rejection supplies no new tokens. Seal this refresh
+            // attempt without extending access or allowing its refresh token to replay.
+            const retained = { ...claimedGrant, refreshOperation: { ...operation, state: 'rejected' } };
+            await settleClaim(retained, cause);
+            const access = await useGrant(retained);
+            reportFailure('IAM_HTTP_ERROR', 'rejected', cause);
+            return access;
+          }
+          throw cause;
         }
         advance('validate-response');
         if (authentication && !exchange.signOut) await recheckResult();
@@ -1369,6 +1409,7 @@ export function createTokenResolver(env) {
           if (!record.ok || !latest || !isDeepStrictEqual(grantIdentity(latest), identity)) {
             throw new IamError('IAM_NOT_SIGNED_IN', 'IAM session changed');
           }
+          if (pendingRefused(latest)) throw unconfirmedRenewal();
           grants.assertGrantContext(latest, issuer);
           const authentication = config.authMode === 'confidential'
             ? await raceCancellation(grants.prepareAuthentication(issuer, targetStore, targetCredentials, { grant: latest, guard: check }), wait?.signal ?? signal)
@@ -1452,6 +1493,7 @@ export function createTokenResolver(env) {
           assertCurrent();
           const latest = record.grant;
           if (!record.ok || !latest || !isDeepStrictEqual(grantIdentity(latest), identity)) throw changedSession();
+          if (pendingRefused(latest)) throw unconfirmedRenewal();
           observation = activeModelRotation();
           if (!observation && latest.refreshOperation?.state === 'pending') {
             observation = observePendingRotation(targetStore, targetCredentials, latest);
@@ -1459,7 +1501,7 @@ export function createTokenResolver(env) {
               // Another read may have published this exact receipt while the
               // output read was still returning its previous snapshot.
               const outcome = refreshOutcome(latest, ctx.lastGrant);
-              if (outcome !== 'complete' && outcome !== 'restored') throw unconfirmedRenewal();
+              if (outcome === null || outcome === 'pending') throw unconfirmedRenewal();
             }
           }
         }
@@ -1542,7 +1584,7 @@ export function createTokenResolver(env) {
     pendingRefused,
     ownedPendingFlight,
     observePendingRotation,
-    hasObservedRotation: () => Boolean(activeModelRotation()),
+    hasObservedRotation: () => Boolean(activeModelRotation()) || pendingRefused(ctx.lastGrant),
     takeRefreshForSignOut,
     get inFlight() { return refreshPromise; },
     get lastBackgroundRefreshAt() { return currentBackgroundRefreshAt(); },

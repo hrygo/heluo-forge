@@ -29,6 +29,7 @@ export function createServiceState(env) {
     logRenewal,
     getGatewaySummary,
     getMetadataIssuer,
+    isRefreshRefused,
     scheduleReconcile,
     scheduleRenewal,
     clearPendingObservation,
@@ -112,7 +113,7 @@ export function createServiceState(env) {
     // list while the session is still recoverable (a signed-in subject whose
     // access token lapsed or whose revocation check is offline) so the panel
     // can mark it stale instead of erasing the model list.
-    const renewable = Boolean(lastGrant) && isRefreshUsable(lastGrant, at);
+    const renewable = Boolean(lastGrant) && !isRefreshRefused(lastGrant) && isRefreshUsable(lastGrant, at);
     const recoverable = current === 'ready' || (current === 'unreachable' && error !== 'IAM_CREDENTIALS_UNAVAILABLE')
       || (current === 'expired' && renewable);
     const snapshot = createView(current, {

@@ -597,22 +597,25 @@ test('a discovery outage after the cache expires does not claim or consume the r
   assert.equal(discoveries, 3);
 });
 
-test('a lost refresh response leaves pending and is never retried automatically', async (t) => {
+test('a lost refresh response keeps the ready view and leaves pending without retrying', { timeout: 7000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30, dropRefreshResponse: true });
   const credentials = new MemoryCredentials();
+  const failed = Promise.withResolvers();
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   await createGrantStore(credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
-    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 1800).toISOString(),
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 3000).toISOString(),
   });
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
-    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, { credentials });
+    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, {
+    credentials,
+    logRenewal(event) { if (event === 'renewal-failed') failed.resolve(); },
+  });
   t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  const timeout = Date.now() + 2500;
-  while ((oidc.counts.refresh === 0 || service.getView().state !== 'error') && Date.now() < timeout) await delay(20);
-  assert.equal(service.getView().state, 'error');
+  await failed.promise;
+  assert.equal((await service.syncFromStore()).state, 'ready');
   assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshOperation.state, 'pending');
   await delay(600);
   assert.equal(oidc.counts.refresh, 1);
@@ -650,6 +653,67 @@ test('two running Hosts share one automatic refresh', async (t) => {
   assert.equal(stored.refreshOperation.state, 'complete');
   assert.equal(first.getView().accessExpiresAt, stored.accessExpiresAt);
   assert.equal(second.getView().accessExpiresAt, stored.accessExpiresAt);
+});
+
+test('a Host that loses its refresh claim adopts the peer 401 rejection without replay', { timeout: 5000 }, async (t) => {
+  const config = {
+    issuer: 'https://iam.corp.example', clientId: 'synthetic-client',
+    authorizationEndpoint: 'https://iam.corp.example/authorize', tokenEndpoint: 'https://iam.corp.example/token',
+    jwksUri: 'https://iam.corp.example/jwks', redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1,
+  };
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2030-01-01T00:00:00Z') });
+  const credentials = new MemoryCredentials();
+  const store = createGrantStore(credentials);
+  const original = {
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: config.issuer,
+    subject: 'synthetic-subject', clientId: config.clientId, scope: 'openid',
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 30_000).toISOString(),
+  };
+  await store.write(original);
+  const claimed = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const rejected = Promise.withResolvers();
+  const adopted = Promise.withResolvers();
+  let writes = 0;
+  let posts = 0;
+  let dueAt;
+  const modifyRecord = credentials.modifyRecord.bind(credentials);
+  t.mock.method(credentials, 'modifyRecord', async (...args) => {
+    if (++writes === 1) {
+      claimed.resolve();
+      await release.promise;
+    }
+    return modifyRecord(...args);
+  });
+  const fetch = async (url, init) => {
+    if (url === config.jwksUri) return Response.json({ keys: [] });
+    assert.equal(url, config.tokenEndpoint);
+    assert.equal(init.method, 'POST');
+    posts++;
+    return new Response(null, { status: 401 });
+  };
+  const first = createIamService(config, { credentials, fetch, logRenewal(event, fields) {
+    if (event === 'renewal-scheduled') dueAt = fields.dueAtMs;
+    if (event === 'refresh-adopted') adopted.resolve(fields.reason);
+  } });
+  const second = createIamService(config, { credentials, fetch, logRenewal(event) {
+    if (event === 'refresh-failed') rejected.resolve();
+  } });
+  t.after(async () => { release.resolve(); await first.dispose(); await second.dispose(); });
+  await first.hydrate();
+  await second.hydrate();
+  t.mock.timers.tick(dueAt - Date.now());
+  await claimed.promise;
+  await rejected.promise;
+  release.resolve();
+  assert.equal(await adopted.promise, 'peer-rejected');
+  assert.equal(first.getView().state, 'ready');
+  assert.equal(second.getView().state, 'ready');
+  assert.equal(await first.getAccessToken(), original.accessToken);
+  assert.equal(await second.getAccessToken(), original.accessToken);
+  assert.equal((await store.read()).grant.refreshOperation.state, 'rejected');
+  assert.equal(posts, 1);
 });
 
 test('a view read joins this Host\'s own refresh without exposing a temporary sign-out', async (t) => {
