@@ -275,7 +275,7 @@ test('the package is complete, self-verifying and carries the configuration wher
       },
     ],
     branding: {
-      manifestVersion: 'V2.4.1',
+      manifestVersion: 'V2.6.0',
       identity: {
         appId: 'com.heluo.forge.enterprise',
         upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',

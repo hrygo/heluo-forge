@@ -160,21 +160,20 @@ test('公开品牌清单、双语字标与锁标使用小原办公', () => {
   }
 });
 
-test('小原应用图标和锁标复用同一完整招手静帧', () => {
+test('小原应用图标和锁标复用同一 2K 定稿母版', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   assert.equal(manifest.productIcon.asset, 'primary/app-icon.svg');
-  assert.equal(manifest.productIcon.source, '01-素材/02-第一段-招手透明帧/frame_063.webp');
-  assert.equal(manifest.productIcon.sourceSha256, 'a22267a5a8e34bff4187658c942865c2e3eeec36d5e72262ecae2c7be21d6b7e');
+  assert.equal(manifest.productIcon.source, '小原Work_2K_full.png');
+  assert.equal(manifest.productIcon.sourceSha256, '5c8946149213bba142901c6fffc017cd870032a4c70a228d9072ecd14196ad7c');
 
   const mascot = (name) => {
     const svg = readFileSync(join(BRAND_DIR, 'primary', name), 'utf8');
     const match = svg.match(/<image\b[^>]*href="data:image\/png;base64,([^"]+)"/u);
-    assert.ok(match, `${name} 必须嵌入完整小原角色`);
+    assert.ok(match, `${name} 必须嵌入定稿小原主图`);
     return Buffer.from(match[1], 'base64');
   };
   const source = mascot('app-icon.svg');
-  // PNG IHDR stores dimensions. The complete source silhouette is square,
-  // while the previous head crop was about twice as wide as it was tall.
+  // PNG IHDR stores square 1:1 dimensions matching the 2K master icon.
   assert.equal(source.toString('ascii', 12, 16), 'IHDR');
   const [width, height] = [source.readUInt32BE(16), source.readUInt32BE(20)];
   assert.ok(height > 0 && width / height >= 0.95 && width / height <= 1.05);
@@ -206,6 +205,80 @@ test('设计语言手册 index.html 零断链且完整展示新现役组件与�
   }
   assert.match(html, /class="comp-card retired"[\s\S]*已退役归档[\s\S]*@heluo\/forge-sdd/u);
 });
+
+test('小原家族 7 个产品子品牌资产完整、内联母图一致且在手册零断链', () => {
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  const expectedSlugs = ['code', 'mail', 'chat', 'memory', 'crew', 'hub', 'guard'];
+  assert.ok(Array.isArray(manifest.subBrands), 'manifest.json 必须包含 subBrands 清单');
+  assert.deepEqual(manifest.subBrands.map((b) => b.slug), expectedSlugs);
+
+  const registered = new Set(manifest.assets.map((asset) => asset.path));
+  const html = readFileSync(join(BRAND_DIR, 'index.html'), 'utf8');
+
+  for (const sub of manifest.subBrands) {
+    const slug = sub.slug;
+    const expectedFiles = [
+      `sub-brands/${slug}/app-icon.svg`,
+      `sub-brands/${slug}/app-icon.png`,
+      `sub-brands/${slug}/app-icon-512.png`,
+      `sub-brands/${slug}/app-icon-192.png`,
+      `sub-brands/${slug}/app-icon-128.png`,
+      `sub-brands/${slug}/app-icon-64.png`,
+      `sub-brands/${slug}/app-icon-32.png`,
+      `sub-brands/${slug}/lockup-horizontal-light.svg`,
+      `sub-brands/${slug}/lockup-horizontal-light.png`,
+      `sub-brands/${slug}/lockup-horizontal-dark.svg`,
+      `sub-brands/${slug}/lockup-horizontal-dark.png`,
+      `sub-brands/${slug}/lockup-vertical.svg`,
+      `sub-brands/${slug}/lockup-vertical.png`,
+      `sub-brands/${slug}/wordmark-light.svg`,
+      `sub-brands/${slug}/wordmark-light.png`,
+      `sub-brands/${slug}/wordmark-dark.svg`,
+      `sub-brands/${slug}/wordmark-dark.png`,
+    ];
+    for (const relPath of expectedFiles) {
+      assert.equal(registered.has(relPath), true, `manifest.assets 缺少子品牌资产：${relPath}`);
+      assert.equal(existsSync(join(BRAND_DIR, relPath)), true, `磁盘缺少子品牌资产：${relPath}`);
+    }
+
+    const extractPng = (relPath) => {
+      const svg = readFileSync(join(BRAND_DIR, relPath), 'utf8');
+      const m = svg.match(/<image\b[^>]*href="data:image\/png;base64,([^"]+)"/u);
+      assert.ok(m, `${relPath} 必须内嵌子品牌 PNG`);
+      return Buffer.from(m[1], 'base64');
+    };
+    const basePng = extractPng(`sub-brands/${slug}/app-icon.svg`);
+    assert.equal(basePng.toString('ascii', 12, 16), 'IHDR');
+    const [w, h] = [basePng.readUInt32BE(16), basePng.readUInt32BE(20)];
+    assert.ok(h > 0 && w === h, `${relPath_msg(slug)} 内嵌母图应为正方形`);
+    for (const lockRel of [
+      `sub-brands/${slug}/lockup-horizontal-light.svg`,
+      `sub-brands/${slug}/lockup-horizontal-dark.svg`,
+      `sub-brands/${slug}/lockup-vertical.svg`,
+    ]) {
+      assert.deepEqual(extractPng(lockRel), basePng, `${lockRel} 内嵌母图应与 app-icon.svg 一致`);
+    }
+
+    for (const markRel of [
+      `sub-brands/${slug}/lockup-horizontal-light.svg`,
+      `sub-brands/${slug}/lockup-horizontal-dark.svg`,
+      `sub-brands/${slug}/lockup-vertical.svg`,
+      `sub-brands/${slug}/wordmark-light.svg`,
+      `sub-brands/${slug}/wordmark-dark.svg`,
+    ]) {
+      const svg = readFileSync(join(BRAND_DIR, markRel), 'utf8');
+      const main = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>小原<\/text>/u);
+      const sec = svg.match(/<text\b[^>]*font-size="([0-9]+)"[^>]*>([^<]+)<\/text>/gu);
+      assert.ok(main && sec && sec.length >= 2, `${markRel} 缺少中文字标层次`);
+    }
+
+    assert.equal(html.includes(`sub-brands/${slug}/app-icon.svg`), true, `index.html 缺少子品牌展示：${slug}`);
+  }
+});
+
+function relPath_msg(slug) {
+  return `sub-brands/${slug}/app-icon.svg`;
+}
 
 test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
   const prompts = readFileSync(join(REPO_ROOT, 'docs', 'assets', 'branding', 'prompts.md'), 'utf8');
