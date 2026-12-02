@@ -424,6 +424,107 @@ for (const [scenario, title] of [
   });
 }
 
+test('SQLite default-only writes preserve model settings from a peer Host', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'forge-model-preference-merge-'));
+  const baseURL = 'https://gateway.corp.example/v1';
+  const modelConfig = { ...config, defaultProvider: 'enterprise', managedModels: { baseURL } };
+  const subject = 'synthetic-user';
+  const hosts = [];
+  t.after(async () => {
+    for (const host of hosts) {
+      await host.runtime?.dispose();
+      await host.service.dispose();
+      await host.credentials.close();
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  function createHost() {
+    const backend = createCredentialStore({ directory });
+    const credentials = createKeychainProvider(backend);
+    const adapter = createJointStore(backend, namespacePrefixes());
+    const host = { credentials };
+    host.service = createIamService(modelConfig, {
+      credentials,
+      verifyAtomicStore: candidate => candidate === credentials,
+      getGatewayAtomicStore: () => adapter,
+      verifyGatewayAtomicStore: (candidate, current) => candidate === credentials && current === adapter,
+      getManagedModelRuntime: () => host.runtime,
+      async fetch() { throw new Error('Unexpected token request'); },
+    });
+    hosts.push(host);
+    return host;
+  }
+
+  const first = createHost();
+  await createGrantStore(first.credentials).write({
+    version: 1, sessionInstanceId: Buffer.alloc(32, 18).toString('base64url'),
+    issuer: config.issuer, clientId: config.clientId, subject, scope: 'openid',
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+    obtainedAt: '2026-01-01T00:00:00.000Z', accessExpiresAt: '2099-01-01T00:00:00.000Z',
+  });
+  await first.service.hydrate();
+  await first.service.saveGatewayCredential({ key: 'synthetic-gateway-key', baseURL });
+  await first.service.saveModelSelection({ models: { base: { maxTokens: 1024 }, removed: {} }, defaultModelId: 'base' });
+  first.runtime = createManagedModelRuntime({
+    host: { llm: { registerAdapter() {} }, on() {}, emit() {} }, config: modelConfig, iam: first.service,
+    async createAdapter() { return {}; }, requestHeaders: async () => ({}),
+    async fetch() { return Response.json({ data: ['base', 'removed', 'target', 'peer'].map(id => ({ id })) }); },
+  });
+  await first.runtime.ready;
+  assert.deepEqual(first.runtime.getView().enabled, ['base', 'removed']);
+
+  const peer = createHost();
+  await peer.service.hydrate();
+  const peerStore = createModelSelectionStore(peer.credentials);
+  const manual = [{ id: 'peer-manual', addedAt: '2026-01-01T00:00:00.000Z' }];
+  const firstPeerOptions = { base: { maxTokens: 2048 }, peer: {} };
+  await peer.service.saveModelSelection({ models: firstPeerOptions, defaultModelId: 'base', manual });
+  const selected = await first.service.updateModelOptions(undefined, { defaultModelId: 'target' });
+  assert.equal(selected.persisted, true);
+  const firstMerge = (await peerStore.read()).selection;
+  assert.deepEqual(firstMerge.models, { ...firstPeerOptions, target: {} });
+  assert.deepEqual(firstMerge.manual, manual);
+  assert.equal(firstMerge.defaultModelId, 'target');
+  assert.deepEqual(new Set(selected.enabled), new Set(['base', 'peer', 'target']));
+  assert.equal(selected.models.find(({ id }) => id === 'base').maxTokens, 2048);
+  assert.equal(selected.models.some(({ id, source }) => id === 'peer-manual' && source === 'manual'), true);
+
+  const { attemptId } = first.service.issueModelPreference('target');
+  const latestModels = { base: { maxTokens: 4096 }, target: { maxTokens: 8192 }, 'peer-manual': {} };
+  const modify = first.credentials.modifyRecord.bind(first.credentials);
+  first.credentials.modifyRecord = async (key, mutate) => {
+    if (key === MODEL_SELECTION_KEY) {
+      // Advance the selection after every preflight read, just before this
+      // Host enters the actual SQLite transaction.
+      await peer.service.saveModelSelection({ models: latestModels, defaultModelId: 'base', manual });
+    }
+    return modify(key, mutate);
+  };
+  try {
+    const changed = await first.service.updateModelOptions(undefined, { defaultModelId: 'target', attemptId });
+    assert.equal(changed.persisted, true);
+    assert.deepEqual((await peerStore.read()).selection.models, latestModels);
+    assert.deepEqual((await peerStore.read()).selection.manual, manual);
+    assert.equal(changed.models.find(({ id }) => id === 'target').maxTokens, 8192);
+    assert.equal((await first.service.checkModelPreference(attemptId)).state, 'applied');
+    await assert.rejects(first.service.updateModelOptions(undefined, { defaultModelId: 'target', attemptId }), { code: 'IAM_MODEL_CONTEXT_CHANGED' });
+  } finally {
+    first.credentials.modifyRecord = modify;
+  }
+
+  const replaced = await first.service.updateModelOptions({ peer: { maxTokens: 16384 } }, { defaultModelId: 'peer' });
+  assert.equal(replaced.persisted, true);
+  assert.deepEqual((await peerStore.read()).selection.models, { peer: { maxTokens: 16384 } });
+
+  const afterManualRemoval = { base: latestModels.base, target: latestModels.target };
+  await peer.service.saveModelSelection({ models: afterManualRemoval, defaultModelId: 'target' });
+  await assert.rejects(first.service.updateModelOptions(undefined, { defaultModelId: 'peer-manual' }), { code: 'IAM_REQUEST_INVALID' });
+  const current = (await peerStore.read()).selection;
+  assert.deepEqual(current.models, afterManualRemoval);
+  assert.deepEqual(current.manual, []);
+});
+
 for (const sameSubject of [false, true]) {
   test(`SQLite model settings keep the original login across a queued ${sameSubject ? 'manual save after same-subject login' : 'enabled-set save after account replacement'}`, { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'forge-model-settings-race-'));

@@ -630,7 +630,11 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
             const body = await readJsonBody(req);
             const key = typeof body?.key === 'string' ? body.key.trim() : '';
             if (!key) return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
-            const view = await service.saveGatewayCredential({ key, deviceLabel: body?.deviceLabel, ...(body?.baseURL !== undefined ? { baseURL: body.baseURL } : {}) });
+            const view = await service.saveGatewayCredential({
+              key, deviceLabel: body.deviceLabel,
+              ...(body.baseURL !== undefined ? { baseURL: body.baseURL } : {}),
+              ...(body.expectedPrincipal !== undefined ? { expectedPrincipal: body.expectedPrincipal } : {}),
+            });
             return sendJson(res, 200, { view });
           } catch (error) {
             const status = ERROR_STATUS[error?.code] ?? 500;
