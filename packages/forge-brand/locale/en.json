@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Heluo Brand Appearance",
-    "description": "Provides the Heluo Forge brand tokens — product name, dual-mode logo, accent colour, default theme and footer — takes the Web sidebar and home brand seats, and switches the page title, tab icon and web app manifest to Heluo; invalid values fall back to upstream defaults.",
+    "title": "小原 Brand Appearance",
+    "description": "Provides the brand tokens for 小原. The Web sidebar, page title and install name display 小原. The brand slots and browser tab icon use the existing Cyber-Long emblem.",
     "detail": "docs/DETAIL.md"
   }
 }

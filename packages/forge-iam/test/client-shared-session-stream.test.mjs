@@ -453,7 +453,7 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   stream.streams.at(-1).emit(other);
   assert.match(text(page.render('forge-iam-onboarding')), /准备就绪/);
   const beforeClose = stream.streams.at(-1);
-  await button(page, 'forge-iam-onboarding', '开始使用河洛').props.onClick();
+  await button(page, 'forge-iam-onboarding', '开始使用小原').props.onClick();
   assert.equal(beforeClose.closed, true);
   assert.equal(page.render('forge-iam-onboarding'), null);
   beforeLogin.emit(signedOut);
@@ -803,7 +803,7 @@ for (const lateResult of ['success', 'failure']) {
       if (id === 'forge-iam-launcher') assert.match(text(page.render(id)), /synthetic-other/);
       else if (id === 'forge-iam-banner') assert.equal(page.render(id), null);
       else {
-        assert.match(text(page.render(id)), /欢迎来到河洛/);
+        assert.match(text(page.render(id)), /你好，我是小原，你的 AI 助手。/u);
         newStream.emit(other);
         assert.match(text(page.render(id)), /synthetic-other/);
       }

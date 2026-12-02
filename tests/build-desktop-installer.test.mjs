@@ -59,11 +59,14 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   const root = temp(t);
   const identity = readAppIdentity(identityFile(root));
   const config = builderConfig({ identity, version: '1.2.3', resourcesDir: join(root, 'resources'), iconsDir: join(BRAND_DIR, 'icons'), appDir: join(REPO_ROOT, 'services', 'forge-desktop'), outputDir: join(root, 'dist') });
-  assert.equal(config.appId, APP_IDENTITY.appId);
-  assert.equal(config.productName, APP_IDENTITY.productName);
-  assert.equal(config.executableName, APP_IDENTITY.executableName);
-  assert.equal(config.nsis.guid, APP_IDENTITY.upgradeGuid);
-  assert.equal(config.nsis.uninstallDisplayName, `${APP_IDENTITY.displayName} \${version}`);
+  assert.equal(config.appId, 'com.heluo.forge.enterprise');
+  assert.equal(config.productName, 'Heluo Forge Enterprise');
+  assert.equal(config.executableName, 'heluo-forge-enterprise');
+  assert.equal(config.nsis.guid, '3fa730a8-e95c-45dc-9724-c525f3654136');
+  assert.equal(config.nsis.uninstallDisplayName, '小原 ${version}');
+  assert.equal(config.nsis.shortcutName, '小原');
+  assert.equal(config.extraMetadata.heluoDisplayName, '小原');
+  assert.deepEqual(config.linux.desktop.entry, { Name: '小原' });
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
   assert.equal(config.nsis.perMachine, false);
@@ -443,11 +446,11 @@ test('目标与架构矩阵：macOS 只产压缩 dmg，x64 与麒麟 linux arm64
 });
 
 /** A packed app as afterPack finds it: staged resources inside the app directory, and the archive with its unpacked tree. */
-function packedApp(t, electronPlatformName) {
+function packedApp(t, electronPlatformName, { displayName = APP_IDENTITY.displayName, productFilename = APP_IDENTITY.executableName } = {}) {
   const root = temp(t);
   const resourcesDir = join(root, 'app', '.staged', 'resources');
   const appOutDir = join(root, electronPlatformName === 'darwin' ? 'mac-arm64' : 'win-unpacked');
-  const appBundle = join(appOutDir, 'Heluo Forge Enterprise.app');
+  const appBundle = join(appOutDir, `${productFilename}.app`);
   const resources = electronPlatformName === 'darwin' ? join(appBundle, 'Contents', 'Resources') : join(appOutDir, 'resources');
   const staged = (rel, content) => {
     mkdirSync(dirname(join(resourcesDir, rel)), { recursive: true });
@@ -464,7 +467,17 @@ function packedApp(t, electronPlatformName) {
     { path: NATIVE, content: MACHO, unpacked: true },
   ];
   writeAsar(archivePath, entries);
-  const context = { electronPlatformName, appOutDir, packager: { appInfo: { productFilename: 'Heluo Forge Enterprise' }, config: { extraResources: [{ from: resourcesDir, to: '.', filter: [] }] } } };
+  if (electronPlatformName === 'darwin') {
+    writeFileSync(join(appBundle, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Heluo Forge Enterprise</string>
+  <key>CFBundleDisplayName</key><string>Heluo Forge Enterprise</string>
+  <key>CFBundleIdentifier</key><string>com.heluo.forge.enterprise</string>
+</dict></plist>
+`);
+  }
+  const config = builderConfig({ identity: { ...APP_IDENTITY, displayName }, version: '1.2.3', resourcesDir, appDir: root, iconsDir: root, outputDir: appOutDir });
+  const context = { electronPlatformName, appOutDir, packager: { appInfo: { productFilename }, config } };
   return { appBundle, appOutDir, archivePath, context, entries, resourcesDir };
 }
 
@@ -505,6 +518,28 @@ test('afterPack：每个平台先核对归档里的运行时与暂存逐字节�
   assert.equal(existsSync(join(appRes, 'es.lproj')), false);
   assert.equal(existsSync(join(frameworkRes, 'icudtl.dat')), true, 'non-lproj framework resource preserved');
   assert.equal(pruneMacLocales(join(mac.appOutDir, 'missing.app')).removedDirs, 0);
+});
+
+test('afterPack：macOS 本地化 Finder 名取自发布身份，基础名称与实际 bundle 同名', async (t) => {
+  const mac = packedApp(t, 'darwin', { displayName: '小原 & <研发>', productFilename: 'custom-exe' });
+  const plist = join(mac.appBundle, 'Contents', 'Info.plist');
+  for (const _run of [1, 2]) {
+    await afterPack(mac.context);
+    const base = readFileSync(plist, 'utf8');
+    assert.match(base, /<key>CFBundleDisplayName<\/key><string>custom-exe<\/string>/u);
+    assert.match(base, /<key>CFBundleName<\/key><string>Heluo Forge Enterprise<\/string>/u);
+    assert.match(base, /<key>CFBundleIdentifier<\/key><string>com\.heluo\.forge\.enterprise<\/string>/u);
+    for (const locale of ['en.lproj', 'zh_CN.lproj', 'zh_TW.lproj']) {
+      const localization = readFileSync(join(resourcesOf(mac, 'darwin'), locale, 'InfoPlist.strings'), 'utf8');
+      assert.match(localization, /<key>CFBundleDisplayName<\/key>\s*<string>小原 &amp; &lt;研发&gt;<\/string>/u);
+      assert.match(localization, /<key>CFBundleName<\/key>\s*<string>小原 &amp; &lt;研发&gt;<\/string>/u);
+    }
+  }
+  for (const platform of ['win32', 'linux']) {
+    const app = packedApp(t, platform);
+    await afterPack(app.context);
+    assert.equal(existsSync(join(resourcesOf(app, platform), 'en.lproj')), false);
+  }
 });
 
 test('afterPack 反向：暂存的树里还留着许可文件，任何平台的构建都失败，且一个文件都不先动；品牌、员工包与名字像许可的代码不在此列', async (t) => {

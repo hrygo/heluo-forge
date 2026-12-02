@@ -224,13 +224,13 @@ const BRAND_FILES = [
   ['lockup-horizontal-dark.svg', 'primary/lockup-horizontal-dark.svg'],
 ];
 
-/** 桌面壳 §1.1 应用标识：外层快捷方式、deb 元数据与安装包统一以此为准（首个安装包发布后不可更改）。 */
+/** 桌面壳 §11 的持久安装标识与员工显示名。 */
 export const APP_IDENTITY = Object.freeze({
   appId: 'com.heluo.forge.enterprise',
   upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
   productName: 'Heluo Forge Enterprise',
   executableName: 'heluo-forge-enterprise',
-  displayName: '河洛',
+  displayName: '小原',
 });
 
 /**
@@ -263,7 +263,7 @@ export function writeBrandingAssets(content, toolRoot, version) {
 
 const LAUNCHERS = {
   'install-macos.command': `#!/bin/sh
-# 河洛 · 双击运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
+# ${APP_IDENTITY.displayName} · 双击运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
 # HASH 是同一交付包内 tgz 的自算摘要：只能发现制品损坏，不构成独立来源。
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -276,7 +276,7 @@ HASH=$(/usr/bin/shasum -a 256 "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
 exec /usr/bin/env node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
 `,
   'install-linux.sh': `#!/bin/sh
-# 河洛 · 终端运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
+# ${APP_IDENTITY.displayName} · 终端运行：自动准备官方 DSH（必要时 npm 安装）并装入企业插件。
 # HASH 是同一交付包内 tgz 的自算摘要：只能发现制品损坏，不构成独立来源。
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -300,7 +300,7 @@ for %%I in ("%HERE%..") do set "ROOT=%%~fI"
 set "LOG=%TEMP%\\heluo-enterprise-install.log"
 if not defined DSH_HOME set "DSH_HOME=%USERPROFILE%\\.dsh"
 if not defined HELUO_PROFILE set "HELUO_PROFILE=auto"
-echo [heluo] Heluo Forge - employee plugin installer
+echo [heluo] ${APP_IDENTITY.displayName}企业插件安装程序
 echo [heluo] DSH_HOME=%DSH_HOME%
 where node >nul 2>nul
 if errorlevel 1 if exist "%ProgramFiles%\\nodejs\\node.exe" set "PATH=%ProgramFiles%\\nodejs;%PATH%"
@@ -339,9 +339,9 @@ pause
 `,
 };
 
-const EMPLOYEE_GUIDE = `# 河洛 · 安装说明
+const EMPLOYEE_GUIDE = `# ${APP_IDENTITY.displayName}安装说明
 
-整个目录是「河洛」交付包，不需要再向管理员索取配置。
+整个目录是「${APP_IDENTITY.displayName}」交付包，不需要再向管理员索取配置。
 
 ## 安装前
 
@@ -351,7 +351,7 @@ const EMPLOYEE_GUIDE = `# 河洛 · 安装说明
 > 官方 Desktop 应用由 Electron 独占 desktop profile，命令行无法管理它
 > （锁定基线版实测：profile "desktop" is managed exclusively by the Electron application）。
 > 本启动器默认把插件装进 web profile；Desktop 用户按下文「Desktop 用户」单独安装。
-> 河洛桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
+> ${APP_IDENTITY.displayName}桌面应用（Windows / macOS 安装包）使用自己的 heluo-desktop profile，
 > 由应用首次启动时自行安装企业插件，不需要运行本启动器。
 
 ## 安装（任选当前系统）
@@ -396,7 +396,7 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 3. **按需启用团队技能**：打开「技能管理」，浏览已安装的本地或企业公共技能库，开启团队常用规范。
 
 **不要用「打开 Desktop」代替第 1 步**：Desktop 使用自己的 desktop profile，看不到本次
-装进 web profile 的插件。河洛桌面应用同理：它使用 heluo-desktop profile，
+装进 web profile 的插件。${APP_IDENTITY.displayName}桌面应用同理：它使用 heluo-desktop profile，
 与 web profile 各自安装、各自升级，在本启动器装好插件后仍需单独打开应用完成它自己的安装。
 
 ## Desktop 用户

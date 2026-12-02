@@ -75,7 +75,7 @@ test('locale 成对且指向存在的明细文档', async () => {
 
 test('默认主色通过双底对比度门槛（品牌令牌自洽）', async () => {
   const { BRAND_DEFAULTS, passesAccentContrast } = await import(join(PKG_ROOT, 'src', 'index.mjs'));
-  assert.equal(BRAND_DEFAULTS.productName, '河洛');
+  assert.equal(BRAND_DEFAULTS.productName, '小原');
   assert.equal(passesAccentContrast(BRAND_DEFAULTS.accent), true);
   assert.equal(passesAccentContrast('#1D4ED8'), false);
 });

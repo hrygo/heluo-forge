@@ -24,7 +24,7 @@ import {
   windowChrome,
 } from './window-chrome.mjs';
 
-const TITLE = '河洛';
+const TITLE = '小原';
 
 // Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
 // STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.

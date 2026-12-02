@@ -52,7 +52,7 @@ for (const [name, access, instruction] of [
   test(`step 3 offers recovery or an explicit skip for a ${name} catalogue`, async (t) => {
     const { panel, button } = await mountModelStep(t, access);
     await button('登录企业账号').props.onClick();
-    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('开始使用小原'), undefined);
     assert.match(panel.text(panel.render()), instruction);
     assert.equal(button('刷新模型目录').props.disabled, false);
     await button('稍后设置').props.onClick();
@@ -121,21 +121,21 @@ test('step 3 retries a non-persisted preferred model and verifies the current ho
   await button('登录企业账号').props.onClick();
   await card('Beta').props.onClick();
   await panel.tick(); // The host may publish the in-memory result before it is durable.
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   await card('Beta').props.onClick();
   assert.equal(writes, 2);
-  const finish = button('开始使用河洛');
+  const finish = button('开始使用小原');
   assert.ok(finish);
   const previousConfirmations = confirmations;
   currentView = { ...configured, modelAccess: { ...betaAccess, models: [] } };
   await finish.props.onClick();
   assert.equal(confirmations, previousConfirmations + 1);
   assert.equal(panel.storage.get(markerKey), undefined);
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
   currentView = { ...configured, modelAccess: betaAccess };
   await panel.tick();
-  await button('开始使用河洛').props.onClick();
+  await button('开始使用小原').props.onClick();
   assert.equal(panel.storage.get(markerKey), 'done');
 });
 
@@ -152,7 +152,7 @@ test('a stalled directory refresh can be retried and its late result cannot over
   await button('登录企业账号').props.onClick();
   const refreshing = button('刷新模型目录').props.onClick();
   assert.equal(button('刷新模型目录').props.disabled, true);
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
   assert.equal(button('稍后设置').props.disabled, false);
   panel.advanceTime(30000);
   await refreshing;
@@ -161,7 +161,7 @@ test('a stalled directory refresh can be retried and its late result cannot over
   stalled.resolve(Response.json({ view: { ...configured, modelAccess: { state: 'error', models: [] } } }));
   await new Promise(setImmediate);
   assert.equal(reads, 2);
-  assert.ok(button('开始使用河洛'));
+  assert.ok(button('开始使用小原'));
 });
 
 test('the final model check rejects an empty persisted record even while the view is still ready', async (t) => {
@@ -179,7 +179,7 @@ test('the final model check rejects an empty persisted record even while the vie
   });
   await button('登录企业账号').props.onClick();
   hostView = view;
-  await button('开始使用河洛').props.onClick();
+  await button('开始使用小原').props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
   assert.equal(preferenceReads, 1);
 });
@@ -218,7 +218,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     });
     await button('登录企业账号').props.onClick();
     const selecting = card('Beta').props.onClick();
-    assert.equal(button('开始使用河洛').props.disabled, true);
+    assert.equal(button('开始使用小原').props.disabled, true);
     await new Promise(setImmediate);
     if (failure === 'connection failure') stalled.reject(new TypeError('connection closed'));
     else {
@@ -229,7 +229,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     await new Promise(setImmediate);
     assert.equal(card('Beta').props.disabled, true);
     assert.equal(signal?.aborted, failure !== 'connection failure');
-    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('开始使用小原'), undefined);
     assert.equal(button('核对保存结果').props.disabled, false);
     assert.match(panel.text(panel.render()), /保存.*未确认/);
     assert.equal(panel.storage.get(markerKey), undefined);
@@ -249,7 +249,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
       await card('Alpha').props.onClick();
       await card('Beta').props.onClick();
       assert.deepEqual(writes, ['beta']);
-      assert.equal(button('开始使用河洛'), undefined);
+      assert.equal(button('开始使用小原'), undefined);
     }
 
     // A confirmed write may still be ahead of the catalogue projection.
@@ -257,10 +257,10 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     persistedDefaultModelId = beta.id;
     await button('核对保存结果').props.onClick();
     assert.match(panel.text(panel.render()), /已核对保存记录/);
-    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('开始使用小原'), undefined);
     hostView = checkedView = selectedView;
     await button('刷新模型目录').props.onClick();
-    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('开始使用小原'), undefined);
     if (failure === 'connection failure') checkedState = 'inactive';
     await button('核对保存结果').props.onClick();
     if (failure !== 'connection failure') {
@@ -269,7 +269,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     }
     await new Promise(setImmediate);
     assert.equal(card('Beta').props['aria-checked'], true);
-    await button('开始使用河洛').props.onClick();
+    await button('开始使用小原').props.onClick();
     assert.equal(panel.storage.get(markerKey), 'done');
     assert.deepEqual(writes, ['beta']);
   });
@@ -355,11 +355,11 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
   await button('核对保存结果').props.onClick();
   assert.equal(card('Alpha').props.disabled, false);
   assert.equal(button('核对保存结果'), undefined);
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   await card('Alpha').props.onClick();
   assert.deepEqual(writes, [beta.id, model.id]);
-  assert.ok(button('开始使用河洛'));
+  assert.ok(button('开始使用小原'));
 });
 
 for (const changed of ['principal', 'baseURL', 'generation', 'sessionBinding']) test(`Host rejects a selection from the older ${changed} before issuing a ticket`, async (t) => {
@@ -466,7 +466,7 @@ test('a selection interrupted by temporary session loss still offers a check on 
   await selecting;
   assert.equal(card('Beta').props.disabled, true);
   assert.ok(button('核对保存结果'));
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
 });
 
 test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
@@ -485,9 +485,9 @@ test('an older selection receipt cannot restore model readiness after a newer vi
     },
   });
   await button('登录企业账号').props.onClick();
-  const originalFinish = button('开始使用河洛');
+  const originalFinish = button('开始使用小原');
   const selecting = card('Beta').props.onClick();
-  assert.equal(button('开始使用河洛').props.disabled, true);
+  assert.equal(button('开始使用小原').props.disabled, true);
   await originalFinish.props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
   assert.deepEqual(await putStarted.promise, { defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) });
@@ -497,7 +497,7 @@ test('an older selection receipt cannot restore model readiness after a newer vi
     ...configured, modelAccess: { ...initial, defaultModelId: beta.id },
   } }));
   await selecting;
-  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('开始使用小原'), undefined);
   assert.match(panel.text(panel.render()), /暂无可选/);
   assert.equal(panel.storage.get(markerKey), undefined);
 });
@@ -548,7 +548,7 @@ for (const change of ['account', 'gateway credential']) {
     await card('Beta').props.onClick();
     assert.deepEqual(writes, ['beta', 'gamma']);
     assert.ok(button('核对保存结果'));
-    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('开始使用小原'), undefined);
   });
 }
 
@@ -641,7 +641,7 @@ for (const outcome of ['saved after an older poll', 'timed out', 'still in fligh
     if (outcome === 'saved after an older poll') put.resolve(receipt());
     if (outcome !== 'still in flight') await selecting;
     assert.ok(button(tour, '核对保存结果'));
-    assert.equal(button(tour, '开始使用河洛'), undefined);
+    assert.equal(button(tour, '开始使用小原'), undefined);
     await button(tour, '稍后设置').props.onClick();
     assert.equal(page.render(tour), null);
     await button(banner, '继续配置').props.onClick();
@@ -670,11 +670,11 @@ test('clipboard completion from an older request cannot replace the latest promp
   t.after(() => panel.close());
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
   const prompt = (text) => nodes(panel.render()).find((node) => node.type === 'button' && panel.text(node).includes(text));
-  const copying = prompt('梳理当前仓库结构').props.onClick();
-  await prompt('汇总本周重要邮件').props.onClick();
+  const copying = prompt('改成一则简短的工作通知').props.onClick();
+  await prompt('提取待办、负责人和期限').props.onClick();
   oldCopy.reject(new Error('clipboard denied'));
   await copying;
-  assert.match(panel.text(prompt('汇总本周重要邮件')), /已复制/);
+  assert.match(panel.text(prompt('提取待办、负责人和期限')), /已复制/);
   assert.doesNotMatch(panel.text(panel.render()), /复制失败/);
 });
 
@@ -822,7 +822,10 @@ test('half-completed state (signed in without gateway credential) auto-resumes a
   }, { componentId: 'forge-iam-onboarding' });
   t.after(() => panel.close());
   const tree = panel.render();
-  assert.match(panel.text(tree), /欢迎来到河洛/);
+  assert.match(panel.text(tree), /你好，我是小原，你的 AI 助手。/u);
+  const welcome = nodes(tree).find((node) => node.props.className === 'fiam-onboarding-brand');
+  const emblem = welcome.children.find((node) => typeof node.type === 'function');
+  assert.equal(emblem.type(emblem.props).props['aria-hidden'], 'true');
   assert.match(panel.text(tree), /步骤 2 \/ 3/);
   assert.match(panel.text(tree), /启用 AI 服务/);
   // Authoritative gateway address renders read-only without an editable URL input (issue #226).
@@ -977,10 +980,10 @@ test('a stale banner recalls onboarding for the account already observed by the 
   await page.settled();
   view = currentAccount;
   await button(tour, '登录企业账号').props.onClick();
-  assert.ok(button(tour, '开始使用河洛'));
+  assert.ok(button(tour, '开始使用小原'));
   button(banner, '继续配置').props.onClick();
   assert.equal(button(tour, '保存并继续'), undefined);
-  assert.ok(button(tour, '开始使用河洛'));
+  assert.ok(button(tour, '开始使用小原'));
 });
 
 for (const observed of [true, false]) test(`an account change ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
@@ -1089,7 +1092,8 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
   const tree = panel.render();
   assert.match(panel.text(tree), /步骤 3 \/ 3/);
-  assert.match(panel.text(tree), /开始使用河洛/);
+  assert.match(panel.text(tree), /开始使用小原/);
+  assert.match(panel.text(tree), /在新对话中选择企业模型，再粘贴任务示例/);
 
   // Non-streamable model card is disabled.
   const noStreamBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('No Stream'));
@@ -1105,13 +1109,13 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   assert.equal(modelBChecked.props['aria-checked'], true);
 
   // First-win prompt card copies to clipboard and falls back gracefully on error.
-  const promptBtn = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('梳理当前仓库结构'));
+  const promptBtn = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('改成一则简短的工作通知'));
   await promptBtn.props.onClick();
-  assert.equal(copied.length, 1);
+  assert.deepEqual(copied, ['把这句话改成一则简短的工作通知：明天下午三点开项目例会，请带上本周进展。']);
   assert.match(panel.text(panel.render()), /已复制/);
 
   failClipboard = true;
-  const officeBtn = nodes(panel.render()).find((n) => n.type === 'button' && panel.text(n).includes('汇总本周重要邮件'));
+  const officeBtn = nodes(panel.render()).find((n) => n.type === 'button' && panel.text(n).includes('提取待办、负责人和期限'));
   await officeBtn.props.onClick();
   assert.match(panel.text(panel.render()), /复制失败，请手动选中上方场景文案复制/);
 });
@@ -1244,19 +1248,19 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   const tree = panel.render();
   // Alpha is not pre-checked and the user can leave the tour unfinished.
   assert.ok(panel.findButton(tree, '稍后设置'));
-  assert.equal(panel.findButton(tree, '开始使用河洛'), undefined);
+  assert.equal(panel.findButton(tree, '开始使用小原'), undefined);
   const alphaBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Alpha'));
   assert.equal(alphaBtn.props['aria-checked'], false);
 
   // Clicking Alpha sends the issued attempt and keeps completion unavailable.
   const selecting = alphaBtn.props.onClick();
-  assert.equal(panel.findButton(panel.render(), '开始使用河洛'), undefined);
+  assert.equal(panel.findButton(panel.render(), '开始使用小原'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   view = { ...noDefaultView, modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' } };
   pendingPut.resolve(Response.json({ persisted: true, view }));
   await selecting;
   assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha', attemptId: attemptIdFor('alpha') }]);
-  // Once host confirms defaultModelId, primary becomes '开始使用河洛' and writes 'done'.
-  await panel.findButton(panel.render(), '开始使用河洛').props.onClick();
+  // Once host confirms defaultModelId, primary becomes '开始使用小原' and writes 'done'.
+  await panel.findButton(panel.render(), '开始使用小原').props.onClick();
   assert.equal(panel.storage.get('forge-iam.onboarding.v1'), 'done');
 });
