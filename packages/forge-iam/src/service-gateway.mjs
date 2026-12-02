@@ -440,7 +440,6 @@ export function createServiceGateway(env) {
       return { state: 'applied', ...observation };
     }
     if (attempt?.state === 'unknown') return { state: 'unknown' };
-    if (attempt?.state === 'unwritten') return { state: 'not-applied', ...observation };
     // A ticket retired from this namespace cannot be claimed again. It might
     // have saved a preference that a later request has already superseded.
     return { state: 'inactive', ...observation };
@@ -459,38 +458,41 @@ export function createServiceGateway(env) {
     }
     assertPreferenceBinding(attempt.binding);
     attempt.state = 'claimed';
-    let enteredWrite = false;
-    let confirmedWrite = false;
+    let writeOutcome = 'not-applied';
     try {
-      const result = await withModelSettings(settings => {
+      return await withModelSettings(settings => {
         assertPreferenceBinding(attempt.binding);
         return runtime.updateModelOptions(undefined, {
           ...settings,
           async saveSelection(input) {
             assertPreferenceBinding(attempt.binding);
-            const saved = await settings.saveSelection(input, {
-              async verifyGateway() {
-                assertPreferenceBinding(attempt.binding);
-                const stored = await provider.gatewayStore.read();
-                assertPreferenceBinding(attempt.binding);
-                const credential = stored.ok && stored.credential;
-                if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
-                  || credential.issuer !== attempt.binding.grant.issuer
-                  || credential.writeOperationId !== attempt.binding.generation
-                  || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
-                enteredWrite = true;
-              },
-            });
-            confirmedWrite = true;
-            return saved;
+            try {
+              const saved = await settings.saveSelection(input, {
+                async verifyGateway() {
+                  assertPreferenceBinding(attempt.binding);
+                  const stored = await provider.gatewayStore.read();
+                  assertPreferenceBinding(attempt.binding);
+                  const credential = stored.ok && stored.credential;
+                  if (!credential || credential.ownerSubject !== attempt.binding.grant.subject
+                    || credential.issuer !== attempt.binding.grant.issuer
+                    || credential.writeOperationId !== attempt.binding.generation
+                    || credential.baseURL !== attempt.binding.baseURL) throw preferenceChanged();
+                  writeOutcome = 'unknown';
+                },
+              });
+              writeOutcome = 'saved';
+              return saved;
+            } catch (cause) {
+              // The verified store rolled back. Keep that outcome even if a
+              // later runtime or session check fails before the HTTP response.
+              if (cause instanceof IamError && cause.code === 'IAM_MODEL_SELECTION_UNWRITTEN') writeOutcome = 'not-applied';
+              throw cause;
+            }
           },
         }, { defaultModelId });
       });
-      attempt.state = confirmedWrite ? 'saved' : !enteredWrite ? 'not-applied' : result.persisted === false ? 'unwritten' : 'unknown';
-      return result;
-    } catch (error) {
-      attempt.state = confirmedWrite ? 'saved' : enteredWrite ? 'unknown' : 'not-applied';
-      throw error;
+    } finally {
+      attempt.state = writeOutcome;
     }
   }
 

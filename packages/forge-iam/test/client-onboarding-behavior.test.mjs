@@ -322,6 +322,45 @@ for (const terminalState of ['not-applied', 'inactive']) test(`a terminal ${term
   assert.equal(card('Beta').props['aria-checked'], true);
 });
 
+test('a saved model removed from a fresh catalogue can be replaced after a timed-out write', async (t) => {
+  const putStarted = Promise.withResolvers();
+  const delayedPut = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const initial = { ...available, models: [model, beta] };
+  const withdrawn = { ...configured, modelAccess: { ...available, defaultModelId: beta.id } };
+  const writes = [];
+  const { panel, button, card } = await mountModelStep(t, initial, {
+    fetch: (path, init) => {
+      if (path === `${preferencePath}/check`) {
+        return Response.json({ state: 'applied', persistedDefaultModelId: beta.id, view: withdrawn });
+      }
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+        const { defaultModelId } = JSON.parse(init.body);
+        writes.push(defaultModelId);
+        if (defaultModelId === beta.id) {
+          putStarted.resolve();
+          return delayedPut.promise;
+        }
+        return Response.json({ persisted: true, view: { ...configured, modelAccess: available } });
+      }
+    },
+  });
+  t.after(() => delayedPut.resolve(Response.json({ persisted: true, view: withdrawn })));
+  await button('登录企业账号').props.onClick();
+  const selecting = card('Beta').props.onClick();
+  await putStarted.promise;
+  panel.advanceTime(30_000);
+  await selecting;
+  await button('核对保存结果').props.onClick();
+  assert.equal(card('Alpha').props.disabled, false);
+  assert.equal(button('核对保存结果'), undefined);
+  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(panel.storage.get(markerKey), undefined);
+  await card('Alpha').props.onClick();
+  assert.deepEqual(writes, [beta.id, model.id]);
+  assert.ok(button('开始使用河洛'));
+});
+
 test('a stalled attempt issuance never sends a delayed model write', async (t) => {
   const issuance = Promise.withResolvers();
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
@@ -380,13 +419,17 @@ test('a selection interrupted by temporary session loss still offers a check on 
 
 test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
   const pending = Promise.withResolvers();
+  const putStarted = Promise.withResolvers();
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const initial = { ...available, models: [model, beta] };
   let currentView = signedOut;
   const { panel, button, card } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(currentView);
-      if (path === '/api/forge-iam/models' && init?.method === 'PUT') return pending.promise;
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+        putStarted.resolve(JSON.parse(init.body));
+        return pending.promise;
+      }
     },
   });
   await button('登录企业账号').props.onClick();
@@ -395,6 +438,7 @@ test('an older selection receipt cannot restore model readiness after a newer vi
   assert.equal(button('开始使用河洛').props.disabled, true);
   await originalFinish.props.onClick();
   assert.equal(panel.storage.get(markerKey), undefined);
+  assert.deepEqual(await putStarted.promise, { defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) });
   currentView = { ...configured, modelAccess: { ...available, models: [] } };
   await panel.tick();
   pending.resolve(Response.json({ persisted: true, view: {
@@ -760,6 +804,44 @@ test('a pasted credential retains the read-only enterprise address until the bin
   await save();
   assert.deepEqual(attempts, [oldAddress, newAddress]);
   assert.deepEqual(accepted, [newAddress]);
+});
+
+test('an address policy change discards the credential and allows a new manual address', async (t) => {
+  const oldAddress = 'https://preset.corp.example/v1';
+  const manualAddress = 'https://manual.corp.example/v1';
+  const enterpriseGateway = { state: 'unconfigured', baseURL: oldAddress, addressAuthoritative: true };
+  let view = { ...configured, gatewayCredential: enterpriseGateway };
+  const writes = [];
+  const panel = await mountPanel(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/credential') {
+      const body = JSON.parse(init.body);
+      writes.push(body);
+      return Response.json({ view: { ...view, gatewayCredential: { state: 'configured', baseURL: body.baseURL } } });
+    }
+    if (path === '/api/forge-iam/models') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+  const input = (label) => nodes(panel.render()).find((node) => node.props?.['aria-label'] === label);
+  const key = () => input('个人访问凭证');
+  const save = () => panel.findButton(panel.render(), '保存并继续').props.onClick();
+  key().props.onChange({ target: { value: 'uag-from-enterprise-address' } });
+  view = { ...view, gatewayCredential: { state: 'unknown' } };
+  await panel.tick();
+  view = { ...view, gatewayCredential: enterpriseGateway };
+  await panel.tick();
+  assert.equal(key().props.value, 'uag-from-enterprise-address');
+  view = { ...view, gatewayCredential: { state: 'unconfigured', addressAuthoritative: false } };
+  await panel.tick();
+  await save();
+  assert.deepEqual(writes, []);
+  assert.equal(key().props.value, '');
+  assert.equal(input('网关地址').props.value, '');
+  key().props.onChange({ target: { value: 'uag-for-manual-address' } });
+  input('网关地址').props.onChange({ target: { value: manualAddress } });
+  await save();
+  assert.deepEqual(writes, [{ key: 'uag-for-manual-address', baseURL: manualAddress, deviceLabel: '' }]);
 });
 
 test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 after dismissal', async (t) => {
