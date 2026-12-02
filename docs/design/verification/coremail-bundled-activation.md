@@ -175,6 +175,19 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ho
 
 2026-12-02 用锁定 DSH 和 Node 在 macOS 官方 CLI 上通过，耗时约 3.3 秒。按封存回执核对 macOS arm64 DMG 后只读挂载，内嵌 CLI 路径通过，耗时约 27.8 秒。封存的 Linux x64 DEB 核配摘要和架构后，在断网、只读挂载、普通用户的 Debian amd64 跨架构容器内用内嵌 CLI 通过验证，含解包约 18.1 秒。既有顺序、共享 Host 和共享 Chromium 模式同时通过。GUI 退出、Windows、异常终止、银河麒麟实际设备和真实 Coremail 持有权分别验收。
 
+### 共享服务健康后挂载失败
+
+`--shared --attachment-failure` 等待两张合成票均可访问同一共享子进程。Desktop 已挂载并读回工具、Host 资源和 Client 图后，Web 在注册资源后注入失败。Web 的旧资源返回 404、工具派发被拒，Client 图无该组件。补偿释放 Web 持有权后旧票返回 403。Desktop 继续使用原进程，最后一张票释放时观察到进程退出及随后的连接失败。
+
+```sh
+node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --shared --attachment-failure
+node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --attachment-failure
+```
+
+2026-12-02 在 macOS 官方 DSH `0.2.2-rc.5` 与 Node `24.21.0` 上完成该路径，耗时约 6.3 秒。封存 Linux arm64 DEB 的摘要与回执一致，使用原内嵌 DSH 及包内 Node 在断网、只读、非特权容器通过同一路径，探针耗时约 5.6 秒。
+
+隔离副本移除 Web 的释放动作后，旧票返回 200，样机失败。既有顺序、并行撤回及正常 Host 退出通过。Windows 原生只读制品演练已接入该路径，按目标取证。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。
@@ -293,5 +306,7 @@ Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文�
 2026-12-02，Electron 替身经实际 `startShell` 路径完成 46 项回归。挂起预检时工作区已经显示。窗口重新唤起不重复启动预检。普通退出对话取消后预检继续。确认退出或应用更新发出取消信号，等待预检结束后才继续，迟到成功不写入诊断。旧包跳过预检，含组件的重启复用核心首启标记。包外链接被拒绝，诊断只含固定错误码或 Node 与 SQLite 版本。
 
 实际 Node 子进程验证 SQLite 写入回读、禁用 SQLite、启动错误、超时、有界输出和取消回收。模块在子进程关闭后返回，预检成功仅说明运行时可用。签名包的后台准备、组件回执和真实激活按 S1–S3 验收。
+
+Windows x64 原生 IAM 作业直接执行 Desktop 运行时预检测试。7 项通过、0 项跳过，耗时 0.65 秒。 [Windows Desktop 运行时预检](https://github.com/hrygo/heluo-forge/actions/runs/46800225676/job/143184658612#step:9:1)
 
 两份封存 Linux DEB 经回执复验后，由当前模块直接使用包内独立 Node。运行路径来自 `primaryRuntimeNodeParts()`，Node 文件的 SHA-256 与对应 DEB 中的条目一致。Linux arm64 和 x64 在非特权、断网、只读容器内均得到 Node 24.21.0、SQLite 3.53.4，预检分别耗时 79 和 790 毫秒。x64 使用跨架构容器。该证据覆盖包内 Node 子进程，桌面应用实包的界面与取消仍按目标验收。

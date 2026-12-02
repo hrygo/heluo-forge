@@ -113,6 +113,7 @@ async function exercise(ctx) {
     assert.equal(await disabled(), true);
     await observe('inert');
     const grant = prepare(owner.agent, {
+      failAfterResource: shared?.failAttachment === true,
       readValue: shared ? readSharedValue : undefined,
       release: shared?.hostExit ? async () => {
         await checkpoint(shared.checkpoints, 'disposing', 4_000, 'shared service driver');
@@ -122,6 +123,27 @@ async function exercise(ctx) {
     const oldRequest = requestFor(grant);
     let oldTool;
     if (shared) await changeLease('PUT');
+    if (shared?.failAttachment) {
+      try {
+        await checkpoint(shared.checkpoints, 'lease-ready', 30_000, 'shared service driver');
+        assert.equal(await readSharedValue(), VALUE, 'the service was not healthy before attachment');
+        await assert.rejects(cycle('compensated', grant, () => assert.fail('the synthetic attachment should fail')),
+          { message: EXPECTED_FAILURE });
+        const oldResource = await readResource(oldRequest);
+        assert.equal(oldResource.status, 404, 'the failed attachment left its resource registered');
+        assert.equal(grant.granted(), false);
+        await observe('compensated');
+        assert.equal(await dispatch(other.agent), false);
+        assert.equal(await disabled(), true);
+      } finally {
+        await changeLease('DELETE');
+      }
+      const retired = await requestService(shared);
+      await retired.body?.cancel();
+      assert.equal(retired.status, 403, 'the failed attachment retained shared service access');
+      await checkpoint(shared.checkpoints, 'withdrawn', 30_000, 'shared service driver');
+      return { ok: true, node: process.version, pid: process.pid, role, phases, attachmentFailureCompensated: true };
+    }
     if (shared?.hostExit) {
       const id = await ctx.loader.create({ name: new URL('component/host.mjs', import.meta.url).href });
       const fiber = ctx.loader.resolve(id).fiber;
@@ -134,6 +156,7 @@ async function exercise(ctx) {
       return { ok: true, node: process.version, pid: process.pid, role, phases, otherAgentDispatchRejected: true };
     }
     try {
+      if (shared?.attachmentFailure) await checkpoint(shared.checkpoints, 'lease-ready', 30_000, 'shared service driver');
       await cycle('withdrawn', grant, async (fiber) => {
         await settle(fiber, true);
         oldTool = ctx.tools.get(TOOL, owner.agent);
