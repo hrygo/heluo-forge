@@ -79,7 +79,8 @@ jobs:
             async function inspectQueue() {
               const run = await readJson(runPath);
               if (!run) return {};
-              if (run.id !== target.id || run.workflow_id !== definition.id || run.path !== workflowPath
+              if (run.id !== target.id || run.workflow_id !== definition.id
+                || typeof run.path !== 'string' || run.path.split('@', 1)[0] !== workflowPath
                 || run.repository?.id !== repository.id || run.head_repository?.id !== repository.id
                 || run.head_sha !== target.head_sha || run.head_branch !== target.head_branch
                 || run.event !== target.event || run.run_attempt !== target.run_attempt || run.status === 'completed') return { stop: true };
@@ -99,19 +100,23 @@ jobs:
               && (job.runner_id === 0 || job.runner_id === null) && (job.runner_name === '' || job.runner_name === null)
               && Array.isArray(job.steps) && job.steps.length === 0 && Date.now() - Date.parse(job.created_at) >= queueTimeout;
             const deadline = Date.now() + 7 * 60_000 + 20_000;
+            let retryingCancellation = false;
             while (Date.now() < deadline) {
               const first = await inspectQueue();
               if (first.stop) return;
               if (queueExpired(first.job)) {
                 const confirmed = await inspectQueue();
                 if (confirmed.stop) return;
-                if (confirmed.job?.id === first.job.id && queueExpired(confirmed.job)) {
-                  console.log(`::warning::No macOS runner assigned after ${queueTimeout / 1000} seconds. Cancelling the optional macOS run.`);
-                  const response = await request(`${runPath}/cancel`, 'POST').catch(() => undefined);
-                  if (response?.status !== 202) {
-                    console.log(`::warning::GitHub did not accept the cancellation request (${response?.status ?? 'connection failed'}).`);
+                if (confirmed.job?.id === first.job.id && queueExpired(confirmed.job) && Date.now() < deadline) {
+                  if (!retryingCancellation) {
+                    console.log(`::warning::No macOS runner assigned after ${queueTimeout / 1000} seconds. Cancelling the optional macOS run.`);
                   }
-                  return;
+                  const response = await request(`${runPath}/cancel`, 'POST').catch(() => undefined);
+                  if (response?.status === 202) return;
+                  console.log(`::warning::GitHub cancellation could not be confirmed (${response?.status ?? 'connection failed'}).`);
+                  const canRetry = !response || (response.status >= 500 && response.status < 600);
+                  if (retryingCancellation || !canRetry) return;
+                  retryingCancellation = true;
                 }
               }
               await new Promise((resolve) => setTimeout(resolve, 5000));

@@ -587,7 +587,7 @@ const queuedMacOSJob = {
 const fixtureRunUrl = 'https://api.example.test/repos/owner/repo/actions/runs/42';
 const fixtureJobsUrl = `${fixtureRunUrl}/attempts/2/jobs?per_page=100`;
 
-function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatus = 202, event = fixtureEvent, ref = 'refs/heads/main', runs = [fixtureRun] } = {}) {
+function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatuses = [202], event = fixtureEvent, ref = 'refs/heads/main', runs = [fixtureRun] } = {}) {
   const watcher = jobsOf(macosQueueWorkflow).get('cancel-macos-queue');
   assert.ok(watcher, 'macOS needs a watcher that can cancel before a runner starts');
   const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(watcher)?.[1];
@@ -603,11 +603,16 @@ function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatus = 202, event 
       globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
       const jobSnapshots = ${JSON.stringify(snapshots)};
       const runSnapshots = ${JSON.stringify(runs)};
+      const cancelStatuses = ${JSON.stringify(cancelStatuses)};
       const next = (values) => values.length > 1 ? values.shift() : values[0];
       const json = (payload) => payload === null ? { ok: false } : { ok: true, json: async () => payload };
       globalThis.fetch = async (url, { method }) => {
         console.log(method, url);
-        if (method === 'POST' && url === '${fixtureRunUrl}/cancel') return { status: ${cancelStatus} };
+        if (method === 'POST' && url === '${fixtureRunUrl}/cancel') {
+          const status = next(cancelStatuses);
+          if (status === null) throw new DOMException('Cancellation request timed out', 'TimeoutError');
+          return { status };
+        }
         if (method !== 'GET') return { ok: false };
         if (url.endsWith('/actions/workflows/check-macos.yml')) return json(${JSON.stringify(fixtureWorkflow)});
         if (url === '${fixtureRunUrl}') return json(next(runSnapshots));
@@ -677,6 +682,12 @@ test('macOS runner watcher refuses a newer attempt when confirming cancellation'
   assert.doesNotMatch(output, /^POST |::warning::/mu);
 });
 
+test('macOS runner watcher accepts a registered run path with a ref suffix', () => {
+  const runs = [{ ...fixtureRun, path: `${fixtureWorkflow.path}@refs/pull/601/merge` }];
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { runs });
+  assert.equal(output.match(/^POST /gmu)?.length, 1);
+});
+
 test('macOS runner watcher authorizes only the repository, workflow and run from the default-branch trigger', () => {
   const otherWorkflow = { ...fixtureWorkflow, id: 19 };
   const otherRepo = { ...fixtureRepository, id: 99 };
@@ -686,7 +697,7 @@ test('macOS runner watcher authorizes only the repository, workflow and run from
     { event: { ...fixtureEvent, workflow_run: { ...fixtureRun, head_repository: otherRepo } } },
     { event: { ...fixtureEvent, workflow: otherWorkflow, workflow_run: { ...fixtureRun, workflow_id: otherWorkflow.id } } },
     { runs: [{ ...fixtureRun, repository: otherRepo }] },
-    { runs: [{ ...fixtureRun, path: '.github/workflows/check.yml' }] },
+    { runs: [{ ...fixtureRun, path: '.github/workflows/check.yml@main' }] },
     { runs: [{ ...fixtureRun, head_sha: 'b'.repeat(40) }] },
   ]) {
     assert.doesNotMatch(runMacOSQueueWatcher([[queuedMacOSJob]], options), /^POST |^GET .*\/jobs\?/mu);
@@ -701,9 +712,45 @@ test('macOS runner watcher requires a confirmed queue before cancelling', () => 
 });
 
 test('macOS runner watcher reports rejected cancellation as a warning', () => {
-  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { cancelStatus: 409 });
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { cancelStatuses: [409] });
   assert.equal(output.match(/^POST /gmu)?.length, 1);
   assert.match(output, /::warning::.*409/u);
+});
+
+test('macOS runner watcher retries a transient cancellation failure after reading the run and job again', () => {
+  for (const failedStatus of [503, null]) {
+    const output = runMacOSQueueWatcher([[queuedMacOSJob]], { cancelStatuses: [failedStatus, 202] });
+    assert.match(output, /::warning::.*(?:503|connection failed)/u);
+    const requests = output.match(/^(?:GET|POST) .+$/gmu);
+    assert.deepEqual(requests.slice(requests.indexOf(`POST ${fixtureRunUrl}/cancel`)), [
+      `POST ${fixtureRunUrl}/cancel`,
+      `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+      `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+      `POST ${fixtureRunUrl}/cancel`,
+    ]);
+  }
+});
+
+test('macOS runner watcher stops a cancellation retry when the runner is assigned or the attempt changes', () => {
+  const assigned = { ...queuedMacOSJob, status: 'in_progress', runner_id: 12 };
+  const cases = [
+    { jobs: [[queuedMacOSJob], [queuedMacOSJob], [assigned]], runs: [fixtureRun] },
+    { jobs: [[queuedMacOSJob]], runs: [fixtureRun, fixtureRun, { ...fixtureRun, run_attempt: 3 }] },
+  ];
+  for (const { jobs, runs } of cases) {
+    const output = runMacOSQueueWatcher(jobs, { runs, cancelStatuses: [503, 202] });
+    assert.match(output, /::warning::.*503/u);
+    const requests = output.match(/^(?:GET|POST) .+$/gmu);
+    const afterCancellation = requests.slice(requests.indexOf(`POST ${fixtureRunUrl}/cancel`) + 1);
+    assert.equal(afterCancellation[0], `GET ${fixtureRunUrl}`);
+    assert.ok(afterCancellation.every((request) => request.startsWith('GET ')));
+  }
+});
+
+test('macOS runner watcher limits cancellation to one retry on persistent service failure', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { cancelStatuses: [503] });
+  assert.equal(output.match(/^POST /gmu)?.length, 2);
+  assert.equal(output.match(/::warning::.*503/gu)?.length, 2);
 });
 
 test('macOS compatibility stays read-only and is independent of the queue watcher', () => {
