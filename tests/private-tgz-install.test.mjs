@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { chmodSync, existsSync, linkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, linkSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -20,6 +20,20 @@ test('an accessible home or redirected package store stops before invoking DSH',
   chmodSync(home, 0o700);
   symlinkSync(outside, join(home, 'pnpm-store'), 'dir');
   assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /受限目录内/u);
+});
+
+test('an external link in an existing private store stops install and Web before invoking DSH', { skip }, (t) => {
+  const home = temp(t, 'forge-tgz-guard-');
+  const outside = temp(t, 'forge-tgz-outside-');
+  const archive = join(home, 'example.tgz');
+  writeFileSync(archive, 'fixture', { mode: 0o600 });
+  const store = join(home, 'pnpm-store', 'v11');
+  mkdirSync(store, { recursive: true });
+  symlinkSync(outside, join(store, 'files'), 'dir');
+  const options = { run: () => assert.fail('DSH was called with a redirected content directory') };
+  assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /符号链接必须留在受限目录内/u);
+  assert.throws(() => runPrivateEnterpriseTgz(['web', home], options), /符号链接必须留在受限目录内/u);
+  assert.equal(existsSync(join(home, 'dsh')), false);
 });
 
 test('a shared hard link or publicly readable TGZ stops before invoking DSH', { skip }, (t) => {
@@ -80,6 +94,9 @@ test('guarded install and Web startup select the same private home and package-m
     return { status: 0, stdout: `${DEFAULT_HOST_VERSION}\n` };
   };
   runPrivateEnterpriseTgz(['install', home, archive], { env, run });
+  const virtualStore = join(home, 'dsh', 'profiles', 'web', 'node_modules', '.pnpm');
+  mkdirSync(join(virtualStore, 'dependency'));
+  symlinkSync('dependency', join(virtualStore, 'internal-link'), 'dir');
   runPrivateEnterpriseTgz(['web', home], { env, run });
   assert.deepEqual(commands, [
     ['--version'], ['--profile', 'web', '--dump-config'],

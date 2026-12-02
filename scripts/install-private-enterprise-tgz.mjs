@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // The locked CLI uses these paths for both installation and pnpm recovery.
@@ -56,6 +56,19 @@ function requireDirectory(path, uid) {
   }
 }
 
+function requireConfinedLinks(home) {
+  const prefix = `${home}${sep}`;
+  const isInside = path => path === home || path.startsWith(prefix);
+  for (const entry of readdirSync(home, { recursive: true, withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) continue;
+    const link = join(entry.parentPath, entry.name);
+    const target = resolve(entry.parentPath, readlinkSync(link));
+    if (!isInside(target) || !isInside(realpathSync.native(link))) {
+      throw new Error('含密钥安装目录中的符号链接必须留在受限目录内。');
+    }
+  }
+}
+
 /** The same isolated DSH home and package-manager environment apply to install and Web boot. */
 export function runPrivateEnterpriseTgz([action, root, archive, ...extra], { env = process.env, run = spawnSync } = {}) {
   if (!['linux', 'darwin'].includes(process.platform)) {
@@ -81,6 +94,7 @@ export function runPrivateEnterpriseTgz([action, root, archive, ...extra], { env
       throw new Error('TGZ 须为当前用户独占的 0600 文件。');
     }
   }
+  requireConfinedLinks(home);
   const values = {};
   for (const key of ['PATH', 'LANG', 'LC_ALL', 'TERM', 'CI', 'DSH_TELEMETRY_MODE', 'NODE_EXTRA_CA_CERTS']) {
     if (typeof env[key] === 'string') values[key] = env[key];
