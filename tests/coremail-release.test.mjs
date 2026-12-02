@@ -40,7 +40,7 @@ function release(id = 51, overrides = {}) {
   };
 }
 
-function transport({ repository = { id: input.repositoryId, full_name: slug }, releases = [release()] } = {}) {
+function transport({ repository = { id: input.repositoryId, full_name: slug }, releases = [release()], gitObjects = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, request) => {
     calls.push(url);
@@ -49,6 +49,7 @@ function transport({ repository = { id: input.repositoryId, full_name: slug }, r
     assert.equal(request.redirect, 'error');
     assert.ok(request.signal instanceof AbortSignal);
     if (url === api) return Response.json(repository);
+    if (Object.hasOwn(gitObjects, url)) return Response.json(gitObjects[url]);
     const item = url === `${api}/releases/latest`
       ? releases.at(-1)
       : releases.find(({ id }) => url === `${api}/releases/${id}`);
@@ -391,6 +392,10 @@ function assetTransferFixture() {
 const closureKeyId = 'b'.repeat(64);
 const officialIndexSpkiSha256 = 'c'.repeat(64);
 const releaseLockDigest = (lock) => digestOfBytes(JSON.stringify(lock));
+const coremailSourceRevision = '7'.repeat(40);
+const coremailTagRef = 'refs/tags/v9.10.3';
+const coremailTagEndpoint = `${api}/git/ref/tags/v9.10.3`;
+const coremailCommit = { type: 'commit', sha: coremailSourceRevision };
 
 async function readAssetBytes(source) {
   const chunks = [];
@@ -406,7 +411,8 @@ async function releaseLockFixture(t) {
   const batchRoot = join(cli.directory, batch.tag, `corp.${batch.privateBuild}`, batch.sourceCommit);
   const materialsParent = join(cli.directory, 'signing');
   mkdirSync(materialsParent);
-  const { fetchImpl, calls } = transport({ releases: [original, release(52)] });
+  const gitObjects = { [coremailTagEndpoint]: { ref: coremailTagRef, object: coremailCommit } };
+  const { fetchImpl, calls } = transport({ releases: [original, release(52)], gitObjects });
   const verifications = [];
   const options = {
     ...input,
@@ -415,7 +421,7 @@ async function releaseLockFixture(t) {
     selectionPath: join(batchRoot, 'candidate.json'),
     stagePath: join(batchRoot, 'stage.json'),
     materialsParent,
-    sourceRevision: batch.sourceCommit,
+    sourceRevision: coremailSourceRevision,
     targets: ['linux-arm64'],
     trust: { evidence: 'native', closureKeyId, officialIndexSpkiSha256 },
     digestReleaseLock: releaseLockDigest,
@@ -442,19 +448,19 @@ async function releaseLockFixture(t) {
       };
     },
   };
-  return { options, calls, verifications, batchRoot, lockPath: join(batchRoot, 'release-lock.json'), unix, windows };
+  return { options, calls, gitObjects, verifications, batchRoot, lockPath: join(batchRoot, 'release-lock.json'), unix, windows };
 }
 
 test('release lock records signer-verified native materials and verifies the same batch offline', async (t) => {
   const { options, calls, verifications, lockPath, unix, windows } = await releaseLockFixture(t);
-  options.targets.push('linux-x64');
-  const recorded = await recordCoremailReleaseLock(options);
+  options.targets.push('linux-x64', 'windows-arm64-employee-web');
+  const recorded = await recordCoremailReleaseLock({ ...options, sourceRevision: undefined });
   const bytes = readFileSync(lockPath);
   assert.deepEqual(JSON.parse(bytes), recorded.lock);
   assert.equal(recorded.digest, digestOfBytes(bytes));
   assert.equal(recorded.lock.schema, 'heluo-coremail-release-lock/1');
   assert.deepEqual(recorded.lock.batch, batch);
-  assert.equal(recorded.lock.sourceRevision, batch.sourceCommit);
+  assert.equal(recorded.lock.sourceRevision, coremailSourceRevision);
   assert.equal(recorded.lock.evidence, 'native');
   assert.equal(recorded.lock.upstreamLockSha256, releaseLockDigest(verifications[0].lock));
   const selection = JSON.parse(readFileSync(options.selectionPath, 'utf8'));
@@ -477,7 +483,7 @@ test('release lock records signer-verified native materials and verifies the sam
     officialIndex: { sha256: 'e'.repeat(64), keyId: 'f'.repeat(64), spkiSha256: officialIndexSpkiSha256, channel: 'production' },
   })));
   assert.doesNotMatch(bytes.toString(), /https:\/\/|restricted notes|synthetic-read-key/u);
-  assert.deepEqual(calls, [api, api + '/releases/51']);
+  assert.deepEqual(calls, [api, api + '/releases/51', coremailTagEndpoint]);
   assert.deepEqual(verifications.map(({ target }) => target), options.targets);
   assert.deepEqual(await recorded.readAsset(61, readAssetBytes), unix);
   assert.deepEqual(await recorded.readAsset(62, readAssetBytes), windows);
@@ -492,9 +498,42 @@ test('release lock records signer-verified native materials and verifies the sam
   assert.deepEqual(verifications.map(({ target }) => target), [...options.targets, ...options.targets]);
   assert.deepEqual(await verified.readAsset(61, readAssetBytes), unix);
   assert.deepEqual(await verified.readAsset(62, readAssetBytes), windows);
-  assert.deepEqual(calls, [api, api + '/releases/51']);
+  assert.deepEqual(calls, [api, api + '/releases/51', coremailTagEndpoint]);
   assert.deepEqual(readdirSync(options.materialsParent), []);
   assert.deepEqual(readFileSync(lockPath), bytes);
+});
+
+test('a development index is accepted only with its explicit native trust policy', async (t) => {
+  const { options } = await releaseLockFixture(t);
+  const verifyClosure = async (input) => {
+    const proof = await options.verifyClosure(input);
+    proof.result.runtime.official_index.channel = 'development';
+    return proof;
+  };
+  const trust = { ...options.trust, officialIndexChannel: 'development' };
+  const recorded = await recordCoremailReleaseLock({ ...options, trust, verifyClosure });
+  assert.equal(recorded.lock.closures[0].officialIndex.channel, 'development');
+  const approval = { ...options, verifyClosure, expectedDigest: recorded.digest };
+  await assert.rejects(verifyCoremailReleaseLock(approval), { code: 'COREMAIL_LOCK_INVALID' });
+  assert.equal((await verifyCoremailReleaseLock({ ...approval, trust })).digest, recorded.digest);
+});
+
+test('native release lock resolves an annotated tag and rejects a different source revision', async (t) => {
+  const { options, calls, gitObjects, verifications, lockPath } = await releaseLockFixture(t);
+  const annotated = '9'.repeat(40);
+  const annotatedEndpoint = `${api}/git/tags/${annotated}`;
+  gitObjects[coremailTagEndpoint] = { ref: coremailTagRef, object: { type: 'tag', sha: annotated } };
+  gitObjects[annotatedEndpoint] = { sha: annotated, object: coremailCommit };
+
+  await rejects(recordCoremailReleaseLock({ ...options, sourceRevision: batch.sourceCommit }), 'COREMAIL_LOCK_INVALID');
+  assert.equal(existsSync(lockPath), false);
+  assert.deepEqual(verifications, []);
+
+  calls.length = 0;
+  const recorded = await recordCoremailReleaseLock(options);
+  assert.equal(recorded.lock.sourceRevision, coremailSourceRevision);
+  assert.equal(verifications[0].lock.source_revision, coremailSourceRevision);
+  assert.deepEqual(calls, [api, api + '/releases/51', coremailTagEndpoint, annotatedEndpoint]);
 });
 
 test('release lock rejects malformed gate options and upstream digest without publishing a file', async (t) => {
@@ -505,6 +544,7 @@ test('release lock rejects malformed gate options and upstream digest without pu
     ['empty target set', { targets: [] }],
     ['duplicate target', { targets: ['linux-arm64', 'linux-arm64'] }],
     ['unknown target', { targets: ['darwin-arm64'] }],
+    ['Windows arm64 without the employee Web qualifier', { targets: ['windows-arm64'] }],
     ['native without official pin', { trust: { evidence: 'native', closureKeyId } }],
     ['invalid upstream lock digest', { digestReleaseLock: () => 'invalid-digest' }],
   ]) {

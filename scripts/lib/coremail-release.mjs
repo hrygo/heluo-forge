@@ -8,6 +8,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { coremailActionsInput } from './coremail-actions-input.mjs';
 import { assertOutsideDirectory, SHA256, sha256Of, stableJson, versionFromTag } from './release-support.mjs';
 
 const GITHUB_REPOSITORY_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})\/?$/u;
@@ -24,6 +25,8 @@ const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/u;
 const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
 const isSha256 = (value) => typeof value === 'string' && SHA256.test(value);
+const isGitObjectSha = (value) => typeof value === 'string' && value.length === 40 && /^(?!0{40})[a-f0-9]{40}$/u.test(value);
+const isSourceRevision = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value);
 
 class CoremailReleaseError extends Error {
   constructor(code, message) {
@@ -175,6 +178,7 @@ function argsOf(argv) {
       'resume-selection': { type: 'string' },
       'stage-assets': { type: 'string' },
       'verify-staged-assets': { type: 'string' },
+      'record-lock': { type: 'boolean' },
       tag: { type: 'string' },
       corp: { type: 'string' },
       'source-commit': { type: 'string' },
@@ -190,6 +194,8 @@ function argsOf(argv) {
   const repositoryId = /^\d+$/u.test(values['repository-id'] ?? '') ? Number(values['repository-id']) : undefined;
   if (!isId(repositoryId)) fail('COREMAIL_RELEASE_CONFIG', 'a trusted numeric repository ID is required');
   const store = values['batch-store'];
+  const recordLock = values['record-lock'] === true;
+  if (recordLock && store === undefined) fail('COREMAIL_RELEASE_CONFIG', '--record-lock requires --batch-store');
   const output = values['record-selection'];
   const resume = values['resume-selection'];
   const { tag, corp, 'source-commit': sourceCommit, 'stage-assets': stageOutput, 'verify-staged-assets': stageInput } = values;
@@ -208,7 +214,7 @@ function argsOf(argv) {
   if (actions.length !== 1 || actions[0] === '' || !validBatch(batch)) {
     fail('COREMAIL_RELEASE_CONFIG', 'a selection requires one action and the Forge release tag, private build number and source commit');
   }
-  if (store !== undefined) return { repositoryId, store, batch };
+  if (store !== undefined) return { repositoryId, store, batch, recordLock };
 
   const path = outsideReceiptPath(output ?? resume);
   const stage = stageReceipt === undefined ? undefined : outsideReceiptPath(stageReceipt);
@@ -443,7 +449,7 @@ async function verifyStagedAssets(path, stagedAssets, selectedAssets) {
   }
 }
 
-function allocateBatchDirectory(store, { tag, privateBuild, sourceCommit }) {
+function allocateBatchDirectory(store, { tag, privateBuild, sourceCommit }, create) {
   const parts = [tag, `corp.${privateBuild}`, sourceCommit];
   let directory;
   try {
@@ -461,7 +467,7 @@ function allocateBatchDirectory(store, { tag, privateBuild, sourceCommit }) {
     for (const part of parts) {
       directory = join(directory, part);
       let entry = lstatSync(directory, { throwIfNoEntry: false });
-      if (entry === undefined) {
+      if (entry === undefined && create) {
         try {
           mkdirSync(directory, { mode: 0o700 });
         } catch (error) {
@@ -469,12 +475,19 @@ function allocateBatchDirectory(store, { tag, privateBuild, sourceCommit }) {
         }
         entry = lstatSync(directory);
       }
-      if (!entry.isDirectory()) throw new Error('expected an unlinked batch directory');
+      if (!entry?.isDirectory()) throw new Error('expected an unlinked batch directory');
     }
     return directory;
   } catch {
     fail('COREMAIL_BATCH_STORE_INVALID', 'cannot allocate a plain directory for this batch');
   }
+}
+
+export function coremailBatchPaths(store, batch, { create = false } = {}) {
+  if (!validBatch(batch)) fail('COREMAIL_RELEASE_CONFIG', 'a valid Forge release batch is required');
+  const directory = allocateBatchDirectory(store, batch, create);
+  return { directory, selectionPath: join(directory, 'candidate.json'), stagePath: join(directory, 'stage.json'),
+    lockPath: join(directory, 'release-lock.json') };
 }
 
 async function confirmedCandidate(input) {
@@ -582,15 +595,19 @@ async function verifiedStagedBatch({ selectionPath, stagePath, batch, repository
   };
 }
 
-function lockConfiguration({ selectionPath, stagePath, repositoryId, sourceRevision, targets, trust, digestReleaseLock, verifyClosure }) {
+function lockConfiguration({ selectionPath, stagePath, repositoryId, sourceRevision, targets, trust, digestReleaseLock, verifyClosure }, { recording = false } = {}) {
   const selection = outsideReceiptPath(selectionPath);
   const stage = outsideReceiptPath(stagePath);
+  const deriveRevision = recording && trust?.evidence === 'native' && sourceRevision === undefined;
+  const officialIndexChannel = trust?.officialIndexChannel ?? 'production';
   if (dirname(selection) !== dirname(stage) || !isId(repositoryId)
-      || typeof sourceRevision !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sourceRevision)
+      || (!deriveRevision && !isSourceRevision(sourceRevision))
       || !Array.isArray(targets) || targets.length === 0 || new Set(targets).size !== targets.length
-      || targets.some((target) => typeof target !== 'string' || !/^(?:linux|macos|windows)-(?:x64|arm64)$/u.test(target))
+      || targets.some((target) => typeof target !== 'string'
+        || !/^(?:(?:linux|macos)-(?:x64|arm64)|windows-(?:x64|arm64-employee-web))$/u.test(target))
       || !['native', 'synthetic'].includes(trust?.evidence) || !isSha256(trust.closureKeyId)
-      || (trust.evidence === 'native' && !isSha256(trust.officialIndexSpkiSha256))
+      || (trust.evidence === 'native' && (!isSha256(trust.officialIndexSpkiSha256)
+        || !['production', 'development'].includes(officialIndexChannel)))
       || typeof digestReleaseLock !== 'function' || typeof verifyClosure !== 'function') {
     receiptError('lock', 'INVALID', 'a batch, target list and independently trusted verification inputs are required');
   }
@@ -600,6 +617,7 @@ function lockConfiguration({ selectionPath, stagePath, repositoryId, sourceRevis
     targets: [...targets].sort(),
     evidence: trust.evidence,
     closureKeyId: trust.closureKeyId,
+    officialIndexChannel,
     officialIndexSpkiSha256: trust.officialIndexSpkiSha256,
   };
 }
@@ -623,11 +641,41 @@ function lockedCandidate(stored, selection) {
   return candidate;
 }
 
+function formalReleaseVersion(tag) {
+  const version = versionFromTag(tag);
+  if (version === null || tag !== `v${version}` || !/^\d+\.\d+\.\d+$/u.test(version)) {
+    receiptError('lock', 'INVALID', 'a formal Release version is required for closure verification');
+  }
+  return version;
+}
+
+async function releaseSourceRevision({ repositoryUrl, token, fetchImpl = globalThis.fetch }, tag) {
+  formalReleaseVersion(tag);
+  const endpoint = `https://api.github.com/repos/${repositorySlug(repositoryUrl)}/git`;
+  const reference = await getMetadata(`${endpoint}/ref/tags/${tag}`, 'Release Git reference', token, fetchImpl);
+  if (reference?.ref !== `refs/tags/${tag}`) {
+    receiptError('lock', 'INVALID', 'the Git reference does not match the selected Release tag');
+  }
+  let object = reference.object;
+  // Peel at most four annotated tags, using only validated object IDs in requests.
+  for (let depth = 0; depth < 4 && object?.type === 'tag' && isGitObjectSha(object.sha); depth++) {
+    const annotation = await getMetadata(`${endpoint}/tags/${object.sha}`, 'Release Git tag', token, fetchImpl);
+    if (annotation?.sha !== object.sha) {
+      receiptError('lock', 'INVALID', 'the Git tag object does not match the selected Release tag');
+    }
+    object = annotation.object;
+  }
+  if (object?.type !== 'commit' || !isGitObjectSha(object.sha)) {
+    receiptError('lock', 'INVALID', 'the selected Release tag does not resolve to a commit');
+  }
+  return object.sha;
+}
+
 function upstreamLockFor(verified, sourceRevision) {
   const { repositoryId, releaseId, tag } = verified.release;
-  const version = versionFromTag(tag);
-  if (version === null || !/^\d+\.\d+\.\d+$/u.test(version) || verified.assets.some(({ bytes }) => bytes <= 0)) {
-    receiptError('lock', 'INVALID', 'the formal Release version and original assets must be valid for closure verification');
+  const version = formalReleaseVersion(tag);
+  if (verified.assets.some(({ bytes }) => bytes <= 0)) {
+    receiptError('lock', 'INVALID', 'the original Release assets must be valid for closure verification');
   }
   return Object.freeze({
     schema: UPSTREAM_LOCK_SCHEMA, repository_id: repositoryId, release_id: releaseId, tag, version,
@@ -646,8 +694,8 @@ function confirmedClosure(proof, target, lock, lockSha256, policy) {
   const closure = { target, closureSha256: result.closure_sha256, keyId };
   const index = result.runtime?.official_index;
   if (policy.evidence === 'native' &&
-      (index?.channel !== 'production' || index.spki_sha256 !== policy.officialIndexSpkiSha256)) {
-    receiptError('lock', 'INVALID', 'a verified production Release index with the trusted key is required');
+      (index?.channel !== policy.officialIndexChannel || index.spki_sha256 !== policy.officialIndexSpkiSha256)) {
+    receiptError('lock', 'INVALID', 'a verified Release index with the configured channel and trusted key is required');
   }
   if (index !== undefined) {
     const { index_sha256: sha256, key_id: keyId, spki_sha256: spkiSha256, channel } = index ?? {};
@@ -688,14 +736,21 @@ async function checkedReleaseLock(verified, policy, { digestReleaseLock, verifyC
 }
 
 /**
- * Seal the checked batch once in controlled storage. The private composition
- * resolves the upstream source revision and supplies the pinned verifier,
- * trusted key fingerprints and signed evidence for every requested target.
+ * Seal the checked batch once in controlled storage. Native locks resolve the
+ * upstream source revision from the authenticated tag of the pinned Release.
+ * The private composition supplies the verifier and trusted key fingerprints.
  */
 export async function recordCoremailReleaseLock(input) {
-  const policy = lockConfiguration(input);
+  const policy = lockConfiguration(input, { recording: true });
   requireNewReceipt(policy.path, 'lock');
   const verified = await verifiedStagedBatch(input, (selection) => recheckBatchCandidate(selection, input));
+  if (policy.evidence === 'native') {
+    const revision = await releaseSourceRevision(input, verified.release.tag);
+    if (policy.sourceRevision !== undefined && policy.sourceRevision !== revision) {
+      receiptError('lock', 'INVALID', 'the supplied source revision does not match the selected Release tag');
+    }
+    policy.sourceRevision = revision;
+  }
   const checked = await checkedReleaseLock(verified, policy, input);
   await verified.recheckOriginals();
   const directory = receiptDirectory(policy.path, 'lock');
@@ -744,9 +799,7 @@ async function resumeBatch({ path, stage, verifyStage, batch }, input) {
 }
 
 async function prepareBatch({ store, batch }, input) {
-  const directory = allocateBatchDirectory(store, batch);
-  const path = join(directory, 'candidate.json');
-  const stage = join(directory, 'stage.json');
+  const { directory, selectionPath: path, stagePath: stage } = coremailBatchPaths(store, batch, { create: true });
   const verifyStage = receiptExists(stage, 'stage');
   if (verifyStage || receiptExists(path, 'selection')) {
     return resumeBatch({ path, stage, verifyStage, batch }, input);
@@ -765,14 +818,37 @@ async function prepareBatch({ store, batch }, input) {
 
 async function main() {
   const args = argsOf(process.argv.slice(2));
+  if (args.recordLock && !['private', 'private-test'].includes(process.env.HELUO_COREMAIL_BUILD_MODE)) {
+    fail('COREMAIL_BUILD_CONFIG', 'closure recording requires a controlled build mode');
+  }
   const input = {
-    repositoryUrl: process.env.HELUO_COREMAIL_REPOSITORY_URL,
+    repositoryUrl: await coremailActionsInput('HELUO_COREMAIL_REPOSITORY_URL').catch(() => {
+      fail('COREMAIL_BUILD_CONFIG', 'the Coremail repository Action variable is unavailable');
+    }),
     repositoryId: args.repositoryId,
     token: process.env.GH_TOKEN,
   };
   let result;
   if (args.store !== undefined) {
     result = await prepareBatch(args, input);
+    if (args.recordLock) {
+      const { loadCoremailBuildContext } = await import('./coremail-build-context.mjs');
+      const context = await loadCoremailBuildContext(args.batch).catch(() => {
+        fail('COREMAIL_BUILD_CONFIG', 'the controlled Coremail build inputs are invalid or unavailable');
+      });
+      if (context.batchStore !== resolve(args.store) || context.release.repositoryId !== args.repositoryId) {
+        fail('COREMAIL_BUILD_CONFIG', 'the controlled inputs do not match the batch store and repository');
+      }
+      let locked;
+      if (receiptExists(context.lockPath, 'lock')) {
+        const { bytes, receipt } = readReceiptDocument(context.lockPath, 'lock');
+        locked = await verifyCoremailReleaseLock({ ...context.release, sourceRevision: receipt?.sourceRevision,
+          expectedDigest: sha256Of(bytes) });
+      } else {
+        locked = await recordCoremailReleaseLock({ ...context.release, ...input });
+      }
+      result.lockSha256 = locked.digest;
+    }
   } else if (args.path !== undefined && !args.record) {
     result = await resumeBatch(args, input);
   } else {
