@@ -140,15 +140,15 @@ Windows x64 按可观察的实际行为选取以下用例。
 
 | 批次 | 本地实测 | 托管验收 |
 |---|---|---|
-| A | 原工作流触发回归失败。修改后，标签、手动、同仓与其他事件的作业条件通过；macOS ARM64 定向测试 9 项全过，真实凭据包离线安装与 SQLite 轮换、备份通过 | 普通打开 PR 未创建此工作流。无关标签零步骤跳过。贴标检出事件合并提交 `68d14230` 并通过 9 项。手动分支运行已创建并等待 runner，后续提交复测待记录。[无关标签](https://github.com/hrygo/heluo-forge/actions/runs/46981534691) · [贴标](https://github.com/hrygo/heluo-forge/actions/runs/46981625511) · [手动](https://github.com/hrygo/heluo-forge/actions/runs/46981613745) |
-| B | 原汇总对缺失分片缺少独立判定。新增失败、取消和缺失结论的回归通过；五项文档检查本机 1.26 秒。IAM 续期及读锁用例由 17.67 秒降至 6.62 秒；跨进程热点从单文件 47.79 秒拆为并行约 22–24 秒，20 个原用例均恰好执行一次 | 首轮代码 PR 五个必需状态通过，从仓库运行创建到最后一项耗时 209 秒。两个 Ubuntu 分片 180 秒及 98 秒，长分片的洛神既有测试约 104 秒，交专项处理。纯正文和失败分片托管取证、P95 与 runner 分钟待同类样本。[仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46981472696) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46981472917) |
+| A | 原工作流触发回归失败。修改后，标签、手动、同仓与其他事件的作业条件通过；macOS ARM64 定向测试 9 项全过，真实凭据包离线安装与 SQLite 轮换、备份通过 | 普通打开 PR 未创建此工作流。无关标签零步骤跳过。贴标检出事件合并提交 `68d14230` 并通过 9 项。手动分支运行排队 304 秒后检出请求时的提交并通过 9 项。保留两个标签推送后续提交时，两条可选工作流均未重跑。[无关标签](https://github.com/hrygo/heluo-forge/actions/runs/46981534691) · [贴标](https://github.com/hrygo/heluo-forge/actions/runs/46981625511) · [手动](https://github.com/hrygo/heluo-forge/actions/runs/46981613745) |
+| B | 原汇总对缺失分片缺少独立判定。新增失败、取消和缺失结论的回归通过；五项文档检查本机 1.26 秒。IAM 续期及读锁用例由 17.67 秒降至 6.62 秒；跨进程热点从单文件 47.79 秒拆为并行约 22–24 秒，20 个原用例均恰好执行一次 | 两轮代码 PR 的五个必需状态均通过，从仓库运行创建到最后一项分别耗时 209 秒和 207 秒。两个 Ubuntu 分片 180 秒及 98 秒，长分片的洛神既有测试约 104 秒，交专项处理。纯正文和失败分片托管取证、P95 与 runner 分钟待同类样本。[首轮仓库检查](https://github.com/hrygo/heluo-forge/actions/runs/46981472696) · [后续提交](https://github.com/hrygo/heluo-forge/actions/runs/46982338003) · [验签](https://github.com/hrygo/heluo-forge/actions/runs/46981472917) |
 | C | 选例漏选、强制跳过和断言失败均返回非零。Debian ARM64 2 项选例及离线凭据安装通过；本机 AMD64 模拟的 Debian 容器运行 Linux x64 定向选例、校验企业 tgz 与安装后凭据冒烟，合计 6.97 秒 | Linux x64 与 ARM64 原生检查通过。Windows x64 凭据、IAM 两腿通过，Git for Windows 附加用例 8 项通过，Windows 卷无独立 8.3 名时明确跳过 1 项。两次 openKylin 手动各只运行所选架构且通过。Windows ARM64 手动入口待默认分支注册，Windows 单 runner 待 P95 对照。[x64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525273) · [ARM64 容器](https://github.com/hrygo/heluo-forge/actions/runs/46981525304) |
 | D | OCR、查看实时 PR、draft/fork/head 守卫与评论写入夹具、标签同步改动与无变更路径的 17 项回归通过 | 两个标签已注册。草稿贴标无 OCR 步骤。标签同步在非默认分支手动调度时零步骤跳过。OCR 真报告、默认分支同步和看板消费待核实。[OCR 草稿](https://github.com/hrygo/heluo-forge/actions/runs/46981535184) · [非默认 ref](https://github.com/hrygo/heluo-forge/actions/runs/46981768010) |
-| E | 51 项桌面暂存、草稿终检和站点回归通过，覆盖缺失制品、同源回执及受限站点。发版 Mac 必跑步骤删除、跳过和容错均被断言拒绝 | 项目负责人授权待验收分支的新提交通过五项必需检查后推送 `v0.1.27-ci.1`，验证双流水线与受限草稿。允许站点与目标机安装、首启另行取证 |
+| E | 51 项桌面暂存、草稿终检和站点回归通过，覆盖缺失制品、同源回执及受限站点。发版 Mac 必跑步骤删除、跳过和容错均被断言拒绝 | 已获授权的 `v0.1.27-ci.1` 两条运行均绑定 `cf7be81e`。全量汇总 168 秒通过。员工包、插件和四端制品均通过，Mac 冒烟先于 DMG 构建通过。草稿终检 673 秒通过，回读 14 项资产及摘要，站点依受限草稿准入跳过。允许站点与目标机安装、首启另行取证。[全量检查](https://github.com/hrygo/heluo-forge/actions/runs/46983024809) · [四端与草稿终检](https://github.com/hrygo/heluo-forge/actions/runs/46983024688) |
 
 锁定工具链的 `pnpm check` 中 6,624 项通过、3 项跳过，测试阶段 64.30 秒。修改的 7 条工作流通过 `actionlint`，受信任验签和洛神的工作流保持原边界。
 
 | 待确认事项 | 决策方 | 截止门禁 |
 |---|---|---|
-| 发版环境人工保护要求与远端规则的差异 | 项目负责人 | E 批真实 tag 写入前 |
+| 发版环境人工保护要求与远端规则的差异 | 项目负责人 | 本次预发已单独批准。长期环境规则待处理 |
 | 审查标签是否存在外部看板消费者 | 项目负责人或看板维护者 | D 批移除定时器前 |

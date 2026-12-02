@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.1 |
+| 版本 | V0.12.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -18,7 +18,7 @@
 | 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
 | 适用范围 | 实施顺序。G0 各项在验证前保持未测，不因实现先行视为通过；本计划的门禁规则与回退预案不变。2026-12-01 的裁决适用于 dsh 闭包与内置运行时里的全部组件，品牌与员工包不在此列；各项在 Windows 上的表现未验 |
-| 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `v0.1.26` 已通过员工包、插件、四端草稿构建和草稿终检。包含同 tag 全量仓库检查和 macOS 必跑冒烟的版本待远端取证。v0.1.25 的实际 DMG 已在 Apple Silicon 安装并打开首启页，IAM Discovery 阻断进入工作区。仍未实测或未出书面结论项：第三方再分发许可书面结论、内置运行时 Windows / Linux 载荷与运行、Windows / Linux 自承载与 VM 安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
+| 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `v0.1.26` 已通过员工包、插件、四端草稿构建和草稿终检。`v0.1.27-ci.1` 在同一提交上通过全量仓库检查、macOS 必跑冒烟和四端草稿终检。v0.1.25 的实际 DMG 已在 Apple Silicon 安装并打开首启页，IAM Discovery 阻断进入工作区。仍未实测或未出书面结论项：第三方再分发许可书面结论、内置运行时 Windows / Linux 载荷与运行、Windows / Linux 自承载与 VM 安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
 | 交付门禁 | 统一构建已有离线用例及历史草稿构建证据。macOS 实际 DMG 仅完成安装与首启页面取证，工作区和企业 IAM 验收未完成。正式分发仍受目标环境与再分发许可门禁约束；Electron / Chromium 及内置运行时的再分发许可书面结论、三平台目标机实测验收均未完成 |
 | 文档层级 | L2 实施计划；范围由需求基线承担，安装路径选型收敛后回写需求基线 D3 与受控架构文档 |
 
@@ -138,7 +138,7 @@
 12. **下载站点包**：同一 tag 重建时，工作流仅按精确资产名从该 tag 的草稿 Release 撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。在 `employee`、`plugin` 与四个桌面作业完成后，`site` 仅在 `employee` 的 `site_eligibility` 明确为 `download-site-eligible` 时运行。内嵌密钥或状态未知时不生成站点。确认内嵌密钥时，`employee` 输出 `restricted-draft-only`，GitHub Actions 作业摘要记录跳过站点，制品按第 7 条受限交付。生成、跳过与重建撤下旧站点资产均待实际 tag 构建取证。站点生成器仍独立检查员工 ZIP 与桌面制品，发现内嵌客户端密钥即拒绝生成。`scripts/build-site-package.mjs` 先按同运行回执核验草稿与员工 ZIP，再从该草稿按名字取回其余产物（流式下载，逐个核对 Release 报告的字节数），以员工包里的 `employee-manifest.json` 与 `desktop-update.json` 定版本、插件包与通道，写出更新清单、下载页与 `SHA256SUMS`，打成 `heluo-forge-site-<tag>.zip` 并与回执一起挂回同一草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，通道目录放更新清单与清单指向的安装包，`v<版本>/` 放员工包、插件包与 Windows zip，根目录放下载页与校验清单（布局与 nginx 示例见[双端客户端分发](<../../deploy/clients/README.md#内网下载站>)）。更新清单的 SHA-512 取自草稿上的最终字节：`latest.yml` 与 `latest-mac.yml` 用 electron-builder 的形态，`latest-linux.json` 按 `amd64` 与 `arm64` 分列，壳按本机架构选取；安装包只存一份（有通道目录时在其中，否则在 `v<版本>/`），站点包因此约 1.4 GB，在 Release 单个资产 2 GiB 的上限之内。Windows 作业随安装包上传 `.exe.blockmap`，缺失即失败。上传以 `--expect-release-id` 和 `--expect-source-asset-id` 绑定到取件时的草稿与员工 ZIP；该作业只读 `github.token`，不读任何配置 Secret。员工包没有配置更新源时不出通道目录与清单，安装包留在 `v<版本>/` 供人工下载。
 13. **草稿终检**：各制品作业结束后，按同运行回执核对草稿、员工 ZIP 及其清单，核对清单的源提交与该次运行提交一致，核验清单声明的插件、桌面资产和桌面回执，并按清单与 `site` 实际结果核验站点 ZIP／回执同时存在或同时缺席。桌面与站点回执的 `employeeSource` 须与同运行员工包回执一致，Windows EXE 回执须绑定 blockmap。成功前按固定 Release ID 再次回读，核对草稿身份以及必需资产的 ID、上传状态、大小和 SHA-256 均与已核验快照一致。工作流记录终检结论。人工修改标题、说明后仍需按固定 Release ID 和远端 tag 回读。复跑和取件步骤见[统一构建验收与恢复](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复)。
 
-`v0.1.26` 的员工包、插件及 macOS arm64、Windows x64、Linux x64、Linux arm64 构建与草稿终检均成功，受限草稿的 `site` 作业按准入跳过。包含同 tag 双流水线门禁的版本待托管取证。 [v0.1.26 历史运行](https://github.com/hrygo/heluo-forge/actions/runs/46974895767)
+`v0.1.26` 的员工包、插件及 macOS arm64、Windows x64、Linux x64、Linux arm64 构建与草稿终检均成功，受限草稿的 `site` 作业按准入跳过。`v0.1.27-ci.1` 的 `cf7be81e` 在同一 tag 上通过仓库全量和四端草稿终检。DMG 阶段的锁定版本 Mac 冒烟通过，终检确认草稿的 14 项资产与回执，受限草稿未生成站点资产。符合准入的站点生成、目标机安装和首启仍需独立验收。 [v0.1.26 历史运行](https://github.com/hrygo/heluo-forge/actions/runs/46974895767) · [同 tag 全量](https://github.com/hrygo/heluo-forge/actions/runs/46983024809) · [预发草稿终检](https://github.com/hrygo/heluo-forge/actions/runs/46983024688)
 
 **统一构建改造清单**（P1 实施，先于壳构建接入）：
 

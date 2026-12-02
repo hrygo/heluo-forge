@@ -56,7 +56,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## 统一构建与取件
 
-交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量验证、员工包、插件、四端制品和草稿终检。Apple Silicon 定向冒烟属于 DMG 构建门禁。历史 `v0.1.26` 已产出员工包和四端草稿并通过终检。同 tag 的全量验证与草稿流水线合并验收、目标机安装与首启仍待取证。 [打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量验证、员工包、插件、四端制品和草稿终检。Apple Silicon 定向冒烟属于 DMG 构建门禁。`v0.1.27-ci.1` 已在同一个 tag 提交上通过全量检查、四端构建和草稿终检。终端安装与首启按目标环境取证。 [打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
 
 ## 内网下载站
 

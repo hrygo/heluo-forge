@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.26。最后更新：2026-11-23。
+> 适用范围：仓库根目录及全部子目录。版本：V1.27。最后更新：2026-12-03。
 >
 > 职责：面向智能编程代理（AI Agent）的任务路由、授权边界、技术纪律、修改约束与验收交付规范（职责边界见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。项目状态、契约字段、文档元数据规范与命令细节留在各自正文，本文件只保留约束 Agent 行为的核心准则与入口。系统、开发者与当前用户指令优先；与公共约定重叠处从其规定，本文件只写差异。
 
@@ -155,6 +155,23 @@ node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD
 > [!TIP]
 > - `pnpm check` 会串行执行上述全量离线检查器与自动发现的单元测试。若需缩小测试范围或排查具体模块，请参阅 [CONTRIBUTING.md §7](CONTRIBUTING.md#7-检查命令)。
 > - 本地通过不等于远端 CI、企业真实联调或双端实机取证已完成；实测限制必须如实披露。
+
+**按需 CI 与复测**
+
+| 入口 | 触发与验证范围 |
+|---|---|
+| `ci:macos` | 在同仓 PR 上添加标签，验证贴标事件的 PR 合并提交。后续推送默认跳过 macOS。新提交要复测时移除后重新添加标签，或手动运行 |
+| `macOS compatibility checks` | 在 Actions 选 **Run workflow** 和目标分支或 tag。运行绑定发起时的提交，结果独立于合并门禁 |
+| `ocr:review` | 在同仓非草稿 PR 上添加标签，请求核对当时的 head。需要复测时对最新提交重新贴标 |
+| Windows ARM64、openKylin | 从 Actions 手动选择目标 ref。新工作流须先在默认分支登记。openKylin 的 `architecture` 选 `x64` 或 `arm64` |
+| PR 审查标签同步 | 从默认分支手动运行 `pr-review-labels.yml`。日常审查以 GitHub 原生状态为准 |
+
+```sh
+gh pr edit "$FORGE_CI_PR" --add-label ci:macos
+gh workflow run check-macos.yml --ref "$FORGE_CI_REF"
+```
+
+合并时用 `gh pr checks "$FORGE_CI_PR" --required` 核对待合并提交的五项必需检查。日常 macOS 兼容性默认为跳过。推送 `v*` tag 时，全量仓库检查与四端构建在同一 tag 提交上运行，macOS 冒烟是 DMG 构建门禁。交付前核对两条运行的提交，以及全量检查与草稿终检结果。 [CI 入口与命令](CONTRIBUTING.md#71-github-actions)
 
 ### 7.2 交付报告规范
 任务结束前，必须运行 `git diff --check` 与 `git status --short` 审阅最终变更，并向用户提供清晰的结构化交付说明：
