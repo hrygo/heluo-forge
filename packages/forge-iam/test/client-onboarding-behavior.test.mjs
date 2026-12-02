@@ -361,6 +361,53 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
   assert.ok(button('开始使用河洛'));
 });
 
+for (const changed of ['principal', 'baseURL', 'generation']) test(`Host rejects a selection from the older ${changed} before issuing a ticket`, async (t) => {
+  const refreshedView = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const access = { ...available, models: [model, beta] };
+  const originalBinding = { principal: configured.principal, baseURL: configured.gatewayCredential.baseURL, generation: null };
+  const newBinding = { ...originalBinding, [changed]: {
+    principal: 'person-bob', baseURL: 'https://next.corp.example/v1', generation: 'credential-new',
+  }[changed] };
+  let hostView = signedOut;
+  const issues = [];
+  const writes = [];
+  const { panel, button, card } = await mountModelStep(t, access, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/view') return hostView === signedOut ? Response.json(signedOut) : refreshedView.promise;
+      if (path === preferencePath && init?.method === 'POST') {
+        const request = JSON.parse(init.body);
+        issues.push(request);
+        if (request.expectedBinding && Object.keys(newBinding).some((key) => request.expectedBinding[key] !== newBinding[key])) {
+          return Response.json({ error: { code: 'IAM_MODEL_CONTEXT_CHANGED' } }, { status: 409 });
+        }
+        return Response.json({ attemptId: attemptIdFor(beta.id) });
+      }
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+        writes.push(JSON.parse(init.body));
+        return Response.json({ persisted: true, view: { ...hostView, modelAccess: { ...access, defaultModelId: beta.id } } });
+      }
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  hostView = {
+    ...configured, principal: newBinding.principal, modelAccess: access,
+    gatewayCredential: { ...configured.gatewayCredential, baseURL: newBinding.baseURL, generation: newBinding.generation },
+  };
+  t.after(() => refreshedView.resolve(Response.json(hostView)));
+  await card('Beta').props.onClick();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(issues, [{ defaultModelId: beta.id, expectedBinding: originalBinding }]);
+  assert.match(panel.text(panel.render()), /账号或凭证已变化/);
+  assert.equal(button('核对保存结果'), undefined);
+  refreshedView.resolve(Response.json(hostView));
+  await new Promise(setImmediate);
+  await card('Beta').props.onClick();
+  assert.deepEqual(issues.at(-1), { defaultModelId: beta.id, expectedBinding: newBinding });
+  assert.deepEqual(writes, [{ defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) }]);
+  assert.equal(card('Beta').props['aria-checked'], true);
+});
+
 test('a stalled attempt issuance never sends a delayed model write', async (t) => {
   const issuance = Promise.withResolvers();
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
@@ -773,7 +820,7 @@ test('half-completed state (signed in without gateway credential) auto-resumes a
   assert.equal(keyInputAfter.props.type, 'text');
 });
 
-test('a pasted credential retains the read-only enterprise address until the binding is reconfirmed', async (t) => {
+for (const observed of [true, false]) test(`a changed enterprise address clears the key ${observed ? 'on observation' : 'after Host rejection'}`, async (t) => {
   const oldAddress = 'https://old-gw.corp.example/v1';
   const newAddress = 'https://new-gw.corp.example/v1';
   let view = { ...configured, gatewayCredential: { state: 'unconfigured', baseURL: oldAddress, addressAuthoritative: true } };
@@ -799,17 +846,22 @@ test('a pasted credential retains the read-only enterprise address until the bin
   const save = () => panel.findButton(panel.render(), '保存并继续').props.onClick();
   assert.equal(nodes(panel.render()).some((node) => node.props?.['aria-label'] === '网关地址'), false);
   key().props.onChange({ target: { value: 'uag-old-binding' } });
+  const staleSave = panel.findButton(panel.render(), '保存并继续').props.onClick;
   view = { ...view, gatewayCredential: { ...view.gatewayCredential, baseURL: newAddress } };
-  await panel.tick();
-  await save();
-  assert.deepEqual(attempts, [oldAddress]);
+  if (observed) {
+    await panel.tick();
+    assert.equal(key().props.value, '');
+  }
+  await staleSave();
+  assert.deepEqual(attempts, observed ? [] : [oldAddress]);
   assert.deepEqual(accepted, []);
   assert.equal(key().props.value, '');
   assert.match(panel.text(panel.render()), /核对网关地址.*重新录入/);
+  if (!observed) await panel.tick();
   assert.match(panel.text(panel.render()), /new-gw\.corp\.example/);
   key().props.onChange({ target: { value: 'uag-new-binding' } });
   await save();
-  assert.deepEqual(attempts, [oldAddress, newAddress]);
+  assert.deepEqual(attempts, observed ? [newAddress] : [oldAddress, newAddress]);
   assert.deepEqual(accepted, [newAddress]);
 });
 

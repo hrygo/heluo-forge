@@ -362,6 +362,52 @@ export function startShell(electron, options) {
     return { started: false, code, retryable: true };
   }
 
+  /** Observe the first workspace page even if a late status-page event settles Electron's load promise. */
+  function loadWorkspacePage(launch, afterLoad) {
+    const { webContents } = context.content;
+    const isWorkspace = (url) => classifyTarget(url, { origin: launch.origin }) === 'load';
+    let observing = true;
+
+    function stopObserving() {
+      if (!observing) return false;
+      observing = false;
+      webContents.removeListener('did-finish-load', loaded);
+      webContents.removeListener('did-fail-load', connectionFailed);
+      webContents.removeListener('destroyed', stopObserving);
+      return true;
+    }
+
+    function loaded() {
+      if (!observing || !isWorkspace(webContents.getURL())) return;
+      stopObserving();
+      if (context.quitting) return;
+      present();
+      afterLoad();
+    }
+
+    function failed(error) {
+      if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
+      if (!stopObserving() || context.quitting) return;
+      const failure = context.runtime.snapshot().failure;
+      const code = failure?.code ?? 'EXITED';
+      // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
+      if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
+        void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
+      } else {
+        void report({ code });
+      }
+    }
+
+    function connectionFailed(_event, _number, code, url, isMainFrame) {
+      if (isMainFrame && WORKSPACE_CONNECTION_FAILURES.has(code) && isWorkspace(url)) failed({ code });
+    }
+
+    webContents.on('did-finish-load', loaded);
+    webContents.on('did-fail-load', connectionFailed);
+    webContents.on('destroyed', stopObserving);
+    webContents.loadURL(launch.href).then(loaded, failed);
+  }
+
   /** Start the web profile and move the window onto it, unless a forced update blocks entry. */
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
@@ -407,25 +453,10 @@ export function startShell(electron, options) {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
     createTray();
-    context.content.webContents.loadURL(launch.href).then(
-      () => {
-        if (context.quitting) return;
-        confirmProfileStart();
-        present();
-        if (checked?.status === 'available') void stageDownloadedUpdate();
-      },
-      (error) => {
-        if (context.quitting) return;
-        const failure = context.runtime.snapshot().failure;
-        const code = failure?.code ?? 'EXITED';
-        // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
-        if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
-          void handleWorkspaceStartFailure({ code, message: failure?.message }, true);
-        } else {
-          void report({ code });
-        }
-      },
-    );
+    loadWorkspacePage(launch, () => {
+      confirmProfileStart();
+      if (checked?.status === 'available') void stageDownloadedUpdate();
+    });
     return launch;
   }
 

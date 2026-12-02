@@ -5486,7 +5486,9 @@ window.__ModuleLoader__.load({
       const previous = deriveGatewayUi(state.view?.gatewayCredential);
       // A transient view can omit the policy, while the draft retains its preset address.
       const wasAuthoritative = previous.addressAuthoritative || Boolean(state.keyPresetBaseURL);
-      return wasAuthoritative !== next.addressAuthoritative;
+      const nextAddress = onboardingPresetBaseURL(view);
+      return wasAuthoritative !== next.addressAuthoritative
+        || (next.addressAuthoritative && nextAddress && state.keyPresetBaseURL !== null && state.keyPresetBaseURL !== nextAddress);
     }
 
     function onboardingModelCatalogueReady(modelUi) {
@@ -5514,6 +5516,14 @@ window.__ModuleLoader__.load({
 
     function onboardingBindingKey(view) {
       return JSON.stringify([view.principal, view.gatewayCredential.baseURL, view.gatewayCredential.generation]);
+    }
+
+    function expectedOnboardingModelBinding(view) {
+      const principal = onboardingCredentialPrincipal(view);
+      const { baseURL, generation = null } = view?.gatewayCredential ?? {};
+      if (!principal || typeof baseURL !== 'string' || !baseURL.trim()
+        || (generation !== null && (typeof generation !== 'string' || !generation.trim()))) return null;
+      return { principal, baseURL, generation };
     }
 
     async function withOnboardingModelDeadline(request) {
@@ -6230,10 +6240,16 @@ window.__ModuleLoader__.load({
         const viewAtSelection = sessionRef.current.view;
         if (!sameOnboardingBinding(state.view, viewAtSelection) || !presentSession(viewAtSelection).ready
           || !deriveGatewayUi(viewAtSelection.gatewayCredential).configured) return;
+        const expectedBinding = expectedOnboardingModelBinding(state.view);
+        if (!expectedBinding) {
+          setState((current) => ({ ...current, modelNotice: '正在重新核对企业账号与网关。请确认当前状态后再选模型。' }));
+          void sessionStream.revalidate();
+          return;
+        }
         let pending;
         try {
           const result = await withOnboardingModelDeadline(async (signal) => {
-            const issued = await postJson('/api/forge-iam/models/preference', { signal, payload: { defaultModelId: modelId } });
+            const issued = await postJson('/api/forge-iam/models/preference', { signal, payload: { defaultModelId: modelId, expectedBinding } });
             if (!isCurrent() || signal?.aborted || !issued.ok) return issued;
             const attemptId = issued.body?.attemptId;
             if (typeof attemptId !== 'string' || !attemptId.trim()) return null;
@@ -6246,6 +6262,7 @@ window.__ModuleLoader__.load({
           if (!pending) {
             const modelNotice = result && !result.ok ? resultNotice(result) : MODEL_SAVE_START_NOTICE;
             setState((current) => ({ ...current, modelNotice }));
+            if (result?.status === 409 && resultCode(result) === 'IAM_MODEL_CONTEXT_CHANGED') void sessionStream.revalidate();
             return;
           }
           if (!result) {
