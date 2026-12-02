@@ -603,6 +603,7 @@ function runMacOSQueueWatcher(snapshots, {
     writeFileSync(eventPath, JSON.stringify(event));
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
       let now = Date.parse('2026-12-02T00:00:00Z') + ${age} * 1000;
+      const started = now;
       Date.now = () => now;
       globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
       const jobSnapshots = ${JSON.stringify(snapshots)};
@@ -610,24 +611,25 @@ function runMacOSQueueWatcher(snapshots, {
       const definitionStatuses = ${JSON.stringify(definitionStatuses)};
       const cancelStatuses = ${JSON.stringify(cancelStatuses)};
       const next = (values) => values.length > 1 ? values.shift() : values[0];
-      const json = (payload) => payload === null ? { ok: false } : { ok: true, json: async () => payload };
+      const respond = (reply, payload) => {
+        if (reply === null) throw new DOMException('Request timed out', 'TimeoutError');
+        const status = reply.status ?? reply;
+        return { status, ok: status >= 200 && status < 300, headers: new Headers(reply.headers), json: async () => payload };
+      };
+      const json = (payload) => respond(payload === null ? 404 : 200, payload);
       globalThis.fetch = async (url, { method }) => {
         console.log(method, url);
-        if (method === 'POST' && url === '${fixtureRunUrl}/cancel') {
-          const status = next(cancelStatuses);
-          if (status === null) throw new DOMException('Cancellation request timed out', 'TimeoutError');
-          return { status };
-        }
-        if (method !== 'GET') return { ok: false };
+        console.log('time', now - started, method);
+        if (method === 'POST' && url === '${fixtureRunUrl}/cancel') return respond(next(cancelStatuses));
+        if (method !== 'GET') return respond(404);
         if (url === '${fixtureDefinitionUrl}') {
-          const status = next(definitionStatuses);
-          if (status === null) throw new DOMException('Workflow definition request timed out', 'TimeoutError');
-          return status === 200 ? json(${JSON.stringify(fixtureWorkflow)}) : { ok: false, status };
+          return respond(next(definitionStatuses), ${JSON.stringify(fixtureWorkflow)});
         }
         if (url === '${fixtureRunUrl}') return json(next(runSnapshots));
-        if (url !== '${fixtureJobsUrl}') return { ok: false };
+        if (url !== '${fixtureJobsUrl}') return respond(404);
         const jobs = next(jobSnapshots);
-        return json(jobs === null ? null : { jobs, total_count: jobs.length });
+        if (jobs === null) return respond(404);
+        return Array.isArray(jobs) ? json({ jobs, total_count: jobs.length }) : respond(jobs);
       };
       ${program.replace(/^ {10}/gmu, '')}
     `], {
@@ -655,6 +657,37 @@ test('macOS runner queue expiry confirms the current attempt and job before canc
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
     `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
     `POST ${fixtureRunUrl}/cancel`,
+  ]);
+});
+
+test('macOS runner watcher polls less often and still checks at the 120-second deadline', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { age: 4 });
+  assert.ok(output.match(/^GET .*\/jobs\?/gmu)?.length <= 10);
+  assert.deepEqual(output.match(/^time \d+ POST$/gmu), ['time 116000 POST']);
+});
+
+test('macOS runner watcher waits for Retry-After and rechecks the run and job after recovery', () => {
+  const limited = { status: 429, headers: { 'retry-after': '37' } };
+  const output = runMacOSQueueWatcher([limited, [queuedMacOSJob]]);
+  assert.deepEqual(output.match(/^time \d+ (?:GET|POST)$/gmu), [
+    'time 0 GET', 'time 0 GET', 'time 0 GET',
+    'time 37000 GET', 'time 37000 GET', 'time 37000 GET', 'time 37000 GET', 'time 37000 POST',
+  ]);
+});
+
+test('macOS runner watcher waits for the primary rate-limit reset and leaves a newer attempt alone', () => {
+  const reset = Date.parse(queuedMacOSJob.created_at) / 1000 + 120 + 50;
+  const limited = { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } };
+  const runs = [fixtureRun, { ...fixtureRun, run_attempt: 3 }];
+  const output = runMacOSQueueWatcher([limited, [queuedMacOSJob]], { runs });
+  assert.deepEqual(output.match(/^time \d+ (?:GET|POST)$/gmu), ['time 0 GET', 'time 0 GET', 'time 0 GET', 'time 50000 GET']);
+});
+
+test('macOS runner watcher backs off when rate limits omit the reset headers', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { definitionStatuses: [429, 429, 200] });
+  assert.deepEqual(output.match(/^time \d+ (?:GET|POST)$/gmu), [
+    'time 0 GET', 'time 60000 GET', 'time 180000 GET',
+    'time 180000 GET', 'time 180000 GET', 'time 180000 GET', 'time 180000 GET', 'time 180000 POST',
   ]);
 });
 
@@ -714,7 +747,7 @@ test('macOS runner watcher leaves the run alone if the workflow definition canno
     const output = runMacOSQueueWatcher([[queuedMacOSJob]], { definitionStatuses: [status] });
     const requests = output.match(/^(?:GET|POST) .+$/gmu);
     if (status === 404) assert.equal(requests.length, 1);
-    else assert.ok(requests.length > 1 && requests.length <= 88, 'transient retries must stay in the monitoring window');
+    else assert.ok(requests.length > 1 && requests.length <= 30, 'transient retries must stay in the monitoring window');
     assert.ok(requests.every((request) => request === `GET ${fixtureDefinitionUrl}`));
     assert.match(output, /::warning::Could not verify the optional macOS workflow identity/u);
   }

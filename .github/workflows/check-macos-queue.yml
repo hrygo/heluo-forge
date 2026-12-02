@@ -36,21 +36,46 @@ jobs:
           const active = new Set(['queued', 'in_progress', 'pending', 'waiting', 'requested']);
           const sourceEvents = new Set(['pull_request', 'push', 'merge_group', 'workflow_dispatch']);
           const queueTimeout = 120_000;
-          const pollInterval = 5000;
+          const pollInterval = 15_000;
           const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
-          const transientFailure = (response) => !response || (response.status >= 500 && response.status < 600);
-          const waitForPoll = () => new Promise((resolve) => setTimeout(resolve, pollInterval));
+          const rateLimited = (response) => response?.status === 403 || response?.status === 429;
+          const canRetry = (response) => !response || rateLimited(response) || (response.status >= 500 && response.status < 600);
+          let rateLimitNotBefore = 0;
+          let fallbackBackoff = 60_000;
 
-          const request = (path, method = 'GET') => fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
-            method,
-            headers: {
-              Authorization: `Bearer ${GITHUB_TOKEN}`,
-              Accept: 'application/vnd.github+json',
-              'X-GitHub-Api-Version': '2022-11-28',
-            },
-            redirect: 'error',
-            signal: AbortSignal.timeout(5000),
-          });
+          async function waitForPoll(deadline, delay = pollInterval) {
+            const now = Date.now();
+            const wakeAt = Math.max(now + delay, rateLimitNotBefore);
+            if (wakeAt >= deadline) return false;
+            await new Promise((resolve) => setTimeout(resolve, wakeAt - now));
+            return Date.now() < deadline;
+          }
+
+          async function request(path, method = 'GET') {
+            const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
+              method,
+              headers: {
+                Authorization: `Bearer ${GITHUB_TOKEN}`,
+                Accept: 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28',
+              },
+              redirect: 'error',
+              signal: AbortSignal.timeout(5000),
+            });
+            if (rateLimited(response)) {
+              const now = Date.now();
+              const retryAfter = response.headers.get('retry-after') ?? '';
+              const retryAt = /^\d+$/u.test(retryAfter) ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+              const resetAt = response.headers.get('x-ratelimit-remaining') === '0'
+                ? Number(response.headers.get('x-ratelimit-reset')) * 1000 : 0;
+              rateLimitNotBefore = Math.max(retryAt || 0, resetAt || 0);
+              if (rateLimitNotBefore < now) {
+                rateLimitNotBefore = now + fallbackBackoff;
+                fallbackBackoff *= 2;
+              }
+            }
+            return response;
+          }
 
           async function readJson(path, retryUntil = 0) {
             do {
@@ -58,12 +83,10 @@ jobs:
               if (response?.ok) {
                 const data = await response.json().catch(() => undefined);
                 if (data !== undefined) return data;
-              } else if (!transientFailure(response)) {
+              } else if (!canRetry(response)) {
                 return;
               }
-              if (Date.now() + pollInterval >= retryUntil) return;
-              await waitForPoll();
-            } while (Date.now() < retryUntil);
+            } while (await waitForPoll(retryUntil));
           }
 
           async function monitorQueue() {
@@ -122,11 +145,13 @@ jobs:
                   const response = await request(`${runPath}/cancel`, 'POST').catch(() => undefined);
                   if (response?.status === 202) return;
                   console.log(`::warning::GitHub cancellation could not be confirmed (${response?.status ?? 'connection failed'}).`);
-                  if (retryingCancellation || !transientFailure(response)) return;
+                  if (retryingCancellation || !canRetry(response)) return;
                   retryingCancellation = true;
                 }
               }
-              await waitForPoll();
+              const remaining = Date.parse(first.job?.created_at) + queueTimeout - Date.now();
+              const delay = remaining > 0 ? Math.min(remaining, pollInterval) : pollInterval;
+              if (!await waitForPoll(deadline, delay)) break;
             }
             console.log('::warning::Could not resolve the macOS queue state within the monitoring window.');
           }
