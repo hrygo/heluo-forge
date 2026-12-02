@@ -1028,6 +1028,76 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     assert.equal((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.defaultModelId, 'model-b');
   });
 
+  await t.test('preference tickets require the supplied account and gateway binding', async t => {
+    const path = '/api/forge-iam/models/preference';
+    const begin = (expectedBinding) => call(handler, 'POST', path, headers, { defaultModelId: 'model-a', expectedBinding });
+    const getBinding = async () => {
+      const response = await call(handler, 'GET', '/api/forge-iam/view');
+      assert.equal(response.statusCode, 200);
+      const { principal, gatewayCredential } = response.json();
+      assert.equal(gatewayCredential.state, 'configured');
+      return { principal, baseURL: gatewayCredential.baseURL, generation: gatewayCredential.generation };
+    };
+    const grants = createGrantStore(credentials);
+    const { grant } = await grants.read();
+    const baseline = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+    t.after(async () => {
+      await grants.write(grant);
+      seedGateway(credentials, { value: 'synthetic-key-a', issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString() });
+      await credentials.modifyRecord(MODEL_SELECTION_KEY, () => baseline);
+      await getBinding();
+      await runtime.refresh();
+    });
+
+    const openedForA = await getBinding();
+    assert.equal(openedForA.principal, subject);
+
+    await t.test('changing a Key with the same account and address rejects the old generation', async () => {
+      seedGateway(credentials, { value: 'synthetic-rotated-key-a', issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString() });
+      await iam.loadGatewayCredential({ force: true });
+      await runtime.refresh();
+      const rotated = await getBinding();
+      assert.equal(rotated.principal, openedForA.principal);
+      assert.equal(rotated.baseURL, openedForA.baseURL);
+      assert.notEqual(rotated.generation, openedForA.generation);
+      const valid = await begin(rotated);
+      assert.equal(valid.statusCode, 200);
+      const stale = await begin(openedForA);
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+      assert.equal(Object.hasOwn(stale.json(), 'attemptId'), false);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
+      // A rejected request does not displace a ticket the current binding owns.
+      const submitted = await put({ defaultModelId: 'model-a', attemptId: valid.json().attemptId });
+      assert.equal(submitted.statusCode, 200);
+      assert.equal(submitted.json().persisted, true);
+    });
+
+    await t.test('changing accounts rejects a prior view and malformed expectations without writing', async () => {
+      const secondSubject = 'person-b';
+      await grants.write({ ...grant, subject: secondSubject, sessionInstanceId: Buffer.alloc(32, 9).toString('base64url') });
+      seedGateway(credentials, { value: 'synthetic-key-b', issuer, ownerSubject: secondSubject, enteredAt: new Date(now).toISOString() });
+      await createModelSelectionStore(credentials).save({ subject: secondSubject, models: { 'model-b': {} }, defaultModelId: 'model-b' });
+      const current = await getBinding();
+      assert.equal(current.principal, secondSubject);
+      const persistedForB = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+      for (const expectedBinding of [openedForA, { ...current, principal: subject }, { ...current, generation: null },
+        { ...current, baseURL: 'https://old-gateway.corp.example/v1' }]) {
+        const stale = await begin(expectedBinding);
+        assert.equal(stale.statusCode, 409);
+        assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+        assert.equal(Object.hasOwn(stale.json(), 'attemptId'), false);
+      }
+      for (const expectedBinding of [null, [], {}, { ...current, generation: '' }, { ...current, generation: 1 },
+        { ...current, generation: undefined }, { ...current, principal: '' }, { ...current, baseURL: null }]) {
+        const invalid = await begin(expectedBinding);
+        assert.equal(invalid.statusCode, 400);
+        assert.deepEqual(invalid.json(), { error: { code: 'IAM_REQUEST_INVALID' } });
+      }
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), persistedForB);
+    });
+  });
+
   await t.test('the preference endpoint reads the verified durable selection without refreshing', async () => {
     const path = '/api/forge-iam/models/preference';
     const readsBefore = directoryReads;

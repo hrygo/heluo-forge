@@ -11,6 +11,13 @@ const MAX_BODY_BYTES = 8 * 1024;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const isModelPreferenceAttemptId = (value) => typeof value === 'string' && value.length === 73
   && value.slice(36, 37) === '.' && UUID_V4.test(value.slice(0, 36)) && UUID_V4.test(value.slice(37));
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
+
+function isModelPreferenceBinding(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && typeof value.principal === 'string' && value.principal.length > 0 && isNonEmptyString(value.baseURL)
+    && (value.generation === null || isNonEmptyString(value.generation));
+}
 
 function clientView(view) {
   // Promote the Host timing metadata at the browser response boundary.
@@ -551,7 +558,10 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
             return sendJson(res, 200, await service.checkModelPreference(body.attemptId));
           }
           const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
-          if (!checking && isModelId(defaultModelId)) return sendJson(res, 200, service.issueModelPreference(defaultModelId));
+          const expectedBinding = body?.expectedBinding;
+          if (!checking && isModelId(defaultModelId) && (expectedBinding === undefined || isModelPreferenceBinding(expectedBinding))) {
+            return sendJson(res, 200, service.issueModelPreference(defaultModelId, expectedBinding));
+          }
           return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
         } catch (error) {
           return sendJson(res, ERROR_STATUS[error?.code] ?? 500, errorBody(error));
