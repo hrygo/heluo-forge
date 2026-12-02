@@ -86,6 +86,12 @@ function profileDirectory(env) {
   return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
 }
 
+async function prepareCoremail(directory, env, signal) {
+  const installer = await import(pathToFileURL(join(directory, 'installer', 'init-enterprise-plugin.mjs')).href);
+  return installer.preparePackagedCoremail?.({ directory, dshHome: dirname(dirname(profileDirectory(env))), profile: PROFILE,
+    env, node: RUNTIME_NODE, signal });
+}
+
 /**
  * The shell's profile process: this app's binary as Node, running the embedded
  * dsh through the shell's entry. It listens on the shell's own fixed port, so a
@@ -228,6 +234,7 @@ async function main() {
       });
     },
     preflightCoremail: ({ signal }) => runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal }),
+    prepareCoremail: (directory, { signal }) => prepareCoremail(directory, requireResolvedEnv(), signal),
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     trayIcon: TRAY_ICON,

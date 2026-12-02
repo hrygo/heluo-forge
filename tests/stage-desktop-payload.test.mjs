@@ -278,6 +278,10 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   const record = stagePayload(args);
   assert.equal(existsSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json')), true);
   assert.equal(record.assets, ASSETS_DIR);
+
+  writeFileSync(join(assets, 'employee-manifest.json'), JSON.stringify({ coremail: { target: 'macos-arm64' } }));
+  assert.throws(() => stagePayload(args), refused('COREMAIL_TARGET_INVALID'));
+  assert.equal(readFileSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json'), 'utf8'), '{}\n');
 });
 
 test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单', (t) => {

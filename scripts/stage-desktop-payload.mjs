@@ -78,6 +78,27 @@ export function defaultStagingTarget(platform = process.platform, arch = process
   return Object.hasOwn(PREBUILD_RULES, candidate) ? candidate : undefined;
 }
 
+function verifyCoremailTarget(assets, desktopTarget) {
+  const directory = join(assets, 'components', 'coremail');
+  let target;
+  try {
+    const { coremail } = JSON.parse(readFileSync(join(assets, 'employee-manifest.json'), 'utf8'));
+    const entry = lstatSync(directory, { throwIfNoEntry: false });
+    if (entry === undefined && coremail === undefined) return;
+    const path = join(directory, 'manifest.json');
+    if (!entry?.isDirectory() || !lstatSync(path).isFile()) throw new Error('invalid component layout');
+    const component = JSON.parse(readFileSync(path, 'utf8'));
+    if (component.schema !== 'heluo-coremail-component/1' || component.target !== coremail?.target
+        || typeof component.target !== 'string') throw new Error('invalid component identity');
+    target = component.target;
+  } catch {
+    fail('COREMAIL_TARGET_INVALID', 'the employee package has an invalid Coremail component manifest');
+  }
+  const expectedTarget = desktopTarget?.replace(/^mac-/u, 'macos-').replace(/^win-/u, 'windows-');
+  if (target !== expectedTarget) fail('COREMAIL_TARGET_MISMATCH', 'the Coremail component does not match the desktop target');
+  if (!inspectEmployeePackage(assets).ok) fail('COREMAIL_TARGET_INVALID', 'the employee package does not match its checksums');
+}
+
 export class StageError extends Error {
   constructor(code, message) {
     super(message);
@@ -867,6 +888,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
           }
         }
       }
+      verifyCoremailTarget(destination, resolvedTarget);
       assets = ASSETS_DIR;
     }
 

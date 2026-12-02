@@ -3398,11 +3398,23 @@ async function prepareEmployeeCoremail(prepareCoremail, context) {
   return { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
 }
 
+/** The controlled employee package adds this launcher beside the core installer. */
+export function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
+  const launcher = join(directory, 'installer', 'prepare-coremail.mjs');
+  const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
+  const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
+  return new Promise((resolve) => {
+    execFile(node, [launcher, directory, dshHome, profile], { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
+      (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
+        ? { status: 'staged' } : { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' }));
+  });
+}
+
 /**
  * CLI 入口：`--json` 只输出结构化结论，其余情况逐行输出回显；返回进程退出码。
  * 受控组合层可注入 `prepareCoremail({ directory, profile, profileDirectory, artifact })`。
  * 适配器须独立验签并核对实际制品与 profile，再完成离线准备和持久化单独的正式回执后返回
- * `{ status: 'staged' }`。包内启动器默认仅运行预检。正式签名回执需由受控组合层接入。
+ * `{ status: 'staged' }`。受控员工包复用离线准备启动器，使用独立配置的企业信任锚。
  */
 export async function main(argv = [], env = process.env, { prepareCoremail } = {}) {
   const home = homedir();
@@ -3416,11 +3428,14 @@ export async function main(argv = [], env = process.env, { prepareCoremail } = {
       ? `Coremail 运行时预检通过（Node ${runtime.node}，SQLite ${runtime.sqlite}）。`
       : `Coremail 运行时预检失败（${runtime.reason}）。`);
   }
-  if (runtime?.status === 'passed' && install.artifact.identity === 'confirmed' && typeof prepareCoremail === 'function') {
-    const preparation = await prepareEmployeeCoremail(prepareCoremail, {
+  const dshHome = dshHomeOf(env, home);
+  const prepare = prepareCoremail ?? (checked?.directory && existsSync(join(checked.directory, 'installer', 'prepare-coremail.mjs'))
+    ? ({ directory, profile }) => preparePackagedCoremail({ directory, dshHome, profile, env }) : undefined);
+  if (runtime?.status === 'passed' && install.artifact.identity === 'confirmed' && typeof prepare === 'function') {
+    const preparation = await prepareEmployeeCoremail(prepare, {
       directory: checked.directory,
       profile: install.profile,
-      profileDirectory: join(dshHomeOf(env, home), 'profiles', install.profile),
+      profileDirectory: join(dshHome, 'profiles', install.profile),
       artifact: { version: install.entry.version, sha256: install.artifact.sha256 },
     });
     install.coremailPreparation = preparation;
