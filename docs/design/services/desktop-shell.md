@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.4.0 |
+| 版本 | V0.4.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -290,6 +290,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | 契约 | 壳的 profile 名是安装器接受的自定义名；profile 缺失时安装器经壳的入口从 web 模板创建它；壳传的参数即安装器声明的能力、安装器解析的参数（随包 pnpm、profile 所有权、store 声明）；壳声明所有权后，安装器对 store 不一致清空 `node_modules` 并重试，声明了 store 时在首个包操作之前完成 | `node --test tests/desktop-shell-contract.test.mjs` |
 | 状态页原地重试与复制 | 2026-12-02 本机隔离 Electron 44.7.0，macOS 主框架连续两次点击工作台重试，第二次进入合成工作台。浏览器拒绝剪贴板写入时，完整诊断摘要被选中且获得焦点。另在工作台导航早于、晚于状态页完成的两种时序中，真实回环拒绝连接均只触发一次停机，点击重试后在原窗口打开合成工作台 | 此项只验证本地状态页与壳的交互。成品包、实际工作台冷启动和目标平台验收见 [PLAN-033 §7](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#7-phase-3-演进与双端真机验收计划issue-585) |
 | 首装中退出与再次启动 | 2026-12-02 本机 macOS、Electron 44.7.0，两个真实应用进程共用隔离用户目录。合成安装子进程运行时请求退出，窗口显示「配置正在收尾」。超过 5 秒后再次启动，原窗口恢复可见，只有一次安装写入，首启标记在退出前落盘 | 本机使用无托盘关窗逻辑、合成安装器与隔离配置。其他操作系统和成品安装包仍待验证 |
+| macOS 菜单栏图标 | `mac-arm64` 与 `mac-x64` 暂存 16×16 和 32×32 px 切图。Retina 切图尺寸不符时中止暂存并保留已有输出 | `node --test tests/stage-desktop-payload.test.mjs`。2026-12-02 在本机 macOS arm64 以合成载荷构建 `.app`。包内桌面壳在 Electron 44.7.0 与 2× 显示器上创建菜单栏项，加载两档切图，含系统留白宽 32 pt |
 | 端到端 | 三平台安装、首启、托盘与退出 | 未执行（计划 G2、G3、G4） |
 
 ## 11. 打包、升级与回退
@@ -301,6 +302,8 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | productName | `Heluo Forge Enterprise` | 可执行文件、安装目录与 app bundle 名 |
 | 可执行文件名 | `heluo-forge-enterprise` | 可执行文件、deb 包名与 `StartupWMClass` |
 | 显示名 | 小原办公（`displayName`）、XiaoYuan Work（`displayNameEn`） | 窗口与托盘、Windows 安装列表及快捷方式和 Linux desktop entry 使用中文，macOS Finder 按语言显示 |
+
+macOS 包的 `Contents/Resources/brand/` 提供 16×16 px 的 `tray.png`，以及带 `@2x` 后缀的 32×32 px Retina 切图。Electron 从同目录加载两个分辨率，菜单栏图像的逻辑尺寸为 16 pt。Windows 与 Linux 的 `tray.png` 使用 256×256 px 切图。暂存按目标平台选取切图，对照品牌 `manifest.json` 校验字节数和 SHA-256，并检查像素尺寸。
 
 NSIS 安装向导由 electron-builder 读取 `productName`。安装器从旧版安装记录读取既有快捷方式名称，并按当前展示名生成新快捷方式。macOS 打包钩子将基础 `CFBundleDisplayName` 设为实际 .app 基名，并用 `InfoPlist.strings` 为英文、简体和繁体中文环境设置 Finder 显示名。旧身份记录缺少英文字段时沿用该记录的中文显示名。展示兼容与验收按[产品品牌与员工体验规范 §5](../../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)执行。平台实测项见[启动旅程方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)。
 

@@ -21,6 +21,7 @@ import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, su
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -246,6 +247,7 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
       'enterprise-assets/types.d.ts',
       'enterprise-assets/INSTALL.md',
       'brand/tray.png',
+      TRAY_ICON_2X_PARTS.join('/'),
     ]) {
       const inArchive = rel.startsWith('dsh/');
       assert.equal(packed(`/res/${rel}`, file), inArchive && isPackaged(rel), `archive filter parity for ${rel}`);

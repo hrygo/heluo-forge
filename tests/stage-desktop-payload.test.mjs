@@ -14,7 +14,8 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { zipArtifactName } from '../scripts/lib/desktop-directory-zip.mjs';
@@ -103,8 +104,8 @@ function ledger(dsh, { dsh: varied = {} } = {}) {
 }
 
 /** Stage the dsh fixture against a ledger written to disk: the matching row, with any field to vary. */
-function stageWith(root, dsh, { dsh: variedDsh = {} } = {}) {
-  const args = stageArgs(root, dsh);
+function stageWith(root, dsh, { dsh: variedDsh = {}, target } = {}) {
+  const args = { ...stageArgs(root, dsh), target };
   writeFileSync(args.lockPath, `${JSON.stringify(ledger(dsh, { dsh: variedDsh }), null, 2)}\n`);
   return stagePayload(args);
 }
@@ -112,7 +113,7 @@ function stageWith(root, dsh, { dsh: variedDsh = {} } = {}) {
 test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 main.mjs 读取的路径，pnpm 只随内置运行时一份', (t) => {
   const root = temp(t);
   const artifact = fixtureTgz(root);
-  const record = stageWith(root, artifact);
+  const record = stageWith(root, artifact, { target: 'win-x64' });
   const resources = join(root, 'out', 'resources');
   assert.equal(existsSync(join(resources, ...DSH_ENTRY_PARTS)), true, 'dsh entry must sit exactly where main.mjs reads it');
   assert.equal(readFileSync(join(resources, ...DSH_ENTRY_PARTS.slice(0, -2), 'lib', 'bin.js')).toString(), 'void 0;\n', 'artifact bytes unpack verbatim');
@@ -122,6 +123,7 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
     true,
     'tray icon is byte-identical to the brand source',
   );
+  assert.equal(existsSync(join(resources, ...TRAY_ICON_2X_PARTS)), false);
   assert.equal(existsSync(join(resources, ...STATUS_PAGE_PARTS)), true, 'the setup page must sit beside the tray icon');
   assert.equal(
     readFileSync(join(resources, ...STATUS_PAGE_PARTS)).equals(readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/status.html'))),
@@ -135,6 +137,41 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
   assert.equal(existsSync(join(resources, 'pnpm')), false, 'no pnpm of its own is staged here');
   assert.equal(record.pnpm, undefined);
   assert.equal(record.layout.pnpmEntry, undefined);
+});
+
+for (const target of ['mac-arm64', 'mac-x64']) {
+  test(`macOS 菜单栏图标保持 16pt，含 Retina 切图（${target}）`, (t) => {
+    const root = temp(t);
+    const artifact = fixtureTgz(root);
+    stageWith(root, artifact, { target });
+    const resources = join(root, 'out', 'resources');
+    for (const [parts, size] of [[TRAY_ICON_PARTS, 16], [TRAY_ICON_2X_PARTS, 32]]) {
+      const bytes = readFileSync(join(resources, ...parts));
+      assert.deepEqual(pngSize(bytes), { width: size, height: size });
+      assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, `sizes/app-icon-${size}.png`)));
+    }
+  });
+}
+
+test('macOS 菜单栏 Retina 切图尺寸错误时，保留上次暂存结果', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const brandDir = join(root, 'brand');
+  mkdirSync(join(brandDir, 'sizes'), { recursive: true });
+  const assets = [16, 32, 256].map((size) => {
+    const path = `sizes/app-icon-${size}.png`;
+    const bytes = readFileSync(join(BRAND_DIR, size === 32 ? 'sizes/app-icon-256.png' : path));
+    writeFileSync(join(brandDir, path), bytes);
+    return { path, bytes: bytes.length, sha256: sha256(bytes) };
+  });
+  writeFileSync(join(brandDir, 'manifest.json'), JSON.stringify({ assets }));
+  const args = { ...stageArgs(root, artifact), target: 'mac-arm64', brandDir };
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  mkdirSync(args.output);
+  const previous = join(args.output, 'previous.txt');
+  writeFileSync(previous, 'previous staging output');
+  assert.throws(() => stagePayload(args), refused('BRAND_TRAY_SIZE_MISMATCH'));
+  assert.equal(readFileSync(previous, 'utf8'), 'previous staging output');
 });
 
 test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
