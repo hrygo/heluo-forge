@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 
 // Mount several registered slots in the same module factory, as one browser
 // page does. Each component has its own hook cells and cleanup lifecycle.
-export async function mountPage(fetch, { eventSource, now = Date.now(), navigator, trackEffectDeps = false } = {}) {
+export async function mountPage(fetch, { eventSource, now = Date.now(), navigator, trackEffectDeps = false, services } = {}) {
   const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
   const components = new Map();
   const instances = new Map();
@@ -46,6 +46,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
       return instance.cells[index];
     },
     useCallback(fn) { current.cursor++; return fn; },
+    useSyncExternalStore(_subscribe, getSnapshot) { current.cursor++; return getSnapshot(); },
     useEffect(fn, deps) {
       const instance = current;
       const index = instance.cursor++;
@@ -64,9 +65,9 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
   const window = Object.assign(new EventTarget(), {
     __ModuleLoader__: { load(definition) {
       const plugin = definition.factory((name) => { assert.equal(name, 'react'); return React; });
-      plugin.apply({ slots: {
+      plugin.apply({ get: (name) => services?.[name], slots: {
         inject(_name, register) { register(); },
-        register(options, component) { components.set(options.id, component); },
+        register(options, component) { components.set(options.id, { options, component }); },
       } });
     } },
     localStorage, EventSource: eventSource, AbortSignal: globalThis.AbortSignal,
@@ -111,9 +112,11 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
   };
   const mount = (id, props = {}) => {
     assert.ok(!instances.has(id));
-    const component = components.get(id);
-    assert.ok(component, `unknown component: ${id}`);
-    const instance = { component, props, cells: [], effects: [], cleanups: [], cursor: 0, closed: false, lateUpdates: 0 };
+    const entry = components.get(id);
+    assert.ok(entry, `unknown component: ${id}`);
+    const injected = services && entry.options.inject?.(props.sessionId);
+    const instance = { component: entry.component, props: { ...props, ...injected },
+      cells: [], effects: [], cleanups: [], cursor: 0, closed: false, lateUpdates: 0 };
     instances.set(id, instance);
     render(id);
     if (!trackEffectDeps) flushEffects(instance);
