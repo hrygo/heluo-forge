@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { findLaunchUrl } from '../../services/forge-desktop/src/launch-url.mjs';
+import { APP_ARCHIVE_PARTS, PRIMARY_RUNTIME_DIR, PRIMARY_RUNTIME_VARIABLE } from '../../services/forge-desktop/src/layout.mjs';
 import { INSTANCE_HEADER, requestService } from './fixtures/coremail-s0/shared-service.mjs';
 
 const fixture = new URL('./fixtures/coremail-s0/', import.meta.url);
@@ -19,7 +20,23 @@ const dshVersion = pin('.dsh-version');
 const profiles = ['web', 'heluo-desktop'];
 const exec = promisify(execFile);
 
+function launcherFor(command, desktop) {
+  if (!desktop) return { command, prefix: [], env: {} };
+  const resources = process.platform === 'darwin'
+    ? resolve(dirname(command), '..', 'Resources')
+    : join(dirname(command), 'resources');
+  const archive = join(resources, ...APP_ARCHIVE_PARTS);
+  assert.ok(existsSync(archive), 'the packaged application is missing app.asar');
+  return {
+    command,
+    prefix: [join(archive, 'src', 'embedded-cli.mjs')],
+    env: { ELECTRON_RUN_AS_NODE: '1', [PRIMARY_RUNTIME_VARIABLE]: join(resources, PRIMARY_RUNTIME_DIR) },
+  };
+}
+
 function environment(home) {
+  const temp = join(home, 'temp');
+  mkdirSync(temp, { recursive: true });
   return {
     PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter),
     HOME: home,
@@ -33,6 +50,9 @@ function environment(home) {
     XDG_STATE_HOME: join(home, 'state'),
     DSH_TELEMETRY_MODE: 'DISABLED',
     DSH_PERMISSION_MODE: 'workspace-write',
+    TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp,
     SystemRoot: process.env.SystemRoot,
   };
 }
@@ -77,7 +97,8 @@ async function stopChild(child, exited) {
 async function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) {
   const driver = fileURLToPath(new URL('browser.py', fixture));
   const flags = verifySurvivor ? ['--peer-withdrawal'] : [];
-  const browserResult = exec('python3', [driver, chromium, phaseDir, ...flags], {
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const browserResult = exec(python, [driver, chromium, phaseDir, ...flags], {
     env, signal, timeout: 38_000, windowsHide: true,
   });
   browserResult.child.stdin.on('error', () => {}); // The driver may exit before it reads the address.
@@ -105,7 +126,9 @@ function initializeProfile(launcher, home, profile, chromium, { runtimeHome = ho
     FORGE_COREMAIL_S0_BROWSER_PHASES: phaseDir,
   };
   const profileArgs = ['--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web'])];
-  const setup = spawnSync(launcher, [...profileArgs, '--dump-config'], { cwd, env, stdio: 'ignore', timeout: 15_000 });
+  const setup = spawnSync(launcher.command, [...launcher.prefix, ...profileArgs, '--dump-config'], {
+    cwd, env: { ...env, ...launcher.env }, stdio: 'ignore', timeout: 15_000,
+  });
   assert.equal(setup.status, 0, `could not initialize ${profile}`);
   const root = join(env.DSH_HOME, 'profiles', profile);
   return { home, cwd, env, profile, root, resultFile, disabledMarker, phaseDir, shared };
@@ -123,9 +146,10 @@ async function probeProfile(launcher, setup, chromium, signal) {
   writeFileSync(overlay, '- insert:\n    - id: forge-coremail-s0-observer\n' +
     `      name: ${JSON.stringify(new URL('observer.mjs', fixture).href)}\n`);
   const before = profileFiles(root);
-  const daemon = spawn(launcher, ['--profile', profile, '--patch', overlay, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  const profileArgs = ['--profile', profile, '--patch', overlay, '--host', '127.0.0.1', '--port', '0', '--no-open'];
+  const daemon = spawn(launcher.command, [...launcher.prefix, ...profileArgs], {
     cwd,
-    env: { ...env, FORGE_COREMAIL_S0_SHARED: shared === undefined ? undefined : JSON.stringify(shared) },
+    env: { ...env, ...launcher.env, FORGE_COREMAIL_S0_SHARED: shared === undefined ? undefined : JSON.stringify(shared) },
     stdio: ['ignore', chromium === undefined ? 'ignore' : 'pipe', 'ignore'],
   });
   const exited = observeExit(daemon);
@@ -169,7 +193,10 @@ async function probeProfile(launcher, setup, chromium, signal) {
 }
 
 async function probeSharedProfiles(launcher, temp, chromium) {
-  const service = fork(new URL('shared-service.mjs', fixture), [], { env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const service = fork(new URL('shared-service.mjs', fixture), [], {
+    env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
   const exited = observeExit(service);
   const controller = new AbortController();
   const { signal } = controller;
@@ -238,30 +265,33 @@ async function probeSharedProfiles(launcher, temp, chromium) {
 async function main() {
   assert.equal(process.version, nodeVersion);
   const { values, positionals } = parseArgs({
-    options: { chromium: { type: 'string' }, shared: { type: 'boolean' } }, allowPositionals: true,
+    options: { chromium: { type: 'string' }, desktop: { type: 'boolean' }, shared: { type: 'boolean' } }, allowPositionals: true,
   });
-  assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh> [--chromium <path>] [--shared]');
-  const dsh = resolve(positionals[0]);
+  assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared]');
+  const launcher = launcherFor(resolve(positionals[0]), values.desktop);
   const chromium = values.chromium === undefined ? undefined : resolve(values.chromium);
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
   try {
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
     // The first launch from a freshly mounted disk image can take more than 10 seconds.
-    const version = spawnSync(dsh, ['--version'], { env: environment(versionHome), encoding: 'utf8', timeout: 30_000 });
+    const version = spawnSync(launcher.command, [...launcher.prefix, '--version'], {
+      env: { ...environment(versionHome), ...launcher.env }, encoding: 'utf8', timeout: 30_000,
+    });
     assert.equal(version.status, 0, 'unable to query the DSH version');
     assert.equal(version.stdout.trim(), dshVersion, 'DSH differs from the repository pin');
     const evidence = [];
     if (values.shared) {
-      evidence.push(...await probeSharedProfiles(dsh, temp, chromium));
+      evidence.push(...await probeSharedProfiles(launcher, temp, chromium));
     } else {
       for (const profile of profiles) {
-        const setup = initializeProfile(dsh, join(temp, profile), profile, chromium);
-        evidence.push(await probeProfile(dsh, setup, chromium));
+        const setup = initializeProfile(launcher, join(temp, profile), profile, chromium);
+        evidence.push(await probeProfile(launcher, setup, chromium));
       }
     }
     const shared = values.shared ? { sameServiceProcess: true, withdrawnHolderStatus: 403, serviceExitedAfterFinalRelease: true } : undefined;
-    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', dsh: dshVersion, node: nodeVersion, shared, evidence }, null, 2));
+    const launchMode = values.desktop ? 'desktop' : 'command';
+    console.log(JSON.stringify({ schema: 'heluo-coremail-s0/1', launchMode, dsh: dshVersion, node: nodeVersion, shared, evidence }, null, 2));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
