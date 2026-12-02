@@ -14,10 +14,16 @@
     --muted: #48607E;
     --subtle: #64748B;
     --accent: #2563EB;
+    --accent-hover: #1D4ED8;
     --navy: #003584;
+    --cyan: #00D2FE;
+    --done-border: #1D4ED8;
+    --done-bg: #EFF6FF;
     --pill-bg: #EFF5FB;
     --pill-border: #C0D6EC;
     --eye: #F4F8FC;
+    --btn-secondary-bg: #F8FAFC;
+    --btn-secondary-hover: #EEF4FA;
     --shadow: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
   }
   @media (prefers-color-scheme: dark) {
@@ -29,10 +35,16 @@
       --muted: #94A3B8;
       --subtle: #64748B;
       --accent: #3B82F6;
+      --accent-hover: #2563EB;
       --navy: #00D2FE;
+      --cyan: #38BDF8;
+      --done-border: rgba(56, 189, 248, 0.55);
+      --done-bg: rgba(37, 99, 235, 0.16);
       --pill-bg: rgba(37, 99, 235, 0.14);
       --pill-border: rgba(56, 189, 248, 0.28);
       --eye: #090E1A;
+      --btn-secondary-bg: rgba(30, 41, 59, 0.72);
+      --btn-secondary-hover: rgba(51, 65, 85, 0.85);
       --shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.55);
     }
   }
@@ -65,6 +77,19 @@
   }
   h1 { margin-top: 26px; font-size: 20px; font-weight: 600; color: var(--ink); }
   p { margin-top: 10px; color: var(--muted); }
+  .shimmer-track {
+    position: relative; margin: 24px auto 0; max-width: 280px; height: 2px;
+    border-radius: 999px; background: var(--card-border); overflow: hidden;
+  }
+  .shimmer-bar {
+    position: absolute; inset: 0 auto 0 0; width: 42%; border-radius: 999px;
+    background: linear-gradient(90deg, transparent, var(--accent), var(--cyan), transparent);
+    animation: heluoShimmer 1.5s ease-in-out infinite;
+  }
+  @keyframes heluoShimmer {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(340%); }
+  }
   .progress {
     margin: 24px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
     max-width: 480px; text-align: center;
@@ -72,10 +97,14 @@
   .progress-step {
     padding: 10px 8px; border-radius: 10px; border: 1px solid var(--card-border);
     background: var(--bg); font-size: 12px; color: var(--muted);
-    transition: border-color 0.2s, background-color 0.2s;
+    transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+  }
+  .progress-step.is-done {
+    border-color: var(--done-border); background: var(--done-bg); color: var(--ink);
   }
   .progress-step.is-active {
     border-color: var(--accent); background: var(--pill-bg); color: var(--ink); font-weight: 600;
+    box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.12);
   }
   .progress-step.is-active strong { animation: heluoPulse 1.8s ease-in-out infinite; }
   @keyframes heluoPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
@@ -103,6 +132,27 @@
   .fact dt { display: inline; margin-right: 8px; font-weight: 600; color: var(--subtle); }
   .fact dd { display: inline; word-break: break-word; }
   .fact dd.path { font: 12px/1.65 ui-monospace, monospace; word-break: break-all; }
+  .actions {
+    margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
+    justify-content: center; gap: 10px;
+  }
+  .actions[hidden] { display: none; }
+  .btn {
+    appearance: none; border: 1px solid transparent; border-radius: 10px;
+    padding: 9px 18px; font: 600 13.5px/1.4 inherit; cursor: pointer;
+    transition: background-color 0.16s, border-color 0.16s, opacity 0.16s;
+  }
+  .btn-primary {
+    background: var(--accent); color: #FFFFFF;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-secondary {
+    background: var(--btn-secondary-bg); color: var(--ink); border-color: var(--card-border);
+  }
+  .btn-secondary:hover { background: var(--btn-secondary-hover); }
+  .copy-feedback {
+    margin-top: 10px; font-size: 12px; color: var(--subtle); min-height: 18px;
+  }
   footer { margin-top: 28px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
 </style>
 </head>
@@ -129,39 +179,73 @@
     </div>
     <h1 id="title">正在为你准备河洛工作台</h1>
     <p id="detail">正在同步企业能力与安全环境，片刻即好。</p>
+    <div class="shimmer-track" id="shimmer" role="progressbar" aria-label="正在启动河洛工作台" hidden>
+      <div class="shimmer-bar"></div>
+    </div>
     <div class="progress" id="progress">
-      <div class="progress-step is-active" data-step="1"><strong>01</strong>准备本地环境</div>
-      <div class="progress-step" data-step="2"><strong>02</strong>装配企业能力</div>
-      <div class="progress-step" data-step="3"><strong>03</strong>启动河洛工作台</div>
+      <div class="progress-step is-active" data-step="1" data-num="01"><strong>01</strong>准备本地环境</div>
+      <div class="progress-step" data-step="2" data-num="02"><strong>02</strong>装配企业能力</div>
+      <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动河洛工作台</div>
     </div>
     <span class="code" id="code" hidden></span>
     <ol class="steps" id="steps" hidden>
-      <li>确认本机已接入<b>企业网络</b>（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
-      <li>点击屏幕右上角托盘图标，选择<b>「重试企业配置」</b></li>
-      <li>仍然失败时，联系管理员并提供上方错误码与日志文件</li>
+      <li id="step-network">确认本机已接入企业网络（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
+      <li id="step-tray">点击下方重试按钮，或在系统托盘中的河洛图标菜单选择重试</li>
+      <li id="step-support">仍然失败时，可点击「复制诊断信息」并将错误码与日志文件提供给管理员</li>
     </ol>
     <dl class="facts" id="facts" hidden>
       <div class="fact" id="reason-fact" hidden><dt>原因</dt><dd id="reason"></dd></div>
       <div class="fact" id="remedy-fact" hidden><dt>处理</dt><dd id="remedy"></dd></div>
       <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
     </dl>
+    <div class="actions" id="actions" hidden>
+      <button id="retry-btn" class="btn btn-primary" type="button">重新检查并启动</button>
+      <button id="copy-diag-btn" class="btn btn-secondary" type="button">复制诊断信息</button>
+    </div>
+    <p class="copy-feedback" id="copy-feedback" hidden></p>
   </div>
   <footer>河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
 </main>
 <script>
   const query = new URLSearchParams(location.search);
   const state = query.get('state') ?? 'initializing';
-  const activeStep = query.get('step');
-  if (activeStep) {
-    for (const el of document.querySelectorAll('.progress-step')) {
-      el.classList.toggle('is-active', el.dataset.step === activeStep);
-    }
-  }
+  const platform = query.get('platform') ?? '';
   const title = document.getElementById('title');
   const detail = document.getElementById('detail');
+  const shimmer = document.getElementById('shimmer');
   const progress = document.getElementById('progress');
   const steps = document.getElementById('steps');
+  const stepTray = document.getElementById('step-tray');
   const codeBox = document.getElementById('code');
+  const actions = document.getElementById('actions');
+  const retryBtn = document.getElementById('retry-btn');
+  const copyDiagBtn = document.getElementById('copy-diag-btn');
+  const copyFeedback = document.getElementById('copy-feedback');
+
+  function applyStep(stepValue) {
+    const current = Number(stepValue);
+    if (!Number.isFinite(current) || current < 1) return;
+    for (const el of document.querySelectorAll('.progress-step')) {
+      const idx = Number(el.dataset.step);
+      const isDone = idx < current;
+      const isActive = idx === current;
+      el.classList.toggle('is-done', isDone);
+      el.classList.toggle('is-active', isActive);
+      const badge = el.querySelector('strong');
+      if (badge) badge.textContent = isDone ? '✓' : (el.dataset.num ?? String(idx));
+    }
+  }
+  window.__heluoSetStep = applyStep;
+
+  const activeStep = query.get('step');
+  if (activeStep) applyStep(activeStep);
+
+  function trayLocationHint(p) {
+    if (p === 'darwin') return '点击下方按钮直接重试，或点击屏幕右上角菜单栏中的河洛图标选择重试';
+    if (p === 'win32') return '点击下方按钮直接重试，或点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的河洛图标选择重试';
+    return '点击下方按钮直接重试，或点击系统托盘中的河洛图标选择重试';
+  }
+
   // One line of the account: shown only when the shell sent it, and only ever as text.
   function fact(factId, textId, text) {
     if (!text) return;
@@ -169,20 +253,91 @@
     document.getElementById(factId).hidden = false;
     document.getElementById('facts').hidden = false;
   }
-  if (state === 'failed') {
+
+  function triggerShellSignal(targetHash) {
+    location.hash = targetHash;
+    try {
+      history.replaceState(null, '', location.pathname + location.search);
+    } catch {
+      // Ignore if history replacement is unavailable.
+    }
+  }
+
+  if (state === 'starting') {
     progress.hidden = true;
+    shimmer.hidden = false;
+    title.textContent = '正在启动河洛工作台';
+    detail.textContent = '正在进入安全工作空间，片刻即好。';
+  } else if (state === 'failed') {
+    progress.hidden = true;
+    shimmer.hidden = true;
     title.textContent = '工作台环境暂未就绪';
-    detail.textContent = '请先按下方步骤排查，再从托盘重试即可续跑，已完成步骤不会重复。';
+    detail.textContent = '请先按下方步骤排查，排查后可直接点击按钮重试，已完成步骤不会重复。';
+    stepTray.textContent = trayLocationHint(platform);
     steps.hidden = false;
-    const code = query.get('code');
-    const installer = query.get('installer');
+
+    const code = query.get('code') ?? '';
+    const installer = query.get('installer') ?? '';
+    const reason = query.get('reason') ?? '';
+    const remedy = query.get('remedy') ?? '';
+    const logPath = query.get('log') ?? '';
+    const action = query.get('action') ?? '';
+    const retryable = query.get('retryable') ?? '';
+
     if (code) {
       codeBox.textContent = '错误码 ' + code + (installer ? '（安装器 ' + installer + '）' : '');
       codeBox.hidden = false;
     }
-    fact('reason-fact', 'reason', query.get('reason'));
-    fact('remedy-fact', 'remedy', query.get('remedy'));
-    fact('log-fact', 'log', query.get('log'));
+    fact('reason-fact', 'reason', reason);
+    fact('remedy-fact', 'remedy', remedy);
+    fact('log-fact', 'log', logPath);
+
+    let targetHash = '#heluo-retry';
+    if (action === 'apply-update') {
+      retryBtn.textContent = '安装更新并重启';
+      targetHash = '#heluo-apply-update';
+    } else if (action === 'retry-update') {
+      retryBtn.textContent = '重试下载更新';
+      targetHash = '#heluo-retry';
+    } else {
+      retryBtn.textContent = '重新检查并启动';
+      targetHash = '#heluo-retry';
+    }
+
+    if (retryable === '0') {
+      retryBtn.hidden = true;
+    } else {
+      retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
+    }
+
+    let resetTimer = null;
+    copyDiagBtn.addEventListener('click', async () => {
+      const lines = [];
+      if (code) lines.push('错误码：' + code + (installer ? '（安装器 ' + installer + '）' : ''));
+      if (reason) lines.push('原因：' + reason);
+      if (remedy) lines.push('处理：' + remedy);
+      if (logPath) lines.push('日志：' + logPath);
+      if (platform) lines.push('平台：' + platform);
+      const payload = lines.join('\n') || '河洛工作台诊断信息';
+      try {
+        if (!window.navigator || !window.navigator.clipboard || typeof window.navigator.clipboard.writeText !== 'function') {
+          throw new Error('clipboard unavailable');
+        }
+        await window.navigator.clipboard.writeText(payload);
+        copyDiagBtn.textContent = '已复制 ✓';
+        copyFeedback.hidden = true;
+      } catch {
+        copyDiagBtn.textContent = '复制诊断信息';
+        copyFeedback.textContent = '复制失败，请手动复制上方日志路径';
+        copyFeedback.hidden = false;
+      }
+      if (resetTimer !== null) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        copyDiagBtn.textContent = '复制诊断信息';
+      }, 2000);
+    });
+
+    actions.hidden = false;
   }
 </script>
 </body>

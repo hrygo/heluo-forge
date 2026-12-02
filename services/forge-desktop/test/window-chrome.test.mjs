@@ -1,6 +1,7 @@
 /**
  * Tests of the shell's window chrome: native overlay controls on macOS and
- * Windows, full-window content bounds, and injected drag/clearance CSS.
+ * Windows, theme-matched backgroundColor & minimum dimensions on all platforms,
+ * full-window content bounds, and injected drag/clearance CSS.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,23 +12,36 @@ import { fileURLToPath } from 'node:url';
 import {
   chromeInjectionCss,
   contentBounds,
+  DARK_BACKGROUND,
+  DARK_SYMBOL_COLOR,
+  LIGHT_BACKGROUND,
+  LIGHT_SYMBOL_COLOR,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
   OVERLAY_HEIGHT,
+  themeBackgroundColor,
   titleBarOverlayOptions,
   windowChrome,
 } from '../src/window-chrome.mjs';
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('macOS and Windows integrate native overlay controls directly over content; other platforms keep system frame', () => {
+test('macOS and Windows integrate native overlay controls directly over content; all platforms receive theme background and minimum size', () => {
   const mac = windowChrome({ platform: 'darwin' });
   assert.equal(mac.frameless, true);
   assert.equal(mac.barHeight, 0);
   assert.equal(mac.controls, 'traffic-lights');
   assert.equal(mac.hideSystemButtons, false);
   assert.deepEqual(mac.window, {
+    backgroundColor: LIGHT_BACKGROUND,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 14, y: 14 },
   });
+
+  const macDark = windowChrome({ platform: 'darwin', dark: true });
+  assert.equal(macDark.window.backgroundColor, DARK_BACKGROUND);
 
   const winLight = windowChrome({ platform: 'win32', dark: false });
   assert.equal(winLight.frameless, true);
@@ -35,14 +49,18 @@ test('macOS and Windows integrate native overlay controls directly over content;
   assert.equal(winLight.controls, 'caption');
   assert.equal(winLight.hideSystemButtons, false);
   assert.deepEqual(winLight.window, {
+    backgroundColor: LIGHT_BACKGROUND,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: '#1a1a1a', height: OVERLAY_HEIGHT },
+    titleBarOverlay: { color: '#00000000', symbolColor: LIGHT_SYMBOL_COLOR, height: OVERLAY_HEIGHT },
   });
 
   const winDark = windowChrome({ platform: 'win32', dark: true });
+  assert.equal(winDark.window.backgroundColor, DARK_BACKGROUND);
   assert.deepEqual(winDark.window.titleBarOverlay, {
     color: '#00000000',
-    symbolColor: '#f2f2f2',
+    symbolColor: DARK_SYMBOL_COLOR,
     height: OVERLAY_HEIGHT,
   });
 
@@ -52,20 +70,27 @@ test('macOS and Windows integrate native overlay controls directly over content;
       barHeight: 0,
       controls: null,
       hideSystemButtons: false,
-      window: {},
+      window: {
+        backgroundColor: LIGHT_BACKGROUND,
+        minWidth: MIN_WINDOW_WIDTH,
+        minHeight: MIN_WINDOW_HEIGHT,
+      },
     });
+    assert.equal(windowChrome({ platform, dark: true }).window.backgroundColor, DARK_BACKGROUND);
   }
 });
 
-test('titleBarOverlayOptions switches symbolColor with theme while keeping transparent background', () => {
+test('themeBackgroundColor and titleBarOverlayOptions switch with theme using Heluo precision palette', () => {
+  assert.equal(themeBackgroundColor({ dark: false }), '#F4F8FC');
+  assert.equal(themeBackgroundColor({ dark: true }), '#090E1A');
   assert.deepEqual(titleBarOverlayOptions({ dark: false }), {
     color: '#00000000',
-    symbolColor: '#1a1a1a',
+    symbolColor: '#0E2A52',
     height: OVERLAY_HEIGHT,
   });
   assert.deepEqual(titleBarOverlayOptions({ dark: true }), {
     color: '#00000000',
-    symbolColor: '#f2f2f2',
+    symbolColor: '#F1F5F9',
     height: OVERLAY_HEIGHT,
   });
 });
@@ -90,8 +115,12 @@ test('chromeInjectionCss sets drag region on headers, no-drag on interactive con
   assert.match(winCss, /env\(titlebar-area-width/u);
 });
 
-test('status.html includes an integrated top drag region', () => {
+test('status.html includes an integrated top drag region, shimmer progressbar, and in-page self-heal controls', () => {
   const statusHtml = readFileSync(join(PKG_ROOT, 'resources', 'status.html'), 'utf8');
   assert.match(statusHtml, /-webkit-app-region:\s*drag/u);
   assert.match(statusHtml, /class="drag-region"/u);
+  assert.match(statusHtml, /role="progressbar"/u);
+  assert.match(statusHtml, /id="retry-btn"/u);
+  assert.match(statusHtml, /id="copy-diag-btn"/u);
+  assert.match(statusHtml, /window\.__heluoSetStep/u);
 });
