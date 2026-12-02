@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -111,7 +110,7 @@ async function waitForValue(read, label, timeout = 15_000) {
 }
 
 test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', {
-  skip: !['darwin', 'linux'].includes(process.platform) || skip,
+  skip: !['darwin', 'linux'].includes(process.platform) || skip || (dsh !== 'dsh' && spawnSync('dsh', ['--version']).status !== 0),
   timeout: 60_000,
 }, async (t) => {
   const work = temp(t, 'forge-employee-web-rehearsal-');
@@ -145,13 +144,7 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
     copyFileSync(tarball, privateTarball);
     const installer = readBundleEntries(tarball, { withContent: true }).find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_INSTALLER);
     const dshHome = join(home, 'dsh');
-    const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP'].flatMap((key) =>
-      process.env[key] === undefined ? [] : [[key, process.env[key]]]));
-    Object.assign(env, { HOME: home, USERPROFILE: home, DSH_HOME: dshHome, DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true',
-      XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_CONFIG_HOME: join(home, 'config'),
-      PNPM_CONFIG_STORE_DIR: join(home, 'pnpm-store'), PNPM_CONFIG_CACHE_DIR: join(home, 'pnpm-cache'),
-      PNPM_CONFIG_VIRTUAL_STORE_TYPE: 'project', TMPDIR: join(home, 'tmp') });
-    const options = { cwd: work, env };
+    const options = { cwd: work, env: { PATH: process.env.PATH, DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true' } };
     assert.ok(installer, 'the single TGZ must carry its guarded install entry');
     execFileSync(process.execPath, ['--input-type=module', '-', 'install', home, privateTarball], {
       ...options, input: installer.content, timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'],
@@ -160,20 +153,16 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
     const store = recordedStoreDirectory(profile);
     assert.ok(store?.startsWith(`${realpathSync(join(home, 'pnpm-store'))}${sep}`), 'pnpm used the protected content store');
 
-    const reservation = createServer().listen(0, '127.0.0.1');
-    await once(reservation, 'listening');
-    const { port } = reservation.address();
-    await new Promise((resolve) => reservation.close(resolve));
-    const origin = `http://127.0.0.1:${port}`;
-    child = spawn(dsh, ['--profile', 'web', '--host', '127.0.0.1', '--port', String(port), '--no-open'],
-      { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn(process.execPath, ['--input-type=module', '-', 'web', home],
+      { ...options, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdin.end(installer.content);
     let output = '';
     for (const stream of [child.stdout, child.stderr]) {
       stream.on('data', (data) => { output = (output + data).slice(-32_000); });
     }
-    const [, session] = await waitForValue(() => {
+    const [, origin, session] = await waitForValue(() => {
       assert.equal(child.exitCode, null, 'DSH web profile exited before boot');
-      return output.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=([a-zA-Z0-9_%-]+)/u);
+      return output.match(/(http:\/\/127\.0\.0\.1:\d+)\/\?token=([a-zA-Z0-9_%-]+)/u);
     }, 'DSH web did not start');
     const launch = await fetch(`${origin}/?token=${session}`, { redirect: 'manual', signal: AbortSignal.timeout(4_000) });
     const headers = { Authorization: `Bearer ${session}`, Cookie: launch.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ') };
@@ -204,13 +193,14 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
     }, 'DSH did not commit the first scheduled renewal');
     assert.ok(mock.counts.refresh > 0);
     assert.equal((await api('session')).signedIn, true);
+    assert.equal(recordedStoreDirectory(profile), store);
     assert.equal(log.includes(secret) || output.includes(secret), false);
   } finally {
     if (child && child.exitCode === null && child.signalCode === null) {
       const closed = once(child, 'exit');
-      child.kill('SIGTERM');
+      process.kill(-child.pid, 'SIGTERM');
       if (!(await Promise.race([closed.then(() => true), delay(2_000, false)]))) {
-        child.kill('SIGKILL');
+        process.kill(-child.pid, 'SIGKILL');
         await closed;
       }
     }

@@ -215,13 +215,20 @@ export function validateConfig(input) {
     const allowInsecureHttp = value.allowInsecureClientAuthHttp === true;
     const issuer = parseBootstrapUrl(binding?.issuer, allowInsecureHttp);
     const tokenEndpoint = parseBootstrapUrl(binding?.tokenEndpoint, allowInsecureHttp);
-    if (mode !== 'confidential' || !isPlainObject(binding) || Object.keys(binding).length !== 2
+    const pinsRevocation = isPlainObject(binding) && Object.hasOwn(binding, 'revocationEndpoint');
+    const revocationEndpoint = pinsRevocation ? parseBootstrapUrl(binding.revocationEndpoint, allowInsecureHttp) : undefined;
+    if (mode !== 'confidential' || !isPlainObject(binding) || Object.keys(binding).length !== (pinsRevocation ? 3 : 2)
       || !Object.hasOwn(binding, 'issuer') || !Object.hasOwn(binding, 'tokenEndpoint') || !issuer || !tokenEndpoint
+      || (pinsRevocation && !revocationEndpoint)
       || (value.issuer && value.issuer !== binding.issuer)
       || (value.tokenEndpoint && parseHttpUrl(value.tokenEndpoint)?.href !== tokenEndpoint.href)) {
-      issues.push(issue('clientSecretBootstrap', 'clientSecretBootstrap requires a matching confidential issuer and token endpoint'));
+      issues.push(issue('clientSecretBootstrap', 'clientSecretBootstrap requires a matching confidential issuer and approved endpoints'));
     } else {
-      value.clientSecretBootstrap = Object.freeze({ issuer: binding.issuer, tokenEndpoint: tokenEndpoint.href });
+      value.clientSecretBootstrap = Object.freeze({
+        issuer: binding.issuer,
+        tokenEndpoint: tokenEndpoint.href,
+        ...(revocationEndpoint ? { revocationEndpoint: revocationEndpoint.href } : {}),
+      });
     }
   }
 

@@ -46,6 +46,7 @@ test('guarded install and Web startup select the same private home and package-m
   runPrivateEnterpriseTgz(['web', home], { env, run });
   assert.deepEqual(commands, [
     ['--version'], ['--profile', 'web', '--dump-config'],
-    ['plugin', '--profile', 'web', 'add', archive], ['--version'], ['--profile', 'web', 'web'],
+    ['plugin', '--profile', 'web', 'add', archive], ['--version'],
+    ['--profile', 'web', '--host', '127.0.0.1', '--port', '0', '--no-open'],
   ]);
 });

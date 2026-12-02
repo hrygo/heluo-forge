@@ -17,18 +17,32 @@ const calls = [
     token: 'synthetic-refresh', clientId, fetchImpl, clientAuthentication })],
 ];
 
-test('packaged client authentication dispatches only to the pinned token and explicit revocation endpoints', async () => {
+test('changing the runtime revocation address alone cannot authorize packaged credentials', async () => {
+  const fixture = createClientSecretFixture({}, { clientId });
+  const target = `${fixture.binding.issuer}/runtime-revoke`;
+  const operation = await prepareClientAuthentication({
+    ...fixture.config, revocationMode: 'rfc7009', revocationEndpoint: target,
+    clientSecretBootstrap: { issuer: fixture.binding.issuer, tokenEndpoint: endpoint },
+  }, fixture.options);
+  let requests = 0;
+  const fetch = async () => { requests++; return new Response(null, { status: 200 }); };
+  await assert.rejects(calls[2][1](fetch, operation, target), { code: 'IAM_CLIENT_AUTH_CONTEXT_INVALID' });
+  assert.equal(requests, 0);
+});
+
+test('packaged client authentication dispatches only to the pinned token and revocation endpoints', async () => {
   const fixture = createClientSecretFixture({}, { clientId });
   const configuredRevocation = `${fixture.binding.issuer}/revoke`;
   const operation = await prepareClientAuthentication({
-    ...fixture.config, revocationMode: 'rfc7009', revocationEndpoint: configuredRevocation,
-    clientSecretBootstrap: { issuer: fixture.binding.issuer, tokenEndpoint: endpoint },
+    ...fixture.config, revocationMode: 'rfc7009', revocationEndpoint: `${fixture.binding.issuer}/runtime-revoke`,
+    clientSecretBootstrap: { issuer: fixture.binding.issuer, tokenEndpoint: endpoint, revocationEndpoint: configuredRevocation },
   }, fixture.options);
   const requests = [];
   const fetch = async (url) => { requests.push(url); return new Response(null, { status: 200 }); };
   for (const [, invoke] of calls) {
     await assert.rejects(invoke(fetch, operation, `${fixture.binding.issuer}/unapproved`), { code: 'IAM_CLIENT_AUTH_CONTEXT_INVALID' });
   }
+  await assert.rejects(calls[2][1](fetch, operation, `${fixture.binding.issuer}/runtime-revoke`), { code: 'IAM_CLIENT_AUTH_CONTEXT_INVALID' });
   assert.deepEqual(requests, []);
   await calls[2][1](fetch, operation, configuredRevocation);
   assert.deepEqual(requests, [configuredRevocation]);

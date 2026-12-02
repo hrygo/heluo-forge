@@ -541,6 +541,7 @@ test('an opted-in employee build embeds the independently approved Discovery bin
   const patch = entries.find(entry => entry.path === 'cordis.patch.yml').content.toString('utf8');
   const canonicalToken = new URL(DISCOVERY_TOKEN).href;
   assert.ok(patch.includes(`clientSecretBootstrap:\n          issuer: "${DISCOVERY_ISSUER}"\n          tokenEndpoint: "${canonicalToken}"`));
+  assert.ok(patch.includes(`          revocationEndpoint: "${VALUES.HELUO_IAM_REVOCATION_ENDPOINT}"`));
   assert.ok(patch.includes(`discoveryUrl: "${VALUES.HELUO_IAM_DISCOVERY_URL}"`));
   assert.doesNotMatch(patch, /^ {8}(?:issuer|tokenEndpoint):/mu);
   const secretEntries = entries.filter(entry => entry.content.includes(VALUES.HELUO_IAM_CLIENT_SECRET));
@@ -550,6 +551,7 @@ test('an opted-in employee build embeds the independently approved Discovery bin
     issuer: DISCOVERY_ISSUER,
     discoveryUrl: VALUES.HELUO_IAM_DISCOVERY_URL,
     tokenEndpoint: canonicalToken,
+    revocationEndpoint: VALUES.HELUO_IAM_REVOCATION_ENDPOINT,
     clientId: VALUES.HELUO_IAM_CLIENT_ID,
     method: VALUES.HELUO_IAM_CLIENT_AUTH_METHOD,
     ref: VALUES.HELUO_IAM_CLIENT_SECRET_REF,

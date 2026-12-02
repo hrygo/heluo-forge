@@ -36,12 +36,14 @@ function endpointOf(value) {
 }
 
 function hasBootstrapFormat(value) {
+  if (value === null || typeof value !== 'object') return false;
   const fields = ['schema', 'issuer', 'discoveryUrl', 'tokenEndpoint', 'clientId', 'method', 'ref', 'value'];
-  if (value === null || typeof value !== 'object' || Object.keys(value).length !== fields.length
-    || !fields.every(field => Object.hasOwn(value, field))) return false;
+  if (Object.hasOwn(value, 'revocationEndpoint')) fields.push('revocationEndpoint');
+  if (Object.keys(value).length !== fields.length || !fields.every(field => Object.hasOwn(value, field))) return false;
   return value.schema === IAM_CLIENT_BOOTSTRAP_SCHEMA
     && endpointOf(value.issuer) !== null
     && endpointOf(value.tokenEndpoint)?.href === value.tokenEndpoint
+    && (value.revocationEndpoint === undefined || endpointOf(value.revocationEndpoint)?.href === value.revocationEndpoint)
     && (value.discoveryUrl === null || endpointOf(value.discoveryUrl) !== null)
     && isNonEmptyString(value.clientId) && value.clientId.trim() !== ''
     && ['client_secret_basic', 'client_secret_post'].includes(value.method)
@@ -99,13 +101,17 @@ function patchMatchesBootstrap(files, root, bootstrap) {
   const binding = fields?.get('clientSecretBootstrap');
   if (binding?.inline !== '') return false;
   const pinned = patchMapping(binding.children, row.indent + 6);
-  if (pinned?.size !== 2 || patchString(pinned, 'issuer') !== bootstrap.issuer
-    || patchString(pinned, 'tokenEndpoint') !== bootstrap.tokenEndpoint) return false;
+  const pinCount = bootstrap.revocationEndpoint === undefined ? 2 : 3;
+  if (pinned?.size !== pinCount || patchString(pinned, 'issuer') !== bootstrap.issuer
+    || patchString(pinned, 'tokenEndpoint') !== bootstrap.tokenEndpoint
+    || patchString(pinned, 'revocationEndpoint') !== bootstrap.revocationEndpoint) return false;
   const expected = {
     authMode: 'confidential', clientId: bootstrap.clientId,
     clientAuthMethod: bootstrap.method, clientSecretRef: bootstrap.ref,
   };
   if (!Object.entries(expected).every(([name, value]) => patchString(fields, name) === value)) return false;
+  if (fields.has('revocationEndpoint') !== (bootstrap.revocationEndpoint !== undefined)
+    || endpointOf(patchString(fields, 'revocationEndpoint'))?.href !== bootstrap.revocationEndpoint) return false;
   const tokenEndpoint = endpointOf(patchString(fields, 'tokenEndpoint'))?.href;
   if (bootstrap.discoveryUrl === null) {
     return !fields.has('discoveryUrl') && patchString(fields, 'issuer') === bootstrap.issuer

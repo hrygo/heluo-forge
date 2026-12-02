@@ -101,7 +101,7 @@ export function runPrivateEnterpriseTgz([action, root, archive, ...extra], { env
     }
     const commands = action === 'install'
       ? [['--profile', 'web', '--dump-config'], ['plugin', '--profile', 'web', 'add', tgz]]
-      : [['--profile', 'web', 'web']];
+      : [['--profile', 'web', '--host', '127.0.0.1', '--port', '0', '--no-open']];
     for (const args of commands) {
       const result = run('dsh', args, { ...options, stdio: args.includes('--dump-config') ? 'ignore' : 'inherit' });
       if (result.status !== 0) throw new Error('DSH 未完成含密钥单包操作。');

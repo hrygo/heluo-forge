@@ -23,6 +23,7 @@ export async function readPackagedIamClientSecret(scope) {
   const nonempty = (value) => typeof value === 'string' && value.length > 0;
   if (seed?.schema !== 'heluo-iam-client-bootstrap/2'
     || (seed.discoveryUrl !== null && !nonempty(seed.discoveryUrl))
+    || (seed.revocationEndpoint !== undefined && !nonempty(seed.revocationEndpoint))
     || ![seed.issuer, seed.tokenEndpoint, seed.clientId, seed.method, seed.ref, seed.value].every(nonempty)
     || !seed.value.isWellFormed()) {
     throw invalidBootstrap();
@@ -30,6 +31,7 @@ export async function readPackagedIamClientSecret(scope) {
 
   if (seed.issuer === scope.issuer && seed.discoveryUrl === (scope.discoveryUrl || null)
     && seed.tokenEndpoint === scope.tokenEndpoint
+    && seed.revocationEndpoint === scope.revocationEndpoint
     && seed.clientId === scope.clientId && seed.method === scope.method && seed.ref === scope.ref) {
     return seed.value;
   }

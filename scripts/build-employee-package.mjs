@@ -42,6 +42,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  mkdtempSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -305,9 +306,8 @@ export function buildEmployeePackage(input) {
   mkdirSync(parent, { recursive: true });
   // Built beside the destination and moved into place only when complete, so a
   // failed run never leaves a half package under the requested name.
-  const staging = join(parent, `.heluo-employee-${process.pid}-${Date.now().toString(36)}`);
+  const staging = mkdtempSync(join(parent, '.heluo-employee-'));
   const content = join(staging, basename(output));
-  mkdirSync(staging, { mode: 0o700 });
   try {
     // The toolchain (builders, installer, validators) is the checkout this
     // script runs from; `root` is only the source being built.

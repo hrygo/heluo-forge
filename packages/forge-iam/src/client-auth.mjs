@@ -146,8 +146,7 @@ export async function prepareClientAuthentication(rawConfig, options = {}, conte
     clientId: scope.clientId, method: scope.method, secret: copy.value, assertCurrent, retryRead,
     allowInsecureClientAuthHttp: config.allowInsecureClientAuthHttp === true,
     packagedTokenEndpoint: bootstrapBinding?.tokenEndpoint,
-    configuredRevocationEndpoint: bootstrapBinding && config.revocationMode === 'rfc7009'
-      ? parseHttpUrl(config.revocationEndpoint)?.href : undefined,
+    packagedRevocationEndpoint: config.revocationMode === 'rfc7009' ? bootstrapBinding?.revocationEndpoint : undefined,
   });
   if (retryRead) await withCurrentClientAuth(operation);
   else assertCurrent();
@@ -228,7 +227,7 @@ export function assertClientAuthEndpoint(endpoint, operation) {
   // A confidential revocation endpoint may be configured explicitly. Discovery
   // may not add another recipient for a packaged client credential.
   if (material.packagedTokenEndpoint && url.href !== material.packagedTokenEndpoint
-    && url.href !== material.configuredRevocationEndpoint) throw fail('IAM_CLIENT_AUTH_CONTEXT_INVALID');
+    && url.href !== material.packagedRevocationEndpoint) throw fail('IAM_CLIENT_AUTH_CONTEXT_INVALID');
   return url.href;
 }
 

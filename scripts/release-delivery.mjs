@@ -30,6 +30,7 @@ import {
   closeSync,
   cpSync,
   existsSync,
+  mkdtempSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -583,7 +584,8 @@ export function buildDelivery(input) {
   if (existsSync(archive)) fail('OUTPUT_EXISTS', `archive already exists: ${archive}`);
 
   const parent = dirname(output);
-  const staging = join(parent, `.release-delivery-${process.pid}-${Date.now().toString(36)}`);
+  mkdirSync(parent, { recursive: true });
+  const staging = mkdtempSync(join(parent, '.release-delivery-'));
   // 暂存目录里先放一个以最终目录名命名的内容根，zip 的内层路径才是 <output>/…。
   const content = join(staging, basename(output));
   const partialArchive = join(staging, 'archive.zip');
@@ -595,7 +597,6 @@ export function buildDelivery(input) {
   const claimText = `reserved by release-delivery while packaging (run ${process.pid}-${Date.now().toString(36)}); safe to delete if no build is running\n`;
   let archiveSha256;
   let published = false;
-  mkdirSync(staging, { recursive: true, mode: 0o700 });
   try {
     // 预留最终 zip 路径：独占创建（wx）让并发打包者在这里显式失败，而不是各自发布完再靠
     // finally 互相删除。占位文件本身就是「本次运行创建」的第一个登记项。

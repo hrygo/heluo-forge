@@ -27,7 +27,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -394,6 +394,28 @@ test('a successful run reports the verified artifact, not just a digest match', 
   assert.match(readFileSync(join(result.output, 'bundle-manifest.json'), 'utf8'), /private-maker/u);
 });
 
+test('the private maker keeps output populated by another writer during verification', (t) => {
+  const input = makerInput(t);
+  for (const preexisting of [false, true]) {
+    const output = join(input.root, `private-${preexisting}`);
+    if (preexisting) mkdirSync(output);
+    const claimed = join(output, 'keep.txt');
+    let staging;
+    expectCode(() => makePrivateBundle({
+      ...input,
+      output,
+      verifyImpl: (path, options) => {
+        staging = dirname(path);
+        if (!preexisting) mkdirSync(output);
+        writeFileSync(claimed, 'the other writer owns this file');
+        return verifyBundle(path, options);
+      },
+    }), 'OUTPUT_EXISTS');
+    assert.equal(readFileSync(claimed, 'utf8'), 'the other writer owns this file');
+    assert.equal(existsSync(staging), false);
+  }
+});
+
 test('the explicit private TGZ maker embeds a supplied confidential secret and only exempts its new entry', (t) => {
   const root = temp(t);
   const publicPath = join(root, 'public.tgz');
@@ -418,7 +440,29 @@ test('the explicit private TGZ maker embeds a supplied confidential secret and o
   expectCode(() => run([]), 'PUBLIC_TARBALL_INVALID');
   expectCode(() => run([marker, { path: 'README.md.bak.txt', body: secret }]), 'ARTIFACT_SENSITIVE');
   assert.equal(existsSync(input.output), false);
-  const result = run([marker]);
+  const frozenTime = 1_710_000_000_000;
+  t.mock.method(Date, 'now', () => frozenTime);
+  const oldStaging = join(root, `.heluo-private-${process.pid}-${frozenTime.toString(36)}`);
+  mkdirSync(oldStaging, { mode: 0o755 });
+  const sentinel = join(oldStaging, 'keep.txt');
+  writeFileSync(sentinel, 'older work stays in place');
+  const bytes = publicTarball({ extraFiles: [marker] });
+  writeFileSync(publicPath, bytes);
+  let staging;
+  const result = makePrivateBundle({
+    ...input,
+    expectedSha256: createHash('sha256').update(bytes).digest('hex'),
+    verifyImpl: (path, options) => {
+      staging = dirname(path);
+      assert.notEqual(staging, oldStaging);
+      assert.equal(statSync(staging).mode & 0o777, 0o700);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      return verifyBundle(path, options);
+    },
+  });
+  assert.equal(existsSync(staging), false);
+  assert.deepEqual(readdirSync(oldStaging), ['keep.txt']);
+  assert.equal(readFileSync(sentinel, 'utf8'), 'older work stays in place');
   assert.equal(result.verified, true);
   assert.equal(statSync(result.tarball).mode & 0o777, 0o600);
   const entries = readBundleEntries(result.tarball, { withContent: true });
@@ -576,6 +620,7 @@ test('standalone verification requires the bootstrap resource, runtime and match
     [{ path: null }, /missing/u],
     [{ metadata: false }, /metadata/u],
     [{ rawBody: `invalid-json-${bootstrap.value}` }, /format/u],
+    [{ rawBody: Buffer.from([0xff, 0xfe]) }, /format/u],
     [{ body: { ...bootstrap, schema: 'heluo-iam-client-bootstrap/1' } }, /format/u],
     [{ body: { ...bootstrap, discoveryUrl: 'https://iam.corp.example/discovery', issuer: null } }, /format/u],
     [{ body: { ...bootstrap, tokenEndpoint: null } }, /format/u],

@@ -32,7 +32,7 @@
 |---|---|---|
 | authMode | public / confidential；省略等价 public | public 适用于 IAM 明确允许无客户端认证换票与刷新的部署；要求客户端认证时显式使用 confidential |
 | clientAuthMethod | public 省略或 none；confidential 必须显式为 client_secret_basic / client_secret_post | 授权码换票、刷新和 `rfc7009` 模式的撤销 POST 共用登记方法 |
-| clientSecretBootstrap | 仅已启用随包初始化的私版机密客户端使用，含 `issuer` 与 `tokenEndpoint` 两个字符串 | 绑定运行时 issuer 与有效 token 端点的非秘密补丁配置，详见 §2.1 |
+| clientSecretBootstrap | 仅已启用随包初始化的私版机密客户端使用，含 `issuer`、`tokenEndpoint` 及可选的 `revocationEndpoint` | 绑定运行时 issuer 与获准接收共享密钥的端点，详见 §2.1 |
 | clientSecretRef | 仅 confidential 必填；匹配 `^[a-z][a-z0-9-]*$` | 指向当前凭据命名空间内的 IAM 专用记录 `iam-client-secret/<ref>` |
 | allowInsecureClientAuthHttp | 仅 confidential 接受可选布尔值；缺省为 `false` | 仅在显式为 `true` 时允许通过 HTTP 读取 Discovery 或发送客户端认证 POST |
 
@@ -76,7 +76,7 @@ verifyClientSecretSource?: (
 
 在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 将共享客户端密钥写入企业私版 TGZ 的 `node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json`（相对包根）。该资源采用 `heluo-iam-client-bootstrap/2`，归档权限标记为 `0600`，私版元数据声明 `config.clientSecretBootstrap: true`，IAM 补丁写入非秘密的 `clientSecretBootstrap` 绑定。公开源码仓草稿工作流默认生成的独立 TGZ 和员工 ZIP 内的同一 TGZ 均无此资源。
 
-Discovery 模式的制包配置通过 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT` 提供独立批准的原值。文档的 `issuer` 和 `token_endpoint` 均须与批准值逐字相同，才能固定 issuer、规范化的有效 token 端点和 Discovery URL。显式端点模式从配置直接取得 issuer 与 token 端点。Host 在交互登录准备和后续解析元数据时校验运行时绑定。配置使用 Discovery 时，显式 token 端点和 Discovery 文档中的 token 端点均受已批准绑定约束。任何失配均拒绝导入或向不匹配的端点发送请求。
+Discovery 模式的制包配置通过 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT` 提供独立批准的原值。文档的 `issuer` 和 `token_endpoint` 均须与批准值逐字相同，才能固定 issuer、规范化的有效 token 端点和 Discovery URL。显式端点模式从配置直接取得 issuer 与 token 端点。制包配置中若有 `HELUO_IAM_REVOCATION_ENDPOINT`，制品同时固定该端点。Host 在交互登录准备和后续解析元数据时校验运行时绑定。配置使用 Discovery 时，显式 token 端点和 Discovery 文档中的 token 端点均受已批准绑定约束。任何失配均拒绝导入或向不匹配的端点发送请求。
 
 首次登录确认可信 issuer 和有效 token 端点后，Host 通过专用端口核对 issuer、Discovery 地址（如配置）、有效 token 端点、clientId、认证方法和 ref，仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。未启用随包初始化的制品仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
 
@@ -96,7 +96,7 @@ Discovery 模式的制包配置通过 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IA
 
 共享纯构造函数供授权码换票、刷新及 `rfc7009` 模式的撤销 POST 使用。发送前按实际选定的端点校验协议，包括运行时 Discovery 返回的端点。机密 POST 默认要求 HTTPS，显式启用 `allowInsecureClientAuthHttp` 时允许 HTTP。拒绝换票或刷新时返回 `IAM_CONFIG_INVALID`，撤销端点拒绝归入 `failed` / `IAM_REVOKE_ENDPOINT_INVALID`。刷新在写入 pending 前预检端点。保留 `redirect: 'error'`、超时、取消和现有资源/回调上下文。HTTP 会以明文传输 secret 与令牌。secret 和 Basic 编码串仅在必要的 POST 中使用。每次请求固定使用已配置的方法。
 
-退出和失败回调清理共用 `revocationMode`。标准私版使用默认的 `access_token_query`，向 D1 端点发送访问令牌自证 GET。D1 回执只覆盖访问令牌。Host 显式配置 `rfc7009` 时，两个入口均使用表单 POST 及配置的客户端认证；有刷新令牌时优先撤销刷新令牌。目标端点对该方法的支持须独立验证。 [RFC 7009 §2.1](<https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1>)
+退出和失败回调清理共用 `revocationMode`。标准私版使用默认的 `access_token_query`，向 D1 端点发送访问令牌自证 GET。D1 回执只覆盖访问令牌。Host 显式配置 `rfc7009` 时，两个入口均使用表单 POST 及配置的客户端认证；有刷新令牌时优先撤销刷新令牌。含密钥 TGZ 使用独立撤销地址时，该地址必须与制品固定的 `revocationEndpoint` 一致，地址变化时须重新制包。目标端点对该方法的支持须独立验证。 [RFC 7009 §2.1](<https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1>)
 
 ## 4. 会话与记录隔离
 

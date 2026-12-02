@@ -16,7 +16,7 @@
  * The IAM patch carries the confidential method and reference. An explicit
  * enterprise build can add a provisioning file for the credential provider.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isConfigured, validateConfig } from '../../packages/forge-iam/src/config.mjs';
@@ -622,9 +622,11 @@ export function resolveIamClientBootstrap(config, { embedClientSecretInPlugin = 
     }
   }
   const binding = { issuer: approved.issuer, tokenEndpoint: new URL(approved.tokenEndpoint).href };
+  if (iam.revocationEndpoint !== undefined) binding.revocationEndpoint = new URL(iam.revocationEndpoint).href;
   const runtime = validateConfig(runtimeIamConfig(iam, binding));
   const validatedBinding = runtime.value?.clientSecretBootstrap;
-  if (runtime.issues || validatedBinding?.issuer !== binding.issuer || validatedBinding?.tokenEndpoint !== binding.tokenEndpoint) {
+  if (runtime.issues || validatedBinding?.issuer !== binding.issuer || validatedBinding?.tokenEndpoint !== binding.tokenEndpoint
+    || validatedBinding?.revocationEndpoint !== binding.revocationEndpoint) {
     fail('CONFIG_INVALID', 'IAM runtime validation rejected the client secret bootstrap binding');
   }
   return binding;
@@ -1015,6 +1017,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
         issuer: binding.issuer,
         discoveryUrl: runtimeIam.discoveryUrl ?? null,
         tokenEndpoint: binding.tokenEndpoint,
+        ...(binding.revocationEndpoint === undefined ? {} : { revocationEndpoint: binding.revocationEndpoint }),
         clientId: runtimeIam.clientId,
         method: runtimeIam.clientAuthMethod,
         ref: runtimeIam.clientSecretRef,
@@ -1081,9 +1084,9 @@ export function makePrivateBundle(input) {
       fail('OUTPUT_INSIDE_REPO', 'output must be outside the source checkout');
     }
   }
-  if (existsSync(output)) {
-    const entries = readdirSync(output);
-    if (entries.length > 0) fail('OUTPUT_EXISTS', `output directory is not empty: ${output}`);
+  const originalOutput = lstatSync(output, { throwIfNoEntry: false, bigint: true });
+  if (originalOutput !== undefined && (!originalOutput.isDirectory() || readdirSync(output).length > 0)) {
+    fail('OUTPUT_EXISTS', `output path must be absent or an empty directory: ${output}`);
   }
   // The CLI passes the validated configuration used for Discovery and confirmation.
   const config = resolveBundleConfig({
@@ -1139,10 +1142,9 @@ export function makePrivateBundle(input) {
 
   const parent = dirname(output);
   mkdirSync(parent, { recursive: true });
-  const staging = join(parent, `.heluo-private-${process.pid}-${Date.now().toString(36)}`);
-  mkdirSync(staging, { recursive: true, mode: 0o700 });
+  const staging = mkdtempSync(join(parent, '.heluo-private-'));
   try {
-    writeFileSync(join(staging, tarName), built.tar, { mode: iamBootstrapFile === undefined ? 0o666 : 0o600 });
+    writeFileSync(join(staging, tarName), built.tar, { flag: 'wx', mode: iamBootstrapFile === undefined ? 0o666 : 0o600 });
     writeFileSync(join(staging, 'bundle-manifest.json'), manifestText);
     writeFileSync(join(staging, 'private-release.json'), stableJson(sidecar));
     writeFileSync(join(staging, 'SHA256SUMS'), sumsText);
@@ -1153,8 +1155,21 @@ export function makePrivateBundle(input) {
     if (input.embedClientSecretInPlugin === true && !verdict.entries?.some(entry => entry.path === IAM_CLIENT_BOOTSTRAP_FILE)) {
       fail('ARTIFACT_VERIFY_FAILED', 'verified private artifact is missing the requested IAM client bootstrap resource');
     }
-    if (existsSync(output)) rmSync(output, { recursive: true, force: true });
-    renameSync(staging, output);
+    const current = lstatSync(output, { throwIfNoEntry: false, bigint: true });
+    if (current !== undefined && (originalOutput === undefined || current.dev !== originalOutput.dev || current.ino !== originalOutput.ino)) {
+      fail('OUTPUT_EXISTS', `output path appeared or changed while packaging: ${output}`);
+    }
+    try {
+      // Only the empty directory present at preflight can be removed. A file
+      // added in the meantime keeps the directory and its contents intact.
+      if (current !== undefined) rmdirSync(output);
+      renameSync(staging, output);
+    } catch (error) {
+      if (['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR'].includes(error?.code)) {
+        fail('OUTPUT_EXISTS', `output path was occupied while packaging: ${output}`);
+      }
+      throw error;
+    }
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;

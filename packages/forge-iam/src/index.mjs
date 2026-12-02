@@ -412,6 +412,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
               method: result.value.clientAuthMethod,
               discoveryUrl: result.value.discoveryUrl,
               tokenEndpoint: result.value.clientSecretBootstrap?.tokenEndpoint,
+              revocationEndpoint: result.value.clientSecretBootstrap?.revocationEndpoint,
             }, readOptions),
             isCurrent: (snapshot) => port.isCurrent(snapshot),
             ...(typeof port.retryRead === 'function' ? { retryRead: (snapshot, check) => port.retryRead(snapshot, check) } : {}),
