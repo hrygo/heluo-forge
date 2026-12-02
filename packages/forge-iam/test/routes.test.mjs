@@ -737,8 +737,9 @@ test('PUT /api/forge-iam/models forwards optional defaultModelId without requiri
   assert.equal(resDefaultOnly.statusCode, 200);
   const resBoth = await call(handler, 'PUT', '/api/forge-iam/models', headers, { options: { 'model-a': {} }, defaultModelId: 'model-a' });
   assert.equal(resBoth.statusCode, 200);
-  const resInvalid = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 123 });
-  assert.equal(resInvalid.statusCode, 400);
+  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 123 })).statusCode, 400);
+  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: '' })).statusCode, 400);
+  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: '   ' })).statusCode, 400);
 
   assert.deepEqual(received, [
     { options: undefined, extra: { defaultModelId: 'model-b' } },

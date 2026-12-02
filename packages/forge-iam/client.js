@@ -5493,7 +5493,6 @@ window.__ModuleLoader__.load({
           .sort((a, b) => String(a?.id ?? '').localeCompare(String(b?.id ?? ''), 'en', { numeric: true, sensitivity: 'base' }));
         const currentDefaultId = state.view?.modelAccess?.defaultModelId
           ?? sortedModels.find((m) => m.isDefault)?.id
-          ?? sortedModels.find((m) => m.streaming !== false)?.id
           ?? null;
         const interactiveModels = modelUi.ready && gatewayUi.configured && sessionReady && sortedModels.length > 0;
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -5715,6 +5714,10 @@ window.__ModuleLoader__.load({
           notice: null,
           modelNotice: null,
           keyValue: '',
+          baseURL: undefined,
+          deviceLabel: '',
+          copiedPromptId: null,
+          promptCopyNotice: null,
           showKey: false,
           showAdvanced: step === 1 ? !presetUrl : false,
         }));
@@ -5734,7 +5737,7 @@ window.__ModuleLoader__.load({
         advanceViewEpoch(viewBarrier);
         try {
           try { await postJson('/api/forge-iam/cancel'); } catch { /* best effort */ }
-          if (marker) writeMarker(marker);
+          if (openGenerationRef.current === gen && marker) writeMarker(marker);
         } finally {
           closingRef.current = false;
           if (live.current) {
@@ -5980,11 +5983,7 @@ window.__ModuleLoader__.load({
           && !viewBarrier.current.pending && viewBarrier.current.epoch === viewEpoch;
         setState((current) => ({ ...current, selectingModel: true, modelNotice: null }));
         try {
-          const existing = state.view?.modelAccess?.modelOptions;
-          const nextOptions = existing && typeof existing === 'object' && !Array.isArray(existing)
-            ? { ...existing, [modelId]: existing[modelId] ?? {} }
-            : { [modelId]: {} };
-          const result = await putJson('/api/forge-iam/models', { options: nextOptions, defaultModelId: modelId });
+          const result = await putJson('/api/forge-iam/models', { defaultModelId: modelId });
           if (!isCurrent()) return;
           if (!result.ok) {
             setState((current) => ({ ...current, selectingModel: false, modelNotice: resultNotice(result) }));
@@ -6019,6 +6018,15 @@ window.__ModuleLoader__.load({
 
       const gatewayUi = deriveGatewayUi(writeState === 'unknown' ? null : state.view?.gatewayCredential);
       const sessionReady = deriveSessionUi(state.view).ready;
+      const stepModelUi = deriveModelUi(state.view);
+      const hostDefaultModelId = state.view?.modelAccess?.defaultModelId
+        ?? stepModelUi.models.find((m) => m.isDefault)?.id
+        ?? null;
+      const modelsReadyForDone = !state.selectingModel
+        && !stepModelUi.loading
+        && !stepModelUi.failed
+        && (stepModelUi.models.length === 0 || Boolean(hostDefaultModelId));
+      const onboardingComplete = writeState === 'idle' && sessionReady && gatewayUi.configured && modelsReadyForDone;
       const completionTitle = gatewayUi.configured
         ? (sessionReady ? '准备就绪' : '请先登录企业账号')
         : gatewayUi.unconfigured
@@ -6053,14 +6061,14 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: writeState === 'idle' && sessionReady && gatewayUi.configured ? '开始使用河洛' : '完成',
-          // Without a configured credential the model is not usable; record the
-          // skip rather than claiming onboarding completed.
-          onPrimary: () => close(writeState === 'idle' && sessionReady && gatewayUi.configured ? 'done' : 'skipped'),
+          primary: onboardingComplete ? '开始使用河洛' : '完成',
+          // Without a configured credential and confirmed model readiness, record
+          // skipped rather than claiming onboarding completed.
+          onPrimary: () => close(onboardingComplete ? 'done' : 'skipped'),
         },
       ];
       const step = steps[state.step] ?? steps[0];
-      const primaryDisabled = state.closing || state.saving || (state.step === 1 && writeState !== 'idle');
+      const primaryDisabled = state.closing || state.saving || (state.step === 1 && writeState !== 'idle') || (state.step === 2 && state.selectingModel);
       primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
       const overlay = {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--dsw-alias-bg-mask-1)',

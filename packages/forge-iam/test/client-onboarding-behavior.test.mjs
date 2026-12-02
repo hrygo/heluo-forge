@@ -256,12 +256,11 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   const noStreamBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('No Stream'));
   assert.equal(noStreamBtn.props.disabled, true);
 
-  // Clicking Model B switches defaultModelId while preserving existing modelOptions.
+  // Clicking Model B sends only { defaultModelId } so the server merges against authoritative enabled models.
   const modelBBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
   await modelBBtn.props.onClick();
   assert.equal(modelPuts.length, 1);
-  assert.equal(modelPuts[0].defaultModelId, 'model-b');
-  assert.deepEqual(modelPuts[0].options, { 'model-a': { maxTokens: 4096 }, 'model-b': {} });
+  assert.deepEqual(modelPuts[0], { defaultModelId: 'model-b' });
   const afterSwitch = panel.render();
   const modelBChecked = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
   assert.equal(modelBChecked.props['aria-checked'], true);
@@ -315,4 +314,104 @@ test('Enter shortcut submits current keyValue without stale closure and ignores 
   await page.settled();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].key, 'uag-enter-shortcut-test-key');
+});
+
+test('reopening Onboarding resets stale baseURL draft to updated host preset', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const writes = [];
+  let currentView = {
+    state: 'ready',
+    principal: 'person-erin',
+    gatewayCredential: { state: 'unconfigured', baseURL: 'https://old-gw.corp.example/v1' },
+  };
+  const page = await mountPage(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(currentView);
+    if (path === '/api/forge-iam/cancel') return Response.json({ view: currentView });
+    if (path === '/api/forge-iam/credential') {
+      writes.push(JSON.parse(init.body));
+      return Response.json({ view: { ...currentView, gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: currentView.gatewayCredential.baseURL } } });
+    }
+    if (path === '/api/forge-iam/models') return Response.json({ view: currentView });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  page.mount('forge-iam-onboarding');
+  page.mount('forge-iam-banner');
+  await page.settled();
+
+  const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+  const findBtn = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
+
+  // Edit baseURL draft, then dismiss onboarding.
+  const urlInput = nodes(page.render('forge-iam-onboarding')).find((n) => n.props?.['aria-label'] === '网关地址');
+  urlInput.props.onChange({ target: { value: 'https://stale-draft.corp.example/v1' } });
+  findBtn('forge-iam-onboarding', '稍后配置').props.onClick();
+  await findBtn('forge-iam-onboarding', '完成').props.onClick();
+
+  // Host updates preset URL before user resumes from SignedOutBanner.
+  currentView = {
+    ...currentView,
+    gatewayCredential: { state: 'unconfigured', baseURL: 'https://new-gw.corp.example/v1' },
+  };
+  await page.tick();
+  findBtn('forge-iam-banner', '继续配置').props.onClick();
+
+  const keyInput = nodes(page.render('forge-iam-onboarding')).find((n) => n.props?.['aria-label'] === '个人访问凭证');
+  keyInput.props.onChange({ target: { value: 'uag-fresh-preset-key' } });
+  await findBtn('forge-iam-onboarding', '保存并继续').props.onClick();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].baseURL, 'https://new-gw.corp.example/v1');
+});
+
+test('step 3 does not mark done when models failed/unset and allows selecting first streamable model when no host default exists', async (t) => {
+  const modelPuts = [];
+  const pendingPut = Promise.withResolvers();
+  const noDefaultView = {
+    state: 'ready',
+    principal: 'person-frank',
+    gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
+    modelAccess: {
+      state: 'ready',
+      configured: true,
+      models: [
+        { id: 'alpha', name: 'Alpha', streaming: true },
+        { id: 'beta', name: 'Beta', streaming: true },
+      ],
+    },
+  };
+  const panel = await mountPanel(async (path, init) => {
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') return Response.json({ view: noDefaultView });
+    if (path === '/api/forge-iam/cancel') return Response.json({ view: noDefaultView });
+    if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+      modelPuts.push(JSON.parse(init.body));
+      return pendingPut.promise;
+    }
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding' });
+  t.after(() => panel.close());
+
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  const tree = panel.render();
+  // Without a host-confirmed default model, primary is '完成' (not '开始使用河洛') and Alpha is NOT pre-checked.
+  assert.ok(panel.findButton(tree, '完成'));
+  assert.equal(panel.findButton(tree, '开始使用河洛'), undefined);
+  const alphaBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Alpha'));
+  assert.equal(alphaBtn.props['aria-checked'], false);
+
+  // Clicking Alpha triggers PUT { defaultModelId: 'alpha' } and disables primary while in-flight.
+  const selecting = alphaBtn.props.onClick();
+  assert.equal(panel.findButton(panel.render(), '完成').props.disabled, true);
+  pendingPut.resolve(Response.json({
+    persisted: true,
+    view: {
+      ...noDefaultView,
+      modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' },
+    },
+  }));
+  await selecting;
+  assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha' }]);
+  // Once host confirms defaultModelId, primary becomes '开始使用河洛' and writes 'done'.
+  await panel.findButton(panel.render(), '开始使用河洛').props.onClick();
+  assert.equal(panel.storage.get('forge-iam.onboarding.v1'), 'done');
 });

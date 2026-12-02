@@ -497,7 +497,7 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           try {
             const body = await readJsonBody(req);
             const hasOptions = body?.options !== undefined;
-            if (body?.defaultModelId !== undefined && typeof body.defaultModelId !== 'string') {
+            if (body?.defaultModelId !== undefined && (typeof body.defaultModelId !== 'string' || !body.defaultModelId.trim())) {
               return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
             }
             const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
