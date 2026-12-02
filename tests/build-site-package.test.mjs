@@ -18,7 +18,8 @@ import { fileURLToPath } from 'node:url';
 
 import { buildSitePackage, parseArguments, runCli, SitePackageError } from '../scripts/build-site-package.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
-import { EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
+import { DESKTOP_RECEIPT_SCHEMA, EMPLOYEE_PACKAGE_ZIP, INSTALLER_ROLES, desktopReceiptName, installerName, manifestNameFor, siteArchiveName } from '../scripts/lib/desktop-update-feed.mjs';
+import { writeDesktopReceipts } from '../scripts/write-desktop-receipt.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { parseUpdateManifest, validateUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
@@ -103,6 +104,17 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   };
   if (winZip) files[name('win-zip')] = Buffer.alloc(1500, 'Z');
   if (engineering) files[engineeringName] = engineeringBytes;
+  for (const kind of [...INSTALLER_ROLES.filter((role) => role !== 'blockmap'), ...(winZip ? ['win-zip'] : [])]) {
+    const fileName = name(kind);
+    const bytes = files[fileName];
+    files[desktopReceiptName(fileName)] = Buffer.from(`${JSON.stringify({
+      schema: DESKTOP_RECEIPT_SCHEMA,
+      fileName,
+      sha256: sha256(bytes),
+      bytes: bytes.length,
+      clientSecretEmbedded: false,
+    }, null, 2)}\n`);
+  }
   const dir = join(root, 'assets');
   mkdirSync(dir);
   for (const [fileName, bytes] of Object.entries(files)) writeFileSync(join(dir, fileName), bytes);
@@ -309,6 +321,41 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
   assert.equal(existsSync(join(embedded.root, 'site')), false);
 
+  // Independent employee package has clientSecretEmbedded: false, while one desktop lane rebuilt with clientSecretEmbedded: true.
+  const desktopEmbedded = fakeRelease(t, {
+    engineering: false,
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: false,
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+    },
+  });
+  const dmgName = desktopEmbedded.name('dmg');
+  writeFileSync(join(desktopEmbedded.dir, desktopReceiptName(dmgName)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: dmgName,
+    sha256: sha256(desktopEmbedded.files[dmgName]),
+    bytes: desktopEmbedded.files[dmgName].length,
+    clientSecretEmbedded: true,
+  }));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: desktopEmbedded.dir, output: join(desktopEmbedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
+  assert.equal(existsSync(join(desktopEmbedded.root, 'site')), false);
+
+  // A desktop receipt whose digest does not match the installer on the release is rejected.
+  const staleReceipt = fakeRelease(t);
+  const exeName = staleReceipt.name('exe');
+  writeFileSync(join(staleReceipt.dir, desktopReceiptName(exeName)), JSON.stringify({
+    schema: DESKTOP_RECEIPT_SCHEMA,
+    fileName: exeName,
+    sha256: 'f'.repeat(64),
+    bytes: staleReceipt.files[exeName].length,
+    clientSecretEmbedded: false,
+  }));
+  await rejects(buildSitePackage({ tag: TAG, assetsDir: staleReceipt.dir, output: join(staleReceipt.root, 'site'), releaseDate: RELEASE_DATE }), 'ASSET_MISMATCH', /does not match/u);
+  assert.equal(existsSync(join(staleReceipt.root, 'site')), false);
+
   // A package that declares no install unit names nothing this package can publish.
   const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, packages: [] } });
   await rejects(buildSitePackage({ tag: TAG, assetsDir: bare.dir, output: join(bare.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /enterprise/u);
@@ -407,6 +454,7 @@ test('从草稿 Release 取件：每个产物按名字取、按 Release 报告�
   assert.equal(site.has('operator-notes.txt'), false);
   const installed = [...site.values()];
   for (const [fileName, bytes] of Object.entries(release.files)) {
+    if (fileName.endsWith('.receipt.json')) continue;
     assert.equal(installed.some((content) => Buffer.compare(content, bytes) === 0), true, `${fileName} came from the draft`);
   }
   assert.equal(github.calls.length, 1 + Object.keys(release.files).length, 'one lookup, then one download per asset');
@@ -504,6 +552,10 @@ function siteJobProblems(workflow) {
   const windows = jobBlock(workflow, 'desktop-windows');
   const blockmapMove = /mv "\$RUNNER_TEMP\/dist\/"heluo-forge-enterprise-\*-setup-\*\.exe\.blockmap "\$RUNNER_TEMP\/upload\/"/u;
   if (!blockmapMove.test(windows)) problems.push('desktop-windows must move the installer blockmap to the upload directory beside the installer');
+  for (const lane of ['desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64']) {
+    const block = jobBlock(workflow, lane);
+    if (!/node scripts\/write-desktop-receipt\.mjs/u.test(block)) problems.push(`${lane} must write per-artifact credential receipts before uploading`);
+  }
   const site = jobBlock(workflow, 'site');
   if (site === '') problems.push('missing job site');
   const lanes = 'needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]';
@@ -569,4 +621,25 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.ok(employeeLocation !== null, 'the example matches EMPLOYEE_PACKAGE_ZIP explicitly');
   assert.equal(new RegExp(employeeLocation[1], 'u').test(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), true);
   assert.match(employeeLocation[2], /\bdeny all;/u);
+});
+
+test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest and refuses missing boolean', (t) => {
+  const root = directory(t);
+  const manifestPath = join(root, EMPLOYEE_MANIFEST_FILE);
+  const uploadDir = join(root, 'upload');
+  mkdirSync(uploadDir);
+  const dmgBytes = Buffer.from('dmg-payload');
+  const dmgName = installerName('dmg', { version: VERSION });
+  writeFileSync(join(uploadDir, dmgName), dmgBytes);
+  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false }));
+
+  const receipts = writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir });
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].fileName, dmgName);
+  assert.equal(receipts[0].sha256, sha256(dmgBytes));
+  assert.equal(receipts[0].bytes, dmgBytes.length);
+  assert.equal(receipts[0].clientSecretEmbedded, false);
+
+  writeFileSync(manifestPath, JSON.stringify({}));
+  assert.throws(() => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir }), (err) => err?.code === 'PACKAGE_INCOMPLETE');
 });

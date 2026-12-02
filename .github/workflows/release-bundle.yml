@@ -315,6 +315,9 @@ jobs:
             --json
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-arm64.dmg "$RUNNER_TEMP/upload/"
+          node scripts/write-desktop-receipt.mjs \
+            --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
+            --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the desktop bundle to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -458,6 +461,9 @@ jobs:
             --target win-dir \
             --json
           mv "$RUNNER_TEMP/dist-zip/"heluo-forge-enterprise-*-win-x64.zip "$RUNNER_TEMP/upload/"
+          node scripts/write-desktop-receipt.mjs \
+            --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
+            --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the installer and the zip to the draft Release
         shell: bash
         env:
@@ -580,6 +586,9 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
+          node scripts/write-desktop-receipt.mjs \
+            --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
+            --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -702,6 +711,9 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$DEB_FILE" "$RUNNER_TEMP/upload/"
+          node scripts/write-desktop-receipt.mjs \
+            --employee-manifest "$RUNNER_TEMP/employee/heluo-forge-employee-assets/employee-manifest.json" \
+            --upload-dir "$RUNNER_TEMP/upload"
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}

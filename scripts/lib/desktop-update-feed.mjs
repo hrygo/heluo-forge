@@ -33,8 +33,13 @@ export { versionFromTag as versionOfTag };
 
 export const EXECUTABLE_NAME = 'heluo-forge-enterprise';
 export const EMPLOYEE_PACKAGE_ZIP = 'heluo-forge-employee-assets.zip';
+export const DESKTOP_RECEIPT_SCHEMA = 'heluo-desktop-artifact-receipt/1';
 /** `[a-z0-9][a-z0-9-]*`: the same rule the updater applies to its channel. */
 export const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
+
+export function desktopReceiptName(fileName) {
+  return `${requireSafeName(fileName, 'fileName')}.receipt.json`;
+}
 
 /** The installers an update downloads, and the Windows blockmap it diffs against. */
 export const INSTALLER_ROLES = Object.freeze(['exe', 'blockmap', 'dmg', 'deb-amd64', 'deb-arm64']);

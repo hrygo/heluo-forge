@@ -56,8 +56,10 @@ import { fileURLToPath } from 'node:url';
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
 import {
   CHANNEL_RE,
+  DESKTOP_RECEIPT_SCHEMA,
   EMPLOYEE_PACKAGE_ZIP,
   INSTALLER_ROLES,
+  desktopReceiptName,
   installerName,
   manifestNameFor,
   planSite,
@@ -427,6 +429,28 @@ export async function buildSitePackage(input) {
     if (source.lookup(windowsZip) !== undefined) roles.set('win-zip', windowsZip);
     const assets = new Map();
     for (const [role, fileName] of roles) assets.set(role, await take(fileName));
+    // Every desktop lane rebuilds an embedded employee package and attaches a receipt binding
+    // `clientSecretEmbedded` to each final installer's SHA-256 and byte length.
+    for (const role of [...INSTALLER_ROLES.filter((item) => item !== 'blockmap'), ...(assets.has('win-zip') ? ['win-zip'] : [])]) {
+      const asset = assets.get(role);
+      const receiptName = desktopReceiptName(asset.name);
+      const receiptAsset = await take(receiptName);
+      let receipt;
+      try {
+        receipt = JSON.parse(readFileSync(receiptAsset.path, 'utf8'));
+      } catch {
+        fail('PACKAGE_INCOMPLETE', `${receiptName} is not valid JSON`);
+      }
+      if (receipt?.schema !== DESKTOP_RECEIPT_SCHEMA || receipt?.fileName !== asset.name || typeof receipt?.clientSecretEmbedded !== 'boolean') {
+        fail('PACKAGE_INCOMPLETE', `${receiptName} is not a valid ${DESKTOP_RECEIPT_SCHEMA} receipt`);
+      }
+      if (receipt.sha256 !== asset.sha256 || receipt.bytes !== asset.bytes) {
+        fail('ASSET_MISMATCH', `${receiptName} does not match ${asset.name} on the release`);
+      }
+      if (receipt.clientSecretEmbedded === true) {
+        fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
+      }
+    }
     // A terminal that installs only the plugin takes the tarball from the release, not from the package: it must be
     // the very tarball the package holds, never a rebuild of the same version (the same version, other bytes).
     for (const [role, item] of declared) {
