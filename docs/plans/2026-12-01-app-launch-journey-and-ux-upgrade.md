@@ -236,12 +236,26 @@ stateDiagram-v2
 
 ## 7. Phase 3 演进与双端真机验收计划（Issue #585）
 
-1. **系统级全局快捷唤起（`Option + Space` / `Alt + Space`）评估与门禁**：
-   - 因需评估是否与企业内网常用输入法、安全客户端（如微信/企业 IM/IDE）热键冲突，列为 Phase 3 可选增强；实现前提为配置可开关/可自定义组合键、默认支持通过桌面壳托盘显式关闭，不默认抢占已有系统热键。
-2. **双端真机启动取证与指标采集（需实机执行）**：
-   - **冷/热启动感知指标**：在 Windows 10/11、银河麒麟（`linux-arm64` / `linux-x64`）与 macOS（`darwin-arm64`）实测：双击图标到 `status.html` 首帧出现时间（目标 `< 600ms`）；日常启动进工作台是否零白闪。
-   - **全流程断网自愈**：断网首次启动 → 验证 `01/02` 进度条停在 `FIRST_RUN_FAILED` → 验证 Windows 右下角/macOS 右上角托盘文案准确 → 点页面「复制诊断信息」与「重新检查并启动」恢复联网后自动走完 `step=3` 进入工作台。
-   - **10 人种子用户闭环 TTFV**：从首次打开向导到在工作台发出并收到第一句 AI 回复的总耗时目标 **`≤ 3 分钟`**，无一人迷路至手动设置页。
+1. **零空态首胜引导（已随 Phase 2 Step 3 同步落地）**：
+   - 在 `packages/forge-iam/client.js` Step 3 嵌入 2 条首日示范提示词卡片（研发 / 办公），支持一键复制与剪贴板不可用时的温和降级提示，并已在 `client-onboarding-behavior.test.mjs` 完成单测覆盖。
+2. **系统级全局快捷唤起（`Option + Space` / `Alt + Space`）内网冲突评估与门禁结论**：
+   - **评估结论**：**本期不默认注册系统级全局快捷键**。若后续 10 人内测明确提出全局唤起诉求，须满足三项硬前置：① 默认关闭，由用户在「设置」或托盘菜单显式开启；② 支持自定义组合键且注册失败时静默降级、不阻塞启动；③ 提供托盘一键禁用开关。
+
+| 平台 | 候选热键 | 企业内网高发冲突对象 | 冲突风险 | 评估结论 |
+|---|---|---|---|---|
+| **Windows 10/11** | `Alt + Space` | 系统窗口菜单（Win32 原生）、PowerToys Run、部分内网安全/IM 快捷唤起 | **高**（直接劫持系统窗口菜单） | **禁用**，不可作为默认值 |
+| **macOS** | `Option + Space` | 搜狗/微信/系统中文输入法切换、Raycast / Alfred / uTools、IDE 快捷命令 | **中高**（与中文输入法及效率工具高频冲突） | 不默认抢占，仅作可选自定义项 |
+| **银河麒麟（Linux）** | `Alt + Space` / `Super + Space` | UKUI 窗口菜单、Fcitx / IBus 输入法切换 | **高**（桌面环境原生占用） | **禁用**，不可作为默认值 |
+
+3. **双端真机启动取证与指标采集清单（`待实机执行`，严禁伪造取证数据）**：
+
+| 序号 | 验收项 | 目标平台 | 判定标准 | 当前状态 |
+|---|---|---|---|---|
+| UAT-1 | 首次冷启动首帧感知与零白闪 | Windows 10/11、银河麒麟（`linux-arm64`/`linux-x64`）、macOS（`darwin-arm64`） | 双击图标 `< 600ms` 出现 `status.html` 品牌态，浅/深外观切换全程零白闪、无窗口尺寸跳变 | 待实机执行 |
+| UAT-2 | 日常热启动轻量化 | Windows / 银河麒麟 / macOS | 日常启动展示无 3 步进度条的轻量 `state=starting` 页并平滑切入工作台 | 待实机执行 |
+| UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；托盘指引方向符合平台（Windows 右下角 / macOS 右上角）；复制诊断信息有效；恢复联网后点「重新检查并启动」走完 `step=3` 进工作台 | 待实机执行 |
+| UAT-4 | 应用内欢迎向导与默认模型闭环 | 任一已连内网实机 | 「欢迎来到河洛」3 步向导完成登录 → 凭据 → Step 3 切换默认企业模型 → 复制首日示范提示词并收到首句回复 | 待实机执行 |
+| UAT-5 | 10 人种子用户 TTFV 内测 | 企业内网真实用户 | 从首次打开向导到收到第一句 AI 回复的总耗时 **`≤ 3 分钟`**，无一人迷路至手动设置页 | 待实机执行 |
 
 ---
 
@@ -289,10 +303,10 @@ git diff --check
 
 | 阶段 | 范围 | GitHub Issue | 当前状态 |
 |---|---|---|---|
-| **总跟踪（Epic）** | `CORP-DSH-PLAN-033` 端到端启动闭环与 UX/UI 升级 | [issue #582](https://github.com/hrygo/heluo-forge/issues/582) | 追踪中 |
-| **Phase 1（P1）** | 桌面壳秒现、零白闪、真实 3 阶段推进与页内原地自愈 | [issue #583](https://github.com/hrygo/heluo-forge/issues/583) | 计划就绪 |
-| **Phase 2（P2）** | 应用内欢迎向导品牌化、渐进披露、默认模型闭环与续接 | [issue #584](https://github.com/hrygo/heluo-forge/issues/584) | 计划就绪 |
-| **Phase 3（P3）** | 零空态首胜、全局快捷键评估与双端真机取证 | [issue #585](https://github.com/hrygo/heluo-forge/issues/585) | 计划就绪 |
+| **总跟踪（Epic）** | `CORP-DSH-PLAN-033` 端到端启动闭环与 UX/UI 升级 | [issue #582](https://github.com/hrygo/heluo-forge/issues/582) | 实施中（离线代码与单测就绪，待实机取证） |
+| **Phase 1（P1）** | 桌面壳秒现、零白闪、真实 3 阶段推进与页内原地自愈 | [issue #583](https://github.com/hrygo/heluo-forge/issues/583) | 已实现并完成离线单测 |
+| **Phase 2（P2）** | 应用内欢迎向导品牌化、渐进披露、默认模型闭环与续接 | [issue #584](https://github.com/hrygo/heluo-forge/issues/584) | 已实现并完成离线单测 |
+| **Phase 3（P3）** | 零空态首胜、全局快捷键评估与双端真机取证 | [issue #585](https://github.com/hrygo/heluo-forge/issues/585) | 首胜引导与快捷键评估已完成，双端真机取证待实机执行 |
 
 ---
 
