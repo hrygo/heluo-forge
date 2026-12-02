@@ -285,7 +285,8 @@ async function upsertComment(opts) {
     if (existing || comments.length < 100) break;
   }
   const pr = await ghApi(prPath, {}, token);
-  if (pr.state !== "open" || pr.head?.sha !== opts.headSha) return undefined;
+  if (pr.state !== "open" || pr.draft !== false ||
+    pr.head?.sha !== opts.headSha || pr.head?.repo?.full_name !== opts.repo) return undefined;
 
   const path = existing ? `/repos/${opts.repo}/issues/comments/${existing.id}` : commentsPath;
   const saved = await ghApi(path, { method: existing ? "PATCH" : "POST", body: JSON.stringify({ body }) }, token);
@@ -376,7 +377,7 @@ ${USAGE}`);
       dryRun: rest.includes("--dry-run")
     });
     if (url === undefined) {
-      process.stdout.write("PR 已更新或关闭，跳过评论。\n");
+      process.stdout.write("PR 已更新或不符合评审条件，跳过评论。\n");
       return;
     }
     process.stdout.write(`\u8BC4\u8BBA\u5DF2\u53D1\u5E03\uFF1A${url || "(\u672A\u8FD4\u56DE\u94FE\u63A5)"}

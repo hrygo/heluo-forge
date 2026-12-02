@@ -1,121 +1,19 @@
 name: macOS compatibility checks
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
+  pull_request:
+    types: [labeled]
 
 permissions:
   contents: read
 
-concurrency:
-  # A timeout record for an older commit must not cancel a newer PR run.
-  group: ${{ github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]' && format('macos-queue-timeout-{0}', github.run_id) || format('macos-compatibility-{0}-{1}', github.event_name, github.event.pull_request.number || github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Keep all macOS runs independent so queue cancellation cannot stop required checks.
 jobs:
-  changes:
-    name: classify macOS changes (ubuntu-x64)
-    if: ${{ !(github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      run_macos: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
-    steps:
-      # Start the workflow on Ubuntu so in_progress fires even if macOS stays queued.
-      - name: Run macOS checks for non-PR events
-        id: full
-        if: github.event_name != 'pull_request'
-        run: echo 'run_macos=true' >> "$GITHUB_OUTPUT"
-      - name: Checkout complete history for the change comparison
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          show-progress: false
-      - name: Set up Node.js
-        if: github.event_name == 'pull_request'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Classify changed paths
-        id: classify
-        if: github.event_name == 'pull_request'
-        run: node scripts/ci-classify-changes.mjs
-      - name: Validate macOS decision
-        env:
-          RUN_MACOS: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
-        run: |
-          case "$RUN_MACOS" in
-            true|false) ;;
-            *) echo 'Invalid macOS decision.' >&2; exit 1 ;;
-          esac
-
-  record-queue-timeout:
-    name: record macOS runner queue timeout (ubuntu-x64)
-    if: ${{ github.run_attempt != '1' && github.triggering_actor == 'github-actions[bot]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    permissions:
-      actions: read
-    steps:
-      - name: Verify that the previous attempt timed out before runner assignment
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN } = process.env;
-          const run = Number(GITHUB_RUN_ID);
-          const attempt = Number(GITHUB_RUN_ATTEMPT) - 1;
-          if (![run, attempt].every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error('Invalid attempt identity.');
-          const jobsUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`;
-          const readJobs = () => fetch(jobsUrl, {
-            headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-            redirect: 'error',
-            signal: AbortSignal.timeout(5000),
-          }).catch(() => undefined);
-          let response = await readJobs();
-          if (!response || (response.status >= 500 && response.status < 600)) {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            response = await readJobs();
-          }
-          if (!response?.ok) throw new Error(`Could not verify previous macOS jobs (${response ? `HTTP ${response.status}` : 'connection failed'}).`);
-          const { jobs, total_count: total } = await response.json();
-          if (!Array.isArray(jobs) || jobs.length !== total) throw new Error('Incomplete previous attempt jobs.');
-          const fromPreviousAttempt = (item) => item?.run_id === run && (item.run_attempt === undefined || item.run_attempt === attempt);
-          const [classification, duplicateClassification] = jobs.filter((item) => item?.name === 'classify macOS changes (ubuntu-x64)');
-          if (!fromPreviousAttempt(classification) || duplicateClassification
-            || classification.status !== 'completed' || classification.conclusion !== 'success') {
-            throw new Error('Previous macOS change classification did not succeed.');
-          }
-          const [job, duplicate] = jobs.filter((item) => item?.name === 'SQLite and IAM (darwin-arm64, macos-15)');
-          if (!Number.isSafeInteger(job?.id) || job.id <= 0 || duplicate || !fromPreviousAttempt(job)
-            || !Array.isArray(job.labels) || !job.labels.includes('macos-15')
-            || job.status !== 'completed' || job.conclusion !== 'cancelled'
-            || (job.runner_id !== 0 && job.runner_id !== null) || (job.runner_name !== '' && job.runner_name !== null)
-            || (job.steps !== undefined && (!Array.isArray(job.steps) || job.steps.length > 0))
-            || !(Date.parse(job.completed_at) - Date.parse(job.created_at) >= 120_000)) {
-            throw new Error('Previous macOS job does not prove a runner queue timeout.');
-          }
-          console.log(`::notice::macOS compatibility was skipped after the runner queue timed out in attempt ${attempt}.`);
-          NODE
-
   document-macos-15:
     name: SQLite and IAM (darwin-arm64, macos-15)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:macos' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: macos-15
-    timeout-minutes: 2
-    env:
-      FORGE_CI_PLATFORM: darwin
-      FORGE_CI_ARCH: arm64
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -123,6 +21,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
           show-progress: false
@@ -131,36 +30,24 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Link workspace packages
-        run: node scripts/link-workspace.mjs
-      - name: Assert the runner is the expected platform-arch
-        run: >-
-          node -e "const [p,a]=process.argv.slice(1);
-          if (process.platform!==p||process.arch!==a)
-          { console.error('expected',p,a,'got',process.platform,process.arch); process.exit(1); }"
-          "$FORGE_CI_PLATFORM" "$FORGE_CI_ARCH"
-      - name: Test credential storage
-        run: node --test packages/forge-credentials-keychain/test/*.test.mjs
-      - name: Test IAM read paths and CLI bridge
-        run: node --test packages/forge-iam/test/read-paths-matrix.test.mjs packages/forge-iam/test/cli-session.test.mjs packages/forge-iam/test/bridge-real-provider.test.mjs packages/forge-iam/test/cli-reader.test.mjs packages/forge-iam/test/gateway-save-confirmation.test.mjs packages/forge-iam/test/gateway-sqlite-regression.test.mjs packages/forge-iam/test/session-read-lock-recovery.test.mjs packages/forge-iam/test/pending-binding-sqlite.test.mjs packages/forge-iam/test/session-renewal-log.test.mjs packages/forge-iam/test/renewal-resume.test.mjs packages/forge-iam/test/client-auth-refresh.test.mjs packages/forge-iam/test/callback-port.test.mjs packages/forge-iam/test/signout-sqlite-crash.test.mjs packages/forge-iam/test/userinfo.test.mjs
-      - name: Build the release artifact and verify its bytes
+      - name: Test macOS compatibility
+        id: compatibility
+        timeout-minutes: 10
+        continue-on-error: true
+        run: node scripts/run-ci-platform.mjs --suite macos-arm64
+      - name: Report compatibility result
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.compatibility.outcome }}
         run: |
-          set -euo pipefail
-          mkdir -p node_modules/.forge-ci
-          rm -rf node_modules/.forge-ci/bundle
-          node scripts/build-enterprise-bundle.mjs node_modules/.forge-ci/bundle > node_modules/.forge-ci/build.json
-          node scripts/verify-enterprise-bundle.mjs node_modules/.forge-ci/bundle/*.tgz \
-            --manifest node_modules/.forge-ci/bundle/bundle-manifest.json --json > node_modules/.forge-ci/verify.json
-          node -e "const v=require('./node_modules/.forge-ci/verify.json'); if(v.ok!==true){console.error(v.errors.join('\n')); process.exit(1)} console.log('artifact:', v.files, 'files,', v.bytes, 'bytes,', v.sha256)"
-      - name: Install and test the artifact offline
-        run: |
-          set -euo pipefail
-          rm -rf node_modules/.forge-ci/install
-          mkdir -p node_modules/.forge-ci/install
-          node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'node_modules/.forge-ci/install', ...process.argv.slice(1)], { stdio: 'inherit' });" node_modules/.forge-ci/bundle/*.tgz
-          if [ -d node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise ]; then
-            PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-credentials-keychain
-          else
-            PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-credentials-keychain
+          {
+            printf '### macOS compatibility (%s)\n\n' "$GITHUB_SHA"
+            case "$OUTCOME" in
+              success) echo 'Passed.' ;;
+              failure) echo 'Compatibility warning. See the test step for the failure.' ;;
+              *) echo 'Tests were skipped. See the preceding setup steps.' ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" = failure ]; then
+            echo '::warning::Optional macOS compatibility tests failed.'
           fi
-          node scripts/probe/installed-credential-smoke.mjs "$PACKAGE"

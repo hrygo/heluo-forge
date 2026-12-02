@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
+import { EventEmitter, once } from 'node:events';
+import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
 import { createServiceGrant } from '../src/service-grant.mjs';
 import { createGrantStore } from '../src/store.mjs';
@@ -9,9 +10,33 @@ import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 
-test('a running model call survives the original expiry when the same session can renew', async (t) => {
+function controlRenewal(t) {
+  // Advance the Host's wall and monotonic clocks together. The issuer still
+  // handles real HTTP requests, with completion signaled by the Host.
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const events = new EventEmitter();
+  let dueAtMs;
+  return {
+    options: {
+      monotonic: () => Date.now(),
+      logRenewal(event, fields) {
+        if (event === 'renewal-scheduled') dueAtMs = fields.dueAtMs;
+        events.emit(event, fields);
+      },
+    },
+    waitFor: (event) => once(events, event),
+    fireBefore(deadline) {
+      assert.ok(dueAtMs > Date.now(), 'expected a scheduled renewal');
+      assert.ok(dueAtMs < deadline, 'renewal must be scheduled before the deadline');
+      t.mock.timers.tick(dueAtMs - Date.now());
+    },
+  };
+}
+
+test('a running model call survives the original expiry when the same session can renew', { timeout: 5000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
+  const renewal = controlRenewal(t);
   const deadline = Date.now() + 3000;
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   await createGrantStore(credentials).write({
@@ -29,7 +54,7 @@ test('a running model call survives the original expiry when the same session ca
     refreshSkewSeconds: 1, defaultProvider: 'enterprise',
     managedModels: { baseURL: 'https://gateway.corp.example/v1' },
   };
-  const service = createIamService(config, { credentials });
+  const service = createIamService(config, { credentials, ...renewal.options });
   const release = Promise.withResolvers();
   let adapter;
   const host = {
@@ -61,13 +86,15 @@ test('a running model call survives the original expiry when the same session ca
   const stream = prepared.stream(request);
   assert.equal((await stream.next()).value.text, 'started');
 
-  await delay(Math.max(0, deadline - 250 - Date.now()));
+  const committed = renewal.waitFor('refresh-committed');
+  renewal.fireBefore(deadline - 250);
+  await committed;
   const refreshesBeforeExpiry = oidc.counts.refresh;
-  await delay(Math.max(0, deadline + 150 - Date.now()));
+  t.mock.timers.tick(deadline + 150 - Date.now());
   // Exercise the post-expiry recovery too: the previous implementation did
   // not renew in the background and then misclassified the prepared call.
   await service.getAccessToken();
-  await new Promise((resolve) => setImmediate(resolve));
+  await setImmediate();
   release.resolve();
   const result = (await stream.next()).value;
   assert.equal(result.reason.kind, 'stop', JSON.stringify(result));
@@ -192,22 +219,25 @@ test('a failed refresh claim is shared and can be retried after storage recovers
   assert.equal(service.getView().state, 'ready');
 });
 
-test('a refresh token that expires first is renewed before its own deadline', async (t) => {
+test('a refresh token that expires first is renewed before its own deadline', { timeout: 5000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
+  const renewal = controlRenewal(t);
+  const refreshDeadline = Date.now() + 2400;
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   await createGrantStore(credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
     obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 30_000).toISOString(),
-    refreshExpiresAt: new Date(Date.now() + 2400).toISOString(),
+    refreshExpiresAt: new Date(refreshDeadline).toISOString(),
   });
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
-    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, { credentials });
+    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, { credentials, ...renewal.options });
   t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  const timeout = Date.now() + 2000;
-  while (oidc.counts.refresh === 0 && Date.now() < timeout) await delay(20);
+  const committed = renewal.waitFor('refresh-committed');
+  renewal.fireBefore(refreshDeadline);
+  await committed;
   assert.equal(oidc.counts.refresh, 1);
   assert.equal(service.getView().state, 'ready');
 });
@@ -215,17 +245,20 @@ test('a refresh token that expires first is renewed before its own deadline', as
 test('disposing the Host cancels scheduled renewal without changing the stored session', async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
+  const renewal = controlRenewal(t);
+  const deadline = Date.now() + 1200;
   const grant = { version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
-    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 1200).toISOString() };
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(deadline).toISOString() };
   const store = createGrantStore(credentials);
   await store.write(grant);
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
-    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, { credentials });
+    redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, { credentials, ...renewal.options });
   t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
   await service.dispose();
-  await delay(800);
+  renewal.fireBefore(deadline);
+  await setImmediate();
   assert.equal(oidc.counts.refresh, 0);
   assert.deepEqual((await store.read()).grant, grant);
 });
@@ -233,68 +266,50 @@ test('disposing the Host cancels scheduled renewal without changing the stored s
 test('a temporary preflight outage does not discard a valid session and is retried before expiry', { timeout: 15_000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
-  const firstPreflight = Promise.withResolvers();
-  const retryPreflight = Promise.withResolvers();
-  const refreshCompleted = Promise.withResolvers();
-  let clock = Date.now();
-  const accessExpiresAt = clock + 5000;
+  const renewal = controlRenewal(t);
+  const accessExpiresAt = Date.now() + 5000;
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   const grant = {
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
-    obtainedAt: new Date(clock).toISOString(), accessExpiresAt: new Date(accessExpiresAt).toISOString(),
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(accessExpiresAt).toISOString(),
   };
   const store = createGrantStore(credentials);
   await store.write(grant);
-  // The Host renews on its own clock. Driving that clock explicitly keeps the
-  // retry deadline an asserted invariant instead of a wall-clock race that a
-  // loaded CI runner can lose.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const settle = async () => { for (let i = 0; i < 25; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
-  const advance = async (ms) => { clock += ms; t.mock.timers.tick(ms); await settle(); };
   let keyRequests = 0;
   let retriedAt = null;
   let refreshSentAt = null;
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
     redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 3 }, {
     credentials,
-    now: () => clock,
+    ...renewal.options,
     fetch: async (url, init) => {
       if (String(url).endsWith('/jwks')) {
         keyRequests += 1;
-        if (keyRequests === 1) {
-          firstPreflight.resolve();
-          throw new Error('synthetic outage');
-        }
-        retriedAt = clock;
-        retryPreflight.resolve();
+        if (keyRequests === 1) throw new Error('synthetic outage');
+        retriedAt = Date.now();
       }
       if (String(url).endsWith('/token') && init?.method === 'POST') {
-        refreshSentAt = clock;
-        const response = await fetch(url, init);
-        refreshCompleted.resolve();
-        return response;
+        refreshSentAt = Date.now();
       }
       return fetch(url, init);
     },
   });
-  t.after(async () => { await service.dispose(); t.mock.timers.reset(); await oidc.close(); });
+  t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  while (keyRequests === 0 && clock < accessExpiresAt) await advance(250);
+  const retryScheduled = renewal.waitFor('renewal-scheduled');
+  renewal.fireBefore(accessExpiresAt);
+  const [retry] = await retryScheduled;
+  assert.equal(retry.backoff, true);
   assert.equal(keyRequests, 1, 'the scheduled renewal reaches the preflight');
-  await firstPreflight.promise;
-  await settle();
   assert.equal(oidc.counts.refresh, 0, 'no refresh request was sent during preflight');
   assert.equal(service.getView().state, 'ready');
   assert.deepEqual((await store.read()).grant, grant, 'the unconsumed refresh grant remains intact');
-  // Walk to the retry without ever crossing the access deadline: a retry armed
-  // after expiry could never run here, so the assertion is about the deadline
-  // the Host scheduled, not about how fast the runner is.
-  while (keyRequests < 2 && clock < accessExpiresAt) await advance(250);
+  const committed = renewal.waitFor('refresh-committed');
+  renewal.fireBefore(accessExpiresAt);
+  await committed;
   assert.equal(keyRequests, 2, 'the preflight retry runs before the access deadline');
-  await retryPreflight.promise;
   assert.ok(retriedAt < accessExpiresAt, 'the retry preflight was sent before the access deadline');
-  await refreshCompleted.promise;
   assert.equal(oidc.counts.refresh, 1);
   assert.ok(refreshSentAt < accessExpiresAt, 'the renewal request was sent before the access deadline');
   assert.equal(service.getView().state, 'ready');
@@ -304,48 +319,45 @@ for (const [accessState, outage] of [['missing', 'network'], ['expired', 'networ
   test(`preflight failure after access expiry is retried automatically (${accessState} access, ${outage})`, { timeout: 15_000 }, async (t) => {
     const oidc = await startMockOidc({ accessTtl: 30 });
     const credentials = new MemoryCredentials();
-    const firstPreflight = Promise.withResolvers();
-    let clock = Date.now();
+    const renewal = controlRenewal(t);
+    const refreshDeadline = Date.now() + 5000;
     oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
     const grant = {
       version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
-      refreshToken: 'synthetic-refresh', scope: 'openid', obtainedAt: new Date(clock).toISOString(),
-      refreshExpiresAt: new Date(clock + 5000).toISOString(),
+      refreshToken: 'synthetic-refresh', scope: 'openid', obtainedAt: new Date().toISOString(),
+      refreshExpiresAt: new Date(refreshDeadline).toISOString(),
       ...(accessState === 'expired' ? {
-        accessToken: 'expired-access', accessExpiresAt: new Date(clock - 1000).toISOString(),
+        accessToken: 'expired-access', accessExpiresAt: new Date(Date.now() - 1000).toISOString(),
       } : {}),
     };
     const store = createGrantStore(credentials);
     await store.write(grant);
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     let keyRequests = 0;
     const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
       redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, {
       credentials,
-      now: () => clock,
+      ...renewal.options,
       fetch: async (url, init) => {
         if (String(url).endsWith('/jwks') && ++keyRequests === 1) {
-          firstPreflight.resolve();
           if (outage === 'HTTP 503') return Response.json({}, { status: 503 });
           throw new Error('synthetic outage');
         }
         return fetch(url, init);
       },
     });
-    t.after(async () => { await service.dispose(); t.mock.timers.reset(); await oidc.close(); });
+    t.after(async () => { await service.dispose(); await oidc.close(); });
     const views = service.watch();
     await views.next();
+    const retryScheduled = renewal.waitFor('renewal-scheduled');
     await service.hydrate();
-    await firstPreflight.promise;
-    // Let the failed preflight schedule its retry before advancing the clock.
-    await new Promise((resolve) => setImmediate(resolve));
+    const [retry] = await retryScheduled;
+    assert.equal(retry.backoff, true);
     assert.equal(keyRequests, 1);
     assert.equal(oidc.counts.refresh, 0, 'the failed preflight did not send a refresh request');
     assert.equal(service.getView().state, 'expired');
     assert.deepEqual((await store.read()).grant, grant, 'the unconsumed refresh grant remains intact');
 
-    clock += 3000;
-    t.mock.timers.tick(3000);
+    renewal.fireBefore(refreshDeadline);
     let view;
     do { ({ value: view } = await views.next()); } while (view.state !== 'ready');
     assert.equal(oidc.counts.refresh, 1, 'the Host retries without a view poll');
@@ -355,9 +367,10 @@ for (const [accessState, outage] of [['missing', 'network'], ['expired', 'networ
   });
 }
 
-for (const accessDeadline of ['later', 'same']) test(`a refresh token expiring ${accessDeadline === 'same' ? 'with' : 'before'} access is renewed when configured skew is zero`, async (t) => {
+for (const accessDeadline of ['later', 'same']) test(`a refresh token expiring ${accessDeadline === 'same' ? 'with' : 'before'} access is renewed when configured skew is zero`, { timeout: 5000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
+  const renewal = controlRenewal(t);
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   const now = Date.now();
   await createGrantStore(credentials).write({
@@ -370,6 +383,7 @@ for (const accessDeadline of ['later', 'same']) test(`a refresh token expiring $
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
     redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 0 }, {
     credentials,
+    ...renewal.options,
     fetch: async (url, init) => {
       if (String(url).endsWith('/token') && init?.method === 'POST') refreshSentAt = Date.now();
       return fetch(url, init);
@@ -377,14 +391,11 @@ for (const accessDeadline of ['later', 'same']) test(`a refresh token expiring $
   });
   t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  // Each wait owns its budget: one absolute deadline shared by both loops left
-  // the second one only whatever the first did not spend.
-  const refreshDeadline = Date.now() + 2700;
-  while (oidc.counts.refresh === 0 && Date.now() < refreshDeadline) await delay(20);
+  const committed = renewal.waitFor('refresh-committed');
+  renewal.fireBefore(now + 2400);
+  await committed;
   assert.equal(oidc.counts.refresh, 1, 'refresh begins before the refresh token expires');
   assert.ok(refreshSentAt < now + 2400, 'the request was sent before the refresh token expired');
-  const readyDeadline = Date.now() + 1000;
-  while (service.getView().state !== 'ready' && Date.now() < readyDeadline) await delay(20);
   assert.equal(service.getView().state, 'ready');
 });
 
@@ -600,24 +611,34 @@ test('a discovery outage after the cache expires does not claim or consume the r
 test('a lost refresh response keeps the ready view and leaves pending without retrying', { timeout: 7000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30, dropRefreshResponse: true });
   const credentials = new MemoryCredentials();
-  const failed = Promise.withResolvers();
+  const renewal = controlRenewal(t);
+  const deadline = Date.now() + 3000;
+  let refreshPosts = 0;
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   await createGrantStore(credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
-    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 3000).toISOString(),
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(deadline).toISOString(),
   });
   const service = createIamService({ ...oidc.endpoints, clientId: oidc.clientId,
     redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 }, {
     credentials,
-    logRenewal(event) { if (event === 'renewal-failed') failed.resolve(); },
+    ...renewal.options,
+    fetch: async (url, init) => {
+      if (String(url).endsWith('/token') && init?.method === 'POST') refreshPosts += 1;
+      return fetch(url, init);
+    },
   });
   t.after(async () => { await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  await failed.promise;
+  const failed = renewal.waitFor('renewal-failed');
+  renewal.fireBefore(deadline);
+  await failed;
   assert.equal((await service.syncFromStore()).state, 'ready');
   assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshOperation.state, 'pending');
-  await delay(600);
+  t.mock.timers.tick(600);
+  await setImmediate();
+  assert.equal(refreshPosts, 1, 'the ambiguous POST is not replayed');
   assert.equal(oidc.counts.refresh, 1);
 });
 
@@ -716,37 +737,37 @@ test('a Host that loses its refresh claim adopts the peer 401 rejection without 
   assert.equal(posts, 1);
 });
 
-test('a view read joins this Host\'s own refresh without exposing a temporary sign-out', async (t) => {
+test('a view read joins this Host\'s own refresh without exposing a temporary sign-out', { timeout: 5000 }, async (t) => {
   const oidc = await startMockOidc({ accessTtl: 30 });
   const credentials = new MemoryCredentials();
+  const renewal = controlRenewal(t);
+  const deadline = Date.now() + 2500;
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   oidc.refreshTokens.set('synthetic-refresh', { subject: 'E1001' });
   await createGrantStore(credentials).write({
     version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer: oidc.issuer, subject: 'E1001', clientId: oidc.clientId,
     refreshToken: 'synthetic-refresh', accessToken: 'synthetic-access', scope: 'openid',
-    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 2500).toISOString(),
+    obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(deadline).toISOString(),
   });
   const config = { ...oidc.endpoints, clientId: oidc.clientId,
     redirectUri: 'http://127.0.0.1:4567/iam/callback', refreshSkewSeconds: 1 };
-  const service = createIamService(config, { credentials, fetch: async (url, init) => {
+  const service = createIamService(config, { credentials, ...renewal.options, fetch: async (url, init) => {
     if (String(url).endsWith('/token') && init?.method === 'POST') {
       entered.resolve();
       await release.promise;
     }
     return fetch(url, init);
   } });
-  const observer = createIamService(config, { credentials });
+  const observer = createIamService(config, { credentials, monotonic: renewal.options.monotonic });
   t.after(async () => { release.resolve(); await observer.dispose(); await service.dispose(); await oidc.close(); });
   await service.hydrate();
-  let timer;
-  await Promise.race([entered.promise, new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('refresh did not start')), 4000);
-  })]).finally(() => clearTimeout(timer));
+  renewal.fireBefore(deadline);
+  await entered.promise;
   assert.notEqual((await observer.hydrate()).state, 'ready', 'another Host cannot assume the pending operation succeeded');
   let settled = false;
   const view = service.syncFromStore().finally(() => { settled = true; });
-  await delay(50);
+  await setImmediate();
   assert.equal(settled, false, 'a view must wait for this Host\'s pending rotation');
   release.resolve();
   assert.equal((await view).state, 'ready');

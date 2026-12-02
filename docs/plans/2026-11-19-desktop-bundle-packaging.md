@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.12.0 |
+| 版本 | V0.12.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -18,7 +18,7 @@
 | 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
 | 适用范围 | 实施顺序。G0 各项在验证前保持未测，不因实现先行视为通过；本计划的门禁规则与回退预案不变。2026-12-01 的裁决适用于 dsh 闭包与内置运行时里的全部组件，品牌与员工包不在此列；各项在 Windows 上的表现未验 |
-| 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `release-bundle` 已接入 mac-arm64 与 win-x64 草稿构建，员工包回执交接及草稿终检的远端 tag 构建与重跑待取证。v0.1.25 的实际 DMG 已在 Apple Silicon 安装并打开首启页，IAM Discovery 阻断进入工作区。仍未实测或未出书面结论项：第三方再分发许可书面结论、内置运行时 Windows / Linux 载荷与运行、Windows / Linux 自承载与 VM 安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
+| 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `v0.1.26` 已通过员工包、插件、四端草稿构建和草稿终检。`v0.1.27-ci.1` 在同一提交上通过全量仓库检查、macOS 必跑冒烟和四端草稿终检。v0.1.25 的实际 DMG 已在 Apple Silicon 安装并打开首启页，IAM Discovery 阻断进入工作区。仍未实测或未出书面结论项：第三方再分发许可书面结论、内置运行时 Windows / Linux 载荷与运行、Windows / Linux 自承载与 VM 安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
 | 交付门禁 | 统一构建已有离线用例及历史草稿构建证据。macOS 实际 DMG 仅完成安装与首启页面取证，工作区和企业 IAM 验收未完成。正式分发仍受目标环境与再分发许可门禁约束；Electron / Chromium 及内置运行时的再分发许可书面结论、三平台目标机实测验收均未完成 |
 | 文档层级 | L2 实施计划；范围由需求基线承担，安装路径选型收敛后回写需求基线 D3 与受控架构文档 |
 
@@ -34,7 +34,7 @@
 |---|---|---|---|
 | Windows x64 | 自建壳 NSIS 安装包与解压即用的 zip（§4.3） | 小原办公 Electron 壳内嵌锁定版 dsh 运行时、预编译原生依赖与内置运行时（Python 与 Office 库、Node、pnpm），加载本机 `dsh --profile heluo-desktop`（仅绑定 `127.0.0.1` 的固定端口 30810）；企业插件与配置由随包企业资产在首启时装载；GitHub Actions 构建 | CI 草稿已接入；VM 与实机未验收 |
 | macOS arm64 | 自建壳 dmg | Apple Silicon 安装包与首开引导（Gatekeeper 未签名首开路径按实测记录）；GitHub Actions 构建 | CI 草稿已接入，目标机验收待完成 |
-| 银河麒麟 aarch64 / x86_64 | 自建壳 deb | 同一壳工程的麒麟双架构产物（deb 元数据、内部软件源双路径）；GitHub Actions 构建 | 脚本支持 `--arch`；CI 与实机未验收 |
+| 银河麒麟 aarch64 / x86_64 | 自建壳 deb | 同一壳工程的麒麟双架构产物（deb 元数据、内部软件源双路径）；GitHub Actions 构建 | 两架构均有 CI 草稿；目标机安装与首启待验 |
 
 品牌定制采用两个层级（壳本体在全平台均为自有产物）：
 
@@ -131,12 +131,14 @@
 5. **插件加载**：企业组合包 `@heluo/forge-enterprise` 为默认安装单元，研发扩展包 `@heluo/forge-engineering` 按需加入企业资产（其补丁层不含 IAM 行，以中性 tgz 原样随包）。壳首启时委托员工包内的安装器（`init-enterprise-plugin.mjs`）完成：校验员工包完整性、安装企业插件包（`dsh plugin --profile heluo-desktop add <tgz>`，经自承载 Node 运行）并核对制品证据、把客户端密钥写入本机凭据库后删除明文副本。企业配置随私版 tgz 内的 `dsh.bundle.patch` 由宿主随包装载；壳是否还需向 `heluo-desktop` profile 写入 `cordis.patch.yml` 与企业 npm 源 / 索引 preset，待 P0 第 6 项结论后确定，在此之前不写入。任一步失败不进入工作区；已完成的首启按员工包清单摘要记录，同一员工包不再重复初始化。
 6. **人工确认**：统一构建放在受保护的 GitHub 环境中，审批人批准后构建才运行；无人批准不产出员工包。
 7. **交付**：有仓库写权限的人从草稿 Release 取件并核对制品摘要。手工交付仅将已确认无内嵌客户端密钥的制品部署到企业内网下载站。含内嵌密钥的制品留在受限草稿 Release，经已批准的受限渠道交付。密钥状态未知的制品须先确认，方可进入下载站。工作流不发布 Release：上传时遇同名 Release 已发布即拒绝，上传后回读 Release 核对资产名与大小，不一致即报告失败。是否公开发布是另行的人工决定，没有防止误发布的技术开关。
-8. **CI 纪律**：固定 Action SHA、最小权限、构建日志不含敏感值；工作流变更配套正反向用例，遵循仓库 CI 约定。
+8. **CI 门禁**：推送 `v*` tag 时，`repository checks` 对该 tag 提交执行全量验证，`release-bundle` 生成员工包、插件和四端制品。交付前核对两条运行的 `headSha` 与远端 tag 的提交一致，并要求全量验证与草稿终检均成功。手动重建沿用同 tag 提交的全量证据，需重验时在该 tag 上手动运行 `repository checks`。`desktop-mac` 在锁定工具链上执行 Apple Silicon 定向冒烟，通过后构建 DMG。固定 Action SHA、最小权限、构建日志不含敏感值，工作流变更配套正反向用例。
 9. **公开仓写权限边界**：仅 `release-bundle` 工作流声明 `contents: write`，用于创建草稿 Release 与上传资产，其余工作流一律只读。例外按构造收窄：顶层权限仅 `contents: write` 一项，触发仅推 `v*` tag 与手动触发，检出步骤不持久化凭据；`secrets` 只以环境变量映射的形式出现在配置注入步骤，键名限定为配置清单；令牌只经环境变量提供给需要读草稿或写权限的步骤。
 10. **可追溯性**：员工包清单记录源提交、插件包摘要与配置键名，不记录配置值。
 11. **独立插件资产**：企业底座插件 tgz 另作为该草稿 Release 的独立资产挂载，终端只装插件时不必下载并解包整个员工包。字节直接取自员工包本身（`scripts/extract-plugin-assets.mjs` 按回执中的 Release ID 读取草稿，核对 tag、草稿状态、`heluo-forge-employee-assets.zip` 的资产 ID 和原始 SHA-256，再按包内 `employee-manifest.json` 声明的路径与 SHA-256 取出 `<role>-plugin/*.tgz`），不重新构建：重新构建会在任一打包环节失去可复现性时产出「同版本不同字节」，而 Release 说明里列的是员工包内那份摘要。该作业只读 `github.token`，不读配置密钥；可导出项仅为该企业底座与可选的中性研发扩展 tgz，清单里出现其他包即失败。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 自身没有补丁层（挂载行由企业底座补丁层插入），私版工具链只接受企业底座为产物根（`buildPrivateTarball` 拒绝其他包名），IAM 校验器按 `node_modules/@heluo/forge-iam/` 绑定，且单独挂载会绕开企业底座的七行官方停用（O3）与值级加密凭据。要让 IAM 成为可独立发布的单安装单元，须先把这四条一并设计并复核。
 12. **下载站点包**：同一 tag 重建时，工作流仅按精确资产名从该 tag 的草稿 Release 撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。在 `employee`、`plugin` 与四个桌面作业完成后，`site` 仅在 `employee` 的 `site_eligibility` 明确为 `download-site-eligible` 时运行。内嵌密钥或状态未知时不生成站点。确认内嵌密钥时，`employee` 输出 `restricted-draft-only`，GitHub Actions 作业摘要记录跳过站点，制品按第 7 条受限交付。生成、跳过与重建撤下旧站点资产均待实际 tag 构建取证。站点生成器仍独立检查员工 ZIP 与桌面制品，发现内嵌客户端密钥即拒绝生成。`scripts/build-site-package.mjs` 先按同运行回执核验草稿与员工 ZIP，再从该草稿按名字取回其余产物（流式下载，逐个核对 Release 报告的字节数），以员工包里的 `employee-manifest.json` 与 `desktop-update.json` 定版本、插件包与通道，写出更新清单、下载页与 `SHA256SUMS`，打成 `heluo-forge-site-<tag>.zip` 并与回执一起挂回同一草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，通道目录放更新清单与清单指向的安装包，`v<版本>/` 放员工包、插件包与 Windows zip，根目录放下载页与校验清单（布局与 nginx 示例见[双端客户端分发](<../../deploy/clients/README.md#内网下载站>)）。更新清单的 SHA-512 取自草稿上的最终字节：`latest.yml` 与 `latest-mac.yml` 用 electron-builder 的形态，`latest-linux.json` 按 `amd64` 与 `arm64` 分列，壳按本机架构选取；安装包只存一份（有通道目录时在其中，否则在 `v<版本>/`），站点包因此约 1.4 GB，在 Release 单个资产 2 GiB 的上限之内。Windows 作业随安装包上传 `.exe.blockmap`，缺失即失败。上传以 `--expect-release-id` 和 `--expect-source-asset-id` 绑定到取件时的草稿与员工 ZIP；该作业只读 `github.token`，不读任何配置 Secret。员工包没有配置更新源时不出通道目录与清单，安装包留在 `v<版本>/` 供人工下载。
 13. **草稿终检**：各制品作业结束后，按同运行回执核对草稿、员工 ZIP 及其清单，核对清单的源提交与该次运行提交一致，核验清单声明的插件、桌面资产和桌面回执，并按清单与 `site` 实际结果核验站点 ZIP／回执同时存在或同时缺席。桌面与站点回执的 `employeeSource` 须与同运行员工包回执一致，Windows EXE 回执须绑定 blockmap。成功前按固定 Release ID 再次回读，核对草稿身份以及必需资产的 ID、上传状态、大小和 SHA-256 均与已核验快照一致。工作流记录终检结论。人工修改标题、说明后仍需按固定 Release ID 和远端 tag 回读。复跑和取件步骤见[统一构建验收与恢复](../../.agents/skills/heluo-forge-release-bundle/SKILL.md#统一构建验收与恢复)。
+
+`v0.1.26` 的员工包、插件及 macOS arm64、Windows x64、Linux x64、Linux arm64 构建与草稿终检均成功，受限草稿的 `site` 作业按准入跳过。`v0.1.27-ci.1` 的 `cf7be81e` 在同一 tag 上通过仓库全量和四端草稿终检。DMG 阶段的锁定版本 Mac 冒烟通过，终检确认草稿的 14 项资产与回执，受限草稿未生成站点资产。符合准入的站点生成、目标机安装和首启仍需独立验收。 [v0.1.26 历史运行](https://github.com/hrygo/heluo-forge/actions/runs/46974895767) · [同 tag 全量](https://github.com/hrygo/heluo-forge/actions/runs/46983024809) · [预发草稿终检](https://github.com/hrygo/heluo-forge/actions/runs/46983024688)
 
 **统一构建改造清单**（P1 实施，先于壳构建接入）：
 

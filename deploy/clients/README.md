@@ -4,9 +4,9 @@
 
 | 平台 | 形态 | 一期范围 | 当前 |
 |---|---|---|---|
-| Windows x64 | 自建 Electron 桌面壳，两种形态：NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`）与解压即用的 `.zip`（`heluo-forge-enterprise-<version>-win-x64.zip`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 安装包 CI 已产草稿包；zip 的构建步骤已接入、尚未产出；均未签名、未做 VM 与企业终端实机验收 |
+| Windows x64 | 自建 Electron 桌面壳，两种形态：NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`）与解压即用的 `.zip`（`heluo-forge-enterprise-<version>-win-x64.zip`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 安装包与 ZIP 均有 CI 草稿；均未签名，VM 与企业终端安装待验 |
 | macOS arm64 / x64 | 同源桌面壳 `.zip` / `.dmg`（未签名、未公证） | 按需交付 | `arm64` 实际 DMG 已安装并打开首启页，IAM Discovery 阻断进入工作区；`x64` 与工作区验收待测 |
-| 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元）；若 Electron 兼容性探针受阻则回退 `dsh --profile web` + 浏览器方案 | 约 400 台 | 未构建、未实机验证 |
+| 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元）；若 Electron 兼容性探针受阻则回退 `dsh --profile web` + 浏览器方案 | 约 400 台 | 双架构已有 CI 草稿；目标机安装与首启待验 |
 
 ## Web 浏览器
 
@@ -19,9 +19,9 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | 资产 | 用途 | 状态 |
 |---|---|---|
 | Windows NSIS 安装包与静默安装参数 | 自助安装与无交互安装 | CI 已产草稿包；VM 与实机未验 |
-| Windows zip（解压即用） | 不经安装向导，解压即运行 | 构建步骤已接入、尚未产出；实机未验 |
+| Windows zip（解压即用） | 不经安装向导，解压即运行 | CI 已产草稿包；实机未验 |
 | macOS arm64 / x64 安装包与首开引导 | 自助安装（Gatekeeper 未签名绕过指引） | `arm64` 已验证安装和打开首启页；工作区、Gatekeeper 与 `x64` 待验。见[版本实测记录](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
-| 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 待构建、未实机验证 |
+| 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
 | 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
@@ -52,7 +52,11 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 | 切换版本 | 覆盖解压前先退出应用；新版删掉的文件覆盖后仍会留着，换一个空的解压位置更稳妥。降级没有安装包「异版本先卸载再安装」的保护 |
 | 签名 | 与安装包一样未签名 |
 
-> 注：解压耗时取决于解压工具与终端的实时扫描，Windows 上尚未实测；zip 的构建步骤已接入 `release-bundle`，产物尚未产出。
+> 注：解压耗时取决于解压工具与终端的实时扫描，Windows 上尚未实测。
+
+## 统一构建与取件
+
+交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量验证、员工包、插件、四端制品和草稿终检。Apple Silicon 定向冒烟属于 DMG 构建门禁。`v0.1.27-ci.1` 已在同一个 tag 提交上通过全量检查、四端构建和草稿终检。终端安装与首启按目标环境取证。 [打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
 
 ## 内网下载站
 

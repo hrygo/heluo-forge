@@ -26,7 +26,9 @@ test('reconciles only owned labels and preserves unrelated labels', async () => 
 test('visits all pages, rejects partial data and propagates failures', async () => {
   const visited = [];
   const api = { list: async cursor => cursor === null ? { prs: [1], next: 'page2' } : { prs: [2], next: null }, read: async n => ({ number: n, state: 'OPEN', isDraft: false, reviewDecision: null, labels: visited.includes(n) ? [{ name: labels[0] }] : [] }), add: async n => visited.push(n), remove: async () => {} };
-  await syncAll(api);
+  assert.deepEqual(await syncAll(api), { changed: 2, unchanged: 0 });
+  assert.deepEqual(visited, [1, 2]);
+  assert.deepEqual(await syncAll(api), { changed: 0, unchanged: 2 });
   assert.deepEqual(visited, [1, 2]);
   await assert.rejects(syncAll({ ...api, read: async () => { throw Error('read failed'); } }), /2 PR/);
   await assert.rejects(syncAll({ ...api, list: async () => ({ prs: [], next: '' }) }), /cursor/);
@@ -49,16 +51,44 @@ test('GitHub API uses GraphQL data, rejects incomplete labels and propagates HTT
   await assert.rejects(missingCursor.list(null), /cursor/);
 });
 
-test('workflow runs trusted main only, serializes runs and grants minimal write scope', async () => {
+test('workflow runs manually on the default branch, serializes runs and grants minimal write scope', async () => {
   const { readFile } = await import('node:fs/promises');
   const workflow = await readFile(new URL('../.github/workflows/pr-review-labels.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /schedule:\s*\n\s*- cron:/);
-  assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\n/mu);
+  assert.match(workflow, /if: github\.ref == format\('refs\/heads\/\{0\}', github\.event\.repository\.default_branch\)/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /pull-requests: write/);
   assert.doesNotMatch(workflow, /pull_request_target|pull_request_review:|issues: write|secrets\./);
   assert.match(workflow, /persist-credentials: false/);
+});
+
+test('review label command logs changed and no-op PR counts from synchronization', async () => {
+  const { execFile } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const { promisify } = await import('node:util');
+  const script = fileURLToPath(new URL('../scripts/pr-review-labels.mjs', import.meta.url));
+  const fixture = `
+    const label = 'review: awaiting review';
+    const labeled = new Set([2]);
+    globalThis.fetch = async (url, { method, body }) => {
+      const path = new URL(url).pathname;
+      if (method === 'POST' && path === '/repos/corp/example/issues/1/labels') {
+        if (JSON.parse(body).labels[0] !== label) throw new Error('Unexpected label');
+        labeled.add(1);
+        return Response.json([{ name: label }]);
+      }
+      if (path !== '/graphql') throw new Error('Unexpected request');
+      const { number } = JSON.parse(body).variables;
+      const repository = number === undefined
+        ? { pullRequests: { nodes: [{ number: 1 }, { number: 2 }], pageInfo: { hasNextPage: false } } }
+        : { pullRequest: { number, state: 'OPEN', isDraft: false, reviewDecision: null,
+            labels: { nodes: labeled.has(number) ? [{ name: label }] : [], pageInfo: { hasNextPage: false } } } };
+      return Response.json({ data: { repository } });
+    };`;
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(fixture)}`, script,
+  ], { env: { GITHUB_TOKEN: 'fixture-token', GITHUB_REPOSITORY: 'corp/example' } });
+  assert.match(stdout, /1 changed, 1 no-op/u);
 });
 
 test('continues to later PRs after one API error and reports failure', async () => {
@@ -77,6 +107,6 @@ test('rechecks state after changes and corrects a concurrent review', async () =
     if (count === 2) return { number: 7, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', labels: [{ name: labels[0] }] };
     return { number: 7, state: 'OPEN', isDraft: false, reviewDecision: 'CHANGES_REQUESTED', labels: [{ name: labels[1] }] };
   }, add: async (_, label) => changed.push(['add', label]), remove: async (_, label) => changed.push(['remove', label]) };
-  await syncAll(api);
+  assert.deepEqual(await syncAll(api), { changed: 1, unchanged: 0 });
   assert.deepEqual(changed, [['add', labels[0]], ['remove', labels[0]], ['add', labels[1]]]);
 });

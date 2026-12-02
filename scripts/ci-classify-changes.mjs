@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const full = (reason) => ({ run_platforms: true, run_macos: true, run_dsh_host_probe: true, reason });
+const full = (reason) => ({ test_suite: 'full', run_platforms: true, run_dsh_host_probe: true, run_windows_git: true, reason });
 const isObjectId = (value) => typeof value === 'string'
   && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value)
   && !/^0+$/u.test(value);
@@ -125,6 +125,14 @@ function collidesWithTree(index, path) {
 }
 
 const APPROVED_ROOT_DOCS = new Set(['README.md', 'CONTRIBUTING.md', 'SECURITY.md']);
+const DOCS_LANE_PREFIXES = ['docs/design/verification/', 'docs/engineering/', 'docs/collaboration/', 'docs/operations/', 'docs/plans/'];
+
+const WINDOWS_GIT_INPUTS = new Set([
+  '.gitattributes', '.gitignore', '.node-version', '.dsh-version',
+  'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+  'scripts/ci-classify-changes.mjs', 'scripts/run-ci-platform.mjs',
+  'scripts/link-workspace.mjs', 'scripts/lib/bundle-rules.mjs',
+]);
 
 const NON_PLATFORM_ASSET_PREFIXES = [
   '.agents/skills/',
@@ -132,6 +140,8 @@ const NON_PLATFORM_ASSET_PREFIXES = [
 ];
 
 const ISOLATED_NON_PLATFORM_FILES = new Set([
+  'services/market-index/index-format.mjs',
+  'services/market-index/test/index-format.test.mjs',
   'scripts/build-desktop-installer.mjs',
   'scripts/derive-brand-icons.mjs',
   'scripts/stage-desktop-payload.mjs',
@@ -197,6 +207,11 @@ function isApprovedDocPath(path) {
   return APPROVED_ROOT_DOCS.has(path) || (path.startsWith('docs/') && path.endsWith('.md'));
 }
 
+function isDocsLaneEdit({ path, status }) {
+  return status === 'M' && (path === 'README.md'
+    || (path.endsWith('.md') && DOCS_LANE_PREFIXES.some((prefix) => path.startsWith(prefix))));
+}
+
 function isNonPlatformAsset(path) {
   return isApprovedDocPath(path)
     || NON_PLATFORM_ASSET_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -206,6 +221,15 @@ function isIsolatedNonPlatformPath(path) {
   return isNonPlatformAsset(path)
     || path.startsWith('services/forge-desktop/')
     || ISOLATED_NON_PLATFORM_FILES.has(path);
+}
+
+function isWindowsGitInput(path) {
+  if (WINDOWS_GIT_INPUTS.has(path)) return true;
+  if (path.startsWith('.github/') || path.startsWith('scripts/') || path.startsWith('tests/')) {
+    return !isIsolatedNonPlatformPath(path);
+  }
+  // Product packages cannot alter the standalone Git hooks or scanner.
+  return !path.startsWith('packages/') && !isIsolatedNonPlatformPath(path);
 }
 
 function isPortableRegularChange({ path, status, oldMode, newMode }, tree) {
@@ -271,21 +295,24 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     ], cwd);
     const changes = parseRawDiff(output);
     if (changes.length === 0) return full('empty diff');
-    const tree = changes.some(({ status }) => status === 'A')
+    const docsCandidate = changes.every(isDocsLaneEdit);
+    const tree = (docsCandidate || changes.some(({ status }) => status === 'A'))
       ? createTreeIndex(nulFields(gitRunner(['ls-tree', '-r', '-z', '--name-only', '--full-tree', checkout], cwd)))
       : null;
     if (!changes.every((entry) => isPortableRegularChange(entry, tree))) {
       return full('non-isolated or unsafe change');
     }
-    const runDshHostProbe = changes.some(({ path }) => isHostProbeInput(path));
-    if (!changes.every(({ path }) => isIsolatedNonPlatformPath(path))) {
-      return { ...full('non-isolated or unsafe change'), run_dsh_host_probe: runDshHostProbe };
+    if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
+      return full('documentation path collides in the checkout');
     }
+    const runPlatforms = changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
     return {
-      run_platforms: false,
-      run_macos: !changes.every(({ path }) => isNonPlatformAsset(path)),
-      run_dsh_host_probe: runDshHostProbe,
-      reason: changes.every(({ path }) => isApprovedDocPath(path)) ? 'documentation-only changes' : 'isolated non-platform changes',
+      test_suite: docsCandidate ? 'docs' : 'full',
+      run_platforms: runPlatforms,
+      run_dsh_host_probe: changes.some(({ path }) => isHostProbeInput(path)),
+      run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
+      reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
+        ? 'documentation-only changes' : 'isolated non-platform changes',
     };
   } catch {
     return full('Git comparison unavailable or invalid');
@@ -307,9 +334,10 @@ function main() {
   const result = classifyChanges({ eventName: process.env.GITHUB_EVENT_NAME, event, githubSha: process.env.GITHUB_SHA });
   try {
     appendFileSync(process.env.GITHUB_OUTPUT, [
+      `test_suite=${result.test_suite}`,
       `run_platforms=${result.run_platforms}`,
-      `run_macos=${result.run_macos}`,
       `run_dsh_host_probe=${result.run_dsh_host_probe}`,
+      `run_windows_git=${result.run_windows_git}`,
       '',
     ].join('\n'), 'utf8');
   } catch {
@@ -317,8 +345,10 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'} (${result.reason})`);
+  console.log(`Ubuntu verification: ${result.test_suite} (${result.reason})`);
+  console.log(`platform checks: ${result.run_platforms ? 'run' : 'skip'}`);
   console.log(`DSH host probe: ${result.run_dsh_host_probe ? 'run' : 'skip'}`);
+  console.log(`Windows Git checks: ${result.run_windows_git ? 'run' : 'skip'}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();

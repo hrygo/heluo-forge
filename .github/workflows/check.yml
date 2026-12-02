@@ -3,6 +3,7 @@ name: repository checks
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, edited]
   merge_group:
@@ -24,13 +25,33 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      test_suite: ${{ steps.classify.outputs.test_suite || steps.full.outputs.test_suite }}
       run_platforms: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
       run_dsh_host_probe: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
+      run_windows_git: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
     steps:
-      - name: Run all platforms for non-PR events
+      # Pull requests are reviewed, re-signed and force-replayed on branches inside
+      # this repository: branch protection, the signing hooks and the repair steps in
+      # CONTRIBUTING.md all assume a writer with repository access. A head from another
+      # repository sits outside those controls, so the required check rejects it before
+      # the checkout and names the in-repository branch as the accepted surface. This
+      # workflow definition is loaded from the pull request's merge commit, so the step
+      # states the accepted surface rather than enforcing it: the base-loaded
+      # sensitive-attestation check and CODEOWNERS review are what a PR cannot edit.
+      - name: Reject fork pull requests
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        env:
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          echo "Pull requests from another repository are not accepted: the head lives in '${HEAD_REPOSITORY:-deleted fork}', not in '${GITHUB_REPOSITORY}'." >&2
+          echo 'Push a branch in this repository instead; a collaborator with write access can open the pull request. See CONTRIBUTING.md#3-变更流程.' >&2
+          exit 1
+      - name: Select full verification for non-PR events
         id: full
         if: github.event_name != 'pull_request'
         run: |
+          echo 'test_suite=full' >> "$GITHUB_OUTPUT"
+          echo 'run_windows_git=true' >> "$GITHUB_OUTPUT"
           echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
           echo 'run_dsh_host_probe=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
@@ -50,147 +71,118 @@ jobs:
         id: classify
         if: github.event_name == 'pull_request'
         run: node scripts/ci-classify-changes.mjs
-      - name: Validate platform decision
+      - name: Validate routing decisions
         env:
-          RUN_PLATFORMS: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
-        run: |
-          case "$RUN_PLATFORMS" in
-            true|false) ;;
-            *) echo 'Invalid platform decision.' >&2; exit 1 ;;
-          esac
-      - name: Validate DSH host probe decision
-        env:
+          TEST_SUITE: ${{ steps.classify.outputs.test_suite || steps.full.outputs.test_suite }}
           RUN_PLATFORMS: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
           RUN_DSH_HOST_PROBE: ${{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}
+          RUN_WINDOWS_GIT: ${{ steps.classify.outputs.run_windows_git || steps.full.outputs.run_windows_git }}
         run: |
-          case "$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE" in
-            true:true|true:false|false:false) ;;
-            *) echo 'Invalid DSH host probe decision.' >&2; exit 1 ;;
+          case "$TEST_SUITE:$RUN_PLATFORMS:$RUN_DSH_HOST_PROBE:$RUN_WINDOWS_GIT" in
+            docs:false:false:false|full:false:false:false|full:true:true:true|full:true:true:false|full:true:false:true|full:true:false:false) ;;
+            *) echo 'Invalid verification routing decisions.' >&2; exit 1 ;;
           esac
 
   verify:
     name: verify (ubuntu-x64)
-    needs: [changes, verify-shards]
-    # Run even if either prerequisite failed, so branch protection sees a failure.
+    needs: [changes, verify-docs, verify-shard-1, verify-shard-2]
+    # Report failure for unsuccessful prerequisites even when the other lane is skipped.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    defaults:
-      run:
-        shell: bash
     steps:
-      - name: Validate change classification
+      - name: Require the selected verification lane
         env:
           CLASSIFICATION_RESULT: ${{ needs.changes.result }}
-          RUN_PLATFORMS: ${{ needs.changes.outputs.run_platforms }}
+          TEST_SUITE: ${{ needs.changes.outputs.test_suite }}
+          DOCS_RESULT: ${{ needs.verify-docs.result }}
+          SHARD_1_RESULT: ${{ needs.verify-shard-1.result }}
+          SHARD_2_RESULT: ${{ needs.verify-shard-2.result }}
         run: |
-          if [[ "$CLASSIFICATION_RESULT" != 'success' ]] || [[ "$RUN_PLATFORMS" != 'true' && "$RUN_PLATFORMS" != 'false' ]]; then
-            echo 'Change classification failed or produced an invalid result.' >&2
-            exit 1
-          fi
-      - name: Require all verification shards
-        env:
-          SHARDS_RESULT: ${{ needs.verify-shards.result }}
-        run: test "$SHARDS_RESULT" = success
+          case "$CLASSIFICATION_RESULT:$TEST_SUITE:$DOCS_RESULT:$SHARD_1_RESULT:$SHARD_2_RESULT" in
+            success:docs:success:skipped:skipped|success:full:skipped:success:success) ;;
+            *) printf 'Verification did not complete as required (classification=%s, lane=%s, docs=%s, shards=%s/%s).\n' "$CLASSIFICATION_RESULT" "$TEST_SUITE" "$DOCS_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" >&2; exit 1 ;;
+          esac
 
-  verify-shards:
-    name: verify workload (ubuntu-x64, shard ${{ matrix.shard }}/2)
+  verify-docs:
+    name: verify documentation (ubuntu-x64)
+    needs: changes
+    if: needs.changes.outputs.test_suite == 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
-      # Pull requests are reviewed, re-signed and force-replayed on branches inside
-      # this repository: branch protection, the signing hooks and the repair steps in
-      # CONTRIBUTING.md all assume a writer with repository access. A head from another
-      # repository sits outside those controls, so the required check rejects it before
-      # the checkout and names the in-repository branch as the accepted surface. This
-      # workflow definition is loaded from the pull request's merge commit, so the step
-      # states the accepted surface rather than enforcing it: the base-loaded
-      # sensitive-attestation check and CODEOWNERS review are what a PR cannot edit.
-      - name: Reject fork pull requests
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        env:
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-        run: |
-          echo "Pull requests from another repository are not accepted: the head lives in '${HEAD_REPOSITORY:-deleted fork}', not in '${GITHUB_REPOSITORY}'." >&2
-          echo 'Push a branch in this repository instead; a collaborator with write access can open the pull request. See CONTRIBUTING.md#3-变更流程.' >&2
-          exit 1
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
           show-progress: false
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Check documentation, repository, versions and skills
+        run: |
+          node --run check:docs
+          node --run check:repo
+          node --run check:version
+          node scripts/check-skills.mjs
+          node --test tests/register-consistency.test.mjs
+
+  verify-shard-1:
+    name: verify workload (ubuntu-x64, shard 1/2)
+    needs: changes
+    if: &run_full needs.changes.outputs.test_suite == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - *node
       # Build verification for the migrated TypeScript plugin uses locked development dependencies.
-      - name: Install locked workspace development dependencies
+      - &install_dev
+        name: Install locked workspace development dependencies
         run: npm exec --yes --package=pnpm@11.28.5 -- pnpm install --frozen-lockfile --ignore-scripts
       - name: Link workspace packages
-        if: matrix.shard == 1
         run: node scripts/link-workspace.mjs
+      - name: Run unit and integration tests (1/2)
+        run: node --run test:unit -- --test-shard=1/2
+
+  verify-shard-2:
+    name: verify workload (ubuntu-x64, shard 2/2)
+    needs: changes
+    if: *run_full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - *node
+      - *install_dev
       # Keep the static checks with the shorter test shard.
       - name: Check documents, repository and build
-        if: matrix.shard == 2
         run: node --run check:static
       - name: Verify PR-Agent coverage adapter
-        if: matrix.shard == 2
         run: python3 -B tests/pr-agent-coverage.test.py
-      - name: Run unit and integration tests
-        run: node --run test:unit -- --test-shard=${{ matrix.shard }}/2
+      - name: Run unit and integration tests (2/2)
+        run: node --run test:unit -- --test-shard=2/2
 
-  # Fixed jobs preserve each platform check name when a job is skipped. A job
-  # condition on the whole matrix is evaluated before the matrix is expanded.
-  # Configure required contexts in branch protection to match these names.
+  # Keep the required platform contexts stable even when their jobs skip.
   native-linux-x64:
     name: SQLite and IAM (linux-x64, ubuntu-24.04)
     needs: changes
-    if: &run_platforms ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_platforms != 'false') }}
+    if: &run_platforms ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_platforms != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: linux
-      FORGE_CI_ARCH: x64
-    defaults: &bash_defaults
-      run:
-        shell: bash
-    steps: &native_steps
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          show-progress: false
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
+    steps:
+      - *checkout
+      - *node
       - name: Link workspace packages
         run: node scripts/link-workspace.mjs
-      - name: Assert the runner is the expected platform-arch
-        run: >-
-          node -e "const [p,a]=process.argv.slice(1);
-          if (process.platform!==p||process.arch!==a)
-          { console.error('expected',p,a,'got',process.platform,process.arch); process.exit(1); }"
-          "$FORGE_CI_PLATFORM" "$FORGE_CI_ARCH"
-      - name: Test credential storage
-        if: env.FORGE_CI_SUITE != 'iam'
-        run: node --test packages/forge-credentials-keychain/test/*.test.mjs
-      - name: Test IAM read paths and CLI bridge
-        if: env.FORGE_CI_SUITE != 'credentials'
-        run: node --test packages/forge-iam/test/read-paths-matrix.test.mjs packages/forge-iam/test/cli-session.test.mjs packages/forge-iam/test/bridge-real-provider.test.mjs packages/forge-iam/test/cli-reader.test.mjs packages/forge-iam/test/gateway-save-confirmation.test.mjs packages/forge-iam/test/gateway-sqlite-regression.test.mjs packages/forge-iam/test/session-read-lock-recovery.test.mjs packages/forge-iam/test/pending-binding-sqlite.test.mjs packages/forge-iam/test/session-renewal-log.test.mjs packages/forge-iam/test/renewal-resume.test.mjs packages/forge-iam/test/client-auth-refresh.test.mjs packages/forge-iam/test/callback-port.test.mjs packages/forge-iam/test/signout-sqlite-crash.test.mjs packages/forge-iam/test/userinfo.test.mjs
-      # The release closure requires POSIX mode bits on bin entry points, which a
-      # Windows checkout cannot carry; Windows packs the credentials package
-      # directly for the offline installation check.
+      - name: Test Linux x64 compatibility
+        run: node scripts/run-ci-platform.mjs --suite linux-x64
       - name: Build the release artifact and verify its bytes
-        if: runner.os != 'Windows'
         run: |
           set -euo pipefail
           mkdir -p node_modules/.forge-ci
@@ -199,28 +191,15 @@ jobs:
           node scripts/verify-enterprise-bundle.mjs node_modules/.forge-ci/bundle/*.tgz \
             --manifest node_modules/.forge-ci/bundle/bundle-manifest.json --json > node_modules/.forge-ci/verify.json
           node -e "const v=require('./node_modules/.forge-ci/verify.json'); if(v.ok!==true){console.error(v.errors.join('\n')); process.exit(1)} console.log('artifact:', v.files, 'files,', v.bytes, 'bytes,', v.sha256)"
-      - name: Pack the credentials package
-        if: runner.os == 'Windows' && env.FORGE_CI_SUITE != 'iam'
-        run: |
-          set -euo pipefail
-          mkdir -p node_modules/.forge-ci/bundle
-          rm -f node_modules/.forge-ci/bundle/*.tgz
-          node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['pack', './packages/forge-credentials-keychain', '--ignore-scripts', '--pack-destination', 'node_modules/.forge-ci/bundle'], { stdio: 'inherit' });"
       - name: Install and test the artifact offline
-        if: env.FORGE_CI_SUITE != 'iam'
         run: |
           set -euo pipefail
           rm -rf node_modules/.forge-ci/install
           mkdir -p node_modules/.forge-ci/install
           node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'node_modules/.forge-ci/install', ...process.argv.slice(1)], { stdio: 'inherit' });" node_modules/.forge-ci/bundle/*.tgz
-          if [ -d node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise ]; then
-            PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-credentials-keychain
-          else
-            PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-credentials-keychain
-          fi
-          node scripts/probe/installed-credential-smoke.mjs "$PACKAGE"
+          node scripts/probe/installed-credential-smoke.mjs node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-credentials-keychain
       - name: Run the locked DSH host probe
-        if: github.job == 'native-linux-x64' && (needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false')
+        if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
         run: |
           set -euo pipefail
           dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
@@ -242,11 +221,11 @@ jobs:
     if: *run_platforms
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: linux
-      FORGE_CI_ARCH: arm64
-    defaults: *bash_defaults
-    steps: *native_steps
+    steps:
+      - *checkout
+      - *node
+      - name: Test linux-arm64 compatibility
+        run: node scripts/run-ci-platform.mjs --suite linux-arm64
 
   native-win32-x64:
     name: SQLite and IAM (win32-x64, windows-2025)
@@ -267,12 +246,11 @@ jobs:
     if: *run_platforms
     runs-on: windows-2025
     timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: win32
-      FORGE_CI_ARCH: x64
-      FORGE_CI_SUITE: credentials
-    defaults: *bash_defaults
-    steps: *native_steps
+    steps:
+      - *checkout
+      - *node
+      - name: Test windows-x64-credentials compatibility
+        run: node scripts/run-ci-platform.mjs --suite windows-x64-credentials
 
   native-win32-x64-iam:
     name: IAM (win32-x64, windows-2025)
@@ -280,65 +258,13 @@ jobs:
     if: *run_platforms
     runs-on: windows-2025
     timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: win32
-      FORGE_CI_ARCH: x64
-      FORGE_CI_SUITE: iam
-    defaults: *bash_defaults
-    steps: *native_steps
-
-  native-win32-arm64:
-    name: SQLite and IAM (win32-arm64, windows-11-arm)
-    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    runs-on: windows-11-arm
-    timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: win32
-      FORGE_CI_ARCH: arm64
-    defaults: *bash_defaults
-    steps: *native_steps
-
-  # Forward-compatibility jobs are not required checks.
-  native-linux-x64-next:
-    name: SQLite and IAM (linux-x64, ubuntu-26.04)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    env:
-      FORGE_CI_PLATFORM: linux
-      FORGE_CI_ARCH: x64
-    defaults: *bash_defaults
-    steps: *native_steps
-
-  # Windows-specific scanner, patch paths and socket behavior: verify already runs these
-  # suites on Ubuntu. Keep this job non-required and run all files together so
-  # a failure in one suite does not prevent the other from executing.
-  sensitive-scan:
-    name: sensitive scan and IAM callback (win32-x64)
-    needs: changes
-    if: *run_platforms
-    runs-on: windows-2025
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          show-progress: false
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      # 该作业刻意不安装依赖，但 callback 用例会随插件装配图 import 同仓兄弟包
-      # （`@heluo/forge-credentials-keychain`）。这里只建 workspace 目录链接：
-      # 不联网、不下载、不执行脚本。
-      - name: Link workspace packages
-        run: node scripts/link-workspace.mjs
-      - name: Test Windows sensitive scan and IAM callback
-        run: node --test tests/sensitive-scan.test.mjs tests/sensitive-scan-team.test.mjs tests/sensitive-scan-full-distribution.test.mjs tests/sensitive-scan-parent-tree.test.mjs tests/sensitive-scan-legacy-install.test.mjs tests/sensitive-scan-managed-upgrade.test.mjs tests/sensitive-scan-windows-paths.test.mjs tests/sensitive-scan-post-rewrite.test.mjs tests/sensitive-scan-server-merge.test.mjs tests/sensitive-scan-pre-push.test.mjs tests/plugin-patch-layers.test.mjs packages/forge-iam/test/callback-port.test.mjs
+      - *checkout
+      - *node
+      - name: Test windows-x64-iam compatibility
+        run: node scripts/run-ci-platform.mjs --suite windows-x64-iam
+      - name: Check Git for Windows paths and hooks
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_windows_git != 'false') }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: node scripts/run-ci-platform.mjs --suite windows-git

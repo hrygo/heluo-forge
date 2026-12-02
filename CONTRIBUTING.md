@@ -31,9 +31,9 @@
 3. 需要创建分支时从适当基线建立短分支，常规命名见[开发约定](docs/engineering/development-conventions.md)；agent 宿主明确规定前缀时遵循宿主要求，不擅自切换已有工作分支。
 4. 修改事实所属的文件；移动文件使用 `git mv`，同一变更更新全部受影响的引用。
 5. 运行 `pnpm check` 与 `git diff --check`，审阅最终 diff；前者已包含自动发现的历史市场包契约、索引校验与归档安装用例。推送前再运行 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`，结果必须全部 verified；不跑就推，PR 上的 `sensitive-attestation-verify` 会直接变红，即使代码本身没有问题。签名绑定钩子扫描时的基线 tree。安装完整包后，`post-rewrite` 钩子会在 amend、rebase 后自动重扫重签，无需手工逐条重签；`reset` 和 `cherry-pick` 不触发重签，需人工确认。不要在其他会话改写这条分支的父提交：父提交被换掉且未经重签时会出现 `parent-tree does not match`，步骤见[敏感扫描说明](<scripts/sensitive-scan/README.md>)。更新 PR 分支只用本地 `git fetch origin` 与 `git rebase --force-rebase origin/main`（分支已基于基线时普通 rebase 是空操作，不会重签）：网页的 Update branch 和 Update with rebase 都在服务端重写提交，本地钩子无法重签，前者留下无法签名的合并提交、后者让父树绑定失效，两种做法都会让该检查变红；rebase 后仍需重跑 `pnpm check`，重签不解决内容冲突，操作序列见[更新 PR 分支](<scripts/sensitive-scan/README.md#updating-a-pull-request-branch>)。变更需要企业接口或实机证据时另行验证，已有完整有效测试不重复运行。失败须修复或明确阻塞，不能以跳过宣称通过。
-6. 在相应授权范围内提交或发起 PR，一次提交只做一件事。按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)填写关联依据、验证结果、未验项与风险；正文单独一行填写 `Closes #编号`（完整解决）或 `Part of #编号`（部分解决），关联至少一个本仓库已有 Issue。关闭关键字仅在 PR 目标为默认分支且仓库启用自动关闭时生效；部分解决请说明本次范围。CI 会核验 Issue 存在，正文修改后重新检查；Dependabot PR 同样需要维护者补填关联；`@dependabot recreate` 会覆盖正文修改，须重新补填；本地编辑完成不自动触发推送、合并或发布。
+6. 按任务范围提交、推送同仓任务分支并创建或更新 PR。一次提交只做一件事。按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)填写关联依据、验证结果、未验项与风险。正文单独一行填写 `Closes #编号`（完整解决）或 `Part of #编号`（部分解决），关联至少一个本仓库已有 Issue。关闭关键字仅在 PR 目标为默认分支且仓库启用自动关闭时生效。部分解决请说明本次范围。CI 会核验 Issue 存在，正文修改后重新检查。Dependabot PR 同样需要维护者补填关联。`@dependabot recreate` 会覆盖正文修改，须重新补填。Agent 执行边界见 [AGENTS.md §2.3](AGENTS.md#23-决策授权与审批边界)。
 
-本仓库不接受来自其他仓库的 PR，受理面是仓库内分支。`verify (ubuntu-x64)` 在检出 PR 代码前即拒绝 head 仓库不是本仓库的 PR 并说明改法（该判定在 PR 工作流内执行，边界见[检查工作流说明](#71-github-actions)）。理由不是签名缺失（协作者装好团队密钥后可以在 fork 里签出合规提交），而是审查与修复流程依赖仓库内分支：rebase、强制重放和 `post-rewrite` 重签都发生在受分支保护与提交钩子约束的分支上，也需要维护者对同一分支做 `force-with-lease` 更新；fork 分支在作者控制下，不在这套流程内。外部贡献者先取得本仓库 write 权限，再在仓库内建立短分支提交；维护者不在 fork 分支上代为重放，也不外发团队私钥或跳过验签。
+本仓库的 PR 来自同仓分支。`verify (ubuntu-x64)` 在检出代码前核对 head 仓库并提示如何提交同仓 PR（该判定在 PR 工作流内执行，边界见[检查工作流说明](#71-github-actions)）。审查与修复流程依赖维护者在同仓任务分支本地 rebase，由 `post-rewrite` 钩子重签，再以 `force-with-lease` 更新 PR。`main` 由 GitHub 保护，合入须经同仓 PR 的必需检查和 CODEOWNERS 审查。外部贡献者先取得本仓库 write 权限，再在仓库内建立短分支提交。维护者依据敏感扫描说明处理重放和验签，团队私钥限授权成员持有。
 
 Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的 `sensitive-attestation-verify`。维护者应在本地基线上重新生成并签署该更新（保留原作者与原 PR 的追溯信息）后推送同仓分支；签名和重放约定见[敏感扫描说明](scripts/sensitive-scan/README.md#verification-and-rotation)。
 
@@ -68,7 +68,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 | 命令 | 验证范围 |
 |---|---|
-| `pnpm check` | 依次执行文档检查、仓库检查与 Node 自动发现的全部测试 |
+| `pnpm check` | 执行全量静态检查与 Node 自动发现的全部测试 |
 | `pnpm check:docs` | 文档元数据、编号唯一性、保留记录、本地链接与锚点、表格及询问问题序列 |
 | `pnpm docs:catalog` | 只读输出按编号排序的文档清单，不写仓库文件 |
 | `pnpm check:skills-manager` | 比对技能管理器生成物与源码并执行类型检查；首次运行前按固定工具链安装开发依赖 |
@@ -79,6 +79,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 | `node --test packages/forge-iam/test/*.test.mjs packages/forge-credentials-keychain/test/*.test.mjs` | 单独验证 IAM 与凭据存储包 |
 | `node --test packages/forge-market/test/*.test.mjs` | 单独验证市场插件的逻辑、契约及本地安装链路 |
 | `node --test services/market-index/test/*.test.mjs` | 单独验证索引校验器 |
+| `node scripts/run-ci-platform.mjs --suite macos-arm64` | 在 Apple Silicon 上按锁定 Node 版本验证凭据、IAM 回调及凭据包离线安装 |
 | `node scripts/sensitive-scan/verify.mjs --base <rev> --head <rev>` | 用基线团队公钥验证敏感扫描 attestation；Git 仓库内容仍正常推送，私钥、真实规则和扫描结果不上远端 |
 
 `pnpm check` 还包含 `node scripts/dsh-version.mjs check`（单独入口为 `pnpm check:version`）：它要求正文声明的 DSH 版本位置与 [.dsh-version](.dsh-version) 一致，并禁止代码与脚本硬编码版本；改动文档里的 DSH 版本表述或包清单的 `engines.dsh` 后，`pnpm check` 会因这一项失败，需要按[版本规则](docs/README.md#6-编写约定)同步。
@@ -87,22 +88,21 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 ### 7.1 GitHub Actions
 
-[检查工作流 `repository checks`](.github/workflows/check.yml)在 `main` 推送、PR、合并队列的 `checks_requested` 和手动运行时触发，不在工作流入口使用路径过滤。分类按检出的 PR 合并提交相对 base 顶点的差异判定：只改动[开发约定列明的隔离路径](docs/engineering/development-conventions.md#6-检查与-ci)时跳过必需平台作业；文档链接、登记、仓库规则和全部离线测试由两个 Ubuntu 分片覆盖并汇总到 `verify`。新增路径须为普通文件且不与其他路径在大小写或 Unicode 归一化下折叠重名。混合或未知路径、非便携路径、折叠重名、文件类型和模式异常，或检出身份与差异无法确证时执行全部平台作业。`main` 推送、合并队列和手动运行执行全部基线检查。
+[检查工作流 `repository checks`](.github/workflows/check.yml)在 `main` 或 `v*` tag 推送、PR 打开、更新、重开或编辑、合并队列的 `checks_requested` 及手动运行时触发。PR 按已核验的 Git 差异选择验证路径和平台作业。符合白名单的纯正文修改执行文档、仓库、版本、技能与登记检查，其余改动执行两个 Ubuntu 24.04 分片。`main`、`v*` tag、合并队列和手动运行执行全量验证。[分类规则与必需状态](docs/engineering/development-conventions.md#6-检查与-ci)
 
 使用 `gh pr checks <PR号> --required` 查看 PR 的必需检查结果。`main` 推送按同一提交在 `repository checks` 中的必需作业判定。[GitHub CLI 手册](https://cli.github.com/manual/gh_pr_checks) · [CI 判定约定](docs/engineering/development-conventions.md#6-检查与-ci)
 
-- 两个 Ubuntu 24.04 测试分片与变更分类并行。分类或任一分片失败，`verify (ubuntu-x64)` 失败。Windows x64 使用 Windows Server 2025 并行执行凭据和 IAM 测试，共同决定其必需检查结果。Windows ARM64 在 `main` 推送和手动触发时验证。同一 PR 的新运行取消过期运行。
-- Ubuntu 测试分片在检出前拒绝 head 仓库不是本仓库的 fork PR，并将失败汇总到 `verify`。判定只作用于 `pull_request`。工作流定义来自 PR 合并提交，可信基线门禁由 `sensitive-attestation` 和 CODEOWNERS 评审提供。
-- [`macOS compatibility checks`](.github/workflows/check-macos.yml) 使用只读权限独立验证 Apple Silicon。同仓 PR 使用完整 Git 差异分类，便携的纯文档、技能及部署资料变更可跳过。[默认分支上的排队监测](.github/workflows/check-macos-queue.yml)确认 runner 等待满 120 秒仍未分配后，取消该次尝试并复查结果。复查确认排队超时且未执行测试时，监测器在同一运行下发起一次新尝试。新尝试在 Ubuntu 复核超时记录，macOS 作业显示 `skipped`，工作流结论为 `success`。原尝试仍可在 GitHub 的尝试历史中查看。runner 分配后的执行上限为 2 分钟，实际失败由兼容性工作流报告。需要重新运行 macOS 检查时，手动选择 `Re-run all jobs` 以启用排队监测。分类已通过后的 `Re-run failed jobs` 或单作业重跑复用分类结果，排队阶段可能缺少监测。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
-- Node 版本来自 `.node-version`。本地 `pnpm check` 执行 `check:static` 与 `test:unit`，CI 使用相同入口。分片 2 执行静态检查，两个分片覆盖 Node 自动发现的全部测试，单个测试超时为 120 秒。
-- Linux x64 必需检查在宿主基线、探针或运行依赖变更时运行[真实 DSH 宿主探针](scripts/probe/README.md)。无法确定差异时执行探针，普通文档和无关路径的 PR 可跳过该步骤。
-- Ubuntu 测试分片使用根 `packageManager` 固定的 pnpm 执行 `install --frozen-lockfile --ignore-scripts`。Linux 和 macOS 作业构建并离线安装企业组合包，Windows 作业打包并离线安装凭据独立包。平台作业在临时存储中使用合成数据。检查的显示名称及分支保护约定见[开发约定](docs/engineering/development-conventions.md#6-检查与-ci)。
-- 托管 runner 的结果不代替 Windows 10、UOS、银河麒麟、目标 DSH/Electron 宿主、Windows ACL 或企业 IAM 的目标环境取证。8.3 真实短名用例在卷不提供不同的短别名时跳过；需以实际运行记录区分通过与跳过。
+- 分类作业在检出前拒绝 fork PR。同仓 PR 分类成功且选中验证路径通过时，`verify (ubuntu-x64)` 通过。新运行取消同一 PR 的旧运行。工作流定义来自 PR 合并提交，可信基线门禁由 `sensitive-attestation` 和 CODEOWNERS 评审提供。
+- 本地 `pnpm check` 和 Ubuntu 全量路径使用 `.node-version`、根 `packageManager` 与冻结锁文件。分片 2 执行静态检查，两个分片覆盖 Node 自动发现的全部测试，单个测试超时为 120 秒。
+- Linux x64 负责企业组合包验证与离线安装。宿主基线、探针、其运行依赖变更或差异无法确证时运行锁定版本的 [DSH 宿主探针](scripts/probe/README.md)。Linux ARM64 执行原生 SQLite 初始化与凭据离线安装。Windows x64 并行运行凭据和 IAM，两项都成功才通过必需状态。在 IAM 作业中按相关路径执行的 Git for Windows 补充检查记录独立步骤结果。
+- 日常 Apple Silicon 使用本机 `macos-arm64` 套件。需要托管证据时，在同仓 PR 添加 `ci:macos`，或在 [macOS compatibility checks](.github/workflows/check-macos.yml) 选择所需 ref 手动运行。贴标绑定该事件的 PR 合并提交。新提交要复测时重新贴标或手动运行。测试结果在独立摘要中显示通过、告警或跳过。
+- [Windows ARM64 compatibility checks](.github/workflows/check-windows-arm64.yml) 独立手动运行。[Kylin compatibility checks](.github/workflows/check-kylin.yml) 手动选择 `architecture`，可选 `x64` 或 `arm64`，默认 `x64`。平台套件日志逐项记录通过、能力跳过及失败，目标 DSH/Electron 宿主、Windows 10、NTFS ACL、UOS、银河麒麟及企业 IAM 分别取证。
 - `repository checks` 只授予 `contents: read`，检出不保留凭据；分类作业检出完整历史以比较 PR 的基线与 head，其余作业检出深度为 1。外部 GitHub Action 固定完整提交 SHA 并附版本注释。通过 `docker://` 直接引用的镜像固定完整 `sha256` digest。[Dependabot](.github/dependabot.yml)每周一北京时间 09:00 检查 Actions 更新，合并次版本与补丁更新为一组，主版本单独评审；不自动合并或发布。
 - 合并队列的 `verify` 在 `merge_group` 上执行代码检查，不重新读取各 PR 正文；关联检查依赖入队前的 PR 必需检查。入队后修改正文可能导致检查结果与队列快照不同，合并前须确认最新正文及检查结果。独立的 `sensitive-attestation-verify` 尚未支持 `merge_group`：若分支保护仍要求该检查，队列会等待缺失的检查。启用队列前须补齐并验证可信验签路径，不能仅依靠 `verify` 的队列触发器。
 - PR 另由 [sensitive-attestation](.github/workflows/sensitive-attestation.yml) 以 `pull_request_target` 从基线运行 Issue 校验与团队公钥验签，不 checkout 也不执行 PR 代码；使用 `contents: read`、`issues: read` 和 `pull-requests: read`。正文编辑后重新读取最新正文，缺失 Issue、引用 PR 或 API 不可用时失败。工作流从目标基线加载，新规则合入目标分支后才成为可信门禁。它的 required 配置与部署状态不在本文件断言，实测与上线步骤见[敏感扫描说明](<scripts/sensitive-scan/README.md>)。
-- [PR 审查标签同步](.github/workflows/pr-review-labels.yml)在 `main` 每 10 分钟调度一次，也可在 Actions 中从 `main` 手动运行；GitHub 的调度可能延迟。它读取开放 PR 的原生 `reviewDecision`：`CHANGES_REQUESTED` 对应 `review: changes requested`，`APPROVED` 对应 `review: approved`，`REVIEW_REQUIRED` 或空结论对应 `review: awaiting review`；草稿移除受管审查标签。同步只维护四个审查标签，不修改其他标签；`review: awaiting re-review` 无法从聚合结论推断。标签仅用于展示，以 GitHub 原生审查和分支保护为准。工作流使用默认分支代码和 `pull-requests: write`，不执行 PR 代码；失败时查看 Actions 日志并手动重跑。
-- 本地修改不代表远端必需检查、合并队列或 Dependabot 已启用，也不代表远端 CI 已通过。
+- 日常审查以 GitHub 原生状态为准。需要更新展示标签时，从默认分支手动运行 [PR 审查标签同步](.github/workflows/pr-review-labels.yml)。同步依据 `reviewDecision` 维护四个审查标签，草稿移除受管标签。`CHANGES_REQUESTED`、`APPROVED`、`REVIEW_REQUIRED` 或空结论分别对应 `review: changes requested`、`review: approved`、`review: awaiting review`，其中 `REVIEW_REQUIRED` 与空结论共用同一标签。同步会清除无法从聚合结论推断的 `review: awaiting re-review`。工作流使用默认分支代码及 `pull-requests: write`。日志含实际发生变更和无需变更的 PR 数，失败时查看日志后手动重跑。
+- `v*` tag 的全量检查与 [release-bundle](.github/workflows/release-bundle.yml) 在同一个 tag 提交上执行。发版的 `desktop-mac` 必须通过 Mac 定向冒烟。交付前同时核对全量检查和四端草稿终检，目标机安装与首启单独验收。重建时复用同一 tag 提交的有效全量记录，需重验时在该 tag 手动运行 `repository checks`。
+- 本地验证记录用于说明用例、分类和契约结果。必需状态、实际 runner 调度、托管 CI 与草稿资产以对应 GitHub 记录为准。
 
 依据核验日期为 2026-10-21：[GitHub 安全建议](https://docs.github.com/en/actions/reference/security/secure-use)、[事件与合并队列](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group)、[并发控制](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency)、[Dependabot 配置](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)，以及 [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) 与 [setup-node v7.1.0](https://github.com/actions/setup-node/releases/tag/v7.1.0) 的发布说明与输入声明。官方 Actions 使用 Node 24 runtime；应用检查仍使用 `.node-version` 固定的版本。工作流依赖锁文件当前属于[公开预览](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)。
 
@@ -120,13 +120,13 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 ### 9.1 OCR PR 自动评审
 
-[OCR 工作流](.github/workflows/ocr-pr-review.yml)在同仓 PR 打开、推送新提交或重新打开时，使用 `ocr review` 评审该 PR 的差异。评审辅助脚本取自事件的目标基线，合入目标分支后可用。模型端点接收差异和评审所需的代码上下文。Actions 摘要显示预览范围，运行制品 `ocr-report-pr-<编号>-<尝试次数>` 包含脱敏后的完整 `result.json`，同一 PR 的机器人评论原位更新。评论回写作业单独持有 `pull-requests: write` 权限。
+[OCR 工作流](.github/workflows/ocr-pr-review.yml)通过向同仓非草稿 PR 添加 `ocr:review` 请求 `ocr review`。仓库需预先创建该标签。OCR 在检出和上传前从 GitHub API 核对当前 PR 与事件 head，评论回写时再验 PR。评审辅助脚本取自事件的目标基线，模型端点接收差异和评审所需的代码上下文。Actions 摘要显示预览范围，制品 `ocr-report-pr-<编号>-<尝试次数>` 含脱敏后的 `result.json`。评审按 PR 串行，评论回写作业单独持有 `pull-requests: write` 并原位更新同一条机器人评论。
 
 在仓库 Settings → Secrets and variables → Actions → Secrets 中配置 `OCR_LLM_URL`（模型 API 地址）、`OCR_LLM_TOKEN`（API Key）和 `OCR_LLM_MODEL`（模型名）。任何一项缺失时，作业在检出前结束。使用 Anthropic 兼容端点时，将可选 Secret `OCR_LLM_USE_ANTHROPIC` 设为 `true`。[GitHub Actions Secrets 配置说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
 
 | Actions Variable | 默认值 | 作用 |
 | --- | --- | --- |
-| `OCR_ENABLED` | `true` | 设为 `false` 跳过同仓 PR 的 OCR 评审 |
+| `OCR_ENABLED` | `true` | 设为 `false` 后跳过贴标请求 |
 | `OCR_CONCURRENCY` | `4` | 评审并发数 |
 | `OCR_NO_PLAN` | `1` | `1` 使用低努力档位 |
 | `OCR_MAX_TOKENS_BUDGET` | `2000000` | 评审 token 预算 |
@@ -134,7 +134,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 | `OCR_OUTPUT_LANGUAGE` | `中文` | 模型输出语言 |
 | `OCR_RUN_PREVIEW` | `1` | `1` 在正式评审前生成免模型调用的预览 |
 
-OCR 和洛神由 `OCR_ENABLED`、`PR_AGENT_ENABLED` 分别控制。同时开启时，同一 PR 可收到两份评审。
+OCR 和洛神由 `OCR_ENABLED`、`PR_AGENT_ENABLED` 分别控制。显式请求 OCR 且 PR 触发洛神时，同一 PR 可收到两份评审。推送新提交后需重新添加 `ocr:review` 请求复测。
 
 ### 9.2 洛神 PR 自动评审
 
