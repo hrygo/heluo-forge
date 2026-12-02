@@ -727,11 +727,16 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
         def prepare_grouped(reviewer):
             render = module.convert_to_markdown_v2
             history = None
+            finding_limit = reviewer.vars.get("num_max_findings")
+            valid_limit = type(finding_limit) is int and finding_limit > 0
+            limit_reached = valid_limit and getattr(reviewer, "review_chunk_hit_limit", None) is True
             excluded = reviewer.git_provider.get_filtered_diff_file_names()
 
             def render_scoped(data, *args, **kwargs):
-                nonlocal history
+                nonlocal history, limit_reached
                 review = data.get("review", {})
+                issues = review.get("key_issues_to_review") if isinstance(review, dict) else None
+                limit_reached = limit_reached or (valid_limit and isinstance(issues, list) and len(issues) >= finding_limit)
                 if not isinstance(review, dict) or "history_recheck" not in review:
                     return render_review_findings(render, data, *args, hide_optional=incremental, **kwargs)
                 if pending and not (excluded or reviewer.review_failed_chunk_count or reviewer.remaining_files_list
@@ -746,7 +751,13 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
                 markdown = prepare(reviewer)
             finally:
                 module.convert_to_markdown_v2 = render
-            return f"{markdown.rstrip()}\n\n{review_scope_summary(context, excluded, history)}" if markdown else markdown
+            if not markdown:
+                return markdown
+            parts = [markdown.rstrip()]
+            if limit_reached:
+                parts.append(f"本轮发现达到 {finding_limit} 条上限，可能还有未列出的发现，需人工复核。")
+            parts.append(review_scope_summary(context, excluded, history))
+            return "\n\n".join(parts)
 
         override(reviewer_type, "__init__", configure)
         override(reviewer_type, "_prepare_pr_review", prepare_grouped)

@@ -157,6 +157,13 @@ async function withGitHub(run) {
         response.end(state.diff);
         if (state.baseAfterDiff) state.refs.main = state.baseAfterDiff;
       } else {
+        const failure = state.prReadFailures?.shift();
+        if (failure) {
+          response.statusCode = failure.status;
+          if (failure.retryAfter) response.setHeader('Retry-After', failure.retryAfter);
+          response.end('{}');
+          return;
+        }
         response.end(JSON.stringify(state.pr));
       }
     } else if (request.method === 'GET' && path.startsWith('/git/ref/heads/')) {
@@ -1659,6 +1666,17 @@ test('automatic summaries use low effort, smaller budgets and skip review-only c
   assert.match(workflow, /^ {6}PR_DESCRIPTION__MAX_AI_CALLS: "2"$/mu);
 });
 
+test('ordinary PR discussion skips review work, including comments with links', async () => {
+  await withGitHub(async ({ state, env }) => {
+    for (const body of ['调整好了', '检查记录在 https://corp.example/actions/run', '可以用 /ask 追问']) {
+      assert.deepEqual(await capture(await commentEvent(env, body)), {});
+    }
+    assert.deepEqual(state.requests, []);
+  });
+  const reviewJob = workflow.split('\njobs:\n  review:\n')[1]?.split('\n    runs-on:')[0] ?? '';
+  assert.match(reviewJob, /contains\(github\.event\.comment\.body, '\/'\) &&/u);
+});
+
 test('manual describe commands select only the summary action', async () => {
   const actions = ['Run PR-Agent summary', 'Run PR-Agent'];
   const canRun = actions.map((name) => {
@@ -1674,6 +1692,7 @@ test('manual describe commands select only the summary action', async () => {
     ['issue_comment', '/review', [false, true]],
     ['issue_comment', '/review --pr_reviewer.inline_key_issues=true', [false, true]],
     ['issue_comment', '/ask what does /describe do?', [false, true]],
+    ['issue_comment', '\u0085> ![image](example.png)\n\n/ask Can you explain the impact?', [false, true]],
     ['issue_comment', `/ask ${longCommentText}`, [false, true]],
     ['issue_comment', '/describe_extra', [false, true]],
   ];
@@ -2190,6 +2209,41 @@ test('an advancing target causes a bounded automatic refresh of the review', asy
     await assert.rejects(submit(env, newRevision, output), /PR revision changed during review/u);
   });
 });
+
+test('a transient PR API failure reuses the current review and coverage proof', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const mode = { ...env, ...approvalEnv, PR_AGENT_ALLOW_RETRY: 'true' };
+    const revision = await capture(mode);
+    state.prReadFailures = [{ status: 503 }];
+    const decision = await approvalRevision(mode, revision, cleanReview());
+    assert.equal(decision?.allowApproval, true);
+    const output = await readFile(env.GITHUB_OUTPUT, 'utf8');
+    assert.match(output, /^review_key=/mu);
+    assert.doesNotMatch(output, /^retry=true$/mu);
+    assert.equal(reviewWrites(state).length, 0);
+  });
+});
+
+for (const [name, failures, expectedReads] of [
+  ['persistent GitHub unavailability', [{ status: 503 }, { status: 503 }], 2],
+  ['a server-directed wait', [{ status: 503, retryAfter: '60' }], 1],
+  ['rate limiting', [{ status: 429 }], 1],
+]) {
+  test(`revision verification stops after ${name}`, async () => {
+    await withGitHub(async ({ state, env }) => {
+      const mode = { ...env, ...approvalEnv, PR_AGENT_ALLOW_RETRY: 'true' };
+      const revision = await capture(mode);
+      state.prReadFailures = [...failures];
+      state.requests.length = 0;
+      await assert.rejects(approvalRevision(mode, revision, cleanReview()),
+        new RegExp(`Cannot verify PR revision \\(HTTP ${failures[0].status}\\)`, 'u'));
+      assert.equal(state.requests.filter(({ method, url }) =>
+        method === 'GET' && url === '/repos/corp/example/pulls/42').length, expectedReads);
+      assert.doesNotMatch(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^(?:approval_revision|review_key|retry)=/mu);
+      assert.equal(reviewWrites(state).length, 0);
+    });
+  });
+}
 
 test('the workflow retries both tools once with the same pinned image and validates the new revision', () => {
   const uses = /^ {8}uses: (\S+)/mu;

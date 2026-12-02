@@ -10,7 +10,7 @@ import { approvalThreadReason, baselineKey, captureReviewContext, hasConfirmedAp
   hasReviewIdentity, isConfirmedThreadFailure, openBlockers, readReviewThreads, reviewFindingLimit, reviewMarker,
   reviewReceipt } from './pr-agent-review-context.mjs';
 import { handleChangeRequests, parseChangeRequest } from './pr-agent-change-request.mjs';
-import { hasCurrentCommandComment, isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, targetTip, validId } from './pr-agent-github.mjs';
+import { hasCurrentCommandComment, isBranch, isCurrent, isSha, listReviews, pages, readPull, readWithRetry, sameUser, targetTip, validId } from './pr-agent-github.mjs';
 
 const allowedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const pauseLabel = 'luoshen:pause';
@@ -36,6 +36,7 @@ function githubClient(env, token = env.GH_TOKEN, scopeSignal) {
     if (!response.ok) {
       const error = new Error(`${label ?? `${method} ${path} failed`} (HTTP ${response.status})`);
       error.status = response.status;
+      error.retryDeferred = response.headers.has('retry-after') || response.headers.get('x-ratelimit-remaining') === '0';
       throw error;
     }
     if (accept === diffMediaType) {
@@ -280,6 +281,9 @@ async function capture(github, env, scope, event) {
   }
 
   const request = manualCommand(body);
+  // The pinned Action also accepts /ask in a quoted image reply.
+  const quotedAsk = body.includes('/ask') && /^[\s\u001c-\u001f\u0085]*> !\[image\]/u.test(body);
+  if (!automatic && !request.name && !quotedAsk) return;
   // Recover pending publications even if this event is stale or the PR is now ineligible.
   if (!env.EXPECTED_HEAD && (automatic || (request.name === 'review' && !request.args))) {
     await handleChangeRequests({ github, prNumber });
@@ -402,7 +406,8 @@ async function validateReview(github, env, scope, diagnostic) {
     throw new Error('Invalid reviewed PR revision');
   }
 
-  async function currentRevision() {
+  // A GitHub read failure can be transient even when both model steps succeeded.
+  const currentRevision = () => readWithRetry(async () => {
     const pr = await github.get(prPath, 'Cannot verify PR revision');
     if (pr.head?.repo?.full_name !== github.repository) {
       diagnostic.reasons.add('ineligible_repository');
@@ -424,7 +429,7 @@ async function validateReview(github, env, scope, diagnostic) {
       throw new Error('PR revision changed during review; summary and review may need to be refreshed');
     }
     return pr;
-  }
+  }, [1000]);
 
   let review;
   if (REVIEW_RESULT) {
