@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.18 |
+| 版本 | V0.3.19 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -35,13 +35,13 @@ S0 不以关闭双方整单为前提。真实邮箱、原生设备与生产放�
 
 公开 Forge Issue 回填目标、版本、阶段、结果和受控证据编号。上游私有工单引用 Forge 工作项并提供实际交付位置。真实端点、签名材料、制品下载地址和摘要、原始日志及回执留在受控记录。
 
-Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。官方 CLI 和实际 DMG 内置宿主均通过锁定 DSH 样机，覆盖同页启停、旧引用拒绝、失败补偿以及同一 DSH home 中两端共享后逐端撤回。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
+Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x64 NSIS 与目录 ZIP，以及 Linux x64／arm64 DEB。官方 CLI、macOS arm64 DMG、Windows x64 目录 ZIP 和 Linux x64／arm64 DEB 的锁定 DSH 样机均通过，覆盖同页启停、旧引用拒绝、失败补偿及同一 DSH home 中两端共享后逐端撤回。S0 联合签收依赖上游受管接口、签名和平台闭包回执。 [集成验证记录](../design/verification/coremail-bundled-activation.md)
 
 ## 2. 文件与接口所有权
 
 | 任务 | 新增文件 | 修改文件和负责的接口 |
 | --- | --- | --- |
-| F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/verify-public-draft-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业封存实物，上传器核验回执与字节，最终作业只读核对整份草稿。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口。 |
+| F0 发布边界 | `scripts/seal-public-release.mjs`、`scripts/verify-public-draft-release.mjs`、`scripts/lib/public-release-receipt.mjs`、`tests/public-release-seal.test.mjs` | `.github/workflows/release-bundle.yml`、`.github/workflows/check.yml`、`scripts/lib/repo-rules.mjs`、`scripts/upload-draft-release.mjs`、`scripts/extract-plugin-assets.mjs` 及对应测试。公开作业封存实物，上传器核验回执与字节，最终作业只读核对整份草稿。独立插件绑定员工作业产物。Windows 实物演练通过手动只读作业复用正式制包和封存入口，并从回执匹配的目录 ZIP 启动内置宿主样机。 |
 | S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个测试 profile 回读受限 Agent 工具、Host 资源、Client 图及 Chromium effect。并行模式验证撤回一端后另一端继续使用共享合成服务，最后释放时观察该进程退出。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
@@ -62,7 +62,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 草稿回读在清理旧插件前和作业结束前核对资产身份、大小和 SHA-256。内存夹具验证同尺寸摘要不符及缺失摘要均触发 `ASSET_MISMATCH`。
 - [x] 六个上传作业成功后，最终作业核对同一草稿的全量资产。夹具覆盖七件及含可选研发扩展的八件批次，拒绝缺件、残留、被替换的附件、跨运行回执和已发布 Release。仓库检查约束依赖、回执映射和必执行的核验命令。
 - [x] 以同一锁定 DSH 完成 macOS arm64 DMG 和 Linux x64／arm64 DEB 的实际封存回读。macOS DMG 和两种 Linux DEB 的内置 DSH 通过双 profile Chromium 样机。arm64 实包核对目标原生绑定和 PTY。
-- [x] 在 `windows-2025` 以合成配置完成实际 Windows x64 NSIS 和目录 ZIP 封存回读。手动演练作业只读，运行的 Actions Artifact 计数为 0。
+- [x] 在 `windows-2025` 以合成配置完成实际 Windows x64 NSIS 和目录 ZIP 封存回读，核验同次构建的桌面更新配置。从已封存的目录 ZIP 启动内置 DSH，通过双 profile Chromium 样机。手动演练作业只读，运行的 Actions Artifact 计数为 0。
 - [ ] 补齐正式目标 runner 的 tag 草稿发布取证，通过后按 S1 导入真实组件。
 
 ### F1 私版选版、制品锁与确认摘要

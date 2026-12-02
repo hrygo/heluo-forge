@@ -37,7 +37,7 @@ pnpm check:repo
 | Linux x64 DEB | Debian x64 容器构建，`dpkg-deb` 回读 `amd64` 并解包核验员工闭包和 ASAR。 |
 | Linux arm64 DEB | 同一 Debian x64 容器交叉制包，`dpkg-deb` 回读 `arm64` 并解包核验员工闭包和 ASAR。 |
 
-Windows 制包与回读复用正式作业的员工包、锁定运行时、安装器、目录 ZIP 和封存入口。`repository checks` 在分支上手动启用 `windows_release_rehearsal` 时，以合成配置和 runner 本地测试 tag 执行。作业以 `contents: read` 运行，制品及封存回执只存于 runner 临时目录。
+Windows 制包与回读复用正式作业的员工包、锁定运行时、安装器、目录 ZIP 和封存入口。`repository checks` 在分支上手动启用 `windows_release_rehearsal` 时，以合成配置和 runner 本地测试 tag 执行。作业以 `contents: read` 运行，制品及封存回执只存于 runner 临时目录。目录 ZIP 在回执摘要复验后供内置宿主样机解包。
 
 ```sh
 gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
@@ -194,6 +194,21 @@ docker run --rm --pull=never --network none --user 1000:1000 --platform "$LINUX_
 ```sh
 node --test tests/stage-desktop-payload.test.mjs tests/public-release-seal.test.mjs
 ```
+
+### Windows 目录 ZIP 内置宿主复跑
+
+2026-12-02 在 `windows-2025` 对 `0164fc1e` 使用合成配置构建 Windows x64 NSIS 和目录 ZIP。两件均通过封存，并回读同次构建的合成桌面更新配置。作业按回执 SHA-256 校验 ZIP，解包到含空格的临时目录，以包内 Node `v24.21.0` 驱动 Electron Node 模式的嵌入式 CLI。样机核对 ASAR 内 DSH `0.2.2-rc.5`。Playwright `1.64.0` 使用配套的 Chromium headless shell `156.0.8078.4` 验证同一页面，页面请求限于样机回环地址。解包及样机步骤耗时约 23 秒。作业令牌为 `contents: read`，该运行的 Actions Artifact 计数为 0。 [Windows 实包样机](https://github.com/hrygo/heluo-forge/actions/runs/46786856378/job/143139087073)
+
+Windows 预装 Chrome 在仅启动浏览器的独立预检中提前退出，未建立调试连接。演练使用由 Playwright 锁定的 Chromium，浏览器预检和实包样机均启用其沙箱。 [预检复现](https://github.com/hrygo/heluo-forge/actions/runs/46786559116/job/143137933671)
+
+`web` 通过六个相位，`heluo-desktop` 通过七个相位。撤回 `web` 后，旧授予收到 403，另一个 profile 继续使用同一合成服务并保有 Client effect。最后释放时服务进程退出。两端随后验证了重新授予、旧引用拒绝和部分挂载失败补偿。NSIS 安装后启动桌面壳、真实组件和企业网络按 S3 验收。
+
+```sh
+"$BUNDLED_NODE" scripts/probe/run-coremail-s0.mjs "$DESKTOP_EXECUTABLE" \
+  --desktop --shared --chromium "$CHROMIUM"
+```
+
+`BUNDLED_NODE`、`DESKTOP_EXECUTABLE` 指向封存 ZIP 解包后的包内程序，`CHROMIUM` 指向本机浏览器。Windows 的 `PATH` 提供已安装 Playwright 的 Python。
 
 ## F3 桌面核心首启
 
