@@ -1813,6 +1813,18 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     if (disposed) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     // The storage read may outlive this account's local selection.
     if (settingsIdentity(iam.getView()) !== activeId || permit(iam.getView())) throw error('IAM_MODEL_CONTEXT_CHANGED');
+    const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
+    // A default-only request keeps existing overrides and can enable its target.
+    // When a complete map was submitted, the requested default must be in it.
+    let nextMap = nextOptions === undefined && requestedDefault ? { ...modelOptions } : normalizeSelection(nextOptions ?? {});
+    if (extra?.defaultModelId !== undefined) {
+      const target = rawModels.find(item => item.id === requestedDefault);
+      const targetEnabled = Object.hasOwn(nextMap, requestedDefault);
+      if (!target || target.streaming === false || (nextOptions !== undefined && !targetEnabled)) {
+        throw new IamError('IAM_REQUEST_INVALID', '请选择目录中可用且已启用的流式模型作为默认选项。');
+      }
+      if (!targetEnabled) nextMap = { ...nextMap, [requestedDefault]: {} };
+    }
     // A successfully read empty catalogue still means "the gateway no longer
     // offers these", so pruning keys off the successful read itself.
     const catalogueKnown = catalogueRead;
@@ -1823,13 +1835,6 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // catalogue is the fallback's reason to exist, not its gate.
     if (rawModels.length === 0 && Object.keys(modelOptions).length === 0) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     const stale = () => { sample(); return disposed || settingsIdentity(iam.getView()) !== activeId || Boolean(permit(iam.getView())); };
-    const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
-    // When only defaultModelId is submitted without an options map, keep the
-    // existing enabled set (and enable the requested streamable model if needed)
-    // instead of wiping enabled models with an empty map.
-    const nextMap = nextOptions === undefined && requestedDefault
-      ? { ...modelOptions, ...(rawModels.some(item => item.id === requestedDefault) && streamable(requestedDefault) && !Object.hasOwn(modelOptions, requestedDefault) ? { [requestedDefault]: {} } : {}) }
-      : normalizeSelection(nextOptions ?? {});
     for (const id of Object.keys(nextMap)) {
       if (rawModels.some(item => item.id === id)) continue;
       // With no catalogue in hand every stored catalogue id looks unknown, and
@@ -1842,10 +1847,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // A model that declares no streaming support cannot be enabled at all:
     // drop it from the submitted set instead of storing a dead option.
     for (const id of Object.keys(nextMap)) if (!streamable(id)) delete nextMap[id];
-    const nextDefault = requestedDefault && Object.hasOwn(nextMap, requestedDefault)
-      ? requestedDefault
-      : (defaultModelId && Object.hasOwn(nextMap, defaultModelId)
-        ? defaultModelId : Object.keys(nextMap)[0] ?? null);
+    const nextDefault = requestedDefault || (defaultModelId && Object.hasOwn(nextMap, defaultModelId)
+      ? defaultModelId : Object.keys(nextMap)[0] ?? null);
     const persisted = await persistSelection(settings, { models: nextMap, defaultModelId: nextDefault, manual: manualModels });
     // Signed out or switched account mid-save: the reset already happened;
     // never let this person's options land in the next person's state.

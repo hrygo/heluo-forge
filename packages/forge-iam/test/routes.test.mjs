@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
+import { createManagedModelRuntime } from '../src/managed-models.mjs';
+import { createGrantStore, createModelSelectionStore, MODEL_SELECTION_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
+import { seedGateway } from './support/atomic-gateway.mjs';
 
 const view = {
   state: 'signed-out', configured: true, signedIn: false, canSignIn: true,
@@ -772,18 +775,114 @@ test('PUT /api/forge-iam/models forwards optional defaultModelId without requiri
   const handler = routes(settings);
   const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
 
-  const resDefaultOnly = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 'model-b' });
+  const resDefaultOnly = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: ' model-b ' });
   assert.equal(resDefaultOnly.statusCode, 200);
   const resBoth = await call(handler, 'PUT', '/api/forge-iam/models', headers, { options: { 'model-a': {} }, defaultModelId: 'model-a' });
   assert.equal(resBoth.statusCode, 200);
-  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 123 })).statusCode, 400);
-  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: '' })).statusCode, 400);
-  assert.equal((await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: '   ' })).statusCode, 400);
+  for (const defaultModelId of [123, '', '   ']) {
+    const response = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId });
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+  }
 
   assert.deepEqual(received, [
     { options: undefined, extra: { defaultModelId: 'model-b' } },
     { options: { 'model-a': {} }, extra: { defaultModelId: 'model-a' } },
   ]);
+});
+
+test('model settings reject malformed request bodies without changing the selection', async () => {
+  const original = { 'model-a': { maxTokens: 4096 } };
+  let saved = original;
+  let dispatched = 0;
+  const handler = routes(service({
+    async updateModelOptions(nextOptions) {
+      dispatched += 1;
+      saved = nextOptions ?? {};
+      return { ok: true };
+    },
+  }));
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+  const path = '/api/forge-iam/models';
+
+  for (const method of ['PUT', 'POST']) {
+    for (const body of [null, [], 'model-a', 1, false]) {
+      const response = await call(handler, method, path, headers, JSON.stringify(body));
+      assert.equal(response.statusCode, 400, `${method} ${JSON.stringify(body)}`);
+      assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+      assert.deepEqual(saved, original);
+    }
+    for (const options of [null, [], 'model-a', 1, false]) {
+      for (const body of [{ options }, { options, defaultModelId: 'model-a' }]) {
+        const response = await call(handler, method, path, headers, body);
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+        assert.deepEqual(saved, original);
+      }
+    }
+  }
+  assert.equal(dispatched, 0);
+
+  for (const body of [{}, { options: {} }]) {
+    saved = original;
+    assert.equal((await call(handler, 'PUT', path, headers, body)).statusCode, 200);
+    assert.deepEqual(saved, {});
+  }
+  assert.equal(dispatched, 2);
+});
+
+test('a managed model rejection returns HTTP 400 without changing the stored selection', async t => {
+  const credentials = new MemoryCredentials();
+  const issuer = 'https://iam.corp.example';
+  const subject = 'person-a';
+  const config = {
+    issuer,
+    authorizationEndpoint: `${issuer}/authorize`, tokenEndpoint: `${issuer}/token`, jwksUri: `${issuer}/jwks`,
+    clientId: 'dsh-desktop', redirectUri: 'http://127.0.0.1:4567/iam/callback', defaultProvider: 'enterprise',
+    managedModels: { baseURL: 'https://gateway.corp.example/v1' },
+  };
+  const now = Date.now();
+  await createGrantStore(credentials).write({
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'), issuer, subject, clientId: config.clientId,
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', scope: 'openid',
+    accessExpiresAt: new Date(now + 300_000).toISOString(), obtainedAt: new Date(now).toISOString(),
+  });
+  seedGateway(credentials, {
+    value: `uag-${'7'.repeat(32)}`, issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString(),
+  });
+  const models = { 'model-a': { maxTokens: 4096 } };
+  await createModelSelectionStore(credentials).save({ subject, models, defaultModelId: 'model-a' });
+  const original = structuredClone(await credentials.readRecord(MODEL_SELECTION_KEY));
+  let runtime;
+  const iam = createIamService(config, { credentials, now: () => now, getManagedModelRuntime: () => runtime });
+  t.after(async () => { await runtime?.dispose(); await iam.dispose(); });
+  await iam.hydrate();
+  runtime = createManagedModelRuntime({
+    iam, config,
+    host: { llm: { registerAdapter: () => () => {} }, on: () => () => {} },
+    createAdapter: async () => ({}),
+    requestHeaders: async () => ({}),
+    fetch: async () => Response.json({ data: [{ id: 'model-a' }, { id: 'model-b' }] }),
+  });
+  await runtime.ready;
+  assert.equal(iam.getView().modelAccess.state, 'ready');
+  const handler = routes(iam);
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+  const put = body => call(handler, 'PUT', '/api/forge-iam/models', headers, body);
+
+  for (const body of [{ defaultModelId: 'unavailable' }, { options: { 'model-b': {} }, defaultModelId: 'unavailable' }]) {
+    const response = await put(body);
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'IAM_REQUEST_INVALID');
+    assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), original);
+    assert.equal(iam.getView().modelAccess.defaultModelId, 'model-a');
+    assert.deepEqual(iam.getView().modelAccess.modelOptions, models);
+  }
+
+  const accepted = await put({ defaultModelId: 'model-b' });
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(accepted.json().persisted, true);
+  assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
 });
 
 test('callback and bridge admit the same loopback peers with the bridge capability', async () => {
