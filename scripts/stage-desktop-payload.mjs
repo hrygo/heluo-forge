@@ -718,10 +718,15 @@ function installDshClosure(tgz, destination, { installer, deduper, target } = {}
   const linux = platform?.os === 'linux';
   // npm selects optional native packages before the prebuild pruning below.
   const platformArgs = platform === undefined ? [] : [`--os=${platform.os}`, `--cpu=${platform.cpu}`];
-  // DEB targets use glibc prebuilds; lifecycle scripts can rebuild for the build host.
-  if (linux) platformArgs.push('--libc=glibc', '--ignore-scripts');
+  if (linux) platformArgs.push('--libc=glibc');
+  // Use prebuilt dependencies for DEB and cross-target builds. Lifecycle scripts run on the builder.
+  const crossTarget = platform !== undefined && (platform.os !== process.platform || platform.cpu !== process.arch);
+  if (linux || crossTarget) platformArgs.push('--ignore-scripts');
   const install = installer ?? ((tgzPath, dest, npmArgs) => {
-    execNpm(['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel', 'error', ...npmArgs, tgzPath, '--prefix', dest], { stdio: ['ignore', 'ignore', 'pipe'] });
+    execNpm(
+      ['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel', 'error', ...npmArgs, tgzPath, '--prefix', dest],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
   });
   install(tgz, destination, platformArgs);
   const rootModules = join(destination, 'node_modules');

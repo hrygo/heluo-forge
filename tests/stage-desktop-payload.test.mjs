@@ -65,7 +65,9 @@ test('the staging CLI selects npm optional packages and closure locks for the re
   const optionalDependencies = {};
   for (const cpu of [arch, otherArch]) {
     const name = 'forge-stage-native-' + cpu;
-    const pkg = installedPackage(join(root, name), { name, version: '1.0.0', os: ['linux'], cpu: [cpu] });
+    const pkg = installedPackage(join(root, name), {
+      name, version: '1.0.0', os: ['linux'], cpu: [cpu], scripts: { install: 'node -e "process.exit(19)"' },
+    });
     optionalDependencies[name] = 'file:' + archive(pkg, 'package', join(root, name + '.tgz')).tgz;
   }
   const dsh = fixtureTgz(root, { optionalDependencies });
