@@ -2,6 +2,7 @@ import { isConfigured } from './config.mjs';
 import { IamError } from './errors.mjs';
 import { createView, transition } from './state.mjs';
 import { isAccessExpired, isRefreshUsable, summarizeGrant } from './record.mjs';
+import { modelPreferenceSessionBinding } from './session-identity.mjs';
 import { renewalDeadlines } from './session-renewal-log.mjs';
 
 /**
@@ -122,6 +123,7 @@ export function createServiceState(env) {
       error: current === state ? error : null,
       exclusive: exclusive.ok ? 'ok' : (exclusive.reason ?? 'exclusive-violation'),
       principal: summary.principal ?? null,
+      sessionBinding: modelPreferenceSessionBinding(lastGrant),
       accessExpiresAt: summary.accessExpiresAt ?? null,
       renewal: lastGrant ? (renewable ? 'available' : 'unavailable') : 'none',
       refreshExpiresAt: summary.refreshExpiresAt ?? null,

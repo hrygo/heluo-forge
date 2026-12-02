@@ -16,7 +16,8 @@ const isNonEmptyString = (value) => typeof value === 'string' && value.trim().le
 function isModelPreferenceBinding(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && typeof value.principal === 'string' && value.principal.length > 0 && isNonEmptyString(value.baseURL)
-    && (value.generation === null || isNonEmptyString(value.generation));
+    && (value.generation === null || isNonEmptyString(value.generation))
+    && typeof value.sessionBinding === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(value.sessionBinding);
 }
 
 function clientView(view) {

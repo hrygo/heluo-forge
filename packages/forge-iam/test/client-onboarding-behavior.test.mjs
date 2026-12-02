@@ -9,6 +9,7 @@ const markerKey = 'forge-iam.onboarding.v1';
 const configured = {
   ...ready,
   principal: 'synthetic-person',
+  sessionBinding: 'synthetic-original-login',
   gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
 };
 const model = { id: 'alpha', name: 'Alpha', streaming: true, enabled: true, isDefault: true };
@@ -361,13 +362,17 @@ test('a saved model removed from a fresh catalogue can be replaced after a timed
   assert.ok(button('开始使用河洛'));
 });
 
-for (const changed of ['principal', 'baseURL', 'generation']) test(`Host rejects a selection from the older ${changed} before issuing a ticket`, async (t) => {
+for (const changed of ['principal', 'baseURL', 'generation', 'sessionBinding']) test(`Host rejects a selection from the older ${changed} before issuing a ticket`, async (t) => {
   const refreshedView = Promise.withResolvers();
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const access = { ...available, models: [model, beta] };
-  const originalBinding = { principal: configured.principal, baseURL: configured.gatewayCredential.baseURL, generation: null };
+  const originalBinding = {
+    principal: configured.principal, baseURL: configured.gatewayCredential.baseURL, generation: null,
+    sessionBinding: configured.sessionBinding,
+  };
   const newBinding = { ...originalBinding, [changed]: {
     principal: 'person-bob', baseURL: 'https://next.corp.example/v1', generation: 'credential-new',
+    sessionBinding: 'synthetic-next-login',
   }[changed] };
   let hostView = signedOut;
   const issues = [];
@@ -391,7 +396,7 @@ for (const changed of ['principal', 'baseURL', 'generation']) test(`Host rejects
   });
   await button('登录企业账号').props.onClick();
   hostView = {
-    ...configured, principal: newBinding.principal, modelAccess: access,
+    ...configured, principal: newBinding.principal, sessionBinding: newBinding.sessionBinding, modelAccess: access,
     gatewayCredential: { ...configured.gatewayCredential, baseURL: newBinding.baseURL, generation: newBinding.generation },
   };
   t.after(() => refreshedView.resolve(Response.json(hostView)));
@@ -597,19 +602,23 @@ test('a legacy done marker permits manual model setup once a completed directory
   assert.equal(page.storage.get(markerKey), 'done');
 });
 
-for (const outcome of ['saved after an older poll', 'timed out']) {
+for (const outcome of ['saved after an older poll', 'timed out', 'still in flight']) {
   test(`the banner can reopen a pending change from an already usable model (${outcome})`, async (t) => {
     const { mountPage } = await import('./support/client-page.mjs');
     const put = Promise.withResolvers();
     const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
     const initial = { ...configured, modelAccess: { ...available, models: [model, beta] } };
     let view = signedOut;
+    let writes = 0;
     const page = await mountPage(async (path, init) => {
       if (path === '/api/forge-iam/view') return Response.json(view);
       if (path === '/api/forge-iam/sign-in' || path === '/api/forge-iam/cancel') return Response.json({ view: initial });
       const attempt = modelAttempt(path, init);
       if (attempt) return attempt;
-      if (path === '/api/forge-iam/models' && init?.method === 'PUT') return put.promise;
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
+        writes++;
+        return put.promise;
+      }
       throw new Error(`unexpected request: ${path}`);
     });
     t.after(() => page.close());
@@ -625,16 +634,25 @@ for (const outcome of ['saved after an older poll', 'timed out']) {
     const selecting = betaCard.props.onClick();
     await page.settled();
     await page.tick();
+    const receipt = () => Response.json({ persisted: true, view: {
+      ...initial, modelAccess: { ...initial.modelAccess, defaultModelId: beta.id },
+    } });
     if (outcome === 'timed out') page.advanceTime(30_000);
-    else put.resolve(Response.json({ persisted: true, view: { ...initial, modelAccess: { ...initial.modelAccess, defaultModelId: beta.id } } }));
-    await selecting;
+    if (outcome === 'saved after an older poll') put.resolve(receipt());
+    if (outcome !== 'still in flight') await selecting;
     assert.ok(button(tour, '核对保存结果'));
     assert.equal(button(tour, '开始使用河洛'), undefined);
     await button(tour, '稍后设置').props.onClick();
     assert.equal(page.render(tour), null);
-    button(banner, '继续配置').props.onClick();
+    await button(banner, '继续配置').props.onClick();
     assert.ok(button(tour, '核对保存结果'));
     assert.equal(page.storage.get(markerKey), 'skipped');
+    if (outcome === 'still in flight') {
+      put.resolve(receipt());
+      await selecting;
+      assert.ok(button(tour, '核对保存结果'));
+    }
+    assert.equal(writes, 1);
   });
 }
 
@@ -1020,6 +1038,7 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   const modelsView = {
     state: 'ready',
     principal: 'person-carol',
+    sessionBinding: 'synthetic-carol-login',
     gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
     modelAccess: {
       state: 'ready',
@@ -1194,6 +1213,7 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   const noDefaultView = {
     state: 'ready',
     principal: 'person-frank',
+    sessionBinding: 'synthetic-frank-login',
     gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
     modelAccess: {
       state: 'ready',
