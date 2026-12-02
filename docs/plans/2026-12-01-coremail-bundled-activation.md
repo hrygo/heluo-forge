@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.20 |
+| 版本 | V0.3.21 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -63,6 +63,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 六个上传作业成功后，最终作业核对同一草稿的全量资产。夹具覆盖七件及含可选研发扩展的八件批次，拒绝缺件、残留、被替换的附件、跨运行回执和已发布 Release。仓库检查约束依赖、回执映射和必执行的核验命令。
 - [x] 以同一锁定 DSH 完成 macOS arm64 DMG 和 Linux x64／arm64 DEB 的实际封存回读。macOS DMG 和两种 Linux DEB 的内置 DSH 通过双 profile Chromium 样机。arm64 实包核对目标原生绑定和 PTY。
 - [x] 在 `windows-2025` 以合成配置完成实际 Windows x64 NSIS 和目录 ZIP 封存回读，核验同次构建的桌面更新配置。从已封存的目录 ZIP 启动内置 DSH，通过双 profile Chromium 样机。手动演练作业只读，运行的 Actions Artifact 计数为 0。
+- [x] 正式草稿核验 CLI 通过维护会话回读历史八件草稿。保留资产 ID 和大小的摘要篡改被拒，跨运行回执在联网前被拒。分支作业用 `contents: read` 令牌回读同一草稿得到 HTTP 403，正式核验入口按 GitHub 草稿访问所需权限配置，API 请求限于 GET。
 - [ ] 补齐正式目标 runner 的 tag 草稿发布取证，通过后按 S1 导入真实组件。
 
 ### F1 私版选版、制品锁与确认摘要
@@ -97,6 +98,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 ### F3 在线无关的准备与核心首启
 
 - [x] 桌面冷启动完整解析顶层摘要清单。只延后读取 `components/coremail/` 下的文件，保持对核心资产的校验。合成夹具覆盖含空格和中文的路径、组件文件被篡改、缺失或替换为同摘要的包外链接、移除组件后的重启，以及异常的核心或摘要清单。完整制品校验拒绝这三类组件故障。 桌面更新发现沿用核心校验边界。组件故障时仍可解析已声明且通过摘要校验的更新配置，更新文件被改写时跳过该配置。
+- [x] 宿主样机通过 macOS arm64 DMG、Windows x64 目录 ZIP 和 Linux x64／arm64 DEB 中的独立 Node 执行 `node:sqlite` 写入与回读。样机拒绝同版本但禁用了 SQLite 的运行时。员工 Web 的终端运行时预检按实际员工入口验收。
 - [ ] 扩展现有包和 `--dry-run` 用例，加冷机、无公网、非 ASCII／含空格路径、组件准备挂起、校验错误与重启重试。证明旧包和普通自定义 profile 继续走核心路径，邮件错误只影响组件结果。
 - [ ] 员工三平台启动器用已确定的交付根和 Node 进入 `init-enterprise-plugin.mjs`，验证实际 Node 24 LTS 与 `node:sqlite` 后独立准备邮件。Desktop 以 `main.mjs` 中的独立 `RUNTIME_NODE` 调用后台准备器。`shell.mjs` 先完成核心验证与工作区启动，随后单飞后台校验和准备，发生退出／升级时取消。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
 - [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`。用慢回执夹具断言工作区正常启动，安装介质移除后再测。独立提交。

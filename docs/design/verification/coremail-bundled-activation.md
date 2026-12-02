@@ -45,7 +45,13 @@ gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
 
 2026-12-01 在 `windows-2025` 对 `496cda0b` 完成原生演练。实际 Windows x64 NSIS 和目录 ZIP 均通过 7-Zip 封存回读，校验内嵌员工闭包及 ASAR。生成及封存步骤耗时约 6 分 14 秒。作业回读令牌权限为 `contents: read`，运行的 Actions Artifact 计数为 0。普通 PR 的同名作业处于跳过状态。 [Windows 实包作业](https://github.com/hrygo/heluo-forge/actions/runs/46596877949/job/142468080143)
 
-正式目标 runner 的 tag 草稿发布保持待验。发布 API 的零请求及字节校验使用内存夹具。
+### 草稿回读与实际令牌
+
+2026-12-02 在 Node `24.21.0` 下执行正式草稿核验 CLI。以内存合成的六路作业回执绑定同一历史八件草稿，API 适配器只允许 GET 并使用已授权维护会话读取 GitHub。正常路径用三次 GET 核对 tag、草稿和完整资产列表。保留 Windows 附件的 ID 与字节数，仅改回执摘要，三次 GET 后结果为 `ASSET_MISMATCH`。改回执的运行 ID 时，`PUBLIC_DRAFT_RECEIPT_INVALID` 在联网前拒绝。用时约 3.8 秒。
+
+同日，分支演练以实际 Actions 作业令牌回读同一历史草稿。作业日志显示 `Contents: read`，按 ID 回读链返回 HTTP 403。正式核验作业沿用草稿访问所需的发布令牌权限。核验入口只发 GET。 [Actions 令牌演练](https://github.com/hrygo/heluo-forge/actions/runs/46790491835/job/143151401324) · [GitHub 草稿可见性](https://docs.github.com/en/rest/releases/releases#list-releases)
+
+正式目标 runner 的 tag 草稿发布保持待验，包括正式作业令牌、六路实际回执和上传结果。
 
 ```sh
 npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version dist.integrity \
@@ -235,4 +241,17 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 
 锁定 DSH `0.2.2-rc.5` 的离线安装演练在 `sdk`、`web` 上通过安装、升级、卸载与回退，四项测试通过，耗时约 20.6 秒。
 
-Coremail 独立后台准备、挂起时取消、运行时预检和真实组件签名仍需分别取证。
+### 独立 Node 的 SQLite 验证
+
+宿主样机在启动 DSH 前单独执行制品内的 Node。样机从包布局选择独立可执行文件，在内存库用 `node:sqlite` 建表、写入并回读，核对 Node 版本后报告实际 SQLite 版本。关闭 SQLite 的同版本 Node 在 DSH 启动前被拒绝。
+
+2026-12-02 检查了以下实际安装容器。所有通过项均由 Node `24.21.0` 执行写入和读回，SQLite 为 `3.53.4`。
+
+| 制品 | 装载及结果 |
+| --- | --- |
+| macOS arm64 DMG | 核对封存摘要后只读挂载，运行包内独立 Node。双 profile Chromium 样机曾在启动地址等待阶段超时，沿用相同的目录布局和参数复跑通过。完整样机复跑约 29 秒。 |
+| Linux x64 DEB | 断网容器复验封存回执、解包并探测 SQLite。双 profile 内置宿主通过。 |
+| Linux arm64 DEB | 断网容器复验封存回执、解包并探测 SQLite。双 profile 的完整 Chromium 样机通过。 |
+| Windows x64 目录 ZIP | 原生 runner 验证封存的目录 ZIP，解包后探测 SQLite。双 profile Chromium 样机通过。 [Windows SQLite 实包作业](https://github.com/hrygo/heluo-forge/actions/runs/46790491835/job/143151401437) |
+
+员工 Web 正常安装链路中的运行时预检、Coremail 独立后台准备和挂起取消、真实组件签名按后续验收。
