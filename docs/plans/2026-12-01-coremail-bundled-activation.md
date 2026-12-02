@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.61 |
+| 版本 | V0.3.62 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -83,7 +83,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] Forge 以构建批次、完整实测原件及按目标验签结果写入唯一的 `release-lock.json`。签验后复核暂存，重建按批准的锁字节摘要离线复验原件与签名闭包。合成联验覆盖同版伴随件、内置受管入口及生产入口的合成拒绝。 [受控制品锁与离线复验](../design/verification/coremail-bundled-activation.md#受控制品锁与离线复验)
 - [x] 原生录锁用已固定 Release 的标签引用解析源码提交，拒绝外部传入的不同修订。离线复验仍读取批准的修订和锁摘要。
 - [x] 现有备料命令提供 `--record-lock`，受控员工制包从 `HELUO_COREMAIL_BUILD_INPUT` 读取签验配置，私版确认绑定锁摘要、目标、企业 profile 和策略原件摘要。 [受控配置](../design/coremail-bundled-activation.md#4-受控配置探测与受管接口)
-- [x] 隔离试装使用 `private-test` 与 `development` 索引，生产使用 `private` 与 `production` 索引。受控备料已下载及验证正式发布原件。使用开发索引制作首个实际员工 ZIP 仍待同版目标闭包、测试 profile 和策略签发。
+- [x] 受控试装使用 `private-test` 与 `development` 索引，生产使用 `private` 与 `production` 索引。受控备料已下载及验证正式发布原件。本机使用独立试装签名制成 macOS arm64 员工 ZIP。受控试装制包仍待可交付的同版目标闭包、测试 profile 和策略签发。
 - [x] 私有员工 ZIP 工作流模板从批准的 Forge 标签和提交运行现有备料、签验、制包和解包回读入口，按目标生成单独的员工 ZIP。 [部署资产](../../deploy/README.md#coremail-员工包私有构建)
 - [ ] 在指定私有 Actions 环境分别运行 `private` 和 `private-test`，以已批准制品锁、目标闭包和签名企业 profile 制作及回读员工 ZIP 与 Desktop 实物。
 - [ ] 在私有制品环境配置持久批次根，验证跨 runner 恢复、原件传输以及成功转入签名制品锁的条件。
@@ -124,7 +124,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] Desktop 壳在工作区可见、组件校验与 Node／SQLite 预检通过后，为 `heluo-desktop` 执行可注入的准备阶段。合成夹具覆盖含空格和中文的路径、准备挂起、退出及更新取消、失败后重启、移走组件载荷后的核心启动和合成回执保留。 [Desktop 离线准备接缝](../design/verification/coremail-bundled-activation.md#desktop-离线准备接缝)
 - [x] 员工 Web 的同包核心制品、完整性和运行时预检完成后调用离线准备。冷装、同版复用、失败后重跑及独立脱敏结果覆盖适配器边界。Desktop 在适配器结果处理失败后结束后台任务，退出流程继续。 [员工 Web 离线准备接缝](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝)
 - [x] 随包准备器和私版 Host 共用终端信任目录规则。默认读取 DSH 数据目录的 `trust/coremail/`，运维可指定绝对目录。实际已签材料的企业配发与冷装仍按目标验收。
-- [x] 含 Coremail 的员工包启动器默认选择 `web`。隔离 macOS 使用实物启动器从仅有官方 `desktop` 的 DSH home 创建并登记 `web`，同包完整组件冷装待签名材料。
+- [x] 含 Coremail 的员工包启动器默认选择 `web`。隔离 macOS 使用实物启动器从仅有官方 `desktop` 的 DSH home 创建并登记 `web`。完整 `development` 本机试装包已在断网的新 profile 中冷装、写入 v2 准备回执，并在移除介质后启动锁定版 DSH。 [员工 Web 试装记录](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝)
 - [ ] 受控员工包从正式 Web 和 Desktop 入口复用签验后执行的离线准备器。实际冷装核对签名闭包、目标 Node、移除安装介质后的回执与启动入口。
 - [x] 员工 Web 和 Desktop 在摘要表或组件文件打开后、读取前复核包根、父目录和目标文件身份。故障注入覆盖路径身份变化后停止读取、关闭句柄、跳过准备并保留核心结果。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
 - [ ] 随正式签名的员工 Web 与 Desktop 制品复跑冷机、断网准备、校验失败和重启重试。员工 Web 移除安装介质后从已安装 profile 启动并读取独立回执。保留旧包、普通 profile 和 `--dry-run` 的核心行为。
@@ -150,6 +150,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 私版组合层注入实际 Host 模块，回读公私两版产物。在本机官方 DSH 上启动 `web` 和 `heluo-desktop`，暂未准备 Coremail 时两者均可用。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [x] 在私版加入按当前会话授权的浏览器入口。Host 启动后独立后台探测，Agent 会话切换撤回旧入口。用锁定 DSH 和 Chromium 验证 Web 与 Desktop 均加载私版模块，当前会话无有效挂载时保持关闭。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [x] 接入 v2 首次连接入口。按签名材料分别核验候选和活动安装身份。只有已验证可达的当前会话可发起连接，授权完成后由活动安装重新探测和启动。
+- [x] macOS arm64 本机试装以合成账号在实际 Forge Web 验收探测与启用。可达时已连接账号自动启动完整服务并挂载 `dsh-mail`，不可达时保留安装且服务离线，工作台在两种情况下均可用。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [ ] 使用原生签名材料和真实受管接口验收可达后整套启用、不可达时保持安装，以及首次连接、会话切换和撤回。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
 - [ ] 执行 `node --test packages/forge-enterprise/test/coremail-component.test.mjs tests/desktop-shell-contract.test.mjs` 和 `pnpm check`。锁定 DSH 的两个受管 profiles 分别联验实质入口。独立提交。

@@ -135,7 +135,8 @@ export async function readCoremailInstallation(home, profile, trust, signal) {
     const build = runtime.build_id;
     const packageSha = runtime.assets?.application?.sha256;
     const entrySha = files.get(manifest.entry)?.sha256;
-    if (!/^sha256:[a-f0-9]{64}$/u.test(build ?? '') || !HASH.test(packageSha ?? '') || !HASH.test(entrySha ?? '')) invalid();
+    if (typeof build !== 'string' || !/^sha256:[a-f0-9]{32}$/u.test(build)
+        || !HASH.test(packageSha ?? '') || !HASH.test(entrySha ?? '')) invalid();
     // The standard shared installation has a different identity from the staged candidate.
     activeRef = { version, install_id: digest(JSON.stringify([version, build, `sha256:${packageSha}`, `sha256:${entrySha}`])) };
   }
