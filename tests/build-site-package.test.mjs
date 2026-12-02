@@ -57,7 +57,7 @@ async function rejects(promise, code, pattern) {
  * The assets of one release as the lanes leave them: the employee package as a
  * real zip of one directory, the installers as bytes of a recognisable size.
  */
-function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest } = {}) {
+function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
   const enterprise = `heluo-forge-enterprise-${VERSION}-corp.1.tgz`;
@@ -72,8 +72,11 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   // `packageCopy` puts other bytes inside the package; `digest` has the manifest declare another digest.
   const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
   if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
-  writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, packages }, null, 2)}\n`);
+  writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages }, null, 2)}\n`);
   writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
+  for (const [name, body] of Object.entries(extraEnterpriseFiles)) {
+    writeFileSync(join(content, 'enterprise-plugin', name), body);
+  }
   if (engineering) {
     mkdirSync(join(content, 'engineering-plugin'), { recursive: true });
     writeFileSync(join(content, 'engineering-plugin', engineeringName), engineeringBytes);
@@ -321,6 +324,29 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
   assert.equal(existsSync(join(embedded.root, 'site')), false);
 
+  // Missing or non-boolean clientSecretEmbedded fails closed.
+  for (const flag of [undefined, 'false', 0]) {
+    const missingFlag = fakeRelease(t, {
+      engineering: false,
+      manifest: {
+        schema: 'heluo-employee-package/1',
+        tag: TAG,
+        version: VERSION,
+        ...(flag === undefined ? {} : { clientSecretEmbedded: flag }),
+        packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+      },
+    });
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: missingFlag.dir, output: join(missingFlag.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /boolean clientSecretEmbedded/u);
+    assert.equal(existsSync(join(missingFlag.root, 'site')), false);
+  }
+
+  // Client secret files inside enterprise-plugin/ are rejected even if manifest claims clientSecretEmbedded: false.
+  for (const secretFile of ['iam-client-secret.txt', 'client-secret.json']) {
+    const smuggled = fakeRelease(t, { extraEnterpriseFiles: { [secretFile]: 'secret-material' } });
+    await rejects(buildSitePackage({ tag: TAG, assetsDir: smuggled.dir, output: join(smuggled.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /client secret files/u);
+    assert.equal(existsSync(join(smuggled.root, 'site')), false);
+  }
+
   // Independent employee package has clientSecretEmbedded: false, while one desktop lane rebuilt with clientSecretEmbedded: true.
   const desktopEmbedded = fakeRelease(t, {
     engineering: false,
@@ -357,7 +383,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   assert.equal(existsSync(join(staleReceipt.root, 'site')), false);
 
   // A package that declares no install unit names nothing this package can publish.
-  const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, packages: [] } });
+  const bare = fakeRelease(t, { manifest: { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages: [] } });
   await rejects(buildSitePackage({ tag: TAG, assetsDir: bare.dir, output: join(bare.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /enterprise/u);
 
   // The employee package is not a zip.
@@ -642,4 +668,14 @@ test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest a
 
   writeFileSync(manifestPath, JSON.stringify({}));
   assert.throws(() => writeDesktopReceipts({ employeeManifest: manifestPath, uploadDir }), (err) => err?.code === 'PACKAGE_INCOMPLETE');
+
+  // Direct CLI invocation must resolve entry path via pathToFileURL (not naive file:// concatenation).
+  rmSync(join(uploadDir, desktopReceiptName(dmgName)));
+  writeFileSync(manifestPath, JSON.stringify({ clientSecretEmbedded: false }));
+  const cliScript = fileURLToPath(new URL('../scripts/write-desktop-receipt.mjs', import.meta.url));
+  const cli = spawnSync(process.execPath, [cliScript, '--employee-manifest', manifestPath, '--upload-dir', uploadDir], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  const written = JSON.parse(readFileSync(join(uploadDir, desktopReceiptName(dmgName)), 'utf8'));
+  assert.equal(written.sha256, sha256(dmgBytes));
+  assert.equal(written.clientSecretEmbedded, false);
 });

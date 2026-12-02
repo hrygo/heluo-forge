@@ -372,8 +372,14 @@ export async function buildSitePackage(input) {
     if (manifest.schema !== EMPLOYEE_PACKAGE_SCHEMA || !Array.isArray(manifest.packages)) {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} does not declare the ${EMPLOYEE_PACKAGE_SCHEMA} schema`);
     }
-    if (manifest.clientSecretEmbedded === true) {
+    if (typeof manifest.clientSecretEmbedded !== 'boolean') {
+      fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} must declare boolean clientSecretEmbedded`);
+    }
+    if (manifest.clientSecretEmbedded !== false) {
       fail('CLIENT_SECRET_EMBEDDED', `${EMPLOYEE_PACKAGE_ZIP} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
+    }
+    if (entries.some((entry) => entry.path === `${packageRoot}/enterprise-plugin/iam-client-secret.txt` || entry.path === `${packageRoot}/enterprise-plugin/client-secret.json`)) {
+      fail('CLIENT_SECRET_EMBEDDED', `${EMPLOYEE_PACKAGE_ZIP} carries client secret files under enterprise-plugin/ and cannot be published to an unauthenticated HTTP site`);
     }
     const declared = new Map();
     for (const pkg of manifest.packages) {

@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DESKTOP_RECEIPT_SCHEMA, desktopReceiptName } from './lib/desktop-update-feed.mjs';
 
 const INSTALLER_FILE_RE = /\.(?:exe|dmg|deb|zip)$/u;
@@ -69,7 +70,7 @@ export function writeDesktopReceipts({ employeeManifest, uploadDir }) {
   return written;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     writeDesktopReceipts(args);
