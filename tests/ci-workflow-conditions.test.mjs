@@ -657,7 +657,8 @@ test('macOS compatibility and its watcher share the standalone PR classification
     assert.equal(runs({}), true);
     assert.equal(runs({ macos: 'false' }), false);
     assert.equal(runs({ result: 'failure', macos: 'false' }), true);
-    assert.equal(runs({ cancelled: true }), false);
+    assert.equal(runs({ cancelled: true }), job === watch, 'the watcher must finish its cancellation request');
+    assert.equal(runs({ cancelled: true, result: 'cancelled', macos: '' }), false);
     assert.equal(runs({ headRepo: 'owner/fork' }), false);
     for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
       assert.equal(runs({ event, result: 'skipped', macos: '' }), true, event);
@@ -680,6 +681,7 @@ test('macOS compatibility and its watcher share the standalone PR classification
   const watchSteps = stepBlocks(stepsOf(macosWorkflow, watch));
   assert.equal(watchSteps.length, 1);
   assert.equal(stepField(watchSteps[0], 'uses'), undefined);
+  assert.equal(stepField(watchSteps[0], 'if'), 'always()');
   assert.match(watch, /^ {10}MACOS_QUEUE_TIMEOUT_SECONDS: '120'$/mu);
 
   assert.match(macosWorkflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited\]$/mu);

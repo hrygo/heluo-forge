@@ -52,7 +52,7 @@ jobs:
   document-macos-15:
     name: SQLite and IAM (darwin-arm64, macos-15)
     needs: changes
-    if: &run_macos ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
     runs-on: macos-15
     timeout-minutes: 2
     env:
@@ -110,13 +110,15 @@ jobs:
   cancel-macos-queue:
     name: macOS runner queue deadline (ubuntu-x64)
     needs: changes
-    if: *run_macos
+    # Finish the REST request while GitHub stops the queued macOS job.
+    if: ${{ always() && needs.changes.result != 'cancelled' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
       actions: write
     steps:
       - name: Cancel this optional run if the macOS runner is still queued
+        if: always()
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MACOS_QUEUE_TIMEOUT_SECONDS: '120'
