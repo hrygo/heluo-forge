@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.4.0 |
+| 版本 | V0.5.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-本包提供「小原」的品牌令牌与 Web 显示身份。「河洛 · Heluo Forge」用于立项、架构和工程交付。
+本包提供「小原」的品牌令牌、随包字标与 Web 显示身份。「河洛 · Heluo Forge」用于立项、架构和工程交付。
 
 本包覆盖名称、Logo、主色调、默认主题与页脚。首次欢迎语「你好，我是小原，你的 AI 助手。」由应用内 IAM 向导负责。安全提示、审批与审计入口保持原样。白标对外发行不在范围内。
 
@@ -99,9 +99,9 @@ brand:
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
 | `icon.svg` | `primary/symbol-color.svg` | 插件列表图标；Web Favicon 与应用内品牌位的主标数据源（路径、变换与眼隙） |
-| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 应用内 Logo（`logoPath` 默认指向，浅/深自适应） |
-| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 浅色模式专用纯字标 |
-| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 暗色模式专用纯字标 |
+| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原字标（`logoPath` 默认指向，浅/深自适应） |
+| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原浅色模式字标 |
+| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原暗色模式字标 |
 
 公开包的侧栏、首页图形位与 Favicon 使用现有苍螭主标。小原静态头像与欢迎动效限企业私版制品，纳入制品前须取得分发授权。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 

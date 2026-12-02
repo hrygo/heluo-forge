@@ -1,8 +1,8 @@
 {
-  "brand": "河洛 / Heluo Forge",
+  "brand": "小原",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.2.0",
-  "date": "2026-12-01",
+  "version": "V2.3.0",
+  "date": "2026-12-02",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
     "primaryDark": "#090E1A",
@@ -929,8 +929,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 41852,
-      "sha256": "91816ef3d2f63f136bf378424dff1fe1cc057294f97b421afddfab69a6d25c88"
+      "bytes": 41018,
+      "sha256": "0f0163dafccc775c2e0a7dffdfbb4bdd3a40a147ad8d8f003d3876bcfcd6c6d6"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -954,43 +954,43 @@
     },
     {
       "path": "primary/lockup-horizontal-dark.png",
-      "bytes": 33136,
-      "sha256": "21f1c5a85ee8f9bfd3ad1657946d967f2c0347bf8546b0f880fd0a146d9057ed"
+      "bytes": 25812,
+      "sha256": "27b5e2f07b4393858c0390e8071a0298a8e1e06df83d16e92a656766abaa44f4"
     },
     {
       "path": "primary/lockup-horizontal-dark.svg",
-      "bytes": 3414,
-      "sha256": "c5ad7651ba9f53d219cc64f08e6929276af44a1b7d7a0bb5a14a3ed9a17c6ca1"
+      "bytes": 3209,
+      "sha256": "688baad65c78b8e346096f5babc7cc168a98f7fcf8bbdf1512410c192e25b8b3"
     },
     {
       "path": "primary/lockup-horizontal-light.png",
-      "bytes": 36707,
-      "sha256": "361b07e8eba9ef555ab5f0d8ed2b64e66f750df885dcc6fd83196ebfe4a61d00"
+      "bytes": 29242,
+      "sha256": "5ef439c9cb8dd17d5e84bae4247d8b5d444c67697869df00287db59a96f79194"
     },
     {
       "path": "primary/lockup-horizontal-light.svg",
-      "bytes": 3416,
-      "sha256": "8ccccee28cf18a5e1a0f179eb0d9b3cda11659b583ffe4bb409971f21d40646a"
+      "bytes": 3211,
+      "sha256": "8cd0f63bde7c43e02599c5fa7ed3132f4595c6cd3c9c9312d4f9a08a38ae79a7"
     },
     {
       "path": "primary/lockup-horizontal.png",
-      "bytes": 36359,
-      "sha256": "2d4669cb92a98399f273aee4dfc8d7b3a9d9d161ba5ff38bada95fdfcd19cdb1"
+      "bytes": 28750,
+      "sha256": "f9038bc5ac74b0538373e99528785f04f6526590d8e226487a6a5d6b1209f027"
     },
     {
       "path": "primary/lockup-horizontal.svg",
-      "bytes": 3731,
-      "sha256": "2588119325d0b74c482e5aa10a6f4c95e7f713bf5c07c03eb5819764c907e097"
+      "bytes": 3465,
+      "sha256": "db245c8f7df652a76bc1c1d010474ff6ffbde42519ac9e8979483ac267c86da9"
     },
     {
       "path": "primary/lockup-vertical.png",
-      "bytes": 63499,
-      "sha256": "ca38cff276cd1495f5098fce02adbf69cb36757090facaf7ce499e98d1424abd"
+      "bytes": 58755,
+      "sha256": "add041ec001c26584ab61c6d26bdaef48ea83eabb585ddc32acc53f6b46ecd09"
     },
     {
       "path": "primary/lockup-vertical.svg",
-      "bytes": 4123,
-      "sha256": "7b2ab2b82db28265286ea88338c6d0666ae0fd816030651acdb63b360b5dce9e"
+      "bytes": 3869,
+      "sha256": "78d3595662dd0195f4d5b68312a5f308af59f2718f93304c980c93d56d892130"
     },
     {
       "path": "primary/symbol-color.png",
@@ -1034,43 +1034,43 @@
     },
     {
       "path": "primary/wordmark-color.png",
-      "bytes": 15373,
-      "sha256": "f5cc91b113647e5f2c1e2465fe0cf4a26396c6f5a1a3698c617c8e234d872a88"
+      "bytes": 10884,
+      "sha256": "9d5379cb6049feea01a3f5d9a2bb5fb68d6560353a7a868ecb7323a80b4daea4"
     },
     {
       "path": "primary/wordmark-color.svg",
-      "bytes": 1075,
-      "sha256": "0f2236c2bf020886b2da5914c86778a93b82da59299c5b2f7e2cfae02060d070"
+      "bytes": 846,
+      "sha256": "1255a8ee0eb4df79a1462bcfcb29928c58a5a0ef4b61c4ffc70e6a5aeca657f6"
     },
     {
       "path": "primary/wordmark-dark.png",
-      "bytes": 13765,
-      "sha256": "c3a27d69e3ff6479f33008e370d4b97e6a1b1e64538d8cc1a7a26e404c572f02"
+      "bytes": 9775,
+      "sha256": "0318f794c3f212ca60da2a23eb619d104fb0ddd3d8e3e2bf170ba2a8a86983f9"
     },
     {
       "path": "primary/wordmark-dark.svg",
-      "bytes": 805,
-      "sha256": "1678e2dca0e0c864eef6132e4d0246c978b6920300eb94778fe565bc35233d34"
+      "bytes": 637,
+      "sha256": "d981e7bf57a9109e8a53f7af5f83bcd6f18db375b3b5ab59b615704f0cdc6a66"
     },
     {
       "path": "primary/wordmark-light.png",
-      "bytes": 15373,
-      "sha256": "f5cc91b113647e5f2c1e2465fe0cf4a26396c6f5a1a3698c617c8e234d872a88"
+      "bytes": 10884,
+      "sha256": "9d5379cb6049feea01a3f5d9a2bb5fb68d6560353a7a868ecb7323a80b4daea4"
     },
     {
       "path": "primary/wordmark-light.svg",
-      "bytes": 805,
-      "sha256": "0fe41c956bfdfda4d3118cc790eb7e003667eb6b6b4a82df1c29eb5ef525bfd8"
+      "bytes": 637,
+      "sha256": "c7d572181c25804535355c29efee03bfa9cd2579cbf3806f7561158dc96b2dc2"
     },
     {
       "path": "primary/wordmark-mono.png",
-      "bytes": 23205,
-      "sha256": "22412898bb08d45e295f028ea528ac6fef22921f58f0b5ca4cc0b9173ed4be30"
+      "bytes": 19638,
+      "sha256": "5da29f590c480a0df1c60d9dad13d8d07e23874dc1a2221b6af4c3543930c501"
     },
     {
       "path": "primary/wordmark-mono.svg",
-      "bytes": 823,
-      "sha256": "af337f2d6a9c8399ece9693d5ba19484236c0e580a0efa3de5c6d941e8a0c33a"
+      "bytes": 702,
+      "sha256": "734f8f6b3a2a1f38fb63588fb149f501d9c62d379d604336abd177dbdcbc7691"
     },
     {
       "path": "reference/concept-01-iam-v2.png",
@@ -1599,8 +1599,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 2384,
-      "sha256": "f86ad3ab3d7a4d1b0f4cfe41d86caaf2e229bf40e8426cb78e0ef2e2dda71044"
+      "bytes": 2484,
+      "sha256": "439f1175d7bb55e6acad2b9e5d783e8e1919f26fcdc5e74d95aabeea64656322"
     }
   ],
   "componentRules": {

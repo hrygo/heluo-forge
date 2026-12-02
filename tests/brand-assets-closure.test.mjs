@@ -142,6 +142,20 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
   assert.throws(() => verifyPackageIconsAgainstManifest(mutated), /逐字节一致/);
 });
 
+test('公开品牌清单、字标与锁标使用小原', () => {
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
+  assert.equal(manifest.brand, '小原');
+
+  const marks = manifest.assets.filter(({ path }) => /^primary\/(?:wordmark-|lockup-).*\.svg$/u.test(path));
+  assert.equal(marks.length, 8);
+  for (const { path } of marks) {
+    const svg = readFileSync(join(BRAND_DIR, path), 'utf8');
+    assert.match(svg, /aria-label="小原\s*·/, path);
+    assert.match(svg, /<text\b[^>]*>\s*小原\s*<\/text>/u, path);
+    assert.doesNotMatch(svg, /HELUO FORGE|河洛/u, path);
+  }
+});
+
 test('设计语言手册 index.html 零断链且完整展示新现役组件与已退役 forge-sdd', () => {
   const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8'));
   const registered = new Set(manifest.assets.map((asset) => asset.path));

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1260" width="2400" height="1260" role="img" aria-label="河洛 Heluo Forge 价值主张：能力价值的时效性矩阵">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1260" width="2400" height="1260" role="img" aria-label="小原价值主张：能力价值的时效性矩阵">
   <defs>
     <!-- Enterprise Brand Palette — Aligned with Cyber Long & Product Blueprint -->
     <linearGradient id="bg-base" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -135,9 +135,9 @@
     </g>
   </g>
 
-  <text x="168" y="61" class="kicker">河洛 · HELUO FORGE</text>
+  <text x="168" y="61" class="kicker">小原</text>
   <text x="168" y="109" class="title">能力价值的时效性与长期护城河</text>
-  <text x="168" y="140" class="subtitle"><tspan class="subtitle-strong">模型约半年跨代 · 宿主约两周迭代</tspan><tspan dx="8">· 河洛将投入锚定在“难衰减的组织与个人事实”及“开放标准接口”</tspan></text>
+  <text x="168" y="140" class="subtitle"><tspan class="subtitle-strong">模型约半年跨代 · 宿主约两周迭代</tspan><tspan dx="8">· 小原将投入锚定在“难衰减的组织与个人事实”及“开放标准接口”</tspan></text>
 
   <!-- Top-Right Tag & 2 Core Premise Pills -->
   <rect x="1932" y="42" width="410" height="38" rx="19" fill="url(#card-gloss-white)" stroke="#B8CDE2" stroke-width="1.3"/>
@@ -321,7 +321,7 @@
   <rect x="1279" y="658" width="1045" height="90" rx="11" fill="#FFFFFF" stroke="#D3DFEC" stroke-width="1.1"/>
   <circle cx="1303" cy="686" r="5" fill="#7D95B0"/>
   <text x="1319" y="692" class="tile-title-muted">固定环数与重流程状态机（Rings）</text>
-  <text x="1319" y="724" class="tile-sub-muted">强绑多阶段强制冻结与繁文缛节的流程引擎会阻碍敏捷交付；河洛以 Issue 验收驱动并交由标准化工作流执行</text>
+  <text x="1319" y="724" class="tile-sub-muted">强绑多阶段强制冻结与繁文缛节的流程引擎会阻碍敏捷交付；小原以 Issue 验收驱动并交由标准化工作流执行</text>
 
   <rect x="1279" y="762" width="1045" height="90" rx="11" fill="#FFFFFF" stroke="#D3DFEC" stroke-width="1.1"/>
   <circle cx="1303" cy="790" r="5" fill="#7D95B0"/>
@@ -369,5 +369,5 @@
 
   <!-- ==================== FOOTER ==================== -->
   <text x="58" y="1215" class="foot">核心结论：把价值锚定在“难衰减的组织与个人事实”和“开放标准接口”上，让模型与宿主演进成为持续放大的顺风车。</text>
-  <text x="2342" y="1215" text-anchor="end" font-size="15" font-weight="700" letter-spacing="1.5" fill="#003584">河洛 · HELUO FORGE</text>
+  <text x="2342" y="1215" text-anchor="end" font-size="15" font-weight="700" letter-spacing="1.5" fill="#003584">小原</text>
 </svg>

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.10.0 |
+| 版本 | V3.10.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -629,7 +629,7 @@ heluo-forge/
 | 术语 | 全称 / 说明 |
 |---|---|
 | 河洛 · Heluo Forge | 河洛企业级智能研发平台，工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
-| 小原 | 员工使用的应用入口与 AI 助手名称，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
+| 小原 | 产品品牌、员工入口与 AI 助手名称，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
 | DSH | DeepSeek Harness，本方案的宿主运行时 |
 | IAM | 企业统一身份认证系统 |
 | PKCE | Proof Key for Code Exchange（RFC 7636） |
