@@ -16,6 +16,10 @@ const skip = dshReady && enabled ? false : `needs ${dsh} on PATH and npm (or DSH
 // Installation layout (desktop ASAR or Node CLI) and runtime profile are
 // independent. Exercise both built-in profiles for whichever host was selected.
 const profiles = process.env.DSH_HOST_PROBE_PROFILE ? [process.env.DSH_HOST_PROBE_PROFILE] : ['sdk', 'web'];
+const compactionTargets = new Map([
+  ['sdk', ['root']],
+  ['web', ['standard', 'ptc', 'minimal', 'cordis'].map(id => `preset/${id}`)],
+]);
 
 test('rehearsal evidence does not claim production storage verification', () => {
   const source = readFileSync(script, 'utf8');
@@ -43,6 +47,7 @@ test('rehearsal composition checks retain brand and skills and reject missing or
   };
   assert.deepEqual(evaluate(base.inserted, merged), [true, true]);
   assert.deepEqual(evaluate(base.inserted.filter((row) => row.id !== 'heluo-brand'), merged.filter((row) => row.id !== 'heluo-brand')), [false, false]);
+  assert.deepEqual(evaluate(base.inserted.filter((row) => row.id !== 'heluo-compaction-defaults'), merged.filter((row) => row.id !== 'heluo-compaction-defaults')), [false, false]);
   assert.equal(evaluate(base.inserted, merged.filter((row) => row.id !== 'heluo-skills-manager'))[0], false);
   assert.equal(evaluate([...base.inserted, ...manager.inserted], merged)[1], false, 'manager must not re-enter enterprise patch');
   assert.equal(evaluate(base.inserted, [...merged.slice(0, -1), merged[0]])[0], false);
@@ -59,7 +64,11 @@ for (const profile of profiles) {
     assert.match(output, /installed-patch-disables-official-rows/);
     assert.match(output, /installed-final-tarball-closure/);
     assert.match(output, /installed-iam-client-secret-provision/);
-    // 底座四行 + 研发独占四行 + 独立管理器一行。
+    for (const target of compactionTargets.get(profile) ?? ['\\S+']) {
+      assert.match(output, new RegExp(`^ok +installed-compaction-defaults-can-be-disabled/${target}$`, 'mu'));
+      assert.match(output, new RegExp(`^ok +installed-invalid-compaction-defaults-leave-the-host-budget/${target}$`, 'mu'));
+    }
+    // 底座五行 + 研发独占四行 + 独立管理器一行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
     assert.match(output, /install-real-loader-instantiates-members/);
     assert.match(output, /installed-skill-candidate-shape/);

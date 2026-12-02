@@ -403,8 +403,8 @@ function declaredCompliance(compliance) {
 }
 
 /**
- * Turn one gateway catalogue entry into the runtime model shape. Declared
- * values win; the 200K/64K/text baselines only fill what the gateway left out.
+ * Turn one gateway catalogue entry into the runtime model shape. Use built-in
+ * defaults for capabilities without a valid gateway declaration.
  */
 function catalogEntry(item) {
   const capabilities = item?.capabilities;
@@ -457,8 +457,6 @@ async function discover(connection, signal, fetcher, headers) {
   const discovered = body.data.map(item => {
     if (!isModelId(item?.id) || seen.has(item.id)) throw error('ENTERPRISE_MODEL_CATALOG_INVALID');
     seen.add(item.id);
-    // Declared capabilities win (issue #202); the 200K/64K/text baselines only
-    // fill what the gateway did not declare.
     return catalogEntry(item);
   });
   // Sort before trimming: the retained subset must not depend on the order the

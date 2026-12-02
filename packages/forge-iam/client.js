@@ -1517,8 +1517,9 @@ window.__ModuleLoader__.load({
       return { kind: 'unknown', dotClass: 'idle', label: '状态未知', tooltip: '企业账号' };
     }
 
+    // Keep in sync with src/model-options.mjs. client-managed-models.test.mjs checks the rendered fallbacks.
     const DEFAULT_CONTEXT_WINDOW = 200000;
-    const DEFAULT_MAX_TOKENS = 64000;
+    const DEFAULT_MAX_TOKENS = 16000;
     const MODEL_STORAGE_WARNING = '模型配置已在本机生效，但未能写入持久存储，刷新模型目录或重启后可能恢复旧配置，请检查并重新操作。';
     const THINKING_LEVELS = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
     const REASONING_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -3004,7 +3005,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 } },
                   h('div', { style: { display: 'flex', alignItems: 'center' } },
                     h('span', { className: 'fiam-field-title' }, '单次最大输出'),
-                    renderHelpTip('模型单次回复生成的最大 Token 数量。默认 64K，支持输入数字或 K/M（如 16K、32K、64K）。建议不高于内部约定的规格上限。', `单次最大输出提示 ${idx + 1}`),
+                    renderHelpTip(`模型单次回复生成的最大 Token 数量。网关未提供可用值时默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}。支持输入数字或 K/M（如 16K、32K、64K）。建议不高于内部约定的规格上限。`, `单次最大输出提示 ${idx + 1}`),
                   ),
                   maxTokensInvalid
                     ? h('span', { className: 'fiam-field-hint', style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11 } }, '请输入合法容量值（如 16K、64K）')

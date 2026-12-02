@@ -6,16 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.10.7 |
+| 版本 | V1.11.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-01 |
+| 最后更新 | 2026-12-02 |
 | 门禁 | G2 |
-| 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，停用上游官方品牌占位一行，插入 `forge-credentials-keychain`、`forge-policy`（共享 6 动作目录）、`forge-iam` 与 `forge-brand`；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
+| 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，停用上游官方品牌占位一行，挂载凭据、策略、IAM、品牌与压缩预算；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
 
 > 编制依据：2026-10-20 依据 DSH 组合层公开语义核验——补丁层叠加在包入口列表之上；`insert` 追加行，带 `id` 的补丁覆盖既有行且 `config` 整体替换、不深合并；`group: true` 配 `name: cordis:group` 使 `config` 成为可再插入的嵌套列表；`cordis:include` 载入外部 YAML 或 JSON 入口列表；`disabled` 接受布尔、null 或按挂载时机求值的 `!!js` 表达式；`!!js` 仅在 `config` 内按插件上下文求值；`isolate` 按服务名划分实例域。2026-10-21 用户确认采用 O3「企业 IAM 独占登录」，官方登录在企业内网不可用；本包据此默认禁用官方账号、官方模型、官方 API Key 与官方账户 UI 行。**未核验**：`engines` 版本断言在挂载期的具体报错形态、`fiberPhase` 的取值集合、禁用官方行后 shell/onboarding 是否完整。
 >
@@ -86,7 +86,7 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 | 形态 | 配置 bundle：`cordis.patch.yml` + 若干 preset |
 | 运行位置 | 本机 Host（与profile 组合层同处） |
 | 目标 DSH 与 SDK | 见仓库根 `.dsh-version`（组合语义核验版本 `0.2.1-rc.2`，见上文核验项） |
-| 使用的 seam 或服务 | 补丁层、`cordis:group`、`cordis:include`、`disabled`、`isolate` |
+| 使用的 seam 或服务 | 补丁层、`cordis:group`、`cordis:include`、`disabled`、`isolate`、`inject`、`internal/config` |
 | 不修改的核心 | 组合层实现、成员包的内部逻辑 |
 
 取舍：用一个包加开关，而不是每角色一个包。理由是补丁层的 `disabled` 已能表达差异，多包会让"企业版到底包含什么"出现多个副本。
@@ -171,7 +171,7 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 | 确定性 | 同上跑两次 `cmp` | 两次输出逐字节相同 |
 | 警告 | 同上 stderr | web 模板下**无** `patch: entry ... not found`；headless 模板下会出现 `entry "ui-settings-account" not found`（该行只存在于 web/desktop 组合） |
 
-**边界**：这是**配置组合（dump）级**历史证据——当时四行确实进了组合树，但"插件实例化成功、服务可用"没有验证，本机也没有企业 IAM 端点。当前凭据包使用值级加密 SQLite 与文件 keyring，存储不可用时拒绝访问，不依赖 OS Keychain 后端。`insert` 本身的行为（行进入组合树）已由远端任务 `20261024T131000Z-linux-offline-bundle` 在 Linux aarch64 / Node 24 上以独立探针单独验证。**现行口径**：enterprise 底座 `insert:` 四行（凭据、策略、IAM、品牌），研发补丁插入五行（共享策略、容器、Skill、DevOps、Gitee）；当前断言见 `packages/forge-enterprise/test/bundle-patch.test.mjs` 与安装演练。
+**边界**：这是**配置组合（dump）级**历史证据——当时四行确实进了组合树，但"插件实例化成功、服务可用"没有验证，本机也没有企业 IAM 端点。当前凭据包使用值级加密 SQLite 与文件 keyring，存储不可用时拒绝访问，不依赖 OS Keychain 后端。`insert` 本身的行为（行进入组合树）已由远端任务 `20261024T131000Z-linux-offline-bundle` 在 Linux aarch64 / Node 24 上以独立探针单独验证。企业底座当前插入凭据、策略、IAM、品牌与压缩预算五行，研发套件插入共享策略、容器、Skill、DevOps 与 Gitee 五行。装配判据见 `packages/forge-enterprise/test/bundle-patch.test.mjs` 与安装演练。
 
 #### 5.1.3 企业模型配置入口收敛（2026-11-04）
 
@@ -201,6 +201,16 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 这一行与七个官方行的性质不同：它管的是应用内品牌，不是账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行；此时 `@heluo/forge-brand` 的占位以更小的遮蔽优先级盖过官方占位，不与它同优先级冲突。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
 
 本机实测（DSH `0.2.2-rc.5`，2026-12-01，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与安装企业包后的 dump 中，该行均带 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后侧栏与首页品牌位为河洛苍螭与「河洛」。`desktop` profile 与 Windows 端未复测。
+
+#### 5.1.6 企业会话压缩预算
+
+`heluo-compaction-defaults` 为 DSH 的 `@deepseek-ai/dsh-compaction-basic` 提供 `headroomTokens: 32000` 与 `maxTokens: 12000`。前者用于计算压缩触发阈值，后者限制摘要调用的输出。普通对话的模型容量按 IAM 接入详细设计 §13.1 解析。 [IAM 接入详细设计](forge-iam.md)
+
+Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器与独立 profile 的根压缩器在注入 `loader` 时将 `await` 设为 `true`，等待 Loader 完成本轮挂载。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
+
+默认值插件在注册钩子前校验配置。`headroomTokens` 须为非负整数，`maxTokens` 须为正整数。字段不合法时，Loader 报告配置错误，压缩器仍按宿主预算启动。零余量默认值仅在压缩器有摘要上限时生效，其余压缩器保留宿主预算。
+
+本机实测（DSH `0.2.2-rc.5`，2026-12-02，隔离的 `DSH_HOME`）：通过 `dsh plugin add` 安装企业包后，Web 模板引导的 `heluo-desktop` 内四种会话预设 `standard`、`ptc`、`minimal`、`cordis` 与 `sdk` 的根压缩器均使用企业预算。自定义预设的显式余量与按模型摘要上限保留。安装演练从实际 profile 的 `--dump-config` 读取压缩装配，通过真实 Loader 逐一验证 SDK 根压缩器和 Web 的四种预设在预算插件启用、停用与误配时的预算。真实企业网关的摘要请求待联调。
 
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering`）
 
@@ -395,7 +405,8 @@ flowchart TD
 | 单元 | 禁用集映射、顺序、版本断言 | `node --test` |
 | 契约 | 补丁字段符合组合语义 | 契约用例 |
 | 集成 | 缺身份/缺策略/版本不符三种拒绝 | 本地夹具 |
-| 装配 | 底座包 `forge-enterprise`（4 行）与研发包 `forge-engineering`（5 行，含容器行与共享策略）可独立或共存安装；共存时 `heluo-policy` 合并为**一份**且目录为 6 条受控写动作（只读不登记）、无 `isolate`、官方 7 行仍禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
+| 装配 | 底座包 `forge-enterprise`（5 行）与研发包 `forge-engineering`（5 行，含容器行与共享策略）可独立或共存安装；共存时 `heluo-policy` 合并为**一份**且目录为 6 条受控写动作（只读不登记）、无 `isolate`、官方 7 行仍禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
+| 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise test` |
 | Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering/test/issue-delivery-skill.test.mjs` |
 | 制品清单 | 最终 tarball 含 `skills/issue-delivery/**`、`locale/*.json`、`icon.svg`，闭包无 `workspace:/file:/link:` | `node scripts/check-bundle-tarballs.mjs` |
 | 组合 | 禁用官方行后 shell/settings/onboarding/模型选择可用；官方入口不可见；`DEEPSEEK_API_KEY` 不构成旁路；升级回灌 | 组合夹具 |

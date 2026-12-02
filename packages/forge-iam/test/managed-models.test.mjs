@@ -524,10 +524,10 @@ test('fine-grained model options apply capacity and modality overrides to catalo
   assert.equal(view.models[0].maxTokens, 8000);
   assert.equal(view.models[0].reasoning, true);
 
-  // Resetting options clears custom overrides and restores 200K/64K default capacities
+  // Resetting options clears custom overrides and restores fallback capacities.
   await f.runtime.updateModelOptions({});
   assert.equal(f.runtime.getView().models[0].contextWindow, 200000);
-  assert.equal(f.runtime.getView().models[0].maxTokens, 64000);
+  assert.equal(f.runtime.getView().models[0].maxTokens, 16000);
   assert.equal(f.runtime.getView().models[0].reasoning, true);
   assert.deepEqual(f.runtime.getView().models[0].reasoningEfforts, { off: 'off', low: 'low', medium: 'medium', high: 'high' });
 });
@@ -570,10 +570,9 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   );
 
   let capturedOptions;
-  const rawModels = [{ id: 'default-model', name: 'default-model', contextWindow: 200000, maxTokens: 64000, input: ['text'], inputModalities: ['text'] },
-  { id: 'custom-model', name: 'custom-model', contextWindow: 200000, maxTokens: 64000, input: ['text'], inputModalities: ['text'] }];
+  const rawModels = [{ id: 'default-model' }, { id: 'custom-model' }];
   const overlaid = applyModelOptions(rawModels, {
-    'custom-model': { maxTokens: '16K', reasoningEfforts: { off: null, high: 'high' } },
+    'custom-model': { maxTokens: '32K', reasoningEfforts: { off: null, high: 'high' } },
   });
   await createNativeGatewayAdapter({
     host: {
@@ -596,8 +595,11 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   assert.equal(Array.isArray(profile.retryPolicy.retryableCodes), true);
   // Only custom-model has an explicit maxTokens override
   assert.equal(profile.configuredMaxTokens.has('default-model'), false);
-  assert.equal(profile.configuredMaxTokens.get('custom-model'), 16000);
+  assert.equal(profile.configuredMaxTokens.get('custom-model'), 32000);
   const catalog = profile.piProvider.getModels();
+  const defaultEntry = catalog.find(m => m.id === 'default-model');
+  assert.equal(defaultEntry.contextWindow, 200000);
+  assert.equal(defaultEntry.maxTokens, 16000);
   const customEntry = catalog.find(m => m.id === 'custom-model');
   assert.equal(customEntry.reasoning, true);
   assert.deepEqual(customEntry.thinkingLevelMap, buildThinkingLevelMap({ off: null, high: 'high' }));
@@ -680,12 +682,12 @@ async function nativeIamFixture(resolveIamToken) {
 }
 
 
-test('declared capabilities win over the 200K/64K baselines and missing ones fall back (issue #202)', async t => {
+test('declared capacities are preserved and missing ones fall back to 200K/16K (issue #202)', async t => {
   const catalogue = {
     data: [
       {
         id: 'alpha',
-        capabilities: { context_length: 128000, max_output_tokens: 8192, input_modalities: ['text', 'image'], streaming: true },
+        capabilities: { context_length: 128000, max_output_tokens: 64000, input_modalities: ['text', 'image'], streaming: true },
         compliance: { level: 'L2', region: 'cn-north-1' },
       },
       { id: 'beta' },
@@ -697,13 +699,13 @@ test('declared capabilities win over the 200K/64K baselines and missing ones fal
   const [alpha, beta] = f.runtime.getView().models;
   // Declaration first.
   assert.equal(alpha.contextWindow, 128000);
-  assert.equal(alpha.maxTokens, 8192);
+  assert.equal(alpha.maxTokens, 64000);
   assert.deepEqual(alpha.inputModalities, ['text', 'image']);
   assert.equal(alpha.streaming, true);
   assert.deepEqual(alpha.compliance, { level: 'L2', region: 'cn-north-1' });
   // Baseline only where the gateway said nothing.
   assert.equal(beta.contextWindow, 200000);
-  assert.equal(beta.maxTokens, 64000);
+  assert.equal(beta.maxTokens, 16000);
   assert.deepEqual(beta.inputModalities, ['text']);
   assert.equal('streaming' in beta, false);
   assert.equal('compliance' in beta, false);
@@ -741,7 +743,7 @@ test('an unusable declaration falls back to the baseline instead of failing the 
   assert.equal(f.runtime.getView().error, null);
   const [alpha] = f.runtime.getView().models;
   assert.equal(alpha.contextWindow, 200000);
-  assert.equal(alpha.maxTokens, 64000);
+  assert.equal(alpha.maxTokens, 16000);
   assert.deepEqual(alpha.inputModalities, ['text']);
   assert.equal('streaming' in alpha, false);
   assert.equal('compliance' in alpha, false);
