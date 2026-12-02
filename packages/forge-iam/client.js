@@ -1843,13 +1843,14 @@ window.__ModuleLoader__.load({
     }
 
     // 请求超时是登录弹窗的护栏：没有它，等待中的请求会让空白窗口永远停住。
-    async function postJson(path, { timeoutMs = 0, payload } = {}) {
-      const controller = timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
+    async function postJson(path, { timeoutMs = 0, payload, signal } = {}) {
+      const controller = !signal && timeoutMs > 0 && typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      const requestSignal = signal ?? controller?.signal;
       const body = payload === undefined ? '{}' : JSON.stringify(payload);
       try {
         const startedAt = sessionMonotonicNow();
-        const response = await fetch(path, { method: 'POST', headers: REQUEST_HEADERS, body, ...(controller ? { signal: controller.signal } : {}) });
+        const response = await fetch(path, { method: 'POST', headers: REQUEST_HEADERS, body, ...(requestSignal ? { signal: requestSignal } : {}) });
         return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
       } catch (error) {
         if (error?.name === 'AbortError') return { ok: false, status: 0, body: { error: { code: 'IAM_REQUEST_TIMEOUT' } } };
@@ -2237,6 +2238,7 @@ window.__ModuleLoader__.load({
       ENTERPRISE_MODEL_SYNC_CANCELLED: '模型目录同步被中断，请重试。',
       ENTERPRISE_MODEL_NOT_ALLOWED: '此模型未由企业开放，请选择企业提供的模型。',
       IAM_MODEL_CONTEXT_CHANGED: '账号或凭证已变化，请重新选择模型后再试。',
+      IAM_MODEL_PREFERENCE_PENDING: '上一次模型选择仍在保存，请先核对结果。',
       IAM_GATEWAY_BINDING_CHANGED: '网关地址或账号已变化，请重新选择模型后再试。',
       // 认证服务与凭据存储在请求发出前失败：说清楚能做什么，不暴露内部模块名。
       ENTERPRISE_IAM_UNAVAILABLE: '企业认证服务暂不可达，请稍后重试。',
@@ -5431,6 +5433,7 @@ window.__ModuleLoader__.load({
     // 模块内集合式向导召回注册：同一页面由 Onboarding 挂载注册、卸载注销，不引入全局或存储污染。
     const onboardingOpeners = new Set();
     const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
+    const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
     const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
     const ONBOARDING_URL_ERRORS = new Set(['IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_URL_MISMATCH', 'IAM_GATEWAY_BINDING_INCOMPLETE']);
     const FIRST_WIN_PROMPTS = Object.freeze([
@@ -6103,19 +6106,32 @@ window.__ModuleLoader__.load({
         const pending = pendingModelSelectionsRef.current.get(modelBindingRef.current);
         if (!pending) return;
         try {
-          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models/preference', { signal }));
+          const result = await withOnboardingModelDeadline((signal) => postJson('/api/forge-iam/models/preference/check', {
+            signal, payload: { attemptId: pending.attemptId },
+          }));
           if (!isCurrent()) return;
           const view = result?.ok ? result.body?.view : null;
           if (sameOnboardingBinding(pending.view, view)) {
             adopt(view);
-            if (result.body.persistedDefaultModelId === pending.id) {
+            const { state: outcome, persistedDefaultModelId } = result.body;
+            if (outcome === 'not-applied') {
+              recordModelSave(false, '此次模型选择未保存，可以重新选择。');
+              return;
+            }
+            if ((outcome === 'applied' || outcome === 'inactive') && persistedDefaultModelId === pending.id) {
               const ready = (snapshot) => presentSession(snapshot).ready && sameOnboardingBinding(pending.view, snapshot)
                 && deriveGatewayUi(snapshot.gatewayCredential).configured && confirmedPreferredModelId(snapshot) === pending.id;
               if (ready(view) && ready(sessionRef.current.view)) {
                 recordModelSave(true, null);
                 return;
               }
-              recordModelSave(false, '已核对保存记录，请刷新模型目录后再次核对。', pending);
+              if (outcome === 'applied') {
+                recordModelSave(false, '已核对保存记录，请刷新模型目录后再次核对。', pending);
+                return;
+              }
+            }
+            if (outcome === 'inactive' && (persistedDefaultModelId === null || typeof persistedDefaultModelId === 'string')) {
+              recordModelSave(false, '此次保存尝试已结束，可以重新选择。');
               return;
             }
           }
@@ -6127,22 +6143,30 @@ window.__ModuleLoader__.load({
         const viewAtSelection = sessionRef.current.view;
         if (!sameOnboardingBinding(state.view, viewAtSelection) || !presentSession(viewAtSelection).ready
           || !deriveGatewayUi(viewAtSelection.gatewayCredential).configured) return;
-        const pending = { id: modelId, view: viewAtSelection };
-        // Closing the tour while the request is outstanding preserves the need to check its result on reopening.
-        pendingModelSelectionsRef.current.set(modelBindingRef.current, pending);
+        let pending;
         try {
-          const result = await withOnboardingModelDeadline((signal) =>
-            putJson('/api/forge-iam/models', { defaultModelId: modelId }, { signal }));
+          const result = await withOnboardingModelDeadline(async (signal) => {
+            const issued = await postJson('/api/forge-iam/models/preference', { signal, payload: { defaultModelId: modelId } });
+            if (!isCurrent() || signal?.aborted || !issued.ok) return issued;
+            const attemptId = issued.body?.attemptId;
+            if (typeof attemptId !== 'string' || !attemptId.trim()) return null;
+            // Keep the ticket if the tour closes or temporarily loses session readiness after dispatch.
+            pending = { id: modelId, attemptId, view: viewAtSelection };
+            recordModelSave(false, null, pending);
+            return putJson('/api/forge-iam/models', { defaultModelId: modelId, attemptId }, { signal });
+          });
           if (!isCurrent()) return;
+          if (!pending) {
+            const modelNotice = result && !result.ok ? resultNotice(result) : MODEL_SAVE_START_NOTICE;
+            setState((current) => ({ ...current, modelNotice }));
+            return;
+          }
           if (!result) {
             recordModelSave(false, '模型保存超时，结果未确认。请核对保存结果。', pending);
             return;
           }
           if (!result.ok) {
-            if (resultCode(result) === 'IAM_REQUEST_INVALID') {
-              pendingModelSelectionsRef.current.delete(modelBindingRef.current);
-              setState((current) => ({ ...current, modelNotice: resultNotice(result) }));
-            } else recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+            recordModelSave(false, resultNotice(result), pending);
             return;
           }
           const view = result.body?.view;
@@ -6156,7 +6180,9 @@ window.__ModuleLoader__.load({
             : confirmed ? null : '所选企业模型尚未确认保存，请刷新模型目录后重新选择。';
           recordModelSave(confirmed, notice);
         } catch {
-          if (isCurrent()) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+          if (!isCurrent()) return;
+          if (pending) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
+          else setState((current) => ({ ...current, modelNotice: MODEL_SAVE_START_NOTICE }));
         }
       });
 

@@ -231,7 +231,7 @@ export function createModelSelection(env) {
         await verify();
         return saved;
       },
-      async saveSelection({ models, defaultModelId, manual } = {}) {
+      async saveSelection({ models, defaultModelId, manual } = {}, { verifyGateway } = {}) {
         assertCurrent();
         if (!atomicBinding) throw new IamError('IAM_ATOMIC_STORE_UNVERIFIED', safeMessage('IAM_ATOMIC_STORE_UNVERIFIED'));
         if (config.authMode === 'confidential' && !authentication) await verify();
@@ -241,6 +241,8 @@ export function createModelSelection(env) {
         const guard = async () => {
           try {
             await readCurrent();
+            if (verifyGateway) await verifyGateway();
+            assertCurrent();
           } catch (cause) {
             if (cause instanceof IamError) throw new StoreError(cause.code, cause.message);
             throw cause;

@@ -387,7 +387,9 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `DELETE /api/forge-iam/credential` | 同源 + Header | 清除网关凭据，返回更新后的 `IamView` |
 | `GET /api/forge-iam/models` | 同源校验 | 刷新企业模型目录并返回当前视图 |
 | `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时保留已有启用集与覆盖参数。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
-| `GET /api/forge-iam/models/preference` | 同源校验、当前会话与网关绑定 | 只读核对持久首选项，返回 `{ persistedDefaultModelId, view }`。确认没有已保存的有效首选项时 ID 为 `null`，读取或绑定校验异常返回错误。向导据此处理模型保存回执丢失 |
+| `GET /api/forge-iam/models/preference` | 同源校验、当前会话与网关绑定 | 只读核对持久首选项，返回 `{ persistedDefaultModelId, view }`。确认没有已保存的有效首选项时 ID 为 `null`，读取或绑定校验异常返回错误。此读取不会改变保存票据状态 |
+| `POST /api/forge-iam/models/preference` | 同源 + Header | 为当前绑定和 `defaultModelId` 签发一次性 `attemptId`，供向导传给模型设置请求 |
+| `POST /api/forge-iam/models/preference/check` | 同源 + Header | 核对本次保存票据。尚未受理的票据在核对时关闭，迟到的 PUT 无法使用；在途请求保持待定，已完成的选择与持久记录核对 |
 | `POST /api/forge-iam/models/manual` | 同源 + Header | 增删手动模型条目（`{ action: 'add' \| 'remove', id }`），返回操作结果与最新 `IamView`；浏览器侧已在独立「企业模型」页（`forge-models`）提供手动添加与删除交互（离线单测与合成宿主探针覆盖，未实机验证） |
 | `GET /api/forge-iam/ext-credentials` | 同源校验 | 返回已注册扩展凭据的状态投影（不含令牌明文） |
 | `PUT /api/forge-iam/ext-credentials/<extensionId>` | 同源 + Header | 保存扩展托管令牌，返回投影与最新列表；令牌值不回显 |
