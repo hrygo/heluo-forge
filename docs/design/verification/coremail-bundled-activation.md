@@ -129,6 +129,8 @@ S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实�
 
 隔离副本分别移除读流完整性判据和实测摘要判据，对应用例均因未拒绝而失败。锁定 Node `24.21.0` 的选版与暂存套件在 Linux arm64 和 Linux x64 跨架构容器各通过 27 项，耗时约 11 秒和 86 秒。容器断网，源码与运行时只读挂载，以普通用户执行。四个选版、交付及制包边界测试文件在 macOS 通过 103 项，跳过 1 项。
 
+2026-12-02，`withSigningMaterials` 在检出目录外创建一次性材料目录，回调只在整批原件按原名写入且字节复验完成后执行。macOS arm64 定向套件 31 项通过，耗时约 4.9 秒。回归覆盖正常返回、签验拒绝、第二件复验后同尺寸换件、拒绝检出目录、设备保留名、尾点及大小写重名。第二件失败时未调用签验器，目录已清理。隔离禁网环境复跑闭包样机，两目标各完成六件原件签验。
+
 ### 同版闭包签验联验
 
 在断网环境使用锁定 Node 和受控检出的 Coremail 合成闭包夹具。`COREMAIL_CANDIDATE` 指向已安装该夹具依赖的本地候选根目录的绝对路径。
@@ -137,7 +139,7 @@ S1 继续核验私有 Actions 环境内的回执和原件保存及恢复、实�
 node scripts/probe/run-coremail-closure-s0.mjs --candidate "$COREMAIL_CANDIDATE"
 ```
 
-样机调用 Forge 备料 CLI 选版和暂存。恢复阶段按原 Release ID 查回，核对候选仓、Release、标签、Asset ID、原名、字节数及 SHA-256。原件在 Forge 完整核对消费流后才以锁定原名交给 Coremail 签验器。签名绑定该 Release 的锁摘要、源码修订、目标及全套运行闭包。候选索引使用独立临时信任锚，目标闭包由另一组临时 Ed25519 密钥签发并验签。输出只包含合成标记、目标、原件数量、受管入口来源和判据。暂存目录在样机退出后清理。
+样机调用 Forge 备料 CLI 选版和暂存。恢复阶段按原 Release ID 查回，核对候选仓、Release、标签、Asset ID、原名、字节数及 SHA-256。Forge 按锁定原名准备一次性目录，所有消费流复验完成后由 Coremail 签验器处理。签名绑定该 Release 的锁摘要、源码修订、目标及全套运行闭包。候选索引使用独立临时信任锚，目标闭包由另一组临时 Ed25519 密钥签发并验签。输出只包含合成标记、目标、原件数量、受管入口来源和判据。暂存目录在样机退出后清理。
 
 2026-12-02，macOS arm64 上的合成联验覆盖 Linux arm64 目标的同版伴随件和 macOS arm64 目标的内置受管入口。两个目标各完整消费六件合成原件，均验证 Coremail 运行闭包与同版 `dsh-mail`。Forge 在请求前拒绝错误的构建批次，签验器拒绝生产模式中的合成闭包、错误公钥、不同 Release 锁及签名后改写的同尺寸 Node 文件。macOS arm64、断网 Linux arm64 和 Linux x64 跨架构容器均通过。两个 Linux 容器以普通用户执行并只读挂载 Forge 与候选。正式签名材料、设备证据和企业信任按 S0 交接与 S1 验收。
 
@@ -381,6 +383,8 @@ CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外�
 2026-12-02，macOS arm64 的隔离员工脚本以当前 Node 24.21.0 对同版 Web 重跑流式核对 `SHA256SUMS` 已登记的组件文件。路径含中文和空格。组件同尺寸变化、摘要表缺失或重复、同摘要的包外路径、已登记文件或整根缺失均使组件检查失败，核心安装结果保持成功。禁用 SQLite 的同尺寸变化用例在原实现报告 `SQLITE_UNAVAILABLE`，在当前实现先报告 `COMPONENT_DIGEST_MISMATCH`。原样恢复后，组件和 SQLite 都通过。校验范围是已登记成员，组件闭包、签名和准备仍按 S1、S2 分别验收。
 
 Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文和空格的路径执行 `install-windows.cmd`。合成组件标记在解包后加入。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过，测试进程耗时 0.83 秒。Windows ARM64 员工 Web 按候选设备单独验收。 [Windows x64 员工 ZIP 启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798849483/job/143179867163)
+
+Windows x64 原生运行器随后执行新版员工 ZIP 启动器用例，通过完整组件且 SQLite 可用、完整组件但 SQLite 禁用、组件同尺寸变化且 SQLite 禁用三案。第三案报告组件摘要不符，三个场景均保留核心成功结果和同一 profile 的既有文件。 [Windows 原生复验](https://github.com/hrygo/heluo-forge/actions/runs/46817378903/job/143244459520#step:8:1)
 
 ### Desktop 后台运行时预检
 

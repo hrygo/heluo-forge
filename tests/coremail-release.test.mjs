@@ -501,6 +501,22 @@ test('a controlled signing reader uses the original names and verifies the bytes
     { id: 61, name: 'coremail-unix.tgz', bytes: unix.length, sha256: digestOfBytes(unix), declaredSha256: digestOfBytes(unix) },
     { id: 62, name: 'coremail-win.zip', bytes: windows.length, sha256: digestOfBytes(windows), declaredSha256: null },
   ]);
+  const materialParent = join(cli.directory, 'signing');
+  mkdirSync(materialParent);
+  const receipt = await prepared.withSigningMaterials(materialParent, async (directory) => {
+    assert.deepEqual(readdirSync(directory).sort(), ['coremail-unix.tgz', 'coremail-win.zip']);
+    assert.deepEqual(readFileSync(join(directory, 'coremail-unix.tgz')), unix);
+    assert.deepEqual(readFileSync(join(directory, 'coremail-win.zip')), windows);
+    return { accepted: true };
+  });
+  assert.deepEqual(receipt, { accepted: true });
+  assert.deepEqual(readdirSync(materialParent), []);
+  const signerError = new Error('the signer refused the batch');
+  await assert.rejects(prepared.withSigningMaterials(materialParent, async () => { throw signerError; }),
+    (error) => error === signerError);
+  assert.deepEqual(readdirSync(materialParent), []);
+  await rejects(prepared.withSigningMaterials(fileURLToPath(new URL('../', import.meta.url)), assert.fail),
+    'COREMAIL_RELEASE_CONFIG');
   const collect = async (source) => {
     const chunks = [];
     for await (const bytes of source) chunks.push(bytes);
@@ -528,11 +544,32 @@ test('a controlled signing reader uses the original names and verifies the bytes
   const wrongBytes = Buffer.alloc(windows.length);
   writeFileSync(replaced, wrongBytes);
   await rejects(prepared.readAsset(62, collect), 'COREMAIL_STAGE_ASSET_INVALID');
+  await rejects(prepared.withSigningMaterials(materialParent, assert.fail), 'COREMAIL_STAGE_ASSET_INVALID');
+  assert.deepEqual(readdirSync(materialParent), []);
   assert.deepEqual(calls, [api, api + '/releases/51']);
   await rejects(verifyCoremailStagedBatch(options), 'COREMAIL_STAGE_ASSET_INVALID');
   writeFileSync(replaced, windows);
   assert.deepEqual(await prepared.readAsset(62, collect), windows);
   await rejects(verifyCoremailStagedBatch({ ...options, stagePath: join(cli.directory, 'missing.json') }), 'COREMAIL_STAGE_INVALID');
+});
+
+test('signing materials reject nonportable or aliased original names before handing off', async (t) => {
+  for (const name of ['NUL.zip', 'coremail-win.zip.', 'COREMAIL-UNIX.TGZ']) {
+    await t.test(name, async (t) => {
+      const cli = selectionCli(t);
+      const { original, transfers } = assetTransferFixture();
+      original.assets.find(({ id }) => id === 62).name = name;
+      const stagePath = join(cli.directory, 'stage.json');
+      await cli.run('--record-selection', cli.path, { releases: [original] });
+      await cli.run('--resume-selection', cli.path, { stage: stagePath, releases: [original], transfers });
+      const { fetchImpl } = transport({ releases: [original] });
+      const verified = await verifyCoremailStagedBatch({ ...input, fetchImpl, batch, selectionPath: cli.path, stagePath });
+      const materialParent = join(cli.directory, 'signing');
+      mkdirSync(materialParent);
+      await rejects(verified.withSigningMaterials(materialParent, assert.fail), 'COREMAIL_SIGNING_INPUT_INVALID');
+      assert.deepEqual(readdirSync(materialParent), []);
+    });
+  }
 });
 
 test('the controlled batch CLI resumes after a transfer failure without choosing Latest again', async (t) => {

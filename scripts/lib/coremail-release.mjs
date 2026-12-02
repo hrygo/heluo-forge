@@ -4,7 +4,7 @@ import {
 } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
@@ -17,6 +17,7 @@ const STAGE_SCHEMA = 'heluo-coremail-asset-staging/1';
 const GITHUB_RELEASE_ASSET_ORIGIN = 'https://release-assets.githubusercontent.com';
 const SHA256_DIGEST = /^sha256:[a-f0-9]{64}$/u;
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/u;
 const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
 
@@ -483,10 +484,54 @@ async function recheckBatchCandidate(selection, input) {
   return candidate;
 }
 
+function signingDirectory(parent, assets) {
+  const names = new Set();
+  for (const { name } of assets) {
+    const portable = name.toLowerCase();
+    if (portable.endsWith('.') || WINDOWS_DEVICE_NAME.test(portable) || names.has(portable)) {
+      fail('COREMAIL_SIGNING_INPUT_INVALID', 'selected asset names must be unique portable file names');
+    }
+    names.add(portable);
+  }
+  try {
+    if (typeof parent !== 'string' || !isAbsolute(parent)) throw new Error('invalid signing parent');
+    const directory = realpathSync(parent);
+    assertOutsideDirectory(directory, CHECKOUT, 'signing materials');
+    if (!lstatSync(directory).isDirectory()) throw new Error('invalid signing parent');
+    return mkdtempSync(join(directory, 'coremail-signing-'));
+  } catch {
+    fail('COREMAIL_RELEASE_CONFIG', 'an existing signing materials directory outside the checkout is required');
+  }
+}
+
+async function withSigningMaterials(assets, readAsset, parent, use) {
+  if (typeof use !== 'function') fail('COREMAIL_RELEASE_CONFIG', 'a signing materials consumer is required');
+  const directory = signingDirectory(parent, assets);
+  try {
+    for (const { id, name } of assets) {
+      try {
+        await readAsset(id, (source) => pipeline(
+          Readable.from(source),
+          createWriteStream(join(directory, name), { flags: 'wx', mode: 0o600 }),
+        ));
+      } catch (error) {
+        if (error instanceof CoremailReleaseError) throw error;
+        fail('COREMAIL_SIGNING_INPUT_UNAVAILABLE', 'could not materialize the verified signing inputs');
+      }
+    }
+    return await use(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 /**
  * Recover and verify inputs for a signing reader in the controlled build environment.
  * A reader may inspect a stream provisionally. Use its result only when readAsset
  * resolves, after all consumed bytes have matched the staged digest.
+ * withSigningMaterials calls a directory-based signer once all original files
+ * are verified. Its absolute parent must be a controlled directory outside the
+ * checkout. The consumer may use the created child for the awaited callback.
  */
 export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batch, ...input }) {
   if (!batch || !validBatch(batch)) fail('COREMAIL_RELEASE_CONFIG', 'a valid Forge release batch is required');
@@ -497,19 +542,21 @@ export async function verifyCoremailStagedBatch({ selectionPath, stagePath, batc
   await verifyStagedAssets(stage, stagedAssets, candidate.assets);
 
   const { repositoryId, releaseId, tag, publishedAt, resolvedAt } = candidate;
+  async function readAsset(id, read) {
+    const asset = stagedAssets.find(({ assetId }) => assetId === id);
+    if (asset === undefined || typeof read !== 'function') {
+      receiptError('stage', 'INVALID', 'an asset in this batch and a stream reader are required');
+    }
+    return readStagedAsset(join(dirname(stage), asset.file), asset, read);
+  }
   return {
     batch: { ...selection.batch },
     release: { repositoryId, releaseId, tag, publishedAt, resolvedAt, metadataSha256: selection.metadataSha256 },
     assets: candidate.assets.map(({ id, name, bytes, sha256: declaredSha256 }, index) => ({
       id, name, bytes, sha256: stagedAssets[index].sha256, declaredSha256,
     })),
-    async readAsset(id, read) {
-      const asset = stagedAssets.find(({ assetId }) => assetId === id);
-      if (asset === undefined || typeof read !== 'function') {
-        receiptError('stage', 'INVALID', 'an asset in this batch and a stream reader are required');
-      }
-      return readStagedAsset(join(dirname(stage), asset.file), asset, read);
-    },
+    readAsset,
+    withSigningMaterials: (parent, use) => withSigningMaterials(candidate.assets, readAsset, parent, use),
   };
 }
 
