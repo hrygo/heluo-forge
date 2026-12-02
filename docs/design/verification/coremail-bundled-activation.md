@@ -286,4 +286,4 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 
 CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。
 
-Windows x64 原生 CI 从含中文和空格的合成制包目录执行 `install-windows.cmd`。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过。ZIP 解包到员工路径的复跑、实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。 [Windows 制包目录启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798387046/job/143178388924)
+Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文和空格的路径执行 `install-windows.cmd`。合成组件标记在解包后加入。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过，测试进程耗时 0.83 秒。Windows ARM64 员工 Web、实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。 [Windows x64 员工 ZIP 启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798849483/job/143179867163)
