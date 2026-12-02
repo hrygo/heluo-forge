@@ -229,8 +229,8 @@ export function validateConfig(input) {
   }
 
   // The transport writes the identity fields after the enterprise header set;
-  // a configured name that shadows it would replace the fixed admission marker
-  // or put a token into the audit field. Reject the configuration up front.
+  // reserve the release and audit header names so identity fields cannot
+  // overwrite their values.
   const reserved = new Map(RESERVED_REQUEST_HEADERS.map(name => [name.toLowerCase(), name]));
   for (const key of ['iamTokenHeader', 'consumerTypeHeader']) {
     const configured = value[key];
