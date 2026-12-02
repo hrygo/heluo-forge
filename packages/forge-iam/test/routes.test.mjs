@@ -853,7 +853,7 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
   assert.equal(accepted.json().persisted, true);
   assert.deepEqual((await credentials.readRecord(MODEL_SELECTION_KEY)).payload.models, { ...models, 'model-b': {} });
 
-  await t.test('preference tickets close undelivered writes and fence duplicate submissions', async () => {
+  await t.test('preference tickets close undelivered writes and fence duplicate submissions', async t => {
     const path = '/api/forge-iam/models/preference';
     const begin = (defaultModelId = 'model-a') => call(handler, 'POST', path, headers, { defaultModelId });
     const check = attemptId => call(handler, 'POST', `${path}/check`, headers, { attemptId });
@@ -968,6 +968,54 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     }
     assert.equal((await check(unwritten)).json().state, 'not-applied');
     assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+
+    for (const { name, target, rollBack, failVerification } of [
+      { name: 'rollback with an already matching selection', target: 'model-b', rollBack: true, failVerification: false },
+      { name: 'rollback followed by a failed confirmation read', target: 'model-a', rollBack: true, failVerification: true },
+      { name: 'commit followed by a failed confirmation read', target: 'model-a', rollBack: false, failVerification: true },
+    ]) {
+      await t.test(name, async () => {
+        const ticket = (await begin(target)).json().attemptId;
+        const update = runtime.updateModelOptions;
+        const before = structuredClone(await read(MODEL_SELECTION_KEY));
+        if (rollBack) {
+          credentials.modifyRecord = async (key, mutate) => {
+            if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+            await mutate(await read(key));
+            throw new Error('synthetic model write rollback');
+          };
+        }
+        if (failVerification) {
+          runtime.updateModelOptions = async (...args) => {
+            const result = await update(...args);
+            assert.equal(result.persisted, !rollBack);
+            credentials.readRecord = async key => {
+              if (key === GRANT_KEY) throw new Error('synthetic confirmation read failure');
+              return read(key);
+            };
+            return result;
+          };
+        }
+        try {
+          const outcome = await submit(ticket, target);
+          assert.equal(outcome.statusCode, failVerification ? 503 : 200);
+          if (failVerification) assert.equal((await check(ticket)).statusCode, 503);
+          else assert.equal(outcome.json().persisted, false);
+        } finally {
+          credentials.modifyRecord = modify;
+          credentials.readRecord = read;
+          runtime.updateModelOptions = update;
+        }
+        if (rollBack) assert.deepEqual(await read(MODEL_SELECTION_KEY), before);
+        const settled = await check(ticket);
+        assert.equal(settled.statusCode, 200);
+        assert.equal(settled.json().state, rollBack ? 'not-applied' : 'applied');
+        assert.equal(settled.json().persistedDefaultModelId, rollBack ? 'model-b' : target);
+        const retried = await begin('model-b');
+        assert.equal(retried.statusCode, 200);
+        assert.equal((await submit(retried.json().attemptId, 'model-b')).json().persisted, true);
+      });
+    }
 
     const oldLogin = await issue();
     const grants = createGrantStore(credentials);

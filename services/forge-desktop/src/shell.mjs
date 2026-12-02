@@ -176,6 +176,7 @@ export function startShell(electron, options) {
     try {
       const expectedPath = resolve(options.statusPage);
       const expectedUrl = pathToFileURL(expectedPath);
+      if (parsed.host !== expectedUrl.host) return null;
       const sameUrl = parsed.origin === expectedUrl.origin && parsed.pathname === expectedUrl.pathname;
       const samePath = resolve(fileURLToPath(parsed)) === expectedPath;
       if (!sameUrl && !samePath) return null;

@@ -844,6 +844,36 @@ for (const channel of ['HTTP', 'SSE']) {
   });
 }
 
+for (const [description, confirmed, step] of [
+  ['尚未配置凭据', { ...ready, gatewayCredential: { state: 'unconfigured' } }, '步骤 2 / 3'],
+  ['已登出', signedOut, '步骤 1 / 3'],
+]) {
+  test(`首个会话快照待核验时，确认${description}后按当前状态打开向导`, async (t) => {
+    const stream = events();
+    const hostNow = Date.now();
+    const first = { ...ready, sampledAt: hostNow, accessExpiresAt: new Date(hostNow + 1000).toISOString() };
+    const initial = Promise.withResolvers();
+    const confirmation = Promise.withResolvers();
+    let reads = 0;
+    const page = await mountPage(async (path) => {
+      assert.equal(path, '/api/forge-iam/view');
+      return ++reads === 1 ? initial.promise : confirmation.promise;
+    }, { eventSource: stream.EventSource, now: hostNow });
+    t.after(() => { initial.resolve(Response.json(first)); confirmation.resolve(Response.json(confirmed)); page.close(); });
+    page.mount('forge-iam-onboarding');
+    await page.settled();
+    assert.equal(reads, 1);
+    page.advanceTime(3000);
+    initial.resolve(Response.json(first));
+    await page.settled();
+    assert.equal(page.render('forge-iam-onboarding'), null);
+    assert.equal(reads, 2);
+    confirmation.resolve(Response.json(confirmed));
+    await page.settled();
+    assert.ok(text(page.render('forge-iam-onboarding')).includes(step));
+  });
+}
+
 test('迟到的共享 HTTP 新期限到达时按请求开始时间核验', async (t) => {
   const stream = events();
   const hostNow = Date.now();

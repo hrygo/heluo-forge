@@ -5453,6 +5453,10 @@ window.__ModuleLoader__.load({
       }],
       ['IAM_GATEWAY_BINDING_INCOMPLETE', { showAdvanced: true }],
     ]);
+    const ONBOARDING_ADDRESS_POLICY_CHANGED = {
+      keyValue: '', keyPresetBaseURL: null, baseURL: undefined, showKey: false, showAdvanced: true,
+      notice: '网关地址配置已变化。请核对网关地址并重新录入个人访问凭证。',
+    };
     const FIRST_WIN_PROMPTS = Object.freeze([
       { id: 'dev', tag: '研发', text: '梳理当前仓库结构与最近待办，先分析修改影响范围' },
       { id: 'office', tag: '办公', text: '汇总本周重要邮件与待办清单，附上原文依据' },
@@ -5462,8 +5466,22 @@ window.__ModuleLoader__.load({
       return String(view?.gatewayCredential?.baseURL ?? view?.modelAccess?.baseURL ?? '').trim();
     }
 
+    function onboardingAddressPolicyChanged(state, view) {
+      const next = deriveGatewayUi(view?.gatewayCredential);
+      if (!presentSession(view).ready || next.unknown) return false;
+      const previous = deriveGatewayUi(state.view?.gatewayCredential);
+      // A transient view can omit the policy, while the draft retains its preset address.
+      const wasAuthoritative = previous.addressAuthoritative || Boolean(state.keyPresetBaseURL);
+      return wasAuthoritative !== next.addressAuthoritative;
+    }
+
     function onboardingModelCatalogueReady(modelUi) {
       return modelUi.ready && !modelUi.stale && !modelUi.error;
+    }
+
+    function onboardingModelSelectable(modelUi, id) {
+      const model = modelUi.models.find((entry) => entry?.id === id);
+      return model?.enabled === true && model.streaming !== false;
     }
 
     function confirmedPreferredModelId(view) {
@@ -5471,8 +5489,7 @@ window.__ModuleLoader__.load({
       const id = view?.modelAccess?.defaultModelId;
       if (!onboardingModelCatalogueReady(modelUi) || view?.modelAccess?.selectionError
         || typeof id !== 'string' || !id.trim()) return null;
-      const model = modelUi.models.find((entry) => entry?.id === id);
-      return model?.enabled === true && model.streaming !== false ? id : null;
+      return onboardingModelSelectable(modelUi, id) ? id : null;
     }
 
     function sameOnboardingBinding(first, second) {
@@ -5496,8 +5513,9 @@ window.__ModuleLoader__.load({
     }
 
     function onboardingAutoStart(view) {
-      if (!view) return { open: false, step: 0 };
       const sessionUi = presentSession(view);
+      if (!sessionUi.known || sessionUi.verifying || sessionUi.authenticating || sessionUi.expiredRenewable
+        || sessionUi.unreachable || sessionUi.signOutPending) return { open: false, step: 0, waiting: true };
       if (sessionUi.signedOut) return { open: true, step: 0 };
       if (sessionUi.ready) {
         const gatewayUi = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
@@ -5957,6 +5975,7 @@ window.__ModuleLoader__.load({
         ...(current.step === 1 && !deriveSessionUi(view).ready
           ? { step: 0, authorizationUrl: null, notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : '登录状态已变化，请重新登录企业账号。' }
           : {}),
+        ...(current.step === 1 && onboardingAddressPolicyChanged(current, view) ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
         ...(deriveSessionUi(view).failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
         }));
       }, viewBarrier, viewRevision);
@@ -6009,6 +6028,10 @@ window.__ModuleLoader__.load({
 
       const saveCredential = async () => {
         if (closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
+        if (onboardingAddressPolicyChanged(state, sessionRef.current.view)) {
+          setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
+          return;
+        }
         const value = state.keyValue.trim();
         if (!value) {
           setState((current) => ({ ...current, notice: '请输入个人访问凭证。' }));
@@ -6158,6 +6181,12 @@ window.__ModuleLoader__.load({
                 return;
               }
               if (outcome === 'applied') {
+                const currentCatalogue = deriveModelUi(sessionRef.current.view);
+                if (presentSession(sessionRef.current.view).ready && onboardingModelCatalogueReady(currentCatalogue)
+                  && !onboardingModelSelectable(currentCatalogue, pending.id)) {
+                  recordModelSave(false, '首选企业模型当前不可用，请重新选择。');
+                  return;
+                }
                 recordModelSave(false, '已核对保存记录，请刷新模型目录后再次核对。', pending);
                 return;
               }
