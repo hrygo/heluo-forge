@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -93,6 +94,24 @@ export function employeePackageHasCli(directory) {
     return manifest !== null && Object.hasOwn(manifest, 'cli');
   } catch {
     return false;
+  }
+}
+
+/** Check only the types of the component path entries before the runtime diagnostic. */
+export async function coremailPayloadLayout(directory) {
+  const components = join(directory, 'components');
+  const coremail = join(components, 'coremail');
+  try {
+    for (const path of [directory, components, coremail]) {
+      if (!(await lstat(path)).isDirectory()) return 'invalid';
+    }
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 'absent' : 'invalid';
+  }
+  try {
+    return (await lstat(join(coremail, 'manifest.json'))).isFile() ? 'present' : 'invalid';
+  } catch {
+    return 'invalid';
   }
 }
 

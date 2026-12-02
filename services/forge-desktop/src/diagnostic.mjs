@@ -28,6 +28,10 @@ const OUTPUT_LINE = 600;
 const OUTPUT_CUT = '…（更早的输出已省略）';
 
 const BLANKS = /\s+/gu;
+const COREMAIL_PREFLIGHT_REASONS = new Set([
+  'COMPONENT_LAYOUT_INVALID', 'NODE_24_LTS_REQUIRED', 'SQLITE_UNAVAILABLE', 'RUNTIME_PATH_INVALID',
+  'RUNTIME_START_FAILED', 'RUNTIME_TIMEOUT', 'RUNTIME_PROBE_FAILED',
+]);
 
 /** One line of text: line breaks and runs of blanks folded, nothing else changed. */
 const oneLine = (text) => String(text ?? '').replace(BLANKS, ' ').trim();
@@ -44,6 +48,17 @@ const strings = (items) => (Array.isArray(items) ? items.filter((item) => typeof
 const stamp = (at) => (at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : String(at));
 
 const section = (title, items) => (items.length === 0 ? '' : [`${title}：`, ...items.map((item) => `  ${item}`)].join('\n'));
+
+/** Only fixed codes or bounded version numbers from the optional runtime check. */
+export function coremailRuntimeRecord(result) {
+  const passed = result?.status === 'passed' &&
+    typeof result.node === 'string' && /^24\.\d{1,4}\.\d{1,4}$/u.test(result.node) &&
+    typeof result.sqlite === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/u.test(result.sqlite);
+  const summary = passed
+    ? { status: 'passed', node: result.node, sqlite: result.sqlite }
+    : { status: 'failed', reason: COREMAIL_PREFLIGHT_REASONS.has(result?.reason) ? result.reason : 'RUNTIME_PROBE_FAILED' };
+  return `Coremail 运行时预检 ${JSON.stringify(summary)}`;
+}
 
 /**
  * The installer's verdict as the shell repeats it: the code it stopped with,

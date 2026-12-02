@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
+import { runCoremailRuntimePreflight } from './coremail-runtime.mjs';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
@@ -226,6 +227,7 @@ async function main() {
         },
       });
     },
+    preflightCoremail: ({ signal }) => runCoremailRuntimePreflight({ nodeEntry: RUNTIME_NODE, signal }),
     createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     trayIcon: TRAY_ICON,

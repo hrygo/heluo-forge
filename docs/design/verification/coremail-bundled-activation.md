@@ -286,4 +286,12 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 
 CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。
 
-Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文和空格的路径执行 `install-windows.cmd`。合成组件标记在解包后加入。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过，测试进程耗时 0.83 秒。Windows ARM64 员工 Web、实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。 [Windows x64 员工 ZIP 启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798849483/job/143179867163)
+Windows x64 原生 CI 用系统 `tar.exe` 解包含成员工 ZIP，从含中文和空格的路径执行 `install-windows.cmd`。合成组件标记在解包后加入。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过，测试进程耗时 0.83 秒。Windows ARM64 员工 Web 按候选设备单独验收。 [Windows x64 员工 ZIP 启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798849483/job/143179867163)
+
+### Desktop 后台运行时预检
+
+2026-12-02，Electron 替身经实际 `startShell` 路径完成 46 项回归。挂起预检时工作区已经显示。窗口重新唤起不重复启动预检。普通退出对话取消后预检继续。确认退出或应用更新发出取消信号，等待预检结束后才继续，迟到成功不写入诊断。旧包跳过预检，含组件的重启复用核心首启标记。包外链接被拒绝，诊断只含固定错误码或 Node 与 SQLite 版本。
+
+实际 Node 子进程验证 SQLite 写入回读、禁用 SQLite、启动错误、超时、有界输出和取消回收。模块在子进程关闭后返回，预检成功仅说明运行时可用。签名包的后台准备、组件回执和真实激活按 S1–S3 验收。
+
+两份封存 Linux DEB 经回执复验后，由当前模块直接使用包内独立 Node。运行路径来自 `primaryRuntimeNodeParts()`，Node 文件的 SHA-256 与对应 DEB 中的条目一致。Linux arm64 和 x64 在非特权、断网、只读容器内均得到 Node 24.21.0、SQLite 3.53.4，预检分别耗时 79 和 790 毫秒。x64 使用跨架构容器。该证据覆盖包内 Node 子进程，桌面应用实包的界面与取消仍按目标验收。

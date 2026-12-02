@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.26 |
+| 版本 | V0.3.27 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -45,7 +45,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 | S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个测试 profile 回读受限 Agent 工具、Host 资源、Client 图及 Chromium effect。并行模式验证撤回一端后另一端继续使用共享合成服务，最后释放时观察该进程退出。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
-| F3 本机准备 | — | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{first-run,main,shell}.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/bundle-install-rehearsal.test.mjs`、`services/forge-desktop/test/{first-run,shell}.test.mjs`。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
+| F3 本机准备 | `services/forge-desktop/src/coremail-runtime.mjs`、`services/forge-desktop/test/coremail-runtime.test.mjs` | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{diagnostic,first-run,main,shell}.mjs` 及对应测试。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
 | F4 Host 启停及状态 | `packages/forge-enterprise/src/coremail-component.mjs`、`packages/forge-enterprise/test/coremail-component.test.mjs` | `packages/forge-enterprise/package.json`、`scripts/lib/private-bundle.mjs`。导出中性 Host 入口，私版制作只在受管层接线。S0 冻结后选定 DSH 端口及相应覆盖层的测试文件。 |
 | F5 验收与运维 | `docs/design/verification/coremail-bundled-activation.md` | `docs/requirements/requirements-baseline.md`、`docs/architecture/public-enterprise-bundle.md`、`docs/design/services/desktop-shell.md` 和 `scripts/release-delivery.mjs` 的随包说明。仅在取得相应事实后同步范围、使用入口、可复跑结果与回退。 |
 
@@ -103,8 +103,9 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 宿主样机通过 macOS arm64 DMG、Windows x64 目录 ZIP 和 Linux x64／arm64 DEB 中的独立 Node 执行 `node:sqlite` 写入与回读。样机拒绝同版本但禁用了 SQLite 的运行时。
 - [x] 随包 `init-enterprise-plugin.mjs` 对核心安装成功的 `web` 检查实际 Node 24 LTS 与内存 SQLite。合成员工 ZIP 的真实启动器通过 macOS arm64 和断网 Linux x64／arm64 演练。旧包、普通 profile 和 dry-run 保持核心路径，组件预检失败保留核心退出码。 [员工 Web 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] 原生 Windows x64 runner 解包含成员工 ZIP 后执行 `install-windows.cmd`，分别核验 SQLite 可用和禁用时的同版 Web 安装路径。 [Windows 员工 ZIP 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
+- [x] Desktop 工作区呈现后对当前组件布局与随包独立 Node 做后台预检。窗口反复唤起仍单飞，确认退出和应用更新取消当前任务，迟到结果不写入诊断。证据包含 Electron 替身和实际 Node 子进程。 [Desktop 预检验证记录](../design/verification/coremail-bundled-activation.md#desktop-后台运行时预检)
 - [ ] 扩展现有包和 `--dry-run` 用例，加冷机、无公网、非 ASCII／含空格路径、组件准备挂起、校验错误与重启重试。证明旧包和普通自定义 profile 继续走核心路径，邮件错误只影响组件结果。
-- [ ] 员工 Web 在运行时预检通过后独立准备已验签的组件。Desktop 以 `main.mjs` 中的独立 `RUNTIME_NODE` 调用后台准备器。`shell.mjs` 先完成核心验证与工作区启动，随后单飞后台校验和准备，发生退出／升级时取消。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
+- [ ] 员工 Web 与 Desktop 在运行时预检通过后独立准备已验签的组件。Desktop 将准备接入工作区就绪后的后台任务和退出／升级取消链。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
 - [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`。用慢回执夹具断言工作区正常启动，安装介质移除后再测。独立提交。
 
 ### F4 会话装配、补偿与升级

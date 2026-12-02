@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
@@ -508,7 +509,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 function world(t, {
   electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile,
   assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore,
-  runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, scriptExec, probeIam,
+  runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, preflightCoremail, resolveEnv, resolveProfileDir, scriptExec, probeIam,
   updatePage, updateStatePath, updateProcessRunning,
   allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime,
 } = {}) {
@@ -562,6 +563,7 @@ function world(t, {
     ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
     ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
     ...(preflight === undefined ? {} : { preflight }),
+    ...(preflightCoremail === undefined ? {} : { preflightCoremail }),
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
@@ -1691,6 +1693,221 @@ test('unusable Coremail files do not stop the desktop workspace, update discover
     });
   }
 });
+
+test('Coremail preflight starts after presenting the workspace and runs once while held', { timeout: 5_000 }, async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, '员工 制品'), {
+    extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+  });
+  const load = Promise.withResolvers();
+  const probe = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.after(() => load.resolve());
+  t.after(() => probe.resolve(null));
+  const attempts = [];
+  const fx = world(t, {
+    electron: { workspaceLoad: load.promise },
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    preflightCoremail: ({ signal }) => {
+      attempts.push({ signal, visible: fx.windows[0].visible, loads: [...fx.views[0].webContents.loads] });
+      started.resolve();
+      return probe.promise;
+    },
+  });
+  let outcome;
+  void fx.shell.outcome.then((result) => { outcome = result; });
+  await tick();
+  assert.deepEqual(fx.views[0].webContents.loads, [LAUNCH]);
+  assert.equal(attempts.length, 0);
+  fx.windows[0].hide();
+  const page = fx.views[0].webContents;
+  page.currentUrl = LAUNCH;
+  page.emit('did-navigate', {}, LAUNCH, 200);
+  load.resolve();
+  await started.promise;
+  await tick();
+
+  assert.deepEqual(outcome, { started: true, origin: ORIGIN });
+  assert.equal(fx.windows[0].visible, true);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].visible, true);
+  assert.deepEqual(attempts[0].loads, [LAUNCH]);
+  assert.equal(attempts[0].signal.aborted, false);
+  fx.handlers['second-instance'][0]();
+  fx.trays[0].menu.find((item) => item.label === '显示窗口').click();
+  await tick();
+  assert.equal(attempts.length, 1);
+  probe.resolve(null);
+
+  const marker = readFileSync(markerPath, 'utf8');
+  const restartedProbe = Promise.withResolvers();
+  const restarted = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    preflightCoremail: async () => {
+      restartedProbe.resolve();
+      return null;
+    },
+  });
+  assert.deepEqual(await restarted.shell.outcome, { started: true, origin: ORIGIN });
+  await restartedProbe.promise;
+  assert.equal(restarted.installs.length, 0);
+  assert.equal(readFileSync(markerPath, 'utf8'), marker);
+  assert.equal(attempts.length, 1);
+});
+
+const coremailDiagnosticLines = (path) => readFileSync(path, 'utf8').split('\n')
+  .filter((line) => line.startsWith('Coremail 运行时预检 '));
+
+async function waitForObservation(observe, timeout = 2_000) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
+    if (observe()) return;
+    await delay(5);
+  }
+}
+
+test('Coremail preflight leaves employee packages without the component on the core startup path', async (t) => {
+  const diagnosticLog = join(temp(t), 'first-run.log');
+  let calls = 0;
+  const fx = world(t, {
+    profile: 'heluo-desktop',
+    diagnosticLog,
+    preflightCoremail: async () => { calls += 1; },
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  // Old packages have no adapter or diagnostic completion event to await.
+  await waitForObservation(() => calls > 0 || coremailDiagnosticLines(diagnosticLog).length > 0, 100);
+  assert.equal(fx.installs.length, 1);
+  assert.equal(calls, 0);
+  assert.deepEqual(coremailDiagnosticLines(diagnosticLog), []);
+});
+
+for (const [label, expected, detail] of [
+  ['passes', { status: 'passed', node: '24.21.0', sqlite: '3.53.4' }, {}],
+  ['fails with a supported reason', { status: 'failed', reason: 'SQLITE_UNAVAILABLE' }, {}],
+  ['fails with an unknown reason', { status: 'failed', reason: 'RUNTIME_PROBE_FAILED' }, { reason: 'synthetic-private-reason' }],
+]) {
+  test(`Coremail preflight ${label} and logs only controlled fields`, async (t) => {
+    const root = temp(t);
+    const pkg = employeePackage(join(root, 'assets'), {
+      extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+    });
+    const diagnosticLog = join(root, 'first-run.log');
+    const fx = world(t, {
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      diagnosticLog,
+      preflightCoremail: async () => ({ ...expected, ...detail, output: 'synthetic-private-output' }),
+    });
+
+    assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+    await waitForObservation(() => coremailDiagnosticLines(diagnosticLog).length > 0);
+    assert.deepEqual(coremailDiagnosticLines(diagnosticLog), [`Coremail 运行时预检 ${JSON.stringify(expected)}`]);
+    assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
+    assert.equal(fx.windows[0].visible, true);
+    assert.equal(fx.messages.length, 0);
+  });
+}
+
+test('Coremail preflight rejects a linked component directory without invoking the adapter', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), {
+    extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+  });
+  const component = join(pkg.directory, 'components', 'coremail');
+  const outside = join(root, 'outside');
+  rmSync(component, { recursive: true });
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'manifest.json'), '{}\n');
+  symlinkSync(outside, component, process.platform === 'win32' ? 'junction' : 'dir');
+  const diagnosticLog = join(root, 'first-run.log');
+  let calls = 0;
+  const fx = world(t, {
+    assets: pkg.directory,
+    profile: 'heluo-desktop',
+    diagnosticLog,
+    preflightCoremail: async () => { calls += 1; },
+  });
+
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  await waitForObservation(() => calls > 0 || coremailDiagnosticLines(diagnosticLog).length > 0);
+  assert.equal(calls, 0);
+  assert.deepEqual(coremailDiagnosticLines(diagnosticLog), ['Coremail 运行时预检 {"status":"failed","reason":"COMPONENT_LAYOUT_INVALID"}']);
+});
+
+for (const action of ['quit', 'update']) {
+  test(`Coremail preflight aborts and settles before ${action}`, { timeout: 5_000 }, async (t) => {
+    const root = temp(t);
+    const pkg = employeePackage(join(root, '员工 制品'), {
+      extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+    });
+    const diagnosticLog = join(root, 'first-run.log');
+    const probe = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const updates = [];
+    const fx = world(t, {
+      assets: pkg.directory,
+      profile: 'heluo-desktop',
+      diagnosticLog,
+      preflightCoremail: ({ signal }) => {
+        started.resolve(signal);
+        return probe.promise;
+      },
+      updater: action === 'update' ? {
+        checkForUpdates: async () => ({ status: 'available', available: { version: '0.3.0', force: false } }),
+        downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false } }),
+        applyUpdate: async ({ stopRuntime, spawnInstaller }) => {
+          updates.push('apply');
+          await stopRuntime();
+          await spawnInstaller('fixture-installer', []);
+        },
+      } : undefined,
+      spawnInstaller: async () => updates.push('spawn'),
+    });
+    t.after(() => {
+      probe.resolve(null);
+      fx.processes[0]?.exit();
+    });
+    assert.equal((await fx.shell.outcome).started, true);
+    const signal = await started.promise;
+    assert.equal(signal.aborted, false);
+
+    if (action === 'quit') {
+      const beforeQuit = fx.handlers['before-quit'][0];
+      fx.answerNext(1);
+      beforeQuit({ preventDefault() {} });
+      await tick();
+      assert.equal(signal.aborted, false);
+      assert.equal(fx.log.includes('quit'), false);
+      fx.answerNext(0);
+      beforeQuit({ preventDefault() {} });
+    } else {
+      const updateItem = fx.trays[0].menu.find((item) => item.label.includes('安装更新 0.3.0'));
+      assert.ok(updateItem);
+      updateItem.click();
+    }
+    await tick();
+    assert.equal(signal.aborted, true);
+    fx.processes[0].exit();
+    await tick();
+    assert.equal(fx.log.includes('quit'), false);
+    assert.deepEqual(updates, []);
+
+    const beforeLateResult = readFileSync(diagnosticLog, 'utf8');
+    probe.resolve({ status: 'passed', node: '24.21.0', sqlite: '3.53.4' });
+    await tick();
+    await tick();
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.deepEqual(updates, action === 'update' ? ['apply', 'spawn'] : []);
+    assert.equal(readFileSync(diagnosticLog, 'utf8'), beforeLateResult);
+  });
+}
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {
   const fx = world(t, {
