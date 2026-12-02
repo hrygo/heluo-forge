@@ -1,4 +1,4 @@
-import { appendDiagnostic, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   firstRunNeeded,
@@ -428,7 +428,14 @@ export function startShell(electron, options) {
     // shell's own status page has been loaded, and it links nowhere.
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.trustedOrigin ?? undefined });
-      if (action === 'external') void electron.shell.openExternal(target);
+      if (action === 'external') {
+        const logOpenFailure = (error) => record(externalOpenFailed({ at: now(), target, error }));
+        try {
+          void Promise.resolve(electron.shell.openExternal(target)).catch(logOpenFailure);
+        } catch (error) {
+          logOpenFailure(error);
+        }
+      }
       return action;
     };
     const refuse = (event, url) => {

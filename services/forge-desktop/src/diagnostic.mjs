@@ -180,3 +180,26 @@ export function appendDiagnostic(path, text) {
 export function diagnosticLogPath(userData) {
   return join(userData, ...DIAGNOSTIC_LOG_PARTS);
 }
+
+/**
+ * An external address that the operating system failed to hand to the default
+ * browser. Only the origin and a safe error code are recorded so query
+ * parameters (such as OAuth state or one-time tokens) never enter the
+ * diagnostic log, even if the OS error message echoes the target URL.
+ */
+export function externalOpenFailed({ at, target, error }) {
+  let destination = 'unknown';
+  try {
+    destination = new URL(String(target)).origin;
+  } catch {
+    // Do not log unparsed target strings that might carry sensitive parameters.
+    destination = 'unknown';
+  }
+  const rawCode = typeof error?.code === 'string' && /^[A-Za-z0-9_.-]+$/u.test(error.code) ? error.code : null;
+  return [
+    `=== ${stamp(at)} 无法打开系统默认浏览器 ===`,
+    `目标：${destination}`,
+    ...(rawCode ? [`错误码：${rawCode}`] : []),
+    '说明：系统默认浏览器未能打开外部链接',
+  ].join('\n');
+}
