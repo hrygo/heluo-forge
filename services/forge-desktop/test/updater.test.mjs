@@ -507,7 +507,7 @@ test('允许内网 http 时不放松验签：配置了公钥时，http 源上签
   assert.equal(accepted.available.sha512, sha512Base64(tamperedExe));
 });
 
-test('createUpdater aborts hanging checkForUpdates on timeout and preserves persisted force-update policy offline', async (t) => {
+test('createUpdater retains forced updates through timeouts and clears them after a successful check', async (t) => {
   const dir = tempDir(t);
   const cacheDir = join(dir, 'cache');
 
@@ -537,16 +537,31 @@ test('createUpdater aborts hanging checkForUpdates on timeout and preserves pers
   assert.equal(forced.available.force, true);
 
   // 3. Subsequent restart while offline still enforces persisted UPDATE_REQUIRED.
+  let reachableManifest = null;
   const offlineUpdater = createUpdater({
     currentVersion: '0.1.0',
     platform: 'win32',
     feedUrl: 'https://update.corp.example/desktop',
     checkTimeoutMs: 30,
     cacheDir,
-    fetchText: async () => { throw new Error('ECONNREFUSED'); },
+    fetchText: async () => {
+      if (reachableManifest === null) throw new Error('ECONNREFUSED');
+      return reachableManifest;
+    },
   });
   const stillForced = await offlineUpdater.checkForUpdates();
   assert.equal(stillForced.status, 'available');
   assert.equal(stillForced.available.force, true);
   assert.equal(stillForced.available.fromPersistedPolicy, true);
+
+  // 4. A successful check with no newer release clears the forced update.
+  reachableManifest = 'version: 0.1.0\npath: setup.exe\nsha512: abc==\n';
+  const cleared = await offlineUpdater.checkForUpdates();
+  assert.equal(cleared.status, 'idle');
+  assert.equal(cleared.available, null);
+
+  reachableManifest = null;
+  const offlineAgain = await offlineUpdater.checkForUpdates();
+  assert.equal(offlineAgain.status, 'error');
+  assert.equal(offlineAgain.available, null);
 });

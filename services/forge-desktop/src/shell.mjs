@@ -479,9 +479,10 @@ export function startShell(electron, options) {
     const updater = context.updater;
     if (!updater || context.quitting) return null;
     const checked = await updater.checkForUpdates();
-    if (checked.status !== 'available' || context.quitting) return checked;
-    context.updateVersion = checked.available?.version ?? null;
-    context.updateForce = checked.available?.force === true;
+    const force = checked?.available?.force;
+    if (checked?.status !== 'available' || typeof force !== 'boolean' || context.quitting) return checked;
+    context.updateVersion = checked.available.version ?? null;
+    context.updateForce = force;
     if (context.updateForce) {
       context.updateReady = false;
       showStatus({
@@ -543,17 +544,21 @@ export function startShell(electron, options) {
         await stageDownloadedUpdate();
         return;
       }
-      if (checked?.status === 'error') {
+      // A completed check returns idle when the current version needs no update.
+      const canContinue = checked?.status === 'idle'
+        || (checked?.status === 'available' && checked.available?.force === false);
+      if (!canContinue) {
         showStatus({
           state: 'failed',
           code: 'UPDATE_REQUIRED',
           action: 'retry-update',
-          reason: `检查更新失败（${checked.error?.code ?? 'UNKNOWN'}）`,
+          reason: checked?.status === 'error'
+            ? `检查更新失败（${checked.error?.code ?? 'UNKNOWN'}）`
+            : '暂未确认当前版本是否可以继续使用。',
           remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
         });
         return;
       }
-      // Forced update no longer required (idle / up-to-date / non-force): enter workspace directly.
       context.updateForce = false;
       createTray();
       if (context.runtime === null) {
