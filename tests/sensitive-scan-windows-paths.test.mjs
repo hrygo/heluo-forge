@@ -40,7 +40,7 @@ function shortPath(path) {
   });
 }
 
-test('Windows 8.3 aliases enforce ignored and tracked secret checks', { skip: process.platform !== 'win32' }, (t) => {
+function exerciseWindowsAliases(t, aliasOf) {
   const dir = mkdtempSync(join(tmpdir(), 'sensitive-path-alias-'));
   try {
     const repo = join(dir, 'synthetic-repository');
@@ -60,11 +60,8 @@ test('Windows 8.3 aliases enforce ignored and tracked secret checks', { skip: pr
     ok('git', ['-c', 'user.name=Test', '-c', 'user.email=test-user', 'commit', '--allow-empty', '--no-verify', '-qm', 'base'], { cwd: repo });
     const privatePath = join(repo, 'long-sensitive-directory');
     mkdirSync(privatePath);
-    const aliasDir = shortPath(privatePath);
-    if (aliasDir.toLowerCase() === privatePath.toLowerCase() || !existsSync(aliasDir)) {
-      t.skip('Windows volume does not expose a distinct directory 8.3 alias');
-      return;
-    }
+    const aliasDir = aliasOf(t, privatePath, 'directory');
+    if (!aliasDir) return;
     assert.equal(realpathSync.native(aliasDir).toLowerCase(), realpathSync.native(privatePath).toLowerCase());
     const key = join(aliasDir, 'long-device-key.pem');
     const rules = join(aliasDir, 'long-team-rules.json');
@@ -82,11 +79,8 @@ test('Windows 8.3 aliases enforce ignored and tracked secret checks', { skip: pr
     writeFileSync(message, 'safe\n');
     const allowed = run(process.execPath, [hook, message], { cwd: repo, env });
     assert.equal(allowed.status, 0, allowed.stderr);
-    const aliasFile = shortPath(rules);
-    if (aliasFile.toLowerCase() === rules.toLowerCase() || !existsSync(aliasFile)) {
-      t.skip('Windows volume does not expose a distinct file 8.3 alias');
-      return;
-    }
+    const aliasFile = aliasOf(t, rules, 'file');
+    if (!aliasFile) return;
     assert.equal(realpathSync.native(aliasFile).toLowerCase(), realpathSync.native(rules).toLowerCase());
     ok('git', ['add', '-f', 'long-sensitive-directory/long-team-rules.json'], { cwd: repo });
     const trackedEnv = { ...env, SENSITIVE_SCAN_RULES: aliasFile };
@@ -99,4 +93,22 @@ test('Windows 8.3 aliases enforce ignored and tracked secret checks', { skip: pr
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('Windows 8.3 aliases enforce ignored and tracked secret checks', { skip: process.platform !== 'win32' }, (t) => {
+  exerciseWindowsAliases(t, (context, path, kind) => {
+    const alias = shortPath(path);
+    if (alias.toLowerCase() !== path.toLowerCase() && existsSync(alias)) return alias;
+    context.skip(`Windows volume does not expose a distinct ${kind} 8.3 alias`);
+    return undefined;
+  });
+});
+
+test('Windows case variants enforce ignored and tracked secret checks without 8.3 aliases', { skip: process.platform !== 'win32' }, (t) => {
+  exerciseWindowsAliases(t, (_context, path) => {
+    const alias = win32.join(win32.dirname(path), win32.basename(path).toUpperCase());
+    assert.notEqual(alias, path, 'the pathname must differ in case');
+    assert.ok(existsSync(alias), 'Git for Windows fixture must use a case-insensitive directory');
+    return alias;
+  });
 });

@@ -91,24 +91,76 @@ function stageIndexFile(repo, path, oid) {
     'update-index', '--add', '--cacheinfo', `100644,${oid},${path}`);
 }
 
-test('macOS classification uses the full diff, including platform changes after 300 documentation paths', (t) => {
+test('classification uses the full diff, including platform changes after 300 documentation paths', (t) => {
   const repo = fixture(t);
   for (let index = 0; index < 301; index += 1) repo.write(`docs/guide-${index}.md`);
   const docs = repo.commit();
-  assert.equal(classify(repo, repo.base, docs).run_macos, false);
+  assert.equal(classify(repo, repo.base, docs).run_platforms, false);
 
   repo.write('packages/forge-credentials-keychain/src/store.mjs', 'export {};\n');
-  assert.equal(classify(repo, repo.base, repo.commit()).run_macos, true);
+  assert.equal(classify(repo, repo.base, repo.commit()).run_platforms, true);
 });
 
-test('macOS runs for desktop-only changes and when the PR diff cannot be confirmed', (t) => {
+test('desktop-only changes skip shared platform checks and keep full Ubuntu', (t) => {
   const repo = fixture(t);
   repo.write('services/forge-desktop/src/app.mjs', 'export {};\n');
   const result = classify(repo, repo.base, repo.commit());
   assert.equal(result.run_platforms, false);
-  assert.equal(result.run_macos, true);
-  assert.equal(classifyChanges({ eventName: 'pull_request' }).run_macos, true);
-  assert.equal(classifyChanges({ eventName: 'push' }).run_macos, true);
+  assert.equal(result.test_suite, 'full');
+});
+
+test('only regular updates to existing, allowlisted Markdown take the docs lane', (t) => {
+  const repo = fixture(t);
+  const prose = ['README.md', 'docs/engineering/conventions.md', 'docs/design/verification/sample.md', 'docs/collaboration/notes.md', 'docs/operations/runbook.md', 'docs/plans/plan.md'];
+  const consumers = ['CONTRIBUTING.md', 'SECURITY.md', 'docs/design/README.md', 'docs/contracts/identity.md', 'docs/teamflow/contract.md'];
+  for (const path of [...prose, ...consumers]) repo.write(path, '# initial\n');
+  let base = repo.commit();
+  for (const path of [...prose, ...consumers]) {
+    repo.write(path, '# changed\n');
+    const head = repo.commit();
+    const decision = classify(repo, base, head);
+    assert.equal(decision.test_suite, prose.includes(path) ? 'docs' : 'full', path);
+    if (decision.test_suite === 'docs') {
+      assert.equal(decision.run_platforms, false);
+      assert.equal(decision.run_dsh_host_probe, false);
+      assert.equal(decision.run_windows_git, false);
+    }
+    base = head;
+  }
+  repo.write('docs/plans/new.md');
+  const added = repo.commit();
+  assert.equal(classify(repo, base, added).test_suite, 'full');
+  renameSync(join(repo.root, 'docs/plans/new.md'), join(repo.root, 'docs/plans/renamed.md'));
+  const renamed = repo.commit();
+  assert.equal(classify(repo, added, renamed).test_suite, 'full');
+  rmSync(join(repo.root, 'docs/plans/renamed.md'));
+  assert.equal(classify(repo, renamed, repo.commit()).test_suite, 'full');
+});
+
+test('pure market format changes skip native suites while Git inputs and unknown diffs enable Windows Git', (t) => {
+  const repo = fixture(t);
+  repo.write('services/market-index/index-format.mjs');
+  repo.write('services/market-index/test/index-format.test.mjs');
+  const format = repo.commit();
+  const pure = classify(repo, repo.base, format);
+  assert.equal(pure.test_suite, 'full');
+  assert.equal(pure.run_platforms, false);
+  assert.equal(pure.run_windows_git, false);
+  let base = format;
+  for (const path of ['packages/forge-iam/src/bridge.mjs', 'scripts/sensitive-scan/verify.mjs', 'tests/sensitive-scan-windows-paths.test.mjs', 'scripts/lib/bundle-rules.mjs', '.github/workflows/check.yml']) {
+    repo.write(path);
+    const head = repo.commit();
+    const result = classify(repo, base, head);
+    base = head;
+    assert.equal(result.run_platforms, true, path);
+    assert.equal(result.run_windows_git, path.startsWith('scripts/') || path.startsWith('tests/') || path.startsWith('.github/'), path);
+  }
+  for (const eventName of ['pull_request', 'push', 'merge_group', 'workflow_dispatch']) {
+    const result = classifyChanges({ eventName });
+    assert.equal(result.test_suite, 'full');
+    assert.equal(result.run_platforms, true);
+    assert.equal(result.run_windows_git, true);
+  }
 });
 
 test('DSH host probe runs for baseline, CI, probe and runtime inputs', (t) => {
@@ -683,7 +735,7 @@ test('CLI appends its boolean output and reports a reason', (t) => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\nrun_platforms=false\nrun_macos=false\nrun_dsh_host_probe=false\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\ntest_suite=full\nrun_platforms=false\nrun_dsh_host_probe=false\nrun_windows_git=false\n');
   assert.match(result.stdout, /documentation-only changes/u);
 });
 
@@ -701,7 +753,7 @@ test('CLI runs all platforms when GITHUB_SHA is missing or mismatched', async (t
       else env.GITHUB_SHA = githubSha;
       const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
     });
   }
 });
@@ -713,7 +765,7 @@ test('CLI runs all platforms for push without requiring an event payload', (t) =
   delete env.GITHUB_EVENT_PATH;
   const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
   assert.match(result.stdout, /full platform checks/u);
 });
 
@@ -730,7 +782,7 @@ test('CLI falls back to full checks for missing or invalid event JSON', async (t
         encoding: 'utf8',
       });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'test_suite=full\nrun_platforms=true\nrun_dsh_host_probe=true\nrun_windows_git=true\n');
     });
   }
 });

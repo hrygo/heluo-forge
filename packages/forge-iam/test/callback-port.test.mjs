@@ -570,11 +570,13 @@ test('callback listener: the request gate checks peer, host and path in order', 
 });
 
 test('callback listener: IPv6 loopback uses a bracketed origin', async (t) => {
-  let available = true;
   const probe = createNetServer();
-  await new Promise((resolve) => {
-    probe.once('error', () => { available = false; resolve(); });
-    probe.listen(0, '::1', resolve);
+  const available = await new Promise((resolve, reject) => {
+    probe.once('error', (error) => {
+      if (['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) resolve(false);
+      else reject(error);
+    });
+    probe.listen(0, '::1', () => resolve(true));
   });
   if (available) await new Promise((resolve) => probe.close(resolve));
   if (!available) {

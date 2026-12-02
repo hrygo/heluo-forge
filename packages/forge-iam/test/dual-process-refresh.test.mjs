@@ -8,76 +8,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createIamService } from './support/trusted-service.mjs';
-import { validateConfig } from '../src/config.mjs';
 import { FileCredentials } from './support/file-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
-
-const WORKER = fileURLToPath(new URL('./support/refresh-worker.mjs', import.meta.url));
-const RECORD_KEY = 'heluo-iam/session';
-
-function configFor(mock, overrides = {}) {
-  return validateConfig({
-    ...mock.endpoints,
-    clientId: mock.clientId,
-    gatewayResource: 'https://gateway.corp.example',
-    redirectUri: 'http://127.0.0.1:4567/iam/callback',
-    refreshSkewSeconds: 60,
-    attemptTimeoutSeconds: 30,
-    httpTimeoutMs: 5000,
-    ...overrides,
-  }).value;
-}
-
-async function signIn(dir, config) {
-  const credentials = new FileCredentials(dir);
-  const service = createIamService(config, { credentials });
-  const started = await service.startSignIn();
-  const response = await fetch(started.authorizationUrl, { redirect: 'manual' });
-  assert.equal(response.status, 302);
-  const view = await service.handleCallback(response.headers.get('location'));
-  assert.equal(view.state, 'ready');
-  return credentials;
-}
-
-/** Force the stored access token to look expired without touching the refresh token. */
-async function expireAccessToken(credentials) {
-  await credentials.modifyRecord(RECORD_KEY, (current) => ({
-    ...current,
-    payload: { ...current.payload, accessExpiresAt: new Date(Date.now() - 60_000).toISOString() },
-  }));
-}
-
-async function storedGrant(credentials) {
-  return (await credentials.readRecord(RECORD_KEY))?.payload;
-}
-
-function runWorker(dir, config) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [WORKER, '--dir', dir, '--config', JSON.stringify(config)],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      try {
-        resolve({ exitCode: code, ...JSON.parse(stdout) });
-      } catch {
-        reject(new Error(`worker produced no JSON (exit ${code}): ${stdout} ${stderr}`.slice(0, 800)));
-      }
-    });
-  });
-}
+import { RECORD_KEY, configFor, expireAccessToken, runWorker, signIn, storedGrant } from '../spec/fixtures/dual-process-refresh.mjs';
 
 test('two processes refresh once and share the rotated grant', async (t) => {
   const mock = await startMockOidc();
@@ -100,30 +37,6 @@ test('two processes refresh once and share the rotated grant', async (t) => {
   assert.notEqual(after.refreshToken, before.refreshToken, 'the store must hold the rotated token');
   assert.equal(mock.refreshTokens.has(after.refreshToken), true, 'the stored token must be the live one');
   assert.equal(mock.refreshTokens.has(before.refreshToken), false, 'the old token must be consumed');
-});
-
-test('a refresh that exceeds five seconds fails instead of hanging', async (t) => {
-  const mock = await startMockOidc({ refreshDelayMs: 8000 });
-  t.after(() => mock.close());
-  const dir = await mkdtemp(join(tmpdir(), 'iam-slow-'));
-  const config = configFor(mock);
-  const credentials = await signIn(dir, config);
-  await expireAccessToken(credentials);
-  const before = await storedGrant(credentials);
-  mock.control.refreshDelayMs = 8000;
-
-  const result = await runWorker(dir, config);
-
-  assert.equal(result.ok, false, 'the refresh must not succeed past the bound');
-  assert.ok(result.elapsedMs >= 4500, `gave up too early: ${result.elapsedMs}ms`);
-  assert.ok(result.elapsedMs < 7000, `did not respect the 5s bound: ${result.elapsedMs}ms`);
-  const after = await storedGrant(credentials);
-  assert.equal(after.refreshToken, before.refreshToken, 'a timed-out refresh must not change the stored grant');
-  assert.equal(after.refreshOperation?.state, 'pending');
-  const count = mock.counts.token;
-  const retry = await runWorker(dir, config);
-  assert.equal(retry.ok, false);
-  assert.equal(mock.counts.token, count, 'a timeout never permits resending the refresh token');
 });
 
 test('a lost refresh response forces a new sign-in', async (t) => {
@@ -507,7 +420,7 @@ test('a waiter cannot adopt a different authorization in place of the pending op
   assert.notEqual(waiter.getView().state, 'ready');
 });
 
-test('waiters reject stalled reads and ignore late resolve or reject', async (t) => {
+test('waiters reject stalled reads and ignore late resolve or reject', { timeout: 5000 }, async (t) => {
   const mock = await startMockOidc();
   t.after(() => mock.close());
   const dir = await mkdtemp(join(tmpdir(), 'iam-wait-stalled-'));
@@ -520,27 +433,52 @@ test('waiters reject stalled reads and ignore late resolve or reject', async (t)
   const complete = { ...pending, payload: { ...pending.payload, accessExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     refreshToken: 'rotated-test-token', refreshOperation: { ...marker, state: 'complete' } } };
   await credentials.modifyRecord(RECORD_KEY, () => pending);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const deadline = Date.now() + 5000;
   const waiters = ['resolve', 'reject'].map((mode) => {
     const provider = new FileCredentials(dir);
     const read = provider.readRecord.bind(provider);
+    const waiting = Promise.withResolvers();
+    const observed = Promise.withResolvers();
+    const deferred = Promise.withResolvers();
     let count = 0;
-    let entered;
-    let settle;
-    const observed = new Promise((resolve) => { entered = resolve; });
-    const deferred = new Promise((resolve, reject) => { settle = mode === 'resolve' ? () => resolve(complete) : () => reject(new Error('late read')); });
+    let isReading = false;
+    let isSettled = false;
     provider.readRecord = (key) => {
-      if (key === RECORD_KEY && ++count === 2) { entered(); return deferred; }
+      if (key === RECORD_KEY && ++count === 2) {
+        isReading = true;
+        observed.resolve();
+        return deferred.promise;
+      }
       return read(key);
     };
-    const service = createIamService(config, { credentials: provider });
-    const result = service.resolveToken().then(() => 'accepted', (error) => error.code);
-    return { observed, settle, service, result };
+    const service = createIamService(config, {
+      credentials: provider,
+      monotonic: () => Date.now(),
+      logRenewal(event, fields) {
+        if (event === 'refresh-stage' && fields.stage === 'wait-for-peer') waiting.resolve();
+      },
+    });
+    const result = service.resolveToken().then(() => 'accepted', (error) => error.code).finally(() => { isSettled = true; });
+    const settle = () => {
+      if (!isReading) return;
+      if (mode === 'resolve') deferred.resolve(complete);
+      else deferred.reject(new Error('late read'));
+    };
+    return { waiting: waiting.promise, observed: observed.promise, settled: () => isSettled, settle, service, result };
   });
-  t.after(() => waiters.forEach((waiter) => waiter.settle()));
+  t.after(async () => {
+    waiters.forEach((waiter) => waiter.settle());
+    await Promise.all(waiters.map((waiter) => waiter.service.dispose()));
+  });
+  await Promise.all(waiters.map((waiter) => waiter.waiting));
+  t.mock.timers.tick(50);
   await Promise.all(waiters.map((waiter) => waiter.observed));
-  const results = await Promise.all(waiters.map((waiter) => Promise.race([
-    waiter.result, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 5600)),
-  ])));
+  t.mock.timers.tick(deadline - Date.now() - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(waiters.some((waiter) => waiter.settled()), false, 'the stalled read gets the full remaining wait budget');
+  t.mock.timers.tick(1);
+  const results = await Promise.all(waiters.map((waiter) => waiter.result));
   const before = waiters.map((waiter) => waiter.service.getView());
   waiters.forEach((waiter) => waiter.settle());
   await Promise.all(waiters.map((waiter) => waiter.result));
@@ -635,70 +573,3 @@ test('the shared store file never holds the authorization code or verifier', asy
   }
   assert.equal(raw.includes('code_verifier'), false);
 });
-
-// These malformed successful responses are synthetic local faults, not claims
-// about any vendor's refresh-token behavior.
-for (const fault of ['missing', 'unchanged']) {
-  test(`a ${fault} refresh token in a successful response stays pending and is never replayed`, async (t) => {
-    const mock = await startMockOidc();
-    t.after(() => mock.close());
-    const dir = await mkdtemp(join(tmpdir(), 'iam-invalid-rotation-'));
-    const config = configFor(mock);
-    const credentials = await signIn(dir, config);
-    await expireAccessToken(credentials);
-    const before = await storedGrant(credentials);
-    const beforeCount = mock.counts.token;
-    let injected = false;
-    const service = createIamService(config, { credentials, fetch: async (url, init) => {
-      const response = await fetch(url, init);
-      if (String(url) !== config.tokenEndpoint || new URLSearchParams(init?.body).get('grant_type') !== 'refresh_token') return response;
-      const payload = await response.json();
-      injected = response.status === 200 && typeof payload.refresh_token === 'string'
-        && payload.refresh_token !== before.refreshToken;
-      if (fault === 'missing') delete payload.refresh_token;
-      else payload.refresh_token = before.refreshToken;
-      return new Response(JSON.stringify(payload), { status: response.status, headers: response.headers });
-    } });
-
-    const first = await service.resolveToken().then(
-      (token) => ({ ok: true, returnedOldAccessToken: token === before.accessToken }),
-      (error) => ({ ok: false, code: error?.code, returnedOldAccessToken: false }),
-    );
-    const afterFirst = await storedGrant(credentials);
-    const countAfterFirst = mock.counts.token;
-    const retry = await runWorker(dir, config);
-    const afterRetry = await storedGrant(credentials);
-
-    assert.deepEqual({
-      injected,
-      firstRequestCount: countAfterFirst - beforeCount,
-      idpConsumedOldRefreshToken: !mock.refreshTokens.has(before.refreshToken),
-      firstOk: first.ok,
-      firstCode: first.code,
-      returnedOldAccessToken: first.returnedOldAccessToken,
-      firstReady: service.getView().state === 'ready',
-      pendingAfterFirst: afterFirst?.refreshOperation?.state === 'pending',
-      retryOk: retry.ok,
-      retryCode: retry.code,
-      retryReturnedToken: retry.hasToken === true,
-      retryReady: retry.state === 'ready',
-      additionalTokenRequests: mock.counts.token - countAfterFirst,
-      pendingAfterRetry: afterRetry?.refreshOperation?.state === 'pending',
-    }, {
-      injected: true,
-      firstRequestCount: 1,
-      idpConsumedOldRefreshToken: true,
-      firstOk: false,
-      firstCode: 'IAM_REAUTH_REQUIRED',
-      returnedOldAccessToken: false,
-      firstReady: false,
-      pendingAfterFirst: true,
-      retryOk: false,
-      retryCode: 'IAM_REAUTH_REQUIRED',
-      retryReturnedToken: false,
-      retryReady: false,
-      additionalTokenRequests: 0,
-      pendingAfterRetry: true,
-    });
-  });
-}
