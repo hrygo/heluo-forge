@@ -340,6 +340,22 @@ Windows 预装 Chrome 在仅启动浏览器的独立预检中提前退出，未�
 
 `BUNDLED_NODE`、`DESKTOP_EXECUTABLE` 指向封存 ZIP 解包后的包内程序，`CHROMIUM` 指向本机浏览器。Windows 的 `PATH` 提供已安装 Playwright 的 Python。
 
+## F2 组件实物回读
+
+Desktop 打包后的 `afterPack` 从打包输出根逐级核对资源目录，再比较暂存与成品中 `enterprise-assets/components/coremail/` 的清单、普通文件集合、长度和 SHA-256。两侧都没有组件时沿用原有打包流程。比较失败返回 `COREMAIL_PAYLOAD_MISMATCH`，在移除 Electron 许可文件前停止构建。组件目录保留随包许可说明。
+
+2026-12-02 在 macOS arm64 上用锁定 Node `24.21.0` 跑两次隔离制包演练。实际员工构建入口装入测试 Ed25519 签名的闭包夹具，生成包含 13 件组件文件的 ZIP。重新解包后，Coremail 签验器复验闭包，顶层 `SHA256SUMS` 匹配全部 13 件。第二次演练用真实 Node 二进制替换夹具中的 Node 占位件，闭包合计 122,145,298 字节。
+
+实际桌面暂存入口将同一员工目录装到测试 `.app` 骨架。通过 `afterPack` 后用本机 `hdiutil` 生成 DMG，再只读挂载回读同样 13 件文件。最初的合成闭包通过挂载后的再次签验。含真实 Node 二进制的 DMG 回读与已验签暂存文件逐字节一致，顶层摘要逐件匹配，公开封存入口因包含保留组件路径而拒绝该镜像。桌面骨架使用合成 DSH，正式 Electron 构建、安装、浏览器冷启及逐目标 S1 闭包仍待取证。
+
+隔离回归覆盖静态资源篡改、缺件、多件、只有一侧装入组件、文件链接及成品资源根上层的目录链接。macOS 和 Windows 布局均在 macOS 测试，Windows 原生 junction 待目标验收。移除组件比较时，缺件、换件等用例失败。补充的两例上层目录链接在修复前也均因未拒绝而失败。
+
+```sh
+node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/build-desktop-zip.test.mjs tests/build-employee-package.test.mjs tests/public-release-seal.test.mjs
+```
+
+macOS 定向测试通过 105 项，跳过只在 Linux 运行的 DEB 封存用例，耗时约 46 秒。断网 Linux x64 容器复跑 `afterPack` 组件比较，通过 19 项，耗时约 2 秒。
+
 ## F3 桌面核心首启
 
 2026-12-01 在临时目录中通过 `startShell` 的 Electron 替身驱动实际桌面首次安装流程。员工包和用户配置路径都包含中文及空格，使用 `heluo-desktop`。合成故障包括组件文件被篡改、缺失，以及被替换为指向同摘要包外文件的符号链接。

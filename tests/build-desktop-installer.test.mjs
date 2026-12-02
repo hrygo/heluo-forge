@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -681,6 +681,70 @@ test('afterPack 反向：暂存的树里还留着许可文件，任何平台的�
   }
   assert.deepEqual((await afterPack(kept.context)).licences, { removed: 0, bytes: 0 });
   for (const rel of untouched) assert.equal(existsSync(join(resources, rel)), true, `${rel} is not the rule's`);
+});
+
+test('afterPack compares the entire Coremail payload before removing licences', async (t) => {
+  const payload = join('payload', 'offline.bin');
+  const members = [
+    ['manifest.json', '{"schema":"heluo-coremail-component/1"}\n'],
+    ['NOTICE', 'synthetic notice\n'],
+    [payload, 'original'],
+  ];
+  const componentAt = (resources) => join(resources, 'enterprise-assets', 'components', 'coremail');
+  for (const platform of ['darwin', 'win32']) {
+    await t.test(platform, async (platformTest) => {
+      function fixture(testContext) {
+        const app = packedApp(testContext, platform);
+        const staged = componentAt(app.resourcesDir);
+        const packed = componentAt(resourcesOf(app, platform));
+        for (const root of [staged, packed]) {
+          mkdirSync(join(root, 'payload'), { recursive: true });
+          for (const [file, bytes] of members) writeFileSync(join(root, file), bytes);
+        }
+        const electronLicence = join(app.appOutDir, ELECTRON_LICENCES[0]);
+        writeFileSync(electronLicence, 'synthetic Electron licence\n');
+        return { app, staged, packed, electronLicence };
+      }
+
+      await platformTest.test('identical component and notice are preserved', async (subtest) => {
+        const { app, packed, electronLicence } = fixture(subtest);
+        await afterPack(app.context);
+        for (const [file, bytes] of members) assert.equal(readFileSync(join(packed, file), 'utf8'), bytes);
+        assert.equal(existsSync(electronLicence), false);
+      });
+
+      const mismatches = [
+        ['same-size modified payload', ({ packed }) => writeFileSync(join(packed, payload), 'modified')],
+        ['missing payload file', ({ packed }) => rmSync(join(packed, payload))],
+        ['extra payload file', ({ packed }) => writeFileSync(join(packed, 'extra.bin'), 'extra')],
+        ['same bytes through a link outside the packed app', ({ app, packed }) => {
+          const outside = join(dirname(app.appOutDir), 'external-coremail');
+          mkdirSync(outside);
+          writeFileSync(join(outside, 'offline.bin'), 'original');
+          rmSync(join(packed, 'payload'), { recursive: true });
+          symlinkSync(outside, join(packed, 'payload'), process.platform === 'win32' ? 'junction' : 'dir');
+        }],
+        [platform === 'darwin' ? 'linked app Contents directory' : 'linked packed resources directory', ({ app }) => {
+          const linked = platform === 'darwin' ? join(app.appBundle, 'Contents') : resourcesOf(app, platform);
+          const outside = join(dirname(app.appOutDir), 'external-resources');
+          renameSync(linked, outside);
+          symlinkSync(outside, linked, process.platform === 'win32' ? 'junction' : 'dir');
+        }],
+        ['component only in staging', ({ packed }) => rmSync(packed, { recursive: true })],
+        ['component only in packed app', ({ staged }) => rmSync(staged, { recursive: true })],
+      ];
+      for (const [name, mutate] of mismatches) {
+        await platformTest.test(name, async (subtest) => {
+          const state = fixture(subtest);
+          mutate(state);
+          await assert.rejects(afterPack(state.app.context), { code: 'COREMAIL_PAYLOAD_MISMATCH' });
+          assert.equal(readFileSync(state.electronLicence, 'utf8'), 'synthetic Electron licence\n');
+          const remainingNotice = join(existsSync(state.packed) ? state.packed : state.staged, 'NOTICE');
+          assert.equal(readFileSync(remainingNotice, 'utf8'), 'synthetic notice\n');
+        });
+      }
+    });
+  }
 });
 
 test('afterPack 反向：归档与暂存不一致、或无从对照时，任何平台的构建都失败', async (t) => {
