@@ -6,7 +6,8 @@
  * layout.mjs` describes it, so a packaged app finds what `main.mjs` expects:
  *
  *   <output>/resources/dsh/node_modules/@deepseek-ai/dsh/...   locked artifact, unpacked verbatim
- *   <output>/resources/brand/tray.png                           manifest-verified brand icon
+ *   <output>/resources/brand/tray.png                           manifest-verified tray icon
+ *   Same directory, with the @2x suffix                         macOS Retina tray icon
  *   <output>/resources/enterprise-assets/                       optional employee package
  *
  * The pnpm every package operation runs is the one of the primary runtime:
@@ -24,7 +25,7 @@
  *     is left out, with a file naming where its source is published;
  *   - licence and notice documents are not staged, wherever in the closure
  *     they lie;
- *   - the tray icon must match the brand manifest ledger;
+ *   - tray icons must match their expected sizes and the brand manifest ledger;
  *   - the staged layout is re-checked against layout.mjs and swapped into place
  *     atomically only after every gate passes.
  *
@@ -41,10 +42,9 @@ import { fileURLToPath } from 'node:url';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
-import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
-const TRAY_ICON_SOURCE = 'sizes/app-icon-256.png';
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_LOCK = join('services', 'forge-desktop', 'runtime-lock.json');
 const DSH_PACKAGE_NAME = '@deepseek-ai/dsh';
@@ -720,6 +720,17 @@ export function unpackPnpm(bytes, destination) {
   return entries.length;
 }
 
+function stageTrayIcon(brand, byPath, size, destination) {
+  const source = `sizes/app-icon-${size}.png`;
+  const { bytes, entry } = verifyAsset(brand, byPath, source);
+  const { width, height } = pngSize(bytes, source);
+  if (width !== size || height !== size) {
+    fail('BRAND_TRAY_SIZE_MISMATCH', `${source}: expected ${size}x${size}, got ${width}x${height}`);
+  }
+  writeFileSync(destination, bytes);
+  return { source, bytes: entry.bytes, sha256: entry.sha256 };
+}
+
 export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
   const resolvedTarget = target ?? defaultStagingTarget();
   const outputDir = resolve(output);
@@ -754,9 +765,14 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     });
 
     const { byPath } = readManifest(brand);
-    const { bytes: trayBytes } = verifyAsset(brand, byPath, TRAY_ICON_SOURCE);
-    mkdirSync(join(resources, ...TRAY_ICON_PARTS.slice(0, -1)), { recursive: true });
-    writeFileSync(join(resources, ...TRAY_ICON_PARTS), trayBytes);
+    const trayPath = join(resources, ...TRAY_ICON_PARTS);
+    mkdirSync(dirname(trayPath), { recursive: true });
+    const macTray = PREBUILD_RULES[resolvedTarget]?.os === 'darwin';
+    const tray = stageTrayIcon(brand, byPath, macTray ? 16 : 256, trayPath);
+    if (macTray) {
+      // Electron finds the adjacent @2x representation and keeps the tray image at 16 pt.
+      tray.retina = stageTrayIcon(brand, byPath, 32, join(resources, ...TRAY_ICON_2X_PARTS));
+    }
 
     // The shell's own setup page travels beside the tray icon: local, link-free,
     // carrying no enterprise values — the state arrives via the query string.
@@ -800,7 +816,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         digest: closure.digest,
         topPackages: closure.topPackages,
       },
-      tray: { source: TRAY_ICON_SOURCE, bytes: trayBytes.length, sha256: sha256Hex(trayBytes) },
+      tray,
       statusPage: { source: STATUS_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...STATUS_PAGE_PARTS)).length },
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
