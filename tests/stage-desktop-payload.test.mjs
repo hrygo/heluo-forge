@@ -677,6 +677,11 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       const block = jobBlock(text, job.id);
       assert.notEqual(block, '', `missing job ${job.id}`);
       assert.match(block, new RegExp(`^\\s*runs-on:[ \\t]*${job.runner}[ \\t]*$`, 'mu'), `${job.id} runner`);
+      const employeeStages = commands(block, 'stage-release-employee-package');
+      assert.equal(employeeStages.length, 1, job.id);
+      assert.match(block, /EMPLOYEE_SHA256: \$\{\{ needs\.employee\.outputs\.archive_sha256 \}\}/u);
+      assert.ok(employeeStages[0].includes('--sha256 "$EMPLOYEE_SHA256"'), job.id);
+      assert.doesNotMatch(block, /secrets\.HELUO_|build-employee-package\.mjs/u);
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
       assert.match(jobStagings[0], new RegExp(`--target ${job.target}\\b`, 'u'), `${job.id} payload target`);
@@ -719,11 +724,20 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       assert.match(block, job.artifactPattern, `${job.id} artifact glob`);
       const uploads = commands(block, 'upload-draft-release');
       assert.equal(uploads.length, 1, `${job.id} must attach its artifact to the draft release`);
+      assert.ok(uploads[0].includes('--expect-release-id "$RELEASE_ID"'), job.id);
+      assert.ok(uploads[0].includes('--expect-source-asset-id "$SOURCE_ASSET_ID"'), job.id);
+      assert.ok(uploads[0].includes('--expect-source-asset-name heluo-forge-employee-assets.zip'), job.id);
     }
   };
 
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
+  assert.equal(commands(workflow, 'build-employee-package').length, 1);
+  assert.equal(commands(jobBlock(workflow, 'plugin'), 'extract-plugin-assets').filter((command) => command.includes('--sha256 "$EMPLOYEE_SHA256"')).length, 1);
+  const fromDesktop = workflow.indexOf('  desktop-mac:');
+  const missingDesktopDigest = workflow.slice(0, fromDesktop) + workflow.slice(fromDesktop).replace('--sha256 "$EMPLOYEE_SHA256"', '--sha256 "$UNVERIFIED"');
+  assert.throws(() => checkDesktopJobs(missingDesktopDigest), { name: 'AssertionError' });
+
   const stagings = commands(workflow, 'stage-desktop-payload');
   assert.equal(stagings.length, 4, 'one desktop job per platform');
   assert.equal(/ditto -c -k/u.test(workflow), false, 'mac job no longer repacks .app with ditto zip');
@@ -752,10 +766,9 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
     .replace('--target linux \\\n            --arch arm64', '--target linux \\\n            --arch x64')
     .replace('--target linux \\\n            --arch __TMP_ARCH__', '--target linux \\\n            --arch arm64');
   assert.throws(() => checkDesktopJobs(swappedArch), /desktop-linux-x64 installer arch/u);
-  const missingUpload = workflow.replace(
-    '      - name: Attach the deb installer to the draft Release\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          node scripts/upload-draft-release.mjs \\\n            --tag "$GITHUB_REF_NAME" \\\n            --directory "$RUNNER_TEMP/upload" \\\n            --repo "$GITHUB_REPOSITORY"',
-    '      - name: Attach skipped',
-  );
+  const linuxJob = jobBlock(workflow, 'desktop-linux-x64');
+  const linuxUpload = commands(linuxJob, 'upload-draft-release')[0];
+  const missingUpload = workflow.replace(linuxJob, linuxJob.replace(linuxUpload, ''));
   assert.throws(() => checkDesktopJobs(missingUpload), /desktop-linux-x64 must attach its artifact/u);
   const wrongRunner = workflow.replace('  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04\n', '  desktop-linux-x64:\n    name: desktop installer (linux-x64, deb)\n    needs: employee\n    runs-on: ubuntu-24.04-arm\n');
   assert.throws(() => checkDesktopJobs(wrongRunner), /desktop-linux-x64 runner/u);

@@ -3,7 +3,7 @@
  * Write per-artifact credential-status receipts for one desktop lane's upload
  * directory (CORP-DSH-PLAN-026 §4.0).
  *
- * Each desktop lane rebuilds an embedded employee package before packaging its
+ * Each desktop lane stages the verified employee package before packaging its
  * installer(s). Binding `clientSecretEmbedded` to each final installer's
  * SHA-256 and byte length lets the downstream site builder verify every
  * installer independently, rather than trusting the separate employee lane.

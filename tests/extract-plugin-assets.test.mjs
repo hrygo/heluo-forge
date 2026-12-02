@@ -28,10 +28,12 @@ import {
   sourceAssetOf,
 } from '../scripts/extract-plugin-assets.mjs';
 import { EMPLOYEE_MANIFEST_FILE } from '../scripts/build-employee-package.mjs';
+import { runCli as runStageCli } from '../scripts/stage-release-employee-package.mjs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { sha256, zipDirectory } from '../scripts/lib/release-support.mjs';
+import { writeZip } from './fixtures/zip-writer.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
 // source archive is scanned without the test-line exemption.
@@ -152,9 +154,109 @@ async function extract(overrides = {}) {
   return extractPluginAssets({ tag: TAG, repo: REPO, token: TOKEN, apiBase: API, sourceAsset: EMPLOYEE_ZIP, ...overrides });
 }
 
+function stage(output, archive, { expectedDigest = sha256(archive), github = fakeGitHub({ releases: [draftWith(archive)] }), stdout = { write() {} } } = {}) {
+  return runStageCli({
+    argv: ['--tag', TAG, '--repo', REPO, '--sha256', expectedDigest, '--output', output],
+    env: { GH_TOKEN: TOKEN },
+    apiBase: API,
+    fetchImpl: github.fetchImpl,
+    stdout,
+  });
+}
+
+test('desktop staging reads the exact current employee asset and expands it beneath the output path', async (t) => {
+  const { bytes } = employeePackage(t);
+  const output = join(directory(t), 'employee', 'heluo-forge-employee-assets');
+  const otherAsset = { id: 1, name: 'desktop.zip', size: 2, url: `${API}/repos/${REPO}/releases/assets/1`, bytes: Buffer.from('no') };
+  const github = fakeGitHub({ releases: [draftWith(bytes, { extraAssets: [otherAsset] })] });
+  const lines = [];
+
+  const expected = { releaseId: 7, sourceAssetId: 42 };
+  assert.deepEqual(await stage(output, bytes, { github, stdout: { write: (value) => lines.push(value) } }), expected);
+  assert.deepEqual(lines, [`${JSON.stringify(expected)}\n`]);
+  assert.deepEqual(readdirSync(output).sort(), [EMPLOYEE_MANIFEST_FILE, 'enterprise-plugin']);
+  assert.deepEqual(readFileSync(join(output, 'enterprise-plugin', ENTERPRISE_TARBALL)), ENTERPRISE_BYTES);
+  assert.equal(github.calls.some((call) => call.path.endsWith('/assets/1')), false);
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(output).mode & 0o777, 0o700);
+    assert.equal(statSync(join(output, EMPLOYEE_MANIFEST_FILE)).mode & 0o777, 0o600);
+  }
+});
+
+test('a replacement employee archive must match the expected SHA-256 before staging or extracting plugins', async (t) => {
+  const { bytes } = employeePackage(t);
+  const output = join(directory(t), 'staged');
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const sha = sha256(Buffer.from('the employee package from this run'));
+  await rejects(stage(output, bytes, { expectedDigest: sha, github }), 'ASSET_DIGEST_MISMATCH');
+  await rejects(extract({ output, expectedSha256: sha, fetchImpl: github.fetchImpl }), 'ASSET_DIGEST_MISMATCH');
+  assert.equal(existsSync(output), false);
+  const before = github.calls.length;
+  await rejects(stage(output, bytes, { expectedDigest: 'invalid', github }), 'BAD_ARGUMENT');
+  assert.equal(github.calls.length, before);
+});
+
+test('desktop staging refuses an additional root, directory aliases and nonportable file paths', async (t) => {
+  const root = EMPLOYEE_ZIP.slice(0, -4);
+  const manifest = { path: `${root}/${EMPLOYEE_MANIFEST_FILE}`, content: JSON.stringify({ schema: 'heluo-employee-package/1', tag: TAG }) };
+  const output = join(directory(t), 'staged');
+  const cases = [
+    ['elsewhere/outside.txt', 'PACKAGE_ROOT_INVALID'],
+    [`${root}/../outside.txt`, 'ARCHIVE_INVALID'],
+    [`${root}\\outside.txt`, 'ARCHIVE_INVALID'],
+    [`${root}/file.txt:alternate-stream`, 'ARCHIVE_PATH_INVALID'],
+    [`${root}/con.txt`, 'ARCHIVE_PATH_INVALID'],
+    [`${root}/file.txt.`, 'ARCHIVE_PATH_INVALID'],
+    [`${root}/employee-manifest.json/child`, 'ARCHIVE_PATH_INVALID'],
+    [`${root}/employee-manifest.JSON`, 'ARCHIVE_PATH_INVALID'],
+  ];
+  for (const [path, code] of cases) {
+    const archive = writeZip([manifest, { path, content: 'synthetic fixture value' }]);
+    await rejects(stage(output, archive), code, (message) => !message.includes(path));
+    assert.equal(existsSync(output), false, path);
+  }
+});
+
+test('the employee asset download stops when the stream exceeds the advertised size', async (t) => {
+  const archive = Buffer.from('short');
+  const output = join(directory(t), 'staged');
+  let ended = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(Buffer.from('longer than the advertised size'));
+    },
+    cancel() {
+      ended = true;
+    },
+  }, { highWaterMark: 0 });
+  const github = fakeGitHub({ releases: [draftWith(archive)], faults: { body: () => body } });
+  await rejects(stage(output, archive, { github }), 'ASSET_DOWNLOAD_MISMATCH');
+  assert.equal(ended, true);
+  assert.equal(existsSync(output), false);
+});
+
+test('desktop staging preserves an output that exists before or appears during the download', async (t) => {
+  const { bytes } = employeePackage(t);
+  const output = join(directory(t), 'staged');
+  const github = fakeGitHub({ releases: [draftWith(bytes)] });
+  const race = { fetchImpl: async (url, init) => {
+    if (!existsSync(output)) {
+      mkdirSync(output);
+      writeFileSync(join(output, 'original'), 'keep me');
+    }
+    return github.fetchImpl(url, init);
+  } };
+  await rejects(stage(output, bytes, { github: race }), 'OUTPUT_EXISTS');
+  assert.deepEqual(readdirSync(output), ['original']);
+  await rejects(stage(output, bytes, { github }), 'OUTPUT_EXISTS');
+  assert.equal(github.calls.length, 2);
+  assert.equal(readFileSync(join(output, 'original'), 'utf8'), 'keep me');
+});
+
 test('arguments demand a tag and an output, and never take the token from the command line', () => {
   assert.deepEqual(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP]).tag, TAG);
   assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP, '--json']).json, true);
+  assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--source-asset', EMPLOYEE_ZIP, '--sha256', 'a'.repeat(64)]).expectedSha256, 'a'.repeat(64));
   assert.throws(() => parseArguments(['--output', 'out', '--source-asset', EMPLOYEE_ZIP]), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG, '--source-asset', EMPLOYEE_ZIP]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--source-asset is required/u.test(error.message));

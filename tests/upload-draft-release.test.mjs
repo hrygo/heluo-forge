@@ -25,6 +25,9 @@ const SCRIPT = fileURLToPath(new URL('../scripts/upload-draft-release.mjs', impo
 const API = 'https://api.github.test';
 const UPLOADS = 'https://uploads.github.test';
 const uploadUrlOf = (id) => `${UPLOADS}/repos/${REPO}/releases/${id}/assets{?name,label}`;
+const EMPLOYEE_ZIP = 'heluo-forge-employee-assets.zip';
+const SITE_ZIP = `heluo-forge-site-${TAG}.zip`;
+const SITE_RECEIPT = `heluo-forge-site-${TAG}.receipt.json`;
 
 function directory(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'forge-upload-test-'));
@@ -143,6 +146,128 @@ function fakeGitHub({ releases = [], tags = [TAG], faults = {} } = {}) {
 const run = (github, dir, extra = {}) =>
   uploadDraftRelease({ tag: TAG, directory: dir, token: TOKEN, repo: REPO, fetchImpl: github.fetchImpl, apiBase: github.api, ...extra });
 const writes = (github) => github.calls.filter((call) => call.method !== 'GET');
+
+function rebuildDraft() {
+  return {
+    id: 7,
+    tag_name: TAG,
+    draft: true,
+    upload_url: uploadUrlOf(7),
+    assets: [
+      { id: 42, name: EMPLOYEE_ZIP, size: 9 },
+      { id: 51, name: SITE_ZIP, size: 30 },
+      { id: 52, name: SITE_RECEIPT, size: 10 },
+      { id: 53, name: 'heluo-forge-site-v1.2.4.zip', size: 30 },
+      { id: 54, name: `${SITE_ZIP}.bak`, size: 30 },
+      { id: 55, name: 'heluo-forge-engineering-1.2.3.tgz', size: 9 },
+    ],
+  };
+}
+
+test('employee rebuilds remove only the prior site pair for the same tag after the new ZIP is verified', async (t) => {
+  const dir = directory(t, { [EMPLOYEE_ZIP]: 'new employee archive' });
+  const github = fakeGitHub({ releases: [rebuildDraft()] });
+  const otherTag = { ...rebuildDraft(), id: 8, tag_name: 'v1.2.4', assets: [{ id: 80, name: SITE_ZIP, size: 30 }] };
+  github.state.releases.push(otherTag);
+
+  const result = await run(github, dir, { pruneSitePackage: true });
+  assert.deepEqual(result.assets, [{ name: EMPLOYEE_ZIP, bytes: 20 }]);
+  assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [
+    'heluo-forge-site-v1.2.4.zip', `${SITE_ZIP}.bak`, 'heluo-forge-engineering-1.2.3.tgz', EMPLOYEE_ZIP,
+  ]);
+  assert.deepEqual(otherTag.assets.map((asset) => asset.id), [80]);
+  assert.equal(parseArguments(['--tag', TAG, '--directory', dir, '--prune-site-package']).pruneSitePackage, true);
+  const uploadedAt = github.calls.findIndex((call) => call.method === 'POST');
+  const prunedAt = github.calls.findIndex((call) => call.method === 'DELETE' && /\/assets\/5[12]$/u.test(call.path));
+  assert.ok(github.calls.slice(uploadedAt + 1, prunedAt).some((call) => call.method === 'GET' && call.path.endsWith('/releases/7')));
+
+  // A draft with no site pair is also a normal starting point on a later rebuild.
+  await run(github, dir, { pruneSitePackage: true });
+  assert.equal(github.of('DELETE', /\/assets\/5[12]$/u).length, 2);
+  const uninvolved = fakeGitHub({ releases: [rebuildDraft()] });
+  await run(uninvolved, dir);
+  assert.equal(uninvolved.of('DELETE', /\/assets\/5[12]$/u).length, 0);
+});
+
+test('site pruning is available only for an employee ZIP uploaded alone', async (t) => {
+  const github = fakeGitHub({ releases: [rebuildDraft()] });
+  const wrong = directory(t, { 'installer.zip': 'bytes' });
+  const extra = directory(t, { [EMPLOYEE_ZIP]: 'bytes', 'installer.zip': 'bytes' });
+  const employee = directory(t, { [EMPLOYEE_ZIP]: 'bytes' });
+  await rejects(run(github, wrong, { pruneSitePackage: true }), 'BAD_ARGUMENT');
+  await rejects(run(github, extra, { pruneSitePackage: true }), 'BAD_ARGUMENT');
+  await rejects(run(github, employee, { pruneSitePackage: true, pruneTarballs: true }), 'BAD_ARGUMENT');
+  assert.deepEqual(github.calls, []);
+});
+
+test('failed or unverified employee uploads preserve the prior site pair', async (t) => {
+  const dir = directory(t, { [EMPLOYEE_ZIP]: 'new employee archive' });
+  for (const [faults, code] of [[{ upload: 502 }, 'ASSET_UPLOAD_FAILED'], [{ resize: -1 }, 'ASSET_MISMATCH']]) {
+    const github = fakeGitHub({ releases: [rebuildDraft()], faults });
+    await rejects(run(github, dir, { pruneSitePackage: true }), code);
+    assert.deepEqual(github.state.releases[0].assets.filter((asset) => [SITE_ZIP, SITE_RECEIPT].includes(asset.name)).map((asset) => asset.id), [51, 52]);
+  }
+
+  // A readback that matches only name and size is insufficient without the upload response ID.
+  const github = fakeGitHub({ releases: [rebuildDraft()] });
+  const fetchImpl = async (url, init) => {
+    const response = await github.fetchImpl(url, init);
+    if (init.method === 'POST' && response.status === 201) {
+      const { id, ...metadata } = await response.json();
+      return Response.json(metadata, { status: 201 });
+    }
+    return response;
+  };
+  await rejects(run(github, dir, { fetchImpl, pruneSitePackage: true }), 'ASSET_MISMATCH');
+  assert.equal(github.of('DELETE', /\/assets\/5[12]$/u).length, 0);
+});
+
+test('site pruning stops when the draft, employee ZIP or prior site assets change', async (t) => {
+  const dir = directory(t, { [EMPLOYEE_ZIP]: 'new employee archive' });
+  const scenarios = [
+    [(draft) => { draft.draft = false; }, 'RELEASE_PUBLISHED'],
+    [(draft) => { draft.tag_name = 'v1.2.4'; }, 'RELEASE_MISMATCH'],
+    [(draft) => { draft.assets.find((asset) => asset.name === EMPLOYEE_ZIP).id = 901; }, 'ASSET_MISMATCH'],
+    [(draft) => { draft.assets.find((asset) => asset.name === SITE_RECEIPT).id = 902; }, 'ASSET_PRUNE_FAILED'],
+    [(draft) => { draft.assets.find((asset) => asset.name === SITE_RECEIPT).name = 'renamed.json'; }, 'ASSET_PRUNE_FAILED'],
+  ];
+  for (const [change, code] of scenarios) {
+    const github = fakeGitHub({ releases: [rebuildDraft()] });
+    const fetchImpl = async (url, init) => {
+      const response = await github.fetchImpl(url, init);
+      if (init.method === 'POST' && response.status === 201) change(github.state.releases[0]);
+      return response;
+    };
+    await rejects(run(github, dir, { fetchImpl, pruneSitePackage: true }), code);
+    assert.equal(github.of('DELETE', /\/assets\/(?:51|52|902)$/u).length, 0);
+  }
+});
+
+test('each site deletion rechecks the draft and a partial prune is reported', async (t) => {
+  const dir = directory(t, { [EMPLOYEE_ZIP]: 'new employee archive' });
+  for (const publish of [false, true]) {
+    const github = fakeGitHub({ releases: [rebuildDraft()] });
+    const fetchImpl = async (url, init) => {
+      if (init.method === 'DELETE' && url.endsWith('/assets/52') && !publish) return new Response(null, { status: 503 });
+      const response = await github.fetchImpl(url, init);
+      if (init.method === 'DELETE' && url.endsWith('/assets/51') && publish) github.state.releases[0].draft = false;
+      return response;
+    };
+    await rejects(run(github, dir, { fetchImpl, pruneSitePackage: true }), publish ? 'RELEASE_PUBLISHED' : 'ASSET_PRUNE_FAILED');
+    assert.deepEqual(github.state.releases[0].assets.filter((asset) => [SITE_ZIP, SITE_RECEIPT].includes(asset.name)).map((asset) => asset.id), [52]);
+    assert.equal(github.of('DELETE', /\/assets\/52$/u).length, 0, 'the receipt must stay attached');
+  }
+});
+
+test('a site pair still present in the final readback fails the rebuild', async (t) => {
+  const github = fakeGitHub({ releases: [rebuildDraft()] });
+  const dir = directory(t, { [EMPLOYEE_ZIP]: 'new employee archive' });
+  const fetchImpl = (url, init) => init.method === 'DELETE' && url.endsWith('/assets/52')
+    ? new Response(null, { status: 204 })
+    : github.fetchImpl(url, init);
+  await rejects(run(github, dir, { fetchImpl, pruneSitePackage: true }), 'ASSET_PRUNE_FAILED', /still attached/u);
+  assert.equal(github.state.releases[0].assets.some((asset) => asset.id === 52), true);
+});
 
 test('a new draft is created for an existing tag and every file is attached and read back', async (t) => {
   const github = fakeGitHub();

@@ -16,10 +16,10 @@ name: release-bundle
 #   - triggers: a pushed v* tag, or a manual dispatch on one, and nothing else;
 #   - permissions: the single top-level entry `contents: write`, which creating
 #     the draft and uploading assets need;
-#   - checkout keeps no credential (`persist-credentials: false`), so the token
-#     reaches exactly one step, the upload, through GH_TOKEN;
-#   - enterprise configuration reaches exactly one step, the build, as
-#     environment variables mapped from secrets of the configuration list.
+#   - checkout keeps no credential; GH_TOKEN goes to the steps that read the
+#     draft or attach its assets;
+#   - the employee build alone receives enterprise configuration in its
+#     environment. Downstream jobs read the authenticated draft's assets.
 #
 # The configuration lives in Environment secrets of the `release-bundle`
 # environment rather than in repository secrets: only a job that enters the
@@ -52,6 +52,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release-bundle
+    outputs:
+      archive_sha256: ${{ steps.build.outputs.archive_sha256 }}
+      site_eligibility: ${{ steps.build.outputs.site_eligibility }}
     steps:
       - name: Checkout the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,6 +88,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --json
       - name: Build the employee package
+        id: build
         env:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
@@ -122,7 +126,19 @@ jobs:
             --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
             --notes "$RUNNER_TEMP/release-notes.md" \
             --json \
-            "${options[@]}"
+            "${options[@]}" > "$RUNNER_TEMP/employee-package.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { archiveSha256, clientSecretEmbedded } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            if (!/^[a-f0-9]{64}$/u.test(archiveSha256 ?? "")) throw new Error("Invalid employee archive digest");
+            if (typeof clientSecretEmbedded !== "boolean") throw new Error("Invalid employee credential status");
+            // Raw booleans can match a masked configuration Secret.
+            const siteEligibility = clientSecretEmbedded ? "restricted-draft-only" : "download-site-eligible";
+            appendFileSync(process.env.GITHUB_OUTPUT, "archive_sha256=" + archiveSha256 + "\nsite_eligibility=" + siteEligibility + "\n");
+            if (clientSecretEmbedded) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. This run attaches artifacts to the draft only and skips the download site.\n");
+            }
+          ' "$RUNNER_TEMP/employee-package.json"
           # Only the archive is an asset: the Release body comes from the notes file.
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" "$RUNNER_TEMP/upload/"
@@ -134,7 +150,8 @@ jobs:
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY" \
-            --notes "$RUNNER_TEMP/release-notes.md"
+            --notes "$RUNNER_TEMP/release-notes.md" \
+            --prune-site-package
 
   # The install unit gets an asset of its own: a terminal that only needs the
   # enterprise plugin must not download and unpack the whole employee package.
@@ -173,11 +190,13 @@ jobs:
         id: extract
         env:
           GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
           node scripts/extract-plugin-assets.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --source-asset heluo-forge-employee-assets.zip \
+            --sha256 "$EMPLOYEE_SHA256" \
             --output "$RUNNER_TEMP/upload" \
             --json > "$RUNNER_TEMP/plugin-assets.json"
           cat "$RUNNER_TEMP/plugin-assets.json"
@@ -204,11 +223,9 @@ jobs:
             --expect-source-asset-name heluo-forge-employee-assets.zip \
             --prune-tarballs
 
-  # The desktop lanes rebuild the employee package themselves: workflow
-  # artifacts are downloadable by any reader of a public repository, so the
-  # enterprise payload travels between jobs only inside the build directory.
-  # `needs` keeps the ubuntu lane first, so the draft Release and its notes
-  # exist before the desktop assets attach.
+  # Desktop installers embed the same employee archive attached by the employee
+  # job. Fetch it from the authenticated draft, never from workflow artifacts,
+  # and bind the upload to the draft and source asset used at staging time.
   desktop-mac:
     name: desktop installer (macos-arm64)
     needs: employee
@@ -249,43 +266,23 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Build the employee package for embedding
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
         env:
-          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
-          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
-          HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
-          HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
-          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
-          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
-          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
-          HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
-          if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
-            echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
-            exit 1
-          fi
-          options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
-          node scripts/build-employee-package.mjs \
+          node scripts/stage-release-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --config-from-env \
-            --license "$HELUO_PUBLIC_LICENSE" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
-            --json \
-            "${options[@]}"
+            --repo "$GITHUB_REPOSITORY" \
+            --sha256 "$EMPLOYEE_SHA256" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -321,11 +318,16 @@ jobs:
       - name: Attach the desktop bundle to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.employee-package.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.employee-package.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip
 
   desktop-windows:
     name: desktop installer (windows-x64)
@@ -371,44 +373,23 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Build the employee package for embedding
+      - name: Stage the draft employee package
+        id: employee-package
         shell: bash
         env:
-          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
-          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
-          HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
-          HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
-          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
-          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
-          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
-          HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
-          if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
-            echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
-            exit 1
-          fi
-          options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
-          node scripts/build-employee-package.mjs \
+          node scripts/stage-release-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --config-from-env \
-            --license "$HELUO_PUBLIC_LICENSE" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
-            --json \
-            "${options[@]}"
+            --repo "$GITHUB_REPOSITORY" \
+            --sha256 "$EMPLOYEE_SHA256" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         shell: bash
         run: |
@@ -468,11 +449,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.employee-package.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.employee-package.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip
 
   desktop-linux-x64:
     name: desktop installer (linux-x64, deb)
@@ -514,43 +500,23 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Build the employee package for embedding
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
         env:
-          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
-          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
-          HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
-          HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
-          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
-          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
-          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
-          HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
-          if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
-            echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
-            exit 1
-          fi
-          options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
-          node scripts/build-employee-package.mjs \
+          node scripts/stage-release-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --config-from-env \
-            --license "$HELUO_PUBLIC_LICENSE" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
-            --json \
-            "${options[@]}"
+            --repo "$GITHUB_REPOSITORY" \
+            --sha256 "$EMPLOYEE_SHA256" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -592,11 +558,16 @@ jobs:
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.employee-package.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.employee-package.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip
 
   desktop-linux-arm64:
     name: desktop installer (linux-arm64, deb)
@@ -639,43 +610,23 @@ jobs:
           echo "PNPM_TGZ=$(ls "$RUNNER_TEMP"/pnpm-*.tgz | head -1)" >> "$GITHUB_ENV"
           # Inside the app directory, ignored by git: electron-builder counts the paths it matches from there.
           echo "STAGED_DIR=$GITHUB_WORKSPACE/services/forge-desktop/.staged" >> "$GITHUB_ENV"
-      - name: Build the employee package for embedding
+      - name: Stage the draft employee package
+        id: employee-package
+        shell: bash
         env:
-          HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
-          WITH_ENGINEERING: ${{ vars.HELUO_WITH_ENGINEERING == 'true' }}
-          HELUO_IAM_AUTH_MODE: ${{ secrets.HELUO_IAM_AUTH_MODE }}
-          HELUO_IAM_ISSUER: ${{ secrets.HELUO_IAM_ISSUER }}
-          HELUO_IAM_DISCOVERY_URL: ${{ secrets.HELUO_IAM_DISCOVERY_URL }}
-          HELUO_IAM_REVOCATION_ENDPOINT: ${{ secrets.HELUO_IAM_REVOCATION_ENDPOINT }}
-          HELUO_IAM_CLIENT_ID: ${{ secrets.HELUO_IAM_CLIENT_ID }}
-          HELUO_IAM_SCOPES: ${{ secrets.HELUO_IAM_SCOPES }}
-          HELUO_IAM_CALLBACK_PORT: ${{ secrets.HELUO_IAM_CALLBACK_PORT }}
-          HELUO_IAM_CALLBACK_ADDRESS: ${{ secrets.HELUO_IAM_CALLBACK_ADDRESS }}
-          HELUO_IAM_MANAGED_MODELS_BASE_URL: ${{ secrets.HELUO_IAM_MANAGED_MODELS_BASE_URL }}
-          HELUO_IAM_DEFAULT_PROVIDER: ${{ secrets.HELUO_IAM_DEFAULT_PROVIDER }}
-          HELUO_IAM_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_IAM_ALLOW_INSECURE_HTTP }}
-          HELUO_IAM_CLIENT_AUTH_METHOD: ${{ secrets.HELUO_IAM_CLIENT_AUTH_METHOD }}
-          HELUO_IAM_CLIENT_SECRET_REF: ${{ secrets.HELUO_IAM_CLIENT_SECRET_REF }}
-          HELUO_IAM_CLIENT_SECRET: ${{ secrets.HELUO_IAM_CLIENT_SECRET }}
-          HELUO_DESKTOP_UPDATE_URL: ${{ secrets.HELUO_DESKTOP_UPDATE_URL }}
-          HELUO_DESKTOP_UPDATE_CHANNEL: ${{ secrets.HELUO_DESKTOP_UPDATE_CHANNEL }}
-          HELUO_DESKTOP_UPDATE_PUBLIC_KEY: ${{ secrets.HELUO_DESKTOP_UPDATE_PUBLIC_KEY }}
-          HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: ${{ secrets.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP }}
+          GH_TOKEN: ${{ github.token }}
+          EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
         run: |
-          if [[ -z "$HELUO_PUBLIC_LICENSE" ]]; then
-            echo 'HELUO_PUBLIC_LICENSE is not set; the build needs an explicit license decision.' >&2
-            exit 1
-          fi
-          options=()
-          if [[ "$WITH_ENGINEERING" == 'true' ]]; then options+=(--with-engineering); fi
-          node scripts/build-employee-package.mjs \
+          node scripts/stage-release-employee-package.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --config-from-env \
-            --license "$HELUO_PUBLIC_LICENSE" \
-            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" \
-            --notes "$RUNNER_TEMP/release-notes.md" \
-            --json \
-            "${options[@]}"
+            --repo "$GITHUB_REPOSITORY" \
+            --sha256 "$EMPLOYEE_SHA256" \
+            --output "$RUNNER_TEMP/employee/heluo-forge-employee-assets" > "$RUNNER_TEMP/employee-source.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId, sourceAssetId } = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, "release_id=" + releaseId + "\nsource_asset_id=" + sourceAssetId + "\n");
+          ' "$RUNNER_TEMP/employee-source.json"
       - name: Stage the desktop payload
         run: |
           node scripts/stage-desktop-payload.mjs \
@@ -717,11 +668,16 @@ jobs:
       - name: Attach the deb installer to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.employee-package.outputs.release_id }}
+          SOURCE_ASSET_ID: ${{ steps.employee-package.outputs.source_asset_id }}
         run: |
           node scripts/upload-draft-release.mjs \
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
-            --repo "$GITHUB_REPOSITORY"
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID" \
+            --expect-source-asset-id "$SOURCE_ASSET_ID" \
+            --expect-source-asset-name heluo-forge-employee-assets.zip
 
   # One archive whose root is the intranet download site: unzip it at the site
   # root and every path is where the updater and a browser look for it
@@ -733,6 +689,7 @@ jobs:
   site:
     name: download site package (ubuntu-x64)
     needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
+    if: ${{ needs.employee.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle

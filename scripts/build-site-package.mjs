@@ -435,7 +435,7 @@ export async function buildSitePackage(input) {
     if (source.lookup(windowsZip) !== undefined) roles.set('win-zip', windowsZip);
     const assets = new Map();
     for (const [role, fileName] of roles) assets.set(role, await take(fileName));
-    // Every desktop lane rebuilds an embedded employee package and attaches a receipt binding
+    // Every desktop lane stages the verified employee package and attaches a receipt binding
     // `clientSecretEmbedded` to each final installer's SHA-256 and byte length.
     for (const role of [...INSTALLER_ROLES.filter((item) => item !== 'blockmap'), ...(assets.has('win-zip') ? ['win-zip'] : [])]) {
       const asset = assets.get(role);

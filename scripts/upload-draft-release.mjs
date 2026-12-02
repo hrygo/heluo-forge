@@ -21,7 +21,7 @@
  *   GH_TOKEN=<token> node scripts/upload-draft-release.mjs --tag <v-semver> \
  *     --directory <dir> [--repo <owner/name>] [--name <title>] [--notes <file>] \
  *     [--expect-release-id <id>] [--expect-source-asset-id <id>] \
- *     [--expect-source-asset-name <name>] [--prune-tarballs] [--json]
+ *     [--expect-source-asset-name <name>] [--prune-tarballs | --prune-site-package] [--json]
  *
  * `--expect-release-id` binds the upload to the draft the files were read from:
  * a draft deleted and recreated for the same tag between the two steps would
@@ -34,10 +34,14 @@
  * `--prune-tarballs` removes `.tgz` assets that this run did not upload: the
  * plugin assets are the only `.tgz` files a draft carries, and one dropped from
  * the build (an engineering extension switched off) must not linger.
+ * `--prune-site-package` is for an employee ZIP uploaded alone. A verified
+ * rebuild invalidates the old site ZIP and receipt for that same tag.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { EMPLOYEE_PACKAGE_ZIP, siteArchiveName, versionOfTag } from './lib/desktop-update-feed.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
@@ -86,6 +90,7 @@ export function parseArguments(argv) {
     expectSourceAssetId: undefined,
     expectSourceAssetName: undefined,
     pruneTarballs: false,
+    pruneSitePackage: false,
     json: false,
   };
   const valued = new Map([
@@ -113,6 +118,10 @@ export function parseArguments(argv) {
     }
     if (argument === '--prune-tarballs') {
       options.pruneTarballs = true;
+      continue;
+    }
+    if (argument === '--prune-site-package') {
+      options.pruneSitePackage = true;
       continue;
     }
     // Named by flag only: a value that follows an unknown flag (a token, say)
@@ -371,6 +380,37 @@ async function rollbackReason(github, ids, problem) {
     : `${problem} (assets ${remaining.join(', ')} could not be removed and are still attached)`;
 }
 
+function requireRebuildDraft(snapshot, releaseId, tag) {
+  if (!Number.isSafeInteger(releaseId) || releaseId < 1 || snapshot?.id !== releaseId || snapshot.tag_name !== tag) {
+    fail('RELEASE_MISMATCH', `the Release for ${tag} changed before its site assets could be pruned`);
+  }
+  if (snapshot.draft !== true) fail('RELEASE_PUBLISHED', `Release ${tag} was published during the employee rebuild`);
+}
+
+function requireRebuiltEmployee(snapshot, assets, ids) {
+  if (!Number.isSafeInteger(ids[0]) || ids[0] < 1) fail('ASSET_MISMATCH', 'the employee upload returned no valid asset ID');
+  const problems = attachedProblems(snapshot, assets, ids);
+  if (problems.length > 0) fail('ASSET_MISMATCH', `cannot prune the old site: ${problems.join('; ')}`);
+}
+
+function siteAssetsOf(snapshot, names) {
+  const assets = snapshot.assets.filter((asset) => names.includes(asset.name));
+  if (new Set(assets.map((asset) => asset.name)).size !== assets.length
+    || assets.some(({ id }) => !Number.isSafeInteger(id) || id < 1 || snapshot.assets.filter((asset) => asset.id === id).length !== 1)) {
+    fail('ASSET_PRUNE_FAILED', 'the prior site assets have ambiguous identities');
+  }
+  return assets;
+}
+
+function requireKnownSiteAssets(snapshot, names, priorAssets) {
+  const current = siteAssetsOf(snapshot, names);
+  if (current.some(({ id, name }) => !priorAssets.some((asset) => asset.id === id && asset.name === name))
+    || snapshot.assets.some(({ id, name }) => priorAssets.some((asset) => asset.id === id && asset.name !== name))) {
+    fail('ASSET_PRUNE_FAILED', 'the site ZIP or receipt changed during the employee rebuild');
+  }
+  return current;
+}
+
 export async function uploadDraftRelease(input) {
   if (typeof input.tag !== 'string' || !TAG.test(input.tag)) {
     fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
@@ -383,6 +423,15 @@ export async function uploadDraftRelease(input) {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; the upload needs a token with contents: write');
   }
   const assets = listAssets(input.directory);
+  let siteNames;
+  if (input.pruneSitePackage === true) {
+    if (assets.length !== 1 || assets[0].name !== EMPLOYEE_PACKAGE_ZIP || input.pruneTarballs === true) {
+      fail('BAD_ARGUMENT', '--prune-site-package requires the employee ZIP alone and cannot be combined with --prune-tarballs');
+    }
+    if (versionOfTag(input.tag) === null) fail('TAG_INVALID', 'site pruning requires a canonical release tag');
+    const archive = siteArchiveName(input.tag);
+    siteNames = [archive, archive.replace(/\.zip$/u, '.receipt.json')];
+  }
   const github = githubClient({
     token: input.token,
     fetchImpl: input.fetchImpl ?? globalThis.fetch,
@@ -423,6 +472,11 @@ export async function uploadDraftRelease(input) {
   }
   if (release.draft !== true) {
     fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; this uploader only replaces the assets of a draft`);
+  }
+  let priorSiteAssets;
+  if (siteNames !== undefined) {
+    requireRebuildDraft(release, release.id, input.tag);
+    priorSiteAssets = siteAssetsOf(release, siteNames);
   }
 
   const attachedIds = [];
@@ -488,6 +542,19 @@ export async function uploadDraftRelease(input) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${prelimit.join('\n- ')}${note}`);
   }
 
+  if (siteNames !== undefined) {
+    let snapshot = afterUpload;
+    for (const name of siteNames) {
+      snapshot ??= await github.getRelease(release.id);
+      requireRebuildDraft(snapshot, release.id, input.tag);
+      requireRebuiltEmployee(snapshot, assets, attachedIds);
+      const item = requireKnownSiteAssets(snapshot, siteNames, priorSiteAssets).find((asset) => asset.name === name);
+      if (item === undefined) continue;
+      if (!(await github.deleteAsset(item.id))) fail('ASSET_PRUNE_FAILED', `removing the stale site asset ${name}`);
+      snapshot = undefined;
+    }
+  }
+
   if (input.pruneTarballs === true) {
     // A stale tarball is one this job owns by name and the current package no
     // longer carries; anything else on the draft stays. Runs only after every
@@ -530,6 +597,12 @@ export async function uploadDraftRelease(input) {
   if (problems.length > 0) {
     fail('ASSET_MISMATCH', `Release assets do not match the uploaded files:\n- ${problems.join('\n- ')}`);
   }
+  if (siteNames !== undefined) {
+    requireRebuildDraft(after, release.id, input.tag);
+    if (requireKnownSiteAssets(after, siteNames, priorSiteAssets).length > 0) {
+      fail('ASSET_PRUNE_FAILED', 'the prior site ZIP or receipt is still attached');
+    }
+  }
 
   return {
     tag: input.tag,
@@ -549,6 +622,7 @@ async function main() {
     expectSourceAssetId: options.expectSourceAssetId,
     expectSourceAssetName: options.expectSourceAssetName,
     pruneTarballs: options.pruneTarballs,
+    pruneSitePackage: options.pruneSitePackage,
     repo: options.repo ?? process.env.GITHUB_REPOSITORY,
     name: options.name,
     notes: options.notes === undefined ? '' : readFileSync(resolve(options.notes), 'utf8'),
