@@ -547,10 +547,10 @@ test('内网 http 更新源要有桌面更新自己的显式开关，并把这�
   );
   // 键在统一构建配置清单内：工作流才能以 Secret 映射它。
   assert.equal(isReleaseSecret('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), true);
-  // 工作流的五个员工包构建步骤（员工包本身与四个桌面 lane 的内嵌重建）都映射了它，否则内嵌的更新配置会缺这一项。
+  // 统一构建只在员工包作业注入配置，桌面作业复用该包。
   const workflow = readFileSync(join(TOOL_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   const mapped = workflow.match(/^\s+HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: \$\{\{ secrets\.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP \}\}$/gmu) ?? [];
-  assert.equal(mapped.length, 5, 'each lane that builds the employee package maps the switch');
+  assert.equal(mapped.length, 1, 'only the employee build maps the switch');
   assert.equal(workflow.match(/^(\s+)HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP:/mu)[1], '          ', 'mapped as an environment entry of the build step');
 });
 

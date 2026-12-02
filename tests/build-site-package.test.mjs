@@ -605,6 +605,10 @@ function siteJobProblems(workflow) {
 test('流水线契约：Windows 任务上传 .blockmap；site 任务等六个 lane、按 Release id 绑定上传、不读配置 Secret（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
+  const condition = /if: \$\{\{ needs\.employee\.outputs\.client_secret_embedded == 'false' \}\}/u;
+  const site = workflow.slice(workflow.indexOf('\n  site:\n'));
+  assert.match(site, condition);
+  assert.doesNotMatch(site.replace("== 'false'", "!= 'true'"), condition);
 
   const dropLast = (text, needle) => {
     const at = text.lastIndexOf(needle);

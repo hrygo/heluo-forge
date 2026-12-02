@@ -40,9 +40,9 @@
  * 用法：
  *   GH_TOKEN=<token> node scripts/extract-plugin-assets.mjs --tag <v-semver> \
  *     --source-asset <asset-name> --output <dir> \
- *     [--repo <owner/name>] [--json]
+ *     [--repo <owner/name>] [--sha256 <build archive SHA-256>] [--json]
  */
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -79,12 +79,13 @@ const fail = (code, message, details) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, output: undefined, repo: undefined, sourceAsset: undefined, json: false };
+  const options = { tag: undefined, output: undefined, repo: undefined, sourceAsset: undefined, expectedSha256: undefined, json: false };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--repo', 'repo'],
     ['--source-asset', 'sourceAsset'],
+    ['--sha256', 'expectedSha256'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -178,14 +179,19 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
       // The body of a failed download is not read: only the status is safe.
       fail('ASSET_DOWNLOAD_FAILED', `the employee package download answered HTTP ${response.status}`);
     }
-    let bytes;
+    const bytes = Buffer.alloc(expectedBytes);
+    let received = 0;
     try {
-      bytes = Buffer.from(await response.arrayBuffer());
+      for await (const chunk of response.body) {
+        received += chunk.byteLength;
+        if (received > expectedBytes) break;
+        bytes.set(chunk, received - chunk.byteLength);
+      }
     } catch (error) {
       fail('ASSET_DOWNLOAD_FAILED', `the employee package download was interrupted (${failureClass(error)})`);
     }
-    if (bytes.length !== expectedBytes) {
-      fail('ASSET_DOWNLOAD_MISMATCH', `the Release reports ${expectedBytes} bytes for the employee package, the download returned ${bytes.length}`);
+    if (received !== expectedBytes) {
+      fail('ASSET_DOWNLOAD_MISMATCH', `the Release reports ${expectedBytes} bytes for the employee package, the download returned ${received} bytes before stopping`);
     }
     return bytes;
   }
@@ -259,8 +265,8 @@ export function declaredPluginTarballs(manifest) {
  * these assets. Checked before any request and created only when everything
  * verified, so a failed run leaves no directory behind.
  */
-function checkOutput(output) {
-  if (!existsSync(output)) return;
+export function checkOutput(output) {
+  if (lstatSync(output, { throwIfNoEntry: false }) === undefined) return;
   fail('OUTPUT_EXISTS', 'the output path already exists; use a directory of its own');
 }
 
@@ -296,25 +302,26 @@ export function commitStagedAssets(output, staging, names) {
 }
 
 /**
- * Publish the plugin tarballs of the draft's employee package into `output`.
+ * Read the named employee package from the approved draft. Callers that
+ * consume a package built by the current run also supply its SHA-256.
  *
- * @param {{tag: string, output: string, token: string, repo: string, sourceAsset: string,
- *   fetchImpl?: typeof fetch, apiBase?: string}} input
+ * @param {{tag: string, token: string, repo: string, sourceAsset: string,
+ *   expectedSha256?: string, fetchImpl?: typeof fetch, apiBase?: string}} input
  *   `fetchImpl` and `apiBase` are injection points for tests.
  */
-export async function extractPluginAssets(input) {
+export async function downloadDraftEmployeePackage(input) {
   if (typeof input.tag !== 'string' || !TAG.test(input.tag)) {
     fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
   }
   if (typeof input.repo !== 'string' || !REPOSITORY.test(input.repo)) {
     fail('BAD_ARGUMENT', 'repo must be given as owner/name (--repo or GITHUB_REPOSITORY)');
   }
-  // Both checks precede every request: nothing is sent for an unusable input.
   if (typeof input.token !== 'string' || input.token.trim() === '') {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; reading the draft needs a token that can see it');
   }
-  const output = resolve(input.output);
-  checkOutput(output);
+  if (input.expectedSha256 !== undefined && (typeof input.expectedSha256 !== 'string' || !SHA256.test(input.expectedSha256))) {
+    fail('BAD_ARGUMENT', '--sha256 must be a lowercase SHA-256 digest');
+  }
 
   const github = githubClient({
     token: input.token,
@@ -327,19 +334,32 @@ export async function extractPluginAssets(input) {
     fail('RELEASE_MISSING', `tag ${input.tag} has no Release; the employee job creates the draft, this step never does`);
   }
   if (release.draft !== true) {
-    fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; plugin assets are only published to a draft`);
+    fail('RELEASE_PUBLISHED', `Release ${input.tag} is already published; the employee package must come from a draft`);
   }
   const source = sourceAssetOf(release, input.sourceAsset);
   const archive = await github.downloadAsset(source.url, source.size);
+  if (input.expectedSha256 !== undefined && sha256(archive) !== input.expectedSha256) {
+    fail('ASSET_DIGEST_MISMATCH', 'the downloaded employee package does not match the current build SHA-256');
+  }
+  return { release, source, archive };
+}
 
-  let entries;
+export function readEmployeeZip(archive) {
   try {
-    entries = readZipEntries(archive, { withContent: true });
+    return readZipEntries(archive, { withContent: true });
   } catch (error) {
     // A truncated or tampered download must not surface as a library error
     // code: callers key on this tool's codes.
     fail('ARCHIVE_INVALID', `the employee package is not a readable zip (${error?.code ?? error?.name ?? 'UNKNOWN'})`);
   }
+}
+
+/** Publish the plugin tarballs of the draft's employee package into `output`. */
+export async function extractPluginAssets(input) {
+  const output = resolve(input.output);
+  checkOutput(output);
+  const { release, source, archive } = await downloadDraftEmployeePackage(input);
+  const entries = readEmployeeZip(archive);
   // The archive holds one directory named after the package; the manifest and
   // every declared path are relative to that directory, not to the archive.
   const manifests = entries.filter((entry) => entry.path.split('/').length === 2 && entry.path.endsWith(`/${EMPLOYEE_MANIFEST_FILE}`));
@@ -433,6 +453,7 @@ export async function runCli(io = {}) {
     tag: options.tag,
     output: options.output,
     sourceAsset: options.sourceAsset,
+    expectedSha256: options.expectedSha256,
     repo: options.repo ?? env.GITHUB_REPOSITORY,
     // The only place the token is read. It is passed in memory and never logged.
     token: env.GH_TOKEN,
