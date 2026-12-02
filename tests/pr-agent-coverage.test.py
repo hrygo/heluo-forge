@@ -148,8 +148,8 @@ class StubReviewer:
 class SelectedReview(unittest.TestCase):
     def run_review(self, finish="stop", sent=RENDERED, replace_result=False, second_attempt=False,
                    action_failed=False, missing_observer_state=False, context=None, include_context=True,
-                   chunk_count=1, source=None, extra_context="", schema_valid=True):
-        reviewer = StubReviewer(finish, sent)
+                   chunk_count=1, source=None, extra_context="", schema_valid=True, reviewer=None):
+        reviewer = (reviewer or StubReviewer)(finish, sent)
         reviewer.schema_valid = schema_valid
         reviewer.review_chunk_count = chunk_count
         if source is not None:
@@ -199,6 +199,17 @@ class SelectedReview(unittest.TestCase):
                        "left": digest("2\told\n"), "right": digest("2\t河洛  \n")}],
         })
         self.assertNotIn("unchanged", proof)
+
+    def test_target_branch_advance_is_outside_the_guard_and_binds_the_capture(self):
+        expected = {"provider": "github", "repo": "corp/example", "number": 42, "head": "a" * 40,
+                    "base": "b" * 40, "baseRef": "main"}
+        observed = {**expected, "base": "c" * 40}
+        fields = ("provider", "repo", "number", "head", "baseRef")
+        self.assertEqual(coverage["revision_mismatch"](expected, observed, fields=fields), [])
+        self.assertEqual(coverage["bound_revision"](observed, "b" * 40),
+                         {**observed, "base": "b" * 40, "mergeBase": "c" * 40})
+        self.assertEqual(coverage["bound_revision"](observed, None), observed)
+        self.assertEqual(coverage["bound_revision"](observed, "c" * 40), observed)
 
     def test_multichunk_ordinary_review_exposes_bound_diagnostic_only(self):
         proof = json.loads(self.run_review(chunk_count=2, second_attempt=True))
@@ -610,6 +621,35 @@ class PinnedReviewRenderer(unittest.TestCase):
                 with patch.object(pr_reviewer.PRReviewer, "__init__", init):
                     coverage["run_with_review_context"](check_prompt, pr_reviewer, context,
                                                         FilePatchInfo, EDIT_TYPE, pr_processing)
+
+
+class ReviewerRevisionGuard(unittest.TestCase):
+    expected = {"provider": "github", "repo": "corp/example", "number": 42, "head": "a" * 40,
+                "base": "b" * 40, "baseRef": "main"}
+
+    def test_mismatch_names_only_the_differing_conditions(self):
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected)), [])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, {**self.expected, "base": "c" * 40}), ["base"])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected), incremental=True),
+                         ["incremental"])
+        self.assertEqual(coverage["revision_mismatch"](self.expected, dict(self.expected), answer=True), ["answer"])
+
+    def test_mismatch_record_binds_the_run_and_invocation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "review.json"
+            coverage["record_mismatch"](target, {"runId": "7", "runAttempt": "2", "invocation": "initial"}, ["head"])
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {
+                "version": 3, "runId": "7", "runAttempt": "2", "invocation": "initial",
+                "diagnostic": "revision_mismatch", "conditions": ["head"],
+            })
+            skipped = Path(temp) / "absent.json"
+            coverage["record_mismatch"](skipped, {"runId": "7", "runAttempt": "2", "invocation": "unbound"}, ["head"])
+            self.assertFalse(skipped.exists())
+
+    def test_the_guard_carries_its_conditions(self):
+        mismatch = coverage["RevisionMismatch"](["head", "incremental"])
+        self.assertEqual(mismatch.conditions, ("head", "incremental"))
+        self.assertIsInstance(mismatch, RuntimeError)
 
 
 if __name__ == "__main__":

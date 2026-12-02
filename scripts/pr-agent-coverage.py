@@ -228,6 +228,30 @@ def diff_files(diff, source_files, changed_files, excluded_files=()):
     return files
 
 
+REVISION_FIELDS = ("provider", "repo", "number", "head", "base", "baseRef")
+
+
+class RevisionMismatch(RuntimeError):
+    """The native reviewer no longer matches the revision captured for this run."""
+
+    def __init__(self, conditions):
+        super().__init__("Native reviewer does not match the captured revision")
+        self.conditions = tuple(conditions)
+
+
+def revision_mismatch(expected, observed, incremental=False, answer=False, fields=REVISION_FIELDS):
+    """Name the conditions that make the reviewer unsafe to scope or prove."""
+    return ([name for name in fields if expected.get(name) != observed.get(name)] +
+            (["incremental"] if incremental else []) + (["answer"] if answer else []))
+
+
+def bound_revision(pr, captured_base):
+    """Bind the proof to the captured target base, naming the merge base it diffed from."""
+    if not isinstance(captured_base, str) or pr.get("base") == captured_base:
+        return pr
+    return {**pr, "base": captured_base, "mergeBase": pr["base"]}
+
+
 def revision(reviewer):
     provider = reviewer.git_provider
     identity = provider.get_pr_identity()
@@ -334,6 +358,7 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
             pr = revision(reviewer)
             if attempt.revision != pr or pr["provider"] != "github":
                 return markdown
+            pr = bound_revision(pr, context.get("base") if isinstance(context, dict) else None)
             kind, review, _ = reviewer._pending_sink_output
             if kind != "review" or not isinstance(review, dict):
                 return markdown
@@ -382,6 +407,15 @@ def run_with_coverage(run, reviewer_type, handler_type, evidence_path, invocatio
             write_coverage_record(evidence_path, {"version": 3, **invocation, "diagnostic": "multi_chunk_pr"})
         elif finished and len(attempts) == 1 and len(evidence) == 1:
             write_coverage_record(evidence_path, evidence[0])
+
+
+def record_mismatch(evidence_path, invocation, conditions):
+    """Persist the reason no proof exists, bound to the run and invocation."""
+    if evidence_path is None or not isinstance(invocation, dict) or invocation.get("invocation") not in {"initial", "retry"}:
+        return
+    write_coverage_record(evidence_path, {
+        "version": 3, **invocation, "diagnostic": "revision_mismatch", "conditions": list(conditions),
+    })
 
 
 def write_coverage_record(evidence_path, record):
@@ -575,7 +609,8 @@ def metadata_only_diff(result, source):
     return METADATA_ONLY_DIFF if result == "" else result
 
 
-def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None):
+def run_with_review_context(run, module, context, patch_type, edit_type, diff_processing=None,
+                            evidence_path=None, invocation=None):
     """Limit the pinned native review to the captured input and scope its publication."""
     reviewer_type = module.PRReviewer
     initialize = reviewer_type.__init__
@@ -613,8 +648,16 @@ def run_with_review_context(run, module, context, patch_type, edit_type, diff_pr
             provider = reviewer.git_provider
             expected = {"provider": "github", "repo": context["repository"], "number": context["prNumber"],
                         "head": context["head"], "base": context["base"], "baseRef": context["baseRef"]}
-            if revision(reviewer) != expected or reviewer.incremental.is_incremental or reviewer.is_answer:
-                raise ValueError("Native reviewer does not match the captured revision")
+            # The target branch moves independently of the PR: the provider reports
+            # the merge base, while the capture records the tip it reviewed against.
+            conditions = revision_mismatch(
+                expected, revision(reviewer), fields=("provider", "repo", "number", "head", "baseRef"),
+                incremental=bool(reviewer.incremental.is_incremental), answer=bool(reviewer.is_answer))
+            if conditions:
+                # Record at the guard: a diagnostics file is proof-inert, so no
+                # approval follows, and the workflow can still refresh the capture.
+                record_mismatch(evidence_path, invocation, conditions)
+                raise RevisionMismatch(conditions)
             if incremental:
                 files, excluded = incremental_review_files(context["files"], patch_type, edit_type)
                 override(provider, "get_diff_files", lambda: files)
@@ -735,10 +778,18 @@ def main():
         else:
             run()
 
-    if context is None:
-        observe()
-    else:
-        run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing)
+    try:
+        if context is None:
+            observe()
+        else:
+            run_with_review_context(observe, pr_reviewer, context, FilePatchInfo, EDIT_TYPE, pr_processing,
+                                    Path(path) if path else None, invocation)
+    except RevisionMismatch as mismatch:
+        # The guard already recorded the reason; repeat it here in case an
+        # upstream layer swallowed the exception before it reached this frame.
+        record_mismatch(Path(path) if path else None, invocation, mismatch.conditions)
+        print("::warning::Native reviewer did not match the captured revision: " +
+              (", ".join(mismatch.conditions) or "unknown"))
 
 
 if __name__ == "__main__":

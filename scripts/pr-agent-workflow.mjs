@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { isIncrementalApproval, publishApproval, readApprovalReceipt, reconcileMainApprovals, recordWorkflowWithdrawal } from './pr-agent-approval.mjs';
+import { approvalReasonLabel } from './pr-agent-approval-labels.mjs';
 import { hasNoSecurityConcerns, matchesSensitivePathGuard } from './pr-agent-approval-policy.mjs';
 import { hasCompleteReviewFiles, isGitPath, reviewCoverageDiagnostic, verifyGitHubReviewFileModes, verifyReviewCoverage } from './pr-agent-coverage.mjs';
 import { getReviewCommentKey, planReviewComments, reviewPriority } from './pr-agent-review-comments.mjs';
@@ -361,12 +362,19 @@ async function withApprovalDiagnostics(env, stage, run) {
   } finally {
     const invocation = diagnostic.invocation ?? (env.PR_AGENT_COVERAGE_INVOCATION === 'retry' ? 'retry' : 'initial');
     const approvalGateReasons = [...diagnostic.reasons];
-    console.log(JSON.stringify({ stage, invocation, status: diagnostic.status, approvalGateReasons }));
+    console.log(JSON.stringify({ stage, invocation, status: diagnostic.status, approvalGateReasons,
+      ...(diagnostic.review ? { review: diagnostic.review } : {}) }));
     if (env.GITHUB_STEP_SUMMARY) {
-      const reasons = approvalGateReasons.map((reason) => '- ' + '`' + reason + '`');
+      const reasons = approvalGateReasons.map((reason) =>
+        '- ' + approvalReasonLabel(reason) + ' · `' + reason + '`');
       try {
+        const reviewed = diagnostic.review;
         await appendFile(env.GITHUB_STEP_SUMMARY, [
-          '## 洛神自动批准', '', stage + ' (' + invocation + ') · ' + diagnostic.status, '', ...reasons, '', '',
+          '## 洛神批准判定', '', stage + ' (' + invocation + ') · ' + diagnostic.status, '',
+          ...(reviewed ? [`评审: ${reviewed.mode} · 发现 ${reviewed.findings}` +
+            `（P0 ${reviewed.P0} / P1 ${reviewed.P1} / P2 ${reviewed.P2} / P3 ${reviewed.P3}）` +
+            (reviewed.truncated ? ' · 达到硬上限' : ''), ''] : []),
+          ...reasons, '', '',
         ].join('\n'));
       } catch {
         console.log('::warning::Unable to write the approval job summary.');
@@ -439,6 +447,20 @@ async function validateReview(github, env, scope, diagnostic) {
   const started = Date.parse(env.REVIEW_STARTED_AT ?? '');
   if (!review) {
     diagnostic.reasons.add('no_review_result');
+    // The observer records a reviewer that moved off the capture instead of
+    // publishing. Refresh the capture once; a second mismatch is a real fault.
+    const reviewerMismatch = reviewCoverageDiagnostic(await readReviewCoverage(env.PR_AGENT_COVERAGE_PATH), {
+      runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, invocation: env.PR_AGENT_COVERAGE_INVOCATION,
+    }) === 'revision_mismatch';
+    if (reviewerMismatch) {
+      diagnostic.reasons.add('revision_changed');
+      if (env.PR_AGENT_ALLOW_RETRY === 'true' && automatic && env.PR_AGENT_COVERAGE_INVOCATION !== 'retry') {
+        await appendFile(env.GITHUB_OUTPUT, 'retry=true\n');
+        console.log('::warning::The native reviewer moved off the captured revision; refreshing the capture once.');
+        return;
+      }
+      throw new Error('PR-Agent reviewer did not match the captured revision');
+    }
     if (!expectReview(pr.title ?? env.PR_TITLE)) return;
     if (context?.mode === 'incremental' && Number.isFinite(started) &&
         await hasFreshReviewPublications(github, prNumber, { automatic, started, context, scopeOnly: true })) {
@@ -466,6 +488,14 @@ async function validateReview(github, env, scope, diagnostic) {
   const expandedApprovalEnabled = env.PR_AGENT_EXPANDED_APPROVAL === 'true';
   const { issues, priorities, blockers, p2ThresholdReached, clearSecurity, recommendation, conclusive,
     securityUnverified, inconclusiveSecurity } = assessReview(review);
+  const count = (priority) => priorities.filter((value) => value === priority).length;
+  diagnostic.review = {
+    mode: context?.mode ?? (incremental ? 'incremental' : 'full'),
+    findings: issues.length,
+    P0: count('P0'), P1: count('P1'), P2: count('P2'), P3: count('P3'),
+    truncated: issues.length >= reviewFindingLimit,
+    p2ThresholdReached,
+  };
   const positiveReview = conclusive && !blockers.length;
   const expandedConclusion = priorities.includes('P2') || (clearSecurity && review.security_concerns.trim() !== 'No');
   const files = [];

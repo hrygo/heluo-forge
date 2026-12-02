@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hasIndependentApprovalGate } from '../scripts/pr-agent-approval-policy.mjs';
+import { hasIndependentApprovalGate, matchesSensitivePathGuard } from '../scripts/pr-agent-approval-policy.mjs';
 
 const revision = { baseRef: 'main', base: 'b'.repeat(40) };
 const codeOwnersPath = '.github/CODEOWNERS';
@@ -304,4 +304,28 @@ test('declines incomplete or non-main revisions without using credentials', asyn
   assert.equal(await hasIndependentApprovalGate(github, approver, { ...revision, baseRef: 'release' }, humanLogins), false);
   assert.equal(await hasIndependentApprovalGate(github, approver, { ...revision, base: 'main' }, humanLogins), false);
   assert.deepEqual(calls, []);
+});
+
+test('every sensitive path rule matches the current and previous file name', () => {
+  const cases = [
+    ['.github/workflows/pr-agent.yml', 'workflows'],
+    ['.github/CODEOWNERS', 'codeowners'],
+    ['CODEOWNERS', 'codeowners'],
+    ['docs/CODEOWNERS', 'codeowners'],
+    ['.pr_agent.toml', 'review_config'],
+    ['scripts/pr-agent-workflow.mjs', 'review_scripts'],
+    ['scripts/sensitive-scan/verify.mjs', 'sensitive_scan'],
+    ['pnpm-lock.yaml', 'lockfile'],
+    ['.gitattributes', 'git_attributes'],
+    ['nested/.gitattributes', 'git_attributes'],
+    ['packages/forge-iam/src/index.mjs', 'iam'],
+    ['packages/forge-policy/src/index.mjs', 'policy'],
+    ['packages/forge-credentials-keychain/src/index.mjs', 'credential_keychain'],
+  ];
+  for (const [path, rule] of cases) {
+    assert.equal(matchesSensitivePathGuard([{ filename: path }]), rule, path);
+    assert.equal(matchesSensitivePathGuard([{ filename: 'src/app.mjs', previous_filename: path }]), rule, 'renamed ' + path);
+  }
+  assert.equal(matchesSensitivePathGuard([{ filename: 'src/app.mjs' }, { previous_filename: 'scripts/other.mjs' }]), undefined);
+  assert.equal(matchesSensitivePathGuard([{ filename: 'packages/forge-iam-helper/index.mjs' }]), undefined);
 });

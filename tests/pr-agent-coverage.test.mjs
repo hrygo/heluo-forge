@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { verifyReviewCoverage, verifyReviewFileModes } from '../scripts/pr-agent-coverage.mjs';
+import { reviewCoverageDiagnostic, verifyReviewCoverage, verifyReviewFileModes } from '../scripts/pr-agent-coverage.mjs';
 import { buildReviewComments } from '../scripts/pr-agent-review-comments.mjs';
 
 function digest(rows) {
@@ -41,6 +41,13 @@ const proof = {
     { path: added.filename, status: 'added', left: digest(''), right: digest('1\tfirst\n2\tsecond\n') },
   ],
 };
+
+test('the proof is bound to the captured target base', () => {
+  assert.equal(verifyReviewCoverage(proof, input), true);
+  const rebound = { ...proof, pr: { ...proof.pr, base: 'c'.repeat(40) } };
+  assert.equal(verifyReviewCoverage(rebound, input), false);
+  assert.equal(verifyReviewCoverage({ ...proof, pr: { ...proof.pr, base: input.base, mergeBase: 'c'.repeat(40) } }, input), true);
+});
 
 test('full and incremental coverage cannot substitute for each other', () => {
   const previousHead = 'c'.repeat(40);
@@ -272,4 +279,14 @@ test('keeps comment anchors from a complete hunk before a truncated hunk', () =>
   const comments = buildReviewComments({ issues, files: [file], head: identity.head });
   assert.equal(comments.length, 1);
   assert.equal(comments[0].line, 1);
+});
+
+test('coverage diagnostics bind the run attempt and invocation', () => {
+  const run = { runId: '12345678', runAttempt: '2', invocation: 'initial' };
+  const record = (overrides) => ({ version: 3, ...run, ...overrides });
+  assert.equal(reviewCoverageDiagnostic(record({ diagnostic: 'revision_mismatch' }), run), 'revision_mismatch');
+  assert.equal(reviewCoverageDiagnostic(record({ diagnostic: 'multi_chunk_pr' }), run), 'multi_chunk_pr');
+  assert.equal(reviewCoverageDiagnostic(record({ diagnostic: 'revision_mismatch' }), { ...run, runAttempt: '3' }), undefined);
+  assert.equal(reviewCoverageDiagnostic(record({ diagnostic: 'revision_mismatch', invocation: 'retry' }), run), undefined);
+  assert.equal(reviewCoverageDiagnostic(record({ diagnostic: 'unknown' }), run), undefined);
 });

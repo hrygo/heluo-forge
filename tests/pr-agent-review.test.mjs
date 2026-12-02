@@ -8,6 +8,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { approvalReasonLabel } from '../scripts/pr-agent-approval-labels.mjs';
+import { approvalJobName } from '../scripts/pr-agent-approval.mjs';
+import { reviewFindingLimit, reviewJobName } from '../scripts/pr-agent-review-context.mjs';
 
 const runFile = promisify(execFile);
 const workflow = await readFile(new URL('../.github/workflows/pr-agent.yml', import.meta.url), 'utf8');
@@ -250,7 +253,7 @@ async function withGitHub(run) {
       response.end(JSON.stringify({ total_count: jobs.length, jobs: pageOf(jobs) }));
     } else if (request.method === 'GET' && /^\/actions\/runs\/\d+\/attempts\/\d+\/jobs$/u.test(path)) {
       const [, , , runId, , runAttempt] = path.split('/');
-      const jobs = [...(state.attemptJobs?.[`${runId}/${runAttempt}`] ?? []), { name: '洛神自动批准 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(runAttempt),
+      const jobs = [...(state.attemptJobs?.[`${runId}/${runAttempt}`] ?? []), { name: '洛神批准判定 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(runAttempt),
         status: 'completed', steps: [{ name: 'Reconcile or approve the reviewed PR revision',
           status: 'completed', conclusion: 'success' }] }];
       response.end(JSON.stringify({ total_count: jobs.length, jobs: pageOf(jobs) }));
@@ -495,12 +498,23 @@ test('approval diagnostics distinguish a queued review from GitHub posting an ap
   });
 });
 
+test('a diff change behind the same head rejects approval coverage', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const mode = { ...env, ...approvalEnv, PR_AGENT_APPROVAL_TOKEN: 'approval-test-token' };
+    const revision = await capture(mode);
+    state.files = [{ ...state.files[0], patch: '@@ -1,2 +1,2 @@\n-old row\n+rewritten row\n' }];
+    assert.equal(await approvalRevision(mode, revision, cleanReview()), undefined);
+    assert.match(await readFile(mode.GITHUB_STEP_SUMMARY, 'utf8'), /coverage_unverified/u);
+  });
+});
+
 test('approval diagnostics record missing coverage and branch protection without changing the review summary', async () => {
   await withGitHub(async ({ state, env }) => {
     const mode = { ...env, ...approvalEnv, PR_AGENT_APPROVAL_TOKEN: 'approval-test-token' };
     const captured = await capture(mode);
     assert.equal(await approvalRevision(mode, captured, cleanReview(), null), undefined);
-    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /coverage_unverified:missing/u);
+    const labelled = await readFile(env.GITHUB_STEP_SUMMARY, 'utf8');
+    assert.match(labelled, /覆盖证明未通过（缺少覆盖证明） · `coverage_unverified:missing`/u);
     const decision = await approvalRevision(mode, captured, cleanReview());
     state.approvalProtection.enforce_admins.enabled = false;
 
@@ -517,7 +531,7 @@ test('the approval job reports an early workflow failure in the Actions summary'
   const report = stepDefinition('Report an early approval job failure');
   assert.match(approvalJob, /\n {8}id: reconcile_approval\n/u);
   assert.match(report, /failure\(\) && steps\.reconcile_approval\.outcome != 'failure'/u);
-  assert.match(report, /approval_job_setup_failed/u);
+  assert.match(report, /批准作业准备失败 · `approval_job_setup_failed`/u);
   assert.match(report, /\$GITHUB_STEP_SUMMARY/u);
 });
 
@@ -690,7 +704,8 @@ test('approval counts raw P2 findings before rendering and preserves the ten-fin
     assert.ok(await approvalRevision(mode, revision, report(3, 0)));
     assert.ok(await approvalRevision(mode, revision, report(3, 3)));
     assert.equal(await approvalRevision(mode, revision, report(4, 0)), undefined);
-    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /p2_threshold_reached/u);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'),
+      /P2 条数达到人工复核门槛 · `p2_threshold_reached`/u);
     assert.equal(await approvalRevision(mode, revision, report(3, 7)), undefined);
   });
 });
@@ -954,6 +969,59 @@ test('a target branch change while obtaining file-mode evidence causes a retry',
       assert.equal(await readFile(mode.GITHUB_OUTPUT, 'utf8'), 'retry=true\n');
     }
     assert.equal(state.diffReads, 2);
+  });
+});
+
+test('a reviewer revision mismatch refreshes the captured revision once', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = { ...env, PR_AGENT_ALLOW_RETRY: 'true' };
+    const revision = await capture(mode);
+    const mismatch = (target, invocation) => JSON.stringify({
+      version: 3, runId: target.GITHUB_RUN_ID, runAttempt: target.GITHUB_RUN_ATTEMPT, invocation,
+      diagnostic: 'revision_mismatch', conditions: ['head'],
+    }) + '\n';
+
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, mismatch(mode, 'initial'));
+    await submit(mode, revision, '');
+    assert.equal(await readFile(mode.GITHUB_OUTPUT, 'utf8'), 'retry=true\n');
+
+    const retry = { ...mode, PR_AGENT_COVERAGE_INVOCATION: 'retry' };
+    await writeFile(retry.GITHUB_OUTPUT, '');
+    await writeFile(retry.PR_AGENT_COVERAGE_PATH, mismatch(retry, 'retry'));
+    await assert.rejects(submit(retry, revision, ''),
+      { stderr: /PR-Agent reviewer did not match the captured revision/u });
+    assert.doesNotMatch(await readFile(retry.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
+  });
+});
+
+test('a manual review reports a reviewer revision mismatch without retrying', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = await commentEvent(env, '/review');
+    const revision = await capture(mode);
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, JSON.stringify({
+      version: 3, runId: mode.GITHUB_RUN_ID, runAttempt: mode.GITHUB_RUN_ATTEMPT, invocation: 'initial',
+      diagnostic: 'revision_mismatch', conditions: ['base'],
+    }) + '\n');
+    await assert.rejects(submit(mode, revision, ''),
+      { stderr: /PR-Agent reviewer did not match the captured revision/u });
+    assert.doesNotMatch(await readFile(mode.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
+  });
+});
+
+test('a mismatch diagnostic from another run attempt does not schedule a retry', async () => {
+  await withGitHub(async ({ env }) => {
+    const mode = { ...env, PR_AGENT_ALLOW_RETRY: 'true' };
+    const revision = await capture(mode);
+    await writeFile(mode.GITHUB_OUTPUT, '');
+    await writeFile(mode.PR_AGENT_COVERAGE_PATH, JSON.stringify({
+      version: 3, runId: mode.GITHUB_RUN_ID, runAttempt: '9', invocation: 'initial',
+      diagnostic: 'revision_mismatch', conditions: ['head'],
+    }) + '\n');
+    await assert.rejects(submit(mode, revision, ''),
+      { stderr: /PR-Agent did not produce structured review output/u });
+    assert.doesNotMatch(await readFile(mode.GITHUB_OUTPUT, 'utf8'), /^retry=true$/mu);
   });
 });
 
@@ -1440,15 +1508,29 @@ function recordAutomaticRun(state, { number = 42, sha = head, runId = 12, ranRev
     display_title: '洛神 · PR #' + number + ' ' + sha, pull_requests: [],
   };
   state.jobs[runId] = [{
-    name: '洛神 (ubuntu-x64)', conclusion,
+    name: '洛神评审 (ubuntu-x64)', conclusion,
     steps: [{ name: 'Confirm completed automatic review ' + baseSha + ' ' + encodeURIComponent(ref),
       conclusion: ranReview ? 'success' : 'skipped' }],
   }];
 }
 
-test('the workflow and check display the 洛神 name', () => {
+test('every approval reason code has a readable label', async () => {
+  const source = await readFile(new URL('../scripts/pr-agent-workflow.mjs', import.meta.url), 'utf8');
+  const codes = [...new Set([...source.matchAll(/reasons\.add\('([a-z0-9_]+)'/gu)].map((match) => match[1]))];
+  assert.ok(codes.length >= 25, `found ${codes.length} reason codes`);
+  for (const code of codes) assert.notEqual(approvalReasonLabel(code), code, code);
+  assert.equal(approvalReasonLabel('coverage_unverified:file_rows'), '覆盖证明未通过（变更行与证明不符）');
+  assert.equal(approvalReasonLabel('coverage_unverified:multi_chunk_pr'), '覆盖证明未通过（分块评审无法逐块核对）');
+  assert.equal(approvalReasonLabel('sensitive_path_guard:lockfile'), '触及敏感路径（锁文件）');
+  assert.equal(approvalReasonLabel('unmapped_reason'), 'unmapped_reason');
+});
+
+test('the workflow name and both check names say what the job does', () => {
   assert.match(workflow, /^name: 洛神 \(PR-Agent\)$/mu);
-  assert.match(workflow, /^    name: 洛神 \(ubuntu-x64\)$/mu);
+  for (const jobName of [reviewJobName, approvalJobName]) {
+    assert.match(workflow, new RegExp(`^ {4}name: ${jobName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'mu'));
+  }
+  assert.notEqual(reviewJobName, approvalJobName);
 });
 
 test('the review job stays off until the repository variable enables it', () => {
@@ -2324,7 +2406,7 @@ function configureIncrementalReplay(state, env) {
   state.pr.base.sha = state.refs.main = replayBase;
   state.comments.push(persistentReview(replayPrevious, replayBase, last));
   mockBaselineRun(state, last.runId, last.attempt, replayPrevious);
-  state.attemptJobs = { '12101/2': [{ name: '洛神 (ubuntu-x64)', run_id: 12101, run_attempt: 2, conclusion: 'success',
+  state.attemptJobs = { '12101/2': [{ name: '洛神评审 (ubuntu-x64)', run_id: 12101, run_attempt: 2, conclusion: 'success',
     steps: [{ name: `Confirm incremental baseline ${replayPrevious} ${replayBase} main initial`, conclusion: 'success' }] }] };
   const files = replayDeltaPaths.map((filename, index) => fixtureFile(filename, index + 11));
   state.files = [...files, fixtureFile(replayResolvedPath, 519)];
@@ -2413,6 +2495,20 @@ test('CI snapshot is unavailable when a requested page returns too few runs', as
   });
 });
 
+test('open blockers keep enough of the original finding to judge a whole fix', async () => {
+  await withGitHub(async ({ state, env }) => {
+    const scoped = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
+    const finding = 'The guard reads the cached manifest before revalidation. '.repeat(12).trim();
+    state.threads = [historicalThread({ resolved: false, evidence: finding, authorReplied: false })];
+    const revision = await capture(scoped);
+    const context = JSON.parse(await readFile(revision.review_context, 'utf8'));
+    const blocker = context.threads.find((thread) => !thread.resolved);
+    assert.equal(context.threads.length, 1);
+    assert.equal(blocker.finding, `**[P1] Existing finding** ${finding}`);
+    assert.ok(blocker.finding.length > 400);
+  });
+});
+
 test('a resolved P1 suppresses the same finding but permits different evidence on the same revision', async () => {
   await withGitHub(async ({ state, env }) => {
     const scoped = { ...env, PR_AGENT_REVIEW_CONTEXT_PATH: env.GITHUB_OUTPUT + '.context' };
@@ -2484,6 +2580,29 @@ test('a first full review can publish seven distinct blockers in one batch and s
     assert.deepEqual(reviewWrites(state).map(({ body }) => [body.event, body.comments?.length]), [['COMMENT', 7]]);
     assert.deepEqual(reviewWrites(state)[0].body.comments.map(({ path }) => path), replayFullPaths.slice(0, 7));
     assert.match(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^baseline_key=/mu);
+  });
+});
+
+test('the review budget spends P0/P1 first and keeps P2 bounded', async () => {
+  const config = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
+  const workflowSource = await readFile(new URL('../scripts/pr-agent-workflow.mjs', import.meta.url), 'utf8');
+  const p2Threshold = Number(/^const manualReviewP2Count = (\d+);$/mu.exec(workflowSource)?.[1]);
+  assert.ok(Number.isInteger(p2Threshold) && p2Threshold > 0, 'the P2 threshold is defined');
+  assert.match(config, new RegExp(`^num_max_findings = ${reviewFindingLimit}$`, 'mu'));
+  assert.match(config, /P0\/P1 不设条数预算/u);
+  assert.match(config, new RegExp(`P2 每轮最多 ${p2Threshold} 条`));
+  assert.match(config, /首次审查逐文件核对变更范围/u);
+  assert.match(config, new RegExp(`硬上限 ${reviewFindingLimit} 条`));
+  assert.match(config, /核对修复是否覆盖全部触发路径/u);
+});
+
+test('each validation run records per-priority finding counts for later sampling', async () => {
+  await withGitHub(async ({ env }) => {
+    const revision = await capture(env);
+    const { stdout } = await submit(env, revision, prioritizedReview('P1'));
+    assert.match(stdout, /"review":\{"mode":"full","findings":1,"P0":0,"P1":1,"P2":0,"P3":0/u);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'),
+      /发现 1（P0 0 \/ P1 1 \/ P2 0 \/ P3 0）/u);
   });
 });
 
@@ -2680,7 +2799,7 @@ function simulatedReviewJob(state, runId, output, attempt = '1', event = 'workfl
     const value = output.split('\n').find((line) => line.startsWith(key + '='))?.slice(key.length + 1);
     return value ? [{ name: name + ' ' + value, conclusion: 'success' }] : [];
   });
-  (state.attemptJobs ??= {})[runId + '/' + attempt] = [{ name: '洛神 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(attempt),
+  (state.attemptJobs ??= {})[runId + '/' + attempt] = [{ name: '洛神评审 (ubuntu-x64)', run_id: Number(runId), run_attempt: Number(attempt),
     status: 'completed', conclusion: 'success', steps }];
   const sha = /^baseline_key=([a-f0-9]{40}) /mu.exec(output)?.[1];
   if (sha) mockBaselineRun(state, runId, attempt, sha, event);
@@ -2705,7 +2824,8 @@ test('native incremental review requests evidenced P2 findings and applies the s
     assert.equal((await approvalRevision(mode, revision, cleanReview({ key_issues_to_review: findings.slice(0, 3) }),
       proof))?.allowApproval, true);
     assert.equal(await approvalRevision(mode, revision, cleanReview({ key_issues_to_review: findings }), proof), undefined);
-    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'), /p2_threshold_reached/u);
+    assert.match(await readFile(env.GITHUB_STEP_SUMMARY, 'utf8'),
+      /P2 条数达到人工复核门槛 · `p2_threshold_reached`/u);
     assert.doesNotMatch(await readFile(env.GITHUB_OUTPUT, 'utf8'), /^approval_baseline_key=/mu);
     const policy = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
     assert.match(policy, /mode 为 incremental 时，仅报告本轮增量可证实的新 P0、P1、P2/u);
@@ -3147,7 +3267,7 @@ test('incomplete historical rechecks preserve the ordinary review and make the n
       state.compareResponse.base_commit.sha = replayHead;
       state.compareResponse.merge_base_commit.sha = replayHead;
       const priorKey = /^baseline_key=(.+)$/mu.exec(output)?.[1];
-      state.attemptJobs['12345/1'] = [{ name: '洛神 (ubuntu-x64)', run_id: 12345, run_attempt: 1, conclusion: 'success',
+      state.attemptJobs['12345/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12345, run_attempt: 1, conclusion: 'success',
         steps: priorKey ? [{ name: `Confirm incremental baseline ${priorKey}`, conclusion: 'success' }] : [] }];
       const next = { ...mode, GITHUB_RUN_ID: '12346', EVENT_HEAD: laterHead,
         PR_AGENT_REVIEW_CONTEXT_PATH: mode.PR_AGENT_REVIEW_CONTEXT_PATH + '.next' };
@@ -3195,7 +3315,7 @@ test('reruns inspect earlier attempts of the same run before reusing a baseline'
       for (const [index, conclusion] of jobs.entries()) {
         if (conclusion === null) continue;
         const attempt = index + 1;
-        state.attemptJobs[`12345/${attempt}`] = [{ name: '洛神 (ubuntu-x64)', run_id: 12345, run_attempt: attempt, status: 'completed',
+        state.attemptJobs[`12345/${attempt}`] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12345, run_attempt: attempt, status: 'completed',
           completed_at: completed, conclusion, steps: conclusion === 'skipped' ? [] : [{ name: 'Begin native review', conclusion: 'success' }] }];
       }
       const rerun = { ...mode, GITHUB_RUN_ATTEMPT: String(runAttempt), PR_AGENT_REVIEW_CONTEXT_PATH: mode.PR_AGENT_REVIEW_CONTEXT_PATH + '.rerun' };
@@ -3237,12 +3357,12 @@ test('a later push checks previous runs whose latest attempt can hide a native r
           display_title: `洛神 · PR #42 ${failedHead}`, updated_at: updated };
         if (prior) {
           const completed = new Date(Date.now() + (older ? -30_000 : 30_000)).toISOString();
-          state.attemptJobs['13000/1'] = [{ name: '洛神 (ubuntu-x64)', run_id: 13000, run_attempt: 1,
+          state.attemptJobs['13000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 1,
             status: 'completed', conclusion: prior, completed_at: completed,
             steps: prior === 'skipped' ? [] : [{ name: 'Begin native review', conclusion: 'success' }] }];
         }
         if (status === 'completed') {
-          state.attemptJobs['13000/2'] = [{ name: '洛神 (ubuntu-x64)', run_id: 13000, run_attempt: 2,
+          state.attemptJobs['13000/2'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 2,
             status: 'completed', conclusion, completed_at: updated, steps: [] }];
         }
         const next = await capture(mode);
@@ -3283,9 +3403,9 @@ test('a baseline on the first page requires verified workflow history from later
           1: { data: { workflow_runs: [...recent, baseline], total_count: firstTotal } },
           2: { status, data: { workflow_runs: secondPage, total_count: secondTotal } },
         };
-        state.attemptJobs['12000/1'] = [{ name: '洛神 (ubuntu-x64)', run_id: 12000, run_attempt: 1, status: 'completed',
+        state.attemptJobs['12000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12000, run_attempt: 1, status: 'completed',
           conclusion: 'success', completed_at: before, steps: [] }];
-        state.attemptJobs['12000/2'] = [{ name: '洛神 (ubuntu-x64)', run_id: 12000, run_attempt: 2, status: 'completed',
+        state.attemptJobs['12000/2'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 12000, run_attempt: 2, status: 'completed',
           conclusion: outcome, completed_at: after, steps: [{ name: 'Begin native review', conclusion: 'success' }] }];
 
         const revision = await capture(mode);
@@ -3311,7 +3431,7 @@ test('an unconfirmed newest review, invalid delta or missing thread state falls 
       const completed = new Date(Date.now() + 3000).toISOString();
       state.runs[13000] = { id: 13000, run_attempt: 1, event: 'workflow_run', status: 'completed', conclusion: 'failure',
         display_title: `洛神 · PR #42 ${'d'.repeat(40)}`, updated_at: completed };
-      state.attemptJobs['13000/1'] = [{ name: '洛神 (ubuntu-x64)', run_id: 13000, run_attempt: 1, status: 'completed',
+      state.attemptJobs['13000/1'] = [{ name: '洛神评审 (ubuntu-x64)', run_id: 13000, run_attempt: 1, status: 'completed',
         conclusion: 'failure', completed_at: completed,
         steps: [{ name: 'Begin native review', conclusion: 'success' }] }];
     },

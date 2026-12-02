@@ -105,6 +105,8 @@ function matchesChangedRows(left, right) {
 
 export function verifyReviewCoverage(proof, options) {
   if (!isObject(options) || !matchesInvocation(proof, options)) return false;
+  // The proof binds the captured target base; the reviewer's merge base travels in mergeBase.
+  if (isSha(options.base) && proof.pr?.base !== options.base) return false;
   const { files, changedFileCount } = options;
   if (!hasCompleteReviewFiles(files, changedFileCount) || !Array.isArray(proof.files) || !proof.files.length ||
       !Array.isArray(proof.excludedFiles) || proof.files.length + proof.excludedFiles.length !== changedFileCount) return false;
@@ -183,8 +185,11 @@ export async function verifyGitHubReviewFileModes(github, path, files, { base, h
   return { expanded };
 }
 
+// Ordinary reviews can publish without a proof; these records say why no proof exists.
+const coverageDiagnostics = new Set(['multi_chunk_pr', 'revision_mismatch']);
+
 export function reviewCoverageDiagnostic(coverage, { runId, runAttempt, invocation }) {
-  if (coverage?.version === 3 && coverage.diagnostic === 'multi_chunk_pr' &&
+  if (coverage?.version === 3 && coverageDiagnostics.has(coverage.diagnostic) &&
       positiveDecimal.test(runId ?? '') && coverage.runId === runId &&
       positiveDecimal.test(runAttempt ?? '') && coverage.runAttempt === runAttempt &&
       ['initial', 'retry'].includes(invocation) && coverage.invocation === invocation) return coverage.diagnostic;

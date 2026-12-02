@@ -55,7 +55,7 @@ permissions:
 
 jobs:
   review:
-    name: 洛神 (ubuntu-x64)
+    name: 洛神评审 (ubuntu-x64)
     # Only canonical pause commands from external authors share the publication queue.
     # Capture independently checks identity and the current comment before writing.
     if: >-
@@ -283,7 +283,7 @@ jobs:
           exit 1
 
   approve:
-    name: 洛神自动批准 (ubuntu-x64)
+    name: 洛神批准判定 (ubuntu-x64)
     needs: review
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && vars.PR_AGENT_APPROVAL_APP_CLIENT_ID != '' &&
@@ -344,4 +344,4 @@ jobs:
         if: ${{ failure() && steps.reconcile_approval.outcome != 'failure' }}
         run: |
           echo '::warning::approval_job_setup_failed'
-          printf '%s\n' '## 洛神自动批准' '' 'Approve · failed' '' '- approval_job_setup_failed' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '## 洛神批准判定' '' 'Approve · failed' '' '- 批准作业准备失败 · `approval_job_setup_failed`' >> "$GITHUB_STEP_SUMMARY"
