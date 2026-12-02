@@ -63,11 +63,11 @@ const OFFICE_WASM_ENGINE = 'libreoffice-kit-wasm';
 const TOP_PACKAGES_LIMIT = 20;
 
 const PREBUILD_RULES = Object.freeze({
-  'mac-arm64': { os: 'darwin', arches: new Set(['arm64', 'x64+arm64', 'arm64+x64', 'universal']) },
-  'mac-x64': { os: 'darwin', arches: new Set(['x64', 'x64+arm64', 'arm64+x64', 'universal']) },
-  'win-x64': { os: 'win32', arches: new Set(['x64']) },
-  'linux-x64': { os: 'linux', arches: new Set(['x64', 'x64-glibc', 'x64-musl']) },
-  'linux-arm64': { os: 'linux', arches: new Set(['arm64', 'arm64-glibc', 'arm64-musl']) },
+  'mac-arm64': { os: 'darwin', cpu: 'arm64', arches: new Set(['arm64', 'x64+arm64', 'arm64+x64', 'universal']) },
+  'mac-x64': { os: 'darwin', cpu: 'x64', arches: new Set(['x64', 'x64+arm64', 'arm64+x64', 'universal']) },
+  'win-x64': { os: 'win32', cpu: 'x64', arches: new Set(['x64']) },
+  'linux-x64': { os: 'linux', cpu: 'x64', arches: new Set(['x64', 'x64-glibc', 'x64-musl']) },
+  'linux-arm64': { os: 'linux', cpu: 'arm64', arches: new Set(['arm64', 'arm64-glibc', 'arm64-musl']) },
 });
 const FOREIGN_PREBUILD_DIR = /^(win32|darwin|linux|freebsd|openbsd|sunos|aix|android)-([a-z0-9_+.-]+)$/u;
 
@@ -661,17 +661,18 @@ function verifyLinuxStartupBinding(rootNodeModules, target) {
   fail('STAGE_DSH_NATIVE_BINDING_INVALID', `staged DSH requires a usable ${bindingName} prebuild for ${target}`);
 }
 
-function verifyDshClosureLock(closure, lock) {
+function verifyDshClosureLock(closure, lock, target) {
   const closureLock = lock?.dshClosure;
   if (closureLock === undefined || closureLock === null) return;
-  const platformKey = `${process.platform}-${process.arch}`;
-  const target = typeof closureLock.digest === 'string' ? closureLock : closureLock[platformKey];
-  if (target === undefined) return;
-  if (closure.digest !== target.digest) {
-    fail('STAGE_CLOSURE_MISMATCH', `dsh closure digest ${closure.digest} does not match lock ${target.digest}`);
+  const { os, cpu } = PREBUILD_RULES[target] ?? { os: process.platform, cpu: process.arch };
+  const platformKey = `${os}-${cpu}`;
+  const locked = typeof closureLock.digest === 'string' ? closureLock : closureLock[platformKey];
+  if (locked === undefined) return;
+  if (closure.digest !== locked.digest) {
+    fail('STAGE_CLOSURE_MISMATCH', `dsh closure digest ${closure.digest} does not match lock ${locked.digest}`);
   }
-  if (Number.isSafeInteger(target.packages) && closure.packages.length !== target.packages) {
-    fail('STAGE_CLOSURE_MISMATCH', `dsh closure has ${closure.packages.length} packages, lock expects ${target.packages}`);
+  if (Number.isSafeInteger(locked.packages) && closure.packages.length !== locked.packages) {
+    fail('STAGE_CLOSURE_MISMATCH', `dsh closure has ${closure.packages.length} packages, lock expects ${locked.packages}`);
   }
 }
 
@@ -713,11 +714,12 @@ function verifiedArtifact(tgz, entry, label) {
  */
 function installDshClosure(tgz, destination, { installer, deduper, target } = {}) {
   mkdirSync(destination, { recursive: true });
-  const linux = PREBUILD_RULES[target]?.os === 'linux';
+  const platform = PREBUILD_RULES[target];
+  const linux = platform?.os === 'linux';
+  // npm selects optional native packages before the prebuild pruning below.
+  const platformArgs = platform === undefined ? [] : [`--os=${platform.os}`, `--cpu=${platform.cpu}`];
   // DEB targets use glibc prebuilds; lifecycle scripts can rebuild for the build host.
-  const platformArgs = linux
-    ? ['--os=linux', `--cpu=${target.slice('linux-'.length)}`, '--libc=glibc', '--ignore-scripts']
-    : [];
+  if (linux) platformArgs.push('--libc=glibc', '--ignore-scripts');
   const install = installer ?? ((tgzPath, dest, npmArgs) => {
     execNpm(['install', '--no-save', '--omit=dev', '--no-audit', '--no-fund', '--loglevel', 'error', ...npmArgs, tgzPath, '--prefix', dest], { stdio: ['ignore', 'ignore', 'pipe'] });
   });
@@ -808,7 +810,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     const dshNodeModules = join(dshDir, 'node_modules');
     verifyDshIdentity(dshNodeModules, lock.dsh.version);
     const closure = inspectDshClosure(dshNodeModules);
-    verifyDshClosureLock(closure, lock);
+    verifyDshClosureLock(closure, lock, resolvedTarget);
     verifyDshBudget(closure, {
       maxBytes: maxDshBytes ?? (Number.isSafeInteger(lock?.dshClosure?.maxBytes) && lock.dshClosure.maxBytes > 0 ? lock.dshClosure.maxBytes : undefined),
       maxFiles: maxDshFiles ?? (Number.isSafeInteger(lock?.dshClosure?.maxFiles) && lock.dshClosure.maxFiles > 0 ? lock.dshClosure.maxFiles : undefined),

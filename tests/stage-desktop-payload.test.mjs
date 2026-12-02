@@ -50,13 +50,45 @@ function archive(source, root, tgz) {
 }
 
 /** A minimal dsh tarball: the registry layout `package/` with `lib/bin.js`. */
-function fixtureTgz(root) {
+function fixtureTgz(root, extra = {}) {
   const source = join(root, 'dsh-artifact');
   mkdirSync(join(source, 'lib'), { recursive: true });
-  writeFileSync(join(source, 'package.json'), `${JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.0.0-test' })}\n`);
+  writeFileSync(join(source, 'package.json'), `${JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.0.0-test', ...extra })}\n`);
   writeFileSync(join(source, 'lib', 'bin.js'), 'void 0;\n');
   return archive(source, 'package', join(root, 'dsh-test.tgz'));
 }
+
+test('the staging CLI selects npm optional packages and closure locks for the requested Linux architecture', (t) => {
+  const root = temp(t);
+  const arch = process.platform === 'linux' && process.arch === 'arm64' ? 'x64' : 'arm64';
+  const otherArch = arch === 'arm64' ? 'x64' : 'arm64';
+  const optionalDependencies = {};
+  for (const cpu of [arch, otherArch]) {
+    const name = 'forge-stage-native-' + cpu;
+    const pkg = installedPackage(join(root, name), { name, version: '1.0.0', os: ['linux'], cpu: [cpu] });
+    optionalDependencies[name] = 'file:' + archive(pkg, 'package', join(root, name + '.tgz')).tgz;
+  }
+  const dsh = fixtureTgz(root, { optionalDependencies });
+  const lock = ledger(dsh);
+  const lockFile = join(root, 'runtime-lock.json');
+  const output = join(root, 'stage');
+  const stage = () => JSON.parse(execFileSync(process.execPath, [
+    join(REPO_ROOT, 'scripts', 'stage-desktop-payload.mjs'),
+    '--output', output, '--dsh-tgz', dsh.tgz, '--lock', lockFile, '--target', 'linux-' + arch, '--json',
+  ], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, npm_config_offline: 'true', npm_config_cache: join(root, 'npm-cache') },
+  }));
+  writeFileSync(lockFile, JSON.stringify(lock));
+  const result = stage();
+  const modules = join(output, 'resources', 'dsh', 'node_modules');
+  assert.equal(existsSync(join(modules, 'forge-stage-native-' + arch, 'package.json')), true);
+  assert.equal(existsSync(join(modules, 'forge-stage-native-' + otherArch, 'package.json')), false);
+  lock.dshClosure = { ['linux-' + arch]: { digest: '0'.repeat(64), packages: result.dshClosure.packages } };
+  writeFileSync(lockFile, JSON.stringify(lock));
+  assert.throws(stage, (error) => /^STAGE_CLOSURE_MISMATCH:/u.test(error.stderr));
+  assert.equal(JSON.parse(readFileSync(join(output, 'staging-manifest.json'))).dshClosure.digest, result.dshClosure.digest);
+});
 
 let fixtures = 0;
 
