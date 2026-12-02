@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -334,7 +335,7 @@ export function workflowProblems(source, { optionalMacOS = false } = {}) {
   const errors = [];
   const jobs = jobsOf(source);
   const events = /^on:[ \t]*\n([\s\S]*?)(?=^[^\s#]|$(?![\s\S]))/mu.exec(source)?.[1] ?? '';
-  const requiredEvents = ['push', 'merge_group', 'workflow_dispatch', optionalMacOS ? 'workflow_call' : 'pull_request'];
+  const requiredEvents = ['push', 'merge_group', 'workflow_dispatch', 'pull_request'];
   for (const event of requiredEvents) {
     if (!new RegExp(`^  ${event}:`, 'mu').test(events)) errors.push(`trigger: missing ${event}`);
   }
@@ -343,15 +344,13 @@ export function workflowProblems(source, { optionalMacOS = false } = {}) {
     errors.push('trigger: merge_group must request checks');
   }
   if (/^\s+paths(?:-ignore)?:/mu.test(events)) errors.push('trigger: workflow must not use path filters');
-  if (optionalMacOS && /^  pull_request:/mu.test(events)) {
-    errors.push('trigger: macOS pull request runs must come through the shared classifier');
+  if (optionalMacOS && /^  workflow_call:/mu.test(events)) {
+    errors.push('trigger: macOS queue cancellation requires a standalone workflow');
   }
 
   const changes = jobs.get('changes');
-  if (optionalMacOS) {
-    if (changes) errors.push('changes: optional macOS must not repeat classification');
-  } else if (!changes) errors.push('changes: missing classification job');
-  else {
+  if (!changes) errors.push('changes: missing classification job');
+  else if (!optionalMacOS) {
     if (field(changes, 'if') !== undefined) errors.push('changes: classification job must run on every event');
     const output = /^ {6}run_platforms:[ \t]*\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.run_platforms\s*\|\|\s*steps\.([A-Za-z0-9_-]+)\.outputs\.run_platforms\s*\}\}[ \t]*$/mu.exec(changes);
     const steps = stepBlocks(stepsOf(source, changes));
@@ -441,7 +440,7 @@ export function workflowProblems(source, { optionalMacOS = false } = {}) {
     if (valueWithoutQuotes(field(job, 'runs-on')) !== runner) errors.push(`${id}: runner changed`);
     const continueOnError = field(job, 'continue-on-error');
     if (optionalMacOS) {
-      if (continueOnError !== 'true') errors.push(`${id}: macOS job must allow failure`);
+      if (continueOnError !== undefined && continueOnError !== 'false') errors.push(`${id}: macOS test failures must be visible`);
       if (field(job, 'timeout-minutes') !== macosTimeout) errors.push(`${id}: macOS execution timeout changed`);
     } else if (continueOnError !== undefined && continueOnError !== 'false') {
       errors.push(`${id}: only macOS jobs may allow failure`);
@@ -450,9 +449,7 @@ export function workflowProblems(source, { optionalMacOS = false } = {}) {
       if (jobEnvironment(job, key) !== expected) errors.push(`${id}: FORGE_CI_${key} must match the runner`);
     }
     if (jobEnvironment(job, 'SUITE') !== platformEnvironment.get(id)?.SUITE) errors.push(`${id}: unexpected suite`);
-    if (optionalMacOS) {
-      if (dependencies(job).length || field(job, 'if') !== undefined) errors.push(`${id}: optional job uses workflow path filters`);
-    } else if (id === 'native-win32-arm64') {
+    if (id === 'native-win32-arm64') {
       if (dependencies(job).length) errors.push(`${id}: must run independently of classification`);
       try {
         const condition = resolveIf(source, job);
@@ -463,7 +460,7 @@ export function workflowProblems(source, { optionalMacOS = false } = {}) {
           if (runsAfterNeeds(condition, { ...scenario, cancelled: true })) errors.push(`${id}: must honor workflow cancellation`);
         }
       } catch (error) { errors.push(`${id}: unsafe job condition: ${error.message}`); }
-    } else {
+    } else if (!optionalMacOS) {
       if (!needsChanges(job)) errors.push(`${id}: must depend on changes`);
       try {
         const condition = resolveIf(source, job);
@@ -561,37 +558,136 @@ test('verify rejects a pull request whose head is another repository', () => {
 test('repository checks do not depend on macOS runner availability', () => {
   for (const [id, job] of jobsOf(workflow)) {
     assert.doesNotMatch(field(job, 'runs-on') ?? '', /^macos-/u, `${id} must run in the optional workflow`);
+    assert.notEqual(field(job, 'uses'), './.github/workflows/check-macos.yml', 'macOS queue cancellation must be isolated from repository checks');
   }
 });
 
-test('macOS shares the complete PR diff and remains independent of required jobs', () => {
-  const jobs = jobsOf(workflow);
-  const caller = jobs.get('macos');
-  assert.equal(field(caller, 'uses'), './.github/workflows/check-macos.yml');
-  assert.deepEqual(dependencies(caller), ['changes']);
-  const condition = resolveIf(workflow, caller);
-  const runs = (event, result, macos, cancelled = false) => runsAfterNeeds(condition, { event, result, macos, cancelled });
-  assert.equal(runs('pull_request', 'success', 'true'), true);
-  assert.equal(runs('pull_request', 'success', 'false'), false);
-  assert.equal(runs('pull_request', 'failure', 'false'), true);
-  assert.equal(runs('pull_request', 'success', 'true', true), false);
-  for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
-    assert.equal(runs(event, 'success', 'true'), false, event);
+const queuedMacOSJob = {
+  name: 'SQLite and IAM (darwin-arm64, macos-15)',
+  labels: ['macos-15'],
+  status: 'queued',
+  created_at: '2026-12-02T00:00:00Z',
+  runner_id: 0,
+  runner_name: '',
+  steps: [],
+};
+
+function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatus = 202 } = {}) {
+  const watcher = jobsOf(macosWorkflow).get('cancel-macos-queue');
+  assert.ok(watcher, 'macOS needs a watcher that can cancel before a runner starts');
+  const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(watcher)?.[1];
+  assert.ok(program, 'the watcher must run without a checkout');
+
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+    let now = Date.parse('2026-12-02T00:00:00Z') + ${age} * 1000;
+    Date.now = () => now;
+    globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
+    const snapshots = ${JSON.stringify(snapshots)};
+    const run = 'https://api.example.test/repos/owner/repo/actions/runs/42';
+    globalThis.fetch = async (url, { method }) => {
+      console.log(method, url);
+      if (method === 'POST' && url === run + '/cancel') return { status: ${cancelStatus} };
+      if (method !== 'GET' || url !== run + '/attempts/2/jobs') return { ok: false };
+      const jobs = snapshots.length > 1 ? snapshots.shift() : snapshots[0];
+      return jobs === null ? { ok: false } : { ok: true, json: async () => ({ jobs }) };
+    };
+    ${program.replace(/^ {10}/gmu, '')}
+  `], {
+    env: {
+      GITHUB_API_URL: 'https://api.example.test', GITHUB_REPOSITORY: 'owner/repo',
+      GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2', GITHUB_TOKEN: 'fixture',
+      MACOS_QUEUE_TIMEOUT_SECONDS: '120',
+    },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+test('macOS runner queue expiry warns and cancels only its own optional run', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { age: 119 });
+  assert.match(output, /::warning::.*120 seconds/u);
+  assert.deepEqual(output.match(/^(?:GET|POST) .+$/gmu), [
+    'GET https://api.example.test/repos/owner/repo/actions/runs/42/attempts/2/jobs',
+    'GET https://api.example.test/repos/owner/repo/actions/runs/42/attempts/2/jobs',
+    'POST https://api.example.test/repos/owner/repo/actions/runs/42/cancel',
+  ]);
+});
+
+test('macOS runner watcher leaves assigned jobs and completed failures alone', () => {
+  for (const job of [
+    { ...queuedMacOSJob, status: 'in_progress', runner_id: 12 },
+    { ...queuedMacOSJob, status: 'in_progress', steps: [{ name: 'Set up job' }] },
+    { ...queuedMacOSJob, status: 'completed', conclusion: 'failure' },
+  ]) {
+    const output = runMacOSQueueWatcher([[job]]);
+    assert.equal(output.match(/^GET /gmu)?.length, 1);
+    assert.doesNotMatch(output, /^POST |::warning::/mu);
   }
+});
+
+test('macOS runner watcher requires a confirmed queue before cancelling', () => {
+  const unrelated = { ...queuedMacOSJob, labels: ['ubuntu-24.04'] };
+  const output = runMacOSQueueWatcher([null, [unrelated], [queuedMacOSJob, queuedMacOSJob], []]);
+  assert.match(output, /::warning::/u);
+  assert.doesNotMatch(output, /^POST /mu);
+});
+
+test('macOS runner watcher reports rejected cancellation as a warning', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { cancelStatus: 409 });
+  assert.equal(output.match(/^POST /gmu)?.length, 1);
+  assert.match(output, /::warning::.*409/u);
+});
+
+test('macOS compatibility and its watcher share the standalone PR classification', () => {
+  const jobs = jobsOf(macosWorkflow);
   const classification = jobs.get('changes');
-  const output = '$' + '{{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}';
+  const watch = jobs.get('cancel-macos-queue');
+  const macOS = jobs.get('document-macos-15');
+  const pr = { event: 'pull_request', headRepo: 'owner/repo', repository: 'owner/repo', result: 'success', macos: 'true', cancelled: false };
+  const classificationRuns = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, classification), { ...pr, ...scenario });
+  assert.equal(classificationRuns({}), true);
+  assert.equal(classificationRuns({ headRepo: 'owner/fork' }), false);
+  assert.equal(classificationRuns({ event: 'push' }), false);
+  for (const job of [macOS, watch]) {
+    assert.deepEqual(dependencies(job), ['changes']);
+    const runs = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, job), { ...pr, ...scenario });
+    assert.equal(runs({}), true);
+    assert.equal(runs({ macos: 'false' }), false);
+    assert.equal(runs({ result: 'failure', macos: 'false' }), true);
+    assert.equal(runs({ cancelled: true }), false);
+    assert.equal(runs({ headRepo: 'owner/fork' }), false);
+    for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
+      assert.equal(runs({ event, result: 'skipped', macos: '' }), true, event);
+    }
+  }
+  const output = '$' + '{{ steps.classify.outputs.run_macos }}';
   assert.ok(classification.includes('      run_macos: ' + output));
-  assert.match(classification, /echo 'run_macos=true' >> "\$GITHUB_OUTPUT"/u);
-  const guard = stepBlocks(stepsOf(workflow, classification)).find((step) => step.includes('name: Validate macOS decision'));
+  const classifySteps = stepBlocks(stepsOf(macosWorkflow, classification));
+  assert.ok(classifySteps.some((step) => stepField(step, 'uses')?.startsWith('actions/checkout@') && /^ {10}fetch-depth: 0$/mu.test(step)));
+  assert.ok(classifySteps.some((step) => stepField(step, 'id') === 'classify' && stepField(step, 'run') === 'node scripts/ci-classify-changes.mjs'));
+  const guard = classifySteps.find((step) => step.includes('name: Validate macOS decision'));
   assert.ok(guard && unconditionalStep(guard));
   assert.ok(guard.includes('RUN_MACOS: ' + output));
   assert.match(guard, /case "\$RUN_MACOS" in\n\s+true\|false\) ;;\n\s+\*\)[^\n]+exit 1 ;;/u);
-  assert.match(macosWorkflow, /^  workflow_call:$/mu);
+
+  assert.equal(field(watch, 'runs-on'), 'ubuntu-24.04');
+  assert.equal(field(watch, 'timeout-minutes'), '3');
+  assert.match(watch, /^    permissions:\n      actions: write\n    steps:$/mu);
+  assert.equal(macosWorkflow.match(/^\s+actions: write$/gmu)?.length, 1);
+  const watchSteps = stepBlocks(stepsOf(macosWorkflow, watch));
+  assert.equal(watchSteps.length, 1);
+  assert.equal(stepField(watchSteps[0], 'uses'), undefined);
+  assert.match(watch, /^ {10}MACOS_QUEUE_TIMEOUT_SECONDS: '120'$/mu);
+
+  assert.match(macosWorkflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited\]$/mu);
   assert.match(macosWorkflow, /^  push:\n    branches: \[main\]$/mu);
   assert.match(macosWorkflow, /^  merge_group:\n    types: \[checks_requested\]$/mu);
-  assert.doesNotMatch(macosWorkflow, /^  pull_request:|^\s+paths(?:-ignore)?:/mu);
-  assert.ok([...jobs.values()].every((job) => !dependencies(job).includes('macos')));
-  const withPathFilter = macosWorkflow.replace('  workflow_call:', '  pull_request:\n    paths:\n      - packages/**');
+  const reusable = macosWorkflow.replace('  workflow_dispatch:', '  workflow_call:\n  workflow_dispatch:');
+  assert.match(workflowProblems(reusable, { optionalMacOS: true }).join('\n'), /trigger: macOS queue cancellation requires a standalone workflow/u);
+  const withPathFilter = macosWorkflow.replace('  pull_request:', '  pull_request:\n    paths: ["packages/**"]');
   assert.match(workflowProblems(withPathFilter, { optionalMacOS: true }).join('\n'), /trigger: workflow must not use path filters/u);
 });
 
@@ -601,7 +697,7 @@ test('primary workloads start independently and use the selected platform images
   assert.equal(field(jobs.get('verify-shards'), 'needs'), undefined);
   assert.match(field(jobs.get('verify'), 'needs'), /\bverify-shards\b/u);
   assert.doesNotMatch(workflow, /runs-on: windows-2022/u);
-  assert.doesNotMatch(macosWorkflow, /macos-15-intel|^  changes:/mu);
+  assert.doesNotMatch(macosWorkflow, /macos-15-intel/u);
 });
 
 test('macOS runs one optional Apple Silicon job with its execution timeout', () => {
@@ -609,7 +705,7 @@ test('macOS runs one optional Apple Silicon job with its execution timeout', () 
   assert.deepEqual(workflowProblems(macosWorkflow, options), []);
 
   const cases = [
-    ['document-macos-15', 'continue-on-error: true', 'continue-on-error: false', /document-macos-15: macOS job must allow failure/u],
+    ['document-macos-15', 'runs-on: macos-15', 'runs-on: macos-15\n    continue-on-error: true', /document-macos-15: macOS test failures must be visible/u],
     ['document-macos-15', 'timeout-minutes: 2', 'timeout-minutes: 1', /document-macos-15: macOS execution timeout changed/u],
     ['document-macos-15', 'FORGE_CI_ARCH: arm64', 'FORGE_CI_ARCH: x64', /document-macos-15: FORGE_CI_ARCH/u],
   ];
