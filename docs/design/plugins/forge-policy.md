@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-003 |
 | 文档名称 | 策略与审计详细设计 |
-| 版本 | V0.18.0 |
+| 版本 | V0.18.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-23 |
+| 最后更新 | 2026-12-03 |
 | 门禁 | G2 |
 | 模块状态 | 可用 |
 
@@ -24,7 +24,7 @@
 > - 人工 command 由独立服务 `ctx.commands`（`register` / `execute`）派发，**不经过 tools 管线**，须显式接线才能纳入同一门禁。
 > - 审批由 `ctx.approval`（`setPolicy` / `request`）与 `approval/request`（waterfall）承担；子 Agent 深度由 `ctx.subagents.resolveMaxDepth` 约束。
 > **2026-10-24 宿主行为实验（探针 9/9 通过）**：在目标环境用 `dsh --profile sdk` 叠加临时 patch 挂载探针插件，插件在真实进程内经 `ctx.tools` 派发调用。断言：guard 拒绝时工具体零调用且结果为错误、先注册的宽松 guard 不能放行后续拒绝、`tools/pre-execute` 的异步放行与拒绝决策均被采纳、`ask` 在无 agent 时降级为拒绝、`tools/result` 观察者抛错不影响结果与已发生副作用、卸载后工具不可见且再调用报 unknown tool、命令面由独立服务派发而工具管线 guard 未见到该次调用、`approval` 策略 `never` 返回 `rejected`。复跑：`node scripts/probe/run-host-probe.mjs`（无 `dsh` 时跳过，不伪装通过）。
-> **2026-10-24 委派继承实验（探针 32/32 通过、1 blocked）**：在目标环境用宿主自己的 agent 工厂按 `parentAgent` + `origin=subagent` + `delegationDepth=1` 创建子 agent，并用**子作用域自己的工具管线**派发调用。实测三件事：① **作用域 guard 会约束子 Agent**——父作用域注册的 guard 在子作用域派发全局工具 `bash` 时照常拒绝（返回 guard 理由，工具体零调用）；② **父 agent 视图上的 `ctx.tools.restrict` 不继承**——父视图把 `bash` 拒绝掉后，子 agent 视图里 `bash` 仍然可见；③ 作用域内 `register` 的工具不进子 agent 视图（子作用域派发报 `unknown tool`），子作用域注册也不上浮到父视图，`dispose` 后限制与子注册都恢复。另实测委派服务路径：`subagents.startActivation({provider:'fork',…})` 接受并按 provider 建出子会话（`listChildren` 可见、`childId` 回填），子轮次因本 profile **无 LLM 提供方**以 `stopReason: error` 收束；`currentInitiator()` 只在显式边界内可读（边界外 `undefined`、`withInitiator` 内为父 agent id），宿主契约明确它只是进程内因果归属，既非存活证明也非授权。
+> **宿主作用域实测**：目标 DSH 的 SDK profile 中，`fork` 接受消息并构建真实子 Agent。以实际父、子 Agent 身份调用同一个合成工具，父 Agent 的本地 guard 拒绝且工具体零执行，子 Agent 调用成功。父 Agent 的 `restrict` 与双方本地注册各自隔离，卸载后清除。本 profile 的子轮次因无 LLM 提供方以 `stopReason: error` 结束。`currentInitiator()` 只在显式边界内可读，表示进程内因果归属。见[策略与审计实测边界](../verification/forge-policy.md)。
 > **2026-10-24 候选平台只读事实（Ubuntu 24.04.5 / Linux aarch64，未做沙箱实验）**：`bwrap` 0.9.0 可用；Landlock 在活跃 LSM 列表中，`landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)` 返回 ABI **8**；glibc 2.39；`node-pty` 未安装（`MODULE_NOT_FOUND`，不能据此判断 ABI 或不兼容）。这只说明 Linux aarch64 上存在可用的沙箱原语，未验证具体规则能否满足产品需求，也不改变"策略与沙箱叠加顺序仍未实验"的结论。
 > **仍未实验**：审批 UI 的注册方式与超时语义、`$DSH_HOME` 的确切范围。有模型提供方的环境里“模型自决调用”与策略×沙箱叠加顺序已于 2026-10-24 实测（见 §9.2.2/§9.2.3）。
 > **仍未核验**：审批 UI 的注册方式与超时语义、`$DSH_HOME` 的确切范围。
@@ -170,7 +170,7 @@ export interface PolicyDecision {
 |---|---|
 | 业务工具（含 scoped 注册） | 已映射的工具进入统一动作判定；未映射的普通宿主工具为 `out-of-scope`，不能仅凭 guard 已安装就声称全部受控 |
 | 人工 command | command 由独立服务派发、**不经工具管线**（探针证据），必须显式接线：未登记的 command 默认拒绝，登记 command 内的动作仍走同一 `action` 判定 |
-| 子 Agent | 实测（2026-10-24）：**作用域 guard 会继承**——父作用域 guard 在子作用域派发时照常拒绝且工具体零调用；**父 agent 视图的 `restrict` 不继承**，子视图仍看得见被父视图拒绝的工具；作用域内注册的工具不进子视图。因此约束必须落在**作用域 guard**（会继承）上，不能只靠父视图 `restrict`；有模型提供方的环境里“模型自决调用”**已于 2026-10-24 实测不绕开门禁**（含经 `subagent` 的委托路径，见 §9.2.2/§9.3）；未获批准的动作仍一律关闭，不允许以委派绕过门禁 |
+| 子 Agent | 真实 `fork` 使用独立的 Agent 工具作用域。父 Agent 本地的 guard、`restrict` 与工具注册留在父侧。受控写由部署的策略插件在宿主工具管线中逐次判定。含模型环境的历史委派与门禁测试见 §9.2.2 与 §9.3。 |
 | bash/pwsh、脚本、通用 HTTP、`run_code` | 目标是明确映射后按类别受控；当前未映射的宿主工具不由本门禁自动覆盖。实际映射与执行约束须分别验证，不向任意解释器注入业务凭据 |
 
 **失败与卸载**：业务工具插件对策略服务声明硬依赖；策略未挂载、被卸载或版本不符时工具插件不挂载，入口关闭且无可调用残留（卸载清理已由宿主探针验证）。不提供 fail-open、通用 `run(command)` 或正则黑名单式安全保证。
@@ -544,7 +544,7 @@ flowchart TD
 | 流程与事实源 | 事实源不可用时动作继续并记 `unevaluated`、保护分支与 force push 恒判定、变更号缺失拒绝 | 本地夹具 |
 | 策略层 | 组织验签失败只降级写、只读不中断、本机放宽被拒并记录、`rules_digest` 复算 | 本地夹具 + 宿主探针 |
 | 退出与卸载 | 卸载后工具面与命令面无残留可调用入口；退出前审计已落盘 | 宿主探针 + 本地夹具 |
-| 宿主探针 | guard 拒绝零副作用与单调性、pre-execute 异步决策、`ask` 无 agent 降级、`tools/result` 观察异常、命令面独立、`approval=never`、卸载清理，真实委派（子 agent 由宿主工厂按 `parentAgent`/`origin=subagent` 创建：作用域 guard 继承、父视图 `restrict` 不继承、子注册不上浮、dispose 清理）与 `subagents.startActivation` 路径，门禁集成合成查询（登记可执行 / 未开放 / 未登记 / 错目标 / 自报 `readOnly` 无效）、受保护路径（直接 / 穿越 / symlink 别名拒绝，根外放行）与 `$DSH_HOME` 解析事实 | `node scripts/probe/run-host-probe.mjs`（目标 DSH；无 `dsh` 跳过） |
+| 宿主探针 | guard 拒绝零执行与单调性、异步执行前决策、`ask` 无 Agent 降级、结果观察异常、命令面独立、`approval=never`、卸载清理。验证真实 `fork` 的创建、消息接收、工具作用域与终态，普通读执行、缺身份写动作拒绝，及临时 `DSH_HOME` 和显式追加保护根。 | `node --test tests/host-probe.test.mjs`（目标 DSH 的 SDK profile） |
 | 端到端 | 双端各跑一次拒绝、一次确认、一次放行 | 手工 + 脚本 |
 
 覆盖率门槛：≥70%；安全关键分支（受保护路径、确认超时、必要审计不可写、卸载清理）必须同时有正向与负向用例。包与门禁骨架已存在；未完成的企业环境和双端判据仍按各自状态验收。

@@ -43,6 +43,7 @@ node scripts/probe/run-host-probe.mjs
 | `isolated-dsh-home` | 宿主进程使用驱动为本轮创建的 `DSH_HOME` |
 | `protected-root-resolution` | 以临时 `DSH_HOME` 展开显式追加根，根与后代命中，相邻目录不命中 |
 | `delegation-service-start-activation` | 真实 `fork` 服务创建子会话、接收首条消息、进入终态并完成清理 |
+| `subagent-fork-tool-scopes` | 父 Agent 的本地 guard、工具和 `restrict` 各自隔离，临时工具和限制随卸载清理 |
 
 策略开关、受保护路径和审计状态分别由[开关回归](../../packages/forge-policy/test/gate-semantic-switches.test.mjs)、[路径回归](../../packages/forge-policy/test/gate-protected-paths.test.mjs)和[审计回归](../../packages/forge-policy/test/execution-audit.test.mjs)覆盖。
 
@@ -75,18 +76,11 @@ node scripts/probe/run-bundle-install-rehearsal.mjs
 
 ## 真实委派与继承实验（#20 AC3，宿主探针内）
 
-宿主探针里的 `subagent-inherits-parent-guards-not-view-restrictions`、`delegation-initiator-scope-is-causal-only`、
-`delegation-service-start-activation` 三项用宿主自己的 agent 工厂与委派服务跑真实子 Agent：父 agent 按
-`parentAgent`/`origin=subagent`/`delegationDepth=1` 创建子 agent，再用**子作用域自己的工具管线**派发调用。
-探针验证父作用域 guard 在子作用域生效、工具体零调用，作用域工具和视图限制按各自规则隔离。
-`currentInitiator()` 只在显式边界内可读。`startActivation()` 在顶层传入 `parent`、`prompt`、`cwd`，
-核对已接收的消息和执行终态后释放 activation。默认 SDK profile 缺少模型提供方时，子轮次以错误结束。
-会话和存储记录位于本轮临时目录（`session-persistence-jsonl` 与 `storage-json` 的 `root`）。
-证据与复跑：上述三项即探针步 `subagent-inherits-parent-guards-not-view-restrictions`、
-`delegation-initiator-scope-is-causal-only`、`delegation-service-start-activation`，运行
-`node scripts/probe/run-host-probe.mjs`（目标 DSH；无 `dsh` 时跳过）。实测记录见
-[forge-policy 的编制依据](../../docs/design/plugins/forge-policy.md)中「2026-10-24 委派继承实验
-（探针 32/32 通过、1 blocked）」。
+`startActivation()` 通过当前 `fork` 接口传入顶层 `parent`、`prompt`、`cwd`。探针核对指定子会话、已接收的消息、执行终态和释放结果。
+在子会话发布时，探针分别以实际的父、子 Agent 身份派发同一个合成工具。父 Agent 的本地 guard 拒绝调用，工具体零执行，子 Agent 的调用执行一次。双方的临时工具分属各自作用域，父 Agent 的 `restrict` 作用于父视图。`currentInitiator()` 只在显式边界内可读。
+
+SDK 回归要求技能发现、Agent 视图、`fork` 作用域、因果归属和真实委派均通过。默认 SDK profile 缺少模型提供方，模型运行面单列 `blocked`。会话和存储位于本轮临时目录（`session-persistence-jsonl` 与 `storage-json` 的 `root`）。
+复跑 `node --test tests/host-probe.test.mjs`，见[策略与审计实测边界](../../docs/design/verification/forge-policy.md)。
 
 ## Teamflow 证据探针（r13，只读）
 
@@ -122,16 +116,10 @@ node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --r
   受控写批准）不在本探针范围，也不能用它替代。
 - **已实测**：真实 agent 会话可在 `sdk` profile 创建（`agents.create({sessionId, meta, setup})`），
   且作用域限制只落在该 agent 视图（见 `agent-scoped-restriction-is-per-scope`）。
-- **已实测（目标 DSH）**：子 Agent 的限制继承——作用域 guard 会约束子 Agent（拒绝生效、工具体零调用），
-  父 agent 视图的 `restrict` **不**继承（子视图仍看得见被父视图拒绝的全局工具）；作用域内注册的工具
-  不进子视图，`dispose` 后限制与子注册都清理。子 Agent 由宿主工厂按 `parentAgent`/`origin=subagent`/
-  `delegationDepth=1` 创建，该实验不需要模型参与。复跑 `node scripts/probe/run-host-probe.mjs`
-  （步 `subagent-inherits-parent-guards-not-view-restrictions`），记录见 forge-policy 编制依据
-  「2026-10-24 委派继承实验（探针 32/32 通过、1 blocked）」。
+- **已实测（目标 DSH）**：真实 `fork` 子 Agent 有自己的工具视图与本地 guard。父 Agent 的本地工具、`restrict` 和 guard 作用于父侧。受控写由部署的策略插件在宿主工具管线中逐次判定。
 - **未跑通（报告里单列 `blocked`）**：官方行的**运行时**模型面（本 profile 无 LLM 提供方）；
   「模型自决调用」是否绕开门禁由模型门禁探针另行覆盖（见 forge-policy §9.2.2/§9.3），不属本探针。
-- 已知子 Agent provider 为 `spawn`（`inheritsParentContext: false`）与 `fork`（`true`），这是声明事实，
-  不等于继承行为；上面的继承结论来自作用域工具管线的真实派发实测，不依赖该声明。
+- `fork` 继承会话上下文。工具作用域的判据来自真实 Agent 身份下的派发与视图查询。
 - 尚未覆盖：策略与沙箱的叠加顺序、审批 UI 的注册方式与超时语义、`$DSH_HOME` 确切范围。
   这些在对应设计的未决事项里保留并注明截止门禁。
 - 探针插件只在探针 profile 内挂载，不写入任何用户 profile，也不改宿主代码。

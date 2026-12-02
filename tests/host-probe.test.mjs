@@ -45,6 +45,13 @@ test('dispatchTool: sends the target host one call with parsed arguments', async
   assert.deepEqual(result.shape.keys, ['isError', 'content', 'value']);
 });
 
+test('dispatchTool: preserves the calling agent', async () => {
+  const agent = { id: 'probe-child' };
+  const host = singleCallHost(() => textResult('probe ran'));
+  await dispatchTool({ tools: host.tools }, 'probe_scoped', {}, { agent });
+  assert.equal(host.seen[0].agent, agent);
+});
+
 test('dispatchTool: preserves the single result error details', async () => {
   const host = singleCallHost(() => ({
     isError: true,
@@ -98,7 +105,16 @@ test('host probe: target DSH honours the documented tool-pipeline semantics with
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
   assert.equal(run.status, 0, `host probe failed (exit ${run.status}):\n${output}`);
   assert.match(output, /\d+\/\d+ checks passed/, 'host probe must report a check summary');
-  assert.match(output, /^ok   delegation-service-start-activation$/m, 'the SDK profile must exercise fork activation');
+  const lines = output.split(/\r?\n/u);
+  for (const required of [
+    'skills-registry-discovery-and-load',
+    'agent-scoped-restriction-is-per-scope',
+    'subagent-fork-tool-scopes',
+    'delegation-initiator-scope-is-causal-only',
+    'delegation-service-start-activation',
+  ]) {
+    assert.ok(lines.includes(`ok   ${required}`), `the SDK profile must pass ${required}:\n${output}`);
+  }
   assert.doesNotMatch(output, /^FAIL /m, 'no host probe check may fail');
 });
 
