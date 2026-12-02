@@ -1034,9 +1034,9 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     const getBinding = async () => {
       const response = await call(handler, 'GET', '/api/forge-iam/view');
       assert.equal(response.statusCode, 200);
-      const { principal, gatewayCredential } = response.json();
+      const { principal, gatewayCredential, sessionBinding } = response.json();
       assert.equal(gatewayCredential.state, 'configured');
-      return { principal, baseURL: gatewayCredential.baseURL, generation: gatewayCredential.generation };
+      return { principal, baseURL: gatewayCredential.baseURL, generation: gatewayCredential.generation, sessionBinding };
     };
     const grants = createGrantStore(credentials);
     const { grant } = await grants.read();
@@ -1052,7 +1052,33 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
     const openedForA = await getBinding();
     assert.equal(openedForA.principal, subject);
 
-    await t.test('changing a Key with the same account and address rejects the old generation', async () => {
+    await t.test('a delayed issuance from the same account before sign-in is rejected', async () => {
+      const nextSession = Buffer.alloc(32, 14).toString('base64url');
+      await grants.write({ ...grant, sessionInstanceId: nextSession });
+      await iam.syncFromStore();
+      const current = await getBinding();
+      assert.equal(current.principal, openedForA.principal);
+      assert.equal(current.baseURL, openedForA.baseURL);
+      assert.equal(current.generation, openedForA.generation);
+      const fresh = await begin(current);
+      assert.equal(fresh.statusCode, 200);
+      const stale = await begin(openedForA);
+      assert.equal(stale.statusCode, 409);
+      assert.equal(stale.json().error.code, 'IAM_MODEL_CONTEXT_CHANGED');
+      assert.match(current.sessionBinding, /^[A-Za-z0-9_-]{43}$/);
+      assert.notEqual(current.sessionBinding, nextSession);
+      assert.notEqual(current.sessionBinding, openedForA.sessionBinding);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
+      assert.equal((await put({ defaultModelId: 'model-a', attemptId: fresh.json().attemptId })).json().persisted, true);
+      await grants.write(grant);
+      await iam.syncFromStore();
+      await credentials.modifyRecord(MODEL_SELECTION_KEY, () => baseline);
+      await runtime.refresh();
+    });
+
+    await t.test('changing a Key with the same account and address rejects the old generation and ticket', async () => {
+      const issuedBefore = await begin(openedForA);
+      assert.equal(issuedBefore.statusCode, 200);
       seedGateway(credentials, { value: 'synthetic-rotated-key-a', issuer, ownerSubject: subject, enteredAt: new Date(now).toISOString() });
       await iam.loadGatewayCredential({ force: true });
       await runtime.refresh();
@@ -1060,6 +1086,9 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
       assert.equal(rotated.principal, openedForA.principal);
       assert.equal(rotated.baseURL, openedForA.baseURL);
       assert.notEqual(rotated.generation, openedForA.generation);
+      const oldWrite = await put({ defaultModelId: 'model-a', attemptId: issuedBefore.json().attemptId });
+      assert.equal(oldWrite.statusCode, 409);
+      assert.deepEqual(await credentials.readRecord(MODEL_SELECTION_KEY), baseline);
       const valid = await begin(rotated);
       assert.equal(valid.statusCode, 200);
       const stale = await begin(openedForA);

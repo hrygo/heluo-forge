@@ -43,6 +43,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_ABORTED',
   'ERR_EMPTY_RESPONSE',
   'ERR_TIMED_OUT',
+  'ERR_CONNECTION_TIMED_OUT',
 ]);
 
 // What the user can do about each failure. The code is always shown with it,

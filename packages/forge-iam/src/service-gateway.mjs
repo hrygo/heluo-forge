@@ -6,6 +6,7 @@ import { IamError } from './errors.mjs';
 import { evaluateGatewayBinding, resolveTargetBaseURL } from './gateway-binding.mjs';
 import { normalizeGatewayBaseURL } from './model-options.mjs';
 import { isAccessExpired, isRefreshUsable } from './record.mjs';
+import { modelPreferenceSessionBinding } from './session-identity.mjs';
 import { StoreError } from './store.mjs';
 import { addSeconds, grantIdentity, nowIso, safeMessage } from './service-helpers.mjs';
 
@@ -401,7 +402,8 @@ export function createServiceGateway(env) {
   function issueModelPreference(defaultModelId, expectedBinding) {
     const binding = currentPreferenceBinding();
     if (expectedBinding !== undefined && (expectedBinding?.principal !== binding.grant.subject
-      || expectedBinding.baseURL !== binding.baseURL || expectedBinding.generation !== binding.generation)) {
+      || expectedBinding.baseURL !== binding.baseURL || expectedBinding.generation !== binding.generation
+      || expectedBinding.sessionBinding !== modelPreferenceSessionBinding(binding.grant))) {
       throw preferenceChanged();
     }
     for (const attempt of preferenceAttempts.values()) {

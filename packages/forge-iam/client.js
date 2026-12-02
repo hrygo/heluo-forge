@@ -5505,20 +5505,23 @@ window.__ModuleLoader__.load({
 
     function sameOnboardingBinding(first, second) {
       return first?.principal === second?.principal
+        && first?.sessionBinding === second?.sessionBinding
         && first?.gatewayCredential?.baseURL === second?.gatewayCredential?.baseURL
         && first?.gatewayCredential?.generation === second?.gatewayCredential?.generation;
     }
 
     function onboardingBindingKey(view) {
-      return JSON.stringify([view.principal, view.gatewayCredential.baseURL, view.gatewayCredential.generation]);
+      return JSON.stringify([view.principal, view.sessionBinding, view.gatewayCredential.baseURL, view.gatewayCredential.generation]);
     }
 
     function expectedOnboardingModelBinding(view) {
       const principal = onboardingCredentialPrincipal(view);
       const { baseURL, generation = null } = view?.gatewayCredential ?? {};
-      if (!principal || typeof baseURL !== 'string' || !baseURL.trim()
+      const sessionBinding = view?.sessionBinding;
+      if (!principal || typeof sessionBinding !== 'string' || !sessionBinding
+        || typeof baseURL !== 'string' || !baseURL.trim()
         || (generation !== null && (typeof generation !== 'string' || !generation.trim()))) return null;
-      return { principal, baseURL, generation };
+      return { principal, baseURL, generation, sessionBinding };
     }
 
     async function withOnboardingModelDeadline(request) {
@@ -5871,6 +5874,7 @@ window.__ModuleLoader__.load({
         advanceViewEpoch(viewBarrier);
         try {
           if (marker !== 'done') {
+            modelRequestRef.current = null;
             try { await postJson('/api/forge-iam/cancel', { timeoutMs: SIGN_IN_TIMEOUT_MS }); } catch { /* best effort */ }
           }
           if (live.current && openGenerationRef.current === gen && marker) writeMarker(marker);
