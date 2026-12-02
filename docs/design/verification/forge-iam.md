@@ -8,6 +8,8 @@
 
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
+**首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。
+
 ## 多端与网关证据
 
 [issue #303](https://github.com/hrygo/heluo-forge/issues/303) 汇总插件已在 Windows、麒麟、UOS 与 macOS 多机真测；权限、重启、用户隔离和恢复等专项及其版本与证据仍待逐项整理，不能由多机汇总推定专项通过。网关地址、SSE 与错误处理的后续验证由 [issue #304](https://github.com/hrygo/heluo-forge/issues/304) 跟踪。
