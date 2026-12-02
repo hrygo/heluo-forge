@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.47 |
+| 版本 | V0.3.48 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -110,11 +110,13 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 随包 `init-enterprise-plugin.mjs` 对核心安装成功的 `web` 检查实际 Node 24 LTS 与内存 SQLite。合成员工 ZIP 的真实启动器通过 macOS arm64 和断网 Linux x64／arm64 演练。旧包、普通 profile 和 dry-run 保持核心路径，组件预检失败保留核心退出码。 [员工 Web 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] 员工 Web 在核心安装成功或同版本复用后，先流式核对 `SHA256SUMS` 已登记的组件文件，再执行 Node 与 SQLite 预检。回归覆盖含空格和中文路径、同尺寸改动、摘要表缺失和重复、同字节包外链接、已登记文件与整根缺失、恢复后重跑。核心安装结果和旧包、自定义 profile、dry-run 路径保持可用。 [员工 Web 完整性验证](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] 原生 Windows x64 runner 解包含成员工 ZIP 后执行 `install-windows.cmd`，分别核验 SQLite 可用和禁用时的同版 Web 安装路径。 [Windows 员工 ZIP 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
+- [x] 包内员工 CLI 在目标 profile 尚未创建时执行合成冷装。核心安装成功才出现 Coremail 预检结果，核心安装失败保留原退出码与结构化错误。 [员工 Web 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
 - [x] Desktop 工作区呈现后对当前组件布局与随包独立 Node 做后台预检。窗口反复唤起仍单飞，确认退出和应用更新取消当前任务，迟到结果不写入诊断。Electron 替身验证生命周期，Linux arm64 实包资源与临时重封装的当前 Desktop 源码验证工作区触发。 [Desktop 预检验证记录](../design/verification/coremail-bundled-activation.md#desktop-后台运行时预检)
 - [x] Desktop 工作区呈现后流式校验组件摘要。缺件、字节变化、链接或摘要清单打开后的文件身份失配均跳过运行时预检，只记录组件诊断。组件修复后重启复用核心首启标记。退出和更新取消完整性校验或运行时预检，并等待当前阶段结束。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
-- [ ] 扩展现有包和 `--dry-run` 用例，加冷机、无公网、非 ASCII／含空格路径、组件准备挂起、校验错误与重启重试。证明旧包和普通自定义 profile 继续走核心路径，邮件错误只影响组件结果。
+- [x] Desktop 壳在工作区可见、组件校验与 Node／SQLite 预检通过后，为 `heluo-desktop` 执行可注入的准备阶段。合成夹具覆盖含空格和中文的路径、准备挂起、退出及更新取消、失败后重启、移走组件载荷后的核心启动和合成回执保留。 [Desktop 离线准备接缝](../design/verification/coremail-bundled-activation.md#desktop-离线准备接缝)
+- [ ] 随正式签名的员工 Web 与 Desktop 制品复跑冷机、断网准备、校验失败和重启重试。员工 Web 移除安装介质后从已安装 profile 启动并读取独立回执。保留旧包、普通 profile 和 `--dry-run` 的核心行为。
 - [ ] 员工 Web 与 Desktop 在运行时预检通过后独立准备已验签的组件。Desktop 将准备接入工作区就绪后的后台任务和退出／升级取消链。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
-- [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`。用慢回执夹具断言工作区正常启动，安装介质移除后再测。独立提交。
+- [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`，并按目标验收正常入口使用实际签名回执、离线重启及移除安装介质后的行为。独立提交。
 
 ### F4 会话装配、补偿与升级
 

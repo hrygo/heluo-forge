@@ -509,7 +509,8 @@ function recordingLog({ directory, level = 'info' } = {}) {
 function world(t, {
   electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile,
   assets, candidates, preflight, preflightDesktopDelivery, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore,
-  runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, verifyCoremailPayload, preflightCoremail, resolveEnv, resolveProfileDir, scriptExec, probeIam,
+  runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, verifyCoremailPayload, preflightCoremail, prepareCoremail,
+  resolveEnv, resolveProfileDir, scriptExec, probeIam,
   updatePage, updateStatePath, updateProcessRunning,
   allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, loginPathVerified, makeRuntime = createRuntime,
 } = {}) {
@@ -565,6 +566,7 @@ function world(t, {
     ...(preflight === undefined ? {} : { preflight }),
     ...(verifyCoremailPayload === undefined ? {} : { verifyCoremailPayload }),
     ...(preflightCoremail === undefined ? {} : { preflightCoremail }),
+    ...(prepareCoremail === undefined ? {} : { prepareCoremail }),
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
@@ -1798,6 +1800,9 @@ const coremailDiagnosticLines = (path) => readFileSync(path, 'utf8').split('\n')
 const coremailIntegrityLines = (path) => readFileSync(path, 'utf8').split('\n')
   .filter((line) => line.startsWith('Coremail 制品完整性 '));
 
+const coremailPreparationLines = (path) => readFileSync(path, 'utf8').split('\n')
+  .filter((line) => line.startsWith('Coremail 离线准备 '));
+
 async function waitForObservation(observe, timeout = 2_000) {
   const deadline = performance.now() + timeout;
   while (performance.now() < deadline) {
@@ -1895,7 +1900,156 @@ test('Coremail integrity diagnostics keep a fixed reason and omit file details',
   assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
 });
 
-for (const [action, stage] of [['quit', 'runtime'], ['quit', 'integrity'], ['update', 'runtime'], ['update', 'integrity']]) {
+const availableCoremailRuntime = { status: 'passed', node: '24.21.0', sqlite: '3.53.4' };
+
+test('Coremail preparation waits for a visible workspace, starts once, and keeps staged bytes after payload removal', { timeout: 5_000 }, async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const diagnosticLog = join(root, 'first-run.log');
+  const receipt = join(root, 'userData', 'coremail-installation.json');
+  const archive = 'components/coremail/archives/product.tgz';
+  const pkg = employeePackage(join(root, '员工 制品'), {
+    extraFiles: { 'components/coremail/manifest.json': '{}\n', [archive]: 'fixture runtime bytes\n' },
+  });
+  const load = Promise.withResolvers();
+  const hold = Promise.withResolvers();
+  t.after(() => {
+    load.resolve();
+    hold.resolve(false);
+  });
+  const calls = [];
+  let runtimeSignal;
+  const options = {
+    assets: pkg.directory,
+    markerPath,
+    diagnosticLog,
+    profile: 'heluo-desktop',
+    preflightCoremail: async ({ signal }) => {
+      runtimeSignal = signal;
+      return availableCoremailRuntime;
+    },
+    prepareCoremail: async (directory, { signal }) => {
+      calls.push({ directory, signal, visible: first.windows[0].visible });
+      if (!await hold.promise || signal.aborted) return null;
+      writeFileSync(receipt, readFileSync(join(directory, archive)));
+      return { status: 'staged', receipt: 'synthetic-private-receipt' };
+    },
+  };
+  const first = world(t, { ...options, electron: { workspaceLoad: load.promise } });
+  assert.deepEqual(await first.shell.outcome, { started: true, origin: ORIGIN });
+  assert.equal(calls.length, 0);
+  first.windows[0].hide();
+  const page = first.views[0].webContents;
+  page.currentUrl = LAUNCH;
+  page.emit('did-navigate', {}, LAUNCH, 200);
+  load.resolve();
+  await waitForObservation(() => calls.length === 1);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].directory, pkg.directory);
+  assert.equal(calls[0].visible, true);
+  assert.ok(runtimeSignal instanceof AbortSignal);
+  assert.strictEqual(calls[0].signal, runtimeSignal);
+  assert.equal(runtimeSignal.aborted, false);
+  assert.equal(first.installs.length, 1);
+  assert.equal(existsSync(receipt), false);
+  const marker = readFileSync(markerPath, 'utf8');
+  first.handlers['second-instance'][0]();
+  first.trays[0].menu.find((item) => item.label === '显示窗口').click();
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(coremailPreparationLines(diagnosticLog), []);
+
+  hold.resolve(true);
+  await waitForObservation(() => coremailPreparationLines(diagnosticLog).length > 0);
+  assert.deepEqual(coremailPreparationLines(diagnosticLog), ['Coremail 离线准备 {"status":"staged"}']);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
+  const stagedBytes = readFileSync(receipt);
+  assert.equal(stagedBytes.toString(), 'fixture runtime bytes\n');
+
+  rmSync(join(pkg.directory, 'components', 'coremail'), { recursive: true });
+  const second = world(t, options);
+  assert.deepEqual(await second.shell.outcome, { started: true, origin: ORIGIN });
+  await waitForObservation(() => coremailIntegrityLines(diagnosticLog).length === 2);
+  assert.match(coremailIntegrityLines(diagnosticLog).at(-1), /COMPONENT_LAYOUT_INVALID/u);
+  assert.equal(second.installs.length, 0);
+  assert.deepEqual(second.views[0].webContents.loads, [LAUNCH]);
+  assert.equal(calls.length, 1);
+  assert.equal(readFileSync(markerPath, 'utf8'), marker);
+  assert.deepEqual(readFileSync(receipt), stagedBytes);
+});
+
+test('Coremail preparation failure is recorded without private details and retries without reinstalling the workspace', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const diagnosticLog = join(root, 'first-run.log');
+  const pkg = employeePackage(join(root, '员工 制品'), {
+    extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+  });
+  let calls = 0;
+  const options = {
+    assets: pkg.directory,
+    markerPath,
+    diagnosticLog,
+    profile: 'heluo-desktop',
+    preflightCoremail: async () => availableCoremailRuntime,
+    prepareCoremail: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('synthetic-private-failure');
+      return { status: 'staged' };
+    },
+  };
+  const first = world(t, options);
+  assert.deepEqual(await first.shell.outcome, { started: true, origin: ORIGIN });
+  await waitForObservation(() => coremailPreparationLines(diagnosticLog).length === 1);
+  assert.deepEqual(coremailPreparationLines(diagnosticLog), [
+    'Coremail 离线准备 {"status":"failed","reason":"COMPONENT_PREPARATION_FAILED"}',
+  ]);
+  const marker = readFileSync(markerPath, 'utf8');
+  const second = world(t, options);
+  assert.deepEqual(await second.shell.outcome, { started: true, origin: ORIGIN });
+  await waitForObservation(() => coremailPreparationLines(diagnosticLog).length === 2);
+  assert.equal(coremailPreparationLines(diagnosticLog).at(-1), 'Coremail 离线准备 {"status":"staged"}');
+  assert.equal(calls, 2);
+  assert.equal(first.installs.length, 1);
+  assert.equal(second.installs.length, 0);
+  assert.equal(readFileSync(markerPath, 'utf8'), marker);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
+});
+
+test('Coremail preparation stays closed for failed or invalid preflights and other profiles', async (t) => {
+  for (const scenario of [
+    { profile: 'heluo-desktop', runtime: { status: 'failed', reason: 'SQLITE_UNAVAILABLE' } },
+    { profile: 'heluo-desktop', runtime: { status: 'passed', node: '24.21.0', sqlite: 'invalid' } },
+    { profile: 'custom', runtime: availableCoremailRuntime },
+  ]) {
+    const root = temp(t);
+    const diagnosticLog = join(root, 'first-run.log');
+    const pkg = employeePackage(join(root, '员工 制品'), {
+      extraFiles: { 'components/coremail/manifest.json': '{}\n' },
+    });
+    let calls = 0;
+    const fx = world(t, {
+      assets: pkg.directory,
+      profile: scenario.profile,
+      diagnosticLog,
+      preflightCoremail: async () => scenario.runtime,
+      prepareCoremail: async () => {
+        calls += 1;
+        return { status: 'staged' };
+      },
+    });
+    assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+    await waitForObservation(() => coremailDiagnosticLines(diagnosticLog).length === 1);
+    assert.equal(coremailDiagnosticLines(diagnosticLog).length, 1);
+    assert.equal(calls, 0);
+    assert.deepEqual(coremailPreparationLines(diagnosticLog), []);
+  }
+});
+
+for (const [action, stage] of [
+  ['quit', 'runtime'], ['quit', 'integrity'], ['quit', 'preparation'],
+  ['update', 'runtime'], ['update', 'integrity'], ['update', 'preparation'],
+]) {
   test(`Coremail ${stage} verification aborts and settles before ${action}`, { timeout: 5_000 }, async (t) => {
     const root = temp(t);
     const pkg = employeePackage(join(root, '员工 制品'), {
@@ -1917,8 +2071,9 @@ for (const [action, stage] of [['quit', 'runtime'], ['quit', 'integrity'], ['upd
       ...(stage === 'integrity' ? { verifyCoremailPayload: (_directory, options) => hold(options) } : {}),
       preflightCoremail: (options) => {
         runtimeCalls += 1;
-        return stage === 'runtime' ? hold(options) : null;
+        return stage === 'runtime' ? hold(options) : availableCoremailRuntime;
       },
+      ...(stage === 'preparation' ? { prepareCoremail: (_directory, options) => hold(options) } : {}),
       updater: action === 'update' ? {
         checkForUpdates: async () => ({ status: 'available', available: { version: '0.3.0', force: false } }),
         downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false } }),
@@ -1960,12 +2115,12 @@ for (const [action, stage] of [['quit', 'runtime'], ['quit', 'integrity'], ['upd
     assert.deepEqual(updates, []);
 
     const beforeLateResult = readFileSync(diagnosticLog, 'utf8');
-    probe.resolve({ status: 'passed', node: '24.21.0', sqlite: '3.53.4' });
+    probe.resolve(stage === 'preparation' ? { status: 'staged' } : availableCoremailRuntime);
     await tick();
     await tick();
     assert.equal(fx.log.at(-1), 'quit');
     assert.deepEqual(updates, action === 'update' ? ['apply', 'spawn'] : []);
-    assert.equal(runtimeCalls, stage === 'runtime' ? 1 : 0);
+    assert.equal(runtimeCalls, stage === 'integrity' ? 0 : 1);
     assert.equal(readFileSync(diagnosticLog, 'utf8'), beforeLateResult);
   });
 }

@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, coremailIntegrityRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
+import { appendDiagnostic, coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, isCoremailRuntimeReady, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
@@ -133,7 +133,8 @@ const originOf = (target) => {
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
+ *   pnpmStore?: Function, verifyCoremailPayload?: Function, preflightCoremail?: Function, prepareCoremail?: Function,
+ *   profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
@@ -168,7 +169,7 @@ export function startShell(electron, options) {
     cliOutcome: null,
     cliRepair: null,
     runtimeStopAttempted: null,
-    coremailPreflight: null,
+    coremailTask: null,
     quitting: false,
     retrying: false,
     retryingUpdate: false,
@@ -456,8 +457,8 @@ export function startShell(electron, options) {
     }
   }
 
-  function startCoremailPreflight(directory) {
-    if (!directory || context.quitting || context.coremailPreflight !== null || typeof options.preflightCoremail !== 'function') return;
+  function startCoremailTask(directory) {
+    if (!directory || context.quitting || context.coremailTask !== null || typeof options.preflightCoremail !== 'function') return;
     const controller = new AbortController();
     const { signal } = controller;
     const verify = options.verifyCoremailPayload ?? verifyCoremailPayload;
@@ -479,13 +480,23 @@ export function startShell(electron, options) {
       } catch {
         runtime = { status: 'failed', reason: 'RUNTIME_PROBE_FAILED' };
       }
-      if (!signal.aborted && runtime !== null) record(coremailRuntimeRecord(runtime));
+      if (signal.aborted || runtime === null) return;
+      record(coremailRuntimeRecord(runtime));
+      if (profile !== 'heluo-desktop' || !isCoremailRuntimeReady(runtime) || typeof options.prepareCoremail !== 'function') return;
+
+      let preparation;
+      try {
+        preparation = await options.prepareCoremail(directory, { signal });
+      } catch {
+        preparation = { status: 'failed' };
+      }
+      if (!signal.aborted) record(coremailPreparationRecord(preparation));
     });
-    context.coremailPreflight = { controller, running };
+    context.coremailTask = { controller, running };
   }
 
-  function stopCoremailPreflight() {
-    const task = context.coremailPreflight;
+  function stopCoremailTask() {
+    const task = context.coremailTask;
     if (task === null) return null;
     task.controller.abort();
     return task.running;
@@ -779,7 +790,7 @@ export function startShell(electron, options) {
       confirmProfileStart();
       context.workspaceLoaded = true;
       updatePresentation();
-      startCoremailPreflight(assets?.directory);
+      startCoremailTask(assets?.directory);
       if (checked?.status === 'available') void stageDownloadedUpdate();
     });
     return launch;
@@ -1131,7 +1142,7 @@ export function startShell(electron, options) {
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
-          const stoppingCoremail = stopCoremailPreflight();
+          const stoppingCoremail = stopCoremailTask();
           if (stoppingCoremail !== null) await stoppingCoremail;
           stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
@@ -1310,7 +1321,7 @@ export function startShell(electron, options) {
     log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.quitting = true;
     await iamLogin.cancel();
-    const stoppingCoremail = stopCoremailPreflight();
+    const stoppingCoremail = stopCoremailTask();
     if (stoppingCoremail !== null) await stoppingCoremail;
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
@@ -1684,7 +1695,7 @@ export function startShell(electron, options) {
         showFailure(error);
       }
     }
-    const stoppingCoremail = stopCoremailPreflight();
+    const stoppingCoremail = stopCoremailTask();
     if (stoppingCoremail !== null) await stoppingCoremail;
     if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.

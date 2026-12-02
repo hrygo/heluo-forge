@@ -60,15 +60,25 @@ export function coremailIntegrityRecord(result) {
   return `Coremail 制品完整性 ${JSON.stringify(summary)}`;
 }
 
-/** Only fixed codes or bounded version numbers from the optional runtime check. */
-export function coremailRuntimeRecord(result) {
-  const passed = result?.status === 'passed' &&
+export function isCoremailRuntimeReady(result) {
+  return result?.status === 'passed' &&
     typeof result.node === 'string' && /^24\.\d{1,4}\.\d{1,4}$/u.test(result.node) &&
     typeof result.sqlite === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/u.test(result.sqlite);
-  const summary = passed
+}
+
+/** Only fixed codes or bounded version numbers from the optional runtime check. */
+export function coremailRuntimeRecord(result) {
+  const summary = isCoremailRuntimeReady(result)
     ? { status: 'passed', node: result.node, sqlite: result.sqlite }
     : { status: 'failed', reason: COREMAIL_PREFLIGHT_REASONS.has(result?.reason) ? result.reason : 'RUNTIME_PROBE_FAILED' };
   return `Coremail 运行时预检 ${JSON.stringify(summary)}`;
+}
+
+export function coremailPreparationRecord(result) {
+  const summary = result?.status === 'staged'
+    ? { status: 'staged' }
+    : { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
+  return `Coremail 离线准备 ${JSON.stringify(summary)}`;
 }
 
 /**

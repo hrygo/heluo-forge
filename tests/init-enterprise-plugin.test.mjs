@@ -1527,7 +1527,7 @@ test('CLI：--help 退出 0；无参 --json 退出 1 且可解析', () => {
   assert.equal(parsed.error.code, 'BAD_ARGUMENT');
 });
 
-function writeEmployeeCliFixture(t) {
+function writeEmployeeCliFixture(t, { installCode } = {}) {
   const root = tempRoot(t);
   const employee = join(root, '员工包 with spaces');
   const release = writeRelease(employee, { directory: 'enterprise-plugin' });
@@ -1537,25 +1537,54 @@ function writeEmployeeCliFixture(t) {
   copyFileSync(SCRIPT, installer);
   writeFileSync(join(employee, 'employee-manifest.json'), '{}');
 
-  const dumpConfig = JSON.stringify({ plugins: [{ name: ENTRY_PACKAGE }] });
   const dsh = join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
+  writeFileSync(join(root, 'fake-dsh.js'), `
+    const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    const args = process.argv.slice(2);
+    const entry = ${JSON.stringify(ENTRY_PACKAGE)};
+    const version = ${JSON.stringify(release.metadata.entry.version)};
+    const installCode = ${installCode};
+    if (args[0] === '--profile' && args[1] && args[2] === '--dump-config' && args.length === 3) {
+      const profile = join(process.env.DSH_HOME, 'profiles', args[1]);
+      const manifestPath = join(profile, 'package.json');
+      if (installCode !== undefined && !existsSync(manifestPath)) {
+        mkdirSync(profile, { recursive: true });
+        writeFileSync(manifestPath, JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }));
+      }
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      console.log(JSON.stringify({ plugins: Object.keys(manifest.dependencies).map((name) => ({ name })) }));
+    } else if (installCode !== undefined && args[0] === 'plugin' && args[1] === '--profile' &&
+      args[2] === 'web' && args[3] === 'add' && args[4] === ${JSON.stringify(release.tarballPath)} && args.length === 5) {
+      if (installCode !== 0) {
+        console.error('synthetic plugin add failure');
+        process.exit(installCode);
+      }
+      const profile = join(process.env.DSH_HOME, 'profiles', 'web');
+      const manifestPath = join(profile, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      manifest.dependencies[entry] = 'file:' + args[4];
+      manifest.dsh.profile.bundles.push(entry);
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const installed = join(profile, 'node_modules', ...entry.split('/'));
+      mkdirSync(installed, { recursive: true });
+      writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: entry, version }));
+    } else {
+      process.exit(9);
+    }
+  `);
   if (process.platform === 'win32') {
     writeFileSync(dsh, '"%~dp0\\fake-dsh.js"\r\n');
-    writeFileSync(join(root, 'fake-dsh.js'), `
-      const [, , flag, profile, command] = process.argv;
-      if (flag !== '--profile' || !profile || command !== '--dump-config') process.exit(9);
-      console.log(${JSON.stringify(dumpConfig)});
-    `);
   } else {
     writeFileSync(dsh, `#!/bin/sh
-[ "$#" = 3 ] && [ "$1" = "--profile" ] && [ "$3" = "--dump-config" ] || exit 9
-printf '%s\\n' '${dumpConfig}'
+exec "$FORGE_TEST_NODE" "\${0%/*}/fake-dsh.js" "$@"
 `, { mode: 0o755 });
   }
-  return { root, release, installer, component, dsh };
+  const pnpm = installCode === undefined ? undefined : writePnpm(root);
+  return { root, release, installer, component, dsh, pnpm };
 }
 
-function runEmployeeCli(fixture, {
+function spawnEmployeeCli(fixture, {
   profile = 'web',
   selected = profile,
   installed = true,
@@ -1564,26 +1593,39 @@ function runEmployeeCli(fixture, {
   nodeArgs = [],
   args = [],
 } = {}) {
-  const { home } = writeProfile(fixture.root, {
-    profile,
-    ...(installed ? {
-      installedVersion: release.metadata.entry.version,
-      dependencies: { [ENTRY_PACKAGE]: `file:${release.tarballPath}` },
-      bundles: [ENTRY_PACKAGE],
-    } : {}),
-  });
+  const home = join(fixture.root, 'home');
+  if (fixture.pnpm === undefined) {
+    writeProfile(fixture.root, {
+      profile,
+      ...(installed ? {
+        installedVersion: release.metadata.entry.version,
+        dependencies: { [ENTRY_PACKAGE]: `file:${release.tarballPath}` },
+        bundles: [ENTRY_PACKAGE],
+      } : {}),
+    });
+  }
   const run = spawnSync(process.execPath, [
     ...nodeArgs, installer, '--release', release.dir, '--profile', selected, '--dsh', fixture.dsh, '--json', ...args,
   ], {
-    env: { DSH_HOME: join(home, '.dsh'), SystemRoot: process.env.SystemRoot },
+    env: {
+      DSH_HOME: join(home, '.dsh'),
+      FORGE_TEST_NODE: process.execPath,
+      SystemRoot: process.env.SystemRoot,
+      ...(fixture.pnpm === undefined ? {} : { PATH: fixture.pnpm }),
+    },
     encoding: 'utf8',
     timeout: 10_000,
   });
   assert.ifError(run.error);
+  return run;
+}
+
+function runEmployeeCli(fixture, options = {}) {
+  const run = spawnEmployeeCli(fixture, options);
   assert.equal(run.status, 0, run.stdout || run.stderr);
   const result = JSON.parse(run.stdout);
   assert.equal(result.ok, true);
-  assert.equal(result.profile, profile);
+  assert.equal(result.profile, options.profile ?? 'web');
   return result;
 }
 
@@ -1600,6 +1642,39 @@ function writeEmployeeCoremail(fixture) {
   writeFileSync(sums, sumTable);
   return { asset, bytes, sums, sumTable };
 }
+
+test('包内员工 CLI 冷装 web 成功并完成 Coremail 运行时预检', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  writeEmployeeCoremail(fixture);
+
+  const result = runEmployeeCli(fixture, { selected: 'auto', args: ['--install-host'] });
+
+  assert.equal(result.status, 'installed');
+  assert.deepEqual(result.verified, { exitCode: 0, dumpConfig: true, profileAligned: true });
+  assert.deepEqual(result.coremailRuntime, {
+    status: 'passed', node: process.versions.node, sqlite: process.versions.sqlite,
+  });
+  const profile = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  assert.ok(existsSync(join(profile, '.heluo-enterprise-install.json')));
+});
+
+test('包内员工 CLI 冷装核心失败时保留失败结果并跳过 Coremail', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 17 });
+  writeEmployeeCoremail(fixture);
+
+  const run = spawnEmployeeCli(fixture, { selected: 'auto', args: ['--install-host'] });
+
+  assert.equal(run.status, 1, run.stdout || run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'INSTALL_FAILED');
+  assert.match(result.error.message, /17.*synthetic plugin add failure/u);
+  assert.equal(Object.hasOwn(result, 'coremailRuntime'), false);
+  const profile = join(fixture.root, 'home', '.dsh', 'profiles', 'web');
+  const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'));
+  assert.deepEqual(manifest.dependencies, {});
+  assert.equal(existsSync(join(profile, '.heluo-enterprise-install.json')), false);
+});
 
 test('包内员工 CLI 对已安装 web profile 实测 Node 24 LTS 与 SQLite', (t) => {
   const fixture = writeEmployeeCliFixture(t);
