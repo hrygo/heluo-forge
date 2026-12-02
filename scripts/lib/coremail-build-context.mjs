@@ -101,6 +101,8 @@ export async function loadCoremailBuildContext(batch, env = process.env) {
         const envelope = document(trustedPath(join(materials, 'forge-closure.json'), 'isFile'));
         const { payload } = authenticateForgeClosure({ envelope, publicKey: releaseKey, expectedTarget: target });
         if (payload.spec?.evidence !== 'native') configError();
+        if (target === 'windows-arm64-employee-web'
+            && payload.spec.components?.node?.architecture !== 'arm64') configError();
         addTargetMaterials(materials, directory, payload);
         const result = await verifyForgeClosure({ lock, envelope, root: directory, publicKey: releaseKey,
           officialTrust, expectedTarget: target });
