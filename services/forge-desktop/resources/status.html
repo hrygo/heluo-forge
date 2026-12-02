@@ -90,6 +90,7 @@
     0% { transform: translateX(-110%); }
     100% { transform: translateX(340%); }
   }
+  [hidden], .progress[hidden] { display: none !important; }
   .progress {
     margin: 24px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
     max-width: 480px; text-align: center;
@@ -328,7 +329,9 @@
         copyFeedback.hidden = true;
       } catch {
         copyDiagBtn.textContent = '复制诊断信息';
-        copyFeedback.textContent = '复制失败，请手动复制上方日志路径';
+        copyFeedback.textContent = logPath
+          ? '复制失败，请手动复制上方日志路径'
+          : '复制失败，请联系管理员并提供页面上的错误码';
         copyFeedback.hidden = false;
       }
       if (resetTimer !== null) clearTimeout(resetTimer);
