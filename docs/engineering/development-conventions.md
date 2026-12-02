@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.13.0 |
+| 版本 | V0.14.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -17,8 +17,8 @@
 | 门禁 | 随首个可发布包复核 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-12-02 |
-| 确认事项 | CI 结论以必需检查为准 |
-| 适用范围 | 本仓库 PR 与 `main` 推送的 CI 判定 |
+| 确认事项 | CI 结论以必需检查为准，macOS runner 排队超时按跳过处理 |
+| 适用范围 | 本仓库 CI 判定与 macOS 兼容性检查 |
 
 > 编制依据：仓库结构、`package.json`、`pnpm-workspace.yaml`、检查脚本、测试与 GitHub Actions 工作流；工具链版本以 `.node-version` 和 `package.json` 为准。托管平台的实际执行结果以对应工作流记录为准。
 >
@@ -111,9 +111,10 @@
 - `classify changes (ubuntu-x64)` 按检出的 PR 合并提交相对 base 顶点的差异分类：PR 事件检出的是 GitHub 的测试合并提交，其父提交即 base 顶点与 PR head，该差异正是本 PR 相对基线新增的内容，而 base 顶点自身的平台行为已由 `main` 推送触发的全量运行覆盖。仅修改、删除或新增白名单内的隔离路径——即 `docs/` 中普通 Markdown、根 `README.md` / `CONTRIBUTING.md` / `SECURITY.md`、`.agents/skills/`、`deploy/`、`services/forge-desktop/` 及桌面打包/运行时暂存/图标派生相关脚本与用例（不触及 `packages/`、`scripts/sensitive-scan/`、企业包构建链路、`.github/workflows/`、`.node-version` 与 `package.json`）——时允许跳过平台作业；`verify (ubuntu-x64)` 仍全量运行。新增路径须为普通文件，且不与其他路径在大小写或 Unicode 归一化下折叠为重名。非便携路径、折叠重名、分类不能确认、文件类型或模式异常、混合其他路径、检出身份或差异无法确证时全跑；检出为 PR head 而非合并提交时还要求 base 顶点是 head 祖先。分类作业失败或输出无效时 `verify` 失败。`main` 推送、合并队列和手动运行均执行 Linux 与 Windows x64 基线检查。跨平台必需检查使用固定 job，避免整组矩阵被跳过时缺失检查上下文；分支保护的必需检查名称须与实际显示名称一致，远端配置以实测为准。分类只优化 CI，不构成防止恶意 PR 修改工作流的安全边界。
 - 平台作业运行 Node SQLite 凭据测试、IAM 读取路径测试和离线安装冒烟。必需平台上下文为 `SQLite and IAM (linux-x64, ubuntu-24.04)`、`SQLite and IAM (linux-arm64, ubuntu-24.04-arm)`、以及 `SQLite and IAM (win32-x64, windows-2025)`。Windows x64 的凭据测试和安装冒烟、IAM 测试分别在两个 Windows Server 2025 runner 上执行，两个结果都成功后汇总作业才通过。Windows ARM64 在 `main` 推送和手动触发时独立运行，覆盖 SQLite 凭据、IAM 和离线安装冒烟。
 - `macOS compatibility checks` 是独立的可选工作流，使用 `macos-15` 验证 Apple Silicon。同仓 PR 使用与仓库检查相同的完整 Git 差异分类器，便携的纯文档、技能及部署资料变更可跳过，无法确证差异时执行。`main` 推送、合并队列和手动触发均执行兼容性检查。同一 PR 的新运行取消该 PR 的旧 macOS 运行。
-- `macOS compatibility checks` 使用 `contents: read`，新运行和全量重跑由 Ubuntu 分类作业先启动。默认分支上的 [`macOS runner queue monitor`](../../.github/workflows/check-macos-queue.yml) 监听该工作流的 `workflow_run.in_progress`，按源运行 ID 与尝试编号独立并发。只有监测作业使用 `actions: write`，作业只执行默认分支内联代码并读取 GitHub 元数据，以仓库 ID、工作流路径和 ID、源运行及尝试编号核对取消对象。监测须先从运行详情确认当前尝试，才能按尝试编号查询作业。作业响应提供尝试编号时须与源运行相符。工作流定义查询遇到瞬时故障时，在同一个监测窗口内重试。源运行已结束或尝试编号变化时退出。
-- 排队时间从 macOS 作业创建时起计算。监测作业有 7 分 20 秒的发现窗口，发现目标作业后为完整排队时长及取消复查保留至少 3 分钟，作业执行上限为 11 分钟。监测通常每 15 秒查询一次，临近阈值时按剩余时间查询。遇 GitHub API 限流时按响应头退避，缺少复位时间时从 60 秒起倍增。等待满 120 秒后，监测作业再次读取源运行、尝试和 macOS 作业。确认同一作业仍无 runner 和执行步骤时告警并请求取消该可选运行。取消请求遇到连接故障、HTTP 5xx 或限流时，监测作业在窗口内复查后最多重试一次。GitHub 的取消接口仅接收运行 ID，复查与取消之间仍有 runner 分配或尝试编号切换的时间窗。runner 分配后的执行上限为 2 分钟，实际测试失败由兼容性工作流报告。阈值依据是 2026-11-27 至 2026-12-02 的 50 次独立运行。47 次成功作业的排队 P95 为 97 秒，其中 46 次在 120 秒内开始执行，执行最长 48 秒。 [macOS 工作流记录](https://github.com/hrygo/heluo-forge/actions/workflows/check-macos.yml) · [未分配 runner 的作业](https://github.com/hrygo/heluo-forge/actions/runs/46782016988/job/143122356716)
-- 分类已通过后的部分重跑复用分类结果，120 秒排队监测适用于重新执行 Ubuntu 分类的 `Re-run all jobs` 路径。默认分支托管验收分别记录 `Re-run all jobs` 和 `Re-run failed jobs` 在 macOS runner 未分配期间的尝试编号、监测触发和作业结论。全量重跑的判据是满 120 秒后告警、仅该可选运行取消、必需检查正常完成。部分重跑核对分类结果复用及排队阶段有无监测运行。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+- `macOS compatibility checks` 使用 `contents: read`，新运行和人工全量重跑由 Ubuntu 分类作业先启动。默认分支上的 [`macOS runner queue monitor`](../../.github/workflows/check-macos-queue.yml) 监听 `workflow_run.in_progress`，按源运行 ID 与尝试编号独立并发。监测作业使用 `actions: write`，只执行默认分支的内联代码。监测以 GitHub 元数据核对仓库、工作流、运行及当前尝试，然后按尝试编号查询作业。作业响应提供尝试编号时须与源运行相符。工作流定义查询遇到瞬时故障时在监测窗口内重试。
+- 排队时间从 macOS 作业创建时起计算。监测作业有 7 分 20 秒的发现窗口，发现目标作业后为完整排队时长及取消复查保留至少 3 分钟，作业执行上限为 11 分钟。监测通常每 15 秒查询一次，临近阈值时按剩余时间查询。遇 GitHub API 限流时按响应头退避，缺少复位时间时从 60 秒起倍增。等待满 120 秒后，监测作业确认当前尝试的同一作业仍无 runner 或执行步骤，再请求取消。取消请求遇到连接故障、HTTP 5xx 或限流时，在窗口内复查后最多重试一次。阈值依据是 2026-11-27 至 2026-12-02 的 50 次独立运行。47 次成功作业的排队 P95 为 97 秒，其中 46 次在 120 秒内开始执行，执行最长 48 秒。 [macOS 工作流记录](https://github.com/hrygo/heluo-forge/actions/workflows/check-macos.yml) · [未分配 runner 的作业](https://github.com/hrygo/heluo-forge/actions/runs/46782016988/job/143122356716)
+- 取消请求获接受后，监测器对支持超时记录的首次或人工全量尝试最多复查 30 秒。复查确认同一尝试的 macOS 作业已取消、排队满 120 秒且始终没有 runner 或执行步骤，才请求在同一 run ID 下追加一次尝试。GitHub Actions 发起的这次重跑使用 `actions: read` 在 Ubuntu 上复核前一次作业，复核通过时工作流结论为 `success`，macOS 作业为 `skipped`。独立的并发组隔离这次重跑和 PR 的新运行。原尝试保留 `cancelled`。监测器无法确认取消状态或重跑请求结果时告警并退出。runner 分配后的执行限制为 2 分钟，测试失败和执行超时由兼容性工作流报告。GitHub 写接口以运行 ID 定位目标，读取与写入之间仍可能切换尝试或分配 runner。[GitHub 取消语义](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation) · [重跑接口](https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow)
+- 人工 `Re-run all jobs` 重新执行 Ubuntu 分类并启用排队监测。分类已通过后的 `Re-run failed jobs` 或单作业重跑复用分类结果，排队阶段可能缺少 120 秒监测。托管验收在监测器进入默认分支后，核对同一 run ID 下原尝试 `cancelled`、新尝试 `success`、macOS 作业 `skipped` 与必需检查结果。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 - Linux 和 macOS 作业构建、核验并离线安装企业组合包；Windows 作业打包并离线安装凭据独立包。安装冒烟使用临时 SQLite 存储和合成值，不代表 Windows 已安装企业组合包。凭据使用值级加密 SQLite 和文件 keyring，不使用系统钥匙串或原生 addon；文件权限与隔离边界见[凭据包说明](../../packages/forge-credentials-keychain/README.md)。
 - Ubuntu 26.04 的前瞻检查由手动运行触发。
 - `sensitive scan and IAM callback (win32-x64)` 在 Windows Server 2025 同一次 `node --test` 中运行敏感扫描、补丁层及 IAM 回调端口测试。路径测试覆盖 `icase` pathspec、反斜杠归一化和补丁层包名识别。真实 8.3 短名用例依赖卷提供独立短别名。回调测试检查平台 socket 行为。
