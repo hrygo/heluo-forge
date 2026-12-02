@@ -201,7 +201,7 @@ getter 与 verifier 绑定具体 credentials、adapter 和作用域。只比方�
 
 Host 为登录尝试生成 state、nonce 和 PKCE S256；授权码只兑换一次。ID Token 校验签名（RS256/PS256/ES256）、issuer、audience/azp、nonce 与有效期等条件，拒绝 `none`/HS*；JWKS 未命中 `kid` 时重新获取一次。
 
-`iat` 晚于本机时钟的容差为 300 秒（`src/service-helpers.mjs` 的 `ID_TOKEN_ISSUED_AT_SKEW_SECONDS`，对应 `verifyIdToken` 的 `issuedAtSkewSeconds`）；`nbf` 晚于本机时钟的容差与 `exp` 的过期宽限保持 60 秒（`ID_TOKEN_CLOCK_SKEW_SECONDS`，对应 `skewSeconds`）。登录回调与刷新换票共用这两个常量。企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，已为时钟滞后的终端预留该窗口，未做时间同步的终端慢几分钟时登录仍然成立；签发方的 `nbf` 若不回拨，滞后超过 60 秒的终端仍以 `IAM_ID_TOKEN_NOT_BEFORE` 拒绝。`nbf` 是签发方的生效时间，不提前接受；过期同样不放宽，`exp` 早于本机时钟满 60 秒即拒绝，刷新换票收到这样的 ID Token 时不采纳、不提交会话。
+`iat` 晚于本机时钟的容差为 300 秒（`src/service-helpers.mjs` 的 `ID_TOKEN_ISSUED_AT_SKEW_SECONDS`，对应 `verifyIdToken` 的 `issuedAtSkewSeconds`）；`nbf` 晚于本机时钟的容差与 `exp` 的过期宽限保持 60 秒（`ID_TOKEN_CLOCK_SKEW_SECONDS`，对应 `skewSeconds`）。登录回调与刷新换票共用这两个常量。仓库内 IAM 确认函（`docs/collaboration/iam-confirmation-letter.md` §4.5.2，不随安装包分发）记录的实测样例中，企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，为时钟滞后的终端预留了该窗口；在该签发规则下，未做时间同步的终端慢几分钟时登录仍然成立。该规则来自样例记录而非签发契约：签发方的 `nbf` 若不回拨，滞后超过 60 秒的终端仍以 `IAM_ID_TOKEN_NOT_BEFORE` 拒绝，并看到同样的校时指引。`nbf` 是签发方的生效时间，不提前接受；过期同样不放宽，`exp` 早于本机时钟满 60 秒即拒绝，刷新换票收到这样的 ID Token 时不采纳、不提交会话。
 
 `iat` 与 `exp` 必须存在且为数值，`nbf` 可省略、存在时必须为数值，否则与越出窗口一样以 `IAM_ID_TOKEN_ISSUED_AT`、`IAM_ID_TOKEN_NOT_BEFORE` 或 `IAM_ID_TOKEN_EXPIRED` 拒绝，三个码均登记在错误契约中（HTTP 401）。两条路径对外公布的原因不同。登录回调不写入会话，视图的 `error` 保留该时间错误码，回调页与工作台据此把校准本机时间作为排查的第一步，而不是确定诊断。刷新换票不采纳、不提交会话，视图与模型调用看到的是 `IAM_REAUTH_REQUIRED`，具体时间错误码只记录在续期日志 `refresh-failed` 行的 `causeCode` 中，排障时查该日志而不是界面。窗口只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定。
 

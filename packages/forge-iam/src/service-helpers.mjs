@@ -60,12 +60,14 @@ export function nowIso(now) {
 // ID tokens are minted by another clock, and both verification paths (the
 // sign-in callback and the refresh) read the same two windows.
 //
-// `iat` may lie up to 300 s in the local future. The enterprise issuer already
-// grants a slow client that window (`nbf` is 300 s before `iat`), so a device
-// without time sync that runs minutes behind still signs in. This is the only
-// direction that is wider than before: signature, `nonce` and PKCE are
-// untouched on the sign-in path, and a refresh response reaches this process
-// only as the answer to its own authenticated request.
+// `iat` may lie up to 300 s in the local future. The enterprise issuer's
+// recorded tokens grant a slow client that window (`nbf` is 300 s before
+// `iat`), so under that rule a device without time sync that runs minutes
+// behind still signs in; an issuer that does not back-date `nbf` still fails
+// such a device on `nbf`. This is the only direction that is wider than
+// before: signature, `nonce` and PKCE are untouched on the sign-in path, and
+// a refresh response reaches this process only as the answer to its own
+// authenticated request.
 //
 // Everything else keeps the 60 s skew. `nbf` is the issuer's own "not before"
 // and is not accepted any earlier; expiry is not accepted any longer, which a
