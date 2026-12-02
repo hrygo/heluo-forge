@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { fail } from './errors.mjs';
 
@@ -180,6 +180,17 @@ export function locateEnterpriseAssets({ candidates = [] } = {}) {
   return { ...identified, ...inspected };
 }
 
+/** Read the embedded dsh version from runtime-lock.json, or null when unavailable. */
+export function readEmbeddedDshVersion(lockPath) {
+  try {
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
+    const version = lock?.dsh?.version;
+    return typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The record of a completed first run, or null when there is none that can be trusted. */
 export function readFirstRunMarker(path) {
   try {
@@ -193,19 +204,115 @@ export function readFirstRunMarker(path) {
 
 /**
  * Whether the profile must be initialized from scratch: never done, or last
- * done from a different package or for a different profile. A package that
- * cannot even be identified counts as not done.
+ * done from a different package, for a different profile, or for a different
+ * recorded embedded dsh runtime. A legacy marker without `dshVersion` is kept
+ * as compatible until runtime actually reports incompatibility.
  */
-export function firstRunNeeded({ markerPath, manifestDigest, profile }) {
+export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null, profileDir = null }) {
+  if (typeof profileDir === 'string' && profileDir !== '' && !existsSync(profileDir)) return true;
   const marker = readFirstRunMarker(markerPath);
-  return marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile;
+  if (marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile) return true;
+  if (
+    typeof dshVersion === 'string'
+    && dshVersion !== ''
+    && typeof marker.dshVersion === 'string'
+    && marker.dshVersion !== ''
+    && marker.dshVersion !== dshVersion
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify({ schema: MARKER_SCHEMA, manifestDigest, profile }, null, 2)}\n`, { mode: 0o600 });
+  const payload = {
+    schema: MARKER_SCHEMA,
+    manifestDigest,
+    profile,
+    ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
+  };
+  writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
   return readFirstRunMarker(path);
+}
+
+/**
+ * Archive an incompatible shell-owned profile directory and remove the first-run
+ * marker so the next initialization rebuilds a clean profile for the current dsh
+ * runtime without touching upper-level $DSH_HOME sessions or credentials.
+ *
+ * Fails closed without deleting the active profile or older backups if archiving
+ * or marker removal cannot complete. Older shell-managed backups are rotated
+ * separately only after the rebuilt profile has started successfully.
+ */
+export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date(), rename = renameSync, remove = rmSync }) {
+  let archivedTo = null;
+  if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
+    const stamp = String(now().getTime());
+    let target = `${profileDir}.bak-${stamp}`;
+    let suffix = 1;
+    while (existsSync(target)) {
+      target = `${profileDir}.bak-${stamp}${String(suffix).padStart(2, '0')}`;
+      suffix += 1;
+    }
+    try {
+      rename(profileDir, target);
+      archivedTo = target;
+    } catch (error) {
+      fail('FIRST_RUN_MARKER', `could not archive the incompatible profile directory (${error?.code ?? 'UNKNOWN'})`);
+    }
+  }
+  let markerRemoved = false;
+  if (typeof markerPath === 'string' && markerPath !== '' && existsSync(markerPath)) {
+    try {
+      remove(markerPath, { force: true });
+      markerRemoved = !existsSync(markerPath);
+    } catch {
+      markerRemoved = false;
+    }
+    if (!markerRemoved) {
+      if (archivedTo !== null) {
+        try {
+          rename(archivedTo, profileDir);
+        } catch {
+          // Best-effort rollback if restoring the original profile fails.
+        }
+      }
+      fail('FIRST_RUN_MARKER', 'could not remove the first-run record before resetting the profile');
+    }
+  }
+  return { archivedTo, markerRemoved };
+}
+
+/**
+ * Rotate older shell-managed timestamped backups after the rebuilt profile
+ * has started cleanly, keeping `keepPath` (if present) or otherwise the newest
+ * backup, and leaving any manual backup directories untouched.
+ */
+export function pruneManagedBackups({ profileDir, keepPath = null, remove = rmSync }) {
+  if (typeof profileDir !== 'string' || profileDir === '') return [];
+  const parent = dirname(profileDir);
+  const name = basename(profileDir);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const autoBackupPattern = new RegExp(`^${escaped}\\.bak-(\\d{13,})$`, 'u');
+  const removed = [];
+  try {
+    const entries = readdirSync(parent)
+      .filter((entry) => autoBackupPattern.test(entry))
+      .sort((a, b) => b.localeCompare(a));
+    const keptName = typeof keepPath === 'string' && keepPath !== '' && existsSync(keepPath)
+      ? basename(keepPath)
+      : entries[0];
+    for (const entry of entries) {
+      if (entry === keptName) continue;
+      remove(join(parent, entry), { recursive: true, force: true });
+      removed.push(join(parent, entry));
+    }
+  } catch {
+    // Best-effort cleanup after startup succeeded.
+  }
+  return removed;
 }
 
 /**

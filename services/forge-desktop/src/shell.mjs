@@ -1,10 +1,13 @@
 import { appendDiagnostic, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
+  archiveIncompatibleProfile,
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
   locateEnterpriseAssets,
+  pruneManagedBackups,
+  readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { closeAction, quitConfirmation } from './lifecycle.mjs';
@@ -32,6 +35,7 @@ const GUIDANCE = Object.freeze({
   START_TIMEOUT: '本机服务没有在限定时间内就绪。请重新启动应用。',
   PORT_CONFLICT: '本机服务需要的端口被占用。关闭占用该端口的程序后重新启动。',
   EXITED_BEFORE_READY: '本机服务在就绪前退出。请重新启动应用。',
+  PROFILE_INCOMPATIBLE: '本机桌面配置与当前应用内置引擎不兼容。请从托盘菜单点击「重置桌面配置并重试」，然后等待初始化完成。',
   EXITED: '本机服务已经退出。重新启动应用可以再次进入工作区。',
   LAUNCH_URL_INVALID: '本机服务宣告的地址无法识别。请重新安装应用。',
   LAUNCH_URL_REJECTED: '本机服务宣告的地址不在允许的范围内。请重新安装应用。',
@@ -89,6 +93,8 @@ export function startShell(electron, options) {
     quitting: false,
     retrying: false,
     pendingRetry: false,
+    pendingProfileReset: false,
+    lastArchivedProfile: null,
     updater: options.updater ?? null,
     updateReady: false,
     updateVersion: null,
@@ -128,17 +134,29 @@ export function startShell(electron, options) {
     const current = identifyEmployeePackage({ candidates: assetsCandidates });
     // A package whose first run is done is not inspected again: the installer
     // consumed part of it. Any other package is verified whole, then installed.
-    if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile })) return;
+    if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile, dshVersion: options.dshVersion, profileDir: options.profileDir })) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
     const installer = await loadInstaller(assets.installerPath);
+    if (typeof options.profileDir === 'string' && options.profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
+      const existingMarker = readFirstRunMarker(markerPath);
+      if (
+        existingMarker !== null
+        && typeof existingMarker.dshVersion === 'string'
+        && existingMarker.dshVersion !== ''
+        && existingMarker.dshVersion !== options.dshVersion
+      ) {
+        const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+        if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
+      }
+    }
     // The store the bundled pnpm resolves for the profile, asked of it only
     // when a first run is actually due. A probe that cannot name one hands
     // nothing over; the installer then meets a mismatching store reactively.
     const pnpmStore = typeof options.pnpmStore === 'function' ? await options.pnpmStore() : undefined;
     const outcome = await initializeProfile({ assets, installer, env, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore });
-    if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile }) === null) {
+    if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
       fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
     }
     record(firstRunDone({ at: now(), outcome }));
@@ -204,6 +222,18 @@ export function startShell(electron, options) {
 
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
+    pruneManagedBackups({ profileDir: options.profileDir, keepPath: context.lastArchivedProfile });
+    context.lastArchivedProfile = null;
+    if (typeof options.dshVersion === 'string' && options.dshVersion !== '') {
+      const marker = readFirstRunMarker(markerPath);
+      if (marker !== null && (typeof marker.dshVersion !== 'string' || marker.dshVersion === '')) {
+        try {
+          writeFirstRunMarker(markerPath, { manifestDigest: marker.manifestDigest, profile: marker.profile, dshVersion: options.dshVersion });
+        } catch {
+          // Best-effort backfill of dshVersion on a legacy compatible marker.
+        }
+      }
+    }
     context.trustedOrigin = launch.origin;
     context.onStatusPage = false;
     if (platform === 'win32' && context.window !== null) {
@@ -297,20 +327,49 @@ export function startShell(electron, options) {
     }
   }
 
+  /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
+  async function resetAndRetryProfile() {
+    if (context.retrying || context.quitting) return;
+    if (context.runtime !== null) {
+      await context.runtime.stop().catch(() => {});
+      context.runtime = null;
+    }
+    try {
+      // Verify rebuild assets are intact before moving the existing profile or marker.
+      locateEnterpriseAssets({ candidates: assetsCandidates });
+      const archived = archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+      if (archived.archivedTo !== null && context.lastArchivedProfile === null) context.lastArchivedProfile = archived.archivedTo;
+    } catch (error) {
+      context.pendingProfileReset = true;
+      createTray();
+      showFailure(error);
+      return;
+    }
+    context.pendingProfileReset = false;
+    await retryFirstRun();
+  }
+
   /** Tray-driven retry: the same idempotent first run, then the normal start. */
   async function retryFirstRun() {
     if (context.retrying || context.runtime !== null || context.quitting) return;
     context.retrying = true;
     context.pendingRetry = false;
+    context.pendingProfileReset = false;
     createTray();
     showStatus({ state: 'initializing' });
     try {
       await performFirstRun();
       await startWorkspace();
     } catch (error) {
-      context.pendingRetry = true;
+      if (error?.code === 'PROFILE_INCOMPATIBLE') {
+        context.pendingProfileReset = true;
+        context.pendingRetry = false;
+      } else {
+        context.pendingRetry = true;
+      }
       createTray();
       showFailure(error);
+      if (error?.code === 'PROFILE_INCOMPATIBLE') context.runtime = null;
     } finally {
       context.retrying = false;
     }
@@ -324,6 +383,8 @@ export function startShell(electron, options) {
       markerPath,
       manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
       profile,
+      dshVersion: options.dshVersion,
+      profileDir: options.profileDir,
     });
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
@@ -338,6 +399,14 @@ export function startShell(electron, options) {
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       return { started: true, origin: launch.origin };
     } catch (error) {
+      if (error?.code === 'PROFILE_INCOMPATIBLE') {
+        context.pendingProfileReset = true;
+        context.pendingRetry = false;
+        createTray();
+        const code = showFailure(error);
+        context.runtime = null;
+        return { started: false, code, retryable: true };
+      }
       if (!needed) throw error;
       // The enterprise setup is incomplete, not broken: the window stays on the
       // status page and the tray offers an idempotent retry.
@@ -472,7 +541,8 @@ export function startShell(electron, options) {
   function createTray() {
     const template = [
       { label: '显示窗口', click: reveal },
-      ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
+      ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
+      ...(context.pendingRetry && !context.pendingProfileReset ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.updateForce && !context.updateReady ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
       ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
       { label: '退出', click: () => void quit() },
