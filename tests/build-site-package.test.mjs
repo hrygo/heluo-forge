@@ -650,6 +650,8 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.doesNotMatch(conf, /Cache-Control\s+"public/u);
   assert.match(conf, /add_header Cache-Control "private, no-store" always;/u);
   assert.match(conf, /^\s{4}deny all;$/mu);
+  assert.match(conf, /^\s{4}listen 443 ssl;$/mu);
+  assert.match(conf, /^\s{4}ssl_certificate\s+/mu);
 });
 
 test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest and refuses missing boolean', (t) => {
