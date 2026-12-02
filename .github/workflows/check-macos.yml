@@ -1,9 +1,10 @@
 name: macOS compatibility checks
 
 on:
-  workflow_call:
   push:
     branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -11,13 +12,56 @@ on:
 permissions:
   contents: read
 
-# Baseline and merge-queue runs have their own workflow so a queued
-# Apple Silicon runner cannot hold the repository checks concurrency group.
+concurrency:
+  group: macos-compatibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Keep all macOS runs independent so queue cancellation cannot stop required checks.
 jobs:
+  changes:
+    name: classify macOS changes (ubuntu-x64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_macos: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
+    steps:
+      # Start the workflow on Ubuntu so in_progress fires even if macOS stays queued.
+      - name: Run macOS checks for non-PR events
+        id: full
+        if: github.event_name != 'pull_request'
+        run: echo 'run_macos=true' >> "$GITHUB_OUTPUT"
+      - name: Checkout complete history for the change comparison
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          show-progress: false
+      - name: Set up Node.js
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Classify changed paths
+        id: classify
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci-classify-changes.mjs
+      - name: Validate macOS decision
+        env:
+          RUN_MACOS: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
+        run: |
+          case "$RUN_MACOS" in
+            true|false) ;;
+            *) echo 'Invalid macOS decision.' >&2; exit 1 ;;
+          esac
+
   document-macos-15:
     name: SQLite and IAM (darwin-arm64, macos-15)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
     runs-on: macos-15
-    continue-on-error: true
     timeout-minutes: 2
     env:
       FORGE_CI_PLATFORM: darwin

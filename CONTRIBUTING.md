@@ -91,7 +91,7 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 - 两个 Ubuntu 24.04 测试分片与变更分类并行。分类或任一分片失败，`verify (ubuntu-x64)` 失败。Windows x64 使用 Windows Server 2025 并行执行凭据和 IAM 测试，共同决定其必需检查结果。Windows ARM64 在 `main` 推送和手动触发时验证。同一 PR 的新运行取消过期运行。
 - Ubuntu 测试分片在检出前拒绝 head 仓库不是本仓库的 fork PR，并将失败汇总到 `verify`。判定只作用于 `pull_request`。工作流定义来自 PR 合并提交，可信基线门禁由 `sensitive-attestation` 和 CODEOWNERS 评审提供。
-- [`macOS compatibility checks`](.github/workflows/check-macos.yml) 验证 Apple Silicon。PR 复用仓库检查的完整 Git 差异分类，便携的纯文档、技能及部署资料变更可跳过。基线推送、合并队列和手动运行时独立执行。执行超时为 2 分钟，结果作为可选检查记录。
+- [`macOS compatibility checks`](.github/workflows/check-macos.yml) 使用只读权限独立验证 Apple Silicon，结果作为可选检查记录。同仓 PR 使用完整 Git 差异分类，便携的纯文档、技能及部署资料变更可跳过。[默认分支上的排队监测](.github/workflows/check-macos-queue.yml)在 runner 等待满 120 秒且复查仍未分配时告警，并请求取消该次可选运行。runner 分配后的执行上限为 2 分钟，测试失败显示在兼容性工作流中。要在重跑时启用排队监测，选择 `Re-run all jobs`，使 Ubuntu 分类作业重新启动。分类已通过时，`Re-run failed jobs` 或单独重跑 macOS 作业会复用分类结果，等待 runner 期间没有 120 秒排队监测保障。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 - Node 版本来自 `.node-version`。本地 `pnpm check` 执行 `check:static` 与 `test:unit`，CI 使用相同入口。分片 2 执行静态检查，两个分片覆盖 Node 自动发现的全部测试，单个测试超时为 120 秒。
 - Ubuntu 测试分片使用根 `packageManager` 固定的 pnpm 执行 `install --frozen-lockfile --ignore-scripts`。Linux 和 macOS 作业构建并离线安装企业组合包，Windows 作业打包并离线安装凭据独立包。平台作业在临时存储中使用合成数据。检查的显示名称及分支保护约定见[开发约定](docs/engineering/development-conventions.md#6-检查与-ci)。
 - 托管 runner 的结果不代替 Windows 10、UOS、银河麒麟、目标 DSH/Electron 宿主、Windows ACL 或企业 IAM 的目标环境取证。8.3 真实短名用例在卷不提供不同的短别名时跳过；需以实际运行记录区分通过与跳过。

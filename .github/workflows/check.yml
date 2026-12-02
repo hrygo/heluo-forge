@@ -26,14 +26,11 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_platforms: ${{ steps.classify.outputs.run_platforms || steps.full.outputs.run_platforms }}
-      run_macos: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
     steps:
       - name: Run all platforms for non-PR events
         id: full
         if: github.event_name != 'pull_request'
-        run: |
-          echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
-          echo 'run_macos=true' >> "$GITHUB_OUTPUT"
+        run: echo 'run_platforms=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,14 +55,6 @@ jobs:
           case "$RUN_PLATFORMS" in
             true|false) ;;
             *) echo 'Invalid platform decision.' >&2; exit 1 ;;
-          esac
-      - name: Validate macOS decision
-        env:
-          RUN_MACOS: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
-        run: |
-          case "$RUN_MACOS" in
-            true|false) ;;
-            *) echo 'Invalid macOS decision.' >&2; exit 1 ;;
           esac
 
   verify:
@@ -281,12 +270,6 @@ jobs:
       FORGE_CI_ARCH: arm64
     defaults: *bash_defaults
     steps: *native_steps
-
-  macos:
-    name: macOS compatibility checks
-    needs: changes
-    if: ${{ github.event_name == 'pull_request' && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
-    uses: ./.github/workflows/check-macos.yml
 
   # Forward-compatibility jobs are not required checks.
   native-linux-x64-next:
