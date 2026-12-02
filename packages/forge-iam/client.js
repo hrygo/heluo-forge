@@ -855,6 +855,7 @@ window.__ModuleLoader__.load({
         flex-wrap: wrap;
         gap: 8px;
         box-sizing: border-box;
+        width: max-content;
         max-width: calc(100vw - 24px);
         padding: 6px 14px;
         border-radius: 999px;
@@ -864,6 +865,15 @@ window.__ModuleLoader__.load({
         box-shadow: var(--dsw-elevation-prominent);
         font: var(--dsw-font-xs-13);
         backdrop-filter: blur(16px);
+      }
+      @supports (left: anchor(--forge-iam-conversation center, 50%)) {
+        [data-conversation-content][data-conversation-region="chat"] {
+          anchor-name: --forge-iam-conversation;
+        }
+        .fiam-banner {
+          left: anchor(--forge-iam-conversation center, 50%);
+          max-width: min(calc(100vw - 24px), calc(anchor-size(--forge-iam-conversation width, 100vw) - 24px));
+        }
       }
       .fiam-onboarding-header {
         display: flex;
@@ -1171,6 +1181,13 @@ window.__ModuleLoader__.load({
         width: 32px;
         height: 32px;
         border-radius: var(--dsw-radius-md, 8px);
+      }
+      .fiam-launcher-account-avatar {
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+        color: var(--dsw-alias-state-business-primary);
+        font-size: var(--dsw-font-xxs-11, 11px);
+        font-weight: 700;
+        line-height: 1;
       }
       .fiam-launcher-dot {
         position: absolute;
@@ -1570,13 +1587,13 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    function getLauncherStatus(view, ui) {
+    function getLauncherStatus(view, ui, activation) {
       if (ui.verifying || ui.expiredRenewable) {
         const label = ui.verifying ? SESSION_VERIFYING_NOTICE : SESSION_RENEWING_NOTICE;
         const tooltip = !ui.verifying && view?.canSignIn === true ? SESSION_RELOGIN_TOOLTIP : label;
         return { kind: 'checking', dotClass: 'warn', label, tooltip };
       }
-      if (!view || ui.signedOut || ui.unconfigured) {
+      if (ui.signedOut || ui.unconfigured) {
         return { kind: 'signed-out', dotClass: 'idle', label: '企业账号未登录', tooltip: '点击登录企业账号' };
       }
       if (ui.authenticating) {
@@ -1595,26 +1612,13 @@ window.__ModuleLoader__.load({
         return { kind: 'error', dotClass: 'error', label: '授权已失效', tooltip: '登录已失效，请重新登录' };
       }
       if (ui.ready) {
-        const gw = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
         const name = view.principal || view.subject || '企业账号';
-        if (gw.configured) {
-          const catalogue = deriveModelUi(view);
-          if (catalogue.failed && catalogue.models.length === 0) {
-            return { kind: 'model-error', dotClass: 'warn', label: '模型同步异常', tooltip: `${name} · ${catalogueErrorNotice(catalogue.error)}` };
-          }
-          const modelCount = catalogue.models.length;
-          const modelSuffix = modelCount > 0 ? ` · ${modelCount} 个模型${catalogue.stale ? '待刷新' : '可用'}` : '';
-          return { kind: 'ready', dotClass: 'success', label: '企业认证有效', tooltip: `${name} · 企业认证有效${modelSuffix}` };
+        if (activation) {
+          return { dotClass: 'warn', label: `已登录 · ${activation.label}`, tooltip: `${name} · 已登录 · ${activation.banner ?? activation.label}` };
         }
-        if (gw.ownerMismatch) {
-          return { kind: 'owner-mismatch', dotClass: 'warn', label: '凭据账号不匹配', tooltip: `${name} · 网关凭据属于其他账号` };
-        }
-        if (gw.invalid) {
-          return { kind: 'invalid-key', dotClass: 'warn', label: '凭据状态需核对', tooltip: `${name} · 网关凭据记录需核对` };
-        }
-        return { kind: 'ready', dotClass: 'success', label: '企业认证有效', tooltip: `${name} · 待配置网关凭据` };
+        return { dotClass: 'success', label: 'AI 服务已就绪', tooltip: `${name} · 已登录 · AI 服务已就绪` };
       }
-      return { kind: 'unknown', dotClass: 'idle', label: '状态未知', tooltip: '企业账号' };
+      return { kind: 'unknown', dotClass: 'idle', label: '登录状态待确认', tooltip: '登录状态待确认，点击重新核验' };
     }
 
     // Keep in sync with src/model-options.mjs. client-managed-models.test.mjs checks the rendered fallbacks.
@@ -1827,6 +1831,47 @@ window.__ModuleLoader__.load({
         models: Array.isArray(access?.models) ? access.models : [],
         manualTruncated: Number.isInteger(access?.manualTruncated) && access.manualTruncated > 0 ? access.manualTruncated : 0,
         error: access?.error ?? null,
+      };
+    }
+
+    function onboardingModelCatalogueReady(modelUi) {
+      return modelUi.ready && !modelUi.stale && !modelUi.error;
+    }
+
+    function onboardingModelSelectable(modelUi, id) {
+      const model = modelUi.models.find((entry) => entry?.id === id);
+      return model?.enabled === true && model.streaming !== false;
+    }
+
+    function confirmedPreferredModelId(view, modelUi = deriveModelUi(view)) {
+      const id = view?.modelAccess?.defaultModelId;
+      if (!onboardingModelCatalogueReady(modelUi) || view?.modelAccess?.selectionError
+        || typeof id !== 'string' || !id.trim()) return null;
+      return onboardingModelSelectable(modelUi, id) ? id : null;
+    }
+
+    function deriveActivationNotice(view, writeState, modelPending) {
+      if (writeState === 'unknown') return { label: '凭证待核对', banner: '个人访问凭证保存结果未确认。' };
+
+      const gateway = deriveGatewayUi(view?.gatewayCredential);
+      if (gateway.unconfigured) return { label: '凭证待配置', banner: '尚未保存个人访问凭证。' };
+      if (gateway.ownerMismatch) return { label: '凭据账号不匹配', banner: '个人访问凭证属于其他账号。' };
+      if (gateway.rebindRequired) return { label: '凭证待更新', banner: '网关已变更，请重新录入个人访问凭证。' };
+      if (gateway.invalid) return { label: '凭据状态需核对', banner: '个人访问凭证信息需要检查，已保留。' };
+      if (!gateway.configured) return { label: '凭据状态需核对', banner: '无法确认个人访问凭证状态。' };
+      if (writeState === 'pending') return { label: '凭证待确认', banner: '正在确认个人访问凭证保存结果。' };
+
+      if (modelPending) return { label: '模型待核对', banner: '首选企业模型保存结果待核对。' };
+      const catalogue = deriveModelUi(view);
+      if (catalogue.loading) return { label: '模型同步中' };
+      if (catalogue.failed || catalogue.error) return { label: '模型同步异常', banner: '企业模型目录同步失败。' };
+      if (catalogue.stale) return { label: '模型待刷新', banner: '企业模型目录需要刷新。' };
+      if (!catalogue.ready) return { label: '模型状态待确认', banner: '无法确认企业模型状态。' };
+      if (confirmedPreferredModelId(view, catalogue)) return null;
+      const hasStreamableModel = catalogue.models.some((model) => typeof model?.id === 'string' && model.id && model.streaming !== false);
+      return {
+        label: '模型待配置',
+        banner: hasStreamableModel ? '请选择首选企业模型。' : '首选企业模型尚未就绪。',
       };
     }
 
@@ -4964,15 +5009,21 @@ window.__ModuleLoader__.load({
     }
 
     // §15 启动器
+    function accountInitials(name) {
+      return String(name).replace(/^E/i, '').slice(0, 2).toUpperCase() || '企';
+    }
+
     function IamLauncherMenu(props) {
-      const { view, status, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
+      const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
       const isSignedIn = deriveSessionUi(view).ready;
-      const gatewayUi = deriveGatewayUi(view?.gatewayCredential, 'unconfigured');
+      const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
       const gwState = gatewayUi.state;
       const models = deriveModelUi(view);
-      const gwConfigured = gatewayUi.configured;
-      const principalName = view?.principal || view?.subject || '未登录员工';
-      const avatarInitial = String(principalName).replace(/^E/i, '').slice(0, 2).toUpperCase() || '企';
+      const gwConfigured = writeState === 'idle' && gatewayUi.configured;
+      const credentialLabel = writeState === 'pending' ? '正在保存…'
+        : writeState === 'unknown' ? '保存结果待核对'
+          : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
+      const principalName = view?.principal || view?.subject || '企业账号';
 
       // Professional Feather/Lucide-style micro SVGs
       const settingsSvg = h('svg', {
@@ -5011,12 +5062,12 @@ window.__ModuleLoader__.load({
         interactionStyle(),
         // Refined User Card Header
         h('div', { className: 'fiam-launcher-menu-header' },
-          h('div', { className: 'fiam-launcher-menu-avatar' }, avatarInitial),
+          h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' }, accountInitials(principalName)),
           h('div', { className: 'fiam-launcher-menu-userinfo' },
             h('div', { className: 'fiam-launcher-menu-username', title: principalName }, principalName),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
-              h('span', null, isSignedIn ? '企业认证有效' : '未登录企业账号'),
+              h('span', null, isSignedIn ? '企业账号已登录' : '未登录企业账号'),
             ),
           ),
         ),
@@ -5031,7 +5082,7 @@ window.__ModuleLoader__.load({
                 fontWeight: 600,
               },
             },
-              gwConfigured ? '已就绪' : (GATEWAY_STATUS[gwState] ? gatewayLabel(gwState) : '未录入')
+              credentialLabel
             ),
           ),
           isSignedIn ? h('div', { className: 'fiam-launcher-menu-row' },
@@ -5040,15 +5091,13 @@ window.__ModuleLoader__.load({
               className: 'fiam-launcher-menu-value',
               style: models.failed ? { color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 } : undefined,
             },
-              models.models.length > 0
-                ? (models.stale
-                  ? `已缓存 ${models.models.length} 个模型（待刷新）`
-                  : `已同步 ${models.models.length} 个模型`)
-                : models.loading
-                  ? '正在同步…'
-                  : models.failed
-                    ? '同步异常'
-                    : (gwConfigured ? '企业模型已就绪' : '待配置凭证')
+              !gwConfigured ? '等待凭证就绪'
+                : models.loading ? '正在同步…'
+                  : models.models.length > 0
+                    ? (models.stale
+                      ? `已缓存 ${models.models.length} 个模型（待刷新）`
+                      : `已同步 ${models.models.length} 个模型`)
+                    : models.failed ? '同步异常' : '暂无可用模型'
             ),
           ) : null,
           view?.gatewayCredential?.deviceLabel ? h('div', { className: 'fiam-launcher-menu-row' },
@@ -5113,6 +5162,8 @@ window.__ModuleLoader__.load({
 
       const noteSessionView = useSessionPoll(true, setView, undefined, viewRevision);
       const sessionUi = presentSession(view);
+      const writeState = useCredentialWriteState();
+      const activation = useActivationNotice(view, sessionUi, writeState);
       const isSignedIn = sessionUi.ready;
       React.useEffect(() => {
         if (isSignedIn) return;
@@ -5142,11 +5193,11 @@ window.__ModuleLoader__.load({
         };
       }, [menuOpen]);
 
-      const status = getLauncherStatus(view, sessionUi);
+      const status = getLauncherStatus(view, sessionUi, activation);
 
       const handleMainClick = (e) => {
         e.stopPropagation();
-        if (sessionUi.verifying || (sessionUi.expiredRenewable && view?.canSignIn !== true)) {
+        if (!sessionUi.known || sessionUi.verifying || (sessionUi.expiredRenewable && view?.canSignIn !== true)) {
           void sessionStream.revalidate();
           return;
         }
@@ -5221,6 +5272,7 @@ window.__ModuleLoader__.load({
       };
 
       const rootClassName = `fiam-launcher-root forge-iam-ui${wide ? '' : ' fiam-launcher-rail'}`;
+      const principalName = view?.principal || view?.subject || '企业账号';
 
       return h('div', {
         ref: rootRef,
@@ -5236,12 +5288,15 @@ window.__ModuleLoader__.load({
           'aria-expanded': isSignedIn ? menuOpen : undefined,
           onClick: handleMainClick,
         },
-          h('div', { className: 'fiam-launcher-avatar-wrap' },
-            h(IamShieldIcon, { size: wide ? 18 : 20, grayscale: !isSignedIn }),
+          h('div', {
+            className: `fiam-launcher-avatar-wrap${isSignedIn ? ' fiam-launcher-account-avatar' : ''}`,
+            'aria-hidden': 'true',
+          },
+            isSignedIn ? accountInitials(principalName) : h(IamShieldIcon, { size: wide ? 18 : 20, grayscale: true }),
             h('span', { className: `fiam-launcher-dot ${status.dotClass}` }),
           ),
           wide ? h('div', { className: 'fiam-launcher-details' },
-            h('span', { className: 'fiam-launcher-title' }, isSignedIn ? (view.principal || view.subject || '企业账号') : '企业账号'),
+            h('span', { className: 'fiam-launcher-title' }, isSignedIn ? principalName : '企业账号'),
             h('span', { className: 'fiam-launcher-subtitle' }, status.label),
           ) : null,
         ),
@@ -5261,7 +5316,7 @@ window.__ModuleLoader__.load({
         ) : null,
         menuOpen && isSignedIn ? h(IamLauncherMenu, {
           view,
-          status,
+          writeState,
           onCopyDiagnostics,
           onSignOut,
           confirmSignOut,
@@ -5307,27 +5362,10 @@ window.__ModuleLoader__.load({
     }
 
     function SignedOutBanner() {
-      const [state, setState] = React.useState({ visible: false, notice: null, view: null, ...EMPTY_LOGIN_LINK });
-      const [, updateModelRecall] = React.useState(0);
+      const [state, setState] = React.useState({ notice: null, view: null, ...EMPTY_LOGIN_LINK });
       const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
       const latestView = React.useRef(null);
-
-      React.useEffect(() => {
-        const update = () => updateModelRecall((revision) => revision + 1);
-        onboardingModelSelectionListeners.add(update);
-        return () => { onboardingModelSelectionListeners.delete(update); };
-      }, []);
-
-      const bannerFor = (view) => {
-        if (!view) return { visible: true, reason: 'signed-out', sessionState: null };
-        const ui = deriveSessionUi(view);
-        if (!ui.ready) return { visible: true, reason: 'signed-out', sessionState: ui.state };
-        const gateway = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
-        return gateway.configured
-          ? { visible: false, reason: null, gateway, sessionState: 'ready' }
-          : { visible: true, reason: 'gateway', gateway, sessionState: 'ready' };
-      };
 
       const SESSION_LABEL = {
         unconfigured: '企业登录尚未设置',
@@ -5346,10 +5384,10 @@ window.__ModuleLoader__.load({
             if (!live || viewRevision.current !== revision) return;
             latestView.current = view;
             noteSessionView(view);
-            setState((current) => ({ ...current, ...bannerFor(view), view }));
+            setState((current) => ({ ...current, view }));
           })
           .catch(() => {
-            if (live && viewRevision.current === revision) setState((current) => ({ ...current, visible: true, notice: '无法读取登录状态，正在重试。' }));
+            if (live && viewRevision.current === revision) setState((current) => ({ ...current, notice: '无法读取登录状态，正在重试。' }));
           });
         return () => { live = false; };
       }, []);
@@ -5362,12 +5400,11 @@ window.__ModuleLoader__.load({
         setState((current) => ({
           ...current,
           view,
-          ...bannerFor(view),
           ...(deriveSessionUi(view).authenticating ? {} : {
             ...EMPTY_LOGIN_LINK,
             ...(deriveSessionUi(current.view).authenticating
               ? { notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : null }
-              : {}),
+              : current.view ? {} : { notice: null }),
           }),
         }));
       }, undefined, viewRevision);
@@ -5394,7 +5431,6 @@ window.__ModuleLoader__.load({
           navigateLoginWindow(popup, authorizationUrl);
           setState((current) => ({
             ...current,
-            ...bannerFor(view),
             view,
             authorizationUrl,
             showManualLoginLink: false,
@@ -5425,55 +5461,44 @@ window.__ModuleLoader__.load({
           const view = result.body?.view ?? null;
           latestView.current = view;
           noteSessionView(view);
-          setState((current) => ({ ...current, ...bannerFor(view), view, ...EMPTY_LOGIN_LINK, notice: null }));
+          setState((current) => ({ ...current, view, ...EMPTY_LOGIN_LINK, notice: null }));
         } catch {
           setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         }
       };
 
       const sessionUi = presentSession(state.view);
-      const canRecallModel = sessionUi.ready && state.gateway?.configured && onboardingOpeners.size > 0;
-      const modelPending = canRecallModel && pendingOnboardingModelSelections.has(onboardingBindingKey(state.view));
-      const modelIssue = canRecallModel && (modelPending || (!deriveModelUi(state.view).loading && !confirmedPreferredModelId(state.view)));
-      if (!state.visible && !sessionUi.verifying && !modelIssue) return null;
-      const gatewayIssue = state.reason === 'gateway' && !sessionUi.verifying;
-      const dotColor = gatewayIssue || modelIssue || sessionUi.verifying || sessionUi.expiredRenewable
+      const writeState = useCredentialWriteState();
+      const activation = useActivationNotice(state.view, sessionUi, writeState);
+      if ((!state.view && !state.notice) || (sessionUi.ready && !activation?.banner)) return null;
+      const dotColor = activation || sessionUi.verifying || sessionUi.expiredRenewable
         ? 'var(--dsw-alias-state-warn-primary)'
-        : state.sessionState === 'authenticating'
+        : sessionUi.authenticating
           ? 'var(--dsw-alias-state-business-primary)'
-          : (state.sessionState === 'expired' || state.sessionState === 'error')
+          : (sessionUi.expired || sessionUi.failed)
             ? 'var(--dsw-alias-state-error-primary)'
             : 'var(--dsw-alias-label-tertiary)';
+      const message = activation?.banner ?? (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
+        : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
+          : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
+            : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
+              : sessionUi.signedOut ? '尚未登录企业账号'
+                : (SESSION_LABEL[sessionUi.state] ?? state.notice ?? '企业账号状态待确认'));
       return h('div', {
         className: 'fiam-banner forge-iam-ui',
       },
         interactionStyle(),
-        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 } },
+        h('span', { role: 'status', style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 } },
           h('span', {
             className: 'fiam-badge-dot',
             style: {
               background: dotColor,
-              ...(state.sessionState === 'authenticating' ? { animation: 'fiam-pulse 1.4s ease-in-out infinite' } : {}),
+              ...(sessionUi.authenticating ? { animation: 'fiam-pulse 1.4s ease-in-out infinite' } : {}),
             },
           }),
-          gatewayIssue
-            ? (state.gateway.ownerMismatch ? '个人访问凭证属于其他账号'
-              : state.gateway.invalid ? '个人访问凭证信息需要检查，已保留'
-                : state.gateway.unknown ? '无法确认个人访问凭证状态'
-                  : '尚未保存个人访问凭证，请前往“设置 → 企业账号”添加。')
-            : (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
-              : modelIssue ? (modelPending ? '首选企业模型保存结果待核对。' : '首选企业模型尚未就绪。')
-                : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
-                : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
-                  : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
-                    : (SESSION_LABEL[state.sessionState] ?? '尚未登录企业账号')),
+          message,
         ),
-        gatewayIssue
-          ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, state.gateway.ownerMismatch || state.gateway.invalid || state.gateway.unknown
-            ? '到“设置 → 企业账号”核对现有记录'
-            : '到“设置 → 企业账号”录入个人访问凭证')
-          : null,
-        (gatewayIssue || modelIssue) && onboardingOpeners.size > 0
+        activation?.banner && onboardingOpeners.size > 0
           ? h('button', {
             type: 'button',
             className: 'forge-iam-primary',
@@ -5481,7 +5506,7 @@ window.__ModuleLoader__.load({
             onClick: () => onboardingOpeners.values().next().value?.(),
           }, '继续配置')
           : null,
-        !sessionUi.verifying && !gatewayIssue && !modelIssue && state.view?.canSignIn
+        !sessionUi.verifying && !sessionUi.ready && state.view?.canSignIn
           ? h('button', { type: 'button', className: 'forge-iam-primary', style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: login }, '登录')
           : null,
         sessionUi.authenticating
@@ -5493,7 +5518,9 @@ window.__ModuleLoader__.load({
         state.authorizationUrl
           ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接')
           : null,
-        state.notice ? h('span', { role: 'status', 'aria-live': 'polite', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice) : null,
+        !sessionUi.ready && state.notice && state.notice !== message
+          ? h('span', { role: 'status', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice)
+          : null,
         renderManualLoginLink(h, state),
       );
     }
@@ -5502,6 +5529,18 @@ window.__ModuleLoader__.load({
     const onboardingOpeners = new Set();
     const pendingOnboardingModelSelections = new Map();
     const onboardingModelSelectionListeners = new Set();
+    function useActivationNotice(view, sessionUi, writeState) {
+      const [, updateSelection] = React.useState(0);
+      React.useEffect(() => {
+        const update = () => updateSelection((revision) => revision + 1);
+        onboardingModelSelectionListeners.add(update);
+        return () => { onboardingModelSelectionListeners.delete(update); };
+      }, []);
+      if (!sessionUi.ready) return null;
+      const modelPending = deriveGatewayUi(view?.gatewayCredential).configured
+        && pendingOnboardingModelSelections.has(onboardingBindingKey(view));
+      return deriveActivationNotice(view, writeState, modelPending);
+    }
     const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
     const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
     const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
@@ -5558,23 +5597,6 @@ window.__ModuleLoader__.load({
       const wasAuthoritative = state.keyTarget?.authoritative ?? previous.addressAuthoritative;
       return wasAuthoritative !== next.addressAuthoritative
         || (state.keyTarget !== null && state.keyTarget.baseURL !== onboardingCredentialAddress(state, view));
-    }
-
-    function onboardingModelCatalogueReady(modelUi) {
-      return modelUi.ready && !modelUi.stale && !modelUi.error;
-    }
-
-    function onboardingModelSelectable(modelUi, id) {
-      const model = modelUi.models.find((entry) => entry?.id === id);
-      return model?.enabled === true && model.streaming !== false;
-    }
-
-    function confirmedPreferredModelId(view) {
-      const modelUi = deriveModelUi(view);
-      const id = view?.modelAccess?.defaultModelId;
-      if (!onboardingModelCatalogueReady(modelUi) || view?.modelAccess?.selectionError
-        || typeof id !== 'string' || !id.trim()) return null;
-      return onboardingModelSelectable(modelUi, id) ? id : null;
     }
 
     function sameOnboardingLogin(first, second) {
@@ -5930,7 +5952,8 @@ window.__ModuleLoader__.load({
         const nextView = sessionRef.current.view;
         const sessionUi = presentSession(nextView);
         if (!sessionUi.ready && !sessionUi.signedOut) return;
-        const step = sessionUi.ready ? (deriveGatewayUi(nextView.gatewayCredential).configured ? 2 : 1) : 0;
+        const credentialReady = credentialWrite.state === 'idle' && deriveGatewayUi(nextView?.gatewayCredential).configured;
+        const step = sessionUi.ready ? (credentialReady ? 2 : 1) : 0;
         initialized.current = true;
         openGenerationRef.current += 1;
         closingRef.current = false;

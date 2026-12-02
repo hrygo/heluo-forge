@@ -55,7 +55,7 @@ test('the client registers the settings sections, icons, launcher, signed-out ba
 
 test('the client distinguishes an unconfigured model credential from sign-out', async () => {
   const client = await read('client.js');
-  assert.match(client, /尚未保存个人访问凭证，请前往“设置 → 企业账号”添加。/);
+  assert.match(client, /尚未保存个人访问凭证。/);
   assert.doesNotMatch(client, /UAG/, 'user-facing client copy should use a familiar credential name');
   assert.match(client, /gatewayCredential/);
   // The credential value is submitted once and never rendered back.
@@ -85,6 +85,14 @@ test('the banner polls for the component lifetime instead of while visible', asy
   const client = await read('client.js');
   assert.match(client, /useSessionPoll\(true,/);
   assert.doesNotMatch(client, /useSessionPoll\(state\.visible/);
+});
+
+test('the activation banner aligns to the host chat region with a viewport fallback', async () => {
+  const client = await read('client.js');
+  assert.match(client, /\.fiam-banner \{[^}]*left: 50%;[^}]*max-width: calc\(100vw - 24px\);/);
+  assert.match(client, /@supports \(left: anchor\(--forge-iam-conversation center, 50%\)\)/);
+  assert.match(client, /\[data-conversation-content\]\[data-conversation-region="chat"\] \{\s*anchor-name: --forge-iam-conversation;/);
+  assert.match(client, /\.fiam-banner \{\s*left: anchor\(--forge-iam-conversation center, 50%\);[^}]*anchor-size\(--forge-iam-conversation width, 100vw\)/);
 });
 
 test('the client follows host theme tokens instead of private fallbacks', async () => {
