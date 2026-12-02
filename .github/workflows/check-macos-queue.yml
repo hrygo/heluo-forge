@@ -115,7 +115,9 @@ jobs:
                 || typeof run.path !== 'string' || run.path.split('@', 1)[0] !== workflowPath
                 || run.repository?.id !== repository.id || run.head_repository?.id !== repository.id
                 || run.head_sha !== target.head_sha || run.head_branch !== target.head_branch
-                || run.event !== target.event || run.run_attempt !== target.run_attempt || run.status === 'completed') return { stop: true };
+                || run.event !== target.event || run.status === 'completed') return { stop: true };
+              if (!positiveId(run.run_attempt)) return {};
+              if (run.run_attempt !== target.run_attempt) return { stop: true };
               if (!active.has(run.status)) return {};
 
               const list = await readJson(jobsPath);
@@ -123,14 +125,16 @@ jobs:
               const [job, duplicate] = list.jobs.filter((candidate) =>
                 candidate?.name === 'SQLite and IAM (darwin-arm64, macos-15)'
                 && Array.isArray(candidate.labels) && candidate.labels.includes('macos-15'));
-              if (!positiveId(job?.id) || duplicate || job.run_id !== target.id || job.run_attempt !== target.run_attempt) return {};
+              if (!positiveId(job?.id) || duplicate || job.run_id !== target.id
+                || (job.run_attempt !== undefined && job.run_attempt !== target.run_attempt)) return {};
               if (job.status === 'completed' || job.runner_id || job.runner_name || job.steps?.length) return { stop: true };
               return { job };
             }
 
             const queueExpired = (job) => job && active.has(job.status)
               && (job.runner_id === 0 || job.runner_id === null) && (job.runner_name === '' || job.runner_name === null)
-              && Array.isArray(job.steps) && job.steps.length === 0 && Date.now() - Date.parse(job.created_at) >= queueTimeout;
+              && (job.steps === undefined || (Array.isArray(job.steps) && job.steps.length === 0))
+              && Date.now() - Date.parse(job.created_at) >= queueTimeout;
             let retryingCancellation = false;
             while (Date.now() < deadline) {
               const first = await inspectQueue();

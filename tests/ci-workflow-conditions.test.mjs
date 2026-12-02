@@ -724,6 +724,35 @@ test('macOS runner watcher refuses a newer attempt when confirming cancellation'
   assert.doesNotMatch(output, /^POST |::warning::/mu);
 });
 
+test('macOS runner watcher waits for an explicit current attempt in the run details', () => {
+  const unknownAttempt = { ...fixtureRun, run_attempt: undefined };
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { runs: [unknownAttempt, fixtureRun] });
+  assert.deepEqual(output.match(/^(?:GET|POST) .+$/gmu), [
+    `GET ${fixtureDefinitionUrl}`, `GET ${fixtureRunUrl}`,
+    `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `POST ${fixtureRunUrl}/cancel`,
+  ]);
+  const stillUnknown = runMacOSQueueWatcher([[queuedMacOSJob]], { runs: [unknownAttempt] });
+  assert.doesNotMatch(stillUnknown, /^POST |^GET .*\/jobs\?/mu);
+  assert.match(stillUnknown, /::warning::Could not resolve the macOS queue state/u);
+});
+
+test('macOS runner watcher accepts an attempt-scoped job with no run_attempt and rejects an explicit mismatch', () => {
+  const unspecified = runMacOSQueueWatcher([[{ ...queuedMacOSJob, run_attempt: undefined }]]);
+  assert.equal(unspecified.match(/^POST /gmu)?.length, 1);
+  const mismatched = runMacOSQueueWatcher([[queuedMacOSJob], [{ ...queuedMacOSJob, run_attempt: 3 }]]);
+  assert.doesNotMatch(mismatched, /^POST /mu);
+});
+
+test('macOS runner watcher handles omitted steps when the job explicitly has no runner', () => {
+  const withoutSteps = { ...queuedMacOSJob, steps: undefined };
+  const unassigned = runMacOSQueueWatcher([[withoutSteps]]);
+  assert.equal(unassigned.match(/^POST /gmu)?.length, 1);
+  const assigned = runMacOSQueueWatcher([[{ ...withoutSteps, runner_id: 12 }]]);
+  assert.doesNotMatch(assigned, /^POST |::warning::/mu);
+});
+
 test('macOS runner watcher accepts a registered run path with a ref suffix', () => {
   const runs = [{ ...fixtureRun, path: `${fixtureWorkflow.path}@refs/pull/601/merge` }];
   const output = runMacOSQueueWatcher([[queuedMacOSJob]], { runs });
