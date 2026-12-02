@@ -516,7 +516,7 @@ test('PR 创建输出没有引用时按标题+源分支在清单里回读（issu
             kind: 'list',
             items: lists === 1 ? [] : [
               { iid: 9, title: '别的 PR', source_branch: 'feat/other' },
-              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head },
+              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, body: PR_CREATE.body },
             ],
           };
         }
@@ -1323,8 +1323,8 @@ test('清单里出现多个同标题候选时不猜，保持 READBACK_PENDING（
           return {
             kind: 'list',
             items: lists === 1 ? [] : [
-              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
-              { iid: 5, title: PR_CREATE.title, source_branch: PR_CREATE.head, created_at: now },
+              { iid: 4, title: PR_CREATE.title, source_branch: PR_CREATE.head, body: PR_CREATE.body },
+              { iid: 5, title: PR_CREATE.title, source_branch: PR_CREATE.head, body: PR_CREATE.body },
             ],
           };
         }
@@ -1353,7 +1353,7 @@ test('Issue 创建输出没有编号时按清单唯一新对象回读（issue #5
               ? [{ id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' }]
               : [
                   { id: 11, title: '历史同名 Issue', updated_at: '2025-01-01T00:00:00.000Z' },
-                  { id: 12, title: ISSUE_CREATE.title, updated_at: now },
+                  { id: 12, title: ISSUE_CREATE.title, updated_at: now, description: ISSUE_CREATE.body },
                 ],
           };
         }
@@ -1375,4 +1375,47 @@ test('Issue 始终不可见时返回 READBACK_PENDING，且只写一次（issue 
   assert.equal(body.status, 'unknown');
   assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
   assert.equal(harness.counters.invoke, 1, '只写一次，不重放');
+});
+
+test('他人并发创建的同名对象先出现时不认领，保持 READBACK_PENDING（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.issue.list') {
+          lists += 1;
+          // 写前为空；写后先出现的是另一位用户创建的同名 Issue（正文不同）。
+          return {
+            kind: 'list',
+            items: lists === 1 ? [] : [{ id: 21, title: ISSUE_CREATE.title, description: '别人的正文' }],
+          };
+        }
+        return { object: { id: 21, title: ISSUE_CREATE.title, description: '别人的正文' }, source_revision: 'r1' };
+      };
+    })(),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.object_ref, null, '不得认领他人的同名对象');
+});
+
+test('清单项没有正文时无法证明归属，保持 READBACK_PENDING（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('issueCreate', () => '命令执行完毕。'),
+    read: (() => {
+      let lists = 0;
+      return ({ action }) => {
+        if (action === 'gitee.issue.list') {
+          lists += 1;
+          return { kind: 'list', items: lists === 1 ? [] : [{ id: 22, title: ISSUE_CREATE.title }] };
+        }
+        return { object: { id: 22, title: ISSUE_CREATE.title }, source_revision: 'r1' };
+      };
+    })(),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
 });

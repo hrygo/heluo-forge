@@ -355,6 +355,25 @@ async function listMatchingNumbers(service, spec, { title, head }) {
  * 标题（PR 再加源分支）在限定时长内查几次清单：查到就当作"创建成功、证据稍后到"，
  * 查不到就交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
  */
+/** 正文归一：不同来源的换行与空白写法不该让"同一次写入"看起来不同。 */
+function normalizeBody(value) {
+  return (typeof value === 'string' ? value : '')
+    .normalize('NFKC')
+    .replace(/\r\n/gu, '\n')
+    .replace(/[ \t]+$/gmu, '')
+    .trim();
+}
+
+/**
+ * 候选是否是**本次写入的那个对象**：除"写前快照里没有"之外，正文必须与本次写入的正文一致
+ * （`body`/`description` 任一字段）。同标题的并发创建只能靠这一条区分（issue #599 review）。
+ */
+function sameBody(candidate, expected) {
+  const observed = text(candidate?.body) || text(candidate?.description) || text(candidate?.body_text);
+  if (observed === '') return false;
+  return normalizeBody(observed) === normalizeBody(expected);
+}
+
 async function recoverCreatedRef(service, spec, { repo, title, before }) {
   const listAction = CREATE_LIST_ACTION[spec.objectType];
   if (listAction === undefined || typeof title !== 'string' || title === '') return null;
@@ -366,6 +385,7 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
     : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const attempts = 3;
   const head = text(spec.params?.head);
+  const expectedBody = text(spec.params?.body);
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (attempt > 0) await sleep(300);
     let items;
@@ -381,10 +401,13 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
         : (Array.isArray(items?.items) ? items.items : []);
     const matches = list.filter((item) => sameTitle(item?.title, title)
       && (head === '' || text(item?.source_branch) === '' || text(item.source_branch) === head));
-    // 只接受"写前不存在"的候选，且必须唯一：历史同名对象不能被认成本次结果。
+    // 只接受"写前不存在"且正文一致的候选，且必须唯一：历史同名、他人并发创建的同名对象
+    // 都不能被认成本次结果。
     const fresh = matches.filter((item) => {
       const number = Number.parseInt(String(item?.number ?? item?.iid ?? item?.id ?? ''), 10);
-      return Number.isSafeInteger(number) && number > 0 && !before.has(number);
+      if (!Number.isSafeInteger(number) || number <= 0 || before.has(number)) return false;
+      if (expectedBody === '') return false;
+      return sameBody(item, expectedBody);
     });
     if (fresh.length > 1) return null;
     if (fresh.length === 0) continue;
