@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.2 |
+| 版本 | V3.14.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -383,7 +383,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
-| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交点击保存时的 `expectedPrincipal` 和 `expectedSessionBinding`。Host 读取持久授权并核对主体与登录绑定。任一绑定不符时返回 409，保留当前凭据。同一账号重新登录取得新的绑定，续期沿用本次登录绑定。既有调用方可以省略预期绑定字段 |
+| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交点击保存时的 `expectedPrincipal`、`expectedSessionBinding` 和录入凭证时的有效网关地址。宿主更新预填地址且改变有效目标时，向导清除草稿并要求重新录入。员工手动指定的地址作为明确目标。Host 读取持久授权并核对主体与登录绑定。任一绑定不符时返回 409，保留当前凭据。同一账号重新登录取得新的绑定，续期沿用本次登录绑定。既有调用方可以省略预期绑定字段 |
 | `DELETE /api/forge-iam/credential` | 同源 + Header | 清除网关凭据，返回更新后的 `IamView` |
 | `GET /api/forge-iam/models` | 同源校验 | 刷新企业模型目录并返回当前视图 |
 | `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时在写锁内合并最新持久记录，保留其他启用项、参数与手动模型。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
