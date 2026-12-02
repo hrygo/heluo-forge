@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.3.1 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -189,8 +189,9 @@ macOS 与 Windows 均采用 `titleBarStyle: 'hidden'` 隐藏系统标题栏，�
 | launch URL | 带进程令牌，只交给内容视图加载，标题栏页面从不接触它；事件、错误体与运行时快照里只有 origin。日志里本机服务的输出中，任何地址都不带查询串与片段，任何 `token=` 都不带值 | 随子进程 | 视为启动失败 |
 | 客户端密钥 | 壳不读取其内容；安装器把它写入本机凭据库后删除明文文件 | 写入后明文即消失 | 首启失败，保留文件供重跑 |
 | 凭据存储 | forge-credentials-keychain 的 SQLite 值级加密与 0600 密钥文件，不使用系统钥匙串 | 随操作系统用户的应用数据目录（macOS `~/Library/Application Support/HeluoForge`、Windows `%LOCALAPPDATA%\HeluoForge`、Linux `$XDG_DATA_HOME/HeluoForge`），与 `DSH_HOME`、profile 无关 | 见该包失败模式 |
-| 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要与 profile | 直到员工包或 profile 变化 | 缺失即重做首启 |
+| 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要、profile 和内置 DSH 版本 | 直到员工包、profile 或内置 DSH 版本变化 | 标记或实际 profile 缺失时重做首启 |
 | profile 归属 | 壳只创建、安装与启动 `$DSH_HOME/profiles/heluo-desktop`；终端的 `web` 与官方 Desktop 的 `desktop` 不读不写。profile 不存在时由安装器经内嵌运行时从 web 模板创建 | 随 `$DSH_HOME` | 创建失败即 `FIRST_RUN_FAILED`，不进入工作区 |
+| profile 版本兼容 | 壳以子进程最终采用的 `DSH_HOME` 定位专用 profile。标记记录的 DSH 版本变化时归档旧 profile，再由安装器重建。工作台主页面加载成功后轮换壳生成的备份 | 随内置 DSH 版本 | `PROFILE_INCOMPATIBLE` 确认子进程退出后，提供托盘「重置桌面配置并重试」。端口冲突和可恢复连接错误走原页重试 |
 | pnpm store 不一致 | 壳独占的 profile 里仍可能留着由另一个 pnpm 的 store 链接的 `node_modules`（上一版壳换了随包 pnpm 的 store 布局，或有人在终端用别的 pnpm 动过它），pnpm 拒绝在上面继续安装（`ERR_PNPM_UNEXPECTED_STORE`；触发条件是 store 目录不同，与 pnpm 版本无关）。壳向安装器声明拥有该 profile（`--reinstall-on-store-mismatch`），安装器据此清空 `profiles/heluo-desktop/node_modules` 并重试该步一次：只删这一个目录，目录内的链接只删链接本身；`node_modules` 本身是链接或不是目录时不动它。整次首启只修复一次，清空后仍不一致即停止 | 随 `$DSH_HOME` | `PROFILE_RESET_FAILED` 或 `PROFILE_STORE_MISMATCH`，结论的回显与警告写明清空过 |
 | store 预检 | 首启前壳以载荷的 Node 运行载荷的 pnpm，在 profile 目录里问一次它解析出的 store（`pnpm store path`，与包操作同一工作目录与环境），把结果作为 `--pnpm-store` 交给安装器；安装器在执行任何包操作之前先与 profile 的 `node_modules` 记录的 store 比对（按归一化路径）。不一致且已获修复授权：先清空再卸载/安装，「先删后装」两侧都是确认过健康的操作；不一致且未获授权：以 `PROFILE_STORE_MISMATCH` 停止且不改动 profile。探测失败或未声明（终端形态）时不传该参数，回落到失败后修复；预检误判一致时同样回落——反应式自愈保留。探测是输入不是前提，全新 profile（目录尚不存在）探测自然失败，属正常 | 随首启尝试 | 探测失败静默回落；比对结论随安装器回显 |
 | 与终端共享的状态 | 会话（`$DSH_HOME/sessions`）与官方凭据（`$DSH_HOME/.credentials.yaml`）在 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的所有 profile 共用；设置与默认模型写入各 profile 自己的 `cordis.patch.yml`，不共用 | 随 `$DSH_HOME` | — |

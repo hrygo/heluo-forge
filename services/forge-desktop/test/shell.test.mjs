@@ -1749,6 +1749,86 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
   assert.equal((daily.windows[0].page.webContents.probes ?? []).includes('window.__heluoSetStep?.(3)'), false);
 });
 
+test('a matching marker still initializes a missing profile from the resolved child environment', async (t) => {
+  const root = temp(t);
+  const childHome = join(root, 'child-dsh');
+  const profileDir = join(childHome, 'profiles', 'heluo-desktop');
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  const dshVersion = '0.2.2-rc.5';
+  writeFirstRunMarker(markerPath, { manifestDigest, profile: 'heluo-desktop', dshVersion });
+  const environment = Promise.withResolvers();
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', dshVersion,
+    resolveEnv: () => environment.promise,
+    resolveProfileDir: (env) => join(env.DSH_HOME, 'profiles', 'heluo-desktop'),
+    installer: async ({ env }) => {
+      assert.equal(env.DSH_HOME, childHome);
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, result: { ok: true } };
+    },
+    spawnProfile: () => {
+      assert.ok(existsSync(profileDir), 'enterprise setup precedes the web profile start');
+      return webProfile().handle;
+    },
+  });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads[0].query.state, 'starting');
+  assert.equal(existsSync(profileDir), false);
+  environment.resolve({ DSH_HOME: childHome });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.ok(page.fileLoads.some(({ query }) => query.state === 'initializing'));
+  assert.equal(readFirstRunMarker(markerPath).dshVersion, dshVersion);
+});
+
+test('profile upgrade keeps fallback copies until the retried workspace finishes loading', async (t) => {
+  const root = temp(t);
+  const profiles = join(root, 'profiles');
+  const profileDir = join(profiles, 'heluo-desktop');
+  const priorBackup = `${profileDir}.bak-1690000000000`;
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const pkg = employeePackage(join(root, 'assets'));
+  const manifestDigest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(priorBackup);
+  writeFileSync(join(profileDir, 'old-profile.txt'), 'original configuration');
+  writeFirstRunMarker(markerPath, { manifestDigest, profile: 'heluo-desktop', dshVersion: '0.1.2-rc.1' });
+  const firstLoad = Promise.withResolvers();
+  let loads = 0;
+  const fx = world(t, {
+    assets: pkg.directory, markerPath, profile: 'heluo-desktop', profileDir, dshVersion: '0.2.2-rc.5',
+    electron: { workspaceLoad: () => (++loads === 1 ? firstLoad.promise : undefined) },
+    installer: async () => {
+      mkdirSync(profileDir, { recursive: true });
+      return { code: 0, result: { ok: true } };
+    },
+    spawnProfile: () => {
+      const running = webProfile();
+      return { ...running.handle, kill: () => running.exit() };
+    },
+  });
+  const backups = () => readdirSync(profiles).filter((name) => name.startsWith('heluo-desktop.bak-')).sort();
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(backups().length, 2, 'runtime readiness is not a usable workspace');
+  firstLoad.reject(Object.assign(new Error('connection refused'), { code: 'ERR_CONNECTION_REFUSED' }));
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(backups().length, 2);
+
+  const { path, query } = page.fileLoads.at(-1);
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(loads, 2);
+  assert.equal(backups().length, 1);
+  assert.equal(readFileSync(join(profiles, backups()[0], 'old-profile.txt'), 'utf8'), 'original configuration');
+});
+
 test('the packaged startup and recovery page uses the employee product name', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
   assert.match(page, /<title>小原办公<\/title>/u);
