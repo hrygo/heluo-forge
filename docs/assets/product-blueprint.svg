@@ -241,7 +241,7 @@
 
   <text x="244" y="197" font-size="26" font-weight="700" fill="#003584">个人工作环境</text>
   <rect x="414" y="174" width="184" height="28" rx="14" fill="url(#card-gloss-white)" stroke="#8FB2D9" stroke-width="1.2"/>
-  <text x="506" y="193.5" text-anchor="middle" font-size="15" font-weight="700" fill="#003584">DeepSeek Harness</text>
+  <text x="506" y="193.5" text-anchor="middle" font-size="15" font-weight="700" fill="#003584">XiaoYuan Work</text>
   <text x="244" y="227" font-size="16.5" font-weight="400" fill="#48607E">在同一工作台衔接研发交付、日常沟通与个人任务，遵循个人真实授权</text>
 
   <path d="M 1574 172 V 228" stroke="#BDD2E8" stroke-width="1.5"/>
