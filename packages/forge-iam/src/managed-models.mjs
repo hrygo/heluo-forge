@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import iamManifest from '../package.json' with { type: 'json' };
@@ -61,17 +63,35 @@ export {
   pickDefaultModel,
 };
 
+function enclosingPackage(directory) {
+  const parent = dirname(directory);
+  const modules = basename(parent).startsWith('@') ? dirname(parent) : parent;
+  return basename(modules) === 'node_modules' ? dirname(modules) : undefined;
+}
+
 function clientReleaseVersion() {
-  const iamRoot = new URL('../', import.meta.url);
-  if (!iamRoot.pathname.endsWith(`/node_modules/${iamManifest.name}/`)) return iamManifest.version;
-  // Private releases bump the containing enterprise package, while its bundled
-  // IAM member still has the public version.
-  const bundleManifest = new URL('../../../package.json', iamRoot);
-  try {
-    const { name, version } = JSON.parse(readFileSync(bundleManifest, 'utf8'));
-    if (name === '@heluo/forge-enterprise') return version;
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+  const iamRoot = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
+  // The private version lives in the enclosing release manifest. Walk the
+  // installed dependency chain so an intermediate package cannot hide it.
+  for (let owner = enclosingPackage(iamRoot); owner !== undefined; owner = enclosingPackage(owner)) {
+    const manifestPath = join(owner, 'package.json');
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/u, ''));
+    } catch (cause) {
+      const enterpriseInstall = basename(owner) === 'forge-enterprise' && basename(dirname(owner)) === '@heluo';
+      // A standalone dependency can live under an application whose manifest
+      // is missing, unreadable or malformed. An installed enterprise bundle
+      // needs its own manifest to report the correct release.
+      const unavailable = ['ENOENT', 'EACCES', 'EPERM'].includes(cause.code);
+      if (!enterpriseInstall && (unavailable || cause instanceof SyntaxError)) continue;
+      throw new Error(`Cannot read Heluo release manifest ${manifestPath}`, { cause });
+    }
+    if (manifest?.name !== '@heluo/forge-enterprise') continue;
+    if (typeof manifest.version !== 'string' || !manifest.version) {
+      throw new Error(`Missing Heluo release version in ${manifestPath}`);
+    }
+    return manifest.version;
   }
   return iamManifest.version;
 }

@@ -16,22 +16,61 @@ test('standalone managed requests carry the IAM package version', () => {
   assert.equal(applyEnterpriseHeaders({}, {}, 'person-a').get('x-heluo-client'), manifest.version);
 });
 
-test('bundled managed requests carry the exact private bundle version', async t => {
-  const bundleDir = await mkdtemp(join(tmpdir(), 'forge-iam-client-version-'));
-  t.after(() => rm(bundleDir, { recursive: true }));
-  const iamDir = join(bundleDir, 'node_modules', '@heluo', 'forge-iam');
-  const bundleVersion = '1.2.3-corp.4';
+async function createInstallation(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'forge-iam-client-version-'));
+  t.after(() => rm(directory, { recursive: true }));
+  return directory;
+}
+
+async function importInstalledIam(ownerDir) {
+  const iamDir = join(ownerDir, 'node_modules', '@heluo', 'forge-iam');
   await mkdir(iamDir, { recursive: true });
-  await writeFile(join(bundleDir, 'package.json'), JSON.stringify({ name: '@heluo/forge-enterprise', version: bundleVersion }));
   await writeFile(join(iamDir, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.3' }));
   await cp(new URL('../src/', import.meta.url), join(iamDir, 'src'), { recursive: true });
+  return import(pathToFileURL(join(iamDir, 'src', 'managed-models.mjs')).href);
+}
 
-  const bundled = await import(pathToFileURL(join(iamDir, 'src', 'managed-models.mjs')).href);
+test('bundled managed requests carry the exact private bundle version', async t => {
+  const bundleDir = await createInstallation(t);
+  const bundleVersion = '1.2.3-corp.4';
+  await writeFile(join(bundleDir, 'package.json'), JSON.stringify({ name: '@heluo/forge-enterprise', version: bundleVersion }));
+  const bundled = await importInstalledIam(bundleDir);
   const directoryHeaders = bundled.applyEnterpriseHeaders(new Headers(), undefined, undefined);
   const prepareInference = bundled.createEnterprisePrepareHeaders(undefined, () => 'person-a');
   const inferenceHeaders = prepareInference({ sessionId: 'session-1' }, new Headers());
   assert.equal(directoryHeaders.get('x-heluo-client'), bundleVersion);
   assert.equal(inferenceHeaders.get('x-heluo-client'), bundleVersion);
+});
+
+test('nested IAM uses the containing enterprise version through scoped dependencies', async t => {
+  const bundleDir = join(await createInstallation(t), 'bundle #1');
+  const bridgeDir = join(bundleDir, 'node_modules', '@example', 'bridge');
+  await mkdir(bridgeDir, { recursive: true });
+  await writeFile(join(bundleDir, 'package.json'), '\uFEFF' + JSON.stringify({ name: '@heluo/forge-enterprise', version: '1.2.3-corp.5' }));
+  await writeFile(join(bridgeDir, 'package.json'), JSON.stringify({ name: '@example/bridge', version: '3.0.0' }));
+  const installed = await importInstalledIam(bridgeDir);
+  assert.equal(installed.applyEnterpriseHeaders().get('x-heluo-client'), '1.2.3-corp.5');
+});
+
+for (const [name, outerManifest] of [
+  ['a BOM', '\uFEFF{"name":"standalone-host","version":"7.0.0"}'],
+  ['invalid JSON', '{"name":"standalone-host"'],
+]) {
+  test(`standalone IAM uses its own version when the outer manifest has ${name}`, async t => {
+    const ownerDir = await createInstallation(t);
+    await writeFile(join(ownerDir, 'package.json'), outerManifest);
+    const installed = await importInstalledIam(ownerDir);
+    assert.equal(installed.applyEnterpriseHeaders().get('x-heluo-client'), '1.2.3');
+  });
+}
+
+test('a malformed installed enterprise manifest produces a diagnostic with its path and cause', async t => {
+  const bundleDir = join(await createInstallation(t), 'node_modules', '@heluo', 'forge-enterprise');
+  await mkdir(bundleDir, { recursive: true });
+  const manifestPath = join(bundleDir, 'package.json');
+  await writeFile(manifestPath, '{"name":"@heluo/forge-enterprise"');
+  await assert.rejects(importInstalledIam(bundleDir), error =>
+    error.message.includes(manifestPath) && error.cause instanceof SyntaxError);
 });
 
 test('the session header follows the host session id and nothing else', () => {
