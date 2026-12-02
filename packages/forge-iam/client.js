@@ -1989,6 +1989,15 @@ window.__ModuleLoader__.load({
       }, 1500);
     }
 
+    async function writeClipboardText(text) {
+      const clipboard = window.navigator?.clipboard;
+      if (typeof clipboard?.writeText !== 'function') throw new Error('unavailable');
+      // Invoke before any await to retain the browser's user activation.
+      const receipt = clipboard.writeText(text);
+      if (!receipt || typeof receipt.then !== 'function') throw new Error('unconfirmed');
+      await receipt;
+    }
+
     // §8 本地存储
     // 键名、序列化与失败兜底都收在这里，其余代码不直接访问浏览器存储。
     // 存储不可用（硬化环境）时读操作给默认值、写操作静默跳过，会话保持可用且不回落到文件。
@@ -4456,12 +4465,7 @@ window.__ModuleLoader__.load({
         copyRequest.current = request;
         setCopy({ pending: true, notice: null, epoch, url });
         try {
-          const clipboard = window.navigator?.clipboard;
-          if (typeof clipboard?.writeText !== 'function') throw new Error('unavailable');
-          // Invoke before any await to retain the browser's user activation.
-          const receipt = clipboard.writeText(text);
-          if (!receipt || typeof receipt.then !== 'function') throw new Error('unconfirmed');
-          await receipt;
+          await writeClipboardText(text);
           if (isCurrent()) setCopy((current) => ({
             ...current, notice: url
               ? '登录链接已复制，请勿转发给他人。' : '问题信息已复制，反映复制时的状态，不含账号和凭证。'
@@ -5223,7 +5227,7 @@ window.__ModuleLoader__.load({
             view,
             authorizationUrl,
             notice: deriveSessionUi(view).authenticating
-              ? (popup ? '浏览器已打开，等待登录完成。' : '浏览器被拦截，请使用下方链接继续。')
+              ? (popup ? '浏览器已打开，等待登录完成。' : '若未自动弹出浏览器，可点击“打开登录页”或“复制链接”到 Edge 等浏览器打开。')
               : null,
           }));
         } catch {
@@ -5231,6 +5235,21 @@ window.__ModuleLoader__.load({
           setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         } finally {
           signingInRef.current = false;
+        }
+      };
+
+      const copyLoginLink = async () => {
+        const url = state.authorizationUrl;
+        if (!url) return;
+        try {
+          await writeClipboardText(url);
+          setState((current) => (current.authorizationUrl === url
+            ? { ...current, notice: '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。' }
+            : current));
+        } catch {
+          setState((current) => (current.authorizationUrl === url
+            ? { ...current, notice: '未能自动复制，请右键“打开登录页”复制链接后手动在浏览器打开。' }
+            : current));
         }
       };
 
@@ -5294,6 +5313,9 @@ window.__ModuleLoader__.load({
           : null,
         state.authorizationUrl
           ? h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer', style: { fontSize: 12, fontWeight: 500 } }, '打开登录页')
+          : null,
+        state.authorizationUrl
+          ? h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接')
           : null,
         state.notice ? h('span', { role: 'status', 'aria-live': 'polite', style: { color: 'var(--dsw-alias-state-warn-primary)', fontSize: 12 } }, state.notice) : null,
       );
@@ -5566,13 +5588,30 @@ window.__ModuleLoader__.load({
               ? (deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1)
               : current.step,
             authorizationUrl: result.body?.authorizationUrl,
-            notice: deriveSessionUi(view).ready ? null : '浏览器已打开；若被拦截，请使用下方链接。',
+            notice: deriveSessionUi(view).ready
+              ? null
+              : '若未自动打开浏览器，可点击下方链接或“复制链接”到 Edge 等浏览器访问。',
           }));
         } catch {
           try { popup?.close(); } catch { /* already closed */ }
           if (!closingRef.current) setState((current) => ({ ...current, notice: '暂时无法连接服务，请稍后重试。' }));
         } finally {
           signingInRef.current = false;
+        }
+      };
+
+      const copyLoginLink = async () => {
+        const url = state.authorizationUrl;
+        if (!url || closingRef.current) return;
+        try {
+          await writeClipboardText(url);
+          setState((current) => (current.authorizationUrl === url && !current.closing
+            ? { ...current, notice: '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。' }
+            : current));
+        } catch {
+          setState((current) => (current.authorizationUrl === url && !current.closing
+            ? { ...current, notice: '未能自动复制，请右键链接复制后手动在浏览器打开。' }
+            : current));
         }
       };
 
@@ -5714,7 +5753,12 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', maxWidth: '42em' } }, step.body),
           renderOnboardingStepDetail({ h, state, setState }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
-          state.authorizationUrl && !state.closing ? h('p', { style: { marginTop: 10 } }, h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer' }, '浏览器未打开？点此继续登录')) : null,
+          state.authorizationUrl && !state.closing
+            ? h('p', { style: { marginTop: 10, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 } },
+              h('a', { href: state.authorizationUrl, target: '_blank', rel: 'noreferrer' }, '浏览器未打开？点此继续登录'),
+              h('button', { type: 'button', style: { ...secondaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: copyLoginLink }, '复制链接'),
+            )
+            : null,
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 24 } },
             h('button', { type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: state.closing || state.saving || (state.step === 1 && writeState !== 'idle'), onClick: step.onPrimary }, state.saving ? '正在保存…' : step.primary),
             state.step < 2

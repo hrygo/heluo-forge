@@ -49,3 +49,9 @@ test('only the dedicated login window is named, so the working tab is never clos
   // tries to close or rename it.
   assert.doesNotMatch(source, /window\.name\s*=/);
 });
+
+test('banner and onboarding expose an inline copy-link fallback via shared clipboard helper', () => {
+  assert.match(source, /async function writeClipboardText\(text\)/);
+  const copyButtons = source.match(/onClick: copyLoginLink \}, '复制链接'/gu) ?? [];
+  assert.equal(copyButtons.length, 2, 'banner and onboarding must both offer an inline copy-link button');
+});

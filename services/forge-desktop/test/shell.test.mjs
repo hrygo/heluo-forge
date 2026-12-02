@@ -1142,3 +1142,25 @@ test('tampered package prevents resolveUpdater from loading untrusted update con
   assert.equal((await fxSecond.shell.outcome).started, true);
   assert.equal(calledWhenBroken, false);
 });
+
+test('a rejected openExternal call is recorded in the diagnostic log without leaking query parameters', async (t) => {
+  const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
+  const fx = world(t, { diagnosticLog });
+  fx.electron.shell.openExternal = async () => {
+    throw new Error('Failed to launch xdg-open');
+  };
+  assert.equal((await fx.shell.outcome).started, true);
+  const window = fx.windows[0];
+  assert.deepEqual(
+    window.page.webContents.open({ url: 'https://iam.corp.example/authorize?state=secret-state&code_challenge=abc' }),
+    { action: 'deny' },
+  );
+  // Let the rejected promise microtask settle and append to the diagnostic log.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const content = readFileSync(diagnosticLog, 'utf8');
+  assert.match(content, /无法打开系统默认浏览器/);
+  assert.match(content, /目标：https:\/\/iam\.corp\.example/);
+  assert.match(content, /Failed to launch xdg-open/);
+  assert.equal(content.includes('secret-state'), false);
+  assert.equal(content.includes('code_challenge'), false);
+});

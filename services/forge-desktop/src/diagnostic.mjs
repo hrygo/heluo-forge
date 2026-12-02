@@ -180,3 +180,23 @@ export function appendDiagnostic(path, text) {
 export function diagnosticLogPath(userData) {
   return join(userData, ...DIAGNOSTIC_LOG_PARTS);
 }
+
+/**
+ * An external address that the operating system failed to hand to the default
+ * browser. Only the origin is recorded so query parameters (such as OAuth
+ * state or one-time tokens) never enter the diagnostic log.
+ */
+export function externalOpenFailed({ at, target, error }) {
+  let destination = 'unknown';
+  try {
+    destination = new URL(String(target)).origin;
+  } catch {
+    destination = clipped(repeatable(target), REASON_LIMIT) || 'unknown';
+  }
+  const detail = clipped(repeatable(error?.message ?? error ?? 'unknown'), REASON_LIMIT);
+  return [
+    `=== ${stamp(at)} 无法打开系统默认浏览器 ===`,
+    `目标：${destination}`,
+    detail === '' ? '' : `说明：${detail}`,
+  ].filter(Boolean).join('\n');
+}
