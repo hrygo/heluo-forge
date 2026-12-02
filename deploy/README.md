@@ -17,7 +17,7 @@
 - 环境 Secrets 提供 `HELUO_COREMAIL_ACTIONS_READ_TOKEN` 与独立的上游 `HELUO_COREMAIL_RELEASE_READ_TOKEN`。前者只读交付仓环境变量，后者只读上游 Release。
 - `HELUO_COREMAIL_BUILD_INPUT` 和 `HELUO_EMPLOYEE_CONFIG_FILE` 两项 Secrets 保存 runner 上的文件路径。构建配置指向持久批次根、对应渠道的信任锚、目标闭包和已签发的 profile／策略。员工配置使用现有私版配置格式，IAM 凭据可按终端预置路径交付。所有文件和批次目录均位于 Forge 源码检出目录外。
 
-`private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。`private` 使用 `production` 索引，首次作业输出锁的 SHA-256，再按原标签、提交和构建号填写批准摘要运行。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+`private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。`private` 使用 `production` 索引，首次作业输出锁的 SHA-256。按原标签、提交和构建号填写批准摘要后，作业直接从持久批次目录复验锁、原件和签名，再制作员工 ZIP。该步骤只从交付环境读取探测地址，上游 Release 访问限于备料步骤。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 ## Delegra 专家运行时镜像
 

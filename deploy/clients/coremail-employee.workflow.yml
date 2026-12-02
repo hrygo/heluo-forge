@@ -62,6 +62,7 @@ jobs:
           node-version-file: forge/.node-version
           package-manager-cache: false
       - name: Select and lock the release
+        if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 == '' }}
         id: lock
         env:
           HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
@@ -82,14 +83,11 @@ jobs:
         env:
           HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
           HELUO_COREMAIL_ACTIONS_READ_TOKEN: ${{ secrets.HELUO_COREMAIL_ACTIONS_READ_TOKEN }}
-          HELUO_COREMAIL_RELEASE_LOCK_SHA256: ${{ steps.lock.outputs.sha256 }}
+          HELUO_COREMAIL_RELEASE_LOCK_SHA256: ${{ inputs.mode == 'private' && inputs.approved_lock_sha256 || steps.lock.outputs.sha256 }}
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           HELUO_EMPLOYEE_CONFIG_FILE: ${{ secrets.HELUO_EMPLOYEE_CONFIG_FILE }}
-          APPROVED_LOCK_SHA256: ${{ inputs.approved_lock_sha256 }}
         run: |
-          if [[ "$HELUO_COREMAIL_BUILD_MODE" == private ]]; then
-            [[ "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" == "$APPROVED_LOCK_SHA256" ]]
-          fi
+          [[ "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$HELUO_PUBLIC_LICENSE" && -f "$HELUO_EMPLOYEE_CONFIG_FILE" ]]
           umask 077
           work=$(mktemp -d "$RUNNER_TEMP/coremail-employee.XXXXXX")
