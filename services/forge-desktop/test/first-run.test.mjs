@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -294,6 +296,35 @@ test('Coremail background verification rejects malformed or duplicate checksum d
   }
   writeFileSync(sums, original.split('\n').filter((line) => !line.endsWith(`  ${COREMAIL_MANIFEST}`)).join('\n'));
   assert.deepEqual(await verifyCoremailPayload(dir), failure);
+});
+
+test('Coremail background verification closes an opened checksum file whose identity differs', async (t) => {
+  const dir = coremailPackage(t);
+  const sums = join(dir, 'SHA256SUMS');
+  const info = lstatSync(sums, { bigint: true });
+  const original = readFileSync(sums, 'utf8');
+  const open = fs.open;
+  let reads = 0;
+  let closes = 0;
+  const mockedOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+    if (path !== sums) return open(path, ...args);
+    return {
+      stat: async () => ({ isFile: () => true, dev: info.dev, ino: info.ino + 1n }),
+      readFile: async () => {
+        reads += 1;
+        return original;
+      },
+      close: async () => { closes += 1; },
+    };
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
+    assert.deepEqual({ reads, closes }, { reads: 0, closes: 1 });
+  } finally {
+    mockedOpen.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('Coremail background verification stops when cancelled before or during filesystem work', async (t) => {

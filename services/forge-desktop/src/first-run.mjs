@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { lstat, open, readFile } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -29,7 +29,7 @@ const ENTRY_PACKAGE = '@heluo/forge-enterprise';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const COREMAIL_PAYLOAD_PREFIX = 'components/coremail/';
 const COREMAIL_MANIFEST = `${COREMAIL_PAYLOAD_PREFIX}manifest.json`;
-const COMPONENT_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const VERIFIED_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -118,14 +118,30 @@ function parsePackageSums(content, problems) {
   return listed;
 }
 
+async function readVerifiedFile(path, signal, read) {
+  signal?.throwIfAborted();
+  const entry = await lstat(path, { bigint: true });
+  signal?.throwIfAborted();
+  if (!entry.isFile()) throw new Error('invalid package file');
+  const handle = await open(path, VERIFIED_READ_FLAGS);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    signal?.throwIfAborted();
+    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) {
+      throw new Error('replaced package file');
+    }
+    return await read(handle);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readPackageSums(root, signal) {
   try {
-    const path = join(root, SUMS_FILE);
-    const info = await lstat(path);
-    signal?.throwIfAborted();
-    if (!info.isFile()) return null;
+    const content = await readVerifiedFile(join(root, SUMS_FILE), signal, (handle) =>
+      handle.readFile({ encoding: 'utf8', signal }));
     const problems = [];
-    const listed = parsePackageSums(await readFile(path, { encoding: 'utf8', signal }), problems);
+    const listed = parsePackageSums(content, problems);
     return problems.length === 0 ? listed : null;
   } catch {
     signal?.throwIfAborted();
@@ -156,23 +172,11 @@ async function componentDigest(root, relative, signal) {
     directory = join(directory, segment);
     if (!(await lstat(directory)).isDirectory()) throw new Error('invalid component directory');
   }
-  const path = join(directory, name);
-  const entry = await lstat(path, { bigint: true });
-  signal?.throwIfAborted();
-  if (!entry.isFile()) throw new Error('invalid component file');
-  const handle = await open(path, COMPONENT_READ_FLAGS);
-  try {
-    const opened = await handle.stat({ bigint: true });
-    signal?.throwIfAborted();
-    if (!opened.isFile() || opened.dev !== entry.dev || opened.ino !== entry.ino) {
-      throw new Error('replaced component file');
-    }
+  return readVerifiedFile(join(directory, name), signal, async (handle) => {
     const hash = createHash('sha256');
     for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
     return hash.digest('hex');
-  } finally {
-    await handle.close();
-  }
+  });
 }
 
 /** Verify listed component bytes under the employee package's existing trust model. */
