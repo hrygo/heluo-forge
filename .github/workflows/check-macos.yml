@@ -20,29 +20,37 @@ concurrency:
 jobs:
   changes:
     name: classify macOS changes (ubuntu-x64)
-    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      run_macos: ${{ steps.classify.outputs.run_macos }}
+      run_macos: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
     steps:
+      # Start the workflow on Ubuntu so in_progress fires even if macOS stays queued.
+      - name: Run macOS checks for non-PR events
+        id: full
+        if: github.event_name != 'pull_request'
+        run: echo 'run_macos=true' >> "$GITHUB_OUTPUT"
       - name: Checkout complete history for the change comparison
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           show-progress: false
       - name: Set up Node.js
+        if: github.event_name == 'pull_request'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - name: Classify changed paths
         id: classify
+        if: github.event_name == 'pull_request'
         run: node scripts/ci-classify-changes.mjs
       - name: Validate macOS decision
         env:
-          RUN_MACOS: ${{ steps.classify.outputs.run_macos }}
+          RUN_MACOS: ${{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}
         run: |
           case "$RUN_MACOS" in
             true|false) ;;
@@ -106,58 +114,3 @@ jobs:
             PACKAGE=node_modules/.forge-ci/install/node_modules/@heluo/forge-credentials-keychain
           fi
           node scripts/probe/installed-credential-smoke.mjs "$PACKAGE"
-
-  cancel-macos-queue:
-    name: macOS runner queue deadline (ubuntu-x64)
-    needs: changes
-    # Finish the REST request while GitHub stops the queued macOS job.
-    if: ${{ always() && needs.changes.result != 'cancelled' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.changes.result != 'success' || needs.changes.outputs.run_macos != 'false') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      actions: write
-    steps:
-      - name: Cancel this optional run if the macOS runner is still queued
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MACOS_QUEUE_TIMEOUT_SECONDS: '120'
-        run: |
-          node --input-type=module <<'NODE'
-          const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT,
-            GITHUB_TOKEN, MACOS_QUEUE_TIMEOUT_SECONDS } = process.env;
-          const runUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
-          const request = (path, method = 'GET') => fetch(`${runUrl}/${path}`, {
-            method,
-            headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-            signal: AbortSignal.timeout(5000),
-          });
-
-          const queueTimeout = Number(MACOS_QUEUE_TIMEOUT_SECONDS) * 1000;
-          const monitorDeadline = Date.now() + queueTimeout + 20_000;
-          const waiting = new Set(['queued', 'in_progress', 'pending', 'waiting']);
-          while (Date.now() < monitorDeadline) {
-            const job = await request(`attempts/${GITHUB_RUN_ATTEMPT}/jobs`)
-              .then(async (response) => {
-                if (!response.ok) return;
-                const { jobs } = await response.json();
-                const [match, duplicate] = jobs.filter(({ name, labels }) =>
-                  name === 'SQLite and IAM (darwin-arm64, macos-15)' && labels?.includes('macos-15'));
-                if (!duplicate) return match;
-              })
-              .catch(() => undefined);
-
-            if (job?.status === 'completed' || job?.runner_id || job?.runner_name || job?.steps?.length) break;
-            if (job && waiting.has(job.status) && Array.isArray(job.steps)
-              && Date.now() - Date.parse(job.created_at) >= queueTimeout) {
-              console.log(`::warning::No macOS runner assigned after ${MACOS_QUEUE_TIMEOUT_SECONDS} seconds. Cancelling this optional run.`);
-              const response = await request('cancel', 'POST').catch(() => undefined);
-              if (response?.status !== 202) {
-                console.log(`::warning::GitHub did not accept the cancellation request (${response?.status ?? 'connection failed'}).`);
-              }
-              break;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 5000));
-          }
-          if (Date.now() >= monitorDeadline) console.log('::warning::Could not resolve the macOS queue state within the monitoring window.');
-          NODE

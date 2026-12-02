@@ -1,0 +1,123 @@
+name: macOS runner queue monitor
+
+on:
+  workflow_run:
+    workflows: [macOS compatibility checks]
+    types: [in_progress]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-queue-monitor-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: true
+
+jobs:
+  cancel-macos-queue:
+    name: macOS runner queue deadline (ubuntu-x64)
+    if: ${{ github.ref == 'refs/heads/main' && github.event.workflow_run.head_repository.id == github.event.repository.id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: write
+    steps:
+      # workflow_run loads this code from the default branch. The job only reads GitHub metadata.
+      - name: Cancel the optional macOS run if its runner is still queued
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+
+          const { GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_REF, GITHUB_EVENT_NAME,
+            GITHUB_EVENT_PATH, GITHUB_TOKEN } = process.env;
+          const workflowPath = '.github/workflows/check-macos.yml';
+          const workflowName = 'macOS compatibility checks';
+          const active = new Set(['queued', 'in_progress', 'pending', 'waiting', 'requested']);
+          const sourceEvents = new Set(['pull_request', 'push', 'merge_group', 'workflow_dispatch']);
+          const queueTimeout = 120_000;
+          const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
+
+          const request = (path, method = 'GET') => fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${path}`, {
+            method,
+            headers: {
+              Authorization: `Bearer ${GITHUB_TOKEN}`,
+              Accept: 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+            },
+            redirect: 'error',
+            signal: AbortSignal.timeout(5000),
+          });
+
+          async function readJson(path) {
+            try {
+              const response = await request(path);
+              if (response.ok) return await response.json();
+            } catch {
+              // Leave the target alone when its state cannot be read.
+            }
+          }
+
+          async function monitorQueue() {
+            const { action, repository, workflow, workflow_run: target } = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
+            if (GITHUB_EVENT_NAME !== 'workflow_run' || GITHUB_REF !== 'refs/heads/main' || action !== 'in_progress'
+              || !positiveId(repository?.id) || repository.full_name !== GITHUB_REPOSITORY
+              || workflow?.path !== workflowPath || workflow.name !== workflowName || !positiveId(workflow.id)
+              || !positiveId(target?.id) || !positiveId(target.run_attempt) || target.workflow_id !== workflow.id
+              || target.repository?.id !== repository.id || target.head_repository?.id !== repository.id
+              || !sourceEvents.has(target.event) || (target.event === 'push' && target.head_branch !== 'main')
+              || !/^[0-9a-f]{40}$/u.test(target.head_sha)) return;
+
+            const definition = await readJson('actions/workflows/check-macos.yml');
+            if (definition?.id !== workflow.id || definition.path !== workflowPath) {
+              console.log('::warning::Could not verify the optional macOS workflow identity.');
+              return;
+            }
+
+            const runPath = `actions/runs/${target.id}`;
+            const jobsPath = `${runPath}/attempts/${target.run_attempt}/jobs?per_page=100`;
+            async function inspectQueue() {
+              const run = await readJson(runPath);
+              if (!run) return {};
+              if (run.id !== target.id || run.workflow_id !== definition.id || run.path !== workflowPath
+                || run.repository?.id !== repository.id || run.head_repository?.id !== repository.id
+                || run.head_sha !== target.head_sha || run.head_branch !== target.head_branch
+                || run.event !== target.event || run.run_attempt !== target.run_attempt || run.status === 'completed') return { stop: true };
+              if (!active.has(run.status)) return {};
+
+              const list = await readJson(jobsPath);
+              if (!Array.isArray(list?.jobs) || list.jobs.length !== list.total_count) return {};
+              const [job, duplicate] = list.jobs.filter((candidate) =>
+                candidate?.name === 'SQLite and IAM (darwin-arm64, macos-15)'
+                && Array.isArray(candidate.labels) && candidate.labels.includes('macos-15'));
+              if (!positiveId(job?.id) || duplicate || job.run_id !== target.id || job.run_attempt !== target.run_attempt) return {};
+              if (job.status === 'completed' || job.runner_id || job.runner_name || job.steps?.length) return { stop: true };
+              return { job };
+            }
+
+            const queueExpired = (job) => job && active.has(job.status)
+              && (job.runner_id === 0 || job.runner_id === null) && (job.runner_name === '' || job.runner_name === null)
+              && Array.isArray(job.steps) && job.steps.length === 0 && Date.now() - Date.parse(job.created_at) >= queueTimeout;
+            const deadline = Date.now() + 7 * 60_000 + 20_000;
+            while (Date.now() < deadline) {
+              const first = await inspectQueue();
+              if (first.stop) return;
+              if (queueExpired(first.job)) {
+                const confirmed = await inspectQueue();
+                if (confirmed.stop) return;
+                if (confirmed.job?.id === first.job.id && queueExpired(confirmed.job)) {
+                  console.log(`::warning::No macOS runner assigned after ${queueTimeout / 1000} seconds. Cancelling the optional macOS run.`);
+                  const response = await request(`${runPath}/cancel`, 'POST').catch(() => undefined);
+                  if (response?.status !== 202) {
+                    console.log(`::warning::GitHub did not accept the cancellation request (${response?.status ?? 'connection failed'}).`);
+                  }
+                  return;
+                }
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+            console.log('::warning::Could not resolve the macOS queue state within the monitoring window.');
+          }
+
+          await monitorQueue();
+          NODE

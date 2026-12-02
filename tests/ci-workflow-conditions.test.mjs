@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8');
 const macosWorkflow = readFileSync(new URL('../.github/workflows/check-macos.yml', import.meta.url), 'utf8');
+const macosQueueWorkflow = readFileSync(new URL('../.github/workflows/check-macos-queue.yml', import.meta.url), 'utf8');
 
 // Keep each platform check context explicit so branch protection can match it.
 const platforms = new Map([
@@ -562,7 +565,16 @@ test('repository checks do not depend on macOS runner availability', () => {
   }
 });
 
+const fixtureRepository = { id: 12, full_name: 'owner/repo' };
+const fixtureWorkflow = { id: 18, path: '.github/workflows/check-macos.yml', name: 'macOS compatibility checks' };
+const fixtureRun = {
+  id: 42, workflow_id: fixtureWorkflow.id, path: fixtureWorkflow.path, repository: fixtureRepository,
+  head_repository: fixtureRepository, head_sha: 'a'.repeat(40), head_branch: 'feature',
+  run_attempt: 2, event: 'pull_request', status: 'queued',
+};
+const fixtureEvent = { action: 'in_progress', repository: fixtureRepository, workflow: fixtureWorkflow, workflow_run: fixtureRun };
 const queuedMacOSJob = {
+  id: 61, run_id: fixtureRun.id, run_attempt: fixtureRun.run_attempt,
   name: 'SQLite and IAM (darwin-arm64, macos-15)',
   labels: ['macos-15'],
   status: 'queued',
@@ -572,47 +584,63 @@ const queuedMacOSJob = {
   steps: [],
 };
 
-function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatus = 202 } = {}) {
-  const watcher = jobsOf(macosWorkflow).get('cancel-macos-queue');
+const fixtureRunUrl = 'https://api.example.test/repos/owner/repo/actions/runs/42';
+const fixtureJobsUrl = `${fixtureRunUrl}/attempts/2/jobs?per_page=100`;
+
+function runMacOSQueueWatcher(snapshots, { age = 120, cancelStatus = 202, event = fixtureEvent, ref = 'refs/heads/main', runs = [fixtureRun] } = {}) {
+  const watcher = jobsOf(macosQueueWorkflow).get('cancel-macos-queue');
   assert.ok(watcher, 'macOS needs a watcher that can cancel before a runner starts');
   const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(watcher)?.[1];
   assert.ok(program, 'the watcher must run without a checkout');
 
-  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
-    let now = Date.parse('2026-12-02T00:00:00Z') + ${age} * 1000;
-    Date.now = () => now;
-    globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
-    const snapshots = ${JSON.stringify(snapshots)};
-    const run = 'https://api.example.test/repos/owner/repo/actions/runs/42';
-    globalThis.fetch = async (url, { method }) => {
-      console.log(method, url);
-      if (method === 'POST' && url === run + '/cancel') return { status: ${cancelStatus} };
-      if (method !== 'GET' || url !== run + '/attempts/2/jobs') return { ok: false };
-      const jobs = snapshots.length > 1 ? snapshots.shift() : snapshots[0];
-      return jobs === null ? { ok: false } : { ok: true, json: async () => ({ jobs }) };
-    };
-    ${program.replace(/^ {10}/gmu, '')}
-  `], {
-    env: {
-      GITHUB_API_URL: 'https://api.example.test', GITHUB_REPOSITORY: 'owner/repo',
-      GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '2', GITHUB_TOKEN: 'fixture',
-      MACOS_QUEUE_TIMEOUT_SECONDS: '120',
-    },
-    encoding: 'utf8',
-    timeout: 10_000,
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout;
+  const fixture = mkdtempSync(join(tmpdir(), 'macos-queue-event-'));
+  const eventPath = join(fixture, 'event.json');
+  try {
+    writeFileSync(eventPath, JSON.stringify(event));
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', `
+      let now = Date.parse('2026-12-02T00:00:00Z') + ${age} * 1000;
+      Date.now = () => now;
+      globalThis.setTimeout = (tick, delay) => { now += delay; tick(); };
+      const jobSnapshots = ${JSON.stringify(snapshots)};
+      const runSnapshots = ${JSON.stringify(runs)};
+      const next = (values) => values.length > 1 ? values.shift() : values[0];
+      const json = (payload) => payload === null ? { ok: false } : { ok: true, json: async () => payload };
+      globalThis.fetch = async (url, { method }) => {
+        console.log(method, url);
+        if (method === 'POST' && url === '${fixtureRunUrl}/cancel') return { status: ${cancelStatus} };
+        if (method !== 'GET') return { ok: false };
+        if (url.endsWith('/actions/workflows/check-macos.yml')) return json(${JSON.stringify(fixtureWorkflow)});
+        if (url === '${fixtureRunUrl}') return json(next(runSnapshots));
+        if (url !== '${fixtureJobsUrl}') return { ok: false };
+        const jobs = next(jobSnapshots);
+        return json(jobs === null ? null : { jobs, total_count: jobs.length });
+      };
+      ${program.replace(/^ {10}/gmu, '')}
+    `], {
+      env: {
+        GITHUB_API_URL: 'https://api.example.test', GITHUB_REPOSITORY: 'owner/repo', GITHUB_REF: ref,
+        GITHUB_EVENT_NAME: 'workflow_run', GITHUB_EVENT_PATH: eventPath, GITHUB_TOKEN: 'fixture',
+      },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 }
 
-test('macOS runner queue expiry warns and cancels only its own optional run', () => {
+test('macOS runner queue expiry confirms the current attempt and job before cancelling', () => {
   const output = runMacOSQueueWatcher([[queuedMacOSJob]], { age: 119 });
   assert.match(output, /::warning::.*120 seconds/u);
   assert.deepEqual(output.match(/^(?:GET|POST) .+$/gmu), [
-    'GET https://api.example.test/repos/owner/repo/actions/runs/42/attempts/2/jobs',
-    'GET https://api.example.test/repos/owner/repo/actions/runs/42/attempts/2/jobs',
-    'POST https://api.example.test/repos/owner/repo/actions/runs/42/cancel',
+    'GET https://api.example.test/repos/owner/repo/actions/workflows/check-macos.yml',
+    `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `GET ${fixtureRunUrl}`, `GET ${fixtureJobsUrl}`,
+    `POST ${fixtureRunUrl}/cancel`,
   ]);
 });
 
@@ -623,14 +651,51 @@ test('macOS runner watcher leaves assigned jobs and completed failures alone', (
     { ...queuedMacOSJob, status: 'completed', conclusion: 'failure' },
   ]) {
     const output = runMacOSQueueWatcher([[job]]);
-    assert.equal(output.match(/^GET /gmu)?.length, 1);
+    assert.equal(output.match(/^GET .*\/jobs\?/gmu)?.length, 1);
     assert.doesNotMatch(output, /^POST |::warning::/mu);
+  }
+});
+
+test('macOS runner watcher keeps a runner assigned between the first read and the confirmation', () => {
+  const assigned = { ...queuedMacOSJob, status: 'in_progress', runner_id: 12 };
+  const output = runMacOSQueueWatcher([[queuedMacOSJob], [assigned]]);
+  assert.doesNotMatch(output, /^POST |::warning::/mu);
+  assert.equal(output.match(/^GET .*\/jobs\?/gmu)?.length, 2);
+});
+
+test('macOS runner watcher exits on an obsolete run even when the jobs API was unavailable', () => {
+  const ended = { ...fixtureRun, status: 'completed', conclusion: 'cancelled' };
+  const output = runMacOSQueueWatcher([null], { runs: [fixtureRun, ended] });
+  assert.equal(output.split('\n').filter((line) => line === `GET ${fixtureRunUrl}`).length, 2, 'stop after the obsolete attempt is observed');
+  assert.equal(output.match(/^GET .*\/jobs\?/gmu)?.length, 1);
+  assert.doesNotMatch(output, /^POST |::warning::/mu);
+});
+
+test('macOS runner watcher refuses a newer attempt when confirming cancellation', () => {
+  const output = runMacOSQueueWatcher([[queuedMacOSJob]], { runs: [fixtureRun, { ...fixtureRun, run_attempt: 3 }] });
+  assert.equal(output.match(/^GET .*\/jobs\?/gmu)?.length, 1);
+  assert.doesNotMatch(output, /^POST |::warning::/mu);
+});
+
+test('macOS runner watcher authorizes only the repository, workflow and run from the default-branch trigger', () => {
+  const otherWorkflow = { ...fixtureWorkflow, id: 19 };
+  const otherRepo = { ...fixtureRepository, id: 99 };
+  for (const options of [
+    { ref: 'refs/heads/feature' },
+    { event: { ...fixtureEvent, repository: { ...fixtureRepository, full_name: 'other/repo' } } },
+    { event: { ...fixtureEvent, workflow_run: { ...fixtureRun, head_repository: otherRepo } } },
+    { event: { ...fixtureEvent, workflow: otherWorkflow, workflow_run: { ...fixtureRun, workflow_id: otherWorkflow.id } } },
+    { runs: [{ ...fixtureRun, repository: otherRepo }] },
+    { runs: [{ ...fixtureRun, path: '.github/workflows/check.yml' }] },
+    { runs: [{ ...fixtureRun, head_sha: 'b'.repeat(40) }] },
+  ]) {
+    assert.doesNotMatch(runMacOSQueueWatcher([[queuedMacOSJob]], options), /^POST |^GET .*\/jobs\?/mu);
   }
 });
 
 test('macOS runner watcher requires a confirmed queue before cancelling', () => {
   const unrelated = { ...queuedMacOSJob, labels: ['ubuntu-24.04'] };
-  const output = runMacOSQueueWatcher([null, [unrelated], [queuedMacOSJob, queuedMacOSJob], []]);
+  const output = runMacOSQueueWatcher([null, [null, unrelated], [queuedMacOSJob, queuedMacOSJob], []]);
   assert.match(output, /::warning::/u);
   assert.doesNotMatch(output, /^POST /mu);
 });
@@ -641,48 +706,44 @@ test('macOS runner watcher reports rejected cancellation as a warning', () => {
   assert.match(output, /::warning::.*409/u);
 });
 
-test('macOS compatibility and its watcher share the standalone PR classification', () => {
+test('macOS compatibility stays read-only and is independent of the queue watcher', () => {
+  assert.doesNotMatch(macosWorkflow, /^\s+\w[\w-]*:\s*write\s*$/mu, 'PR-loaded workflow must stay read-only');
+  assert.match(macosWorkflow, /^permissions:\n  contents: read\n\n/mu);
   const jobs = jobsOf(macosWorkflow);
   const classification = jobs.get('changes');
-  const watch = jobs.get('cancel-macos-queue');
   const macOS = jobs.get('document-macos-15');
+  assert.deepEqual([...jobs.keys()], ['changes', 'document-macos-15']);
+  assert.match(macosWorkflow, /^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/mu);
   const pr = { event: 'pull_request', headRepo: 'owner/repo', repository: 'owner/repo', result: 'success', macos: 'true', cancelled: false };
   const classificationRuns = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, classification), { ...pr, ...scenario });
   assert.equal(classificationRuns({}), true);
   assert.equal(classificationRuns({ headRepo: 'owner/fork' }), false);
-  assert.equal(classificationRuns({ event: 'push' }), false);
-  for (const job of [macOS, watch]) {
-    assert.deepEqual(dependencies(job), ['changes']);
-    const runs = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, job), { ...pr, ...scenario });
-    assert.equal(runs({}), true);
-    assert.equal(runs({ macos: 'false' }), false);
-    assert.equal(runs({ result: 'failure', macos: 'false' }), true);
-    assert.equal(runs({ cancelled: true }), job === watch, 'the watcher must finish its cancellation request');
-    assert.equal(runs({ cancelled: true, result: 'cancelled', macos: '' }), false);
-    assert.equal(runs({ headRepo: 'owner/fork' }), false);
-    for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
-      assert.equal(runs({ event, result: 'skipped', macos: '' }), true, event);
-    }
+  assert.deepEqual(dependencies(macOS), ['changes']);
+  const runs = (scenario) => runsAfterNeeds(resolveIf(macosWorkflow, macOS), { ...pr, ...scenario });
+  assert.equal(runs({}), true);
+  assert.equal(runs({ macos: 'false' }), false);
+  assert.equal(runs({ result: 'failure', macos: 'false' }), true);
+  assert.equal(runs({ cancelled: true }), false);
+  assert.equal(runs({ headRepo: 'owner/fork' }), false);
+  for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
+    assert.equal(classificationRuns({ event }), true, event);
+    assert.equal(runs({ event }), true, event);
   }
-  const output = '$' + '{{ steps.classify.outputs.run_macos }}';
+  const output = '$' + '{{ steps.classify.outputs.run_macos || steps.full.outputs.run_macos }}';
   assert.ok(classification.includes('      run_macos: ' + output));
   const classifySteps = stepBlocks(stepsOf(macosWorkflow, classification));
-  assert.ok(classifySteps.some((step) => stepField(step, 'uses')?.startsWith('actions/checkout@') && /^ {10}fetch-depth: 0$/mu.test(step)));
-  assert.ok(classifySteps.some((step) => stepField(step, 'id') === 'classify' && stepField(step, 'run') === 'node scripts/ci-classify-changes.mjs'));
+  const checkout = classifySteps.find((step) => stepField(step, 'uses')?.startsWith('actions/checkout@'));
+  const classifier = classifySteps.find((step) => stepField(step, 'id') === 'classify');
+  const full = classifySteps.find((step) => stepField(step, 'id') === 'full');
+  assert.match(checkout, /^ {10}fetch-depth: 0$/mu);
+  assert.equal(stepField(classifier, 'run'), 'node scripts/ci-classify-changes.mjs');
+  for (const step of [checkout, classifier]) assert.equal(stepField(step, 'if'), "github.event_name == 'pull_request'");
+  assert.equal(stepField(full, 'run'), `echo 'run_macos=true' >> "$GITHUB_OUTPUT"`);
+  assert.equal(stepField(full, 'if'), "github.event_name != 'pull_request'");
   const guard = classifySteps.find((step) => step.includes('name: Validate macOS decision'));
   assert.ok(guard && unconditionalStep(guard));
   assert.ok(guard.includes('RUN_MACOS: ' + output));
   assert.match(guard, /case "\$RUN_MACOS" in\n\s+true\|false\) ;;\n\s+\*\)[^\n]+exit 1 ;;/u);
-
-  assert.equal(field(watch, 'runs-on'), 'ubuntu-24.04');
-  assert.equal(field(watch, 'timeout-minutes'), '3');
-  assert.match(watch, /^    permissions:\n      actions: write\n    steps:$/mu);
-  assert.equal(macosWorkflow.match(/^\s+actions: write$/gmu)?.length, 1);
-  const watchSteps = stepBlocks(stepsOf(macosWorkflow, watch));
-  assert.equal(watchSteps.length, 1);
-  assert.equal(stepField(watchSteps[0], 'uses'), undefined);
-  assert.equal(stepField(watchSteps[0], 'if'), 'always()');
-  assert.match(watch, /^ {10}MACOS_QUEUE_TIMEOUT_SECONDS: '120'$/mu);
 
   assert.match(macosWorkflow, /^  pull_request:\n    types: \[opened, synchronize, reopened, edited\]$/mu);
   assert.match(macosWorkflow, /^  push:\n    branches: \[main\]$/mu);
@@ -691,6 +752,22 @@ test('macOS compatibility and its watcher share the standalone PR classification
   assert.match(workflowProblems(reusable, { optionalMacOS: true }).join('\n'), /trigger: macOS queue cancellation requires a standalone workflow/u);
   const withPathFilter = macosWorkflow.replace('  pull_request:', '  pull_request:\n    paths: ["packages/**"]');
   assert.match(workflowProblems(withPathFilter, { optionalMacOS: true }).join('\n'), /trigger: workflow must not use path filters/u);
+});
+
+test('macOS queue cancellation uses default-branch workflow code and separate per-attempt concurrency', () => {
+  const trigger = /^on:\n([\s\S]+?)^permissions:/mu.exec(macosQueueWorkflow)?.[1].trimEnd();
+  assert.equal(trigger, '  workflow_run:\n    workflows: [macOS compatibility checks]\n    types: [in_progress]');
+  assert.match(macosQueueWorkflow, /^  group: macos-queue-monitor-.*github\.event\.workflow_run\.id.*github\.event\.workflow_run\.run_attempt.*$/mu);
+  const queueJobs = jobsOf(macosQueueWorkflow);
+  assert.deepEqual([...queueJobs.keys()], ['cancel-macos-queue']);
+  const watch = queueJobs.get('cancel-macos-queue');
+  assert.equal(field(watch, 'runs-on'), 'ubuntu-24.04');
+  assert.equal(field(watch, 'timeout-minutes'), '8');
+  assert.match(field(watch, 'if'), /github\.ref == 'refs\/heads\/main' && github\.event\.workflow_run\.head_repository\.id == github\.event\.repository\.id/u);
+  assert.match(watch, /^    permissions:\n      actions: write\n    steps:$/mu);
+  assert.equal(macosQueueWorkflow.match(/^\s+actions: write$/gmu)?.length, 1);
+  assert.equal(stepBlocks(stepsOf(macosQueueWorkflow, watch)).length, 1);
+  assert.doesNotMatch(watch, /^\s+(?:-\s+)?uses:|\balways\(\)/mu);
 });
 
 test('primary workloads start independently and use the selected platform images', () => {
