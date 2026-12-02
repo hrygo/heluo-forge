@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
-import { createGrantStore, createModelSelectionStore, GRANT_KEY, MODEL_SELECTION_KEY } from '../src/store.mjs';
+import { createGrantStore, createModelSelectionStore, GRANT_KEY, MODEL_SELECTION_KEY, StoreError } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
@@ -1059,6 +1059,43 @@ test('a managed model rejection returns HTTP 400 without changing the stored sel
         assert.equal((await submit(retried.json().attemptId, 'model-b')).json().persisted, true);
       });
     }
+
+    await t.test('checking a settled write with a different persisted choice retires its ticket', async () => {
+      const ticket = await issue();
+      credentials.modifyRecord = async (key, mutate) => {
+        if (key !== MODEL_SELECTION_KEY) return modify(key, mutate);
+        await mutate(await read(key));
+        throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'synthetic failure after write admission');
+      };
+      try {
+        const failed = await submit(ticket);
+        assert.equal(failed.statusCode, 200);
+        assert.equal(failed.json().persisted, false);
+        assert.equal((await begin()).json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+        credentials.readRecord = async key => {
+          if (key === MODEL_SELECTION_KEY) throw new Error('synthetic confirmation read failure');
+          return read(key);
+        };
+        assert.equal((await check(ticket)).statusCode, 503);
+        assert.equal((await begin()).json().error.code, 'IAM_MODEL_PREFERENCE_PENDING');
+      } finally {
+        credentials.modifyRecord = modify;
+        credentials.readRecord = read;
+      }
+
+      const settled = await check(ticket);
+      assert.equal(settled.statusCode, 200);
+      assert.equal(settled.json().state, 'inactive');
+      assert.equal(settled.json().persistedDefaultModelId, 'model-b');
+      assert.equal((await submit(ticket)).statusCode, 409);
+
+      const replacement = await issue();
+      assert.notEqual(replacement, ticket);
+      assert.equal((await submit(replacement)).json().persisted, true);
+      assert.equal((await check(replacement)).json().state, 'applied');
+      assert.equal((await check(ticket)).json().state, 'inactive');
+      assert.equal((await put({ defaultModelId: 'model-b' })).json().persisted, true);
+    });
 
     const oldLogin = await issue();
     const grants = createGrantStore(credentials);

@@ -6381,8 +6381,7 @@ window.__ModuleLoader__.load({
             return;
           }
           adopt(view);
-          if (!result.body.persisted) recordModelSave(false, MODEL_STORAGE_WARNING);
-          else if (confirmedPreferredModelId(view) === modelId && confirmedPreferredModelId(sessionRef.current.view) === modelId) {
+          if (result.body.persisted && confirmedPreferredModelId(view) === modelId && confirmedPreferredModelId(sessionRef.current.view) === modelId) {
             recordModelSave(true, null);
           } else recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
         } catch {

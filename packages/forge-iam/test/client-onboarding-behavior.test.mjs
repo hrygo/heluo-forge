@@ -96,13 +96,14 @@ test('previous completion and explicit skip both suppress automatic model setup'
   }
 });
 
-test('step 3 retries a non-persisted preferred model and verifies the current host view before recording done', async (t) => {
+test('step 3 checks a non-persisted preferred model before letting the employee choose again', async (t) => {
   const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
   const initial = { ...available, models: [model, beta] };
   const betaAccess = { ...initial, defaultModelId: beta.id, models: [{ ...model, isDefault: false }, { ...beta, isDefault: true }] };
   let currentView = signedOut;
   let writes = 0;
   let confirmations = 0;
+  let ticketChecks = 0;
   const { panel, button, card } = await mountModelStep(t, initial, {
     fetch: (path, init) => {
       if (path === '/api/forge-iam/view') {
@@ -111,6 +112,11 @@ test('step 3 retries a non-persisted preferred model and verifies the current ho
       if (path === preferencePath && !init?.method) {
         confirmations++;
         return Response.json({ view: currentView, persistedDefaultModelId: beta.id });
+      }
+      if (path === `${preferencePath}/check`) {
+        ticketChecks++;
+        assert.deepEqual(JSON.parse(init.body), { attemptId: attemptIdFor(beta.id) });
+        return Response.json({ state: 'inactive', view: currentView, persistedDefaultModelId: model.id });
       }
       if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
       assert.deepEqual(JSON.parse(init.body), { defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) });
@@ -124,6 +130,13 @@ test('step 3 retries a non-persisted preferred model and verifies the current ho
   await panel.tick(); // The host may publish the in-memory result before it is durable.
   assert.equal(button('开始使用小原办公'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
+  assert.equal(card('Beta').props.disabled, true);
+  await card('Beta').props.onClick();
+  assert.equal(writes, 1);
+  await button('核对保存结果').props.onClick();
+  assert.equal(ticketChecks, 1);
+  assert.equal(card('Beta').props.disabled, false);
+  assert.equal(button('开始使用小原办公'), undefined);
   await card('Beta').props.onClick();
   assert.equal(writes, 2);
   const finish = button('开始使用小原办公');
