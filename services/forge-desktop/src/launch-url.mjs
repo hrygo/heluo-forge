@@ -6,7 +6,7 @@ import { loopbackUrl } from './loopback.mjs';
 const ANNOUNCEMENT = /^dsh web:\s*(\S+)\s*$/u;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
 const PLUGIN_INCOMPATIBLE = /is incompatible with dsh\b/iu;
-const STARTUP_PLUGIN_FAILURE = /required plugins did not activate|startup failed/iu;
+const STARTUP_PLUGIN_FAILURE = /required plugins did not activate/iu;
 
 /** The launch address in what the web profile has printed so far, or null until it has. */
 export function findLaunchUrl(text, { toUrl = loopbackUrl } = {}) {

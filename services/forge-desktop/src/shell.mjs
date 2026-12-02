@@ -6,6 +6,7 @@ import {
   identifyEmployeePackage,
   initializeProfile,
   locateEnterpriseAssets,
+  pruneManagedBackups,
   readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
@@ -132,7 +133,7 @@ export function startShell(electron, options) {
     const current = identifyEmployeePackage({ candidates: assetsCandidates });
     // A package whose first run is done is not inspected again: the installer
     // consumed part of it. Any other package is verified whole, then installed.
-    if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile, dshVersion: options.dshVersion })) return;
+    if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile, dshVersion: options.dshVersion, profileDir: options.profileDir })) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
@@ -219,6 +220,7 @@ export function startShell(electron, options) {
 
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
+    pruneManagedBackups({ profileDir: options.profileDir });
     if (typeof options.dshVersion === 'string' && options.dshVersion !== '') {
       const marker = readFirstRunMarker(markerPath);
       if (marker !== null && (typeof marker.dshVersion !== 'string' || marker.dshVersion === '')) {
@@ -378,6 +380,7 @@ export function startShell(electron, options) {
       manifestDigest: identifyEmployeePackage({ candidates: assetsCandidates })?.manifestDigest ?? null,
       profile,
       dshVersion: options.dshVersion,
+      profileDir: options.profileDir,
     });
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).

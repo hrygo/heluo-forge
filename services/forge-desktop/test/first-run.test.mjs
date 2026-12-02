@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -20,6 +20,7 @@ import {
   initializeProfile,
   inspectEmployeePackage,
   locateEnterpriseAssets,
+  pruneManagedBackups,
   readEmbeddedDshVersion,
   readFirstRunMarker,
   writeFirstRunMarker,
@@ -401,17 +402,42 @@ test('dshVersion mismatch triggers first run and archiveIncompatibleProfile only
   assert.equal(readFileSync(join(profileDir, 'package.json'), 'utf8'), '{"name":"old"}');
   assert.notEqual(readFirstRunMarker(markerPath), null);
 
-  // Successful archive rotates only shell-managed timestamped backups and preserves manual backups.
+  // Successful archive keeps older backups until pruneManagedBackups runs after a clean startup.
   const res = archiveIncompatibleProfile({ profileDir, markerPath, now: () => new Date(1700000002000) });
   assert.equal(res.markerRemoved, true);
   assert.equal(res.archivedTo, join(dshHome, 'profiles', 'heluo-desktop.bak-1700000002000'));
   assert.equal(statSync(res.archivedTo).isDirectory(), true);
   assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop'), false);
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000000100'), true);
+  pruneManagedBackups({ profileDir });
   assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000000100'), false);
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000002000'), true);
   assert.equal(readFileSync(join(manualBackupDir, 'package.json'), 'utf8'), '{"name":"manual"}');
   assert.equal(readFileSync(join(webProfileDir, 'package.json'), 'utf8'), '{"name":"web"}');
   assert.equal(readFileSync(credentials, 'utf8'), 'keep');
   assert.equal(readFirstRunMarker(markerPath), null);
+
+  // If marker removal and rollback rename both fail, firstRunNeeded still requires initialization because profileDir is gone.
+  const brokenProfileDir = join(dshHome, 'profiles', 'broken-reset');
+  const brokenMarker = join(root, 'userData', 'broken-first-run.json');
+  mkdirSync(brokenProfileDir, { recursive: true });
+  writeFirstRunMarker(brokenMarker, { manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' });
+  let renameCalls = 0;
+  assert.throws(
+    () => archiveIncompatibleProfile({
+      profileDir: brokenProfileDir,
+      markerPath: brokenMarker,
+      now: () => new Date(1700000003000),
+      rename: (from, to) => {
+        renameCalls += 1;
+        if (renameCalls === 1) return renameSync(from, to);
+        throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      },
+      remove: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
+    }),
+    (error) => error instanceof ShellError && error.code === 'FIRST_RUN_MARKER',
+  );
+  assert.equal(firstRunNeeded({ markerPath: brokenMarker, manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5', profileDir: brokenProfileDir }), true);
 
   const lockPath = join(root, 'runtime-lock.json');
   writeFileSync(lockPath, JSON.stringify({ dsh: { version: '0.2.2-rc.5' } }));

@@ -208,7 +208,8 @@ export function readFirstRunMarker(path) {
  * recorded embedded dsh runtime. A legacy marker without `dshVersion` is kept
  * as compatible until runtime actually reports incompatibility.
  */
-export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null }) {
+export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null, profileDir = null }) {
+  if (typeof profileDir === 'string' && profileDir !== '' && !existsSync(profileDir)) return true;
   const marker = readFirstRunMarker(markerPath);
   if (marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile) return true;
   if (
@@ -242,17 +243,12 @@ export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion 
  * runtime without touching upper-level $DSH_HOME sessions or credentials.
  *
  * Fails closed without deleting the active profile or older backups if archiving
- * or marker removal cannot complete; only shell-managed timestamped backups are rotated.
+ * or marker removal cannot complete. Older shell-managed backups are rotated
+ * separately only after the rebuilt profile has started successfully.
  */
 export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date(), rename = renameSync, remove = rmSync }) {
   let archivedTo = null;
-  let parent = null;
-  let autoBackupPattern = null;
   if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
-    parent = dirname(profileDir);
-    const name = basename(profileDir);
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    autoBackupPattern = new RegExp(`^${escaped}\\.bak-\\d{13,}$`, 'u');
     const stamp = String(now().getTime());
     let target = `${profileDir}.bak-${stamp}`;
     let suffix = 1;
@@ -286,19 +282,33 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
       fail('FIRST_RUN_MARKER', 'could not remove the first-run record before resetting the profile');
     }
   }
-  if (archivedTo !== null && parent !== null && autoBackupPattern !== null) {
-    const kept = basename(archivedTo);
-    try {
-      for (const entry of readdirSync(parent)) {
-        if (entry !== kept && autoBackupPattern.test(entry)) {
-          remove(join(parent, entry), { recursive: true, force: true });
-        }
-      }
-    } catch {
-      // Best-effort cleanup of older shell-managed backups after the new archive is in place.
-    }
-  }
   return { archivedTo, markerRemoved };
+}
+
+/**
+ * Rotate older shell-managed timestamped backups after the rebuilt profile
+ * has started cleanly, keeping only the most recent backup and leaving any
+ * manual backup directories untouched.
+ */
+export function pruneManagedBackups({ profileDir, remove = rmSync }) {
+  if (typeof profileDir !== 'string' || profileDir === '') return [];
+  const parent = dirname(profileDir);
+  const name = basename(profileDir);
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const autoBackupPattern = new RegExp(`^${escaped}\\.bak-(\\d{13,})$`, 'u');
+  const removed = [];
+  try {
+    const entries = readdirSync(parent)
+      .filter((entry) => autoBackupPattern.test(entry))
+      .sort((a, b) => b.localeCompare(a));
+    for (const entry of entries.slice(1)) {
+      remove(join(parent, entry), { recursive: true, force: true });
+      removed.push(join(parent, entry));
+    }
+  } catch {
+    // Best-effort cleanup after startup succeeded.
+  }
+  return removed;
 }
 
 /**

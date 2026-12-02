@@ -564,7 +564,7 @@ test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_IN
   // Optional plugin warning alone followed by another failure stays EXITED_BEFORE_READY.
   const fxWarnOnly = fixture();
   const startingWarnOnly = fxWarnOnly.runtime.start();
-  fxWarnOnly.fake.complain('dsh: disabling profile plugin row "optional": Plugin @example/opt@0.1.0 is incompatible with dsh 0.2.2-rc.5\nError: invalid config\n');
+  fxWarnOnly.fake.complain('dsh: disabling profile plugin row "optional": Plugin @example/opt@0.1.0 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: invalid config\n');
   fxWarnOnly.fake.exit({ code: 1, signal: null });
   await rejectsCode(startingWarnOnly, 'EXITED_BEFORE_READY');
 });
@@ -632,7 +632,7 @@ test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_IN
   // Optional plugin warning alone followed by another failure stays EXITED_BEFORE_READY.
   const fxWarnOnly = fixture();
   const startingWarnOnly = fxWarnOnly.runtime.start();
-  fxWarnOnly.fake.complain('dsh: disabling profile plugin row "optional": Plugin @example/opt@0.1.0 is incompatible with dsh 0.2.2-rc.5\nError: invalid config\n');
+  fxWarnOnly.fake.complain('dsh: disabling profile plugin row "optional": Plugin @example/opt@0.1.0 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: invalid config\n');
   fxWarnOnly.fake.exit({ code: 1, signal: null });
   await rejectsCode(startingWarnOnly, 'EXITED_BEFORE_READY');
 });

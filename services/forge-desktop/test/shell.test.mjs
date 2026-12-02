@@ -1341,4 +1341,67 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(resetCalls4, 1);
   assert.equal(attempts4, 2);
+
+  // 5. Consecutive failed resets preserve the original backup until a rebuilt profile actually starts.
+  const root5 = temp(t);
+  const markerPath5 = join(root5, 'userData', 'first-run.json');
+  const profileDir5 = join(root5, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg5 = employeePackage(join(root5, 'assets'), { version: '1.0.0' });
+  const digest5 = identifyEmployeePackage({ candidates: [pkg5.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath5, { manifestDigest: digest5, profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' });
+  mkdirSync(profileDir5, { recursive: true });
+  writeFileSync(join(profileDir5, 'original.txt'), 'original-profile');
+
+  let tick = 1700000010000;
+  let attempts5 = 0;
+  const fxConsecutive = world(t, {
+    assets: pkg5.directory,
+    markerPath: markerPath5,
+    profile: 'heluo-desktop',
+    profileDir: profileDir5,
+    dshVersion: '0.2.2-rc.5',
+    now: () => {
+      tick += 1000;
+      return new Date(tick);
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        mkdirSync(profileDir5, { recursive: true });
+        writeFileSync(join(profileDir5, 'rebuilt.txt'), `attempt-${attempts5}`);
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+    spawnProfile: () => {
+      attempts5 += 1;
+      if (attempts5 <= 3) {
+        return {
+          kill: () => {},
+          exited: Promise.resolve({ code: 1, signal: null }),
+          output: (async function* () {})(),
+          errors: (async function* () {
+            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n';
+          })(),
+        };
+      }
+      return webProfile().handle;
+    },
+  });
+
+  assert.deepEqual(await fxConsecutive.shell.outcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  // First reset archives original profile and fails startup.
+  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Second reset also fails startup; original backup must still exist alongside the second archive.
+  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const backupsWhileFailing = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-')).sort();
+  assert.equal(backupsWhileFailing.length, 2);
+  assert.equal(readFileSync(join(root5, '.dsh', 'profiles', backupsWhileFailing[0], 'original.txt'), 'utf8'), 'original-profile');
+  // Third reset succeeds and rotates older managed backups down to 1.
+  fxConsecutive.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const backupsAfterSuccess = readdirSync(join(root5, '.dsh', 'profiles')).filter((name) => name.startsWith('heluo-desktop.bak-'));
+  assert.equal(backupsAfterSuccess.length, 1);
+  assert.equal(attempts5, 4);
 });
