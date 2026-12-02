@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛 Forge 企业版桌面壳详细设计 |
-| 版本 | V0.2.9 |
+| 版本 | V0.2.10 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -255,6 +255,10 @@ stateDiagram-v2
 | 权限请求 | 一律拒绝 | 对应能力不可用 | — |
 | 无托盘时关窗 | Windows 与 Linux 退出应用，macOS 沿用 Dock | 见左 | — |
 
+状态页只展示当前可执行的操作。企业配置失败可重试配置；工作台启动失败且旧进程已确认停止时可重新启动工作台。等待停机超时或停止失败时，保留旧进程引用及其诊断，直接弹窗退出。下载强制更新期间只显示进度，下载失败可重试，下载完成可安装。页内按钮仅在本地状态页主框架与壳记录的操作一致时生效。
+
+「复制诊断信息」复制页面所示错误码、原因、处理建议和日志路径。系统拒绝剪贴板写入时，页面聚焦并全选只读诊断文本，macOS 提示按 ⌘C，其他平台提示按 Ctrl+C。
+
 日志条目按停下的是哪一步区分：企业配置（安装器）停下时是安装器的结论（「企业配置初始化：失败」）；本机服务启动失败时是服务自己的记录（「应用未能启动」），不论首启是否刚刚完成。
 
 ## 9. 可观测性
@@ -281,6 +285,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | Windows 安装器 | `scripts/lib/desktop-nsis-direct-extract.mjs`：覆盖宏落在定义它的 include 之后、展开它的调用之前，将随包 `7za.exe` 释放到 `$PLUGINSDIR\heluo-7za.exe` 并通过 `nsExec::ExecToStack` 直接解压到 `$INSTDIR`（加 `-y -bd -bb0`），校验退出码为 `"0"` 及两个关键文件在盘上；缺少 `HELUO_SEVENZIP_PATH` 编译期拒绝；并改写 `include/installer.nsh` 副本去掉向 `$LOCALAPPDATA` 复制安装器自身的步骤。钉住的 electron-builder 模板缺任一锚点或重复都点名文件（变异证明）；脚本改写只换那一行，未识别的脚本或空 `7za.exe` 路径不落盘，副本目录的路径原样写入脚本（名字里的 `$` 不当作替换标记）；真实模板与真实安装脚本的改写；预加载在真实 electron-builder 上装一层并解析 `win/x64/7za.exe`。`scripts/build-desktop-installer.mjs`：Windows 目标使用 `compression: 'normal'`，以 `file:` URL 预加载（按 Windows 目标算出的参数真实启动一个 Node）、钉住 BCJ 并核对回执 | `node --test tests/build-desktop-installer.test.mjs` |
 | Windows zip | `tests/build-desktop-zip.test.mjs`：`win-dir` 只接受 x64，交给 electron-builder 的是 `--win --dir`，原样启动、不预加载安装器的改写模块，与安装包出自同一份打包配置，其余目标的参数不变且 `zip` 不是目标名；产物名（可执行名、版本、平台、架构）、压缩参数、列表解析（目录条目、空文件、中文名、CRLF，以及 Windows 上反斜杠形态的清单读出同一批文件）、逐文件核对与目录清点各有反向用例；钉住的 7-Zip 真实打包后解回逐文件比对（含空文件、空目录、空格与中文名），摘要取自归档，压完目录移除；没有应用目录、应用目录为空、顶层文件夹名被占用、压缩失败、清单缺项、整包解码失败都不留下 zip，也轮不到清理，目录删不掉时已核对的 zip 留下并记入结果，目录里有链接即拒（未安装时跳过）。流水线契约核对工作流搬去上传的通配符接受构建脚本产出的 zip 名 | `node --test tests/build-desktop-zip.test.mjs` |
 | 契约 | 壳的 profile 名是安装器接受的自定义名；profile 缺失时安装器经壳的入口从 web 模板创建它；壳传的参数即安装器声明的能力、安装器解析的参数（随包 pnpm、profile 所有权、store 声明）；壳声明所有权后，安装器对 store 不一致清空 `node_modules` 并重试，声明了 store 时在首个包操作之前完成 | `node --test tests/desktop-shell-contract.test.mjs` |
+| 状态页原地重试与复制 | 2026-12-02 本机隔离 Electron 44.7.0，macOS 主框架连续两次点击工作台重试，第二次进入合成工作台。浏览器拒绝剪贴板写入时，完整诊断摘要被选中且获得焦点 | 此项只验证本地状态页与壳的交互。成品包、实际工作台冷启动和目标平台验收见 [PLAN-033 §7](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#7-phase-3-演进与双端真机验收计划issue-585) |
 | 端到端 | 三平台安装、首启、托盘与退出 | 未执行（计划 G2、G3、G4） |
 
 ## 11. 打包、升级与回退

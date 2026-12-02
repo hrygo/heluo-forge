@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.0 |
+| 版本 | V0.2.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -105,6 +105,7 @@ stateDiagram-v2
   RecoverableStatus --> CheckingEnv: 页内点击重试 (#heluo-retry) 或托盘重试
   WorkspaceReady --> WelcomeStep1: 未完成向导且未登录
   WorkspaceReady --> WelcomeStep2: 未完成向导且已登录未配Key
+  WorkspaceReady --> WelcomeStep3: 未跳过、凭据已配置且企业首选模型尚未就绪
   WelcomeStep1 --> WelcomeStep2: OAuth 回调完成
   WelcomeStep1 --> WelcomeStep3: 已存在有效Key直接跳转
   WelcomeStep2 --> WelcomeStep3: 保存Key并拉取模型目录
@@ -165,9 +166,9 @@ stateDiagram-v2
 2. **`status.html` 页内自愈操作区、重复触发修复与全部 updater 路由**：
    - **重复点击 hash 归位**：页内点击主按钮设置 `location.hash = targetHash` 后**立即调用 `history.replaceState(null, '', location.pathname + location.search)`**，避免浏览器因 hash 未变化跳过后续 `did-navigate-in-page`。
    - **底部操作行（默认 `hidden`，`state === 'failed'` 时按需显示）**：
-     - 主按钮 `<button id="retry-btn" type="button">`：默认文案「重新检查并启动」，触发 `#heluo-retry`；当 URL query 为 `action=apply-update` 时显示「安装更新并重启」并触发 `#heluo-apply-update`；当 `action=retry-update` 时显示「重试下载更新」并触发 `#heluo-retry`；当 `retryable=0` 时隐藏主按钮（仅保留诊断复制）。
-     - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）显式传 `retryable: '0'`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`）则直接转入 `startWorkspace()`，避免用户被永久困在状态页。
-     - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径），成功 2 秒内临时变为「已复制 ✓」，无剪贴板权限或异常时临时提示「复制失败，请手动复制上方日志路径」。
+     - 壳根据当前状态向本地状态页主框架提供一个操作。企业配置失败显示「重试企业配置」，工作台已停机显示「重新检查并启动」，更新下载失败显示「重试下载更新」，更新可安装时显示「安装更新并重启」。没有可用操作时隐藏主按钮。
+     - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）省略 `action`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`）则直接转入 `startWorkspace()`，避免用户被永久困在状态页。
+     - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径），成功 2 秒内临时变为「已复制 ✓」，剪贴板写入被拒时，页面选中同一份诊断摘要并提示按 ⌘C 或 Ctrl+C 复制。
    - **修复托盘方向文案**：根据 `query.get('platform')` 动态渲染 `.steps` 第一条/第二条文案：
      - `darwin`：「屏幕右上角菜单栏中的河洛图标」
      - `win32`：「屏幕右下角系统托盘（若被隐藏请先展开 `^` 箭头）中的河洛图标」
@@ -176,9 +177,9 @@ stateDiagram-v2
    - 将可恢复运行前阶段错误集合定义为明确常量 `RETRYABLE_WORKSPACE_CODES = new Set(['START_TIMEOUT', 'EXITED_BEFORE_READY', 'PORT_CONFLICT', 'SPAWN_FAILED', 'LAUNCH_URL_INVALID', 'LAUNCH_URL_REJECTED'])`（**显式剔除 `STOPPED` 与 `STOPPING`**，防止主动退出时被误判为可重试错误重新开窗）。
    - `startWorkspace()` 在 `catch (error)` 中严格按如下 **4 步顺序** 收口：
      1. **先判退出**：`if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };`
-     2. **有界停机等待**：执行 `const stopped = await Promise.race([context.runtime?.stop?.().then(() => true, () => false) ?? Promise.resolve(true), timeout(options.failureStopWaitMs ?? 5_000).then(() => false)])`，避免挂死子进程无限卡住恢复路径；
-     3. **先采样失败信息再清引用**：在 `context.runtime = null` **之前** 调用 `showFailure(error)`，确保 `showFailure` 能完整采集 `context.runtime.snapshot()`（退出码与 `stdout/stderr` 尾部）；
-     4. **清引用并决定可重试或兜底**：执行 `context.runtime = null`；仅当 `stopped === true` 时设置 `context.pendingWorkspaceRetry = true` 并停留在 `status.html` 返回 `{ started: false, code, retryable: true }`；若 `!stopped`（旧进程仍占端口 `30810`），严禁暴露重试按钮，直接落入 `report(error)` 兜底。
+     2. **等待本次停机结果**。启动失败后最多等待一个 `failureStopWaitMs` 窗口，默认 5 秒。
+     3. **记录服务诊断**。记录错误码、退出状态及经过脱敏的输出尾部，采样时保留对应的运行时引用。
+     4. **按结果提供下一步**。可恢复错误且已确认停机时，清除引用并开放工作台重试。停机超时或失败时，保留运行时引用，直接提示错误并退出。首次配置刚刚完成时也遵循这条规则。
    - 托盘菜单同步展示「重新启动工作台」，点击页内或托盘按钮触发 `retryWorkspaceStart()`（串行互斥锁防连点）；不可恢复致命错误（如 `EMBEDDED_RUNTIME_MISSING`、`preflight` 失败等）保留 `report()` 兜底退出流程。
 
 ---
@@ -193,7 +194,7 @@ stateDiagram-v2
 1. **`routes.mjs`（L499）**：校验可选 `body?.defaultModelId`，并向服务层传入 `service.updateModelOptions(body?.options, { defaultModelId: body?.defaultModelId })`；**仅当 `body?.options === undefined` 且 `body?.defaultModelId === undefined` 时才回退 `options = {}`**，避免仅传 `{ defaultModelId }` 时清空已启用模型。
 2. **`service.mjs`（L369）**：扩展 `async updateModelOptions(nextOptions, extra)`，通过 `gateway.withModelSettings((settings) => runtime.updateModelOptions(nextOptions, settings, extra))` **保持 `settings` 占据第 2 参并将 `extra` 作为独立第 3 参透传**。
 3. **`managed-models.mjs`（L1967 / L1947 / L1767）**：同步将 `updateModelOptions(nextOptions = undefined, settings = iam.captureModelSettings?.(), extra = {})` → `queueSettings(applyOptions, nextOptions, settings, extra)` → `applyOptions(nextOptions, settings, extra)` 三处签名对齐；当 `nextOptions === undefined && typeof extra?.defaultModelId === 'string'` 时，在 `applyOptions` 内克隆现有 `{ ...modelOptions }`（并在 `extra.defaultModelId` 属于 `rawModels` 且支持流式时补标启用）而不是按 `{}` 全量清空。
-4. **严格合法性过滤与原子同步**：若传入的 `defaultModelId` 不存在或不属于流式模型导致被过滤，绝不静默写入非法 ID，保持回落到安全已启用默认模型，并通过既有 `persistSelection(...)`、`stale()` 身份/epoch 检查与 `await syncHostDefault()` 完成同步。
+4. **严格合法性过滤与原子同步**：若传入的 `defaultModelId` 不存在或不属于流式模型导致被过滤，绝不静默写入非法 ID，整笔请求返回 `400 IAM_REQUEST_INVALID`，原启用集与首选项保持有效。请求体与显式提交的 `options` 均须为 JSON 对象，空请求对象保留清空启用集的既有语义。同时提交启用集与首选项时，集合须包含指定的模型。合法写入经 `persistSelection(...)` 与既有身份、代际检查持久化；`syncHostDefault()` 按 ADR-20 只读观察宿主新对话的选择。
 
 ### 6.2 前端欢迎向导 UX/UI 全面升级（`packages/forge-iam/client.js`）
 
@@ -213,24 +214,23 @@ stateDiagram-v2
    - 主焦点为「个人访问凭证」密码框（增加「显示/隐藏」切眼按钮）及醒目次级引导链接/按钮「前往企业 AI 网关创建凭证 ↗」。
    - **保留并发护栏**：`saving` 或 `writeState !== 'idle'` 时继续禁用主按钮、禁用「稍后配置」、阻止 `Esc` 关闭，且保存成功后立即清空 `state.keyValue` 与刷新模型目录。
 4. **Step 3（默认模型闭环 + 零空态首胜）**：
-   - 从 `state.view?.modelAccess` 获取 `models` 与当前 `defaultModelId`（或以首个可用模型兜底显示）；
-   - 当 `deriveModelUi(state.view).ready && gatewayUi.configured && deriveSessionUi(state.view).ready && models.length > 0` 时：
-     - 展示交互式「**确认默认企业模型**」选择列表（最多显示 `max-height: 180px` 滚动区），每个模型卡片标出名称与当前「默认使用」徽章；
-     - 用户点击任意非默认模型卡片时，**完整保留既有 `state.view?.modelAccess?.modelOptions`** 并附带 `defaultModelId: model.id` 调用 `PUT /api/forge-iam/models`；响应回写前必须通过 `isCurrent()`、`viewBarrier`、`!closingRef.current` 与 `live.current` 四重守卫，并在局部保留 `selectingModel` 锁与错误提示（不阻塞「完成」）。
-   - 底部增加轻量「**首日即可试用的场景（点击复制一句话）**」：提供 2 条高频示范提示词（研发：「梳理当前仓库结构与最近待办，先分析修改影响范围」；办公：「汇总本周重要邮件与待办清单，附上原文依据」），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
-   - 主按钮文案优化为：当凭据与身份均就绪时显示「**开始使用河洛**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
+   - 向导从当前 Host 视图读取企业模型目录和 `modelAccess.defaultModelId`。该字段是当前账号在企业启用集中的首选项。新对话使用的模型由用户在 DSH 宿主中选择，见 ADR-20。
+   - 点选模型时仅提交 `{ defaultModelId }`，由 Host 在串行设置事务中合并启用集。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。保存未决或持久化失败时保留重试机会；主动跳过单独记录。
+   - 底部提供「**首日任务示例（点击复制）**」：提供 2 条高频示范提示词（研发：「梳理当前仓库结构与最近待办，先分析修改影响范围」；办公：「汇总本周重要邮件与待办清单，附上原文依据」），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
+   - 主按钮文案优化为：当身份、凭据与首选企业模型均就绪时显示「**开始使用河洛**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
 5. **半完成态自动续接、安全重开生命周期与顶部轻条「继续配置」召回**：
    - **修复 `closingRef.current` / `state.closing` 永久锁死与 `state.view` 过期缺陷**（`client.js:5450-5580`）：
-     - 引入 `openGenerationRef` 计数；在 `close(marker)` 中**仅当 `deriveSessionUi(sessionRef.current.view).authenticating` 为真时**才调用 `POST /api/forge-iam/cancel`（避免已完成登录态下关闭触发冗余取消或重开竞态）；在 `finally` 中无条件重置 `closingRef.current = false` 与 `closing: false`，并仅在 `openGenerationRef.current === gen` 时提交 `open: false`。
+     - 引入 `openGenerationRef` 计数；在 `close(marker)` 中显式跳过沿用登录取消流程，正常完成直接记录进度；在 `finally` 中无条件重置 `closingRef.current = false` 与 `closing: false`，并仅在 `openGenerationRef.current === gen` 时提交 `open: false`。
      - 在 `noteSessionView`（`client.js:5525`）中始终同步刷新 `latestViewRef.current`（即使当前 `!current.open`），确保经 `SignedOutBanner` 或 `Panel` 登录后重开向导永远拿到最新会话视图。
      - 新增 `openAtStep(step, viewOverride)`：递增 `openGenerationRef.current`、重置 `closingRef.current = false`、`closing: false`、`notice: null`、`keyValue: ''`，并用 `viewOverride ?? latestViewRef.current` 切入指定步骤。
    - **自动续接判定**：当 `readMarker() !== 'done' && readMarker() !== 'skipped'` 时：
      - 若 `deriveSessionUi(view).signedOut` → 打开 `Onboarding` 并停在 `step: 0`；
-     - 若 `deriveSessionUi(view).ready && deriveGatewayUi(view.gatewayCredential, 'unconfigured').unconfigured` → 自动打开 `Onboarding` 并直达 `step: 1`。
+     - 若 `deriveSessionUi(view).ready && deriveGatewayUi(view.gatewayCredential, 'unconfigured').unconfigured` → 自动打开 `Onboarding` 并直达 `step: 1`；
+     - 若身份就绪且凭据已配置，首选企业模型仍未就绪 → 直接进入第 3 步。
    - **模块内集合式召回注册**：同文件内使用模块级 `Set` 维护活跃 `onboardingOpener`（在 `Onboarding` 的 `useEffect` 中注册并于清理函数注销，绝不新增 `localStorage` 或跨插件全局变量）；`SignedOutBanner` 显示 `gatewayIssue` 且集合中存在活跃回调时，在右侧渲染「**继续配置**」按钮，点击直接调用 `openAtStep(1, view)`。
 6. **键盘流畅度（防陈旧闭包与中文 IME 保护）**：
-   - 使用每轮渲染同步更新的 `primaryActionRef.current = { disabled, run: step.onPrimary }`，使 `Onboarding` 的 `keydown` 监听始终调用最新状态的 `run()`（修复原 `useEffect` 依赖缺失导致的 `state.keyValue === ''` 陈旧闭包 bug）。
-   - `Enter` 处理前必须依次过滤：① `event.isComposing || event.keyCode === 229`（防止中文输入法候选确认误触提交）；② `event.target?.closest?.('textarea, a[href], summary, button, select, [role="button"]')`；③ `!primaryActionRef.current?.disabled`。
+   - 向导键盘主操作与当前可见按钮保持相同的动作和禁用条件，使用当前已提交的输入。
+   - `Enter` 处理前必须依次过滤：① `event.isComposing || event.keyCode === 229`（防止中文输入法候选确认误触提交）；② 交互控件保留自身键盘操作，凭据输入框支持回车提交；③ `!primaryActionRef.current?.disabled`。
 
 ---
 
@@ -264,10 +264,10 @@ stateDiagram-v2
 | 风险 / 契约约束 | 防护设计与实施细则 | 必补与必保单元测试 |
 |---|---|---|
 | **`status.html` 安全审查与注释扫描** | `diagnostic.test.mjs:285-295` 的 `statusPageProblems` 正则（`/<a\b\|https?:\/\/\|<script[^>]*\bsrc=\|preload\|require\(/u`）**连 HTML 注释一并扫描**；全文含注释严禁命中，所有文本只走 `.textContent`，剪贴板复制加 `try/catch` 降级 | 运行 `node services/forge-desktop/test/diagnostic.test.mjs`，确认 `statusPageProblems` 与全部变异反例通过 |
-| **页内重试越权信号、重复点击与更新器路由** | `did-navigate-in-page` 使用 `pathToFileURL(resolve(options.statusPage))` 校验源路径（兼容 Windows/中文路径），`showStatus()` 清空 `trustedOrigin`，`onStatusPage = false` 后永久拒收；`status.html` 设 hash 后立即 `history.replaceState` 归位；4 处更新器调用按状态显式传入 `retryable: '0'`、`action: 'retry-update'` 或 `action: 'apply-update'`，`retryUpdateCheckAndDownload()` 带重入锁并支持强制更新解除后恢复进工作台 | 在 `services/forge-desktop/test/shell.test.mjs` 新增正反用例：① 状态页连续触发 `#heluo-retry` 与 `#heluo-apply-update`；② `onStatusPage = false` 时触发 `#heluo-retry` 零响应；③ 全部 4 处更新器状态转换与解除后进工作台 |
-| **可恢复失败与 `quit()` 退出竞态 / 日志保留** | `RETRYABLE_WORKSPACE_CODES` 剔除 `STOPPED`/`STOPPING`；`catch` 严格按「① `quitting` 返回 → ② 有界 `Promise.race([runtime.stop(), failureStopWaitMs])` → ③ `showFailure(error)` 采集 `runtime.snapshot()` → ④ 置 `context.runtime = null`（超时挂死则落入 `report()`）」执行；`boot()` / `startWorkspace()` 每次 `await`（含 `checkBeforeWorkspace()` 后）判 `quitting`，`present()` 判窗未销毁 | 在 `shell.test.mjs` 模拟 `PORT_CONFLICT`、`START_TIMEOUT`（含 `stop()` 超时分支）、`runtime.start()` 中途 `quit()` 与 `!needed` 日常启动：同步更新 `shell.test.mjs`（L1012）`focusCount` 预期（`2` → `3`），验证日志留存与无退出重开窗 |
+| **页内重试越权信号、重复点击与更新器路由** | `did-navigate-in-page` 使用 `pathToFileURL(resolve(options.statusPage))` 校验源路径（兼容 Windows/中文路径），`showStatus()` 清空 `trustedOrigin`，`onStatusPage = false` 后永久拒收；`status.html` 设 hash 后立即 `history.replaceState` 归位；强制更新下载中省略操作，失败和待安装时分别提供 `retry-update` 和 `apply-update`，`retryUpdateCheckAndDownload()` 带重入锁并支持强制更新解除后恢复进工作台 | 在 `services/forge-desktop/test/shell.test.mjs` 新增正反用例：① 状态页连续触发 `#heluo-retry` 与 `#heluo-apply-update`；② `onStatusPage = false` 时触发 `#heluo-retry` 零响应；③ 全部 4 处更新器状态转换与解除后进工作台 |
+| **可恢复失败与 `quit()` 退出竞态 / 日志保留** | 主动退出优先。仅在运行时确认停止后允许重试。停机超时直接进入致命错误处理，保留日志并复用本次等待结果。 | 在 `shell.test.mjs` 模拟 `PORT_CONFLICT`、`START_TIMEOUT`（含 `stop()` 超时分支）、`runtime.start()` 中途 `quit()` 与 `!needed` 日常启动：同步更新 `shell.test.mjs`（L1012）`focusCount` 预期（`2` → `3`），验证日志留存与无退出重开窗 |
 | **Window Chrome 与全平台主题同步** | 新增 `backgroundColor` 与 `minWidth/minHeight` 会改变 `windowChrome()` 返回结构；`nativeTheme.on('updated')` 须移至 `if (chrome.frameless)` 之外（仅 `setTitleBarOverlay` 限 `win32`） | 同步更新 `services/forge-desktop/test/window-chrome.test.mjs` 与 `shell.test.mjs` Linux/macOS/Windows 主题切换测试 |
-| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 仅 `authenticating` 时调 `cancel` + `finally` 重置 `closingRef`/`closing` + `noteSessionView` 更新 `latestViewRef` + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
+| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 完成时直接收口、跳过时取消 + `finally` 重置 `closingRef`/`closing` + `noteSessionView` 更新 `latestViewRef` + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
 | **`addressAuthoritative`、`updateModelOptions` 签名与结构合规** | Step 2 遵循 `issue #226`：`gatewayUi.addressAuthoritative === true` 时 `<details>` 内仅渲染只读网关地址（不渲染可编辑 `<input aria-label="网关地址">`）；遵守 `client-structure.test.mjs`（禁用原始 `.state` 读取与 `if (code === '...')` 分支）；后端保持 `updateModelOptions(nextOptions, settings, extra)` 3 参传递并在仅改 `defaultModelId` 时保留现有启用模型；Stepper 改为 `repeat(3, 1fr)` | 运行 `packages/forge-iam/test/client-structure.test.mjs`、`client-onboarding-behavior.test.mjs`（验证 `步骤 1 / 3`–`3 / 3`、`准备就绪`、`个人访问凭证已保存` 与模型切换防覆盖）、`client-managed-models.test.mjs`（含 `addressAuthoritative` 与 3 参 `defaultModelId`） |
 
 ---

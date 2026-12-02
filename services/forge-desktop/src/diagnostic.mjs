@@ -143,11 +143,12 @@ export function failureRecord({ at, code, message, service }) {
  * installer said nothing about what to do, the shell's guidance for the code
  * stands in. Empty values are left out, and none is longer than its limit.
  *
- * @param {{state: string, code?: string, verdict?: object|null, fallback?: string, log?: string}} input
+ * @param {{state: string, code?: string, verdict?: object|null, fallback?: string, log?: string, action?: string}} input
  */
-export function statusQuery({ state, code, verdict, fallback, log }) {
+export function statusQuery({ state, code, verdict, fallback, log, action }) {
   const query = { state };
   if (code !== undefined) query.code = code;
+  if (action !== undefined) query.action = action;
   if (verdict !== undefined && verdict !== null) {
     query.installer = verdict.code;
     if (verdict.reason !== '') query.reason = clipped(verdict.reason, REASON_LIMIT);

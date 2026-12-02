@@ -496,12 +496,18 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
           if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
           try {
             const body = await readJsonBody(req);
-            const hasOptions = body?.options !== undefined;
-            if (body?.defaultModelId !== undefined && (typeof body.defaultModelId !== 'string' || !body.defaultModelId.trim())) {
+            if (body === null || typeof body !== 'object' || Array.isArray(body)) {
               return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
             }
-            const defaultModelId = typeof body?.defaultModelId === 'string' ? body.defaultModelId.trim() : undefined;
-            const nextOptions = hasOptions ? body.options : (defaultModelId !== undefined ? undefined : {});
+            const { options, defaultModelId: requestedDefault } = body;
+            if (options !== undefined && (options === null || typeof options !== 'object' || Array.isArray(options))) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            const defaultModelId = typeof requestedDefault === 'string' ? requestedDefault.trim() : undefined;
+            if (requestedDefault !== undefined && !defaultModelId) {
+              return sendJson(res, 400, { error: { code: 'IAM_REQUEST_INVALID' } });
+            }
+            const nextOptions = options ?? (defaultModelId === undefined ? {} : undefined);
             const extra = defaultModelId !== undefined ? { defaultModelId } : undefined;
             const result = await service.updateModelOptions(nextOptions, extra);
             return sendJson(res, 200, { ...result, view: service.getView() });

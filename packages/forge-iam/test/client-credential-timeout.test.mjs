@@ -340,7 +340,7 @@ for (const kind of ['settings', 'onboarding']) {
     oldRead.resolve(Response.json(kind === 'onboarding' ? onboardingReady : account));
     await polling;
     const tree = panel.render();
-    if (kind === 'onboarding') assert.match(visibleText(tree), /准备就绪/);
+    if (kind === 'onboarding') assert.match(visibleText(tree), /配置企业模型/);
     else assert.equal(nodes(tree).find((node) => node.props['aria-label'] === '网关地址').props.value, saved.gatewayCredential.baseURL);
   });
 }
@@ -373,7 +373,7 @@ for (const kind of ['settings', 'onboarding']) {
     assert.ok(streams.length >= 3, 'both start and completion must fence prior streams');
     for (const old of streams.slice(0, -1)) old.emit(kind === 'onboarding' ? onboardingReady : account);
     let tree = panel.render();
-    if (kind === 'onboarding') assert.match(visibleText(tree), /准备就绪/);
+    if (kind === 'onboarding') assert.match(visibleText(tree), /配置企业模型/);
     else assert.equal(nodes(tree).find((node) => node.props['aria-label'] === '网关地址').props.value, saved.gatewayCredential.baseURL);
     streams.at(-1).emit({ ...saved, principal: 'synthetic-other' });
     tree = panel.render();

@@ -5,6 +5,270 @@ import { mountPanel } from './support/client-panel.mjs';
 const signedOut = { state: 'signed-out', canSignIn: true };
 const ready = { state: 'ready', gatewayCredential: { state: 'unconfigured' } };
 const nodes = (node) => node && typeof node === 'object' ? [node, ...(node.children ?? []).flatMap(nodes)] : [];
+const markerKey = 'forge-iam.onboarding.v1';
+const configured = {
+  ...ready,
+  principal: 'synthetic-person',
+  gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gw.corp.example/v1' },
+};
+const model = { id: 'alpha', name: 'Alpha', streaming: true, enabled: true, isDefault: true };
+const available = { state: 'ready', defaultModelId: model.id, models: [model] };
+
+async function mountModelStep(t, initialAccess, { storage, fetch: extraFetch } = {}) {
+  const view = { ...configured, modelAccess: initialAccess };
+  const panel = await mountPanel(async (path, init) => {
+    const result = await extraFetch?.(path, init);
+    if (result) return result;
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') return Response.json({ view });
+    if (path === '/api/forge-iam/cancel') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding', storage });
+  t.after(() => panel.close());
+  return {
+    panel,
+    button: (name) => panel.findButton(panel.render(), name),
+    card: (name) => nodes(panel.render()).find((node) => node.props?.role === 'radio' && panel.text(node).includes(name)),
+  };
+}
+
+for (const [name, access, instruction] of [
+  ['empty', { ...available, models: [] }, /暂无可选/],
+  ['stale', { ...available, stale: true }, /刷新模型目录/],
+  ['missing preferred ID', { ...available, defaultModelId: 'removed' }, /选择.*首选企业模型/],
+  ['non-streaming', { ...available, models: [{ ...model, streaming: false }] }, /暂无可选/],
+  ['disabled', { ...available, models: [{ ...model, enabled: false }] }, /选择.*首选企业模型/],
+  ['loading', { ...available, state: 'loading' }, /正在同步/],
+  ['failed', { ...available, state: 'error', error: 'ENTERPRISE_GATEWAY_UNAVAILABLE' }, /刷新模型目录/],
+  ['selection write error', { ...available, selectionError: 'IAM_MODEL_SELECTION_UNWRITTEN' }, /保存首选企业模型/],
+]) {
+  test(`step 3 offers recovery or an explicit skip for a ${name} catalogue`, async (t) => {
+    const { panel, button } = await mountModelStep(t, access);
+    await button('登录企业账号').props.onClick();
+    assert.equal(button('开始使用河洛'), undefined);
+    assert.match(panel.text(panel.render()), instruction);
+    assert.equal(button('刷新模型目录').props.disabled, false);
+    await button('稍后设置').props.onClick();
+    assert.equal(panel.storage.get(markerKey), 'skipped');
+  });
+}
+
+test('a fresh tour resumes step 3 after saving a credential when the preferred model is still missing', async (t) => {
+  const access = { state: 'loading', models: [] };
+  const { panel } = await mountModelStep(t, access, {
+    fetch: (path) => path === '/api/forge-iam/view' && Response.json({ ...configured, modelAccess: access }),
+  });
+  assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
+test('an existing usable preference suppresses automatic onboarding even without a browser marker', async (t) => {
+  const { panel } = await mountModelStep(t, available, {
+    fetch: (path) => path === '/api/forge-iam/view' && Response.json({ ...configured, modelAccess: available }),
+  });
+  assert.equal(panel.render(), null);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
+test('previous completion and explicit skip both suppress automatic model setup', async (t) => {
+  for (const marker of ['done', 'skipped']) {
+    const { panel } = await mountModelStep(t, { state: 'loading' }, {
+      storage: { [markerKey]: marker },
+      fetch: (path) => path === '/api/forge-iam/view' && Response.json(configured),
+    });
+    assert.equal(panel.render(), null);
+    assert.equal(panel.storage.get(markerKey), marker);
+  }
+});
+
+test('step 3 retries a non-persisted preferred model and verifies the current host view before recording done', async (t) => {
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const initial = { ...available, models: [model, beta] };
+  const betaAccess = { ...initial, defaultModelId: beta.id, models: [{ ...model, isDefault: false }, { ...beta, isDefault: true }] };
+  let currentView = signedOut;
+  let writes = 0;
+  let confirmations = 0;
+  const { panel, button, card } = await mountModelStep(t, initial, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/view') {
+        if (currentView === signedOut) return Response.json(signedOut);
+        confirmations++;
+        return Response.json(currentView);
+      }
+      if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
+      assert.deepEqual(JSON.parse(init.body), { defaultModelId: beta.id });
+      writes++;
+      currentView = { ...configured, modelAccess: betaAccess };
+      return Response.json({ persisted: writes === 2, view: currentView });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  await card('Beta').props.onClick();
+  await panel.tick(); // The host may publish the in-memory result before it is durable.
+  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(panel.storage.get(markerKey), undefined);
+  await card('Beta').props.onClick();
+  assert.equal(writes, 2);
+  const finish = button('开始使用河洛');
+  assert.ok(finish);
+  const previousConfirmations = confirmations;
+  currentView = { ...configured, modelAccess: { ...betaAccess, models: [] } };
+  await finish.props.onClick();
+  assert.equal(confirmations, previousConfirmations + 1);
+  assert.equal(panel.storage.get(markerKey), undefined);
+  assert.equal(button('开始使用河洛'), undefined);
+  currentView = { ...configured, modelAccess: betaAccess };
+  await panel.tick();
+  await button('开始使用河洛').props.onClick();
+  assert.equal(panel.storage.get(markerKey), 'done');
+});
+
+test('a stalled directory refresh can be retried and its late result cannot overwrite the recovery', async (t) => {
+  const stalled = Promise.withResolvers();
+  let reads = 0;
+  const { panel, button } = await mountModelStep(t, { state: 'loading', models: [] }, {
+    fetch: (path) => {
+      if (path !== '/api/forge-iam/models') return;
+      reads++;
+      return reads === 1 ? stalled.promise : Response.json({ view: { ...configured, modelAccess: available } });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  const refreshing = button('刷新模型目录').props.onClick();
+  assert.equal(button('刷新模型目录').props.disabled, true);
+  assert.equal(button('开始使用河洛'), undefined);
+  assert.equal(button('稍后设置').props.disabled, false);
+  panel.advanceTime(30000);
+  await refreshing;
+  assert.match(panel.text(panel.render()), /模型目录同步超时/);
+  await button('刷新模型目录').props.onClick();
+  stalled.resolve(Response.json({ view: { ...configured, modelAccess: { state: 'error', models: [] } } }));
+  await new Promise(setImmediate);
+  assert.equal(reads, 2);
+  assert.ok(button('开始使用河洛'));
+});
+
+for (const stage of ['request', 'response body']) {
+  test(`a stalled model selection ${stage} times out without confirming or resending the write`, async (t) => {
+    const stalled = Promise.withResolvers();
+    const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+    const access = { ...available, models: [model, beta] };
+    const freshView = { ...configured, modelAccess: access };
+    const lateReceipt = { persisted: true, view: { ...configured, modelAccess: { ...access, defaultModelId: beta.id } } };
+    const writes = [];
+    let signal;
+    const { panel, button, card } = await mountModelStep(t, access, {
+      fetch: (path, init) => {
+        if (path !== '/api/forge-iam/models') return;
+        if (init?.method !== 'PUT') return Response.json({ view: freshView });
+        writes.push(JSON.parse(init.body).defaultModelId);
+        if (writes.length > 1) return Response.json({ persisted: true, view: freshView });
+        signal = init.signal;
+        return stage === 'request' ? stalled.promise : { ok: true, status: 200, json: () => stalled.promise };
+      },
+    });
+    await button('登录企业账号').props.onClick();
+    const selecting = card('Beta').props.onClick();
+    assert.equal(button('开始使用河洛').props.disabled, true);
+    await new Promise(setImmediate);
+    panel.advanceTime(29_999);
+    assert.equal(card('Beta').props.disabled, true);
+    panel.advanceTime(1);
+    await new Promise(setImmediate);
+    assert.equal(card('Beta').props.disabled, false);
+    assert.equal(signal?.aborted, true);
+    assert.equal(button('开始使用河洛'), undefined);
+    assert.equal(button('刷新模型目录').props.disabled, false);
+    assert.match(panel.text(panel.render()), /保存超时.*未确认/);
+    assert.equal(panel.storage.get(markerKey), undefined);
+    await button('刷新模型目录').props.onClick();
+    assert.deepEqual(writes, ['beta']);
+    assert.equal(button('开始使用河洛'), undefined);
+
+    await card('Alpha').props.onClick();
+    assert.deepEqual(writes, ['beta', 'alpha']);
+    stalled.resolve(stage === 'request' ? Response.json(lateReceipt) : lateReceipt);
+    await selecting;
+    await new Promise(setImmediate);
+    assert.equal(card('Alpha').props['aria-checked'], true);
+    assert.equal(card('Beta').props['aria-checked'], false);
+    assert.ok(button('开始使用河洛'));
+  });
+}
+
+test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
+  const pending = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const initial = { ...available, models: [model, beta] };
+  let currentView = signedOut;
+  const { panel, button, card } = await mountModelStep(t, initial, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/view') return Response.json(currentView);
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') return pending.promise;
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  const originalFinish = button('开始使用河洛');
+  const selecting = card('Beta').props.onClick();
+  assert.equal(button('开始使用河洛').props.disabled, true);
+  await originalFinish.props.onClick();
+  assert.equal(panel.storage.get(markerKey), undefined);
+  currentView = { ...configured, modelAccess: { ...available, models: [] } };
+  await panel.tick();
+  pending.resolve(Response.json({ persisted: true, view: {
+    ...configured, modelAccess: { ...initial, defaultModelId: beta.id },
+  } }));
+  await selecting;
+  assert.equal(button('开始使用河洛'), undefined);
+  assert.match(panel.text(panel.render()), /暂无可选/);
+  assert.equal(panel.storage.get(markerKey), undefined);
+});
+
+test('the banner allows an explicitly skipped, unfinished model step to be reopened', async (t) => {
+  const { mountPage } = await import('./support/client-page.mjs');
+  const view = { ...configured, modelAccess: { ...available, models: [] } };
+  const page = await mountPage(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(view);
+    if (path === '/api/forge-iam/cancel') return Response.json({ view });
+    throw new Error(`unexpected request: ${path}`);
+  });
+  t.after(() => page.close());
+  const tour = 'forge-iam-onboarding';
+  const banner = 'forge-iam-banner';
+  const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && node.children.includes(label));
+  page.mount(tour);
+  page.mount(banner);
+  await page.settled();
+  await button(tour, '稍后设置').props.onClick();
+  assert.equal(page.storage.get(markerKey), 'skipped');
+  assert.equal(page.render(tour), null);
+  await page.tick();
+  button(banner, '继续配置').props.onClick();
+  assert.ok(button(tour, '刷新模型目录'));
+  assert.equal(page.storage.get(markerKey), 'skipped');
+});
+
+test('clipboard completion from an older request cannot replace the latest prompt feedback', async (t) => {
+  const oldCopy = Promise.withResolvers();
+  let requests = 0;
+  const panel = await mountPanel(async (path) => {
+    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/sign-in') return Response.json({ view: { ...configured, modelAccess: available } });
+    throw new Error(`unexpected request: ${path}`);
+  }, { componentId: 'forge-iam-onboarding', navigator: { clipboard: { writeText() {
+    requests++;
+    return requests === 1 ? oldCopy.promise : Promise.resolve();
+  } } } });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  const prompt = (text) => nodes(panel.render()).find((node) => node.type === 'button' && panel.text(node).includes(text));
+  const copying = prompt('梳理当前仓库结构').props.onClick();
+  await prompt('汇总本周重要邮件').props.onClick();
+  oldCopy.reject(new Error('clipboard denied'));
+  await copying;
+  assert.match(panel.text(prompt('汇总本周重要邮件')), /已复制/);
+  assert.doesNotMatch(panel.text(panel.render()), /复制失败/);
+});
 
 async function onboarding(t, { save, loginView = ready } = {}) {
   const writes = [];
@@ -73,7 +337,7 @@ test('onboarding saves a credential without an optional device label', async (t)
   await button('保存并继续').props.onClick();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].deviceLabel, '');
-  assert.match(panel.text(panel.render()), /准备就绪/);
+  assert.match(panel.text(panel.render()), /配置企业模型/);
   assert.match(panel.text(panel.render()), /个人访问凭证已保存/);
   assert.doesNotMatch(panel.text(panel.render()), /uag-00000000000000000000000000000000/);
 });
@@ -95,7 +359,7 @@ test('a pending credential save cannot be repeated or skipped', async (t) => {
   assert.match(panel.text(panel.render()), /启用 AI 服务/);
   pending.resolve(Response.json({ view: { ...ready, gatewayCredential: { state: 'configured' } } }));
   await Promise.all([saving, duplicate]);
-  assert.match(panel.text(panel.render()), /准备就绪/);
+  assert.match(panel.text(panel.render()), /配置企业模型/);
   assert.match(panel.text(panel.render()), /步骤 3 \/ 3/);
 });
 
@@ -209,8 +473,8 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
       defaultModelId: 'model-a',
       modelOptions: { 'model-a': { maxTokens: 4096 }, 'model-b': {} },
       models: [
-        { id: 'model-a', name: 'Model A', streaming: true, isDefault: true },
-        { id: 'model-b', name: 'Model B', streaming: true, isDefault: false },
+        { id: 'model-a', name: 'Model A', streaming: true, enabled: true, isDefault: true },
+        { id: 'model-b', name: 'Model B', streaming: true, enabled: true, isDefault: false },
         { id: 'model-nostream', name: 'No Stream', streaming: false, isDefault: false },
       ],
     },
@@ -277,7 +541,7 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   assert.match(panel.text(panel.render()), /复制失败，请手动选中上方场景文案复制/);
 });
 
-test('Enter shortcut submits current keyValue without stale closure and ignores Chinese IME composition', async (t) => {
+test('Enter submits the latest key only from the credential field or dialog, ignoring advanced inputs and Chinese IME', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   const writes = [];
   const halfDone = {
@@ -303,14 +567,19 @@ test('Enter shortcut submits current keyValue without stale closure and ignores 
   keyInput.props.onChange({ target: { value: 'uag-enter-shortcut-test-key' } });
   page.render('forge-iam-onboarding');
 
-  // Chinese IME composition Enter events must be ignored.
-  page.keyDown({ key: 'Enter', isComposing: true });
-  page.keyDown({ key: 'Enter', keyCode: 229 });
+  const field = (isCredential) => ({
+    closest(selector) { return selector === 'input' ? this : null; },
+    hasAttribute(name) { return name === 'data-fiam-credential-key' && isCredential; },
+  });
+  // Chinese IME and Enter in an advanced field do not submit the credential.
+  page.keyDown({ key: 'Enter', target: field(true), isComposing: true });
+  page.keyDown({ key: 'Enter', target: field(true), keyCode: 229 });
+  page.keyDown({ key: 'Enter', target: field(false) });
   await page.settled();
   assert.equal(writes.length, 0);
 
   // Regular Enter submits the latest keyValue (no stale closure).
-  page.keyDown({ key: 'Enter', isComposing: false, keyCode: 13 });
+  page.keyDown({ key: 'Enter', target: field(true), isComposing: false, keyCode: 13 });
   await page.settled();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].key, 'uag-enter-shortcut-test-key');
@@ -374,13 +643,14 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
       state: 'ready',
       configured: true,
       models: [
-        { id: 'alpha', name: 'Alpha', streaming: true },
+        { id: 'alpha', name: 'Alpha', streaming: true, enabled: true },
         { id: 'beta', name: 'Beta', streaming: true },
       ],
     },
   };
+  let view = signedOut;
   const panel = await mountPanel(async (path, init) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: noDefaultView });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: noDefaultView });
     if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
@@ -393,22 +663,18 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
 
   await panel.findButton(panel.render(), '登录企业账号').props.onClick();
   const tree = panel.render();
-  // Without a host-confirmed default model, primary is '完成' (not '开始使用河洛') and Alpha is NOT pre-checked.
-  assert.ok(panel.findButton(tree, '完成'));
+  // Alpha is not pre-checked and the user can leave the tour unfinished.
+  assert.ok(panel.findButton(tree, '稍后设置'));
   assert.equal(panel.findButton(tree, '开始使用河洛'), undefined);
   const alphaBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Alpha'));
   assert.equal(alphaBtn.props['aria-checked'], false);
 
-  // Clicking Alpha triggers PUT { defaultModelId: 'alpha' } and disables primary while in-flight.
+  // Clicking Alpha triggers PUT { defaultModelId: 'alpha' } and keeps completion unavailable.
   const selecting = alphaBtn.props.onClick();
-  assert.equal(panel.findButton(panel.render(), '完成').props.disabled, true);
-  pendingPut.resolve(Response.json({
-    persisted: true,
-    view: {
-      ...noDefaultView,
-      modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' },
-    },
-  }));
+  assert.equal(panel.findButton(panel.render(), '开始使用河洛'), undefined);
+  assert.equal(panel.storage.get(markerKey), undefined);
+  view = { ...noDefaultView, modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' } };
+  pendingPut.resolve(Response.json({ persisted: true, view }));
   await selecting;
   assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha' }]);
   // Once host confirms defaultModelId, primary becomes '开始使用河洛' and writes 'done'.

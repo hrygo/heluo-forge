@@ -90,7 +90,7 @@
     0% { transform: translateX(-110%); }
     100% { transform: translateX(340%); }
   }
-  [hidden], .progress[hidden] { display: none !important; }
+  [hidden] { display: none !important; }
   .progress {
     margin: 24px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
     max-width: 480px; text-align: center;
@@ -137,7 +137,6 @@
     margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
     justify-content: center; gap: 10px;
   }
-  .actions[hidden] { display: none; }
   .btn {
     appearance: none; border: 1px solid transparent; border-radius: 10px;
     padding: 9px 18px; font: 600 13.5px/1.4 inherit; cursor: pointer;
@@ -152,7 +151,13 @@
   }
   .btn-secondary:hover { background: var(--btn-secondary-hover); }
   .copy-feedback {
-    margin-top: 10px; font-size: 12px; color: var(--subtle); min-height: 18px;
+    margin-top: 0; font-size: 12px; color: var(--muted);
+  }
+  .copy-feedback:not(:empty) { margin-top: 10px; }
+  .copy-text {
+    width: 100%; margin-top: 8px; padding: 10px 12px; resize: vertical;
+    border: 1px solid var(--card-border); border-radius: 10px;
+    background: var(--bg); color: var(--ink); font: 12px/1.6 ui-monospace, monospace;
   }
   footer { margin-top: 28px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
 </style>
@@ -200,10 +205,11 @@
       <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
     </dl>
     <div class="actions" id="actions" hidden>
-      <button id="retry-btn" class="btn btn-primary" type="button">重新检查并启动</button>
+      <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
       <button id="copy-diag-btn" class="btn btn-secondary" type="button">复制诊断信息</button>
     </div>
-    <p class="copy-feedback" id="copy-feedback" hidden></p>
+    <p class="copy-feedback" id="copy-feedback" role="status"></p>
+    <textarea id="copy-text" class="copy-text" rows="5" aria-label="诊断信息" aria-describedby="copy-feedback" readonly hidden></textarea>
   </div>
   <footer>河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
 </main>
@@ -217,11 +223,13 @@
   const progress = document.getElementById('progress');
   const steps = document.getElementById('steps');
   const stepTray = document.getElementById('step-tray');
+  const stepNetwork = document.getElementById('step-network');
   const codeBox = document.getElementById('code');
   const actions = document.getElementById('actions');
   const retryBtn = document.getElementById('retry-btn');
   const copyDiagBtn = document.getElementById('copy-diag-btn');
   const copyFeedback = document.getElementById('copy-feedback');
+  const copyText = document.getElementById('copy-text');
 
   function applyStep(stepValue) {
     const current = Number(stepValue);
@@ -273,9 +281,7 @@
     progress.hidden = true;
     shimmer.hidden = true;
     title.textContent = '工作台环境暂未就绪';
-    detail.textContent = '请先按下方步骤排查，排查后可直接点击按钮重试，已完成步骤不会重复。';
-    stepTray.textContent = trayLocationHint(platform);
-    steps.hidden = false;
+    detail.textContent = '请按下方提示处理。';
 
     const code = query.get('code') ?? '';
     const installer = query.get('installer') ?? '';
@@ -283,7 +289,6 @@
     const remedy = query.get('remedy') ?? '';
     const logPath = query.get('log') ?? '';
     const action = query.get('action') ?? '';
-    const retryable = query.get('retryable') ?? '';
 
     if (code) {
       codeBox.textContent = '错误码 ' + code + (installer ? '（安装器 ' + installer + '）' : '');
@@ -293,23 +298,24 @@
     fact('remedy-fact', 'remedy', remedy);
     fact('log-fact', 'log', logPath);
 
-    let targetHash = '#heluo-retry';
-    if (action === 'apply-update') {
-      retryBtn.textContent = '安装更新并重启';
-      targetHash = '#heluo-apply-update';
-    } else if (action === 'retry-update') {
-      retryBtn.textContent = '重试下载更新';
-      targetHash = '#heluo-retry';
-    } else {
-      retryBtn.textContent = '重新检查并启动';
-      targetHash = '#heluo-retry';
-    }
-
-    if (retryable === '0') {
-      retryBtn.hidden = true;
-    } else {
+    const actionLabels = new Map([
+      ['retry-setup', '重试企业配置'],
+      ['retry-workspace', '重新检查并启动'],
+      ['retry-update', '重试下载更新'],
+      ['apply-update', '安装更新并重启'],
+    ]);
+    const actionLabel = actionLabels.get(action);
+    if (actionLabel) {
+      retryBtn.textContent = actionLabel;
+      retryBtn.hidden = false;
+      const targetHash = action === 'apply-update' ? '#heluo-apply-update' : '#heluo-retry';
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
     }
+    const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
+    stepTray.hidden = !canRetryHere;
+    if (canRetryHere) stepTray.textContent = trayLocationHint(platform);
+    stepNetwork.hidden = action !== 'retry-setup' && action !== 'retry-update';
+    steps.hidden = false;
 
     let resetTimer = null;
     copyDiagBtn.addEventListener('click', async () => {
@@ -326,13 +332,16 @@
         }
         await window.navigator.clipboard.writeText(payload);
         copyDiagBtn.textContent = '已复制 ✓';
-        copyFeedback.hidden = true;
+        copyFeedback.textContent = '';
+        copyText.hidden = true;
       } catch {
         copyDiagBtn.textContent = '复制诊断信息';
-        copyFeedback.textContent = logPath
-          ? '复制失败，请手动复制上方日志路径'
-          : '复制失败，请联系管理员并提供页面上的错误码';
-        copyFeedback.hidden = false;
+        const shortcut = platform === 'darwin' ? '⌘C' : 'Ctrl+C';
+        copyFeedback.textContent = '已选中诊断信息，按 ' + shortcut + ' 复制。';
+        copyText.textContent = payload;
+        copyText.hidden = false;
+        copyText.focus();
+        copyText.select();
       }
       if (resetTimer !== null) clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {

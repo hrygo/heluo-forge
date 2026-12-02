@@ -91,6 +91,7 @@ export function startShell(electron, options) {
     content: null,
     tray: null,
     runtime: null,
+    runtimeStopAttempted: null,
     quitting: false,
     retrying: false,
     retryingUpdate: false,
@@ -104,6 +105,7 @@ export function startShell(electron, options) {
     updateForce: false,
     trustedOrigin: null,
     onStatusPage: false,
+    statusAction: null,
     statusStep: null,
     resolvedEnv: options.env ?? null,
     envPromise: null,
@@ -254,6 +256,7 @@ export function startShell(electron, options) {
     if (typeof options.statusPage !== 'string' || context.window === null || context.quitting) return;
     context.trustedOrigin = null;
     context.onStatusPage = true;
+    context.statusAction = query?.action ?? null;
     context.statusStep = query?.state === 'initializing' ? Number(query.step ?? 1) : null;
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
@@ -280,14 +283,14 @@ export function startShell(electron, options) {
    *
    * @returns {string} the code shown
    */
-  function showFailure(error) {
+  function showFailure(error, action) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
     const verdict = code === 'FIRST_RUN_FAILED' ? installerVerdict(error?.details) : null;
     record(context.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
       : failureRecord({ at: now(), code, message: error?.message, service: context.runtime.snapshot() }));
     showStatus({
-      ...statusQuery({ state: 'failed', code, verdict, fallback: guidanceFor(code), log: options.diagnosticLog }),
+      ...statusQuery({ state: 'failed', code, verdict, fallback: guidanceFor(code), log: options.diagnosticLog, action }),
       ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
     });
     return code;
@@ -295,14 +298,16 @@ export function startShell(electron, options) {
 
   /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
   async function stopRuntimeBounded() {
-    if (context.runtime === null) return true;
+    const rt = context.runtime;
+    if (rt === null) return true;
+    context.runtimeStopAttempted = rt;
     let timer;
     const wait = new Promise((resolveWait) => {
       timer = setTimeout(() => resolveWait(false), options.failureStopWaitMs ?? 5_000);
       timer.unref?.();
     });
     const stopped = await Promise.race([
-      context.runtime.stop().then(() => true, () => false),
+      Promise.resolve().then(() => rt.stop()).then(() => true, () => false),
       wait,
     ]);
     clearTimeout(timer);
@@ -331,6 +336,7 @@ export function startShell(electron, options) {
     }
     if (advanceStep) updateStatusStep(3);
 
+    context.runtimeStopAttempted = null;
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     let launch;
     try {
@@ -341,16 +347,16 @@ export function startShell(electron, options) {
       if (context.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
       const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
       const needsProfileReset = code === 'PROFILE_INCOMPATIBLE';
-      if (stopped && (needsProfileReset || RETRYABLE_WORKSPACE_CODES.has(code))) {
-        // Capture runtime.snapshot() in showFailure BEFORE clearing context.runtime.
-        showFailure(error);
-        context.runtime = null;
-        context.pendingProfileReset = needsProfileReset;
-        context.pendingWorkspaceRetry = !needsProfileReset;
-        createTray();
-        return { started: false, code, retryable: true };
-      }
-      throw error;
+      // Keep the runtime if its exit is unconfirmed. Reporting reuses this stop attempt.
+      if (!stopped || (!needsProfileReset && !RETRYABLE_WORKSPACE_CODES.has(code))) return report(error);
+      context.pendingProfileReset = needsProfileReset;
+      context.pendingWorkspaceRetry = !needsProfileReset;
+      // Capture the runtime snapshot before releasing the reference for retry.
+      showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
+      context.runtime = null;
+      context.runtimeStopAttempted = null;
+      createTray();
+      return { started: false, code, retryable: true };
     }
     if (context.quitting) {
       await stopRuntimeBounded();
@@ -358,6 +364,7 @@ export function startShell(electron, options) {
     }
     context.trustedOrigin = launch.origin;
     context.onStatusPage = false;
+    context.statusAction = null;
     context.statusStep = null;
     context.pendingWorkspaceRetry = false;
     context.pendingProfileReset = false;
@@ -404,7 +411,6 @@ export function startShell(electron, options) {
       showStatus({
         state: 'failed',
         code: 'UPDATE_REQUIRED',
-        retryable: '0',
         reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
         remedy: '下载完成后请点击页面「安装更新并重启」或托盘菜单「安装更新」继续使用',
       });
@@ -468,10 +474,7 @@ export function startShell(electron, options) {
       createTray();
       if (context.runtime === null) {
         showStatus({ state: 'starting' });
-        const result = await startWorkspace();
-        if (result && result.started === false && !result.retryable && result.code !== 'STOPPED' && result.code !== 'UPDATE_REQUIRED') {
-          await report({ code: result.code });
-        }
+        await startWorkspace();
       }
     } catch (error) {
       if (!context.quitting) await report(error);
@@ -543,7 +546,7 @@ export function startShell(electron, options) {
       }
       context.pendingRetry = true;
       createTray();
-      showFailure(error);
+      showFailure(error, 'retry-setup');
     } finally {
       context.retrying = false;
     }
@@ -600,7 +603,7 @@ export function startShell(electron, options) {
       // status page and the tray offers an idempotent retry.
       context.pendingRetry = true;
       createTray();
-      const code = showFailure(error);
+      const code = showFailure(error, 'retry-setup');
       return { started: false, code, retryable: true };
     }
   }
@@ -612,7 +615,7 @@ export function startShell(electron, options) {
     context.quitting = true;
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
-    if (context.runtime !== null) {
+    if (context.runtime !== null && context.runtimeStopAttempted !== context.runtime) {
       await stopRuntimeBounded();
     }
     try {
@@ -675,22 +678,20 @@ export function startShell(electron, options) {
       });
     }
     // Zero-preload local status-page self-heal signals: only accepted while on the shell's own local status file.
-    content.webContents.on('did-navigate-in-page', (_event, url) => {
-      if (!context.onStatusPage || context.quitting) return;
+    content.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame || !context.onStatusPage || context.quitting) return;
       const parsed = parseStatusPageUrl(url);
       if (parsed === null) return;
       if (parsed.hash === '#heluo-retry') {
-        if (context.pendingRetry) {
+        if (context.statusAction === 'retry-setup' && context.pendingRetry) {
           void retryFirstRun();
-        } else if (context.pendingWorkspaceRetry) {
+        } else if (context.statusAction === 'retry-workspace' && context.pendingWorkspaceRetry) {
           void retryWorkspaceStart();
-        } else if (context.updateForce && !context.updateReady) {
+        } else if (context.statusAction === 'retry-update' && context.updateForce && !context.updateReady) {
           void retryUpdateCheckAndDownload();
         }
-      } else if (parsed.hash === '#heluo-apply-update') {
-        if (context.updateReady === true) {
-          void applyPendingUpdate();
-        }
+      } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && context.updateReady) {
+        void applyPendingUpdate();
       }
     });
     const stay = (event) => event.preventDefault();
