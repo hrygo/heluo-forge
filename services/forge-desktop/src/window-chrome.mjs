@@ -120,8 +120,12 @@ export function chromeInjectionCss({ platform }) {
   ];
   if (platform === 'darwin') {
     base.push(
-      '.dcu-sb-root, .dcu-sidebar-nav-root, aside[class*="sidebar" i], nav[class*="panelList"] {',
+      // The host slot wrapper uses display: contents; its first child owns the sidebar layout.
+      '[data-slot="sidebar"] > :first-child {',
       '  padding-top: 38px !important;',
+      '}',
+      '[data-slot="sidebar"] [data-window-drag] {',
+      '  -webkit-app-region: drag;',
       '}',
     );
   } else if (platform === 'win32') {

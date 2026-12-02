@@ -105,7 +105,8 @@ test('chromeInjectionCss sets drag region on headers, no-drag on interactive con
   const macCss = chromeInjectionCss({ platform: 'darwin' });
   assert.match(macCss, /-webkit-app-region:\s*drag/u);
   assert.match(macCss, /-webkit-app-region:\s*no-drag/u);
-  assert.match(macCss, /padding-top:\s*38px\s*!important/u);
+  assert.match(macCss, /\[data-slot="sidebar"\]\s*>\s*:first-child\s*\{\s*padding-top:\s*38px\s*!important/u);
+  assert.match(macCss, /\[data-slot="sidebar"\]\s+\[data-window-drag\]\s*\{\s*-webkit-app-region:\s*drag/u);
 
   const winCss = chromeInjectionCss({ platform: 'win32' });
   assert.match(winCss, /-webkit-app-region:\s*drag/u);
