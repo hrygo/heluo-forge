@@ -9,10 +9,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -675,6 +675,124 @@ function packageDelivery({ publicPath, configPath, sha256 }, output, extra = {})
   const plan = buildDelivery({ ...base, dryRun: true, ...extra });
   return buildDelivery({ ...base, confirm: plan.digest.slice(0, 16), ...extra });
 }
+
+test('employee Windows launcher checks the actual Coremail runtime', async (t) => {
+  const input = fixture(t);
+  const delivery = join(input.root, 'delivery');
+  // Use the validated snapshot like buildEmployeePackage; the file entry point requires POSIX permissions.
+  const config = buildConfig(parseEnvConfig(readFileSync(input.configPath, 'utf8')));
+  const built = packageDelivery(input, delivery, { config });
+  assert.equal(built.written, true);
+  assert.equal(readFileSync(built.archive).subarray(0, 4).toString('latin1'), ZIP_MAGIC);
+
+  // Move the unpacked payload to exercise the employee path independently of archive creation.
+  const employee = join(input.root, '员工 包');
+  renameSync(delivery, employee);
+  const installer = join(employee, 'installer');
+  const launcher = join(installer, 'install-windows.cmd');
+  assert.match(readFileSync(launcher, 'utf8'), /\r\n/u);
+  assert.deepEqual(readFileSync(join(installer, 'init-enterprise-plugin.mjs')),
+    readFileSync(join(TOOL_ROOT, 'scripts', 'init-enterprise-plugin.mjs')));
+  const component = join(employee, 'components', 'coremail');
+  mkdirSync(component, { recursive: true });
+  // Layout markers only. The fixture has no Coremail binaries or configuration.
+  writeFileSync(join(employee, 'employee-manifest.json'), '{}');
+  writeFileSync(join(component, 'manifest.json'), '{}');
+
+  await t.test('execute the packaged cmd on native Windows', { skip: process.platform !== 'win32' }, async () => {
+    assert.match(process.versions.node, /^24\./u);
+    assert.ok(process.release.lts);
+    const { DatabaseSync } = await import('node:sqlite');
+    const database = new DatabaseSync(':memory:');
+    const sqlite = database.prepare('SELECT sqlite_version() AS version').get().version;
+    database.close();
+
+    const bin = join(input.root, 'fixture bin');
+    const cwd = join(input.root, 'outside package');
+    mkdirSync(bin);
+    mkdirSync(cwd);
+    const entry = '@heluo/forge-enterprise';
+    const version = built.privateVersion;
+    const tarball = join(employee, 'enterprise-plugin', basename(built.privateTarball));
+    writeFileSync(join(bin, 'dsh.cmd'), '@node "%~dp0\\fixture-dsh.js" %*\r\n');
+    writeFileSync(join(bin, 'fixture-dsh.js'), [
+      "const assert = require('node:assert/strict');",
+      "const { realpathSync, writeFileSync } = require('node:fs');",
+      "const argv = process.argv.slice(2);",
+      "assert.deepEqual(argv, ['--profile', 'web', '--dump-config']);",
+      "writeFileSync(process.env.FORGE_TEST_DSH_TRACE, JSON.stringify({ argv, node: realpathSync(process.execPath) }), { flag: 'wx' });",
+      'console.log(JSON.stringify({ plugins: [{ name: ' + JSON.stringify(entry) + ' }] }));',
+    ].join('\n'));
+    // If the DSH fixture is missed, a real npm must never be reached.
+    writeFileSync(join(bin, 'npm.cmd'), '@node "%~dp0\\no-npm.js" %*\r\n');
+    writeFileSync(join(bin, 'no-npm.js'), 'process.exit(86);');
+
+    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+    const systemBin = join(systemRoot, 'System32');
+    const cmd = join(systemBin, 'cmd.exe');
+    for (const [name, nodeOptions, runtimeLine] of [
+      ['sqlite', '', `Coremail 运行时预检通过（Node ${process.versions.node}，SQLite ${sqlite}）。`],
+      ['no-sqlite', '--no-experimental-sqlite', 'Coremail 运行时预检失败（SQLITE_UNAVAILABLE）。'],
+    ]) {
+      const home = join(input.root, name);
+      const logDir = join(home, 'temp');
+      const dshHome = join(home, 'dsh-home');
+      const profile = join(dshHome, 'profiles', 'web');
+      const profileFile = join(profile, 'package.json');
+      const installed = join(profile, 'node_modules', ...entry.split('/'));
+      const traceFile = join(home, 'dsh-trace.json');
+      mkdirSync(logDir, { recursive: true });
+      mkdirSync(installed, { recursive: true });
+
+      const manifest = JSON.stringify({
+        dependencies: { [entry]: 'file:' + tarball },
+        dsh: { profile: { bundles: [entry] } },
+      });
+      const installedManifest = JSON.stringify({ name: entry, version });
+      writeFileSync(profileFile, manifest);
+      writeFileSync(join(installed, 'package.json'), installedManifest);
+
+      const result = spawnSync(cmd, ['/d', '/v:off', '/s', '/c', '""%FORGE_TEST_LAUNCHER%""'], {
+        cwd,
+        // cmd receives one fixed, quoted command. The generated path is passed via the environment.
+        windowsVerbatimArguments: true,
+        windowsHide: true,
+        input: '\r\n', // Release the launcher's final pause, then close stdin.
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: {
+          SystemRoot: systemRoot,
+          ComSpec: cmd,
+          PATH: [bin, dirname(process.execPath), systemBin].join(delimiter),
+          PATHEXT: '.EXE;.CMD;.BAT',
+          HOME: home,
+          USERPROFILE: home,
+          DSH_HOME: dshHome,
+          TEMP: logDir,
+          TMP: logDir,
+          HELUO_PROFILE: 'web',
+          NODE_OPTIONS: nodeOptions,
+          FORGE_TEST_LAUNCHER: launcher,
+          FORGE_TEST_DSH_TRACE: traceFile,
+        },
+      });
+
+      assert.ifError(result.error);
+      const logFile = join(logDir, 'heluo-enterprise-install.log');
+      assert.ok(existsSync(logFile), `launcher did not write its log: ${result.stdout}${result.stderr}`);
+      const log = readFileSync(logFile, 'utf8');
+      assert.match(result.stdout, /\[heluo\] OK: plugin installed into profile "web" and verified locally\./u, log);
+      assert.match(log, /核验：L1 退出码 0；L2 --dump-config/u);
+      assert.deepEqual(log.split(/\r?\n/u).filter((line) => line.startsWith('Coremail 运行时预检')), [runtimeLine]);
+      assert.deepEqual(JSON.parse(readFileSync(traceFile, 'utf8')), {
+        argv: ['--profile', 'web', '--dump-config'],
+        node: realpathSync(process.execPath),
+      });
+      assert.equal(readFileSync(profileFile, 'utf8'), manifest);
+      assert.equal(readFileSync(join(installed, 'package.json'), 'utf8'), installedManifest);
+    }
+  });
+});
 
 test('zip failure publishes nothing, so a retry is not blocked by OUTPUT_EXISTS', (t) => {
   const { root, publicPath, configPath, sha256 } = fixture(t);

@@ -1527,6 +1527,154 @@ test('CLI：--help 退出 0；无参 --json 退出 1 且可解析', () => {
   assert.equal(parsed.error.code, 'BAD_ARGUMENT');
 });
 
+function writeEmployeeCliFixture(t) {
+  const root = tempRoot(t);
+  const employee = join(root, '员工包 with spaces');
+  const release = writeRelease(employee, { directory: 'enterprise-plugin' });
+  const installer = join(employee, 'installer', 'init-enterprise-plugin.mjs');
+  const component = join(employee, 'components', 'coremail');
+  mkdirSync(dirname(installer));
+  copyFileSync(SCRIPT, installer);
+  writeFileSync(join(employee, 'employee-manifest.json'), '{}');
+
+  const dumpConfig = JSON.stringify({ plugins: [{ name: ENTRY_PACKAGE }] });
+  const dsh = join(root, process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
+  if (process.platform === 'win32') {
+    writeFileSync(dsh, '"%~dp0\\fake-dsh.js"\r\n');
+    writeFileSync(join(root, 'fake-dsh.js'), `
+      const [, , flag, profile, command] = process.argv;
+      if (flag !== '--profile' || !profile || command !== '--dump-config') process.exit(9);
+      console.log(${JSON.stringify(dumpConfig)});
+    `);
+  } else {
+    writeFileSync(dsh, `#!/bin/sh
+[ "$#" = 3 ] && [ "$1" = "--profile" ] && [ "$3" = "--dump-config" ] || exit 9
+printf '%s\\n' '${dumpConfig}'
+`, { mode: 0o755 });
+  }
+  return { root, release, installer, component, dsh };
+}
+
+function runEmployeeCli(fixture, {
+  profile = 'web',
+  selected = profile,
+  installed = true,
+  installer = fixture.installer,
+  release = fixture.release,
+  nodeArgs = [],
+  args = [],
+} = {}) {
+  const { home } = writeProfile(fixture.root, {
+    profile,
+    ...(installed ? {
+      installedVersion: release.metadata.entry.version,
+      dependencies: { [ENTRY_PACKAGE]: `file:${release.tarballPath}` },
+      bundles: [ENTRY_PACKAGE],
+    } : {}),
+  });
+  const run = spawnSync(process.execPath, [
+    ...nodeArgs, installer, '--release', release.dir, '--profile', selected, '--dsh', fixture.dsh, '--json', ...args,
+  ], {
+    env: { DSH_HOME: join(home, '.dsh'), SystemRoot: process.env.SystemRoot },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stdout || run.stderr);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.ok, true);
+  assert.equal(result.profile, profile);
+  return result;
+}
+
+test('包内员工 CLI 对已安装 web profile 实测 Node 24 LTS 与 SQLite', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), 'synthetic marker');
+
+  const result = runEmployeeCli(fixture, { selected: 'auto' });
+  assert.equal(result.status, 'already-installed');
+  assert.deepEqual(result.coremailRuntime, {
+    status: 'passed',
+    node: process.versions.node,
+    sqlite: process.versions.sqlite,
+  });
+});
+
+test('包内员工 CLI 的 Node 禁用 SQLite 时保留核心安装结果', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+
+  const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+  assert.equal(result.status, 'already-installed');
+  assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'SQLITE_UNAVAILABLE' });
+});
+
+test('包内员工 CLI 拒绝组件目录链接和非普通清单文件', async (t) => {
+  await t.test('链接指向包外的普通组件目录', (t) => {
+    const fixture = writeEmployeeCliFixture(t);
+    const outside = join(fixture.root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'manifest.json'), '{}');
+    mkdirSync(dirname(fixture.component));
+    symlinkSync(outside, fixture.component, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+  });
+
+  await t.test('组件清单被目录占用', (t) => {
+    const fixture = writeEmployeeCliFixture(t);
+    mkdirSync(join(fixture.component, 'manifest.json'), { recursive: true });
+
+    const result = runEmployeeCli(fixture, { nodeArgs: ['--no-experimental-sqlite'] });
+    assert.equal(result.status, 'already-installed');
+    assert.deepEqual(result.coremailRuntime, { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
+  });
+});
+
+test('包内员工 CLI 对旧包、自定义 profile 和演练保留既有结果', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  const legacy = runEmployeeCli(fixture);
+  assert.equal(legacy.status, 'already-installed');
+  assert.equal(Object.hasOwn(legacy, 'coremailRuntime'), false);
+
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+  const custom = runEmployeeCli(fixture, { profile: 'uat' });
+  assert.equal(custom.status, 'already-installed');
+  assert.equal(Object.hasOwn(custom, 'coremailRuntime'), false);
+
+  const existingDryRun = runEmployeeCli(fixture, { args: ['--dry-run'] });
+  assert.equal(existingDryRun.status, 'dry-run');
+  assert.equal(Object.hasOwn(existingDryRun, 'coremailRuntime'), false);
+
+  // An empty profile must be isolated from the fixture's installed web version.
+  const fresh = writeEmployeeCliFixture(t);
+  mkdirSync(fresh.component, { recursive: true });
+  writeFileSync(join(fresh.component, 'manifest.json'), '{}');
+  const freshDryRun = runEmployeeCli(fresh, { installed: false, args: ['--dry-run'] });
+  assert.equal(freshDryRun.status, 'dry-run');
+  assert.equal(Object.hasOwn(freshDryRun, 'coremailRuntime'), false);
+});
+
+test('员工 CLI 不将独立脚本或另一份 release 视为当前员工包', (t) => {
+  const fixture = writeEmployeeCliFixture(t);
+  mkdirSync(fixture.component, { recursive: true });
+  writeFileSync(join(fixture.component, 'manifest.json'), '{}');
+
+  const standalone = runEmployeeCli(fixture, { installer: SCRIPT });
+  assert.equal(standalone.status, 'already-installed');
+  assert.equal(Object.hasOwn(standalone, 'coremailRuntime'), false);
+
+  const separateRelease = writeRelease(fixture.root, { directory: 'other-release' });
+  const mismatched = runEmployeeCli(fixture, { release: separateRelease });
+  assert.equal(mismatched.status, 'already-installed');
+  assert.equal(Object.hasOwn(mismatched, 'coremailRuntime'), false);
+});
+
 function writeSecretBundle(dir, { secret = Buffer.from('corp-secret-value\n'), overrides = {}, skipSecret = false } = {}) {
   mkdirSync(dir, { recursive: true });
   const file = 'iam-client-secret.txt';

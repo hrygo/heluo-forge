@@ -3225,11 +3225,73 @@ export async function runInit(input = {}) {
   }
 }
 
+/** Use the packaged script and the verified installation command to locate the delivery. */
+function hasPackagedCoremail(tarball) {
+  const installer = dirname(fileURLToPath(import.meta.url));
+  if (basename(installer) !== 'installer') return false;
+  const root = realpathSync(dirname(installer));
+  const suppliedRelease = dirname(tarball);
+  if (relative(join(root, 'enterprise-plugin'), realpathSync(suppliedRelease)) !== '' ||
+      !lstatSync(suppliedRelease).isDirectory() ||
+      !lstatSync(join(root, 'installer')).isDirectory() ||
+      !lstatSync(join(root, 'employee-manifest.json'), { throwIfNoEntry: false })?.isFile()) return false;
+
+  let directory = root;
+  for (const part of ['components', 'coremail']) {
+    directory = join(directory, part);
+    const entry = lstatSync(directory, { throwIfNoEntry: false });
+    if (entry === undefined) return false;
+    if (!entry.isDirectory()) throw new Error('invalid component directory');
+  }
+  if (!lstatSync(join(directory, 'manifest.json'), { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('invalid component manifest');
+  }
+  return true;
+}
+
+/** Check the actual Node running the employee CLI before any independent preparation. */
+async function checkCoremailRuntime(install) {
+  if (install.profile !== 'web' || !['installed', 'already-installed'].includes(install.status)) return undefined;
+  try {
+    if (!hasPackagedCoremail(install.command.at(-1))) return undefined;
+  } catch {
+    return { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
+  }
+  const node = process.versions.node;
+  if (!node.startsWith('24.') || !process.release.lts) {
+    return { status: 'failed', reason: 'NODE_24_LTS_REQUIRED' };
+  }
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const database = new DatabaseSync(':memory:');
+    try {
+      database.exec('CREATE TABLE probe (value TEXT NOT NULL)');
+      database.prepare('INSERT INTO probe VALUES (?)').run('forge-probe');
+      const row = database.prepare('SELECT value, sqlite_version() AS version FROM probe').get();
+      if (row?.value !== 'forge-probe' || typeof row.version !== 'string' || row.version === '') {
+        throw new Error('SQLite did not return the probe row');
+      }
+      return { status: 'passed', node, sqlite: row.version };
+    } finally {
+      database.close();
+    }
+  } catch {
+    return { status: 'failed', reason: 'SQLITE_UNAVAILABLE' };
+  }
+}
+
 /**
  * CLI 入口：`--json` 只输出结构化结论，其余情况逐行输出回显；返回进程退出码。
  */
 export async function main(argv = [], env = process.env) {
   const outcome = await runInit({ argv, env, home: homedir() });
+  const runtime = await checkCoremailRuntime(outcome.result);
+  if (runtime !== undefined) {
+    outcome.result.coremailRuntime = runtime;
+    outcome.lines.push(runtime.status === 'passed'
+      ? `Coremail 运行时预检通过（Node ${runtime.node}，SQLite ${runtime.sqlite}）。`
+      : `Coremail 运行时预检失败（${runtime.reason}）。`);
+  }
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(outcome.result)}\n`);
   } else {

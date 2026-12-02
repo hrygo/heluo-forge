@@ -270,4 +270,18 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 | Linux arm64 DEB | 断网容器复验封存回执、解包并探测 SQLite。双 profile 的完整 Chromium 样机通过。 |
 | Windows x64 目录 ZIP | 原生 runner 验证封存的目录 ZIP，解包后探测 SQLite。双 profile Chromium 样机通过。 [Windows SQLite 实包作业](https://github.com/hrygo/heluo-forge/actions/runs/46790491835/job/143151401437) |
 
-员工 Web 正常安装链路中的运行时预检、Coremail 独立后台准备和挂起取消、真实组件签名按后续验收。
+### 员工 Web 运行时预检
+
+2026-12-02 通过实际 `buildEmployeePackage` 生成合成员工 ZIP，用中性构建夹具提供公版制品，并在隔离样件中加入合成组件清单标记。刷新全量摘要后解包，从包含中文和空格的路径启动实际安装器。运行记录回读了安装器路径、当前 Node 可执行文件和实际 SQLite 版本。DSH 命令由合成替身承接，核心安装经过创建 profile、安装插件和配置回读，并写入核心安装记录。
+
+| 环境 | 运行时 | 6 项检查总耗时 |
+| --- | --- | --- |
+| macOS arm64，禁网沙箱 | Node 24.21.0 LTS，SQLite 3.53.4 | 1.32 秒 |
+| Linux x64，断网只读容器 | Node 24.21.0 LTS，SQLite 3.53.4 | 12.43 秒 |
+| Linux arm64，断网只读容器 | Node 24.22.2 LTS，SQLite 3.53.4 | 0.88 秒 |
+
+三个环境的 Web 初装均通过预检。同一 Node 禁用 SQLite 后，核心安装成功并退出 `0`，组件报告 `SQLITE_UNAVAILABLE`。旧版安装器、当前安装器配无组件布局、普通 `uat` profile 继续走核心路径。`--dry-run --json` 无运行时字段、DSH 调用或 profile 写入。解包后的安装器与源码逐字节一致，运行后全量摘要仍一致。
+
+在同一 macOS 沙箱上，实际 Node 26.12.1 自带 SQLite 3.54.1，核心安装成功并退出 `0`，组件报告 `NODE_24_LTS_REQUIRED`。
+
+CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。原生 Windows CI 在含中文和空格的交付路径中执行制包生成的 `install-windows.cmd`。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。本机 macOS 通过夹具制包部分，Windows 子用例仍待原生作业。实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。
