@@ -135,9 +135,12 @@ jobs:
               if (afterCancellation) return { job };
               if (job.status === 'completed' || job.runner_id || job.runner_name || job.steps?.length) return { stop: true };
               const originalOrManualAttempt = run.run_attempt === 1 || run.triggering_actor?.type === 'User';
-              const supportsTimeoutRecord = originalOrManualAttempt && list.jobs.some((item) => item?.name === 'record macOS runner queue timeout (ubuntu-x64)'
+              const completedJob = (name, conclusion) => list.jobs.some((item) => item?.name === name
                 && item.run_id === target.id && (item.run_attempt === undefined || item.run_attempt === target.run_attempt)
-                && item.status === 'completed' && item.conclusion === 'skipped');
+                && item.status === 'completed' && item.conclusion === conclusion);
+              const supportsTimeoutRecord = originalOrManualAttempt
+                && completedJob('classify macOS changes (ubuntu-x64)', 'success')
+                && completedJob('record macOS runner queue timeout (ubuntu-x64)', 'skipped');
               return { job, supportsTimeoutRecord };
             }
 

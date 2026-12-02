@@ -75,17 +75,28 @@ jobs:
           const run = Number(GITHUB_RUN_ID);
           const attempt = Number(GITHUB_RUN_ATTEMPT) - 1;
           if (![run, attempt].every((id) => Number.isSafeInteger(id) && id > 0)) throw new Error('Invalid attempt identity.');
-          const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`, {
-            headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' },
+          const jobsUrl = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`;
+          const readJobs = () => fetch(jobsUrl, {
+            headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
             redirect: 'error',
             signal: AbortSignal.timeout(5000),
-          });
-          if (!response.ok) throw new Error(`Could not verify previous macOS jobs (HTTP ${response.status}).`);
+          }).catch(() => undefined);
+          let response = await readJobs();
+          if (!response || (response.status >= 500 && response.status < 600)) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            response = await readJobs();
+          }
+          if (!response?.ok) throw new Error(`Could not verify previous macOS jobs (${response ? `HTTP ${response.status}` : 'connection failed'}).`);
           const { jobs, total_count: total } = await response.json();
           if (!Array.isArray(jobs) || jobs.length !== total) throw new Error('Incomplete previous attempt jobs.');
+          const fromPreviousAttempt = (item) => item?.run_id === run && (item.run_attempt === undefined || item.run_attempt === attempt);
+          const [classification, duplicateClassification] = jobs.filter((item) => item?.name === 'classify macOS changes (ubuntu-x64)');
+          if (!fromPreviousAttempt(classification) || duplicateClassification
+            || classification.status !== 'completed' || classification.conclusion !== 'success') {
+            throw new Error('Previous macOS change classification did not succeed.');
+          }
           const [job, duplicate] = jobs.filter((item) => item?.name === 'SQLite and IAM (darwin-arm64, macos-15)');
-          if (!Number.isSafeInteger(job?.id) || job.id <= 0 || duplicate || job.run_id !== run
-            || (job.run_attempt !== undefined && job.run_attempt !== attempt)
+          if (!Number.isSafeInteger(job?.id) || job.id <= 0 || duplicate || !fromPreviousAttempt(job)
             || !Array.isArray(job.labels) || !job.labels.includes('macos-15')
             || job.status !== 'completed' || job.conclusion !== 'cancelled'
             || (job.runner_id !== 0 && job.runner_id !== null) || (job.runner_name !== '' && job.runner_name !== null)

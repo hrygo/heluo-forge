@@ -593,6 +593,11 @@ const skippedQueueTimeoutJob = {
   id: 62, run_id: fixtureRun.id, run_attempt: fixtureRun.run_attempt,
   name: 'record macOS runner queue timeout (ubuntu-x64)', status: 'completed', conclusion: 'skipped',
 };
+const completedMacOSClassification = {
+  id: 63, run_id: fixtureRun.id, run_attempt: fixtureRun.run_attempt,
+  name: 'classify macOS changes (ubuntu-x64)', status: 'completed', conclusion: 'success',
+};
+const currentQueueJobs = [queuedMacOSJob, skippedQueueTimeoutJob, completedMacOSClassification];
 const cancelledQueueRun = { ...fixtureRun, status: 'completed', conclusion: 'cancelled' };
 const cancelledQueueJob = {
   ...queuedMacOSJob, status: 'completed', conclusion: 'cancelled', completed_at: '2026-12-02T00:02:00Z',
@@ -672,7 +677,7 @@ test('macOS runner queue expiry confirms the current attempt and job before canc
 });
 
 test('macOS queue timeout requests one new attempt of the same run after cancellation is confirmed', () => {
-  const queued = [queuedMacOSJob, skippedQueueTimeoutJob];
+  const queued = currentQueueJobs;
   const output = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob, skippedQueueTimeoutJob]], {
     runs: [fixtureRun, fixtureRun, cancelledQueueRun],
   });
@@ -683,8 +688,19 @@ test('macOS queue timeout requests one new attempt of the same run after cancell
   ]);
 });
 
+test('macOS queue timeout retains a failure of the original change classification', () => {
+  const failedClassification = { ...completedMacOSClassification, conclusion: 'failure' };
+  const queued = [queuedMacOSJob, skippedQueueTimeoutJob, failedClassification];
+  const result = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob, failedClassification]], {
+    runs: [fixtureRun, fixtureRun, cancelledQueueRun],
+  });
+  assert.deepEqual(result.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
+  const record = checkMacOSQueueRecord([cancelledQueueJob], { classification: failedClassification });
+  assert.equal(record.status, 1, record.stderr);
+});
+
 test('macOS queue watcher does not rerun after a runner assignment or a change of attempt', () => {
-  const queued = [queuedMacOSJob, skippedQueueTimeoutJob];
+  const queued = currentQueueJobs;
   const cases = [
     { run: cancelledQueueRun, job: { ...cancelledQueueJob, runner_id: 15 } },
     { run: cancelledQueueRun, job: { ...cancelledQueueJob, steps: [{ name: 'Set up job' }] } },
@@ -704,7 +720,7 @@ test('macOS queue watcher does not rerun after a runner assignment or a change o
 });
 
 test('macOS queue watcher finishes after one rerun request when GitHub reports an unknown outcome', () => {
-  const queued = [queuedMacOSJob, skippedQueueTimeoutJob];
+  const queued = currentQueueJobs;
   const output = runMacOSQueueWatcher([queued, queued, [cancelledQueueJob]], {
     runs: [fixtureRun, fixtureRun, fixtureRun, cancelledQueueRun], rerunStatus: null,
   });
@@ -714,20 +730,24 @@ test('macOS queue watcher finishes after one rerun request when GitHub reports a
 
 test('macOS queue watcher does not request another recording attempt for a bot rerun', () => {
   const botRun = { ...fixtureRun, triggering_actor: { type: 'Bot' } };
-  const output = runMacOSQueueWatcher([[queuedMacOSJob, skippedQueueTimeoutJob]], { runs: [botRun] });
+  const output = runMacOSQueueWatcher([currentQueueJobs], { runs: [botRun] });
   assert.deepEqual(output.match(/^POST .+$/gmu), [`POST ${fixtureRunUrl}/cancel`]);
 });
 
-function checkMacOSQueueRecord(jobs, { status = 200, total = jobs.length } = {}) {
+function checkMacOSQueueRecord(jobs, { statuses = [200], classification = completedMacOSClassification, total = jobs.length + 1 } = {}) {
   const job = jobsOf(macosWorkflow).get('record-queue-timeout');
   const program = /^ {10}node --input-type=module <<'NODE'\n([\s\S]+?)^ {10}NODE$/mu.exec(job)?.[1];
   assert.ok(program, 'timeout recording must run with read-only metadata and no checkout');
   return spawnSync(process.execPath, ['--input-type=module', '--eval', `
     import assert from 'node:assert/strict';
+    const statuses = ${JSON.stringify(statuses)};
+    globalThis.setTimeout = (callback) => callback();
     globalThis.fetch = async (url, options) => {
       assert.equal(url, ${JSON.stringify(fixtureJobsUrl)});
       assert.equal(options.method, undefined);
-      return { status: ${status}, ok: ${status === 200}, json: async () => ({ jobs: ${JSON.stringify(jobs)}, total_count: ${total} }) };
+      const status = statuses.length > 1 ? statuses.shift() : statuses[0];
+      if (status === null) throw new DOMException('Request timed out', 'TimeoutError');
+      return { status, ok: status === 200, json: async () => ({ jobs: ${JSON.stringify([...jobs, classification])}, total_count: ${total} }) };
     };
     ${program.replace(/^ {10}/gmu, '')}
   `], {
@@ -759,9 +779,20 @@ test('macOS queue record accepts only proof of an unassigned timeout from the pr
     assert.equal(invalid.status, 1, invalid.stderr);
     assert.doesNotMatch(invalid.stdout, /::notice::/u);
   }
-  for (const options of [{ status: 403 }, { total: 2 }]) {
+  for (const options of [{ statuses: [403] }, { total: 3 }]) {
     assert.equal(checkMacOSQueueRecord([cancelledQueueJob], options).status, 1);
   }
+});
+
+test('macOS queue record retries one transient job read and reports a persistent failure', () => {
+  for (const statuses of [[503, 200], [null, 200]]) {
+    const result = checkMacOSQueueRecord([cancelledQueueJob], { statuses });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /::notice::.*skipped/u);
+  }
+  const unavailable = checkMacOSQueueRecord([cancelledQueueJob], { statuses: [503, 503, 200] });
+  assert.equal(unavailable.status, 1, unavailable.stderr);
+  assert.match(unavailable.stderr, /HTTP 503/u);
 });
 
 test('macOS runner watcher polls less often and still checks at the 120-second deadline', () => {
