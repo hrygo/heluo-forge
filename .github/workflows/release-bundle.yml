@@ -232,10 +232,14 @@ jobs:
             const { releaseId, source } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/plugin-assets.json`, "utf8"));
             appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\nsource_asset_id=${source.id}\n`);
           '
+      - name: Stage the developer integration guide
+        run: |
+          cp deploy/clients/enterprise-plugin-quickstart.md \
+            "$RUNNER_TEMP/upload/heluo-forge-enterprise-plugin-guide.md"
       # The upload is bound to the draft the assets were read from: a draft
       # deleted and recreated for the same tag between the steps would otherwise
       # receive assets that belong to the previous one.
-      - name: Attach the install unit to the draft Release
+      - name: Attach plugin assets and guide to the draft Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ steps.extract.outputs.release_id }}

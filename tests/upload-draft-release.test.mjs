@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -335,6 +335,42 @@ test('an existing draft is reused and its same-name assets are replaced', async 
   assert.deepEqual(github.of('DELETE', /./u).map((call) => call.path), ['/repos/corp-example/heluo-forge/releases/assets/1']);
   assert.equal(github.of('POST', /\/assets$/u).length, 2);
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), ['a.zip', 'b.zip']);
+});
+
+test('the standalone plugin job attaches the guide beside the TGZ on the same draft', { skip: process.platform === 'win32' }, async (t) => {
+  const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
+  const pluginJob = /^  plugin:\n([\s\S]*?)(?=^  [\w-]+:\n)/mu.exec(workflow)?.[1];
+  assert.ok(pluginJob);
+  const stage = /^      - name: Stage the developer integration guide\n        run: \|\n((?: {10}[^\n]+\n)+)/mu.exec(pluginJob);
+  assert.ok(stage);
+  assert.match(pluginJob.slice(stage.index + stage[0].length), /node scripts\/upload-draft-release\.mjs[\s\S]+--directory "\$RUNNER_TEMP\/upload"/u);
+
+  const runnerTemp = directory(t, {});
+  const uploadDir = join(runnerTemp, 'upload');
+  mkdirSync(uploadDir);
+  const tgzName = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
+  const guideName = 'heluo-forge-enterprise-plugin-guide.md';
+  writeFileSync(join(uploadDir, tgzName), 'existing TGZ bytes');
+  const stageResult = spawnSync('bash', ['-e', '-c', stage[1]], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp },
+  });
+  assert.equal(stageResult.status, 0, stageResult.error?.message ?? stageResult.stderr);
+  const guideBytes = readFileSync(join(uploadDir, guideName));
+  assert.deepEqual(guideBytes, readFileSync(new URL('../deploy/clients/enterprise-plugin-quickstart.md', import.meta.url)));
+  const guide = guideBytes.toString('utf8');
+  assert.doesNotMatch(guide, /https?:\/\/[^\s)<>`]+\.tgz\b/iu);
+  assert.equal((guide.match(/^```mermaid$/gmu) ?? []).length, 2);
+
+  const source = { id: 42, name: EMPLOYEE_ZIP, size: 9 };
+  const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [source, { id: 43, name: guideName, size: 3 }] }] });
+  await run(github, uploadDir, { expectReleaseId: 7, expectSourceAssetId: source.id, expectSourceAssetName: source.name, pruneTarballs: true });
+  assert.deepEqual(github.of('POST', /\/assets$/u).map((call) => [call.query, call.body.toString('utf8')]), [
+    [`?name=${tgzName}`, 'existing TGZ bytes'],
+    [`?name=${guideName}`, guide],
+  ]);
+  assert.deepEqual(github.of('DELETE', /./u).map((call) => call.path), [`/repos/${REPO}/releases/assets/43`]);
 });
 
 test('an upload bound to a release id refuses a different draft', async (t) => {
