@@ -359,9 +359,8 @@ async function run() {
     response.writeHead(200, { [INSTANCE_HEADER]: String(lease.instance.pid) }).end(VALUE);
   }
 
-  async function requestHandler(request, response) {
+  async function requestHandler(request, response, lease) {
     if (request.url !== '/') return response.writeHead(404).end();
-    const lease = leases.get(request.headers[LEASE_HEADER]);
     if (terminating || lease === undefined) return response.writeHead(403).end();
     if (request.method === 'PUT' && !lease.request) {
       const sessionId = request.headers[SESSION_HEADER];
@@ -374,7 +373,7 @@ async function run() {
       return;
     }
     if (request.method === 'DELETE' && lease.grant && !lease.released) {
-      const result = await revoke(lease, 5_000);
+      const result = await revoke(lease);
       if (!result.stopped) return response.writeHead(204).end();
       requireFixture(result.last_exit?.instance_id === lease.instance.id);
       await verifyStopped(lease.instance);
@@ -401,11 +400,19 @@ async function run() {
     install = { version: installation.version, install_id: installation.install_id };
     requireFixture(!terminating);
     server = createServer((request, response) => {
-      operations = operations.then(() => requestHandler(request, response)).catch(() => {
+      const lease = leases.get(request.headers[LEASE_HEADER]);
+      const handle = () => requestHandler(request, response, lease).catch(() => {
         if (!response.headersSent) response.writeHead(500).end();
         else response.destroy();
         void stop();
       });
+      if (request.method === 'GET') {
+        // Wait for this lease's writes without blocking reads on a peer's activation.
+        void (lease?.pendingWrite ?? Promise.resolve()).then(handle);
+        return;
+      }
+      operations = operations.then(handle);
+      if (lease) lease.pendingWrite = operations;
     });
     server.on('error', () => { void stop(); });
     server.listen(0, '127.0.0.1');
