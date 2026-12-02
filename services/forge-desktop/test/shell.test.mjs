@@ -1477,14 +1477,16 @@ test('in-page #heluo-retry and #heluo-apply-update work on status.html and are i
   assert.equal(attempts, 1);
 
   // Valid status page hash triggers retryFirstRun.
+  const waitFor = (predicate, label, timeoutMs = 5000) => new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + timeoutMs;
+    const timer = setInterval(() => {
+      if (predicate()) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error(`timed out waiting for ${label}`)); }
+    }, 5);
+  });
   firstRunShouldFail = false;
   page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
-  await new Promise((r) => {
-    const timer = setInterval(() => {
-      if (page.loads.length > 0 && fx.processes.length === 1) { clearInterval(timer); r(); }
-    }, 5);
-    timer.unref?.();
-  });
+  await waitFor(() => page.loads.length > 0 && fx.processes.length === 1, 'first-run retry workspace load');
   assert.equal(attempts, 2);
   assert.equal(page.loads.length, 1);
 
@@ -1536,11 +1538,12 @@ test('forced update routes expose explicit retryable/action flags, support #helu
   await new Promise((r) => setTimeout(r, 20));
   phase = 'revoked';
   fx2.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
-  await new Promise((r) => {
+  await new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + 5000;
     const timer = setInterval(() => {
-      if (fx2.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); r(); }
+      if (fx2.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error('timed out waiting for revoked forced-update recovery')); }
     }, 5);
-    timer.unref?.();
   });
   assert.equal(fx2.windows[0].page.webContents.loads.length, 1);
 });
@@ -1572,11 +1575,12 @@ test('non-first-run PORT_CONFLICT preserves runtime snapshot in log and recovers
   assert.match(logText, /PORT_CONFLICT/);
   assert.match(logText, /EADDRINUSE/);
   fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
-  await new Promise((r) => {
+  await new Promise((resolveWait, rejectWait) => {
+    const deadline = Date.now() + 5000;
     const timer = setInterval(() => {
-      if (fx.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); r(); }
+      if (fx.windows[0].page.webContents.loads.length > 0) { clearInterval(timer); resolveWait(); return; }
+      if (Date.now() >= deadline) { clearInterval(timer); rejectWait(new Error('timed out waiting for PORT_CONFLICT retry recovery')); }
     }, 5);
-    timer.unref?.();
   });
   assert.equal(fx.windows[0].page.webContents.loads.length, 1);
 });
