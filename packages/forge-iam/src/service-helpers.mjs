@@ -60,17 +60,18 @@ export function nowIso(now) {
 // ID tokens are minted by another clock, and both verification paths (the
 // sign-in callback and the refresh) read the same two windows.
 //
-// Expiry keeps its 60 s grace: a device whose clock runs behind never needs a
-// wider one, and a refresh response carries no nonce, so a wider grace there
-// would only accept older tokens.
+// `iat` may lie up to 300 s in the local future. The enterprise issuer already
+// grants a slow client that window (`nbf` is 300 s before `iat`), so a device
+// without time sync that runs minutes behind still signs in. This is the only
+// direction that is wider than before: signature, `nonce` and PKCE are
+// untouched on the sign-in path, and a refresh response reaches this process
+// only as the answer to its own authenticated request.
 //
-// `iat` and `nbf` may lie up to 300 s in the local future. The enterprise
-// issuer already grants a slow client that window (`nbf` is 300 s before
-// `iat`), so a device without time sync that runs minutes behind still signs
-// in. Only this direction is wider than before: signature, `nonce` and PKCE
-// are untouched on the sign-in path, and a refresh response reaches this
-// process only as the answer to its own authenticated request. A clock that is
-// far off is still rejected and surfaces as one of the clock codes.
+// Everything else keeps the 60 s skew. `nbf` is the issuer's own "not before"
+// and is not accepted any earlier; expiry is not accepted any longer, which a
+// device that runs behind never needs and a refresh response, carrying no
+// nonce, could not justify. A clock that is far off is still rejected and
+// surfaces as one of the clock codes.
 export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
 export const ID_TOKEN_ISSUED_AT_SKEW_SECONDS = 300;
 

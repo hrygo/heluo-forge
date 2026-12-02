@@ -94,9 +94,10 @@ function audienceIncludes(audience, clientId) {
  * claims this service requires. `none` and HMAC algorithms are rejected. No
  * token value is included in an error.
  *
- * `skewSeconds` is how long past `exp` the token is still accepted.
- * `issuedAtSkewSeconds` is how far `iat` and `nbf` may lie in the local future,
- * which is what a device clock running behind the issuer needs; it defaults to
+ * `skewSeconds` is how far past `exp` the token is still accepted and how far
+ * `nbf` may lie in the local future.
+ * `issuedAtSkewSeconds` is how far `iat` may lie in the local future, which is
+ * what a device clock running behind the issuer needs; it defaults to
  * `skewSeconds`.
  */
 // Asymmetric algorithms only: `none` and the HMAC family must never be
@@ -214,7 +215,9 @@ export function verifyIdToken(token, { jwks, issuer, clientId, nonce, accessToke
   if (!Number.isFinite(claims?.iat) || claims.iat > nowSeconds + issuedAtSkewSeconds) {
     throw new OidcError('IAM_ID_TOKEN_ISSUED_AT', 'ID token has an invalid issuance time');
   }
-  if (claims?.nbf !== undefined && (!Number.isFinite(claims.nbf) || nowSeconds + issuedAtSkewSeconds < claims.nbf)) {
+  // `nbf` is the issuer's own "not before" and keeps the shared skew: accepting
+  // a token before it takes effect needs the issuer's word, not a slow clock.
+  if (claims?.nbf !== undefined && (!Number.isFinite(claims.nbf) || nowSeconds + skewSeconds < claims.nbf)) {
     throw new OidcError('IAM_ID_TOKEN_NOT_BEFORE', 'ID token is not valid yet');
   }
   if (claims.at_hash !== undefined) {

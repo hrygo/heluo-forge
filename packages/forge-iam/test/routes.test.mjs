@@ -321,11 +321,14 @@ test('callback success and failure are HTML and do not expose details', async ()
 });
 
 // An ID token whose time claims fail validation is a sign-in the person has to
-// redo after fixing the device clock. The three clock codes are registered in
-// ERROR_STATUS, so they reach the browser as 401 instead of the 500 reserved
-// for an unknown code, and the JSON API keeps the exact cause instead of
-// flattening it into IAM_INTERNAL.
-test('clock-related ID token failures answer 401 and keep their code', async () => {
+// redo, most often after fixing the device clock. The three clock codes are
+// registered in ERROR_STATUS, so they reach the browser as 401 instead of the
+// 500 reserved for an unknown code, and the JSON API keeps the exact cause
+// instead of flattening it into IAM_INTERNAL. The person is still in the system
+// browser when the callback page arrives, so for these three codes the page
+// carries one fixed next step; it still names no code and no detail, and every
+// other failure keeps the generic page.
+test('clock-related ID token failures answer 401, keep their code and name the first check', async () => {
   for (const code of ['IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE', 'IAM_ID_TOKEN_EXPIRED']) {
     const handler = routes(service({
       handleCallback: async () => { throw Object.assign(new Error('clock'), { code }); },
@@ -334,6 +337,11 @@ test('clock-related ID token failures answer 401 and keep their code', async () 
     assert.equal(page.statusCode, 401, code);
     assert.match(page.text(), /登录失败/);
     assert.doesNotMatch(page.text(), /clock|IAM_ID_TOKEN/u);
+    assert.match(page.text(), /身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大/u, code);
+    assert.match(page.text(), /请先校准系统时间与时区，再回到河洛工作台重新登录；仍失败请联系管理员/u, code);
+    // It is still a failure page: nothing auto-closes it and no script ships.
+    assert.doesNotMatch(page.text(), /<script\b|关闭此页/u);
+    assert.equal(page.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
     const api = routes(service({
       getView: () => view,
       getSession: async () => { throw Object.assign(new Error('clock'), { code }); },
@@ -342,6 +350,13 @@ test('clock-related ID token failures answer 401 and keep their code', async () 
     assert.equal(body.statusCode, 401, code);
     assert.equal(body.json().error.code, code);
   }
+  const other = routes(service({
+    handleCallback: async () => { throw Object.assign(new Error('bad'), { code: 'IAM_STATE_MISMATCH' }); },
+  }));
+  const generic = await call(other, 'GET', '/iam/callback?code=c&state=s');
+  assert.equal(generic.statusCode, 400);
+  assert.match(generic.text(), /回到河洛工作台后重新尝试登录。/u);
+  assert.doesNotMatch(generic.text(), /校准系统时间/u);
 });
 
 test('every closeable page mints its own nonce and keeps the button honest', async () => {

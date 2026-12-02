@@ -201,9 +201,9 @@ getter 与 verifier 绑定具体 credentials、adapter 和作用域。只比方�
 
 Host 为登录尝试生成 state、nonce 和 PKCE S256；授权码只兑换一次。ID Token 校验签名（RS256/PS256/ES256）、issuer、audience/azp、nonce 与有效期等条件，拒绝 `none`/HS*；JWKS 未命中 `kid` 时重新获取一次。
 
-`iat`、`nbf` 晚于本机时钟的容差为 300 秒（`src/service-helpers.mjs` 的 `ID_TOKEN_ISSUED_AT_SKEW_SECONDS`），`exp` 早于本机时钟的宽限保持 60 秒（`ID_TOKEN_CLOCK_SKEW_SECONDS`）。登录回调与刷新换票共用这两个常量，分别对应 `verifyIdToken` 的 `issuedAtSkewSeconds` 与 `skewSeconds`。企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，已为时钟滞后的终端预留该窗口，未做时间同步的终端慢几分钟时登录仍然成立；过期宽限不随之放宽，刷新换票收到已过期超过 60 秒的 ID Token 时不采纳、不提交会话。
+`iat` 晚于本机时钟的容差为 300 秒（`src/service-helpers.mjs` 的 `ID_TOKEN_ISSUED_AT_SKEW_SECONDS`，对应 `verifyIdToken` 的 `issuedAtSkewSeconds`）；`nbf` 晚于本机时钟的容差与 `exp` 的过期宽限保持 60 秒（`ID_TOKEN_CLOCK_SKEW_SECONDS`，对应 `skewSeconds`）。登录回调与刷新换票共用这两个常量。企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，已为时钟滞后的终端预留该窗口，未做时间同步的终端慢几分钟时登录仍然成立；签发方的 `nbf` 若不回拨，滞后超过 60 秒的终端仍以 `IAM_ID_TOKEN_NOT_BEFORE` 拒绝。`nbf` 是签发方的生效时间，不提前接受；过期同样不放宽，`exp` 早于本机时钟满 60 秒即拒绝，刷新换票收到这样的 ID Token 时不采纳、不提交会话。
 
-越出窗口时不写入会话，视图保留 `IAM_ID_TOKEN_ISSUED_AT`、`IAM_ID_TOKEN_NOT_BEFORE` 或 `IAM_ID_TOKEN_EXPIRED` 作为 `error`，三个码均登记在错误契约中（HTTP 401）。令牌缺失或携带着非数值的 `iat`、`nbf`、`exp` 时返回同一组码，因此界面把校准本机时间作为排查的第一步，而不是确定诊断。两个窗口都只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定。
+`iat` 与 `exp` 必须存在且为数值，`nbf` 可省略、存在时必须为数值，否则以同一组码拒绝且不写入会话；视图保留 `IAM_ID_TOKEN_ISSUED_AT`、`IAM_ID_TOKEN_NOT_BEFORE` 或 `IAM_ID_TOKEN_EXPIRED` 作为 `error`，三个码均登记在错误契约中（HTTP 401）。回调页与工作台据此把校准本机时间作为排查的第一步，而不是确定诊断。窗口只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定。
 
 回调写 grant 的锁内 mutator 同步复查本进程 attempt、代际与到期状态，失效时抛错而非把未写入当成功。新 grant 带随机 32 字节 canonical base64url `sessionInstanceId`，刷新保持该标识不变；它只用于记录匹配，不是认证凭据。
 

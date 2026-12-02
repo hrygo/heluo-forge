@@ -126,7 +126,8 @@ test('expiry is exclusive at the clock-skew boundary', () => {
 // refresh path, so acceptance is asserted through the constants and not
 // through a skew the test picks for itself. A device whose clock lags the
 // issuer by a few minutes used to fail every sign-in with IAM_ID_TOKEN_ISSUED_AT
-// although the token was genuine; only that direction is wider than before.
+// although the token was genuine; only an `iat` in the local future is wider
+// than before.
 const TOKEN_SECONDS = 2000000000; // iat, equal to the issuer's signing time
 const issuerTime = (offsetSeconds) => (TOKEN_SECONDS + offsetSeconds) * 1000;
 const serviceWindows = { skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS, issuedAtSkewSeconds: ID_TOKEN_ISSUED_AT_SKEW_SECONDS };
@@ -156,16 +157,28 @@ test('issuedAtSkewSeconds defaults to skewSeconds, so a caller naming one window
   assert.throws(() => verifyIdToken(freshToken(), { ...verifyOptions, now: issuerTime(-120) }), (error) => error.code === 'IAM_ID_TOKEN_ISSUED_AT');
 });
 
-test('nbf is read against the issued-at window', () => {
-  // The enterprise issuer sets nbf 300s before iat to tolerate a slow client.
-  const token = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS - 300, exp: TOKEN_SECONDS + 7200 });
-  assert.equal(verifyIdToken(token, { ...verifyOptions, ...serviceWindows, now: issuerTime(0) }).sub, 'E1001');
-  assert.equal(verifyIdToken(token, { ...verifyOptions, ...serviceWindows, now: issuerTime(120) }).sub, 'E1001');
-  // A nbf just inside the window is accepted; beyond it the token is not valid yet.
-  const soon = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS + 300, exp: TOKEN_SECONDS + 7200 });
-  assert.equal(verifyIdToken(soon, { ...verifyOptions, ...serviceWindows, now: issuerTime(0) }).sub, 'E1001');
-  const notYet = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS + 600, exp: TOKEN_SECONDS + 7200 });
-  assert.throws(() => verifyIdToken(notYet, { ...verifyOptions, ...serviceWindows, now: issuerTime(0) }), (error) => error.code === 'IAM_ID_TOKEN_NOT_BEFORE');
+test('nbf keeps the shared skew: the wider window is for iat only', () => {
+  // The enterprise issuer sets nbf 300 s before iat to tolerate a slow client,
+  // so a device that is a full 300 s behind passes on iat first.
+  const backdated = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS - 300, exp: TOKEN_SECONDS + 7200 });
+  for (const lag of [0, 120, 300]) {
+    assert.equal(verifyIdToken(backdated, { ...verifyOptions, ...serviceWindows, now: issuerTime(-lag) }).sub, 'E1001', `device ${lag}s behind`);
+  }
+  // A token is not accepted before the issuer says it is valid, even on a device
+  // whose clock is right: 60 s ahead is inside the shared skew, 61 s is not.
+  for (const [ahead, accepted] of [[60, true], [61, false], [120, false], [300, false]]) {
+    const token = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS + ahead, exp: TOKEN_SECONDS + 7200 });
+    const verify = () => verifyIdToken(token, { ...verifyOptions, ...serviceWindows, now: issuerTime(0) });
+    if (accepted) assert.equal(verify().sub, 'E1001', `nbf ${ahead}s ahead`);
+    else assert.throws(verify, (error) => error.code === 'IAM_ID_TOKEN_NOT_BEFORE', `nbf ${ahead}s ahead`);
+  }
+  // An issuer that does not back-date nbf therefore still rejects a device that
+  // is more than 60 s behind: the iat window does not reach the validity start.
+  const notBackdated = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS, exp: TOKEN_SECONDS + 7200 });
+  assert.equal(verifyIdToken(notBackdated, { ...verifyOptions, ...serviceWindows, now: issuerTime(-60) }).sub, 'E1001');
+  assert.throws(() => verifyIdToken(notBackdated, { ...verifyOptions, ...serviceWindows, now: issuerTime(-61) }), (error) => error.code === 'IAM_ID_TOKEN_NOT_BEFORE');
+  // nbf itself stays optional.
+  assert.equal(verifyIdToken(freshToken(), { ...verifyOptions, ...serviceWindows, now: issuerTime(0) }).sub, 'E1001');
 });
 
 test('RSA ID token signing keys must have at least 2048 bits', () => {

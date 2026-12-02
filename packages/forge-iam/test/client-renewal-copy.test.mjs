@@ -44,10 +44,11 @@ test('the account card renders the renewal notice it receives', () => {
 });
 
 // An ID token rejected for its time claims is most often a device clock that is
-// off, but a token with a missing or malformed `iat` / `nbf` / `exp` fails with
-// the same codes. The account page renders `errorNotice(view.error)` for a
-// failed session, so the sentence must offer the clock as the first check and
-// say where to turn when it was not the cause, rather than state the diagnosis.
+// off, but a token with a missing `iat` or `exp`, or a malformed `iat` / `nbf` /
+// `exp`, fails with the same codes. The account page renders
+// `errorNotice(view.error)` for a failed session, so the sentence must offer
+// the clock as the first check and say where to turn when it was not the
+// cause, rather than state the diagnosis.
 test('clock-related ID token codes offer the device clock as the first check, not as a verdict', () => {
   const table = /const ERROR_NOTICE = Object\.freeze\(Object\.assign\(Object\.create\(null\), (\{[\s\S]*?\n    \})\)\);/u.exec(clientSource);
   assert.ok(table, 'ERROR_NOTICE must be a literal table');
