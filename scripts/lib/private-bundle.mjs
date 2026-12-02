@@ -27,7 +27,7 @@ import { readBundleEntries } from './bundle-archive.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './bundle-manifest.mjs';
 import { writeBundleTarball } from './bundle-write.mjs';
 import {
-  IAM_CLIENT_BOOTSTRAP_FILE, IAM_CLIENT_BOOTSTRAP_RUNTIME, IAM_CLIENT_BOOTSTRAP_SCHEMA,
+  IAM_CLIENT_BOOTSTRAP_FILE, IAM_CLIENT_BOOTSTRAP_INSTALLER, IAM_CLIENT_BOOTSTRAP_RUNTIME, IAM_CLIENT_BOOTSTRAP_SCHEMA,
   isIamClientBootstrapPath, PRIVATE_METADATA_FILE, PRIVATE_SCHEMA,
 } from './iam-client-bootstrap-artifact.mjs';
 import { declaredPatchPaths, PATCH_FILE_PATTERN, patchPluginRows } from './patch-layer-blocks.mjs';
@@ -98,12 +98,21 @@ export const GITEE_ENV_MAP = Object.freeze({
 /** Secret-bearing names are recognized so the maker can refuse them explicitly. */
 export const SECRET_ENV_KEYS = Object.freeze(['HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_CLIENT_SECRET_FILE']);
 
-const ALL_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
+const IAM_BOOTSTRAP_ENV_MAP = Object.freeze({
+  HELUO_IAM_BOOTSTRAP_ISSUER: 'issuer',
+  HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT: 'tokenEndpoint',
+});
+const ALL_KEYS = new Set([
+  ...Object.keys(IAM_ENV_MAP), ...Object.keys(IAM_BOOTSTRAP_ENV_MAP),
+  ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS,
+]);
 const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_GITEE_TIMEOUT_MS']);
 const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP']);
 const validatedConfigs = new WeakSet();
-// Keep approved endpoint values out of the public Discovery report.
-const discoveryApprovals = new WeakMap();
+// Keep the packager's approval and the live Discovery evidence separate from
+// the serializable configuration snapshot and redacted Discovery report.
+const configuredBootstrapTargets = new WeakMap();
+const verifiedDiscoveryTargets = new WeakMap();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
 // only falls back to ::1 when that family is missing; a pinned literal is used
 // verbatim. `localhost` is not a host the IAM prefix covers, and the bracketed
@@ -224,9 +233,10 @@ export async function verifyDiscovery(iam, { fetchImpl = globalThis.fetch, timeo
   }
   const revocationEndpoint = iam.revocationEndpoint ? 'configured' : (document.revocation_endpoint ? 'discovered' : 'missing');
   const report = Object.freeze({ checked: true, matched: Object.freeze(matched), revocationEndpoint });
-  discoveryApprovals.set(report, {
+  verifiedDiscoveryTargets.set(report, {
     iam,
-    binding: Object.freeze({ issuer, tokenEndpoint: new URL(endpoints.token_endpoint).href }),
+    issuer,
+    tokenEndpoint: endpoints.token_endpoint,
   });
   return report;
 }
@@ -323,18 +333,26 @@ function redirectPathProblem(value) {
 export function buildConfig(entries) {
   const byKey = new Map(entries.map((entry) => [entry.key, entry.value]));
   const allowInsecureHttp = byKey.get('HELUO_IAM_ALLOW_INSECURE_HTTP') === 'true';
-  // The client secret never joins `iam`, so it cannot reach the patch layer: the
-  // Host plugin refuses an inline secret. It is carried beside the configuration
-  // and only the installer writes it into the target credential store.
+  // The client secret stays separate from the IAM patch configuration.
   const secretKeys = entries.filter((entry) => SECRET_ENV_KEYS.includes(entry.key));
   let clientSecret;
   const iam = {};
   const gitee = {};
   const nacos = {};
+  const bootstrapTargets = {};
   const problems = [];
   const put = (target, key, value) => {
     if (value !== undefined && value !== '') target[key] = value;
   };
+  for (const [envKey, field] of Object.entries(IAM_BOOTSTRAP_ENV_MAP)) {
+    const raw = byKey.get(envKey);
+    if (raw === undefined || raw === '') continue;
+    if (typeof raw !== 'string' || raw.trim() !== raw || /[?#]/u.test(raw) || !isHttpUrl(raw, { allowInsecureHttp })) {
+      problems.push(`${envKey} must be an https URL (or http with HELUO_IAM_ALLOW_INSECURE_HTTP=true) without userinfo/query/hash`);
+    } else {
+      bootstrapTargets[field] = raw;
+    }
+  }
   for (const [envKey, field] of Object.entries(IAM_ENV_MAP)) {
     const raw = byKey.get(envKey);
     if (raw === undefined) continue;
@@ -533,6 +551,7 @@ export function buildConfig(entries) {
     ...(clientSecret === undefined ? {} : { secret: { clientSecret } }),
   });
   validatedConfigs.add(config);
+  configuredBootstrapTargets.set(config, Object.freeze(bootstrapTargets));
   return config;
 }
 
@@ -574,22 +593,35 @@ function runtimeIamConfig(iam, binding) {
   return runtime;
 }
 
-/** Resolve the private binding from validated configuration or its own Discovery report. */
-export function resolveIamClientBootstrap(config, { embedClientSecretInPlugin = false, discovery } = {}) {
-  if (embedClientSecretInPlugin !== true) return undefined;
+/** Check input that can be validated before contacting Discovery. */
+export function assertIamClientBootstrapConfig(config) {
   requireValidatedConfig(config);
   if (config.secret === undefined) fail('CLIENT_SECRET_REQUIRED', 'embedding the IAM client secret requires a supplied confidential secret');
+  if (config.iam.discoveryUrl === undefined) return;
+  const targets = configuredBootstrapTargets.get(config);
+  const missing = Object.entries(IAM_BOOTSTRAP_ENV_MAP).filter(([, field]) => targets[field] === undefined).map(([key]) => key);
+  if (missing.length > 0) {
+    fail('BOOTSTRAP_APPROVAL_REQUIRED', `embedding the IAM client secret with Discovery requires independent approval in ${missing.join(' and ')}`);
+  }
+}
+
+/** Resolve the private binding from explicitly approved, verified targets. */
+export function resolveIamClientBootstrap(config, { embedClientSecretInPlugin = false, discovery } = {}) {
+  if (embedClientSecretInPlugin !== true) return undefined;
+  assertIamClientBootstrapConfig(config);
   const { iam } = config;
-  let binding;
-  if (iam.discoveryUrl === undefined) {
-    binding = { issuer: iam.issuer, tokenEndpoint: new URL(iam.tokenEndpoint).href };
-  } else {
-    const approved = discoveryApprovals.get(discovery);
-    if (approved?.iam !== iam) {
+  const approved = iam.discoveryUrl === undefined ? iam : configuredBootstrapTargets.get(config);
+  if (iam.discoveryUrl !== undefined) {
+    const verified = verifiedDiscoveryTargets.get(discovery);
+    if (verified?.iam !== iam) {
       fail('DISCOVERY_REQUIRED', 'embedding the IAM client secret requires a verified Discovery document for this configuration');
     }
-    binding = approved.binding;
+    const mismatched = Object.entries(IAM_BOOTSTRAP_ENV_MAP).filter(([, field]) => approved[field] !== verified[field]).map(([key]) => key);
+    if (mismatched.length > 0) {
+      fail('BOOTSTRAP_APPROVAL_MISMATCH', `verified Discovery targets do not match the independent approval in ${mismatched.join(' and ')}`);
+    }
   }
+  const binding = { issuer: approved.issuer, tokenEndpoint: new URL(approved.tokenEndpoint).href };
   const runtime = validateConfig(runtimeIamConfig(iam, binding));
   const validatedBinding = runtime.value?.clientSecretBootstrap;
   if (runtime.issues || validatedBinding?.issuer !== binding.issuer || validatedBinding?.tokenEndpoint !== binding.tokenEndpoint) {
@@ -963,6 +995,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     ...[...rewrittenLayers].map(([path, text]) => [path, Buffer.from(text, 'utf8')]),
     [PRIVATE_METADATA_FILE, Buffer.from(stableJson(metadata), 'utf8')],
   ]);
+  if (binding !== undefined) {
+    replaced.set(IAM_CLIENT_BOOTSTRAP_INSTALLER, readFileSync(new URL('../install-private-enterprise-tgz.mjs', import.meta.url)));
+  }
   const files = entries.map((entry) => {
     const body = replaced.get(entry.path) ?? entry.content;
     return { path: entry.path, body, mode: Number.parseInt(entry.mode, 8) };
@@ -1143,12 +1178,13 @@ export function makePrivateBundle(input) {
 /** Plan digest binds confirmation to the actual inputs without exposing values. */
 export function planDigest({ publicSha256, version, config, platforms, embedClientSecretInPlugin = false, discovery }) {
   const binding = resolveIamClientBootstrap(config, { embedClientSecretInPlugin, discovery });
+  const approved = binding !== undefined && config.iam.discoveryUrl !== undefined ? configuredBootstrapTargets.get(config) : binding;
   const canonical = JSON.stringify({
     publicSha256,
     version,
     config,
     platforms: [...platforms].sort(),
-    ...(binding === undefined ? {} : { clientSecretBootstrap: binding }),
+    ...(approved === undefined ? {} : { clientSecretBootstrap: approved }),
   });
   return sha256(Buffer.from(canonical, 'utf8'));
 }

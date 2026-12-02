@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { startMockOidc } from '../packages/forge-iam/test/support/mock-oidc.mjs';
 import { buildEmployeePackage } from '../scripts/build-employee-package.mjs';
+import { recordedStoreDirectory } from '../scripts/init-enterprise-plugin.mjs';
+import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { parsePatchLayer } from '../scripts/lib/bundle-rules.mjs';
+import { IAM_CLIENT_BOOTSTRAP_INSTALLER } from '../scripts/lib/iam-client-bootstrap-artifact.mjs';
 import { buildConfig, verifyDiscovery } from '../scripts/lib/private-bundle.mjs';
 import { enterpriseSourceRepo, temp } from './support/employee-package-fixture.mjs';
 
@@ -107,7 +110,10 @@ async function waitForValue(read, label, timeout = 15_000) {
   assert.fail(label);
 }
 
-test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', { skip, timeout: 60_000 }, async (t) => {
+test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', {
+  skip: !['darwin', 'linux'].includes(process.platform) || skip,
+  timeout: 60_000,
+}, async (t) => {
   const work = temp(t, 'forge-employee-web-rehearsal-');
   const tag = 'v0.1.0';
   const root = enterpriseSourceRepo(t, tag);
@@ -119,6 +125,8 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
     const config = buildConfig(Object.entries({
       HELUO_IAM_AUTH_MODE: 'confidential',
       HELUO_IAM_DISCOVERY_URL: `${mock.issuer}/.well-known/openid-configuration`,
+      HELUO_IAM_BOOTSTRAP_ISSUER: mock.issuer,
+      HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT: `${mock.issuer}/token`,
       HELUO_IAM_CLIENT_ID: mock.clientId,
       HELUO_IAM_CLIENT_AUTH_METHOD: method,
       HELUO_IAM_CLIENT_SECRET_REF: 'fixture-web',
@@ -131,18 +139,26 @@ test('unified enterprise TGZ signs in and renews by itself in an empty DSH web p
       embedClientSecretInPlugin: true, discovery: await verifyDiscovery(config.iam),
     });
     const tarball = join(result.output, result.packages.find((entry) => entry.role === 'enterprise').file);
-    const dshHome = join(work, 'dsh');
-    const home = join(work, 'home');
+    const home = join(work, 'private-home');
     mkdirSync(home, { mode: 0o700 });
+    const privateTarball = join(home, 'enterprise.tgz');
+    copyFileSync(tarball, privateTarball);
+    const installer = readBundleEntries(tarball, { withContent: true }).find(entry => entry.path === IAM_CLIENT_BOOTSTRAP_INSTALLER);
+    const dshHome = join(home, 'dsh');
     const env = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP'].flatMap((key) =>
       process.env[key] === undefined ? [] : [[key, process.env[key]]]));
     Object.assign(env, { HOME: home, USERPROFILE: home, DSH_HOME: dshHome, DSH_TELEMETRY_MODE: 'DISABLED', CI: 'true',
-      XDG_CACHE_HOME: join(work, 'cache'), XDG_DATA_HOME: join(work, 'data'), XDG_CONFIG_HOME: join(work, 'config'),
-      npm_config_cache: join(work, 'npm-cache'), npm_config_offline: 'true', npm_config_registry: 'http://127.0.0.1:9/' });
+      XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_CONFIG_HOME: join(home, 'config'),
+      PNPM_CONFIG_STORE_DIR: join(home, 'pnpm-store'), PNPM_CONFIG_CACHE_DIR: join(home, 'pnpm-cache'),
+      PNPM_CONFIG_VIRTUAL_STORE_TYPE: 'project', TMPDIR: join(home, 'tmp') });
     const options = { cwd: work, env };
-    const run = (args) => execFileSync(dsh, args, { ...options, timeout: 20_000, stdio: 'pipe' });
-    run(['--profile', 'web', '--dump-config']);
-    run(['plugin', '--profile', 'web', 'add', tarball]);
+    assert.ok(installer, 'the single TGZ must carry its guarded install entry');
+    execFileSync(process.execPath, ['--input-type=module', '-', 'install', home, privateTarball], {
+      ...options, input: installer.content, timeout: 30_000, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const profile = join(dshHome, 'profiles', 'web');
+    const store = recordedStoreDirectory(profile);
+    assert.ok(store?.startsWith(`${realpathSync(join(home, 'pnpm-store'))}${sep}`), 'pnpm used the protected content store');
 
     const reservation = createServer().listen(0, '127.0.0.1');
     await once(reservation, 'listening');

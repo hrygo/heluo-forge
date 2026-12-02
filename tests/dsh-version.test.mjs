@@ -353,6 +353,7 @@ function corpusFiles(options) {
   );
   // 交付包默认宿主版本：check 会断言它等于基线，语料默认给一致的文件（含桌面壳台账）。
   writeFileSync(join(root, 'scripts/init-enterprise-plugin.mjs'), `export const DEFAULT_HOST_VERSION = '${baseline}';\n`);
+  writeFileSync(join(root, 'scripts/install-private-enterprise-tgz.mjs'), `export const DEFAULT_HOST_VERSION = '${baseline}';\n`);
   mkdirSync(join(root, 'services/forge-desktop'), { recursive: true });
   writeFileSync(
     join(root, 'services/forge-desktop/runtime-lock.json'),
@@ -385,7 +386,7 @@ test('CLI check：发行默认宿主版本必须等于基线，漂移或声明�
   withCorpus({}, (root) => {
     const result = runCli(root, ['check']);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /发行默认宿主 2 处已对齐/);
+    assert.match(result.stdout, /发行默认宿主 3 处已对齐/);
   });
   withCorpus(
     {

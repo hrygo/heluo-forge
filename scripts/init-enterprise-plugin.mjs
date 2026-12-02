@@ -546,6 +546,9 @@ export function readPrivateRelease(directory) {
     throw new InitError('SIDECAR_INVALID', 'init: sidecar 缺少企业包版本', '重新取得完整私版交付目录。');
   }
   const config = metadata?.config;
+  if (config?.clientSecretBootstrap === true) {
+    throw new InitError('PROTECTED_INSTALL_REQUIRED', 'init: 此 TGZ 需要受限单包安装入口', '按交付说明从 TGZ 读取 heluo-install.mjs 进行权限预检与安装。');
+  }
   const kinds = config?.embeddedSecrets;
   const validKinds = kinds === undefined || (Array.isArray(kinds)
     && (kinds.length === 0 || (kinds.length === 1 && kinds[0] === 'nacos.password')));

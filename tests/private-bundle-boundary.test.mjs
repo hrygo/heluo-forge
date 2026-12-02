@@ -442,30 +442,64 @@ test('the Discovery maker requires the original verified snapshot and a confirme
   writeFileSync(publicPath, bytes);
   const issuer = 'https://verified.corp.example';
   const tokenEndpoint = 'https://verified.corp.example/token';
-  const config = buildConfig(parseEnvConfig([
+  const inputLines = [
     ...ENV.filter(line => !line.startsWith('HELUO_IAM_ISSUER=')),
     'HELUO_IAM_DISCOVERY_URL=https://iam.corp.example/.well-known/openid-configuration',
     'HELUO_IAM_AUTH_MODE=confidential',
     'HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_post',
     'HELUO_IAM_CLIENT_SECRET_REF=enterprise-oidc',
     'HELUO_IAM_CLIENT_SECRET=synthetic-discovery-secret',
-  ].filter(line => !line.startsWith('HELUO_IAM_TOKEN_ENDPOINT=')).join('\n'), { allowSecret: true }));
+  ].filter(line => !line.startsWith('HELUO_IAM_TOKEN_ENDPOINT='));
+  const approval = {
+    HELUO_IAM_BOOTSTRAP_ISSUER: issuer,
+    HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT: tokenEndpoint,
+  };
+  const configWithApproval = (keys = {}) => buildConfig(parseEnvConfig([
+    ...inputLines,
+    ...Object.entries(keys).map(([key, value]) => `${key}=${value}`),
+  ].join('\n'), { allowSecret: true }));
+  const config = configWithApproval();
   const input = {
     publicPath, config, version: '0.2.0', output: join(root, 'private'), embedClientSecretInPlugin: true,
     expectedSha256: createHash('sha256').update(bytes).digest('hex'),
   };
-  const discovery = await verifyDiscovery(config.iam, {
+  const verified = (snapshot) => verifyDiscovery(snapshot.iam, {
     fetchImpl: async () => Response.json({
       issuer,
-      authorization_endpoint: config.iam.authorizationEndpoint,
+      authorization_endpoint: snapshot.iam.authorizationEndpoint,
       token_endpoint: tokenEndpoint,
-      jwks_uri: config.iam.jwksUri,
+      jwks_uri: snapshot.iam.jwksUri,
     }),
   });
-  expectCode(() => makePrivateBundle(input), 'DISCOVERY_REQUIRED');
-  expectCode(() => makePrivateBundle({ ...input, discovery: { ...discovery } }), 'DISCOVERY_REQUIRED');
+  const expectApprovalFailure = (snapshot, discovery, code, field, redactedValues) => {
+    assert.throws(() => makePrivateBundle({ ...input, config: snapshot, discovery }), error => {
+      assert.equal(error.code, code);
+      assert.ok(error.message.includes(field));
+      for (const value of redactedValues) assert.equal(error.message.includes(value), false);
+      return true;
+    });
+    assert.equal(existsSync(input.output), false);
+  };
+  expectApprovalFailure(config, await verified(config), 'BOOTSTRAP_APPROVAL_REQUIRED', 'HELUO_IAM_BOOTSTRAP_ISSUER', [issuer, tokenEndpoint]);
+  for (const key of Object.keys(approval)) {
+    const partial = configWithApproval(Object.fromEntries(Object.entries(approval).filter(([name]) => name !== key)));
+    expectApprovalFailure(partial, await verified(partial), 'BOOTSTRAP_APPROVAL_REQUIRED', key, [issuer, tokenEndpoint]);
+  }
+  for (const [key, value] of [
+    ['HELUO_IAM_BOOTSTRAP_ISSUER', `${issuer}/other-issuer`],
+    ['HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT', `${tokenEndpoint}-other`],
+    ['HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT', 'https://VERIFIED.corp.example:443/token'],
+  ]) {
+    const mismatch = configWithApproval({ ...approval, [key]: value });
+    expectApprovalFailure(mismatch, await verified(mismatch), 'BOOTSTRAP_APPROVAL_MISMATCH', key, [issuer, tokenEndpoint, value]);
+  }
+  const approvedConfig = configWithApproval(approval);
+  const discovery = await verified(approvedConfig);
+  const approvedInput = { ...input, config: approvedConfig };
+  expectCode(() => makePrivateBundle(approvedInput), 'DISCOVERY_REQUIRED');
+  expectCode(() => makePrivateBundle({ ...approvedInput, discovery: { ...discovery } }), 'DISCOVERY_REQUIRED');
   expectCode(() => makePrivateBundle({
-    ...input,
+    ...approvedInput,
     discovery,
     verifyImpl: (path, options) => {
       const verdict = verifyBundle(path, options);
@@ -473,10 +507,14 @@ test('the Discovery maker requires the original verified snapshot and a confirme
     },
   }), 'ARTIFACT_VERIFY_FAILED');
   assert.equal(existsSync(input.output), false);
-  const result = makePrivateBundle({ ...input, discovery });
+  const result = makePrivateBundle({ ...approvedInput, discovery });
   const seed = JSON.parse(readBundleEntries(result.tarball, { withContent: true }).find(entry => entry.path === BOOTSTRAP_FILE).content);
   assert.equal(seed.issuer, issuer);
   assert.equal(seed.tokenEndpoint, tokenEndpoint);
+  for (const summary of [JSON.stringify(approvedConfig), JSON.stringify(discovery), JSON.stringify(result), readFileSync(result.release, 'utf8')]) {
+    assert.equal(summary.includes(issuer), false);
+    assert.equal(summary.includes(tokenEndpoint), false);
+  }
 });
 
 test('a neutral input cannot supply a reserved bootstrap file at any path', (t) => {
@@ -516,7 +554,7 @@ test('standalone verification requires the bootstrap resource, runtime and match
   });
   const verdict = ({
     name = ENTRY, path = BOOTSTRAP_FILE, mode = 0o600, metadata = true, body = bootstrap,
-    rawBody = JSON.stringify(body), runtime = true, patchText = patch, declared = `./${patchPath}`, extraPatch,
+    rawBody = JSON.stringify(body), runtime = true, installer = true, patchText = patch, declared = `./${patchPath}`, extraPatch,
   } = {}) => {
     const bytes = writeBundleTarball([
       { path: 'package.json', body: JSON.stringify({ name, version: '0.2.0', dsh: { bundle: { patch: declared } } }) },
@@ -525,6 +563,7 @@ test('standalone verification requires the bootstrap resource, runtime and match
       ...(extraPatch === undefined ? [] : [{ path: 'cordis.patch.overlay.yml', body: extraPatch }]),
       ...(path === null ? [] : [{ path, mode, body: rawBody }]),
       ...(runtime ? [{ path: BOOTSTRAP_RUNTIME, body: 'export const fixture = true;\n' }] : []),
+      ...(installer ? [{ path: 'heluo-install.mjs', body: 'export const fixture = true;\n' }] : []),
     ]);
     writeFileSync(tarball, bytes);
     return verifyBundle(tarball);
@@ -543,6 +582,7 @@ test('standalone verification requires the bootstrap resource, runtime and match
     [{ body: { ...bootstrap, extra: 'literal' } }, /format/u],
     [{ body: { ...bootstrap, value: '' } }, /format/u],
     [{ runtime: false }, /runtime/u],
+    [{ installer: false }, /installer/u],
     [{ patchText: null }, /IAM patch/u],
     [{ declared: './cordis.patch.overlay.yml' }, /IAM patch/u],
     [{ patchText: patch.replace(/        clientSecretBootstrap:[\s\S]*/u, '') }, /IAM patch/u],

@@ -46,12 +46,13 @@ export function readIamSession(records, recordPrefix, selectBinding) {
 export function createIamClientSecretSource(records, { recordPrefix }) {
   const snapshots = new WeakMap();
   return Object.freeze({
+    // Only an explicit first-sign-in opt-in can initialize a missing record.
     async read(scope, { allowBootstrap = false } = {}) {
       if (!validBinding(scope)) return undefined;
       const key = recordKey(recordPrefix, scope.ref);
       let pinned = await records.pin(key);
       if (!pinned && allowBootstrap === true) {
-        const value = readPackagedIamClientSecret(scope);
+        const value = await readPackagedIamClientSecret(scope);
         if (value === undefined) return undefined;
         await storeIamClientSecret(records, { recordPrefix }, scope, value, { onlyIfMissing: true });
         pinned = await records.pin(key);
@@ -88,7 +89,7 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
   await records.modify(key, (tx) => {
     const raw = tx.get();
     // An administrator or another Host may have populated this record since
-    // the initial read; the packaged value never replaces an existing record.
+    // the initial read. Keep it intact and let the caller's next pin check its binding.
     if (onlyIfMissing && raw !== undefined) return;
     const record = raw === undefined ? undefined : decodeRecord(raw);
     if ((replacing || record !== undefined)

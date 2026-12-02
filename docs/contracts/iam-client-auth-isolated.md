@@ -76,11 +76,11 @@ verifyClientSecretSource?: (
 
 在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 将共享客户端密钥写入企业私版 TGZ 的 `node_modules/@heluo/forge-credentials-keychain/src/iam-client-bootstrap.json`（相对包根）。该资源采用 `heluo-iam-client-bootstrap/2`，归档权限标记为 `0600`，私版元数据声明 `config.clientSecretBootstrap: true`，IAM 补丁写入非秘密的 `clientSecretBootstrap` 绑定。公开源码仓草稿工作流默认生成的独立 TGZ 和员工 ZIP 内的同一 TGZ 均无此资源。
 
-Discovery 模式在成功预检后将所确认的 issuer、有效 token 端点和 Discovery URL 固定在制品中。显式端点模式从配置直接取得 issuer 与 token 端点。Host 在交互登录准备时校验运行时绑定，后续解析元数据时继续校验，任何失配均拒绝导入或向不匹配的端点发送请求。
+Discovery 模式的制包配置通过 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT` 提供独立批准的原值。文档的 `issuer` 和 `token_endpoint` 均须与批准值逐字相同，才能固定 issuer、规范化的有效 token 端点和 Discovery URL。显式端点模式从配置直接取得 issuer 与 token 端点。Host 在交互登录准备和后续解析元数据时校验运行时绑定。配置使用 Discovery 时，显式 token 端点和 Discovery 文档中的 token 端点均受已批准绑定约束。任何失配均拒绝导入或向不匹配的端点发送请求。
 
 首次登录确认可信 issuer 和有效 token 端点后，Host 通过专用端口核对 issuer、Discovery 地址（如配置）、有效 token 端点、clientId、认证方法和 ref，仅为缺失的 `iam-client-secret/<ref>` 记录原子导入密钥。已有记录原样保留，包括已轮换的记录和绑定冲突的记录。绑定冲突维持 `IAM_CLIENT_AUTH_UNVERIFIED`。未启用随包初始化的制品仍可使用已受信的预置记录。资源格式或读取异常时拒绝并隐藏原始错误和密钥。授权码换票和刷新均通过原受信来源读取加密 SQLite 记录。员工 ZIP 的独立密钥附件仍由安装器预置，管理员轮换使用专用运维入口。
 
-持有带密钥的 TGZ 即可提取密钥，交付限企业核准的内部渠道。DSH 解包可能将该资源写为 `0644`，安装 profile 和依赖缓存必须均位于仅获授权用户可访问的文件系统边界。目标平台对其他账户的实际隔离须实机验证。
+持有带密钥的 TGZ 即可提取密钥，交付限企业核准的内部渠道。单包的 `heluo-install.mjs` 在解包前核验受限目录，并将 Web profile、包管理器存储、缓存和临时文件限制在其中。DSH 解包可能将资源写为 `0644`，各目标平台须验证其他账户无法越过目录边界。未通过验收的终端使用管理员预置。
 
 ## 3. HTTP 认证
 

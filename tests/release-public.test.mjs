@@ -145,6 +145,7 @@ const TOOL_TREE_FILES = [
   'scripts/build-enterprise-bundle.mjs',
   'scripts/build-public-release.mjs',
   'scripts/init-enterprise-plugin.mjs',
+  'scripts/install-private-enterprise-tgz.mjs',
   'scripts/lib/private-bundle.mjs',
   'scripts/make-private-bundle.mjs',
   'scripts/release-delivery.mjs',

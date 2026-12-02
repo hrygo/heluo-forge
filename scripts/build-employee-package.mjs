@@ -60,6 +60,7 @@ import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
+  assertIamClientBootstrapConfig,
   buildConfig,
   parseEnvConfig,
   planDigest,
@@ -454,7 +455,7 @@ async function main() {
   const config = resolveEmployeeConfig({ configPath: options.config, env });
   let discovery;
   if (options.embedClientSecretInPlugin) {
-    if (config.secret === undefined) fail('CLIENT_SECRET_REQUIRED', 'embedding the IAM client secret requires a supplied confidential secret');
+    assertIamClientBootstrapConfig(config);
     discovery = await verifyDiscovery(config.iam);
   }
   const result = buildEmployeePackage({

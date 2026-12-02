@@ -232,6 +232,11 @@ export const RELEASE_DEFAULT_HOSTS = [
     pattern: /export const DEFAULT_HOST_VERSION = '([^']+)'/,
   },
   {
+    file: 'scripts/install-private-enterprise-tgz.mjs',
+    label: '含密钥单包宿主版本',
+    pattern: /export const DEFAULT_HOST_VERSION = '([^']+)'/,
+  },
+  {
     file: 'services/forge-desktop/runtime-lock.json',
     label: '桌面壳运行时台账版本',
     pattern: /"version": "([^"]+)"/,

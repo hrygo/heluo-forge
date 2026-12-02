@@ -8,6 +8,7 @@ const BOOTSTRAP_BASENAME = 'iam-client-bootstrap.json';
 const KEYCHAIN_SRC = 'node_modules/@heluo/forge-credentials-keychain/src';
 export const IAM_CLIENT_BOOTSTRAP_FILE = `${KEYCHAIN_SRC}/${BOOTSTRAP_BASENAME}`;
 export const IAM_CLIENT_BOOTSTRAP_RUNTIME = `${KEYCHAIN_SRC}/iam-client-bootstrap.mjs`;
+export const IAM_CLIENT_BOOTSTRAP_INSTALLER = 'heluo-install.mjs';
 
 export function isIamClientBootstrapPath(path) {
   return path.split('/').at(-1).toLowerCase() === BOOTSTRAP_BASENAME;
@@ -139,5 +140,6 @@ export function inspectIamClientBootstrap(files, root) {
     }
   }
   if (!files.get(IAM_CLIENT_BOOTSTRAP_RUNTIME)?.content.length) problems.push(`${label}: missing bootstrap runtime`);
+  if (!files.get(IAM_CLIENT_BOOTSTRAP_INSTALLER)?.content.length) problems.push(`${label}: missing protected installer`);
   return problems;
 }

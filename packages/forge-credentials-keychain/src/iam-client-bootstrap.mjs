@@ -1,14 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 
 const location = new URL('./iam-client-bootstrap.json', import.meta.url);
 const invalidBootstrap = () => Object.assign(new Error('packaged IAM client secret is invalid or unreadable'), {
   code: 'IAM_CLIENT_SECRET_CONFIG_INVALID',
 });
 
-export function readPackagedIamClientSecret(scope) {
+export async function readPackagedIamClientSecret(scope) {
   let text;
   try {
-    text = readFileSync(location, 'utf8');
+    text = await readFile(location, 'utf8');
   } catch (error) {
     if (error?.code === 'ENOENT') return undefined;
     throw invalidBootstrap();

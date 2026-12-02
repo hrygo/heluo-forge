@@ -2022,6 +2022,13 @@ test('runInit --profile uat 从 web 模板创建自定义 profile 后安装并�
   assert.doesNotMatch(outcome.lines.join('\n'), /终端运行 dsh web（/, '自定义 profile 不能提示 dsh web');
 });
 
+test('the ZIP initializer refuses a marked credential TGZ before loading provisioning files', t => {
+  const { dir } = writeRelease(tempRoot(t), { mutate(meta) {
+    meta.config = { keys: [], secretEmbedded: true, clientSecretEmbedded: true, clientSecretBootstrap: true };
+  } });
+  assert.throws(() => readPrivateRelease(dir), { code: 'PROTECTED_INSTALL_REQUIRED' });
+});
+
 test('readPrivateRelease distinguishes Nacos and IAM declarations and retains legacy IAM binding', t => {
   const keys = ['nacos.serverUrl', 'nacos.namespaceId', 'nacos.username', 'nacos.password'];
   for (const withNacos of [false, true]) {

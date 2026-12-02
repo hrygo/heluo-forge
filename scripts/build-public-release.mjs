@@ -127,6 +127,7 @@ const RELEASE_TOOL_FILES = Object.freeze([
   'scripts/build-public-release.mjs',
   'scripts/make-private-bundle.mjs',
   'scripts/init-enterprise-plugin.mjs',
+  'scripts/install-private-enterprise-tgz.mjs',
   'scripts/release-delivery.mjs',
   NACOS_RUNTIME_FILE,
   NACOS_PACKAGING_GUIDE,

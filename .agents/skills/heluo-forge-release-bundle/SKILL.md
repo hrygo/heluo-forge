@@ -30,7 +30,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 - 制作器核对工具链与公版中的 IAM 配置校验模块；不一致时使用该公版配套的工具链，不能跳过检查。
 - 禁止全局文本替换；只允许工具声明的配置注入位置。
 - 公开源码仓工作流保留员工 ZIP 的安装器附件（`iam-client-secret.txt`），入库成功后安装器删除附件。两段式的 `release-delivery --embed-client-secret` 只添加 ZIP 附件。未启用时密钥输入键会报 `BUNDLE_SECRET_EMBED_UNSUPPORTED`。
-- 含密钥 TGZ 只在企业受控制包中显式生成。Discovery 模式须成功预检并固定 issuer 和有效 token 端点。取得制品可提取密钥，含密钥 TGZ 禁止上传到公开源码仓草稿 Release，只能交付给企业已授权的内部接收人。安装 profile 和依赖缓存均须位于仅获授权用户可访问的文件系统边界。已导入的记录通过管理员入口轮换，新交付需使用当前有效密钥重新制包。
+- 含密钥 TGZ 只在企业受控制包中显式生成。Discovery 结果的 issuer 和 token 端点须与制包配置中的独立批准值匹配。取得制品可提取密钥，含密钥 TGZ 禁止上传到公开源码仓草稿 Release，只能交付给企业已授权的内部接收人。安装使用单包内的权限预检入口，将 Web profile 和依赖缓存限制在当前用户独占的目录内。已导入的记录通过管理员入口轮换，新交付需使用当前有效密钥重新制包。
 - 输出目录必须在仓库外；缺字段、摘要不符、目录已存在或用户取消时安全失败，不覆盖、不留半成品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
@@ -129,7 +129,9 @@ node scripts/release-delivery.mjs --public <tgz> --public-sha256 <hex> \
 - `INSTALL.md` — 安装前、安装、安装后、回滚；
 - `SHA256SUMS` — 整包校验和。
 
-员工安装 Node.js LTS 并运行对应启动器：缺官方 DSH 时启动器用 npm 自动安装并创建 web profile，再安装插件。装好后在终端运行 `dsh web` 打开本机地址确认（默认安装写入 web profile）；Desktop 是独立 profile，不能代替这一步。河洛 Forge 企业版桌面应用同样使用独立 profile（`heluo-desktop`），由应用首启自行安装企业插件，也不代替这一步；两者与 web profile 各自安装、各自升级。官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理：Desktop 用户需在应用完全退出后于应用内插件设置中安装同一份 tgz，`--profile desktop --dump-config` 可能被拒绝；启动器在只有 Desktop profile 时明确拒绝，显式指定 desktop 时也会先探测核验能力、不支持就在写入前停止。单独安装企业核准交付的含密钥 TGZ 时，首次登录核对固定 issuer 和有效 token 端点，仅导入缺失的密钥记录。单独安装无内嵌密钥的 TGZ 时使用既有预置记录，缺失和轮换按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)处理。员工完成本人登录并首次录入个人网关 Key。
+员工安装 Node.js LTS 并运行对应启动器：缺官方 DSH 时启动器用 npm 自动安装并创建 web profile，再安装插件。装好后在终端运行 `dsh web` 打开本机地址确认（默认安装写入 web profile）；Desktop 是独立 profile，不能代替这一步。河洛 Forge 企业版桌面应用同样使用独立 profile（`heluo-desktop`），由应用首启自行安装企业插件，也不代替这一步；两者与 web profile 各自安装、各自升级。官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理：Desktop 用户需在应用完全退出后于应用内插件设置中安装无内嵌密钥的 TGZ，`--profile desktop --dump-config` 可能被拒绝；启动器在只有 Desktop profile 时明确拒绝，显式指定 desktop 时也会先探测核验能力、不支持就在写入前停止。
+
+企业核准交付的含密钥 TGZ 在已验收的 macOS 或 Linux 终端使用单包内的受限安装入口，步骤见 [SOP §10](references/sop.md#10-企业受控制包与单包交付)。首次登录核对固定 issuer 和有效 token 端点，仅导入缺失的密钥记录。单独安装无内嵌密钥的 TGZ 时使用既有预置记录，缺失和轮换按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)处理。员工完成本人登录并首次录入个人网关 Key。
 
 ## 失败处理
 

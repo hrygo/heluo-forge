@@ -449,6 +449,20 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 `;
 
 /** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
+const PROTECTED_TGZ_GUIDE = `# 企业受限单包安装
+
+在企业已验收的 macOS 或 Linux 终端上使用锁定版本的 DSH。将 TGZ 放入当前用户独占的 \`0700\` 目录，并核对企业独立提供的 SHA-256。令 \`private_home\` 指向该目录，令 \`archive\` 指向其中的 TGZ。
+
+\`\`\`sh
+tar -xOf "$archive" package/heluo-install.mjs | node --input-type=module - install "$private_home" "$archive"
+tar -xOf "$archive" package/heluo-install.mjs | node --input-type=module - web "$private_home"
+\`\`\`
+
+入口在 DSH 解包前核验权限，在受限目录中创建独立 Web profile、存储和缓存。启动后完成本人 IAM 登录和个人网关 Key 设置。交付 ZIP、TGZ、profile 和缓存都按企业凭据保管。
+
+未经隔离验收的终端使用无内嵌密钥的 TGZ 和管理员预置流程。
+`;
+
 const EMBEDDED_SECRET_NOTE = `
 
 ## 关于本包内嵌的 IAM 客户端密钥
@@ -647,12 +661,13 @@ export function buildDelivery(input) {
       chmodSync(path, 0o755);
     }
     const branding = writeBrandingAssets(content, toolRoot, input.version);
-    const guide = clientSecretFile === null
-      ? EMPLOYEE_GUIDE
-      : `${EMPLOYEE_GUIDE
-        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}${clientSecretBootstrap
-        ? '\n单独安装企业插件 TGZ 时，插件在首次 IAM 凭据请求时可使用包内密钥。TGZ、员工 ZIP 及已安装插件目录均按企业凭据保管。删除安装器使用的独立文件后，TGZ 仍含密钥。\n'
-        : ''}`;
+    let guide = EMPLOYEE_GUIDE;
+    if (clientSecretBootstrap) {
+      guide = PROTECTED_TGZ_GUIDE;
+    } else if (clientSecretFile !== null) {
+      guide = `${EMPLOYEE_GUIDE
+        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+    }
     writeFileSync(join(content, 'INSTALL.md'), guide);
 
     const files = [];

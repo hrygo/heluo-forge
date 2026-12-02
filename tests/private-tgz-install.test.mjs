@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { DEFAULT_HOST_VERSION, runPrivateEnterpriseTgz } from '../scripts/install-private-enterprise-tgz.mjs';
+import { temp } from './support/employee-package-fixture.mjs';
+
+const skip = !['darwin', 'linux'].includes(process.platform);
+
+test('an accessible home or redirected package store stops before invoking DSH', { skip }, (t) => {
+  const home = temp(t, 'forge-tgz-guard-');
+  const outside = temp(t, 'forge-tgz-outside-');
+  const archive = join(home, 'example.tgz');
+  writeFileSync(archive, 'fixture');
+  const options = { run: () => assert.fail('DSH was called before the permission check') };
+  chmodSync(home, 0o755);
+  assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /0700/u);
+  assert.equal(existsSync(join(home, 'dsh')), false);
+  chmodSync(home, 0o700);
+  symlinkSync(outside, join(home, 'pnpm-store'), 'dir');
+  assert.throws(() => runPrivateEnterpriseTgz(['install', home, archive], options), /受限目录内/u);
+});
+
+test('guarded install and Web startup select the same private home and package-manager paths', { skip }, (t) => {
+  const home = realpathSync(temp(t, 'forge-tgz-guard-'));
+  const archive = join(home, 'example.tgz');
+  writeFileSync(archive, 'fixture');
+  const commands = [];
+  const env = { PATH: process.env.PATH, HOME: '/another-home', DSH_HOME: '/another-profile',
+    PNPM_CONFIG_STORE_DIR: '/another-store', npm_config_cache: '/another-cache' };
+  const run = (command, args, options) => {
+    assert.equal(command, 'dsh');
+    assert.equal(options.cwd, home);
+    assert.equal(options.env.HOME, home);
+    assert.equal(options.env.DSH_HOME, join(home, 'dsh'));
+    assert.equal(options.env.PNPM_CONFIG_STORE_DIR, join(home, 'pnpm-store'));
+    assert.equal(options.env.PNPM_CONFIG_CACHE_DIR, join(home, 'pnpm-cache'));
+    assert.equal(options.env.PNPM_CONFIG_VIRTUAL_STORE_TYPE, 'project');
+    assert.equal(options.env.TMPDIR, join(home, 'tmp'));
+    assert.equal(options.env.npm_config_cache, undefined);
+    assert.equal(process.umask(), 0o077);
+    commands.push(args);
+    return { status: 0, stdout: `${DEFAULT_HOST_VERSION}\n` };
+  };
+  runPrivateEnterpriseTgz(['install', home, archive], { env, run });
+  runPrivateEnterpriseTgz(['web', home], { env, run });
+  assert.deepEqual(commands, [
+    ['--version'], ['--profile', 'web', '--dump-config'],
+    ['plugin', '--profile', 'web', 'add', archive], ['--version'], ['--profile', 'web', 'web'],
+  ]);
+});

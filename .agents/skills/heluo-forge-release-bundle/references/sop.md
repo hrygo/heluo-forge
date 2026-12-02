@@ -141,5 +141,13 @@ GitHub 草稿 Release 按来源仓库的权限提供下载。企业私版交付�
 
 1. 在企业受控制包环境中准备与交付版本匹配的干净检出、受限配置及企业批准的密钥输入。使用企业核准的接收人名单与内部下载渠道。输出目录须在仓库外并限制访问。
 2. 为此 tag 选用尚未交付的 `corp` 构建号。从仓库根目录执行 `node scripts/build-employee-package.mjs --tag "$release_tag" --corp "$corp_build" --output "$restricted_output" --config "$protected_config" --embed-client-secret-in-plugin`。为构建提供许可证配置 `HELUO_PUBLIC_LICENSE` 或 `--license`。密钥原值通过受限配置提供。
-3. Discovery 模式须在制包时连通 IAM，确认并固定文档给出的 issuer 与有效 token 端点。显式端点模式按配置固定 issuer 与 token 端点。核对制品清单、摘要和 `config.clientSecretBootstrap: true`。确认生成的含密钥 TGZ 仅流转到企业核准的内部渠道。
-4. 安装前在目标终端用合成密钥走实际安装路径，核验 profile 和包管理器缓存均位于仅获授权用户可访问的文件系统边界。在 POSIX 系统可使用当前用户拥有的 `0700` 父目录，在 Windows 核验实际目录 ACL。归档资源模式为 `0600`，DSH 解包可能写成 `0644`。用第二个低权限账户确认无法读取安装资源或包含制品内容的缓存。隔离未通过的平台使用无内嵌密钥的 TGZ，按 [§5.1](#51-终端管理员预置与轮换)预置。安装后核验首次登录、首次计划续期与个人网关 Key。
+3. Discovery 模式在受限配置文件中填写经独立渠道批准的 `HELUO_IAM_BOOTSTRAP_ISSUER` 和 `HELUO_IAM_BOOTSTRAP_TOKEN_ENDPOINT`。制包须连通 IAM，Discovery 文档的 `issuer` 和 `token_endpoint` 均须与批准原值逐字相同。显式端点模式按配置固定 issuer 与 token 端点。核对制品清单、摘要和 `config.clientSecretBootstrap: true`，含密钥 TGZ 仅流转到企业核准的内部渠道。
+4. 在企业已验收的 macOS 或 Linux 终端，使用锁定版本的 DSH 和单包内的 `heluo-install.mjs`。将 TGZ 放入当前用户独占的专用 `0700` 目录，核对企业独立提供的 SHA-256。令 `private_home` 指向该目录，`archive` 指向其中的 TGZ。从同一文件读取入口执行安装和启动。
+
+   ```sh
+   tar -xOf "$archive" package/heluo-install.mjs | node --input-type=module - install "$private_home" "$archive"
+   tar -xOf "$archive" package/heluo-install.mjs | node --input-type=module - web "$private_home"
+   ```
+
+   安装入口在解包前检查目录归属、权限和目标路径。Web profile、包管理器存储、缓存和临时目录均在专用目录内，安装和启动沿用同一组路径。
+5. 目标平台验收使用合成密钥实际安装，并让第二个低权限账户验证无法读取 TGZ、安装资源和缓存。DSH 解包可能把归档内的 `0600` 资源写成 `0644`，保护依赖受限目录。隔离未通过或尚未支持该入口的终端使用无内嵌密钥的 TGZ，按 [§5.1](#51-终端管理员预置与轮换)预置。安装后核验首次登录、首次计划续期与个人网关 Key。
