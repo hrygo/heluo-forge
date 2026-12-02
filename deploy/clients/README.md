@@ -75,12 +75,12 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 只监听 80。替换 `server_name` 与 `root` 两处占位后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`。
 
 1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
-2. 在独立的新目录解压并校验，不要直接往正在服务的站点根目录覆盖：`mkdir -p /srv/heluo-releases/<tag> && unzip heluo-forge-site-<tag>.zip -d /srv/heluo-releases/<tag>`，再进入该目录执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn /srv/heluo-releases/<tag> /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
+2. 每次部署（含同一 tag 以更高 `-corp.N` 重建）都新建独立目录解压并校验，不复用也不覆盖正在服务的目录：`RELEASE_DIR=$(mktemp -d /srv/heluo-releases/<tag>-XXXXXX) && chmod 0755 "$RELEASE_DIR" && unzip heluo-forge-site-<tag>.zip -d "$RELEASE_DIR"`，再进入 `"$RELEASE_DIR"` 执行 `sha256sum -c SHA256SUMS`，全部通过后再原子切换站点根目录软链：`ln -sfn "$RELEASE_DIR" /srv/heluo-download`（包内文件为 0644、目录为 0755；上级目录需让 nginx 工作进程可进入，示例配置未启用 `disable_symlinks`，支持站点根目录为软链）。
 3. 验证：浏览器打开 `http://<域名>/`；`curl -I http://<域名>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时发现新版本。
 
-发布新版本重复以上步骤：新版本解压到独立的 `/srv/heluo-releases/<新tag>` 并完成 `sha256sum -c SHA256SUMS` 后再切换软链，避免解压或校验未完成时向客户端暴露半成品。
+发布新版本（或同 tag 重建）重复以上步骤：新目录校验通过后再切换软链，保留旧目录供回退，避免校验完成前暴露半成品或覆盖在服目录。
 
-回退：把站点根目录软链切回上一份已校验的目录 `ln -sfn /srv/heluo-releases/<旧tag> /srv/heluo-download`，`<通道>/` 即原子切回上一版的清单与安装包。站点包随草稿 Release 保留（最近 5 个草稿），更早的版本自行留档。
+回退：把站点根目录软链切回上一份已校验的目录 `ln -sfn /srv/heluo-releases/<旧目录> /srv/heluo-download`，`<通道>/` 即原子切回上一版的清单与安装包。站点包随草稿 Release 保留（最近 5 个草稿），更早的版本自行留档。
 
 ### 已知边界
 

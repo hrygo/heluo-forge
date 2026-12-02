@@ -647,6 +647,8 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.ok(employeeLocation !== null, 'the example matches EMPLOYEE_PACKAGE_ZIP explicitly');
   assert.equal(new RegExp(employeeLocation[1], 'u').test(`v${VERSION}/${EMPLOYEE_PACKAGE_ZIP}`), true);
   assert.match(employeeLocation[2], /\bdeny all;/u);
+  assert.doesNotMatch(conf, /Cache-Control\s+"public/u);
+  assert.match(conf, /add_header Cache-Control "private, no-store" always;/u);
 });
 
 test('writeDesktopReceipts binds clientSecretEmbedded to each installer digest and refuses missing boolean', (t) => {
