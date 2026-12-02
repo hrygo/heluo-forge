@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 export const name = 'forge-coremail-s0-component';
-export const inject = ['tools', 'webServer'];
+export const inject = ['shellEnv', 'tools', 'webServer'];
 export const TOOL = 'forge_coremail_s0_fixture';
+export const SHELL_MARKER = 'DSH_FORGE_COREMAIL_S0_SESSION';
 export const ROUTE = '/api/forge-coremail-s0-fixture';
 export const GRANT_HEADER = 'x-forge-coremail-s0-grant';
 export const VALUE = 'synthetic-grant-accepted';
@@ -11,6 +12,7 @@ let pending;
 
 /** Queue a synthetic grant for the next in-memory load in this probe process. */
 export function prepare(owner, { failAfterResource = false, readValue = () => VALUE, release } = {}) {
+  if (!owner) throw new TypeError('fixture requires an owning Agent');
   let active = true;
   const grant = {
     calls: 0,
@@ -20,8 +22,9 @@ export function prepare(owner, { failAfterResource = false, readValue = () => VA
     granted: () => active,
     withdraw: () => { active = false; },
     release,
+    allows: (agent) => active && agent === owner,
     use(agent) {
-      if (!active || agent !== owner) throw new Error('synthetic grant unavailable');
+      if (!grant.allows(agent)) throw new Error('synthetic grant unavailable');
       grant.calls += 1;
       return readValue();
     },
@@ -56,6 +59,11 @@ export function apply(ctx) {
     description: 'Synthetic Forge lifecycle fixture',
     parameters: { type: 'object', additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-    execute: (_args, exec) => grant.use(exec.agent),
+    execute: (_args, execution) => grant.use(execution?.agent),
+  });
+  ctx.shellEnv.register({
+    name,
+    variables: { [SHELL_MARKER]: { description: 'Synthetic marker scoped to the fixture owner' } },
+    resolve: (execution) => grant.allows(execution?.agent) ? { [SHELL_MARKER]: VALUE } : {},
   });
 }

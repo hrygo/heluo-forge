@@ -4,11 +4,11 @@ import { existsSync } from 'node:fs';
 import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EXPECTED_FAILURE, GRANT_HEADER, ROUTE, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
+import { EXPECTED_FAILURE, GRANT_HEADER, ROUTE, SHELL_MARKER, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
 import { requestService } from './shared-service.mjs';
 
 export const name = 'forge-coremail-s0-observer';
-export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'tools', 'webServer'];
+export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'shellEnv', 'tools', 'webServer'];
 
 async function checkpoint(directory, phase, timeout, observer) {
   if (!directory) return;
@@ -24,7 +24,8 @@ async function exercise(ctx) {
   const shared = JSON.parse(process.env.FORGE_COREMAIL_S0_SHARED ?? 'null');
   const ownerSessionId = randomUUID();
   const owner = await ctx.agents.create({ sessionId: ownerSessionId, meta: { cwd: process.cwd() } });
-  const other = await ctx.agents.create({ sessionId: randomUUID(), meta: { cwd: process.cwd() } });
+  const otherSessionId = randomUUID();
+  const other = await ctx.agents.create({ sessionId: otherSessionId, meta: { cwd: process.cwd() } });
   const released = [];
   const phases = [];
   const graphHasComponent = () => ctx.clientModules.graph().entries.some(({ id }) => id === componentId);
@@ -32,33 +33,45 @@ async function exercise(ctx) {
     headers: grant ? { [GRANT_HEADER]: grant.ticket } : undefined,
   });
   const readResource = (request) => ctx.webServer.readResource(request, { id: 's0-peer' });
-  const executeCaptured = (tool) => tool.execute({}, {
-    agent: owner.agent,
-    signal: new AbortController().signal,
-  });
+  const executionFor = (agent) => ({ agent, signal: new AbortController().signal });
+  const executeCaptured = (tool) => tool.execute({}, executionFor(owner.agent));
+  const sessionMarker = (agent) => ctx.shellEnv.collect(executionFor(agent))[SHELL_MARKER];
 
   async function dispatch(agent) {
     const result = await ctx.tools.execute({
-      agent,
-      signal: new AbortController().signal,
+      ...executionFor(agent),
       calls: [{ type: 'tool-call', id: randomUUID(), name: TOOL, arguments: '{}' }],
     });
-    const value = result.results[0].result;
-    return !value.isError && value.content[0]?.text === VALUE;
+    return result.results[0].result;
   }
 
   async function observe(phase, request) {
     const active = request !== undefined;
     const response = await readResource(request ?? requestFor());
+    const ownerResult = await dispatch(owner.agent);
+    const otherResult = await dispatch(other.agent);
+    const anonymousResult = await dispatch();
+    const ownerMarker = sessionMarker(owner.agent);
     const facts = {
       phase,
       resourceStatus: response.status,
       toolVisible: ctx.tools.get(TOOL, owner.agent) !== undefined,
-      ownerDispatch: await dispatch(owner.agent),
+      ownerDispatch: ownerResult.isError !== true && ownerResult.content[0]?.text === VALUE,
+      otherAgentDispatchRejected: otherResult.isError === true,
+      anonymousDispatchRejected: anonymousResult.isError === true,
+      ownerShellEnv: ownerMarker === VALUE,
+      otherAgentShellEnv: sessionMarker(other.agent) !== undefined,
+      anonymousShellEnv: sessionMarker() !== undefined,
       clientGraph: graphHasComponent(),
     };
     assert.deepEqual([facts.resourceStatus, facts.toolVisible, facts.ownerDispatch, facts.clientGraph],
       [active ? 200 : 404, active, active, active]);
+    assert.equal(ownerResult.isError === true, !active, `${phase} returned an unexpected owner tool result`);
+    assert.equal(facts.otherAgentDispatchRejected, true, `${phase} exposed the tool to another session`);
+    assert.equal(facts.anonymousDispatchRejected, true, `${phase} exposed the tool without an agent`);
+    assert.equal(ownerMarker, active ? VALUE : undefined, `${phase} has an unexpected owner ShellEnv`);
+    assert.equal(facts.otherAgentShellEnv, false, `${phase} exposed ShellEnv to another session`);
+    assert.equal(facts.anonymousShellEnv, false, `${phase} exposed ShellEnv without an agent`);
     if (active) assert.equal(await response.text(), VALUE);
     phases.push(facts);
     await checkpoint(browserPhases, phase, 12_000, 'Chromium');
@@ -149,7 +162,6 @@ async function exercise(ctx) {
         assert.equal((await readResource(oldRequest)).status, 403, 'the old grant reached the replacement route');
         assert.equal(oldGrant.granted(), false);
         await observe('replacement-after-late', request);
-        assert.equal(await dispatch(other.agent), false);
         await checkpoint(shared.checkpoints, 'late-compensated', 30_000, 'shared service driver');
       });
     } finally {
@@ -169,6 +181,9 @@ async function exercise(ctx) {
   try {
     const role = ctx.sandboxPolicy.resolve({ session: owner.agent.session }).mode;
     assert.equal(role, 'workspace-write');
+    assert.equal(ctx.sandboxPolicy.resolve({ session: other.agent.session }).mode, role);
+    assert.equal(owner.agent.session.header.id, ownerSessionId);
+    assert.equal(other.agent.session.header.id, otherSessionId);
     assert.equal(await disabled(), true);
     await observe('inert');
     if (shared?.lateActivation === true) return await exerciseLateActivation(role);
@@ -193,7 +208,6 @@ async function exercise(ctx) {
         assert.equal(oldResource.status, 404, 'the failed attachment left its resource registered');
         assert.equal(grant.granted(), false);
         await observe('compensated');
-        assert.equal(await dispatch(other.agent), false);
         assert.equal(await disabled(), true);
       } finally {
         await changeLease('DELETE');
@@ -210,7 +224,6 @@ async function exercise(ctx) {
       await settle(fiber, true);
       if (fiber.error) throw fiber.error;
       await observe('enabled', oldRequest);
-      assert.equal(await dispatch(other.agent), false);
       await checkpoint(shared.checkpoints, 'mounted', 30_000, 'shared service driver');
       if (shared.verifySurvivor) await observe('peer-exited', oldRequest);
       return { ok: true, node: process.version, pid: process.pid, role, phases, otherAgentDispatchRejected: true };
@@ -223,7 +236,8 @@ async function exercise(ctx) {
         assert.ok(oldTool, 'the original tool was not registered');
         assert.equal(await executeCaptured(oldTool), VALUE);
         await observe('enabled', oldRequest);
-        assert.equal(await dispatch(other.agent), false);
+        await assert.rejects(async () => oldTool.execute({}, executionFor(other.agent)), /synthetic grant unavailable/u);
+        await assert.rejects(async () => oldTool.execute({}), /synthetic grant unavailable/u);
         if (shared) {
           await checkpoint(shared.checkpoints, 'mounted', 30_000, 'shared service driver');
           if (shared.verifySurvivor) await observe('peer-withdrawn', oldRequest);

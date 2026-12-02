@@ -169,6 +169,12 @@ node scripts/probe/run-coremail-s0.mjs "$(command -v dsh)" --chromium "$CHROMIUM
 - 在实际 macOS arm64 DMG 的只读挂载中，通过包内 Electron 的 Node 模式调用 `app.asar/src/embedded-cli.mjs`。包内 DSH 和两处 Node 均与锁定版本一致，`web` 和 `heluo-desktop` 的 Chromium 模式均通过上表判据。首次查询包内 DSH 版本实测约 10.4 秒，样机将该查询的上限设为 30 秒。
 - 实际安装后的 Forge Desktop 壳、真实 Coremail 接口及跨设备行为分别验收。
 
+### 同 Host 会话隔离
+
+2026-12-02 在 macOS arm64 的锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0` 上，`web` 与 `heluo-desktop` 各自在同一 Host 创建两个不同会话的 `workspace-write` Agent，按 DSH 的实际会话 ID 和角色回读确认。各相位经 DSH 工具执行入口派发，非属主和无 Agent 均收到明确的错误结果。运行中的属主工具成功，ShellEnv 只为该属主返回合成标记。撤回后标记消失，重新启用后只对当前属主恢复。资源挂载失败时未发布该标记。保留的工具句柄也拒绝其他 Agent、缺少执行上下文的调用以及已撤回的授予。
+
+顺序样机、双 profile 并行撤回、挂载失败、迟到成功和正常 Host 退出均通过。并行 Chromium `159.0.8154.6` 样机在浏览器原生沙箱和回环同源路由下通过同页 SSE、首次和再次装卸的判据。叠加 macOS 进程级网络沙箱时，该浏览器样机在启动阶段未完成。基线在首次启用时因缺少属主 ShellEnv 标记而失败。隔离副本分别解除工具和 ShellEnv 的属主判定，两次均在首次启用的非属主断言处失败。ShellEnv 标记只验证 DSH 提供范围。产品候选的 CLI、Skill 和浏览器会话授权由 S0 联合签收。
+
 ### 双 profile 并行撤回
 
 `--shared` 在同一临时 DSH home 中启动 `web` 和 `heluo-desktop` 的两个锁定 DSH 进程。两端分别持有一份合成授予。样机以真实子进程 PID 核对两端所用的回环合成服务。阶段闸门等到两端的工具和资源完成装载后才开始撤回。
