@@ -14,6 +14,59 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 同一 tag 重建时，工作流仅按精确资产名从该 tag 草稿撤下上一轮的 `heluo-forge-site-<tag>.zip` 和 `heluo-forge-site-<tag>.receipt.json`。其余作业完成后，`site` 仅在 `employee` 的 `site_eligibility` 明确为 `download-site-eligible` 时运行，生成站点 ZIP 与回执并挂回该草稿。站点包的根目录就是内网下载站：解压到站点根目录即完成部署，更新清单、安装包、员工包与插件包、下载页和 `SHA256SUMS` 各在其位，布局、部署步骤与 nginx 示例见[双端客户端分发](../../../deploy/clients/README.md#内网下载站)。更新清单只在员工包配置了更新源时产出，通道目录名取自配置的通道；员工包内嵌客户端密钥或状态未知时不生成站点。确认内嵌密钥时，`employee` 输出 `restricted-draft-only`，GitHub Actions 作业摘要记录跳过站点。站点作业不读配置 Secret，生成器独立拒绝包含内嵌密钥的制品。生成、跳过与重建撤下旧站点资产均待实际 tag 构建取证。
 
+## 统一构建验收与恢复
+
+### 核对工作流
+
+在已批准的 `v*` tag 上触发 `release-bundle`。记录仓库、tag、tag 指向的提交、运行 ID 与运行次数。先把 `headSha` 与远端 tag 的提交 SHA 比对。按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业与 `verify-draft` 均成功，`site` 的结果与站点准入一致。仅凭 `employee` 成功、单个平台成功或 `site` 显示 `skipped`，不能判断资产已经齐备。CI 必需检查另按 [工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)核对。
+
+```sh
+gh run view "$run_id" --repo "$repo" --json workflowName,headSha,attempt,status,conclusion,jobs
+```
+
+桌面作业先下载 `employee-source-receipt` 并核验草稿与员工 ZIP，再安装构建依赖、获取锁定的运行时。若回执下载失败或出现身份、SHA-256 不匹配，停在取件步骤，按下文恢复。不要把摘要改写为从待验 ZIP 即时算出的值，也不要改用跨作业输出传递 ZIP 摘要。构建摘要或其子串可能与 GitHub Actions 的脱敏规则重合，导致输出被丢弃。
+
+### 核对草稿与资产
+
+草稿终检以本次 `employee-source-receipt` 的 Release ID、员工 ZIP 资产 ID 和构建 SHA-256 为准，核对 Release 绑定本次 tag 且仍为草稿，并核对员工包清单的 `source.commit`。插件 tgz 的名称和 SHA-256 取自员工包清单。桌面资产应包含 arm64 DMG、Windows x64 NSIS EXE、其 blockmap、Windows x64 ZIP、Linux amd64 DEB 和 Linux arm64 DEB。除 blockmap 外的五件各配一份 `<资产文件名>.receipt.json`，按回执核对资产名、大小、SHA-256 及客户端密钥状态。站点符合准入且 `site` 成功时，站点 ZIP 与回执均须在同一草稿并经核对。受限草稿的 `site` 应为跳过，且两件站点资产均应缺席。其他结果、缺件或字节不符时停止取件和交付，按运行明细定位并补齐。
+
+草稿在终检之后可能被修改。从同一运行下载元数据回执，按经过核验的 tag 提交检出代码，在有草稿读取权限的终端复跑检查。`commit` 为远端 tag 解析得到且与运行 `headSha` 一致的完整提交 SHA，`site_result` 取作业实际结论 `success` 或 `skipped`。令牌只经 `GH_TOKEN` 提供给验证器。
+
+```sh
+gh run download "$run_id" --repo "$repo" --name employee-source-receipt --dir "$evidence_dir"
+GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
+  --tag "$tag" --commit "$commit" --repo "$repo" \
+  --source-receipt "$evidence_dir/employee-source-receipt.json" \
+  --site-result "$site_result"
+```
+
+人工修改草稿标题或说明前，先按固定 Release ID 保存资产快照，并核对 `id`、`tag_name`、`draft: true` 和 `published_at: null`。`tag` 与 `release_id` 分别取自本次运行与回执，`repo` 为本次仓库。获准执行修改时，请求显式携带 `tag_name` 与 `draft: true`，保留原说明中的源提交与制品摘要。仅改文本的请求曾使草稿丢失 tag 关联。改完马上以同一 Release ID 回读，与修改前快照比较，并重新解析远端 tag 提交。
+
+```sh
+git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"
+gh api "repos/$repo/releases/$release_id" \
+  --jq '{id,tag_name,draft,published_at,assets:([.assets[]|{id,name,size,state,digest}]|sort_by(.id))}'
+gh api --method PATCH "repos/$repo/releases/$release_id" \
+  --raw-field tag_name="$tag" --field draft=true --raw-field name="$title" \
+  --field body=@"$notes" --jq '{id,tag_name,draft,published_at}'
+gh api "repos/$repo/releases/$release_id" \
+  --jq '{id,tag_name,draft,published_at,assets:([.assets[]|{id,name,size,state,digest}]|sort_by(.id))}'
+git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"
+```
+
+前两条读命令的结果符合上述条件才执行修改。附注 tag 取 `^{}` 结果作为提交 SHA，轻量 tag 取唯一一行的 SHA。列表暂时缺少该草稿时仍以固定 ID 回读为准。回读须保持 Release ID、tag、草稿状态、提交和资产身份、大小及可用摘要一致。任何不符或写请求结果不明时，停止交付和后续写入，以直接回读结果定位当前状态。
+
+### 核对 macOS 安装与首启
+
+1. 在 Apple Silicon 测试机上，经获准渠道从该草稿取实际 DMG 和对应回执。记录 tag、提交、构建号、Release ID、DMG 资产 ID、文件名、SHA-256、测试机 macOS 版本和来源。以 `shasum -a 256 "$dmg"` 核对回执中的 `sha256`，核对文件名与大小后，按员工安装路径挂载 DMG、将应用拖到「应用程序」，弹出磁盘映像，再从「应用程序」或 Dock 启动安装后的应用。
+2. 单独记录 Gatekeeper 首开的提示、是否经该终端获准放行及操作结果。被终端策略拦截时记为 `BLOCKED` 并停止，保持系统全局安全设置。放行后继续验证首启。
+3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若停在 `IAM_DISCOVERY_FAILED`，记录 `BLOCKED` 和脱敏错误码，确认测试机有企业网络访问条件后，在应用内重试企业配置。其他首启错误按状态页与 `logs/first-run.log` 定位，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+
+### 恢复失败运行
+
+- `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。
+- 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`），经环境审批重新生成同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
+
 ## 角色
 
 - **打包人员**负责配置、版本和公版摘要，按目标仓库的输入契约同步 Actions Secrets 并触发发布。

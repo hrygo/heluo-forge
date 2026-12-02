@@ -5,7 +5,7 @@
 | 平台 | 形态 | 一期范围 | 当前 |
 |---|---|---|---|
 | Windows x64 | 自建 Electron 桌面壳，两种形态：NSIS 安装包（`heluo-forge-enterprise-<version>-setup-x64.exe`）与解压即用的 `.zip`（`heluo-forge-enterprise-<version>-win-x64.zip`），内嵌锁定版 dsh 运行时与随包企业资产 | 约 400 人 | 安装包 CI 已产草稿包；zip 的构建步骤已接入、尚未产出；均未签名、未做 VM 与企业终端实机验收 |
-| macOS arm64 / x64 | 同源桌面壳 `.zip` / `.dmg`（未签名、未公证） | 按需交付 | `arm64` CI 已产草稿包；`x64` 与双架构安装待验收 |
+| macOS arm64 / x64 | 同源桌面壳 `.zip` / `.dmg`（未签名、未公证） | 按需交付 | `arm64` 实际 DMG 已安装并打开首启页，IAM Discovery 阻断进入工作区；`x64` 与工作区验收待测 |
 | 银河麒麟 aarch64 / x86_64 | 同源桌面壳 `.deb`（含 `systemd --user` 单元）；若 Electron 兼容性探针受阻则回退 `dsh --profile web` + 浏览器方案 | 约 400 台 | 未构建、未实机验证 |
 
 ## Web 浏览器
@@ -20,7 +20,7 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 |---|---|---|
 | Windows NSIS 安装包与静默安装参数 | 自助安装与无交互安装 | CI 已产草稿包；VM 与实机未验 |
 | Windows zip（解压即用） | 不经安装向导，解压即运行 | 构建步骤已接入、尚未产出；实机未验 |
-| macOS arm64 / x64 安装包与首开引导 | 自助安装（Gatekeeper 未签名绕过指引） | `arm64` CI 已产草稿包；`x64` 与实机未验 |
+| macOS arm64 / x64 安装包与首开引导 | 自助安装（Gatekeeper 未签名绕过指引） | `arm64` 已验证安装和打开首启页；工作区、Gatekeeper 与 `x64` 待验。见[版本实测记录](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 待构建、未实机验证 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |

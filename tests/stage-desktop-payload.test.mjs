@@ -687,6 +687,8 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
       const employeeStages = commands(block, 'stage-release-employee-package');
       assert.equal(employeeStages.length, 1, job.id);
       checkDraftSource(block, employeeStages[0], job.id);
+      const toolchain = block.indexOf('      - name: Install the pinned build toolchain');
+      assert.ok(toolchain > block.indexOf(employeeStages[0]), `${job.id} verifies the employee source before toolchain setup`);
       assert.doesNotMatch(block, /secrets\.HELUO_|build-employee-package\.mjs/u);
       const jobStagings = commands(block, 'stage-desktop-payload');
       assert.equal(jobStagings.length, 1, `${job.id} must have one payload staging`);
@@ -738,6 +740,19 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
 
   const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   checkDesktopJobs(workflow);
+  const finalGate = jobBlock(workflow, 'verify-draft');
+  const requiredJobs = ['employee', 'plugin', 'desktop-mac', 'desktop-windows', 'desktop-linux-x64', 'desktop-linux-arm64'];
+  assert.ok(finalGate.includes(`    needs: [${requiredJobs.join(', ')}, site]`));
+  assert.ok(finalGate.includes('    if: ${{ !cancelled() }}'));
+  for (const id of requiredJobs) assert.ok(finalGate.includes(`needs.${id}.result != 'success'`));
+  assert.ok(finalGate.includes("needs.site.result != 'success' && needs.site.result != 'skipped'"));
+  assert.ok(finalGate.includes('name: employee-source-receipt'));
+  assert.ok(finalGate.includes('SITE_RESULT: ${{ needs.site.result }}'));
+  const verification = commands(finalGate, 'verify-draft-release');
+  assert.equal(verification.length, 1);
+  assert.ok(verification[0].includes(receiptPath));
+  assert.ok(verification[0].includes('--commit "$(git rev-parse HEAD)"'));
+  assert.ok(verification[0].includes('--site-result "$SITE_RESULT"'));
   assert.equal(commands(workflow, 'build-employee-package').length, 1);
   const employee = jobBlock(workflow, 'employee');
   const uploads = [...workflow.matchAll(/      - name: Upload the employee source receipt\n        uses: actions\/upload-artifact@[^\n]+\n        with:\n          name: employee-source-receipt\n          path: \$\{\{ runner\.temp \}\}\/employee-source-receipt\.json\n          if-no-files-found: error\n          retention-days: 7\n          overwrite: true\n/gu)];

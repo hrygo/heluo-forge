@@ -39,10 +39,12 @@
  * `--assets <dir>` reads the assets from a directory instead of the draft: an
  * operator who downloaded them by hand builds the same package with the same
  * checks. The directory is read flat, and files nothing names are ignored.
+ * `--source-receipt <file>` binds the draft read to the employee build's
+ * Release ID, ZIP asset ID and SHA-256.
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/build-site-package.mjs --tag <v-semver> --output <dir> \
- *     [--repo <owner/name>] [--assets <dir>] [--json]
+ *     [--repo <owner/name>] [--assets <dir> | --source-receipt <file>] [--json]
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -54,6 +56,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA } from './build-employee-package.mjs';
+import { downloadDraftEmployeePackage, PluginAssetError, readEmployeeSourceReceipt } from './extract-plugin-assets.mjs';
 import {
   CHANNEL_RE,
   DESKTOP_RECEIPT_SCHEMA,
@@ -96,11 +99,12 @@ const fail = (code, message) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, output: undefined, assetsDir: undefined, repo: undefined, json: false };
+  const options = { tag: undefined, output: undefined, assetsDir: undefined, sourceReceiptPath: undefined, repo: undefined, json: false };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
     ['--assets', 'assetsDir'],
+    ['--source-receipt', 'sourceReceiptPath'],
     ['--repo', 'repo'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
@@ -126,6 +130,7 @@ export function parseArguments(argv) {
   ]) {
     if (typeof options[key] !== 'string' || options[key].trim() === '') fail('BAD_ARGUMENT', `${flag} is required`);
   }
+  if (options.assetsDir !== undefined && options.sourceReceiptPath !== undefined) fail('BAD_ARGUMENT', '--assets and --source-receipt cannot be combined');
   return options;
 }
 
@@ -164,7 +169,7 @@ function localSource(directory) {
 }
 
 /** The draft Release of the tag, through the REST API the other lanes use. */
-function githubSource({ token, fetchImpl, apiBase, repo, tag }) {
+function githubSource({ token, fetchImpl, apiBase, repo, tag, sourceReceiptPath }) {
   const headersOf = (extra) => ({
     authorization: `Bearer ${token}`,
     accept: 'application/vnd.github+json',
@@ -238,7 +243,24 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag }) {
       return state.releaseId;
     },
     async load() {
-      const release = await findRelease();
+      let verified;
+      if (sourceReceiptPath !== undefined) {
+        try {
+          verified = await downloadDraftEmployeePackage({
+            tag,
+            repo,
+            token,
+            fetchImpl,
+            apiBase,
+            sourceAsset: EMPLOYEE_PACKAGE_ZIP,
+            sourceReceipt: readEmployeeSourceReceipt(sourceReceiptPath),
+          });
+        } catch (error) {
+          if (error instanceof PluginAssetError) fail(error.code, error.message);
+          throw error;
+        }
+      }
+      const release = verified?.release ?? await findRelease();
       if (release === null) fail('RELEASE_MISSING', `tag ${tag} has no Release; the employee job creates the draft, this step never does`);
       if (release.draft !== true) fail('RELEASE_PUBLISHED', `Release ${tag} is already published; the site package is only built from a draft`);
       if (!Number.isSafeInteger(release.id) || release.id <= 0) fail('RELEASE_LOOKUP_FAILED', `Release ${tag} has no usable id`);
@@ -251,6 +273,7 @@ function githubSource({ token, fetchImpl, apiBase, repo, tag }) {
         const name = asset.name;
         state.assets.set(name, { size: asset.size, fetch: (to) => download(asset.url, asset.size, name, to) });
       }
+      return verified?.archive;
     },
     names: () => [...state.assets.keys()],
     lookup: (name) => state.assets.get(name),
@@ -317,6 +340,7 @@ export async function buildSitePackage(input) {
   if (existsSync(outputDir)) fail('OUTPUT_EXISTS', 'the output path already exists; use a directory of its own');
   const releaseDate = input.releaseDate ?? new Date().toISOString();
   if (typeof releaseDate !== 'string' || Number.isNaN(Date.parse(releaseDate))) fail('BAD_ARGUMENT', 'releaseDate must be an ISO date');
+  if (input.assetsDir !== undefined && input.sourceReceiptPath !== undefined) fail('BAD_ARGUMENT', '--assets and --source-receipt cannot be combined');
 
   let source;
   if (input.assetsDir !== undefined) {
@@ -324,37 +348,46 @@ export async function buildSitePackage(input) {
   } else {
     if (typeof input.token !== 'string' || input.token.trim() === '') fail('TOKEN_MISSING', 'GH_TOKEN is not set; reading the draft needs a token that can see it');
     if (typeof input.repo !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(input.repo)) fail('BAD_ARGUMENT', 'repo must be given as owner/name (--repo or GITHUB_REPOSITORY)');
-    source = githubSource({ token: input.token, fetchImpl: input.fetchImpl ?? fetch, apiBase: input.apiBase ?? GITHUB_API, repo: input.repo, tag });
+    source = githubSource({
+      token: input.token,
+      fetchImpl: input.fetchImpl ?? fetch,
+      apiBase: input.apiBase ?? GITHUB_API,
+      repo: input.repo,
+      tag,
+      sourceReceiptPath: input.sourceReceiptPath,
+    });
   }
   // The scratch directory sits beside the output, on the same volume, so the finished archive is renamed into place.
   const staging = mkdtempSync(join(dirname(outputDir), `.${basename(outputDir)}.`));
   try {
-    await source.load?.();
+    let employeeArchive = await source.load?.();
     const inbox = join(staging, 'assets');
     const brought = new Map();
 
-    /** Bring one named asset into the scratch directory, once, and digest it. */
-    const take = (name) => {
+    /** Bring one named asset into the scratch directory, reusing verified bytes when supplied. */
+    const take = (name, verifiedBytes) => {
       if (brought.has(name)) return brought.get(name);
       const asset = source.lookup(name);
       if (asset === undefined) fail('ASSET_MISSING', `the release of ${tag} carries no ${name}`);
       const path = join(inbox, name);
       mkdirSync(inbox, { recursive: true });
-      const promise = Promise.resolve(asset.fetch(path)).then(async () => ({ name, path, ...(await digestsOf(path)) }));
+      const staged = verifiedBytes === undefined ? asset.fetch(path) : writeFileSync(path, verifiedBytes, { flags: 'wx', mode: 0o600 });
+      const promise = Promise.resolve(staged).then(async () => ({ name, path, ...(await digestsOf(path)) }));
       brought.set(name, promise);
       return promise;
     };
 
     // The employee package decides the rest: the tag it names, the tarballs it
     // declares, and whether the release has an update feed at all.
-    const employee = await take(EMPLOYEE_PACKAGE_ZIP);
+    const employee = await take(EMPLOYEE_PACKAGE_ZIP, employeeArchive);
     let entries;
     try {
-      entries = readZipEntries(readFileSync(employee.path), { withContent: true });
+      entries = readZipEntries(employeeArchive ?? readFileSync(employee.path), { withContent: true });
     } catch (error) {
       // A truncated or tampered package must not surface as a library error code.
       fail('ARCHIVE_INVALID', `${EMPLOYEE_PACKAGE_ZIP} is not a readable zip (${error?.code ?? error?.name ?? 'UNKNOWN'})`);
     }
+    employeeArchive = undefined;
     // The archive holds one directory named after the package; its files are relative to that directory.
     const manifests = entries.filter((entry) => entry.path.split('/').length === 2 && entry.path.endsWith(`/${EMPLOYEE_MANIFEST_FILE}`));
     if (manifests.length !== 1) fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_PACKAGE_ZIP} has ${manifests.length} ${EMPLOYEE_MANIFEST_FILE} files`);
@@ -548,6 +581,7 @@ export async function runCli(io = {}) {
     tag: options.tag,
     output: options.output,
     assetsDir: options.assetsDir,
+    sourceReceiptPath: options.sourceReceiptPath,
     repo: options.repo ?? env.GITHUB_REPOSITORY,
     // The only place the token is read. It is passed in memory and never logged.
     token: env.GH_TOKEN,
