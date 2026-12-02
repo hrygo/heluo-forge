@@ -1,172 +1,58 @@
-# 小芳办公 · XiaoFang Work
+# 小芳办公（XiaoFang Work）
 
-<p align="center">
-  <a href="docs/assets/branding/cyber-long/index.html">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/branding/cyber-long/primary/lockup-horizontal-dark.svg">
-      <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/cyber-long/primary/lockup-horizontal-light.svg">
-      <img src="docs/assets/branding/cyber-long/primary/lockup-horizontal-light.svg" alt="小芳办公（XiaoFang Work）官方主标" width="480">
-    </picture>
-  </a>
-  <br>
-  <strong>你的企业智能工作台</strong>
-  <br>
-  <sub>懂你、守界、陪你长期沉淀的智能个人助理 × 企业级智能研发。</sub>
-  <br><br>
-  <code>研发日常一体</code> · <code>开放标准抗迭代</code> · <code>企业边界护隐私</code>
-</p>
+<img src="docs/assets/branding/cyber-long/primary/symbol-color.svg" align="right" width="96" height="96" alt="小芳办公图标">
 
-**小芳办公（XiaoFang Work）** 面向企业全体员工，在同一个个人工作台中提供邮件、办公和日常协同能力，也帮助研发人员衔接需求、代码与工程交付。工作台依托公开扩展机制按需装配企业能力，支持按岗位和团队独立启用。
+**给每位员工的企业 AI 工作台**
 
-小芳办公复用企业既有的身份、模型网关与业务系统，让员工个人桌面工作体验与企业权限、数据安全及治理边界自然衔接：账号密码零接触、关键动作由人拍板、工作积累不随模型换代而贬值。
+从一封邮件、一项待办或一条研发 Issue 开始，在同一处找齐资料、整理下一步、核对结果。小芳办公把个人助理与企业工具放进同一个工作台，按岗位接入团队规范和业务系统，让日常办公与研发交付都能沿着任务推进。
 
-![小芳办公产品蓝图：个人工作环境、研发与个人助理、AIHUB 和 Nacos 能力生态、企业治理及外部系统](docs/assets/product-blueprint.svg)
-
-[查看高清蓝图](docs/assets/product-blueprint.svg) · [5 分钟上手卡片](docs/assets/enablement/employee-quickstart-card.md) · [阅读产品手册](docs/product-manual.md) · [一页价值白皮书](docs/assets/enablement/executive-value-brief.md) · [品牌视觉手册](docs/assets/branding/cyber-long/index.html)
-
----
-
-## 典型工作瞬间
-
-| 场景 | 员工怎么用 | 小芳办公守住的边界 |
-|---|---|---|
-| **研发 · 从 Issue 到可验收代码** | 一句话梳理所属变更、代码仓库与验收条件，调用团队 Skill 规范实现并完成本地测试与独立审查 | 现以只读查询为基线；远端写入默认关闭，按权限与逐次人工确认受控开放 |
-| **办公 · 邮件、聊天与待办一线串联** | 会前自动汇总本周相关邮件与自选群聊片段，按事项与责任人列出待办并附上原文依据、起草确认邮件 | 全程在授权范围内访问；Agent 草稿必须经员工本人核对收件人与正文后批准发送 |
-| **生态 · 沉淀团队 Skill 与专家协同** | 通过技能管理器一键发现并启用团队沉淀的 `SKILL.md` 规范，或在跨领域问题中委派专业专家协作 | 下载的技能默认停用、由员工显式启用；业务权限由企业系统服务端独立裁决 |
-
-> **成熟度图例**：`● 本地可体验`（具备本地实现与预览验证） · `◐ 联调推进中`（架构/骨架已备，正推进企业环境或双端实测） · `○ 蓝图规划`（产品方案与跟踪议题阶段）
-
----
-
-## 产品方向
-
-从一项需求开始，助理可以协助梳理 Issue 和代码；需要处理往来时，查找相关邮件；讨论结束后，整理员工主动选择的聊天文字；遇到跨领域问题，再选择合适的专家协助。研发任务与日常工作在同一工作环境中自然衔接。
-
-### 让研发工作更连贯 `◐ 联调推进中`
-
-从理解需求和 Issue、查询研发上下文，到代码编写、验证和交付，小芳办公让智能助手围绕实际工作组织上下文。DevOps 与 Gitee 扩展对接企业已有研发工具，Skill 提供企业语义，Teamflow 承接工作流执行。
-
-研发系统接入以**只读查询为现有能力基线**。受控写是已确认的研发目标，默认关闭，实际开放取决于具体动作的范围、用户授权、服务端权限、安全策略和验证结果。
-
-### 让个人助理理解持续工作 `○ 蓝图规划`
-
-个人助理面向研发以外的日常企业工作：通过自然语言整理信息、延续任务，并按员工的选择使用与本人有关的上下文。
-
-个人记忆方向基于 Hindsight，规划让员工自主配置记忆采集、查看和管理自己的记忆，并在允许时供助理使用。员工对记忆的选择以及个人内容的访问边界，是这一体验的核心设计前提。
-
-### 让邮件融入工作流 `◐ 联调推进中`
-
-智能邮件提供本地邮件工作台与 Coremail 接入，支持邮件检索、待办与知识整理、巡检和日报；**dsh-mail** 将邮件入口和使用说明带入工作环境。员工可以在授权范围内查询邮件、准备草稿，并在人工批准后发送 Agent 草稿。
-
-### 让沟通与远程交办自然衔接 `○ 蓝图规划`
-
-小芳办公探索两条互相独立的企业 IM 体验：
-
-- **企业 IM 聊天**：在工作台中与同事单聊或群聊，优先探索与企业现有 IM 互通；员工可主动选择有权查看的聊天文字，生成仅本人可见的个人总结。
-- **远程交办桌面助理**：员工通过企业 IM 中的智能助手，向本人授权的桌面工作台交办任务，并在 IM 中查看进展、确认请求和结果。
-
-OA 方向则关注员工在授权范围内查看和整理办公信息。上述接入的具体能力以目标系统接口、用户授权与验证结果为准。
-
-### 让专业能力按需协作 `○ 蓝图规划`
-
-遇到跨领域工作时，员工可以在产品愿景中发现并选择有权调用的专家智能体，由个人助理发起委派并综合结果。专家目录、实际权限、任务状态和结果来源需要由对应服务提供并验证；专家接入目前处于产品方案阶段。
-
-### 以企业边界支撑个人体验 `● 本地可体验` / `◐ 联调推进中`
-
-小芳办公在个人工作便利性与企业安全要求之间建立清晰边界：认证全程经企业统一身份完成，工作台不接触或保存账号密码；业务权限按各自系统服务端实际能力核验；涉及敏感数据或有影响的操作，遵循用户确认与企业规则。
-
-企业组合、密文凭据隔离存储和策略审计为扩展提供基础能力，并确保安全依赖缺失时默认拒绝，不越权降级。
-
-### 让企业能力更容易发现 `● 本地可体验` / `◐ 联调推进中`
-
-[技能管理器](packages/forge-skills-manager/README.md)（`● 本地可体验`）支持全局与项目技能的创建导入、启停分类和回收站管理，并可发现其他本机 Agent 的技能。员工可以从 Nacos 公共技能库搜索技能、阅读详情，将完整资源下载到全局或已登记项目；下载后默认禁用，由员工显式启用。
-
-**AIHUB** 面向员工提供企业 **MCP、Skills、CLI 和插件**的浏览与获取门户（`◐ 联调推进中`）。**Nacos AI 注册中心**承担 MCP 服务的注册与发现，以及 Skills 的注册与获取，让员工在授权范围内按需使用企业能力。
-
-插件分发方向复用 AIHUB 提供的索引与工作台原生插件市场，让员工按需发现和安装企业提供的能力。
-
----
-
-## 产品路线图
-
-以下路线图展示用户体验和当前进展，**不是发布日期或先后顺序承诺**。实际交付范围以[需求与场景基线](docs/requirements/requirements-baseline.md#2-范围边界唯一真源)及后续确认结果为准。
-
-| 状态 | 方向 | 希望带来的体验 | 当前进展 |
-|---|---|---|---|
-| `◐` | **企业品牌与桌面体验** | 打开即呈现统一「小芳办公」门面、双模式界面与清晰引导，消除宿主穿帮。 | `@heluo/forge-brand`、双模式锁标/字标、IAM 回调页与桌面引导页已完成本地升级；双端真机渲染待实测。 |
-| `◐` | **研发工作** | 在个人工作环境中衔接需求、Issue、代码、验证和交付。 | DevOps、Gitee 等扩展已有部分本地实现；企业 CLI 与目标终端仍需验证。[实现与验证入口](docs/design/README.md#22-实现与验证入口) |
-| `◐` | **企业身份与治理** | 使用企业身份和模型，按既有权限与策略访问工作工具。 | 身份、凭据、策略及企业组合已有部分本地实现；企业 IAM、网关与目标环境需分别验证。 |
-| `●` | **企业技能** | 统一管理本地与项目 Skill，发现适用的企业 Skill，按需安装和启用。 | 技能管理器已有本地预览实现，支持其他 Agent 技能发现及 Nacos 搜索、详情和完整资源下载；企业环境与目标终端仍待验证。[技能管理](packages/forge-skills-manager/README.md) |
-| `◐` | **AIHUB 能力门户** | 在一个门户浏览和获取企业 MCP、Skills、CLI 和插件。 | 产品方向已明确；各资源来源、用户权限与接入按企业实际能力验证。 |
-| `◐` | **Nacos AI 注册中心** | 注册、发现 MCP 服务，注册和获取 Skills。 | 技能管理器已接入 Skills 只读发现与下载，并有本机验证；企业版本与权限仍需核验，MCP 接入另行评估与验证。 |
-| `◐` | **插件发现与分发** | 通过熟悉的原生入口发现和安装企业提供的扩展。 | 原生市场、AIHUB 索引与企业制品源的接入方向已有设计；实际企业接入待验证。[市场设计](docs/design/plugins/forge-market.md) |
-| `◐` | **智能邮件** | 查找邮件、整理信息和准备草稿，按人工批准规则处理 Agent 草稿发送。 | dsh-mail 将邮件入口带入工作环境；实际使用取决于安装和邮箱授权。[邮件接入跟踪](https://github.com/hrygo/heluo-forge/issues/155) |
-| `○` | **个人记忆** | 员工选择记忆的采集和使用方式，让助理更好地延续工作。 | Hindsight 与工作台接入为产品方案草案；身份、记忆访问与数据处理边界待设计和核验。[个人记忆跟踪](https://github.com/hrygo/heluo-forge/issues/264) |
-| `○` | **企业 IM 聊天** | 在工作台中与同事沟通，并对主动选择的聊天文字生成个人总结。 | [企业聊天方案](docs/requirements/enterprise-collaboration-chat-proposal.md)为草案，优先探索现有企业 IM 互通；接口和权限待核验。 |
-| `○` | **IM 远程交办** | 在企业 IM 中向本人桌面助理交办任务，查看进展、确认请求和结果。 | [跨端任务协同](https://github.com/hrygo/heluo-forge/issues/240)为待确认方向；身份绑定、桌面接入和任务反馈待验证。 |
-| `○` | **OA 办公** | 在授权范围内查看办公信息，并请助理协助阅读和整理。 | [OA 接入](https://github.com/hrygo/heluo-forge/issues/241)为候选方向；首期场景、接口与权限待确认。 |
-| `○` | **专家智能体** | 发现并选择合适的专家，向其委派任务并使用结果。 | [专家产品需求](docs/requirements/delegra-experts-prd.md)为草案；Delegra、员工授权与接入边界待确认或验证。 |
-| `◐` | **目标环境与试点** | 在 Windows、macOS 及麒麟、统信 UOS 等国产 Linux 环境中获得连贯、可控的工作体验。 | 安装、企业接入与实际使用需在各目标环境分别验证；试点以验收结果为前提。 |
+[查看当前进展](#当前进展) · [5 分钟上手](docs/assets/enablement/employee-quickstart-card.md) · [阅读产品手册](docs/product-manual.md)
 
 ## 当前进展
 
-**小芳办公当前处于预览阶段，尚未发布首个正式版本。** 品牌外观与端侧门面、身份、凭据、策略、企业组合和研发工具等已有部分本地实现与验证；技能管理器已提供本地预览，可体验本地技能管理及 Nacos 公共技能库。当前本地预览使用模拟 IAM 与模型网关，企业真实登录、模型访问和服务端权限仍需联调。
+**小芳办公处于企业预览阶段。** 截至 2026 年 12 月 2 日，最新草稿构建 `v0.1.24` 已产出 macOS（Apple 芯片）、Windows（x64）和 Linux（ARM64、x64）安装包，用于内部构建验证。正式交付以目标终端、企业接入和再分发许可核验为前提。[版本标签](https://github.com/hrygo/heluo-forge/tags) · [桌面交付条件](docs/design/services/desktop-shell.md)
 
-智能邮件通过 dsh-mail 融入工作环境；记忆、企业沟通、跨端协同及专家智能体等方向已有产品方案或跟踪议题。
+| 进展 | 当前验证范围 |
+| --- | --- |
+| **桌面分发与升级** | 主干已合入内网下载站打包、可配置的应用内更新和跨版本启动恢复。目标终端的成品安装与升级按试点清单验收。[内网分发](https://github.com/hrygo/heluo-forge/pull/598) · [升级恢复](https://github.com/hrygo/heluo-forge/pull/604) |
+| **员工首次启用** | 引导覆盖企业登录、首选模型和首项任务。macOS 隔离环境通过模拟企业服务验证了从登录到首条回复，真实企业 IAM 和模型网关接入仍待实测。[启用旅程](docs/design/employee-activation-journey.md) · [试点验收记录](https://github.com/hrygo/heluo-forge/issues/585) |
+| **研发工作台** | DOP 工作台已有待办和进展聚合、需求查阅与草稿准备功能，并通过隔离验证。DevOps 与 Gitee 接入以只读查询为基线，企业服务和研发 CLI 仍需联调。[研发工作台记录](docs/design/plugins/forge-devops-workbench.md#实现与验证记录) · [研发接入记录](docs/design/README.md#22-实现与验证入口) |
+| **技能发现与管理** | 本地全局和项目技能管理、Nacos 公共技能库搜索与完整资源下载已有本机验证。企业 Nacos 的版本与访问权限需在目标环境核验。[技能管理器验证记录](docs/design/verification/forge-skills-manager.md) |
+| **专家智能体** | 专家目录、对话中选择专家与任务状态卡已有实现和离线、合成环境验证。目标桌面交互、企业授权和 Delegra 接入仍待实测。[专家验证记录](docs/design/verification/forge-experts.md) |
 
-近期验证重点是完善预览体验、完成企业 IAM／模型网关／Nacos 联调，以及验证目标终端的安装、升级与实际使用。正式交付和试点安排以验收结果为前提，阶段门禁与实施计划见[推广实施方案](docs/plans/rollout-plan.md)。
+## 产品方向
 
-各模块的实际实现、验证环境与接入边界以[逐模块设计索引](docs/design/README.md#22-实现与验证入口)及对应方案为准。
+### 把往来整理成下一步
 
----
+准备项目周会时，你可以请助理找出相关邮件，按责任人和截止时间归纳待办，附上原文出处并起草回复。邮件入口对接 Coremail，实际可用范围取决于安装与邮箱授权。发送 Agent 草稿前，由你核对收件人、正文和附件并批准。[邮件接入](https://github.com/hrygo/heluo-forge/issues/155)
+
+### 把一条 Issue 推进到交付
+
+从关联变更、代码仓库和验收条件开始，助理查找已有依据，按团队 Skill 组织实现、本地验证和审查。你根据实际代码版本和验证结果验收。企业研发系统的受控写入默认关闭，开放范围按服务端权限和实际验收确定。[研发场景与验收范围](docs/requirements/requirements-baseline.md#23-issue-交付模型与受控研发目标需求已确认)
+
+### 让团队规范进入日常工作
+
+在同一个入口管理全局与项目技能，按任务找到团队提供的规范、模板或检查方法。技能管理器可检索并下载企业技能库中的完整资源，下载后由你选择启用。[技能管理说明](packages/forge-skills-manager/README.md)
+
+## 产品路线图
+
+- **首期试点与终端验收。** 重点验证 Windows 和银河麒麟 ARM 上的自助安装、企业登录、模型调用及首项真实研发任务。macOS 纳入平台验证，统信 UOS 等目标终端按各自环境取证。[推广实施方案](docs/plans/rollout-plan.md)
+- **个人记忆与办公协同。** 规划由员工管理个人记忆和使用权限。企业 IM 同事沟通、从 IM 向本人桌面助理交办任务，以及在授权范围内查询 OA 信息，分别推进。[个人记忆方案](docs/requirements/employee-assistant-memory-proposal.md) · [企业 IM 方案](docs/requirements/enterprise-collaboration-chat-proposal.md) · [远程交办](https://github.com/hrygo/heluo-forge/issues/240) · [OA 接入](https://github.com/hrygo/heluo-forge/issues/241)
+- **企业能力获取。** AIHUB 面向员工提供工具和技能目录，Nacos 承担 MCP 服务与技能的注册和发现，工作台通过原生市场按需获取企业扩展。可发现、可安装和可调用的范围按企业接入结果开放。[能力分发设计](docs/design/plugins/forge-market.md)
 
 ## 价值主张
 
-大模型约每半年跨代升级，Agent 运行宿主（Harness）以周为单位持续演进。评估企业智能研发与个人助理平台是否具有长期价值，关键不在于“当下能否跑通”，而在于**当模型更强、宿主频繁升级甚至切换运行载体时，已有的平台与组织投入是持续升值，还是迅速贬值**。
+**沿用企业已有的身份与权限。** 员工通过企业身份入口登录，模型准入和配额由企业网关管理，业务系统校验各自的资源权限。关键操作按企业策略执行确认与审计。[企业接入与信任边界](docs/architecture/platform-architecture.md#41-系统责任与信任边界)
 
-行业实践与工程经验共同印证：依赖手写提示词链、僵化流程模板与宿主内核魔改的“脆性脚手架”，往往在模型跨代或宿主演进后迅速失效，甚至成为阻碍模型发挥的负担。小芳办公据此确立了清晰的产品与架构价值取向：
-
-> **把价值放在“难衰减的组织与个人事实”和“开放标准接口”上，而不是“提示词脚手架”与“宿主私有适配”上。**
-
-![小芳办公价值主张：能力价值的时效性矩阵与三条演进检验](docs/assets/value-proposition-matrix.svg)
-
-[查看高清价值矩阵](docs/assets/value-proposition-matrix.svg)
-
-### 价值落点对比
-
-| 能力域 | 易随迭代衰减的部分（刻意做薄） | 随时间沉淀升值的核心（重点投入） | 小芳办公的价值落点 |
-|---|---|---|---|
-| **工作台底座** | 宿主内核修改、私有接口耦合与表层外壳 | 宿主稳定性、通用扩展边界与独立开关能力 | 坚持**核心不改、能力全插件**，依托公开扩展槽位装配，通用个人助理底座与研发增强能力解耦按需叠加 |
-| **身份与凭据** | 登录表单样式、跳转交互与客户端临时缓存 | 统一身份归属、授权同意、撤权闭环与本地密文隔离 | 采用 **OAuth 2.1 + PKCE** 等开放身份标准与受控本地加密存储；权限边界由企业身份源与服务端独立裁决 |
-| **模型与成本** | 参数调优技巧、固定提示词话术与端侧路由硬编码 | 企业级配额预算、数据不出边界与合规留痕 | 将路由、团队/成员预算与正文零留存等控制收口在企业 AI 网关，客户端不持上游模型密钥 |
-| **工具与协同** | 工具描述措辞、一次性胶水脚本与私有封装 | 最小权限控制、读写隔离、数据防泄漏与可追溯 | 复用企业既有 CLI 与 **MCP** 标准接口，在工具边界落实只读基线、受控分级、高风险人工确认与留痕 |
-| **研发与交付** | 固定环数状态机、静态填表模板与硬编码顺序 | 系统变更与 Issue 验收范围、真实代码与独立审查证据 | 以 Issue 承载真实验收，用开放 **Agent Skills**（`SKILL.md`）沉淀企业工程语义并交由标准化工作流执行 |
-| **个人记忆与协作** | 绑定单一会话、工作目录或具体客户端的临时上下文 | 以员工本人为中心的长期工作偏好、授权往来与个人脉络 | 规划以员工本人为中心管理记忆（基于 Hindsight）、授权邮件与自选聊天摘要，不因更换设备或模型而失真 |
-| **能力发现与生态** | 分散的人工拷贝、私下分发脚本与孤立市场界面 | 可信供应链、版本精确可控、策展准入与可回滚机制 | 协同 **AIHUB** 门户、**Nacos AI 注册中心**（MCP / Skills）与企业私有 npm 原生索引，实现统一发现与可信分发 |
-| **安全策略与审计** | 散落的硬编码规则清单与私有日志字段 | 一致的安全决策点、安全依赖缺失默认拒绝与全链路留痕 | 保持决策点与可配置规则分离，决策审计遵循 **OpenTelemetry** 语义约定并默认不采集业务正文 |
-
-### 三条长期演进标尺
-
-1. **换更强模型时，能力直接放大而不返工**：不把工作流编排与提示词技巧写死在系统契约中，而是以渐进披露的 `SKILL.md` 承载企业语义；模型越强，理解意图与协作交付的能力越强。
-2. **宿主高频迭代时，企业底座稳定不碎**：不修改、不 fork 宿主源码，始终依托公开扩展机制连接企业能力，使宿主持续升级直接转化为员工体验收益而非维护负担。
-3. **跨载体或新增入口时，核心资产依然可用**：企业身份与撤权策略、网关配额边界、端侧安全门禁与 OTel 决策审计，以及按开放标准沉淀的 `SKILL.md`、MCP 能力接口与个人工作脉络，均不锁定在单一宿主内。
-
-> 以上阐述小芳办公的核心价值主张与架构落点（详见[总体架构 §3.1](docs/architecture/platform-architecture.md#31-能力价值的时效性)）；各项能力当前的实际实现进度、本地验证范围与待联调项，以[产品路线图](#产品路线图)和[逐模块设计索引](docs/design/README.md#22-实现与验证入口)为准。
-
----
+**把团队知识留在可复用的技能与工具里。** 工作台通过公开扩展机制按岗位装配能力。企业工程规范可沉淀为 Skill，业务工具通过标准接口接入，模型和桌面体验升级时仍可复用这些能力。[架构与价值取向](docs/architecture/platform-architecture.md#31-能力价值的时效性)
 
 ## 了解更多
 
-| 我想了解 | 从这里开始 |
-|---|---|
-| 1 分钟看懂价值或 5 分钟上手 | [一页价值白皮书](docs/assets/enablement/executive-value-brief.md) · [5 分钟上手卡片](docs/assets/enablement/employee-quickstart-card.md) · [团队 Skill 共建指南](docs/assets/enablement/skill-authoring-guide.md) |
-| 产品当前范围和企业研发场景 | [产品手册](docs/product-manual.md) · [需求与场景基线](docs/requirements/requirements-baseline.md) |
-| 架构、企业接入与安全边界 | [总体架构](docs/architecture/platform-architecture.md) · [安全说明](SECURITY.md) |
-| 已实现什么、验证到哪里 | [实现与验证入口](docs/design/README.md#22-实现与验证入口) |
-| 本地与企业技能如何管理 | [技能管理说明](packages/forge-skills-manager/README.md) · [企业 Skill 跟踪](https://github.com/hrygo/heluo-forge/issues/97) |
-| 企业能力门户与注册中心 | [插件市场设计](docs/design/plugins/forge-market.md) · [企业 Skill 跟踪](https://github.com/hrygo/heluo-forge/issues/97) · [Nacos MCP Registry](https://nacos.io/en/docs/latest/manual/user/ai/mcp-registry/) · [Nacos Skill Registry](https://nacos.io/en/docs/v3.2/manual/user/ai/skill-registry/) |
-| 员工个人助理的产品方向 | [邮件](https://github.com/hrygo/heluo-forge/issues/155) · [个人记忆](https://github.com/hrygo/heluo-forge/issues/264) · [企业聊天](docs/requirements/enterprise-collaboration-chat-proposal.md) · [IM 远程交办](https://github.com/hrygo/heluo-forge/issues/240) · [OA](https://github.com/hrygo/heluo-forge/issues/241) · [专家智能体](docs/requirements/delegra-experts-prd.md) |
-| 交付、部署与贡献 | [部署说明](deploy/README.md) · [贡献指南](CONTRIBUTING.md) · [文档总览](docs/README.md) |
-| 小芳办公的视觉形象与设计规范 | [小芳办公品牌设计语言手册](docs/assets/branding/cyber-long/index.html) |
+| 你想了解 | 阅读入口 |
+| --- | --- |
+| 第一次打开工作台 | [5 分钟上手卡片](docs/assets/enablement/employee-quickstart-card.md) · [首日任务指南](docs/assets/pilot/day1-golden-paths.md) |
+| 员工场景与产品范围 | [产品手册](docs/product-manual.md) · [需求与场景基线](docs/requirements/requirements-baseline.md) |
+| 团队如何接入与共建 | [总体架构](docs/architecture/platform-architecture.md) · [团队 Skill 共建指南](docs/assets/enablement/skill-authoring-guide.md) · [安全说明](SECURITY.md) |
+| 实现、验收与参与 | [逐模块验证记录](docs/design/README.md#22-实现与验证入口) · [文档总览](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
 
-本仓库存放小芳办公（XiaoFang Work）的方案与扩展工程，基于公开扩展机制构建，不修改宿主本体。仓库使用 `UNLICENSED`，未授予开源许可；根工程与扩展包的 `private: true` 用于防止发布到 npm，具体使用和交付以适用许可及企业要求为准。
+仓库的包元数据采用 `UNLICENSED`。使用与分发须遵循适用许可及企业要求。
