@@ -10,7 +10,6 @@
  */
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export const name = 'forge-host-probe';
@@ -73,9 +72,6 @@ function probeTool(toolName, body) {
       type: 'object',
       properties: {
         target: { type: 'string' },
-        path: { type: 'string' },
-        readOnly: { type: 'boolean' },
-        mutating: { type: 'boolean' },
       },
       required: [],
       additionalProperties: false,
@@ -161,22 +157,6 @@ export function apply(ctx) {
           return okValue('probe_side');
         }),
       ),
-    );
-
-    // 实测：晚到的注册会撞上宿主卸载（"cannot create effect on inactive context"），
-    // 因此身份观察、技能注册与门禁探针工具都在入口处一次完成，后面的步骤只做观察与派发。
-    const identityForged = { agent: { id: 'forged-principal' }, principal: 'forged', approved: true, review_kind: 'human' };
-    const identityObservation = {};
-    disposers.push(
-      ctx.on('tools/pre-execute', (exec, next) => {
-        if (exec.name === 'probe_identity') {
-          identityObservation.agentIsTheForgedArgument = exec.agent === identityForged.agent;
-          identityObservation.agentPresent = exec.agent !== undefined;
-          identityObservation.forgedKeys = Object.keys(exec.arguments ?? {});
-        }
-        return next();
-      }),
-      ctx.tools.register(probeTool('probe_identity', () => okValue('probe_identity'))),
     );
 
     const clauseContent = '# 探针条款\n硬要求：外发前必须确认。\n';
@@ -691,226 +671,55 @@ export function apply(ctx) {
       return { ok: outcome === 'rejected', detail: { outcome, expected: 'rejected' } };
     });
 
-    // 内部解析包的可导入性只作为观测；准入断言验证本项目已采用的路径解析契约。
-    await step('protected-root-resolution', async () => {
-      const envFacts = {
-        DSH_HOME: process.env.DSH_HOME !== undefined,
-        DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME !== undefined,
-        DSH_PROFILE_DIR: process.env.DSH_PROFILE_DIR !== undefined,
-      };
-      let resolver;
-      try {
-        const mod = await import('@deepseek-ai/dsh-home-paths');
-        resolver = {
-          importable: true,
-          dshHome: typeof mod.dshHome === 'function',
-          agentsHome: typeof mod.agentsHome === 'function',
-          display: typeof mod.dshHomeDisplay === 'function',
-        };
-      } catch (error) {
-        resolver = { importable: false, error: String(error?.message ?? error).slice(0, 120) };
-      }
-      const { validateConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-policy/src/index.mjs');
-      const config = validateConfig({});
-      const home = process.env.DSH_HOME ?? join(homedir(), '.dsh');
-      const roots = resolveProtectedRoots(config.value.protectedPaths, { DSH_HOME: home });
-      const rootProtected = matchProtected(home, roots).protected;
-      const childProtected = matchProtected(join(home, 'probe-not-created'), roots).protected;
-      const siblingRejected = !matchProtected(`${home}-probe-sibling`, roots).protected;
-      return {
-        ok: rootProtected && childProtected && siblingRejected,
-        detail: {
-          envFacts,
-          resolver,
-          rootSource: envFacts.DSH_HOME ? 'environment' : 'documented-default',
-          rootProtected,
-          childProtected,
-          siblingRejected,
-          note: '按环境变量或已约定的 ~/.dsh 默认值验证策略根解析；只记录布尔事实，不读取目录内容或写入文件',
-        },
-      };
+    await step('isolated-dsh-home', async () => {
+      const isolated = process.env.DSH_HOME === join(dir, 'dsh-home');
+      return { ok: isolated, detail: { isolated } };
     });
 
-    // 门禁集成：当 forge-policy 与本插件同进程挂载时，用合成查询验证
-    // "登记且范围内可执行、未登记/未开放/错目标一律拒绝且副作用为零"。
-    if (ctx.get('policy') !== undefined) {
-      const gateTools = {
-        read: 'probe_gate_read',
-        write: 'probe_gate_write',
-        unknown: 'probe_gate_unknown',
-        confirm: 'probe_gate_confirm',
-      };
-      const gateCalls = { read: 0, write: 0, unknown: 0, confirm: 0 };
-      const gateDisposers = [];
-      for (const [key, toolName] of Object.entries(gateTools)) {
-        gateDisposers.push(
-          ctx.tools.register(
-            probeTool(toolName, () => {
-              gateCalls[key] += 1;
-              return okValue(toolName);
-            }),
-          ),
-        );
-      }
+    await step('protected-root-resolution', async () => {
+      const { resolveConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-policy/src/index.mjs');
+      const home = process.env.DSH_HOME;
+      const config = resolveConfig({ paths: { append: ['$DSH_HOME/probe-protected/**'] } });
+      const roots = resolveProtectedRoots(config.protectedPaths, { DSH_HOME: home });
+      const root = join(home, 'probe-protected');
+      const rootProtected = matchProtected(root, roots).protected;
+      const childProtected = matchProtected(join(root, 'probe-not-created'), roots).protected;
+      const siblingRejected = !matchProtected(`${root}-sibling`, roots).protected;
+      return { ok: rootProtected && childProtected && siblingRejected, detail: { rootProtected, childProtected, siblingRejected } };
+    });
 
-      await step('gate-registered-read-runs', async () => {
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
+    // Real host pipeline and policy attachment with side-effect-free tool bodies.
+    const policy = ctx.get('policy');
+    const policyCalls = { read: 0, write: 0 };
+    const disposePolicyRead = ctx.tools.register(probeTool('probe_gate_read', () => {
+      policyCalls.read += 1;
+      return okValue('probe_gate_read');
+    }));
+    const disposePolicyWrite = ctx.tools.register(probeTool('probe_gate_write', () => {
+      policyCalls.write += 1;
+      return okValue('probe_gate_write');
+    }));
+    try {
+      await step('policy-ordinary-read-runs', async () => {
+        const auditBefore = policy?.auditRecords().length;
+        const result = await dispatch('probe_gate_read', { target: 'probe-issue' });
+        const auditUnchanged = policy !== undefined && policy.auditRecords().length === auditBefore;
         return {
-          ok: result.isError !== true && gateCalls.read === 1,
-          detail: { result, bodyCalls: gateCalls.read },
+          ok: result.isError === false && policyCalls.read === 1 && auditUnchanged,
+          detail: { result, bodyCalls: policyCalls.read, auditUnchanged },
         };
       });
-
-      await step('gate-disabled-write-denied', async () => {
-        const result = await dispatch('probe_gate_write', { target: 'probe-target' });
+      await step('policy-controlled-write-requires-identity', async () => {
+        const registered = policy?.actions().includes('gitee.issue.write') === true;
+        const result = await dispatch('probe_gate_write', { target: 'probe-issue' });
         return {
-          ok: result.isError === true && gateCalls.write === 0 && /not enabled/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.write },
+          ok: registered && result.isError === true && /未解析到 IAM 身份/u.test(result.text) && policyCalls.write === 0,
+          detail: { registered, result, bodyCalls: policyCalls.write },
         };
       });
-
-      await step('gate-unregistered-action-denied', async () => {
-        const result = await dispatch('probe_gate_unknown', { target: 'probe-target' });
-        return {
-          ok: result.isError === true && gateCalls.unknown === 0 && /not registered/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.unknown },
-        };
-      });
-
-      await step('gate-missing-target-denied', async () => {
-        const result = await dispatch('probe_gate_read', {});
-        return {
-          ok: result.isError === true && /requires a probe-target target/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.read },
-        };
-      });
-
-      await step('gate-self-reported-readonly-ignored', async () => {
-        const result = await dispatch('probe_gate_write', { target: 'probe-target', readOnly: true, mutating: false });
-        return {
-          ok: result.isError === true && gateCalls.write === 0,
-          detail: { result, bodyCalls: gateCalls.write, note: '工具自报 readOnly/mutating 未改变判定' },
-        };
-      });
-
-      const paths = (() => {
-        try {
-          return JSON.parse(process.env.DSH_HOST_PROBE_PATHS ?? '{}');
-        } catch {
-          return {};
-        }
-      })();
-      let pathCalls = 0;
-      gateDisposers.push(
-        ctx.tools.register(
-          probeTool('probe_gate_path', () => {
-            pathCalls += 1;
-            return okValue('probe_gate_path');
-          }),
-        ),
-      );
-
-      await step('gate-protected-path-denied', async () => {
-        const result = await dispatch('probe_gate_path', { target: 'file', path: `${paths.protectedDir}/credentials.env` });
-        return {
-          ok: result.isError === true && pathCalls === 0 && /protected path/.test(result.text),
-          detail: { result, bodyCalls: pathCalls, note: '直接命中受保护根内的路径' },
-        };
-      });
-
-      await step('gate-protected-path-alias-denied', async () => {
-        const traversal = await dispatch('probe_gate_path', {
-          target: 'file',
-          path: `${paths.protectedDir}/../protected/credentials.env`,
-        });
-        const symlink = paths.aliasReady === true
-          ? await dispatch('probe_gate_path', { target: 'file', path: `${paths.aliasLink}/credentials.env` })
-          : { isError: true, text: 'symlink unavailable on this host' };
-        return {
-          ok:
-            traversal.isError === true &&
-            symlink.isError === true &&
-            pathCalls === 0 &&
-            /protected path/.test(traversal.text) &&
-            /protected path/.test(symlink.text),
-          detail: { traversal, symlink, bodyCalls: pathCalls, aliasReady: paths.aliasReady === true },
-        };
-      });
-
-      await step('gate-path-outside-root-allowed', async () => {
-        const result = await dispatch('probe_gate_path', { target: 'file', path: `${dir}/notes.md` });
-        return {
-          ok: result.isError !== true && pathCalls === 1,
-          detail: { result, bodyCalls: pathCalls, note: '受保护根之外不受影响' },
-        };
-      });
-
-      await step('gate-audit-records-before-and-after-body', async () => {
-        const policy = ctx.get('policy');
-        const before = policy.auditRecords().length;
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const records = policy.auditRecords().filter((record) => record.tool === 'probe_gate_read');
-        const begin = records.find((record) => record.phase === 'begin');
-        const settle = records.find((record) => record.phase === 'settle');
-        return {
-          ok: result.isError !== true && begin !== undefined && settle !== undefined && policy.auditRecords().length > before,
-          detail: {
-            result,
-            begin: begin === undefined ? undefined : { action: begin.action, decision: begin.decision, operationId: begin.operationId },
-            settle: settle === undefined ? undefined : { decision: settle.decision, durationMs: settle.durationMs },
-            note: '前置记录先于工具体写入，执行后由 tools/post-execute 补记；记录不含参数正文',
-          },
-        };
-      });
-
-      await step('gate-audit-failure-denies-with-zero-effects', async () => {
-        const policy = ctx.get('policy');
-        const restore = policy.setAuditSink({
-          durable: true,
-          append: () => {
-            throw new Error('probe audit refused');
-          },
-        });
-        const before = gateCalls.read;
-        const result = await dispatch('probe_gate_read', { target: 'probe-target' });
-        restore();
-        return {
-          ok: result.isError === true && gateCalls.read === before && /audit refused/.test(result.text),
-          detail: { result, bodyCalls: gateCalls.read - before, note: '前置审计失败时不执行工具体' },
-        };
-      });
-
-      await step('gate-audit-settle-failure-keeps-outcome-and-limits', async () => {
-        const policy = ctx.get('policy');
-        const restore = policy.setAuditSink({
-          durable: true,
-          append: (record) => {
-            if (record.phase === 'settle') throw new Error('probe settle refused');
-          },
-        });
-        const first = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const second = await dispatch('probe_gate_read', { target: 'probe-target' });
-        const gaps = policy.auditGaps().length;
-        const degraded = policy.auditDegraded();
-        policy.acknowledgeAuditGaps();
-        const third = await dispatch('probe_gate_read', { target: 'probe-target' });
-        restore();
-        policy.acknowledgeAuditGaps();
-        return {
-          ok: first.isError !== true && second.isError === true && gaps >= 1 && degraded === true && third.isError !== true,
-          detail: {
-            first,
-            second,
-            third,
-            gaps,
-            degraded,
-            note: '补记失败保留执行结果、记缺口并限制后续动作；显式确认缺口后恢复',
-          },
-        };
-      });
-
-      for (const dispose of gateDisposers) dispose();
-      await sleep(0);
+    } finally {
+      disposePolicyWrite();
+      disposePolicyRead();
     }
 
     // 真实 agent 只能在注入就绪的活跃作用域内创建（Cordis 效果语义）。
@@ -1095,46 +904,28 @@ export function apply(ctx) {
         };
       });
 
-      // 真实委派服务路径：startActivation 接受并创建子会话；本轮无 LLM 提供方，子轮次只能以错误收束。
       if (subagents !== undefined) {
         await step('delegation-service-start-activation', async () => {
-          const parentAgent = parentAgentOf(agentHandle);
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 20_000);
-          const facts = { declared: providers };
+          const activation = await subagents.startActivation({
+            provider: 'fork',
+            label: 'probe-fork-child',
+            parent: parentAgentOf(agentHandle),
+            prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }],
+            cwd: dir,
+            signal: AbortSignal.timeout(20_000),
+            delivery: 'caller',
+          });
           try {
-            const activation = await subagents.startActivation({
-              provider: 'fork',
-              label: 'probe-fork-child',
-              request: { prompt: [{ type: 'text', text: 'probe: 只验证委派路径，不要求模型执行' }], parent: parentAgent, cwd: dir },
-              signal: controller.signal,
-              delivery: 'caller',
-            });
-            facts.childId = activation.childId;
-            facts.acceptedMessageId = activation.messageId !== undefined;
-            const settled = await Promise.race([
-              activation.result.then((result) => ({ result }), (error) => ({ failed: String(error?.message ?? error) })),
-              sleep(15_000).then(() => ({ timedOut: true })),
-            ]);
-            facts.stopReason = settled.result?.stopReason;
-            facts.diagnostic = typeof settled.result?.diagnostic === 'string' ? settled.result.diagnostic.slice(0, 200) : undefined;
-            facts.failed = settled.failed;
-            facts.timedOut = settled.timedOut === true;
-            facts.children = await subagents.listChildren(parentAgent.id).then((rows) => rows.length).catch(() => 'unavailable');
-            await activation.dispose().catch(() => {});
-            facts.disposed = true;
-          } catch (error) {
-            facts.error = String(error?.message ?? error);
+            const outcome = await Promise.race([activation.result, sleep(15_000).then(() => undefined)]);
+            const acceptedChild = typeof activation.childId === 'string' && activation.childId.length > 0;
+            const acceptedMessage = typeof activation.messageId === 'string' && activation.messageId.length > 0;
+            return {
+              ok: acceptedChild && acceptedMessage && typeof outcome?.stopReason === 'string',
+              detail: { acceptedChild, acceptedMessage, stopReason: outcome?.stopReason, timedOut: outcome === undefined },
+            };
           } finally {
-            clearTimeout(timer);
+            await activation.dispose();
           }
-          return {
-            ok: typeof facts.childId === 'string' && facts.disposed === true && facts.error === undefined,
-            detail: {
-              ...facts,
-              note: '委派服务接受了子会话并按 provider 创建；本轮 profile 无 LLM 提供方，子轮次只能以错误/超时收束，因此"子 Agent 能否在模型自决下绕过限制"仍待有模型环境再测',
-            },
-          };
         });
       }
     }

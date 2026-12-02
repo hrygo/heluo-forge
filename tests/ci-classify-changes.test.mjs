@@ -111,6 +111,64 @@ test('macOS runs for desktop-only changes and when the PR diff cannot be confirm
   assert.equal(classifyChanges({ eventName: 'push' }).run_macos, true);
 });
 
+test('DSH host probe runs for baseline, CI, probe and runtime inputs', (t) => {
+  const repo = fixture(t);
+  const paths = [
+    '.dsh-version',
+    '.node-version',
+    '.github/workflows/check.yml',
+    'scripts/ci-classify-changes.mjs',
+    'scripts/link-workspace.mjs',
+    'scripts/lib/dsh-version.mjs',
+    'scripts/lib/host-probe-gate.mjs',
+    'scripts/probe/run-host-probe.mjs',
+    'scripts/probe/host-probe-plugin.mjs',
+    'tests/host-probe.test.mjs',
+    'packages/forge-enterprise/cordis.patch.yml',
+    'packages/forge-policy/src/catalog.mjs',
+    'packages/forge-iam/src/model-gate.mjs',
+    'packages/forge-credentials-keychain/src/index.mjs',
+    'packages/forge-brand/src/index.mjs',
+    'packages/forge-engineering/src/switches.mjs',
+    'package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+  ];
+  let base = repo.base;
+  for (const path of paths) {
+    repo.write(path);
+    const head = repo.commit();
+    const result = classify(repo, base, head);
+    assert.equal(result.run_dsh_host_probe, true, path);
+    assert.equal(result.run_platforms, true, path);
+    base = head;
+  }
+});
+
+test('DSH host probe skips isolated documentation and unrelated code', (t) => {
+  const repo = fixture(t);
+  repo.write('docs/guide.md', '# revised\n');
+  repo.write('scripts/probe/README.md');
+  repo.write('packages/forge-policy/docs/DETAIL.md');
+  repo.write('packages/forge-engineering/README.md');
+  const docs = repo.commit();
+  assert.equal(classify(repo, repo.base, docs).run_dsh_host_probe, false);
+
+  repo.write('packages/example/src/app.mjs', 'export {};\n');
+  const result = classify(repo, docs, repo.commit());
+  assert.equal(result.run_platforms, true);
+  assert.equal(result.run_dsh_host_probe, false);
+});
+
+test('DSH host probe runs when a required input is renamed out of scope', (t) => {
+  const repo = fixture(t);
+  const input = 'scripts/probe/host-probe-plugin.mjs';
+  repo.write(input);
+  const base = repo.commit();
+  renameSync(join(repo.root, input), join(repo.root, 'docs/moved.md'));
+  assert.equal(classify(repo, base, repo.commit()).run_dsh_host_probe, true);
+});
+
 test('new portable documentation paths skip platforms', async (t) => {
   for (const path of ['docs/new.md', 'docs/新设计/说明.md']) {
     await t.test(JSON.stringify(path), (child) => {
@@ -625,7 +683,7 @@ test('CLI appends its boolean output and reports a reason', (t) => {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\nrun_platforms=false\nrun_macos=false\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'already=present\nrun_platforms=false\nrun_macos=false\nrun_dsh_host_probe=false\n');
   assert.match(result.stdout, /documentation-only changes/u);
 });
 
@@ -643,7 +701,7 @@ test('CLI runs all platforms when GITHUB_SHA is missing or mismatched', async (t
       else env.GITHUB_SHA = githubSha;
       const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
     });
   }
 });
@@ -655,7 +713,7 @@ test('CLI runs all platforms for push without requiring an event payload', (t) =
   delete env.GITHUB_EVENT_PATH;
   const result = spawnSync(process.execPath, [script], { cwd: repo.root, env, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\n');
+  assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
   assert.match(result.stdout, /full platform checks/u);
 });
 
@@ -672,7 +730,7 @@ test('CLI falls back to full checks for missing or invalid event JSON', async (t
         encoding: 'utf8',
       });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\n');
+      assert.equal(readFileSync(outputPath, 'utf8'), 'run_platforms=true\nrun_macos=true\nrun_dsh_host_probe=true\n');
     });
   }
 });

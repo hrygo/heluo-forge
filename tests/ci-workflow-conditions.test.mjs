@@ -189,6 +189,8 @@ function expressionValue(expression, scenario, { caseInsensitive = true } = {}) 
     if (token === 'needs.changes.result') return scenario.result;
     if (token === 'needs.changes.outputs.run_platforms') return scenario.output;
     if (token === 'needs.changes.outputs.run_macos') return scenario.macos;
+    if (token === 'needs.changes.outputs.run_dsh_host_probe') return scenario.hostProbe;
+    if (token === 'github.job') return scenario.job;
     if (token === 'github.event_name') return scenario.event;
     if (token === 'github.run_attempt') return scenario.runAttempt;
     if (token === 'github.triggering_actor') return scenario.actor;
@@ -528,6 +530,42 @@ function replaceJob(source, id, transform) {
 
 test('workflow keeps platform contexts fixed and fails closed when classification is uncertain', () => {
   assert.deepEqual(workflowProblems(workflow), []);
+});
+
+test('the required Linux x64 check runs the locked DSH host probe only when needed', () => {
+  const jobs = jobsOf(workflow);
+  const changes = jobs.get('changes');
+  const output = '$' + '{{ steps.classify.outputs.run_dsh_host_probe || steps.full.outputs.run_dsh_host_probe }}';
+  assert.ok(changes.includes('      run_dsh_host_probe: ' + output));
+  assert.match(changes, /run_dsh_host_probe=true/u);
+
+  const linux = jobs.get('native-linux-x64');
+  assert.ok(needsChanges(linux));
+  const linuxSteps = stepBlocks(stepsOf(workflow, linux));
+  const isProbe = (step) => step.startsWith('      - name: Run the locked DSH host probe\n');
+  const probe = linuxSteps.find(isProbe);
+  const link = linuxSteps.find((step) => stepField(step, 'run') === 'node scripts/link-workspace.mjs');
+  assert.ok(probe && link && linuxSteps.indexOf(link) < linuxSteps.indexOf(probe));
+  assert.equal(stepField(probe, 'continue-on-error'), undefined);
+  assert.match(probe, /dsh_version=\$\(node .*readDshVersion\(\)/u);
+  assert.match(probe, /"@deepseek-ai\/dsh@\$dsh_version"/u);
+  assert.match(probe, /actual_version=\$\([^\n]*"\$dsh_bin" --version\)/u);
+  assert.match(probe, /\n {10}if \[ "\$actual_version" != "\$dsh_version" \]; then\n[^\n]+\n {12}exit 1\n {10}fi\n/u);
+  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs/u);
+
+  for (const [job, definition] of jobs) {
+    for (const step of stepBlocks(stepsOf(workflow, definition)).filter(isProbe)) {
+      for (const [result, hostProbe, required] of [
+        ['success', 'true', true],
+        ['success', 'false', false],
+        ['success', '', true],
+        ['failure', 'false', true],
+      ]) {
+        const actual = expressionValue(expressionBody(stepField(step, 'if')), { job, result, hostProbe });
+        assert.equal(actual, job === 'native-linux-x64' && required, [job, result, hostProbe].join('/'));
+      }
+    }
+  }
 });
 
 test('verify rejects a pull request whose head is another repository', () => {

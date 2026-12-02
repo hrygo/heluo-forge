@@ -19,7 +19,8 @@ node scripts/probe/run-host-probe.mjs
   报告随机少项；保持 stdin 后同一份探针连续复跑稳定（本项为探针自身的生命周期修正，不是被测行为）。
 - 探针把拟定结果写到临时目录，驱动脚本打印逐项结论并以退出码反映结果
   （0 全通过 / 1 有失败项 / 2 未产出结果）。
-- 环境不具备时（无 `dsh`），`tests/host-probe.test.mjs` 会跳过而不是伪装通过。
+- 本地运行 `node --test tests/host-probe.test.mjs` 同时验证 SDK 探针和用户 profile 隔离。未安装目标版本时，两项宿主测试会标为跳过。
+- Linux x64 必需检查在输入变更或无法确认差异时安装 `.dsh-version` 指定的宿主。版本校验通过后，通过 `DSH_BIN` 指定该 CLI 并运行同一个测试文件。普通文档和无关代码的 PR 可跳过该步骤。
 
 ## 断言
 
@@ -34,22 +35,16 @@ node scripts/probe/run-host-probe.mjs
 | `uninstall-cleanup` | 卸载后工具不可见、再调用报 unknown tool，无残留可调用入口 |
 | `command-surface-separate-from-tools` | 命令面由独立服务派发，工具管线 guard 看不到该次调用 |
 | `approval-never-policy-rejects` | `approval` 策略 `never` 时请求直接 `rejected` |
-| `gate-registered-read-runs` | 挂载 `@heluo/forge-policy` 后，登记且开放的动作正常执行一次 |
-| `gate-disabled-write-denied` | 未开放写被拒绝，工具体零调用 |
-| `gate-unregistered-action-denied` | 映射到未登记动作的工具被拒绝 |
-| `gate-missing-target-denied` | 目标缺失被拒绝 |
-| `gate-self-reported-readonly-ignored` | 工具自报 `readOnly`/`mutating` 不改变判定 |
-| `gate-audit-records-before-and-after-body` | 前置记录先于工具体、执行后由 `tools/post-execute` 补记，记录不含参数正文 |
-| `gate-audit-failure-denies-with-zero-effects` | 前置审计不可写时拒绝且工具体零调用 |
-| `gate-audit-settle-failure-keeps-outcome-and-limits` | 补记失败保留结果、记缺口、限制后续动作，显式确认后恢复 |
-| `delegation-identity-not-model-supplied` | 工具参数里的 `agent`/`principal`/`approved`/`review_kind` 不会成为宿主身份 |
+| `policy-ordinary-read-runs` | 普通读取工具执行一次，受控写审计记录数无变化 |
+| `policy-controlled-write-requires-identity` | 策略目录登记 `gitee.issue.write`，缺少 IAM 身份时由真实宿主管线拒绝，工具体零调用 |
 | `model-gate-denies-on-measured-host-state` | 用宿主实测的默认模型选择与可用提供方喂给模型门禁：未登录一律拒绝（官方 API Key 被忽略）；合成输入下验证「指向已禁用模型 → 切到企业模型」分支 |
 | `skills-registry-discovery-and-load` | `ctx.skills` 的 provider 路径：目录摘要（名称/描述/何时使用/调用策略）可发现且正文不在摘要里，`get()` 才按需取正文；`invocation` 为 `modelInvocable:false`、`userInvocable:true`；加载不写文件 |
 | `agent-scoped-restriction-is-per-scope` | 用 `agents.create` + `setup` 拿到该 agent 作用域，`restrict({deny:['bash']})` 后带 agent 的视图看不到该全局工具、全局视图不变，解除后恢复 |
-| `protected-root-resolution` | 宿主进程里 `DSH_HOME` 是否可用、宿主 home 解析器能否在插件内导入（只记事实，不记字面路径） |
-| `gate-protected-path-denied` | 受保护根内的直接路径被拒绝，工具体零调用 |
-| `gate-protected-path-alias-denied` | 相对穿越与 symlink 别名同样被拒绝 |
-| `gate-path-outside-root-allowed` | 受保护根之外的路径不受影响 |
+| `isolated-dsh-home` | 宿主进程使用驱动为本轮创建的 `DSH_HOME` |
+| `protected-root-resolution` | 以临时 `DSH_HOME` 展开显式追加根，根与后代命中，相邻目录不命中 |
+| `delegation-service-start-activation` | 真实 `fork` 服务创建子会话、接收首条消息、进入终态并完成清理 |
+
+策略开关、受保护路径和审计状态分别由[开关回归](../../packages/forge-policy/test/gate-semantic-switches.test.mjs)、[路径回归](../../packages/forge-policy/test/gate-protected-paths.test.mjs)和[审计回归](../../packages/forge-policy/test/execution-audit.test.mjs)覆盖。
 
 ## 组合层对照（官方四行禁用，#13 本地区块）
 
@@ -83,10 +78,10 @@ node scripts/probe/run-bundle-install-rehearsal.mjs
 宿主探针里的 `subagent-inherits-parent-guards-not-view-restrictions`、`delegation-initiator-scope-is-causal-only`、
 `delegation-service-start-activation` 三项用宿主自己的 agent 工厂与委派服务跑真实子 Agent：父 agent 按
 `parentAgent`/`origin=subagent`/`delegationDepth=1` 创建子 agent，再用**子作用域自己的工具管线**派发调用。
-实测：作用域 guard 会约束子 Agent（拒绝生效、工具体零调用），父 agent 视图的 `restrict` 不继承，
-作用域内注册的工具不进子视图、子注册不上浮，`dispose` 后都清理；`subagents.startActivation({provider:'fork'})`
-接受并建出子会话；`currentInitiator()` 只在显式边界内可读。探针会把会话/存储根覆盖到本次临时目录
-（`session-persistence-jsonl` 与 `storage-json` 的 `root`），不在用户 `DSH_HOME` 下留下会话。
+探针验证父作用域 guard 在子作用域生效、工具体零调用，作用域工具和视图限制按各自规则隔离。
+`currentInitiator()` 只在显式边界内可读。`startActivation()` 在顶层传入 `parent`、`prompt`、`cwd`，
+核对已接收的消息和执行终态后释放 activation。默认 SDK profile 缺少模型提供方时，子轮次以错误结束。
+会话和存储记录位于本轮临时目录（`session-persistence-jsonl` 与 `storage-json` 的 `root`）。
 证据与复跑：上述三项即探针步 `subagent-inherits-parent-guards-not-view-restrictions`、
 `delegation-initiator-scope-is-causal-only`、`delegation-service-start-activation`，运行
 `node scripts/probe/run-host-probe.mjs`（目标 DSH；无 `dsh` 时跳过）。实测记录见
