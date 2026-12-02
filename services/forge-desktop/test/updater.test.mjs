@@ -400,6 +400,59 @@ test('createUpdater verifies Ed25519 manifest signature and rejects tampered man
   assert.equal(ok.available.version, '0.5.0');
 });
 
+test('允许内网 http 时不放松验签：配置了公钥时，http 源上签名无效或缺失的清单照样拒绝', async (t) => {
+  const dir = tempDir(t);
+  const cacheDir = join(dir, 'cache');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const artifact = 'heluo-forge-enterprise-0.5.0-setup-x64.exe';
+  const exe = Buffer.from('intranet-exe');
+  const tamperedExe = Buffer.from('tampered-evil-exe');
+  const manifestFor = (bytes) => ['version: 0.5.0', `path: ${artifact}`, `sha512: ${sha512Base64(bytes)}`].join('\n');
+  const signedManifest = manifestFor(exe);
+  const sig = cryptoSign(
+    null,
+    Buffer.from(manifestSigningPayload({ platform: 'win32', channel: 'stable', manifest: parseUpdateManifest(signedManifest, 'win32') }), 'utf8'),
+    privateKey,
+  ).toString('base64');
+  const feedUrl = 'http://update.corp.example/desktop';
+  const base = { currentVersion: '0.1.0', platform: 'win32', feedUrl, cacheDir };
+
+  // 改写流量的人把清单与安装包一起换掉：SHA-512 对得上，签名对不上。
+  const swapped = createUpdater({ ...base, publicKey: publicPem, requireSignature: true, fetchText: async (url) => (url.endsWith('.sig') ? sig : manifestFor(tamperedExe)) });
+  const blocked = await swapped.checkForUpdates();
+  assert.equal(blocked.status, 'error');
+  assert.equal(blocked.error.code, 'UPDATE_SIGNATURE_INVALID');
+  assert.equal(blocked.available, null);
+
+  // 源上根本没有签名文件。
+  const unsigned = createUpdater({
+    ...base,
+    publicKey: publicPem,
+    requireSignature: true,
+    fetchText: async (url) => {
+      if (url.endsWith('.sig')) throw new Error('404 Not Found');
+      return signedManifest;
+    },
+  });
+  const missing = await unsigned.checkForUpdates();
+  assert.equal(missing.status, 'error');
+  assert.equal(missing.available, null);
+
+  // 有效签名的 http 源照常可用：想要来源认证的内网部署只需配置公钥，不必改回 https。
+  const valid = createUpdater({ ...base, publicKey: publicPem, requireSignature: true, fetchText: async (url) => (url.endsWith('.sig') ? sig : signedManifest) });
+  const ok = await valid.checkForUpdates();
+  assert.equal(ok.status, 'available');
+  assert.equal(ok.available.downloadUrl, `${feedUrl}/stable/${artifact}`);
+
+  // 已知并接受的边界（2026-12-02 负责人裁决内网走 http 且不验签）：没有配公钥时，同一次改写不会被发现。
+  // SHA-512 与安装包来自同一台服务器，只防损坏、不防冒充。这条断言如实记录边界，不是在保护什么。
+  const unverified = createUpdater({ ...base, fetchText: async (url) => (url.endsWith('.sig') ? sig : manifestFor(tamperedExe)) });
+  const accepted = await unverified.checkForUpdates();
+  assert.equal(accepted.status, 'available');
+  assert.equal(accepted.available.sha512, sha512Base64(tamperedExe));
+});
+
 test('createUpdater aborts hanging checkForUpdates on timeout and preserves persisted force-update policy offline', async (t) => {
   const dir = tempDir(t);
   const cacheDir = join(dir, 'cache');
