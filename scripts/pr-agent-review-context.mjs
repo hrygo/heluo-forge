@@ -6,7 +6,7 @@ export const reviewFindingLimit = 10;
 export const reviewMarker = '<!-- pr-agent:review:full -->';
 const receiptPattern = /^<!-- heluo-forge-pr-agent-review-run:v1 ([1-9]\d*) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40}) (\S+) (initial|retry) -->$/u;
 const reviewWorkflowPath = '.github/workflows/pr-agent.yml';
-const reviewJobName = '洛神 (ubuntu-x64)';
+export const reviewJobName = '洛神评审 (ubuntu-x64)';
 const threadQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

@@ -75,7 +75,7 @@ function fakeGitHub() {
       if (execution) {
         const step = state.approvalSteps.get(path) ?? { status: 'completed', conclusion: 'success' };
         return { jobs: [{
-          name: '洛神自动批准 (ubuntu-x64)',
+          name: '洛神批准判定 (ubuntu-x64)',
           run_id: Number(execution[1]),
           run_attempt: Number(execution[2]),
           status: step.status,

@@ -1,9 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { isActiveLuoshenChangeRequest } from './pr-agent-change-request.mjs';
 import { hasIndependentApprovalGate } from './pr-agent-approval-policy.mjs';
-import { approvalThreadReason, isConfirmedThreadFailure, readReviewThreads } from './pr-agent-review-context.mjs';
+import { approvalThreadReason, isConfirmedThreadFailure, readReviewThreads, reviewJobName } from './pr-agent-review-context.mjs';
 import { isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, validId } from './pr-agent-github.mjs';
 
+const approvalJobName = '洛神批准判定 (ubuntu-x64)';
 const approvalPrefix = '<!-- heluo-forge-pr-agent-approval:v1';
 const executionPrefix = '<!-- heluo-forge-pr-agent-approval-run:v1';
 const pendingDismissalMarker = '<!-- heluo-forge-pr-agent-approval-dismissal-pending:v1 -->';
@@ -199,7 +200,7 @@ async function approvalVerificationFailed(github, review) {
     throw error;
   }
   const { jobs } = executionDetails;
-  const job = jobs?.find((entry) => entry.name === '洛神自动批准 (ubuntu-x64)' &&
+  const job = jobs?.find((entry) => entry.name === approvalJobName &&
     entry.run_id === Number(runId) && entry.run_attempt === Number(runAttempt));
   if (!job) throw new Error(`Cannot verify the job that published automatic approval ${review.id}`);
   if (job.status !== 'completed') return false;
