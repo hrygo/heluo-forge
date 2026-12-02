@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  constants, createWriteStream, linkSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  constants, createWriteStream, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -146,10 +146,11 @@ export async function resolveCoremailReleaseCandidate({ pinned, ...input }) {
 const selectionDigest = (candidate) => sha256Of(JSON.stringify(candidate));
 
 function argsOf(argv) {
-  let values;
+  let parsed;
   try {
-    ({ values } = parseArgs({ args: argv, options: {
+    parsed = parseArgs({ args: argv, tokens: true, options: {
       'repository-id': { type: 'string' },
+      'batch-store': { type: 'string' },
       'record-selection': { type: 'string' },
       'resume-selection': { type: 'string' },
       'stage-assets': { type: 'string' },
@@ -157,12 +158,18 @@ function argsOf(argv) {
       tag: { type: 'string' },
       corp: { type: 'string' },
       'source-commit': { type: 'string' },
-    } }));
+    } });
   } catch {
-    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --record-selection or --resume-selection with --tag, --corp and --source-commit. Only --resume-selection accepts --stage-assets or --verify-staged-assets');
+    fail('COREMAIL_RELEASE_CONFIG', 'use --repository-id and optionally --batch-store, --record-selection or --resume-selection with --tag, --corp and --source-commit. Only --resume-selection accepts --stage-assets or --verify-staged-assets');
+  }
+  const { values, tokens } = parsed;
+  const options = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
+  if (new Set(options).size !== options.length) {
+    fail('COREMAIL_RELEASE_CONFIG', 'provide each release preparation option once');
   }
   const repositoryId = /^\d+$/u.test(values['repository-id'] ?? '') ? Number(values['repository-id']) : undefined;
   if (!isId(repositoryId)) fail('COREMAIL_RELEASE_CONFIG', 'a trusted numeric repository ID is required');
+  const store = values['batch-store'];
   const output = values['record-selection'];
   const resume = values['resume-selection'];
   const { tag, corp, 'source-commit': sourceCommit, 'stage-assets': stageOutput, 'verify-staged-assets': stageInput } = values;
@@ -171,16 +178,21 @@ function argsOf(argv) {
   if (stageReceipt !== undefined && (!resume || stageReceipt === '' || (verifyStage && stageOutput !== undefined))) {
     fail('COREMAIL_RELEASE_CONFIG', 'use one staging action with a selection receipt and a stage receipt path');
   }
-  if (output === undefined && resume === undefined && tag === undefined && corp === undefined && sourceCommit === undefined) {
+  if (store === undefined && output === undefined && resume === undefined
+      && tag === undefined && corp === undefined && sourceCommit === undefined) {
     return { repositoryId };
   }
   const privateBuild = /^\d+$/u.test(corp ?? '') ? Number(corp) : undefined;
   const version = versionFromTag(tag);
-  if ((output === undefined) === (resume === undefined) || (output ?? resume) === ''
+  const actions = [store, output, resume].filter((value) => value !== undefined);
+  if (actions.length !== 1 || actions[0] === ''
       || version === null || tag !== `v${version}` || !isId(privateBuild)
       || sourceCommit?.length !== 40 || !/^[a-f0-9]{40}$/u.test(sourceCommit)) {
     fail('COREMAIL_RELEASE_CONFIG', 'a selection requires one action and the Forge release tag, private build number and source commit');
   }
+  const batch = { tag, privateBuild, sourceCommit };
+  if (store !== undefined) return { repositoryId, store, batch };
+
   let path;
   let stage;
   try {
@@ -189,21 +201,23 @@ function argsOf(argv) {
   } catch {
     fail('COREMAIL_RELEASE_CONFIG', 'receipt paths must be outside the checkout');
   }
-  return { repositoryId, record: output !== undefined, path, stage, verifyStage, batch: { tag, privateBuild, sourceCommit } };
+  return { repositoryId, record: output !== undefined, path, stage, verifyStage, batch };
 }
 
 function receiptError(kind, reason, message) {
   fail(`COREMAIL_${kind.toUpperCase()}_${reason}`, message);
 }
 
-function requireNewReceipt(path, kind) {
-  let found;
+function receiptExists(path, kind) {
   try {
-    found = lstatSync(path, { throwIfNoEntry: false });
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
   } catch {
     receiptError(kind, 'IO', `cannot inspect the ${kind} receipt path`);
   }
-  if (found !== undefined) receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
+}
+
+function requireNewReceipt(path, kind) {
+  if (receiptExists(path, kind)) receiptError(kind, 'EXISTS', `this ${kind} receipt already exists`);
 }
 
 function readReceipt(path, kind) {
@@ -255,6 +269,7 @@ function writeSelection(path, batch, candidate) {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+  return receipt;
 }
 
 async function assetBody(endpoint, token, signal) {
@@ -386,6 +401,85 @@ async function verifyStagedAssets(path, stagedAssets, selectedAssets) {
   }
 }
 
+function allocateBatchDirectory(store, { tag, privateBuild, sourceCommit }) {
+  const parts = [tag, `corp.${privateBuild}`, sourceCommit];
+  let directory;
+  try {
+    if (!isAbsolute(store)) throw new Error('expected an absolute store path');
+    directory = resolve(store);
+    if (relative(directory, realpathSync(directory)) !== '' || !lstatSync(directory).isDirectory()) {
+      throw new Error('expected an existing unlinked store directory');
+    }
+    assertOutsideDirectory(directory, CHECKOUT, 'batch store');
+    assertOutsideDirectory(join(directory, ...parts), CHECKOUT, 'batch directory');
+  } catch {
+    fail('COREMAIL_RELEASE_CONFIG', 'the batch store must be an existing absolute directory outside the checkout with no symbolic links');
+  }
+  try {
+    for (const part of parts) {
+      directory = join(directory, part);
+      let entry = lstatSync(directory, { throwIfNoEntry: false });
+      if (entry === undefined) {
+        try {
+          mkdirSync(directory, { mode: 0o700 });
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+        entry = lstatSync(directory);
+      }
+      if (!entry.isDirectory()) throw new Error('expected an unlinked batch directory');
+    }
+    return directory;
+  } catch {
+    fail('COREMAIL_BATCH_STORE_INVALID', 'cannot allocate a plain directory for this batch');
+  }
+}
+
+async function confirmedCandidate(input) {
+  const selected = await resolveCoremailReleaseCandidate(input);
+  return resolveCoremailReleaseCandidate({ ...input, pinned: selected });
+}
+
+async function resumeBatch({ path, stage, verifyStage, batch }, input) {
+  const selection = readSelection(path, batch, input.repositoryId);
+  const { repositoryId, releaseId, resolvedAt, metadataSha256 } = selection;
+  const stagedAssets = verifyStage ? readStage(stage, selection) : undefined;
+  if (stage !== undefined && !verifyStage) requireNewReceipt(stage, 'stage');
+  const candidate = await fetchCandidate(input, { schema: CANDIDATE_SCHEMA, repositoryId, releaseId, resolvedAt });
+  if (selectionDigest(candidate) !== metadataSha256) {
+    fail('COREMAIL_CANDIDATE_CHANGED', 'the selected Release or its assets have changed');
+  }
+  if (verifyStage) {
+    await verifyStagedAssets(stage, stagedAssets, candidate.assets);
+    return { assetCount: candidate.assets.length, verified: true };
+  }
+  if (stage !== undefined) {
+    await stageAssets(stage, selection, candidate, input);
+    return { assetCount: candidate.assets.length, staged: true };
+  }
+  return { assetCount: candidate.assets.length };
+}
+
+async function prepareBatch({ store, batch }, input) {
+  const directory = allocateBatchDirectory(store, batch);
+  const path = join(directory, 'candidate.json');
+  const stage = join(directory, 'stage.json');
+  const verifyStage = receiptExists(stage, 'stage');
+  if (verifyStage || receiptExists(path, 'selection')) {
+    return resumeBatch({ path, stage, verifyStage, batch }, input);
+  }
+
+  // A staging directory can survive interruption before the stage receipt is published.
+  if (readdirSync(directory).some((entry) => entry.startsWith('.coremail-stage-'))) {
+    receiptError('selection', 'INVALID', 'the batch contains staged files but has no selection receipt');
+  }
+  requireNewReceipt(path, 'selection');
+  const candidate = await confirmedCandidate(input);
+  const selection = writeSelection(path, batch, candidate);
+  await stageAssets(stage, selection, candidate, input);
+  return { assetCount: candidate.assets.length, staged: true };
+}
+
 async function main() {
   const args = argsOf(process.argv.slice(2));
   const input = {
@@ -393,31 +487,18 @@ async function main() {
     repositoryId: args.repositoryId,
     token: process.env.GH_TOKEN,
   };
-  let candidate;
-  let stageResult;
-  if (args.path !== undefined && !args.record) {
-    const selection = readSelection(args.path, args.batch, args.repositoryId);
-    const { repositoryId, releaseId, resolvedAt, metadataSha256 } = selection;
-    const stagedAssets = args.verifyStage ? readStage(args.stage, selection) : undefined;
-    if (args.stage !== undefined && !args.verifyStage) requireNewReceipt(args.stage, 'stage');
-    candidate = await fetchCandidate(input, { schema: CANDIDATE_SCHEMA, repositoryId, releaseId, resolvedAt });
-    if (selectionDigest(candidate) !== metadataSha256) {
-      fail('COREMAIL_CANDIDATE_CHANGED', 'the selected Release or its assets have changed');
-    }
-    if (args.verifyStage) {
-      await verifyStagedAssets(args.stage, stagedAssets, candidate.assets);
-      stageResult = { verified: true };
-    } else if (args.stage !== undefined) {
-      await stageAssets(args.stage, selection, candidate, input);
-      stageResult = { staged: true };
-    }
+  let result;
+  if (args.store !== undefined) {
+    result = await prepareBatch(args, input);
+  } else if (args.path !== undefined && !args.record) {
+    result = await resumeBatch(args, input);
   } else {
     if (args.record) requireNewReceipt(args.path, 'selection');
-    const selected = await resolveCoremailReleaseCandidate(input);
-    candidate = await resolveCoremailReleaseCandidate({ ...input, pinned: selected });
+    const candidate = await confirmedCandidate(input);
     if (args.record) writeSelection(args.path, args.batch, candidate);
+    result = { assetCount: candidate.assets.length };
   }
-  console.log(JSON.stringify({ selected: true, assetCount: candidate.assets.length, ...stageResult }));
+  console.log(JSON.stringify({ selected: true, ...result }));
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

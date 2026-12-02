@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -184,7 +184,7 @@ const execute = promisify(execFile);
 const batch = { tag: 'v1.2.3', privateBuild: 2, sourceCommit: 'a'.repeat(40) };
 
 function selectionCli(t) {
-  const directory = mkdtempSync(join(tmpdir(), 'forge-release-selection-'));
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'forge-release-selection-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = join(directory, 'requests');
   return {
@@ -197,7 +197,7 @@ function selectionCli(t) {
       return list;
     },
     async run(mode, path, {
-      releases = [release()], build = batch, pinnedUnavailable = false, participant, stage, verify, transfers = {}, afterTransfer,
+      releases = [release()], build = batch, pinnedUnavailable = false, participant, stage, verify, batchResult, transfers = {}, afterTransfer, extraArgs = [], cwd,
     } = {}) {
       const settings = { api, slug, repositoryId: input.repositoryId, releases, log, directory, pinnedUnavailable, participant,
         stage, transfers, afterTransfer, token: input.token };
@@ -256,15 +256,18 @@ function selectionCli(t) {
         '--tag', build.tag, '--corp', String(build.privateBuild), '--source-commit', build.sourceCommit,
         ...(stage === undefined ? [] : ['--stage-assets', stage]),
         ...(verify === undefined ? [] : ['--verify-staged-assets', verify]),
+        ...extraArgs,
       ], {
         env: { HELUO_COREMAIL_REPOSITORY_URL: input.repositoryUrl, GH_TOKEN: input.token, SystemRoot: process.env.SystemRoot },
         timeout: 12_000,
+        cwd,
       });
       assert.equal(stderr, '');
       assert.deepEqual(JSON.parse(stdout), {
         selected: true, assetCount: 2,
         ...(stage === undefined ? {} : { staged: true }),
         ...(verify === undefined ? {} : { verified: true }),
+        ...batchResult,
       });
     },
   };
@@ -446,6 +449,152 @@ test('restored staged originals verify from a new batch directory by pinned ID a
   await refusedSelection(cli.run('--resume-selection', recovered, { verify, releases: [drift, release(52)] }),
     'COREMAIL_CANDIDATE_CHANGED');
   assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+});
+
+test('the controlled batch CLI prepares and then verifies the same batch as Latest advances', async (t) => {
+  const cli = selectionCli(t);
+  const { original, transfers } = assetTransferFixture();
+  const advanced = release(52, { assets: original.assets });
+  const batchRoot = join(cli.directory, batch.tag, 'corp.2', batch.sourceCommit);
+  await cli.run('--batch-store', cli.directory, { releases: [original], transfers, batchResult: { staged: true } });
+  assert.deepEqual(cli.calls(), [
+    api, api + '/releases/latest', api, api + '/releases/51',
+    downloadById(61), downloadById(62), downloadObject, api, api + '/releases/51',
+  ]);
+  const selection = join(batchRoot, 'candidate.json');
+  const stage = join(batchRoot, 'stage.json');
+  const recordedSelection = readFileSync(selection);
+  const recordedStage = readFileSync(stage);
+  const originals = JSON.parse(recordedStage).assets.map(({ file }) => join(batchRoot, file));
+  const recordedOriginals = originals.map((file) => readFileSync(file));
+  assert.equal(JSON.parse(recordedSelection).releaseId, 51);
+
+  await cli.run('--batch-store', cli.directory, { releases: [original, advanced], batchResult: { verified: true } });
+  assert.deepEqual(cli.calls(), [api, api + '/releases/51']);
+  assert.deepEqual(readFileSync(selection), recordedSelection);
+  assert.deepEqual(readFileSync(stage), recordedStage);
+  assert.deepEqual(originals.map((file) => readFileSync(file)), recordedOriginals);
+
+  await cli.run('--batch-store', cli.directory, {
+    build: { ...batch, privateBuild: 3 }, releases: [original, advanced], transfers, batchResult: { staged: true },
+  });
+  const nextSelection = join(cli.directory, batch.tag, 'corp.3', batch.sourceCommit, 'candidate.json');
+  assert.equal(JSON.parse(readFileSync(nextSelection)).releaseId, 52);
+  assert.equal(cli.calls().filter((url) => url.endsWith('/releases/latest')).length, 1);
+  assert.deepEqual(readFileSync(selection), recordedSelection);
+});
+
+test('the controlled batch CLI resumes after a transfer failure without choosing Latest again', async (t) => {
+  const cli = selectionCli(t);
+  const { original, transfers } = assetTransferFixture();
+  const batchRoot = join(cli.directory, batch.tag, 'corp.2', batch.sourceCommit);
+  await refusedSelection(cli.run('--batch-store', cli.directory, { releases: [original] }), 'COREMAIL_ASSET_TRANSFER_FAILED');
+  assert.deepEqual(readdirSync(batchRoot), ['candidate.json']);
+  const path = join(batchRoot, 'candidate.json');
+  const selection = readFileSync(path);
+  cli.calls();
+
+  await cli.run('--batch-store', cli.directory, {
+    releases: [original, release(52)], transfers, batchResult: { staged: true },
+  });
+  assert.deepEqual(cli.calls(), [
+    api, api + '/releases/51', downloadById(61), downloadById(62), downloadObject, api, api + '/releases/51',
+  ]);
+  assert.deepEqual(readFileSync(path), selection);
+});
+
+test('the controlled batch CLI reuses the winning selection after two processes race', async (t) => {
+  const cli = selectionCli(t);
+  const { original, transfers } = assetTransferFixture();
+  const advanced = release(52, { assets: original.assets });
+  const results = await Promise.allSettled([original, advanced].map((candidate, index) =>
+    cli.run('--batch-store', cli.directory, {
+      releases: [candidate], transfers, participant: ['one', 'two'][index], batchResult: { staged: true },
+    })));
+  const winner = results.findIndex(({ status }) => status === 'fulfilled');
+  assert.notEqual(winner, -1);
+  const loser = results[1 - winner];
+  assert.equal(loser.status, 'rejected');
+  await refusedSelection(Promise.reject(loser.reason), 'COREMAIL_SELECTION_EXISTS');
+  const batchRoot = join(cli.directory, batch.tag, 'corp.2', batch.sourceCommit);
+  const selection = readFileSync(join(batchRoot, 'candidate.json'));
+  const stage = readFileSync(join(batchRoot, 'stage.json'));
+  const selectedId = [original, advanced][winner].id;
+  assert.equal(JSON.parse(selection).releaseId, selectedId);
+  assert.equal(JSON.parse(stage).releaseId, selectedId);
+  assert.equal(cli.calls().filter((url) => url === downloadById(61)).length, 1);
+
+  await cli.run('--batch-store', cli.directory, {
+    releases: [original, advanced], batchResult: { verified: true },
+  });
+  assert.deepEqual(cli.calls(), [api, api + '/releases/' + selectedId]);
+  assert.deepEqual(readFileSync(join(batchRoot, 'candidate.json')), selection);
+  assert.deepEqual(readFileSync(join(batchRoot, 'stage.json')), stage);
+});
+
+test('the controlled batch CLI refuses incomplete durable state and unauthorized store paths before upstream access', async (t) => {
+  const cli = selectionCli(t);
+  const batchRoot = join(cli.directory, batch.tag, 'corp.2', batch.sourceCommit);
+  const stage = join(batchRoot, 'stage.json');
+  mkdirSync(batchRoot, { recursive: true });
+  writeFileSync(stage, '{}');
+  await refusedSelection(cli.run('--batch-store', cli.directory), 'COREMAIL_SELECTION_INVALID');
+  assert.deepEqual(readdirSync(batchRoot), ['stage.json']);
+  writeFileSync(join(batchRoot, 'candidate.json'), '{}');
+  const selection = join(batchRoot, 'candidate.json');
+  await refusedSelection(cli.run('--batch-store', cli.directory), 'COREMAIL_SELECTION_INVALID');
+  rmSync(selection);
+  rmSync(stage);
+  const orphan = join(batchRoot, '.coremail-stage-orphan');
+  mkdirSync(orphan);
+  await refusedSelection(cli.run('--batch-store', cli.directory), 'COREMAIL_SELECTION_INVALID');
+  assert.deepEqual(readdirSync(batchRoot), ['.coremail-stage-orphan']);
+
+  const checkout = fileURLToPath(new URL('../', import.meta.url));
+  for (const store of [checkout, join(cli.directory, 'not-provisioned'), '.']) {
+    await refusedSelection(cli.run('--batch-store', store, { cwd: cli.directory }), 'COREMAIL_RELEASE_CONFIG');
+  }
+  await refusedSelection(cli.run('--batch-store', cli.directory, { extraArgs: ['--record-selection', cli.path] }),
+    'COREMAIL_RELEASE_CONFIG');
+  assert.deepEqual(cli.calls(), []);
+});
+
+test('the controlled batch CLI rejects repeated input before allocating storage or reading GitHub', async (t) => {
+  const cli = selectionCli(t);
+  const store = join(cli.directory, 'store');
+  const other = join(cli.directory, 'other');
+  mkdirSync(store);
+  mkdirSync(other);
+  for (const extraArgs of [
+    ['--batch-store', other],
+    ['--tag=v1.2.4'],
+    ['--corp=3'],
+    [`--source-commit=${'b'.repeat(40)}`],
+    [`--repository-id=${input.repositoryId + 1}`],
+  ]) {
+    await refusedSelection(cli.run('--batch-store', store, { extraArgs }), 'COREMAIL_RELEASE_CONFIG');
+  }
+  assert.deepEqual(readdirSync(store), []);
+  assert.deepEqual(readdirSync(other), []);
+  assert.deepEqual(cli.calls(), []);
+});
+
+test('the controlled batch CLI rejects linked store paths and batch directories', { skip: process.platform === 'win32' }, async (t) => {
+  const cli = selectionCli(t);
+  const store = join(cli.directory, 'store');
+  const actual = join(cli.directory, 'actual');
+  const link = join(cli.directory, 'link');
+  mkdirSync(store);
+  mkdirSync(actual);
+  mkdirSync(join(store, 'nested'));
+  symlinkSync(store, link, 'dir');
+  symlinkSync(actual, join(store, batch.tag), 'dir');
+
+  await refusedSelection(cli.run('--batch-store', link), 'COREMAIL_RELEASE_CONFIG');
+  await refusedSelection(cli.run('--batch-store', join(link, 'nested')), 'COREMAIL_RELEASE_CONFIG');
+  await refusedSelection(cli.run('--batch-store', store), 'COREMAIL_BATCH_STORE_INVALID');
+  assert.deepEqual(readdirSync(actual), []);
+  assert.deepEqual(cli.calls(), []);
 });
 
 test('staged asset verification rejects mismatched receipts and incomplete or changed originals', async (t) => {
