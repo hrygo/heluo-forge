@@ -132,10 +132,10 @@ test('buildThinkingLevelMap correctly maps levels and disables unused with null'
   assert.equal(map.minimal, null);
 });
 
-test('applyModelOptions overlays custom options on raw model lists and defaults to 200K context window and 64K maxTokens', () => {
+test('applyModelOptions overlays custom options on raw model lists and defaults to 200K context window and 16K maxTokens', () => {
   assert.deepEqual(THINKING_LEVELS, ['off', 'low', 'medium', 'high', 'xhigh', 'max']);
   assert.equal(DEFAULT_CONTEXT_WINDOW, 200000);
-  assert.equal(DEFAULT_MAX_TOKENS, 64000);
+  assert.equal(DEFAULT_MAX_TOKENS, 16000);
   const raw = [
     { id: 'model-a', name: 'Raw A', input: ['text'] },
     { id: 'model-b', name: 'Raw B', contextWindow: 65536, maxTokens: 8192, input: ['text'] },
@@ -145,7 +145,7 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
     'model-a': {
       name: 'Custom A',
       contextWindow: '128K',
-      maxTokens: '16K',
+      maxTokens: '32K',
       inputModalities: ['text', 'image'],
       reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' },
     },
@@ -158,7 +158,7 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   // Model A customized
   assert.equal(overlaid[0].name, 'Custom A');
   assert.equal(overlaid[0].contextWindow, 128000);
-  assert.equal(overlaid[0].maxTokens, 16000);
+  assert.equal(overlaid[0].maxTokens, 32000);
   assert.equal(overlaid[0].hasCustomMaxTokens, true);
   assert.deepEqual(overlaid[0].inputModalities, ['text', 'image']);
   assert.equal(overlaid[0].reasoning, true);
@@ -174,11 +174,11 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   assert.deepEqual(overlaid[1].inputModalities, ['text']);
   assert.equal(overlaid[1].reasoning, true);
 
-  // Model C uses 200K context window and 64K maxTokens default
+  // Model C uses the fallback capacities.
   assert.equal(overlaid[2].contextWindow, 200000);
-  assert.equal(overlaid[2].maxTokens, 64000);
+  assert.equal(overlaid[2].maxTokens, 16000);
   assert.equal(formatCapacity(overlaid[2].contextWindow), '200K');
-  assert.equal(formatCapacity(overlaid[2].maxTokens), '64K');
+  assert.equal(formatCapacity(overlaid[2].maxTokens), '16K');
 });
 
 test('buildReasoningEffortRange and getReasoningEffortBounds support lower and upper bound selection', () => {

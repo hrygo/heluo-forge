@@ -26,6 +26,7 @@
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",
+    "./compaction-defaults": "./src/compaction-defaults.mjs",
     "./package.json": "./package.json",
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mountPanel } from './support/client-panel.mjs';
-import { buildThinkingLevelMap } from '../src/model-options.mjs';
+import { buildThinkingLevelMap, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, formatCapacity } from '../src/model-options.mjs';
 import { MESSAGES } from '../src/managed-models.mjs';
 
 const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
@@ -276,7 +276,7 @@ test('clearing a customised input field leaves the model enabled with an empty o
   assert.deepEqual(writes.at(-1).options, { 'corp-chat': {} });
 });
 
-test('default context window displays 200K and one-click enable immediately activates and persists a model with default parameters', async t => {
+test('fallback capacities match the Host and one-click enable persists default parameters', async t => {
   const writes = [];
   const twoModels = {
     ...view,
@@ -302,8 +302,7 @@ test('default context window displays 200K and one-click enable immediately acti
   t.after(() => panel.close());
   await new Promise(setImmediate);
 
-  // Default context window badge is 200K and maxTokens is 64K
-  assert.match(panel.text(panel.render()), /200K · 输出 64K/);
+  assert.ok(panel.text(panel.render()).includes(`${formatCapacity(DEFAULT_CONTEXT_WINDOW)} · 输出 ${formatCapacity(DEFAULT_MAX_TOKENS)}`));
   // Account panel journey bar shows 3 steps: 身份, AI 服务, 模型
   const accountPanel = await mountPanel(async (path) => {
     if (path === '/api/forge-iam/view') return Response.json(twoModels);
@@ -444,7 +443,7 @@ test('model advanced section uses concise interactive help buttons and eliminate
   const renderedText = panel.text(rendered);
   assert.doesNotMatch(renderedText, /留空时使用模型 ID/);
   assert.doesNotMatch(renderedText, /默认 200K，建议不高于模型内部上限/);
-  assert.doesNotMatch(renderedText, /默认 64K，单次响应最大生成 Token/);
+  assert.doesNotMatch(renderedText, /默认 \d+K，单次响应最大生成 Token/);
   assert.doesNotMatch(renderedText, /仅需指定推理强度下界与上界；若下界高于上界将自动对齐/);
 
   // Interactive help tips exist with popovers and accessible labels
@@ -455,6 +454,7 @@ test('model advanced section uses concise interactive help buttons and eliminate
   assert.equal(popovers.length, 5);
   assert.ok(popovers.some(p => p.children?.some(c => typeof c === 'string' && c.includes('模型原生 ID'))));
   assert.ok(popovers.some(p => p.children?.some(c => typeof c === 'string' && c.includes('最大上下文容量'))));
+  assert.ok(popovers.some(p => p.children?.some(c => typeof c === 'string' && c.includes(`默认 ${formatCapacity(DEFAULT_MAX_TOKENS)}`))));
   assert.ok(popovers.some(p => p.children?.some(c => typeof c === 'string' && c.includes('深度思考档位'))));
 });
 

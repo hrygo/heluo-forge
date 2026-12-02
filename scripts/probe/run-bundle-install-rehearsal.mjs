@@ -52,6 +52,87 @@ const intact = () => readFileSync(join(project, 'user-file.txt'), 'utf8') === 'u
 const statusAtStart = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' });
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
+async function probeCompactionDefaults(host, composedYaml) {
+  const include = '@deepseek-ai/cordis-plugin-include';
+  const load = name => import(pathToFileURL(host.resolve(name)).href);
+  const [{ Context }, { default: Loader }, { default: Group }, { entryListSchema }, { createScope }] =
+    await Promise.all([
+      load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader'), load('@deepseek-ai/cordis-plugin-group'),
+      load(include), load('@deepseek-ai/dsh-scope'),
+    ]);
+  const yaml = createRequire(host.resolve(`${include}/package.json`))('js-yaml');
+  const profileRows = yaml.load(composedYaml, { schema: entryListSchema });
+  const budgetRow = profileRows.find(row => row.id === 'heluo-compaction-defaults');
+  if (!budgetRow) throw new Error(`installed ${profile} lacks heluo-compaction-defaults`);
+  const requireEnterprise = createRequire(join(enterpriseDir, 'package.json'));
+  const budgetUrl = pathToFileURL(requireEnterprise.resolve(budgetRow.name)).href;
+  const compactionName = '@deepseek-ai/dsh-compaction-basic';
+  const registryName = '@deepseek-ai/dsh-agent-preset-registry';
+  const startup = profileRows.filter(row => !row.disabled && (row.name === compactionName || row.name === registryName));
+  const rootCompaction = startup.find(row => row.name === compactionName);
+  const registry = startup.find(row => row.name === registryName);
+  if (profile === 'sdk' && !rootCompaction) throw new Error('installed sdk lacks a root Basic compaction entry');
+  if (!startup.length || startup.some(row => row.inject?.loader?.await !== true)) {
+    throw new Error(`installed ${profile} lacks Loader readiness for compaction startup`);
+  }
+  const presetRows = registry ? profileRows.filter(row => row.name === '@deepseek-ai/dsh-agent-preset' && !row.disabled) : [];
+  if (registry && !presetRows.some(row => row.config.id === registry.config.default)) {
+    throw new Error(`installed ${profile} lacks the active default preset`);
+  }
+  const compactionPresets = presetRows.map(preset => {
+    const group = preset.config.plugins.find(row => row.group && row.config.some(child => child.name === compactionName));
+    if (!group) throw new Error(`installed ${profile} preset ${preset.config.id} lacks a Basic compaction group`);
+    // Keep the profile's own compaction configuration and isolation. The other preset tools need a full host.
+    const compaction = { ...group, config: group.config.filter(row => row.name === compactionName) };
+    return { ...preset, config: { ...preset.config, plugins: [compaction] } };
+  });
+
+  async function readBudgets(overrides = {}) {
+    const ctx = new Context();
+    try {
+      const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh/package.json')).href;
+      await ctx.plugin(Loader, { baseUrl }).await();
+      ctx.loader.builtins.group = Group;
+      for (const name of ['llm', 'tokenMeter', 'sessions', 'agents']) ctx.provide(name, {});
+      ctx.provide('sessionProjections', { register: () => ({}) });
+      const rows = structuredClone([...startup, ...compactionPresets, { ...budgetRow, name: budgetUrl, ...overrides }]);
+      await ctx.loader.root.update(rows);
+      await ctx.loader.await();
+      const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens] : null;
+      const budgets = new Map();
+      if (rootCompaction) budgets.set('root', read(ctx.get('compaction')));
+      if (!registry) return budgets;
+      const presets = ctx.get('agentPresets');
+      if (!presets) throw new Error(`installed ${profile} preset registry did not start`);
+      for (const { config: { id } } of compactionPresets) {
+        const agent = createScope(ctx, {});
+        try {
+          await presets.mount(agent.ctx, id);
+          budgets.set(`preset/${id}`, read(presets.serviceFor(agent, 'compaction')));
+        } finally {
+          await agent.dispose();
+        }
+      }
+      return budgets;
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  }
+
+  const enabledBudgets = await readBudgets();
+  const disabledBudgets = await readBudgets({ disabled: true });
+  const invalidBudgets = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
+  for (const [id, enabled] of enabledBudgets) {
+    const disabled = disabledBudgets.get(id);
+    const invalid = invalidBudgets.get(id);
+    record(`installed-compaction-defaults-can-be-disabled/${id}`,
+      enabled?.[0] === 32_000 && enabled[1] === 12_000 && disabled?.[0] === 65_536 && disabled[1] === 65_536,
+      { profile, enabled, disabled });
+    record(`installed-invalid-compaction-defaults-leave-the-host-budget/${id}`,
+      invalid?.[0] === 65_536 && invalid[1] === 65_536, { profile, invalid });
+  }
+}
+
 async function activateInstalled(label, host) {
   const load = (name) => import(pathToFileURL(host.resolve(name)).href);
   const [{ Context }, { default: Loader }, { default: SystemPrompt }, { default: Tools }, { PluginPackages, createRuntimeResolution }] = await Promise.all([
@@ -155,11 +236,11 @@ async function activateInstalled(label, host) {
       ids.push(await ctx.loader.create({ id: row.id, name: row.name, config }));
     }
     await ctx.loader.await();
-    // 底座四行、研发套件五行与独立技能管理器一行按 id 去重合并为 9 行；
+    // 底座五行、研发套件五行与独立技能管理器一行按 id 去重合并为 10 行；
     // 唯一共享行是 `heluo-policy`，manager 行由其自身补丁提供。
     record(
       `${label}-patch-mounts-base-and-overlay`,
-      patch.inserted.length === 9 && new Set(patch.inserted.map((row) => row.id)).size === 9 && resolved.length === 9,
+      patch.inserted.length === 10 && new Set(patch.inserted.map((row) => row.id)).size === 10 && resolved.length === 10,
       { ids: patch.inserted.map((row) => row.id) },
     );
     // 分包隔离要被证明：底座不得偷带研发成员，研发套件不得携带 IAM/凭据行，仅共享 heluo-policy。
@@ -168,10 +249,10 @@ async function activateInstalled(label, host) {
     const skillsManagerIds = skillsManagerPatch.inserted.map((row) => row.id);
     const sharedIds = baseIds.filter((id) => engineeringIdsAll.includes(id));
     const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
-    const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-iam', 'heluo-brand'];
+    const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
     record(
       `${label}-layers-are-disjoint`,
-      baseIds.length === 4
+      baseIds.length === 5
         && engineeringIdsAll.length === 5
         && skillsManagerIds.length === 1
         && skillsManagerIds[0] === 'heluo-skills-manager'
@@ -449,6 +530,7 @@ try {
       containerRows: rowCount(section, 'heluo-engineering-ui'),
     },
   );
+  await probeCompactionDefaults(host, patched.stdout);
   await activateInstalled('install', host);
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
   const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });

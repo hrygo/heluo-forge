@@ -74,7 +74,7 @@ node scripts/probe/run-bundle-install-rehearsal.mjs
 
 在临时目录里对真实 tarball 做 装 → 用**装好的**补丁层做组合 A/B → 升级 → 回退 → 卸载，
 每步核对用户自建文件未被改动，并对比演练前后的 `git status --porcelain` 快照。
-环境变量：`DSH_BIN`（默认 `dsh`）、`DSH_HOST_PROBE_PROFILE`（默认 `sdk`）、
+环境变量：`DSH_BIN`（默认 `dsh`）、`DSH_HOST_PROBE_PROFILE`（官方 profile 模板，默认 `sdk`）、
 `DSH_INSTALL_REHEARSAL=0` 可让用例跳过。退出码 0/1/2 与探针一致；证据写临时目录的
 `install-rehearsal.json`（只含布尔、版本号与退出码）。不联网、不安装 pnpm、不触碰真实 profile。
 

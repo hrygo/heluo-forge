@@ -12,8 +12,9 @@ export const NO_RETRY_POLICY = Object.freeze({
 
 export const THINKING_LEVELS = Object.freeze(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
 export const REASONING_EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+// The standalone client.js bundle mirrors these fallbacks. Its rendering tests guard parity.
 export const DEFAULT_CONTEXT_WINDOW = 200000;
-export const DEFAULT_MAX_TOKENS = 64000;
+export const DEFAULT_MAX_TOKENS = 16000;
 export const MAX_MODEL_ID_LENGTH = 200;
 export const MAX_MANUAL_MODELS = 100;
 

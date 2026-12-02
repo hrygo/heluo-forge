@@ -1,7 +1,7 @@
 # @heluo/forge-enterprise 的基础补丁层（CORP-DSH-DESIGN-004）。
 #
 # 本包是面向全体企业成员的「企业账号与模型」通用底座：只负责官方账号/模型/明文凭据七行停用（O3）、
-# 系统钥匙串加密凭据存储、共享策略目录与企业 IAM（含 AI 网关与模型目录管理）。
+# 系统钥匙串加密凭据存储、共享策略目录、企业 IAM（含 AI 网关与模型目录管理）与压缩预算。
 # 研发工作台、DevOps（DOP）、Gitee 与交付规范等研发扩展能力已拆分为独立预装包
 # `@heluo/forge-engineering`（CORP-DSH-DESIGN-019），互不强耦合。
 #
@@ -64,6 +64,15 @@
   config:
     pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
 
+# Loader 完成本轮挂载后，独立 profile 的根压缩器与 Web 的预设注册器才启动。
+# compaction-basic 的包名同时限定 src/compaction-defaults.mjs 的匹配范围。
+- id: compaction-basic
+  name: '@deepseek-ai/dsh-compaction-basic'
+  inject: { loader: { await: true } }
+- id: agent-preset-registry
+  name: '@deepseek-ai/dsh-agent-preset-registry'
+  inject: { loader: { await: true } }
+
 # 通用企业底座挂载。策略行携带与 `@heluo/forge-engineering` 及其成员包逐字一致的 6 条写动作目录
 # （只读动作不登记）与内存审计配置（环形缓冲，无 isolate）；与 `@heluo/forge-engineering` 并存安装时由
 # Cordis Loader 按 id 合并为单一策略实例，不依赖挂载顺序。
@@ -92,3 +101,8 @@
     # （CORP-DSH-DESIGN-006 §5）。
     - id: heluo-brand
       name: '@heluo/forge-brand'
+    - id: heluo-compaction-defaults
+      name: '@heluo/forge-enterprise/compaction-defaults'
+      config:
+        headroomTokens: 32000
+        maxTokens: 12000

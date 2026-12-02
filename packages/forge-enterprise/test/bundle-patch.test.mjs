@@ -14,7 +14,7 @@ const BASE_PATCH = 'cordis.patch.yml';
 
 /**
  * 逐行解析补丁的顶层行：`- id: X` 到下一个顶层条目之间的正文（去注释、去空行、去缩进）。
- * 只有禁用行与内置运行时的条件启用行是顶层行；`insert:` 段不在此列。
+ * `insert:` 段不在此列。
  */
 function topRows(text) {
   const rows = new Map();
@@ -121,8 +121,8 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
-    '顶层行只有七个纯禁用行、带 name 守卫的官方品牌占位一行与内置运行时的两个条件启用行',
+    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
   );
 });
 
@@ -226,7 +226,21 @@ test('反向：内置运行时两行的任何一处改动都被识别，并说�
   assert.deepEqual(evaluate(expressionOf(inPlaceEverywhere, 'workspace-dependencies', 'root'), PAYLOAD, 'darwin'), IN_PLACE_ROOT, 'an app bundle would be written into by the interpreters it carries');
 });
 
-test('the base bundle mounts universal account, keychain, policy, and brand rows without optional plugins', async () => {
+test('the Basic compaction engine and preset registry wait for Loader without requiring the budget plugin', async () => {
+  const text = await read(BASE_PATCH);
+  const rows = topRows(text);
+  assert.deepEqual(rows.get('compaction-basic'), [
+    "name: '@deepseek-ai/dsh-compaction-basic'",
+    'inject: { loader: { await: true } }',
+  ]);
+  assert.deepEqual(rows.get('agent-preset-registry'), [
+    "name: '@deepseek-ai/dsh-agent-preset-registry'",
+    'inject: { loader: { await: true } }',
+  ]);
+  assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise\/compaction-defaults'\n {6}config:\n {8}headroomTokens: 32000\n {8}maxTokens: 12000$/mu);
+});
+
+test('the base bundle mounts universal account, keychain, policy, brand and compaction rows', async () => {
   const text = await read(BASE_PATCH);
   assert.deepEqual(
     insertedRows(text),
@@ -235,8 +249,9 @@ test('the base bundle mounts universal account, keychain, policy, and brand rows
       ['heluo-policy', '@heluo/forge-policy'],
       ['heluo-iam', '@heluo/forge-iam'],
       ['heluo-brand', '@heluo/forge-brand'],
+      ['heluo-compaction-defaults', '@heluo/forge-enterprise/compaction-defaults'],
     ],
-    '通用底座只装凭据、策略、IAM、品牌令牌，不含技能管理器或研发插件',
+    '通用底座包含凭据、策略、IAM、品牌与压缩预算',
   );
   assert.doesNotMatch(text, /forge-devops|heluo-gitee|issue-delivery-skill|heluo-engineering-ui/u);
   assert.doesNotMatch(text, /^\s*name: '@heluo\/forge-(devops|gitee|engineering)'$/mu);
@@ -267,7 +282,7 @@ test('the base manifest declares only universal dependencies and no R&D exports 
 test('every inserted package exists, is private, and has a manifest', async () => {
   const text = await read(BASE_PATCH);
   const names = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 4);
+  assert.equal(names.length, 5);
   for (const name of names) {
     const segments = name.split('/');
     const packageName = segments.slice(0, 2).join('/');
@@ -276,6 +291,9 @@ test('every inserted package exists, is private, and has a manifest', async () =
     assert.equal(manifest.name, packageName);
     assert.equal(manifest.private, true);
     assert.ok(manifest.engines?.dsh);
+    if (segments.length > 2) {
+      assert.ok(manifest.exports?.[`./${segments.slice(2).join('/')}`], `${name} must be exported by its package`);
+    }
   }
 });
 
