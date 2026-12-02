@@ -8,13 +8,15 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { listAssets, parseArguments, ReleaseUploadError, uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { zipDirectory } from '../scripts/lib/release-support.mjs';
 
 // Assembled at runtime and deliberately unlike a real token format: the public
 // source archive is scanned without the test-line exemption.
@@ -183,6 +185,20 @@ test('a new draft is created for an existing tag and every file is attached and 
   // Every request carries the token; no request carries it anywhere else.
   assert.ok(github.calls.every((call) => call.authorization === `Bearer ${TOKEN}`));
   assert.equal(github.calls.some((call) => `${call.path}${call.query}`.includes(TOKEN) || call.body?.includes(TOKEN)), false);
+});
+
+test('the uploader sends the inspected bytes of an ordinary employee ZIP and enterprise TGZ', async (t) => {
+  const tgzName = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
+  const zipName = 'heluo-forge-employee-assets.zip';
+  const tgz = writeBundleTarball([{ path: 'README.md', body: 'ordinary bundle' }]);
+  const content = directory(t, { [tgzName]: tgz });
+  const dir = directory(t, { [tgzName]: tgz });
+  zipDirectory({ staging: dirname(content), name: basename(content), archive: join(dir, zipName) });
+  const zip = readFileSync(join(dir, zipName));
+  const github = fakeGitHub();
+  await run(github, dir);
+  const actual = github.of('POST', /\/assets$/u).map(({ query, body }) => [query, body]);
+  assert.deepEqual(actual, [[`?name=${zipName}`, zip], [`?name=${tgzName}`, tgz]]);
 });
 
 test('assets are uploaded as buffered bodies, because a stream body carries no Content-Length', async (t) => {

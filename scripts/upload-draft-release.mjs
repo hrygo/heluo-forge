@@ -12,6 +12,8 @@
  *     what a re-run on the same tag needs.
  *   - Assets are read back after the upload and compared by name and size
  *     (`ASSET_MISMATCH`): a missing, renamed or truncated asset fails the run.
+ *   - Install-unit tarballs and employee archives with an embedded IAM client
+ *     credential are refused before any request (`PRIVATE_BOOTSTRAP_ASSET`).
  *   - Assets are uploaded buffered, never streamed: the upload API rejects a
  *     request whose Content-Length it cannot know up front.
  *   - The token is read from GH_TOKEN only. It is never a parameter, and it
@@ -38,6 +40,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readBundleEntries } from './lib/bundle-archive.mjs';
+import { isIamClientBootstrapPath } from './lib/iam-client-bootstrap-artifact.mjs';
+import { readZipEntries } from './lib/zip-archive.mjs';
 
 export const GITHUB_API = 'https://api.github.com';
 /** Release assets are a flat list shown by name: ASCII letters, digits, dot, dash and underscore survive unchanged. */
@@ -48,6 +53,7 @@ export const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
  * attached to the draft stays.
  */
 export const MANAGED_TARBALL = /^heluo-forge-(?:enterprise|engineering)-[^/]+\.tgz$/u;
+const EMPLOYEE_ARCHIVE = /^heluo-forge-employee(?:-[A-Za-z0-9.-]+)?-assets\.zip$/u;
 
 /**
  * The asset name of a package tarball: the name the build gives it, and the only
@@ -161,6 +167,28 @@ export function listAssets(directory) {
   return assets.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 }
 
+const tarballHasIamBootstrap = (body) => readBundleEntries(body).some(entry => isIamClientBootstrapPath(entry.path));
+
+/** Inspect and keep the exact bytes which would be sent for managed archives. */
+function prepareDraftAsset(asset) {
+  const employee = EMPLOYEE_ARCHIVE.test(asset.name);
+  if (!employee && !MANAGED_TARBALL.test(asset.name)) return asset;
+  const body = readFileSync(asset.path);
+  let hasBootstrap = false;
+  try {
+    if (!employee && body[0] === 0x1f && body[1] === 0x8b) {
+      hasBootstrap = tarballHasIamBootstrap(body);
+    } else if (employee && body[0] === 0x50 && body[1] === 0x4b) {
+      hasBootstrap = readZipEntries(body, { withContent: true }).some(entry => !entry.directory
+        && (isIamClientBootstrapPath(entry.path) || (/\.tgz$/iu.test(entry.path) && tarballHasIamBootstrap(entry.content))));
+    }
+  } catch {
+    fail('ASSET_ARCHIVE_INVALID', `the draft asset ${asset.name} cannot be inspected as a release archive`);
+  }
+  if (hasBootstrap) fail('PRIVATE_BOOTSTRAP_ASSET', `${asset.name} requires an approved private distribution channel`);
+  return { ...asset, bytes: body.length, body };
+}
+
 /** `upload_url` is a URI template: `{?name,label}` becomes the query that names the asset. */
 function uploadUrl(template, name) {
   if (typeof template !== 'string' || !template.endsWith('{?name,label}')) {
@@ -263,7 +291,7 @@ function githubClient({ token, fetchImpl, apiBase, repo }) {
     // carries a concrete length, which fetch only generates for a buffered
     // body; a stream would go out chunked with no length at all.
     const uploaded = await call('POST', uploadUrl(release.upload_url, asset.name), {
-      body: readFileSync(asset.path),
+      body: asset.body ?? readFileSync(asset.path),
       headers: { 'content-type': 'application/octet-stream' },
     });
     const created_ = expect(uploaded, 201, 'ASSET_UPLOAD_FAILED', `uploading ${asset.name}`);
@@ -382,7 +410,7 @@ export async function uploadDraftRelease(input) {
   if (typeof input.token !== 'string' || input.token.trim() === '') {
     fail('TOKEN_MISSING', 'GH_TOKEN is not set; the upload needs a token with contents: write');
   }
-  const assets = listAssets(input.directory);
+  const assets = listAssets(input.directory).map(prepareDraftAsset);
   const github = githubClient({
     token: input.token,
     fetchImpl: input.fetchImpl ?? globalThis.fetch,

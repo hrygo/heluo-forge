@@ -29,6 +29,7 @@ import { configTextFromEnv, desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
+import { uploadDraftRelease } from '../scripts/upload-draft-release.mjs';
 import { enterpriseSourceRepo, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
@@ -537,6 +538,19 @@ test('an opted-in employee build embeds the independently approved Discovery bin
   const { file } = result.packages[0];
   const bytes = readFileSync(join(output, file));
   assert.deepEqual(employeeZipFiles(result).get(file), bytes);
+  for (const [name, contents] of [
+    [basename(file), bytes],
+    ['heluo-forge-employee-assets.zip', readFileSync(result.archive)],
+  ]) {
+    const directory = temp(t, 'forge-employee-draft-');
+    writeFileSync(join(directory, name), contents, { mode: 0o600 });
+    let requests = 0;
+    await assert.rejects(() => uploadDraftRelease({
+      tag: TAG, directory, repo: 'corp-example/heluo-forge', token: 'synthetic-release-token',
+      fetchImpl: () => { requests++; throw new Error('unexpected GitHub request'); },
+    }), { code: 'PRIVATE_BOOTSTRAP_ASSET' });
+    assert.equal(requests, 0);
+  }
   const { runInit } = await import(pathToFileURL(join(output, 'installer', 'init-enterprise-plugin.mjs')).href);
   const ordinaryHome = join(root, 'ordinary-home');
   const outcome = await runInit({
