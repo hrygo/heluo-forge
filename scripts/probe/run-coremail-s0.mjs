@@ -94,22 +94,28 @@ async function stopChild(child, exited) {
   }
 }
 
-async function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) {
+async function runBrowserDriver(chromium, args, env, { address, signal } = {}) {
   const driver = fileURLToPath(new URL('browser.py', fixture));
-  const flags = verifySurvivor ? ['--peer-withdrawal'] : [];
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const browserResult = exec(python, [driver, chromium, phaseDir, ...flags], {
+  const browserResult = exec(python, [driver, chromium, ...args], {
     env, signal, timeout: 38_000, windowsHide: true,
   });
   browserResult.child.stdin.on('error', () => {}); // The driver may exit before it reads the address.
-  browserResult.child.stdin.end(`${address.href}\n`);
+  browserResult.child.stdin.end(address === undefined ? '' : `${address.href}\n`);
   try {
     const { stdout } = await browserResult;
     return JSON.parse(stdout);
   } catch (error) {
     const reason = error.stderr?.match(/^Coremail browser probe: ([\w-]+)$/mu)?.[1];
-    throw new Error(`Chromium lifecycle probe failed${reason ? ` at ${reason}` : ''}`);
+    const diagnostic = error.stderr?.match(/^Coremail launch diagnostic: ([\w -]+)$/mu)?.[1];
+    const detail = diagnostic === undefined ? '' : ` (${diagnostic})`;
+    throw new Error(`Chromium lifecycle probe failed${reason ? ` at ${reason}` : ''}${detail}`);
   }
+}
+
+function probeBrowser(chromium, address, phaseDir, env, signal, verifySurvivor) {
+  const flags = verifySurvivor ? ['--peer-withdrawal'] : [];
+  return runBrowserDriver(chromium, [phaseDir, ...flags], env, { address, signal });
 }
 
 function initializeProfile(launcher, home, profile, chromium, { runtimeHome = home, shared } = {}) {
@@ -265,13 +271,26 @@ async function probeSharedProfiles(launcher, temp, chromium) {
 async function main() {
   assert.equal(process.version, nodeVersion);
   const { values, positionals } = parseArgs({
-    options: { chromium: { type: 'string' }, desktop: { type: 'boolean' }, shared: { type: 'boolean' } }, allowPositionals: true,
+    options: {
+      'browser-preflight': { type: 'boolean' },
+      chromium: { type: 'string' },
+      desktop: { type: 'boolean' },
+      shared: { type: 'boolean' },
+    },
+    allowPositionals: true,
   });
-  assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared]');
-  const launcher = launcherFor(resolve(positionals[0]), values.desktop);
   const chromium = values.chromium === undefined ? undefined : resolve(values.chromium);
   const temp = mkdtempSync(join(tmpdir(), 'forge-coremail-s0-'));
   try {
+    if (values['browser-preflight']) {
+      assert.ok(chromium && positionals.length === 0 && !values.desktop && !values.shared,
+        'usage: node scripts/probe/run-coremail-s0.mjs --chromium <path> --browser-preflight');
+      const result = await runBrowserDriver(chromium, ['--preflight'], environment(temp));
+      console.log(JSON.stringify(result));
+      return;
+    }
+    assert.equal(positionals.length, 1, 'usage: node scripts/probe/run-coremail-s0.mjs <path-to-locked-dsh-or-desktop-executable> [--desktop] [--chromium <path>] [--shared]');
+    const launcher = launcherFor(resolve(positionals[0]), values.desktop);
     const versionHome = join(temp, 'version');
     mkdirSync(versionHome);
     // The first launch from a freshly mounted disk image can take more than 10 seconds.

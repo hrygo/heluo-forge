@@ -1,6 +1,7 @@
 """Observe the pinned DSH client lifecycle in a fresh Chromium context."""
 
 import json
+import re
 import sys
 from pathlib import Path
 from time import monotonic
@@ -31,19 +32,45 @@ def wait_on_page(page, predicate):
         page.wait_for_timeout(30)
 
 
+def launch_diagnostic(error):
+    # Keep machine paths, command lines and addresses out of the job output.
+    message = str(error)
+    folded = message.casefold()
+    codes = [type(error).__name__]
+    for marker, code in (
+        ("Executable doesn't exist", "missing-executable"),
+        ("Access is denied", "access-denied"),
+        ("Sandbox cannot access", "sandbox-access"),
+        ("Target page, context or browser has been closed", "early-exit"),
+        ("Failed to launch", "launch-failed"),
+        ("ENOENT", "spawn-missing"),
+        ("EPERM", "spawn-denied"),
+        ("EACCES", "spawn-denied"),
+    ):
+        if marker.casefold() in folded:
+            codes.append(code)
+    for match in re.findall(r"\b(?:[A-Za-z0-9_]+\.cc\(\d+\)|0x[0-9A-Fa-f]+|exitCode=-?\d+)(?=\W|$)", message):
+        codes.append(re.sub(r"[^\w-]", "-", match))
+    return " ".join(dict.fromkeys(codes))
+
+
 def main():
-    chromium, checkpoints, *options = sys.argv[1:]
-    phases = PHASES
-    if options == ["--peer-withdrawal"]:
-        phases = PHASES[:2] + (("peer-withdrawn", "active", [None]),) + PHASES[2:]
-    checkpoints = Path(checkpoints)
-    url = urlsplit(sys.stdin.readline().strip())
-    if url.scheme != "http" or url.hostname != "127.0.0.1" or url.port is None:
-        sys.exit("Coremail browser probe: loopback-required")
-    origin = (url.scheme, url.netloc)
-    stage = "launch"
+    chromium, *arguments = sys.argv[1:]
+    preflight = arguments == ["--preflight"]
+    if not preflight:
+        checkpoints, *options = arguments
+        phases = PHASES
+        if options == ["--peer-withdrawal"]:
+            phases = PHASES[:2] + (("peer-withdrawn", "active", [None]),) + PHASES[2:]
+        checkpoints = Path(checkpoints)
+        url = urlsplit(sys.stdin.readline().strip())
+        if url.scheme != "http" or url.hostname != "127.0.0.1" or url.port is None:
+            sys.exit("Coremail browser probe: loopback-required")
+        origin = (url.scheme, url.netloc)
+    stage = "driver"
     try:
         with sync_playwright() as playwright:
+            stage = "launch"
             browser = playwright.chromium.launch(
                 executable_path=chromium,
                 headless=True,
@@ -51,6 +78,9 @@ def main():
                 timeout=10_000,
             )
             try:
+                if preflight:
+                    print(json.dumps({"chromium": browser.version, "sandbox": True}))
+                    return
                 page = browser.new_page(service_workers="block")
                 page.route(
                     "**/*",
@@ -111,9 +141,11 @@ def main():
                 }))
             finally:
                 browser.close()
-    except Exception:
+    except Exception as error:
         # The launch URL carries the ephemeral DSH token. Neither it nor
         # Playwright's navigation diagnostics belong in the probe report.
+        if stage in ("driver", "launch"):
+            print(f"Coremail launch diagnostic: {launch_diagnostic(error)}", file=sys.stderr)
         sys.exit(f"Coremail browser probe: {stage}")
 
 
