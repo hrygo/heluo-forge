@@ -1758,6 +1758,13 @@ test('a successful reopen after a failed profile upgrade keeps the pre-upgrade b
   assert.equal(existsSync(previousBackup), false);
   assert.ok(existsSync(manualBackup));
 
+  // An older shell can archive a profile without writing our recovery record.
+  const laterUntrackedBackup = join(profiles, `${profile}.bak-1800000001000`);
+  mkdirSync(laterUntrackedBackup);
+  writeFileSync(join(laterUntrackedBackup, 'newer.txt'), 'newer profile archived by an older shell');
+  assert.equal((await world(t, options).shell.outcome).started, true);
+  assert.equal(readFileSync(join(laterUntrackedBackup, 'newer.txt'), 'utf8'), 'newer profile archived by an older shell');
+
   // A later upgrade starts a new recovery and keeps the most recent working profile.
   writeFileSync(join(profileDir, 'current.txt'), 'last working profile');
   const laterUpgrade = world(t, {
