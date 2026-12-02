@@ -149,10 +149,40 @@ function assertSafeArtifactName(name) {
   return basename(name.trim());
 }
 
+/** The Debian architecture a Node arch maps to; null when no deb is built for it. */
+export function debArchOf(arch) {
+  return arch === 'x64' ? 'amd64' : arch === 'arm64' ? 'arm64' : null;
+}
+
+/**
+ * The one package of `latest-linux.json` this machine installs. The manifest lists the
+ * deb per Debian architecture (`files.amd64`, `files.arm64`): only the entry of this
+ * machine's architecture is considered, and a manifest without it is invalid rather
+ * than an offer of another architecture's package. A flat manifest (`path` and
+ * `sha512` at the top) names one package for every architecture and is still accepted.
+ */
+function linuxFileOf(json, arch) {
+  if (json.files === undefined) {
+    const sha512 = typeof json.sha512 === 'string' ? json.sha512.trim() : '';
+    if (sha512 === '') throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
+    return { path: assertSafeArtifactName(json.path), sha512, size: typeof json.size === 'number' ? json.size : 0 };
+  }
+  const name = debArchOf(arch);
+  const files = json.files;
+  const entry = name !== null && files !== null && typeof files === 'object' && !Array.isArray(files) ? files[name] : undefined;
+  if (entry === null || typeof entry !== 'object') {
+    throw updaterError('UPDATE_MANIFEST_INVALID', `latest-linux.json has no file for ${String(arch)}`);
+  }
+  const sha512 = typeof entry.sha512 === 'string' ? entry.sha512.trim() : '';
+  if (sha512 === '') throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
+  return { path: assertSafeArtifactName(entry.path), sha512, size: typeof entry.size === 'number' ? entry.size : 0 };
+}
+
 /**
  * Parse electron-builder `latest.yml` / `latest-mac.yml` or custom `latest-linux.json`.
+ * `arch` selects the deb of this machine on Linux and is ignored elsewhere.
  */
-export function parseUpdateManifest(text, platform = process.platform) {
+export function parseUpdateManifest(text, platform = process.platform, arch = process.arch) {
   if (typeof text !== 'string' || text.trim() === '') {
     throw updaterError('UPDATE_MANIFEST_INVALID', 'empty update manifest');
   }
@@ -163,18 +193,18 @@ export function parseUpdateManifest(text, platform = process.platform) {
     } catch {
       throw updaterError('UPDATE_MANIFEST_INVALID', 'latest-linux.json is not valid JSON');
     }
+    if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+      throw updaterError('UPDATE_MANIFEST_INVALID', 'latest-linux.json is not an object');
+    }
     if (parseSemver(json.version) === null) {
       throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing valid version');
     }
-    const sha512 = typeof json.sha512 === 'string' ? json.sha512.trim() : '';
-    if (sha512 === '') {
-      throw updaterError('UPDATE_MANIFEST_INVALID', 'manifest missing sha512');
-    }
+    const file = linuxFileOf(json, arch);
     return {
       version: json.version,
-      path: assertSafeArtifactName(json.path),
-      sha512,
-      size: typeof json.size === 'number' ? json.size : 0,
+      path: file.path,
+      sha512: file.sha512,
+      size: file.size,
       forceUpdate: json.forceUpdate === true,
       minSupportedVersion: typeof json.minSupportedVersion === 'string' && parseSemver(json.minSupportedVersion) ? json.minSupportedVersion : null,
     };
@@ -468,6 +498,7 @@ function withTimeout(promiseFactory, timeoutMs) {
 export function createUpdater({
   currentVersion,
   platform = process.platform,
+  arch = process.arch,
   feedUrl,
   channel = 'stable',
   publicKey = null,
@@ -515,7 +546,7 @@ export function createUpdater({
         return { text: fetchedText, sigText: fetchedSig };
       }, checkTimeoutMs);
 
-      const manifest = parseUpdateManifest(text, platform);
+      const manifest = parseUpdateManifest(text, platform, arch);
       if (requireSignature || (typeof publicKey === 'string' && publicKey.trim() !== '')) {
         verifyManifestSignature({ publicKey, signatureText: sigText, platform, channel, manifest });
       }

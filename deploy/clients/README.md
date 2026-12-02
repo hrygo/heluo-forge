@@ -24,6 +24,8 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 待构建、未实机验证 |
 | 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
+| 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
+| 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；未做 `nginx -t`，未实机验证 |
 
 ## Windows NSIS 静默安装与升级参数
 
@@ -52,10 +54,45 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 > 注：解压耗时取决于解压工具与终端的实时扫描，Windows 上尚未实测；zip 的构建步骤已接入 `release-bundle`，产物尚未产出。
 
+## 内网下载站
+
+统一构建的 `site` 作业在其余作业全部完成后运行，把该 tag 草稿 Release 上的产物组成一个站点包 `heluo-forge-site-<tag>.zip`，与回执 `heluo-forge-site-<tag>.receipt.json` 一起挂回同一草稿。站点包的根目录就是站点：解压到下载站根目录后，每个路径都是桌面应用更新器与浏览器请求的位置。
+
+| 路径 | 内容 | 谁用 |
+|---|---|---|
+| `<通道>/latest.yml`、`latest-mac.yml`、`latest-linux.json` | 更新清单：版本、安装包文件名、SHA-512 与大小；Linux 清单按 `amd64` 与 `arm64` 分列 | 桌面应用启动时 |
+| `<通道>/<安装包>` 及 `.exe.blockmap` | 清单指向的安装包，与 Windows 差分更新用的块映射 | 桌面应用下载更新 |
+| `v<版本>/` | 员工包、企业底座与研发扩展的 tgz、Windows zip | 人工下载；只装插件的终端 |
+| `index.html` | 下载页，列出本版本可供人工下载的文件 | 员工 |
+| `SHA256SUMS` | 包内全部文件的校验清单 | 部署与下载的人 |
+
+通道目录名取自员工包的更新配置（缺省 `stable`）。员工包没有配置更新源时就没有通道目录，安装包放进 `v<版本>/` 供人工下载。安装包只存一份：更新器只能从通道目录按纯文件名取安装包，所以有通道时它们不在版本目录再放一遍，站点包因此约 1.4 GB，在 Release 单个资产 2 GiB 的上限之内。
+
+更新清单由站点包构建脚本对草稿 Release 上的最终文件算出 SHA-512 后写出；`.blockmap` 由 electron-builder 随 NSIS 安装包产出，Windows 作业随安装包一起上传，缺失即失败。
+
+### 部署与发布（未实机验证）
+
+示例配置 [download-site.nginx.conf](<download-site.nginx.conf>) 只监听 80。替换 `server_name` 与 `root` 两处占位后放进 nginx 的 `conf.d`，`nginx -t` 通过后 `nginx -s reload`。
+
+1. 从草稿 Release 取站点包与回执，核对 zip 的 SHA-256 与回执里的 `archive.sha256` 一致。
+2. 在站点根目录解压：`unzip heluo-forge-site-<tag>.zip -d <站点根目录>`。包内文件解压为 0644、目录为 0755；站点根目录不在包里，它和上级目录要让 nginx 的工作进程进得去。
+3. 在站点根目录执行 `sha256sum -c SHA256SUMS`，全部通过。
+4. 验证：浏览器打开 `http://<域名>/`；`curl -I http://<域名>/<通道>/latest.yml` 返回 200 并带 `Cache-Control: no-cache`；装着旧版本的桌面应用启动时发现新版本。
+
+发布新版本重复以上步骤：`<通道>/` 的清单与安装包、`index.html` 与 `SHA256SUMS` 被新版本覆盖，`v<新版本>/` 新增。上一版留在 `<通道>/` 里的安装包不再被清单引用，可按当前 `SHA256SUMS` 之外的文件清理。
+
+回退：把上一版的站点包再解压一次，`<通道>/` 即回到上一版的清单与安装包。站点包随草稿 Release 保留（最近 5 个草稿），更早的版本自行留档。
+
+### 已知边界
+
+- 更新源走 HTTP 且不验签，是 2026-12-02 项目负责人的裁决：能改写下载站或同网段流量的人可以向所有检查更新的员工电脑推送任意安装包，下载站须限制写权限，网段须受控。见[打包计划 §4.2](<../../docs/plans/2026-11-19-desktop-bundle-packaging.md>)。
+- 同一 tag 以更高的 `-corp.N` 重建时应用版本不变，已安装的桌面应用不会把它当作新版本，这类变更要员工手动重新下载安装。
+- nginx 配置是代拟示例，未做 `nginx -t`，也未在目标 nginx 上验证。
+
 ## 边界
 
 - 全平台桌面客户端共用自有 Electron 壳（`services/forge-desktop/`），仅加载本机 `dsh --profile web`（仅监听 `127.0.0.1`），不修改或重编译上游 `apps/desktop`；桌面壳仅消费随包内嵌或同目录自动探测到的 `enterprise-assets/`。
-- 自有壳不签名、不公证、不建自动更新 feed；SmartScreen 与 Gatekeeper 未签名首开路径按目标环境实测记录。
+- 自有壳不签名、不公证；应用内更新走内网静态更新源（见「内网下载站」），更新清单不验签。SmartScreen 与 Gatekeeper 未签名首开路径按目标环境实测记录。
 - 两端凭据与执行隔离须实机验证，配置文本不能证明隔离有效。
 
 ## IAM 安装准入

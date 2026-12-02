@@ -440,6 +440,10 @@ jobs:
             --json
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-setup-*.exe "$RUNNER_TEMP/upload/"
+          # The blockmap is what an installed terminal diffs the next installer
+          # against. electron-builder writes it beside the installer; a build that
+          # leaves none stops here rather than publish a feed without it.
+          mv "$RUNNER_TEMP/dist/"heluo-forge-enterprise-*-setup-*.exe.blockmap "$RUNNER_TEMP/upload/"
       - name: Build the unpacked application and pack it as a zip
         # The same staged payload as the installer above, in the other delivery
         # form: unpack and run, with no installer. Its own output directory
@@ -706,3 +710,64 @@ jobs:
             --tag "$GITHUB_REF_NAME" \
             --directory "$RUNNER_TEMP/upload" \
             --repo "$GITHUB_REPOSITORY"
+
+  # One archive whose root is the intranet download site: unzip it at the site
+  # root and every path is where the updater and a browser look for it
+  # (CORP-DSH-PLAN-026 §4.0). The bytes are the assets the lanes attached to
+  # this tag's draft, never rebuilt: the SHA-512 in an update manifest is the
+  # digest of the installer a terminal downloads. No configuration secret is
+  # read here: the channel comes from the update configuration inside the
+  # employee package, which already carries the enterprise configuration.
+  site:
+    name: download site package (ubuntu-x64)
+    needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release-bundle
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          show-progress: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Refuse anything but a tag
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != 'tag' ]]; then
+            echo 'release-bundle must be dispatched on a tag, not a branch.' >&2
+            exit 1
+          fi
+      - name: Build the download site package
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The Release the assets were read from is handed to the upload below: a
+          # draft deleted and recreated in between must not receive this package.
+          node scripts/build-site-package.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --output "$RUNNER_TEMP/site" \
+            --json > "$RUNNER_TEMP/site-package.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const { releaseId } = JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/site-package.json`, "utf8"));
+            appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${releaseId}\n`);
+          '
+          mkdir -p "$RUNNER_TEMP/upload"
+          mv "$RUNNER_TEMP/site/heluo-forge-site-$GITHUB_REF_NAME.zip" "$RUNNER_TEMP/upload/"
+      - name: Attach the site package to the draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.site.outputs.release_id }}
+        run: |
+          node scripts/upload-draft-release.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --directory "$RUNNER_TEMP/upload" \
+            --repo "$GITHUB_REPOSITORY" \
+            --expect-release-id "$RELEASE_ID"

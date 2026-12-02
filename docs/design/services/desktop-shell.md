@@ -48,7 +48,7 @@
 
 - 不修改 DSH 源码或官方 `apps/desktop`，不重打包官方客户端。
 - 不签名、不公证。
-- 面向企业内网静态更新源提供应用内升级检查与下载：Windows x64 支持块级差分（`.blockmap`）与静默安装；macOS arm64（未签名）支持下载校验与引导替换；Linux（deb）支持提示或提权安装。更新源默认只接受 `https://`；内网 `http://` 由打包人员在构建时显式开启并随包记录（`desktop-update.json` 的 `allowInsecureHttp: true`），壳只认包内配置、不做自己的判断。验签公钥未配置时不验签，只校验 SHA-512。
+- 面向企业内网静态更新源提供应用内升级检查与下载：Windows x64 支持块级差分（`.blockmap`）与静默安装；macOS arm64（未签名）支持下载校验与引导替换；Linux（deb）支持提示或提权安装。更新源由统一构建的下载站点包提供：通道目录放更新清单与清单指向的安装包，壳从 `{更新源}/{通道}/` 按本机平台取清单（见[打包计划 §4.0 第 12 项](<../../plans/2026-11-19-desktop-bundle-packaging.md>)）。更新源默认只接受 `https://`；内网 `http://` 由打包人员在构建时显式开启并随包记录（`desktop-update.json` 的 `allowInsecureHttp: true`），壳只认包内配置、不做自己的判断。验签公钥未配置时不验签，只校验 SHA-512。
 - 不实现自己的插件安装与凭据写入：这些由仓库安装器完成，壳只调用。
 - 不向 `heluo-desktop` profile 写入 `cordis.patch.yml` 或企业 npm 源 / 索引 preset。是否需要，待计划 P0 第 6 项结论后确定（见 §12）。
 - 不安装、不改动终端的 `web` profile：终端形态的企业插件由员工包内的启动器安装，壳的首启只作用于 `heluo-desktop`。
@@ -100,7 +100,7 @@
 | `src/first-run.mjs` | 企业资产的发现、校验与首启初始化 | 安装细节（委托安装器） |
 | `src/lifecycle.mjs` | 关窗、退出与托盘的判定 | 界面 |
 | `src/window-chrome.mjs` | 窗口外观的判定：哪些平台由壳自绘标题栏、标题栏与内容如何分占窗口、标题栏可请求的窗口动作与调用方校验 | 窗口操作本身（由装配层执行） |
-| `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml` / `latest-linux.json`）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）与 SHA-512 校验判定 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
+| `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）与 SHA-512 校验判定 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
 | `src/shell.mjs` | 装配：把以上模块接到注入的 Electron 接口 | 业务判断 |
 | `src/main.mjs` | 程序入口：引入真实的 `electron` 并调用装配 | 一切判断 |
 
