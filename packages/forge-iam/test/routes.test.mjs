@@ -362,7 +362,7 @@ test('clock-related ID token failures answer 401, keep their code and name the f
   }));
   const generic = await call(other, 'GET', '/iam/callback?code=c&state=s');
   assert.equal(generic.statusCode, 400);
-  assert.match(generic.text(), /回到河洛工作台后重新尝试登录。/u);
+  assert.match(generic.text(), /回到小原办公后重新尝试登录。/u);
   assert.doesNotMatch(generic.text(), /校准系统时间/u);
 });
 
