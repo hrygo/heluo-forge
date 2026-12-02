@@ -184,6 +184,7 @@ export const MESSAGES = Object.freeze({
   ENTERPRISE_MODELS_UNAVAILABLE: '企业模型暂不可用，请联系管理员检查配置。',
   ENTERPRISE_MODEL_SYNC_CANCELLED: '模型目录同步被中断，请重试。',
   IAM_MODEL_CONTEXT_CHANGED: '账号或凭证已变化，请重新选择模型后再试。',
+  IAM_MODEL_PREFERENCE_PENDING: '上一次模型选择仍在保存，请先核对结果。',
   IAM_GATEWAY_BINDING_CHANGED: '网关地址或账号已变化，请重新选择模型后再试。',
   // The IAM service and the credential store fail before a request is sent;
   // they answer with what the person can do, not with an internal module name.

@@ -13,12 +13,18 @@ const configured = {
 };
 const model = { id: 'alpha', name: 'Alpha', streaming: true, enabled: true, isDefault: true };
 const available = { state: 'ready', defaultModelId: model.id, models: [model] };
+const preferencePath = '/api/forge-iam/models/preference';
+const attemptIdFor = (id) => `attempt-for-${id}`;
+const modelAttempt = (path, init) => path === preferencePath && init?.method === 'POST'
+  ? Response.json({ attemptId: attemptIdFor(JSON.parse(init.body).defaultModelId) }) : undefined;
 
 async function mountModelStep(t, initialAccess, { storage, fetch: extraFetch } = {}) {
   const view = { ...configured, modelAccess: initialAccess };
   const panel = await mountPanel(async (path, init) => {
     const result = await extraFetch?.(path, init);
     if (result) return result;
+    const attempt = modelAttempt(path, init);
+    if (attempt) return attempt;
     if (path === '/api/forge-iam/view') return Response.json(signedOut);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view });
     if (path === '/api/forge-iam/cancel') return Response.json({ view });
@@ -96,7 +102,7 @@ test('step 3 retries a non-persisted preferred model and verifies the current ho
         return Response.json(currentView);
       }
       if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
-      assert.deepEqual(JSON.parse(init.body), { defaultModelId: beta.id });
+      assert.deepEqual(JSON.parse(init.body), { defaultModelId: beta.id, attemptId: attemptIdFor(beta.id) });
       writes++;
       currentView = { ...configured, modelAccess: betaAccess };
       return Response.json({ persisted: writes === 2, view: currentView });
@@ -159,15 +165,18 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     let hostView = null;
     let checkedView = firstView;
     let persistedDefaultModelId = model.id;
+    let checkedState = 'applied';
     const writes = [];
     let signal;
     const { panel, button, card } = await mountModelStep(t, access, {
       fetch: (path, init) => {
         if (path === '/api/forge-iam/view') return Response.json(hostView ?? signedOut);
         if (path === '/api/forge-iam/sign-in') return Response.json({ view: firstView });
-        if (path === '/api/forge-iam/models/preference') {
-          assert.equal(init?.method ?? 'GET', 'GET');
-          return Response.json({ view: checkedView, persistedDefaultModelId });
+        if (path === `${preferencePath}/check`) {
+          assert.equal(init?.method, 'POST');
+          assert.equal(init?.headers['x-forge-iam-request'], '1');
+          assert.deepEqual(JSON.parse(init.body), { attemptId: attemptIdFor(beta.id) });
+          return Response.json({ state: checkedState, view: checkedView, persistedDefaultModelId });
         }
         if (path !== '/api/forge-iam/models') return;
         if (init?.method !== 'PUT') return Response.json({ view: checkedView });
@@ -195,15 +204,16 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     assert.equal(panel.storage.get(markerKey), undefined);
     await selecting;
 
-    for (const [view, storedId] of [
+    for (const [view, storedId, state = 'applied'] of [
       [firstView, model.id],
       [selectedView, model.id],
-      [{ ...selectedView, principal: 'other-person' }, beta.id],
+      [{ ...selectedView, principal: 'other-person' }, beta.id, 'inactive'],
       [{ ...selectedView, gatewayCredential: { ...gatewayCredential, generation: 'credential-2' } }, beta.id],
       [{ ...selectedView, modelAccess: { ...selectedView.modelAccess, selectionError: 'IAM_MODEL_SELECTION_UNWRITTEN' } }, beta.id],
     ]) {
       checkedView = view;
       persistedDefaultModelId = storedId;
+      checkedState = state;
       await button('核对保存结果').props.onClick();
       await card('Alpha').props.onClick();
       await card('Beta').props.onClick();
@@ -220,6 +230,7 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     hostView = checkedView = selectedView;
     await button('刷新模型目录').props.onClick();
     assert.equal(button('开始使用河洛'), undefined);
+    if (failure === 'connection failure') checkedState = 'inactive';
     await button('核对保存结果').props.onClick();
     if (failure !== 'connection failure') {
       const lateReceipt = { persisted: false, view: firstView };
@@ -232,6 +243,110 @@ for (const failure of ['request timeout', 'response body timeout', 'connection f
     assert.deepEqual(writes, ['beta']);
   });
 }
+
+for (const terminalState of ['not-applied', 'inactive']) test(`a terminal ${terminalState} attempt can be retried with a new ticket`, async (t) => {
+  const droppedPut = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const access = { ...available, models: [model, beta] };
+  const view = { ...configured, modelAccess: access };
+  const writes = [];
+  const issued = [];
+  let result = { state: 'pending' };
+  const { panel, button, card } = await mountModelStep(t, access, {
+    fetch: (path, init) => {
+      if (path === preferencePath && init?.method === 'POST') {
+        assert.equal(init.headers['x-forge-iam-request'], '1');
+        const { defaultModelId } = JSON.parse(init.body);
+        const attemptId = `attempt-${issued.length + 1}`;
+        issued.push({ defaultModelId, attemptId });
+        return Response.json({ attemptId });
+      }
+      if (path === `${preferencePath}/check`) {
+        assert.deepEqual(JSON.parse(init.body), { attemptId: issued[0].attemptId });
+        return Response.json(result);
+      }
+      if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
+      writes.push(JSON.parse(init.body));
+      return writes.length === 1 ? droppedPut.promise : Response.json({ persisted: true, view: {
+        ...view, modelAccess: { ...access, defaultModelId: beta.id },
+      } });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  const selection = card('Beta').props.onClick();
+  await new Promise(setImmediate);
+  assert.deepEqual(issued, [{ defaultModelId: beta.id, attemptId: 'attempt-1' }]);
+  assert.deepEqual(writes, issued);
+  panel.advanceTime(30_000);
+  await selection;
+  await button('核对保存结果').props.onClick();
+  assert.equal(card('Beta').props.disabled, true);
+  assert.equal(writes.length, 1);
+  result = terminalState === 'inactive'
+    ? { state: terminalState, view, persistedDefaultModelId: model.id } : { state: terminalState, view };
+  await button('核对保存结果').props.onClick();
+  assert.equal(card('Beta').props.disabled, false);
+  if (terminalState === 'inactive') assert.match(panel.text(panel.render()), /此次保存尝试已结束，可以重新选择/);
+  await card('Beta').props.onClick();
+  assert.deepEqual(writes, [issued[0], { defaultModelId: beta.id, attemptId: 'attempt-2' }]);
+  assert.equal(card('Beta').props['aria-checked'], true);
+});
+
+test('a stalled attempt issuance never sends a delayed model write', async (t) => {
+  const issuance = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const access = { ...available, models: [model, beta] };
+  let writes = 0;
+  let signal;
+  const { panel, button, card } = await mountModelStep(t, access, {
+    fetch: (path, init) => {
+      if (path === preferencePath && init?.method === 'POST') {
+        signal = init.signal;
+        return issuance.promise;
+      }
+      if (path !== '/api/forge-iam/models' || init?.method !== 'PUT') return;
+      writes++;
+      return Response.json({ persisted: true, view: { ...configured, modelAccess: access } });
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  const selecting = card('Beta').props.onClick();
+  await new Promise(setImmediate);
+  panel.advanceTime(30_000);
+  await selecting;
+  assert.equal(signal?.aborted, true);
+  assert.equal(card('Beta').props.disabled, false);
+  assert.equal(button('核对保存结果'), undefined);
+  issuance.resolve(Response.json({ attemptId: 'late-ticket' }));
+  await new Promise(setImmediate);
+  assert.equal(writes, 0);
+});
+
+test('a selection interrupted by temporary session loss still offers a check on the same binding', async (t) => {
+  const put = Promise.withResolvers();
+  const beta = { id: 'beta', name: 'Beta', streaming: true, enabled: true };
+  const access = { ...available, models: [model, beta] };
+  const attached = { ...configured, modelAccess: access };
+  let view = signedOut;
+  const { panel, button, card } = await mountModelStep(t, access, {
+    fetch: (path, init) => {
+      if (path === '/api/forge-iam/view') return Response.json(view);
+      if (path === '/api/forge-iam/models' && init?.method === 'PUT') return put.promise;
+    },
+  });
+  await button('登录企业账号').props.onClick();
+  const selecting = card('Beta').props.onClick();
+  await new Promise(setImmediate);
+  view = { ...attached, state: 'expired' };
+  await panel.tick();
+  view = attached;
+  await panel.tick();
+  put.resolve(Response.json({ persisted: true, view: { ...attached, modelAccess: { ...access, defaultModelId: beta.id } } }));
+  await selecting;
+  assert.equal(card('Beta').props.disabled, true);
+  assert.ok(button('核对保存结果'));
+  assert.equal(button('开始使用河洛'), undefined);
+});
 
 test('an older selection receipt cannot restore model readiness after a newer view for the same account', async (t) => {
   const pending = Promise.withResolvers();
@@ -595,6 +710,8 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   const panel = await mountPanel(async (path, init) => {
     if (path === '/api/forge-iam/view') return Response.json(signedOut);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: modelsView });
+    const attempt = modelAttempt(path, init);
+    if (attempt) return attempt;
     if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
       const body = JSON.parse(init.body);
       modelPuts.push(body);
@@ -633,11 +750,11 @@ test('step 3 selects default model via PUT /api/forge-iam/models and copies firs
   const noStreamBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('No Stream'));
   assert.equal(noStreamBtn.props.disabled, true);
 
-  // Clicking Model B sends only { defaultModelId } so the server merges against authoritative enabled models.
+  // The request identifies the preferred model and its attempt. The server merges the enabled set.
   const modelBBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
   await modelBBtn.props.onClick();
   assert.equal(modelPuts.length, 1);
-  assert.deepEqual(modelPuts[0], { defaultModelId: 'model-b' });
+  assert.deepEqual(modelPuts[0], { defaultModelId: 'model-b', attemptId: attemptIdFor('model-b') });
   const afterSwitch = panel.render();
   const modelBChecked = nodes(afterSwitch).find((n) => n.type === 'button' && panel.text(n).includes('Model B'));
   assert.equal(modelBChecked.props['aria-checked'], true);
@@ -766,6 +883,8 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
     if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: noDefaultView });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: noDefaultView });
+    const attempt = modelAttempt(path, init);
+    if (attempt) return attempt;
     if (path === '/api/forge-iam/models' && init?.method === 'PUT') {
       modelPuts.push(JSON.parse(init.body));
       return pendingPut.promise;
@@ -782,14 +901,14 @@ test('step 3 does not mark done when models failed/unset and allows selecting fi
   const alphaBtn = nodes(tree).find((n) => n.type === 'button' && panel.text(n).includes('Alpha'));
   assert.equal(alphaBtn.props['aria-checked'], false);
 
-  // Clicking Alpha triggers PUT { defaultModelId: 'alpha' } and keeps completion unavailable.
+  // Clicking Alpha sends the issued attempt and keeps completion unavailable.
   const selecting = alphaBtn.props.onClick();
   assert.equal(panel.findButton(panel.render(), '开始使用河洛'), undefined);
   assert.equal(panel.storage.get(markerKey), undefined);
   view = { ...noDefaultView, modelAccess: { ...noDefaultView.modelAccess, defaultModelId: 'alpha' } };
   pendingPut.resolve(Response.json({ persisted: true, view }));
   await selecting;
-  assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha' }]);
+  assert.deepEqual(modelPuts, [{ defaultModelId: 'alpha', attemptId: attemptIdFor('alpha') }]);
   // Once host confirms defaultModelId, primary becomes '开始使用河洛' and writes 'done'.
   await panel.findButton(panel.render(), '开始使用河洛').props.onClick();
   assert.equal(panel.storage.get('forge-iam.onboarding.v1'), 'done');

@@ -510,6 +510,15 @@ for (const sameSubject of [false, true]) {
     });
     await runtime.ready;
     assert.deepEqual(runtime.getView().enabled, ['synthetic-original-model']);
+    if (sameSubject) {
+      const defaultModelId = 'synthetic-original-model';
+      const { attemptId } = service.issueModelPreference(defaultModelId);
+      const saved = await service.updateModelOptions(undefined, { defaultModelId, attemptId });
+      assert.equal(saved.persisted, true);
+      const settled = await service.checkModelPreference(attemptId);
+      assert.equal(settled.state, 'applied');
+      assert.equal(settled.persistedDefaultModelId, defaultModelId);
+    }
     const resolve = credentials.resolve.bind(credentials);
     let gatewayResolutions = 0;
     credentials.resolve = async (ref) => {

@@ -1047,6 +1047,77 @@ test('quitting is confirmed first, then waits for the web profile to exit', asyn
   assert.equal(again.prevented, false);
 });
 
+test('quitting during enterprise setup waits for the installer and records only a success before leaving', async (t) => {
+  for (const succeeded of [true, false]) {
+    const entered = Promise.withResolvers();
+    const install = Promise.withResolvers();
+    const diagnosticLog = join(temp(t), 'startup.log');
+    const fx = world(t, {
+      diagnosticLog,
+      installer: async () => {
+        entered.resolve();
+        await install.promise;
+        if (succeeded) fx.pkg.consumeSecret();
+        return { code: succeeded ? 0 : 1, lines: [], warnings: [], result: { ok: succeeded, status: 'installed' } };
+      },
+    });
+    await entered.promise;
+    const markerPath = join(fx.root, 'userData', 'first-run.json');
+    let markerAtQuit = null;
+    const quit = fx.electron.app.quit;
+    fx.electron.app.quit = () => {
+      markerAtQuit = existsSync(markerPath);
+      quit();
+    };
+    fx.answerNext(0);
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    fx.handlers['before-quit'][0](event);
+    await tick();
+    assert.equal(event.prevented, true);
+    assert.equal(fx.log.includes('quit'), false, 'quitting waits for the installation already in progress');
+    assert.equal(existsSync(markerPath), false, 'an unfinished installation is never recorded as successful');
+
+    install.resolve();
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+    await tick();
+    assert.equal(markerAtQuit, succeeded);
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.equal(fx.processes.length, 0, 'quit does not start a workspace after the installer');
+    if (succeeded) {
+      assert.match(readFileSync(diagnosticLog, 'utf8'), /企业配置初始化：完成/);
+      const next = world(t, { assets: fx.pkg.directory, markerPath });
+      assert.equal((await next.shell.outcome).started, true);
+      assert.equal(next.installs.length, 0, 'the next launch skips the completed first run');
+    }
+  }
+});
+
+test('a stalled first run cannot keep the app open or record success after the quit deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const entered = Promise.withResolvers();
+  const install = Promise.withResolvers();
+  const fx = world(t, {
+    installer: async () => {
+      entered.resolve();
+      return install.promise;
+    },
+  });
+  await entered.promise;
+  fx.answerNext(0);
+  fx.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  t.mock.timers.tick(4_999);
+  await tick();
+  assert.equal(fx.log.includes('quit'), false);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.equal(fx.log.at(-1), 'quit');
+  install.resolve({ code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'STOPPED' });
+  assert.equal(existsSync(join(fx.root, 'userData', 'first-run.json')), false);
+  assert.equal(fx.processes.length, 0);
+});
+
 for (const platform of ['darwin', 'win32']) {
   test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
     const fx = world(t, { electron: { platform } });
@@ -1658,6 +1729,7 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await new Promise((r) => setTimeout(r, 20));
   phase = 'revoked';
+  const checksBeforeRecovery = checks;
   fx2.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await new Promise((resolveWait, rejectWait) => {
     const deadline = Date.now() + 5000;
@@ -1667,6 +1739,7 @@ test('forced update routes expose only available actions, support #heluo-apply-u
     }, 5);
   });
   assert.equal(fx2.windows[0].page.webContents.loads.length, 1);
+  assert.equal(checks - checksBeforeRecovery, 1, 'workspace startup reuses the check that lifted the forced update');
 });
 
 test('non-first-run PORT_CONFLICT preserves runtime snapshot in log and recovers via #heluo-retry', async (t) => {
