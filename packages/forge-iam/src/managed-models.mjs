@@ -1800,8 +1800,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     return () => installAdapter(resolved, entries);
   }
 
-  /** Apply one enabled-set submission for the person who is signed in right now. */
-  async function applyOptions(nextOptions, settings) {
+  /** Apply one enabled-set submission (and optional defaultModelId) for the person who is signed in right now. */
+  async function applyOptions(nextOptions, settings, extra = {}) {
     settings?.assertCurrent();
     if (disposed) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     const denied = permit(sample());
@@ -1823,10 +1823,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // catalogue is the fallback's reason to exist, not its gate.
     if (rawModels.length === 0 && Object.keys(modelOptions).length === 0) throw error('ENTERPRISE_MODELS_UNAVAILABLE');
     const stale = () => { sample(); return disposed || settingsIdentity(iam.getView()) !== activeId || Boolean(permit(iam.getView())); };
-    // The submitted map is the enabled set, not just an override list: an
-    // empty object enables a model with the catalogue defaults, and dropping
-    // a key disables it. Only known models can be enabled.
-    const nextMap = normalizeSelection(nextOptions);
+    const requestedDefault = typeof extra?.defaultModelId === 'string' ? extra.defaultModelId.trim() : '';
+    // When only defaultModelId is submitted without an options map, keep the
+    // existing enabled set (and enable the requested streamable model if needed)
+    // instead of wiping enabled models with an empty map.
+    const nextMap = nextOptions === undefined && requestedDefault
+      ? { ...modelOptions, ...(rawModels.some(item => item.id === requestedDefault) && streamable(requestedDefault) && !Object.hasOwn(modelOptions, requestedDefault) ? { [requestedDefault]: {} } : {}) }
+      : normalizeSelection(nextOptions ?? {});
     for (const id of Object.keys(nextMap)) {
       if (rawModels.some(item => item.id === id)) continue;
       // With no catalogue in hand every stored catalogue id looks unknown, and
@@ -1839,8 +1842,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // A model that declares no streaming support cannot be enabled at all:
     // drop it from the submitted set instead of storing a dead option.
     for (const id of Object.keys(nextMap)) if (!streamable(id)) delete nextMap[id];
-    const nextDefault = defaultModelId && Object.hasOwn(nextMap, defaultModelId)
-      ? defaultModelId : Object.keys(nextMap)[0] ?? null;
+    const nextDefault = requestedDefault && Object.hasOwn(nextMap, requestedDefault)
+      ? requestedDefault
+      : (defaultModelId && Object.hasOwn(nextMap, defaultModelId)
+        ? defaultModelId : Object.keys(nextMap)[0] ?? null);
     const persisted = await persistSelection(settings, { models: nextMap, defaultModelId: nextDefault, manual: manualModels });
     // Signed out or switched account mid-save: the reset already happened;
     // never let this person's options land in the next person's state.
@@ -1981,7 +1986,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
   }
 
-  function queueSettings(apply, input, settings) {
+  function queueSettings(apply, input, settings, extra) {
     const scope = settingsIdentity(iam.getView());
     const runningRefresh = flight?.scope === scope ? flight.promise : undefined;
     const run = Promise.resolve(optionsChain).then(async () => {
@@ -1989,7 +1994,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       // A later refresh waits for this write without creating a flight of its own.
       if (runningRefresh) await runningRefresh.catch(() => {});
       if (settingsIdentity(iam.getView()) !== scope) throw error('IAM_MODEL_CONTEXT_CHANGED');
-      return apply(input, settings);
+      return apply(input, settings, extra);
     });
     const pending = run.catch(() => {}).finally(() => {
       if (optionsChain === pending) optionsChain = null;
@@ -2001,8 +2006,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   return {
     ready, refresh,
     syncDefaultModel: () => syncHostDefault(),
-    updateModelOptions(nextOptions = {}, settings = iam.captureModelSettings?.()) {
-      return queueSettings(applyOptions, nextOptions, settings);
+    updateModelOptions(nextOptions = undefined, settings = iam.captureModelSettings?.(), extra = {}) {
+      return queueSettings(applyOptions, nextOptions, settings, extra);
     },
     updateManualModel(payload = {}, settings = iam.captureModelSettings?.()) {
       return queueSettings(applyManualModel, payload, settings);

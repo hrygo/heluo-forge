@@ -722,6 +722,30 @@ test('model settings only dispatch validated requests without eager session I/O'
   assert.deepEqual(calls, ['catalogue', 'options', 'manual']);
 });
 
+test('PUT /api/forge-iam/models forwards optional defaultModelId without requiring options', async () => {
+  const received = [];
+  const settings = service({
+    updateModelOptions: async (options, extra) => {
+      received.push({ options, extra });
+      return { ok: true };
+    },
+  });
+  const handler = routes(settings);
+  const headers = { 'content-type': 'application/json', 'x-forge-iam-request': '1' };
+
+  const resDefaultOnly = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 'model-b' });
+  assert.equal(resDefaultOnly.statusCode, 200);
+  const resBoth = await call(handler, 'PUT', '/api/forge-iam/models', headers, { options: { 'model-a': {} }, defaultModelId: 'model-a' });
+  assert.equal(resBoth.statusCode, 200);
+  const resInvalid = await call(handler, 'PUT', '/api/forge-iam/models', headers, { defaultModelId: 123 });
+  assert.equal(resInvalid.statusCode, 400);
+
+  assert.deepEqual(received, [
+    { options: undefined, extra: { defaultModelId: 'model-b' } },
+    { options: { 'model-a': {} }, extra: { defaultModelId: 'model-a' } },
+  ]);
+});
+
 test('callback and bridge admit the same loopback peers with the bridge capability', async () => {
   const handler = routes(service({
     getAccessToken: async () => 'synthetic-access',

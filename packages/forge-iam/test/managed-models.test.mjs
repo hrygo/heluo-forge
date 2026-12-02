@@ -2191,3 +2191,34 @@ test('a catalogue model keeps the shared no-adapter cause across all three entri
   assert.deepEqual([...new Set(codes)], ['ENTERPRISE_GATEWAY_FORBIDDEN'], `entries disagreed: ${codes.join(' / ')}`);
   assert.equal(f.runtime.getView().error, 'ENTERPRISE_GATEWAY_FORBIDDEN');
 });
+
+test('updateModelOptions with defaultModelId preserves existing enabled models and rejects non-streamable targets', async t => {
+  const f = fixture({
+    selection: {
+      models: { 'model-a': { maxTokens: 4096 }, 'model-b': {} },
+      defaultModelId: 'model-a',
+    },
+    fetch: async () => new Response(JSON.stringify({
+      data: [
+        { id: 'model-a', streaming: true },
+        { id: 'model-b', streaming: true },
+        { id: 'model-nostream', capabilities: { streaming: false } },
+      ],
+    })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(f.runtime.getView().defaultModelId, 'model-a');
+
+  // Updating only defaultModelId must preserve existing enabled models and their options.
+  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'model-b' });
+  const afterSwitch = f.runtime.getView();
+  assert.equal(afterSwitch.defaultModelId, 'model-b');
+  assert.deepEqual(afterSwitch.modelOptions, { 'model-a': { maxTokens: 4096 }, 'model-b': {} });
+
+  // Non-streamable or nonexistent defaultModelId is safely ignored without wiping current default.
+  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'model-nostream' });
+  assert.equal(f.runtime.getView().defaultModelId, 'model-b');
+  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'nonexistent-model' });
+  assert.equal(f.runtime.getView().defaultModelId, 'model-b');
+});
