@@ -1,8 +1,7 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import { isActiveLuoshenChangeRequest } from './pr-agent-change-request.mjs';
 import { hasIndependentApprovalGate } from './pr-agent-approval-policy.mjs';
 import { approvalThreadReason, isConfirmedThreadFailure, readReviewThreads } from './pr-agent-review-context.mjs';
-import { isBranch, isCurrent, isSha, listReviews, pages, readPull, sameUser, validId } from './pr-agent-github.mjs';
+import { isBranch, isCurrent, isSha, listReviews, pages, readPull, readWithRetry, sameUser, validId } from './pr-agent-github.mjs';
 
 export const approvalJobName = '洛神批准判定 (ubuntu-x64)';
 const approvalPrefix = '<!-- heluo-forge-pr-agent-approval:v1';
@@ -23,7 +22,6 @@ const staleDismissal = 'PR 或目标分支版本已变化，洛神自动审批�
 const recoverableDismissals = new Set([
   verificationDismissal, threadDismissal, protectionDismissal, ineligibleDismissal, changeRequestDismissal, staleDismissal,
 ]);
-const transientNetworkCodes = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN']);
 const cleanupBatchSize = 4;
 const actionsBot = { id: 41898282, login: 'github-actions[bot]', type: 'Bot' };
 const receiptPattern = new RegExp(`^${approvalPrefix} ([1-9][0-9]*) (\\S+) (\\S+) ([A-Za-z0-9_-]+) -->$`, 'u');
@@ -280,19 +278,6 @@ async function recordAndDismissApproval(github, approver, pull, review, reason, 
 async function readApprovalThreadReason(github, revision) {
   const threads = await readReviewThreads(github, revision).catch(() => null);
   return approvalThreadReason(github, threads);
-}
-
-async function readWithRetry(read, retryDelays, signal) {
-  for (const delayMs of retryDelays) {
-    try {
-      return await read();
-    } catch (error) {
-      const networkFailure = error instanceof TypeError && transientNetworkCodes.has(error.cause?.code);
-      if (!networkFailure && error.name !== 'TimeoutError' && !(error.status >= 500 && error.status < 600)) throw error;
-      await delay(delayMs, undefined, { signal });
-    }
-  }
-  return read();
 }
 
 function readReviewHistory(github, pull, signal) {

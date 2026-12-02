@@ -1,4 +1,21 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const sha = /^[a-f0-9]{40}$/u;
+const transientNetworkCodes = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN']);
+
+export async function readWithRetry(read, retryDelays, signal) {
+  for (const delayMs of retryDelays) {
+    try {
+      return await read();
+    } catch (error) {
+      const networkFailure = error instanceof TypeError && transientNetworkCodes.has(error.cause?.code);
+      const serverFailure = error.status >= 500 && error.status < 600;
+      if (error.retryDeferred || (!networkFailure && error.name !== 'TimeoutError' && !serverFailure)) throw error;
+      await delay(delayMs, undefined, { signal });
+    }
+  }
+  return read();
+}
 
 export function validId(id) {
   return Number.isSafeInteger(id) && id > 0;

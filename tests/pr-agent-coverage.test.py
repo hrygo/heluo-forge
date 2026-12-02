@@ -6,6 +6,7 @@ import json
 import runpy
 import sys
 import tempfile
+import tomllib
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
@@ -288,7 +289,7 @@ class ReviewPresentation(unittest.TestCase):
 
 
 class NativeReviewContext(unittest.TestCase):
-    def run_review(self, responses, *, files=("src/example.py",), pending=(), failed_chunks=0):
+    def run_review(self, responses, *, files=("src/example.py",), pending=(), failed_chunks=0, chunk_hit_limit=False):
         context = {"mode": "incremental", "repository": "corp/example", "prNumber": 42,
                    "head": "a" * 40, "base": "b" * 40, "baseRef": "main", "previousHead": "c" * 40,
                    "threads": list(pending), "checks": None, "receipt": "<!-- captured review -->",
@@ -320,7 +321,8 @@ class NativeReviewContext(unittest.TestCase):
                 self.git_provider = provider
                 self.incremental = SimpleNamespace(is_incremental=False)
                 self.is_answer = False
-                self.vars = {}
+                self.vars = {"num_max_findings": 10}
+                self.review_chunk_hit_limit = chunk_hit_limit
                 self.review_failed_chunk_count = failed_chunks
                 self.remaining_files_list = []
                 self.partial_files_list = []
@@ -391,7 +393,18 @@ class NativeReviewContext(unittest.TestCase):
         self.assertIn("[P1] Blocking regression", result.body)
         self.assertNotIn("[P2]", result.body)
         self.assertNotIn("[P3]", result.body)
+        self.assertIn("达到 10 条上限", result.body)
         self.assertEqual(result.structured["review"]["risk_level"], "low")
+
+    def test_summary_reports_the_limit_before_optional_findings_are_hidden(self):
+        for count, chunk_hit_limit, expected in ((9, False, False), (10, False, True), (9, True, True)):
+            with self.subTest(count=count, chunk_hit_limit=chunk_hit_limit):
+                response = self.response([f"[P2] Optional {index}" for index in range(count)])
+                result = self.run_review([response], chunk_hit_limit=chunk_hit_limit)
+                self.assertEqual(len(result.structured["review"]["key_issues_to_review"]), count)
+                self.assertNotIn("[P2]", result.body)
+                self.assertEqual("达到 10 条上限" in result.body, expected)
+                self.assertTrue(result.body.endswith("<!-- captured review -->"))
 
     def test_incremental_prompt_declares_history_and_summary_uses_only_captured_blockers(self):
         result = self.run_review([self.response(recheck=[
@@ -458,9 +471,12 @@ class PinnedReviewRenderer(unittest.TestCase):
         base = SimpleNamespace(sha="b" * 40, ref="main")
         invocation = {"runId": "7", "runAttempt": "1", "invocation": "initial"}
         settings = pr_reviewer.get_settings()
+        config_path = Path(__file__).resolve().parents[1] / ".pr_agent.toml"
+        review_config = tomllib.loads(config_path.read_text(encoding="utf-8"))["pr_reviewer"]
         overrides = {"CONFIG.ENABLE_CUSTOM_LABELS": False, "CONFIG.REPO_CONTEXT_FILES": [],
                      "PR_REVIEWER.REQUIRE_MERGE_RECOMMENDATION": True, "PR_REVIEWER.REQUIRE_SECURITY_REVIEW": True,
-                     "PR_REVIEWER.REQUIRE_PRIORITY_FILES": True}
+                     "PR_REVIEWER.REQUIRE_PRIORITY_FILES": True,
+                     "PR_REVIEWER.EXTRA_INSTRUCTIONS": review_config["extra_instructions"]}
         original = {key: settings.get(key) for key in overrides}
         for key, value in overrides.items():
             settings.set(key, value)
@@ -549,6 +565,7 @@ class PinnedReviewRenderer(unittest.TestCase):
                     coverage["run_with_review_context"](run, pr_reviewer, context,
                                                         FilePatchInfo, EDIT_TYPE, pr_processing)
                 self.assertEqual(len(requests), 1)
+                self.assertIn(review_config["extra_instructions"].strip(), requests[0]["messages"][0]["content"])
                 prompt = requests[0]["messages"][1]["content"]
                 self.assertEqual(f'"path":"{path}","status":"removed"' in prompt,
                                  change == "removed" and include_status)

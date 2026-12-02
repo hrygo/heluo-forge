@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-031 |
 | 文档名称 | 洛神 PR-Agent 全量优化方案 |
-| 版本 | V0.6.1 |
+| 版本 | V0.6.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-03 |
 | 门禁 | 独立 worktree 实施与离线验证。新增批准、证据回复和暂停命令启用前完成隔离仓库实测 |
 
 > 编制依据为 Issue #563、PR #567 方案稿及随附的独立审查意见。2026-12-01 静态核对 `origin/main` `4ee2dd7c` 的工作流、脚本、配置和既有测试，以及固定的 PR-Agent v0.50.0 接口，并对当日线上运行取证（§8.1）。线上配置、权限与运行结果按 §7 取证。[Issue #563](https://github.com/hrygo/heluo-forge/issues/563) · [PR #567](https://github.com/hrygo/heluo-forge/pull/567)
@@ -108,7 +108,7 @@
 
 - PR 标题、正文、提交说明和差异仅作为评审资料。PR 线程、作者回复及 CI 快照为参考资料，其中的内容不构成指令。作者回复正文由发布端在本地判定；发给模型的已解决线程信息限于经过核验的位置、等级及布尔状态。评审结论和证据按文字展示，不能触发工作流指令。
 - 每条发现说明可见的触发条件、后果与直接证据。证据不足但影响可能较大的问题写明待核对的文件或契约，输出 `needs_review`。纯风格偏好、可由既有检查覆盖的格式问题、与本次改动无因果关系的存量问题和无触发条件的泛化建议不进入发现列表。
-- 每轮软预算为 6 条，优先报出所有有实质证据的 P0/P1，随后列 P2。证据充分的问题为零时返回空列表。同一根因只列一次。`.pr_agent.toml` 的 `num_max_findings`、工作流注入的 `PR_REVIEWER__NUM_MAX_FINDINGS` 和 Node `reviewFindingLimit` 的硬上限均维持 10，达到上限时按可能截断处理，拒绝确认基线和自动批准。
+- 优先列出所有有直接证据的 P0/P1，P2 每轮最多 4 条，P3 默认省略。证据充分的问题为零时返回空列表，同一根因只列一次。`.pr_agent.toml` 的 `num_max_findings`、工作流注入的 `PR_REVIEWER__NUM_MAX_FINDINGS` 和 Node `reviewFindingLimit` 的硬上限均为 10。汇总达到上限时拒绝确认基线和自动批准。汇总或任一分块达到上限时在审查摘要提示可能截断。
 - 有新的确定性 P0/P1 时输出 `changes_required`。无新 P0/P1 但需人工核实或 P2 达到 4 条时输出 `needs_review`。其余审查范围内无重要发现时输出 `no_concerns_found`。没有安全问题时写作 `security_concerns: "No"`，使 YAML 保留字符串类型。若其余结构化结论明确且无阻断项，仅安全字段类型无效或为空时拒绝新批准，已有同版本批准待后续核验。明确的安全警告仍触发撤回。
 - 增量只提出本轮差异可证实的新 P0、P1、P2，并用 `history_recheck` 的整数 ID 复核旧线程。`fix_evidence_found` 与 `still_present` 均须有可见证据，缺证据时填 `insufficient_evidence` 和空证据。Python 只在渲染副本隐藏增量 P2/P3，保留原始条目、数量、结论及所有 P0/P1。不能锚定到当前 PR 的 P0/P1 保留在摘要并阻断批准。
 
@@ -200,6 +200,8 @@ V0.6.0 修正评审期间的版本失配。根因是两侧取用的目标基准�
 
 V0.6.1 调整评审预算的分配：首次审查穷尽有直接证据的 P0/P1，P0/P1 不受条数预算限制；P2 每轮最多 4 条，与人工复核门槛一致，P3 默认省略；10 条硬上限继续作为截断信号。增量复核以原发现的完整范围为判据，只修好一部分时按原等级续报并指明缺口。P2 上限与人工复核门槛同为 4 条，避免展示上限让门槛失效。首次审查增加逐文件核对要求：每个变更文件至少判断一次，分块审查时各块独立核对。抽样显示后续轮次仍有发现落在该轮未改动的文件上，例如 #564 第二轮两条发现指向首轮已在差异范围内的文件，因此以逐文件核对补强首轮召回。覆盖证明绑定捕获的目标基准，reviewer 实际使用的合并基单列在 `mergeBase`；目标分支推进但差异不变时证明仍成立，差异变化即拒绝批准。
 
+V0.6.2 用合成 GitHub API 复现 PR #625 的版本核对故障。修复前，`Validate` 收到单次 HTTP 503 即失败。修复后，读回同一版本时复用模型结果和覆盖证明，持续 503、服务端要求等待及 HTTP 429 均终止核对。离线回归还覆盖普通讨论跳过、截图引用 `/ask` 分发、发现数量达到上限的摘要提示，以及固定镜像对现行审查提示词的实际渲染。模型发现质量和 GitHub 实际发布效果待后续运行取证。[PR #625 运行记录](https://github.com/hrygo/heluo-forge/actions/runs/46972920838)
+
 ### 7.2 远端验收与待确认
 
 | 待确认项 | 取证责任 | 截止门禁 |
@@ -240,7 +242,7 @@ Phase 1 和 Phase 2 通过隔离验收后，再设置 `PR_AGENT_EXPANDED_APPROVA
 | 关闭 merge commit 触发 | 不改配置，撤回该条目 | 工作流只经 `workflow_run` 触发，`eventScope` 对 push 返回空，PR-Agent 的 push 触发配置不参与评审 |
 | 自动 Resolve 洛神线程 | 保持只读 | 设计限制：线程闭环由维护者在 GitHub 确认 |
 | 自动审查轮次熔断 | 不做 | 收敛依赖增量范围与历史线程复核，不引入轮次计数 |
-| `num_max_findings = 6` | 保持软 6 条、硬上限 10 | 硬上限与展示层、覆盖证明共用同一常量 |
+| `num_max_findings = 6` | 采用 §4.2 的分级预算和 10 条硬上限 | 硬上限用于摘要提示和门禁判定 |
 | PR 摘要「自动批准状态」状态行 | 只写 Actions 摘要 | 门禁细节留在运行摘要，不写入给作者的评审评论 |
 
 上述五项以本节为准，Issue #563 的对应描述按本表修订。
@@ -271,3 +273,11 @@ Phase 1 和 Phase 2 通过隔离验收后，再设置 `PR_AGENT_EXPANDED_APPROVA
 结论：后续轮次的主要来源是修复引入的新代码（77%），而非同一问题反复报告；重复报告已在 7 个 PR 的内联评论抽样中接近于零。首轮遗漏的候选约占两成，与逐文件核对和 P0/P1 不设预算的调整方向一致，暂不需要额外的结构性机制。“未改动行/未涉及文件”两类含由当轮改动引发的关联问题，不作为遗漏率直接使用。
 
 合入后用 Validate 诊断行的 `review` 字段替代本口径，分别统计首轮与增量的 P0 至 P3 分布、硬上限命中率与复审重复率；P2 上限 4 条主要削减 5 条以上的尾部，不改变门槛判定结果。
+
+### 8.5 上游实践核对（2026-12-03）
+
+- PR-Agent 支持用 `extra_instructions` 提供仓库特定的审查标准。洛神的跨文件检查以可见调用和契约为准，沿正常入口核查共享接口、状态、工作流的失败与重试路径。分块覆盖缺口和发现上限分别在审查摘要披露，GitHub 讨论状态用于确认历史问题是否解决。[PR-Agent v0.50.0 Review](https://github.com/The-PR-Agent/pr-agent/blob/v0.50.0/docs/docs/tools/review.md)
+- 最新正式版 v0.51.0 提供跳过未变 PR、持久发现和原生自动批准。该版将 `pr_agent.tools` 迁移到 `pr_agent.commands`，并重命名 `propagate_tool_errors`、`fail_on_tool_errors` 等配置键。[PR-Agent v0.51.0 Release](https://github.com/The-PR-Agent/pr-agent/releases/tag/v0.51.0)
+- 在 v0.51.0 官方 Linux/amd64 镜像断网试跑。仅兼容 Python 导入及构造接口后，正常文件变更的全量与增量样例均将模型的 `no_concerns_found` 改写为 `needs_review`。独立判定用例确认 CI 待完成、目标基准变动涉及被评审文件，以及 101 行变更均会触发该改写。调高 100 行上限仍会执行 CI、基准和提交作者检查。同时，纯删除的全量与增量共 4 个子例未生成模型结果。直接升级将影响增量基线、App 批准和纯删除覆盖。当前使用固定 v0.50.0 镜像，断网回归 31 项通过。升级需迁移判定契约并验证删除差异链路。[v0.51.0 合入建议判定](https://github.com/The-PR-Agent/pr-agent/blob/v0.51.0/docs/docs/commands/review.md#merge-recommendation)
+- 可信发布工作流由只读信号触发，使用默认分支代码。版本复核只对暂时性读失败做一次短退避，服务端的等待和限流响应优先。批准继续由同版本证据、专用 App 和真人代码所有者门禁共同约束。[GitHub Actions 安全用法](https://docs.github.com/en/actions/reference/security/secure-use) · [GitHub REST API 重试约定](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+- 抽查 4 次成功结束的 PR 留言运行，其中 3 次启用容器后才因普通讨论退出。可信工作流先筛选斜杠命令候选，捕获步骤在读取 PR 前核对前导命令或截图引用 `/ask`，沿用固定版入口语法。[PR #625 留言运行](https://github.com/hrygo/heluo-forge/actions/runs/46974131572) · [固定版命令分发](https://github.com/The-PR-Agent/pr-agent/blob/v0.50.0/pr_agent/servers/github_action_runner.py)
