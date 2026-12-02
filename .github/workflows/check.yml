@@ -234,7 +234,7 @@ jobs:
             printf 'Expected DSH %s but found %s\n' "$dsh_version" "$actual_version" >&2
             exit 1
           fi
-          "${probe_env[@]}" DSH_BIN="$dsh_bin" node --test tests/host-probe.test.mjs
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs
 
   native-linux-arm64:
     name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)

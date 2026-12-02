@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8');
@@ -147,8 +147,12 @@ function unconditionalStep(step) {
   return stepField(step, 'if') === undefined && stepField(step, 'continue-on-error') === undefined;
 }
 
+function bashScript(step) {
+  return /^ {8}run:[ \t]*\|[ \t]*\n((?: {10}[^\n]*\n|[ \t]*\n)*)/mu.exec(step)?.[1];
+}
+
 function installedSmoke(step) {
-  const script = /^ {8}run:[ \t]*\|[ \t]*\n((?: {10}[^\n]*\n|[ \t]*\n)*)/mu.exec(step)?.[1];
+  const script = bashScript(step);
   if (!script) return false;
   const lines = script.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
   const smoke = 'node scripts/probe/installed-credential-smoke.mjs "$PACKAGE"';
@@ -566,6 +570,39 @@ test('the required Linux x64 check runs the locked DSH host probe only when need
       }
     }
   }
+});
+
+test('the required Linux x64 probe fails when the test cannot query DSH after preflight', { skip: process.platform === 'win32' }, (t) => {
+  const steps = stepBlocks(stepsOf(workflow, jobsOf(workflow).get('native-linux-x64')));
+  const script = bashScript(steps.find((step) => step.startsWith('      - name: Run the locked DSH host probe\n')));
+  assert.ok(script, 'the probe must have a shell entry point');
+  const fixture = mkdtempSync(join(tmpdir(), 'ci-dsh-host-probe-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  writeFileSync(join(fixture, 'npm'), `#!/bin/bash
+set -euo pipefail
+mkdir -p "$3/node_modules/.bin"
+cp "$(dirname "$0")/dsh-fixture" "$3/node_modules/.bin/dsh"
+`, { mode: 0o755 });
+  writeFileSync(join(fixture, 'dsh-fixture'), `#!/bin/bash
+set -euo pipefail
+[[ "$*" == --version ]]
+marker="$(dirname "$0")/version-checked"
+if [[ -e "$marker" ]]; then
+  exit 37
+fi
+touch "$marker"
+cat .dsh-version
+`, { mode: 0o755 });
+  const run = spawnSync('bash', ['-c', script], {
+    cwd: new URL('../', import.meta.url),
+    env: { PATH: [fixture, dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), RUNNER_TEMP: fixture },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.ifError(run.error);
+  const output = `${run.stdout}${run.stderr}`;
+  assert.equal(run.status, 1, output);
+  assert.match(output, /dsh --version failed \(exit 37\)/u);
 });
 
 test('verify rejects a pull request whose head is another repository', () => {

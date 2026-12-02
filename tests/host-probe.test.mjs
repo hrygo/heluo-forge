@@ -86,11 +86,16 @@ const dsh = process.env.DSH_BIN ?? 'dsh';
 const root = resolve(here, '..');
 const target = readDshVersion(root);
 const version = spawnSync(dsh, ['--version'], { encoding: 'utf8' });
+if (process.env.DSH_HOST_PROBE_REQUIRED === '1') {
+  assert.ifError(version.error);
+  assert.equal(version.status, 0, `dsh --version failed (${version.signal ?? `exit ${version.status}`})`);
+  assert.equal(version.stdout.trim(), target, 'the required host probe must run with the locked DSH version');
+}
 // 探针只在目标宿主（.dsh-version）上才有判定意义：版本不符时显式 skip 并写明实际/目标版本，
 // 否则每次宿主升级都会让整棵 node --test 变红，掩盖真实回归（K-1，PRD AC-13）。
 // `DSH_HOST_PROBE_FORCE=1` 可强制在任意宿主复跑，断言本身不随门控变化。
 const gate = hostProbeGate({
-  actual: version.stdout,
+  actual: version.status === 0 ? version.stdout : undefined,
   target,
   force: process.env.DSH_HOST_PROBE_FORCE === '1',
   error: version.error,
