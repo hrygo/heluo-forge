@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +77,23 @@ export function sourceRepo(t) {
   git('-c', 'core.autocrlf=false', 'add', '--all');
   git('commit', '--quiet', '--no-gpg-sign', '-m', 'fixture');
   return { root, commit: git('rev-parse', 'HEAD') };
+}
+
+/** Source fixture with the real standalone enterprise bundle members. */
+export function enterpriseSourceRepo(t, tag) {
+  const { root } = sourceRepo(t);
+  cpSync(join(TOOL_ROOT, 'package.json'), join(root, 'package.json'));
+  for (const name of ['forge-enterprise', 'forge-iam', 'forge-brand', 'forge-policy', 'forge-credentials-keychain']) {
+    const member = join(TOOL_ROOT, 'packages', name);
+    const destination = join(root, 'packages', name);
+    mkdirSync(destination, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(member, 'package.json'), 'utf8'));
+    for (const path of new Set(['package.json', 'README.md', ...manifest.files])) {
+      cpSync(join(member, path), join(destination, path), { recursive: true });
+    }
+  }
+  execFileSync('git', ['-C', root, 'tag', tag]);
+  return root;
 }
 
 function neutralPatch({ skills = false } = {}) {

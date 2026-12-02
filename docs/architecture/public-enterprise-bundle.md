@@ -163,7 +163,7 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 
 ## 6. IAM、个人 Key 与升级
 
-目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与系统浏览器、回环回调。已有 DSH 且具备插件管理权限的员工可安装企业核准交付的单包，完成本人登录并录入个人网关 Key。在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 显式生成可用于此场景的含密钥 TGZ。Discovery 部署须在制包时在线确认并固定 issuer 与有效 token 端点；显式部署按配置固定两者。首次登录确认绑定后，Host 仅为缺失记录导入随包密钥。授权码换票和刷新读取值级加密的 SQLite 凭据库，已有记录和轮换结果保留。绑定与缺件处理见[机密认证契约 §2.1](<../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化>)。
+目标企业部署使用预注册的机密客户端，授权码采用 PKCE S256 与系统浏览器、回环回调。已有 DSH 且具备插件管理权限的员工可安装企业核准交付的单包，完成本人登录并录入个人网关 Key。在企业受控制包环境中，`build-employee-package.mjs --embed-client-secret-in-plugin` 显式生成可用于此场景的含密钥 TGZ。Discovery 部署须在制包时在线确认并固定 issuer 与有效 token 端点；显式部署按配置固定两者。制品校验要求已声明的补丁包含一条启用的 IAM 配置，且客户端身份与端点绑定和引导资源一致。首次登录确认绑定后，Host 仅为缺失记录导入随包密钥。授权码换票和刷新读取值级加密的 SQLite 凭据库，已有记录和轮换结果保留。绑定与缺件处理见[机密认证契约 §2.1](<../contracts/iam-client-auth-isolated.md#21-私版单包密钥初始化>)。
 
 员工 ZIP 保留独立密钥附件。安装器按附件的绑定和摘要入库，成功后删除附件文件。两段式制作的 `--embed-client-secret` 仅为员工 ZIP 创建该附件，既有的管理员预置和轮换入口继续可用。
 

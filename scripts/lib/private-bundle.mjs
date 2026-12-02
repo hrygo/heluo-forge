@@ -30,7 +30,7 @@ import {
   IAM_CLIENT_BOOTSTRAP_FILE, IAM_CLIENT_BOOTSTRAP_RUNTIME, IAM_CLIENT_BOOTSTRAP_SCHEMA,
   isIamClientBootstrapPath, PRIVATE_METADATA_FILE, PRIVATE_SCHEMA,
 } from './iam-client-bootstrap-artifact.mjs';
-import { parsePatchBlocks } from './patch-layer-blocks.mjs';
+import { declaredPatchPaths, PATCH_FILE_PATTERN, patchPluginRows } from './patch-layer-blocks.mjs';
 import { assertOutsideDirectory, atomicWrite, parseDigest, safeRelativePath, scanReleaseFiles, scanText, sha256, stableJson } from './release-support.mjs';
 
 export { PRIVATE_METADATA_FILE, PRIVATE_SCHEMA };
@@ -705,7 +705,7 @@ export function injectPatchConfig(text, id, config) {
  * Inventory of shipped patch files in tarball order, including undeclared files.
  * Runtime configuration uses declaredPatchEntriesOf() in Host declaration order.
  */
-export const PATCH_FILE_PATTERN = /^cordis\.patch(?:\.[A-Za-z0-9-]+)?\.yml$/u;
+export { PATCH_FILE_PATTERN };
 
 export function patchEntriesOf(entries) {
   return entries.filter((entry) => PATCH_FILE_PATTERN.test(entry.path));
@@ -720,16 +720,6 @@ function insertedIds(text) {
   return ids;
 }
 
-/** `dsh.bundle.patch` 指向的那一层：bundle 必须随包发出，否则装上也加载不到。 */
-function declaredPatchPaths(root) {
-  const declared = root?.dsh?.bundle?.patch;
-  const paths = typeof declared === 'string' ? [declared] : declared;
-  if (!Array.isArray(paths) || !paths.length || paths.some(path => typeof path !== 'string')) return undefined;
-  const normalized = paths.map(path => path.replace(/^\.\//u, ''));
-  if (new Set(normalized).size !== normalized.length || normalized.some(path => !PATCH_FILE_PATTERN.test(path))) return undefined;
-  return normalized;
-}
-
 /** Match the Host's declaration order; undeclared files never supply configuration. */
 export function declaredPatchEntriesOf(entries, root = membersOf(entries).root) {
   const problems = patchLayerProblems(root, entries);
@@ -740,16 +730,10 @@ export function declaredPatchEntriesOf(entries, root = membersOf(entries).root) 
 export function skillsPatchEntry(entries) {
   const matches = [];
   for (const entry of declaredPatchEntriesOf(entries)) {
-    const text = entry.content.toString('utf8');
-    const parsed = parsePatchBlocks(text);
-    for (const block of parsed.blocks) {
-      const insertion = /^\s*- insert:\s*(?:#.*)?$/u.test(parsed.lines[block.start]);
-      const rows = insertion ? parsePatchBlocks(parsed.lines.slice(block.start + 1, block.end).join('\n')) : { lines: parsed.lines, blocks: [block] };
-      for (const row of rows.blocks) {
-        if (row.id !== 'heluo-skills-manager') continue;
-        const properties = rows.lines.slice(row.start, row.end).filter(line => new RegExp(`^ {${row.indent + 2}}\\S`, 'u').test(line));
-        matches.push({ entry, insertion, name: row.name, disabled: properties.some(line => /^\s+disabled:/u.test(line) && !/^\s+disabled:\s*false\s*(?:#.*)?$/u.test(line)) });
-      }
+    for (const row of patchPluginRows(entry.content.toString('utf8'))) {
+      if (row.id !== 'heluo-skills-manager') continue;
+      const properties = row.lines.filter(line => new RegExp(`^ {${row.indent + 2}}\\S`, 'u').test(line));
+      matches.push({ entry, insertion: row.insertion, name: row.name, disabled: properties.some(line => /^\s+disabled:/u.test(line) && !/^\s+disabled:\s*false\s*(?:#.*)?$/u.test(line)) });
     }
   }
   if (!matches.length) return undefined;

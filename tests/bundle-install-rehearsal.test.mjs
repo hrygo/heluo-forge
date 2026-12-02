@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,7 @@ import { startMockOidc } from '../packages/forge-iam/test/support/mock-oidc.mjs'
 import { buildEmployeePackage } from '../scripts/build-employee-package.mjs';
 import { parsePatchLayer } from '../scripts/lib/bundle-rules.mjs';
 import { buildConfig, verifyDiscovery } from '../scripts/lib/private-bundle.mjs';
-import { sourceRepo, temp, TOOL_ROOT } from './support/employee-package-fixture.mjs';
+import { enterpriseSourceRepo, temp } from './support/employee-package-fixture.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = join(here, '..', 'scripts', 'probe', 'run-bundle-install-rehearsal.mjs');
@@ -109,19 +109,8 @@ async function waitForValue(read, label, timeout = 15_000) {
 
 test('unified enterprise TGZ signs in and renews by itself in an empty DSH web profile', { skip, timeout: 60_000 }, async (t) => {
   const work = temp(t, 'forge-employee-web-rehearsal-');
-  const { root } = sourceRepo(t);
   const tag = 'v0.1.0';
-  cpSync(join(TOOL_ROOT, 'package.json'), join(root, 'package.json'));
-  for (const name of ['forge-enterprise', 'forge-iam', 'forge-brand', 'forge-policy', 'forge-credentials-keychain']) {
-    const member = join(TOOL_ROOT, 'packages', name);
-    const destination = join(root, 'packages', name);
-    mkdirSync(destination, { recursive: true });
-    const manifest = JSON.parse(readFileSync(join(member, 'package.json'), 'utf8'));
-    for (const path of new Set(['package.json', 'README.md', ...manifest.files])) {
-      cpSync(join(member, path), join(destination, path), { recursive: true });
-    }
-  }
-  execFileSync('git', ['-C', root, 'tag', tag]);
+  const root = enterpriseSourceRepo(t, tag);
   const secret = 'synthetic-standalone-client-credential';
   const method = 'client_secret_post';
   const mock = await startMockOidc({ clientAuthMethod: method, clientSecret: secret, accessTtl: 12 });

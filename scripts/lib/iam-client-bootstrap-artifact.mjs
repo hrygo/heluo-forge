@@ -1,3 +1,5 @@
+import { declaredPatchPaths, patchPluginRows } from './patch-layer-blocks.mjs';
+
 export const PRIVATE_SCHEMA = 'heluo-private-release/1';
 export const PRIVATE_METADATA_FILE = 'heluo-private-release.json';
 export const IAM_CLIENT_BOOTSTRAP_SCHEMA = 'heluo-iam-client-bootstrap/2';
@@ -46,6 +48,72 @@ function hasBootstrapFormat(value) {
     && isNonEmptyString(value.value) && value.value.isWellFormed();
 }
 
+/** Read direct properties in the maker's block-mapping format. */
+function patchMapping(lines, indent) {
+  const fields = new Map();
+  let field;
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    const content = line.trimStart();
+    if (content === '' || content.startsWith('#')) continue;
+    const level = line.length - content.length;
+    if (level < indent || !line.startsWith(' '.repeat(level))) return undefined;
+    if (level > indent) {
+      if (field === undefined) return undefined;
+      field.children.push(line);
+      continue;
+    }
+    const match = /^([A-Za-z0-9_.-]+):(?: +(.*))?$/u.exec(content);
+    if (match === null || fields.has(match[1])) return undefined;
+    field = { inline: match[2] ?? '', children: [] };
+    fields.set(match[1], field);
+  }
+  return fields;
+}
+
+function patchString(fields, name) {
+  const field = fields.get(name);
+  if (field?.children.length !== 0 || !field.inline.startsWith('"')) return undefined;
+  try {
+    const value = JSON.parse(field.inline);
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function patchMatchesBootstrap(files, root, bootstrap) {
+  const paths = declaredPatchPaths(root);
+  if (!paths?.every(path => files.has(path))) return false;
+  const iamName = '@heluo/forge-iam';
+  const rows = paths.flatMap(path => patchPluginRows(files.get(path).content.toString('utf8')))
+    .filter(row => row.id === 'heluo-iam' || row.name === iamName);
+  const [row] = rows;
+  if (rows.length !== 1 || !row.insertion || row.id !== 'heluo-iam' || row.name !== iamName) return false;
+  const properties = patchMapping(row.lines.slice(1), row.indent + 2);
+  const disabled = properties?.get('disabled');
+  const config = properties?.get('config');
+  if (config?.inline !== '' || (disabled !== undefined && (disabled.inline !== 'false' || disabled.children.length !== 0))) return false;
+  const fields = patchMapping(config.children, row.indent + 4);
+  const binding = fields?.get('clientSecretBootstrap');
+  if (binding?.inline !== '') return false;
+  const pinned = patchMapping(binding.children, row.indent + 6);
+  if (pinned?.size !== 2 || patchString(pinned, 'issuer') !== bootstrap.issuer
+    || patchString(pinned, 'tokenEndpoint') !== bootstrap.tokenEndpoint) return false;
+  const expected = {
+    authMode: 'confidential', clientId: bootstrap.clientId,
+    clientAuthMethod: bootstrap.method, clientSecretRef: bootstrap.ref,
+  };
+  if (!Object.entries(expected).every(([name, value]) => patchString(fields, name) === value)) return false;
+  const tokenEndpoint = endpointOf(patchString(fields, 'tokenEndpoint'))?.href;
+  if (bootstrap.discoveryUrl === null) {
+    return !fields.has('discoveryUrl') && patchString(fields, 'issuer') === bootstrap.issuer
+      && tokenEndpoint === bootstrap.tokenEndpoint;
+  }
+  return !fields.has('issuer') && patchString(fields, 'discoveryUrl') === bootstrap.discoveryUrl
+    && (!fields.has('tokenEndpoint') || tokenEndpoint === bootstrap.tokenEndpoint);
+}
+
 /** Check the embedded-secret shape without consulting the maker or exposing payload values. */
 export function inspectIamClientBootstrap(files, root) {
   const metadata = parseJson(files.get(PRIVATE_METADATA_FILE));
@@ -63,7 +131,12 @@ export function inspectIamClientBootstrap(files, root) {
     problems.push(`${label}: missing bootstrap file`);
   } else {
     if (entry.mode !== '0600') problems.push(`${label}: mode must be 0600`);
-    if (!hasBootstrapFormat(parseJson(entry))) problems.push(`${label}: invalid bootstrap format (value not printed)`);
+    const bootstrap = parseJson(entry);
+    if (!hasBootstrapFormat(bootstrap)) {
+      problems.push(`${label}: invalid bootstrap format (value not printed)`);
+    } else if (!patchMatchesBootstrap(files, root, bootstrap)) {
+      problems.push(`${label}: missing or mismatched IAM patch binding (values not printed)`);
+    }
   }
   if (!files.get(IAM_CLIENT_BOOTSTRAP_RUNTIME)?.content.length) problems.push(`${label}: missing bootstrap runtime`);
   return problems;

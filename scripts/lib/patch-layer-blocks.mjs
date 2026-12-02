@@ -18,6 +18,17 @@ import { basename, join, resolve } from 'node:path';
 
 /** profile 补丁层的文件名；回显只用它，不打印绝对路径（AC-14）。 */
 export const PATCH_LAYER_FILE = 'cordis.patch.yml';
+export const PATCH_FILE_PATTERN = /^cordis\.patch(?:\.[A-Za-z0-9-]+)?\.yml$/u;
+
+/** Paths mounted by DSH, in the order declared by the bundle. */
+export function declaredPatchPaths(root) {
+  const declared = root?.dsh?.bundle?.patch;
+  const paths = typeof declared === 'string' ? [declared] : declared;
+  if (!Array.isArray(paths) || !paths.length || paths.some(path => typeof path !== 'string')) return undefined;
+  const normalized = paths.map(path => path.replace(/^\.\//u, ''));
+  if (new Set(normalized).size !== normalized.length || normalized.some(path => !PATCH_FILE_PATTERN.test(path))) return undefined;
+  return normalized;
+}
 
 /** 顶层条目的写法：`- <内容>`，缩进属于文件自身的层级（真实 profile 为 0）。 */
 const DASH = /^([ \t]*)- (.*)$/u;
@@ -134,6 +145,20 @@ export function parsePatchBlocks(text) {
     return { id, name, start, end, indent: top };
   });
   return { lines, blocks };
+}
+
+/** Identify plugin rows in top-level edits and insert lists without reading deeper config rows. */
+export function patchPluginRows(text) {
+  const parsed = parsePatchBlocks(text);
+  return parsed.blocks.flatMap((block) => {
+    const insertion = /^\s*- insert:\s*(?:#.*)?$/u.test(parsed.lines[block.start]);
+    const rows = insertion
+      ? parsePatchBlocks(parsed.lines.slice(block.start + 1, block.end).join('\n'))
+      : { lines: parsed.lines, blocks: [block] };
+    return rows.blocks.map(row => ({
+      id: row.id, name: row.name, indent: row.indent, insertion, lines: rows.lines.slice(row.start, row.end),
+    }));
+  });
 }
 
 /**

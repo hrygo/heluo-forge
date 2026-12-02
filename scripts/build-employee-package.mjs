@@ -32,7 +32,7 @@
  * 用法：
  *   node scripts/build-employee-package.mjs --tag <v-semver> --output <dir> \
  *     (--config <file> | --config-from-env) [--repo-root <dir>] [--license <SPDX>] \
- *     [--with-engineering] [--notes <file>] [--previous-issuer <issuer>]... \
+ *     [--corp <build>] [--with-engineering] [--notes <file>] [--previous-issuer <issuer>]... \
  *     [--embed-client-secret-in-plugin] [--allow-dirty] [--json]
  */
 import { execFileSync } from 'node:child_process';
@@ -276,7 +276,7 @@ function assertDestinationFree(output, archive) {
  * Build the employee package of a tag.
  *
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
- *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
+ *   repoRoot?: string, license?: string, privateBuild?: number, withEngineering?: boolean, previousIssuers?: string[],
  *   embedClientSecretInPlugin?: boolean, discovery?: Awaited<ReturnType<typeof verifyDiscovery>>,
  *   allowDirty?: boolean, zipCommand?: string,
  *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function}} input
@@ -460,6 +460,7 @@ async function main() {
   const result = buildEmployeePackage({
     repoRoot: options.repoRoot,
     tag: options.tag,
+    privateBuild: options.privateBuild,
     output: options.output,
     config,
     env,

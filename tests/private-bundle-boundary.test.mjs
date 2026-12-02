@@ -40,6 +40,7 @@ import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import {
   buildConfig,
+  injectPatchConfig,
   buildPrivateTarball,
   inspectPublicTarball,
   makePrivateBundle,
@@ -496,17 +497,32 @@ test('a neutral input cannot supply a reserved bootstrap file at any path', (t) 
   }
 });
 
-test('standalone verification rejects bootstrap files with the wrong root, path, mode, metadata, schema or runtime', (t) => {
+test('standalone verification requires the bootstrap resource, runtime and matching IAM patch', (t) => {
   const tarball = join(temp(t), 'mutated.tgz');
   const bootstrap = {
     schema: 'heluo-iam-client-bootstrap/2', issuer: 'https://iam.corp.example', discoveryUrl: null,
     tokenEndpoint: 'https://iam.corp.example/token', clientId: 'forge-console', method: 'client_secret_post',
     ref: 'enterprise-oidc', value: 'synthetic-bootstrap-value',
   };
-  const verdict = ({ name = ENTRY, path = BOOTSTRAP_FILE, mode = 0o600, metadata = true, body = bootstrap, rawBody = JSON.stringify(body), runtime = true } = {}) => {
+  const patchPath = 'cordis.patch.yml';
+  const patch = injectPatchConfig("- insert:\n    - id: heluo-iam\n      name: '@heluo/forge-iam'\n", 'heluo-iam', {
+    authMode: 'confidential',
+    issuer: bootstrap.issuer,
+    tokenEndpoint: bootstrap.tokenEndpoint,
+    clientId: bootstrap.clientId,
+    clientAuthMethod: bootstrap.method,
+    clientSecretRef: bootstrap.ref,
+    clientSecretBootstrap: { issuer: bootstrap.issuer, tokenEndpoint: bootstrap.tokenEndpoint },
+  });
+  const verdict = ({
+    name = ENTRY, path = BOOTSTRAP_FILE, mode = 0o600, metadata = true, body = bootstrap,
+    rawBody = JSON.stringify(body), runtime = true, patchText = patch, declared = `./${patchPath}`, extraPatch,
+  } = {}) => {
     const bytes = writeBundleTarball([
-      { path: 'package.json', body: JSON.stringify({ name, version: '0.2.0' }) },
+      { path: 'package.json', body: JSON.stringify({ name, version: '0.2.0', dsh: { bundle: { patch: declared } } }) },
       { path: PRIVATE_METADATA, body: JSON.stringify({ schema: 'heluo-private-release/1', config: { clientSecretBootstrap: metadata } }) },
+      ...(patchText === null ? [] : [{ path: patchPath, body: patchText }]),
+      ...(extraPatch === undefined ? [] : [{ path: 'cordis.patch.overlay.yml', body: extraPatch }]),
       ...(path === null ? [] : [{ path, mode, body: rawBody }]),
       ...(runtime ? [{ path: BOOTSTRAP_RUNTIME, body: 'export const fixture = true;\n' }] : []),
     ]);
@@ -527,6 +543,17 @@ test('standalone verification rejects bootstrap files with the wrong root, path,
     [{ body: { ...bootstrap, extra: 'literal' } }, /format/u],
     [{ body: { ...bootstrap, value: '' } }, /format/u],
     [{ runtime: false }, /runtime/u],
+    [{ patchText: null }, /IAM patch/u],
+    [{ declared: './cordis.patch.overlay.yml' }, /IAM patch/u],
+    [{ patchText: patch.replace(/        clientSecretBootstrap:[\s\S]*/u, '') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {10}issuer: ).*$/mu, '$1"https://other.corp.example"') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {10}tokenEndpoint: ).*$/mu, '$1"https://other.corp.example/token"') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {8}tokenEndpoint: ).*$/mu, '$1"https://other.corp.example/token"') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {8}clientSecretRef: ).*$/mu, '$1"different-ref"') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {8}clientAuthMethod: ).*$/mu, '$1"client_secret_basic"') }, /IAM patch/u],
+    [{ patchText: patch.replace(/(^ {8}clientId: ).*$/mu, '$1"different-client"') }, /IAM patch/u],
+    [{ patchText: patch.replace('      config:', '      disabled: true\n      config:') }, /IAM patch/u],
+    [{ declared: [patchPath, './cordis.patch.overlay.yml'], extraPatch: '- id: heluo-iam\n  disabled: true\n' }, /IAM patch/u],
   ];
   for (const [options, expected] of cases) {
     const result = verdict(options);

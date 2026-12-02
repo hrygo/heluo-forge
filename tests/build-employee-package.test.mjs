@@ -8,7 +8,7 @@
  * patch layer for non-secret settings, 0600 files for the client secret).
  */
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
@@ -29,7 +29,7 @@ import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
-import { fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { enterpriseSourceRepo, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const TAG = 'v1.2.3';
@@ -145,6 +145,38 @@ test('the draft Release workflow does not opt into the private TGZ resource', ()
   const workflow = readFileSync(new URL('../.github/workflows/release-bundle.yml', import.meta.url), 'utf8');
   assert.match(workflow, /node scripts\/build-employee-package\.mjs/u);
   assert.doesNotMatch(workflow, /--embed-client-secret-in-plugin/u);
+});
+
+test('the employee CLI stamps the requested corp build on the TGZ with a bootstrap secret', (t) => {
+  const root = enterpriseSourceRepo(t, TAG);
+  const work = temp(t, 'forge-employee-cli-version-');
+  const output = join(work, 'delivery');
+  const configPath = join(work, 'release.env');
+  const config = {
+    HELUO_IAM_AUTH_MODE: VALUES.HELUO_IAM_AUTH_MODE,
+    HELUO_IAM_CLIENT_ID: VALUES.HELUO_IAM_CLIENT_ID,
+    HELUO_IAM_CLIENT_AUTH_METHOD: VALUES.HELUO_IAM_CLIENT_AUTH_METHOD,
+    HELUO_IAM_CLIENT_SECRET_REF: VALUES.HELUO_IAM_CLIENT_SECRET_REF,
+    HELUO_IAM_CLIENT_SECRET: VALUES.HELUO_IAM_CLIENT_SECRET,
+    HELUO_IAM_ISSUER: DISCOVERY_ISSUER,
+    HELUO_IAM_AUTHORIZATION_ENDPOINT: `${DISCOVERY_ISSUER}/authorize`,
+    HELUO_IAM_TOKEN_ENDPOINT: `${DISCOVERY_ISSUER}/token`,
+    HELUO_IAM_JWKS_URI: `${DISCOVERY_ISSUER}/jwks`,
+  };
+  writeFileSync(configPath, Object.entries(config).map(([key, value]) => `${key}=${value}`).join('\n'), { mode: 0o600 });
+  const childEnv = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP'].flatMap((key) =>
+    process.env[key] === undefined ? [] : [[key, process.env[key]]]));
+  const cli = fileURLToPath(new URL('../scripts/build-employee-package.mjs', import.meta.url));
+  const summary = JSON.parse(execFileSync(process.execPath, [
+    cli, '--config', configPath, '--tag', TAG, '--corp', '2', '--output', output, '--repo-root', root,
+    '--license', 'UNLICENSED', '--allow-dirty', '--embed-client-secret-in-plugin', '--json',
+  ], { encoding: 'utf8', env: childEnv }));
+  const enterprise = summary.packages.find((row) => row.role === 'enterprise');
+  assert.equal(enterprise.file, 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.2.tgz');
+  assert.equal(enterprise.version, '1.2.3-corp.2');
+  const entries = readBundleEntries(join(output, enterprise.file), { withContent: true });
+  assert.equal(JSON.parse(entries.find((entry) => entry.path === 'package.json').content).version, '1.2.3-corp.2');
+  assert.equal(entries.some((entry) => entry.path === BOOTSTRAP_FILE), true);
 });
 
 test('the employee CLI contacts Discovery only for an opted-in build with a supplied secret', async (t) => {
