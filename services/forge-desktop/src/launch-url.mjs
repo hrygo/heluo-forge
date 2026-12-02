@@ -5,7 +5,8 @@ import { loopbackUrl } from './loopback.mjs';
 // start the same way ("opening the default browser…") carry spaces.
 const ANNOUNCEMENT = /^dsh web:\s*(\S+)\s*$/u;
 const ADDRESS_IN_USE = /EADDRINUSE|address already in use/iu;
-const PROFILE_INCOMPATIBLE = /is incompatible with dsh\b/iu;
+const PLUGIN_INCOMPATIBLE = /is incompatible with dsh\b/iu;
+const STARTUP_PLUGIN_FAILURE = /required plugins did not activate|startup failed/iu;
 
 /** The launch address in what the web profile has printed so far, or null until it has. */
 export function findLaunchUrl(text, { toUrl = loopbackUrl } = {}) {
@@ -23,7 +24,8 @@ export function addressInUse(text) {
 
 /** Whether a failed start looks like profile plugins incompatible with the embedded dsh runtime. */
 export function profileIncompatible(text) {
-  return PROFILE_INCOMPATIBLE.test(String(text ?? ''));
+  const value = String(text ?? '');
+  return PLUGIN_INCOMPATIBLE.test(value) && STARTUP_PLUGIN_FAILURE.test(value);
 }
 
 // An address as the web profile may print it — plain, or with `\/` inside a

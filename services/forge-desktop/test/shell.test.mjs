@@ -1238,7 +1238,7 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
           exited: Promise.resolve({ code: 1, signal: null }),
           output: (async function* () {})(),
           errors: (async function* () {
-            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\n';
+            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n';
           })(),
         };
       }
@@ -1256,4 +1256,89 @@ test('upgrading dshVersion archives old profileDir before re-initializing, and P
   assert.equal(resetInstallerCalls, 1);
   assert.equal(attempts, 2);
   assert.equal(readdirSync(join(root2, '.dsh', 'profiles')).some((name) => name.startsWith('heluo-desktop.bak-')), true);
+
+  // 3. Legacy marker without dshVersion starts normally when compatible and backfills dshVersion.
+  const root3 = temp(t);
+  const markerPath3 = join(root3, 'userData', 'first-run.json');
+  const profileDir3 = join(root3, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg3 = employeePackage(join(root3, 'assets'), { version: '1.0.0' });
+  const digest3 = identifyEmployeePackage({ candidates: [pkg3.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath3, { manifestDigest: digest3, profile: 'heluo-desktop' });
+  mkdirSync(profileDir3, { recursive: true });
+  writeFileSync(join(profileDir3, 'package.json'), '{"name":"compatible-legacy"}');
+
+  let legacyInstallerCalls = 0;
+  const fxLegacyOk = world(t, {
+    assets: pkg3.directory,
+    markerPath: markerPath3,
+    profile: 'heluo-desktop',
+    profileDir: profileDir3,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        legacyInstallerCalls += 1;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+  assert.equal((await fxLegacyOk.shell.outcome).started, true);
+  assert.equal(legacyInstallerCalls, 0);
+  assert.equal(readFirstRunMarker(markerPath3)?.dshVersion, '0.2.2-rc.5');
+
+  // 4. Tray reset refuses to archive profile if assets are broken, and succeeds when secret was already consumed.
+  const root4 = temp(t);
+  const markerPath4 = join(root4, 'userData', 'first-run.json');
+  const profileDir4 = join(root4, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg4 = employeePackage(join(root4, 'assets'), { version: '1.0.0' });
+  const digest4 = identifyEmployeePackage({ candidates: [pkg4.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath4, { manifestDigest: digest4, profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' });
+  mkdirSync(profileDir4, { recursive: true });
+  writeFileSync(join(profileDir4, 'package.json'), '{"name":"old"}');
+  pkg4.consumeSecret();
+  const savedSums = readFileSync(join(pkg4.directory, 'SHA256SUMS'), 'utf8');
+  writeFileSync(join(pkg4.directory, 'SHA256SUMS'), '0000000000000000000000000000000000000000000000000000000000000000  employee-manifest.json\n');
+
+  let attempts4 = 0;
+  let resetCalls4 = 0;
+  const fxBrokenAssets = world(t, {
+    assets: pkg4.directory,
+    markerPath: markerPath4,
+    profile: 'heluo-desktop',
+    profileDir: profileDir4,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        resetCalls4 += 1;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+    spawnProfile: () => {
+      attempts4 += 1;
+      if (attempts4 === 1) {
+        return {
+          kill: () => {},
+          exited: Promise.resolve({ code: 1, signal: null }),
+          output: (async function* () {})(),
+          errors: (async function* () {
+            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n';
+          })(),
+        };
+      }
+      return webProfile().handle;
+    },
+  });
+  assert.deepEqual(await fxBrokenAssets.shell.outcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  fxBrokenAssets.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(resetCalls4, 0);
+  assert.equal(readdirSync(join(root4, '.dsh', 'profiles')).includes('heluo-desktop'), true);
+
+  // Restore valid SHA256SUMS (with secret already consumed) and reset succeeds.
+  writeFileSync(join(pkg4.directory, 'SHA256SUMS'), savedSums);
+  fxBrokenAssets.trays[0].menu.find((item) => item.label === '重置桌面配置并重试').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(resetCalls4, 1);
+  assert.equal(attempts4, 2);
 });

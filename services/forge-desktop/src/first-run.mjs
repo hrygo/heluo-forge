@@ -205,12 +205,21 @@ export function readFirstRunMarker(path) {
 /**
  * Whether the profile must be initialized from scratch: never done, or last
  * done from a different package, for a different profile, or for a different
- * embedded dsh runtime. A package that cannot even be identified counts as not done.
+ * recorded embedded dsh runtime. A legacy marker without `dshVersion` is kept
+ * as compatible until runtime actually reports incompatibility.
  */
 export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null }) {
   const marker = readFirstRunMarker(markerPath);
   if (marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile) return true;
-  if (typeof dshVersion === 'string' && dshVersion !== '' && marker.dshVersion !== dshVersion) return true;
+  if (
+    typeof dshVersion === 'string'
+    && dshVersion !== ''
+    && typeof marker.dshVersion === 'string'
+    && marker.dshVersion !== ''
+    && marker.dshVersion !== dshVersion
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -231,38 +240,62 @@ export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion 
  * Archive an incompatible shell-owned profile directory and remove the first-run
  * marker so the next initialization rebuilds a clean profile for the current dsh
  * runtime without touching upper-level $DSH_HOME sessions or credentials.
+ *
+ * Fails closed without deleting the active profile or older backups if archiving
+ * or marker removal cannot complete; only shell-managed timestamped backups are rotated.
  */
-export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date() }) {
+export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date(), rename = renameSync, remove = rmSync }) {
   let archivedTo = null;
+  let parent = null;
+  let autoBackupPattern = null;
   if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
-    const parent = dirname(profileDir);
+    parent = dirname(profileDir);
     const name = basename(profileDir);
-    const prefix = `${name}.bak-`;
-    try {
-      for (const entry of readdirSync(parent)) {
-        if (entry.startsWith(prefix)) {
-          rmSync(join(parent, entry), { recursive: true, force: true });
-        }
-      }
-    } catch {
-      // Best-effort cleanup of older backups.
-    }
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    autoBackupPattern = new RegExp(`^${escaped}\\.bak-\\d{13,}$`, 'u');
     const stamp = String(now().getTime());
-    const target = `${profileDir}.bak-${stamp}`;
+    let target = `${profileDir}.bak-${stamp}`;
+    let suffix = 1;
+    while (existsSync(target)) {
+      target = `${profileDir}.bak-${stamp}${String(suffix).padStart(2, '0')}`;
+      suffix += 1;
+    }
     try {
-      renameSync(profileDir, target);
+      rename(profileDir, target);
       archivedTo = target;
-    } catch {
-      rmSync(profileDir, { recursive: true, force: true });
+    } catch (error) {
+      fail('FIRST_RUN_MARKER', `could not archive the incompatible profile directory (${error?.code ?? 'UNKNOWN'})`);
     }
   }
   let markerRemoved = false;
   if (typeof markerPath === 'string' && markerPath !== '' && existsSync(markerPath)) {
     try {
-      rmSync(markerPath, { force: true });
-      markerRemoved = true;
+      remove(markerPath, { force: true });
+      markerRemoved = !existsSync(markerPath);
     } catch {
       markerRemoved = false;
+    }
+    if (!markerRemoved) {
+      if (archivedTo !== null) {
+        try {
+          rename(archivedTo, profileDir);
+        } catch {
+          // Best-effort rollback if restoring the original profile fails.
+        }
+      }
+      fail('FIRST_RUN_MARKER', 'could not remove the first-run record before resetting the profile');
+    }
+  }
+  if (archivedTo !== null && parent !== null && autoBackupPattern !== null) {
+    const kept = basename(archivedTo);
+    try {
+      for (const entry of readdirSync(parent)) {
+        if (entry !== kept && autoBackupPattern.test(entry)) {
+          remove(join(parent, entry), { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort cleanup of older shell-managed backups after the new archive is in place.
     }
   }
   return { archivedTo, markerRemoved };

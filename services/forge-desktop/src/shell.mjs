@@ -133,16 +133,21 @@ export function startShell(electron, options) {
     // A package whose first run is done is not inspected again: the installer
     // consumed part of it. Any other package is verified whole, then installed.
     if (!firstRunNeeded({ markerPath, manifestDigest: current?.manifestDigest ?? null, profile, dshVersion: options.dshVersion })) return;
-    if (typeof options.profileDir === 'string' && options.profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
-      const existingMarker = readFirstRunMarker(markerPath);
-      if (existingMarker !== null && existingMarker.dshVersion !== options.dshVersion) {
-        archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
-      }
-    }
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
     const installer = await loadInstaller(assets.installerPath);
+    if (typeof options.profileDir === 'string' && options.profileDir !== '' && typeof options.dshVersion === 'string' && options.dshVersion !== '') {
+      const existingMarker = readFirstRunMarker(markerPath);
+      if (
+        existingMarker !== null
+        && typeof existingMarker.dshVersion === 'string'
+        && existingMarker.dshVersion !== ''
+        && existingMarker.dshVersion !== options.dshVersion
+      ) {
+        archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+      }
+    }
     // The store the bundled pnpm resolves for the profile, asked of it only
     // when a first run is actually due. A probe that cannot name one hands
     // nothing over; the installer then meets a mismatching store reactively.
@@ -214,6 +219,16 @@ export function startShell(electron, options) {
 
     context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
     const launch = await context.runtime.start();
+    if (typeof options.dshVersion === 'string' && options.dshVersion !== '') {
+      const marker = readFirstRunMarker(markerPath);
+      if (marker !== null && (typeof marker.dshVersion !== 'string' || marker.dshVersion === '')) {
+        try {
+          writeFirstRunMarker(markerPath, { manifestDigest: marker.manifestDigest, profile: marker.profile, dshVersion: options.dshVersion });
+        } catch {
+          // Best-effort backfill of dshVersion on a legacy compatible marker.
+        }
+      }
+    }
     context.trustedOrigin = launch.origin;
     context.onStatusPage = false;
     if (platform === 'win32' && context.window !== null) {
@@ -314,7 +329,16 @@ export function startShell(electron, options) {
       await context.runtime.stop().catch(() => {});
       context.runtime = null;
     }
-    archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+    try {
+      // Verify rebuild assets are intact before moving the existing profile or marker.
+      locateEnterpriseAssets({ candidates: assetsCandidates });
+      archiveIncompatibleProfile({ profileDir: options.profileDir, markerPath, now });
+    } catch (error) {
+      context.pendingProfileReset = true;
+      createTray();
+      showFailure(error);
+      return;
+    }
     context.pendingProfileReset = false;
     await retryFirstRun();
   }

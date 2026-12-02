@@ -354,28 +354,61 @@ test('dshVersion mismatch triggers first run and archiveIncompatibleProfile only
   const dshHome = join(root, '.dsh');
   const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
   const webProfileDir = join(dshHome, 'profiles', 'web');
+  const manualBackupDir = join(dshHome, 'profiles', 'heluo-desktop.bak-manual');
   const credentials = join(dshHome, 'credentials.sqlite');
 
+  // Legacy marker without dshVersion is not misclassified as cross-version.
   writeFirstRunMarker(markerPath, { manifestDigest: 'digest-1', profile: 'heluo-desktop' });
-  assert.equal(firstRunNeeded({ markerPath, manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' }), true);
+  assert.equal(firstRunNeeded({ markerPath, manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' }), false);
 
   writeFirstRunMarker(markerPath, { manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' });
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' }), false);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: 'digest-1', profile: 'heluo-desktop', dshVersion: '0.2.3' }), true);
 
   mkdirSync(profileDir, { recursive: true });
-  mkdirSync(join(dshHome, 'profiles', 'heluo-desktop.bak-100'), { recursive: true });
+  mkdirSync(join(dshHome, 'profiles', 'heluo-desktop.bak-1700000000100'), { recursive: true });
+  mkdirSync(manualBackupDir, { recursive: true });
   mkdirSync(webProfileDir, { recursive: true });
   writeFileSync(join(profileDir, 'package.json'), '{"name":"old"}');
+  writeFileSync(join(manualBackupDir, 'package.json'), '{"name":"manual"}');
   writeFileSync(join(webProfileDir, 'package.json'), '{"name":"web"}');
   writeFileSync(credentials, 'keep');
 
-  const res = archiveIncompatibleProfile({ profileDir, markerPath, now: () => new Date(2000) });
+  // Failed rename keeps original profile, older auto backup, manual backup, and marker intact.
+  assert.throws(
+    () => archiveIncompatibleProfile({
+      profileDir,
+      markerPath,
+      now: () => new Date(1700000002000),
+      rename: () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); },
+    }),
+    (error) => error instanceof ShellError && error.code === 'FIRST_RUN_MARKER',
+  );
+  assert.equal(readFileSync(join(profileDir, 'package.json'), 'utf8'), '{"name":"old"}');
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000000100'), true);
+  assert.notEqual(readFirstRunMarker(markerPath), null);
+
+  // Failed marker removal rolls back profile rename and leaves marker intact.
+  assert.throws(
+    () => archiveIncompatibleProfile({
+      profileDir,
+      markerPath,
+      now: () => new Date(1700000002000),
+      remove: () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); },
+    }),
+    (error) => error instanceof ShellError && error.code === 'FIRST_RUN_MARKER',
+  );
+  assert.equal(readFileSync(join(profileDir, 'package.json'), 'utf8'), '{"name":"old"}');
+  assert.notEqual(readFirstRunMarker(markerPath), null);
+
+  // Successful archive rotates only shell-managed timestamped backups and preserves manual backups.
+  const res = archiveIncompatibleProfile({ profileDir, markerPath, now: () => new Date(1700000002000) });
   assert.equal(res.markerRemoved, true);
-  assert.equal(res.archivedTo, join(dshHome, 'profiles', 'heluo-desktop.bak-2000'));
+  assert.equal(res.archivedTo, join(dshHome, 'profiles', 'heluo-desktop.bak-1700000002000'));
   assert.equal(statSync(res.archivedTo).isDirectory(), true);
   assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop'), false);
-  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-100'), false);
+  assert.equal(readdirSync(join(dshHome, 'profiles')).includes('heluo-desktop.bak-1700000000100'), false);
+  assert.equal(readFileSync(join(manualBackupDir, 'package.json'), 'utf8'), '{"name":"manual"}');
   assert.equal(readFileSync(join(webProfileDir, 'package.json'), 'utf8'), '{"name":"web"}');
   assert.equal(readFileSync(credentials, 'utf8'), 'keep');
   assert.equal(readFirstRunMarker(markerPath), null);
