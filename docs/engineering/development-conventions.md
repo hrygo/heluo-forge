@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.12.5 |
+| 版本 | V0.13.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,6 +15,10 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-02 |
 | 门禁 | 随首个可发布包复核 |
+| 确认人 | 项目负责人 |
+| 确认日期 | 2026-12-02 |
+| 确认事项 | CI 结论以必需检查为准 |
+| 适用范围 | 本仓库 PR 与 `main` 推送的 CI 判定 |
 
 > 编制依据：仓库结构、`package.json`、`pnpm-workspace.yaml`、检查脚本、测试与 GitHub Actions 工作流；工具链版本以 `.node-version` 和 `package.json` 为准。托管平台的实际执行结果以对应工作流记录为准。
 >
@@ -93,6 +97,7 @@
 
 ## 6. 检查与 CI
 
+- CI 结论以分支保护配置的必需检查为准。`main` 推送核对同一提交在 `repository checks` 中对应的必需作业。可选 macOS 作业的 `cancelled` 表示兼容性验证未完成。GitHub 提交总览包含可选检查，可能因该取消显示 `FAILURE`。[GitHub 必需检查规则](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks) · [主 CI 运行](https://github.com/hrygo/heluo-forge/actions/runs/46857488824) · [同一提交的 macOS 取消记录](https://github.com/hrygo/heluo-forge/actions/runs/46857488783)
 - 本地先按固定工具链执行 `pnpm install --frozen-lockfile --ignore-scripts`。`pnpm check` 串行执行 `check:static` 与 `test:unit`。前者链接 workspace，校验技能管理器生成物与类型、文档、仓库结构、包体 tarball 闭包和 DSH 版本。后者使用 Node 自动发现工程、包与集成测试。
 - 需要链接的原因：根工程未声明各成员运行时依赖，而包内测试按裸包名 import 同仓兄弟包（如 `@heluo/forge-policy`），没有链接即 `ERR_MODULE_NOT_FOUND`。该步只补解析路径，不替代 `pnpm install`：本地装过依赖时已有同指向链接，脚本计为 kept 且不重写；被占位时只报告、不覆盖。
 - 需要缩小范围定位时使用[贡献指南的按模块命令](../../CONTRIBUTING.md#7-检查命令)；全量检查已覆盖的有效结果无需重复执行。真实仓库归档检查与 DSH/企业实机操作不进入离线 CI。

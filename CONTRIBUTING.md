@@ -89,6 +89,8 @@ Dependabot 默认生成的提交即使关联了 Issue，也不能通过独立的
 
 [检查工作流 `repository checks`](.github/workflows/check.yml)在 `main` 推送、PR、合并队列的 `checks_requested` 和手动运行时触发，不在工作流入口使用路径过滤。分类按检出的 PR 合并提交相对 base 顶点的差异判定：只改动[开发约定列明的隔离路径](docs/engineering/development-conventions.md#6-检查与-ci)时跳过必需平台作业；文档链接、登记、仓库规则和全部离线测试由两个 Ubuntu 分片覆盖并汇总到 `verify`。新增路径须为普通文件且不与其他路径在大小写或 Unicode 归一化下折叠重名。混合或未知路径、非便携路径、折叠重名、文件类型和模式异常，或检出身份与差异无法确证时全跑。`main` 推送、合并队列和手动运行执行全部基线检查。
 
+使用 `gh pr checks <PR号> --required` 查看 PR 的必需检查结果。`main` 推送按同一提交在 `repository checks` 中的必需作业判定。[GitHub CLI 手册](https://cli.github.com/manual/gh_pr_checks) · [CI 判定约定](docs/engineering/development-conventions.md#6-检查与-ci)
+
 - 两个 Ubuntu 24.04 测试分片与变更分类并行。分类或任一分片失败，`verify (ubuntu-x64)` 失败。Windows x64 使用 Windows Server 2025 并行执行凭据和 IAM 测试，共同决定其必需检查结果。Windows ARM64 在 `main` 推送和手动触发时验证。同一 PR 的新运行取消过期运行。
 - Ubuntu 测试分片在检出前拒绝 head 仓库不是本仓库的 fork PR，并将失败汇总到 `verify`。判定只作用于 `pull_request`。工作流定义来自 PR 合并提交，可信基线门禁由 `sensitive-attestation` 和 CODEOWNERS 评审提供。
 - [`macOS compatibility checks`](.github/workflows/check-macos.yml) 使用只读权限独立验证 Apple Silicon，结果作为可选检查记录。同仓 PR 使用完整 Git 差异分类，便携的纯文档、技能及部署资料变更可跳过。[默认分支上的排队监测](.github/workflows/check-macos-queue.yml)在 runner 等待满 120 秒且复查仍未分配时告警，并请求取消该次可选运行。runner 分配后的执行上限为 2 分钟，测试失败显示在兼容性工作流中。要在重跑时启用排队监测，选择 `Re-run all jobs`，使 Ubuntu 分类作业重新启动。分类已通过时，`Re-run failed jobs` 或单独重跑 macOS 作业会复用分类结果，等待 runner 期间没有 120 秒排队监测保障。[GitHub 重跑规则](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
