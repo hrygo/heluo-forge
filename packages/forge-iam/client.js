@@ -5419,7 +5419,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'forge-iam-primary',
             style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 },
-            onClick: () => { const opener = onboardingOpeners.values().next().value; opener?.(gatewayIssue ? 1 : 2, state.view); },
+            onClick: () => onboardingOpeners.values().next().value?.(),
           }, '继续配置')
           : null,
         !sessionUi.verifying && !gatewayIssue && !modelIssue && state.view?.canSignIn
@@ -5445,16 +5445,21 @@ window.__ModuleLoader__.load({
     const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
     const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
     const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
-    const ONBOARDING_ADDRESS_RECOVERY = new Map([
+    const EMPTY_ONBOARDING_CREDENTIAL_DRAFT = {
+      keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, baseURL: undefined, deviceLabel: '', showKey: false,
+    };
+    const ONBOARDING_CREDENTIAL_CONTEXT_CHANGED = '企业账号或凭证状态已变化。请核对当前账号并重新录入个人访问凭证。';
+    const ONBOARDING_CREDENTIAL_RECOVERY = new Map([
       ['IAM_GATEWAY_URL_INVALID', { showAdvanced: true }],
       ['IAM_GATEWAY_URL_MISMATCH', {
         showAdvanced: true,
         presetNotice: '企业网关地址已变化，本次未保存。请核对网关地址并重新录入个人访问凭证。',
       }],
       ['IAM_GATEWAY_BINDING_INCOMPLETE', { showAdvanced: true }],
+      ['IAM_GATEWAY_CHANGED', { resetDraft: true }],
     ]);
     const ONBOARDING_ADDRESS_POLICY_CHANGED = {
-      keyValue: '', keyPresetBaseURL: null, baseURL: undefined, showKey: false, showAdvanced: true,
+      keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, baseURL: undefined, showKey: false, showAdvanced: true,
       notice: '网关地址配置已变化。请核对网关地址并重新录入个人访问凭证。',
     };
     const FIRST_WIN_PROMPTS = Object.freeze([
@@ -5464,6 +5469,10 @@ window.__ModuleLoader__.load({
 
     function onboardingPresetBaseURL(view) {
       return String(view?.gatewayCredential?.baseURL ?? view?.modelAccess?.baseURL ?? '').trim();
+    }
+
+    function onboardingCredentialPrincipal(view) {
+      return typeof view?.principal === 'string' && view.principal ? view.principal : null;
     }
 
     function onboardingAddressPolicyChanged(state, view) {
@@ -5668,7 +5677,8 @@ window.__ModuleLoader__.load({
       if (state.step === 1) {
         const gatewayUi = deriveGatewayUi(state.view?.gatewayCredential, 'unconfigured');
         const presetBaseURL = onboardingPresetBaseURL(state.view);
-        const inputDisabled = state.closing || state.saving || credentialWrite.state !== 'idle';
+        const keyPrincipal = onboardingCredentialPrincipal(state.view);
+        const inputDisabled = state.closing || state.saving || !keyPrincipal || credentialWrite.state !== 'idle';
         return h('div', { style: { marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
           h('label', { style: fieldLabel },
             h('span', { style: { fontWeight: 500 } }, '个人访问凭证'),
@@ -5684,10 +5694,12 @@ window.__ModuleLoader__.load({
                 disabled: inputDisabled,
                 onChange: (event) => {
                   const keyValue = event.target.value;
-                  setState((current) => ({
+                  const hasKey = Boolean(keyValue.trim());
+                  setState((current) => current.step !== 1 || !keyPrincipal || current.view?.principal !== keyPrincipal ? current : {
                     ...current, keyValue,
-                    keyPresetBaseURL: keyValue.trim() ? current.keyPresetBaseURL ?? (gatewayUi.addressAuthoritative ? presetBaseURL : null) : null,
-                  }));
+                    keyPrincipal: hasKey ? keyPrincipal : null,
+                    keyPresetBaseURL: hasKey ? current.keyPresetBaseURL ?? (gatewayUi.addressAuthoritative ? presetBaseURL : null) : null,
+                  });
                 },
                 style: inputStyle,
               }),
@@ -5756,7 +5768,7 @@ window.__ModuleLoader__.load({
     function Onboarding() {
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
-        authorizationUrl: null, keyValue: '', keyPresetBaseURL: null, deviceLabel: '', showKey: false, showAdvanced: false,
+        ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, authorizationUrl: null, showAdvanced: false,
         saving: false, closing: false, modelAction: null, modelPersisted: true, modelSelectionPending: false,
         copiedPromptId: null, promptCopyNotice: null,
       });
@@ -5768,7 +5780,6 @@ window.__ModuleLoader__.load({
       const modelBindingRef = React.useRef(null);
       const copyRequestRef = React.useRef(0);
       const openGenerationRef = React.useRef(0);
-      const latestViewRef = React.useRef(null);
       const primaryActionRef = React.useRef({ disabled: true, run: () => {} });
       const writeState = useCredentialWriteState();
       const sessionRef = React.useRef({ view: null, epoch: 0 });
@@ -5782,7 +5793,6 @@ window.__ModuleLoader__.load({
       }, []);
 
       function observeOnboardingView(view) {
-        latestViewRef.current = view;
         const previous = sessionRef.current.view;
         if (deriveSessionUi(previous).ready && (!deriveSessionUi(view).ready
           || previous?.principal !== view?.principal)) sessionRef.current.epoch += 1;
@@ -5803,20 +5813,23 @@ window.__ModuleLoader__.load({
         }));
       }
 
-      const openAtStep = React.useCallback((step, viewOverride) => {
-        if (closingRef.current || savingRef.current || modelRequestRef.current) return;
+      const recall = React.useCallback(async () => {
+        if (!sessionRef.current.view) await sessionStream.revalidate();
+        if (!live.current || closingRef.current || savingRef.current || modelRequestRef.current) return;
+        const nextView = sessionRef.current.view;
+        const sessionUi = presentSession(nextView);
+        if (!sessionUi.ready && !sessionUi.signedOut) return;
+        const step = sessionUi.ready ? (deriveGatewayUi(nextView.gatewayCredential).configured ? 2 : 1) : 0;
         initialized.current = true;
         openGenerationRef.current += 1;
         closingRef.current = false;
-        const nextView = viewOverride ?? latestViewRef.current ?? sessionRef.current.view;
-        if (nextView) observeOnboardingView(nextView);
         const presetUrl = onboardingPresetBaseURL(nextView);
         const modelSelectionPending = pendingOnboardingModelSelections.has(modelBindingRef.current);
         modelUnconfirmedRef.current = modelSelectionPending;
         setState((current) => ({
           ...current,
           phase: 'ready',
-          view: nextView ?? current.view,
+          view: nextView,
           step,
           open: true,
           closing: false,
@@ -5826,21 +5839,17 @@ window.__ModuleLoader__.load({
           modelAction: null,
           modelPersisted: !modelSelectionPending,
           modelSelectionPending,
-          keyValue: '',
-          keyPresetBaseURL: null,
-          baseURL: undefined,
-          deviceLabel: '',
+          ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT,
           copiedPromptId: null,
           promptCopyNotice: null,
-          showKey: false,
           showAdvanced: step === 1 ? !presetUrl : false,
         }));
       }, []);
 
       React.useEffect(() => {
-        onboardingOpeners.add(openAtStep);
-        return () => { onboardingOpeners.delete(openAtStep); };
-      }, [openAtStep]);
+        onboardingOpeners.add(recall);
+        return () => { onboardingOpeners.delete(recall); };
+      }, [recall]);
 
       const close = async (marker) => {
         if (!live.current || savingRef.current || closingRef.current) return;
@@ -5948,36 +5957,42 @@ window.__ModuleLoader__.load({
         const initializing = !initialized.current;
         const initialStart = initializing ? onboardingAutoStart(view) : null;
         initialized.current = !initialStart?.waiting;
-        setState((current) => initializing ? {
-          ...current,
-          phase: 'ready',
-          view,
-          step: initialStart.step,
-          showAdvanced: initialStart.step === 1 ? !onboardingPresetBaseURL(view) : false,
-          notice: null,
-          open: initialStart.open,
-          authorizationUrl: null,
-        } : (!current.open ? { ...current, view } : {
-        ...current,
-        view,
-        ...(deriveSessionUi(view).authenticating ? {} : { authorizationUrl: null }),
-        // Advance into AI service step once. When this account already has a
-        // matching key, skip straight to "完成"; a later identical poll must not
-        // pull the user back out of the final screen.
-        ...(deriveSessionUi(view).ready && current.step < 1
-          ? {
-            step: deriveGatewayUi(view.gatewayCredential).configured ? 2 : 1,
-            showAdvanced: !onboardingPresetBaseURL(view),
-            authorizationUrl: null,
+        setState((current) => {
+          if (initializing) return {
+            ...current,
+            phase: 'ready',
+            view,
+            step: initialStart.step,
+            showAdvanced: initialStart.step === 1 ? !onboardingPresetBaseURL(view) : false,
             notice: null,
-          }
-          : {}),
-        ...(current.step === 1 && !deriveSessionUi(view).ready
-          ? { step: 0, authorizationUrl: null, notice: deriveSessionUi(view).failed ? errorNotice(view.error ?? 'IAM_REQUEST_FAILED') : '登录状态已变化，请重新登录企业账号。' }
-          : {}),
-        ...(current.step === 1 && onboardingAddressPolicyChanged(current, view) ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
-        ...(deriveSessionUi(view).failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
-        }));
+            open: initialStart.open,
+            authorizationUrl: null,
+          };
+          if (!current.open) return { ...current, view };
+          const sessionUi = deriveSessionUi(view);
+          const editingCredential = current.step === 1;
+          const changedAccount = editingCredential && current.view?.principal !== view?.principal;
+          const lostSession = editingCredential && !sessionUi.ready;
+          const newCredentialStep = deriveGatewayUi(view?.gatewayCredential).configured ? 2 : 1;
+          return {
+            ...current,
+            view,
+            ...(sessionUi.authenticating ? {} : { authorizationUrl: null }),
+            ...(sessionUi.ready && (current.step === 0 || changedAccount)
+              ? {
+                step: newCredentialStep,
+                showAdvanced: !onboardingPresetBaseURL(view),
+                authorizationUrl: null,
+                notice: changedAccount && newCredentialStep === 1 ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : null,
+              }
+              : {}),
+            ...(lostSession ? { step: 0, authorizationUrl: null, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
+            ...(lostSession || changedAccount ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
+            ...(editingCredential && !changedAccount && onboardingAddressPolicyChanged(current, view)
+              ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
+            ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
+          };
+        });
       }, viewBarrier, viewRevision);
 
       const startLogin = async () => {
@@ -6026,9 +6041,13 @@ window.__ModuleLoader__.load({
         failNotice: '未能自动复制，请右键链接复制后手动在浏览器打开。',
       });
 
+      const renderedSessionEpoch = sessionRef.current.epoch;
       const saveCredential = async () => {
-        if (closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
-        if (onboardingAddressPolicyChanged(state, sessionRef.current.view)) {
+        if (!live.current || closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
+        const { epoch, view: currentView } = sessionRef.current;
+        const principal = onboardingCredentialPrincipal(state.view);
+        if (!principal || principal !== currentView?.principal || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
+        if (onboardingAddressPolicyChanged(state, currentView)) {
           setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
           return;
         }
@@ -6037,12 +6056,10 @@ window.__ModuleLoader__.load({
           setState((current) => ({ ...current, notice: '请输入个人访问凭证。' }));
           return;
         }
-        if (!beginCredentialWrite()) return;
+        if (state.keyPrincipal !== principal || !beginCredentialWrite()) return;
         savingRef.current = true;
         advanceViewEpoch(viewBarrier);
         const viewEpoch = viewBarrier.current.epoch;
-        const epoch = sessionRef.current.epoch;
-        const principal = state.view?.principal ?? null;
         const isCurrent = () => live.current && sessionRef.current.epoch === epoch;
         let saved = false;
         setState((current) => ({ ...current, saving: true, notice: null }));
@@ -6051,26 +6068,29 @@ window.__ModuleLoader__.load({
           const presetBaseURL = onboardingPresetBaseURL(state.view);
           const payload = {
             key: value,
+            expectedPrincipal: state.keyPrincipal,
             deviceLabel: state.deviceLabel.trim(),
             baseURL: (state.keyPresetBaseURL ?? (gatewayUiForSave.addressAuthoritative ? presetBaseURL : state.baseURL ?? presetBaseURL)).trim(),
           };
           const result = await putCredential(payload);
           let outcome = credentialSaveOutcome(result);
-          if (outcome === 'saved' && principal && result.body.view.principal !== principal) outcome = 'unknown';
+          if (outcome === 'saved' && result.body.view.principal !== principal) outcome = 'unknown';
           setCredentialWriteState(outcome === 'unknown' ? 'unknown' : 'idle');
           if (!isCurrent()) return;
           if (outcome === 'unknown') {
-            setState((current) => ({ ...current, saving: false, keyValue: '', keyPresetBaseURL: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
+            setState((current) => ({ ...current, saving: false, keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
             return;
           }
           if (outcome === 'rejected') {
-            const recovery = ONBOARDING_ADDRESS_RECOVERY.get(resultCode(result));
+            const recovery = ONBOARDING_CREDENTIAL_RECOVERY.get(resultCode(result));
             const presetNotice = state.keyPresetBaseURL ? recovery?.presetNotice : undefined;
+            if (recovery?.resetDraft) sessionRef.current.epoch += 1;
             setState((current) => ({
               ...current,
               saving: false,
-              notice: presetNotice ?? resultNotice(result),
-              ...(presetNotice ? { keyValue: '', keyPresetBaseURL: null, showKey: false } : {}),
+              notice: recovery?.resetDraft ? ONBOARDING_CREDENTIAL_CONTEXT_CHANGED : presetNotice ?? resultNotice(result),
+              ...(recovery?.resetDraft ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
+              ...(presetNotice ? { keyValue: '', keyPrincipal: null, keyPresetBaseURL: null, showKey: false } : {}),
               ...(recovery?.showAdvanced ? { showAdvanced: true } : {}),
             }));
             return;
@@ -6086,6 +6106,7 @@ window.__ModuleLoader__.load({
             ...current,
             saving: false,
             keyValue: '',
+            keyPrincipal: null,
             keyPresetBaseURL: null,
             showKey: false,
             view: nextView,
@@ -6098,7 +6119,7 @@ window.__ModuleLoader__.load({
         } finally {
           savingRef.current = false;
           if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
-          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPresetBaseURL: null }) }));
+          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPrincipal: null, keyPresetBaseURL: null }) }));
         }
         if (saved) void refreshModels();
       };
@@ -6335,7 +6356,7 @@ window.__ModuleLoader__.load({
       ];
       const step = steps[state.step] ?? steps[0];
       const primaryDisabled = !step.primary || state.closing || state.saving || Boolean(state.modelAction)
-        || (state.step === 1 && writeState !== 'idle');
+        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || writeState !== 'idle'));
       React.useEffect(() => {
         primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
       }, [primaryDisabled, step.onPrimary]);

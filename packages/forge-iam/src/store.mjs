@@ -694,12 +694,13 @@ function parseModelSelection(payload) {
   if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
   const ids = Object.keys(source);
   if (ids.length > MAX_SELECTED_MODELS) return null;
-  const models = {};
+  const entries = [];
   for (const id of ids) {
     if (!isModelId(id)) return null;
     if (!source[id] || typeof source[id] !== 'object' || Array.isArray(source[id])) return null;
-    models[id] = sanitizeModelOption(source[id]);
+    entries.push([id, sanitizeModelOption(source[id])]);
   }
+  const models = Object.fromEntries(entries);
   const defaultModelId = typeof payload.defaultModelId === 'string' && Object.hasOwn(models, payload.defaultModelId)
     ? payload.defaultModelId : null;
   const { manual, manualTruncated } = parseManualEntries(payload.manual);
@@ -732,39 +733,55 @@ export function createModelSelectionStore(credentials, options = {}) {
     return { ok: true, selection };
   }
 
-  async function save({ subject, models, defaultModelId, manual } = {}, { guard } = {}) {
-    if (Array.isArray(manual) && manual.length > MAX_MANUAL_MODELS) {
+  async function save({ subject, models, defaultModelId, manual } = {}, { guard, defaultSource } = {}) {
+    const defaultOnly = defaultSource !== undefined;
+    if (!defaultOnly && Array.isArray(manual) && manual.length > MAX_MANUAL_MODELS) {
       throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'manual models exceed limit');
     }
     const selection = parseModelSelection({
       version: MODEL_SELECTION_VERSION, type: MODEL_SELECTION_TYPE, subject,
-      models, defaultModelId: defaultModelId ?? null,
-      ...(manual !== undefined ? { manual } : {}),
+      models: defaultOnly ? {} : models, defaultModelId: defaultModelId ?? null,
+      ...(!defaultOnly && manual !== undefined ? { manual } : {}),
     });
-    if (!selection) throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'refusing to store an invalid model selection');
+    if (!selection || (defaultOnly && !isModelId(defaultModelId))) {
+      throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'refusing to store an invalid model selection');
+    }
+    const replacement = {
+      version: MODEL_SELECTION_VERSION, type: MODEL_SELECTION_TYPE,
+      subject: selection.subject, models: selection.models, defaultModelId: selection.defaultModelId,
+      ...(selection.manual.length > 0 ? { manual: selection.manual } : {}),
+    };
     let written;
     try {
       written = await credentials.modifyRecord(key, async (current) => {
         if (current !== undefined && current !== null && current.kind !== 'grant') {
           throw new StoreError('IAM_RECORD_KIND_MISMATCH', 'existing IAM record is not a grant');
         }
-        if (guard) await guard();
-        return {
-          kind: 'grant', payload: {
-            version: MODEL_SELECTION_VERSION, type: MODEL_SELECTION_TYPE,
-            subject: selection.subject, models: selection.models,
-            defaultModelId: selection.defaultModelId,
-            ...(selection.manual.length > 0 ? { manual: selection.manual } : {}),
-            updatedAt: new Date().toISOString(),
+        let payload = replacement;
+        if (defaultOnly) {
+          // Read the latest same-account settings under the write lock. A
+          // preferred-model request does not replace another Host's changes.
+          const stored = parseModelSelection(current?.payload);
+          const sameOwner = stored?.subject === subject;
+          if (defaultSource === 'manual' && (!sameOwner || !stored.manual.some(({ id }) => id === defaultModelId))) {
+            throw new StoreError('IAM_REQUEST_INVALID', '请选择当前可用的流式模型作为默认选项。');
           }
-        };
+          const prior = sameOwner ? current.payload : replacement;
+          const enabled = Object.hasOwn(prior.models, defaultModelId);
+          if (!enabled && Object.keys(prior.models).length >= MAX_SELECTED_MODELS) {
+            throw new StoreError('IAM_MODEL_SELECTION_INVALID', 'enabled models exceed limit');
+          }
+          payload = { ...prior, models: enabled ? prior.models : { ...prior.models, [defaultModelId]: {} }, defaultModelId };
+        }
+        if (guard) await guard();
+        return { kind: 'grant', payload: { ...payload, updatedAt: new Date().toISOString() } };
       });
     } catch (error) {
       if (error instanceof StoreError) throw error;
       throw new StoreError('IAM_MODEL_SELECTION_UNWRITTEN', 'model selection was not stored', { cause: error?.code });
     }
     if (written === undefined || written === null) throw new StoreError('IAM_MODEL_SELECTION_UNWRITTEN', 'model selection was not stored');
-    return { ok: true, selection };
+    return { ok: true, selection: defaultOnly ? parseModelSelection(written.payload) : selection };
   }
 
   async function clear() {

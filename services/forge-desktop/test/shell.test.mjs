@@ -115,7 +115,8 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     loadURL(url) {
       this.loads.push(url);
-      if (this.failLoads) return Promise.reject(new Error('ERR_CONNECTION_REFUSED'));
+      if (this.failLoads) return Promise.reject(Object.assign(new Error(this.failLoads), { code: this.failLoads }));
+      if (typeof workspaceLoad === 'function') return workspaceLoad();
       if (workspaceLoad) return workspaceLoad;
       this.own['did-finish-load']?.();
       return Promise.resolve();
@@ -770,7 +771,7 @@ test('a service whose page cannot be loaded is reported with what it printed', a
   const root = temp(t);
   const log = join(root, 'report.log');
   const profile = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`], stderr: ['Error: the frontend dist is gone\n'] });
-  const fx = world(t, { electron: { loadFails: true }, failureStopWaitMs: 10, diagnosticLog: log, spawnProfile: () => profile.handle });
+  const fx = world(t, { electron: { loadFails: 'ERR_FAILED' }, failureStopWaitMs: 10, diagnosticLog: log, spawnProfile: () => profile.handle });
   assert.equal((await fx.shell.outcome).started, true);
   // Resolves once the failure is reported and the app has left.
   await new Promise((resolve, reject) => {
@@ -884,15 +885,64 @@ test('a failure whose code has no guidance is still shown, and the app still lea
 });
 
 test('a service that will not stop does not keep a failure from being shown', async (t) => {
-  const fx = world(t, { electron: { loadFails: true }, failureStopWaitMs: 10 });
+  const fx = world(t, { electron: { loadFails: 'ERR_CONNECTION_REFUSED' }, failureStopWaitMs: 10 });
   assert.equal((await fx.shell.outcome).started, true);
   // The page could not be loaded: a failure of the service, reported like one.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(fx.messages.length, 1);
   assert.match(fx.messages[0].message, /EXITED/);
+  assert.equal(fx.windows[0].page.webContents.fileLoads.some(({ query }) => query.action === 'retry-workspace'), false);
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
   // The service was asked to leave, never answered, and was not waited for beyond the limit.
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('a disconnected first page on daily startup offers in-place retry only after the old runtime exits', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  const firstPage = Promise.withResolvers();
+  const old = stuckProfile({ stdout: [`dsh web: ${LAUNCH}\n`], stderr: ['synthetic connection closed\n'] });
+  const replacement = webProfile();
+  const diagnosticLog = join(temp(t), 'daily.log');
+  let spawns = 0;
+  let loads = 0;
+  const fx = world(t, {
+    assets: done.pkg.directory,
+    markerPath: join(done.root, 'userData', 'first-run.json'),
+    diagnosticLog,
+    electron: { workspaceLoad: () => ++loads === 1 ? firstPage.promise : Promise.resolve() },
+    spawnProfile: () => ++spawns === 1 ? old.handle : replacement.handle,
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  assert.equal(loads, 1, 'the first workspace navigation has started');
+  firstPage.reject(Object.assign(new Error(`ERR_CONNECTION_RESET loading ${LAUNCH}`), { code: 'ERR_CONNECTION_RESET' }));
+  await tick();
+  assert.deepEqual(old.kills, ['SIGTERM']);
+  assert.equal(page.fileLoads.at(-1).query.action, undefined, 'an unconfirmed stop cannot offer retry');
+  assert.equal(spawns, 1);
+
+  old.exit({ code: null, signal: 'SIGTERM' });
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.code, 'EXITED');
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(window.visible, true);
+  assert.equal(fx.messages.length, 0);
+  assert.equal(fx.log.includes('quit'), false);
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /错误码：EXITED[\s\S]+退出信号：SIGTERM[\s\S]+synthetic connection closed/);
+  assert.equal(entry.includes(TOKEN), false);
+
+  const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  assert.equal(spawns, 2);
+  assert.equal(loads, 2);
+  assert.equal(window.visible, true);
+  assert.equal(fx.installs.length, 0, 'retry only starts the workspace');
+  assert.equal(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'), false);
 });
 
 test('a dialog that cannot be shown does not stop the app from leaving', async (t) => {

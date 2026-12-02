@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.4 |
+| 版本 | V0.2.5 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -222,13 +222,13 @@ stateDiagram-v2
 5. **半完成态自动续接、安全重开生命周期与顶部轻条「继续配置」召回**：
    - **修复 `closingRef.current` / `state.closing` 永久锁死与 `state.view` 过期缺陷**（`client.js:5450-5580`）：
      - 引入 `openGenerationRef` 计数；在 `close(marker)` 中显式跳过沿用登录取消流程，正常完成直接记录进度；在 `finally` 中无条件重置 `closingRef.current = false` 与 `closing: false`，并仅在 `openGenerationRef.current === gen` 时提交 `open: false`。
-     - 在 `noteSessionView`（`client.js:5525`）中始终同步刷新 `latestViewRef.current`（即使当前 `!current.open`），确保经 `SignedOutBanner` 或 `Panel` 登录后重开向导永远拿到最新会话视图。
-     - 新增 `openAtStep(step, viewOverride)`：递增 `openGenerationRef.current`、重置 `closingRef.current = false`、`closing: false`、`notice: null`、`keyValue: ''`，并用 `viewOverride ?? latestViewRef.current` 切入指定步骤。
+     - 即使窗口已关闭，向导仍订阅共享会话视图。重新打开时按自己已观测的账号和网关状态决定当前步骤。
+     - 召回时清空旧凭据草稿并递增打开代次。尚未收到会话视图时，先通过共享通道向宿主核对。
    - **自动续接判定**：当 `readMarker() !== 'done' && readMarker() !== 'skipped'` 时：
      - 若 `deriveSessionUi(view).signedOut` → 打开 `Onboarding` 并停在 `step: 0`；
      - 若 `deriveSessionUi(view).ready && deriveGatewayUi(view.gatewayCredential, 'unconfigured').unconfigured` → 自动打开 `Onboarding` 并直达 `step: 1`；
      - 若身份就绪且凭据已配置，首选企业模型仍未就绪 → 直接进入第 3 步。
-   - **模块内集合式召回注册**：同文件内使用模块级 `Set` 维护活跃 `onboardingOpener`（在 `Onboarding` 的 `useEffect` 中注册并于清理函数注销，绝不新增 `localStorage` 或跨插件全局变量）；`SignedOutBanner` 显示 `gatewayIssue` 且集合中存在活跃回调时，在右侧渲染「**继续配置**」按钮，点击直接调用 `openAtStep(1, view)`。
+   - **顶部轻条召回**。向导挂载时注册回调，卸载时注销。凭据需要配置、模型需要选择或保存结果待核对时，横幅提供「继续配置」。点击只唤起向导，由向导依据当前会话决定步骤。
 6. **键盘流畅度（防陈旧闭包与中文 IME 保护）**：
    - 向导键盘主操作与当前可见按钮保持相同的动作和禁用条件，使用当前已提交的输入。
    - `Enter` 处理前必须依次过滤：① `event.isComposing || event.keyCode === 229`（防止中文输入法候选确认误触提交）；② 交互控件保留自身键盘操作，凭据输入框支持回车提交；③ `!primaryActionRef.current?.disabled`。
@@ -268,7 +268,7 @@ stateDiagram-v2
 | **页内重试越权信号、重复点击与更新器路由** | `did-navigate-in-page` 使用 `pathToFileURL(resolve(options.statusPage))` 校验源路径（兼容 Windows/中文路径），`showStatus()` 清空 `trustedOrigin`，`onStatusPage = false` 后永久拒收；`status.html` 设 hash 后立即 `history.replaceState` 归位；强制更新下载中省略操作，失败和待安装时分别提供 `retry-update` 和 `apply-update`，`retryUpdateCheckAndDownload()` 带重入锁并支持强制更新解除后恢复进工作台 | 在 `services/forge-desktop/test/shell.test.mjs` 新增正反用例：① 状态页连续触发 `#heluo-retry` 与 `#heluo-apply-update`；② `onStatusPage = false` 时触发 `#heluo-retry` 零响应；③ 全部 4 处更新器状态转换与解除后进工作台 |
 | **可恢复失败与 `quit()` 退出竞态 / 日志保留** | 主动退出优先。仅在运行时确认停止后允许重试。停机超时直接进入致命错误处理，保留日志并复用本次等待结果。 | 在 `shell.test.mjs` 模拟 `PORT_CONFLICT`、`START_TIMEOUT`（含 `stop()` 超时分支）、`runtime.start()` 中途 `quit()` 与 `!needed` 日常启动：同步更新 `shell.test.mjs`（L1012）`focusCount` 预期（`2` → `3`），验证日志留存与无退出重开窗 |
 | **Window Chrome 与全平台主题同步** | 新增 `backgroundColor` 与 `minWidth/minHeight` 会改变 `windowChrome()` 返回结构；`nativeTheme.on('updated')` 须移至 `if (chrome.frameless)` 之外（仅 `setTitleBarOverlay` 限 `win32`） | 同步更新 `services/forge-desktop/test/window-chrome.test.mjs` 与 `shell.test.mjs` Linux/macOS/Windows 主题切换测试 |
-| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 完成时直接收口、跳过时取消 + `finally` 重置 `closingRef`/`closing` + `noteSessionView` 更新 `latestViewRef` + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
+| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 完成时直接收口、跳过时取消 + `finally` 重置 `closingRef`/`closing` + 依据向导最近观测的共享会话重新定位 + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
 | **`addressAuthoritative`、`updateModelOptions` 签名与结构合规** | Step 2 遵循 `issue #226`：`gatewayUi.addressAuthoritative === true` 时 `<details>` 内仅渲染只读网关地址（不渲染可编辑 `<input aria-label="网关地址">`）；遵守 `client-structure.test.mjs`（禁用原始 `.state` 读取与 `if (code === '...')` 分支）；后端保持 `updateModelOptions(nextOptions, settings, extra)` 3 参传递并在仅改 `defaultModelId` 时保留现有启用模型；Stepper 改为 `repeat(3, 1fr)` | 运行 `packages/forge-iam/test/client-structure.test.mjs`、`client-onboarding-behavior.test.mjs`（验证 `步骤 1 / 3`–`3 / 3`、`准备就绪`、`个人访问凭证已保存` 与模型切换防覆盖）、`client-managed-models.test.mjs`（含 `addressAuthoritative` 与 3 参 `defaultModelId`） |
 
 ---

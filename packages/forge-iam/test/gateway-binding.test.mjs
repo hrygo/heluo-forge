@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 
 import { createIamService } from '../src/service.mjs';
+import { createIamRoutes } from '../src/routes.mjs';
 import { createGrantStore, createGatewayCredentialStore, GATEWAY_RECORD_KEY, GATEWAY_REF } from '../src/store.mjs';
 import { BINDING_REASONS, evaluateGatewayBinding, resolveTargetBaseURL } from '../src/gateway-binding.mjs';
 import { createAtomicGatewayFixture } from './support/atomic-gateway.mjs';
@@ -153,6 +155,31 @@ test('a matching save records the authoritative address and issuer (issue #226)'
   const payload = f.credentials.records.get(GATEWAY_RECORD_KEY).payload;
   assert.equal(payload.issuer, issuer);
   assert.equal(payload.baseURL, gatewayA);
+});
+
+test('credential PUT rejects a draft from another account before changing the stored key', async (t) => {
+  const f = await serviceWith(t);
+  const handler = createIamRoutes(f.service, { getConnection: () => ({ requestRejection() {} }) });
+  const server = createServer(handler);
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/forge-iam/credential`;
+  const put = (value, expectedPrincipal) => fetch(endpoint, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-Forge-Iam-Request': '1' },
+    body: JSON.stringify({ key: value, baseURL: gatewayA, expectedPrincipal }),
+  });
+
+  assert.equal((await put(key, 'synthetic-subject')).status, 200);
+  const before = f.credentials.records.get(GATEWAY_RECORD_KEY);
+  const otherKey = `uag-${'b'.repeat(32)}`;
+  const rejected = await put(otherKey, 'previous-subject');
+  assert.equal(rejected.status, 409);
+  const reply = await rejected.json();
+  assert.equal(reply.error.code, 'IAM_GATEWAY_CHANGED');
+  assert.equal(JSON.stringify(reply).includes(otherKey), false);
+  assert.deepEqual(f.credentials.records.get(GATEWAY_RECORD_KEY), before);
+  assert.equal(f.credentials.refs.get(GATEWAY_REF), key);
 });
 
 test('the call target is the authoritative address, and the Key is never sent elsewhere (issue #226)', async (t) => {

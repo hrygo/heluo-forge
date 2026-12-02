@@ -364,7 +364,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `getSession()` | 无 | 同步返回不含令牌的身份与时效快照，不触发存储同步或刷新 |
 | `getAccessToken()` | 无 | `resolveToken()` 的别名，按需取得访问令牌 |
 | `getPrincipal()` | 无 | 返回 `{ issuer, subject }` 最小身份标识 |
-| `saveGatewayCredential(input)` | `{ key, deviceLabel, baseURL }` | 基于条件比对（CAS）原子写入网关 Key 与元数据 |
+| `saveGatewayCredential(input)` | `{ key, deviceLabel?, baseURL?, expectedPrincipal? }` | 基于条件比对（CAS）原子写入网关 Key 与元数据 |
 | `clearGatewayCredential()` | 无 | 原子清除网关凭证并写入墓碑记录 |
 | `reconcileDefaultModel()` | 无 | 宿主默认模型状态只读采样，不修改选择 |
 
@@ -383,10 +383,10 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
-| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView` |
+| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交录入时的 `expectedPrincipal`。持久登录主体不符时返回 409，原凭据保留 |
 | `DELETE /api/forge-iam/credential` | 同源 + Header | 清除网关凭据，返回更新后的 `IamView` |
 | `GET /api/forge-iam/models` | 同源校验 | 刷新企业模型目录并返回当前视图 |
-| `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时保留已有启用集与覆盖参数。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
+| `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时在写锁内合并最新持久记录，保留其他启用项、参数与手动模型。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
 | `GET /api/forge-iam/models/preference` | 同源校验、当前会话与网关绑定 | 只读核对持久首选项，返回 `{ persistedDefaultModelId, view }`。确认没有已保存的有效首选项时 ID 为 `null`，读取或绑定校验异常返回错误。此读取不会改变保存票据状态 |
 | `POST /api/forge-iam/models/preference` | 同源 + Header | 为当前绑定和 `defaultModelId` 签发一次性 `attemptId`，供向导传给模型设置请求 |
 | `POST /api/forge-iam/models/preference/check` | 同源 + Header | 核对本次保存票据。尚未受理的票据在核对时关闭，迟到的 PUT 无法使用；在途请求保持待定，已完成的选择与持久记录核对 |
@@ -696,8 +696,8 @@ sequenceDiagram
   Transport->>Host: getView() / syncFromStore()
   Host-->>Client: 200 OK [state: ready, gatewayCredential.state: unconfigured]
   User->>Client: 粘贴在 UAG 控制台创建的个人凭据 (uag-...)
-  Client->>Transport: PUT /api/forge-iam/credential { key, deviceLabel }
-  Transport->>Host: saveGatewayCredential({ key, deviceLabel })
+  Client->>Transport: PUT /api/forge-iam/credential { key, deviceLabel, baseURL, expectedPrincipal }
+  Transport->>Host: saveGatewayCredential({ key, deviceLabel, baseURL, expectedPrincipal })
   Host->>Store: verifyGatewayAtomicStore 校验联合 CAS 能力<br/>写入 ENTERPRISE_STATIC_KEY 与元数据记录
   Host-->>Client: 200 OK [gatewayCredential.state: configured]
   Client->>User: 进入完成屏 (done) / 账号面板展示已就绪

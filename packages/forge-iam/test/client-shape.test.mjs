@@ -87,11 +87,6 @@ test('the banner polls for the component lifetime instead of while visible', asy
   assert.doesNotMatch(client, /useSessionPoll\(state\.visible/);
 });
 
-test('a repeated ready poll cannot pull onboarding back from the final step', async () => {
-  const client = await read('client.js');
-  assert.match(client, /deriveSessionUi\(view\)\.ready && current\.step < 1/);
-});
-
 test('the client follows host theme tokens instead of private fallbacks', async () => {
   const client = await read('client.js');
   assert.doesNotMatch(client, /--dsh-surface|--dsh-text/);
