@@ -981,10 +981,13 @@ for (const staleResult of ['completion', 'failure']) {
     page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, false);
     page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:43211/', true);
     page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', page.getURL(), true);
+    page.emit('did-fail-load', {}, -3, 'ERR_ABORTED', LAUNCH, true);
     await tick();
     assert.deepEqual(old.kills, [], 'only the target first navigation in the main frame can fail');
-    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, true);
-    page.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', LAUNCH, true);
+    const [errorNumber, errorCode] = staleResult === 'completion'
+      ? [-7, 'ERR_TIMED_OUT'] : [-102, 'ERR_CONNECTION_REFUSED'];
+    page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
+    page.emit('did-fail-load', {}, errorNumber, errorCode, LAUNCH, true);
     await tick();
     assert.deepEqual(old.kills, ['SIGTERM']);
     old.exit();
