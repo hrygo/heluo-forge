@@ -1930,7 +1930,7 @@ window.__ModuleLoader__.load({
     // Other error codes can also be raised by post-commit lifecycle checks.
     const CREDENTIAL_PRECOMMIT_ERRORS = new Set([
       'IAM_REQUEST_INVALID', 'IAM_REQUEST_TOO_LARGE', 'IAM_REQUEST_HEADER_REQUIRED',
-      'IAM_GATEWAY_KEY_INVALID', 'IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_OWNER_MISSING',
+      'IAM_GATEWAY_KEY_INVALID', 'IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_URL_MISMATCH', 'IAM_GATEWAY_OWNER_MISSING',
       'IAM_GATEWAY_ATOMIC_UNVERIFIED', 'IAM_GATEWAY_LEGACY_READ_ONLY', 'IAM_GATEWAY_CHANGED',
       'IAM_UNAUTHENTICATED', 'IAM_CONNECTION_UNAVAILABLE', 'IAM_METHOD_NOT_ALLOWED', 'IAM_NOT_FOUND',
     ]);
@@ -5262,8 +5262,15 @@ window.__ModuleLoader__.load({
 
     function SignedOutBanner() {
       const [state, setState] = React.useState({ visible: false, notice: null, view: null, authorizationUrl: null });
+      const [, updateModelRecall] = React.useState(0);
       const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
+
+      React.useEffect(() => {
+        const update = () => updateModelRecall((revision) => revision + 1);
+        onboardingModelSelectionListeners.add(update);
+        return () => { onboardingModelSelectionListeners.delete(update); };
+      }, []);
 
       const bannerFor = (view) => {
         if (!view) return { visible: true, reason: 'signed-out', sessionState: null };
@@ -5366,8 +5373,9 @@ window.__ModuleLoader__.load({
       };
 
       const sessionUi = presentSession(state.view);
-      const modelIssue = sessionUi.ready && state.gateway?.configured && onboardingOpeners.size > 0
-        && !deriveModelUi(state.view).loading && !confirmedPreferredModelId(state.view);
+      const canRecallModel = sessionUi.ready && state.gateway?.configured && onboardingOpeners.size > 0;
+      const modelPending = canRecallModel && pendingOnboardingModelSelections.has(onboardingBindingKey(state.view));
+      const modelIssue = canRecallModel && (modelPending || (!deriveModelUi(state.view).loading && !confirmedPreferredModelId(state.view)));
       if (!state.visible && !sessionUi.verifying && !modelIssue) return null;
       const gatewayIssue = state.reason === 'gateway' && !sessionUi.verifying;
       const dotColor = gatewayIssue || modelIssue || sessionUi.verifying || sessionUi.expiredRenewable
@@ -5395,7 +5403,7 @@ window.__ModuleLoader__.load({
                 : state.gateway.unknown ? '无法确认个人访问凭证状态'
                   : '尚未保存个人访问凭证，请前往“设置 → 企业账号”添加。')
             : (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
-              : modelIssue ? '首选企业模型尚未就绪。'
+              : modelIssue ? (modelPending ? '首选企业模型保存结果待核对。' : '首选企业模型尚未就绪。')
                 : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
                 : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
                   : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
@@ -5432,10 +5440,19 @@ window.__ModuleLoader__.load({
 
     // 模块内集合式向导召回注册：同一页面由 Onboarding 挂载注册、卸载注销，不引入全局或存储污染。
     const onboardingOpeners = new Set();
+    const pendingOnboardingModelSelections = new Map();
+    const onboardingModelSelectionListeners = new Set();
     const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
     const MODEL_SAVE_START_NOTICE = '暂时无法开始保存模型，请稍后重试。';
     const MODEL_SAVE_PENDING_NOTICE = '模型保存结果尚未确认，请核对保存结果。';
-    const ONBOARDING_URL_ERRORS = new Set(['IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_URL_MISMATCH', 'IAM_GATEWAY_BINDING_INCOMPLETE']);
+    const ONBOARDING_ADDRESS_RECOVERY = new Map([
+      ['IAM_GATEWAY_URL_INVALID', { showAdvanced: true }],
+      ['IAM_GATEWAY_URL_MISMATCH', {
+        showAdvanced: true,
+        presetNotice: '企业网关地址已变化，本次未保存。请核对网关地址并重新录入个人访问凭证。',
+      }],
+      ['IAM_GATEWAY_BINDING_INCOMPLETE', { showAdvanced: true }],
+    ]);
     const FIRST_WIN_PROMPTS = Object.freeze([
       { id: 'dev', tag: '研发', text: '梳理当前仓库结构与最近待办，先分析修改影响范围' },
       { id: 'office', tag: '办公', text: '汇总本周重要邮件与待办清单，附上原文依据' },
@@ -5485,6 +5502,7 @@ window.__ModuleLoader__.load({
       if (sessionUi.ready) {
         const gatewayUi = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
         if (gatewayUi.unconfigured) return { open: true, step: 1 };
+        if (gatewayUi.configured && deriveModelUi(view).loading) return { open: false, step: 2, waiting: true };
         if (gatewayUi.configured && !confirmedPreferredModelId(view)) return { open: true, step: 2 };
       }
       return { open: false, step: 0 };
@@ -5646,7 +5664,13 @@ window.__ModuleLoader__.load({
                 autoComplete: 'off',
                 spellCheck: false,
                 disabled: inputDisabled,
-                onChange: (event) => setState((current) => ({ ...current, keyValue: event.target.value })),
+                onChange: (event) => {
+                  const keyValue = event.target.value;
+                  setState((current) => ({
+                    ...current, keyValue,
+                    keyPresetBaseURL: keyValue.trim() ? current.keyPresetBaseURL ?? (gatewayUi.addressAuthoritative ? presetBaseURL : null) : null,
+                  }));
+                },
                 style: inputStyle,
               }),
               h('button', {
@@ -5714,7 +5738,7 @@ window.__ModuleLoader__.load({
     function Onboarding() {
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
-        authorizationUrl: null, keyValue: '', deviceLabel: '', showKey: false, showAdvanced: false,
+        authorizationUrl: null, keyValue: '', keyPresetBaseURL: null, deviceLabel: '', showKey: false, showAdvanced: false,
         saving: false, closing: false, modelAction: null, modelPersisted: true, modelSelectionPending: false,
         copiedPromptId: null, promptCopyNotice: null,
       });
@@ -5724,7 +5748,6 @@ window.__ModuleLoader__.load({
       const modelRequestRef = React.useRef(null);
       const modelUnconfirmedRef = React.useRef(false);
       const modelBindingRef = React.useRef(null);
-      const pendingModelSelectionsRef = React.useRef(new Map());
       const copyRequestRef = React.useRef(0);
       const openGenerationRef = React.useRef(0);
       const latestViewRef = React.useRef(null);
@@ -5754,7 +5777,7 @@ window.__ModuleLoader__.load({
         // Transient views keep the current binding. A confirmed switch detaches the old UI task,
         // while its pending write remains fenced if that binding is opened again.
         modelRequestRef.current = null;
-        const modelSelectionPending = pendingModelSelectionsRef.current.has(binding);
+        const modelSelectionPending = pendingOnboardingModelSelections.has(binding);
         modelUnconfirmedRef.current = modelSelectionPending;
         setState((current) => ({
           ...current, modelAction: null, modelSelectionPending, modelPersisted: !modelSelectionPending,
@@ -5764,12 +5787,13 @@ window.__ModuleLoader__.load({
 
       const openAtStep = React.useCallback((step, viewOverride) => {
         if (closingRef.current || savingRef.current || modelRequestRef.current) return;
+        initialized.current = true;
         openGenerationRef.current += 1;
         closingRef.current = false;
         const nextView = viewOverride ?? latestViewRef.current ?? sessionRef.current.view;
         if (nextView) observeOnboardingView(nextView);
         const presetUrl = onboardingPresetBaseURL(nextView);
-        const modelSelectionPending = pendingModelSelectionsRef.current.has(modelBindingRef.current);
+        const modelSelectionPending = pendingOnboardingModelSelections.has(modelBindingRef.current);
         modelUnconfirmedRef.current = modelSelectionPending;
         setState((current) => ({
           ...current,
@@ -5785,6 +5809,7 @@ window.__ModuleLoader__.load({
           modelPersisted: !modelSelectionPending,
           modelSelectionPending,
           keyValue: '',
+          keyPresetBaseURL: null,
           baseURL: undefined,
           deviceLabel: '',
           copiedPromptId: null,
@@ -5873,10 +5898,10 @@ window.__ModuleLoader__.load({
           fetchView()
             .then((view) => {
               if (!mounted || viewRevision.current !== revision) return;
-              initialized.current = true;
               noteSessionView(view);
               observeOnboardingView(view);
               const next = onboardingAutoStart(view);
+              initialized.current = !next.waiting;
               setState((current) => ({
                 ...current,
                 phase: 'ready',
@@ -5903,8 +5928,8 @@ window.__ModuleLoader__.load({
       const noteSessionView = useSessionPoll(true, (view) => {
         observeOnboardingView(view);
         const initializing = !initialized.current;
-        initialized.current = true;
         const initialStart = initializing ? onboardingAutoStart(view) : null;
+        initialized.current = !initialStart?.waiting;
         setState((current) => initializing ? {
           ...current,
           phase: 'ready',
@@ -6000,10 +6025,11 @@ window.__ModuleLoader__.load({
         setState((current) => ({ ...current, saving: true, notice: null }));
         try {
           const gatewayUiForSave = deriveGatewayUi(state.view?.gatewayCredential, 'unconfigured');
+          const presetBaseURL = onboardingPresetBaseURL(state.view);
           const payload = {
             key: value,
             deviceLabel: state.deviceLabel.trim(),
-            ...(gatewayUiForSave.addressAuthoritative ? {} : { baseURL: (state.baseURL ?? onboardingPresetBaseURL(state.view)).trim() }),
+            baseURL: (state.keyPresetBaseURL ?? (gatewayUiForSave.addressAuthoritative ? presetBaseURL : state.baseURL ?? presetBaseURL)).trim(),
           };
           const result = await putCredential(payload);
           let outcome = credentialSaveOutcome(result);
@@ -6011,16 +6037,18 @@ window.__ModuleLoader__.load({
           setCredentialWriteState(outcome === 'unknown' ? 'unknown' : 'idle');
           if (!isCurrent()) return;
           if (outcome === 'unknown') {
-            setState((current) => ({ ...current, saving: false, keyValue: '', notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
+            setState((current) => ({ ...current, saving: false, keyValue: '', keyPresetBaseURL: null, notice: CREDENTIAL_SAVE_UNKNOWN_NOTICE }));
             return;
           }
           if (outcome === 'rejected') {
-            const expandAdvanced = ONBOARDING_URL_ERRORS.has(resultCode(result));
+            const recovery = ONBOARDING_ADDRESS_RECOVERY.get(resultCode(result));
+            const presetNotice = state.keyPresetBaseURL ? recovery?.presetNotice : undefined;
             setState((current) => ({
               ...current,
               saving: false,
-              notice: resultNotice(result),
-              ...(expandAdvanced ? { showAdvanced: true } : {}),
+              notice: presetNotice ?? resultNotice(result),
+              ...(presetNotice ? { keyValue: '', keyPresetBaseURL: null, showKey: false } : {}),
+              ...(recovery?.showAdvanced ? { showAdvanced: true } : {}),
             }));
             return;
           }
@@ -6029,12 +6057,13 @@ window.__ModuleLoader__.load({
           observeOnboardingView(nextView);
           noteSessionView(nextView);
           saved = true;
-          const modelSelectionPending = pendingModelSelectionsRef.current.has(modelBindingRef.current);
+          const modelSelectionPending = pendingOnboardingModelSelections.has(modelBindingRef.current);
           modelUnconfirmedRef.current = modelSelectionPending;
           setState((current) => ({
             ...current,
             saving: false,
             keyValue: '',
+            keyPresetBaseURL: null,
             showKey: false,
             view: nextView,
             step: 2,
@@ -6046,7 +6075,7 @@ window.__ModuleLoader__.load({
         } finally {
           savingRef.current = false;
           if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
-          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '' }) }));
+          if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '', keyPresetBaseURL: null }) }));
         }
         if (saved) void refreshModels();
       };
@@ -6097,13 +6126,16 @@ window.__ModuleLoader__.load({
 
       const recordModelSave = (confirmed, notice, pending = null) => {
         modelUnconfirmedRef.current = !confirmed;
-        if (pending) pendingModelSelectionsRef.current.set(modelBindingRef.current, pending);
-        else pendingModelSelectionsRef.current.delete(modelBindingRef.current);
+        const binding = modelBindingRef.current;
+        const previous = pendingOnboardingModelSelections.get(binding);
+        if (pending) pendingOnboardingModelSelections.set(binding, pending);
+        else pendingOnboardingModelSelections.delete(binding);
+        if (Boolean(previous) !== Boolean(pending)) for (const notify of onboardingModelSelectionListeners) notify();
         setState((current) => ({ ...current, modelPersisted: confirmed, modelNotice: notice, modelSelectionPending: Boolean(pending) }));
       };
 
       const checkModelSelection = () => runModelAction('check', async ({ isCurrent, adopt }) => {
-        const pending = pendingModelSelectionsRef.current.get(modelBindingRef.current);
+        const pending = pendingOnboardingModelSelections.get(modelBindingRef.current);
         if (!pending) return;
         try {
           const result = await withOnboardingModelDeadline((signal) => postJson('/api/forge-iam/models/preference/check', {
@@ -6139,7 +6171,7 @@ window.__ModuleLoader__.load({
         if (isCurrent()) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
       });
 
-      const selectDefaultModel = (modelId) => !pendingModelSelectionsRef.current.has(modelBindingRef.current) && runModelAction('select', async ({ isCurrent, adopt }) => {
+      const selectDefaultModel = (modelId) => !pendingOnboardingModelSelections.has(modelBindingRef.current) && runModelAction('select', async ({ isCurrent, adopt }) => {
         const viewAtSelection = sessionRef.current.view;
         if (!sameOnboardingBinding(state.view, viewAtSelection) || !presentSession(viewAtSelection).ready
           || !deriveGatewayUi(viewAtSelection.gatewayCredential).configured) return;
@@ -6175,10 +6207,10 @@ window.__ModuleLoader__.load({
             return;
           }
           adopt(view);
-          const confirmed = result.body.persisted && confirmedPreferredModelId(view) === modelId;
-          const notice = result.body?.persisted === false ? MODEL_STORAGE_WARNING
-            : confirmed ? null : '所选企业模型尚未确认保存，请刷新模型目录后重新选择。';
-          recordModelSave(confirmed, notice);
+          if (!result.body.persisted) recordModelSave(false, MODEL_STORAGE_WARNING);
+          else if (confirmedPreferredModelId(view) === modelId && confirmedPreferredModelId(sessionRef.current.view) === modelId) {
+            recordModelSave(true, null);
+          } else recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
         } catch {
           if (!isCurrent()) return;
           if (pending) recordModelSave(false, MODEL_SAVE_PENDING_NOTICE, pending);
@@ -6213,14 +6245,21 @@ window.__ModuleLoader__.load({
           || !presentSession(currentView).ready || !deriveGatewayUi(currentView?.gatewayCredential).configured
           || !sameOnboardingBinding(state.view, currentView)) return;
         try {
-          const view = await withOnboardingModelDeadline((signal) => fetchView({ signal }));
+          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models/preference', { signal }));
           if (!isCurrent()) return;
+          const view = result?.ok ? result.body?.view : null;
           const sameBinding = sameOnboardingBinding(currentView, view);
           // Advancing the shared revision fences an older SSE frame or poll.
           if (view && adopt(view) && sameBinding && presentSession(view).ready
             && deriveGatewayUi(view.gatewayCredential).configured && confirmedPreferredModelId(view) === preferredId) {
-            await close('done');
-            return;
+            if (result.body.persistedDefaultModelId === preferredId) {
+              await close('done');
+              return;
+            }
+            if (result.body.persistedDefaultModelId === null || typeof result.body.persistedDefaultModelId === 'string') {
+              recordModelSave(false, '当前首选企业模型的保存记录已变化，请刷新目录或重新选择。');
+              return;
+            }
           }
         } catch { /* The Host view could not be confirmed. */ }
         if (isCurrent()) setState((current) => ({

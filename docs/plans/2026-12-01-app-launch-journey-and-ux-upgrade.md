@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.3 |
+| 版本 | V0.2.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -167,7 +167,7 @@ stateDiagram-v2
    - **重复点击 hash 归位**：页内点击主按钮设置 `location.hash = targetHash` 后**立即调用 `history.replaceState(null, '', location.pathname + location.search)`**，避免浏览器因 hash 未变化跳过后续 `did-navigate-in-page`。
    - **底部操作行（默认 `hidden`，`state === 'failed'` 时按需显示）**：
      - 壳根据当前状态向本地状态页主框架提供一个操作。企业配置失败显示「重试企业配置」，工作台已停机显示「重新检查并启动」，更新下载失败显示「重试下载更新」，更新可安装时显示「安装更新并重启」。没有可用操作时隐藏主按钮。
-     - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）省略 `action`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`），工作台使用本次检查结果继续启动。首启安装正在执行时退出，给安装结果与完成标记最多 5 秒收尾；无完成标记时，下次启动仍须校验资产和安装状态。
+     - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）省略 `action`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`），工作台使用本次检查结果继续启动。首装期间请求退出时立即显示「配置正在收尾」，桌面程序保留现有单实例锁直到安装结束。再次启动唤回原窗口，安装成功先写完成标记再退出，失败则留待下次恢复。
      - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径），成功 2 秒内临时变为「已复制 ✓」，剪贴板写入被拒时，页面选中同一份诊断摘要并提示按 ⌘C 或 Ctrl+C 复制。
    - **修复托盘方向文案**：根据 `query.get('platform')` 动态渲染 `.steps` 第一条/第二条文案：
      - `darwin`：「屏幕右上角菜单栏中的河洛图标」
@@ -209,13 +209,14 @@ stateDiagram-v2
 3. **Step 2（启用 AI 服务 · 渐进披露与 `addressAuthoritative` 权威约束）**：
    - 严守 `issue #226` 与 `client-managed-models.test.mjs` 的 `gatewayUi.addressAuthoritative` 权威不变量：
      - 当 `gatewayUi.addressAuthoritative === true`（企业配置权威锁定网关地址）时，**绝不渲染可编辑的 `<input aria-label="网关地址">`**，仅在受控 `<details open={state.showAdvanced} onToggle={...}>` 内以只读展示呈现当前企业网关地址；
-     - 仅当 `!gatewayUi.addressAuthoritative` 时在受控 `<details>` 内渲染可编辑的「网关地址」输入框；若未预置有效 `baseURL` 则自动展开 `<details>`。
-   - **遵守 `client-structure.test.mjs`**：绝不直接读取原始 `view.state` / `modelAccess.state` / `gatewayCredential.state`，绝不使用 `if (code === '...')` 分支（URL 类错误自动展开 `<details>` 须通过 `ERROR_NOTICE` 映射的声明式字段驱动），也不直接读写原生 `localStorage`。
+     - 保存时把录入凭据所对应的预置地址随请求交给 Host 核对。配置已经变化时，用户须核对新地址并重新输入凭据。
+     - 允许自定义地址时，在受控 `<details>` 内显示「网关地址」输入框。缺少有效预置地址时自动展开。
+   - **遵守 `client-structure.test.mjs`**：由视图适配器读取会话、模型和网关状态，按声明式错误映射展开地址或提示重新录入，向导标记通过既有存储接口读写。
    - 主焦点为「个人访问凭证」密码框（增加「显示/隐藏」切眼按钮）及醒目次级引导链接/按钮「前往企业 AI 网关创建凭证 ↗」。
    - **保留并发护栏**：`saving` 或 `writeState !== 'idle'` 时继续禁用主按钮、禁用「稍后配置」、阻止 `Esc` 关闭，且保存成功后立即清空 `state.keyValue` 与刷新模型目录。
 4. **Step 3（默认模型闭环 + 零空态首胜）**：
    - 向导从当前 Host 视图读取企业模型目录和 `modelAccess.defaultModelId`。该字段是当前账号在企业启用集中的首选项。新对话使用的模型由用户在 DSH 宿主中选择，见 ADR-20。
-   - 点选模型时仅提交 `{ defaultModelId }`，由 Host 在串行设置事务中合并启用集。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。Host 明确返回持久化失败时允许重试。回执不明时暂停提交，按本次保存票据核对宿主处理结果。已保存且与当前模型目录一致时可完成，未受理的票据关闭后可重新选择；主动跳过单独记录。
+   - 向导先为 `defaultModelId` 领票，再提交 `{ defaultModelId, attemptId }`。Host 校验票据并在串行设置事务中合并启用集。未使用向导票据的既有调用方仍可只提交 `{ defaultModelId }`。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。Host 明确返回持久化失败时允许重试。回执不明时暂停提交，按本次保存票据核对宿主处理结果。已保存且与当前模型目录一致时可完成，未受理的票据关闭后可重新选择；主动跳过单独记录。
    - 底部提供「**首日任务示例（点击复制）**」：提供 2 条高频示范提示词（研发：「梳理当前仓库结构与最近待办，先分析修改影响范围」；办公：「汇总本周重要邮件与待办清单，附上原文依据」），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
    - 主按钮文案优化为：当身份、凭据与首选企业模型均就绪时显示「**开始使用河洛**」（保留跳过/异常态下真实文案与 `done` vs `skipped` 诚实标记判定，兼容 `client-onboarding-behavior.test.mjs` 断言——见 §8）。
 5. **半完成态自动续接、安全重开生命周期与顶部轻条「继续配置」召回**：
