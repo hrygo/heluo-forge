@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { fail } from './errors.mjs';
 
@@ -180,6 +180,17 @@ export function locateEnterpriseAssets({ candidates = [] } = {}) {
   return { ...identified, ...inspected };
 }
 
+/** Read the embedded dsh version from runtime-lock.json, or null when unavailable. */
+export function readEmbeddedDshVersion(lockPath) {
+  try {
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
+    const version = lock?.dsh?.version;
+    return typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The record of a completed first run, or null when there is none that can be trusted. */
 export function readFirstRunMarker(path) {
   try {
@@ -193,19 +204,68 @@ export function readFirstRunMarker(path) {
 
 /**
  * Whether the profile must be initialized from scratch: never done, or last
- * done from a different package or for a different profile. A package that
- * cannot even be identified counts as not done.
+ * done from a different package, for a different profile, or for a different
+ * embedded dsh runtime. A package that cannot even be identified counts as not done.
  */
-export function firstRunNeeded({ markerPath, manifestDigest, profile }) {
+export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null }) {
   const marker = readFirstRunMarker(markerPath);
-  return marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile;
+  if (marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile) return true;
+  if (typeof dshVersion === 'string' && dshVersion !== '' && marker.dshVersion !== dshVersion) return true;
+  return false;
 }
 
 /** Write the record of a completed first run and read it back; null if it did not land. */
-export function writeFirstRunMarker(path, { manifestDigest, profile }) {
+export function writeFirstRunMarker(path, { manifestDigest, profile, dshVersion = null }) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify({ schema: MARKER_SCHEMA, manifestDigest, profile }, null, 2)}\n`, { mode: 0o600 });
+  const payload = {
+    schema: MARKER_SCHEMA,
+    manifestDigest,
+    profile,
+    ...(typeof dshVersion === 'string' && dshVersion !== '' ? { dshVersion } : {}),
+  };
+  writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
   return readFirstRunMarker(path);
+}
+
+/**
+ * Archive an incompatible shell-owned profile directory and remove the first-run
+ * marker so the next initialization rebuilds a clean profile for the current dsh
+ * runtime without touching upper-level $DSH_HOME sessions or credentials.
+ */
+export function archiveIncompatibleProfile({ profileDir, markerPath, now = () => new Date() }) {
+  let archivedTo = null;
+  if (typeof profileDir === 'string' && profileDir !== '' && existsSync(profileDir)) {
+    const parent = dirname(profileDir);
+    const name = basename(profileDir);
+    const prefix = `${name}.bak-`;
+    try {
+      for (const entry of readdirSync(parent)) {
+        if (entry.startsWith(prefix)) {
+          rmSync(join(parent, entry), { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort cleanup of older backups.
+    }
+    const stamp = String(now().getTime());
+    const target = `${profileDir}.bak-${stamp}`;
+    try {
+      renameSync(profileDir, target);
+      archivedTo = target;
+    } catch {
+      rmSync(profileDir, { recursive: true, force: true });
+    }
+  }
+  let markerRemoved = false;
+  if (typeof markerPath === 'string' && markerPath !== '' && existsSync(markerPath)) {
+    try {
+      rmSync(markerPath, { force: true });
+      markerRemoved = true;
+    } catch {
+      markerRemoved = false;
+    }
+  }
+  return { archivedTo, markerRemoved };
 }
 
 /**

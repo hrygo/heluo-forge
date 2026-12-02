@@ -13,7 +13,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
-import { EMPLOYEE_PACKAGE_SCHEMA } from '../src/first-run.mjs';
+import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { chromeInjectionCss, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
@@ -383,7 +383,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -395,7 +395,9 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     platform: electron.platform ?? 'linux',
     assetsCandidates: candidates ?? [pkg.directory],
     markerPath: markerPath ?? join(root, 'userData', 'first-run.json'),
-    profile: 'web',
+    profile,
+    ...(profileDir === undefined ? {} : { profileDir }),
+    ...(dshVersion === undefined ? {} : { dshVersion }),
     bindHost,
     embeddedCommand: '/apps/electron',
     env: { PATH: '/usr/bin' },
@@ -1166,4 +1168,92 @@ test('a rejected openExternal call is recorded in the diagnostic log without lea
   assert.match(content, /错误码：ENOENT/);
   assert.equal(content.includes('secret-state'), false);
   assert.equal(content.includes('code_challenge'), false);
+});
+
+test('upgrading dshVersion archives old profileDir before re-initializing, and PROFILE_INCOMPATIBLE recovers via tray reset', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  const digest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+
+  // 1. Seed a legacy marker and profile directory from an older dsh runtime.
+  writeFirstRunMarker(markerPath, { manifestDigest: digest, profile: 'heluo-desktop', dshVersion: '0.1.2-rc.1' });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), '{"name":"legacy-profile"}');
+
+  let installerRan = 0;
+  let profileRemovedBeforeInstall = false;
+  const fxUpgrade = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        installerRan += 1;
+        profileRemovedBeforeInstall = !readdirSync(join(root, '.dsh', 'profiles')).includes('heluo-desktop');
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+  const upgraded = await fxUpgrade.shell.outcome;
+  assert.equal(upgraded.started, true);
+  assert.equal(installerRan, 1);
+  assert.equal(profileRemovedBeforeInstall, true);
+  assert.equal(readFirstRunMarker(markerPath)?.dshVersion, '0.2.2-rc.5');
+
+  // 2. If runtime still fails with PROFILE_INCOMPATIBLE, status page stays open with tray reset action.
+  const root2 = temp(t);
+  const markerPath2 = join(root2, 'userData', 'first-run.json');
+  const profileDir2 = join(root2, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg2 = employeePackage(join(root2, 'assets'), { version: '1.0.0' });
+  const digest2 = identifyEmployeePackage({ candidates: [pkg2.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath2, { manifestDigest: digest2, profile: 'heluo-desktop', dshVersion: '0.2.2-rc.5' });
+  mkdirSync(profileDir2, { recursive: true });
+  writeFileSync(join(profileDir2, 'package.json'), '{"name":"broken-profile"}');
+
+  let attempts = 0;
+  let resetInstallerCalls = 0;
+  const fxRecover = world(t, {
+    assets: pkg2.directory,
+    markerPath: markerPath2,
+    profile: 'heluo-desktop',
+    profileDir: profileDir2,
+    dshVersion: '0.2.2-rc.5',
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        resetInstallerCalls += 1;
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+    spawnProfile: () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          kill: () => {},
+          exited: Promise.resolve({ code: 1, signal: null }),
+          output: (async function* () {})(),
+          errors: (async function* () {
+            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\n';
+          })(),
+        };
+      }
+      return webProfile().handle;
+    },
+  });
+
+  const initialOutcome = await fxRecover.shell.outcome;
+  assert.deepEqual(initialOutcome, { started: false, code: 'PROFILE_INCOMPATIBLE', retryable: true });
+  const resetItem = fxRecover.trays[0].menu.find((item) => item.label === '重置桌面配置并重试');
+  assert.ok(resetItem, 'tray menu should offer profile reset action');
+
+  resetItem.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(resetInstallerCalls, 1);
+  assert.equal(attempts, 2);
+  assert.equal(readdirSync(join(root2, '.dsh', 'profiles')).some((name) => name.startsWith('heluo-desktop.bak-')), true);
 });

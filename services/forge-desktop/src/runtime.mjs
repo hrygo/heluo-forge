@@ -1,5 +1,5 @@
 import { ShellError } from './errors.mjs';
-import { addressInUse, findLaunchUrl, repeatable } from './launch-url.mjs';
+import { addressInUse, findLaunchUrl, profileIncompatible, repeatable } from './launch-url.mjs';
 
 /**
  * The web profile's process as the runtime needs to see it:
@@ -130,6 +130,8 @@ export function createRuntime({
       });
     };
     const portConflictVerdict = () => (addressInUse(err.current()) ? ['PORT_CONFLICT', 'the web profile could not bind its port'] : null);
+    const incompatibleVerdict = () => (profileIncompatible(err.current()) ? ['PROFILE_INCOMPATIBLE', 'the web profile has plugins incompatible with the embedded dsh'] : null);
+    const failureVerdict = () => portConflictVerdict() ?? incompatibleVerdict();
     const settleReady = (lines) => {
       let url;
       try {
@@ -230,7 +232,7 @@ export function createRuntime({
         return;
       }
       if (phase === 'starting') {
-        failAfterOutput(() => portConflictVerdict() ?? ['EXITED_BEFORE_READY', `the web profile exited (code ${info.code ?? info.signal ?? 'unknown'})`]);
+        failAfterOutput(() => failureVerdict() ?? ['EXITED_BEFORE_READY', `the web profile exited (code ${info.code ?? info.signal ?? 'unknown'})`]);
         return;
       }
       const left = `the web profile exited (code ${info.code ?? info.signal ?? 'unknown'})`;

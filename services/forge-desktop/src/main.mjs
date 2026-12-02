@@ -18,6 +18,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
+import { readEmbeddedDshVersion } from './first-run.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
@@ -58,6 +59,7 @@ const DSH_ENTRY = join(process.resourcesPath, ...APP_ARCHIVE_PARTS, ...DSH_ENTRY
 const RUNTIME_NODE = join(process.resourcesPath, ...primaryRuntimeNodeParts(process.platform));
 const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
+const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtime-lock.json');
 
 /** The user's login shell, asked for its environment the way a terminal has it. */
 async function environmentForChildren() {
@@ -133,6 +135,8 @@ async function main() {
     // The first run and every reported failure are written here; the status page names the file.
     diagnosticLog: diagnosticLogPath(electron.app.getPath('userData')),
     profile: PROFILE,
+    profileDir: profileDirectory(env),
+    dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
     bindHost: BIND_HOST,
     // The embedded runtime is where the installer put it, and every package
     // operation runs the pnpm of the bundled runtime. Said here, that is an

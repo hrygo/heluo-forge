@@ -554,6 +554,14 @@ test('a timeout whose stderr reports EADDRINUSE yields PORT_CONFLICT, and waits 
   assert.deepEqual(timedOut.timers.armed(), []);
 });
 
+test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_INCOMPATIBLE', async () => {
+  const fx = fixture();
+  const starting = fx.runtime.start();
+  fx.fake.complain('dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n');
+  fx.fake.exit({ code: 1, signal: null });
+  await rejectsCode(starting, 'PROFILE_INCOMPATIBLE');
+});
+
 test('the same after an address the shell may not load', async () => {
   const first = fakeProcess();
   const second = fakeProcess();
@@ -605,4 +613,12 @@ test('a timeout whose stderr reports EADDRINUSE yields PORT_CONFLICT, and waits 
   await rejectsCode(startingTimedOut, 'START_TIMEOUT');
   assert.deepEqual(timedOut.runtime.snapshot().exit, { code: null, signal: 'SIGKILL' });
   assert.deepEqual(timedOut.timers.armed(), []);
+});
+
+test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_INCOMPATIBLE', async () => {
+  const fx = fixture();
+  const starting = fx.runtime.start();
+  fx.fake.complain('dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n');
+  fx.fake.exit({ code: 1, signal: null });
+  await rejectsCode(starting, 'PROFILE_INCOMPATIBLE');
 });
