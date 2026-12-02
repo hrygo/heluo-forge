@@ -1036,7 +1036,10 @@ test('an address policy change discards the credential and allows a new manual a
   key().props.onChange({ target: { value: 'uag-for-manual-address' } });
   input('网关地址').props.onChange({ target: { value: manualAddress } });
   await save();
-  assert.deepEqual(writes, [{ key: 'uag-for-manual-address', expectedPrincipal: view.principal, baseURL: manualAddress, deviceLabel: '' }]);
+  assert.deepEqual(writes, [{
+    key: 'uag-for-manual-address', expectedPrincipal: view.principal, expectedSessionBinding: view.sessionBinding,
+    baseURL: manualAddress, deviceLabel: '',
+  }]);
 });
 
 test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 after dismissal', async (t) => {
@@ -1160,16 +1163,17 @@ test('a stale banner recalls onboarding for the account already observed by the 
   assert.ok(button(tour, '开始使用小原办公'));
 });
 
-for (const observed of [true, false]) test(`an account change ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
-  const alice = { ...ready, principal: 'person-alice', gatewayCredential: { ...ready.gatewayCredential, baseURL: 'https://gw.corp.example/v1' } };
+for (const [observed, sameAccount] of [[true, false], [false, false], [true, true], [false, true]]) test(`${sameAccount ? 'a new login by the same account' : 'an account change'} ${observed ? 'observed by the tour' : 'rejected by Host'} requires a new credential draft`, async (t) => {
+  const alice = { ...ready, principal: 'person-alice', sessionBinding: 'login-1', gatewayCredential: { ...ready.gatewayCredential, baseURL: 'https://gw.corp.example/v1' } };
+  const nextPrincipal = sameAccount ? alice.principal : 'person-bob';
   let view = alice;
   const writes = [];
   const panel = await mountPanel(async (path, init) => {
     if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/credential' && init?.method === 'PUT') {
-      const { key, expectedPrincipal } = JSON.parse(init.body);
-      writes.push({ principal: view.principal, key, expectedPrincipal });
-      if (expectedPrincipal !== view.principal) {
+      const { key, expectedPrincipal, expectedSessionBinding } = JSON.parse(init.body);
+      writes.push({ principal: view.principal, key, expectedPrincipal, expectedSessionBinding });
+      if (expectedPrincipal !== view.principal || expectedSessionBinding !== view.sessionBinding) {
         return Response.json({ error: { code: 'IAM_GATEWAY_CHANGED' } }, { status: 409 });
       }
       return Response.json({ view: { ...view, gatewayCredential: { ...view.gatewayCredential, state: 'configured' } } });
@@ -1183,10 +1187,10 @@ for (const observed of [true, false]) test(`an account change ${observed ? 'obse
   const staleInput = key().props.onChange;
   staleInput({ target: { value: 'uag-for-alice' } });
   const staleSave = save();
-  view = { ...alice, principal: 'person-bob' };
+  view = { ...alice, principal: nextPrincipal, sessionBinding: 'login-2' };
   if (observed) await panel.tick();
   await staleSave();
-  assert.deepEqual(writes, observed ? [] : [{ principal: 'person-bob', key: 'uag-for-alice', expectedPrincipal: 'person-alice' }]);
+  assert.deepEqual(writes, observed ? [] : [{ principal: nextPrincipal, key: 'uag-for-alice', expectedPrincipal: 'person-alice', expectedSessionBinding: 'login-1' }]);
   assert.equal(key().props.value, '');
   assert.match(panel.text(panel.render()), /核对当前账号并重新录入/);
   if (!observed) await panel.tick();
@@ -1195,7 +1199,7 @@ for (const observed of [true, false]) test(`an account change ${observed ? 'obse
   key().props.onChange({ target: { value: 'uag-for-bob' } });
   await save()();
   assert.equal(writes.length, observed ? 1 : 2);
-  assert.deepEqual(writes.at(-1), { principal: 'person-bob', key: 'uag-for-bob', expectedPrincipal: 'person-bob' });
+  assert.deepEqual(writes.at(-1), { principal: nextPrincipal, key: 'uag-for-bob', expectedPrincipal: nextPrincipal, expectedSessionBinding: 'login-2' });
 });
 
 test('onboarding cannot save a credential without a confirmed account', async (t) => {

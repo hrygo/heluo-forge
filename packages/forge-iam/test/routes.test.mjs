@@ -4,13 +4,13 @@ import { EventEmitter } from 'node:events';
 import { createIamRoutes } from '../src/routes.mjs';
 import { IamError } from '../src/errors.mjs';
 import { createManagedModelRuntime } from '../src/managed-models.mjs';
-import { createGrantStore, createModelSelectionStore, GRANT_KEY, MODEL_SELECTION_KEY, StoreError } from '../src/store.mjs';
+import { createGrantStore, createModelSelectionStore, GATEWAY_RECORD_KEY, GRANT_KEY, MODEL_SELECTION_KEY, StoreError } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createUntrustedService } from '../src/service.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
-import { seedGateway } from './support/atomic-gateway.mjs';
+import { createAtomicGatewayFixture, seedGateway } from './support/atomic-gateway.mjs';
 
 const view = {
   state: 'signed-out', configured: true, signedIn: false, canSignIn: true,
@@ -526,6 +526,47 @@ test('the credential API saves a key without echoing it', async () => {
   assert.deepEqual(saved, { key, deviceLabel: ' 工作站-01 ' });
   assert.equal(res.text().includes(key), false);
   assert.equal(res.json().view.gatewayCredential.state, 'configured');
+});
+
+test('a delayed onboarding credential cannot overwrite a new login of the same account', async t => {
+  const issuer = 'https://iam.corp.example';
+  const subject = 'same-person';
+  const baseURL = 'https://gateway.corp.example/v1';
+  const credentials = new MemoryCredentials();
+  const grants = createGrantStore(credentials);
+  const now = Date.now();
+  const grant = {
+    version: 1, sessionInstanceId: Buffer.alloc(32, 7).toString('base64url'),
+    issuer, subject, clientId: 'dsh-desktop', scope: 'openid',
+    accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh',
+    obtainedAt: new Date(now).toISOString(), accessExpiresAt: new Date(now + 300_000).toISOString(),
+  };
+  await grants.write(grant);
+  const iam = createIamService({
+    issuer, clientId: grant.clientId, redirectUri: 'http://127.0.0.1:4567/iam/callback',
+    authorizationEndpoint: `${issuer}/authorize`, tokenEndpoint: `${issuer}/token`, jwksUri: `${issuer}/jwks`,
+    managedModels: { baseURL },
+  }, { credentials, ...createAtomicGatewayFixture(credentials).options });
+  t.after(() => iam.dispose());
+  await iam.hydrate();
+  const handler = routes(iam);
+  const save = body => call(handler, 'PUT', '/api/forge-iam/credential', MUTATION, body);
+  const delayed = { key: 'synthetic-old-gateway-key', baseURL, expectedPrincipal: subject, expectedSessionBinding: iam.getView().sessionBinding };
+  assert.ok(delayed.expectedSessionBinding);
+
+  await grants.write({ ...grant, sessionInstanceId: Buffer.alloc(32, 8).toString('base64url') });
+  await iam.syncFromStore();
+  const expectedSessionBinding = iam.getView().sessionBinding;
+  assert.notEqual(expectedSessionBinding, delayed.expectedSessionBinding);
+  const fresh = await save({ ...delayed, expectedSessionBinding, key: 'synthetic-new-gateway-key' });
+  assert.equal(fresh.statusCode, 200, fresh.text());
+  const stored = await credentials.readRecord(GATEWAY_RECORD_KEY);
+  assert.ok(stored);
+
+  const late = await save(delayed);
+  assert.equal(late.statusCode, 409);
+  assert.equal(late.json().error.code, 'IAM_GATEWAY_CHANGED');
+  assert.deepEqual(await credentials.readRecord(GATEWAY_RECORD_KEY), stored);
 });
 
 test('the credential API rejects a malformed key', async () => {

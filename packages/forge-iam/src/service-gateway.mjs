@@ -590,7 +590,7 @@ export function createServiceGateway(env) {
     return { key: resolved.value, baseURL, generation: record.credential.writeOperationId ?? null, subject };
   }
 
-  async function saveCredential({ key: value, deviceLabel, baseURL: address, expectedPrincipal } = {}) {
+  async function saveCredential({ key: value, deviceLabel, baseURL: address, expectedPrincipal, expectedSessionBinding } = {}) {
     const started = performance.now();
     const trace = (stage) => {
       try {
@@ -649,7 +649,8 @@ export function createServiceGateway(env) {
     trace('grant-read');
     assertCurrent();
     if (!record?.ok) throw new IamError('IAM_GRANT_INVALID', safeMessage('IAM_GRANT_INVALID'));
-    if (expectedPrincipal !== undefined && expectedPrincipal !== record.grant?.subject) {
+    if ((expectedPrincipal !== undefined && expectedPrincipal !== record.grant?.subject)
+      || (expectedSessionBinding !== undefined && expectedSessionBinding !== modelPreferenceSessionBinding(record.grant))) {
       throw new IamError('IAM_GATEWAY_CHANGED', safeMessage('IAM_GATEWAY_CHANGED'));
     }
     grants.assertGrantContext(record.grant, expectedIssuer);
