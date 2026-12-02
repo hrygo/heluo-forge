@@ -15,5 +15,5 @@ export function closeAction({ platform = process.platform, trayAttached = false 
  * is always asked to confirm.
  */
 export function quitConfirmation() {
-  return { required: true, message: '退出会中断正在进行的任务。确定退出小原吗？' };
+  return { required: true, message: '退出会中断正在进行的任务。确定退出小原办公吗？' };
 }

@@ -453,7 +453,7 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   stream.streams.at(-1).emit(other);
   assert.match(text(page.render('forge-iam-onboarding')), /准备就绪/);
   const beforeClose = stream.streams.at(-1);
-  await button(page, 'forge-iam-onboarding', '开始使用小原').props.onClick();
+  await button(page, 'forge-iam-onboarding', '开始使用小原办公').props.onClick();
   assert.equal(beforeClose.closed, true);
   assert.equal(page.render('forge-iam-onboarding'), null);
   beforeLogin.emit(signedOut);

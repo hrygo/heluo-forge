@@ -71,8 +71,8 @@ function plistString(value) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-function writeMacDisplayName(contents, productFilename, displayName) {
-  if (typeof displayName !== 'string' || !displayName.trim()) {
+function writeMacDisplayName(contents, productFilename, displayName, displayNameEn = displayName) {
+  if ([displayName, displayNameEn].some((name) => typeof name !== 'string' || !name.trim())) {
     throw new ArchiveError('MAC_DISPLAY_NAME_INVALID', 'the macOS build has no employee display name');
   }
   // Finder uses the localized name only when the base display name matches
@@ -85,15 +85,16 @@ function writeMacDisplayName(contents, productFilename, displayName) {
     throw new ArchiveError('MAC_DISPLAY_NAME_INVALID', 'expected one CFBundleDisplayName string in the macOS application Info.plist');
   }
   const updated = base.replace(displayKey, (_match, before, after) => `${before}${plistString(productFilename)}${after}`);
-  const localized = `<?xml version="1.0" encoding="UTF-8"?>
+  for (const locale of MAC_DISPLAY_LOCALES) {
+    const name = plistString(locale === 'en.lproj' ? displayNameEn : displayName);
+    const localized = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
-  <key>CFBundleDisplayName</key><string>${plistString(displayName)}</string>
-  <key>CFBundleName</key><string>${plistString(displayName)}</string>
+  <key>CFBundleDisplayName</key><string>${name}</string>
+  <key>CFBundleName</key><string>${name}</string>
 </dict>
 </plist>
 `;
-  for (const locale of MAC_DISPLAY_LOCALES) {
     const directory = join(contents, 'Resources', locale);
     mkdirSync(directory, { recursive: true });
     const path = join(directory, 'InfoPlist.strings');
@@ -209,7 +210,8 @@ export async function afterPack(context) {
   const appBundle = join(context.appOutDir, `${product}.app`);
   // The bundle is the packager's to create: absent, there is nothing to prune.
   if (!existsSync(appBundle)) return { archive, licences };
-  writeMacDisplayName(join(appBundle, 'Contents'), product, context.packager.config.extraMetadata?.heluoDisplayName);
+  const { heluoDisplayName, heluoDisplayNameEn } = context.packager.config.extraMetadata ?? {};
+  writeMacDisplayName(join(appBundle, 'Contents'), product, heluoDisplayName, heluoDisplayNameEn);
   return { archive, licences, ...pruneMacLocales(appBundle) };
 }
 

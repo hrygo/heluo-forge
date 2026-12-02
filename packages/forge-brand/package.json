@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Heluo Forge Enterprise brand token bundle: product name, logo, accent and theme defaults with fail-open fallbacks",
+  "description": "XiaoYuan Work brand token bundle: product name, logo, accent and theme defaults with fail-open fallbacks",
   "icon": "./icon.svg",
   "engines": {
     "dsh": ">=0.2.2-rc.5"

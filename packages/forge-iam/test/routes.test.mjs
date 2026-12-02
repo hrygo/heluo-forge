@@ -286,11 +286,11 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.match(success.text(), /登录完成/);
   assert.doesNotMatch(success.text(), /access|refresh/i);
   assert.match(success.text(), /name="viewport"/);
-  assert.match(success.text(), /<title>小原 · 登录完成<\/title>/u);
-  assert.match(success.text(), /小原 · 企业统一认证已完成/u);
-  assert.match(success.text(), /返回小原工作台/);
+  assert.match(success.text(), /<title>小原办公 · 登录完成<\/title>/u);
+  assert.match(success.text(), /企业统一认证已完成/u);
+  assert.match(success.text(), /返回小原办公/);
   assert.doesNotMatch(success.text(), /DeepSeek Harness/i);
-  assert.match(success.text(), /class="brand-emblem"/);
+  assert.match(success.text(), /class="brand-name">小原<small>办公<\/small>/u);
   assert.match(success.text(), /@media \(prefers-color-scheme: dark\)/);
   assert.match(success.text(), /--dsw-alias-bg-layer-1/);
   // The success page ships exactly one nonce-guarded script: it can close a
@@ -313,11 +313,11 @@ test('callback success and failure are HTML and do not expose details', async ()
   const failed = await call(failure, 'GET', '/iam/callback?code=c&state=s');
   assert.equal(failed.statusCode, 400);
   assert.match(failed.text(), /登录失败/);
-  assert.match(failed.text(), /<title>小原 · 登录失败<\/title>/u);
-  assert.match(failed.text(), /小原 · 企业统一认证未完成/u);
-  assert.match(failed.text(), /返回小原工作台/);
+  assert.match(failed.text(), /<title>小原办公 · 登录失败<\/title>/u);
+  assert.match(failed.text(), /企业统一认证未完成/u);
+  assert.match(failed.text(), /返回小原办公/);
   assert.doesNotMatch(failed.text(), /DeepSeek Harness/i);
-  assert.match(failed.text(), /class="brand-emblem"/);
+  assert.match(failed.text(), /class="brand-name">小原<small>办公<\/small>/u);
   assert.doesNotMatch(failed.text(), /登录成功|登录已完成/);
   assert.doesNotMatch(failed.text(), /state mismatch|IAM_STATE_MISMATCH/i);
   // A failed attempt never auto-closes or pretends to be done: no script, and
@@ -345,7 +345,7 @@ test('clock-related ID token failures answer 401, keep their code and name the f
     assert.match(page.text(), /登录失败/);
     assert.doesNotMatch(page.text(), /clock|IAM_ID_TOKEN/u);
     assert.match(page.text(), /身份令牌的时间校验未通过。常见原因是本机系统时间与企业认证服务器偏差过大/u, code);
-    assert.match(page.text(), /请先校准系统时间与时区，再回到河洛工作台重新登录；仍失败请联系管理员/u, code);
+    assert.match(page.text(), /请先校准系统时间与时区，再回到小原办公重新登录。如仍失败，请联系管理员/u, code);
     // It is still a failure page: nothing auto-closes it and no script ships.
     assert.doesNotMatch(page.text(), /<script\b|关闭此页/u);
     assert.equal(page.headers['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");

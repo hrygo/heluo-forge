@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "小原 Brand Appearance",
-    "description": "Provides the brand tokens for 小原. The Web sidebar, page title and install name display 小原. The brand slots and browser tab icon use the existing Cyber-Long emblem.",
+    "title": "XiaoYuan Work Brand Appearance",
+    "description": "Provides brand tokens for XiaoYuan Work. The web sidebar, page title and install name display 小原办公. The brand slots and browser icons use the static product icon.",
     "detail": "docs/DETAIL.md"
   }
 }

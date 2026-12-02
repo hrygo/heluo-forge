@@ -44,7 +44,7 @@ import { fileURLToPath } from 'node:url';
 
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
-import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
+import { readManifest, readProductIcons, verifyAsset } from './derive-brand-icons.mjs';
 import {
   preflightNacosRelease,
   inspectPublicTarball,
@@ -211,11 +211,8 @@ function installerSource(toolRoot) {
 
 const BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 
-/** 外层品牌材料：交付包内文件名 → 品牌套件相对路径，全部经 manifest 校验后复制。 */
-const BRAND_FILES = [
-  ['app-icon.ico', 'icons/app-icon.ico'],
-  ['app-icon.icns', 'icons/app-icon.icns'],
-  ...[16, 32, 48, 64, 128, 256, 512, 1024].map((size) => [`app-icon-${size}.png`, `sizes/app-icon-${size}.png`]),
+/** 外层品牌字标与锁标：交付包内文件名 → 品牌套件相对路径。 */
+const BRAND_SVG_FILES = [
   ['wordmark-color.svg', 'primary/wordmark-color.svg'],
   ['wordmark-light.svg', 'primary/wordmark-light.svg'],
   ['wordmark-dark.svg', 'primary/wordmark-dark.svg'],
@@ -230,25 +227,32 @@ export const APP_IDENTITY = Object.freeze({
   upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',
   productName: 'Heluo Forge Enterprise',
   executableName: 'heluo-forge-enterprise',
-  displayName: '小原',
+  displayName: '小原办公',
+  displayNameEn: 'XiaoYuan Work',
 });
 
 /**
- * Write the outer brand materials of the employee package: verified icon set,
- * the wordmark and the app identity record. The whole suite missing from the
- * toolchain degrades to no branding directory (the GB rule: outer materials
- * fall back, the plugin-level branding is never blocked); a present but
- * tampered suite fails closed through the manifest ledger.
+ * Write the outer brand materials of the employee package. Build platform
+ * icons from verified PNGs and copy the verified wordmark and lockups.
+ * A toolchain without the suite omits the branding directory, so plugin
+ * branding can still load. Any invalid source in a present suite blocks packaging.
  */
 export function writeBrandingAssets(content, toolRoot, version) {
   const brandDir = join(toolRoot, BRAND_DIR);
   if (!existsSync(join(brandDir, 'manifest.json'))) return null;
   const { manifest, byPath } = readManifest(brandDir);
+  const { pngs, ico, icns } = readProductIcons(brandDir, byPath);
+  const assets = [
+    ['app-icon.ico', ico],
+    ['app-icon.icns', icns],
+    ...Array.from(pngs, ([size, bytes]) => [`app-icon-${size}.png`, bytes]),
+    ...BRAND_SVG_FILES.map(([name, source]) => [name, verifyAsset(brandDir, byPath, source).bytes]),
+  ];
+
   const brandingDir = join(content, 'branding');
   mkdirSync(brandingDir, { recursive: true });
   const files = [];
-  for (const [name, source] of BRAND_FILES) {
-    const { bytes } = verifyAsset(brandDir, byPath, source);
+  for (const [name, bytes] of assets) {
     writeFileSync(join(brandingDir, name), bytes);
     files.push(`branding/${name}`);
   }
