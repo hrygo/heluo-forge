@@ -429,12 +429,11 @@ export function startShell(electron, options) {
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.trustedOrigin ?? undefined });
       if (action === 'external') {
+        const logOpenFailure = (error) => record(externalOpenFailed({ at: now(), target, error }));
         try {
-          void Promise.resolve(electron.shell.openExternal(target)).catch((error) => {
-            record(externalOpenFailed({ at: now(), target, error }));
-          });
+          void Promise.resolve(electron.shell.openExternal(target)).catch(logOpenFailure);
         } catch (error) {
-          record(externalOpenFailed({ at: now(), target, error }));
+          logOpenFailure(error);
         }
       }
       return action;

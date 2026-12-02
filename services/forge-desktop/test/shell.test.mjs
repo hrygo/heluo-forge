@@ -1147,7 +1147,10 @@ test('a rejected openExternal call is recorded in the diagnostic log without lea
   const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
   const fx = world(t, { diagnosticLog });
   fx.electron.shell.openExternal = async () => {
-    throw new Error('Failed to launch xdg-open');
+    throw Object.assign(
+      new Error('Failed to launch xdg-open for https://iam.corp.example/authorize?state=secret-state&code_challenge=abc'),
+      { code: 'ENOENT' },
+    );
   };
   assert.equal((await fx.shell.outcome).started, true);
   const window = fx.windows[0];
@@ -1160,7 +1163,7 @@ test('a rejected openExternal call is recorded in the diagnostic log without lea
   const content = readFileSync(diagnosticLog, 'utf8');
   assert.match(content, /无法打开系统默认浏览器/);
   assert.match(content, /目标：https:\/\/iam\.corp\.example/);
-  assert.match(content, /Failed to launch xdg-open/);
+  assert.match(content, /错误码：ENOENT/);
   assert.equal(content.includes('secret-state'), false);
   assert.equal(content.includes('code_challenge'), false);
 });

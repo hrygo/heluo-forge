@@ -1998,6 +1998,25 @@ window.__ModuleLoader__.load({
       await receipt;
     }
 
+    const COPY_LOGIN_LINK_OK = '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。';
+
+    function makeCopyLoginLink({ getUrl, isBlocked = () => false, setState, failNotice }) {
+      return async () => {
+        const url = getUrl();
+        if (!url || isBlocked()) return;
+        try {
+          await writeClipboardText(url);
+          setState((current) => (current.authorizationUrl === url && !isBlocked()
+            ? { ...current, notice: COPY_LOGIN_LINK_OK }
+            : current));
+        } catch {
+          setState((current) => (current.authorizationUrl === url && !isBlocked()
+            ? { ...current, notice: failNotice }
+            : current));
+        }
+      };
+    }
+
     // §8 本地存储
     // 键名、序列化与失败兜底都收在这里，其余代码不直接访问浏览器存储。
     // 存储不可用（硬化环境）时读操作给默认值、写操作静默跳过，会话保持可用且不回落到文件。
@@ -5238,20 +5257,11 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const copyLoginLink = async () => {
-        const url = state.authorizationUrl;
-        if (!url) return;
-        try {
-          await writeClipboardText(url);
-          setState((current) => (current.authorizationUrl === url
-            ? { ...current, notice: '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。' }
-            : current));
-        } catch {
-          setState((current) => (current.authorizationUrl === url
-            ? { ...current, notice: '未能自动复制，请右键“打开登录页”复制链接后手动在浏览器打开。' }
-            : current));
-        }
-      };
+      const copyLoginLink = makeCopyLoginLink({
+        getUrl: () => state.authorizationUrl,
+        setState,
+        failNotice: '未能自动复制，请右键“打开登录页”复制链接后手动在浏览器打开。',
+      });
 
       const cancelLogin = async () => {
         try {
@@ -5600,20 +5610,12 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const copyLoginLink = async () => {
-        const url = state.authorizationUrl;
-        if (!url || closingRef.current) return;
-        try {
-          await writeClipboardText(url);
-          setState((current) => (current.authorizationUrl === url && !current.closing
-            ? { ...current, notice: '登录链接已复制，请粘贴到浏览器（如 Edge / Chrome）打开，勿转发他人。' }
-            : current));
-        } catch {
-          setState((current) => (current.authorizationUrl === url && !current.closing
-            ? { ...current, notice: '未能自动复制，请右键链接复制后手动在浏览器打开。' }
-            : current));
-        }
-      };
+      const copyLoginLink = makeCopyLoginLink({
+        getUrl: () => state.authorizationUrl,
+        isBlocked: () => closingRef.current,
+        setState,
+        failNotice: '未能自动复制，请右键链接复制后手动在浏览器打开。',
+      });
 
       const saveCredential = async () => {
         if (closingRef.current || savingRef.current || credentialWrite.state !== 'idle') return;
