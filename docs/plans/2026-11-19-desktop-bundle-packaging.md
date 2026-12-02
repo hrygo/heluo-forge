@@ -6,16 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-026 |
 | 文档名称 | 桌面端成套打包工作计划（Electron 分发矩阵） |
-| 版本 | V0.8.17 |
+| 版本 | V0.8.18 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-01 |
+| 最后更新 | 2026-12-02 |
 | 确认人 | 项目负责人 |
-| 确认日期 | 2026-11-23；2026-12-01 |
+| 确认日期 | 2026-11-23；2026-12-01；2026-12-02 |
 | 确认事项 | 2026-11-23 确认本计划为实施依据；代码与脚本先于 P0 探针实施，验证后置。2026-12-01 裁决安装包减项：许可与声明文件不随包（裁决时已告知再分发许可对保留许可文本的要求因此未满足）、Office 引擎不带 `sources/` 并在包内写明源码的取得位置、载荷原地使用仅限 Windows、Windows 载荷的标准库打成归档 |
 | 适用范围 | 实施顺序。G0 各项在验证前保持未测，不因实现先行视为通过；本计划的门禁规则与回退预案不变。2026-12-01 的裁决适用于 dsh 闭包与内置运行时里的全部组件，品牌与员工包不在此列；各项在 Windows 上的表现未验 |
 | 门禁 | 计划文档；统一构建（§4.0 改造清单第 1–7 项）、壳工程逻辑与装配层、载荷暂存（去重/闭包校验，暂不设体积上限）、多架构安装包配置、内置运行时暂存/解锁补丁及品牌图标闭环已实现并通过离线用例，macOS 本机完成 Electron 44.7.0 自承载、载荷 pnpm（包操作与 agent 共用同一份）、`node:sqlite` 写入、内置运行时探针（P0 #6 mac 本机结论）与 `0.2.2-rc.5` 接缝离线核验，远端 `release-bundle` 已接入 mac-arm64 与 win-x64 草稿构建；仍未实测或未出书面结论项：第三方再分发许可书面结论、内置运行时 Windows / Linux 载荷与运行、Windows / Linux 自承载与 VM 安装验收、独占 profile `heluo-desktop` 与固定端口的真机冒烟、载荷 Node+pnpm 包操作的真机首启复测、真实企业 IAM 联调与麒麟 Electron 兼容性 |
@@ -43,7 +43,7 @@
 
 范围边界：
 
-- 内嵌的官方 dsh 运行时制品字节原样并附摘要校验；自有壳不签名、不公证；内网静态更新源由 `HELUO_DESKTOP_UPDATE_URL` 注入随包企业资产，Windows 支持 `.blockmap` 块级差分与静默更新，macOS 与麒麟保持下载校验与引导/包管理器升级。
+- 内嵌的官方 dsh 运行时制品字节原样并附摘要校验；自有壳不签名、不公证；内网静态更新源由 `HELUO_DESKTOP_UPDATE_URL` 注入随包企业资产，默认只接受 `https://`，内网 `http://` 由打包人员以 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true` 显式放行，验签公钥未配置时不验签（2026-12-02 负责人裁决：企业内网采用 `http://` 且不验签）；Windows 支持 `.blockmap` 块级差分与静默更新，macOS 与麒麟保持下载校验与引导/包管理器升级。
 - 白标边界（[需求基线 N3](<../requirements/requirements-baseline.md>)）：交付物为自有壳 + 原样官方运行时；基线 N3 的约束对象为官方宿主名称 / 图标，其措辞随 G0 后同步澄清。
 - 桌面客户端为单一自有壳工程覆盖全平台：不编译、不修改上游 `apps/desktop` 与 DSH 源码（不构成 fork）；壳独占 `heluo-desktop` profile，不读写终端的 `web` profile，与终端 CLI 共享 `$DSH_HOME` 下的会话与登录态（profile 级设置各自保存）；壳内加载本机服务仅绑定 `127.0.0.1` 的固定端口 30810，[需求基线 N5](<../requirements/requirements-baseline.md>) 不变；Electron 精确钉 44.7.0（指纹白名单，§3 #8）。预设预案：麒麟 Electron 探针失败时先降级版本线重试，仍 BLOCKED 则该平台恢复 web 形态 deb 兜底。
 - 功能范围：系统托盘与后台驻留（关窗隐藏至托盘，运行中任务不中断；退出前确认）；内置运行时（Python 与 Office 库、Node、pnpm，首次使用时离线安装到 `$DSH_HOME`，接入方式以 §3 #9 探针结论为准）；首启企业配置初始化。企业登录在应用内完成，不设独立欢迎窗口。
@@ -169,6 +169,10 @@
 | `HELUO_IAM_CLIENT_AUTH_METHOD` | `clientAuthMethod` | 须与 IAM 登记的认证方法一致 |
 | `HELUO_IAM_CLIENT_SECRET_REF` | `clientSecretRef` | 非秘密引用，标识凭据库中的客户端密钥记录 |
 | `HELUO_IAM_CLIENT_SECRET` | 本机凭据库（不进 patch 层） | 随企业资产交付，壳首启时以 `client-secret set` 写入并删除明文副本 |
+| `HELUO_DESKTOP_UPDATE_URL` | 员工包 `desktop-update.json` 的 `feedUrl`（不入 patch 层） | 绝对地址，默认须为 `https://`；不带账号密码、查询串或 `#`；留空即不启用应用内更新 |
+| `HELUO_DESKTOP_UPDATE_CHANNEL` | `desktop-update.json` 的 `channel` | 缺省 `stable`；须匹配 `^[a-z0-9][a-z0-9-]*$` |
+| `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` | `desktop-update.json` 的 `publicKey` | Ed25519 公钥（SPKI PEM）；留空即不验签，只校验 SHA-512 |
+| `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` | `desktop-update.json` 的 `allowInsecureHttp`（只对 `http://` 源写入，不入 patch 层） | 只有字面量 `true` 放行 `http://` 更新地址；是独立于 `HELUO_IAM_ALLOW_INSECURE_HTTP` 的开关，接受 IAM 凭据走内网 HTTP 不等于接受安装包走内网 HTTP，反之亦然 |
 
 仓库变量：`HELUO_PUBLIC_LICENSE`（构建声明的许可，未设置时构建拒绝）、`HELUO_WITH_ENGINEERING`（`true` 时把研发扩展包加入企业资产）。
 
@@ -223,6 +227,7 @@
 - Windows 并行产出解压即用的 zip（2026-11-30，负责人要求；本机对真实载荷验证压缩与逐文件核对，Windows 上未解压运行，产物待下一个 tag）：与安装包同一次构建、同一份暂存，`release-bundle` 的 `desktop-windows` 在 NSIS 安装包之后追加一步——`scripts/build-desktop-installer.mjs` 新增 `--target win-dir`，让 electron-builder 停在未打包的应用目录（`--win --dir`，不预加载安装器的改写模块，其余目标的参数不变），`scripts/lib/desktop-directory-zip.mjs` 把该目录改名为应用名并用 electron-builder 钉住的 7-Zip 压成 `heluo-forge-enterprise-<tag>-win-x64.zip`（deflate，等级 5，UTF-8 文件名；顶层只有一个文件夹）。打包前按目录逐文件清点，打包后列出归档（条目的分隔符跟着宿主走，7-Zip 在 Windows 上打成反斜杠，读作同一路径）逐项核对路径与大小、再由 7-Zip 整包解码校验，不符即删除 zip、保留目录；核对通过后才删除应用目录，删不掉不撤销 zip，摘要记下目录未删及原因；afterPack 的归档核对照常运行，摘要记录 zip 的字节数、文件数、解压后字节数与 SHA-256。本机对 v0.1.22 安装器解出的应用目录实测：5281 个文件逐项一致，349 MiB（安装器的 1.49 倍），全程约 37 秒。该形态没有「程序和功能」条目、快捷方式与卸载器，也没有「异版本先卸载再安装」的版本收敛；与安装包共用用户数据与 `heluo-desktop` profile，单实例锁使两者不能同时运行。应用内最长相对路径 171 个字符，解压根目录过长会撞上 260 字符上限。离线证据：`tests/build-desktop-zip.test.mjs` 16 例（含钉住 7-Zip 的真实打包、Windows 形态清单、失败清理与清理失败的反向用例），流水线契约核对工作流搬去上传的通配符接受构建脚本产出的 zip 名，安装器用例 27 例不变。评审（PR #550）在合入前指出产物名少了平台段（与工作流的通配符对不上，会让 Windows 任务的 `mv` 失败）、Windows 清单的分隔符与清理失败撤销 zip 三处，均已修正并对每处做了变异证明。未验：Windows 上的构建产出、解压与运行。
 - 安装包减项（2026-12-01，负责人裁决四项；macOS arm64 离线用例与对 v0.1.23 Windows 包的只读清单，Windows 未验）：对真实包的清单核对给出各项的规模——落盘 4,847 个文件、961.7 MiB，其中许可文档 726 个（归档内 625、归档之外 101）、Office 引擎的 `sources/` 与界面数据 547 个、标准库 695 个文件、`DLLs/` 里 12 个用不到的文件；按文件数算大头是 `primary-runtime` 的 3,979 个（82%）。①许可与声明文件不随包：`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档（`packaging/licenses/` 下的代码与 `notice.js` 不动；名为 notices 的目录下的声明文件与以所依许可命名的 `LICENSE.APACHE` 在内），两个暂存器在暂存阶段删除 dsh 闭包与内置运行时里的许可文档，wheel 的 RECORD 同步；打包的过滤模式不负责这件事——electron-builder 的遍历器对目录也按模式裁决，叫得出 `LICENSE` 的模式同样叫得出 `packaging/licenses` 这样的目录，会把代码整棵剪掉；`afterPack` 在核对归档之后拒绝暂存树里的残留，并清掉 Electron 自己的两份。负责人裁决时已知：各许可要求 copies 附带许可文本与版权声明，包内没有它们，这一要求即未满足，第三方再分发许可的书面结论仍未出。②Office 引擎只瘦身：留下的原生引擎去掉 `sources/`，Windows 布局的引擎另去掉 `program/share` 下只服务图形界面的九个目录，Calc 的数字转文本数据 `numbertext` 保留，影响转换结果的目录不动；清单对不上即停且一个都不删；`resources/THIRD-PARTY-SOURCES.txt` 写明引擎源码所在的 npm 包与目录，回应 MPL-2.0 对源码取得方式的要求。macOS 引擎是 bundle 布局，没有 `program/share`，只去 `sources/`。图像与语音的原生库、Electron 的图形组件、`pip`、inspector 与文档预览经逐项说明后由负责人决定保留。③Windows 载荷的标准库打成归档：`stage-primary-runtime.mjs --stdlib-archive` 由载荷自己的解释器执行 `scripts/lib/primary-runtime-stdlib-archive.py`，位置取自解释器的 `sys.path`，venv 与 ensurepip 之外的包整包进归档，模块旁带按源码哈希校验的字节码，字节码里嵌的文件名固定为模块在标准库里的路径，归档读回核对无误后才撤散装文件；`release-bundle` 的 Windows 任务传入，其余平台的载荷按上游布局散装暂存。对照实验定出三条规则：只把 `.py` 放进归档时 `ensurepip` 取不到包内的 wheel，`python -m venv` 失败；`.pyc` 放在 `__pycache__/` 下从不被采用；按时间戳校验的字节码在另一个时区失效，导入 84 个标准库模块从 78 ms 变成 577 ms。另去掉 `DLLs/` 里 12 个文件。④载荷原地使用仅限 Windows：`cordis.patch.yml` 的 `root` 按平台取值，Windows 不设，macOS 与 Linux 保持 Harness home 下的安装目录；`root` 不设时上游工具原地校验、不复制。验证：载荷暂存 34、dsh 暂存 13、安装器与归档及契约 36、企业包 20，全部通过；流水线契约识别 Windows 任务漏掉 `--stdlib-archive` 与 macOS 任务多带它的两种变体。未验：Windows 上归档的 `sys.path` 位置、虚拟环境与两个时区下的导入；原地使用的真机表现；引擎瘦身后 docx、xlsx、pptx 的转换结果；此前版本复制到 `$DSH_HOME/dsh-runtimes/` 的旧副本不会被清理。
 
+- 内网更新源走 HTTP 且不验签（2026-12-02，负责人裁决；离线用例与变异证明，内网更新站未实测）：企业内网更新源只使用 `http://`、不做清单验签。默认口径不变——更新源只接受 `https://`，验签公钥未配置时不验签、只校验 SHA-512；`http://` 由打包人员显式开启：环境 Secret `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true`（只有字面量 `true` 算开启）放行 `http://` 更新地址，并随员工包写为 `desktop-update.json` 的 `allowInsecureHttp: true`；壳读取包内配置时只认这一项，自己不做判断。它是独立于 `HELUO_IAM_ALLOW_INSECURE_HTTP` 的开关：安装包与 IAM 凭据是两条链路，接受其一明文传输不接受另一条。工作流的五个员工包构建步骤（员工包本身与四个桌面 lane 的内嵌重建）都映射该键，少一处内嵌的更新配置就缺这一项。负责人裁决时已知的风险：走 `http://` 且不验签时，清单与安装包在网内明文传输且没有来源证明，能改写内网更新站或同网段流量的人可以向所有检查更新的员工电脑推送任意安装包，SHA-512 挡不住（清单与安装包来自同一台服务器）；更新站须限制写权限，网段须受控。验证：企业包 17 项（含一条把构建写出的更新配置交给壳读回的契约用例）、壳 145 项（含一条“放行 http 不放松验签”的回归用例：配置了公钥时 `http://` 源上签名无效或缺失照样拒绝；同一条用例如实记录不验签时同一次改写不会被发现，这是裁决接受的边界）通过；13 项受控变异（未开开关也放行、按真值解析、复用 IAM 开关、https 源也写开关、放行任意协议、键不在配置清单、运行期忽略包内开关、包内开关按真值解析、放行任意协议、少映射一个 lane、壳自行传覆盖项、构建与壳对开关字段名不一致、跳过验签）均有用例变红。未验：内网更新站上的实际更新。更新清单（`latest.yml`、`latest-mac.yml`、`latest-linux.json`）与 `.blockmap` 目前不随流水线产出，应用内更新要可用还差这一步。
 - 随包 pnpm（2026-11-25，负责人确认照上游做法接入；第 4 项的 pnpm 部分）：`runtime-lock.json` 把 `pnpm: null` 换成 pnpm 11.28.5 的台账行（版本与根 `packageManager` 一致，字节数与 SHA-256 由暂存用例核对）；`scripts/stage-desktop-payload.mjs` 新增必填 `--pnpm-tgz`，按台账核验后用仓库自有的归档读取器解包到 `<resources>/pnpm/`，并核对包内身份（`pnpm@<锁定版>` 与 `bin/pnpm.mjs`）。接入方式取自上游同标签（`dsh-v0.2.1-rc.3`）源码的公开接缝：壳新增 `src/embedded-cli.mjs` 作为 dsh 的唯一入口，经 `@deepseek-ai/dsh` 公开导出的 `runCli({ packageManager })` 把「应用二进制 + 随包 `bin/pnpm.mjs`」交给 dsh，每次包操作都以 Electron 的 Node 模式运行随包 pnpm，不改 DSH、不改 PATH；安装器新增 `--pnpm-from-host`，壳调用时既不在 PATH 查找 pnpm，也不补装。`release-bundle` 两个桌面任务在同一步骤经 `npm pack` 取得 pnpm 制品并交给暂存工具。验证：暂存、入口、安装器与壳契约用例含反向与变异证明；本机 mac `--dir` 构建，在 PATH 上没有 node、npm、pnpm 的条件下首启装入企业插件并进入工作区，同一条件下不带随包 pnpm 的构建停在 `FIRST_RUN_FAILED`。未验证：随包 pnpm 在 Windows 与 Linux 上的包操作，以及包脚本需要 PATH 上 `node` 的插件；第 4 项其余部分（独立 Node、Python 与 Office 库）与 P0 内置运行时接入探针不变。
 - 首启排障明细（2026-11-25，负责人确认开发阶段显示）：内网机器上的员工包（0.1.6-corp.1）首启必然失败，而状态页对所有失败显示同一段文案，无法判断原因。壳新增 `src/diagnostic.mjs`：`initializeProfile` 把安装器的完整结论（错误码、原因、处理、回显与警告）带进 `FIRST_RUN_FAILED`；状态页显示安装器错误码、原因、处理办法与日志位置；应用数据目录下的 `logs/first-run.log`（0600）记录每次首启尝试与每个导致退出的失败。安装器的失败结论新增 `progress`（走到失败为止的回显，终端输出不变），`reasonTail` 保留真正的报错行而略去调用栈。实测（本机 mac，PATH 上无 node、npm、pnpm）：IAM 不可达时为 `IAM_DISCOVERY_FAILED` 并显示 Discovery 地址；IAM 可达且插件完整时为 `IAM_CLIENT_SECRET_PROVISION_FAILED`，页面与日志显示 `dsh: invalid profile name "<…>/@heluo/forge-iam/bin/heluo-forge.mjs"`。由此确认一项未修缺陷：壳的执行器对每条命令前置 dsh 入口，而安装器预置密钥时用 `process.execPath` 直接运行插件的 forge-iam CLI，三处调用（set、replace、空目录诊断）在壳内必然失败；只带上随包 pnpm 重新打包，内网机器会从 `PNPM_REQUIRED` 变为 `IAM_CLIENT_SECRET_PROVISION_FAILED`。壳与员工包须出自同一次构建（壳传 `--pnpm-from-host`，旧员工包的安装器报 `BAD_ARGUMENT`）。未验证：Windows 与 Linux 上的显示。
 - 密钥入库调用形态修复（2026-11-25，负责人裁决启动）：上一条记录确认的未修缺陷当日修复。安装器 `runInit`/`provisionClientSecret` 新增 `scriptExec` 选项：密钥预置的三条命令（set、replace、空目录诊断）改经它运行插件自带的 `@heluo/forge-iam/bin/heluo-forge.mjs`（`args[0]` 即脚本路径）；缺省等于原先的 `exec(process.execPath, args)`，终端行为不变。壳的 `src/process.mjs` 新增 `embeddedScriptExec`：以应用二进制为 Node 运行该脚本，前面不加 dsh 入口，只放行 profile 目录内路径归一的普通文件；`main.mjs` 按安装器同源的 `$DSH_HOME` 规则推导 profile 目录并传入。验证：安装器与壳的用例含正反向（放行、越界、链接、非函数拒绝、缺省不变）与契约级用例（真实安装器经壳执行器实际运行替身 CLI，断言收到的命令行首项就是脚本路径、密钥按字节到 stdin）；本机 mac 端到端（PATH 上无 node、npm、pnpm，IAM 以本地服务代替内网）：首启完成插件安装、核验、密钥入库（隔离凭据库出现 `credentials.sqlite`，明文删除）并进入工作区，顺带证实 Electron 44.7.0 内嵌 Node 下 `node:sqlite` 可写（P0 #7 的一侧证据）。未验证：Windows 与 Linux。

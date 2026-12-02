@@ -10,7 +10,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 现有 `release-delivery` 脚本负责预览、配置注入、校验和组装员工 zip。下文的本机步骤用于两段式私版制作（已核验的公版制品加本机 `.env`）及排查，是统一构建的回退路径。
 
-公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
+公开源码仓库的 `release-bundle` 工作流执行统一构建：推 `v*` tag 或在该 tag 上手动触发后，经 `release-bundle` 环境审批，从源码构建企业插件、注入配置、组装员工包，并同步构建 macOS arm64 桌面应用包（`.zip`）与 Windows x64 NSIS 安装包（`.exe`），统一挂载到该 tag 的草稿 Release。产物不入库、不公开，工作流不发布 Release。企业底座插件 tgz 另作为独立资产单独挂出（资产名即包内 tgz 文件名，字节取自员工包本身，摘要与草稿说明列出的一致），终端只装插件时不必下载并解包整个员工包；员工包含研发扩展时其中性 tgz 一并挂出。独立发布的单元边界是企业底座 `@heluo/forge-enterprise`：`@heluo/forge-iam` 没有自己的补丁层，单独挂载会绕开企业底座停用的七行官方入口与值级加密凭据。打包人员的准备是把配置清单逐键存为该环境的 Environment Secrets（键名与注入位置见 [CORP-DSH-PLAN-026](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md) §4.0），并设置仓库变量 `HELUO_PUBLIC_LICENSE` 与 `HELUO_WITH_ENGINEERING`。应用内更新由同一环境的四个 `HELUO_DESKTOP_UPDATE_*` Secret 配置（更新源地址、通道、验签公钥、内网 HTTP 开关），地址留空即不启用；这些键只属于统一构建，本机 `.env` 回退路径不读取它们。该工作流已在公开仓 `v*` tag（`v0.1.1` 起至当前 `v*` 发布基线）完成远端草稿创建、Secrets 注入与桌面端产物上传验证；独立插件资产作业已由 `v0.1.23` 远端实测（企业与研发两个 tgz 均挂出，摘要与员工包内副本一致），Windows 与目标终端实际安装、登录与并发验收仍待实机取证。
 
 ## 角色
 
@@ -31,6 +31,7 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 - 输出目录必须在仓库外；缺字段、摘要不符、目录已存在或用户取消时安全失败，不覆盖、不留半成品。
 - 官方 DSH 宿主原样使用：交付包不重签、不公证、不修改官方载荷，只安装企业插件。
 - 企业地址默认只接受 HTTPS。确需内网 HTTP 时，先说明客户端密钥、令牌与个人 Key 的明文传输风险，取得打包人员明确确认后才写 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。
+- 桌面更新源默认也只接受 HTTPS，且与 IAM 的开关相互独立：内网 `http://` 更新源要先说明安装包明文传输且没有来源证明的风险（能改写更新站或同网段流量的人可向全员推送任意安装包），取得明确确认后才写 `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true`（只有字面量 `true` 算开启）；不验签时 `HELUO_DESKTOP_UPDATE_PUBLIC_KEY` 留空。2026-12-02 负责人已裁决企业内网采用 `http://` 且不验签，适用范围仅为企业内网更新源。
 - 运行期挂载只能在宿主「设置 → 插件」确认；工具输出 `mounted=unknown` 是正常的，不得写成挂载证据。
 
 ## 问答协议

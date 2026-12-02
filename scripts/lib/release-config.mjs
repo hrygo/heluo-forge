@@ -32,11 +32,22 @@ export const RELEASE_CONFIG_KEYS = Object.freeze([
   'HELUO_IAM_CLIENT_SECRET',
 ]);
 
-/** Desktop shell update feed keys (not part of the IAM plugin patch layer). */
+/**
+ * Desktop shell update feed keys (not part of the IAM plugin patch layer).
+ *
+ * `HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP` is the packager's explicit decision
+ * that the intranet update feed may be plain `http://`. It is a separate switch
+ * from `HELUO_IAM_ALLOW_INSECURE_HTTP`: the installers travel on a different
+ * chain than IAM credentials, so accepting one in the clear does not accept the
+ * other. The switch never reaches the patch layer; it is recorded in the
+ * packaged `desktop-update.json` as `allowInsecureHttp: true`, which is what
+ * the shell reads at run time.
+ */
 export const DESKTOP_UPDATE_CONFIG_KEYS = Object.freeze([
   'HELUO_DESKTOP_UPDATE_URL',
   'HELUO_DESKTOP_UPDATE_CHANNEL',
   'HELUO_DESKTOP_UPDATE_PUBLIC_KEY',
+  'HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP',
 ]);
 
 /** The runner token: the only secret the workflow may map that is not configuration. */
@@ -55,6 +66,9 @@ const CHANNEL_RE = /^[a-z0-9][a-z0-9-]*$/u;
 /**
  * Extract validated desktop update configuration from environment variables.
  * Returns null when `HELUO_DESKTOP_UPDATE_URL` is unset or empty.
+ *
+ * The feed is `https://` unless the packager has explicitly accepted an intranet
+ * `http://` feed. Only the literal `true` counts as that acceptance.
  */
 export function desktopUpdateConfigFromEnv(env = {}) {
   const rawUrl = env.HELUO_DESKTOP_UPDATE_URL;
@@ -67,8 +81,14 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     error.code = 'CONFIG_INVALID';
     throw error;
   }
-  if (parsed.protocol !== 'https:') {
-    const error = new Error('HELUO_DESKTOP_UPDATE_URL must use https://');
+  const allowInsecureHttp = env.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP === 'true';
+  const schemeAllowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && allowInsecureHttp);
+  if (!schemeAllowed) {
+    const error = new Error(
+      allowInsecureHttp
+        ? 'HELUO_DESKTOP_UPDATE_URL must use https:// or http://'
+        : 'HELUO_DESKTOP_UPDATE_URL must use https://, or http:// with HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP=true',
+    );
     error.code = 'CONFIG_INVALID';
     throw error;
   }
@@ -96,6 +116,9 @@ export function desktopUpdateConfigFromEnv(env = {}) {
     feedUrl: parsed.href.replace(/\/+$/u, ''),
     channel,
     ...(publicKey === undefined ? {} : { publicKey }),
+    // Only an `http://` feed carries the switch: the shell accepts it in the clear
+    // because the packaged configuration says so, never by its own judgement.
+    ...(parsed.protocol === 'http:' ? { allowInsecureHttp: true } : {}),
   };
 }
 

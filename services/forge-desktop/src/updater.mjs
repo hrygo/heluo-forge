@@ -21,6 +21,11 @@ function updaterError(code, message) {
 
 /**
  * Validate and normalize an intranet update feed configuration.
+ *
+ * A feed is `https://` unless plain `http://` has been explicitly accepted. The
+ * acceptance can come from the caller or from the packaged configuration itself
+ * (`allowInsecureHttp: true`, written by the build once the packager has opted
+ * in); only the boolean `true` counts, and it only ever admits `http:`.
  */
 export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   if (raw === null || typeof raw !== 'object') {
@@ -38,7 +43,8 @@ export function validateUpdateConfig(raw, { allowInsecureHttp = false } = {}) {
   } catch {
     throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must be an absolute URL');
   }
-  if (parsed.protocol !== 'https:' && !(allowInsecureHttp && parsed.protocol === 'http:')) {
+  const insecureAccepted = allowInsecureHttp === true || raw.allowInsecureHttp === true;
+  if (parsed.protocol !== 'https:' && !(insecureAccepted && parsed.protocol === 'http:')) {
     throw updaterError('UPDATE_CONFIG_INVALID', 'feedUrl must use https://');
   }
   if (parsed.username !== '' || parsed.password !== '') {

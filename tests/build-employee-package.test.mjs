@@ -22,11 +22,12 @@ import {
 } from '../scripts/build-employee-package.mjs';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { buildConfig, IAM_ENV_MAP, parseEnvConfig, PrivateBundleError, SECRET_ENV_KEYS } from '../scripts/lib/private-bundle.mjs';
-import { desktopUpdateConfigFromEnv, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
+import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from '../scripts/lib/release-config.mjs';
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
 import { fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const TAG = 'v1.2.3';
 const ENTRY = '@heluo/forge-enterprise';
@@ -512,4 +513,61 @@ test('desktop update configuration validates URL scheme, channel and strips trai
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: ['https://', 'corp-user', '@update.corp.example/feed'].join('') }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed?x=1' }), (e) => e.code === 'CONFIG_INVALID');
   assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_CHANNEL: '../bad' }), (e) => e.code === 'CONFIG_INVALID');
+});
+
+test('内网 http 更新源要有桌面更新自己的显式开关，并把这一决定写进包内更新配置', () => {
+  const intranet = { HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed/' };
+  // 默认拒绝；IAM 的内网 HTTP 开关不适用于更新源（安装包与 IAM 凭据是两条链路，分别确认）。
+  assert.throws(() => desktopUpdateConfigFromEnv({ ...intranet, HELUO_IAM_ALLOW_INSECURE_HTTP: 'true' }), (e) => e.code === 'CONFIG_INVALID');
+  // 只有字面量 true 才算开启：其余写法一律拒绝，不猜含义。
+  for (const value of ['false', '1', 'yes', 'TRUE', '']) {
+    assert.throws(
+      () => desktopUpdateConfigFromEnv({ ...intranet, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: value }),
+      (e) => e.code === 'CONFIG_INVALID',
+      `switch=${JSON.stringify(value)}`,
+    );
+  }
+  assert.deepEqual(desktopUpdateConfigFromEnv({ ...intranet, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }), {
+    schema: 'heluo-desktop-update/1',
+    feedUrl: 'http://update.corp.example/feed',
+    channel: 'stable',
+    allowInsecureHttp: true,
+  });
+  // https 源不受开关影响：开关不写进配置，也不会把 https 降级。
+  assert.deepEqual(desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed', HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }), {
+    schema: 'heluo-desktop-update/1',
+    feedUrl: 'https://update.corp.example/feed',
+    channel: 'stable',
+  });
+  // 开关只放行 http，不放行其他协议。
+  assert.throws(
+    () => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'ftp://update.corp.example/feed', HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true' }),
+    (e) => e.code === 'CONFIG_INVALID',
+  );
+  // 键在统一构建配置清单内：工作流才能以 Secret 映射它。
+  assert.equal(isReleaseSecret('HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP'), true);
+  // 工作流的五个员工包构建步骤（员工包本身与四个桌面 lane 的内嵌重建）都映射了它，否则内嵌的更新配置会缺这一项。
+  const workflow = readFileSync(join(TOOL_ROOT, '.github', 'workflows', 'release-bundle.yml'), 'utf8');
+  const mapped = workflow.match(/^\s+HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: \$\{\{ secrets\.HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP \}\}$/gmu) ?? [];
+  assert.equal(mapped.length, 5, 'each lane that builds the employee package maps the switch');
+  assert.equal(workflow.match(/^(\s+)HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP:/mu)[1], '          ', 'mapped as an environment entry of the build step');
+});
+
+test('构建写出的更新配置能被壳原样读回：内网 http 源经开关放行，https 源照旧，没有开关时两侧都拒绝', async (t) => {
+  const dir = temp(t, 'forge-desktop-update-config-');
+  const cases = [
+    [
+      { HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed', HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: 'true', HELUO_DESKTOP_UPDATE_CHANNEL: 'canary' },
+      { schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/feed', channel: 'canary' },
+    ],
+    [{ HELUO_DESKTOP_UPDATE_URL: 'https://update.corp.example/feed' }, { schema: 'heluo-desktop-update/1', feedUrl: 'https://update.corp.example/feed', channel: 'stable' }],
+  ];
+  for (const [env, expected] of cases) {
+    writeFileSync(join(dir, 'desktop-update.json'), JSON.stringify(desktopUpdateConfigFromEnv(env)));
+    assert.deepEqual(await readUpdateConfig(dir), expected, JSON.stringify(env));
+  }
+  // 同一个内网地址没有开关：构建拒绝在先；即便这样一份配置落到包里，壳也拒绝，不会一侧放行一侧拒绝。
+  assert.throws(() => desktopUpdateConfigFromEnv({ HELUO_DESKTOP_UPDATE_URL: 'http://update.corp.example/feed' }), (e) => e.code === 'CONFIG_INVALID');
+  writeFileSync(join(dir, 'desktop-update.json'), JSON.stringify({ schema: 'heluo-desktop-update/1', feedUrl: 'http://update.corp.example/feed' }));
+  await assert.rejects(() => readUpdateConfig(dir), (e) => e.code === 'UPDATE_CONFIG_INVALID');
 });
