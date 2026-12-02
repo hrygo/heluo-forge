@@ -322,6 +322,21 @@ function planEnterpriseSkillRegistrations(selection, namePrefix = 'enterprise') 
 }
 
 /**
+ * 发现面与正文面共用的 whenToUse 文案：可见性由 `policy` 决定，文案必须跟着策略走，
+ * 否则 `list()` 里写「由用户显式触发」、候选上却是 `modelInvocable: true`，自相矛盾。
+ *
+ * @param {string[]} systems 条款适用系统名
+ * @param {{modelInvocable: boolean, userInvocable: boolean}} policy
+ * @returns {string}
+ */
+function whenToUseFor(systems, policy) {
+  const scope = systems.length > 0 ? systems.join('、') : '企业规范';
+  return policy.modelInvocable
+    ? `当任务涉及 ${scope}、或指令显式点名本技能时按需加载；交接执行前需用户确认`
+    : `当任务涉及 ${scope} 时按需加载；由用户显式触发`;
+}
+
+/**
  * Register the selected clauses as readonly, user-invocable enterprise skills.
  * Registration performs no writes and never claims compliance.
  *
@@ -343,7 +358,7 @@ export function registerEnterpriseSkills(ctx, { selection, namePrefix = 'enterpr
     const dispose = skills.register({
       name,
       description: clause.summary.length > 0 ? clause.summary : clause.title,
-      whenToUse: `当任务涉及 ${clause.appliesTo.map((target) => target.system).join('、') || '企业规范'} 时按需加载；由用户显式触发`,
+      whenToUse: whenToUseFor(clause.appliesTo.map((target) => target.system), policy),
       content: clause.body,
       // rc.5 的 `register()` 自己不补 `source`，而随后的 `get()` 校验它必须是字符串；
       // 直接注册读到的来源就是 `custom`（既有契约测试钉住这个值，不借这次改动改语义）。
@@ -398,7 +413,7 @@ export function registerEnterpriseSkillsViaProvider(ctx, { selection, namePrefix
   const candidateFor = ({ clause, name }) => ({
     name,
     description: clause.summary.length > 0 ? clause.summary : clause.title,
-    whenToUse: `当任务涉及 ${clause.appliesTo.map((target) => target.system).join('、') || '企业规范'} 时按需加载；由用户显式触发`,
+    whenToUse: whenToUseFor(clause.appliesTo.map((target) => target.system), policy),
     provider: providerName,
     // 宿主 `validateCandidate` 的硬要求：source 非空字符串、rank 有限数、provider 与注册名一致。
     // 这份 Skill 随包分发，用 `bundled` + 宿主 `BUNDLED_SKILL_RANK`（600）；rank 写 0 会
