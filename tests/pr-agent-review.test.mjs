@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { approvalReasonLabel } from '../scripts/pr-agent-approval-labels.mjs';
 import { approvalJobName } from '../scripts/pr-agent-approval.mjs';
-import { reviewJobName } from '../scripts/pr-agent-review-context.mjs';
+import { reviewFindingLimit, reviewJobName } from '../scripts/pr-agent-review-context.mjs';
 
 const runFile = promisify(execFile);
 const workflow = await readFile(new URL('../.github/workflows/pr-agent.yml', import.meta.url), 'utf8');
@@ -2585,11 +2585,14 @@ test('a first full review can publish seven distinct blockers in one batch and s
 
 test('the review budget spends P0/P1 first and keeps P2 bounded', async () => {
   const config = await readFile(new URL('../.pr_agent.toml', import.meta.url), 'utf8');
-  assert.match(config, /^num_max_findings = 10$/mu);
+  const workflowSource = await readFile(new URL('../scripts/pr-agent-workflow.mjs', import.meta.url), 'utf8');
+  const p2Threshold = Number(/^const manualReviewP2Count = (\d+);$/mu.exec(workflowSource)?.[1]);
+  assert.ok(Number.isInteger(p2Threshold) && p2Threshold > 0, 'the P2 threshold is defined');
+  assert.match(config, new RegExp(`^num_max_findings = ${reviewFindingLimit}$`, 'mu'));
   assert.match(config, /P0\/P1 不设条数预算/u);
-  assert.match(config, /P2 每轮最多 4 条/u);
+  assert.match(config, new RegExp(`P2 每轮最多 ${p2Threshold} 条`));
   assert.match(config, /首次审查逐文件核对变更范围/u);
-  assert.match(config, /硬上限 10 条/u);
+  assert.match(config, new RegExp(`硬上限 ${reviewFindingLimit} 条`));
   assert.match(config, /核对修复是否覆盖全部触发路径/u);
 });
 
