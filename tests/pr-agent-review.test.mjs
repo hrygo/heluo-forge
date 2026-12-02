@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { approvalReasonLabel } from '../scripts/pr-agent-approval-labels.mjs';
 
 const runFile = promisify(execFile);
 const workflow = await readFile(new URL('../.github/workflows/pr-agent.yml', import.meta.url), 'utf8');
@@ -1510,6 +1511,17 @@ function recordAutomaticRun(state, { number = 42, sha = head, runId = 12, ranRev
       conclusion: ranReview ? 'success' : 'skipped' }],
   }];
 }
+
+test('every approval reason code has a readable label', async () => {
+  const source = await readFile(new URL('../scripts/pr-agent-workflow.mjs', import.meta.url), 'utf8');
+  const codes = [...new Set([...source.matchAll(/reasons\.add\('([a-z0-9_]+)'/gu)].map((match) => match[1]))];
+  assert.ok(codes.length >= 25, `found ${codes.length} reason codes`);
+  for (const code of codes) assert.notEqual(approvalReasonLabel(code), code, code);
+  assert.equal(approvalReasonLabel('coverage_unverified:file_rows'), '覆盖证明未通过（变更行与证明不符）');
+  assert.equal(approvalReasonLabel('coverage_unverified:multi_chunk_pr'), '覆盖证明未通过（分块评审无法逐块核对）');
+  assert.equal(approvalReasonLabel('sensitive_path_guard:lockfile'), '触及敏感路径（锁文件）');
+  assert.equal(approvalReasonLabel('unmapped_reason'), 'unmapped_reason');
+});
 
 test('the workflow name and both check names say what the job does', () => {
   assert.match(workflow, /^name: 洛神 \(PR-Agent\)$/mu);
