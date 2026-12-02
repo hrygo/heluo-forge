@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   buildEmployeePackage,
@@ -537,6 +537,17 @@ test('an opted-in employee build embeds the independently approved Discovery bin
   const { file } = result.packages[0];
   const bytes = readFileSync(join(output, file));
   assert.deepEqual(employeeZipFiles(result).get(file), bytes);
+  const { runInit } = await import(pathToFileURL(join(output, 'installer', 'init-enterprise-plugin.mjs')).href);
+  const ordinaryHome = join(root, 'ordinary-home');
+  const outcome = await runInit({
+    argv: ['--release', join(output, 'enterprise-plugin'), '--profile', 'web', '--install-host', '--json'],
+    env: { PATH: '', DSH_HOME: ordinaryHome, PNPM_CONFIG_STORE_DIR: join(root, 'shared-store') },
+    home: ordinaryHome,
+    exec: () => assert.fail('the ZIP initializer invoked the host for a protected TGZ'),
+  });
+  assert.equal(outcome.result.error.code, 'PROTECTED_INSTALL_REQUIRED');
+  assert.equal(existsSync(ordinaryHome), false);
+  assert.equal(existsSync(join(root, 'shared-store')), false);
   const entries = readBundleEntries(bytes, { withContent: true });
   const patch = entries.find(entry => entry.path === 'cordis.patch.yml').content.toString('utf8');
   const canonicalToken = new URL(DISCOVERY_TOKEN).href;

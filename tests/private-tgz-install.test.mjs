@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, linkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, linkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DEFAULT_HOST_VERSION, runPrivateEnterpriseTgz } from '../scripts/install-private-enterprise-tgz.mjs';
@@ -34,6 +35,27 @@ test('a shared hard link or publicly readable TGZ stops before invoking DSH', { 
   chmodSync(accessible, 0o644);
   assert.throws(() => runPrivateEnterpriseTgz(['install', home, accessible], options), /0600/u);
   assert.equal(existsSync(join(home, 'dsh')), false);
+});
+
+test('a different resolved installation root stops before invoking DSH', { skip }, (t) => {
+  const supplied = temp(t, 'forge-tgz-guard-');
+  const resolved = realpathSync(temp(t, 'forge-tgz-resolved-'));
+  chmodSync(resolved, 0o755);
+  const archive = join(resolved, 'example.tgz');
+  writeFileSync(archive, 'fixture', { mode: 0o600 });
+  const original = fs.realpathSync;
+  const mocked = t.mock.method(fs, 'realpathSync', (path, ...args) => path === supplied ? resolved : original(path, ...args));
+  syncBuiltinESMExports();
+  try {
+    const options = { run: () => assert.fail('DSH was called for a different installation root') };
+    assert.throws(() => runPrivateEnterpriseTgz(['install', supplied, archive], options), /0700/u);
+    chmodSync(resolved, 0o700);
+    assert.throws(() => runPrivateEnterpriseTgz(['install', supplied, archive], options), /同一目录/u);
+    assert.equal(existsSync(join(resolved, 'dsh')), false);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('guarded install and Web startup select the same private home and package-manager paths', { skip }, (t) => {

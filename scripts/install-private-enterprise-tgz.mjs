@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 // The locked CLI uses these paths for both installation and pnpm recovery.
 export const DEFAULT_HOST_VERSION = '0.2.2-rc.5';
 
+const sameFile = (left, right) => left.dev === right.dev && left.ino === right.ino;
+
 function macAclAllows(path, permissions) {
   if (process.platform !== 'darwin') return false;
   const listing = execFileSync('/bin/ls', ['-lde', path], { encoding: 'utf8', env: { LC_ALL: 'C' } });
@@ -16,20 +18,26 @@ function macAclAllows(path, permissions) {
 
 function confinedHome(input, uid) {
   const path = resolve(input);
-  const info = lstatSync(path);
-  if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o777) !== 0o700) {
-    throw new Error('含密钥安装需要当前用户独占的 0700 目录。');
-  }
+  const supplied = lstatSync(path);
   const home = realpathSync(path);
+  const ancestors = [];
   for (let ancestor = dirname(home); ; ancestor = dirname(ancestor)) {
+    ancestors.push(ancestor);
+    if (ancestor === dirname(ancestor)) break;
+  }
+  for (const ancestor of ancestors.reverse()) {
     const parent = lstatSync(ancestor);
     const stickySystemDirectory = parent.uid === 0 && (parent.mode & 0o1000) !== 0;
     const writable = (parent.mode & 0o022) !== 0 && !stickySystemDirectory;
     const aclWrites = macAclAllows(ancestor, /\b(add_file|add_subdirectory|delete|delete_child|write|append|writesecurity|chown)\b/u);
-    if ((parent.uid !== 0 && parent.uid !== uid) || writable || aclWrites) {
+    if (!parent.isDirectory() || (parent.uid !== 0 && parent.uid !== uid) || writable || aclWrites) {
       throw new Error('含密钥安装目录的上级目录可被其他账户替换。');
     }
-    if (ancestor === dirname(ancestor)) break;
+  }
+  const actual = lstatSync(home);
+  if (!supplied.isDirectory() || !actual.isDirectory() || !sameFile(supplied, actual)
+    || actual.uid !== uid || (actual.mode & 0o777) !== 0o700) {
+    throw new Error('含密钥安装需要当前用户独占的 0700 目录，且解析前后须指向同一目录。');
   }
   // macOS extended ACLs can grant access beyond the POSIX mode.
   if (macAclAllows(home, /./u)) throw new Error('含密钥安装目录存在额外的 ACL 授权。');
@@ -61,10 +69,12 @@ export function runPrivateEnterpriseTgz([action, root, archive, ...extra], { env
   const home = confinedHome(root, uid);
   let tgz;
   if (action === 'install') {
-    const source = lstatSync(archive);
+    const supplied = lstatSync(archive);
     tgz = realpathSync(archive);
-    if (!source.isFile() || source.uid !== uid || dirname(tgz) !== home || !tgz.endsWith('.tgz')) {
-      throw new Error('TGZ 须为受限目录中由当前用户持有的普通文件。');
+    const source = lstatSync(tgz);
+    if (!supplied.isFile() || !source.isFile() || !sameFile(supplied, source)
+      || source.uid !== uid || dirname(tgz) !== home || !tgz.endsWith('.tgz')) {
+      throw new Error('TGZ 须为受限目录中由当前用户持有的同一普通文件。');
     }
     if (source.nlink !== 1) throw new Error('TGZ 须为独立文件，请将硬链接替换为独立副本。');
     if ((source.mode & 0o777) !== 0o600 || macAclAllows(tgz, /./u)) {
