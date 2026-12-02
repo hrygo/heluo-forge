@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-032 |
 | 文档名称 | 河洛 · Heluo Forge 品牌影响力、产品格调与用户接受度升级实施方案 |
-| 版本 | V0.3.0 |
+| 版本 | V0.3.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -18,7 +18,7 @@
 
 > 编制依据：2026-12-01 核验仓库现状（[根 README](../../README.md)、[产品手册](../product-manual.md)、[品牌与外观详细设计](../design/plugins/forge-brand.md)、[品牌全景页](../assets/branding/cyber-long/index.html)、[品牌生图规范](../assets/branding/prompts.md)、[品牌资产清单](../assets/branding/cyber-long/manifest.json)，以及 `packages/forge-brand/`、`packages/forge-iam/`、`services/forge-desktop/`、`scripts/release-delivery.mjs` 源码）与 2025–2026 年企业 AI 研发平台及智能个人助理最佳实践调研；并记录负责人于 2026-12-01 确认采用四项推荐品牌决策（UI 与日常主称谓「河洛」、正式抬头「河洛 · Heluo Forge」并取消客户端「企业版」后缀；视觉主调「精密藏蓝 + 瓷白/深石板双模式」；Slogan 方案 A；按 P0→P1→P2 分波次落地）。2026-12-02 负责人确认员工入口统一称「小原」，执行范围与验收见[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)。**未验项**：所有真机浅/深双模式渲染、企业内网 IAM 回调实测、银河麒麟 Web 应用窗口实机体验与 800 人试点口碑指标均待对应门禁实测，本方案落盘不构成生产就绪声明。
 >
-> 关联文档：[需求与场景基线](../requirements/requirements-baseline.md)、[总体架构设计](../architecture/platform-architecture.md)、[逐模块设计索引](../design/README.md)、[推广实施方案](rollout-plan.md)、[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)。
+> 关联文档：[产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[需求与场景基线](../requirements/requirements-baseline.md)、[总体架构设计](../architecture/platform-architecture.md)、[逐模块设计索引](../design/README.md)、[推广实施方案](rollout-plan.md)、[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)。
 
 ---
 
@@ -81,32 +81,23 @@
 
 ---
 
-## 3. 品牌顶层规范（实施真源）
+<a id="3-品牌顶层规范实施真源"></a>
+
+## 3. 品牌实施依据
+
+现行跨入口规则由 [ARCH-007](../architecture/product-brand-and-employee-experience.md) 维护，本方案跟踪工作项、历史基线和验收。
 
 ### 3.1 命名与定位矩阵
 
-| 触点场景 | 标准中文/英文表达 | 规范说明 |
-|---|---|---|
-| **员工入口与界面** | `小原` | 用于侧栏、窗口、托盘、启动与恢复页面、浏览器标题与安装名、登录回执和应用内向导。企业 IM 入口随实际联调启用 |
-| **首次欢迎** | `你好，我是小原，你的 AI 助手。` | 应用内 IAM 向导展示 |
-| **立项、架构和工程交付** | `河洛 · Heluo Forge` | 工程项目名保持固定写法 |
-| **核心副定位** | `智能个人助理 × 企业级智能研发`（短句：`你的企业智能工作台`） | 研发与日常一体融通，对外沟通以“员工工作台”为主语 |
-| **品牌 Slogan** | `河出龙图，智启新工` / `一个懂你、守界、陪你长期沉淀的企业智能工作台` | 用于 README Hero、产品手册扉页、宣介一页纸与设计语言手册 |
-| **应用内部标识符与包命名空间** | `heluo-forge` / `@heluo/forge-*` / `heluo-desktop` | 工程标识、npm 作用域与 profile 名保持不变，避免破坏已有存储路径 |
-| **员工安装指引与系统入口** | `小原` | 称谓覆盖安装说明、Windows 快捷方式和安装列表、macOS 应用展示名及 Linux 桌面入口。NSIS 原生向导页眉使用 `productName`。兼容性按启动 UX 实施方案 §1.1 验收 |
+现行命名矩阵、产品定位、品牌标语与展示场景见[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)。「小原」入口的实施与取证见[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)。
 
 ### 3.2 品牌文化母题与《河洛产品语气与文案规范》
 
-- **文化母题阐释（用于宣介与设计语言手册，点到为止、不玄虚）**：「河出图，洛出书」象征秩序、结构与知识传承；「河洛苍螭」象征蓄势而出、收放自如的精密智能体。两者合一，代表河洛既拥有面向未知任务的推演与执行张力，又严守企业秩序、权限分寸与人机边界。
-- **四项产品语气原则（Voice & Tone）**：
-  1. **克制自信**：不用空洞形容词（如“颠覆、最强、全自动赋能”），用精准动词与可验证事实说话。
-  2. **以“你”为主语**：站在使用者的工作桌面视角表达，需要确认时，说明“小原将执行什么、影响哪些内容”。
-  3. **透明有界**：明确说明“读什么、不存什么、由谁拍板、依据从哪来”，让边界感带来心理安全感。
-  4. **报错即指引**：不向普通用户抛裸错误码或底层架构术语；先给一句人话结论和下一步动作，技术错误码与日志路径折叠或置底呈现。
+品牌文化母题、产品语气和文案规则见[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)。
 
 **2026-12-01 高频触点文案基线**
 
-表中「河洛」是 Wave 0 和 Wave 1 当时的员工显示名。当前员工触点按[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)统一为「小原」。Web 的 `brand.productName` 与 `brand.footerText` 分别为「小原」与「小原 · 企业专属安全工作空间」。
+表中「河洛」是 Wave 0 和 Wave 1 当时的员工显示名。现行员工称谓见[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)，Web 配置默认值见[品牌与外观详细设计](../design/plugins/forge-brand.md#5-接口与配置)。
 
 | 触点位置 | 现状原文 | 升级后标准文案 |
 |---|---|---|
@@ -122,21 +113,9 @@
 
 ### 3.3 视觉与色彩令牌规范（精密藏蓝双模式）
 
-公开员工入口沿用现有苍螭主标。小原静态头像和欢迎动效限企业私版制品，纳入制品前须取得分发授权。
+现行双模式色板、视觉令牌、公开苍螭主标及私版素材边界见[产品品牌与员工体验规范 §3](../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。随包令牌校验与资源映射见[品牌与外观详细设计](../design/plugins/forge-brand.md#5-接口与配置)。以下清单记录本方案的资产制作与归档工作。
 
-项目视觉采用**双模式精密色板**，保证在浅色（瓷白纸张感）与暗色（深石板沉静感）下同时具备高级感与 WCAG 对比度合规（品牌交互主色在 `#FFFFFF` 与 `#090E1A` 双底均保持 $\ge 3:1$ 非文本对比度）：
-
-| 语义角色 | 浅色模式（Light） | 暗色模式（Dark） | 使用约束 |
-|---|---|---|---|
-| **画布背景 Base** | `#F4F8FC` / `#F8FAFC` | `#090E1A` | 禁止使用纯黑 `#000000` 或刺眼纯白大背景叠加荧光 |
-| **卡片层 Surface** | `#FFFFFF`（描边 `#D7E3F0`） | `#111827`（描边 `rgba(148,163,184,0.18)`） | 克制微投影，不用大范围外发光 |
-| **品牌锚定深蓝 Navy** | `#003584` | `#1D4ED8` | 用于浅底主标题、徽章锚点、主标深部渐变 |
-| **交互主色 Accent** | `#2563EB` | `#3B82F6` / `#2563EB` | `@heluo/forge-brand` `accent` 默认保持 `#2563EB`，经双底 $\ge 3:1$ 门槛校验 |
-| **主文本 Primary Ink** | `#0E2A52` | `#F1F5F9` | 确保中文小字号在 Windows/麒麟屏幕清晰锐利 |
-| **次级文本 Muted Ink** | `#48607E` | `#94A3B8` | 用于副标题、说明、页脚与路径信息 |
-| **苍螭微光点缀 Highlight** | `#0099CC`（克制天青） | `#00D2FE` → `#00F5FF` | **仅限**苍螭 SVG 渐变高光与暗底极细状态指示，严禁作为浅底文字色 |
-
-**字标、锁标与图标族谱规范**：
+**字标、锁标与图标族谱工作项**
 
 1. **双模式主字标与锁标**：产出四套核心锁标文件（均包含 SVG 与高分 PNG）：
    - `wordmark-light.svg`（用于浅底：中文「河洛」为 `#0E2A52`，`HELUO FORGE` 为 `#003584`，副标 `#48607E`）
@@ -156,7 +135,7 @@
 
 ## 4. 分波次实施计划与逐文件改动清单（W0 → W3）
 
-W0 与 W1 的工作清单保留 2026-12-01 的命名基线。当前员工显示名、首次欢迎语和两端升级验收以[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)为准。
+W0 与 W1 的工作清单保留 2026-12-01 的命名基线。现行员工入口称谓和欢迎语见[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)。Windows 和 macOS 成品的版本更换验收见[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)。
 
 ### 4.1 Wave 0：设计契约对齐与兼容性前置评估（1–2 天）
 
@@ -247,7 +226,7 @@ W0 与 W1 的工作清单保留 2026-12-01 的命名基线。当前员工显示�
 
 | 风险场景 | 触发条件与潜在影响 | 防护措施与回退方案 |
 |---|---|---|
-| **1. `APP_IDENTITY.displayName` 变更引发系统安装路径/升级断裂** | 改动底层身份或目录可能造成早期预览版与新版并存、旧快捷方式失效 | 员工显示名使用「小原」，沿用底层安装标识符。Windows/macOS 成品须验证覆盖升级、配置保留、启动与卸载。回退显示层时沿用既有安装身份与员工数据 |
+| **1. `APP_IDENTITY.displayName` 变更引发系统安装路径/升级断裂** | 改动底层身份或目录可能造成早期预览版与新版并存、旧快捷方式失效 | 员工显示名使用「小原」，沿用底层安装标识符。Windows/macOS 成品须按平台交付路径验证版本更换、配置保留、启动与卸载。回退显示层时沿用既有安装身份与员工数据 |
 | **2. `forge-brand` 随包 SVG 与 `manifest.json` 校验失败** | `packages/forge-brand/test/package-shape.test.mjs` 强制校验证明包内图标/字标与 `docs/assets/branding/cyber-long/` 源文件逐字节一致且匹配 `manifest.json` 的 SHA-256；若仅改一方未同步另一方，CI 将立即拦截 | 每次更新字标或组件图标，必须在同一变更内同步源资产、随包副本与 `manifest.json`（推荐通过统一脚本重新生成校验和），并运行 `node --test packages/forge-brand/test/*.test.mjs` |
 | **3. 前端 DOM / Favicon 接管引发 React 卸载异常或误伤正文** | `packages/forge-brand/client.js` 若直接移除宿主 React 管理的 DOM 节点，会导致 `NotFoundError` 白屏；若选择器过宽，会误改聊天消息中的 `"DeepSeek Harness"` 或模型名 | 严格复用现有的 `mountReplacement`（隐藏原节点而非删除）与 `EXCLUDED_ANCESTORS` 排除链；新增 Favicon 接管必须通过 `restorers` Map 注册精确回滚函数，确保插件停用/卸载时完整恢复原 Favicon 与 `title` |
 | **4. 桌面壳 `status.html` 与 `forge-iam` 回调页违反 CSP 或离线边界** | 引入外部图片 URL、外部字体 CDN、未授权脚本或 preload 桥接，将破坏现有窗口隔离模型或在内网无外网环境失效 | 两处 HTML 必须保持**零外链、纯内联 SVG + 内联 CSS**；`status.html` 保持无 preload、仅从白名单 query 参数读取纯文本；`forge-iam` 回调页保持 `default-src 'none'` 与既有 `nonce` 策略 |

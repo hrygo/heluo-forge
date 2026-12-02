@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-033 |
 | 文档名称 | 河洛 App 启动用户旅程闭环与启动 UX/UI 深度优化实施方案 |
-| 版本 | V0.2.8 |
+| 版本 | V0.2.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | 平台组（Agent 代拟） |
@@ -14,11 +14,11 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-02 |
-| 门禁 | P1 桌面壳秒开、零白闪与原地自愈 → P2 向导品牌化与默认模型闭环 → P3 快捷唤起与双端真机验收 |
+| 门禁 | P1 桌面壳秒开、零白闪与原地自愈 → P2 向导品牌化与企业模型首选项 → P3 Windows/macOS 桌面壳和企业环境取证 |
 
 > 编制依据：2026-12-01 核验仓库现状并经 2026-12-02 对抗式设计及源码对照审查复核（`services/forge-desktop/src/{main,shell,window-chrome,diagnostic,first-run,lifecycle}.mjs`、`services/forge-desktop/resources/status.html`、`packages/forge-iam/client.js`、`packages/forge-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-brand/client.js` 及对应测试套件）与 2025–2026 年桌面端 AI 应用启动与首次启用最佳实践调研。**未验项**：Electron 实机冷/热启动耗时、浅/深双模式渲染零白闪、企业内网 OAuth + 强制更新联调与 10 人内测 TTFV 均待对应门禁在真机环境取证，本方案落盘不构成生产就绪声明。
 >
-> 关联文档：[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)（CORP-DSH-PLAN-026）、[IAM 快速启动与迭代实施方案](2026-11-23-iam-fast-launch-and-iteration.md)（CORP-DSH-PLAN-025）、[河洛品牌影响力与用户接受度升级方案](2026-12-01-brand-influence-and-adoption-upgrade.md)（CORP-DSH-PLAN-032）、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业身份与网关详细设计](../design/plugins/forge-iam.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
+> 关联文档：[产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)（CORP-DSH-PLAN-026）、[IAM 快速启动与迭代实施方案](2026-11-23-iam-fast-launch-and-iteration.md)（CORP-DSH-PLAN-025）、[河洛品牌影响力与用户接受度升级方案](2026-12-01-brand-influence-and-adoption-upgrade.md)（CORP-DSH-PLAN-032）、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业身份与网关详细设计](../design/plugins/forge-iam.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
 
 ---
 
@@ -28,21 +28,23 @@
 
 1. **桌面壳秒现与零白闪启动（Phase 1）**：取消启动前对 `environmentForChildren()`（最长 15s 超时）的同步阻塞，改为**先开窗渲染带主题底色的启动壳页面、再并行准备子进程环境与企业初始化**；日常非首次启动改为展示轻量无步进启动态（`state=starting`），并在 `windowChrome()` 中按系统浅/深主题注入窗口与视图 `backgroundColor`，消除黑盒干等与暗色模式白闪。
 2. **零额外 preload 的受限原地自愈通道（Phase 1）**：严守 [desktop-shell.md](../design/services/desktop-shell.md) 与 `services/forge-desktop/test/diagnostic.test.mjs` 的无 Node / 无 `preload` / 无外链隔离边界；仅在 `context.onStatusPage === true` 时，通过 `WebContentsView` 的 `did-navigate-in-page` 事件识别经 `pathToFileURL(resolve(options.statusPage))` 校验的同页本地 hash 信号（`#heluo-retry` 与 `#heluo-apply-update`，触发后立即通过 `history.replaceState` 归位防止重复点击失效），在界面内直接完成重试初始化、重新拉起本机工作台或触发/安装待处理强制更新；诊断信息由纯前端 `navigator.clipboard.writeText(...)`（带 `try/catch` 兜底提示）一键复制。
-3. **默认企业模型选择在欢迎向导 Step 3 原地闭环（Phase 2）**：向下兼容扩展 `PUT /api/forge-iam/models` 契约以接受可选 `defaultModelId`，使小原欢迎向导第 3 步能够直接高亮已自动选中的默认模型并允许员工一键切换，同时提供「半完成态自动续接 + 顶部轻条『继续配置』召回 + 零空态首日示范卡片」，避免“走完向导还要自己去设置页摸索”。
+3. **企业模型首选项在欢迎向导第 3 步完成设置（Phase 2）**。小原欢迎向导显示并允许切换当前账号的企业模型首选项。接口 `PUT /api/forge-iam/models` 向下兼容地接受可选 `defaultModelId`。向导支持按当前配置状态续接、从「继续配置」入口唤回，以及复制首日任务提示词。发起新对话时，用户在 DSH 宿主选择模型。
 4. **工程底线不可突破**：不修改、不 fork DeepSeek Harness（DSH）宿主本体；不向工作台内容页暴露任何 Electron IPC 或文件读写特权；不简化或绕过现有 `enforce` 安全护栏、`stale()` 并发守卫与显式错误码契约。
+
+一期桌面壳面向 Windows 与 Apple Silicon macOS。银河麒麟一期使用本机 Web，麒麟 Electron 安装包属于条件演进。浏览器独立窗口和启动器另按品牌试点清单取证。[需求基线 §2.1](../requirements/requirements-baseline.md#21-一期范围) · [麒麟实机核验单](../assets/pilot/kylin-web-app-polish-checklist.md)
 
 ---
 
 ### 1.1 小原员工入口统一实施方案
 
-员工侧统一使用「**小原**」，包括安装指引、桌面窗口、托盘、启动与恢复页面、Web 标题与安装清单、登录回执和应用内向导。首次欢迎语为「你好，我是小原，你的 AI 助手。」。「河洛 · Heluo Forge」用于立项、架构和工程交付文档。2026-12-02 负责人要求在 [PR #588](https://github.com/hrygo/heluo-forge/pull/588) 内形成方案并实施，范围为入口名称与首次使用体验。
+跨入口称谓与欢迎语按[产品品牌与员工体验规范 §2](../architecture/product-brand-and-employee-experience.md#2-命名与文案)执行，首次启用与交付验收分别见该规范[§4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)和[§5](../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)。2026-12-02 负责人要求在 [PR #588](https://github.com/hrygo/heluo-forge/pull/588) 内形成方案并实施，范围为入口名称与首次使用体验。下表记录实施范围、目标端验证及企业私版工作。
 
 [钉钉悟空使用入口](https://wukong.dingtalk.com/docs/quick-start/entry-points/)与 [Atlassian Rovo 使用指南](https://support.atlassian.com/rovo/docs/use-rovo-as-a-rovo-standard-user/)在独立应用和消息入口沿用助手名。[Apple 命名指南](https://developer.apple.com/videos/play/wwdc2026/290/)建议用实际语句检验称谓，并确保跨入口一致。小原交付稿提供了同名首页、欢迎招手动效和按任务组织的卡片。桌面首胜沿用任务卡片，以简短任务文案引导员工开始，不承诺未接通的会议室、通讯录或请假办理。
 
 | 阶段 | 实施范围 | 判据 |
 |---|---|---|
 | PR #588 · 员工显示名 | `forge-brand` 接管侧栏、网页标题、Web 清单和安装名；`forge-iam` 使用同名欢迎语、首日任务和登录回执；`forge-desktop` 与员工包同步启动、恢复、退出和安装文案 | 从员工包指引、打开程序、登录到首次任务，全程能用「小原」定位；授权与恢复用例持续通过 |
-| PR #588 · 安装兼容 | Windows 快捷方式、安装列表、macOS 应用展示元数据与 Linux 桌面入口使用「小原」；保留 `appId`、`upgradeGuid`、`productName`、`executableName`、制品命名、原有 profile 和数据目录 | 打包配置测试分别断言显示名与升级身份；在 Windows/macOS 成品上验证从现有版本覆盖升级、保留配置、启动与卸载 |
+| PR #588 · 安装兼容 | 更新 Windows 快捷方式与安装列表、macOS 应用展示元数据和条件性 Linux 制品的桌面入口，安装身份和数据位置按系统规范 §5 保留 | 打包配置测试分别断言显示名与升级身份。在 Windows/macOS 成品上按现行平台交付路径验证版本更换、配置保留、启动与卸载。Windows 异版本先卸载再安装，见[成套打包计划 §4.3](2026-11-19-desktop-bundle-packaging.md#43-p2-壳工程核心实现与-windows-x64-打包g2)。原地覆盖升级另取证 |
 | 企业分发 · 形象 | 授权的私版制品提供小原静态头像和欢迎动效；接在应用内首次欢迎位置，默认展示静态标识，首次显示且允许动画时以 24 fps 播放招手段 `frame_000` 至 `frame_075`，结束后显示静态头像。动效文件仅进入获授权的私版制品，交付原始视频留在素材源 | 无素材、加载失败、开启减少动态效果或再次进入时，直接使用静态标识；另验浅色、深色和原始动效来源 |
 | 企业联调 · 消息入口 | 企业 IM 接通后使用同一个「小原」入口，按实际授权呈现可交办的任务及结果 | 员工能分别在电脑和 IM 中无提示找到「小原」并发起已有权限的任务 |
 
@@ -50,15 +52,15 @@
 
 离线验收使用 `pnpm check`、`git diff --check` 与敏感扫描签名验证。实机按 §9.1 跑首次启动、日常启动、出错后重试、账号回调和首轮对话。回退显示层提交即可恢复旧称谓，沿用既有安装身份和员工数据。企业资源、真实 IAM 和跨端入口由对应试点取证。NSIS 原生向导页眉按 electron-builder 的 `productName` 显示。
 
-本地证据（2026-12-02，Node 24.21.0）：浏览器实测了首启、日常启动与错误页的「小原」标题。 macOS 隔离最小包的 Finder 显示名为「小原.app」。Electron 44.7.0 在同一隔离目录下复测，包名及 `userData` 路径前后一致。完整 DMG 与 NSIS 仍按成品门禁验证。两个 DSH `0.2.2-rc.5` 宿主探针在 PR 原始 HEAD 和本变更后均复现同样的 12 项探针失败，各为 18/30，含 1 项阻塞。该宿主探针结果单独保留，员工端变更以模块测试和目标终端取证判定。
+本地证据（2026-12-02，Node 24.21.0）：浏览器实测了首启、日常启动与错误页的「小原」标题。macOS 隔离最小包的 Finder 显示名为「小原.app」。Electron 44.7.0 在同一隔离目录下复测，包名及 `userData` 路径前后一致。完整 DMG 与 NSIS 仍按成品门禁验证。两个 DSH `0.2.2-rc.5` 宿主探针在 PR 原始 HEAD 和本变更后均复现同样的 12 项探针失败，各为 18/30，含 1 项阻塞。该宿主探针结果单独保留，员工端变更以模块测试和目标终端取证判定。
 
 ---
 
 ## 2. 2025–2026 桌面端启动最佳实践调研与对标
 
-按当前会话日期（2026-12-01）核验 Cursor、Raycast、Linear 与企业 AI 桌面助手公开工程规范，高接受度桌面 AI 应用的启动体验遵守五项基准：
+2026-12-01 调研记录将 Cursor、Raycast、Linear 与企业 AI 助手的公开资料对照实施前基线。
 
-| 维度 | 2025–2026 标杆实践 | 河洛当前基线差距 |
+| 维度 | 2025–2026 对标观察 | 2026-12-01 实施前基线 |
 |---|---|---|
 | **1. 首帧响应与防白闪** | 启动窗口预设与 OS 一致的 `backgroundColor` 与 `show: false`；超过 `400ms` 的冷启动立即呈现无边框品牌启动壳 | 先等待 `loginShell` 与内嵌 `dsh` 启动再首次露面；未设置窗口 `backgroundColor` 导致暗底切屏偶发白闪 |
 | **2. 向导合并与 3 步上限** | 环境检查/拉起静默并入启动动画，首次上手向导严格控制在 ≤ 3 步（登录 → 授权启用 → 默认能力确认） | 桌面壳显示 3 步初始化条，进界面后再弹「企业服务初始化向导」3 步弹窗，用户主观感知 6 步 |
@@ -70,7 +72,7 @@
 
 ## 3. 现状代码实测诊断（10 处断点）
 
-基于仓库当前代码实测，河洛桌面端从双击图标到首日对话存在如下完整断点链路：
+本节保留 2026-12-01 的实施前诊断。图中称谓与源码行号对应当时的工作区，当前实施和验证状态见 [§1.1](#11-小原员工入口统一实施方案)。
 
 ```mermaid
 flowchart LR
@@ -109,7 +111,7 @@ flowchart LR
 目标态将桌面启动壳（`forge-desktop`）与应用内接入向导（`forge-iam` Onboarding）统一使用小原产品名称和精密藏蓝双模式主题：
 
 - **桌面启动壳（`status.html`）只负责系统级就绪（自动完成，失败才停留）**：首次显示「正在准备小原」，自动推进 `01 准备本地环境 → 02 装配企业能力 → 03 启动小原`，日常启动直接展示纯净微呼吸启动态（约 `200ms–3s` 无闪切换进工作台）。
-- **应用内欢迎向导（`Onboarding`）负责“个人身份与首胜”**：统一抬头为「**你好，我是小原，你的 AI 助手。**」，3 步完成「① 企业账号登录 → ② 粘贴个人访问凭证（已预置网关自动折叠） → ③ 确认默认企业模型 & 一键开启首日任务」。
+- **应用内欢迎向导（`Onboarding`）负责“个人身份与首胜”**：统一抬头为「**你好，我是小原，你的 AI 助手。**」，3 步完成「① 企业账号登录 → ② 粘贴个人访问凭证（已预置网关自动折叠） → ③ 确认企业模型首选项并获取首日任务示例」。
 
 ```mermaid
 stateDiagram-v2
@@ -130,7 +132,7 @@ stateDiagram-v2
   WelcomeStep1 --> WelcomeStep2: OAuth 回调完成
   WelcomeStep1 --> WelcomeStep3: 已存在有效Key直接跳转
   WelcomeStep2 --> WelcomeStep3: 保存Key并拉取模型目录
-  WelcomeStep3 --> FirstWin: 确认/切换默认模型 + 触发首日示范
+  WelcomeStep3 --> FirstWin: 确认企业模型首选项，返回宿主选择模型并发送任务
   WelcomeStep1 --> BannerRecall: 用户选择跳过
   WelcomeStep2 --> BannerRecall: 用户选择稍后配置
   BannerRecall --> WelcomeStep2: 点击顶部轻条继续配置
@@ -193,7 +195,7 @@ stateDiagram-v2
    - **修复托盘方向文案**：根据 `query.get('platform')` 动态渲染 `.steps` 第一条/第二条文案：
      - `darwin`：「屏幕右上角菜单栏中的小原图标」
      - `win32`：「屏幕右下角系统托盘（若被隐藏请先展开 `^` 箭头）中的小原图标」
-     - 其他桌面（如银河麒麟 / Linux）：「系统托盘中的小原图标」
+     - 其他桌面壳构建目标：「系统托盘中的小原图标」
 3. **统一可恢复非首启启动失败体验（`shell.mjs` `boot()` 与 `retryWorkspaceStart()`）**：
    - 将可恢复运行前阶段错误集合定义为明确常量 `RETRYABLE_WORKSPACE_CODES = new Set(['START_TIMEOUT', 'EXITED_BEFORE_READY', 'PORT_CONFLICT', 'SPAWN_FAILED', 'LAUNCH_URL_INVALID', 'LAUNCH_URL_REJECTED'])`（**显式剔除 `STOPPED` 与 `STOPPING`**，防止主动退出时被误判为可重试错误重新开窗）。
    - `startWorkspace()` 在 `catch (error)` 中严格按如下 **4 步顺序** 收口：
@@ -207,7 +209,7 @@ stateDiagram-v2
 
 ## 6. Phase 2 详细设计：欢迎向导品牌化与默认模型闭环（Issue #584）
 
-> 对应模块：`packages/forge-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-iam/client.js` 及单测。
+> 对应模块：`packages/forge-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-iam/client.js` 及单测。本节原有标题中的「默认模型」指企业模型首选项。新对话模型由员工在 DSH 宿主选择，见 [IAM 详细设计 §7.6.2](../design/plugins/forge-iam.md#762-新会话默认模型只读观察)。
 
 ### 6.1 后端默认模型原子指定扩展（向下兼容）
 
@@ -235,7 +237,7 @@ stateDiagram-v2
    - **遵守 `client-structure.test.mjs`**：由视图适配器读取会话、模型和网关状态，按声明式错误映射展开地址或提示重新录入，向导标记通过既有存储接口读写。
    - 主焦点为「个人访问凭证」密码框（增加「显示/隐藏」切眼按钮）及醒目次级引导链接/按钮「前往企业 AI 网关创建凭证 ↗」。
    - **保留并发护栏**：`saving` 或 `writeState !== 'idle'` 时继续禁用主按钮、禁用「稍后配置」、阻止 `Esc` 关闭，且保存成功后立即清空 `state.keyValue` 与刷新模型目录。
-4. **Step 3（默认模型闭环 + 零空态首胜）**：
+4. **第 3 步（企业模型首选项与首日示例）**：
    - 向导从当前 Host 视图读取企业模型目录和 `modelAccess.defaultModelId`。该字段是当前账号在企业启用集中的首选项。新对话使用的模型由用户在 DSH 宿主中选择，见 ADR-20。
    - 向导先按点击时的登录代次、账号、网关地址和凭据代次为 `defaultModelId` 领票，再提交 `{ defaultModelId, attemptId }`。Host 校验票据并在串行设置事务中合并启用集。未使用向导票据的既有调用方仍可只提交 `{ defaultModelId }`。目录就绪且首选模型仍在目录中、已启用并支持流式时，向导才可完成。Host 明确返回持久化失败时允许重试。回执不明时暂停提交，按本次保存票据核对宿主处理结果。已保存且与当前模型目录一致时可完成，未受理的票据关闭后可重新选择；主动跳过单独记录。
    - 底部提供「**首日任务示例（点击复制）**」：提供 2 条高频示范提示词（「写通知」「整理待办」，提示词自带示例文本），在 `try/catch` 中调用 `navigator.clipboard?.writeText(...)`，成功提示「已复制」，失败/不可用时温和降级提示手动选中复制。
@@ -250,7 +252,7 @@ stateDiagram-v2
      - 若 `deriveSessionUi(view).ready && deriveGatewayUi(view.gatewayCredential, 'unconfigured').unconfigured` → 自动打开 `Onboarding` 并直达 `step: 1`；
      - 若身份就绪且凭据已配置，首选企业模型仍未就绪 → 直接进入第 3 步。
    - **顶部轻条召回**。向导挂载时注册回调，卸载时注销。凭据需要配置、模型需要选择或保存结果待核对时，横幅提供「继续配置」。点击只唤起向导，由向导依据当前会话决定步骤。
-6. **键盘流畅度（防陈旧闭包与中文 IME 保护）**：
+6. **键盘流畅度（防陈旧闭包与中文 IME 保护）**。系统判据见[产品品牌与员工体验规范 §4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)。
    - 向导键盘主操作与当前可见按钮保持相同的动作和禁用条件，使用当前已提交的输入。
    - `Enter` 处理前必须依次过滤：① `event.isComposing || event.keyCode === 229`（防止中文输入法候选确认误触提交）；② 交互控件保留自身键盘操作，凭据输入框支持回车提交；③ `!primaryActionRef.current?.disabled`。
 
@@ -261,7 +263,7 @@ stateDiagram-v2
 1. **零空态首胜引导（已随 Phase 2 Step 3 同步落地）**：
    - 在 `packages/forge-iam/client.js` Step 3 嵌入 2 条首日示范提示词卡片（研发 / 办公），支持一键复制与剪贴板不可用时的温和降级提示，并已在 `client-onboarding-behavior.test.mjs` 完成单测覆盖。
 2. **系统级全局快捷唤起（`Option + Space` / `Alt + Space`）内网冲突评估与门禁结论**：
-   - **评估结论**：**本期不默认注册系统级全局快捷键**。若后续 10 人内测明确提出全局唤起诉求，须满足三项硬前置：① 默认关闭，由用户在「设置」或托盘菜单显式开启；② 支持自定义组合键且注册失败时静默降级、不阻塞启动；③ 提供托盘一键禁用开关。
+   - 本期保持全局快捷唤起关闭。后续是否实现取决于 10 人内测反馈。启用、配置和冲突处理遵循[产品品牌与员工体验规范 §4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)，下表保留候选键评估。
 
 | 平台 | 候选热键 | 企业内网高发冲突对象 | 冲突风险 | 评估结论 |
 |---|---|---|---|---|
@@ -269,15 +271,19 @@ stateDiagram-v2
 | **macOS** | `Option + Space` | 搜狗/微信/系统中文输入法切换、Raycast / Alfred / uTools、IDE 快捷命令 | **中高**（与中文输入法及效率工具高频冲突） | 不默认抢占，仅作可选自定义项 |
 | **银河麒麟（Linux）** | `Alt + Space` / `Super + Space` | UKUI 窗口菜单、Fcitx / IBus 输入法切换 | **高**（桌面环境原生占用） | **禁用**，不可作为默认值 |
 
-3. **双端真机启动取证与指标采集清单（`待实机执行`，严禁伪造取证数据）**：
+3. **真机启动取证与指标采集清单（待实机执行）**
+
+下表的 Electron 壳用例适用于 Windows x64 和 Apple Silicon macOS。原方案列出的银河麒麟 `linux-arm64` / `linux-x64` 壳启动用例随 [PLAN-026](2026-11-19-desktop-bundle-packaging.md) 的条件演进执行。银河麒麟一期本机 Web 按独立的浏览器与启动器清单取证。
 
 | 序号 | 验收项 | 目标平台 | 判定标准 | 当前状态 |
 |---|---|---|---|---|
-| UAT-1 | 首次冷启动首帧感知与零白闪 | Windows 10/11、银河麒麟（`linux-arm64`/`linux-x64`）、macOS（`darwin-arm64`） | 双击图标 `< 600ms` 出现 `status.html` 品牌态，浅/深外观切换全程零白闪、无窗口尺寸跳变 | 待实机执行 |
-| UAT-2 | 日常热启动轻量化 | Windows / 银河麒麟 / macOS | 日常启动展示无 3 步进度条的轻量 `state=starting` 页并平滑切入工作台 | 待实机执行 |
+| UAT-1 | 首次冷启动首帧感知与零白闪 | Windows 10/11 x64、macOS（`darwin-arm64`） | 双击图标 `< 600ms` 出现 `status.html` 品牌态，浅/深外观切换全程零白闪、无窗口尺寸跳变 | 待实机执行 |
+| UAT-2 | 日常热启动轻量化 | Windows x64、macOS（`darwin-arm64`） | 日常启动展示无 3 步进度条的轻量 `state=starting` 页并平滑切入工作台 | 待实机执行 |
 | UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；托盘指引方向符合平台（Windows 右下角 / macOS 右上角）；复制诊断信息有效；恢复联网后点「重试企业配置」，确认推进到 `step=3` 并进入工作台 | 待实机执行 |
-| UAT-4 | 应用内欢迎向导与默认模型闭环 | 任一已连内网实机 | 「你好，我是小原，你的 AI 助手。」3 步向导完成登录 → 凭据 → Step 3 切换默认企业模型 → 复制首日示范提示词并收到首句回复 | 待实机执行 |
+| UAT-4 | 应用内欢迎向导、企业模型首选项与首次对话 | 任一已连内网的目标终端 | 确认核对欢迎语「你好，我是小原，你的 AI 助手。」及三步向导。完成登录与凭据配置，在第 3 步切换并保存企业模型首选项。复制首日示范提示词，在 DSH 宿主选择可用模型，发送任务并收到首句回复 | 待实机执行 |
 | UAT-5 | 10 人种子用户 TTFV 内测 | 企业内网真实用户 | 从首次打开向导到收到第一句 AI 回复的总耗时 **`≤ 3 分钟`**，无一人迷路至手动设置页 | 待实机执行 |
+
+UAT-5 以打开向导为起点。需求基线的 30 秒以登录及网关授权准备完成为起点，品牌试点的 10 分钟以岗位首项任务完成为终点。各指标按原有口径独立记录。[需求基线 §4.1](../requirements/requirements-baseline.md#41-场景总览) · [首日黄金路径](../assets/pilot/day1-golden-paths.md)
 
 ---
 
@@ -305,10 +311,10 @@ stateDiagram-v2
    - `node --test services/forge-desktop/test/*.test.mjs` 全量通过，`statusPageProblems` 零违例。
 2. **Phase 2 完成准出**：
    - `PUT /api/forge-iam/models` 经 `routes → service → managed-models` 3 参契约支持显式 `defaultModelId` 且不清空既有已启用模型，`client-managed-models.test.mjs` 新增正反用例通过；
-   - `forge-iam/client.js` 向导品牌化为「你好，我是小原，你的 AI 助手。」（3 列 Stepper），Step 2 按 `addressAuthoritative` 合规折叠预置项、Step 3 支持原地切换默认企业模型与首日提示词复制、支持半完成态续接与轻条「继续配置」安全重开召回、支持防陈旧闭包与防 IME 误触的 `Enter` 快捷键；
+   - `forge-iam/client.js` 向导品牌化为「你好，我是小原，你的 AI 助手。」（3 列 Stepper），Step 2 按 `addressAuthoritative` 合规折叠预置项、第 3 步支持原地切换企业模型首选项与复制首日提示词、支持半完成态续接与轻条「继续配置」安全重开召回、支持防陈旧闭包与防 IME 误触的 `Enter` 快捷键；
    - `node --test packages/forge-iam/test/*.test.mjs` 全量通过。
 3. **Phase 3 完成准出**：
-   - 完成双端冷/热启动、浅深外观、断网自愈、默认模型闭环实机录屏与 10 人内测 TTFV（`≤ 3 分钟`）取证。
+   - 完成 Windows/macOS 桌面壳冷／热启动、浅深外观和断网恢复的实机取证。企业环境验证向导、企业模型首选项和首次对话，并采集 10 人内测从首次打开向导到收到首句回复的耗时（`≤ 3 分钟`）。
 
 ### 9.2 标准离线校验命令
 
@@ -327,8 +333,8 @@ git diff --check
 |---|---|---|---|
 | **总跟踪（Epic）** | `CORP-DSH-PLAN-033` 端到端启动闭环与 UX/UI 升级 | [issue #582](https://github.com/hrygo/heluo-forge/issues/582) | 实施中（离线代码与单测就绪，待实机取证） |
 | **Phase 1（P1）** | 桌面壳秒现、零白闪、真实 3 阶段推进与页内原地自愈 | [issue #583](https://github.com/hrygo/heluo-forge/issues/583) | 已实现并完成离线单测 |
-| **Phase 2（P2）** | 应用内欢迎向导品牌化、渐进披露、默认模型闭环与续接 | [issue #584](https://github.com/hrygo/heluo-forge/issues/584) | 已实现并完成离线单测 |
-| **Phase 3（P3）** | 零空态首胜、全局快捷键评估与双端真机取证 | [issue #585](https://github.com/hrygo/heluo-forge/issues/585) | 首胜引导与快捷键评估已完成，双端真机取证待实机执行 |
+| **Phase 2（P2）** | 应用内欢迎向导品牌化、渐进披露、企业模型首选项与续接 | [issue #584](https://github.com/hrygo/heluo-forge/issues/584) | 已实现并完成离线单测 |
+| **Phase 3（P3）** | 首日任务引导、全局快捷键评估及 Windows/macOS 和企业环境取证 | [issue #585](https://github.com/hrygo/heluo-forge/issues/585) | 首胜引导与快捷键评估已完成，Windows/macOS 成品与企业环境取证待执行 |
 
 ---
 

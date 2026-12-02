@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.3.0 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -17,7 +17,7 @@
 | 门禁 | G2 |
 | 模块状态 | 可用（品牌位、页面身份与恢复语义有离线用例；2026-12-01 的 macOS Web 宿主记录覆盖当时的「河洛」命名。「小原」的目标宿主、桌面壳、Windows 端及浏览器安装实测见 §12） |
 
-> 编制依据：[启动 UX 实施方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)规定员工入口统一称「小原」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
+> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
 >
 > 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[品牌升级实施方案](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md)。
 
@@ -50,7 +50,7 @@
 |---|---|---|
 | REQ 统一入口与形态 | 支撑 | 用户看到企业品牌 |
 | 验收 A2 安装后可用 | 支撑 | 品牌缺失不影响启动 |
-| 品牌升级实施方案的称谓规范 | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原」 |
+| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原」 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
@@ -103,7 +103,7 @@ brand:
 | `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 浅色模式专用纯字标 |
 | `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 暗色模式专用纯字标 |
 
-公开包的侧栏、首页图形位与 Favicon 使用现有苍螭主标。小原静态头像与欢迎动效限企业私版制品，纳入制品前须取得分发授权。适用范围见[启动 UX 实施方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)。
+公开包的侧栏、首页图形位与 Favicon 使用现有苍螭主标。小原静态头像与欢迎动效限企业私版制品，纳入制品前须取得分发授权。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 

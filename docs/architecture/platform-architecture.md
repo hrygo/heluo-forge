@@ -456,6 +456,7 @@ C4 同时约束两类访问。网关生产环境默认关闭业务正文日志�
 | Gitee CLI 接入 | CLI 版本、aarch64产物、用户凭据；查询与常规 Issue/分支/提交/PR/评审写分别列清单，核验 C3、确认和回查 |
 | 策略与审计 | 7 类角色 preset、`$DSH_HOME` 硬拒绝、客户数据外发确认（C3）、决策 schema、保留期 |
 | 分发与市场 | registry 与 index、通道、兼容门禁、回滚步骤 |
+| [产品品牌与员工体验规范](product-brand-and-employee-experience.md) | 跨触点称谓、视觉与资产、首次启用、展示兼容与验收证据 |
 | 终端打包 | 官方宿主原样集成企业插件；轻量安装、内部文件交付、更新和回退待调研及目标环境验证 |
 | Issue 交付与 SDD 兼容退役 | Skill／Teamflow 分工、实际版本的验证与审查、用户验收；2026-11-03 退役记录（包删除、企业依赖与 bin 移除） |
 | 试点推广 | 3 部门 800 人批次（建议分两批各 400 人）、M1–M3、M5–M6 指标、支持渠道、退出条件 |
@@ -627,7 +628,8 @@ heluo-forge/
 
 | 术语 | 全称 / 说明 |
 |---|---|
-| 河洛 / Heluo Forge | 河洛企业级智能研发平台；工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
+| 河洛 · Heluo Forge | 河洛企业级智能研发平台，工程标识 `heluo-forge`，基于 DSH 与企业插件体系构建 |
+| 小原 | 员工使用的应用入口与 AI 助手名称，适用触点见[产品品牌与员工体验规范](product-brand-and-employee-experience.md) |
 | DSH | DeepSeek Harness，本方案的宿主运行时 |
 | IAM | 企业统一身份认证系统 |
 | PKCE | Proof Key for Code Exchange（RFC 7636） |

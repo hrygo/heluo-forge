@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.2.17 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -301,7 +301,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | 可执行文件名 | `heluo-forge-enterprise` | 可执行文件、deb 包名与 `StartupWMClass` |
 | 显示名 | 小原 | 窗口与托盘，Windows 安装列表及快捷方式，macOS `CFBundleDisplayName`，Linux desktop entry |
 
-NSIS 安装向导由 electron-builder 读取 `productName`。macOS 打包钩子将基础 `CFBundleDisplayName` 设为实际 .app 基名，并用 `InfoPlist.strings` 为英文、简体和繁体中文环境设置 Finder 显示名。覆盖升级、固定快捷方式及各系统显示效果按[启动旅程方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)验证成品。
+NSIS 安装向导由 electron-builder 读取 `productName`。macOS 打包钩子将基础 `CFBundleDisplayName` 设为实际 .app 基名，并用 `InfoPlist.strings` 为英文、简体和繁体中文环境设置 Finder 显示名。展示兼容与验收按[产品品牌与员工体验规范 §5](../../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)执行。平台实测项见[启动旅程方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原员工入口统一实施方案)。
 
 本模块不是 DSH 插件。清单里的 `engines.dsh` 是仓库检查器对服务清单的要求，取值与内嵌运行时的锁定版一致；对宿主版本的约束由内嵌的锁定版运行时本身承担。清单只在 devDependencies 精确钉 `electron`（`44.7.0`）与 `electron-builder` 两个构建期工具，不声明运行时依赖；仓库的离线检查不安装依赖，用例也不需要它们。构建入口是计划 §4.0 的统一构建：`scripts/stage-desktop-payload.mjs` 按 `runtime-lock.json` 核验并暂存 dsh 与员工包，闭包在安装后收敛——裁掉外平台 `prebuilds/`；只留目标的一个 Office 引擎，kit 为目标声明了原生引擎就只留原生，否则只留 WASM，声明的引擎缺失即拒绝暂存；留下的原生引擎另去掉发布者随二进制附带的 `sources/`，Windows 布局的引擎再去掉 `program/share` 下只服务图形界面的九个目录（菜单与工具栏定义、设置向导、主题、调色板、iOS 主题定义、分类策略、Glade 与标签模板），Calc 的数字转文本数据保留，影响转换结果的目录不动，清单对不上即拒绝暂存、一个都不删，并在 `resources/THIRD-PARTY-SOURCES.txt` 写明引擎源码所在的 npm 包与目录（引擎是 MPL-2.0 的 LibreOffice 带修改，分发时须告知源码的取得方式）；再去除重复依赖：无根副本的嵌套包上提，与上层同版本的嵌套副本删除，一方包各自嵌着的同版本依赖，在它自己不声明任何依赖、且作用域内每个声明它的包都精确声明该版本时，合并为 `@deepseek-ai/node_modules/` 下的一份——合并的依据是清单：不声明任何依赖的包，按清单不从它所在的位置旁边解析任何东西，搬家不改变它加载什么；清单里没有、代码里却去加载的，这一步核对不到——并记入暂存记录；`scripts/stage-primary-runtime.mjs` 随后按钉住的上游锁暂存内置运行时（pnpm 制品也由它按 `runtime-lock.json` 的同一行核验并随载荷解包），布局取自暂存好的 dsh 闭包，为本机构建时先运行再报告；Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库）以及 `DLLs/` 里的 12 个文件（CPython 自带的 9 个测试扩展，以及没有了 `tkinter` 就无人使用的 `_tkinter.pyd`、`tcl86t.dll`、`tk86t.dll`），清单里的目录或文件缺失、或名不符实即拒绝暂存，此时一个都不删；`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档——位置取自解释器自己的 `sys.path`，venv 与 ensurepip 之外的包整包进归档（包里的数据文件随模块，半个包找不到自带的 wheel），每个模块旁带按源码哈希校验的字节码（zipimport 只认源文件旁边的 `xxx.pyc`，也不往归档里写缓存；按时间戳校验的字节码换个时区就失效，每次导入都重新编译），字节码里嵌的文件名固定为模块在标准库里的路径——归档读回、逐项核对无误后才撤散装文件，两次打包字节一致，只在构建机自己的目标上执行，`release-bundle` 的 Windows 任务传入；两份暂存都落在应用目录之内（`services/forge-desktop/.staged/`，git 忽略）——electron-builder 从应用目录起数它匹配的路径，只打包真实位于其内的文件。`scripts/build-desktop-installer.mjs` 从员工包的身份文件生成打包配置：规则在 `scripts/lib/desktop-payload.mjs`，一条规则两种投影（判定函数给核对与摘要，模式给 electron-builder），运行时闭包整棵进归档、两棵原生树整目录解包、其余随包；第三方包的开发用件（测试、文档、示例、变更记录、工程配置与 npm 的隐藏锁文件）不进归档，第三方包不论嵌在哪一层——顶层、一方包自己的 `node_modules` 下、或一方包共享后放在作用域的 `node_modules` 下——按同一规则，`@deepseek-ai` 一方包的文档与技能文本照常进归档。许可与声明文件不随包：`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档——`packaging/licenses/__init__.py` 与 `notice.js` 这类代码不动——两个暂存器在暂存阶段删除 dsh 闭包与内置运行时里的许可文档，不分谁的包，wheel 的 RECORD 同步去掉对应的行；品牌与员工包按清单原样交付，不在此列。electron-builder 的过滤模式不负责这件事：叫得出 `LICENSE` 的模式同样叫得出同名的目录，而它会把被排除的目录整棵剪掉，所以由打包后的核对把关；`scripts/lib/desktop-archive.mjs` 在 afterPack 把归档与暂存树逐文件核对（依赖清单允许缺少 electron-builder 明文移除的元数据字段，其余任何差异即失败），结果进入构建摘要；随后钩子扫一遍归档之外，暂存树里仍有许可文档即构建失败，Electron 自己的 `LICENSES.chromium.html` 与 `LICENSE.electron.txt` 删除并计数。安装包形态与升级语义（异版本先卸载再安装）由计划 §1 与 §4.3 规定。
 
