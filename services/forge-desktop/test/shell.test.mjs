@@ -1131,8 +1131,8 @@ test('quitting is confirmed first, then waits for the web profile to exit', asyn
   assert.equal(cancelled.prevented, true);
   assert.equal(fx.messages.length, 1);
   assert.equal(fx.messages[0].type, 'question');
-  assert.equal(fx.messages[0].title, '小原');
-  assert.match(fx.messages[0].message, /退出小原/u);
+  assert.equal(fx.messages[0].title, '小原办公');
+  assert.match(fx.messages[0].message, /退出小原办公/u);
   assert.deepEqual(fx.messages[0].buttons, ['退出', '取消']);
   assert.deepEqual(fx.processes[0].kills, []);
   assert.equal(fx.log.includes('quit'), false);
@@ -1721,8 +1721,8 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
   await tick();
   await tick();
   assert.equal(first.windows.length, 1, 'window must open before resolveEnv settles');
-  assert.equal(first.windows[0].options.title, '小原');
-  assert.equal(first.trays[0].toolTip, '小原');
+  assert.equal(first.windows[0].options.title, '小原办公');
+  assert.equal(first.trays[0].toolTip, '小原办公');
   assert.equal(first.windows[0].page.webContents.fileLoads[0].query.state, 'initializing');
   assert.equal(first.windows[0].page.webContents.fileLoads[0].query.step, '1');
   releaseEnv({ PATH: '/usr/bin' });
@@ -1751,11 +1751,18 @@ test('window opens immediately with status.html before resolveEnv finishes; dail
 
 test('the packaged startup and recovery page uses the employee product name', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
-  assert.match(page, /<title>小原<\/title>/u);
-  assert.match(page, /正在启动小原/u);
-  assert.match(page, /小原图标/u);
-  assert.match(page, /小原诊断信息/u);
+  assert.match(page, /<title>小原办公<\/title>/u);
+  assert.match(page, /正在启动小原办公/u);
+  assert.match(page, /小原办公图标/u);
+  assert.match(page, /小原办公诊断信息/u);
   assert.doesNotMatch(page, /河洛/u);
+});
+
+test('the status page reuses the local tray image as decoration beside the product name', () => {
+  const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
+  assert.match(page, /\.app-icon\s*\{[^}]*background:\s*url\("\.\/tray\.png"\)/u);
+  assert.match(page, /<div class="app-icon" aria-hidden="true"><\/div>\s*<div class="mark">小原办公<\/div>/u);
+  assert.doesNotMatch(page, /<svg\b/u);
 });
 
 test('a status load replaced by the workspace cannot show it before it finishes loading', async (t) => {

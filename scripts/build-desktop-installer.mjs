@@ -4,8 +4,7 @@
  *
  * The app identity comes from the employee package's `branding/app-identity.json`
  * — the same five-field truth the release lane writes — never from this file:
- * appId, upgrade GUID, productName, executable name and display name must not
- * drift between the plugin brand and the OS-level app.
+ * the installation identifiers and localized display names come from that record.
  *
  * The staged resources go to two places (`scripts/lib/desktop-payload.mjs`): the
  * embedded runtime under `dsh/` into the app's archive as one file, everything
@@ -40,17 +39,17 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ASAR_UNPACK, payloadFilter, resourcesFilter, summarizeResources, treeFilter, unpackedTrees } from './lib/desktop-payload.mjs';
 import { ARCHIVE_VERIFIED_PREFIX } from './lib/desktop-after-pack.mjs';
-import { readManifest, verifyAsset } from './derive-brand-icons.mjs';
+import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 import { packDirectory, resolveSevenZip, WINDOWS_UNPACKED_DIR, zipArtifactName } from './lib/desktop-directory-zip.mjs';
 
-const WIN_ICON = 'icons/app-icon.ico';
-const MAC_ICON = 'icons/app-icon.icns';
+const WIN_ICON = 'app-icon.ico';
+const MAC_ICON = 'app-icon.icns';
 const LINUX_ICON = join('sizes', 'app-icon-512.png');
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_APP_DIR = join('services', 'forge-desktop');
@@ -188,6 +187,9 @@ export function readAppIdentity(path) {
   for (const field of ['appId', 'upgradeGuid', 'productName', 'executableName', 'displayName']) {
     if (typeof identity[field] !== 'string' || identity[field].trim() === '') fail('IDENTITY_INVALID', `identity field ${field} is missing`);
   }
+  if (identity.displayNameEn !== undefined && (typeof identity.displayNameEn !== 'string' || identity.displayNameEn.trim() === '')) {
+    fail('IDENTITY_INVALID', 'identity field displayNameEn must be a non-empty string when present');
+  }
   return identity;
 }
 
@@ -254,9 +256,13 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     // Both Windows forms come from this one configuration: the installer and the zip of a build differ only in where the command line stops.
     compression: PLATFORM_OF_TARGET[target] === 'win' ? 'normal' : 'maximum',
     afterPack: afterPackPath,
-    extraMetadata: { version, heluoDisplayName: identity.displayName },
+    extraMetadata: {
+      version,
+      heluoDisplayName: identity.displayName,
+      heluoDisplayNameEn: identity.displayNameEn ?? identity.displayName,
+    },
     electronLanguages: [...ELECTRON_LANGUAGES],
-    win: { icon: join(iconsDir, basename(WIN_ICON)), target: [{ target: 'nsis', arch: ['x64'] }] },
+    win: { icon: join(iconsDir, WIN_ICON), target: [{ target: 'nsis', arch: ['x64'] }] },
     nsis: {
       guid: identity.upgradeGuid,
       artifactName: `${identity.executableName}-\${version}-setup-\${arch}.\${ext}`,
@@ -273,7 +279,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       differentialPackage: true,
     },
     mac: {
-      icon: join(iconsDir, basename(MAC_ICON)),
+      icon: join(iconsDir, MAC_ICON),
       target: macTargets.map((kind) => ({ target: kind, arch: [macArch] })),
     },
     // Emit update metadata for macOS feed checking (unsigned app still prompts user replacement).
@@ -288,14 +294,19 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
   };
 }
 
-/** Icons must be the committed, manifest-verified brand set — not redrawn. */
-function verifiedIcons(brandDir) {
+/** Materialize the verified product icons at the paths read by electron-builder. */
+function stageProductIcons(brandDir, outputDir) {
   const { byPath } = readManifest(brandDir);
-  return {
-    ico: verifyAsset(brandDir, byPath, WIN_ICON).bytes,
-    icns: verifyAsset(brandDir, byPath, MAC_ICON).bytes,
-    linuxPng: verifyAsset(brandDir, byPath, 'sizes/app-icon-512.png').bytes,
-  };
+  const { pngs, ico, icns } = readProductIcons(brandDir, byPath);
+  const brandOutputDir = join(outputDir, 'brand-icons');
+  const iconsDir = join(brandOutputDir, 'icons');
+  const linuxIcon = join(brandOutputDir, LINUX_ICON);
+  mkdirSync(iconsDir, { recursive: true });
+  mkdirSync(dirname(linuxIcon), { recursive: true });
+  writeFileSync(join(iconsDir, WIN_ICON), ico);
+  writeFileSync(join(iconsDir, MAC_ICON), icns);
+  writeFileSync(linuxIcon, pngs.get(512));
+  return iconsDir;
 }
 
 /**
@@ -355,18 +366,17 @@ async function main() {
   const identity = readAppIdentity(options.identity);
   if (!existsSync(resolve(options.resources))) fail('RESOURCES_MISSING', `staged resources not found: ${options.resources}`);
   const brandDir = resolve(options.brandDir ?? join(repoRoot, DEFAULT_BRAND_DIR));
-  verifiedIcons(brandDir);
   // Refused here, before anything is packed, when the staged tree is not where electron-builder can match it.
   const { appDir, resourcesDir } = stagedInsideAppDir(resolve(options.appDir ?? join(repoRoot, DEFAULT_APP_DIR)), options.resources);
   const outputDir = resolve(options.output);
   const version = normalizeVersion(options.version);
-  mkdirSync(outputDir, { recursive: true });
+  const iconsDir = stageProductIcons(brandDir, outputDir);
 
   const config = builderConfig({
     identity,
     version,
     resourcesDir,
-    iconsDir: join(brandDir, 'icons'),
+    iconsDir,
     appDir,
     outputDir,
     target: options.target,

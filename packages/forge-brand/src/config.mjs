@@ -6,7 +6,7 @@
  * External references are the one hard refusal — a logo the package cannot
  * serve locally is dropped, never fetched.
  *
- * The default tokens ARE the Heluo Forge Enterprise identity; they live in
+ * The default tokens ARE the XiaoYuan Work identity; they live in
  * the package, not in a patch layer, so public bundles stay neutral.
  */
 
@@ -20,12 +20,12 @@ export const THEMES = Object.freeze(['light', 'dark', 'system']);
 
 export const PRODUCT_NAME_MAX = 32;
 
-/** The shipped Heluo Forge identity (accent passes both backgrounds). */
+/** The shipped XiaoYuan Work identity (accent passes both backgrounds). */
 export const BRAND_DEFAULTS = Object.freeze({
-  productName: '小原',
+  productName: '小原办公',
   accent: '#2563eb',
   theme: 'system',
-  footerText: '小原 · 企业专属安全工作空间',
+  footerText: '小原办公 · 企业专属安全工作空间',
   supportLink: '',
   logoPath: './assets/wordmark-color.svg',
 });
