@@ -123,5 +123,5 @@ test('status.html includes an integrated top drag region, shimmer progressbar, a
   assert.match(statusHtml, /id="retry-btn"/u);
   assert.match(statusHtml, /id="copy-diag-btn"/u);
   assert.match(statusHtml, /window\.__heluoSetStep/u);
-  assert.match(statusHtml, /\.progress\[hidden\][^{]*\{\s*display:\s*none/u);
+  assert.match(statusHtml, /^\s*\[hidden\]\s*\{\s*display:\s*none\s*!important/mu);
 });

@@ -1836,9 +1836,9 @@ window.__ModuleLoader__.load({
       return view;
     }
 
-    async function getJson(path) {
+    async function getJson(path, { signal } = {}) {
       const startedAt = sessionMonotonicNow();
-      const response = await fetch(path);
+      const response = signal ? await fetch(path, { signal }) : await fetch(path);
       return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
     }
 
@@ -1859,9 +1859,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function putJson(path, payload) {
+    async function putJson(path, payload, { signal } = {}) {
       const startedAt = sessionMonotonicNow();
-      const response = await fetch(path, { method: 'PUT', headers: REQUEST_HEADERS, body: JSON.stringify(payload) });
+      const response = await fetch(path, { method: 'PUT', headers: REQUEST_HEADERS, body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
       return { ok: response.ok, status: response.status, body: await readJson(response, startedAt) };
     }
 
@@ -5369,9 +5369,11 @@ window.__ModuleLoader__.load({
       };
 
       const sessionUi = presentSession(state.view);
-      if (!state.visible && !sessionUi.verifying) return null;
+      const modelIssue = sessionUi.ready && state.gateway?.configured && onboardingOpeners.size > 0
+        && readMarker() !== 'done' && !confirmedPreferredModelId(state.view);
+      if (!state.visible && !sessionUi.verifying && !modelIssue) return null;
       const gatewayIssue = state.reason === 'gateway' && !sessionUi.verifying;
-      const dotColor = gatewayIssue || sessionUi.verifying || sessionUi.expiredRenewable
+      const dotColor = gatewayIssue || modelIssue || sessionUi.verifying || sessionUi.expiredRenewable
         ? 'var(--dsw-alias-state-warn-primary)'
         : state.sessionState === 'authenticating'
           ? 'var(--dsw-alias-state-business-primary)'
@@ -5396,7 +5398,8 @@ window.__ModuleLoader__.load({
                 : state.gateway.unknown ? '无法确认个人访问凭证状态'
                   : '尚未保存个人访问凭证，请前往“设置 → 企业账号”添加。')
             : (sessionUi.verifying ? SESSION_VERIFYING_NOTICE
-              : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
+              : modelIssue ? '首选企业模型尚未就绪。'
+                : sessionUi.storageRecovering ? STORAGE_RECOVERY_NOTICE
                 : sessionUi.expiredRenewable ? SESSION_RENEWING_NOTICE
                   : sessionUi.expiredUnrenewable ? SESSION_LABEL.expiredUnrenewable
                     : (SESSION_LABEL[state.sessionState] ?? '尚未登录企业账号')),
@@ -5406,15 +5409,15 @@ window.__ModuleLoader__.load({
             ? '到“设置 → 企业账号”核对现有记录'
             : '到“设置 → 企业账号”录入个人访问凭证')
           : null,
-        gatewayIssue && onboardingOpeners.size > 0
+        (gatewayIssue || modelIssue) && onboardingOpeners.size > 0
           ? h('button', {
             type: 'button',
             className: 'forge-iam-primary',
             style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 },
-            onClick: () => { const opener = onboardingOpeners.values().next().value; opener?.(1, state.view); },
+            onClick: () => { const opener = onboardingOpeners.values().next().value; opener?.(gatewayIssue ? 1 : 2, state.view); },
           }, '继续配置')
           : null,
-        !sessionUi.verifying && !gatewayIssue && state.view?.canSignIn
+        !sessionUi.verifying && !gatewayIssue && !modelIssue && state.view?.canSignIn
           ? h('button', { type: 'button', className: 'forge-iam-primary', style: { ...primaryButton, minHeight: 26, height: 26, padding: '0 10px', fontSize: 12 }, onClick: login }, '登录')
           : null,
         sessionUi.authenticating
@@ -5432,6 +5435,7 @@ window.__ModuleLoader__.load({
 
     // 模块内集合式向导召回注册：同一页面由 Onboarding 挂载注册、卸载注销，不引入全局或存储污染。
     const onboardingOpeners = new Set();
+    const ONBOARDING_MODEL_TIMEOUT_MS = 30_000;
     const ONBOARDING_URL_ERRORS = new Set(['IAM_GATEWAY_URL_INVALID', 'IAM_GATEWAY_URL_MISMATCH', 'IAM_GATEWAY_BINDING_INCOMPLETE']);
     const FIRST_WIN_PROMPTS = Object.freeze([
       { id: 'dev', tag: '研发', text: '梳理当前仓库结构与最近待办，先分析修改影响范围' },
@@ -5442,19 +5446,50 @@ window.__ModuleLoader__.load({
       return String(view?.gatewayCredential?.baseURL ?? view?.modelAccess?.baseURL ?? '').trim();
     }
 
+    function onboardingModelCatalogueReady(modelUi) {
+      return modelUi.ready && !modelUi.stale && !modelUi.error;
+    }
+
+    function confirmedPreferredModelId(view) {
+      const modelUi = deriveModelUi(view);
+      const id = view?.modelAccess?.defaultModelId;
+      if (!onboardingModelCatalogueReady(modelUi) || view?.modelAccess?.selectionError
+        || typeof id !== 'string' || !id.trim()) return null;
+      const model = modelUi.models.find((entry) => entry?.id === id);
+      return model?.enabled === true && model.streaming !== false ? id : null;
+    }
+
+    function sameOnboardingBinding(first, second) {
+      return first?.principal === second?.principal
+        && first?.gatewayCredential?.baseURL === second?.gatewayCredential?.baseURL
+        && first?.gatewayCredential?.generation === second?.gatewayCredential?.generation;
+    }
+
+    async function withOnboardingModelDeadline(request) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => { resolve(null); controller?.abort(); }, ONBOARDING_MODEL_TIMEOUT_MS);
+      });
+      try { return await Promise.race([request(controller?.signal), deadline]); }
+      finally { clearTimeout(timer); }
+    }
+
     function onboardingAutoStart(view) {
       if (!view) return { open: false, step: 0 };
-      const sessionUi = deriveSessionUi(view);
+      const sessionUi = presentSession(view);
       if (sessionUi.signedOut) return { open: true, step: 0 };
-      if (sessionUi.ready && deriveGatewayUi(view.gatewayCredential, 'unconfigured').unconfigured) {
-        return { open: true, step: 1 };
+      if (sessionUi.ready) {
+        const gatewayUi = deriveGatewayUi(view.gatewayCredential, 'unconfigured');
+        if (gatewayUi.unconfigured) return { open: true, step: 1 };
+        if (gatewayUi.configured && !confirmedPreferredModelId(view)) return { open: true, step: 2 };
       }
       return { open: false, step: 0 };
     }
 
     // §16.2 引导步骤详情
     function renderOnboardingStepDetail(ctx) {
-      const { h, state, setState, onSelectDefaultModel, onCopyPrompt } = ctx;
+      const { h, state, setState, onSelectDefaultModel, onRefreshModels, onCopyPrompt } = ctx;
       if (state.step === 0) {
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           h('div', { className: 'fiam-onboarding-preview' },
@@ -5468,7 +5503,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'fiam-onboarding-preview-row' },
               h('span', { className: 'fiam-onboarding-preview-num' }, '3'),
-              h('span', null, '确认默认企业模型并开启首日任务'),
+              h('span', null, '确认首选企业模型并开启首日任务'),
             ),
           ),
           h('div', { className: 'fiam-callout', style: { marginTop: 0 } },
@@ -5490,16 +5525,16 @@ window.__ModuleLoader__.load({
       }
       if (state.step === 2) {
         const gatewayUi = deriveGatewayUi(credentialWrite.state === 'unknown' ? null : state.view?.gatewayCredential);
-        const sessionReady = deriveSessionUi(state.view).ready;
+        const sessionReady = presentSession(state.view).ready;
         const modelUi = deriveModelUi(state.view);
         const gwState = gatewayUi.state;
-        const models = modelUi.models;
-        const sortedModels = [...models]
-          .sort((a, b) => String(a?.id ?? '').localeCompare(String(b?.id ?? ''), 'en', { numeric: true, sensitivity: 'base' }));
-        const currentDefaultId = state.view?.modelAccess?.defaultModelId
-          ?? sortedModels.find((m) => m.isDefault)?.id
-          ?? null;
-        const interactiveModels = modelUi.ready && gatewayUi.configured && sessionReady && sortedModels.length > 0;
+        const sortedModels = modelUi.models.filter((item) => typeof item?.id === 'string' && item.id)
+          .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true, sensitivity: 'base' }));
+        const preferredId = state.modelPersisted ? confirmedPreferredModelId(state.view) : null;
+        const canSetupModel = gatewayUi.configured && sessionReady;
+        const catalogueReady = onboardingModelCatalogueReady(modelUi);
+        const interactiveModels = canSetupModel && catalogueReady && sortedModels.length > 0;
+        const hasStreamableModel = sortedModels.some((item) => item.streaming !== false);
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 } },
           h('div', { className: 'fiam-onboarding-summary' },
             h('div', { className: 'fiam-onboarding-summary-row' },
@@ -5515,59 +5550,55 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          gatewayUi.configured && modelUi.loading
+          canSetupModel && (modelUi.loading || state.modelAction === 'refresh')
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
               h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
                 h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-                h('span', null, '正在同步默认企业模型列表…'),
+                h('span', null, '正在同步企业模型目录…'),
               )
             )
             : null,
-          gatewayUi.configured && modelUi.error
+          canSetupModel && modelUi.error
             ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, catalogueErrorNotice(modelUi.error))
+            : null,
+          canSetupModel && catalogueReady && !hasStreamableModel
+            ? h('p', { role: 'status', style: muted }, '暂无可选的流式企业模型，请刷新模型目录。')
             : null,
           interactiveModels
             ? h('div', null,
-              h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 8, color: 'var(--dsw-alias-label-primary)' } },
-                `确认默认企业模型（共 ${sortedModels.length} 个，点击可一键切换）：`),
-              h('div', { className: 'fiam-onboarding-model-list', role: 'radiogroup', 'aria-label': '默认企业模型' },
-                ...sortedModels.map((m) => {
-                  const isDefault = m.id === currentDefaultId;
-                  const nonStreamable = m.streaming === false;
+              h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } },
+                preferredId ? '首选企业模型' : (state.modelPersisted && !state.view?.modelAccess?.selectionError
+                  ? '请选择一个首选企业模型。' : '请重新选择并保存首选企业模型。')),
+              h('div', { className: 'fiam-onboarding-model-list', role: 'radiogroup', 'aria-label': '首选企业模型' },
+                ...sortedModels.map((item) => {
+                  const selected = item.id === preferredId;
+                  const nonStreamable = item.streaming === false;
                   return h('button', {
-                    key: m.id,
-                    type: 'button',
-                    role: 'radio',
-                    'aria-checked': isDefault,
-                    className: `fiam-onboarding-model-card${isDefault ? ' is-default' : ''}`,
-                    disabled: state.closing || state.selectingModel || nonStreamable,
-                    onClick: () => { if (!isDefault && !nonStreamable) return onSelectDefaultModel?.(m.id); },
+                    key: item.id, type: 'button', role: 'radio', 'aria-checked': selected,
+                    className: `fiam-onboarding-model-card${selected ? ' is-default' : ''}`,
+                    disabled: state.closing || Boolean(state.modelAction) || nonStreamable,
+                    onClick: () => { if (!selected && !nonStreamable) return onSelectDefaultModel(item.id); },
                   },
-                    h('span', { style: { fontWeight: isDefault ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, m.name || m.id),
-                    isDefault
-                      ? h('span', { className: 'fiam-badge fiam-badge-success' }, '默认使用')
-                      : (nonStreamable
-                        ? h('span', { className: 'fiam-badge fiam-badge-idle' }, '不支持流式')
-                        : h('span', { style: muted }, '设为默认')),
+                    h('span', { style: { fontWeight: selected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.name || item.id),
+                    selected
+                      ? h('span', { className: 'fiam-badge fiam-badge-success' }, '已设为首选')
+                      : h('span', { style: muted }, nonStreamable ? '不支持流式' : '设为首选'),
                   );
-                })
+                }),
               ),
-              state.modelNotice
-                ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-warn', style: { marginTop: 8 } }, state.modelNotice)
-                : null,
             )
-            : (sortedModels.length > 0
-              ? h('div', null,
-                h('div', { style: { fontSize: 13, fontWeight: 500, marginBottom: 8, color: 'var(--dsw-alias-label-primary)' } },
-                  `可用企业模型（共 ${sortedModels.length} 个）：`),
-                h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 160, overflowY: 'auto' } },
-                  ...sortedModels.map((m) => h('span', { key: m.id, className: 'fiam-badge fiam-badge-success' }, m.name || m.id))
-                )
-              )
-              : null),
+            : null,
+          canSetupModel && (!preferredId || state.modelNotice)
+            ? h('button', {
+              type: 'button', style: secondaryButton, disabled: state.closing || Boolean(state.modelAction), onClick: onRefreshModels,
+            }, '刷新模型目录')
+            : null,
+          state.modelNotice
+            ? h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-warn' }, state.modelNotice)
+            : null,
           sessionReady && gatewayUi.configured
             ? h('div', null,
-              h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--dsw-alias-label-secondary)' } }, '首日即可试用的场景（点击复制一句话）'),
+              h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 6, color: 'var(--dsw-alias-label-secondary)' } }, '首日任务示例（点击复制）'),
               h('div', { className: 'fiam-onboarding-prompts' },
                 ...FIRST_WIN_PROMPTS.map((item) => h('button', {
                   key: item.id,
@@ -5602,6 +5633,7 @@ window.__ModuleLoader__.load({
                 value: state.keyValue,
                 placeholder: '粘贴用于启用 AI 服务的个人访问凭证',
                 'aria-label': '个人访问凭证',
+                'data-fiam-credential-key': '',
                 autoComplete: 'off',
                 spellCheck: false,
                 disabled: inputDisabled,
@@ -5674,12 +5706,14 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState({
         phase: 'loading', view: null, step: 0, notice: null, modelNotice: null, open: false,
         authorizationUrl: null, keyValue: '', deviceLabel: '', showKey: false, showAdvanced: false,
-        saving: false, closing: false, selectingModel: false, copiedPromptId: null, promptCopyNotice: null,
+        saving: false, closing: false, modelAction: null, modelPersisted: true, copiedPromptId: null, promptCopyNotice: null,
       });
       const savingRef = React.useRef(false);
       const signingInRef = React.useRef(false);
       const closingRef = React.useRef(false);
-      const selectingModelRef = React.useRef(false);
+      const modelRequestRef = React.useRef(false);
+      const modelUnconfirmedRef = React.useRef(false);
+      const copyRequestRef = React.useRef(0);
       const openGenerationRef = React.useRef(0);
       const latestViewRef = React.useRef(null);
       const primaryActionRef = React.useRef({ disabled: true, run: () => {} });
@@ -5698,16 +5732,18 @@ window.__ModuleLoader__.load({
         latestViewRef.current = view;
         const previous = sessionRef.current.view;
         if (deriveSessionUi(previous).ready && (!deriveSessionUi(view).ready
-          || (previous?.principal && previous.principal !== view?.principal))) sessionRef.current.epoch += 1;
+          || previous?.principal !== view?.principal)) sessionRef.current.epoch += 1;
         sessionRef.current.view = view;
       }
 
       const openAtStep = React.useCallback((step, viewOverride) => {
+        if (closingRef.current || savingRef.current || modelRequestRef.current) return;
         openGenerationRef.current += 1;
         closingRef.current = false;
         const nextView = viewOverride ?? latestViewRef.current ?? sessionRef.current.view;
         if (nextView) observeOnboardingView(nextView);
         const presetUrl = onboardingPresetBaseURL(nextView);
+        modelUnconfirmedRef.current = false;
         setState((current) => ({
           ...current,
           phase: 'ready',
@@ -5718,6 +5754,8 @@ window.__ModuleLoader__.load({
           saving: false,
           notice: null,
           modelNotice: null,
+          modelAction: null,
+          modelPersisted: true,
           keyValue: '',
           baseURL: undefined,
           deviceLabel: '',
@@ -5741,8 +5779,10 @@ window.__ModuleLoader__.load({
         sessionRef.current.epoch += 1;
         advanceViewEpoch(viewBarrier);
         try {
-          try { await postJson('/api/forge-iam/cancel'); } catch { /* best effort */ }
-          if (openGenerationRef.current === gen && marker) writeMarker(marker);
+          if (marker !== 'done') {
+            try { await postJson('/api/forge-iam/cancel', { timeoutMs: SIGN_IN_TIMEOUT_MS }); } catch { /* best effort */ }
+          }
+          if (live.current && openGenerationRef.current === gen && marker) writeMarker(marker);
         } finally {
           closingRef.current = false;
           if (live.current) {
@@ -5769,6 +5809,8 @@ window.__ModuleLoader__.load({
           if (event.key === 'Enter') {
             if (event.isComposing || event.keyCode === 229) return;
             if (event.target?.closest?.('textarea, a[href], summary, button, select, [role="button"]')) return;
+            const input = event.target?.closest?.('input');
+            if (input && !input.hasAttribute('data-fiam-credential-key')) return;
             if (primaryActionRef.current?.disabled) return;
             event.preventDefault();
             primaryActionRef.current.run();
@@ -5866,8 +5908,6 @@ window.__ModuleLoader__.load({
         }));
       }, viewBarrier, viewRevision);
 
-      if (!state.open) return null;
-
       const startLogin = async () => {
         if (signingInRef.current || closingRef.current) return;
         signingInRef.current = true;
@@ -5928,6 +5968,7 @@ window.__ModuleLoader__.load({
         const epoch = sessionRef.current.epoch;
         const principal = state.view?.principal ?? null;
         const isCurrent = () => live.current && sessionRef.current.epoch === epoch;
+        let saved = false;
         setState((current) => ({ ...current, saving: true, notice: null }));
         try {
           const gatewayUiForSave = deriveGatewayUi(state.view?.gatewayCredential, 'unconfigured');
@@ -5956,84 +5997,144 @@ window.__ModuleLoader__.load({
             return;
           }
           // Do not keep the pasted value in component state once stored.
+          const nextView = result.body.view;
+          observeOnboardingView(nextView);
+          noteSessionView(nextView);
+          saved = true;
+          modelUnconfirmedRef.current = false;
           setState((current) => ({
             ...current,
             saving: false,
             keyValue: '',
             showKey: false,
-            view: result.body.view,
+            view: nextView,
             step: 2,
             notice: null,
             modelNotice: null,
+            modelPersisted: true,
           }));
-          void getJson('/api/forge-iam/models').then((m) => {
-            if (m.ok && m.body?.view && isCurrent() && deriveSessionUi(m.body.view).ready
-              && (!principal || m.body.view.principal === principal)) {
-              setState((current) => ({ ...current, view: m.body.view }));
-            }
-          }).catch(() => { });
         } finally {
           savingRef.current = false;
           if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
           if (live.current) setState((current) => ({ ...current, saving: false, ...(isCurrent() ? {} : { keyValue: '' }) }));
         }
+        if (saved) void refreshModels();
       };
 
-      const selectDefaultModel = async (modelId) => {
-        if (closingRef.current || selectingModelRef.current || !modelId) return;
-        selectingModelRef.current = true;
-        const viewEpoch = viewBarrier.current.epoch;
-        const epoch = sessionRef.current.epoch;
-        const isCurrent = () => live.current && sessionRef.current.epoch === epoch && !closingRef.current
-          && !viewBarrier.current.pending && viewBarrier.current.epoch === viewEpoch;
-        setState((current) => ({ ...current, selectingModel: true, modelNotice: null }));
-        try {
-          const result = await putJson('/api/forge-iam/models', { defaultModelId: modelId });
-          if (!isCurrent()) return;
-          if (!result.ok) {
-            setState((current) => ({ ...current, selectingModel: false, modelNotice: resultNotice(result) }));
-            return;
+      const runModelAction = async (action, run) => {
+        if (!live.current || closingRef.current || modelRequestRef.current
+          || savingRef.current || credentialWrite.state !== 'idle') return;
+        modelRequestRef.current = true;
+        const gen = openGenerationRef.current;
+        const { epoch, view: startingView } = sessionRef.current;
+        const revision = viewRevision.current;
+        const isCurrent = () => live.current && openGenerationRef.current === gen
+          && sessionRef.current.epoch === epoch && !closingRef.current
+          && sameOnboardingBinding(startingView, sessionRef.current.view);
+        const adopt = (view) => {
+          if (!view || !isCurrent() || viewRevision.current !== revision
+            || !noteSessionView(view, { retireStream: true })) return false;
+          observeOnboardingView(view);
+          setState((current) => ({ ...current, view }));
+          return true;
+        };
+        setState((current) => ({ ...current, modelAction: action, modelNotice: null }));
+        try { await run({ isCurrent, adopt }); }
+        finally {
+          modelRequestRef.current = false;
+          if (live.current && openGenerationRef.current === gen) {
+            setState((current) => ({ ...current, modelAction: null }));
           }
-          setState((current) => ({
-            ...current,
-            selectingModel: false,
-            modelNotice: result.body?.persisted === false ? MODEL_STORAGE_WARNING : null,
-            ...(result.body?.view ? { view: result.body.view } : {}),
-          }));
-        } catch {
-          if (isCurrent()) {
-            setState((current) => ({ ...current, selectingModel: false, modelNotice: '暂时无法切换默认模型，请稍后在“设置 → 企业模型”调整。' }));
-          }
-        } finally {
-          selectingModelRef.current = false;
-          if (live.current) setState((current) => (current.selectingModel ? { ...current, selectingModel: false } : current));
         }
       };
 
+      const refreshModels = () => runModelAction('refresh', async ({ isCurrent, adopt }) => {
+        try {
+          const result = await withOnboardingModelDeadline((signal) => getJson('/api/forge-iam/models', { signal }));
+          if (!isCurrent()) return;
+          const notice = !result ? '模型目录同步超时，可再次刷新。'
+            : result.ok ? null : catalogueErrorNotice(resultCode(result));
+          if (notice) setState((current) => ({ ...current, modelNotice: notice }));
+          if (result?.ok) adopt(result.body?.view);
+        } catch {
+          if (isCurrent()) setState((current) => ({ ...current, modelNotice: '暂时无法获取模型目录，请稍后刷新。' }));
+        }
+      });
+
+      const recordModelSave = (confirmed, notice) => {
+        modelUnconfirmedRef.current = !confirmed;
+        setState((current) => ({ ...current, modelPersisted: confirmed, modelNotice: notice }));
+      };
+
+      const selectDefaultModel = (modelId) => runModelAction('select', async ({ isCurrent, adopt }) => {
+        try {
+          const result = await withOnboardingModelDeadline((signal) =>
+            putJson('/api/forge-iam/models', { defaultModelId: modelId }, { signal }));
+          if (!isCurrent()) return;
+          if (!result) {
+            recordModelSave(false, '模型保存超时，结果未确认。请刷新模型目录后核对，也可重新选择。');
+            return;
+          }
+          if (!result.ok) {
+            setState((current) => ({ ...current, modelNotice: resultNotice(result) }));
+            return;
+          }
+          const view = result.body?.view;
+          const sameBinding = sameOnboardingBinding(state.view, view);
+          if (sameBinding) adopt(view);
+          const confirmed = result.body?.persisted === true && sameBinding
+            && confirmedPreferredModelId(view) === modelId;
+          const notice = result.body?.persisted === false ? MODEL_STORAGE_WARNING
+            : confirmed ? null : '所选企业模型尚未确认保存，请刷新模型目录后重新选择。';
+          recordModelSave(confirmed, notice);
+        } catch {
+          if (isCurrent()) recordModelSave(false, '暂时无法确认模型设置，请刷新模型目录后核对。');
+        }
+      });
+
       const copyPrompt = async (item) => {
+        const gen = openGenerationRef.current;
+        const epoch = sessionRef.current.epoch;
+        const request = ++copyRequestRef.current;
+        const canUpdate = () => live.current && openGenerationRef.current === gen
+          && sessionRef.current.epoch === epoch && copyRequestRef.current === request;
         try {
           const clipboard = window.navigator?.clipboard;
           if (typeof clipboard?.writeText !== 'function') throw new Error('clipboard unavailable');
           await clipboard.writeText(item.text);
-          if (live.current) setState((current) => ({ ...current, copiedPromptId: item.id, promptCopyNotice: null }));
+          if (canUpdate()) setState((current) => ({ ...current, copiedPromptId: item.id, promptCopyNotice: null }));
         } catch {
-          if (live.current) setState((current) => ({ ...current, copiedPromptId: null, promptCopyNotice: '复制失败，请手动选中上方场景文案复制。' }));
+          if (canUpdate()) setState((current) => ({ ...current, copiedPromptId: null, promptCopyNotice: '复制失败，请手动选中上方场景文案复制。' }));
         }
       };
 
       const gatewayUi = deriveGatewayUi(writeState === 'unknown' ? null : state.view?.gatewayCredential);
-      const sessionReady = deriveSessionUi(state.view).ready;
-      const stepModelUi = deriveModelUi(state.view);
-      const hostDefaultModelId = state.view?.modelAccess?.defaultModelId
-        ?? stepModelUi.models.find((m) => m.isDefault)?.id
-        ?? null;
-      const modelsReadyForDone = !state.selectingModel
-        && !stepModelUi.loading
-        && !stepModelUi.failed
-        && (stepModelUi.models.length === 0 || Boolean(hostDefaultModelId));
-      const onboardingComplete = writeState === 'idle' && sessionReady && gatewayUi.configured && modelsReadyForDone;
+      const sessionReady = presentSession(state.view).ready;
+      const preferredId = confirmedPreferredModelId(state.view);
+      const canSetupModel = writeState === 'idle' && sessionReady && gatewayUi.configured;
+      const onboardingComplete = canSetupModel && state.modelPersisted && Boolean(preferredId);
+      const finish = () => runModelAction('verify', async ({ isCurrent, adopt }) => {
+        const currentView = sessionRef.current.view;
+        if (!onboardingComplete || modelUnconfirmedRef.current || confirmedPreferredModelId(currentView) !== preferredId
+          || !presentSession(currentView).ready || !deriveGatewayUi(currentView?.gatewayCredential).configured
+          || !sameOnboardingBinding(state.view, currentView)) return;
+        try {
+          const view = await withOnboardingModelDeadline((signal) => fetchView({ signal }));
+          if (!isCurrent()) return;
+          const sameBinding = sameOnboardingBinding(currentView, view);
+          // Advancing the shared revision fences an older SSE frame or poll.
+          if (view && adopt(view) && sameBinding && presentSession(view).ready
+            && deriveGatewayUi(view.gatewayCredential).configured && confirmedPreferredModelId(view) === preferredId) {
+            await close('done');
+            return;
+          }
+        } catch { /* The Host view could not be confirmed. */ }
+        if (isCurrent()) setState((current) => ({
+          ...current, modelNotice: '企业模型尚未确认就绪，请刷新模型目录后重试。',
+        }));
+      });
       const completionTitle = gatewayUi.configured
-        ? (sessionReady ? '准备就绪' : '请先登录企业账号')
+        ? (sessionReady ? (onboardingComplete ? '准备就绪' : '配置企业模型') : '请先登录企业账号')
         : gatewayUi.unconfigured
           ? (sessionReady ? '登录完成，尚未配置凭据' : '尚未保存个人访问凭证')
           : '请检查凭证状态';
@@ -6041,7 +6142,7 @@ window.__ModuleLoader__.load({
         ? '暂时无法确认本次保存，请先核查当前状态。'
         : gatewayUi.configured
         ? (sessionReady
-          ? '个人访问凭证已保存。确认下方默认企业模型后即可开始对话，后续也可在“设置 → 企业模型”随时调整。'
+          ? '个人访问凭证已保存。确认首选企业模型后，可在新对话的模型选择器中使用。'
           : '个人访问凭证已保存。请前往“设置 → 企业账号”登录后继续。')
         : gatewayUi.unconfigured
           ? '个人访问凭证尚未保存，模型暂不可用。可稍后前往“设置 → 企业账号”登录并启用 AI 服务。'
@@ -6053,7 +6154,7 @@ window.__ModuleLoader__.load({
       const steps = [
         {
           title: '登录企业账号',
-          body: '登录企业账号后，即可启用 AI 服务并选择默认企业模型。也可以先跳过，稍后在“设置 → 企业账号”中登录。',
+          body: '登录企业账号后，即可启用 AI 服务并选择首选企业模型。也可以先跳过，稍后在“设置 → 企业账号”中登录。',
           primary: '登录企业账号',
           onPrimary: startLogin,
         },
@@ -6066,15 +6167,17 @@ window.__ModuleLoader__.load({
         {
           title: completionTitle,
           body: completionBody,
-          primary: onboardingComplete ? '开始使用河洛' : '完成',
-          // Without a configured credential and confirmed model readiness, record
-          // skipped rather than claiming onboarding completed.
-          onPrimary: () => close(onboardingComplete ? 'done' : 'skipped'),
+          primary: onboardingComplete ? '开始使用河洛' : canSetupModel ? null : '完成',
+          onPrimary: onboardingComplete ? finish : () => close('skipped'),
         },
       ];
       const step = steps[state.step] ?? steps[0];
-      const primaryDisabled = state.closing || state.saving || (state.step === 1 && writeState !== 'idle') || (state.step === 2 && state.selectingModel);
-      primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
+      const primaryDisabled = !step.primary || state.closing || state.saving || Boolean(state.modelAction)
+        || (state.step === 1 && writeState !== 'idle');
+      React.useEffect(() => {
+        primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
+      }, [primaryDisabled, step.onPrimary]);
+      if (!state.open) return null;
       const overlay = {
         position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--dsw-alias-bg-mask-1)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
@@ -6109,7 +6212,7 @@ window.__ModuleLoader__.load({
           ),
           h('h2', { style: { margin: '0 0 10px', font: 'var(--dsw-font-l-20)' } }, step.title),
           h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', maxWidth: '42em' } }, step.body),
-          renderOnboardingStepDetail({ h, state, setState, onSelectDefaultModel: selectDefaultModel, onCopyPrompt: copyPrompt }),
+          renderOnboardingStepDetail({ h, state, setState, onSelectDefaultModel: selectDefaultModel, onRefreshModels: refreshModels, onCopyPrompt: copyPrompt }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
           state.authorizationUrl && !state.closing
             ? h('p', { style: { marginTop: 10, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 } },
@@ -6118,7 +6221,12 @@ window.__ModuleLoader__.load({
             )
             : null,
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 24 } },
-            h('button', { type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: primaryDisabled, onClick: step.onPrimary }, state.saving ? '正在保存…' : step.primary),
+            step.primary ? h('button', {
+              type: 'button', className: 'forge-iam-primary', style: primaryButton, disabled: primaryDisabled, onClick: step.onPrimary,
+            }, state.saving ? '正在保存…' : state.modelAction === 'verify' ? '正在核验…' : step.primary) : null,
+            state.step === 2 && canSetupModel && (!onboardingComplete || state.modelAction === 'verify')
+              ? h('button', { type: 'button', style: secondaryButton, disabled: state.closing, onClick: () => close('skipped') }, '稍后设置')
+              : null,
             state.step < 2
               ? h('button', {
                 type: 'button', style: secondaryButton, disabled: state.closing || state.saving, onClick: () => {

@@ -2192,33 +2192,107 @@ test('a catalogue model keeps the shared no-adapter cause across all three entri
   assert.equal(f.runtime.getView().error, 'ENTERPRISE_GATEWAY_FORBIDDEN');
 });
 
-test('updateModelOptions with defaultModelId preserves existing enabled models and rejects non-streamable targets', async t => {
+test('selecting a default enables the selected model and preserves existing model options', async t => {
   const f = fixture({
     selection: {
-      models: { 'model-a': { maxTokens: 4096 }, 'model-b': {} },
+      models: { 'model-a': { maxTokens: 4096 } },
       defaultModelId: 'model-a',
     },
     fetch: async () => new Response(JSON.stringify({
-      data: [
-        { id: 'model-a', streaming: true },
-        { id: 'model-b', streaming: true },
-        { id: 'model-nostream', capabilities: { streaming: false } },
-      ],
+      data: [{ id: 'model-a', streaming: true }, { id: '__proto__', streaming: true }],
     })),
   });
   t.after(() => f.runtime.dispose());
   await f.runtime.ready;
   assert.equal(f.runtime.getView().defaultModelId, 'model-a');
 
-  // Updating only defaultModelId must preserve existing enabled models and their options.
-  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'model-b' });
-  const afterSwitch = f.runtime.getView();
-  assert.equal(afterSwitch.defaultModelId, 'model-b');
-  assert.deepEqual(afterSwitch.modelOptions, { 'model-a': { maxTokens: 4096 }, 'model-b': {} });
+  const switched = await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: '__proto__' });
+  assert.equal(switched.persisted, true);
+  assert.equal(switched.defaultModelId, '__proto__');
+  assert.deepEqual(f.selection, { defaultModelId: '__proto__', models: { 'model-a': { maxTokens: 4096 }, ['__proto__']: {} } });
 
-  // Non-streamable or nonexistent defaultModelId is safely ignored without wiping current default.
-  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'model-nostream' });
-  assert.equal(f.runtime.getView().defaultModelId, 'model-b');
-  await f.runtime.updateModelOptions(undefined, undefined, { defaultModelId: 'nonexistent-model' });
-  assert.equal(f.runtime.getView().defaultModelId, 'model-b');
+  const newOptions = { 'model-a': { maxTokens: 8192 } };
+  const replaced = await f.runtime.updateModelOptions(newOptions, undefined, { defaultModelId: 'model-a' });
+  assert.equal(replaced.persisted, true);
+  assert.equal(replaced.defaultModelId, 'model-a');
+  assert.deepEqual(f.selection, { defaultModelId: 'model-a', models: newOptions });
+});
+
+test('an invalid explicit default rejects the whole enterprise model selection', async t => {
+  const original = { defaultModelId: 'model-a', models: { 'model-a': { maxTokens: 4096 } } };
+  let directory = [
+    { id: 'model-a' }, { id: 'model-b' }, { id: 'retiring' },
+    { id: 'model-nostream', capabilities: { streaming: false } },
+  ];
+  const f = fixture({
+    selection: original,
+    fetch: async () => new Response(JSON.stringify({ data: directory })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  directory = directory.filter(({ id }) => id !== 'retiring');
+  await f.runtime.refresh();
+  const changedOptions = { 'model-b': { maxTokens: 8192 } };
+
+  for (const [defaultModelId, options] of [
+    ...['unknown', 'retiring', 'model-nostream'].flatMap(id => [[id, undefined], [id, { ...changedOptions, [id]: {} }]]),
+    ['model-a', changedOptions],
+    ['model-b', {}],
+  ]) {
+    await t.test(`${defaultModelId} with ${options === undefined ? 'current' : 'submitted'} options`, async () => {
+      const before = f.runtime.getView();
+      const eventCount = f.events.length;
+      await assert.rejects(f.runtime.updateModelOptions(options, undefined, { defaultModelId }), { code: 'IAM_REQUEST_INVALID' });
+      assert.deepEqual(f.runtime.getView(), before);
+      assert.equal(f.events.length, eventCount);
+      assert.equal(f.selectionWrites, 0);
+      assert.deepEqual(f.selection, original);
+    });
+  }
+
+  directory = [];
+  await f.runtime.refresh();
+  const empty = f.runtime.getView();
+  assert.deepEqual(empty.models, []);
+  for (const options of [undefined, { 'model-a': {} }]) {
+    await assert.rejects(f.runtime.updateModelOptions(options, undefined, { defaultModelId: 'model-a' }), { code: 'IAM_REQUEST_INVALID' });
+    assert.deepEqual(f.runtime.getView(), empty);
+    assert.equal(f.selectionWrites, 0);
+    assert.deepEqual(f.selection, original);
+  }
+});
+
+test('an unwritten explicit default can be saved by retrying the same selection', async t => {
+  const original = { defaultModelId: 'model-a', models: { 'model-a': { maxTokens: 4096 } } };
+  const f = fixture({
+    selection: original,
+    fetch: async () => new Response(JSON.stringify({ data: [{ id: 'model-a' }, { id: 'model-b' }] })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  let writable = false;
+  const settings = {
+    assertCurrent() {},
+    async verify() {},
+    async saveSelection(selection) {
+      if (!writable) throw new IamError('IAM_MODEL_SELECTION_UNWRITTEN', 'synthetic write failure');
+      return f.iam.saveModelSelection(selection);
+    },
+  };
+  const selectModel = () => f.runtime.updateModelOptions(undefined, settings, { defaultModelId: 'model-b' });
+
+  const first = await selectModel();
+  assert.equal(first.persisted, false);
+  assert.equal(first.defaultModelId, 'model-b');
+  assert.equal(f.runtime.getView().selectionError, 'IAM_MODEL_SELECTION_UNWRITTEN');
+  assert.equal(f.selectionWrites, 0);
+  assert.deepEqual(f.selection, original);
+
+  writable = true;
+  const retried = await selectModel();
+  assert.equal(retried.persisted, true);
+  assert.equal(retried.defaultModelId, 'model-b');
+  assert.equal(f.runtime.getView().selectionError, null);
+  assert.equal(f.selectionWrites, 1);
+  assert.deepEqual(f.selection, { defaultModelId: 'model-b', models: { ...original.models, 'model-b': {} } });
 });

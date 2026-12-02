@@ -127,7 +127,7 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
     retired.push(instance);
   };
   return {
-    mount, unmount, render,
+    mount, unmount, render, storage: persisted,
     async settled() { await new Promise(setImmediate); },
     async tick() { await Promise.all([...intervals.values()].map((callback) => callback())); },
     advanceTime(ms, { advanceWall = true } = {}) {
@@ -136,8 +136,9 @@ export async function mountPage(fetch, { eventSource, now = Date.now(), navigato
       for (const [id, timer] of timeouts) if (timer.at <= clock) { timeouts.delete(id); timer.fn(); }
     },
     focus() { window.dispatchEvent(new Event('focus')); },
-    keyDown(props = {}) {
+    keyDown({ target, ...props } = {}) {
       const event = Object.assign(new Event('keydown', { cancelable: true }), props);
+      if (target) Object.defineProperty(event, 'target', { value: target });
       window.dispatchEvent(event);
       return event;
     },

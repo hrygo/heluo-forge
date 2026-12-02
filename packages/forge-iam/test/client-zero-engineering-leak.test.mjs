@@ -130,6 +130,6 @@ test('rendered generic surfaces contain zero engineering leakage or protocol jar
   }
   assert.match(combinedText, /AI 服务 · 已就绪/);
   assert.match(combinedText, /步骤 1 \/ 3/);
-  assert.match(combinedText, /默认企业模型/);
+  assert.match(combinedText, /首选企业模型/);
 });
 

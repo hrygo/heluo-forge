@@ -391,7 +391,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -417,7 +417,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
       return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
     }))),
     ...(pnpmStore === undefined ? {} : { pnpmStore }),
-    createRuntime,
+    createRuntime: makeRuntime,
     spawnProfile: spawnProfile ?? (() => {
       const process = webProfile();
       processes.push(process);
@@ -609,6 +609,7 @@ test('a failed first run keeps the window on the status page with a tray retry, 
     platform: 'linux',
     state: 'failed',
     code: 'FIRST_RUN_FAILED',
+    action: 'retry-setup',
     installer: 'IAM_CLIENT_SECRET_PROVISION_FAILED',
     reason: 'init: 调用 dsh 失败（/a/host/path）',
     remedy: guidanceFor('FIRST_RUN_FAILED'),
@@ -746,7 +747,7 @@ test('a service that does not come up is written to the log with what it printed
   assert.equal(entry.includes('企业配置初始化：失败'), false, 'the setup did not fail: the start after it did');
   assert.deepEqual(
     { ...timedOut.windows[0].page.webContents.fileLoads.at(-1).query },
-    { platform: 'linux', state: 'failed', code: 'START_TIMEOUT', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log') },
+    { platform: 'linux', state: 'failed', code: 'START_TIMEOUT', action: 'retry-workspace', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log') },
   );
   assert.equal(timedOut.messages.length, 0, 'no dialog: the app stays for a retry');
   assert.equal(timedOut.log.includes('quit'), false);
@@ -796,7 +797,7 @@ test('a refused employee package and a failure that ends the application are wri
   assert.match(refused, /^=== [^\n]+ 企业配置初始化：失败 ===\n错误码：ASSETS_INVALID\n说明：the employee package is not intact\n问题：\n  .+does not match its digest$/mu);
   assert.equal(refused.includes('安装器'), false);
   // The page has no installer verdict to show: the shell's guidance for the code stands in.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', remedy: guidanceFor('ASSETS_INVALID'), log });
+  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
 
   const fatal = world(t, { diagnosticLog: join(root, 'fatal.log'), preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); } });
   assert.deepEqual(await fatal.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
@@ -810,7 +811,7 @@ test('without a package, with a broken one, or with a forbidden bind address, no
   assert.equal(tampered.processes.length, 0);
   assert.equal(tampered.messages.length, 0, 'a retryable state is shown in the window, not a dialog');
   // No installer ran, so the shell's guidance for the code is what the page says to do.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', remedy: guidanceFor('ASSETS_INVALID') });
+  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID') });
 
   const none = world(t, { candidates: [join(temp(t), 'absent')] });
   assert.deepEqual(await none.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
@@ -928,7 +929,55 @@ test('a recoverable non-first-run workspace startup failure stays on status.html
   assert.equal(fx.messages.length, 0, 'recoverable failure stays on status.html instead of modal quit');
   assert.equal(fx.log.includes('quit'), false);
   assert.equal(fx.windows[0].page.webContents.fileLoads.at(-1).query.code, 'SPAWN_FAILED');
+  assert.equal(fx.windows[0].page.webContents.fileLoads.at(-1).query.action, 'retry-workspace');
   assert.ok(fx.trays[0].menu.some((item) => item.label === '重新启动工作台'));
+});
+
+test('an unconfirmed stop on initial or daily workspace startup only waits once and offers no retry', async (t) => {
+  const done = world(t);
+  await done.shell.outcome;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const daily = { assets: done.pkg.directory, markerPath: join(done.root, 'userData', 'first-run.json') };
+  for (const startup of [daily, {}]) {
+    const logPath = join(temp(t), 'startup.log');
+    let launches = 0;
+    let stops = 0;
+    const fx = world(t, {
+      ...startup,
+      diagnosticLog: logPath,
+      failureStopWaitMs: 30,
+      makeRuntime: () => ({
+        start: async () => {
+          launches += 1;
+          throw new ShellError('START_TIMEOUT', 'synthetic startup deadline');
+        },
+        stop: () => {
+          stops += 1;
+          return new Promise(() => {});
+        },
+        snapshot: () => ({ output: { stderr: 'synthetic service output' } }),
+      }),
+    });
+    await tick();
+    assert.equal(stops, 1, 'cleanup starts once when startup fails');
+    t.mock.timers.tick(29);
+    await tick();
+    assert.equal(fx.messages.length, 0, 'the original stop window is still open');
+    t.mock.timers.tick(1);
+    await tick();
+    assert.equal(stops, 1, 'the error report does not ask the same runtime to stop again');
+    assert.equal(fx.messages.length, 1, 'the first stop deadline reaches the failure dialog');
+    assert.match(fx.messages[0].message, /START_TIMEOUT/);
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT' });
+    assert.equal(fx.log.at(-1), 'quit');
+    assert.equal(fx.trays[0].menu.some((item) => /重试企业配置|重新启动工作台/.test(item.label)), false);
+    const page = fx.windows[0].page.webContents;
+    assert.equal(page.fileLoads.some(({ query }) => query.state === 'failed'), false);
+    page.own['did-navigate-in-page']({}, `${pathToFileURL('/brand/status.html').href}#heluo-retry`, true);
+    await tick();
+    assert.equal(launches, 1);
+    assert.match(readFileSync(logPath, 'utf8'), /错误码：START_TIMEOUT[\s\S]+synthetic service output/);
+  }
 });
 
 test('a second copy of the app leaves at once: one process owns the profile', async (t) => {
@@ -1471,10 +1520,14 @@ test('in-page #heluo-retry and #heluo-apply-update work on status.html and are i
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
   const page = fx.windows[0].page.webContents;
   // Mismatched file path and non-file URL are ignored.
-  page.own['did-navigate-in-page']({}, 'https://evil.corp.example/#heluo-retry');
-  page.own['did-navigate-in-page']({}, 'file:///tmp/other.html#heluo-retry');
+  page.own['did-navigate-in-page']({}, 'https://evil.corp.example/#heluo-retry', true);
+  page.own['did-navigate-in-page']({}, 'file:///tmp/other.html#heluo-retry', true);
   await tick();
   assert.equal(attempts, 1);
+
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, false);
+  await tick();
+  assert.equal(fx.processes.length, 0, 'a matching file signal from a subframe is ignored');
 
   // Valid status page hash triggers retryFirstRun.
   const waitFor = (predicate, label, timeoutMs = 5000) => new Promise((resolveWait, rejectWait) => {
@@ -1485,20 +1538,22 @@ test('in-page #heluo-retry and #heluo-apply-update work on status.html and are i
     }, 5);
   });
   firstRunShouldFail = false;
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await waitFor(() => page.loads.length > 0 && fx.processes.length === 1, 'first-run retry workspace load');
   assert.equal(attempts, 2);
   assert.equal(page.loads.length, 1);
 
   // Once on workspace (onStatusPage === false), #heluo-retry is permanently ignored.
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await tick();
   assert.equal(attempts, 2);
 });
 
-test('forced update routes expose explicit retryable/action flags, support #heluo-apply-update, and enter workspace if force is revoked', async (t) => {
+test('forced update routes expose only available actions, support #heluo-apply-update, and enter workspace if force is revoked', async (t) => {
   const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
-  let phase = 'download-fail';
+  let phase = 'downloading';
+  let finishDownload;
+  let downloads = 0;
   let applied = false;
   const updater = {
     checkForUpdates: async () => {
@@ -1506,6 +1561,8 @@ test('forced update routes expose explicit retryable/action flags, support #helu
       return { status: 'available', available: { version: '0.5.0', force: true } };
     },
     downloadUpdate: async () => {
+      downloads += 1;
+      if (phase === 'downloading') return new Promise((resolveDownload) => { finishDownload = resolveDownload; });
       if (phase === 'download-fail') return { status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } };
       return { status: 'ready', available: { version: '0.5.0', force: true }, downloadedPath: '/tmp/up.exe' };
     },
@@ -1516,17 +1573,22 @@ test('forced update routes expose explicit retryable/action flags, support #helu
   };
   const fx = world(t, { updater });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
-  await new Promise((r) => setTimeout(r, 20));
-  const loads = fx.windows[0].page.webContents.fileLoads;
-  assert.equal(loads.some((l) => l.query.retryable === '0'), true, 'downloading state hides retry button');
+  const page = fx.windows[0].page.webContents;
+  const loads = page.fileLoads;
+  assert.equal(loads.at(-1).query.action, undefined, 'downloading state has no available action');
+  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  await tick();
+  assert.equal(downloads, 1, 'the hidden retry action cannot interrupt an active download');
+  finishDownload({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+  await tick();
   assert.equal(loads.at(-1).query.action, 'retry-update');
 
   // Retry via #heluo-retry succeeds download -> action=apply-update -> #heluo-apply-update quits.
   phase = 'download-ready';
-  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(loads.at(-1).query.action, 'apply-update');
-  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`);
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`, true);
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(applied, true);
   assert.equal(fx.log.at(-1), 'quit');
@@ -1537,7 +1599,7 @@ test('forced update routes expose explicit retryable/action flags, support #helu
   assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await new Promise((r) => setTimeout(r, 20));
   phase = 'revoked';
-  fx2.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
+  fx2.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await new Promise((resolveWait, rejectWait) => {
     const deadline = Date.now() + 5000;
     const timer = setInterval(() => {
@@ -1574,7 +1636,7 @@ test('non-first-run PORT_CONFLICT preserves runtime snapshot in log and recovers
   const logText = readFileSync(logPath, 'utf8');
   assert.match(logText, /PORT_CONFLICT/);
   assert.match(logText, /EADDRINUSE/);
-  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`);
+  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
   await new Promise((resolveWait, rejectWait) => {
     const deadline = Date.now() + 5000;
     const timer = setInterval(() => {

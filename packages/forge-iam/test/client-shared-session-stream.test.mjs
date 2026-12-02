@@ -7,7 +7,8 @@ const signedOut = { state: 'signed-out', configured: true, signedIn: false, canS
   gatewayCredential: { state: 'unconfigured' }, missing: [], exclusive: 'ok' };
 const ready = { ...signedOut, state: 'ready', signedIn: true, canSignIn: false, canSignOut: true,
   principal: 'synthetic-person', gatewayCredential: { state: 'configured', matchesAccount: true, baseURL: 'https://gateway.corp.example/v1' },
-  modelAccess: { state: 'ready', models: [] } };
+  modelAccess: { state: 'ready', defaultModelId: 'alpha',
+    models: [{ id: 'alpha', enabled: true, streaming: true, isDefault: true }] } };
 const other = { ...ready, principal: 'synthetic-other' };
 const nodes = (node) => node && typeof node === 'object' ? [node, ...(node.children ?? []).flatMap(nodes)] : [];
 const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
@@ -435,8 +436,9 @@ test('一个组件正在退出时其余订阅者仍可更新', async (t) => {
 
 test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅', async (t) => {
   const stream = events();
+  let view = signedOut;
   const page = await mountPage(async (path) => {
-    if (path === '/api/forge-iam/view') return Response.json(signedOut);
+    if (path === '/api/forge-iam/view') return Response.json(view);
     if (path === '/api/forge-iam/sign-in') return Response.json({ view: ready });
     if (path === '/api/forge-iam/cancel') return Response.json({ view: signedOut });
     throw new Error(`unexpected synthetic request: ${path}`);
@@ -446,6 +448,7 @@ test('登录与向导关闭推进各自 epoch 后，其余组件仍持续订阅'
   const beforeLogin = stream.streams.at(-1);
   await button(page, 'forge-iam', '登录企业账号').props.onClick();
   assert.equal(beforeLogin.closed, true);
+  view = other;
   stream.streams.at(-1).emit(other);
   assert.match(text(page.render('forge-iam-onboarding')), /准备就绪/);
   const beforeClose = stream.streams.at(-1);
