@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.24 |
+| 版本 | V0.3.25 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -102,6 +102,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 桌面冷启动完整解析顶层摘要清单。只延后读取 `components/coremail/` 下的文件，保持对核心资产的校验。合成夹具覆盖含空格和中文的路径、组件文件被篡改、缺失或替换为同摘要的包外链接、移除组件后的重启，以及异常的核心或摘要清单。完整制品校验拒绝这三类组件故障。 桌面更新发现沿用核心校验边界。组件故障时仍可解析已声明且通过摘要校验的更新配置，更新文件被改写时跳过该配置。
 - [x] 宿主样机通过 macOS arm64 DMG、Windows x64 目录 ZIP 和 Linux x64／arm64 DEB 中的独立 Node 执行 `node:sqlite` 写入与回读。样机拒绝同版本但禁用了 SQLite 的运行时。
 - [x] 随包 `init-enterprise-plugin.mjs` 对核心安装成功的 `web` 检查实际 Node 24 LTS 与内存 SQLite。合成员工 ZIP 的真实启动器通过 macOS arm64 和断网 Linux x64／arm64 演练。旧包、普通 profile 和 dry-run 保持核心路径，组件预检失败保留核心退出码。 [员工 Web 验证记录](../design/verification/coremail-bundled-activation.md#员工-web-运行时预检)
+- [x] 原生 Windows x64 作业已从合成制包目录执行 `install-windows.cmd`，分别核验 SQLite 可用和禁用时的同版 Web 安装路径。
 - [ ] 在原生 Windows 设备或 runner 上通过合成员工 ZIP 的 `install-windows.cmd` 复跑 Web 运行时预检。
 - [ ] 扩展现有包和 `--dry-run` 用例，加冷机、无公网、非 ASCII／含空格路径、组件准备挂起、校验错误与重启重试。证明旧包和普通自定义 profile 继续走核心路径，邮件错误只影响组件结果。
 - [ ] 员工 Web 在运行时预检通过后独立准备已验签的组件。Desktop 以 `main.mjs` 中的独立 `RUNTIME_NODE` 调用后台准备器。`shell.mjs` 先完成核心验证与工作区启动，随后单飞后台校验和准备，发生退出／升级时取消。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。

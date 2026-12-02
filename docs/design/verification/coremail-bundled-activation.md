@@ -284,4 +284,6 @@ node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal
 
 在同一 macOS 沙箱上，实际 Node 26.12.1 自带 SQLite 3.54.1，核心安装成功并退出 `0`，组件报告 `NODE_24_LTS_REQUIRED`。
 
-CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。原生 Windows CI 在含中文和空格的交付路径中执行制包生成的 `install-windows.cmd`。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。本机 macOS 通过夹具制包部分，Windows 子用例仍待原生作业。实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。
+CLI 进程回归另外验证同版已安装 Web、`auto` 解析到 Web、包外链接、非普通清单、包外制品以及 dry-run。
+
+Windows x64 原生 CI 从含中文和空格的合成制包目录执行 `install-windows.cmd`。两条已安装 Web 路径分别核对 SQLite 可用与禁用时的日志、隔离 DSH 回读和 profile 文件。原生子用例实际执行，2 项通过、0 项跳过。ZIP 解包到员工路径的复跑、实际组件签名、Desktop 独立后台准备及挂起取消按后续验收。 [Windows 制包目录启动器](https://github.com/hrygo/heluo-forge/actions/runs/46798387046/job/143178388924)

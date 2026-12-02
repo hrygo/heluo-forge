@@ -685,9 +685,17 @@ test('employee Windows launcher checks the actual Coremail runtime', async (t) =
   assert.equal(built.written, true);
   assert.equal(readFileSync(built.archive).subarray(0, 4).toString('latin1'), ZIP_MAGIC);
 
-  // Move the unpacked payload to exercise the employee path independently of archive creation.
+  // On the native runner, start with the archive that the packager hands to the employee.
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
   const employee = join(input.root, '员工 包');
-  renameSync(delivery, employee);
+  if (process.platform === 'win32') {
+    const extracted = join(input.root, 'extracted');
+    mkdirSync(extracted);
+    execFileSync(join(systemRoot, 'System32', 'tar.exe'), ['-xf', built.archive, '-C', extracted], { timeout: 15_000 });
+    renameSync(join(extracted, basename(delivery)), employee);
+  } else {
+    renameSync(delivery, employee);
+  }
   const installer = join(employee, 'installer');
   const launcher = join(installer, 'install-windows.cmd');
   assert.match(readFileSync(launcher, 'utf8'), /\r\n/u);
@@ -727,7 +735,6 @@ test('employee Windows launcher checks the actual Coremail runtime', async (t) =
     writeFileSync(join(bin, 'npm.cmd'), '@node "%~dp0\\no-npm.js" %*\r\n');
     writeFileSync(join(bin, 'no-npm.js'), 'process.exit(86);');
 
-    const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
     const systemBin = join(systemRoot, 'System32');
     const cmd = join(systemBin, 'cmd.exe');
     for (const [name, nodeOptions, runtimeLine] of [
