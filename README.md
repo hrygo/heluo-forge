@@ -56,3 +56,5 @@
 | 实现、验收与参与 | [逐模块验证记录](docs/design/README.md#22-实现与验证入口) · [文档总览](docs/README.md) · [贡献指南](CONTRIBUTING.md) |
 
 仓库的包元数据采用 `UNLICENSED`。使用与分发须遵循适用许可及企业要求。
+
+<!-- CI validation fixture for the documentation fast path. -->
