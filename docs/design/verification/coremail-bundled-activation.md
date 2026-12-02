@@ -279,9 +279,19 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ma
 
 同一隔离环境也覆盖两端先后被 `SIGKILL`。两端按候选回执使用 12 秒和 22 秒的错峰租期。Web 退出后，其原 ShellEnv CLI 立即因本机 IPC 关闭而失效。worker 在租期内仍认可有效授予，租期到期后旧授予的状态请求返回 403，持有数从二减为一。Desktop 的工具、Host 资源和 ShellEnv CLI 继续使用相同实例，Client 描述符仍可读取。终止 Desktop 后，观察到末次租期到期 109 毫秒后原进程退出，原监听拒绝连接。两端均未执行正常撤回，测试驱动在核对退出后才清理。两套 profile 配置摘要保持一致，真实邮箱请求为零。该单次耗时仅作为本次观测值。
 
-实际组件返回受管 Client 描述符。同 Host 的会话隔离和浏览器内 Client 的装配、授权与撤回待验收。正式签名闭包、其余目标平台和真实邮箱取证按对应门禁执行。
+该轮实际组件回读了受管 Client 描述符。同 Host 会话隔离和浏览器撤回由下节的当前候选复跑提供证据。
 
 实际候选受管 CLI 在同一类隔离环境使用测试签名闭包与测试签名的探测 profile。回环 TLS 连接中断与登录门户分别返回 `MANAGED_PROBE_UNREACHABLE` 和 `MANAGED_PROBE_RESPONSE`，均无证明。恢复正常响应后，匿名探测取得新证明。准备后以及三次探测后均读回 `stopped`、零持有权、无实例和无数据目录。邮箱请求为零。准备和探测验证调用激活零次。企业端点与正式签名仍按对应门禁验收。
+
+### 原生 DSH 会话隔离与浏览器撤回
+
+2026-12-02 在 macOS arm64 以回环网络、官方 DSH `0.2.2-rc.5`、Node `24.21.0` 和 Chromium `159.0.8154.6` 复跑本地产品候选，使用测试签名闭包和合成探测 profile。测试驱动将实际激活回执中的入口、授予、运行时与 Client 摘要传给候选仓的原生 DSH 夹具，耗时约 10 秒。两个 Host 共享同一实际实例和 PID。
+
+- `web` 和 `heluo-desktop` 各有两个不同会话的 `workspace-write` Agent。属主可调用状态工具及 Skill 指向的受管 CLI，两者读回同一实例。另一 Agent 及无 Agent 调用取不到工具，也无法借用已持有的工具引用。另一 Agent 读不到 Skill，三种上下文均未收到受管 ShellEnv 路径。
+- 真实 DSH Client 资源对无连接身份返回 401，对本 profile 的有效请求返回 200，跨 profile 返回 403。Chromium 在两端加载 Client 后均读回 `login_required`。撤回 Web 后，旧工具与 CLI 拒绝执行，已加载的旧 Client 返回 403，Desktop 继续使用同一实例并返回 200。Web 换代后，新 Client 返回 200，旧 Client 和其他 profile 的挂载标识仍被拒绝。
+- 卸载后两端不再提供受管工具或 Skill，留存的状态工具引用被拒绝。最后一份持有权释放后，原 PID 退出，控制接口回读 `stopped`。探测保持匿名，邮箱请求为零。
+
+独立复跑覆盖上述正常流和撤回。候选自带全量用例在篡改运行时的负向场景先返回 `MANAGED_TIMEOUT`，预期为 `MANAGED_INSTALLED_RUNTIME_CHANGED`。两次独立运行也分别出现一次激活超时和一次启动撤回。冷启动稳定性、负向错误回执、正式签名闭包、其余目标平台与真实邮箱仍待验收。
 
 ### Linux 容器宿主复跑
 

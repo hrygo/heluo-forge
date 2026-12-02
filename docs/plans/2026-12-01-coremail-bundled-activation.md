@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.46 |
+| 版本 | V0.3.47 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -126,7 +126,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] macOS arm64 的锁定 DSH 以测试签名闭包加载 Coremail 产品候选和同版 `dsh-mail`。两 profile 共享实际 worker，逐端撤回与最后一端退出通过。 [产品候选联验](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
 - [x] macOS arm64 的同一产品候选通过双 Host 强制终止。先终止 Web 后，原 CLI 立即失效，worker 在其租期到期后拒绝旧授权。Desktop 使用同一实例继续运行。终止最后一端后，worker 在末次租期到期后自行关闭进程和监听。测试签名、浏览器实际装配和其余平台的验收范围见验证记录。 [产品候选崩溃回收](../design/verification/coremail-bundled-activation.md#双-profile-产品候选联合验证)
 - [x] Forge 合成样机在锁定 DSH 的每个 Host 启动两个不同会话的 `workspace-write` Agent。启用和重新启用时只有属主能派发受管工具与取得 ShellEnv 合成标记。另一 Agent 和无 Agent 的调用在每个相位均被拒绝。 [同 Host 会话隔离复跑](../design/verification/coremail-bundled-activation.md#同-host-会话隔离)
-- [ ] 在真实 Host 中复验授予绑定到当前 profile、Agent 会话与代次。覆盖同一 Host 的两个 Agent、工具、ShellEnv、CLI、Skill 和浏览器 Client。S0 保持待签收。
+- [x] 在 macOS arm64 的锁定原生 DSH 上复跑测试签名的实际候选。同 Host 的其他 Agent、无 Agent、旧授予与跨 profile 调用被拒绝。两端通过属主工具、受管 CLI 和 Skill 访问同一实例。Chromium 验证逐端撤回、重新授予和旧 Client 拒绝，最后一份持有权释放后进程停止。 [原生候选复跑](../design/verification/coremail-bundled-activation.md#原生-dsh-会话隔离与浏览器撤回)
+- [ ] 用正式签名闭包按目标复跑同 Host 会话、代次与浏览器 Client 门禁。核对冷启动稳定性及篡改时的错误回执。S0 待联合签收。
 - [x] 锁定 DSH 的两个隔离 profile 通过合成启用门禁。无准备回执、禁用、探测不可达、证明到期或换代、探测或取得持有权期间禁用、归属冲突和服务不健康时，当前会话均无受管入口。有效证明经同一入口实际挂载并撤回。四个独立变异核对证明到期、代次、挂载前复查和本次持有权释放。 [启用门禁证据](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
 - [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
