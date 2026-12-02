@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -17,7 +18,7 @@ import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { baseNameOf, sha256 } from '../scripts/lib/release-support.mjs';
-import { releaseToolFiles, buildPublicRelease } from '../scripts/build-public-release.mjs';
+import { buildPublicRelease, createReleaseSource, releaseToolFiles } from '../scripts/build-public-release.mjs';
 import { createReleaseTree, ENTRY, MEMBER, put } from './fixtures/release-tree.mjs';
 
 test('the artifact name survives a runner that joins with backslashes', () => {
@@ -430,6 +431,23 @@ test('refuses a bundle that does not ship its declared patch layer', (t) => {
   expectCode(
     () => buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag: `v${VERSION}`, license: 'Apache-2.0' }),
     'ARTIFACT_INVALID',
+  );
+});
+
+test('reads a source archive that exceeds the package archive budget', (t) => {
+  const root = temp(t);
+  const contents = randomBytes(33 * 1024 * 1024);
+  git(root, ['init', '-q']);
+  writeFileSync(join(root, 'artwork.bin'), contents);
+  commitAll(root, 'add source artwork fixture');
+
+  const archive = createReleaseSource({ root, version: VERSION, destination: temp(t) });
+  assert.equal(archive.entries.length, 1);
+  assert.equal(archive.entries[0].path, 'artwork.bin');
+  assert.equal(archive.entries[0].sha256, sha256(contents));
+  assert.throws(
+    () => readBundleEntries(archive.path, { prefix: archive.prefix }),
+    { code: 'BUNDLE_ARCHIVE_TOO_LARGE', message: /compressed input/u },
   );
 });
 

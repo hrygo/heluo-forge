@@ -162,6 +162,30 @@ export function verifyAsset(brandDir, byPath, relPath) {
   return { bytes, entry };
 }
 
+function readIconPng(brandDir, byPath, size) {
+  const relPath = `sizes/app-icon-${size}.png`;
+  const { bytes } = verifyAsset(brandDir, byPath, relPath);
+  const { width, height } = pngSize(bytes, relPath);
+  if (width !== size || height !== size) {
+    throw new IconError('SIZE_MISMATCH', `${relPath} 声明 ${size}px，实际 ${width}x${height}`);
+  }
+  return bytes;
+}
+
+function packProductIcons(pngs) {
+  return {
+    pngs,
+    ico: buildIco(ICO_SIZES.map((size) => ({ size, png: pngs.get(size) }))),
+    icns: buildIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: pngs.get(size) }))),
+  };
+}
+
+/** Assemble the product icon set from the verified PNG cuts. */
+export function readProductIcons(brandDir, byPath) {
+  const pngs = new Map(ALL_PNG_SIZES.map((size) => [size, readIconPng(brandDir, byPath, size)]));
+  return packProductIcons(pngs);
+}
+
 function toolAvailable(name) {
   try {
     execFileSync(name, name === 'sips' ? ['--version'] : ['--version'], { stdio: 'ignore' });
@@ -297,12 +321,7 @@ export function deriveAll({ brandDir, outputDir, rasterizer = 'auto', now = () =
   for (const size of ALL_PNG_SIZES) {
     const relPath = `sizes/app-icon-${size}.png`;
     if (byPath.has(relPath) && existsSync(join(brandDir, relPath))) {
-      const { bytes } = verifyAsset(brandDir, byPath, relPath);
-      const { width, height } = pngSize(bytes, relPath);
-      if (width !== size || height !== size) {
-        throw new IconError('SIZE_MISMATCH', `${relPath} 声明 ${size}px，实际 ${width}x${height}`);
-      }
-      pngs.set(size, bytes);
+      pngs.set(size, readIconPng(brandDir, byPath, size));
       generators.set(size, 'committed');
     }
   }
@@ -346,8 +365,9 @@ export function deriveAll({ brandDir, outputDir, rasterizer = 'auto', now = () =
     });
   };
   for (const size of ALL_PNG_SIZES) record(`sizes/app-icon-${size}.png`, pngs.get(size), generators.get(size));
-  record('app-icon.ico', buildIco(ICO_SIZES.map((size) => ({ size, png: pngs.get(size) }))), 'built');
-  record('app-icon.icns', buildIcns(ICNS_ENTRIES.map(({ type, size }) => ({ type, png: pngs.get(size) }))), 'built');
+  const { ico, icns } = packProductIcons(pngs);
+  record('app-icon.ico', ico, 'built');
+  record('app-icon.icns', icns, 'built');
 
   const derivation = {
     schema: DERIVATION_SCHEMA,
