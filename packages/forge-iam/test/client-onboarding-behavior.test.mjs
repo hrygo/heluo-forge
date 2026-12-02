@@ -1062,6 +1062,65 @@ test('SignedOutBanner「继续配置」reopens Onboarding cleanly at step 2 afte
   assert.equal(findBtn('forge-iam-onboarding', '保存并继续').props.disabled, false);
 });
 
+for (const confirmed of [true, false]) {
+  test(`a shared credential view before the settings receipt ${confirmed ? 'resumes the tour on unlock' : 'keeps the tour blocked when the result is unknown'}`, async (t) => {
+    const { mountPage } = await import('./support/client-page.mjs');
+    const pending = Promise.withResolvers();
+    const configuredView = { ...configured, modelAccess: available };
+    let view = { ...configured, gatewayCredential: { state: 'unconfigured', baseURL: configured.gatewayCredential.baseURL } };
+    let reads = 0;
+    let writes = 0;
+    const page = await mountPage(async (path, init) => {
+      if (path === '/api/forge-iam/view') {
+        reads++;
+        return Response.json(view);
+      }
+      if (path === '/api/forge-iam/credential' && init?.method === 'PUT') {
+        writes++;
+        return pending.promise;
+      }
+      throw new Error(`unexpected synthetic request: ${path}`);
+    }, { trackEffectDeps: true });
+    t.after(() => page.close());
+    const settings = 'forge-iam';
+    const tour = 'forge-iam-onboarding';
+    const banner = 'forge-iam-banner';
+    const text = (node) => typeof node === 'string' ? node : node?.type === 'style' ? '' : (node?.children ?? []).map(text).join('');
+    const button = (id, label) => nodes(page.render(id)).find((node) => node.type === 'button' && text(node) === label);
+    page.storage.set(markerKey, 'skipped');
+    page.mount(settings);
+    page.mount(tour);
+    page.mount(banner);
+    await page.settled();
+
+    const key = nodes(page.render(settings)).find((node) => node.props?.['aria-label'] === '个人访问凭证');
+    key.props.onChange({ target: { value: 'synthetic-settings-credential' } });
+    const saving = button(settings, '保存凭据').props.onClick();
+    assert.equal(writes, 1);
+    await button(banner, '继续配置').props.onClick();
+    assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+
+    view = configuredView;
+    await page.tick();
+    assert.equal(button(tour, '保存并继续').props.disabled, true);
+    assert.match(text(page.render(tour)), /步骤 2 \/ 3/);
+    const readsBeforeReceipt = reads;
+    pending.resolve(confirmed ? Response.json({ view }) : new Response(null, { status: 502 }));
+    await saving;
+    page.render(tour);
+
+    if (confirmed) {
+      assert.match(text(page.render(tour)), /步骤 3 \/ 3/);
+      assert.equal(button(tour, '保存并继续'), undefined);
+    } else {
+      assert.match(text(page.render(tour)), /保存结果未确认/);
+      assert.equal(button(tour, '保存并继续').props.disabled, true);
+    }
+    assert.equal(reads, readsBeforeReceipt, 'the settled write must not require another view fetch');
+    assert.equal(writes, 1);
+  });
+}
+
 test('a stale banner recalls onboarding for the account already observed by the tour', async (t) => {
   const { mountPage } = await import('./support/client-page.mjs');
   const currentAccount = { ...configured, principal: 'person-bob', modelAccess: available };

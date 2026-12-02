@@ -5535,6 +5535,16 @@ window.__ModuleLoader__.load({
       return typeof view?.principal === 'string' && view.principal ? view.principal : null;
     }
 
+    function advanceOnboardingAfterCredential(current, view, writeState) {
+      if (!current.open || current.step !== 1 || current.saving || current.closing || writeState !== 'idle'
+        || !onboardingCredentialPrincipal(view) || !presentSession(view).ready
+        || !deriveGatewayUi(view?.gatewayCredential).configured) return current;
+      return {
+        ...current, view, ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT, ...EMPTY_LOGIN_LINK,
+        step: 2, showAdvanced: false, notice: null,
+      };
+    }
+
     function onboardingAddressPolicyChanged(state, view) {
       const next = deriveGatewayUi(view?.gatewayCredential);
       if (!presentSession(view).ready || next.unknown) return false;
@@ -5752,7 +5762,8 @@ window.__ModuleLoader__.load({
         const gatewayUi = deriveGatewayUi(state.view?.gatewayCredential);
         const presetBaseURL = onboardingPresetBaseURL(state.view);
         const keyPrincipal = onboardingCredentialPrincipal(state.view);
-        const inputDisabled = state.closing || state.saving || !keyPrincipal || gatewayUi.unknown || credentialWrite.state !== 'idle';
+        const inputDisabled = state.closing || state.saving || !keyPrincipal || gatewayUi.unknown
+          || gatewayUi.configured || credentialWrite.state !== 'idle';
         return h('div', { style: { marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
           keyPrincipal ? h('div', { style: muted }, '当前企业账号 ', h('strong', null, keyPrincipal)) : null,
           gatewayUi.unknown
@@ -6053,6 +6064,8 @@ window.__ModuleLoader__.load({
             ...EMPTY_LOGIN_LINK,
           };
           if (!current.open) return { ...current, view };
+          const advanced = advanceOnboardingAfterCredential(current, view, credentialWrite.state);
+          if (advanced !== current) return advanced;
           const sessionUi = deriveSessionUi(view);
           const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
           const editingCredential = current.step === 1;
@@ -6063,15 +6076,13 @@ window.__ModuleLoader__.load({
           // A previous binding distinguishes losing a credential from choosing “稍后配置”.
           const lostCredential = settingUpModel && hadModelBinding && sessionUi.ready
             && !gatewayUi.configured && !gatewayUi.unknown;
-          const confirmedCredential = editingCredential && sessionUi.ready && gatewayUi.configured
-            && !deriveGatewayUi(current.view?.gatewayCredential).configured && !current.saving && credentialWrite.state === 'idle';
-          const resetCredential = lostSession || changedAccount || lostCredential || confirmedCredential;
+          const resetCredential = lostSession || changedAccount || lostCredential;
           const newCredentialStep = gatewayUi.configured ? 2 : 1;
           return {
             ...current,
             view,
             ...(sessionUi.authenticating ? {} : EMPTY_LOGIN_LINK),
-            ...(sessionUi.ready && (current.step === 0 || changedAccount || lostCredential || confirmedCredential)
+            ...(sessionUi.ready && (current.step === 0 || changedAccount || lostCredential)
               ? {
                 step: newCredentialStep,
                 showAdvanced: newCredentialStep === 1 && !onboardingPresetBaseURL(view),
@@ -6080,12 +6091,18 @@ window.__ModuleLoader__.load({
               : {}),
             ...(lostSession ? { step: 0, ...EMPTY_LOGIN_LINK, notice: '登录状态已变化，请重新登录企业账号。' } : {}),
             ...(resetCredential ? EMPTY_ONBOARDING_CREDENTIAL_DRAFT : {}),
-            ...(editingCredential && !changedAccount && !confirmedCredential && onboardingAddressPolicyChanged(current, view)
+            ...(editingCredential && !changedAccount && onboardingAddressPolicyChanged(current, view)
               ? ONBOARDING_ADDRESS_POLICY_CHANGED : {}),
             ...(sessionUi.failed ? { notice: errorNotice(view.error ?? 'IAM_REQUEST_FAILED') } : {}),
           };
         });
       }, viewBarrier, viewRevision);
+
+      React.useEffect(() => {
+        if (writeState !== 'idle') return;
+        // The configured Host view can arrive before a write from Settings settles.
+        setState((current) => advanceOnboardingAfterCredential(current, current.view, credentialWrite.state));
+      }, [writeState, state.saving]);
 
       const startLogin = async () => {
         if (signingInRef.current || closingRef.current) return;
@@ -6145,7 +6162,8 @@ window.__ModuleLoader__.load({
         const { epoch, view: currentView } = sessionRef.current;
         const principal = onboardingCredentialPrincipal(state.view);
         if (!principal || principal !== currentView?.principal || !presentSession(currentView).ready || epoch !== renderedSessionEpoch) return;
-        if (deriveGatewayUi(currentView.gatewayCredential).unknown) return;
+        const currentGateway = deriveGatewayUi(currentView.gatewayCredential);
+        if (currentGateway.unknown || currentGateway.configured) return;
         if (onboardingAddressPolicyChanged(state, currentView)) {
           setState((current) => ({ ...current, ...ONBOARDING_ADDRESS_POLICY_CHANGED }));
           return;
@@ -6464,7 +6482,8 @@ window.__ModuleLoader__.load({
       ];
       const step = steps[state.step] ?? steps[0];
       const primaryDisabled = !step.primary || state.closing || state.saving || Boolean(state.modelAction)
-        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || gatewayUi.unknown || writeState !== 'idle'));
+        || (state.step === 1 && (!onboardingCredentialPrincipal(state.view) || !sessionReady || gatewayUi.unknown
+          || gatewayUi.configured || writeState !== 'idle'));
       React.useEffect(() => {
         primaryActionRef.current = { disabled: primaryDisabled, run: step.onPrimary };
       }, [primaryDisabled, step.onPrimary]);
