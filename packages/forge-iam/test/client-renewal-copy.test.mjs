@@ -42,3 +42,19 @@ test('the account card renders the renewal notice it receives', () => {
   assert.ok((body.match(/renewalNotice/g) ?? []).length >= 2,
     'renewalNotice is received but never rendered');
 });
+
+// An ID token rejected only for its time claims means the device clock is off.
+// The account page renders `errorNotice(view.error)` for a failed session, so
+// the sentence must name the fix (sync the clock) rather than fall back to the
+// generic retry advice that sends the person back to the same failure.
+test('clock-related ID token codes tell the person to fix the device clock', () => {
+  const table = /const ERROR_NOTICE = Object\.freeze\(Object\.assign\(Object\.create\(null\), (\{[\s\S]*?\n    \})\)\);/u.exec(clientSource);
+  assert.ok(table, 'ERROR_NOTICE must be a literal table');
+  const notice = Function(`return (${table[1]})`)();
+  for (const code of ['IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE', 'IAM_ID_TOKEN_EXPIRED']) {
+    assert.equal(typeof notice[code], 'string', `${code} must have a notice`);
+    assert.match(notice[code], /本机系统时间/u, `${code} must name the device clock`);
+    assert.match(notice[code], /校准系统时间与时区/u, `${code} must say what to do`);
+    assert.doesNotMatch(notice[code], /重试|联系管理员/u, `${code} must not send the person back to retry`);
+  }
+});

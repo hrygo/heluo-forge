@@ -11,6 +11,7 @@ import {
   safeStateEqual,
   verifyIdToken,
 } from '../src/oidc.mjs';
+import { ID_TOKEN_CLOCK_SKEW_SECONDS } from '../src/service-helpers.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', kty: 'RSA', alg: 'RS256' };
@@ -121,6 +122,43 @@ test('expiry is exclusive at the clock-skew boundary', () => {
   assert.throws(() => verifyIdToken(token, { ...verifyOptions, now: 2000000000 * 1000, skewSeconds: 0 }), (error) => error.code === 'IAM_ID_TOKEN_EXPIRED');
 });
 
+// The service wires this one tolerance into both the sign-in callback and the
+// refresh path, so the acceptance window is asserted through the constant and
+// not through a skew the test picks for itself. A terminal whose clock lags the
+// issuer by a few minutes (Windows endpoints without NTP) used to fail every
+// sign-in with IAM_ID_TOKEN_ISSUED_AT although the token was genuine.
+const TOKEN_SECONDS = 2000000000; // iat, equal to the issuer's signing time
+const issuerTime = (offsetSeconds) => (TOKEN_SECONDS + offsetSeconds) * 1000;
+
+test('the service clock tolerance accepts a terminal clock a few minutes behind the issuer', () => {
+  assert.equal(ID_TOKEN_CLOCK_SKEW_SECONDS, 300);
+  for (const lag of [61, 120, 180, 240, 299, 300]) {
+    const token = idToken({ iat: TOKEN_SECONDS, exp: TOKEN_SECONDS + 7200 });
+    assert.equal(verifyIdToken(token, { ...verifyOptions, now: issuerTime(-lag), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }).sub, 'E1001', `terminal ${lag}s behind`);
+  }
+});
+
+test('the service clock tolerance still rejects issuance beyond the window', () => {
+  const token = idToken({ iat: TOKEN_SECONDS, exp: TOKEN_SECONDS + 7200 });
+  // One second past the window the token is still "issued in the future".
+  assert.throws(() => verifyIdToken(token, { ...verifyOptions, now: issuerTime(-301), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }), (error) => error.code === 'IAM_ID_TOKEN_ISSUED_AT');
+  // A clock ahead of the issuer rejects nothing on iat, but expiry is still enforced.
+  assert.equal(verifyIdToken(token, { ...verifyOptions, now: issuerTime(600), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }).sub, 'E1001');
+  assert.throws(() => verifyIdToken(token, { ...verifyOptions, now: issuerTime(7200 + 300), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }), (error) => error.code === 'IAM_ID_TOKEN_EXPIRED');
+  assert.throws(() => verifyIdToken(token, { ...verifyOptions, now: issuerTime(7200 + 301), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }), (error) => error.code === 'IAM_ID_TOKEN_EXPIRED');
+});
+
+test('nbf is honoured inside the clock tolerance and rejected beyond it', () => {
+  // The enterprise issuer sets nbf 300s before iat to tolerate a slow client.
+  const token = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS - 300, exp: TOKEN_SECONDS + 7200 });
+  assert.equal(verifyIdToken(token, { ...verifyOptions, now: issuerTime(0), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }).sub, 'E1001');
+  // A terminal running ahead of the issuer by the whole tolerance is still inside nbf.
+  assert.equal(verifyIdToken(token, { ...verifyOptions, now: issuerTime(120), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }).sub, 'E1001');
+  // A token whose nbf is still in the future beyond the tolerance is not valid yet.
+  const notYet = idToken({ iat: TOKEN_SECONDS, nbf: TOKEN_SECONDS + 600, exp: TOKEN_SECONDS + 7200 });
+  assert.throws(() => verifyIdToken(notYet, { ...verifyOptions, now: issuerTime(0), skewSeconds: ID_TOKEN_CLOCK_SKEW_SECONDS }), (error) => error.code === 'IAM_ID_TOKEN_NOT_BEFORE');
+});
+
 test('RSA ID token signing keys must have at least 2048 bits', () => {
   const weak = generateKeyPairSync('rsa', { modulusLength: 1024 });
   const weakJwk = { ...weak.publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256' };
@@ -151,12 +189,13 @@ test('ID token time claims must be finite and required where applicable', async 
     ['string iat', idToken({ iat: '123' }), 'IAM_ID_TOKEN_ISSUED_AT'],
     ['infinite iat', tokenWithRawNumber('iat', '1e400'), 'IAM_ID_TOKEN_ISSUED_AT'],
     ['negative infinite iat', tokenWithRawNumber('iat', '-1e400'), 'IAM_ID_TOKEN_ISSUED_AT'],
-    ['future iat', idToken({ iat: Math.floor(Date.now() / 1000) + 120 }), 'IAM_ID_TOKEN_ISSUED_AT'],
+    // Beyond the service tolerance the token is still issued in the future.
+    ['future iat', idToken({ iat: Math.floor(Date.now() / 1000) + ID_TOKEN_CLOCK_SKEW_SECONDS + 60 }), 'IAM_ID_TOKEN_ISSUED_AT'],
     ['missing exp', idToken({ exp: undefined }), 'IAM_ID_TOKEN_EXPIRED'],
     ['infinite exp', tokenWithRawNumber('exp', '1e400'), 'IAM_ID_TOKEN_EXPIRED'],
     ['infinite nbf', tokenWithRawNumber('nbf', '-1e400'), 'IAM_ID_TOKEN_NOT_BEFORE'],
     ['string nbf', idToken({ nbf: '0' }), 'IAM_ID_TOKEN_NOT_BEFORE'],
-    ['future nbf', idToken({ nbf: Math.floor(Date.now() / 1000) + 120 }), 'IAM_ID_TOKEN_NOT_BEFORE'],
+    ['future nbf', idToken({ nbf: Math.floor(Date.now() / 1000) + ID_TOKEN_CLOCK_SKEW_SECONDS + 60 }), 'IAM_ID_TOKEN_NOT_BEFORE'],
   ];
   for (const [name, token, code] of cases) await t.test(name, () => {
     assert.throws(() => verifyIdToken(token, verifyOptions), (error) => error.code === code);

@@ -2118,6 +2118,10 @@ window.__ModuleLoader__.load({
       IAM_CLIENT_AUTH_UNVERIFIED: '无法验证本机的企业登录凭据，请联系管理员核对本机预置的客户端密钥。',
       IAM_CLIENT_AUTH_CHANGED: '客户端认证已变化，请刷新登录状态后重新登录。',
       IAM_CLIENT_AUTH_CONTEXT_INVALID: '当前会话与企业登录配置不匹配，请重新登录。',
+      // 三个时间类校验码同一句：用户能做的是校准本机时间，重试不会改变结果。
+      IAM_ID_TOKEN_ISSUED_AT: '本机系统时间与企业认证服务器的偏差过大，登录未完成。请校准系统时间与时区后重新登录。',
+      IAM_ID_TOKEN_NOT_BEFORE: '本机系统时间与企业认证服务器的偏差过大，登录未完成。请校准系统时间与时区后重新登录。',
+      IAM_ID_TOKEN_EXPIRED: '本机系统时间与企业认证服务器的偏差过大，登录未完成。请校准系统时间与时区后重新登录。',
       IAM_DISPOSED: '登录服务已关闭，请刷新页面。',
       IAM_GRANT_CONTEXT_MISMATCH: '登录状态已变化，请重新登录。',
       IAM_REFRESH_SUBJECT_MISMATCH: '登录状态已变化，请重新登录。',

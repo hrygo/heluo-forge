@@ -27,6 +27,11 @@ export const ERROR_STATUS = Object.freeze({
   IAM_NOT_SIGNED_IN: 401,
   IAM_REFRESH_SUBJECT_MISMATCH: 401,
   IAM_GRANT_CONTEXT_MISMATCH: 401,
+  // The ID token is genuine but the terminal clock is not: a login the person
+  // has to redo after fixing the clock, so the answer is 401, not a 500.
+  IAM_ID_TOKEN_EXPIRED: 401,
+  IAM_ID_TOKEN_ISSUED_AT: 401,
+  IAM_ID_TOKEN_NOT_BEFORE: 401,
   IAM_CLIENT_AUTH_UNVERIFIED: 503,
   IAM_CLIENT_AUTH_CHANGED: 409,
   IAM_CLIENT_AUTH_CONTEXT_INVALID: 401,

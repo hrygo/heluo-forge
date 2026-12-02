@@ -320,6 +320,30 @@ test('callback success and failure are HTML and do not expose details', async ()
   assert.doesNotMatch(failed.text(), /关闭此页/u);
 });
 
+// An ID token whose time claims fail validation is a sign-in the person has to
+// redo after fixing the device clock. The three clock codes are registered in
+// ERROR_STATUS, so they reach the browser as 401 instead of the 500 reserved
+// for an unknown code, and the JSON API keeps the exact cause instead of
+// flattening it into IAM_INTERNAL.
+test('clock-related ID token failures answer 401 and keep their code', async () => {
+  for (const code of ['IAM_ID_TOKEN_ISSUED_AT', 'IAM_ID_TOKEN_NOT_BEFORE', 'IAM_ID_TOKEN_EXPIRED']) {
+    const handler = routes(service({
+      handleCallback: async () => { throw Object.assign(new Error('clock'), { code }); },
+    }));
+    const page = await call(handler, 'GET', '/iam/callback?code=c&state=s');
+    assert.equal(page.statusCode, 401, code);
+    assert.match(page.text(), /登录失败/);
+    assert.doesNotMatch(page.text(), /clock|IAM_ID_TOKEN/u);
+    const api = routes(service({
+      getView: () => view,
+      getSession: async () => { throw Object.assign(new Error('clock'), { code }); },
+    }));
+    const body = await call(api, 'GET', '/api/forge-iam/session', { host: '127.0.0.1:4567' });
+    assert.equal(body.statusCode, 401, code);
+    assert.equal(body.json().error.code, code);
+  }
+});
+
 test('every closeable page mints its own nonce and keeps the button honest', async () => {
   const first = await call(routes(service()), 'GET', '/iam/callback?code=c&state=s');
   const second = await call(routes(service()), 'GET', '/iam/callback?code=c&state=s');

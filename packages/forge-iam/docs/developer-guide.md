@@ -201,6 +201,8 @@ getter 与 verifier 绑定具体 credentials、adapter 和作用域。只比方�
 
 Host 为登录尝试生成 state、nonce 和 PKCE S256；授权码只兑换一次。ID Token 校验签名（RS256/PS256/ES256）、issuer、audience/azp、nonce 与有效期等条件，拒绝 `none`/HS*；JWKS 未命中 `kid` 时重新获取一次。
 
+`iat`、`nbf` 与 `exp` 相对本机时钟的容差为 300 秒，登录回调与刷新换票共用同一常量（`src/service-helpers.mjs` 的 `ID_TOKEN_CLOCK_SKEW_SECONDS`）。企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，已为时钟滞后的终端预留该窗口；未做时间同步的终端慢几分钟时登录仍然成立。越出容差时不写入会话，视图保留 `IAM_ID_TOKEN_ISSUED_AT`、`IAM_ID_TOKEN_NOT_BEFORE` 或 `IAM_ID_TOKEN_EXPIRED` 作为 `error`，三个码均登记在错误契约中（HTTP 401）。容差只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定。
+
 回调写 grant 的锁内 mutator 同步复查本进程 attempt、代际与到期状态，失效时抛错而非把未写入当成功。新 grant 带随机 32 字节 canonical base64url `sessionInstanceId`，刷新保持该标识不变；它只用于记录匹配，不是认证凭据。
 
 失败或取消后的回调清理只针对该回调记住的 store、会话标识及固定上下文。匹配时写 `{version: 1, type: 'heluo-iam-session-tombstone'}` 的固定逻辑墓碑（`kind: grant`），读取将严格匹配的墓碑视为空，新登录可以覆盖；物理记录仍存在。缺少 `sessionInstanceId` 的旧会话不被采用。坏记录、无标识、异常提交或回执不符均不能报告清理成功；远端只尽力撤销该回调自己的 refresh token。

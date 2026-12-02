@@ -41,6 +41,8 @@ export const SAFE_MESSAGES = Object.freeze({
   IAM_REVOCATION_UNKNOWN: 'IAM local session ended but token revocation is unconfirmed',
   IAM_ID_TOKEN_NONCE: 'IAM ID token nonce does not match',
   IAM_ID_TOKEN_EXPIRED: 'IAM ID token is expired',
+  IAM_ID_TOKEN_ISSUED_AT: 'IAM ID token was issued outside this device clock\'s tolerance',
+  IAM_ID_TOKEN_NOT_BEFORE: 'IAM ID token is not valid yet for this device clock',
   IAM_REFRESH_TOKEN_MISSING: 'IAM token response has no refresh token',
   IAM_REFRESH_SUBJECT_MISMATCH: 'IAM refresh response changed the subject',
 });
@@ -56,8 +58,13 @@ export function nowIso(now) {
 }
 
 // ID tokens are minted by another clock; both the verification path and the
-// callback path must tolerate the same skew.
-export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
+// callback path must tolerate the same skew. The tolerance matches the window
+// the enterprise issuer already grants a slow client (`nbf` is 300 s before
+// `iat`), so a terminal without time sync that runs minutes behind still signs
+// in. Nonce plus PKCE bind the token to this one attempt, so the wider window
+// admits no replay the narrow one stopped; a clock that is far off is still
+// rejected and surfaces as one of the clock codes.
+export const ID_TOKEN_CLOCK_SKEW_SECONDS = 300;
 
 // One refresh may take this long before it must be treated as unknown; the same
 // bound applies where a pending marker's deadline is computed and where a
