@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.12.0 |
+| 版本 | V3.14.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -19,7 +19,7 @@
 
 > **规范基准与安全边界**：本设计依据 DSH 运行环境（基准版本 `0.2.1-rc.2` / `0.2.1-rc.3`）与企业统一认证技术标准编制。系统确立 **O3「企业 IAM 独占登录」** 架构，组合层禁用官方账号体系与公网模型旁路。核心能力包括：`ctx.credentials` 凭据读写与授权记录、`ctx.webServer` 独立回调路由、`dsh-llm-pi-ai` 网关协议适配、`exclusive` 排他性断言及宿主默认模型只读观察。未联调项与跨平台实机差异严格保持隔离，不作为生产就绪断言。
 >
-> **关联文档**：[总体架构](../../architecture/platform-architecture.md)、[网关契约](../../contracts/gateway-contract.md)、[双模式凭据](../credential-modes.md)、[企业组合包](forge-enterprise.md)、[模型网关](forge-gateway.md)、[设计索引](../README.md)、[需求基线](../../requirements/requirements-baseline.md)、[IAM 独立问询函](../../collaboration/iam-confirmation-letter.md)、[机密客户端隔离设计](../iam-confidential-isolated.md)、[机密认证契约](../../contracts/iam-client-auth-isolated.md)。
+> **关联文档**：[总体架构](../../architecture/platform-architecture.md)、[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)、[网关契约](../../contracts/gateway-contract.md)、[双模式凭据](../credential-modes.md)、[企业组合包](forge-enterprise.md)、[模型网关](forge-gateway.md)、[设计索引](../README.md)、[需求基线](../../requirements/requirements-baseline.md)、[IAM 独立问询函](../../collaboration/iam-confirmation-letter.md)、[机密客户端隔离设计](../iam-confidential-isolated.md)、[机密认证契约](../../contracts/iam-client-auth-isolated.md)。
 
 ---
 
@@ -364,7 +364,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `getSession()` | 无 | 同步返回不含令牌的身份与时效快照，不触发存储同步或刷新 |
 | `getAccessToken()` | 无 | `resolveToken()` 的别名，按需取得访问令牌 |
 | `getPrincipal()` | 无 | 返回 `{ issuer, subject }` 最小身份标识 |
-| `saveGatewayCredential(input)` | `{ key, deviceLabel, baseURL }` | 基于条件比对（CAS）原子写入网关 Key 与元数据 |
+| `saveGatewayCredential(input)` | `{ key, deviceLabel?, baseURL?, expectedPrincipal? }` | 基于条件比对（CAS）原子写入网关 Key 与元数据 |
 | `clearGatewayCredential()` | 无 | 原子清除网关凭证并写入墓碑记录 |
 | `reconcileDefaultModel()` | 无 | 宿主默认模型状态只读采样，不修改选择 |
 
@@ -383,8 +383,13 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
-| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView` |
+| `PUT /api/forge-iam/credential` | 同源 + Header (≤ 8 KiB) | 保存个人网关凭据，返回更新后的 `IamView`。向导提交录入时的 `expectedPrincipal`。持久登录主体不符时返回 409，原凭据保留 |
 | `DELETE /api/forge-iam/credential` | 同源 + Header | 清除网关凭据，返回更新后的 `IamView` |
+| `GET /api/forge-iam/models` | 同源校验 | 刷新企业模型目录并返回当前视图 |
+| `PUT /api/forge-iam/models`（兼容 `POST`） | 同源 + Header | 接受启用集 `options` 与首选项 `defaultModelId`。仅提交首选项时在写锁内合并最新持久记录，保留其他启用项、参数与手动模型。无效请求整笔返回 400，成功响应包含 `persisted` 与当前视图 |
+| `GET /api/forge-iam/models/preference` | 同源校验、当前会话与网关绑定 | 只读核对持久首选项，返回 `{ persistedDefaultModelId, view }`。确认没有已保存的有效首选项时 ID 为 `null`，读取或绑定校验异常返回错误。此读取不会改变保存票据状态 |
+| `POST /api/forge-iam/models/preference` | 同源 + Header | 向导随 `defaultModelId` 提交点击时的 `expectedBinding`，含 `principal`、`baseURL`、`generation` 和 `sessionBinding`。Host 核对当前登录与网关绑定后签发一次性 `attemptId`，绑定变化返回 409 |
+| `POST /api/forge-iam/models/preference/check` | 同源 + Header | 核对本次保存票据。尚未受理的票据在核对时关闭，迟到的 PUT 无法使用；在途请求保持待定，已完成的选择与持久记录核对 |
 | `POST /api/forge-iam/models/manual` | 同源 + Header | 增删手动模型条目（`{ action: 'add' \| 'remove', id }`），返回操作结果与最新 `IamView`；浏览器侧已在独立「企业模型」页（`forge-models`）提供手动添加与删除交互（离线单测与合成宿主探针覆盖，未实机验证） |
 | `GET /api/forge-iam/ext-credentials` | 同源校验 | 返回已注册扩展凭据的状态投影（不含令牌明文） |
 | `PUT /api/forge-iam/ext-credentials/<extensionId>` | 同源 + Header | 保存扩展托管令牌，返回投影与最新列表；令牌值不回显 |
@@ -691,8 +696,8 @@ sequenceDiagram
   Transport->>Host: getView() / syncFromStore()
   Host-->>Client: 200 OK [state: ready, gatewayCredential.state: unconfigured]
   User->>Client: 粘贴在 UAG 控制台创建的个人凭据 (uag-...)
-  Client->>Transport: PUT /api/forge-iam/credential { key, deviceLabel }
-  Transport->>Host: saveGatewayCredential({ key, deviceLabel })
+  Client->>Transport: PUT /api/forge-iam/credential { key, deviceLabel, baseURL, expectedPrincipal }
+  Transport->>Host: saveGatewayCredential({ key, deviceLabel, baseURL, expectedPrincipal })
   Host->>Store: verifyGatewayAtomicStore 校验联合 CAS 能力<br/>写入 ENTERPRISE_STATIC_KEY 与元数据记录
   Host-->>Client: 200 OK [gatewayCredential.state: configured]
   Client->>User: 进入完成屏 (done) / 账号面板展示已就绪
@@ -887,7 +892,8 @@ flowchart TD
 | 异常场景 | 系统行为机制 | 用户可见结果 | 恢复与重试途径 |
 |---|---|---|---|
 | IAM 未配置 | 进入 `unconfigured` 状态，不发起任何网络调用 | 界面提示“联系 IT 管理员配置企业 IAM” | 否，配置修正后重启 |
-| 浏览器未唤起 | Attempt 保持有效直到 300 秒超时或主动取消 | 界面展示“打开登录页”备用链接，账户页可复制链接 | 是，点击链接手动打开 |
+| 浏览器未唤起 | Attempt 保持有效直到 300 秒超时或主动取消 | 员工可打开登录页或复制链接。自动复制失败时，向导与工作台提示提供可选取的当前登录链接，授权结束即清除 | 是，手动在浏览器打开 |
+| 向导配置模型时确认登录或凭证变化 | 依据宿主已确认的会话与网关状态续接。同一绑定暂待核对时保留状态，已解除绑定的保存操作仅在原绑定下核对 | 已退出、需重新登录时回到登录；当前已登录但需录入凭证时回到凭证步骤 | 是，完成当前缺项后继续 |
 | 回调端口不可达 | Attempt 失败，记录原因日志 | 提示“请检查本机 127.0.0.1 端口与防火墙规则” | 是，排查网络后重试 |
 | 用户主动取消 | 终止本实例 Attempt，不发任何补偿撤销请求 | 恢复到未登录或取消前界面快照 | 是，可再次发起登录 |
 | `state` / `nonce` 错配 | 立即丢弃回调请求，不发起令牌兑换 | 提示“登录校验失败，请重新发起登录” | 是，重新点击登录 |

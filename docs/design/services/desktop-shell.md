@@ -1,12 +1,12 @@
-# 河洛 Forge 企业版桌面壳详细设计
+# 河洛桌面壳详细设计
 
 ## 文档信息
 
 | 项 | 内容 |
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
-| 文档名称 | 河洛 Forge 企业版桌面壳详细设计 |
-| 版本 | V0.2.9 |
+| 文档名称 | 河洛桌面壳详细设计 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -35,7 +35,7 @@
 
 **目标**
 
-- 自有壳在全平台以「河洛 Forge 企业版」呈现，内嵌锁定版 dsh 运行时。
+- 自有壳以「小原办公」呈现窗口、托盘和启动状态，内嵌锁定版 dsh 运行时。
 - 壳独占 `heluo-desktop` profile，不读写终端的 `web` profile；与终端 CLI 共用 `$DSH_HOME` 下的会话与登录态，profile 级设置各自保存。
 - web 服务只绑定 `127.0.0.1` 的固定端口 30810，窗口的源跨启动不变；该端口不是终端 `dsh web` 的默认端口 3080，两者可同时运行。窗口只加载本机服务，其余链接交给系统浏览器。
 - 首启时装载企业资产；任一步失败时不进入工作区。
@@ -104,7 +104,7 @@
 | `src/shell.mjs` | 装配：把以上模块接到注入的 Electron 接口 | 业务判断 |
 | `src/main.mjs` | 程序入口：引入真实的 `electron` 并调用装配 | 一切判断 |
 
-**窗口组成**：窗口自身的页面是壳的标题栏（`brand/titlebar.html`，随包资源，无外链）；引导页与工作区加载在它的内容视图（`WebContentsView`）里，位于标题栏下方。macOS 与 Windows 隐藏系统标题栏（`titleBarStyle: 'hidden'`，macOS 同时隐藏系统红绿灯），标题栏分别为 28 与 32 像素，按钮在左侧以红绿灯样式、在右侧以最小化 / 最大化 / 关闭排列，颜色随系统深浅色。全屏时标题栏收起，内容占满窗口。其他平台保留系统标题栏：内容占满窗口，不存在标题栏页面。工作区页面不打任何宿主标记、不注入样式，保持普通浏览器页面的布局，因此不随 DSH 页面结构变化而错位。
+**窗口组成**：窗口不再加载独立外壳标题栏页或 preload 桥接；macOS 与 Windows 采用 `titleBarStyle: 'hidden'` 将原生窗口控制按钮融入内容视图（`WebContentsView` 始终铺满客户区，`barHeight: 0`），其他平台保留系统框架。全平台窗口与内容视图在建窗期即注入与系统浅/深外观一致的 `backgroundColor`（浅色 `#F4F8FC`、暗色 `#090E1A`）和默认最小尺寸（`960×640`，初始尺寸与最小尺寸均受当前主显示器可用工作区约束），并监听 `nativeTheme` 变化实时同步底色（Windows 同步更新 `titleBarOverlay` 河洛精密配色 `#0E2A52` / `#F1F5F9`），消除启动及切屏白闪。引导/启动状态页（`brand/status.html`）使用暂存在同目录的 `tray.png` 呈现小原办公主图标；图片缺失时仍显示产品名称、状态和操作。状态页与工作区均运行在无 Node、无 `preload`、无外链的隔离内容视图内；仅当内容视图停留在本地状态页时，主进程通过 `did-navigate-in-page` 严格校验 `file:` 路径并受理白名单原地自愈信号（`#heluo-retry` 与 `#heluo-apply-update`）。
 
 ## 5. 接口与配置
 
@@ -189,8 +189,9 @@ macOS 与 Windows 均采用 `titleBarStyle: 'hidden'` 隐藏系统标题栏，�
 | launch URL | 带进程令牌，只交给内容视图加载，标题栏页面从不接触它；事件、错误体与运行时快照里只有 origin。日志里本机服务的输出中，任何地址都不带查询串与片段，任何 `token=` 都不带值 | 随子进程 | 视为启动失败 |
 | 客户端密钥 | 壳不读取其内容；安装器把它写入本机凭据库后删除明文文件 | 写入后明文即消失 | 首启失败，保留文件供重跑 |
 | 凭据存储 | forge-credentials-keychain 的 SQLite 值级加密与 0600 密钥文件，不使用系统钥匙串 | 随操作系统用户的应用数据目录（macOS `~/Library/Application Support/HeluoForge`、Windows `%LOCALAPPDATA%\HeluoForge`、Linux `$XDG_DATA_HOME/HeluoForge`），与 `DSH_HOME`、profile 无关 | 见该包失败模式 |
-| 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要与 profile | 直到员工包或 profile 变化 | 缺失即重做首启 |
+| 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要、profile 和内置 DSH 版本 | 直到员工包、profile 或内置 DSH 版本变化 | 标记或实际 profile 缺失时重做首启 |
 | profile 归属 | 壳只创建、安装与启动 `$DSH_HOME/profiles/heluo-desktop`；终端的 `web` 与官方 Desktop 的 `desktop` 不读不写。profile 不存在时由安装器经内嵌运行时从 web 模板创建 | 随 `$DSH_HOME` | 创建失败即 `FIRST_RUN_FAILED`，不进入工作区 |
+| profile 版本兼容 | 壳以子进程最终采用的 `DSH_HOME` 定位专用 profile。标记记录的 DSH 版本变化时归档旧 profile，再由安装器重建。工作台主页面加载成功后轮换壳生成的备份 | 随内置 DSH 版本 | `PROFILE_INCOMPATIBLE` 确认子进程退出后，提供托盘「重置桌面配置并重试」。端口冲突和可恢复连接错误走原页重试 |
 | pnpm store 不一致 | 壳独占的 profile 里仍可能留着由另一个 pnpm 的 store 链接的 `node_modules`（上一版壳换了随包 pnpm 的 store 布局，或有人在终端用别的 pnpm 动过它），pnpm 拒绝在上面继续安装（`ERR_PNPM_UNEXPECTED_STORE`；触发条件是 store 目录不同，与 pnpm 版本无关）。壳向安装器声明拥有该 profile（`--reinstall-on-store-mismatch`），安装器据此清空 `profiles/heluo-desktop/node_modules` 并重试该步一次：只删这一个目录，目录内的链接只删链接本身；`node_modules` 本身是链接或不是目录时不动它。整次首启只修复一次，清空后仍不一致即停止 | 随 `$DSH_HOME` | `PROFILE_RESET_FAILED` 或 `PROFILE_STORE_MISMATCH`，结论的回显与警告写明清空过 |
 | store 预检 | 首启前壳以载荷的 Node 运行载荷的 pnpm，在 profile 目录里问一次它解析出的 store（`pnpm store path`，与包操作同一工作目录与环境），把结果作为 `--pnpm-store` 交给安装器；安装器在执行任何包操作之前先与 profile 的 `node_modules` 记录的 store 比对（按归一化路径）。不一致且已获修复授权：先清空再卸载/安装，「先删后装」两侧都是确认过健康的操作；不一致且未获授权：以 `PROFILE_STORE_MISMATCH` 停止且不改动 profile。探测失败或未声明（终端形态）时不传该参数，回落到失败后修复；预检误判一致时同样回落——反应式自愈保留。探测是输入不是前提，全新 profile（目录尚不存在）探测自然失败，属正常 | 随首启尝试 | 探测失败静默回落；比对结论随安装器回显 |
 | 与终端共享的状态 | 会话（`$DSH_HOME/sessions`）与官方凭据（`$DSH_HOME/.credentials.yaml`）在 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的所有 profile 共用；设置与默认模型写入各 profile 自己的 `cordis.patch.yml`，不共用 | 随 `$DSH_HOME` | — |
@@ -231,7 +232,7 @@ stateDiagram-v2
 
 **不确定时**：任何无法确认的情形都停留在当前状态，不重发命令、不返回旧地址、不报告成功。
 
-**首启**（装配层）：候选目录中第一个带清单文件的即为当前员工包，首启记录与首跑判断用的是同一份清单摘要。记录缺失或对不上时，校验该包完整并调用安装器完成插件安装与密钥入库，然后写入首启记录；记录对得上时不再触碰员工包，因为安装器已消耗其中一部分。当前员工包不完整时启动失败，不改用其他候选。壳先读安装器模块的能力清单再传参：`--pnpm-from-host` 是硬前提（pnpm 由壳经 dsh 交给每次包操作，安装器既不在 PATH 查找，也不补装），能力缺失时以 `INSTALLER_CAPABILITY_MISSING` 停下并指引换用同批次员工包，而不是让安装器撞「未知参数」。安装器声明相应能力时，壳另带 `--reinstall-on-store-mismatch` 与 `--pnpm-store`（store 探测的结果，§6）：前者授权安装器在该 profile 的 `node_modules` 来自另一个 store 时清空并重试一次；后者让比对与处理发生在任何包操作之前。记录在安装器之后、写入之前丢失时，下次启动重跑一次安装器；安装器对同版本与已入库的密钥都是幂等的。全部成功后才创建窗口并启动子进程。
+**启动与首启**（装配层）：应用就绪后先执行轻量 `preflight`、校验回环监听地址并同步判定是否需要首启，随后**立即开窗建托盘并加载本地状态页**（首启为 `state=initializing&step=1`，日常复用启动为轻量无步进 `state=starting`），再并行异步解析登录 shell 环境（`resolveEnv`），消除双击图标后的窗口真空。需要首启时按阶段通过 `window.__heluoSetStep` 实时推进 `01 准备本地环境 → 02 装配企业能力 → 03 启动河洛工作台`：候选目录中第一个带清单文件的即为当前员工包，首启记录与首跑判断共用同一份清单摘要；校验完整并按安装器能力清单传参（`--pnpm-from-host` 为硬前提，`--reinstall-on-store-mismatch` 与 `--pnpm-store` 按能力可选）完成插件安装与密钥入库后写入首启记录。记录在安装器之后、写入之前丢失时，下次启动幂等重跑一次安装器；就绪后窗口改载本机工作台并永久关闭状态页自愈通道。
 
 **退出**（装配层）：征求确认后先 `stop()`，子进程确认退出后应用才退出；`stop()` 未完成时应用不退出。
 
@@ -246,14 +247,20 @@ stateDiagram-v2
 | 安装器返回非零结论 | 抛 `FIRST_RUN_FAILED`，带安装器错误码；窗口加载本地品牌引导页（状态、错误码、安装器错误码、原因、处理办法与企业网络指引），日志记录安装器的完整结论，应用驻留，托盘菜单「重试企业配置」幂等续跑（2026-11-25 负责人裁决：先开界面、页内提示、后续配置） | 引导页提示，无工作区 | 回企业网后重试 |
 | pnpm 拒绝该 profile 的 `node_modules`（由另一个 store 链接） | 安装器清空 `node_modules` 后重试这一步一次，回显与警告写明清空过 | 无，首启照常完成；该 profile 里不由本次交付装入的插件需要重新安装 | — |
 | 清空 `node_modules` 失败（本身是链接、不是目录，或文件被进程占用）；清空后重试仍报 store 不一致 | 安装器分别报 `PROFILE_RESET_FAILED`、`PROFILE_STORE_MISMATCH`，带原因与处理 | 引导页提示，无工作区 | 退出占用该 profile 的进程，或由管理员核对该机器的 pnpm 配置后重试 |
-| 就绪前退出 | `EXITED_BEFORE_READY`（输出疑似端口占用时为 `PORT_CONFLICT`）；日志记退出码与 web profile 两路输出的尾部 | 错误提示：错误码、指引与日志位置 | 是 |
-| 启动超时 | 终止子进程，`START_TIMEOUT`；日志记退出信号与 web profile 两路输出的尾部 | 错误提示：错误码、指引与日志位置 | 是 |
-| 固定端口 30810 被占用：别的程序，或上一次壳异常退出后遗留的 dsh 子进程 | `PORT_CONFLICT` | 错误提示：关闭占用该端口的程序后重新启动应用。提示不带端口号 | 是 |
-| 就绪后意外退出 | `failed`，保留退出码；页面因此加载失败而报告时，日志记该次报告与 web profile 两路输出的尾部 | 错误提示 | 是 |
+| 就绪前退出 | `EXITED_BEFORE_READY`（输出疑似端口占用时为 `PORT_CONFLICT`）；在有界停止子进程后、清理运行态引用前记录退出码与两路输出尾部，停留在状态页提供页内「重新检查并启动」与托盘「重新启动工作台」自愈（若停机超时则兜底弹窗退出） | 状态页错误码、指引、日志位置与原地重试/复制诊断按钮 | 是 |
+| 启动超时 | 终止子进程，`START_TIMEOUT`；同上先采集两路输出尾部与退出信号并留在状态页自愈（停机超时则兜底退出） | 状态页错误码、指引、日志位置与原地重试/复制诊断按钮 | 是 |
+| 固定端口 30810 被占用：别的程序，或上一次壳异常退出后遗留的 dsh 子进程 | `PORT_CONFLICT`；停留在状态页支持关闭占用程序后原地重试 | 状态页错误码、指引、日志位置与原地重试/复制诊断按钮（不暴露端口号） | 是 |
+| 首次打开工作台时连接中断或就绪进程意外退出 | 日志保留运行状态、退出码与输出尾部。旧进程确认停止后，状态页可重新启动工作台 | 原处重试，停机未确认时提示退出 | 是 |
 | launch URL 不是 `127.0.0.1` | 拒绝加载 | 错误提示 | 修配置后重试 |
 | 页面请求非本机地址 | 同源放行；http/https 交系统浏览器；其余拦截。服务端重定向只拦截 | 本机内容不变 | — |
 | 权限请求 | 一律拒绝 | 对应能力不可用 | — |
 | 无托盘时关窗 | Windows 与 Linux 退出应用，macOS 沿用 Dock | 见左 | — |
+
+用户在首次安装中请求退出时，窗口立即显示「配置正在收尾」。桌面进程保留单实例锁，直至这次安装返回结果；再次启动会唤回同一窗口。成功时先写首启完成标记，再退出；失败时保留未完成状态，下次启动按原有规则校验资产和配置。安装可能持续数分钟，底层安装器卡住时需要手动处理。
+
+状态页只展示当前可执行的操作。企业配置失败可重试配置；工作台启动失败且旧进程已确认停止时可重新启动工作台。等待停机超时或停止失败时，保留旧进程引用及其诊断，直接弹窗退出。下载强制更新期间，状态页显示进度，页内与托盘都在下载失败后开放重试；下载完成后可安装。更新源确认解除强制更新时，工作台复用这次检查结果继续启动。首次加载工作台时，壳核对主框架所在的回环源。只有目标主框架加载完成才显示工作台。目标页面报告连接中断或加载超时时，确认旧进程已停止后提供原处重试。页内按钮仅在本地状态页主框架与壳记录的操作一致时生效。
+
+「复制诊断信息」复制页面所示错误码、原因、处理建议和日志路径。系统拒绝剪贴板写入时，页面聚焦并全选只读诊断文本，macOS 提示按 ⌘C，其他平台提示按 Ctrl+C。
 
 日志条目按停下的是哪一步区分：企业配置（安装器）停下时是安装器的结论（「企业配置初始化：失败」）；本机服务启动失败时是服务自己的记录（「应用未能启动」），不论首启是否刚刚完成。
 
@@ -281,6 +288,8 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | Windows 安装器 | `scripts/lib/desktop-nsis-direct-extract.mjs`：覆盖宏落在定义它的 include 之后、展开它的调用之前，将随包 `7za.exe` 释放到 `$PLUGINSDIR\heluo-7za.exe` 并通过 `nsExec::ExecToStack` 直接解压到 `$INSTDIR`（加 `-y -bd -bb0`），校验退出码为 `"0"` 及两个关键文件在盘上；缺少 `HELUO_SEVENZIP_PATH` 编译期拒绝；并改写 `include/installer.nsh` 副本去掉向 `$LOCALAPPDATA` 复制安装器自身的步骤。钉住的 electron-builder 模板缺任一锚点或重复都点名文件（变异证明）；脚本改写只换那一行，未识别的脚本或空 `7za.exe` 路径不落盘，副本目录的路径原样写入脚本（名字里的 `$` 不当作替换标记）；真实模板与真实安装脚本的改写；预加载在真实 electron-builder 上装一层并解析 `win/x64/7za.exe`。`scripts/build-desktop-installer.mjs`：Windows 目标使用 `compression: 'normal'`，以 `file:` URL 预加载（按 Windows 目标算出的参数真实启动一个 Node）、钉住 BCJ 并核对回执 | `node --test tests/build-desktop-installer.test.mjs` |
 | Windows zip | `tests/build-desktop-zip.test.mjs`：`win-dir` 只接受 x64，交给 electron-builder 的是 `--win --dir`，原样启动、不预加载安装器的改写模块，与安装包出自同一份打包配置，其余目标的参数不变且 `zip` 不是目标名；产物名（可执行名、版本、平台、架构）、压缩参数、列表解析（目录条目、空文件、中文名、CRLF，以及 Windows 上反斜杠形态的清单读出同一批文件）、逐文件核对与目录清点各有反向用例；钉住的 7-Zip 真实打包后解回逐文件比对（含空文件、空目录、空格与中文名），摘要取自归档，压完目录移除；没有应用目录、应用目录为空、顶层文件夹名被占用、压缩失败、清单缺项、整包解码失败都不留下 zip，也轮不到清理，目录删不掉时已核对的 zip 留下并记入结果，目录里有链接即拒（未安装时跳过）。流水线契约核对工作流搬去上传的通配符接受构建脚本产出的 zip 名 | `node --test tests/build-desktop-zip.test.mjs` |
 | 契约 | 壳的 profile 名是安装器接受的自定义名；profile 缺失时安装器经壳的入口从 web 模板创建它；壳传的参数即安装器声明的能力、安装器解析的参数（随包 pnpm、profile 所有权、store 声明）；壳声明所有权后，安装器对 store 不一致清空 `node_modules` 并重试，声明了 store 时在首个包操作之前完成 | `node --test tests/desktop-shell-contract.test.mjs` |
+| 状态页原地重试与复制 | 2026-12-02 本机隔离 Electron 44.7.0，macOS 主框架连续两次点击工作台重试，第二次进入合成工作台。浏览器拒绝剪贴板写入时，完整诊断摘要被选中且获得焦点。另在工作台导航早于、晚于状态页完成的两种时序中，真实回环拒绝连接均只触发一次停机，点击重试后在原窗口打开合成工作台 | 此项只验证本地状态页与壳的交互。成品包、实际工作台冷启动和目标平台验收见 [PLAN-033 §7](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#7-phase-3-演进与双端真机验收计划issue-585) |
+| 首装中退出与再次启动 | 2026-12-02 本机 macOS、Electron 44.7.0，两个真实应用进程共用隔离用户目录。合成安装子进程运行时请求退出，窗口显示「配置正在收尾」。超过 5 秒后再次启动，原窗口恢复可见，只有一次安装写入，首启标记在退出前落盘 | 本机使用无托盘关窗逻辑、合成安装器与隔离配置。其他操作系统和成品安装包仍待验证 |
 | 端到端 | 三平台安装、首启、托盘与退出 | 未执行（计划 G2、G3、G4） |
 
 ## 11. 打包、升级与回退
@@ -291,7 +300,9 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | Windows 升级 GUID | `3fa730a8-e95c-45dc-9724-c525f3654136` | NSIS 升级识别 |
 | productName | `Heluo Forge Enterprise` | 可执行文件、安装目录与 app bundle 名 |
 | 可执行文件名 | `heluo-forge-enterprise` | 可执行文件、deb 包名与 `StartupWMClass` |
-| 显示名 | 河洛 Forge 企业版 | 快捷方式、开始菜单、desktop entry 与关于页 |
+| 显示名 | 小原办公（`displayName`）、XiaoYuan Work（`displayNameEn`） | 窗口与托盘、Windows 安装列表及快捷方式和 Linux desktop entry 使用中文，macOS Finder 按语言显示 |
+
+NSIS 安装向导由 electron-builder 读取 `productName`。安装器从旧版安装记录读取既有快捷方式名称，并按当前展示名生成新快捷方式。macOS 打包钩子将基础 `CFBundleDisplayName` 设为实际 .app 基名，并用 `InfoPlist.strings` 为英文、简体和繁体中文环境设置 Finder 显示名。旧身份记录缺少英文字段时沿用该记录的中文显示名。展示兼容与验收按[产品品牌与员工体验规范 §5](../../architecture/product-brand-and-employee-experience.md#5-交付兼容与验收)执行。平台实测项见[启动旅程方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)。
 
 本模块不是 DSH 插件。清单里的 `engines.dsh` 是仓库检查器对服务清单的要求，取值与内嵌运行时的锁定版一致；对宿主版本的约束由内嵌的锁定版运行时本身承担。清单只在 devDependencies 精确钉 `electron`（`44.7.0`）与 `electron-builder` 两个构建期工具，不声明运行时依赖；仓库的离线检查不安装依赖，用例也不需要它们。构建入口是计划 §4.0 的统一构建：`scripts/stage-desktop-payload.mjs` 按 `runtime-lock.json` 核验并暂存 dsh 与员工包，闭包在安装后收敛——裁掉外平台 `prebuilds/`；只留目标的一个 Office 引擎，kit 为目标声明了原生引擎就只留原生，否则只留 WASM，声明的引擎缺失即拒绝暂存；留下的原生引擎另去掉发布者随二进制附带的 `sources/`，Windows 布局的引擎再去掉 `program/share` 下只服务图形界面的九个目录（菜单与工具栏定义、设置向导、主题、调色板、iOS 主题定义、分类策略、Glade 与标签模板），Calc 的数字转文本数据保留，影响转换结果的目录不动，清单对不上即拒绝暂存、一个都不删，并在 `resources/THIRD-PARTY-SOURCES.txt` 写明引擎源码所在的 npm 包与目录（引擎是 MPL-2.0 的 LibreOffice 带修改，分发时须告知源码的取得方式）；再去除重复依赖：无根副本的嵌套包上提，与上层同版本的嵌套副本删除，一方包各自嵌着的同版本依赖，在它自己不声明任何依赖、且作用域内每个声明它的包都精确声明该版本时，合并为 `@deepseek-ai/node_modules/` 下的一份——合并的依据是清单：不声明任何依赖的包，按清单不从它所在的位置旁边解析任何东西，搬家不改变它加载什么；清单里没有、代码里却去加载的，这一步核对不到——并记入暂存记录；`scripts/stage-primary-runtime.mjs` 随后按钉住的上游锁暂存内置运行时（pnpm 制品也由它按 `runtime-lock.json` 的同一行核验并随载荷解包），布局取自暂存好的 dsh 闭包，为本机构建时先运行再报告；Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库）以及 `DLLs/` 里的 12 个文件（CPython 自带的 9 个测试扩展，以及没有了 `tkinter` 就无人使用的 `_tkinter.pyd`、`tcl86t.dll`、`tk86t.dll`），清单里的目录或文件缺失、或名不符实即拒绝暂存，此时一个都不删；`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档——位置取自解释器自己的 `sys.path`，venv 与 ensurepip 之外的包整包进归档（包里的数据文件随模块，半个包找不到自带的 wheel），每个模块旁带按源码哈希校验的字节码（zipimport 只认源文件旁边的 `xxx.pyc`，也不往归档里写缓存；按时间戳校验的字节码换个时区就失效，每次导入都重新编译），字节码里嵌的文件名固定为模块在标准库里的路径——归档读回、逐项核对无误后才撤散装文件，两次打包字节一致，只在构建机自己的目标上执行，`release-bundle` 的 Windows 任务传入；两份暂存都落在应用目录之内（`services/forge-desktop/.staged/`，git 忽略）——electron-builder 从应用目录起数它匹配的路径，只打包真实位于其内的文件。`scripts/build-desktop-installer.mjs` 从员工包的身份文件生成打包配置：规则在 `scripts/lib/desktop-payload.mjs`，一条规则两种投影（判定函数给核对与摘要，模式给 electron-builder），运行时闭包整棵进归档、两棵原生树整目录解包、其余随包；第三方包的开发用件（测试、文档、示例、变更记录、工程配置与 npm 的隐藏锁文件）不进归档，第三方包不论嵌在哪一层——顶层、一方包自己的 `node_modules` 下、或一方包共享后放在作用域的 `node_modules` 下——按同一规则，`@deepseek-ai` 一方包的文档与技能文本照常进归档。许可与声明文件不随包：`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档——`packaging/licenses/__init__.py` 与 `notice.js` 这类代码不动——两个暂存器在暂存阶段删除 dsh 闭包与内置运行时里的许可文档，不分谁的包，wheel 的 RECORD 同步去掉对应的行；品牌与员工包按清单原样交付，不在此列。electron-builder 的过滤模式不负责这件事：叫得出 `LICENSE` 的模式同样叫得出同名的目录，而它会把被排除的目录整棵剪掉，所以由打包后的核对把关；`scripts/lib/desktop-archive.mjs` 在 afterPack 把归档与暂存树逐文件核对（依赖清单允许缺少 electron-builder 明文移除的元数据字段，其余任何差异即失败），结果进入构建摘要；随后钩子扫一遍归档之外，暂存树里仍有许可文档即构建失败，Electron 自己的 `LICENSES.chromium.html` 与 `LICENSE.electron.txt` 删除并计数。安装包形态与升级语义（异版本先卸载再安装）由计划 §1 与 §4.3 规定。
 

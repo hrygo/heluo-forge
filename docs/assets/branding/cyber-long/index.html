@@ -3,11 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>河洛 · Heluo Forge 品牌设计语言手册</title>
-  <link rel="icon" type="image/svg+xml" href="primary/symbol-color.svg">
-  <link rel="icon" type="image/png" sizes="32x32" href="sizes/symbol-32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="sizes/symbol-16.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="sizes/symbol-180.png">
+  <title>小原办公品牌视觉手册</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="sizes/app-icon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="sizes/app-icon-16.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="sizes/app-icon-192.png">
   <meta name="theme-color" content="#F4F8FC" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#090E1A" media="(prefers-color-scheme: dark)">
   <style>
@@ -31,7 +30,6 @@
       --btn-border: #CBD5E1;
       --btn-text: #0E2A52;
       --shadow: 0 12px 32px -12px rgba(14, 42, 82, 0.10), 0 2px 8px rgba(14, 42, 82, 0.04);
-      --eye: #F4F8FC;
       --stage-art: radial-gradient(circle at center, rgba(215, 227, 240, 0.45) 0%, #FFFFFF 72%);
       --stage-art-dark: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
     }
@@ -55,7 +53,6 @@
       --btn-border: rgba(255, 255, 255, 0.14);
       --btn-text: #F1F5F9;
       --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
-      --eye: #090E1A;
       --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
     }
     @media (prefers-color-scheme: dark) {
@@ -79,7 +76,6 @@
         --btn-border: rgba(255, 255, 255, 0.14);
         --btn-text: #F1F5F9;
         --shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.55);
-        --eye: #090E1A;
         --stage-art: radial-gradient(circle at center, rgba(30, 58, 138, 0.35) 0%, #090E1A 75%);
       }
     }
@@ -143,18 +139,13 @@
       padding: 56px 0 40px;
       display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 40px; align-items: center;
     }
-    .badge {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 5px 12px; border-radius: 999px;
-      background: var(--accent-soft); border: 1px solid var(--card-border);
-      color: var(--navy); font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
-      margin-bottom: 16px;
-    }
     h1 {
       font-size: clamp(32px, 4vw, 48px); font-weight: 800; letter-spacing: -0.02em;
       line-height: 1.15; margin-bottom: 14px; color: var(--text);
     }
-    .slogan { font-size: 18px; font-weight: 700; color: var(--navy); margin-bottom: 12px; }
+    .brand-name { white-space: nowrap; }
+    .brand-name small { font-size: .62em; font-weight: 700; color: var(--text-muted); margin-inline-start: .18em; }
+    .brand-english { display: block; font-size: 17px; font-weight: 650; color: var(--text-muted); margin-bottom: 16px; }
     .lead { color: var(--text-muted); font-size: 15.5px; line-height: 1.75; margin-bottom: 24px; }
     .stats-row {
       display: flex; gap: 28px; flex-wrap: wrap; padding-top: 20px;
@@ -262,6 +253,27 @@
       text-align: center; color: var(--text-muted); font-size: 13px;
     }
 
+    /* Sub-brands */
+    .subbrand-card {
+      background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 16px;
+      padding: 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow);
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    .subbrand-card:hover { transform: translateY(-2px); border-color: var(--card-border-hover); }
+    .subbrand-head { display: flex; align-items: center; gap: 14px; }
+    .subbrand-icon { width: 64px; height: 64px; flex-shrink: 0; border-radius: 14px; overflow: hidden; }
+    .subbrand-icon img { width: 100%; height: 100%; display: block; }
+    .subbrand-meta h3 { font-size: 16px; font-weight: 800; color: var(--text); line-height: 1.3; }
+    .subbrand-meta small { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-top: 2px; }
+    .subbrand-meta .subbrand-mods { font-size: 12px; color: var(--accent); margin-top: 4px; display: block; }
+    .subbrand-lockup {
+      border-radius: 12px; border: 1px solid var(--card-border);
+      padding: 10px 14px; height: 94px; display: flex; align-items: center; justify-content: center;
+      background: #FFFFFF;
+    }
+    .subbrand-lockup.dark-stage { background: #090E1A; }
+    .subbrand-lockup img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
     @media (max-width: 960px) {
       .hero, .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
       .brand-subtitle, .brand-sep { display: none; }
@@ -271,34 +283,22 @@
 <body>
   <header>
     <div class="wrap nav-inner">
-      <a href="#" class="brand-logo" aria-label="河洛 Heluo Forge 品牌设计语言手册">
+      <a href="#" class="brand-logo" aria-label="小原办公品牌视觉手册">
         <span class="brand-icon-wrap">
-          <svg class="brand-logo-icon" width="22" height="22" viewBox="0 0 320 320" role="img" aria-label="河洛苍螭">
-            <defs>
-              <linearGradient id="navCyberLongGrad" x1="15%" y1="90%" x2="85%" y2="10%">
-                <stop offset="0%" stop-color="#003584" />
-                <stop offset="40%" stop-color="#1D4ED8" />
-                <stop offset="75%" stop-color="#2563EB" />
-                <stop offset="100%" stop-color="#00D2FE" />
-              </linearGradient>
-            </defs>
-            <g transform="translate(160, 160) scale(0.04241491363092184, -0.04241491363092184) translate(-5153.5, 23.5)" fill="url(#navCyberLongGrad)">
-              <path d="m3441 2750 c102 -64 184 -104 339 -165 183 -73 304 -108 500 -144 215 -41 361 -54 600 -54 312 1 562 35 1000 138 262 61 353 77 486 82 220 10 346 -26 531 -151 129 -87 153 -96 251 -96 125 0 279 40 579 151 103 38 185 17 259 -63 62 -67 85 -127 91 -233 5 -95 -14 -245 -43 -332 -25 -76 -109 -243 -153 -305 -41 -56 -41 -56 -113 -68 -349 -55 -696 -215 -1001 -463 -56 -45 -156 -127 -222 -182 -296 -247 -626 -406 -986 -474 -219 -42 -669 -70 -669 -42 0 5 37 24 82 41 121 47 265 122 335 175 78 58 187 176 232 249 157 260 147 604 -23 835 -136 183 -333 278 -656 316 -283 34 -489 79 -690 152 -157 57 -246 101 -384 193 -162 107 -292 240 -387 395 -60 99 -55 105 42 45z m864 -895 c126 -41 297 -76 500 -104 166 -24 249 -48 330 -96 148 -89 238 -228 260 -400 17 -136 -51 -313 -162 -424 -88 -87 -187 -135 -399 -196 -206 -58 -541 -176 -611 -214 -10 -6 -72 -35 -138 -66 -191 -89 -457 -252 -557 -342 -30 -26 -87 -75 -127 -108 -61 -51 -129 -125 -268 -296 -34 -41 -170 -280 -194 -341 -34 -86 -70 -207 -91 -303 -24 -113 -35 -390 -19 -490 44 -276 91 -408 229 -639 58 -95 89 -133 222 -267 85 -86 178 -175 205 -198 65 -56 41 -49 -140 39 -246 120 -477 305 -696 560 -71 82 -108 137 -191 280 -114 196 -167 325 -228 555 -168 629 -59 1290 303 1835 304 458 820 880 1392 1138 125 57 251 110 265 111 3 0 55 -15 115 -34z m-629 -2116 c-76 -161 -95 -231 -110 -409 -13 -158 -6 -256 29 -387 36 -138 78 -230 158 -350 130 -195 301 -345 517 -453 138 -69 177 -84 335 -125 140 -36 256 -49 430 -48 189 1 272 11 460 59 293 74 485 166 770 370 121 87 244 204 382 364 64 75 207 301 264 418 33 67 62 122 66 122 20 0 -32 -303 -82 -473 -27 -96 -117 -309 -169 -401 -196 -350 -497 -666 -836 -877 -330 -205 -724 -331 -1074 -346 -402 -16 -798 87 -1093 284 -196 131 -268 196 -376 339 -150 197 -195 291 -254 524 -25 96 -27 122 -27 300 0 148 4 212 17 266 19 80 76 249 111 327 22 50 142 250 176 294 30 39 184 206 226 246 50 46 138 107 142 98 1 -4 -26 -68 -62 -142z" />
-            </g>
-            <path d="M 198 94 C 204 90 215 93 222 98 C 215 103 204 100 198 94 Z" fill="var(--eye)" />
-          </svg>
+          <img class="brand-logo-icon" src="sizes/app-icon-32.png" width="22" height="22" alt="">
         </span>
-        <span class="brand-title">河洛</span>
+        <span class="brand-title brand-name">小原<small>办公</small></span>
         <span class="brand-sep">·</span>
-        <span class="brand-subtitle">HELUO FORGE 设计语言手册</span>
-        <span class="brand-tag">V2.2.0</span>
+        <span class="brand-subtitle">品牌视觉手册</span>
+        <span class="brand-tag">V2.6.0</span>
       </a>
       <nav>
         <a href="#lockups">双模式锁标</a>
         <a href="#primary">主图标套件</a>
+        <a href="#sub-brands">产品子品牌</a>
         <a href="#colors">精密色板</a>
         <a href="#voice">命名与正反例</a>
-        <a href="#components">子组件家族</a>
+        <a href="#components">工程组件</a>
         <a href="#sizes">缩放台</a>
         <button type="button" class="theme-btn" id="theme-toggle">切换浅色/暗色</button>
         <a href="manifest.json" download class="btn-manifest">清单 JSON</a>
@@ -309,24 +309,22 @@
   <main class="wrap">
     <div class="hero">
       <div>
-        <div class="badge">河洛 · HELUO FORGE DESIGN LANGUAGE</div>
-        <h1>精密东方现代主义</h1>
-        <p class="slogan">河出龙图，智启新工 —— 一个懂你、守界、陪你长期沉淀的企业智能工作台</p>
+        <h1 class="brand-name" aria-label="小原办公">小原<small>办公</small></h1>
+        <p class="brand-english" lang="en">XiaoYuan Work</p>
         <p class="lead">
-          「河出图，洛出书」象征秩序与结构，「河洛苍螭」象征蓄势而出、收放自如的精密智能体。全站与桌面体验统一采用<strong>瓷白藏蓝（浅色） / 深渊石板（暗色）</strong>双模式精密色板，将消费级工艺质感与企业级安全可托付感融为一体。
+          主图标采用小原眨眼托举金星待办清单卡片的全画幅圆角方标。网页和桌面界面统一采用<strong>瓷白藏蓝（浅色）与深石板（暗色）</strong>两种外观。
         </p>
         <div class="stats-row">
-          <div class="stat-item"><b>河洛</b><span>UI 与日常主称谓</span></div>
           <div class="stat-item"><b>双模式</b><span>瓷白藏蓝 · 深渊石板</span></div>
           <div class="stat-item"><b>≥ 3:1</b><span>双底非文本对比度</span></div>
           <div class="stat-item"><b>100%</b><span>离线自包含 · SHA-256 受控</span></div>
         </div>
       </div>
       <div class="hero-stage">
-        <img id="hero-icon" src="primary/app-icon-white.svg" alt="河洛苍螭主图标">
+        <img id="hero-icon" src="primary/app-icon-white.svg" alt="小原办公主图标">
         <div class="hero-stage-caption">
-          <h3>河洛 · Heluo Forge 主标</h3>
-          <p>单笔 G2 连续曲率 · 潜龙出渊</p>
+          <h3>小原办公主图标</h3>
+          <p>2K 全画幅渐变圆角方标定稿</p>
         </div>
       </div>
     </div>
@@ -335,7 +333,7 @@
     <section id="lockups">
       <div class="section-head">
         <h2>双模式主字标与横向锁标</h2>
-        <p>所有正文、PPT 汇报与网页入口必须严格按浅底/暗底选用对应字标与锁标，确保对比度清晰。</p>
+        <p>中文将「小原」作为主字、「办公」作为同基线小字。双语物料在下方显示 XiaoYuan Work，按背景选择浅底或深底锁标。</p>
       </div>
       <div class="grid-2">
         <article class="card">
@@ -344,7 +342,7 @@
           </div>
           <div class="card-body">
             <h3>浅色模式横向锁标（Light Lockup）</h3>
-            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝主字 <code>#0E2A52</code> 配藏蓝副标。</p>
+            <p>瓷白、文档、PPT 首页与浅色网页首选。深海墨蓝主字 <code>#0E2A52</code> 配灰蓝副标 <code>#48607E</code>。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-light.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-light.png" download class="btn">PNG</a>
@@ -358,7 +356,7 @@
           </div>
           <div class="card-body">
             <h3>暗色模式横向锁标（Dark Lockup）</h3>
-            <p>深渊石板底 <code>#090E1A</code> 专用。柔白主字配天青高亮 <code>#00D2FE</code>；另有自适应 <code>lockup-horizontal.svg</code>。</p>
+            <p>深渊石板底 <code>#090E1A</code> 专用。柔白主字配浅灰蓝副标 <code>#94A3B8</code>；另有自适应 <code>lockup-horizontal.svg</code>。</p>
             <div class="card-links">
               <a href="primary/lockup-horizontal-dark.svg" download class="btn">SVG</a>
               <a href="primary/lockup-horizontal-dark.png" download class="btn">PNG</a>
@@ -373,15 +371,15 @@
     <!-- Master Icons -->
     <section id="primary">
       <div class="section-head">
-        <h2>主图标套件（Primary Symbols &amp; App Icons）</h2>
-        <p>面向桌面应用、浏览器 Favicon、文档信笺与印刷物料的六款主图标形态：</p>
+        <h2>产品图标与工程图形</h2>
+        <p>网页、桌面和安装制品使用小原办公主图标。苍螭图形用于工程组件与技术物料。</p>
       </div>
       <div class="grid-3">
         <article class="card">
-          <div class="card-art dark-surface"><img src="primary/symbol-color.svg" alt="彩色主图标"></div>
+          <div class="card-art dark-surface"><img src="primary/symbol-color.svg" alt="彩色苍螭工程图形"></div>
           <div class="card-body">
-            <h3>彩色主图标 (Symbol Color)</h3>
-            <p>透明底电光蓝青渐变，用于应用内徽标、Favicon 与通用载体。</p>
+            <h3>彩色苍螭图形</h3>
+            <p>用于工程组件图标及技术物料。</p>
             <div class="card-links">
               <a href="primary/symbol-color.svg" download class="btn">SVG</a>
               <a href="primary/symbol-color.png" download class="btn">PNG</a>
@@ -391,8 +389,8 @@
         <article class="card">
           <div class="card-art light-surface"><img src="primary/app-icon-white.svg" alt="浅色应用图标"></div>
           <div class="card-body">
-            <h3>应用图标 · 浅色版 (Light App Icon)</h3>
-            <p>瓷白圆角背板，适用于浅色桌面环境、手册与白底文档。</p>
+            <h3>应用图标 · 亮边版 (Light-Rim App Icon)</h3>
+            <p>白边高光全画幅圆角方标，适配深色展示面。</p>
             <div class="card-links">
               <a href="primary/app-icon-white.svg" download class="btn">SVG</a>
               <a href="primary/app-icon-white.png" download class="btn">PNG</a>
@@ -400,10 +398,10 @@
           </div>
         </article>
         <article class="card">
-          <div class="card-art dark-surface"><img src="primary/app-icon.svg" alt="暗色应用图标"></div>
+          <div class="card-art dark-surface"><img src="primary/app-icon.svg" alt="小原办公应用图标"></div>
           <div class="card-body">
-            <h3>应用图标 · 暗色版 (Dark App Icon)</h3>
-            <p>深邃石板蓝圆角方块，用于 macOS Dock、Windows 快捷方式与暗色主题。</p>
+            <h3>小原办公应用图标</h3>
+            <p>天青至钴蓝渐变全画幅圆角方标，用于浏览器、桌面和安装制品。</p>
             <div class="card-links">
               <a href="primary/app-icon.svg" download class="btn">SVG</a>
               <a href="primary/app-icon.png" download class="btn">PNG</a>
@@ -435,7 +433,7 @@
         <article class="card">
           <div class="card-art dark-surface"><img src="primary/symbol-outline.svg" alt="线框主图标"></div>
           <div class="card-body">
-            <h3>线框主图标 (Symbol Outline)</h3>
+            <h3>苍螭线框图形</h3>
             <p>纯净矢量描边，适合架构原理图与动效连线。</p>
             <div class="card-links">
               <a href="primary/symbol-outline.svg" download class="btn">SVG</a>
@@ -508,13 +506,13 @@
     <section id="voice">
       <div class="section-head">
         <h2>命名、语气与使用正反例（Do / Don't）</h2>
-        <p>品牌一致性不仅在视觉，也体现在每一次用户触点的措辞与称谓统一。</p>
+        <p>命名与员工使用体验按《产品品牌与员工体验规范》（CORP-DSH-ARCH-007）执行。</p>
       </div>
       <div class="grid-2">
         <div class="rule-card do">
           <h3>推荐做法（Do）</h3>
           <ul>
-            <li>产品 UI 顶栏、托盘与对话引导统一称「<strong>河洛</strong>」，正式文档与对外抬头上用「<strong>河洛 · Heluo Forge</strong>」。</li>
+            <li>产品宣介、应用入口和安装制品使用「<strong>小原办公</strong>」，英文使用「<strong lang="en">XiaoYuan Work</strong>」。对话内的助手称「<strong>小原</strong>」。立项、架构与工程交付使用「<strong>河洛 · Heluo Forge</strong>」。</li>
             <li>浅色背景配 <code>*-light.svg</code>（深海墨字），暗色背景配 <code>*-dark.svg</code>（柔白配天青）。</li>
             <li>语气坚持“克制自信、以你为主语、透明有界、报错即指引”，把权限与人工确认表达为“站在员工一边的护栏”。</li>
             <li>所有对外与对内材料如实区分 <code>● 本地可体验</code>、<code>◐ 联调推进中</code> 与 <code>○ 蓝图规划</code>。</li>
@@ -532,11 +530,147 @@
       </div>
     </section>
 
+    <!-- Product Sub-Brands (XiaoYuan Family) -->
+    <section id="sub-brands">
+      <div class="section-head">
+        <h2>小原家族 · 产品子品牌矩阵（Product Sub-Brands）</h2>
+        <p>面向员工可见界面的 7 个能力子品牌，统一沿用 2K 主图标 3D 角色与天青→钴蓝画框，通过前景道具与专属微线区分能力场景。</p>
+      </div>
+      <div class="grid-2">
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/code/app-icon.svg" alt="小原代码主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原代码 · XiaoYuan Code</h3>
+              <small>研发工程协同、代码仓库与流水线</small>
+              <span class="subbrand-mods"><code>forge-engineering</code> · <code>devops-workbench</code> · <code>gitee</code> · <code>cli</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup"><img src="sub-brands/code/lockup-horizontal-light.svg" alt="小原代码横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/code/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/code/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/code/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/code/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/code/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/mail/app-icon.svg" alt="小原邮件主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原邮件 · XiaoYuan Mail</h3>
+              <small>企业邮箱检索、待办摘要与批准发送</small>
+              <span class="subbrand-mods"><code>dsh-mail</code> · <code>Coremail</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup"><img src="sub-brands/mail/lockup-horizontal-light.svg" alt="小原邮件横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/mail/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/mail/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/mail/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/mail/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/mail/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/chat/app-icon.svg" alt="小原聊天主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原聊天 · XiaoYuan Chat</h3>
+              <small>企业 IM 互通、自选摘要与远程交办</small>
+              <span class="subbrand-mods"><code>企业 IM</code> · <code>远程桌面交办</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup"><img src="sub-brands/chat/lockup-horizontal-light.svg" alt="小原聊天横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/chat/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/chat/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/chat/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/chat/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/chat/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/memory/app-icon.svg" alt="小原记忆主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原记忆 · XiaoYuan Memory</h3>
+              <small>个人长期记忆采集、管理与跨会话回溯</small>
+              <span class="subbrand-mods"><code>Hindsight</code> · <code>forge-hindsight</code>（预留）</span>
+            </div>
+          </div>
+          <div class="subbrand-lockup"><img src="sub-brands/memory/lockup-horizontal-light.svg" alt="小原记忆横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/memory/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/memory/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/memory/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/memory/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/memory/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/crew/app-icon.svg" alt="小原智囊主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原智囊 · XiaoYuan Crew</h3>
+              <small>领域专家智能体路由分发与多角色协同</small>
+              <span class="subbrand-mods"><code>forge-experts</code> · <code>Delegra</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup dark-stage"><img src="sub-brands/crew/lockup-horizontal-dark.svg" alt="小原智囊暗色横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/crew/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/crew/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/crew/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/crew/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/crew/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/hub/app-icon.svg" alt="小原工坊主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原工坊 · XiaoYuan Hub</h3>
+              <small>企业 Skills、MCP 与原生插件发现安装</small>
+              <span class="subbrand-mods"><code>AIHUB</code> · <code>forge-skills-manager</code> · <code>forge-market</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup dark-stage"><img src="sub-brands/hub/lockup-horizontal-dark.svg" alt="小原工坊暗色横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/hub/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/hub/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/hub/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/hub/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/hub/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+        <article class="subbrand-card">
+          <div class="subbrand-head">
+            <div class="subbrand-icon"><img src="sub-brands/guard/app-icon.svg" alt="小原守护主图标"></div>
+            <div class="subbrand-meta">
+              <h3>小原守护 · XiaoYuan Guard</h3>
+              <small>企业统一认证、零明文凭据托管与合规门禁</small>
+              <span class="subbrand-mods"><code>forge-iam</code> · <code>forge-policy</code> · <code>forge-credentials-keychain</code></span>
+            </div>
+          </div>
+          <div class="subbrand-lockup dark-stage"><img src="sub-brands/guard/lockup-horizontal-dark.svg" alt="小原守护暗色横向锁标"></div>
+          <div class="card-links">
+            <a href="sub-brands/guard/app-icon.svg" download class="btn">Icon SVG</a>
+            <a href="sub-brands/guard/app-icon.png" download class="btn">Icon PNG</a>
+            <a href="sub-brands/guard/lockup-horizontal-light.svg" download class="btn">浅色锁标</a>
+            <a href="sub-brands/guard/lockup-horizontal-dark.svg" download class="btn">暗色锁标</a>
+            <a href="sub-brands/guard/lockup-vertical.svg" download class="btn">纵向锁标</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <!-- Component Family -->
     <section id="components">
       <div class="section-head">
-        <h2>工程子组件家族体系（Sub-brand Family）</h2>
-        <p>河洛苍螭统一曲率基因：现役组件按功能语义衍生变体，已退役组件仅保留归档引用。</p>
+        <h2>工程子组件家族体系（Heluo Forge · Cyber Long）</h2>
+        <p>河洛苍螭统一曲率基因：现役组件按功能语义衍生变体，14 个现役组件锁标（<code>*-lockup</code>）已随 V2.6.0 升级；<code>forge-brand</code> 复用平台主标，<code>forge-desktop</code> 承载小原办公端侧入口，<code>forge-credentials-keychain</code> 归入身份安全底层。</p>
       </div>
       <div class="grid-2">
         <div class="comp-card">
@@ -681,16 +815,16 @@
     <section id="sizes">
       <div class="section-head">
         <h2>多分辨率缩放测试（Multi-Size Bench）</h2>
-        <p>从 16px 浏览器标签页 Favicon 到 512px 大屏展示均保持轮廓清晰可辨：</p>
+        <p>小原办公主图标在 Favicon、工具栏、桌面与大图上的显示尺寸。</p>
       </div>
       <div class="bench-box">
         <div class="bench-row">
-          <div class="bench-item"><img src="sizes/symbol-512.png" style="width: 128px; height: 128px;" alt="512px"><span class="bench-label">512px · 大屏展示</span></div>
-          <div class="bench-item"><img src="sizes/symbol-256.png" style="width: 96px; height: 96px;" alt="256px"><span class="bench-label">256px · 应用中心</span></div>
-          <div class="bench-item"><img src="sizes/symbol-128.png" style="width: 68px; height: 68px;" alt="128px"><span class="bench-label">128px · 启动器</span></div>
-          <div class="bench-item"><img src="sizes/symbol-64.png" style="width: 48px; height: 48px;" alt="64px"><span class="bench-label">64px · 导航栏</span></div>
-          <div class="bench-item"><img src="sizes/symbol-32.png" style="width: 32px; height: 32px;" alt="32px"><span class="bench-label">32px · 工具栏</span></div>
-          <div class="bench-item"><img src="sizes/symbol-16.png" style="width: 16px; height: 16px;" alt="16px"><span class="bench-label">16px · Favicon</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-512.png" style="width: 128px; height: 128px;" alt="512px"><span class="bench-label">512px · 大屏展示</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-256.png" style="width: 96px; height: 96px;" alt="256px"><span class="bench-label">256px · 应用中心</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-128.png" style="width: 68px; height: 68px;" alt="128px"><span class="bench-label">128px · 启动器</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-64.png" style="width: 48px; height: 48px;" alt="64px"><span class="bench-label">64px · 导航栏</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-32.png" style="width: 32px; height: 32px;" alt="32px"><span class="bench-label">32px · 工具栏</span></div>
+          <div class="bench-item"><img src="sizes/app-icon-16.png" style="width: 16px; height: 16px;" alt="16px"><span class="bench-label">16px · Favicon</span></div>
         </div>
       </div>
     </section>
@@ -698,7 +832,7 @@
 
   <footer>
     <div class="wrap">
-      <p>河洛 · Heluo Forge 品牌设计语言手册 · 精密东方现代主义</p>
+      <p>小原办公品牌视觉手册</p>
       <p style="margin-top: 4px; font-size: 12px;">100% 离线自包含资产库 · SHA-256 完整性受控</p>
     </div>
   </footer>

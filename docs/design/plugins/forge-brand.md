@@ -6,35 +6,35 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.2.1 |
+| 版本 | V0.6.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-01 |
+| 最后更新 | 2026-12-02 |
 | 门禁 | G2 |
-| 模块状态 | 可用（品牌位遮蔽、占位渲染与页面身份有离线用例，并在 DSH `0.2.2-rc.5` 的真实 Web 宿主上完成 macOS 本机验证；桌面壳内与 Windows 端的渲染、浏览器安装行为与主题 token 覆盖粒度待实测） |
+| 模块状态 | 可用（品牌位、小原办公静态主图标、页面身份与恢复语义有离线用例。目标宿主、桌面壳、Windows 端及浏览器安装实测见 §12） |
 
-> 编制依据：2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
+> 编制依据：[产品品牌与员工体验规范](../../architecture/product-brand-and-employee-experience.md)规定员工入口统一称「小原办公」。2026-12-01 核对上游 DSH `0.2.2-rc.5` 的 Web 客户端组合——侧栏品牌标、品牌名与首页品牌位由 `dsh-client-ui-sidebar` 与 `dsh-client-ui-conversation` 声明为三个 single 槽，官方占位来自独立插件 `@deepseek-ai/dsh-client-ui-brand-official`；注册与遮蔽语义由 `@deepseek-ai/dsh-client-ui-slots` 的 SlotCore 定义（single 槽按 `priority` 升序渲染第一个，同优先级重复注册抛错）；页面外壳（标题、图标链接、Web 清单）由 `dsh-web-frontend` 的静态 `index.html` 给出。**未核验**：桌面壳（Electron 封装）内与 Windows 端的渲染、浏览器对 `data:` 形式 Web 清单的安装行为、深浅色主题下主题 token 的覆盖粒度。
 >
 > 关联文档：[总体架构 §2](../../architecture/platform-architecture.md)、[需求基线 §2](../../requirements/requirements-baseline.md)、[设计索引](../README.md)、[品牌升级实施方案](../../plans/2026-12-01-brand-influence-and-adoption-upgrade.md)。
 
 ## 1. 结论
 
-本包只做一件事：让界面看起来是企业产品，而不是上游默认形态。
+本包提供小原办公（XiaoYuan Work）的品牌令牌、随包字标与 Web 显示身份。「河洛 · Heluo Forge」用于立项、架构和工程交付。
 
-边界：可改名称、Logo、主色调、默认主题与页脚；不可改功能文案、安全提示、审批与审计入口。白标对外发行不在范围内。
+本包覆盖名称、Logo、主色调、默认主题与页脚。首次欢迎语「你好，我是小原，你的 AI 助手。」由应用内 IAM 向导负责。安全提示、审批与审计入口保持原样。白标对外发行不在范围内。
 
-`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「河洛」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例，并已在 DSH `0.2.2-rc.5` 的真实 Web 宿主上完成 macOS 本机的浅/深主题验证；桌面壳内与 Windows 端的渲染、浏览器安装行为与主题 token 覆盖粒度待实测（§12）。
+`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原办公」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。2026-12-01 已在 macOS 上验证真实宿主的品牌位渲染与页面身份接管，命名范围见实现与验证记录。
 
 ## 2. 目标与非目标
 
 **目标**
 
 - 一处配置换掉产品名、Logo 与主色，双端表现一致。
-- 应用内品牌位（侧栏、首页）、页面标题、浏览器标签页与安装身份一律是「河洛」，不出现宿主标识。
+- 侧栏品牌名、页面标题和 Web 安装名显示「小原办公」。侧栏、首页、标签页和浏览器安装入口共用小原办公静态主图标。
 - 深浅色模式下对比度不下降，不影响可读性。
 - 品牌信息缺失时回退上游默认，不出现空 Logo 或空名称；品牌位声明缺失或注册冲突时保留宿主或上游回退，页面身份不受影响。
 
@@ -50,7 +50,7 @@
 |---|---|---|
 | REQ 统一入口与形态 | 支撑 | 用户看到企业品牌 |
 | 验收 A2 安装后可用 | 支撑 | 品牌缺失不影响启动 |
-| 品牌升级实施方案的称谓规范 | 支撑 | 产品 UI 顶栏、侧边栏与浏览器标签页显示「河洛」，面向最终用户的界面不出现宿主原名 |
+| [品牌规范 §2](../../architecture/product-brand-and-employee-experience.md#2-命名与文案) | 支撑 | 员工从 Web 侧栏、页面标题、浏览器标签页和安装名识别「小原办公」 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
@@ -74,34 +74,37 @@
 
 ## 5. 接口与配置
 
-字段缺省即取包内品牌默认（缺省输入等价于完整「河洛」身份）；字段存在但非法时回退品牌默认并记录回执。
+字段缺省即取包内品牌默认（缺省输入等价于完整「小原办公」身份）；字段存在但非法时回退品牌默认并记录回执。
 
 | 配置项 | 类型 | 包内默认 | 必填 | 说明 |
 |---|---|---|---|---|
-| `brand.productName` | string | `河洛` | 否 | 标题栏与关于页显示名；超 32 字符截断加省略号 |
+| `brand.productName` | string | `小原办公` | 否 | Host 品牌令牌中的产品名，超 32 字符截断加省略号 |
 | `brand.logoPath` | string | `./assets/wordmark-color.svg` | 否 | 包内相对路径（内置浅/深双模式自适应，随包另提供静态 `wordmark-light.svg` / `wordmark-dark.svg`）；外链（含协议、协议相对 `//`）与越界 `..` 一律拒绝并回退上游 |
 | `brand.accent` | string | `#2563eb` | 否 | 主色；须在品牌浅底 `#FFFFFF` 与深底 `#090E1A` 上同时保持 ≥3:1 非文本对比度，不足即回退默认 |
 | `brand.theme` | `light` \| `dark` \| `system` | `system` | 否 | 默认主题 |
-| `brand.footerText` | string | `河洛 · 企业专属安全工作空间` | 否 | 页脚补充说明 |
+| `brand.footerText` | string | `小原办公 · 企业专属安全工作空间` | 否 | 页脚补充说明 |
 | `brand.supportLink` | string | 空 | 否 | 支持入口，仅接受 `http(s)` URL；格式非法即丢弃（内网约束由企业配置侧保证） |
 
 ```yaml title="品牌配置（缺省即本套默认，无需补丁层下发）"
 brand:
-  productName: 河洛
+  productName: 小原办公
   logoPath: ./assets/wordmark-color.svg
   accent: '#2563eb'
   theme: system
-  footerText: 河洛 · 企业专属安全工作空间
+  footerText: 小原办公 · 企业专属安全工作空间
 ```
 
 随包资产清单（与品牌源文件逐字节一致，经 `docs/assets/branding/cyber-long/manifest.json` SHA-256 交叉校验）：
 
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
-| `icon.svg` | `primary/symbol-color.svg` | 插件列表图标；Web Favicon 与应用内品牌位的主标数据源（路径、变换与眼隙） |
-| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 应用内 Logo（`logoPath` 默认指向，浅/深自适应） |
-| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 浅色模式专用纯字标 |
-| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 暗色模式专用纯字标 |
+| `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标 |
+| `client.js` 内联 PNG | `sizes/app-icon-192.png` | 小原办公静态主图标，供侧栏、首页、Favicon、Apple 主屏图标与 Web 应用清单离线显示 |
+| `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原办公字标（`logoPath` 默认指向，浅/深自适应） |
+| `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原办公浅色模式字标 |
+| `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原办公暗色模式字标 |
+
+小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。欢迎动效及其序列帧限获授权的企业私版制品。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 
@@ -109,24 +112,24 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 
 | 槽 | 声明方 | 宿主传入 | 占位组件 |
 |---|---|---|---|
-| `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 苍螭主标（渐变与眼隙），`aria-hidden` |
-| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 「河洛」字标文本 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 苍螭主标，沿用宿主类名以保留几何与悬停动效 |
+| `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 小原办公主图标，装饰图片，`aria-hidden` |
+| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 字标突出「小原」，以较小字号显示「办公」，无障碍名称为「小原办公」 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 小原办公主图标，沿用宿主类名以保留几何与悬停动效 |
 
 占位规则：
 
 - 每个位经 `slots.inject` 等宿主声明该槽之后再注册；声明未到时不注册。
 - `priority` 取 `-10`，小于缺省的 `0`。single 槽按优先级升序渲染第一个，同优先级重复注册抛错；上游官方占位仍在组合里时被遮蔽，而不是让本插件激活失败。该插件附带的首页像素鲸鱼框层（点击触发的动画层）不在品牌位之列，会随它一起出现；停用 `ui-brand-official` 行是移除该层的途径。
 - 侧栏两位在一个生成器效果里成对注册，事务安装：一位冲突则两位都不占。某一位注册失败只影响该位，原因写入浏览器控制台，页面身份照常生效；声明稍后才到时注册发生在最初那次调用返回之后，报告放在回调内部，同样可见。
-- 主标的渐变 id 取自宿主 React 的 `useId` 并逐字符无损转义，逐实例唯一：同页的侧栏、折叠栏与首页主标各引用自己的定义。
+- 主图标在宿主给出的尺寸内等比显示，侧栏展开态、折叠态和首页共用同一份内联 PNG。
 - 品牌位不扫描、不改写宿主组件渲染出来的节点。
 
 页面身份：
 
-- `<title>` 中的宿主名换为 `河洛`。
-- `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向包内主标（SVG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
-- `rel="manifest"` 的链接指向河洛清单（`name` 与 `short_name` 为「河洛」，图标为主标）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。应用根跟着宿主清单的地址走：链接已被接管时沿用接管那一刻算出的值，宿主换了清单地址就重算，地址失效时作废；解析失败不缓存，链接就绪后的下一次同步补齐。
-- `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「河洛」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
+- `<title>` 中的宿主名换为 `小原办公`。
+- `rel` 含 `icon` 或 `apple-touch-icon` 的链接指向小原办公主图标（PNG data URI），宿主原有的深浅色 `media` 保持不变；没有图标链接时补一条。
+- `rel="manifest"` 的链接指向小原办公清单（`name` 与 `short_name` 为「小原办公」，图标为同一份 PNG，声明尺寸 `192x192`）。清单的 `start_url` 与 `scope` 取宿主清单所在的应用根（上游写的是 `./`）：`data:` 清单里的相对引用只能按绝对地址解析，解析后从任何路由安装都从应用根启动，与宿主清单一致；文档没有地址或链接地址无法解析时省略这两项，浏览器取当前页面。应用根跟着宿主清单的地址走：链接已被接管时沿用接管那一刻算出的值，宿主换了清单地址就重算，地址失效时作废；解析失败不缓存，链接就绪后的下一次同步补齐。
+- `name` 为 `apple-mobile-web-app-title` 或 `application-name` 的 `meta`，内容改为「小原办公」（iOS 添加到主屏时的名称）；其余 `meta` 不碰。
 - 客户端只观察 `<head>`：节点增删、标题文本，以及链接与 `meta` 的 `href`、`content`、`rel`、`type` 属性；宿主复用节点只改属性时也会重新同步，写入前先比对原值（图标的 `type` 一并比对），不会自激成环。卸载时标题、各链接与各 `meta` 写回宿主最近一次设置的值；最后一次同步之后宿主又改过的属性，保留宿主的值。
 
 ## 6. 权限、凭据与数据
@@ -168,7 +171,7 @@ flowchart TD
 | 资源路径为外链 | 拒绝加载 | 保持默认 | 改用本地资源 |
 | 品牌位尚未声明 | 不注册，等待声明 | 该位显示宿主自身回退 | 声明落地后自动注册 |
 | 品牌位注册冲突 | 该位保留原占位并告警 | 该位显示上游或宿主标识，其余位与页面身份不受影响 | 修正后重载 |
-| 宿主没有图标链接 | 补一条指向包内主标 | 标签页显示河洛图标 | — |
+| 宿主没有图标链接 | 补一条指向小原办公主图标 | 标签页显示小原办公主图标 | — |
 
 ## 9. 可观测性
 
@@ -180,12 +183,14 @@ flowchart TD
 
 ## 10. 测试矩阵
 
+除单元测试外，表中已通过的结果取自 2026-12-01 验证记录，当时的员工显示名为「河洛」。
+
 | 层级 | 覆盖 | 命令 | 状态 |
 |---|---|---|---|
-| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、占位渲染、页面身份与还原 | `node --test`（packages/forge-brand/test） | 39 项通过 |
-| 渲染抽查 | 上游 SlotCore + 最小渲染器的 Chromium 夹具：浅/深两种底色下三个品牌位与 Favicon | 本机夹具 | 已通过 |
+| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、占位渲染、页面身份与还原 | `pnpm --filter @heluo/forge-brand test` | 37 项通过（2026-12-02，小原办公静态主图标） |
+| 渲染抽查 | Chromium 夹具：侧栏字标的字号层次和无障碍名称，侧栏和首页的图标解码、显示尺寸与宿主类名，Favicon、Apple 主屏链接和应用清单使用同一图标 | 本机无头 Chromium | 2026-12-02 浅底侧栏与深底首页通过 |
 | 契约 | 槽名、宿主传入与上游 `0.2.2-rc.5` 一致 | 对照上游包源码 | 已核对（离线） |
-| 集成 | 真实 Web 宿主（DSH `0.2.2-rc.5`，macOS 本机，已装企业包）浅/深两种主题下三个品牌位、页面身份与补丁行落地 | `dsh --profile web` + 浏览器 DOM 核对 | 已通过（macOS 本机）；桌面壳内与 Windows 端待实测 |
+| 集成 | 真实 Web 宿主（DSH `0.2.2-rc.5`，macOS 本机，已装企业包）浅/深两种主题下三个品牌位、页面身份与补丁行落地 | `dsh --profile web` + 浏览器 DOM 核对 | 2026-12-01 苍螭与「河洛」已通过。小原办公静态主图标、桌面壳内与 Windows 端待实测 |
 | 端到端 | 桌面壳双端各完成一次启动与切换主题；浏览器安装行为 | 手工 | 待实机（GB） |
 
 ## 11. 打包、升级与回退
@@ -200,10 +205,10 @@ flowchart TD
 
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
-| 桌面壳（Electron 封装）内与 Windows 端上三个品牌位、页面身份与深浅色主题的渲染取证 | 平台组（实测） | 上线前验收 |
+| 「小原办公」在目标 Web 宿主、桌面壳（Electron 封装）和 Windows 端的品牌位、页面身份与深浅色主题渲染取证 | 平台组（实测） | 上线前验收 |
 | 浏览器对 `data:` 形式 Web 清单的解析与安装行为 | 平台组（实测） | 浏览器直接访问时的安装身份 |
-| 部署方自行下发 CSP（如 `manifest-src 'self'`）时，`data:` 形式的清单链接会被拦截，页面不再满足安装条件，但不会露出上游身份；上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
-| iOS 添加到主屏的图标：`apple-touch-icon` 链接同样指向 SVG 主标，而 iOS 不支持 SVG 主屏图标，会回退为页面快照；包内目前只有 SVG 资产 | 平台组（是否随包提供 180px PNG） | iOS 主屏图标 |
+| 反向代理设置 CSP 时，`img-src` 须允许图标的 `data:` URI，`manifest-src` 须允许清单的 `data:` URI。上游宿主自身不下发 CSP（`0.2.2-rc.5` 核对） | 平台组（按目标部署核对） | 反向代理加 CSP 的部署 |
+| iOS 添加到主屏时对 `apple-touch-icon` 的 PNG data URI 的处理 | 平台组（实测） | iOS 主屏图标 |
 | 主题 token 的覆盖粒度 | 平台组（实测） | 第 5 节字段范围 |
 | 是否需要按部门区分子品牌 | PMO、平台组 | 多套配置 |
 | 页脚是否需要合规声明 | 法务、安全 | `footerText` 内容 |
@@ -222,11 +227,13 @@ flowchart TD
 
 ## 实现与验证记录
 
-- `packages/forge-brand/` 已实现：六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
+- 实现基线（2026-12-01）：`packages/forge-brand/` 已实现六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
 - W0-2 安装包兼容性裁决（2026-12-01）：`scripts/release-delivery.mjs` 中 `APP_IDENTITY` 保持底层安装标识符稳态（`appId`、`upgradeGuid`、`productName: 'Heluo Forge Enterprise'`、`executableName: 'heluo-forge-enterprise'` 不变，确保 Windows NSIS 与 macOS `.app` 升级路径不断裂），仅将 `displayName` 及用户可见界面标题、引导页与安装说明统一升级为「河洛」。
 - 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性；同一补丁层停用上游官方品牌占位 `ui-brand-official`（[组合包设计 §5.1.5](forge-enterprise.md)）。
 - 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 39 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 25 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、渐变 id 改回删标点、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、应用根不跟宿主清单地址走、清单地址失效后仍留用过期应用根、吞掉非 URL 解析错误、幂等判断不比对图标类型、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、还原时不看当前值是否仍由本插件持有、再次接管时不记宿主新值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
 - 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，清单的 `start_url` 与 `scope` 解析为应用根，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
+
+- 离线证据（2026-12-02，Node `24.21.0`）：`pnpm --filter @heluo/forge-brand test` 37 项通过，覆盖「小原办公」默认名称与页脚、侧栏和首页品牌位、Favicon 与 Apple 主屏链接、Web 清单、安装名和卸载还原。客户端内联图标实测为 192×192 PNG，与 `sizes/app-icon-192.png` 逐字节一致。`pnpm --filter @heluo/forge-enterprise test` 22 项通过，覆盖组合装配及上游品牌占位停用。Windows/macOS 试点制品的覆盖升级、配置保留与员工入口全程显示需按[启动 UX 实施方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)补齐实机证据。
 
 ## 准入核对要点
 
