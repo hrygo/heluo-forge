@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EXPECTED_FAILURE, GRANT_HEADER, ROUTE, SHELL_MARKER, TOOL, VALUE, name as componentId, prepare } from './component/host.mjs';
 import { requestService } from './shared-service.mjs';
+import { runManagedActivation } from '../../../../packages/forge-enterprise/src/managed-activation.mjs';
 
 export const name = 'forge-coremail-s0-observer';
-export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'sandboxPolicy', 'shellEnv', 'tools', 'webServer'];
+export const inject = ['agents', 'clientModules', 'loader', 'pluginManager', 'profileContext', 'sandboxPolicy', 'shellEnv', 'tools', 'webServer'];
 
 async function checkpoint(directory, phase, timeout, observer) {
   if (!directory) return;
@@ -17,22 +18,6 @@ async function checkpoint(directory, phase, timeout, observer) {
   const deadline = Date.now() + timeout;
   while (!existsSync(`${path}.ack`) && Date.now() < deadline) await sleep(20);
   assert.ok(existsSync(`${path}.ack`), `${observer} did not finish ${phase}`);
-}
-
-// The ports and clock in this S0 model are controlled by the fixture.
-async function activateWhenEligible(state, { probe, acquire, mount, release }) {
-  if (!state.staged || state.disabled) return;
-  const proof = await probe();
-  const current = () => proof !== null && state.staged && !state.disabled
-    && proof.generation === state.generation && proof.expiresAt > state.now;
-  if (!current()) return;
-  const lease = await acquire(proof);
-  if (!lease.owned) return;
-  try {
-    if (lease.healthy && current()) await mount();
-  } finally {
-    await release(lease);
-  }
 }
 
 async function exercise(ctx) {
@@ -112,7 +97,7 @@ async function exercise(ctx) {
     while (graphHasComponent() !== expected && Date.now() < deadline) await sleep(20);
   }
 
-  async function cycle(label, grant, verify) {
+  async function cycle(label, grant, verify, revoke) {
     let id;
     let fiber;
     try {
@@ -122,6 +107,7 @@ async function exercise(ctx) {
       if (fiber.error) throw fiber.error;
       await verify(fiber);
     } finally {
+      revoke?.();
       grant.withdraw();
       try {
         if (id !== undefined) ctx.loader.remove(id);
@@ -147,39 +133,97 @@ async function exercise(ctx) {
       ['probe-unreachable', { reachable: false }, {}, [1, 0, 0, 0]],
       ['expired-proof', {}, { now: 110 }, [1, 0, 0, 0]],
       ['superseded-proof', {}, { generation: 2 }, [1, 0, 0, 0]],
+      ['replaced-installation', {}, { installId: 'replacement' }, [1, 0, 0, 0]],
+      ['another-session-proof', { foreignProof: true }, {}, [1, 0, 0, 0]],
       ['disabled-while-checking', {}, { disabled: true }, [1, 0, 0, 0]],
       ['disabled-while-starting', { disableInAcquire: true }, {}, [1, 1, 0, 1]],
+      ['canceled-while-starting', { cancelInAcquire: true }, {}, [1, 1, 0, 1]],
       ['ownership-conflict', { owned: false }, {}, [1, 1, 0, 0]],
+      ['another-request-receipt', { foreignRequest: true }, {}, [1, 1, 0, 0]],
       ['unhealthy-service', { healthy: false }, {}, [1, 1, 0, 1]],
+      ['expired-while-mounting', { expireInMount: true }, {}, [1, 1, 1, 1]],
       ['valid-proof', {}, {}, [1, 1, 1, 1]],
     ]) {
-      const state = { staged: true, disabled: false, now: 100, generation: 1, ...initial };
+      const state = { staged: true, disabled: false, now: 100, generation: 1, installId: 'fixture-installation', ...initial };
       const calls = { probe: 0, acquire: 0, mount: 0, release: 0 };
-      const lease = { owned: initial.owned !== false, healthy: initial.healthy !== false };
-      const pending = activateWhenEligible(state, {
-        async probe() {
+      const controller = new AbortController();
+      const requestId = randomUUID();
+      let lease;
+      const pending = runManagedActivation({
+        signal: controller.signal,
+        now: () => state.now,
+        requestId,
+        readScope: () => state.staged && !state.disabled ? {
+          profile: ctx.profileContext.name, sessionId: ownerSessionId,
+          generation: state.generation, installId: state.installId,
+        } : null,
+        async probe(scope) {
           calls.probe++;
-          return initial.reachable === false ? null : { generation: state.generation, expiresAt: state.now + 10 };
+          if (initial.reachable === false) return null;
+          return { scope: initial.foreignProof ? { ...scope, sessionId: otherSessionId } : scope, expiresAt: state.now + 10 };
         },
-        async acquire() {
+        async acquire(scope) {
           calls.acquire++;
           if (initial.disableInAcquire) state.disabled = true;
+          if (initial.cancelInAcquire) controller.abort();
+          lease = {
+            scope, requestId: initial.foreignRequest ? randomUUID() : requestId,
+            owned: initial.owned !== false, healthy: initial.healthy !== false,
+          };
           return lease;
         },
-        async mount() {
+        async withMount(_lease, { commit, revoke, isActive }) {
           calls.mount++;
-          const grant = prepare(owner.agent);
+          let delayResponse = false;
+          let pendingReads = 0;
+          const reading = Promise.withResolvers();
+          const finishRead = Promise.withResolvers();
+          const grant = prepare(owner.agent, {
+            isActive,
+            async readValue() {
+              if (delayResponse) {
+                pendingReads++;
+                if (pendingReads === 2) reading.resolve();
+                await finishRead.promise;
+              }
+              return VALUE;
+            },
+          });
           const request = requestFor(grant);
           await cycle('guard-withdrawn', grant, async (fiber) => {
             await settle(fiber, true);
+            assert.equal((await readResource(request)).status, 403, 'prepared route must stay closed before commit');
+            assert.equal((await dispatch(owner.agent)).isError, true, 'prepared tool must stay closed before commit');
+            assert.equal(sessionMarker(owner.agent), undefined, 'prepared ShellEnv must stay closed before commit');
+            if (initial.expireInMount) state.now = 110;
+            const committed = commit();
+            assert.equal(committed, !initial.expireInMount, 'commit must use current proof');
+            if (!committed) return;
             await observe('guard-enabled', request);
-          });
+            const tool = ctx.tools.get(TOOL, owner.agent);
+            delayResponse = true;
+            const pendingRead = readResource(request);
+            const pendingTool = assert.rejects(async () => executeCaptured(tool), /synthetic grant unavailable/u);
+            try {
+              await reading.promise;
+              state.disabled = true;
+              await assert.rejects(async () => executeCaptured(tool), /synthetic grant unavailable/u);
+              assert.equal(sessionMarker(owner.agent), undefined);
+              state.disabled = false;
+              assert.equal(isActive(), false, 'a withdrawn grant must stay withdrawn');
+            } finally {
+              finishRead.resolve();
+            }
+            assert.equal((await pendingRead).status, 403, 'withdrawn request must not deliver an in-flight reply');
+            await pendingTool;
+          }, revoke);
           assert.equal(grant.granted(), false);
           assert.equal((await readResource(request)).status, 404);
         },
         async release(releasedLease) {
-          assert.equal(releasedLease, lease, `${scenario} released the wrong lease`);
-          assert.equal(lease.owned, true, `${scenario} released a foreign lease`);
+          assert.equal(releasedLease, lease, scenario + ' released the wrong lease');
+          assert.equal(lease.owned, true, scenario + ' released a foreign lease');
+          assert.equal(lease.requestId, requestId, scenario + ' released a foreign request');
           calls.release++;
         },
       });
@@ -193,7 +237,7 @@ async function exercise(ctx) {
     assert.equal(await disabled(), true);
     return {
       ok: true, node: process.version, pid: process.pid, role, phases,
-      nativeDisabledReadback: true, activationGuards: { syntheticPorts: true, commands },
+      nativeDisabledReadback: true, activationGuards: { syntheticPorts: true, precommitClosed: true, lateReplyRejected: true, commands },
     };
   }
 

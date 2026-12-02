@@ -11,22 +11,26 @@ export const EXPECTED_FAILURE = 'synthetic failure after resource attachment';
 let pending;
 
 /** Queue a synthetic grant for the next in-memory load in this probe process. */
-export function prepare(owner, { failAfterResource = false, readValue = () => VALUE, release } = {}) {
+export function prepare(owner, { failAfterResource = false, readValue = () => VALUE, isActive = () => true, release } = {}) {
   if (!owner) throw new TypeError('fixture requires an owning Agent');
   let active = true;
+  const granted = () => active && isActive();
   const grant = {
     calls: 0,
     failAfterResource,
     readValue,
     ticket: randomUUID(),
-    granted: () => active,
+    mountable: () => active,
+    granted,
     withdraw: () => { active = false; },
     release,
-    allows: (agent) => active && agent === owner,
-    use(agent) {
+    allows: (agent) => granted() && agent === owner,
+    async use(agent) {
       if (!grant.allows(agent)) throw new Error('synthetic grant unavailable');
       grant.calls += 1;
-      return readValue();
+      const value = await readValue();
+      if (!grant.allows(agent)) throw new Error('synthetic grant unavailable');
+      return value;
     },
   };
   pending = grant;
@@ -36,7 +40,7 @@ export function prepare(owner, { failAfterResource = false, readValue = () => VA
 export function apply(ctx) {
   const grant = pending;
   pending = undefined;
-  if (!grant?.granted()) throw new Error('fixture started without a grant');
+  if (!grant?.mountable()) throw new Error('fixture started without a grant');
   if (grant.release) {
     ctx.effect(() => async () => {
       grant.withdraw();
@@ -50,7 +54,8 @@ export function apply(ctx) {
       if (!grant.granted() || request.headers.get(GRANT_HEADER) !== grant.ticket) {
         return new Response('', { status: 403 });
       }
-      return new Response(await grant.readValue());
+      const value = await grant.readValue();
+      return grant.granted() ? new Response(value) : new Response('', { status: 403 });
     },
   }));
   if (grant.failAfterResource) throw new Error(EXPECTED_FAILURE);

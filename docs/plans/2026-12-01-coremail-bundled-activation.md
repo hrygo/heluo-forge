@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-034 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.48 |
+| 版本 | V0.3.49 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -46,7 +46,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
 | F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
 | F3 本机准备 | `services/forge-desktop/src/coremail-runtime.mjs`、`services/forge-desktop/test/coremail-runtime.test.mjs` | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{diagnostic,first-run,main,shell}.mjs` 及对应测试。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
-| F4 Host 启停及状态 | `packages/forge-enterprise/src/coremail-component.mjs`、`packages/forge-enterprise/test/coremail-component.test.mjs` | `packages/forge-enterprise/package.json`、`scripts/lib/private-bundle.mjs`。导出中性 Host 入口，私版制作只在受管层接线。S0 冻结后选定 DSH 端口及相应覆盖层的测试文件。 |
+| F4 Host 启停及状态 | `packages/forge-enterprise/src/managed-activation.mjs`、`packages/forge-enterprise/test/coremail-component.test.mjs` | `packages/forge-enterprise/package.json`、`scripts/lib/private-bundle.mjs`。导出中性 Host 入口，私版制作只在受管层接线。S0 冻结后选定 DSH 端口及相应覆盖层的测试文件。 |
 | F5 验收与运维 | `docs/design/verification/coremail-bundled-activation.md` | `docs/requirements/requirements-baseline.md`、`docs/architecture/public-enterprise-bundle.md`、`docs/design/services/desktop-shell.md` 和 `scripts/release-delivery.mjs` 的随包说明。仅在取得相应事实后同步范围、使用入口、可复跑结果与回退。 |
 
 ## 3. 可复跑的实现任务
@@ -131,7 +131,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 在 macOS arm64 的锁定原生 DSH 上复跑测试签名的实际候选。同 Host 的其他 Agent、无 Agent、旧授予与跨 profile 调用被拒绝。两端通过属主工具、受管 CLI 和 Skill 访问同一实例。Chromium 验证逐端撤回、重新授予和旧 Client 拒绝，最后一份持有权释放后进程停止。 [原生候选复跑](../design/verification/coremail-bundled-activation.md#原生-dsh-会话隔离与浏览器撤回)
 - [ ] 用正式签名闭包按目标复跑同 Host 会话、代次与浏览器 Client 门禁。核对冷启动稳定性及篡改时的错误回执。S0 待联合签收。
 - [x] 锁定 DSH 的两个隔离 profile 通过合成启用门禁。无准备回执、禁用、探测不可达、证明到期或换代、探测或取得持有权期间禁用、归属冲突和服务不健康时，当前会话均无受管入口。有效证明经同一入口实际挂载并撤回。四个独立变异核对证明到期、代次、挂载前复查和本次持有权释放。 [启用门禁证据](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
-- [ ] 用可控时钟和受管夹具断言无证据、用户禁用、旧证明、身份冲突和服务故障下零能力。加入健康后挂载失败、迟到成功、同 profile 多会话及两 profile 撤回一端，覆盖旧 CLI、工具、HTTP 资源和进程。
+- [x] 锁定 DSH 样机复用 Forge 单次激活编排。两个 profile 各验证 15 个启用场景，覆盖安装和会话绑定、同会话异请求回执、挂载阶段到期，以及撤回时仍在途的 HTTP 和工具结果。单测确认先撤回、再卸载、最后释放本轮持有权。 [锁定 DSH 的启用门禁](../design/verification/coremail-bundled-activation.md#锁定-dsh-的启用门禁)
+- [ ] 在正式适配器中验收多会话单飞、来源签验、健康复核、证明续期及未知持有权查证。将健康后挂载失败和迟到成功接入正式会话编排，复验逐端撤回后旧 CLI、工具、HTTP 资源和进程状态。
 - [ ] 将 S0 核定的接缝注入中性 Host 模块和私版组合层。Forge 单写当前会话状态，Coremail 单写实例及持有权。回执按代次匹配，失败时撤授予、清挂载、释放本次持有权，读取实际停止状态。增加可通过变异证伪的私版装配与准入守卫。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
 - [ ] 执行 `node --test packages/forge-enterprise/test/coremail-component.test.mjs tests/desktop-shell-contract.test.mjs` 和 `pnpm check`。锁定 DSH 的两个受管 profiles 分别联验实质入口。独立提交。
