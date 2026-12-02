@@ -26,7 +26,9 @@ const ACTION_NEXT = Object.freeze({
   COMMAND_FAILED: 'retry',
   SPAWN_FAILED: 'configure-runtime',
   ITEM_NOT_FOUND: 'check-target-exists',
-  MALFORMED_RESULT: 'retry',
+  // 写动作的输出/回读异常都不能靠"再试一次"解决：重放会重复创建远端对象。
+  MALFORMED_RESULT: 'verify-remote-state',
+  READBACK_PENDING: 'verify-remote-state',
   REVIEW_INVALID: 'fix-content',
   COMMIT_MESSAGE_INVALID: 'fix-content',
   DELIVERY_UNAVAILABLE: 'complete-arguments',
