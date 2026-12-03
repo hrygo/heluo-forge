@@ -466,14 +466,16 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   assert.equal(source.includes(svgPathMatch[1].replace(/\s+/gu, ' ').trim().slice(0, 60)), true, 'client.js 应沿用历史苍螭运动路径');
 });
 
-test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式、性能优化守卫及减动效抑制', () => {
-  const rafQueue = [];
+function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reducedMotion = false } = {}) {
+  const rafQueue = new Map();
+  let nextRaf = 0;
   let nowMs = 1000;
-  let reducedMotion = false;
+  let onResize;
   let computedStyleCalls = 0;
-  const drawCalls = { clearRect: 0, fill: 0, stroke: 0, fillRect: 0, fillText: 0, measureText: 0, drawImage: 0 };
+  const drawCalls = { fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0 };
 
-  function makeCtx() {
+  function makeCtx(isMain) {
+    const compositeStack = [];
     return {
       globalAlpha: 1,
       globalCompositeOperation: 'source-over',
@@ -484,9 +486,9 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
       textAlign: 'left',
       textBaseline: 'alphabetic',
       setTransform() {},
-      clearRect() { drawCalls.clearRect += 1; },
-      save() {},
-      restore() {},
+      clearRect() {},
+      save() { compositeStack.push(this.globalCompositeOperation); },
+      restore() { this.globalCompositeOperation = compositeStack.pop(); },
       translate() {},
       rotate() {},
       scale() {},
@@ -498,37 +500,42 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
       arc() {},
       ellipse() {},
       setLineDash() {},
-      fill() { drawCalls.fill += 1; },
+      fill(path) {
+        drawCalls.fill += 1;
+        if (isMain && path && this.globalAlpha > 0) drawCalls.emblem += 1;
+      },
       stroke() { drawCalls.stroke += 1; },
       fillRect() { drawCalls.fillRect += 1; },
-      fillText() { drawCalls.fillText += 1; },
+      fillText() {},
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
-      drawImage() { drawCalls.drawImage += 1; },
+      drawImage() {
+        drawCalls.drawImage += 1;
+        if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
+      },
       createLinearGradient() { return { addColorStop() {} }; },
     };
   }
 
-  function makeCanvas(doc) {
+  function makeCanvas(doc, isMain = false) {
     const attrs = new Map();
+    const ctx = makeCtx(isMain);
     return {
-      clientWidth: 1200,
-      clientHeight: 720,
+      clientWidth: width,
+      clientHeight: height,
       width: 0,
       height: 0,
       ownerDocument: doc,
       setAttribute: (k, v) => attrs.set(k, String(v)),
       getAttribute: (k) => attrs.get(k) ?? null,
-      getContext: () => makeCtx(),
+      getContext: () => ctx,
     };
   }
 
-  const fakeDoc = {
-    hidden: false,
+  const fakeDoc = Object.assign(new EventTarget(), {
+    hidden,
     documentElement: {},
     createElement: () => makeCanvas(fakeDoc),
-    addEventListener() {},
-    removeEventListener() {},
-  };
+  });
 
   let loaded = null;
   const sandbox = {
@@ -545,8 +552,17 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
       return { getPropertyValue: () => '', fontFamily: 'monospace' };
     },
     performance: { now: () => nowMs },
-    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
-    cancelAnimationFrame: () => {},
+    requestAnimationFrame(fn) {
+      const id = ++nextRaf;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id) => rafQueue.delete(id),
+    ResizeObserver: class {
+      constructor(callback) { onResize = callback; }
+      observe() {}
+      disconnect() { onResize = undefined; }
+    },
     Path2D: class Path2D {},
     Float64Array,
     URL,
@@ -562,6 +578,56 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
     useEffect: (fn) => { effects.push(fn); },
   };
   const plugin = loaded.factory(() => react);
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+
+  const element = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
+  const canvas = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
+  const canvasNode = makeCanvas(fakeDoc, true);
+  canvas.props.ref(canvasNode);
+  const cleanup = effects.pop()();
+
+  return {
+    plugin,
+    drawCalls,
+    mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
+    styleReads: () => computedStyleCalls,
+    step(ms) {
+      nowMs += ms;
+      for (const [id, callback] of [...rafQueue]) {
+        if (rafQueue.delete(id)) callback(nowMs);
+      }
+    },
+    replay() {
+      element.props.onClick({
+        button: 0,
+        target: { closest: () => null },
+        currentTarget: { contains: () => false },
+      });
+    },
+    show(visible) {
+      fakeDoc.hidden = !visible;
+      fakeDoc.dispatchEvent(new Event('visibilitychange'));
+    },
+    resize(nextWidth, nextHeight) {
+      canvasNode.clientWidth = nextWidth;
+      canvasNode.clientHeight = nextHeight;
+      onResize();
+    },
+    reduceMotion() { reducedMotion = true; },
+    dispose() {
+      cleanup();
+      canvas.props.ref(null);
+    },
+  };
+}
+
+test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式、性能优化守卫及减动效抑制', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  const { plugin, drawCalls } = frame;
 
   // 游进曲线严格单调且具备明显的蓄力-发力波动
   let prevS = -1;
@@ -586,51 +652,78 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
   assert.equal(spPooled.spine, pool, '复用缓冲模式应原地写入脊柱数组');
   assert.deepEqual({ ...spPooled.spine[24] }, { ...spA.spine[24] }, '复用缓冲与纯函数结果应完全一致');
 
-  const core = new SlotCore();
-  declareUpstreamSeats(core);
-  const facade = createSlotsFacade(core);
-  plugin.apply({ slots: facade });
-
-  const frameEl = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
-  const canvasEl = findNodes(frameEl, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
-  const canvasNode = makeCanvas(fakeDoc);
-  canvasEl.props.ref(canvasNode);
-  const cleanup = effects.pop()();
-
   // 普通模式自动播放：绘制比特鳞甲与脊柱光脉，且不提前构建离屏代码纹理
-  assert.equal(canvasNode.getAttribute('data-heluo-cangchi-mode'), 'pixels');
+  assert.equal(frame.mode(), 'pixels');
   assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
   assert.equal(drawCalls.measureText, 0, 'pixels 模式不应提前构建离屏代码纹理');
-  const styleCallsAfterInit = computedStyleCalls;
+  const styleCallsAfterInit = frame.styleReads();
   for (let step = 0; step < 5; step++) {
-    nowMs += 30;
-    if (rafQueue.length > 0) rafQueue.shift()(nowMs);
+    frame.step(30);
   }
-  assert.equal(computedStyleCalls, styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
+  assert.equal(frame.styleReads(), styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
 
   // 播放结束后点击重放：切换为 AI 代码矩阵模式，惰性构建且仅测量 11 条短语一次
-  nowMs += 6000;
-  while (rafQueue.length > 0) rafQueue.shift()(nowMs);
+  frame.step(6000);
   const drawImageBefore = drawCalls.drawImage;
-  frameEl.props.onClick({
-    button: 0,
-    target: { closest: () => null },
-    currentTarget: { contains: () => false },
-  });
-  assert.equal(canvasNode.getAttribute('data-heluo-cangchi-mode'), 'code');
+  frame.replay();
+  assert.equal(frame.mode(), 'code');
   assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
   assert.equal(drawCalls.measureText, 11, 'code 纹理惰性构建应缓存 11 条短语宽度而非逐次测量');
 
   // 减少动态效果模式下不再触发绘制
-  reducedMotion = true;
+  frame.reduceMotion();
   const fillsBefore = drawCalls.fill;
-  frameEl.props.onClick({
-    button: 0,
-    target: { closest: () => null },
-    currentTarget: { contains: () => false },
-  });
+  frame.replay();
   assert.equal(drawCalls.fill, fillsBefore, 'prefers-reduced-motion: reduce 时不应启动动画绘制');
-  cleanup();
+});
+
+test('首页首次可见且画布尺寸有效时自播一次，减动效模式保持静止', (t) => {
+  const background = mountCangchiFrame({ hidden: true });
+  const zeroSize = mountCangchiFrame({ width: 0, height: 0 });
+  const reduced = mountCangchiFrame({ hidden: true, width: 0, height: 0, reducedMotion: true });
+  for (const frame of [background, zeroSize, reduced]) {
+    t.after(frame.dispose);
+    assert.equal(frame.mode(), null);
+  }
+
+  background.show(true);
+  assert.equal(background.mode(), 'pixels', '后台挂载后回到前台应开始自播');
+  zeroSize.resize(1200, 720);
+  zeroSize.step(30);
+  assert.equal(zeroSize.mode(), 'pixels', '画布获得有效尺寸时应开始自播');
+
+  for (const frame of [background, zeroSize]) {
+    frame.step(6000);
+    const fills = frame.drawCalls.fill;
+    frame.show(false);
+    frame.show(true);
+    frame.resize(1000, 640);
+    frame.step(30);
+    assert.equal(frame.mode(), 'pixels');
+    assert.equal(frame.drawCalls.fill, fills, '后续可见性和尺寸变化不应再次触发自播');
+  }
+
+  reduced.show(true);
+  reduced.resize(1200, 720);
+  reduced.step(30);
+  assert.equal(reduced.mode(), null);
+  assert.equal(reduced.drawCalls.fill, 0);
+});
+
+test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const mode of ['pixels', 'code']) {
+    assert.equal(frame.mode(), mode);
+    for (const [elapsed, phase] of [[500, '起势'], [4600, '收势']]) {
+      const before = frame.drawCalls.emblem;
+      frame.step(elapsed);
+      assert.ok(frame.drawCalls.emblem > before, `${mode} 模式${phase}应绘制龙印`);
+      assert.equal(frame.drawCalls.mainMask, 0, `${mode} 模式${phase}应保留主画布轮廓外的龙印`);
+    }
+    frame.step(600);
+    if (mode === 'pixels') frame.replay();
+  }
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {

@@ -1029,6 +1029,7 @@ window.__ModuleLoader__.load({
       let nextMode = 'pixels';
       let activeMode = 'pixels';
       let disposed = false;
+      let autoplayPending = true;
       let startedAt = null;
       let lastFrameAt = -Infinity;
       let rafId = 0;
@@ -1357,11 +1358,14 @@ window.__ModuleLoader__.load({
           maskCtx.fill();
           maskCtx.restore();
 
+          // 纹理只与离屏的龙身遮罩合成，主画布保留起势与收势的龙印。
+          maskCtx.save();
+          maskCtx.globalCompositeOperation = 'source-in';
+          maskCtx.drawImage(textCanvas, 0, 0, sceneW, sceneH);
+          maskCtx.restore();
+
           mainCtx.save();
           mainCtx.globalAlpha = Math.min(1, palette.alpha * 1.35) * fade;
-          mainCtx.drawImage(textCanvas, sceneLeft, sceneTop, sceneW, sceneH);
-          mainCtx.globalAlpha = 1;
-          mainCtx.globalCompositeOperation = 'destination-in';
           mainCtx.drawImage(maskCanvas, sceneLeft, sceneTop, sceneW, sceneH);
           mainCtx.restore();
 
@@ -1428,6 +1432,7 @@ window.__ModuleLoader__.load({
         refreshTheme();
         if (geomChanged) codeTextureDirty = true;
         if (startedAt !== null) paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
+        else if (autoplayPending) play();
       };
 
       const scheduleResize = () => {
@@ -1448,6 +1453,10 @@ window.__ModuleLoader__.load({
           themeRaf = 0;
           if (disposed) return;
           if (!moving()) { stop(); return; }
+          if (autoplayPending) {
+            resize();
+            return;
+          }
           if (refreshTheme() && startedAt !== null) {
             paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
           }
@@ -1463,6 +1472,10 @@ window.__ModuleLoader__.load({
           rafId = 0;
           return;
         }
+        if (autoplayPending) {
+          resize();
+          return;
+        }
         if (startedAt !== null && moving() && drawable()) {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (now - startedAt >= CANGCHI_DURATION_MS) {
@@ -1475,6 +1488,7 @@ window.__ModuleLoader__.load({
 
       const play = () => {
         if (!moving() || !drawable()) return;
+        autoplayPending = false;
         if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
         activeMode = nextMode;
         nextMode = activeMode === 'pixels' ? 'code' : 'pixels';
@@ -1642,7 +1656,6 @@ window.__ModuleLoader__.load({
           if (!hero) return;
           const play = () => orbitRef.current?.play?.();
           cangchiListeners.add(play);
-          play();
           return () => {
             cangchiListeners.delete(play);
           };
