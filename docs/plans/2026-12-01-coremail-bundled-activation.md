@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.72 |
+| 版本 | V0.3.73 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -116,7 +116,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 随包准备器和私版 Host 共用终端信任目录规则。默认读取 DSH 数据目录的 `trust/coremail/`，运维可指定绝对目录。实际已签材料的企业配发与冷装仍按目标验收。
 - [x] 含 Coremail 的员工包启动器默认选择 `web`。隔离 macOS 使用实物启动器从仅有官方 `desktop` 的 DSH home 创建并登记 `web`。完整 `development` 本机试装包已在断网的新 profile 中冷装、写入 v2 准备回执，并在移除介质后启动锁定版 DSH。 [员工 Web 试装记录](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝)
 - [x] macOS arm64 完整 `development` 试装 DMG 在卸载镜像后冷启，工作区成功加载，桌面后台核对完整性与随包运行时，并在隔离 `heluo-desktop` 中写出 v2 准备回执。 [Desktop 试装记录](../design/verification/coremail-bundled-activation.md#desktop-离线准备接缝)
-- [x] 原始员工安装器固定三个准备文件的大小和摘要，实际运行通过校验的临时副本。Web CLI 夹具覆盖同尺寸替换、同时改写摘要表和成功后的副本清理。 [员工 Web 离线准备](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝)
+- [x] 原始员工安装器固定三个准备文件的大小和摘要，实际运行通过校验的临时副本。Web CLI 夹具覆盖同尺寸替换、同时改写摘要表和成功后的副本清理。离线准备入口在运行签名材料前核对本批闭包摘要。 [员工 Web 离线准备](../design/verification/coremail-bundled-activation.md#员工-web-离线准备接缝) · [批次回执验证](../design/verification/coremail-bundled-activation.md#升级时的批次回执)
 - [ ] 受控员工包从正式 Web 和 Desktop 入口复用签验后执行的离线准备器。实际冷装核对签名闭包、目标 Node、移除安装介质后的回执与启动入口。
 - [x] 员工 Web 和 Desktop 在摘要表或组件文件打开后、读取前复核包根、父目录和目标文件身份。故障注入覆盖路径身份变化后停止读取、关闭句柄、跳过准备并保留核心结果。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
 - [ ] 随正式签名的员工 Web 与 Desktop 制品复跑冷机、断网准备、校验失败和重启重试。员工 Web 移除安装介质后从已安装 profile 启动并读取独立回执。保留旧包、普通 profile 和 `--dry-run` 的核心行为。

@@ -369,7 +369,7 @@ test('the signed v2 installation matches the employee package and uses a 32-char
     await assert.rejects(read({ ...approved, closureSha256: invalidBuildClosure }), /COREMAIL_INSTALL_UNVERIFIED/);
   });
 
-test('the preparation CLI keeps the launched Node outside the staging directory', { skip: !target }, () => {
+test('the preparation CLI runs the approved closure and keeps Node outside the staging directory', { skip: !target }, () => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-preparation-'));
   const home = realpathSync(scratch.path);
   const trust = join(home, 'trust');
@@ -410,9 +410,15 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
   };
   const signature = sign(null, Buffer.concat([Buffer.from('Coremail Forge closure v1\0'),
     Buffer.from(JSON.stringify(payload))]), privateKey).toString('base64');
+  const envelope = {
+    algorithm: 'ed25519',
+    key_id: sha256(publicKey.export({ type: 'spki', format: 'der' })),
+    payload,
+    schema: 'coremail-forge-closure-v1',
+    signature,
+  };
   const files = {
-    'forge-closure.json': JSON.stringify({ schema: 'coremail-forge-closure-v1', algorithm: 'ed25519',
-      key_id: sha256(publicKey.export({ type: 'spki', format: 'der' })), payload, signature }),
+    'forge-closure.json': JSON.stringify(envelope, null, 2),
     'platform.tgz': platform, 'node.bin': node, 'enterprise-profile.json': '{}', 'recipient-policy.json': '{}',
   };
   for (const [name, bytes] of Object.entries(files)) put(join(materials, name), bytes);
@@ -447,10 +453,16 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
     'syncBuiltinESMExports();',
   ].join('\n'));
   const launcher = new URL('../scripts/prepare-coremail.mjs', import.meta.url);
-  const run = () => spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, realpathSync(launcher),
-    home, home, 'web', sha256('{}'), sha256('{}')],
+  const run = (closureSha256 = sha256(JSON.stringify(envelope))) => spawnSync(process.execPath,
+    ['--import', pathToFileURL(preload).href, realpathSync(launcher), home, home, 'web', sha256('{}'), sha256('{}'), closureSha256],
   { encoding: 'utf8', env: { ...process.env, COREMAIL_MANAGED_TRUST_DIR: trust, APPDATA: windowsAppData }, timeout: 10_000 });
   const persistent = join(home, 'forge-coremail-node', sha256(node) + (process.platform === 'win32' ? '.exe' : ''));
+
+  const mismatched = run(sha256('a different approved closure'));
+  assert.equal(mismatched.status, 1, mismatched.stdout);
+  assert.equal(existsSync(observed), false);
+  assert.equal(existsSync(persistent), false);
+  assert.equal(existsSync(join(directory, 'forge-coremail.json')), false);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = run();

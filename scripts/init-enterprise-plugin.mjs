@@ -3411,7 +3411,7 @@ async function prepareEmployeeCoremail(prepareCoremail, context) {
 export async function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
   const failed = { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
   if (COREMAIL_LAUNCHER_PINS === null) return failed;
-  const { files, config: { enterpriseProfileSha256, recipientPolicySha256 } } = COREMAIL_LAUNCHER_PINS;
+  const { files, config: { enterpriseProfileSha256, recipientPolicySha256, closureSha256 } } = COREMAIL_LAUNCHER_PINS;
 
   let scratch;
   try {
@@ -3440,7 +3440,7 @@ export async function preparePackagedCoremail({ directory, dshHome, profile, env
     const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
     const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
     return await new Promise((resolve) => {
-      execFile(node, [launcher, directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256],
+      execFile(node, [launcher, directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, closureSha256],
         { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
         (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
           ? { status: 'staged' } : failed));

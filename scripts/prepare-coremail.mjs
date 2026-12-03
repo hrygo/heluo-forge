@@ -22,8 +22,10 @@ function canonicalJson(value) {
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
 }
 
-async function verifiedClosure(materials, trust) {
-  const { schema, algorithm, key_id, payload, signature } = JSON.parse(await readFile(join(materials, 'forge-closure.json'), 'utf8'));
+async function verifiedClosure(materials, trust, closureSha256) {
+  const envelope = JSON.parse(await readFile(join(materials, 'forge-closure.json'), 'utf8'));
+  if (hash(canonicalJson(envelope)) !== closureSha256) throw new Error('Coremail closure does not match the approved batch');
+  const { schema, algorithm, key_id, payload, signature } = envelope;
   const keyFile = join(trust, 'release.pem');
   if (!(await lstat(keyFile)).isFile()) throw new Error('invalid Coremail trust anchor');
   const key = createPublicKey(await readFile(keyFile));
@@ -62,8 +64,8 @@ async function expand(files, root, signal) {
   }
 }
 
-async function launchPreparation(materials, area, home, trust, signal) {
-  const { checked: { runtime }, spec } = await verifiedClosure(materials, trust);
+async function launchPreparation(materials, area, home, trust, closureSha256, signal) {
+  const { checked: { runtime }, spec } = await verifiedClosure(materials, trust, closureSha256);
   const platform = runtime.assets.platform;
   const wrapper = entries(await materialBytes(materials, platform.name, platform, 64 * 1024 * 1024), 'package/');
   const payload = wrapper.find(({ path }) => path === 'release-payload.tgz');
@@ -154,7 +156,7 @@ async function writeReceipt(home, profile, receipt, signal) {
   }
 }
 
-async function main(directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, signal) {
+async function main(directory, dshHome, profile, { enterpriseProfileSha256, recipientPolicySha256, closureSha256 }, signal) {
   if (profile !== 'web' && profile !== 'heluo-desktop') throw new Error('unsupported Coremail Host profile');
   const home = await realpath(dshHome);
   const trust = await locateCoremailTrust(home, process.env.COREMAIL_MANAGED_TRUST_DIR);
@@ -178,7 +180,7 @@ async function main(directory, dshHome, profile, enterpriseProfileSha256, recipi
         throw new Error('Coremail configuration does not match the approved batch');
       }
     }
-    const receipt = await launchPreparation(materials, area, home, trust, signal);
+    const receipt = await launchPreparation(materials, area, home, trust, closureSha256, signal);
     await writeReceipt(home, profile, receipt, signal);
     process.stdout.write('staged\n');
   } finally {
@@ -189,8 +191,9 @@ async function main(directory, dshHome, profile, enterpriseProfileSha256, recipi
 const controller = new AbortController();
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());
-const [directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256] = process.argv.slice(2);
-main(directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, controller.signal).catch(() => {
+const [directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, closureSha256] = process.argv.slice(2);
+const approval = { enterpriseProfileSha256, recipientPolicySha256, closureSha256 };
+main(directory, dshHome, profile, approval, controller.signal).catch(() => {
   process.stderr.write('COREMAIL_PREPARATION_FAILED\n');
   process.exitCode = 1;
 });

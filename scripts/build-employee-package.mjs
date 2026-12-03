@@ -469,8 +469,8 @@ function assembleEmployeePackage(input, coremail) {
   }
 }
 
-export function stageCoremailLauncher(content, sourceDirectory, { enterpriseProfileSha256, recipientPolicySha256 }) {
-  const config = { enterpriseProfileSha256, recipientPolicySha256 };
+export function stageCoremailLauncher(content, sourceDirectory, { enterpriseProfileSha256, recipientPolicySha256, closureSha256 }) {
+  const config = { enterpriseProfileSha256, recipientPolicySha256, closureSha256 };
   if (Object.values(config).some((digest) => !/^[a-f0-9]{64}$/u.test(digest ?? ''))) coremailBuildInvalid();
   const installer = join(content, 'installer');
   mkdirSync(join(installer, 'lib'));

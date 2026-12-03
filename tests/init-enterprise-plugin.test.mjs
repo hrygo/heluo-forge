@@ -1713,7 +1713,7 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
   const attempt = join(fixture.root, 'package-preparation-attempt');
   const appData = join(fixture.root, 'Windows Roaming AppData');
   const run = () => runEmployeeCli(fixture, { appData });
-  const approval = { enterpriseProfileSha256: 'a'.repeat(64), recipientPolicySha256: 'b'.repeat(64) };
+  const approval = { enterpriseProfileSha256: 'a'.repeat(64), recipientPolicySha256: 'b'.repeat(64), closureSha256: 'c'.repeat(64) };
   const sources = new Map([
     ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
       import assert from 'node:assert/strict';
