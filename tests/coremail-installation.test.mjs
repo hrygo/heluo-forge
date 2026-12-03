@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -36,17 +36,32 @@ test('verification cancels after stat before opening the file stream', async (t)
   assert.equal(createStream.mock.callCount(), 0);
 });
 
-test('the bundled Host gives each selected Agent its own revocable mount', { timeout: 2_000 }, async (t) => {
+test('the bundled Host preserves the Windows install directory and revokes each Agent mount independently', { timeout: 5_000 }, async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-holder-'));
   const previousHome = process.env.DSH_HOME;
+  const previousLocalAppData = process.env.LOCALAPPDATA;
+  const windowsLocalAppData = join(scratch.path, 'Windows Local AppData');
   process.env.DSH_HOME = scratch.path;
+  process.env.LOCALAPPDATA = windowsLocalAppData;
   t.after(() => {
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
   });
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const program = join(scratch.path, 'probe.mjs');
+  const observedAppData = join(scratch.path, 'probe-local-app-data');
+  writeFileSync(program, `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(observedAppData)}, process.env.LOCALAPPDATA ?? '');
+    process.stdout.write(JSON.stringify({
+      schema_version: 1, status: 'ready',
+      data: { action: 'probe', protocol: 'coremail-managed-v1', state: 'reachable', proof: 'synthetic' },
+    }));
+  `);
   const install = { protocol: 'coremail-managed-v1', ref: { version: '1.2.3', install_id: 'prepared' },
-    root: scratch.path, app: join('node_modules', 'coremail'), node: process.execPath, clientSha256: sha256('client') };
+    root: scratch.path, app: join('node_modules', 'coremail'), node: process.execPath, program, clientSha256: sha256('client') };
   const appRoot = join(install.root, install.app);
   const providerEntry = join(appRoot, 'src', 'managed', 'dsh-host.js');
   const active = new Map();
@@ -65,7 +80,7 @@ test('the bundled Host gives each selected Agent its own revocable mount', { tim
     }
     return { dispose() {} };
   };
-  globalThis[fixtureKey] = async ({ signal, readScope, withMount }) => {
+  globalThis[fixtureKey] = async ({ signal, readScope, probe, withMount }) => {
     const { profile, sessionId } = readScope();
     active.set(sessionId, profile);
     notify();
@@ -74,6 +89,7 @@ test('the bundled Host gives each selected Agent its own revocable mount', { tim
         await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
         return;
       }
+      if (profile === 'web') assert.ok(await probe());
       const expires = Date.now() + 60_000;
       await withMount({ proofExpiresAt: profile === 'web' ? Date.now() + 1_000 : expires, value: {
         expires_at: expires, grant: 'synthetic', instance: { id: 'instance', port: 4000 },
@@ -123,6 +139,7 @@ test('the bundled Host gives each selected Agent its own revocable mount', { tim
   web.open();
   desktop.open();
   await wait(() => mounts.has('web') && mounts.has('heluo-desktop'));
+  assert.equal(readFileSync(observedAppData, 'utf8'), windowsLocalAppData);
   assert.equal(active.size, 2);
   const webMount = mounts.get('web');
   const desktopMount = mounts.get('heluo-desktop');

@@ -66,7 +66,7 @@ function registerClientEndpoint(ctx, select, readMount) {
 
 function managedCommand(installation, home, trust) {
   const env = { DSH_HOME: home, COREMAIL_MANAGED_TRUST_DIR: trust };
-  for (const key of ['HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
+  for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   return async (action, fields, signal) => {

@@ -603,6 +603,8 @@ Linux ARM64 桌面 DEB 从该草稿同一批员工 ZIP 生成。Linux x64 容器
 
 Windows 11 ARM64 来宾解包该草稿的便携 ZIP，使用系统 x64 仿真启动应用。来宾内计算的 ZIP SHA-256 与草稿附件一致。独立 DSH 和桌面数据目录首次启动后，Forge 工作台在回环地址返回 HTTP 401，Coremail `1.23.1` 写入 `coremail-managed-v2` 准备回执。按候选标识回读得到同一版本。来宾中已有活动安装缺少 v2 受管兼容材料，状态为 `update_required`，本轮完成启动、准备和只读状态核验。Windows 原生 x64、NSIS 安装、签名便携更新和组件启停继续按目标环境取证。
 
+2026-12-03，沿用该便携包准备阶段留存的 x64 Node `24.21.0`，在 Windows 11 ARM64 x64 仿真中执行 `node --test tests/coremail-installation.test.mjs`。受管 Host 启动探测进程前后的对照用例确认，旧实现丢失父进程传入的 `LOCALAPPDATA`，修复后子进程收到原目录，一并通过会话撤回和闭包校验共 3 项。固定 Node 的 `pnpm check` 通过 6,866 项，跳过 4 项。
+
 私有工作流把 Linux ARM64 DEB 调度到 Ubuntu x64，匹配打包器内置的 x64 FPM。定向用例在旧路由失败，修正后通过。固定 Node `24.21.0` 和 pnpm `11.28.5` 的 `pnpm check` 用时约 67.9 秒，6863 项通过、4 项跳过。私有托管作业仍待实际交付环境取证。
 
 Heluo Forge Draft Release `467456583` 交接三份员工 ZIP、macOS DMG、Windows NSIS 和便携 ZIP、Linux ARM64 DEB、Windows 更新元数据、测试公钥与两份 SHA-256 校验文件。固定 ID 回读为草稿，11 件附件的状态和摘要与上传回执一致。匿名请求访问草稿及每个附件均返回 HTTP 404。
