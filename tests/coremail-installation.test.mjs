@@ -42,21 +42,26 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-holder-'));
   const previousHome = process.env.DSH_HOME;
   const previousLocalAppData = process.env.LOCALAPPDATA;
+  const previousAppData = process.env.APPDATA;
   const windowsLocalAppData = join(scratch.path, 'Windows Local AppData');
+  const windowsAppData = join(scratch.path, 'Windows Roaming AppData');
   process.env.DSH_HOME = scratch.path;
   process.env.LOCALAPPDATA = windowsLocalAppData;
+  process.env.APPDATA = windowsAppData;
   t.after(() => {
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
     if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
     else process.env.LOCALAPPDATA = previousLocalAppData;
+    if (previousAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = previousAppData;
   });
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const program = join(scratch.path, 'probe.mjs');
-  const observedAppData = join(scratch.path, 'probe-local-app-data');
+  const observedAppData = join(scratch.path, 'probe-app-data');
   writeFileSync(program, `
     import { writeFileSync } from 'node:fs';
-    writeFileSync(${JSON.stringify(observedAppData)}, process.env.LOCALAPPDATA ?? '');
+    writeFileSync(${JSON.stringify(observedAppData)}, JSON.stringify([process.env.LOCALAPPDATA, process.env.APPDATA]));
     process.stdout.write(JSON.stringify({
       schema_version: 1, status: 'ready',
       data: { action: 'probe', protocol: 'coremail-managed-v1', state: 'reachable', proof: 'synthetic' },
@@ -144,7 +149,7 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   web.open();
   desktop.open();
   await wait(() => mounts.has('web') && mounts.has('heluo-desktop'));
-  assert.equal(readFileSync(observedAppData, 'utf8'), windowsLocalAppData);
+  assert.deepEqual(JSON.parse(readFileSync(observedAppData, 'utf8')), [windowsLocalAppData, windowsAppData]);
   assert.deepEqual(reverified, [install.root, install.root]);
   assert.equal(active.size, 2);
   const webMount = mounts.get('web');
@@ -283,6 +288,7 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
   mkdirSync(join(home, 'profiles', 'web'), { recursive: true });
 
   const observed = join(home, 'launched-node');
+  const windowsAppData = join(home, 'Windows Roaming AppData');
   const preload = join(home, 'lock-launched-node.mjs');
   put(preload, [
     "import childProcess from 'node:child_process';",
@@ -296,7 +302,7 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
     'let launched;',
     'launch[promisify.custom] = (file, args, options) => {',
     '  launched = file;',
-    '  writeFileSync(' + JSON.stringify(observed) + ', file);',
+    '  writeFileSync(' + JSON.stringify(observed) + ', JSON.stringify({ file, appData: options.env.APPDATA }));',
     '  return execute(process.execPath, args, options);',
     '};',
     'childProcess.execFile = launch;',
@@ -310,7 +316,7 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
   const launcher = new URL('../scripts/prepare-coremail.mjs', import.meta.url);
   const run = () => spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, realpathSync(launcher),
     home, home, 'web', sha256('{}'), sha256('{}')],
-  { encoding: 'utf8', env: { ...process.env, COREMAIL_MANAGED_TRUST_DIR: trust }, timeout: 10_000 });
+  { encoding: 'utf8', env: { ...process.env, COREMAIL_MANAGED_TRUST_DIR: trust, APPDATA: windowsAppData }, timeout: 10_000 });
   const persistent = join(home, 'forge-coremail-node', sha256(node) + (process.platform === 'win32' ? '.exe' : ''));
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -318,7 +324,7 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
     assert.ok(existsSync(observed), 'preparation must reach the Node launch');
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'staged');
-    assert.equal(readFileSync(observed, 'utf8'), persistent);
+    assert.deepEqual(JSON.parse(readFileSync(observed, 'utf8')), { file: persistent, appData: windowsAppData });
     assert.deepEqual(readFileSync(persistent), node);
   }
   writeFileSync(persistent, 'modified Node');

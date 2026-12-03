@@ -3437,7 +3437,7 @@ export async function preparePackagedCoremail({ directory, dshHome, profile, env
     signal?.throwIfAborted();
 
     const launcher = join(scratch, COREMAIL_LAUNCHER);
-    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
+    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
     const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
     return await new Promise((resolve) => {
       execFile(node, [launcher, directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256],

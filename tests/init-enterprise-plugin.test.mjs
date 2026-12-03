@@ -1594,6 +1594,7 @@ function spawnEmployeeCli(fixture, {
   nodeArgs = [],
   args = [],
   json = true,
+  appData,
 } = {}) {
   const home = join(fixture.root, 'home');
   if (fixture.pnpm === undefined) {
@@ -1613,6 +1614,7 @@ function spawnEmployeeCli(fixture, {
       DSH_HOME: join(home, '.dsh'),
       FORGE_TEST_NODE: process.execPath,
       SystemRoot: process.env.SystemRoot,
+      APPDATA: appData,
       ...(fixture.pnpm === undefined ? {} : { PATH: fixture.pnpm }),
     },
     encoding: 'utf8',
@@ -1709,6 +1711,8 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
   const { sums, sumTable } = writeEmployeeCoremail(fixture);
   const installer = dirname(fixture.installer);
   const attempt = join(fixture.root, 'package-preparation-attempt');
+  const appData = join(fixture.root, 'Windows Roaming AppData');
+  const run = () => runEmployeeCli(fixture, { appData });
   const approval = { enterpriseProfileSha256: 'a'.repeat(64), recipientPolicySha256: 'b'.repeat(64) };
   const sources = new Map([
     ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
@@ -1717,6 +1721,7 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
       import './lib/bundle-archive.mjs';
       import './lib/coremail-trust.mjs';
       assert.deepEqual(process.argv.slice(5), ${JSON.stringify(Object.values(approval))});
+      assert.equal(process.env.APPDATA, ${JSON.stringify(appData)});
       writeFileSync(${JSON.stringify(attempt)}, fileURLToPath(import.meta.url));
       console.log('staged');`],
     ['lib/bundle-archive.mjs', 'export {};'],
@@ -1731,7 +1736,7 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
     return `${digest}  installer/${member}\n`;
   }).join(''));
   writeChecksums();
-  const clean = runEmployeeCli(fixture);
+  const clean = run();
   assert.deepEqual(clean.coremailPreparation, { status: 'staged' });
   const executed = readFileSync(attempt, 'utf8');
   assert.notEqual(executed, realpathSync(join(installer, 'prepare-coremail.mjs')));
@@ -1739,7 +1744,7 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
   rmSync(attempt);
 
   function assertPreparationRejected(member) {
-    const rejected = runEmployeeCli(fixture);
+    const rejected = run();
     assert.equal(rejected.status, 'already-installed');
     assert.equal(rejected.artifact.identity, 'confirmed');
     assert.equal(rejected.coremailRuntime.status, 'passed');

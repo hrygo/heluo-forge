@@ -114,7 +114,7 @@ async function launchPreparation(materials, area, home, trust, signal) {
     });
   }
   const env = { DSH_HOME: home, COREMAIL_MANAGED_TRUST_DIR: trust };
-  for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
+  for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   signal.throwIfAborted();
