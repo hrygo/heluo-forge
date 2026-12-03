@@ -64,6 +64,18 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
   if (['recovered', 'cancelled', 'cancelled-during-backoff', 'refused', 'signed-out'].includes(mode)) await close();
   t.after(close);
   const baseURL = `http://127.0.0.1:${port}/v1`;
+  // The address the IAM layer reports for the next attempt. A maker may resave
+  // the address while a call is in flight; the call keeps the one it started on.
+  let connectionAddress = baseURL;
+  let alternateAddress;
+  let alternateHits = 0;
+  if (mode === 'interrupted-switch-address') {
+    const alternate = createServer((req, res) => { alternateHits++; req.resume(); req.on('end', () => res.end('ok')); });
+    alternate.listen(0, '127.0.0.1');
+    await once(alternate, 'listening');
+    t.after(() => new Promise(resolve => alternate.close(resolve)));
+    alternateAddress = `http://127.0.0.1:${alternate.address().port}/v1`;
+  }
   const home = mkdtempSync(join(tmpdir(), 'forge-transport-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const log = join(home, 'logs', 'forge-iam-model-failures.jsonl');
@@ -97,7 +109,8 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
           return;
         }
         const body = await response.text();
-        if ((mode === 'interrupted-before-output' || mode === 'interrupted-rotate-before-redispatch') && attempts === 1) {
+        if (['interrupted-before-output', 'interrupted-rotate-before-redispatch',
+          'interrupted-switch-subject', 'interrupted-switch-address'].includes(mode) && attempts === 1) {
           // The gateway accepted the call, then cut the stream before a single
           // content event arrived.
           yield { type: 'usage' };
@@ -143,7 +156,7 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
     iam: createIam ? await createIam(config) : {
       getView: () => view, async *watch() {},
       async readModelSelection() { return { saved: true, subject: view.principal, models: { [route.model]: {} } }; },
-      async resolveGatewayConnection() { reads++; return { baseURL, key: 'sensitive-test-key', subject: view.principal }; },
+      async resolveGatewayConnection() { reads++; return { baseURL: connectionAddress, key: 'sensitive-test-key', subject: view.principal }; },
       async getAccessToken() { return accessToken; },
       captureModelSession() {
         if (mode === 'missing-session') return null;
@@ -164,6 +177,12 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
       if (mode === 'interrupted-rotate-before-redispatch' && event.transport?.retrying) {
         view.gatewayCredential = { ...view.gatewayCredential, generation: 2 };
       }
+      if (mode === 'interrupted-switch-subject' && event.transport?.retrying) {
+        view.principal = 'person-b';
+      }
+      if (mode === 'interrupted-switch-address' && event.transport?.retrying) {
+        connectionAddress = alternateAddress;
+      }
       diagnoseFailure(event);
     },
   });
@@ -175,7 +194,8 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
     ? adapter.stream
     : (await adapter.prepareCall(route.provider, route.model, call.signal)).stream;
   const chunks = await Array.fromAsync(guard(call, stream));
-  return { chunks, attempts, posts, received, sdkToken, responseStatus, credentialReads: reads - readsBeforeCall, log, runtime };
+  return { chunks, attempts, posts, received, sdkToken, responseStatus, credentialReads: reads - readsBeforeCall,
+    alternateHits, connectionAddress, baseURL, log, runtime };
 }
 
 test('uses the rotated IAM token when it changes after the SDK creates the request headers', async t => {
@@ -478,6 +498,23 @@ test('a response cut before any content is dispatched exactly once more only whe
   // No content event ever arrived, so the silence is measured from acceptance.
   assert.equal(rows[0].transport.lastEventAt, undefined);
   assert.ok(Number.isInteger(rows[0].transport.idleMs) && rows[0].transport.idleMs >= 0);
+});
+
+test('an account switch during the pause refuses the redispatch', async t => {
+  const result = await fixture(t, 'interrupted-switch-subject', { retryAcceptedStream: true });
+  assert.equal(result.attempts, 1);
+  assert.equal(result.posts, 1, 'the second POST must not leave for the new account');
+  // A different account is a lost session, not a context change: the refusal
+  // comes from the permit check before the version comparison.
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_LOGIN_REQUIRED');
+});
+
+test('an address switch during the pause refuses the redispatch instead of moving it', async t => {
+  const result = await fixture(t, 'interrupted-switch-address', { retryAcceptedStream: true });
+  assert.equal(result.alternateHits, 0, 'the alternate address must never receive the retry');
+  assert.equal(result.attempts, 1);
+  assert.equal(result.posts, 1, 'no POST leaves after the address changed');
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_MODEL_CONTEXT_CHANGED');
 });
 
 test('a binding change during the pause refuses the redispatch instead of re-targeting it', async t => {
