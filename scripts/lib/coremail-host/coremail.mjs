@@ -19,7 +19,8 @@ const MANAGED_CLIENT_PATH = /^\/api\/dsh-mail\/managed-client\/[a-f0-9]{48}\.js$
 const SETUP_ACTIONS = new Set(['connect', 'resume', 'cancel']);
 const LEASE_MS = 120_000;
 const RETRY_MS = 60_000;
-const PROBE_MS = 5_000;
+// Coremail verifies the installed runtime before sending the HTTPS request.
+const PROBE_MS = process.platform === 'win32' ? 10_000 : 5_000;
 const SETUP_MS = 120_000;
 const PROCESS_GRACE_MS = 2_500;
 const SILENT = new Set(['MANAGED_PROBE_UNREACHABLE', 'MANAGED_PROBE_TLS', 'MANAGED_PROBE_REDIRECT', 'MANAGED_PROBE_RESPONSE',

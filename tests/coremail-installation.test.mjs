@@ -248,8 +248,9 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   await probed.promise;
   await new Promise(setImmediate);
   assert.equal(call('GET').statusCode, 200);
-  assert.equal(calls.get('probe').wireTimeout, 5_000);
-  assert.equal(calls.get('probe').processTimeout, 7_500);
+  const probeTimeout = process.platform === 'win32' ? 10_000 : 5_000;
+  assert.equal(calls.get('probe').wireTimeout, probeTimeout);
+  assert.equal(calls.get('probe').processTimeout, probeTimeout + 2_500);
 
   assert.equal(call('POST', '&action=connect').statusCode, 202);
   assert.equal(JSON.parse(call('GET').body).pending, true);
