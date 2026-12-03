@@ -204,3 +204,25 @@ export function externalOpenFailed({ at, target, error }) {
     '说明：系统默认浏览器未能打开外部链接',
   ].join('\n');
 }
+
+/**
+ * Format an on-demand IAM connectivity probe result for the local diagnostic log.
+ *
+ * @param {{at: Date|string, result: {target?: string, verdict?: string, checks?: Array<{label?: string, status?: string, detail?: string}>, hint?: string}}} input
+ */
+export function diagnosisRecord({ at, result }) {
+  const mark = (status) => (status === 'ok' ? '✓' : status === 'fail' ? '✕' : '–');
+  const checks = Array.isArray(result?.checks)
+    ? result.checks.map((item) => {
+      const detail = oneLine(item?.detail);
+      return `${mark(item?.status)} ${oneLine(item?.label)}${detail === '' ? '' : `：${clipped(detail, 200)}`}`;
+    })
+    : [];
+  return [
+    `=== ${stamp(at)} IAM 连通性诊断 ===`,
+    `目标：${oneLine(result?.target) || 'unknown'}`,
+    `结论：${oneLine(result?.verdict) || 'unknown'}`,
+    section('检查项', checks),
+    oneLine(result?.hint) === '' ? '' : `建议：${clipped(result.hint, REMEDY_LIMIT)}`,
+  ].filter(Boolean).join('\n');
+}

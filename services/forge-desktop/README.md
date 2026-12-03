@@ -23,7 +23,8 @@
 | `src/embedded-cli.mjs` | dsh 的唯一入口：以 Node 运行，把载荷的 Node 与 pnpm 作为包管理器交给 dsh 的命令行（`runCli({ packageManager })`） |
 | `src/primary-runtime.mjs` | 校验随包的内置运行时，给出交给子进程的环境变量 `DSH_PRIMARY_RUNTIME` |
 | `src/pnpm-store.mjs` | 向载荷的 pnpm 问一次它为 profile 解析出的 store 目录，交给首启；探测失败静默回落 |
-| `src/diagnostic.mjs` | 失败时告诉人什么：安装器结论的提取、日志条目（本机服务的失败带退出码或信号与两路输出的尾部）、交给状态页的参数 |
+| `src/diagnostic.mjs` | 失败时告诉人什么：安装器结论的提取、日志条目（本机服务的失败带退出码或信号与两路输出的尾部、IAM 连通性诊断记录）、交给状态页的参数 |
+| `src/iam-probe.mjs` | 使用安装器报告的 IAM Discovery 地址，依次检测域名解析、端口连通与 IAM 服务响应 |
 | `src/first-run.mjs` | 企业资产的发现与完整性校验、首启标记、委托安装器初始化 profile |
 | `src/lifecycle.mjs` | 关窗、退出与托盘的判定 |
 | `src/window-chrome.mjs` | 窗口外观的判定：哪些平台由壳自绘标题栏、标题栏与内容如何分占窗口、标题栏可请求的窗口动作与调用方校验、桥接是否在页面上生效 |
@@ -75,6 +76,7 @@
 - 同一会话被壳与终端 `dsh web` 同时打开时的行为（两者端口不同，可以并行）。
 - pnpm store 不一致时的自动修复：真实 pnpm 触发反应式修复、`--pnpm-store` 预检在真实 pnpm 上的比对、Windows 上文件被占用时清空失败的表现、目录联接只删联接本身，均只有替身宿主的离线用例。
 - 固定端口 30810 被占用时的表现，尤其是上一次壳异常退出后遗留的 dsh 子进程占着端口：壳以 `PORT_CONFLICT` 启动失败，提示不带端口号。
+- 失败页专用小原状态形象（`brand/xiaoyuan.png`、`brand/xiaoyuan-failed.png`）、默认折叠详情与页内「一键诊断」（`#heluo-diagnose`）已有桌面壳离线用例（188 例通过），覆盖首屏指引与可用操作的一致性、员工包准入、跨页面重跑、DNS 与 Discovery 响应体超时、Discovery 响应体大小上限、重定向拒绝及当次结果复制。Chrome 无头模式已核验 1024×640 浅/深色渲染，以及诊断期间和完成后的文本全选回退。Electron 实机壳与真实企业 IAM 不可达场景尚待真机取证。
 
 ## 检查
 

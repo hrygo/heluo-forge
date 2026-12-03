@@ -9,7 +9,9 @@
  * step will stage and are confirmed when the first installer is built.
  */
 import { spawn } from 'node:child_process';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
+import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,6 +21,7 @@ import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { readEmbeddedDshVersion } from './first-run.mjs';
+import { probeIam } from './iam-probe.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
@@ -181,6 +184,7 @@ async function main() {
     spawnProfile: () => spawnProfile(requireResolvedEnv())(),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
+    probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });

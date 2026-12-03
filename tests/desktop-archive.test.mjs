@@ -63,6 +63,8 @@ function fixture(t) {
   symlinkSync('../@deepseek-ai/dsh/lib/bin.js', join(resources, `${N}.bin/dsh`));
   // Beside the archive, as it was staged: not the verifier's subject.
   write('brand/tray.png', 'png');
+  write('brand/xiaoyuan.png', 'png');
+  write('brand/xiaoyuan-failed.png', 'png');
   // On disk the link names its target from its own directory; in the archive, from the archive's root.
   const faithful = [
     { path: 'src/main.mjs', content: 'the shell itself: not the runtime' },

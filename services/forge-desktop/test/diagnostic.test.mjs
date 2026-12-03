@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import {
   DIAGNOSTIC_LOG_PARTS,
@@ -16,6 +17,7 @@ import {
   REMEDY_LIMIT,
   appendDiagnostic,
   clipped,
+  diagnosisRecord,
   diagnosticLogPath,
   failureRecord,
   firstRunDone,
@@ -285,9 +287,10 @@ function logPathUnderFile(root) {
 export function statusPageProblems(source) {
   const problems = [];
   // Everything the shell sends is read, and only ever as text.
-  for (const name of ['installer', 'reason', 'remedy', 'log']) {
+  for (const name of ['installer', 'reason', 'remedy', 'log', 'diagnose']) {
     if (!source.includes(`query.get('${name}')`)) problems.push(`the status page must read "${name}"`);
   }
+  if (/<details id="more"(?=[\s>])[^>]*\bopen\b/u.test(source)) problems.push('details #more must stay collapsed by default');
   if (/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(/u.test(source)) problems.push('the status page must show text only, never markup or code');
   // Nothing from outside, and no capability: the page is the shell's own file.
   if (/<a\b|https?:\/\/|<script[^>]*\bsrc=|preload|require\(/u.test(source)) problems.push('the status page must stay local and without shell capability');
@@ -302,6 +305,8 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     [page.replace("query.get('remedy')", "query.get('fix')"), /must read "remedy"/],
     [page.replace("query.get('log')", "query.get('file')"), /must read "log"/],
     [page.replace("query.get('installer')", "query.get('code')"), /must read "installer"/],
+    [page.replace("query.get('diagnose')", "query.get('probe')"), /must read "diagnose"/],
+    [page.replace('<details id="more"', '<details id="more" open'), /collapsed by default/],
     [page.replace("document.getElementById(textId).textContent = text;", "document.getElementById(textId).innerHTML = text;"), /must show text only/],
     [page.replace('</footer>', '<a href="https://corp.example/help">帮助</a></footer>'), /must stay local/],
     [page.replace('<script>', '<script src="./status.js">'), /must stay local/],
@@ -311,4 +316,123 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     assert.ok(problems.length > 0, 'a mutated page must produce at least one problem');
     assert.match(problems.join('\n'), pattern);
   }
+});
+
+function renderFailedStatus(params, clipboard) {
+  const page = readFileSync(join(HERE, '..', 'resources', 'status.html'), 'utf8');
+  const script = /<script>([\s\S]+)<\/script>/u.exec(page)[1];
+  const elements = new Map();
+  const clicks = new Map();
+  function createElement(id) {
+    return {
+      dataset: {},
+      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text'].includes(id),
+      addEventListener(event, listener) {
+        if (event === 'click') clicks.set(id, listener);
+      },
+      append() {},
+      replaceChildren() {},
+      focus() { document.activeElement = this; },
+      select() { this.selection = this.textContent; },
+    };
+  }
+  const document = {
+    createElement,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, createElement(id));
+      return elements.get(id);
+    },
+  };
+  const window = { navigator: { clipboard } };
+  const location = { search: new URLSearchParams({ state: 'failed', ...params }).toString() };
+  runInNewContext(script, { document, window, location, URLSearchParams, setTimeout, clearTimeout });
+  return { elements, clicks, window };
+}
+
+test('失败页首屏指引匹配可用操作', () => {
+  const cases = [
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update' }, button: '安装更新并重启', summary: '请安装更新后继续使用。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE' }, button: null, summary: '如需协助，请复制诊断信息给管理员。' },
+    { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED' }, button: '重试企业配置', summary: '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。' },
+    { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, button: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' },
+  ];
+  const rendered = cases.map(({ params }) => {
+    const { elements, clicks } = renderFailedStatus(params);
+    const primary = elements.get('retry-btn');
+    return {
+      params,
+      button: primary.hidden ? null : primary.textContent,
+      summary: elements.get('detail').textContent,
+      clickable: clicks.has('retry-btn'),
+    };
+  });
+  assert.deepEqual(rendered, cases.map((view) => ({ ...view, clickable: view.button !== null })));
+});
+
+test('状态页开始新诊断后只复制当次结论，等待和超时期间只复制错误上下文', async (t) => {
+  const copied = [];
+  let clipboardAvailable = true;
+  const clipboard = {
+    async writeText(text) {
+      if (!clipboardAvailable) throw new Error('clipboard unavailable');
+      copied.push(text);
+    },
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { elements, clicks, window } = renderFailedStatus({ code: 'FIRST_RUN_FAILED', diagnose: '1' }, clipboard);
+
+  const diagnose = clicks.get('diagnose-btn');
+  const copy = clicks.get('copy-diag-btn');
+  const errorContext = '错误码：FIRST_RUN_FAILED';
+  diagnose();
+  window.__heluoSetDiagnosis({ checks: [{ status: 'fail', label: '域名解析', detail: 'ENOTFOUND' }] });
+  await copy();
+  assert.match(copied.at(-1), /诊断：域名解析 ✕ ENOTFOUND/u);
+
+  diagnose();
+  await copy();
+  assert.equal(copied.at(-1), errorContext);
+  t.mock.timers.tick(15000);
+  assert.equal(elements.get('diagnose-btn').disabled, false);
+  clipboardAvailable = false;
+  await copy();
+  assert.equal(elements.get('copy-text').textContent, errorContext);
+
+  diagnose();
+  assert.equal(elements.get('copy-text').hidden, true, 'starting a diagnosis clears the visible copy fallback');
+  await copy();
+  const fallback = elements.get('copy-text');
+  assert.equal(fallback.textContent, errorContext);
+  window.__heluoSetDiagnosis({ checks: [{ status: 'ok', label: '域名解析', detail: '解析到 1 个地址' }] });
+  const latest = errorContext + '\n诊断：域名解析 ✓ 解析到 1 个地址';
+  assert.equal(fallback.textContent, latest);
+  assert.equal(fallback.selection, latest);
+});
+
+test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长 detail 折叠为单行有界文本', () => {
+  const entry = diagnosisRecord({
+    at: new Date('2026-12-03T02:10:00.000Z'),
+    result: {
+      target: 'https://iam.corp.example/oidc/.well-known/openid-configuration',
+      verdict: 'tcp',
+      checks: [
+        { id: 'dns', label: '域名解析', status: 'ok', detail: '解析到 1 个地址' },
+        { id: 'tcp', label: '端口连通', status: 'fail', detail: 'ECONNREFUSED\nsecond line' },
+        { id: 'http', label: 'IAM 服务响应', status: 'skipped', detail: '' },
+      ],
+      hint: 'IAM 端口拒绝连接，服务可能未运行，请联系管理员。',
+    },
+  });
+  assert.equal(entry, [
+    '=== 2026-12-03T02:10:00.000Z IAM 连通性诊断 ===',
+    '目标：https://iam.corp.example/oidc/.well-known/openid-configuration',
+    '结论：tcp',
+    '检查项：',
+    '  ✓ 域名解析：解析到 1 个地址',
+    '  ✕ 端口连通：ECONNREFUSED second line',
+    '  – IAM 服务响应',
+    '建议：IAM 端口拒绝连接，服务可能未运行，请联系管理员。',
+  ].join('\n'));
 });

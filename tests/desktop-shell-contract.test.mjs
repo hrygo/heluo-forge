@@ -27,6 +27,7 @@ import {
   manifestDigestOf,
   writeFirstRunMarker,
 } from '../services/forge-desktop/src/first-run.mjs';
+import { readDiagnosisTarget } from '../services/forge-desktop/src/iam-probe.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
 import { fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 
@@ -322,6 +323,24 @@ test('a store the shell has named is compared before any package operation: the 
   assert.ok(outcome.lines.some((line) => line.startsWith('store 预检：profile「heluo-desktop」的 node_modules 由另一个 pnpm store 装入')), outcome.lines.join('\n'));
   assert.ok(outcome.lines.includes(`store 预检：先清空 profiles/${profile}/node_modules（--reinstall-on-store-mismatch）`), outcome.lines.join('\n'));
   assert.ok(outcome.warnings.some((line) => line.startsWith(`warn: store 预检发现不一致，已按 --reinstall-on-store-mismatch 先行清空 profiles/${profile}/node_modules`)), outcome.warnings.join('\n'));
+});
+
+test('a verified installer failure reports the configured Discovery target to the shell', async (t) => {
+  const built = builtPackage(t);
+  const inspected = inspectEmployeePackage(built.output);
+  assert.equal(inspected.ok, true);
+  const release = readPrivateRelease(inspected.pluginDirectory);
+  await assert.rejects(provisionClientSecret({
+    profile: { dir: temp(t, 'forge-contract-discovery-') },
+    release,
+    lines: [],
+    fetchImpl: async () => new Response(null, { status: 503 }),
+    exec: async () => assert.fail('failed Discovery must stop before provisioning'),
+  }), (error) => {
+    assert.equal(error.code, 'IAM_DISCOVERY_FAILED');
+    assert.deepEqual(readDiagnosisTarget({ reason: error.message }), { url: release.secret.binding.discoveryUrl });
+    return true;
+  });
 });
 
 test('the provisioning command the shell hands the plugin CLI is that CLI itself, not a dsh command line', async (t) => {

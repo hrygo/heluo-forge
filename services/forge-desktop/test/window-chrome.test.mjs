@@ -122,7 +122,10 @@ test('status.html includes an integrated top drag region, shimmer progressbar, a
   assert.match(statusHtml, /class="drag-region"/u);
   assert.match(statusHtml, /role="progressbar"/u);
   assert.match(statusHtml, /id="retry-btn"/u);
+  assert.match(statusHtml, /id="diagnose-btn"/u);
   assert.match(statusHtml, /id="copy-diag-btn"/u);
+  assert.match(statusHtml, /<details id="more"(?=[\s>])(?![^>]*\bopen\b)/u);
   assert.match(statusHtml, /window\.__heluoSetStep/u);
+  assert.match(statusHtml, /window\.__heluoSetDiagnosis/u);
   assert.match(statusHtml, /^\s*\[hidden\]\s*\{\s*display:\s*none\s*!important/mu);
 });

@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
+import { probeIam } from '../src/iam-probe.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { chromeInjectionCss, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
@@ -404,7 +405,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, probeIam, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -448,6 +449,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     failureStopWaitMs,
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
+    ...(probeIam === undefined ? {} : { probeIam }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell };
 }
@@ -802,7 +804,11 @@ test('a service whose page cannot be loaded is reported with what it printed', a
 test('a refused employee package and a failure that ends the application are written to the log too', async (t) => {
   const root = temp(t);
   const log = join(root, 'logs', 'first-run.log');
-  const tampered = world(t, { diagnosticLog: log });
+  const probe = t.mock.fn(async () => {});
+  const tampered = world(t, { diagnosticLog: log, probeIam: probe });
+  writeFileSync(join(tampered.pkg.directory, 'enterprise-plugin/client-secret.json'), JSON.stringify({
+    discoveryUrl: 'https://idp.corp.example/.well-known/openid-configuration',
+  }));
   writeFileSync(join(tampered.pkg.directory, TARBALL), 'changed');
   assert.deepEqual(await tampered.shell.outcome, { started: false, code: 'ASSETS_INVALID', retryable: true });
   // No installer ran: the entry is the shell's own account, with what was wrong in the package.
@@ -810,7 +816,14 @@ test('a refused employee package and a failure that ends the application are wri
   assert.match(refused, /^=== [^\n]+ 企业配置初始化：失败 ===\n错误码：ASSETS_INVALID\n说明：the employee package is not intact\n问题：\n  .+does not match its digest$/mu);
   assert.equal(refused.includes('安装器'), false);
   // The page has no installer verdict to show: the shell's guidance for the code stands in.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
+  const page = tampered.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.deepEqual({ ...query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.equal(probe.mock.callCount(), 0);
 
   const fatal = world(t, { diagnosticLog: join(root, 'fatal.log'), preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); } });
   assert.deepEqual(await fatal.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
@@ -1919,11 +1932,18 @@ test('the packaged startup and recovery page uses the employee product name', ()
   assert.doesNotMatch(page, /河洛/u);
 });
 
-test('the status page reuses the local tray image as decoration beside the product name', () => {
+test('the status page renders the dedicated XiaoYuan mascot, failed variant, collapsed details, and diagnose action', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
-  assert.match(page, /\.app-icon\s*\{[^}]*background:\s*url\("\.\/tray\.png"\)/u);
-  assert.match(page, /<div class="app-icon" aria-hidden="true"><\/div>\s*<div class="mark">小原办公<\/div>/u);
+  assert.match(page, /<img id="mascot" class="mascot" src="\.\/xiaoyuan\.png" alt="">/u);
+  assert.doesNotMatch(page, /<div class="mark">小原办公<\/div>/u);
+  assert.match(page, /mascot\.src\s*=\s*'\.\/xiaoyuan-failed\.png'/u);
+  assert.match(page, /mascot\.src\s*=\s*'\.\/tray\.png'/u);
   assert.doesNotMatch(page, /<svg\b/u);
+  assert.doesNotMatch(page, /id="steps"|id="step-tray"|id="step-network"/u);
+  assert.match(page, /<details id="more" class="more" hidden>/u);
+  assert.doesNotMatch(page, /<details\b[^>]*\bopen\b/u);
+  assert.match(page, /id="diagnose-btn"[^>]*>一键诊断<\/button>/u);
+  assert.match(page, /triggerShellSignal\('#heluo-diagnose'\)/u);
 });
 
 test('a status load replaced by the workspace cannot show it before it finishes loading', async (t) => {
@@ -2153,4 +2173,171 @@ test('all platforms including linux sync window and content backgroundColor on n
   assert.equal(window.backgroundColors?.at(-1), DARK_BACKGROUND);
   assert.equal(content.backgroundColors?.at(-1), DARK_BACKGROUND);
   assert.equal(window.titleBarOverlays, undefined, 'linux must not call setTitleBarOverlay');
+});
+
+test('IAM failure exposes diagnosis, records DNS timeout, and allows another probe', async (t) => {
+  const root = temp(t);
+  const log = join(root, 'logs', 'first-run.log');
+  const now = () => new Date('2026-12-03T02:20:00.000Z');
+  const probed = [];
+  const pendingLookup = Promise.withResolvers();
+  let tcpAttempts = 0;
+  let shouldPassSetup = false;
+  const fx = world(t, {
+    diagnosticLog: log,
+    now,
+    installer: async () => (shouldPassSetup
+      ? { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }
+      : {
+        code: 1,
+        lines: [],
+        warnings: [],
+        result: {
+          ok: false,
+          error: {
+            code: 'IAM_DISCOVERY_FAILED',
+            message: 'init: 读取 IAM Discovery 失败（fetch failed）：https://idp.corp.example/x',
+            next: '确认这台机器能访问企业 IAM 后重试。',
+          },
+        },
+      }),
+    probeIam: (url) => {
+      probed.push(url);
+      return probeIam(url, {
+        now,
+        lookup: async () => {
+          if (probed.length === 1) return pendingLookup.promise;
+          throw Object.assign(new Error('name not found'), { code: 'ENOTFOUND' });
+        },
+        connect: () => {
+          tcpAttempts += 1;
+          throw new Error('DNS failure must skip TCP');
+        },
+      });
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.diagnose, '1');
+
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  const diagnosisCall = 'window.__heluoSetDiagnosis?.(';
+  const results = () => page.probes
+    .filter((call) => call.startsWith(diagnosisCall))
+    .map((call) => JSON.parse(call.slice(diagnosisCall.length, -1)));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  // Concurrent duplicate clicks while probing are ignored.
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.deepEqual(probed, ['https://idp.corp.example/x']);
+  t.mock.timers.tick(3000);
+  await tick();
+  const [timedOut] = results();
+  assert.equal(timedOut?.verdict, 'dns', 'the shell publishes a result by the DNS deadline');
+  assert.deepEqual(timedOut.checks.map(({ id, status, detail }) => [id, status, detail]), [
+    ['dns', 'fail', 'ETIMEDOUT'],
+    ['tcp', 'skipped', ''],
+    ['http', 'skipped', ''],
+  ]);
+  const logText = readFileSync(log, 'utf8');
+  assert.match(logText, /=== 2026-12-03T02:20:00\.000Z IAM 连通性诊断 ===/u);
+  assert.match(logText, /✕ 域名解析：ETIMEDOUT/u);
+
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.deepEqual(probed, ['https://idp.corp.example/x', 'https://idp.corp.example/x']);
+  await tick();
+  assert.equal(results()[1]?.checks[0].detail, 'ENOTFOUND');
+  pendingLookup.resolve([{ address: '192.0.2.10', family: 4 }]);
+  await tick();
+  assert.equal(tcpAttempts, 0, 'a timed-out lookup must not advance to TCP after resolving');
+  assert.equal(results().length, 2, 'a late lookup must not replace the current result');
+
+  // Subsequent retry succeeds; #heluo-diagnose after workspace loads must be ignored.
+  shouldPassSetup = true;
+  const retryUrl = new URL(statusUrl);
+  retryUrl.hash = '#heluo-retry';
+  page.own['did-navigate-in-page']({}, retryUrl.href, true);
+  await tick();
+  await tick();
+  assert.equal(page.loads.length, 1);
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(probed.length, 2, 'diagnosis signal must be ignored once workspace has loaded');
+});
+
+test('a replacement IAM failure page can diagnose while the previous probe is pending', async (t) => {
+  const older = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const probes = [older, current];
+  let started = 0;
+  const fx = world(t, {
+    installer: async () => ({
+      code: 1,
+      lines: [],
+      warnings: [],
+      result: { ok: false, error: {
+        code: 'IAM_DISCOVERY_FAILED',
+        message: 'init: IAM Discovery 返回 HTTP 503：https://idp.corp.example/x',
+      } },
+    }),
+    probeIam: () => probes[started++]?.promise,
+  });
+  assert.equal((await fx.shell.outcome).code, 'FIRST_RUN_FAILED');
+  const page = fx.windows[0].page.webContents;
+  const click = (hash) => {
+    const { path, query } = page.fileLoads.at(-1);
+    const url = pathToFileURL(resolve(path));
+    url.search = new URLSearchParams(query).toString();
+    url.hash = hash;
+    page.own['did-navigate-in-page']({}, url.href, true);
+  };
+  const deliveries = () => page.probes.filter((call) => call.startsWith('window.__heluoSetDiagnosis?.('));
+
+  click('#heluo-diagnose');
+  assert.equal(started, 1);
+  click('#heluo-retry');
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'the replacement page starts a new probe');
+
+  older.resolve({ verdict: 'dns', checks: [], hint: 'previous page' });
+  await tick();
+  assert.equal(deliveries().length, 0, 'the previous result never reaches the replacement page');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'finishing the previous probe does not release the current page');
+  current.resolve({ verdict: 'ok', checks: [], hint: 'current page' });
+  await tick();
+  assert.equal(deliveries().length, 1);
+  assert.match(deliveries()[0], /"hint":"current page"/u);
+});
+
+test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t) => {
+  let probed = 0;
+  const fx = world(t, {
+    installer: async () => ({
+      code: 1,
+      lines: [],
+      warnings: [],
+      result: { ok: false, error: { code: 'GENERIC_ERROR', message: 'init: 读取制品失败：https://assets.corp.example/manifest' } },
+    }),
+    probeIam: async () => {
+      probed += 1;
+      return { verdict: 'ok', checks: [], hint: '' };
+    },
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
+  const page = fx.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.equal(query.diagnose, undefined);
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  await tick();
+  assert.equal(probed, 0);
 });
