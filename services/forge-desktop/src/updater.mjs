@@ -302,9 +302,48 @@ const KNOWN_ELECTRON_PATTERNS = [
   /^(?:ffmpeg|libegl|libglesv2|vk_swiftshader|vulkan-1|vcruntime.*|msvcp.*|api-ms-win-.*)\.dll$/iu,
 ];
 
+const KNOWN_RESOURCES_ENTRIES = new Set([
+  'app.asar',
+  'app.asar.unpacked',
+  'app-update.yml',
+  'elevate.exe',
+  'dsh',
+  'dependencies',
+  'enterprise-assets',
+  'brand-icons',
+  'status.html',
+  'runtime-lock.json',
+  'primary-runtime-lock.json',
+  'primary-runtime-record.json',
+  'third-party-sources.txt',
+]);
+
+function isKnownResourcesEntry(name, isDir) {
+  const lower = String(name).toLowerCase();
+  if (KNOWN_RESOURCES_ENTRIES.has(lower)) return true;
+  if (!isDir && (/^tray-icon\./iu.test(lower) || /^(?:license|notice|third-party)/iu.test(lower))) return true;
+  return false;
+}
+
+function isFlatExtensionDir(dirPath, extPattern, listDir) {
+  let entries;
+  try {
+    entries = listDir(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    const name = typeof entry === 'string' ? entry : entry.name;
+    const isDir = typeof entry === 'object' && entry !== null && typeof entry.isDirectory === 'function' ? entry.isDirectory() : false;
+    if (isDir || !extPattern.test(String(name))) return false;
+  }
+  return true;
+}
+
 /**
- * Verify that `appDir` contains only the Electron application's own files and
- * directories so an in-place zip swap never deletes co-located user files.
+ * Verify that `appDir` (including `locales/`, `swiftshader/` and `resources/`)
+ * contains only the Electron application's own files and directories so an
+ * in-place zip swap never deletes co-located user files.
  */
 export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {}) {
   if (!appDir || !exeName || dirname(appDir) === appDir) return false;
@@ -326,11 +365,28 @@ export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {
       continue;
     }
     if (isDir) {
-      if (KNOWN_ELECTRON_DIRS.has(lower)) {
-        if (lower === 'resources') hasResources = true;
-        continue;
+      if (!KNOWN_ELECTRON_DIRS.has(lower)) return false;
+      const subDir = join(appDir, String(name));
+      if (lower === 'locales' && !isFlatExtensionDir(subDir, /\.pak$/iu, listDir)) return false;
+      if (lower === 'swiftshader' && !isFlatExtensionDir(subDir, /\.dll$/iu, listDir)) return false;
+      if (lower === 'resources') {
+        let resEntries;
+        try {
+          resEntries = listDir(subDir, { withFileTypes: true });
+        } catch {
+          return false;
+        }
+        let hasAppAsar = false;
+        for (const resEntry of resEntries) {
+          const resName = typeof resEntry === 'string' ? resEntry : resEntry.name;
+          const resIsDir = typeof resEntry === 'object' && resEntry !== null && typeof resEntry.isDirectory === 'function' ? resEntry.isDirectory() : false;
+          if (String(resName).toLowerCase() === 'app.asar') hasAppAsar = true;
+          if (!isKnownResourcesEntry(resName, resIsDir)) return false;
+        }
+        if (!hasAppAsar) return false;
+        hasResources = true;
       }
-      return false;
+      continue;
     }
     if (KNOWN_ELECTRON_FILES.has(lower) || KNOWN_ELECTRON_PATTERNS.some((re) => re.test(lower))) {
       continue;
@@ -845,11 +901,12 @@ function defaultSpawnSwap(scriptPath, args, { cwd } = {}) {
 }
 
 function findExtractedAppDir(stagingRoot, exeName) {
-  if (existsSync(join(stagingRoot, exeName))) return stagingRoot;
+  const hasAppPayload = (dir) => existsSync(join(dir, exeName)) && existsSync(join(dir, 'resources', 'app.asar'));
+  if (hasAppPayload(stagingRoot)) return stagingRoot;
   for (const entry of readdirSync(stagingRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const candidate = join(stagingRoot, entry.name);
-    if (existsSync(join(candidate, exeName))) return candidate;
+    if (hasAppPayload(candidate)) return candidate;
   }
   return null;
 }
@@ -895,7 +952,12 @@ const WIN_ZIP_SWAP_PS1 = [
   '  }',
   '}',
   'try {',
-  '  Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir',
+  '  $NewProc = Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -PassThru',
+  '  Start-Sleep -Seconds 3',
+  '  $NewProc.Refresh()',
+  '  if ($NewProc.HasExited) {',
+  '    throw "New executable exited prematurely with code $($NewProc.ExitCode)"',
+  '  }',
   '} catch {',
   '  $LaunchErr = $_',
   '  if (Test-Path -LiteralPath $AppDir) {',

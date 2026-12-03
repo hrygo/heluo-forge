@@ -645,6 +645,8 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   mkdirSync(join(appDir, 'resources'), { recursive: true });
   mkdirSync(join(appDir, 'locales'), { recursive: true });
   writeFileSync(execPath, 'old-exe');
+  writeFileSync(join(appDir, 'resources', 'app.asar'), 'asar');
+  writeFileSync(join(appDir, 'locales', 'zh-CN.pak'), 'pak');
   writeFileSync(join(appDir, 'ffmpeg.dll'), '');
   writeFileSync(join(appDir, 'resources.pak'), '');
   writeFileSync(zipPath, 'fake-zip');
@@ -659,8 +661,9 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
     tempDir: swapTemp,
     extractZip: async (_zip, dest) => {
       const nested = join(dest, 'heluo-forge-enterprise');
-      mkdirSync(nested, { recursive: true });
+      mkdirSync(join(nested, 'resources'), { recursive: true });
       writeFileSync(join(nested, 'heluo-forge-enterprise.exe'), 'new-exe');
+      writeFileSync(join(nested, 'resources', 'app.asar'), 'new-asar');
     },
     spawnSwap: async (scriptPath, args, opts) => {
       spawned = { scriptPath, args, opts };
@@ -672,7 +675,8 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.equal(spawned.opts?.cwd, swapTemp);
   const ps1 = readFileSync(spawned.scriptPath, 'utf8');
   assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
-  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir/u);
+  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
+  assert.match(ps1, /\$NewProc\.HasExited/u);
   assert.match(ps1, /\$LaunchErr = \$_/u);
   assert.deepEqual(spawned.args, [
     '-OldPid', '4242',
@@ -726,8 +730,15 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.equal(revealed, fallback.path);
   assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
 
-  // Missing executable in extracted archive fails closed and removes staging directory.
+  // User file nested inside resources/ or locales/ is also detected and preserved.
   rmSync(userNote);
+  const nestedNote = join(appDir, 'resources', 'personal-backup.txt');
+  writeFileSync(nestedNote, 'keep-nested');
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
+  rmSync(nestedNote);
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
+
+  // Missing executable in extracted archive fails closed and removes staging directory.
   await assert.rejects(
     applyWindowsZipUpdate({
       zipPath,
