@@ -210,8 +210,8 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 56px;
-        height: 56px;
+        width: max(44px, calc(var(--heluo-hero-mark-size) + 2px));
+        height: max(44px, calc(var(--heluo-hero-mark-size) + 2px));
         padding: 0;
         border: none;
         background: transparent;
@@ -232,9 +232,11 @@ window.__ModuleLoader__.load({
       }
       .heluo-hero-frame-svg {
         position: absolute;
-        inset: -6px;
-        width: 68px;
-        height: 68px;
+        top: 50%;
+        left: 50%;
+        width: calc(var(--heluo-hero-mark-size) + 14px);
+        height: calc(var(--heluo-hero-mark-size) + 14px);
+        translate: -50% -50%;
         pointer-events: none;
         transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
       }
@@ -249,9 +251,9 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: flex-end;
         justify-content: center;
-        width: 54px;
-        height: 54px;
-        border-radius: 15px;
+        width: var(--heluo-hero-mark-size);
+        height: var(--heluo-hero-mark-size);
+        border-radius: 28%;
         overflow: hidden;
         background: var(--heluo-hero-emblem-bg);
         box-shadow: var(--heluo-hero-emblem-shadow);
@@ -279,10 +281,10 @@ window.__ModuleLoader__.load({
         position: relative;
         z-index: 1;
         display: block;
-        width: 54px;
-        height: 54px;
+        width: var(--heluo-hero-mark-size);
+        height: var(--heluo-hero-mark-size);
         object-fit: contain;
-        transform: translateY(5.5px);
+        transform: translateY(10%);
         filter: drop-shadow(0 3px 6px rgba(9, 25, 56, 0.24));
       }
       .heluo-hero-divider {
@@ -1425,7 +1427,7 @@ window.__ModuleLoader__.load({
           canvas.height = pixelH;
         }
         mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        sceneW = Math.min(Math.max(width * 0.92, 620), height * 1.65, 1020);
+        sceneW = Math.min(width * 0.92, height * 1.65, 1020);
         sceneH = sceneW * 0.56;
         sceneLeft = (width - sceneW) / 2;
         sceneTop = height * 0.45 - sceneH / 2;
@@ -1505,7 +1507,10 @@ window.__ModuleLoader__.load({
       sizeObserver?.observe(canvas);
       const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleTheme) : null;
       if (doc.documentElement) {
-        themeObserver?.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-ds-theme-source', 'style', 'class'] });
+        themeObserver?.observe(doc.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-ds-theme-source', 'data-ds-dark-theme', 'style', 'class'],
+        });
       }
       doc.addEventListener?.('visibilitychange', onVisibility);
       media?.addEventListener?.('change', scheduleTheme);
@@ -1595,6 +1600,7 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'heluo-hero-mark-btn',
+            style: { '--heluo-hero-mark-size': `${size}px` },
             onClick: triggerCangchiSwim,
             'aria-label': PRODUCT_NAME,
             title: `${PRODUCT_NAME} · ${HERO_HEADLINE}`,
@@ -1642,7 +1648,7 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** `conversation.hero.frame`：首页空白状态渲染空间光场与河洛苍螭蛇形游动画布，对话态保持纯透。 */
+    /** `conversation.hero.frame`：首页渲染装饰层，宿主子树在两种状态下保持同一父级和位置。 */
     function HeroFrameLayer({ hero, children } = {}) {
       const orbitRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
       const bindCanvas = (node) => {
@@ -1662,8 +1668,6 @@ window.__ModuleLoader__.load({
         }, [hero]);
       }
 
-      if (!hero) return children ?? null;
-
       const onClick = (event) => {
         if (!orbitRef.current || event?.button !== 0) return;
         const target = event.target;
@@ -1677,14 +1681,14 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { className: 'heluo-hero-frame', onClick },
-        h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }),
-        h('canvas', {
+        { className: 'heluo-hero-frame', onClick: hero ? onClick : undefined },
+        hero ? h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }) : null,
+        hero ? h('canvas', {
           ref: canvasRef,
           className: 'heluo-cangchi-canvas',
           'data-heluo-cangchi-canvas': '1',
           'aria-hidden': 'true',
-        }),
+        }) : null,
         children,
       );
     }

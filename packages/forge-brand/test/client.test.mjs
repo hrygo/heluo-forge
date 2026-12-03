@@ -449,16 +449,18 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   assert.deepEqual(name.children.map(textOf), ['小原', '办公']);
   assert.equal(name.children[1].props.className, 'heluo-brand-name-suffix');
 
-  const frameHero = render(
-    seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: createElement('section', { id: 'scroll' }, 'ok') }),
-  )[0];
+  const content = createElement('section', { id: 'scroll' }, 'ok');
+  const frame = seatRecord(facade, 'conversation.hero.frame').component;
+  const frameHero = frame({ hero: true, children: content });
   assert.equal(frameHero.props.className, 'heluo-hero-frame');
   assert.equal(findNodes(frameHero, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 1);
-  assert.equal(findNodes(frameHero, (n) => n.props?.id === 'scroll').length, 1);
+  assert.equal(frameHero.children[2], content);
 
-  const chatContent = createElement('section', { id: 'scroll' }, 'ok');
-  const frameChat = seatRecord(facade, 'conversation.hero.frame').component({ hero: false, children: chatContent });
-  assert.equal(frameChat, chatContent, '对话态原样返回宿主子节点');
+  const frameChat = frame({ hero: false, children: content });
+  assert.equal(frameChat.type, frameHero.type, '切换首页与对话态时宿主子节点的父级保持稳定');
+  assert.equal(frameChat.props.className, 'heluo-hero-frame');
+  assert.equal(frameChat.props.onClick, undefined);
+  assert.deepEqual(frameChat.children, [null, null, content], '只移除装饰层，宿主子节点保持位置');
 
   const iconSvg = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
   const svgPathMatch = iconSvg.match(/<path d="([^"]+)"/u);
@@ -466,13 +468,26 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   assert.equal(source.includes(svgPathMatch[1].replace(/\s+/gu, ' ').trim().slice(0, 60)), true, 'client.js 应沿用历史苍螭运动路径');
 });
 
+test('首页图标尺寸由宿主尺寸驱动', () => {
+  const { facade } = applyWithUpstream();
+  const mark = seatRecord(facade, 'conversation.hero.brand.mark').component;
+  for (const size of [34, 48]) {
+    const hero = render(mark({ size }))[0];
+    const [button] = findNodes(hero, (node) => node.type === 'button');
+    assert.equal(button.props.style?.['--heluo-hero-mark-size'], `${size}px`);
+  }
+});
+
 function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reducedMotion = false } = {}) {
   const rafQueue = new Map();
   let nextRaf = 0;
   let nowMs = 1000;
   let onResize;
+  let onTheme;
+  let themeAttributes = [];
+  let darkTheme = false;
   let computedStyleCalls = 0;
-  const drawCalls = { fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0 };
+  const drawCalls = { fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set() };
 
   function makeCtx(isMain) {
     const compositeStack = [];
@@ -498,7 +513,7 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       lineTo() {},
       quadraticCurveTo() {},
       arc() {},
-      ellipse() {},
+      ellipse(x, y, rx, ry) { drawCalls.orbit = { x, y, rx, ry }; },
       setLineDash() {},
       fill(path) {
         drawCalls.fill += 1;
@@ -506,13 +521,21 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       },
       stroke() { drawCalls.stroke += 1; },
       fillRect() { drawCalls.fillRect += 1; },
-      fillText() {},
+      fillText() {
+        if (!isMain) drawCalls.codeColors.add(this.fillStyle);
+      },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
       drawImage() {
         drawCalls.drawImage += 1;
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
       },
-      createLinearGradient() { return { addColorStop() {} }; },
+      createLinearGradient() {
+        return {
+          addColorStop(offset, color) {
+            if (isMain && offset === 0) drawCalls.pixelInk = color;
+          },
+        };
+      },
     };
   }
 
@@ -549,7 +572,10 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     },
     getComputedStyle: () => {
       computedStyleCalls += 1;
-      return { getPropertyValue: () => '', fontFamily: 'monospace' };
+      return {
+        getPropertyValue: (name) => name === '--heluo-cangchi-ink' ? (darkTheme ? '#38bdf8' : '#1d4ed8') : '',
+        fontFamily: 'monospace',
+      };
     },
     performance: { now: () => nowMs },
     requestAnimationFrame(fn) {
@@ -562,6 +588,11 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       constructor(callback) { onResize = callback; }
       observe() {}
       disconnect() { onResize = undefined; }
+    },
+    MutationObserver: class {
+      constructor(callback) { onTheme = callback; }
+      observe(_target, { attributeFilter }) { themeAttributes = attributeFilter; }
+      disconnect() { themeAttributes = []; }
     },
     Path2D: class Path2D {},
     Float64Array,
@@ -617,6 +648,10 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       onResize();
     },
     reduceMotion() { reducedMotion = true; },
+    setDarkTheme(enabled) {
+      darkTheme = enabled;
+      if (themeAttributes.includes('data-ds-dark-theme')) onTheme();
+    },
     dispose() {
       cleanup();
       canvas.props.ref(null);
@@ -724,6 +759,41 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
     frame.step(600);
     if (mode === 'pixels') frame.replay();
   }
+});
+
+test('窄而高的画布为两种游动模式保留轨道边距', (t) => {
+  const frame = mountCangchiFrame({ width: 320, height: 600 });
+  t.after(frame.dispose);
+  for (const mode of ['pixels', 'code']) {
+    assert.equal(frame.mode(), mode);
+    frame.step(2000);
+    const { x, y, rx, ry } = frame.drawCalls.orbit;
+    assert.ok(x - rx >= 20 && x + rx <= 300, `${mode} 模式的轨道水平边距应至少为 20px`);
+    assert.ok(y - ry >= 20 && y + ry <= 580, `${mode} 模式的轨道垂直边距应至少为 20px`);
+    if (mode === 'pixels') frame.replay();
+  }
+});
+
+test('宿主切换深色主题标记后更新点阵色板和离屏代码纹理', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  assert.equal(frame.drawCalls.pixelInk, '#1d4ed8');
+
+  frame.setDarkTheme(true);
+  frame.step(500);
+  assert.equal(frame.drawCalls.pixelInk, '#38bdf8');
+
+  frame.replay();
+  assert.equal(frame.mode(), 'code');
+  assert.ok(frame.drawCalls.codeColors.has('#38bdf8'));
+  const measures = frame.drawCalls.measureText;
+  frame.drawCalls.codeColors.clear();
+
+  frame.setDarkTheme(false);
+  frame.step(500);
+  assert.ok(frame.drawCalls.codeColors.has('#1d4ed8'));
+  assert.ok(!frame.drawCalls.codeColors.has('#38bdf8'));
+  assert.equal(frame.drawCalls.measureText, measures + 11, '主题切换时只重新构建一次代码纹理');
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {
