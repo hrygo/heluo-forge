@@ -116,6 +116,15 @@ const linux = process.platform === 'linux';
 const workbenchUrl = 'http://127.0.0.1:30810/';
 const phases = [];
 try {
+  await waitFor(async () => {
+    try {
+      const response = await fetch(workbenchUrl + 'revision', { signal: AbortSignal.timeout(800) });
+      return response.ok;
+    } catch (error) {
+      if (child.exitCode !== null) throw new Error('Installed app exited before the workbench opened, code ' + child.exitCode);
+      return false;
+    }
+  }, 'isolated workbench listener', 16_000);
   await waitFor(() => app.evaluate(({ BrowserWindow, Menu }) => {
     const root = BrowserWindow.getAllWindows().find((win) => win.getBounds().width > 200);
     const page = root?.contentView.children[0]?.webContents;
