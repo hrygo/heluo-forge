@@ -245,9 +245,6 @@ window.__ModuleLoader__.load({
       .heluo-hero-mark-btn:hover .heluo-hero-frame-svg {
         transform: scale(1.04);
       }
-      .heluo-hero-frame-node {
-        animation: heluo-ai-pulse 2.6s ease-in-out infinite;
-      }
       .heluo-hero-emblem {
         position: relative;
         display: inline-flex;
@@ -340,7 +337,6 @@ window.__ModuleLoader__.load({
         border-radius: 999px;
         background: #00d2fe;
         box-shadow: 0 0 8px rgba(0, 210, 254, 0.78);
-        animation: heluo-ai-pulse 2.6s ease-in-out infinite;
       }
       .heluo-hero-subbrand {
         display: inline-flex;
@@ -402,6 +398,10 @@ window.__ModuleLoader__.load({
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
+      .heluo-hero-frame-node,
+      .heluo-hero-badge-dot {
+        animation: heluo-ai-pulse 2.4s ease-in-out 2 forwards;
+      }
       @keyframes heluo-ai-pulse {
         0%, 100% { opacity: 0.65; transform: scale(0.92); }
         50% { opacity: 1; transform: scale(1.18); }

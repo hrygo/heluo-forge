@@ -478,6 +478,19 @@ test('首页图标尺寸由宿主尺寸驱动', () => {
   }
 });
 
+test('首页装饰脉冲在五秒内结束', () => {
+  const document = makeDocument();
+  const { plugin } = loadBrandClient({ globals: { document } });
+  plugin.apply({});
+  const { textContent } = document.getElementById('heluo-forge-brand-style');
+  const pulses = [...textContent.matchAll(/animation:\s*heluo-ai-pulse (\d+(?:\.\d+)?)s ease-in-out ([^;\s]+)/gu)];
+  assert.ok(pulses.length > 0, '品牌样式应包含脉冲动效');
+  for (const [, seconds, iterations] of pulses) {
+    const total = Number(seconds) * Number(iterations);
+    assert.ok(total > 0 && total <= 5, '装饰脉冲总时长应在五秒以内');
+  }
+});
+
 function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reducedMotion = false } = {}) {
   const rafQueue = new Map();
   let nextRaf = 0;
