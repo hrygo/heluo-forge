@@ -77,41 +77,75 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 
 ## 目标机验证（已打包交付包）
 
-验证已打包交付物时，可使用 `scripts/probe/mock-iam-gateway.mjs`。它只依赖 Node.js 标准库，模拟 IdP 与网关，可随交付包复制到测试机。
+在交付包所在的测试机上运行 `scripts/probe/mock-iam-gateway.mjs`。macOS、Linux 和 Windows 共用这一个脚本，只依赖仓库 [.node-version](../../../.node-version) 指定版本的 Node.js 标准库。也可只复制脚本到测试机，再运行 `node mock-iam-gateway.mjs`。服务和测试客户端须在同一台机器或同一个来宾系统内运行，两个服务均只监听 `127.0.0.1`。
 
-交付包的配置须与模拟器一致。默认值如下：
+### 启动模拟服务
 
-| 配置 | 默认值 |
+在仓库根目录启动并保持终端开启。
+
+| 平台 | 默认启动命令 |
 |---|---|
-| IAM issuer | `http://127.0.0.1:5599` |
-| IAM client ID | `heluo-local-uat` |
-| 网关 baseURL | `http://127.0.0.1:5600/v1` |
+| macOS、Linux | `./scripts/probe/mock-iam-gateway.mjs` |
+| Windows PowerShell | `node .\scripts\probe\mock-iam-gateway.mjs` |
 
-1. 测试机安装 Node.js LTS，解压交付包，在模拟脚本所在目录运行 `node mock-iam-gateway.mjs`，保持终端开启。
-2. 运行交付包里的启动器安装插件，启动 `dsh web` 并打开带一次性参数的地址。
-3. 在向导中登录：浏览器打开模拟 IdP，授权后回到交付包配置的回调地址，页面显示登录完成。回调端口为 `0` 时由系统分配；固定端口以交付包配置为准。
-4. 录入任意非空测试 Key，模型列表应出现 `mock-chat-1`；发送一条消息应收到模拟回复。
+| 环境变量 | 默认值 | 用途 |
+|---|---|---|
+| `MOCK_IAM_HOSTNAME` | `127.0.0.1` | Discovery 端点和 ID Token issuer 使用的主机名。填 ASCII 主机名，端口单独配置 |
+| `MOCK_IAM_PORT` | `5599` | IAM 监听及发布端口 |
+| `MOCK_GATEWAY_PORT` | `5600` | 模拟网关端口，默认 base URL 为 `http://127.0.0.1:5600/v1` |
+| `MOCK_CLIENT_ID` | `heluo-local-uat` | 测试客户端 ID |
+| `MOCK_SUBJECT` | `E1001` | 模拟用户主体 |
 
-模拟器的端口、client ID 与主体可分别通过 `MOCK_IAM_PORT`、`MOCK_GATEWAY_PORT`、`MOCK_CLIENT_ID`、`MOCK_SUBJECT` 覆盖；`MOCK_IAM_HOSTNAME` 设置发布的 IAM 主机名。两个服务均只监听 `127.0.0.1`。修改主机名、端口或 client ID 时，须重新打包或使用与之匹配的测试配置。
+### 使用静态 hosts 域名
 
-### Windows 静态 hosts
-
-在测试机上以管理员身份编辑 `%SystemRoot%\System32\drivers\etc\hosts`，加入以下专用测试域名映射。
+交付包需要经域名访问模拟 IAM 时，在测试机中以管理员权限加入专用测试映射。在 macOS、Linux 编辑 `/etc/hosts`，在 Windows 编辑 `%SystemRoot%\System32\drivers\etc\hosts`。
 
 ```text
 127.0.0.1 iam.forge.test
 ```
 
-在模拟脚本所在目录打开 PowerShell，启动服务并保留该窗口。
+macOS、Linux 在仓库根目录运行以下命令。
+
+```sh
+MOCK_IAM_HOSTNAME=iam.forge.test ./scripts/probe/mock-iam-gateway.mjs
+```
+
+Windows 在仓库根目录打开 PowerShell 运行以下命令。
 
 ```powershell
 $env:MOCK_IAM_HOSTNAME = 'iam.forge.test'
-node .\mock-iam-gateway.mjs
+node .\scripts\probe\mock-iam-gateway.mjs
 ```
 
-在另一窗口执行 `curl.exe --fail http://iam.forge.test:5599/.well-known/openid-configuration`。预期返回 HTTP 200，`issuer` 为 `http://iam.forge.test:5599`，文档中的 IAM 端点使用同一域名和端口。
+### 验证端点与交付包
 
-验收包使用独立测试配置，设置 `HELUO_IAM_AUTH_MODE=public`、`HELUO_IAM_CLIENT_ID=heluo-local-uat`、`HELUO_IAM_DISCOVERY_URL=http://iam.forge.test:5599/.well-known/openid-configuration` 和 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。测试结束后移除该静态映射。
+在另一终端检查 Discovery 和 JWKS。Windows PowerShell 用 `curl.exe`。采用默认回环配置时，将示例中的域名替换为 `127.0.0.1`。
+
+```sh
+curl --fail --include http://iam.forge.test:5599/.well-known/openid-configuration
+curl --fail --include http://iam.forge.test:5599/jwks
+```
+
+两个请求应返回 HTTP 200。Discovery 的 `issuer` 和各 IAM 端点应使用启动时发布的主机名与端口，JWKS 应包含 RS256 公钥。
+
+用以下键生成独立测试配置文件，字段说明见[私版打包配置模板](../../../deploy/private-bundle.env.example)。Discovery 提供 issuer 和 IAM 端点，`public` 模式使用无密钥换票。默认回环模式或改用其他端口时，同步修改 Discovery URL。
+
+```dotenv
+HELUO_IAM_AUTH_MODE=public
+HELUO_IAM_CLIENT_ID=heluo-local-uat
+HELUO_IAM_DISCOVERY_URL=http://iam.forge.test:5599/.well-known/openid-configuration
+HELUO_IAM_ALLOW_INSECURE_HTTP=true
+```
+
+如果测试包需要预置模拟网关，设置 `HELUO_IAM_MANAGED_MODELS_BASE_URL=http://127.0.0.1:5600/v1`、`HELUO_IAM_DEFAULT_PROVIDER=enterprise` 和 `HELUO_IAM_DEFAULT_MODEL=mock-chat-1`。改用其他网关端口时，同步修改 base URL。
+
+1. 运行测试交付包的启动器安装插件，启动 DSH 并打开测试入口。
+2. 在向导中发起模拟登录。浏览器从模拟 IdP 返回配置的回调地址后，向导应显示登录完成。回调端口为 `0` 时由系统分配。
+3. 如需验证模拟网关，录入非空测试 Key。模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
+
+### 停止与清理
+
+在模拟器终端按 `Ctrl+C`，删除本次添加的静态 hosts 条目。在本次 Windows PowerShell 中执行 `Remove-Item Env:MOCK_IAM_HOSTNAME` 可恢复该会话的默认配置。测试交付包产生的本地数据按隔离 profile 管理。
 
 模拟 IdP 使用明文 HTTP 和合成身份，令牌状态只保存在进程内。客户端可将测试令牌写入本地凭据存储。企业身份、授权策略与配额由真实 IAM 与网关验证，取证时使用本指南的读取路径矩阵。
 

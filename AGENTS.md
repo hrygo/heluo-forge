@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.28。最后更新：2026-12-03。
+> 适用范围：仓库根目录及全部子目录。版本：V1.29。最后更新：2026-12-03。
 >
 > 职责：面向智能编程代理（AI Agent）的任务路由、授权边界、技术纪律、修改约束与验收交付规范（职责边界见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。项目状态、契约字段、文档元数据规范与命令细节留在各自正文，本文件只保留约束 Agent 行为的核心准则与入口。系统、开发者与当前用户指令优先；与公共约定重叠处从其规定，本文件只写差异。
 
@@ -175,6 +175,12 @@ gh workflow run check-macos.yml --ref "$FORGE_CI_REF"
 ```
 
 合并时用 `gh pr checks "$FORGE_CI_PR" --required` 核对待合并提交的五项必需检查。日常 macOS 兼容性默认为跳过。推送 `v*` tag 时，全量仓库检查与四端构建在同一 tag 提交上运行，macOS 冒烟是 DMG 构建门禁。交付前核对两条运行的提交，以及全量检查与草稿终检结果。 [CI 入口与命令](CONTRIBUTING.md#71-github-actions)
+
+**目标机 IAM 模拟**
+
+在待验收交付包所在的 macOS 或 Linux 上，从仓库根目录执行 `./scripts/probe/mock-iam-gateway.mjs`。Windows PowerShell 执行 `node .\scripts\probe\mock-iam-gateway.mjs`。模拟 IAM 默认使用 `http://127.0.0.1:5599`，网关使用 `http://127.0.0.1:5600/v1`。
+
+需要模拟域名时，将测试机的 `iam.forge.test` 静态映射到 `127.0.0.1`，启动前设置 `MOCK_IAM_HOSTNAME=iam.forge.test`。先验证 Discovery 和 JWKS，再用隔离测试配置做正向验收。仅使用合成身份与测试 Key，在交付记录中区分模拟结果与企业实机证据。 [三端启动、配置与清理步骤](packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)
 
 ### 7.2 交付报告规范
 任务结束前，必须运行 `git diff --check` 与 `git status --short` 审阅最终变更，并向用户提供清晰的结构化交付说明：
