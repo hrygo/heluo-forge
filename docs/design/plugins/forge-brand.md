@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-006 |
 | 文档名称 | 品牌与外观详细设计 |
-| 版本 | V0.6.0 |
+| 版本 | V0.7.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-03 |
 | 门禁 | G2 |
 | 模块状态 | 可用（品牌位、小原办公静态主图标、页面身份与恢复语义有离线用例。目标宿主、桌面壳、Windows 端及浏览器安装实测见 §12） |
 
@@ -98,31 +98,33 @@ brand:
 
 | 包内路径 | 品牌源 | 用途 |
 |---|---|---|
-| `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标 |
-| `client.js` 内联 PNG | `sizes/app-icon-192.png` | 小原办公静态主图标，供侧栏、首页、Favicon、Apple 主屏图标与 Web 应用清单离线显示 |
+| `icon.svg` | `primary/symbol-color.svg` | 苍螭插件列表图标与首页游动路径 |
+| `client.js` 页面主图标 | `sizes/app-icon-192.png` | 小原办公应用主图标，供 Favicon、Apple 主屏图标与 Web 应用清单离线显示 |
+| `client.js` 侧栏专区标 | `primary/sidebar-mark.png` | 24px 侧栏专用小原头标变体（展开与收起通用） |
+| `client.js` 首页专区标 | `primary/hero-mark-ai.png` | 首页 Hero 专用小原 AI 去背变体 |
 | `assets/wordmark-color.svg` | `primary/wordmark-color.svg` | 小原办公字标（`logoPath` 默认指向，浅/深自适应） |
 | `assets/wordmark-light.svg` | `primary/wordmark-light.svg` | 小原办公浅色模式字标 |
 | `assets/wordmark-dark.svg` | `primary/wordmark-dark.svg` | 小原办公暗色模式字标 |
 
-小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发。欢迎动效及其序列帧限获授权的企业私版制品。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
+小原办公静态主图标基于 2K 全画幅母版 `小原Work_2K_full.png` 派生，保留角色原色与待办卡片构图，随公开包分发；侧栏头标变体与首页 AI 科技去背变体保持同一角色基因，用于应用内两处品牌专区渲染。适用范围见[品牌规范 §3](../../architecture/product-brand-and-employee-experience.md#3-视觉与资产)。
 
 挂载接缝：`apply(ctx, config)` 归一后经 `ctx.provide('forge-brand')` 暴露 `{ brand, logoBytes }`，供同组合的成员只读取用；上游宿主不读取该服务（记录 `HOST_SEAM_UNAVAILABLE` 并保持装载），Logo 字节不进入渲染。
 
-Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声明的三个 single 槽：
+Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声明的品牌槽与首页帧槽：
 
 | 槽 | 声明方 | 宿主传入 | 占位组件 |
 |---|---|---|---|
-| `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 小原办公主图标，装饰图片，`aria-hidden` |
-| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 字标突出「小原」，以较小字号显示「办公」，无障碍名称为「小原办公」 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 小原办公主图标，沿用宿主类名以保留几何与悬停动效 |
+| `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 侧栏专用小原头标变体，装饰图片，`aria-hidden` |
+| `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 风格 A 一体实心铭牌锁标：粗体「小原」+ 蓝青渐变实心铭牌「办公」，无障碍名称为「小原办公」 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 首页专用小原 AI 去背变体与轨道微光环，旁呈「原启新境 · 智能工作台」并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
+| `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态下渲染空间轻光场与河洛苍螭 360° 环游双模画布（点阵粒子 / AI 代码字符流交替，河洛蓝青微光）；对话态保持纯透 |
 
 占位规则：
 
 - 每个位经 `slots.inject` 等宿主声明该槽之后再注册；声明未到时不注册。
-- `priority` 取 `-10`，小于缺省的 `0`。single 槽按优先级升序渲染第一个，同优先级重复注册抛错；上游官方占位仍在组合里时被遮蔽，而不是让本插件激活失败。该插件附带的首页像素鲸鱼框层（点击触发的动画层）不在品牌位之列，会随它一起出现；停用 `ui-brand-official` 行是移除该层的途径。
+- `priority` 取 `-10`，小于缺省的 `0`。single 槽按优先级升序渲染第一个，同优先级重复注册抛错；`conversation.hero.frame` 作为 hoc 槽使用固定标识 `heluo-cangchi-frame`。上游官方占位仍在组合里时，single 槽被遮蔽而不让本插件激活失败；停用 `ui-brand-official` 行可避免像素鲸鱼框层并存。
 - 侧栏两位在一个生成器效果里成对注册，事务安装：一位冲突则两位都不占。某一位注册失败只影响该位，原因写入浏览器控制台，页面身份照常生效；声明稍后才到时注册发生在最初那次调用返回之后，报告放在回调内部，同样可见。
-- 主图标在宿主给出的尺寸内等比显示，侧栏展开态、折叠态和首页共用同一份内联 PNG。
-- 品牌位不扫描、不改写宿主组件渲染出来的节点。
+- 各专区资产在宿主给出的尺寸内等比显示，不扫描、不改写宿主组件渲染出来的 DOM 节点。
 
 页面身份：
 
@@ -233,7 +235,7 @@ flowchart TD
 - 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 39 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 25 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、渐变 id 改回删标点、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、应用根不跟宿主清单地址走、清单地址失效后仍留用过期应用根、吞掉非 URL 解析错误、幂等判断不比对图标类型、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、还原时不看当前值是否仍由本插件持有、再次接管时不记宿主新值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
 - 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，清单的 `start_url` 与 `scope` 解析为应用根，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
 
-- 离线证据（2026-12-02，Node `24.21.0`）：`pnpm --filter @heluo/forge-brand test` 37 项通过，覆盖「小原办公」默认名称与页脚、侧栏和首页品牌位、Favicon 与 Apple 主屏链接、Web 清单、安装名和卸载还原。客户端内联图标实测为 192×192 PNG，与 `sizes/app-icon-192.png` 逐字节一致。`pnpm --filter @heluo/forge-enterprise test` 22 项通过，覆盖组合装配及上游品牌占位停用。Windows/macOS 试点制品的覆盖升级、配置保留与员工入口全程显示需按[启动 UX 实施方案 §1.1](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)补齐实机证据。
+- 离线证据（2026-12-03）：`pnpm --filter @heluo/forge-brand test` 37 项通过，覆盖侧栏头标变体（84×84）与风格 A 铭牌锁标、首页 AI 去背变体（144×144）与「原启新境 · 智能工作台」、`conversation.hero.frame` 苍螭 360° 环游帧层（路径取自 `icon.svg`）、Favicon 与 Web 清单（192×192）及卸载还原；`node --test tests/brand-assets-closure.test.mjs` 7 项通过。目标宿主桌面壳、Web 实机渲染与 Windows 端仍待实测（§12）。
 
 ## 准入核对要点
 

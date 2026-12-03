@@ -954,6 +954,11 @@
       "sha256": "c849332d31908d14a36a7122adf3ad7d8f112747dc264677661479f784840082"
     },
     {
+      "path": "primary/hero-mark-ai.png",
+      "bytes": 25472,
+      "sha256": "c0a4a9cfe8784ca186dcec930626767cccf385a71ac6c1ca4027f3e19f05b1b5"
+    },
+    {
       "path": "primary/lockup-horizontal-dark.png",
       "bytes": 68480,
       "sha256": "44311416af5349cda26598b77df40be183c52fe1f95add8b900656b5dd2c7863"
@@ -992,6 +997,11 @@
       "path": "primary/lockup-vertical.svg",
       "bytes": 360144,
       "sha256": "f9ec9daccc5e51719750628b6f2be42212f0af2d675d40b7204cf588bb1765cf"
+    },
+    {
+      "path": "primary/sidebar-mark.png",
+      "bytes": 7010,
+      "sha256": "5bcc4c9c3212e8b60c249b305dffb6d6932c75fc168fc88a0471cd2f90f97dae"
     },
     {
       "path": "primary/symbol-color.png",
