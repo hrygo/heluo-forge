@@ -4,36 +4,15 @@
 
 ## 公开仓发布隔离
 
-公开 tag 工作流固定为 `rehearsal`。员工、独立插件、macOS、Windows 和两个 Linux 作业在各自 runner 回读最终文件。可信步骤通过 GitHub job output 传递回执摘要。回执绑定仓库、tag、源提交、运行及重跑号、作业、说明摘要和每项资产的名称、格式、目标、字节数及 SHA-256。
+公开源码仓的 tag 工作流固定 `rehearsal`。员工 ZIP 只构建一次，来源回执绑定草稿、资产和 ZIP SHA-256。独立插件及桌面作业读取同一 ZIP，最终核验由 `scripts/verify-draft-release.mjs` 检查来源与资产快照。私有员工包工作流与公开源码仓的 tag 工作流分立。 [当前打包链](../../plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
 
-2026-12-01 从 GitHub 回读的 `release-bundle` 自定义部署规则只接受 `v*` tag，与桌面成套打包计划记录的发布环境设置一致。
-
-仓库检查拒绝公开工作流引用 `HELUO_COREMAIL_REPOSITORY_URL` 或 `HELUO_COREMAIL_PROBE_URL`。回归覆盖发布与普通工作流的点号和括号访问。私有环境的实际变量设置、受控选版及 profile 注入属于 S1 取证。
-
-员工闭包逐项核对清单和摘要，并验内嵌 tarball、包体闭包与源码。桌面回读检查安装容器中的员工闭包和 ASAR 成员。独立插件作业先核对下载的员工 ZIP 与同一次运行的员工资产摘要。上传进程持有校验过的字节快照，收到无效回执或实物差异时在首个 API 请求前拒绝，并在有效回执后解析远端 tag 指向的提交。
-
-草稿上传完成后，上传器在清理旧插件前和作业结束前对照封存快照验证资产名称、上传 ID、字节数与 GitHub 返回的 SHA-256。摘要缺失或不一致触发 `ASSET_MISMATCH`。内存夹具保留同一名称、ID 与大小，分别注入首轮摘要不符和最终回读缺失，两例均被拒绝。2026-12-01 的 GitHub 只读检查覆盖 5 个现有草稿的 23 项已上传资产，每项都具备 SHA-256 字段。
-
-最终作业通过七个成功作业的输出读取挂载回执。回执绑定同一源提交、运行与草稿 ID，并列出各资产的 ID、名称、大小和摘要。最终作业解析远端 tag，回读草稿状态和全量资产列表。内存 GitHub 夹具从实际上传入口获取回执，15 件与 16 件成功路径均通过。残留、缺件、ID 或摘要变化、未上传完成、跨运行回执和提前发布均失败。最终作业只使用 GET。仓库检查按作业和步骤层级检查最终核验配置，最终步骤直接声明核验命令并从其环境映射读取回执。2026-12-01 在一个八件历史草稿上实测独立资产列表回读，ID 和摘要与 GitHub 的草稿详情一致。
-
-站点作业在下载前读取六路来源回执，重跑只允许覆盖旧站点包及其回执。离线验证覆盖来源元数据摘要不符、下载内容等长替换、站点回执和 ZIP 被替换。完整的 tag 工作流待目标运行器验收。
-
-独立插件封存使用提取步骤输出的 SHA-256 验证原始提取报告，再校对报告与待封存插件的完整名称、长度和摘要。封存回执绑定提取来源的草稿 ID、员工 ZIP 资产 ID、名称、长度和实测 SHA-256。上传前后的来源回读和最终作业沿用该身份。合成回归对员工 ZIP 进行等字节重新上传，使资产 ID 改变，同时保留旧插件回执。修复前最终核验成功，现有入口在联网前拒绝。插件上传后的来源摘要缺失触发回滚，只移除本次新附件。同一运行中来源身份一致的不同重跑号通过校验。 [GitHub 作业重跑](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
-
-2026-12-02 在隔离检出中用真实构建器生成合成员工 ZIP，串联提取、封存、上传和最终核验。独立上传的两个 tgz 与 ZIP 中对应条目逐字节相等。模拟草稿含八项资产，其中五项桌面资产使用元数据夹具。员工、独立插件和最终核验回执的 `runId` 相同，三者的 `runAttempt` 分别为 1、2、3。最终核验只发三次 GET。替换同名 tgz、改提取摘要和错配来源 ID 均被拒绝。提取 CLI 的独立回归另行对照实际 JSON 字节及 `extraction_sha256`。发布相关四个测试文件共 119 项通过，1 项既有平台条件跳过。
-
-```sh
-node --test tests/upload-draft-release.test.mjs tests/extract-plugin-assets.test.mjs tests/check-repo.test.mjs tests/public-release-seal.test.mjs tests/stage-desktop-payload.test.mjs
-pnpm check:repo
-```
-
-本机验证覆盖员工 ZIP、独立包闭包、通过 7-Zip 回读的目录 ZIP，以及 `hdiutil` 对合成 DMG 的只读挂载、回读和卸载。合成场景覆盖无回执、错渠道、混装、嵌套受限件、清单摘要变化、ASAR 受限成员、同尺寸资产替换和远端 tag 移动。Linux CI 用 `dpkg-deb` 生成两种架构的合成样件。目标 runner 的 tag 工作流和真实受控制品放行按各自环境取证。
+2026-12-03 本地复验仓库检查。在公开发布工作流内改用私有模式、重复定义模式或引用受控探测变量均被拒绝。旧检查未能拒绝私有模式变异。定向测试 23 项通过，仓库检查通过。实际私有地址注入与目标 runner 的 tag 草稿构建分别取证。
 
 ### 制包实物演练
 
 2026-12-01 在 macOS arm64 隔离检出 `d8b8d560`，以本地测试 tag 和合成企业配置运行 `build-employee-package.mjs --with-engineering`。实际员工 ZIP 通过 `seal-public-release.mjs`。上传器向内存中的草稿 API 送出的字节与回执一致，同尺寸篡改触发 `PUBLIC_RECEIPT_MISMATCH`，API 请求数为 0。独立插件入口拒绝同尺寸替换的下载，随后从回执匹配的 ZIP 提取两个实际 tgz 并通过封存校验。
 
-2026-12-02 使用 Node `24.21.0` 在断网容器内回放 `68d744f9` 同次合成批次。现行封存器拒绝员工 ZIP 和两份 Linux DEB，三件的品牌清单均早于当前契约。用原提交的封存器核对三件后，沿用 `dddc56fd` 的提取、插件封存、上传及最终核验入口，员工 ZIP 内的两个插件与独立资产逐字节一致。六路挂载回执对应八件资产，其中员工 ZIP、两件插件和两份 Linux DEB 为实物，macOS 与 Windows 三件为占位。最终核验发出三次 GET，外部请求为零。两轮分别约 23.7 和 27.4 秒。正式 tag 仍需要当前封存器在目标 runner 产出新的回执。
+2026-12-02 使用 Node `24.21.0` 在断网容器内回放 `68d744f9` 同次合成批次。当时的封存器拒绝员工 ZIP 和两份 Linux DEB，三件的品牌清单均早于当前契约。用原提交的封存器核对三件后，沿用 `dddc56fd` 的提取、插件封存、上传及最终核验入口，员工 ZIP 内的两个插件与独立资产逐字节一致。六路挂载回执对应八件资产，其中员工 ZIP、两件插件和两份 Linux DEB 为实物，macOS 与 Windows 三件为占位。最终核验发出三次 GET，外部请求为零。两轮分别约 23.7 和 27.4 秒。该回放记录对应所述历史提交及其回执格式。
 
 首轮暂存锁定 DSH 闭包时，npm 对精确依赖 `@deepseek-ai/dsh-llm-pi-ai@0.2.2-rc.5` 返回 `ETARGET`，随后注册表查询返回 `E404`。以隔离 npm 缓存重新查询同一官方注册表后取得精确版本和 `dist.integrity`。官方下载 tarball 的 SHA-512 与该完整性值一致，重跑沿用原锁。
 
@@ -45,7 +24,7 @@ pnpm check:repo
 | Linux x64 DEB | Debian x64 容器构建，`dpkg-deb` 回读 `amd64` 并解包核验员工闭包和 ASAR。 |
 | Linux arm64 DEB | 同一 Debian x64 容器交叉制包，`dpkg-deb` 回读 `arm64` 并解包核验员工闭包和 ASAR。 |
 
-Windows 制包与回读复用正式作业的员工包、锁定运行时、安装器、目录 ZIP 和封存入口。`repository checks` 在分支上手动启用 `windows_release_rehearsal` 时，以合成配置和 runner 本地测试 tag 执行。作业以 `contents: read` 运行，制品及封存回执只存于 runner 临时目录。目录 ZIP 在回执摘要复验后供内置宿主样机解包。
+历史 Windows 演练复用了对应源码的员工包、锁定运行时、安装器、目录 ZIP 和封存入口。`repository checks` 在分支上手动启用 `windows_release_rehearsal` 时，以合成配置和 runner 本地测试 tag 执行。作业以 `contents: read` 运行，制品及封存回执只存于 runner 临时目录。目录 ZIP 在回执摘要复验后供内置宿主样机解包。
 
 ```sh
 gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
@@ -59,9 +38,9 @@ gh workflow run check.yml --ref "$BRANCH" -f windows_release_rehearsal=true
 
 同日，分支演练以实际 Actions 作业令牌回读同一历史草稿。作业日志显示 `Contents: read`，按 ID 回读链返回 HTTP 403。正式核验作业沿用草稿访问所需的发布令牌权限。核验入口只发 GET。 [Actions 令牌演练](https://github.com/hrygo/heluo-forge/actions/runs/46790491835/job/143151401324) · [GitHub 草稿可见性](https://docs.github.com/en/rest/releases/releases#list-releases)
 
-历史 tag 批次的六个上传作业均记录 `Contents: write`，八件草稿资产均在该次运行窗口上传，回读时仍处于草稿状态。该批次早于当前六路回执和 `verify-draft` 接线。 [历史 tag 运行](https://github.com/hrygo/heluo-forge/actions/runs/46659947090)
+历史 tag 批次的六个上传作业均记录 `Contents: write`，八件草稿资产均在该次运行窗口上传，回读时仍处于草稿状态。该批次早于主线的同源制包和草稿终检。 [历史 tag 运行](https://github.com/hrygo/heluo-forge/actions/runs/46659947090)
 
-正式目标 runner 的 tag 草稿发布保持待验，包括正式作业令牌、六路实际回执和上传结果。
+正式目标 runner 需核对当前来源回执、上传结果和草稿终检。
 
 ```sh
 npm view "@deepseek-ai/dsh-llm-pi-ai@$(cat .dsh-version)" version dist.integrity \
