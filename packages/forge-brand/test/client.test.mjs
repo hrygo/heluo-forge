@@ -21,11 +21,12 @@ const REPO_ROOT = join(PKG_ROOT, '..', '..');
 const CLIENT_ID = '@heluo/forge-brand';
 const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
 
-/** 上游 rc.5 声明的三个 single 槽：侧栏两个随 ui-sidebar 的 children 表，首页品牌位随 ui-conversation。 */
+/** 上游 rc.5 声明的品牌位：侧栏两个、首页品牌标与首页帧 HOC 槽。 */
 const UPSTREAM_SEATS = Object.freeze({
   'sidebar.brand.mark': { kind: 'single', scope: 'root' },
   'sidebar.brand.name': { kind: 'single', scope: 'root' },
   'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+  'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
 });
 
 // ── 宿主替身：React、SlotCore 之外的 Cordis 面、文档 ──────────────────────────
@@ -58,7 +59,13 @@ function loadBrandClient({ globals = {} } = {}) {
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.ok(loaded, 'window.__ModuleLoader__.load 应被调用');
   assert.equal(loaded.id, CLIENT_ID);
-  const react = { createElement };
+  const react = {
+    createElement,
+    useId: () => ':r0:',
+    useRef: (initial) => ({ current: initial }),
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+  };
   const required = [];
   const plugin = loaded.factory((dep) => {
     required.push(dep);
@@ -161,7 +168,7 @@ function OfficialWordmark() {
   return createElement('svg', { 'aria-hidden': 'true' }, createElement('path', { d: 'wordmark' }));
 }
 
-/** 上游 `@deepseek-ai/dsh-client-ui-brand-official` 做的事：不给 priority（即 0）占三个品牌位。 */
+/** 上游 `@deepseek-ai/dsh-client-ui-brand-official` 做的事：不给 priority（即 0）占品牌位与首页帧。 */
 function declareUpstreamSeats(core) {
   core.register({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
 }
@@ -170,6 +177,7 @@ function occupyAsUpstream(core, priority) {
   core.register(options('sidebar.brand.mark'), OfficialWhale);
   core.register(options('sidebar.brand.name'), OfficialWordmark);
   core.register(options('conversation.hero.brand.mark'), OfficialWhale);
+  core.register({ ...options('conversation.hero.frame'), id: 'pixel-whale' }, OfficialWhale);
 }
 
 function makeElement(tag, attrs = {}) {
@@ -313,7 +321,7 @@ test('单文件内的边界锚点齐全，段序单向依赖', () => {
 
 // ── 品牌位注册 ────────────────────────────────────────────────────────────────
 
-test('品牌位：等三个 single 槽声明后注册小原办公占位，优先级低于上游默认值', () => {
+test('品牌位：等品牌与首页帧槽声明后注册小原办公占位，优先级低于上游默认值', () => {
   const { facade } = applyWithUpstream();
   assert.deepEqual(facade.injected, Object.keys(UPSTREAM_SEATS), '每个品牌位都经 slots.inject 等待声明，不在声明前注册');
   assert.deepEqual(
@@ -332,7 +340,7 @@ test('声明未到时不注册，声明落地后补齐', () => {
   const facade = createSlotsFacade(core);
   plugin.apply({ slots: facade });
   assert.deepEqual(facade.registered, [], '上游尚未声明品牌位时不注册，否则 SlotCore 会抛 “slot … is not declared”');
-  assert.deepEqual(facade.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark'], '品牌名随品牌标成对注册，它的等待挂在品牌标的声明之后');
+  assert.deepEqual(facade.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark', 'conversation.hero.frame'], '品牌名随品牌标成对注册，它的等待挂在品牌标的声明之后');
   facade.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
   assert.deepEqual(
     facade.registered.map((record) => record.options.name),
@@ -342,18 +350,20 @@ test('声明未到时不注册，声明落地后补齐', () => {
 
 test('遮蔽：上游官方占位仍在时，小原办公占位胜出而不抛错，卸载后原样交还', () => {
   const { core, facade } = applyWithUpstream();
-  const seats = [
+  const singleSeats = [
     ['sidebar.brand.mark', OfficialWhale],
     ['sidebar.brand.name', OfficialWordmark],
     ['conversation.hero.brand.mark', OfficialWhale],
   ];
-  for (const [name, upstream] of seats) {
+  for (const [name, upstream] of singleSeats) {
     const heluo = seatRecord(facade, name).component;
     assert.deepEqual(core.entries(name).map((entry) => entry.component), [heluo, upstream], `${name}：小原办公优先级在前`);
     assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [heluo], `${name}：single 槽只有一个 cell，渲染的是小原办公占位`);
   }
+  const frameLayer = seatRecord(facade, 'conversation.hero.frame').component;
+  assert.deepEqual(core.entriesOfSlot('conversation.hero.frame').map((entry) => entry.component), [frameLayer, OfficialWhale]);
   for (const record of facade.registered) record.dispose();
-  for (const [name, upstream] of seats) {
+  for (const [name, upstream] of [...singleSeats, ['conversation.hero.frame', OfficialWhale]]) {
     assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [upstream], `${name}：卸载后交还给上游占位`);
   }
 });
@@ -399,7 +409,14 @@ test('插槽注册失败不拖垮其余品牌位与页面身份，并把错误�
 
 // ── 占位组件 ──────────────────────────────────────────────────────────────────
 
-test('占位组件渲染小原办公主图标，并尊重宿主给的尺寸与类名', () => {
+function findNodes(node, predicate) {
+  if (!node || typeof node !== 'object') return [];
+  const hits = predicate(node) ? [node] : [];
+  for (const child of node.children ?? []) hits.push(...findNodes(child, predicate));
+  return hits;
+}
+
+test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧层', async () => {
   const { facade } = applyWithUpstream();
 
   const mark = render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 }))[0];
@@ -412,10 +429,16 @@ test('占位组件渲染小原办公主图标，并尊重宿主给的尺寸与�
   assert.match(mark.props.src, /^data:image\/png;base64,/u);
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
-  assert.equal(hero.type, 'img');
-  assert.equal(hero.props.width, 34);
-  assert.equal(hero.props.height, 34);
-  assert.equal(hero.props.className, 'host-hero-mark', '首页品牌位必须带上宿主类名，几何与悬停动效由它维持');
+  assert.equal(hero.type, 'span');
+  assert.equal(hero.props['data-heluo-hero-brand'], '1');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '右侧小原应置于底座化方圆徽章内，消除悬空截断感');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-divider').length, 1, '右侧整体品牌锁标应包含竖向分隔光丝');
+  const heroImgs = findNodes(hero, (n) => n.type === 'img');
+  assert.equal(heroImgs.length, 1);
+  assert.equal(heroImgs[0].props.width, 34);
+  assert.equal(heroImgs[0].props.height, 34);
+  assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
+  assert.equal(textOf(hero), '原启新境智能工作台小原办公·XIAOYUAN WORK');
 
   const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];
   assert.equal(name.type, 'span');
@@ -425,6 +448,429 @@ test('占位组件渲染小原办公主图标，并尊重宿主给的尺寸与�
   assert.equal(textOf(name), '小原办公');
   assert.deepEqual(name.children.map(textOf), ['小原', '办公']);
   assert.equal(name.children[1].props.className, 'heluo-brand-name-suffix');
+
+  const content = createElement('section', { id: 'scroll' }, 'ok');
+  const frame = seatRecord(facade, 'conversation.hero.frame').component;
+  const frameHero = frame({ hero: true, children: content });
+  assert.equal(frameHero.props.className, 'heluo-hero-frame');
+  assert.equal(findNodes(frameHero, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 1);
+  assert.equal(frameHero.children[2], content);
+
+  const frameChat = frame({ hero: false, children: content });
+  assert.equal(frameChat.type, frameHero.type, '切换首页与对话态时宿主子节点的父级保持稳定');
+  assert.equal(frameChat.props.className, 'heluo-hero-frame');
+  assert.equal(frameChat.props.onClick, undefined);
+  assert.deepEqual(frameChat.children, [null, null, content], '只移除装饰层，宿主子节点保持位置');
+
+  const iconSvg = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
+  const svgPathMatch = iconSvg.match(/<path d="([^"]+)"/u);
+  assert.ok(svgPathMatch, 'icon.svg 应包含苍螭主路径');
+  assert.equal(source.includes(svgPathMatch[1].replace(/\s+/gu, ' ').trim().slice(0, 60)), true, 'client.js 应沿用历史苍螭运动路径');
+});
+
+test('首页图标尺寸由宿主尺寸驱动', () => {
+  const { facade } = applyWithUpstream();
+  const mark = seatRecord(facade, 'conversation.hero.brand.mark').component;
+  for (const size of [34, 48]) {
+    const hero = render(mark({ size }))[0];
+    const [badge] = findNodes(hero, (node) => node.props?.className?.split(' ').includes('heluo-hero-mark'));
+    assert.equal(badge.props.style?.['--heluo-hero-mark-size'], `${size}px`);
+  }
+});
+
+test('首页装饰脉冲在五秒内结束', () => {
+  const document = makeDocument();
+  const { plugin } = loadBrandClient({ globals: { document } });
+  plugin.apply({});
+  const { textContent } = document.getElementById('heluo-forge-brand-style');
+  const pulses = [...textContent.matchAll(/animation:\s*heluo-ai-pulse (\d+(?:\.\d+)?)s ease-in-out ([^;\s]+)/gu)];
+  assert.ok(pulses.length > 0, '品牌样式应包含脉冲动效');
+  for (const [, seconds, iterations] of pulses) {
+    const total = Number(seconds) * Number(iterations);
+    assert.ok(total > 0 && total <= 5, '装饰脉冲总时长应在五秒以内');
+  }
+});
+
+function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reducedMotion = false } = {}) {
+  const rafQueue = new Map();
+  let nextRaf = 0;
+  let nowMs = 1000;
+  let onResize;
+  let onTheme;
+  let onMotionChange;
+  let themeAttributes = [];
+  let darkTheme = false;
+  let computedStyleCalls = 0;
+  const drawCalls = { clear: 0, fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set() };
+
+  function makeCtx(isMain) {
+    const compositeStack = [];
+    return {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      setTransform() {},
+      clearRect() {
+        if (isMain) drawCalls.clear += 1;
+      },
+      save() { compositeStack.push(this.globalCompositeOperation); },
+      restore() { this.globalCompositeOperation = compositeStack.pop(); },
+      translate() {},
+      rotate() {},
+      scale() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      arc() {},
+      ellipse(x, y, rx, ry) { drawCalls.orbit = { x, y, rx, ry }; },
+      setLineDash() {},
+      fill(path) {
+        drawCalls.fill += 1;
+        if (isMain && path && this.globalAlpha > 0) drawCalls.emblem += 1;
+      },
+      stroke() { drawCalls.stroke += 1; },
+      fillRect() { drawCalls.fillRect += 1; },
+      fillText() {
+        if (!isMain) drawCalls.codeColors.add(this.fillStyle);
+      },
+      measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
+      drawImage() {
+        drawCalls.drawImage += 1;
+        if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
+      },
+      createLinearGradient(_tailX, _tailY, headX, headY) {
+        if (isMain) drawCalls.head = [headX, headY];
+        return {
+          addColorStop(offset, color) {
+            if (isMain && offset === 0) drawCalls.pixelInk = color;
+          },
+        };
+      },
+    };
+  }
+
+  function makeCanvas(doc, isMain = false) {
+    const attrs = new Map();
+    const ctx = makeCtx(isMain);
+    return {
+      clientWidth: width,
+      clientHeight: height,
+      width: 0,
+      height: 0,
+      ownerDocument: doc,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      getContext: () => ctx,
+    };
+  }
+
+  const fakeDoc = Object.assign(new EventTarget(), {
+    hidden,
+    documentElement: {},
+    createElement: () => makeCanvas(fakeDoc),
+  });
+
+  let loaded = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(entry) { loaded = entry; } },
+      matchMedia: (query) => ({
+        get matches() { return query.includes('reduced-motion') ? reducedMotion : false; },
+        addEventListener(_type, callback) {
+          if (query.includes('reduced-motion')) onMotionChange = callback;
+        },
+        removeEventListener() {
+          if (query.includes('reduced-motion')) onMotionChange = undefined;
+        },
+      }),
+    },
+    getComputedStyle: () => {
+      computedStyleCalls += 1;
+      return {
+        getPropertyValue: (name) => name === '--heluo-cangchi-ink' ? (darkTheme ? '#38bdf8' : '#1d4ed8') : '',
+        fontFamily: 'monospace',
+      };
+    },
+    performance: { now: () => nowMs },
+    requestAnimationFrame(fn) {
+      const id = ++nextRaf;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame: (id) => rafQueue.delete(id),
+    ResizeObserver: class {
+      constructor(callback) { onResize = callback; }
+      observe() {}
+      disconnect() { onResize = undefined; }
+    },
+    MutationObserver: class {
+      constructor(callback) { onTheme = callback; }
+      observe(_target, { attributeFilter }) { themeAttributes = attributeFilter; }
+      disconnect() { themeAttributes = []; }
+    },
+    Path2D: class Path2D {},
+    Float64Array,
+    URL,
+    console,
+  };
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' });
+  const react = {
+    createElement,
+    useId: () => ':r0:',
+    useRef: (initial) => ({ current: initial }),
+    useCallback: (fn) => fn,
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+  };
+  const plugin = loaded.factory(() => react);
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+
+  const heroMark = seatRecord(facade, 'conversation.hero.brand.mark').component;
+  const replayButton = () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0];
+  const replayBeforeAttach = replayButton();
+  const element = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
+  const canvas = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
+  const canvasNode = makeCanvas(fakeDoc, true);
+  canvas.props.ref(canvasNode);
+
+  return {
+    plugin,
+    drawCalls,
+    replayBeforeAttach,
+    replayButton,
+    mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
+    styleReads: () => computedStyleCalls,
+    step(ms) {
+      nowMs += ms;
+      for (const [id, callback] of [...rafQueue]) {
+        if (rafQueue.delete(id)) callback(nowMs);
+      }
+    },
+    replay() {
+      element.props.onClick({
+        button: 0,
+        target: { closest: () => null },
+        currentTarget: { contains: () => false },
+      });
+    },
+    show(visible) {
+      fakeDoc.hidden = !visible;
+      fakeDoc.dispatchEvent(new Event('visibilitychange'));
+    },
+    resize(nextWidth, nextHeight) {
+      canvasNode.clientWidth = nextWidth;
+      canvasNode.clientHeight = nextHeight;
+      onResize([{ target: canvasNode, contentRect: { width: nextWidth, height: nextHeight } }]);
+    },
+    reduceMotion(enabled = true) {
+      reducedMotion = enabled;
+      onMotionChange?.();
+    },
+    setDarkTheme(enabled) {
+      darkTheme = enabled;
+      if (themeAttributes.includes('data-ds-dark-theme')) onTheme();
+    },
+    dispose() {
+      canvas.props.ref(null);
+    },
+  };
+}
+
+test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式、性能优化守卫及减动效抑制', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  const { plugin, drawCalls } = frame;
+
+  // 游进曲线严格单调且具备明显的蓄力-发力波动
+  let prevS = -1;
+  let minThrust = 1;
+  let maxThrust = 0;
+  for (let p = 0; p <= 1; p += 0.02) {
+    const { s, thrust } = plugin.__test__.swimProgression(p);
+    assert.ok(s >= prevS, '苍螭游进曲线必须严格单调前行');
+    prevS = s;
+    minThrust = Math.min(minThrust, thrust);
+    maxThrust = Math.max(maxThrust, thrust);
+  }
+  assert.ok(maxThrust - minThrust > 0.5, '苍螭应具备蓄力到发力前冲的速度变化');
+
+  // 48 节脊柱随时间产生自身蛇形摆动，且传入复用缓冲时零分配且坐标等价
+  const spA = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540);
+  const spB = plugin.__test__.buildDragonSpine(0.32, 450, 260, 320, 180, 540);
+  const pool = Array.from({ length: 48 }, () => ({ x: 0, y: 0, u: 0, r: 0, tx: 1, ty: 0, nx: 0, ny: 1 }));
+  const spPooled = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540, pool);
+  assert.equal(spA.spine.length, 48);
+  assert.notEqual(spA.spine[24].x, spB.spine[24].x);
+  assert.equal(spPooled.spine, pool, '复用缓冲模式应原地写入脊柱数组');
+  assert.deepEqual({ ...spPooled.spine[24] }, { ...spA.spine[24] }, '复用缓冲与纯函数结果应完全一致');
+
+  // 普通模式自动播放：绘制比特鳞甲与脊柱光脉，且不提前构建离屏代码纹理
+  assert.equal(frame.mode(), 'pixels');
+  assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
+  assert.equal(drawCalls.measureText, 0, 'pixels 模式不应提前构建离屏代码纹理');
+  const styleCallsAfterInit = frame.styleReads();
+  for (let step = 0; step < 5; step++) {
+    frame.step(30);
+  }
+  assert.equal(frame.styleReads(), styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
+
+  // 播放结束后点击重放：切换为 AI 代码矩阵模式，惰性构建且仅测量 11 条短语一次
+  frame.step(6000);
+  const drawImageBefore = drawCalls.drawImage;
+  frame.replay();
+  assert.equal(frame.mode(), 'code');
+  assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
+  assert.equal(drawCalls.measureText, 11, 'code 纹理惰性构建应缓存 11 条短语宽度而非逐次测量');
+
+  // 减少动态效果模式下不再触发绘制
+  frame.reduceMotion();
+  const fillsBefore = drawCalls.fill;
+  frame.replay();
+  assert.equal(drawCalls.fill, fillsBefore, 'prefers-reduced-motion: reduce 时不应启动动画绘制');
+});
+
+test('首页首次可见且画布尺寸有效时自播一次，减动效模式保持静止', (t) => {
+  const background = mountCangchiFrame({ hidden: true });
+  const zeroSize = mountCangchiFrame({ width: 0, height: 0 });
+  const reduced = mountCangchiFrame({ hidden: true, width: 0, height: 0, reducedMotion: true });
+  for (const frame of [background, zeroSize, reduced]) {
+    t.after(frame.dispose);
+    assert.equal(frame.mode(), null);
+  }
+
+  background.show(true);
+  assert.equal(background.mode(), 'pixels', '后台挂载后回到前台应开始自播');
+  zeroSize.resize(1200, 720);
+  zeroSize.step(30);
+  assert.equal(zeroSize.mode(), 'pixels', '画布获得有效尺寸时应开始自播');
+
+  for (const frame of [background, zeroSize]) {
+    frame.step(6000);
+    const fills = frame.drawCalls.fill;
+    frame.show(false);
+    frame.show(true);
+    frame.resize(1000, 640);
+    frame.step(30);
+    assert.equal(frame.mode(), 'pixels');
+    assert.equal(frame.drawCalls.fill, fills, '后续可见性和尺寸变化不应再次触发自播');
+  }
+
+  reduced.show(true);
+  reduced.resize(1200, 720);
+  reduced.step(30);
+  assert.equal(reduced.mode(), null);
+  assert.equal(reduced.drawCalls.fill, 0);
+});
+
+test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const mode of ['pixels', 'code']) {
+    assert.equal(frame.mode(), mode);
+    for (const [elapsed, phase] of [[500, '起势'], [4600, '收势']]) {
+      const before = frame.drawCalls.emblem;
+      frame.step(elapsed);
+      assert.ok(frame.drawCalls.emblem > before, `${mode} 模式${phase}应绘制龙印`);
+      assert.equal(frame.drawCalls.mainMask, 0, `${mode} 模式${phase}应保留主画布轮廓外的龙印`);
+    }
+    frame.step(600);
+    if (mode === 'pixels') frame.replay();
+  }
+});
+
+test('窄而高的画布为两种游动模式保留轨道边距', (t) => {
+  const frame = mountCangchiFrame({ width: 320, height: 600 });
+  t.after(frame.dispose);
+  for (const mode of ['pixels', 'code']) {
+    assert.equal(frame.mode(), mode);
+    frame.step(2000);
+    const { x, y, rx, ry } = frame.drawCalls.orbit;
+    assert.ok(x - rx >= 20 && x + rx <= 300, `${mode} 模式的轨道水平边距应至少为 20px`);
+    assert.ok(y - ry >= 20 && y + ry <= 580, `${mode} 模式的轨道垂直边距应至少为 20px`);
+    if (mode === 'pixels') frame.replay();
+  }
+});
+
+test('宿主切换深色主题标记后更新点阵色板和离屏代码纹理', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  assert.equal(frame.drawCalls.pixelInk, '#1d4ed8');
+
+  frame.setDarkTheme(true);
+  frame.step(500);
+  assert.equal(frame.drawCalls.pixelInk, '#38bdf8');
+
+  frame.replay();
+  assert.equal(frame.mode(), 'code');
+  assert.ok(frame.drawCalls.codeColors.has('#38bdf8'));
+  const measures = frame.drawCalls.measureText;
+  frame.drawCalls.codeColors.clear();
+
+  frame.setDarkTheme(false);
+  frame.step(500);
+  assert.ok(frame.drawCalls.codeColors.has('#1d4ed8'));
+  assert.ok(!frame.drawCalls.codeColors.has('#38bdf8'));
+  assert.equal(frame.drawCalls.measureText, measures + 11, '主题切换时只重新构建一次代码纹理');
+});
+
+test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  frame.step(1600);
+  const headBeforeCollapse = frame.drawCalls.head;
+  const clearsBeforeCollapse = frame.drawCalls.clear;
+
+  frame.resize(0, 720);
+  frame.setDarkTheme(true);
+  frame.step(200);
+  frame.show(false);
+  frame.show(true);
+  frame.step(6000);
+  assert.equal(frame.drawCalls.clear, clearsBeforeCollapse, '折叠期间不绘制画布');
+
+  frame.resize(1200, 720);
+  frame.step(30);
+  assert.deepEqual(frame.drawCalls.head, headBeforeCollapse, '折叠期间暂停播放进度');
+  assert.equal(frame.mode(), 'pixels');
+  frame.step(40);
+  assert.notDeepEqual(frame.drawCalls.head, headBeforeCollapse, '尺寸恢复后继续播放');
+});
+
+test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
+  const frame = mountCangchiFrame();
+  const reduced = mountCangchiFrame({ reducedMotion: true });
+  for (const mounted of [frame, reduced]) t.after(mounted.dispose);
+  assert.ok(!frame.replayBeforeAttach, '品牌标独立渲染时没有重放按钮');
+  assert.ok(!reduced.replayButton(), '减动效时徽章是静态图标');
+
+  const button = frame.replayButton();
+  assert.equal(button.props['aria-label'], '重放苍螭动效');
+  button.props.onClick();
+  assert.equal(frame.mode(), 'code', '徽章激活后切换模式重放');
+
+  frame.reduceMotion();
+  frame.step(40);
+  assert.equal(frame.replayButton(), undefined);
+  frame.reduceMotion(false);
+  frame.step(40);
+  assert.ok(frame.replayButton(), '关闭减动效后恢复重放按钮');
+
+  frame.resize(0, 720);
+  assert.equal(frame.replayButton(), undefined);
+  frame.resize(1200, 720);
+  frame.step(30);
+  assert.ok(frame.replayButton());
+  frame.dispose();
+  assert.equal(frame.replayButton(), undefined, '帧层卸载时撤销重放能力');
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {
@@ -441,8 +887,8 @@ test('声明稍后才到时某一席冲突：其余席位照常注册，页面�
 
   assert.deepEqual(
     facade.registered.map((record) => record.options.name),
-    ['sidebar.brand.mark', 'sidebar.brand.name'],
-    '首页席位的冲突不拦住侧栏两位',
+    ['sidebar.brand.mark', 'sidebar.brand.name', 'conversation.hero.frame'],
+    '首页品牌标冲突不拦住侧栏两位与首页帧层',
   );
   assert.equal(core.entriesOfSlot('conversation.hero.brand.mark')[0].component, OfficialWhale, '冲突的席位保留原占位');
   assert.equal(doc.title, '小原办公', '页面身份不受影响');
@@ -496,30 +942,45 @@ test('清单链接的读取失败只有 URL 解析一种可以被吞掉，其余
   assert.throws(() => plugin.__test__.applyBranding(doc, new Map()), /boom: link unreadable/u);
 });
 
-test('品牌位、浏览器图标与 Web 清单共用登记的 192px 小原办公 PNG', async () => {
+test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐字节一致', async () => {
   const { facade, plugin } = applyWithUpstream();
   const doc = makeDocument();
   plugin.__test__.applyBranding(doc, new Map());
 
   const sidebar = render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 }))[0];
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34 }))[0];
+  const heroImg = findNodes(hero, (n) => n.type === 'img')[0];
   const iconLinks = [...linksOf(doc.head, 'icon'), ...linksOf(doc.head, 'apple-touch-icon')];
   const webApp = manifestOf(plugin, doc);
   const [installIcon] = webApp.icons;
   assert.equal(installIcon.sizes, '192x192');
   assert.equal(installIcon.type, 'image/png');
   assert.equal(installIcon.purpose, 'any');
-  const urls = [sidebar.props.src, hero.props.src, ...iconLinks.map((link) => link.getAttribute('href')), installIcon.src];
-  assert.equal(new Set(urls).size, 1, '所有产品品牌入口复用同一份离线图标');
 
-  const encoded = /^data:image\/png;base64,(.+)$/u.exec(urls[0]);
-  assert.ok(encoded, '图标必须是 base64 PNG data URI');
-  const embedded = Buffer.from(encoded[1], 'base64');
-  const asset = await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'sizes', 'app-icon-192.png'));
-  assert.equal(embedded.equals(asset), true, '内联图标必须与品牌源文件逐字节一致');
-  assert.equal(embedded.subarray(12, 16).toString('ascii'), 'IHDR');
-  assert.equal(embedded.readUInt32BE(16), 192);
-  assert.equal(embedded.readUInt32BE(20), 192);
+  const decodePng = (uri) => {
+    const encoded = /^data:image\/png;base64,(.+)$/u.exec(uri);
+    assert.ok(encoded, '图标必须是 base64 PNG data URI');
+    const buf = Buffer.from(encoded[1], 'base64');
+    assert.equal(buf.subarray(12, 16).toString('ascii'), 'IHDR');
+    return buf;
+  };
+
+  const headUrls = [...iconLinks.map((link) => link.getAttribute('href')), installIcon.src];
+  assert.equal(new Set(headUrls).size, 1, '页面标签、Apple 主屏与 Web 清单共用 192px 主图标');
+  const productBuf = decodePng(headUrls[0]);
+  assert.equal(productBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'sizes', 'app-icon-192.png'))), true);
+  assert.equal(productBuf.readUInt32BE(16), 192);
+  assert.equal(productBuf.readUInt32BE(20), 192);
+
+  const sidebarBuf = decodePng(sidebar.props.src);
+  assert.equal(sidebarBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary', 'sidebar-mark.png'))), true);
+  assert.equal(sidebarBuf.readUInt32BE(16), 84);
+  assert.equal(sidebarBuf.readUInt32BE(20), 84);
+
+  const heroBuf = decodePng(heroImg.props.src);
+  assert.equal(heroBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary', 'hero-mark-ai.png'))), true);
+  assert.equal(heroBuf.readUInt32BE(16), 144);
+  assert.equal(heroBuf.readUInt32BE(20), 144);
 });
 
 // ── 页面身份 ──────────────────────────────────────────────────────────────────
@@ -711,7 +1172,7 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
   const ctx = createEffectContext(core);
   plugin.apply(ctx);
 
-  assert.equal(ctx.slots.registered.length, 3);
+  assert.equal(ctx.slots.registered.length, 4);
   assert.equal(doc.title, '小原办公');
   assert.equal(observed.length, 1, '只装一个观察器');
   assert.equal(observed[0].target, doc.head, '对话正文每帧都在变，品牌客户端不观察它');
@@ -765,6 +1226,7 @@ test('apply：品牌位与页面身份都挂在插件效果下，只观察 head�
     ['sidebar.brand.mark', OfficialWhale],
     ['sidebar.brand.name', OfficialWordmark],
     ['conversation.hero.brand.mark', OfficialWhale],
+    ['conversation.hero.frame', OfficialWhale],
   ]) {
     assert.deepEqual(core.entriesOfSlot(name).map((entry) => entry.component), [upstream], `${name}：卸载后交还给上游占位`);
   }
@@ -794,7 +1256,7 @@ test('只经插件卸载：尚未等到的声明在卸载后出现，也不再�
   const { plugin } = loadBrandClient();
   const ctx = createEffectContext(core);
   plugin.apply(ctx);
-  assert.deepEqual(ctx.slots.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark']);
+  assert.deepEqual(ctx.slots.injected, ['sidebar.brand.mark', 'conversation.hero.brand.mark', 'conversation.hero.frame']);
   for (const dispose of ctx.disposers.reverse()) dispose();
   ctx.slots.declare({ name: 'root', children: { ...UPSTREAM_SEATS } }, Null);
   assert.deepEqual(ctx.slots.registered, [], '卸载取消了等待，迟到的声明不会把品牌位占回去');

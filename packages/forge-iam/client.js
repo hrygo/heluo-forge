@@ -842,15 +842,6 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-primary);
         background: var(--dsw-alias-interactive-bg-hover);
       }
-      .fiam-office-tasks {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        gap: 6px;
-      }
-      .fiam-office-tasks button {
-        white-space: nowrap;
-      }
       .fiam-banner {
         position: fixed;
         top: 12px;
@@ -6606,55 +6597,6 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // Use the resident Session instead of opening or submitting a new one.
-    // The Host keeps the draft atomically if the employee starts editing before the click is handled.
-    function officeTaskBinding(ctx, sessionId) {
-      const sessions = ctx.get('sessions');
-      const conversation = ctx.get('conversation');
-      const binding = sessions?.binding(sessionId);
-      if (!binding || !conversation) return {};
-      const composerBlock = conversation.blocks.storeFor(sessionId);
-      return {
-        composerBlock,
-        prepareOfficeTask(prompt) {
-          if (sessions.binding(sessionId) !== binding || composerBlock.getSnapshot() !== undefined) return;
-          const outcome = conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'keep' });
-          if (outcome === 'applied') conversation.input.for(binding.ctx).focus();
-        },
-      };
-    }
-
-    const unavailableOfficeComposer = {
-      subscribe: () => () => {},
-      getSnapshot: () => true,
-    };
-
-    function OfficeTaskOptions(props) {
-      const {
-        sessionId, useSession, useWorkspaces, useInput, useAccess,
-        composerBlock = unavailableOfficeComposer, prepareOfficeTask,
-      } = props;
-      const [view, setView] = React.useState(null);
-      useSessionPoll(true, setView);
-      React.useEffect(() => { void sessionStream.revalidate(); }, []);
-      const sessionUi = presentSession(view);
-      const writeState = useCredentialWriteState();
-      const activation = useActivationNotice(view, sessionUi, writeState);
-      const blocked = React.useSyncExternalStore(composerBlock.subscribe, composerBlock.getSnapshot);
-      const sessionAvailable = useSession((session) => session?.subagent === null && !session.removed);
-      const inWorkspace = useWorkspaces((workspaces) => workspaces.items.some((workspace) => workspace.sessionIds.includes(sessionId)));
-      const input = useInput((snapshot) => snapshot);
-      const canPrompt = useAccess('session/prompt') === true;
-      if (!sessionUi.ready || activation || blocked !== undefined || !sessionAvailable || !inWorkspace || !canPrompt
-        || !prepareOfficeTask || input?.phase !== 'plain' || input.draft !== '' || input.attachmentIds.length > 0) return null;
-      return h('div', { className: 'fiam-office-tasks forge-iam-ui', role: 'group', 'aria-label': '办公任务示例' },
-        interactionStyle(),
-        ...FIRST_WIN_PROMPTS.map((item) => h('button', {
-          key: item.id, type: 'button', style: secondaryButton, onClick: () => prepareOfficeTask(item.text),
-        }, item.tag)),
-      );
-    }
-
     // §17 出口（inject / apply）
     return {
       inject: ['slots'],
@@ -6700,12 +6642,6 @@ window.__ModuleLoader__.load({
           name: 'shell.overlay',
           id: 'forge-iam-onboarding',
         }, Onboarding));
-        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
-          name: 'conversation.hero.options',
-          id: 'forge-iam-office-tasks',
-          order: -20,
-          inject: (sessionId) => officeTaskBinding(ctx, sessionId),
-        }, OfficeTaskOptions));
       },
     };
   },
