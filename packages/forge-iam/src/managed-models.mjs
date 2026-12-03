@@ -212,6 +212,10 @@ export const MESSAGES = Object.freeze({
   ENTERPRISE_GATEWAY_CLIENT_NOT_RECOGNIZED: '当前客户端的标识未被企业网关识别，请升级客户端或联系管理员核准。',
   ENTERPRISE_GATEWAY_BUDGET_EXHAUSTED: '所选模型的预算已用尽，请联系管理员或更换模型。',
   ENTERPRISE_GATEWAY_UNAVAILABLE: '暂时无法连接企业模型，请稍后重试。',
+  // The gateway answered and content was already delivered: calling that
+  // "cannot connect" tells the person their part of the answer is gone when it
+  // is still on screen, and sends them to the network instead of "retry".
+  ENTERPRISE_GATEWAY_STREAM_INTERRUPTED: '企业模型连接在回答过程中中断，已生成的内容已保留；请重试获取完整回答。',
   ENTERPRISE_GATEWAY_REQUEST_REJECTED: '网关拒绝了本次请求，请检查网关地址或所选模型是否支持当前参数。',
   ENTERPRISE_REQUEST_UNSUPPORTED: '这次请求的内容无法发送：所选模型可能不支持图片，或图片附件已不可用。之后的请求会自动省略图片，也可以更换支持图片的模型。',
   // Neither rejected nor provably unreachable: say so instead of guessing.
@@ -974,6 +978,15 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       && call.lease.signal.reason === accessDeadlineReached
       && version === clockExpiryVersion && capturedVersion === version - 1
       && (denial?.code === 'IAM_LOGIN_REQUIRED' || denial?.code === 'IAM_MODEL_CONTEXT_CHANGED');
+    // Both recovery paths report the attempt they are leaving and then pause
+    // before asking for the next one; only their admissibility evidence differs.
+    const redispatchPause = async (attempt, cause, mapped) => {
+      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
+      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
+      try { await delay(delayMs, undefined, { signal }); }
+      // A cancellation during the pause belongs to the call, not to the retry.
+      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
+    };
     const retryTransport = async (attempt, cause, mapped) => {
       if (emitted || retried || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE' || !modelPreconnectFault(attempt)) return false;
       const denial = refusal(request, attempt.version);
@@ -981,14 +994,38 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       retried = true;
       retryVersion = attempt.version;
       retryBinding = attempt.expectedBinding;
-      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
-      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
-      try { await delay(delayMs, undefined, { signal }); }
-      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
+      await redispatchPause(attempt, cause, mapped);
       // The next iteration rechecks cancellation, authorization and the route
       // before asking the SDK for fresh credentials.
       return true;
     };
+    // A response the gateway accepted and then cut before any content arrived
+    // left nothing to reconcile: the Host shows no partial answer, so one more
+    // dispatch is the only safe way to turn a gateway-side cut into an answer.
+    // Output already delivered is never replayed — that would duplicate it.
+    // Re-dispatch stays opt-in (`retryAcceptedStream`): acceptance, billing and
+    // idempotency on the gateway side are unproven, and zero output does not
+    // prove the first inference was never executed or charged.
+    const retryInterrupted = async (attempt, failure, mapped) => {
+      if (config.retryAcceptedStream !== true || retried || output || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return false;
+      const status = attempt?.status;
+      if (!Number.isInteger(status) || status < 200 || status >= 300) return false;
+      if (failure?.code !== 'TIMEOUT' && failure?.code !== 'TRANSPORT') return false;
+      const denial = refusal(request, attempt.version);
+      if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
+      retried = true;
+      // Capture the context the first POST was admitted under: a binding or
+      // account switch during the pause must fail, not re-target the call.
+      retryVersion = attempt.version;
+      retryBinding = attempt.expectedBinding;
+      await redispatchPause(attempt, failure, mapped);
+      return true;
+    };
+    // Evidence of a delivered answer changes what the failure means, not how it
+    // was classified: the response was accepted and part of it reached the
+    // person, so the call was interrupted rather than unreachable.
+    const interruptedCode = code => code === 'ENTERPRISE_GATEWAY_UNAVAILABLE' && emitted && output
+      ? 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED' : code;
     const key = refusalKey(request);
     let current = request.sessionId !== undefined && imagesRefused.has(key) && hasImages(request)
       ? withoutImages(request) : request;
@@ -1121,7 +1158,11 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           const send = () => dispatch({ ...current, signal });
           for await (const chunk of attempt ? trackModelAttempt(send, attempt) : send()) {
             if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
+            // Silence is measured from the last event that carried content: a
+            // terminal failure is the end of the silence, not another event.
+            if (attempt && chunk.type !== 'finish' && chunk.type !== 'usage') attempt.lastEventAt = Date.now();
             const failure = chunk.type === 'finish' && chunk.reason?.kind !== 'aborted' ? chunk.reason?.failure : undefined;
+            if (attempt && chunk.type === 'finish' && !failure) attempt.ended = true;
             const preconnectFault = modelPreconnectFault(attempt);
             if (chunk.type === 'usage' && attempt?.denied && !attempt.calls) continue;
             const localFailure = Boolean(failure && (attempt?.denied || diagnosed.has(chunk) || preconnectFault))
@@ -1162,10 +1203,12 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               // The model layer turns an HTTP error into a finish chunk, so the code
               // arrives here without ever passing through the thrown-error branch.
               const mapped = attempt?.denied ?? attempt?.authFailure ?? record(failureCode(failure, preconnectFault), attempt?.binding);
-              noteMapped(failure, mapped);
               if (await retryTransport(attempt, failure, mapped)) continue engine;
+              if (await retryInterrupted(attempt, failure, mapped)) continue engine;
+              const reported = interruptedCode(mapped);
+              noteMapped(failure, reported);
               if (downgradeImages(mapped)) continue engine;
-              yield failed(request, failure, mapped, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false)); return;
+              yield failed(request, failure, reported, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false)); return;
             }
             emitted = true;
             if (chunk.type !== 'usage' && chunk.type !== 'finish') output = true;
@@ -1182,6 +1225,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           const authorization = streamRefusal(Boolean(preconnectFault || (attempt?.denied && !attempt.calls)));
           code = authorization ?? attempt?.denied ?? attempt?.revocation ?? attempt?.authFailure ?? failureCode(cause, preconnectFault);
           if (!authorization && await retryTransport(attempt, cause, code)) continue engine;
+          if (!authorization && await retryInterrupted(attempt, cause, code)) continue engine;
+          if (!authorization) code = interruptedCode(code);
           if (!authorization && downgradeImages(code)) continue engine;
           // Retry only before the first chunk leaves: after emission a second
           // dispatch would deliver the same answer twice. The failure must be the

@@ -646,6 +646,20 @@ test('enterprise HTTP endpoints require an explicit insecure opt-in', () => {
   assert.doesNotMatch(built.patch, /allowInsecureClientAuthHttp/u);
 });
 
+test('re-dispatching an accepted stream stays an explicit maker opt-in', () => {
+  const entries = readBundleEntries(publicTarball(), { withContent: true });
+  const omitted = buildPrivateTarball({ entries, version: '0.2.0', config: buildConfig(parseEnvConfig(ENV.join('\n'))), baseSha256: 'a'.repeat(64) });
+  assert.doesNotMatch(omitted.patch, /retryAcceptedStream/u, 'the plugin default must stay authoritative when the maker omits it');
+  const config = buildConfig(parseEnvConfig([...ENV, 'HELUO_IAM_RETRY_ACCEPTED_STREAM=true'].join('\n')));
+  assert.equal(config.iam.retryAcceptedStream, true);
+  const { patch } = buildPrivateTarball({ entries, version: '0.2.0', config, baseSha256: 'a'.repeat(64) });
+  assert.match(patch, /^\s+retryAcceptedStream: true$/mu);
+  // A loose truthy spelling ships a config the plugin rejects at load time.
+  for (const value of ['yes', '1', '']) {
+    expectCode(() => buildConfig(parseEnvConfig([...ENV, `HELUO_IAM_RETRY_ACCEPTED_STREAM=${value}`].join('\n'))), 'CONFIG_INVALID');
+  }
+});
+
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {
   const env = [
     ...ENV.filter((line) => !line.startsWith('HELUO_IAM_ISSUER=')),

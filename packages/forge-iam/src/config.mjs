@@ -68,6 +68,7 @@ export const CONFIG_FIELDS = [
   'httpTimeoutMs',
   'logoutMode',
   'requireExclusive',
+  'retryAcceptedStream',
 ];
 
 const STRING_FIELDS = [
@@ -132,6 +133,10 @@ const DEFAULTS = {
   httpTimeoutMs: 10000,
   logoutMode: 'local',
   requireExclusive: true,
+  // Re-dispatch after a 2xx that produced no content is off until the gateway's
+  // acceptance, billing and idempotency semantics are proven; an operator turns
+  // it on per deployment after that evidence exists (issue #618 review).
+  retryAcceptedStream: false,
 };
 
 function issue(path, message) {
@@ -383,6 +388,14 @@ export function validateConfig(input) {
       issues.push(issue('requireExclusive', 'requireExclusive must be a boolean'));
     } else {
       value.requireExclusive = source.requireExclusive;
+    }
+  }
+
+  if (source.retryAcceptedStream !== undefined && source.retryAcceptedStream !== null) {
+    if (typeof source.retryAcceptedStream !== 'boolean') {
+      issues.push(issue('retryAcceptedStream', 'retryAcceptedStream must be a boolean'));
+    } else {
+      value.retryAcceptedStream = source.retryAcceptedStream;
     }
   }
 
