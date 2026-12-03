@@ -37,7 +37,8 @@ export const SUPPORTED_PLATFORMS = Object.freeze(['windows-x64', 'windows-arm64'
 export const IAM_VALIDATOR_MODULES = Object.freeze(['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']);
 export { NACOS_ENV_MAP, NACOS_RUNTIME_FILE } from './nacos-release.mjs';
 
-const COREMAIL_ROW = { id: 'heluo-coremail', name: '@heluo/forge-enterprise/coremail' };
+const COREMAIL_ROW = { id: 'heluo-coremail', name: '@heluo/forge-enterprise' };
+const COREMAIL_ENTRY = './src/coremail-entry.mjs';
 const COREMAIL_MODULE = './src/coremail.mjs';
 const COREMAIL_MODULE_FILES = {
   'coremail-trust.mjs': './coremail-trust.mjs',
@@ -786,7 +787,7 @@ export function assertNeutralPatch(input, { required = ['heluo-iam'] } = {}) {
   const ownerOfId = new Map();
   for (const [index, text] of texts.entries()) {
     const parsed = parsePatchBlocks(text);
-    const isCoremail = (row) => row.id === COREMAIL_ROW.id || row.name === COREMAIL_ROW.name;
+    const isCoremail = (row) => row.id === COREMAIL_ROW.id || row.name === `${COREMAIL_ROW.name}/coremail`;
     if (parsed.blocks.some((block) => isCoremail(block) || insertBlockRows(parsed, block)?.blocks.some(isCoremail))) {
       problems.push(`public bundle cannot declare the "${COREMAIL_ROW.id}" activation row`);
     }
@@ -920,7 +921,8 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const patchTexts = patchEntries.map((entry) => entry.content.toString('utf8'));
   const neutral = assertNeutralPatch(patchTexts, { required: requiredRowsForEntry(root.name) });
   if (neutral.length > 0) fail('PUBLIC_TARBALL_INVALID', `public tarball is not configuration-neutral: ${neutral.join('; ')}`);
-  if (root.exports?.['./coremail'] !== undefined || entries.some(({ path }) => Object.hasOwn(COREMAIL_MODULE_FILES, path))) {
+  if (root.exports?.['./coremail'] !== undefined
+      || entries.some(({ path }) => path === COREMAIL_ENTRY.slice(2) || Object.hasOwn(COREMAIL_MODULE_FILES, path))) {
     fail('PUBLIC_TARBALL_INVALID', 'public tarball already ships private Coremail modules');
   }
   if (coremailRelease && (!entries.some(({ path }) => path === 'src/managed-activation.mjs')
@@ -975,7 +977,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
   const patch = injectedPatches.get(iamOwner.path);
   const manifest = { ...root, version };
   if (coremailRelease) {
-    manifest.exports = { ...root.exports, './coremail': COREMAIL_MODULE, './client': './src/coremail-client.js' };
+    // DSH discovers the browser bundle from an active package-root Loader entry.
+    manifest.main = COREMAIL_ENTRY;
+    manifest.exports = { ...root.exports, '.': COREMAIL_ENTRY, './coremail': COREMAIL_MODULE, './client': './src/coremail-client.js' };
     if (Array.isArray(root.files)) manifest.files = [...root.files, 'coremail-trust.mjs'];
     manifest.dsh = { ...root.dsh, client: { platform: 'web', immediately: true,
       inject: ['modules', 'uiSession', 'slots', 'locale'], external: ['react'] } };
@@ -998,6 +1002,9 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     [PRIVATE_METADATA_FILE, Buffer.from(stableJson(metadata), 'utf8')],
   ]);
   if (coremailRelease) {
+    replaced.set(COREMAIL_ENTRY.slice(2), Buffer.from(
+      "export * from './index.mjs';\nexport { apply, inject } from './coremail.mjs';\n",
+    ));
     for (const [path, source] of Object.entries(COREMAIL_MODULE_FILES)) {
       replaced.set(path, readFileSync(new URL(source, import.meta.url)));
     }

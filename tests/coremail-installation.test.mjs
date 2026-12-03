@@ -1,18 +1,40 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { readCoremailInstallation } from '../scripts/lib/coremail-host/coremail-installation.mjs';
+import { readCoremailInstallation, verifyCoremailTree } from '../scripts/lib/coremail-host/coremail-installation.mjs';
 
 const target = {
   'darwin-arm64': 'macos-arm64', 'linux-arm64': 'linux-arm64', 'linux-x64': 'linux-x64',
   'win32-arm64': 'windows-arm64-employee-web', 'win32-x64': 'windows-x64',
 }[`${process.platform}-${process.arch}`];
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+test('verification cancels after stat before opening the file stream', async (t) => {
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-abort-'));
+  const root = realpathSync(scratch.path);
+  const file = join(root, 'asset');
+  writeFileSync(file, 'data');
+  const files = new Map([['asset', { sha256: sha256('data'), bytes: 4 }]]);
+  await using handle = await open(file, 'r');
+  const fileHandle = Object.getPrototypeOf(handle);
+  const stat = fileHandle.stat;
+  const controller = new AbortController();
+  t.mock.method(fileHandle, 'stat', async function () {
+    const info = await stat.call(this);
+    controller.abort();
+    return info;
+  });
+  const createStream = t.mock.method(fileHandle, 'createReadStream');
+
+  await assert.rejects(verifyCoremailTree({ files }, root, controller.signal), { name: 'AbortError' });
+  assert.equal(createStream.mock.callCount(), 0);
+});
 
 test('the bundled Host gives each selected Agent its own revocable mount', { timeout: 2_000 }, async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-holder-'));

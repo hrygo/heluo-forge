@@ -41,6 +41,7 @@ async function verifyFile(path, expected, signal) {
   try {
     const current = await handle.stat();
     if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size) invalid();
+    signal.throwIfAborted();
     const hash = createHash('sha256');
     for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
     if (hash.digest('hex') !== expected.sha256) invalid();

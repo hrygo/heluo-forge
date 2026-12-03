@@ -153,6 +153,12 @@ test('Coremail confirmation binds the approved inputs recorded in the written pr
   const delivered = buildDelivery({ ...input, confirm: preview.digest });
   const entries = readBundleEntries(readFileSync(delivered.privateTarball), { withContent: true });
   assert.deepEqual(preview.plan.coremail, coremail);
+  const { name, exports, dsh } = JSON.parse(entries.find(({ path }) => path === 'package.json').content);
+  const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString('utf8');
+  assert.match(patch, new RegExp(`- id: heluo-coremail\\n +name: '${name}'\\n`, 'u'));
+  assert.equal(dsh.client.platform, 'web');
+  const entry = entries.find(({ path }) => path === exports['.'].slice(2));
+  assert.match(entry.content.toString('utf8'), /export \{ apply, inject \} from '\.\/coremail\.mjs'/u);
   assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);
   assert.deepEqual(JSON.parse(readFileSync(join(dirname(delivered.privateTarball), 'private-release.json'))).coremail, coremail);
 
