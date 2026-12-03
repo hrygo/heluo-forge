@@ -20,14 +20,17 @@ function legacyEngineeringArchive(dir, tarball) {
   const patch = join(destination, 'package', 'cordis.patch.yml');
   const source = readFileSync(patch, 'utf8');
   const children = source.slice(source.indexOf('        - id:'));
-  const legacy = `- insert:\n${children.replace(/^ {4}/gmu, '')}`;
+  const basePatch = readFileSync(new URL('../../packages/forge-enterprise/cordis.patch.yml', import.meta.url), 'utf8');
+  const policy = /^ {4}- id: heluo-policy\n(?: {6}[^\n]+\n)+/mu.exec(basePatch)?.[0];
+  assert.ok(policy, 'legacy engineering carried its own copy of the shared policy row');
+  const legacy = `- insert:\n${policy}${children.replace(/^ {4}/gmu, '')}`;
   writeFileSync(patch, legacy);
   const output = join(dir, 'legacy-engineering.tgz');
   assert.equal(spawnSync('tar', ['-czf', output, '-C', destination, 'package']).status, 0);
   return output;
 }
 
-function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, startupOnly = false, legacyEngineering = false } = {}) {
+function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, startupOnly = false, legacyOrder } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-managed-plugins-host-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const expectEngineeringBlocked = base !== 'enabled' || disabledIam;
@@ -56,21 +59,26 @@ function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, sta
       name: ./probe.mjs
 `);
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    HOME: join(dir, 'home'),
+    USERPROFILE: join(dir, 'home'),
     DSH_HOME: join(dir, 'home'),
     DSH_TELEMETRY_MODE: 'DISABLED',
-    npm_config_userconfig: join(dir, 'npmrc'),
-    npm_config_cache: join(dir, 'cache'),
-    npm_config_store_dir: join(dir, 'store'),
-    npm_config_registry: 'http://127.0.0.1:9',
-    FORGE_MANAGED_TEST_TARBALL: legacyEngineering ? legacyEngineeringArchive(dir, tarball) : tarball,
+    HELUO_FORGE_STORE_DIRECTORY: join(dir, 'credentials'),
+    XDG_CONFIG_HOME: join(dir, 'config'),
+    XDG_CACHE_HOME: join(dir, 'cache'),
+    XDG_DATA_HOME: join(dir, 'data'),
+    pnpm_config_userconfig: join(dir, 'npmrc'),
+    pnpm_config_store_dir: join(dir, 'store'),
+    pnpm_config_registry: 'http://127.0.0.1:9',
+    FORGE_MANAGED_TEST_TARBALL: legacyOrder ? legacyEngineeringArchive(dir, tarball) : tarball,
+    FORGE_MANAGED_LEGACY_SELECTED: legacyOrder ? '1' : '0',
     FORGE_MANAGED_TEST_RESULT: resultPath,
     FORGE_MANAGED_ENGINEERING_BLOCKED: expectEngineeringBlocked ? '1' : '0',
     FORGE_MANAGED_STARTUP_ONLY: startupOnly ? '1' : '0',
     FORGE_MANAGED_PERSONAL_BUNDLE: packageDir,
   };
-  delete env.DSH_PROFILE;
-  delete env.DSH_PROFILE_DIR;
   const run = (...args) => {
     const result = spawnSync(dsh, args, { env, timeout: 35_000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     assert.ifError(result.error);
@@ -81,10 +89,22 @@ function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, sta
   assert.equal(run('--profile', profile, ...initialize, '--dump-config').status, 0);
   const profileDir = join(env.DSH_HOME, 'profiles', profile);
   const iamOverride = disabledIam ? '- id: heluo-iam\n  disabled: true\n' : '';
-  writeFileSync(join(profileDir, 'cordis.patch.yml'), `${iamOverride}- insert:
+  const policyOverride = base === 'enabled' ? `- id: heluo-policy
+  name: '@heluo/forge-policy'
+  config:
+    audit:
+      sink: file
+      keepDays: 17
+` : '';
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), `${iamOverride}${policyOverride}- insert:
     - id: heluo-test-personal
       name: ${JSON.stringify(pathToFileURL(personalPath).href)}
 `);
+  const selectEngineering = () => {
+    const result = run('plugin', '--profile', profile, 'add', env.FORGE_MANAGED_TEST_TARBALL);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  if (legacyOrder === 'engineering-first') selectEngineering();
   if (base !== 'absent') {
     const enterprise = buildBundle({ destination: join(dir, 'enterprise') });
     assert.equal(run('plugin', '--profile', profile, 'add', enterprise.tarball).status, 0);
@@ -95,9 +115,15 @@ function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, sta
       writeFileSync(manifestPath, JSON.stringify(manifest));
     }
   }
+  if (legacyOrder === 'enterprise-first') selectEngineering();
   if (expectEngineeringBlocked) {
-    assert.equal(run('plugin', '--profile', profile, 'add', env.FORGE_MANAGED_TEST_TARBALL).status, 0);
+    selectEngineering();
   } else {
+    const { status, stdout } = run('--profile', profile, '--dump-config');
+    assert.equal(status, 0);
+    const policy = stdout.split(/\r?\n(?=- id: |# == )/u).findLast(row => /^- id: heluo-policy\r?\n/u.test(row));
+    assert.match(policy ?? '', /^ {4,}sink: file$/mu, 'the saved name-guarded audit sink survives upgrades');
+    assert.match(policy ?? '', /^ {4,}keepDays: 17$/mu);
     env.FORGE_MANAGED_REPLACEMENT = buildBundle({ destination: join(dir, 'other-release'), version: '0.1.1' }).tarball;
     const localHook = join(realpathSync(profileDir), '.pnpmfile.cjs');
     env.pnpm_config_global_pnpmfile = startupOnly ? localHook : join(dir, 'global-hook.cjs');
@@ -132,8 +158,12 @@ test('the native manager rejects replacement in a profile without HMR', hostOpti
   runHost(t, { startupOnly: true });
 });
 
-test('a legacy engineering bundle remains available for first activation and becomes protected', hostOptions, (t) => {
-  runHost(t, { legacyEngineering: true });
+test('legacy engineering selected before the base shares the saved policy', hostOptions, (t) => {
+  runHost(t, { legacyOrder: 'engineering-first' });
+});
+
+test('legacy engineering selected after the base shares the saved policy', hostOptions, (t) => {
+  runHost(t, { desktop: false, legacyOrder: 'enterprise-first' });
 });
 
 test('the web profile enables engineering and protects it when the base is active', hostOptions, (t) => {

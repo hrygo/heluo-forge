@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.11.1 |
+| 版本 | V3.11.2 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -255,7 +255,7 @@ flowchart TB
 |---|---|---|---|
 | `@heluo/forge-enterprise` | umbrella bundle | 组合通用底座（`forge-credentials-keychain`、`forge-policy`、`forge-iam`、`forge-brand`）并禁用官方账号/模型行 | `cordis.patch.yml` |
 | `@heluo/forge-skills-manager` | Host + Client 插件 | 本地技能管理与 Nacos 只读发现、下载 | 宿主技能、会话与连接服务；自有 `cordis.patch.yml` |
-| `@heluo/forge-engineering` | umbrella bundle | 独立组合研发能力（`heluo-policy` 共享目录、`heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops`、`forge-gitee`） | `cordis.patch.yml` |
+| `@heluo/forge-engineering` | umbrella bundle | 可选研发组合包。依赖同一 profile 的企业底座、IAM 与策略，装配工作台、Issue 交付 Skill、DevOps 和 Gitee | `cordis.patch.yml` |
 | `@heluo/forge-iam` | Host + Client 插件 | 企业 IAM 独占登录、刷新、登录态与网关凭据录入、账户 UI；官方行由组合包禁用；MCP token broker 仅按后续获批集成需要评估 | `credentials`、`webServer`、`settings`、`llm-pi-ai`（消费方）、`agentDefaultModel`；`authorization` 仅作后续通用凭据 UI 适配 |
 | `@heluo/forge-gateway` | 配置 bundle | 企业模型路由、白名单、重试策略 | `llm-pi-ai` |
 | `@heluo/forge-policy` | Host 插件 | 工具门禁、路径规则、`$DSH_HOME` 硬拒绝、客户数据外发确认、决策审计 | `tools/pre-execute`、`tools.guard`、`otel` |
@@ -560,7 +560,7 @@ ADR-11 的来源方向及 ADR-12 的自包含三目标首版策略已由用户�
 heluo-forge/
 ├─ packages/
 │  ├─ forge-enterprise/   # 通用底座组合包：企业账号、AI 网关、模型管理、钥匙串与共享策略
-│  ├─ forge-engineering/  # 研发套件组合包：研发工具工作台容器、DevOps、Gitee、交付规范与共享策略
+│  ├─ forge-engineering/  # 依赖企业底座的可选研发套件：研发工作台、DevOps、Gitee 与交付规范
 │  ├─ forge-iam/           # host + client (企业登录、AI 网关凭据与模型管理)
 │  ├─ forge-gateway/      # bundle only
 │  ├─ forge-policy/        # host plugin (含门禁、$DSH_HOME 保护、SDD 路径规则与审计)

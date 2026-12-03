@@ -34,6 +34,9 @@ async function verify(ctx) {
     await assertEngineeringMounted(ctx, false);
     return;
   }
+  const policy = [...ctx.loader.entries()].find(entry => entry.options.id === 'heluo-policy');
+  assert.equal(policy?.options.config.audit.sink, 'file');
+  assert.equal(policy.options.config.audit.keepDays, 17);
   await assertReplacementRefused(ctx, initial);
   const personalInstall = await initial.installBundle(process.env.FORGE_MANAGED_PERSONAL_BUNDLE, { enabled: false });
   assert.equal(personalInstall.error, undefined, JSON.stringify(personalInstall.error));
@@ -48,18 +51,20 @@ async function verify(ctx) {
     assert.equal(ctx.get('hmr'), undefined);
     return;
   }
-  const installation = await initial.installBundle(process.env.FORGE_MANAGED_TEST_TARBALL, { enabled: false });
-  assert.equal(installation.error, undefined);
-  const bundles = await ctx.get('pluginManager').listBundles();
+  if (process.env.FORGE_MANAGED_LEGACY_SELECTED !== '1') {
+    const installation = await initial.installBundle(process.env.FORGE_MANAGED_TEST_TARBALL, { enabled: false });
+    assert.equal(installation.error, undefined);
+    const installed = (await ctx.get('pluginManager').listBundles()).find(row => row.name === bundleName);
+    assert.equal(installed?.installed, true);
+    assert.equal(installed.enabled, false);
+    assert.equal(installed.readOnlyReason, undefined, 'the native UI must offer first activation');
+    assert.equal((await ctx.get('pluginManager').setBundleEnabled(bundleName, true)).error, undefined);
+  }
+  const manager = ctx.get('pluginManager');
+  const bundles = await manager.listBundles();
   const base = bundles.find(row => row.name === baseName);
   assert.equal(base?.readOnlyReason, 'management-required', 'explicit manager enablement must retain base protection');
-  const installed = bundles.find(row => row.name === bundleName);
-  assert.equal(installed?.installed, true);
-  assert.equal(installed.enabled, false);
-  assert.equal(installed.readOnlyReason, undefined, 'the native UI must offer first activation');
-  assert.equal((await ctx.get('pluginManager').setBundleEnabled(bundleName, true)).error, undefined);
-  const manager = ctx.get('pluginManager');
-  const bundle = (await manager.listBundles()).find(row => row.name === bundleName);
+  const bundle = bundles.find(row => row.name === bundleName);
   assert.equal(bundle?.enabled, true);
   assert.equal(bundle.readOnlyReason, 'management-required');
   await assertEngineeringMounted(ctx, true);

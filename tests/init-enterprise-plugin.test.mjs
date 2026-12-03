@@ -1069,7 +1069,7 @@ test('the installer enforces the base prerequisite in the selected engineering p
 - id: heluo-enterprise-plugin-protection
   name: '@heluo/forge-enterprise/managed-plugins'
 - id: heluo-policy
-  name: '@heluo/forge-enterprise/policy'
+  name: '@heluo/forge-policy'
 - id: heluo-iam
   name: '@heluo/forge-iam'
 `;
@@ -1109,10 +1109,16 @@ test('the installer enforces the base prerequisite in the selected engineering p
     const { outcome } = await initialize(t, { selected: false });
     assert.equal(outcome.result.status, 'already-installed');
   });
+  await t.test('accepts an enabled legacy suite that also declares the shared policy', async (t) => {
+    const stdout = `${dump}# == ${suite}\n- id: heluo-policy\n  name: '@heluo/forge-policy'\n`;
+    const { outcome, before, after } = await initialize(t, { stdout });
+    assert.equal(outcome.result.status, 'already-installed');
+    assert.equal(after, before);
+  });
   for (const blocked of [
     { baseSelected: false },
     { stdout: dump.replace("  name: '@heluo/forge-iam'\n", "  name: '@heluo/forge-iam'\n  disabled: true\n") },
-    { stdout: dump.replace("- id: heluo-policy\n  name: '@heluo/forge-enterprise/policy'\n", '') },
+    { stdout: dump.replace("- id: heluo-policy\n  name: '@heluo/forge-policy'\n", '') },
   ]) {
     await t.test('rejects a missing selection or unavailable base row without rewriting the profile', async (t) => {
       const { outcome, before, after } = await initialize(t, blocked);

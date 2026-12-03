@@ -289,8 +289,9 @@ export function createCliRunner({
 
   /**
    * @param {{bin: string, args?: string[], purpose?: string}} invocation
+   * @param {Function} [beforeSpawn] Optional synchronous admission recheck after resolving credentials.
    */
-  async function run(invocation) {
+  async function run(invocation, beforeSpawn) {
     const { bin, args } = normalizeInvocation(invocation);
     const childEnv = { ...pickAllowlistedEnv(processEnv), ...staticOverrides };
 
@@ -338,6 +339,7 @@ export function createCliRunner({
       windowsHide: true,
     };
 
+    beforeSpawn?.();
     const startedAt = Date.now();
     const outcome = await invoke(execFile, bin, args, options);
     const durationMs = Date.now() - startedAt;

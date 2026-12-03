@@ -53,6 +53,45 @@ function fakeCli() {
 
 const now = () => '2026-10-28T12:00:00.000Z';
 
+test('流程读端口拒绝无 IAM 的清单，解析凭据时退出也不启动 DOP', async () => {
+  let iam;
+  let broker;
+  let calls = 0;
+  const flow = createDevopsFlow({
+    ctx: { get: key => key === 'iam' ? iam : key === 'forgeIamCredentialBroker' ? broker : undefined },
+    config: CONFIG,
+    execFile(_bin, _args, _options, callback) {
+      calls += 1;
+      callback(null, '[]', '');
+    },
+  });
+  const query = { action: 'change.list', target: '@me' };
+  await assert.rejects(flow.reader.read(query), { code: 'IAM_SESSION_REQUIRED' });
+  assert.equal(calls, 0);
+
+  iam = {
+    getSession: () => ({
+      status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
+    }),
+    getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }),
+  };
+  assert.equal((await flow.reader.read(query)).status, 'succeeded');
+  assert.equal(calls, 1);
+
+  const readingCredentials = Promise.withResolvers();
+  const credentials = Promise.withResolvers();
+  broker = { resolveChildEnv() {
+    readingCredentials.resolve();
+    return credentials.promise;
+  } };
+  const pending = flow.reader.read(query);
+  await readingCredentials.promise;
+  iam = undefined;
+  credentials.resolve({ state: 'HOSTED_ACTIVE', env: {} });
+  await assert.rejects(pending, { code: 'IAM_SESSION_REQUIRED' });
+  assert.equal(calls, 1);
+});
+
 test('配置齐全时 startFromChange 产出卡：只取 dop 一条事实，承建仓库段是外部指引', async () => {
   const { calls, execFile } = fakeCli();
   const flow = createDevopsFlow({ config: CONFIG, execFile, now });

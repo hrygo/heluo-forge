@@ -15,10 +15,10 @@ import { READ_ROUTES, projectFacts } from '../src/read.mjs';
 import { withoutDiscoveredCli } from './support/env-isolation.mjs';
 
 /** 最小宿主替身：只提供本包用到的 get/provide/effect。 */
-function host({ policy = { value: admitAllPolicy() }, reader } = {}) {
+function host({ policy = { value: admitAllPolicy() }, reader, iam } = {}) {
   const provided = new Map();
   const ctx = {
-    get: (key) => (key === 'policy' ? policy.value : key === READER_KEY ? reader : undefined),
+    get: (key) => (key === 'policy' ? policy.value : key === READER_KEY ? reader : key === 'iam' ? iam : undefined),
     provide: (key, value) => {
       provided.set(key, value);
       return () => provided.delete(key);
@@ -169,7 +169,10 @@ test('只读 runner 两个动作、两条路由：change.read 走 readChange，c
       };
     },
   };
-  const { service } = mount({ reader });
+  const iam = { getSession: () => ({
+    status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
+  }), getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }) };
+  const { service } = mount({ reader, iam });
   const listed = await service.read({ action: 'change.list', target: '@me', status: 'open' });
   assert.deepEqual(seen, [{ action: 'change.list', target: '@me', status: 'open' }]);
   assert.equal(listed.status, 'succeeded');

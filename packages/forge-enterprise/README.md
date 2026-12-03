@@ -15,7 +15,7 @@
   1. 禁用 7 条官方旁路：`deepseek-account`、`ui-settings-account`、`llm-deepseek-account`、`llm-deepseek`、`llm-pi-ai`、`ui-settings-models`、`credentials`。
   2. 停用上游官方品牌占位 `ui-brand-official`（`@deepseek-ai/dsh-client-ui-brand-official`，带 `name` 守卫）：应用内品牌由 `@heluo/forge-brand` 经正式插槽提供，显示「小原办公」与助手小原图标。这一行不是账号、模型或凭据旁路，不参与回灌判定。
   3. 按 id 覆盖内置运行时的两行 `workspace-dependencies` 与 `skill-office`：带 `name` 守卫，只在桌面壳设置 `DSH_PRIMARY_RUNTIME` 时生效；没有该变量时工具行保持停用、Office 技能指向用户自己的 Python，终端 CLI 不受影响。
-  4. 挂载凭据、策略、IAM 与品牌成员。`heluo-policy` 通过 `@heluo/forge-enterprise/policy` 启用共享策略、6 条受控写动作和内存审计。`heluo-iam` 提供「企业账号」与「企业模型」设置入口，`heluo-brand` 提供「小原办公」页面品牌。
+  4. 挂载凭据、策略、IAM 与品牌成员。`heluo-policy` 通过 `@heluo/forge-policy` 启用共享策略、6 条受控写动作和默认内存审计。`heluo-iam` 提供「企业账号」与「企业模型」设置入口，`heluo-brand` 提供「小原办公」页面品牌。
   5. 由 `heluo-compaction-defaults` 为 DSH 基础压缩器设置 `32,000` token 余量和 `12,000` token 摘要输出上限，覆盖根压缩器及会话 Agent 预设。显式压缩设置与按模型覆盖优先。
   6. `heluo-enterprise-plugin-protection` 登记受管成员。原生插件管理器拒绝停用或替换企业底座，个人插件继续由用户管理。企业包版本由运维通过 CLI 或员工安装器维护。 [保护边界](../../docs/design/plugins/forge-enterprise.md#5-接口与配置)
 - [src/reflow.mjs](src/reflow.mjs) 提供官方行回灌检测器 `detectOfficialRowReflow()`，在 DSH 宿主升级后核对 `dsh --dump-config` 中官方 7 行是否仍维持 `disabled: true`。

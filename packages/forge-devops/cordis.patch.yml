@@ -25,8 +25,8 @@
 #
 # 策略目录（catalog）只登记 **6 条写动作**：四条研发/评审写 + `gitee.git.push` + `gitee.review.record`。
 # 只读动作不登记：未登记的动作按 out-of-scope 出闸放行、不审计，devops 的读面因此不再依赖目录。
-#   - 这一份 6 条目录**逐字**写在本包与 `@heluo/forge-gitee`、`@heluo/forge-enterprise`、
-#     `@heluo/forge-engineering` 的补丁层里，行都叫 `id: heluo-policy`，都不另立服务域：loader 按 id
+#   - 这一份 6 条目录**逐字**写在本包与 `@heluo/forge-gitee`、`@heluo/forge-enterprise`
+#     的补丁层里。研发套件使用底座的策略服务。策略行都叫 `id: heluo-policy`，loader 按 id
 #     覆盖 config，同装后只剩一个 `policy` 实例、一份目录；任一插件单独装也能自洽。几处文本必须完全
 #     一致，否则幸存目录取决于装配顺序（`tests/plugin-patch-layers.test.mjs` 静态守这份一致，
 #     `coexistence.test.mjs` 再验装配后果）。

@@ -1452,7 +1452,7 @@ const BUILTIN_MANAGED_PLUGIN_IDS = new Set([
 ]);
 const ENGINEERING_BASE_ROWS = [
   ['heluo-enterprise-plugin-protection', '@heluo/forge-enterprise/managed-plugins'],
-  ['heluo-policy', '@heluo/forge-enterprise/policy'],
+  ['heluo-policy', '@heluo/forge-policy'],
   ['heluo-iam', '@heluo/forge-iam'],
 ];
 

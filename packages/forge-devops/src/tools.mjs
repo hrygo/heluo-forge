@@ -75,6 +75,7 @@ const TARGET_HINT = Object.freeze({
 
 const NEXT_ACTION = Object.freeze({
   NO_READER: 'configure-reader',
+  IAM_SESSION_REQUIRED: 'sign-in',
   POLICY_REQUIRED: 'report-to-admin',
   POLICY_ACTION_UNREGISTERED: 'report-to-admin',
   POLICY_DENIED: 'report-to-admin',
@@ -162,8 +163,8 @@ function queryTool(service) {
     name: QUERY_TOOL,
     description:
       'Read-only DevOps query with two actions: change.read (one system change: the raw platform ' +
-      'record plus its normalized projection) and change.list (the current user change list; target ' +
-      'is @me only, optional status filter). Returns the platform envelope with its source revision; ' +
+      'record plus its normalized projection) and change.list (the DOP account change list; requires an active Forge IAM ' +
+      'session, target @me, and an optional status filter). Returns the platform envelope with its source revision; ' +
       'an exit code or free text alone is reported as unknown instead of success. Never writes to ' +
       'the platform.',
     parameters: {

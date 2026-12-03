@@ -35,6 +35,7 @@ import { writeArtifact } from './artifacts.mjs';
 import { CONTEXT_REASONS, cardReadyFor, displayableChange, normalizeChangeRecord } from './change-context.mjs';
 import { commandFaceStatus, registerEntry } from './entry.mjs';
 import { createDevopsFlow, requestedTargetOf } from './flow.mjs';
+import { withEmployeeSession } from './employee-session.mjs';
 import { createPolicyGuard } from './policy-guard.mjs';
 import { CLI_FIELDS, CLI_ORIGINS, CLI_PAGE_HINT, CLI_REASONS, deriveSourceType } from './cli-config.mjs';
 import { DEFAULT_ENTRY_ID, createCliAccess } from './cli-access.mjs';
@@ -670,12 +671,15 @@ export function apply(ctx, rawConfig = {}) {
           callId: `devops-read-${(callSeq += 1)}`,
           signal: undefined,
         },
-        async () =>
-          normalizeReadResult({
-            action,
-            target: requestedTarget,
-            result: await reader.read({ action, target: requestedTarget, status }),
-          }),
+        async () => {
+          const selectedReader = reader;
+          const read = () => selectedReader.read({ action, target: requestedTarget, status });
+          // The owned reader checks at the CLI dispatch boundary. Injected
+          // readers also need admission when called through the Forge service.
+          const requireSession = action === 'change.list' && !(ownedFlow && selectedReader === flow?.reader);
+          const result = await (requireSession ? withEmployeeSession(ctx, read) : read());
+          return normalizeReadResult({ action, target: requestedTarget, result });
+        },
       );
       if (admitted !== null && typeof admitted === 'object' && admitted.kind === 'error') {
         throw new DevopsReadError(

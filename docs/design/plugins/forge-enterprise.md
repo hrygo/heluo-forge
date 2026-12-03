@@ -101,7 +101,7 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 
 策略是硬依赖：没有 `policyRequired` 一类开关，也不存在"关闭策略后仅允许只读"的档位。策略未挂载或不可用时，依赖它的动作入口保持关闭且无可调用残留。
 
-底座按 profile 中已选中的企业组合包装配结果登记受管成员，覆盖主补丁和追加补丁层。实际登记使用宿主管理器引用的 `PROTECTED_PLUGINS`，在管理器启动和原生管理操作完成时同步。底座向当前 profile 提供 `forgeEnterpriseBase`、`iam` 与单一 `policy` 服务，供可选研发套件装配。研发套件首次启用后，其成员受应用内管理保护；DevOps 与 Gitee 通过原生配置编辑器保存配置。
+底座按 profile 中已选中的企业组合包装配结果登记受管成员，覆盖主补丁和追加补丁层。实际登记使用宿主管理器引用的 `PROTECTED_PLUGINS`，在管理器启动和原生管理操作完成时同步。底座向当前 profile 提供 `forgeEnterpriseBase`、`iam` 与单一 `policy` 服务，供可选研发套件装配。研发套件首次启用后，其成员受应用内管理保护；DevOps 与 Gitee 通过原生配置编辑器保存配置。`heluo-policy` 保留 `@heluo/forge-policy` 作为持久配置标识，已有带模块名的审计覆盖继续生效。原生管理器按同一模块名登记保护，声明共享受管模块的独立组合包也会受此保护。
 
 原生插件页面和 `plugin_manager` 工具共用宿主管理服务。应用内安装通过 pnpm 解析钩子比较已启用企业包的锁文件与制品解析记录，拒绝替换或降级。运维在应用退出后通过官方 CLI 或员工安装器管理版本和回退。员工安装器报告已停用的内置条目。若 profile 已选择研发套件，安装器校验当前 profile 的底座记录，并要求管理保护、策略和 IAM 条目在装配配置中有效。受管组合包的 `engines.dsh` 与仓库 `.dsh-version` 精确对齐。
 
@@ -114,7 +114,7 @@ insert:
   - id: heluo-credentials-keychain
     name: '@heluo/forge-credentials-keychain'   # 已实现，§5.1.2 已挂
   - id: heluo-policy
-    name: '@heluo/forge-enterprise/policy'       # 已实现，§5.1.2 已挂
+    name: '@heluo/forge-policy'                 # 策略模块的稳定配置标识
   - id: heluo-iam
     name: '@heluo/forge-iam'                     # 已实现，§5.1.2 已挂
   - id: heluo-brand

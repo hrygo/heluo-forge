@@ -2,8 +2,7 @@
 #
 # 本包是面向全体企业成员的「企业账号与模型」通用底座：只负责官方账号/模型/明文凭据七行停用（O3）、
 # 系统钥匙串加密凭据存储、共享策略目录、企业 IAM（含 AI 网关与模型目录管理）与压缩预算。
-# 研发工作台、DevOps（DOP）、Gitee 与交付规范等研发扩展能力已拆分为独立预装包
-# `@heluo/forge-engineering`（CORP-DSH-DESIGN-019），互不强耦合。
+# 可选研发套件 `@heluo/forge-engineering`（CORP-DSH-DESIGN-019）在同一 profile 使用底座的 IAM 和策略服务。
 #
 # 命中不到的 id 会警告 `patch: entry "<id>" not found` 后跳过；`disabled: true` 由覆写层
 # 给命中行加上，行本身仍出现在 dump 里（核验见 docs/design/plugins/forge-enterprise.md §5.1）。
@@ -99,7 +98,7 @@
     - id: heluo-credentials-keychain
       name: '@heluo/forge-credentials-keychain'
     - id: heluo-policy
-      name: '@heluo/forge-enterprise/policy'
+      name: '@heluo/forge-policy'
       config:
         catalog:
           - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }

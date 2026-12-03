@@ -117,7 +117,6 @@ function catalogLines(text) {
 }
 
 const POLICY_NAME = '@heluo/forge-policy';
-const POLICY_NAMES = new Set([POLICY_NAME, '@heluo/forge-enterprise/policy']);
 const SHARED_POLICY_ID = 'heluo-policy';
 /**
  * 并集目录只有六条受控写动作：只读动作不登记（TECH-CHANGE §3.1）。
@@ -142,7 +141,7 @@ const READ_ACTIONS = [
 ];
 const layersByName = () => new Map(bundles().map((bundle) => [bundle.name, rowsOf(bundle.text)]));
 const textsByName = () => new Map(bundles().map((bundle) => [bundle.name, bundle.text]));
-const isPolicyRow = (row) => POLICY_NAMES.has(row.name);
+const isPolicyRow = (row) => row.name === POLICY_NAME;
 const policyRowOf = (rows) => rows.find(isPolicyRow);
 const pluginRowsOf = (rows) => rows.filter(row => !isPolicyRow(row));
 

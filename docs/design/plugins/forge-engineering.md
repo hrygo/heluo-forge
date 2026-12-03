@@ -47,9 +47,11 @@ DevOps 与 Gitee 的 Token 配置及状态提示位于各自的设置面板。�
 
 ### 2.1 profile 底座前置校验
 
+前置检查随当前研发制品交付。使用早期独立研发制品的 profile 需要由运维更新研发套件，才能应用本节的装配规则。
+
 - 安装器检查目标 profile 已保存的研发套件启用选择。已选择套件时，安装器核对当前 profile 的底座启用记录及管理保护、策略、IAM 三个必要条目。
 - profile 的 `heluo-engineering` 组取得底座提供的 `forgeEnterpriseBase`、`iam` 和 `policy` 后，才创建四个研发条目与浏览器端入口。Web 与桌面使用相同装配规则。原生管理器可保留用户的启用选择，前置缺失时该选择不生效。
-- 底座独占 `heluo-policy` 装配行，提供六项受控写动作及审计配置。审计默认使用内存缓冲，仅适用于本地与试点验证。受控动作在策略目录或必要审计不可用时拒绝执行。配置见[企业底座接口与配置](forge-enterprise.md#5-接口与配置)。
+- 套件使用底座的 `heluo-policy`，共享六项受控写动作及审计配置。审计默认使用内存缓冲，仅适用于本地与试点验证。受控动作在策略目录或必要审计不可用时拒绝执行。配置见[企业底座接口与配置](forge-enterprise.md#5-接口与配置)。
 
 ## 3. 清单、导出与补丁架构
 
@@ -120,7 +122,7 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）的凭据条目位于各
 
 - `icon.svg`：逐字节复制自 [赛博苍螭 cli App Icon](<../../assets/branding/cyber-long/components/forge-cli-app-icon.svg>)，与 `@heluo/forge-enterprise` 主标形成视觉区分；
 - `locale/zh.json` 与 `locale/en.json`：定义 `meta.title`、`meta.description` 与 `meta.detail`（指向 `./docs/DETAIL.zh.md` 与 `./docs/DETAIL.md`）；
-- `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`：面向终端研发人员的介绍页正文，简明说明套件包含组件（DevOps、Gitee、Issue 交付 Skill、共享策略门禁）、初始配置指引与安全边界，不含内部排障流水或误导性「只读」标签。
+- `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`：面向终端研发人员，介绍 DevOps、Gitee 和 Issue 交付 Skill，以及同一 profile 的企业底座前置条件与启用步骤。
 
 ## 7. 验证基线与未覆盖事项
 

@@ -29,7 +29,6 @@
     "./compaction-defaults": "./src/compaction-defaults.mjs",
     "./managed-plugins": "./src/managed-plugins.mjs",
     "./package.json": "./package.json",
-    "./policy": "./src/policy.mjs",
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

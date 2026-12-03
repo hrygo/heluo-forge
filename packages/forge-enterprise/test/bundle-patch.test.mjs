@@ -247,7 +247,7 @@ test('the base bundle mounts universal account, keychain, policy, brand and comp
     [
       ['heluo-enterprise-plugin-protection', '@heluo/forge-enterprise/managed-plugins'],
       ['heluo-credentials-keychain', '@heluo/forge-credentials-keychain'],
-      ['heluo-policy', '@heluo/forge-enterprise/policy'],
+      ['heluo-policy', '@heluo/forge-policy'],
       ['heluo-iam', '@heluo/forge-iam'],
       ['heluo-brand', '@heluo/forge-brand'],
       ['heluo-compaction-defaults', '@heluo/forge-enterprise/compaction-defaults'],

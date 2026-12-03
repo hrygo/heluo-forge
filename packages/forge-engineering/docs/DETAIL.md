@@ -12,4 +12,4 @@ An optional suite for Web and desktop, with DevOps changes, Gitee repositories, 
 
 1. Open **Settings → Plugins** and enable Enterprise Engineering Suite.
 2. Open **Settings → Engineering Tools** to check DevOps and Gitee readiness.
-3. To use a separate token, sign in to your enterprise account and set it at the bottom of the corresponding tool panel.
+3. Sign in to your enterprise account to use DevOps My Changes or set a separate service token in the relevant tool panel.

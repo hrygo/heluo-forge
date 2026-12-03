@@ -259,6 +259,10 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   const recordsBefore = policy.auditRecords().length;
   const read = await service.read({ action: 'change.read', target: 'CHG-2026-0042' });
   assert.equal(read.status, 'succeeded', '读结果必须原样归一化返回');
+  await assert.rejects(service.read({ action: 'change.list', target: '@me' }), { code: 'IAM_SESSION_REQUIRED' });
+  host.services.set('iam', { getSession: () => ({
+    status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
+  }), getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }) });
   const listed = await service.read({ action: 'change.list', target: '@me', status: 'open' });
   assert.equal(listed.status, 'succeeded', 'change.list 同样按 out-of-scope 放行');
   assert.equal(policy.auditRecords().length, recordsBefore, '只读动作不登记、不审计');

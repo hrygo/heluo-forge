@@ -353,7 +353,7 @@ test('service 缺方法时工具报 INTERNAL，而不是静默成功', async () 
 /* ─────────────────────────── 装配层（index.mjs）─────────────────────────── */
 
 /** 假宿主：策略目录齐全、可按需注入只读端口/流程端口/命令面。 */
-function mountIndex({ flow, reader, commands, write = false, onAction = null, onExec = null } = {}) {
+function mountIndex({ flow, reader, commands, iam, write = false, onAction = null, onExec = null } = {}) {
   const catalog = new Map(READ_ACTIONS.map((action) => [action, { action, kind: 'read', enabled: true }]));
   if (write === true) {
     catalog.set(FLOW_ACTIONS.CHANGE_UPDATE, { action: FLOW_ACTIONS.CHANGE_UPDATE, kind: 'write', enabled: true });
@@ -374,6 +374,7 @@ function mountIndex({ flow, reader, commands, write = false, onAction = null, on
       if (key === READER_KEY) return reader;
       if (key === FLOW_KEY) return flow;
       if (key === 'commands') return commands;
+      if (key === 'iam') return iam;
       return undefined;
     },
     provide: (key, value) => {
@@ -404,6 +405,49 @@ const fakeCommands = () => {
     },
   };
 };
+
+const employeeSession = {
+  status: 'ready',
+  signedIn: true,
+  principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
+};
+const employeeView = { state: 'ready', signedIn: true, sessionBinding: 'session-1' };
+const defaultIam = { getSession: () => employeeSession, getView: () => employeeView };
+
+test('装配：我的变更只在员工会话有效时调用下游，重新登录后丢弃旧清单', async () => {
+  const query = { action: 'change.list', target: '@me' };
+  let session;
+  let view = employeeView;
+  let complete;
+  let reads = 0;
+  let hold = false;
+  const succeeded = { status: 'succeeded', source_revision: 'dop:fixture', raw: { changes: [] } };
+  const reader = { read: () => {
+    reads += 1;
+    return hold ? new Promise(resolve => { complete = resolve; }) : succeeded;
+  } };
+  const { registered } = mountIndex({ iam: { getSession: () => session, getView: () => view }, reader });
+  const tool = registered.get(QUERY_TOOL);
+  for (const unavailable of [undefined, { ...employeeSession, status: 'expired' }, { ...employeeSession, signedIn: false }]) {
+    session = unavailable;
+    assert.equal(parse(await tool.execute(query)).reason, 'IAM_SESSION_REQUIRED');
+    assert.equal(reads, 0);
+  }
+  session = employeeSession;
+  view = { ...employeeView, state: 'expired' };
+  assert.equal(parse(await tool.execute(query)).reason, 'IAM_SESSION_REQUIRED');
+  assert.equal(reads, 0, '界面视图已观察到到期时拒绝旧会话状态');
+
+  view = employeeView;
+  assert.equal(parse(await tool.execute(query)).ok, true);
+  assert.equal(reads, 1);
+
+  hold = true;
+  const switching = tool.execute(query);
+  view = { ...employeeView, sessionBinding: 'session-2' };
+  complete(succeeded);
+  assert.equal(parse(await switching).reason, 'IAM_SESSION_REQUIRED');
+});
 
 test('装配：3 个工具全部注册，缺命令面时 entryStatus=no-command-face 而工具面照常可用', () => {
   const { registered, service } = mountIndex();
@@ -813,7 +857,7 @@ test('端到端：query change.read 经工具→服务→门禁→流程读成�
       context: async (input) => ({ card: { change: input.target }, text: '## 上下文卡' }),
       startFromChange: async () => ({ ok: true, text: '## 上下文卡' }),
     };
-    const { registered, service } = mountIndex({ flow, reader });
+    const { registered, service } = mountIndex({ flow, reader, iam: defaultIam });
     assert.equal(service.readActions().length, 2);
     assert.equal(service.entryStatus(), 'no-command-face', '本用例没有命令面：落盘只能靠读成功后的绑定');
 
