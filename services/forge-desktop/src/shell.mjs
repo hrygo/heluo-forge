@@ -1136,11 +1136,12 @@ export function startShell(electron, options) {
       log.info('update.apply', { version });
       context.updateFeedback = { phase: 'installing' };
       updatePresentation({ allowAutomatic: false });
+      const stoppingCoremail = stopCoremailTask();
+      if (stoppingCoremail !== null) await stoppingCoremail;
+      if (context.quitting) return;
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
           await iamLogin.cancel();
-          const stoppingCoremail = stopCoremailTask();
-          if (stoppingCoremail !== null) await stoppingCoremail;
           stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
         },

@@ -2121,15 +2121,14 @@ for (const [action, stage] of [
         return stage === 'runtime' ? hold(options) : availableCoremailRuntime;
       },
       ...(stage === 'preparation' ? { prepareCoremail: (_directory, options) => hold(options) } : {}),
-      updater: action === 'update' ? {
-        checkForUpdates: async () => ({ status: 'available', available: { version: '0.3.0', force: false } }),
-        downloadUpdate: async () => ({ status: 'ready', available: { version: '0.3.0', force: false } }),
-        applyUpdate: async ({ stopRuntime, spawnInstaller }) => {
+      updater: action === 'update' ? readyUpdate('install-nsis', {
+        apply: async ({ stopRuntime, spawnInstaller }) => {
           updates.push('apply');
           await stopRuntime();
           await spawnInstaller('fixture-installer', []);
+          return { action: 'nsis-install' };
         },
-      } : undefined,
+      }) : undefined,
       spawnInstaller: async () => updates.push('spawn'),
     });
     t.after(() => {
@@ -2141,17 +2140,18 @@ for (const [action, stage] of [
     assert.equal(signal.aborted, false);
 
     if (action === 'quit') {
-      const beforeQuit = fx.handlers['before-quit'][0];
+      fx.handlers['before-quit'][0]({ preventDefault() {} });
+    } else {
+      const findUpdate = () => fx.trays[0].menu.find((item) => item.label?.includes('安装更新 0.3.0'));
+      await waitForObservation(findUpdate);
+      const updateItem = findUpdate();
+      assert.ok(updateItem);
       fx.answerNext(1);
-      beforeQuit({ preventDefault() {} });
+      updateItem.click();
       await tick();
       assert.equal(signal.aborted, false);
-      assert.equal(fx.log.includes('quit'), false);
+      assert.deepEqual(updates, []);
       fx.answerNext(0);
-      beforeQuit({ preventDefault() {} });
-    } else {
-      const updateItem = fx.trays[0].menu.find((item) => item.label.includes('安装更新 0.3.0'));
-      assert.ok(updateItem);
       updateItem.click();
     }
     await tick();
