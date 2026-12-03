@@ -456,11 +456,9 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   assert.equal(findNodes(frameHero, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 1);
   assert.equal(findNodes(frameHero, (n) => n.props?.id === 'scroll').length, 1);
 
-  const frameChat = render(
-    seatRecord(facade, 'conversation.hero.frame').component({ hero: false, children: createElement('section', { id: 'scroll' }, 'ok') }),
-  )[0];
-  assert.equal(findNodes(frameChat, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 0);
-  assert.equal(findNodes(frameChat, (n) => n.props?.id === 'scroll').length, 1);
+  const chatContent = createElement('section', { id: 'scroll' }, 'ok');
+  const frameChat = seatRecord(facade, 'conversation.hero.frame').component({ hero: false, children: chatContent });
+  assert.equal(frameChat, chatContent, '对话态原样返回宿主子节点');
 
   const iconSvg = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
   const svgPathMatch = iconSvg.match(/<path d="([^"]+)"/u);

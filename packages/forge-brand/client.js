@@ -1639,17 +1639,20 @@ window.__ModuleLoader__.load({
 
       if (typeof React.useEffect === 'function') {
         React.useEffect(() => {
+          if (!hero) return;
           const play = () => orbitRef.current?.play?.();
           cangchiListeners.add(play);
-          if (hero) play();
+          play();
           return () => {
             cangchiListeners.delete(play);
           };
         }, [hero]);
       }
 
+      if (!hero) return children ?? null;
+
       const onClick = (event) => {
-        if (!hero || !orbitRef.current || event?.button !== 0) return;
+        if (!orbitRef.current || event?.button !== 0) return;
         const target = event.target;
         const frame = event.currentTarget;
         if (!target || !frame || typeof target.closest !== 'function') return;
@@ -1662,15 +1665,13 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'heluo-hero-frame', onClick },
-        hero ? h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }) : null,
-        hero
-          ? h('canvas', {
-              ref: canvasRef,
-              className: 'heluo-cangchi-canvas',
-              'data-heluo-cangchi-canvas': '1',
-              'aria-hidden': 'true',
-            })
-          : null,
+        h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }),
+        h('canvas', {
+          ref: canvasRef,
+          className: 'heluo-cangchi-canvas',
+          'data-heluo-cangchi-canvas': '1',
+          'aria-hidden': 'true',
+        }),
         children,
       );
     }
