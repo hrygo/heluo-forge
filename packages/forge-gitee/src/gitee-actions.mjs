@@ -117,8 +117,13 @@ const REPO_PATTERN = REPO_TARGET_PATTERN;
 const QUALIFIED_PATTERN = QUALIFIED_TARGET_PATTERN;
 /** 写命令输出里可能是可回读对象的链接（Issue 的 id 在 Gitee 上可能不是纯数字，一并认）。 */
 const OBJECT_LINK_PATTERN = /https?:\/\/[^\s<>"'`]+\/(?:issues|issue|pulls|pull)\/[A-Za-z0-9_-]+/u;
-/** 没有链接时的编号形状：`#12`、`!4`、`/issues/12`。 */
-const BARE_NUMBER_PATTERN = /(?:[#!](\d{1,9})\b)|(?:\/issues\/(\d{1,9})\b)/u;
+/**
+ * 没有完整链接时的编号形状：`!4`（PR 展示号）与 `/issues/12`（去掉 scheme 的链接）。
+ *
+ * 不认裸 `#12`：创建命令的输出可能回显标题或正文，里面的 `#12` 是"引用"而不是"本次编号"，
+ * 按它回读会读到别的对象。
+ */
+const BARE_NUMBER_PATTERN = /\/(?:issues|pulls)\/(\d{1,9})\b|!(\d{1,9})\b/gu;
 const SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
 const TRAILING_PUNCTUATION = /[.。,，;；:：!！?？、]+$/u;
 /**
@@ -267,18 +272,12 @@ function refForCli(target) {
 }
 
 /**
- * 写命令输出的可回读引用。
- *
- * 写命令没有 `--json`（输出是人类文本），所以只能从输出里取链接与编号；两者都取不到就是
- * **畸形结果**，只能 `unknown`——绝不能因为"退出码 0"就当写成功了。
- */
-/**
  * 正文里的关闭关键字：`Closes #12`、`Fixes #12`、`关闭 #12` 都算，大小写不敏感。
  * Gitee 只在 PR 合并时按这些关键字关闭 Issue，普通「关联 Issue #12」不产生关闭语义（issue #600）。
  */
 const CLOSING_PATTERN = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d{1,9})\b|关闭\s*#(\d{1,9})/giu;
 
-export function closingIssuesOf(body) {
+function closingIssuesOf(body) {
   const text = typeof body === 'string' ? body : '';
   const found = [];
   for (const match of text.matchAll(CLOSING_PATTERN)) {
@@ -290,7 +289,7 @@ export function closingIssuesOf(body) {
 }
 
 /** 传入的关闭列表：单个数字、数字字符串或它们的数组；非法项返回 `undefined`。 */
-export function normalizeClosingIssues(value) {
+function normalizeClosingIssues(value) {
   if (value === undefined || value === null || value === '') return [];
   const list = Array.isArray(value) ? value : [value];
   const numbers = [];
@@ -303,7 +302,7 @@ export function normalizeClosingIssues(value) {
 }
 
 /** 把缺的关闭关键字补到正文末尾；已有的一律保留，不重复追加。 */
-export function withClosingKeywords(body, issues) {
+function withClosingKeywords(body, issues) {
   const text = typeof body === 'string' ? body : '';
   const existing = closingIssuesOf(text);
   const absent = issues.filter((number) => !existing.includes(number));
@@ -348,13 +347,6 @@ async function listMatchingNumbers(service, spec, { title, head }) {
   return numbers;
 }
 
-/**
- * 创建后的有界回读（issue #599）。
- *
- * 远端对象可能已经建成，但命令行输出里没有链接/编号，或编号在列表里还没出现。这里按
- * 标题（PR 再加源分支）在限定时长内查几次清单：查到就当作"创建成功、证据稍后到"，
- * 查不到就交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
- */
 /** 正文归一：不同来源的换行与空白写法不该让"同一次写入"看起来不同。 */
 function normalizeBody(value) {
   return (typeof value === 'string' ? value : '')
@@ -374,6 +366,13 @@ function sameBody(candidate, expected) {
   return normalizeBody(observed) === normalizeBody(expected);
 }
 
+/**
+ * 创建后的有界回读（issue #599）。
+ *
+ * 远端对象可能已经建成，但命令行输出里没有链接/编号，或编号在列表里还没出现。这里按
+ * 标题（PR 再加源分支）在限定时长内查几次清单：查到唯一、且能证明是本次写入的对象，
+ * 就按它的编号回读；否则交给 `READBACK_PENDING`，绝不当成畸形输出、也绝不重放。
+ */
 async function recoverCreatedRef(service, spec, { repo, title, before }) {
   const listAction = CREATE_LIST_ACTION[spec.objectType];
   if (listAction === undefined || typeof title !== 'string' || title === '') return null;
@@ -418,30 +417,56 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
   return null;
 }
 
-function parseCreatedRef(stdout, repo) {
+/**
+ * 写命令输出的可回读引用。
+ *
+ * 写命令没有 `--json`（输出是人类文本），只能从输出里取链接与编号；两者都取不到时交给
+ * 有界回读（写前快照 + 正文归属），仍取不到就是 `READBACK_PENDING`——绝不能因为"退出码 0"
+ * 就当写成功了。
+ */
+/** 请求正文里出现过的编号：它们是"引用"，不是本次创建的编号。 */
+function referencedNumbers(body) {
+  const text = typeof body === 'string' ? body : '';
+  const found = new Set();
+  for (const match of text.matchAll(/(?:[#!]|\/(?:issues|pulls)\/)(\d{1,9})\b/gu)) {
+    const number = Number.parseInt(match[1], 10);
+    if (Number.isSafeInteger(number) && number > 0) found.add(number);
+  }
+  return found;
+}
+
+function parseCreatedRef(stdout, repo, { body } = {}) {
   const raw = typeof stdout === 'string' ? stdout : '';
+  // 命令行可能先回显我们提交的正文（里面带 `#12`、`/pulls/12`），再打印真正创建出来的编号。
+  // 正文里出现过的编号一律排除，避免把"引用"当成"本次创建的对象"（issue #599 review）。
+  const referenced = referencedNumbers(body);
+  const candidate = (number) => Number.isSafeInteger(number) && number > 0 && number <= 999999 && !referenced.has(number);
   const link = OBJECT_LINK_PATTERN.exec(raw)?.[0] ?? '';
   const qualified = QUALIFIED_PATTERN.exec(link);
   const tail = link === '' ? '' : (link.split('/').pop() ?? '');
   const number = /^\d{1,9}$/u.test(tail) ? Number.parseInt(tail, 10) : null;
-  if (link !== '') {
-    return {
-      ref: number === null ? link : `${repo}#${number}`,
-      link,
-      number,
-    };
+  if (link !== '' && number !== null && candidate(number)) {
+    return { ref: `${repo}#${number}`, link, number };
+  }
+  if (link !== '' && number === null) {
+    // Issue 的 id 不一定是纯数字：没有编号可判时仍按链接回读。
+    return { ref: link, link, number: null };
   }
   if (qualified !== null) {
-    return { ref: `${qualified[1]}#${qualified[2]}`, link: '', number: Number.parseInt(qualified[2], 10) };
-  }
-  // 写命令未给链接时，输出里常见的还有 `#12`、`!4`、`/issues/12`：编号仍然可回读，
-  // 只是形状不同，按编号即可（issue #599）。
-  const bare = BARE_NUMBER_PATTERN.exec(raw);
-  if (bare !== null) {
-    const number = Number.parseInt(bare[1] ?? bare[2], 10);
-    if (Number.isSafeInteger(number) && number > 0 && number <= 999999) {
-      return { ref: `${repo}#${number}`, link: '', number };
+    const qualifiedNumber = Number.parseInt(qualified[2], 10);
+    if (candidate(qualifiedNumber)) {
+      return { ref: `${qualified[1]}#${qualifiedNumber}`, link: '', number: qualifiedNumber };
     }
+  }
+  // 没有可用链接时收集所有候选编号，只接受唯一一个（其余情况交给有界回读）。
+  const bare = new Set();
+  for (const match of raw.matchAll(BARE_NUMBER_PATTERN)) {
+    const value = Number.parseInt(match[1] ?? match[2], 10);
+    if (candidate(value)) bare.add(value);
+  }
+  if (bare.size === 1) {
+    const [only] = bare;
+    return { ref: `${repo}#${only}`, link: '', number: only };
   }
   return null;
 }
@@ -731,7 +756,9 @@ async function runWrite(service, spec) {
   }
 
   const repo = repoOf(target);
-  let created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
+  let created = spec.refFromOutput === true
+    ? parseCreatedRef(outcome?.stdout, repo, { body: spec.params?.body })
+    : null;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
     created = await recoverCreatedRef(service, spec, { repo, title: spec.title, before });
   }
@@ -1528,7 +1555,7 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: issueWrite.tool,
       description:
-        '在 Gitee 仓库创建 Issue 或给既有 Issue 追加评论（受控写）。默认未登记即 denied；done 表示写入成功且回读一致。同一变更的同一对象重复调用会复用上一次结果（reused=true，零远端调用）。',
+        '在 Gitee 仓库创建 Issue 或给既有 Issue 追加评论（受控写）。默认未登记即 denied；done 表示写入成功且回读一致；创建后立即回读不到编号时返回 READBACK_PENDING（不重放），稍后按标题核对。同一变更的同一对象重复调用会复用上一次结果（reused=true，零远端调用）。',
       parameters: {
         type: 'object',
         properties: {

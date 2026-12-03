@@ -493,14 +493,34 @@ test('AC-16 退出码 0 不算成功：输出里既没有引用也没有编号 �
   assert.equal(harness.session.lookup(body.idempotency_key)?.status, 'unknown');
 });
 
-test('输出没有链接但有编号时按编号回读（issue #599）', async () => {
+test('输出没有完整链接但有 /issues/12 形状时按编号回读（issue #599）', async () => {
   const harness = createHarness({
-    invoke: createdStdout('issueCreate', () => '已在 Issue #12 记录本次变更。'),
+    invoke: createdStdout('issueCreate', () => '已创建 /issues/12 。'),
     read: doneReadback,
   });
   const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
   assert.equal(body.status, 'done');
   assert.equal(body.object_ref, 'acme/repo#12');
+});
+
+test('输出只回显正文里的 #12 时不当成本次编号（issue #599）', async () => {
+  const harness = createHarness({
+    // 创建命令回显标题/正文，里面的 #12 是引用，不是本次创建的对象。
+    invoke: createdStdout('issueCreate', () => '命令执行完毕：修复 #12 的问题'),
+    read: ({ action }) => (action === 'gitee.issue.list' ? { kind: 'list', items: [] } : { object: {} }),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.object_ref, null);
+});
+
+test('closes 传入非法编号时拒绝，零写入（issue #600）', async () => {
+  const harness = createHarness();
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, closes: ['abc'] });
+  assert.equal(body.status, 'denied');
+  assert.equal(body.reason, ACTION_REASONS.INVALID_ARGUMENT);
+  assert.equal(harness.counters.invoke, 0);
 });
 
 test('PR 创建输出没有引用时按标题+源分支在清单里回读（issue #599）', async () => {
@@ -1447,4 +1467,44 @@ test('两个新候选（本次无正文、他人同模板正文）不猜，保�
   assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
   assert.equal(body.object_ref, null);
   assert.equal(harness.counters.invoke, 1, '不重放写入');
+});
+
+test('回显正文里的 /pulls/12 不抢占真正创建的 !34（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => '正文：见 /pulls/12 的讨论\n已创建 !34'),
+    read: ({ action, target }) => {
+      if (action === 'gitee.pr.read') {
+        return { object: { iid: 34, title: PR_CREATE.title, source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
+      }
+      return { kind: 'list', items: [] };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, body: '修复见 /pulls/12 的讨论' });
+  assert.equal(body.status, 'done');
+  assert.equal(body.object_ref, 'acme/repo#34', '必须回读本次创建的 !34，而不是回显里的 12');
+});
+
+test('输出只有回显编号时进入有界回读，不按回显编号回读（issue #599 评审）', async () => {
+  const readTargets = [];
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => '正文：见 /pulls/12 的讨论'),
+    read: ({ action, target }) => {
+      readTargets.push({ action, target });
+      return action === 'gitee.pr.list' ? { kind: 'list', items: [] } : { object: {} };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, body: '修复见 /pulls/12 的讨论' });
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(readTargets.some((entry) => entry.action === 'gitee.pr.read' && entry.target === 'acme/repo#12'), false, '不得回读回显里的 12');
+});
+
+test('输出里出现两个不同编号时不猜，进入有界回读（issue #599 评审）', async () => {
+  const harness = createHarness({
+    invoke: createdStdout('prCreate', () => '关联 !12，已创建 !34'),
+    read: ({ action }) => (action === 'gitee.pr.list' ? { kind: 'list', items: [] } : { object: {} }),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, body: '无编号正文' });
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
 });
