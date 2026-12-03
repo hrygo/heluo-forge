@@ -677,6 +677,8 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
   assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
   assert.match(ps1, /\$NewProc\.HasExited/u);
+  assert.match(ps1, /\$Restored = \$true/u);
+  assert.match(ps1, /if \(\$Restored -and \(Test-Path/u);
   assert.match(ps1, /\$LaunchErr = \$_/u);
   const expectedStaging = spawned.args[spawned.args.indexOf('-StagingRoot') + 1];
   assert.match(expectedStaging, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\._hf_u_4242_`, 'u'));
