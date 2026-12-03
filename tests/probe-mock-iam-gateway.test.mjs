@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, randomBytes, verify as verifySignature } from 'node:crypto';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -34,17 +34,51 @@ async function waitFor(url, timeoutMs = 8000) {
   throw new Error(`模拟器未在 ${timeoutMs}ms 内就绪：${url}`);
 }
 
-const b64 = (value) => Buffer.from(value).toString('base64url');
-
-test('模拟 IAM 与网关：Discovery、PKCE、ID Token 验签、模型列表与流式对话', { timeout: 30_000 }, async (t) => {
+async function startMock(t, overrides = {}) {
   const iamPort = await freePort();
   const gatewayPort = await freePort();
-  const issuer = `http://127.0.0.1:${iamPort}`;
+  const env = { ...process.env };
+  delete env.MOCK_IAM_HOSTNAME;
   const child = spawn(process.execPath, [SCRIPT], {
-    env: { ...process.env, MOCK_IAM_PORT: String(iamPort), MOCK_GATEWAY_PORT: String(gatewayPort), MOCK_CLIENT_ID: CLIENT, MOCK_SUBJECT: 'E9001' },
+    env: {
+      ...env,
+      MOCK_IAM_PORT: String(iamPort),
+      MOCK_GATEWAY_PORT: String(gatewayPort),
+      MOCK_CLIENT_ID: CLIENT,
+      MOCK_SUBJECT: 'E9001',
+      ...overrides,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(() => child.kill('SIGKILL'));
+  return { iamPort, gatewayPort };
+}
+
+const b64 = (value) => Buffer.from(value).toString('base64url');
+
+test('模拟 IAM 通过静态 hosts 域名发布 Discovery', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t, { MOCK_IAM_HOSTNAME: 'iam.forge.test' });
+  const discovery = await (await waitFor(`http://127.0.0.1:${iamPort}/.well-known/openid-configuration`)).json();
+  const issuer = `http://iam.forge.test:${iamPort}`;
+  assert.equal(discovery.issuer, issuer);
+  for (const endpoint of ['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'revocation_endpoint', 'end_session_endpoint', 'userinfo_endpoint']) {
+    assert.equal(new URL(discovery[endpoint]).origin, issuer, endpoint);
+  }
+});
+
+test('模拟 IAM 拒绝用 URL 代替主机名', () => {
+  const result = spawnSync(process.execPath, [SCRIPT], {
+    env: { ...process.env, MOCK_IAM_HOSTNAME: 'http://iam.forge.test:5599/sso' },
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /MOCK_IAM_HOSTNAME/u);
+});
+
+test('模拟 IAM 与网关：Discovery、PKCE、ID Token 验签、模型列表与流式对话', { timeout: 30_000 }, async (t) => {
+  const { iamPort, gatewayPort } = await startMock(t);
+  const issuer = `http://127.0.0.1:${iamPort}`;
 
   const discovery = await (await waitFor(`${issuer}/.well-known/openid-configuration`)).json();
   assert.equal(discovery.issuer, issuer);

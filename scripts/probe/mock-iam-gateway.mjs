@@ -9,7 +9,8 @@
  *   node scripts/probe/mock-iam-gateway.mjs
  *
  * 环境变量：
- *   MOCK_IAM_PORT     默认 5599（issuer 固定为 http://127.0.0.1:<port>）
+ *   MOCK_IAM_HOSTNAME 默认 127.0.0.1，只改变发布的 issuer 和 IAM 端点
+ *   MOCK_IAM_PORT     默认 5599
  *   MOCK_GATEWAY_PORT 默认 5600（网关根路径 /v1）
  *   MOCK_CLIENT_ID    默认 heluo-local-uat
  *   MOCK_SUBJECT      默认 E1001
@@ -23,12 +24,17 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 
 const IAM_PORT = Number(process.env.MOCK_IAM_PORT ?? 5599);
 const GW_PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 5600);
-const ISSUER = `http://127.0.0.1:${IAM_PORT}`;
+const IAM_HOSTNAME = (process.env.MOCK_IAM_HOSTNAME ?? '127.0.0.1').toLowerCase();
 const CLIENT_ID = process.env.MOCK_CLIENT_ID ?? 'heluo-local-uat';
 const SUBJECT = process.env.MOCK_SUBJECT ?? 'E1001';
 if (!Number.isInteger(IAM_PORT) || !Number.isInteger(GW_PORT) || IAM_PORT < 1 || GW_PORT < 1) {
   throw new Error('MOCK_IAM_PORT / MOCK_GATEWAY_PORT 必须是 1-65535 的整数');
 }
+const hostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+if (IAM_HOSTNAME.length > 253 || !hostnamePattern.test(IAM_HOSTNAME) || !URL.canParse(`http://${IAM_HOSTNAME}`)) {
+  throw new Error('MOCK_IAM_HOSTNAME 必须是 ASCII 主机名，端口由 MOCK_IAM_PORT 配置');
+}
+const ISSUER = `http://${IAM_HOSTNAME}:${IAM_PORT}`;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
