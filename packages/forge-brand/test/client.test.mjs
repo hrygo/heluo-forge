@@ -431,12 +431,14 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
   assert.equal(hero.props['data-heluo-hero-brand'], '1');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-emblem').length, 1, '右侧小原应置于底座化方圆徽章内，消除悬空截断感');
+  assert.equal(findNodes(hero, (n) => n.props?.className === 'heluo-hero-divider').length, 1, '右侧整体品牌锁标应包含竖向分隔光丝');
   const heroImgs = findNodes(hero, (n) => n.type === 'img');
   assert.equal(heroImgs.length, 1);
   assert.equal(heroImgs[0].props.width, 34);
   assert.equal(heroImgs[0].props.height, 34);
   assert.equal(heroImgs[0].props.className, 'host-hero-mark heluo-hero-mark-img', '首页品牌位必须保留宿主类名，几何与悬停动效由它维持');
-  assert.equal(textOf(hero), '原启新境智能工作台');
+  assert.equal(textOf(hero), '原启新境智能工作台小原办公·XIAOYUAN WORK');
 
   const name = render(seatRecord(facade, 'sidebar.brand.name').component({}))[0];
   assert.equal(name.type, 'span');
@@ -464,6 +466,149 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   const svgPathMatch = iconSvg.match(/<path d="([^"]+)"/u);
   assert.ok(svgPathMatch, 'icon.svg 应包含苍螭主路径');
   assert.equal(source.includes(svgPathMatch[1].replace(/\s+/gu, ' ').trim().slice(0, 60)), true, 'client.js 应沿用历史苍螭运动路径');
+});
+
+test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式及减动效抑制', () => {
+  const rafQueue = [];
+  let nowMs = 1000;
+  let reducedMotion = false;
+  const drawCalls = { clearRect: 0, fill: 0, stroke: 0, fillRect: 0, fillText: 0, drawImage: 0 };
+
+  function makeCtx() {
+    return {
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      setTransform() {},
+      clearRect() { drawCalls.clearRect += 1; },
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      scale() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      quadraticCurveTo() {},
+      arc() {},
+      ellipse() {},
+      setLineDash() {},
+      fill() { drawCalls.fill += 1; },
+      stroke() { drawCalls.stroke += 1; },
+      fillRect() { drawCalls.fillRect += 1; },
+      fillText() { drawCalls.fillText += 1; },
+      measureText(t) { return { width: t.length * 5 }; },
+      drawImage() { drawCalls.drawImage += 1; },
+      createLinearGradient() { return { addColorStop() {} }; },
+    };
+  }
+
+  function makeCanvas(doc) {
+    return {
+      clientWidth: 1200,
+      clientHeight: 720,
+      width: 0,
+      height: 0,
+      ownerDocument: doc,
+      getContext: () => makeCtx(),
+    };
+  }
+
+  const fakeDoc = {
+    hidden: false,
+    documentElement: {},
+    createElement: () => makeCanvas(fakeDoc),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  let loaded = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(entry) { loaded = entry; } },
+      matchMedia: (query) => ({
+        get matches() { return query.includes('reduced-motion') ? reducedMotion : false; },
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    },
+    performance: { now: () => nowMs },
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    Path2D: class Path2D {},
+    URL,
+    console,
+  };
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' });
+  const effects = [];
+  const react = {
+    createElement,
+    useId: () => ':r0:',
+    useRef: (initial) => ({ current: initial }),
+    useCallback: (fn) => fn,
+    useEffect: (fn) => { effects.push(fn); },
+  };
+  const plugin = loaded.factory(() => react);
+
+  // 游进曲线严格单调且具备明显的蓄力-发力波动
+  let prevS = -1;
+  let minThrust = 1;
+  let maxThrust = 0;
+  for (let p = 0; p <= 1; p += 0.02) {
+    const { s, thrust } = plugin.__test__.swimProgression(p);
+    assert.ok(s >= prevS, '苍螭游进曲线必须严格单调前行');
+    prevS = s;
+    minThrust = Math.min(minThrust, thrust);
+    maxThrust = Math.max(maxThrust, thrust);
+  }
+  assert.ok(maxThrust - minThrust > 0.5, '苍螭应具备蓄力到发力前冲的速度变化');
+
+  // 48 节脊柱随时间产生自身蛇形摆动
+  const spA = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540);
+  const spB = plugin.__test__.buildDragonSpine(0.32, 450, 260, 320, 180, 540);
+  assert.equal(spA.spine.length, 48);
+  assert.notEqual(spA.spine[24].x, spB.spine[24].x);
+
+  const core = new SlotCore();
+  declareUpstreamSeats(core);
+  const facade = createSlotsFacade(core);
+  plugin.apply({ slots: facade });
+
+  const frameEl = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
+  const canvasEl = findNodes(frameEl, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
+  canvasEl.props.ref(makeCanvas(fakeDoc));
+  const cleanup = effects.pop()();
+
+  // 普通模式自动播放：绘制比特鳞甲与脊柱光脉
+  assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
+
+  // 播放结束后点击重放：切换为 AI 代码矩阵模式
+  nowMs += 6000;
+  while (rafQueue.length > 0) rafQueue.shift()(nowMs);
+  const drawImageBefore = drawCalls.drawImage;
+  frameEl.props.onClick({
+    button: 0,
+    target: { closest: () => null },
+    currentTarget: { contains: () => false },
+  });
+  assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
+
+  // 减少动态效果模式下不再触发绘制
+  reducedMotion = true;
+  const fillsBefore = drawCalls.fill;
+  frameEl.props.onClick({
+    button: 0,
+    target: { closest: () => null },
+    currentTarget: { contains: () => false },
+  });
+  assert.equal(drawCalls.fill, fillsBefore, 'prefers-reduced-motion: reduce 时不应启动动画绘制');
+  cleanup();
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {

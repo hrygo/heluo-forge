@@ -116,8 +116,8 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 |---|---|---|---|
 | `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 侧栏专用小原头标变体，装饰图片，`aria-hidden` |
 | `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 风格 A 一体实心铭牌锁标：粗体「小原」+ 蓝青渐变实心铭牌「办公」，无障碍名称为「小原办公」 |
-| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 首页专用小原 AI 去背变体与轨道微光环，旁呈「原启新境 · 智能工作台」并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
-| `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态下渲染空间轻光场与河洛苍螭 360° 环游双模画布（点阵粒子 / AI 代码字符流交替，河洛蓝青微光）；对话态保持纯透 |
+| `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（底部贴合小原 AI 变体消除悬空截断感）+ 数字四角光框 + 竖向光丝分隔 + 双层「原启新境 · 智能工作台 / 小原办公 · XIAOYUAN WORK」，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
+| `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态下渲染空间轻光场与 48 节活体蛇形游动河洛苍螭双模画布（蓄力-发力脉冲推进、比特鳞甲与数据脊柱光脉 / AI 代码矩阵交替、起落隐现历史苍螭龙印）；对话态保持纯透 |
 
 占位规则：
 
@@ -235,7 +235,7 @@ flowchart TD
 - 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 39 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 25 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、渐变 id 改回删标点、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、应用根不跟宿主清单地址走、清单地址失效后仍留用过期应用根、吞掉非 URL 解析错误、幂等判断不比对图标类型、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、还原时不看当前值是否仍由本插件持有、再次接管时不记宿主新值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
 - 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，清单的 `start_url` 与 `scope` 解析为应用根，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
 
-- 离线证据（2026-12-03）：`pnpm --filter @heluo/forge-brand test` 37 项通过，覆盖侧栏头标变体（84×84）与风格 A 铭牌锁标、首页 AI 去背变体（144×144）与「原启新境 · 智能工作台」、`conversation.hero.frame` 苍螭 360° 环游帧层（路径取自 `icon.svg`）、Favicon 与 Web 清单（192×192）及卸载还原；`node --test tests/brand-assets-closure.test.mjs` 7 项通过。目标宿主桌面壳、Web 实机渲染与 Windows 端仍待实测（§12）。
+- 离线证据（2026-12-03）：`pnpm --filter @heluo/forge-brand test` 38 项通过，覆盖侧栏头标变体（84×84）与风格 A 铭牌锁标、右侧整体品牌锁标（底座化小原方圆徽章 + 「原启新境 · 智能工作台」+「小原办公 · XIAOYUAN WORK」）、`conversation.hero.frame` 48 节活体蛇形数字苍螭游动帧层（含动力学单调与发力测试、自动播放、点击切换代码模式重放及 `prefers-reduced-motion` 抑制）、Favicon 与 Web 清单（192×192）及卸载还原；`node --test tests/brand-assets-closure.test.mjs` 7 项通过。目标宿主桌面壳、Web 实机渲染与 Windows 端仍待实测（§12）。
 
 ## 准入核对要点
 

@@ -2,8 +2,8 @@
  * `@heluo/forge-brand` — Browser 单文件客户端插件（CORP-DSH-DESIGN-006）。
  *
  * 做两件事：
- *   1. 品牌位：按区域定制侧栏品牌锁标、首页品牌区（保真 AI 小原 + 「原启新境 · 智能工作台」）
- *      与首页帧层（河洛苍螭 360° 环游双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境 · 智能工作台」
+ *      + 「小原办公 · XIAOYUAN WORK」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
  *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原办公身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const PRODUCT_NAME_STEM = '小原';
     const PRODUCT_NAME_SUFFIX = '办公';
     const PRODUCT_NAME = PRODUCT_NAME_STEM + PRODUCT_NAME_SUFFIX;
+    const PRODUCT_NAME_EN = 'XIAOYUAN WORK';
     const HERO_HEADLINE = '原启新境';
     const HERO_BADGE = '智能工作台';
     const DEEPSEEK_RE = /deepseek\s*harness/i;
@@ -90,48 +91,66 @@ window.__ModuleLoader__.load({
         --heluo-brand-stem: #091938;
         --heluo-brand-plaque-bg: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #0284c7 100%);
         --heluo-brand-plaque-shadow: 0 2px 6px rgba(37, 99, 235, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.4);
+        --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
+        --heluo-hero-emblem-shadow: 0 10px 24px rgba(37, 99, 235, 0.26), 0 2px 6px rgba(14, 165, 233, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(15, 23, 42, 0.16);
+        --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #091833 0%, #0f2b5b 56%, #1d4ed8 100%);
-        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(0, 210, 254, 0.1));
+        --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(0, 210, 254, 0.11));
         --heluo-hero-badge-border: rgba(37, 99, 235, 0.22);
         --heluo-hero-badge-text: #1d4ed8;
+        --heluo-hero-subbrand: #475569;
+        --heluo-hero-subbrand-en: #1d4ed8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.065);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.055);
         --heluo-hero-grid-dot: rgba(37, 99, 235, 0.09);
         --heluo-cangchi-ink: #1d4ed8;
         --heluo-cangchi-cyan: #00b4e6;
-        --heluo-cangchi-alpha: 0.26;
+        --heluo-cangchi-pulse: #00e5ff;
+        --heluo-cangchi-alpha: 0.34;
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-ds-theme-source='light']) {
           --heluo-brand-stem: #f8fafc;
           --heluo-brand-plaque-bg: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
           --heluo-brand-plaque-shadow: 0 2px 10px rgba(14, 165, 233, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.45);
+          --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
+          --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+          --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
           --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
           --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
           --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
           --heluo-hero-badge-text: #7dd3fc;
+          --heluo-hero-subbrand: #94a3b8;
+          --heluo-hero-subbrand-en: #38bdf8;
           --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
           --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
           --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
           --heluo-cangchi-ink: #38bdf8;
           --heluo-cangchi-cyan: #00f5ff;
-          --heluo-cangchi-alpha: 0.34;
+          --heluo-cangchi-pulse: #e0f2fe;
+          --heluo-cangchi-alpha: 0.42;
         }
       }
       [data-ds-dark-theme] {
         --heluo-brand-stem: #f8fafc;
         --heluo-brand-plaque-bg: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
         --heluo-brand-plaque-shadow: 0 2px 10px rgba(14, 165, 233, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.45);
+        --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
+        --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+        --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
         --heluo-hero-headline-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
         --heluo-hero-badge-bg: linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(0, 210, 254, 0.16));
         --heluo-hero-badge-border: rgba(125, 211, 252, 0.32);
         --heluo-hero-badge-text: #7dd3fc;
+        --heluo-hero-subbrand: #94a3b8;
+        --heluo-hero-subbrand-en: #38bdf8;
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
         --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
         --heluo-cangchi-ink: #38bdf8;
         --heluo-cangchi-cyan: #00f5ff;
-        --heluo-cangchi-alpha: 0.34;
+        --heluo-cangchi-pulse: #e0f2fe;
+        --heluo-cangchi-alpha: 0.42;
       }
 
       /* 1 处：风格 A 一体实心铭牌锁标 */
@@ -176,12 +195,13 @@ window.__ModuleLoader__.load({
         display: none;
       }
 
+      /* 2 处右侧整体 Brand 锁标：底座化小原方圆徽章 + 竖向分隔光丝 + 双层主副品牌字标 */
       .heluo-hero-brand {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: center;
-        gap: 12px;
+        gap: 14px;
         min-width: 0;
       }
       .heluo-hero-mark-btn {
@@ -189,8 +209,8 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 44px;
-        height: 44px;
+        width: 56px;
+        height: 56px;
         padding: 0;
         border: none;
         background: transparent;
@@ -199,42 +219,88 @@ window.__ModuleLoader__.load({
         transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .heluo-hero-mark-btn:hover {
-        transform: translateY(-2px) rotate(-3deg) scale(1.06);
+        transform: translateY(-2px) scale(1.04);
       }
       .heluo-hero-mark-btn:active {
         transform: translateY(0) scale(0.97);
       }
-      .heluo-hero-orbit {
+      .heluo-hero-frame-svg {
         position: absolute;
-        inset: -10px;
-        width: 64px;
-        height: 64px;
+        inset: -6px;
+        width: 68px;
+        height: 68px;
         pointer-events: none;
-        animation: heluo-orbit-spin 24s linear infinite;
+        transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
+      }
+      .heluo-hero-mark-btn:hover .heluo-hero-frame-svg {
+        transform: scale(1.04);
+      }
+      .heluo-hero-frame-node {
+        animation: heluo-ai-pulse 2.6s ease-in-out infinite;
+      }
+      .heluo-hero-emblem {
+        position: relative;
+        display: inline-flex;
+        align-items: flex-end;
+        justify-content: center;
+        width: 54px;
+        height: 54px;
+        border-radius: 15px;
+        overflow: hidden;
+        background: var(--heluo-hero-emblem-bg);
+        box-shadow: var(--heluo-hero-emblem-shadow);
+      }
+      .heluo-hero-emblem::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(48px 34px at 26% 14%, rgba(255, 255, 255, 0.34) 0%, transparent 70%);
+        pointer-events: none;
+      }
+      .heluo-hero-emblem-grid {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.24) 0.85px, transparent 0.85px);
+        background-size: 6px 6px;
+        mask-image: linear-gradient(215deg, rgba(0, 0, 0, 0.72) 0%, transparent 64%);
+        -webkit-mask-image: linear-gradient(215deg, rgba(0, 0, 0, 0.72) 0%, transparent 64%);
+        pointer-events: none;
       }
       .heluo-hero-mark-img {
+        position: relative;
+        z-index: 1;
         display: block;
-        width: 48px;
-        height: 48px;
+        width: 49px;
+        height: 49px;
         object-fit: contain;
-        filter: drop-shadow(0 6px 14px rgba(37, 99, 235, 0.24));
-        animation: heluo-hero-float 4.2s ease-in-out infinite;
+        transform: translateY(3px);
+        filter: drop-shadow(0 3px 6px rgba(9, 25, 56, 0.22));
       }
-      [data-ds-dark-theme] .heluo-hero-mark-img {
-        filter: drop-shadow(0 6px 18px rgba(0, 210, 254, 0.34));
+      .heluo-hero-divider {
+        width: 1px;
+        height: 36px;
+        background: var(--heluo-hero-divider);
+        flex-shrink: 0;
       }
       .heluo-hero-copy {
         display: inline-flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 3px;
+        min-width: 0;
+      }
+      .heluo-hero-title-row {
+        display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: center;
-        gap: 8px;
+        gap: 9px;
         min-width: 0;
       }
       .heluo-hero-headline {
-        font-size: 27px;
-        line-height: 34px;
-        font-weight: 600;
+        font-size: 26px;
+        line-height: 31px;
+        font-weight: 700;
         letter-spacing: -0.015em;
         background: var(--heluo-hero-headline-grad);
         -webkit-background-clip: text;
@@ -247,9 +313,9 @@ window.__ModuleLoader__.load({
         gap: 5px;
         padding: 2.5px 9px;
         border-radius: 999px;
-        font-size: 12px;
-        line-height: 17px;
-        font-weight: 500;
+        font-size: 11.5px;
+        line-height: 16px;
+        font-weight: 600;
         color: var(--heluo-hero-badge-text);
         background: var(--heluo-hero-badge-bg);
         border: 0.5px solid var(--heluo-hero-badge-border);
@@ -260,11 +326,35 @@ window.__ModuleLoader__.load({
         height: 6px;
         border-radius: 999px;
         background: #00d2fe;
-        box-shadow: 0 0 8px rgba(0, 210, 254, 0.75);
+        box-shadow: 0 0 8px rgba(0, 210, 254, 0.78);
         animation: heluo-ai-pulse 2.6s ease-in-out infinite;
       }
+      .heluo-hero-subbrand {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        line-height: 16px;
+        color: var(--heluo-hero-subbrand);
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+      .heluo-hero-subbrand-zh {
+        font-weight: 600;
+      }
+      .heluo-hero-subbrand-sep {
+        opacity: 0.55;
+      }
+      .heluo-hero-subbrand-en {
+        font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        color: var(--heluo-hero-subbrand-en);
+        opacity: 0.88;
+      }
 
-      /* 2 处底层帧：空间轻光场 + 苍螭 360° 游动画布 */
+      /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
       .heluo-hero-frame {
         display: contents;
       }
@@ -297,25 +387,17 @@ window.__ModuleLoader__.load({
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
-      @keyframes heluo-hero-float {
-        0%, 100% { transform: translateY(0); }
-        50% { transform: translateY(-2.4px); }
-      }
-      @keyframes heluo-orbit-spin {
-        from { transform: rotate(0deg); }
-        to { transform: rotate(360deg); }
-      }
       @keyframes heluo-ai-pulse {
         0%, 100% { opacity: 0.65; transform: scale(0.92); }
         50% { opacity: 1; transform: scale(1.18); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .heluo-hero-orbit,
-        .heluo-hero-mark-img,
+        .heluo-hero-frame-node,
         .heluo-hero-badge-dot {
           animation: none !important;
         }
-        .heluo-hero-mark-btn:hover {
+        .heluo-hero-mark-btn:hover,
+        .heluo-hero-mark-btn:hover .heluo-hero-frame-svg {
           transform: none;
         }
       }
@@ -592,15 +674,19 @@ window.__ModuleLoader__.load({
       for (const fn of cangchiListeners) fn();
     }
 
-    /** 2 处：河洛苍螭 360° 游动双模（点阵粒子 / AI 代码字符流）画布引擎，参照官方 PixelWhale 时序与清理契约。 */
-    const CANGCHI_CELL_W = 156;
-    const CANGCHI_CELL_H = 88;
-    const CANGCHI_DURATION_MS = 5200;
-    const CANGCHI_FRAME_MS = 1000 / 24;
+    /**
+     * 2 处：河洛苍螭蛇形游动双模（比特鳞甲光脉 / AI 代码矩阵）画布引擎。
+     * 采用 48 节脊柱追随动力学 + 蓄力-发力脉冲节奏 + 从头向尾传递的行进正弦摆动波，
+     * 使螭龙自身自然舒展游动并带出尾流与数字化比特鳞甲，起落收势处隐现历史苍螭龙印。
+     */
+    const CANGCHI_SEGMENTS = 48;
+    const CANGCHI_DURATION_MS = 5600;
+    const CANGCHI_FRAME_MS = 1000 / 45;
     const CANGCHI_PHRASES = Object.freeze([
       '小原办公 · XiaoYuan Work',
       '原启新境 · 智能工作台',
       '河出龙图 · 智启新工',
+      '0x4C4F · 010110',
       'agent.collaborate()',
       'knowledge.recall()',
       'workflow.orchestrate()',
@@ -612,24 +698,182 @@ window.__ModuleLoader__.load({
     const HERO_CONTROLS_SELECTOR =
       'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-composer-card]';
 
+    /** 蓄力→发力前冲→滑翔的严格单调游进曲线，同时返回瞬时发力强度 [0, 1]。 */
+    function swimProgression(progress) {
+      const p = Math.max(0, Math.min(1, progress));
+      // 3.5 次有力摆尾脉冲，导数恒正（min >= 0.38），保证前行自然流畅又有劲道
+      const s = p + 0.018 * Math.sin(p * Math.PI * 7) - 0.005 * Math.sin(p * Math.PI * 14);
+      const velocity = 1 + 0.018 * Math.PI * 7 * Math.cos(p * Math.PI * 7) - 0.005 * Math.PI * 14 * Math.cos(p * Math.PI * 14);
+      const thrust = Math.max(0, Math.min(1, (velocity - 0.55) / 0.95));
+      return { s, thrust };
+    }
+
+    /** 苍螭游弋主轨迹：略带舒展波幅的大跨度环形升龙曲线，避免呆板正圆。 */
+    function sampleSwimTrack(s, cx, cy, rx, ry) {
+      const theta = Math.PI * 0.8 + s * Math.PI * 2.08;
+      const rMod = 1 + 0.085 * Math.sin(2 * theta - 0.55) - 0.045 * Math.cos(3 * theta);
+      return {
+        x: cx + rx * rMod * Math.cos(theta),
+        y: cy + ry * rMod * Math.sin(theta),
+        theta,
+      };
+    }
+
+    /** 计算龙身各截面的肌肉轮廓半径（u=0 为颌颈，u=0.2 为劲肩，u=1 为鞭尾）。 */
+    function dragonHalfWidth(u, unit) {
+      if (u < 0.08) return (0.78 + u * 3.1) * unit;
+      if (u < 0.22) return (1.03 + Math.sin(((u - 0.08) / 0.14) * Math.PI * 0.65) * 0.72) * unit;
+      if (u < 0.66) return (1.66 - ((u - 0.22) / 0.44) * 0.72) * unit;
+      const tailFrac = (u - 0.66) / 0.34;
+      return Math.max(0.14 * unit, (0.94 * Math.pow(1 - tailFrac, 1.38)) * unit);
+    }
+
+    /** 生成带行进 S 波（头→尾传导）的 48 节活体苍螭脊柱坐标与法向量。 */
+    function buildDragonSpine(progress, cx, cy, rx, ry, sceneH) {
+      const { s: headS, thrust } = swimProgression(progress);
+      const bodySpan = 0.235;
+      const unit = Math.max(3.6, sceneH * 0.0155);
+      const raw = [];
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        const u = i / (CANGCHI_SEGMENTS - 1);
+        const segS = headS - u * bodySpan;
+        const base = sampleSwimTrack(segS, cx, cy, rx, ry);
+        const ahead = sampleSwimTrack(segS + 0.0025, cx, cy, rx, ry);
+        const behind = sampleSwimTrack(segS - 0.0025, cx, cy, rx, ry);
+        const dx = ahead.x - behind.x;
+        const dy = ahead.y - behind.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        // 从头向尾传播的行进正弦波：头部稳健控向，腰尾蓄力甩动
+        const wavePhase = progress * Math.PI * 14 - u * Math.PI * 3.85;
+        const baseAmp = (0.006 + 0.048 * Math.pow(u, 1.5)) * sceneH;
+        const snapAmp = 0.011 * Math.pow(u, 2.2) * sceneH * (0.65 + thrust * 0.55);
+        const lateral = baseAmp * Math.sin(wavePhase) + snapAmp * Math.sin(wavePhase * 2 - 0.65);
+        raw.push({
+          x: base.x + nx * lateral,
+          y: base.y + ny * lateral,
+          u,
+          r: dragonHalfWidth(u, unit),
+        });
+      }
+      for (let i = 0; i < raw.length; i++) {
+        const prev = raw[Math.max(0, i - 1)];
+        const next = raw[Math.min(raw.length - 1, i + 1)];
+        const tx = prev.x - next.x;
+        const ty = prev.y - next.y;
+        const tLen = Math.hypot(tx, ty) || 1;
+        raw[i].tx = tx / tLen;
+        raw[i].ty = ty / tLen;
+        raw[i].nx = -raw[i].ty;
+        raw[i].ny = raw[i].tx;
+      }
+      return { spine: raw, unit, thrust };
+    }
+
+    /** 构造平滑连续的苍螭身体（含流线龙头、双螭角、背鳍与肩臀流光鳍）路径。 */
+    function traceDragonBody(ctx, spine, unit, thrust) {
+      const left = [];
+      const right = [];
+      for (let i = 0; i < spine.length; i++) {
+        const p = spine[i];
+        left.push({ x: p.x + p.nx * p.r, y: p.y + p.ny * p.r });
+        right.push({ x: p.x - p.nx * p.r, y: p.y - p.ny * p.r });
+      }
+      const head = spine[0];
+      const snoutX = head.x + head.tx * unit * 3.1;
+      const snoutY = head.y + head.ty * unit * 3.1;
+
+      ctx.beginPath();
+      ctx.moveTo(snoutX, snoutY);
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 1.4 + head.nx * unit * 1.35,
+        head.y + head.ty * unit * 1.4 + head.ny * unit * 1.35,
+        left[1].x,
+        left[1].y,
+      );
+      for (let i = 1; i < left.length - 1; i++) {
+        const mx = (left[i].x + left[i + 1].x) * 0.5;
+        const my = (left[i].y + left[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(left[i].x, left[i].y, mx, my);
+      }
+      const tail = spine[spine.length - 1];
+      ctx.lineTo(tail.x - tail.tx * unit * 1.2, tail.y - tail.ty * unit * 1.2);
+      for (let i = right.length - 1; i >= 2; i--) {
+        const mx = (right[i].x + right[i - 1].x) * 0.5;
+        const my = (right[i].y + right[i - 1].y) * 0.5;
+        ctx.quadraticCurveTo(right[i].x, right[i].y, mx, my);
+      }
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 1.4 - head.nx * unit * 1.35,
+        head.y + head.ty * unit * 1.4 - head.ny * unit * 1.35,
+        snoutX,
+        snoutY,
+      );
+      ctx.closePath();
+
+      // 双螭角（贴合头部切线向后舒展掠出）
+      const neck = spine[2];
+      for (const side of [-1, 1]) {
+        const baseX = head.x - head.tx * unit * 0.25 + head.nx * side * unit * 0.82;
+        const baseY = head.y - head.ty * unit * 0.25 + head.ny * side * unit * 0.82;
+        const midX = neck.x - neck.tx * unit * 1.2 + neck.nx * side * unit * 2.15;
+        const midY = neck.y - neck.ty * unit * 1.2 + neck.ny * side * unit * 2.15;
+        const tipX = spine[5].x - spine[5].tx * unit * 0.8 + spine[5].nx * side * unit * (2.55 + thrust * 0.35);
+        const tipY = spine[5].y - spine[5].ty * unit * 0.8 + spine[5].ny * side * unit * (2.55 + thrust * 0.35);
+        ctx.moveTo(baseX, baseY);
+        ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+        ctx.quadraticCurveTo(
+          midX - head.nx * side * unit * 0.52,
+          midY - head.ny * side * unit * 0.52,
+          baseX - head.tx * unit * 0.72,
+          baseY - head.ty * unit * 0.72,
+        );
+        ctx.closePath();
+      }
+
+      // 肩/臀流线鳍（发力加速时略微收掠，增强速度劲道）
+      const finIndices = [10, 26];
+      for (const idx of finIndices) {
+        const anchor = spine[idx];
+        const aft = spine[Math.min(spine.length - 1, idx + 4)];
+        const reach = (idx === 10 ? 2.4 : 1.75) * unit * (1.06 - thrust * 0.14);
+        for (const side of [-1, 1]) {
+          const sx = anchor.x + anchor.nx * side * anchor.r * 0.88;
+          const sy = anchor.y + anchor.ny * side * anchor.r * 0.88;
+          const tipX = aft.x + aft.nx * side * (aft.r + reach);
+          const tipY = aft.y + aft.ny * side * (aft.r + reach);
+          const ex = aft.x + aft.nx * side * aft.r * 0.85;
+          const ey = aft.y + aft.ny * side * aft.r * 0.85;
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(
+            (sx + tipX) * 0.5 + anchor.tx * unit * 0.4,
+            (sy + tipY) * 0.5 + anchor.ty * unit * 0.4,
+            tipX,
+            tipY,
+          );
+          ctx.quadraticCurveTo((tipX + ex) * 0.5, (tipY + ey) * 0.5, ex, ey);
+          ctx.closePath();
+        }
+      }
+    }
+
     function attachCangchiOrbit(canvas) {
       const noop = { play: () => {}, dispose: () => {} };
-      if (!canvas || typeof canvas.getContext !== 'function' || typeof Path2D !== 'function') return noop;
+      if (!canvas || typeof canvas.getContext !== 'function') return noop;
       const mainCtx = canvas.getContext('2d');
       if (mainCtx === null) return noop;
       const doc = canvas.ownerDocument;
       if (!doc || typeof doc.createElement !== 'function') return noop;
 
       const maskCanvas = doc.createElement('canvas');
-      maskCanvas.width = CANGCHI_CELL_W;
-      maskCanvas.height = CANGCHI_CELL_H;
-      const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+      const maskCtx = maskCanvas.getContext?.('2d') ?? null;
       const textCanvas = doc.createElement('canvas');
-      const textCtx = textCanvas.getContext('2d');
+      const textCtx = textCanvas.getContext?.('2d') ?? null;
       if (!maskCtx || !textCtx) return noop;
 
-      const dragonBodyPath = new Path2D(CYBER_LONG_PATH);
-      const dragonEyePath = new Path2D(CYBER_LONG_EYE_PATH);
+      const dragonEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_PATH) : null;
+      const dragonEyeEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_EYE_PATH) : null;
       const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
@@ -656,13 +900,14 @@ window.__ModuleLoader__.load({
 
       const readThemePalette = () => {
         if (typeof getComputedStyle !== 'function') {
-          return { ink: '#1d4ed8', cyan: '#00b4e6', alpha: 0.26, fontFamily: 'monospace' };
+          return { ink: '#1d4ed8', cyan: '#00b4e6', pulse: '#00e5ff', alpha: 0.34, fontFamily: 'monospace' };
         }
         const cs = getComputedStyle(canvas);
         return {
           ink: cs.getPropertyValue('--heluo-cangchi-ink').trim() || '#1d4ed8',
           cyan: cs.getPropertyValue('--heluo-cangchi-cyan').trim() || '#00b4e6',
-          alpha: Number.parseFloat(cs.getPropertyValue('--heluo-cangchi-alpha')) || 0.26,
+          pulse: cs.getPropertyValue('--heluo-cangchi-pulse').trim() || '#00e5ff',
+          alpha: Number.parseFloat(cs.getPropertyValue('--heluo-cangchi-alpha')) || 0.34,
           fontFamily: cs.fontFamily || 'monospace',
         };
       };
@@ -670,14 +915,18 @@ window.__ModuleLoader__.load({
       const buildCodeTexture = () => {
         if (sceneW <= 0 || sceneH <= 0) return;
         const dpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
-        textCanvas.width = Math.ceil(sceneW * dpr);
-        textCanvas.height = Math.ceil(sceneH * dpr);
+        const w = Math.ceil(sceneW * dpr);
+        const hPx = Math.ceil(sceneH * dpr);
+        textCanvas.width = w;
+        textCanvas.height = hPx;
+        maskCanvas.width = w;
+        maskCanvas.height = hPx;
         textCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         textCtx.clearRect(0, 0, sceneW, sceneH);
 
         const { ink, cyan, fontFamily } = readThemePalette();
-        const fontSize = 8;
-        textCtx.font = `500 ${fontSize}px ${fontFamily}`;
+        const fontSize = 8.5;
+        textCtx.font = `600 ${fontSize}px ${fontFamily}`;
         textCtx.textBaseline = 'middle';
 
         let seed = 0x9e3779b9;
@@ -685,15 +934,15 @@ window.__ModuleLoader__.load({
           seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
           return seed / 0x100000000;
         };
-        for (let y = fontSize; y < sceneH; y += fontSize * 1.32) {
+        for (let y = fontSize; y < sceneH; y += fontSize * 1.28) {
           let x = -rand() * fontSize * 8;
           while (x < sceneW) {
             const phrase = CANGCHI_PHRASES[Math.floor(rand() * CANGCHI_PHRASES.length)];
-            const w = textCtx.measureText(phrase).width;
-            textCtx.fillStyle = rand() > 0.36 ? ink : cyan;
-            textCtx.globalAlpha = 0.58 + rand() * 0.42;
+            const tw = textCtx.measureText?.(phrase)?.width ?? phrase.length * fontSize * 0.6;
+            textCtx.fillStyle = rand() > 0.38 ? ink : cyan;
+            textCtx.globalAlpha = 0.65 + rand() * 0.35;
             textCtx.fillText(phrase, x, y);
-            x += w + fontSize * (0.45 + rand() * 0.75);
+            x += tw + fontSize * (0.42 + rand() * 0.65);
           }
         }
         textCtx.globalAlpha = 1;
@@ -706,80 +955,152 @@ window.__ModuleLoader__.load({
         mainCtx.clearRect(0, 0, width, height);
       };
 
-      const paintOrbitMask = (progress) => {
-        maskCtx.clearRect(0, 0, CANGCHI_CELL_W, CANGCHI_CELL_H);
-        const cx = CANGCHI_CELL_W * 0.5;
-        const cy = CANGCHI_CELL_H * 0.49;
-        const rx = CANGCHI_CELL_W * 0.34;
-        const ry = CANGCHI_CELL_H * 0.31;
-        const startTheta = Math.PI * 0.75;
-        const theta = startTheta + progress * Math.PI * 2;
+      /** 起势与收势处的数字苍螭龙印回响（复用 icon.svg 历史路径）。 */
+      const paintEmblemEcho = (ctx, x, y, strength, scaleMul, palette, fade) => {
+        if (!dragonEmblemPath || strength <= 0.01) return;
+        ctx.save();
+        ctx.translate(x, y);
+        const s = 0.22 * scaleMul;
+        ctx.scale(s, s);
+        ctx.translate(-CYBER_LONG_TRANSFORM.cx, -CYBER_LONG_TRANSFORM.cy);
+        ctx.save();
+        ctx.translate(CYBER_LONG_TRANSFORM.cx, CYBER_LONG_TRANSFORM.cy);
+        ctx.scale(CYBER_LONG_TRANSFORM.scaleX, CYBER_LONG_TRANSFORM.scaleY);
+        ctx.translate(CYBER_LONG_TRANSFORM.tx, CYBER_LONG_TRANSFORM.ty);
+        ctx.fillStyle = palette.cyan;
+        ctx.globalAlpha = strength * palette.alpha * 0.55 * fade;
+        ctx.fill(dragonEmblemPath);
+        ctx.restore();
+        if (dragonEyeEmblemPath) {
+          ctx.fillStyle = palette.pulse;
+          ctx.globalAlpha = strength * palette.alpha * 0.9 * fade;
+          ctx.fill(dragonEyeEmblemPath);
+        }
+        ctx.restore();
+      };
 
-        // 1. 双层环游涟漪轨道
-        maskCtx.save();
-        maskCtx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-        maskCtx.lineWidth = 0.9;
-        maskCtx.beginPath();
-        maskCtx.ellipse(cx, cy, rx * (1 + Math.sin(progress * Math.PI) * 0.05), ry * (1 + Math.sin(progress * Math.PI) * 0.05), 0, 0, Math.PI * 2);
-        maskCtx.stroke();
-        maskCtx.restore();
+      /** 数字化特色层：数据脊柱光脉、能量脉冲节点、双龙须、发光龙眼与比特尾流。 */
+      const paintDigitalAccents = (ctx, spine, unit, progress, thrust, palette, fade, isCodeMode) => {
+        const head = spine[0];
 
-        // 2. 流线水波尾迹（沿过去约 105° 轨道弧渐隐）
-        const trailSteps = 26;
-        const trailSpan = Math.PI * 0.58;
-        for (let i = 1; i <= trailSteps; i++) {
-          const frac = i / trailSteps;
-          const a = theta - frac * trailSpan;
-          const sway = Math.sin(progress * Math.PI * 10 - frac * 4.5) * 1.4 * frac;
-          const px = cx + (rx + sway) * Math.cos(a);
-          const py = cy + (ry + sway * 0.7) * Math.sin(a);
-          maskCtx.fillStyle = `rgba(255, 255, 255, ${(1 - frac) * 0.62})`;
-          maskCtx.beginPath();
-          maskCtx.arc(px, py, Math.max(0.7, (1 - frac) * 2.5), 0, Math.PI * 2);
-          maskCtx.fill();
+        // 1. 轨道数字化微光坐标标尺（仅在龙头邻域点亮）
+        ctx.save();
+        ctx.strokeStyle = palette.cyan;
+        ctx.globalAlpha = palette.alpha * 0.24 * fade;
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash?.([3, 7]);
+        ctx.beginPath();
+        ctx.ellipse(sceneLeft + sceneW * 0.5, sceneTop + sceneH * 0.49, sceneW * 0.36, sceneH * 0.33, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash?.([]);
+        ctx.restore();
+
+        // 2. 比特鳞甲微像素矩阵（pixels 模式核心数字质感）
+        if (!isCodeMode) {
+          const grid = Math.max(4.5, unit * 0.92);
+          ctx.save();
+          for (let i = 2; i < spine.length - 4; i += 1) {
+            const p = spine[i];
+            const gx = Math.round(p.x / grid) * grid;
+            const gy = Math.round(p.y / grid) * grid;
+            const hash = Math.sin(i * 12.9898 + Math.floor(progress * 28) * 78.233) * 43758.5453;
+            const sparkle = hash - Math.floor(hash);
+            if (sparkle < 0.32) continue;
+            const tile = grid * (0.48 + sparkle * 0.32);
+            ctx.fillStyle = sparkle > 0.72 ? palette.pulse : palette.cyan;
+            ctx.globalAlpha = palette.alpha * (0.35 + sparkle * 0.55) * fade * (1 - p.u * 0.55);
+            ctx.fillRect(gx - tile * 0.5, gy - tile * 0.5, tile, tile);
+          }
+          ctx.restore();
         }
 
-        // 3. 伴飞灵动水珠粒子
-        for (let k = 0; k < 8; k++) {
-          const phase = (progress * 2.2 + k * 0.13) % 1;
-          const a = theta - 0.22 - k * 0.14;
-          const offset = (k % 2 === 0 ? 1 : -1) * (2.5 + phase * 4.5);
-          const px = cx + (rx + offset) * Math.cos(a);
-          const py = cy + (ry + offset * 0.8) * Math.sin(a);
-          maskCtx.fillStyle = `rgba(255, 255, 255, ${(1 - phase) * 0.55})`;
-          maskCtx.beginPath();
-          maskCtx.arc(px, py, 0.9, 0, Math.PI * 2);
-          maskCtx.fill();
+        // 3. 数据脊柱光脉（沿 48 节活体脊柱绘制神经光束 + 3 枚自尾向头奔涌的数据脉冲）
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(spine[1].x, spine[1].y);
+        for (let i = 2; i < spine.length - 1; i++) {
+          const mx = (spine[i].x + spine[i + 1].x) * 0.5;
+          const my = (spine[i].y + spine[i + 1].y) * 0.5;
+          ctx.quadraticCurveTo(spine[i].x, spine[i].y, mx, my);
         }
+        ctx.strokeStyle = palette.cyan;
+        ctx.lineWidth = Math.max(1.1, unit * (isCodeMode ? 0.32 : 0.26));
+        ctx.globalAlpha = palette.alpha * (isCodeMode ? 1.15 : 0.92) * fade;
+        ctx.stroke();
 
-        // 4. 历史版本河洛苍螭主体（沿轨道切线方向游动，保持龙脊外张、C 形尾向心）
-        const x = cx + rx * Math.cos(theta);
-        const y = cy + ry * Math.sin(theta);
-        const vx = -rx * Math.sin(theta);
-        const vy = ry * Math.cos(theta);
-        const heading = Math.atan2(vy, vx) + 0.35 + Math.sin(progress * Math.PI * 10) * 0.08;
-        const dragonScale = 0.078;
+        // 3 枚能量数据脉冲包沿脊柱从尾向头高速传输
+        for (let k = 0; k < 3; k++) {
+          const uPulse = (1 - ((progress * 2.8 + k / 3) % 1));
+          const idx = Math.min(spine.length - 1, Math.max(1, Math.floor(uPulse * (spine.length - 1))));
+          const pt = spine[idx];
+          const size = unit * (0.55 + thrust * 0.35);
+          ctx.fillStyle = palette.pulse;
+          ctx.globalAlpha = Math.min(1, palette.alpha * 1.85) * fade;
+          ctx.fillRect(pt.x - size * 0.5, pt.y - size * 0.5, size, size);
+        }
+        ctx.restore();
 
-        maskCtx.save();
-        maskCtx.translate(x, y);
-        maskCtx.rotate(heading);
-        maskCtx.scale(dragonScale, dragonScale);
-        maskCtx.translate(-CYBER_LONG_TRANSFORM.cx, -CYBER_LONG_TRANSFORM.cy);
+        // 4. 龙头流线龙眼与双飘逸龙须
+        ctx.save();
+        const eyeX = head.x + head.tx * unit * 1.15 + head.nx * unit * 0.25;
+        const eyeY = head.y + head.ty * unit * 1.15 + head.ny * unit * 0.25;
+        ctx.fillStyle = palette.pulse;
+        ctx.globalAlpha = Math.min(1, palette.alpha * 2.1) * fade;
+        ctx.beginPath();
+        ctx.arc(eyeX, eyeY, Math.max(1.4, unit * 0.34), 0, Math.PI * 2);
+        ctx.fill();
 
-        maskCtx.save();
-        maskCtx.translate(CYBER_LONG_TRANSFORM.cx, CYBER_LONG_TRANSFORM.cy);
-        maskCtx.scale(CYBER_LONG_TRANSFORM.scaleX, CYBER_LONG_TRANSFORM.scaleY);
-        maskCtx.translate(CYBER_LONG_TRANSFORM.tx, CYBER_LONG_TRANSFORM.ty);
-        maskCtx.fillStyle = '#ffffff';
-        maskCtx.fill(dragonBodyPath);
-        maskCtx.restore();
+        // 双龙须随游动速度与高频波动自然飘曳
+        ctx.strokeStyle = palette.cyan;
+        ctx.lineWidth = Math.max(0.9, unit * 0.17);
+        ctx.globalAlpha = palette.alpha * 0.95 * fade;
+        for (const side of [-1, 1]) {
+          const wStartX = head.x + head.tx * unit * 1.9 + head.nx * side * unit * 0.45;
+          const wStartY = head.y + head.ty * unit * 1.9 + head.ny * side * unit * 0.45;
+          ctx.beginPath();
+          ctx.moveTo(wStartX, wStartY);
+          let px = wStartX;
+          let py = wStartY;
+          for (let s = 1; s <= 5; s++) {
+            const f = s / 5;
+            const flutter = Math.sin(progress * Math.PI * 22 - s * 1.1 + side) * unit * (0.55 + f * 0.9);
+            px = wStartX - head.tx * unit * (s * 1.15) + head.nx * (side * unit * (0.7 + f * 1.4) + flutter);
+            py = wStartY - head.ty * unit * (s * 1.15) + head.ny * (side * unit * (0.7 + f * 1.4) + flutter);
+            ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
 
-        maskCtx.globalCompositeOperation = 'destination-out';
-        maskCtx.fillStyle = '#000000';
-        maskCtx.fill(dragonEyePath);
-        maskCtx.restore();
-
-        return maskCtx.getImageData(0, 0, CANGCHI_CELL_W, CANGCHI_CELL_H).data;
+        // 5. 摆尾甩出的数字化比特尾流（微方像素、扫描短线与 0/1 字符闪点）
+        ctx.save();
+        ctx.font = `600 ${Math.max(8, Math.round(unit * 1.45))}px ${palette.fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const wakeCount = 16;
+        for (let k = 0; k < wakeCount; k++) {
+          const frac = (k + 1) / wakeCount;
+          const anchorIdx = Math.min(spine.length - 1, Math.floor(spine.length * (0.45 + frac * 0.55)));
+          const pt = spine[anchorIdx];
+          const phase = (progress * 3.4 + k * 0.19) % 1;
+          const spread = (k % 2 === 0 ? 1 : -1) * (unit * (0.8 + phase * 3.6));
+          const driftBack = phase * unit * (3.5 + thrust * 3.5);
+          const px = pt.x - pt.tx * driftBack + pt.nx * spread;
+          const py = pt.y - pt.ty * driftBack + pt.ny * spread;
+          const alpha = (1 - phase) * palette.alpha * (0.55 + thrust * 0.45) * fade;
+          if (alpha < 0.02) continue;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = k % 3 === 0 ? palette.pulse : k % 2 === 0 ? palette.cyan : palette.ink;
+          if (k % 5 === 0) {
+            ctx.fillText(k % 2 === 0 ? '1' : '0', px, py);
+          } else if (k % 3 === 0) {
+            ctx.fillRect(px - unit * 0.85, py - 0.7, unit * 1.7, 1.4);
+          } else {
+            const sq = Math.max(1.8, (1 - phase) * unit * 0.62);
+            ctx.fillRect(px - sq * 0.5, py - sq * 0.5, sq, sq);
+          }
+        }
+        ctx.restore();
       };
 
       const paint = (now) => {
@@ -790,38 +1111,68 @@ window.__ModuleLoader__.load({
           startedAt = null;
           return;
         }
-        const pixels = paintOrbitMask(progress);
-        const fade = Math.min(1, progress * 10, (1 - progress) * 8);
-        const { ink, cyan, alpha: baseAlpha } = readThemePalette();
+
+        const cx = sceneLeft + sceneW * 0.5;
+        const cy = sceneTop + sceneH * 0.49;
+        const rx = sceneW * 0.36;
+        const ry = sceneH * 0.33;
+        const { spine, unit, thrust } = buildDragonSpine(progress, cx, cy, rx, ry, sceneH);
+        const fade = Math.min(1, progress * 9, (1 - progress) * 7.5);
+        const palette = readThemePalette();
+
+        // 起势（0..0.15）与潜龙归印收势（0.82..1）处的苍螭龙印回响
+        if (progress < 0.16) {
+          const intro = Math.sin((progress / 0.16) * Math.PI);
+          paintEmblemEcho(mainCtx, spine[0].x, spine[0].y, intro, 0.85 + progress * 1.5, palette, fade);
+        } else if (progress > 0.82) {
+          const outro = Math.sin(((progress - 0.82) / 0.18) * Math.PI);
+          paintEmblemEcho(mainCtx, spine[0].x, spine[0].y, outro, 0.9 + (progress - 0.82) * 1.8, palette, fade);
+        }
 
         if (activeMode === 'code') {
+          const dpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
+          maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          maskCtx.clearRect(0, 0, sceneW, sceneH);
+          maskCtx.save();
+          maskCtx.translate(-sceneLeft, -sceneTop);
+          traceDragonBody(maskCtx, spine, unit, thrust);
+          maskCtx.fillStyle = '#ffffff';
+          maskCtx.fill();
+          maskCtx.restore();
+
           mainCtx.save();
-          mainCtx.globalAlpha = Math.min(1, baseAlpha * 1.15) * fade;
+          mainCtx.globalAlpha = Math.min(1, palette.alpha * 1.35) * fade;
           mainCtx.drawImage(textCanvas, sceneLeft, sceneTop, sceneW, sceneH);
           mainCtx.globalAlpha = 1;
           mainCtx.globalCompositeOperation = 'destination-in';
           mainCtx.drawImage(maskCanvas, sceneLeft, sceneTop, sceneW, sceneH);
           mainCtx.restore();
+
+          paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, true);
           return;
         }
 
-        const cell = sceneW / CANGCHI_CELL_W;
-        const grad = mainCtx.createLinearGradient(sceneLeft, sceneTop + sceneH, sceneLeft + sceneW, sceneTop);
-        grad.addColorStop(0, ink);
-        grad.addColorStop(0.55, ink);
-        grad.addColorStop(1, cyan);
+        // pixels 模式：河洛蓝青流光龙躯 + 比特鳞甲 + 数据脊柱光脉 + 数字尾流
+        const head = spine[0];
+        const tail = spine[spine.length - 1];
+        const grad = mainCtx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+        grad.addColorStop(0, palette.ink);
+        grad.addColorStop(0.55, palette.ink);
+        grad.addColorStop(0.88, palette.cyan);
+        grad.addColorStop(1, palette.pulse);
+
+        mainCtx.save();
+        traceDragonBody(mainCtx, spine, unit, thrust);
         mainCtx.fillStyle = grad;
-        for (let py = 0; py < CANGCHI_CELL_H; py++) {
-          for (let px = 0; px < CANGCHI_CELL_W; px++) {
-            const a = pixels[(py * CANGCHI_CELL_W + px) * 4 + 3] / 255;
-            if (a < 0.04) continue;
-            mainCtx.globalAlpha = a * baseAlpha * fade;
-            mainCtx.beginPath();
-            mainCtx.arc(sceneLeft + (px + 0.5) * cell, sceneTop + (py + 0.5) * cell, Math.max(0.8, a * cell * 0.44), 0, Math.PI * 2);
-            mainCtx.fill();
-          }
-        }
-        mainCtx.globalAlpha = 1;
+        mainCtx.globalAlpha = palette.alpha * 0.72 * fade;
+        mainCtx.fill();
+        mainCtx.strokeStyle = palette.cyan;
+        mainCtx.lineWidth = Math.max(0.9, unit * 0.18);
+        mainCtx.globalAlpha = palette.alpha * 0.9 * fade;
+        mainCtx.stroke();
+        mainCtx.restore();
+
+        paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, false);
       };
 
       const tick = (now) => {
@@ -846,11 +1197,11 @@ window.__ModuleLoader__.load({
         canvas.height = Math.round(height * dpr);
         mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         sceneW = Math.min(Math.max(width * 0.92, 620), height * 1.65, 1020);
-        sceneH = (sceneW * CANGCHI_CELL_H) / CANGCHI_CELL_W;
+        sceneH = sceneW * 0.56;
         sceneLeft = (width - sceneW) / 2;
         sceneTop = height * 0.45 - sceneH / 2;
         buildCodeTexture();
-        if (startedAt !== null) paint(performance.now());
+        if (startedAt !== null) paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
       };
 
       const scheduleResize = () => {
@@ -931,38 +1282,35 @@ window.__ModuleLoader__.load({
 
     const useOrbitId = React.useId;
 
-    function HeroOrbitRing() {
-      const uid = typeof useOrbitId === 'function' ? String(useOrbitId()).replace(/[^A-Za-z0-9_-]/gu, '_') : 'orbit';
-      const grad1 = `heluo-orbit-1-${uid}`;
-      const grad2 = `heluo-orbit-2-${uid}`;
+    /** 2 处右侧整体品牌徽章的数字四角光框，呼应数字苍螭视觉语言。 */
+    function HeroBrandFrame() {
+      const uid = typeof useOrbitId === 'function' ? String(useOrbitId()).replace(/[^A-Za-z0-9_-]/gu, '_') : 'frame';
+      const gradId = `heluo-emblem-ring-${uid}`;
       return h(
         'svg',
-        { className: 'heluo-hero-orbit', viewBox: '0 0 64 64', fill: 'none', 'aria-hidden': 'true' },
+        { className: 'heluo-hero-frame-svg', viewBox: '0 0 68 68', fill: 'none', 'aria-hidden': 'true' },
         h(
           'defs',
           null,
           h(
             'linearGradient',
-            { id: grad1, x1: '6', y1: '6', x2: '58', y2: '58', gradientUnits: 'userSpaceOnUse' },
-            h('stop', { offset: '0%', stopColor: '#2563EB', stopOpacity: '0.12' }),
-            h('stop', { offset: '50%', stopColor: '#00D2FE', stopOpacity: '0.78' }),
-            h('stop', { offset: '100%', stopColor: '#00F5FF', stopOpacity: '0.06' }),
-          ),
-          h(
-            'linearGradient',
-            { id: grad2, x1: '58', y1: '12', x2: '8', y2: '52', gradientUnits: 'userSpaceOnUse' },
-            h('stop', { offset: '0%', stopColor: '#38BDF8', stopOpacity: '0' }),
-            h('stop', { offset: '55%', stopColor: '#3B82F6', stopOpacity: '0.5' }),
-            h('stop', { offset: '100%', stopColor: '#00F5FF', stopOpacity: '0' }),
+            { id: gradId, x1: '6', y1: '6', x2: '62', y2: '62', gradientUnits: 'userSpaceOnUse' },
+            h('stop', { offset: '0%', stopColor: '#38BDF8', stopOpacity: '0.85' }),
+            h('stop', { offset: '55%', stopColor: '#2563EB', stopOpacity: '0.32' }),
+            h('stop', { offset: '100%', stopColor: '#00F5FF', stopOpacity: '0.78' }),
           ),
         ),
-        h('path', { d: 'M 10 32 A 22 22 0 0 1 51 20', stroke: `url(#${grad1})`, strokeWidth: '1.05', strokeLinecap: 'round' }),
-        h('path', { d: 'M 54 32 A 22 22 0 0 1 13 44', stroke: `url(#${grad2})`, strokeWidth: '0.9', strokeLinecap: 'round' }),
-        h('circle', { cx: '51', cy: '20', r: '1.8', fill: '#00D2FE' }),
+        h('path', {
+          d: 'M 4 17 L 4 10 Q 4 4 10 4 L 17 4 M 51 4 L 58 4 Q 64 4 64 10 L 64 17 M 64 51 L 64 58 Q 64 64 58 64 L 51 64 M 17 64 L 10 64 Q 4 64 4 58 L 4 51',
+          stroke: `url(#${gradId})`,
+          strokeWidth: '1.25',
+          strokeLinecap: 'round',
+        }),
+        h('circle', { className: 'heluo-hero-frame-node', cx: '60.5', cy: '7.5', r: '2.1', fill: '#00D2FE' }),
       );
     }
 
-    /** `conversation.hero.brand.mark`：2 处专用小原 AI 变体 + 「原启新境 智能工作台」，维持宿主类名。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
       return h(
@@ -977,33 +1325,50 @@ window.__ModuleLoader__.load({
             'aria-label': PRODUCT_NAME,
             title: `${PRODUCT_NAME} · ${HERO_HEADLINE}`,
           },
-          h(HeroOrbitRing),
-          h('img', {
-            src: HERO_MARK_ICON.src,
-            alt: '',
-            'aria-hidden': 'true',
-            width: size,
-            height: size,
-            className: imgClass,
-            draggable: false,
-            style: { objectFit: 'contain' },
-          }),
+          h(HeroBrandFrame),
+          h(
+            'span',
+            { className: 'heluo-hero-emblem', 'aria-hidden': 'true' },
+            h('span', { className: 'heluo-hero-emblem-grid' }),
+            h('img', {
+              src: HERO_MARK_ICON.src,
+              alt: '',
+              'aria-hidden': 'true',
+              width: size,
+              height: size,
+              className: imgClass,
+              draggable: false,
+              style: { objectFit: 'contain' },
+            }),
+          ),
         ),
+        h('span', { className: 'heluo-hero-divider', 'aria-hidden': 'true' }),
         h(
           'span',
           { className: 'heluo-hero-copy' },
-          h('span', { className: 'heluo-hero-headline' }, HERO_HEADLINE),
           h(
             'span',
-            { className: 'heluo-hero-badge' },
-            h('span', { className: 'heluo-hero-badge-dot', 'aria-hidden': 'true' }),
-            h('span', null, HERO_BADGE),
+            { className: 'heluo-hero-title-row' },
+            h('span', { className: 'heluo-hero-headline' }, HERO_HEADLINE),
+            h(
+              'span',
+              { className: 'heluo-hero-badge' },
+              h('span', { className: 'heluo-hero-badge-dot', 'aria-hidden': 'true' }),
+              h('span', null, HERO_BADGE),
+            ),
+          ),
+          h(
+            'span',
+            { className: 'heluo-hero-subbrand' },
+            h('span', { className: 'heluo-hero-subbrand-zh' }, PRODUCT_NAME),
+            h('span', { className: 'heluo-hero-subbrand-sep', 'aria-hidden': 'true' }, '·'),
+            h('span', { className: 'heluo-hero-subbrand-en' }, PRODUCT_NAME_EN),
           ),
         ),
       );
     }
 
-    /** `conversation.hero.frame`：首页空白状态渲染空间光场与河洛苍螭 360° 游动画布，对话态保持纯透。 */
+    /** `conversation.hero.frame`：首页空白状态渲染空间光场与河洛苍螭蛇形游动画布，对话态保持纯透。 */
     function HeroFrameLayer({ hero, children } = {}) {
       const orbitRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
       const bindCanvas = (node) => {
@@ -1126,7 +1491,7 @@ window.__ModuleLoader__.load({
       name: 'forge-brand',
       inject,
       apply,
-      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri },
+      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri, swimProgression, buildDragonSpine },
     };
   },
 });
