@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -431,15 +431,17 @@ test('NSIS refuses duplicate or manual handoff and omits a missing process ID', 
   assert.deepEqual(await handoff, { action: 'nsis-install', path: downloadedPath });
 });
 
-test('the NSIS registry scope must uniquely match the running installation', async () => {
+test('automatic NSIS upgrade requires one registered copy matching the running installation', async () => {
   const directory = 'C:\\Apps\\小原办公';
   const options = {
     guid: '3fa730a8-e95c-45dc-9724-c525f3654136',
     execPath: `${directory}\\heluo-forge-enterprise.exe`,
     resolvePath: async (path) => path,
   };
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), '/currentuser');
-  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), '/allusers');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: null }) }), '/currentuser');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: directory }) }), '/allusers');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), null);
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原办公' }) }), null);
   assert.equal(await readWindowsInstallScope({ ...options, guid: 'anything else', readLocations: async () => assert.fail('incorrect GUID must not query the registry') }), null);
@@ -472,6 +474,25 @@ test('an unconfirmed NSIS scope offers only a verified file location and never s
   assert.deepEqual(await updater.openUpdatePackage({ showInFolder: (path) => assert.equal(path, downloadedPath) }), {
     action: 'reveal-nsis', path: downloadedPath,
   });
+});
+
+test('NSIS scope is rechecked after the workspace stops and a changed registration only allows locating the package', async (t) => {
+  const payload = Buffer.from('valid installer');
+  let scope = '/currentuser';
+  const updater = createUpdater({
+    currentVersion: '0.1.0', platform: 'win32', resolveNsisScope: async () => scope,
+    feedUrl: 'https://update.corp.example/desktop', cacheDir: tempDir(t),
+    fetchText: async () => `version: 0.2.0\npath: setup.exe\nsha512: ${sha512Base64(payload)}\n`,
+    fetchBuffer: async () => { throw new Error('no blockmap'); },
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  await updater.downloadUpdate();
+  await assert.rejects(updater.applyUpdate({
+    stopRuntime: async () => { scope = '/allusers'; },
+    spawnInstaller: async () => assert.fail('the old scope cannot be used after it changed'),
+  }), { code: 'UPDATE_INSTALL_SCOPE_CHANGED' });
+  assert.equal(updater.getAction(), 'reveal-nsis');
 });
 
 test('the updater rejects manifests for the wrong package format before offering a handoff', async (t) => {
@@ -877,23 +898,28 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
 
   let spawned = null;
+  const handoff = [];
   const processId = await applyWindowsZipUpdate({
     zipPath,
     execPath,
     pid: 4242,
     tempDir: swapTemp,
     extractZip: async (_zip, dest) => {
+      assert.deepEqual(handoff, [], 'the attempt starts only after archive preparation');
       const nested = join(dest, 'heluo-forge-enterprise');
       mkdirSync(join(nested, 'resources'), { recursive: true });
       writeFileSync(join(nested, 'heluo-forge-enterprise.exe'), 'new-exe');
       writeFileSync(join(nested, 'resources', 'app.asar'), 'new-asar');
     },
+    beforeHandoff: () => handoff.push('record'),
     spawnSwap: async (scriptPath, args, opts) => {
+      handoff.push('spawn');
       spawned = { scriptPath, args, opts };
       return 4243;
     },
   });
   assert.equal(processId, 4243);
+  assert.deepEqual(handoff, ['record', 'spawn']);
 
   assert.ok(spawned !== null);
   assert.equal(existsSync(spawned.scriptPath), true);
@@ -906,11 +932,12 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.match(ps1, /Assert-AppLayout \$BackupPath\r\n\s*\[System\.IO\.Directory\]::Move/u);
   assert.doesNotMatch(ps1, /Remove-Item -LiteralPath \$BackupPath/u, 'unclassified files in the previous app directory must remain recoverable');
   assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
-  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
-  assert.match(ps1, /\$NewProc\.HasExited/u);
+  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$Directory \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
+  assert.match(ps1, /\$Process\.HasExited/u);
   assert.match(ps1, /\$OldInPlace = \$true/u);
-  assert.match(ps1, /if \(\$OldExited -and \$OldInPlace -and \(Test-Path/u);
+  assert.match(ps1, /\$SwapError = \$_[\s\S]+if \(\$OldInPlace\)[\s\S]+Start-CheckedApp \$AppDir[\s\S]+无法自动打开旧版/u);
   assert.match(ps1, /\$SwapError = \$_/u);
+  assert.match(ps1, /\$RecoveryText = "[^"\n]+\$BackupPath"[\s\S]+\[System\.Windows\.Forms\.MessageBox\]::Show\(\$RecoveryText/u);
   const expectedStaging = spawned.args[spawned.args.indexOf('-StagingRoot') + 1];
   assert.match(expectedStaging, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\._hf_u_4242_`, 'u'));
   assert.deepEqual(spawned.args, [
@@ -940,7 +967,7 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
       extractZip: async () => { throw new Error('must not extract for non-dedicated dir'); },
       spawnSwap: async () => { throw new Error('must not spawn for non-dedicated dir'); },
     }),
-    (error) => error?.code === 'UPDATE_APPLY_FAILED',
+    { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' },
   );
   assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
 
@@ -985,6 +1012,14 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   rmSync(nestedNote);
   assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
 
+  const junction = join(appDir, 'resources', 'primary-runtime', 'external-directory');
+  symlinkSync(preExisting, junction, 'junction');
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
+  await mixedUpdater.checkForUpdates();
+  await mixedUpdater.downloadUpdate();
+  assert.equal(mixedUpdater.getAction(), 'reveal-zip');
+  rmSync(junction);
+
   // Extraction spans a window where a user could add files to an application directory.
   const lateNote = join(appDir, 'resources', 'primary-runtime', 'personal.txt');
   await assert.rejects(applyWindowsZipUpdate({
@@ -999,7 +1034,7 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
       writeFileSync(lateNote, 'keep-late');
     },
     spawnSwap: async () => assert.fail('must not swap a directory changed during extraction'),
-  }), { code: 'UPDATE_APPLY_FAILED' });
+  }), { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' });
   assert.equal(readFileSync(lateNote, 'utf8'), 'keep-late');
   rmSync(lateNote);
 
@@ -1018,4 +1053,36 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
     (error) => error?.code === 'UPDATE_APPLY_FAILED',
   );
   assert.equal(readFileSync(join(preExisting, 'keep.txt'), 'utf8'), 'safe');
+});
+
+test('an unwritable ZIP staging parent only allows locating the verified package', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async (t) => {
+  const parent = tempDir(t);
+  const appDir = join(parent, 'app');
+  const execPath = join(appDir, 'app.exe');
+  mkdirSync(join(appDir, 'resources'), { recursive: true });
+  writeFileSync(execPath, 'exe');
+  writeFileSync(join(appDir, 'resources', 'app.asar'), 'app');
+  const payload = Buffer.from('verified ZIP');
+  const updater = createUpdater({
+    currentVersion: '0.1.0', platform: 'win32', installKind: 'win-zip',
+    isDedicatedDir: () => isDedicatedAppDir(appDir, 'app.exe'),
+    feedUrl: 'https://update.corp.example/desktop', cacheDir: tempDir(t),
+    fetchText: async () => `version: 0.2.0\npath: update.zip\nsha512: ${sha512Base64(payload)}\n`,
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  await updater.downloadUpdate();
+  assert.equal(updater.getAction(), 'install-zip');
+  chmodSync(parent, 0o555);
+  try {
+    await assert.rejects(updater.applyUpdate({
+      stopRuntime: async () => {},
+      applyZipUpdate: (zipPath) => applyWindowsZipUpdate({
+        zipPath, execPath, beforeHandoff: () => assert.fail('must not record an unstarted handoff'),
+      }),
+    }), { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' });
+    assert.equal(updater.getAction(), 'reveal-zip');
+  } finally {
+    chmodSync(parent, 0o700);
+  }
 });

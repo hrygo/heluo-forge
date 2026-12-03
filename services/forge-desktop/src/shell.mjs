@@ -139,9 +139,11 @@ export function startShell(electron, options) {
     updateShownVersion: null,
     updateFeedback: null,
     updateOperation: false,
+    updateStopPending: false,
     updateSuccess: null,
     updateRequiredPhase: null,
     updateRequiredPrimary: null,
+    updateRequiredRevision: 0,
     workspaceLoaded: false,
     trustedOrigin: null,
     onStatusPage: false,
@@ -387,21 +389,20 @@ export function startShell(electron, options) {
   }
 
   /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
-  async function stopRuntimeBounded() {
+  async function stopRuntimeBounded(onTimeout) {
     const rt = context.runtime;
     if (rt === null) return true;
     context.runtimeStopAttempted = rt;
     let timer;
     const wait = new Promise((resolveWait) => {
-      timer = setTimeout(() => resolveWait(false), options.failureStopWaitMs ?? 5_000);
+      timer = setTimeout(() => resolveWait(null), options.failureStopWaitMs ?? 5_000);
       timer.unref?.();
     });
-    const stopped = await Promise.race([
-      Promise.resolve().then(() => rt.stop()).then(() => true, () => false),
-      wait,
-    ]);
+    const completion = Promise.resolve().then(() => rt.stop()).then(() => true, () => false);
+    const stopped = await Promise.race([completion, wait]);
     clearTimeout(timer);
-    return stopped;
+    if (stopped === null) onTimeout?.(completion);
+    return stopped === true;
   }
 
   async function handleWorkspaceStartFailure(error, retryable = RETRYABLE_WORKSPACE_CODES.has(error?.code)) {
@@ -610,22 +611,23 @@ export function startShell(electron, options) {
   }
 
   function updateModel() {
-    const stored = updatePreference((preferences) => preferences.status());
+    const stored = updatePreference((preferences) => preferences.status(context.updateVersion));
     if (stored?.phase === 'updated' && context.workspaceLoaded) context.updateSuccess = stored.version;
     if (context.updateSuccess !== null) return { phase: 'updated', version: context.updateSuccess, primary: 'none' };
     const version = context.updateVersion;
     const action = packageAction();
     const [primary = 'none'] = PACKAGE_ACTIONS[action] ?? [];
-    const feedback = context.updateFeedback ?? (stored?.phase === 'failed' ? { phase: 'apply-error' } : null);
+    const feedback = context.updateFeedback ?? (stored?.phase === 'failed' && action !== null ? { phase: 'apply-error' } : null);
     if (feedback?.phase === 'installing') return { phase: 'installing', version, primary: 'none' };
     if (stored?.phase === 'pending' && feedback?.phase !== 'download-error') {
-      return { ...stored, primary: action === null ? 'none' : 'locate-package' };
+      return { ...stored, primary: action === null ? 'none' : 'locate-package', packageVersion: action === null ? null : version };
     }
     if (feedback !== null) {
       const { phase, problem = '', needsPackage = false } = feedback;
       if (phase === 'download-error') return { phase, version, primary: 'retry-download', needsPackage };
-      if (phase === 'opened') return { phase, version, primary: 'exit' };
+      if (phase === 'opened') return { phase, version, primary: 'exit', canReopen: action === 'open-dmg' || action === 'open-deb' };
       if (phase === 'open-error') return { phase, version, primary: 'retry-open', canLocate: action === 'open-dmg' || action === 'open-deb' };
+      if (context.updateStopPending) return { phase, version, primary: 'none', problem };
       return { phase, version, primary: primary === 'install' ? 'retry-install' : primary, problem };
     }
     return action === null ? null : { phase: 'ready', version, primary, canSnooze: !context.updateOfferRequired };
@@ -667,9 +669,11 @@ export function startShell(electron, options) {
       expanded: expanded ? '1' : '0',
       phase: model.phase,
       version: model.version ?? '',
+      packageVersion: model.packageVersion ?? '',
       primary: model.primary,
       problem: model.problem ?? '',
       canLocate: model.canLocate ? '1' : '0',
+      canReopen: model.canReopen ? '1' : '0',
       canSnooze: model.canSnooze ? '1' : '0',
       needsPackage: model.needsPackage ? '1' : '0',
       dark: electron.nativeTheme?.shouldUseDarkColors ? '1' : '0',
@@ -690,10 +694,14 @@ export function startShell(electron, options) {
       code: 'UPDATE_REQUIRED',
       action: model.phase === 'download-error' ? 'retry-update' : 'apply-update',
       reason: `当前版本需要更新至 ${context.updateVersion ?? ''} 后才能进入工作台。`.trim(),
+      updateRevision: String(++context.updateRequiredRevision),
       updatePrimary: model.primary,
       updatePhase: model.phase,
+      updateVersion: model.version ?? '',
+      updatePackageVersion: model.packageVersion ?? '',
       updateProblem: model.problem ?? '',
       updateLocate: model.canLocate ? '1' : '0',
+      updateReopen: model.canReopen ? '1' : '0',
       updateNeedsPackage: model.needsPackage ? '1' : '0',
       ...(options.diagnosticLog && model.phase.endsWith('-error') ? { log: options.diagnosticLog } : {}),
     });
@@ -790,9 +798,10 @@ export function startShell(electron, options) {
       updatePresentation({ focus: true, allowAutomatic: false });
       return;
     }
-    if (action !== 'primary' && action !== 'locate') return;
+    if (action !== 'primary' && action !== 'locate' && action !== 'reopen') return;
     if (action === 'locate' && !model.canLocate) return;
-    const primary = action === 'locate' ? 'locate-package' : model.primary;
+    if (action === 'reopen' && !model.canReopen) return;
+    const primary = action === 'locate' ? 'locate-package' : action === 'reopen' ? 'retry-open' : model.primary;
     if (primary === 'none') return;
     if (primary === 'retry-download') {
       await retryUpdateCheckAndDownload();
@@ -826,15 +835,23 @@ export function startShell(electron, options) {
     }
   }
 
+  async function restartWorkspaceAfterUpdate(runtime) {
+    if (runtime === null || context.runtime !== runtime || context.updateForce || context.quitting) return;
+    context.runtime = null;
+    showStatus({ state: 'starting' });
+    await startWorkspace({ checkedUpdate: { status: 'idle' } });
+  }
+
   async function applyPendingUpdate(version) {
+    const runtime = context.runtime;
     let stopped = false;
+    let lateStop = null;
     let began = false;
     let confirmed = false;
-    const launchInstaller = (launch) => async (...args) => {
+    const beginInstall = () => {
       const saved = updatePreference((preferences) => { preferences.beginInstall(version); return true; });
       if (!saved) fail('UPDATE_NOTICE_STATE_FAILED', 'could not record the installation attempt');
       began = true;
-      return launch(...args);
     };
     try {
       const { response } = await electron.dialog.showMessageBox(context.window, {
@@ -851,11 +868,14 @@ export function startShell(electron, options) {
       updatePresentation({ allowAutomatic: false });
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
-          stopped = await stopRuntimeBounded();
+          stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
         },
-        spawnInstaller: options.spawnInstaller && launchInstaller(options.spawnInstaller),
-        applyZipUpdate: options.applyZipUpdate && launchInstaller(options.applyZipUpdate),
+        spawnInstaller: options.spawnInstaller && ((...args) => {
+          beginInstall();
+          return options.spawnInstaller(...args);
+        }),
+        applyZipUpdate: options.applyZipUpdate && ((path) => options.applyZipUpdate(path, { beforeHandoff: beginInstall })),
       });
       if (result.processId !== undefined) updatePreference((preferences) => preferences.setInstallerPid(result.processId));
       context.quitting = true;
@@ -863,10 +883,11 @@ export function startShell(electron, options) {
     } catch (error) {
       if (!confirmed || context.quitting) return;
       if (began) updatePreference((preferences) => preferences.failInstall());
+      context.updateStopPending = lateStop !== null;
       if (error?.code === 'UPDATE_PACKAGE_CHANGED') {
         context.updateReady = false;
         updateDownloadFailed(error.code);
-      } else if (error?.code === 'UPDATE_INSTALL_SCOPE_CHANGED') {
+      } else if (error?.code === 'UPDATE_INSTALL_SCOPE_CHANGED' || error?.code === 'UPDATE_MANUAL_INSTALL_REQUIRED') {
         context.updateFeedback = null;
         updatePresentation({ focus: true, allowAutomatic: false });
       } else {
@@ -877,10 +898,18 @@ export function startShell(electron, options) {
         record(failureRecord({ at: now(), code: error?.code ?? 'UPDATE_APPLY_FAILED' }));
         updatePresentation({ focus: true, allowAutomatic: false });
       }
-      if (stopped && context.runtime !== null && !context.updateForce) {
-        context.runtime = null;
-        showStatus({ state: 'starting' });
-        await startWorkspace({ checkedUpdate: { status: 'idle' } });
+      if (stopped) await restartWorkspaceAfterUpdate(runtime);
+      if (lateStop !== null) {
+        void lateStop.then(async (exited) => {
+          context.updateStopPending = false;
+          if (context.quitting) return;
+          if (exited) {
+            context.updateFeedback = null;
+            await restartWorkspaceAfterUpdate(runtime);
+          } else {
+            updatePresentation({ allowAutomatic: false });
+          }
+        }).catch(report);
       }
     }
   }
@@ -1067,22 +1096,27 @@ export function startShell(electron, options) {
       if (!isMainFrame || !context.onStatusPage || context.quitting) return;
       const parsed = parseStatusPageUrl(url);
       if (parsed === null) return;
+      const currentUpdatePage = parsed.searchParams.get('updateRevision') === String(context.updateRequiredRevision);
       if (parsed.hash === '#heluo-retry') {
-        if (context.statusAction === 'retry-setup' && context.pendingRetry) {
+        if (parsed.searchParams.has('updateRevision')) {
+          if (context.statusAction === 'retry-update' && currentUpdatePage && canRetryUpdate()) {
+            void retryUpdateCheckAndDownload();
+          }
+        } else if (context.statusAction === 'retry-setup' && context.pendingRetry) {
           void retryFirstRun();
         } else if (context.statusAction === 'retry-workspace' && context.pendingWorkspaceRetry) {
           void retryWorkspaceStart();
-        } else if (context.statusAction === 'retry-update' && canRetryUpdate()) {
-          void retryUpdateCheckAndDownload();
         }
-      } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update'
+      } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && currentUpdatePage
         && context.updateRequiredPhase !== 'opened') {
         void handleUpdateAction('primary', { expectedPrimary: context.updateRequiredPrimary });
-      } else if (parsed.hash === '#heluo-exit-update' && context.statusAction === 'apply-update'
+      } else if (parsed.hash === '#heluo-exit-update' && context.statusAction === 'apply-update' && currentUpdatePage
         && context.updateRequiredPhase === 'opened') {
-        void handleUpdateAction('primary');
-      } else if (parsed.hash === '#heluo-locate-update' && context.statusAction === 'apply-update') {
+        void handleUpdateAction('primary', { expectedPrimary: 'exit' });
+      } else if (parsed.hash === '#heluo-locate-update' && context.statusAction === 'apply-update' && currentUpdatePage) {
         void handleUpdateAction('locate');
+      } else if (parsed.hash === '#heluo-reopen-update' && context.statusAction === 'apply-update' && currentUpdatePage) {
+        void handleUpdateAction('reopen');
       } else if (parsed.hash === '#heluo-diagnose') {
         if (context.diagnosisTarget !== null) {
           void runDiagnosis(context.diagnosisTarget);

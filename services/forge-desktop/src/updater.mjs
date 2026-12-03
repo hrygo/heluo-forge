@@ -298,16 +298,14 @@ export async function readWindowsInstallScope({ guid, execPath, readLocations = 
   const runningDir = await normalize(win32.dirname(execPath)).catch(() => null);
   if (runningDir === null) return null;
   const locations = await readLocations(guid).catch(() => null);
-  if (locations === null) return null;
-  const matches = await Promise.all([locations.user, locations.machine].map(async (location) => {
-    try {
-      return typeof location === 'string' && await normalize(location) === runningDir;
-    } catch {
-      return false;
-    }
-  }));
-  if (matches[0] === matches[1]) return null;
-  return matches[0] ? '/currentuser' : '/allusers';
+  if (!locations) return null;
+  const [hasUser, hasMachine] = [locations.user, locations.machine].map((location) =>
+    location !== null && location !== undefined && location !== '');
+  // The stock installer closes processes by executable name, shared by both scopes.
+  if (hasUser === hasMachine) return null;
+  const location = hasUser ? locations.user : locations.machine;
+  if (typeof location !== 'string' || await normalize(location).catch(() => null) !== runningDir) return null;
+  return hasUser ? '/currentuser' : '/allusers';
 }
 
 const KNOWN_ELECTRON_FILES = new Set([
@@ -366,12 +364,8 @@ function isFlatExtensionDir(dirPath, extPattern, listDir) {
   return true;
 }
 
-/**
- * Verify that `appDir` (including `locales/`, `swiftshader/` and `resources/`)
- * contains only the Electron application's own files and directories so an
- * in-place zip swap never deletes co-located user files.
- */
-export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {}) {
+/** Recognize the app's root layout before inspecting its bundled subdirectories. */
+function hasDedicatedAppLayout(appDir, exeName, listDir) {
   if (!appDir || !exeName || dirname(appDir) === appDir) return false;
   let entries;
   try {
@@ -423,6 +417,16 @@ export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {
     return false;
   }
   return hasExe && hasResources;
+}
+
+/** Check the same portable layout that the swap helper will accept. */
+export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {}) {
+  try {
+    portableAppLayout(appDir, exeName, listDir);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function manifestNameForPlatform(platform = process.platform, installKind = 'nsis') {
@@ -681,6 +685,7 @@ export function createUpdater({
   const scopeKey = createHash('sha256').update(JSON.stringify([feedUrl, channel])).digest('hex');
   let actionInFlight = false;
   let nsisScope = null;
+  let zipCanReplace = false;
   let state = {
     status: 'idle',
     currentVersion,
@@ -887,7 +892,10 @@ export function createUpdater({
   }
 
   async function packageReady(downloadedPath, incremental) {
-    if (platform === 'win32' && installKind !== 'win-zip') nsisScope = await resolveNsisScope().catch(() => null);
+    if (platform === 'win32') {
+      if (installKind === 'win-zip') zipCanReplace = isDedicatedDir();
+      else nsisScope = await resolveNsisScope().catch(() => null);
+    }
     return setState({ status: 'ready', downloadedPath, incremental });
   }
 
@@ -896,7 +904,7 @@ export function createUpdater({
     if (compareSemver(state.available.version, currentVersion) <= 0) return null;
     if (platform === 'win32') {
       if (installKind !== 'win-zip') return nsisScope === '/currentuser' || nsisScope === '/allusers' ? 'install-nsis' : 'reveal-nsis';
-      return isDedicatedDir() ? 'install-zip' : 'reveal-zip';
+      return zipCanReplace ? 'install-zip' : 'reveal-zip';
     }
     return platform === 'darwin' ? 'open-dmg' : 'open-deb';
   }
@@ -944,6 +952,18 @@ export function createUpdater({
     });
   }
 
+  async function confirmInstallLocation(isZip) {
+    if (isZip) {
+      if (!isDedicatedDir()) {
+        zipCanReplace = false;
+        throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'the application directory now requires a manual update');
+      }
+    } else if (await resolveNsisScope().catch(() => null) !== nsisScope) {
+      nsisScope = null;
+      throw updaterError('UPDATE_INSTALL_SCOPE_CHANGED', 'the installation scope could not be confirmed');
+    }
+  }
+
   async function applyUpdate({ stopRuntime, spawnInstaller, applyZipUpdate }) {
     return withReadyPackage(async (action, path) => {
       const isZip = action === 'install-zip';
@@ -955,20 +975,18 @@ export function createUpdater({
       }
 
       await assertVerifiedPackage(path);
-      if (!isZip && await resolveNsisScope().catch(() => null) !== nsisScope) {
-        nsisScope = null;
-        throw updaterError('UPDATE_INSTALL_SCOPE_CHANGED', 'the installation scope could not be confirmed');
-      }
-      if (isZip && !isDedicatedDir()) {
-        throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'the application directory now requires a manual update');
-      }
+      await confirmInstallLocation(isZip);
       // Release the runtime's port and file handles before starting the installer.
       await stopRuntime();
       await assertVerifiedPackage(path);
-      if (isZip && !isDedicatedDir()) {
-        throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'the application directory now requires a manual update');
+      await confirmInstallLocation(isZip);
+      let processId;
+      try {
+        processId = await (isZip ? applyZipUpdate(path) : spawnInstaller(path, ['--updated', nsisScope]));
+      } catch (error) {
+        if (isZip && error?.code === 'UPDATE_MANUAL_INSTALL_REQUIRED') zipCanReplace = false;
+        throw error;
       }
-      const processId = await (isZip ? applyZipUpdate(path) : spawnInstaller(path, ['--updated', nsisScope]));
       return {
         action: isZip ? 'zip-replace' : 'nsis-install',
         path,
@@ -1046,13 +1064,13 @@ function findExtractedAppDir(stagingRoot, exeName) {
   return null;
 }
 
-function portableAppLayout(appDir, exeName) {
-  if (!isDedicatedAppDir(appDir, exeName)) {
-    throw updaterError('UPDATE_APPLY_FAILED', 'application directory contains non-application files; please update manually');
+function portableAppLayout(appDir, exeName, listDir = readdirSync) {
+  if (!hasDedicatedAppLayout(appDir, exeName, listDir)) {
+    throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'application directory contains non-application files; please update manually');
   }
-  return readdirSync(appDir, { withFileTypes: true, recursive: true }).map((entry) => {
+  return listDir(appDir, { withFileTypes: true, recursive: true }).map((entry) => {
     if (!entry.isDirectory() && !entry.isFile()) {
-      throw updaterError('UPDATE_APPLY_FAILED', 'application directory contains a special file; please update manually');
+      throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'application directory contains a special file; please update manually');
     }
     const path = relative(appDir, join(entry.parentPath, entry.name)).split(sep).join('/');
     return `${entry.isDirectory() ? 'd' : 'f'}:${path}`;
@@ -1105,6 +1123,12 @@ const WIN_ZIP_SWAP_PS1 = [
   '  }',
   '  if ($Expected.Count -ne 0) { throw "Application directory changed during the update" }',
   '}',
+  'function Start-CheckedApp([string]$Directory) {',
+  '  $Process = Start-Process -FilePath (Join-Path $Directory $ExeName) -WorkingDirectory $ParentDir -PassThru',
+  '  Start-Sleep -Seconds 3',
+  '  $Process.Refresh()',
+  '  if ($Process.HasExited) { throw "Application exited prematurely with code $($Process.ExitCode)" }',
+  '}',
   'try {',
   '  for ($i = 0; $i -lt 120; $i++) {',
   '    if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }',
@@ -1128,12 +1152,7 @@ const WIN_ZIP_SWAP_PS1 = [
   '      Start-Sleep -Milliseconds 500',
   '    }',
   '  }',
-  '  $NewProc = Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -PassThru',
-  '  Start-Sleep -Seconds 3',
-  '  $NewProc.Refresh()',
-  '  if ($NewProc.HasExited) {',
-  '    throw "New executable exited prematurely with code $($NewProc.ExitCode)"',
-  '  }',
+  '  Start-CheckedApp $AppDir',
   '  # Keep the previous directory, including any files placed inside bundled resource folders.',
   '  Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue',
   '} catch {',
@@ -1152,8 +1171,23 @@ const WIN_ZIP_SWAP_PS1 = [
   '      Start-Sleep -Milliseconds 500',
   '    }',
   '  }',
-  '  if ($OldExited -and $OldInPlace -and (Test-Path -LiteralPath (Join-Path $AppDir $ExeName))) {',
-  '    Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -ErrorAction SilentlyContinue',
+  '  if ($OldExited) {',
+  '    if ($OldInPlace) {',
+  '      try {',
+  '        Start-CheckedApp $AppDir',
+  '        $RecoveryText = "更新未完成。旧版已恢复，可在版本与更新中重试。"',
+  '      } catch {',
+  '        $RecoveryText = "无法自动打开旧版，请检查原安装目录。`r`n$AppDir"',
+  '      }',
+  '    } elseif (Test-Path -LiteralPath $BackupPath) {',
+  '      $RecoveryText = "未能将旧版恢复到原位置。旧版备份：`r`n$BackupPath"',
+  '    } else {',
+  '      $RecoveryText = "未能恢复旧版。请核对原安装位置或联系管理员。"',
+  '    }',
+  '    try {',
+  '      Add-Type -AssemblyName System.Windows.Forms',
+  '      [void][System.Windows.Forms.MessageBox]::Show($RecoveryText, "小原办公更新未完成")',
+  '    } catch { }',
   '  }',
   '  throw $SwapError',
   '} finally {',
@@ -1174,6 +1208,7 @@ export async function applyWindowsZipUpdate({
   pid = process.pid,
   tempDir = tmpdir(),
   extractZip = defaultExtractZip,
+  beforeHandoff = () => {},
   spawnSwap = defaultSpawnSwap,
 } = {}) {
   const appDir = dirname(execPath);
@@ -1189,14 +1224,16 @@ export async function applyWindowsZipUpdate({
       throw updaterError('UPDATE_APPLY_FAILED', `extracted zip archive does not contain ${exeName}`);
     }
     if (JSON.stringify(portableAppLayout(appDir, exeName)) !== expectedLayout) {
-      throw updaterError('UPDATE_APPLY_FAILED', 'application directory changed during the update; please update manually');
+      throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'application directory changed during the update; please update manually');
     }
 
     await mkdir(tempDir, { recursive: true });
     helperDir = await mkdtemp(join(tempDir, 'hf-zip-swap-'));
     const scriptPath = join(helperDir, 'swap.ps1');
-    await writeFile(scriptPath, WIN_ZIP_SWAP_PS1, 'utf8');
+    // Windows PowerShell 5.1 needs a BOM for the localized recovery message.
+    await writeFile(scriptPath, `\uFEFF${WIN_ZIP_SWAP_PS1}`, 'utf8');
     await writeFile(`${scriptPath}.json`, expectedLayout, { encoding: 'utf8', mode: 0o600 });
+    beforeHandoff();
     return await spawnSwap(scriptPath, [
       '-OldPid', String(pid),
       '-AppDir', appDir,
@@ -1208,7 +1245,10 @@ export async function applyWindowsZipUpdate({
   } catch (error) {
     if (helperDir) await rm(helperDir, { recursive: true, force: true }).catch(() => {});
     if (stagingRoot) await rm(stagingRoot, { recursive: true, force: true }).catch(() => {});
-    if (error?.code === 'UPDATE_APPLY_FAILED') throw error;
+    if (!stagingRoot && ['EACCES', 'EPERM', 'EROFS'].includes(error?.code)) {
+      throw updaterError('UPDATE_MANUAL_INSTALL_REQUIRED', 'the application directory cannot be replaced with the current permissions');
+    }
+    if (['UPDATE_APPLY_FAILED', 'UPDATE_MANUAL_INSTALL_REQUIRED', 'UPDATE_NOTICE_STATE_FAILED'].includes(error?.code)) throw error;
     throw updaterError('UPDATE_APPLY_FAILED', `could not prepare the zip update: ${error?.message ?? String(error)}`);
   }
 }

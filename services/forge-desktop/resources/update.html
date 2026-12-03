@@ -167,6 +167,7 @@
     <div id="actions" hidden>
       <button type="button" id="primary" hidden></button>
       <button type="button" id="locate" hidden>查看安装包</button>
+      <button type="button" id="reopen" hidden>重新打开安装包</button>
       <button type="button" id="snooze" hidden>稍后提醒</button>
     </div>
   </section>
@@ -176,15 +177,20 @@
   const query = new URLSearchParams(location.search);
   const expanded = query.get('expanded') === '1';
   const canLocate = query.get('canLocate') === '1';
+  const canReopen = query.get('canReopen') === '1';
   const canSnooze = query.get('canSnooze') === '1';
-  const version = query.get('version')?.trim();
-  const versionLabel = version ? ` ${version.startsWith('v') ? version : 'v' + version}` : '';
+  function versionLabel(key) {
+    const version = query.get(key)?.trim();
+    return version ? ` ${version.startsWith('v') ? version : 'v' + version}` : '';
+  }
+  const version = versionLabel('version');
+  const packageVersion = versionLabel('packageVersion');
   if (query.get('dark') === '1') document.documentElement.dataset.theme = 'dark';
 
   const actions = new Map([
     ['install', ['安装更新', '安装时会退出应用。请先完成当前任务。']],
     ['locate-nsis', ['查看安装包', '退出应用后，请在安装器中确认原安装范围和位置。']],
-    ['locate-package', ['查看安装包']],
+    ['locate-package', [packageVersion ? `查看${packageVersion} 安装包` : '查看安装包']],
     ['open-dmg', ['打开安装包', '打开安装包后，按系统提示安装。']],
     ['open-deb', ['打开系统安装器', '打开系统安装器后，按系统提示安装。']],
     ['locate-zip', ['查看 ZIP', '退出小原办公后，将 ZIP 解压到独立目录，再启动新版。']],
@@ -202,14 +208,14 @@
   ]);
   const problemDetail = problemDetails.get(query.get('problem'));
   const phases = new Map([
-    ['ready', [expanded ? '有可用更新' : '更新待安装', `小原办公${versionLabel} 已下载`, readyDetail]],
+    ['ready', [expanded ? '有可用更新' : '更新待安装', `小原办公${version} 已下载`, readyDetail]],
     ['download-error', ['更新下载失败', query.get('needsPackage') === '1' ? '安装包需要重新下载' : '更新下载失败', '请检查网络连接后重试下载。']],
     ['open-error', ['更新待安装', '无法打开安装包', problemDetail ?? (canLocate ? '也可在文件管理器中查看安装包。' : '稍后可从这里重试打开。')]],
     ['opened', ['更新待安装', '已打开安装包', '先完成当前任务，退出后按系统提示安装。']],
     ['apply-error', ['更新安装未完成', '更新安装未完成', problemDetail ?? '请完成当前任务后重新处理更新。']],
     ['installing', ['正在准备安装', '正在准备安装更新', '请稍候。']],
-    ['pending', ['等待安装完成', '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原办公。']],
-    ['updated', ['已更新', version ? `已更新至${versionLabel}` : '小原办公已更新', '']],
+    ['pending', ['等待安装完成', version ? `等待${version} 安装完成` : '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原办公。']],
+    ['updated', ['已更新', version ? `已更新至${version}` : '小原办公已更新', '']],
   ]);
   const [entryLabel, title, detail] = phases.get(query.get('phase')) ?? phases.get('ready');
 
@@ -217,6 +223,7 @@
   const toggle = document.getElementById('update-toggle');
   const primary = document.getElementById('primary');
   const locate = document.getElementById('locate');
+  const reopen = document.getElementById('reopen');
   const snooze = document.getElementById('snooze');
   document.getElementById('toggle-label').textContent = entryLabel;
   toggle.setAttribute('aria-expanded', String(expanded));
@@ -228,8 +235,9 @@
   primary.hidden = !expanded || !primaryLabel;
   primary.textContent = primaryLabel ?? '';
   locate.hidden = !expanded || !canLocate;
+  reopen.hidden = !expanded || !canReopen;
   snooze.hidden = !expanded || !canSnooze;
-  document.getElementById('actions').hidden = primary.hidden && locate.hidden && snooze.hidden;
+  document.getElementById('actions').hidden = primary.hidden && locate.hidden && reopen.hidden && snooze.hidden;
 
   // Insert the announcement after the empty live region has had a chance to render.
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -246,6 +254,7 @@
   toggle.addEventListener('click', () => signal('#heluo-update-toggle'));
   if (!primary.hidden) primary.addEventListener('click', () => signal('#heluo-update-primary'));
   if (!locate.hidden) locate.addEventListener('click', () => signal('#heluo-update-locate'));
+  if (!reopen.hidden) reopen.addEventListener('click', () => signal('#heluo-update-reopen'));
   if (!snooze.hidden) snooze.addEventListener('click', () => signal('#heluo-update-snooze'));
   notice.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !expanded || !document.hasFocus() || !notice.contains(document.activeElement)) return;

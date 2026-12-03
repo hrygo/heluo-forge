@@ -195,7 +195,7 @@ async function main() {
     updateStatePath: join(electron.app.getPath('userData'), 'updates', 'notice.json'),
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
-    applyZipUpdate: (zipPath) => applyWindowsZipUpdate({ zipPath }),
+    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
       child.once('error', reject);

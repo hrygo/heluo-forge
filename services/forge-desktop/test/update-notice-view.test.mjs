@@ -80,7 +80,7 @@ test('phase text stays specific and all dynamic labels render as plain text', ()
   const cases = [
     ['ready', '小原办公 v1.2.3 已下载'], ['download-error', '更新下载失败'],
     ['open-error', '无法打开安装包'], ['opened', '已打开安装包'],
-    ['apply-error', '更新安装未完成'], ['installing', '正在准备安装更新'], ['pending', '等待安装完成'], ['updated', '已更新至 v1.2.3'],
+    ['apply-error', '更新安装未完成'], ['installing', '正在准备安装更新'], ['pending', '等待 v1.2.3 安装完成'], ['updated', '已更新至 v1.2.3'],
   ];
   for (const [phase, title] of cases) {
     const { elements } = renderNotice({ expanded: '1', phase, version: '1.2.3', primary: 'none' });
@@ -96,6 +96,19 @@ test('phase text stays specific and all dynamic labels render as plain text', ()
   assert.equal(document.documentElement.dataset.theme, 'dark');
   for (const action of ['primary', 'locate', 'snooze']) assert.equal(elements.get(action).hidden, true);
   assert.deepEqual(signals, []);
+});
+
+test('an opened package can be reopened, and a pending handoff names the separate package target', () => {
+  const opened = renderNotice({ expanded: '1', phase: 'opened', primary: 'exit', canReopen: '1' });
+  assert.equal(opened.elements.get('primary').textContent, '退出小原办公');
+  assert.equal(opened.elements.get('reopen').hidden, false);
+  opened.elements.get('reopen').click();
+  assert.deepEqual(opened.signals, ['#heluo-update-reopen']);
+
+  const pending = renderNotice({ expanded: '1', phase: 'pending', primary: 'locate-package', version: '0.3.0', packageVersion: '0.4.0' });
+  assert.equal(pending.elements.get('update-title').textContent, '等待 v0.3.0 安装完成');
+  assert.equal(pending.elements.get('primary').textContent, '查看 v0.4.0 安装包');
+  assert.equal(pending.elements.get('reopen').hidden, true);
 });
 
 test('installation problems select fixed explanations and discard unknown detail', () => {

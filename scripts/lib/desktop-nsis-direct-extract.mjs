@@ -18,7 +18,8 @@
  * electron-builder's own `7za.exe` into `$PLUGINSDIR\heluo-7za.exe` and runs
  * it via `nsExec::ExecToStack` straight into `$INSTDIR`, checking the process
  * exit code and verifying that the application executable and `resources/app.asar`
- * are on disk. Nothing else of electron-builder's is touched.
+ * are on disk. In upgrade mode the copied assisted template preserves the
+ * registered directory and the install section leaves the other scope alone.
  *
  * Fail-closed: the stock templates must carry the lines this change is anchored
  * to, each exactly once — an electron-builder whose templates changed fails the
@@ -35,6 +36,21 @@ export const RECEIPT_SCHEMA = 'heluo-nsis-direct-extract/1';
 export const RECEIPT_VARIABLE = 'HELUO_NSIS_DIRECT_EXTRACT';
 const PATCHED = Symbol.for('heluo.forge.desktop.nsisDirectExtract');
 const SELF_COPY_LINE = '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"';
+const ASSISTED_INCLUDE = '!include "assistedInstaller.nsh"';
+const DIRECTORY_CALLBACK = [
+  '    Function instFilesPre',
+  '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR',
+  '      ${If} $0 == ""',
+  '        StrCpy $INSTDIR "$INSTDIR\\${APP_FILENAME}"',
+  '      ${endIf}',
+  '    FunctionEnd',
+].join('\n');
+const SECONDARY_SCOPE_UNINSTALL = [
+  '${if} $installMode == "all"',
+  '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
+  '  !insertmacro handleUninstallResult HKEY_CURRENT_USER',
+  '${endIf}',
+].join('\n');
 
 /** Thrown when the stock templates are not what this change is anchored to. */
 export class TemplateChangedError extends Error {
@@ -63,7 +79,7 @@ const occurrences = (text, part) => text.split(part).length - 1;
 function replaceOnce(text, before, after, where) {
   const found = occurrences(text, before);
   if (found !== 1) {
-    throw new TemplateChangedError(`${where}: expected exactly one ${JSON.stringify(before)}, found ${found}; electron-builder's NSIS templates changed, and the installer's extraction is no longer redirected`);
+    throw new TemplateChangedError(`${where}: expected exactly one ${JSON.stringify(before)}, found ${found}; electron-builder's NSIS templates changed`);
   }
   return text.replace(before, () => after);
 }
@@ -148,18 +164,38 @@ export function adaptInstallerHelpers(helpers) {
 export function adaptInstallSection(section, { helpersInclude } = {}) {
   const include = '!include installer.nsh\n';
   const targetInclude = helpersInclude === undefined ? include : `!include "${helpersInclude}"\n`;
-  return replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n`, 'installSection.nsh');
+  const withExtraction = replaceOnce(section, include, `${targetInclude}${directExtractMacro()}\n`, 'installSection.nsh');
+  const [condition, ...uninstall] = SECONDARY_SCOPE_UNINSTALL.split('\n');
+  return replaceOnce(withExtraction, SECONDARY_SCOPE_UNINSTALL,
+    [condition, '${AndIfNot} ${isUpdated}', ...uninstall].join('\n'), 'installSection.nsh');
+}
+
+function adaptAssistedInstaller(assisted) {
+  // An upgrade skipped the directory page and already has the registered $INSTDIR.
+  const [start, ...body] = DIRECTORY_CALLBACK.split('\n');
+  const end = body.pop();
+  const guarded = [
+    start,
+    '      ${IfNot} ${isUpdated}',
+    ...body.map((line) => `  ${line}`),
+    '      ${EndIf}',
+    end,
+  ].join('\n');
+  return replaceOnce(assisted, DIRECTORY_CALLBACK, guarded, 'assistedInstaller.nsh');
 }
 
 /**
  * The stock templates this change is anchored to, with line endings as LF.
  *
  * @param {string} templates electron-builder's `templates/nsis`
- * @returns {{installer: string, section: string, helpers: string, extract: string}} `installer.nsi`, `installSection.nsh`, `include/installer.nsh` and `include/extractAppPackage.nsh`
+ * @returns {{installer: string, section: string, helpers: string, extract: string, assisted: string}} the stock installer, section and include files
  */
 export function readStockTemplates(templates) {
   const read = (name) => readFileSync(join(templates, ...name.split('/')), 'utf8').replaceAll('\r\n', '\n');
-  return { installer: read('installer.nsi'), section: read('installSection.nsh'), helpers: read('include/installer.nsh'), extract: read('include/extractAppPackage.nsh') };
+  return {
+    installer: read('installer.nsi'), section: read('installSection.nsh'), assisted: read('assistedInstaller.nsh'),
+    helpers: read('include/installer.nsh'), extract: read('include/extractAppPackage.nsh'),
+  };
 }
 
 /**
@@ -174,12 +210,15 @@ export function readStockTemplates(templates) {
 export function checkStockTemplates(stock) {
   replaceOnce(stock.section, '!include installer.nsh\n', '', 'installSection.nsh');
   replaceOnce(stock.section, '!insertmacro installApplicationFiles', '', 'installSection.nsh');
+  replaceOnce(stock.section, SECONDARY_SCOPE_UNINSTALL, '', 'installSection.nsh');
+  replaceOnce(stock.assisted, DIRECTORY_CALLBACK, '', 'assistedInstaller.nsh');
   replaceOnce(stock.helpers, '!include "extractAppPackage.nsh"', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, '!insertmacro extractEmbeddedAppPackage', '', 'include/installer.nsh');
   replaceOnce(stock.helpers, SELF_COPY_LINE, '', 'include/installer.nsh');
   replaceOnce(stock.extract, '!macro extractUsing7za FILE', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.extract, '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '', 'include/extractAppPackage.nsh');
   replaceOnce(stock.installer, '!include "installSection.nsh"', '', 'installer.nsi');
+  replaceOnce(stock.installer, ASSISTED_INCLUDE, '', 'installer.nsi');
 }
 
 /**
@@ -199,13 +238,16 @@ export function withDirectExtraction(script, { templates, directory, sevenZipPat
   }
   const stock = readStockTemplates(templates);
   checkStockTemplates(stock);
-  const adapted = replaceOnce(script, '!include "installSection.nsh"', `!include "${join(directory, 'installSection.nsh')}"`, 'the NSIS script');
+  const withSection = replaceOnce(script, '!include "installSection.nsh"', `!include "${join(directory, 'installSection.nsh')}"`, 'the NSIS script');
+  const assistedPath = join(directory, 'assistedInstaller.nsh');
+  const adapted = replaceOnce(withSection, ASSISTED_INCLUDE, `!include "${assistedPath}"`, 'the NSIS script');
   const helpersPath = join(directory, 'installer.nsh');
   const helpers = adaptInstallerHelpers(stock.helpers);
   const section = adaptInstallSection(stock.section, { helpersInclude: helpersPath });
   mkdirSync(directory, { recursive: true });
   writeFileSync(helpersPath, helpers);
   writeFileSync(join(directory, 'installSection.nsh'), section);
+  writeFileSync(assistedPath, adaptAssistedInstaller(stock.assisted));
   return `!define HELUO_SEVENZIP_PATH "${sevenZipPath}"\n${adapted}`;
 }
 

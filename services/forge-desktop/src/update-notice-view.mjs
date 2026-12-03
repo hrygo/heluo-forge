@@ -5,6 +5,7 @@ const ACTIONS = new Map([
   ['#heluo-update-toggle', 'toggle'],
   ['#heluo-update-primary', 'primary'],
   ['#heluo-update-locate', 'locate'],
+  ['#heluo-update-reopen', 'reopen'],
   ['#heluo-update-snooze', 'snooze'],
 ]);
 
@@ -52,32 +53,45 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
     const edge = 12;
     const y = (window.isFullScreen() ? 0 : topClearance) + 8;
     const viewWidth = Math.max(1, Math.min(page.expanded ? 350 : 166, width - edge * 2));
+    const widthChanged = page.width !== viewWidth;
+    if (widthChanged) {
+      page.width = viewWidth;
+      page.height = page.expanded ? 225 : 40;
+    }
     const viewHeight = Math.max(1, Math.min(page.height, height - y - 8));
     view.setBounds({ x: Math.max(0, width - viewWidth - edge), y, width: viewWidth, height: viewHeight });
+    if (widthChanged && page.loaded && page.expanded) void fitHeight(page);
+  }
+
+  async function fitHeight(current) {
+    const width = current.width;
+    const measured = await Promise.resolve(contents.executeJavaScript?.("Math.ceil(document.getElementById('notice').getBoundingClientRect().bottom)")).catch(() => 0);
+    if (page !== current || current.width !== width || window.isDestroyed()) return;
+    if (Number.isInteger(measured) && measured >= 40) {
+      current.height = Math.min(225, measured + 7);
+      resize();
+    }
   }
 
   async function show(query, { focus = false } = {}) {
     const key = JSON.stringify(query);
     if (page?.key !== key) {
       const expanded = query.expanded === '1';
+      const focusRequest = focus ? 'requested' : (page?.focusRequest ?? (contents.isFocused?.() ? 'preserve' : null));
       const next = {
         key, revision: ++revision, expanded, primary: query.primary, height: expanded ? 225 : 40,
-        loaded: false, wantsFocus: focus || contents.isFocused?.(),
+        loaded: false, focusRequest,
       };
       page = next;
       view.setVisible(false);
       resize();
       next.promise = contents.loadFile(file, { query: { ...query, revision: String(next.revision) } }).then(async () => {
         if (page !== next || window.isDestroyed()) return false;
-        if (next.expanded) {
-          const measured = await Promise.resolve(contents.executeJavaScript?.("Math.ceil(document.getElementById('notice').getBoundingClientRect().bottom)")).catch(() => 0);
-          if (page !== next || window.isDestroyed()) return false;
-          if (Number.isInteger(measured) && measured >= 40) next.height = Math.min(next.height, measured + 7);
-        }
         next.loaded = true;
-        resize();
+        if (next.expanded) await fitHeight(next);
+        if (page !== next || window.isDestroyed()) return false;
         view.setVisible(true);
-        if (!next.wantsFocus) restoreWorkspaceFocus();
+        if (next.focusRequest === null) restoreWorkspaceFocus();
         return true;
       }, () => {
         if (page === next) {
@@ -88,9 +102,12 @@ export function createUpdateNoticeView({ electron, window, workspace, path, topC
       });
     }
     const current = page;
-    if (focus) current.wantsFocus = true;
+    if (focus) current.focusRequest = 'requested';
     if (!(await current.promise) || page !== current || window.isDestroyed()) return false;
-    if (focus && window.isFocused()) {
+    const shouldFocus = current.focusRequest === 'requested'
+      || (current.focusRequest === 'preserve' && !workspace.isFocused?.());
+    current.focusRequest = null;
+    if (shouldFocus && window.isFocused()) {
       contents.focus();
       void Promise.resolve(contents.executeJavaScript?.("document.getElementById('update-toggle')?.focus()")).catch(() => {});
     }

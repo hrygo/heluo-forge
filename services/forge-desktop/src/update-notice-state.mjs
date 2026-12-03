@@ -128,12 +128,13 @@ export function createUpdateNoticeState({ path, scope, currentVersion, now = () 
       save({ ...record, install: { ...record.install, pid } });
     },
     failInstall,
-    status() {
+    status(targetVersion) {
       const updatedVersion = findUpdatedVersion();
       if (updatedVersion !== null) return { phase: 'updated', version: updatedVersion };
       const install = record.install;
       if (!currentVersionIsValid || install === null || compareSemver(currentVersion, install.version) >= 0) return null;
       if (!install.failed && install.pid !== null && processRunning(install.pid) === false) failInstall();
+      if (record.install.failed && targetVersion !== undefined && !sameVersion(install.version, targetVersion)) return null;
       return { phase: record.install.failed ? 'failed' : 'pending', version: install.version };
     },
     acknowledgeUpdated(version) {

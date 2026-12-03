@@ -417,7 +417,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -454,6 +454,8 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     statusPage: '/brand/status.html',
     updatePage,
     updateStatePath,
+    updateProcessRunning,
+    applyZipUpdate,
     titleBarPage: '/brand/titlebar.html',
     titleBarPreload: '/apps/window-chrome.preload.cjs',
     ...(updater === undefined ? {} : { updater }),
@@ -1468,9 +1470,93 @@ test('the desktop update view opens a manual package with the workspace still ru
   await tick();
   assert.deepEqual(actions, ['open', 'locate', 'open']);
   assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'opened');
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.canReopen, '1');
+  signalUpdate(fx, 'reopen');
+  await tick();
+  assert.deepEqual(actions, ['open', 'locate', 'open', 'open']);
   assert.deepEqual(fx.processes[0].kills, []);
   assert.equal(fx.windows[0].page.webContents.getURL(), LAUNCH);
   assert.equal(fx.log.includes('quit'), false);
+});
+
+test('a refresh restores an explicitly focused update notice after replacing its document', async (t) => {
+  const fx = world(t, { updatePage: '/brand/update.html', updater: readyUpdate('open-dmg') });
+  await fx.shell.outcome;
+  await tick();
+  const notice = fx.views[1].webContents;
+  assert.equal(notice.focusCount ?? 0, 0);
+  notice.isFocused = () => true;
+  fx.emitThemeUpdated(true);
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.dark, '1');
+  assert.equal(notice.focusCount, 1);
+  assert.match(notice.probes.at(-1), /update-toggle/u);
+});
+
+test('a notice remeasures its height when narrower bounds wrap the actions', async (t) => {
+  const fx = world(t, { updatePage: '/brand/update.html', updater: readyUpdate('open-dmg') });
+  await fx.shell.outcome;
+  await tick();
+  const [window] = fx.windows;
+  const notice = fx.views[1];
+  notice.webContents.executeJavaScript = async () => notice.bounds.width < 240 ? 190 : 110;
+  fx.emitThemeUpdated(true);
+  await tick();
+  assert.equal(notice.bounds.height, 117);
+  window.size = [240, 700];
+  window.own.resize();
+  await tick();
+  assert.equal(notice.bounds.width, 216);
+  assert.equal(notice.bounds.height, 197);
+});
+
+test('a theme change during keyboard opening preserves the pending notice focus request', async (t) => {
+  const fx = world(t, { updatePage: '/brand/update.html', updater: readyUpdate('open-dmg') });
+  await fx.shell.outcome;
+  await tick();
+  signalUpdate(fx, 'snooze');
+  await tick();
+  const notice = fx.views[1].webContents;
+  const opened = Promise.withResolvers();
+  const loadFile = notice.loadFile.bind(notice);
+  notice.loadFile = (path, options) => {
+    const loaded = loadFile(path, options);
+    return options.query.dark === '0' && options.query.expanded === '1' ? opened.promise : loaded;
+  };
+  const focusCount = notice.focusCount;
+  const workspace = fx.windows[0].page.webContents;
+  workspace.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', alt: true, control: true, key: 'u' });
+  fx.emitThemeUpdated(true);
+  await tick();
+  opened.resolve();
+  await tick();
+  assert.equal(notice.fileLoads.at(-1).query.dark, '1');
+  assert.equal(notice.fileLoads.at(-1).query.expanded, '1');
+  assert.equal(notice.focusCount, focusCount + 1);
+});
+
+test('an obsolete installation failure cannot replace a new offer or a withdrawn update', async (t) => {
+  const updatePage = '/brand/update.html';
+  const updateStatePath = join(temp(t), 'notice.json');
+  const preferences = createUpdateNoticeState({ path: updateStatePath, scope: 'example-feed-stable', currentVersion: '0.2.0' });
+  preferences.beginInstall('0.3.0');
+  preferences.failInstall();
+
+  const withdrawn = readyUpdate(null);
+  withdrawn.checkForUpdates = async () => ({ status: 'idle' });
+  const first = world(t, { updatePage, updateStatePath, updater: withdrawn });
+  await first.shell.outcome;
+  await tick();
+  assert.equal(first.views[1], undefined);
+
+  const next = world(t, { updatePage, updateStatePath, updater: readyUpdate('install-nsis', { target: '0.4.0' }) });
+  await next.shell.outcome;
+  await tick();
+  const offer = next.views[1].webContents.fileLoads.at(-1).query;
+  assert.equal(offer.phase, 'ready');
+  assert.equal(offer.version, '0.4.0');
+  assert.equal(offer.expanded, '1');
+  assert.equal(offer.canSnooze, '1');
 });
 
 test('a download retry rechecks the offer, reflects a new required policy, and keeps the active workspace', async (t) => {
@@ -1563,7 +1649,8 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
 
 test('a forced manual update shows the system action and waits for an explicit exit', async (t) => {
   const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
-  const updater = readyUpdate('open-deb', { force: true, open: async () => ({ action: 'open-deb' }) });
+  let openings = 0;
+  const updater = readyUpdate('open-deb', { force: true, open: async () => { openings += 1; return { action: 'open-deb' }; } });
   const fx = world(t, { updatePage: '/brand/update.html', updater });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await tick();
@@ -1571,15 +1658,23 @@ test('a forced manual update shows the system action and waits for an explicit e
   assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'open-deb');
   page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`, true);
   await tick();
+  assert.equal(openings, 0, 'a URL without the current status render cannot start an action');
+  const readyPage = page.getURL();
+  page.own['did-navigate-in-page']({}, `${readyPage}#heluo-apply-update`, true);
+  await tick();
   assert.equal(page.fileLoads.at(-1).query.updatePhase, 'opened');
   assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'exit');
+  assert.equal(page.fileLoads.at(-1).query.updateReopen, '1');
   assert.equal(fx.log.includes('quit'), false);
   assert.equal(fx.processes.length, 0);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-reopen-update`, true);
+  await tick();
+  assert.equal(openings, 2);
   fx.answerNext(0);
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`, true);
+  page.own['did-navigate-in-page']({}, `${readyPage}#heluo-exit-update`, true);
   await tick();
   assert.equal(fx.log.includes('quit'), false);
-  page.own['did-navigate-in-page']({}, `${statusUrl}#heluo-exit-update`, true);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-exit-update`, true);
   await tick();
   assert.equal(fx.log.at(-1), 'quit');
 });
@@ -1610,12 +1705,143 @@ test('an unknown prior handoff allows retrying a required download and locating 
   const status = page.fileLoads.at(-1).query;
   assert.equal(status.updatePhase, 'pending');
   assert.equal(status.updatePrimary, 'locate-package');
+  assert.equal(status.updateVersion, '0.3.0');
+  assert.equal(status.updatePackageVersion, '0.4.0');
   assert.match(status.reason, /0\.4\.0/u);
   page.own['did-navigate-in-page']({}, page.getURL() + '#heluo-apply-update', true);
   await tick();
   assert.equal(located, 1);
   assert.equal(fx.processes.length, 0);
   assert.equal(fx.log.includes('quit'), false);
+});
+
+test('a workspace that exits after the update stop deadline recovers without handing off the installer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const exit = Promise.withResolvers();
+  let launches = 0;
+  const updater = readyUpdate('install-nsis', {
+    apply: async ({ stopRuntime }) => {
+      await stopRuntime();
+      assert.fail('the expired installation request must not be resumed');
+    },
+  });
+  const fx = world(t, {
+    updater, updatePage: '/brand/update.html', failureStopWaitMs: 30,
+    makeRuntime: () => ({
+      start: async () => {
+        launches += 1;
+        return { origin: ORIGIN, href: LAUNCH };
+      },
+      stop: () => exit.promise,
+    }),
+  });
+  await fx.shell.outcome;
+  await tick();
+  fx.answerNext(0);
+  signalUpdate(fx, 'primary');
+  await tick();
+  t.mock.timers.tick(30);
+  await tick();
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.problem, 'stop');
+  assert.equal(launches, 1);
+  exit.resolve();
+  await tick();
+  assert.equal(launches, 2);
+  assert.equal(fx.windows[0].page.webContents.getURL(), LAUNCH);
+  assert.equal(fx.log.includes('quit'), false);
+});
+
+test('a previous required status page cannot turn a locate click into a retry-install confirmation', async (t) => {
+  const updateStatePath = join(temp(t), 'notice.json');
+  const preferences = createUpdateNoticeState({ path: updateStatePath, scope: 'example-feed-stable', currentVersion: '0.2.0' });
+  preferences.beginInstall('0.3.0');
+  preferences.setInstallerPid(4242);
+  let installerRunning = true;
+  const fx = world(t, {
+    updateStatePath, updater: readyUpdate('install-nsis', { force: true }),
+    updateProcessRunning: () => installerRunning,
+  });
+  await fx.shell.outcome;
+  await tick();
+  const [window] = fx.windows;
+  const page = window.page.webContents;
+  const pendingPage = page.getURL();
+  assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'locate-package');
+  installerRunning = false;
+  window.own.focus();
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'retry-install');
+  page.own['did-navigate-in-page']({}, `${pendingPage}#heluo-apply-update`, true);
+  await tick();
+  assert.equal(fx.messages.length, 0);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-apply-update`, true);
+  await tick();
+  assert.equal(fx.messages.length, 1);
+});
+
+test('an update retry signal cannot restart a later failed workspace', async (t) => {
+  const updater = readyUpdate('install-nsis', { force: true });
+  updater.downloadUpdate = async () => ({ status: 'error', error: { code: 'UPDATE_HTTP_ERROR' } });
+  let launches = 0;
+  const fx = world(t, {
+    updater,
+    makeRuntime: () => ({
+      start: async () => {
+        launches += 1;
+        throw new ShellError('START_TIMEOUT', 'synthetic startup deadline');
+      },
+      stop: async () => {},
+      snapshot: () => ({}),
+    }),
+  });
+  await fx.shell.outcome;
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  const oldUpdateRetry = `${page.getURL()}#heluo-retry`;
+  updater.checkForUpdates = async () => ({ status: 'idle' });
+  page.own['did-navigate-in-page']({}, oldUpdateRetry, true);
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(launches, 1);
+  page.own['did-navigate-in-page']({}, oldUpdateRetry, true);
+  await tick();
+  assert.equal(launches, 1);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-retry`, true);
+  await tick();
+  assert.equal(launches, 2);
+});
+
+test('a ZIP update records its attempt at the launch boundary, after preparation', async (t) => {
+  const updateStatePath = join(temp(t), 'notice.json');
+  const prepared = Promise.withResolvers();
+  const updater = readyUpdate('install-zip', {
+    apply: async ({ stopRuntime, applyZipUpdate }) => {
+      await stopRuntime();
+      return { processId: await applyZipUpdate('/tmp/update.zip') };
+    },
+  });
+  const recorded = () => JSON.parse(readFileSync(updateStatePath, 'utf8')).install;
+  const fx = world(t, {
+    updatePage: '/brand/update.html', updateStatePath, updater,
+    applyZipUpdate: async (_path, { beforeHandoff }) => {
+      await prepared.promise;
+      beforeHandoff();
+      assert.equal(recorded().version, '0.3.0');
+      return 4242;
+    },
+  });
+  await fx.shell.outcome;
+  await tick();
+  fx.answerNext(0);
+  signalUpdate(fx, 'primary');
+  await tick();
+  fx.processes[0].exit();
+  await tick();
+  assert.equal(recorded(), null);
+  prepared.resolve();
+  await tick();
+  assert.equal(recorded().pid, 4242);
+  assert.equal(fx.log.at(-1), 'quit');
 });
 
 test('staged optional update adds tray action, stops runtime before spawning installer, and quits', async (t) => {
@@ -2330,11 +2556,11 @@ test('forced update routes expose only available actions, support #heluo-apply-u
 
   // Retry via #heluo-retry succeeds download -> action=apply-update -> #heluo-apply-update quits.
   phase = 'download-ready';
-  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-retry`, true);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-retry`, true);
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(loads.at(-1).query.action, 'apply-update');
   fx.answerNext(0);
-  fx.windows[0].page.webContents.own['did-navigate-in-page']({}, `${statusUrl}#heluo-apply-update`, true);
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-apply-update`, true);
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(applied, true);
   assert.equal(fx.log.at(-1), 'quit');
@@ -2345,10 +2571,9 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   assert.deepEqual(await fx2.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
   await tick();
   const recoveryPage = fx2.windows[0].page.webContents;
-  const retryUrl = `${statusUrl}#heluo-retry`;
   phase = 'checking';
   for (const checked of [{ status: 'checking' }, { status: 'available', available: { version: '0.5.0' } }, null]) {
-    recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
+    recoveryPage.own['did-navigate-in-page']({}, `${recoveryPage.getURL()}#heluo-retry`, true);
     finishCheck(checked);
     await tick();
     assert.equal(fx2.processes.length, 0, 'an inconclusive check must not start the workspace');
@@ -2360,7 +2585,7 @@ test('forced update routes expose only available actions, support #heluo-apply-u
   // A completed check confirming no newer version recovers into the workspace.
   phase = 'revoked';
   const checksBeforeRecovery = checks;
-  recoveryPage.own['did-navigate-in-page']({}, retryUrl, true);
+  recoveryPage.own['did-navigate-in-page']({}, `${recoveryPage.getURL()}#heluo-retry`, true);
   await new Promise((resolveWait, rejectWait) => {
     const deadline = Date.now() + 5000;
     const timer = setInterval(() => {

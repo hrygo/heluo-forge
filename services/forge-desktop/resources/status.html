@@ -33,8 +33,8 @@
       --ink: #F1F5F9;
       --muted: #94A3B8;
       --subtle: #64748B;
-      --accent: #3B82F6;
-      --accent-hover: #2563EB;
+      --accent: #2563EB;
+      --accent-hover: #1D4ED8;
       --navy: #00D2FE;
       --cyan: #38BDF8;
       --done-border: rgba(56, 189, 248, 0.55);
@@ -336,6 +336,12 @@
     const action = query.get('action') ?? '';
     const updatePrimary = query.get('updatePrimary');
     const updatePhase = query.get('updatePhase');
+    function versionLabel(key) {
+      const version = query.get(key)?.trim();
+      return version ? (version.startsWith('v') ? version : 'v' + version) : null;
+    }
+    const updateVersion = versionLabel('updateVersion');
+    const updatePackageVersion = versionLabel('updatePackageVersion');
     const canDiagnose = query.get('diagnose') === '1';
 
     const setupSummary = installer === 'IAM_DISCOVERY_FAILED'
@@ -343,7 +349,8 @@
       : '企业配置未完成。重试后仍有问题，请复制诊断信息给管理员。';
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
-      ['locate-nsis', '查看安装包'], ['locate-package', '查看安装包'],
+      ['locate-nsis', '查看安装包'],
+      ['locate-package', updatePackageVersion ? `查看 ${updatePackageVersion} 安装包` : '查看安装包'],
       ['locate-zip', '查看 ZIP'], ['retry-install', '重试安装'], ['retry-open', '重试打开'],
       ['exit', '退出小原办公'],
     ]).get(updatePrimary);
@@ -355,7 +362,7 @@
       ['ready', readySummary],
       ['opened', '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。'],
       ['open-error', '无法打开安装包。请重试，或在文件管理器中查看安装包。'],
-      ['pending', '请确认上次安装已结束，完成更新后重新打开小原办公。'],
+      ['pending', `请确认${updateVersion ? ` ${updateVersion} ` : '上次'}安装已结束，完成更新后重新打开小原办公。`],
       ['installing', '正在准备安装更新，请稍候。'],
     ]).get(updatePhase);
     const installProblem = new Map([
@@ -397,10 +404,12 @@
         : '#heluo-retry';
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
     }
-    if (action === 'apply-update' && query.get('updateLocate') === '1') {
+    const reopenUpdate = query.get('updateReopen') === '1';
+    if (action === 'apply-update' && (reopenUpdate || query.get('updateLocate') === '1')) {
       const locateUpdate = document.getElementById('locate-update');
       locateUpdate.hidden = false;
-      locateUpdate.addEventListener('click', () => triggerShellSignal('#heluo-locate-update'));
+      locateUpdate.textContent = reopenUpdate ? '重新打开安装包' : '查看安装包';
+      locateUpdate.addEventListener('click', () => triggerShellSignal(reopenUpdate ? '#heluo-reopen-update' : '#heluo-locate-update'));
     }
     const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
     if (canRetryHere) {
