@@ -184,6 +184,10 @@ export interface SidebarEntryController {
   isEnabled(): boolean;
   isSupported(): boolean;
   setEnabled(enabled: boolean): Promise<boolean>;
+  /** 侧边栏面板已注册且宿主提供布局服务；此时才能从对话行等处打开技能管理面板。 */
+  canOpenPanel(): boolean;
+  /** 打开技能管理面板并返回是否成功；入口位置为「仅设置」或宿主无布局服务时返回 false。 */
+  openPanel(): boolean;
   destroy(): void;
 }
 
@@ -200,6 +204,8 @@ export function setupSidebarEntry(
       isEnabled: () => false,
       isSupported: () => false,
       setEnabled: async () => false,
+      canOpenPanel: () => false,
+      openPanel: () => false,
       destroy: () => {},
     };
   }
@@ -366,6 +372,17 @@ export function setupSidebarEntry(
     isEnabled: () => isSidebarEnabled(),
     isSupported: () => sidebarSupported,
     setEnabled,
+    canOpenPanel: () => !!offPanel && !!layoutService && typeof layoutService.selectPanel === "function",
+    openPanel: () => {
+      if (!offPanel || !layoutService || typeof layoutService.selectPanel !== "function") return false;
+      try {
+        layoutService.selectPanel(SIDEBAR_PANEL_ID);
+        return true;
+      } catch {
+        // 宿主拒绝切换面板时按未打开处理，调用方保留文字指引。
+        return false;
+      }
+    },
     destroy: () => {
       if (destroyed) return;
       // 让在途初始化请求和保存失败的回滚失效，避免卸载后重新注册或通知。

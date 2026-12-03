@@ -2878,7 +2878,7 @@ await makeSkill(
 const { connection, handler } = createTestFetchBridge();
 let invalidated = 0;
 const emitted = [];
-let registeredTool = null;
+const registeredTools = [];
 applyHost({
   connection,
   skills: {
@@ -2893,7 +2893,7 @@ applyHost({
   },
   tools: {
     register(definition) {
-      registeredTool = definition;
+      registeredTools.push(definition);
       return function () {};
     },
   },
@@ -4240,7 +4240,8 @@ try {
 } finally {
   fs.realpath = originRealpath;
 }
-ok(!registeredTool, "enterprise manager does not register an automatic skill-writing tool");
+// 对话内只注册只读查询工具（需求确认 2026-12-01）；create_skill 等写类工具不得出现。
+eq(registeredTools.map((tool) => tool.name).sort().join(","), "skills_detail,skills_search", "manager registers only the read-only chat query tools, never a skill-writing tool");
 
 
 // 同名候选必须经过上游真实的层内排序与跨层合并，单测候选数量无法证明运行时来源正确。

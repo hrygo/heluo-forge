@@ -155,6 +155,7 @@ try {
   assert.equal((dump.match(/name: ['"]?@heluo\/forge-skills-manager['"]?/g) ?? []).length, 1);
   record('offline profile installation and one composed manager row');
   await start();
+  // 路由可用同时说明对话查询工具已在真实宿主注册：结构守卫要求工具先于路由装配，工具注册失败会中止整个激活。
   assert.equal((await fetch(origin + prefix + '/state')).status, 401);
   assert.equal((await api('/nacos/list?page=1')).items.length, 2);
   record('real CLI boot and authenticated Connection routes');

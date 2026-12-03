@@ -4,7 +4,78 @@
 
 ## 当前实现
 
-本地技能管理与 Nacos 只读发现；Skill Manager 由自己的 TGZ 与补丁独立安装，enterprise 不依赖、捆绑或挂载它。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
+本地技能管理与 Nacos 只读发现；Skill Manager 由自己的 TGZ 与补丁独立安装，enterprise 不依赖、捆绑或挂载它。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内提供 `skills_search` 与 `skills_detail` 两个只读 Agent 工具，覆盖本地各来源与企业公共库；`tools` 为必需注入，不注册写类工具。对话中每次查询在过程区有只读工具行，回答下方有回到技能管理的入口卡片：技能是可点的胶囊，企业库技能定位到「发现」页签的搜索结果，本地技能不做筛选，滚动到该技能并高亮；「打开技能管理」只打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
+
+## 2026-12-03 入口移到回答下方与无筛选定位
+
+用户在浏览器验收后提出两点：入口按钮落在被折叠的过程区里，默认看不见；每次跳转都带一个固定的技能名称筛选。本轮把入口移到回答下方，并取消本地定位的筛选。
+
+过程区的工具行只保留只读摘要，不再放按钮。客户端向宿主会话引擎登记一个不发布视图节点的定义，在每一轮里累计两个工具的调用与结果并挂到该轮；回答下方、操作栏之前的入口卡片只读该轮上的结果，没有查询结果的一轮不显示。卡片标题行右端是「打开技能管理」，只打开面板、保留当前页签并清掉企业库搜索词与定位高亮；标题下方每个技能是一枚可点的胶囊，最多列五枚并标出未列出数量。本地技能的定位不再写入搜索框：页面恢复该页签的默认筛选，列表保持完整；全局页签的来源与分类默认折叠，定位时显式展开目标所在的两组（键与页面渲染分组时使用的键一致），目标行出现后滚动到可见范围并高亮一次。企业库下载成功后的「前往」入口走同一套定位。企业库技能的入口不变：切到「发现」页签并以该名称搜索一次。
+
+环境同下节，验证对象为同一分支工作区。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-skills-manager verify` | 27 个生成物与源码一致，类型检查通过；188 项全部通过。结构守卫新增 1 项变异（分组展开的纯函数不得在纯函数段之外被更低的层调用） |
+| `spec/query-tool-rows.case.mjs` 18 项 | 工具行在准备、进行中、成功与失败各阶段都没有按钮；入口卡片的胶囊文案与请求、最多五枚与未列出数量、通用入口只表达打开面板；节点定义只认两个查询工具的调用，别的工具与不在已加载窗口内的结果不进入，状态不可变，结果未变化时沿用上一次发布的值；一轮里多次查询合并成按技能去重的清单并带命中总数；入口卡片对一个技能、多个技能、项目技能、只有失败、面板不可打开各情形的按钮与文案；分组展开键与页面渲染键一致，目标不在指定来源时按名称退回；装配注册三处呈现与会话节点定义，撤销时全部释放 |
+| 客户端包集成 `spec/query-row-entry.case.mjs` | 加载实际 `lib/client.js` 并经真实装配：回答下方的入口打开面板后全局页签保持、搜索框为空、两个来源都在、只展开目标来源、目标行带定位标记；通用入口只开面板；企业库入口切到「发现」页签且只搜索一次；面板尚未挂载时挂载后补做；同名副本按来源键只定位一处，来源不在该页时取第一个包含它的来源；没有查询结果的一轮不渲染入口；「仅设置」时没有按钮也不开面板。用例使用替身 React，不代替浏览器验收 |
+| 既有隔离函数用例 `spec/invocation-policy-ui.case.mjs`、`spec/provenance-ui.case.mjs` | 两者单独求值技能行渲染函数，技能行新增一个依赖后补上替身，均通过。为控制依赖面，定位标记收敛为视图里的一个属性函数，技能行不直接引用定位状态 |
+| `pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>` | 通过，2 个用例 |
+| `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `c57b21c6b70b05758eb229c68d0b2e6dcdf79ac36c743f4926907714da42dc39`，校验通过；包内 README 与客户端包均为本轮内容。该制品取代上两节所记的同分支制品 |
+| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过 |
+| `pnpm check:docs`、`pnpm check:repo`、`pnpm check:skills-manager`、`pnpm check:tarballs` | 通过 |
+| `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关 |
+| `pnpm test:unit` | 6354 项中 6345 通过、2 失败、7 跳过，约 107.4 秒。2 项失败与下两节相同，属本机工具链限制 |
+
+入口卡片的最初版本把技能名列在左侧、同名按钮排在右侧一列。把组件连同真实样式渲染成静态页面并截图后确认：三个技能时左侧文字已被挤得换行，五个技能时标题竖排、技能名截断、提示断成七行，窄屏更甚。改为标题、胶囊、提示各自成行的纵向布局后，同一组样例下卡片在五个技能时占三行，窄屏下胶囊逐行换行，互不挤压。该预览只证明组件自身样式下的布局，宿主主题变量取近似值，不代替真实宿主里的观感。
+
+实现过程中由用例拦下的三处缺陷：入口在「面板不可打开且技能数不为 1」时会渲染一个空的按钮容器；Host 对失败结果的投影没有被工具行识别，失败时显示了占位文本；全局页签的来源默认折叠，取消筛选后目标行根本不渲染，滚动与高亮无从执行。
+
+调试 profile 已装入该制品并重启宿主。
+
+未验项：浏览器里入口卡片的显示、点击后的滚动与高亮，以及真实模型是否按指引提示用户，均需人工验收。回答下方的槽位与会话节点定义在宿主真实前端里的装配只由类型声明、源包阅读和替身环境的集成用例支持。
+
+## 2026-12-02 对话行入口与页面定位
+
+对话查询的每次调用在会话中显示专属工具行，按工具名注册到宿主的 `tool.call.toolview` 槽位。Host 通过输出投影随结果持久化一份有界的展示模型，客户端只渲染该模型；行上的入口先登记定位再打开技能管理面板，企业库技能定位到「发现」页签并以该名称搜索一次，本地技能切到全局或项目页签并按名称与来源筛选。面板未挂载时在挂载后补做定位，入口位置为「仅设置」或宿主没有布局服务时不显示入口。企业库页的列表请求等本轮定位搜索写入条件后再取，不先取一次空搜索。工具描述与每次成功结果都声明对话不执行安装、启停和移除。
+
+环境同下节，验证对象为同一分支工作区。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-skills-manager verify` | 27 个生成物与源码一致，类型检查通过；187 项全部通过。结构守卫新增 6 项变异：定位状态的归属、两层分层依赖、对话行与定位存储不得触网或使用浏览器存储。子进程用例中新增 `spec/query-tool-rows.case.mjs` 11 项和 `spec/query-row-entry.case.mjs`，`spec/query-tools.case.mjs` 增至 20 项，`spec/nacos-ui.case.mjs` 增至 32 项 |
+| 对话行 `spec/query-tool-rows.case.mjs` | 真实渲染核对准备、进行中、成功与失败各阶段的标题、摘要与入口；条目、未显示数量与失败范围来自 Host 投影，不读模型侧文本；面板不可打开时没有入口按钮；键盘可展开；装配按工具名各注册一行，撤销时全部释放，迟到的槽位声明不再注册，单行失败不影响另一行；定位存储只保留最近一次请求且不可被外部修改 |
+| 客户端包集成 `spec/query-row-entry.case.mjs` | 加载实际 `lib/client.js` 并经真实装配：本地技能入口打开面板后全局页签按名称筛选；企业库技能入口切到「发现」页签且只发出一次带名称的搜索；面板尚未挂载时挂载后补做定位；入口位置为「仅设置」时没有按钮也不打开面板。用例使用按依赖比较收集副作用的替身 React，不代替浏览器验收 |
+| `pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>` | 通过，约 0.4 秒；宿主真实 `ToolsService` 接受带输出投影的工具定义 |
+| `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `6913536387f8f9b4049500c3b3b66479feaef0f46eef137ce2c121602546942d`，校验通过；包内 README 与客户端包均含对话行入口。该制品取代下节所记的同分支制品 |
+| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过；真实宿主装载带对话行入口的同一制品后管理路由可用 |
+| `pnpm check:docs`、`pnpm check:repo`、`pnpm check:skills-manager`、`pnpm check:tarballs` | 通过：文档 242 个文件、2091 个本地链接；仓库 13 个包；生成物 27 个文件一致；13 个包 662 个文件的归档审计 |
+| `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关 |
+| `pnpm test:unit` | 6353 项中 6344 通过、2 失败、7 跳过，约 107.4 秒。2 项失败与下节相同，属本机工具链限制 |
+
+重建的调试 profile 已装入该制品，核对已装文件与 TGZ 逐字节一致、客户端包含对话行词条后重启宿主；接口冒烟确认登录、管理路由与企业库读取正常。
+
+未验项：浏览器中对话行的实际显示、点击入口后的页面定位，以及真实模型是否按指引提示用户，均需人工验收。
+
+## 2026-12-01 对话内只读技能查询
+
+新增只读工具轴 `query-tools`：装配时向宿主 `tools.register` 注册 `skills_search` 与 `skills_detail`，`tools` 成为必需注入，缺少时插件不激活。本地读取只用快照与详情两个端口，企业库只用列表与详情两个读取，不触发安装恢复，也不写管理状态；结构守卫把该模块列为轴、把安装函数限定给装配入口，并要求它先于 HTTP 路由装配。工具先于路由注册，真实宿主中管理路由可用即可作为工具注册完成的旁证。参数只接受来源键、技能名、版本和筛选条件，未知字段、路径与控制字符在读取前拒绝。
+
+环境：macOS arm64，Node 24.22.3（Homebrew 构建；本机没有版本管理器，未使用 `.node-version` 钉住的版本），pnpm 11.28.5，npm 11.19.1。验证对象为分支 `feat/skills-chat-query` 的工作区，基线 `main` 为 `154228f2`，含未提交修改。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-skills-manager verify` | 27 个生成物与源码一致（新增 `lib/query-tools.js`），类型检查通过；181 项全部通过。新增 `spec/query-tools.case.mjs` 18 项在子进程执行，覆盖工具定义、关键词匹配与过滤、返回上限、扫描告警透传、项目范围随会话、企业库分页与未配置、单范围失败、非法参数在读取前拒绝、未知异常保持抛出、详情的生效副本与同名副本、安装与逆序释放、缺注册服务和重名时拒绝、注销失败只记录类别，以及用真实 core 在隔离目录核对查询前后技能文件与管理状态逐字节不变；结构守卫新增 5 项变异 |
+| `pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>` | 2026-12-02 在与 `.dsh-version` 一致的已安装宿主上通过，2 个用例，约 0.3 秒；SDK 增核 `@deepseek-ai/dsh-tools` 与 `@deepseek-ai/dsh-system-prompt`。新增 `compat/query-tools-native.case.mjs` 用宿主真实 `ToolsService` 核对两个工具在全局视图可见、模型侧只暴露 name、description、parameters、输出 schema 被宿主接受、六种返回值通过宿主校验器、释放后注销、重名时拒绝并释放先注册的项 |
+| `pnpm check:docs`、`pnpm check:repo`、`pnpm check:skills-manager`、`pnpm check:tarballs` | 通过：文档 242 个文件、2091 个本地链接；仓库 13 个包；生成物 27 个文件一致；13 个包 662 个文件的归档审计 |
+| `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关。新增用例中一度把技能版本字面量与来源键写在同一行而被误判，已拆行 |
+| `pnpm test:unit` | 6347 项中 6338 通过、2 失败、7 跳过，约 103.8 秒。2 项失败在 `tests/stage-primary-runtime.test.mjs`，原因是 Homebrew 版 Node 依赖动态库、暂存后无法启动，属本机工具链限制；仓库级 `tests/skills-manager-iam.test.mjs` 补充 `tools` 服务后通过 |
+| `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `334e99f831c1c63ad9d07e992c38b0a980c126390aff730623a29df0135af37c`，校验通过 |
+| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 2026-12-02 通过，11 项全过，约 13.1 秒。真实 CLI 在全新临时 profile 离线安装本轮 TGZ，启动仅绑定环回地址的 web 宿主，核对认证路由、并发管理、下载回执、重启恢复、同进程禁用与重载、卸载保留数据。管理路由可用，同时说明对话查询工具已先于路由完成注册。证据记录宿主版本、制品摘要与逐项结果，令牌与 Cookie 只在内存使用 |
+
+验证所用的已安装宿主与调试 profile 原先位于系统临时目录，2026-12-02 被系统例行清理后重建到仓库外的持久目录：宿主以 `npm install --ignore-scripts` 精确钉住基线版本重装，674 个包、约 1.4 GB、21 秒（命中本机 npm 缓存）；调试 profile 按 README 的本地人工调试步骤重建并装入本轮 TGZ，`--dump-config` 核对插件恰好挂载一次，启动冒烟确认管理路由可用、来源识别正常。
+
+未验项：真实模型对话中的工具触发与回答质量、企业 Nacos 实际环境下的检索与详情、Windows 与国产平台均未验证。
 
 ## 2026-11-26 PR 465 最新主线文档冲突集成
 

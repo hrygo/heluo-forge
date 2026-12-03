@@ -135,7 +135,7 @@ test('real Cordis keeps local management available and reads environment credent
   const prefix = '/api/forge-skills-manager';
   for (const [name, value] of Object.entries({
     connection: { fetch: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path); } } },
-    skills: { registerProvider() { return () => {}; } }, sessions: { list: () => [] },
+    skills: { registerProvider() { return () => {}; } }, tools: { register() { return () => {}; } }, sessions: { list: () => [] },
   })) context.provide(name, value);
   const get = async path => {
     const response = await routes.get(prefix + path).fetch(new Request('http://localhost' + prefix + path));

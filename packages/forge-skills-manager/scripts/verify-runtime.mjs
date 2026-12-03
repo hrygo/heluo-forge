@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,8 @@ const requiredSdk = [
   '@deepseek-ai/dsh-scope',
   '@deepseek-ai/dsh-skill-filesystem',
   '@deepseek-ai/dsh-tool-skill',
+  '@deepseek-ai/dsh-tools',
+  '@deepseek-ai/dsh-system-prompt',
 ];
 
 export function inspectRuntime(directory) {
@@ -41,7 +43,10 @@ export function verifyRuntime(directory) {
   console.log('skills-manager compatibility runtime: ' + JSON.stringify({ node: process.version, dsh: runtime.version, sdk: runtime.versions }));
   const environment = { ...process.env, DSH_RUNTIME_DIR: runtime.root };
   delete environment.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--test', '--test-timeout=240000', 'compat/disabled-external-native.case.mjs'], {
+  // Every host-side case runs against the specified runtime; none falls back to development dependencies.
+  const cases = readdirSync(join(packageRoot, 'compat')).filter(name => name.endsWith('.case.mjs')).sort();
+  assert.ok(cases.length > 0, 'compat cases are missing');
+  const result = spawnSync(process.execPath, ['--test', '--test-timeout=240000', ...cases.map(name => `compat/${name}`)], {
     cwd: packageRoot, env: environment, stdio: 'inherit', timeout: 270000, windowsHide: true,
   });
   if (result.error) throw result.error;

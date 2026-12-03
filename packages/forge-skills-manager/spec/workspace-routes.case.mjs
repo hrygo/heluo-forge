@@ -30,6 +30,7 @@ apply({
   sessions: { get: () => ({ header: { cwd: registered } }) },
   effect(register) { return register(); },
   skills: { registerProvider() { return () => {}; } },
+  tools: { register() { return () => {}; } },
   get(name) {
     if (name === "sessions") return { list: () => [{ id: "test-session", header: { agentPreset: "default" } }] };
     return name === "workspaceRegistry" && registryAvailable ? { list: () => list } : undefined;

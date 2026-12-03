@@ -7,7 +7,7 @@ const topName = statement => statement.name?.text;
 const sections = Object.fromEntries([
   ['1', 'react h FallbackCheckbox DisplayCheckbox HostTag MUTATION_HEADERS NS DICT ROOT_PATH_LOCALES CSS translateOrFallback skillDeclaredInvocationKind isSkillEnabled countKey rootDisplayName normalizeSkillQuery matchSkillQuery filterSkills visibleSkillRoots skillStatus countSkillStatuses sumEnabledDescriptionTokens canToggleSource scopeSkillRoots MAX_UPLOAD_ARCHIVE_BYTES MAX_UPLOAD_ENTRY_BYTES MAX_UPLOAD_TOTAL_BYTES MAX_UPLOAD_ENTRIES uploadFilePath inspectUploadSelection bytesToBase64 SkillSwitch hostButton strokeIcon moreIcon iconButton filterActionButton enableSwitch DSH_ICON_B64 WB_ICON_B64 CCSWITCH_ICON_B64 QODER_P0 QODER_P1 CODEX_D CURSOR_D WINDSURF_D TRAE_D ROO_D CB_P0 CB_P1 OC_P0 OC_P1 OC_P2 getRootBrandIcon resolveRepoBrand renderRepoBrandIconByUrl currentSessionId'],
   ['2', 'parseApiResponse callApi buildUploadPayload readDroppedEntry droppedFiles modalFocusable trapModalFocus recoverModalFocus'],
-  ['3', 'localeService hostLocale resolveT workspacePickDirectory availableDirectoryPicker clientMutations SourceSelect destinationKit DestinationPicker useRepositoryUI translateError formatTrashTime summarizeImportResult'],
+  ['3', 'localeService hostLocale resolveT workspacePickDirectory availableDirectoryPicker clientMutations SourceSelect destinationKit DestinationPicker useRepositoryUI managerNavigation translateError formatTrashTime summarizeImportResult'],
   ['4', 'Modal SkillManagerSection SkillManagerView'],
   ['5', 'inject apply'],
 ].flatMap(([section, names]) => names.split(' ').map(name => [name, section])));
@@ -21,9 +21,12 @@ const factories = {
   createProviderRuntime: ['providers.ts', 'index.ts'],
   installProviders: ['providers.ts', 'index.ts'],
   installHttp: ['http.ts', 'index.ts'],
+  installQueryTools: ['query-tools.ts', 'index.ts'],
   createClientOperations: ['client-operations.ts', 'client.ts'],
 };
-const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4' };
+/** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
+const installers = ['installHttp', 'installQueryTools'];
+const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'query-tool-rows.ts': '4' };
 
 const runtimeImport = statement => !statement.importClause?.isTypeOnly &&
   (!statement.importClause?.namedBindings || !ts.isNamedImports(statement.importClause.namedBindings) ||
@@ -98,6 +101,7 @@ export function structuralProblems(files) {
       if (!['name', 'inject'].includes(declaration.name.text)) errors.push('entry owns state');
     }
   }
+  const installed = [];
   function checkAssembly(node) {
     if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.Const)) errors.push('entry owns mutable state');
     if (ts.isVariableDeclaration(node) && node.initializer) {
@@ -106,11 +110,16 @@ export function structuralProblems(files) {
       const ownership = factory && factories[factory.name];
       if (!factory || !((factory.name === 'makeLog' && factory.file === 'logger.ts') || (ownership?.[1] === 'index.ts' && ownership[0] === factory.file))) errors.push('entry owns state');
     }
-    if (ts.isExpressionStatement(node) && (!ts.isCallExpression(node.expression) || !ts.isIdentifier(node.expression.expression) || node.expression.expression.text !== 'installHttp')) errors.push('entry advances state machine');
+    if (ts.isExpressionStatement(node)) {
+      const callee = ts.isCallExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text;
+      if (!installers.includes(callee)) errors.push('entry advances state machine');
+      else installed.push(callee);
+    }
     ts.forEachChild(node, checkAssembly);
   }
   for (const statement of entry.statements) if (ts.isFunctionDeclaration(statement) && statement.name?.text === 'apply') checkAssembly(statement.body);
-  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'providers.ts', 'http.ts'];
+  if (installed.includes('installQueryTools') && installed.includes('installHttp') && installed.indexOf('installQueryTools') > installed.indexOf('installHttp')) errors.push('entry installs routes before chat query tools');
+  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'providers.ts', 'http.ts', 'query-tools.ts'];
   const factoryCalls = new Map();
   for (const [path, source] of graph.sources) {
     const file = path.slice(1);
@@ -168,8 +177,10 @@ export function structuralProblems(files) {
     readApiFailure: ['api-errors.ts', '1'], normalizeApiFailure: ['api-errors.ts', '1'], failureDetails: ['api-errors.ts', '1'],
     isConfirmedRejection: ['api-errors.ts', '1'], decodeOperationOutcome: ['api-errors.ts', '1'],
     createClientOperations: ['client-operations.ts', '3'], createNacosUI: ['nacos-ui.ts', '3'],
+    createManagerNavigation: ['manager-navigation.ts', '3'], navigationPlan: ['manager-navigation.ts', '3'], locateExpansionKeys: ['manager-navigation.ts', '3'],
     createDestinationKit: ['destination-picker.ts', '3'], createSourceSelect: ['source-select.ts', '3'],
     setupSidebarEntry: ['sidebar-entry.ts', '5'], installSettingsNavIcon: ['settings-nav-icon.ts', '5'],
+    setupQueryToolViews: ['query-tool-rows.ts', '5'],
   };
   function layerVisit(node, section, owner) {
     if (ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isImportDeclaration(node)) return;

@@ -49,6 +49,7 @@ apply({
   connection,
   effect(register) { return register(); },
   skills: { registerProvider() { return () => {}; } },
+  tools: { register() { return () => {}; } },
   get(name) { return name === "workspaceRegistry" ? { list: () => registered } : undefined; },
 });
 const server = createServer(handler);

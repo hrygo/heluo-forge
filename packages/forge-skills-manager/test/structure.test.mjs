@@ -20,10 +20,28 @@ test('plugin structure: thin assembly, injected axes, one client bundle and owne
   assert.deepEqual(structuralProblems(files), []);
   assert.deepEqual((await readdir(new URL('../locale/', import.meta.url))).sort(), ['en.json', 'zh.json']);
   assert.doesNotMatch(files['index.ts'], /tools\.register|create_skill/);
+  // 对话查询必须保持只读：工具轴不得引用任何本地写入口（轴 import 禁令之外的第二道判据）。
+  assert.doesNotMatch(files['query-tools.ts'], /create_skill|setSkillEnabled|setSourceEnabled|importSkill|createSkill|deleteSkill|restoreTrash|assignSkillCategory|setSkillNote/);
 });
 
 for (const [title, file, mutate, expected] of [
   ['entry state', 'index.ts', text => text + '\nlet cache = new Map();'],
+  ['entry registers a tool inline', 'index.ts', text => text.replace(' installQueryTools(ctx,', ' ctx.tools.register({});\n installQueryTools(ctx,')],
+  ['entry calls an unregistered installer', 'index.ts', text => text.replace(' installQueryTools(ctx,', ' installNothing(ctx, {});\n installQueryTools(ctx,')],
+  ['routes installed before query tools', 'index.ts', text => {
+    const tools = text.match(/ installQueryTools\(ctx,[^\n]*\n/)[0];
+    const http = text.match(/ installHttp\(ctx,[^\n]*\n/)[0];
+    return text.replace(http, '@@HTTP@@').replace(tools, http).replace('@@HTTP@@', tools);
+  }],
+  ['query tools import the local axis', 'query-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
+  ['query tools installed outside the entry', 'http.ts', text => text + '\nimport { installQueryTools } from "./query-tools.js"; installQueryTools(ctx, {});'],
+  ['manager navigation state declared in the pure section', 'client.ts', text => text.replace('const managerNavigation = createManagerNavigation();', '').replace('/*! §2', 'const managerNavigation = createManagerNavigation();\n/*! §2'), /client symbol managerNavigation outside its section/],
+  ['pure section plans navigation', 'client.ts', text => text.replace('/*! §2', 'var plannedOnce = navigationPlan(null);\n/*! §2'), /client layer §1 .* §3 navigationPlan/],
+  ['pure section expands groups', 'client.ts', text => text.replace('/*! §2', 'var keysOnce = locateExpansionKeys("user", "", "", "", []);\n/*! §2'), /client layer §1 .* §3 locateExpansionKeys/],
+  ['view wires its own conversation views', 'client.ts', text => text.replace('var repositoryUI = useRepositoryUI({', 'setupQueryToolViews(ctx, { ns: NS });\n      var repositoryUI = useRepositoryUI({'), /client layer §4 .* §5 setupQueryToolViews/],
+  ['tool rows parse their own network', 'query-tool-rows.ts', text => text + '\nexport function bypass() { return fetch("/private"); }'],
+  ['tool rows keep browser state', 'query-tool-rows.ts', text => text + '\nlocalStorage.setItem("skills", "enabled");'],
+  ['navigation store reaches the network', 'manager-navigation.ts', text => text + '\nexport const alias = fetch;'],
   ['state inside assembly', 'index.ts', text => text.replace(' const log =', ' let hiddenSessionState = new Map();\n const log =')],
   ['constant state inside assembly', 'index.ts', text => text.replace(' const log =', ' const hiddenSessionState = new Map();\n const log =')],
   ['state transition inside assembly', 'index.ts', text => text.replace(' installHttp(ctx,', ' local.setEntryLocation("sidebar");\n installHttp(ctx,')],

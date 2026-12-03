@@ -26,6 +26,8 @@ test('an independently mounted manager scope can dynamically inject the same Hos
   } } });
   ctx.provide('skills', { registerProvider: () => () => {} });
   ctx.provide('sessions', { list: () => [] });
+  // The manager registers its read-only chat query tools at activation.
+  ctx.provide('tools', { register: () => () => {} });
   let binding, bound;
   try {
     const managerFiber = ctx.plugin({ ...manager, apply(scope, config) {

@@ -88,14 +88,16 @@ interface Dependencies {
   translateError: (t: Translate, error: unknown) => string;
 }
 export interface NacosInstalled { name: string; scope: "user" | "workspace"; workspace: string }
-interface Options { active: boolean; t: Translate; onInstalled?: (target: NacosInstalled) => unknown; onNavigate?: (target: NacosInstalled) => void }
+/** 对话工具行发起的一次搜索：nonce 变化即用 query 重新搜索。 */
+export interface NacosSearchRequest { query: string; nonce: number }
+interface Options { active: boolean; t: Translate; onInstalled?: (target: NacosInstalled) => unknown; onNavigate?: (target: NacosInstalled) => void; searchRequest?: NacosSearchRequest | null }
 
 export function createNacosUI({ react, Modal, Input, Button, SourceSelect, destination, api, headers, translateError }: Dependencies) {
   const h = react.createElement;
   const pendingDownloads = new Map<string, { id: string; target: NacosInstalled }>();
   const { defaultDestination, destinationPayload, destinationReady } = destination;
   const icon = (path: string, size = 16) => h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: path }));
-  return function useNacosUI({ active, t, onInstalled, onNavigate }: Options) {
+  return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }: Options) {
     const [query, setQuery] = react.useState("");
     const [requested, setRequested] = react.useState({ query: "", page: 1, revision: 0 });
     const [listing, setListing] = react.useState<{ data: NacosPage; query: string } | null>(null);
@@ -171,8 +173,12 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
       finally { if (mounted.current) setChecking(false); }
     }
 
+    // 对话工具行定位搜索的序号：尚未应用时列表请求先等一等，避免先取一次空搜索再被作废。
+    const searchNonce = react.useRef<number | null>(null);
+    const pendingSearch = () => (!searchRequest || searchNonce.current === searchRequest.nonce || operation.current ? null : searchRequest);
     react.useEffect(() => {
       if (!active) return;
+      if (pendingSearch()) return;
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
       setListLoading(true); setListError(null);
@@ -202,6 +208,8 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
     }, [selected, active, detailRevision]);
 
     react.useEffect(() => { if (!active) operation.current?.abort(); }, [active]);
+    // 对话工具行的定位请求：nonce 变化就用指定名称搜索一次；安装进行中不打断当前操作。
+    react.useEffect(() => { const pending = pendingSearch(); if (pending) { searchNonce.current = pending.nonce; search(pending.query); } }, [searchRequest?.nonce]);
     react.useEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current?.abort(); }; }, []);
 
     async function install() {

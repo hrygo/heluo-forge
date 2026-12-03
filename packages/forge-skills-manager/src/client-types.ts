@@ -106,10 +106,14 @@ export interface ViewProps extends SectionProps {
 export interface WorkspaceDirectoryPicker {
     pickDirectory: () => Promise<string | null>;
 }
+/** 宿主会话引擎的最小契约：本插件只用到节点定义的注册。 */
+export interface ConversationEvents {
+    register(definition: unknown): unknown;
+}
 export interface ClientContext {
     effect: (effect: () => void | (() => void), label?: string) => unknown;
-    /** Cordis 的可选服务注入：工作区 UI 缺席时插件照常加载，只保留手动输入路径。 */
-    inject?: (deps: string[], callback: (ctx: ClientContext & { uiWorkspace?: WorkspaceDirectoryPicker }) => void) => unknown;
+    /** Cordis 的可选服务注入：工作区 UI 或会话引擎缺席时插件照常加载，相应能力不出现。 */
+    inject?: (deps: string[], callback: (ctx: ClientContext & { uiWorkspace?: WorkspaceDirectoryPicker; uiConversation?: { events?: ConversationEvents } }) => void) => unknown;
     uiWorkspace?: WorkspaceDirectoryPicker;
     locale: {
         register: (namespace: string, dictionary: Record<string, Record<string, string>>) => () => void;
