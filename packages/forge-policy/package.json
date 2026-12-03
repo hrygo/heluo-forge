@@ -21,6 +21,7 @@
     "./content-rules": "./src/content-rules.mjs",
     "./delegation": "./src/delegation.mjs",
     "./gate": "./src/gate.mjs",
+    "./managed-plugins": "./src/managed-plugins.mjs",
     "./icon": "./icon.svg",
     "./isolated-testing": "./src/isolated-testing.mjs",
     "./locale/*.json": "./locale/*.json",

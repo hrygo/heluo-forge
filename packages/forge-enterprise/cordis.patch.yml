@@ -73,6 +73,23 @@
   name: '@deepseek-ai/dsh-agent-preset-registry'
   inject: { loader: { await: true } }
 
+# 装配时同步保护企业成员。热装仍使用原管理器完成进行中的操作。
+- id: plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager'
+  disabled: !!js |-
+    (() => {
+      try {
+        const { createRequire } = process.getBuiltinModule('module');
+        const { join } = process.getBuiltinModule('path');
+        const load = createRequire(join(profileContext.dir, 'package.json'));
+        load('@heluo/forge-enterprise/managed-plugins').registerManagedPlugins(profileContext.installAnchor);
+        return false;
+      } catch {
+        ctx.logger?.('forge-plugin-protection')?.warn('Native plugin protection is unavailable');
+        return true;
+      }
+    })()
+
 # 通用企业底座挂载。策略行携带与 `@heluo/forge-engineering` 及其成员包逐字一致的 6 条写动作目录
 # （只读动作不登记）与内存审计配置（环形缓冲，无 isolate）；与 `@heluo/forge-engineering` 并存安装时由
 # Cordis Loader 按 id 合并为单一策略实例，不依赖挂载顺序。

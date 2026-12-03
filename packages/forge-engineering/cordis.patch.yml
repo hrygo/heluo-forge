@@ -8,6 +8,22 @@
 # `@heluo/forge-enterprise` 并存时，Cordis Loader 按 id 合并为同一实例，不依赖挂载顺序，
 # 也不强耦合两个 bundle。
 # `heluo-engineering-ui` 激活本包 `client.js`，提供「设置 → 企业研发工具」工作台分区。
+- id: plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager'
+  disabled: !!js |-
+    (() => {
+      try {
+        const { createRequire } = process.getBuiltinModule('module');
+        const { join } = process.getBuiltinModule('path');
+        const load = createRequire(join(profileContext.dir, 'package.json'));
+        load('@heluo/forge-engineering/managed-plugins').registerManagedPlugins(profileContext.installAnchor);
+        return false;
+      } catch {
+        ctx.logger?.('forge-plugin-protection')?.warn('Native plugin protection is unavailable');
+        return true;
+      }
+    })()
+
 - insert:
     - id: heluo-policy
       name: '@heluo/forge-policy'

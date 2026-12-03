@@ -16,7 +16,8 @@
   2. 停用上游官方品牌占位 `ui-brand-official`（`@deepseek-ai/dsh-client-ui-brand-official`，带 `name` 守卫）：应用内品牌由 `@heluo/forge-brand` 经正式插槽提供，显示「小原办公」与助手小原图标。这一行不是账号、模型或凭据旁路，不参与回灌判定。
   3. 按 id 覆盖内置运行时的两行 `workspace-dependencies` 与 `skill-office`：带 `name` 守卫，只在桌面壳设置 `DSH_PRIMARY_RUNTIME` 时生效；没有该变量时工具行保持停用、Office 技能指向用户自己的 Python，终端 CLI 不受影响。
   4. 插入 4 个通用底座成员：`heluo-credentials-keychain`（`@heluo/forge-credentials-keychain`）、`heluo-policy`（`@heluo/forge-policy`，携带 12 条并集动作目录（6 读 + 6 写）与内存审计；登记不等于放行）、`heluo-iam`（`@heluo/forge-iam`，提供「企业账号」`-10` 与「企业模型」`10` 设置入口）与 `heluo-brand`（`@heluo/forge-brand`，品牌 bundle，Host 侧提供令牌，Web 客户端负责侧栏、首页品牌位、页面标题、图标链接与 Web 清单。补丁行不带 config，包内默认显示名为「小原办公」）。
-  5. 由 `heluo-compaction-defaults` 为 DSH 基础压缩器设置 `32,000` token 余量和 `12,000` token 摘要输出上限，覆盖根压缩器及会话 Agent 预设。显式压缩设置与按模型覆盖优先。单独停用这行后，压缩器和预设按宿主预算启动。
+  5. 由 `heluo-compaction-defaults` 为 DSH 基础压缩器设置 `32,000` token 余量和 `12,000` token 摘要输出上限，覆盖根压缩器及会话 Agent 预设。显式压缩设置与按模型覆盖优先。
+  6. 在原生插件管理器开放前登记企业组合包成员。用户可在应用内管理获准的个人插件，企业组合包及其成员由终端运维管理。 [保护边界](../../docs/design/plugins/forge-enterprise.md#5-接口与配置)
 - [src/reflow.mjs](src/reflow.mjs) 提供官方行回灌检测器 `detectOfficialRowReflow()`，在 DSH 宿主升级后核对 `dsh --dump-config` 中官方 7 行是否仍维持 `disabled: true`。
 
 ## 验证

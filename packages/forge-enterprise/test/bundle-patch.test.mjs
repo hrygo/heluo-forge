@@ -121,8 +121,8 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
-    '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
+    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'plugin-manager', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    '顶层行只覆盖声明的官方停用项、内置运行时、压缩预算与插件管理依赖',
   );
 });
 
