@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.68 |
+| 版本 | V0.3.69 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -53,7 +53,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 
 ### F0 公共和受控渠道先隔离
 
-- [x] 公开源码仓的 tag 工作流固定 `rehearsal`。仓库检查拒绝私有模式覆盖、探测地址和上游仓库地址变量。
+- [x] Heluo Forge 公开源码仓的 `release-bundle` 环境用于 `rehearsal` 标签工作流。仓库检查拒绝私有模式覆盖、探测地址和上游仓库地址变量。
 - [x] 采用主线员工 ZIP 的单次构建与同运行来源回执。独立插件、桌面包和下载站的交接使用一致的源制品。整体资产由主线草稿终检核对。 [回归与历史制品证据](../design/verification/coremail-bundled-activation.md#公开仓发布隔离)
 - [ ] 在正式目标 runner 取证当前 tag 草稿工作流和独立的私有制包渠道。
 
@@ -148,7 +148,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 
 ### F5 私版试点与状态回写
 
-首个受控批次优先复用 macOS arm64 的实物试装路径。同批员工 ZIP 和 DMG 在干净的隔离 profile 中分别验证首装、首次连接、已授权后的可达自动启用和不可达保持未启用。Windows x64 和其余目标按各自的原生包与设备取证。
+首个受控试装从 Heluo Forge 已核验的提交制包，使用备料时锁定的正式 Release 原件和独立的 `development` 信任。工作区外的受控目录保存试装材料和成品，试装复用现有制包入口。首批优先验证 macOS arm64 与 Windows x64。macOS 的同批员工 ZIP 和 DMG 在干净的隔离 profile 中分别验证首装、首次连接、已授权后的可达自动启用和不可达保持未启用。Windows x64 和其余目标按各自的原生包与设备取证。
 
 新版 `development` 实物已验证 macOS arm64 员工 Web 的冷装、首次连接和自动启停。同一员工载荷的 DMG 已验证工作台先启动、后台邮件准备完成。内置 DSH 的 `heluo-desktop` 隔离复跑已验证工作台在可达和不可达时均可用，已有授权且可达时自动启用完整服务和 `dsh-mail`。正式签名制品的跨设备验收继续按 S1–S3 执行。 [桌面试装记录](../design/verification/coremail-bundled-activation.md#desktop-内置宿主的新版试装)
 

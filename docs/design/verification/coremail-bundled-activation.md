@@ -134,6 +134,8 @@ Forge 仅在受信验签器确认本批全部目标，并且整批原件最终�
 
 2026-12-02 在 macOS arm64 使用受控备料入口从上游 Latest 实际下载并校验八件原件。用开发公钥验签并回读平台归档，确认包含完整离线运行时和同版 `dsh-mail`。用上游现有工具从同版候选提交生成 macOS arm64 未签名伴随件。隔离测试制包可使用该 `development` 索引；当前目标仍缺签名闭包及配套 Node、Chromium、原生依赖和交付回执。员工 ZIP 冷装与自动启用待实际制品验证。
 
+2026-12-03 在基于最新主线的 Forge `785fbcb0` 用 Node `24.21.0` 两次运行 `node scripts/lib/coremail-release.mjs --batch-store <store> --repository-id <id> --tag <tag> --corp <build> --source-commit <commit>`。首轮从 Latest 暂存 `v1.23.1`，次轮按固定 Release 回读。同一批的 8 件实物均与上游新交接清单的资产 ID、大小和 SHA-256 一致，耗时 14.3 秒。签发目标闭包后，才能由受控制包入口写入 Forge 制品锁。
+
 Node `24.21.0` 使用私有 runner 的输入加载器装入本机候选的真实验签模块，分别确认 `private-test` 的 `development` 信任、合成闭包在复制补件前被拒，以及正式模式拒绝开发索引配置。`--record-lock` 在 `rehearsal` 下于访问上游前拒绝执行。签名目标闭包写锁和使用真实签名 profile 的员工制包待联验。
 
 上游将受管入口内置时，目标材料声明允许 `managed: null`。使用上游实际签验代码和隔离测试密钥，复现制包原件复制阶段因空伴随件中止。修复后，内置入口和同版伴随件分别复制并验签 12 和 13 件材料，各文件按声明摘要回读。该结果使用合成闭包。实际 `development` 制品需独立签发目标闭包与测试 profile。
