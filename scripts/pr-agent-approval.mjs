@@ -365,6 +365,16 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   const owner = await readApprovalBot(github, approver, appSlug);
 
   const pull = `/pulls/${prNumber}`;
+  const readApprovalPull = () => readWithRetry(() => readPull(github, pull, prNumber), [1000]);
+  const revisionIsCurrent = (candidate, options, refreshBeforeRetry) => {
+    let attempted = false;
+    return readWithRetry(async () => {
+      if (attempted && refreshBeforeRetry) await refreshBeforeRetry();
+      attempted = true;
+      return isCurrent(github, repository, pull, prNumber, candidate, options);
+    }, [1000]);
+  };
+  const reviewedRevisionIsCurrent = () => revisionIsCurrent(revision, { allowDraft: true });
   const threadReason = () => {
     if (mode !== 'incremental' && !threadWithdrawal) return;
     return readApprovalThreadReason(github.withSignal(AbortSignal.timeout(12_000)), revision);
@@ -387,21 +397,18 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
     if (await hasBlockingChangeRequest(github, await readReviewHistory(github, pull))) return changeRequestDismissal;
   };
   const staleReason = async (receipt) => {
-    if (!await isCurrent(github, repository, pull, prNumber, receipt, { allowDraft: true })) return staleDismissal;
+    if (!await revisionIsCurrent(receipt, { allowDraft: true })) return staleDismissal;
   };
-  const reviewedRevisionIsCurrent = () => readWithRetry(
-    () => isCurrent(github, repository, pull, prNumber, revision, { allowDraft: true }), [1000]);
   const ineligibleReason = async () => {
     if (await reviewedRevisionIsCurrent()) return ineligibleDismissal;
   };
   const protectionReason = async () => {
     if (!await hasIndependentApprovalGate(github, approver, revision, humanOwners)) return protectionDismissal;
   };
-  const readWithdrawalPull = () => readWithRetry(() => readPull(github, pull, prNumber), [1000]);
   const preserveWithdrawal = async (cause) => {
     if (allowApproval || threadWithdrawal || baseRef !== 'main') throw cause;
     try {
-      const { user } = await readWithdrawalPull();
+      const { user } = await readApprovalPull();
       if (validId(user?.id) && user.id !== owner.id && await reviewedRevisionIsCurrent()) {
         const decision = withdrawalBody(revision);
         const record = await approver.post(`${pull}/reviews`, { event: 'COMMENT', commit_id: head, body: decision });
@@ -414,7 +421,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
     }
     throw cause;
   };
-  const pr = allowApproval ? await readPull(github, pull, prNumber) : await readWithdrawalPull().catch(preserveWithdrawal);
+  const pr = await readApprovalPull().catch(preserveWithdrawal);
   if (!validId(pr.user?.id)) throw new Error('Invalid pull request author');
   if (pr.user.id === owner.id) return 'skipped-self';
 
@@ -427,8 +434,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
     `${execution}\n${marker}`,
   ].join('\n\n');
   const previousReviews = await readReviewHistory(github, pull).catch(preserveWithdrawal);
-  const currentAtStart = allowApproval ? await isCurrent(github, repository, pull, prNumber, revision) :
-    await reviewedRevisionIsCurrent().catch(preserveWithdrawal);
+  const currentAtStart = await revisionIsCurrent(revision, { allowDraft: !allowApproval }).catch(preserveWithdrawal);
   if (!currentAtStart) return 'skipped-stale';
   if (threadWithdrawal) return await checkThreadGuard(previousReviews) ?? 'skipped-ineligible';
 
@@ -462,7 +468,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   if (rejection) {
     const activeApprovals = remaining.filter((review) => readActiveApproval(review, owner, prNumber));
     if (!activeApprovals.length) return `skipped-${rejection}`;
-    if (!await isCurrent(github, repository, pull, prNumber, revision)) return 'skipped-stale';
+    if (!await revisionIsCurrent(revision)) return 'skipped-stale';
     const reason = rejection === 'changes-requested' ? changeRequestReason : protectionReason;
     let dismissed = false;
     for (const review of activeApprovals) {
@@ -480,7 +486,7 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   const threadStatus = await checkThreadGuard(latestReviews);
   if (threadStatus) return threadStatus;
   if (await hasPriorApproval(github, latestReviews, owner, revision)) return 'skipped-existing';
-  if (!await isCurrent(github, repository, pull, prNumber, revision)) return 'skipped-stale';
+  if (!await revisionIsCurrent(revision)) return 'skipped-stale';
   const approval = await postApproval(github, approver, pull, latestReviews, owner, head, body);
   if (approval.state === 'DISMISSED') return 'skipped-existing';
 
@@ -489,9 +495,12 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   let blocked;
   let threadsAfter;
   try {
-    threadsAfter = await threadReason();
-    blocked = Boolean(await changeRequestReason());
-    current = await isCurrent(github, repository, pull, prNumber, revision, { allowDraft: true });
+    const refreshBlockers = async () => {
+      threadsAfter = await threadReason();
+      blocked = Boolean(await changeRequestReason());
+    };
+    await refreshBlockers();
+    current = await revisionIsCurrent(revision, { allowDraft: true }, refreshBlockers);
   } catch (cause) {
     let dismissed;
     try {

@@ -192,6 +192,83 @@ test('publishes one exact APPROVE tied to the reviewed head and links the truste
   assert.equal(state.writes.length, 1);
 });
 
+test('a recoverable approval read failure still publishes exactly one approval', async (t) => {
+  for (const [name, endpoint, afterPost] of [
+    ['initial PR read', pull, false],
+    ['target branch read', basePath, false],
+    ['target branch read after publication', basePath, true],
+  ]) {
+    await t.test(name, async () => {
+      const { state, run } = fakeGitHub();
+      let failurePending = true;
+      state.beforeGet = (path) => {
+        if (path !== endpoint || !failurePending || (afterPost && state.reviews.length === 0)) return;
+        failurePending = false;
+        throw Object.assign(new Error('Temporary GitHub read failure'), { status: 503 });
+      };
+
+      assert.equal(await run(), 'approved');
+      assert.equal(failurePending, false);
+      assert.equal(state.reviews[0].state, 'APPROVED');
+      assert.deepEqual(state.writes.map(({ data }) => [data.event, data.commit_id]), [['APPROVE', head]]);
+    });
+  }
+});
+
+test('an approval retry rechecks the target branch before writing', async () => {
+  const { state, run } = fakeGitHub();
+  let refReads = 0;
+  state.beforeGet = (path) => {
+    if (path !== basePath || ++refReads !== 1) return;
+    state.base = otherSha;
+    throw Object.assign(new Error('Temporary target branch read failure'), { status: 503 });
+  };
+
+  assert.equal(await run(), 'skipped-stale');
+  assert.equal(refReads, 2);
+  assert.deepEqual(state.writes, []);
+});
+
+test('a post-publication retry rechecks an intervening maintainer change request', async () => {
+  const { state, run } = fakeGitHub();
+  let readFailed = false;
+  state.afterPost = () => {
+    state.beforeGet = (path) => {
+      if (path !== basePath || readFailed) return;
+      readFailed = true;
+      state.reviews.push({
+        id: 400, state: 'CHANGES_REQUESTED', user: owner, commit_id: head, body: 'Please address the review.',
+      });
+      throw Object.assign(new Error('Temporary target branch read failure'), { status: 503 });
+    };
+  };
+
+  assert.equal(await run(), 'dismissed-changes-requested');
+  assert.equal(readFailed, true);
+  assert.deepEqual(state.reviews.map(({ state }) => state), ['DISMISSED', 'CHANGES_REQUESTED']);
+  assert.deepEqual(state.writes.map(({ data }) => data.event), ['APPROVE', 'DISMISS']);
+});
+
+test('approval read failures respect the retry limit and server-directed waits', async (t) => {
+  for (const [name, retryDeferred, expectedReads] of [
+    ['persistent GitHub unavailability', false, 2],
+    ['server-directed wait', true, 1],
+  ]) {
+    await t.test(name, async () => {
+      const { state, run } = fakeGitHub();
+      let prReads = 0;
+      state.beforeGet = (path) => {
+        if (path !== pull || ++prReads > expectedReads) return;
+        throw Object.assign(new Error('GitHub PR read unavailable'), { status: 503, retryDeferred });
+      };
+
+      await assert.rejects(run(), /GitHub PR read unavailable/u);
+      assert.equal(prReads, expectedReads);
+      assert.deepEqual(state.writes, []);
+    });
+  }
+});
+
 test('an invalid token identity or run link never reaches the approval writes', async () => {
   for (const patch of [{ login: 'another-user' }, { login: 'Luoshen[bot]' }, { id: null }, { type: 'User' }]) {
     const { state, run } = fakeGitHub();
