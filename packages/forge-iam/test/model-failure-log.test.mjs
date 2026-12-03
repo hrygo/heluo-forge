@@ -25,14 +25,25 @@ test('keeps the interruption evidence a gateway operator can join on, and nothin
   const home = mkdtempSync(join(tmpdir(), 'forge-diagnostics-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const log = createModelFailureLogger({ home });
-  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'fixed safe message', stage: 'unknown', request: { provider: 'p', model: 'm' }, transport: { phase: 'response', status: 200, output: true, retrying: false, lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000, ended: false, requestId: 'req-8f3a2c' } });
+  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'fixed safe message', stage: 'unknown', request: { provider: 'p', model: 'm' }, transport: {
+    phase: 'response', status: 200, output: true, retrying: false,
+    lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000,
+    lastWireAt: '2026-12-02T08:07:20.000Z', wireIdleMs: 10_000,
+    ended: false, requestId: 'req-8f3a2c', elapsedMs: 360_000, fault: 'UND_ERR_SOCKET', stepAttempt: 2,
+  } });
   const event = JSON.parse(readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8'));
   assert.equal(event.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
   assert.deepEqual(event.transport, {
-    phase: 'response', status: 200, lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000, requestId: 'req-8f3a2c', output: true, retrying: false,
+    phase: 'response', status: 200, output: true, retrying: false,
+    lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000,
+    lastWireAt: '2026-12-02T08:07:20.000Z', wireIdleMs: 10_000,
+    ended: false, requestId: 'req-8f3a2c', elapsedMs: 360_000, fault: 'UND_ERR_SOCKET', stepAttempt: 2,
   });
   // Unusable values are dropped like any other unknown code, never rewritten.
-  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'm', stage: 'unknown', request: {}, transport: { phase: 'response', lastEventAt: 'yesterday', idleMs: -1, ended: 'yes', requestId: 'bad id\nAuthorization: secret' } });
+  log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'm', stage: 'unknown', request: {}, transport: {
+    phase: 'response', lastEventAt: 'yesterday', idleMs: -1,
+    lastWireAt: 'secret timestamp', wireIdleMs: -1, ended: 'yes', requestId: 'bad id\nAuthorization: secret',
+  } });
   const second = readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))[1];
   assert.deepEqual(second.transport, { phase: 'response', output: false, retrying: false });
   assert.doesNotMatch(JSON.stringify(second), /secret/);

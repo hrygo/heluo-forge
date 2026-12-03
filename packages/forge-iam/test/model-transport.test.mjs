@@ -32,7 +32,7 @@ function failFirstFetch(t, cause) {
   });
 }
 
-async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retryAcceptedStream } = {}) {
+async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, legacyRetrySetting, messages = request.messages } = {}) {
   let posts = 0;
   const received = [];
   const server = createServer((req, res) => {
@@ -53,6 +53,10 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
         res.writeHead(307, { Location: '/other' });
         return res.end();
       }
+      if (mode === 'sse-finish-without-done') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Request-Id': `req-${posts}` });
+        return res.end('data: {"finish_reason":"stop"}\n\n');
+      }
       res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Request-Id': `req-${posts}` });
       res.end('ok');
     });
@@ -64,18 +68,6 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
   if (['recovered', 'cancelled', 'cancelled-during-backoff', 'refused', 'signed-out'].includes(mode)) await close();
   t.after(close);
   const baseURL = `http://127.0.0.1:${port}/v1`;
-  // The address the IAM layer reports for the next attempt. A maker may resave
-  // the address while a call is in flight; the call keeps the one it started on.
-  let connectionAddress = baseURL;
-  let alternateAddress;
-  let alternateHits = 0;
-  if (mode === 'interrupted-switch-address') {
-    const alternate = createServer((req, res) => { alternateHits++; req.resume(); req.on('end', () => res.end('ok')); });
-    alternate.listen(0, '127.0.0.1');
-    await once(alternate, 'listening');
-    t.after(() => new Promise(resolve => alternate.close(resolve)));
-    alternateAddress = `http://127.0.0.1:${alternate.address().port}/v1`;
-  }
   const home = mkdtempSync(join(tmpdir(), 'forge-transport-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const log = join(home, 'logs', 'forge-iam-model-failures.jsonl');
@@ -86,7 +78,7 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
   const view = { state: 'ready', principal: 'person-a', accessExpiresAt: Date.now() + 60_000,
     gatewayCredential: { state: 'configured', matchesAccount: true } };
   const config = { defaultProvider: route.provider, managedModels: { baseURL },
-    ...(retryAcceptedStream === undefined ? {} : { retryAcceptedStream }) };
+    ...(legacyRetrySetting ? { retryAcceptedStream: true } : {}) };
 
   // Match the target SDK boundary. Its provider calls fetch and emits usage
   // before a terminal error whose code no longer contains the socket cause.
@@ -109,17 +101,29 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
           return;
         }
         const body = await response.text();
-        if (['interrupted-before-output', 'interrupted-rotate-before-redispatch',
-          'interrupted-switch-subject', 'interrupted-switch-address'].includes(mode) && attempts === 1) {
-          // The gateway accepted the call, then cut the stream before a single
-          // content event arrived.
+        if (mode === 'interrupted-before-output' || mode === 'interrupted-after-framing') {
+          if (mode === 'interrupted-after-framing') {
+            yield { type: 'block-start', blockType: 'text', index: 0 };
+            yield { type: 'text-delta', text: '', index: 0 };
+            yield { type: 'block-end', block: { type: 'text', text: '' }, index: 0 };
+          }
           yield { type: 'usage' };
           yield failure('TIMEOUT');
           return;
         }
-        if (mode === 'interrupted-before-output-twice') {
-          yield { type: 'usage' };
-          yield failure('TIMEOUT');
+        if (mode === 'accepted-quota-error') {
+          const quota = failure('UPSTREAM_ERROR');
+          quota.reason.failure.responseBody = '{"error":{"code":"insufficient_quota"}}';
+          yield quota;
+          return;
+        }
+        if (mode === 'accepted-image-refusal') {
+          yield failure('INVALID_REQUEST');
+          return;
+        }
+        if (mode === 'interrupted-after-tool-name') {
+          yield { type: 'tool-call-delta', index: 0, id: 'call-1', name: 'lookup', argumentsDelta: '' };
+          yield failure('TRANSPORT');
           return;
         }
         yield { type: 'text-delta', text: body };
@@ -156,7 +160,7 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
     iam: createIam ? await createIam(config) : {
       getView: () => view, async *watch() {},
       async readModelSelection() { return { saved: true, subject: view.principal, models: { [route.model]: {} } }; },
-      async resolveGatewayConnection() { reads++; return { baseURL: connectionAddress, key: 'sensitive-test-key', subject: view.principal }; },
+      async resolveGatewayConnection() { reads++; return { baseURL, key: 'sensitive-test-key', subject: view.principal }; },
       async getAccessToken() { return accessToken; },
       captureModelSession() {
         if (mode === 'missing-session') return null;
@@ -172,30 +176,19 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
     fetch: async () => Response.json({ data: [{ id: route.model }] }), requestHeaders: async () => ({}),
     diagnoseFailure(event) {
       if (mode === 'cancelled-during-backoff' && event.transport?.retrying) cancel.abort();
-      // The credential is re-saved while the retry waits, so the binding the
-      // first POST was admitted under no longer matches.
-      if (mode === 'interrupted-rotate-before-redispatch' && event.transport?.retrying) {
-        view.gatewayCredential = { ...view.gatewayCredential, generation: 2 };
-      }
-      if (mode === 'interrupted-switch-subject' && event.transport?.retrying) {
-        view.principal = 'person-b';
-      }
-      if (mode === 'interrupted-switch-address' && event.transport?.retrying) {
-        connectionAddress = alternateAddress;
-      }
       diagnoseFailure(event);
     },
   });
   t.after(() => runtime.dispose());
   await runtime.ready;
   const readsBeforeCall = reads;
-  const call = { ...request, signal: cancel.signal, sessionId: 'sensitive-test-session' };
+  const call = { ...request, messages, signal: cancel.signal, sessionId: 'sensitive-test-session' };
   const stream = mode === 'missing-session'
     ? adapter.stream
     : (await adapter.prepareCall(route.provider, route.model, call.signal)).stream;
   const chunks = await Array.fromAsync(guard(call, stream));
   return { chunks, attempts, posts, received, sdkToken, responseStatus, credentialReads: reads - readsBeforeCall,
-    alternateHits, connectionAddress, baseURL, log, runtime };
+    baseURL, log, runtime };
 }
 
 test('uses the rotated IAM token when it changes after the SDK creates the request headers', async t => {
@@ -305,13 +298,18 @@ test('native calls with session capture require a session and its dispatch conte
   }
 });
 
+function assertFirstAttemptTransport({ elapsedMs, ...transport }, expected) {
+  assert.ok(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0);
+  assert.deepEqual(transport, { ...expected, stepAttempt: 1 });
+}
+
 test('a gateway rejection of the IAM token requires login and sends exactly one model request', async t => {
   const result = await fixture(t, 'invalid-iam-token');
   assert.equal(result.responseStatus, 401);
   assert.equal(result.attempts, 1);
   assert.equal(result.posts, 1);
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_IAM_TOKEN_REJECTED');
-  assert.deepEqual(JSON.parse(readFileSync(result.log, 'utf8')).transport,
+  assertFirstAttemptTransport(JSON.parse(readFileSync(result.log, 'utf8')).transport,
     { phase: 'response', status: 401, output: false, retrying: false });
 });
 
@@ -327,7 +325,7 @@ test('retries once only after a verified refusal to connect, with fresh credenti
   const rows = diagnostics.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].detailCode, 'TRANSPORT');
-  assert.deepEqual(rows[0].transport, { phase: 'before-send', fault: 'ECONNREFUSED', output: false, retrying: true });
+  assertFirstAttemptTransport(rows[0].transport, { phase: 'before-send', fault: 'ECONNREFUSED', output: false, retrying: true });
 });
 
 test('retries DNS and connect failures only when the original POST could not have been sent', async t => {
@@ -350,7 +348,7 @@ test('retries DNS and connect failures only when the original POST could not hav
         { type: 'text-delta', text: 'ok' },
         { type: 'finish', reason: { kind: 'stop' } },
       ]);
-      assert.deepEqual(JSON.parse(readFileSync(result.log, 'utf8')).transport,
+      assertFirstAttemptTransport(JSON.parse(readFileSync(result.log, 'utf8')).transport,
         { phase: 'before-send', fault, output: false, retrying: true });
     });
   }
@@ -419,7 +417,7 @@ test('does not replay ambiguous delivery, HTTP failure, output or cancellation',
       assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
       const text = readFileSync(result.log, 'utf8');
       assert.doesNotMatch(text, /sensitive-test|127\.0\.0\.1/);
-      assert.deepEqual(JSON.parse(text).transport, { phase, output: false, retrying: false, ...extras });
+      assertFirstAttemptTransport(JSON.parse(text).transport, { phase, output: false, retrying: false, ...extras });
     });
   }
   const cancelled = await fixture(t, 'cancelled');
@@ -450,12 +448,12 @@ test('exhausts the transport retry budget after two refusals to connect', async 
 });
 
 test('a stream cut after content reports an interruption and is never replayed', async t => {
-  // Enabled on purpose: the opt-in may unlock zero-output re-dispatch only, never
-  // a replay of content the person already saw.
-  const result = await fixture(t, 'after-output', { retryAcceptedStream: true });
+  // A stale private bundle may still carry the retired flag.
+  const result = await fixture(t, 'after-output', { legacyRetrySetting: true });
   assert.equal(result.attempts, 1);
   assert.equal(result.posts, 1);
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+  assert.equal(result.chunks.at(-1).reason.failure.message, '企业模型的回答中途断开。');
   const text = readFileSync(result.log, 'utf8');
   assert.doesNotMatch(text, /sensitive-test|127\.0\.0\.1/);
   const { transport } = JSON.parse(text);
@@ -468,68 +466,59 @@ test('a stream cut after content reports an interruption and is never replayed',
   assert.ok(Number.isInteger(transport.idleMs) && transport.idleMs >= 0);
 });
 
-test('a response cut before any content is reported unreachable while the opt-in is off', async t => {
-  const result = await fixture(t, 'interrupted-before-output');
-  assert.equal(result.attempts, 1);
+test('distinguishes a cut before content from a failed connection and sends only once', async t => {
+  for (const [mode, legacyRetrySetting] of [
+    ['interrupted-before-output', false],
+    ['interrupted-before-output', true],
+    ['interrupted-after-framing', true],
+  ]) {
+    await t.test(`${mode}, legacy setting ${legacyRetrySetting}`, async t => {
+      const result = await fixture(t, mode, { legacyRetrySetting });
+      assert.equal(result.attempts, 1);
+      assert.equal(result.posts, 1);
+      const failure = result.chunks.at(-1).reason.failure;
+      assert.equal(failure.code, 'ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED');
+      assert.equal(failure.message, '企业模型已接收请求，回答开始前连接中断。');
+      const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      assert.equal(rows.length, 1);
+      const [{ detailCode, transport }] = rows;
+      assert.equal(detailCode, 'TIMEOUT');
+      assert.equal(transport.status, 200);
+      assert.equal(transport.output, false);
+      assert.equal(transport.retrying, false);
+      assert.equal(transport.lastEventAt, undefined);
+      assert.equal(transport.requestId, 'req-1');
+    });
+  }
+});
+
+test('an SSE EOF without the end marker overrides a synthetic SDK success', async t => {
+  const result = await fixture(t, 'sse-finish-without-done');
   assert.equal(result.posts, 1);
-  assert.deepEqual(result.chunks.map(chunk => chunk.type), ['usage', 'finish']);
-  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
-  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].detailCode, 'TIMEOUT');
-  assert.equal(rows[0].transport.retrying, false);
+  assert.equal(result.chunks.at(-1).reason.failure?.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+  const { transport } = JSON.parse(readFileSync(result.log, 'utf8'));
+  assert.equal(transport.ended, false);
 });
 
-test('a response cut before any content is dispatched exactly once more only when enabled', async t => {
-  const result = await fixture(t, 'interrupted-before-output', { retryAcceptedStream: true });
-  assert.equal(result.attempts, 2);
-  assert.equal(result.posts, 2);
-  assert.equal(result.credentialReads, 2);
-  assert.deepEqual(result.chunks.map(chunk => chunk.type), ['usage', 'text-delta', 'finish']);
-  assert.equal(result.chunks.at(-1).reason.kind, 'stop');
-  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].detailCode, 'TIMEOUT');
-  assert.equal(rows[0].transport.phase, 'response');
-  assert.equal(rows[0].transport.status, 200);
-  assert.equal(rows[0].transport.output, false);
-  assert.equal(rows[0].transport.retrying, true);
-  assert.equal(rows[0].transport.requestId, 'req-1');
-  // No content event ever arrived, so the silence is measured from acceptance.
-  assert.equal(rows[0].transport.lastEventAt, undefined);
-  assert.ok(Number.isInteger(rows[0].transport.idleMs) && rows[0].transport.idleMs >= 0);
+test('a tool name is model output even when no arguments have arrived', async t => {
+  const result = await fixture(t, 'interrupted-after-tool-name');
+  assert.equal(result.posts, 1);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+  const { transport } = JSON.parse(readFileSync(result.log, 'utf8'));
+  assert.equal(transport.output, true);
+  assert.doesNotMatch(readFileSync(result.log, 'utf8'), /lookup/u);
 });
 
-test('an account switch during the pause refuses the redispatch', async t => {
-  const result = await fixture(t, 'interrupted-switch-subject', { retryAcceptedStream: true });
-  assert.equal(result.attempts, 1);
-  assert.equal(result.posts, 1, 'the second POST must not leave for the new account');
-  // A different account is a lost session, not a context change: the refusal
-  // comes from the permit check before the version comparison.
-  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_LOGIN_REQUIRED');
+test('preserves a specific quota failure after the response is accepted', async t => {
+  const result = await fixture(t, 'accepted-quota-error');
+  assert.equal(result.posts, 1);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_QUOTA_EXHAUSTED');
 });
 
-test('an address switch during the pause refuses the redispatch instead of moving it', async t => {
-  const result = await fixture(t, 'interrupted-switch-address', { retryAcceptedStream: true });
-  assert.equal(result.alternateHits, 0, 'the alternate address must never receive the retry');
-  assert.equal(result.attempts, 1);
-  assert.equal(result.posts, 1, 'no POST leaves after the address changed');
-  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_MODEL_CONTEXT_CHANGED');
-});
-
-test('a binding change during the pause refuses the redispatch instead of re-targeting it', async t => {
-  const result = await fixture(t, 'interrupted-rotate-before-redispatch', { retryAcceptedStream: true });
-  assert.equal(result.attempts, 1);
-  assert.equal(result.posts, 1, 'the second POST must never reach the new binding');
-  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_MODEL_CONTEXT_CHANGED');
-});
-
-test('the interrupted retry is spent after one redispatch', async t => {
-  const result = await fixture(t, 'interrupted-before-output-twice', { retryAcceptedStream: true });
-  assert.equal(result.attempts, 2);
-  assert.equal(result.posts, 2);
-  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
-  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual(rows.map(row => row.transport.retrying), [true, false]);
-  assert.deepEqual(rows.map(row => row.transport.status), [200, 200]);
+test('an image refusal inside an accepted response cannot trigger another POST', async t => {
+  const result = await fixture(t, 'accepted-image-refusal', {
+    messages: [{ role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'fixture-image' } }] }],
+  });
+  assert.equal(result.posts, 1);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_REQUEST_REJECTED');
 });

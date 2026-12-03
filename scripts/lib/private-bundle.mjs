@@ -80,10 +80,10 @@ export const IAM_ENV_MAP = Object.freeze({
   HELUO_IAM_GATEWAY_CONSOLE_URL: 'gatewayConsoleUrl',
   HELUO_IAM_DEFAULT_PROVIDER: 'defaultProvider',
   HELUO_IAM_DEFAULT_MODEL: 'defaultModel',
+  HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS: 'modelStreamIdleTimeoutMs',
+  HELUO_IAM_MODEL_STREAM_MAX_RETRIES: 'modelStreamMaxRetries',
   HELUO_IAM_MANAGED_MODELS_BASE_URL: 'managedModels.baseURL',
   HELUO_IAM_ALLOW_INSECURE_HTTP: 'allowInsecureHttp',
-  // 零输出中断重派默认关闭；只有核实网关受理、计费与幂等语义后，打包人员才显式置 true。
-  HELUO_IAM_RETRY_ACCEPTED_STREAM: 'retryAcceptedStream',
 });
 
 export const GITEE_ENV_MAP = Object.freeze({
@@ -98,8 +98,8 @@ export const GITEE_ENV_MAP = Object.freeze({
 export const SECRET_ENV_KEYS = Object.freeze(['HELUO_IAM_CLIENT_SECRET', 'HELUO_IAM_CLIENT_SECRET_FILE']);
 
 const ALL_KEYS = new Set([...Object.keys(IAM_ENV_MAP), ...Object.keys(GITEE_ENV_MAP), ...Object.keys(NACOS_ENV_MAP), ...SECRET_ENV_KEYS]);
-const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_GITEE_TIMEOUT_MS']);
-const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP', 'HELUO_IAM_RETRY_ACCEPTED_STREAM']);
+const INTEGER_KEYS = new Set(['HELUO_IAM_CALLBACK_PORT', 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES', 'HELUO_GITEE_TIMEOUT_MS']);
+const BOOLEAN_KEYS = new Set(['HELUO_IAM_ALLOW_INSECURE_HTTP']);
 const validatedConfigs = new WeakSet();
 // Mirror the plugin's callbackAddress enum. `auto` tries 127.0.0.1 first and
 // only falls back to ::1 when that family is missing; a pinned literal is used

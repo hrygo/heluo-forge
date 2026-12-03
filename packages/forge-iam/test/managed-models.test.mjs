@@ -57,7 +57,7 @@ function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...ove
   const events = []; let adapter; let guard; let calls = 0; let credential;
   const host = {
     llm: { registerAdapter(routes, value) { adapter = value; return () => events.push('dispose'); } },
-    on(name, callback) { assert.equal(name, 'llm/stream'); guard = callback; return () => { }; },
+    on(name, callback) { if (name === 'llm/stream') guard = callback; return () => { }; },
     emit(name) { events.push(name); }
   };
   const backend = {
@@ -611,7 +611,7 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   // Heartbeats never become events, so the profile cannot rely on them to keep
   // a slow first token alive; the bound matches the host default.
   const profileOptions = capturedOptions.profiles().get('enterprise');
-  assert.equal(profileOptions.streamIdleTimeoutMs, 300000);
+  assert.equal(profileOptions.streamIdleTimeoutMs, 630000);
   // Image budgets stay at the host defaults: an enlarged body is only ever
   // rejected later, by a gateway whose own limit nobody stated.
   assert.equal(profileOptions.maxRequestImageBytes, 20 * 1024 * 1024);

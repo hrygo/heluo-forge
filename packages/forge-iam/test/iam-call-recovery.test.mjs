@@ -68,7 +68,7 @@ function fixture({ tokenFailure = null, logFailure, diagnoseFailure, finishFailu
   let adapter; let guard;
   const host = {
     llm: { registerAdapter(routes, value) { adapter = value; return () => { }; } },
-    on(name, callback) { assert.equal(name, 'llm/stream'); guard = callback; return () => { }; },
+    on(name, callback) { if (name === 'llm/stream') guard = callback; return () => { }; },
     emit() { },
   };
   // One transport models the gateway: it follows the request signal, counts the
