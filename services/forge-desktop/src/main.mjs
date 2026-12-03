@@ -13,7 +13,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
@@ -29,7 +29,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from './shell-env.mjs';
-import { createUpdater, readUpdateConfig } from './updater.mjs';
+import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -120,6 +120,8 @@ async function resolveUpdater(trustedPackageDir) {
   return createUpdater({
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
+    installKind: detectWindowsInstallKind(process.execPath),
+    isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
     feedUrl: config.feedUrl,
     channel: config.channel,
     publicKey: config.publicKey ?? null,
@@ -186,6 +188,7 @@ async function main() {
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
+    applyZipUpdate: (zipPath) => applyWindowsZipUpdate({ zipPath }),
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
       child.once('error', reject);

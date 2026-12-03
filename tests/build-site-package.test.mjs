@@ -155,16 +155,16 @@ test('离线组装：解压即站点——安装包在更新源目录、其余�
   const receipt = await buildSitePackage({ tag: TAG, assetsDir: release.dir, output, releaseDate: RELEASE_DATE });
   const site = siteFilesOf(join(output, ARCHIVE));
 
-  const feedFiles = INSTALLER_ROLES.map((kind) => `stable/${release.name(kind)}`);
-  const versionFiles = [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName, release.name('win-zip')].map((fileName) => `v${VERSION}/${fileName}`);
+  const feedFiles = [...INSTALLER_ROLES, 'win-zip'].map((kind) => `stable/${release.name(kind)}`);
+  const versionFiles = [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName].map((fileName) => `v${VERSION}/${fileName}`);
   assert.deepEqual(
     [...site.keys()].sort(),
-    ['SHA256SUMS', 'index.html', 'stable/latest-linux.json', 'stable/latest-mac.yml', 'stable/latest.yml', ...feedFiles, ...versionFiles].sort(),
+    ['SHA256SUMS', 'index.html', 'stable/latest-linux.json', 'stable/latest-mac.yml', 'stable/latest-win-zip.yml', 'stable/latest.yml', ...feedFiles, ...versionFiles].sort(),
   );
 
   // Every byte is the lane's byte: installers in the feed directory, the rest with their version.
-  for (const kind of INSTALLER_ROLES) assert.equal(Buffer.compare(site.get(`stable/${release.name(kind)}`), release.files[release.name(kind)]), 0, `${kind} is copied as it was`);
-  for (const fileName of [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName, release.name('win-zip')]) {
+  for (const kind of [...INSTALLER_ROLES, 'win-zip']) assert.equal(Buffer.compare(site.get(`stable/${release.name(kind)}`), release.files[release.name(kind)]), 0, `${kind} is copied as it was`);
+  for (const fileName of [EMPLOYEE_PACKAGE_ZIP, release.enterprise, release.engineeringName]) {
     assert.equal(Buffer.compare(site.get(`v${VERSION}/${fileName}`), release.files[fileName]), 0, `${fileName} is copied as it was`);
   }
 
@@ -174,6 +174,11 @@ test('离线组装：解压即站点——安装包在更新源目录、其余�
   assert.equal(win.path, release.name('exe'));
   assert.equal(win.sha512, sha512Of(release.files[release.name('exe')]));
   assert.equal(win.size, release.files[release.name('exe')].length);
+  const winZip = parseUpdateManifest(String(site.get('stable/latest-win-zip.yml')), 'win32');
+  assert.equal(winZip.version, VERSION);
+  assert.equal(winZip.path, release.name('win-zip'));
+  assert.equal(winZip.sha512, sha512Of(release.files[release.name('win-zip')]));
+  assert.equal(winZip.size, release.files[release.name('win-zip')].length);
   const mac = parseUpdateManifest(String(site.get('stable/latest-mac.yml')), 'darwin');
   assert.equal(mac.path, release.name('dmg'));
   assert.equal(mac.sha512, sha512Of(release.files[release.name('dmg')]));
@@ -242,7 +247,7 @@ test('通道目录取自员工包的更新配置，与壳对同一份配置的�
     const site = siteFilesOf(join(output, ARCHIVE));
     assert.deepEqual(
       [...site.keys()].filter((path) => /^(?:beta|stable)\//u.test(path)).sort(),
-      ['latest-linux.json', 'latest-mac.yml', 'latest.yml', release.name('blockmap'), release.name('deb-amd64'), release.name('deb-arm64'), release.name('dmg'), release.name('exe')].map((path) => `${expected}/${path}`).sort(),
+      ['latest-linux.json', 'latest-mac.yml', 'latest-win-zip.yml', 'latest.yml', release.name('blockmap'), release.name('deb-amd64'), release.name('deb-arm64'), release.name('dmg'), release.name('exe'), release.name('win-zip')].map((path) => `${expected}/${path}`).sort(),
     );
     assert.match(site.get('index.html').toString(), new RegExp(`href="${expected}/`, 'u'));
   }
@@ -800,7 +805,7 @@ test('nginx 示例对三份更新清单都不缓存：清单位置的正则认�
   assert.ok(location !== null, 'the example keeps one location for the update manifests');
   const pattern = new RegExp(location[1], 'u');
   for (const channel of ['stable', 'beta']) {
-    for (const platform of ['win32', 'darwin', 'linux']) {
+    for (const platform of ['win32', 'win32-zip', 'darwin', 'linux']) {
       // 2026-12-02 本机 nginx 实测抓到的缺陷：正则漏了 Windows 的 latest.yml，它落到默认位置、带不上 no-cache。
       assert.equal(pattern.test(`${channel}/${manifestNameFor(platform)}`), true, `${channel}/${manifestNameFor(platform)} must be the manifest location`);
     }

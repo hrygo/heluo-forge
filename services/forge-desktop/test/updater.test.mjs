@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 
 import {
+  applyWindowsZipUpdate,
   compareSemver,
   createUpdater,
+  detectWindowsInstallKind,
+  isDedicatedAppDir,
+  manifestNameForPlatform,
   manifestSigningPayload,
   parseBlockmap,
   parseUpdateManifest,
@@ -564,4 +568,198 @@ test('createUpdater retains forced updates through timeouts and clears them afte
   const offlineAgain = await offlineUpdater.checkForUpdates();
   assert.equal(offlineAgain.status, 'error');
   assert.equal(offlineAgain.available, null);
+});
+
+test('detectWindowsInstallKind distinguishes portable win-zip from NSIS install and selects latest-win-zip.yml', (t) => {
+  const dir = tempDir(t);
+  const zipApp = join(dir, 'portable');
+  const nsisApp = join(dir, 'nsis');
+  mkdirSync(zipApp, { recursive: true });
+  mkdirSync(nsisApp, { recursive: true });
+  writeFileSync(join(zipApp, 'heluo-forge-enterprise.exe'), '');
+  writeFileSync(join(nsisApp, 'heluo-forge-enterprise.exe'), '');
+  writeFileSync(join(nsisApp, 'Uninstall 河洛.exe'), '');
+
+  assert.equal(detectWindowsInstallKind(join(zipApp, 'heluo-forge-enterprise.exe'), { platform: 'win32' }), 'win-zip');
+  assert.equal(detectWindowsInstallKind(join(nsisApp, 'heluo-forge-enterprise.exe'), { platform: 'win32' }), 'nsis');
+  assert.equal(detectWindowsInstallKind(join(zipApp, 'heluo-forge-enterprise.exe'), { platform: 'darwin' }), 'default');
+  assert.equal(manifestNameForPlatform('win32', 'win-zip'), 'latest-win-zip.yml');
+  assert.equal(manifestNameForPlatform('win32', 'nsis'), 'latest.yml');
+});
+
+test('createUpdater win-zip checks latest-win-zip.yml, skips blockmap and delegates to applyZipUpdate', async (t) => {
+  const dir = tempDir(t);
+  const cacheDir = join(dir, 'cache');
+  const zipBytes = Buffer.from('portable-zip-bytes');
+  const requestedUrls = [];
+  let appliedZip = null;
+  let stopped = false;
+
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    installKind: 'win-zip',
+    feedUrl: 'http://update.corp.example/heluo-forge',
+    cacheDir,
+    fetchText: async (url) => {
+      requestedUrls.push(url);
+      return [
+        'version: 0.2.0',
+        'path: heluo-forge-enterprise-0.2.0-win-x64.zip',
+        `sha512: ${sha512Base64(zipBytes)}`,
+      ].join('\n');
+    },
+    downloadFile: async (url, destPath) => {
+      requestedUrls.push(url);
+      writeFileSync(destPath, zipBytes);
+    },
+  });
+
+  const checked = await updater.checkForUpdates();
+  assert.equal(checked.status, 'available');
+  assert.equal(checked.available.blockmapUrl, null);
+  assert.equal(requestedUrls[0], 'http://update.corp.example/heluo-forge/stable/latest-win-zip.yml');
+
+  const ready = await updater.downloadUpdate();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.incremental, null);
+  assert.equal(requestedUrls[1], 'http://update.corp.example/heluo-forge/stable/heluo-forge-enterprise-0.2.0-win-x64.zip');
+
+  const result = await updater.applyUpdate({
+    stopRuntime: async () => { stopped = true; },
+    spawnInstaller: async () => { throw new Error('NSIS installer should not run for win-zip'); },
+    showInFolder: () => {},
+    applyZipUpdate: async (path) => { appliedZip = path; },
+  });
+  assert.equal(stopped, true);
+  assert.equal(result.action, 'zip-replace');
+  assert.equal(appliedZip, ready.downloadedPath);
+});
+
+test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script with cwd outside appDir, and verifies dedicated appDir', async (t) => {
+  const dir = tempDir(t);
+  const appDir = join(dir, 'heluo-forge-enterprise');
+  const execPath = join(appDir, 'heluo-forge-enterprise.exe');
+  const zipPath = join(dir, 'update.zip');
+  const swapTemp = join(dir, 'ps-temp');
+  mkdirSync(join(appDir, 'resources'), { recursive: true });
+  mkdirSync(join(appDir, 'locales'), { recursive: true });
+  writeFileSync(execPath, 'old-exe');
+  writeFileSync(join(appDir, 'resources', 'app.asar'), 'asar');
+  writeFileSync(join(appDir, 'locales', 'zh-CN.pak'), 'pak');
+  writeFileSync(join(appDir, 'ffmpeg.dll'), '');
+  writeFileSync(join(appDir, 'resources.pak'), '');
+  writeFileSync(zipPath, 'fake-zip');
+
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
+
+  let spawned = null;
+  await applyWindowsZipUpdate({
+    zipPath,
+    execPath,
+    pid: 4242,
+    tempDir: swapTemp,
+    extractZip: async (_zip, dest) => {
+      const nested = join(dest, 'heluo-forge-enterprise');
+      mkdirSync(join(nested, 'resources'), { recursive: true });
+      writeFileSync(join(nested, 'heluo-forge-enterprise.exe'), 'new-exe');
+      writeFileSync(join(nested, 'resources', 'app.asar'), 'new-asar');
+    },
+    spawnSwap: async (scriptPath, args, opts) => {
+      spawned = { scriptPath, args, opts };
+    },
+  });
+
+  assert.ok(spawned !== null);
+  assert.equal(existsSync(spawned.scriptPath), true);
+  assert.equal(spawned.opts?.cwd, swapTemp);
+  const ps1 = readFileSync(spawned.scriptPath, 'utf8');
+  assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
+  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
+  assert.match(ps1, /\$NewProc\.HasExited/u);
+  assert.match(ps1, /\$Restored = \$true/u);
+  assert.match(ps1, /if \(\$Restored -and \(Test-Path/u);
+  assert.match(ps1, /\$LaunchErr = \$_/u);
+  const expectedStaging = spawned.args[spawned.args.indexOf('-StagingRoot') + 1];
+  assert.match(expectedStaging, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\._hf_u_4242_`, 'u'));
+  assert.deepEqual(spawned.args, [
+    '-OldPid', '4242',
+    '-AppDir', appDir,
+    '-NewDir', join(expectedStaging, 'heluo-forge-enterprise'),
+    '-StagingRoot', expectedStaging,
+    '-ExeName', 'heluo-forge-enterprise.exe',
+    '-ZipPath', zipPath,
+  ]);
+
+  // Pre-existing same-prefix directory in parent is never deleted or overwritten.
+  const preExisting = join(dir, '._hf_u_4343');
+  mkdirSync(preExisting, { recursive: true });
+  writeFileSync(join(preExisting, 'keep.txt'), 'safe');
+
+  // Mixed directory with user files is refused by applyWindowsZipUpdate and preserved untouched.
+  const userNote = join(appDir, 'my-notes.txt');
+  writeFileSync(userNote, 'keep-me');
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
+  await assert.rejects(
+    applyWindowsZipUpdate({
+      zipPath,
+      execPath,
+      pid: 4444,
+      tempDir: swapTemp,
+      extractZip: async () => { throw new Error('must not extract for non-dedicated dir'); },
+      spawnSwap: async () => { throw new Error('must not spawn for non-dedicated dir'); },
+    }),
+    (error) => error?.code === 'UPDATE_APPLY_FAILED',
+  );
+  assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
+
+  // createUpdater falls back to manual reveal when isDedicatedDir() returns false.
+  const cacheDir = join(dir, 'cache');
+  const zipBytes = Buffer.from('portable-zip-bytes');
+  let revealed = null;
+  const mixedUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    installKind: 'win-zip',
+    isDedicatedDir: () => isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'),
+    feedUrl: 'http://update.corp.example/heluo-forge',
+    cacheDir,
+    fetchText: async () => ['version: 0.2.0', 'path: heluo-forge-enterprise-0.2.0-win-x64.zip', `sha512: ${sha512Base64(zipBytes)}`].join('\n'),
+    downloadFile: async (_url, destPath) => { writeFileSync(destPath, zipBytes); },
+  });
+  await mixedUpdater.checkForUpdates();
+  await mixedUpdater.downloadUpdate();
+  const fallback = await mixedUpdater.applyUpdate({
+    stopRuntime: async () => {},
+    spawnInstaller: async () => {},
+    showInFolder: (p) => { revealed = p; },
+    applyZipUpdate: async () => { throw new Error('must not auto-replace mixed dir'); },
+  });
+  assert.equal(fallback.action, 'reveal-zip');
+  assert.equal(revealed, fallback.path);
+  assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
+
+  // User file nested inside resources/ or locales/ is also detected and preserved.
+  rmSync(userNote);
+  const nestedNote = join(appDir, 'resources', 'personal-backup.txt');
+  writeFileSync(nestedNote, 'keep-nested');
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
+  rmSync(nestedNote);
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
+
+  // Missing executable in extracted archive fails closed and removes staging directory.
+  await assert.rejects(
+    applyWindowsZipUpdate({
+      zipPath,
+      execPath,
+      pid: 4343,
+      tempDir: swapTemp,
+      extractZip: async (_zip, dest) => {
+        mkdirSync(join(dest, 'other'), { recursive: true });
+      },
+      spawnSwap: async () => { throw new Error('must not spawn when exe missing'); },
+    }),
+    (error) => error?.code === 'UPDATE_APPLY_FAILED',
+  );
+  assert.equal(readFileSync(join(preExisting, 'keep.txt'), 'utf8'), 'safe');
 });
