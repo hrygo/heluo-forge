@@ -11,6 +11,7 @@ import {
   compareSemver,
   createUpdater,
   detectWindowsInstallKind,
+  isDedicatedAppDir,
   manifestNameForPlatform,
   manifestSigningPayload,
   parseBlockmap,
@@ -635,15 +636,20 @@ test('createUpdater win-zip checks latest-win-zip.yml, skips blockmap and delega
   assert.equal(appliedZip, ready.downloadedPath);
 });
 
-test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script and rejects missing exe', async (t) => {
+test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script with cwd outside appDir, and verifies dedicated appDir', async (t) => {
   const dir = tempDir(t);
   const appDir = join(dir, 'heluo-forge-enterprise');
   const execPath = join(appDir, 'heluo-forge-enterprise.exe');
   const zipPath = join(dir, 'update.zip');
   const swapTemp = join(dir, 'ps-temp');
-  mkdirSync(appDir, { recursive: true });
+  mkdirSync(join(appDir, 'resources'), { recursive: true });
+  mkdirSync(join(appDir, 'locales'), { recursive: true });
   writeFileSync(execPath, 'old-exe');
+  writeFileSync(join(appDir, 'ffmpeg.dll'), '');
+  writeFileSync(join(appDir, 'resources.pak'), '');
   writeFileSync(zipPath, 'fake-zip');
+
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
 
   let spawned = null;
   await applyWindowsZipUpdate({
@@ -656,14 +662,18 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
       mkdirSync(nested, { recursive: true });
       writeFileSync(join(nested, 'heluo-forge-enterprise.exe'), 'new-exe');
     },
-    spawnSwap: async (scriptPath, args) => {
-      spawned = { scriptPath, args };
+    spawnSwap: async (scriptPath, args, opts) => {
+      spawned = { scriptPath, args, opts };
     },
   });
 
   assert.ok(spawned !== null);
   assert.equal(existsSync(spawned.scriptPath), true);
-  assert.match(readFileSync(spawned.scriptPath, 'utf8'), /Rename-Item -LiteralPath \$AppDir/u);
+  assert.equal(spawned.opts?.cwd, swapTemp);
+  const ps1 = readFileSync(spawned.scriptPath, 'utf8');
+  assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
+  assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir/u);
+  assert.match(ps1, /\$LaunchErr = \$_/u);
   assert.deepEqual(spawned.args, [
     '-OldPid', '4242',
     '-AppDir', appDir,
@@ -673,7 +683,51 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
     '-ZipPath', zipPath,
   ]);
 
+  // Mixed directory with user files is refused by applyWindowsZipUpdate and preserved untouched.
+  const userNote = join(appDir, 'my-notes.txt');
+  writeFileSync(userNote, 'keep-me');
+  assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
+  await assert.rejects(
+    applyWindowsZipUpdate({
+      zipPath,
+      execPath,
+      pid: 4444,
+      tempDir: swapTemp,
+      extractZip: async () => { throw new Error('must not extract for non-dedicated dir'); },
+      spawnSwap: async () => { throw new Error('must not spawn for non-dedicated dir'); },
+    }),
+    (error) => error?.code === 'UPDATE_APPLY_FAILED',
+  );
+  assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
+
+  // createUpdater falls back to manual reveal when isDedicatedDir() returns false.
+  const cacheDir = join(dir, 'cache');
+  const zipBytes = Buffer.from('portable-zip-bytes');
+  let revealed = null;
+  const mixedUpdater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    installKind: 'win-zip',
+    isDedicatedDir: () => isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'),
+    feedUrl: 'http://update.corp.example/heluo-forge',
+    cacheDir,
+    fetchText: async () => ['version: 0.2.0', 'path: heluo-forge-enterprise-0.2.0-win-x64.zip', `sha512: ${sha512Base64(zipBytes)}`].join('\n'),
+    downloadFile: async (_url, destPath) => { writeFileSync(destPath, zipBytes); },
+  });
+  await mixedUpdater.checkForUpdates();
+  await mixedUpdater.downloadUpdate();
+  const fallback = await mixedUpdater.applyUpdate({
+    stopRuntime: async () => {},
+    spawnInstaller: async () => {},
+    showInFolder: (p) => { revealed = p; },
+    applyZipUpdate: async () => { throw new Error('must not auto-replace mixed dir'); },
+  });
+  assert.equal(fallback.action, 'reveal-zip');
+  assert.equal(revealed, fallback.path);
+  assert.equal(readFileSync(userNote, 'utf8'), 'keep-me');
+
   // Missing executable in extracted archive fails closed and removes staging directory.
+  rmSync(userNote);
   await assert.rejects(
     applyWindowsZipUpdate({
       zipPath,

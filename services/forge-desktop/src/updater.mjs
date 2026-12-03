@@ -284,6 +284,62 @@ export function detectWindowsInstallKind(execPath = process.execPath, { platform
   }
 }
 
+const KNOWN_ELECTRON_FILES = new Set([
+  'resources.pak',
+  'icudtl.dat',
+  'snapshot_blob.bin',
+  'v8_context_snapshot.bin',
+  'vk_swiftshader_icd.json',
+  'license.electron.txt',
+  'licenses.chromium.html',
+]);
+
+const KNOWN_ELECTRON_DIRS = new Set(['locales', 'resources', 'swiftshader']);
+
+const KNOWN_ELECTRON_PATTERNS = [
+  /^chrome_.*\.pak$/iu,
+  /^d3dcompiler_.*\.dll$/iu,
+  /^(?:ffmpeg|libegl|libglesv2|vk_swiftshader|vulkan-1|vcruntime.*|msvcp.*|api-ms-win-.*)\.dll$/iu,
+];
+
+/**
+ * Verify that `appDir` contains only the Electron application's own files and
+ * directories so an in-place zip swap never deletes co-located user files.
+ */
+export function isDedicatedAppDir(appDir, exeName, { listDir = readdirSync } = {}) {
+  if (!appDir || !exeName || dirname(appDir) === appDir) return false;
+  let entries;
+  try {
+    entries = listDir(appDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  const exeLower = exeName.toLowerCase();
+  let hasExe = false;
+  let hasResources = false;
+  for (const entry of entries) {
+    const name = typeof entry === 'string' ? entry : entry.name;
+    const lower = String(name).toLowerCase();
+    const isDir = typeof entry === 'object' && entry !== null && typeof entry.isDirectory === 'function' ? entry.isDirectory() : KNOWN_ELECTRON_DIRS.has(lower);
+    if (lower === exeLower && !isDir) {
+      hasExe = true;
+      continue;
+    }
+    if (isDir) {
+      if (KNOWN_ELECTRON_DIRS.has(lower)) {
+        if (lower === 'resources') hasResources = true;
+        continue;
+      }
+      return false;
+    }
+    if (KNOWN_ELECTRON_FILES.has(lower) || KNOWN_ELECTRON_PATTERNS.some((re) => re.test(lower))) {
+      continue;
+    }
+    return false;
+  }
+  return hasExe && hasResources;
+}
+
 export function manifestNameForPlatform(platform = process.platform, installKind = 'nsis') {
   if (platform === 'win32') return installKind === 'win-zip' ? 'latest-win-zip.yml' : 'latest.yml';
   if (platform === 'darwin') return 'latest-mac.yml';
@@ -514,6 +570,7 @@ export function createUpdater({
   platform = process.platform,
   arch = process.arch,
   installKind = 'nsis',
+  isDedicatedDir = () => true,
   feedUrl,
   channel = 'stable',
   publicKey = null,
@@ -725,7 +782,7 @@ export function createUpdater({
     await stopRuntime();
     if (platform === 'win32') {
       if (installKind === 'win-zip') {
-        if (typeof applyZipUpdate === 'function') {
+        if (typeof applyZipUpdate === 'function' && isDedicatedDir()) {
           await applyZipUpdate(state.downloadedPath);
           return { action: 'zip-replace', path: state.downloadedPath };
         }
@@ -755,24 +812,29 @@ export function createUpdater({
   };
 }
 
+function trustedSystemTool(...segments) {
+  const sysRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  return join(sysRoot, 'System32', ...segments);
+}
+
 function defaultExtractZip(zipPath, destDir) {
   try {
-    execFileSync('tar.exe', ['-xf', zipPath, '-C', destDir], { stdio: 'pipe' });
+    execFileSync(trustedSystemTool('tar.exe'), ['-xf', zipPath, '-C', destDir], { cwd: destDir, stdio: 'pipe' });
   } catch {
     execFileSync(
-      'powershell.exe',
+      trustedSystemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force', zipPath, destDir],
-      { stdio: 'pipe' },
+      { cwd: destDir, stdio: 'pipe' },
     );
   }
 }
 
-function defaultSpawnSwap(scriptPath, args) {
+function defaultSpawnSwap(scriptPath, args, { cwd } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(
-      'powershell.exe',
+      trustedSystemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath, ...args],
-      { detached: true, stdio: 'ignore', windowsHide: true },
+      { cwd: cwd ?? dirname(scriptPath), detached: true, stdio: 'ignore', windowsHide: true },
     );
     child.once('error', reject);
     child.once('spawn', () => {
@@ -810,6 +872,8 @@ const WIN_ZIP_SWAP_PS1 = [
   '$AppName = Split-Path -Leaf $AppDir',
   '$BackupName = "._hf_old_$OldPid"',
   '$BackupPath = Join-Path $ParentDir $BackupName',
+  '$BadName = "._hf_bad_$OldPid"',
+  '$BadPath = Join-Path $ParentDir $BadName',
   '$MovedOld = $false',
   'for ($attempt = 0; $attempt -lt 15; $attempt++) {',
   '  try {',
@@ -830,7 +894,22 @@ const WIN_ZIP_SWAP_PS1 = [
   '    Start-Sleep -Milliseconds 500',
   '  }',
   '}',
-  'Start-Process -FilePath (Join-Path $AppDir $ExeName)',
+  'try {',
+  '  Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir',
+  '} catch {',
+  '  $LaunchErr = $_',
+  '  if (Test-Path -LiteralPath $AppDir) {',
+  '    Rename-Item -LiteralPath $AppDir -NewName $BadName -ErrorAction SilentlyContinue',
+  '  }',
+  '  if ((Test-Path -LiteralPath $BackupPath) -and -not (Test-Path -LiteralPath $AppDir)) {',
+  '    Rename-Item -LiteralPath $BackupPath -NewName $AppName -ErrorAction SilentlyContinue',
+  '    if (Test-Path -LiteralPath (Join-Path $AppDir $ExeName)) {',
+  '      Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -ErrorAction SilentlyContinue',
+  '    }',
+  '  }',
+  '  Remove-Item -LiteralPath $BadPath -Recurse -Force -ErrorAction SilentlyContinue',
+  '  throw $LaunchErr',
+  '}',
   'Remove-Item -LiteralPath $BackupPath -Recurse -Force -ErrorAction SilentlyContinue',
   'Remove-Item -LiteralPath $StagingRoot -Recurse -Force -ErrorAction SilentlyContinue',
   'Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue',
@@ -853,6 +932,9 @@ export async function applyWindowsZipUpdate({
 } = {}) {
   const appDir = dirname(execPath);
   const exeName = basename(execPath);
+  if (!isDedicatedAppDir(appDir, exeName)) {
+    throw updaterError('UPDATE_APPLY_FAILED', 'application directory contains non-application files; please update manually');
+  }
   const stagingRoot = join(dirname(appDir), `._hf_u_${pid}`);
   await rm(stagingRoot, { recursive: true, force: true });
   await mkdir(stagingRoot, { recursive: true });
@@ -880,7 +962,7 @@ export async function applyWindowsZipUpdate({
       '-StagingRoot', stagingRoot,
       '-ExeName', exeName,
       '-ZipPath', zipPath,
-    ]);
+    ], { cwd: tempDir });
   } catch (error) {
     await rm(scriptPath, { force: true }).catch(() => {});
     await rm(stagingRoot, { recursive: true, force: true }).catch(() => {});
