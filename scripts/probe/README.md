@@ -144,6 +144,8 @@ node scripts/probe/sse-heartbeat-probe.mjs --heartbeat-ms 15000 --first-token-ms
 
 `mock-iam-gateway.mjs` 在 macOS、Linux 和 Windows 的目标机上提供回环监听的模拟 IdP 与模型网关，供独立测试交付包验证 Discovery、登录回调、凭据和模型使用。启动命令、静态 hosts、配置项及实测判据见 [IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)。
 
+Apple Silicon Mac 可用 `bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg` 启动隔离 App 和模拟服务。测试包配置和验收步骤见[桌面内登录与业务浏览器会话](../../packages/forge-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
+
 ## 专家智能体插件建包前宿主预检（#246）
 
 ```sh

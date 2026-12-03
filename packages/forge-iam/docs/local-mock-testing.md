@@ -148,6 +148,16 @@ HELUO_IAM_ALLOW_INSECURE_HTTP=true
 
 ### 桌面内登录与业务浏览器会话
 
+Apple Silicon Mac 可从源码仓库启动已构建的模拟桌面包。
+
+```sh
+bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg
+```
+
+测试包配置使用 `heluo-local-uat`、预置的合成客户端凭据、`http://127.0.0.1:15599/.well-known/openid-configuration` 和 `http://127.0.0.1:15600/v1`。脚本只读挂载镜像，使用包内 Node 启动模拟 IAM 和网关，并通过隔离目录启动 App。业务浏览器入口为 `http://127.0.0.1:15599/mock/business`。测试需要 `15599`、`15600`、`30810` 三个端口。退出 App 或在终端按 `Ctrl+C` 停止本轮测试，终端打印的隔离目录保留日志和合成数据。
+
+#### 手动启动模拟服务
+
 在桌面交付包所在的测试机上启用交互模式。桌面包与模拟服务配置相同的端口，IAM 地址使用字面回环 IP。以下命令使用默认端口和 90 秒的访问令牌有效期。
 
 ```sh
