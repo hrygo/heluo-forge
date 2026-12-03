@@ -297,7 +297,6 @@ export function apply(ctx) {
   let clientMount;
   let pending = Promise.resolve();
   let generation = 0;
-  const lifetime = new AbortController();
   const environment = realpath(process.env.DSH_HOME ?? join(homedir(), '.dsh'))
     .then(async (home) => [home, await locateCoremailTrust(home, trustOverride)]);
   let prepared;
@@ -321,15 +320,16 @@ export function apply(ctx) {
   };
   const newestAgent = (excluded) => ctx.agents.list().findLast((agent) => agent !== excluded
     && sessionOf(agent) && !agent.lifetimeSignal?.aborted);
-  const start = (agent) => {
-    if (requested === agent) return;
+  const start = (agent, initial = false) => {
+    if (!initial && requested === agent) return;
     requested = agent;
     controller?.abort();
-    if (!agent) return;
+    if (!agent && !initial) return;
     controller = new AbortController();
     const { signal } = controller;
+    const sessionId = sessionOf(agent) ?? randomUUID();
     const ownGeneration = ++generation;
-    pending = pending.then(() => run(agent, sessionOf(agent), ownGeneration, signal, (mount) => { clientMount = mount; }));
+    pending = pending.then(() => run(agent, sessionId, ownGeneration, signal, (mount) => { clientMount = mount; }));
   };
   ctx.on('agent/created', ({ agent }) => { if (!browserSession || sessionOf(agent) === browserSession) start(agent); });
   ctx.on('agent/disposed', ({ agent }) => {
@@ -339,12 +339,10 @@ export function apply(ctx) {
     browserSession = sessionId;
     start(agent);
   }, () => clientMount);
-  const running = run(undefined, randomUUID(), 1, lifetime.signal, () => {});
-  start(newestAgent());
+  start(newestAgent(), true);
   ctx.effect(() => () => {
     stopEndpoint();
     controller?.abort();
-    lifetime.abort();
-    return Promise.all([pending, running]);
+    return pending;
   });
 }

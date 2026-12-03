@@ -617,7 +617,10 @@ async function main() {
     allowDirty: options.allowDirty,
   };
   let result;
-  const coremailMode = process.env.HELUO_COREMAIL_BUILD_MODE;
+  const coremailMode = process.env.HELUO_COREMAIL_BUILD_MODE ?? 'rehearsal';
+  if (!['rehearsal', 'private', 'private-test'].includes(coremailMode)) {
+    fail('COREMAIL_BUILD_CONFIG', 'HELUO_COREMAIL_BUILD_MODE must be rehearsal, private or private-test');
+  }
   const controlledBuild = coremailMode === 'private' || coremailMode === 'private-test';
   if (!controlledBuild && options.coremailBuild !== undefined) coremailBuildInvalid();
   if (controlledBuild) {

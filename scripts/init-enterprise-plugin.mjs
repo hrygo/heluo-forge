@@ -3228,6 +3228,8 @@ export async function runInit(input = {}) {
 
 const COREMAIL_PREFIX = 'components/coremail/';
 const COREMAIL_MANIFEST = COREMAIL_PREFIX + 'manifest.json';
+const COREMAIL_LAUNCHER = 'installer/prepare-coremail.mjs';
+const COREMAIL_LAUNCHER_FILES = [COREMAIL_LAUNCHER, 'installer/lib/bundle-archive.mjs', 'installer/lib/coremail-trust.mjs'];
 const EMPLOYEE_SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const EMPLOYEE_MEMBER = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
 const PACKAGE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -3258,22 +3260,18 @@ function coremailDirectoryExists(root) {
 
 // The employee installer is shipped as a single file. Keep its checksum format
 // aligned with the Desktop verifier in services/forge-desktop/src/first-run.mjs.
-function coremailChecksums(content) {
-  const seen = new Set();
-  const component = new Map();
+function employeeChecksums(content) {
+  const checksums = new Map();
   for (const line of content.split('\n')) {
     if (line.trim() === '') continue;
     const match = EMPLOYEE_SUM_LINE.exec(line);
     if (match === null) return null;
     const [, digest, member] = match;
-    if (!EMPLOYEE_MEMBER.test(member) || isAbsolute(member) || seen.has(member)) return null;
-    seen.add(member);
-    if (member.toLowerCase().startsWith(COREMAIL_PREFIX)) {
-      if (!member.startsWith(COREMAIL_PREFIX)) return null;
-      component.set(member, digest);
-    }
+    if (!EMPLOYEE_MEMBER.test(member) || isAbsolute(member) || checksums.has(member)) return null;
+    if (member.toLowerCase().startsWith(COREMAIL_PREFIX) && !member.startsWith(COREMAIL_PREFIX)) return null;
+    checksums.set(member, digest);
   }
-  return component;
+  return checksums;
 }
 
 const samePackageIdentity = (a, b) => a.dev === b.dev && a.ino === b.ino;
@@ -3316,6 +3314,14 @@ async function readPackageFile(root, member, read) {
   }
 }
 
+function packageFileDigest(root, member) {
+  return readPackageFile(root, member, async (handle) => {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+    return hash.digest('hex');
+  });
+}
+
 async function verifyEmployeeCoremail(directory) {
   const root = { path: directory, entry: await lstat(directory, { bigint: true }) };
   if (!root.entry.isDirectory()) throw new Error('invalid package directory');
@@ -3323,26 +3329,23 @@ async function verifyEmployeeCoremail(directory) {
   if (exists && !lstatSync(join(directory, COREMAIL_MANIFEST), { throwIfNoEntry: false })?.isFile()) {
     return { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
   }
-  let listed;
+  let checksums;
   try {
     const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
-    listed = coremailChecksums(sums);
+    checksums = employeeChecksums(sums);
   } catch (error) {
     if (!exists && error?.code === 'ENOENT') return { status: 'absent' };
     return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
   }
-  if (listed === null) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  if (checksums === null) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
+  const listed = new Map([...checksums].filter(([member]) => member.startsWith(COREMAIL_PREFIX)));
   if (!exists) {
     return listed.size === 0 ? { status: 'absent' } : { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
   }
   if (!listed.has(COREMAIL_MANIFEST)) return { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' };
 
   for (const [member, expected] of listed) {
-    const actual = await readPackageFile(root, member, async (handle) => {
-      const hash = createHash('sha256');
-      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
-      return hash.digest('hex');
-    });
+    const actual = await packageFileDigest(root, member);
     if (actual !== expected) return { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' };
   }
   return { status: 'passed' };
@@ -3399,14 +3402,28 @@ async function prepareEmployeeCoremail(prepareCoremail, context) {
 }
 
 /** The controlled employee package adds this launcher beside the core installer. */
-export function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
-  const launcher = join(directory, 'installer', 'prepare-coremail.mjs');
+export async function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
+  const failed = { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
+  try {
+    const root = { path: directory, entry: await lstat(directory, { bigint: true }) };
+    const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
+    const checksums = employeeChecksums(sums);
+    for (const member of COREMAIL_LAUNCHER_FILES) {
+      const expected = checksums?.get(member);
+      if (!expected || await packageFileDigest(root, member) !== expected) return failed;
+    }
+    signal?.throwIfAborted();
+  } catch {
+    // Missing, invalid or changed package files leave preparation closed.
+    return failed;
+  }
+  const launcher = join(directory, COREMAIL_LAUNCHER);
   const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
   const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
   return new Promise((resolve) => {
     execFile(node, [launcher, directory, dshHome, profile], { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
       (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
-        ? { status: 'staged' } : { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' }));
+        ? { status: 'staged' } : failed));
   });
 }
 
@@ -3429,7 +3446,7 @@ export async function main(argv = [], env = process.env, { prepareCoremail } = {
       : `Coremail 运行时预检失败（${runtime.reason}）。`);
   }
   const dshHome = dshHomeOf(env, home);
-  const prepare = prepareCoremail ?? (checked?.directory && existsSync(join(checked.directory, 'installer', 'prepare-coremail.mjs'))
+  const prepare = prepareCoremail ?? (checked?.directory && existsSync(join(checked.directory, COREMAIL_LAUNCHER))
     ? ({ directory, profile }) => preparePackagedCoremail({ directory, dshHome, profile, env }) : undefined);
   if (runtime?.status === 'passed' && install.artifact.identity === 'confirmed' && typeof prepare === 'function') {
     const preparation = await prepareEmployeeCoremail(prepare, {

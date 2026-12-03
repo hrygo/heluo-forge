@@ -53,8 +53,14 @@ jobs:
           persist-credentials: false
           path: forge
       - name: Check source identity
+        env:
+          APPROVED_TEST_COMMIT: ${{ vars.HELUO_COREMAIL_APPROVED_FORGE_COMMIT }}
         run: |
           [[ "$FORGE_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
+          if [[ "$HELUO_COREMAIL_BUILD_MODE" == private-test && "$FORGE_SOURCE_COMMIT" != "$APPROVED_TEST_COMMIT" ]]; then
+            echo 'The selected Forge commit is not approved in the delivery environment.' >&2
+            exit 1
+          fi
           [[ -z "$(git status --porcelain)" ]] || exit 1
           [[ "$HELUO_COREMAIL_BUILD_MODE" != private || "$FORGE_TAG" != *-test.* ]] || exit 1
           if ! git show-ref --verify --quiet "refs/tags/$FORGE_TAG"; then

@@ -1703,6 +1703,41 @@ test('包内员工 CLI 在 Web 冷装及同版复用后调用 Coremail 准备器
   assert.equal(existsSync(attempt), false);
 });
 
+test('包内员工 CLI 只执行摘要通过的 Coremail 准备启动器及其依赖', (t) => {
+  const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
+  const { sums, sumTable } = writeEmployeeCoremail(fixture);
+  const installer = dirname(fixture.installer);
+  const attempt = join(fixture.root, 'package-preparation-attempt');
+  const sources = new Map([
+    ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
+      import './lib/bundle-archive.mjs';
+      import './lib/coremail-trust.mjs';
+      writeFileSync(${JSON.stringify(attempt)}, 'ran');
+      console.log('staged');`],
+    ['lib/bundle-archive.mjs', 'export {};'],
+    ['lib/coremail-trust.mjs', 'export {};'],
+  ]);
+  mkdirSync(join(installer, 'lib'));
+  for (const [member, source] of sources) writeFileSync(join(installer, member), source);
+  const checksums = [...sources].map(([member, source]) =>
+    `${createHash('sha256').update(source).digest('hex')}  installer/${member}\n`).join('');
+  writeFileSync(sums, sumTable + checksums);
+  const clean = runEmployeeCli(fixture);
+  assert.deepEqual(clean.coremailPreparation, { status: 'staged' });
+  assert.equal(readFileSync(attempt, 'utf8'), 'ran');
+  rmSync(attempt);
+
+  for (const [member, source] of sources) {
+    writeFileSync(join(installer, member), `${source}\n`);
+    const rejected = runEmployeeCli(fixture);
+    assert.equal(rejected.status, 'already-installed');
+    assert.equal(rejected.coremailRuntime.status, 'passed');
+    assert.deepEqual(rejected.coremailPreparation, { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' });
+    assert.equal(existsSync(attempt), false, member);
+    writeFileSync(join(installer, member), source);
+  }
+});
+
 test('包内员工 CLI 保留核心成功并脱敏报告 Coremail 准备失败，重跑可恢复', (t) => {
   const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
   writeEmployeeCoremail(fixture);

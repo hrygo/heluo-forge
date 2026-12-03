@@ -816,10 +816,26 @@ async function prepareBatch({ store, batch }, input) {
   return { assetCount: candidate.assets.length, staged: true };
 }
 
-async function main() {
-  const args = argsOf(process.argv.slice(2));
-  if (args.recordLock && !['private', 'private-test'].includes(process.env.HELUO_COREMAIL_BUILD_MODE)) {
-    fail('COREMAIL_BUILD_CONFIG', 'closure recording requires a controlled build mode');
+async function selectRelease(args) {
+  let context;
+  if (args.recordLock) {
+    if (!['private', 'private-test'].includes(process.env.HELUO_COREMAIL_BUILD_MODE)) {
+      fail('COREMAIL_BUILD_CONFIG', 'closure recording requires a controlled build mode');
+    }
+    const { loadCoremailBuildContext } = await import('./coremail-build-context.mjs');
+    coremailBatchPaths(args.store, args.batch, { create: true });
+    context = await loadCoremailBuildContext(args.batch).catch(() => {
+      fail('COREMAIL_BUILD_CONFIG', 'the controlled Coremail build inputs are invalid or unavailable');
+    });
+    if (context.batchStore !== resolve(args.store) || context.release.repositoryId !== args.repositoryId) {
+      fail('COREMAIL_BUILD_CONFIG', 'the controlled inputs do not match the batch store and repository');
+    }
+    if (receiptExists(context.lockPath, 'lock')) {
+      const { bytes, receipt } = readReceiptDocument(context.lockPath, 'lock');
+      const locked = await verifyCoremailReleaseLock({ ...context.release, sourceRevision: receipt?.sourceRevision,
+        expectedDigest: sha256Of(bytes) });
+      return { assetCount: locked.lock.assets.length, verified: true, lockSha256: locked.digest };
+    }
   }
   const input = {
     repositoryUrl: await coremailActionsInput('HELUO_COREMAIL_REPOSITORY_URL').catch(() => {
@@ -828,35 +844,23 @@ async function main() {
     repositoryId: args.repositoryId,
     token: process.env.GH_TOKEN,
   };
-  let result;
   if (args.store !== undefined) {
-    result = await prepareBatch(args, input);
-    if (args.recordLock) {
-      const { loadCoremailBuildContext } = await import('./coremail-build-context.mjs');
-      const context = await loadCoremailBuildContext(args.batch).catch(() => {
-        fail('COREMAIL_BUILD_CONFIG', 'the controlled Coremail build inputs are invalid or unavailable');
-      });
-      if (context.batchStore !== resolve(args.store) || context.release.repositoryId !== args.repositoryId) {
-        fail('COREMAIL_BUILD_CONFIG', 'the controlled inputs do not match the batch store and repository');
-      }
-      let locked;
-      if (receiptExists(context.lockPath, 'lock')) {
-        const { bytes, receipt } = readReceiptDocument(context.lockPath, 'lock');
-        locked = await verifyCoremailReleaseLock({ ...context.release, sourceRevision: receipt?.sourceRevision,
-          expectedDigest: sha256Of(bytes) });
-      } else {
-        locked = await recordCoremailReleaseLock({ ...context.release, ...input });
-      }
+    const result = await prepareBatch(args, input);
+    if (context !== undefined) {
+      const locked = await recordCoremailReleaseLock({ ...context.release, ...input });
       result.lockSha256 = locked.digest;
     }
-  } else if (args.path !== undefined && !args.record) {
-    result = await resumeBatch(args, input);
-  } else {
-    if (args.record) requireNewReceipt(args.path, 'selection');
-    const candidate = await confirmedCandidate(input);
-    if (args.record) writeSelection(args.path, args.batch, candidate);
-    result = { assetCount: candidate.assets.length };
+    return result;
   }
+  if (args.path !== undefined && !args.record) return resumeBatch(args, input);
+  if (args.record) requireNewReceipt(args.path, 'selection');
+  const candidate = await confirmedCandidate(input);
+  if (args.record) writeSelection(args.path, args.batch, candidate);
+  return { assetCount: candidate.assets.length };
+}
+
+async function main() {
+  const result = await selectRelease(argsOf(process.argv.slice(2)));
   console.log(JSON.stringify({ selected: true, ...result }));
 }
 

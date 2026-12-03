@@ -112,7 +112,7 @@ test('arguments demand a tag, an output and exactly one configuration source', (
   expectCode(() => parseArguments([...base, '--config', 'e.env', '--corp']), 'BAD_ARGUMENT', /--corp requires a value/);
 });
 
-test('the employee CLI carries a non-default build number into the ZIP and actual plugin', (t) => {
+test('the employee CLI rejects an unknown build mode and preserves the ordinary build', (t) => {
   const { root } = sourceRepo(t);
   const snapshot = execFileSync('git', ['-C', TOOL_ROOT, 'archive', 'HEAD', 'package.json', 'packages'], { maxBuffer: 32 * 1024 * 1024 });
   execFileSync('tar', ['-xf', '-'], { cwd: root, input: snapshot });
@@ -128,9 +128,15 @@ test('the employee CLI carries a non-default build number into the ZIP and actua
   const config = join(scratch, 'fixture.env');
   const keys = RELEASE_CONFIG_KEYS.filter((key) => Object.hasOwn(VALUES, key));
   writeFileSync(config, keys.map((key) => `${key}=${JSON.stringify(VALUES[key])}`).join('\n'), { mode: 0o600 });
-  const stdout = execFileSync(process.execPath, [join(TOOL_ROOT, 'scripts', 'build-employee-package.mjs'),
+  const args = [join(TOOL_ROOT, 'scripts', 'build-employee-package.mjs'),
     '--repo-root', root, '--tag', TAG, '--output', output, '--config', config,
-    '--license', 'Apache-2.0', '--corp', '7', '--json'], { encoding: 'utf8' });
+    '--license', 'Apache-2.0', '--corp', '7', '--json'];
+  assert.throws(() => execFileSync(process.execPath, args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, HELUO_COREMAIL_BUILD_MODE: 'privtae' },
+  }), (error) => error.status === 1 && /^COREMAIL_BUILD_CONFIG:/u.test(error.stderr));
+  assert.equal(existsSync(`${output}.zip`), false);
+  const stdout = execFileSync(process.execPath, args, { encoding: 'utf8' });
   const result = JSON.parse(stdout);
   const files = new Map(readZipEntries(result.archive, { withContent: true }).map(({ path, content }) => [path, content]));
   const manifest = JSON.parse(files.get(`employee/${EMPLOYEE_MANIFEST_FILE}`));

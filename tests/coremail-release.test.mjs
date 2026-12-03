@@ -403,7 +403,7 @@ async function readAssetBytes(source) {
   return Buffer.concat(chunks);
 }
 
-async function releaseLockFixture(t) {
+async function releaseLockFixture(t, channel = 'production') {
   const cli = selectionCli(t);
   const { original, unix, windows, transfers } = assetTransferFixture();
   original.tag_name = 'v9.10.3';
@@ -423,7 +423,7 @@ async function releaseLockFixture(t) {
     materialsParent,
     sourceRevision: coremailSourceRevision,
     targets: ['linux-arm64'],
-    trust: { evidence: 'native', closureKeyId, officialIndexSpkiSha256 },
+    trust: { evidence: 'native', closureKeyId, officialIndexSpkiSha256, officialIndexChannel: channel },
     digestReleaseLock: releaseLockDigest,
     async verifyClosure({ lock, target, directory }) {
       assert.deepEqual(readdirSync(directory).sort(), ['coremail-unix.tgz', 'coremail-win.zip']);
@@ -442,14 +442,53 @@ async function releaseLockFixture(t) {
           lock_sha256: releaseLockDigest(lock),
           closure_sha256: 'd'.repeat(64),
           runtime: { official_index: {
-            index_sha256: 'e'.repeat(64), key_id: 'f'.repeat(64), spki_sha256: officialIndexSpkiSha256, channel: 'production',
+            index_sha256: 'e'.repeat(64), key_id: 'f'.repeat(64), spki_sha256: officialIndexSpkiSha256, channel,
           } },
         },
       };
     },
   };
-  return { options, calls, gitObjects, verifications, batchRoot, lockPath: join(batchRoot, 'release-lock.json'), unix, windows };
+  return { options, calls, gitObjects, verifications, batchRoot, batchStore: cli.directory,
+    lockPath: join(batchRoot, 'release-lock.json'), unix, windows };
 }
+
+test('the private-test CLI reuses a sealed batch even without access to GitHub', async (t) => {
+  const { options, batchStore, lockPath } = await releaseLockFixture(t, 'development');
+  let proof;
+  const sealed = await recordCoremailReleaseLock({ ...options, async verifyClosure(context) {
+    proof = await options.verifyClosure(context);
+    return proof;
+  } });
+  const bytes = readFileSync(lockPath);
+  const dataModule = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  // Supply the same isolated signer and files to the real selector command.
+  const context = dataModule(`
+    import { createHash } from 'node:crypto';
+    export async function loadCoremailBuildContext() {
+      return { batchStore: ${JSON.stringify(batchStore)}, lockPath: ${JSON.stringify(lockPath)}, release: {
+        ...${JSON.stringify(options)},
+        digestReleaseLock: (lock) => createHash('sha256').update(JSON.stringify(lock)).digest('hex'),
+        verifyClosure: () => (${JSON.stringify(proof)}),
+      } };
+    }
+  `);
+  const shim = dataModule(`
+    import { registerHooks } from 'node:module';
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      if (specifier === './coremail-build-context.mjs') return { url: ${JSON.stringify(context)}, shortCircuit: true };
+      return nextResolve(specifier, context);
+    } });
+    globalThis.fetch = () => process.exit(42);
+  `);
+  const { stdout, stderr } = await execute(process.execPath, [
+    '--import', shim, selector, '--repository-id', String(input.repositoryId), '--batch-store', batchStore,
+    '--tag', batch.tag, '--corp', String(batch.privateBuild), '--source-commit', batch.sourceCommit, '--record-lock',
+  ], { env: { HELUO_COREMAIL_BUILD_MODE: 'private-test', GITHUB_ACTIONS: 'true', SystemRoot: process.env.SystemRoot },
+    timeout: 12_000 }).catch((error) => assert.fail(error.stderr || 'the sealed batch attempted an upstream request'));
+  assert.equal(stderr, '');
+  assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2, verified: true, lockSha256: sealed.digest });
+  assert.deepEqual(readFileSync(lockPath), bytes);
+});
 
 test('release lock records signer-verified native materials and verifies the same batch offline', async (t) => {
   const { options, calls, verifications, lockPath, unix, windows } = await releaseLockFixture(t);

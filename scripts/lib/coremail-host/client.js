@@ -44,12 +44,26 @@ window.__ModuleLoader__.load({
       return { kind: 'link', url, expiresAt };
     }
 
-    function loadScript(url) {
+    function loadScript(url, cancellation) {
+      const signal = AbortSignal.any([cancellation, AbortSignal.timeout(POLL_MS)]);
       return new Promise((resolve, reject) => {
+        if (signal.aborted) { resolve(false); return; }
         const script = document.createElement('script');
         script.src = url;
-        script.onload = () => { script.remove(); resolve(); };
-        script.onerror = () => { script.remove(); reject(new Error('Coremail Client unavailable')); };
+        const cleanup = () => {
+          signal.removeEventListener('abort', abort);
+          script.onload = script.onerror = null;
+          script.remove();
+        };
+        function abort() {
+          // The browser skips execution when the script no longer belongs to its preparation document.
+          document.implementation.createHTMLDocument().adoptNode(script);
+          cleanup();
+          resolve(false);
+        }
+        script.onload = () => { cleanup(); resolve(true); };
+        script.onerror = () => { cleanup(); reject(new Error('Coremail Client unavailable')); };
+        signal.addEventListener('abort', abort, { once: true });
         document.head.append(script);
       });
     }
@@ -190,8 +204,8 @@ window.__ModuleLoader__.load({
             await unload();
             if (selection !== current || ownedByGraph()) return;
             try {
-              await loadScript(url);
-              if (selection !== current || ownedByGraph()) return;
+              const loaded = await loadScript(url, current.controller.signal);
+              if (!loaded || selection !== current || ownedByGraph()) return;
               const plugin = await modules.import(MODULE_ID, '', {});
               if (selection !== current) return;
               const fiber = ctx.plugin(sessionPlugin(plugin, current.id, main));

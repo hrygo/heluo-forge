@@ -1088,10 +1088,13 @@ test('private desktop packaging accepts an approved test commit and checks the u
     assert.ok(script, name);
     execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, env: { ...process.env, ...env }, stdio: 'pipe' });
   };
-  const identity = (mode, tag, sourceCommit = commit) => run('Check source identity', {
+  const identity = (mode, tag, sourceCommit = commit, approvedCommit = commit) => run('Check source identity', {
     HELUO_COREMAIL_BUILD_MODE: mode, FORGE_TAG: tag, FORGE_SOURCE_COMMIT: sourceCommit,
+    APPROVED_TEST_COMMIT: approvedCommit,
   });
   const testTag = 'v1.2.3-test.1';
+  assert.throws(() => identity('private-test', testTag, commit, ''), { status: 1 });
+  assert.throws(() => identity('private-test', testTag, commit, 'f'.repeat(40)), { status: 1 });
   assert.throws(() => identity('private', testTag), { status: 1 });
   assert.throws(() => identity('private-test', 'v1.2.3'), { status: 1 });
   assert.doesNotThrow(() => identity('private-test', testTag));

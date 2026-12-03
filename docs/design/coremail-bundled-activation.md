@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | Coremail 完整套件随包交付与自动激活设计 |
-| 版本 | V0.3.34 |
+| 版本 | V0.3.35 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -56,7 +56,7 @@
 
 含 Coremail 的员工包按目标平台制作，安装说明标明目标和对应入口。随包启动器默认安装到 `web`，支持用 `HELUO_PROFILE` 显式指定其他 profile。员工包安装器在 `web` 核心安装成功或同版复用后，核对企业插件制品来自相同员工包，再流式比较 `SHA256SUMS` 已登记的 Coremail 文件。组件清单必须已登记。摘要表和组件文件打开前后核对包根、各级父目录及目标文件身份。发现路径变化时停止组件检查。已登记组件或成员缺失、摘要表异常或文件摘要不符时跳过 SQLite 预检。通过后，用当前 Node 在 SQLite `:memory:` 写入并读回样本。组件预检通过 `coremailRuntime` 报告。路径检查依赖文件系统的分步观测，组件信任以独立批准凭证与实际制品签验为准。
 
-运行时通过且已安装的核心制品身份与员工包一致时，受控员工包运行随包离线准备入口。准备入口和 Host 默认从当前用户 DSH 数据目录的 `trust/coremail/` 读取独立配发的信任材料。运维也可用 `COREMAIL_MANAGED_TRUST_DIR` 指定绝对目录。准备入口用独立信任锚校验闭包签名，按签名摘要校验启动代码及目标 Node，并调用 Coremail 的 `prepare` 核对企业 profile、策略和完整目标闭包。组件与批准的 Node 写入用户的 DSH home，安装介质可移除。安装器只回显脱敏的 `coremailPreparation`，核心退出码沿用原安装结果。
+运行时通过且已安装的核心制品身份与员工包一致时，受控员工包准备离线组件。Web 与 Desktop 在执行随包启动器前按员工包的 `SHA256SUMS` 核对启动器和两个本地依赖。准备入口和 Host 默认从当前用户 DSH 数据目录的 `trust/coremail/` 读取独立配发的信任材料。运维也可用 `COREMAIL_MANAGED_TRUST_DIR` 指定绝对目录。准备入口用独立信任锚校验闭包签名，按签名摘要校验运行代码及目标 Node，并调用 Coremail 的 `prepare` 核对企业 profile、策略和完整目标闭包。组件与批准的 Node 写入用户的 DSH home，安装介质可移除。安装器只回显脱敏的 `coremailPreparation`，核心退出码沿用原安装结果。
 
 Desktop 制作阶段回读暂存员工清单与组件清单，核对同一目标及员工包摘要。缺失已声明的组件、错平台或任一已登记文件校验失败均停止制作。Desktop 呈现工作区后读取当前员工包的摘要表，采用同样的路径身份检查，流式比较 `components/coremail/` 已登记文件的 SHA-256。已登记的目录或文件丢失时记录组件失败，无组件的旧包跳过校验和预检。完整性校验通过后，壳用随包独立 Node 执行同类 SQLite 预检。`heluo-desktop` 在两项检查均通过后在同一后台任务复用员工包的离线准备入口。每次应用启动只开始一次。确认退出或应用更新时取消任务，取消后的结果不进入诊断。壳层仅记录固定状态和错误码。
 
@@ -101,11 +101,11 @@ Desktop 制作阶段回读暂存员工清单与组件清单，核对同一目标
 
 受控 runner 通过 `HELUO_COREMAIL_BUILD_INPUT` 读取检出目录外的 JSON 配置。`repositoryId` 和 `targets` 固定本批仓库和目标集合。`batchStore` 保存每批回执与原件。`verifierDirectory` 指向独立核准的上游验签工具，`trustDirectory` 提供 `release.pem`、`enterprise.pem` 和 `official-index.json`。`materialsDirectory/<target>/` 保存签名闭包及其声明的补件。`enterpriseProfile` 与 `recipientPolicy` 指向已签核的原件文件。路径均为 runner 上的绝对实路径。
 
-制备步骤调用 `node scripts/lib/coremail-release.mjs --batch-store <store> --repository-id <id> --tag <tag> --corp <build> --source-commit <commit> --record-lock`，在启动后读取 `HELUO_COREMAIL_REPOSITORY_URL`。锁写出后只将 `lockSha256` 交给后续制包作业。同批次重跑复验已选 Release 和已有签验结果。
+制备步骤调用 `node scripts/lib/coremail-release.mjs --batch-store <store> --repository-id <id> --tag <tag> --corp <build> --source-commit <commit> --record-lock`。尚未建立制品锁时读取 `HELUO_COREMAIL_REPOSITORY_URL`，恢复已选 Release 或为新批次选版。已有制品锁的同批重跑直接离线签验，并以原锁字节的 `lockSha256` 交给后续制包步骤。
 
 员工制包步骤调用 `node scripts/build-employee-package.mjs --tag <tag> --corp <build> --output <directory> --config-from-env`。受控构建提供 `HELUO_COREMAIL_RELEASE_LOCK_SHA256` 和 `HELUO_COREMAIL_TARGET`，工具在启动后读取 `HELUO_COREMAIL_PROBE_URL`，并与已签发的 profile 精确比对。离线复验锁和目标闭包后，将锁摘要、目标、签验 profile 及策略的原件摘要绑定到私版确认、组件清单与员工清单。私有环境用 `HELUO_COREMAIL_BUILD_MODE=private` 交付。隔离试装用 `private-test` 和独立的 `development` 索引信任，两者要求真实目标证据。本机隔离备料可由外部环境传入同名地址键。
 
-私有员工包作业校验干净检出与批准的 Forge 提交。`private-test` 可为尚未打标签的提交在制包检出中创建 `v<版本>-test.<序号>` 标签，正式交付使用与批准提交一致的发布标签，`-test.` 版本专供试装。
+私有员工包作业校验干净检出的完整 Forge 提交。`private-test` 在执行检出源码或传入制包凭据前，要求该提交与交付 Environment 中的 `HELUO_COREMAIL_APPROVED_FORGE_COMMIT` 一致。尚未打标签的批准提交可在制包检出中创建 `v<版本>-test.<序号>` 标签。正式交付使用与批准提交一致的发布标签，`-test.` 版本专供试装。
 
 员工包作业将 GitHub Actions 上传回执的 SHA-256 与制包摘要逐字比较。原生 Desktop 作业按同次制包的 Artifact ID 读取原 ZIP，由下载动作核对已登记的摘要后解包。对应目标的 runner 使用 ZIP 中的员工清单、品牌和完整组件，调用统一 Desktop 暂存及制包入口。员工 ZIP 和桌面安装包随同一次私有 Actions 运行交付。签验和地址读取集中在员工制包作业。
 
@@ -149,10 +149,10 @@ flowchart LR
 ```
 
 - 单次网络探测预算为 5 秒。Host 为探测子进程预留最多 2.5 秒的启动与退出时间，超时退出后按 60 秒的后台间隔重试。已启用会话在租约和探测证明较早的到期时间之前复核。证明最长 360 秒。任一会话收到失败、服务失效、配置代次变化、证明过期或主动关闭，立即撤回该会话能力。
-- 同一 OS 账户、安装摘要、企业 profile 和策略一致的多个 Host 会话共用一个实例。持有权区分 `profile + Host 会话代次`，同 profile 的旧会话退出也只释放自身。登录与退出投影至活跃入口。最后一份有效权失效时停止服务。Coremail 在 Forge 进程崩溃时仍执行租期截止。不存在有效授予时重启设备、Forge 或后台服务不会恢复上次启用状态。
+- 同一 OS 账户、安装摘要、企业 profile 和策略一致的多个 Host 会话共用一个实例。持有权区分 `profile + Host 会话代次`，同 profile 的旧会话退出也只释放自身。宿主启动时可用后台授予进行自动启用，首个选中会话接管本宿主的激活流程时释放该后台授予。登录与退出投影至活跃入口。最后一份有效权失效时停止服务。Coremail 在 Forge 进程崩溃时仍执行租期截止。不存在有效授予时重启设备、Forge 或后台服务不会恢复上次启用状态。
 - S0 先验证锁定 DSH 的正式本地热挂载和注销。如采用预装受管入口，冷启动为惰性状态，只在当代授予下注册资源并可完整注销。两条路径均须在受限角色下实测零残留能力。遇到 `overridden`、需要重启或同名覆盖即阻止当次激活。无法在同会话完整启停的目标暂停默认交付。
 - `starting` 每步绑定同一代次。挂载失败、启动失败、超时或取消时先撤销授予，再卸除本轮挂载，释放本轮持有权并核对实际进程。迟到成功也必须按旧持有权补偿，不能覆盖新状态或停止新实例。持有权未知时按当前会话与幂等请求键查询，判据明确前维持 `stopping`。上游租期用于最后回收。
-- Forge 管理的 Host 路由、工具、Skill 调用的 CLI 和受管 HTTP 入口在实际执行前复验当前授予。撤回后旧引用与旧 Agent 环境均不能借用另一会话的服务。系统浏览器与独立版遵循自身的邮箱会话控制。已经发出的操作按原回执查证，未提交的操作安全结束或保留草稿。登录、2FA 和人工批准由用户完成。自动激活不打开浏览器，只恢复原已授权的同步与保活，不创建或补跑自动化、不自动发送。
+- Forge 管理的 Host 路由、工具、Skill 调用的 CLI 和受管 HTTP 入口在实际执行前复验当前授予。撤回后旧引用与旧 Agent 环境均不能借用另一会话的服务。受管 Client 的加载在切换会话、卸载或超时时结算，浏览器将取消的脚本移出原文档，迟到响应无法注册旧模块。系统浏览器与独立版遵循自身的邮箱会话控制。已经发出的操作按原回执查证，未提交的操作安全结束或保留草稿。登录、2FA 和人工批准由用户完成。自动激活不打开浏览器，只恢复原已授权的同步与保活，不创建或补跑自动化、不自动发送。
 - 独立版、外部受管安装、手工 `dsh-mail` 或未知同名实例触发对应所有权冲突。保留对方服务、配置、凭据和数据。Forge 的安装回执仍可诊断。迁移交由上游另行提供显式处置契约。
 
 Forge 的单次激活编排以已验证安装身份、profile、Agent 会话、代次和本轮请求键为边界。组合层按会话串行发起尝试，撤回或替换时更新代次。探测回执到期、观测时钟回拨或作用域改变时停止本轮。挂载先安装关闭的执行入口，回读完成后才可提交。重复提交复查当前授予，执行前及返回异步结果前也做同一检查。一旦观察到撤回，旧入口持续关闭。卸载前同步撤回，卸载结算后只释放本轮确认为已持有的原回执。释放失败以 `MANAGED_ACTIVATION_RELEASE_UNCONFIRMED` 标记，保留原始异常供调用方处理。获取或释放结果不明时，调用方按同一请求键查证，期间入口关闭并保留 `stopping` 状态。
