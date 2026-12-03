@@ -245,6 +245,17 @@ function isDirty(root) {
   }
 }
 
+function isCleanCheckoutAt(root, commit) {
+  try {
+    const head = execFileSync('git', ['-C', root, 'rev-parse', '--verify', 'HEAD'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return head === commit && !isDirty(root);
+  } catch {
+    return false;
+  }
+}
+
 function hostVersion(root) {
   try {
     return readDshVersion(root);
@@ -401,7 +412,7 @@ function assembleEmployeePackage(input, coremail) {
       const components = join(content, 'components');
       mkdirSync(components);
       cpSync(coremail.directory, join(components, 'coremail'), { recursive: true, errorOnExist: true, force: false });
-      stageCoremailLauncher(content, join(repo, 'scripts'));
+      stageCoremailLauncher(content, join(repo, 'scripts'), coremailRelease);
     }
 
     const cli = assembleCliAssets({
@@ -457,7 +468,9 @@ function assembleEmployeePackage(input, coremail) {
   }
 }
 
-export function stageCoremailLauncher(content, sourceDirectory) {
+export function stageCoremailLauncher(content, sourceDirectory, { enterpriseProfileSha256, recipientPolicySha256 }) {
+  const config = { enterpriseProfileSha256, recipientPolicySha256 };
+  if (Object.values(config).some((digest) => !/^[a-f0-9]{64}$/u.test(digest ?? ''))) coremailBuildInvalid();
   const installer = join(content, 'installer');
   mkdirSync(join(installer, 'lib'));
   const pins = Object.fromEntries(COREMAIL_LAUNCHER_FILES.map((member) => {
@@ -473,7 +486,7 @@ export function stageCoremailLauncher(content, sourceDirectory) {
   if (at < 0 || at !== source.lastIndexOf(marker)) {
     fail('COREMAIL_BUILD_INVALID', 'the employee installer cannot bind the Coremail launcher');
   }
-  writeFileSync(entry, source.replace(marker, `const COREMAIL_LAUNCHER_PINS = ${JSON.stringify(pins)};`));
+  writeFileSync(entry, source.replace(marker, `const COREMAIL_LAUNCHER_PINS = ${JSON.stringify({ files: pins, config })};`));
 }
 
 function coremailBuildInvalid() {
@@ -543,6 +556,9 @@ export async function buildCoremailEmployeePackage(input, { release, target, pro
   if (env.HELUO_COREMAIL_BUILD_MODE === 'rehearsal' || process.env.HELUO_COREMAIL_BUILD_MODE === 'rehearsal'
       || release?.trust?.evidence !== 'native' || !release.targets?.includes(target)
       || channel !== (mode === 'private-test' ? 'development' : 'production')) coremailBuildInvalid();
+  if (resolve(input.repoRoot ?? repo) !== resolve(repo) && !isCleanCheckoutAt(repo, release.batch?.sourceCommit)) {
+    fail('COREMAIL_BUILD_MISMATCH', 'the tooling checkout must be clean and match the approved Forge commit');
+  }
   let directory;
   let profileBytes;
   let policyBytes;

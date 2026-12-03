@@ -173,7 +173,7 @@ async function mountMail(ctx, installation, ref, owner, lease, signal, isActive)
   }
   const root = dirname(dirname(appRoot));
   if (join(root, installation.app) !== appRoot) throw new Error('Coremail mount has an invalid runtime root');
-  if (root !== installation.root) await verifyCoremailTree(installation, root, signal);
+  await verifyCoremailTree(installation, root, signal);
   signal.throwIfAborted();
   if (!isActive()) return;
   const { apply } = await import(pathToFileURL(mail.entry).href);

@@ -217,12 +217,16 @@ window.__ModuleLoader__.load({
             }
           }
 
-          function enqueue(current, announce, action) {
+          function enqueue(current, action) {
             queue = queue.then(async () => {
               if (selection !== current) return;
               try {
-                // Let the prior announcement settle before writing a newer selection.
-                if (announce) await request(current.id, 'POST');
+                if (!current.announced) {
+                  // Let the prior announcement settle before writing a newer selection.
+                  const reply = await request(current.id, 'POST');
+                  if (selection !== current || !reply?.ok) return;
+                  current.announced = true;
+                }
                 if (action) {
                   const reply = await request(current.id, 'POST', undefined, action);
                   current.action = undefined;
@@ -241,7 +245,7 @@ window.__ModuleLoader__.load({
               } finally {
                 if (selection === current) {
                   clearTimeout(current.timer);
-                  current.timer = setTimeout(() => enqueue(current, false), POLL_MS);
+                  current.timer = setTimeout(() => enqueue(current), POLL_MS);
                 }
               }
             });
@@ -254,7 +258,7 @@ window.__ModuleLoader__.load({
             current.action = action;
             clearTimeout(current.timer);
             publishSetup(current, { kind: 'pending', action });
-            enqueue(current, false, action);
+            enqueue(current, action);
           }
 
           function select(id) {
@@ -264,7 +268,7 @@ window.__ModuleLoader__.load({
             selection = id ? { id, controller: new AbortController(), timer: undefined } : undefined;
             publishSetup(selection, null);
             void unload().catch(report);
-            if (selection) enqueue(selection, true);
+            if (selection) enqueue(selection);
           }
 
           const sync = () => select(main.getSnapshot().key);

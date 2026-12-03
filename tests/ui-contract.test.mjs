@@ -24,11 +24,13 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (relative) => readFileSync(join(root, relative), 'utf8');
 const CLIENTS = ['packages/forge-gitee/client.js', 'packages/forge-devops/client.js'];
 
-test('Coremail switching sessions releases a pending Client load', { timeout: 2_000 }, async () => {
+test('Coremail retries the current session announcement and releases a superseded Client load', { timeout: 2_000 }, async () => {
+  const firstPoll = Promise.withResolvers();
   const path = (id) => `/api/dsh-mail/managed-client/${id.repeat(48)}.js`;
   const firstLoad = Promise.withResolvers();
   const mounted = Promise.withResolvers();
   const announced = [];
+  let hostSelection;
   let selected = 'a';
   let notify;
   let dispose;
@@ -46,10 +48,17 @@ test('Coremail switching sessions releases a pending Client load', { timeout: 2_
   };
   runInNewContext(read('scripts/lib/coremail-host/client.js'), {
     window: { __ModuleLoader__: { load({ factory }) { applied = factory(() => ({})); } } },
-    AbortController, AbortSignal, URLSearchParams, setTimeout, clearTimeout, document,
+    AbortController, AbortSignal, URLSearchParams, document,
+    setTimeout(callback) { firstPoll.resolve(callback); },
+    clearTimeout() {},
     fetch(url, { method }) {
       const id = new URL(url, 'https://forge.corp.example').searchParams.get('session');
-      if (method === 'POST') announced.push(id);
+      if (method === 'POST') {
+        announced.push(id);
+        if (announced.length === 1) throw new DOMException('Selection was not received', 'TimeoutError');
+        hostSelection = id;
+      }
+      if (id !== hostSelection) return new Response(null, { status: 204 });
       return Response.json({ url: path(id) });
     },
   });
@@ -63,11 +72,16 @@ test('Coremail switching sessions releases a pending Client load', { timeout: 2_
     logger: { warn: assert.fail }, effect(callback) { dispose = callback(); },
     plugin() { mounted.resolve(); return { await() {}, dispose() {} }; },
   });
+  const retry = await firstPoll.promise;
+  retry();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(announced, ['a', 'a']);
   const stale = await firstLoad.promise;
   selected = 'b';
   notify();
+  retry();
   await mounted.promise;
-  assert.deepEqual(announced, ['a', 'b']);
+  assert.deepEqual(announced, ['a', 'a', 'b']);
   finish(stale);
   assert.equal(registered, path('b'));
   await dispose();

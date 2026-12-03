@@ -66,11 +66,14 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   const providerEntry = join(appRoot, 'src', 'managed', 'dsh-host.js');
   const active = new Map();
   const mounts = new Map();
+  const reverified = [];
   let changed = Promise.withResolvers();
   const notify = () => { changed.resolve(); changed = Promise.withResolvers(); };
   const wait = async (condition) => { while (!condition()) await changed.promise; };
   const fixtureKey = Symbol.for('forge.test.coremail-holder');
   const providerKey = Symbol.for('forge.test.coremail-provider');
+  const verificationKey = Symbol.for('forge.test.coremail-tree-verification');
+  globalThis[verificationKey] = (_installation, root) => reverified.push(root);
   globalThis[providerKey] = async (_ctx, { owner }, lifecycle) => {
     mounts.set(owner.session_id, lifecycle);
     notify();
@@ -101,11 +104,11 @@ test('the bundled Host preserves the Windows install directory and revokes each 
       notify();
     }
   };
-  t.after(() => { delete globalThis[fixtureKey]; delete globalThis[providerKey]; });
+  t.after(() => { delete globalThis[fixtureKey]; delete globalThis[providerKey]; delete globalThis[verificationKey]; });
   const entry = new URL('../scripts/lib/coremail-host/coremail.mjs', import.meta.url);
   const imports = new Map([
     ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
-    ['./coremail-installation.mjs', `export const verifyCoremailTree = () => {};
+    ['./coremail-installation.mjs', `export const verifyCoremailTree = globalThis[Symbol.for("forge.test.coremail-tree-verification")];
       export const readCoremailInstallation = async () => (${JSON.stringify(install)});`],
     [pathToFileURL(providerEntry).href, 'export const apply = globalThis[Symbol.for("forge.test.coremail-provider")]'],
     ['./managed-activation.mjs', 'export const runManagedActivation = globalThis[Symbol.for("forge.test.coremail-holder")]'],
@@ -140,6 +143,7 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   desktop.open();
   await wait(() => mounts.has('web') && mounts.has('heluo-desktop'));
   assert.equal(readFileSync(observedAppData, 'utf8'), windowsLocalAppData);
+  assert.deepEqual(reverified, [install.root, install.root]);
   assert.equal(active.size, 2);
   const webMount = mounts.get('web');
   const desktopMount = mounts.get('heluo-desktop');

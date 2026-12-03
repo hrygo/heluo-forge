@@ -480,11 +480,17 @@ test('the private-test CLI reuses a sealed batch even without access to GitHub',
     } });
     globalThis.fetch = () => process.exit(42);
   `);
-  const { stdout, stderr } = await execute(process.execPath, [
+  const args = [
     '--import', shim, selector, '--repository-id', String(input.repositoryId), '--batch-store', batchStore,
     '--tag', batch.tag, '--corp', String(batch.privateBuild), '--source-commit', batch.sourceCommit, '--record-lock',
-  ], { env: { HELUO_COREMAIL_BUILD_MODE: 'private-test', GITHUB_ACTIONS: 'true', SystemRoot: process.env.SystemRoot },
-    timeout: 12_000 }).catch((error) => assert.fail(error.stderr || 'the sealed batch attempted an upstream request'));
+  ];
+  const env = { HELUO_COREMAIL_BUILD_MODE: 'private-test', GITHUB_ACTIONS: 'true', SystemRoot: process.env.SystemRoot };
+  const run = (approval) => execute(process.execPath, args, {
+    env: { ...env, ...(approval && { HELUO_COREMAIL_RELEASE_LOCK_SHA256: approval }) }, timeout: 12_000,
+  });
+  await assert.rejects(run(), { stderr: /^COREMAIL_LOCK_EXISTS:/u });
+  await assert.rejects(run('0'.repeat(64)), { stderr: /^COREMAIL_LOCK_INVALID:/u });
+  const { stdout, stderr } = await run(sealed.digest);
   assert.equal(stderr, '');
   assert.deepEqual(JSON.parse(stdout), { selected: true, assetCount: 2, verified: true, lockSha256: sealed.digest });
   assert.deepEqual(readFileSync(lockPath), bytes);
@@ -719,6 +725,13 @@ test('release lock rejects an unapproved digest, changed payload, signer drift, 
   for (const expectedDigest of [undefined, 'malformed', '0'.repeat(64)]) {
     await rejects(verifyCoremailReleaseLock({ ...offline, expectedDigest }), 'COREMAIL_LOCK_INVALID');
   }
+  const nestedAsset = JSON.stringify({ ...recorded.lock, assets: [
+    { ...recorded.lock.assets[0], name: 'nested/file.tgz' }, ...recorded.lock.assets.slice(1),
+  ] });
+  writeFileSync(lockPath, nestedAsset);
+  await assert.rejects(verifyCoremailReleaseLock({ ...offline,
+    expectedDigest: createHash('sha256').update(nestedAsset).digest('hex'),
+  }), { code: 'COREMAIL_LOCK_INVALID', message: /asset names must be portable file names/u });
   for (const rewritten of [
     original.toString() + '\n',
     JSON.stringify(Object.fromEntries(Object.entries(recorded.lock).reverse())),

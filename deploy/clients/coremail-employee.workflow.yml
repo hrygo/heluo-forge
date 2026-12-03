@@ -74,7 +74,7 @@ jobs:
           node-version-file: forge/.node-version
           package-manager-cache: false
       - name: Select and lock the release
-        if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 == '' }}
+        if: ${{ inputs.approved_lock_sha256 == '' }}
         id: lock
         env:
           HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
@@ -95,7 +95,7 @@ jobs:
         env:
           HELUO_COREMAIL_BUILD_INPUT: ${{ secrets.HELUO_COREMAIL_BUILD_INPUT }}
           HELUO_COREMAIL_ACTIONS_READ_TOKEN: ${{ secrets.HELUO_COREMAIL_ACTIONS_READ_TOKEN }}
-          HELUO_COREMAIL_RELEASE_LOCK_SHA256: ${{ inputs.mode == 'private' && inputs.approved_lock_sha256 || steps.lock.outputs.sha256 }}
+          HELUO_COREMAIL_RELEASE_LOCK_SHA256: ${{ inputs.approved_lock_sha256 || steps.lock.outputs.sha256 }}
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           HELUO_EMPLOYEE_CONFIG_FILE: ${{ secrets.HELUO_EMPLOYEE_CONFIG_FILE }}
         run: |

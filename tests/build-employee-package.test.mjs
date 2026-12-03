@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  buildCoremailEmployeePackage,
   buildEmployeePackage,
   EMPLOYEE_MANIFEST_FILE,
   employeeVersionOf,
@@ -527,6 +528,17 @@ test('a configuration file is read only when it is private to the packager', (t)
   assert.equal(resolveEmployeeConfig({ configPath }).iam.clientId, VALUES.HELUO_IAM_CLIENT_ID);
   chmodSync(configPath, 0o644);
   expectCode(() => resolveEmployeeConfig({ configPath }), 'CONFIG_PERMISSIONS', /chmod 600/);
+});
+
+test('the controlled maker rejects a build from a different tooling commit', async (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  const release = { batch: { tag: TAG, sourceCommit: commit }, targets: ['linux-arm64'], trust: { evidence: 'native' } };
+  await assert.rejects(buildCoremailEmployeePackage({ repoRoot: root, tag: TAG, output: join(out, 'package') }, {
+    release, target: 'linux-arm64', profile: {}, policy: Buffer.from('{}'), verifyProfile: () => assert.fail('unexpected profile verification'),
+    env: { HELUO_COREMAIL_BUILD_MODE: 'private', HELUO_COREMAIL_PROBE_URL: 'https://mail.corp.example/' },
+  }), { code: 'COREMAIL_BUILD_MISMATCH', message: /tooling checkout/u });
+  assert.deepEqual(readdirSync(out), []);
 });
 
 test('an occupied destination is never replaced', (t) => {

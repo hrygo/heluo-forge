@@ -1575,7 +1575,7 @@ function writeEmployeeCliFixture(t, { installCode } = {}) {
     }
   `);
   if (process.platform === 'win32') {
-    writeFileSync(dsh, '"%~dp0\\fake-dsh.js"\r\n');
+    writeFileSync(dsh, '@echo off\r\n"%FORGE_TEST_NODE%" "%~dp0fake-dsh.js" %*\r\n');
   } else {
     writeFileSync(dsh, `#!/bin/sh
 exec "$FORGE_TEST_NODE" "\${0%/*}/fake-dsh.js" "$@"
@@ -1709,11 +1709,14 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
   const { sums, sumTable } = writeEmployeeCoremail(fixture);
   const installer = dirname(fixture.installer);
   const attempt = join(fixture.root, 'package-preparation-attempt');
+  const approval = { enterpriseProfileSha256: 'a'.repeat(64), recipientPolicySha256: 'b'.repeat(64) };
   const sources = new Map([
     ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
+      import assert from 'node:assert/strict';
       import { fileURLToPath } from 'node:url';
       import './lib/bundle-archive.mjs';
       import './lib/coremail-trust.mjs';
+      assert.deepEqual(process.argv.slice(5), ${JSON.stringify(Object.values(approval))});
       writeFileSync(${JSON.stringify(attempt)}, fileURLToPath(import.meta.url));
       console.log('staged');`],
     ['lib/bundle-archive.mjs', 'export {};'],
@@ -1722,7 +1725,7 @@ test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件',
   const launcherSource = join(fixture.root, 'launcher-source');
   mkdirSync(join(launcherSource, 'lib'), { recursive: true });
   for (const [member, source] of sources) writeFileSync(join(launcherSource, member), source);
-  stageCoremailLauncher(dirname(installer), launcherSource);
+  stageCoremailLauncher(dirname(installer), launcherSource, approval);
   const writeChecksums = () => writeFileSync(sums, sumTable + [...sources.keys()].map((member) => {
     const digest = createHash('sha256').update(readFileSync(join(installer, member))).digest('hex');
     return `${digest}  installer/${member}\n`;

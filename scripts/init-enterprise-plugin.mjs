@@ -3411,6 +3411,7 @@ async function prepareEmployeeCoremail(prepareCoremail, context) {
 export async function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
   const failed = { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
   if (COREMAIL_LAUNCHER_PINS === null) return failed;
+  const { files, config: { enterpriseProfileSha256, recipientPolicySha256 } } = COREMAIL_LAUNCHER_PINS;
 
   let scratch;
   try {
@@ -3420,7 +3421,7 @@ export async function preparePackagedCoremail({ directory, dshHome, profile, env
     scratch = await mkdtemp(join(tmpdir(), 'heluo-coremail-preparer-'));
     await mkdir(join(scratch, 'installer', 'lib'), { recursive: true, mode: 0o700 });
     for (const member of COREMAIL_LAUNCHER_FILES) {
-      const pinned = COREMAIL_LAUNCHER_PINS[member];
+      const pinned = files[member];
       if (checksums?.get(member) !== pinned.sha256) return failed;
       const contents = await readPackageFile(root, member, async (handle) => {
         const chunks = [];
@@ -3436,10 +3437,11 @@ export async function preparePackagedCoremail({ directory, dshHome, profile, env
     signal?.throwIfAborted();
 
     const launcher = join(scratch, COREMAIL_LAUNCHER);
-    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
+    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
     const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
     return await new Promise((resolve) => {
-      execFile(node, [launcher, directory, dshHome, profile], { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
+      execFile(node, [launcher, directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256],
+        { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
         (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
           ? { status: 'staged' } : failed));
     });

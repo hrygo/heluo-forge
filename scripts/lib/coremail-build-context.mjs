@@ -124,7 +124,7 @@ export async function coremailEmployeeContext(input, env = process.env) {
     const expectedDigest = env.HELUO_COREMAIL_RELEASE_LOCK_SHA256;
     const bytes = readFileSync(trustedPath(lockPath, 'isFile'));
     if (!SHA256.test(expectedDigest ?? '') || digest(bytes) !== expectedDigest) configError();
-    const { sourceRevision } = JSON.parse(bytes);
+    const sourceRevision = release.sourceRevision ?? JSON.parse(bytes).sourceRevision;
     const target = env.HELUO_COREMAIL_TARGET ?? (release.targets.length === 1 ? release.targets[0] : undefined);
     if (!release.targets.includes(target)) configError();
     return { release: { ...release, sourceRevision, expectedDigest }, target, verifyProfile,

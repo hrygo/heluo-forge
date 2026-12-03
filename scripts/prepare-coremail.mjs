@@ -91,7 +91,7 @@ async function launchPreparation(materials, area, home, trust, signal) {
   await writeFile(node, await materialBytes(materials, nodeArtifact.file, nodeArtifact, 128 * 1024 * 1024), { flag: 'wx', mode: 0o700 });
   await chmod(node, 0o700);
   const env = { DSH_HOME: home, COREMAIL_MANAGED_TRUST_DIR: trust };
-  for (const key of ['HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
+  for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   signal.throwIfAborted();
@@ -140,7 +140,7 @@ async function writeReceipt(home, profile, receipt, signal) {
   }
 }
 
-async function main(directory, dshHome, profile, signal) {
+async function main(directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, signal) {
   if (profile !== 'web' && profile !== 'heluo-desktop') throw new Error('unsupported Coremail Host profile');
   const home = await realpath(dshHome);
   const trust = await locateCoremailTrust(home, process.env.COREMAIL_MANAGED_TRUST_DIR);
@@ -157,6 +157,13 @@ async function main(directory, dshHome, profile, signal) {
       await copyFile(join(source, file), join(materials, file), constants.COPYFILE_EXCL);
       await chmod(join(materials, file), 0o600);
     }
+    for (const [file, approved] of [
+      ['enterprise-profile.json', enterpriseProfileSha256], ['recipient-policy.json', recipientPolicySha256],
+    ]) {
+      if (!HASH.test(approved ?? '') || hash(await readFile(join(materials, file))) !== approved) {
+        throw new Error('Coremail configuration does not match the approved batch');
+      }
+    }
     const receipt = await launchPreparation(materials, area, home, trust, signal);
     await writeReceipt(home, profile, receipt, signal);
     process.stdout.write('staged\n');
@@ -168,7 +175,8 @@ async function main(directory, dshHome, profile, signal) {
 const controller = new AbortController();
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());
-main(process.argv[2], process.argv[3], process.argv[4], controller.signal).catch(() => {
+const [directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256] = process.argv.slice(2);
+main(directory, dshHome, profile, enterpriseProfileSha256, recipientPolicySha256, controller.signal).catch(() => {
   process.stderr.write('COREMAIL_PREPARATION_FAILED\n');
   process.exitCode = 1;
 });

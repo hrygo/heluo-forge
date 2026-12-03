@@ -25,6 +25,8 @@ const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/u;
 const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
 const isSha256 = (value) => typeof value === 'string' && SHA256.test(value);
+const isFlatAssetName = (name) => typeof name === 'string' && ASSET_NAME.test(name);
+const isPortableAssetName = (name) => isFlatAssetName(name) && !name.endsWith('.') && !WINDOWS_DEVICE_NAME.test(name.toLowerCase());
 const isGitObjectSha = (value) => typeof value === 'string' && value.length === 40 && /^(?!0{40})[a-f0-9]{40}$/u.test(value);
 const isSourceRevision = (value) => typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value);
 
@@ -92,7 +94,7 @@ function releaseAssets(assets) {
   const names = new Set();
   return assets.map((asset) => {
     const { id, name, size, state, digest = null } = asset ?? {};
-    if (!isId(id) || ids.has(id) || typeof name !== 'string' || !ASSET_NAME.test(name) || names.has(name)
+    if (!isId(id) || ids.has(id) || !isFlatAssetName(name) || names.has(name)
         || !Number.isSafeInteger(size) || size < 0 || state !== 'uploaded'
         || (digest !== null && (typeof digest !== 'string' || !SHA256_DIGEST.test(digest)))) {
       fail('COREMAIL_RELEASE_INVALID', 'Release assets have invalid or duplicate metadata');
@@ -507,11 +509,10 @@ async function recheckBatchCandidate(selection, input) {
 function signingDirectory(parent, assets) {
   const names = new Set();
   for (const { name } of assets) {
-    const portable = name.toLowerCase();
-    if (portable.endsWith('.') || WINDOWS_DEVICE_NAME.test(portable) || names.has(portable)) {
+    if (!isPortableAssetName(name) || names.has(name.toLowerCase())) {
       fail('COREMAIL_SIGNING_INPUT_INVALID', 'selected asset names must be unique portable file names');
     }
-    names.add(portable);
+    names.add(name.toLowerCase());
   }
   try {
     if (typeof parent !== 'string' || !isAbsolute(parent)) throw new Error('invalid signing parent');
@@ -628,6 +629,9 @@ function lockedCandidate(stored, selection) {
   if (release?.repositoryId !== repositoryId || release.releaseId !== releaseId || release.resolvedAt !== resolvedAt
       || release.metadataSha256 !== metadataSha256 || !Array.isArray(stored.assets) || stored.assets.length === 0) {
     receiptError('lock', 'INVALID', 'the locked Release does not match the selection receipt');
+  }
+  if (stored.assets.some((asset) => !isPortableAssetName(asset?.name))) {
+    receiptError('lock', 'INVALID', 'the locked Release asset names must be portable file names');
   }
   const candidate = {
     schema: CANDIDATE_SCHEMA, repositoryId, releaseId, tag: release.tag, publishedAt: release.publishedAt, resolvedAt,
@@ -830,10 +834,17 @@ async function selectRelease(args) {
     if (context.batchStore !== resolve(args.store) || context.release.repositoryId !== args.repositoryId) {
       fail('COREMAIL_BUILD_CONFIG', 'the controlled inputs do not match the batch store and repository');
     }
-    if (receiptExists(context.lockPath, 'lock')) {
+    const expectedDigest = process.env.HELUO_COREMAIL_RELEASE_LOCK_SHA256;
+    if (expectedDigest !== undefined || receiptExists(context.lockPath, 'lock')) {
+      if (expectedDigest === undefined) {
+        receiptError('lock', 'EXISTS', 'the existing lock requires its previously approved SHA-256');
+      }
       const { bytes, receipt } = readReceiptDocument(context.lockPath, 'lock');
-      const locked = await verifyCoremailReleaseLock({ ...context.release, sourceRevision: receipt?.sourceRevision,
-        expectedDigest: sha256Of(bytes) });
+      if (!isSha256(expectedDigest) || sha256Of(bytes) !== expectedDigest) {
+        receiptError('lock', 'INVALID', 'the stored lock does not match the approved digest');
+      }
+      const sourceRevision = context.release.sourceRevision ?? receipt?.sourceRevision;
+      const locked = await verifyCoremailReleaseLock({ ...context.release, sourceRevision, expectedDigest });
       return { assetCount: locked.lock.assets.length, verified: true, lockSha256: locked.digest };
     }
   }
