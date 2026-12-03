@@ -78,6 +78,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const views = [];
   const trays = [];
   const applicationMenus = [];
+  const menuPopups = [];
   const messages = [];
   const externals = [];
   const ipc = {};
@@ -113,6 +114,15 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     focus() {
       this.focusCount = (this.focusCount ?? 0) + 1;
+    }
+    reload() {
+      this.reloaded = true;
+    }
+    reloadIgnoringCache() {
+      this.reloadedIgnoringCache = true;
+    }
+    toggleDevTools() {
+      this.devToolsOpen = !this.devToolsOpen;
     }
     setWindowOpenHandler(handler) {
       this.open = handler;
@@ -304,8 +314,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     },
     Tray,
     Menu: {
-      buildFromTemplate: (template) => Object.defineProperty(template, 'getMenuItemById', {
-        value: (id) => template.flatMap(({ submenu }) => submenu ?? []).find((item) => item.id === id) ?? null,
+      buildFromTemplate: (template) => Object.defineProperties(template, {
+        getMenuItemById: { value: (id) => template.flatMap(({ submenu }) => submenu ?? []).find((item) => item.id === id) ?? null },
+        popup: { value: (options) => menuPopups.push({ template, ...options }) },
       }),
       setApplicationMenu: (menu) => applicationMenus.push(menu),
     },
@@ -334,6 +345,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     views,
     trays,
     applicationMenus,
+    menuPopups,
     messages,
     externals,
     session,
@@ -507,7 +519,7 @@ test('the first run installs the package, then a window shows the local service 
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
   assert.equal(window.visible, true);
   assert.equal(fx.trays.length, 1);
-  assert.deepEqual(fx.trays[0].menu.map((item) => item.label), ['显示窗口', '退出']);
+  assert.deepEqual(fx.trays[0].menu.map((item) => item.label ?? item.type), ['显示窗口', 'separator', '退出']);
   // Only the local service is loaded; other web addresses go out; the rest is stopped.
   const navigated = (target) => {
     const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
@@ -1137,7 +1149,7 @@ test('a second copy of the app leaves at once: one process owns the profile', as
   assert.equal(fx.installs.length, 0);
 });
 
-test('closing the window hides it and the web profile keeps running; without a tray it quits', async (t) => {
+test('closing the window hides it with a tray and asks before quitting without a tray', async (t) => {
   const fx = world(t);
   await fx.shell.outcome;
   const [window] = fx.windows;
@@ -1148,16 +1160,20 @@ test('closing the window hides it and the web profile keeps running; without a t
   fx.trays[0].menu[0].click();
   assert.equal(window.visible, true);
 
-  // No tray to come back to: the close goes through, and the last window closing quits.
+  // With no tray, cancelling the quit must leave a window to come back to.
   const bare = world(t, { electron: { tray: false } });
   await bare.shell.outcome;
   assert.equal(bare.trays.length, 0);
-  assert.equal(bare.windows[0].close().prevented, false);
+  assert.equal(bare.windows[0].close().prevented, true);
+  await tick();
+  assert.equal(bare.windows[0].visible, true);
+  assert.equal(bare.windows[0].destroyed, false);
+  assert.deepEqual(bare.processes[0].kills, []);
   bare.answerNext(0);
-  bare.handlers['window-all-closed'][0]();
+  bare.windows[0].close();
   await tick();
   await tick();
-  assert.equal(bare.messages.length, 1, 'quitting is still confirmed');
+  assert.equal(bare.messages.length, 2);
   assert.deepEqual(bare.processes[0].kills, ['SIGTERM']);
 });
 
@@ -1166,14 +1182,14 @@ test('macOS installs a native application menu with standard commands and keyboa
   assert.equal((await fx.shell.outcome).started, true);
   const [menu] = fx.applicationMenus;
   assert.ok(menu, 'the macOS application menu must be installed independently of the tray');
-  assert.deepEqual(menu.map(({ label }) => label), ['小原办公', '文件', '编辑', '显示', '窗口', '帮助']);
+  assert.deepEqual(menu.map(({ label }) => label), ['小原办公', '文件', '编辑', '显示', '工具', '窗口', '帮助']);
   assert.equal(menu[0].submenu.some(({ role }) => role === 'quit'), true);
   assert.equal(menu[1].submenu.some(({ role }) => role === 'close'), true);
   assert.equal(menu[2].submenu.some(({ role }) => role === 'paste'), true);
-  assert.equal(menu[4].role, 'windowMenu');
-  assert.equal(menu[5].role, 'help');
-  assert.equal(menu[3].submenu.some(({ role }) => ['reload', 'forceReload', 'toggleDevTools'].includes(role)), false);
-  menu[5].submenu[0].click();
+  assert.equal(menu[5].role, 'windowMenu');
+  assert.equal(menu[6].role, 'help');
+  assert.equal(menu[4].submenu.find(({ id }) => id === 'developer-tools').accelerator, 'Alt+Command+I');
+  menu[6].submenu.find(({ label }) => label === '键盘快捷键').click();
   assert.match(fx.messages[0].detail, /⌘W/u);
   assert.deepEqual(fx.processes[0].kills, []);
 
@@ -1186,10 +1202,70 @@ test('macOS installs a native application menu with standard commands and keyboa
   window.fullscreen = false;
   window.own['leave-full-screen']();
   assert.equal(fullScreen.label, '进入全屏幕');
+});
 
-  const windows = world(t, { electron: { platform: 'win32' } });
-  await windows.shell.outcome;
-  assert.deepEqual(windows.applicationMenus, []);
+test('Windows and Linux install command menus and keep developer tools scoped to the workbench', async (t) => {
+  for (const platform of ['win32', 'linux']) {
+    const startup = Promise.withResolvers();
+    const fx = world(t, {
+      electron: { platform, tray: false },
+      resolveEnv: () => startup.promise,
+      updater: readyUpdate('open-dmg'),
+      updatePage: '/brand/update.html',
+    });
+    await tick();
+    const [menu] = fx.applicationMenus;
+    assert.ok(menu, `${platform} needs a menu even without the tray`);
+    assert.deepEqual(menu.filter((item) => item.visible !== false).map(({ label }) => label),
+      ['文件(&F)', '编辑(&E)', '查看(&V)', '工具(&T)', '窗口(&W)', '帮助(&H)']);
+    const devTools = menu.getMenuItemById('developer-tools');
+    const reload = menu.getMenuItemById('reload-workspace');
+    const forceReload = menu.getMenuItemById('force-reload-workspace');
+    assert.equal(devTools.accelerator, 'Ctrl+Shift+I');
+    assert.equal(devTools.enabled, false);
+    assert.equal(reload.enabled, false);
+    devTools.click();
+    assert.equal(fx.views[0].webContents.devToolsOpen, undefined);
+
+    startup.resolve({});
+    assert.equal((await fx.shell.outcome).started, true);
+    await tick();
+    const [workspace, overlay] = fx.views.map(({ webContents }) => webContents);
+    overlay.focus();
+    assert.equal(devTools.enabled, true);
+    devTools.click();
+    reload.click();
+    forceReload.click();
+    assert.equal(workspace.devToolsOpen, true);
+    assert.equal(workspace.reloaded, true);
+    assert.equal(workspace.reloadedIgnoringCache, true);
+    assert.equal(overlay.devToolsOpen, undefined);
+    assert.equal(overlay.reloaded, undefined);
+    assert.equal(overlay.reloadedIgnoringCache, undefined);
+    assert.deepEqual(fx.processes[0].kills, []);
+  }
+});
+
+test('the Windows menu button and F10 open the same native popup', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  const [menu] = fx.applicationMenus;
+  assert.ok(menu);
+  const chrome = window.webContents;
+  const local = chrome.getURL();
+  assert.match(local, /\/windows-menu-bar\.html$/u);
+  const open = chrome.own['did-navigate-in-page'];
+  open({}, `${local}#open-application-menu`, false);
+  open({}, 'https://example.test/#open-application-menu', true);
+  open({}, `${local}?other=1#open-application-menu`, true);
+  assert.equal(fx.menuPopups.length, 0);
+  open({}, `${local}#open-application-menu`, true);
+  const shortcut = menu.getMenuItemById('show-application-menu');
+  assert.equal(shortcut.accelerator, 'F10');
+  shortcut.click();
+  assert.equal(fx.menuPopups.length, 2);
+  assert.ok(fx.menuPopups.every((popup) => popup.template === menu && popup.window === window && popup.y === OVERLAY_HEIGHT));
 });
 
 test('the macOS Dock and Window menu bring back a closed or minimized workspace without restarting its task', async (t) => {
@@ -1368,7 +1444,7 @@ test('activating the app from the macOS Dock restores the hidden finishing windo
 });
 
 for (const platform of ['darwin', 'win32']) {
-  test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
+  test(`on ${platform} the workbench respects the native overlay and title bar layout`, async (t) => {
     const fx = world(t, { electron: { platform } });
     assert.equal((await fx.shell.outcome).started, true);
     const [window] = fx.windows;
@@ -1389,11 +1465,12 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
     assert.deepEqual(content.options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
     assert.deepEqual(content.webContents.loads, [LAUNCH]);
-    assert.deepEqual(content.webContents.insertedCss, [chromeInjectionCss({ platform })]);
-    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
+    const offset = platform === 'win32' ? OVERLAY_HEIGHT : 0;
+    assert.deepEqual(content.webContents.insertedCss, platform === 'darwin' ? [chromeInjectionCss()] : undefined);
+    assert.deepEqual(content.bounds, { x: 0, y: offset, width: 1280, height: 800 - offset });
     window.size = [900, 600];
     window.own.resize();
-    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 900, height: 600 });
+    assert.deepEqual(content.bounds, { x: 0, y: offset, width: 900, height: 600 - offset });
     assert.equal(window.visible, true);
     assert.equal(content.webContents.focusCount, 2);
   });
@@ -1491,7 +1568,7 @@ test('the macOS application menu enables Version and Updates only when it can op
   pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
   await tick();
   assert.equal(updates.enabled, true);
-  assert.equal(updates.accelerator, 'Command+Alt+U');
+  assert.equal(updates.accelerator, 'CommandOrControl+Alt+U');
   assert.equal(fx.trays[0].menu.find(({ label }) => label === '版本与更新').accelerator, undefined);
   fx.windows[0].close();
   updates.click();
@@ -1616,8 +1693,7 @@ test('a theme change during keyboard opening preserves the pending notice focus 
     return options.query.dark === '0' && options.query.expanded === '1' ? opened.promise : loaded;
   };
   const focusCount = notice.focusCount;
-  const workspace = fx.windows[0].page.webContents;
-  workspace.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', alt: true, control: true, key: 'u' });
+  fx.applicationMenus[0].getMenuItemById('version-and-updates').click();
   fx.emitThemeUpdated(true);
   await tick();
   opened.resolve();
@@ -1954,7 +2030,7 @@ test('staged optional update adds tray action, stops runtime before spawning ins
   // Allow background update check + download microtasks to settle.
   await new Promise((resolve) => setTimeout(resolve, 20));
   const menu = fx.trays[0].menu;
-  const updateItem = menu.find((item) => item.label.includes('安装更新 0.3.0'));
+  const updateItem = menu.find((item) => item.label?.includes('安装更新 0.3.0'));
   assert.ok(updateItem, 'tray menu should include staged update action');
   updateItem.click();
   await tick();

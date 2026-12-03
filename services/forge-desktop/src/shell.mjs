@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { applicationMenuTemplate, WORKSPACE_MENU_COMMANDS } from './application-menu.mjs';
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
@@ -29,6 +30,7 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '小原办公';
+const WINDOWS_MENU_PAGE = fileURLToPath(new URL('./windows-menu-bar.html', import.meta.url));
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
@@ -207,9 +209,9 @@ export function startShell(electron, options) {
     void quit();
   });
 
-  /** Validate that an in-page navigation URL belongs to the shell's own local status page. */
-  function parseStatusPageUrl(rawUrl) {
-    if (typeof options.statusPage !== 'string' || options.statusPage === '') return null;
+  /** Validate that an in-page navigation URL belongs to the given shell-owned file. */
+  function parseShellPageUrl(rawUrl, pagePath) {
+    if (typeof pagePath !== 'string' || pagePath === '') return null;
     let parsed;
     try {
       parsed = new URL(rawUrl);
@@ -218,7 +220,7 @@ export function startShell(electron, options) {
     }
     if (parsed.protocol !== 'file:') return null;
     try {
-      const expectedPath = resolve(options.statusPage);
+      const expectedPath = resolve(pagePath);
       const expectedUrl = pathToFileURL(expectedPath);
       if (parsed.host !== expectedUrl.host) return null;
       const sameUrl = parsed.origin === expectedUrl.origin && parsed.pathname === expectedUrl.pathname;
@@ -314,8 +316,7 @@ export function startShell(electron, options) {
   function showStatus(query, diagnosisTarget = null) {
     if (context.quitting) return;
     context.workspaceLoaded = false;
-    const updates = context.applicationMenu?.getMenuItemById('version-and-updates');
-    if (updates) updates.enabled = false;
+    updateApplicationMenu();
     context.updateNotice?.hide();
     context.statusAction = query?.action ?? null;
     context.diagnosisTarget = diagnosisTarget;
@@ -985,7 +986,7 @@ export function startShell(electron, options) {
   }
 
   async function boot() {
-    if (platform === 'darwin') installMacApplicationMenu();
+    installApplicationMenu();
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
@@ -1080,8 +1081,8 @@ export function startShell(electron, options) {
     context.content = content;
     window.contentView.addChildView(content);
     layoutContent();
-    if (chrome.frameless) {
-      const css = chromeInjectionCss({ platform });
+    if (platform === 'darwin') {
+      const css = chromeInjectionCss();
       content.webContents.on('did-finish-load', () => {
         void Promise.resolve(content.webContents.insertCSS?.(css)).catch(() => {});
       });
@@ -1102,7 +1103,7 @@ export function startShell(electron, options) {
     // Zero-preload local status-page self-heal signals: only accepted while on the shell's own local status file.
     content.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame || !context.onStatusPage || context.quitting) return;
-      const parsed = parseStatusPageUrl(url);
+      const parsed = parseShellPageUrl(url, options.statusPage);
       if (parsed === null) return;
       const currentUpdatePage = parsed.searchParams.get('updateRevision') === String(context.updateRequiredRevision);
       if (parsed.hash === '#heluo-retry') {
@@ -1131,17 +1132,21 @@ export function startShell(electron, options) {
         }
       }
     });
-    if (platform !== 'darwin') {
-      content.webContents.on('before-input-event', (event, input) => {
-        if (input.type !== 'keyDown' || input.isAutoRepeat || !input.alt || !input.control
-          || (input.code !== 'KeyU' && input.key?.toLowerCase() !== 'u')) return;
-        if (revealUpdateNotice()) event.preventDefault();
-      });
-    }
     const stay = (event) => event.preventDefault();
     window.webContents.on('will-navigate', stay);
     window.webContents.on('will-redirect', stay);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    if (platform === 'win32') {
+      // A frameless Electron window registers accelerators but has no visible application menu bar.
+      window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+        if (!isMainFrame) return;
+        const parsed = parseShellPageUrl(url, WINDOWS_MENU_PAGE);
+        if (parsed?.hash === '#open-application-menu' && parsed.search === '') openWindowsMenu();
+      });
+      void window.loadFile(WINDOWS_MENU_PAGE).catch(() => {
+        record(failureRecord({ at: now(), code: 'WINDOW_MENU_LOAD_FAILED' }));
+      });
+    }
     // Only the local web profile loads in the content. A link or a script that navigates
     // elsewhere, or asks for a new window, hands an http(s) address to the
     // system browser; everything else is stopped before a loader sees it. The
@@ -1176,7 +1181,7 @@ export function startShell(electron, options) {
     electron.session.defaultSession.setPermissionCheckHandler(() => permissionAllowed());
     window.on('close', (event) => {
       const action = closeAction({ platform, trayAttached: context.tray !== null });
-      if (context.firstRunInstall === null && (context.quitting || action === 'quit')) return;
+      if (context.firstRunInstall === null && context.quitting) return;
       event.preventDefault();
       // With no tray, the first close requests quit without destroying the finishing window.
       if (action === 'quit' && !context.quitting) void quit();
@@ -1203,81 +1208,57 @@ export function startShell(electron, options) {
     return window;
   }
 
-  function installMacApplicationMenu() {
-    const divider = { type: 'separator' };
-    context.applicationMenu = electron.Menu.buildFromTemplate([
-      { label: TITLE, role: 'appMenu', submenu: [
-        { label: `关于${TITLE}`, role: 'about' },
-        { id: 'version-and-updates', label: '版本与更新', accelerator: 'Command+Alt+U', enabled: false, click: revealUpdateNotice },
-        divider,
-        { label: '服务', role: 'services' },
-        divider,
-        { label: `隐藏${TITLE}`, role: 'hide' },
-        { label: '隐藏其他', role: 'hideOthers' },
-        { label: '显示全部', role: 'unhide' },
-        divider,
-        { label: `退出${TITLE}`, role: 'quit' },
-      ] },
-      { label: '文件', role: 'fileMenu', submenu: [{ label: '关闭窗口', role: 'close' }] },
-      { label: '编辑', role: 'editMenu', submenu: [
-        { label: '撤销', role: 'undo' },
-        { label: '重做', role: 'redo' },
-        divider,
-        { label: '剪切', role: 'cut' },
-        { label: '拷贝', role: 'copy' },
-        { label: '粘贴', role: 'paste' },
-        { label: '粘贴并匹配样式', role: 'pasteAndMatchStyle' },
-        { label: '删除', role: 'delete' },
-        { label: '全选', role: 'selectAll' },
-        divider,
-        { label: '替换', submenu: [
-          { label: '显示替换', role: 'showSubstitutions' },
-          divider,
-          { label: '智能引号', role: 'toggleSmartQuotes' },
-          { label: '智能破折号', role: 'toggleSmartDashes' },
-          { label: '文本替换', role: 'toggleTextReplacement' },
-        ] },
-        { label: '朗读', submenu: [
-          { label: '开始朗读', role: 'startSpeaking' },
-          { label: '停止朗读', role: 'stopSpeaking' },
-        ] },
-      ] },
-      { label: '显示', role: 'viewMenu', submenu: [
-        { label: '实际大小', role: 'resetZoom' },
-        { label: '放大', role: 'zoomIn' },
-        { label: '缩小', role: 'zoomOut' },
-        divider,
-        { id: 'full-screen', label: '进入全屏幕', role: 'togglefullscreen' },
-      ] },
-      { label: '窗口', role: 'windowMenu', submenu: [
-        { label: '最小化', role: 'minimize' },
-        { label: '缩放', role: 'zoom' },
-        divider,
-        { label: '全部置于顶层', role: 'front' },
-        { id: 'show-main-window', label: '显示主窗口', click: reveal },
-      ] },
-      { label: '帮助', role: 'help', submenu: [{
-        label: '键盘快捷键',
-        click: () => {
-          void electron.dialog.showMessageBox({
-            type: 'info',
-            title: TITLE,
-            buttons: ['好'],
-            message: '键盘快捷键',
-            detail: '⌘W  关闭窗口\n⌘M  最小化\n⌃⌘F  进入或退出全屏幕\n⌥⌘U  版本与更新（有更新信息时）\n\n更多快捷键可在工作台设置中查看。',
-          }).catch(() => {});
-        },
-      }] },
-    ]);
+  function installApplicationMenu() {
+    context.applicationMenu = electron.Menu.buildFromTemplate(applicationMenuTemplate({
+      platform,
+      title: TITLE,
+      showUpdates: revealUpdateNotice,
+      showWindow: reveal,
+      openWindowsMenu,
+      showShortcuts: showKeyboardShortcuts,
+      runWorkspaceCommand: (method) => workspaceToolTarget()?.[method](),
+    }));
     electron.Menu.setApplicationMenu(context.applicationMenu);
+  }
+
+  function openWindowsMenu() {
+    const { window, applicationMenu } = context;
+    if (window === null || window.isDestroyed() || context.quitting) return;
+    applicationMenu.popup({ window, x: 8, y: window.isFullScreen() ? 0 : context.chrome.barHeight });
+  }
+
+  function showKeyboardShortcuts() {
+    const keys = platform === 'darwin'
+      ? ['⌘W  关闭窗口', '⌘M  最小化', '⌃⌘F  全屏幕', '⌥⌘U  版本与更新', '⌥⌘I  开发者工具']
+      : ['Ctrl+W  关闭窗口', 'F11  全屏幕', 'Ctrl+Alt+U  版本与更新', 'Ctrl+Shift+I  开发者工具'];
+    if (platform === 'win32') keys.unshift('F10  打开应用菜单');
+    void electron.dialog.showMessageBox({
+      type: 'info',
+      title: TITLE,
+      buttons: ['好'],
+      message: '键盘快捷键',
+      detail: keys.join('\n') + '\n\n更多快捷键可在工作台设置中查看。',
+    }).catch(() => {});
+  }
+
+  function workspaceToolTarget() {
+    if (!context.workspaceLoaded || context.quitting || context.updateForce || context.window?.isDestroyed()) return null;
+    return context.content?.webContents ?? null;
+  }
+
+  function updateApplicationMenu(hasNotice = false) {
+    const menu = context.applicationMenu;
+    if (menu === null) return;
+    menu.getMenuItemById('version-and-updates').enabled = hasNotice;
+    const toolsEnabled = workspaceToolTarget() !== null;
+    for (const { id } of WORKSPACE_MENU_COMMANDS) menu.getMenuItemById(id).enabled = toolsEnabled;
   }
 
   /** Keep the application menu and tray in sync with update and recovery availability. */
   function refreshMenus() {
     const model = updateModel();
     const hasNotice = canShowUpdateNotice() && model !== null;
-    const updates = context.applicationMenu?.getMenuItemById('version-and-updates');
-    if (updates) updates.enabled = hasNotice;
+    updateApplicationMenu(hasNotice);
 
     const action = model?.primary;
     const label = {
@@ -1285,11 +1266,7 @@ export function startShell(electron, options) {
       'retry-download': '重试下载更新', 'locate-package': '查看安装包',
     }[action] ?? PACKAGE_ACTIONS[packageAction()]?.[1];
     const trayUpdate = hasNotice
-      ? {
-        label: '版本与更新',
-        ...(platform === 'darwin' ? {} : { accelerator: 'CommandOrControl+Alt+U' }),
-        click: revealUpdateNotice,
-      }
+      ? { label: '版本与更新', click: revealUpdateNotice }
       : (action && action !== 'none' && label && (action !== 'retry-download' || canRetryUpdate()) ? {
         label: action === 'install' ? `${label} ${model.version}`.trim() : label,
         click: () => {
@@ -1306,9 +1283,9 @@ export function startShell(electron, options) {
     const divider = { type: 'separator' };
     const template = [
       { label: '显示窗口', click: reveal },
-      ...(platform === 'darwin' && actions.length > 0 ? [divider] : []),
+      ...(actions.length > 0 ? [divider] : []),
       ...actions,
-      ...(platform === 'darwin' ? [divider] : []),
+      divider,
       { label: '退出', click: () => void quit() },
     ];
     const menu = electron.Menu.buildFromTemplate(template);
@@ -1331,17 +1308,16 @@ export function startShell(electron, options) {
 
   function reveal() {
     if ((context.quitting && context.firstRunInstall === null) || context.window === null || context.window.isDestroyed()) return;
-    if (platform === 'darwin' && context.window.isMinimized()) context.window.restore();
+    if (context.window.isMinimized()) context.window.restore();
     present();
     context.window.focus();
   }
 
   function revealUpdateNotice() {
-    if (!canShowUpdateNotice() || updateModel() === null) return false;
+    if (!canShowUpdateNotice() || updateModel() === null) return;
     reveal();
     context.updateExpanded = true;
     refreshUpdateNotice({ focus: true });
-    return true;
   }
 
   async function quit({ fromUpdate = false } = {}) {
