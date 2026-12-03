@@ -14,6 +14,7 @@ export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
+const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 
@@ -96,6 +97,10 @@ export function inspectEmployeePackage(directory) {
   if (enterprise === undefined || typeof enterprise.file !== 'string' || !SHA256.test(enterprise.sha256 ?? '')) {
     return { ok: false, problems: [`${MANIFEST_FILE} names no enterprise plugin`] };
   }
+  const engineering = Array.isArray(manifest.packages) ? manifest.packages.find((pkg) => pkg?.role === 'engineering') : undefined;
+  if (engineering !== undefined && (typeof engineering.file !== 'string' || !SHA256.test(engineering.sha256 ?? ''))) {
+    return { ok: false, problems: [`${MANIFEST_FILE} names an invalid engineering plugin`] };
+  }
 
   const listed = new Map();
   for (const line of readFileSync(join(root, SUMS_FILE), 'utf8').split('\n')) {
@@ -113,7 +118,17 @@ export function inspectEmployeePackage(directory) {
     listed.set(match[2], match[1]);
   }
   // The digest list cannot list itself; everything else the shell relies on must be in it.
-  for (const relative of [...required, enterprise.file]) {
+  const requiredCovered = [...required, enterprise.file];
+  if (engineering !== undefined) {
+    requiredCovered.push(ENGINEERING_MANIFEST, engineering.file);
+    if (!regularFileWithin(root, ENGINEERING_MANIFEST)) {
+      problems.push(`${ENGINEERING_MANIFEST} is missing or not a regular file of the package`);
+    }
+    if (listed.has(engineering.file) && listed.get(engineering.file) !== engineering.sha256) {
+      problems.push(`${engineering.file} does not match its manifest digest`);
+    }
+  }
+  for (const relative of requiredCovered) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
   for (const [relative, digest] of listed) {
@@ -132,6 +147,7 @@ export function inspectEmployeePackage(directory) {
     manifestDigest: digestOf(readFileSync(join(root, MANIFEST_FILE))),
     installerPath: join(root, INSTALLER_PATH),
     pluginDirectory: join(root, 'enterprise-plugin'),
+    engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
   };
 }
 
@@ -449,6 +465,9 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const flags = ['--pnpm-from-host'];
   if (capabilities.has('reinstall-on-store-mismatch')) flags.push('--reinstall-on-store-mismatch');
   if (capabilities.has('pnpm-store') && typeof pnpmStore === 'string' && pnpmStore !== '') flags.push('--pnpm-store', pnpmStore);
+  if (capabilities.has('engineering') && typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '') {
+    flags.push('--engineering', assets.engineeringDirectory);
+  }
   const outcome = await installer.runInit({
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,

@@ -277,6 +277,9 @@ if ! command -v node >/dev/null 2>&1; then
   exit 3
 fi
 HASH=$(/usr/bin/shasum -a 256 "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
+if [ -d "$ROOT/engineering-plugin" ]; then
+  set -- --engineering "$ROOT/engineering-plugin" "$@"
+fi
 exec /usr/bin/env node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
 `,
   'install-linux.sh': `#!/bin/sh
@@ -293,6 +296,9 @@ if command -v sha256sum >/dev/null 2>&1; then
   HASH=$(sha256sum "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
 else
   HASH=$(shasum -a 256 "$ROOT/enterprise-plugin"/*.tgz | cut -d' ' -f1)
+fi
+if [ -d "$ROOT/engineering-plugin" ]; then
+  set -- --engineering "$ROOT/engineering-plugin" "$@"
 fi
 exec node "$HERE/${INSTALLER_SCRIPT}" --release "$ROOT/enterprise-plugin" --profile "\${HELUO_PROFILE:-auto}" --install-host --sha256 "$HASH" "$@"
 `,
@@ -321,7 +327,9 @@ if errorlevel 1 (
   echo [heluo] dsh was not found on PATH; it will be installed with npm now.
 )
 echo [heluo] Preparing the official DSH and installing the plugin ...
-node "%HERE%init-enterprise-plugin.mjs" --release "%ROOT%\\enterprise-plugin" --profile "%HELUO_PROFILE%" --install-host > "%LOG%" 2>&1
+set "ENG_ARG="
+if exist "%ROOT%\\engineering-plugin" set "ENG_ARG=--engineering "%ROOT%\\engineering-plugin""
+node "%HERE%init-enterprise-plugin.mjs" --release "%ROOT%\\enterprise-plugin" %ENG_ARG% --profile "%HELUO_PROFILE%" --install-host > "%LOG%" 2>&1
 set "CODE=%ERRORLEVEL%"
 type "%LOG%"
 echo.

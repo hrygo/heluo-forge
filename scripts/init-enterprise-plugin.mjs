@@ -37,6 +37,12 @@ import { fileURLToPath } from 'node:url';
 /** 本插件在 profile 中的包名；与私版清单、补丁层同源。 */
 export const ENTRY_PACKAGE = '@heluo/forge-enterprise';
 
+/** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
+export const ENGINEERING_PACKAGE = '@heluo/forge-engineering';
+
+/** 研发扩展包目录内的清单文件名；与 `scripts/lib/bundle-manifest.mjs` 同源。 */
+export const BUNDLE_MANIFEST_FILE = 'bundle-manifest.json';
+
 /** 受支持的目标 profile；`auto` 表示按已有 profile 选择，缺失时创建 web。 */
 export const PROFILE_NAMES = Object.freeze(['desktop', 'web']);
 export const PROFILE_CHOICES = Object.freeze(['desktop', 'web', 'auto']);
@@ -107,14 +113,16 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
-  '        [--sha256 <hex>] [--dsh <path>] [--install-host] [--host-version <ver>]',
+  '        [--engineering <目录>] [--sha256 <hex>] [--dsh <path>] [--install-host] [--host-version <ver>]',
   '        [--dry-run] [--json]',
   '',
   '  --release <目录>   私版交付目录（须含 private-release.json 与同名 tgz）',
+  '  --engineering <目录>',
+  '                     可选，研发扩展目录（须含 bundle-manifest.json 与同名 tgz）',
   '  --profile <名>     web、auto（已有 web 优先，都没有则创建 web），或自定义名（如 uat，',
   '                     缺失时从 shipped web 模板创建）；desktop 由 Desktop 应用独占，',
   '                     脚本会先探测宿主是否支持命令行核验，不支持就拒绝',
@@ -225,6 +233,7 @@ export function resolveDshLaunch(path, platform = process.platform) {
 export function parseArgs(argv) {
   const options = {
     release: undefined,
+    engineering: undefined,
     profile: undefined,
     sha256: undefined,
     dsh: undefined,
@@ -239,6 +248,7 @@ export function parseArgs(argv) {
   };
   const valued = new Map([
     ['--release', 'release'],
+    ['--engineering', 'engineering'],
     ['--profile', 'profile'],
     ['--sha256', 'sha256'],
     ['--dsh', 'dsh'],
@@ -584,6 +594,63 @@ export function readPrivateRelease(directory) {
     throw new InitError('SIDECAR_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与 sidecar 记录不一致`, '重新取得未损坏的制品；sidecar 自证不符时不得继续。');
   }
   return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes, secret };
+}
+
+/**
+ * 读取研发扩展目录（`bundle-manifest.json` + `.tgz`）并校验制品完整性。
+ * 研发扩展不携带 IAM 配置或密钥，只校验清单格式、包名、版本、大小与 SHA-256。
+ */
+export function readEngineeringBundle(directory) {
+  const dir = resolve(directory);
+  let stats;
+  try {
+    stats = statSync(dir);
+  } catch {
+    throw new InitError('ENGINEERING_MISSING', `init: 研发扩展目录不存在（${directory}）`, '确认 --engineering 指向员工包内的 engineering-plugin 目录。');
+  }
+  if (!stats.isDirectory()) {
+    throw new InitError('ENGINEERING_MISSING', `init: --engineering 不是目录（${directory}）`, '指向员工包内的 engineering-plugin 目录。');
+  }
+  const metadataPath = join(dir, BUNDLE_MANIFEST_FILE);
+  if (!existsSync(metadataPath)) {
+    throw new InitError('ENGINEERING_MANIFEST_MISSING', `init: 研发扩展目录缺少 ${BUNDLE_MANIFEST_FILE}`, '重新取得完整员工交付包；不要只拷 tgz。');
+  }
+  let metadata;
+  try {
+    metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
+  } catch {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', `init: ${BUNDLE_MANIFEST_FILE} 不是合法 JSON`, '重新取得完整员工交付包。');
+  }
+  if (metadata?.entry?.name !== ENGINEERING_PACKAGE) {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', `init: 研发扩展清单包名不是 ${ENGINEERING_PACKAGE}`, '确认 --engineering 指向研发扩展目录。');
+  }
+  const version = metadata?.entry?.version;
+  if (typeof version !== 'string' || version.trim() === '') {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', 'init: 研发扩展清单缺少版本号', '重新取得完整员工交付包。');
+  }
+  const tarball = metadata?.tarball;
+  if (typeof tarball?.name !== 'string' || tarball.name === '' || tarball.name !== tarball.name.split(/[\\/]/u).pop()) {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', 'init: 研发扩展清单的 tarball.name 不是简单文件名', '拒绝可能越界的路径；重新取得完整员工交付包。');
+  }
+  if (!SHA256.test(String(tarball?.sha256 ?? ''))) {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', 'init: 研发扩展清单的 tarball.sha256 不是 64 位十六进制摘要', '重新取得完整员工交付包。');
+  }
+  if (typeof tarball?.bytes !== 'number' || !Number.isSafeInteger(tarball.bytes)) {
+    throw new InitError('ENGINEERING_MANIFEST_INVALID', 'init: 研发扩展清单的 tarball.bytes 不是整数', '重新取得完整员工交付包。');
+  }
+  const tarballPath = join(dir, tarball.name);
+  if (!existsSync(tarballPath)) {
+    throw new InitError('ENGINEERING_TARBALL_MISSING', `init: 研发扩展目录缺少 ${tarball.name}`, '重新取得完整员工交付包；不要移动或改名 tgz。');
+  }
+  const bytes = statSync(tarballPath).size;
+  if (bytes !== tarball.bytes) {
+    throw new InitError('ENGINEERING_TARBALL_MISMATCH', `init: ${tarball.name} 大小与清单记录不一致`, '重新取得未损坏的制品；不要拼接或截断 tgz。');
+  }
+  const digest = sha256File(tarballPath);
+  if (digest !== tarball.sha256) {
+    throw new InitError('ENGINEERING_DIGEST_MISMATCH', `init: ${tarball.name} 摘要与清单记录不一致`, '重新取得未损坏的制品；清单自证不符时不得继续。');
+  }
+  return { dir, metadataPath, metadata, version, tarballName: tarball.name, tarballPath, sha256: digest, bytes };
 }
 
 /**
@@ -1031,8 +1098,8 @@ export function inspectProfile({ profile, env = {}, home = homedir() }) {
   return { name: profile, dir, manifestPath, manifest, dshHome };
 }
 
-function installedVersionOf(profile) {
-  const path = join(profile.dir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json');
+function installedVersionOf(profile, packageName = ENTRY_PACKAGE) {
+  const path = join(profile.dir, 'node_modules', ...packageName.split('/'), 'package.json');
   if (!existsSync(path)) return null;
   try {
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
@@ -1042,30 +1109,31 @@ function installedVersionOf(profile) {
   }
 }
 
-function profileAligned(profile) {
+function profileAligned(profile, packageName = ENTRY_PACKAGE) {
   let manifest;
   try {
     manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
   } catch {
     return { dependencies: false, bundles: false };
   }
-  const dependencies = manifest?.dependencies?.[ENTRY_PACKAGE] !== undefined;
-  const bundles = Array.isArray(manifest?.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.includes(ENTRY_PACKAGE);
+  const dependencies = manifest?.dependencies?.[packageName] !== undefined;
+  const bundles = Array.isArray(manifest?.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.includes(packageName);
   return { dependencies, bundles };
 }
 
-function verificationPoints(profile) {
+function verificationPoints(profile, packages = [ENTRY_PACKAGE]) {
   return [
     `核验点：L1 安装命令退出码为 0`,
-    `核验点：L2 dsh --profile ${profile.name} --dump-config 含 ${ENTRY_PACKAGE}，且 profile dependencies 与 dsh.profile.bundles 对齐`,
+    `核验点：L2 dsh --profile ${profile.name} --dump-config 含 ${packages.join('、')}，且 profile dependencies 与 dsh.profile.bundles 对齐`,
     '核验点：L3 运行期挂载不在脚本内断言——启动宿主后在「设置 → 插件」确认，脚本只报 mounted=unknown',
   ];
 }
 
 /** 安装时刻留存的制品证据文件名；只放在 profile 目录下，不进 profile 清单。 */
 export const INSTALL_RECORD_FILE = '.heluo-enterprise-install.json';
+export const ENGINEERING_INSTALL_RECORD_FILE = '.heluo-engineering-install.json';
 
-const installedPackageDir = (profile) => join(profile.dir, 'node_modules', ...ENTRY_PACKAGE.split('/'));
+const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profile.dir, 'node_modules', ...packageName.split('/'));
 
 /**
  * 已安装包目录的内容摘要：按相对路径排序后逐文件喂入「路径 + 字节」。
@@ -1094,11 +1162,11 @@ function installedTreeSha256(dir) {
   return hash.digest('hex');
 }
 
-const installRecordPath = (profile) => join(profile.dir, INSTALL_RECORD_FILE);
+const installRecordPath = (profile, recordFile = INSTALL_RECORD_FILE) => join(profile.dir, recordFile);
 
 /** 读取安装时刻证据；缺失、损坏或不是本插件的记录一律当作"没有证据"。 */
-function readInstallRecord(profile) {
-  const path = installRecordPath(profile);
+function readInstallRecord(profile, packageName = ENTRY_PACKAGE, recordFile = INSTALL_RECORD_FILE) {
+  const path = installRecordPath(profile, recordFile);
   if (!existsSync(path)) return null;
   let record;
   try {
@@ -1107,7 +1175,7 @@ function readInstallRecord(profile) {
     return null;
   }
   if (record === null || typeof record !== 'object') return null;
-  if (record.package !== ENTRY_PACKAGE) return null;
+  if (record.package !== packageName) return null;
   if (typeof record.version !== 'string') return null;
   if (typeof record.tarballSha256 !== 'string' || typeof record.installedTreeSha256 !== 'string') return null;
   return record;
@@ -1117,8 +1185,8 @@ function readInstallRecord(profile) {
  * 安装成功后写证据：记下"这次装进去的是哪份 tgz、装完的目录内容是什么"。
  * 下次同版本重跑据此判断已安装的是不是同一制品；写不了就返回 null（下次只能报无法确认）。
  */
-function writeInstallRecord(profile, release) {
-  const dir = installedPackageDir(profile);
+function writeInstallRecord(profile, release, packageName = ENTRY_PACKAGE, recordFile = INSTALL_RECORD_FILE) {
+  const dir = installedPackageDir(profile, packageName);
   if (!existsSync(dir)) return null;
   let tree;
   try {
@@ -1128,7 +1196,7 @@ function writeInstallRecord(profile, release) {
   }
   const record = {
     schema: 1,
-    package: ENTRY_PACKAGE,
+    package: packageName,
     version: release.version,
     tarballName: release.tarballName,
     tarballSha256: release.sha256,
@@ -1136,7 +1204,7 @@ function writeInstallRecord(profile, release) {
     installedAt: new Date().toISOString(),
   };
   try {
-    writeFileSync(installRecordPath(profile), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(installRecordPath(profile, recordFile), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   } catch {
     return null;
   }
@@ -1157,16 +1225,16 @@ function writeInstallRecord(profile, release) {
  *
  * @returns {{identity: 'confirmed'|'conflict'|'unconfirmed', detail: string}}
  */
-function artifactIdentityOf(profile, release) {
-  const dir = installedPackageDir(profile);
+function artifactIdentityOf(profile, release, packageName = ENTRY_PACKAGE, recordFile = INSTALL_RECORD_FILE) {
+  const dir = installedPackageDir(profile, packageName);
   if (!existsSync(dir)) {
-    return { identity: 'unconfirmed', detail: `profile 的 node_modules 里没有已安装的企业插件目录（${dir}），无法核对已安装内容` };
+    return { identity: 'unconfirmed', detail: `profile 的 node_modules 里没有已安装的插件目录（${dir}），无法核对已安装内容` };
   }
-  const record = readInstallRecord(profile);
+  const record = readInstallRecord(profile, packageName, recordFile);
   if (record === null) {
     return {
       identity: 'unconfirmed',
-      detail: `profile 里没有安装时刻的制品证据（profiles/${profile.name}/${INSTALL_RECORD_FILE} 缺失或不可读；可能由宿主 CLI 或旧版脚本安装），无法证明已安装内容与本次交付一致`,
+      detail: `profile 里没有安装时刻的制品证据（profiles/${profile.name}/${recordFile} 缺失或不可读；可能由宿主 CLI 或旧版脚本安装），无法证明已安装内容与本次交付一致`,
     };
   }
   if (record.version !== release.version) {
@@ -1370,7 +1438,7 @@ async function assertDesktopVerifiable({ exec, launch, profile, lines }) {
   lines.push('profile：宿主支持 desktop 的 --dump-config，继续安装（挂载仍需在应用内确认）');
 }
 
-async function verifyInstall({ exec, launch, profile, lines }) {
+async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE] }) {
   const result = await runStep(exec, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED');
   if (result.code !== 0) {
     throw new InitError(
@@ -1379,22 +1447,24 @@ async function verifyInstall({ exec, launch, profile, lines }) {
       `手工运行 dsh --profile ${profile.name} --dump-config 查看原因；必要时 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE} 后重装。`,
     );
   }
-  if (!result.stdout.includes(ENTRY_PACKAGE)) {
-    throw new InitError(
-      'VERIFY_FAILED',
-      `init: 安装后核验失败：--dump-config 输出不含 ${ENTRY_PACKAGE}`,
-      '确认安装命令写入的是目标 profile；必要时移除后重装，不要直接编辑 profile 文件。',
-    );
+  for (const packageName of packages) {
+    if (!result.stdout.includes(packageName)) {
+      throw new InitError(
+        'VERIFY_FAILED',
+        `init: 安装后核验失败：--dump-config 输出不含 ${packageName}`,
+        '确认安装命令写入的是目标 profile；必要时移除后重装，不要直接编辑 profile 文件。',
+      );
+    }
+    const aligned = profileAligned(profile, packageName);
+    if (!aligned.dependencies || !aligned.bundles) {
+      throw new InitError(
+        'VERIFY_FAILED',
+        `init: 安装后核验失败：profile 记录未对齐（${packageName}: dependencies=${aligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${aligned.bundles ? '有' : '无'}）`,
+        '不要在脚本外手工改 profile；先 remove 再重装，或检查 profile 是否被其它进程改写。',
+      );
+    }
   }
-  const aligned = profileAligned(profile);
-  if (!aligned.dependencies || !aligned.bundles) {
-    throw new InitError(
-      'VERIFY_FAILED',
-      `init: 安装后核验失败：profile 记录未对齐（dependencies=${aligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${aligned.bundles ? '有' : '无'}）`,
-      '不要在脚本外手工改 profile；先 remove 再重装，或检查 profile 是否被其它进程改写。',
-    );
-  }
-  lines.push(`核验：L1 退出码 0；L2 --dump-config 含 ${ENTRY_PACKAGE}，dependencies 与 dsh.profile.bundles 已对齐`);
+  lines.push(`核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`);
   return { verified: { exitCode: 0, dumpConfig: true, profileAligned: true } };
 }
 
@@ -1550,6 +1620,33 @@ export function resetProfileNodeModules(profileDir) {
   return 'removed';
 }
 
+function planPackageInstall(profile, { packageName, recordFile, bundle }) {
+  const installed = installedVersionOf(profile, packageName);
+  const declared = profile.manifest?.dependencies?.[packageName] !== undefined;
+  const command = ['plugin', '--profile', profile.name, 'add', bundle.tarballPath];
+  const removeCommand = ['plugin', '--profile', profile.name, 'remove', packageName];
+  if (declared && installed === null) {
+    throw new InitError(
+      'VERSION_UNKNOWN',
+      `init: profile「${profile.name}」记录了 ${packageName}，但读不出已安装版本`,
+      `先运行 dsh plugin --profile ${profile.name} remove ${packageName} 再重跑；脚本不解析 file: spec 猜版本，也不在安装状态不明时自动卸载。`,
+    );
+  }
+  if (installed !== null && installed === bundle.version) {
+    const identity = artifactIdentityOf(profile, bundle, packageName, recordFile);
+    if (identity.identity === 'conflict') {
+      throw new InitError(
+        'ARTIFACT_CONFLICT',
+        `init: 已安装 ${installed}，但 ${identity.detail}`,
+        `同名同版本不保证同一制品（不同配置或不同构建的包会冲突）。确认后用 dsh plugin --profile ${profile.name} remove ${packageName} 移除，再装本次交付；或改用与已安装制品一致的交付包。`,
+      );
+    }
+    return { packageName, recordFile, bundle, installed, replacing: null, identity, needsWrite: false, command, removeCommand };
+  }
+  const replacing = installed !== null && installed !== bundle.version ? installed : null;
+  return { packageName, recordFile, bundle, installed, replacing, identity: null, needsWrite: true, command, removeCommand };
+}
+
 /**
  * 执行一次初始化。
  *
@@ -1578,6 +1675,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
     }
     const release = readPrivateRelease(options.release);
+    const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
       throw new InitError(
@@ -1669,9 +1767,20 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         ? `摘要：${release.sha256}（来源：--sha256 由调用方提供；本脚本无法判断它是否来自独立渠道，交付包内启动器传入的是同一 tgz 的自算值，属自证，只能证明未损坏）`
         : `摘要：${release.sha256}（来源：private-release.json，自证；需要独立口径时请另行核对摘要）`,
     );
+    if (engineering !== null) {
+      lines.push(`研发扩展：${ENGINEERING_PACKAGE} ${engineering.version}`);
+      lines.push(`研发制品：${engineering.tarballName}`);
+      lines.push(`研发摘要：${engineering.sha256}（来源：bundle-manifest.json，自证）`);
+    }
 
-    const installed = installedVersionOf(profile);
-    const declared = profile.manifest?.dependencies?.[ENTRY_PACKAGE] !== undefined;
+    const enterprisePlan = planPackageInstall(profile, { packageName: ENTRY_PACKAGE, recordFile: INSTALL_RECORD_FILE, bundle: release });
+    const engineeringPlan = engineering === null
+      ? null
+      : planPackageInstall(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE, bundle: engineering });
+    const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
+    const verifiedPackages = activePlans.map((plan) => plan.packageName);
+    const replacing = enterprisePlan.replacing;
+
     if (plannedHostInstall) {
       lines.push(`dry-run：未找到 dsh，将执行 npm install -g ${HOST_PACKAGE}@${options.hostVersion}`);
     }
@@ -1681,38 +1790,45 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         : `--profile ${profile.name} --from-default-profile web --dump-config`;
       lines.push(`dry-run：profiles/${profile.name} 不存在，将执行 dsh ${createArgv} 创建模板`);
     }
-    if (declared && installed === null) {
-      throw new InitError(
-        'VERSION_UNKNOWN',
-        `init: profile「${profile.name}」记录了 ${ENTRY_PACKAGE}，但读不出已安装版本`,
-        `先运行 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE} 再重跑；脚本不解析 file: spec 猜版本，也不在安装状态不明时自动卸载。`,
-      );
+
+    for (const plan of activePlans) {
+      if (!plan.needsWrite) {
+        lines.push(`状态：${plan.packageName} 已安装同版本 ${plan.installed}，本次不写入`);
+        if (plan.identity.identity === 'confirmed') {
+          lines.push(`制品一致性：已确认——${plan.identity.detail}（摘要来自交付包，属自证）`);
+        } else {
+          lines.push(`制品一致性：无法确认——${plan.identity.detail}；仅版本相同不能证明是同一制品`);
+          warnings.push(
+            `warn: ${plan.packageName} 已安装版本与交付版本相同，但无法确认两者是同一制品；profile 里的配置可能仍来自旧包。需要确认时先 remove 再重装。`,
+          );
+        }
+      }
     }
-    if (installed !== null && installed === release.version) {
-      const identity = artifactIdentityOf(profile, release);
-      if (identity.identity === 'conflict') {
-        throw new InitError(
-          'ARTIFACT_CONFLICT',
-          `init: 已安装 ${installed}，但 ${identity.detail}`,
-          `同名同版本不保证同一制品（不同 issuer 的私版包会冲突）。确认后用 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE} 移除，再装本次交付；或改用与已安装制品一致的交付包。`,
-        );
-      }
-      lines.push(`状态：已安装同版本 ${installed}，本次不写入`);
-      if (identity.identity === 'confirmed') {
-        lines.push(`制品一致性：已确认——${identity.detail}（摘要来自交付包，属自证）`);
-      } else {
-        lines.push(`制品一致性：无法确认——${identity.detail}；仅版本相同不能证明是同一制品`);
-        warnings.push(
-          `warn: 已安装版本与交付版本相同，但无法确认两者是同一制品；profile 里的配置可能仍来自旧包（例如不同 issuer）。需要确认时先 remove 再重装。`,
-        );
-      }
+
+    const anyWrite = activePlans.some((plan) => plan.needsWrite);
+    const engineeringResultOf = (identity) => (engineeringPlan === null
+      ? {}
+      : {
+        engineering: {
+          entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
+          artifact: { name: engineering.tarballName, sha256: engineering.sha256, ...(identity === undefined ? {} : { identity }) },
+          status: engineeringPlan.needsWrite ? 'installed' : 'already-installed',
+        },
+      });
+
+    if (!anyWrite) {
       if (options.dryRun) {
         lines.push('dry-run：未执行安装，未写入 profile');
         if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
-        lines.push(...verificationPoints(profile));
-        return { code: 0, lines, warnings, result: { ...base, status: 'dry-run', command, verified: null } };
+        lines.push(...verificationPoints(profile, verifiedPackages));
+        return {
+          code: 0,
+          lines,
+          warnings,
+          result: { ...base, status: 'dry-run', command, verified: null, ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }) },
+        };
       }
-      const verification = await verifyInstall({ exec: resolveExec(exec), launch, profile, lines });
+      const verification = await verifyInstall({ exec: resolveExec(exec), launch, profile, lines, packages: verifiedPackages });
       const secret = await provisionClientSecret({ scriptExec, exec: resolveExec(exec), profile, release, lines, fetchImpl });
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));
@@ -1720,16 +1836,24 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         code: 0,
         lines,
         warnings,
-        result: { ...base, status: 'already-installed', command, verified: verification.verified, clientSecret: secret.status, artifact: { ...artifact, identity: identity.identity } },
+        result: {
+          ...base,
+          status: 'already-installed',
+          command,
+          verified: verification.verified,
+          clientSecret: secret.status,
+          artifact: { ...artifact, identity: enterprisePlan.identity.identity },
+          ...engineeringResultOf(engineeringPlan?.identity?.identity),
+        },
       };
     }
 
-    // 已装版本与交付版本不同：先卸载再安装（升级和回退走同一条路，正文记录当前交付版本）。
-    const replacing = installed !== null && installed !== release.version ? installed : null;
-    const removeCommand = ['plugin', '--profile', profile.name, 'remove', ENTRY_PACKAGE];
-    if (replacing !== null) {
-      lines.push(`状态：已安装 ${replacing}，与交付版本 ${release.version} 不同，先卸载再安装`);
-      lines.push(`卸载：dsh ${removeCommand.join(' ')}`);
+    for (const plan of activePlans) {
+      if (!plan.needsWrite) continue;
+      if (plan.replacing !== null) {
+        lines.push(`状态：${plan.packageName} 已安装 ${plan.replacing}，与交付版本 ${plan.bundle.version} 不同，先卸载再安装`);
+        lines.push(`卸载：dsh ${plan.removeCommand.join(' ')}`);
+      }
     }
     // store 预检（--pnpm-store）：这里只做只读比对并把结论带进回显；据此采取的动作写在
     // 演练的计划里，在真实执行里发生在首个包操作之前（见 dry-run 之后）。
@@ -1744,9 +1868,12 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         lines.push(`store 预检：profile「${profile.name}」的 node_modules 由另一个 pnpm store 装入（记录的 store：${preflight.recorded}；本次将用：${preflight.providedLabel}）`);
       }
     }
-    lines.push(`命令：dsh ${command.join(' ')}`);
+    for (const plan of activePlans) {
+      if (plan.needsWrite) lines.push(`命令：dsh ${plan.command.join(' ')}`);
+    }
     if (options.dryRun) {
-      lines.push(replacing === null ? 'dry-run：未执行安装，未写入 profile' : 'dry-run：未执行卸载与安装，未写入 profile');
+      const anyReplace = activePlans.some((plan) => plan.needsWrite && plan.replacing !== null);
+      lines.push(anyReplace ? 'dry-run：未执行卸载与安装，未写入 profile' : 'dry-run：未执行安装，未写入 profile');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
       if (options.reinstallOnStoreMismatch) lines.push(REINSTALL_LINE);
       if (preflight?.verdict === 'mismatch') {
@@ -1755,7 +1882,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           : 'dry-run：store 不一致且未获修复授权，将以 PROFILE_STORE_MISMATCH 停止且不改动 profile');
       }
       if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
-      lines.push(...verificationPoints(profile));
+      lines.push(...verificationPoints(profile, verifiedPackages));
       return {
         code: 0,
         lines,
@@ -1766,6 +1893,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           command,
           ...(replacing === null ? {} : { previousVersion: replacing }),
           verified: null,
+          ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }),
         },
       };
     }
@@ -1831,47 +1959,56 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
       return result;
     };
-    if (replacing !== null) {
-      const removal = await packageStep(removeCommand, 'UNINSTALL_FAILED');
-      if (removal.code !== 0) {
-        const reason = reasonTail(removal);
-        const code = pnpmErrorCode(removal);
+    const identities = new Map();
+    for (const plan of activePlans) {
+      if (!plan.needsWrite) {
+        identities.set(plan.packageName, plan.identity);
+        continue;
+      }
+      if (plan.replacing !== null) {
+        const removal = await packageStep(plan.removeCommand, 'UNINSTALL_FAILED');
+        if (removal.code !== 0) {
+          const reason = reasonTail(removal);
+          const code = pnpmErrorCode(removal);
+          throw new InitError(
+            'UNINSTALL_FAILED',
+            `init: dsh plugin remove 失败（退出码 ${removal.code}）${code === null ? '' : `：${code}`}${reason === '' ? '' : `：${reason}`}`,
+            `旧版本 ${plan.replacing} 仍在或状态未知，本次未执行安装。确认没有 DSH 进程占用 profile「${profile.name}」后重跑本脚本；需要人工处理时先执行 dsh plugin --profile ${profile.name} remove ${plan.packageName}。`,
+          );
+        }
+        lines.push(`卸载：dsh 退出码 0（${plan.packageName} 旧版本 ${plan.replacing} 已移除）`);
+      }
+      const install = await packageStep(plan.command, 'INSTALL_FAILED');
+      if (install.code !== 0) {
+        const reason = reasonTail(install);
+        const code = pnpmErrorCode(install);
         throw new InitError(
-          'UNINSTALL_FAILED',
-          `init: dsh plugin remove 失败（退出码 ${removal.code}）${code === null ? '' : `：${code}`}${reason === '' ? '' : `：${reason}`}`,
-          `旧版本 ${replacing} 仍在或状态未知，本次未执行安装。确认没有 DSH 进程占用 profile「${profile.name}」后重跑本脚本；需要人工处理时先执行 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE}。`,
+          'INSTALL_FAILED',
+          `init: dsh plugin add 失败（退出码 ${install.code}）${code === null ? '' : `：${code}`}${reason === '' ? '' : `：${reason}`}`,
+          plan.replacing === null
+            ? `检查上面的命令输出与 profile 占用情况后重跑；回滚用 dsh plugin --profile ${profile.name} remove ${plan.packageName}。`
+            : `旧版本 ${plan.replacing} 已卸载，本次安装未完成，profile 当前不含 ${plan.packageName}。排除原因后重跑本脚本会重新安装；需要回到旧版本时用旧交付包重跑本脚本。`,
         );
       }
-      lines.push(`卸载：dsh 退出码 0（旧版本 ${replacing} 已移除）`);
-    }
-    const install = await packageStep(command, 'INSTALL_FAILED');
-    if (install.code !== 0) {
-      const reason = reasonTail(install);
-      const code = pnpmErrorCode(install);
-      throw new InitError(
-        'INSTALL_FAILED',
-        `init: dsh plugin add 失败（退出码 ${install.code}）${code === null ? '' : `：${code}`}${reason === '' ? '' : `：${reason}`}`,
-        replacing === null
-          ? `检查上面的命令输出与 profile 占用情况后重跑；回滚用 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE}。`
-          : `旧版本 ${replacing} 已卸载，本次安装未完成，profile 当前不含 ${ENTRY_PACKAGE}。排除原因后重跑本脚本会重新安装；需要回到旧版本时用旧交付包重跑本脚本。`,
-      );
-    }
-    lines.push('安装：dsh 退出码 0');
-    const record = writeInstallRecord(profile, release);
-    // 证据没写成，「装进去的是不是这份交付」就没有可回查的依据，结论必须跟着降级：
-    // 否则告警说「没留证据」、JSON 却说 confirmed，调用方会把没核对过的安装当成已核对。
-    const identity = record === null
-      ? {
-        identity: 'unconfirmed',
-        detail: `安装已完成，但未能留存安装时刻的制品证据（读不到已安装目录或写入失败），无法核对装进去的是不是本次交付`,
+      lines.push(`安装：dsh 退出码 0（${plan.packageName}）`);
+      const record = writeInstallRecord(profile, plan.bundle, plan.packageName, plan.recordFile);
+      // 证据没写成，「装进去的是不是这份交付」就没有可回查的依据，结论必须跟着降级：
+      // 否则告警说「没留证据」、JSON 却说 confirmed，调用方会把没核对过的安装当成已核对。
+      const identity = record === null
+        ? {
+          identity: 'unconfirmed',
+          detail: `安装已完成，但未能留存安装时刻的制品证据（读不到已安装目录或写入失败），无法核对装进去的是不是本次交付`,
+        }
+        : { identity: 'confirmed', detail: `安装时刻记录与已安装内容一致（tgz 摘要 ${record.tarballSha256.slice(0, 12)}…）` };
+      if (record === null) {
+        warnings.push(`warn: ${plan.packageName} 安装后未能留存制品证据（读不到已安装目录或写入失败）；下次同版本重跑只能报「无法确认」。`);
+      } else {
+        lines.push(`制品证据：已记录 ${plan.packageName} 的 tgz 摘要与已安装目录摘要（profiles/${profile.name}/${plan.recordFile}，自证）`);
       }
-      : { identity: 'confirmed', detail: `安装时刻记录与已安装内容一致（tgz 摘要 ${record.tarballSha256.slice(0, 12)}…）` };
-    if (record === null) {
-      warnings.push('warn: 安装后未能留存制品证据（读不到已安装目录或写入失败）；下次同版本重跑只能报「无法确认」。');
-    } else {
-      lines.push(`制品证据：已记录本次安装的 tgz 摘要与已安装目录摘要（profiles/${profile.name}/${INSTALL_RECORD_FILE}，自证）`);
+      identities.set(plan.packageName, identity);
     }
-    const verification = await verifyInstall({ exec: cli, launch, profile, lines });
+    const identity = identities.get(ENTRY_PACKAGE);
+    const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));
@@ -1881,12 +2018,13 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       warnings,
       result: {
         ...base,
-        status: 'installed',
+        status: enterprisePlan.needsWrite ? 'installed' : 'already-installed',
         command,
         ...(replacing === null ? {} : { previousVersion: replacing }),
         verified: verification.verified,
         clientSecret: secret.status,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
+        ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
       },
     };
   } catch (error) {
