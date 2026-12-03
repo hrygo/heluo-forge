@@ -597,9 +597,11 @@ Electron 替身用预检返回字段的故障注入复现后台任务未处理�
 
 ### 0.1.28-test.2 草稿交接
 
-2026-12-03，Forge 功能分支 `f74dc255` 已纳入版本 `v0.1.29` 所指主线 `9857bfb3`。以隔离提交 `3e6e255f` 重打 `0.1.28-test.2`，继续使用该批锁定的 Coremail `v1.23.1` 开发渠道物料。macOS arm64 DMG 与 Windows x64 NSIS、便携 ZIP 各通过 47 项载荷摘要回读。macOS arm64 与 Debian 12 arm64 隔离实装通过不可达保持停用、合成账号授权后可达自动启动。Windows x64 实机继续按目标验收。
+2026-12-03，Forge 功能分支 `f74dc255` 已纳入版本 `v0.1.29` 所指主线 `9857bfb3`。以隔离提交 `3e6e255f` 重打 `0.1.28-test.2`，继续使用该批锁定的 Coremail `v1.23.1` 开发渠道物料。macOS arm64 DMG 与 Windows x64 NSIS、便携 ZIP 各通过 47 项载荷摘要回读。macOS arm64 与 Debian 12 arm64 隔离实装通过不可达保持停用、合成账号授权后可达自动启动。
 
 Linux ARM64 桌面 DEB 从该草稿同一批员工 ZIP 生成。Linux x64 容器执行主线暂存与安装器入口，`dpkg-deb` 回读目标架构为 `arm64`，解包得到字节一致的员工清单和 47 项通过摘要校验的随包文件。断网的 Debian 12 ARM64 容器通过 `dpkg -i` 实装并启动桌面，Forge 工作台鉴权监听返回 HTTP 401，Coremail `1.23.1` 写入准备回执，受管状态为 `prepared`。
+
+Windows 11 ARM64 来宾解包该草稿的便携 ZIP，使用系统 x64 仿真启动应用。来宾内计算的 ZIP SHA-256 与草稿附件一致。独立 DSH 和桌面数据目录首次启动后，Forge 工作台在回环地址返回 HTTP 401，Coremail `1.23.1` 写入 `coremail-managed-v2` 准备回执。按候选标识回读得到同一版本。来宾中已有活动安装缺少 v2 受管兼容材料，状态为 `update_required`，本轮完成启动、准备和只读状态核验。Windows 原生 x64、NSIS 安装、签名便携更新和组件启停继续按目标环境取证。
 
 私有工作流把 Linux ARM64 DEB 调度到 Ubuntu x64，匹配打包器内置的 x64 FPM。定向用例在旧路由失败，修正后通过。固定 Node `24.21.0` 和 pnpm `11.28.5` 的 `pnpm check` 用时约 67.9 秒，6863 项通过、4 项跳过。私有托管作业仍待实际交付环境取证。
 
