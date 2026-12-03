@@ -1013,6 +1013,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       const denial = refusal(request, attempt.version);
       if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
       retried = true;
+      // Capture the context the first POST was admitted under: a binding or
+      // account switch during the pause must fail, not re-target the call.
+      retryVersion = attempt.version;
+      retryBinding = attempt.expectedBinding;
       await redispatchPause(attempt, failure, mapped);
       return true;
     };

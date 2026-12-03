@@ -97,7 +97,7 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
           return;
         }
         const body = await response.text();
-        if (mode === 'interrupted-before-output' && attempts === 1) {
+        if ((mode === 'interrupted-before-output' || mode === 'interrupted-rotate-before-redispatch') && attempts === 1) {
           // The gateway accepted the call, then cut the stream before a single
           // content event arrived.
           yield { type: 'usage' };
@@ -159,6 +159,11 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retry
     fetch: async () => Response.json({ data: [{ id: route.model }] }), requestHeaders: async () => ({}),
     diagnoseFailure(event) {
       if (mode === 'cancelled-during-backoff' && event.transport?.retrying) cancel.abort();
+      // The credential is re-saved while the retry waits, so the binding the
+      // first POST was admitted under no longer matches.
+      if (mode === 'interrupted-rotate-before-redispatch' && event.transport?.retrying) {
+        view.gatewayCredential = { ...view.gatewayCredential, generation: 2 };
+      }
       diagnoseFailure(event);
     },
   });
@@ -473,6 +478,13 @@ test('a response cut before any content is dispatched exactly once more only whe
   // No content event ever arrived, so the silence is measured from acceptance.
   assert.equal(rows[0].transport.lastEventAt, undefined);
   assert.ok(Number.isInteger(rows[0].transport.idleMs) && rows[0].transport.idleMs >= 0);
+});
+
+test('a binding change during the pause refuses the redispatch instead of re-targeting it', async t => {
+  const result = await fixture(t, 'interrupted-rotate-before-redispatch', { retryAcceptedStream: true });
+  assert.equal(result.attempts, 1);
+  assert.equal(result.posts, 1, 'the second POST must never reach the new binding');
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'IAM_MODEL_CONTEXT_CHANGED');
 });
 
 test('the interrupted retry is spent after one redispatch', async t => {
