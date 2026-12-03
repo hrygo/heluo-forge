@@ -92,10 +92,28 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 3. 在向导中登录：浏览器打开模拟 IdP，授权后回到交付包配置的回调地址，页面显示登录完成。回调端口为 `0` 时由系统分配；固定端口以交付包配置为准。
 4. 录入任意非空测试 Key，模型列表应出现 `mock-chat-1`；发送一条消息应收到模拟回复。
 
-模拟器的端口、client ID 与主体可分别通过 `MOCK_IAM_PORT`、`MOCK_GATEWAY_PORT`、`MOCK_CLIENT_ID`、`MOCK_SUBJECT` 覆盖。修改端口或 client ID 时，须重新打包或使用与之匹配的交付包配置。
+模拟器的端口、client ID 与主体可分别通过 `MOCK_IAM_PORT`、`MOCK_GATEWAY_PORT`、`MOCK_CLIENT_ID`、`MOCK_SUBJECT` 覆盖；`MOCK_IAM_HOSTNAME` 设置发布的 IAM 主机名。两个服务均只监听 `127.0.0.1`。修改主机名、端口或 client ID 时，须重新打包或使用与之匹配的测试配置。
 
-它仍不是企业证据：`http` 明文、固定回环地址，模拟 IdP 的令牌状态只保存在其进程内，
-客户端仍可将令牌写入本地凭据存储。模拟 IdP 不校验密码、授权策略或配额。真实验收需要企业 IAM 与网关，并按本指南的读取路径矩阵取证。
+### Windows 静态 hosts
+
+在测试机上以管理员身份编辑 `%SystemRoot%\System32\drivers\etc\hosts`，加入以下专用测试域名映射。
+
+```text
+127.0.0.1 iam.forge.test
+```
+
+在模拟脚本所在目录打开 PowerShell，启动服务并保留该窗口。
+
+```powershell
+$env:MOCK_IAM_HOSTNAME = 'iam.forge.test'
+node .\mock-iam-gateway.mjs
+```
+
+在另一窗口执行 `curl.exe --fail http://iam.forge.test:5599/.well-known/openid-configuration`。预期返回 HTTP 200，`issuer` 为 `http://iam.forge.test:5599`，文档中的 IAM 端点使用同一域名和端口。
+
+验收包使用独立测试配置，设置 `HELUO_IAM_AUTH_MODE=public`、`HELUO_IAM_CLIENT_ID=heluo-local-uat`、`HELUO_IAM_DISCOVERY_URL=http://iam.forge.test:5599/.well-known/openid-configuration` 和 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。测试结束后移除该静态映射。
+
+模拟 IdP 使用明文 HTTP 和合成身份，令牌状态只保存在进程内。客户端可将测试令牌写入本地凭据存储。企业身份、授权策略与配额由真实 IAM 与网关验证，取证时使用本指南的读取路径矩阵。
 
 ## 读取路径矩阵
 
