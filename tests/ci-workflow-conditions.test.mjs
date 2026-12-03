@@ -385,7 +385,7 @@ test('the required Linux x64 check runs the locked DSH host probe only when need
   assert.match(probe, /"@deepseek-ai\/dsh@\$dsh_version"/u);
   assert.match(probe, /actual_version=\$\([^\n]*"\$dsh_bin" --version\)/u);
   assert.match(probe, /\n {10}if \[ "\$actual_version" != "\$dsh_version" \]; then\n[^\n]+\n {12}exit 1\n {10}fi\n/u);
-  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs/u);
+  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs tests\/integration\/managed-plugins-host\.test\.mjs/u);
 
   for (const [job, definition] of jobs) {
     for (const step of stepBlocks(stepsOf(workflow, definition)).filter(isProbe)) {

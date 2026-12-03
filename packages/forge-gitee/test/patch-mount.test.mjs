@@ -358,7 +358,7 @@ test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（
     const giteeRow = rows.find((row) => row.name === '@heluo/forge-gitee');
     if (giteeRow === undefined) continue;
     inserting.push(packageName);
-    const policyRow = rows.find((row) => row.name === '@heluo/forge-policy');
+    const policyRow = rows.find((row) => /^@heluo\/forge-(?:policy|(?:engineering|enterprise)\/policy)$/u.test(row.name));
     assert.ok(policyRow !== undefined, `${packageName} 插入 gitee 却没有自带策略行`);
     // P0：策略目录只登记 6 条受控写（action/target/category 三元组），
     // 只读动作不登记、不参与控制面（TECH-CHANGE §3.1 / §3.4）。

@@ -1438,7 +1438,20 @@ async function assertDesktopVerifiable({ exec, launch, profile, lines }) {
   lines.push('profile：宿主支持 desktop 的 --dump-config，继续安装（挂载仍需在应用内确认）');
 }
 
-async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE] }) {
+const BUILTIN_MANAGED_PLUGIN_IDS = new Set([
+  'heluo-enterprise-plugin-protection', 'heluo-credentials-keychain', 'heluo-policy', 'heluo-iam',
+  'heluo-brand', 'heluo-compaction-defaults', 'heluo-engineering-plugin-protection',
+  'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee',
+]);
+
+function managedDisabledRows(dump) {
+  return dump.split(/\r?\n(?=- id: |# == )/u).flatMap(row => {
+    const id = /^- id: (\S+)/u.exec(row)?.[1];
+    return BUILTIN_MANAGED_PLUGIN_IDS.has(id) && /^  disabled: true\s*$/mu.test(row) ? [id] : [];
+  });
+}
+
+async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], warnings = [] }) {
   const result = await runStep(exec, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED');
   if (result.code !== 0) {
     throw new InitError(
@@ -1465,7 +1478,13 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
     }
   }
   lines.push(`核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`);
-  return { verified: { exitCode: 0, dumpConfig: true, profileAligned: true } };
+  const verified = { exitCode: 0, dumpConfig: true, profileAligned: true };
+  const disabledPlugins = managedDisabledRows(result.stdout);
+  if (disabledPlugins.length > 0) {
+    verified.disabledPlugins = disabledPlugins;
+    warnings.push(`warn: profile ${profile.name} 中的企业插件仍处于停用状态（${disabledPlugins.join('、')}）。请由运维确认并清理相应的 disabled 覆写。`);
+  }
+  return { verified };
 }
 
 /**
@@ -1828,7 +1847,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           result: { ...base, status: 'dry-run', command, verified: null, ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }) },
         };
       }
-      const verification = await verifyInstall({ exec: resolveExec(exec), launch, profile, lines, packages: verifiedPackages });
+      const verification = await verifyInstall({ exec: resolveExec(exec), launch, profile, lines, packages: verifiedPackages, warnings });
       const secret = await provisionClientSecret({ scriptExec, exec: resolveExec(exec), profile, release, lines, fetchImpl });
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));
@@ -2008,7 +2027,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       identities.set(plan.packageName, identity);
     }
     const identity = identities.get(ENTRY_PACKAGE);
-    const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
+    const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages, warnings });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));

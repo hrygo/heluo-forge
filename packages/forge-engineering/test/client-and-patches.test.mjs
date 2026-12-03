@@ -84,7 +84,7 @@ test('bundle manifest points to its standalone patch layer and declares all R&D 
 
 test('cordis.patch.yml mounts policy + workbench UI + skill + DevOps + Gitee with zero official row disables and zero isolate', () => {
   const patch = read('cordis.patch.yml');
-  assert.match(patch, /id: heluo-policy[\s\S]*name: '@heluo\/forge-policy'/);
+  assert.match(patch, /id: heluo-policy\n {6}name: '@heluo\/forge-engineering\/policy'/);
   assert.match(patch, /id: heluo-engineering-ui[\s\S]*name: '@heluo\/forge-engineering'/);
   assert.match(patch, /id: heluo-issue-delivery-skill[\s\S]*name: '@heluo\/forge-engineering\/issue-delivery-skill'/);
   assert.match(patch, /id: forge-devops[\s\S]*name: '@heluo\/forge-devops'/);
@@ -98,7 +98,7 @@ test('cordis.patch.yml mounts policy + workbench UI + skill + DevOps + Gitee wit
 test('every inserted package exists, is private, and resolves within the repo', () => {
   const patch = read('cordis.patch.yml');
   const names = [...patch.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 5);
+  assert.equal(names.length, 6);
   for (const name of names) {
     const segments = name.split('/');
     const packageName = segments.slice(0, 2).join('/');

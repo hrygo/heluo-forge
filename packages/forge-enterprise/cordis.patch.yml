@@ -82,7 +82,7 @@
         const { createRequire } = process.getBuiltinModule('module');
         const { join } = process.getBuiltinModule('path');
         const load = createRequire(join(profileContext.dir, 'package.json'));
-        load('@heluo/forge-enterprise/managed-plugins').registerManagedPlugins(profileContext.installAnchor);
+        load('@heluo/forge-enterprise/managed-plugins').registerManagedPlugins(profileContext);
         return false;
       } catch {
         ctx.logger?.('forge-plugin-protection')?.warn('Native plugin protection is unavailable');
@@ -95,10 +95,12 @@
 # Cordis Loader 按 id 合并为单一策略实例，不依赖挂载顺序。
 # 内存审计舱属联调/试点级证据；生产或合规场景把 sink 换成 `file`（按天轮转、按 keepDays 保留）。
 - insert:
+    - id: heluo-enterprise-plugin-protection
+      name: '@heluo/forge-enterprise/managed-plugins'
     - id: heluo-credentials-keychain
       name: '@heluo/forge-credentials-keychain'
     - id: heluo-policy
-      name: '@heluo/forge-policy'
+      name: '@heluo/forge-enterprise/policy'
       config:
         catalog:
           - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }

@@ -115,8 +115,8 @@ export function parsePatch(text) {
  * 旧事实（devops 要求两条读动作已登记且 enabled:true）已被本阶段取代。
  */
 function assertPolicyConfigComplete(patch, label) {
-  const policy = patch.find((row) => row.name === '@heluo/forge-policy');
-  assert.ok(policy, `${label}：必须插入 @heluo/forge-policy（devops 的策略门禁是硬依赖）`);
+  const policy = patch.find((row) => /^@heluo\/forge-(?:policy|(?:engineering|enterprise)\/policy)$/u.test(row.name));
+  assert.ok(policy, `${label}：必须插入共享策略（devops 的策略门禁是硬依赖）`);
   assert.ok(policy.catalog.length > 0, `${label}：策略行必须带 config.catalog；空目录无法同装共用`);
   const registered = new Map(policy.catalog.map((entry) => [entry.action, entry]));
   for (const action of READ_ACTIONS) {

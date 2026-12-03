@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-019 |
 | 文档名称 | 企业研发工具套件详细设计 |
-| 版本 | V1.1.4 |
+| 版本 | V1.1.5 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | G2：独立组合包与离线契约已有验证；真实企业 CLI、OS 凭据库和双端 GUI 待联调 |
 | 模块状态 | 可用（独立可预装企业研发组合包：`heluo-engineering-ui`、`enterprise-issue-delivery`、`@heluo/forge-devops`、`@heluo/forge-gitee` 与共享 `@heluo/forge-policy` 六动作目录；实现与验证见[设计索引 §2.2](../README.md#22-实现与验证入口)） |
 
@@ -33,7 +33,7 @@
 
 **不越界边界**：`@heluo/forge-engineering` 不禁用任何 DSH 官方账号、模型或凭据行，可单独安装运行，也可与 `@heluo/forge-enterprise` 并发安装在同一 DSH Profile 中；不侵入「设置 → 企业账号」页面，DevOps 与 Gitee 的 Token 配置及状态提示全部内置于各自设置面板中。
 
-单独安装与联合安装均由原生插件管理器保护本套件及其成员。DevOps 和 Gitee 的设置仍由原生配置编辑器保存。 [企业插件保护与运维边界](forge-enterprise.md#5-接口与配置)
+本套件支持在应用内选择稍后启用。启用后，原生插件管理器拒绝停用或卸载本套件，并拒绝停用其成员。DevOps 和 Gitee 的设置通过原生配置编辑器保存。 [企业插件保护与运维边界](forge-enterprise.md#5-接口与配置)
 
 ## 2. 定位、组合关系与共存机制
 
@@ -50,9 +50,9 @@
 两个组合包都在各自的 `cordis.patch.yml` 中声明同一策略插件行：
 
 - `id: heluo-policy`
-- `name: '@heluo/forge-policy'`
+- `name` 分别为 `@heluo/forge-enterprise/policy` 和 `@heluo/forge-engineering/policy`，两个入口使用同一策略实现。
 - `config.audit.sink: memory`（缓冲默认 1000 条）：仅供本地与试点验证，进程退出后记录不保留；生产改 `sink: file`（按天 JSONL、`keepDays` 默认 7）。
-- `config.catalog`: 固定 12 条动作目录（6 读 + 6 写：`change.read`、`change.list`、`gitee.repository.read`、`gitee.issue.read`、`gitee.pr.read`、`gitee.delivery.judge`，以及 `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record`、`gitee.git.push`、`change.clarification.write`），两份补丁文件与 DevOps/Gitee 子包中的目录逐字节一致；登记只决定可见，默认决策与放行仍由内置分类给出（研发/评审写受控、push `confirm`、review.record `deny`）。
+- `config.catalog` 登记固定 6 项受控写动作，分别为 `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record`、`gitee.git.push`、`change.clarification.write`。两份补丁文件与 DevOps/Gitee 子包中的目录保持一致。默认决策由策略分类给出，push 为 `confirm`，review.record 为 `deny`。
 
 已纳入策略的动作在目录或必要审计不可用时拒绝；这是策略行为，不是补丁中的 `config.failClosed` 配置项。生产审计需要另行完成持久落点设计和验证。
 
@@ -72,6 +72,7 @@
 | `name` | `@heluo/forge-engineering` | DSH 组合包与 npm workspace 包名 |
 | `main` | `./src/index.mjs` | 组合与 Skill / Switch 纯逻辑聚合入口 |
 | `dsh.bundle.patch` | `./cordis.patch.yml` | 组合层 `insert:` 定义 |
+| `engines.dsh` | 与仓库 `.dsh-version` 精确对齐 | 约束原生插件管理适配版本 |
 | `dsh.client` | `{ platform: 'web', immediately: true, inject: ['slots', 'locale'] }` | Web 设置页容器注册入口（`exports['./client'] = './client.js'`） |
 | `exports['./issue-delivery-skill']` | `./src/issue-delivery-skill.mjs` | DSH Host Skill Provider 插件入口 |
 | `exports['./skills']` | `./src/skills.mjs` | 条款包加载、预算校验与 Skill 装配工具 |
@@ -84,9 +85,11 @@
 
 ```yaml
 - insert:
+    - id: heluo-engineering-plugin-protection
+      name: '@heluo/forge-engineering/managed-plugins'
     - id: heluo-policy
-      name: '@heluo/forge-policy'
-      config: # 12 条动作目录（6 读 + 6 写）；memory 审计仅用于本地与试点
+      name: '@heluo/forge-engineering/policy'
+      config: # 6 条受控写动作，memory 审计用于本地与试点
     - id: heluo-engineering-ui
       name: '@heluo/forge-engineering'
     - id: heluo-issue-delivery-skill
@@ -140,9 +143,9 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 ## 实现与验证记录
 
-**实现边界**：企业研发工具套件 bundle：研发设置容器（`forge-engineering` `order: 30`、`heluo.engineering.tab`）、按需 `issue-delivery` Skill、DevOps 与 Gitee、共享 `heluo-policy` 6 动作目录、五类开关与条款装配；4 个源文件。
+企业研发工具套件装配管理保护、共享策略、研发设置容器、按需 Issue 交付 Skill、DevOps 与 Gitee，提供五类开关判定与条款装配。
 
-**验证结果与限制**：`node --test packages/forge-engineering/test/*.test.mjs`、`tests/plugin-patch-layers`、`tests/ui-contract` 离线闭环；真实 DSH 单包与双包同装验证见对应实测结论。
+单测覆盖补丁层与 UI 契约，锁定宿主用例验证应用内安装、延后启用、与企业底座共存、启用后保护及原生配置保存。企业环境双端 GUI 待验收。 [真实宿主实测](forge-enterprise.md#5-接口与配置)
 
 ## 准入核对要点
 

@@ -117,6 +117,7 @@ function catalogLines(text) {
 }
 
 const POLICY_NAME = '@heluo/forge-policy';
+const POLICY_NAMES = new Set([POLICY_NAME, '@heluo/forge-enterprise/policy', '@heluo/forge-engineering/policy']);
 const SHARED_POLICY_ID = 'heluo-policy';
 /**
  * 并集目录只有六条受控写动作：只读动作不登记（TECH-CHANGE §3.1）。
@@ -141,8 +142,9 @@ const READ_ACTIONS = [
 ];
 const layersByName = () => new Map(bundles().map((bundle) => [bundle.name, rowsOf(bundle.text)]));
 const textsByName = () => new Map(bundles().map((bundle) => [bundle.name, bundle.text]));
-const policyRowOf = (rows) => rows.find((row) => row.name === POLICY_NAME);
-const pluginRowsOf = (rows) => rows.filter((row) => row.name !== POLICY_NAME);
+const isPolicyRow = (row) => POLICY_NAMES.has(row.name);
+const policyRowOf = (rows) => rows.find(isPolicyRow);
+const pluginRowsOf = (rows) => rows.filter(row => !isPolicyRow(row));
 
 /** 共存对的判据本体：正常用例与「门禁有牙」自证共用同一个谓词。 */
 function assertSharedPolicyRow({ devops, gitee, devopsText, giteeText }) {
@@ -200,7 +202,7 @@ test('D-2: 同一层内行 id 唯一且至多一行策略（自己覆盖自己�
   for (const [name, rows] of all) {
     const ids = rows.map((row) => row.id);
     assert.equal(new Set(ids).size, ids.length, `${name} 行 id 重复：${ids.join(', ')}`);
-    const policyRows = rows.filter((row) => row.name === POLICY_NAME);
+    const policyRows = rows.filter(isPolicyRow);
     assert.ok(policyRows.length <= 1, `${name} 插了 ${policyRows.length} 行 ${POLICY_NAME}，同层重复 Provide 会互相覆盖`);
   }
 });
@@ -322,7 +324,7 @@ function giteeRollbackIdProblems(text) {
 
 /** D-5：所有携带 `heluo-policy` 的补丁层，策略目录必须与 devops 层逐字相同。 */
 function assertUniformPolicyCatalogs(layers) {
-  const policyLayers = layers.filter((bundle) => rowsOf(bundle.text).some((row) => row.name === POLICY_NAME));
+  const policyLayers = layers.filter((bundle) => rowsOf(bundle.text).some(isPolicyRow));
   assert.ok(policyLayers.length >= 3, `应覆盖企业 / devops / gitee 三层携带策略行的补丁层，实际 ${policyLayers.length}`);
   const devopsLayer = policyLayers.find((bundle) => bundle.name === 'forge-devops');
   assert.ok(devopsLayer !== undefined, '缺少 forge-devops 补丁层，无法给出并集目录的基准');
@@ -397,7 +399,7 @@ test('D-2: 补丁层文档不得再写「同 id 会重复挂载 / 不要叠加�
  * 目录条目带 `enabled`/`revision`。P0 把三层口径都收回：补丁层只给目录与审计配置。
  */
 test('P0: 补丁层不写 permission/sandbox、不写 rules、目录不带 enabled/revision', () => {
-  const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some((row) => row.name === POLICY_NAME));
+  const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some(isPolicyRow));
   assert.equal(layers.length, 4, '企业 / devops / engineering / gitee 四层携带策略行');
   for (const layer of layers) {
     assert.doesNotMatch(layer.text, /^\s+(permission|sandbox):/mu, `${layer.name} 补丁层仍写宿主权限键`);

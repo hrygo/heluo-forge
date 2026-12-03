@@ -16,7 +16,7 @@
         const { createRequire } = process.getBuiltinModule('module');
         const { join } = process.getBuiltinModule('path');
         const load = createRequire(join(profileContext.dir, 'package.json'));
-        load('@heluo/forge-engineering/managed-plugins').registerManagedPlugins(profileContext.installAnchor);
+        load('@heluo/forge-engineering/managed-plugins').registerManagedPlugins(profileContext);
         return false;
       } catch {
         ctx.logger?.('forge-plugin-protection')?.warn('Native plugin protection is unavailable');
@@ -25,8 +25,10 @@
     })()
 
 - insert:
+    - id: heluo-engineering-plugin-protection
+      name: '@heluo/forge-engineering/managed-plugins'
     - id: heluo-policy
-      name: '@heluo/forge-policy'
+      name: '@heluo/forge-engineering/policy'
       config:
         catalog:
           - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }

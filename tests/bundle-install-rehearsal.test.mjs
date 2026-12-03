@@ -68,7 +68,7 @@ for (const profile of profiles) {
       assert.match(output, new RegExp(`^ok +installed-compaction-defaults-can-be-disabled/${target}$`, 'mu'));
       assert.match(output, new RegExp(`^ok +installed-invalid-compaction-defaults-leave-the-host-budget/${target}$`, 'mu'));
     }
-    // 底座五行 + 研发独占四行 + 独立管理器一行。
+    // 底座六行 + 研发独占五行 + 独立管理器一行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
     assert.match(output, /install-real-loader-instantiates-members/);
     assert.match(output, /installed-skill-candidate-shape/);

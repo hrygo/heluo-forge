@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.12.0 |
+| 版本 | V1.12.1 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | G2 |
 | 模块状态 | 可用（通用企业底座组合包：禁用官方账号/模型/明文凭据七行，停用上游官方品牌占位一行，挂载凭据、策略、IAM、品牌与压缩预算；研发工具拆至独立包 `@heluo/forge-engineering`；内置运行时的两行按 `DSH_PRIMARY_RUNTIME` 条件启用） |
 
@@ -101,18 +101,20 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 
 策略是硬依赖：没有 `policyRequired` 一类开关，也不存在"关闭策略后仅允许只读"的档位。策略未挂载或不可用时，依赖它的动作入口保持关闭且无可调用残留。
 
-企业底座与研发套件共用企业插件保护。原生 `plugin-manager` 行求值时同步登记保护，成功才开放管理。保护入口依据宿主安装位置定位 manager 实际引用的 `@deepseek-ai/dsh-official-bundles`，把两个组合包的成员模块登记到 `PROTECTED_PLUGINS`，沿用宿主对受保护条目、整包停用和卸载的判定。含同名受管模块的独立组合包也受保护，包括复用企业策略行的独立 DevOps 与 Gitee 包。业务条目留在 profile 根树，DevOps 与 Gitee 继续通过原生配置编辑器保存配置。
+企业底座与研发套件按 profile 中已启用的企业组合包装配结果登记成员，覆盖主补丁和追加补丁层。登记使用原生管理器实际引用的 `@deepseek-ai/dsh-official-bundles` 中的 `PROTECTED_PLUGINS`，在管理器启动、企业组合包挂载和原生管理操作完成时生效。共享策略使用同一个 `heluo-policy` 条目和服务，底座与研发套件分别使用各自的模块入口。等待启用的研发套件可从插件页面首次启用，兼容旧版套件启用时也登记其成员。DevOps 与 Gitee 通过原生配置编辑器保存配置。
 
-保护覆盖原生插件页面和 `plugin_manager` 工具。终端运维继续通过官方 CLI 与员工安装器管理版本和回滚。既有 profile 中已停用的企业成员由运维清理相应 `disabled` 覆写后恢复。当前宿主未对该只读类型的名单提供正式登记接口，适配以锁定版本的实际 manager 行为为准，升级宿主时须复测。
+原生插件页面和 `plugin_manager` 工具共用宿主管理服务。应用内安装通过 pnpm 解析钩子比较已启用企业包的锁文件依赖与制品解析记录，拒绝替换或降级。普通插件继续通过原生管理器安装。运维在应用退出后通过官方 CLI 或员工安装器管理版本和回退。员工安装器核对有效配置中随底座和套件提供的内置条目，报告仍停用的条目供运维确认相应 `disabled` 覆写。受管组合包的 `engines.dsh` 与仓库 `.dsh-version` 精确对齐，原生管理器登记和 pnpm 安装门禁在升级后均需复测。
 
-本机实测（DSH `0.2.2-rc.5`，2026-12-03，macOS Web profile）：CLI 安装后，企业底座、研发套件分别启动以及以两种顺序组合启动时，成员和整包停用均返回 `management-required`，整包卸载返回 `not-removable`，拒绝操作未持久化配置。个人插件可停用和重新启用，DevOps 与 Gitee 保留原生配置编辑入口。研发套件经应用热装后立即受保护。企业底座的安装验收采用 CLI 安装与冷启动，宿主的凭据服务冲突仍会阻止应用内热装。
+本机实测（DSH `0.2.2-rc.5`、pnpm `11.28.5`，2026-12-04，macOS Web 和员工 profile）：已启用的企业成员和整包停用返回 `management-required`，整包卸载返回 `not-removable`。应用内替换被拒，已安装制品、profile 清单和锁文件保持原值。已有底座时可选择稍后启用研发套件，首次启用后立即受保护。个人组合包可安装，个人插件可停用和重新启用，DevOps 与 Gitee 的设置可通过原生编辑器保存。企业底座采用 CLI 安装与冷启动，凭据服务冲突仍会阻止应用内热装。
 
 ```yaml title="通用底座组合成员（结构示意；实际补丁见 §5.1.2）"
 insert:
+  - id: heluo-enterprise-plugin-protection
+    name: '@heluo/forge-enterprise/managed-plugins'
   - id: heluo-credentials-keychain
     name: '@heluo/forge-credentials-keychain'   # 已实现，§5.1.2 已挂
   - id: heluo-policy
-    name: '@heluo/forge-policy'                  # 已实现，§5.1.2 已挂
+    name: '@heluo/forge-enterprise/policy'       # 已实现，§5.1.2 已挂
   - id: heluo-iam
     name: '@heluo/forge-iam'                     # 已实现，§5.1.2 已挂
   - id: heluo-brand
@@ -149,7 +151,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 #### 5.1.1 禁用实验（本机实测 2026-10-24）
 
-[cordis.patch.yml](../../../packages/forge-enterprise/cordis.patch.yml) 是 `dsh.bundle.patch` 指向的**通用企业底座补丁**——禁用七个官方账号、模型与明文凭据行，`insert:` 段插入凭据加密存储、策略门禁、企业 IAM 与品牌令牌四个插件。研发相关条目（研发设置容器、Issue 交付 Skill、DevOps、Gitee）全部独立收口到 `@heluo/forge-engineering` 组合包（见[企业研发工具套件详细设计](forge-engineering.md)）；SDD 已于 2026-11-03 退役并从包中删除；指向未实现包的入口仍不预建。
+[cordis.patch.yml](../../../packages/forge-enterprise/cordis.patch.yml) 通过 `dsh.bundle.patch` 装配通用企业底座，停用七个官方账号、模型与明文凭据行。研发设置、Issue 交付 Skill、DevOps 和 Gitee 由独立研发套件装配。 [企业研发工具套件详细设计](forge-engineering.md)
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
@@ -162,7 +164,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 #### 5.1.2 `insert:` 最小挂载（本机实测 2026-10-24）
 
-通用底座的 `insert:` 段挂四个 Host 插件：`@heluo/forge-credentials-keychain`、`@heluo/forge-policy`（固定 6 动作目录、无 `isolate`）、`@heluo/forge-iam` 与 `@heluo/forge-brand`。
+通用底座的 `insert:` 段挂载管理保护、凭据、共享策略（固定 6 项受控写动作）、IAM、品牌与压缩预算。
 
 **双独立预装包安装语义**：`@heluo/forge-enterprise`（「企业账号与模型」）通过 `dsh plugin add <tarball>` 安装并由宿主装配通用企业登录与模型管理；实际使用仍受配置、存储和宿主能力门禁约束。本包不包含任何研发插件或设置菜单；研发能力（`heluo-engineering-ui` 容器、`enterprise-issue-delivery` Skill、`@heluo/forge-devops`、`@heluo/forge-gitee` 及共享 `heluo-policy`）由独立预装组合包 `@heluo/forge-engineering`（「企业研发工具套件」）提供，两包可通过 `dsh plugin add` 各自独立安装或并行共存于同一 Profile，`heluo-policy` 自动折叠为唯一实例，无需再通过命令行 `--patch` 手动叠加 `cordis.patch.engineering.yml`（详见[企业研发工具套件详细设计](forge-engineering.md)）。
 
@@ -177,7 +179,7 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 | 确定性 | 同上跑两次 `cmp` | 两次输出逐字节相同 |
 | 警告 | 同上 stderr | web 模板下**无** `patch: entry ... not found`；headless 模板下会出现 `entry "ui-settings-account" not found`（该行只存在于 web/desktop 组合） |
 
-**边界**：这是**配置组合（dump）级**历史证据——当时四行确实进了组合树，但"插件实例化成功、服务可用"没有验证，本机也没有企业 IAM 端点。当前凭据包使用值级加密 SQLite 与文件 keyring，存储不可用时拒绝访问，不依赖 OS Keychain 后端。`insert` 本身的行为（行进入组合树）已由远端任务 `20261024T131000Z-linux-offline-bundle` 在 Linux aarch64 / Node 24 上以独立探针单独验证。企业底座当前插入凭据、策略、IAM、品牌与压缩预算五行，研发套件插入共享策略、容器、Skill、DevOps 与 Gitee 五行。装配判据见 `packages/forge-enterprise/test/bundle-patch.test.mjs` 与安装演练。
+**边界**：这是**配置组合（dump）级**历史证据——当时四行确实进了组合树，但"插件实例化成功、服务可用"没有验证，本机也没有企业 IAM 端点。当前凭据包使用值级加密 SQLite 与文件 keyring，存储不可用时拒绝访问，不依赖 OS Keychain 后端。`insert` 本身的行为（行进入组合树）已由远端任务 `20261024T131000Z-linux-offline-bundle` 在 Linux aarch64 / Node 24 上以独立探针单独验证。装配判据见 `packages/forge-enterprise/test/bundle-patch.test.mjs` 与安装演练。
 
 #### 5.1.3 企业模型配置入口收敛（2026-11-04）
 
@@ -411,7 +413,8 @@ flowchart TD
 | 单元 | 禁用集映射、顺序、版本断言 | `node --test` |
 | 契约 | 补丁字段符合组合语义 | 契约用例 |
 | 集成 | 缺身份/缺策略/版本不符三种拒绝 | 本地夹具 |
-| 装配 | 底座包 `forge-enterprise`（5 行）与研发包 `forge-engineering`（5 行，含容器行与共享策略）可独立或共存安装；共存时 `heluo-policy` 合并为**一份**且目录为 6 条受控写动作（只读不登记）、无 `isolate`、官方 7 行仍禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
+| 装配 | 底座包 `forge-enterprise`（6 行）与研发包 `forge-engineering`（6 行）可独立或共存安装。共存时 `heluo-policy` 合并为一份，目录包含 6 条受控写动作，官方 7 行维持禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
+| 原生管理 | 拒绝企业插件停用、整包卸载与应用内替换。允许首次启用研发套件、安装及切换个人插件、保存研发配置和 CLI 运维 | `DSH_BIN=<dsh> node --test tests/integration/managed-plugins-host.test.mjs`，在锁定宿主 CI 中执行 |
 | 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise test` |
 | Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering/test/issue-delivery-skill.test.mjs` |
 | 制品清单 | 最终 tarball 含 `skills/issue-delivery/**`、`locale/*.json`、`icon.svg`，闭包无 `workspace:/file:/link:` | `node scripts/check-bundle-tarballs.mjs` |
@@ -485,12 +488,12 @@ flowchart TD
 
 ## 实现与验证记录
 
-**实现边界**：企业账号与模型组合 bundle：七个官方行禁用补丁（`OFFICIAL_ROWS`）、上游官方品牌占位停用（§5.1.5）、配置整体替换、回灌检测（未知状态按 fail-closed 处理）、自包含构建与品牌/凭据/策略/IAM 四插件挂载；内置运行时的两行条件启用（`RUNTIME_ROWS`）；2 个源文件。两行条件启用的到达性证据见[验证记录](../verification/desktop-primary-runtime.md)。
+企业底座维护官方行停用、品牌覆盖、回灌检测和自包含制品，装配管理保护、凭据、共享策略、IAM、品牌与压缩预算。内置运行时两行按 `DSH_PRIMARY_RUNTIME` 启用。 [内置运行时验证记录](../verification/desktop-primary-runtime.md)
 
-**验证结果与限制**：`node --test packages/forge-enterprise/test/*.test.mjs`、`tests/bundle-build`/`bundle-closure` 离线闭环；真机安装/升级/回滚/卸载与 `--from-default-profile` 历史实测（2026-10-24 五行口径）；七行扩行后仅由单测覆盖，未复测 DSH 组合层；官方品牌占位一行在 DSH `0.2.2-rc.5` 的 `web` profile 上已核对 dump 与实际渲染（§5.1.5）。**未验**：界面功能与角色 preset 粒度；`desktop` profile 在本机不可 dump，按 NOT RUN 记账。
+本机以 DSH `0.2.2-rc.5` 于 2026-12-04 核对 Web profile 中七个官方行的 `disabled: true`。包体闭包由离线构建与单测覆盖，企业插件操作结果由真实宿主管理服务用例核验。Windows 和麒麟的原生插件页面与 `plugin_manager` 工具分入口验收、角色 preset 粒度和 `desktop` profile 组合检查待核验。
 
 ## 准入核对要点
 
-**设计与接入边界**：通用底座独立打包发布：`cordis.patch.yml` 禁用七个官方行，停用上游官方品牌占位一行（§5.1.5），按 id 覆盖内置运行时的两行（条件启用，§5.1.4），并插入 `forge-brand`、`forge-credentials-keychain`、`forge-policy`（共享 6 动作目录，无 `isolate`）与 `forge-iam`；零研发文件/导出/补丁行；官方行禁用（2026-10-24 五行实测；2026-11-04 扩至七行后仅单测未复测 dump）与装/升/退/卸演练已实测。
+通用底座独立打包发布，`cordis.patch.yml` 管理账号、模型、凭据及品牌覆盖。研发能力由独立的 `@heluo/forge-engineering` 装配。
 
-**准入关注点**：版本断言报错形态、`fiberPhase`、七行禁用组合层复测、`desktop` profile。
+准入核对包含版本断言报错形态、`fiberPhase` 和 `desktop` profile。

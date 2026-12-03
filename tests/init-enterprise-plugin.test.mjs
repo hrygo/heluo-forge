@@ -1042,6 +1042,27 @@ test('runInit 同版本幂等：只跑 dump-config，不调用 add', async (t) =
   assert.deepEqual(calls.map((call) => call.args[0]), ['--profile']);
 });
 
+test('runInit identifies disabled managed entries without rewriting the profile', async (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root);
+  const { home, profileDir } = writeProfile(root, {
+    profile: 'web', installedVersion: '0.1.0', dependencies: { [ENTRY_PACKAGE]: 'file:bundle.tgz' }, bundles: [ENTRY_PACKAGE],
+  });
+  const patch = join(profileDir, 'cordis.patch.yml');
+  const original = '- id: heluo-iam\n  name: \'@heluo/forge-iam\'\n  disabled: true\n';
+  writeFileSync(patch, original);
+  const stdout = `# == ${ENTRY_PACKAGE}\n${original}# == personal\n- id: sample\n  disabled: true\n- id: heluo-policy\n  config:\n    disabled: true\n`;
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'web', '--dsh', writeDsh(root)],
+    env: { DSH_HOME: join(home, '.dsh') }, home,
+    exec: async () => ({ code: 0, stdout, stderr: '' }),
+  });
+  assert.equal(outcome.result.status, 'already-installed');
+  assert.deepEqual(outcome.result.verified.disabledPlugins, ['heluo-iam']);
+  assert.ok(outcome.warnings.some(warning => warning.includes('heluo-iam')));
+  assert.equal(readFileSync(patch, 'utf8'), original);
+});
+
 test('runInit 装完但留不下制品证据：结论降级为无法确认，不报假 confirmed（PR #256 复查）', async (t) => {
   const root = tempRoot(t);
   const release = writeRelease(root);

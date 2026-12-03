@@ -6,14 +6,15 @@
 |---|---|
 | 包名 | `@heluo/forge-engineering` |
 | 设计文档 | [CORP-DSH-DESIGN-019](../../docs/design/plugins/forge-engineering.md)（独立研发预装包） |
-| 兼容 DSH | `>=0.2.1-rc.2`（`engines.dsh`） |
+| 兼容 DSH | 仓库 `.dsh-version` 所列版本（`engines.dsh`） |
 | 定位 | 独立预装研发组合包，与通用底座 `@heluo/forge-enterprise` 解耦并存；不禁用任何官方账号/模型/凭据行 |
 | 状态 | 状态：可用（条款包加载、适用性选择、预算约束、五类开关判定、UI 工作台容器与补丁层已有离线单元测试验证；DevOps（DOP）与 Gitee 成员各自携带离线测试与本地探针证据；企业生产服务端、真实 `dop`/`gh` 密钥链与双端宿主 GUI 联调仍待实机验证） |
 
 ## 组合与能力
 
-- [cordis.patch.yml](cordis.patch.yml) 插入 5 个运行时条目，**不含**官方行禁用且**不设** `isolate`：
-  - `heluo-policy`（`@heluo/forge-policy`）：携带与 `@heluo/forge-enterprise`、`@heluo/forge-devops`、`@heluo/forge-gitee` 逐字一致的 12 条动作目录（6 读 + 6 写）与内存审计配置，与底座并存时由 Cordis Loader 合并为单一 `policy` 实例。
+- [cordis.patch.yml](cordis.patch.yml) 插入 6 个运行时条目。
+  - `heluo-engineering-plugin-protection` 在启用套件时登记成员，原生插件管理器随即保护套件及其成员。
+  - `heluo-policy`（`@heluo/forge-engineering/policy`）携带 6 条受控写动作与内存审计配置，与底座并存时由 Cordis Loader 合并为单一 `policy` 实例。
   - `heluo-engineering-ui`（`@heluo/forge-engineering`）：由 [client.js](client.js) 提供 `设置 → 企业研发工具` 分区（`order: 30`）、导航图标及 `heluo.engineering.tab` 子槽位。
   - `heluo-issue-delivery-skill`（`@heluo/forge-engineering/issue-delivery-skill`）：注册可按需加载的 [skills/issue-delivery/SKILL.md](skills/issue-delivery/SKILL.md)（指令显式点名 `issue-delivery` 时模型可加载，交接执行前需用户确认）（资源与索引见 [skills/clauses.json](skills/clauses.json)）。
   - `forge-devops`（`@heluo/forge-devops`，`config: {}`）：提供 DevOps（DOP）工作流能力及内嵌在工具面板中的 `DEVOPS_API_KEY` 凭据条目。

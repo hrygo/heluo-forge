@@ -6,7 +6,7 @@
   "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, issue-delivery skill, and shared policy catalog",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5"
   },
   "scripts": {
     "test": "node --test"
@@ -35,6 +35,7 @@
     "./client": "./client.js",
     "./managed-plugins": "./src/managed-plugins.mjs",
     "./package.json": "./package.json",
+    "./policy": "./src/policy.mjs",
     "./skills": "./src/skills.mjs",
     "./switches": "./src/switches.mjs",
     "./issue-delivery-skill": "./src/issue-delivery-skill.mjs",

@@ -245,8 +245,9 @@ test('the base bundle mounts universal account, keychain, policy, brand and comp
   assert.deepEqual(
     insertedRows(text),
     [
+      ['heluo-enterprise-plugin-protection', '@heluo/forge-enterprise/managed-plugins'],
       ['heluo-credentials-keychain', '@heluo/forge-credentials-keychain'],
-      ['heluo-policy', '@heluo/forge-policy'],
+      ['heluo-policy', '@heluo/forge-enterprise/policy'],
       ['heluo-iam', '@heluo/forge-iam'],
       ['heluo-brand', '@heluo/forge-brand'],
       ['heluo-compaction-defaults', '@heluo/forge-enterprise/compaction-defaults'],
@@ -282,7 +283,7 @@ test('the base manifest declares only universal dependencies and no R&D exports 
 test('every inserted package exists, is private, and has a manifest', async () => {
   const text = await read(BASE_PATCH);
   const names = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 5);
+  assert.equal(names.length, 6);
   for (const name of names) {
     const segments = name.split('/');
     const packageName = segments.slice(0, 2).join('/');

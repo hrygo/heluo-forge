@@ -157,6 +157,13 @@ test('readDshVersion 读单一真源，且形状合法', () => {
   assert.equal(readDshVersion(ROOT), BASELINE);
 });
 
+test('the enterprise bundles declare the exact host version they protect', () => {
+  for (const name of ['forge-enterprise', 'forge-engineering']) {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'packages', name, 'package.json'), 'utf8'));
+    assert.equal(manifest.engines.dsh, BASELINE, name);
+  }
+});
+
 test('声明的基线位置都能在正文命中（防止正文改写后工具静默失效）', () => {
   for (const spot of CANONICAL_SPOTS) {
     const text = readFileSync(join(ROOT, spot.file), 'utf8');

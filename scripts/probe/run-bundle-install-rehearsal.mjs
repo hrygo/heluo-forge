@@ -225,22 +225,24 @@ async function activateInstalled(label, host) {
       const memberPath = relative(ownerPath, entry);
       if (memberPath.startsWith('..') || isAbsolute(memberPath)) throw new Error(`member escaped installed tarball: ${row.name}`);
       resolved.push({ name: row.name, entry: memberPath });
+      // The locked-host integration exercises these entries with real profile and manager services.
+      if (row.id === 'heluo-enterprise-plugin-protection' || row.id === 'heluo-engineering-plugin-protection') continue;
       // 行配置必须**照抄补丁里的 config**：策略目录就在 heluo-policy 行里，
       // 两个预装包携带逐字一致的 6 条动作目录，合并后按 id 去重只实例化一份。
       // 只有凭据后端与策略审计是显式本地夹具（内存实现，非企业 IAM 证据）。
       const config = row.name === '@heluo/forge-credentials-keychain'
         ? { ...(row.config ?? {}), backend: (await import(pathToFileURL(entry).href)).createMemoryBackend(), allowEphemeral: true }
-        : row.name === '@heluo/forge-policy'
+        : row.id === 'heluo-policy'
           ? { catalog: catalogFromPatch(enterpriseCatalogText), audit: { sink: 'memory', buffer: 1000, keepDays: 7 } }
           : (row.config ?? {});
       ids.push(await ctx.loader.create({ id: row.id, name: row.name, config }));
     }
     await ctx.loader.await();
-    // 底座五行、研发套件五行与独立技能管理器一行按 id 去重合并为 10 行；
+    // 底座六行、研发套件六行与独立技能管理器一行按 id 去重合并为 12 行；
     // 唯一共享行是 `heluo-policy`，manager 行由其自身补丁提供。
     record(
       `${label}-patch-mounts-base-and-overlay`,
-      patch.inserted.length === 10 && new Set(patch.inserted.map((row) => row.id)).size === 10 && resolved.length === 10,
+      patch.inserted.length === 12 && new Set(patch.inserted.map((row) => row.id)).size === 12 && resolved.length === 12,
       { ids: patch.inserted.map((row) => row.id) },
     );
     // 分包隔离要被证明：底座不得偷带研发成员，研发套件不得携带 IAM/凭据行，仅共享 heluo-policy。
@@ -248,12 +250,12 @@ async function activateInstalled(label, host) {
     const engineeringIdsAll = engineeringPatch.inserted.map((row) => row.id);
     const skillsManagerIds = skillsManagerPatch.inserted.map((row) => row.id);
     const sharedIds = baseIds.filter((id) => engineeringIdsAll.includes(id));
-    const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
-    const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
+    const engineeringOnlyIds = ['heluo-engineering-plugin-protection', 'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
+    const baseOnlyIds = ['heluo-enterprise-plugin-protection', 'heluo-credentials-keychain', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
     record(
       `${label}-layers-are-disjoint`,
-      baseIds.length === 5
-        && engineeringIdsAll.length === 5
+      baseIds.length === 6
+        && engineeringIdsAll.length === 6
         && skillsManagerIds.length === 1
         && skillsManagerIds[0] === 'heluo-skills-manager'
         && sharedIds.length === 1

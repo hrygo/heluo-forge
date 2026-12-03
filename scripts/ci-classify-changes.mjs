@@ -181,15 +181,20 @@ const HOST_PROBE_INPUTS = new Set([
   'scripts/link-workspace.mjs',
   'scripts/probe/host-probe-plugin.mjs',
   'scripts/probe/run-host-probe.mjs',
+  'services/forge-desktop/runtime-lock.json',
   'tests/host-probe.test.mjs',
+  'tests/integration/managed-plugins-host.test.mjs',
+  'tests/support/managed-plugins-host.mjs',
 ]);
 
 // Packages imported by the probe or mounted by the enterprise patch it loads.
 const HOST_PROBE_PACKAGES = new Set([
   'forge-brand',
   'forge-credentials-keychain',
+  'forge-devops',
   'forge-engineering',
   'forge-enterprise',
+  'forge-gitee',
   'forge-iam',
   'forge-policy',
 ]);
@@ -305,11 +310,12 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
       return full('documentation path collides in the checkout');
     }
-    const runPlatforms = changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
+    const runDshHostProbe = changes.some(({ path }) => isHostProbeInput(path));
+    const runPlatforms = runDshHostProbe || changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
     return {
       test_suite: docsCandidate ? 'docs' : 'full',
       run_platforms: runPlatforms,
-      run_dsh_host_probe: changes.some(({ path }) => isHostProbeInput(path)),
+      run_dsh_host_probe: runDshHostProbe,
       run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
       reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
         ? 'documentation-only changes' : 'isolated non-platform changes',

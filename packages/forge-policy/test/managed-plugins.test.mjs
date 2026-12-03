@@ -15,7 +15,9 @@ async function hostFixture(t, setExpression) {
   const scope = join(dir, 'node_modules', '@deepseek-ai');
   const manager = join(scope, 'dsh-plugin-manager');
   const official = join(manager, 'node_modules', '@deepseek-ai', 'dsh-official-bundles');
+  const boot = join(manager, 'node_modules', '@deepseek-ai', 'dsh-app-boot');
   await mkdir(official, { recursive: true });
+  await mkdir(boot, { recursive: true });
   const anchor = join(dir, 'package.json');
   await writeFile(anchor, '{}');
   await writeFile(join(manager, 'package.json'), '{"main":"index.mjs"}');
@@ -23,8 +25,15 @@ async function hostFixture(t, setExpression) {
   await writeFile(join(official, 'package.json'), '{"main":"index.mjs"}');
   const exportFile = join(official, 'index.mjs');
   await writeFile(exportFile, `export const PROTECTED_PLUGINS = ${setExpression}`);
+  await writeFile(join(boot, 'package.json'), '{"main":"index.mjs"}');
+  await writeFile(join(boot, 'index.mjs'), `
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const loadProfileDirectory = (bin, dir) => JSON.parse(readFileSync(join(dir, 'layers.json'), 'utf8'));
+export const composeEntries = layers => layers.flat();
+`);
   const { PROTECTED_PLUGINS: protectedModules } = await import(pathToFileURL(exportFile).href);
-  return { installAnchor: anchor, protectedModules };
+  return { profile: { installAnchor: anchor, dir }, protectedModules };
 }
 
 test('both bundle overlays register synchronously before allowing the native manager to run', async () => {
@@ -35,13 +44,16 @@ test('both bundle overlays register synchronously before allowing the native man
     const profileContext = { dir: '/profile', installAnchor: '/host/package.json' };
     const evaluate = (load) => runInNewContext(expression, {
       profileContext, ctx: {},
-      process: { getBuiltinModule: name => name === 'module' ? { createRequire: () => load } : { join } },
+      process: { getBuiltinModule: name => name === 'module' ? { createRequire(anchor) {
+        assert.equal(anchor, join(profileContext.dir, 'package.json'));
+        return load;
+      } } : { join } },
     });
     let registered = false;
     assert.equal(evaluate(name => {
       assert.equal(name, `@heluo/${bundle}/managed-plugins`);
-      return { registerManagedPlugins(installAnchor) {
-        assert.equal(installAnchor, profileContext.installAnchor);
+      return { registerManagedPlugins(profile) {
+        assert.equal(profile, profileContext);
         registered = true;
       } };
     }), false);
@@ -50,23 +62,28 @@ test('both bundle overlays register synchronously before allowing the native man
   }
 });
 
-test('registers both enterprise bundles’ members on the manager’s own list and leaves personal names out', async (t) => {
-  const { registerManagedPlugins } = await import('../src/managed-plugins.mjs');
-  const { installAnchor, protectedModules } = await hostFixture(t, "new Set(['@deepseek-ai/dsh-plugin-manager'])");
+test('registers only the active bundle’s declared layers on the native manager list', async (t) => {
+  const { registerManagedProfile } = await import('../src/managed-plugins.mjs');
+  const { profile, protectedModules } = await hostFixture(t, "new Set(['@deepseek-ai/dsh-plugin-manager'])");
   const expected = new Set(protectedModules);
+  const layers = [{ packageName: 'personal-bundle', patches: [{ name: 'personal-plugin' }] }];
   for (const bundle of bundleNames) {
     const text = await readFile(new URL(`../../${bundle}/cordis.patch.yml`, import.meta.url), 'utf8');
-    for (const row of text.matchAll(/^ {6}name: '([^']+)'$/gmu)) expected.add(row[1]);
+    const members = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map(match => ({ name: match[1] }));
+    members.push({ name: `${bundle}/extra-member` });
+    layers.push({ packageName: `@heluo/${bundle}`, patches: members });
+    for (const member of members) expected.add(member.name);
+    await writeFile(join(profile.dir, 'layers.json'), JSON.stringify({ layers }));
+    registerManagedProfile(profile);
+    registerManagedProfile(profile);
+    assert.deepEqual(protectedModules, expected);
   }
-  registerManagedPlugins(installAnchor);
-  registerManagedPlugins(installAnchor);
-  assert.deepEqual(protectedModules, expected);
   assert.ok(!protectedModules.has('personal-plugin'));
 });
 
 test('an unsupported host registry is rejected before any names are registered', async (t) => {
-  const { registerManagedPlugins } = await import('../src/managed-plugins.mjs');
-  const { installAnchor, protectedModules } = await hostFixture(t, 'new Set()');
-  assert.throws(() => registerManagedPlugins(installAnchor), /plugin protection registry is unavailable/u);
+  const { registerManagedProfile } = await import('../src/managed-plugins.mjs');
+  const { profile, protectedModules } = await hostFixture(t, 'new Set()');
+  assert.throws(() => registerManagedProfile(profile), /plugin protection registry is unavailable/u);
   assert.equal(protectedModules.size, 0);
 });
