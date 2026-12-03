@@ -225,6 +225,11 @@ window.__ModuleLoader__.load({
       .heluo-hero-mark-btn:active {
         transform: translateY(0) scale(0.97);
       }
+      .heluo-hero-mark-btn:focus-visible {
+        outline: 2px solid var(--heluo-cangchi-cyan);
+        outline-offset: 5px;
+        border-radius: 16px;
+      }
       .heluo-hero-frame-svg {
         position: absolute;
         inset: -6px;
@@ -396,6 +401,21 @@ window.__ModuleLoader__.load({
       @keyframes heluo-ai-pulse {
         0%, 100% { opacity: 0.65; transform: scale(0.92); }
         50% { opacity: 1; transform: scale(1.18); }
+      }
+      @media (max-width: 480px) {
+        .heluo-hero-brand {
+          gap: 10px;
+        }
+        .heluo-hero-divider {
+          display: none;
+        }
+        .heluo-hero-copy {
+          align-items: center;
+          text-align: center;
+        }
+        .heluo-hero-title-row {
+          justify-content: center;
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         .heluo-hero-frame-node,
@@ -1458,6 +1478,7 @@ window.__ModuleLoader__.load({
         if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
         activeMode = nextMode;
         nextMode = activeMode === 'pixels' ? 'code' : 'pixels';
+        canvas.setAttribute?.('data-heluo-cangchi-mode', activeMode);
         startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         lastFrameAt = -Infinity;
         paint(startedAt);

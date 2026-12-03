@@ -511,12 +511,15 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
   }
 
   function makeCanvas(doc) {
+    const attrs = new Map();
     return {
       clientWidth: 1200,
       clientHeight: 720,
       width: 0,
       height: 0,
       ownerDocument: doc,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
       getContext: () => makeCtx(),
     };
   }
@@ -592,10 +595,12 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
 
   const frameEl = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
   const canvasEl = findNodes(frameEl, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
-  canvasEl.props.ref(makeCanvas(fakeDoc));
+  const canvasNode = makeCanvas(fakeDoc);
+  canvasEl.props.ref(canvasNode);
   const cleanup = effects.pop()();
 
   // 普通模式自动播放：绘制比特鳞甲与脊柱光脉，且不提前构建离屏代码纹理
+  assert.equal(canvasNode.getAttribute('data-heluo-cangchi-mode'), 'pixels');
   assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
   assert.equal(drawCalls.measureText, 0, 'pixels 模式不应提前构建离屏代码纹理');
   const styleCallsAfterInit = computedStyleCalls;
@@ -614,6 +619,7 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
     target: { closest: () => null },
     currentTarget: { contains: () => false },
   });
+  assert.equal(canvasNode.getAttribute('data-heluo-cangchi-mode'), 'code');
   assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
   assert.equal(drawCalls.measureText, 11, 'code 纹理惰性构建应缓存 11 条短语宽度而非逐次测量');
 

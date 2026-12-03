@@ -15,16 +15,21 @@ const ready = {
 };
 
 test('新会话主页不再向 conversation.hero.options 注册「写通知」「整理待办」按钮', async (t) => {
+  const hostServices = {
+    sessions: { currentId: 'session-new', isEmpty: () => true },
+    conversation: { getCurrentSessionId: () => 'session-new', isHero: () => true },
+    composer: { setText() {}, submit() {} },
+  };
   const page = await mountPage(async (path) => {
     assert.equal(path, '/api/forge-iam/view');
     return Response.json(ready);
-  });
+  }, { services: hostServices });
   t.after(() => page.close());
   await page.settled();
   assert.throws(
-    () => page.mount('forge-iam-office-tasks'),
+    () => page.mount('forge-iam-office-tasks', { sessionId: 'session-new' }),
     /unknown component: forge-iam-office-tasks/u,
-    '不应注册 forge-iam-office-tasks 槽位',
+    '即使企业能力就绪且宿主提供会话与输入服务，也不应注册 forge-iam-office-tasks 槽位',
   );
 });
 

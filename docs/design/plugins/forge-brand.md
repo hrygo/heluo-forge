@@ -69,7 +69,7 @@
 | 形态 | 配置 bundle + Web 客户端插件：品牌 token、主题默认值、品牌位占位与页面身份 |
 | 运行位置 | Host 配置 + 客户端渲染（经 `ctx.slots`） |
 | 目标 DSH 与 SDK | 随目标版本 |
-| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`）；页面 `<head>`（标题、图标链接、manifest、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
+| 使用的 seam 或服务 | `slots`（`sidebar.brand.mark`、`sidebar.brand.name`、`conversation.hero.brand.mark`、`conversation.hero.frame`）；页面 `<head>`（标题、图标链接、manifest、安装名 `meta`）；`ctx.provide('forge-brand')`（只读令牌，当前无宿主消费方） |
 | 不修改的核心 | 组件结构、交互逻辑、安全提示组件、页面正文 |
 
 ## 5. 接口与配置
@@ -117,7 +117,7 @@ Web 客户端（`client.js`，`dsh.client.inject: ['slots']`）占用上游声�
 | `sidebar.brand.mark` | `dsh-client-ui-sidebar` | `{ size }` | 侧栏专用小原头标变体，装饰图片，`aria-hidden` |
 | `sidebar.brand.name` | `dsh-client-ui-sidebar` | 无 | 风格 A 一体实心铭牌锁标：粗体「小原」+ 蓝青渐变实心铭牌「办公」，无障碍名称为「小原办公」 |
 | `conversation.hero.brand.mark` | `dsh-client-ui-conversation` | `{ size, className }` | 右侧整体 Brand 锁标：底座化河洛蓝青玻璃态方圆徽章（底部贴合小原 AI 变体消除悬空截断感）+ 数字四角光框 + 竖向光丝分隔 + 双层「原启新境 · 智能工作台 / 小原办公 · XIAOYUAN WORK」，并用纯 CSS `:has()` 隐去宿主相邻原文案，沿用宿主类名以保留几何与悬停动效 |
-| `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态下渲染空间轻光场与 48 节活体蛇形游动河洛苍螭双模画布（蓄力-发力脉冲推进、比特鳞甲与数据脊柱光脉 / AI 代码矩阵交替、起落隐现历史苍螭龙印）；对话态保持纯透 |
+| `conversation.hero.frame` | `dsh-client-ui-conversation` | `{ hero, children }` | 首页空白态下渲染空间轻光场与 48 节活体蛇形游动河洛苍螭双模画布（雕塑龙头、双叉螭角、6 枚贴脊流线背鳍、四肢流光、螭尾云焰、V 形数字电路鳞纹、双股数据脊柱与发力脉冲环 / AI 代码矩阵交替，并采用静态查找表、解析求导、零逐帧分配缓冲、样式色板缓存与离屏代码纹理惰性构建）；对话态保持纯透 |
 
 占位规则：
 
@@ -189,7 +189,7 @@ flowchart TD
 
 | 层级 | 覆盖 | 命令 | 状态 |
 |---|---|---|---|
-| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、占位渲染、页面身份与还原 | `pnpm --filter @heluo/forge-brand test` | 37 项通过（2026-12-02，小原办公静态主图标） |
+| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、占位渲染、苍螭游动动力学与性能守卫、页面身份与还原 | `pnpm --filter @heluo/forge-brand test` | 38 项通过（2026-12-03，小原办公专区锁标、苍螭游动与性能守卫） |
 | 渲染抽查 | Chromium 夹具：侧栏字标的字号层次和无障碍名称，侧栏和首页的图标解码、显示尺寸与宿主类名，Favicon、Apple 主屏链接和应用清单使用同一图标 | 本机无头 Chromium | 2026-12-02 浅底侧栏与深底首页通过 |
 | 契约 | 槽名、宿主传入与上游 `0.2.2-rc.5` 一致 | 对照上游包源码 | 已核对（离线） |
 | 集成 | 真实 Web 宿主（DSH `0.2.2-rc.5`，macOS 本机，已装企业包）浅/深两种主题下三个品牌位、页面身份与补丁行落地 | `dsh --profile web` + 浏览器 DOM 核对 | 2026-12-01 苍螭与「河洛」已通过。小原办公静态主图标、桌面壳内与 Windows 端待实测 |
