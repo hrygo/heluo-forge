@@ -5,6 +5,7 @@ import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { readCoremailInstallation } from '../scripts/lib/coremail-host/coremail-installation.mjs';
 
 const target = {
@@ -13,7 +14,7 @@ const target = {
 }[`${process.platform}-${process.arch}`];
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-test('the bundled Host transfers startup activation to its selected Agent', { timeout: 2_000 }, async (t) => {
+test('the bundled Host gives each selected Agent its own revocable mount', { timeout: 2_000 }, async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-holder-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = scratch.path;
@@ -21,27 +22,54 @@ test('the bundled Host transfers startup activation to its selected Agent', { ti
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
   });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const install = { protocol: 'coremail-managed-v1', ref: { version: '1.2.3', install_id: 'prepared' },
+    root: scratch.path, app: join('node_modules', 'coremail'), node: process.execPath, clientSha256: sha256('client') };
+  const appRoot = join(install.root, install.app);
+  const providerEntry = join(appRoot, 'src', 'managed', 'dsh-host.js');
   const active = new Map();
+  const mounts = new Map();
   let changed = Promise.withResolvers();
   const notify = () => { changed.resolve(); changed = Promise.withResolvers(); };
   const wait = async (condition) => { while (!condition()) await changed.promise; };
   const fixtureKey = Symbol.for('forge.test.coremail-holder');
-  globalThis[fixtureKey] = ({ signal, readScope }) => {
+  const providerKey = Symbol.for('forge.test.coremail-provider');
+  globalThis[providerKey] = async (_ctx, { owner }, lifecycle) => {
+    mounts.set(owner.session_id, lifecycle);
+    notify();
+    if (owner.session_id === 'web' && lifecycle?.signal) {
+      await new Promise((resolve) => lifecycle.signal.addEventListener('abort', resolve, { once: true }));
+      return;
+    }
+    return { dispose() {} };
+  };
+  globalThis[fixtureKey] = async ({ signal, readScope, withMount }) => {
     const { profile, sessionId } = readScope();
     active.set(sessionId, profile);
     notify();
-    return new Promise((resolve) => signal.addEventListener('abort', () => {
+    try {
+      if (sessionId !== profile) {
+        await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        return;
+      }
+      const expires = Date.now() + 60_000;
+      await withMount({ proofExpiresAt: profile === 'web' ? Date.now() + 1_000 : expires, value: {
+        expires_at: expires, grant: 'synthetic', instance: { id: 'instance', port: 4000 },
+        dsh_mail: { plugin_id: 'dsh-mail', version: install.ref.version, entry: providerEntry,
+          nodePath: install.node, client_sha256: install.clientSha256, [['zy', 'Mail', 'Root'].join('')]: appRoot },
+      } }, { commit: () => true, isActive: () => !signal.aborted, revoke() {} });
+    } finally {
       active.delete(sessionId);
       notify();
-      resolve(false);
-    }, { once: true }));
+    }
   };
-  t.after(() => { delete globalThis[fixtureKey]; });
+  t.after(() => { delete globalThis[fixtureKey]; delete globalThis[providerKey]; });
   const entry = new URL('../scripts/lib/coremail-host/coremail.mjs', import.meta.url);
   const imports = new Map([
     ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
     ['./coremail-installation.mjs', `export const verifyCoremailTree = () => {};
-      export const readCoremailInstallation = async () => ({ protocol: 'coremail-managed-v1', ref: { install_id: 'prepared' } });`],
+      export const readCoremailInstallation = async () => (${JSON.stringify(install)});`],
+    [pathToFileURL(providerEntry).href, 'export const apply = globalThis[Symbol.for("forge.test.coremail-provider")]'],
     ['./managed-activation.mjs', 'export const runManagedActivation = globalThis[Symbol.for("forge.test.coremail-holder")]'],
   ]);
   const hook = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -72,13 +100,27 @@ test('the bundled Host transfers startup activation to its selected Agent', { ti
   await wait(() => active.size === 2);
   web.open();
   desktop.open();
-  await wait(() => active.has('web') && active.has('heluo-desktop'));
+  await wait(() => mounts.has('web') && mounts.has('heluo-desktop'));
   assert.equal(active.size, 2);
-  web.close();
+  const webMount = mounts.get('web');
+  const desktopMount = mounts.get('heluo-desktop');
+  assert.ok(webMount?.signal instanceof AbortSignal, 'Forge supplies a cancellation signal to the provider');
+  assert.equal(webMount.isActive(), true);
+  assert.equal(desktopMount.isActive(), true);
+
+  // The first proof expires while its provider is still mounting.
+  t.mock.timers.tick(1_000);
   await wait(() => !active.has('web'));
+  assert.equal(webMount.signal.aborted, true);
+  assert.equal(webMount.isActive(), false);
   assert.deepEqual([...active.keys()], ['heluo-desktop']);
+  assert.equal(desktopMount.isActive(), true);
+
+  web.close();
   desktop.close();
   await wait(() => active.size === 0);
+  assert.equal(desktopMount.signal.aborted, true);
+  assert.equal(desktopMount.isActive(), false);
 });
 
 test('the signed v2 installation uses a 32-character build identifier and full artifact digests',

@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.70 |
+| 版本 | V0.3.71 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -143,6 +143,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 在私版加入按当前会话授权的浏览器入口。Host 启动后独立后台探测，Agent 会话切换撤回旧入口。用锁定 DSH 和 Chromium 验证 Web 与 Desktop 均加载私版模块，当前会话无有效挂载时保持关闭。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [x] 接入 v2 首次连接入口。按签名材料分别核验候选和活动安装身份。只有已验证可达的当前会话可发起连接，授权完成后由活动安装重新探测和启动。
 - [x] macOS arm64 使用新版 `development` 原件和本机试装签名，经员工 ZIP 冷装后在实际 Forge Web 验收探测、首次连接和启用。可达且已授权时启动完整服务并挂载 `dsh-mail`，不可达时保留安装，工作台在两种情况下均可用。 [新版开发渠道实物试装](../design/verification/coremail-bundled-activation.md#新版开发渠道实物试装)
+- [x] Forge 私版挂载入口传入当前授予判据与独立取消信号。隔离回归覆盖证明到期取消仍在等待的挂载、另一 profile 继续可用及其退出时独立撤回。 [撤回验证](../design/verification/coremail-bundled-activation.md#原生-dsh-会话隔离与浏览器撤回)
 - [ ] 使用原生签名材料和真实受管接口验收可达后整套启用、不可达时保持安装，以及首次连接、会话切换和撤回。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
 - [ ] 执行 `node --test packages/forge-enterprise/test/coremail-component.test.mjs tests/desktop-shell-contract.test.mjs` 和 `pnpm check`。锁定 DSH 的两个受管 profiles 分别联验实质入口。独立提交。

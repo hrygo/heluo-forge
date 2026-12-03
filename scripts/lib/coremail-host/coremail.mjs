@@ -183,7 +183,7 @@ async function mountMail(ctx, installation, ref, owner, lease, signal, isActive)
     instance: { id: lease.instance.id, port: lease.instance.port }, grant: lease.grant,
     [APP_ROOT_FIELD]: appRoot, nodePath: installation.node, clientSha256: mail.client_sha256,
     ...(installation.protocol === 'coremail-managed-v2' && { store_id: lease.store_id }),
-  });
+  }, { signal, isActive });
 }
 
 async function activate(ctx, agent, sessionId, generation, signal, home, trust, installation, publishClient) {
@@ -247,35 +247,57 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
       let value = lease.value;
       let proofExpires = lease.proofExpiresAt;
       let mount;
+      let mountLifetime;
+      let mountDeadline;
+      const remaining = () => Math.min(value.expires_at, proofExpires) - Date.now();
+      const current = () => isActive() && !mountLifetime?.signal.aborted && remaining() > 0;
+      const abortMount = () => {
+        clearTimeout(mountDeadline);
+        mountLifetime?.abort();
+      };
+      const scheduleMountDeadline = () => {
+        clearTimeout(mountDeadline);
+        const lifetime = mountLifetime;
+        mountDeadline = setTimeout(() => lifetime.abort(), Math.max(1, remaining())).unref();
+      };
       const mountClient = async () => {
-        mount = await mountMail(ctx, installation, ref, owner, value, signal, isActive);
-        if (MANAGED_CLIENT_PATH.test(mount?.client_url ?? '') && isActive()) {
-          publishClient({ agent, url: mount.client_url, current: () => isActive() && value.expires_at > Date.now() });
+        mountLifetime = new AbortController();
+        const mountSignal = AbortSignal.any([signal, mountLifetime.signal]);
+        const currentMount = () => !mountSignal.aborted && current();
+        scheduleMountDeadline();
+        try {
+          mount = await mountMail(ctx, installation, ref, owner, value, mountSignal, currentMount);
+        } catch (error) {
+          if (!mountSignal.aborted) throw error;
+        }
+        if (MANAGED_CLIENT_PATH.test(mount?.client_url ?? '') && currentMount()) {
+          publishClient({ agent, url: mount.client_url, current: currentMount });
         }
       };
       try {
         if (agent) await mountClient();
-        while ((!agent || mount) && isActive()) {
-          const remaining = Math.min(value.expires_at, proofExpires) - Date.now();
-          if (!Number.isFinite(remaining) || remaining <= 0) return;
-          await sleep(Math.max(1, Math.floor(remaining / 2)), undefined, { signal });
-          if (!isActive()) return;
+        while ((!agent || mount) && current()) {
+          await sleep(Math.max(1, Math.floor(remaining() / 2)), undefined, { signal });
+          if (!current()) return;
           const proof = await probe();
-          if (!proof || !isActive()) return;
+          if (!proof || !current()) return;
           const next = await acquire(randomUUID(), proof, value.grant);
-          if (!healthy(next) || !refreshProof(proof)) return;
-          if (mount && (next.grant !== value.grant || next.instance.id !== value.instance.id)) {
+          if (!current() || !healthy(next) || !refreshProof(proof)) return;
+          const replaced = mount && (next.grant !== value.grant || next.instance.id !== value.instance.id);
+          if (replaced) {
+            abortMount();
             publishClient(undefined);
             await mount.dispose();
             mount = undefined;
-            value = next;
-            await mountClient();
           }
           value = next;
           proofExpires = proof.expiresAt;
+          if (replaced) await mountClient();
+          else if (mount) scheduleMountDeadline();
         }
       } finally {
         revoke();
+        abortMount();
         publishClient(undefined);
         await mount?.dispose();
       }

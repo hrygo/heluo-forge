@@ -310,6 +310,8 @@ node scripts/probe/run-coremail-s0.mjs "$APP_EXECUTABLE" --desktop --shared --ma
 
 独立复跑覆盖上述正常流和撤回。候选自带全量用例在篡改运行时的负向场景先返回 `MANAGED_TIMEOUT`，预期为 `MANAGED_INSTALLED_RUNTIME_CHANGED`。两次独立运行也分别出现一次激活超时和一次启动撤回。冷启动稳定性、负向错误回执、正式签名闭包、其余目标平台与真实邮箱仍待验收。
 
+2026-12-03 复用 Forge 私版 Host 入口与隔离的上游挂载替身。基线在挂载接口未收到取消信号的断言处失败。接入后，Web 证明到期取消尚未完成的挂载，Desktop 保持有效。Desktop 关闭时取消其独立挂载。Node `24.21.0` 的 Host 与授予编排定向用例共通过 37 项。签名制品与真实适配器的联合复验待取证。
+
 ### Linux 容器宿主复跑
 
 2026-12-01 对 Forge `4dbbaf03` 复跑锁定 DSH `0.2.2-rc.5` 和 Node `24.21.0`。两种架构各自安装官方 DSH 依赖。arm64 Node 归档的 SHA-256 与官方清单一致。执行容器使用 `--network none`、普通用户和只读检出目录。x64 为容器跨架构用户态。
