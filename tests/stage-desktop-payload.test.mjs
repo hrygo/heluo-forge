@@ -834,7 +834,7 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   const refuseIncomplete = finalGate.split(/^      - /mu).find((step) => step.startsWith('name: Refuse an incomplete release workflow\n'));
   assert.ok(refuseIncomplete);
   for (const id of requiredJobs) assert.ok(refuseIncomplete.includes(`needs.${id}.result != 'success'`));
-  assert.ok(refuseIncomplete.includes("needs.site.result != 'success' && needs.site.result != 'skipped'"));
+  assert.ok(refuseIncomplete.includes("needs.site.result != 'success'"));
   assert.doesNotMatch(refuseIncomplete, /^        continue-on-error:/mu);
   assert.match(refuseIncomplete, /^          exit 1$/mu);
   assert.ok(finalGate.includes('name: employee-source-receipt'));

@@ -742,7 +742,6 @@ jobs:
   site:
     name: download site package (ubuntu-x64)
     needs: [employee, plugin, desktop-mac, desktop-windows, desktop-linux-x64, desktop-linux-arm64]
-    if: ${{ needs.employee.outputs.site_eligibility == 'download-site-eligible' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: release-bundle
@@ -773,14 +772,20 @@ jobs:
         id: site
         env:
           GH_TOKEN: ${{ github.token }}
+          SITE_ELIGIBILITY: ${{ needs.employee.outputs.site_eligibility }}
         run: |
           # The Release the assets were read from is handed to the upload below: a
           # draft deleted and recreated in between must not receive this package.
+          site_options=()
+          if [[ "$SITE_ELIGIBILITY" == 'restricted-draft-only' ]]; then
+            site_options+=(--allow-embedded-client-secret)
+          fi
           node scripts/build-site-package.mjs \
             --tag "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --source-receipt "$RUNNER_TEMP/employee-handoff/employee-source-receipt.json" \
             --output "$RUNNER_TEMP/site" \
+            "${site_options[@]}" \
             --json > "$RUNNER_TEMP/site-package.json"
           node --input-type=module -e '
             import { appendFileSync, readFileSync } from "node:fs";
@@ -825,7 +830,7 @@ jobs:
             needs.desktop-windows.result != 'success' ||
             needs.desktop-linux-x64.result != 'success' ||
             needs.desktop-linux-arm64.result != 'success' ||
-            (needs.site.result != 'success' && needs.site.result != 'skipped')
+            needs.site.result != 'success'
           }}
         run: |
           echo 'A required release job did not succeed. Review the producer jobs before distributing this draft.' >&2

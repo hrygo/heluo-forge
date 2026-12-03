@@ -125,13 +125,11 @@ test('final gate reads the exact draft and verifies every active asset without d
   assert.deepEqual(fixture.calls.slice(1, -1).toSorted(), downloaded.map((name) => `${RELEASE}/assets/${fixture.find(name).id}`).toSorted());
 });
 
-test('restricted draft without optional assets passes only when the site job skipped', async () => {
-  const fixture = fakeDraft({ restricted: true, engineering: false });
-  assert.equal((await fixture.run()).assetCount, 13);
-  await assert.rejects(fixture.run({ siteResult: 'success' }), { code: 'SITE_RESULT_MISMATCH' });
-  fixture.add(SITE, 'stale site');
-  await assert.rejects(fixture.run(), { code: 'ASSET_UNEXPECTED' });
-  await assert.rejects(fakeDraft({ site: false }).run(), { code: 'SITE_RESULT_MISMATCH' });
+test('restricted draft without optional assets passes when the site job succeeded', async () => {
+  const fixture = fakeDraft({ restricted: true, engineering: false, site: true });
+  assert.equal((await fixture.run({ siteResult: 'success' })).assetCount, 15);
+  await assert.rejects(fixture.run({ siteResult: 'skipped' }), { code: 'SITE_RESULT_MISMATCH' });
+  await assert.rejects(fakeDraft({ restricted: true, engineering: false, site: false }).run({ siteResult: 'success' }), { code: 'ASSET_MISSING' });
   await assert.rejects(fixture.run({ siteResult: 'failure' }), { code: 'BAD_ARGUMENT' });
   const extraEngineering = fakeDraft({ engineering: false });
   extraEngineering.add(ENGINEERING, 'stale engineering fixture');
@@ -254,8 +252,11 @@ test('final direct read fails when a required release asset changes during recei
   ]) {
     await assert.rejects(changeAsLastReceiptIsRead(fakeDraft(), change), { code });
   }
-  const restricted = fakeDraft({ restricted: true });
-  await assert.rejects(changeAsLastReceiptIsRead(restricted, (fixture) => fixture.add(SITE_RECEIPT, 'stale site receipt')), { code: 'ASSET_UNEXPECTED' });
+  const restricted = fakeDraft({ restricted: true, site: true });
+  await assert.rejects(changeAsLastReceiptIsRead({
+    ...restricted,
+    run: (overrides) => restricted.run({ siteResult: 'success', ...overrides }),
+  }, (fixture) => fixture.remove(SITE)), { code: 'ASSET_MISSING' });
   const reordered = fakeDraft();
   assert.equal((await changeAsLastReceiptIsRead(reordered, ({ release }) => release.assets.reverse())).assetCount, 16);
 });
