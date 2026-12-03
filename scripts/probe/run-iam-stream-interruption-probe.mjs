@@ -227,7 +227,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       agent.followup(createUserMessage({ source: { kind: 'user' }, content: request.messages[0].content }));
     } });
     active = { posts: 0, diagnostics: [], idHeader: 'X-Request-Id', onResponse(res, post) {
-      if (post === 1) res.end(`${toolDelta('committed-tool', '{}')}${completion(null, 'tool_calls')}data: [DONE]\n\n`);
+      if (post === 1) res.end(toolDelta('committed-tool', '{}') + completion(null, 'tool_calls'));
       else if (post === 2) res.end(completion(reply) + toolDelta('failed-tool', '{'));
       else res.end(`${completion('replacement')}${completion(null, 'stop')}data: [DONE]\n\n`);
     } };
@@ -250,6 +250,38 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       active = undefined;
     }
   });
+
+  for (const [shape, tail] of [['missing marker', ''], ['single trailing newline', 'data: [DONE]\n']]) {
+    await t.test(`the agent commits one answer on explicit stop and EOF with ${shape}`, async () => {
+      const closedTurn = Promise.withResolvers();
+      const messages = [];
+      const sessionId = `clean-eof-${tail.length}`;
+      active = {
+        posts: 0, diagnostics: [], idHeader: 'X-Request-Id', headers: { 'Retry-After': '0' },
+        onResponse(res) { res.end(completion(reply) + completion(null, 'stop') + tail); },
+      };
+      const owner = ctx.plugin({ name: sessionId, inject: ['agents'], async apply(scope) {
+        scope.on('session/event', (session, event) => {
+          if (session.id !== sessionId) return;
+          if (event.type === 'assistant/message') messages.push(event.data.message);
+          if (event.type === 'turn/end') closedTurn.resolve(event.data.reason);
+        });
+        const { agent } = await scope.agents.create({ sessionId, agentOptions: { provider, model } });
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: request.messages[0].content }));
+      } });
+      try {
+        await owner.await();
+        const signal = AbortSignal.timeout(5_000);
+        const reason = await Promise.race([closedTurn.promise, once(signal, 'abort').then(() => { throw signal.reason; })]);
+        assert.deepEqual({ posts: active.posts, result: reason.kind }, { posts: 1, result: 'completed' });
+        assert.deepEqual(messages.map(message => message.content), [[{ type: 'text', text: reply }]]);
+      } finally {
+        await owner.dispose();
+        active.response?.destroy();
+        active = undefined;
+      }
+    });
+  }
 
   await t.test('stops on cancellation during backoff and does not redispatch', async () => {
     active = { posts: 0, diagnostics: [], idHeader: 'X-Request-Id', onResponse: res => res.end() };
@@ -278,6 +310,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         assert.deepEqual(decision, attempt < 6 ? { kind: 'retry' } : undefined);
       }
       assert.equal(active.posts, 6);
+      assert.deepEqual(active.diagnostics.map(event => event.transport.stepAttempt), [1, 2, 3, 4, 5, 6]);
     } finally {
       active = undefined;
     }
@@ -334,6 +367,8 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       const event = active.diagnostics.at(-1);
       assert.equal(event.detailCode, 'TIMEOUT');
       assert.equal(event.transport.output, true);
+      assert.equal(event.transport.stepAttempt, 2);
+      assert.ok(Number.isSafeInteger(event.transport.elapsedMs) && event.transport.elapsedMs >= 0);
       assert.equal(await recover({ provider, signal, failure: replacement.at(-1).reason.failure }, async () => undefined), undefined);
       assert.equal(active.posts, 2);
     } finally {
@@ -367,24 +402,44 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     assert.equal(event.transport.ended, false);
   });
 
-  for (const withFinishReason of [false, true]) {
-    await t.test(`reports a partial response without [DONE] ${withFinishReason ? 'with' : 'without'} finish_reason`, async () => {
-      const result = await runCall({
-        onResponse: res => res.write(completion(reply)),
-        onDelta(res) {
-          // Send later wire activity without another increment. In particular,
-          // the SDK's closing block must not replace the last real increment.
-          const timer = setTimeout(() => res.end(ping + (withFinishReason ? completion(null, 'stop') : '')), 40);
-          res.once('close', () => clearTimeout(timer));
-        },
-      });
-      const { transport } = assertFailure(result, interrupted, true);
-      assert.equal(transport.ended, false);
-      assert.ok(Date.parse(transport.lastWireAt) > Date.parse(transport.lastEventAt));
-      assert.ok(Number.isInteger(transport.wireIdleMs) && transport.wireIdleMs >= 0);
-      assert.ok(transport.idleMs > transport.wireIdleMs);
+  await t.test('reports a partial answer when EOF has neither a marker nor a finish reason', async () => {
+    const result = await runCall({
+      onResponse: res => res.write(completion(reply)),
+      onDelta(res) {
+        // Later wire activity must not replace the last real increment.
+        const timer = setTimeout(() => res.end(ping), 40);
+        res.once('close', () => clearTimeout(timer));
+      },
     });
-  }
+    const { transport } = assertFailure(result, interrupted, true);
+    assert.equal(transport.ended, false);
+    assert.ok(Date.parse(transport.lastWireAt) > Date.parse(transport.lastEventAt));
+    assert.ok(Number.isInteger(transport.wireIdleMs) && transport.wireIdleMs >= 0);
+    assert.ok(transport.idleMs > transport.wireIdleMs);
+  });
+
+  await t.test('a socket cut after a finish reason retains the fault and does not commit', async () => {
+    const result = await runCall({
+      onResponse(res) { res.write(completion(reply) + completion(null, 'stop')); },
+      onDelta(res) { res.destroy(); },
+    });
+    const event = assertFailure(result, interrupted, true);
+    assert.equal(event.detailCode, 'TRANSPORT');
+    assert.ok(['ECONNRESET', 'UND_ERR_SOCKET'].includes(event.transport.fault));
+    assert.ok(Number.isSafeInteger(event.transport.elapsedMs) && event.transport.elapsedMs >= 0);
+    assert.equal(event.transport.stepAttempt, 1);
+  });
+
+  await t.test('an explicit tool finish with incomplete arguments remains a failed answer', async () => {
+    const tool = `data: ${JSON.stringify({
+      id: 'synthetic-stream', object: 'chat.completion.chunk', model,
+      choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'incomplete-tool',
+        type: 'function', function: { name: 'probe_count', arguments: '{' } }] }, finish_reason: 'tool_calls' }],
+    })}\n\n`;
+    const result = await runCall({ onResponse: res => res.end(tool) });
+    assert.equal(result.chunks.at(-1).reason.kind, 'error');
+    assert.ok(!result.chunks.some(chunk => chunk.type === 'block-end' && chunk.block?.type === 'tool-call'));
+  });
 
   await t.test('ping comments refresh wire activity while content still times out', async () => {
     let heartbeats = 0;

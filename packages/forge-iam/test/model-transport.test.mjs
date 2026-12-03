@@ -298,13 +298,18 @@ test('native calls with session capture require a session and its dispatch conte
   }
 });
 
+function assertFirstAttemptTransport({ elapsedMs, ...transport }, expected) {
+  assert.ok(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0);
+  assert.deepEqual(transport, { ...expected, stepAttempt: 1 });
+}
+
 test('a gateway rejection of the IAM token requires login and sends exactly one model request', async t => {
   const result = await fixture(t, 'invalid-iam-token');
   assert.equal(result.responseStatus, 401);
   assert.equal(result.attempts, 1);
   assert.equal(result.posts, 1);
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_IAM_TOKEN_REJECTED');
-  assert.deepEqual(JSON.parse(readFileSync(result.log, 'utf8')).transport,
+  assertFirstAttemptTransport(JSON.parse(readFileSync(result.log, 'utf8')).transport,
     { phase: 'response', status: 401, output: false, retrying: false });
 });
 
@@ -320,7 +325,7 @@ test('retries once only after a verified refusal to connect, with fresh credenti
   const rows = diagnostics.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].detailCode, 'TRANSPORT');
-  assert.deepEqual(rows[0].transport, { phase: 'before-send', fault: 'ECONNREFUSED', output: false, retrying: true });
+  assertFirstAttemptTransport(rows[0].transport, { phase: 'before-send', fault: 'ECONNREFUSED', output: false, retrying: true });
 });
 
 test('retries DNS and connect failures only when the original POST could not have been sent', async t => {
@@ -343,7 +348,7 @@ test('retries DNS and connect failures only when the original POST could not hav
         { type: 'text-delta', text: 'ok' },
         { type: 'finish', reason: { kind: 'stop' } },
       ]);
-      assert.deepEqual(JSON.parse(readFileSync(result.log, 'utf8')).transport,
+      assertFirstAttemptTransport(JSON.parse(readFileSync(result.log, 'utf8')).transport,
         { phase: 'before-send', fault, output: false, retrying: true });
     });
   }
@@ -412,7 +417,7 @@ test('does not replay ambiguous delivery, HTTP failure, output or cancellation',
       assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
       const text = readFileSync(result.log, 'utf8');
       assert.doesNotMatch(text, /sensitive-test|127\.0\.0\.1/);
-      assert.deepEqual(JSON.parse(text).transport, { phase, output: false, retrying: false, ...extras });
+      assertFirstAttemptTransport(JSON.parse(text).transport, { phase, output: false, retrying: false, ...extras });
     });
   }
   const cancelled = await fixture(t, 'cancelled');

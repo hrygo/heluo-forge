@@ -20,7 +20,7 @@ import {
 import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
-import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall } from './model-transport.mjs';
+import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall, observeModelCompletion } from './model-transport.mjs';
 import {
   NO_RETRY_POLICY,
   THINKING_LEVELS,
@@ -1134,6 +1134,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         const sentBeforeAttempt = call.sent;
         const attempt = observeTransport ? {
           calls: 0, version, binding: lastId, expectedBinding, withDispatchAccessToken,
+          stepAttempt: (call.retry?.retries ?? 0) + 1,
           sent() { call.sent = true; },
           restoreSent() { call.sent = sentBeforeAttempt; },
           accept() { this.accepted = true; stopWatching ??= watchAcceptedStream(session, call.lease, signal); },
@@ -1191,9 +1192,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             let failure;
             if (chunk.type === 'finish' && chunk.reason?.kind !== 'aborted') {
               failure = chunk.reason?.failure;
-              // pi-ai can produce a stop result from finish_reason alone.
-              // An observed EOF without the gateway's SSE terminator is incomplete.
-              if (!failure && attempt?.wireEnd === 'eof') failure = { code: 'STREAM_CLOSED' };
+              // A clean EOF may follow an explicit protocol finish without [DONE].
+              // A normalized stop alone does not establish protocol completion.
+              if (!failure && attempt?.wireEnd === 'eof' && !attempt.protocolCompleted) failure = { code: 'STREAM_CLOSED' };
+              if (!failure && attempt?.wireEnd === 'error') failure = { code: 'TRANSPORT' };
               if (failure && attempt) attempt.failedAtTick ??= performance.now();
             }
             const preconnectFault = modelPreconnectFault(attempt);
@@ -2226,8 +2228,8 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
     id: provider, name: '企业模型', baseUrl: baseURL,
     auth: { apiKey: { name: '企业个人访问凭证', resolve: async ({ credential }) => ({ auth: { apiKey: credential?.key }, source: 'enterprise' }) } },
     getModels: () => catalog,
-    stream: (model, context, options) => protocol.stream(model, context, fetchOptions(options)),
-    streamSimple: (model, context, options) => protocol.streamSimple(model, context, fetchOptions(options))
+    stream: (model, context, options) => observeModelCompletion(protocol.stream(model, context, fetchOptions(options))),
+    streamSimple: (model, context, options) => observeModelCompletion(protocol.streamSimple(model, context, fetchOptions(options)))
   };
   // The gateway keeps the socket alive with `: ping` comments every 15s, but the
   // host watchdog counts parsed events and a comment never becomes one: only the

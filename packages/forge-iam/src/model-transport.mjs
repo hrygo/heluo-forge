@@ -9,6 +9,8 @@ const modelCallScope = new AsyncLocalStorage();
 const transportFaults = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
 ]);
+const safeTransportFault = code => transportFaults.has(code) ? code : undefined;
+const completionReasons = new Set(['stop', 'end', 'length', 'function_call', 'tool_calls']);
 const maxRetryAfterMs = 86_400_000;
 // The gateway's own request id is the only join key its operators can search.
 // It is opaque to the plugin, so the writer accepts a bounded safe charset only.
@@ -103,6 +105,7 @@ function observeSseResponse(response, attempt, signal) {
       catch (cause) {
         // This is a rejection from the upstream body, after the HTTP headers.
         if (cancelled) return;
+        if (!signal?.aborted) attempt.fault = safeTransportFault((cause?.cause ?? cause)?.code);
         finishWire('error');
         reader.releaseLock();
         controller.error(cause);
@@ -153,6 +156,26 @@ export const trackModelAttempt = (dispatch, attempt) => trackStream(scope, attem
 // stream's execution context to share the call between the guard and adapter.
 export const trackModelCall = (dispatch, call) => trackStream(modelCallScope, call, dispatch);
 export const currentModelCall = () => modelCallScope.getStore();
+
+// Read explicit protocol completion before the Host maps SDK events into ModelChunks.
+export function observeModelCompletion(stream) {
+  const attempt = scope.getStore();
+  if (!attempt) return stream;
+  return new Proxy(stream, {
+    get(target, key) {
+      if (key === Symbol.asyncIterator) return async function* () {
+        for await (const event of target) {
+          if (event.type === 'done' && completionReasons.has(event.message?.rawStopReason)) {
+            attempt.protocolCompleted = true;
+          }
+          yield event;
+        }
+      };
+      const value = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
 
 export function modelPreconnectFault(attempt) {
   if (attempt?.calls === 1 && attempt.status === undefined && attempt.failedBeforeSend) return attempt.fault;
@@ -234,6 +257,7 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
         const request = { ...init, headers: outgoing, redirect: 'manual' };
         if (!attempt) return fetcher(input, request);
         attempt.calls++;
+        attempt.requestTick = performance.now();
         attempt.sent?.();
         attempt.failedBeforeSend = false;
         try {
@@ -259,7 +283,7 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
             && request.dispatcher === undefined && !signal?.aborted
             && Array.isArray(connectErrors) && connectErrors.length > 0 && connectErrors.every(isConnectFailure);
           const fault = (attempt.failedBeforeSend ? connectErrors[0] : socket)?.code;
-          attempt.fault = transportFaults.has(fault) ? fault : undefined;
+          attempt.fault = safeTransportFault(fault);
           // Publish the proof before the SDK handles the failure: the Host's
           // deadline can expire while the SDK is still unwinding.
           if (modelPreconnectFault(attempt)) attempt.restoreSent?.();
@@ -293,6 +317,8 @@ export function modelTransportDiagnostic(attempt, output, retrying) {
   return {
     phase: attempt.status === undefined ? (modelPreconnectFault(attempt) ? 'before-send' : 'unknown') : 'response',
     status: attempt.status, retryAfterMs: attempt.retryAfterMs, fault: attempt.fault, output, retrying,
+    ...(Number.isFinite(attempt.requestTick) ? { elapsedMs: Math.max(0, Math.floor(failureTick - attempt.requestTick)) } : {}),
+    ...(Number.isSafeInteger(attempt.stepAttempt) && attempt.stepAttempt > 0 ? { stepAttempt: attempt.stepAttempt } : {}),
     ...(Number.isFinite(lastEventAt) ? { lastEventAt: new Date(lastEventAt).toISOString() } : {}),
     ...(Number.isFinite(contentTick) ? { idleMs: Math.max(0, Math.floor(failureTick - contentTick)) } : {}),
     ...(Number.isFinite(lastWireAt) ? { lastWireAt: new Date(lastWireAt).toISOString() } : {}),
@@ -306,7 +332,7 @@ const diagnosticTimestamp = value => typeof value === 'string' && value.length <
 
 export function sanitizeModelTransport(transport) {
   if (!['before-send', 'response', 'unknown'].includes(transport?.phase)) return undefined;
-  const { phase, fault, status, retryAfterMs, output, retrying, lastEventAt, idleMs, lastWireAt, wireIdleMs, ended, requestId } = transport;
+  const { phase, fault, status, retryAfterMs, output, retrying, elapsedMs, stepAttempt, lastEventAt, idleMs, lastWireAt, wireIdleMs, ended, requestId } = transport;
   const lastEvent = diagnosticTimestamp(lastEventAt);
   const lastWire = diagnosticTimestamp(lastWireAt);
   return {
@@ -314,6 +340,8 @@ export function sanitizeModelTransport(transport) {
     ...(transportFaults.has(fault) ? { fault } : {}),
     ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}),
     ...(Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= maxRetryAfterMs ? { retryAfterMs } : {}),
+    ...(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 ? { elapsedMs } : {}),
+    ...(Number.isSafeInteger(stepAttempt) && stepAttempt > 0 ? { stepAttempt } : {}),
     ...(Number.isFinite(lastEvent) ? { lastEventAt: new Date(lastEvent).toISOString() } : {}),
     ...(Number.isInteger(idleMs) && idleMs >= 0 ? { idleMs } : {}),
     ...(Number.isFinite(lastWire) ? { lastWireAt: new Date(lastWire).toISOString() } : {}),

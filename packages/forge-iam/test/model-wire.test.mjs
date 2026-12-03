@@ -90,7 +90,8 @@ test('EOF before a standalone marker reports ended=false', async () => {
 });
 
 test('body errors propagate unchanged and downstream cancellation reaches the source', async () => {
-  const cause = new Error('synthetic wire error');
+  const socket = Object.assign(new Error('synthetic socket error'), { code: 'ECONNRESET' });
+  const cause = new Error('synthetic wire error', { cause: socket });
   let upstream;
   const source = sseResponse(new ReadableStream({ start(controller) { upstream = controller; } }));
   const { attempt, response } = await fetchModelResponse(source);
@@ -100,7 +101,10 @@ test('body errors propagate unchanged and downstream cancellation reaches the so
   await assert.rejects(pending, error => error === cause);
   assert.equal(attempt.wireEnd, 'error');
   assert.ok(Number.isFinite(attempt.failedAtTick));
-  assert.equal(modelTransportDiagnostic(attempt, false, false).ended, false);
+  const failureDiagnostic = modelTransportDiagnostic(attempt, false, false);
+  assert.equal(failureDiagnostic.ended, false);
+  assert.equal(failureDiagnostic.fault, 'ECONNRESET');
+  assert.ok(Number.isSafeInteger(failureDiagnostic.elapsedMs) && failureDiagnostic.elapsedMs >= 0);
 
   let cancellation;
   const attemptToCancel = await fetchModelResponse(sseResponse(new ReadableStream({
@@ -140,7 +144,7 @@ test('non-SSE response stays untouched and unknown wire evidence stays absent', 
 test('diagnostics measure content and wire silence with monotonic timestamps and whitelist fields', () => {
   const diagnostic = sanitizeModelTransport({
     ...modelTransportDiagnostic({
-      calls: 1, status: 200, acceptedTick: 100, lastEventTick: 180, lastWireTick: 220.25,
+      calls: 1, status: 200, requestTick: 40, acceptedTick: 100, lastEventTick: 180, lastWireTick: 220.25, stepAttempt: 2,
       lastEventAt: Date.UTC(2026, 11, 3, 0, 0, 30), lastWireAt: Date.UTC(2026, 11, 3),
       failedAtTick: 270.75, wireEnd: 'eof',
     }, true, false),
@@ -148,9 +152,12 @@ test('diagnostics measure content and wire silence with monotonic timestamps and
   });
   assert.deepEqual(diagnostic, {
     phase: 'response', status: 200, lastEventAt: '2026-12-03T00:00:30.000Z',
-    lastWireAt: '2026-12-03T00:00:00.000Z', idleMs: 90, wireIdleMs: 50, ended: false,
+    lastWireAt: '2026-12-03T00:00:00.000Z', elapsedMs: 230, idleMs: 90, wireIdleMs: 50, stepAttempt: 2, ended: false,
     output: true, retrying: false,
   });
-  const invalid = sanitizeModelTransport({ phase: 'response', wireIdleMs: -1, lastWireAt: 'invalid', ended: 'false' });
+  const invalid = sanitizeModelTransport({
+    phase: 'response', wireIdleMs: -1, lastWireAt: 'invalid', ended: 'false',
+    elapsedMs: Number.MAX_VALUE, stepAttempt: 0, fault: 'synthetic raw fault',
+  });
   assert.deepEqual(invalid, { phase: 'response', output: false, retrying: false });
 });

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.6 |
+| 版本 | V3.14.7 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -1012,13 +1012,13 @@ flowchart TD
 4. 无证据的失败不得归类为 `ENTERPRISE_GATEWAY_UNAVAILABLE`；
 5. 响应体只参与归类，不进入用户可见文案、日志或诊断快照；
 6. `ERROR_STATUS` 中每个 `IAM_*`／`CRED_*` 码在 `USER_CODE_BY_INTERNAL` 都有映射，且映射值必须同时具备文案与 HTTP 状态；
-7. 受管推理每次尝试派发一笔 POST。流中断按有无已交付内容增量分别报告 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 或 `ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED`。已观察到 SSE 在 `[DONE]` 前结束时，即使 SDK 报告正常结束，也按流中断处理。鉴权、撤权、额度和取消保留各自出口。
+7. 受管推理每次尝试派发一笔 POST。流中断按有无已交付内容增量分别报告 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 或 `ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED`。SSE 正常 EOF 前已收到协议明确的 `finish_reason`，且 SDK 确认完成时，即使缺少独立 `[DONE]` 也可提交。没有完成证据的 EOF 和响应期传输错误按流中断处理。鉴权、撤权、额度和取消保留各自出口。
 
 #### 8.1.5 重试边界
 
 目录同步的后台退避只覆盖 `ENTERPRISE_GATEWAY_UNAVAILABLE` 与 `ENTERPRISE_GATEWAY_RATE_LIMIT`；`QUOTA_EXHAUSTED` 与 `CALL_FAILED` 不参与自动重试，避免在额度耗尽或原因未知时反复撞击网关。
 
-目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒时直接显示失败。未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，独立于推理侧。推理可能在首个内容增量前消耗输入与推理 Token，已受理后的中断只报告失败。宿主对企业通道的重试策略为 `NO_RETRY_POLICY`。
+目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒时直接显示失败。未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，独立于推理侧。推理可能在首个内容增量前消耗输入与推理 Token。
 
 模型调用的绑定恢复与连接恢复共用一次自动重试预算。绑定变化由 `IAM_GATEWAY_BINDING_CHANGED` 触发，仅可在原请求未派发时恢复。目录重建共享一次进行中的操作，等待上限 5 秒。重新派发前复核取消状态、授权会话和模型准入。
 
@@ -1026,9 +1026,11 @@ flowchart TD
 
 受控传输在向 SDK 交付已证实未发送的错误之前恢复本次尝试发起前的派发记录。同一调用没有更早派发时，访问令牌在错误交付、退避或最终取票时到期，可在共用的五秒预算内续期。退避后仅接续原调用的时钟到期，并复核会话、模型准入、网关位置及凭据代次。若同一调用已有派发，例如图片请求已收到 HTTP 拒绝，后续的未发送连接失败保留早先的派发记录。
 
-企业 Agent 收到 2xx 后，瞬时 `TIMEOUT`、`TRANSPORT` 或 `STREAM_CLOSED` 可在当前模型步骤内重试，首段前与已输出后均适用。宿主先将上一笔流结算为 `assistant/attempt`，Forge IAM 在 `agent/request-error` 决定是否重新尝试。新流有独立草稿，只有成功流能提交 `assistant/message` 和执行工具。先前步骤已完成的工具保留在上下文中。直接流式调用返回该次尝试的结果。
+企业 Agent 收到 2xx 后，瞬时 `TIMEOUT`、`TRANSPORT` 或 `STREAM_CLOSED` 可在当前模型步骤内重试，首段前与已输出后均适用。宿主先将上一笔流结算为 `assistant/attempt`，Forge IAM 在 `agent/request-error` 决定是否重新尝试。新流有独立草稿，只有成功流能提交 `assistant/message` 和执行工具。先前步骤已完成的工具保留在上下文中。工具参数须通过宿主适配器校验。直接流式调用返回该次尝试的结果。
 
 重试默认最多 5 次，自首次可重试的断流起共用独立的 630 秒恢复窗口。首笔请求按流空闲阈值判定。窗口覆盖后续退避与尝试，重试中途再次断流不会刷新窗口。窗口在替换请求期间耗尽时，按该次请求是否已受理及是否已交付内容分类并记录诊断。退避从 250 毫秒指数增长并加 0–150 毫秒抖动，可采纳不超过 5 秒的 `Retry-After`。取消、授权或模型准入变化终止恢复。普通 `429`、`503` 回执及派发状态不明的连接失败保留各自出口。宿主通用重试策略保持 `NO_RETRY_POLICY`，底层 SDK 也关闭重试。重试重新采样，原请求与重试都可能计入用量。目标自动续跑在重试耗尽后的行为、企业网关的超时与计费、终端呈现待 [issue #618](https://github.com/hrygo/heluo-forge/issues/618) 验收。
+
+流中断诊断的 `elapsedMs` 从推理 POST 派发计时至失败，使用单调时钟。响应体读取失败沿用底层传输错误码白名单。`stepAttempt` 从 1 开始，标识当前模型步骤的尝试序号。`retrying` 表示传输层在确认请求未发出后安排的连接恢复。SSE 的 `ended` 标记是否观察到独立的 `[DONE]` 事件。
 
 同地址换 Key 不是绑定变化：`baseURL` 与主体不变时直接采用新 Key 并更新本地快照，不重建适配器。绑定快照只由这两个字段构成，`generation` 仅是 Key 的写入版本。
 

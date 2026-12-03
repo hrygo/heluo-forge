@@ -29,7 +29,7 @@ test('keeps the interruption evidence a gateway operator can join on, and nothin
     phase: 'response', status: 200, output: true, retrying: false,
     lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000,
     lastWireAt: '2026-12-02T08:07:20.000Z', wireIdleMs: 10_000,
-    ended: false, requestId: 'req-8f3a2c',
+    ended: false, requestId: 'req-8f3a2c', elapsedMs: 360_000, fault: 'UND_ERR_SOCKET', stepAttempt: 2,
   } });
   const event = JSON.parse(readFileSync(join(home, 'logs', 'forge-iam-model-failures.jsonl'), 'utf8'));
   assert.equal(event.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
@@ -37,7 +37,7 @@ test('keeps the interruption evidence a gateway operator can join on, and nothin
     phase: 'response', status: 200, output: true, retrying: false,
     lastEventAt: '2026-12-02T08:01:45.000Z', idleMs: 345_000,
     lastWireAt: '2026-12-02T08:07:20.000Z', wireIdleMs: 10_000,
-    ended: false, requestId: 'req-8f3a2c',
+    ended: false, requestId: 'req-8f3a2c', elapsedMs: 360_000, fault: 'UND_ERR_SOCKET', stepAttempt: 2,
   });
   // Unusable values are dropped like any other unknown code, never rewritten.
   log({ detailCode: 'TIMEOUT', code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', message: 'm', stage: 'unknown', request: {}, transport: {
