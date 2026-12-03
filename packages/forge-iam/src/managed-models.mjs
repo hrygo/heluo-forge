@@ -291,6 +291,7 @@ function withinModelRenewalBudget(signal, expiresAt, work) {
   return Promise.race([Promise.resolve().then(() => work(waiting, check, stop)), stopped.promise]).finally(stop);
 }
 const STREAM_ROTATION_CHECK_LEADS_MS = [1000, 100];
+const MODEL_STREAM_RECOVERY_TIMEOUT_MS = 630_000;
 const STREAM_RETRY_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED']);
 const PRECONNECT_RETRY_DELAY_MS = 200;
 const PRECONNECT_RETRY_JITTER_MS = 200;
@@ -497,7 +498,8 @@ const safeGet = (host, name) => { try { return host?.[name] ?? host?.get?.(name)
  */
 export function createManagedModelRuntime({ host, iam, config, createAdapter = createNativeGatewayAdapter, resolveAttachments, prepareHeaders, fetch: fetcher = globalThis.fetch, logFailure, diagnoseFailure,
   requestHeaders = async () => (await host.loader.import('@deepseek-ai/dsh-llm')).attributionHeaders(),
-  getHostDefaultModel = () => safeGet(host, 'agentDefaultModel'), retryDelays = RETRY_DELAYS, onChange }) {
+  getHostDefaultModel = () => safeGet(host, 'agentDefaultModel'), retryDelays = RETRY_DELAYS,
+  recoveryTimeoutMs = MODEL_STREAM_RECOVERY_TIMEOUT_MS, onChange }) {
   if (typeof host.on !== 'function' || typeof host.llm?.registerAdapter !== 'function') {
     const off = host.on?.('llm/stream', request => (async function* () {
       const code = 'ENTERPRISE_MODELS_UNAVAILABLE';
@@ -579,7 +581,6 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   // asking for recovery. A reservation is consumed by the next top-level stream.
   const interruptedCalls = new WeakMap();
   const reservedRetries = new WeakMap();
-  const streamIdleMs = config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS;
   const streamMaxRetries = config.modelStreamMaxRetries ?? DEFAULT_MODEL_STREAM_RETRIES;
 
   function retryContextChanged(retry) {
@@ -605,7 +606,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
     const call = {
       signal, renewal, provider: request.provider, model: request.model, bound: false, sent: false,
-      turnSignal, retry, owner: settingsIdentity(iam.getView()), deadline: retry?.deadline ?? performance.now() + streamIdleMs,
+      turnSignal, retry, owner: settingsIdentity(iam.getView()),
       follow(next) {
         call.lease?.signal.removeEventListener('abort', onAbort);
         call.lease = next;
@@ -981,14 +982,14 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       yield failed(request, null, 'IAM_MODEL_CONTEXT_CHANGED', 'local');
       return;
     }
-    if (call.retry && call.deadline <= performance.now()) {
+    if (call.retry && call.retry.deadline <= performance.now()) {
       if (!inherited) call.close();
       yield finish(call.retry.code);
       return;
     }
     // The deadline applies to replacement requests. The first request keeps the
     // SDK's idle semantics, including long streams with continuous output.
-    const retryDeadline = !inherited && call.retry ? AbortSignal.timeout(Math.max(0, Math.ceil(call.deadline - performance.now()))) : undefined;
+    const retryDeadline = !inherited && call.retry ? AbortSignal.timeout(Math.max(0, Math.ceil(call.retry.deadline - performance.now()))) : undefined;
     const dispatchSignal = inherited?.dispatchSignal ?? (retryDeadline ? AbortSignal.any([signal, retryDeadline]) : signal);
     if (!inherited) call.dispatchSignal = dispatchSignal;
     // Self-reported adapter support is insufficient. Only the constructor of
@@ -997,6 +998,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     if (bound) call.bound = true;
     let emitted = false; let retried = false; let downgraded = false; let downgradePending = false;
     let output = false;
+    let terminalDelivered = false;
+    const recoveryExpired = () => !terminalDelivered && retryDeadline?.aborted && !signal.aborted;
     let retryVersion;
     let retryBinding;
     const streamRefusal = (localFailure = false) => {
@@ -1035,13 +1038,20 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       if (!attempt?.accepted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return mapped;
       return output ? 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED' : 'ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED';
     };
+    const expiredRecovery = () => {
+      const attempt = call.replacementAttempt;
+      if (attempt) attempt.failedAtTick ??= performance.now();
+      return failed(request, { code: 'TIMEOUT' }, interruptedCode(attempt, 'ENTERPRISE_GATEWAY_UNAVAILABLE'),
+        'unknown', modelTransportDiagnostic(attempt, output, false));
+    };
     const rememberInterruption = (attempt, cause, code) => {
       if (!attempt?.accepted || !call.turnSignal || !STREAM_RETRY_CODES.has(cause?.code)
         || !['ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED', 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED'].includes(code)) return;
       interruptedCalls.set(call.turnSignal, {
         code, model: request.model, sessionId: request.sessionId, owner: call.owner,
-        baseURL: attempt.expectedBinding.baseURL, deadline: call.deadline, retries: call.retry?.retries ?? 0,
-        retryAfterMs: attempt.retryAfterMs,
+        baseURL: attempt.expectedBinding.baseURL,
+        deadline: call.retry?.deadline ?? (attempt.failedAtTick ?? performance.now()) + recoveryTimeoutMs,
+        retries: call.retry?.retries ?? 0, retryAfterMs: attempt.retryAfterMs,
       });
     };
     const key = refusalKey(request);
@@ -1145,6 +1155,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             }
           },
         } : undefined;
+        if (call.retry && attempt) call.replacementAttempt = attempt;
         try {
           checkSession();
           signal.throwIfAborted();
@@ -1176,7 +1187,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           const send = () => dispatch({ ...current, signal: dispatchSignal });
           for await (const chunk of attempt ? trackModelAttempt(send, attempt) : trackModelCall(send, call)) {
             if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
-            if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+            if (recoveryExpired()) { yield expiredRecovery(); return; }
             let failure;
             if (chunk.type === 'finish' && chunk.reason?.kind !== 'aborted') {
               failure = chunk.reason?.failure;
@@ -1214,7 +1225,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               if (renewal) {
                 await renewal;
                 if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
-                if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+                if (recoveryExpired()) { yield expiredRecovery(); return; }
                 code = streamRefusal();
                 if (code) throw error(code);
               }
@@ -1242,9 +1253,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
                 attempt.lastEventTick = performance.now();
               }
             }
+            terminalDelivered ||= chunk.type === 'finish';
             yield chunk;
           }
-          if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+          if (recoveryExpired()) { yield expiredRecovery(); return; }
           code = streamRefusal();
           if (code) { yield failed(request, null, code, 'unknown', modelTransportDiagnostic(attempt, output, false)); return; }
           // Remember the downgrade only after the replacement request succeeds.
@@ -1252,7 +1264,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           return;
         } catch (cause) {
           if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
-          if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+          if (recoveryExpired()) { yield expiredRecovery(); return; }
           if (attempt) attempt.failedAtTick ??= performance.now();
           const preconnectFault = modelPreconnectFault(attempt);
           const authorization = streamRefusal(Boolean(preconnectFault || (attempt?.denied && !attempt.calls)));

@@ -611,7 +611,7 @@ test('discovery sorts models stably by id and createNativeGatewayAdapter configu
   // Heartbeats never become events, so the profile cannot rely on them to keep
   // a slow first token alive; the bound matches the host default.
   const profileOptions = capturedOptions.profiles().get('enterprise');
-  assert.equal(profileOptions.streamIdleTimeoutMs, 300000);
+  assert.equal(profileOptions.streamIdleTimeoutMs, 630000);
   // Image budgets stay at the host defaults: an enlarged body is only ever
   // rejected later, by a gateway whose own limit nobody stated.
   assert.equal(profileOptions.maxRequestImageBytes, 20 * 1024 * 1024);

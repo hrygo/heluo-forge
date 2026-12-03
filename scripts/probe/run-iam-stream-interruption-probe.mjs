@@ -118,6 +118,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         },
       },
       config: { defaultProvider: provider, managedModels: { baseURL }, modelStreamIdleTimeoutMs: 2_000 },
+      recoveryTimeoutMs: 1_000,
       requestHeaders: async () => ({}),
       diagnoseFailure: event => active?.diagnostics.push(event),
     });
@@ -278,6 +279,65 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       }
       assert.equal(active.posts, 6);
     } finally {
+      active = undefined;
+    }
+  });
+
+  for (const ending of ['eof', 'watchdog']) {
+    await t.test(`starts the recovery window after the initial stream ends by ${ending}`, async () => {
+      active = { posts: 0, diagnostics: [], idHeader: 'X-Request-Id', headers: { 'Retry-After': '0' },
+        onResponse(res, post) {
+          if (post === 2) {
+            res.end(`${completion('replacement')}${completion(null, 'stop')}data: [DONE]\n\n`);
+            return;
+          }
+          res.write(completion(reply));
+          if (ending === 'eof') {
+            const increments = setInterval(() => res.write(completion(reply)), 100);
+            const close = setTimeout(() => res.end(), 2250);
+            res.once('close', () => { clearInterval(increments); clearTimeout(close); });
+          }
+        } };
+      const signal = AbortSignal.timeout(10_000);
+      try {
+        const first = await readAttempt(signal);
+        const { failure } = first.at(-1).reason;
+        assert.equal(failure.code, interrupted);
+        const expectedDetails = ending === 'eof' ? ['TRANSPORT', 'STREAM_CLOSED'] : ['TIMEOUT'];
+        assert.ok(expectedDetails.includes(active.diagnostics[0].detailCode));
+        assert.deepEqual(await recover({ provider, signal, failure }, async () => undefined), { kind: 'retry' });
+        const replacement = await readAttempt(signal);
+        assert.equal(replacement.at(-1).reason.kind, 'stop');
+        assert.equal(active.posts, 2);
+      } finally {
+        active.response?.destroy();
+        active = undefined;
+      }
+    });
+  }
+
+  await t.test('an expired replacement reports its own partial output', async () => {
+    active = { posts: 0, diagnostics: [], idHeader: 'X-Request-Id', headers: { 'Retry-After': '0' },
+      onResponse(res, post) {
+        if (post === 1) res.end();
+        else res.write(completion('replacement fragment'));
+      } };
+    const signal = AbortSignal.timeout(5_000);
+    try {
+      const first = await readAttempt(signal);
+      const { failure } = first.at(-1).reason;
+      assert.equal(failure.code, startInterrupted);
+      assert.deepEqual(await recover({ provider, signal, failure }, async () => undefined), { kind: 'retry' });
+      const replacement = await readAttempt(signal);
+      assert.ok(replacement.some(chunk => chunk.type === 'text-delta' && chunk.text === 'replacement fragment'));
+      assert.equal(replacement.at(-1).reason.failure.code, interrupted);
+      const event = active.diagnostics.at(-1);
+      assert.equal(event.detailCode, 'TIMEOUT');
+      assert.equal(event.transport.output, true);
+      assert.equal(await recover({ provider, signal, failure: replacement.at(-1).reason.failure }, async () => undefined), undefined);
+      assert.equal(active.posts, 2);
+    } finally {
+      active.response?.destroy();
       active = undefined;
     }
   });

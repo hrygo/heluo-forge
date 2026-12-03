@@ -656,13 +656,13 @@ test('retired accepted stream maker option cannot enter a private patch', () => 
 });
 
 test('private patches carry enterprise stream recovery settings as numbers', () => {
-  const input = [...ENV, 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS=630000', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES=0'];
+  const input = [...ENV, 'HELUO_IAM_MODEL_STREAM_IDLE_TIMEOUT_MS=610000', 'HELUO_IAM_MODEL_STREAM_MAX_RETRIES=0'];
   const config = buildConfig(parseEnvConfig(input.join('\n')));
   const entries = readBundleEntries(publicTarball(), { withContent: true });
   const built = buildPrivateTarball({ entries, version: '0.2.0', config, baseSha256: 'a'.repeat(64) });
-  assert.match(built.patch, /modelStreamIdleTimeoutMs: 630000/u);
+  assert.match(built.patch, /modelStreamIdleTimeoutMs: 610000/u);
   assert.match(built.patch, /modelStreamMaxRetries: 0/u);
-  expectCode(() => buildConfig(parseEnvConfig(input.join('\n').replace('=630000', '=900001'))), 'CONFIG_INVALID');
+  expectCode(() => buildConfig(parseEnvConfig(input.join('\n').replace('=610000', '=900001'))), 'CONFIG_INVALID');
 });
 
 test('confidential private patches carry the explicit HTTP opt-in for either Discovery protocol', () => {

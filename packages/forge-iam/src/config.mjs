@@ -93,7 +93,7 @@ const STRING_FIELDS = [
 // The deployed gateway's identity header names. Exported so the transport and
 // the managed-model boundary share one source instead of repeating literals.
 export const DEFAULT_IAM_TOKEN_HEADER = 'X-IAM-Token';
-export const DEFAULT_MODEL_STREAM_IDLE_MS = 300_000;
+export const DEFAULT_MODEL_STREAM_IDLE_MS = 630_000;
 export const DEFAULT_MODEL_STREAM_RETRIES = 5;
 
 export const DEFAULT_CONSUMER_TYPE_HEADER = 'X-Consumer-Type';

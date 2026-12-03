@@ -76,10 +76,10 @@ test('rejects invalid enums, paths and types', () => {
 
 test('enterprise stream idle timeout and retry limit are independently validated', () => {
   const defaults = validateConfig({}).value;
-  assert.equal(defaults.modelStreamIdleTimeoutMs, 300000);
+  assert.equal(defaults.modelStreamIdleTimeoutMs, 630000);
   assert.equal(defaults.modelStreamMaxRetries, 5);
-  const pilot = validateConfig({ modelStreamIdleTimeoutMs: 630000, modelStreamMaxRetries: 0 }).value;
-  assert.equal(pilot.modelStreamIdleTimeoutMs, 630000);
+  const pilot = validateConfig({ modelStreamIdleTimeoutMs: 610000, modelStreamMaxRetries: 0 }).value;
+  assert.equal(pilot.modelStreamIdleTimeoutMs, 610000);
   assert.equal(pilot.modelStreamMaxRetries, 0);
   assert.deepEqual(validateConfig({ modelStreamIdleTimeoutMs: 999, modelStreamMaxRetries: 6 })
     .issues.map(issue => issue.path[0]), ['modelStreamIdleTimeoutMs', 'modelStreamMaxRetries']);
