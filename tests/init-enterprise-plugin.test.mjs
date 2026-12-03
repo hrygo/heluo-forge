@@ -1575,7 +1575,7 @@ function writeEmployeeCliFixture(t, { installCode } = {}) {
     }
   `);
   if (process.platform === 'win32') {
-    writeFileSync(dsh, '@echo off\r\n"%FORGE_TEST_NODE%" "%~dp0fake-dsh.js" %*\r\n');
+    writeFileSync(dsh, '@echo off\r\n"%FORGE_TEST_NODE%" "%~dp0\\fake-dsh.js" %*\r\n');
   } else {
     writeFileSync(dsh, `#!/bin/sh
 exec "$FORGE_TEST_NODE" "\${0%/*}/fake-dsh.js" "$@"
