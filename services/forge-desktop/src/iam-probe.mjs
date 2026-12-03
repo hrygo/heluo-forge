@@ -4,6 +4,7 @@ import { connect as netConnect } from 'node:net';
 const DETAIL_LIMIT = 200;
 const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_DNS_WAIT_MS = 3000;
+const MAX_DISCOVERY_BODY_BYTES = 256 * 1024;
 const REASON_URL = /^init: (?:读取 IAM Discovery 失败（.+）|IAM Discovery 返回 HTTP \d{3})：(https?:\/\/\S+)$/u;
 
 const oneLine = (text) => String(text ?? '').replace(/\s+/gu, ' ').trim();
@@ -73,6 +74,27 @@ function tcpProbe(host, port, { connect, timeoutMs }) {
       finish({ ok: false, code, detail: clipDetail(code || error?.message || 'CONNECT_FAILED') });
     });
   });
+}
+
+async function readDiscoveryBody(body) {
+  if (body === null) return '';
+  const bytes = new Uint8Array(MAX_DISCOVERY_BODY_BYTES);
+  const reader = body.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return new TextDecoder().decode(bytes.subarray(0, size));
+      if (size + value.byteLength > bytes.length) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function failureResult({ at, target, checks, verdict, hint }) {
@@ -165,38 +187,42 @@ export async function probeIam(
   checks[1] = { id: 'tcp', label: '端口连通', status: 'ok', detail: tcp.detail };
 
   // 3. HTTP Discovery
-  const httpHint = 'IAM 有响应但 Discovery 异常，请复制诊断信息发给管理员。';
+  const failHttp = (detail, hint = 'IAM 有响应但 Discovery 异常，请复制诊断信息发给管理员。') => {
+    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail };
+    return failureResult({ at, target, checks, verdict: 'http', hint });
+  };
   let signal;
   let response;
   try {
     signal = AbortSignal.timeout(timeoutMs);
     response = await fetchImpl(parsed.href, { signal, redirect: 'error' });
   } catch (error) {
+    const hint = 'IAM HTTP 请求失败，请检查企业网络、代理和 TLS 证书。';
+    if (signal?.aborted || error?.name === 'TimeoutError') return failHttp('Discovery 请求超时', hint);
     const cause = error?.cause;
     const detail = clipDetail(cause?.code || error?.code || cause?.message || error?.message || 'FETCH_FAILED');
-    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail };
-    return failureResult({ at, target, checks, verdict: 'http', hint: httpHint });
+    return failHttp(detail, hint);
   }
 
   if (!response?.ok) {
-    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail: `HTTP ${response?.status ?? 'UNKNOWN'}` };
-    return failureResult({ at, target, checks, verdict: 'http', hint: httpHint });
+    void response?.body?.cancel().catch(() => {});
+    return failHttp(`HTTP ${response?.status ?? 'UNKNOWN'}`);
   }
 
   let doc;
   try {
-    doc = await response.json();
+    const body = await readDiscoveryBody(response.body);
+    if (body === null) return failHttp(`Discovery 响应体超过 ${MAX_DISCOVERY_BODY_BYTES / 1024} KiB`);
+    doc = JSON.parse(body);
   } catch (error) {
     let detail = 'Discovery 读取响应失败';
     if (signal.aborted) detail = 'Discovery 响应超时';
     else if (error?.name === 'SyntaxError') detail = 'Discovery 返回非合法 JSON';
-    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail };
-    return failureResult({ at, target, checks, verdict: 'http', hint: httpHint });
+    return failHttp(detail);
   }
 
   if (typeof doc?.issuer !== 'string' || doc.issuer.trim() === '') {
-    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail: 'Discovery 缺少 issuer' };
-    return failureResult({ at, target, checks, verdict: 'http', hint: httpHint });
+    return failHttp('Discovery 缺少 issuer');
   }
 
   checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'ok', detail: `HTTP ${response.status}` };

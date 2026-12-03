@@ -123,7 +123,7 @@ test('probeIam: HTTP non-2xx, socket close, and missing issuer return http verdi
 
   const status502 = await probeIam('https://iam.corp.example/.well-known/openid-configuration', {
     ...baseDeps,
-    fetchImpl: async () => ({ ok: false, status: 502 }),
+    fetchImpl: async () => new Response(null, { status: 502 }),
   });
   assert.equal(status502.verdict, 'http');
   assert.equal(status502.checks[2].detail, 'HTTP 502');
@@ -142,10 +142,69 @@ test('probeIam: HTTP non-2xx, socket close, and missing issuer return http verdi
 
   const noIssuer = await probeIam('https://iam.corp.example/.well-known/openid-configuration', {
     ...baseDeps,
-    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ authorization_endpoint: 'https://x' }) }),
+    fetchImpl: async () => Response.json({ authorization_endpoint: 'https://iam.corp.example/authorize' }),
   });
   assert.equal(noIssuer.verdict, 'http');
   assert.equal(noIssuer.checks[2].detail, 'Discovery 缺少 issuer');
+});
+
+test('probeIam: distinguishes TLS and response-header failures from a received HTTP error', async () => {
+  const url = 'https://iam.corp.example/.well-known/openid-configuration';
+  const deps = {
+    lookup: async () => [{ address: '192.0.2.10', family: 4 }],
+    connect: fakeSocket(),
+  };
+  const failures = [
+    [new TypeError('fetch failed', { cause: Object.assign(new Error('certificate expired'), { code: 'CERT_HAS_EXPIRED' }) }), 'CERT_HAS_EXPIRED'],
+    [new DOMException('request deadline', 'TimeoutError'), 'Discovery 请求超时'],
+  ];
+  for (const [error, detail] of failures) {
+    const failed = await probeIam(url, {
+      ...deps,
+      fetchImpl: async () => { throw error; },
+    });
+    assert.equal(failed.verdict, 'http');
+    assert.equal(failed.hint, 'IAM HTTP 请求失败，请检查企业网络、代理和 TLS 证书。');
+    assert.equal(failed.checks[2].detail, detail);
+  }
+  const received = await probeIam(url, { ...deps, fetchImpl: async () => new Response(null, { status: 502 }) });
+  assert.equal(received.checks[2].detail, 'HTTP 502');
+  assert.equal(received.hint, 'IAM 有响应但 Discovery 异常，请复制诊断信息发给管理员。');
+});
+
+test('probeIam: bounds and cancels a chunked Discovery response without Content-Length', async () => {
+  const prefix = '{"issuer":"https://iam.corp.example","metadata":"';
+  const suffix = '"}';
+  const chunks = [
+    prefix,
+    'x'.repeat(128 * 1024),
+    'y'.repeat(128 * 1024),
+    suffix,
+  ];
+  const encoder = new TextEncoder();
+  let canceled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (chunks.length === 0) controller.close();
+      else controller.enqueue(encoder.encode(chunks.shift()));
+    },
+    cancel() { canceled = true; },
+  });
+  const response = new Response(body);
+  assert.equal(response.headers.has('content-length'), false);
+  const url = 'https://iam.corp.example/.well-known/openid-configuration';
+  const deps = {
+    lookup: async () => [{ address: '192.0.2.10', family: 4 }],
+    connect: fakeSocket(),
+  };
+  const result = await probeIam(url, { ...deps, fetchImpl: async () => response });
+  assert.equal(result.verdict, 'http');
+  assert.equal(result.checks[2].detail, 'Discovery 响应体超过 256 KiB');
+  assert.equal(canceled, true);
+
+  const atLimit = prefix + 'x'.repeat(256 * 1024 - prefix.length - suffix.length) + suffix;
+  const accepted = await probeIam(url, { ...deps, fetchImpl: async () => new Response(atLimit) });
+  assert.equal(accepted.verdict, 'ok');
 });
 
 test('probeIam: distinguishes a Discovery response body timeout from invalid JSON', async (t) => {
@@ -159,16 +218,14 @@ test('probeIam: distinguishes a Discovery response body timeout from invalid JSO
   };
   const pending = probeIam(url, {
     ...deps,
-    fetchImpl: async (_url, { signal }) => ({
-      ok: true,
-      status: 200,
-      json() {
-        bodyStarted.resolve();
-        return new Promise((_, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        });
+    fetchImpl: async (_url, { signal }) => new Response(new ReadableStream({
+      start(body) {
+        signal.addEventListener('abort', () => body.error(signal.reason), { once: true });
       },
-    }),
+      pull() {
+        bodyStarted.resolve();
+      },
+    }, { highWaterMark: 0 })),
   });
   await bodyStarted.promise;
   controller.abort(new DOMException('response deadline', 'TimeoutError'));
@@ -190,11 +247,7 @@ test('probeIam: all three checks passing returns verdict ok and retry hint', asy
     now: () => new Date('2026-12-03T02:01:00.000Z'),
     lookup: async () => [{ address: '192.0.2.10', family: 4 }],
     connect: fakeSocket({ event: 'connect' }),
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ issuer: 'https://iam.corp.example/oidc' }),
-    }),
+    fetchImpl: async () => Response.json({ issuer: 'https://iam.corp.example/oidc' }),
   });
   assert.deepEqual(result, {
     at: '2026-12-03T02:01:00.000Z',
