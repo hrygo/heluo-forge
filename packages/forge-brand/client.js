@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
         min-width: 0;
         contain: layout style;
       }
-      .heluo-hero-mark-btn {
+      .heluo-hero-mark {
         position: relative;
         display: inline-flex;
         align-items: center;
@@ -215,8 +215,10 @@ window.__ModuleLoader__.load({
         padding: 0;
         border: none;
         background: transparent;
-        cursor: pointer;
         overflow: visible;
+      }
+      .heluo-hero-mark-btn {
+        cursor: pointer;
         transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .heluo-hero-mark-btn:hover {
@@ -697,9 +699,16 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    const cangchiListeners = new Set();
+    const cangchiPlayers = new Set();
+    const cangchiReplaySubscribers = new Set();
+    const canReplayCangchi = () => cangchiPlayers.size > 0;
+    function subscribeCangchiReplay(notify) {
+      cangchiReplaySubscribers.add(notify);
+      return () => cangchiReplaySubscribers.delete(notify);
+    }
+
     function triggerCangchiSwim() {
-      for (const fn of cangchiListeners) fn();
+      for (const play of cangchiPlayers) play();
     }
 
     /**
@@ -1033,6 +1042,7 @@ window.__ModuleLoader__.load({
       let disposed = false;
       let autoplayPending = true;
       let startedAt = null;
+      let sizePausedAt = null;
       let lastFrameAt = -Infinity;
       let rafId = 0;
       let layoutRaf = 0;
@@ -1049,8 +1059,17 @@ window.__ModuleLoader__.load({
       let cachedWakeFontUnit = -1;
       let cachedPalette = { ink: '#1d4ed8', cyan: '#00b4e6', pulse: '#00e5ff', alpha: 0.34, fontFamily: 'monospace' };
 
+      const currentTime = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
       const moving = () => !(media?.matches);
-      const drawable = () => !disposed && !(doc.hidden) && width > 0 && height > 0;
+      const laidOut = () => !disposed && width > 0 && height > 0;
+      const drawable = () => laidOut() && !(doc.hidden);
+      const syncReplayAvailability = () => {
+        const available = laidOut() && moving();
+        if (available === cangchiPlayers.has(play)) return;
+        if (available) cangchiPlayers.add(play);
+        else cangchiPlayers.delete(play);
+        for (const notify of cangchiReplaySubscribers) notify();
+      };
 
       const refreshTheme = () => {
         if (typeof getComputedStyle !== 'function') return false;
@@ -1116,11 +1135,16 @@ window.__ModuleLoader__.load({
         textCtx.globalAlpha = 1;
       };
 
-      const stop = () => {
+      const cancelTick = () => {
         if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
         rafId = 0;
+      };
+
+      const stop = () => {
+        cancelTick();
         startedAt = null;
-        mainCtx.clearRect(0, 0, width, height);
+        sizePausedAt = null;
+        mainCtx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
       };
 
       /** 起势与收势处的数字苍螭龙印回响（复用 icon.svg 历史路径）。 */
@@ -1398,6 +1422,12 @@ window.__ModuleLoader__.load({
         paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, false);
       };
 
+      const scheduleTick = () => {
+        if (!rafId && startedAt !== null && typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+
       const tick = (now) => {
         rafId = 0;
         if (!drawable()) return;
@@ -1406,19 +1436,25 @@ window.__ModuleLoader__.load({
           paint(now);
           lastFrameAt = now;
         }
-        if (startedAt !== null && typeof requestAnimationFrame === 'function') {
-          rafId = requestAnimationFrame(tick);
-        }
+        scheduleTick();
       };
 
       const resize = () => {
         const nextW = canvas.clientWidth || 0;
         const nextH = canvas.clientHeight || 0;
-        if (nextW <= 0 || nextH <= 0) return;
+        if (nextW <= 0 || nextH <= 0) {
+          width = nextW;
+          height = nextH;
+          if (startedAt !== null) sizePausedAt ??= currentTime();
+          cancelTick();
+          syncReplayAvailability();
+          return;
+        }
         const nextDpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
         const pixelW = Math.round(nextW * nextDpr);
         const pixelH = Math.round(nextH * nextDpr);
-        const geomChanged = nextW !== width || nextH !== height || nextDpr !== dpr;
+        const nextSceneW = Math.min(nextW * 0.92, nextH * 1.65, 1020);
+        if (nextSceneW !== sceneW || nextDpr !== dpr) codeTextureDirty = true;
         width = nextW;
         height = nextH;
         dpr = nextDpr;
@@ -1427,18 +1463,32 @@ window.__ModuleLoader__.load({
           canvas.height = pixelH;
         }
         mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        sceneW = Math.min(width * 0.92, height * 1.65, 1020);
+        sceneW = nextSceneW;
         sceneH = sceneW * 0.56;
         sceneLeft = (width - sceneW) / 2;
         sceneTop = height * 0.45 - sceneH / 2;
         refreshTheme();
-        if (geomChanged) codeTextureDirty = true;
-        if (startedAt !== null) paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
-        else if (autoplayPending) play();
+        if (startedAt !== null) {
+          const now = currentTime();
+          if (sizePausedAt !== null) {
+            startedAt += now - sizePausedAt;
+            sizePausedAt = null;
+          }
+          if (drawable() && moving()) {
+            paint(now);
+            scheduleTick();
+          }
+        } else if (autoplayPending) play();
+        syncReplayAvailability();
       };
 
-      const scheduleResize = () => {
-        if (disposed || layoutRaf) return;
+      const scheduleResize = ([entry]) => {
+        if (disposed) return;
+        if (entry.contentRect.width <= 0 || entry.contentRect.height <= 0) {
+          resize();
+          return;
+        }
+        if (layoutRaf) return;
         if (typeof requestAnimationFrame === 'function') {
           layoutRaf = requestAnimationFrame(() => {
             layoutRaf = 0;
@@ -1454,13 +1504,14 @@ window.__ModuleLoader__.load({
         const run = () => {
           themeRaf = 0;
           if (disposed) return;
+          syncReplayAvailability();
           if (!moving()) { stop(); return; }
           if (autoplayPending) {
             resize();
             return;
           }
-          if (refreshTheme() && startedAt !== null) {
-            paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
+          if (refreshTheme() && startedAt !== null && drawable()) {
+            paint(currentTime());
           }
         };
         if (typeof requestAnimationFrame === 'function') themeRaf = requestAnimationFrame(run);
@@ -1470,8 +1521,7 @@ window.__ModuleLoader__.load({
       const onVisibility = () => {
         if (disposed) return;
         if (doc.hidden) {
-          if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
-          rafId = 0;
+          cancelTick();
           return;
         }
         if (autoplayPending) {
@@ -1479,11 +1529,10 @@ window.__ModuleLoader__.load({
           return;
         }
         if (startedAt !== null && moving() && drawable()) {
-          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          if (now - startedAt >= CANGCHI_DURATION_MS) {
+          if (currentTime() - startedAt >= CANGCHI_DURATION_MS) {
             stop();
-          } else if (!rafId && typeof requestAnimationFrame === 'function') {
-            rafId = requestAnimationFrame(tick);
+          } else {
+            scheduleTick();
           }
         }
       };
@@ -1491,16 +1540,14 @@ window.__ModuleLoader__.load({
       const play = () => {
         if (!moving() || !drawable()) return;
         autoplayPending = false;
-        if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        cancelTick();
         activeMode = nextMode;
         nextMode = activeMode === 'pixels' ? 'code' : 'pixels';
         canvas.setAttribute?.('data-heluo-cangchi-mode', activeMode);
-        startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        startedAt = currentTime();
         lastFrameAt = -Infinity;
         paint(startedAt);
-        if (startedAt !== null && typeof requestAnimationFrame === 'function') {
-          rafId = requestAnimationFrame(tick);
-        }
+        scheduleTick();
       };
 
       const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
@@ -1522,6 +1569,7 @@ window.__ModuleLoader__.load({
         dispose() {
           disposed = true;
           stop();
+          syncReplayAvailability();
           if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
           if (themeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(themeRaf);
           layoutRaf = 0;
@@ -1592,19 +1640,22 @@ window.__ModuleLoader__.load({
     /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
+      const replayAvailable = React.useSyncExternalStore?.(subscribeCangchiReplay, canReplayCangchi, () => false);
+      const markProps = replayAvailable
+        ? {
+          className: 'heluo-hero-mark heluo-hero-mark-btn',
+          type: 'button',
+          onClick: triggerCangchiSwim,
+          'aria-label': '重放苍螭动效',
+          title: '重放苍螭动效',
+        }
+        : { className: 'heluo-hero-mark', 'aria-hidden': 'true' };
       return h(
         'span',
         { className: 'heluo-hero-brand', 'data-heluo-hero-brand': '1' },
         h(
-          'button',
-          {
-            type: 'button',
-            className: 'heluo-hero-mark-btn',
-            style: { '--heluo-hero-mark-size': `${size}px` },
-            onClick: triggerCangchiSwim,
-            'aria-label': PRODUCT_NAME,
-            title: `${PRODUCT_NAME} · ${HERO_HEADLINE}`,
-          },
+          replayAvailable ? 'button' : 'span',
+          { ...markProps, style: { '--heluo-hero-mark-size': `${size}px` } },
           h(HeroBrandFrame),
           h(
             'span',
@@ -1656,17 +1707,6 @@ window.__ModuleLoader__.load({
         orbitRef.current = node ? attachCangchiOrbit(node) : null;
       };
       const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, []) : bindCanvas;
-
-      if (typeof React.useEffect === 'function') {
-        React.useEffect(() => {
-          if (!hero) return;
-          const play = () => orbitRef.current?.play?.();
-          cangchiListeners.add(play);
-          return () => {
-            cangchiListeners.delete(play);
-          };
-        }, [hero]);
-      }
 
       const onClick = (event) => {
         if (!orbitRef.current || event?.button !== 0) return;

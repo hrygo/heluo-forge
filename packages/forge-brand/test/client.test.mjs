@@ -473,8 +473,8 @@ test('首页图标尺寸由宿主尺寸驱动', () => {
   const mark = seatRecord(facade, 'conversation.hero.brand.mark').component;
   for (const size of [34, 48]) {
     const hero = render(mark({ size }))[0];
-    const [button] = findNodes(hero, (node) => node.type === 'button');
-    assert.equal(button.props.style?.['--heluo-hero-mark-size'], `${size}px`);
+    const [badge] = findNodes(hero, (node) => node.props?.className?.split(' ').includes('heluo-hero-mark'));
+    assert.equal(badge.props.style?.['--heluo-hero-mark-size'], `${size}px`);
   }
 });
 
@@ -484,10 +484,11 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
   let nowMs = 1000;
   let onResize;
   let onTheme;
+  let onMotionChange;
   let themeAttributes = [];
   let darkTheme = false;
   let computedStyleCalls = 0;
-  const drawCalls = { fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set() };
+  const drawCalls = { clear: 0, fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set() };
 
   function makeCtx(isMain) {
     const compositeStack = [];
@@ -501,7 +502,9 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       textAlign: 'left',
       textBaseline: 'alphabetic',
       setTransform() {},
-      clearRect() {},
+      clearRect() {
+        if (isMain) drawCalls.clear += 1;
+      },
       save() { compositeStack.push(this.globalCompositeOperation); },
       restore() { this.globalCompositeOperation = compositeStack.pop(); },
       translate() {},
@@ -529,7 +532,8 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
         drawCalls.drawImage += 1;
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
       },
-      createLinearGradient() {
+      createLinearGradient(_tailX, _tailY, headX, headY) {
+        if (isMain) drawCalls.head = [headX, headY];
         return {
           addColorStop(offset, color) {
             if (isMain && offset === 0) drawCalls.pixelInk = color;
@@ -566,8 +570,12 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       __ModuleLoader__: { load(entry) { loaded = entry; } },
       matchMedia: (query) => ({
         get matches() { return query.includes('reduced-motion') ? reducedMotion : false; },
-        addEventListener() {},
-        removeEventListener() {},
+        addEventListener(_type, callback) {
+          if (query.includes('reduced-motion')) onMotionChange = callback;
+        },
+        removeEventListener() {
+          if (query.includes('reduced-motion')) onMotionChange = undefined;
+        },
       }),
     },
     getComputedStyle: () => {
@@ -600,13 +608,12 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     console,
   };
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
-  const effects = [];
   const react = {
     createElement,
     useId: () => ':r0:',
     useRef: (initial) => ({ current: initial }),
     useCallback: (fn) => fn,
-    useEffect: (fn) => { effects.push(fn); },
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
   };
   const plugin = loaded.factory(() => react);
   const core = new SlotCore();
@@ -614,15 +621,19 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
   const facade = createSlotsFacade(core);
   plugin.apply({ slots: facade });
 
+  const heroMark = seatRecord(facade, 'conversation.hero.brand.mark').component;
+  const replayButton = () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0];
+  const replayBeforeAttach = replayButton();
   const element = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
   const canvas = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
   const canvasNode = makeCanvas(fakeDoc, true);
   canvas.props.ref(canvasNode);
-  const cleanup = effects.pop()();
 
   return {
     plugin,
     drawCalls,
+    replayBeforeAttach,
+    replayButton,
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
     styleReads: () => computedStyleCalls,
     step(ms) {
@@ -645,15 +656,17 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     resize(nextWidth, nextHeight) {
       canvasNode.clientWidth = nextWidth;
       canvasNode.clientHeight = nextHeight;
-      onResize();
+      onResize([{ target: canvasNode, contentRect: { width: nextWidth, height: nextHeight } }]);
     },
-    reduceMotion() { reducedMotion = true; },
+    reduceMotion(enabled = true) {
+      reducedMotion = enabled;
+      onMotionChange?.();
+    },
     setDarkTheme(enabled) {
       darkTheme = enabled;
       if (themeAttributes.includes('data-ds-dark-theme')) onTheme();
     },
     dispose() {
-      cleanup();
       canvas.props.ref(null);
     },
   };
@@ -794,6 +807,57 @@ test('宿主切换深色主题标记后更新点阵色板和离屏代码纹理',
   assert.ok(frame.drawCalls.codeColors.has('#1d4ed8'));
   assert.ok(!frame.drawCalls.codeColors.has('#38bdf8'));
   assert.equal(frame.drawCalls.measureText, measures + 11, '主题切换时只重新构建一次代码纹理');
+});
+
+test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  frame.step(1600);
+  const headBeforeCollapse = frame.drawCalls.head;
+  const clearsBeforeCollapse = frame.drawCalls.clear;
+
+  frame.resize(0, 720);
+  frame.setDarkTheme(true);
+  frame.step(200);
+  frame.show(false);
+  frame.show(true);
+  frame.step(6000);
+  assert.equal(frame.drawCalls.clear, clearsBeforeCollapse, '折叠期间不绘制画布');
+
+  frame.resize(1200, 720);
+  frame.step(30);
+  assert.deepEqual(frame.drawCalls.head, headBeforeCollapse, '折叠期间暂停播放进度');
+  assert.equal(frame.mode(), 'pixels');
+  frame.step(40);
+  assert.notDeepEqual(frame.drawCalls.head, headBeforeCollapse, '尺寸恢复后继续播放');
+});
+
+test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
+  const frame = mountCangchiFrame();
+  const reduced = mountCangchiFrame({ reducedMotion: true });
+  for (const mounted of [frame, reduced]) t.after(mounted.dispose);
+  assert.ok(!frame.replayBeforeAttach, '品牌标独立渲染时没有重放按钮');
+  assert.ok(!reduced.replayButton(), '减动效时徽章是静态图标');
+
+  const button = frame.replayButton();
+  assert.equal(button.props['aria-label'], '重放苍螭动效');
+  button.props.onClick();
+  assert.equal(frame.mode(), 'code', '徽章激活后切换模式重放');
+
+  frame.reduceMotion();
+  frame.step(40);
+  assert.equal(frame.replayButton(), undefined);
+  frame.reduceMotion(false);
+  frame.step(40);
+  assert.ok(frame.replayButton(), '关闭减动效后恢复重放按钮');
+
+  frame.resize(0, 720);
+  assert.equal(frame.replayButton(), undefined);
+  frame.resize(1200, 720);
+  frame.step(30);
+  assert.ok(frame.replayButton());
+  frame.dispose();
+  assert.equal(frame.replayButton(), undefined, '帧层卸载时撤销重放能力');
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {
