@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.4.12 |
+| 版本 | V0.4.13 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-桌面壳是自有的 Electron 应用：一个窗口，顶部是壳自绘的标题栏，下方加载本机 `dsh --profile heluo-desktop`；一个托盘图标驻留。壳独占 `heluo-desktop` profile，与终端 CLI 共用 `$DSH_HOME` 下的 DSH 工作会话。企业 IAM 授权按桌面和 Web 形态独立保存。壳不修改 DSH，不编译上游 `apps/desktop`。壳管理 dsh 子进程、窗口导航与权限、首启资产装载、托盘与退出、窗口外观及应用内更新。判断逻辑全部在不依赖 Electron 的模块里并可离线测试；Electron 只出现在装配层，装配层本身也以注入的接口对象接受测试。
+桌面壳是自有的 Electron 应用。主窗口加载本机 `dsh --profile heluo-desktop`，应用提供平台菜单并在系统支持时驻留托盘。壳独占 `heluo-desktop` profile，与终端 CLI 共用 `$DSH_HOME` 下的 DSH 工作会话。profile 设置和企业 IAM 授权按运行形态独立保存。壳调用官方 DSH 运行时，管理 dsh 子进程、窗口导航与权限、首启资产装载、企业登录、菜单与退出、窗口外观及应用内更新。判断逻辑位于可离线测试的模块，装配层通过注入 Electron 接口接受测试。
 
 应用随包携带上游的内置运行时：独立 Node.js、pnpm、CPython 与 Office 创作库组成的一份可搬迁载荷。壳对它只做一件事——把它的位置交给 `heluo-desktop` profile；读取、安装与运行都由上游自己的工具完成，企业底座的补丁层只是让上游 `web` 模板里的那两行对这个 profile 生效。
 
@@ -41,9 +41,9 @@
 - 首启时装载企业资产；任一步失败时不进入工作区。
 - 随包携带内置运行时并交出其位置：员工机器上没有 Node.js 或 Python 时，Office 创作技能与工作区依赖查询照常可用。
 - 内嵌运行时以一个归档文件随包：安装器逐文件写入的数量不随运行时闭包的文件数增长，只与必须落盘的那部分有关。
-- 关窗隐藏至托盘，运行中任务不中断；退出前确认。
+- 可驻留时关窗隐藏，运行中任务继续执行。退出前确认。
 - 从随包配置的企业更新源检查、下载并校验桌面更新。普通更新从工作台右上角处理，强制更新在启动工作台前处理。交接动作按平台和安装形态显示，见 §11.1。
-- macOS 与 Windows 上以无边框窗口呈现：标题栏与最小化、最大化、关闭按钮由壳自绘，样式随平台与系统外观。
+- macOS 与 Windows 使用无边框窗口和原生窗口控制按钮，Linux 使用系统窗口框架。三端提供应用命令菜单。
 
 **非目标**
 
@@ -98,14 +98,15 @@
 | `src/diagnostic.mjs` | 失败时告诉人什么：安装器结论的提取、日志条目、交给状态页的参数 | 窗口、日志文件的位置（由装配层给） |
 | `src/first-run.mjs` | 企业资产的发现、校验与首启初始化 | 安装细节（委托安装器） |
 | `src/lifecycle.mjs` | 关窗、退出与托盘的判定 | 界面 |
-| `src/window-chrome.mjs` | 窗口外观的判定：哪些平台由壳自绘标题栏、标题栏与内容如何分占窗口、标题栏可请求的窗口动作与调用方校验 | 窗口操作本身（由装配层执行） |
+| `src/window-chrome.mjs` | 窗口框架、标题栏与内容尺寸、系统外观 | 窗口操作本身（由装配层执行） |
+| `src/application-menu.mjs`、`src/windows-menu-bar.html` | 应用菜单、平台快捷键、Windows 标题栏入口 | 工作台与更新状态判定 |
 | `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）与 SHA-512 校验判定 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
 | `src/update-notice-state.mjs` | 更新提示、延后时间与安装目标的本地记录，核对运行版本与已知安装进程状态 | 更新策略、制品校验与操作执行 |
 | `src/update-notice-view.mjs`、`resources/update.html` | 右上角本地浮层、独立沙箱、固定操作信号与焦点处理 | 下载、停止工作台与安装权限 |
 | `src/shell.mjs` | 装配：把以上模块接到注入的 Electron 接口 | 业务判断 |
 | `src/main.mjs` | 程序入口：引入真实的 `electron` 并调用装配 | 一切判断 |
 
-**窗口组成**：窗口不再加载独立外壳标题栏页或 preload 桥接；macOS 与 Windows 采用 `titleBarStyle: 'hidden'` 将原生窗口控制按钮融入内容视图（`WebContentsView` 始终铺满客户区，`barHeight: 0`），其他平台保留系统框架。全平台窗口与内容视图在建窗期即注入与系统浅/深外观一致的 `backgroundColor`（浅色 `#F4F8FC`、暗色 `#090E1A`）和默认最小尺寸（`960×640`，初始尺寸与最小尺寸均受当前主显示器可用工作区约束），并监听 `nativeTheme` 变化实时同步底色（Windows 同步更新 `titleBarOverlay` 河洛精密配色 `#0E2A52` / `#F1F5F9`），消除启动及切屏白闪。引导/启动状态页（`brand/status.html`）使用暂存在同目录的 `tray.png` 呈现小原办公主图标；图片缺失时仍显示产品名称、状态和操作。状态页与工作区均运行在无 Node、无 `preload`、无外链的隔离内容视图内；仅当内容视图停留在本地状态页时，主进程通过 `did-navigate-in-page` 严格校验 `file:` 路径并受理白名单原地自愈信号（`#heluo-retry` 与 `#heluo-apply-update`）。
+**窗口组成**：macOS 与 Windows 采用 `titleBarStyle: 'hidden'` 与原生窗口控制按钮。macOS 的 `WebContentsView` 铺满客户区。Windows 的标题栏占 36 个设备独立像素，主窗口加载归档内沙箱化的 `src/windows-menu-bar.html`，工作台位于其下方，全屏时占满客户区。主进程凭标题栏本地文件和主框架校验受理打开菜单的请求。Linux 保留系统框架。窗口与内容视图采用系统浅深外观对应的背景色（浅色 `#F4F8FC`、暗色 `#090E1A`）和默认最小尺寸（`960×640`，以主显示器可用空间为上限），并随 `nativeTheme` 变化同步。Windows 同步 `titleBarOverlay` 的按钮配色 `#0E2A52` / `#F1F5F9`。引导页（`brand/status.html`）显示小原办公主图标，缺图时保留产品名称、状态和操作。状态页、工作区和 Windows 标题栏均隔离执行，无 Node 与 `preload`。主进程经 `did-navigate-in-page` 核对状态页的本地文件与主框架后受理自愈操作。
 
 ## 5. 接口与配置
 
@@ -183,13 +184,13 @@ permissionAllowed(permission)    // 恒为 false
 企业环境启用以现有 IAM 页面、MFA 终点及会话注销边界的实机结果为准。应用使用独立的本地 Cookie 和凭据记录，IAM 决定服务端会话的建立、续期和撤销。原生 OAuth 的嵌入式授权限制见 [RFC 8252 §8.12](https://www.rfc-editor.org/rfc/rfc8252.html#section-8.12)。
 
 ```js title="window-chrome：窗口外观与内嵌控制区"
-windowChrome({ platform, dark })                      // { frameless, barHeight: 0, controls, hideSystemButtons: false, window }
-titleBarOverlayOptions({ dark })                      // Windows 透明标题栏覆盖层配色与高度
-contentBounds({ width, height, barHeight, fullscreen })  // 内容视图占满窗口客户区
-chromeInjectionCss({ platform })                      // 注入内容视图的拖拽区与按钮避让样式
+windowChrome({ platform, dark })                        // { frameless, barHeight, controls, hideSystemButtons, window }
+titleBarOverlayOptions({ dark })                        // Windows 标题栏覆盖层配色与高度
+contentBounds({ width, height, barHeight, fullscreen })  // 计算平台标题栏下方或全屏时的内容区域
+chromeInjectionCss()                                    // macOS 内容视图的拖拽区与按钮避让样式
 ```
 
-macOS 与 Windows 均采用 `titleBarStyle: 'hidden'` 隐藏系统标题栏，并将原生窗口控制按钮直接悬浮融入内容视图（macOS 保留原生红绿灯并设 `trafficLightPosition: { x: 14, y: 14 }`；Windows 启用透明 `titleBarOverlay` 并随 `nativeTheme` 切换明暗图标色）。内容视图 `WebContentsView` 始终铺满窗口（`barHeight: 0`），不额外加载独立外壳标题栏页或 preload 桥接；壳在内容页 `did-finish-load` 时通过 `insertCSS` 注入顶部拖拽区（`-webkit-app-region: drag`）、交互控件放行（`no-drag`）与平台控制按钮避让留白。关闭沿用关窗语义（§8），全屏经系统快捷键或菜单进入。
+macOS 的原生红绿灯位于 `trafficLightPosition: { x: 14, y: 14 }`。内容页加载完成后，壳通过 `insertCSS` 设置顶部拖拽区、交互控件和按钮避让。Windows 的独立标题栏提供拖拽区和菜单按钮，透明 `titleBarOverlay` 在同一行显示原生窗口控制按钮。Linux 的标题栏由系统提供。关窗与菜单入口见 §7。
 
 ## 6. 权限、凭据与数据
 
@@ -245,9 +246,11 @@ stateDiagram-v2
 
 **退出**（装配层）：征求确认后先 `stop()`，子进程确认退出后应用才退出；`stop()` 未完成时应用不退出。
 
-**macOS 系统菜单**：屏幕顶部左侧菜单按应用、文件、编辑、显示、窗口、帮助排列。应用菜单提供关于、版本与更新、系统服务、隐藏与退出。编辑命令交给 macOS 响应链。显示菜单提供页面缩放和全屏，全屏命令随窗口状态显示「进入全屏幕」或「退出全屏幕」。帮助菜单提供桌面快捷键说明。工作台的设置界面提供应用选项和快捷键管理。
+**应用菜单**：三端共用文件、编辑、显示或查看、工具、窗口和帮助菜单。macOS 从屏幕顶部菜单栏打开，应用菜单包含关于、版本与更新、服务、隐藏与退出。Windows 从标题栏「菜单」或 `F10` 打开 Electron 原生弹出菜单。Linux 使用窗口菜单栏或桌面提供的全局菜单。Windows 与 Linux 的「文件」提供退出，「帮助」提供版本与更新和关于。编辑使用平台角色，显示或查看提供页面缩放与全屏。帮助提供桌面快捷键说明。 [Apple 菜单栏指南](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar) · [Windows 键盘快捷键](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows) · [Electron 菜单](https://www.electronjs.org/docs/latest/api/menu)
 
-「文件 → 关闭窗口」和 `⌘W` 隐藏工作台窗口，后台任务继续运行。从 Dock 或「窗口 → 显示主窗口」打开原窗口，可接着使用当前会话。应用菜单的「退出小原办公」与 `⌘Q` 进入桌面壳的退出流程。工作台运行期间须确认退出。屏幕顶部右侧菜单栏图标提供显示窗口、按状态可用的恢复与更新操作、退出。
+「工具」包含重新载入工作台、强制重新载入工作台与开发者工具。工作台可用时开放，命令作用于工作台内容视图。开发者工具快捷键为 macOS 的 `⌥⌘I` 和 Windows／Linux 的 `Ctrl+Shift+I`。重新载入沿用 `CommandOrControl+R`，强制重新载入加 `Shift`。 [Chrome 开发者工具入口](https://developer.chrome.com/docs/devtools/open) · [Edge 开发者工具快捷键](https://learn.microsoft.com/en-us/microsoft-edge/devtools/shortcuts/)
+
+「文件 → 关闭窗口」使用 `CommandOrControl+W`。macOS 或有托盘的 Windows、Linux 隐藏窗口，保留工作台运行。可通过「窗口 → 显示主窗口」、Dock 或托盘恢复。无托盘的 Windows 和 Linux 在关窗前征求退出确认，取消时窗口继续可用。托盘按显示窗口、当前可用的恢复或更新操作、退出分组。
 
 ## 8. 失败模式
 
@@ -268,7 +271,7 @@ stateDiagram-v2
 | launch URL 不是 `127.0.0.1` | 拒绝加载 | 错误提示 | 修配置后重试 |
 | 页面请求非本机地址 | 同源放行；http/https 交系统浏览器；其余拦截。服务端重定向只拦截 | 本机内容不变 | — |
 | 权限请求 | 一律拒绝 | 对应能力不可用 | — |
-| 无托盘时关窗 | Windows 与 Linux 退出应用，macOS 沿用 Dock | 见左 | — |
+| 无托盘时关窗 | Windows 与 Linux 先确认退出，取消时保留窗口。macOS 关窗后可从 Dock 恢复 | 见左 | — |
 
 用户在首次安装中请求退出时，窗口立即显示「配置正在收尾」。桌面进程保留单实例锁，直至这次安装返回结果；再次启动会唤回同一窗口。成功时先写首启完成标记，再退出；失败时保留未完成状态，下次启动按原有规则校验资产和配置。安装可能持续数分钟，底层安装器卡住时需要手动处理。
 
@@ -311,6 +314,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | 首装中退出与再次启动 | 2026-12-02 本机 macOS、Electron 44.7.0，两个真实应用进程共用隔离用户目录。合成安装子进程运行时请求退出，窗口显示「配置正在收尾」。超过 5 秒后再次启动，原窗口恢复可见，只有一次安装写入，首启标记在退出前落盘 | 本机使用无托盘关窗逻辑、合成安装器与隔离配置。其他操作系统和成品安装包仍待验证 |
 | macOS 菜单栏图标 | `mac-arm64` 与 `mac-x64` 暂存 16×16 和 32×32 px 切图。Retina 切图尺寸不符时中止暂存并保留已有输出 | `node --test tests/stage-desktop-payload.test.mjs`。2026-12-02 在本机 macOS arm64 以合成载荷构建 `.app`。包内桌面壳在 Electron 44.7.0 与 2× 显示器上创建菜单栏项，加载两档切图，含系统留白宽 32 pt |
 | macOS 原生系统菜单 | 2026-12-04，在 macOS 27.0.1、Electron 44.7.0 中通过系统辅助功能点选菜单，验证编辑撤销、关窗后恢复并保留草稿、最小化恢复、全屏文案及往返、更新浮层启用和焦点、取消及确认退出 | 实测使用隔离用户目录、合成回环工作台与更新结果，退出对话框注入应答。离线装配回归见 `node --test services/forge-desktop/test/shell.test.mjs`，成品安装包与企业更新源验收见 §11.1 |
+| 三端应用菜单 | 2026-12-04，Electron 44.7.0 实测三端「工具」的开发者工具、重新载入和强制重新载入。macOS 27.0.1 arm64 通过系统辅助功能调用原生菜单。Windows 11 ARM64 验证标题栏实点与 `F10` 打开原生菜单，另用 x64 仿真启动测试 ASAR 复测。Debian 12 arm64 的 X11 桌面验证窗口菜单。Windows 和 Linux 同时验证了版本与更新快捷键和浮层焦点 | 实测使用隔离用户目录和合成回环工作台。macOS 本轮处于锁屏状态，前台焦点场景沿用离线与上条实机验证。openKylin、三端成品安装包和企业更新源待验 |
 | 端到端 | 三平台安装、首启、托盘与退出 | 未执行（计划 G2、G3、G4） |
 
 ## 11. 打包、升级与回退
@@ -337,7 +341,7 @@ Windows 另有同一构建的 zip 形态，解压即用。`scripts/build-desktop
 
 更新源来自校验通过的员工包配置。壳按平台和通道获取清单，校验安装包 SHA-512，并在配置公钥时校验清单的 Ed25519 签名。默认使用 HTTPS，显式登记的内网源可使用 HTTP。Windows NSIS 支持块级差分，失败后获取完整包。可信清单匹配时可以复用已下载文件；交接前重新校验。包缺失或变化时提供下载重试，先重新核对版本。
 
-普通更新在工作台页面成功加载且主窗口进入前台后，展开右上角的「小原办公 vX.Y.Z 已下载」，保留工作台焦点。可从右上角提示或托盘「版本与更新」打开更新浮层。macOS 应用菜单也提供「版本与更新」及原生快捷键 `⌥⌘U`，在浮层可用时启用。Windows 与 Linux 在工作台内使用 `Ctrl+Alt+U`。「稍后提醒」将该来源、通道及目标版本的提示延后 24 小时，跨重启有效。目标版本变化、延后到期后回到前台时按就绪状态提示。浮层使用随包的 `brand/update.html`，主进程只处理本地页面主框架当前渲染版本的固定操作。
+普通更新在工作台页面成功加载且主窗口进入前台后，展开右上角的「小原办公 vX.Y.Z 已下载」，保留工作台焦点。可从右上角提示、托盘或应用菜单的「版本与更新」打开浮层。应用菜单在浮层可用时启用快捷键，macOS 使用 `⌥⌘U`，Windows 与 Linux 使用 `Ctrl+Alt+U`。「稍后提醒」将该来源、通道及目标版本的提示延后 24 小时，跨重启有效。目标版本变化、延后到期后回到前台时按就绪状态提示。浮层使用随包的 `brand/update.html`，主进程只处理本地页面主框架当前渲染版本的固定操作。
 
 | 安装形态 | 交接 |
 |---|---|
