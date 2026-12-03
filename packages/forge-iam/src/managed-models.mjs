@@ -292,6 +292,7 @@ function withinModelRenewalBudget(signal, expiresAt, work) {
 }
 const STREAM_ROTATION_CHECK_LEADS_MS = [1000, 100];
 const MODEL_STREAM_RECOVERY_TIMEOUT_MS = 630_000;
+const CONTENT_FILTER_MESSAGE = '企业模型因内容安全策略停止回答，请调整请求后重试。';
 const STREAM_RETRY_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED']);
 const PRECONNECT_RETRY_DELAY_MS = 200;
 const PRECONNECT_RETRY_JITTER_MS = 200;
@@ -1191,7 +1192,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             if (recoveryExpired()) { yield expiredRecovery(); return; }
             let failure;
             if (chunk.type === 'finish' && chunk.reason?.kind !== 'aborted') {
-              failure = chunk.reason?.failure;
+              failure = attempt?.contentFiltered ? { code: 'CONTENT_FILTER' } : chunk.reason?.failure;
               // A clean EOF may follow an explicit protocol finish without [DONE].
               // A normalized stop alone does not establish protocol completion.
               if (!failure && attempt?.wireEnd === 'eof' && !attempt.protocolCompleted) failure = { code: 'STREAM_CLOSED' };
@@ -1244,7 +1245,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               rememberInterruption(attempt, failure, reported);
               noteMapped(failure, reported);
               if (downgradeImages(attempt, mapped)) continue engine;
-              yield failed(request, failure, reported, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false)); return;
+              const message = failure.code === 'CONTENT_FILTER' && reported === 'ENTERPRISE_GATEWAY_REQUEST_REJECTED'
+                ? CONTENT_FILTER_MESSAGE : undefined;
+              yield failed(request, failure, reported, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false), message);
+              return;
             }
             emitted = true;
             // The SDK also emits framing and may close an unfinished block at EOF.

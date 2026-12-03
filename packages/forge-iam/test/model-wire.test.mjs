@@ -130,6 +130,22 @@ test('body errors propagate unchanged and downstream cancellation reaches the so
   assert.equal(aborted.attempt.wireEnd, 'cancelled');
 });
 
+test('response-body diagnostics retain only registered fault codes', async () => {
+  for (const [code, expected] of [
+    ['UND_ERR_BODY_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'],
+    ['ECONNABORTED', 'ECONNABORTED'],
+    ['ERR_STREAM_PREMATURE_CLOSE', 'ERR_STREAM_PREMATURE_CLOSE'],
+    ['SYNTHETIC_UNKNOWN_CODE', undefined],
+  ]) {
+    const cause = Object.assign(new Error('synthetic read failure'), { code });
+    const source = sseResponse(new ReadableStream({ pull(controller) { controller.error(cause); } }));
+    const { attempt, response } = await fetchModelResponse(source);
+    await assert.rejects(response.text(), error => error === cause);
+    const diagnostic = sanitizeModelTransport(modelTransportDiagnostic(attempt, false, false));
+    assert.equal(diagnostic.fault, expected);
+  }
+});
+
 test('non-SSE response stays untouched and unknown wire evidence stays absent', async () => {
   const source = new Response('data: [DONE]\n\n');
   const { attempt, response } = await fetchModelResponse(source);

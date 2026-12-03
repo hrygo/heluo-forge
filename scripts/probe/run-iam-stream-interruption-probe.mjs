@@ -251,14 +251,20 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     }
   });
 
-  for (const [shape, tail] of [['missing marker', ''], ['single trailing newline', 'data: [DONE]\n']]) {
-    await t.test(`the agent commits one answer on explicit stop and EOF with ${shape}`, async () => {
+  for (const [shape, finishReason, tail] of [
+    ['explicit stop and EOF with missing marker', 'stop', ''],
+    ['explicit stop and EOF with single trailing newline', 'stop', 'data: [DONE]\n'],
+    ['content filtering without a marker', 'content_filter', ''],
+    ['content filtering with a marker', 'content_filter', 'data: [DONE]\n\n'],
+  ]) {
+    await t.test(`the agent sends one inference POST for ${shape}`, async () => {
       const closedTurn = Promise.withResolvers();
       const messages = [];
-      const sessionId = `clean-eof-${tail.length}`;
+      const sessionId = `terminal-${finishReason}-${tail.length}`;
+      const blocked = finishReason === 'content_filter';
       active = {
         posts: 0, diagnostics: [], idHeader: 'X-Request-Id', headers: { 'Retry-After': '0' },
-        onResponse(res) { res.end(completion(reply) + completion(null, 'stop') + tail); },
+        onResponse(res) { res.end(completion(reply) + completion(null, finishReason) + tail); },
       };
       const owner = ctx.plugin({ name: sessionId, inject: ['agents'], async apply(scope) {
         scope.on('session/event', (session, event) => {
@@ -273,8 +279,17 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         await owner.await();
         const signal = AbortSignal.timeout(5_000);
         const reason = await Promise.race([closedTurn.promise, once(signal, 'abort').then(() => { throw signal.reason; })]);
-        assert.deepEqual({ posts: active.posts, result: reason.kind }, { posts: 1, result: 'completed' });
-        assert.deepEqual(messages.map(message => message.content), [[{ type: 'text', text: reply }]]);
+        assert.equal(active.posts, 1);
+        if (blocked) {
+          assert.equal(reason.kind, 'error');
+          assert.equal(reason.error.code, 'ENTERPRISE_GATEWAY_REQUEST_REJECTED');
+          assert.match(reason.error.message, /内容安全策略/u);
+          assert.deepEqual(messages, []);
+          assert.equal(active.diagnostics[0].detailCode, 'CONTENT_FILTER');
+        } else {
+          assert.equal(reason.kind, 'completed');
+          assert.deepEqual(messages.map(message => message.content), [[{ type: 'text', text: reply }]]);
+        }
       } finally {
         await owner.dispose();
         active.response?.destroy();

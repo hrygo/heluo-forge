@@ -8,6 +8,7 @@ const scope = new AsyncLocalStorage();
 const modelCallScope = new AsyncLocalStorage();
 const transportFaults = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+  'UND_ERR_BODY_TIMEOUT', 'ECONNABORTED', 'ERR_STREAM_PREMATURE_CLOSE',
 ]);
 const safeTransportFault = code => transportFaults.has(code) ? code : undefined;
 const completionReasons = new Set(['stop', 'end', 'length', 'function_call', 'tool_calls']);
@@ -165,9 +166,11 @@ export function observeModelCompletion(stream) {
     get(target, key) {
       if (key === Symbol.asyncIterator) return async function* () {
         for await (const event of target) {
-          if (event.type === 'done' && completionReasons.has(event.message?.rawStopReason)) {
-            attempt.protocolCompleted = true;
-          }
+          // The SDK surfaces content_filter as a terminal error, even on a clean EOF.
+          const terminal = event.type === 'done' ? event.message : event.type === 'error' ? event.error : undefined;
+          const reason = terminal?.rawStopReason;
+          if (reason === 'content_filter') attempt.contentFiltered = true;
+          else if (event.type === 'done' && completionReasons.has(reason)) attempt.protocolCompleted = true;
           yield event;
         }
       };
