@@ -73,6 +73,8 @@ node scripts/lib/coremail-release.mjs --repository-id "$TRUSTED_COREMAIL_REPOSIT
 
 2026-12-01 用同一个临时回执在两个独立进程复验真实 Release 元数据。首次解析 Latest 并按 ID 回读确认，共 8 项。重跑只读取固定 ID，回执字节保持一致。合成回归覆盖 Latest 前移、元数据变化、不同批次、无效回执与并发写入。将首写改为可覆盖的重命名、将重跑改查 Latest、跳过元数据摘要比较的三个独立变异均触发对应失败。
 
+2026-12-03 09:32（北京时间），用已认证的 GitHub 只读会话运行 Forge 选版器。Latest 选中 `v1.23.1`，按固定 Release ID 回读所得候选一致。此前独立下载的八件原件，其长度及 SHA-256 均与本次 GitHub 元数据匹配。目标闭包签验仍按 S1 验收。
+
 ### F1 原件暂存
 
 受控备料在选版复验时指定新的暂存回执路径。路径及回执所引用的相对目录留在同一个检出目录外的受控文件系统。每份原件以 Asset ID 写到私有暂存目录，单件传输上限为 15 分钟。完整传输后核对字节数和 GitHub 提供的摘要，再按同一 Release ID 回读当前元数据。所有资产与回读均通过后一次发布回执，并发写入只保留一个完整结果。传输或校验失败清理本次暂存，原选版回执可用于重跑。
@@ -374,6 +376,12 @@ node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.t
 ```
 
 macOS 定向测试通过 105 项，跳过只在 Linux 运行的 DEB 封存用例，耗时约 46 秒。断网 Linux x64 容器复跑 `afterPack` 组件比较，通过 19 项，耗时约 2 秒。
+
+### 私有作业的同包交接
+
+2026-12-03 在 macOS arm64 使用 Coremail `v1.23.1` 的 `development` 原件与隔离试装闭包执行私有模板的 ZIP 校验和解包命令。原件校验通过。同尺寸替换在解包前被拒绝，未创建解包目录和后续步骤的环境文件。
+
+实际桌面暂存、运行时暂存和 Electron 安装包构建入口接续运行，分别耗时约 18、30 和 50 秒。DMG 实测为 632,667,592 字节。只读挂载后，员工清单和 `SHA256SUMS` 与交接的 ZIP 逐字节一致，包内全部 47 项摘要通过，组件清单回读为 `development`、`macos-arm64`、`1.23.1`。`actionlint` 和六段 Bash 语法校验通过。GitHub 私有作业的上传和下载、Windows 与 Linux 原生构建及正式签名包仍待实测。
 
 ### 员工与桌面构建号
 

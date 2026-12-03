@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.65 |
+| 版本 | V0.3.66 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -44,7 +44,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 | F0 发布边界 | — | `.github/workflows/release-bundle.yml` 固定演练模式，`scripts/lib/repo-rules.mjs` 校验模式和受控变量。员工 ZIP、桌面和独立插件复用主线同源制包及草稿终检。 |
 | S0 宿主样机 | `scripts/probe/run-coremail-s0.mjs`、`scripts/probe/fixtures/coremail-s0/`、`docs/design/verification/coremail-bundled-activation.md` | 使用锁定 DSH 和两个测试 profile 回读受限 Agent 工具、Host 资源、Client 图及 Chromium effect。并行模式验证撤回一端后另一端继续使用共享合成服务，最后释放时观察该进程退出。 |
 | F1 选版、输入锁和私版封包 | `scripts/lib/coremail-release.mjs`、`tests/coremail-release.test.mjs` | `scripts/lib/private-bundle.mjs`、`scripts/release-delivery.mjs`、`scripts/build-employee-package.mjs`、`tests/release-delivery.test.mjs`、`tests/build-employee-package.test.mjs`。受控备料生成平台锁和原件输入，制作器校验后产出组件清单、平台子集与交付回执。 |
-| F2 桌面实物回读 | — | `scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
+| F2 桌面实物回读 | — | `deploy/clients/coremail-employee.workflow.yml`、`scripts/stage-desktop-payload.mjs`、`scripts/lib/desktop-after-pack.mjs`、`scripts/build-desktop-installer.mjs`、`tests/stage-desktop-payload.test.mjs`、`tests/build-desktop-installer.test.mjs`、`tests/build-desktop-zip.test.mjs`。用同一员工和桌面构建标识，核对 ASAR 外的唯一组件根。 |
 | F3 本机准备 | `services/forge-desktop/src/coremail-runtime.mjs`、`services/forge-desktop/test/coremail-runtime.test.mjs` | `scripts/release-delivery.mjs`、`scripts/init-enterprise-plugin.mjs`、`services/forge-desktop/src/{diagnostic,first-run,main,shell}.mjs` 及对应测试。组装核心启动与独立邮件回执，向选定 profile 提供受管描述符。 |
 | F4 Host 启停及状态 | `scripts/lib/coremail-host/`、`packages/forge-enterprise/src/managed-activation.mjs` | `scripts/lib/private-bundle.mjs` 在受控员工包加入 Host 模块及私版补丁。实际浏览器 Client 按当前会话及授予接线。 |
 | F5 验收与运维 | `docs/design/verification/coremail-bundled-activation.md` | `docs/requirements/requirements-baseline.md`、`docs/architecture/public-enterprise-bundle.md`、`docs/design/services/desktop-shell.md` 和 `scripts/release-delivery.mjs` 的随包说明。仅在取得相应事实后同步范围、使用入口、可复跑结果与回退。 |
@@ -87,7 +87,8 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 员工 CLI 将 `--corp` 写入企业插件版本。公共演练工作流用同一个 `PRIVATE_BUILD` 执行草稿防降号检查、员工 ZIP 和四个 Desktop 目标的员工资产制作。封签在读取各容器的员工清单和实际插件时核对预期构建号；同 tag、提交的错号制品被拒。 [构建号回读](../design/verification/coremail-bundled-activation.md#员工与桌面构建号)
 - [x] Desktop `afterPack` 对照暂存与打包资源中的 Coremail 文件集合、长度和 SHA-256。两侧都没有组件时继续构建。有组件时要求清单和普通文件，拒绝缺件、额外文件、同尺寸换件和越过包边界的链接。测试签名闭包随员工 ZIP 和 macOS arm64 试验 DMG 通过只读回读，公开封存入口拒绝该 DMG。 [组件实物回读](../design/verification/coremail-bundled-activation.md#f2-组件实物回读)
 - [x] Desktop 暂存阶段核对已声明的组件、目标及暂存包的实际摘要。已登记但组件根丢失的员工包无法生成桌面资产。
-- [ ] 在 `resources/enterprise-assets/components/coremail/` 下暂存当前目标的一份有效载荷，以签核的员工子清单和 `SHA256SUMS` 描述。将私有作业生成的目标员工 ZIP 交给对应的原生 Desktop 作业，沿用桌面暂存及安装包构建入口。员工 ZIP 和 Desktop 安装包使用同一 `tag + privateBuild + sourceCommit` 和 Coremail 制品锁。已发布字节变化按既有规则提高构建号或版本。
+- [x] 私有构建模板按同运行的 Artifact ID 交接员工 ZIP，原生 Desktop 作业以制包摘要复验 ZIP 后调用现有 Desktop 暂存和安装包入口。macOS arm64 的 `v1.23.1` 试装 ZIP 与 DMG 回读同一员工清单和全部 47 项摘要。同尺寸换件在解包前被拒。 [私有作业的同包交接](../design/verification/coremail-bundled-activation.md#私有作业的同包交接)
+- [ ] 在私有原生 runner 复验 ZIP 交接，并从最终安装容器回读 `resources/enterprise-assets/components/coremail/` 下的目标载荷和 `SHA256SUMS`。已发布字节变化按既有规则提高构建号或版本。
 - [ ] 为最终打包加回读和拒绝测试。对每个容器缺件、错架构、多份、改字节或缺许可逐项失败，记录浏览器冷启、必要系统库、压缩与安装后体积。保留回读失败的受控作业证据。
 - [ ] 运行 `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/build-desktop-zip.test.mjs`。当次制品用下表回读，独立提交。
 

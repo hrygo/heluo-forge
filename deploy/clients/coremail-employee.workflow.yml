@@ -30,6 +30,9 @@ jobs:
     runs-on: [self-hosted, Linux, forge-release]
     timeout-minutes: 60
     environment: ${{ inputs.delivery_environment }}
+    outputs:
+      archive_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_sha256: ${{ steps.package.outputs.archive_sha256 }}
     defaults:
       run:
         shell: bash
@@ -102,11 +105,134 @@ jobs:
              .coremail.releaseLockSha256 == $lock and .coremail.target == $target' <<< "$receipt" >/dev/null
           unzip -q "$output.zip" -d "$work/readback" >/dev/null 2>&1
           (cd "$work/readback/$bundle" && sha256sum --status -c SHA256SUMS)
-          printf 'archive=%s.zip\n' "$output" >> "$GITHUB_OUTPUT"
+          printf 'archive=%s.zip\narchive_sha256=%s\n' "$output" "$checksum" >> "$GITHUB_OUTPUT"
       - name: Store the employee ZIP in private Actions
         if: ${{ steps.package.outputs.archive != '' }}
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
           archive: false
+
+  desktop:
+    needs: employee
+    if: ${{ github.event.repository.private == true && needs.employee.outputs.archive_id != '' && inputs.target != 'windows-arm64-employee-web' }}
+    runs-on: >-
+      ${{ inputs.target == 'macos-arm64' && 'macos-15' ||
+          inputs.target == 'windows-x64' && 'windows-2025' ||
+          inputs.target == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: forge
+    env:
+      FORGE_TAG: ${{ inputs.forge_tag }}
+      FORGE_SOURCE_COMMIT: ${{ inputs.forge_commit }}
+      PRIVATE_BUILD: ${{ inputs.private_build }}
+      HELUO_COREMAIL_TARGET: ${{ inputs.target }}
+      EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
+    steps:
+      - name: Checkout approved Forge source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hrygo/heluo-forge
+          ref: ${{ inputs.forge_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: forge
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: forge/.node-version
+          package-manager-cache: false
+      - name: Allocate the desktop build directory
+        run: |
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/coremail-desktop.XXXXXX")
+          if [[ "$RUNNER_OS" == Windows ]]; then work=$(cygpath -m "$work"); fi
+          printf 'DESKTOP_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - name: Download the same-run employee ZIP
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.employee.outputs.archive_id }}
+          path: ${{ env.DESKTOP_WORK }}/source
+          skip-decompress: true
+      - name: Verify and extract the employee ZIP
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]]
+          [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          bundle="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${HELUO_COREMAIL_TARGET}"
+          archive="$DESKTOP_WORK/source/$bundle.zip"
+          actual=$(node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { createReadStream } from "node:fs";
+            const hash = createHash("sha256");
+            for await (const chunk of createReadStream(process.argv[1])) hash.update(chunk);
+            console.log(hash.digest("hex"));
+          ' "$archive")
+          if [[ "$actual" != "$EMPLOYEE_SHA256" ]]; then
+            echo 'Employee ZIP digest mismatch.' >&2
+            exit 1
+          fi
+          unzip -q "$archive" -d "$DESKTOP_WORK/employee" >/dev/null 2>&1
+          printf 'EMPLOYEE_ASSETS=%s/employee/%s\n' "$DESKTOP_WORK" "$bundle" >> "$GITHUB_ENV"
+      - name: Build the native desktop deliverables
+        run: |
+          umask 077
+          case "$HELUO_COREMAIL_TARGET" in
+            macos-arm64) platform=mac; stage_target=mac-arm64; arch=arm64 ;;
+            windows-x64) platform=win; stage_target=win-x64; arch=x64 ;;
+            linux-x64) platform=linux; stage_target=linux-x64; arch=x64 ;;
+            linux-arm64) platform=linux; stage_target=linux-arm64; arch=arm64 ;;
+            *) exit 1 ;;
+          esac
+          corepack enable
+          pnpm install --frozen-lockfile
+          node scripts/stage-primary-runtime.mjs --verify-lock
+          lock='./services/forge-desktop/runtime-lock.json'
+          dsh_version=$(node -p "require('$lock').dsh.version")
+          pnpm_version=$(node -p "require('$lock').pnpm.version")
+          npm pack "@deepseek-ai/dsh@$dsh_version" "pnpm@$pnpm_version" --pack-destination "$DESKTOP_WORK"
+          staged="$GITHUB_WORKSPACE/forge/services/forge-desktop/.staged"
+          node scripts/stage-desktop-payload.mjs --output "$staged" \
+            --dsh-tgz "$DESKTOP_WORK/deepseek-ai-dsh-$dsh_version.tgz" \
+            --target "$stage_target" --employee-assets "$EMPLOYEE_ASSETS"
+          set --
+          if [[ "$platform" == win ]]; then set -- --stdlib-archive; fi
+          node scripts/stage-primary-runtime.mjs --target "$stage_target" --output "$staged/resources" \
+            --pnpm-tgz "$DESKTOP_WORK/pnpm-$pnpm_version.tgz" --dsh-modules "$staged/resources/dsh/node_modules" \
+            --version "$FORGE_TAG" --record "$staged/primary-runtime-record.json" "$@"
+          build_desktop() {
+            node scripts/build-desktop-installer.mjs --identity "$EMPLOYEE_ASSETS/branding/app-identity.json" \
+              --resources "$staged/resources" --version "$FORGE_TAG" --output "$DESKTOP_WORK/$1" \
+              --target "$1" --arch "$arch" --json
+          }
+          build_desktop "$platform"
+          publish="$DESKTOP_WORK/publish"
+          mkdir -p "$publish"
+          case "$platform" in
+            mac) mv "$DESKTOP_WORK/mac/"heluo-forge-enterprise-*-arm64.dmg "$publish/" ;;
+            win)
+              build_desktop win-dir
+              mv "$DESKTOP_WORK/win/"heluo-forge-enterprise-*-setup-*.exe \
+                "$DESKTOP_WORK/win/"heluo-forge-enterprise-*-setup-*.exe.blockmap \
+                "$DESKTOP_WORK/win-dir/"heluo-forge-enterprise-*-win-x64.zip "$publish/"
+              ;;
+            linux)
+              deb=("$DESKTOP_WORK/linux/"heluo-forge-enterprise-*.deb)
+              [[ "${#deb[@]}" == 1 && -f "${deb[0]}" ]]
+              [[ "$arch" == x64 ]] && arch=amd64
+              [[ "$(dpkg-deb -f "${deb[0]}" Architecture)" == "$arch" ]]
+              mv "${deb[0]}" "$publish/"
+              ;;
+          esac
+      - name: Store the desktop deliverables in private Actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ inputs.forge_tag }}-corp.${{ inputs.private_build }}-${{ inputs.target }}
+          path: ${{ env.DESKTOP_WORK }}/publish/
+          if-no-files-found: error
+          compression-level: 0

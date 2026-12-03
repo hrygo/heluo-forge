@@ -19,6 +19,8 @@
 
 `private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。`private` 使用 `production` 索引，首次作业输出锁的 SHA-256。按原标签、提交和构建号填写批准摘要后，作业直接从持久批次目录复验锁、原件和签名，再制作员工 ZIP。该步骤只从交付环境读取探测地址，上游 Release 访问限于备料步骤。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
+员工 ZIP 上传后，Desktop 作业按本次运行的 Artifact ID 取回原 ZIP，校验实测 SHA-256 后解包，复用锁定宿主和 Desktop 制包入口。Desktop 使用私仓的 GitHub 托管原生运行器及主线制包工具链，签验配置仍由员工制包作业消费。私有 Artifacts 提供 macOS arm64 DMG、Windows x64 NSIS 和目录 ZIP，或 Linux x64／arm64 DEB。Windows ARM64 员工 Web 只交付员工 ZIP。 [Desktop 制包入口](../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+
 ## Delegra 专家运行时镜像
 
 Delegra 维护 `docker/expert-runtime/` 下的 Dockerfile、Bake、锁文件、测试夹具和冒烟入口。镜像工作流在原生 ARM64 节点验证 17 个发布目标和两个对照目标，仅使用 `expert-images-vMAJOR.MINOR.PATCH` 稳定标签向 `ghcr.io/hrygo/delegra/<target>` 发布。 [镜像源目录与复跑说明](https://github.com/hrygo/Delegra/tree/deploy/docker/expert-runtime) · [Delegra 镜像工作流](https://github.com/hrygo/Delegra/actions/workflows/delegra-expert-images.yml)
