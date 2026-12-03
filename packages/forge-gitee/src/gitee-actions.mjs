@@ -123,7 +123,7 @@ const OBJECT_LINK_PATTERN = /https?:\/\/[^\s<>"'`]+\/(?:issues|issue|pulls|pull)
  * 不认裸 `#12`：创建命令的输出可能回显标题或正文，里面的 `#12` 是"引用"而不是"本次编号"，
  * 按它回读会读到别的对象。
  */
-const BARE_NUMBER_PATTERN = /\/(?:issues|pulls)\/(\d{1,9})\b|!(\d{1,9})\b/u;
+const BARE_NUMBER_PATTERN = /\/(?:issues|pulls)\/(\d{1,9})\b|!(\d{1,9})\b/gu;
 const SHA_PATTERN = /^[0-9a-f]{7,40}$/u;
 const TRAILING_PUNCTUATION = /[.。,，;；:：!！?？、]+$/u;
 /**
@@ -424,30 +424,49 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
  * 有界回读（写前快照 + 正文归属），仍取不到就是 `READBACK_PENDING`——绝不能因为"退出码 0"
  * 就当写成功了。
  */
-function parseCreatedRef(stdout, repo) {
+/** 请求正文里出现过的编号：它们是"引用"，不是本次创建的编号。 */
+function referencedNumbers(body) {
+  const text = typeof body === 'string' ? body : '';
+  const found = new Set();
+  for (const match of text.matchAll(/(?:[#!]|\/(?:issues|pulls)\/)(\d{1,9})\b/gu)) {
+    const number = Number.parseInt(match[1], 10);
+    if (Number.isSafeInteger(number) && number > 0) found.add(number);
+  }
+  return found;
+}
+
+function parseCreatedRef(stdout, repo, { body } = {}) {
   const raw = typeof stdout === 'string' ? stdout : '';
+  // 命令行可能先回显我们提交的正文（里面带 `#12`、`/pulls/12`），再打印真正创建出来的编号。
+  // 正文里出现过的编号一律排除，避免把"引用"当成"本次创建的对象"（issue #599 review）。
+  const referenced = referencedNumbers(body);
+  const candidate = (number) => Number.isSafeInteger(number) && number > 0 && number <= 999999 && !referenced.has(number);
   const link = OBJECT_LINK_PATTERN.exec(raw)?.[0] ?? '';
   const qualified = QUALIFIED_PATTERN.exec(link);
   const tail = link === '' ? '' : (link.split('/').pop() ?? '');
   const number = /^\d{1,9}$/u.test(tail) ? Number.parseInt(tail, 10) : null;
-  if (link !== '') {
-    return {
-      ref: number === null ? link : `${repo}#${number}`,
-      link,
-      number,
-    };
+  if (link !== '' && number !== null && candidate(number)) {
+    return { ref: `${repo}#${number}`, link, number };
+  }
+  if (link !== '' && number === null) {
+    // Issue 的 id 不一定是纯数字：没有编号可判时仍按链接回读。
+    return { ref: link, link, number: null };
   }
   if (qualified !== null) {
-    return { ref: `${qualified[1]}#${qualified[2]}`, link: '', number: Number.parseInt(qualified[2], 10) };
-  }
-  // 写命令未给链接时，输出里常见的还有 `#12`、`!4`、`/issues/12`：编号仍然可回读，
-  // 只是形状不同，按编号即可（issue #599）。
-  const bare = BARE_NUMBER_PATTERN.exec(raw);
-  if (bare !== null) {
-    const number = Number.parseInt(bare[1] ?? bare[2], 10);
-    if (Number.isSafeInteger(number) && number > 0 && number <= 999999) {
-      return { ref: `${repo}#${number}`, link: '', number };
+    const qualifiedNumber = Number.parseInt(qualified[2], 10);
+    if (candidate(qualifiedNumber)) {
+      return { ref: `${qualified[1]}#${qualifiedNumber}`, link: '', number: qualifiedNumber };
     }
+  }
+  // 没有可用链接时收集所有候选编号，只接受唯一一个（其余情况交给有界回读）。
+  const bare = new Set();
+  for (const match of raw.matchAll(BARE_NUMBER_PATTERN)) {
+    const value = Number.parseInt(match[1] ?? match[2], 10);
+    if (candidate(value)) bare.add(value);
+  }
+  if (bare.size === 1) {
+    const [only] = bare;
+    return { ref: `${repo}#${only}`, link: '', number: only };
   }
   return null;
 }
@@ -737,7 +756,9 @@ async function runWrite(service, spec) {
   }
 
   const repo = repoOf(target);
-  let created = spec.refFromOutput === true ? parseCreatedRef(outcome?.stdout, repo) : null;
+  let created = spec.refFromOutput === true
+    ? parseCreatedRef(outcome?.stdout, repo, { body: spec.params?.body })
+    : null;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
     created = await recoverCreatedRef(service, spec, { repo, title: spec.title, before });
   }
