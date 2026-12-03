@@ -70,6 +70,7 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.nsis.shortcutName, '小原办公');
   assert.equal(config.extraMetadata.heluoDisplayName, '小原办公');
   assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
+  assert.equal(config.extraMetadata.heluoUpgradeGuid, config.nsis.guid);
   assert.deepEqual(config.linux.desktop.entry, { Name: '小原办公' });
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
@@ -152,6 +153,7 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
     'brand/xiaoyuan.png',
     'brand/xiaoyuan-failed.png',
     'brand/status.html',
+    'brand/update.html',
     'enterprise-assets/employee-manifest.json',
     'enterprise-assets/INSTALL.md',
   ]) {
@@ -773,7 +775,13 @@ test('构建器入口取自包自身声明的 bin：任何平台都由当前 Nod
 /** The stock NSIS templates, reduced to the lines the redirected extraction is anchored to. */
 function stockTemplates() {
   return {
-    section: ['!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID', '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', ''].join('\n'),
+    section: [
+      '!include installer.nsh', '', 'InitPluginsDir', '', 'Section "install" INSTALL_SECTION_ID',
+      '!insertmacro uninstallOldVersion SHELL_CONTEXT', '',
+      '${if} $installMode == "all"', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER',
+      '  !insertmacro handleUninstallResult HKEY_CURRENT_USER', '${endIf}',
+      '  SetOutPath $INSTDIR', '  !insertmacro installApplicationFiles', 'SectionEnd', '',
+    ].join('\n'),
     helpers: [
       '!include "extractAppPackage.nsh"',
       '!macro installApplicationFiles',
@@ -783,14 +791,23 @@ function stockTemplates() {
       '',
     ].join('\n'),
     extract: ['!macro decompress', '  !insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"', '!macroend', '!macro extractUsing7za FILE', '  Nsis7z::Extract "${FILE}"', '!macroend', ''].join('\n'),
-    installer: ['!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
+    installer: ['!include "assistedInstaller.nsh"', '!ifndef BUILD_UNINSTALLER', '    !include "installSection.nsh"', '!endif', ''].join('\n'),
+    assisted: [
+      '    Function instFilesPre',
+      '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR',
+      '      ${If} $0 == ""',
+      '        StrCpy $INSTDIR "$INSTDIR\\${APP_FILENAME}"',
+      '      ${endIf}',
+      '    FunctionEnd',
+      '',
+    ].join('\n'),
   };
 }
 
 /** The stock templates as files under a temp directory, as electron-builder ships them: `installer.nsi` with CRLF line endings. */
 function stockTemplateDir(t, stock = stockTemplates()) {
   const dir = join(temp(t), 'templates', 'nsis');
-  for (const [name, text] of [['installer.nsi', stock.installer.replaceAll('\n', '\r\n')], ['installSection.nsh', stock.section], ['include/installer.nsh', stock.helpers], ['include/extractAppPackage.nsh', stock.extract]]) {
+  for (const [name, text] of [['installer.nsi', stock.installer.replaceAll('\n', '\r\n')], ['assistedInstaller.nsh', stock.assisted], ['installSection.nsh', stock.section], ['include/installer.nsh', stock.helpers], ['include/extractAppPackage.nsh', stock.extract]]) {
     mkdirSync(dirname(join(dir, ...name.split('/'))), { recursive: true });
     writeFileSync(join(dir, ...name.split('/')), text);
   }
@@ -831,14 +848,17 @@ test('失效保护：模板里的每一处锚点缺失或重复都点名是哪�
   const anchors = [
     ['section', '!include installer.nsh\n'],
     ['section', '!insertmacro installApplicationFiles'],
+    ['section', '  !insertmacro uninstallOldVersion HKEY_CURRENT_USER'],
+    ['assisted', '      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR'],
     ['helpers', '!include "extractAppPackage.nsh"'],
     ['helpers', '!insertmacro extractEmbeddedAppPackage'],
     ['helpers', '      !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\\${APP_INSTALLER_STORE_FILE}"'],
     ['extract', '!macro extractUsing7za FILE'],
     ['extract', '!insertmacro extractUsing7za "$PLUGINSDIR\\app-$packageArch.7z"'],
     ['installer', '!include "installSection.nsh"'],
+    ['installer', '!include "assistedInstaller.nsh"'],
   ];
-  const names = { section: 'installSection.nsh', helpers: 'include/installer.nsh', extract: 'include/extractAppPackage.nsh', installer: 'installer.nsi' };
+  const names = { section: 'installSection.nsh', assisted: 'assistedInstaller.nsh', helpers: 'include/installer.nsh', extract: 'include/extractAppPackage.nsh', installer: 'installer.nsi' };
   for (const [file, anchor] of anchors) {
     for (const [how, text] of [['missing', (stock) => stock[file].replace(anchor, '')], ['repeated', (stock) => stock[file].replace(anchor, anchor + anchor)]]) {
       const stock = stockTemplates();
@@ -882,6 +902,19 @@ test('脚本改写：只把安装脚本的 section include 换成副本的绝对
     assert.throws(() => withDirectExtraction(stockTemplates().installer, { templates, directory: untouched, sevenZipPath: badPath }), (error) => error instanceof InstallerLayoutError && error.code === 'INSTALLER_LAYOUT', String(badPath));
   }
   assert.equal(existsSync(untouched), false, 'a missing 7za path writes nothing');
+});
+
+test('图形升级沿用原安装目录，只替换同作用域的旧版，首次安装仍使用原向导行为', (t) => {
+  const directory = join(temp(t), 'adapted');
+  const script = withDirectExtraction(stockTemplates().installer, {
+    directory, templates: stockTemplateDir(t), sevenZipPath: 'C:\\tools\\7za.exe',
+  });
+  const assisted = join(directory, 'assistedInstaller.nsh');
+  assert.ok(script.includes(`!include "${assisted}"`));
+  assert.match(readFileSync(assisted, 'utf8'), /Function instFilesPre\n\s*\$\{IfNot\} \$\{isUpdated\}\n\s*\$\{StrContains\}[\s\S]+StrCpy \$INSTDIR[^\n]+\n\s*\$\{endIf\}\n\s*\$\{EndIf\}\n\s*FunctionEnd/u);
+  const section = readFileSync(join(directory, 'installSection.nsh'), 'utf8');
+  assert.match(section, /!insertmacro uninstallOldVersion SHELL_CONTEXT/u);
+  assert.match(section, /\$\{if\} \$installMode == "all"\n\$\{AndIfNot\} \$\{isUpdated\}\n  !insertmacro uninstallOldVersion HKEY_CURRENT_USER/u);
 });
 
 test('启动方式：只有 Windows 目标预加载改写模块、钉住 BCJ 过滤器并指定回执路径，其他目标原样启动，传入的环境不被修改', () => {

@@ -10,7 +10,7 @@
  */
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -22,14 +22,14 @@ import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { readEmbeddedDshVersion } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from './shell-env.mjs';
-import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig } from './updater.mjs';
+import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -117,10 +117,15 @@ function spawnProfile(env) {
 async function resolveUpdater(trustedPackageDir) {
   const config = await readUpdateConfig(trustedPackageDir).catch(() => null);
   if (config === null) return null;
+  const installKind = detectWindowsInstallKind(process.execPath);
   return createUpdater({
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
-    installKind: detectWindowsInstallKind(process.execPath),
+    installKind,
+    resolveNsisScope: async () => {
+      const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
+      return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
+    },
     isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
     feedUrl: config.feedUrl,
     channel: config.channel,
@@ -186,15 +191,17 @@ async function main() {
     spawnProfile: () => spawnProfile(requireResolvedEnv())(),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
+    updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
+    updateStatePath: join(electron.app.getPath('userData'), 'updates', 'notice.json'),
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
-    applyZipUpdate: (zipPath) => applyWindowsZipUpdate({ zipPath }),
+    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
     spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
       const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
       child.once('error', reject);
       child.once('spawn', () => {
         child.unref();
-        resolve();
+        resolve(child.pid);
       });
     }),
   }).outcome;

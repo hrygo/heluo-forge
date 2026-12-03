@@ -260,6 +260,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       version,
       heluoDisplayName: identity.displayName,
       heluoDisplayNameEn: identity.displayNameEn ?? identity.displayName,
+      heluoUpgradeGuid: identity.upgradeGuid,
     },
     electronLanguages: [...ELECTRON_LANGUAGES],
     win: { icon: join(iconsDir, WIN_ICON), target: [{ target: 'nsis', arch: ['x64'] }] },

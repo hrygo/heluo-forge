@@ -11,6 +11,7 @@
  *   <output>/resources/brand/xiaoyuan.png                       256px normal status-page mascot
  *   <output>/resources/brand/xiaoyuan-failed.png                256px failed status-page mascot
  *   <output>/resources/brand/status.html                        local status/setup page
+ *   <output>/resources/brand/update.html                        local update notice
  *   <output>/resources/enterprise-assets/                       optional employee package
  *
  * The pnpm every package operation runs is the one of the primary runtime:
@@ -45,7 +46,7 @@ import { fileURLToPath } from 'node:url';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -786,13 +787,14 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     const statusMark = stageStatusMark(brand, byPath, 'sizes/app-icon-256.png', join(resources, ...STATUS_MARK_PARTS));
     const statusMarkFailed = stageStatusMark(brand, byPath, 'states/xiaoyuan-failed-256.png', join(resources, ...STATUS_MARK_FAILED_PARTS));
 
-    // The shell's own setup page travels beside the tray icon: local, link-free,
-    // carrying no enterprise values — the state arrives via the query string.
-    const statusSource = join(repoRoot, 'services', 'forge-desktop', 'resources', ...STATUS_PAGE_PARTS.slice(1));
-    if (!existsSync(statusSource)) fail('STATUS_PAGE_MISSING', `shell setup page not found: ${statusSource}`);
-    mkdirSync(join(resources, ...STATUS_PAGE_PARTS.slice(0, -1)), { recursive: true });
-    writeFileSync(join(resources, ...STATUS_PAGE_PARTS), readFileSync(statusSource));
-    for (const parts of [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS]) {
+    // Local pages travel beside the branding assets and receive display state at runtime.
+    for (const parts of [STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS]) {
+      const source = join(repoRoot, 'services', 'forge-desktop', 'resources', ...parts.slice(1));
+      if (!existsSync(source)) fail('STATUS_PAGE_MISSING', `local desktop page not found: ${source}`);
+      mkdirSync(join(resources, ...parts.slice(0, -1)), { recursive: true });
+      writeFileSync(join(resources, ...parts), readFileSync(source));
+    }
+    for (const parts of [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS, UPDATE_PAGE_PARTS]) {
       if (!existsSync(join(resources, ...parts))) {
         fail('STAGE_LAYOUT_INVALID', `staged resource missing: ${parts.join('/')}`);
       }
@@ -839,6 +841,7 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         failed: statusMarkFailed,
       },
       statusPage: { source: STATUS_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...STATUS_PAGE_PARTS)).length },
+      updatePage: { source: UPDATE_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...UPDATE_PAGE_PARTS)).length },
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       assets,
