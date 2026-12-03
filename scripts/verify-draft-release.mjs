@@ -185,9 +185,9 @@ export async function verifyDraftRelease(input) {
   }
   const { release, source, archive } = await downloadDraftEmployeePackage({ ...input, sourceAsset: EMPLOYEE_PACKAGE_ZIP });
   const manifest = employeeManifest(archive, { tag: input.tag, version, commit: input.commit });
-  const siteExpected = manifest.clientSecretEmbedded ? 'skipped' : 'success';
+  const siteExpected = 'success';
   if (input.siteResult !== siteExpected) {
-    fail('SITE_RESULT_MISMATCH', `the employee manifest requires the site job to finish with ${siteExpected}`);
+    fail('SITE_RESULT_MISMATCH', `the release workflow requires the site job to finish with ${siteExpected}`);
   }
 
   const assets = requiredAssets(release);

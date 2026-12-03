@@ -45,7 +45,7 @@
  *
  * 用法：
  *   GH_TOKEN=<token> node scripts/build-site-package.mjs --tag <v-semver> --output <dir> \
- *     [--repo <owner/name>] [--assets <dir> | --source-receipt <file>] [--json]
+ *     [--repo <owner/name>] [--assets <dir> | --source-receipt <file>] [--allow-embedded-client-secret] [--json]
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -100,7 +100,15 @@ const fail = (code, message) => {
 };
 
 export function parseArguments(argv) {
-  const options = { tag: undefined, output: undefined, assetsDir: undefined, sourceReceiptPath: undefined, repo: undefined, json: false };
+  const options = {
+    tag: undefined,
+    output: undefined,
+    assetsDir: undefined,
+    sourceReceiptPath: undefined,
+    repo: undefined,
+    allowEmbeddedClientSecret: false,
+    json: false,
+  };
   const valued = new Map([
     ['--tag', 'tag'],
     ['--output', 'output'],
@@ -115,6 +123,10 @@ export function parseArguments(argv) {
       if (value === undefined || value.startsWith('--')) fail('BAD_ARGUMENT', `${argument} requires a value`);
       options[valued.get(argument)] = value;
       index += 1;
+      continue;
+    }
+    if (argument === '--allow-embedded-client-secret') {
+      options.allowEmbeddedClientSecret = true;
       continue;
     }
     if (argument === '--json') {
@@ -338,6 +350,7 @@ function setModes(root) {
 
 export async function buildSitePackage(input) {
   const tag = input?.tag;
+  const allowEmbeddedClientSecret = input?.allowEmbeddedClientSecret === true;
   const version = versionOfTag(tag);
   if (version === null) fail('TAG_INVALID', 'tag must be v<semver>, for example v1.2.3');
   if (typeof input.output !== 'string' || input.output.trim() === '') fail('BAD_ARGUMENT', 'output must be a directory path');
@@ -418,10 +431,10 @@ export async function buildSitePackage(input) {
     if (typeof manifest.clientSecretEmbedded !== 'boolean') {
       fail('PACKAGE_INCOMPLETE', `${EMPLOYEE_MANIFEST_FILE} must declare boolean clientSecretEmbedded`);
     }
-    if (manifest.clientSecretEmbedded !== false) {
+    if (!allowEmbeddedClientSecret && manifest.clientSecretEmbedded !== false) {
       fail('CLIENT_SECRET_EMBEDDED', `${EMPLOYEE_PACKAGE_ZIP} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
     }
-    if (entries.some((entry) => entry.path === `${packageRoot}/enterprise-plugin/iam-client-secret.txt` || entry.path === `${packageRoot}/enterprise-plugin/client-secret.json`)) {
+    if (!allowEmbeddedClientSecret && entries.some((entry) => entry.path === `${packageRoot}/enterprise-plugin/iam-client-secret.txt` || entry.path === `${packageRoot}/enterprise-plugin/client-secret.json`)) {
       fail('CLIENT_SECRET_EMBEDDED', `${EMPLOYEE_PACKAGE_ZIP} carries client secret files under enterprise-plugin/ and cannot be published to an unauthenticated HTTP site`);
     }
     const declared = new Map();
@@ -496,8 +509,11 @@ export async function buildSitePackage(input) {
       if (receipt.sha256 !== asset.sha256 || receipt.bytes !== asset.bytes) {
         fail('ASSET_MISMATCH', `${receiptName} does not match ${asset.name} on the release`);
       }
-      if (receipt.clientSecretEmbedded === true) {
+      if (!allowEmbeddedClientSecret && receipt.clientSecretEmbedded === true) {
         fail('CLIENT_SECRET_EMBEDDED', `${asset.name} embeds a client secret (clientSecretEmbedded: true) and cannot be published to an unauthenticated HTTP site`);
+      }
+      if (receipt.clientSecretEmbedded !== manifest.clientSecretEmbedded) {
+        fail('ASSET_MISMATCH', `${receiptName} clientSecretEmbedded does not match ${EMPLOYEE_PACKAGE_ZIP}`);
       }
       if (employeeSource !== undefined) {
         const stagedSource = receipt.employeeSource;
@@ -611,6 +627,7 @@ export async function runCli(io = {}) {
     assetsDir: options.assetsDir,
     sourceReceiptPath: options.sourceReceiptPath,
     repo: options.repo ?? env.GITHUB_REPOSITORY,
+    allowEmbeddedClientSecret: options.allowEmbeddedClientSecret,
     // The only place the token is read. It is passed in memory and never logged.
     token: env.GH_TOKEN,
     fetchImpl: io.fetchImpl,

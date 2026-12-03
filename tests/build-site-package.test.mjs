@@ -137,8 +137,10 @@ test('arguments: a tag and a fresh output are required, the token is never a par
     assetsDir: 'assets',
     sourceReceiptPath: undefined,
     repo: undefined,
+    allowEmbeddedClientSecret: false,
     json: true,
   });
+  assert.equal(parseArguments(['--tag', TAG, '--output', 'out', '--allow-embedded-client-secret']).allowEmbeddedClientSecret, true);
   assert.throws(() => parseArguments(['--output', 'out']), (error) => error.code === 'BAD_ARGUMENT' && /--tag is required/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG]), (error) => error.code === 'BAD_ARGUMENT' && /--output is required/u.test(error.message));
   assert.throws(() => parseArguments(['--tag', TAG, '--output', 'out', '--assets', 'assets', '--source-receipt', 'receipt.json']), (error) => error.code === 'BAD_ARGUMENT' && /cannot be combined/u.test(error.message));
@@ -375,6 +377,50 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
   }));
   await rejects(buildSitePackage({ tag: TAG, assetsDir: desktopEmbedded.dir, output: join(desktopEmbedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
   assert.equal(existsSync(join(desktopEmbedded.root, 'site')), false);
+  // Consistency between employee manifest and desktop receipt is still enforced when embedded secrets are opted in.
+  await rejects(
+    buildSitePackage({
+      tag: TAG,
+      assetsDir: desktopEmbedded.dir,
+      output: join(desktopEmbedded.root, 'site-mismatch'),
+      releaseDate: RELEASE_DATE,
+      allowEmbeddedClientSecret: true,
+    }),
+    'ASSET_MISMATCH',
+    /clientSecretEmbedded/u,
+  );
+
+  // Explicit opt-in allows building a site package from embedded-secret artifacts for internal draft use.
+  const embeddedAllowed = fakeRelease(t, {
+    engineering: false,
+    manifest: {
+      schema: 'heluo-employee-package/1',
+      tag: TAG,
+      version: VERSION,
+      clientSecretEmbedded: true,
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+    },
+    extraEnterpriseFiles: { 'iam-client-secret.txt': 'synthetic-client-secret' },
+  });
+  for (const role of ['exe', 'dmg', 'deb-amd64', 'deb-arm64', 'win-zip']) {
+    const fileName = embeddedAllowed.name(role);
+    writeFileSync(join(embeddedAllowed.dir, desktopReceiptName(fileName)), JSON.stringify({
+      schema: DESKTOP_RECEIPT_SCHEMA,
+      fileName,
+      sha256: sha256(embeddedAllowed.files[fileName]),
+      bytes: embeddedAllowed.files[fileName].length,
+      clientSecretEmbedded: true,
+    }));
+  }
+  const allowedReceipt = await buildSitePackage({
+    tag: TAG,
+    assetsDir: embeddedAllowed.dir,
+    output: join(embeddedAllowed.root, 'site-allowed'),
+    releaseDate: RELEASE_DATE,
+    allowEmbeddedClientSecret: true,
+  });
+  assert.equal(allowedReceipt.archive.name, `heluo-forge-site-${TAG}.zip`);
+  assert.equal(existsSync(join(embeddedAllowed.root, 'site-allowed', `heluo-forge-site-${TAG}.zip`)), true);
 
   // A desktop receipt whose digest does not match the installer on the release is rejected.
   const staleReceipt = fakeRelease(t);
@@ -708,7 +754,7 @@ function siteJobProblems(workflow) {
   if (!/^ {4}environment: release-bundle$/mu.test(site)) problems.push('site environment: release-bundle');
   if (!/persist-credentials: false/u.test(site)) problems.push('site checkout must set persist-credentials: false');
   const download = /- name: Download the employee source receipt\n +uses: actions\/download-artifact@[^\n]+\n +with:\n +name: employee-source-receipt\n +path: \$\{\{ runner\.temp \}\}\/employee-handoff/u;
-  const build = /node scripts\/build-site-package\.mjs \\\n {12}--tag "\$GITHUB_REF_NAME" \\\n {12}--repo "\$GITHUB_REPOSITORY" \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json" \\\n {12}--output "\$RUNNER_TEMP\/site" \\\n {12}--json > "\$RUNNER_TEMP\/site-package\.json"/u;
+  const build = /node scripts\/build-site-package\.mjs \\\n {12}--tag "\$GITHUB_REF_NAME" \\\n {12}--repo "\$GITHUB_REPOSITORY" \\\n {12}--source-receipt "\$RUNNER_TEMP\/employee-handoff\/employee-source-receipt\.json" \\\n {12}--output "\$RUNNER_TEMP\/site" \\\n {12}"\$\{site_options\[@\]\}" \\\n {12}--json > "\$RUNNER_TEMP\/site-package\.json"/u;
   if (!download.test(site) || site.search(download) > site.search(build) || !build.test(site)) problems.push('site must download and use the employee source receipt when building the package');
   if (!/release_id=\$\{releaseId\}/u.test(site)) problems.push('site must pass the Release the assets were read from to the upload step');
   if (!/--expect-release-id "\$RELEASE_ID"/u.test(site)) problems.push('site must upload bound to that Release');
@@ -732,10 +778,9 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
   const buildStep = workflow.split('      - name: Build the employee package\n')[1].split('\n      - name: Attach the package')[0];
   const program = /node --input-type=module -e '([\s\S]+?)' "\$RUNNER_TEMP\/employee-package\.json"/u.exec(buildStep)?.[1];
   assert.ok(program, 'the workflow must write outputs from the employee build result');
-  const gate = /^    if: \$\{\{ needs\.employee\.outputs\.(\w+) == '([^']+)' \}\}$/mu.exec(workflow);
-  assert.ok(gate, 'the site job must require an explicit employee output value');
-  const [, outputKey, eligibleValue] = gate;
-  assert.match(workflow, new RegExp('^      ' + outputKey + ': \\$\\{\\{ steps\\.build\\.outputs\\.' + outputKey + ' \\}\\}$', 'mu'));
+  assert.match(workflow, /^ {6}site_eligibility: \$\{\{ steps\.build\.outputs\.site_eligibility \}\}$/mu);
+  assert.match(workflow, /SITE_ELIGIBILITY: \$\{\{ needs\.employee\.outputs\.site_eligibility \}\}/u);
+  assert.match(workflow, /if \[\[ "\$SITE_ELIGIBILITY" == 'restricted-draft-only' \]\]; then\n\s+site_options\+=\(--allow-embedded-client-secret\)/u);
 
   const root = directory(t, 'site-job-output-');
   const manifest = join(root, 'employee-package.json');
@@ -750,7 +795,7 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
       env: { GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, HELUO_DESKTOP_UPDATE_ALLOW_INSECURE_HTTP: maskedValue },
       encoding: 'utf8',
     });
-    const value = readFileSync(output, 'utf8').split('\n').find((line) => line.startsWith(outputKey + '='))?.slice(outputKey.length + 1);
+    const value = readFileSync(output, 'utf8').split('\n').find((line) => line.startsWith('site_eligibility='))?.slice('site_eligibility='.length);
     // The Actions runner drops an output that would change when masked.
     const forwarded = value?.includes(maskedValue) ? undefined : value;
     return { status: result.status, stderr: result.stderr, forwarded, summary: readFileSync(summary, 'utf8') };
@@ -758,23 +803,21 @@ test('站点作业读取同次构建的专用准入状态，布尔配置脱敏�
 
   const withoutSecret = run(false);
   assert.equal(withoutSecret.status, 0, withoutSecret.stderr);
-  assert.equal(withoutSecret.forwarded, eligibleValue, 'a Secret set to false must not suppress the eligible site output');
+  assert.equal(withoutSecret.forwarded, 'download-site-eligible', 'a Secret set to false must not suppress the eligible site output');
   const withSecret = run(true);
   assert.equal(withSecret.status, 0, withSecret.stderr);
-  assert.notEqual(withSecret.forwarded, eligibleValue);
-  assert.match(withSecret.summary, /skips the download site/u);
+  assert.equal(withSecret.forwarded, 'restricted-draft-only');
+  assert.match(withSecret.summary, /embeds a client secret/u);
   const missingStatus = run(undefined);
   assert.equal(missingStatus.status, 1);
   assert.equal(missingStatus.forwarded, undefined);
-  assert.notEqual('', eligibleValue, 'a missing job output cannot generate the site');
 });
 
 test('流水线契约：Windows 任务上传 .blockmap，站点任务等待六个作业并按来源回执读取与上传（含变异证明）', () => {
   const workflow = readFileSync(join(import.meta.dirname, '..', '.github', 'workflows', 'release-bundle.yml'), 'utf8');
   assert.deepEqual(siteJobProblems(workflow), []);
-  const condition = /if: \$\{\{ needs\.employee\.outputs\.site_eligibility == 'download-site-eligible' \}\}/u;
   const [site] = /\n  site:\n[\s\S]+?(?=\n  [a-zA-Z0-9_-]+:\n|$)/u.exec(workflow);
-  assert.match(site, condition);
+  assert.doesNotMatch(site, /^\s+if:/mu);
 
   const mutateSite = (from, to = '') => workflow.replace(site, site.replace(from, to));
   const mutations = [
