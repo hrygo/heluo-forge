@@ -46,6 +46,15 @@ jobs:
             --resources "$staged/resources" --output "$RUNNER_TEMP/menu-uat/packages" \
             --target "$TARGET" --arch x64 --version 0.0.1-menu-test --json
           cp scripts/probe/menu-installer-uat/probe.mjs "$RUNNER_TEMP/menu-uat/"
+      - name: Retain the synthetic Windows candidate for VM acceptance
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-menu-uat-windows-x64
+          path: ${{ runner.temp }}/menu-uat/packages/*-setup-x64.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Install the Windows NSIS and check the application menu
         if: runner.os == 'Windows'
         shell: pwsh
@@ -57,7 +66,16 @@ jobs:
           $target = Join-Path $root 'installed'
           Get-FileHash -Algorithm SHA256 -LiteralPath $artifact
           $setup = Start-Process -FilePath $artifact -ArgumentList @('/S', '/currentuser', "/D=$target") -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "Installer exit $($setup.ExitCode)" }
+          if ($setup.ExitCode -ne 0) {
+            Start-Sleep -Seconds 3
+            Get-WinEvent -FilterHashtable @{LogName='Application'; ID=1000; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue |
+              Where-Object { $_.Properties[0].Value -match 'heluo-menu-uat' } |
+              ForEach-Object { Write-Host "Faulting executable: $($_.Properties[0].Value) module: $($_.Properties[3].Value) code: $($_.Properties[6].Value)" }
+            if (Test-Path -LiteralPath $target) {
+              Get-ChildItem -LiteralPath $target | Select-Object Name,Length | Format-Table
+            }
+            throw "Installer exit $($setup.ExitCode)"
+          }
           $app = Join-Path $target 'heluo-menu-uat.exe'
           if (!(Test-Path -LiteralPath $app)) { throw 'Installer executable missing' }
           if (@(Get-ChildItem -LiteralPath $target -Filter 'Uninstall *.exe').Count -ne 1) { throw 'NSIS uninstaller missing' }
