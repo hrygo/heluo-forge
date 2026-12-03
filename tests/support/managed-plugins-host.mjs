@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 const bundleName = '@heluo/forge-engineering';
 const baseName = '@heluo/forge-enterprise';
+const engineeringIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
 let started = false;
 
 export const inject = ['loader', 'pluginManager', 'profileContext', 'configEditor'];
@@ -26,46 +27,45 @@ export function apply(ctx) {
 }
 
 async function verify(ctx) {
-  const employee = process.env.FORGE_MANAGED_EMPLOYEE_PROFILE === '1';
   const startupOnly = process.env.FORGE_MANAGED_STARTUP_ONLY === '1';
-  const legacyEngineering = process.env.FORGE_MANAGED_LEGACY_ENGINEERING === '1';
   const initial = ctx.get('pluginManager');
-  if (employee) {
-    await assertReplacementRefused(ctx, initial);
-    const installation = await initial.installBundle(process.env.FORGE_MANAGED_PERSONAL_BUNDLE, { enabled: false });
-    assert.equal(installation.error, undefined, JSON.stringify(installation.error));
-    const personalBundle = (await ctx.get('pluginManager').listBundles()).find(row => row.name === 'forge-test-personal-bundle');
-    assert.equal(personalBundle?.installed, true);
-    assert.equal(personalBundle.readOnlyReason, undefined);
-    const hooks = (await readFile(process.env.FORGE_MANAGED_HOOK_LOG, 'utf8')).split('\n');
-    assert.ok(hooks.includes('global'), 'the previously global hook must still run');
-    if (!startupOnly) assert.ok(hooks.includes('local'), 'the local hook must still run');
-    if (startupOnly) assert.equal(hooks.filter(name => name === 'global').length, 1, 'the same local and global hook runs once');
+  if (process.env.FORGE_MANAGED_ENGINEERING_BLOCKED === '1') {
+    assert.equal((await initial.listBundles()).find(row => row.name === bundleName)?.enabled, true);
+    await assertEngineeringMounted(ctx, false);
+    return;
   }
+  await assertReplacementRefused(ctx, initial);
+  const personalInstall = await initial.installBundle(process.env.FORGE_MANAGED_PERSONAL_BUNDLE, { enabled: false });
+  assert.equal(personalInstall.error, undefined, JSON.stringify(personalInstall.error));
+  const personalBundle = (await ctx.get('pluginManager').listBundles()).find(row => row.name === 'forge-test-personal-bundle');
+  assert.equal(personalBundle?.installed, true);
+  assert.equal(personalBundle.readOnlyReason, undefined);
+  const hooks = (await readFile(process.env.FORGE_MANAGED_HOOK_LOG, 'utf8')).split('\n');
+  assert.ok(hooks.includes('global'), 'the previously global hook must still run');
+  if (!startupOnly) assert.ok(hooks.includes('local'), 'the local hook must still run');
+  if (startupOnly) assert.equal(hooks.filter(name => name === 'global').length, 1, 'the same local and global hook runs once');
   if (startupOnly) {
     assert.equal(ctx.get('hmr'), undefined);
     return;
   }
-  const installation = await initial.installBundle(process.env.FORGE_MANAGED_TEST_TARBALL, { enabled: !employee });
+  const installation = await initial.installBundle(process.env.FORGE_MANAGED_TEST_TARBALL, { enabled: false });
   assert.equal(installation.error, undefined);
-  if (employee) {
-    const bundles = await ctx.get('pluginManager').listBundles();
-    const base = bundles.find(row => row.name === baseName);
-    assert.equal(base?.readOnlyReason, 'management-required', 'explicit manager enablement must retain base protection');
-    const installed = bundles.find(row => row.name === bundleName);
-    assert.equal(installed?.installed, true);
-    assert.equal(installed.enabled, false);
-    assert.equal(installed.readOnlyReason, undefined, 'the native UI must offer first activation');
-    assert.equal((await ctx.get('pluginManager').setBundleEnabled(bundleName, true)).error, undefined);
-  }
+  const bundles = await ctx.get('pluginManager').listBundles();
+  const base = bundles.find(row => row.name === baseName);
+  assert.equal(base?.readOnlyReason, 'management-required', 'explicit manager enablement must retain base protection');
+  const installed = bundles.find(row => row.name === bundleName);
+  assert.equal(installed?.installed, true);
+  assert.equal(installed.enabled, false);
+  assert.equal(installed.readOnlyReason, undefined, 'the native UI must offer first activation');
+  assert.equal((await ctx.get('pluginManager').setBundleEnabled(bundleName, true)).error, undefined);
   const manager = ctx.get('pluginManager');
   const bundle = (await manager.listBundles()).find(row => row.name === bundleName);
   assert.equal(bundle?.enabled, true);
   assert.equal(bundle.readOnlyReason, 'management-required');
+  await assertEngineeringMounted(ctx, true);
   const rows = await manager.listPlugins();
   const managedRows = rows.filter(row => row.moduleName.startsWith('@heluo/forge-'));
-  const expectedCount = employee ? 11 : 6;
-  assert.equal(managedRows.length, legacyEngineering ? expectedCount - 1 : expectedCount);
+  assert.equal(managedRows.length, 10);
   assert.equal(managedRows.filter(row => row.entryId.endsWith(':heluo-policy')).length, 1);
   const patch = ctx.get('profileContext').patchPath;
   const before = await readFile(patch, 'utf8');
@@ -75,10 +75,8 @@ async function verify(ctx) {
   }
   assert.equal((await manager.setBundleEnabled(bundleName, false)).error?.code, 'management-required');
   assert.equal((await manager.removeBundle(bundleName)).error?.code, 'not-removable');
-  if (employee) {
-    assert.equal((await manager.setBundleEnabled(baseName, false)).error?.code, 'management-required');
-    assert.equal((await manager.removeBundle(baseName)).error?.code, 'not-removable');
-  }
+  assert.equal((await manager.setBundleEnabled(baseName, false)).error?.code, 'management-required');
+  assert.equal((await manager.removeBundle(baseName)).error?.code, 'not-removable');
   assert.equal(await readFile(patch, 'utf8'), before);
   const personal = rows.find(row => row.entryId.endsWith(':heluo-test-personal'));
   assert.ok(personal?.enabled);
@@ -92,6 +90,18 @@ async function verify(ctx) {
     assert.ok(entry, id);
     await editor.edit(entry, current => ({ ...current, timeoutMs: 9000 }));
     assert.equal(editor.configuration().find(row => row.entry.options.id === id)?.override.timeoutMs, 9000);
+  }
+}
+
+async function assertEngineeringMounted(ctx, mounted) {
+  const rows = await ctx.get('pluginManager').listPlugins();
+  for (const id of engineeringIds) {
+    assert.equal(rows.find(row => row.entryId.endsWith(`:${id}`))?.fiberPhase, mounted ? 'active' : undefined, id);
+  }
+  const clientModules = ctx.get('clientModules');
+  assert.ok(clientModules);
+  for (const name of [bundleName, '@heluo/forge-devops', '@heluo/forge-gitee']) {
+    assert.equal(clientModules.clientPath(name) !== undefined, mounted, name);
   }
 }
 

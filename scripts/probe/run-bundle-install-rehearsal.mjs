@@ -135,7 +135,7 @@ async function probeCompactionDefaults(host, composedYaml) {
 
 async function activateInstalled(label, host) {
   const load = (name) => import(pathToFileURL(host.resolve(name)).href);
-  const [{ Context }, { default: Loader }, { default: SystemPrompt }, { default: Tools }, { PluginPackages, createRuntimeResolution }] = await Promise.all([
+  const [{ Context }, { default: Loader, Group }, { default: SystemPrompt }, { default: Tools }, { PluginPackages, composeEntries, createRuntimeResolution, loadOptionalPatches }] = await Promise.all([
     load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader'), load('@deepseek-ai/dsh-system-prompt'), load('@deepseek-ai/dsh-tools'), load('@deepseek-ai/dsh-app-boot'),
   ]);
   const enterpriseInstalledPath = realpathSync(enterpriseDir);
@@ -144,10 +144,14 @@ async function activateInstalled(label, host) {
   const enterpriseRequire = createRequire(pathToFileURL(join(enterpriseInstalledPath, 'package.json')));
   const engineeringRequire = createRequire(pathToFileURL(join(engineeringInstalledPath, 'package.json')));
   const skillsManagerRequire = createRequire(pathToFileURL(join(skillsManagerInstalledPath, 'package.json')));
-  // 通用底座、技能管理器与企业研发套件各自携带补丁；技能管理器不属于
-  // enterprise 依赖闭包，三者在同一 Host 中只共享 `heluo-policy` 策略行。
+  // 底座提供策略服务；研发套件与技能管理器各自声明成员。
   const enterprisePatch = parsePatchLayer(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'));
-  const engineeringPatch = parsePatchLayer(readFileSync(join(engineeringDir, 'cordis.patch.yml'), 'utf8'));
+  const engineeringRows = composeEntries([loadOptionalPatches('dsh', join(engineeringDir, 'cordis.patch.yml'))]);
+  const [engineeringGroup] = engineeringRows;
+  if (engineeringRows.length !== 1 || engineeringGroup.group !== true || engineeringGroup.name !== 'cordis:group') {
+    throw new Error('expected one Loader group for the engineering bundle');
+  }
+  const engineeringPatch = { inserted: engineeringGroup.config };
   const skillsManagerPatch = parsePatchLayer(readFileSync(join(skillsManagerDir, 'cordis.patch.yml'), 'utf8'));
   const mergedRows = new Map();
   for (const row of [...enterprisePatch.inserted, ...engineeringPatch.inserted, ...skillsManagerPatch.inserted]) {
@@ -188,6 +192,9 @@ async function activateInstalled(label, host) {
     await ctx.plugin(SystemPrompt, {}).await();
     await ctx.plugin(Tools, {}).await();
     await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(enterpriseInstalledPath, 'cordis.patch.yml')).href }).await();
+    ctx.loader.builtins.group = Group;
+    // The isolated Loader does not run the managed-profile bootstrap. The locked-host integration covers it.
+    ctx.provide('forgeEnterpriseBase', true);
     // 正式企业研发 Skill 入口声明 `inject: ['skills']`：真实宿主里该服务由 Skill 能力提供，
     // 这个最小夹具没有它。给一份"只记录注册"的最小服务，入口才能真正进入 ACTIVE，并顺带
     // 证明"装上就有入口可枚举"（AC-1）——而不是被 inject 挡在 PENDING 冒充通过或冒充失败。
@@ -226,9 +233,8 @@ async function activateInstalled(label, host) {
       if (memberPath.startsWith('..') || isAbsolute(memberPath)) throw new Error(`member escaped installed tarball: ${row.name}`);
       resolved.push({ name: row.name, entry: memberPath });
       // The locked-host integration exercises these entries with real profile and manager services.
-      if (row.id === 'heluo-enterprise-plugin-protection' || row.id === 'heluo-engineering-plugin-protection') continue;
-      // 行配置必须**照抄补丁里的 config**：策略目录就在 heluo-policy 行里，
-      // 两个预装包携带逐字一致的 6 条动作目录，合并后按 id 去重只实例化一份。
+      if (row.id === 'heluo-enterprise-plugin-protection' || fromEngineering) continue;
+      // 策略目录来自底座的 heluo-policy 行。
       // 只有凭据后端与策略审计是显式本地夹具（内存实现，非企业 IAM 证据）。
       const config = row.name === '@heluo/forge-credentials-keychain'
         ? { ...(row.config ?? {}), backend: (await import(pathToFileURL(entry).href)).createMemoryBackend(), allowEphemeral: true }
@@ -237,29 +243,28 @@ async function activateInstalled(label, host) {
           : (row.config ?? {});
       ids.push(await ctx.loader.create({ id: row.id, name: row.name, config }));
     }
+    ids.push(await ctx.loader.create(engineeringGroup));
     await ctx.loader.await();
-    // 底座六行、研发套件六行与独立技能管理器一行按 id 去重合并为 12 行；
-    // 唯一共享行是 `heluo-policy`，manager 行由其自身补丁提供。
+    // 底座六个成员、研发套件四个成员与独立技能管理器一行。
     record(
       `${label}-patch-mounts-base-and-overlay`,
-      patch.inserted.length === 12 && new Set(patch.inserted.map((row) => row.id)).size === 12 && resolved.length === 12,
+      patch.inserted.length === 11 && new Set(patch.inserted.map((row) => row.id)).size === 11 && resolved.length === 11,
       { ids: patch.inserted.map((row) => row.id) },
     );
-    // 分包隔离要被证明：底座不得偷带研发成员，研发套件不得携带 IAM/凭据行，仅共享 heluo-policy。
+    // 每个运行时条目由一个组合包装配。
     const baseIds = enterprisePatch.inserted.map((row) => row.id);
     const engineeringIdsAll = engineeringPatch.inserted.map((row) => row.id);
     const skillsManagerIds = skillsManagerPatch.inserted.map((row) => row.id);
     const sharedIds = baseIds.filter((id) => engineeringIdsAll.includes(id));
-    const engineeringOnlyIds = ['heluo-engineering-plugin-protection', 'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
-    const baseOnlyIds = ['heluo-enterprise-plugin-protection', 'heluo-credentials-keychain', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
+    const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
+    const baseOnlyIds = ['heluo-enterprise-plugin-protection', 'heluo-credentials-keychain', 'heluo-policy', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
     record(
       `${label}-layers-are-disjoint`,
       baseIds.length === 6
-        && engineeringIdsAll.length === 6
+        && engineeringIdsAll.length === 4
         && skillsManagerIds.length === 1
         && skillsManagerIds[0] === 'heluo-skills-manager'
-        && sharedIds.length === 1
-        && sharedIds[0] === 'heluo-policy'
+        && sharedIds.length === 0
         && engineeringOnlyIds.every((id) => engineeringIdsAll.includes(id) && !baseIds.includes(id))
         && baseOnlyIds.every((id) => baseIds.includes(id) && !engineeringIdsAll.includes(id))
         && !baseIds.includes('heluo-skills-manager'),
@@ -267,7 +272,8 @@ async function activateInstalled(label, host) {
     );
     // 失败行要给出**原因**：只报 phase=3 的探针会把"配置被拒"和"依赖缺失"混成一句话。
     const phases = [];
-    for (const id of ids) {
+    const mountedIds = [...ids, ...engineeringIdsAll];
+    for (const id of mountedIds) {
       const fiber = ctx.loader.resolve(id).fiber;
       let error;
       if (fiber !== undefined && fiber.state !== 2) {
@@ -482,7 +488,7 @@ try {
   const patchedRows = rows(patched.stdout ?? '');
   const present = officialRows.filter((id) => baselineRows.has(id));
   record('installed-patch-disables-official-rows', base.status === 0 && patched.status === 0 && present.length > 0 && present.every((id) => patchedRows.get(id) === true && baselineRows.get(id) === false), { present, absent: officialRows.filter((id) => !baselineRows.has(id)), note: 'dump proves composition only; absent rows are NOT disabled' });
-  // enterprise 与 engineering 的 heluo-policy 目录逐字一致；manager 使用第三层独立补丁。
+  // 策略由底座提供；研发套件和技能管理器各有一个插入段。
   // 带 `, patched by <path>` 的是被本补丁改写的官方 bundle 头，必须与独立插入段区分。
   const patchedLines = (patched.stdout ?? '').split('\n');
   const sectionStarts = [];
@@ -494,7 +500,7 @@ try {
   }
   const sections = sectionStarts.map((start, idx) => patchedLines.slice(start, sectionStarts[idx + 1] ?? patchedLines.length).join('\n'));
   const section = sections.join('\n');
-  const rowCount = (text, id) => (text.match(new RegExp(`^-\\s*id:\\s*${id}\\s*$`, 'gmu')) ?? []).length;
+  const rowCount = (text, id) => (text.match(new RegExp(`^ *-\\s*id:\\s*${id}\\s*$`, 'gmu')) ?? []).length;
   const actionsOf = (text) => [...text.matchAll(/^\s*-\s*action:\s*([\w.]+)\s*$/gmu)].map((match) => match[1]);
   const expectedActions = [
     'gitee.issue.write',
@@ -504,16 +510,14 @@ try {
     'gitee.git.push',
     'gitee.review.record',
   ];
-  const enterprisePolicyCatalog = catalogFromPatch(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'));
-  const engineeringPolicyCatalog = catalogFromPatch(readFileSync(join(engineeringDir, 'cordis.patch.yml'), 'utf8'));
   const skillsManagerPatchText = readFileSync(join(skillsManagerDir, 'cordis.patch.yml'), 'utf8');
-  const catalogsIdentical = JSON.stringify(enterprisePolicyCatalog) === JSON.stringify(engineeringPolicyCatalog);
   record(
     'installed-patch-independent-manager-and-policy-union',
     patched.status === 0
       && sections.length === 3
-      && sections.slice(0, 2).every((chunk) => rowCount(chunk, 'heluo-policy') === 1 && actionsOf(chunk).join() === expectedActions.join())
-      && catalogsIdentical
+      && rowCount(section, 'heluo-policy') === 1
+      && rowCount(sections[0] ?? '', 'heluo-policy') === 1
+      && actionsOf(sections[0] ?? '').join() === expectedActions.join()
       && rowCount(sections[2] ?? '', 'heluo-skills-manager') === 1
       && !/heluo-skills-manager/u.test(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'))
       && /heluo-skills-manager/u.test(skillsManagerPatchText)
@@ -526,7 +530,6 @@ try {
       perSectionPolicyRows: sections.map((chunk) => rowCount(chunk, 'heluo-policy')),
       perSectionActions: sections.map(actionsOf),
       managerRows: sections.map((chunk) => rowCount(chunk, 'heluo-skills-manager')),
-      catalogsIdentical,
       devopsRows: rowCount(section, 'forge-devops'),
       giteeRows: rowCount(section, 'heluo-gitee'),
       containerRows: rowCount(section, 'heluo-engineering-ui'),

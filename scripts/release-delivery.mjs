@@ -399,6 +399,8 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 
 如果本包包含企业技能库，其连接和只读账号已由管理员预置，无需设置 Nacos 环境变量；如不可用请联系管理员。
 
+如果交付包包含 engineering-plugin/，可在 Web 或桌面的当前 profile 完成底座初始化后，通过「设置 → 插件」安装和启用企业研发工具套件。随后在「设置 → 企业研发工具」配置 DevOps 和 Gitee。研发套件为可选组件，员工包可只交付企业底座。
+
 ### 首次启用 3 件事（5 分钟上手）
 
 完成企业登录并打开工作台后，可以直接复制下面任意一句话开始首日体验：

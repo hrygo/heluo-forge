@@ -33,7 +33,8 @@ test('rehearsal composition checks retain brand and skills and reject missing or
   assert.ok(start >= 0 && end > start, 'the actual rehearsal composition checks must be located');
   const checks = source.slice(start, end);
   const base = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
-  const engineering = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-engineering', 'cordis.patch.yml'), 'utf8'));
+  const engineeringRows = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-engineering', 'cordis.patch.yml'), 'utf8')).inserted;
+  const engineering = { inserted: engineeringRows.filter(row => row.group !== true) };
   const manager = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-skills-manager', 'cordis.patch.yml'), 'utf8'));
   const merged = [...new Map([...base.inserted, ...engineering.inserted, ...manager.inserted].map((row) => [row.id, row])).values()];
   const evaluate = (baseRows, rows) => {
@@ -68,7 +69,7 @@ for (const profile of profiles) {
       assert.match(output, new RegExp(`^ok +installed-compaction-defaults-can-be-disabled/${target}$`, 'mu'));
       assert.match(output, new RegExp(`^ok +installed-invalid-compaction-defaults-leave-the-host-budget/${target}$`, 'mu'));
     }
-    // 底座六行 + 研发独占五行 + 独立管理器一行。
+    // 底座六个成员 + 研发四个成员 + 独立管理器一行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
     assert.match(output, /install-real-loader-instantiates-members/);
     assert.match(output, /installed-skill-candidate-shape/);

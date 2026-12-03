@@ -106,6 +106,7 @@ export function parsePatchLayer(text) {
     }
     if (off !== null && off[1] === 'true' && !inInsert && lastRowId !== null) disabled.push(lastRowId);
     if (inInsert && name !== null && current !== null && current.name === undefined) current.name = name[1];
+    if (inInsert && current !== null && /^\s*group:\s*true\s*$/u.test(line)) current.group = true;
   }
   flush();
   return { inserted, disabled };
@@ -282,6 +283,7 @@ function checkPatchLayer(label, base, pkg, known, errors) {
       } else {
         seenIds.set(entry.id, layer);
       }
+      if (entry.group === true && entry.name === 'cordis:group') continue;
       // 自身子路径入口（如 `@heluo/forge-enterprise/issue-delivery-skill`）指向本包，不是新包：
       // 只要它在 exports 里、且它指向的目录就是本包，就按"本包成员"处理。
       const selfSubpath = typeof pkg.name === 'string'
@@ -461,6 +463,7 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
     const patch = pkg.dsh?.bundle?.patch;
     if (typeof patch === 'string' && existsSync(join(dir, patch))) {
       for (const row of parsePatchLayer(readFileSync(join(dir, patch), 'utf8')).inserted) {
+        if (row.group === true && row.name === 'cordis:group') continue;
         // 自身子路径入口（`@heluo/forge-enterprise/issue-delivery-skill`）也是"本包的成员"：
         // 它由 exports 声明、随同一个 tarball 发行，不引入任何依赖。
         const selfSubpath = typeof row.name === 'string'

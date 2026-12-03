@@ -25,10 +25,10 @@ import { ConfigStandard } from '../src/runtime-config.mjs';
 const here = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(here, '..', '..');
 
-const ROW = /^ {4}- id: (\S+)\s*$/u;
-const NAME = /^ {6}name: '([^']+)'\s*$/u;
-const CONFIG = /^ {6}config:\s*$/u;
-const INLINE_CONFIG = /^ {6}config:\s*\{\s*\}\s*$/u;
+const ROW = /^(?: {4}| {8})- id: (\S+)\s*$/u;
+const NAME = /^(?: {6}| {10})name: '([^']+)'\s*$/u;
+const CONFIG = /^(?: {6}| {10})config:\s*$/u;
+const INLINE_CONFIG = /^(?: {6}| {10})config:\s*\{\s*\}\s*$/u;
 const CATALOG = /^ {8}catalog:\s*$/u;
 const AUDIT = /^ {8}audit:\s*$/u;
 const CATALOG_ENTRY = /^ {10}- (\{.*\})\s*$/u;
@@ -115,7 +115,7 @@ export function parsePatch(text) {
  * 旧事实（devops 要求两条读动作已登记且 enabled:true）已被本阶段取代。
  */
 function assertPolicyConfigComplete(patch, label) {
-  const policy = patch.find((row) => /^@heluo\/forge-(?:policy|(?:engineering|enterprise)\/policy)$/u.test(row.name));
+  const policy = patch.find((row) => /^@heluo\/forge-(?:policy|enterprise\/policy)$/u.test(row.name));
   assert.ok(policy, `${label}：必须插入共享策略（devops 的策略门禁是硬依赖）`);
   assert.ok(policy.catalog.length > 0, `${label}：策略行必须带 config.catalog；空目录无法同装共用`);
   const registered = new Map(policy.catalog.map((entry) => [entry.action, entry]));
@@ -265,7 +265,7 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
 
   // 4) 目录是跨包并集：六条写动作随包登记，但 devops 的读面仍只收只读动作。
   const writeEntries = [...policy.catalog.values()].filter((entry) => entry.category !== 'read');
-  assert.equal(writeEntries.length, 6, '六条写动作随包登记：与 gitee / enterprise / engineering 逐字共用同一份并集');
+  assert.equal(writeEntries.length, 6, '六条写动作与 Gitee 独立包及企业底座的目录一致');
   await assert.rejects(service.read({ action: 'change.clarification.write', target: 'CHG-2026-0042' }), {
     code: READ_REASONS.UNKNOWN_ACTION,
   });
@@ -278,8 +278,9 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   );
 });
 
-test('全仓扫描：任何插入 forge-devops 的补丁层都必须自带可用策略目录与可校验的 config', async () => {
+test('全仓扫描：任何插入 forge-devops 的补丁层都必须有可用策略目录与可校验的 config', async () => {
   const packagesDir = join(repoRoot, 'packages');
+  const base = parsePatch(await readFile(join(packagesDir, 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
   const entries = await readdir(packagesDir, { withFileTypes: true });
   const mounting = [];
   for (const entry of entries) {
@@ -293,9 +294,9 @@ test('全仓扫描：任何插入 forge-devops 的补丁层都必须自带可用
     const patch = parsePatch(text);
     if (patch.some((row) => row.name === '@heluo/forge-devops')) mounting.push({ dir: entry.name, patch });
   }
-  assert.ok(mounting.length > 0, '至少本包补丁层必须挂 forge-devops');
+  assert.deepEqual(mounting.map(({ dir }) => dir).sort(), ['forge-devops', 'forge-engineering']);
   for (const { dir, patch } of mounting) {
-    assertPolicyConfigComplete(patch, `packages/${dir}/cordis.patch.yml`);
+    assertPolicyConfigComplete(dir === 'forge-engineering' ? base : patch, `packages/${dir}/cordis.patch.yml`);
     // D-1 的全仓面：别的补丁层若把 devops 写进来，同样不能依赖宿主替它补一个 config。
     for (const row of patch.filter((item) => item.name === '@heluo/forge-devops')) {
       const result = ConfigStandard['~standard'].validate(row.config);

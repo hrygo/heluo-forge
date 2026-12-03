@@ -6,20 +6,20 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-018 |
 | 文档名称 | 企业设置菜单统一与 Token 收敛详细设计 |
-| 版本 | V2.2.3 |
+| 版本 | V2.3.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-26 |
-| 门禁 | G2（双独立预装包拆分设计、仓内代码与离线契约/探针闭环已落地；目标环境专项证据待补充） |
-| 交付门禁 | 不改 DSH；双独立预装包拆分、四包源码、双定位 UI 契约与合成探针离线闭环；容器级汇总属后续项，企业网关/OS 凭据库/双端 GUI 与联邦换票未联调 |
+| 最后更新 | 2026-12-04 |
+| 门禁 | G2（底座独立交付，研发套件依赖同一 profile 的底座；目标环境专项证据待补充） |
+| 交付门禁 | 使用原生 DSH 装配与配置；验证通用菜单、研发套件启用前置及各工具内置凭据条目。企业网关、OS 凭据库、双端 GUI 与联邦换票待联调 |
 | 确认人 | 用户（项目唯一决策人） |
-| 确认日期 | 2026-11-13 |
-| 确认事项 | 拆分为 `@heluo/forge-enterprise`（「企业账号与模型」）与 `@heluo/forge-engineering`（「企业研发工具套件」）两个独立可预装包；`设置 → 企业账号` 不包含研发内容，DevOps/Gitee Token 内置到各自面板，DevOps 不强调「只读」；不修改 DSH 宿主源码 |
-| 适用范围 | Heluo Forge 企业设置信息架构、双包独立安装/共存边界、通用账号与模型底座、可扩展凭据（Token）内聚呈现及 DevOps / Gitee 研发工具配置收敛 |
+| 确认日期 | 2026-12-04 |
+| 确认事项 | 企业底座独立交付，研发套件可按需随附。Web 与桌面的研发套件均依赖同一 profile 的底座。DevOps/Gitee Token 内置到各自面板 |
+| 适用范围 | Heluo Forge 企业设置信息架构、两个组合包的装配关系及 DevOps/Gitee 凭据设置 |
 
 > 编制依据：[根 README](../../README.md) 确立的「企业级智能研发平台 × 智能个人助理」一体双定位产品基线、DSH 宿主 `settings.section` / `settings.section.icon` / `settings.plugins.tab` 与 `SettingsSectionOwnerProps` 契约实核、仓内 `forge-iam` / `forge-credentials-keychain` / `forge-enterprise` / `forge-devops` / `forge-gitee` 源码审计、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）及[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)。
 >
@@ -27,10 +27,10 @@
 
 ## 1. 结论与「一体双定位」效力边界
 
-Heluo Forge 面向全体企业员工提供**智能个人助理**（日常对话、邮件、个人记忆、办公协作），同时为研发人员叠加**智能研发平台**能力（需求、DevOps、Gitee 与交付流）。因此设置体系与凭据模型采取**通用底座与研发能力物理及体验双解耦**架构，且完全建立在 DSH 宿主既有公开槽位之上，**不修改 DSH 宿主源码、不创建 fork**：
+Heluo Forge 面向全体企业员工提供智能个人助理，并为 Web 与桌面提供可选的智能研发能力。设置页面使用 DSH 宿主公开槽位。通用底座提供账号和模型入口，研发工具使用独立的设置分区。
 
 1. **非研发通用场景（`@heluo/forge-enterprise`「企业账号与模型」）**：设置侧栏仅出现 **`企业账号`**（`order: -10`）与 **`企业模型`**（`order: 10`）两项企业入口，页面、引导流与术语体系中**零研发工具（DevOps / Gitee / CLI）与研发 Token 条目**。
-2. **研发增强场景（`@heluo/forge-engineering`「企业研发工具套件」）**：作为独立预装或插件市场可安装组合包，可单独安装或与 `@heluo/forge-enterprise` 共存于同一 Profile。启用后侧栏追加 **`企业研发工具`**（`order: 30`）；DevOps 与 Gitee 的 Token 配置与状态直接内置于各自研发面板中，不反向注入 `企业账号`，默认保持静默与自然语言状态；无 `@heluo/forge-iam` 时安静降级为本机环境提示，不阻碍本地 CLI 配置。
+2. **研发增强场景（`@heluo/forge-engineering`「企业研发工具套件」）**：在同一 profile 启用 `@heluo/forge-enterprise` 后，可在原生插件页面启用研发套件。启用后侧栏显示 **`企业研发工具`**（`order: 30`），DevOps 和 Gitee 的 Token 设置及状态位于各自面板。
 
 本设计的当前三类事实验证状态严格区分如下：
 
@@ -64,12 +64,12 @@ Heluo Forge 面向全体企业员工提供**智能个人助理**（日常对话�
 | `20` | `agent-presets` | Agent 预设 | DSH 内置图标 | 显示 | 显示 | DSH 内置预设配置 |
 | `30` | `forge-engineering` | 企业研发工具 | CLI 锐角终端图标 | **不显示** | **显示**（替代原 `29/50/60`） | `@heluo/forge-engineering` 研发套件容器：汇总 DevOps / Gitee 子面板、内置 Token 设置与折叠诊断 |
 
-### 3.2 双独立预装包拆分（「双定位」物理隔离实现）
+### 3.2 通用底座与可选研发套件
 
-企业能力拆分为两个独立打包、独立发布、可自由单独或联合安装的 DSH 组合包，替代早期需要命令行 `--patch` 叠加的设计：
+两个 DSH 组合包分别构建。员工包可单独交付底座，研发套件使用同一 profile 的底座服务。
 
-1. **通用企业底座 `@heluo/forge-enterprise`（「企业账号与模型」）**：禁用七项官方行（`deepseek-account` / `ui-settings-account` / `llm-deepseek-account` / `llm-deepseek` / `llm-pi-ai` / `ui-settings-models` / `credentials`），挂载全员共用基础组件：`heluo-credentials-keychain`、`heluo-policy`（共享 12 动作目录，无 `isolate`）、`heluo-iam` 与 `heluo-brand`。包体内**零研发代码、零研发导出与零研发补丁行**，通用侧栏仅呈现 `-10 / 0 / 10 / 15 / 20`。
-2. **研发能力套件 `@heluo/forge-engineering`（「企业研发工具套件」）**：不禁用任何官方账号或模型行，挂载共享 `heluo-policy`（逐字一致的 12 动作目录，无 `isolate`）、`heluo-engineering-ui`（`forge-engineering` `order: 30` 纯展示容器）、`heluo-issue-delivery-skill`、`@heluo/forge-devops` 与 `@heluo/forge-gitee`。单独安装可直接使用；与 `@heluo/forge-enterprise` 同装时，两者共享 `id: heluo-policy` 自动折叠为唯一运行时实例。
+1. **通用企业底座 `@heluo/forge-enterprise`（「企业账号与模型」）**装配全员共用的加密凭据、IAM、品牌和策略服务。策略目录登记六项受控写。官方行替代规则见[企业底座详细设计](plugins/forge-enterprise.md)。
+2. **研发能力套件 `@heluo/forge-engineering`（「企业研发工具套件」）**在同一 profile 的企业底座、IAM 和策略服务就绪后，装配 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`@heluo/forge-devops` 与 `@heluo/forge-gitee`。装配规则见[研发套件详细设计](plugins/forge-engineering.md)。
 
 ### 3.3 `企业研发工具` 容器与内置凭据条目装配
 
@@ -85,8 +85,8 @@ flowchart TB
   end
   DEVOPS -->|"注入 Tab(order=10) / 无容器时独立回退"| SHELL
   GITEE -->|"注入 Tab(order=20) / 无容器时独立回退"| SHELL
-  DEVOPS -.->|"IAM 在场时读写 / 无 IAM 时安静降级"| IAM
-  GITEE -.->|"IAM 在场时读写 / 无 IAM 时安静降级"| IAM
+  DEVOPS -.->|"使用托管凭据"| IAM
+  GITEE -.->|"使用托管凭据"| IAM
 ```
 
 1. **企业账号洁净边界（零研发注槽）**：
@@ -168,7 +168,7 @@ flowchart TB
 - **前置拦截条**：仅在未登录或 AI 服务未就绪时显示，附明确路径提示 `前往 设置 → 企业账号 完成准备`（加可选 `sectionNavigatorOf(ctx)` 快捷跳转）。
 - **模型列表与手动添加**：展示模型与启用选项；按 `CORP-DSH-PLAN-021` 提供「手动添加模型」辅助操作，实际调用权限以企业网关为准。宿主对话的默认模型由用户在宿主中选择，插件只读观察，不自动写入。
 
-### 6.3 `企业研发工具`（`id: 'forge-engineering'`, `order: 30`，独立预装包 `@heluo/forge-engineering` 提供）
+### 6.3 `企业研发工具`（`id: 'forge-engineering'`, `order: 30`，由 `@heluo/forge-engineering` 提供）
 
 - **子槽位条目（`heluo.engineering.tab`）**：`DevOps (dop)`（`order: 10`）与 `Gitee (gh)`（`order: 20`），只呈现与定位本地工具直接相关的「就绪检查 + 可执行文件路径 + 超时 + 主机提示 + 内置扩展 Token 设置卡（`DEVOPS_API_KEY` / `GITEE_TOKEN`）」。DevOps 条目内部先渲染跨工具就绪总览、再渲染配置面板与内置 Token 卡片；就绪面板以嵌入形态渲染（不重复容器标题与页脚）。内置 Token 卡提供「跟随本机登录 / 单独指定 Token / 明文风险提示 / 账号切换引导（如有）」完整闭环，无 `@heluo/forge-iam` 时安静呈现本机环境提示。容器级「一行工具就绪态 + 全局刷新」状态条属后续项，尚未实现。宿主只向容器组件暴露 `renderSlot(key, owner)` 而不暴露条目枚举（`SlotCore` 没有列接口），因此容器按 `order` 纵向渲染条目、不自绘 Tab 条；条目自身的标题与可视层级由条目提供。
 - **底部折叠「环境诊断（技术详情）」**（默认严格收起）：容器仅展示折叠占位说明；DevOps 四层探测明细、命中环境变量**名**及扩展 Token 排障信息分别位于工具就绪详情及各自内置凭据卡片折叠区内，跨工具容器级统一汇总与「复制脱敏诊断报告」属后续项。
@@ -195,7 +195,7 @@ flowchart TB
 |---|---|---|
 | `@heluo/forge-credentials-keychain` | 复用 `readRecord` / `modifyRecord` / `deleteRecord`；校验各扩展注册的 `storageRef` 符合 `^[A-Za-z_][A-Za-z0-9_]*$` | **不**改变既有 `ENTERPRISE_STATIC_KEY`；**不**向工具包开放原始 Vault 句柄 |
 | `@heluo/forge-iam` | **已实施（离线闭环）**：通用扩展凭据服务与 Broker；`GET /api/forge-iam/ext-credentials`、`PUT/DELETE /api/forge-iam/ext-credentials/<id>`；手动模型 `POST /api/forge-iam/models/manual`；三步通用引导及 `forge-iam`（`-10`）、`forge-models`（`10`）界面。账号面板不声明研发凭据子槽位；真实企业网关与工具侧系统凭据库联动的专项证据待补充 | **严禁在 `forge-iam` 源码或默认文案中硬编码 `DevOps`/`Gitee`/`dop`/`gh`**，且不得向第三方研发工具提供入口；遵守 `client-structure.test.mjs` 单点读取与参数预算 |
-| `@heluo/forge-enterprise` / `@heluo/forge-engineering` | enterprise 装配凭据、策略、IAM、品牌四个底座成员并禁用官方七行；engineering 提供研发容器、Issue Skill、DevOps、Gitee 与共享策略 | 容器仅装配；两包的策略目录保持一致；enterprise 无研发文件、导出或依赖 |
+| `@heluo/forge-enterprise` / `@heluo/forge-engineering` | 底座提供凭据、策略、IAM 与品牌。研发套件装配研发容器、Issue Skill、DevOps 和 Gitee | 底座可独立交付，研发套件使用同一 profile 的底座服务 |
 | `@heluo/forge-devops` | **已实施（离线闭环，外部未联调）**：`cli-runner.mjs` 收敛至 `ENV_ALLOWLIST`、扩展描述符 `HEL_EXT_DEVOPS_TOKEN` 与可选 Broker 接入、`client.js` 实现 `heluo.engineering.tab`（`order: 10`，就绪检查与配置面板合并为一个条目、四层明细收拢在工具就绪详情折叠区）与独立回退（保留既有 `devops` 60 + `devops-readiness` 29，不注册分区图标），并将 `DevopsCredentialItem`（`DEVOPS_API_KEY`）直接内置渲染在 `DevopsSection` 底部（无 IAM 时安静提示使用本机环境），不向 `企业账号` 注槽；用户可见文案不强调「只读」；**未联调**：真实 `dop` OS 凭据库联动与双端实机验证 | 保留 ADR-0012 单包可用性与单一 `?refresh=1` 契约 |
 | `@heluo/forge-gitee` | **已实施**：保留 `runtime-config.mjs` 中 `authEnv`/`persistentToken` 后端契约与检测、扩展描述符 `HEL_EXT_GITEE_TOKEN` 与可选 Broker 接入、`client.js` 实现 `heluo.engineering.tab`（`order: 20`）与独立回退（保留 `gitee` 50，不注册分区图标），彻底移除「高级」用户表单，并将 `GiteeCredentialItem`（`GITEE_TOKEN` + 条件式明文风险提示）直接内置渲染在 `GiteeSection` 底部，不向 `企业账号` 注槽 | 禁止绕过 `detectPersistentToken` 或改动用户本地 `~/.gitee-cli/config.json` |
 | 全仓门禁与文档 | `tests/ui-contract.test.mjs` 分别覆盖 **「通用助理 2 菜单（`企业账号` 零研发渗漏）」** 与 **「研发增强 3 菜单（含子 Tab 与内置 Token 卡）」** 两组契约；同步插件设计文档与 README | 不放松 P1–P9、补丁一致性与脱敏扫描测试 |
@@ -205,10 +205,10 @@ flowchart TB
 
 ### 9.1 后续实施期可失败自动化判据
 
-1. **双定位零耦合验收（核心新增）**：
+1. **通用底座与可选套件验收**
    - 仅安装 `@heluo/forge-enterprise`（不装 `@heluo/forge-engineering` / `forge-devops` / `forge-gitee`）时：设置侧栏仅含 `forge-iam`（`-10`）与 `forge-models`（`10`），`forge-engineering` 不存在；`Onboarding` 仅含 3 步通用流程；`企业账号` DOM 与静态快照中**零 `DevOps`、`Gitee`、`dop`、`gh` 与研发凭据条渲染**。
-   - 同装 `@heluo/forge-enterprise` + `@heluo/forge-engineering` 时：呈现 `-10` / `10` / `30` 三菜单与各自矢量图标，`heluo.engineering.tab` 零竞态装配，且 `DevOps`/`Gitee` 面板内置各自扩展 Token 设置条目；`设置 → 企业账号` 依然保持零研发条。
-   - 单独安装 `@heluo/forge-engineering`（无 `@heluo/forge-enterprise` / `forge-iam`）时：`forge-engineering` 正常挂载 `DevOps` 与 `Gitee` 子 Tab，内置 Token 条在 `/api/forge-iam/ext-credentials` 返回无错误码的 `404`/`501` 时安静降级为本机环境提示，不阻塞 CLI 配置与检查；带错误码的响应按错误分流。
+   - 在底座服务可用的 Web 或桌面 profile 启用套件后，呈现 `-10` / `10` / `30` 三个设置入口与对应图标。DevOps/Gitee 面板内置各自扩展 Token 条目。
+   - 底座服务未满足时，宿主不注册研发设置、Skill、工具或浏览器模块。
 2. **去技术细节渐进披露验收**：
    - 正常已登录、AI 网关已就绪且未手动保存外部 Token 时，`企业账号` 默认视图中**不得出现** `OIDC`、`Refresh Token`、`ENTERPRISE_STATIC_KEY`、`ENV_ALLOWLIST`、`OWNER_MISMATCH`、`persistentToken`、`DEVOPS_API_KEY`、`外部默认链` 等实现名词；AI 网关已就绪区域处于收起态，仅点击扩展操作或注入故障态时才展开对应详情。
 3. **ADR-0012 回退与跨区兜底**：容器双挂载序（先父后子、先子后父）均只出现一个 `forge-engineering` 分区；无容器单装单工具时保留独立入口；`SettingsSectionOwnerProps` 仅 `{ close }` 时确定性展示文字路径。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,18 +19,18 @@ function legacyEngineeringArchive(dir, tarball) {
   assert.equal(spawnSync('tar', ['-xzf', tarball, '-C', destination]).status, 0);
   const patch = join(destination, 'package', 'cordis.patch.yml');
   const source = readFileSync(patch, 'utf8');
-  const legacy = source.slice(source.indexOf('- insert:\n'))
-    .replace(/^    - id: heluo-engineering-plugin-protection\n      name: [^\n]+\n/mu, '')
-    .replace('@heluo/forge-engineering/policy', '@heluo/forge-policy');
+  const children = source.slice(source.indexOf('        - id:'));
+  const legacy = `- insert:\n${children.replace(/^ {4}/gmu, '')}`;
   writeFileSync(patch, legacy);
   const output = join(dir, 'legacy-engineering.tgz');
   assert.equal(spawnSync('tar', ['-czf', output, '-C', destination, 'package']).status, 0);
   return output;
 }
 
-function runHost(t, { employeeProfile = false, startupOnly = false, legacyEngineering = false } = {}) {
+function runHost(t, { desktop = true, base = 'enabled', disabledIam = false, startupOnly = false, legacyEngineering = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-managed-plugins-host-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const expectEngineeringBlocked = base !== 'enabled' || disabledIam;
   const { tarball } = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'bundle') });
   const patch = join(dir, 'cordis.patch.yml');
   const resultPath = join(dir, 'result.txt');
@@ -46,7 +46,7 @@ function runHost(t, { employeeProfile = false, startupOnly = false, legacyEngine
   const personalPath = join(dir, 'personal.mjs');
   writeFileSync(personalPath, 'export function apply() {}\n');
   writeFileSync(join(dir, 'probe.mjs'), readFileSync(new URL('../support/managed-plugins-host.mjs', import.meta.url)));
-  const managerOverride = employeeProfile ? `- id: plugin-manager
+  const managerOverride = desktop && base === 'enabled' ? `- id: plugin-manager
   name: '@deepseek-ai/dsh-plugin-manager'
   disabled: false
 ` : '';
@@ -65,30 +65,40 @@ function runHost(t, { employeeProfile = false, startupOnly = false, legacyEngine
     npm_config_registry: 'http://127.0.0.1:9',
     FORGE_MANAGED_TEST_TARBALL: legacyEngineering ? legacyEngineeringArchive(dir, tarball) : tarball,
     FORGE_MANAGED_TEST_RESULT: resultPath,
-    FORGE_MANAGED_EMPLOYEE_PROFILE: employeeProfile ? '1' : '0',
+    FORGE_MANAGED_ENGINEERING_BLOCKED: expectEngineeringBlocked ? '1' : '0',
     FORGE_MANAGED_STARTUP_ONLY: startupOnly ? '1' : '0',
-    FORGE_MANAGED_LEGACY_ENGINEERING: legacyEngineering ? '1' : '0',
     FORGE_MANAGED_PERSONAL_BUNDLE: packageDir,
   };
   delete env.DSH_PROFILE;
   delete env.DSH_PROFILE_DIR;
   const run = (...args) => {
-    const result = spawnSync(dsh, args, { env, timeout: 35_000, stdio: 'ignore' });
+    const result = spawnSync(dsh, args, { env, timeout: 35_000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     assert.ifError(result.error);
     return result;
   };
-  const profile = employeeProfile ? 'heluo-desktop' : 'web';
-  const initialize = employeeProfile ? ['--from-default-profile', 'web'] : [];
+  const profile = desktop ? 'heluo-desktop' : 'web';
+  const initialize = desktop ? ['--from-default-profile', 'web'] : [];
   assert.equal(run('--profile', profile, ...initialize, '--dump-config').status, 0);
   const profileDir = join(env.DSH_HOME, 'profiles', profile);
-  writeFileSync(join(profileDir, 'cordis.patch.yml'), `- insert:
+  const iamOverride = disabledIam ? '- id: heluo-iam\n  disabled: true\n' : '';
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), `${iamOverride}- insert:
     - id: heluo-test-personal
       name: ${JSON.stringify(pathToFileURL(personalPath).href)}
 `);
-  if (employeeProfile) {
+  if (base !== 'absent') {
     const enterprise = buildBundle({ destination: join(dir, 'enterprise') });
-    env.FORGE_MANAGED_REPLACEMENT = buildBundle({ destination: join(dir, 'other-release'), version: '0.1.1' }).tarball;
     assert.equal(run('plugin', '--profile', profile, 'add', enterprise.tarball).status, 0);
+    if (base === 'unselected') {
+      const manifestPath = join(profileDir, 'package.json');
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => name !== '@heluo/forge-enterprise');
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+    }
+  }
+  if (expectEngineeringBlocked) {
+    assert.equal(run('plugin', '--profile', profile, 'add', env.FORGE_MANAGED_TEST_TARBALL).status, 0);
+  } else {
+    env.FORGE_MANAGED_REPLACEMENT = buildBundle({ destination: join(dir, 'other-release'), version: '0.1.1' }).tarball;
     const localHook = join(realpathSync(profileDir), '.pnpmfile.cjs');
     env.pnpm_config_global_pnpmfile = startupOnly ? localHook : join(dir, 'global-hook.cjs');
     env.FORGE_MANAGED_HOOK_LOG = join(dir, 'hook.log');
@@ -101,8 +111,11 @@ module.exports.hooks = { afterAllResolved(lockfile) {
     if (!startupOnly) writeFileSync(localHook, contents('local'));
   }
   const result = run('--profile', profile, '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open');
+  if (result.status !== 0) {
+    const diagnostic = existsSync(resultPath) ? readFileSync(resultPath, 'utf8') : result.stderr;
+    assert.fail(diagnostic);
+  }
   assert.equal(readFileSync(resultPath, 'utf8'), 'ok');
-  assert.equal(result.status, 0);
   if (startupOnly) {
     assert.equal(run('plugin', '--profile', profile, 'remove', '@heluo/forge-enterprise').status, 0);
     assert.equal(run('plugin', '--profile', profile, 'add', env.FORGE_MANAGED_REPLACEMENT).status, 0);
@@ -111,18 +124,30 @@ module.exports.hooks = { afterAllResolved(lockfile) {
   }
 }
 
-test('the native manager protects engineering plugins immediately after app install', hostOptions, (t) => {
+test('the employee profile protects its base and allows deferred engineering activation', hostOptions, (t) => {
   runHost(t);
 });
 
-test('the employee profile protects its base and allows deferred engineering activation', hostOptions, (t) => {
-  runHost(t, { employeeProfile: true });
-});
-
 test('the native manager rejects replacement in a profile without HMR', hostOptions, (t) => {
-  runHost(t, { employeeProfile: true, startupOnly: true });
+  runHost(t, { startupOnly: true });
 });
 
 test('a legacy engineering bundle remains available for first activation and becomes protected', hostOptions, (t) => {
-  runHost(t, { employeeProfile: true, legacyEngineering: true });
+  runHost(t, { legacyEngineering: true });
+});
+
+test('the web profile enables engineering and protects it when the base is active', hostOptions, (t) => {
+  runHost(t, { desktop: false });
+});
+
+test('a saved engineering bundle cannot start without the enterprise base', hostOptions, (t) => {
+  runHost(t, { desktop: false, base: 'absent' });
+});
+
+test('a saved engineering bundle cannot start with the enterprise base installed but unselected', hostOptions, (t) => {
+  runHost(t, { base: 'unselected' });
+});
+
+test('a saved engineering bundle cannot start when the enterprise IAM row is disabled', hostOptions, (t) => {
+  runHost(t, { disabledIam: true });
 });

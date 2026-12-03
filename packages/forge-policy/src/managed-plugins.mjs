@@ -2,11 +2,12 @@ import { createRequire } from 'node:module';
 import { configureManagedPackageOperations } from './managed-pnpm.mjs';
 
 const MANAGER = '@deepseek-ai/dsh-plugin-manager';
-const MANAGED_BUNDLES = new Set(['@heluo/forge-enterprise', '@heluo/forge-engineering']);
+const BASE_BUNDLE = '@heluo/forge-enterprise';
+const ENGINEERING_BUNDLE = '@heluo/forge-engineering';
 
 function moduleNames(rows) {
   return rows.flatMap(row => row.group && Array.isArray(row.config)
-    ? [row.name, ...moduleNames(row.config)] : [row.name]);
+    ? moduleNames(row.config) : [row.name]);
 }
 
 export function registerManagedProfile(profile) {
@@ -20,24 +21,27 @@ export function registerManagedProfile(profile) {
 
   const { composeEntries, loadProfileDirectory } = load('@deepseek-ai/dsh-app-boot');
   const { layers } = loadProfileDirectory('dsh', profile.dir, profile.installAnchor, { userLayer: false });
+  const baseSelected = layers.some(layer => layer.packageName === BASE_BUNDLE);
   // A host runs one profile per process. The native manager also remembers
   // protected bundles for the life of its instance, so registration is monotonic.
   for (const layer of layers) {
-    if (!MANAGED_BUNDLES.has(layer.packageName)) continue;
+    if (layer.packageName !== BASE_BUNDLE && !(baseSelected && layer.packageName === ENGINEERING_BUNDLE)) continue;
     for (const name of moduleNames(composeEntries([layer.patches]))) {
       if (typeof name === 'string') PROTECTED_PLUGINS.add(name);
     }
   }
+  return baseSelected;
 }
 
 export function protectManagedProfile(profile) {
-  registerManagedProfile(profile);
+  const baseSelected = registerManagedProfile(profile);
   configureManagedPackageOperations(profile);
+  return baseSelected;
 }
 
 export function applyManagedProfile(ctx) {
   const profile = ctx.profileContext;
-  protectManagedProfile(profile);
-  // Older supported bundles have no registration entry of their own.
+  if (protectManagedProfile(profile)) ctx.provide('forgeEnterpriseBase', true);
+  // Register the optional suite when the manager applies a saved bundle selection.
   ctx.on('plugin-manager/changed', () => registerManagedProfile(profile));
 }

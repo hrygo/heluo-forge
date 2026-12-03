@@ -46,9 +46,6 @@ importers:
       '@heluo/forge-gitee':
         specifier: workspace:*
         version: link:../forge-gitee
-      '@heluo/forge-policy':
-        specifier: workspace:*
-        version: link:../forge-policy
       react:
         specifier: '>=18'
         version: 18.3.1

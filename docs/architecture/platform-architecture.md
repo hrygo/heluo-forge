@@ -161,7 +161,7 @@ flowchart TB
     S["skills"]
     H["hooks / credentials"]
   end
-  subgraph P["企业插件层（双独立预装包）"]
+  subgraph P["企业插件层"]
     direction LR
     subgraph PE["@heluo/forge-enterprise（企业账号与模型）"]
       KEY["credentials-keychain"]
@@ -169,12 +169,11 @@ flowchart TB
       POL1["policy"]
       SMAN["skills-manager"]
     end
-    subgraph PENG["@heluo/forge-engineering（企业研发工具套件）"]
+    subgraph PENG["@heluo/forge-engineering（可选研发套件）"]
       ENGUI["engineering-ui"]
       DEV["devops"]
       GIT["gitee"]
       FLOW["issue-delivery skill / Teamflow 接入"]
-      POL2["policy（同 id 目录）"]
     end
     MKT["market"]
   end
@@ -189,12 +188,13 @@ flowchart TB
     OT["OTel Collector"]
   end
   C -->|"同一插件组合，两套 profile"| R
-  R -->|"每个插件可单独开关"| P
+  R -->|"按 profile 装配"| P
+  PENG -->|"要求同一 profile 启用底座"| PE
   P -->|"令牌、工具与审计"| PL
   SMAN -->|"只读发现与下载"| NACOS
 ```
 
-> 图：客户端 / DSH 运行时 / 企业能力 / 企业平台四层；能力格是职责视图，不等于现有 Host 挂载行。企业语义由 Skill 提供，研发执行归 Teamflow。通用底座 `@heluo/forge-enterprise` 插入 credentials-keychain、policy、IAM、brand 四个 Host；研发套件 `@heluo/forge-engineering` 作为独立预装包插入 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops`、`forge-gitee` 与同目录 `heluo-policy`；SDD 已于 2026-11-03 退役，不是 Host。运行时中未逐一展开的 `authorization`、`settings`、`webServer` 见 §5。
+> 图示涵盖客户端、DSH 运行时、企业能力及企业平台。企业底座可独立交付。Web 与桌面可按需装配研发设置、Issue 交付 Skill、DevOps 与 Gitee，使用同一 profile 的 IAM 和策略服务。企业语义由 Skill 提供，研发执行归 Teamflow。运行时的 `authorization`、`settings`、`webServer` 见 §5。
 
 五条请求路径：
 

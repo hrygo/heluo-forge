@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-004 |
 | 文档名称 | 企业账号与模型组合包详细设计 |
-| 版本 | V1.12.1 |
+| 版本 | V1.13.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -25,7 +25,7 @@
 
 `@heluo/forge-enterprise`（**企业账号与模型**）作为面向全体企业员工的通用底座组合包，只回答一个问题：企业登录、凭证安全存储与模型访问由哪些基础能力、在什么前提下一起出现。
 
-边界：它组合 `@heluo/forge-credentials-keychain`、`@heluo/forge-policy`（共享 6 动作默认目录，不使用 `isolate`）、`@heluo/forge-iam` 与 `@heluo/forge-brand`，不实现其中任何一个；不包含研发 UI 容器、Issue 交付 Skill、DevOps 或 Gitee。研发工具能力独立打包于 [企业研发工具套件 `@heluo/forge-engineering`](forge-engineering.md)（`CORP-DSH-DESIGN-019`），按需独立安装或与之共存。它决定官方禁用项与通用底座默认组合，不决定具体策略内容与契约字段。
+底座装配 `@heluo/forge-credentials-keychain`、`@heluo/forge-policy`、`@heluo/forge-iam` 与 `@heluo/forge-brand`，可独立交付和使用。[企业研发工具套件 `@heluo/forge-engineering`](forge-engineering.md)（`CORP-DSH-DESIGN-019`）单独打包，按需在已启用底座的 Web 或桌面 profile 中使用。
 
 O3 的组成之一是**默认禁用官方账号、官方模型、官方 API Key、官方账户 UI、通用模型配置与自由模型设置六行**，以及官方明文凭据提供方一行，使企业 IAM 成为唯一登录，并让 `DEEPSEEK_API_KEY` 与自填网关都不构成旁路。官方登录在企业内网不可用，保留它只会制造一个坏掉的入口，并留下公网模型旁路。
 
@@ -101,11 +101,11 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 
 策略是硬依赖：没有 `policyRequired` 一类开关，也不存在"关闭策略后仅允许只读"的档位。策略未挂载或不可用时，依赖它的动作入口保持关闭且无可调用残留。
 
-企业底座与研发套件按 profile 中已启用的企业组合包装配结果登记成员，覆盖主补丁和追加补丁层。登记使用原生管理器实际引用的 `@deepseek-ai/dsh-official-bundles` 中的 `PROTECTED_PLUGINS`，在管理器启动、企业组合包挂载和原生管理操作完成时生效。共享策略使用同一个 `heluo-policy` 条目和服务，底座与研发套件分别使用各自的模块入口。等待启用的研发套件可从插件页面首次启用，兼容旧版套件启用时也登记其成员。DevOps 与 Gitee 通过原生配置编辑器保存配置。
+底座按 profile 中已选中的企业组合包装配结果登记受管成员，覆盖主补丁和追加补丁层。实际登记使用宿主管理器引用的 `PROTECTED_PLUGINS`，在管理器启动和原生管理操作完成时同步。底座向当前 profile 提供 `forgeEnterpriseBase`、`iam` 与单一 `policy` 服务，供可选研发套件装配。研发套件首次启用后，其成员受应用内管理保护；DevOps 与 Gitee 通过原生配置编辑器保存配置。
 
-原生插件页面和 `plugin_manager` 工具共用宿主管理服务。应用内安装通过 pnpm 解析钩子比较已启用企业包的锁文件依赖与制品解析记录，拒绝替换或降级。普通插件继续通过原生管理器安装。运维在应用退出后通过官方 CLI 或员工安装器管理版本和回退。员工安装器核对有效配置中随底座和套件提供的内置条目，报告仍停用的条目供运维确认相应 `disabled` 覆写。受管组合包的 `engines.dsh` 与仓库 `.dsh-version` 精确对齐，原生管理器登记和 pnpm 安装门禁在升级后均需复测。
+原生插件页面和 `plugin_manager` 工具共用宿主管理服务。应用内安装通过 pnpm 解析钩子比较已启用企业包的锁文件与制品解析记录，拒绝替换或降级。运维在应用退出后通过官方 CLI 或员工安装器管理版本和回退。员工安装器报告已停用的内置条目。若 profile 已选择研发套件，安装器校验当前 profile 的底座记录，并要求管理保护、策略和 IAM 条目在装配配置中有效。受管组合包的 `engines.dsh` 与仓库 `.dsh-version` 精确对齐。
 
-本机实测（DSH `0.2.2-rc.5`、pnpm `11.28.5`，2026-12-04，macOS Web 和员工 profile）：已启用的企业成员和整包停用返回 `management-required`，整包卸载返回 `not-removable`。应用内替换被拒，已安装制品、profile 清单和锁文件保持原值。已有底座时可选择稍后启用研发套件，首次启用后立即受保护。个人组合包可安装，个人插件可停用和重新启用，DevOps 与 Gitee 的设置可通过原生编辑器保存。企业底座采用 CLI 安装与冷启动，凭据服务冲突仍会阻止应用内热装。
+本机实测（DSH `0.2.2-rc.5`、pnpm `11.28.5`，2026-12-04，macOS 隔离 Web 与桌面 profile）：企业底座通过 CLI 安装和冷启动。研发套件首次启用后，原生管理器拒绝受管组件停用、卸载或应用内替换。个人插件可安装和切换，DevOps/Gitee 设置可通过原生编辑器保存。缺少底座服务时宿主不注册研发成员和浏览器模块。 [研发套件验证](forge-engineering.md#实现与验证记录)
 
 ```yaml title="通用底座组合成员（结构示意；实际补丁见 §5.1.2）"
 insert:
@@ -121,7 +121,7 @@ insert:
     name: '@heluo/forge-brand'
 ```
 
-研发扩展由独立的 `@heluo/forge-engineering` 安装；`forge-gateway` 不作为独立运行时行挂载。市场采用 DSH 原生索引源与 AIHUB 索引，不插入历史市场插件行。
+研发扩展由可选的 `@heluo/forge-engineering` 装配。市场使用 DSH 原生索引源与 AIHUB 索引。
 
 ### 5.1 官方行默认禁用
 
@@ -166,7 +166,7 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 通用底座的 `insert:` 段挂载管理保护、凭据、共享策略（固定 6 项受控写动作）、IAM、品牌与压缩预算。
 
-**双独立预装包安装语义**：`@heluo/forge-enterprise`（「企业账号与模型」）通过 `dsh plugin add <tarball>` 安装并由宿主装配通用企业登录与模型管理；实际使用仍受配置、存储和宿主能力门禁约束。本包不包含任何研发插件或设置菜单；研发能力（`heluo-engineering-ui` 容器、`enterprise-issue-delivery` Skill、`@heluo/forge-devops`、`@heluo/forge-gitee` 及共享 `heluo-policy`）由独立预装组合包 `@heluo/forge-engineering`（「企业研发工具套件」）提供，两包可通过 `dsh plugin add` 各自独立安装或并行共存于同一 Profile，`heluo-policy` 自动折叠为唯一实例，无需再通过命令行 `--patch` 手动叠加 `cordis.patch.engineering.yml`（详见[企业研发工具套件详细设计](forge-engineering.md)）。
+企业底座通过 `dsh plugin add <tarball>` 安装，独立提供企业登录和模型管理。安装器负责初始化目标 profile 的底座。研发人员可在同一 profile 的原生插件页按需启用研发套件，使用底座提供的策略与 IAM 服务。 [研发套件装配规则](forge-engineering.md#21-profile-底座前置校验)
 
 SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役（依赖、bundledDependencies 与 bin 移除，包删除）；历史市场包 `@heluo/forge-market` 按 AC5 不挂；网关不作为独立插件行；品牌令牌以 `heluo-brand` 行装配，默认身份与配置边界见[品牌设计](forge-brand.md)。
 
@@ -413,7 +413,7 @@ flowchart TD
 | 单元 | 禁用集映射、顺序、版本断言 | `node --test` |
 | 契约 | 补丁字段符合组合语义 | 契约用例 |
 | 集成 | 缺身份/缺策略/版本不符三种拒绝 | 本地夹具 |
-| 装配 | 底座包 `forge-enterprise`（6 行）与研发包 `forge-engineering`（6 行）可独立或共存安装。共存时 `heluo-policy` 合并为一份，目录包含 6 条受控写动作，官方 7 行维持禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
+| 装配 | 底座包独立使用，提供唯一 `heluo-policy` 与六条受控写动作。研发套件的四个成员要求同一 profile 的底座服务。官方七个账号、模型及明文凭据行维持禁用 | `node --test tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs` |
 | 原生管理 | 拒绝企业插件停用、整包卸载与应用内替换。允许首次启用研发套件、安装及切换个人插件、保存研发配置和 CLI 运维 | `DSH_BIN=<dsh> node --test tests/integration/managed-plugins-host.test.mjs`，在锁定宿主 CI 中执行 |
 | 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise test` |
 | Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering/test/issue-delivery-skill.test.mjs` |
@@ -423,7 +423,7 @@ flowchart TD
 
 ## 11. 打包、升级与回退
 
-包名 `@heluo/forge-enterprise`（通用底座「企业账号与模型」）与 `@heluo/forge-engineering`（研发套件「企业研发工具套件」），均为 `private: true`，各自声明 `engines.dsh` 与成员包同批次版本。两者分别打成独立可预装包（`artifacts/forge-enterprise-<ver>.tgz`、`artifacts/forge-engineering-<ver>.tgz`），按组织/用户角色按需安装，彼此无强耦合。
+包名 `@heluo/forge-enterprise`（「企业账号与模型」）与 `@heluo/forge-engineering`（「企业研发工具套件」）均为 `private: true`，各自声明 `engines.dsh` 与成员包同批次版本。两者分别构建 tarball。员工包必须包含底座，可选随附研发套件，运行时依赖由研发套件单向指向底座。
 
 升级：整包升级，成员版本必须同批次；不允许单包漂移。
 

@@ -1051,16 +1051,75 @@ test('runInit identifies disabled managed entries without rewriting the profile'
   const patch = join(profileDir, 'cordis.patch.yml');
   const original = '- id: heluo-iam\n  name: \'@heluo/forge-iam\'\n  disabled: true\n';
   writeFileSync(patch, original);
-  const stdout = `# == ${ENTRY_PACKAGE}\n${original}# == personal\n- id: sample\n  disabled: true\n- id: heluo-policy\n  config:\n    disabled: true\n`;
+  const stdout = `# == ${ENTRY_PACKAGE}\n${original}# == personal\n- id: sample\n  disabled: true\n- id: heluo-policy\n  config:\n    disabled: true\n- id: heluo-engineering\n  name: cordis:group\n  group: true\n  config:\n    - id: forge-devops\n      disabled: true\n    - id: heluo-gitee\n      config:\n        disabled: true\n`;
   const outcome = await runInit({
     argv: ['--release', release.dir, '--profile', 'web', '--dsh', writeDsh(root)],
     env: { DSH_HOME: join(home, '.dsh') }, home,
     exec: async () => ({ code: 0, stdout, stderr: '' }),
   });
   assert.equal(outcome.result.status, 'already-installed');
-  assert.deepEqual(outcome.result.verified.disabledPlugins, ['heluo-iam']);
+  assert.deepEqual(outcome.result.verified.disabledPlugins, ['heluo-iam', 'forge-devops']);
   assert.ok(outcome.warnings.some(warning => warning.includes('heluo-iam')));
   assert.equal(readFileSync(patch, 'utf8'), original);
+});
+
+test('the installer enforces the base prerequisite in the selected engineering profile', async (t) => {
+  const suite = '@heluo/forge-engineering';
+  const dump = `# == ${ENTRY_PACKAGE}
+- id: heluo-enterprise-plugin-protection
+  name: '@heluo/forge-enterprise/managed-plugins'
+- id: heluo-policy
+  name: '@heluo/forge-enterprise/policy'
+- id: heluo-iam
+  name: '@heluo/forge-iam'
+`;
+
+  async function initialize(t, { profile = 'web', selected = true,
+    baseSelected = true, version = '0.1.0', stdout = dump } = {}) {
+    const root = tempRoot(t);
+    const release = writeRelease(root);
+    const { home, profileDir, manifestPath } = writeProfile(root, {
+      profile, installedVersion: version,
+      dependencies: { [suite]: 'file:engineering.tgz', ...(version === null ? {} : { [ENTRY_PACKAGE]: 'file:base.tgz' }) },
+      bundles: [...(selected ? [suite] : []), ...(baseSelected ? [ENTRY_PACKAGE] : [])],
+    });
+    const before = readFileSync(manifestPath, 'utf8');
+    const { exec } = fakeExec({ profileDir });
+    const outcome = await runInit({
+      argv: ['--release', release.dir, '--profile', profile, '--dsh', writeDsh(root), '--pnpm-from-host'],
+      env: { DSH_HOME: join(home, '.dsh') },
+      home,
+      exec: async (bin, args, options) => {
+        const result = await exec(bin, args, options);
+        return args.includes('--dump-config') ? { ...result, stdout } : result;
+      },
+    });
+    const after = readFileSync(manifestPath, 'utf8');
+    return { outcome, before, after };
+  }
+
+  for (const profile of ['web', 'heluo-desktop']) {
+    await t.test(`initializes the base and preserves the engineering selection in ${profile}`, async (t) => {
+      const { outcome, after } = await initialize(t, { profile, version: null, baseSelected: false });
+      assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
+      assert.deepEqual(JSON.parse(after).dsh.profile.bundles, [suite, ENTRY_PACKAGE]);
+    });
+  }
+  await t.test('permits a staged but unselected suite', async (t) => {
+    const { outcome } = await initialize(t, { selected: false });
+    assert.equal(outcome.result.status, 'already-installed');
+  });
+  for (const blocked of [
+    { baseSelected: false },
+    { stdout: dump.replace("  name: '@heluo/forge-iam'\n", "  name: '@heluo/forge-iam'\n  disabled: true\n") },
+    { stdout: dump.replace("- id: heluo-policy\n  name: '@heluo/forge-enterprise/policy'\n", '') },
+  ]) {
+    await t.test('rejects a missing selection or unavailable base row without rewriting the profile', async (t) => {
+      const { outcome, before, after } = await initialize(t, blocked);
+      assert.equal(outcome.result.error?.code, 'ENGINEERING_BASE_REQUIRED');
+      assert.equal(after, before);
+    });
+  }
 });
 
 test('runInit 装完但留不下制品证据：结论降级为无法确认，不报假 confirmed（PR #256 复查）', async (t) => {

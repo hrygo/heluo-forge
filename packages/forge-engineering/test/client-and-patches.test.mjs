@@ -76,19 +76,23 @@ test('bundle manifest points to its standalone patch layer and declares all R&D 
   assert.ok(manifest.files.includes('icon.svg'));
   assert.deepEqual(
     Object.keys(manifest.dependencies ?? {}).sort(),
-    ['@heluo/forge-devops', '@heluo/forge-gitee', '@heluo/forge-policy'],
+    ['@heluo/forge-devops', '@heluo/forge-gitee'],
   );
   assert.equal(manifest.dependencies['@heluo/forge-iam'], undefined);
   assert.equal(manifest.dependencies['@heluo/forge-credentials-keychain'], undefined);
 });
 
-test('cordis.patch.yml mounts policy + workbench UI + skill + DevOps + Gitee with zero official row disables and zero isolate', () => {
+test('the assembly group requires the same profile base before creating any of its four children', () => {
   const patch = read('cordis.patch.yml');
-  assert.match(patch, /id: heluo-policy\n {6}name: '@heluo\/forge-engineering\/policy'/);
-  assert.match(patch, /id: heluo-engineering-ui[\s\S]*name: '@heluo\/forge-engineering'/);
-  assert.match(patch, /id: heluo-issue-delivery-skill[\s\S]*name: '@heluo\/forge-engineering\/issue-delivery-skill'/);
-  assert.match(patch, /id: forge-devops[\s\S]*name: '@heluo\/forge-devops'/);
-  assert.match(patch, /id: heluo-gitee[\s\S]*name: '@heluo\/forge-gitee'/);
+  assert.deepEqual([...patch.matchAll(/^ {4}- id: (\S+)$/gmu)].map(match => match[1]), ['heluo-engineering']);
+  assert.match(patch, /name: 'cordis:group'\n {6}group: true\n {6}inject: \{ forgeEnterpriseBase: true, iam: true, policy: true \}\n {6}config:/u);
+  assert.deepEqual([...patch.matchAll(/^ {8}- id: (\S+)\n {10}name: '([^']+)'$/gmu)].map(match => match.slice(1)), [
+    ['heluo-engineering-ui', '@heluo/forge-engineering'],
+    ['heluo-issue-delivery-skill', '@heluo/forge-engineering/issue-delivery-skill'],
+    ['forge-devops', '@heluo/forge-devops'],
+    ['heluo-gitee', '@heluo/forge-gitee'],
+  ]);
+  assert.doesNotMatch(patch, /heluo-policy/);
   assert.doesNotMatch(patch, /heluo-iam/);
   assert.doesNotMatch(patch, /heluo-credentials-keychain/);
   assert.doesNotMatch(patch, /disabled:\s*true/);
@@ -97,8 +101,8 @@ test('cordis.patch.yml mounts policy + workbench UI + skill + DevOps + Gitee wit
 
 test('every inserted package exists, is private, and resolves within the repo', () => {
   const patch = read('cordis.patch.yml');
-  const names = [...patch.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 6);
+  const names = [...patch.matchAll(/^ {10}name: '([^']+)'$/gmu)].map((m) => m[1]);
+  assert.equal(names.length, 4);
   for (const name of names) {
     const segments = name.split('/');
     const packageName = segments.slice(0, 2).join('/');
@@ -112,21 +116,6 @@ test('every inserted package exists, is private, and resolves within the repo', 
       assert.equal(typeof manifest.exports?.[subpath], 'string');
     }
   }
-});
-
-test('the engineering policy catalog stays byte-identical to forge-enterprise, devops, and gitee', () => {
-  const catalogOf = (text) => {
-    const match = text.match(/catalog:\n([\s\S]*?)\n\s+audit:/);
-    assert.ok(match, 'missing policy catalog');
-    return match[1].trim();
-  };
-  const engineering = catalogOf(read('cordis.patch.yml'));
-  const enterprise = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
-  const devops = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-devops', 'cordis.patch.yml'), 'utf8'));
-  const gitee = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-gitee', 'cordis.patch.yml'), 'utf8'));
-  assert.equal(engineering, enterprise);
-  assert.equal(engineering, devops);
-  assert.equal(engineering, gitee);
 });
 
 test('client.js registers the section with a declared child slot, an icon, and no host-side leakage', () => {

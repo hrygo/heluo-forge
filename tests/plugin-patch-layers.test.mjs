@@ -117,7 +117,7 @@ function catalogLines(text) {
 }
 
 const POLICY_NAME = '@heluo/forge-policy';
-const POLICY_NAMES = new Set([POLICY_NAME, '@heluo/forge-enterprise/policy', '@heluo/forge-engineering/policy']);
+const POLICY_NAMES = new Set([POLICY_NAME, '@heluo/forge-enterprise/policy']);
 const SHARED_POLICY_ID = 'heluo-policy';
 /**
  * 并集目录只有六条受控写动作：只读动作不登记（TECH-CHANGE §3.1）。
@@ -400,7 +400,7 @@ test('D-2: 补丁层文档不得再写「同 id 会重复挂载 / 不要叠加�
  */
 test('P0: 补丁层不写 permission/sandbox、不写 rules、目录不带 enabled/revision', () => {
   const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some(isPolicyRow));
-  assert.equal(layers.length, 4, '企业 / devops / engineering / gitee 四层携带策略行');
+  assert.equal(layers.length, 3, '企业底座与 DevOps、Gitee 独立包各携带策略行');
   for (const layer of layers) {
     assert.doesNotMatch(layer.text, /^\s+(permission|sandbox):/mu, `${layer.name} 补丁层仍写宿主权限键`);
     assert.doesNotMatch(layer.text, /^\s+rules:/mu, `${layer.name} 补丁层仍写 rules：P0 八开关全关，规则只能由策略默认值给出`);

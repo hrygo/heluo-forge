@@ -8,7 +8,7 @@
  *   2. 纯 UI 容器：不 import `src/*.mjs`，不持有业务状态，不读取任何凭据、密钥或环境变量。
  *   3. 子槽位条目按 `order` 纵向排列（宿主只向容器暴露 `renderSlot(key, owner)`，不暴露条目
  *      枚举），顶部提供使用引导，底部折叠展示「工具配置如何生效」。
- *   4. 本模块随独立预装包 `@heluo/forge-engineering` 装载，与通用底座 `@heluo/forge-enterprise` 解耦。
+ *   4. 在同一 profile 的企业底座服务就绪后装载。
  */
 window.__ModuleLoader__.load({
   id: '@heluo/forge-engineering',

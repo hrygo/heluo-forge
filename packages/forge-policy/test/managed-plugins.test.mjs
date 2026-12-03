@@ -36,48 +36,54 @@ export const composeEntries = layers => layers.flat();
   return { profile: { installAnchor: anchor, dir }, protectedModules };
 }
 
-test('both bundle overlays register synchronously before allowing the native manager to run', async () => {
-  for (const bundle of bundleNames) {
-    const text = await readFile(new URL(`../../${bundle}/cordis.patch.yml`, import.meta.url), 'utf8');
-    const expression = MANAGER_PATCH.exec(text)?.[1];
-    assert.ok(expression);
-    const profileContext = { dir: '/profile', installAnchor: '/host/package.json' };
-    const evaluate = (load) => runInNewContext(expression, {
-      profileContext, ctx: {},
-      process: { getBuiltinModule: name => name === 'module' ? { createRequire(anchor) {
-        assert.equal(anchor, join(profileContext.dir, 'package.json'));
-        return load;
-      } } : { join } },
-    });
-    let registered = false;
-    assert.equal(evaluate(name => {
-      assert.equal(name, `@heluo/${bundle}/managed-plugins`);
-      return { registerManagedPlugins(profile) {
-        assert.equal(profile, profileContext);
-        registered = true;
-      } };
-    }), false);
-    assert.equal(registered, true);
-    assert.equal(evaluate(() => { throw new Error('host registry unavailable'); }), true);
-  }
+test('the enterprise base registers synchronously before allowing the native manager to run', async () => {
+  const text = await readFile(new URL('../../forge-enterprise/cordis.patch.yml', import.meta.url), 'utf8');
+  const expression = MANAGER_PATCH.exec(text)?.[1];
+  assert.ok(expression);
+  const profileContext = { dir: '/profile', installAnchor: '/host/package.json' };
+  const evaluate = (load) => runInNewContext(expression, {
+    profileContext, ctx: {},
+    process: { getBuiltinModule: name => name === 'module' ? { createRequire(anchor) {
+      assert.equal(anchor, join(profileContext.dir, 'package.json'));
+      return load;
+    } } : { join } },
+  });
+  let registered = false;
+  assert.equal(evaluate(name => {
+    assert.equal(name, '@heluo/forge-enterprise/managed-plugins');
+    return { registerManagedPlugins(profile) {
+      assert.equal(profile, profileContext);
+      registered = true;
+    } };
+  }), false);
+  assert.equal(registered, true);
+  assert.equal(evaluate(() => { throw new Error('host registry unavailable'); }), true);
+  const engineering = await readFile(new URL('../../forge-engineering/cordis.patch.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(engineering, /id: plugin-manager/u);
 });
 
-test('registers only the active bundle’s declared layers on the native manager list', async (t) => {
+test('registers selected enterprise members and requires the base before protecting the optional suite', async (t) => {
   const { registerManagedProfile } = await import('../src/managed-plugins.mjs');
   const { profile, protectedModules } = await hostFixture(t, "new Set(['@deepseek-ai/dsh-plugin-manager'])");
   const expected = new Set(protectedModules);
   const layers = [{ packageName: 'personal-bundle', patches: [{ name: 'personal-plugin' }] }];
-  for (const bundle of bundleNames) {
+  for (const bundle of bundleNames.toReversed()) {
     const text = await readFile(new URL(`../../${bundle}/cordis.patch.yml`, import.meta.url), 'utf8');
-    const members = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map(match => ({ name: match[1] }));
+    const members = [...text.matchAll(/^ +name: '(@heluo\/[^']+)'$/gmu)].map(match => ({ name: match[1] }));
     members.push({ name: `${bundle}/extra-member` });
-    layers.push({ packageName: `@heluo/${bundle}`, patches: members });
-    for (const member of members) expected.add(member.name);
+    const optional = bundle === 'forge-engineering';
+    const patches = optional ? [{ name: 'cordis:group', group: true, config: members }] : members;
+    layers.push({ packageName: `@heluo/${bundle}`, patches });
     await writeFile(join(profile.dir, 'layers.json'), JSON.stringify({ layers }));
-    registerManagedProfile(profile);
-    registerManagedProfile(profile);
-    assert.deepEqual(protectedModules, expected);
+    if (optional) {
+      assert.equal(registerManagedProfile(profile), false);
+      assert.deepEqual(protectedModules, expected);
+    }
+    for (const member of members) expected.add(member.name);
   }
+  assert.equal(registerManagedProfile(profile), true);
+  registerManagedProfile(profile);
+  assert.deepEqual(protectedModules, expected);
   assert.ok(!protectedModules.has('personal-plugin'));
 });
 

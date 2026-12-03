@@ -327,7 +327,7 @@ test('AC-7 反向: 目录为空或缺一条时仍可挂载——只读动作不�
   assert.deepEqual(partial.toolNames(), [...GITEE_TOOLS], '缺一条受控写不影响其余工具面');
 });
 
-test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（全仓扫描）', async () => {
+test('AC-7/AC-1: 任何插入本包的补丁层都须有目录与审计（全仓扫描）', async () => {
   const packagesUrl = new URL('../../', import.meta.url);
   const entries = await readdir(packagesUrl, { withFileTypes: true });
   // 一个包可以有多层（底座 `cordis.patch.yml` + 叠加层 `cordis.patch.*.yml`），
@@ -352,14 +352,16 @@ test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（
     layers.push({ package: entry.name, files, rows });
   }
   assert.ok(layers.length >= 2, '至少本包与 forge-devops 各有补丁层');
+  const base = layers.find(layer => layer.package === 'forge-enterprise').rows;
 
   const inserting = [];
   for (const { package: packageName, rows } of layers) {
     const giteeRow = rows.find((row) => row.name === '@heluo/forge-gitee');
     if (giteeRow === undefined) continue;
     inserting.push(packageName);
-    const policyRow = rows.find((row) => /^@heluo\/forge-(?:policy|(?:engineering|enterprise)\/policy)$/u.test(row.name));
-    assert.ok(policyRow !== undefined, `${packageName} 插入 gitee 却没有自带策略行`);
+    const policyRows = packageName === 'forge-engineering' ? base : rows;
+    const policyRow = policyRows.find((row) => /^@heluo\/forge-(?:policy|enterprise\/policy)$/u.test(row.name));
+    assert.ok(policyRow !== undefined, `${packageName} 插入 gitee 而装配缺少策略行`);
     // P0：策略目录只登记 6 条受控写（action/target/category 三元组），
     // 只读动作不登记、不参与控制面（TECH-CHANGE §3.1 / §3.4）。
     assert.equal(policyRow.catalog.length, 6, `${packageName} 的策略行应恰好 6 条受控写`);
@@ -378,8 +380,7 @@ test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（
     assert.equal(typeof giteeRow.config, 'object', `${packageName} 的 gitee 行缺显式 config`);
     assert.equal(giteeRow.config === null, false);
   }
-  // 分包后由独立研发工具包 @heluo/forge-engineering 挂载 gitee 与政策行，
-  // 通用底座 @heluo/forge-enterprise 不得包含 gitee，devops 仍不得偷偷插入。
+  // 研发套件挂载 Gitee，并使用底座的策略服务。
   assert.deepEqual(inserting.sort(), ['forge-engineering', 'forge-gitee'], '只有本包与企业研发套件插入 gitee');
   assert.ok(!inserting.includes('forge-enterprise'), '通用企业底座不得引入 gitee');
   assert.ok(!inserting.includes('forge-devops'), 'devops 的补丁层不得偷偷插入本包');

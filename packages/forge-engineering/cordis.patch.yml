@@ -1,54 +1,17 @@
-# @heluo/forge-engineering 的独立预装补丁层（CORP-DSH-DESIGN-019）。
-#
-# 本包作为独立的研发工具套件预装/分发，可单独安装，也可与通用底座 `@heluo/forge-enterprise`
-# 并行安装；本补丁层不禁用任何官方账号、模型或凭据行。
-#
-# `heluo-policy` 携带与 `@heluo/forge-enterprise`、`@heluo/forge-devops`、`@heluo/forge-gitee`
-# 逐字一致的 6 条写动作目录（只读动作不登记）与内存审计配置（环形缓冲，无 isolate）；与
-# `@heluo/forge-enterprise` 并存时，Cordis Loader 按 id 合并为同一实例，不依赖挂载顺序，
-# 也不强耦合两个 bundle。
-# `heluo-engineering-ui` 激活本包 `client.js`，提供「设置 → 企业研发工具」工作台分区。
-- id: plugin-manager
-  name: '@deepseek-ai/dsh-plugin-manager'
-  disabled: !!js |-
-    (() => {
-      try {
-        const { createRequire } = process.getBuiltinModule('module');
-        const { join } = process.getBuiltinModule('path');
-        const load = createRequire(join(profileContext.dir, 'package.json'));
-        load('@heluo/forge-engineering/managed-plugins').registerManagedPlugins(profileContext);
-        return false;
-      } catch {
-        ctx.logger?.('forge-plugin-protection')?.warn('Native plugin protection is unavailable');
-        return true;
-      }
-    })()
-
+# 前置就绪后才创建子条目，包括宿主向浏览器公开的客户端模块。
 - insert:
-    - id: heluo-engineering-plugin-protection
-      name: '@heluo/forge-engineering/managed-plugins'
-    - id: heluo-policy
-      name: '@heluo/forge-engineering/policy'
+    - id: heluo-engineering
+      name: 'cordis:group'
+      group: true
+      inject: { forgeEnterpriseBase: true, iam: true, policy: true }
       config:
-        catalog:
-          - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }
-          - { action: 'gitee.pr.write', target: 'pull-request', category: 'dev-write' }
-          - { action: 'change.clarification.write', target: 'change', category: 'dev-write' }
-          - { action: 'gitee.review.publish', target: 'pull-request', category: 'review-write' }
-          - { action: 'gitee.git.push', target: 'repository', category: 'remote-write' }
-          - { action: 'gitee.review.record', target: 'pull-request', category: 'human-record' }
-        audit:
-          sink: memory
-          buffer: 1000
-          keepDays: 7
-    - id: heluo-engineering-ui
-      name: '@heluo/forge-engineering'
-    - id: heluo-issue-delivery-skill
-      name: '@heluo/forge-engineering/issue-delivery-skill'
-    - id: forge-devops
-      name: '@heluo/forge-devops'
-      config: {}
-    - id: heluo-gitee
-      name: '@heluo/forge-gitee'
-      config: {}
-
+        - id: heluo-engineering-ui
+          name: '@heluo/forge-engineering'
+        - id: heluo-issue-delivery-skill
+          name: '@heluo/forge-engineering/issue-delivery-skill'
+        - id: forge-devops
+          name: '@heluo/forge-devops'
+          config: {}
+        - id: heluo-gitee
+          name: '@heluo/forge-gitee'
+          config: {}

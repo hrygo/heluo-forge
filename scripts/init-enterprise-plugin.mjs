@@ -36,7 +36,6 @@ import { fileURLToPath } from 'node:url';
 
 /** 本插件在 profile 中的包名；与私版清单、补丁层同源。 */
 export const ENTRY_PACKAGE = '@heluo/forge-enterprise';
-
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering';
 
@@ -1109,16 +1108,24 @@ function installedVersionOf(profile, packageName = ENTRY_PACKAGE) {
   }
 }
 
+function bundleSelected(manifest, packageName) {
+  const bundles = manifest?.dsh?.profile?.bundles;
+  return Array.isArray(bundles) && bundles.includes(packageName);
+}
+
 function profileAligned(profile, packageName = ENTRY_PACKAGE) {
   let manifest;
   try {
     manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
   } catch {
-    return { dependencies: false, bundles: false };
+    return { dependencies: false, bundles: false, engineeringSelected: false };
   }
   const dependencies = manifest?.dependencies?.[packageName] !== undefined;
-  const bundles = Array.isArray(manifest?.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.includes(packageName);
-  return { dependencies, bundles };
+  return {
+    dependencies,
+    bundles: bundleSelected(manifest, packageName),
+    engineeringSelected: bundleSelected(manifest, ENGINEERING_PACKAGE),
+  };
 }
 
 function verificationPoints(profile, packages = [ENTRY_PACKAGE]) {
@@ -1443,9 +1450,31 @@ const BUILTIN_MANAGED_PLUGIN_IDS = new Set([
   'heluo-brand', 'heluo-compaction-defaults', 'heluo-engineering-plugin-protection',
   'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee',
 ]);
+const ENGINEERING_BASE_ROWS = [
+  ['heluo-enterprise-plugin-protection', '@heluo/forge-enterprise/managed-plugins'],
+  ['heluo-policy', '@heluo/forge-enterprise/policy'],
+  ['heluo-iam', '@heluo/forge-iam'],
+];
 
-function managedDisabledRows(dump) {
-  return dump.split(/\r?\n(?=- id: |# == )/u).flatMap(row => {
+function dumpRootRows(dump) {
+  return new Map(dump.split(/\r?\n(?=- id: |# == )/u).flatMap(row => {
+    const id = /^- id: (\S+)/u.exec(row)?.[1];
+    return id === undefined ? [] : [[id, row]];
+  }));
+}
+
+function baseRowEnabled(rows, id, expectedName) {
+  const row = rows.get(id);
+  if (row === undefined) return false;
+  const name = /^  name: (.+)$/mu.exec(row)?.[1]?.replace(/^(['"])(.*)\1$/u, '$2');
+  const disabled = /^  disabled: (.+)$/mu.exec(row)?.[1];
+  return name === expectedName && (disabled === undefined || disabled === 'false');
+}
+
+function managedDisabledRows(rows) {
+  const group = rows.get('heluo-engineering') ?? '';
+  const members = group.split(/\r?\n(?= {4}- id: )/u).slice(1).map(row => row.replace(/^ {4}/gmu, ''));
+  return [...rows.values(), ...members].flatMap(row => {
     const id = /^- id: (\S+)/u.exec(row)?.[1];
     return BUILTIN_MANAGED_PLUGIN_IDS.has(id) && /^  disabled: true\s*$/mu.test(row) ? [id] : [];
   });
@@ -1460,6 +1489,21 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
       `手工运行 dsh --profile ${profile.name} --dump-config 查看原因；必要时 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE} 后重装。`,
     );
   }
+  const rows = /^- id: /mu.test(result.stdout) ? dumpRootRows(result.stdout) : new Map();
+  const aligned = profileAligned(profile);
+  if (aligned.engineeringSelected) {
+    // 行级检查只在 --dump-config 输出行形状时生效：测试或宿主可能只回 JSON 清单，
+    // 此时仍以 profile 清单里的底座依赖与选择为准，不当成"底座配置缺失"。
+    const baseRowsEnabled = rows.size === 0 || ENGINEERING_BASE_ROWS.every(([id, name]) => baseRowEnabled(rows, id, name));
+    if (!aligned.dependencies || !aligned.bundles || !baseRowsEnabled) {
+      throw new InitError(
+        'ENGINEERING_BASE_REQUIRED',
+        'init: 企业研发工具套件要求同一 profile 启用「企业账号与模型」，当前底座配置不完整或有必要组件被停用',
+        '请恢复当前 profile 的底座配置，再重新初始化。',
+      );
+    }
+    lines.push('核验：研发套件所需的企业底座装配配置已对齐');
+  }
   for (const packageName of packages) {
     if (!result.stdout.includes(packageName)) {
       throw new InitError(
@@ -1468,18 +1512,18 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
         '确认安装命令写入的是目标 profile；必要时移除后重装，不要直接编辑 profile 文件。',
       );
     }
-    const aligned = profileAligned(profile, packageName);
-    if (!aligned.dependencies || !aligned.bundles) {
+    const packageAligned = profileAligned(profile, packageName);
+    if (!packageAligned.dependencies || !packageAligned.bundles) {
       throw new InitError(
         'VERIFY_FAILED',
-        `init: 安装后核验失败：profile 记录未对齐（${packageName}: dependencies=${aligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${aligned.bundles ? '有' : '无'}）`,
+        `init: 安装后核验失败：profile 记录未对齐（${packageName}: dependencies=${packageAligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${packageAligned.bundles ? '有' : '无'}）`,
         '不要在脚本外手工改 profile；先 remove 再重装，或检查 profile 是否被其它进程改写。',
       );
     }
   }
   lines.push(`核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`);
   const verified = { exitCode: 0, dumpConfig: true, profileAligned: true };
-  const disabledPlugins = managedDisabledRows(result.stdout);
+  const disabledPlugins = managedDisabledRows(rows);
   if (disabledPlugins.length > 0) {
     verified.disabledPlugins = disabledPlugins;
     warnings.push(`warn: profile ${profile.name} 中的企业插件仍处于停用状态（${disabledPlugins.join('、')}）。请由运维确认并清理相应的 disabled 覆写。`);

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, issue-delivery skill, and shared policy catalog",
+  "description": "Optional DevOps, Gitee, and issue delivery tools for Web and desktop. Requires Enterprise Account & Models in the same profile.",
   "icon": "./icon.svg",
   "engines": {
     "dsh": "0.2.2-rc.5"
@@ -13,13 +13,11 @@
   },
   "dependencies": {
     "@heluo/forge-devops": "workspace:*",
-    "@heluo/forge-gitee": "workspace:*",
-    "@heluo/forge-policy": "workspace:*"
+    "@heluo/forge-gitee": "workspace:*"
   },
   "bundledDependencies": [
     "@heluo/forge-devops",
-    "@heluo/forge-gitee",
-    "@heluo/forge-policy"
+    "@heluo/forge-gitee"
   ],
   "peerDependencies": {
     "react": ">=18"
@@ -33,9 +31,7 @@
   "exports": {
     ".": "./src/index.mjs",
     "./client": "./client.js",
-    "./managed-plugins": "./src/managed-plugins.mjs",
     "./package.json": "./package.json",
-    "./policy": "./src/policy.mjs",
     "./skills": "./src/skills.mjs",
     "./switches": "./src/switches.mjs",
     "./issue-delivery-skill": "./src/issue-delivery-skill.mjs",

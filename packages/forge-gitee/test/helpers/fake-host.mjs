@@ -41,13 +41,13 @@ export const HOST_ANNOTATION_KEYWORDS = Object.freeze(['description', 'title', '
 const CONSTRAINT_KEYWORDS = new Set(HOST_CONSTRAINT_KEYWORDS);
 const ANNOTATION_KEYWORDS = new Set(HOST_ANNOTATION_KEYWORDS);
 
-const ROW = /^ {4}- id: (\S+)\s*$/u;
-const NAME = /^ {6}name: '([^']+)'\s*$/u;
+const ROW = /^(?: {4}| {8})- id: (\S+)\s*$/u;
+const NAME = /^(?: {6}| {10})name: '([^']+)'\s*$/u;
 const ISOLATE = /^ {6}isolate:\s*\{(.*)\}\s*$/u;
 const ISOLATE_HEAD = /^ {6}isolate:\s*$/u;
 const ISOLATE_PAIR = /^ {8}([A-Za-z][\w]*): (.+?)\s*$/u;
 const CONFIG = /^ {6}config:\s*$/u;
-const INLINE_CONFIG = /^ {6}config:\s*\{\s*\}\s*$/u;
+const INLINE_CONFIG = /^(?: {6}| {10})config:\s*\{\s*\}\s*$/u;
 const CATALOG = /^ {8}catalog:\s*$/u;
 const AUDIT = /^ {8}audit:\s*$/u;
 const CATALOG_ENTRY = /^ {10}- (\{.*\})\s*$/u;
