@@ -1923,7 +1923,8 @@ test('the packaged startup and recovery page uses the employee product name', ()
 
 test('the status page renders the dedicated XiaoYuan mascot, failed variant, collapsed details, and diagnose action', () => {
   const page = readFileSync(new URL('../resources/status.html', import.meta.url), 'utf8');
-  assert.match(page, /<img id="mascot" class="mascot" src="\.\/xiaoyuan\.png" alt="">\s*<div class="mark">小原办公<\/div>/u);
+  assert.match(page, /<img id="mascot" class="mascot" src="\.\/xiaoyuan\.png" alt="">/u);
+  assert.doesNotMatch(page, /<div class="mark">小原办公<\/div>/u);
   assert.match(page, /mascot\.src\s*=\s*'\.\/xiaoyuan-failed\.png'/u);
   assert.match(page, /mascot\.src\s*=\s*'\.\/tray\.png'/u);
   assert.doesNotMatch(page, /<svg\b/u);
