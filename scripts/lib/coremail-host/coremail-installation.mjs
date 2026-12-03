@@ -9,7 +9,7 @@ const TARGET = { 'darwin-arm64': 'macos-arm64', 'win32-x64': 'windows-x64', 'win
 const digest = (data) => createHash('sha256').update(data).digest('hex');
 const invalid = () => { throw new Error('COREMAIL_INSTALL_UNVERIFIED'); };
 
-function canonicalJson(value) {
+export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (!value || typeof value !== 'object') return JSON.stringify(value);
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
@@ -78,9 +78,9 @@ export async function verifyCoremailTree(installation, root, signal) {
   }
 }
 
-/** The profile pointer is a locator. The provisioned signing key authenticates the installed bytes. */
-export async function readCoremailInstallation(home, profile, trust, signal) {
-  if (!isAbsolute(trust ?? '')) return null;
+/** The profile pointer locates a candidate for the current package's signed closure and configuration. */
+export async function readCoremailInstallation(home, profile, trust, signal, approved) {
+  if (!approved || !isAbsolute(trust ?? '')) return null;
   const pointer = join(home, 'profiles', profile, 'forge-coremail.json');
   let selection;
   try {
@@ -95,6 +95,8 @@ export async function readCoremailInstallation(home, profile, trust, signal) {
   const root = join(home, protocol, 'versions', version);
   const evidence = join(root, 'activation-evidence');
   const envelope = JSON.parse(await document(join(evidence, 'forge-closure.json')));
+  const closureSha256 = digest(canonicalJson(envelope));
+  if (closureSha256 !== approved.closureSha256) return null;
   const { schema, algorithm, key_id, payload, signature } = envelope;
   const key = createPublicKey(await document(join(trust, 'release.pem'), 4096));
   const runtime = payload?.checked?.runtime;
@@ -107,7 +109,11 @@ export async function readCoremailInstallation(home, profile, trust, signal) {
 
   const receipt = JSON.parse(await document(join(root, 'installation.json'), 8192));
   if (receipt.install_id !== installId || receipt.version !== version || receipt.runtime_sha256 !== runtime.offline.sha256
-      || receipt.distribution_sha256 !== digest(canonicalJson(envelope))) invalid();
+      || receipt.distribution_sha256 !== closureSha256) invalid();
+  // Preparation can reserialize the signed profile. The policy is retained byte for byte.
+  const enterpriseProfile = JSON.parse(await document(join(root, 'enterprise-profile.json')));
+  if (digest(canonicalJson(enterpriseProfile)) !== approved.enterpriseProfileContentSha256
+      || digest(await document(join(root, 'recipient-policy.json'))) !== approved.recipientPolicySha256) return null;
   const manifestBytes = await document(join(root, 'offline-manifest.json'), 16 * 1024 * 1024);
   if (digest(manifestBytes) !== runtime.offline.manifest_sha256) invalid();
   const manifest = JSON.parse(manifestBytes);

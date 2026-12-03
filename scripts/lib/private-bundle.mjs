@@ -64,14 +64,16 @@ const fail = (code, message, details) => {
 /** The redacted, verified Coremail inputs shared by confirmation and the private artifact. */
 export function coremailReleaseOf(input) {
   if (input === undefined) return undefined;
-  const { releaseLockSha256, target, enterpriseProfileSha256, recipientPolicySha256 } = input ?? {};
-  if (![releaseLockSha256, enterpriseProfileSha256, recipientPolicySha256]
+  const { releaseLockSha256, target, closureSha256, enterpriseProfileSha256,
+    enterpriseProfileContentSha256, recipientPolicySha256 } = input ?? {};
+  if (![releaseLockSha256, closureSha256, enterpriseProfileSha256, enterpriseProfileContentSha256, recipientPolicySha256]
     .every((digest) => typeof digest === 'string' && SHA256.test(digest))
     || target === 'windows-arm64'
     || !(SUPPORTED_PLATFORMS.includes(target) || target === 'windows-arm64-employee-web')) {
-    fail('COREMAIL_BUILD_INVALID', 'Coremail confirmation requires the verified release lock, target, profile and recipient policy');
+    fail('COREMAIL_BUILD_INVALID', 'Coremail confirmation requires the verified release lock, target, closure, profile and recipient policy');
   }
-  return { releaseLockSha256, target, enterpriseProfileSha256, recipientPolicySha256 };
+  return { releaseLockSha256, target, closureSha256, enterpriseProfileSha256,
+    enterpriseProfileContentSha256, recipientPolicySha256 };
 }
 
 /**

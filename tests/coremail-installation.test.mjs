@@ -16,6 +16,11 @@ const target = {
   'win32-arm64': 'windows-arm64-employee-web', 'win32-x64': 'windows-x64',
 }[`${process.platform}-${process.arch}`];
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const privateRelease = JSON.stringify({ coremail: {
+  closureSha256: sha256('closure'),
+  enterpriseProfileContentSha256: sha256('profile'),
+  recipientPolicySha256: sha256('policy'),
+} });
 
 test('verification cancels after stat before opening the file stream', async (t) => {
   using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-abort-'));
@@ -80,6 +85,15 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   const fixtureKey = Symbol.for('forge.test.coremail-holder');
   const providerKey = Symbol.for('forge.test.coremail-provider');
   const verificationKey = Symbol.for('forge.test.coremail-tree-verification');
+  const installationKey = Symbol.for('forge.test.coremail-prepared');
+  const polled = new Set();
+  let prepared = false;
+  globalThis[installationKey] = async (_home, profile, _trust, _signal, approved) => {
+    assert.deepEqual(approved, JSON.parse(privateRelease).coremail);
+    polled.add(profile);
+    notify();
+    return prepared ? install : null;
+  };
   globalThis[verificationKey] = (_installation, root) => reverified.push(root);
   globalThis[providerKey] = async (_ctx, { owner }, lifecycle) => {
     mounts.set(owner.session_id, lifecycle);
@@ -111,18 +125,25 @@ test('the bundled Host preserves the Windows install directory and revokes each 
       notify();
     }
   };
-  t.after(() => { delete globalThis[fixtureKey]; delete globalThis[providerKey]; delete globalThis[verificationKey]; });
+  t.after(() => {
+    delete globalThis[fixtureKey];
+    delete globalThis[providerKey];
+    delete globalThis[verificationKey];
+    delete globalThis[installationKey];
+  });
   const entry = new URL('../scripts/lib/coremail-host/coremail.mjs', import.meta.url);
   const imports = new Map([
+    ['../heluo-private-release.json', privateRelease],
     ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
     ['./coremail-installation.mjs', `export const verifyCoremailTree = globalThis[Symbol.for("forge.test.coremail-tree-verification")];
-      export const readCoremailInstallation = async () => (${JSON.stringify(install)});`],
+      export const readCoremailInstallation = globalThis[Symbol.for("forge.test.coremail-prepared")];`],
     [pathToFileURL(providerEntry).href, 'export const apply = globalThis[Symbol.for("forge.test.coremail-provider")]'],
     ['./managed-activation.mjs', 'export const runManagedActivation = globalThis[Symbol.for("forge.test.coremail-holder")]'],
   ]);
   const hook = registerHooks({ resolve(specifier, context, nextResolve) {
     const source = context.parentURL === entry.href && imports.get(specifier);
-    return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context);
+    const type = context.importAttributes.type === 'json' ? 'application/json' : 'text/javascript';
+    return source ? { url: `data:${type},${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context);
   } });
   t.after(() => hook.deregister());
   const { apply } = await import(entry.href);
@@ -145,6 +166,11 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   }
   const web = host('web');
   const desktop = host('heluo-desktop');
+  await wait(() => polled.size === 2);
+  assert.equal(active.size, 0);
+  prepared = true;
+  await new Promise(setImmediate);
+  t.mock.timers.tick(5_000);
   await wait(() => active.size === 2);
   web.open();
   desktop.open();
@@ -217,6 +243,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   const imports = new Map([
     ['node:child_process', 'import { promisify } from "node:util"; export function execFile() {} ' +
       'execFile[promisify.custom] = globalThis[Symbol.for("forge.test.coremail-connect-exec")];'],
+    ['../heluo-private-release.json', privateRelease],
     ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
     ['./coremail-installation.mjs', 'export const verifyCoremailTree = async () => {}; ' +
       'export const readCoremailInstallation = async () => (' + JSON.stringify(installation) + ');'],
@@ -225,7 +252,8 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   ]);
   const hook = registerHooks({ resolve(specifier, context, nextResolve) {
     const source = context.parentURL === entry.href && imports.get(specifier);
-    return source ? { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true } : nextResolve(specifier, context);
+    const type = context.importAttributes.type === 'json' ? 'application/json' : 'text/javascript';
+    return source ? { url: `data:${type},${encodeURIComponent(source)}`, shortCircuit: true } : nextResolve(specifier, context);
   } });
   t.after(() => hook.deregister());
   const { apply } = await import(entry.href);
@@ -265,7 +293,7 @@ test('the first Coremail connection has its own setup deadline', { timeout: 5_00
   assert.ok(calls.has('deactivate'));
 });
 
-test('the signed v2 installation uses a 32-character build identifier and full artifact digests',
+test('the signed v2 installation matches the employee package and uses a 32-character build identifier',
   { skip: !target }, async () => {
     using temp = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-installation-'));
     const home = realpathSync(temp.path);
@@ -283,6 +311,10 @@ test('the signed v2 installation uses a 32-character build identifier and full a
     };
     put(join(root, entry), 'cli');
     put(join(root, managedEntry), 'managed');
+    const profile = { schema: 'fixture', probe: 'https://mail.corp.example/' };
+    const policyBytes = '{"allow":[]}';
+    put(join(root, 'enterprise-profile.json'), JSON.stringify(profile, null, 2));
+    put(join(root, 'recipient-policy.json'), policyBytes);
     const manifest = JSON.stringify({ version, entry, files: [
       { path: entry, sha256: sha256('cli'), bytes: 3 },
       { path: managedEntry, sha256: sha256('managed'), bytes: 7 },
@@ -316,17 +348,25 @@ test('the signed v2 installation uses a 32-character build identifier and full a
       put(join(root, 'installation.json'), JSON.stringify({
         version, install_id: installId, runtime_sha256: runtimeSha, distribution_sha256: sha256(envelope),
       }));
+      return sha256(envelope);
     }
 
     const buildId = `sha256:${'a'.repeat(32)}`;
-    const read = () => readCoremailInstallation(home, 'web', trust, new AbortController().signal);
-    prepare(buildId);
-    const installation = await read();
+    const read = (approved) => readCoremailInstallation(home, 'web', trust, new AbortController().signal, approved);
+    const approved = {
+      closureSha256: prepare(buildId),
+      enterpriseProfileContentSha256: sha256(JSON.stringify({ probe: profile.probe, schema: profile.schema })),
+      recipientPolicySha256: sha256(policyBytes),
+    };
+    const installation = await read(approved);
     assert.deepEqual(installation.activeRef, {
       version, install_id: sha256(JSON.stringify([version, buildId, `sha256:${packageSha}`, `sha256:${sha256('cli')}`])),
     });
-    prepare(`sha256:${'a'.repeat(64)}`);
-    await assert.rejects(read(), /COREMAIL_INSTALL_UNVERIFIED/);
+    for (const field of Object.keys(approved)) {
+      assert.equal(await read({ ...approved, [field]: 'f'.repeat(64) }), null, field);
+    }
+    const invalidBuildClosure = prepare(`sha256:${'a'.repeat(64)}`);
+    await assert.rejects(read({ ...approved, closureSha256: invalidBuildClosure }), /COREMAIL_INSTALL_UNVERIFIED/);
   });
 
 test('the preparation CLI keeps the launched Node outside the staging directory', { skip: !target }, () => {

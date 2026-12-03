@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import privateRelease from '../heluo-private-release.json' with { type: 'json' };
 import { locateCoremailTrust } from '../coremail-trust.mjs';
 import { readCoremailInstallation, verifyCoremailTree } from './coremail-installation.mjs';
 import { runManagedActivation } from './managed-activation.mjs';
@@ -314,7 +315,8 @@ async function activate(ctx, agent, sessionId, generation, signal, home, trust, 
 
 export function apply(ctx) {
   const profile = ctx.profileContext.name;
-  if (!PROFILES.has(profile)) return;
+  const { coremail: approved } = privateRelease;
+  if (!PROFILES.has(profile) || !approved) return;
   const trustOverride = process.env.COREMAIL_MANAGED_TRUST_DIR;
   let requested;
   let browserSession;
@@ -331,7 +333,7 @@ export function apply(ctx) {
       if (trust === null) return;
       while (!signal.aborted) {
         try {
-          prepared ??= await readCoremailInstallation(home, profile, trust, signal);
+          prepared ??= await readCoremailInstallation(home, profile, trust, signal, approved);
           if (prepared && await activate(ctx, agent, sessionId, ownGeneration, signal, home, trust, prepared, publishClient)) continue;
         } catch (error) {
           if (signal.aborted) return;

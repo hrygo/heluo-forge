@@ -65,6 +65,7 @@ import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { COREMAIL_LAUNCHER_FILES } from './init-enterprise-plugin.mjs';
+import { canonicalJson } from './lib/coremail-host/coremail-installation.mjs';
 import { verifyCoremailReleaseLock } from './lib/coremail-release.mjs';
 import { coremailActionsInput } from './lib/coremail-actions-input.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
@@ -592,7 +593,9 @@ export async function buildCoremailEmployeePackage(input, { release, target, pro
     const coremail = {
       releaseLockSha256: checked.digest,
       target,
+      closureSha256: component.closureSha256,
       enterpriseProfileSha256: sha256(profileBytes),
+      enterpriseProfileContentSha256: sha256(canonicalJson(JSON.parse(profileBytes.toString('utf8')))),
       recipientPolicySha256: sha256(policyBytes),
     };
     writeFileSync(join(directory, 'manifest.json'), stableJson({ ...component, ...coremail }), { flag: 'wx' });

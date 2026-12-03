@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.71 |
+| 版本 | V0.3.72 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | Heluo Forge 集成维护者 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | S0 接缝与发布隔离、S1 私版闭包、S2 合成与真组件集成、S3 目标设备与企业试点 |
 
 > 编制依据为详细设计与集成验证记录。原生签名闭包、企业信任配置和实际邮箱按 S1–S3 取证。
@@ -120,7 +120,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [ ] 受控员工包从正式 Web 和 Desktop 入口复用签验后执行的离线准备器。实际冷装核对签名闭包、目标 Node、移除安装介质后的回执与启动入口。
 - [x] 员工 Web 和 Desktop 在摘要表或组件文件打开后、读取前复核包根、父目录和目标文件身份。故障注入覆盖路径身份变化后停止读取、关闭句柄、跳过准备并保留核心结果。 [Desktop 离线完整性校验](../design/verification/coremail-bundled-activation.md#desktop-离线完整性校验)
 - [ ] 随正式签名的员工 Web 与 Desktop 制品复跑冷机、断网准备、校验失败和重启重试。员工 Web 移除安装介质后从已安装 profile 启动并读取独立回执。保留旧包、普通 profile 和 `--dry-run` 的核心行为。
-- [ ] 员工 Web 与 Desktop 在运行时预检通过后独立准备已验签的组件。Desktop 将准备接入工作区就绪后的后台任务和退出／升级取消链。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立，Host 只读消费经校验且版本匹配的回执。
+- [x] 新私版 Host 核对本批签名闭包、企业 profile 内容和收件人策略的摘要。合成回归覆盖有效旧回执与下一轮准备就绪，开发试装实物回读覆核安装后配置摘要。 [升级时的批次回执](../design/verification/coremail-bundled-activation.md#升级时的批次回执)
+- [ ] 员工 Web 与 Desktop 在运行时预检通过后独立准备已验签的组件。Desktop 将准备接入工作区就绪后的后台任务和退出／升级取消链。后台先核验路径归属、无符号链接和普通文件类型，再读取组件内容。首启标记与邮件回执独立。消费正式签名的当前批回执后，核对正常入口的自动启用。
 - [ ] 执行 `node --test tests/init-enterprise-plugin.test.mjs tests/bundle-install-rehearsal.test.mjs services/forge-desktop/test/first-run.test.mjs services/forge-desktop/test/shell.test.mjs`，并按目标验收正常入口使用实际签名回执、离线重启及移除安装介质后的行为。独立提交。
 
 ### F4 会话装配、补偿与升级

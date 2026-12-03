@@ -138,10 +138,14 @@ test('Coremail confirmation binds the approved inputs recorded in the written pr
   const coremail = {
     releaseLockSha256: 'a'.repeat(64),
     target: 'macos-arm64',
+    closureSha256: 'e'.repeat(64),
     enterpriseProfileSha256: 'b'.repeat(64),
+    enterpriseProfileContentSha256: 'f'.repeat(64),
     recipientPolicySha256: 'c'.repeat(64),
   };
   const input = { publicPath, publicSha256: sha256, configPath, version: '0.1.0-corp.1', output, toolRoot: TOOL_ROOT, coremail };
+  expectCode(() => buildDelivery({ ...input, coremail: { ...coremail, closureSha256: undefined }, dryRun: true }),
+    'COREMAIL_BUILD_INVALID');
   const preview = buildDelivery({ ...input, dryRun: true });
   for (const field of Object.keys(coremail)) {
     const changed = { ...coremail, [field]: field === 'target' ? 'windows-x64' : 'd'.repeat(64) };
@@ -159,6 +163,8 @@ test('Coremail confirmation binds the approved inputs recorded in the written pr
   assert.equal(dsh.client.platform, 'web');
   const entry = entries.find(({ path }) => path === exports['.'].slice(2));
   assert.match(entry.content.toString('utf8'), /export \{ apply, inject \} from '\.\/coremail\.mjs'/u);
+  const host = entries.find(({ path }) => path === exports['./coremail'].slice(2));
+  assert.match(host.content.toString('utf8'), /from '\.\.\/heluo-private-release\.json' with \{ type: 'json' \}/u);
   assert.deepEqual(JSON.parse(entries.find(({ path }) => path === 'heluo-private-release.json').content).coremail, coremail);
   assert.deepEqual(JSON.parse(readFileSync(join(dirname(delivered.privateTarball), 'private-release.json'))).coremail, coremail);
 
