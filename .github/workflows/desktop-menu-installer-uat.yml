@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MENU_SOURCE_SHA: a3be4c38903020ef32015a499650d6da96ce7adc
+
 jobs:
   installers:
     name: ${{ matrix.name }}
@@ -21,6 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
@@ -31,8 +35,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          test -z "$(git diff --name-only HEAD^ HEAD -- services/forge-desktop scripts/build-desktop-installer.mjs scripts/lib/desktop-after-pack.mjs)"
-          git rev-parse HEAD^
+          git diff --exit-code "$MENU_SOURCE_SHA" HEAD -- services/forge-desktop scripts/build-desktop-installer.mjs scripts/lib docs/assets/branding/cyber-long
+          printf "Menu source %s\n" "$MENU_SOURCE_SHA"
           corepack enable
           pnpm install --frozen-lockfile
           staged=services/forge-desktop/.staged/menu-uat
@@ -42,7 +46,6 @@ jobs:
             --resources "$staged/resources" --output "$RUNNER_TEMP/menu-uat/packages" \
             --target "$TARGET" --arch x64 --version 0.0.1-menu-test --json
           cp scripts/probe/menu-installer-uat/probe.mjs "$RUNNER_TEMP/menu-uat/"
-          npm install --prefix "$RUNNER_TEMP/menu-uat/tools" --no-audit --no-fund --save-exact playwright@1.56.1
       - name: Install the Windows NSIS and check the application menu
         if: runner.os == 'Windows'
         shell: pwsh
@@ -58,7 +61,7 @@ jobs:
           $app = Join-Path $target 'heluo-menu-uat.exe'
           if (!(Test-Path -LiteralPath $app)) { throw 'Installer executable missing' }
           if (@(Get-ChildItem -LiteralPath $target -Filter 'Uninstall *.exe').Count -ne 1) { throw 'NSIS uninstaller missing' }
-          node (Join-Path $root 'probe.mjs') $app (Join-Path $root 'tools')
+          node (Join-Path $root 'probe.mjs') $app
       - name: Install the Debian package in openKylin and check the application menu
         if: runner.os == 'Linux'
         shell: bash
@@ -71,7 +74,7 @@ jobs:
               printf "%s %s\n" "$ID" "$VERSION_ID"
               export DEBIAN_FRONTEND=noninteractive
               apt-get -o Acquire::Retries=2 update -qq
-              apt-get install --no-install-recommends -y -qq xvfb xauth openbox libgbm1 /uat/packages/*.deb
+              apt-get install --no-install-recommends -y -qq xvfb xauth xdotool openbox libgbm1 /uat/packages/*.deb
               dpkg-query -W -f="${db:Status-Status} ${Version}\n" heluo-menu-uat
               launcher=/usr/share/applications/heluo-menu-uat.desktop
               test -f "$launcher"
@@ -79,8 +82,8 @@ jobs:
               app="$(find /opt -maxdepth 3 -type f -name heluo-menu-uat -print -quit)"
               test -x "$app"
               useradd --create-home menuuat
-              runuser -u menuuat -- env FORGE_UAT_NO_SANDBOX=1 xvfb-run -a bash -euc '\''
+              runuser -u menuuat -- env FORGE_UAT_NO_SANDBOX=1 FORGE_NATIVE_LINUX_KEY=1 xvfb-run -a bash -euc '\''
                 openbox >/tmp/openbox.log 2>&1 &
-                exec node /uat/probe.mjs "$1" /uat/tools
+                exec node /uat/probe.mjs "$1"
               '\'' _ "$app"
             '
