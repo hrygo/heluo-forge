@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import iamManifest from '../package.json' with { type: 'json' };
 import { IamError, IAM_GATEWAY_URL_INVALID_MESSAGE } from './errors.mjs';
-import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER } from './config.mjs';
+import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER, DEFAULT_MODEL_STREAM_IDLE_MS, DEFAULT_MODEL_STREAM_RETRIES } from './config.mjs';
 import {
   CLIENT_HEADER,
   SESSION_HEADER,
@@ -20,7 +20,7 @@ import {
 import { failureCode, gatewayCode, USER_CODE_BY_INTERNAL } from './gateway-failure.mjs';
 import { alignHostDefaultModel, HOST_DEFAULT_RESULTS } from './host-default-model.mjs';
 import { adapterInitializationDetailCode } from './model-failure-log.mjs';
-import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt } from './model-transport.mjs';
+import { modelFetchOptions, modelPreconnectFault, modelTransportDiagnostic, retryAfterHint, trackModelAttempt, trackModelCall, currentModelCall } from './model-transport.mjs';
 import {
   NO_RETRY_POLICY,
   THINKING_LEVELS,
@@ -41,6 +41,15 @@ import {
   applyModelOptions,
   pickDefaultModel,
 } from './model-options.mjs';
+
+function hasModelDelta(chunk) {
+  if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+    return typeof chunk.text === 'string' && chunk.text.length > 0;
+  }
+  if (chunk.type !== 'tool-call-delta') return false;
+  return (typeof chunk.argumentsDelta === 'string' && chunk.argumentsDelta.length > 0)
+    || (typeof chunk.name === 'string' && chunk.name.length > 0);
+}
 
 export {
   NO_RETRY_POLICY,
@@ -212,10 +221,8 @@ export const MESSAGES = Object.freeze({
   ENTERPRISE_GATEWAY_CLIENT_NOT_RECOGNIZED: '当前客户端的标识未被企业网关识别，请升级客户端或联系管理员核准。',
   ENTERPRISE_GATEWAY_BUDGET_EXHAUSTED: '所选模型的预算已用尽，请联系管理员或更换模型。',
   ENTERPRISE_GATEWAY_UNAVAILABLE: '暂时无法连接企业模型，请稍后重试。',
-  // The gateway answered and content was already delivered: calling that
-  // "cannot connect" tells the person their part of the answer is gone when it
-  // is still on screen, and sends them to the network instead of "retry".
-  ENTERPRISE_GATEWAY_STREAM_INTERRUPTED: '企业模型连接在回答过程中中断，已生成的内容已保留；请重试获取完整回答。',
+  ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED: '企业模型已接收请求，回答开始前连接中断。',
+  ENTERPRISE_GATEWAY_STREAM_INTERRUPTED: '企业模型的回答中途断开。',
   ENTERPRISE_GATEWAY_REQUEST_REJECTED: '网关拒绝了本次请求，请检查网关地址或所选模型是否支持当前参数。',
   ENTERPRISE_REQUEST_UNSUPPORTED: '这次请求的内容无法发送：所选模型可能不支持图片，或图片附件已不可用。之后的请求会自动省略图片，也可以更换支持图片的模型。',
   // Neither rejected nor provably unreachable: say so instead of guessing.
@@ -284,6 +291,7 @@ function withinModelRenewalBudget(signal, expiresAt, work) {
   return Promise.race([Promise.resolve().then(() => work(waiting, check, stop)), stopped.promise]).finally(stop);
 }
 const STREAM_ROTATION_CHECK_LEADS_MS = [1000, 100];
+const STREAM_RETRY_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED']);
 const PRECONNECT_RETRY_DELAY_MS = 200;
 const PRECONNECT_RETRY_JITTER_MS = 200;
 const REBUILD_ATTEMPT_LIMIT = 3;
@@ -567,12 +575,25 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   let lease = new AbortController(); let version = 0; let last; let lastId; let lastSettingsIdentity; let lastSessionIdentity; let lastAuthorization; let deadline; let timer; let disposed = false; let backend; let flight;
   let clockExpiryVersion;
   const activeStreams = new Set();
-  const forwardedCalls = new WeakMap();
+  // DSH uses the same turn signal across retries and settles each attempt before
+  // asking for recovery. A reservation is consumed by the next top-level stream.
+  const interruptedCalls = new WeakMap();
+  const reservedRetries = new WeakMap();
+  const streamIdleMs = config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS;
+  const streamMaxRetries = config.modelStreamMaxRetries ?? DEFAULT_MODEL_STREAM_RETRIES;
+
+  function retryContextChanged(retry) {
+    return retry.owner !== settingsIdentity(sample()) || retry.baseURL !== connectionBaseURL;
+  }
 
   // The guard and the native adapter share a stable signal. A clock expiry
   // interrupts the final grant read, but only an unsent bound call can ever
   // replace that lease. All other reasons and every sent call abort as before.
   function openCall(request, renewal) {
+    const { signal: turnSignal } = request;
+    const retry = reservedRetries.get(turnSignal);
+    reservedRetries.delete(turnSignal);
+    interruptedCalls.delete(turnSignal);
     const controller = new AbortController();
     const signal = AbortSignal.any([lifetime.signal, controller.signal, ...(request.signal ? [request.signal] : [])]);
     const onAbort = () => {
@@ -581,10 +602,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     };
     const close = () => {
       call.lease?.signal.removeEventListener('abort', onAbort);
-      forwardedCalls.delete(signal);
     };
     const call = {
       signal, renewal, provider: request.provider, model: request.model, bound: false, sent: false,
+      turnSignal, retry, owner: settingsIdentity(iam.getView()), deadline: retry?.deadline ?? performance.now() + streamIdleMs,
       follow(next) {
         call.lease?.signal.removeEventListener('abort', onAbort);
         call.lease = next;
@@ -594,7 +615,6 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       close,
     };
     call.follow(renewLease());
-    forwardedCalls.set(signal, call);
     return call;
   }
   let rotationCheck;
@@ -907,8 +927,9 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   // only that attempt's prior state. Clock expiry can replace only the last
   // expired lease of an unsent call on the bound native transport.
   async function* protect(request, dispatch, { captured, redispatch, preparedSubject, preparedSession, observeTransport = false } = {}) {
-    const parent = forwardedCalls.get(request.signal);
-    const inherited = parent?.provider === request.provider && parent?.model === request.model ? parent : undefined;
+    const parent = currentModelCall();
+    const inherited = parent && parent.provider === request.provider && parent.model === request.model
+      && (parent.turnSignal === request.signal || parent.dispatchSignal === request.signal) ? parent : undefined;
     const budget = inherited?.renewal ?? {};
     const view = sample();
     const session = preparedSession === undefined ? iam.captureModelSession?.() : preparedSession;
@@ -954,6 +975,22 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const streamContext = last;
     const call = inherited ?? openCall(request, budget);
     const signal = call.signal;
+    if (!inherited && call.retry && (call.retry.model !== request.model
+      || call.retry.sessionId !== request.sessionId || retryContextChanged(call.retry))) {
+      call.close();
+      yield failed(request, null, 'IAM_MODEL_CONTEXT_CHANGED', 'local');
+      return;
+    }
+    if (call.retry && call.deadline <= performance.now()) {
+      if (!inherited) call.close();
+      yield finish(call.retry.code);
+      return;
+    }
+    // The deadline applies to replacement requests. The first request keeps the
+    // SDK's idle semantics, including long streams with continuous output.
+    const retryDeadline = !inherited && call.retry ? AbortSignal.timeout(Math.max(0, Math.ceil(call.deadline - performance.now()))) : undefined;
+    const dispatchSignal = inherited?.dispatchSignal ?? (retryDeadline ? AbortSignal.any([signal, retryDeadline]) : signal);
+    if (!inherited) call.dispatchSignal = dispatchSignal;
     // Self-reported adapter support is insufficient. Only the constructor of
     // the transport with a verified last-send gate can defer clock expiry.
     const bound = observeTransport && nativeAdapters.has(backend) && Boolean(session?.withDispatchAccessToken);
@@ -978,62 +1015,41 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       && call.lease.signal.reason === accessDeadlineReached
       && version === clockExpiryVersion && capturedVersion === version - 1
       && (denial?.code === 'IAM_LOGIN_REQUIRED' || denial?.code === 'IAM_MODEL_CONTEXT_CHANGED');
-    // Both recovery paths report the attempt they are leaving and then pause
-    // before asking for the next one; only their admissibility evidence differs.
-    const redispatchPause = async (attempt, cause, mapped) => {
-      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
-      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
-      try { await delay(delayMs, undefined, { signal }); }
-      // A cancellation during the pause belongs to the call, not to the retry.
-      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
-    };
     const retryTransport = async (attempt, cause, mapped) => {
-      if (emitted || retried || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE' || !modelPreconnectFault(attempt)) return false;
+      if (call.retry || emitted || retried || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE' || !modelPreconnectFault(attempt)) return false;
       const denial = refusal(request, attempt.version);
       if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
       retried = true;
       retryVersion = attempt.version;
       retryBinding = attempt.expectedBinding;
-      await redispatchPause(attempt, cause, mapped);
+      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
+      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
+      try { await delay(delayMs, undefined, { signal }); }
+      // The next iteration handles a cancellation during backoff.
+      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
       // The next iteration rechecks cancellation, authorization and the route
       // before asking the SDK for fresh credentials.
       return true;
     };
-    // A response the gateway accepted and then cut before any content arrived
-    // left nothing to reconcile: the Host shows no partial answer, so one more
-    // dispatch is the only safe way to turn a gateway-side cut into an answer.
-    // Output already delivered is never replayed — that would duplicate it.
-    // Re-dispatch stays opt-in (`retryAcceptedStream`): acceptance, billing and
-    // idempotency on the gateway side are unproven, and zero output does not
-    // prove the first inference was never executed or charged.
-    const retryInterrupted = async (attempt, failure, mapped) => {
-      if (config.retryAcceptedStream !== true || retried || output || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return false;
-      const status = attempt?.status;
-      if (!Number.isInteger(status) || status < 200 || status >= 300) return false;
-      if (failure?.code !== 'TIMEOUT' && failure?.code !== 'TRANSPORT') return false;
-      const denial = refusal(request, attempt.version);
-      if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
-      retried = true;
-      // Capture the context the first POST was admitted under: a binding or
-      // account switch during the pause must fail, not re-target the call.
-      retryVersion = attempt.version;
-      retryBinding = attempt.expectedBinding;
-      await redispatchPause(attempt, failure, mapped);
-      return true;
+    const interruptedCode = (attempt, mapped) => {
+      if (!attempt?.accepted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return mapped;
+      return output ? 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED' : 'ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED';
     };
-    // Evidence of a delivered answer changes what the failure means, not how it
-    // was classified: the response was accepted and part of it reached the
-    // person, so the call was interrupted rather than unreachable.
-    const interruptedCode = code => code === 'ENTERPRISE_GATEWAY_UNAVAILABLE' && emitted && output
-      ? 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED' : code;
+    const rememberInterruption = (attempt, cause, code) => {
+      if (!attempt?.accepted || !call.turnSignal || !STREAM_RETRY_CODES.has(cause?.code)
+        || !['ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED', 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED'].includes(code)) return;
+      interruptedCalls.set(call.turnSignal, {
+        code, model: request.model, sessionId: request.sessionId, owner: call.owner,
+        baseURL: attempt.expectedBinding.baseURL, deadline: call.deadline, retries: call.retry?.retries ?? 0,
+        retryAfterMs: attempt.retryAfterMs,
+      });
+    };
     const key = refusalKey(request);
     let current = request.sessionId !== undefined && imagesRefused.has(key) && hasImages(request)
       ? withoutImages(request) : request;
-    // Only a refusal that could be about the images, before anything reached the
-    // person, is worth one placeholder attempt: after a chunk the answer already
-    // exists, and a network failure is not the images' fault.
-    const downgradeImages = code => {
-      if (downgraded || emitted || !IMAGE_REFUSALS.has(code) || !hasImages(current)) return false;
+    // A placeholder attempt is permitted for image rejection before acceptance.
+    const downgradeImages = (attempt, code) => {
+      if (attempt?.accepted || downgraded || emitted || !IMAGE_REFUSALS.has(code) || !hasImages(current)) return false;
       downgraded = true;
       downgradePending = true;
       current = withoutImages(current);
@@ -1050,7 +1066,8 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           checkSession();
           signal.throwIfAborted();
           const view = sample();
-          signal.throwIfAborted();
+          dispatchSignal.throwIfAborted();
+          if (call.retry && call.retry.owner !== settingsIdentity(view)) throw error('IAM_MODEL_CONTEXT_CHANGED');
           if (last !== expectedContext || connectionBaseURL !== expectedBinding.baseURL) throw error('IAM_MODEL_CONTEXT_CHANGED');
           return view;
         };
@@ -1115,9 +1132,10 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           check() {
             try {
               checkSession();
-              signal.throwIfAborted();
+              dispatchSignal.throwIfAborted();
               if (bound) checkBoundContext();
               else {
+                if (call.retry && retryContextChanged(call.retry)) throw error('IAM_MODEL_CONTEXT_CHANGED');
                 const denial = refusal(request, this.version);
                 if (denial) throw error(denial.code);
               }
@@ -1155,14 +1173,18 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             }
           }
           if (retryDenial) { yield failed(request, null, retryDenial.code, 'local', undefined, retryDenial.message); return; }
-          const send = () => dispatch({ ...current, signal });
-          for await (const chunk of attempt ? trackModelAttempt(send, attempt) : send()) {
+          const send = () => dispatch({ ...current, signal: dispatchSignal });
+          for await (const chunk of attempt ? trackModelAttempt(send, attempt) : trackModelCall(send, call)) {
             if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
-            // Silence is measured from the last event that carried content: a
-            // terminal failure is the end of the silence, not another event.
-            if (attempt && chunk.type !== 'finish' && chunk.type !== 'usage') attempt.lastEventAt = Date.now();
-            const failure = chunk.type === 'finish' && chunk.reason?.kind !== 'aborted' ? chunk.reason?.failure : undefined;
-            if (attempt && chunk.type === 'finish' && !failure) attempt.ended = true;
+            if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+            let failure;
+            if (chunk.type === 'finish' && chunk.reason?.kind !== 'aborted') {
+              failure = chunk.reason?.failure;
+              // pi-ai can produce a stop result from finish_reason alone.
+              // An observed EOF without the gateway's SSE terminator is incomplete.
+              if (!failure && attempt?.wireEnd === 'eof') failure = { code: 'STREAM_CLOSED' };
+              if (failure && attempt) attempt.failedAtTick ??= performance.now();
+            }
             const preconnectFault = modelPreconnectFault(attempt);
             if (chunk.type === 'usage' && attempt?.denied && !attempt.calls) continue;
             const localFailure = Boolean(failure && (attempt?.denied || diagnosed.has(chunk) || preconnectFault))
@@ -1188,10 +1210,11 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               return;
             }
             if (attempt?.accepted) {
-              const renewal = session?.waitForModelOutput?.(signal);
+              const renewal = session?.waitForModelOutput?.(dispatchSignal);
               if (renewal) {
                 await renewal;
                 if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
+                if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
                 code = streamRefusal();
                 if (code) throw error(code);
               }
@@ -1204,16 +1227,24 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               // arrives here without ever passing through the thrown-error branch.
               const mapped = attempt?.denied ?? attempt?.authFailure ?? record(failureCode(failure, preconnectFault), attempt?.binding);
               if (await retryTransport(attempt, failure, mapped)) continue engine;
-              if (await retryInterrupted(attempt, failure, mapped)) continue engine;
-              const reported = interruptedCode(mapped);
+              const reported = interruptedCode(attempt, mapped);
+              rememberInterruption(attempt, failure, reported);
               noteMapped(failure, reported);
-              if (downgradeImages(mapped)) continue engine;
+              if (downgradeImages(attempt, mapped)) continue engine;
               yield failed(request, failure, reported, attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false)); return;
             }
             emitted = true;
-            if (chunk.type !== 'usage' && chunk.type !== 'finish') output = true;
+            // The SDK also emits framing and may close an unfinished block at EOF.
+            if (hasModelDelta(chunk)) {
+              output = true;
+              if (attempt) {
+                attempt.lastEventAt = Date.now();
+                attempt.lastEventTick = performance.now();
+              }
+            }
             yield chunk;
           }
+          if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
           code = streamRefusal();
           if (code) { yield failed(request, null, code, 'unknown', modelTransportDiagnostic(attempt, output, false)); return; }
           // Remember the downgrade only after the replacement request succeeds.
@@ -1221,18 +1252,19 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
           return;
         } catch (cause) {
           if (request.signal?.aborted) { yield { type: 'finish', reason: { kind: 'aborted' } }; return; }
+          if (retryDeadline?.aborted && !signal.aborted) { yield finish(call.retry.code); return; }
+          if (attempt) attempt.failedAtTick ??= performance.now();
           const preconnectFault = modelPreconnectFault(attempt);
           const authorization = streamRefusal(Boolean(preconnectFault || (attempt?.denied && !attempt.calls)));
           code = authorization ?? attempt?.denied ?? attempt?.revocation ?? attempt?.authFailure ?? failureCode(cause, preconnectFault);
           if (!authorization && await retryTransport(attempt, cause, code)) continue engine;
-          if (!authorization && await retryInterrupted(attempt, cause, code)) continue engine;
-          if (!authorization) code = interruptedCode(code);
-          if (!authorization && downgradeImages(code)) continue engine;
+          if (!authorization) code = interruptedCode(attempt, code);
+          if (!authorization && downgradeImages(attempt, code)) continue engine;
           // Retry only before the first chunk leaves: after emission a second
           // dispatch would deliver the same answer twice. The failure must be the
           // plugin's own binding change (not a mapped user code), and the budget
           // is one attempt.
-          if (!authorization && !emitted && !retried && !attempt?.calls && cause?.code === 'IAM_GATEWAY_BINDING_CHANGED') {
+          if (!call.retry && !authorization && !emitted && !retried && !attempt?.calls && cause?.code === 'IAM_GATEWAY_BINDING_CHANGED') {
             retried = true;
             try {
               await rebuildBinding(request);
@@ -1248,6 +1280,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
               const mapped = record(failureCode(next)); yield failed(request, next, mapped, 'unknown'); return;
             }
           }
+          if (!authorization) rememberInterruption(attempt, cause, code);
           noteMapped(cause, code);
           yield failed(request, cause, record(code, attempt?.binding), attempt?.denied ? 'local' : 'unknown', modelTransportDiagnostic(attempt, output, false));
           return;
@@ -1603,6 +1636,25 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     alignment = task;
     return task;
   }
+  // Host recovery starts a fresh visible attempt at the same step. The
+  // provider's built-in retry policy stays disabled so it cannot add retries.
+  const offRetry = host.on('agent/request-error', async ({ provider: route, signal, failure, agent }, next) => {
+    if (route !== provider) return next();
+    const retry = interruptedCalls.get(signal);
+    if (!retry || retry.code !== failure?.code || (agent && agent.session.id !== retry.sessionId)) return next();
+    interruptedCalls.delete(signal);
+    if (retry.retries >= streamMaxRetries || signal.aborted || disposed
+      || retryContextChanged(retry) || refusal({ provider, model: retry.model })) return;
+    const backoff = retry.retryAfterMs ?? 250 * 2 ** retry.retries + Math.floor(Math.random() * 151);
+    if (backoff > 5_000 || performance.now() + backoff >= retry.deadline) return;
+    const waiting = AbortSignal.any([signal, lifetime.signal]);
+    try { await delay(backoff, undefined, { signal: waiting }); }
+    catch (cause) { if (cause?.name === 'AbortError') return; throw cause; }
+    if (waiting.aborted || performance.now() >= retry.deadline
+      || retryContextChanged(retry) || refusal({ provider, model: retry.model })) return;
+    reservedRetries.set(signal, { ...retry, retries: retry.retries + 1 });
+    return { kind: 'retry' };
+  }, { global: true });
   const offStream = host.on('llm/stream', (request, next) => protect(request, next), { global: true });
   const adapter = new Proxy({}, {
     get(_target, key) {
@@ -2106,7 +2158,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     },
     async dispose() {
       if (disposed) return;
-      disposed = true; clearTimeout(timer); stopRotationCheck(); cancelRetry(); lifetime.abort(); lease.abort(); offStream?.(); registration?.();
+      disposed = true; clearTimeout(timer); stopRotationCheck(); cancelRetry(); lifetime.abort(); lease.abort(); offRetry?.(); offStream?.(); registration?.();
       await observation; catalogModels = []; catalogueRead = false; manualModels = []; manualTruncated = 0; rawModels = []; models = []; backend = undefined; installedModels.clear();
       // A closed runtime has no current failure: stale codes must not outlive it
       // and make another entry report a different cause (issue #380 review).
@@ -2168,13 +2220,14 @@ export async function createNativeGatewayAdapter({ host, config, resolveKey, res
   // The gateway keeps the socket alive with `: ping` comments every 15s, but the
   // host watchdog counts parsed events and a comment never becomes one: only the
   // first body byte produces `start`. A 60s bound therefore aborted a slow first
-  // token while the link was healthy. Match the host default instead.
+  // token while the link was healthy. The enterprise profile can allow more
+  // time for the upstream gateway to signal its own read timeout.
   // Image budgets stay at the host defaults the bundled `llm-pi-ai` route is
   // tested against: a 10x larger body only ever travels to a gateway whose own
   // limit nobody stated, so an oversized request reads as a rejected call.
   const profiles = new Map([[provider, {
     provider, displayName: '企业模型', piProvider,
-    streamIdleTimeoutMs: 300000, maxRequestImageBytes: 20 * 1024 * 1024, requestImagePixelBudget: 2048 * 2048, requestImageMaxBytes: 1024 * 1024,
+    streamIdleTimeoutMs: config.modelStreamIdleTimeoutMs ?? DEFAULT_MODEL_STREAM_IDLE_MS, maxRequestImageBytes: 20 * 1024 * 1024, requestImagePixelBudget: 2048 * 2048, requestImageMaxBytes: 1024 * 1024,
     modelErrors: new Map(), configuredMaxTokens,
     retryPolicy: NO_RETRY_POLICY
   }]]);

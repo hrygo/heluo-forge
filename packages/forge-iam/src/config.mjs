@@ -66,9 +66,10 @@ export const CONFIG_FIELDS = [
   'refreshSkewSeconds',
   'attemptTimeoutSeconds',
   'httpTimeoutMs',
+  'modelStreamIdleTimeoutMs',
+  'modelStreamMaxRetries',
   'logoutMode',
   'requireExclusive',
-  'retryAcceptedStream',
 ];
 
 const STRING_FIELDS = [
@@ -92,6 +93,9 @@ const STRING_FIELDS = [
 // The deployed gateway's identity header names. Exported so the transport and
 // the managed-model boundary share one source instead of repeating literals.
 export const DEFAULT_IAM_TOKEN_HEADER = 'X-IAM-Token';
+export const DEFAULT_MODEL_STREAM_IDLE_MS = 300_000;
+export const DEFAULT_MODEL_STREAM_RETRIES = 5;
+
 export const DEFAULT_CONSUMER_TYPE_HEADER = 'X-Consumer-Type';
 export const DEFAULT_CONSUMER_TYPE = 'personal';
 
@@ -131,12 +135,10 @@ const DEFAULTS = {
   refreshSkewSeconds: 60,
   attemptTimeoutSeconds: 300,
   httpTimeoutMs: 10000,
+  modelStreamIdleTimeoutMs: DEFAULT_MODEL_STREAM_IDLE_MS,
+  modelStreamMaxRetries: DEFAULT_MODEL_STREAM_RETRIES,
   logoutMode: 'local',
   requireExclusive: true,
-  // Re-dispatch after a 2xx that produced no content is off until the gateway's
-  // acceptance, billing and idempotency semantics are proven; an operator turns
-  // it on per deployment after that evidence exists (issue #618 review).
-  retryAcceptedStream: false,
 };
 
 function issue(path, message) {
@@ -367,6 +369,17 @@ export function validateConfig(input) {
     value[key] = raw;
   }
 
+  for (const [key, min, max] of [
+    ['modelStreamIdleTimeoutMs', 1_000, 900_000],
+    ['modelStreamMaxRetries', 0, 5],
+  ]) {
+    const raw = source[key];
+    if (raw === undefined || raw === null) continue;
+    if (!Number.isInteger(raw) || raw < min || raw > max) {
+      issues.push(issue(key, `${key} must be an integer between ${min} and ${max}`));
+    } else value[key] = raw;
+  }
+
   if (source.revocationMode !== undefined && source.revocationMode !== null) {
     if (!['access_token_query', 'rfc7009'].includes(source.revocationMode)) {
       issues.push(issue('revocationMode', 'revocationMode must be access_token_query or rfc7009'));
@@ -388,14 +401,6 @@ export function validateConfig(input) {
       issues.push(issue('requireExclusive', 'requireExclusive must be a boolean'));
     } else {
       value.requireExclusive = source.requireExclusive;
-    }
-  }
-
-  if (source.retryAcceptedStream !== undefined && source.retryAcceptedStream !== null) {
-    if (typeof source.retryAcceptedStream !== 'boolean') {
-      issues.push(issue('retryAcceptedStream', 'retryAcceptedStream must be a boolean'));
-    } else {
-      value.retryAcceptedStream = source.retryAcceptedStream;
     }
   }
 

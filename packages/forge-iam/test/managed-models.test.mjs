@@ -57,7 +57,7 @@ function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...ove
   const events = []; let adapter; let guard; let calls = 0; let credential;
   const host = {
     llm: { registerAdapter(routes, value) { adapter = value; return () => events.push('dispose'); } },
-    on(name, callback) { assert.equal(name, 'llm/stream'); guard = callback; return () => { }; },
+    on(name, callback) { if (name === 'llm/stream') guard = callback; return () => { }; },
     emit(name) { events.push(name); }
   };
   const backend = {
