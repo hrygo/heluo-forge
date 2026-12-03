@@ -14,7 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
@@ -124,6 +124,22 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
     'tray icon is byte-identical to the brand source',
   );
   assert.equal(existsSync(join(resources, ...TRAY_ICON_2X_PARTS)), false);
+  assert.equal(existsSync(join(resources, ...STATUS_MARK_PARTS)), true, 'normal status mark must sit beside tray.png');
+  assert.equal(
+    readFileSync(join(resources, ...STATUS_MARK_PARTS)).equals(readFileSync(join(BRAND_DIR, 'sizes/app-icon-256.png'))),
+    true,
+    'normal status mark is byte-identical to sizes/app-icon-256.png',
+  );
+  assert.equal(existsSync(join(resources, ...STATUS_MARK_FAILED_PARTS)), true, 'failed status mark must sit beside tray.png');
+  assert.equal(
+    readFileSync(join(resources, ...STATUS_MARK_FAILED_PARTS)).equals(readFileSync(join(BRAND_DIR, 'states/xiaoyuan-failed-256.png'))),
+    true,
+    'failed status mark is byte-identical to states/xiaoyuan-failed-256.png',
+  );
+  assert.equal(record.statusMarks.normal.source, 'sizes/app-icon-256.png');
+  assert.equal(record.statusMarks.failed.source, 'states/xiaoyuan-failed-256.png');
+  assert.equal(record.layout.statusMark, STATUS_MARK_PARTS.join('/'));
+  assert.equal(record.layout.statusMarkFailed, STATUS_MARK_FAILED_PARTS.join('/'));
   assert.equal(existsSync(join(resources, ...STATUS_PAGE_PARTS)), true, 'the setup page must sit beside the tray icon');
   assert.equal(
     readFileSync(join(resources, ...STATUS_PAGE_PARTS)).equals(readFileSync(join(REPO_ROOT, 'services/forge-desktop/resources/status.html'))),
@@ -150,8 +166,49 @@ for (const target of ['mac-arm64', 'mac-x64']) {
       assert.deepEqual(pngSize(bytes), { width: size, height: size });
       assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, `sizes/app-icon-${size}.png`)));
     }
+    for (const [parts, source] of [[STATUS_MARK_PARTS, 'sizes/app-icon-256.png'], [STATUS_MARK_FAILED_PARTS, 'states/xiaoyuan-failed-256.png']]) {
+      const bytes = readFileSync(join(resources, ...parts));
+      assert.deepEqual(pngSize(bytes), { width: 256, height: 256 });
+      assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, source)));
+    }
   });
 }
+
+test('缺少 states/xiaoyuan-failed-256.png 或尺寸错误时拒绝暂存（fail-closed）', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const brandDir = join(root, 'brand-missing-failed');
+  mkdirSync(join(brandDir, 'sizes'), { recursive: true });
+  const baseAssets = [16, 32, 256].map((size) => {
+    const path = `sizes/app-icon-${size}.png`;
+    const bytes = readFileSync(join(BRAND_DIR, path));
+    writeFileSync(join(brandDir, path), bytes);
+    return { path, bytes: bytes.length, sha256: sha256(bytes) };
+  });
+  writeFileSync(join(brandDir, 'manifest.json'), JSON.stringify({ assets: baseAssets }));
+  const lockPath = join(root, 'runtime-lock.json');
+  writeFileSync(lockPath, JSON.stringify(ledger(artifact)));
+  assert.throws(
+    () => stagePayload({ ...stageArgs(root, artifact), target: 'win-x64', brandDir, lockPath }),
+    (error) => error?.code === 'UNREGISTERED_ASSET',
+  );
+
+  const badBrandDir = join(root, 'brand-bad-failed-size');
+  mkdirSync(join(badBrandDir, 'sizes'), { recursive: true });
+  mkdirSync(join(badBrandDir, 'states'), { recursive: true });
+  const badAssets = [...baseAssets];
+  for (const entry of baseAssets) {
+    writeFileSync(join(badBrandDir, entry.path), readFileSync(join(brandDir, entry.path)));
+  }
+  const wrongSizeBytes = readFileSync(join(BRAND_DIR, 'sizes/app-icon-128.png'));
+  writeFileSync(join(badBrandDir, 'states/xiaoyuan-failed-256.png'), wrongSizeBytes);
+  badAssets.push({ path: 'states/xiaoyuan-failed-256.png', bytes: wrongSizeBytes.length, sha256: sha256(wrongSizeBytes) });
+  writeFileSync(join(badBrandDir, 'manifest.json'), JSON.stringify({ assets: badAssets }));
+  assert.throws(
+    () => stagePayload({ ...stageArgs(root, artifact), target: 'win-x64', brandDir: badBrandDir, lockPath }),
+    refused('BRAND_MARK_SIZE_MISMATCH'),
+  );
+});
 
 test('macOS 菜单栏 Retina 切图尺寸错误时，保留上次暂存结果', (t) => {
   const root = temp(t);

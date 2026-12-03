@@ -149,6 +149,8 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
     // 嵌在谁下面的都算：一方包嵌的一方包，它的技能文本仍是一方包的资源。
     'dsh/node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-skill-office/assets/office/SKILL.md',
     'brand/tray.png',
+    'brand/xiaoyuan.png',
+    'brand/xiaoyuan-failed.png',
     'brand/status.html',
     'enterprise-assets/employee-manifest.json',
     'enterprise-assets/INSTALL.md',
@@ -254,6 +256,8 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
       'enterprise-assets/types.d.ts',
       'enterprise-assets/INSTALL.md',
       'brand/tray.png',
+      'brand/xiaoyuan.png',
+      'brand/xiaoyuan-failed.png',
       TRAY_ICON_2X_PARTS.join('/'),
     ]) {
       const inArchive = rel.startsWith('dsh/');
@@ -280,6 +284,8 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
       'dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
       'primary-runtime/dependencies/node/bin/node',
       'brand/tray.png',
+      'brand/xiaoyuan.png',
+      'brand/xiaoyuan-failed.png',
     ]) {
       assert.equal(unpacked(`/app/.staged/resources/${rel}`, file), isUnpacked(rel), `unpack pattern parity for ${rel}`);
     }
@@ -391,6 +397,8 @@ test('解包规则：交给操作系统的才是真实文件——原生库与�
   // 归档之外的资源本来就是真实文件，不在这条规则的话下。
   assert.equal(isUnpacked('primary-runtime/dependencies/node/bin/node'), false);
   assert.equal(isUnpacked('brand/tray.png'), false);
+  assert.equal(isUnpacked('brand/xiaoyuan.png'), false);
+  assert.equal(isUnpacked('brand/xiaoyuan-failed.png'), false);
 });
 
 test('打包配置：内嵌运行时整棵进归档，其余资源原样随包，解包清单是规则的那一份；maximum 压缩、关闭差分包、afterPack 钩子与中英文语言包', (t) => {
@@ -624,15 +632,17 @@ test('体积摘要：逐文件分类，数字取自真实文件；进安装器�
   write('dsh/node_modules/@deepseek-ai/dsh-llm/lib/types/index.d.ts', 70);
   write('dsh/node_modules/node-pty/prebuilds/darwin-arm64/pty.node', 90);
   write('brand/tray.png', 80);
+  write('brand/xiaoyuan.png', 80);
+  write('brand/xiaoyuan-failed.png', 80);
   // 员工包里的 source map 在归档之外：原样随包，记入磁盘上的那一份，不算已裁剪。
   write('enterprise-assets/employee/app.js.map', 100);
   const summary = summarizeResources(resources);
   assert.deepEqual(summary, {
-    files: 8,
-    bytes: 520,
+    files: 10,
+    bytes: 680,
     excluded: { files: 2, bytes: 130 },
     archive: { files: 3, bytes: 120 },
-    onDisk: { files: 3, bytes: 270 },
+    onDisk: { files: 5, bytes: 430 },
   });
   // 归档里的与磁盘上的加起来，就是进包的那些。
   assert.equal(summary.archive.files + summary.onDisk.files, summary.files - summary.excluded.files);

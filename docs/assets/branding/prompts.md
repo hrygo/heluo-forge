@@ -216,3 +216,18 @@ A world-class minimalist tech logo emblem for Heluo Forge Hindsight representing
    * **统一色彩注入**：自动映射河洛苍螭专属电光蓝青渐变矩阵；
    * **套件多尺寸生成**：基于 `rsvg-convert` 生成 16px、32px、64px、128px、256px、512px、1024px 标准切图；
    * **完整性校验**：自动计算全量资产 SHA-256 并更新 `manifest.json` 与全景展示页 `index.html`。
+
+---
+
+## 四、小原状态形象 · 失败
+
+* **适用范围**：`services/forge-desktop` 桌面启动失败页（`states/xiaoyuan-failed.png` / `states/xiaoyuan-failed-256.png`），**不作应用主图标或托盘图标**。
+* **母版来源**：以定稿主图标 `cyber-long/sizes/app-icon-1024.png` 为参考图编辑派生，保持角色造型、3D 质感、蓝底圆角方标构图与透明外角不变。
+* **局部变更约束**：
+  1. 表情改为温和的歉意 / 困惑神态（`> <` 眯眼、小波浪嘴、额角浅蓝水滴）。
+  2. 手持卡片改为品牌蓝白配色的断开插头（断链）图标卡片，可带一枚细小琥珀色提示点。
+  3. 右侧星芒替换为一对柔和灰蓝短横线断开信号（或留白）；禁止大面积红色底块、文字、字母与水印。
+
+```text
+Edit the reference app icon (XiaoYuan 3D glossy clay character inside a rounded-square royal/electric blue tile) to create a 1024x1024 PNG "connection failed / unavailable" state variant. Keep the exact character proportions, dragon-horn headband, white screen face, lighting, and rounded-square tile composition. Make only three changes: (1) change the happy wink face to a gentle apologetic/troubled "> <" squinted expression with a small wavy mouth and one light-blue sweat drop on the forehead; (2) replace the checklist card with a clean brand blue-and-white card showing a disconnected plug icon and one tiny subtle amber dot; (3) replace the yellow four-point star with two muted slate-blue disconnected dashes. No large red blocks, no text, no letters, no watermarks.
+```

@@ -58,6 +58,9 @@ export const PRIMARY_RUNTIME_VARIABLE = 'DSH_PRIMARY_RUNTIME';
 export const TRAY_ICON_PARTS = ['brand', 'tray.png'];
 /** Electron picks up the macOS Retina representation beside the base icon. */
 export const TRAY_ICON_2X_PARTS = [TRAY_ICON_PARTS[0], TRAY_ICON_PARTS[1].replace(/\.png$/u, '@2x.png')];
+/** Status-page XiaoYuan mascot marks (256px PNG), staged beside the tray icon for crisp HiDPI display. */
+export const STATUS_MARK_PARTS = ['brand', 'xiaoyuan.png'];
+export const STATUS_MARK_FAILED_PARTS = ['brand', 'xiaoyuan-failed.png'];
 
 /** Prepended to every child's PATH; carries the staged toolchain when present. */
 export const BIN_DIR = 'bin';

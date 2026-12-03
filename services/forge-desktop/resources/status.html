@@ -57,24 +57,23 @@
   /* Integrated top drag region matching the overlay window controls. */
   .drag-region { position: fixed; inset: 0 0 auto; height: 40px; app-region: drag; -webkit-app-region: drag; }
   main {
-    width: min(100%, 620px); margin: auto; padding: 52px 40px 44px; text-align: center;
+    width: min(100%, 600px); margin: auto; padding: 44px 32px 36px; text-align: center;
   }
   .card {
     background: var(--card); border: 1px solid var(--card-border); border-radius: 20px;
-    padding: 36px 32px 32px; box-shadow: var(--shadow);
+    padding: 32px 28px 28px; box-shadow: var(--shadow);
   }
-  .brand-head { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-  .app-icon {
-    width: 56px; height: 56px;
-    background: url("./tray.png") center / contain no-repeat;
+  .brand-head { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .mascot {
+    width: 88px; height: 88px; display: block; object-fit: contain; border-radius: 20px;
   }
   .mark {
-    font-size: 28px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink);
+    font-size: 15px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted);
   }
-  h1 { margin-top: 26px; font-size: 20px; font-weight: 600; color: var(--ink); }
-  p { margin-top: 10px; color: var(--muted); }
+  h1 { margin-top: 18px; font-size: 20px; font-weight: 600; color: var(--ink); }
+  p { margin-top: 8px; color: var(--muted); }
   .shimmer-track {
-    position: relative; margin: 24px auto 0; max-width: 280px; height: 2px;
+    position: relative; margin: 22px auto 0; max-width: 280px; height: 2px;
     border-radius: 999px; background: var(--card-border); overflow: hidden;
   }
   .shimmer-bar {
@@ -88,7 +87,7 @@
   }
   [hidden] { display: none !important; }
   .progress {
-    margin: 24px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    margin: 22px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
     max-width: 480px; text-align: center;
   }
   .progress-step {
@@ -108,44 +107,78 @@
   .progress-step strong {
     display: block; font-size: 11px; letter-spacing: 0.06em; color: var(--navy); margin-bottom: 2px;
   }
-  .code {
-    display: inline-block; margin-top: 16px; padding: 4px 14px; border: 1px solid var(--pill-border);
-    background: var(--pill-bg); border-radius: 999px; color: var(--navy);
-    font: 12px/1.6 ui-monospace, monospace;
-  }
-  .steps {
-    margin: 22px auto 0; text-align: left; max-width: 480px; color: var(--ink);
-    font-size: 14px; padding: 16px 20px 16px 34px; border-radius: 12px;
-    background: var(--bg); border: 1px solid var(--card-border);
-  }
-  .steps li { margin: 6px 0; }
-  /* Why the setup stopped and what to do about it: the installer's own words, shown as text. */
-  .facts {
-    margin: 16px auto 0; max-width: 480px; text-align: left; font-size: 12.5px; line-height: 1.7;
-    color: var(--muted); padding: 12px 16px; border-radius: 10px; border: 1px solid var(--card-border);
-  }
-  .fact { margin-top: 6px; }
-  .fact:first-child { margin-top: 0; }
-  .fact dt { display: inline; margin-right: 8px; font-weight: 600; color: var(--subtle); }
-  .fact dd { display: inline; word-break: break-word; }
-  .fact dd.path { font: 12px/1.65 ui-monospace, monospace; word-break: break-all; }
   .actions {
     margin: 20px auto 0; max-width: 480px; display: flex; flex-wrap: wrap;
-    justify-content: center; gap: 10px;
+    justify-content: center; align-items: center; gap: 10px;
   }
   .btn {
     appearance: none; border: 1px solid transparent; border-radius: 10px;
     padding: 9px 18px; font: 600 13.5px/1.4 inherit; cursor: pointer;
     transition: background-color 0.16s, border-color 0.16s, opacity 0.16s;
   }
+  .btn:disabled { opacity: 0.65; cursor: wait; }
   .btn-primary {
     background: var(--accent); color: #FFFFFF;
   }
-  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
   .btn-secondary {
     background: var(--btn-secondary-bg); color: var(--ink); border-color: var(--card-border);
   }
-  .btn-secondary:hover { background: var(--btn-secondary-hover); }
+  .btn-secondary:hover:not(:disabled) { background: var(--btn-secondary-hover); }
+  .btn-text {
+    background: transparent; color: var(--muted); border-color: transparent; padding: 9px 12px;
+  }
+  .btn-text:hover:not(:disabled) { color: var(--ink); background: var(--btn-secondary-bg); }
+  .diag-panel {
+    margin: 18px auto 0; max-width: 480px; padding: 14px 16px; border-radius: 12px;
+    background: var(--bg); border: 1px solid var(--card-border); text-align: left; font-size: 13px;
+  }
+  .diag-panel .shimmer-track { margin: 8px 0 4px; max-width: none; }
+  .diag-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .diag-item { display: flex; align-items: baseline; gap: 8px; line-height: 1.55; }
+  .diag-mark { width: 14px; flex: 0 0 14px; text-align: center; font-weight: 700; }
+  .diag-item.is-ok .diag-mark { color: var(--accent); }
+  .diag-item.is-fail .diag-mark { color: var(--ink); }
+  .diag-item.is-skipped .diag-mark { color: var(--subtle); }
+  .diag-label { font-weight: 600; color: var(--ink); flex-shrink: 0; }
+  .diag-detail { color: var(--muted); word-break: break-word; font-family: ui-monospace, monospace; font-size: 12px; }
+  .diag-hint {
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--card-border);
+    font-size: 13px; color: var(--ink); line-height: 1.55;
+  }
+  .more {
+    margin: 18px auto 0; max-width: 480px; text-align: left;
+  }
+  .more summary {
+    list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: var(--muted); user-select: none; padding: 2px 4px; border-radius: 6px;
+  }
+  .more summary::-webkit-details-marker { display: none; }
+  .more summary::before {
+    content: ""; width: 0; height: 0; display: inline-block;
+    border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+    border-left: 5px solid currentColor; transform-origin: center; transition: transform 0.16s ease;
+  }
+  .more[open] summary::before { transform: rotate(90deg); }
+  .more summary:hover { color: var(--ink); }
+  .more-body { margin-top: 10px; }
+  .code {
+    display: inline-block; padding: 4px 12px; border: 1px solid var(--pill-border);
+    background: var(--pill-bg); border-radius: 999px; color: var(--navy);
+    font: 12px/1.6 ui-monospace, monospace;
+  }
+  /* Why the setup stopped and what to do about it: the installer's own words, shown as text. */
+  .facts {
+    margin-top: 10px; text-align: left; font-size: 12.5px; line-height: 1.7;
+    color: var(--muted); padding: 12px 16px; border-radius: 10px; border: 1px solid var(--card-border);
+    background: var(--bg);
+  }
+  .fact { margin-top: 6px; }
+  .fact:first-child { margin-top: 0; }
+  .fact dt { display: inline; margin-right: 8px; font-weight: 600; color: var(--subtle); }
+  .fact dd { display: inline; word-break: break-word; }
+  .fact dd.path { font: 12px/1.65 ui-monospace, monospace; word-break: break-all; }
+  .tray-hint { margin-top: 10px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
   .copy-feedback {
     margin-top: 0; font-size: 12px; color: var(--muted);
   }
@@ -155,7 +188,7 @@
     border: 1px solid var(--card-border); border-radius: 10px;
     background: var(--bg); color: var(--ink); font: 12px/1.6 ui-monospace, monospace;
   }
-  footer { margin-top: 28px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
+  footer { margin-top: 24px; font-size: 12px; color: var(--subtle); letter-spacing: 0.04em; }
 </style>
 </head>
 <body>
@@ -163,7 +196,7 @@
 <main>
   <div class="card">
     <div class="brand-head">
-      <div class="app-icon" aria-hidden="true"></div>
+      <img id="mascot" class="mascot" src="./xiaoyuan.png" alt="">
       <div class="mark">小原办公</div>
     </div>
     <h1 id="title">正在准备小原办公</h1>
@@ -176,43 +209,68 @@
       <div class="progress-step" data-step="2" data-num="02"><strong>02</strong>装配企业能力</div>
       <div class="progress-step" data-step="3" data-num="03"><strong>03</strong>启动小原办公</div>
     </div>
-    <span class="code" id="code" hidden></span>
-    <ol class="steps" id="steps" hidden>
-      <li id="step-network">确认本机已接入企业网络（或可解析内网域名的 VPN），并按下方「处理」排除原因</li>
-      <li id="step-tray">点击下方重试按钮，或在系统托盘中的小原办公图标菜单选择重试</li>
-      <li id="step-support">仍然失败时，可点击「复制诊断信息」并将错误码与日志文件提供给管理员</li>
-    </ol>
-    <dl class="facts" id="facts" hidden>
-      <div class="fact" id="reason-fact" hidden><dt>原因</dt><dd id="reason"></dd></div>
-      <div class="fact" id="remedy-fact" hidden><dt>处理</dt><dd id="remedy"></dd></div>
-      <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
-    </dl>
     <div class="actions" id="actions" hidden>
       <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
-      <button id="copy-diag-btn" class="btn btn-secondary" type="button">复制诊断信息</button>
+      <button id="diagnose-btn" class="btn btn-secondary" type="button" hidden>一键诊断</button>
+      <button id="copy-diag-btn" class="btn btn-text" type="button">复制诊断信息</button>
     </div>
     <p class="copy-feedback" id="copy-feedback" role="status"></p>
     <textarea id="copy-text" class="copy-text" rows="5" aria-label="诊断信息" aria-describedby="copy-feedback" readonly hidden></textarea>
+    <div class="diag-panel" id="diag-panel" hidden>
+      <div id="diag-loading" hidden>
+        <p style="margin-top:0;font-size:12.5px;">正在检测域名解析、端口连通与 IAM 服务响应…</p>
+        <div class="shimmer-track" aria-hidden="true"><div class="shimmer-bar"></div></div>
+      </div>
+      <ul class="diag-list" id="diag-list" hidden></ul>
+      <p class="diag-hint" id="diag-hint" hidden></p>
+    </div>
+    <details id="more" class="more" hidden>
+      <summary>查看详细信息</summary>
+      <div class="more-body">
+        <span class="code" id="code" hidden></span>
+        <dl class="facts" id="facts" hidden>
+          <div class="fact" id="reason-fact" hidden><dt>原因</dt><dd id="reason"></dd></div>
+          <div class="fact" id="remedy-fact" hidden><dt>处理</dt><dd id="remedy"></dd></div>
+          <div class="fact" id="log-fact" hidden><dt>日志</dt><dd id="log" class="path"></dd></div>
+        </dl>
+        <p class="tray-hint" id="tray-hint" hidden></p>
+      </div>
+    </details>
   </div>
-  <footer>河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
+  <footer id="footer">河出龙图，智启新工 · 一个懂你、守界、陪你长期沉淀的企业智能工作台</footer>
 </main>
 <script>
   const query = new URLSearchParams(location.search);
   const state = query.get('state') ?? 'initializing';
   const platform = query.get('platform') ?? '';
+  const mascot = document.getElementById('mascot');
   const title = document.getElementById('title');
   const detail = document.getElementById('detail');
   const shimmer = document.getElementById('shimmer');
   const progress = document.getElementById('progress');
-  const steps = document.getElementById('steps');
-  const stepTray = document.getElementById('step-tray');
-  const stepNetwork = document.getElementById('step-network');
   const codeBox = document.getElementById('code');
   const actions = document.getElementById('actions');
   const retryBtn = document.getElementById('retry-btn');
+  const diagnoseBtn = document.getElementById('diagnose-btn');
   const copyDiagBtn = document.getElementById('copy-diag-btn');
   const copyFeedback = document.getElementById('copy-feedback');
   const copyText = document.getElementById('copy-text');
+  const diagPanel = document.getElementById('diag-panel');
+  const diagLoading = document.getElementById('diag-loading');
+  const diagList = document.getElementById('diag-list');
+  const diagHint = document.getElementById('diag-hint');
+  const more = document.getElementById('more');
+  const trayHint = document.getElementById('tray-hint');
+  const footer = document.getElementById('footer');
+
+  mascot.addEventListener('error', () => {
+    if (mascot.dataset.fallback === 'tray') {
+      mascot.hidden = true;
+      return;
+    }
+    mascot.dataset.fallback = 'tray';
+    mascot.src = './tray.png';
+  });
 
   function applyStep(stepValue) {
     const current = Number(stepValue);
@@ -233,17 +291,18 @@
   if (activeStep) applyStep(activeStep);
 
   function trayLocationHint(p) {
-    if (p === 'darwin') return '点击下方按钮直接重试，或点击屏幕右上角菜单栏中的小原办公图标选择重试';
-    if (p === 'win32') return '点击下方按钮直接重试，或点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原办公图标选择重试';
-    return '点击下方按钮直接重试，或点击系统托盘中的小原办公图标选择重试';
+    if (p === 'darwin') return '也可点击屏幕右上角菜单栏中的小原办公图标选择重试';
+    if (p === 'win32') return '也可点击屏幕右下角系统托盘（若被隐藏请先展开 ^ 箭头）中的小原办公图标选择重试';
+    return '也可点击系统托盘中的小原办公图标选择重试';
   }
 
   // One line of the account: shown only when the shell sent it, and only ever as text.
   function fact(factId, textId, text) {
-    if (!text) return;
+    if (!text) return false;
     document.getElementById(textId).textContent = text;
     document.getElementById(factId).hidden = false;
     document.getElementById('facts').hidden = false;
+    return true;
   }
 
   function triggerShellSignal(targetHash) {
@@ -266,10 +325,11 @@
     title.textContent = '正在启动小原办公';
     detail.textContent = '正在进入安全工作空间，片刻即好。';
   } else if (state === 'failed') {
+    delete mascot.dataset.fallback;
+    mascot.src = './xiaoyuan-failed.png';
     progress.hidden = true;
     shimmer.hidden = true;
-    title.textContent = '小原办公暂未就绪';
-    detail.textContent = '请按下方提示处理。';
+    footer.hidden = true;
 
     const code = query.get('code') ?? '';
     const installer = query.get('installer') ?? '';
@@ -277,14 +337,26 @@
     const remedy = query.get('remedy') ?? '';
     const logPath = query.get('log') ?? '';
     const action = query.get('action') ?? '';
+    const canDiagnose = query.get('diagnose') === '1';
 
+    title.textContent = '小原办公暂未就绪';
+    if (installer === 'IAM_DISCOVERY_FAILED') {
+      detail.textContent = '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。';
+    } else if (action === 'retry-workspace') {
+      detail.textContent = '本机服务没有启动成功，可直接重试。';
+    } else {
+      detail.textContent = '启动时遇到问题，可先重试；仍失败请复制诊断信息给管理员。';
+    }
+
+    let hasDetails = false;
     if (code) {
       codeBox.textContent = '错误码 ' + code + (installer ? '（安装器 ' + installer + '）' : '');
       codeBox.hidden = false;
+      hasDetails = true;
     }
-    fact('reason-fact', 'reason', reason);
-    fact('remedy-fact', 'remedy', remedy);
-    fact('log-fact', 'log', logPath);
+    if (fact('reason-fact', 'reason', reason)) hasDetails = true;
+    if (fact('remedy-fact', 'remedy', remedy)) hasDetails = true;
+    if (fact('log-fact', 'log', logPath)) hasDetails = true;
 
     const actionLabels = new Map([
       ['retry-setup', '重试企业配置'],
@@ -300,10 +372,81 @@
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
     }
     const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
-    stepTray.hidden = !canRetryHere;
-    if (canRetryHere) stepTray.textContent = trayLocationHint(platform);
-    stepNetwork.hidden = action !== 'retry-setup' && action !== 'retry-update';
-    steps.hidden = false;
+    if (canRetryHere) {
+      trayHint.textContent = trayLocationHint(platform);
+      trayHint.hidden = false;
+      hasDetails = true;
+    }
+    more.hidden = !hasDetails;
+
+    let lastDiagnosis = null;
+    let diagTimer = null;
+    const statusSymbol = (status) => (status === 'ok' ? '✓' : status === 'fail' ? '✕' : '–');
+
+    function renderDiagnosis(result) {
+      if (diagTimer !== null) {
+        clearTimeout(diagTimer);
+        diagTimer = null;
+      }
+      lastDiagnosis = result && typeof result === 'object' ? result : null;
+      diagLoading.hidden = true;
+      diagList.replaceChildren();
+      const checks = Array.isArray(result?.checks) ? result.checks : [];
+      for (const item of checks) {
+        const li = document.createElement('li');
+        const status = item?.status === 'ok' || item?.status === 'fail' ? item.status : 'skipped';
+        li.className = 'diag-item is-' + status;
+
+        const markEl = document.createElement('span');
+        markEl.className = 'diag-mark';
+        markEl.textContent = statusSymbol(status);
+
+        const labelEl = document.createElement('span');
+        labelEl.className = 'diag-label';
+        labelEl.textContent = String(item?.label ?? '');
+
+        li.append(markEl, labelEl);
+        const detailText = typeof item?.detail === 'string' ? item.detail.trim() : '';
+        if (detailText !== '') {
+          const detailEl = document.createElement('span');
+          detailEl.className = 'diag-detail';
+          detailEl.textContent = detailText;
+          li.append(detailEl);
+        }
+        diagList.append(li);
+      }
+      diagList.hidden = checks.length === 0;
+      const hintText = typeof result?.hint === 'string' ? result.hint.trim() : '';
+      diagHint.textContent = hintText;
+      diagHint.hidden = hintText === '';
+      diagPanel.hidden = false;
+      diagnoseBtn.disabled = false;
+      diagnoseBtn.textContent = '重新诊断';
+    }
+    window.__heluoSetDiagnosis = renderDiagnosis;
+
+    if (canDiagnose) {
+      diagnoseBtn.hidden = false;
+      diagnoseBtn.addEventListener('click', () => {
+        if (diagnoseBtn.disabled) return;
+        diagnoseBtn.disabled = true;
+        diagnoseBtn.textContent = '诊断中…';
+        diagList.hidden = true;
+        diagHint.hidden = true;
+        diagLoading.hidden = false;
+        diagPanel.hidden = false;
+        if (diagTimer !== null) clearTimeout(diagTimer);
+        diagTimer = setTimeout(() => {
+          diagTimer = null;
+          diagLoading.hidden = true;
+          diagHint.textContent = '诊断未返回，请稍后再试';
+          diagHint.hidden = false;
+          diagnoseBtn.disabled = false;
+          diagnoseBtn.textContent = lastDiagnosis ? '重新诊断' : '一键诊断';
+        }, 15000);
+        triggerShellSignal('#heluo-diagnose');
+      });
+    }
 
     let resetTimer = null;
     copyDiagBtn.addEventListener('click', async () => {
@@ -313,6 +456,16 @@
       if (remedy) lines.push('处理：' + remedy);
       if (logPath) lines.push('日志：' + logPath);
       if (platform) lines.push('平台：' + platform);
+      if (lastDiagnosis && Array.isArray(lastDiagnosis.checks)) {
+        for (const item of lastDiagnosis.checks) {
+          const mark = statusSymbol(item?.status);
+          const d = typeof item?.detail === 'string' && item.detail.trim() !== '' ? ' ' + item.detail.trim() : '';
+          lines.push('诊断：' + String(item?.label ?? '') + ' ' + mark + d);
+        }
+        if (typeof lastDiagnosis.hint === 'string' && lastDiagnosis.hint.trim() !== '') {
+          lines.push('建议：' + lastDiagnosis.hint.trim());
+        }
+      }
       const payload = lines.join('\n') || '小原办公诊断信息';
       try {
         if (!window.navigator || !window.navigator.clipboard || typeof window.navigator.clipboard.writeText !== 'function') {

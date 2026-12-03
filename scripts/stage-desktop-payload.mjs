@@ -8,6 +8,9 @@
  *   <output>/resources/dsh/node_modules/@deepseek-ai/dsh/...   locked artifact, unpacked verbatim
  *   <output>/resources/brand/tray.png                           manifest-verified tray icon
  *   Same directory, with the @2x suffix                         macOS Retina tray icon
+ *   <output>/resources/brand/xiaoyuan.png                       256px normal status-page mascot
+ *   <output>/resources/brand/xiaoyuan-failed.png                256px failed status-page mascot
+ *   <output>/resources/brand/status.html                        local status/setup page
  *   <output>/resources/enterprise-assets/                       optional employee package
  *
  * The pnpm every package operation runs is the one of the primary runtime:
@@ -42,7 +45,7 @@ import { fileURLToPath } from 'node:url';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
-import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
+import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
 const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -720,15 +723,22 @@ export function unpackPnpm(bytes, destination) {
   return entries.length;
 }
 
-function stageTrayIcon(brand, byPath, size, destination) {
-  const source = `sizes/app-icon-${size}.png`;
+function stageSizedPng(brand, byPath, source, size, destination, errorCode) {
   const { bytes, entry } = verifyAsset(brand, byPath, source);
   const { width, height } = pngSize(bytes, source);
   if (width !== size || height !== size) {
-    fail('BRAND_TRAY_SIZE_MISMATCH', `${source}: expected ${size}x${size}, got ${width}x${height}`);
+    fail(errorCode, `${source}: expected ${size}x${size}, got ${width}x${height}`);
   }
   writeFileSync(destination, bytes);
   return { source, bytes: entry.bytes, sha256: entry.sha256 };
+}
+
+function stageTrayIcon(brand, byPath, size, destination) {
+  return stageSizedPng(brand, byPath, `sizes/app-icon-${size}.png`, size, destination, 'BRAND_TRAY_SIZE_MISMATCH');
+}
+
+function stageStatusMark(brand, byPath, source, destination) {
+  return stageSizedPng(brand, byPath, source, 256, destination, 'BRAND_MARK_SIZE_MISMATCH');
 }
 
 export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets, lockPath, repoRoot, installer, deduper, maxDshBytes, maxDshFiles }) {
@@ -773,6 +783,8 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
       // Electron finds the adjacent @2x representation and keeps the tray image at 16 pt.
       tray.retina = stageTrayIcon(brand, byPath, 32, join(resources, ...TRAY_ICON_2X_PARTS));
     }
+    const statusMark = stageStatusMark(brand, byPath, 'sizes/app-icon-256.png', join(resources, ...STATUS_MARK_PARTS));
+    const statusMarkFailed = stageStatusMark(brand, byPath, 'states/xiaoyuan-failed-256.png', join(resources, ...STATUS_MARK_FAILED_PARTS));
 
     // The shell's own setup page travels beside the tray icon: local, link-free,
     // carrying no enterprise values — the state arrives via the query string.
@@ -780,6 +792,11 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     if (!existsSync(statusSource)) fail('STATUS_PAGE_MISSING', `shell setup page not found: ${statusSource}`);
     mkdirSync(join(resources, ...STATUS_PAGE_PARTS.slice(0, -1)), { recursive: true });
     writeFileSync(join(resources, ...STATUS_PAGE_PARTS), readFileSync(statusSource));
+    for (const parts of [TRAY_ICON_PARTS, STATUS_MARK_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_PAGE_PARTS]) {
+      if (!existsSync(join(resources, ...parts))) {
+        fail('STAGE_LAYOUT_INVALID', `staged resource missing: ${parts.join('/')}`);
+      }
+    }
 
     let assets = null;
     if (employeeAssets !== undefined) {
@@ -817,11 +834,20 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         topPackages: closure.topPackages,
       },
       tray,
+      statusMarks: {
+        normal: statusMark,
+        failed: statusMarkFailed,
+      },
       statusPage: { source: STATUS_PAGE_PARTS.join('/'), bytes: readFileSync(join(resources, ...STATUS_PAGE_PARTS)).length },
       // Where the source of the Office engine is published: written when the staging left the engine's sources out.
       thirdPartySources: sourceNotice === null ? null : THIRD_PARTY_SOURCES_PARTS.join('/'),
       assets,
-      layout: { dshEntry: DSH_ENTRY_PARTS.join('/'), trayIcon: TRAY_ICON_PARTS.join('/') },
+      layout: {
+        dshEntry: DSH_ENTRY_PARTS.join('/'),
+        trayIcon: TRAY_ICON_PARTS.join('/'),
+        statusMark: STATUS_MARK_PARTS.join('/'),
+        statusMarkFailed: STATUS_MARK_FAILED_PARTS.join('/'),
+      },
     };
     writeFileSync(join(stagingDir, 'staging-manifest.json'), `${JSON.stringify(record, null, 2)}\n`);
 

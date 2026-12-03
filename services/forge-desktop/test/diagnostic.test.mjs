@@ -16,6 +16,7 @@ import {
   REMEDY_LIMIT,
   appendDiagnostic,
   clipped,
+  diagnosisRecord,
   diagnosticLogPath,
   failureRecord,
   firstRunDone,
@@ -285,9 +286,10 @@ function logPathUnderFile(root) {
 export function statusPageProblems(source) {
   const problems = [];
   // Everything the shell sends is read, and only ever as text.
-  for (const name of ['installer', 'reason', 'remedy', 'log']) {
+  for (const name of ['installer', 'reason', 'remedy', 'log', 'diagnose']) {
     if (!source.includes(`query.get('${name}')`)) problems.push(`the status page must read "${name}"`);
   }
+  if (/<details id="more"(?=[\s>])[^>]*\bopen\b/u.test(source)) problems.push('details #more must stay collapsed by default');
   if (/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(/u.test(source)) problems.push('the status page must show text only, never markup or code');
   // Nothing from outside, and no capability: the page is the shell's own file.
   if (/<a\b|https?:\/\/|<script[^>]*\bsrc=|preload|require\(/u.test(source)) problems.push('the status page must stay local and without shell capability');
@@ -302,6 +304,8 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     [page.replace("query.get('remedy')", "query.get('fix')"), /must read "remedy"/],
     [page.replace("query.get('log')", "query.get('file')"), /must read "log"/],
     [page.replace("query.get('installer')", "query.get('code')"), /must read "installer"/],
+    [page.replace("query.get('diagnose')", "query.get('probe')"), /must read "diagnose"/],
+    [page.replace('<details id="more"', '<details id="more" open'), /collapsed by default/],
     [page.replace("document.getElementById(textId).textContent = text;", "document.getElementById(textId).innerHTML = text;"), /must show text only/],
     [page.replace('</footer>', '<a href="https://corp.example/help">帮助</a></footer>'), /must stay local/],
     [page.replace('<script>', '<script src="./status.js">'), /must stay local/],
@@ -311,4 +315,30 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     assert.ok(problems.length > 0, 'a mutated page must produce at least one problem');
     assert.match(problems.join('\n'), pattern);
   }
+});
+
+test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长 detail 折叠为单行有界文本', () => {
+  const entry = diagnosisRecord({
+    at: new Date('2026-12-03T02:10:00.000Z'),
+    result: {
+      target: 'https://iam.corp.example/oidc/.well-known/openid-configuration',
+      verdict: 'tcp',
+      checks: [
+        { id: 'dns', label: '域名解析', status: 'ok', detail: '解析到 1 个地址' },
+        { id: 'tcp', label: '端口连通', status: 'fail', detail: 'ECONNREFUSED\nsecond line' },
+        { id: 'http', label: 'IAM 服务响应', status: 'skipped', detail: '' },
+      ],
+      hint: 'IAM 端口拒绝连接，服务可能未运行，请联系管理员。',
+    },
+  });
+  assert.equal(entry, [
+    '=== 2026-12-03T02:10:00.000Z IAM 连通性诊断 ===',
+    '目标：https://iam.corp.example/oidc/.well-known/openid-configuration',
+    '结论：tcp',
+    '检查项：',
+    '  ✓ 域名解析：解析到 1 个地址',
+    '  ✕ 端口连通：ECONNREFUSED second line',
+    '  – IAM 服务响应',
+    '建议：IAM 端口拒绝连接，服务可能未运行，请联系管理员。',
+  ].join('\n'));
 });

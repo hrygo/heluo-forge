@@ -14,9 +14,10 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
-import { CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
+import { CAPABILITIES, CLIENT_SECRET_BINDING_FILE, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
 import { EMBEDDED_ENTRY } from '../services/forge-desktop/src/embedded-cli.mjs';
 import {
+  CLIENT_SECRET_BINDING_PATH,
   CLIENT_SECRET_PATH,
   EMPLOYEE_PACKAGE_SCHEMA as SHELL_SCHEMA,
   firstRunNeeded,
@@ -61,6 +62,7 @@ function shellProfile() {
 test('the shell and the build name the package and its installer the same way', () => {
   assert.equal(SHELL_SCHEMA, BUILT_SCHEMA);
   assert.equal(INSTALLER_PATH, 'installer/init-enterprise-plugin.mjs');
+  assert.equal(CLIENT_SECRET_BINDING_PATH, `enterprise-plugin/${CLIENT_SECRET_BINDING_FILE}`);
   // The shell loads `runInit` from the script inside the package at run time.
   assert.equal(typeof runInit, 'function');
 });

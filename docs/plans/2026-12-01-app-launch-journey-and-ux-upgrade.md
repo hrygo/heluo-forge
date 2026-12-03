@@ -169,8 +169,9 @@ flowchart LR
    - **底部操作行（默认 `hidden`，`state === 'failed'` 时按需显示）**：
      - 壳根据当前状态向本地状态页主框架提供一个操作。企业配置失败显示「重试企业配置」，工作台已停机显示「重新检查并启动」，更新下载失败显示「重试下载更新」，更新可安装时显示「安装更新并重启」。没有可用操作时隐藏主按钮。
      - **全部 4 处更新器 `showStatus` 传参收口**（`shell.mjs`）：① `checkBeforeWorkspace` 进行中下载态（L234）省略 `action`；② 更新下载失败态（L252）传 `action: 'retry-update'`；③ `UPDATE_APPLY_FAILED`（L264 与 L291，此时 `context.updateReady === true`）传 `action: 'apply-update'`；④ `retryUpdateCheckAndDownload()`（L273）增加重入互斥锁，在 `'error'` 分支显式刷新失败页，若远端已撤销强制更新（`idle` 或 `force === false`），工作台使用本次检查结果继续启动。首装期间请求退出时立即显示「配置正在收尾」，桌面程序保留现有单实例锁直到安装结束。再次启动唤回原窗口，安装成功先写完成标记再退出，失败则留待下次恢复。
-     - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径），成功 2 秒内临时变为「已复制 ✓」，剪贴板写入被拒时，页面选中同一份诊断摘要并提示按 ⌘C 或 Ctrl+C 复制。
-   - **修复托盘方向文案**：根据 `query.get('platform')` 动态渲染 `.steps` 第一条/第二条文案：
+     - 次按钮 `<button id="copy-diag-btn" type="button">`：「复制诊断信息」，在 `try/catch` 中调用 `window.navigator?.clipboard?.writeText(...)` 复制纯文本诊断块（错误码 + 原因 + 处理建议 + 日志路径，以及当次页内「一键诊断」结果与建议），成功 2 秒内临时变为「已复制 ✓」，剪贴板写入被拒时，页面选中同一份诊断摘要并提示按 ⌘C 或 Ctrl+C 复制。
+     - **失败态信息分层与专用形象（已落地）**：失败页改用 256px 专用小原失败变体（`brand/xiaoyuan-failed.png`，常态为 `brand/xiaoyuan.png`），默认首屏仅保留形象、标题、一句话原因摘要与操作行（主重试、「一键诊断」次按钮、文字型「复制诊断信息」）；错误码、安装器原因/处理/日志与平台托盘提示默认收起于 `<details id="more">`（点击展开）。点击「一键诊断」通过 `#heluo-diagnose` 触发主进程 `iam-probe.mjs` 依次检测域名解析、端口连通与 IAM 服务响应，结果通过 `window.__heluoSetDiagnosis` 渲染并记入 `first-run.log`。
+   - **托盘方向文案**：根据 `query.get('platform')` 动态渲染详细信息内的托盘指引文案：
      - `darwin`：「屏幕右上角菜单栏中的小原办公图标」
      - `win32`：「屏幕右下角系统托盘（若被隐藏请先展开 `^` 箭头）中的小原办公图标」
      - 其他桌面壳构建目标：「系统托盘中的小原办公图标」
@@ -257,7 +258,7 @@ flowchart LR
 |---|---|---|---|---|
 | UAT-1 | 首次冷启动首帧感知与零白闪 | Windows 10/11 x64、macOS（`darwin-arm64`） | 双击图标 `< 600ms` 出现 `status.html` 品牌态，浅/深外观切换全程零白闪、无窗口尺寸跳变 | 待实机执行 |
 | UAT-2 | 日常热启动轻量化 | Windows x64、macOS（`darwin-arm64`） | 日常启动展示无 3 步进度条的轻量 `state=starting` 页并平滑切入工作台 | 待实机执行 |
-| UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；托盘指引方向符合平台（Windows 右下角 / macOS 右上角）；复制诊断信息有效；恢复联网后点「重试企业配置」，确认推进到 `step=3` 并进入工作台 | 待实机执行 |
+| UAT-3 | 断网首次启动与页内原地自愈 | Windows / macOS | 断网停在 `FIRST_RUN_FAILED`；展示小原失败形象与折叠详情（默认收起）；展开后托盘指引符合平台（Windows 右下角 / macOS 右上角）；「一键诊断」准确指出 DNS/TCP/HTTP 阻塞环节；复制诊断信息有效；恢复联网后点「重试企业配置」，确认推进到 `step=3` 并进入工作台 | 代码与离线/渲染核验已落地；真实 IAM 不可达与实机 Electron 待取证 |
 | UAT-4 | 应用内欢迎向导、企业模型首选项与首次对话 | 任一已连内网的目标终端 | 确认核对欢迎语「你好，我是小原，你的 AI 助手。」及三步向导。完成登录与凭据配置，在第 3 步切换并保存企业模型首选项。在 DSH 宿主选择可用模型，从向导复制或在新会话选择首日示例，确认后发送并收到首句回复 | 待企业环境执行 |
 | UAT-5 | 10 人种子用户 TTFV 内测 | 企业内网真实用户 | 从首次打开向导到收到第一句 AI 回复的总耗时 **`≤ 3 分钟`**，无一人迷路至手动设置页 | 待实机执行 |
 
