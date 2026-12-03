@@ -501,7 +501,16 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
   let themeAttributes = [];
   let darkTheme = false;
   let computedStyleCalls = 0;
-  const drawCalls = { clear: 0, fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set() };
+  const drawCalls = { clear: 0, fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set(), texts: new Set(), codeTexts: new Set(), bounds: null };
+
+  function recordPoint(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    drawCalls.bounds ??= { minX: x, maxX: x, minY: y, maxY: y };
+    if (x < drawCalls.bounds.minX) drawCalls.bounds.minX = x;
+    if (x > drawCalls.bounds.maxX) drawCalls.bounds.maxX = x;
+    if (y < drawCalls.bounds.minY) drawCalls.bounds.minY = y;
+    if (y > drawCalls.bounds.maxY) drawCalls.bounds.maxY = y;
+  }
 
   function makeCtx(isMain) {
     const compositeStack = [];
@@ -516,7 +525,10 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       textBaseline: 'alphabetic',
       setTransform() {},
       clearRect() {
-        if (isMain) drawCalls.clear += 1;
+        if (isMain) {
+          drawCalls.clear += 1;
+          drawCalls.bounds = null;
+        }
       },
       save() { compositeStack.push(this.globalCompositeOperation); },
       restore() { this.globalCompositeOperation = compositeStack.pop(); },
@@ -525,9 +537,9 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       scale() {},
       beginPath() {},
       closePath() {},
-      moveTo() {},
-      lineTo() {},
-      quadraticCurveTo() {},
+      moveTo(x, y) { if (isMain) recordPoint(x, y); },
+      lineTo(x, y) { if (isMain) recordPoint(x, y); },
+      quadraticCurveTo(_cx, _cy, x, y) { if (isMain) recordPoint(x, y); },
       arc() {},
       ellipse(x, y, rx, ry) { drawCalls.orbit = { x, y, rx, ry }; },
       setLineDash() {},
@@ -537,8 +549,12 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       },
       stroke() { drawCalls.stroke += 1; },
       fillRect() { drawCalls.fillRect += 1; },
-      fillText() {
-        if (!isMain) drawCalls.codeColors.add(this.fillStyle);
+      fillText(text) {
+        if (isMain) drawCalls.texts.add(String(text));
+        else {
+          drawCalls.codeColors.add(this.fillStyle);
+          drawCalls.codeTexts.add(String(text));
+        }
       },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
       drawImage() {
@@ -571,10 +587,15 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     };
   }
 
+  const offscreenCanvases = [];
   const fakeDoc = Object.assign(new EventTarget(), {
     hidden,
     documentElement: {},
-    createElement: () => makeCanvas(fakeDoc),
+    createElement: () => {
+      const offscreen = makeCanvas(fakeDoc);
+      offscreenCanvases.push(offscreen);
+      return offscreen;
+    },
   });
 
   let loaded = null;
@@ -593,8 +614,25 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     },
     getComputedStyle: () => {
       computedStyleCalls += 1;
+      const vars = darkTheme
+        ? {
+          '--heluo-cangchi-ink': '#818cf8',
+          '--heluo-cangchi-violet': '#c084fc',
+          '--heluo-cangchi-cyan': '#22d3ee',
+          '--heluo-cangchi-pulse': '#e0f2fe',
+          '--heluo-shenlong-body': '#dc2626',
+          '--heluo-shenlong-gold': '#f59e0b',
+        }
+        : {
+          '--heluo-cangchi-ink': '#4f46e5',
+          '--heluo-cangchi-violet': '#9333ea',
+          '--heluo-cangchi-cyan': '#06b6d4',
+          '--heluo-cangchi-pulse': '#22d3ee',
+          '--heluo-shenlong-body': '#b91c1c',
+          '--heluo-shenlong-gold': '#d97706',
+        };
       return {
-        getPropertyValue: (name) => name === '--heluo-cangchi-ink' ? (darkTheme ? '#38bdf8' : '#1d4ed8') : '',
+        getPropertyValue: (name) => vars[name] ?? '',
         fontFamily: 'monospace',
       };
     },
@@ -645,6 +683,7 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
   return {
     plugin,
     drawCalls,
+    offscreenCanvases,
     replayBeforeAttach,
     replayButton,
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
@@ -723,13 +762,21 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
   }
   assert.equal(frame.styleReads(), styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
 
-  // 播放结束后点击重放：切换为 AI 代码矩阵模式，惰性构建且仅测量 11 条短语一次
+  assert.equal(drawCalls.orbit, undefined, '游动轨迹椭圆不应显示');
+  assert.equal(drawCalls.pixelInk, '#b91c1c', '实体中国神龙应采用典型朱砂赤红色板');
+
+  // 播放结束后点击重放：切换为 AI-Native 量化与 AI 符号矩阵模式，惰性构建且仅测量 32 条短语一次
   frame.step(6000);
   const drawImageBefore = drawCalls.drawImage;
   frame.replay();
   assert.equal(frame.mode(), 'code');
+  frame.step(200);
   assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
-  assert.equal(drawCalls.measureText, 11, 'code 纹理惰性构建应缓存 11 条短语宽度而非逐次测量');
+  assert.equal(drawCalls.measureText, 32, 'code 纹理惰性构建应缓存 32 条量化与 AI 符号短语宽度而非逐次测量');
+  assert.equal(drawCalls.orbit, undefined, 'code 模式也不应显示游动轨迹');
+  assert.ok(['¥', '$', '€', '₿', 'AI', 'LLM'].some((sym) => drawCalls.codeTexts.has(sym)), '数字化龙纹理应包含量化与 AI 符号');
+  assert.ok([...drawCalls.texts].some((t) => /[¥$€₿‰∑∇αβΔλ∞⊗]|AI/u.test(t)), '数字化神龙尾流应呈现量化与 AI 符号');
+  assert.ok(drawCalls.codeColors.has('#9333ea') && drawCalls.codeColors.has('#4f46e5'), '数字化神龙应采用 AI-Native 极光紫与电靛色板');
 
   // 减少动态效果模式下不再触发绘制
   frame.reduceMotion();
@@ -787,39 +834,42 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
   }
 });
 
-test('窄而高的画布为两种游动模式保留轨道边距', (t) => {
+test('窄而高的画布为两种游动模式保留边距且不绘制游动轨迹', (t) => {
   const frame = mountCangchiFrame({ width: 320, height: 600 });
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
     assert.equal(frame.mode(), mode);
     frame.step(2000);
-    const { x, y, rx, ry } = frame.drawCalls.orbit;
-    assert.ok(x - rx >= 20 && x + rx <= 300, `${mode} 模式的轨道水平边距应至少为 20px`);
-    assert.ok(y - ry >= 20 && y + ry <= 580, `${mode} 模式的轨道垂直边距应至少为 20px`);
+    assert.equal(frame.drawCalls.orbit, undefined, `${mode} 模式不应绘制游动轨迹椭圆`);
+    const { minX, maxX, minY, maxY } = frame.drawCalls.bounds;
+    assert.ok(minX >= 10 && maxX <= 310, `${mode} 模式的龙身水平绘制应保留安全边距`);
+    assert.ok(minY >= 20 && maxY <= 580, `${mode} 模式的龙身垂直绘制应保留安全边距`);
     if (mode === 'pixels') frame.replay();
   }
 });
 
-test('宿主切换深色主题标记后更新点阵色板和离屏代码纹理', (t) => {
+test('宿主切换深色主题标记后更新中国神龙与 AI-Native 数字化双色板和离屏纹理', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  assert.equal(frame.drawCalls.pixelInk, '#1d4ed8');
+  assert.equal(frame.drawCalls.pixelInk, '#b91c1c');
 
   frame.setDarkTheme(true);
   frame.step(500);
-  assert.equal(frame.drawCalls.pixelInk, '#38bdf8');
+  assert.equal(frame.drawCalls.pixelInk, '#dc2626');
 
   frame.replay();
   assert.equal(frame.mode(), 'code');
-  assert.ok(frame.drawCalls.codeColors.has('#38bdf8'));
+  assert.ok(frame.drawCalls.codeColors.has('#818cf8'));
+  assert.ok(frame.drawCalls.codeColors.has('#c084fc'));
   const measures = frame.drawCalls.measureText;
   frame.drawCalls.codeColors.clear();
 
   frame.setDarkTheme(false);
   frame.step(500);
-  assert.ok(frame.drawCalls.codeColors.has('#1d4ed8'));
-  assert.ok(!frame.drawCalls.codeColors.has('#38bdf8'));
-  assert.equal(frame.drawCalls.measureText, measures + 11, '主题切换时只重新构建一次代码纹理');
+  assert.ok(frame.drawCalls.codeColors.has('#4f46e5'));
+  assert.ok(frame.drawCalls.codeColors.has('#9333ea'));
+  assert.ok(!frame.drawCalls.codeColors.has('#818cf8'));
+  assert.equal(frame.drawCalls.measureText, measures + 32, '主题切换时只重新构建一次代码纹理');
 });
 
 test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
@@ -843,6 +893,30 @@ test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置�
   assert.equal(frame.mode(), 'pixels');
   frame.step(40);
   assert.notDeepEqual(frame.drawCalls.head, headBeforeCollapse, '尺寸恢复后继续播放');
+});
+
+test('切屏隐藏页签时无缝暂停并原位续播，卸载时释放离屏显存', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  frame.step(1400);
+  const headBeforeHide = frame.drawCalls.head;
+  const clearsBeforeHide = frame.drawCalls.clear;
+
+  frame.show(false);
+  frame.step(4000);
+  assert.equal(frame.drawCalls.clear, clearsBeforeHide, '页签隐藏期间应停止绘制');
+
+  frame.show(true);
+  assert.deepEqual(frame.drawCalls.head, headBeforeHide, '回到前台时应从暂停时的精确位置续播而不跳帧');
+  frame.step(40);
+  assert.notDeepEqual(frame.drawCalls.head, headBeforeHide, '续播后继续平滑游进');
+
+  // 切换至 code 模式构建离屏画布，再卸载验证显存释放
+  frame.replay();
+  assert.equal(frame.mode(), 'code');
+  assert.ok(frame.offscreenCanvases.length >= 2 && frame.offscreenCanvases.every((c) => c.width > 0 && c.height > 0));
+  frame.dispose();
+  assert.ok(frame.offscreenCanvases.every((c) => c.width === 0 && c.height === 0), '卸载后应清空离屏画布尺寸以释放显存');
 });
 
 test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
