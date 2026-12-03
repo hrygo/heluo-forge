@@ -977,6 +977,15 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       && call.lease.signal.reason === accessDeadlineReached
       && version === clockExpiryVersion && capturedVersion === version - 1
       && (denial?.code === 'IAM_LOGIN_REQUIRED' || denial?.code === 'IAM_MODEL_CONTEXT_CHANGED');
+    // Both recovery paths report the attempt they are leaving and then pause
+    // before asking for the next one; only their admissibility evidence differs.
+    const redispatchPause = async (attempt, cause, mapped) => {
+      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
+      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
+      try { await delay(delayMs, undefined, { signal }); }
+      // A cancellation during the pause belongs to the call, not to the retry.
+      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
+    };
     const retryTransport = async (attempt, cause, mapped) => {
       if (emitted || retried || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE' || !modelPreconnectFault(attempt)) return false;
       const denial = refusal(request, attempt.version);
@@ -984,10 +993,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       retried = true;
       retryVersion = attempt.version;
       retryBinding = attempt.expectedBinding;
-      reportFailure(request, cause, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
-      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
-      try { await delay(delayMs, undefined, { signal }); }
-      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
+      await redispatchPause(attempt, cause, mapped);
       // The next iteration rechecks cancellation, authorization and the route
       // before asking the SDK for fresh credentials.
       return true;
@@ -996,18 +1002,18 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     // left nothing to reconcile: the Host shows no partial answer, so one more
     // dispatch is the only safe way to turn a gateway-side cut into an answer.
     // Output already delivered is never replayed — that would duplicate it.
+    // Re-dispatch stays opt-in (`retryAcceptedStream`): acceptance, billing and
+    // idempotency on the gateway side are unproven, and zero output does not
+    // prove the first inference was never executed or charged.
     const retryInterrupted = async (attempt, failure, mapped) => {
-      if (retried || output || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return false;
+      if (config.retryAcceptedStream !== true || retried || output || signal.aborted || mapped !== 'ENTERPRISE_GATEWAY_UNAVAILABLE') return false;
       const status = attempt?.status;
       if (!Number.isInteger(status) || status < 200 || status >= 300) return false;
       if (failure?.code !== 'TIMEOUT' && failure?.code !== 'TRANSPORT') return false;
       const denial = refusal(request, attempt.version);
       if (denial && !retryAfterClockExpiry(denial, attempt.version)) return false;
       retried = true;
-      reportFailure(request, failure, mapped, 'unknown', modelTransportDiagnostic(attempt, output, true));
-      const delayMs = PRECONNECT_RETRY_DELAY_MS + Math.floor(Math.random() * (PRECONNECT_RETRY_JITTER_MS + 1));
-      try { await delay(delayMs, undefined, { signal }); }
-      catch (cause) { if (cause?.name !== 'AbortError') throw cause; }
+      await redispatchPause(attempt, failure, mapped);
       return true;
     };
     // Evidence of a delivered answer changes what the failure means, not how it

@@ -333,6 +333,7 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `httpTimeoutMs` | number | 10000 | 否 | HTTP 请求默认超时上限（毫秒）；刷新与撤销请求设 5000ms 硬上限 |
 | `logoutMode` | string | `local` | 否 | `local` 完成本地退出与已配置的撤销。`rp` 还可生成全局登出地址 |
 | `requireExclusive` | boolean | `true` | 否 | 排他性强断言开关；检测到官方服务残留时阻断就绪 |
+| `retryAcceptedStream` | boolean | `false` | 否 | 零输出的 2xx 中断是否允许重派一次。默认关闭：网关可能已受理并计费，只有核实受理、计费与幂等语义后由部署方开启 |
 | `iamTokenHeader` | string | `X-IAM-Token` | 否 | 网关身份头名，须为 RFC 7230 token；改名前确认网关接受新头 |
 | `consumerTypeHeader` | string | `X-Consumer-Type` | 否 | 消费方类型头名，同样须为 token |
 | `consumerType` | string | `personal` | 否 | 消费方类型值；个人版固定 `personal`，AIGS 迁移时整体改为目标值 |
@@ -1005,13 +1006,13 @@ flowchart TD
 4. 无证据的失败不得归类为 `ENTERPRISE_GATEWAY_UNAVAILABLE`；
 5. 响应体只参与归类，不进入用户可见文案、日志或诊断快照；
 6. `ERROR_STATUS` 中每个 `IAM_*`／`CRED_*` 码在 `USER_CODE_BY_INTERNAL` 都有映射，且映射值必须同时具备文案与 HTTP 状态；
-7. 已交付过内容的失败一律报告为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 并禁止重派，零输出的 2xx 中断最多重派一次；`model-transport.test.mjs` 对两条路径各有一条行为用例。
+7. 已交付过内容的失败一律报告为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 并禁止重派；零输出的 2xx 中断在显式开启 `retryAcceptedStream` 后最多重派一次（默认关闭）；`model-transport.test.mjs` 对两条路径各有一条行为用例。
 
 #### 8.1.5 重试边界
 
 目录同步的后台退避只覆盖 `ENTERPRISE_GATEWAY_UNAVAILABLE` 与 `ENTERPRISE_GATEWAY_RATE_LIMIT`；`QUOTA_EXHAUSTED` 与 `CALL_FAILED` 不参与自动重试，避免在额度耗尽或原因未知时反复撞击网关。
 
-目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒则不排程、直接把失败留在界面上；未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，因此这条重试独立于推理侧。推理侧的重试判据是“已受理且尚未产生内容”：网关返回 2xx、但没有交付任何内容事件即中断的 `TIMEOUT`／`TRANSPORT` 可重派一次；一旦有内容交付，中断只报告失败、不重放，`Retry-After` 只进入失败诊断。
+目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒则不排程、直接把失败留在界面上；未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，因此这条重试独立于推理侧。推理侧的重试判据是“已受理且尚未产生内容”：网关返回 2xx、但没有交付任何内容事件即中断的 `TIMEOUT`／`TRANSPORT` 仅在显式开启 `retryAcceptedStream` 后重派一次；该开关默认关闭，因为网关可能已经受理、计费并启动首笔推理，而零输出不构成未执行的证据。一旦有内容交付，中断只报告失败、不重放，`Retry-After` 只进入失败诊断。开关只能由部署方在核实受理、计费与幂等语义后开启。
 
 模型调用的绑定恢复、连接恢复与零输出中断恢复共用一次自动重试预算，由同一个 `retried` 标记约束，同一调用最多重派一次。绑定变化由 `IAM_GATEWAY_BINDING_CHANGED` 触发，目录重建共享一次进行中的操作，等待上限 5 秒。三类恢复都在重新派发前复核取消状态、授权会话与模型准入。
 
@@ -1019,7 +1020,7 @@ flowchart TD
 
 受控传输在向 SDK 交付已证实未发送的错误之前恢复本次尝试发起前的派发记录。同一调用没有更早派发时，访问令牌在错误交付、退避或最终取票时到期，可在共用的五秒预算内续期。退避后仅接续原调用的时钟到期，并复核会话、模型准入、网关位置及凭据代次。若同一调用已有派发，例如图片请求已收到 HTTP 拒绝，后续的未发送连接失败保留早先的派发记录。
 
-收到 HTTP 响应且尚无内容交付时，只有 `TIMEOUT`／`TRANSPORT` 可以走一次中断恢复；已有输出或派发状态不明时，原调用继续输出或如实报告失败（有输出时为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED`）。普通 `429` 和 `503` 回执的 `Retry-After` 用于诊断。网关拒绝后的自动重试以可核验的未受理且无副作用语义，或覆盖推理与计费的端到端幂等契约为前提，并遵守响应提供的退避提示和总等待预算。鉴权、撤权、额度耗尽和取消直接沿用各自的终止路径。真实网关的受理、计费及流恢复待联调。[网关目标契约](../../contracts/gateway-contract.md#412-阶段能力矩阵)、[RFC 9110 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)、[RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)（核验于 2026-11-18）。
+收到 HTTP 响应且尚无内容交付时，只有 `TIMEOUT`／`TRANSPORT` 可以在 `retryAcceptedStream` 开启时走一次中断恢复；开关默认关闭，未开启时按失败如实上报。已有输出或派发状态不明时，原调用继续输出或如实报告失败（有输出时为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED`）。普通 `429` 和 `503` 回执的 `Retry-After` 用于诊断。网关拒绝后的自动重试以可核验的未受理且无副作用语义，或覆盖推理与计费的端到端幂等契约为前提，并遵守响应提供的退避提示和总等待预算。鉴权、撤权、额度耗尽和取消直接沿用各自的终止路径。真实网关的受理、计费及流恢复待联调。[网关目标契约](../../contracts/gateway-contract.md#412-阶段能力矩阵)、[RFC 9110 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)、[RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)（核验于 2026-11-18）。
 
 同地址换 Key 不是绑定变化：`baseURL` 与主体不变时直接采用新 Key 并更新本地快照，不重建适配器。绑定快照只由这两个字段构成，`generation` 仅是 Key 的写入版本。
 

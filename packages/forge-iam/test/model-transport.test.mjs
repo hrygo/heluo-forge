@@ -32,7 +32,7 @@ function failFirstFetch(t, cause) {
   });
 }
 
-async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta } = {}) {
+async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta, retryAcceptedStream } = {}) {
   let posts = 0;
   const received = [];
   const server = createServer((req, res) => {
@@ -73,7 +73,8 @@ async function fixture(t, mode, { createIam, beforeFetch, afterFirstDelta } = {}
   let accessToken = 'sensitive-test-token', login = 1, sdkToken, responseStatus;
   const view = { state: 'ready', principal: 'person-a', accessExpiresAt: Date.now() + 60_000,
     gatewayCredential: { state: 'configured', matchesAccount: true } };
-  const config = { defaultProvider: route.provider, managedModels: { baseURL } };
+  const config = { defaultProvider: route.provider, managedModels: { baseURL },
+    ...(retryAcceptedStream === undefined ? {} : { retryAcceptedStream }) };
 
   // Match the target SDK boundary. Its provider calls fetch and emits usage
   // before a terminal error whose code no longer contains the socket cause.
@@ -424,7 +425,9 @@ test('exhausts the transport retry budget after two refusals to connect', async 
 });
 
 test('a stream cut after content reports an interruption and is never replayed', async t => {
-  const result = await fixture(t, 'after-output');
+  // Enabled on purpose: the opt-in may unlock zero-output re-dispatch only, never
+  // a replay of content the person already saw.
+  const result = await fixture(t, 'after-output', { retryAcceptedStream: true });
   assert.equal(result.attempts, 1);
   assert.equal(result.posts, 1);
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
@@ -440,8 +443,20 @@ test('a stream cut after content reports an interruption and is never replayed',
   assert.ok(Number.isInteger(transport.idleMs) && transport.idleMs >= 0);
 });
 
-test('a response cut before any content is dispatched exactly once more', async t => {
+test('a response cut before any content is reported unreachable while the opt-in is off', async t => {
   const result = await fixture(t, 'interrupted-before-output');
+  assert.equal(result.attempts, 1);
+  assert.equal(result.posts, 1);
+  assert.deepEqual(result.chunks.map(chunk => chunk.type), ['usage', 'finish']);
+  assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
+  const rows = readFileSync(result.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].detailCode, 'TIMEOUT');
+  assert.equal(rows[0].transport.retrying, false);
+});
+
+test('a response cut before any content is dispatched exactly once more only when enabled', async t => {
+  const result = await fixture(t, 'interrupted-before-output', { retryAcceptedStream: true });
   assert.equal(result.attempts, 2);
   assert.equal(result.posts, 2);
   assert.equal(result.credentialReads, 2);
@@ -461,7 +476,7 @@ test('a response cut before any content is dispatched exactly once more', async 
 });
 
 test('the interrupted retry is spent after one redispatch', async t => {
-  const result = await fixture(t, 'interrupted-before-output-twice');
+  const result = await fixture(t, 'interrupted-before-output-twice', { retryAcceptedStream: true });
   assert.equal(result.attempts, 2);
   assert.equal(result.posts, 2);
   assert.equal(result.chunks.at(-1).reason.failure.code, 'ENTERPRISE_GATEWAY_UNAVAILABLE');
