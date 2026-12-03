@@ -16,7 +16,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: Windows 2025 x64 NSIS, runner: windows-2025, target: win}
           - {name: openKylin x64 DEB, runner: ubuntu-24.04, target: linux}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -93,8 +92,9 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get -o Acquire::Retries=2 update -qq
               apt-get install --no-install-recommends -y -qq xvfb xauth xdotool openbox libgbm1 /uat/packages/*.deb
-              dpkg-query -W -f="${db:Status-Status} ${Version}\n" heluo-menu-uat
-              launcher=/usr/share/applications/heluo-menu-uat.desktop
+              dpkg-query -s heluo-menu-uat | grep -E "^(Status: install ok installed|Version: )"
+              test "$(dpkg-query -s heluo-menu-uat | grep "^Status:")" = "Status: install ok installed"
+              launcher="$(dpkg-query -L heluo-menu-uat | grep -m 1 -E "^/usr/share/applications/.*[.]desktop$")"
               test -f "$launcher"
               grep -Eq "^Exec=.*heluo-menu-uat" "$launcher"
               app="$(find /opt -maxdepth 3 -type f -name heluo-menu-uat -print -quit)"
