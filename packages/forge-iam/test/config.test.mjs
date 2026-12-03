@@ -64,7 +64,6 @@ test('rejects invalid enums, paths and types', () => {
     scopes: ['openid', ''],
     refreshSkewSeconds: -1,
     requireExclusive: 'yes',
-    retryAcceptedStream: 'yes',
   });
   assert.ok('issues' in result);
   const paths = result.issues.map((entry) => entry.path[0]);
@@ -73,14 +72,15 @@ test('rejects invalid enums, paths and types', () => {
   assert.ok(paths.includes('scopes'));
   assert.ok(paths.includes('refreshSkewSeconds'));
   assert.ok(paths.includes('requireExclusive'));
-  assert.ok(paths.includes('retryAcceptedStream'));
 });
 
-test('re-dispatching an accepted stream stays off until a deployment proves it safe', () => {
-  const defaults = validateConfig({});
-  assert.equal(defaults.value.retryAcceptedStream, false);
-  const enabled = validateConfig({ retryAcceptedStream: true });
-  assert.equal(enabled.value.retryAcceptedStream, true);
+test('retired accepted stream option is ignored in existing profiles', () => {
+  for (const retryAcceptedStream of [true, false]) {
+    const result = validateConfig({ retryAcceptedStream, futureProfileOption: true });
+    assert.ok('value' in result);
+    assert.equal(Object.hasOwn(result.value, 'retryAcceptedStream'), false);
+    assert.equal(Object.hasOwn(result.value, 'futureProfileOption'), false);
+  }
 });
 
 test('rejects reserved confidential-client keys until they are implemented', () => {

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.3 |
+| 版本 | V3.14.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-03 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -333,7 +333,6 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `httpTimeoutMs` | number | 10000 | 否 | HTTP 请求默认超时上限（毫秒）；刷新与撤销请求设 5000ms 硬上限 |
 | `logoutMode` | string | `local` | 否 | `local` 完成本地退出与已配置的撤销。`rp` 还可生成全局登出地址 |
 | `requireExclusive` | boolean | `true` | 否 | 排他性强断言开关；检测到官方服务残留时阻断就绪 |
-| `retryAcceptedStream` | boolean | `false` | 否 | 零输出的 2xx 中断是否允许重派一次。默认关闭：网关可能已受理并计费，只有核实受理、计费与幂等语义后由部署方开启 |
 | `iamTokenHeader` | string | `X-IAM-Token` | 否 | 网关身份头名，须为 RFC 7230 token；改名前确认网关接受新头 |
 | `consumerTypeHeader` | string | `X-Consumer-Type` | 否 | 消费方类型头名，同样须为 token |
 | `consumerType` | string | `personal` | 否 | 消费方类型值；个人版固定 `personal`，AIGS 迁移时整体改为目标值 |
@@ -936,7 +935,11 @@ flowchart TD
 
 目录同步期间的适配器初始化异常使用 `adapter-initialization` 阶段和固定分类码记录，排除异常原文、堆栈和模型标识。目录状态反映 `/models` 的同步结果。适配器更新失败时，当前绑定下已装配且配置仍匹配的模型继续通过鉴权提供推理。
 
-推理失败诊断可附带 `transport`，包括派发阶段、白名单网络错误、HTTP 状态、经范围校验的 `Retry-After` 毫秒值、是否已有输出和是否计划重试。`before-send` 表示已确认原始 POST 未发送，`response` 表示已收到 HTTP 响应，证据不足时记为 `unknown`。收到 2xx 后追加一部分静默证据以区分“连接不可达”和“已受理后中断”：`lastEventAt` 为最后一个内容事件的时间（ISO 8601），`idleMs` 为距最后内容事件或受理时刻的毫秒数，`ended` 表示是否收到了没有失败的结束块，`requestId` 取网关响应的 `X-Request-Id` 或 `Request-Id`（仅保留长度与字符集合规的值）。多个候选地址全部在建连时失败时，诊断只保留首个可识别的错误码。日志排除 URL、原始响应头和响应正文。
+推理失败诊断可附带 `transport`。其中 `before-send` 表示已确认原始 POST 未发送，`response` 表示已收到 HTTP 响应，证据不足时为 `unknown`。字段包含白名单网络错误、HTTP 状态、经范围校验的 `Retry-After` 毫秒值，以及 `output` 和 `retrying`。
+
+2xx 流的 `output` 和 `lastEventAt` 以向宿主交付的非空文本、推理、工具名称或工具参数增量为准。用量、块边界和终止事件不刷新内容时间。`Content-Type: text/event-stream` 响应体读取到的字节活动由 `lastWireAt` 记录，包含注释心跳。两个时间戳使用 ISO 8601。`idleMs` 和 `wireIdleMs` 以单调时钟计算，分别从最后内容和最后字节到故障时刻，没有相应活动时从收到 2xx 起算。`ended=true` 表示观察到独立的 `data: [DONE]` 事件，`ended=false` 表示观察到 SSE 提前结束或读取失败，缺省表示没有线端终止证据。SDK 的结束结果不能替代网关的终止标记。
+
+`requestId` 取网关响应的 `X-Request-Id` 或 `Request-Id`，仅保留通过长度与字符校验的值。多个候选地址全部在建连时失败时，诊断只保留首个可识别的错误码。日志排除 URL、原始响应头和响应正文。
 
 #### 8.1.1 分类顺序
 
@@ -979,7 +982,8 @@ flowchart TD
 | `ENTERPRISE_REQUEST_UNSUPPORTED` | 发出前无法按模型声明组装请求：`UNSUPPORTED_CONTENT`、`IMAGE_OFFLOAD_REQUIRED`、任一 `ATTACHMENT_*` | 400 | 这次请求的内容无法发送：所选模型可能不支持图片，或图片附件已不可用。之后的请求会自动省略图片，也可以更换支持图片的模型。 |
 | `ENTERPRISE_GATEWAY_REQUEST_REJECTED` | 其余 4xx、`context_length_exceeded`、`INVALID_REQUEST` | 502 | 网关拒绝了本次请求，请检查网关地址或所选模型是否支持当前参数。 |
 | `ENTERPRISE_GATEWAY_UNAVAILABLE` | 5xx、`NETWORK`、`TIMEOUT`、`OVERLOADED`、socket 错误，且尚未向调用方交付任何内容 | 502 | 暂时无法连接企业模型，请稍后重试。 |
-| `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` | 已收到 2xx 并交付过内容后连接中断：`TIMEOUT`、`TRANSPORT`、socket 错误或流异常结束 | 502 | 企业模型连接在回答过程中中断，已生成的内容已保留；请重试获取完整回答。 |
+| `ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED` | 已收到 2xx 且尚无内容增量交付时流中断 | 502 | 企业模型已接收请求，回答开始前连接中断。 |
+| `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` | 已收到 2xx 且已交付内容增量后流中断 | 502 | 企业模型的回答中途断开。 |
 | `ENTERPRISE_IAM_UNAVAILABLE` | `IAM_UNREACHABLE`、`IAM_HTTP_ERROR`（认证服务未接受请求即失败） | 503 | 企业认证服务暂不可达，请稍后重试。 |
 | `ENTERPRISE_IAM_RENEWAL_UNCONFIRMED` | 同一会话的续期结果或发送前授权核验未在截止前确认 | 503 | 企业账号续期未确认，请检查登录状态后重试。 |
 | `ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE` | `CRED_KEY_UNAVAILABLE`、`CRED_DECRYPT_FAILED`、`IAM_CREDENTIALS_UNAVAILABLE`、联合存储未核验或写入未知 | 503 | 凭据安全存储暂不可用，请检查系统密钥环或联系管理员。 |
@@ -1006,21 +1010,21 @@ flowchart TD
 4. 无证据的失败不得归类为 `ENTERPRISE_GATEWAY_UNAVAILABLE`；
 5. 响应体只参与归类，不进入用户可见文案、日志或诊断快照；
 6. `ERROR_STATUS` 中每个 `IAM_*`／`CRED_*` 码在 `USER_CODE_BY_INTERNAL` 都有映射，且映射值必须同时具备文案与 HTTP 状态；
-7. 已交付过内容的失败一律报告为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 并禁止重派；零输出的 2xx 中断在显式开启 `retryAcceptedStream` 后最多重派一次（默认关闭）；`model-transport.test.mjs` 对两条路径各有一条行为用例。
+7. 受管推理收到 2xx 后只派发一次。流中断按有无已交付内容增量分别报告 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED` 或 `ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED`。已观察到 SSE 在 `[DONE]` 前结束时，即使 SDK 报告正常结束，也按流中断处理。鉴权、撤权、额度和取消保留各自出口。
 
 #### 8.1.5 重试边界
 
 目录同步的后台退避只覆盖 `ENTERPRISE_GATEWAY_UNAVAILABLE` 与 `ENTERPRISE_GATEWAY_RATE_LIMIT`；`QUOTA_EXHAUSTED` 与 `CALL_FAILED` 不参与自动重试，避免在额度耗尽或原因未知时反复撞击网关。
 
-目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒则不排程、直接把失败留在界面上；未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，因此这条重试独立于推理侧。推理侧的重试判据是“已受理且尚未产生内容”：网关返回 2xx、但没有交付任何内容事件即中断的 `TIMEOUT`／`TRANSPORT` 仅在显式开启 `retryAcceptedStream` 后重派一次；该开关默认关闭，因为网关可能已经受理、计费并启动首笔推理，而零输出不构成未执行的证据。一旦有内容交付，中断只报告失败、不重放，`Retry-After` 只进入失败诊断。开关只能由部署方在核实受理、计费与幂等语义后开启。
+目录同步的退避优先采用网关给出的 `Retry-After`（秒数或 HTTP-date，经范围校验），超过 60 秒时直接显示失败。未给出或不可解析时按 2 秒、5 秒指数退避。**总计 3 次尝试（首次 + 2 次重试）**。`/models` 请求不产生计费或业务副作用，独立于推理侧。推理可能在首个内容增量前消耗输入与推理 Token，已受理后的中断只报告失败。宿主对企业通道的重试策略为 `NO_RETRY_POLICY`。
 
-模型调用的绑定恢复、连接恢复与零输出中断恢复共用一次自动重试预算，由同一个 `retried` 标记约束，同一调用最多重派一次。绑定变化由 `IAM_GATEWAY_BINDING_CHANGED` 触发，目录重建共享一次进行中的操作，等待上限 5 秒。三类恢复都在重新派发前复核取消状态、授权会话与模型准入。
+模型调用的绑定恢复与连接恢复共用一次自动重试预算。绑定变化由 `IAM_GATEWAY_BINDING_CHANGED` 触发，仅可在原请求未派发时恢复。目录重建共享一次进行中的操作，等待上限 5 秒。重新派发前复核取消状态、授权会话和模型准入。
 
 连接恢复仅接受受控适配器对绑定网关发起的一次原始推理 POST。受控适配器关闭 SDK 自动重试与自动跟随重定向，只有使用 Node 内置 `fetch`、直接提供地址、无逐请求自定义传输且未收到 HTTP 响应的调用可以确认未发送。允许的失败证据包括 `getaddrinfo` 阶段的 `EAI_AGAIN`、`connect` 阶段的 `ECONNREFUSED` 或 `ETIMEDOUT`，以及 Undici 的 `UND_ERR_CONNECT_TIMEOUT`。Node 的多地址连接失败只有在每项均通过上述判据时才可恢复。满足判据时随机等待 200–400 毫秒再尝试，等待期间可取消。[Node 网络连接文档](https://nodejs.org/docs/latest-v24.x/api/net.html)、[Undici 错误说明](https://undici.nodejs.org/api/Errors)、[AWS 退避与抖动实践](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)（核验于 2026-11-18）。
 
 受控传输在向 SDK 交付已证实未发送的错误之前恢复本次尝试发起前的派发记录。同一调用没有更早派发时，访问令牌在错误交付、退避或最终取票时到期，可在共用的五秒预算内续期。退避后仅接续原调用的时钟到期，并复核会话、模型准入、网关位置及凭据代次。若同一调用已有派发，例如图片请求已收到 HTTP 拒绝，后续的未发送连接失败保留早先的派发记录。
 
-收到 HTTP 响应且尚无内容交付时，只有 `TIMEOUT`／`TRANSPORT` 可以在 `retryAcceptedStream` 开启时走一次中断恢复；开关默认关闭，未开启时按失败如实上报。已有输出或派发状态不明时，原调用继续输出或如实报告失败（有输出时为 `ENTERPRISE_GATEWAY_STREAM_INTERRUPTED`）。普通 `429` 和 `503` 回执的 `Retry-After` 用于诊断。网关拒绝后的自动重试以可核验的未受理且无副作用语义，或覆盖推理与计费的端到端幂等契约为前提，并遵守响应提供的退避提示和总等待预算。鉴权、撤权、额度耗尽和取消直接沿用各自的终止路径。真实网关的受理、计费及流恢复待联调。[网关目标契约](../../contracts/gateway-contract.md#412-阶段能力矩阵)、[RFC 9110 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)、[RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)（核验于 2026-11-18）。
+收到 HTTP 响应或派发状态不明时，受管推理按原流继续或报告失败，`429` 和 `503` 回执的 `Retry-After` 只用于诊断。已受理请求的自动恢复须先核验原请求状态、同一响应续接能力，或具备覆盖执行与计费的端到端幂等契约。目标继续执行的检查点、真实网关的受理、计费、流恢复及终端呈现待 [issue #618](https://github.com/hrygo/heluo-forge/issues/618) 联调验收。[网关目标契约](../../contracts/gateway-contract.md#412-阶段能力矩阵)、[RFC 9110 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)、[RFC 9110 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)（核验于 2026-11-18）。
 
 同地址换 Key 不是绑定变化：`baseURL` 与主体不变时直接采用新 Key 并更新本地快照，不重建适配器。绑定快照只由这两个字段构成，`generation` 仅是 Key 的写入版本。
 

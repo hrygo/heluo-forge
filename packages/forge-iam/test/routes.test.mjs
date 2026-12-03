@@ -769,6 +769,8 @@ test('the events route streams the same non-sensitive projection as the view', a
 test('a model-access failure keeps its own code and status', async () => {
   for (const [thrown, status, code] of [
     [new IamError('ENTERPRISE_GATEWAY_UNAVAILABLE', '暂时无法连接企业模型，请稍后重试。'), 502, 'ENTERPRISE_GATEWAY_UNAVAILABLE'],
+    [new IamError('ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED', '企业模型已接收请求，回答开始前连接中断。'), 502, 'ENTERPRISE_GATEWAY_STREAM_START_INTERRUPTED'],
+    [new IamError('ENTERPRISE_GATEWAY_STREAM_INTERRUPTED', '企业模型的回答中途断开。'), 502, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED'],
     [new IamError('ENTERPRISE_MODEL_CATALOG_INVALID', '网关返回的模型列表无法识别。'), 502, 'ENTERPRISE_MODEL_CATALOG_INVALID'],
     [new IamError('ENTERPRISE_MODEL_SYNC_CANCELLED', '模型目录同步被中断，请重试。'), 409, 'ENTERPRISE_MODEL_SYNC_CANCELLED'],
     [new IamError('IAM_LOGIN_REQUIRED', '企业账号已退出或登录已过期，请重新登录后再使用模型。'), 401, 'IAM_LOGIN_REQUIRED'],

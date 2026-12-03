@@ -17,6 +17,126 @@ const requestedId = headers => {
   return typeof value === 'string' && MODEL_REQUEST_ID.test(value) ? value : undefined;
 };
 
+const SSE_MEDIA_TYPE = /^text\/event-stream(?:\s*;|$)/iu;
+const SSE_BOM = [0xef, 0xbb, 0xbf];
+const SSE_DATA = 'data:';
+const SSE_DONE = '[DONE]';
+
+// Match one complete SSE event containing exactly one data field with [DONE].
+// Track only prefix lengths and delimiters, including across byte boundaries.
+function watchDoneEvent(attempt) {
+  let bom = 0;
+  let afterCr = false;
+  let nonempty = false;
+  let field = 0;
+  let marker = 0;
+  let optionalSpace = true;
+  let eventData = 'none';
+  return bytes => {
+    if (attempt.wireEnd === 'done') return;
+    for (const byte of bytes) {
+      if (bom < SSE_BOM.length) {
+        if (byte === SSE_BOM[bom]) {
+          bom++;
+          continue;
+        }
+        if (bom > 0) {
+          nonempty = true;
+          field = -1;
+        }
+        bom = SSE_BOM.length;
+      }
+      if (afterCr) {
+        afterCr = false;
+        if (byte === 0x0a) continue;
+      }
+      if (byte === 0x0a || byte === 0x0d) {
+        if (!nonempty) {
+          if (eventData === 'done') {
+            attempt.wireEnd = 'done';
+            return;
+          }
+          eventData = 'none';
+        } else if (field === SSE_DATA.length || field === SSE_DATA.length - 1) {
+          eventData = eventData === 'none' && marker === SSE_DONE.length ? 'done' : 'other';
+        }
+        afterCr = byte === 0x0d;
+        nonempty = false;
+        field = 0;
+        marker = 0;
+        optionalSpace = true;
+        continue;
+      }
+      nonempty = true;
+      if (field === -1) continue;
+      if (field < SSE_DATA.length) {
+        field = byte === SSE_DATA.charCodeAt(field) ? field + 1 : -1;
+      } else if (optionalSpace && byte === 0x20) {
+        optionalSpace = false;
+      } else if (marker >= 0) {
+        optionalSpace = false;
+        marker = byte === SSE_DONE.charCodeAt(marker) ? marker + 1 : -1;
+      }
+    }
+  };
+}
+
+function observeSseResponse(response, attempt, signal) {
+  const upstream = response.body;
+  if (!upstream || upstream.locked || !SSE_MEDIA_TYPE.test(response.headers.get('content-type') ?? '')) return response;
+  const reader = upstream.getReader();
+  const observe = watchDoneEvent(attempt);
+  attempt.observingWire = true;
+  let cancelled = false;
+  const finishWire = end => {
+    const result = signal?.aborted ? 'cancelled' : end;
+    if (result === 'error' || (result === 'eof' && attempt.wireEnd !== 'done')) {
+      attempt.failedAtTick ??= performance.now();
+    }
+    attempt.wireEnd ??= result;
+  };
+  const body = new ReadableStream({
+    async pull(controller) {
+      let packet;
+      try { packet = await reader.read(); }
+      catch (cause) {
+        // This is a rejection from the upstream body, after the HTTP headers.
+        if (cancelled) return;
+        finishWire('error');
+        reader.releaseLock();
+        controller.error(cause);
+        return;
+      }
+      if (cancelled) return;
+      if (packet.done) {
+        finishWire('eof');
+        reader.releaseLock();
+        controller.close();
+        return;
+      }
+      if (packet.value.byteLength > 0) {
+        attempt.lastWireAt = Date.now();
+        attempt.lastWireTick = performance.now();
+        observe(packet.value);
+      }
+      controller.enqueue(packet.value);
+    },
+    cancel(reason) {
+      cancelled = true;
+      finishWire('cancelled');
+      return reader.cancel(reason).finally(() => reader.releaseLock());
+    },
+  }, { highWaterMark: 0 });
+
+  // A constructed Response otherwise loses the fetch URL and headers guard.
+  return Object.defineProperties(new Response(body, response), {
+    headers: { value: response.headers },
+    redirected: { value: response.redirected },
+    type: { value: response.type },
+    url: { value: response.url },
+  });
+}
+
 export function trackModelAttempt(dispatch, attempt) {
   const iterator = scope.run(attempt, () => dispatch()[Symbol.asyncIterator]());
   // The lazy SDK runs at each pull, after the adapter's stream was created.
@@ -114,9 +234,10 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
           attempt.status = response.status;
           attempt.retryAfterMs = retryAfterMillis(response.headers.get('retry-after'));
           if (response.ok) {
-            attempt.acceptedAt ??= Date.now();
+            attempt.acceptedTick ??= performance.now();
             attempt.requestId ??= requestedId(response.headers);
             attempt.accept?.();
+            return observeSseResponse(response, attempt, signal);
           }
           if (response.status === 401) {
             attempt.authFailure = await gatewayResponseAuthFailure(response);
@@ -158,26 +279,29 @@ export function modelFetchOptions(options, baseURL, resolveIamToken, identity = 
 
 export function modelTransportDiagnostic(attempt, output, retrying) {
   if (!attempt?.calls) return undefined;
-  // A cut mid-stream is only diagnosable with the last delivered event and the
-  // silence that followed it; the acceptance time is the fallback when no event
-  // ever arrived.
-  const accepted = Number.isFinite(attempt.acceptedAt) ? attempt.acceptedAt : undefined;
-  const lastEvent = Number.isFinite(attempt.lastEventAt) ? attempt.lastEventAt : undefined;
-  const reference = lastEvent ?? accepted;
+  const failureTick = attempt.failedAtTick ?? performance.now();
+  const contentTick = attempt.lastEventTick ?? attempt.acceptedTick;
+  const wireTick = attempt.lastWireTick ?? (attempt.observingWire ? attempt.acceptedTick : undefined);
+  const { lastEventAt, lastWireAt, wireEnd } = attempt;
   return {
     phase: attempt.status === undefined ? (modelPreconnectFault(attempt) ? 'before-send' : 'unknown') : 'response',
     status: attempt.status, retryAfterMs: attempt.retryAfterMs, fault: attempt.fault, output, retrying,
-    ...(lastEvent !== undefined ? { lastEventAt: new Date(lastEvent).toISOString() } : {}),
-    ...(reference !== undefined ? { idleMs: Math.max(0, Date.now() - reference) } : {}),
-    ...(attempt.ended === true ? { ended: true } : {}),
+    ...(Number.isFinite(lastEventAt) ? { lastEventAt: new Date(lastEventAt).toISOString() } : {}),
+    ...(Number.isFinite(contentTick) ? { idleMs: Math.max(0, Math.floor(failureTick - contentTick)) } : {}),
+    ...(Number.isFinite(lastWireAt) ? { lastWireAt: new Date(lastWireAt).toISOString() } : {}),
+    ...(Number.isFinite(wireTick) ? { wireIdleMs: Math.max(0, Math.floor(failureTick - wireTick)) } : {}),
+    ...(wireEnd === 'done' || wireEnd === 'eof' || wireEnd === 'error' ? { ended: wireEnd === 'done' } : {}),
     ...(typeof attempt.requestId === 'string' ? { requestId: attempt.requestId } : {}),
   };
 }
 
+const diagnosticTimestamp = value => typeof value === 'string' && value.length <= 32 ? Date.parse(value) : NaN;
+
 export function sanitizeModelTransport(transport) {
   if (!['before-send', 'response', 'unknown'].includes(transport?.phase)) return undefined;
-  const { phase, fault, status, retryAfterMs, output, retrying, lastEventAt, idleMs, ended, requestId } = transport;
-  const lastEvent = typeof lastEventAt === 'string' && lastEventAt.length <= 32 ? Date.parse(lastEventAt) : NaN;
+  const { phase, fault, status, retryAfterMs, output, retrying, lastEventAt, idleMs, lastWireAt, wireIdleMs, ended, requestId } = transport;
+  const lastEvent = diagnosticTimestamp(lastEventAt);
+  const lastWire = diagnosticTimestamp(lastWireAt);
   return {
     phase,
     ...(transportFaults.has(fault) ? { fault } : {}),
@@ -185,7 +309,9 @@ export function sanitizeModelTransport(transport) {
     ...(Number.isInteger(retryAfterMs) && retryAfterMs >= 0 && retryAfterMs <= maxRetryAfterMs ? { retryAfterMs } : {}),
     ...(Number.isFinite(lastEvent) ? { lastEventAt: new Date(lastEvent).toISOString() } : {}),
     ...(Number.isInteger(idleMs) && idleMs >= 0 ? { idleMs } : {}),
-    ...(ended === true ? { ended: true } : {}),
+    ...(Number.isFinite(lastWire) ? { lastWireAt: new Date(lastWire).toISOString() } : {}),
+    ...(Number.isInteger(wireIdleMs) && wireIdleMs >= 0 ? { wireIdleMs } : {}),
+    ...(typeof ended === 'boolean' ? { ended } : {}),
     ...(typeof requestId === 'string' && MODEL_REQUEST_ID.test(requestId) ? { requestId } : {}),
     output: output === true,
     retrying: retrying === true,
