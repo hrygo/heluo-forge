@@ -203,6 +203,7 @@ window.__ModuleLoader__.load({
         justify-content: center;
         gap: 14px;
         min-width: 0;
+        contain: layout style;
       }
       .heluo-hero-mark-btn {
         position: relative;
@@ -267,7 +268,7 @@ window.__ModuleLoader__.load({
         pointer-events: none;
       }
       .heluo-hero-mark-btn:hover .heluo-hero-emblem {
-        filter: brightness(1.05);
+        box-shadow: var(--heluo-hero-emblem-shadow), 0 0 16px rgba(56, 189, 248, 0.34);
       }
       .heluo-hero-mark-img {
         position: relative;
@@ -366,6 +367,7 @@ window.__ModuleLoader__.load({
         inset: 0;
         z-index: -1;
         pointer-events: none;
+        contain: strict;
         background:
           radial-gradient(560px 260px at 50% 42%, var(--heluo-hero-ambient-1) 0%, transparent 72%),
           radial-gradient(380px 200px at 42% 38%, var(--heluo-hero-ambient-2) 0%, transparent 68%);
@@ -387,6 +389,7 @@ window.__ModuleLoader__.load({
         height: 100%;
         display: block;
         pointer-events: none;
+        contain: strict;
         font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
@@ -685,6 +688,12 @@ window.__ModuleLoader__.load({
     const CANGCHI_SEGMENTS = 48;
     const CANGCHI_DURATION_MS = 5600;
     const CANGCHI_FRAME_MS = 1000 / 45;
+    const ORBIT_DASH = Object.freeze([3, 7]);
+    const NO_DASH = Object.freeze([]);
+    const LIMB_SPECS = Object.freeze([
+      Object.freeze({ idx: 10, reach: 2.05, sweep: 1.55 }),
+      Object.freeze({ idx: 27, reach: 1.55, sweep: 1.35 }),
+    ]);
     const CANGCHI_PHRASES = Object.freeze([
       '小原办公 · XiaoYuan Work',
       '原启新境 · 智能工作台',
@@ -701,28 +710,7 @@ window.__ModuleLoader__.load({
     const HERO_CONTROLS_SELECTOR =
       'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-composer-card]';
 
-    /** 蓄力→发力前冲→滑翔的严格单调游进曲线，同时返回瞬时发力强度 [0, 1]。 */
-    function swimProgression(progress) {
-      const p = Math.max(0, Math.min(1, progress));
-      // 3.5 次有力摆尾脉冲，导数恒正（min >= 0.38），保证前行自然流畅又有劲道
-      const s = p + 0.018 * Math.sin(p * Math.PI * 7) - 0.005 * Math.sin(p * Math.PI * 14);
-      const velocity = 1 + 0.018 * Math.PI * 7 * Math.cos(p * Math.PI * 7) - 0.005 * Math.PI * 14 * Math.cos(p * Math.PI * 14);
-      const thrust = Math.max(0, Math.min(1, (velocity - 0.55) / 0.95));
-      return { s, thrust };
-    }
-
-    /** 苍螭游弋主轨迹：略带舒展波幅的大跨度环形升龙曲线，避免呆板正圆。 */
-    function sampleSwimTrack(s, cx, cy, rx, ry) {
-      const theta = Math.PI * 0.8 + s * Math.PI * 2.08;
-      const rMod = 1 + 0.085 * Math.sin(2 * theta - 0.55) - 0.045 * Math.cos(3 * theta);
-      return {
-        x: cx + rx * rMod * Math.cos(theta),
-        y: cy + ry * rMod * Math.sin(theta),
-        theta,
-      };
-    }
-
-    /** 计算龙身各截面的肌肉轮廓半径（u=0 为颌颈，u=0.2 为劲肩，u=0.9..1.0 为螭尾云焰羽梢）。 */
+    /** 计算龙身各截面的归一化肌肉轮廓半径（u=0 为颌颈，u=0.2 为劲肩，u=0.9..1.0 为螭尾云焰羽梢）。 */
     function dragonHalfWidth(u, unit) {
       if (u < 0.08) return (0.88 + u * 3.4) * unit;
       if (u < 0.24) return (1.15 + Math.sin(((u - 0.08) / 0.16) * Math.PI * 0.65) * 0.72) * unit;
@@ -735,57 +723,107 @@ window.__ModuleLoader__.load({
       return Math.max(0.18 * unit, (0.28 + Math.sin(plumeFrac * Math.PI) * 0.68) * unit);
     }
 
-    /** 生成带行进 S 波（头→尾传导）的 48 节活体苍螭脊柱坐标与法向量。 */
-    function buildDragonSpine(progress, cx, cy, rx, ry, sceneH) {
+    // 预计算 48 节静态脊柱查找表与轮廓缓冲，彻底消除逐帧 Math.pow 与临时数组分配
+    const SPINE_U = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_BASE_AMP = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_SNAP_AMP = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_WAVE_OFF = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_HALF_NORM = new Float64Array(CANGCHI_SEGMENTS);
+    for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+      const u = i / (CANGCHI_SEGMENTS - 1);
+      SPINE_U[i] = u;
+      SPINE_BASE_AMP[i] = 0.005 + 0.044 * Math.pow(u, 1.55);
+      SPINE_SNAP_AMP[i] = 0.0055 * Math.pow(u, 2.3);
+      SPINE_WAVE_OFF[i] = u * Math.PI * 3.15;
+      SPINE_HALF_NORM[i] = dragonHalfWidth(u, 1);
+    }
+    const CONTOUR_LX = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_LY = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_RX = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_RY = new Float64Array(CANGCHI_SEGMENTS);
+
+    /** 蓄力→发力前冲→滑翔的严格单调游进曲线，同时返回瞬时发力强度 [0, 1]。 */
+    function swimProgression(progress) {
+      const p = Math.max(0, Math.min(1, progress));
+      // 3.5 次有力摆尾脉冲，导数恒正（min >= 0.38），保证前行自然流畅又有劲道
+      const a7 = p * Math.PI * 7;
+      const a14 = a7 * 2;
+      const s = p + 0.018 * Math.sin(a7) - 0.005 * Math.sin(a14);
+      const velocity = 1 + 0.018 * Math.PI * 7 * Math.cos(a7) - 0.005 * Math.PI * 14 * Math.cos(a14);
+      const thrust = Math.max(0, Math.min(1, (velocity - 0.55) / 0.95));
+      return { s, thrust };
+    }
+
+    /** 生成带行进 S 波（头→尾传导）的 48 节活体苍螭脊柱坐标与法向量；传入 outSpine 时零分配复用。 */
+    function buildDragonSpine(progress, cx, cy, rx, ry, sceneH, outSpine) {
       const { s: headS, thrust } = swimProgression(progress);
       const bodySpan = 0.24;
       const unit = Math.max(4.4, sceneH * 0.0195);
-      const raw = [];
+      const waveHead = progress * Math.PI * 14;
+      const snapScale = sceneH * (0.6 + thrust * 0.5);
+      const raw = outSpine || new Array(CANGCHI_SEGMENTS);
+
       for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
-        const u = i / (CANGCHI_SEGMENTS - 1);
+        const u = SPINE_U[i];
         const segS = headS - u * bodySpan;
-        const base = sampleSwimTrack(segS, cx, cy, rx, ry);
-        const ahead = sampleSwimTrack(segS + 0.0025, cx, cy, rx, ry);
-        const behind = sampleSwimTrack(segS - 0.0025, cx, cy, rx, ry);
-        const dx = ahead.x - behind.x;
-        const dy = ahead.y - behind.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const nx = -dy / len;
-        const ny = dx / len;
+        // 解析求导替代三点有限差分：单节仅计算一次三角函数，速度提升 3 倍且切线更精确
+        const theta = Math.PI * 0.8 + segS * Math.PI * 2.08;
+        const t2 = 2 * theta - 0.55;
+        const t3 = 3 * theta;
+        const rMod = 1 + 0.085 * Math.sin(t2) - 0.045 * Math.cos(t3);
+        const drdT = 0.17 * Math.cos(t2) + 0.135 * Math.sin(t3);
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const bx = cx + rx * rMod * cosT;
+        const by = cy + ry * rMod * sinT;
+        const dxdT = rx * (drdT * cosT - rMod * sinT);
+        const dydT = ry * (drdT * sinT + rMod * cosT);
+        const invLen = 1 / (Math.hypot(dxdT, dydT) || 1);
+        const nx = -dydT * invLen;
+        const ny = dxdT * invLen;
+
         // 1.58 个舒展行草 S 弯：头稳控向、腰脊饱满发力、尾部顺滑甩鞭无折角
-        const wavePhase = progress * Math.PI * 14 - u * Math.PI * 3.15;
-        const baseAmp = (0.005 + 0.044 * Math.pow(u, 1.55)) * sceneH;
-        const snapAmp = 0.0055 * Math.pow(u, 2.3) * sceneH * (0.6 + thrust * 0.5);
-        const lateral = baseAmp * Math.sin(wavePhase) + snapAmp * Math.sin(wavePhase * 2 - 0.55);
-        raw.push({
-          x: base.x + nx * lateral,
-          y: base.y + ny * lateral,
-          u,
-          r: dragonHalfWidth(u, unit),
-        });
+        const wavePhase = waveHead - SPINE_WAVE_OFF[i];
+        const lateral = SPINE_BASE_AMP[i] * sceneH * Math.sin(wavePhase) + SPINE_SNAP_AMP[i] * snapScale * Math.sin(wavePhase * 2 - 0.55);
+        const x = bx + nx * lateral;
+        const y = by + ny * lateral;
+        const r = SPINE_HALF_NORM[i] * unit;
+        const pt = raw[i];
+        if (pt) {
+          pt.x = x;
+          pt.y = y;
+          pt.u = u;
+          pt.r = r;
+        } else {
+          raw[i] = { x, y, u, r, tx: 1, ty: 0, nx: 0, ny: 1 };
+        }
       }
-      for (let i = 0; i < raw.length; i++) {
-        const prev = raw[Math.max(0, i - 1)];
-        const next = raw[Math.min(raw.length - 1, i + 1)];
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        const prev = raw[i > 0 ? i - 1 : 0];
+        const next = raw[i < CANGCHI_SEGMENTS - 1 ? i + 1 : CANGCHI_SEGMENTS - 1];
         const tx = prev.x - next.x;
         const ty = prev.y - next.y;
-        const tLen = Math.hypot(tx, ty) || 1;
-        raw[i].tx = tx / tLen;
-        raw[i].ty = ty / tLen;
-        raw[i].nx = -raw[i].ty;
-        raw[i].ny = raw[i].tx;
+        const invT = 1 / (Math.hypot(tx, ty) || 1);
+        const pt = raw[i];
+        pt.tx = tx * invT;
+        pt.ty = ty * invT;
+        pt.nx = -pt.ty;
+        pt.ny = pt.tx;
       }
       return { spine: raw, unit, thrust };
     }
 
     /** 构造平滑连续的苍螭身体（雕塑龙头、双叉螭角、6 枚贴脊流线背鳍、四肢流光与螭尾云焰）路径。 */
     function traceDragonBody(ctx, spine, unit, thrust) {
-      const left = [];
-      const right = [];
-      for (let i = 0; i < spine.length; i++) {
+      const n = spine.length;
+      for (let i = 0; i < n; i++) {
         const p = spine[i];
-        left.push({ x: p.x + p.nx * p.r, y: p.y + p.ny * p.r });
-        right.push({ x: p.x - p.nx * p.r, y: p.y - p.ny * p.r });
+        const ox = p.nx * p.r;
+        const oy = p.ny * p.r;
+        CONTOUR_LX[i] = p.x + ox;
+        CONTOUR_LY[i] = p.y + oy;
+        CONTOUR_RX[i] = p.x - ox;
+        CONTOUR_RY[i] = p.y - oy;
       }
       const head = spine[0];
       const snoutX = head.x + head.tx * unit * 3.25;
@@ -806,15 +844,18 @@ window.__ModuleLoader__.load({
       ctx.quadraticCurveTo(
         head.x + head.tx * unit * 0.25 + head.nx * unit * 1.38,
         head.y + head.ty * unit * 0.25 + head.ny * unit * 1.38,
-        left[1].x,
-        left[1].y,
+        CONTOUR_LX[1],
+        CONTOUR_LY[1],
       );
-      for (let i = 1; i < left.length - 1; i++) {
-        const mx = (left[i].x + left[i + 1].x) * 0.5;
-        const my = (left[i].y + left[i + 1].y) * 0.5;
-        ctx.quadraticCurveTo(left[i].x, left[i].y, mx, my);
+      for (let i = 1; i < n - 1; i++) {
+        ctx.quadraticCurveTo(
+          CONTOUR_LX[i],
+          CONTOUR_LY[i],
+          (CONTOUR_LX[i] + CONTOUR_LX[i + 1]) * 0.5,
+          (CONTOUR_LY[i] + CONTOUR_LY[i + 1]) * 0.5,
+        );
       }
-      const tail = spine[spine.length - 1];
+      const tail = spine[n - 1];
       // 螭尾云焰尾尖
       ctx.quadraticCurveTo(
         tail.x - tail.tx * unit * 0.9 + tail.nx * unit * 0.55,
@@ -825,13 +866,16 @@ window.__ModuleLoader__.load({
       ctx.quadraticCurveTo(
         tail.x - tail.tx * unit * 0.9 - tail.nx * unit * 0.55,
         tail.y - tail.ty * unit * 0.9 - tail.ny * unit * 0.55,
-        right[right.length - 1].x,
-        right[right.length - 1].y,
+        CONTOUR_RX[n - 1],
+        CONTOUR_RY[n - 1],
       );
-      for (let i = right.length - 1; i >= 2; i--) {
-        const mx = (right[i].x + right[i - 1].x) * 0.5;
-        const my = (right[i].y + right[i - 1].y) * 0.5;
-        ctx.quadraticCurveTo(right[i].x, right[i].y, mx, my);
+      for (let i = n - 1; i >= 2; i--) {
+        ctx.quadraticCurveTo(
+          CONTOUR_RX[i],
+          CONTOUR_RY[i],
+          (CONTOUR_RX[i] + CONTOUR_RX[i - 1]) * 0.5,
+          (CONTOUR_RY[i] + CONTOUR_RY[i - 1]) * 0.5,
+        );
       }
       ctx.quadraticCurveTo(
         head.x + head.tx * unit * 0.25 - head.nx * unit * 1.38,
@@ -849,15 +893,17 @@ window.__ModuleLoader__.load({
 
       // 双叉螭角（主角贴颈向后舒展掠出，中段分出雅致上挑副叉）
       const neck = spine[2];
-      for (const side of [-1, 1]) {
+      const hornTipSpan = unit * (2.35 + thrust * 0.25);
+      for (let sIdx = 0; sIdx < 2; sIdx++) {
+        const side = sIdx === 0 ? -1 : 1;
         const baseX = head.x - head.tx * unit * 0.12 + head.nx * side * unit * 0.9;
         const baseY = head.y - head.ty * unit * 0.12 + head.ny * side * unit * 0.9;
         const forkX = neck.x - neck.tx * unit * 0.8 + neck.nx * side * unit * 1.85;
         const forkY = neck.y - neck.ty * unit * 0.8 + neck.ny * side * unit * 1.85;
         const tineX = neck.x + neck.tx * unit * 0.15 + neck.nx * side * unit * 2.55;
         const tineY = neck.y + neck.ty * unit * 0.15 + neck.ny * side * unit * 2.55;
-        const tipX = spine[6].x - spine[6].tx * unit * 0.85 + spine[6].nx * side * unit * (2.35 + thrust * 0.25);
-        const tipY = spine[6].y - spine[6].ty * unit * 0.85 + spine[6].ny * side * unit * (2.35 + thrust * 0.25);
+        const tipX = spine[6].x - spine[6].tx * unit * 0.85 + spine[6].nx * side * hornTipSpan;
+        const tipY = spine[6].y - spine[6].ty * unit * 0.85 + spine[6].ny * side * hornTipSpan;
         ctx.moveTo(baseX, baseY);
         ctx.quadraticCurveTo(forkX, forkY, tipX, tipY);
         ctx.quadraticCurveTo(
@@ -886,7 +932,7 @@ window.__ModuleLoader__.load({
       // 6 枚贴脊流线背鳍（沿外弧背脊低伏向后掠出，勾勒凌厉龙脊而非刺状轮廓）
       for (let idx = 8; idx <= 33; idx += 5) {
         const anchor = spine[idx];
-        const aft = spine[Math.min(spine.length - 1, idx + 4)];
+        const aft = spine[idx + 4 < n ? idx + 4 : n - 1];
         const taper = 1 - (idx - 8) / 30;
         const finH = (0.45 + taper * 0.42) * unit;
         const sx = anchor.x - anchor.nx * anchor.r * 0.86;
@@ -907,15 +953,14 @@ window.__ModuleLoader__.load({
       }
 
       // 四肢流光（前爪与后爪顺流紧收，发力前冲时更显速度劲道）
-      const limbSpecs = [
-        { idx: 10, reach: 2.05, sweep: 1.55 },
-        { idx: 27, reach: 1.55, sweep: 1.35 },
-      ];
-      for (const { idx, reach, sweep } of limbSpecs) {
+      const limbFactor = 1.05 - thrust * 0.15;
+      for (let l = 0; l < LIMB_SPECS.length; l++) {
+        const { idx, reach, sweep } = LIMB_SPECS[l];
         const anchor = spine[idx];
-        const aft = spine[Math.min(spine.length - 1, idx + 4)];
-        const rLen = reach * unit * (1.05 - thrust * 0.15);
-        for (const side of [-1, 1]) {
+        const aft = spine[idx + 4 < n ? idx + 4 : n - 1];
+        const rLen = reach * unit * limbFactor;
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
           const sx = anchor.x + anchor.nx * side * anchor.r * 0.84;
           const sy = anchor.y + anchor.ny * side * anchor.r * 0.84;
           const elbowX = anchor.x - anchor.tx * unit * 0.75 + anchor.nx * side * (anchor.r + rLen * 0.58);
@@ -955,6 +1000,12 @@ window.__ModuleLoader__.load({
         ? window.matchMedia('(prefers-color-scheme: dark)')
         : null;
 
+      // 复用 48 节脊柱缓冲，消除动画循环中的逐帧 GC 抖动
+      const spinePool = new Array(CANGCHI_SEGMENTS);
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        spinePool[i] = { x: 0, y: 0, u: SPINE_U[i], r: 0, tx: 1, ty: 0, nx: 0, ny: 1 };
+      }
+
       let nextMode = 'pixels';
       let activeMode = 'pixels';
       let disposed = false;
@@ -962,46 +1013,67 @@ window.__ModuleLoader__.load({
       let lastFrameAt = -Infinity;
       let rafId = 0;
       let layoutRaf = 0;
+      let themeRaf = 0;
       let width = 0;
       let height = 0;
+      let dpr = 1;
       let sceneW = 0;
       let sceneH = 0;
       let sceneLeft = 0;
       let sceneTop = 0;
+      let codeTextureDirty = true;
+      let cachedWakeFont = '';
+      let cachedWakeFontUnit = -1;
+      let cachedPalette = { ink: '#1d4ed8', cyan: '#00b4e6', pulse: '#00e5ff', alpha: 0.34, fontFamily: 'monospace' };
 
       const moving = () => !(media?.matches);
       const drawable = () => !disposed && !(doc.hidden) && width > 0 && height > 0;
 
-      const readThemePalette = () => {
-        if (typeof getComputedStyle !== 'function') {
-          return { ink: '#1d4ed8', cyan: '#00b4e6', pulse: '#00e5ff', alpha: 0.34, fontFamily: 'monospace' };
-        }
+      const refreshTheme = () => {
+        if (typeof getComputedStyle !== 'function') return false;
         const cs = getComputedStyle(canvas);
-        return {
-          ink: cs.getPropertyValue('--heluo-cangchi-ink').trim() || '#1d4ed8',
-          cyan: cs.getPropertyValue('--heluo-cangchi-cyan').trim() || '#00b4e6',
-          pulse: cs.getPropertyValue('--heluo-cangchi-pulse').trim() || '#00e5ff',
-          alpha: Number.parseFloat(cs.getPropertyValue('--heluo-cangchi-alpha')) || 0.34,
-          fontFamily: cs.fontFamily || 'monospace',
-        };
+        const ink = cs.getPropertyValue('--heluo-cangchi-ink').trim() || '#1d4ed8';
+        const cyan = cs.getPropertyValue('--heluo-cangchi-cyan').trim() || '#00b4e6';
+        const pulse = cs.getPropertyValue('--heluo-cangchi-pulse').trim() || '#00e5ff';
+        const alpha = Number.parseFloat(cs.getPropertyValue('--heluo-cangchi-alpha')) || 0.34;
+        const fontFamily = cs.fontFamily || 'monospace';
+        if (
+          ink === cachedPalette.ink &&
+          cyan === cachedPalette.cyan &&
+          pulse === cachedPalette.pulse &&
+          alpha === cachedPalette.alpha &&
+          fontFamily === cachedPalette.fontFamily
+        ) {
+          return false;
+        }
+        cachedPalette = { ink, cyan, pulse, alpha, fontFamily };
+        cachedWakeFontUnit = -1;
+        codeTextureDirty = true;
+        return true;
       };
 
-      const buildCodeTexture = () => {
-        if (sceneW <= 0 || sceneH <= 0) return;
-        const dpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
+      /** 仅在真正进入 code 模式且尺寸/主题变更时惰性构建离屏代码纹理，零首屏阻塞。 */
+      const ensureCodeTexture = () => {
+        if (!codeTextureDirty || sceneW <= 0 || sceneH <= 0) return;
+        codeTextureDirty = false;
         const w = Math.ceil(sceneW * dpr);
         const hPx = Math.ceil(sceneH * dpr);
-        textCanvas.width = w;
-        textCanvas.height = hPx;
-        maskCanvas.width = w;
-        maskCanvas.height = hPx;
+        if (textCanvas.width !== w || textCanvas.height !== hPx) {
+          textCanvas.width = w;
+          textCanvas.height = hPx;
+          maskCanvas.width = w;
+          maskCanvas.height = hPx;
+        }
         textCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         textCtx.clearRect(0, 0, sceneW, sceneH);
 
-        const { ink, cyan, fontFamily } = readThemePalette();
+        const { ink, cyan, fontFamily } = cachedPalette;
         const fontSize = 8.5;
         textCtx.font = `600 ${fontSize}px ${fontFamily}`;
         textCtx.textBaseline = 'middle';
+
+        // 仅测量 11 条短语一次并缓存宽度，避免渲染循环内重复 measureText
+        const widths = CANGCHI_PHRASES.map((phrase) => textCtx.measureText?.(phrase)?.width ?? phrase.length * fontSize * 0.6);
 
         let seed = 0x9e3779b9;
         const rand = () => {
@@ -1011,12 +1083,11 @@ window.__ModuleLoader__.load({
         for (let y = fontSize; y < sceneH; y += fontSize * 1.28) {
           let x = -rand() * fontSize * 8;
           while (x < sceneW) {
-            const phrase = CANGCHI_PHRASES[Math.floor(rand() * CANGCHI_PHRASES.length)];
-            const tw = textCtx.measureText?.(phrase)?.width ?? phrase.length * fontSize * 0.6;
+            const pIdx = Math.floor(rand() * CANGCHI_PHRASES.length);
             textCtx.fillStyle = rand() > 0.38 ? ink : cyan;
             textCtx.globalAlpha = 0.65 + rand() * 0.35;
-            textCtx.fillText(phrase, x, y);
-            x += tw + fontSize * (0.42 + rand() * 0.65);
+            textCtx.fillText(CANGCHI_PHRASES[pIdx], x, y);
+            x += widths[pIdx] + fontSize * (0.42 + rand() * 0.65);
           }
         }
         textCtx.globalAlpha = 1;
@@ -1053,45 +1124,53 @@ window.__ModuleLoader__.load({
         ctx.restore();
       };
 
-      /** 数字化特色层：V 形数字电路鳞纹、双股数据脊柱、发力脉冲环、菱形光眼、双龙须与比特尾流。 */
+      /** 数字化特色层：批量 V 形数字电路鳞纹、双股数据脊柱、发力脉冲环、菱形光眼、双龙须与比特尾流。 */
       const paintDigitalAccents = (ctx, spine, unit, progress, thrust, palette, fade, isCodeMode) => {
         const head = spine[0];
+        const n = spine.length;
 
         // 1. 轨道数字化微光坐标标尺
         ctx.save();
         ctx.strokeStyle = palette.cyan;
         ctx.globalAlpha = palette.alpha * 0.22 * fade;
         ctx.lineWidth = 0.9;
-        ctx.setLineDash?.([3, 7]);
+        ctx.setLineDash?.(ORBIT_DASH);
         ctx.beginPath();
         ctx.ellipse(sceneLeft + sceneW * 0.5, sceneTop + sceneH * 0.49, sceneW * 0.36, sceneH * 0.33, 0, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash?.([]);
+        ctx.setLineDash?.(NO_DASH);
         ctx.restore();
 
-        // 2. V 形数字电路鳞纹 + 比特微像素矩阵（pixels 模式核心数字质感）
+        // 2. V 形数字电路鳞纹（合批为前后 2 次 stroke）+ 比特微像素矩阵（pixels 模式核心数字质感）
         if (!isCodeMode) {
           ctx.save();
           ctx.strokeStyle = palette.pulse;
           ctx.lineWidth = Math.max(0.85, unit * 0.14);
-          for (let i = 3; i < spine.length - 8; i += 3) {
-            const p = spine[i];
-            const span = p.r * 0.72;
-            ctx.globalAlpha = palette.alpha * (0.42 + (1 - p.u) * 0.48) * fade;
+          for (let bucket = 0; bucket < 2; bucket++) {
+            const startI = bucket === 0 ? 3 : 21;
+            const endI = bucket === 0 ? 21 : n - 8;
+            ctx.globalAlpha = palette.alpha * (bucket === 0 ? 0.82 : 0.52) * fade;
             ctx.beginPath();
-            ctx.moveTo(p.x - p.tx * unit * 0.62 + p.nx * span, p.y - p.ty * unit * 0.62 + p.ny * span);
-            ctx.lineTo(p.x + p.tx * unit * 0.58, p.y + p.ty * unit * 0.58);
-            ctx.lineTo(p.x - p.tx * unit * 0.62 - p.nx * span, p.y - p.ty * unit * 0.62 - p.ny * span);
+            for (let i = startI; i < endI; i += 3) {
+              const p = spine[i];
+              const span = p.r * 0.72;
+              const bx = p.x - p.tx * unit * 0.62;
+              const by = p.y - p.ty * unit * 0.62;
+              ctx.moveTo(bx + p.nx * span, by + p.ny * span);
+              ctx.lineTo(p.x + p.tx * unit * 0.58, p.y + p.ty * unit * 0.58);
+              ctx.lineTo(bx - p.nx * span, by - p.ny * span);
+            }
             ctx.stroke();
           }
           const grid = Math.max(4.8, unit * 0.85);
-          for (let i = 2; i < spine.length - 4; i += 1) {
+          const frameStep = Math.floor(progress * 28) * 78.233;
+          for (let i = 2; i < n - 4; i += 1) {
             const p = spine[i];
-            const gx = Math.round(p.x / grid) * grid;
-            const gy = Math.round(p.y / grid) * grid;
-            const hash = Math.sin(i * 12.9898 + Math.floor(progress * 28) * 78.233) * 43758.5453;
+            const hash = Math.sin(i * 12.9898 + frameStep) * 43758.5453;
             const sparkle = hash - Math.floor(hash);
             if (sparkle < 0.36) continue;
+            const gx = Math.round(p.x / grid) * grid;
+            const gy = Math.round(p.y / grid) * grid;
             const tile = grid * (0.44 + sparkle * 0.3);
             ctx.fillStyle = sparkle > 0.74 ? palette.pulse : palette.cyan;
             ctx.globalAlpha = palette.alpha * (0.34 + sparkle * 0.52) * fade * (1 - p.u * 0.55);
@@ -1104,10 +1183,13 @@ window.__ModuleLoader__.load({
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(spine[1].x, spine[1].y);
-        for (let i = 2; i < spine.length - 1; i++) {
-          const mx = (spine[i].x + spine[i + 1].x) * 0.5;
-          const my = (spine[i].y + spine[i + 1].y) * 0.5;
-          ctx.quadraticCurveTo(spine[i].x, spine[i].y, mx, my);
+        for (let i = 2; i < n - 1; i++) {
+          ctx.quadraticCurveTo(
+            spine[i].x,
+            spine[i].y,
+            (spine[i].x + spine[i + 1].x) * 0.5,
+            (spine[i].y + spine[i + 1].y) * 0.5,
+          );
         }
         ctx.strokeStyle = palette.cyan;
         ctx.lineWidth = Math.max(1.2, unit * (isCodeMode ? 0.32 : 0.28));
@@ -1118,14 +1200,15 @@ window.__ModuleLoader__.load({
         ctx.globalAlpha = palette.alpha * 0.78 * fade;
         ctx.stroke();
 
+        ctx.fillStyle = palette.pulse;
+        ctx.globalAlpha = Math.min(1, palette.alpha * 1.9) * fade;
+        const pulseSize = unit * (0.48 + thrust * 0.34);
+        const pulseHalf = pulseSize * 0.5;
         for (let k = 0; k < 4; k++) {
-          const uPulse = 1 - ((progress * 3.1 + k / 4) % 1);
-          const idx = Math.min(spine.length - 1, Math.max(1, Math.floor(uPulse * (spine.length - 1))));
+          const uPulse = 1 - ((progress * 3.1 + k * 0.25) % 1);
+          const idx = Math.min(n - 1, Math.max(1, Math.floor(uPulse * (n - 1))));
           const pt = spine[idx];
-          const size = unit * (0.48 + thrust * 0.34);
-          ctx.fillStyle = palette.pulse;
-          ctx.globalAlpha = Math.min(1, palette.alpha * 1.9) * fade;
-          ctx.fillRect(pt.x - size * 0.5, pt.y - size * 0.5, size, size);
+          ctx.fillRect(pt.x - pulseHalf, pt.y - pulseHalf, pulseSize, pulseSize);
         }
 
         // 摆尾发力瞬间的数字化扩散脉冲环（直观呈现游动劲道）
@@ -1142,7 +1225,7 @@ window.__ModuleLoader__.load({
         }
         ctx.restore();
 
-        // 4. 凌厉菱形龙眼（呼应历史苍螭眼隙）与双飘逸龙须
+        // 4. 凌厉菱形龙眼（呼应历史苍螭眼隙）与双飘逸龙须（合并为单次 stroke）
         ctx.save();
         const eyeX = head.x + head.tx * unit * 1.35 + head.nx * unit * 0.38;
         const eyeY = head.y + head.ty * unit * 1.35 + head.ny * unit * 0.38;
@@ -1156,43 +1239,53 @@ window.__ModuleLoader__.load({
         ctx.closePath();
         ctx.fill();
 
-        // 双龙须随游动速度与高频波动自然飘曳
         ctx.strokeStyle = palette.cyan;
         ctx.lineWidth = Math.max(0.95, unit * 0.16);
         ctx.globalAlpha = palette.alpha * 0.95 * fade;
-        for (const side of [-1, 1]) {
+        ctx.beginPath();
+        const whiskerWave = progress * Math.PI * 22;
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
           const wStartX = head.x + head.tx * unit * 2.15 + head.nx * side * unit * 0.48;
           const wStartY = head.y + head.ty * unit * 2.15 + head.ny * side * unit * 0.48;
-          ctx.beginPath();
           ctx.moveTo(wStartX, wStartY);
           for (let s = 1; s <= 5; s++) {
-            const f = s / 5;
-            const flutter = Math.sin(progress * Math.PI * 22 - s * 1.05 + side) * unit * (0.52 + f * 0.88);
-            const px = wStartX - head.tx * unit * (s * 1.15) + head.nx * (side * unit * (0.72 + f * 1.35) + flutter);
-            const py = wStartY - head.ty * unit * (s * 1.15) + head.ny * (side * unit * (0.72 + f * 1.35) + flutter);
-            ctx.lineTo(px, py);
+            const f = s * 0.2;
+            const flutter = Math.sin(whiskerWave - s * 1.05 + side) * unit * (0.52 + f * 0.88);
+            const lat = side * unit * (0.72 + f * 1.35) + flutter;
+            ctx.lineTo(
+              wStartX - head.tx * unit * (s * 1.15) + head.nx * lat,
+              wStartY - head.ty * unit * (s * 1.15) + head.ny * lat,
+            );
           }
-          ctx.stroke();
         }
+        ctx.stroke();
         ctx.restore();
 
-        // 5. 摆尾甩出的数字化比特尾流（微方像素、扫描短线与 0/1 字符闪点）
+        // 5. 摆尾甩出的数字化比特尾流（微方像素、扫描短线与 0/1 字符闪点；缓存字号字符串避免逐帧重解析）
         ctx.save();
-        ctx.font = `600 ${Math.max(8, Math.round(unit * 1.28))}px ${palette.fontFamily}`;
+        const wakeFontPx = Math.max(8, Math.round(unit * 1.28));
+        if (wakeFontPx !== cachedWakeFontUnit) {
+          cachedWakeFontUnit = wakeFontPx;
+          cachedWakeFont = `600 ${wakeFontPx}px ${palette.fontFamily}`;
+        }
+        ctx.font = cachedWakeFont;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const wakeCount = 18;
+        const driftScale = unit * (3.2 + thrust * 3.2);
+        const alphaBoost = palette.alpha * (0.55 + thrust * 0.45) * fade;
         for (let k = 0; k < wakeCount; k++) {
           const frac = (k + 1) / wakeCount;
-          const anchorIdx = Math.min(spine.length - 1, Math.floor(spine.length * (0.42 + frac * 0.58)));
+          const anchorIdx = Math.min(n - 1, Math.floor(n * (0.42 + frac * 0.58)));
           const pt = spine[anchorIdx];
           const phase = (progress * 3.4 + k * 0.19) % 1;
+          const alpha = (1 - phase) * alphaBoost;
+          if (alpha < 0.02) continue;
           const spread = (k % 2 === 0 ? 1 : -1) * (unit * (0.75 + phase * 3.2));
-          const driftBack = phase * unit * (3.2 + thrust * 3.2);
+          const driftBack = phase * driftScale;
           const px = pt.x - pt.tx * driftBack + pt.nx * spread;
           const py = pt.y - pt.ty * driftBack + pt.ny * spread;
-          const alpha = (1 - phase) * palette.alpha * (0.55 + thrust * 0.45) * fade;
-          if (alpha < 0.02) continue;
           ctx.globalAlpha = alpha;
           ctx.fillStyle = k % 3 === 0 ? palette.pulse : k % 2 === 0 ? palette.cyan : palette.ink;
           if (k % 5 === 0) {
@@ -1220,9 +1313,9 @@ window.__ModuleLoader__.load({
         const cy = sceneTop + sceneH * 0.49;
         const rx = sceneW * 0.36;
         const ry = sceneH * 0.33;
-        const { spine, unit, thrust } = buildDragonSpine(progress, cx, cy, rx, ry, sceneH);
+        const { spine, unit, thrust } = buildDragonSpine(progress, cx, cy, rx, ry, sceneH, spinePool);
         const fade = Math.min(1, progress * 9, (1 - progress) * 7.5);
-        const palette = readThemePalette();
+        const palette = cachedPalette;
 
         // 起势（0..0.15）与潜龙归印收势（0.82..1）处的苍螭龙印回响
         if (progress < 0.16) {
@@ -1234,7 +1327,7 @@ window.__ModuleLoader__.load({
         }
 
         if (activeMode === 'code') {
-          const dpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
+          ensureCodeTexture();
           maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
           maskCtx.clearRect(0, 0, sceneW, sceneH);
           maskCtx.save();
@@ -1293,18 +1386,27 @@ window.__ModuleLoader__.load({
       };
 
       const resize = () => {
-        width = canvas.clientWidth || 0;
-        height = canvas.clientHeight || 0;
-        if (width <= 0 || height <= 0) return;
-        const dpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
+        const nextW = canvas.clientWidth || 0;
+        const nextH = canvas.clientHeight || 0;
+        if (nextW <= 0 || nextH <= 0) return;
+        const nextDpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
+        const pixelW = Math.round(nextW * nextDpr);
+        const pixelH = Math.round(nextH * nextDpr);
+        const geomChanged = nextW !== width || nextH !== height || nextDpr !== dpr;
+        width = nextW;
+        height = nextH;
+        dpr = nextDpr;
+        if (canvas.width !== pixelW || canvas.height !== pixelH) {
+          canvas.width = pixelW;
+          canvas.height = pixelH;
+        }
         mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         sceneW = Math.min(Math.max(width * 0.92, 620), height * 1.65, 1020);
         sceneH = sceneW * 0.56;
         sceneLeft = (width - sceneW) / 2;
         sceneTop = height * 0.45 - sceneH / 2;
-        buildCodeTexture();
+        refreshTheme();
+        if (geomChanged) codeTextureDirty = true;
         if (startedAt !== null) paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
       };
 
@@ -1317,6 +1419,37 @@ window.__ModuleLoader__.load({
           });
         } else {
           resize();
+        }
+      };
+
+      const scheduleTheme = () => {
+        if (disposed || themeRaf) return;
+        const run = () => {
+          themeRaf = 0;
+          if (disposed) return;
+          if (!moving()) { stop(); return; }
+          if (refreshTheme() && startedAt !== null) {
+            paint(typeof performance !== 'undefined' ? performance.now() : Date.now());
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') themeRaf = requestAnimationFrame(run);
+        else run();
+      };
+
+      const onVisibility = () => {
+        if (disposed) return;
+        if (doc.hidden) {
+          if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+          rafId = 0;
+          return;
+        }
+        if (startedAt !== null && moving() && drawable()) {
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - startedAt >= CANGCHI_DURATION_MS) {
+            stop();
+          } else if (!rafId && typeof requestAnimationFrame === 'function') {
+            rafId = requestAnimationFrame(tick);
+          }
         }
       };
 
@@ -1335,13 +1468,13 @@ window.__ModuleLoader__.load({
 
       const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
       sizeObserver?.observe(canvas);
-      const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleResize) : null;
+      const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleTheme) : null;
       if (doc.documentElement) {
         themeObserver?.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-ds-theme-source', 'style', 'class'] });
       }
-      doc.addEventListener?.('visibilitychange', scheduleResize);
-      media?.addEventListener?.('change', scheduleResize);
-      darkMedia?.addEventListener?.('change', scheduleResize);
+      doc.addEventListener?.('visibilitychange', onVisibility);
+      media?.addEventListener?.('change', scheduleTheme);
+      darkMedia?.addEventListener?.('change', scheduleTheme);
       resize();
 
       return {
@@ -1350,12 +1483,14 @@ window.__ModuleLoader__.load({
           disposed = true;
           stop();
           if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
+          if (themeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(themeRaf);
           layoutRaf = 0;
+          themeRaf = 0;
           sizeObserver?.disconnect();
           themeObserver?.disconnect();
-          doc.removeEventListener?.('visibilitychange', scheduleResize);
-          media?.removeEventListener?.('change', scheduleResize);
-          darkMedia?.removeEventListener?.('change', scheduleResize);
+          doc.removeEventListener?.('visibilitychange', onVisibility);
+          media?.removeEventListener?.('change', scheduleTheme);
+          darkMedia?.removeEventListener?.('change', scheduleTheme);
         },
       };
     }

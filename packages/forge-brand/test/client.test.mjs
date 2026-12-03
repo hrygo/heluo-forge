@@ -468,11 +468,12 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   assert.equal(source.includes(svgPathMatch[1].replace(/\s+/gu, ' ').trim().slice(0, 60)), true, 'client.js 应沿用历史苍螭运动路径');
 });
 
-test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式及减动效抑制', () => {
+test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式、性能优化守卫及减动效抑制', () => {
   const rafQueue = [];
   let nowMs = 1000;
   let reducedMotion = false;
-  const drawCalls = { clearRect: 0, fill: 0, stroke: 0, fillRect: 0, fillText: 0, drawImage: 0 };
+  let computedStyleCalls = 0;
+  const drawCalls = { clearRect: 0, fill: 0, stroke: 0, fillRect: 0, fillText: 0, measureText: 0, drawImage: 0 };
 
   function makeCtx() {
     return {
@@ -503,7 +504,7 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
       stroke() { drawCalls.stroke += 1; },
       fillRect() { drawCalls.fillRect += 1; },
       fillText() { drawCalls.fillText += 1; },
-      measureText(t) { return { width: t.length * 5 }; },
+      measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
       drawImage() { drawCalls.drawImage += 1; },
       createLinearGradient() { return { addColorStop() {} }; },
     };
@@ -538,10 +539,15 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
         removeEventListener() {},
       }),
     },
+    getComputedStyle: () => {
+      computedStyleCalls += 1;
+      return { getPropertyValue: () => '', fontFamily: 'monospace' };
+    },
     performance: { now: () => nowMs },
     requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
     cancelAnimationFrame: () => {},
     Path2D: class Path2D {},
+    Float64Array,
     URL,
     console,
   };
@@ -569,11 +575,15 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
   }
   assert.ok(maxThrust - minThrust > 0.5, '苍螭应具备蓄力到发力前冲的速度变化');
 
-  // 48 节脊柱随时间产生自身蛇形摆动
+  // 48 节脊柱随时间产生自身蛇形摆动，且传入复用缓冲时零分配且坐标等价
   const spA = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540);
   const spB = plugin.__test__.buildDragonSpine(0.32, 450, 260, 320, 180, 540);
+  const pool = Array.from({ length: 48 }, () => ({ x: 0, y: 0, u: 0, r: 0, tx: 1, ty: 0, nx: 0, ny: 1 }));
+  const spPooled = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540, pool);
   assert.equal(spA.spine.length, 48);
   assert.notEqual(spA.spine[24].x, spB.spine[24].x);
+  assert.equal(spPooled.spine, pool, '复用缓冲模式应原地写入脊柱数组');
+  assert.deepEqual({ ...spPooled.spine[24] }, { ...spA.spine[24] }, '复用缓冲与纯函数结果应完全一致');
 
   const core = new SlotCore();
   declareUpstreamSeats(core);
@@ -585,10 +595,17 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
   canvasEl.props.ref(makeCanvas(fakeDoc));
   const cleanup = effects.pop()();
 
-  // 普通模式自动播放：绘制比特鳞甲与脊柱光脉
+  // 普通模式自动播放：绘制比特鳞甲与脊柱光脉，且不提前构建离屏代码纹理
   assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
+  assert.equal(drawCalls.measureText, 0, 'pixels 模式不应提前构建离屏代码纹理');
+  const styleCallsAfterInit = computedStyleCalls;
+  for (let step = 0; step < 5; step++) {
+    nowMs += 30;
+    if (rafQueue.length > 0) rafQueue.shift()(nowMs);
+  }
+  assert.equal(computedStyleCalls, styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
 
-  // 播放结束后点击重放：切换为 AI 代码矩阵模式
+  // 播放结束后点击重放：切换为 AI 代码矩阵模式，惰性构建且仅测量 11 条短语一次
   nowMs += 6000;
   while (rafQueue.length > 0) rafQueue.shift()(nowMs);
   const drawImageBefore = drawCalls.drawImage;
@@ -598,6 +615,7 @@ test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点�
     currentTarget: { contains: () => false },
   });
   assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
+  assert.equal(drawCalls.measureText, 11, 'code 纹理惰性构建应缓存 11 条短语宽度而非逐次测量');
 
   // 减少动态效果模式下不再触发绘制
   reducedMotion = true;
