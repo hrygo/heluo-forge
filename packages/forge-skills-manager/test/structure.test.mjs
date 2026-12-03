@@ -41,6 +41,7 @@ for (const [title, file, mutate, expected] of [
   ['view wires its own conversation views', 'client.ts', text => text.replace('var repositoryUI = useRepositoryUI({', 'setupQueryToolViews(ctx, { ns: NS });\n      var repositoryUI = useRepositoryUI({'), /client layer §4 .* §5 setupQueryToolViews/],
   ['tool rows parse their own network', 'query-tool-rows.ts', text => text + '\nexport function bypass() { return fetch("/private"); }'],
   ['tool rows keep browser state', 'query-tool-rows.ts', text => text + '\nlocalStorage.setItem("skills", "enabled");'],
+  ['tool rows create duplicate navigation owner', 'query-tool-rows.ts', text => text + '\nimport { createManagerNavigation } from "./manager-navigation.js"; export const dup = createManagerNavigation();', /factory createManagerNavigation belongs to client.ts/],
   ['navigation store reaches the network', 'manager-navigation.ts', text => text + '\nexport const alias = fetch;'],
   ['state inside assembly', 'index.ts', text => text.replace(' const log =', ' let hiddenSessionState = new Map();\n const log =')],
   ['constant state inside assembly', 'index.ts', text => text.replace(' const log =', ' const hiddenSessionState = new Map();\n const log =')],

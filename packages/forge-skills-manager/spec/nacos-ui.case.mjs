@@ -396,3 +396,20 @@ test('对话工具行的定位请求让发现页用指定名称搜索一次，�
   await ui.flush();
   assert.deepEqual(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path), ['/nacos/list?q=&page=1', '/nacos/list?q=example-skill&page=1', '/nacos/list?q=other-skill&page=1']);
 });
+
+test('下载进行中收到对话定位搜索不打断安装，安装完成后列表刷新与后续搜索不会锁死', async t => {
+  const ui = await harness(t, { holdInstall: true });
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, 1);
+  await ui.click('查看详情');
+  await ui.click('下载到本地');
+  // 安装进行中发来定位搜索请求：不得打断安装，也不能把列表拉取永久卡死。
+  ui.options.searchRequest = { query: 'other-skill', nonce: 11 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, 1, '安装进行中不中断并发起新列表搜索');
+  ui.installs[0].resolve({ name: 'example-skill', root: '/workspace/skills' });
+  await ui.flush();
+  assert.ok(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length >= 2, '安装完成后列表仍可正常刷新，不被挂起的定位搜索锁死');
+  const beforeManual = ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length;
+  await ui.search('manual-query');
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, beforeManual + 1, '安装完成后手动搜索仍正常发起请求');
+});

@@ -1,15 +1,19 @@
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
-import { activeSessionCwds } from "./workspace-scope.js";
+import { activeSessionCwds, activeSessionPreset } from "./workspace-scope.js";
 const QUERY_TOOL_NAMES = ["skills_search", "skills_detail"];
 const ENTERPRISE = "enterprise";
 const INVALID_PARAMS = "error.proto.invalidParams";
+const CANCELLED = "error.proto.cancelled";
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
+const MAX_LOCAL_QUERY_LENGTH = 200;
+const MAX_ENTERPRISE_QUERY_LENGTH = 100;
 const TOOL_TIMEOUT_MS = 6e4;
 const SEARCH_KEYS = ["query", "scope", "source", "state", "limit", "page"];
 const DETAIL_KEYS = ["name", "source", "version"];
 const CONTROL = /[\u0000-\u001f\u007f]/;
-const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const validSourceKey = (value) => typeof value === "string" && KEY.test(value) && !value.includes("..");
 const ACTION_BY_REASON = {
   "error.nacos.unconfigured": "contact-admin",
   "error.nacos.config": "contact-admin",
@@ -40,15 +44,18 @@ function readSearch(raw) {
   const object = readObject(raw, SEARCH_KEYS, "skills_search");
   if (!object.ok) return object;
   const { query, scope, source, state, limit, page } = object.args;
-  if (query !== void 0 && (typeof query !== "string" || query.length > 200 || CONTROL.test(query))) {
-    return { ok: false, failure: invalid("query", "query \u5FC5\u987B\u662F\u4E0D\u8D85\u8FC7 200 \u4E2A\u5B57\u7B26\u3001\u4E0D\u542B\u63A7\u5236\u5B57\u7B26\u7684\u6587\u672C") };
+  if (query !== void 0 && (typeof query !== "string" || query.length > MAX_LOCAL_QUERY_LENGTH || CONTROL.test(query))) {
+    return { ok: false, failure: invalid("query", `query \u5FC5\u987B\u662F\u4E0D\u8D85\u8FC7 ${MAX_LOCAL_QUERY_LENGTH} \u4E2A\u5B57\u7B26\u3001\u4E0D\u542B\u63A7\u5236\u5B57\u7B26\u7684\u6587\u672C`) };
   }
   const resolvedScope = scope === void 0 ? "local" : scope;
   if (resolvedScope !== "local" && resolvedScope !== ENTERPRISE && resolvedScope !== "all") {
     return { ok: false, failure: invalid("scope", "scope \u5FC5\u987B\u662F local\u3001enterprise \u6216 all") };
   }
-  if (source !== void 0 && (resolvedScope === ENTERPRISE || typeof source !== "string" || !KEY.test(source))) {
-    return { ok: false, failure: invalid("source", "source \u5FC5\u987B\u662F\u672C\u5730\u6765\u6E90\u952E\uFF0C\u4F8B\u5982 dsh\u3001agents\u3001codex\u3001claude") };
+  if (query !== void 0 && resolvedScope !== "local" && query.length > MAX_ENTERPRISE_QUERY_LENGTH) {
+    return { ok: false, failure: invalid("query", `\u5305\u542B\u4F01\u4E1A\u5E93\u8303\u56F4\u65F6 query \u5FC5\u987B\u662F\u4E0D\u8D85\u8FC7 ${MAX_ENTERPRISE_QUERY_LENGTH} \u4E2A\u5B57\u7B26\u3001\u4E0D\u542B\u63A7\u5236\u5B57\u7B26\u7684\u6587\u672C`) };
+  }
+  if (source !== void 0 && (resolvedScope === ENTERPRISE || !validSourceKey(source))) {
+    return { ok: false, failure: invalid("source", "source \u5FC5\u987B\u662F\u672C\u5730\u6765\u6E90\u952E\uFF0C\u4F8B\u5982 dsh\u3001agents\u3001codex\u3001claude\u3001project-dsh:<id> \u6216 custom:<id>") };
   }
   if (state !== void 0 && (resolvedScope === ENTERPRISE || state !== "enabled" && state !== "disabled")) {
     return { ok: false, failure: invalid("state", "state \u5FC5\u987B\u662F enabled \u6216 disabled\uFF0C\u53EA\u7528\u4E8E\u672C\u5730\u8303\u56F4") };
@@ -76,7 +83,7 @@ function readDetail(raw) {
   if (typeof name !== "string" || !name || name.length > 128 || name.trim() !== name || name === "." || name === ".." || CONTROL.test(name) || /[/\\]/.test(name)) {
     return { ok: false, failure: invalid("name", "name \u5FC5\u987B\u662F skills_search \u8FD4\u56DE\u7684\u6280\u80FD\u540D\uFF0C\u4E0D\u63A5\u53D7\u8DEF\u5F84") };
   }
-  if (source !== void 0 && source !== ENTERPRISE && (typeof source !== "string" || !KEY.test(source))) {
+  if (source !== void 0 && source !== ENTERPRISE && !validSourceKey(source)) {
     return { ok: false, failure: invalid("source", "source \u5FC5\u987B\u662F\u672C\u5730\u6765\u6E90\u952E\u6216 enterprise") };
   }
   if (version !== void 0 && (typeof version !== "string" || !version || version.length > 128 || CONTROL.test(version))) {
@@ -120,11 +127,19 @@ const scopeOf = (root) => root.scope === "project" ? "project" : "user";
 const workspaceOf = (root) => root.scope === "project" && typeof root.workspaceCwds?.[0] === "string" ? root.workspaceCwds[0] : null;
 const text = (value) => typeof value === "string" ? value : "";
 const stateOf = (value) => typeof value === "boolean" ? value ? "enabled" : "disabled" : null;
+const cancelled = () => ({ ok: false, reason: CANCELLED, detail: "\u6280\u80FD\u67E5\u8BE2\u5DF2\u53D6\u6D88" });
+const throwIfAborted = (signal) => {
+  if (!signal?.aborted) return;
+  const error = new Error("\u6280\u80FD\u67E5\u8BE2\u5DF2\u53D6\u6D88");
+  error.code = CANCELLED;
+  throw error;
+};
 function queryRowMeta(tool, value) {
   if (!plain(value)) return { kind: "failure", reason: INVALID_PARAMS, detail: "\u5DE5\u5177\u6CA1\u6709\u8FD4\u56DE\u53EF\u5C55\u793A\u7684\u7ED3\u679C" };
   if (value.ok === false) return { kind: "failure", reason: text(value.reason) || INVALID_PARAMS, detail: text(value.detail) };
   if (tool === "skills_search") {
-    const items = [];
+    const enterpriseItems = [];
+    const localItems = [];
     const failed = [];
     let total = 0;
     for (const scope of Array.isArray(value.scopes) ? value.scopes : []) {
@@ -133,21 +148,29 @@ function queryRowMeta(tool, value) {
         if ((scope.scope === "local" || scope.scope === ENTERPRISE) && !failed.some((entry) => entry.scope === scope.scope)) failed.push({ scope: scope.scope, reason: text(scope.reason) });
         continue;
       }
-      if (typeof scope.total === "number") total += scope.total;
-      for (const item of Array.isArray(scope.items) ? scope.items : []) {
+      const rawItems = Array.isArray(scope.items) ? scope.items : [];
+      let validEnterprise = 0;
+      for (const item of rawItems) {
         if (!plain(item) || typeof item.name !== "string") continue;
-        items.push(scope.scope === ENTERPRISE ? { name: item.name, where: ENTERPRISE, ...typeof item.version === "string" ? { version: item.version } : {}, state: null } : {
-          name: item.name,
-          label: text(item.sourceLabel),
-          where: "local",
-          source: text(item.source),
-          ...item.scope === "project" ? { scope: "project" } : {},
-          ...typeof item.workspace === "string" ? { workspace: item.workspace } : {},
-          state: stateOf(item.enabled)
-        });
+        if (scope.scope === ENTERPRISE) {
+          validEnterprise++;
+          enterpriseItems.push({ name: item.name, where: ENTERPRISE, ...typeof item.version === "string" ? { version: item.version } : {}, state: null });
+        } else {
+          localItems.push({
+            name: item.name,
+            label: text(item.sourceLabel),
+            where: "local",
+            source: text(item.source),
+            ...item.scope === "project" ? { scope: "project" } : {},
+            ...typeof item.workspace === "string" ? { workspace: item.workspace } : {},
+            state: stateOf(item.enabled)
+          });
+        }
       }
+      if (scope.scope === ENTERPRISE) total += validEnterprise;
+      else if (typeof scope.total === "number") total += scope.total;
     }
-    return { kind: "search", query: text(value.query), total, items: items.slice(0, ROW_ITEMS), failed };
+    return { kind: "search", query: text(value.query), total, items: [...enterpriseItems, ...localItems].slice(0, ROW_ITEMS), failed };
   }
   const enterprise = value.source === ENTERPRISE;
   return {
@@ -163,7 +186,22 @@ function queryRowMeta(tool, value) {
     description: text(value.description)
   };
 }
-function localHit(root, skill) {
+function loadedByHostPredicate(roots, activePreset) {
+  const projectWinners = /* @__PURE__ */ new Set();
+  for (const root of roots) {
+    if (root.scope !== "project") continue;
+    for (const skill of root.skills) {
+      if (skill.winner === true) projectWinners.add(skill.canonicalName ?? skill.name);
+    }
+  }
+  return (root, skill) => {
+    if (skill.winner !== true) return false;
+    if (root.scope !== "project" && projectWinners.has(skill.canonicalName ?? skill.name)) return false;
+    if (root.kind === "preset" && activePreset && root.presetId && root.presetId !== activePreset) return false;
+    return true;
+  };
+}
+function localHit(root, skill, loadedByHost) {
   const project = root.scope === "project";
   return {
     name: skill.name,
@@ -176,7 +214,7 @@ function localHit(root, skill) {
     enabled: skill.managerEnabled === true,
     modelInvocable: skill.effectiveModelInvocable === true,
     userInvocable: skill.effectiveUserInvocable === true,
-    loadedByHost: skill.winner === true,
+    loadedByHost,
     category: categoryName(root, skill),
     note: skill.customNote ?? null,
     description: skill.description,
@@ -186,10 +224,16 @@ function localHit(root, skill) {
 }
 function buildQueryTools(ports, context) {
   async function scopeOptions(exec) {
-    return { projectCwds: context.projectCwds(exec.agent), presetRoots: await ports.presetRoots() };
+    throwIfAborted(exec.signal);
+    const presetRoots = await ports.presetRoots();
+    throwIfAborted(exec.signal);
+    return { projectCwds: context.projectCwds(exec.agent), presetRoots };
   }
   async function searchLocal(args, exec) {
+    throwIfAborted(exec.signal);
     const snapshot = await ports.local.state(await scopeOptions(exec));
+    throwIfAborted(exec.signal);
+    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
     const hits = [];
     let sourceSeen = false;
     for (const root of snapshot.roots) {
@@ -201,7 +245,7 @@ function buildQueryTools(ports, context) {
         if (args.state === "enabled" && skill.managerEnabled !== true) continue;
         if (args.state === "disabled" && skill.managerEnabled === true) continue;
         if (!matches(args.query, [skill.name, skill.declaredName, skill.description, categoryName(root, skill), skill.customNote])) continue;
-        hits.push(localHit(root, skill));
+        hits.push(localHit(root, skill, isLoaded(root, skill)));
       }
     }
     const warnings = snapshot.warnings.map((warning) => ({ code: warning.code ?? "warning.scan", error: warning.error ?? "" }));
@@ -233,6 +277,10 @@ function buildQueryTools(ports, context) {
     if (args.scope !== ENTERPRISE) scopes.push(await settleScope("local", () => searchLocal(args, exec)));
     if (args.scope !== "local") scopes.push(await settleScope(ENTERPRISE, () => searchEnterprise(args, exec)));
     const failures = scopes.filter(isScopeFailure);
+    if (exec.signal?.aborted) {
+      const enterpriseCancel = failures.find((scope) => scope.reason === "error.nacos.cancelled");
+      return enterpriseCancel && args.scope === ENTERPRISE ? { ok: false, reason: enterpriseCancel.reason, detail: enterpriseCancel.detail } : cancelled();
+    }
     if (failures.length === scopes.length) {
       const { reason, detail: detail2, action, params } = failures[0];
       return { ok: false, reason, detail: detail2, ...action === void 0 ? {} : { action }, ...params === void 0 ? {} : { params } };
@@ -242,9 +290,12 @@ function buildQueryTools(ports, context) {
   async function detailLocal(args, exec) {
     const options = await scopeOptions(exec);
     const snapshot = await ports.local.state(options);
-    const copies = snapshot.roots.flatMap((root) => root.skills.filter((skill) => skill.name === args.name).map((skill) => ({ root, skill })));
-    const requested = args.source === void 0 ? copies.find((hit) => hit.skill.winner === true) ?? copies[0] : copies.find((hit) => hit.root.key === args.source);
+    throwIfAborted(exec.signal);
+    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const copies = snapshot.roots.flatMap((root) => root.skills.filter((skill) => skill.name === args.name).map((skill) => ({ root, skill, loaded: isLoaded(root, skill) })));
+    const requested = args.source === void 0 ? copies.find((hit) => hit.loaded) ?? copies[0] : copies.find((hit) => hit.root.key === args.source);
     const detail2 = await ports.local.skillDetail(requested?.root.key ?? args.source ?? "dsh", args.name, options);
+    throwIfAborted(exec.signal);
     if ("ok" in detail2) {
       const rejected = operationRejection(detail2);
       return withAction({ ok: false, reason: rejected.code, detail: rejected.error });
@@ -265,7 +316,7 @@ function buildQueryTools(ports, context) {
       enabled: requested ? requested.skill.managerEnabled === true : null,
       modelInvocable: requested ? requested.skill.effectiveModelInvocable === true : null,
       userInvocable: requested ? requested.skill.effectiveUserInvocable === true : null,
-      loadedByHost: requested ? requested.skill.winner === true : null,
+      loadedByHost: requested ? requested.loaded : null,
       loadable: detail2.loadable,
       sourceReadOnly: detail2.sourceReadOnly,
       issues: issuesOf(detail2),
@@ -274,7 +325,7 @@ function buildQueryTools(ports, context) {
       bodyTokens: detail2.bodyTokens,
       body: detail2.body,
       next: NEXT_STEPS,
-      ...copies.length > 1 ? { copies: copies.map((hit) => ({ source: hit.root.key, sourceLabel: hit.root.label, enabled: hit.skill.managerEnabled === true, loadedByHost: hit.skill.winner === true })) } : {}
+      ...copies.length > 1 ? { copies: copies.map((hit) => ({ source: hit.root.key, sourceLabel: hit.root.label, enabled: hit.skill.managerEnabled === true, loadedByHost: hit.loaded })) } : {}
     };
   }
   async function detailEnterprise(args, exec) {
@@ -353,7 +404,10 @@ function buildQueryTools(ports, context) {
 function installQueryTools(ctx, ports) {
   const tools = ctx.tools;
   if (!tools || typeof tools.register !== "function") throw new Error("skills-manager: host tools.register is required for chat skill queries");
-  const definitions = buildQueryTools(ports, { projectCwds: (agent) => activeSessionCwds(ctx, agent?.id) });
+  const definitions = buildQueryTools(ports, {
+    projectCwds: (agent) => activeSessionCwds(ctx, agent?.id),
+    activePreset: (agent) => activeSessionPreset(ctx, agent?.id)
+  });
   ctx.effect(() => {
     const disposers = [];
     const release = () => {

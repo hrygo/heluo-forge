@@ -355,6 +355,7 @@ export const queryTurnDefinition = {
   kind: QUERY_TURN_KEY,
   match(event: QueryTurnEvent): { id: string; role: "start" | "update" } | null {
     const data = eventData(event);
+    if (typeof data.turn !== "number" || !Number.isFinite(data.turn)) return null;
     if (event?.type === "tool/call" && isQueryTool(data.name)) return { id: String(data.turn), role: "start" };
     // 结果事件不带工具名，只能先接下再按调用号核对；不是本插件的调用时原样返回状态。
     if (event?.type === "tool/result") return { id: String(data.turn), role: "start" };
@@ -367,7 +368,7 @@ export const queryTurnDefinition = {
     return applyQueryEvent(context.state, match.event);
   },
   buildLocationData(context: QueryTurnContext, scope: "step" | "turn", previous: LocationData | null): LocationData | null {
-    if (scope !== "turn" || !context.state) return null;
+    if (scope !== "turn" || !context.state || !context.state.results.length) return null;
     const value = { results: context.state.results };
     if (previous?.kind === "turn" && previous.turn === context.state.turn && previous.key === QUERY_TURN_KEY && plain(previous.value) && previous.value.results === value.results) return previous;
     return { kind: "turn", turn: context.state.turn, key: QUERY_TURN_KEY, value };
@@ -399,6 +400,9 @@ export interface QueryTurnEntryProps {
   t: Translate;
   /** 技能管理面板当前能否打开；不能时技能只显示为标签，不放通用入口。 */
   canOpen?: boolean;
+  /** 动态读取面板可用性；与 subscribeCanOpen 配合，异步就绪或切换入口位置后自动刷新。 */
+  getCanOpen?: () => boolean;
+  subscribeCanOpen?: (listener: () => void) => () => void;
   openManager?: ManagerNavigationOpen;
   /** 宿主按钮原语，只用于「打开技能管理」；缺省时退回原生按钮。 */
   Button?: React.ComponentType<React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }>;
@@ -419,11 +423,30 @@ const LISTED_SKILLS = 5;
  */
 export function QueryTurnEntry(props: QueryTurnEntryProps) {
   ensureQueryRowStyle();
+  const readCanOpen = () => (typeof props.getCanOpen === "function" ? props.getCanOpen() === true : props.canOpen === true);
+  const currentCanOpen = readCanOpen();
+  const [, setAvailabilityTick] = React.useState(0);
+  const lastCanOpen = React.useRef(currentCanOpen);
+  lastCanOpen.current = currentCanOpen;
+  const readCanOpenRef = React.useRef(readCanOpen);
+  readCanOpenRef.current = readCanOpen;
+  React.useEffect(() => {
+    if (typeof props.subscribeCanOpen !== "function") return;
+    const sync = () => {
+      const next = readCanOpenRef.current();
+      if (next !== lastCanOpen.current) {
+        lastCanOpen.current = next;
+        setAvailabilityTick(value => value + 1);
+      }
+    };
+    sync();
+    return props.subscribeCanOpen(sync);
+  }, [props.subscribeCanOpen]);
   const model = queryTurnModel(props.turn);
   if (!model) return null;
   const t = props.t;
   const Button = props.Button ?? NativeButton;
-  const canOpen = props.canOpen === true && typeof props.openManager === "function";
+  const canOpen = currentCanOpen && typeof props.openManager === "function";
   const open = props.openManager ?? (() => {});
   const targetOf = (skill: QuerySkill): ManagerNavigationTarget => skill.where === "enterprise"
     ? { tab: "enterprise", name: skill.name }
@@ -459,6 +482,8 @@ export interface SetupQueryToolViewsOptions {
   openManager?: ManagerNavigationOpen;
   /** 技能管理面板当前能否打开；false 时不放入口按钮。 */
   canOpenManager?: () => boolean;
+  /** 面板可用性变化通知；提供时回答下方入口自动重渲染，不依赖父组件刷新。 */
+  subscribeCanOpenManager?: (listener: () => void) => () => void;
   Button?: React.ComponentType<RowButtonProps>;
   toolNames?: readonly string[];
 }
@@ -487,7 +512,13 @@ export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolV
   const track = (register: () => unknown) => {
     try {
       const unregister = register();
-      const dispose: () => void = typeof unregister === "function" ? (unregister as () => void) : () => {};
+      const rawDispose: () => void = typeof unregister === "function" ? (unregister as () => void) : () => {};
+      let disposed = false;
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        rawDispose();
+      };
       if (released) dispose();
       else disposers.push(dispose);
       return dispose;
@@ -509,7 +540,9 @@ export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolV
     ctx.inject(["uiConversation"], scoped => {
       const events = scoped.uiConversation?.events;
       if (released || !events || typeof events.register !== "function") return;
-      track(() => events.register(queryTurnDefinition));
+      const register = () => track(() => events.register(queryTurnDefinition));
+      if (typeof scoped.effect === "function") scoped.effect(register, "skills-manager: query turn definition");
+      else register();
     });
   }
   ctx.slots.inject("conversation.chat.turnTail", () => {
@@ -519,6 +552,8 @@ export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolV
         ...(ownerProps ?? {}),
         t,
         canOpen: options.canOpenManager?.() === true,
+        ...(options.canOpenManager ? { getCanOpen: options.canOpenManager } : {}),
+        ...(options.subscribeCanOpenManager ? { subscribeCanOpen: options.subscribeCanOpenManager } : {}),
         openManager: options.openManager,
         ...(options.Button ? { Button: options.Button } : {}),
       } as QueryTurnEntryProps)));

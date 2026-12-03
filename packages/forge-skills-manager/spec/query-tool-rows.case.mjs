@@ -9,7 +9,7 @@ import { QUERY_TOOL_NAMES, queryRowMeta } from '../lib/query-tools.js';
 
 const {
   QueryToolRow, queryRowModel, QueryTurnEntry, queryTurnModel, queryTurnDefinition, mergeQuerySkills, setupQueryToolViews,
-  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, queryRowLocales, createManagerNavigation, navigationPlan, locateExpansionKeys,
+  QUERY_ROW_TOOL_NAMES, QUERY_TURN_KEY, queryRowLocales, createManagerNavigation, navigationPlan, locateExpansionKeys, matchWorkspaceRow,
 } = rowsModule;
 const h = React.createElement;
 const BASE = { 'status.enabled': '已启用', 'status.disabled': '已停用' };
@@ -59,14 +59,14 @@ test('行模型：准备与进行中只显示标题和状态，主题来自调�
   }
 });
 
-test('搜索结果行：摘要与条目来自 Host 投影，不含任何入口', () => {
+test('搜索结果行：摘要与条目来自 Host 投影，企业库命中优先，不含任何入口', () => {
   const model = queryRowModel('skills_search', 'result', settled('skills_search', { query: '周报' }, searchValue), zh);
   assert.deepEqual(model, {
     state: 'ok', title: '搜索技能「周报」', summary: '找到 3 个技能',
     items: [
+      { key: 'enterprise::weekly-report', name: 'weekly-report', detail: '企业技能库 · 1.0.0', state: null },
       { key: 'local:dsh:weekly-report', name: 'weekly-report', detail: 'DSH · 已停用', state: 'disabled' },
       { key: 'local:codex:report-tool', name: 'report-tool', detail: 'Codex · 已启用', state: 'enabled' },
-      { key: 'enterprise::weekly-report', name: 'weekly-report', detail: '企业技能库 · 1.0.0', state: null },
     ],
     more: 0, notes: [], description: '',
   });
@@ -118,7 +118,7 @@ test('工具行渲染：任何状态下都没有按钮，展开后是结果与�
   assert.equal(toggle.props['aria-expanded'], false);
   await click(toggle);
   assert.equal(toggle.props['aria-expanded'], true);
-  assert.deepEqual(done.root.findAllByType('li').map(node => text(node)), ['weekly-reportDSH · 已停用', 'report-toolCodex · 已启用', 'weekly-report企业技能库 · 1.0.0']);
+  assert.deepEqual(done.root.findAllByType('li').map(node => text(node)), ['weekly-report企业技能库 · 1.0.0', 'weekly-reportDSH · 已停用', 'report-toolCodex · 已启用']);
   assert.ok(text(done.toJSON()).includes('回到技能管理的入口在回答下方。'));
   assert.equal(buttons(done).length, 0);
 
@@ -220,8 +220,8 @@ test('一轮里多次查询合并成一份技能清单：按技能去重、保�
   ]);
   assert.deepEqual(merged.skills.map(skill => [skill.key, skill.name, skill.where, skill.label, skill.source, skill.scope]), [
     ['local:dsh:a', 'a', 'local', 'DSH', 'dsh', 'user'],
-    ['local:codex:b', 'b', 'local', 'Codex', 'codex', 'user'],
     ['enterprise::a', 'a', 'enterprise', '', '', 'user'],
+    ['local:codex:b', 'b', 'local', 'Codex', 'codex', 'user'],
   ]);
   assert.deepEqual(merged.failed, [{ scope: 'enterprise', reason: 'error.nacos.unconfigured' }]);
   assert.equal(merged.total, 3);
@@ -454,4 +454,97 @@ test('定位展开：键与页面渲染来源分组、分类分组时使用的�
   assert.deepEqual(locateExpansionKeys('project', '/work/demo|', 'codex', 'a', roots), [JSON.stringify(['project', '/work/demo|', 'codex', '', '', ''])], '项目页签带工作区前缀');
   for (const empty of [[], [rootView('dsh', [])]]) assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'a', empty), [], '数据没到齐时返回空');
   assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'a', [{ ...roots[0], categories: [{ id: 'c9', name: 'x' }] }]), [JSON.stringify(['user', '', 'dsh', '', '', '']), JSON.stringify(['category', '', 'dsh', 'none'])], '技能记着的分类已不存在时归入未分类');
+});
+
+test('入口卡片订阅面板可用性变化：异步就绪或切回仅设置后无需外部重渲染即可切换按钮状态', async t => {
+  let available = false;
+  const listeners = new Set();
+  const subscribe = listener => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+  const notify = () => { for (const listener of [...listeners]) listener(); };
+  const h1 = host();
+  const release = setupQueryToolViews(h1.ctx, {
+    ns: 'skills-manager',
+    canOpenManager: () => available,
+    subscribeCanOpenManager: subscribe,
+    openManager: () => {},
+  });
+  t.after(() => { release(); h1.restore(); });
+  declare(h1);
+  const tail = h1.registered.find(entry => entry.options.name === 'conversation.chat.turnTail').component;
+  const turn = turnWith({ results: [oneLocal()] });
+  let renderer;
+  await act(async () => { renderer = TestRenderer.create(h(tail, { turn, seq: 1 })); });
+  t.after(() => act(() => renderer.unmount()));
+  assert.equal(buttons(renderer).length, 0, '初始面板未就绪时无按钮');
+  assert.equal(listeners.size, 1, '已订阅可用性变化');
+  await act(async () => { available = true; notify(); });
+  assert.equal(buttons(renderer).length, 2, '面板异步就绪后自动升级为可点按钮，无需父组件重渲染');
+  await act(async () => { available = false; notify(); });
+  assert.equal(buttons(renderer).length, 0, '切回仅设置后自动降级为只读标签');
+});
+
+test('定位存储支持按 seq 消费，防止重挂载重放；无效 seq 不清掉更新的请求', () => {
+  const navigation = createManagerNavigation();
+  const firstSeq = navigation.request({ tab: 'enterprise', name: 'first-skill' });
+  assert.equal(firstSeq, 1);
+  const secondSeq = navigation.request({ tab: 'local', name: 'second-skill', source: 'dsh' });
+  assert.equal(secondSeq, 2);
+  navigation.ack(firstSeq);
+  assert.equal(navigation.read()?.seq, 2, '消费旧 seq 不影响更新的请求');
+  navigation.ack(secondSeq);
+  assert.equal(navigation.read(), null, '消费当前 seq 后清空待处理请求，防止重挂载重放');
+  navigation.ack(secondSeq);
+  assert.equal(navigation.read(), null, '重复消费是幂等的');
+});
+
+test('工作区匹配支持登记路径、projectRoot、子目录以及 Windows 大小写和分隔符', () => {
+  const rows = [
+    { name: 'alpha', path: '/work/alpha', projectRoot: '/work/alpha', registeredPaths: ['/work/alpha'], available: true },
+    { name: 'mono', path: '/private/tmp/mono', projectRoot: '/private/tmp/mono', registeredPaths: ['/tmp/mono'], available: true },
+    { name: 'nested', path: '/private/tmp/mono/packages/sub', projectRoot: '/private/tmp/mono/packages/sub', registeredPaths: ['/tmp/mono/packages/sub'], available: true },
+    { name: 'win', path: 'C:\\Work\\Repo', projectRoot: 'C:\\Work\\Repo', registeredPaths: ['C:\\Work\\Repo'], available: true },
+    { name: 'offline', path: '/work/offline', projectRoot: '/work/offline', registeredPaths: ['/work/offline'], available: false },
+  ];
+  assert.equal(matchWorkspaceRow(rows, '/tmp/mono')?.name, 'mono', '按登记路径精确匹配');
+  assert.equal(matchWorkspaceRow(rows, '/private/tmp/mono')?.name, 'mono', '按 realpath 的 projectRoot 匹配');
+  assert.equal(matchWorkspaceRow(rows, '/private/tmp/mono/apps/web')?.name, 'mono', '会话位于子目录时匹配所属仓库');
+  assert.equal(matchWorkspaceRow(rows, '/private/tmp/mono/packages/sub/src')?.name, 'nested', '嵌套仓库优先匹配最深一层');
+  assert.equal(matchWorkspaceRow(rows, 'c:/work/repo/src')?.name, 'win', 'Windows 大小写和斜杠归一匹配');
+  assert.equal(matchWorkspaceRow(rows, '/work/offline'), undefined, '不可用工作区不参与匹配');
+  assert.equal(matchWorkspaceRow(rows, '/work/other'), undefined);
+});
+
+test('节点定义忽略无效 turn 事件，无技能查询结果的轮次不挂载空载荷，并绑定 scoped.effect 清理', () => {
+  for (const bad of [
+    { type: 'tool/call', data: { name: 'skills_search', callId: 'c1', arguments: '{}' } },
+    { type: 'tool/call', data: { turn: 'bad', name: 'skills_search', callId: 'c1', arguments: '{}' } },
+    { type: 'tool/result', data: { turn: Number.NaN, message: { source: { callId: 'c1' } } } },
+  ]) {
+    assert.equal(queryTurnDefinition.match(bad), null, JSON.stringify(bad));
+  }
+  const emptyTurn = assemble([resultEvent(9, 'other-tool', { kind: 'read' })]);
+  assert.equal(emptyTurn.published, null, '没有技能查询结果的普通工具轮次不发布空对象');
+
+  let disposed = 0, scopedCleanup;
+  const ctx = {
+    locale: { register: () => () => {}, bind: () => key => key },
+    slots: { inject: () => {}, register: () => () => {} },
+    inject: (deps, callback) => {
+      if (deps.includes('uiConversation')) {
+        callback({
+          uiConversation: { events: { register: () => () => { disposed++; } } },
+          effect(fn) { scopedCleanup = fn(); },
+        });
+      }
+    },
+  };
+  const release = setupQueryToolViews(ctx, { ns: 'ns' });
+  assert.equal(typeof scopedCleanup, 'function', 'uiConversation 注册应绑定到 scoped.effect');
+  scopedCleanup();
+  assert.equal(disposed, 1, 'uiConversation 重启时清理旧节点定义');
+  release();
+  assert.equal(disposed, 1, '外层释放不重复注销已释放的句柄');
 });

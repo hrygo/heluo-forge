@@ -86,6 +86,8 @@ export interface SessionSnapshot {
 export interface SectionProps {
     t: Translate;
     useSessions?: (selector: (snapshot?: SessionSnapshot) => string | undefined) => string | undefined;
+    /** 仅侧边栏主面板消费对话入口发来的定位请求；设置页实例不窃取也不重放。 */
+    acceptNavigation?: boolean;
 }
 export interface Filters {
     query: string;

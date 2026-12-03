@@ -6,6 +6,27 @@
 
 本地技能管理与 Nacos 只读发现；Skill Manager 由自己的 TGZ 与补丁独立安装，enterprise 不依赖、捆绑或挂载它。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内提供 `skills_search` 与 `skills_detail` 两个只读 Agent 工具，覆盖本地各来源与企业公共库；`tools` 为必需注入，不注册写类工具。对话中每次查询在过程区有只读工具行，回答下方有回到技能管理的入口卡片：技能是可点的胶囊，企业库技能定位到「发现」页签的搜索结果，本地技能不做筛选，滚动到该技能并高亮；「打开技能管理」只打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
 
+## 2026-12-03 对话查询代码审查与缺陷修复
+
+对分支 `feat/skills-chat-query`（基线提交 `9a62e0ab`）的对话内技能查询与回答下方入口代码进行全量审查并修复检出的缺陷：
+
+- **Host 侧（`query-tools.ts`、`workspace-scope.ts`、`nacos.ts`）**：放宽 `KEY` 正则以接受合法的冒号来源键（`project-*:<16hex>`、`custom:<slug>`）并禁止 `..`；含企业库范围时将 `query` 上限对齐 Nacos 的 100 字符；`queryRowMeta` 改为企业库命中优先且企业库计数只计本页实际可用条目、不累加含草稿/下线的上游 `page.total`；按当前会话的项目覆盖关系与激活预设 `agentPreset` 计算 `loadedByHost`；本地查询响应 `exec.signal.aborted`；`nacos.detail` 透传 `namespaceId` 与合法 `downloadCount`。
+- **客户端与导航（`manager-navigation.ts`、`sidebar-entry.ts`、`query-tool-rows.ts`、`nacos-ui.ts`、`client.ts`、`client-types.ts`）**：定位存储新增单调 `seq` 返回值与 `ack(seq)` 消费，仅侧边栏主面板消费定位请求，避免重挂载、切换会话或打开设置页重放旧定位；新增 `matchWorkspaceRow` 支持登记路径、`projectRoot`/符号链接、子目录与 Windows 路径归一匹配；`SidebarEntryController` 暴露 `subscribe` 并在 `layout`/`sidebar.panellist`/`destroy` 变更时通知，`QueryTurnEntry` 订阅面板可用性变化以响应异步 `/sidebar-entry` 与运行期入口切换；`openManager` 在不可打开或打开失败时撤回请求；`nacos-ui` 在下载进行中收到定位搜索时推进序号并提前返回，消除安装结束后列表拉取永久锁死；`SkillManagerView` 修正 `applyNavigation` 过期闭包、`refresh` 函数式更新、全局定位避开 `allRoots` 中排前的项目根、`locateProps` 校验当前页签并单目标匹配，以及切换目标/清空定位时清理旧节点 `is-located` 类；`queryTurnDefinition` 校验有限数字 `turn`、空结果轮次返回 `null` 并绑定 `scoped.effect` 清理。
+- **结构守卫与文档**：`scripts/structure.mjs` 将 `createManagerNavigation` 纳入工厂所有权表并补齐变异测试；`packages/forge-skills-manager/README.md` 对齐入口卡片仅在有命中技能或部分来源查询失败时显示的事实表述；重建 `lib/` 产物。
+
+环境：macOS arm64，Node 24.22.3（受限沙盒，无法绑定 `127.0.0.1` 环回端口），验证对象为分支 `feat/skills-chat-query` 修复后的源码与生成物。全部新增回归用例均先在未修复代码上运行确认因原缺陷失败，修复后复测通过。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-skills-manager build`；`pnpm check:skills-manager` | 通过：27 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test spec/query-tools.case.mjs spec/nacos.case.mjs spec/nacos-ui.case.mjs spec/query-tool-rows.case.mjs spec/route-lifecycle.case.mjs spec/sidebar-entry-lifecycle.case.mjs test/structure.test.mjs test/independent-package.test.mjs tests/skills-manager-iam.test.mjs` | 204/204 通过，约 11.3 秒（覆盖冒号来源键、100 字符企业库限制、取消信号、企业库优先与可用计数、`loadedByHost` 项目覆盖与激活预设、`nacos.detail` 字段、下载中定位防锁死、入口卡片响应式订阅、`ack` 消费、工作区匹配、无效 `turn`/空轮次/`scoped.effect` 清理与 `createManagerNavigation` 重复实例化变异） |
+| `node packages/forge-skills-manager/spec/query-row-entry.case.mjs` | 通过（新增重挂载与设置页不重放、`/sidebar-entry` 异步到达响应式升级、子目录/符号链接项目定位、全局定位避开项目根与切页不串标、已挂载面板不闪空与切换目标清理旧高亮） |
+| 其余受影响包内回归（`categories-ui`、`client-scope`、`invocation-policy-ui`、`provenance-ui`、`settings-nav-icon`、`unified-filter-actions`、`workspace-project-page`、`bundled-credentials`、`nacos-credentials`、`p1-resource-admission`、`p2-reliability`、`provider-policy`、`runtime-validation`） | 51/51 通过，约 0.44 秒 |
+| `pnpm check:docs`、`pnpm check:repo`、`git diff --check` | 通过（255 文档、2324 本地链接、13 个包） |
+| `pnpm check:version` | 本次修改零告警；仅本机被忽略的 `.claude/settings.local.json` 报 2 项既有告警 |
+
+未验项：本轮修复后尚未在允许绑定环回端口的宿主机复跑依赖 `127.0.0.1` 监听端口的既有 HTTP 用例、`pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>`、`scripts/verify-host.mjs`，也尚未重新打包 TGZ 安装到调试 profile 进行浏览器端滚动、高亮与模型对话人工验收。
+
 ## 2026-12-03 入口移到回答下方与无筛选定位
 
 用户在浏览器验收后提出两点：入口按钮落在被折叠的过程区里，默认看不见；每次跳转都带一个固定的技能名称筛选。本轮把入口移到回答下方，并取消本地定位的筛选。

@@ -23,9 +23,11 @@ export type ManagerNavigationPlan =
   | { tab: "unchanged"; reset: { nonce: number } };
 
 export interface ManagerNavigation {
-  request(target: ManagerNavigationTarget): void;
-  /** 最近一次请求；页面挂载时先读它，补做挂载前发起的定位。 */
+  request(target: ManagerNavigationTarget): number;
+  /** 最近一次尚未消费的请求；页面挂载时先读它，补做挂载前发起的定位。 */
   read(): ManagerNavigationRequest | null;
+  /** 消费指定序号的请求，防止面板重挂载或切换会话时反复重放旧定位。 */
+  ack(seq: number): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -69,17 +71,65 @@ export function locateExpansionKeys(scope: "user" | "project", prefix: string, s
   return [];
 }
 
-/** 单一所有者的定位请求存储：只保留最近一次请求，页面未挂载也不丢失。 */
+function normalizeWorkspacePath(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
+  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
+  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+
+/**
+ * 将对话项目技能携带的会话路径匹配到已登记工作区行：
+ * 先按登记路径 / projectRoot / path 精确匹配，再按最深祖先目录匹配（覆盖仓库子目录与 macOS 符号链接路径）。
+ */
+export function matchWorkspaceRow<T extends { available: boolean; path?: string; projectRoot?: string; registeredPaths: string[] }>(
+  rows: readonly T[],
+  target: string,
+): T | undefined {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return undefined;
+  const available = rows.filter(row => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  const basesOf = (row: T) => [
+    ...row.registeredPaths,
+    ...(typeof row.projectRoot === "string" ? [row.projectRoot] : []),
+    ...(typeof row.path === "string" ? [row.path] : []),
+  ].map(normalizeWorkspacePath).filter(Boolean);
+  for (const row of available) {
+    if (basesOf(row).includes(wanted)) return row;
+  }
+  let best: { row: T; depth: number } | undefined;
+  for (const row of available) {
+    for (const base of basesOf(row)) {
+      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
+      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
+        best = { row, depth: base.length };
+      }
+    }
+  }
+  return best?.row;
+}
+
+/** 单一所有者的定位请求存储：只保留最近一次未消费请求，页面未挂载也不丢失。 */
 export function createManagerNavigation(): ManagerNavigation {
   let current: ManagerNavigationRequest | null = null;
+  let lastSeq = 0;
   const listeners = new Set<() => void>();
   return {
     request(target) {
+      const seq = ++lastSeq;
       // 保存只读副本：调用方之后改写自己的对象不影响已登记的定位。
-      current = Object.freeze({ seq: (current?.seq ?? 0) + 1, target: Object.freeze({ ...target }) });
+      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
       for (const listener of [...listeners]) listener();
+      return seq;
     },
     read: () => current,
+    ack(seq) {
+      if (current && current.seq === seq) current = null;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {

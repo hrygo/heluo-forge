@@ -15,10 +15,11 @@ const SKILL = { name: "weekly-report", declaredName: "weekly-report", descriptio
  * 一份独立的客户端包实例。定位存储是包内状态，每个场景各启动一次。
  * `location` 是 Host 已保存的入口位置；假 React 不挂载 DOM，副作用按依赖比较收集后由用例显式执行。
  */
-function boot({ location = "both" } = {}) {
+function boot({ location = "both", holdSidebarEntry = false, stateRoots, workspaces, workspaceDetailsByPath } = {}) {
   let definition, cursor = 0, outerState = [], innerState = [], effects = [];
   let state = outerState;
-  const registered = new Map(), selectedPanels = [], fetched = [], definitions = [];
+  let resolveSidebarEntry;
+  const registered = new Map(), selectedPanels = [], fetched = [], definitions = [], cleanups = [];
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity).filter(child => child != null && typeof child !== "boolean") }),
     useState(initial) {
@@ -31,7 +32,7 @@ function boot({ location = "both" } = {}) {
     useEffect(effect, deps) {
       const index = cursor++, slot = state[index];
       const changed = !slot || !deps || deps.length !== slot.deps?.length || deps.some((item, at) => !Object.is(item, slot.deps[at]));
-      if (changed) { state[index] = { deps }; effects.push(effect); }
+      if (changed) { state[index] = { deps }; effects.push(() => { const cleanup = effect(); if (typeof cleanup === "function") cleanups.push(cleanup); }); }
     },
     useLayoutEffect() { cursor++; },
     useMemo: fn => fn(),
@@ -47,19 +48,28 @@ function boot({ location = "both" } = {}) {
     SegmentedTabs: props => react.createElement("div", { className: props.className, "data-value": props.value, onChange: props.onChange }, (props.items ?? []).map(item => react.createElement("span", { key: item.value, "data-tab": item.value }, item.label))),
     Menu: props => react.createElement("div", { "data-menu-open": props.open }, props.anchor),
   };
-  globalThis.fetch = async url => {
+  globalThis.fetch = async (url, init) => {
     const path = String(url), prefix = "/api/forge-skills-manager";
     const route = path.slice(path.indexOf(prefix) + prefix.length);
     fetched.push(route);
     const reply = (status, data) => ({ ok: status === 200, status, json: async () => (status === 200 ? { data } : { ok: false, outcome: "rejected", code: "error.proto.rejected", error: "unexpected request: " + route }) });
-    if (route === "/sidebar-entry") return reply(200, { ok: true, location, enabled: location !== "settings" });
+    if (route === "/sidebar-entry") {
+      if (holdSidebarEntry) await new Promise(resolve => { resolveSidebarEntry = resolve; });
+      return reply(200, { ok: true, location, enabled: location !== "settings" });
+    }
     if (route === "/state") return reply(200, {
-      roots: [
+      roots: stateRoots ?? [
         { key: "dsh", path: "/u/.dsh/skills", label: "DSH", mutable: true, toggleable: true, native: true, rank: 400, scope: "user", exists: true, truncated: false, enabled: true, categories: [], skills: [SKILL] },
         { key: "codex", path: "/u/.codex/skills", label: "Codex", mutable: false, toggleable: true, native: false, rank: 510, scope: "user", exists: true, truncated: false, enabled: true, categories: [], skills: [{ ...SKILL }] },
       ],
       writeDestinations: [], projects: [], summary: { total: 1, enabled: 1, disabled: 0, issues: 0 }, trash: [], warnings: [],
     });
+    if (route === "/workspaces") return reply(200, { items: workspaces ?? [] });
+    if (route === "/workspace-skills") {
+      const body = JSON.parse(init?.body || "{}");
+      const detail = workspaceDetailsByPath?.[body.workspace];
+      return detail ? reply(200, detail) : reply(400);
+    }
     if (route.startsWith("/nacos/list?")) return reply(200, { configured: true, items: [], page: 1, pageSize: 20, total: 0 });
     return reply(400);
   };
@@ -121,13 +131,66 @@ function boot({ location = "both" } = {}) {
   const entryButtons = turn => withOwnHooks(() => nodes(registered.get(`conversation.chat.turnTail:${KEY}`)({ turn, seq: 12 })).filter(node => node.type === "button"));
   /** 渲染思考过程里的工具行并返回其中的按钮。 */
   const rowButtons = block => withOwnHooks(() => nodes(registered.get("tool.call.toolview:skills_search")({ phase: "result", block })).filter(node => node.type === "button"));
-  /** 入口组件本身不使用钩子；求值到它，判断这一轮是否什么都不渲染。 */
-  const entryRendersNothing = turn => { const element = registered.get(`conversation.chat.turnTail:${KEY}`)({ turn, seq: 3 }); return element.type(element.props) === null; };
+  /** 入口组件在独立的钩子上下文中求值，判断这一轮是否什么都不渲染。 */
+  const entryRendersNothing = turn => withOwnHooks(() => { const element = registered.get(`conversation.chat.turnTail:${KEY}`)({ turn, seq: 3 }); return element.type(element.props) === null; });
+  /** 卸载并重新挂载侧边栏面板（模拟关闭面板后再次打开或切换会话重挂载）。 */
+  function remountPanel() {
+    cleanups.splice(0).forEach(fn => fn());
+    outerState = [];
+    innerState = [];
+    effects = [];
+    tree = null;
+  }
+  /** 独立挂载设置页内的技能管理视图，用于验证不会窃取或重放侧栏导航。 */
+  async function mountSettings() {
+    let settingsOuter = [], settingsInner = [], settingsTree = null;
+    const renderSettings = () => {
+      state = settingsOuter; cursor = 0;
+      const section = registered.get("settings.section:skills-manager");
+      if (!section) { settingsTree = null; return; }
+      const view = section({ t });
+      state = settingsInner; cursor = 0;
+      settingsTree = view.type(view.props);
+    };
+    for (let round = 0; round < 4; round++) { renderSettings(); runEffects(); await tick(); }
+    renderSettings();
+    return { activeTab: () => nodes(settingsTree).find(node => node.props.className === "dssm-scope-tabs")?.props["data-value"] };
+  }
   return {
-    registered, selectedPanels, settle, nodes, text, rowButtons, entryButtons, entryRendersNothing, turnOf, call, result,
+    registered, selectedPanels, settle, render, runEffects, remountPanel, mountSettings, nodes, text, rowButtons, entryButtons, entryRendersNothing, turnOf, call, result,
+    finishSidebarEntry: () => resolveSidebarEntry?.(),
     lists: () => fetched.filter(route => route.startsWith("/nacos/list?")),
     activeTab: () => nodes().find(node => node.props.className === "dssm-scope-tabs").props["data-value"],
     skillRows: name => nodes().filter(node => node.props["data-skill"] === name),
+    selectTab: next => nodes().find(node => node.props.className === "dssm-scope-tabs").props.onChange(next),
+    mountEntry(turn) {
+      const entryState = [];
+      let entryTree = null, renders = 0;
+      const mountEffects = [];
+      const evalEntry = () => {
+        renders++;
+        const prevState = state, prevCursor = cursor;
+        state = entryState; cursor = 0;
+        const element = registered.get(`conversation.chat.turnTail:${KEY}`)({ turn, seq: 12 });
+        entryTree = element.type(element.props);
+        mountEffects.push(...effects.splice(0));
+        state = prevState; cursor = prevCursor;
+      };
+      evalEntry();
+      mountEffects.splice(0).forEach(fn => fn());
+      return {
+        buttons: () => {
+          const prevState = state, prevCursor = cursor;
+          state = entryState; cursor = 0;
+          const element = registered.get(`conversation.chat.turnTail:${KEY}`)({ turn, seq: 12 });
+          entryTree = element.type(element.props);
+          state = prevState; cursor = prevCursor;
+          return nodes(entryTree).filter(node => node.type === "button");
+        },
+        stateChanged: () => entryState[0],
+        renders: () => renders,
+      };
+    },
   };
 }
 
@@ -227,6 +290,124 @@ try {
     assert.equal(app.registered.has("main:skills-manager"), false, "仅设置时不提供侧边栏面板");
     assert.deepEqual(app.entryButtons(app.turnOf([app.call("c1", "skills_search", {}), app.result("c1", rowMeta([LOCAL_HIT]))])), []);
     assert.deepEqual(app.selectedPanels, []);
+  }
+
+  // 6. 重挂载面板与设置页不重放已消费的定位请求
+  {
+    const app = boot();
+    await tick();
+    await app.settle();
+    const turn = app.turnOf([app.call("c1", "skills_search", { query: "test" }), app.result("c1", rowMeta([ENTERPRISE_HIT]))]);
+    app.entryButtons(turn).find(node => app.text(node) === "test-ai-skill企业技能库 · 0.0.1").props.onClick();
+    await app.settle();
+    assert.equal(app.activeTab(), "repositories");
+    assert.equal(app.lists().length, 1);
+
+    app.remountPanel();
+    await app.settle();
+    assert.equal(app.activeTab(), "user", "重新打开侧边栏面板回到默认全局页签，不重放旧的企业库定位");
+    assert.equal(app.lists().length, 1, "重挂载不重复搜索旧的企业库技能");
+
+    // 侧栏未挂载时点击企业库定位，但用户打开设置页：设置页不窃取也不重放侧栏定位
+    app.remountPanel();
+    app.entryButtons(turn).find(node => app.text(node) === "test-ai-skill企业技能库 · 0.0.1").props.onClick();
+    const settings = await app.mountSettings();
+    assert.equal(settings.activeTab(), "user", "设置页不受对话侧栏导航影响");
+    await app.settle();
+    assert.equal(app.activeTab(), "repositories", "真正挂载侧栏面板后仍能补做该次定位");
+  }
+
+  // 7. /sidebar-entry 异步到达前已挂载的入口卡片：状态变化通知驱动重渲染，无需父组件刷新
+  {
+    const app = boot({ holdSidebarEntry: true });
+    const turn = app.turnOf([app.call("c1", "skills_search", {}), app.result("c1", rowMeta([LOCAL_HIT]))]);
+    const mounted = app.mountEntry(turn);
+    assert.equal(mounted.buttons().length, 0, "入口位置尚未返回时先按不可打开显示");
+    const beforeTick = mounted.stateChanged();
+    app.finishSidebarEntry();
+    await tick();
+    await tick();
+    assert.notEqual(mounted.stateChanged(), beforeTick, "异步返回 location=both 后订阅通知触发入口组件自身状态更新");
+    assert.equal(mounted.buttons().length, 2, "更新后显示打开按钮与技能胶囊");
+  }
+
+  // 8. 项目技能子目录/符号链接定位 + 全局定位避开排在前面的项目根 + 页签切换不串高亮 + 回退只标一处
+  {
+    const projectRootKey = "project-dsh:0123456789abcdef";
+    const app = boot({
+      stateRoots: [
+        { key: projectRootKey, path: "/private/tmp/mono/.dsh/skills", label: "项目 DSH", mutable: true, toggleable: true, native: true, rank: 100, scope: "project", projectName: "mono", projectRoot: "/private/tmp/mono", workspaceCwds: ["/private/tmp/mono/apps/web"], exists: true, truncated: false, enabled: true, categories: [], skills: [{ ...SKILL }] },
+        { key: "dsh", path: "/u/.dsh/skills", label: "DSH", mutable: true, toggleable: true, native: true, rank: 400, scope: "user", exists: true, truncated: false, enabled: true, categories: [], skills: [{ ...SKILL }] },
+        { key: "codex", path: "/u/.codex/skills", label: "Codex", mutable: false, toggleable: true, native: false, rank: 510, scope: "user", exists: true, truncated: false, enabled: true, categories: [], skills: [{ ...SKILL }] },
+      ],
+      workspaces: [
+        { name: "alpha", path: "/work/alpha", projectRoot: "/work/alpha", registeredPaths: ["/work/alpha"], available: true, skillCount: 0 },
+        { name: "mono", path: "/private/tmp/mono", projectRoot: "/private/tmp/mono", registeredPaths: ["/tmp/mono"], available: true, skillCount: 1 },
+      ],
+      workspaceDetailsByPath: {
+        "/work/alpha": { project: { root: "/work/alpha", name: "alpha", workspaceCwds: ["/work/alpha"] }, roots: [], warnings: [] },
+        "/tmp/mono": {
+          project: { root: "/private/tmp/mono", name: "mono", workspaceCwds: ["/tmp/mono"] },
+          roots: [{ key: projectRootKey, path: "/private/tmp/mono/.dsh/skills", label: "项目 DSH", mutable: true, toggleable: true, native: true, rank: 100, scope: "project", projectName: "mono", projectRoot: "/private/tmp/mono", workspaceCwds: ["/tmp/mono"], exists: true, truncated: false, enabled: true, categories: [{ id: "c1", name: "工作流" }], skills: [{ ...SKILL, categoryId: "c1" }] }],
+          warnings: [],
+        },
+      },
+    });
+    await tick();
+    await app.settle();
+
+    // 全局定位在来源不存在（回退按名称）时不能误命中排在 allRoots 前面的项目根，且回退只定位第一处
+    const foreignLocal = app.turnOf([app.call("c1", "skills_search", {}), app.result("c1", rowMeta([{ ...LOCAL_HIT, source: "claude", label: "Claude Code" }]))]);
+    app.entryButtons(foreignLocal).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
+    await app.settle();
+    assert.equal(app.activeTab(), "user");
+    assert.deepEqual(app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true").map(node => node.props["data-root"]), ["dsh"], "全局定位避开 allRoots 里的项目根，展开并定位 dsh");
+
+    // 切到项目页签后，全局定位标记不能串到项目页签的同名行
+    app.selectTab("project");
+    await app.settle();
+    assert.deepEqual(app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true"), [], "切到项目页签后不串标全局定位");
+
+    // 会话位于已登记工作区的子目录（且经过符号链接 realpath）：仍匹配到 /tmp/mono 并展开分类定位
+    const projectHit = { name: "weekly-report", label: "项目 DSH", where: "local", source: projectRootKey, scope: "project", workspace: "/private/tmp/mono/apps/web", state: "enabled" };
+    const projectTurn = app.turnOf([app.call("c2", "skills_search", {}), app.result("c2", rowMeta([projectHit]))]);
+    app.entryButtons(projectTurn).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
+    await app.settle();
+    assert.equal(app.activeTab(), "project");
+    assert.deepEqual(app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true").map(node => node.props["data-root"]), [projectRootKey], "子目录项目技能正确匹配已登记工作区、展开分类并定位");
+
+    // 面板已挂载时触发本地定位：过期闭包不得把已有 snapshot 清空成加载空屏
+    let sawBlankLoading = false;
+    const prevGlobal = app.turnOf([app.call("c3", "skills_search", {}), app.result("c3", rowMeta([LOCAL_HIT]))]);
+    app.entryButtons(prevGlobal).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
+    app.render();
+    if (app.nodes().some(node => node.props.className === "dssm-empty" && app.text(node) === "正在加载技能…")) sawBlankLoading = true;
+    await app.settle();
+    assert.equal(sawBlankLoading, false, "已加载数据的面板响应定位刷新时不得被过期闭包清空成加载空屏");
+
+    // 连续高亮切换时，旧 DOM 元素上的 is-located 必须被清除
+    const removed = [];
+    const makeElement = label => ({
+      scrollIntoView() {},
+      classList: {
+        added: [],
+        add(cls) { this.added.push(cls); },
+        remove(cls) { removed.push([label, cls]); },
+      },
+    });
+    const firstEl = makeElement("first");
+    const firstLocated = app.skillRows("weekly-report").find(node => node.props["data-located"] === "true");
+    assert.equal(typeof firstLocated?.props.ref, "function");
+    firstLocated.props.ref(firstEl);
+    // 再定位另一个来源（codex），旧元素的 is-located 应立刻清理
+    const codexTurn = app.turnOf([app.call("c4", "skills_search", {}), app.result("c4", rowMeta([{ ...LOCAL_HIT, source: "codex", label: "Codex" }]))]);
+    app.entryButtons(codexTurn).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
+    await app.settle();
+    const secondEl = makeElement("second");
+    const secondLocated = app.skillRows("weekly-report").find(node => node.props["data-located"] === "true" && node.props["data-root"] === "codex");
+    assert.equal(typeof secondLocated?.props.ref, "function");
+    secondLocated.props.ref(secondEl);
+    assert.ok(removed.some(([label, cls]) => label === "first" && cls === "is-located"), "切换定位目标时必须清除前一个节点的高亮类");
   }
   console.log("query-row-entry passed");
 } finally {

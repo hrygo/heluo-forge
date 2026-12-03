@@ -23,6 +23,7 @@ const factories = {
   installHttp: ['http.ts', 'index.ts'],
   installQueryTools: ['query-tools.ts', 'index.ts'],
   createClientOperations: ['client-operations.ts', 'client.ts'],
+  createManagerNavigation: ['manager-navigation.ts', 'client.ts'],
 };
 /** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
 const installers = ['installHttp', 'installQueryTools'];
@@ -177,7 +178,7 @@ export function structuralProblems(files) {
     readApiFailure: ['api-errors.ts', '1'], normalizeApiFailure: ['api-errors.ts', '1'], failureDetails: ['api-errors.ts', '1'],
     isConfirmedRejection: ['api-errors.ts', '1'], decodeOperationOutcome: ['api-errors.ts', '1'],
     createClientOperations: ['client-operations.ts', '3'], createNacosUI: ['nacos-ui.ts', '3'],
-    createManagerNavigation: ['manager-navigation.ts', '3'], navigationPlan: ['manager-navigation.ts', '3'], locateExpansionKeys: ['manager-navigation.ts', '3'],
+    createManagerNavigation: ['manager-navigation.ts', '3'], navigationPlan: ['manager-navigation.ts', '3'], locateExpansionKeys: ['manager-navigation.ts', '3'], matchWorkspaceRow: ['manager-navigation.ts', '3'],
     createDestinationKit: ['destination-picker.ts', '3'], createSourceSelect: ['source-select.ts', '3'],
     setupSidebarEntry: ['sidebar-entry.ts', '5'], installSettingsNavIcon: ['settings-nav-icon.ts', '5'],
     setupQueryToolViews: ['query-tool-rows.ts', '5'],

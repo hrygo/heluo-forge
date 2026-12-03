@@ -509,3 +509,139 @@ test("the real core in an isolated home is searched, described and left untouche
     await rm(temporary, { recursive: true, force: true });
   }
 });
+
+test("real project and custom source keys with colons are admitted by both search and detail", async () => {
+  const projectKey = "project-dsh:0123456789abcdef";
+  const customKey = "custom:team-skills";
+  const realKeyCatalog = {
+    warnings: [],
+    roots: [
+      root(projectKey, "项目 DSH", [skill("shared-skill", "Project copy", { winner: true, canonicalName: "shared-skill" })], { scope: "project", projectName: "demo", projectRoot: "/work/demo", workspaceCwds: ["/work/demo/sub"] }),
+      root("dsh", "DSH", [skill("shared-skill", "Global copy", { winner: true, canonicalName: "shared-skill" })]),
+      root(customKey, "Team Skills", [skill("team-helper", "Team helper")]),
+      root("preset-cordis", "预设: 创造模式", [skill("cordis-only", "Cordis only", { winner: true, canonicalName: "cordis-only" })], { kind: "preset", presetId: "cordis" }),
+    ],
+  };
+  const h = harness({
+    snapshot: realKeyCatalog,
+    details: {
+      [`${projectKey}:shared-skill`]: body("shared-skill"),
+      [`${customKey}:team-helper`]: body("team-helper", { sourceReadOnly: true }),
+    },
+  });
+  const byProject = await h.search.execute({ source: projectKey }, exec());
+  assert.equal(byProject.ok, true);
+  assert.deepEqual(byProject.scopes[0].items.map(item => [item.source, item.name]), [[projectKey, "shared-skill"]]);
+  const byCustom = await h.search.execute({ source: customKey }, exec());
+  assert.equal(byCustom.ok, true);
+  assert.deepEqual(byCustom.scopes[0].items.map(item => [item.source, item.name]), [[customKey, "team-helper"]]);
+  const projDetail = await h.detail.execute({ name: "shared-skill", source: projectKey }, exec());
+  assert.equal(projDetail.ok, true);
+  assert.equal(projDetail.source, projectKey);
+  const customDetail = await h.detail.execute({ name: "team-helper", source: customKey }, exec());
+  assert.equal(customDetail.ok, true);
+  assert.equal(customDetail.source, customKey);
+  assert.deepEqual((await h.search.execute({ source: "a..b" }, exec())).reason, INVALID);
+});
+
+test("enterprise query length limit matches Nacos, and aborted signals stop local queries without returning ok", async () => {
+  const h = harness({ snapshot: catalog, nacos: { list: () => ({ ...UNCONFIGURED, configured: true }) } });
+  const localLong = await h.search.execute({ query: "a".repeat(150), scope: "local" }, exec());
+  assert.equal(localLong.ok, true, "local-only search still allows up to 200 characters");
+  for (const scope of ["enterprise", "all"]) {
+    const rejected = await h.search.execute({ query: "a".repeat(101), scope }, exec());
+    assert.deepEqual(rejected, { ok: false, reason: INVALID, detail: rejected.detail, params: { field: "query" } });
+  }
+  assert.equal(h.calls.list.length, 0, "overlong enterprise queries never reach Nacos");
+
+  const aborted = new AbortController();
+  aborted.abort();
+  const hAbort = harness({ snapshot: catalog, details: { "dsh:weekly-report": body("weekly-report") }, nacos: { list: () => Promise.reject(coded("error.nacos.cancelled", "企业技能库请求已取消")) } });
+  const abortedLocal = await hAbort.search.execute({ scope: "local" }, exec(undefined, aborted.signal));
+  assert.equal(abortedLocal.ok, false);
+  assert.equal(abortedLocal.reason, "error.proto.cancelled");
+  assert.equal(hAbort.calls.state.length, 0, "aborted local search does not scan");
+  const abortedAll = await hAbort.search.execute({ scope: "all" }, exec(undefined, aborted.signal));
+  assert.equal(abortedAll.ok, false, "aborted all-scope search must not report ok: true");
+  const abortedDetail = await hAbort.detail.execute({ name: "weekly-report" }, exec(undefined, aborted.signal));
+  assert.equal(abortedDetail.ok, false);
+  assert.equal(abortedDetail.reason, "error.proto.cancelled");
+  assert.equal(hAbort.calls.skillDetail.length, 0);
+});
+
+test("queryRowMeta prioritizes enterprise hits over local hits and uses usable enterprise count instead of unfiltered upstream total", async () => {
+  const sixLocal = {
+    warnings: [],
+    roots: [root("dsh", "DSH", Array.from({ length: 6 }, (_, i) => skill(`local-${i}`, `local ${i}`)))],
+  };
+  const h = harness({
+    snapshot: sixLocal,
+    nacos: {
+      list: () => ({
+        configured: true, page: 1, pageSize: 20, total: 12,
+        items: [
+          { name: "ent-one", description: "e1", version: "1.0.0", namespaceId: "public", downloadCount: 9 },
+          { name: "ent-two", description: "e2", version: "2.0.0", namespaceId: "public", downloadCount: 4 },
+        ],
+      }),
+    },
+  });
+  const outcome = await h.search.execute({ scope: "all" }, exec());
+  assert.equal(outcome.scopes[1].total, 12, "model-facing EnterpriseResult keeps upstream total for pagination");
+  const meta = h.search.output.presentationMeta({}, outcome);
+  assert.deepEqual(meta.items.map(item => `${item.where}:${item.name}`), [
+    "enterprise:ent-one",
+    "enterprise:ent-two",
+    "local:local-0",
+    "local:local-1",
+    "local:local-2",
+  ], "enterprise hits appear first and are not pushed out by local hits");
+  assert.equal(meta.total, 8, "row total counts 6 local + 2 online enterprise hits, not 12 unfiltered upstream records");
+
+  const emptyOnline = harness({
+    nacos: { list: () => ({ configured: true, page: 1, pageSize: 20, total: 5, items: [] }) },
+  });
+  const emptyMeta = emptyOnline.search.output.presentationMeta({}, await emptyOnline.search.execute({ scope: "enterprise" }, exec()));
+  assert.equal(emptyMeta.total, 0, "draft-only Nacos page reports 0 usable matches in row meta");
+});
+
+test("loadedByHost reflects project shadowing and calling session active preset", async () => {
+  const projectKey = "project-dsh:0123456789abcdef";
+  const shadowedCatalog = {
+    warnings: [],
+    roots: [
+      root(projectKey, "项目 DSH", [skill("shared-skill", "Project copy", { winner: true, canonicalName: "shared-skill" })], { scope: "project", projectName: "demo", projectRoot: "/work/demo", workspaceCwds: ["/work/demo"] }),
+      root("dsh", "DSH", [skill("shared-skill", "Global copy", { winner: true, canonicalName: "shared-skill" })]),
+      root("preset-cordis", "预设: 创造模式", [skill("cordis-only", "Cordis only", { winner: true, canonicalName: "cordis-only" })], { kind: "preset", presetId: "cordis" }),
+      root("preset-custom", "预设: 自定义", [skill("custom-preset-skill", "Custom preset", { winner: true, canonicalName: "custom-preset-skill" })], { kind: "preset", presetId: "custom" }),
+    ],
+  };
+  const ports = {
+    local: {
+      state: async () => shadowedCatalog,
+      skillDetail: async (key, name) => ({ root: key, ...body(name) }),
+    },
+    nacos: { list: async () => UNCONFIGURED, detail: async () => { throw new Error("unused"); } },
+    presetRoots: async () => [],
+  };
+  const [search, detail] = buildQueryTools(ports, {
+    projectCwds: () => ["/work/demo"],
+    activePreset: agent => (agent?.id === "sess-standard" ? "standard" : agent?.id === "sess-custom" ? "custom" : undefined),
+  });
+  const searched = await search.execute({}, exec({ id: "sess-standard" }));
+  const byKey = Object.fromEntries(searched.scopes[0].items.map(item => [`${item.source}:${item.name}`, item.loadedByHost]));
+  assert.equal(byKey[`${projectKey}:shared-skill`], true, "project winner is loaded by host");
+  assert.equal(byKey["dsh:shared-skill"], false, "global copy shadowed by project winner is not loaded by host");
+  assert.equal(byKey["preset-cordis:cordis-only"], false, "inactive preset skill is not loaded by host");
+  assert.equal(byKey["preset-custom:custom-preset-skill"], false, "other inactive preset skill is not loaded by host");
+
+  const customSession = await search.execute({}, exec({ id: "sess-custom" }));
+  assert.equal(customSession.scopes[0].items.find(item => item.name === "custom-preset-skill").loadedByHost, true, "active preset skill reports loadedByHost: true");
+
+  const detailed = await detail.execute({ name: "shared-skill" }, exec({ id: "sess-standard" }));
+  assert.equal(detailed.source, projectKey);
+  assert.deepEqual(detailed.copies.map(copy => [copy.source, copy.loadedByHost]), [
+    [projectKey, true],
+    ["dsh", false],
+  ]);
+});

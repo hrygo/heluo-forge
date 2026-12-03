@@ -3,7 +3,7 @@ import type { QueryLocalPort } from "./local-ports.js";
 import type { NacosDetail, NacosPage } from "./nacos.js";
 import { isExpectedOperationError, operationRejection } from "./operation-errors.js";
 import type { CodedError, Diagnostic, RootView, ScopeOptions, SkillRoot, SkillView } from "./types.js";
-import { activeSessionCwds } from "./workspace-scope.js";
+import { activeSessionCwds, activeSessionPreset } from "./workspace-scope.js";
 
 /** 对话查询只读取企业库的列表与详情；下载、上传不经过工具。 */
 export interface QueryNacosPort {
@@ -168,13 +168,18 @@ export const QUERY_TOOL_NAMES: readonly string[] = ["skills_search", "skills_det
 
 const ENTERPRISE = "enterprise";
 const INVALID_PARAMS = "error.proto.invalidParams";
+const CANCELLED = "error.proto.cancelled";
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
+const MAX_LOCAL_QUERY_LENGTH = 200;
+const MAX_ENTERPRISE_QUERY_LENGTH = 100;
 const TOOL_TIMEOUT_MS = 60000;
 const SEARCH_KEYS = ["query", "scope", "source", "state", "limit", "page"];
 const DETAIL_KEYS = ["name", "source", "version"];
 const CONTROL = /[\u0000-\u001f\u007f]/;
-const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+/** 本地来源键允许带冒号（如 project-dsh:<hash>、custom:<slug>），禁止路径分隔与连续点。 */
+const KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const validSourceKey = (value: unknown): value is string => typeof value === "string" && KEY.test(value) && !value.includes("..");
 const ACTION_BY_REASON: Readonly<Record<string, string>> = {
   "error.nacos.unconfigured": "contact-admin",
   "error.nacos.config": "contact-admin",
@@ -212,15 +217,18 @@ function readSearch(raw: unknown): Read<SearchArgs> {
   const object = readObject(raw, SEARCH_KEYS, "skills_search");
   if (!object.ok) return object;
   const { query, scope, source, state, limit, page } = object.args;
-  if (query !== undefined && (typeof query !== "string" || query.length > 200 || CONTROL.test(query))) {
-    return { ok: false, failure: invalid("query", "query 必须是不超过 200 个字符、不含控制字符的文本") };
+  if (query !== undefined && (typeof query !== "string" || query.length > MAX_LOCAL_QUERY_LENGTH || CONTROL.test(query))) {
+    return { ok: false, failure: invalid("query", `query 必须是不超过 ${MAX_LOCAL_QUERY_LENGTH} 个字符、不含控制字符的文本`) };
   }
   const resolvedScope = scope === undefined ? "local" : scope;
   if (resolvedScope !== "local" && resolvedScope !== ENTERPRISE && resolvedScope !== "all") {
     return { ok: false, failure: invalid("scope", "scope 必须是 local、enterprise 或 all") };
   }
-  if (source !== undefined && (resolvedScope === ENTERPRISE || typeof source !== "string" || !KEY.test(source))) {
-    return { ok: false, failure: invalid("source", "source 必须是本地来源键，例如 dsh、agents、codex、claude") };
+  if (query !== undefined && resolvedScope !== "local" && (query as string).length > MAX_ENTERPRISE_QUERY_LENGTH) {
+    return { ok: false, failure: invalid("query", `包含企业库范围时 query 必须是不超过 ${MAX_ENTERPRISE_QUERY_LENGTH} 个字符、不含控制字符的文本`) };
+  }
+  if (source !== undefined && (resolvedScope === ENTERPRISE || !validSourceKey(source))) {
+    return { ok: false, failure: invalid("source", "source 必须是本地来源键，例如 dsh、agents、codex、claude、project-dsh:<id> 或 custom:<id>") };
   }
   if (state !== undefined && (resolvedScope === ENTERPRISE || (state !== "enabled" && state !== "disabled"))) {
     return { ok: false, failure: invalid("state", "state 必须是 enabled 或 disabled，只用于本地范围") };
@@ -249,7 +257,7 @@ function readDetail(raw: unknown): Read<DetailArgs> {
   if (typeof name !== "string" || !name || name.length > 128 || name.trim() !== name || name === "." || name === ".." || CONTROL.test(name) || /[/\\]/.test(name)) {
     return { ok: false, failure: invalid("name", "name 必须是 skills_search 返回的技能名，不接受路径") };
   }
-  if (source !== undefined && source !== ENTERPRISE && (typeof source !== "string" || !KEY.test(source))) {
+  if (source !== undefined && source !== ENTERPRISE && !validSourceKey(source)) {
     return { ok: false, failure: invalid("source", "source 必须是本地来源键或 enterprise") };
   }
   if (version !== undefined && (typeof version !== "string" || !version || version.length > 128 || CONTROL.test(version))) {
@@ -303,12 +311,21 @@ const workspaceOf = (root: RootView) => (root.scope === "project" && typeof root
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const stateOf = (value: unknown): "enabled" | "disabled" | null => (typeof value === "boolean" ? (value ? "enabled" : "disabled") : null);
 
-/** 规范化返回值到对话行展示模型的纯投影；形状不符时按失败展示，不抛出。 */
+const cancelled = (): ToolFailure => ({ ok: false, reason: CANCELLED, detail: "技能查询已取消" });
+const throwIfAborted = (signal?: AbortSignal) => {
+  if (!signal?.aborted) return;
+  const error: CodedError = new Error("技能查询已取消");
+  error.code = CANCELLED;
+  throw error;
+};
+
+/** 规范化返回值到对话行展示模型的纯投影；企业库命中优先，形状不符时按失败展示，不抛出。 */
 export function queryRowMeta(tool: string, value: unknown): QueryRowMeta {
   if (!plain(value)) return { kind: "failure", reason: INVALID_PARAMS, detail: "工具没有返回可展示的结果" };
   if (value.ok === false) return { kind: "failure", reason: text(value.reason) || INVALID_PARAMS, detail: text(value.detail) };
   if (tool === "skills_search") {
-    const items: QueryRowItem[] = [];
+    const enterpriseItems: QueryRowItem[] = [];
+    const localItems: QueryRowItem[] = [];
     const failed: { scope: Scope; reason: string }[] = [];
     let total = 0;
     for (const scope of Array.isArray(value.scopes) ? value.scopes : []) {
@@ -317,20 +334,27 @@ export function queryRowMeta(tool: string, value: unknown): QueryRowMeta {
         if ((scope.scope === "local" || scope.scope === ENTERPRISE) && !failed.some(entry => entry.scope === scope.scope)) failed.push({ scope: scope.scope, reason: text(scope.reason) });
         continue;
       }
-      if (typeof scope.total === "number") total += scope.total;
-      for (const item of Array.isArray(scope.items) ? scope.items : []) {
+      const rawItems = Array.isArray(scope.items) ? scope.items : [];
+      let validEnterprise = 0;
+      for (const item of rawItems) {
         if (!plain(item) || typeof item.name !== "string") continue;
-        items.push(scope.scope === ENTERPRISE
-          ? { name: item.name, where: ENTERPRISE, ...(typeof item.version === "string" ? { version: item.version } : {}), state: null }
-          : {
-              name: item.name, label: text(item.sourceLabel), where: "local", source: text(item.source),
-              ...(item.scope === "project" ? { scope: "project" as const } : {}),
-              ...(typeof item.workspace === "string" ? { workspace: item.workspace } : {}),
-              state: stateOf(item.enabled),
-            });
+        if (scope.scope === ENTERPRISE) {
+          validEnterprise++;
+          enterpriseItems.push({ name: item.name, where: ENTERPRISE, ...(typeof item.version === "string" ? { version: item.version } : {}), state: null });
+        } else {
+          localItems.push({
+            name: item.name, label: text(item.sourceLabel), where: "local", source: text(item.source),
+            ...(item.scope === "project" ? { scope: "project" as const } : {}),
+            ...(typeof item.workspace === "string" ? { workspace: item.workspace } : {}),
+            state: stateOf(item.enabled),
+          });
+        }
       }
+      // 企业库上游 total 含草稿与下线条目，展示投影仅计入本页实际可用的企业库条目数。
+      if (scope.scope === ENTERPRISE) total += validEnterprise;
+      else if (typeof scope.total === "number") total += scope.total;
     }
-    return { kind: "search", query: text(value.query), total, items: items.slice(0, ROW_ITEMS), failed };
+    return { kind: "search", query: text(value.query), total, items: [...enterpriseItems, ...localItems].slice(0, ROW_ITEMS), failed };
   }
   const enterprise = value.source === ENTERPRISE;
   return {
@@ -343,7 +367,24 @@ export function queryRowMeta(tool: string, value: unknown): QueryRowMeta {
   };
 }
 
-function localHit(root: RootView, skill: SkillView): LocalHit {
+/** 按当前会话计算某份副本是否实际被宿主加载：排除被项目副本覆盖的全局副本及非当前激活预设。 */
+function loadedByHostPredicate(roots: readonly RootView[], activePreset?: string) {
+  const projectWinners = new Set<string>();
+  for (const root of roots) {
+    if (root.scope !== "project") continue;
+    for (const skill of root.skills) {
+      if (skill.winner === true) projectWinners.add(skill.canonicalName ?? skill.name);
+    }
+  }
+  return (root: RootView, skill: SkillView): boolean => {
+    if (skill.winner !== true) return false;
+    if (root.scope !== "project" && projectWinners.has(skill.canonicalName ?? skill.name)) return false;
+    if (root.kind === "preset" && activePreset && root.presetId && root.presetId !== activePreset) return false;
+    return true;
+  };
+}
+
+function localHit(root: RootView, skill: SkillView, loadedByHost: boolean): LocalHit {
   const project = root.scope === "project";
   return {
     name: skill.name,
@@ -356,7 +397,7 @@ function localHit(root: RootView, skill: SkillView): LocalHit {
     enabled: skill.managerEnabled === true,
     modelInvocable: skill.effectiveModelInvocable === true,
     userInvocable: skill.effectiveUserInvocable === true,
-    loadedByHost: skill.winner === true,
+    loadedByHost,
     category: categoryName(root, skill),
     note: skill.customNote ?? null,
     description: skill.description,
@@ -365,13 +406,22 @@ function localHit(root: RootView, skill: SkillView): LocalHit {
   };
 }
 
-export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (agent: ToolRun["agent"]) => string[] }): ToolDefinition[] {
+export function buildQueryTools(
+  ports: QueryToolPorts,
+  context: { projectCwds: (agent: ToolRun["agent"]) => string[]; activePreset?: (agent: ToolRun["agent"]) => string | undefined },
+): ToolDefinition[] {
   async function scopeOptions(exec: ToolRun): Promise<ScopeOptions> {
-    return { projectCwds: context.projectCwds(exec.agent), presetRoots: await ports.presetRoots() };
+    throwIfAborted(exec.signal);
+    const presetRoots = await ports.presetRoots();
+    throwIfAborted(exec.signal);
+    return { projectCwds: context.projectCwds(exec.agent), presetRoots };
   }
 
   async function searchLocal(args: SearchArgs, exec: ToolRun): Promise<LocalResult> {
+    throwIfAborted(exec.signal);
     const snapshot: { roots: RootView[]; warnings: Diagnostic[] } = await ports.local.state(await scopeOptions(exec));
+    throwIfAborted(exec.signal);
+    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
     const hits: LocalHit[] = [];
     let sourceSeen = false;
     for (const root of snapshot.roots) {
@@ -383,7 +433,7 @@ export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (
         if (args.state === "enabled" && skill.managerEnabled !== true) continue;
         if (args.state === "disabled" && skill.managerEnabled === true) continue;
         if (!matches(args.query, [skill.name, skill.declaredName, skill.description, categoryName(root, skill), skill.customNote])) continue;
-        hits.push(localHit(root, skill));
+        hits.push(localHit(root, skill, isLoaded(root, skill)));
       }
     }
     const warnings: ScopeWarning[] = snapshot.warnings.map(warning => ({ code: warning.code ?? "warning.scan", error: warning.error ?? "" }));
@@ -413,6 +463,12 @@ export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (
     if (args.scope !== ENTERPRISE) scopes.push(await settleScope("local", () => searchLocal(args, exec)));
     if (args.scope !== "local") scopes.push(await settleScope(ENTERPRISE, () => searchEnterprise(args, exec)));
     const failures = scopes.filter(isScopeFailure);
+    if (exec.signal?.aborted) {
+      const enterpriseCancel = failures.find(scope => scope.reason === "error.nacos.cancelled");
+      return enterpriseCancel && args.scope === ENTERPRISE
+        ? { ok: false, reason: enterpriseCancel.reason, detail: enterpriseCancel.detail }
+        : cancelled();
+    }
     // 只有一个范围失败时保留另一个范围的结果；全部失败才返回整体失败。
     if (failures.length === scopes.length) {
       const { reason, detail, action, params } = failures[0];
@@ -424,12 +480,15 @@ export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (
   async function detailLocal(args: DetailArgs, exec: ToolRun): Promise<DetailOutcome> {
     const options = await scopeOptions(exec);
     const snapshot: { roots: RootView[] } = await ports.local.state(options);
-    const copies = snapshot.roots.flatMap(root => root.skills.filter(skill => skill.name === args.name).map(skill => ({ root, skill })));
+    throwIfAborted(exec.signal);
+    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const copies = snapshot.roots.flatMap(root => root.skills.filter(skill => skill.name === args.name).map(skill => ({ root, skill, loaded: isLoaded(root, skill) })));
     // 未指定来源时取宿主实际加载的副本；没有生效副本时取优先级最高的命中。
     const requested = args.source === undefined
-      ? copies.find(hit => hit.skill.winner === true) ?? copies[0]
+      ? copies.find(hit => hit.loaded) ?? copies[0]
       : copies.find(hit => hit.root.key === args.source);
     const detail = await ports.local.skillDetail(requested?.root.key ?? args.source ?? "dsh", args.name, options);
+    throwIfAborted(exec.signal);
     if ("ok" in detail) {
       const rejected = operationRejection(detail);
       return withAction({ ok: false, reason: rejected.code, detail: rejected.error });
@@ -450,7 +509,7 @@ export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (
       enabled: requested ? requested.skill.managerEnabled === true : null,
       modelInvocable: requested ? requested.skill.effectiveModelInvocable === true : null,
       userInvocable: requested ? requested.skill.effectiveUserInvocable === true : null,
-      loadedByHost: requested ? requested.skill.winner === true : null,
+      loadedByHost: requested ? requested.loaded : null,
       loadable: detail.loadable,
       sourceReadOnly: detail.sourceReadOnly,
       issues: issuesOf(detail),
@@ -459,7 +518,7 @@ export function buildQueryTools(ports: QueryToolPorts, context: { projectCwds: (
       bodyTokens: detail.bodyTokens,
       body: detail.body,
       next: NEXT_STEPS,
-      ...(copies.length > 1 ? { copies: copies.map(hit => ({ source: hit.root.key, sourceLabel: hit.root.label, enabled: hit.skill.managerEnabled === true, loadedByHost: hit.skill.winner === true })) } : {}),
+      ...(copies.length > 1 ? { copies: copies.map(hit => ({ source: hit.root.key, sourceLabel: hit.root.label, enabled: hit.skill.managerEnabled === true, loadedByHost: hit.loaded })) } : {}),
     };
   }
 
@@ -535,7 +594,10 @@ export function installQueryTools(ctx: HostContext, ports: QueryToolPorts): void
   const tools = ctx.tools;
   // 缺少宿主工具注册服务时拒绝激活：对话查询静默缺席比整包不装载更难排查。
   if (!tools || typeof tools.register !== "function") throw new Error("skills-manager: host tools.register is required for chat skill queries");
-  const definitions = buildQueryTools(ports, { projectCwds: agent => activeSessionCwds(ctx, agent?.id) });
+  const definitions = buildQueryTools(ports, {
+    projectCwds: agent => activeSessionCwds(ctx, agent?.id),
+    activePreset: agent => activeSessionPreset(ctx, agent?.id),
+  });
   ctx.effect(() => {
     const disposers: Array<() => void> = [];
     const release = () => {

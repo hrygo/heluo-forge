@@ -418,15 +418,54 @@ function locateExpansionKeys(scope, prefix, source, name2, roots) {
   }
   return [];
 }
+function normalizeWorkspacePath(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
+  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
+  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+function matchWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  const available = rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  const basesOf = (row) => [
+    ...row.registeredPaths,
+    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
+    ...typeof row.path === "string" ? [row.path] : []
+  ].map(normalizeWorkspacePath).filter(Boolean);
+  for (const row of available) {
+    if (basesOf(row).includes(wanted)) return row;
+  }
+  let best;
+  for (const row of available) {
+    for (const base of basesOf(row)) {
+      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
+      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
+        best = { row, depth: base.length };
+      }
+    }
+  }
+  return best?.row;
+}
 function createManagerNavigation() {
   let current = null;
+  let lastSeq = 0;
   const listeners = /* @__PURE__ */ new Set();
   return {
     request(target) {
-      current = Object.freeze({ seq: (current?.seq ?? 0) + 1, target: Object.freeze({ ...target }) });
+      const seq = ++lastSeq;
+      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
       for (const listener of [...listeners]) listener();
+      return seq;
     },
     read: () => current,
+    ack(seq) {
+      if (current && current.seq === seq) current = null;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -16539,11 +16578,13 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       if (!active) operation.current?.abort();
     }, [active]);
     react2.useEffect(() => {
-      const pending = pendingSearch();
-      if (pending) {
-        searchNonce.current = pending.nonce;
-        search2(pending.query);
-      }
+      if (!searchRequest || searchNonce.current === searchRequest.nonce) return;
+      searchNonce.current = searchRequest.nonce;
+      if (operation.current) return;
+      detailEpoch.current++;
+      setSelected(null);
+      setDetail(null);
+      search2(searchRequest.query);
     }, [searchRequest?.nonce]);
     react2.useEffect(() => {
       mounted.current = true;
@@ -17051,6 +17092,7 @@ var queryTurnDefinition = {
   kind: QUERY_TURN_KEY,
   match(event) {
     const data = eventData(event);
+    if (typeof data.turn !== "number" || !Number.isFinite(data.turn)) return null;
     if (event?.type === "tool/call" && isQueryTool(data.name)) return { id: String(data.turn), role: "start" };
     if (event?.type === "tool/result") return { id: String(data.turn), role: "start" };
     return null;
@@ -17062,7 +17104,7 @@ var queryTurnDefinition = {
     return applyQueryEvent(context.state, match.event);
   },
   buildLocationData(context, scope, previous3) {
-    if (scope !== "turn" || !context.state) return null;
+    if (scope !== "turn" || !context.state || !context.state.results.length) return null;
     const value = { results: context.state.results };
     if (previous3?.kind === "turn" && previous3.turn === context.state.turn && previous3.key === QUERY_TURN_KEY && plain(previous3.value) && previous3.value.results === value.results) return previous3;
     return { kind: "turn", turn: context.state.turn, key: QUERY_TURN_KEY, value };
@@ -17081,11 +17123,30 @@ function NativeButton(props) {
 var LISTED_SKILLS = 5;
 function QueryTurnEntry(props) {
   ensureQueryRowStyle();
+  const readCanOpen = () => typeof props.getCanOpen === "function" ? props.getCanOpen() === true : props.canOpen === true;
+  const currentCanOpen = readCanOpen();
+  const [, setAvailabilityTick] = React3.useState(0);
+  const lastCanOpen = React3.useRef(currentCanOpen);
+  lastCanOpen.current = currentCanOpen;
+  const readCanOpenRef = React3.useRef(readCanOpen);
+  readCanOpenRef.current = readCanOpen;
+  React3.useEffect(() => {
+    if (typeof props.subscribeCanOpen !== "function") return;
+    const sync = () => {
+      const next = readCanOpenRef.current();
+      if (next !== lastCanOpen.current) {
+        lastCanOpen.current = next;
+        setAvailabilityTick((value) => value + 1);
+      }
+    };
+    sync();
+    return props.subscribeCanOpen(sync);
+  }, [props.subscribeCanOpen]);
   const model = queryTurnModel(props.turn);
   if (!model) return null;
   const t = props.t;
   const Button2 = props.Button ?? NativeButton;
-  const canOpen = props.canOpen === true && typeof props.openManager === "function";
+  const canOpen = currentCanOpen && typeof props.openManager === "function";
   const open = props.openManager ?? (() => {
   });
   const targetOf = (skill) => skill.where === "enterprise" ? { tab: "enterprise", name: skill.name } : { tab: "local", name: skill.name, ...skill.scope === "project" && skill.workspace ? { scope: "project", workspace: skill.workspace } : {}, ...skill.source ? { source: skill.source } : {} };
@@ -17138,7 +17199,13 @@ function setupQueryToolViews(ctx, options) {
   const track = (register) => {
     try {
       const unregister = register();
-      const dispose = typeof unregister === "function" ? unregister : () => {
+      const rawDispose = typeof unregister === "function" ? unregister : () => {
+      };
+      let disposed = false;
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        rawDispose();
       };
       if (released) dispose();
       else disposers.push(dispose);
@@ -17158,7 +17225,9 @@ function setupQueryToolViews(ctx, options) {
     ctx.inject(["uiConversation"], (scoped) => {
       const events = scoped.uiConversation?.events;
       if (released || !events || typeof events.register !== "function") return;
-      track(() => events.register(queryTurnDefinition));
+      const register = () => track(() => events.register(queryTurnDefinition));
+      if (typeof scoped.effect === "function") scoped.effect(register, "skills-manager: query turn definition");
+      else register();
     });
   }
   ctx.slots.inject("conversation.chat.turnTail", () => {
@@ -17167,6 +17236,8 @@ function setupQueryToolViews(ctx, options) {
       ...ownerProps ?? {},
       t,
       canOpen: options.canOpenManager?.() === true,
+      ...options.canOpenManager ? { getCanOpen: options.canOpenManager } : {},
+      ...options.subscribeCanOpenManager ? { subscribeCanOpen: options.subscribeCanOpenManager } : {},
       openManager: options.openManager,
       ...options.Button ? { Button: options.Button } : {}
     })));
@@ -17473,6 +17544,8 @@ function setupSidebarEntry(ctx, options) {
       setEnabled: async () => false,
       canOpenPanel: () => false,
       openPanel: () => false,
+      subscribe: () => () => {
+      },
       destroy: () => {
       }
     };
@@ -17601,13 +17674,17 @@ function setupSidebarEntry(ctx, options) {
   });
   if (typeof ctx.inject === "function") {
     ctx.inject(["layout"], (scoped) => {
-      if (!destroyed) layoutService = scoped.layout;
+      if (!destroyed) {
+        layoutService = scoped.layout;
+        notify();
+      }
     });
   }
   ctx.slots.inject("sidebar.panellist", () => {
     if (destroyed) return;
     sidebarSupported = true;
     sync();
+    notify();
   });
   ctx.slots.inject("plugins.bundle.config", () => {
     if (destroyed) return;
@@ -17647,16 +17724,25 @@ function setupSidebarEntry(ctx, options) {
       try {
         layoutService.selectPanel(SIDEBAR_PANEL_ID);
         return true;
-      } catch {
+      } catch (caught) {
+        if (caught instanceof ReferenceError || caught instanceof TypeError) throw caught;
+        console.warn("skills-manager: open panel failed:", caught instanceof Error ? caught.name : "unknown");
         return false;
       }
+    },
+    subscribe: (listener) => {
+      if (destroyed) return () => {
+      };
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
       epoch++;
       layoutService = void 0;
-      listeners.clear();
       if (offRow) {
         try {
           offRow();
@@ -17670,6 +17756,14 @@ function setupSidebarEntry(ctx, options) {
         } catch {
         }
         offPanel = null;
+      }
+      const snapshot = [...listeners];
+      listeners.clear();
+      for (const listener of snapshot) {
+        try {
+          listener();
+        } catch {
+        }
       }
     }
   };
@@ -19323,7 +19417,9 @@ function SkillManagerView(props) {
     };
   }, []);
   function refresh(silent) {
-    if (!silent) setSnapshot({ loading: true, error: null, data: snapshot.data });
+    if (!silent) setSnapshot(function(previous3) {
+      return { loading: true, error: null, data: previous3.data };
+    });
     return sessionApi("/state").then(function(data2) {
       setSnapshot({ loading: false, error: null, data: data2 });
       return data2;
@@ -19598,11 +19694,22 @@ function SkillManagerView(props) {
   }
   var selectedDetail = workspaceDetails[selectedWorkspace];
   var roots = scope === "trash" ? [] : scope === "project" ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
-  var locateSource = focusSkill && roots.some(function(r) {
-    return r.key === focusSkill.source;
-  }) ? focusSkill.source : "";
+  var locateTargetRoot = function() {
+    if (!focusSkill || focusSkill.scope !== scope) return "";
+    var candidates2 = focusSkill.source && roots.some(function(r) {
+      return r.key === focusSkill.source;
+    }) ? roots.filter(function(r) {
+      return r.key === focusSkill.source;
+    }) : roots;
+    var matched = candidates2.find(function(r) {
+      return (r.skills || []).some(function(s) {
+        return s.name === focusSkill.name;
+      });
+    });
+    return matched ? matched.key : "";
+  }();
   function locateProps(rootKey, name2) {
-    if (!focusSkill || focusSkill.name !== name2 || locateSource !== "" && locateSource !== rootKey) return {};
+    if (!focusSkill || focusSkill.scope !== scope || !locateTargetRoot || focusSkill.name !== name2 || locateTargetRoot !== rootKey) return {};
     return { "data-located": "true", ref: locatedRef };
   }
   var filteredOptionsRoots = roots.filter(function(r) {
@@ -19633,9 +19740,7 @@ function SkillManagerView(props) {
       var items = listed.items || [];
       setWorkspaceRows(items);
       setWorkspaceList({ loading: false, error: null });
-      var selected = items.find(function(row) {
-        return row.available && workspacePath(row) === selectedWorkspaceRef.current;
-      }) || items.find(function(row) {
+      var selected = matchWorkspaceRow(items, selectedWorkspaceRef.current) || items.find(function(row) {
         return row.available && workspacePath(row);
       });
       var path2 = selected ? workspacePath(selected) : "";
@@ -20432,30 +20537,44 @@ function SkillManagerView(props) {
   var focusNonce = react.useRef(0);
   var locatedNonce = react.useRef(0);
   var locatedTimer = react.useRef(null);
+  var locatedElement = react.useRef(null);
+  function clearLocatedHighlight() {
+    if (locatedTimer.current) {
+      clearTimeout(locatedTimer.current);
+      locatedTimer.current = null;
+    }
+    if (locatedElement.current) {
+      locatedElement.current.classList.remove("is-located");
+      locatedElement.current = null;
+    }
+  }
   var locatedRef = function(element2) {
     if (!element2 || !focusSkill || locatedNonce.current === focusSkill.nonce) return;
     locatedNonce.current = focusSkill.nonce;
     var flash = function() {
+      clearLocatedHighlight();
       if (typeof element2.scrollIntoView === "function") element2.scrollIntoView({ block: "center" });
       element2.classList.add("is-located");
-      if (locatedTimer.current) clearTimeout(locatedTimer.current);
+      locatedElement.current = element2;
       locatedTimer.current = setTimeout(function() {
         element2.classList.remove("is-located");
+        if (locatedElement.current === element2) locatedElement.current = null;
+        locatedTimer.current = null;
       }, 2400);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(flash);
     else flash();
   };
   react.useEffect(function() {
-    return function() {
-      if (locatedTimer.current) clearTimeout(locatedTimer.current);
-    };
+    return clearLocatedHighlight;
   }, []);
   var revealedNonce = react.useRef(0);
   react.useEffect(function() {
     if (!focusSkill || revealedNonce.current === focusSkill.nonce) return;
     var project = focusSkill.scope === "project";
-    var keys2 = locateExpansionKeys(focusSkill.scope, project ? focusSkill.workspace + "|" : "", focusSkill.source, focusSkill.name, (project ? selectedDetail?.roots : allRoots) || []);
+    if (project && (workspaceList.loading || !selectedWorkspace || !selectedDetail || selectedDetail.loading)) return;
+    var targetRoots = project ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
+    var keys2 = locateExpansionKeys(focusSkill.scope, project ? selectedWorkspace + "|" : "", focusSkill.source, focusSkill.name, targetRoots);
     if (!keys2.length) return;
     revealedNonce.current = focusSkill.nonce;
     setExpanded(function(previous3) {
@@ -20465,19 +20584,21 @@ function SkillManagerView(props) {
       });
       return next;
     });
-  }, [focusSkill, snapshot, selectedDetail]);
+  }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading]);
   var ess = react.useState(null), enterpriseSearch = ess[0], setEnterpriseSearch = ess[1];
   function applyNavigation(request) {
     if (!request || request.seq === navigationSeq.current) return;
+    navigationSeq.current = request.seq;
+    managerNavigation.ack(request.seq);
     var plan = navigationPlan(request);
     if (!plan) return;
-    navigationSeq.current = request.seq;
     if (plan.tab === "repositories") {
       setScope("repositories");
       setEnterpriseSearch(plan.search);
       return;
     }
     if (plan.tab === "unchanged") {
+      clearLocatedHighlight();
       setFocusSkill(null);
       setEnterpriseSearch({ query: "", nonce: plan.reset.nonce });
       return;
@@ -20485,12 +20606,15 @@ function SkillManagerView(props) {
     refresh(false);
     locateSkill({ name: plan.name, scope: plan.tab === "project" ? "workspace" : "user", workspace: plan.workspace, source: plan.source });
   }
+  var applyNavigationRef = react.useRef(applyNavigation);
+  applyNavigationRef.current = applyNavigation;
   react.useEffect(function() {
-    applyNavigation(managerNavigation.read());
+    if (props.acceptNavigation !== true) return;
+    applyNavigationRef.current(managerNavigation.read());
     return managerNavigation.subscribe(function() {
-      applyNavigation(managerNavigation.read());
+      applyNavigationRef.current(managerNavigation.read());
     });
-  }, []);
+  }, [props.acceptNavigation]);
   var repositoryUI = useRepositoryUI({
     active: scope === "repositories",
     t,
@@ -21168,7 +21292,7 @@ function apply(ctx) {
     operations: clientMutations,
     headers: MUTATION_HEADERS,
     renderPanel: function(ownerProps) {
-      return h4(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS) }, ownerProps));
+      return h4(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS), acceptNavigation: true }, ownerProps));
     },
     ns: NS,
     onLocationChange: function() {
@@ -21182,9 +21306,14 @@ function apply(ctx) {
       canOpenManager: function() {
         return !!sidebarController && sidebarController.canOpenPanel();
       },
+      subscribeCanOpenManager: function(listener) {
+        return sidebarController ? sidebarController.subscribe(listener) : function() {
+        };
+      },
       openManager: function(target) {
-        managerNavigation.request(target);
-        sidebarController?.openPanel();
+        if (!sidebarController || !sidebarController.canOpenPanel()) return;
+        var seq = managerNavigation.request(target);
+        if (!sidebarController.openPanel()) managerNavigation.ack(seq);
       }
     });
   }, "skills-manager: chat query tool rows");

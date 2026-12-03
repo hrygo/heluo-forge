@@ -5,7 +5,7 @@ import { resolveApiUrl } from "./api-base.js";
 import type { ApiRoutes,ClientContext,Detail,Filters,ManagerSnapshot,ModalProps,SectionProps,SessionSnapshot,Translate,TrashItem,ViewProps } from './client-types.js';
 import { createDestinationKit,defaultDestination,destinationCss,destinationLocales,destinationPayload,destinationReady,type DestinationValue } from "./destination-picker.js";
 import { managementLocales } from "./management-locales.js";
-import { createManagerNavigation,locateExpansionKeys,navigationPlan,type ManagerNavigationRequest } from "./manager-navigation.js";
+import { createManagerNavigation,locateExpansionKeys,matchWorkspaceRow,navigationPlan,type ManagerNavigationRequest } from "./manager-navigation.js";
 import { createNacosUI,nacosLocales } from "./nacos-ui.js";
 import { Input,foldChevron } from "./plugin-ui.js";
 import { queryRowLocales,setupQueryToolViews } from "./query-tool-rows.js";
@@ -874,7 +874,7 @@ function SkillManagerView(props: ViewProps) {
       var workspaceRequests = react.useRef<Record<string, number>>({});
       var workspaceEpoch = react.useRef(0);
       react.useEffect(function () { return function () { workspaceEpoch.current++; }; }, []);
-      function refresh(silent: boolean) { if (!silent) setSnapshot({ loading: true, error: null, data: snapshot.data }); return sessionApi("/state").then(function (data) { setSnapshot({ loading: false, error: null, data: data }); return data; }).catch(function (error) { setSnapshot({ loading: false, error: translateError(t, error), data: null }); }); }
+      function refresh(silent: boolean) { if (!silent) setSnapshot(function (previous) { return { loading: true, error: null, data: previous.data }; }); return sessionApi("/state").then(function (data) { setSnapshot({ loading: false, error: null, data: data }); return data; }).catch(function (error) { setSnapshot({ loading: false, error: translateError(t, error), data: null }); }); }
       react.useEffect(function () { refresh(false); }, []);
       async function refreshConfirmed(workspace?: string) {
         const results = await Promise.all([refresh(true), workspace ? loadWorkspaceDetail(workspace) : Promise.resolve(true)]);
@@ -1032,11 +1032,18 @@ function SkillManagerView(props: ViewProps) {
       function setSource(value: string) { updateFilter("source", value); }
       var selectedDetail = workspaceDetails[selectedWorkspace];
       var roots = scope === "trash" ? [] : scope === "project" ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
-      // 被定位的技能：来源键在当前页签里存在时按来源匹配，否则只按名称；目标行挂载时由 locatedRef 滚动并高亮。
-      var locateSource = focusSkill && roots.some(function (r) { return r.key === focusSkill!.source; }) ? focusSkill!.source : "";
-      /** 定位标记只落在目标那一行上；其余行不附加任何属性。 */
+      // 被定位的技能：限定当前页签；来源键存在时按来源匹配，否则取首个包含该名称的来源，保证只定位一处。
+      var locateTargetRoot = (function () {
+        if (!focusSkill || focusSkill.scope !== scope) return "";
+        var candidates = focusSkill.source && roots.some(function (r) { return r.key === focusSkill!.source; })
+          ? roots.filter(function (r) { return r.key === focusSkill!.source; })
+          : roots;
+        var matched = candidates.find(function (r) { return (r.skills || []).some(function (s) { return s.name === focusSkill!.name; }); });
+        return matched ? matched.key : "";
+      })();
+      /** 定位标记只落在当前页签的目标那一行上；其余行不附加任何属性。 */
       function locateProps(rootKey: string, name: string): { "data-located"?: "true"; ref?: (element: HTMLElement | null) => void } {
-        if (!focusSkill || focusSkill.name !== name || (locateSource !== "" && locateSource !== rootKey)) return {};
+        if (!focusSkill || focusSkill.scope !== scope || !locateTargetRoot || focusSkill.name !== name || locateTargetRoot !== rootKey) return {};
         return { "data-located": "true", ref: locatedRef };
       }
       var filteredOptionsRoots = roots.filter(function (r) { return (r.skills || []).length > 0; });
@@ -1057,7 +1064,7 @@ function SkillManagerView(props: ViewProps) {
           var items = listed.items || [];
           setWorkspaceRows(items);
           setWorkspaceList({ loading: false, error: null });
-          var selected = items.find(function (row) { return row.available && workspacePath(row) === selectedWorkspaceRef.current; }) || items.find(function (row) { return row.available && workspacePath(row); });
+          var selected = matchWorkspaceRow(items, selectedWorkspaceRef.current) || items.find(function (row) { return row.available && workspacePath(row); });
           var path = selected ? workspacePath(selected) : "";
           selectedWorkspaceRef.current = path;
           setSelectedWorkspace(path);
@@ -1655,30 +1662,42 @@ function SkillManagerView(props: ViewProps) {
         setFocusSkill({ scope: nextScope, source: target.source ?? "", name: target.name, workspace: target.scope === "workspace" ? target.workspace ?? "" : "", nonce: focusNonce.current });
         setScope(nextScope);
       }
-      // 对话入口的定位请求：挂载时先补做未处理的那一次，再逐个响应后续请求；已应用的序号不重复应用。
+      // 对话入口的定位请求：挂载时先补做未处理的那一次，再逐个响应后续请求；消费后不重放。
       var navigationSeq = react.useRef(0);
       var focusNonce = react.useRef(0);
       var locatedNonce = react.useRef(0);
       var locatedTimer = react.useRef<ReturnType<typeof setTimeout> | null>(null);
-      // 目标行挂载时滚动到可见范围并高亮；同一次定位只做一次，重渲染不反复滚动。
+      var locatedElement = react.useRef<HTMLElement | null>(null);
+      function clearLocatedHighlight() {
+        if (locatedTimer.current) { clearTimeout(locatedTimer.current); locatedTimer.current = null; }
+        if (locatedElement.current) { locatedElement.current.classList.remove("is-located"); locatedElement.current = null; }
+      }
+      // 目标行挂载时滚动到可见范围并高亮；同一次定位只做一次，切换目标或卸载时清掉旧节点高亮。
       var locatedRef = function (element: HTMLElement | null) {
         if (!element || !focusSkill || locatedNonce.current === focusSkill.nonce) return;
         locatedNonce.current = focusSkill.nonce;
         var flash = function () {
+          clearLocatedHighlight();
           if (typeof element.scrollIntoView === "function") element.scrollIntoView({ block: "center" });
           element.classList.add("is-located");
-          if (locatedTimer.current) clearTimeout(locatedTimer.current);
-          locatedTimer.current = setTimeout(function () { element.classList.remove("is-located"); }, 2400);
+          locatedElement.current = element;
+          locatedTimer.current = setTimeout(function () {
+            element.classList.remove("is-located");
+            if (locatedElement.current === element) locatedElement.current = null;
+            locatedTimer.current = null;
+          }, 2400);
         };
         if (typeof requestAnimationFrame === "function") requestAnimationFrame(flash); else flash();
       };
-      react.useEffect(function () { return function () { if (locatedTimer.current) clearTimeout(locatedTimer.current); }; }, []);
-      // 定位展开：全局页签的来源与分类默认折叠，打开目标所在的两组；项目页签的数据晚于定位到达，等数据到齐再做，每次定位只做一次。
+      react.useEffect(function () { return clearLocatedHighlight; }, []);
+      // 定位展开：全局页签只看全局来源（避开排在 allRoots 前面的项目根）；项目页签等解析后的工作区详情就绪再展开。
       var revealedNonce = react.useRef(0);
       react.useEffect(function () {
         if (!focusSkill || revealedNonce.current === focusSkill.nonce) return;
         var project = focusSkill.scope === "project";
-        var keys = locateExpansionKeys(focusSkill.scope, project ? focusSkill.workspace + "|" : "", focusSkill.source, focusSkill.name, (project ? selectedDetail?.roots : allRoots) || []);
+        if (project && (workspaceList.loading || !selectedWorkspace || !selectedDetail || selectedDetail.loading)) return;
+        var targetRoots = project ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
+        var keys = locateExpansionKeys(focusSkill.scope, project ? selectedWorkspace + "|" : "", focusSkill.source, focusSkill.name, targetRoots);
         if (!keys.length) return;
         revealedNonce.current = focusSkill.nonce;
         setExpanded(function (previous) {
@@ -1686,13 +1705,14 @@ function SkillManagerView(props: ViewProps) {
           keys.forEach(function (key) { next[key] = true; });
           return next;
         });
-      }, [focusSkill, snapshot, selectedDetail]);
+      }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading]);
       var ess = react.useState<{ query: string; nonce: number } | null>(null), enterpriseSearch = ess[0], setEnterpriseSearch = ess[1];
       function applyNavigation(request: ManagerNavigationRequest | null) {
         if (!request || request.seq === navigationSeq.current) return;
+        navigationSeq.current = request.seq;
+        managerNavigation.ack(request.seq);
         var plan = navigationPlan(request);
         if (!plan) return;
-        navigationSeq.current = request.seq;
         if (plan.tab === "repositories") {
           setScope("repositories");
           setEnterpriseSearch(plan.search);
@@ -1700,6 +1720,7 @@ function SkillManagerView(props: ViewProps) {
         }
         // 「打开技能管理」不带查询条件：页签不变，清掉企业库的搜索词和定位高亮。
         if (plan.tab === "unchanged") {
+          clearLocatedHighlight();
           setFocusSkill(null);
           setEnterpriseSearch({ query: "", nonce: plan.reset.nonce });
           return;
@@ -1708,10 +1729,13 @@ function SkillManagerView(props: ViewProps) {
         refresh(false);
         locateSkill({ name: plan.name, scope: plan.tab === "project" ? "workspace" : "user", workspace: plan.workspace, source: plan.source });
       }
+      var applyNavigationRef = react.useRef(applyNavigation);
+      applyNavigationRef.current = applyNavigation;
       react.useEffect(function () {
-        applyNavigation(managerNavigation.read());
-        return managerNavigation.subscribe(function () { applyNavigation(managerNavigation.read()); });
-      }, []);
+        if (props.acceptNavigation !== true) return;
+        applyNavigationRef.current(managerNavigation.read());
+        return managerNavigation.subscribe(function () { applyNavigationRef.current(managerNavigation.read()); });
+      }, [props.acceptNavigation]);
       var repositoryUI = useRepositoryUI({
         active: scope === "repositories", t: t,
         onInstalled: async function (target) {
@@ -2119,7 +2143,7 @@ function apply(ctx: ClientContext) {
         callApi: clientMutations.request,
         operations: clientMutations,
         headers: MUTATION_HEADERS,
-        renderPanel: function (ownerProps?: any) { return h(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS) }, ownerProps)); },
+        renderPanel: function (ownerProps?: any) { return h(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS), acceptNavigation: true }, ownerProps)); },
         ns: NS,
         onLocationChange: function () {
           syncSettingsSection();
@@ -2131,10 +2155,12 @@ function apply(ctx: ClientContext) {
           ns: NS,
           Button: PrimitiveButton as unknown as React.ComponentType<React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }>,
           canOpenManager: function () { return !!sidebarController && sidebarController.canOpenPanel(); },
+          subscribeCanOpenManager: function (listener) { return sidebarController ? sidebarController.subscribe(listener) : function () {}; },
           openManager: function (target) {
-            // 先登记请求再开面板：面板尚未挂载时，挂载后会补做这一次请求。
-            managerNavigation.request(target);
-            sidebarController?.openPanel();
+            if (!sidebarController || !sidebarController.canOpenPanel()) return;
+            // 先登记请求再开面板：面板尚未挂载时，挂载后会补做这一次请求；打开失败则撤回请求。
+            var seq = managerNavigation.request(target);
+            if (!sidebarController.openPanel()) managerNavigation.ack(seq);
           },
         });
       }, "skills-manager: chat query tool rows");
