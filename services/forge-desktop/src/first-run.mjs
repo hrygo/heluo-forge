@@ -30,6 +30,7 @@ const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const COREMAIL_PAYLOAD_PREFIX = 'components/coremail/';
 const COREMAIL_MANIFEST = `${COREMAIL_PAYLOAD_PREFIX}manifest.json`;
 const VERIFIED_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const FILE_ACCESS_FAILURES = new Set(['EACCES', 'EPERM', 'EIO', 'EMFILE', 'ENFILE']);
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -175,8 +176,9 @@ async function readPackageSums(root, signal) {
     const problems = [];
     const listed = parsePackageSums(content, problems);
     return problems.length === 0 ? listed : null;
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    if (FILE_ACCESS_FAILURES.has(error?.code)) throw error;
     return null;
   }
 }
@@ -229,8 +231,9 @@ export async function verifyCoremailPayload(directory, { signal } = {}) {
       if (digest !== expected) return failure('COMPONENT_DIGEST_MISMATCH');
     }
     return { status: 'passed' };
-  } catch {
-    return signal?.aborted ? null : failure('COMPONENT_LAYOUT_INVALID');
+  } catch (error) {
+    if (signal?.aborted) return null;
+    return failure(FILE_ACCESS_FAILURES.has(error?.code) ? 'COMPONENT_READ_FAILED' : 'COMPONENT_LAYOUT_INVALID');
   }
 }
 

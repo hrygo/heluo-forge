@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { isCoremailRuntimeReady } from './coremail-runtime.mjs';
+import { COREMAIL_RUNTIME_REASON, isCoremailRuntimeReady } from './coremail-runtime.mjs';
 import { repeatable } from './launch-url.mjs';
 
 /**
@@ -30,12 +30,9 @@ const OUTPUT_CUT = '…（更早的输出已省略）';
 
 const BLANKS = /\s+/gu;
 const COREMAIL_INTEGRITY_REASONS = new Set([
-  'COMPONENT_LAYOUT_INVALID', 'COMPONENT_CHECKSUM_INVALID', 'COMPONENT_DIGEST_MISMATCH',
+  'COMPONENT_LAYOUT_INVALID', 'COMPONENT_CHECKSUM_INVALID', 'COMPONENT_DIGEST_MISMATCH', 'COMPONENT_READ_FAILED',
 ]);
-const COREMAIL_PREFLIGHT_REASONS = new Set([
-  'NODE_24_LTS_REQUIRED', 'SQLITE_UNAVAILABLE', 'RUNTIME_PATH_INVALID',
-  'RUNTIME_START_FAILED', 'RUNTIME_TIMEOUT', 'RUNTIME_PROBE_FAILED',
-]);
+const COREMAIL_PREFLIGHT_REASONS = new Set(Object.values(COREMAIL_RUNTIME_REASON));
 
 /** One line of text: line breaks and runs of blanks folded, nothing else changed. */
 const oneLine = (text) => String(text ?? '').replace(BLANKS, ' ').trim();
@@ -65,7 +62,7 @@ export function coremailIntegrityRecord(result) {
 export function coremailRuntimeRecord(result) {
   const summary = isCoremailRuntimeReady(result)
     ? { status: 'passed', node: result.node, sqlite: result.sqlite }
-    : { status: 'failed', reason: COREMAIL_PREFLIGHT_REASONS.has(result?.reason) ? result.reason : 'RUNTIME_PROBE_FAILED' };
+    : { status: 'failed', reason: COREMAIL_PREFLIGHT_REASONS.has(result?.reason) ? result.reason : COREMAIL_RUNTIME_REASON.probeFailed };
   return `Coremail 运行时预检 ${JSON.stringify(summary)}`;
 }
 

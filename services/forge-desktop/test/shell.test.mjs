@@ -1930,20 +1930,22 @@ test('Coremail preflight rejects a linked component directory without invoking t
   assert.deepEqual(coremailIntegrityLines(diagnosticLog), ['Coremail 制品完整性 {"status":"failed","reason":"COMPONENT_LAYOUT_INVALID"}']);
 });
 
-test('Coremail integrity diagnostics keep a fixed reason and omit file details', async (t) => {
-  const diagnosticLog = join(temp(t), 'first-run.log');
-  const fx = world(t, {
-    profile: 'heluo-desktop',
-    diagnosticLog,
-    verifyCoremailPayload: async () => ({ status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID', path: 'synthetic-private-detail' }),
-    preflightCoremail: async () => ({ status: 'passed', node: '24.21.0', sqlite: '3.53.4' }),
+for (const reason of ['COMPONENT_CHECKSUM_INVALID', 'COMPONENT_READ_FAILED']) {
+  test('Coremail integrity diagnostics keep the fixed reason ' + reason, async (t) => {
+    const diagnosticLog = join(temp(t), 'first-run.log');
+    const fx = world(t, {
+      profile: 'heluo-desktop',
+      diagnosticLog,
+      verifyCoremailPayload: async () => ({ status: 'failed', reason, path: 'synthetic-private-detail' }),
+      preflightCoremail: async () => ({ status: 'passed', node: '24.21.0', sqlite: '3.53.4' }),
+    });
+    assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
+    await waitForObservation(() => coremailIntegrityLines(diagnosticLog).length > 0);
+    assert.deepEqual(coremailIntegrityLines(diagnosticLog), ['Coremail 制品完整性 ' + JSON.stringify({ status: 'failed', reason })]);
+    assert.deepEqual(coremailDiagnosticLines(diagnosticLog), []);
+    assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
   });
-  assert.deepEqual(await fx.shell.outcome, { started: true, origin: ORIGIN });
-  await waitForObservation(() => coremailIntegrityLines(diagnosticLog).length > 0);
-  assert.deepEqual(coremailIntegrityLines(diagnosticLog), ['Coremail 制品完整性 {"status":"failed","reason":"COMPONENT_CHECKSUM_INVALID"}']);
-  assert.deepEqual(coremailDiagnosticLines(diagnosticLog), []);
-  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /synthetic-private/u);
-});
+}
 
 const availableCoremailRuntime = { status: 'passed', node: '24.21.0', sqlite: '3.53.4' };
 

@@ -1086,7 +1086,7 @@ test('private desktop packaging accepts an approved test commit and checks the u
     const block = workflow.split(`      - name: ${name}\n`)[1];
     const script = /^        run: \|\n((?:^ {10}.*\n)+)/mu.exec(block)?.[1];
     assert.ok(script, name);
-    execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, env: { ...process.env, ...env }, stdio: 'pipe' });
+    execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, env: { ...process.env, RUNNER_TEMP: root, ...env }, encoding: 'utf8', stdio: 'pipe' });
   };
   const identity = (mode, tag, sourceCommit = commit, approvedCommit = commit) => run('Check source identity', {
     HELUO_COREMAIL_BUILD_MODE: mode, FORGE_TAG: tag, FORGE_SOURCE_COMMIT: sourceCommit,
@@ -1106,6 +1106,11 @@ test('private desktop packaging accepts an approved test commit and checks the u
   assert.throws(() => identity('private-test', testTag, git('rev-parse', 'HEAD')), { status: 1 });
 
   const digest = sha256('employee ZIP');
+  const make = (lock) => run('Make and verify the employee ZIP', {
+    HELUO_COREMAIL_RELEASE_LOCK_SHA256: lock, HELUO_PUBLIC_LICENSE: '', HELUO_EMPLOYEE_CONFIG_FILE: '',
+  });
+  assert.throws(() => make('invalid'), { status: 1, stderr: /Coremail lock SHA-256 is invalid/u });
+  assert.throws(() => make(digest), { status: 1, stderr: /Employee license or configuration file is unavailable/u });
   const upload = (uploaded) => run('Verify the uploaded employee ZIP', { EMPLOYEE_SHA256: digest, UPLOADED_SHA256: uploaded });
   assert.doesNotThrow(() => upload(digest));
   assert.throws(() => upload(sha256('wrong employee ZIP')), { status: 1 });

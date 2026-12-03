@@ -3,10 +3,20 @@ import { isAbsolute } from 'node:path';
 
 const PROBE_TIMEOUT_MS = 10_000;
 const MAX_OUTPUT_BYTES = 1024;
+
+export const COREMAIL_RUNTIME_REASON = Object.freeze({
+  nodeLtsRequired: 'NODE_24_LTS_REQUIRED',
+  sqliteUnavailable: 'SQLITE_UNAVAILABLE',
+  pathInvalid: 'RUNTIME_PATH_INVALID',
+  startFailed: 'RUNTIME_START_FAILED',
+  timeout: 'RUNTIME_TIMEOUT',
+  probeFailed: 'RUNTIME_PROBE_FAILED',
+});
+
 const PROBE = [
   'async function probe() {',
   '  const node = process.versions.node;',
-  "  if (!node.startsWith('24.') || !process.release.lts) return { reason: 'NODE_24_LTS_REQUIRED' };",
+  `  if (!node.startsWith('24.') || !process.release.lts) return { reason: '${COREMAIL_RUNTIME_REASON.nodeLtsRequired}' };`,
   '  try {',
   "    const { DatabaseSync } = await import('node:sqlite');",
   "    const db = new DatabaseSync(':memory:');",
@@ -18,7 +28,7 @@ const PROBE = [
   '      db.close();',
   '    }',
   '  } catch {}',
-  "  return { reason: 'SQLITE_UNAVAILABLE' };",
+  `  return { reason: '${COREMAIL_RUNTIME_REASON.sqliteUnavailable}' };`,
   '}',
   'process.stdout.write(JSON.stringify(await probe()));',
 ].join('\n');
@@ -36,13 +46,13 @@ function readProbe(output) {
   try {
     result = JSON.parse(output);
   } catch {
-    return failed('RUNTIME_PROBE_FAILED');
+    return failed(COREMAIL_RUNTIME_REASON.probeFailed);
   }
-  if (result?.reason === 'NODE_24_LTS_REQUIRED' || result?.reason === 'SQLITE_UNAVAILABLE') {
+  if (result?.reason === COREMAIL_RUNTIME_REASON.nodeLtsRequired || result?.reason === COREMAIL_RUNTIME_REASON.sqliteUnavailable) {
     return failed(result.reason);
   }
   const ready = { status: 'passed', node: result?.node, sqlite: result?.sqlite };
-  return isCoremailRuntimeReady(ready) ? ready : failed('RUNTIME_PROBE_FAILED');
+  return isCoremailRuntimeReady(ready) ? ready : failed(COREMAIL_RUNTIME_REASON.probeFailed);
 }
 
 /** Diagnose the selected Node with a built-in, in-memory probe. Cancellation returns null. */
@@ -53,7 +63,7 @@ export async function runCoremailRuntimePreflight({
   timeout = PROBE_TIMEOUT_MS,
 }) {
   if (signal?.aborted) return null;
-  if (typeof nodeEntry !== 'string' || !isAbsolute(nodeEntry)) return failed('RUNTIME_PATH_INVALID');
+  if (typeof nodeEntry !== 'string' || !isAbsolute(nodeEntry)) return failed(COREMAIL_RUNTIME_REASON.pathInvalid);
 
   let child;
   try {
@@ -67,7 +77,7 @@ export async function runCoremailRuntimePreflight({
       windowsHide: true,
     });
   } catch {
-    return failed('RUNTIME_START_FAILED');
+    return failed(COREMAIL_RUNTIME_REASON.startFailed);
   }
 
   return new Promise((settle) => {
@@ -80,13 +90,13 @@ export async function runCoremailRuntimePreflight({
       child.kill('SIGKILL');
     };
     const onAbort = () => stop(null);
-    const timer = setTimeout(() => stop('RUNTIME_TIMEOUT'), timeout);
+    const timer = setTimeout(() => stop(COREMAIL_RUNTIME_REASON.timeout), timeout);
 
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       if (stopReason !== undefined) return;
       if (Buffer.byteLength(output) + Buffer.byteLength(chunk) > MAX_OUTPUT_BYTES) {
-        stop('RUNTIME_PROBE_FAILED');
+        stop(COREMAIL_RUNTIME_REASON.probeFailed);
       } else {
         output += chunk;
       }
@@ -97,8 +107,8 @@ export async function runCoremailRuntimePreflight({
       signal?.removeEventListener('abort', onAbort);
       if (signal?.aborted) settle(null);
       else if (stopReason) settle(failed(stopReason));
-      else if (startFailed) settle(failed('RUNTIME_START_FAILED'));
-      else if (code !== 0) settle(failed('RUNTIME_PROBE_FAILED'));
+      else if (startFailed) settle(failed(COREMAIL_RUNTIME_REASON.startFailed));
+      else if (code !== 0) settle(failed(COREMAIL_RUNTIME_REASON.probeFailed));
       else settle(readProbe(output));
     });
 

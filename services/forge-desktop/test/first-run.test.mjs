@@ -289,6 +289,25 @@ test('Coremail background verification rejects wrong file types and missing comp
   assert.equal(inspectEmployeePackage(dir, { deferCoremail: true }).ok, true);
 });
 
+test('Coremail background verification reports unreadable files separately from an invalid layout', async (t) => {
+  const dir = coremailPackage(t);
+  const { open } = fs;
+  for (const relative of ['SHA256SUMS', COREMAIL_PAYLOAD]) {
+    const blocked = join(dir, relative);
+    const failOpen = t.mock.method(fs, 'open', async (path, ...args) => {
+      if (path === blocked) throw Object.assign(new Error('synthetic filesystem error'), { code: 'EACCES' });
+      return open(path, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_READ_FAILED' });
+    } finally {
+      failOpen.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});
+
 test('Coremail background verification rejects linked parents even when the payload digest matches', async (t) => {
   const dir = coremailPackage(t);
   const outside = temp(t);

@@ -89,6 +89,9 @@ jobs:
           digest=$(jq -er '.lockSha256 | strings | select(test("^[a-f0-9]{64}$"))' <<< "$locked")
           printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           printf 'Coremail release lock SHA-256 \x60%s\x60\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$HELUO_COREMAIL_BUILD_MODE" == private ]]; then
+            printf '\nSupply the approved digest as \x60approved_lock_sha256\x60 to build the employee package and installers.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Make and verify the employee ZIP
         if: ${{ inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '' }}
         id: package
@@ -99,8 +102,14 @@ jobs:
           HELUO_PUBLIC_LICENSE: ${{ vars.HELUO_PUBLIC_LICENSE }}
           HELUO_EMPLOYEE_CONFIG_FILE: ${{ secrets.HELUO_EMPLOYEE_CONFIG_FILE }}
         run: |
-          [[ "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ -n "$HELUO_PUBLIC_LICENSE" && -f "$HELUO_EMPLOYEE_CONFIG_FILE" ]]
+          if [[ ! "$HELUO_COREMAIL_RELEASE_LOCK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'Coremail lock SHA-256 is invalid.' >&2
+            exit 1
+          fi
+          if [[ -z "$HELUO_PUBLIC_LICENSE" || ! -f "$HELUO_EMPLOYEE_CONFIG_FILE" ]]; then
+            echo 'Employee license or configuration file is unavailable.' >&2
+            exit 1
+          fi
           umask 077
           work=$(mktemp -d "$RUNNER_TEMP/coremail-employee.XXXXXX")
           bundle="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${HELUO_COREMAIL_TARGET}"
@@ -112,8 +121,14 @@ jobs:
             --arg commit "$FORGE_SOURCE_COMMIT" --arg target "$HELUO_COREMAIL_TARGET" \
             '.archiveSha256 == $sha and .source.commit == $commit and
              .coremail.releaseLockSha256 == $lock and .coremail.target == $target' <<< "$receipt" >/dev/null
-          unzip -q "$output.zip" -d "$work/readback" >/dev/null 2>&1
-          (cd "$work/readback/$bundle" && sha256sum --status -c SHA256SUMS)
+          if ! unzip -q "$output.zip" -d "$work/readback" >/dev/null 2>&1; then
+            echo 'Employee ZIP could not be extracted for verification.' >&2
+            exit 1
+          fi
+          if ! (cd "$work/readback/$bundle" && sha256sum --status -c SHA256SUMS); then
+            echo 'Employee ZIP contents did not match the checksum list.' >&2
+            exit 1
+          fi
           printf 'archive=%s.zip\narchive_sha256=%s\n' "$output" "$checksum" >> "$GITHUB_OUTPUT"
       - name: Store the employee ZIP in private Actions
         if: ${{ steps.package.outputs.archive != '' }}
@@ -188,12 +203,17 @@ jobs:
       - name: Verify and extract the employee ZIP
         run: |
           [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" && -z "$(git status --porcelain)" ]] || exit 1
+          # A test tag created by the employee job is local to its checkout.
+          # The desktop job uses the same approved commit and same-run ZIP.
           if [[ "$HELUO_COREMAIL_BUILD_MODE" == private || "$FORGE_TAG" != *-test.* ]] || git show-ref --verify --quiet "refs/tags/$FORGE_TAG"; then
             [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
           fi
           bundle="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${HELUO_COREMAIL_TARGET}"
           archive="$DESKTOP_WORK/source/$bundle.zip"
-          unzip -q "$archive" -d "$DESKTOP_WORK/employee" >/dev/null 2>&1
+          if ! unzip -q "$archive" -d "$DESKTOP_WORK/employee" >/dev/null 2>&1; then
+            echo 'The same-run employee ZIP could not be extracted for desktop packaging.' >&2
+            exit 1
+          fi
           printf 'EMPLOYEE_ASSETS=%s/employee/%s\n' "$DESKTOP_WORK" "$bundle" >> "$GITHUB_ENV"
       - name: Build the native desktop deliverables
         run: |
