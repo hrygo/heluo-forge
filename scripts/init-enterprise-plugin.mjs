@@ -25,7 +25,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -3229,7 +3229,13 @@ export async function runInit(input = {}) {
 const COREMAIL_PREFIX = 'components/coremail/';
 const COREMAIL_MANIFEST = COREMAIL_PREFIX + 'manifest.json';
 const COREMAIL_LAUNCHER = 'installer/prepare-coremail.mjs';
-const COREMAIL_LAUNCHER_FILES = [COREMAIL_LAUNCHER, 'installer/lib/bundle-archive.mjs', 'installer/lib/coremail-trust.mjs'];
+export const COREMAIL_LAUNCHER_FILES = Object.freeze([
+  COREMAIL_LAUNCHER,
+  'installer/lib/bundle-archive.mjs',
+  'installer/lib/coremail-trust.mjs',
+]);
+// The controlled maker writes these pins into the employee installer itself.
+const COREMAIL_LAUNCHER_PINS = null;
 const EMPLOYEE_SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const EMPLOYEE_MEMBER = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)(?!.*\/$)[^\\:\0\r\n]+$/u;
 const PACKAGE_READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -3401,30 +3407,48 @@ async function prepareEmployeeCoremail(prepareCoremail, context) {
   return { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
 }
 
-/** The controlled employee package adds this launcher beside the core installer. */
+/** Run the pinned preparation code from a private copy of the bytes just checked. */
 export async function preparePackagedCoremail({ directory, dshHome, profile, env, node = process.execPath, signal }) {
   const failed = { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' };
+  if (COREMAIL_LAUNCHER_PINS === null) return failed;
+
+  let scratch;
   try {
     const root = { path: directory, entry: await lstat(directory, { bigint: true }) };
     const sums = await readPackageFile(root, 'SHA256SUMS', (handle) => handle.readFile('utf8'));
     const checksums = employeeChecksums(sums);
+    scratch = await mkdtemp(join(tmpdir(), 'heluo-coremail-preparer-'));
+    await mkdir(join(scratch, 'installer', 'lib'), { recursive: true, mode: 0o700 });
     for (const member of COREMAIL_LAUNCHER_FILES) {
-      const expected = checksums?.get(member);
-      if (!expected || await packageFileDigest(root, member) !== expected) return failed;
+      const pinned = COREMAIL_LAUNCHER_PINS[member];
+      if (checksums?.get(member) !== pinned.sha256) return failed;
+      const contents = await readPackageFile(root, member, async (handle) => {
+        const chunks = [];
+        // The inclusive end also reads one extra byte if the file is too long.
+        for await (const chunk of handle.createReadStream({ autoClose: false, end: pinned.bytes })) {
+          chunks.push(chunk);
+        }
+        return Buffer.concat(chunks);
+      });
+      if (contents.length !== pinned.bytes || createHash('sha256').update(contents).digest('hex') !== pinned.sha256) return failed;
+      await writeFile(join(scratch, member), contents, { flag: 'wx', mode: 0o600 });
     }
     signal?.throwIfAborted();
+
+    const launcher = join(scratch, COREMAIL_LAUNCHER);
+    const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
+    const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
+    return await new Promise((resolve) => {
+      execFile(node, [launcher, directory, dshHome, profile], { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
+        (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
+          ? { status: 'staged' } : failed));
+    });
   } catch {
     // Missing, invalid or changed package files leave preparation closed.
     return failed;
+  } finally {
+    if (scratch !== undefined) await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }
-  const launcher = join(directory, COREMAIL_LAUNCHER);
-  const allowed = ['COREMAIL_MANAGED_TRUST_DIR', 'HOME', 'USERPROFILE', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP'];
-  const childEnv = Object.fromEntries(allowed.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]));
-  return new Promise((resolve) => {
-    execFile(node, [launcher, directory, dshHome, profile], { env: childEnv, signal, timeout: 145_000, maxBuffer: 8192, windowsHide: true },
-      (error, stdout) => resolve(error === null && stdout.trim() === 'staged'
-        ? { status: 'staged' } : failed));
-  });
 }
 
 /**
@@ -3446,7 +3470,7 @@ export async function main(argv = [], env = process.env, { prepareCoremail } = {
       : `Coremail 运行时预检失败（${runtime.reason}）。`);
   }
   const dshHome = dshHomeOf(env, home);
-  const prepare = prepareCoremail ?? (checked?.directory && existsSync(join(checked.directory, COREMAIL_LAUNCHER))
+  const prepare = prepareCoremail ?? (checked?.directory && COREMAIL_LAUNCHER_PINS !== null
     ? ({ directory, profile }) => preparePackagedCoremail({ directory, dshHome, profile, env }) : undefined);
   if (runtime?.status === 'passed' && install.artifact.identity === 'confirmed' && typeof prepare === 'function') {
     const preparation = await prepareEmployeeCoremail(prepare, {

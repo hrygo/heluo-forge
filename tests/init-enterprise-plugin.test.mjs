@@ -50,6 +50,7 @@ import {
   shimEntryOf,
   storePreflight,
 } from '../scripts/init-enterprise-plugin.mjs';
+import { stageCoremailLauncher } from '../scripts/build-employee-package.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { OFFICIAL_ROWS } from '../packages/forge-enterprise/src/reflow.mjs';
@@ -1703,38 +1704,54 @@ test('包内员工 CLI 在 Web 冷装及同版复用后调用 Coremail 准备器
   assert.equal(existsSync(attempt), false);
 });
 
-test('包内员工 CLI 只执行摘要通过的 Coremail 准备启动器及其依赖', (t) => {
+test('包内员工 CLI 仅执行原装安装器固定的 Coremail 准备文件', (t) => {
   const fixture = writeEmployeeCliFixture(t, { installCode: 0 });
   const { sums, sumTable } = writeEmployeeCoremail(fixture);
   const installer = dirname(fixture.installer);
   const attempt = join(fixture.root, 'package-preparation-attempt');
   const sources = new Map([
     ['prepare-coremail.mjs', `import { writeFileSync } from 'node:fs';
+      import { fileURLToPath } from 'node:url';
       import './lib/bundle-archive.mjs';
       import './lib/coremail-trust.mjs';
-      writeFileSync(${JSON.stringify(attempt)}, 'ran');
+      writeFileSync(${JSON.stringify(attempt)}, fileURLToPath(import.meta.url));
       console.log('staged');`],
     ['lib/bundle-archive.mjs', 'export {};'],
     ['lib/coremail-trust.mjs', 'export {};'],
   ]);
-  mkdirSync(join(installer, 'lib'));
-  for (const [member, source] of sources) writeFileSync(join(installer, member), source);
-  const checksums = [...sources].map(([member, source]) =>
-    `${createHash('sha256').update(source).digest('hex')}  installer/${member}\n`).join('');
-  writeFileSync(sums, sumTable + checksums);
+  const launcherSource = join(fixture.root, 'launcher-source');
+  mkdirSync(join(launcherSource, 'lib'), { recursive: true });
+  for (const [member, source] of sources) writeFileSync(join(launcherSource, member), source);
+  stageCoremailLauncher(dirname(installer), launcherSource);
+  const writeChecksums = () => writeFileSync(sums, sumTable + [...sources.keys()].map((member) => {
+    const digest = createHash('sha256').update(readFileSync(join(installer, member))).digest('hex');
+    return `${digest}  installer/${member}\n`;
+  }).join(''));
+  writeChecksums();
   const clean = runEmployeeCli(fixture);
   assert.deepEqual(clean.coremailPreparation, { status: 'staged' });
-  assert.equal(readFileSync(attempt, 'utf8'), 'ran');
+  const executed = readFileSync(attempt, 'utf8');
+  assert.notEqual(executed, realpathSync(join(installer, 'prepare-coremail.mjs')));
+  assert.equal(existsSync(executed), false);
   rmSync(attempt);
 
-  for (const [member, source] of sources) {
-    writeFileSync(join(installer, member), `${source}\n`);
+  function assertPreparationRejected(member) {
     const rejected = runEmployeeCli(fixture);
     assert.equal(rejected.status, 'already-installed');
+    assert.equal(rejected.artifact.identity, 'confirmed');
     assert.equal(rejected.coremailRuntime.status, 'passed');
     assert.deepEqual(rejected.coremailPreparation, { status: 'failed', reason: 'COMPONENT_PREPARATION_FAILED' });
     assert.equal(existsSync(attempt), false, member);
-    writeFileSync(join(installer, member), source);
+  }
+
+  for (const [member, source] of sources) {
+    const path = join(installer, member);
+    writeFileSync(path, `${source.slice(0, -1)} `);
+    assertPreparationRejected(member);
+    writeChecksums();
+    assertPreparationRejected(member);
+    writeFileSync(path, source);
+    writeChecksums();
   }
 });
 

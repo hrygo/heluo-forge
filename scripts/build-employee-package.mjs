@@ -64,6 +64,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildPublicRelease } from './build-public-release.mjs';
 import { buildDelivery } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
+import { COREMAIL_LAUNCHER_FILES } from './init-enterprise-plugin.mjs';
 import { verifyCoremailReleaseLock } from './lib/coremail-release.mjs';
 import { coremailActionsInput } from './lib/coremail-actions-input.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
@@ -400,11 +401,7 @@ function assembleEmployeePackage(input, coremail) {
       const components = join(content, 'components');
       mkdirSync(components);
       cpSync(coremail.directory, join(components, 'coremail'), { recursive: true, errorOnExist: true, force: false });
-      const installer = join(content, 'installer');
-      mkdirSync(join(installer, 'lib'));
-      copyFileSync(join(repo, 'scripts', 'prepare-coremail.mjs'), join(installer, 'prepare-coremail.mjs'));
-      copyFileSync(join(repo, 'scripts', 'lib', 'bundle-archive.mjs'), join(installer, 'lib', 'bundle-archive.mjs'));
-      copyFileSync(join(repo, 'scripts', 'lib', 'coremail-trust.mjs'), join(installer, 'lib', 'coremail-trust.mjs'));
+      stageCoremailLauncher(content, join(repo, 'scripts'));
     }
 
     const cli = assembleCliAssets({
@@ -458,6 +455,25 @@ function assembleEmployeePackage(input, coremail) {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+export function stageCoremailLauncher(content, sourceDirectory) {
+  const installer = join(content, 'installer');
+  mkdirSync(join(installer, 'lib'));
+  const pins = Object.fromEntries(COREMAIL_LAUNCHER_FILES.map((member) => {
+    const destination = join(content, member);
+    copyFileSync(join(sourceDirectory, relative('installer', member)), destination, constants.COPYFILE_EXCL);
+    const bytes = readFileSync(destination);
+    return [member, { bytes: bytes.length, sha256: sha256(bytes) }];
+  }));
+  const entry = join(installer, 'init-enterprise-plugin.mjs');
+  const source = readFileSync(entry, 'utf8');
+  const marker = 'const COREMAIL_LAUNCHER_PINS = null;';
+  const at = source.indexOf(marker);
+  if (at < 0 || at !== source.lastIndexOf(marker)) {
+    fail('COREMAIL_BUILD_INVALID', 'the employee installer cannot bind the Coremail launcher');
+  }
+  writeFileSync(entry, source.replace(marker, `const COREMAIL_LAUNCHER_PINS = ${JSON.stringify(pins)};`));
 }
 
 function coremailBuildInvalid() {
