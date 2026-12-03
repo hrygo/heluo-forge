@@ -137,10 +137,10 @@ jobs:
   desktop:
     needs: employee
     if: ${{ github.event.repository.private == true && (inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '') && inputs.target != 'windows-arm64-employee-web' }}
+    # The bundled fpm runs on x64. Cross-build both DEB targets on Ubuntu x64.
     runs-on: >-
       ${{ inputs.target == 'macos-arm64' && 'macos-15' ||
-          inputs.target == 'windows-x64' && 'windows-2025' ||
-          inputs.target == 'linux-arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+          inputs.target == 'windows-x64' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     defaults:
       run:

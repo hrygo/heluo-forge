@@ -599,6 +599,10 @@ Electron 替身用预检返回字段的故障注入复现后台任务未处理�
 
 2026-12-03，Forge 功能分支 `f74dc255` 已纳入版本 `v0.1.29` 所指主线 `9857bfb3`。以隔离提交 `3e6e255f` 重打 `0.1.28-test.2`，继续使用该批锁定的 Coremail `v1.23.1` 开发渠道物料。macOS arm64 DMG 与 Windows x64 NSIS、便携 ZIP 各通过 47 项载荷摘要回读。macOS arm64 与 Debian 12 arm64 隔离实装通过不可达保持停用、合成账号授权后可达自动启动。Windows x64 实机继续按目标验收。
 
-Heluo Forge Draft Release 交接三份员工 ZIP、三种桌面安装形式、Windows 更新元数据、测试公钥与 SHA-256 清单。草稿交付回执为 `467456583`。草稿及附件的访问权限由 GitHub 仓库写权限控制。
+Linux ARM64 桌面 DEB 从该草稿同一批员工 ZIP 生成。Linux x64 容器执行主线暂存与安装器入口，`dpkg-deb` 回读目标架构为 `arm64`，解包得到字节一致的员工清单和 47 项通过摘要校验的随包文件。断网的 Debian 12 ARM64 容器通过 `dpkg -i` 实装并启动桌面，Forge 工作台鉴权监听返回 HTTP 401，Coremail `1.23.1` 写入准备回执，受管状态为 `prepared`。
+
+私有工作流把 Linux ARM64 DEB 调度到 Ubuntu x64，匹配打包器内置的 x64 FPM。定向用例在旧路由失败，修正后通过。固定 Node `24.21.0` 和 pnpm `11.28.5` 的 `pnpm check` 用时约 67.9 秒，6863 项通过、4 项跳过。私有托管作业仍待实际交付环境取证。
+
+Heluo Forge Draft Release `467456583` 交接三份员工 ZIP、macOS DMG、Windows NSIS 和便携 ZIP、Linux ARM64 DEB、Windows 更新元数据、测试公钥与两份 SHA-256 校验文件。固定 ID 回读为草稿，11 件附件的状态和摘要与上传回执一致。匿名请求访问草稿及每个附件均返回 HTTP 404。
 
 正式签名、真实企业端点与目标终端按 S1–S3 验收。

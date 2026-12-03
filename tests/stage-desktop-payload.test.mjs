@@ -1112,6 +1112,9 @@ test('private desktop packaging accepts an approved test commit and checks the u
   assert.throws(() => upload(''), { status: 1 });
   assert.doesNotMatch(workflow, /needs\.employee\.outputs\.archive_sha256/u);
   assert.match(workflow, /artifact-ids: \$\{\{ needs\.employee\.outputs\.archive_id \}\}\n +path: [^\n]+\n +skip-decompress: true\n +digest-mismatch: error/u);
+  const runners = /^    runs-on: >-\n((?: {6}.*\n)+)/mu.exec(workflow)?.[1];
+  assert.match(runners ?? '', /\|\| 'ubuntu-24\.04' \}\}/u);
+  assert.doesNotMatch(runners ?? '', /'ubuntu-24\.04-arm'/u, 'ARM64 DEBs use the x64 runner for bundled fpm');
 });
 
 /** Kept pure so the mutation below proves the agreement check fails. */

@@ -19,7 +19,9 @@
 
 `private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。提交还没有发布标签时，在 `forge_tag` 填 `v<版本>-test.<序号>`，例如 `v0.1.26-test.1`，作业在本地检出中创建试装标签。`private` 使用与批准提交一致的发布标签和 `production` 索引，首次作业输出锁的 SHA-256。按原标签、提交和构建号填写批准摘要后，作业直接从持久批次目录复验锁、原件和签名，再制作员工 ZIP。该步骤只从交付环境读取探测地址，上游 Release 访问限于备料步骤。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
-员工包作业上传原 ZIP，并校验上传回执的 SHA-256。Desktop 作业按本次运行的 Artifact ID 下载，由下载动作核对同一摘要后再解包，复用锁定宿主和 Desktop 制包入口。Desktop 使用私仓的 GitHub 托管原生运行器及主线制包工具链，签验配置仍由员工制包作业消费。私有 Artifacts 提供 macOS arm64 DMG、Windows x64 NSIS 和目录 ZIP，或 Linux x64／arm64 DEB。Windows ARM64 员工 Web 只交付员工 ZIP。 [Desktop 制包入口](../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+员工包作业上传原 ZIP，并校验上传回执的 SHA-256。Desktop 作业按本次运行的 Artifact ID 下载，由下载动作核对同一摘要后再解包，复用锁定宿主和 Desktop 制包入口。GitHub 托管作业分别构建 macOS arm64 DMG、Windows x64 NSIS 与便携 ZIP，Linux 两种架构的 DEB 均在 Ubuntu x64 上构建。签验配置由员工制包作业消费。Windows ARM64 员工 Web 只产出员工 ZIP。 [Desktop 制包入口](../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+
+从同次私有运行取得员工 ZIP 和对应桌面制品，核对 Forge 提交、私版批次、目标、Coremail 制品锁及文件摘要，再附到获准的 Heluo Forge 草稿 Release。交付按固定 Release ID 回读草稿状态和附件摘要。试装与正式批次各用独立草稿，草稿下载只向具备仓库写权限的人员开放。 [草稿权限](https://docs.github.com/en/rest/releases/releases#list-releases)
 
 ## Delegra 专家运行时镜像
 
