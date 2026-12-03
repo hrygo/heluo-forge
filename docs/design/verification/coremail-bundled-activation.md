@@ -509,7 +509,7 @@ macOS arm64 员工试装实物暴露了 v2 构建标识长度校验错误。活�
 
 ### 新版开发渠道实物试装
 
-2026-12-03 按单次试装的 Release ID 固定 Coremail `v1.23.1`，下载并核对全部八件原件的长度和 GitHub SHA-256，复验发布校验表。该次 GitHub Latest 仍返回旧版。macOS arm64 和 Windows x64 原件使用独立的 `development` 公钥验签，均内置 `coremail-managed-v2`、完整离线运行时和同版 `dsh-mail`。两目标的原件审计仍缺 Node、Chromium、原生依赖清单、分发授权和目标验收回执。
+2026-12-03 核对 GitHub Latest，正式 Release 为 Coremail `v1.23.1`。以同一 Release ID 复验八件原件的长度和 GitHub SHA-256，发布校验表的七项摘要一致。macOS arm64 和 Windows x64 原件使用独立的 `development` 公钥验签，均内置 `coremail-managed-v2`、完整离线运行时和同版 `dsh-mail`。
 
 macOS arm64 在本机使用已核对的 Node 和同修订 Chromium，新归档绑定 `v1.23.1`。原版发布件保持原样，闭包与回环探测 profile 使用独立试装密钥。试装闭包标记为 `synthetic`，分发范围为 `local-test-only`。从员工 ZIP 解包后核对 47 项摘要，通过 macOS 安装入口在空白目录冷装，约 7.4 秒完成核心安装和 Coremail 离线准备。Node `24.21.0` 和 SQLite `3.53.4` 通过预检，已准备运行时的 5,252 个文件按签名材料复验。正常 Host 信任入口拒绝该试装闭包。
 
@@ -519,7 +519,11 @@ macOS arm64 在本机使用已核对的 Node 和同修订 Chromium，新归档�
 | 可达且尚未连接 | 探测只发送匿名请求，返回可达证明。受管组件要求首次连接。使用回环连接页与合成会话完成授权。 |
 | 可达且已有授权 | Forge Web 工作台返回 HTTP 200，后台自动启动健康服务，当前会话的 `dsh-mail` Client 返回 HTTP 200。退出 Forge 后共享服务停止。 |
 
-两次 Forge Web 启动分别约 0.76 秒和 0.61 秒建立工作台监听。实际 DSH、安装和运行目录位于独立环境，运行进程限回环访问并禁止读取或写入本机用户目录。目标签名闭包和实际企业端点按 S1–S3 验收。Windows x64 本轮证据覆盖原件签名与运行时回读。
+两次 Forge Web 启动分别约 0.76 秒和 0.61 秒建立工作台监听。实际 DSH、安装和运行目录位于独立环境，运行进程限回环访问并禁止读取或写入本机用户目录。目标签名闭包和实际企业端点按 S1–S3 验收。
+
+Windows x64 的官方 Node `24.21.0` ZIP 匹配发行校验表和 Forge 运行时锁。按 `v1.23.1` 内置 Playwright `1.60.0` 的修订封装 Chromium 与 Headless Shell `148.0.7778.96`（`1223`）和 FFmpeg（`1011`）。上游目标审计通过 603 项浏览器文件校验，静态回读确认 Node 与浏览器侧的 24 个 EXE 和 DLL 均为 x64。
+
+Windows x64 目标审计仍需补齐原生依赖清单、再分发依据和目标验收回执。静态检查记录了 38 个未随浏览器与 Node 一起打入的 DLL 导入名称，其解析和运行结果由 Windows x64 实机验证。正式签名制品按 S1–S3 验收。
 
 ### Desktop 后台运行时预检
 
