@@ -493,14 +493,34 @@ test('AC-16 退出码 0 不算成功：输出里既没有引用也没有编号 �
   assert.equal(harness.session.lookup(body.idempotency_key)?.status, 'unknown');
 });
 
-test('输出没有链接但有编号时按编号回读（issue #599）', async () => {
+test('输出没有完整链接但有 /issues/12 形状时按编号回读（issue #599）', async () => {
   const harness = createHarness({
-    invoke: createdStdout('issueCreate', () => '已在 Issue #12 记录本次变更。'),
+    invoke: createdStdout('issueCreate', () => '已创建 /issues/12 。'),
     read: doneReadback,
   });
   const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
   assert.equal(body.status, 'done');
   assert.equal(body.object_ref, 'acme/repo#12');
+});
+
+test('输出只回显正文里的 #12 时不当成本次编号（issue #599）', async () => {
+  const harness = createHarness({
+    // 创建命令回显标题/正文，里面的 #12 是引用，不是本次创建的对象。
+    invoke: createdStdout('issueCreate', () => '命令执行完毕：修复 #12 的问题'),
+    read: ({ action }) => (action === 'gitee.issue.list' ? { kind: 'list', items: [] } : { object: {} }),
+  });
+  const body = await runTool(harness.service, 'forge_gitee_issue_write', ISSUE_CREATE);
+  assert.equal(body.status, 'unknown');
+  assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
+  assert.equal(body.object_ref, null);
+});
+
+test('closes 传入非法编号时拒绝，零写入（issue #600）', async () => {
+  const harness = createHarness();
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', { ...PR_CREATE, closes: ['abc'] });
+  assert.equal(body.status, 'denied');
+  assert.equal(body.reason, ACTION_REASONS.INVALID_ARGUMENT);
+  assert.equal(harness.counters.invoke, 0);
 });
 
 test('PR 创建输出没有引用时按标题+源分支在清单里回读（issue #599）', async () => {
