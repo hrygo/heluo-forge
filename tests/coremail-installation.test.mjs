@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
@@ -376,7 +376,8 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
   };
   for (const [name, bytes] of Object.entries(files)) put(join(materials, name), bytes);
   put(join(materials, 'manifest.json'), JSON.stringify({ files: Object.keys(files).map((file) => ({ file })) }));
-  mkdirSync(join(home, 'profiles', 'web'), { recursive: true });
+  const directory = process.platform === 'win32' ? join(home, 'Profiles', 'Web') : join(home, 'profiles', 'web');
+  mkdirSync(directory, { recursive: true });
 
   const observed = join(home, 'launched-node');
   const windowsAppData = join(home, 'Windows Roaming AppData');
@@ -415,10 +416,23 @@ test('the preparation CLI keeps the launched Node outside the staging directory'
     assert.ok(existsSync(observed), 'preparation must reach the Node launch');
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'staged');
-    assert.deepEqual(JSON.parse(readFileSync(observed, 'utf8')), { file: persistent, appData: windowsAppData });
+    const receipt = JSON.parse(readFileSync(join(directory, 'forge-coremail.json'), 'utf8'));
+    assert.deepEqual(receipt, { protocol, version, installId });
+    const { file, appData } = JSON.parse(readFileSync(observed, 'utf8'));
+    assert.equal(relative(persistent, file), '');
+    assert.equal(appData, windowsAppData);
     assert.deepEqual(readFileSync(persistent), node);
   }
   writeFileSync(persistent, 'modified Node');
   assert.equal(run().status, 1);
   assert.equal(readFileSync(persistent, 'utf8'), 'modified Node');
+
+  writeFileSync(persistent, node);
+  const redirected = join(home, 'redirected-profile');
+  renameSync(directory, redirected);
+  symlinkSync(redirected, directory, process.platform === 'win32' ? 'junction' : 'dir');
+  const existingReceipt = join(redirected, 'forge-coremail.json');
+  writeFileSync(existingReceipt, 'existing receipt');
+  assert.equal(run().status, 1);
+  assert.equal(readFileSync(existingReceipt, 'utf8'), 'existing receipt');
 });

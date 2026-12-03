@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { locateCoremailTrust } from './lib/coremail-trust.mjs';
@@ -141,7 +141,7 @@ async function writeReceipt(home, profile, receipt, signal) {
   const profiles = join(home, 'profiles');
   const directory = join(profiles, profile);
   if (!(await lstat(profiles)).isDirectory() || !(await lstat(directory)).isDirectory()
-      || await realpath(directory) !== directory) throw new Error('invalid Coremail Host profile');
+      || relative(directory, await realpath(directory)) !== '') throw new Error('invalid Coremail Host profile');
   signal.throwIfAborted();
   const staging = await mkdtemp(join(directory, '.forge-coremail-'));
   try {
