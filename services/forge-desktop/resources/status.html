@@ -415,6 +415,10 @@
       const hintText = typeof result?.hint === 'string' ? result.hint.trim() : '';
       diagHint.textContent = hintText;
       diagHint.hidden = hintText === '';
+      if (!copyText.hidden) {
+        copyText.textContent = diagnosticText();
+        if (document.activeElement === copyText) copyText.select();
+      }
       diagPanel.hidden = false;
       diagnoseBtn.disabled = false;
       diagnoseBtn.textContent = '重新诊断';

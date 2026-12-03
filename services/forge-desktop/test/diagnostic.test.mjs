@@ -326,13 +326,14 @@ test('状态页开始新诊断后只复制当次结论，等待和超时期间�
   function createElement(id) {
     return {
       dataset: {},
+      hidden: id === 'copy-text',
       addEventListener(event, listener) {
         if (event === 'click') clicks.set(id, listener);
       },
       append() {},
       replaceChildren() {},
-      focus() {},
-      select() {},
+      focus() { document.activeElement = this; },
+      select() { this.selection = this.textContent; },
     };
   }
   const document = {
@@ -374,9 +375,13 @@ test('状态页开始新诊断后只复制当次结论，等待和超时期间�
 
   diagnose();
   assert.equal(elements.get('copy-text').hidden, true, 'starting a diagnosis clears the visible copy fallback');
-  window.__heluoSetDiagnosis({ checks: [{ status: 'ok', label: '域名解析', detail: '解析到 1 个地址' }] });
   await copy();
-  assert.equal(elements.get('copy-text').textContent, errorContext + '\n诊断：域名解析 ✓ 解析到 1 个地址');
+  const fallback = elements.get('copy-text');
+  assert.equal(fallback.textContent, errorContext);
+  window.__heluoSetDiagnosis({ checks: [{ status: 'ok', label: '域名解析', detail: '解析到 1 个地址' }] });
+  const latest = errorContext + '\n诊断：域名解析 ✓ 解析到 1 个地址';
+  assert.equal(fallback.textContent, latest);
+  assert.equal(fallback.selection, latest);
 });
 
 test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长 detail 折叠为单行有界文本', () => {

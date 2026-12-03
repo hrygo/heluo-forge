@@ -405,7 +405,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, probeIam, readDiagnosisTarget, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, resolveEnv, resolveProfileDir, probeIam, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -450,7 +450,6 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
-    ...(readDiagnosisTarget === undefined ? {} : { readDiagnosisTarget }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell };
 }
@@ -805,7 +804,11 @@ test('a service whose page cannot be loaded is reported with what it printed', a
 test('a refused employee package and a failure that ends the application are written to the log too', async (t) => {
   const root = temp(t);
   const log = join(root, 'logs', 'first-run.log');
-  const tampered = world(t, { diagnosticLog: log });
+  const probe = t.mock.fn(async () => {});
+  const tampered = world(t, { diagnosticLog: log, probeIam: probe });
+  writeFileSync(join(tampered.pkg.directory, 'enterprise-plugin/client-secret.json'), JSON.stringify({
+    discoveryUrl: 'https://idp.corp.example/.well-known/openid-configuration',
+  }));
   writeFileSync(join(tampered.pkg.directory, TARBALL), 'changed');
   assert.deepEqual(await tampered.shell.outcome, { started: false, code: 'ASSETS_INVALID', retryable: true });
   // No installer ran: the entry is the shell's own account, with what was wrong in the package.
@@ -813,7 +816,14 @@ test('a refused employee package and a failure that ends the application are wri
   assert.match(refused, /^=== [^\n]+ 企业配置初始化：失败 ===\n错误码：ASSETS_INVALID\n说明：the employee package is not intact\n问题：\n  .+does not match its digest$/mu);
   assert.equal(refused.includes('安装器'), false);
   // The page has no installer verdict to show: the shell's guidance for the code stands in.
-  assert.deepEqual({ ...tampered.windows[0].page.webContents.fileLoads.at(-1).query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
+  const page = tampered.windows[0].page.webContents;
+  const { path, query } = page.fileLoads.at(-1);
+  assert.deepEqual({ ...query }, { platform: 'linux', state: 'failed', code: 'ASSETS_INVALID', action: 'retry-setup', remedy: guidanceFor('ASSETS_INVALID'), log });
+  const statusUrl = pathToFileURL(resolve(path));
+  statusUrl.search = new URLSearchParams(query).toString();
+  statusUrl.hash = '#heluo-diagnose';
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.equal(probe.mock.callCount(), 0);
 
   const fatal = world(t, { diagnosticLog: join(root, 'fatal.log'), preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); } });
   assert.deepEqual(await fatal.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
@@ -2259,6 +2269,53 @@ test('IAM failure exposes diagnosis, records DNS timeout, and allows another pro
   assert.equal(probed.length, 2, 'diagnosis signal must be ignored once workspace has loaded');
 });
 
+test('a replacement IAM failure page can diagnose while the previous probe is pending', async (t) => {
+  const older = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const probes = [older, current];
+  let started = 0;
+  const fx = world(t, {
+    installer: async () => ({
+      code: 1,
+      lines: [],
+      warnings: [],
+      result: { ok: false, error: {
+        code: 'IAM_DISCOVERY_FAILED',
+        message: 'init: IAM Discovery 返回 HTTP 503：https://idp.corp.example/x',
+      } },
+    }),
+    probeIam: () => probes[started++]?.promise,
+  });
+  assert.equal((await fx.shell.outcome).code, 'FIRST_RUN_FAILED');
+  const page = fx.windows[0].page.webContents;
+  const click = (hash) => {
+    const { path, query } = page.fileLoads.at(-1);
+    const url = pathToFileURL(resolve(path));
+    url.search = new URLSearchParams(query).toString();
+    url.hash = hash;
+    page.own['did-navigate-in-page']({}, url.href, true);
+  };
+  const deliveries = () => page.probes.filter((call) => call.startsWith('window.__heluoSetDiagnosis?.('));
+
+  click('#heluo-diagnose');
+  assert.equal(started, 1);
+  click('#heluo-retry');
+  await tick();
+  assert.equal(page.fileLoads.at(-1).query.diagnose, '1');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'the replacement page starts a new probe');
+
+  older.resolve({ verdict: 'dns', checks: [], hint: 'previous page' });
+  await tick();
+  assert.equal(deliveries().length, 0, 'the previous result never reaches the replacement page');
+  click('#heluo-diagnose');
+  assert.equal(started, 2, 'finishing the previous probe does not release the current page');
+  current.resolve({ verdict: 'ok', checks: [], hint: 'current page' });
+  await tick();
+  assert.equal(deliveries().length, 1);
+  assert.match(deliveries()[0], /"hint":"current page"/u);
+});
+
 test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t) => {
   let probed = 0;
   const fx = world(t, {
@@ -2266,7 +2323,7 @@ test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t
       code: 1,
       lines: [],
       warnings: [],
-      result: { ok: false, error: { code: 'GENERIC_ERROR', message: 'init: failed without url' } },
+      result: { ok: false, error: { code: 'GENERIC_ERROR', message: 'init: 读取制品失败：https://assets.corp.example/manifest' } },
     }),
     probeIam: async () => {
       probed += 1;

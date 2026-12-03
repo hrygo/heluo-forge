@@ -1,14 +1,10 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
-import { join, resolve } from 'node:path';
-
-import { CLIENT_SECRET_BINDING_PATH } from './first-run.mjs';
 
 const DETAIL_LIMIT = 200;
 const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_DNS_WAIT_MS = 3000;
-const REASON_URL = /：(https?:\/\/\S+)$/u;
+const REASON_URL = /^init: (?:读取 IAM Discovery 失败（.+）|IAM Discovery 返回 HTTP \d{3})：(https?:\/\/\S+)$/u;
 
 const oneLine = (text) => String(text ?? '').replace(/\s+/gu, ' ').trim();
 
@@ -30,43 +26,17 @@ function validateHttpUrl(raw) {
   return parsed;
 }
 
-function discoveryFromIssuer(issuer) {
-  if (typeof issuer !== 'string' || issuer.trim() === '') return null;
-  return `${issuer.trim().replace(/\/+$/u, '')}/.well-known/openid-configuration`;
-}
-
 /**
- * Determine the IAM Discovery URL to probe without ever reading the client
- * secret file itself. Prefers the employee package's `client-secret.json`
- * binding (`discoveryUrl`, or `issuer` + `/.well-known/openid-configuration`),
- * and falls back to the trailing URL in the installer's failure reason.
+ * Read the target reported by the installer in its IAM_DISCOVERY_FAILED reason.
+ * The caller admits that verdict only after the employee package was verified.
  *
- * @param {{directory?: string|null, reason?: string|null}} [input]
+ * @param {{reason?: string|null}} [input]
  * @returns {{url: string}|null}
  */
-export function readDiagnosisTarget({ directory, reason } = {}) {
-  if (typeof directory === 'string' && directory !== '') {
-    try {
-      const binding = JSON.parse(readFileSync(join(resolve(directory), CLIENT_SECRET_BINDING_PATH), 'utf8'));
-      const candidate = typeof binding?.discoveryUrl === 'string' && binding.discoveryUrl.trim() !== ''
-        ? binding.discoveryUrl
-        : discoveryFromIssuer(binding?.issuer);
-      if (candidate !== null) {
-        const parsed = validateHttpUrl(candidate);
-        return parsed === null ? null : { url: parsed.href };
-      }
-    } catch {
-      // Missing or unreadable binding falls through to the installer's reason text.
-    }
-  }
-  if (typeof reason === 'string' && reason !== '') {
-    const match = REASON_URL.exec(reason.trim());
-    if (match !== null) {
-      const parsed = validateHttpUrl(match[1]);
-      return parsed === null ? null : { url: parsed.href };
-    }
-  }
-  return null;
+export function readDiagnosisTarget({ reason } = {}) {
+  const match = typeof reason === 'string' ? REASON_URL.exec(reason.trim()) : null;
+  const parsed = match === null ? null : validateHttpUrl(match[1]);
+  return parsed === null ? null : { url: parsed.href };
 }
 
 function tcpProbe(host, port, { connect, timeoutMs }) {
@@ -196,12 +166,11 @@ export async function probeIam(
 
   // 3. HTTP Discovery
   const httpHint = 'IAM 有响应但 Discovery 异常，请复制诊断信息发给管理员。';
+  let signal;
   let response;
   try {
-    response = await fetchImpl(parsed.href, {
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
-    });
+    signal = AbortSignal.timeout(timeoutMs);
+    response = await fetchImpl(parsed.href, { signal, redirect: 'error' });
   } catch (error) {
     const cause = error?.cause;
     const detail = clipDetail(cause?.code || error?.code || cause?.message || error?.message || 'FETCH_FAILED');
@@ -217,8 +186,11 @@ export async function probeIam(
   let doc;
   try {
     doc = await response.json();
-  } catch {
-    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail: 'Discovery 返回非合法 JSON' };
+  } catch (error) {
+    let detail = 'Discovery 读取响应失败';
+    if (signal.aborted) detail = 'Discovery 响应超时';
+    else if (error?.name === 'SyntaxError') detail = 'Discovery 返回非合法 JSON';
+    checks[2] = { id: 'http', label: 'IAM 服务响应', status: 'fail', detail };
     return failureResult({ at, target, checks, verdict: 'http', hint: httpHint });
   }
 

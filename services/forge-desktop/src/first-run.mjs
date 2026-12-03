@@ -13,8 +13,6 @@ export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
-/** Non-secret binding metadata beside the secret file (`discoveryUrl` / `issuer`), never containing the secret itself. */
-export const CLIENT_SECRET_BINDING_PATH = 'enterprise-plugin/client-secret.json';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';

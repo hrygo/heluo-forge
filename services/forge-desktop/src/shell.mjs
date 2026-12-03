@@ -13,7 +13,7 @@ import {
   readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
-import { probeIam as defaultProbeIam, readDiagnosisTarget as defaultReadDiagnosisTarget } from './iam-probe.mjs';
+import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
 import { closeAction, quitConfirmation } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { classifyTarget, permissionAllowed } from './navigation.mjs';
@@ -93,14 +93,13 @@ export function guidanceFor(code) {
  *   statusPage?: string, titleBarPage?: string, titleBarPreload?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
- *   probeIam?: Function, readDiagnosisTarget?: Function}} options
+ *   probeIam?: Function}} options
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
   const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, createRuntime, spawnProfile } = options;
   const probeIam = options.probeIam ?? defaultProbeIam;
-  const readDiagnosisTarget = options.readDiagnosisTarget ?? defaultReadDiagnosisTarget;
   const context = {
     window: null,
     content: null,
@@ -124,7 +123,7 @@ export function startShell(electron, options) {
     statusLoad: null,
     statusStep: null,
     diagnosisTarget: null,
-    diagnosing: false,
+    diagnosingLoad: null,
     resolvedEnv: options.env ?? null,
     envPromise: null,
     chrome: windowChrome({ platform, dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
@@ -283,10 +282,10 @@ export function startShell(electron, options) {
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
-  function showStatus(query) {
+  function showStatus(query, diagnosisTarget = null) {
     if (context.quitting) return;
     context.statusAction = query?.action ?? null;
-    if (query?.state !== 'failed') context.diagnosisTarget = null;
+    context.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.window === null) return;
     context.trustedOrigin = null;
     context.onStatusPage = true;
@@ -294,7 +293,7 @@ export function startShell(electron, options) {
     if (platform === 'win32') {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
-    const nextQuery = { platform, ...query };
+    const nextQuery = { platform, ...query, ...(diagnosisTarget !== null ? { diagnose: '1' } : {}) };
     const load = context.content.webContents.loadFile(options.statusPage, { query: nextQuery });
     context.statusLoad = load;
     // A later status page or the workspace may cancel this navigation.
@@ -329,27 +328,21 @@ export function startShell(electron, options) {
     const fallback = code === 'EXITED' && action === 'retry-workspace'
       ? '本机服务连接已断开。请点击「重新检查并启动」重试。'
       : guidanceFor(code);
-    let diagnosisTarget = null;
-    if (action === 'retry-setup') {
-      try {
-        const directory = identifyEmployeePackage({ candidates: assetsCandidates })?.directory;
-        diagnosisTarget = readDiagnosisTarget({ directory, reason: verdict?.reason }) ?? null;
-      } catch {
-        diagnosisTarget = null;
-      }
-    }
-    context.diagnosisTarget = diagnosisTarget;
+    // Only the installer that ran after package validation may identify the probe target.
+    const diagnosisTarget = action === 'retry-setup' && verdict?.code === 'IAM_DISCOVERY_FAILED'
+      ? readDiagnosisTarget({ reason: verdict.reason })
+      : null;
     showStatus({
       ...statusQuery({ state: 'failed', code, verdict, fallback, log: options.diagnosticLog, action }),
-      ...(diagnosisTarget !== null ? { diagnose: '1' } : {}),
       ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
-    });
+    }, diagnosisTarget);
     return code;
   }
 
   async function runDiagnosis(target) {
-    context.diagnosing = true;
     const load = context.statusLoad;
+    if (load === null || context.diagnosingLoad === load) return;
+    context.diagnosingLoad = load;
     try {
       const result = await probeIam(target.url);
       record(diagnosisRecord({ at: now(), result }));
@@ -361,7 +354,7 @@ export function startShell(electron, options) {
     } catch {
       // Unexpected probe errors must not disturb the shell's retry state.
     } finally {
-      context.diagnosing = false;
+      if (context.diagnosingLoad === load) context.diagnosingLoad = null;
     }
   }
 
@@ -832,7 +825,7 @@ export function startShell(electron, options) {
       } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && context.updateReady) {
         void applyPendingUpdate();
       } else if (parsed.hash === '#heluo-diagnose') {
-        if (context.diagnosisTarget !== null && !context.diagnosing) {
+        if (context.diagnosisTarget !== null) {
           void runDiagnosis(context.diagnosisTarget);
         }
       }

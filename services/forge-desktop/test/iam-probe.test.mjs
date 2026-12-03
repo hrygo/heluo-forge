@@ -1,18 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-import { CLIENT_SECRET_BINDING_PATH, CLIENT_SECRET_PATH } from '../src/first-run.mjs';
 import { probeIam, readDiagnosisTarget } from '../src/iam-probe.mjs';
-
-function temp(t, prefix = 'forge-iam-probe-') {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 function fakeSocket({ event = 'connect', error } = {}) {
   return () => {
@@ -30,70 +20,21 @@ function fakeSocket({ event = 'connect', error } = {}) {
   };
 }
 
-test('readDiagnosisTarget prefers client-secret.json discoveryUrl over reason and never reads secret file', (t) => {
-  const root = temp(t);
-  const bindingPath = join(root, CLIENT_SECRET_BINDING_PATH);
-  const secretPath = join(root, CLIENT_SECRET_PATH);
-  mkdirSync(dirname(bindingPath), { recursive: true });
-  writeFileSync(
-    bindingPath,
-    JSON.stringify({
-      schema: 'heluo-client-secret/1',
-      file: 'iam-client-secret.txt',
-      discoveryUrl: 'https://iam.corp.example/oidc/.well-known/openid-configuration',
-      issuer: 'https://other.corp.example/oidc',
-    }),
-  );
-  // Put invalid content/marker in secret file; readDiagnosisTarget must not depend on or read it.
-  writeFileSync(secretPath, 'SUPER_SECRET_DO_NOT_READ');
-  assert.deepEqual(
-    readDiagnosisTarget({
-      directory: root,
-      reason: 'init: 读取 IAM Discovery 失败（fetch failed）：https://fallback.corp.example/oidc/.well-known/openid-configuration',
-    }),
-    { url: 'https://iam.corp.example/oidc/.well-known/openid-configuration' },
-  );
+test('readDiagnosisTarget reads the configured endpoint from a Discovery failure', () => {
+  assert.deepEqual(readDiagnosisTarget({
+    reason: 'init: 读取 IAM Discovery 失败（fetch failed）：https://iam.corp.example/oidc/.well-known/openid-configuration',
+  }), { url: 'https://iam.corp.example/oidc/.well-known/openid-configuration' });
+  assert.deepEqual(readDiagnosisTarget({
+    reason: 'init: IAM Discovery 返回 HTTP 503：http://iam.corp.example:8080/oidc/.well-known/openid-configuration',
+  }), { url: 'http://iam.corp.example:8080/oidc/.well-known/openid-configuration' });
 });
 
-test('readDiagnosisTarget derives discovery URL from issuer when discoveryUrl is absent', (t) => {
-  const root = temp(t);
-  const bindingPath = join(root, CLIENT_SECRET_BINDING_PATH);
-  mkdirSync(dirname(bindingPath), { recursive: true });
-  writeFileSync(bindingPath, JSON.stringify({ issuer: 'https://iam.corp.example/esc-sso/oidc/' }));
-  assert.deepEqual(readDiagnosisTarget({ directory: root }), {
-    url: 'https://iam.corp.example/esc-sso/oidc/.well-known/openid-configuration',
-  });
-});
-
-test('readDiagnosisTarget falls back to trailing URL in reason when binding is missing or unreadable', (t) => {
-  const root = temp(t);
-  assert.deepEqual(
-    readDiagnosisTarget({
-      directory: root,
-      reason: 'init: 读取 IAM Discovery 失败（fetch failed）：https://iam-fallback.corp.example/oidc/.well-known/openid-configuration',
-    }),
-    { url: 'https://iam-fallback.corp.example/oidc/.well-known/openid-configuration' },
-  );
-  assert.equal(readDiagnosisTarget({ directory: root, reason: 'init: 无网址说明' }), null);
-});
-
-test('readDiagnosisTarget rejects non-http(s) URLs and URLs carrying userinfo', (t) => {
-  const root = temp(t);
-  const bindingPath = join(root, CLIENT_SECRET_BINDING_PATH);
-  mkdirSync(dirname(bindingPath), { recursive: true });
-  writeFileSync(bindingPath, JSON.stringify({ discoveryUrl: 'file:///etc/passwd' }));
-  assert.equal(
-    readDiagnosisTarget({
-      directory: root,
-      reason: 'init: 读取 IAM Discovery 失败：https://fallback.corp.example/oidc',
-    }),
-    null,
-  );
+test('readDiagnosisTarget rejects missing, unsupported, or credential-bearing endpoints', () => {
+  assert.equal(readDiagnosisTarget(), null);
+  assert.equal(readDiagnosisTarget({ reason: 'init: 没有网址的失败原因' }), null);
+  assert.equal(readDiagnosisTarget({ reason: 'init: 读取 IAM Discovery 失败（unsupported URL）：file:///example' }), null);
   const withUserinfo = ['https://', 'demo', ':value', '@iam.corp.example/.well-known/openid-configuration'].join('');
-  writeFileSync(bindingPath, JSON.stringify({ discoveryUrl: withUserinfo }));
-  assert.equal(readDiagnosisTarget({ directory: root }), null);
-  assert.equal(readDiagnosisTarget({ reason: `init: 失败：${withUserinfo}` }), null);
-  assert.equal(readDiagnosisTarget({ reason: 'init: 失败：ftp://iam.corp.example/x' }), null);
+  assert.equal(readDiagnosisTarget({ reason: `init: 读取 IAM Discovery 失败（invalid URL）：${withUserinfo}` }), null);
 });
 
 test('probeIam: DNS failure marks tcp/http as skipped and returns DNS hint', async () => {
@@ -205,6 +146,43 @@ test('probeIam: HTTP non-2xx, socket close, and missing issuer return http verdi
   });
   assert.equal(noIssuer.verdict, 'http');
   assert.equal(noIssuer.checks[2].detail, 'Discovery 缺少 issuer');
+});
+
+test('probeIam: distinguishes a Discovery response body timeout from invalid JSON', async (t) => {
+  const url = 'https://iam.corp.example/.well-known/openid-configuration';
+  let controller = new AbortController();
+  const bodyStarted = Promise.withResolvers();
+  t.mock.method(AbortSignal, 'timeout', () => controller.signal);
+  const deps = {
+    lookup: async () => [{ address: '192.0.2.10', family: 4 }],
+    connect: fakeSocket(),
+  };
+  const pending = probeIam(url, {
+    ...deps,
+    fetchImpl: async (_url, { signal }) => ({
+      ok: true,
+      status: 200,
+      json() {
+        bodyStarted.resolve();
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    }),
+  });
+  await bodyStarted.promise;
+  controller.abort(new DOMException('response deadline', 'TimeoutError'));
+  const timedOut = await pending;
+  assert.equal(timedOut.verdict, 'http');
+  assert.equal(timedOut.checks[2].detail, 'Discovery 响应超时');
+
+  controller = new AbortController();
+  const invalid = await probeIam(url, {
+    ...deps,
+    fetchImpl: async () => new Response('{'),
+  });
+  assert.equal(invalid.verdict, 'http');
+  assert.equal(invalid.checks[2].detail, 'Discovery 返回非合法 JSON');
 });
 
 test('probeIam: all three checks passing returns verdict ok and retry hint', async () => {
