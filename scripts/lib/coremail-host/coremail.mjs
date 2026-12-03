@@ -20,7 +20,8 @@ const SETUP_ACTIONS = new Set(['connect', 'resume', 'cancel']);
 const LEASE_MS = 120_000;
 const RETRY_MS = 60_000;
 const PROBE_MS = 5_000;
-const PROBE_PROCESS_MS = PROBE_MS + 2_500;
+const SETUP_MS = 120_000;
+const PROCESS_GRACE_MS = 2_500;
 const SILENT = new Set(['MANAGED_PROBE_UNREACHABLE', 'MANAGED_PROBE_TLS', 'MANAGED_PROBE_REDIRECT', 'MANAGED_PROBE_RESPONSE',
   'MANAGED_TIMEOUT', 'MANAGED_CONSENT_REQUIRED', 'MANAGED_LOGIN_REQUIRED']);
 // The installed provider's wire contract retains its historical application-root field.
@@ -71,8 +72,9 @@ function managedCommand(installation, home, trust) {
   }
   return async (action, fields, signal) => {
     const probing = action === 'probe';
+    const timeout = probing || action === 'begin-setup' ? fields.timeout_ms + PROCESS_GRACE_MS : 50_000;
     const request = execute(installation.node, [installation.program, action, '--stdin-json', '--agent-json'], {
-      env, signal, timeout: probing ? PROBE_PROCESS_MS : 50_000, killSignal: probing ? 'SIGKILL' : 'SIGTERM',
+      env, signal, timeout, killSignal: probing ? 'SIGKILL' : 'SIGTERM',
       maxBuffer: 64 * 1024, windowsHide: true,
     });
     request.child.stdin.on('error', () => {});
@@ -128,7 +130,7 @@ async function offerConnection(ctx, { agent, signal, currentScope, command, comm
         return true;
       }
       if (pending) return false;
-      pending = command('begin-setup', { ...common, request_id: requestId, proof: proof.token },
+      pending = command('begin-setup', { ...common, request_id: requestId, proof: proof.token, timeout_ms: SETUP_MS },
         AbortSignal.any([signal, begin.signal])).then((result) => {
         const url = new URL(result.setup_url);
         if (result.state !== 'setup_required' || result.setup_request_id !== requestId || !sameRef(activeRef, result.active_install)

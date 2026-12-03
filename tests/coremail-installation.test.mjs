@@ -173,6 +173,97 @@ test('the bundled Host preserves the Windows install directory and revokes each 
   assert.equal(desktopMount.isActive(), false);
 });
 
+test('the first Coremail connection has its own setup deadline', { timeout: 5_000 }, async (t) => {
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-connect-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = scratch.path;
+  const execKey = Symbol.for('forge.test.coremail-connect-exec');
+  const candidate = { version: '1.2.3', install_id: 'a'.repeat(64) };
+  const active = { version: candidate.version, install_id: 'b'.repeat(64) };
+  const installation = { protocol: 'coremail-managed-v2', ref: candidate, activeRef: active,
+    node: process.execPath, program: join(scratch.path, 'provider.mjs') };
+  const url = 'http://127.0.0.1:31001/coremail/connect#' + '1'.repeat(64);
+  const calls = new Map();
+  const probed = Promise.withResolvers();
+
+  globalThis[execKey] = (_node, [_program, action], { timeout, signal }) => {
+    const { promise, resolve } = Promise.withResolvers();
+    const child = { stdin: { on() {}, end(input) {
+      const request = JSON.parse(input);
+      calls.set(action, { wireTimeout: request.timeout_ms, processTimeout: timeout, signal });
+      const expires_at = Date.now() + 180_000;
+      const results = {
+        status: { state: 'prepared', candidate_install: candidate },
+        probe: { state: 'reachable', candidate_install: candidate, proof: 'synthetic', expires_at },
+        'begin-setup': { state: 'setup_required', active_install: active, setup_url: url,
+          setup_request_id: request.request_id, expires_at },
+        deactivate: {},
+      };
+      const data = { protocol: installation.protocol, action: action.replace('-', '_'), ...results[action] };
+      resolve({ stdout: JSON.stringify({ schema_version: 1, status: 'ready', data }) });
+      if (action === 'probe') probed.resolve();
+    } } };
+    return Object.assign(promise, { child });
+  };
+  let dispose;
+  t.after(async () => {
+    await dispose?.();
+    delete globalThis[execKey];
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  });
+
+  const entry = new URL('../scripts/lib/coremail-host/coremail.mjs?test=connect', import.meta.url);
+  const imports = new Map([
+    ['node:child_process', 'import { promisify } from "node:util"; export function execFile() {} ' +
+      'execFile[promisify.custom] = globalThis[Symbol.for("forge.test.coremail-connect-exec")];'],
+    ['../coremail-trust.mjs', 'export const locateCoremailTrust = async () => "approved"'],
+    ['./coremail-installation.mjs', 'export const verifyCoremailTree = async () => {}; ' +
+      'export const readCoremailInstallation = async () => (' + JSON.stringify(installation) + ');'],
+    ['./managed-activation.mjs', 'export { runManagedActivation } from ' +
+      JSON.stringify(new URL('../packages/forge-enterprise/src/managed-activation.mjs', import.meta.url).href) + ';'],
+  ]);
+  const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+    const source = context.parentURL === entry.href && imports.get(specifier);
+    return source ? { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true } : nextResolve(specifier, context);
+  } });
+  t.after(() => hook.deregister());
+  const { apply } = await import(entry.href);
+
+  const agent = { session: { header: { id: 'compose' } } };
+  const peer = {};
+  let handle;
+  apply({
+    profileContext: { name: 'web' }, agents: { list: () => [agent], get: () => agent },
+    connection: { browserPeer: peer, admit: () => ({ peer }) }, on() {},
+    webServer: { register({ handler }) { handle = handler; return () => {}; } },
+    logger: { warn: assert.fail }, effect(callback) { dispose = callback(); },
+  });
+  const call = (method, action = '') => {
+    const req = { method, url: '/api/forge-coremail/client?session=compose' + action, headers: { 'x-forge-coremail-session': '1' } };
+    const res = { setHeader() {}, end(body) { this.body = body; } };
+    handle(req, res);
+    return res;
+  };
+  await probed.promise;
+  await new Promise(setImmediate);
+  assert.equal(call('GET').statusCode, 200);
+  assert.equal(calls.get('probe').wireTimeout, 5_000);
+  assert.equal(calls.get('probe').processTimeout, 7_500);
+
+  assert.equal(call('POST', '&action=connect').statusCode, 202);
+  assert.equal(JSON.parse(call('GET').body).pending, true);
+  const setup = calls.get('begin-setup');
+  assert.equal(setup.wireTimeout, 120_000);
+  assert.equal(setup.processTimeout, 122_500);
+  await new Promise(setImmediate);
+  assert.equal(JSON.parse(call('GET').body).url, url);
+  assert.equal(call('POST', '&action=cancel').statusCode, 202);
+  await new Promise(setImmediate);
+  assert.equal(setup.signal.aborted, true);
+  assert.ok(calls.has('deactivate'));
+});
+
 test('the signed v2 installation uses a 32-character build identifier and full artifact digests',
   { skip: !target }, async () => {
     using temp = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-installation-'));
