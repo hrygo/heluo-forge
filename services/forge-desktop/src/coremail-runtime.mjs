@@ -25,6 +25,12 @@ const PROBE = [
 
 const failed = (reason) => ({ status: 'failed', reason });
 
+export function isCoremailRuntimeReady(result) {
+  return result?.status === 'passed' &&
+    typeof result.node === 'string' && /^24\.\d{1,4}\.\d{1,4}$/u.test(result.node) &&
+    typeof result.sqlite === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/u.test(result.sqlite);
+}
+
 function readProbe(output) {
   let result;
   try {
@@ -35,14 +41,11 @@ function readProbe(output) {
   if (result?.reason === 'NODE_24_LTS_REQUIRED' || result?.reason === 'SQLITE_UNAVAILABLE') {
     return failed(result.reason);
   }
-  if (typeof result?.node === 'string' && /^24\.\d+\.\d+$/u.test(result.node) &&
-      typeof result?.sqlite === 'string' && /^\d+\.\d+\.\d+$/u.test(result.sqlite)) {
-    return { status: 'passed', node: result.node, sqlite: result.sqlite };
-  }
-  return failed('RUNTIME_PROBE_FAILED');
+  const ready = { status: 'passed', node: result?.node, sqlite: result?.sqlite };
+  return isCoremailRuntimeReady(ready) ? ready : failed('RUNTIME_PROBE_FAILED');
 }
 
-/** Diagnose the standalone Node selected by Desktop using only a built-in, in-memory probe. */
+/** Diagnose the selected Node with a built-in, in-memory probe. Cancellation returns null. */
 export async function runCoremailRuntimePreflight({
   nodeEntry,
   signal,

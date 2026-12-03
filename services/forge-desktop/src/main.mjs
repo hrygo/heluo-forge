@@ -21,7 +21,7 @@ import { runCoremailRuntimePreflight } from './coremail-runtime.mjs';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
+import { INSTALLER_PATH, isManagedDebSecretSource, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -87,7 +87,7 @@ function profileDirectory(env) {
 }
 
 async function prepareCoremail(directory, env, signal) {
-  const installer = await import(pathToFileURL(join(directory, 'installer', 'init-enterprise-plugin.mjs')).href);
+  const installer = await import(pathToFileURL(join(directory, INSTALLER_PATH)).href);
   return installer.preparePackagedCoremail?.({ directory, dshHome: dirname(dirname(profileDirectory(env))), profile: PROFILE,
     env, node: RUNTIME_NODE, signal });
 }

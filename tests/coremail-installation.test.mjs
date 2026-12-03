@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { readCoremailInstallation, verifyCoremailTree } from '../scripts/lib/coremail-host/coremail-installation.mjs';
 
 const target = {
@@ -229,3 +231,97 @@ test('the signed v2 installation uses a 32-character build identifier and full a
     prepare(`sha256:${'a'.repeat(64)}`);
     await assert.rejects(read(), /COREMAIL_INSTALL_UNVERIFIED/);
   });
+
+test('the preparation CLI keeps the launched Node outside the staging directory', { skip: !target }, () => {
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'forge-coremail-preparation-'));
+  const home = realpathSync(scratch.path);
+  const trust = join(home, 'trust');
+  const materials = join(home, 'components', 'coremail');
+  const protocol = 'coremail-managed-v2';
+  const version = '1.2.3';
+  const installId = sha256('candidate');
+  const managed = 'scripts/coremail-managed.js';
+  const entry = 'node_modules/coremail/bin/cli.js';
+  const put = (file, bytes) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
+  };
+  const archive = (name, files) => {
+    const root = join(home, name);
+    for (const [path, body] of Object.entries(files)) put(join(root, path), body);
+    return execFileSync('tar', ['-czf', '-', '-C', root, ...Object.keys(files)]);
+  };
+  const manifest = JSON.stringify({ entry });
+  const reply = { schema_version: 1, status: 'ready', data: {
+    protocol, action: 'prepare', state: 'prepared',
+    installation: { version, install_id: installId }, candidate_install: { version, install_id: installId },
+  } };
+  const program = 'process.stdout.write(' + JSON.stringify(JSON.stringify(reply)) + ');';
+  const offline = archive('offline', { 'offline-manifest.json': manifest, ['node_modules/coremail/' + managed]: program });
+  const platform = writeBundleTarball([{ path: 'release-payload.tgz', body: archive('platform', { 'runtime.tgz': offline }) }]);
+  const node = Buffer.from('approved Node bytes');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  put(join(trust, 'release.pem'), publicKey.export({ type: 'spki', format: 'pem' }));
+  const payload = {
+    checked: { runtime: {
+      assets: { platform: { bytes: platform.length, name: 'platform.tgz', sha256: sha256(platform) } },
+      managed: { path: managed, sha256: sha256(program), shared: { protocol } },
+      offline: { bytes: offline.length, manifest_sha256: sha256(manifest), path: 'runtime.tgz', sha256: sha256(offline) },
+    } },
+    schema: 'coremail-forge-closure-payload-v1',
+    spec: { components: { node: { artifact: { bytes: node.length, file: 'node.bin', sha256: sha256(node) } } }, evidence: 'native', target },
+  };
+  const signature = sign(null, Buffer.concat([Buffer.from('Coremail Forge closure v1\0'),
+    Buffer.from(JSON.stringify(payload))]), privateKey).toString('base64');
+  const files = {
+    'forge-closure.json': JSON.stringify({ schema: 'coremail-forge-closure-v1', algorithm: 'ed25519',
+      key_id: sha256(publicKey.export({ type: 'spki', format: 'der' })), payload, signature }),
+    'platform.tgz': platform, 'node.bin': node, 'enterprise-profile.json': '{}', 'recipient-policy.json': '{}',
+  };
+  for (const [name, bytes] of Object.entries(files)) put(join(materials, name), bytes);
+  put(join(materials, 'manifest.json'), JSON.stringify({ files: Object.keys(files).map((file) => ({ file })) }));
+  mkdirSync(join(home, 'profiles', 'web'), { recursive: true });
+
+  const observed = join(home, 'launched-node');
+  const preload = join(home, 'lock-launched-node.mjs');
+  put(preload, [
+    "import childProcess from 'node:child_process';",
+    "import fs from 'node:fs/promises';",
+    "import { writeFileSync } from 'node:fs';",
+    "import { syncBuiltinESMExports } from 'node:module';",
+    "import { dirname } from 'node:path';",
+    "import { promisify } from 'node:util';",
+    'const execute = promisify(childProcess.execFile);',
+    'const launch = childProcess.execFile.bind(childProcess);',
+    'let launched;',
+    'launch[promisify.custom] = (file, args, options) => {',
+    '  launched = file;',
+    '  writeFileSync(' + JSON.stringify(observed) + ', file);',
+    '  return execute(process.execPath, args, options);',
+    '};',
+    'childProcess.execFile = launch;',
+    'const remove = fs.rm;',
+    'fs.rm = (path, options) => {',
+    "  if (launched && dirname(launched) === path) throw Object.assign(new Error('locked executable'), { code: 'EPERM' });",
+    '  return remove(path, options);',
+    '};',
+    'syncBuiltinESMExports();',
+  ].join('\n'));
+  const launcher = new URL('../scripts/prepare-coremail.mjs', import.meta.url);
+  const run = () => spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, realpathSync(launcher),
+    home, home, 'web', sha256('{}'), sha256('{}')],
+  { encoding: 'utf8', env: { ...process.env, COREMAIL_MANAGED_TRUST_DIR: trust }, timeout: 10_000 });
+  const persistent = join(home, 'forge-coremail-node', sha256(node) + (process.platform === 'win32' ? '.exe' : ''));
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run();
+    assert.ok(existsSync(observed), 'preparation must reach the Node launch');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'staged');
+    assert.equal(readFileSync(observed, 'utf8'), persistent);
+    assert.deepEqual(readFileSync(persistent), node);
+  }
+  writeFileSync(persistent, 'modified Node');
+  assert.equal(run().status, 1);
+  assert.equal(readFileSync(persistent, 'utf8'), 'modified Node');
+});

@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { isCoremailRuntimeReady } from './coremail-runtime.mjs';
 import { repeatable } from './launch-url.mjs';
 
 /**
@@ -58,12 +59,6 @@ export function coremailIntegrityRecord(result) {
     ? { status: 'passed' }
     : { status: 'failed', reason: COREMAIL_INTEGRITY_REASONS.has(result?.reason) ? result.reason : 'COMPONENT_LAYOUT_INVALID' };
   return `Coremail 制品完整性 ${JSON.stringify(summary)}`;
-}
-
-export function isCoremailRuntimeReady(result) {
-  return result?.status === 'passed' &&
-    typeof result.node === 'string' && /^24\.\d{1,4}\.\d{1,4}$/u.test(result.node) &&
-    typeof result.sqlite === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/u.test(result.sqlite);
 }
 
 /** Only fixed codes or bounded version numbers from the optional runtime check. */

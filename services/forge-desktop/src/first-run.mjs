@@ -167,6 +167,7 @@ async function readVerifiedFile(root, relative, signal, read) {
   }
 }
 
+/** An unreadable or malformed checksum list cannot establish package integrity. */
 async function readPackageSums(root, signal) {
   try {
     const content = await readVerifiedFile(root, SUMS_FILE, signal, (handle) =>
@@ -201,7 +202,7 @@ async function componentDigest(root, relative, signal) {
   });
 }
 
-/** Verify listed component bytes under the employee package's existing trust model. */
+/** Verify the installer and component bytes before preparation. Cancellation returns null. */
 export async function verifyCoremailPayload(directory, { signal } = {}) {
   const failure = (reason) => ({ status: 'failed', reason });
   try {
@@ -216,11 +217,13 @@ export async function verifyCoremailPayload(directory, { signal } = {}) {
     const exists = await coremailDirectoryExists(root.path, signal);
     signal?.throwIfAborted();
     if (!exists) return members.length === 0 ? { status: 'absent' } : failure('COMPONENT_LAYOUT_INVALID');
-    if (!listed.has(COREMAIL_MANIFEST) || members.some(([relative]) => !relative.startsWith(COREMAIL_PAYLOAD_PREFIX))) {
+    if (members.some(([relative]) => !relative.startsWith(COREMAIL_PAYLOAD_PREFIX))) return failure('COMPONENT_LAYOUT_INVALID');
+    const installerDigest = listed.get(INSTALLER_PATH);
+    if (installerDigest === undefined || !listed.has(COREMAIL_MANIFEST)) {
       return failure('COMPONENT_CHECKSUM_INVALID');
     }
 
-    for (const [relative, expected] of members) {
+    for (const [relative, expected] of [[INSTALLER_PATH, installerDigest], ...members]) {
       const digest = await componentDigest(root, relative, signal);
       signal?.throwIfAborted();
       if (digest !== expected) return failure('COMPONENT_DIGEST_MISMATCH');

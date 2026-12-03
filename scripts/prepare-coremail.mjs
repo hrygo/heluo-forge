@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, copyFile, link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
@@ -87,9 +87,32 @@ async function launchPreparation(materials, area, home, trust, signal) {
   if (!['coremail-managed-v1', 'coremail-managed-v2'].includes(protocol)) throw new Error('unsupported Coremail protocol');
 
   const nodeArtifact = spec.components.node.artifact;
-  const node = join(area, process.platform === 'win32' ? 'node.exe' : 'node');
-  await writeFile(node, await materialBytes(materials, nodeArtifact.file, nodeArtifact, 128 * 1024 * 1024), { flag: 'wx', mode: 0o700 });
-  await chmod(node, 0o700);
+  const bytes = await materialBytes(materials, nodeArtifact.file, nodeArtifact, 128 * 1024 * 1024);
+  const suffix = process.platform === 'win32' ? '.exe' : '';
+  const store = join(home, 'forge-coremail-node');
+  await mkdir(store, { recursive: true, mode: 0o700 });
+  if (!(await lstat(store)).isDirectory()) throw new Error('invalid Coremail Node store');
+  const node = join(store, nodeArtifact.sha256 + suffix);
+  const published = async () => {
+    const info = await lstat(node).catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!info) return false;
+    if (!info.isFile() || info.size !== bytes.length || hash(await readFile(node)) !== nodeArtifact.sha256) {
+      throw new Error('invalid Coremail Node in the store');
+    }
+    return true;
+  };
+  // Move the executable into its durable location before running it. Windows can lock a running image.
+  if (!await published()) {
+    const stagedNode = join(area, 'node' + suffix);
+    await writeFile(stagedNode, bytes, { flag: 'wx', mode: 0o700 });
+    await chmod(stagedNode, 0o700);
+    await rename(stagedNode, node).catch(async (error) => {
+      if (!await published()) throw error;
+    });
+  }
   const env = { DSH_HOME: home, COREMAIL_MANAGED_TRUST_DIR: trust };
   for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'SystemRoot', 'PATH', 'TMPDIR', 'TMP', 'TEMP']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
@@ -111,15 +134,6 @@ async function launchPreparation(materials, area, home, trust, signal) {
         || data.candidate_install?.install_id !== installId))) throw new Error('Coremail preparation failed');
   signal.throwIfAborted();
 
-  // Keep the exact approved Node available to the Host after the install medium is removed.
-  const store = join(home, 'forge-coremail-node');
-  await mkdir(store, { recursive: true, mode: 0o700 });
-  if (!(await lstat(store)).isDirectory()) throw new Error('invalid Coremail Node store');
-  const installed = join(store, `${nodeArtifact.sha256}${process.platform === 'win32' ? '.exe' : ''}`);
-  await link(node, installed).catch(async (error) => {
-    if (error.code !== 'EEXIST' || !(await lstat(installed)).isFile()
-        || hash(await readFile(installed)) !== nodeArtifact.sha256) throw error;
-  });
   return { protocol, version, installId };
 }
 

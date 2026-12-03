@@ -21,6 +21,7 @@ import {
   identifyEmployeePackage,
   initializeProfile,
   inspectEmployeePackage,
+  INSTALLER_PATH,
   isManagedDebSecretSource,
   locateEnterpriseAssets,
   pruneManagedBackups,
@@ -262,6 +263,20 @@ test('Coremail background verification distinguishes legacy packages from undecl
   assert.deepEqual(await verifyCoremailPayload(undeclared), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
 });
 
+test('Coremail background verification covers the installer it will import', async (t) => {
+  const dir = coremailPackage(t);
+  const installer = join(dir, INSTALLER_PATH);
+  const original = readFileSync(installer);
+  writeFileSync(installer, 'export async function runInit() { return null; }\n');
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_DIGEST_MISMATCH' });
+  writeFileSync(installer, original);
+
+  const sums = join(dir, 'SHA256SUMS');
+  const rows = readFileSync(sums, 'utf8').split('\n');
+  writeFileSync(sums, rows.filter((row) => !row.endsWith(`  ${INSTALLER_PATH}`)).join('\n'));
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_CHECKSUM_INVALID' });
+});
+
 test('Coremail background verification rejects wrong file types and missing component files', async (t) => {
   const failure = { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' };
   const dir = coremailPackage(t);
@@ -296,6 +311,14 @@ test('Coremail background verification rejects malformed or duplicate checksum d
   }
   writeFileSync(sums, original.split('\n').filter((line) => !line.endsWith(`  ${COREMAIL_MANIFEST}`)).join('\n'));
   assert.deepEqual(await verifyCoremailPayload(dir), failure);
+});
+
+test('Coremail background verification classifies noncanonical component paths as invalid layout', async (t) => {
+  const dir = coremailPackage(t);
+  const sums = join(dir, 'SHA256SUMS');
+  const original = readFileSync(sums, 'utf8');
+  writeFileSync(sums, `${original}${'a'.repeat(64)}  components/Coremail/runtime.bin\n`);
+  assert.deepEqual(await verifyCoremailPayload(dir), { status: 'failed', reason: 'COMPONENT_LAYOUT_INVALID' });
 });
 
 test('Coremail background verification closes an opened checksum file whose identity differs', async (t) => {

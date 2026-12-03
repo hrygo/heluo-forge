@@ -36,6 +36,16 @@ test('Desktop Coremail preflight reports when SQLite is disabled in the selected
   assert.deepEqual(result, { status: 'failed', reason: 'SQLITE_UNAVAILABLE' });
 });
 
+test('Desktop Coremail preflight rejects an out-of-range version field', async () => {
+  const result = await runCoremailRuntimePreflight({
+    nodeEntry,
+    spawn: (command, _args, options) => spawn(command, [
+      '-e', 'process.stdout.write(JSON.stringify({ node: "24.12345.0", sqlite: "3.53.4" }));',
+    ], options),
+  });
+  assert.deepEqual(result, { status: 'failed', reason: 'RUNTIME_PROBE_FAILED' });
+});
+
 test('Desktop Coremail preflight returns a controlled error for a Node that cannot start', async () => {
   assert.deepEqual(await runCoremailRuntimePreflight({ nodeEntry: join(nodeEntry, 'missing-node') }),
     { status: 'failed', reason: 'RUNTIME_START_FAILED' });

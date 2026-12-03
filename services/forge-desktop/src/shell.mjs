@@ -1,7 +1,8 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { appendDiagnostic, coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, isCoremailRuntimeReady, statusQuery } from './diagnostic.mjs';
+import { isCoremailRuntimeReady } from './coremail-runtime.mjs';
+import { appendDiagnostic, coremailIntegrityRecord, coremailPreparationRecord, coremailRuntimeRecord, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
   archiveProfileForRebuild,
