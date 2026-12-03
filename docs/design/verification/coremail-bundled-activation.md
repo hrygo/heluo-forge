@@ -639,6 +639,10 @@ Windows 11 ARM64 来宾机使用 x64 仿真和包内 Node `24.21.0`，运行 13 
 
 桌面环境回归使用合成的登录 shell 和 GUI 环境核对准备入口的传参。原路径将额外变量一起传入，Windows 路径键保留原拼写。修正后只传准备所需的环境键，并将 `AppData`、`LocalAppData` 和 `Path` 映射到受管入口使用的键名。桌面策略、启动编排及内置运行时相关套件通过 97 项。
 
+### Windows 已有 npm 安装的启动器验签
+
+2026-12-03，Windows 11 ARM64 来宾使用 x64 Node `24.21.0` 和 npm `11.19.0`，从 Forge `0.1.30-test.1` 的 Coremail `v1.23.1` 开发渠道制品复制已验签的运行时。Forge `e63aee5b` 与上游标准安装校验均接受同一副本的 5,252 个签名文件。执行 `npm rebuild --offline --ignore-scripts --bin-links=true --no-audit --no-fund` 后，新增一个 `node_modules/.bin` 目录，内含无扩展名、`.cmd`、`.ps1` 普通文件各 8 个。Forge 返回 `COREMAIL_INSTALL_UNVERIFIED`，上游返回 `MANAGED_INSTALLED_RUNTIME_CHANGED`。仅将该目录移出试装副本，两套校验均恢复通过，复跑用时约 43 秒。原生 Windows x64 仍需用普通安装入口、原有启动器和同版签名闭包完成接管及启停验收。
+
 ### 安装权限与私有制包诊断
 
 2026-12-03 在 macOS arm64 的隔离目录移除合成员工包摘要表和组件文件的读权限。后台校验分别报告 `COMPONENT_READ_FAILED`，恢复权限后重新通过。回归在改动前分别观察到摘要表错误和诊断回退为布局错误。桌面首启、运行时预检和制包交接相关套件共 133 项通过，用时约 5.66 秒。运行时预检和诊断使用同一组固定原因。
