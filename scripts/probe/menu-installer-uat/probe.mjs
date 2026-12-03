@@ -43,7 +43,7 @@ child.once('error', (error) => {
   exited.resolve();
 });
 child.once('exit', (code) => {
-  endpoint.reject(new Error('The installed app exited before connection, code ' + code));
+  endpoint.reject(new Error('The installed app exited before connection, code ' + code + ': ' + startupErrors.slice(0, 5).join('\n')));
   exited.resolve();
 });
 createInterface({ input: child.stderr }).on('line', (line) => {
@@ -52,7 +52,7 @@ createInterface({ input: child.stderr }).on('line', (line) => {
     endpointFound = true;
     endpoint.resolve(match[1]);
   }
-  if (/EMBEDDED_RUNTIME_MISSING|Error \[ERR_|Error: /u.test(line)) startupErrors.push(line);
+  if (/EMBEDDED_RUNTIME_MISSING|Error \[ERR_|Error: |error while loading/u.test(line)) startupErrors.push(line);
 });
 const socket = new WebSocket(await Promise.race([endpoint.promise, pause(12_000, undefined, { ref: false }).then(() => {
   if (endpointFound) return;
@@ -84,6 +84,7 @@ socket.addEventListener('close', () => {
 });
 const app = {
   async evaluate(callback, arg) {
+    if (socket.readyState !== WebSocket.OPEN) throw new Error('Installed app inspector is not connected');
     const id = ++nextCall;
     const express = '(' + callback + ')(process.getBuiltinModule("node:module").createRequire(process.execPath)("electron"), ' + JSON.stringify(arg) + ')';
     const pending = Promise.withResolvers();
@@ -221,6 +222,9 @@ try {
   else if (linux && process.env.FORGE_NATIVE_LINUX_KEY === '1') phases.push('all three native Tools accelerators target workbench');
   else phases.push('all three registered native Tools commands target workbench');
   console.log(JSON.stringify({ ...result, phases, seconds: (Date.now() - startTime) / 1000 }));
+} catch (error) {
+  console.error(JSON.stringify({ phases, startupErrors: startupErrors.slice(0, 5) }));
+  throw error;
 } finally {
   await app.evaluate(({ app, dialog }) => {
     const original = dialog.showMessageBox;
