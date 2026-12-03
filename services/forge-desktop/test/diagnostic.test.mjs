@@ -318,7 +318,7 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
   }
 });
 
-test('状态页开始新诊断后只复制当次结论，等待和超时期间只复制错误上下文', async (t) => {
+function renderFailedStatus(params, clipboard) {
   const page = readFileSync(join(HERE, '..', 'resources', 'status.html'), 'utf8');
   const script = /<script>([\s\S]+)<\/script>/u.exec(page)[1];
   const elements = new Map();
@@ -326,7 +326,7 @@ test('状态页开始新诊断后只复制当次结论，等待和超时期间�
   function createElement(id) {
     return {
       dataset: {},
-      hidden: id === 'copy-text',
+      hidden: ['actions', 'retry-btn', 'diagnose-btn', 'copy-text'].includes(id),
       addEventListener(event, listener) {
         if (event === 'click') clicks.set(id, listener);
       },
@@ -343,6 +343,35 @@ test('状态页开始新诊断后只复制当次结论，等待和超时期间�
       return elements.get(id);
     },
   };
+  const window = { navigator: { clipboard } };
+  const location = { search: new URLSearchParams({ state: 'failed', ...params }).toString() };
+  runInNewContext(script, { document, window, location, URLSearchParams, setTimeout, clearTimeout });
+  return { elements, clicks, window };
+}
+
+test('失败页首屏指引匹配可用操作', () => {
+  const cases = [
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update' }, button: '安装更新并重启', summary: '请安装更新后继续使用。' },
+    { params: { code: 'PROFILE_INCOMPATIBLE' }, button: null, summary: '如需协助，请复制诊断信息给管理员。' },
+    { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
+    { params: { code: 'FIRST_RUN_FAILED', action: 'retry-setup', installer: 'IAM_DISCOVERY_FAILED' }, button: '重试企业配置', summary: '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。' },
+    { params: { code: 'START_TIMEOUT', action: 'retry-workspace' }, button: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' },
+  ];
+  const rendered = cases.map(({ params }) => {
+    const { elements, clicks } = renderFailedStatus(params);
+    const primary = elements.get('retry-btn');
+    return {
+      params,
+      button: primary.hidden ? null : primary.textContent,
+      summary: elements.get('detail').textContent,
+      clickable: clicks.has('retry-btn'),
+    };
+  });
+  assert.deepEqual(rendered, cases.map((view) => ({ ...view, clickable: view.button !== null })));
+});
+
+test('状态页开始新诊断后只复制当次结论，等待和超时期间只复制错误上下文', async (t) => {
   const copied = [];
   let clipboardAvailable = true;
   const clipboard = {
@@ -351,10 +380,8 @@ test('状态页开始新诊断后只复制当次结论，等待和超时期间�
       copied.push(text);
     },
   };
-  const window = { navigator: { clipboard } };
-  const location = { search: '?state=failed&code=FIRST_RUN_FAILED&diagnose=1' };
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  runInNewContext(script, { document, window, location, URLSearchParams, setTimeout, clearTimeout });
+  const { elements, clicks, window } = renderFailedStatus({ code: 'FIRST_RUN_FAILED', diagnose: '1' }, clipboard);
 
   const diagnose = clicks.get('diagnose-btn');
   const copy = clicks.get('copy-diag-btn');

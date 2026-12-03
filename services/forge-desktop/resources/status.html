@@ -335,14 +335,20 @@
     const action = query.get('action') ?? '';
     const canDiagnose = query.get('diagnose') === '1';
 
+    const setupSummary = installer === 'IAM_DISCOVERY_FAILED'
+      ? '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。'
+      : '企业配置未完成。重试后仍有问题，请复制诊断信息给管理员。';
+    const primaryAction = new Map([
+      ['retry-setup', { label: '重试企业配置', summary: setupSummary }],
+      ['retry-workspace', { label: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' }],
+      ['retry-update', { label: '重试下载更新', summary: '请检查网络连接后重试下载更新。' }],
+      ['apply-update', { label: '安装更新并重启', summary: '请安装更新后继续使用。' }],
+    ]).get(action);
+    const fallbackSummary = code === 'UPDATE_REQUIRED'
+      ? '正在检查或下载强制更新，请稍候。'
+      : '如需协助，请复制诊断信息给管理员。';
     title.textContent = '小原办公暂未就绪';
-    if (installer === 'IAM_DISCOVERY_FAILED') {
-      detail.textContent = '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。';
-    } else if (action === 'retry-workspace') {
-      detail.textContent = '本机服务没有启动成功，可直接重试。';
-    } else {
-      detail.textContent = '启动时遇到问题，可先重试；仍失败请复制诊断信息给管理员。';
-    }
+    detail.textContent = primaryAction?.summary ?? fallbackSummary;
 
     let hasDetails = false;
     if (code) {
@@ -354,15 +360,8 @@
     if (fact('remedy-fact', 'remedy', remedy)) hasDetails = true;
     if (fact('log-fact', 'log', logPath)) hasDetails = true;
 
-    const actionLabels = new Map([
-      ['retry-setup', '重试企业配置'],
-      ['retry-workspace', '重新检查并启动'],
-      ['retry-update', '重试下载更新'],
-      ['apply-update', '安装更新并重启'],
-    ]);
-    const actionLabel = actionLabels.get(action);
-    if (actionLabel) {
-      retryBtn.textContent = actionLabel;
+    if (primaryAction) {
+      retryBtn.textContent = primaryAction.label;
       retryBtn.hidden = false;
       const targetHash = action === 'apply-update' ? '#heluo-apply-update' : '#heluo-retry';
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
