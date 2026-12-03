@@ -77,6 +77,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
   const windows = [];
   const views = [];
   const trays = [];
+  const applicationMenus = [];
   const messages = [];
   const externals = [];
   const ipc = {};
@@ -213,6 +214,12 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     minimize() {
       this.minimized = true;
     }
+    isMinimized() {
+      return this.minimized === true;
+    }
+    restore() {
+      this.minimized = false;
+    }
     maximize() {
       this.maximized = true;
     }
@@ -325,7 +332,12 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
     Tray,
-    Menu: { buildFromTemplate: (template) => template },
+    Menu: {
+      buildFromTemplate: (template) => Object.defineProperty(template, 'getMenuItemById', {
+        value: (id) => template.flatMap(({ submenu }) => submenu ?? []).find((item) => item.id === id) ?? null,
+      }),
+      setApplicationMenu: (menu) => applicationMenus.push(menu),
+    },
     nativeImage: { createFromPath: (path) => ({ path }) },
     session,
     shell: {
@@ -350,6 +362,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     windows,
     views,
     trays,
+    applicationMenus,
     messages,
     externals,
     session,
@@ -1512,6 +1525,53 @@ test('closing the window hides it and the web profile keeps running; without a t
   assert.deepEqual(bare.processes[0].kills, ['SIGTERM']);
 });
 
+test('macOS installs a native application menu with standard commands and keyboard help even without a tray', async (t) => {
+  const fx = world(t, { electron: { platform: 'darwin', tray: false } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [menu] = fx.applicationMenus;
+  assert.ok(menu, 'the macOS application menu must be installed independently of the tray');
+  assert.deepEqual(menu.map(({ label }) => label), ['小原办公', '文件', '编辑', '显示', '窗口', '帮助']);
+  assert.equal(menu[0].submenu.some(({ role }) => role === 'quit'), true);
+  assert.equal(menu[1].submenu.some(({ role }) => role === 'close'), true);
+  assert.equal(menu[2].submenu.some(({ role }) => role === 'paste'), true);
+  assert.equal(menu[4].role, 'windowMenu');
+  assert.equal(menu[5].role, 'help');
+  assert.equal(menu[3].submenu.some(({ role }) => ['reload', 'forceReload', 'toggleDevTools'].includes(role)), false);
+  menu[5].submenu[0].click();
+  assert.match(fx.messages[0].detail, /⌘W/u);
+  assert.deepEqual(fx.processes[0].kills, []);
+
+  const [window] = fx.windows;
+  const fullScreen = menu.getMenuItemById('full-screen');
+  assert.equal(fullScreen.label, '进入全屏幕');
+  window.fullscreen = true;
+  window.own['enter-full-screen']();
+  assert.equal(fullScreen.label, '退出全屏幕');
+  window.fullscreen = false;
+  window.own['leave-full-screen']();
+  assert.equal(fullScreen.label, '进入全屏幕');
+
+  const windows = world(t, { electron: { platform: 'win32' } });
+  await windows.shell.outcome;
+  assert.deepEqual(windows.applicationMenus, []);
+});
+
+test('the macOS Dock and Window menu bring back a closed or minimized workspace without restarting its task', async (t) => {
+  const fx = world(t, { electron: { platform: 'darwin', tray: false } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  assert.equal(window.close().prevented, true);
+  assert.equal(window.visible, false);
+  fx.handlers.activate[0]({}, false);
+  assert.equal(window.visible, true);
+  window.minimize();
+  fx.applicationMenus[0].getMenuItemById('show-main-window').click();
+  assert.equal(window.isMinimized(), false);
+  assert.equal(window.visible, true);
+  assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
+  assert.deepEqual(fx.processes[0].kills, []);
+});
+
 test('quitting is confirmed first, then waits for the web profile to exit', async (t) => {
   const fx = world(t);
   await fx.shell.outcome;
@@ -1777,6 +1837,38 @@ function signalUpdate(fx, action, url) {
   target.hash = '#heluo-update-' + action;
   webContents.emit('did-navigate-in-page', {}, target.href, true);
 }
+
+test('the macOS application menu enables Version and Updates only when it can open the existing notice', async (t) => {
+  const pending = Promise.withResolvers();
+  const updater = {
+    ...readyUpdate('open-dmg'),
+    downloadUpdate: () => pending.promise,
+  };
+  const fx = world(t, { electron: { platform: 'darwin' }, updater, updatePage: '/brand/update.html' });
+  assert.equal((await fx.shell.outcome).started, true);
+  const [menu] = fx.applicationMenus;
+  assert.ok(menu, 'Version and Updates belongs to the macOS application menu');
+  const updates = menu.getMenuItemById('version-and-updates');
+  assert.equal(updates.enabled, false);
+  updates.click();
+  assert.equal(fx.views.length, 1, 'an unavailable menu entry cannot open the update view');
+  pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
+  await tick();
+  assert.equal(updates.enabled, true);
+  assert.equal(updates.accelerator, 'Command+Alt+U');
+  assert.equal(fx.trays[0].menu.find(({ label }) => label === '版本与更新').accelerator, undefined);
+  fx.windows[0].close();
+  updates.click();
+  await tick();
+  assert.equal(fx.windows[0].visible, true);
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.expanded, '1');
+  assert.equal(fx.views[1].webContents.focusCount, 1);
+  assert.deepEqual(fx.processes[0].kills, []);
+  fx.views[1].webContents.loadFile = async () => { throw new Error('notice unavailable'); };
+  fx.emitThemeUpdated(true);
+  await tick();
+  assert.equal(updates.enabled, false);
+});
 
 test('a ready update appears in the foreground without stealing focus and defers across relaunch', async (t) => {
   const updatePage = '/brand/update.html';
