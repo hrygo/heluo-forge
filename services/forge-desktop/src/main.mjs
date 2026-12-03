@@ -100,7 +100,7 @@ function profileDirectory(env) {
 function spawnProfile(env) {
   return () => {
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -193,6 +193,7 @@ async function main() {
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
     updateStatePath: join(electron.app.getPath('userData'), 'updates', 'notice.json'),
+    allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
     applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),

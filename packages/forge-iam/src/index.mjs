@@ -143,7 +143,9 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
   let currentConnection;
   let modelServices;
   let managedRuntime;
+  const loginPresentation = env.HELUO_IAM_DESKTOP === '1' ? 'desktop' : undefined;
   const service = createIamService(result.value, {
+    loginPresentation,
     exclusive,
     recheckExclusive: () => checkExclusive(ctx, result.value),
     getCredentials: () => readCredentials(),
@@ -447,6 +449,7 @@ export function apply(ctx, rawConfig = {}, { env = process.env } = {}) {
         currentWebServer = binding;
         const routes = createIamRoutes(service, {
           callbackPath: result.value.redirectPath,
+          loginPresentation,
           getOrigin: () => host.webServer.getOrigin?.(),
           getBridgeSecret: () => service.bridgeCapability().catch(() => undefined),
           getConnection: () => currentConnection,

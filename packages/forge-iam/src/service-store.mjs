@@ -1,6 +1,6 @@
 import { IamError } from './errors.mjs';
 import { safeMessage } from './service-helpers.mjs';
-import { createGatewayCredentialStore, createGrantStore, createModelSelectionStore } from './store.mjs';
+import { createGatewayCredentialStore, createGrantStore, createModelSelectionStore, DESKTOP_GRANT_KEY } from './store.mjs';
 
 /**
  * The credentials provider and everything derived from it.
@@ -50,9 +50,12 @@ export function createServiceStore({ options }) {
     if (store && storeCredentials === credentials) return store;
     try {
       let targetStore;
-      targetStore = createGrantStore(credentials, { verifyAtomicStore: (instance) => {
-        try { assertAtomic(targetStore, instance); return true; } catch { return false; }
-      } });
+      targetStore = createGrantStore(credentials, {
+        key: options.loginPresentation === 'desktop' ? DESKTOP_GRANT_KEY : undefined,
+        verifyAtomicStore: (instance) => {
+          try { assertAtomic(targetStore, instance); return true; } catch { return false; }
+        },
+      });
       store = targetStore;
       gatewayStore = createGatewayCredentialStore(credentials, {
         getGatewayAtomicStore: options.getGatewayAtomicStore,

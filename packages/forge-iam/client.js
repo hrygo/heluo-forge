@@ -1597,7 +1597,7 @@ window.__ModuleLoader__.load({
         return { kind: 'signed-out', dotClass: 'idle', label: '企业账号未登录', tooltip: '点击登录企业账号' };
       }
       if (ui.authenticating) {
-        return { kind: 'authenticating', dotClass: 'authenticating', label: '等待登录完成', tooltip: '正在等待浏览器授权' };
+        return { kind: 'authenticating', dotClass: 'authenticating', label: '等待登录完成', tooltip: '正在等待企业身份授权' };
       }
       if (ui.storageRecovering) {
         return { kind: 'unreachable', dotClass: 'warn', label: '正在恢复企业会话', tooltip: STORAGE_RECOVERY_NOTICE };
@@ -1736,7 +1736,7 @@ window.__ModuleLoader__.load({
     const STATUS = {
       unconfigured: { label: '企业登录尚未设置', badge: 'warn' },
       'signed-out': { label: '未登录', badge: 'idle' },
-      authenticating: { label: '等待浏览器登录', badge: 'authenticating' },
+      authenticating: { label: '等待登录完成', badge: 'authenticating' },
       ready: { label: '已登录', badge: 'success' },
       expired: { label: '授权已过期', badge: 'warn' },
       unreachable: { label: '暂时无法连接登录服务', badge: 'error' },
@@ -2085,6 +2085,12 @@ window.__ModuleLoader__.load({
       } catch { /* cross-origin popup: keep whatever it shows */ }
     }
 
+    function startDesktopLogin(view) {
+      if (view?.loginPresentation !== 'desktop') return false;
+      window.location.assign('/__heluo_desktop_iam__/sign-in');
+      return true;
+    }
+
     function openLoginWindow() {
       try {
         const popup = window.open('', '_blank');
@@ -2263,6 +2269,7 @@ window.__ModuleLoader__.load({
     const ERROR_NOTICE = Object.freeze(Object.assign(Object.create(null), {
       // 会话与登录
       IAM_REQUEST_HEADER_REQUIRED: '操作未完成，请刷新页面后重试。',
+      IAM_DESKTOP_PRESENTATION_REQUIRED: '请在小原办公内完成企业登录。',
       IAM_UNCONFIGURED: '企业登录尚未设置完成，请联系管理员。',
       IAM_CREDENTIALS_UNAVAILABLE: '凭据存储不可用，暂时无法登录。',
       IAM_CREDENTIALS_CLEAR_FAILED: '无法清除本设备的登录信息，请联系管理员。',
@@ -2818,7 +2825,8 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
             h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 10 } },
               h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-              h('span', null, state.authorizationUrl ? '已唤起浏览器授权页，请在浏览器中完成企业登录。' : '请在浏览器中完成登录；如果无法继续，请取消后重试。'),
+              h('span', null, view.loginPresentation === 'desktop' ? '请在小原办公内完成企业登录。'
+                : (state.authorizationUrl ? '已唤起浏览器授权页，请在浏览器中完成企业登录。' : '请在浏览器中完成登录；如果无法继续，请取消后重试。')),
             ),
             loginLink,
           )
@@ -4571,6 +4579,7 @@ window.__ModuleLoader__.load({
 
       const login = async () => {
         if (viewBarrier.current.pending) return;
+        if (startDesktopLogin(state.view)) return;
         linkIdentity.current = null;
         // A new explicit login invalidates acknowledgements of the old view.
         advanceViewEpoch(viewBarrier);
@@ -4647,7 +4656,7 @@ window.__ModuleLoader__.load({
             // session is gone; silently showing "signed out" would overclaim.
             notice: view?.error ? errorNotice(view.error) : signedOutNotice,
           }));
-          if (result.body?.logoutUrl) window.location.assign(result.body.logoutUrl);
+          if (result.body?.logoutUrl && state.view?.loginPresentation !== 'desktop') window.location.assign(result.body.logoutUrl);
         } catch {
           setState((current) => ({ ...current, view: null, authorizationUrl: null, notice: '无法连接服务，退出结果未确认。请刷新页面查看登录状态。' }));
         } finally {
@@ -5205,6 +5214,7 @@ window.__ModuleLoader__.load({
         }
         if (!isSignedIn) {
           if (signingInRef.current) return;
+          if (startDesktopLogin(view)) return;
           signingInRef.current = true;
           const popup = openLoginWindow();
           postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS })
@@ -5375,7 +5385,7 @@ window.__ModuleLoader__.load({
         expiredUnrenewable: '长时间未使用，会话已过期，请重新登录',
         unreachable: '暂时无法连接登录服务，现有授权保留至到期',
         error: '登录需要处理',
-        authenticating: '等待浏览器登录完成',
+        authenticating: '等待登录完成',
       };
 
       React.useEffect(() => {
@@ -5413,6 +5423,7 @@ window.__ModuleLoader__.load({
 
       const login = async () => {
         if (signingInRef.current) return;
+        if (startDesktopLogin(state.view)) return;
         signingInRef.current = true;
         const revision = viewRevision.current;
         const popup = openLoginWindow();
@@ -5675,13 +5686,13 @@ window.__ModuleLoader__.load({
               h('path', { d: 'M8 1.5s5 2 5 5.8c0 3.8-2.9 6.3-5 7.7-2.1-1.4-5-3.9-5-7.7 0-3.8 5-5.8 5-5.8Z' }),
               h('path', { d: 'm6 8.2 1.5 1.5 3-3' })
             ),
-            h('span', null, '全程经企业统一认证安全完成，小原办公不接触、不保存你的企业账号密码。'),
+            h('span', null, '企业 IAM 验证你的身份。小原办公使用授权结果建立会话。'),
           ),
           deriveSessionUi(state.view).authenticating
             ? h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite' },
               h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
                 h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
-                h('span', null, '正在等待浏览器完成企业身份授权…'),
+                h('span', null, '正在等待企业身份授权…'),
               )
             )
             : null,
@@ -6150,6 +6161,7 @@ window.__ModuleLoader__.load({
 
       const startLogin = async () => {
         if (signingInRef.current || closingRef.current) return;
+        if (startDesktopLogin(sessionRef.current.view)) return;
         signingInRef.current = true;
         const { epoch } = sessionRef.current;
         const revision = viewRevision.current;

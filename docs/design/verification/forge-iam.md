@@ -10,6 +10,8 @@
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。
 
+**桌面壳内认证**（2026-12-04，本机合成环境）。离线用例覆盖账号设置、提醒条、首启向导、管理路由的桌面标头与授权存储隔离，CLI 通过隔离的实际 SQLite 存储分别读回桌面和 Web 身份。Electron 44.7.0 隔离探针核验同源 MFA、认证 Cookie 与工作台隔离、回调成功后关窗、错误回调状态的拦截及界面取消。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响域及真实刷新结果待企业联调。
+
 ## 多端与网关证据
 
 [issue #303](https://github.com/hrygo/heluo-forge/issues/303) 汇总插件已在 Windows、麒麟、UOS 与 macOS 多机真测；权限、重启、用户隔离和恢复等专项及其版本与证据仍待逐项整理，不能由多机汇总推定专项通过。网关地址、SSE 与错误处理的后续验证由 [issue #304](https://github.com/hrygo/heluo-forge/issues/304) 跟踪。

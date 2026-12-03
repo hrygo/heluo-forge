@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.8 |
+| 版本 | V3.14.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | G0 认领；G1 接入与生命周期契约；G2 双端联调准入 |
 | 模块状态 | 可用（设计阶段；实现与验证见设计索引 §2.2） |
 
@@ -255,6 +255,8 @@ flowchart TB
 3. **原生弹窗菜单**：已登录态点击弹出毛玻璃卡片，支持展示主体工号、跳转网关设置、复制脱敏诊断信息以及安全退出设备。
 
 ### 4.5 回调与浏览器交互规范
+
+桌面壳启动的 Host 标明 `loginPresentation: desktop`。桌面工作区发送固定的壳内登录动作，壳使用经过 DSH Connection 认证的本地会话请求授权地址。Host 在桌面模式下要求 `x-forge-iam-desktop: 1`，缺少该标头时返回 `403 IAM_DESKTOP_PRESENTATION_REQUIRED`。管理接口的访问由宿主身份守卫判定。壳以独立的内存浏览会话呈现 IAM 认证页面，回调与换票由 Host 处理。桌面授权记录键为 `heluo-iam/desktop-session`，DSH Web 使用 `heluo-iam/session`。后台续期读取当前运行形态的授权记录。桌面退出使用本次授权的撤销与本地清理流程。桌面窗口与验证条件见[桌面壳设计](../services/desktop-shell.md#壳内企业认证)。
 
 #### 4.5.1 回调监听归属
 
@@ -661,25 +663,31 @@ sequenceDiagram
   autonumber
   actor User as 用户
   participant Client as DSH Client (client.js)
+  participant Shell as 小原办公桌面壳
   participant Transport as 传输与安全门禁 (routes.mjs)
   participant Host as IAM Host 服务 (service.mjs)
-  participant Browser as 系统浏览器
+  participant Browser as IAM 认证视图
   participant IAM as 企业 IAM Server (oidc.mjs)
   participant Store as DSH 凭据存储 (store.mjs)
 
   Note over User, Store: 阶段一：发起 OIDC 授权码登录 (PKCE S256)
   User->>Client: 点击“登录” (首启向导或账号设置面板)
-  Client->>Transport: POST /api/forge-iam/sign-in [Header: x-forge-iam-request: 1]
-  Transport->>Transport: ctx.connection.requestRejection 认证守卫校验
-  Transport->>Host: startSignIn()
-  Host->>Host: 校验独占性；生成 32 字节 Verifier 与 S256 Challenge<br/>生成强随机 state/nonce 与 attemptId (300s 有效)
-  Host-->>Transport: 返回 { view, authorizationUrl }
-  Transport-->>Client: 200 OK { view, authorizationUrl }
-  Client->>Browser: 打开授权链接 (window.open / 兜底链接)
+  alt 小原办公桌面版
+    Client->>Shell: 固定同源登录动作
+    Shell->>Transport: POST /api/forge-iam/sign-in（工作台会话与桌面标头）
+    Transport->>Host: 身份守卫通过并发起 startSignIn()
+    Host-->>Shell: 返回授权地址与认证状态
+    Shell->>Browser: 在独立内存浏览会话中加载授权地址
+  else DSH Web
+    Client->>Transport: POST /api/forge-iam/sign-in（浏览器会话与变更标头）
+    Transport->>Host: 身份守卫通过并发起 startSignIn()
+    Host-->>Client: 返回授权地址与认证状态
+    Client->>Browser: 在浏览器中打开授权地址
+  end
 
   Note over Browser, IAM: 阶段二：用户身份认证与授权码重定向
   Browser->>IAM: GET /authorize (携带 client_id, code_challenge, state, nonce)
-  User->>IAM: 登录企业账号并确认授权
+  User->>IAM: 在认证视图登录企业账号并按要求完成 MFA
   IAM-->>Browser: 重定向到 127.0.0.1:<port>/iam/callback?code=...&state=...
 
   Note over Browser, Store: 阶段三：回调验证、令牌兑换与会话存储
@@ -689,7 +697,7 @@ sequenceDiagram
   Host->>IAM: POST /token (换票: authorization_code + code_verifier)
   IAM-->>Host: 200 OK (access_token, refresh_token, id_token)
   Host->>Host: ID Token 验签与声明核验 (JWKS / iss / aud / nonce / exp)
-  Host->>Store: verifyAtomicStore 检查后写入 'heluo-iam/session'<br/>[保存 Access/Refresh Token、Principal 与有效期]
+  Host->>Store: verifyAtomicStore 检查后按运行形态存储授权记录<br/>[保存 Access/Refresh Token、Principal 与有效期]
   Host-->>Transport: 返回极简完成 HTML (无敏感凭据)
   Transport-->>Browser: 200 OK 页面提示“登录成功，请返回客户端”
 
@@ -712,7 +720,7 @@ flowchart TD
   A[用户点击登录] --> B[Host startSignIn]
   B --> C[生成 state / nonce / PKCE verifier 与 attemptId]
   C --> D[构造并返回 authorizationUrl]
-  D --> E[Client 打开系统浏览器窗口]
+  D --> E[按运行形态打开 IAM 认证视图]
   E --> F[用户在企业 IAM 完成身份认证]
   F --> G[浏览器携带 Code 与 State 回调 /iam/callback]
   G --> H{State 是否匹配当前 Attempt?}
@@ -720,7 +728,7 @@ flowchart TD
   H -->|是| J[POST /token 换票 携带 code_verifier]
   J --> K{ID Token 验签与声明是否全部合规?}
   K -->|否| I
-  K -->|是| L[写入 heluo-iam/session 凭据记录]
+  K -->|是| L[写入当前运行形态的授权记录]
   L --> M[更新状态机为 ready; 释放 Attempt]
 ```
 

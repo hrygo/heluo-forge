@@ -95,6 +95,9 @@ HELUO_FORGE_STORE_DIRECTORY='<隔离目录>/dsh/credentials' \
 | `MOCK_GATEWAY_PORT` | `5600` | 模拟网关端口，默认 base URL 为 `http://127.0.0.1:5600/v1` |
 | `MOCK_CLIENT_ID` | `heluo-local-uat` | 测试客户端 ID |
 | `MOCK_SUBJECT` | `E1001` | 模拟用户主体 |
+| `MOCK_IAM_INTERACTIVE` | 未设置 | 设为 `1` 时启用登录和 MFA 表单及独立业务浏览器入口 |
+| `MOCK_IAM_ACCESS_TTL_SECONDS` | `3600` | 模拟访问令牌有效期，单位为秒 |
+| `MOCK_IAM_CLIENT_SECRET` | 未设置 | 机密客户端测试用的合成值，支持 `client_secret_basic` 和 `client_secret_post` |
 
 ### 使用静态 hosts 域名
 
@@ -142,6 +145,20 @@ HELUO_IAM_ALLOW_INSECURE_HTTP=true
 1. 运行测试交付包的启动器安装插件，启动 DSH 并打开测试入口。
 2. 在向导中发起模拟登录。浏览器从模拟 IdP 返回配置的回调地址后，向导应显示登录完成。回调端口为 `0` 时由系统分配。
 3. 如需验证模拟网关，录入非空测试 Key。模型列表应出现 `mock-chat-1`，发送消息应收到模拟回复。
+
+### 桌面内登录与业务浏览器会话
+
+在桌面交付包所在的测试机上启用交互模式。以下命令使用默认回环端点和 90 秒的访问令牌有效期。
+
+```sh
+MOCK_IAM_INTERACTIVE=1 MOCK_IAM_ACCESS_TTL_SECONDS=90 node scripts/probe/mock-iam-gateway.mjs
+```
+
+如测试包使用机密模式，在启动命令中加上 `MOCK_IAM_CLIENT_SECRET=mock-local-secret`，并通过 IAM 客户端凭据入口为隔离测试实例预置同一个合成值。
+
+1. 在小原办公桌面端打开登录，在应用内依次输入账号 `mock-user`、密码 `mock-password` 和 MFA 验证码 `123456`。认证完成后检查桌面账号已登录，默认模拟主体为 `E1001`。
+2. 同一台机器的普通浏览器打开 `http://127.0.0.1:5599/mock/business`，用相同账号与验证码登录。确认页面显示相同主体，再选择“退出业务会话”，应回到浏览器登录表单。
+3. 在业务浏览器退出后保持桌面应用开启，确认桌面账号仍显示已登录。核对 IAM 本地续期诊断，确认退出后有一次后台刷新成功。使用默认刷新配置时，90 秒有效期的后台续期约每 45 秒触发一次。
 
 ### 停止与清理
 

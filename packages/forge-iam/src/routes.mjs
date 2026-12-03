@@ -347,9 +347,9 @@ function connectionRejection(req, getConnection) {
  * browser, which holds no DSH browser cookie.
  *
  * @param {{ getView: Function, startSignIn: Function, signOut: Function, handleCallback: Function }} service
- * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined }} [options]
+ * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined, loginPresentation?: 'desktop' }} [options]
  */
-export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret } = {}) {
+export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret, loginPresentation } = {}) {
   return async function handle(req, res) {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -666,6 +666,9 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
       if (url.pathname === '/api/forge-iam/sign-in') {
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
         if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
+        if (loginPresentation === 'desktop' && req.headers?.['x-forge-iam-desktop'] !== '1') {
+          return sendJson(res, 403, { error: { code: 'IAM_DESKTOP_PRESENTATION_REQUIRED' } });
+        }
         try {
           return sendJson(res, 200, await service.startSignIn());
         } catch (error) {

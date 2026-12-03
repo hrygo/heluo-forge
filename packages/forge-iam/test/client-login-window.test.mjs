@@ -11,6 +11,35 @@ import { readClientSource } from './support/client-source.mjs';
 // the popup navigation is refused.
 const source = readClientSource();
 
+test('desktop account, banner and onboarding issue only a shell login intent', async (t) => {
+  const view = {
+    state: 'signed-out', configured: true, canSignIn: true, loginPresentation: 'desktop',
+    gatewayCredential: { state: 'unconfigured' },
+  };
+  for (const [componentId, label] of [
+    ['forge-iam', '登录企业账号'],
+    ['forge-iam-banner', '登录'],
+    ['forge-iam-onboarding', '登录企业账号'],
+  ]) {
+    await t.test(componentId, async (t) => {
+      const fetches = [];
+      let popups = 0;
+      const panel = await mountPanel(async (url) => {
+        fetches.push(url);
+        const body = url.endsWith('/onboarding') ? { seen: false } : view;
+        return { ok: true, status: 200, json: async () => body };
+      }, { componentId, open: () => { popups++; return null; } });
+      t.after(() => panel.close());
+      const button = panel.findButton(panel.render(), label);
+      assert.ok(button);
+      await button.props.onClick();
+      assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+      assert.equal(popups, 0);
+      assert.equal(fetches.some(url => url.endsWith('/sign-in')), false);
+    });
+  }
+});
+
 test('the login popup renders a visible status page instead of staying blank', () => {
   assert.match(source, /LOGIN_PLACEHOLDER/);
   assert.match(source, /正在打开企业登录/);

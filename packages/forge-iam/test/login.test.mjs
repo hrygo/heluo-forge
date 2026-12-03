@@ -71,6 +71,33 @@ test('authorization-code + PKCE completes over HTTP without opt-in and stores on
   assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
 });
 
+test('the desktop Host requires a new shell login and leaves the browser grant intact', async (t) => {
+  const mock = await startMockOidc();
+  const credentials = new MemoryCredentials();
+  const config = configFor(mock, {
+    logoutMode: 'rp',
+    endSessionEndpoint: `${mock.issuer}/logout`,
+  });
+  const browser = createIamService(config, { credentials });
+  const desktop = createIamService(config, { credentials, loginPresentation: 'desktop' });
+  t.after(async () => { await desktop.dispose(); await browser.dispose(); await mock.close(); });
+  await browser.handleCallback((await authorize(browser)).location);
+  const prior = await credentials.readRecord('heluo-iam/session');
+  const initial = await desktop.hydrate();
+  assert.equal(initial.state, 'signed-out');
+  assert.equal(initial.loginPresentation, 'desktop');
+  const result = await desktop.handleCallback((await authorize(desktop)).location);
+  assert.equal(result.state, 'ready');
+  assert.equal(result.loginPresentation, 'desktop');
+  const grant = await credentials.readRecord('heluo-iam/desktop-session');
+  assert.notEqual(grant.payload.sessionInstanceId, prior.payload.sessionInstanceId);
+  const exit = await desktop.signOut();
+  assert.equal(exit.revocation, 'ok');
+  assert.equal(exit.view.state, 'signed-out');
+  assert.equal(exit.logoutUrl, null);
+  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), prior);
+});
+
 test('a login callback cannot overwrite a legacy session written during authorization', async (t) => {
   const mock = await startMockOidc();
   t.after(() => mock.close());

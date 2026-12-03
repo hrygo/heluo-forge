@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-04 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -34,6 +34,8 @@ heluo-forge auth token           # 访问令牌（stdout 只有令牌一行）
 ```
 
 命令需安装到 `PATH`。在已安装或链接工作区依赖的源码仓库内，也可用 `node packages/forge-iam/bin/heluo-forge.mjs` 代替 `heluo-forge`。
+
+小原办公的桌面 Host 和它启动的子进程以 `HELUO_IAM_DESKTOP=1` 读取 `heluo-iam/desktop-session`。独立终端默认读取浏览器版记录 `heluo-iam/session`。独立终端协助验证桌面时，使用桌面对应的凭据目录并显式设置 `HELUO_IAM_DESKTOP=1`。Host 桥接和直接读取使用同一模式。
 
 `whoami --json` 的身份快照示例：
 
@@ -212,7 +214,7 @@ export async function clearPluginCredential(ctx) {
 }
 ```
 
-凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token 及 `heluo-iam/session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
+凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
 
 ### 3.5 存储与备份边界
 

@@ -72,6 +72,25 @@ function service(overrides = {}) {
   };
 }
 
+test('the desktop sign-in URL is issued only for a desktop presentation request', async () => {
+  let started = 0;
+  const handler = routes(service({
+    startSignIn: async () => {
+      started++;
+      return { authorizationUrl: 'https://iam.example/authorize' };
+    },
+  }), { loginPresentation: 'desktop' });
+  const headers = { 'x-forge-iam-request': '1', 'content-type': 'application/json' };
+  const browser = await call(handler, 'POST', '/api/forge-iam/sign-in', headers);
+  assert.equal(browser.statusCode, 403);
+  assert.equal(browser.json().error.code, 'IAM_DESKTOP_PRESENTATION_REQUIRED');
+  assert.equal(browser.json().authorizationUrl, undefined);
+  assert.equal(started, 0);
+  const desktop = await call(handler, 'POST', '/api/forge-iam/sign-in', { ...headers, 'x-forge-iam-desktop': '1' });
+  assert.equal(desktop.statusCode, 200);
+  assert.equal(started, 1);
+});
+
 test('the callback route follows the configured path', async () => {
   let called = 0;
   const handler = routes(service({ handleCallback: async () => { called += 1; return view; } }), {

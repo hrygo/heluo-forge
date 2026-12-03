@@ -13,6 +13,7 @@ import {
 import { BRIDGE_REF } from '../src/bridge.mjs';
 import { ERROR_STATUS } from '../src/error-contract.mjs';
 import { sessionView } from '../src/session-read.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const USAGE = `用法：
   heluo-forge auth whoami [--json]   输出当前身份与登录状态
@@ -185,10 +186,12 @@ async function main(argv) {
   try {
     const hostUrl = process.env.HELUO_FORGE_IAM_URL;
     const useBridge = args[1] === 'token' && Boolean(hostUrl);
+    const desktop = process.env.HELUO_IAM_DESKTOP === '1';
+    const recordKey = desktop ? DESKTOP_GRANT_KEY : SESSION_RECORD_KEY;
     let stored;
     try {
-      stored = useBridge ? { record: await reader.readRecord(SESSION_RECORD_KEY) }
-        : await reader.readIamSession(sessionClientSecretBinding);
+      stored = useBridge ? { record: await reader.readRecord(recordKey) }
+        : await reader.readIamSession(sessionClientSecretBinding, { desktop });
     } catch (error) {
       const failure = credentialError(error);
       fail(failure.code, failure.message, json);
@@ -215,7 +218,7 @@ async function main(argv) {
       if (fromHost.ok) {
         let confirmed;
         try {
-          confirmed = await reader.readIamSession(sessionClientSecretBinding);
+          confirmed = await reader.readIamSession(sessionClientSecretBinding, { desktop });
         } catch (error) {
           const failure = credentialError(error);
           fail(failure.code, failure.message, json);

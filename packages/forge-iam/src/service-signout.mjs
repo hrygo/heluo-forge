@@ -21,7 +21,7 @@ const BRIDGE_SCOPE = Object.freeze({ recordKey: BRIDGE_RECORD, ref: BRIDGE_REF }
  */
 export function createSignOut(env) {
   const {
-    config, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
+    config, loginPresentation, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
     bumpAuthEpoch, clearObservation, clearAttempt, invalidateConsumption,
   } = env;
 
@@ -269,7 +269,7 @@ export function createSignOut(env) {
     try { assertCurrent(); } catch { return unknownSignOut(); }
     checkDisposed();
     let logoutUrl = null;
-    if (config.logoutMode === 'rp' && grant?.idToken) {
+    if (loginPresentation !== 'desktop' && config.logoutMode === 'rp' && grant?.idToken) {
       try {
         const logoutMetadata = config.endSessionEndpoint ? null : await grants.metadata({ optional: 'endSessionEndpoint' });
         grants.assertGrantContext(grant, logoutMetadata?.issuer ?? expectedIssuer);
