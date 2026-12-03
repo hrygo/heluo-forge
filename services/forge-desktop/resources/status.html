@@ -207,6 +207,7 @@
     </div>
     <div class="actions" id="actions" hidden>
       <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
+      <button id="locate-update" class="btn" type="button" hidden>查看安装包</button>
       <button id="diagnose-btn" class="btn btn-secondary" type="button" hidden>一键诊断</button>
       <button id="copy-diag-btn" class="btn btn-text" type="button">复制诊断信息</button>
     </div>
@@ -333,16 +334,44 @@
     const remedy = query.get('remedy') ?? '';
     const logPath = query.get('log') ?? '';
     const action = query.get('action') ?? '';
+    const updatePrimary = query.get('updatePrimary');
+    const updatePhase = query.get('updatePhase');
     const canDiagnose = query.get('diagnose') === '1';
 
     const setupSummary = installer === 'IAM_DISCOVERY_FAILED'
       ? '小原暂时连不上企业身份服务（IAM），请确认已连接企业网络或 VPN。'
       : '企业配置未完成。重试后仍有问题，请复制诊断信息给管理员。';
+    const updateLabel = new Map([
+      ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
+      ['locate-nsis', '查看安装包'], ['locate-package', '查看安装包'],
+      ['locate-zip', '查看 ZIP'], ['retry-install', '重试安装'], ['retry-open', '重试打开'],
+      ['exit', '退出小原办公'],
+    ]).get(updatePrimary);
+    const readySummary = new Map([
+      ['locate-nsis', '退出小原办公后，请在安装器中核对原作用域和安装目录。'],
+      ['locate-zip', '退出小原办公后，请将 ZIP 解压到独立目录。'],
+    ]).get(updatePrimary) ?? '请完成更新后继续使用。';
+    const updateSummary = new Map([
+      ['ready', readySummary],
+      ['opened', '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。'],
+      ['open-error', '无法打开安装包。请重试，或在文件管理器中查看安装包。'],
+      ['pending', '请确认上次安装已结束，完成更新后重新打开小原办公。'],
+      ['installing', '正在准备安装更新，请稍候。'],
+    ]).get(updatePhase);
+    const installProblem = new Map([
+      ['stop', '工作台暂未退出，请稍后重试。'],
+      ['permission', '系统未授予安装权限。重试时请按系统提示授权。'],
+      ['record', '暂时无法保存更新状态，请稍后重试。'],
+      ['start', '无法启动安装程序，请稍后重试。'],
+    ]).get(query.get('updateProblem'));
     const primaryAction = new Map([
       ['retry-setup', { label: '重试企业配置', summary: setupSummary }],
       ['retry-workspace', { label: '重新检查并启动', summary: '本机服务没有启动成功，可直接重试。' }],
-      ['retry-update', { label: '重试下载更新', summary: '请检查网络连接后重试下载更新。' }],
-      ['apply-update', { label: '安装更新并重启', summary: '请安装更新后继续使用。' }],
+      ['retry-update', {
+        label: '重试下载更新',
+        summary: query.get('updateNeedsPackage') === '1' ? '安装包需要重新下载。' : '请检查网络连接后重试下载更新。',
+      }],
+      ['apply-update', { label: updateLabel, summary: installProblem ?? updateSummary ?? '更新安装未完成。' }],
     ]).get(action);
     const fallbackSummary = code === 'UPDATE_REQUIRED'
       ? '正在检查或下载强制更新，请稍候。'
@@ -360,11 +389,18 @@
     if (fact('remedy-fact', 'remedy', remedy)) hasDetails = true;
     if (fact('log-fact', 'log', logPath)) hasDetails = true;
 
-    if (primaryAction) {
+    if (primaryAction?.label) {
       retryBtn.textContent = primaryAction.label;
       retryBtn.hidden = false;
-      const targetHash = action === 'apply-update' ? '#heluo-apply-update' : '#heluo-retry';
+      const targetHash = action === 'apply-update'
+        ? (updatePrimary === 'exit' ? '#heluo-exit-update' : '#heluo-apply-update')
+        : '#heluo-retry';
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
+    }
+    if (action === 'apply-update' && query.get('updateLocate') === '1') {
+      const locateUpdate = document.getElementById('locate-update');
+      locateUpdate.hidden = false;
+      locateUpdate.addEventListener('click', () => triggerShellSignal('#heluo-locate-update'));
     }
     const canRetryHere = action === 'retry-setup' || action === 'retry-workspace';
     if (canRetryHere) {

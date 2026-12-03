@@ -17,7 +17,10 @@ import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mj
 import { closeAction, quitConfirmation } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
 import { classifyTarget, permissionAllowed } from './navigation.mjs';
+import { createUpdateNoticeState } from './update-notice-state.mjs';
+import { createUpdateNoticeView } from './update-notice-view.mjs';
 import {
+  OVERLAY_HEIGHT,
   chromeInjectionCss,
   contentBounds,
   themeBackgroundColor,
@@ -26,6 +29,14 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '小原办公';
+const PACKAGE_ACTIONS = {
+  'install-nsis': ['install', '安装更新'],
+  'install-zip': ['install', '安装更新'],
+  'reveal-nsis': ['locate-nsis', '查看安装包'],
+  'open-dmg': ['open-dmg', '打开安装包'],
+  'open-deb': ['open-deb', '打开系统安装器'],
+  'reveal-zip': ['locate-zip', '查看 ZIP'],
+};
 
 // Recoverable pre-ready workspace startup failures that stay on status.html for in-place retry.
 // STOPPED and STOPPING are explicitly excluded so an intentional quit never reopens the window.
@@ -70,6 +81,8 @@ const GUIDANCE = Object.freeze({
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
   INSTALLER_CAPABILITY_MISSING: '员工包内的安装器不认识本应用交给它的参数。请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
+  UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
+  UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
   UNKNOWN: '应用无法启动。请重新启动应用；仍然失败时请联系管理员并提供错误码。',
 });
 
@@ -90,7 +103,7 @@ export function guidanceFor(code) {
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
  *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function,
  *   createRuntime: Function, spawnProfile: Function, runtimeOptions?: object, trayIcon?: string,
- *   statusPage?: string, titleBarPage?: string, titleBarPreload?: string, preflight?: Function,
+ *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
  *   probeIam?: Function}} options
@@ -108,6 +121,7 @@ export function startShell(electron, options) {
     firstRunInstall: null,
     runtimeStopAttempted: null,
     quitting: false,
+    quitConfirmationOpen: false,
     retrying: false,
     retryingUpdate: false,
     pendingRetry: false,
@@ -117,6 +131,18 @@ export function startShell(electron, options) {
     updateReady: false,
     updateVersion: null,
     updateForce: false,
+    updateOfferRequired: false,
+    updateNotice: null,
+    updateNoticeUnavailable: false,
+    updatePreferences: null,
+    updateExpanded: false,
+    updateShownVersion: null,
+    updateFeedback: null,
+    updateOperation: false,
+    updateSuccess: null,
+    updateRequiredPhase: null,
+    updateRequiredPrimary: null,
+    workspaceLoaded: false,
     trustedOrigin: null,
     onStatusPage: false,
     statusAction: null,
@@ -284,6 +310,8 @@ export function startShell(electron, options) {
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
   function showStatus(query, diagnosisTarget = null) {
     if (context.quitting) return;
+    context.workspaceLoaded = false;
+    context.updateNotice?.hide();
     context.statusAction = query?.action ?? null;
     context.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.window === null) return;
@@ -463,6 +491,15 @@ export function startShell(electron, options) {
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
     }
+    if (context.updatePreferences === null && context.updater) {
+      context.updatePreferences = createUpdateNoticeState({
+        path: options.updateStatePath,
+        scope: context.updater.getScopeKey?.(),
+        currentVersion: context.updater.getState?.().currentVersion,
+        now,
+        processRunning: options.updateProcessRunning,
+      });
+    }
     const checked = checkedUpdate === undefined ? await checkBeforeWorkspace() : checkedUpdate;
     if (context.quitting) return { started: false, code: 'STOPPED' };
     if (checked?.status === 'available' && checked.available?.force === true) {
@@ -496,6 +533,8 @@ export function startShell(electron, options) {
     createTray();
     loadWorkspacePage(launch, () => {
       confirmProfileStart();
+      context.workspaceLoaded = true;
+      updatePresentation();
       if (checked?.status === 'available') void stageDownloadedUpdate();
     });
     return launch;
@@ -521,13 +560,13 @@ export function startShell(electron, options) {
     if (checked?.status !== 'available' || typeof force !== 'boolean' || context.quitting) return checked;
     context.updateVersion = checked.available.version ?? null;
     context.updateForce = force;
+    context.updateOfferRequired = force;
     if (context.updateForce) {
       context.updateReady = false;
       showStatus({
         state: 'failed',
         code: 'UPDATE_REQUIRED',
         reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
-        remedy: '下载完成后请点击页面「安装更新并重启」或托盘菜单「安装更新」继续使用',
       });
       createTray();
     }
@@ -537,47 +576,170 @@ export function startShell(electron, options) {
   async function stageDownloadedUpdate() {
     const updater = context.updater;
     if (!updater || context.quitting) return;
-    const ready = await updater.downloadUpdate();
+    let ready;
+    try {
+      ready = await updater.downloadUpdate();
+    } catch (error) {
+      ready = { status: 'error', error };
+    }
     if (context.quitting) return;
+    context.updateReady = ready.status === 'ready';
     if (ready.status !== 'ready') {
-      if (context.updateForce) {
-        showStatus({
-          state: 'failed',
-          code: 'UPDATE_REQUIRED',
-          action: 'retry-update',
-          reason: `强制更新 ${context.updateVersion ?? ''} 下载失败（${ready.error?.code ?? 'UNKNOWN'}）`,
-          remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
-        });
-        createTray();
-      }
+      updateDownloadFailed(ready.error?.code ?? 'UPDATE_DOWNLOAD_FAILED');
       return;
     }
-    context.updateReady = true;
-    if (context.updateForce) {
-      showStatus({
-        state: 'failed',
-        code: 'UPDATE_REQUIRED',
-        action: 'apply-update',
-        reason: `当前版本过低，请安装更新 ${context.updateVersion ?? ''} 后继续使用`,
-        remedy: '点击「安装更新并重启」或托盘菜单「安装更新」完成更新',
-      });
+    context.updateVersion = ready.available?.version ?? context.updateVersion;
+    updatePreference((preferences) => preferences.observeOffer(context.updateVersion));
+    context.updateFeedback = null;
+    updatePresentation();
+  }
+
+  function updatePreference(operation) {
+    if (context.updatePreferences === null) return null;
+    try {
+      return operation(context.updatePreferences);
+    } catch {
+      record(failureRecord({ at: now(), code: 'UPDATE_NOTICE_STATE_FAILED' }));
+      return null;
     }
+  }
+
+  function packageAction() {
+    if (!context.updateReady) return null;
+    return context.updater.getAction();
+  }
+
+  function updateModel() {
+    const stored = updatePreference((preferences) => preferences.status());
+    if (stored?.phase === 'updated' && context.workspaceLoaded) context.updateSuccess = stored.version;
+    if (context.updateSuccess !== null) return { phase: 'updated', version: context.updateSuccess, primary: 'none' };
+    const version = context.updateVersion;
+    const action = packageAction();
+    const [primary = 'none'] = PACKAGE_ACTIONS[action] ?? [];
+    const feedback = context.updateFeedback ?? (stored?.phase === 'failed' ? { phase: 'apply-error' } : null);
+    if (feedback?.phase === 'installing') return { phase: 'installing', version, primary: 'none' };
+    if (stored?.phase === 'pending' && feedback?.phase !== 'download-error') {
+      return { ...stored, primary: action === null ? 'none' : 'locate-package' };
+    }
+    if (feedback !== null) {
+      const { phase, problem = '', needsPackage = false } = feedback;
+      if (phase === 'download-error') return { phase, version, primary: 'retry-download', needsPackage };
+      if (phase === 'opened') return { phase, version, primary: 'exit' };
+      if (phase === 'open-error') return { phase, version, primary: 'retry-open', canLocate: action === 'open-dmg' || action === 'open-deb' };
+      return { phase, version, primary: primary === 'install' ? 'retry-install' : primary, problem };
+    }
+    return action === null ? null : { phase: 'ready', version, primary, canSnooze: !context.updateOfferRequired };
+  }
+
+  function refreshUpdateNotice({ focus = false, allowAutomatic = false } = {}) {
+    if (!context.workspaceLoaded || context.updateForce || context.quitting || context.updateNoticeUnavailable
+      || typeof options.updatePage !== 'string' || !context.window?.isVisible() || context.window.isDestroyed()) return;
+    const model = updateModel();
+    if (model === null) {
+      context.updateExpanded = false;
+      context.updateNotice?.hide();
+      return;
+    }
+    if (!context.window.isFocused() && context.updateNotice === null) return;
+    if (allowAutomatic && !context.quitConfirmationOpen && !context.updateOperation && context.window.isFocused()
+      && (model.phase === 'ready' || model.phase === 'updated')
+      && context.updateShownVersion !== model.version
+      && (model.phase === 'updated' || context.updateOfferRequired
+        || !updatePreference((preferences) => preferences.isDeferred(model.version)))) {
+      context.updateExpanded = true;
+      context.updateShownVersion = model.version;
+    }
+    context.updateNotice ??= createUpdateNoticeView({
+      electron,
+      window: context.window,
+      workspace: context.content.webContents,
+      path: options.updatePage,
+      topClearance: context.chrome.frameless ? OVERLAY_HEIGHT : context.chrome.barHeight,
+      onAction: (action, expectedPrimary) => handleUpdateAction(action, { fromNotice: true, expectedPrimary }),
+      onError: () => {
+        context.updateNoticeUnavailable = true;
+        record(failureRecord({ at: now(), code: 'UPDATE_NOTICE_LOAD_FAILED' }));
+        createTray();
+      },
+    });
+    const expanded = context.updateExpanded;
+    void context.updateNotice.show({
+      expanded: expanded ? '1' : '0',
+      phase: model.phase,
+      version: model.version ?? '',
+      primary: model.primary,
+      problem: model.problem ?? '',
+      canLocate: model.canLocate ? '1' : '0',
+      canSnooze: model.canSnooze ? '1' : '0',
+      needsPackage: model.needsPackage ? '1' : '0',
+      dark: electron.nativeTheme?.shouldUseDarkColors ? '1' : '0',
+    }, { focus }).then((shown) => {
+      if (shown && expanded && model.phase === 'updated' && context.window?.isFocused()) {
+        updatePreference((preferences) => preferences.acknowledgeUpdated(model.version));
+      }
+    });
+  }
+
+  function showRequiredUpdate() {
+    const model = updateModel();
+    if (model === null) return;
+    context.updateRequiredPhase = model.phase;
+    context.updateRequiredPrimary = model.primary;
+    showStatus({
+      state: 'failed',
+      code: 'UPDATE_REQUIRED',
+      action: model.phase === 'download-error' ? 'retry-update' : 'apply-update',
+      reason: `当前版本需要更新至 ${context.updateVersion ?? ''} 后才能进入工作台。`.trim(),
+      updatePrimary: model.primary,
+      updatePhase: model.phase,
+      updateProblem: model.problem ?? '',
+      updateLocate: model.canLocate ? '1' : '0',
+      updateNeedsPackage: model.needsPackage ? '1' : '0',
+      ...(options.diagnosticLog && model.phase.endsWith('-error') ? { log: options.diagnosticLog } : {}),
+    });
+  }
+
+  function updatePresentation({ focus = false, allowAutomatic = true } = {}) {
+    if (context.updateForce) showRequiredUpdate();
+    else refreshUpdateNotice({ focus, allowAutomatic });
     createTray();
   }
 
+  function updateDownloadFailed(code) {
+    context.updateFeedback = { phase: 'download-error', needsPackage: code === 'UPDATE_PACKAGE_CHANGED' };
+    record(failureRecord({ at: now(), code }));
+    updatePresentation({ allowAutomatic: false });
+  }
+
   function canRetryUpdate() {
-    return context.statusAction === 'retry-update' && context.updateForce && !context.updateReady
-      && !context.retryingUpdate && !context.quitting;
+    return context.updateFeedback?.phase === 'download-error' && !context.updateReady && !context.retryingUpdate
+      && !context.updateOperation && !context.quitting;
   }
 
   async function retryUpdateCheckAndDownload() {
     if (!canRetryUpdate()) return;
     context.retryingUpdate = true;
-    showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
+    const required = context.updateForce;
+    if (required) showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
     createTray();
     try {
-      const checked = await checkBeforeWorkspace();
+      const checked = required ? await checkBeforeWorkspace() : await context.updater.checkForUpdates();
       if (context.quitting) return;
+      if (!required) {
+        if (checked?.status === 'available') {
+          if (checked.available.version !== context.updateVersion) context.updateExpanded = false;
+          if (checked.available.force === true && !context.updateOfferRequired) context.updateShownVersion = null;
+          context.updateOfferRequired = checked.available.force === true;
+          context.updateVersion = checked.available.version;
+          await stageDownloadedUpdate();
+        } else if (checked?.status === 'idle') {
+          context.updateFeedback = null;
+          updatePresentation();
+        } else {
+          updateDownloadFailed(checked?.error?.code ?? 'UPDATE_CHECK_FAILED');
+        }
+        return;
+      }
       if (checked?.status === 'available' && checked.available?.force === true) {
         await stageDownloadedUpdate();
         return;
@@ -586,52 +748,140 @@ export function startShell(electron, options) {
       const canContinue = checked?.status === 'idle'
         || (checked?.status === 'available' && checked.available?.force === false);
       if (!canContinue) {
-        showStatus({
-          state: 'failed',
-          code: 'UPDATE_REQUIRED',
-          action: 'retry-update',
-          reason: checked?.status === 'error'
-            ? `检查更新失败（${checked.error?.code ?? 'UNKNOWN'}）`
-            : '暂未确认当前版本是否可以继续使用。',
-          remedy: '请检查内网连接后点击「重试下载更新」或托盘菜单重试',
-        });
+        updateDownloadFailed(checked?.error?.code ?? 'UPDATE_CHECK_FAILED');
         return;
       }
       context.updateForce = false;
+      context.updateFeedback = null;
       createTray();
       if (context.runtime === null) {
         showStatus({ state: 'starting' });
         await startWorkspace({ checkedUpdate: checked });
       }
     } catch (error) {
-      if (!context.quitting) await report(error);
+      if (!context.quitting) updateDownloadFailed(error?.code ?? 'UPDATE_CHECK_FAILED');
     } finally {
       context.retryingUpdate = false;
       if (!context.quitting) createTray();
     }
   }
 
-  async function applyPendingUpdate() {
-    const updater = context.updater;
-    if (!updater || !context.updateReady || context.quitting) return;
-    context.quitting = true;
+  async function handleUpdateAction(action, { fromNotice = false, expectedPrimary } = {}) {
+    if (context.quitting || context.updateOperation || (fromNotice && !context.workspaceLoaded)) return;
+    const model = updateModel();
+    if (model === null) return;
+    if (expectedPrimary !== undefined && expectedPrimary !== model.primary) {
+      updatePresentation();
+      return;
+    }
+    if (action === 'toggle') {
+      if (model.phase === 'updated' && context.updateExpanded) {
+        context.updateSuccess = null;
+        context.content.webContents.focus();
+      }
+      context.updateExpanded = !context.updateExpanded;
+      updatePresentation({ focus: true, allowAutomatic: false });
+      return;
+    }
+    if (action === 'snooze' && model.canSnooze) {
+      const saved = updatePreference((preferences) => { preferences.defer(model.version); return true; });
+      context.updateExpanded = false;
+      context.updateShownVersion = saved ? null : model.version;
+      updatePresentation({ focus: true, allowAutomatic: false });
+      return;
+    }
+    if (action !== 'primary' && action !== 'locate') return;
+    if (action === 'locate' && !model.canLocate) return;
+    const primary = action === 'locate' ? 'locate-package' : model.primary;
+    if (primary === 'none') return;
+    if (primary === 'retry-download') {
+      await retryUpdateCheckAndDownload();
+      return;
+    }
+    context.updateOperation = true;
     try {
-      await updater.applyUpdate({
-        stopRuntime: () => (context.runtime !== null ? context.runtime.stop() : Promise.resolve()),
-        spawnInstaller: options.spawnInstaller ?? (() => {}),
-        showInFolder: options.showInFolder ?? ((targetPath) => electron.shell?.showItemInFolder?.(targetPath)),
-        applyZipUpdate: options.applyZipUpdate,
+      if (primary === 'install' || primary === 'retry-install') await applyPendingUpdate(model.version);
+      else if (primary === 'exit') await quit({ fromUpdate: true });
+      else {
+        const result = await context.updater.openUpdatePackage({
+          openPath: (target) => electron.shell.openPath(target),
+          showInFolder: options.showInFolder ?? ((target) => electron.shell.showItemInFolder(target)),
+          reveal: primary === 'locate-package',
+        });
+        if (result.action === 'open-dmg' || result.action === 'open-deb') {
+          context.updateFeedback = { phase: 'opened' };
+        }
+        updatePresentation({ focus: fromNotice, allowAutomatic: false });
+      }
+    } catch (error) {
+      if (error?.code === 'UPDATE_PACKAGE_CHANGED') {
+        context.updateReady = false;
+        updateDownloadFailed(error.code);
+      } else if (primary !== 'exit') {
+        context.updateFeedback = { phase: 'open-error' };
+        updatePresentation({ focus: fromNotice, allowAutomatic: false });
+      }
+    } finally {
+      context.updateOperation = false;
+    }
+  }
+
+  async function applyPendingUpdate(version) {
+    let stopped = false;
+    let began = false;
+    let confirmed = false;
+    const launchInstaller = (launch) => async (...args) => {
+      const saved = updatePreference((preferences) => { preferences.beginInstall(version); return true; });
+      if (!saved) fail('UPDATE_NOTICE_STATE_FAILED', 'could not record the installation attempt');
+      began = true;
+      return launch(...args);
+    };
+    try {
+      const { response } = await electron.dialog.showMessageBox(context.window, {
+        type: 'question',
+        title: TITLE,
+        message: `安装 ${version?.startsWith('v') ? version : `v${version}`} 需要退出小原办公。进行中的任务可能中断。`,
+        buttons: ['退出并安装', '继续工作'],
+        defaultId: 1,
+        cancelId: 1,
       });
+      if (response !== 0 || context.quitting) return;
+      confirmed = true;
+      context.updateFeedback = { phase: 'installing' };
+      updatePresentation({ allowAutomatic: false });
+      const result = await context.updater.applyUpdate({
+        stopRuntime: async () => {
+          stopped = await stopRuntimeBounded();
+          if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
+        },
+        spawnInstaller: options.spawnInstaller && launchInstaller(options.spawnInstaller),
+        applyZipUpdate: options.applyZipUpdate && launchInstaller(options.applyZipUpdate),
+      });
+      if (result.processId !== undefined) updatePreference((preferences) => preferences.setInstallerPid(result.processId));
+      context.quitting = true;
       app.quit();
     } catch (error) {
-      context.quitting = false;
-      showStatus({
-        state: 'failed',
-        code: 'UPDATE_APPLY_FAILED',
-        action: 'apply-update',
-        reason: `启动安装器失败：${error?.message ?? 'unknown'}`,
-        remedy: '请点击「安装更新并重启」或从托盘菜单重试，仍然失败时请联系管理员',
-      });
+      if (!confirmed || context.quitting) return;
+      if (began) updatePreference((preferences) => preferences.failInstall());
+      if (error?.code === 'UPDATE_PACKAGE_CHANGED') {
+        context.updateReady = false;
+        updateDownloadFailed(error.code);
+      } else if (error?.code === 'UPDATE_INSTALL_SCOPE_CHANGED') {
+        context.updateFeedback = null;
+        updatePresentation({ focus: true, allowAutomatic: false });
+      } else {
+        const problem = new Map([
+          ['UPDATE_STOP_FAILED', 'stop'], ['UPDATE_NOTICE_STATE_FAILED', 'record'], ['EACCES', 'permission'],
+        ]).get(error?.code) ?? 'start';
+        context.updateFeedback = { phase: 'apply-error', problem };
+        record(failureRecord({ at: now(), code: error?.code ?? 'UPDATE_APPLY_FAILED' }));
+        updatePresentation({ focus: true, allowAutomatic: false });
+      }
+      if (stopped && context.runtime !== null && !context.updateForce) {
+        context.runtime = null;
+        showStatus({ state: 'starting' });
+        await startWorkspace({ checkedUpdate: { status: 'idle' } });
+      }
     }
   }
 
@@ -766,6 +1016,7 @@ export function startShell(electron, options) {
     const [width, height] = window.getContentSize();
     const fullscreen = window.isFullScreen();
     context.content.setBounds(contentBounds({ width, height, barHeight: context.chrome.barHeight, fullscreen }));
+    context.updateNotice?.resize();
   }
 
   function openWindow() {
@@ -808,6 +1059,7 @@ export function startShell(electron, options) {
         if (platform === 'win32') {
           window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark }));
         }
+        refreshUpdateNotice();
       });
     }
     // Zero-preload local status-page self-heal signals: only accepted while on the shell's own local status file.
@@ -820,16 +1072,29 @@ export function startShell(electron, options) {
           void retryFirstRun();
         } else if (context.statusAction === 'retry-workspace' && context.pendingWorkspaceRetry) {
           void retryWorkspaceStart();
-        } else if (canRetryUpdate()) {
+        } else if (context.statusAction === 'retry-update' && canRetryUpdate()) {
           void retryUpdateCheckAndDownload();
         }
-      } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update' && context.updateReady) {
-        void applyPendingUpdate();
+      } else if (parsed.hash === '#heluo-apply-update' && context.statusAction === 'apply-update'
+        && context.updateRequiredPhase !== 'opened') {
+        void handleUpdateAction('primary', { expectedPrimary: context.updateRequiredPrimary });
+      } else if (parsed.hash === '#heluo-exit-update' && context.statusAction === 'apply-update'
+        && context.updateRequiredPhase === 'opened') {
+        void handleUpdateAction('primary');
+      } else if (parsed.hash === '#heluo-locate-update' && context.statusAction === 'apply-update') {
+        void handleUpdateAction('locate');
       } else if (parsed.hash === '#heluo-diagnose') {
         if (context.diagnosisTarget !== null) {
           void runDiagnosis(context.diagnosisTarget);
         }
       }
+    });
+    content.webContents.on('before-input-event', (event, input) => {
+      if (!context.workspaceLoaded || context.updateForce || context.updateNoticeUnavailable || !options.updatePage) return;
+      if (input.type !== 'keyDown' || input.isAutoRepeat || !input.alt || !(platform === 'darwin' ? input.meta : input.control)
+        || (input.code !== 'KeyU' && input.key?.toLowerCase() !== 'u') || updateModel() === null) return;
+      event.preventDefault();
+      revealUpdateNotice();
     });
     const stay = (event) => event.preventDefault();
     window.webContents.on('will-navigate', stay);
@@ -878,7 +1143,14 @@ export function startShell(electron, options) {
     window.on('resize', layoutContent);
     window.on('focus', () => {
       content.webContents.focus();
+      if (context.updateForce && context.updateRequiredPhase === 'pending' && updateModel()?.phase !== 'pending') {
+        updatePresentation();
+        return;
+      }
+      refreshUpdateNotice({ allowAutomatic: true });
     });
+    window.on('hide', () => context.updateNotice?.hide());
+    window.on('closed', () => context.updateNotice?.close());
     window.on('enter-full-screen', layoutContent);
     window.on('leave-full-screen', layoutContent);
     return window;
@@ -886,13 +1158,28 @@ export function startShell(electron, options) {
 
   /** The tray follows the shell's state: a pending setup or workspace retry adds the matching entry. */
   function createTray() {
+    const model = updateModel();
+    const hasNotice = context.workspaceLoaded && !context.updateForce && !context.updateNoticeUnavailable && options.updatePage;
+    const action = model?.primary;
+    const label = {
+      'retry-install': '重试安装', 'retry-open': '重试打开', exit: '退出小原办公',
+      'retry-download': '重试下载更新', 'locate-package': '查看安装包',
+    }[action] ?? PACKAGE_ACTIONS[packageAction()]?.[1];
+    const trayUpdate = hasNotice && model !== null
+      ? { label: '版本与更新', accelerator: 'CommandOrControl+Alt+U', click: revealUpdateNotice }
+      : (action && action !== 'none' && label && (action !== 'retry-download' || canRetryUpdate()) ? {
+        label: action === 'install' ? `${label} ${model.version}`.trim() : label,
+        click: () => {
+          const current = updateModel();
+          if (current?.version === model.version && current?.primary === action) void handleUpdateAction('primary');
+        },
+      } : null);
     const template = [
       { label: '显示窗口', click: reveal },
       ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
-      ...(canRetryUpdate() ? [{ label: '重试下载更新', click: () => void retryUpdateCheckAndDownload() }] : []),
-      ...(context.updateReady ? [{ label: `安装更新 ${context.updateVersion ?? ''}（重启）`.trim(), click: () => void applyPendingUpdate() }] : []),
+      ...(trayUpdate === null ? [] : [trayUpdate]),
       { label: '退出', click: () => void quit() },
     ];
     const menu = electron.Menu.buildFromTemplate(template);
@@ -919,19 +1206,34 @@ export function startShell(electron, options) {
     context.window.focus();
   }
 
-  async function quit() {
-    if (context.quitting) return;
+  function revealUpdateNotice() {
+    if (!context.workspaceLoaded) return;
+    reveal();
+    context.updateExpanded = true;
+    refreshUpdateNotice({ focus: true });
+  }
+
+  async function quit({ fromUpdate = false } = {}) {
+    if (context.quitting || context.quitConfirmationOpen || (context.updateOperation && !fromUpdate)) return;
     if (context.firstRunInstall === null) {
       const confirmation = quitConfirmation();
       if (confirmation.required) {
-        const { response } = await electron.dialog.showMessageBox({
-          type: 'question',
-          buttons: ['退出', '取消'],
-          defaultId: 1,
-          cancelId: 1,
-          title: TITLE,
-          message: confirmation.message,
-        });
+        context.quitConfirmationOpen = true;
+        let response;
+        try {
+          ({ response } = await electron.dialog.showMessageBox({
+            type: 'question',
+            buttons: ['退出', '取消'],
+            defaultId: 1,
+            cancelId: 1,
+            title: TITLE,
+            message: confirmation.message,
+          }));
+        } catch {
+          return;
+        } finally {
+          context.quitConfirmationOpen = false;
+        }
         if (response !== 0 || context.quitting) return;
       }
     }

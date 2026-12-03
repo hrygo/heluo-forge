@@ -70,6 +70,7 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.nsis.shortcutName, '小原办公');
   assert.equal(config.extraMetadata.heluoDisplayName, '小原办公');
   assert.equal(config.extraMetadata.heluoDisplayNameEn, 'XiaoYuan Work');
+  assert.equal(config.extraMetadata.heluoUpgradeGuid, config.nsis.guid);
   assert.deepEqual(config.linux.desktop.entry, { Name: '小原办公' });
   assert.equal(config.nsis.oneClick, false);
   assert.equal(config.nsis.allowToChangeInstallationDirectory, true);
@@ -152,6 +153,7 @@ test('安装包内容：运行时不读取的文件类型、第三方文档测�
     'brand/xiaoyuan.png',
     'brand/xiaoyuan-failed.png',
     'brand/status.html',
+    'brand/update.html',
     'enterprise-assets/employee-manifest.json',
     'enterprise-assets/INSTALL.md',
   ]) {

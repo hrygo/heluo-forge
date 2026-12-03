@@ -70,6 +70,7 @@ export const ASSETS_DIR = 'enterprise-assets';
 
 /** The shell's own setup page, resources-relative: no preload, no links, no values. */
 export const STATUS_PAGE_PARTS = ['brand', 'status.html'];
+export const UPDATE_PAGE_PARTS = ['brand', 'update.html'];
 
 /**
  * Where the source of the Office engine is published, resources-relative: the

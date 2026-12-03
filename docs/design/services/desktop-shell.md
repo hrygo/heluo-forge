@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.4.7 |
+| 版本 | V0.4.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-桌面壳是自有的 Electron 应用：一个窗口，顶部是壳自绘的标题栏，下方加载本机 `dsh --profile heluo-desktop`；一个托盘图标驻留。壳独占 `heluo-desktop` profile：与终端 CLI 共用 `$DSH_HOME` 下的会话与登录态，不读写终端的 `web` profile。壳不修改 DSH，不编译上游 `apps/desktop`。壳只做五件事：管理 dsh 子进程，守住窗口的导航与权限边界，首启装载企业资产，处理托盘与退出，绘制窗口自身的标题栏。判断逻辑全部在不依赖 Electron 的模块里并可离线测试；Electron 只出现在装配层，装配层本身也以注入的接口对象接受测试。
+桌面壳是自有的 Electron 应用：一个窗口，顶部是壳自绘的标题栏，下方加载本机 `dsh --profile heluo-desktop`；一个托盘图标驻留。壳独占 `heluo-desktop` profile：与终端 CLI 共用 `$DSH_HOME` 下的会话与登录态，不读写终端的 `web` profile。壳不修改 DSH，不编译上游 `apps/desktop`。壳管理 dsh 子进程、窗口导航与权限、首启资产装载、托盘与退出、窗口外观及应用内更新。判断逻辑全部在不依赖 Electron 的模块里并可离线测试；Electron 只出现在装配层，装配层本身也以注入的接口对象接受测试。
 
 应用随包携带上游的内置运行时：独立 Node.js、pnpm、CPython 与 Office 创作库组成的一份可搬迁载荷。壳对它只做一件事——把它的位置交给 `heluo-desktop` profile；读取、安装与运行都由上游自己的工具完成，企业底座的补丁层只是让上游 `web` 模板里的那两行对这个 profile 生效。
 
@@ -42,13 +42,13 @@
 - 随包携带内置运行时并交出其位置：员工机器上没有 Node.js 或 Python 时，Office 创作技能与工作区依赖查询照常可用。
 - 内嵌运行时以一个归档文件随包：安装器逐文件写入的数量不随运行时闭包的文件数增长，只与必须落盘的那部分有关。
 - 关窗隐藏至托盘，运行中任务不中断；退出前确认。
+- 从随包配置的企业更新源检查、下载并校验桌面更新。普通更新从工作台右上角处理，强制更新在启动工作台前处理。交接动作按平台和安装形态显示，见 §11.1。
 - macOS 与 Windows 上以无边框窗口呈现：标题栏与最小化、最大化、关闭按钮由壳自绘，样式随平台与系统外观。
 
 **非目标**
 
 - 不修改 DSH 源码或官方 `apps/desktop`，不重打包官方客户端。
 - 不签名、不公证。
-- 面向企业内网静态更新源提供应用内升级检查与下载：Windows x64 支持块级差分（`.blockmap`）与静默安装；macOS arm64（未签名）支持下载校验与引导替换；Linux（deb）支持提示或提权安装。更新源由统一构建的下载站点包提供：通道目录放更新清单与清单指向的安装包，壳从 `{更新源}/{通道}/` 按本机平台取清单（见[打包计划 §4.0 第 12 项](<../../plans/2026-11-19-desktop-bundle-packaging.md>)）。更新源默认只接受 `https://`；内网 `http://` 由打包人员在构建时显式开启并随包记录（`desktop-update.json` 的 `allowInsecureHttp: true`），壳只认包内配置、不做自己的判断。验签公钥未配置时不验签，只校验 SHA-512。
 - 不实现自己的插件安装与凭据写入：这些由仓库安装器完成，壳只调用。
 - 不向 `heluo-desktop` profile 写入 `cordis.patch.yml` 或企业 npm 源 / 索引 preset。是否需要，待计划 P0 第 6 项结论后确定（见 §12）。
 - 不安装、不改动终端的 `web` profile：终端形态的企业插件由员工包内的启动器安装，壳的首启只作用于 `heluo-desktop`。
@@ -101,6 +101,8 @@
 | `src/lifecycle.mjs` | 关窗、退出与托盘的判定 | 界面 |
 | `src/window-chrome.mjs` | 窗口外观的判定：哪些平台由壳自绘标题栏、标题栏与内容如何分占窗口、标题栏可请求的窗口动作与调用方校验 | 窗口操作本身（由装配层执行） |
 | `src/updater.mjs` | 内网应用升级的状态机、更新源 URL 校验（默认 `https://`；包内配置 `allowInsecureHttp: true` 时另接受 `http://`，只认布尔 `true`）、清单解析（`latest*.yml`；`latest-linux.json` 按本机架构选取条目，缺本机架构的条目即判清单无效，不回落到另一种架构）与可选的 Ed25519 清单验签、块级差分（`.blockmap`）与 SHA-512 校验判定 | 网络请求与文件落盘（由注入执行器执行）、直接触发进程退出 |
+| `src/update-notice-state.mjs` | 更新提示、延后时间与安装目标的本地记录，核对运行版本与已知安装进程状态 | 更新策略、制品校验与操作执行 |
+| `src/update-notice-view.mjs`、`resources/update.html` | 右上角本地浮层、独立沙箱、固定操作信号与焦点处理 | 下载、停止工作台与安装权限 |
 | `src/shell.mjs` | 装配：把以上模块接到注入的 Electron 接口 | 业务判断 |
 | `src/main.mjs` | 程序入口：引入真实的 `electron` 并调用装配 | 一切判断 |
 
@@ -294,6 +296,7 @@ launch URL 的查询串与片段、客户端密钥、环境变量取值不进入
 | Windows zip | `tests/build-desktop-zip.test.mjs`：`win-dir` 只接受 x64，交给 electron-builder 的是 `--win --dir`，原样启动、不预加载安装器的改写模块，与安装包出自同一份打包配置，其余目标的参数不变且 `zip` 不是目标名；产物名（可执行名、版本、平台、架构）、压缩参数、列表解析（目录条目、空文件、中文名、CRLF，以及 Windows 上反斜杠形态的清单读出同一批文件）、逐文件核对与目录清点各有反向用例；钉住的 7-Zip 真实打包后解回逐文件比对（含空文件、空目录、空格与中文名），摘要取自归档，压完目录移除；没有应用目录、应用目录为空、顶层文件夹名被占用、压缩失败、清单缺项、整包解码失败都不留下 zip，也轮不到清理，目录删不掉时已核对的 zip 留下并记入结果，目录里有链接即拒（未安装时跳过）。流水线契约核对工作流搬去上传的通配符接受构建脚本产出的 zip 名 | `node --test tests/build-desktop-zip.test.mjs` |
 | 契约 | 壳的 profile 名是安装器接受的自定义名；profile 缺失时安装器经壳的入口从 web 模板创建它；壳传的参数即安装器声明的能力、安装器解析的参数（随包 pnpm、profile 所有权、store 声明）；壳声明所有权后，安装器对 store 不一致清空 `node_modules` 并重试，声明了 store 时在首个包操作之前完成 | `node --test tests/desktop-shell-contract.test.mjs` |
 | 状态页原地重试与复制 | 2026-12-02 本机隔离 Electron 44.7.0，macOS 主框架连续两次点击工作台重试，第二次进入合成工作台。浏览器拒绝剪贴板写入时，完整诊断摘要被选中且获得焦点。另在工作台导航早于、晚于状态页完成的两种时序中，真实回环拒绝连接均只触发一次停机，点击重试后在原窗口打开合成工作台 | 此项只验证本地状态页与壳的交互。成品包、实际工作台冷启动和目标平台验收见 [PLAN-033 §7](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md#7-phase-3-演进与双端真机验收计划issue-585) |
+| 升级浮层与安装交接 | 离线用例覆盖前台提示、焦点、跨重启延后、下载重试、平台动作、安装取消与失败恢复、按目标版本与工作台就绪确认结果，以及强制更新保持拦截。暂存用例逐字节核对随包浮层页面 | `node --test services/forge-desktop/test/*.test.mjs tests/stage-desktop-payload.test.mjs`。目标制品及系统安装界面按 §11.1 验收 |
 | 首装中退出与再次启动 | 2026-12-02 本机 macOS、Electron 44.7.0，两个真实应用进程共用隔离用户目录。合成安装子进程运行时请求退出，窗口显示「配置正在收尾」。超过 5 秒后再次启动，原窗口恢复可见，只有一次安装写入，首启标记在退出前落盘 | 本机使用无托盘关窗逻辑、合成安装器与隔离配置。其他操作系统和成品安装包仍待验证 |
 | macOS 菜单栏图标 | `mac-arm64` 与 `mac-x64` 暂存 16×16 和 32×32 px 切图。Retina 切图尺寸不符时中止暂存并保留已有输出 | `node --test tests/stage-desktop-payload.test.mjs`。2026-12-02 在本机 macOS arm64 以合成载荷构建 `.app`。包内桌面壳在 Electron 44.7.0 与 2× 显示器上创建菜单栏项，加载两档切图，含系统留白宽 32 pt |
 | 端到端 | 三平台安装、首启、托盘与退出 | 未执行（计划 G2、G3、G4） |
@@ -314,9 +317,26 @@ NSIS 安装向导由 electron-builder 读取 `productName`。安装器从旧版�
 
 本模块不是 DSH 插件。清单里的 `engines.dsh` 是仓库检查器对服务清单的要求，取值与内嵌运行时的锁定版一致；对宿主版本的约束由内嵌的锁定版运行时本身承担。清单只在 devDependencies 精确钉 `electron`（`44.7.0`）与 `electron-builder` 两个构建期工具，不声明运行时依赖；仓库的离线检查不安装依赖，用例也不需要它们。构建入口是计划 §4.0 的统一构建：`scripts/stage-desktop-payload.mjs` 按 `runtime-lock.json` 核验并暂存 dsh 与员工包，闭包在安装后收敛——裁掉外平台 `prebuilds/`；只留目标的一个 Office 引擎，kit 为目标声明了原生引擎就只留原生，否则只留 WASM，声明的引擎缺失即拒绝暂存；留下的原生引擎另去掉发布者随二进制附带的 `sources/`，Windows 布局的引擎再去掉 `program/share` 下只服务图形界面的九个目录（菜单与工具栏定义、设置向导、主题、调色板、iOS 主题定义、分类策略、Glade 与标签模板），Calc 的数字转文本数据保留，影响转换结果的目录不动，清单对不上即拒绝暂存、一个都不删，并在 `resources/THIRD-PARTY-SOURCES.txt` 写明引擎源码所在的 npm 包与目录（引擎是 MPL-2.0 的 LibreOffice 带修改，分发时须告知源码的取得方式）；再去除重复依赖：无根副本的嵌套包上提，与上层同版本的嵌套副本删除，一方包各自嵌着的同版本依赖，在它自己不声明任何依赖、且作用域内每个声明它的包都精确声明该版本时，合并为 `@deepseek-ai/node_modules/` 下的一份——合并的依据是清单：不声明任何依赖的包，按清单不从它所在的位置旁边解析任何东西，搬家不改变它加载什么；清单里没有、代码里却去加载的，这一步核对不到——并记入暂存记录；`scripts/stage-primary-runtime.mjs` 随后按钉住的上游锁暂存内置运行时（pnpm 制品也由它按 `runtime-lock.json` 的同一行核验并随载荷解包），布局取自暂存好的 dsh 闭包，为本机构建时先运行再报告；Windows 目标另把解释器带着而载荷用不到的目录留在外面（Tcl/Tk 与 tkinter、IDLE、turtle 演示、lib2to3、头文件与导入库）以及 `DLLs/` 里的 12 个文件（CPython 自带的 9 个测试扩展，以及没有了 `tkinter` 就无人使用的 `_tkinter.pyd`、`tcl86t.dll`、`tk86t.dll`），清单里的目录或文件缺失、或名不符实即拒绝暂存，此时一个都不删；`--stdlib-archive` 让载荷自己的解释器把标准库的纯 Python 打成一个归档——位置取自解释器自己的 `sys.path`，venv 与 ensurepip 之外的包整包进归档（包里的数据文件随模块，半个包找不到自带的 wheel），每个模块旁带按源码哈希校验的字节码（zipimport 只认源文件旁边的 `xxx.pyc`，也不往归档里写缓存；按时间戳校验的字节码换个时区就失效，每次导入都重新编译），字节码里嵌的文件名固定为模块在标准库里的路径——归档读回、逐项核对无误后才撤散装文件，两次打包字节一致，只在构建机自己的目标上执行，`release-bundle` 的 Windows 任务传入；两份暂存都落在应用目录之内（`services/forge-desktop/.staged/`，git 忽略）——electron-builder 从应用目录起数它匹配的路径，只打包真实位于其内的文件。`scripts/build-desktop-installer.mjs` 从员工包的身份文件生成打包配置：规则在 `scripts/lib/desktop-payload.mjs`，一条规则两种投影（判定函数给核对与摘要，模式给 electron-builder），运行时闭包整棵进归档、两棵原生树整目录解包、其余随包；第三方包的开发用件（测试、文档、示例、变更记录、工程配置与 npm 的隐藏锁文件）不进归档，第三方包不论嵌在哪一层——顶层、一方包自己的 `node_modules` 下、或一方包共享后放在作用域的 `node_modules` 下——按同一规则，`@deepseek-ai` 一方包的文档与技能文本照常进归档。许可与声明文件不随包：`scripts/lib/licence-documents.mjs` 按文件名判定，只认文档——`packaging/licenses/__init__.py` 与 `notice.js` 这类代码不动——两个暂存器在暂存阶段删除 dsh 闭包与内置运行时里的许可文档，不分谁的包，wheel 的 RECORD 同步去掉对应的行；品牌与员工包按清单原样交付，不在此列。electron-builder 的过滤模式不负责这件事：叫得出 `LICENSE` 的模式同样叫得出同名的目录，而它会把被排除的目录整棵剪掉，所以由打包后的核对把关；`scripts/lib/desktop-archive.mjs` 在 afterPack 把归档与暂存树逐文件核对（依赖清单允许缺少 electron-builder 明文移除的元数据字段，其余任何差异即失败），结果进入构建摘要；随后钩子扫一遍归档之外，暂存树里仍有许可文档即构建失败，Electron 自己的 `LICENSES.chromium.html` 与 `LICENSE.electron.txt` 删除并计数。安装包形态与升级语义（异版本先卸载再安装）由计划 §1 与 §4.3 规定。
 
-Windows 安装器把应用包直接解到安装目录，每个文件只写一次，且不向 `$LOCALAPPDATA` 复制安装器自身（本应用不提供在线更新 feed）。electron-builder 26 的默认流程先把应用包解到插件目录（`%TEMP%` 下）的一个子目录，再把每个文件从那里复制进安装目录，且默认调用的 `Nsis7z::Extract` 插件为单线程并丢弃返回值。`scripts/lib/desktop-nsis-direct-extract.mjs` 由构建脚本以 `--import` 预加载进 electron-builder 进程，包住组装 NSIS 脚本的方法并将 `installSection.nsh` 与 `include/installer.nsh` 换成副本：前者去掉向 `$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}` 复制 `$EXEPATH` 的宏调用，后者在 include 之后立即重定义解压宏，从 `7zip-bin` 解析出的 Windows 版 `7za.exe`（`HELUO_SEVENZIP_PATH`）释放到 `$PLUGINSDIR\heluo-7za.exe`，以 `nsExec::ExecToStack '"$PLUGINSDIR\heluo-7za.exe" x -y -bd -bb0 "-o$INSTDIR\." "${FILE}"'` 直接解压到安装目录，随后检查退出码为 `"0"` 且应用可执行文件与 `resources\app.asar` 已在盘上，否则报错退出（`-bb0` 关闭逐文件输出，`\.` 防止尾部反斜杠转义引号；`$R0 != "0"` 按字符串比较，使进程启动失败返回的 `"error"` / `"timeout"` 同样被拒）。安装器保持 NSIS 默认的 CRC 校验，损坏的安装包进不了安装段；Windows 目标的压缩级别设为 `normal`（其余目标保持 `maximum`）以兼顾打包与解压速度。预加载模块以 `file:` URL 交给 `--import`：Windows 上的盘符路径会被当成 URL 协议。代价是不再有“先解到别处再复制”的保护：安装中断会在安装目录留下半成品，重跑安装器即可；上游的桌面安装器用暂存目录加整目录改名同时保住两者，本仓暂未引入那套机制。钉住的模板必须仍然带着这次改写所依赖的各行，每行恰好一次，否则构建失败而不是悄悄退回默认流程；预加载模块改写后写一份回执，构建脚本读不到回执就不报告安装包。Windows 包归档的 7-Zip 过滤器固定为 BCJ，即安装器自带解码器认得的那一个（自动选择可能挑到它解不了的，例如依赖携带的 ARM64 可执行文件）。其他目标的构建不受影响。
+Windows 安装器把应用包直接解到安装目录，每个文件只写一次，且不向 `$LOCALAPPDATA` 复制安装器自身（应用的更新器维护安装包缓存）。electron-builder 26 的默认流程先把应用包解到插件目录（`%TEMP%` 下）的一个子目录，再把每个文件从那里复制进安装目录，且默认调用的 `Nsis7z::Extract` 插件为单线程并丢弃返回值。`scripts/lib/desktop-nsis-direct-extract.mjs` 由构建脚本以 `--import` 预加载进 electron-builder 进程，包住组装 NSIS 脚本的方法并将 `installSection.nsh` 与 `include/installer.nsh` 换成副本：前者去掉向 `$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}` 复制 `$EXEPATH` 的宏调用，后者在 include 之后立即重定义解压宏，从 `7zip-bin` 解析出的 Windows 版 `7za.exe`（`HELUO_SEVENZIP_PATH`）释放到 `$PLUGINSDIR\heluo-7za.exe`，以 `nsExec::ExecToStack '"$PLUGINSDIR\heluo-7za.exe" x -y -bd -bb0 "-o$INSTDIR\." "${FILE}"'` 直接解压到安装目录，随后检查退出码为 `"0"` 且应用可执行文件与 `resources\app.asar` 已在盘上，否则报错退出（`-bb0` 关闭逐文件输出，`\.` 防止尾部反斜杠转义引号；`$R0 != "0"` 按字符串比较，使进程启动失败返回的 `"error"` / `"timeout"` 同样被拒）。安装器保持 NSIS 默认的 CRC 校验，损坏的安装包进不了安装段；Windows 目标的压缩级别设为 `normal`（其余目标保持 `maximum`）以兼顾打包与解压速度。预加载模块以 `file:` URL 交给 `--import`：Windows 上的盘符路径会被当成 URL 协议。代价是不再有“先解到别处再复制”的保护：安装中断会在安装目录留下半成品，重跑安装器即可；上游的桌面安装器用暂存目录加整目录改名同时保住两者，本仓暂未引入那套机制。钉住的模板必须仍然带着这次改写所依赖的各行，每行恰好一次，否则构建失败而不是悄悄退回默认流程；预加载模块改写后写一份回执，构建脚本读不到回执就不报告安装包。Windows 包归档的 7-Zip 过滤器固定为 BCJ，即安装器自带解码器认得的那一个（自动选择可能挑到它解不了的，例如依赖携带的 ARM64 可执行文件）。其他目标的构建不受影响。
 
 Windows 另有同一构建的 zip 形态，解压即用。`scripts/build-desktop-installer.mjs --target win-dir` 让 electron-builder 停在未打包的应用目录（`--win --dir`），不预加载安装器的改写模块；`scripts/lib/desktop-directory-zip.mjs` 把该目录改名为应用名，用 electron-builder 钉住的 7-Zip 压成 `heluo-forge-enterprise-<版本>-win-x64.zip`（deflate，等级 5，UTF-8 文件名）——即发布工作流搬去上传的名字——解压后是名为应用的单个文件夹。打包前按目录逐文件清点（链接即拒：zip 带走的是它指向的内容），打包后列出归档（条目的分隔符跟着宿主走，7-Zip 在 Windows 上打成反斜杠，两种读作同一路径），逐项核对相对路径与大小并要求没有条目落在顶层文件夹之外，再由 7-Zip 整包解码校验；任何一项不符即删除 zip、保留已改名的目录，只有核对通过的 zip 才连同字节数、文件数、解压后字节数与 SHA-256 进入构建摘要。此后删除应用目录是唯一不令构建失败的一步：删不掉时 zip 保留，摘要记下目录未删及原因，构建日志另写一行。同一次构建的 afterPack 归档核对照常运行，两种形态出自同一份 electron-builder 配置。该形态不写注册表，没有「程序和功能」条目、快捷方式与卸载器，也没有安装器「异版本先卸载再安装」的版本收敛；它与安装包共用 `%APPDATA%`、`$DSH_HOME`、固定端口与 `heluo-desktop` profile，单实例锁使两者不能同时运行。应用内最长的相对路径为 171 个字符，解压位置受 Windows 260 字符路径上限约束。
+
+### 11.1 应用内升级交互
+
+更新源来自校验通过的员工包配置。壳按平台和通道获取清单，校验安装包 SHA-512，并在配置公钥时校验清单的 Ed25519 签名。默认使用 HTTPS，显式登记的内网源可使用 HTTP。Windows NSIS 支持块级差分，失败后获取完整包。可信清单匹配时可以复用已下载文件；交接前重新校验。包缺失或变化时提供下载重试，先重新核对版本。
+
+普通更新在工作台页面成功加载且主窗口进入前台后，展开右上角的「小原办公 vX.Y.Z 已下载」，保留工作台焦点。入口可用鼠标、托盘「版本与更新」或窗口内 `CommandOrControl+Alt+U` 打开。「稍后提醒」将该来源、通道及目标版本的提示延后 24 小时，跨重启有效。目标版本变化、延后到期后回到前台时按就绪状态提示。浮层使用随包的 `brand/update.html`，主进程只处理本地页面主框架当前渲染版本的固定操作。
+
+| 安装形态 | 交接 |
+|---|---|
+| Windows NSIS | 用应用的升级 GUID 查找安装登记。登记目录与运行目录唯一匹配时，「安装更新」经一次「退出并安装」确认。工作台停止后以 `--updated` 和对应作用域开关启动可见安装器，安装器从该登记读取原目录。作用域无法确认时，提供「查看安装包」，由员工在系统安装器核对原作用域与目录。 |
+| Windows 专用目录 ZIP | 确认退出并停止工作台后，交给便携包助手。助手复核目录，替换并尝试打开新版，保留原目录作为同级备份。启动失败时尝试恢复旧目录。 |
+| Windows 共享目录 ZIP | 「查看 ZIP」在文件管理器定位包。员工退出后解压到独立目录并打开新版。 |
+| macOS DMG、银河麒麟 deb | 通过系统文件关联打开安装包。打开后工作台继续运行，员工准备好时选择「退出小原办公」。打开失败可重试或定位文件。 |
+
+主进程在用户数据目录 `updates/notice.json` 保存待确认目标、延后时间和已确认版本。安装交接后按已知进程状态显示「等待安装完成」或「更新安装未完成」。上次安装结果未知时保留等待状态，允许定位已校验的包。运行版本与记录目标匹配、工作台就绪且提示实际展示后，记录一次「已更新」。安装交接失败且已确认工作台停止时可重启工作台并保留更新操作；强制更新仍停在状态页。强制策略由可信清单和本地有效策略决定，支持重试下载或执行平台动作。正在使用工作台时从下载重试获知强制策略，当前操作可继续，更新提示取消延后入口，下次启动时应用强制门禁。
+
+正式制品需核对 Windows x64 NSIS 的安装作用域、目录、UAC 取消和完成页打开行为，Windows x64 ZIP 的专用替换、共享目录和回退，以及 macOS arm64 DMG 和银河麒麟 deb 的系统交接、重开版本、数据保留及强制更新断网恢复。企业源和目标终端安装结果以实机记录为准。
 
 ## 12. 未决事项
 

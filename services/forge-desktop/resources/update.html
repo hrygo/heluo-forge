@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>小原办公更新</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --surface: light-dark(#fff, #151e2e);
+    --line: light-dark(#dbe3ef, #3a4961);
+    --ink: light-dark(#17253b, #edf3ff);
+    --muted: light-dark(#52637a, #aebbd0);
+    --tint: light-dark(#eaf2ff, #192d53);
+    --tint-hover: light-dark(#dbe9ff, #233d68);
+    --tint-ink: light-dark(#174591, #c3daff);
+    --quiet-hover: light-dark(#edf2fa, #222e45);
+    --focus: light-dark(#174591, #93c5fd);
+    --shadow: light-dark(#17253b26, #0006);
+  }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 4px;
+    background: transparent;
+    color: var(--ink);
+    font: 13px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  main { display: grid; gap: 7px; }
+  button {
+    appearance: none;
+    min-block-size: 32px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    padding: 4px 10px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  #update-toggle {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    max-inline-size: 100%;
+    border-color: var(--line);
+    border-radius: 20px;
+    background: var(--tint);
+    color: var(--tint-ink);
+  }
+  #update-toggle:hover { background: var(--tint-hover); }
+  #toggle-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .update-mark {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: 14px;
+    block-size: 14px;
+    flex: none;
+  }
+  .update-mark::before {
+    content: "";
+    inline-size: 10px;
+    block-size: 2px;
+    border-block-end: 2px solid;
+    transform: translateY(5px);
+  }
+  .update-mark::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 2px;
+    inline-size: 6px;
+    block-size: 6px;
+    border-block-start: 2px solid;
+    border-inline-start: 2px solid;
+    transform: rotate(45deg);
+  }
+  .chevron {
+    inline-size: 6px;
+    block-size: 6px;
+    flex: none;
+    margin-inline: 1px 3px;
+    border-inline-end: 1.5px solid;
+    border-block-end: 1.5px solid;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  #update-toggle[aria-expanded="true"] .chevron { transform: translateY(1px) rotate(225deg); }
+  #card {
+    min-inline-size: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 3px 12px var(--shadow);
+  }
+  .notice-copy {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 11px;
+  }
+  .notice-icon {
+    display: grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    border-radius: 8px;
+    background: var(--tint);
+    color: var(--tint-ink);
+  }
+  h1 { margin: 0; font-size: 15px; font-weight: 650; }
+  h1, p { overflow-wrap: anywhere; }
+  p { margin: 3px 0 0; color: var(--muted); }
+  #actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-block-start: 12px;
+  }
+  #actions button { max-inline-size: 100%; overflow-wrap: anywhere; }
+  #actions button:hover { background: var(--quiet-hover); }
+  #actions #primary { background: #2563eb; color: #fff; }
+  #actions #primary:hover { background: #1d4ed8; }
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  @media (max-width: 240px) {
+    #card { padding: 10px; }
+    .notice-copy { gap: 8px; }
+    .notice-icon { inline-size: 25px; block-size: 25px; }
+    #actions { gap: 4px; margin-block-start: 8px; }
+    #actions button { padding-inline: 8px; }
+  }
+  @media (max-width: 190px) {
+    .notice-copy { display: block; }
+    .notice-icon { display: none; }
+    #actions button { padding-inline: 5px; }
+  }
+</style>
+</head>
+<body>
+<main id="notice" aria-label="小原办公更新">
+  <button type="button" id="update-toggle" aria-expanded="false" aria-controls="card">
+    <span class="update-mark" aria-hidden="true"></span>
+    <span id="toggle-label">更新待安装</span>
+    <span class="chevron" aria-hidden="true"></span>
+  </button>
+  <section id="card" aria-labelledby="update-title" hidden>
+    <div class="notice-copy">
+      <span class="notice-icon" aria-hidden="true"><span class="update-mark"></span></span>
+      <div>
+        <h1 id="update-title"></h1>
+        <p id="update-detail"></p>
+      </div>
+    </div>
+    <div id="actions" hidden>
+      <button type="button" id="primary" hidden></button>
+      <button type="button" id="locate" hidden>查看安装包</button>
+      <button type="button" id="snooze" hidden>稍后提醒</button>
+    </div>
+  </section>
+  <div id="announcement" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+</main>
+<script>
+  const query = new URLSearchParams(location.search);
+  const expanded = query.get('expanded') === '1';
+  const canLocate = query.get('canLocate') === '1';
+  const canSnooze = query.get('canSnooze') === '1';
+  const version = query.get('version')?.trim();
+  const versionLabel = version ? ` ${version.startsWith('v') ? version : 'v' + version}` : '';
+  if (query.get('dark') === '1') document.documentElement.dataset.theme = 'dark';
+
+  const actions = new Map([
+    ['install', ['安装更新', '安装时会退出应用。请先完成当前任务。']],
+    ['locate-nsis', ['查看安装包', '退出应用后，请在安装器中确认原安装范围和位置。']],
+    ['locate-package', ['查看安装包']],
+    ['open-dmg', ['打开安装包', '打开安装包后，按系统提示安装。']],
+    ['open-deb', ['打开系统安装器', '打开系统安装器后，按系统提示安装。']],
+    ['locate-zip', ['查看 ZIP', '退出小原办公后，将 ZIP 解压到独立目录，再启动新版。']],
+    ['retry-download', ['重试下载']],
+    ['retry-install', ['重试安装']],
+    ['retry-open', ['重试打开']],
+    ['exit', ['退出小原办公']],
+  ]);
+  const [primaryLabel, readyDetail = '请完成当前任务后安装更新。'] = actions.get(query.get('primary')) ?? [];
+  const problemDetails = new Map([
+    ['stop', '工作台暂未退出。请完成当前任务后重试。'],
+    ['start', '无法启动安装程序。请稍后重试。'],
+    ['permission', '系统未授予安装权限。重试时请按系统提示授权。'],
+    ['record', '暂时无法保存更新状态。请稍后重试。'],
+  ]);
+  const problemDetail = problemDetails.get(query.get('problem'));
+  const phases = new Map([
+    ['ready', [expanded ? '有可用更新' : '更新待安装', `小原办公${versionLabel} 已下载`, readyDetail]],
+    ['download-error', ['更新下载失败', query.get('needsPackage') === '1' ? '安装包需要重新下载' : '更新下载失败', '请检查网络连接后重试下载。']],
+    ['open-error', ['更新待安装', '无法打开安装包', problemDetail ?? (canLocate ? '也可在文件管理器中查看安装包。' : '稍后可从这里重试打开。')]],
+    ['opened', ['更新待安装', '已打开安装包', '先完成当前任务，退出后按系统提示安装。']],
+    ['apply-error', ['更新安装未完成', '更新安装未完成', problemDetail ?? '请完成当前任务后重新处理更新。']],
+    ['installing', ['正在准备安装', '正在准备安装更新', '请稍候。']],
+    ['pending', ['等待安装完成', '等待安装完成', '请确认上次安装已结束，完成更新后重新打开小原办公。']],
+    ['updated', ['已更新', version ? `已更新至${versionLabel}` : '小原办公已更新', '']],
+  ]);
+  const [entryLabel, title, detail] = phases.get(query.get('phase')) ?? phases.get('ready');
+
+  const notice = document.getElementById('notice');
+  const toggle = document.getElementById('update-toggle');
+  const primary = document.getElementById('primary');
+  const locate = document.getElementById('locate');
+  const snooze = document.getElementById('snooze');
+  document.getElementById('toggle-label').textContent = entryLabel;
+  toggle.setAttribute('aria-expanded', String(expanded));
+  document.getElementById('card').hidden = !expanded;
+  document.getElementById('update-title').textContent = title;
+  const description = document.getElementById('update-detail');
+  description.hidden = detail === '';
+  description.textContent = detail;
+  primary.hidden = !expanded || !primaryLabel;
+  primary.textContent = primaryLabel ?? '';
+  locate.hidden = !expanded || !canLocate;
+  snooze.hidden = !expanded || !canSnooze;
+  document.getElementById('actions').hidden = primary.hidden && locate.hidden && snooze.hidden;
+
+  // Insert the announcement after the empty live region has had a chance to render.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.getElementById('announcement').textContent = expanded ? title : entryLabel;
+  }));
+
+  function signal(hash) {
+    const page = new URL(location.href);
+    page.hash = '';
+    location.hash = hash;
+    history.replaceState(null, '', page);
+  }
+
+  toggle.addEventListener('click', () => signal('#heluo-update-toggle'));
+  if (!primary.hidden) primary.addEventListener('click', () => signal('#heluo-update-primary'));
+  if (!locate.hidden) locate.addEventListener('click', () => signal('#heluo-update-locate'));
+  if (!snooze.hidden) snooze.addEventListener('click', () => signal('#heluo-update-snooze'));
+  notice.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !expanded || !document.hasFocus() || !notice.contains(document.activeElement)) return;
+    event.preventDefault();
+    signal(canSnooze ? '#heluo-update-snooze' : '#heluo-update-toggle');
+  });
+</script>
+</body>
+</html>

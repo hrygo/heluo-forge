@@ -18,6 +18,7 @@ import {
   parseUpdateManifest,
   planBlockmapDownload,
   readUpdateConfig,
+  readWindowsInstallScope,
   UPDATE_CONFIG_FILE,
   UPDATE_CONFIG_SCHEMA,
 } from '../src/updater.mjs';
@@ -231,6 +232,7 @@ test('planBlockmapDownload and createUpdater reconstruct new installer via HTTP 
   const updater = createUpdater({
     currentVersion: '0.1.0',
     platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
     feedUrl: 'https://update.corp.example/desktop',
     channel: 'stable',
     cacheDir,
@@ -261,11 +263,15 @@ test('planBlockmapDownload and createUpdater reconstruct new installer via HTTP 
   const events = [];
   const result = await updater.applyUpdate({
     stopRuntime: async () => events.push('stopRuntime'),
-    spawnInstaller: (path, args) => events.push(['spawn', path, args]),
+    spawnInstaller: (path, args) => {
+      events.push(['spawn', path, args]);
+      return 4321;
+    },
   });
-  assert.equal(result.action, 'silent-install');
   assert.deepEqual(events[0], 'stopRuntime');
-  assert.deepEqual(events[1], ['spawn', ready.downloadedPath, ['/S']]);
+  assert.deepEqual(events[1], ['spawn', ready.downloadedPath, ['--updated', '/currentuser']]);
+  assert.deepEqual(result, { action: 'nsis-install', path: ready.downloadedPath, processId: 4321 });
+  assert.equal(updater.getAction(), 'install-nsis');
 });
 
 test('createUpdater deletes corrupted download on SHA-512 mismatch and handles darwin reveal', async (t) => {
@@ -298,13 +304,222 @@ test('createUpdater deletes corrupted download on SHA-512 mismatch and handles d
   const checked = await goodUpdater.checkForUpdates();
   assert.equal(checked.available.force, true);
   await goodUpdater.downloadUpdate();
+  let stopped = false;
   let revealed = null;
-  const applied = await goodUpdater.applyUpdate({
-    stopRuntime: async () => {},
+  const oldEntrypoint = await goodUpdater.applyUpdate({
+    stopRuntime: async () => { stopped = true; },
     showInFolder: (p) => { revealed = p; },
+  }).catch((error) => error);
+  assert.equal(stopped, false);
+  assert.equal(revealed, null);
+  assert.equal(oldEntrypoint.code, 'UPDATE_MANUAL_INSTALL_REQUIRED');
+  assert.equal(goodUpdater.getAction(), 'open-dmg');
+
+  const openUpdatePackage = (options) => goodUpdater.openUpdatePackage({
+    showInFolder: (p) => { revealed = p; },
+    ...options,
   });
-  assert.equal(applied.action, 'reveal-dmg');
+  await assert.rejects(openUpdatePackage({ openPath: async () => 'no handler' }), { code: 'UPDATE_OPEN_FAILED' });
+  assert.equal(goodUpdater.getState().status, 'ready');
+
+  let opened = null;
+  const result = await openUpdatePackage({ openPath: async (p) => { opened = p; return ''; } });
+  assert.equal(result.action, 'open-dmg');
+  assert.equal(opened, join(cacheDir, 'app-0.2.0.dmg'));
+  assert.equal(revealed, null);
+
+  const located = await openUpdatePackage({ reveal: true });
+  assert.equal(located.action, 'reveal-dmg');
   assert.equal(revealed, join(cacheDir, 'app-0.2.0.dmg'));
+});
+
+test('Linux opens the verified deb with the system association and rejects a missing package', async (t) => {
+  const payload = Buffer.from('desktop deb');
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'linux',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: tempDir(t),
+    fetchText: async () => JSON.stringify({ version: '0.2.0', path: 'app-0.2.0.deb', sha512: sha512Base64(payload) }),
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  assert.equal(updater.getAction(), null);
+  await updater.checkForUpdates();
+  const { downloadedPath } = await updater.downloadUpdate();
+  assert.equal(updater.getAction(), 'open-deb');
+  let opened;
+  assert.deepEqual(await updater.openUpdatePackage({ openPath: async (path) => { opened = path; return ''; } }), {
+    action: 'open-deb', path: downloadedPath,
+  });
+  assert.equal(opened, downloadedPath);
+
+  rmSync(downloadedPath);
+  await assert.rejects(updater.openUpdatePackage({ showInFolder: () => assert.fail('must not show a missing package'), reveal: true }), {
+    code: 'UPDATE_PACKAGE_CHANGED',
+  });
+  assert.equal(updater.getAction(), null);
+  assert.equal(updater.getState().downloadedPath, null);
+  assert.equal(updater.getState().error.code, 'UPDATE_PACKAGE_CHANGED');
+});
+
+test('NSIS revalidates the ready package before stopping the runtime and before handing off', async (t) => {
+  const payload = Buffer.from('update installer');
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => '/currentuser',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: tempDir(t),
+    fetchText: async () => `version: 0.2.0\npath: setup.exe\nsha512: ${sha512Base64(payload)}\n`,
+    fetchBuffer: async () => { throw new Error('no blockmap'); },
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  const { downloadedPath } = await updater.downloadUpdate();
+  const spawnInstaller = () => assert.fail('must not start an altered installer');
+  writeFileSync(downloadedPath, 'tampered');
+  await assert.rejects(updater.applyUpdate({
+    stopRuntime: async () => assert.fail('must not stop the runtime for an altered package'),
+    spawnInstaller,
+  }), { code: 'UPDATE_PACKAGE_CHANGED' });
+  assert.equal(updater.getAction(), null);
+  assert.equal(updater.getState().available.version, '0.2.0');
+
+  await updater.checkForUpdates();
+  await updater.downloadUpdate();
+  await assert.rejects(updater.applyUpdate({
+    stopRuntime: async () => { rmSync(downloadedPath); },
+    spawnInstaller,
+  }), { code: 'UPDATE_PACKAGE_CHANGED' });
+  assert.equal(updater.getState().downloadedPath, null);
+});
+
+test('NSIS refuses duplicate or manual handoff and omits a missing process ID', async (t) => {
+  const payload = Buffer.from('valid installer');
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => '/allusers',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: tempDir(t),
+    fetchText: async () => `version: 0.2.0\npath: setup.exe\nsha512: ${sha512Base64(payload)}\n`,
+    fetchBuffer: async () => { throw new Error('no blockmap'); },
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  const { downloadedPath } = await updater.downloadUpdate();
+  await assert.rejects(updater.openUpdatePackage({
+    openPath: () => assert.fail('the system must not open the installer without confirmation'),
+  }), { code: 'UPDATE_OPEN_FAILED' });
+  assert.equal((await updater.openUpdatePackage({ reveal: true, showInFolder: () => {} })).action, 'reveal-nsis');
+
+  const stopping = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  const handoff = updater.applyUpdate({
+    stopRuntime: async () => { stopping.resolve(); await stopped.promise; },
+    spawnInstaller: async (_path, args) => assert.deepEqual(args, ['--updated', '/allusers']),
+  });
+  await stopping.promise;
+  try {
+    await assert.rejects(updater.applyUpdate({
+      stopRuntime: async () => assert.fail('must stop the runtime once'),
+      spawnInstaller: async () => assert.fail('must start only one installer'),
+    }), { code: 'UPDATE_ACTION_IN_PROGRESS' });
+  } finally {
+    stopped.resolve();
+  }
+  assert.deepEqual(await handoff, { action: 'nsis-install', path: downloadedPath });
+});
+
+test('the NSIS registry scope must uniquely match the running installation', async () => {
+  const directory = 'C:\\Apps\\小原办公';
+  const options = {
+    guid: '3fa730a8-e95c-45dc-9724-c525f3654136',
+    execPath: `${directory}\\heluo-forge-enterprise.exe`,
+    resolvePath: async (path) => path,
+  };
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory.toLowerCase(), machine: 'C:\\Other' }) }), '/currentuser');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: 'C:\\Other', machine: directory }) }), '/allusers');
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: directory, machine: directory }) }), null);
+  assert.equal(await readWindowsInstallScope({ ...options, readLocations: async () => ({ user: null, machine: 'D:\\小原办公' }) }), null);
+  assert.equal(await readWindowsInstallScope({ ...options, guid: 'anything else', readLocations: async () => assert.fail('incorrect GUID must not query the registry') }), null);
+});
+
+test('an unconfirmed NSIS scope offers only a verified file location and never stops the workspace', async (t) => {
+  const payload = Buffer.from('valid installer');
+  let scope = '/currentuser';
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'win32',
+    resolveNsisScope: async () => scope,
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: tempDir(t),
+    fetchText: async () => `version: 0.2.0\npath: setup.exe\nsha512: ${sha512Base64(payload)}\n`,
+    fetchBuffer: async () => { throw new Error('no blockmap'); },
+    downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+  });
+  await updater.checkForUpdates();
+  const { downloadedPath } = await updater.downloadUpdate();
+  assert.equal(updater.getAction(), 'install-nsis');
+  scope = '/allusers';
+  const automatic = {
+    stopRuntime: async () => assert.fail('the workspace must stay open'),
+    spawnInstaller: async () => assert.fail('the installer must not start'),
+  };
+  await assert.rejects(updater.applyUpdate(automatic), { code: 'UPDATE_INSTALL_SCOPE_CHANGED' });
+  assert.equal(updater.getAction(), 'reveal-nsis');
+  await assert.rejects(updater.applyUpdate(automatic), { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' });
+  assert.deepEqual(await updater.openUpdatePackage({ showInFolder: (path) => assert.equal(path, downloadedPath) }), {
+    action: 'reveal-nsis', path: downloadedPath,
+  });
+});
+
+test('the updater rejects manifests for the wrong package format before offering a handoff', async (t) => {
+  const updater = createUpdater({
+    currentVersion: '0.1.0',
+    platform: 'darwin',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir: tempDir(t),
+    fetchText: async () => 'version: 0.2.0\npath: setup.exe\nsha512: abc==\n',
+  });
+  const checked = await updater.checkForUpdates();
+  assert.equal(checked.status, 'error');
+  assert.equal(checked.available, null);
+  assert.equal(checked.error.code, 'UPDATE_MANIFEST_INVALID');
+  assert.equal(updater.getAction(), null);
+});
+
+test('a fresh updater reuses only a cached package matching the current manifest and scopes reminders to the feed and channel', async (t) => {
+  const cacheDir = tempDir(t);
+  let payload = Buffer.from('first bytes');
+  let fetches = 0;
+  const options = {
+    currentVersion: '0.1.0',
+    platform: 'darwin',
+    feedUrl: 'https://update.corp.example/desktop',
+    cacheDir,
+    fetchText: async () => `version: 0.2.0\npath: app.dmg\nsha512: ${sha512Base64(payload)}\n`,
+    downloadFile: async (_url, dest) => { fetches++; writeFileSync(dest, payload); },
+  };
+  const prepare = async (updater) => {
+    await updater.checkForUpdates();
+    return updater.downloadUpdate();
+  };
+  const first = createUpdater(options);
+  assert.equal((await prepare(first)).status, 'ready');
+  const restarted = createUpdater(options);
+  assert.match(restarted.getScopeKey(), /^[a-f0-9]{64}$/u);
+  assert.equal(first.getScopeKey(), restarted.getScopeKey());
+  assert.notEqual(first.getScopeKey(), createUpdater({ ...options, channel: 'beta' }).getScopeKey());
+  assert.notEqual(first.getScopeKey(), createUpdater({ ...options, feedUrl: 'https://other.corp.example/desktop' }).getScopeKey());
+  assert.equal((await prepare(restarted)).status, 'ready');
+  assert.equal(fetches, 1);
+
+  payload = Buffer.from('new manifest bytes with the same file name');
+  const refreshed = await prepare(createUpdater(options));
+  assert.equal(refreshed.status, 'ready');
+  assert.equal(fetches, 2);
+  assert.deepEqual(readFileSync(refreshed.downloadedPath), payload);
 });
 
 test('createUpdater falls back to full download on corrupted diff and saves baseline for next incremental update', async (t) => {
@@ -599,6 +814,7 @@ test('createUpdater win-zip checks latest-win-zip.yml, skips blockmap and delega
     currentVersion: '0.1.0',
     platform: 'win32',
     installKind: 'win-zip',
+    isDedicatedDir: () => true,
     feedUrl: 'http://update.corp.example/heluo-forge',
     cacheDir,
     fetchText: async (url) => {
@@ -622,17 +838,18 @@ test('createUpdater win-zip checks latest-win-zip.yml, skips blockmap and delega
 
   const ready = await updater.downloadUpdate();
   assert.equal(ready.status, 'ready');
+  assert.equal(updater.getAction(), 'install-zip');
   assert.equal(ready.incremental, null);
   assert.equal(requestedUrls[1], 'http://update.corp.example/heluo-forge/stable/heluo-forge-enterprise-0.2.0-win-x64.zip');
 
   const result = await updater.applyUpdate({
     stopRuntime: async () => { stopped = true; },
     spawnInstaller: async () => { throw new Error('NSIS installer should not run for win-zip'); },
-    showInFolder: () => {},
-    applyZipUpdate: async (path) => { appliedZip = path; },
+    applyZipUpdate: async (path) => { appliedZip = path; return 4321; },
   });
   assert.equal(stopped, true);
   assert.equal(result.action, 'zip-replace');
+  assert.equal(result.processId, 4321);
   assert.equal(appliedZip, ready.downloadedPath);
 });
 
@@ -644,17 +861,23 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   const swapTemp = join(dir, 'ps-temp');
   mkdirSync(join(appDir, 'resources'), { recursive: true });
   mkdirSync(join(appDir, 'locales'), { recursive: true });
+  mkdirSync(join(appDir, 'resources', 'brand'), { recursive: true });
+  mkdirSync(join(appDir, 'resources', 'primary-runtime'), { recursive: true });
   writeFileSync(execPath, 'old-exe');
   writeFileSync(join(appDir, 'resources', 'app.asar'), 'asar');
+  writeFileSync(join(appDir, 'resources', 'brand', 'status.html'), 'status page');
+  writeFileSync(join(appDir, 'resources', 'primary-runtime', 'runtime.json'), '{}');
   writeFileSync(join(appDir, 'locales', 'zh-CN.pak'), 'pak');
   writeFileSync(join(appDir, 'ffmpeg.dll'), '');
+  writeFileSync(join(appDir, 'dxcompiler.dll'), '');
+  writeFileSync(join(appDir, 'dxil.dll'), '');
   writeFileSync(join(appDir, 'resources.pak'), '');
   writeFileSync(zipPath, 'fake-zip');
 
   assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
 
   let spawned = null;
-  await applyWindowsZipUpdate({
+  const processId = await applyWindowsZipUpdate({
     zipPath,
     execPath,
     pid: 4242,
@@ -667,19 +890,27 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
     },
     spawnSwap: async (scriptPath, args, opts) => {
       spawned = { scriptPath, args, opts };
+      return 4243;
     },
   });
+  assert.equal(processId, 4243);
 
   assert.ok(spawned !== null);
   assert.equal(existsSync(spawned.scriptPath), true);
   assert.equal(spawned.opts?.cwd, swapTemp);
   const ps1 = readFileSync(spawned.scriptPath, 'utf8');
+  const expectedLayout = JSON.parse(readFileSync(`${spawned.scriptPath}.json`, 'utf8'));
+  assert.ok(expectedLayout.includes('f:resources/primary-runtime/runtime.json'));
+  assert.ok(expectedLayout.includes('d:resources/brand'));
+  assert.ok(ps1.indexOf('Assert-AppLayout $AppDir') < ps1.indexOf('Rename-Item -LiteralPath $AppDir'));
+  assert.match(ps1, /Assert-AppLayout \$BackupPath\r\n\s*\[System\.IO\.Directory\]::Move/u);
+  assert.doesNotMatch(ps1, /Remove-Item -LiteralPath \$BackupPath/u, 'unclassified files in the previous app directory must remain recoverable');
   assert.match(ps1, /Rename-Item -LiteralPath \$AppDir/u);
   assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
   assert.match(ps1, /\$NewProc\.HasExited/u);
-  assert.match(ps1, /\$Restored = \$true/u);
-  assert.match(ps1, /if \(\$Restored -and \(Test-Path/u);
-  assert.match(ps1, /\$LaunchErr = \$_/u);
+  assert.match(ps1, /\$OldInPlace = \$true/u);
+  assert.match(ps1, /if \(\$OldExited -and \$OldInPlace -and \(Test-Path/u);
+  assert.match(ps1, /\$SwapError = \$_/u);
   const expectedStaging = spawned.args[spawned.args.indexOf('-StagingRoot') + 1];
   assert.match(expectedStaging, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\._hf_u_4242_`, 'u'));
   assert.deepEqual(spawned.args, [
@@ -729,11 +960,18 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   });
   await mixedUpdater.checkForUpdates();
   await mixedUpdater.downloadUpdate();
-  const fallback = await mixedUpdater.applyUpdate({
-    stopRuntime: async () => {},
-    spawnInstaller: async () => {},
+  let stoppedMixed = false;
+  await assert.rejects(mixedUpdater.applyUpdate({
+    stopRuntime: async () => { stoppedMixed = true; },
     showInFolder: (p) => { revealed = p; },
-    applyZipUpdate: async () => { throw new Error('must not auto-replace mixed dir'); },
+    applyZipUpdate: async () => assert.fail('must not auto-replace mixed dir'),
+  }), { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' });
+  assert.equal(stoppedMixed, false);
+  assert.equal(revealed, null);
+  assert.equal(mixedUpdater.getAction(), 'reveal-zip');
+  const fallback = await mixedUpdater.openUpdatePackage({
+    openPath: async () => assert.fail('must not open shared ZIP'),
+    showInFolder: (p) => { revealed = p; },
   });
   assert.equal(fallback.action, 'reveal-zip');
   assert.equal(revealed, fallback.path);
@@ -746,6 +984,24 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), false);
   rmSync(nestedNote);
   assert.equal(isDedicatedAppDir(appDir, 'heluo-forge-enterprise.exe'), true);
+
+  // Extraction spans a window where a user could add files to an application directory.
+  const lateNote = join(appDir, 'resources', 'primary-runtime', 'personal.txt');
+  await assert.rejects(applyWindowsZipUpdate({
+    zipPath,
+    execPath,
+    pid: 4545,
+    tempDir: swapTemp,
+    extractZip: async (_zip, dest) => {
+      mkdirSync(join(dest, 'resources'));
+      writeFileSync(join(dest, 'heluo-forge-enterprise.exe'), 'new-exe');
+      writeFileSync(join(dest, 'resources', 'app.asar'), 'new-asar');
+      writeFileSync(lateNote, 'keep-late');
+    },
+    spawnSwap: async () => assert.fail('must not swap a directory changed during extraction'),
+  }), { code: 'UPDATE_APPLY_FAILED' });
+  assert.equal(readFileSync(lateNote, 'utf8'), 'keep-late');
+  rmSync(lateNote);
 
   // Missing executable in extracted archive fails closed and removes staging directory.
   await assert.rejects(

@@ -351,7 +351,9 @@ function renderFailedStatus(params, clipboard) {
 
 test('失败页首屏指引匹配可用操作', () => {
   const cases = [
-    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update' }, button: '安装更新并重启', summary: '请安装更新后继续使用。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'install', updatePhase: 'ready' }, button: '安装更新', summary: '请完成更新后继续使用。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'open-deb', updatePhase: 'ready' }, button: '打开系统安装器', summary: '请完成更新后继续使用。' },
+    { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'exit', updatePhase: 'opened' }, button: '退出小原办公', summary: '已打开安装包。退出小原办公后，按系统提示安装，再打开新版。' },
     { params: { code: 'PROFILE_INCOMPATIBLE' }, button: null, summary: '如需协助，请复制诊断信息给管理员。' },
     { params: { code: 'UPDATE_REQUIRED' }, button: null, summary: '正在检查或下载强制更新，请稍候。' },
     { params: { code: 'UPDATE_REQUIRED', action: 'retry-update' }, button: '重试下载更新', summary: '请检查网络连接后重试下载更新。' },
