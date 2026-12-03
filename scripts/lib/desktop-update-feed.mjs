@@ -96,6 +96,7 @@ export function siteArchiveName(tag) {
 /** The manifest file the updater asks its platform for. */
 export function manifestNameFor(platform) {
   if (platform === 'win32') return 'latest.yml';
+  if (platform === 'win32-zip') return 'latest-win-zip.yml';
   if (platform === 'darwin') return 'latest-mac.yml';
   if (platform === 'linux') return 'latest-linux.json';
   throw new Error(`unknown platform ${JSON.stringify(platform)}`);
@@ -175,7 +176,7 @@ export function planSite({ version, channel = null }) {
     archiveDir,
     feedDir: channel,
     installersDir: channel,
-    feed: [...INSTALLER_ROLES],
+    feed: [...INSTALLER_ROLES, 'win-zip'],
     archive: [...ARCHIVE_ROLES],
     manifests: ['win32', 'darwin', 'linux'].map((platform) => `${channel}/${manifestNameFor(platform)}`),
   };

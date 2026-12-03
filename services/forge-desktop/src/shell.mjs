@@ -620,6 +620,7 @@ export function startShell(electron, options) {
         stopRuntime: () => (context.runtime !== null ? context.runtime.stop() : Promise.resolve()),
         spawnInstaller: options.spawnInstaller ?? (() => {}),
         showInFolder: options.showInFolder ?? ((targetPath) => electron.shell?.showItemInFolder?.(targetPath)),
+        applyZipUpdate: options.applyZipUpdate,
       });
       app.quit();
     } catch (error) {

@@ -538,6 +538,9 @@ export async function buildSitePackage(input) {
       const of = (role) => assets.get(role);
       const texts = {
         win32: renderYamlManifest({ version, fileName: of('exe').name, sha512: of('exe').sha512, size: of('exe').bytes, releaseDate }),
+        ...(assets.has('win-zip')
+          ? { 'win32-zip': renderYamlManifest({ version, fileName: of('win-zip').name, sha512: of('win-zip').sha512, size: of('win-zip').bytes, releaseDate }) }
+          : {}),
         darwin: renderYamlManifest({ version, fileName: of('dmg').name, sha512: of('dmg').sha512, size: of('dmg').bytes, releaseDate }),
         linux: renderLinuxManifest({
           version,
