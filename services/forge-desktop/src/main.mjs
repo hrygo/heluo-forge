@@ -30,7 +30,7 @@ import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
 import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
-import { childEnvironment, readLoginEnvironment } from './shell-env.mjs';
+import { childEnvironment, coremailPreparationEnvironment, readLoginEnvironment } from './shell-env.mjs';
 import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
 
 /**
@@ -89,7 +89,7 @@ function profileDirectory(env) {
 async function prepareCoremail(directory, env, signal) {
   const installer = await import(pathToFileURL(join(directory, INSTALLER_PATH)).href);
   return installer.preparePackagedCoremail?.({ directory, dshHome: dirname(dirname(profileDirectory(env))), profile: PROFILE,
-    env, node: RUNTIME_NODE, signal });
+    env: coremailPreparationEnvironment(env), node: RUNTIME_NODE, signal });
 }
 
 /**
