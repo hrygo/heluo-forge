@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.64 |
+| 版本 | V0.3.65 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-03 |
 | 门禁 | S0 接缝与发布隔离、S1 私版闭包、S2 合成与真组件集成、S3 目标设备与企业试点 |
 
-> 编制依据包括详细设计所列 2026-12-01 上游制品取证及 Forge `af852cdd` 的发布、打包、首启与 profile 入口。运行时、信任链及企业邮箱待验。
+> 编制依据为详细设计与集成验证记录。原生签名闭包、企业信任配置和实际邮箱按 S1–S3 取证。
 >
 > 关联文档：[Coremail 完整套件随包交付与自动激活设计](../design/coremail-bundled-activation.md)、[桌面成套打包计划](2026-11-19-desktop-bundle-packaging.md)、[Forge 工作项](https://github.com/hrygo/heluo-forge/issues/565)。
 
@@ -140,7 +140,7 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 - [x] 私版组合层注入实际 Host 模块，回读公私两版产物。在本机官方 DSH 上启动 `web` 和 `heluo-desktop`，暂未准备 Coremail 时两者均可用。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [x] 在私版加入按当前会话授权的浏览器入口。Host 启动后独立后台探测，Agent 会话切换撤回旧入口。用锁定 DSH 和 Chromium 验证 Web 与 Desktop 均加载私版模块，当前会话无有效挂载时保持关闭。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
 - [x] 接入 v2 首次连接入口。按签名材料分别核验候选和活动安装身份。只有已验证可达的当前会话可发起连接，授权完成后由活动安装重新探测和启动。
-- [x] macOS arm64 本机试装以合成账号在实际 Forge Web 验收探测与启用。可达时已连接账号自动启动完整服务并挂载 `dsh-mail`，不可达时保留安装且服务离线，工作台在两种情况下均可用。 [私版 Host 装配验证](../design/verification/coremail-bundled-activation.md#私版-host-装配)
+- [x] macOS arm64 使用新版 `development` 原件和本机试装签名，经员工 ZIP 冷装后在实际 Forge Web 验收探测、首次连接和启用。可达且已授权时启动完整服务并挂载 `dsh-mail`，不可达时保留安装，工作台在两种情况下均可用。 [新版开发渠道实物试装](../design/verification/coremail-bundled-activation.md#新版开发渠道实物试装)
 - [ ] 使用原生签名材料和真实受管接口验收可达后整套启用、不可达时保持安装，以及首次连接、会话切换和撤回。
 - [ ] 演练升级前准备、移除旧授予、备份、迁移、提交指针、重新校验。旧描述符与新数据代次不合或新描述符提交失败时保持组件关闭。覆盖 Windows 卸装重装保留数据、企业插件安装中断后的旧制品恢复、迁移后新写入只能继续修复的情形。
 - [ ] 执行 `node --test packages/forge-enterprise/test/coremail-component.test.mjs tests/desktop-shell-contract.test.mjs` 和 `pnpm check`。锁定 DSH 的两个受管 profiles 分别联验实质入口。独立提交。
@@ -148,6 +148,8 @@ Windows ARM64 员工 Web 作为既有候选单独取证。浏览器、Node 或�
 ### F5 私版试点与状态回写
 
 首个受控批次优先复用 macOS arm64 的实物试装路径。同批员工 ZIP 和 DMG 在干净的隔离 profile 中分别验证首装、首次连接、已授权后的可达自动启用和不可达保持未启用。Windows x64 和其余目标按各自的原生包与设备取证。
+
+新版 `development` 实物已验证 macOS arm64 员工 Web 的冷装、首次连接和自动启停，同一员工载荷的 DMG 已验证工作台先启动、后台邮件准备完成。正式签名制品的跨设备验收继续按 S1–S3 执行。 [桌面试装记录](../design/verification/coremail-bundled-activation.md#desktop-离线准备接缝)
 
 - [ ] 员工 Web 和 Desktop 按目标分别验收。禁止公网时做冷机准备，分别取企业邮箱不可达、真实可达、切换、授权和故障恢复的证据。只有达到发信授权门禁的独立夹具才执行投递验证。
 - [ ] 收据包含门禁编号、目标、构建、锁定产品和宿主版本、命令、预期及实际结果、限制。公开验证记录和 Forge Issue 仅引用脱敏编号。受控制品域保存实际资产摘要、浏览器和测试详情。
