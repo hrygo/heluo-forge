@@ -229,6 +229,26 @@ test('an approval retry rechecks the target branch before writing', async () => 
   assert.deepEqual(state.writes, []);
 });
 
+test('a post-publication retry rechecks an intervening maintainer change request', async () => {
+  const { state, run } = fakeGitHub();
+  let readFailed = false;
+  state.afterPost = () => {
+    state.beforeGet = (path) => {
+      if (path !== basePath || readFailed) return;
+      readFailed = true;
+      state.reviews.push({
+        id: 400, state: 'CHANGES_REQUESTED', user: owner, commit_id: head, body: 'Please address the review.',
+      });
+      throw Object.assign(new Error('Temporary target branch read failure'), { status: 503 });
+    };
+  };
+
+  assert.equal(await run(), 'dismissed-changes-requested');
+  assert.equal(readFailed, true);
+  assert.deepEqual(state.reviews.map(({ state }) => state), ['DISMISSED', 'CHANGES_REQUESTED']);
+  assert.deepEqual(state.writes.map(({ data }) => data.event), ['APPROVE', 'DISMISS']);
+});
+
 test('approval read failures respect the retry limit and server-directed waits', async (t) => {
   for (const [name, retryDeferred, expectedReads] of [
     ['persistent GitHub unavailability', false, 2],

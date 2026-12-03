@@ -366,8 +366,14 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
 
   const pull = `/pulls/${prNumber}`;
   const readApprovalPull = () => readWithRetry(() => readPull(github, pull, prNumber), [1000]);
-  const revisionIsCurrent = (candidate, options) => readWithRetry(
-    () => isCurrent(github, repository, pull, prNumber, candidate, options), [1000]);
+  const revisionIsCurrent = (candidate, options, refreshBeforeRetry) => {
+    let attempted = false;
+    return readWithRetry(async () => {
+      if (attempted && refreshBeforeRetry) await refreshBeforeRetry();
+      attempted = true;
+      return isCurrent(github, repository, pull, prNumber, candidate, options);
+    }, [1000]);
+  };
   const reviewedRevisionIsCurrent = () => revisionIsCurrent(revision, { allowDraft: true });
   const threadReason = () => {
     if (mode !== 'incremental' && !threadWithdrawal) return;
@@ -489,9 +495,12 @@ export async function publishApproval({ github, approver, revision, appSlug, hum
   let blocked;
   let threadsAfter;
   try {
-    threadsAfter = await threadReason();
-    blocked = Boolean(await changeRequestReason());
-    current = await reviewedRevisionIsCurrent();
+    const refreshBlockers = async () => {
+      threadsAfter = await threadReason();
+      blocked = Boolean(await changeRequestReason());
+    };
+    await refreshBlockers();
+    current = await revisionIsCurrent(revision, { allowDraft: true }, refreshBlockers);
   } catch (cause) {
     let dismissed;
     try {
