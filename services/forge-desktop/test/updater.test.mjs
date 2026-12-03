@@ -678,14 +678,21 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   assert.match(ps1, /Start-Process -FilePath \(Join-Path \$AppDir \$ExeName\) -WorkingDirectory \$ParentDir -PassThru/u);
   assert.match(ps1, /\$NewProc\.HasExited/u);
   assert.match(ps1, /\$LaunchErr = \$_/u);
+  const expectedStaging = spawned.args[spawned.args.indexOf('-StagingRoot') + 1];
+  assert.match(expectedStaging, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\._hf_u_4242_`, 'u'));
   assert.deepEqual(spawned.args, [
     '-OldPid', '4242',
     '-AppDir', appDir,
-    '-NewDir', join(dir, '._hf_u_4242', 'heluo-forge-enterprise'),
-    '-StagingRoot', join(dir, '._hf_u_4242'),
+    '-NewDir', join(expectedStaging, 'heluo-forge-enterprise'),
+    '-StagingRoot', expectedStaging,
     '-ExeName', 'heluo-forge-enterprise.exe',
     '-ZipPath', zipPath,
   ]);
+
+  // Pre-existing same-prefix directory in parent is never deleted or overwritten.
+  const preExisting = join(dir, '._hf_u_4343');
+  mkdirSync(preExisting, { recursive: true });
+  writeFileSync(join(preExisting, 'keep.txt'), 'safe');
 
   // Mixed directory with user files is refused by applyWindowsZipUpdate and preserved untouched.
   const userNote = join(appDir, 'my-notes.txt');
@@ -752,5 +759,5 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
     }),
     (error) => error?.code === 'UPDATE_APPLY_FAILED',
   );
-  assert.equal(existsSync(join(dir, '._hf_u_4343')), false);
+  assert.equal(readFileSync(join(preExisting, 'keep.txt'), 'utf8'), 'safe');
 });

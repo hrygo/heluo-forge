@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, verify as cryptoVerify } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync } from 'node:fs';
-import { copyFile, mkdir, open, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -944,7 +944,17 @@ const WIN_ZIP_SWAP_PS1 = [
   '  } catch {',
   '    if ($attempt -eq 14) {',
   '      if ($MovedOld -and (Test-Path -LiteralPath $BackupPath) -and -not (Test-Path -LiteralPath $AppDir)) {',
-  '        Rename-Item -LiteralPath $BackupPath -NewName $AppName -ErrorAction SilentlyContinue',
+  '        for ($r = 0; $r -lt 15; $r++) {',
+  '          try {',
+  '            Rename-Item -LiteralPath $BackupPath -NewName $AppName',
+  '            break',
+  '          } catch {',
+  '            Start-Sleep -Milliseconds 500',
+  '          }',
+  '        }',
+  '        if (Test-Path -LiteralPath (Join-Path $AppDir $ExeName)) {',
+  '          Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -ErrorAction SilentlyContinue',
+  '        }',
   '      }',
   '      throw',
   '    }',
@@ -960,14 +970,21 @@ const WIN_ZIP_SWAP_PS1 = [
   '  }',
   '} catch {',
   '  $LaunchErr = $_',
-  '  if (Test-Path -LiteralPath $AppDir) {',
-  '    Rename-Item -LiteralPath $AppDir -NewName $BadName -ErrorAction SilentlyContinue',
-  '  }',
-  '  if ((Test-Path -LiteralPath $BackupPath) -and -not (Test-Path -LiteralPath $AppDir)) {',
-  '    Rename-Item -LiteralPath $BackupPath -NewName $AppName -ErrorAction SilentlyContinue',
-  '    if (Test-Path -LiteralPath (Join-Path $AppDir $ExeName)) {',
-  '      Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -ErrorAction SilentlyContinue',
+  '  for ($r = 0; $r -lt 15; $r++) {',
+  '    try {',
+  '      if (Test-Path -LiteralPath $AppDir) {',
+  '        Rename-Item -LiteralPath $AppDir -NewName $BadName',
+  '      }',
+  '      if ((Test-Path -LiteralPath $BackupPath) -and -not (Test-Path -LiteralPath $AppDir)) {',
+  '        Rename-Item -LiteralPath $BackupPath -NewName $AppName',
+  '      }',
+  '      break',
+  '    } catch {',
+  '      Start-Sleep -Milliseconds 500',
   '    }',
+  '  }',
+  '  if (Test-Path -LiteralPath (Join-Path $AppDir $ExeName)) {',
+  '    Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $ParentDir -ErrorAction SilentlyContinue',
   '  }',
   '  Remove-Item -LiteralPath $BadPath -Recurse -Force -ErrorAction SilentlyContinue',
   '  throw $LaunchErr',
@@ -997,9 +1014,7 @@ export async function applyWindowsZipUpdate({
   if (!isDedicatedAppDir(appDir, exeName)) {
     throw updaterError('UPDATE_APPLY_FAILED', 'application directory contains non-application files; please update manually');
   }
-  const stagingRoot = join(dirname(appDir), `._hf_u_${pid}`);
-  await rm(stagingRoot, { recursive: true, force: true });
-  await mkdir(stagingRoot, { recursive: true });
+  const stagingRoot = await mkdtemp(join(dirname(appDir), `._hf_u_${pid}_`));
   let newDir;
   try {
     await extractZip(zipPath, stagingRoot);
