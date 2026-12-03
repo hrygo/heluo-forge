@@ -4,7 +4,6 @@ import { isLegacyIamAuthorization, isLoopbackLiteral, parseWebTarget, permission
 
 const TITLE = '企业账号登录';
 const TOOLBAR_HEIGHT = 52;
-const LOGIN_TIMEOUT_MS = 300_000;
 const HOST_TIMEOUT_MS = 30_000;
 const CANCEL_TIMEOUT_MS = 5_000;
 const API_PREFIX = '/api/forge-iam';
@@ -14,6 +13,21 @@ const REASONS = {
   failed: '企业账号登录未完成。请重试，如仍失败请联系管理员。',
   cancelUnconfirmed: '暂时无法确认上次登录已取消。请重试，如仍失败请重新打开小原办公。',
 };
+const CLOCK_NOTICE = '身份令牌的时间校验未通过。请先校准系统时间与时区，再重新登录。';
+const HOST_LOGIN_NOTICES = new Map([
+  ['IAM_CALLBACK_UNAVAILABLE', '登录回调暂不可用，请重试。'],
+  ['IAM_CALLBACK_PORT_UNAVAILABLE', '登录回调端口被占用，暂时无法登录，请联系管理员。'],
+  ['IAM_CALLBACK_BIND_FAILED', '登录回调地址无法启用，请联系管理员检查登录配置。'],
+  ['IAM_CONFIG_INVALID', '企业登录设置有误，请联系管理员。'],
+  ['IAM_UNCONFIGURED', '企业登录尚未配置，请联系管理员。'],
+  ['IAM_CLIENT_AUTH_UNVERIFIED', '无法验证本机的企业登录凭据，请联系管理员核对本机预置的客户端密钥。'],
+  ['IAM_CLIENT_AUTH_CHANGED', '客户端认证已变化，请重新登录。'],
+  ['IAM_UNREACHABLE', '暂时无法连接登录服务，请稍后重试。'],
+  ['IAM_ID_TOKEN_EXPIRED', CLOCK_NOTICE],
+  ['IAM_ID_TOKEN_ISSUED_AT', CLOCK_NOTICE],
+  ['IAM_ID_TOKEN_NOT_BEFORE', CLOCK_NOTICE],
+]);
+const SETTLED_HOST_STATES = new Set(['unconfigured', 'signed-out', 'ready', 'expired', 'unreachable', 'error']);
 const WEB_PREFERENCES = Object.freeze({
   contextIsolation: true,
   sandbox: true,
@@ -85,10 +99,14 @@ async function post(session, origin, action, timeout) {
 async function cancelHost({ session, origin }) {
   try {
     const response = await post(session, origin, 'cancel', CANCEL_TIMEOUT_MS);
-    await response.body?.cancel();
-    return response.ok;
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const view = (await response.json())?.view;
+    return SETTLED_HOST_STATES.has(view?.state) ? view : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -116,12 +134,14 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
     let timer;
     let target;
     let reason;
+    let notice;
     let requested = false;
     const workspaceSession = workspace.session;
 
-    function finish(outcome) {
+    function finish(outcome, message = REASONS[outcome]) {
       if (reason !== undefined) return;
       reason = outcome;
+      notice = message;
       clearTimeout(timer);
       finished.resolve();
       if (contents && !contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
@@ -201,11 +221,16 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
         if (isMainFrame && code !== -3) finish('failed'); // ERR_ABORTED can be a superseded load.
       });
       contents.on('did-navigate', (_event, url, status) => {
+        // IAM can use HTTP errors to render retryable login and MFA forms.
         const loaded = parseWebTarget(url);
-        if (target && loaded && callbackMatches(loaded, target)) {
-          // The Host commits its OIDC callback before returning HTTP 200.
-          finish(status === 200 ? 'success' : 'failed');
+        if (!target || !loaded || !callbackMatches(loaded, target)) return;
+        if (status === 200) {
+          finish('success');
         } else if (status >= 400) {
+          // The Host page can contain instructions for recovering, such as
+          // correcting the device clock. Keep it visible until dismissal.
+          clearTimeout(timer);
+        } else {
           finish('failed');
         }
       });
@@ -221,12 +246,10 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
     async function run() {
       try {
         createModal();
-        timer = setTimeout(() => finish('timeout'), LOGIN_TIMEOUT_MS);
-        timer.unref?.();
         if (unconfirmedCancellation) {
           // Host reuses a still-pending authorization. Confirm cancellation
           // before a new view can request fresh authorization.
-          if (!await cancelHost(unconfirmedCancellation)) {
+          if (await cancelHost(unconfirmedCancellation) === null) {
             finish('cancelUnconfirmed');
             return;
           }
@@ -235,22 +258,28 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
         }
         requested = true;
         const response = await post(workspaceSession, origin, 'sign-in', HOST_TIMEOUT_MS);
-        if (!response.ok) {
-          await response.body?.cancel();
-          finish('failed');
-          return;
-        }
         const result = await response.json();
         if (reason !== undefined) return;
+        if (!response.ok) {
+          finish('failed', HOST_LOGIN_NOTICES.get(result?.error?.code));
+          return;
+        }
         if (result?.view?.loginPresentation === 'desktop' && result.view.state === 'ready' && result.authorizationUrl === null) {
           finish('success');
           return;
         }
         target = loginTarget(result, { origin, allowMockIam });
-        if (!target) {
+        if (!target || !Number.isFinite(result.attemptExpiresAt)) {
           finish('failed');
           return;
         }
+        const remainingMs = result.attemptExpiresAt - Date.now();
+        if (remainingMs <= 0) {
+          finish('timeout');
+          return;
+        }
+        timer = setTimeout(() => finish('timeout'), remainingMs);
+        timer.unref?.();
         void contents.loadURL(target.authorization.href).catch((error) => {
           if (error?.code !== 'ERR_ABORTED') finish('failed');
         });
@@ -262,7 +291,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
           // A close while sign-in is in flight waits for that request before the
           // Host cancel. A new click cannot race this cancel against its attempt.
           const context = { session: workspaceSession, origin };
-          unconfirmedCancellation = await cancelHost(context) ? null : context;
+          const view = await cancelHost(context);
+          unconfirmedCancellation = view === null ? context : null;
+          if (reason === 'timeout' && view?.state === 'ready') notice = undefined;
+          if (reason === 'timeout' && view?.state === 'error' && view.error !== 'IAM_ATTEMPT_EXPIRED') {
+            notice = HOST_LOGIN_NOTICES.get(view.error) ?? REASONS.failed;
+          }
         }
         if (authSession) {
           await authSession.closeAllConnections().catch(() => {});
@@ -271,7 +305,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
           authSession.removeListener('will-download', denyDownload);
         }
         active = null;
-        const message = unconfirmedCancellation ? REASONS.cancelUnconfirmed : REASONS[reason];
+        const message = unconfirmedCancellation ? REASONS.cancelUnconfirmed : notice;
         if (message && !owner.isDestroyed()) {
           void electron.dialog.showMessageBox(owner, {
             type: 'warning', title: TITLE, message, buttons: ['确定'],

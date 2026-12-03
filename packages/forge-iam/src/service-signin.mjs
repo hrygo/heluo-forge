@@ -37,6 +37,15 @@ export function createSignIn(env) {
     closeCallback?.(current.listenerOwner, responseDone);
   }
 
+  function authorizationResult(current) {
+    const view = ctx.view();
+    return {
+      view,
+      authorizationUrl: current.authorizationUrl,
+      ...(view.loginPresentation === 'desktop' ? { attemptExpiresAt: current.expiresAt } : {}),
+    };
+  }
+
   async function startSignIn() {
     ctx.assertExclusive();
     if (ctx.disposed) throw new IamError('IAM_DISPOSED', 'IAM service is disposed');
@@ -111,7 +120,7 @@ export function createSignIn(env) {
         await cancelSignIn();
         throw new IamError('IAM_CALLBACK_UNAVAILABLE', safeMessage('IAM_CALLBACK_UNAVAILABLE'));
       }
-      return { view: ctx.view(), authorizationUrl: current.authorizationUrl };
+      return authorizationResult(current);
     }
     if (getSignInPromise()) return getSignInPromise();
     bumpAuthEpoch();
@@ -229,7 +238,7 @@ export function createSignIn(env) {
     }, config.attemptTimeoutSeconds * 1000);
     attempt.timer.unref?.();
     ctx.publish('SIGN_IN');
-    return { view: ctx.view(), authorizationUrl };
+    return authorizationResult(scheduledAttempt);
   }
 
   async function handleCallback(rawUrl, responseDone) {

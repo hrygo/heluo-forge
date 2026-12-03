@@ -544,7 +544,9 @@ function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, canc
     fetch(url, init) {
       requests.push({ url: String(url), init });
       if (String(url).endsWith('/sign-in')) {
-        return begin ?? Promise.resolve(Response.json({ view: { loginPresentation: presentation }, authorizationUrl }));
+        return begin ?? Promise.resolve(Response.json({
+          view: { loginPresentation: presentation }, authorizationUrl, attemptExpiresAt: Date.now() + 300_000,
+        }));
       }
       return cancel ?? Promise.resolve(Response.json({ view: { state: 'signed-out' } }));
     },
@@ -582,6 +584,14 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
     'x-forge-iam-request': '1',
     'x-forge-iam-desktop': '1',
   });
+  for (const path of ['/login', '/mfa']) {
+    const url = `https://iam.corp.example${path}`;
+    assert.equal(iamNavigation(login, 'will-frame-navigate', url), false);
+    login.emit('did-navigate', {}, url, 401);
+    await tick();
+    assert.equal(modal.destroyed, false, `IAM can render a retry form for ${path}`);
+    assert.equal(iam.requests.length, 1, 'IAM form errors must preserve the original Host attempt');
+  }
   assert.equal(iamNavigation(login, 'will-frame-navigate', 'https://iam.corp.example/mfa'), false);
   login.emit('did-navigate', {}, 'https://iam.corp.example/mfa', 200);
   assert.equal(modal.destroyed, false);
@@ -602,6 +612,97 @@ test('desktop IAM sign-in passes only the workspace session to Host and accepts 
   assert.equal(partition.connectionsClosed, true);
   assert.equal(iam.requests.length, 1, 'a successful login must not cancel the Host attempt');
   assert.deepEqual(fx.externals, []);
+});
+
+test('desktop IAM keeps the Host deadline after authorization preparation', async (t) => {
+  for (const duration of [10_000, 420_000]) {
+    await t.test(`${duration} ms after authorization is ready`, async (t) => {
+      const begin = Promise.withResolvers();
+      const iam = iamFetchFixture({ begin: begin.promise });
+      const fx = world(t, { electron: { iamFetch: iam.fetch } });
+      await fx.shell.outcome;
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      t.mock.timers.tick(20_000);
+      begin.resolve(Response.json({
+        view: { loginPresentation: 'desktop' },
+        authorizationUrl: iamAuthorizationUrl(),
+        attemptExpiresAt: Date.now() + duration,
+      }));
+      await tick();
+      const modal = fx.windows[1];
+      t.mock.timers.tick(duration - 1);
+      assert.equal(modal.destroyed, false);
+      t.mock.timers.tick(1);
+      await tick();
+      assert.equal(modal.destroyed, true);
+      assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), [
+        '/api/forge-iam/sign-in', '/api/forge-iam/cancel',
+      ]);
+      assert.match(fx.messages.at(-1).message, /登录已超时/u);
+    });
+  }
+});
+
+test('desktop IAM trusts the Host result when a completed callback arrives after the deadline', async (t) => {
+  for (const [view, guidance] of [
+    [{ state: 'ready' }, null],
+    [{ state: 'error', error: 'IAM_ID_TOKEN_NOT_BEFORE' }, /校准系统时间/u],
+  ]) {
+    await t.test(view.state, async (t) => {
+      const cancel = Promise.withResolvers();
+      const iam = iamFetchFixture({ cancel: cancel.promise });
+      const fx = world(t, { electron: { iamFetch: iam.fetch } });
+      await fx.shell.outcome;
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      await tick();
+      const modal = fx.windows[1];
+      assert.equal(iamNavigation(modal.page.webContents, 'will-redirect', iamCallbackWithCode), false);
+      t.mock.timers.tick(300_000);
+      await tick();
+      assert.equal(modal.destroyed, true);
+      assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
+      cancel.resolve(Response.json({ view }));
+      await tick();
+      if (guidance) assert.match(fx.messages.at(-1).message, guidance);
+      else assert.deepEqual(fx.messages, [], 'the Host already completed this sign-in');
+    });
+  }
+});
+
+test('desktop IAM leaves the Host callback failure page visible until dismissal', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  const modal = fx.windows[1];
+  assert.equal(iamNavigation(modal.page.webContents, 'will-redirect', iamCallbackWithCode), false);
+  modal.page.webContents.emit('did-navigate', {}, iamCallbackWithCode, 401);
+  t.mock.timers.tick(300_000);
+  await tick();
+  assert.equal(modal.destroyed, false, 'the Host page contains the recovery instructions');
+  assert.deepEqual(fx.messages, []);
+  assert.equal(iam.requests.length, 1);
+  modal.close();
+  await tick();
+  assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
+});
+
+test('desktop IAM explains a Host sign-in failure without echoing its response message', async (t) => {
+  const iam = iamFetchFixture({ begin: Promise.resolve(Response.json({
+    error: { code: 'IAM_CALLBACK_PORT_UNAVAILABLE', message: 'synthetic local detail' },
+  }, { status: 503 })) });
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.equal(fx.windows[1].destroyed, true);
+  assert.deepEqual(fx.windows[1].page.webContents.loads, []);
+  assert.match(fx.messages.at(-1).message, /登录回调端口被占用/u);
+  assert.doesNotMatch(fx.messages.at(-1).message, /synthetic local detail/u);
 });
 
 test('desktop IAM refuses reserved URLs from subframes, other initiators, queries, redirects and popups', async (t) => {
@@ -663,7 +764,9 @@ test('desktop IAM cancel stays single-flight until the Host answers, then the ne
   modal.webContents.emit('did-navigate-in-page', {}, `${toolbar}#cancel`, true);
   assert.equal(modal.destroyed, true, 'the app-level close is immediate');
   iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
-  begin.resolve(Response.json({ view: { loginPresentation: 'desktop' }, authorizationUrl: iamAuthorizationUrl() }));
+  begin.resolve(Response.json({
+    view: { loginPresentation: 'desktop' }, authorizationUrl: iamAuthorizationUrl(), attemptExpiresAt: Date.now() + 300_000,
+  }));
   await tick();
   assert.deepEqual(iam.requests.map(({ url }) => url), [`${ORIGIN}/api/forge-iam/sign-in`, `${ORIGIN}/api/forge-iam/cancel`]);
   assert.deepEqual(modal.page.webContents.loads, []);
@@ -1881,6 +1984,7 @@ test('success waits for the matching version and a loaded workspace and appears 
 });
 
 test('a spawn failure after a confirmed stop restores the workspace with retry available', async (t) => {
+  const iam = iamFetchFixture();
   const updater = readyUpdate('install-nsis', {
     apply: async ({ stopRuntime, spawnInstaller }) => {
       await stopRuntime();
@@ -1888,6 +1992,7 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
     },
   });
   const fx = world(t, {
+    electron: { platform: 'win32', iamFetch: iam.fetch },
     updatePage: '/brand/update.html',
     updater,
     spawnInstaller: async () => { throw Object.assign(new Error('do not surface a local path'), { code: 'EACCES' }); },
@@ -1897,6 +2002,9 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
   fx.answerNext(0);
   signalUpdate(fx, 'primary');
   await tick();
+  const workspace = fx.windows[0].page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  assert.deepEqual(iam.requests, [], 'a workspace that is stopping must not begin authentication');
   fx.processes[0].exit();
   await tick();
   assert.equal(fx.processes.length, 2);
@@ -1906,6 +2014,11 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
   assert.equal(feedback.phase, 'apply-error');
   assert.equal(feedback.problem, 'permission');
   assert.equal(feedback.primary, 'retry-install');
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), ['/api/forge-iam/sign-in']);
+  fx.windows[1].close();
+  await tick();
 });
 
 test('a forced manual update shows the system action and waits for an explicit exit', async (t) => {

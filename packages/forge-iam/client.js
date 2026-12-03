@@ -4579,12 +4579,12 @@ window.__ModuleLoader__.load({
 
       const login = async () => {
         if (viewBarrier.current.pending) return;
-        if (startDesktopLogin(state.view)) return;
         linkIdentity.current = null;
         // A new explicit login invalidates acknowledgements of the old view.
         advanceViewEpoch(viewBarrier);
         const epoch = viewBarrier.current.epoch;
         setState((current) => ({ ...current, notice: null }));
+        if (startDesktopLogin(state.view)) return;
         const popup = openLoginWindow();
         try {
           const result = await postJson('/api/forge-iam/sign-in', { timeoutMs: SIGN_IN_TIMEOUT_MS });

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.14.9 |
+| 版本 | V3.14.10 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -65,7 +65,7 @@
 ### 2.1 目标
 
 - **企业 IAM 独占身份建立**：企业 IAM 为系统唯一认证源；组合层全面禁用官方登录入口、模型路由与官方 API Key 旁路；
-- **标准授权码与 PKCE 强化**：基于系统默认浏览器完成授权码重定向交互，回调由本机 Loopback 端点（`/iam/callback`）处理；强制实施 PKCE S256 防御授权码拦截攻击；
+- **标准授权码与 PKCE 强化**。桌面版在应用内的认证窗口完成授权交互，Web 版使用浏览器。两种形态均由本机 Loopback 端点（`/iam/callback`）处理回调并强制使用 PKCE S256。
 - **规范 OIDC 声明校验**：支持 OIDC Discovery 与显式端点配置；严格校验 `state`、`nonce`、`iss`、`aud`、JWT 签名（RS256/PS256/ES256）及有效期时钟容差。登录回调与刷新换票共用同一组时间窗口：`iat` 晚于本机时间不超过 300 秒，`nbf` 晚于本机时间不超过 60 秒，`exp` 早于本机时间不足 60 秒；`iat` 与 `exp` 必须存在且为数值，`nbf` 可省略。`iat` 窗口与企业 IAM 的签发规则对齐：按 [IAM 独立问询函](../../collaboration/iam-confirmation-letter.md) §4.5.2 记录的实测样例，企业 IAM 签发的 `nbf` 早于 `iat` 300 秒，为时钟滞后的终端预留了同一窗口；在该签发规则下，未做时间同步的终端慢几分钟时登录仍然成立。该规则来自样例记录而非签发契约：签发方若不回拨 `nbf`，滞后超过 60 秒的终端仍以 `IAM_ID_TOKEN_NOT_BEFORE` 拒绝，并得到同样的校时指引。`nbf` 是签发方的生效时间，过期宽限也无需随之放宽，两者保持 60 秒。越出窗口的令牌按时间类错误码拒绝。窗口只作用于时间声明，不放宽签名、`nonce` 与 PKCE 的绑定；
 - **锁外安全刷新与防重放**：会话令牌写入宿主受保护凭据存储；通过“原子声明 pending → 锁外单次换票 → 条件提交 complete”协议防御并发刷新击穿与重放；
 - **双凭据生命周期隔离与感知**：账户面板与 3 步向导明确区分员工身份与网关个人访问凭证，双准入就绪状态实时可视；
@@ -360,7 +360,7 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 | `getView()` | 无 | 同步返回当前 `IamView` 快照（不含敏感令牌） |
 | `watch(signal)` | `AbortSignal` | 异步迭代器，订阅视图快照与变更流通知 |
 | `hydrate()` / `syncFromStore()` | 无 | 异步从安全存储恢复会话状态及网关凭据元数据；discovery-only 冷启动先解析 Discovery issuer，再读取并校验已保存记录 |
-| `startSignIn()` | 无 | 开启或复用活跃 Attempt，返回 `{ view, authorizationUrl }` |
+| `startSignIn()` | 无 | 开启或复用活跃 Attempt，返回 `{ view, authorizationUrl }`。桌面授权另含 `attemptExpiresAt`，表示同一 Attempt 的截止时间（Unix 毫秒） |
 | `cancelSignIn()` | 无 | 取消当前 Attempt 并恢复前序状态 |
 | `handleCallback(rawUrl)` | `rawUrl: string` | 接收并处理回调 URL，执行状态校对、换票与验签落盘 |
 | `signOut()` | 无 | 执行登出，按规范撤销访问令牌并写入逻辑墓碑 |
@@ -380,10 +380,10 @@ Host 在读取机密模式的 Discovery 前检查其协议，并在换票、刷�
 |---|---|---|
 | `GET /api/forge-iam/session` | 同源校验 | 返回只读身份快照（`getSession()`），不触发刷新，永不含令牌 |
 | `POST /api/forge-iam/token` | 同源 + Header | 返回 `{ token, expiresAt }`；响应头显式禁用缓存 |
-| `POST /api/forge-iam/bridge/token` | Loopback + Bearer 能力值 | 供 CLI 使用的受限换票通道，返回 `{ token, expiresAt }` |
+| `POST /api/forge-iam/bridge/token` | Loopback + 当前 Host 形态的 Bearer 能力值 | 供 CLI 取票，返回 `{ token, expiresAt }`。形态错配时在解析令牌前拒绝 |
 | `GET /api/forge-iam/view` | 同源校验 | 返回完整 `IamView` 快照，供前端回退轮询与状态读取 |
 | `GET /api/forge-iam/events` | 同源校验 | SSE 推送 `watch()` 视图；同页组件共享连接，失败时回退轮询 |
-| `POST /api/forge-iam/sign-in` | 同源 + Header | 触发登录流程，返回 `{ view, authorizationUrl }` |
+| `POST /api/forge-iam/sign-in` | 同源 + Header。桌面 Host 额外要求 `x-forge-iam-desktop: 1` | 返回 `startSignIn()` 的结果，桌面窗口使用 `attemptExpiresAt` 同步 Host 授权期限 |
 | `POST /api/forge-iam/cancel` | 同源 + Header | 取消在途登录尝试，返回最新 `IamView` |
 | `POST /api/forge-iam/sign-out` | 同源 + Header | 执行退出流程，返回登出结果对象 |
 | `GET /api/forge-iam/credential` | 同源校验 | 返回网关凭据状态视图对象 `{ credential }` |
@@ -478,7 +478,7 @@ export interface IamView {
 |---|---|---|
 | **Host 插件与服务** | `ctx.iam.getSession()` / `getAccessToken()` | 身份与时效只读；令牌按需获取并由 Host 单飞刷新 |
 | **同源 HTTP** | `GET /api/forge-iam/session`、`POST /api/forge-iam/token` | 身份快照与独立令牌端点；经 Connection 守卫，令牌端点要求请求头 |
-| **桥接 HTTP** | `POST /api/forge-iam/bridge/token` | 本机 loopback 与能力值准入；经 Host 取得令牌，不经过同源 Connection 守卫 |
+| **桥接 HTTP** | `POST /api/forge-iam/bridge/token` | 本机 loopback 与当前 Host 形态的能力值准入，匹配后由 Host 按需取票 |
 | **CLI / 脚本 / 子进程** | `heluo-forge auth whoami` / `auth token` | 标准输出最小身份或单行有效令牌；可选择 Host 桥接或只读存储 |
 
 四个入口共用会话记录分类与不含令牌的身份投影；身份读取和取令牌是独立操作。Host 的 `getSession()` 与同源 `/session` 投影 Host 当前内存快照，CLI `whoami` 读取持久记录，因此并发变化时快照时点和状态可以不同。同源 HTTP 与桥接 HTTP 取令牌均调用 Host 的 `getAccessToken()`；传输鉴权、输出格式及错误映射各自保留，不能据此要求四个入口的响应逐字相同。

@@ -35,7 +35,7 @@ heluo-forge auth token           # 访问令牌（stdout 只有令牌一行）
 
 命令需安装到 `PATH`。在已安装或链接工作区依赖的源码仓库内，也可用 `node packages/forge-iam/bin/heluo-forge.mjs` 代替 `heluo-forge`。
 
-小原办公的桌面 Host 和它启动的子进程以 `HELUO_IAM_DESKTOP=1` 读取 `heluo-iam/desktop-session`。独立终端默认读取浏览器版记录 `heluo-iam/session`。独立终端协助验证桌面时，使用桌面对应的凭据目录并显式设置 `HELUO_IAM_DESKTOP=1`。Host 桥接和直接读取使用同一模式。
+小原办公的桌面 Host 和它启动的子进程以 `HELUO_IAM_DESKTOP=1` 读取 `heluo-iam/desktop-session`。独立终端默认读取 Web 版记录 `heluo-iam/session`。独立终端协助验证桌面时，使用桌面对应的凭据目录并显式设置 `HELUO_IAM_DESKTOP=1`。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向对应形态的 Host。
 
 `whoami --json` 的身份快照示例：
 
@@ -176,7 +176,7 @@ async function readIamToken() {
 两点说明：
 
 - 这两个接口使用 DSH 的 Connection 鉴权；没有相应凭据的普通终端无法通过。`session` 返回 Host 的本地会话视图，不主动同步存储或刷新，可能与 CLI 的即时记录读取暂时不同。
-- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁；该入口检查回环来源和存储中的能力值，随后由 Host 解析令牌。同账户进程可读取本地密钥，能力值不构成同账户应用隔离。
+- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁。桌面和 Web 各用独立能力值，Host 仅在匹配后解析令牌并按需刷新。同账户进程可以读取本地密钥，此门禁用于区分登录形态。
 
 ### 3.3 DSH Host 插件：宿主服务
 

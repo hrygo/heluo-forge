@@ -198,6 +198,28 @@ test('a sign-in response begun before sign-out cannot revive an old attempt', as
   assert.doesNotMatch(text, /等待浏览器登录|synthetic-user|浏览器未打开/);
 });
 
+test('desktop re-sign-in clears the previous sign-out notice on the account page', async (t) => {
+  const desktopReady = { ...ready, loginPresentation: 'desktop' };
+  let current = desktopReady;
+  const panel = await mountPanel(async (url) => {
+    if (url === '/api/forge-iam/view') return Response.json(current);
+    assert.equal(url, '/api/forge-iam/sign-out');
+    current = { ...signedOut, loginPresentation: 'desktop' };
+    return Response.json({ view: current, logoutUrl: null, revocation: 'ok' });
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '退出').props.onClick();
+  assert.match(panel.text(panel.render()), /已退出，服务器已确认令牌撤销/u);
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  current = desktopReady;
+  await panel.tick();
+  await new Promise(setImmediate);
+  const text = panel.text(panel.render());
+  assert.match(text, /synthetic-user/u);
+  assert.equal(text.includes('已退出，服务器已确认令牌撤销'), false);
+});
+
 for (const [code, status, notice] of [
   ['IAM_CLIENT_AUTH_UNVERIFIED', 503, /联系管理员核对本机预置的客户端密钥/u],
   ['IAM_CLIENT_AUTH_CHANGED', 409, /客户端认证已变化，请刷新登录状态后重新登录/u],

@@ -115,7 +115,7 @@ function serviceFor(provider, adapter) {
   });
 }
 
-function host(provider, adapter) {
+function host(provider, adapter, env = {}) {
   const registered = [];
   const trust = { verify: (candidate) => candidate === provider, adapter: () => adapter };
   const provided = { credentials: provider, 'iam-atomic-store': trust };
@@ -133,7 +133,7 @@ function host(provider, adapter) {
       return fn(provided);
     },
   };
-  const dispose = apply(ctx, config);
+  const dispose = apply(ctx, config, { env });
   const handler = registered.find((route) => route.kind === 'prefix').handler;
   return { handler, dispose, service: provided.iam };
 }
@@ -162,6 +162,35 @@ test('fresh Host initializes the shared capability before a real CLI bridge requ
   assert.equal(result.code, 0, cli.stderr());
   assert.equal(cli.stdout(), 'synthetic-access\n');
   assert.equal(cli.stderr(), '');
+});
+
+test('a CLI pointed at the other Host mode is refused before that Host resolves a token', processTestOptions, async (t) => {
+  const { directory, provider, adapter, own } = await fixture(t);
+  await provider.modifyRecord('heluo-iam/desktop-session', () => ({
+    ...grant, payload: { ...grant.payload, accessToken: 'synthetic-desktop-access' },
+  }));
+  const targets = [];
+  for (const [env, token] of [[{}, 'synthetic-access'], [{ HELUO_IAM_DESKTOP: '1' }, 'synthetic-desktop-access']]) {
+    const app = host(provider, adapter, env);
+    own(() => app.dispose());
+    const reads = t.mock.method(app.service, 'getAccessToken');
+    const url = await listen(createRouteServer(own, app.handler));
+    await app.service.bridgeCapability();
+    targets.push({ env, reads, token, url });
+  }
+
+  for (const [index, { env, reads, token, url }] of targets.entries()) {
+    const matching = startCli(own, directory, url, env);
+    assert.equal((await matching.closed).code, 0, matching.stderr());
+    assert.equal(matching.stdout(), `${token}\n`);
+    assert.equal(reads.mock.callCount(), 1);
+
+    const mismatched = startCli(own, directory, url, targets[1 - index].env);
+    assert.notEqual((await mismatched.closed).code, 0);
+    assert.equal(mismatched.stdout(), '');
+    assert.equal(reads.mock.callCount(), 1, 'mode mismatch must not try to resolve or refresh the other grant');
+    assert.match(mismatched.stderr(), /IAM_BRIDGE_UNAUTHORIZED/u);
+  }
 });
 
 test('Host and CLI retain an existing SQLite session after upgrade with legacy documents present', processTestOptions, async (t) => {

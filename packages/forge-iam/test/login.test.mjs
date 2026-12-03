@@ -74,19 +74,28 @@ test('authorization-code + PKCE completes over HTTP without opt-in and stores on
 test('the desktop Host requires a new shell login and leaves the browser grant intact', async (t) => {
   const mock = await startMockOidc();
   const credentials = new MemoryCredentials();
+  let now = Date.now();
   const config = configFor(mock, {
     logoutMode: 'rp',
     endSessionEndpoint: `${mock.issuer}/logout`,
   });
   const browser = createIamService(config, { credentials });
-  const desktop = createIamService(config, { credentials, loginPresentation: 'desktop' });
+  const desktop = createIamService(config, { credentials, loginPresentation: 'desktop', now: () => now });
   t.after(async () => { await desktop.dispose(); await browser.dispose(); await mock.close(); });
-  await browser.handleCallback((await authorize(browser)).location);
+  const browserLogin = await authorize(browser);
+  assert.equal(Object.hasOwn(browserLogin.started, 'attemptExpiresAt'), false);
+  await browser.handleCallback(browserLogin.location);
   const prior = await credentials.readRecord('heluo-iam/session');
   const initial = await desktop.hydrate();
   assert.equal(initial.state, 'signed-out');
   assert.equal(initial.loginPresentation, 'desktop');
-  const result = await desktop.handleCallback((await authorize(desktop)).location);
+  const desktopLogin = await authorize(desktop);
+  assert.equal(desktopLogin.started.attemptExpiresAt, now + 30_000);
+  now += 1_000;
+  const repeated = await desktop.startSignIn();
+  assert.equal(repeated.authorizationUrl, desktopLogin.started.authorizationUrl);
+  assert.equal(repeated.attemptExpiresAt, desktopLogin.started.attemptExpiresAt);
+  const result = await desktop.handleCallback(desktopLogin.location);
   assert.equal(result.state, 'ready');
   assert.equal(result.loginPresentation, 'desktop');
   const grant = await credentials.readRecord('heluo-iam/desktop-session');

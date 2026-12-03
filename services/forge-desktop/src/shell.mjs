@@ -1144,7 +1144,8 @@ export function startShell(electron, options) {
       if (!isDesktopIamTarget(event.url)) return;
       event.preventDefault();
       const origin = context.trustedOrigin;
-      if (context.quitting || context.onStatusPage || origin === null
+      if (context.quitting || context.updateFeedback?.phase === 'installing' || context.updateStopPending
+          || context.onStatusPage || origin === null
           || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
           || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
           || classifyTarget(event.initiator.url, { origin }) !== 'load') return;

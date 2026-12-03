@@ -12,6 +12,8 @@
 
 **桌面壳内认证**（2026-12-04，本机合成环境）。离线用例覆盖账号设置、提醒条、首启向导、管理路由的桌面标头与授权存储隔离，CLI 通过隔离的实际 SQLite 存储分别读回桌面和 Web 身份。Electron 44.7.0 隔离探针核验同源 MFA、认证 Cookie 与工作台隔离、回调成功后关窗、错误回调状态和新窗口请求的拦截及界面取消。
 
+[PR #652](https://github.com/hrygo/heluo-forge/pull/652) 源码复验使用 Electron 44.7.0、本机模拟 IAM 和隔离 Host 路由。错误密码和错误验证码分别返回 HTTP 401，用户在原窗口更正后，本次回调返回 HTTP 200，Host 会话为 `ready`。探针记录一次发起登录和零次取消请求。独立模拟业务会话以同一合成身份登录并退出后，桌面 Host 记录 `renewal-fired` 和 `refresh-committed`，会话保持 `ready` 且访问令牌截止时间延长。模拟令牌时间校验错误时，HTTP 401 回调页保留校时指引，用户可以在壳内关闭。[桌面装配用例](../../../services/forge-desktop/test/shell.test.mjs)覆盖 Host 授权期限、截止边界的回调结果、失败提示和安装停机入口。[CLI 桥接用例](../../../packages/forge-iam/test/bridge-real-provider.test.mjs)覆盖同库双端取票和两个方向的形态错配，错配端令牌解析调用为零。
+
 macOS arm64 安装包 `0.1.0-iam.uat.2`（源码 `5aa8280b1215b3a70ff01f5856b4eea97844c62c`，DMG SHA-256 `c9f66d37478fe28cdbc37e04683f31e3f5f2b7e8d3b32c1697e57ac232b27f8a`）从挂载镜像复制后首启。向导在壳内完成取消、重登、MFA 和回调，独立 Chrome 测试配置的业务标签页前后相同。相同合成身份的业务浏览器退出并回到登录页后约 44 秒，同一 Host 和 `renewalId` 记录 `renewal-fired` 与 `refresh-committed`，随后工作台新请求获模拟网关 HTTP 200 和回复。包内 Node 启动的 IAM CLI 读回同一隔离凭据库的桌面身份。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响范围和真实续期待 [联调交接 issue #651](https://github.com/hrygo/heluo-forge/issues/651) 取证。
 
 ## 多端与网关证据

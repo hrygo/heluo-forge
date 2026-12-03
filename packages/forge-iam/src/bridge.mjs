@@ -12,8 +12,9 @@ import { isLoopbackAddress } from './loopback.mjs';
 
 export { isLoopbackAddress };
 
-/** Credential ref holding the bridge capability. */
+/** Separate bridge capabilities bind a CLI request to the selected Host mode. */
 export const BRIDGE_REF = 'HELUO_IAM_BRIDGE_TOKEN';
+export const DESKTOP_BRIDGE_REF = 'HELUO_IAM_DESKTOP_BRIDGE_TOKEN';
 
 export function bearerMatches(header, secret) {
   if (typeof header !== 'string' || typeof secret !== 'string' || secret.length === 0) return false;
