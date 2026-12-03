@@ -1073,6 +1073,44 @@ test('流水线契约：release-bundle 的每个桌面任务都取得 pnpm 制�
   assert.throws(() => checkDesktopJobs(otherStaging), /desktop-windows zip takes the installer's --resources/u);
 });
 
+test('private desktop packaging accepts an approved test commit and checks the uploaded ZIP', { skip: !POSIX }, (t) => {
+  const workflow = readFileSync(join(REPO_ROOT, 'deploy', 'clients', 'coremail-employee.workflow.yml'), 'utf8');
+  const root = temp(t);
+  const git = (...args) => execFileSync('git', [
+    '-c', 'user.name=Forge Test', '-c', 'user.email=forge-test', '-c', 'commit.gpgsign=false', ...args,
+  ], { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-q');
+  git('commit', '--allow-empty', '-m', 'Approved commit');
+  const commit = git('rev-parse', 'HEAD');
+  const run = (name, env) => {
+    const block = workflow.split(`      - name: ${name}\n`)[1];
+    const script = /^        run: \|\n((?:^ {10}.*\n)+)/mu.exec(block)?.[1];
+    assert.ok(script, name);
+    execFileSync('bash', ['-eo', 'pipefail', '-c', script], { cwd: root, env: { ...process.env, ...env }, stdio: 'pipe' });
+  };
+  const identity = (mode, tag, sourceCommit = commit) => run('Check source identity', {
+    HELUO_COREMAIL_BUILD_MODE: mode, FORGE_TAG: tag, FORGE_SOURCE_COMMIT: sourceCommit,
+  });
+  const testTag = 'v1.2.3-test.1';
+  assert.throws(() => identity('private', testTag), { status: 1 });
+  assert.throws(() => identity('private-test', 'v1.2.3'), { status: 1 });
+  assert.doesNotThrow(() => identity('private-test', testTag));
+  assert.equal(git('rev-parse', `refs/tags/${testTag}^{commit}`), commit);
+  assert.throws(() => identity('private', testTag), { status: 1 });
+  git('tag', 'v1.2.3', commit);
+  assert.doesNotThrow(() => identity('private', 'v1.2.3'));
+  git('commit', '--allow-empty', '-m', 'Different commit');
+  assert.throws(() => identity('private-test', testTag, git('rev-parse', 'HEAD')), { status: 1 });
+
+  const digest = sha256('employee ZIP');
+  const upload = (uploaded) => run('Verify the uploaded employee ZIP', { EMPLOYEE_SHA256: digest, UPLOADED_SHA256: uploaded });
+  assert.doesNotThrow(() => upload(digest));
+  assert.throws(() => upload(sha256('wrong employee ZIP')), { status: 1 });
+  assert.throws(() => upload(''), { status: 1 });
+  assert.doesNotMatch(workflow, /needs\.employee\.outputs\.archive_sha256/u);
+  assert.match(workflow, /artifact-ids: \$\{\{ needs\.employee\.outputs\.archive_id \}\}\n +path: [^\n]+\n +skip-decompress: true\n +digest-mismatch: error/u);
+});
+
 /** Kept pure so the mutation below proves the agreement check fails. */
 function pnpmPinProblems(lock, packageManager) {
   const problems = [];

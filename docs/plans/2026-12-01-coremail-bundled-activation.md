@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | Coremail 随包交付与自动激活实施计划 |
-| 版本 | V0.3.67 |
+| 版本 | V0.3.68 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -73,7 +73,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 原生录锁用已固定 Release 的标签引用解析源码提交，拒绝外部传入的不同修订。离线复验仍读取批准的修订和锁摘要。
 - [x] 现有备料命令提供 `--record-lock`，受控员工制包从 `HELUO_COREMAIL_BUILD_INPUT` 读取签验配置，私版确认绑定锁摘要、目标、企业 profile 和策略原件摘要。 [受控配置](../design/coremail-bundled-activation.md#4-受控配置探测与受管接口)
 - [x] 受控试装使用 `private-test` 与 `development` 索引，生产使用 `private` 与 `production` 索引。受控备料已下载及验证正式发布原件。本机使用独立试装签名制成 macOS arm64 员工 ZIP。受控试装制包仍待可交付的同版目标闭包、测试 profile 和策略签发。
-- [x] 私有员工 ZIP 工作流模板从批准的 Forge 标签和提交运行现有备料、签验、制包和解包回读入口，按目标生成单独的员工 ZIP。 [部署资产](../../deploy/README.md#coremail-员工包私有构建)
+- [x] 私有员工 ZIP 工作流模板从批准的 Forge 提交运行现有备料、签验、制包和解包回读入口，按目标生成员工 ZIP。`private-test` 可在制包检出中创建试装标签，`private` 校验发布标签。 [部署资产](../../deploy/README.md#coremail-员工包私有构建)
 - [ ] 在指定私有 Actions 环境分别运行 `private` 和 `private-test`，以已批准制品锁、目标闭包和签名企业 profile 制作及回读员工 ZIP 与 Desktop 实物。
 - [ ] 在私有制品环境配置持久批次根，验证跨 runner 恢复、原件传输以及成功转入签名制品锁的条件。
 - [ ] 在私有制品环境接入正式上游标签提交、生产索引信任和批准的目标签名闭包。核对实际签名材料，写出第一份正式制品锁。独立重建按批准的锁与相同原件复验，新批次重新选版。
@@ -87,7 +87,7 @@ Forge 已回读实际员工 ZIP、独立插件包、macOS arm64 DMG、Windows x6
 - [x] 员工 CLI 将 `--corp` 写入企业插件版本。公共演练工作流用同一个 `PRIVATE_BUILD` 执行草稿防降号检查、员工 ZIP 和四个 Desktop 目标的员工资产制作。封签在读取各容器的员工清单和实际插件时核对预期构建号；同 tag、提交的错号制品被拒。 [构建号回读](../design/verification/coremail-bundled-activation.md#员工与桌面构建号)
 - [x] Desktop `afterPack` 对照暂存与打包资源中的 Coremail 文件集合、长度和 SHA-256。两侧都没有组件时继续构建。有组件时要求清单和普通文件，拒绝缺件、额外文件、同尺寸换件和越过包边界的链接。测试签名闭包随员工 ZIP 和 macOS arm64 试验 DMG 通过只读回读，公开封存入口拒绝该 DMG。 [组件实物回读](../design/verification/coremail-bundled-activation.md#f2-组件实物回读)
 - [x] Desktop 暂存阶段核对已声明的组件、目标及暂存包的实际摘要。已登记但组件根丢失的员工包无法生成桌面资产。
-- [x] 私有构建模板按同运行的 Artifact ID 交接员工 ZIP，原生 Desktop 作业以制包摘要复验 ZIP 后调用现有 Desktop 暂存和安装包入口。macOS arm64 的 `v1.23.1` 试装 ZIP 与 DMG 回读同一员工清单和全部 47 项摘要。同尺寸换件在解包前被拒。 [私有作业的同包交接](../design/verification/coremail-bundled-activation.md#私有作业的同包交接)
+- [x] 私有构建模板按同运行的 Artifact ID 交接员工 ZIP。上传作业比对制包与存储摘要，下载动作按制品登记的摘要校验原 ZIP，随后调用现有 Desktop 暂存和安装包入口。macOS arm64 的 `v1.23.1` 试装 ZIP 与 DMG 已回读同一员工清单和全部 47 项摘要。 [私有作业的同包交接](../design/verification/coremail-bundled-activation.md#私有作业的同包交接)
 - [ ] 在私有原生 runner 复验 ZIP 交接，并从最终安装容器回读 `resources/enterprise-assets/components/coremail/` 下的目标载荷和 `SHA256SUMS`。已发布字节变化按既有规则提高构建号或版本。
 - [ ] 为最终打包加回读和拒绝测试。对每个容器缺件、错架构、多份、改字节或缺许可逐项失败，记录浏览器冷启、必要系统库、压缩与安装后体积。保留回读失败的受控作业证据。
 - [ ] 运行 `node --test tests/stage-desktop-payload.test.mjs tests/build-desktop-installer.test.mjs tests/build-desktop-zip.test.mjs`。当次制品用下表回读，独立提交。

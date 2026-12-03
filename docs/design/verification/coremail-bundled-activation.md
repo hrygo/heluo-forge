@@ -383,6 +383,10 @@ macOS 定向测试通过 105 项，跳过只在 Linux 运行的 DEB 封存用例
 
 实际桌面暂存、运行时暂存和 Electron 安装包构建入口接续运行，分别耗时约 18、30 和 50 秒。DMG 实测为 632,667,592 字节。只读挂载后，员工清单和 `SHA256SUMS` 与交接的 ZIP 逐字节一致，包内全部 47 项摘要通过，组件清单回读为 `development`、`macos-arm64`、`1.23.1`。`actionlint` 和六段 Bash 语法校验通过。GitHub 私有作业的上传和下载、Windows 与 Linux 原生构建及正式签名包仍待实测。
 
+2026-12-03 回读公开 CI `46925751183`，确认 runner 的脱敏规则丢弃了跨作业的 ZIP 摘要。私有模板在同一作业内比对制包摘要与 `upload-artifact` 返回的原件摘要。原生 Desktop 依 Artifact ID 取原件，要求 `download-artifact` 在摘要不符时中止。定向回归接受一致摘要，拒绝错摘要和空摘要。 [历史 CI](https://github.com/hrygo/heluo-forge/actions/runs/46925751183) · [下载动作摘要校验](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/action.yml)
+
+从未打标签的 Forge `8f5cb67e` 隔离检出，试装入口创建本地 `v0.0.988-test.1` 标签。复用实际员工制包器和 `v1.23.1` 本机试装闭包生成 ZIP。第二份同提交检出执行桌面解包，员工清单的标签及源提交匹配、全部 47 项摘要一致。回归覆盖正式渠道对本地试装标签的拒绝和试装标签指向其他提交。macOS Bash 3.2 实测旧写法在标签核验失败后仍执行后续语句，显式退出后按预期拒绝。`actionlint` 1.7.12 通过，私有作业实际上传下载仍待验。
+
 ### 员工与桌面构建号
 
 公开演练工作流将手动派发的构建号或 tag 触发默认值 `1` 写入同一 `PRIVATE_BUILD`。员工草稿防降号检查、员工 ZIP 和 macOS arm64、Windows x64、Linux x64、Linux arm64 的内置员工包都使用该值。外层员工和桌面版本取 tag 的 SemVer，企业插件版本携带 `-corp.N`。独立插件以已封存员工 ZIP 的提取回执确定来源。

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       delivery_environment: { description: 私有交付环境, type: environment, required: true }
-      forge_tag: { description: Forge 源码标签, type: string, required: true }
+      forge_tag: { description: Forge 发布标签或试装版本, type: string, required: true }
       forge_commit: { description: 批准的 Forge 完整提交, type: string, required: true }
       private_build: { description: 私版批次号, type: string, required: true, default: '1' }
       mode:
@@ -32,7 +32,6 @@ jobs:
     environment: ${{ inputs.delivery_environment }}
     outputs:
       archive_id: ${{ steps.upload.outputs.artifact-id }}
-      archive_sha256: ${{ steps.package.outputs.archive_sha256 }}
     defaults:
       run:
         shell: bash
@@ -55,10 +54,14 @@ jobs:
           path: forge
       - name: Check source identity
         run: |
-          [[ "$FORGE_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]]
-          [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]]
-          [[ -z "$(git status --porcelain)" ]]
+          [[ "$FORGE_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
+          [[ -z "$(git status --porcelain)" ]] || exit 1
+          [[ "$HELUO_COREMAIL_BUILD_MODE" != private || "$FORGE_TAG" != *-test.* ]] || exit 1
+          if ! git show-ref --verify --quiet "refs/tags/$FORGE_TAG"; then
+            [[ "$HELUO_COREMAIL_BUILD_MODE" == private-test && "$FORGE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-test\.(0|[1-9][0-9]*)$ ]] || exit 1
+            git update-ref "refs/tags/$FORGE_TAG" "$FORGE_SOURCE_COMMIT" ''
+          fi
+          [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -114,10 +117,20 @@ jobs:
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
           archive: false
+      - name: Verify the uploaded employee ZIP
+        if: ${{ steps.package.outputs.archive != '' }}
+        env:
+          EMPLOYEE_SHA256: ${{ steps.package.outputs.archive_sha256 }}
+          UPLOADED_SHA256: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          if [[ ! "$EMPLOYEE_SHA256" =~ ^[a-f0-9]{64}$ || "$UPLOADED_SHA256" != "$EMPLOYEE_SHA256" ]]; then
+            echo 'Uploaded employee ZIP digest mismatch.' >&2
+            exit 1
+          fi
 
   desktop:
     needs: employee
-    if: ${{ github.event.repository.private == true && needs.employee.outputs.archive_id != '' && inputs.target != 'windows-arm64-employee-web' }}
+    if: ${{ github.event.repository.private == true && (inputs.mode == 'private-test' || inputs.approved_lock_sha256 != '') && inputs.target != 'windows-arm64-employee-web' }}
     runs-on: >-
       ${{ inputs.target == 'macos-arm64' && 'macos-15' ||
           inputs.target == 'windows-x64' && 'windows-2025' ||
@@ -131,8 +144,8 @@ jobs:
       FORGE_TAG: ${{ inputs.forge_tag }}
       FORGE_SOURCE_COMMIT: ${{ inputs.forge_commit }}
       PRIVATE_BUILD: ${{ inputs.private_build }}
+      HELUO_COREMAIL_BUILD_MODE: ${{ inputs.mode }}
       HELUO_COREMAIL_TARGET: ${{ inputs.target }}
-      EMPLOYEE_SHA256: ${{ needs.employee.outputs.archive_sha256 }}
     steps:
       - name: Checkout approved Forge source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,7 +161,13 @@ jobs:
           node-version-file: forge/.node-version
           package-manager-cache: false
       - name: Allocate the desktop build directory
+        env:
+          EMPLOYEE_ARTIFACT_ID: ${{ needs.employee.outputs.archive_id }}
         run: |
+          if [[ ! "$EMPLOYEE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Employee ZIP artifact ID is unavailable.' >&2
+            exit 1
+          fi
           umask 077
           work=$(mktemp -d "$RUNNER_TEMP/coremail-desktop.XXXXXX")
           if [[ "$RUNNER_OS" == Windows ]]; then work=$(cygpath -m "$work"); fi
@@ -159,24 +178,15 @@ jobs:
           artifact-ids: ${{ needs.employee.outputs.archive_id }}
           path: ${{ env.DESKTOP_WORK }}/source
           skip-decompress: true
+          digest-mismatch: error
       - name: Verify and extract the employee ZIP
         run: |
-          [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" ]]
-          [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]]
-          [[ -z "$(git status --porcelain)" ]]
+          [[ "$(git rev-parse HEAD)" == "$FORGE_SOURCE_COMMIT" && -z "$(git status --porcelain)" ]] || exit 1
+          if [[ "$HELUO_COREMAIL_BUILD_MODE" == private || "$FORGE_TAG" != *-test.* ]] || git show-ref --verify --quiet "refs/tags/$FORGE_TAG"; then
+            [[ "$(git rev-parse --verify "refs/tags/${FORGE_TAG}^{commit}")" == "$FORGE_SOURCE_COMMIT" ]] || exit 1
+          fi
           bundle="heluo-forge-${FORGE_TAG}-corp.${PRIVATE_BUILD}-${HELUO_COREMAIL_TARGET}"
           archive="$DESKTOP_WORK/source/$bundle.zip"
-          actual=$(node --input-type=module -e '
-            import { createHash } from "node:crypto";
-            import { createReadStream } from "node:fs";
-            const hash = createHash("sha256");
-            for await (const chunk of createReadStream(process.argv[1])) hash.update(chunk);
-            console.log(hash.digest("hex"));
-          ' "$archive")
-          if [[ "$actual" != "$EMPLOYEE_SHA256" ]]; then
-            echo 'Employee ZIP digest mismatch.' >&2
-            exit 1
-          fi
           unzip -q "$archive" -d "$DESKTOP_WORK/employee" >/dev/null 2>&1
           printf 'EMPLOYEE_ASSETS=%s/employee/%s\n' "$DESKTOP_WORK" "$bundle" >> "$GITHUB_ENV"
       - name: Build the native desktop deliverables
@@ -223,9 +233,9 @@ jobs:
               ;;
             linux)
               deb=("$DESKTOP_WORK/linux/"heluo-forge-enterprise-*.deb)
-              [[ "${#deb[@]}" == 1 && -f "${deb[0]}" ]]
+              [[ "${#deb[@]}" == 1 && -f "${deb[0]}" ]] || exit 1
               [[ "$arch" == x64 ]] && arch=amd64
-              [[ "$(dpkg-deb -f "${deb[0]}" Architecture)" == "$arch" ]]
+              [[ "$(dpkg-deb -f "${deb[0]}" Architecture)" == "$arch" ]] || exit 1
               mv "${deb[0]}" "$publish/"
               ;;
           esac

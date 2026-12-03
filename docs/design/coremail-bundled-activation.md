@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-031 |
 | 文档名称 | Coremail 完整套件随包交付与自动激活设计 |
-| 版本 | V0.3.33 |
+| 版本 | V0.3.34 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -105,7 +105,9 @@ Desktop 制作阶段回读暂存员工清单与组件清单，核对同一目标
 
 员工制包步骤调用 `node scripts/build-employee-package.mjs --tag <tag> --corp <build> --output <directory> --config-from-env`。受控构建提供 `HELUO_COREMAIL_RELEASE_LOCK_SHA256` 和 `HELUO_COREMAIL_TARGET`，工具在启动后读取 `HELUO_COREMAIL_PROBE_URL`，并与已签发的 profile 精确比对。离线复验锁和目标闭包后，将锁摘要、目标、签验 profile 及策略的原件摘要绑定到私版确认、组件清单与员工清单。私有环境用 `HELUO_COREMAIL_BUILD_MODE=private` 交付。隔离试装用 `private-test` 和独立的 `development` 索引信任，两者要求真实目标证据。本机隔离备料可由外部环境传入同名地址键。
 
-私有 Desktop 作业按同次制包的 Artifact ID 读取员工 ZIP，复验员工制包时记录的 SHA-256 后解包。对应目标的原生 runner 使用 ZIP 中的员工清单、品牌和完整组件，调用统一 Desktop 暂存及制包入口。员工 ZIP 和桌面安装包随同一次私有 Actions 运行交付。签验和地址读取集中在员工制包作业。
+私有员工包作业校验干净检出与批准的 Forge 提交。`private-test` 可为尚未打标签的提交在制包检出中创建 `v<版本>-test.<序号>` 标签，正式交付使用与批准提交一致的发布标签，`-test.` 版本专供试装。
+
+员工包作业将 GitHub Actions 上传回执的 SHA-256 与制包摘要逐字比较。原生 Desktop 作业按同次制包的 Artifact ID 读取原 ZIP，由下载动作核对已登记的摘要后解包。对应目标的 runner 使用 ZIP 中的员工清单、品牌和完整组件，调用统一 Desktop 暂存及制包入口。员工 ZIP 和桌面安装包随同一次私有 Actions 运行交付。签验和地址读取集中在员工制包作业。
 
 探测读取可信企业 profile 指定的 Coremail HTTPS origin 和匿名只读路径。每次请求验证受信证书、目标 origin 及预期响应特征，禁用重定向，最多读取 16 KiB。探测进程使用受管 CA／代理，不携带账号、Cookie、认证头或邮件内容。门户、代理登录页、错误证书、超时及缺少服务特征的响应均不得产生成功证明。已验证的企业 profile 同时约束实际登录和同步来源。探测不需要运行邮件服务。
 

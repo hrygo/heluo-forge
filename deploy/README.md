@@ -11,15 +11,15 @@
 
 ## Coremail 员工包私有构建
 
-[员工包工作流模板](clients/coremail-employee.workflow.yml)供指定私有制品仓使用。将文件放入该仓的 `.github/workflows/`，在受控 ref 上手动运行，选择交付环境和目标，再填入包含当前制包入口的 Forge 标签及对应完整提交。作业要求标签为 `forge-release` 的 Linux runner，使用该提交的 Node 版本和 runner 上的 `jq`、`zip`、`unzip`、`sha256sum`。
+[员工包工作流模板](clients/coremail-employee.workflow.yml)供指定私有制品仓使用。将文件放入该仓的 `.github/workflows/`，在受控 ref 上手动运行，选择交付环境和目标，填入已批准的 Forge 完整提交与版本标签。作业要求标签为 `forge-release` 的 Linux runner，使用该提交的 Node 版本和 runner 上的 `jq`、`zip`、`unzip`、`sha256sum`。
 
 - 环境 Variables 配置 `HELUO_COREMAIL_REPOSITORY_URL`、`HELUO_COREMAIL_PROBE_URL` 和 `HELUO_PUBLIC_LICENSE`。选版和制包分别在进程内读取各自地址。
 - 环境 Secrets 提供 `HELUO_COREMAIL_ACTIONS_READ_TOKEN` 与独立的上游 `HELUO_COREMAIL_RELEASE_READ_TOKEN`。前者只读交付仓环境变量，后者只读上游 Release。
 - `HELUO_COREMAIL_BUILD_INPUT` 和 `HELUO_EMPLOYEE_CONFIG_FILE` 两项 Secrets 保存 runner 上的文件路径。构建配置指向持久批次根、对应渠道的信任锚、目标闭包和已签发的 profile／策略。员工配置使用现有私版配置格式，IAM 凭据可按终端预置路径交付。所有文件和批次目录均位于 Forge 源码检出目录外。
 
-`private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。`private` 使用 `production` 索引，首次作业输出锁的 SHA-256。按原标签、提交和构建号填写批准摘要后，作业直接从持久批次目录复验锁、原件和签名，再制作员工 ZIP。该步骤只从交付环境读取探测地址，上游 Release 访问限于备料步骤。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+`private-test` 使用 `development` 索引，在同次作业写锁、制作和回读员工 ZIP。提交还没有发布标签时，在 `forge_tag` 填 `v<版本>-test.<序号>`，例如 `v0.1.26-test.1`，作业在本地检出中创建试装标签。`private` 使用与批准提交一致的发布标签和 `production` 索引，首次作业输出锁的 SHA-256。按原标签、提交和构建号填写批准摘要后，作业直接从持久批次目录复验锁、原件和签名，再制作员工 ZIP。该步骤只从交付环境读取探测地址，上游 Release 访问限于备料步骤。通过校验的员工 ZIP 交付到私有作业的 Artifacts，访问范围由该仓读权限控制。模板只工作在私有仓，实际交付环境和完整签名制品待验。 [受控制包设计](../docs/design/coremail-bundled-activation.md#4-受控配置探测与受管接口) · [GitHub Artifacts 下载权限](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
-员工 ZIP 上传后，Desktop 作业按本次运行的 Artifact ID 取回原 ZIP，校验实测 SHA-256 后解包，复用锁定宿主和 Desktop 制包入口。Desktop 使用私仓的 GitHub 托管原生运行器及主线制包工具链，签验配置仍由员工制包作业消费。私有 Artifacts 提供 macOS arm64 DMG、Windows x64 NSIS 和目录 ZIP，或 Linux x64／arm64 DEB。Windows ARM64 员工 Web 只交付员工 ZIP。 [Desktop 制包入口](../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
+员工包作业上传原 ZIP，并校验上传回执的 SHA-256。Desktop 作业按本次运行的 Artifact ID 下载，由下载动作核对同一摘要后再解包，复用锁定宿主和 Desktop 制包入口。Desktop 使用私仓的 GitHub 托管原生运行器及主线制包工具链，签验配置仍由员工制包作业消费。私有 Artifacts 提供 macOS arm64 DMG、Windows x64 NSIS 和目录 ZIP，或 Linux x64／arm64 DEB。Windows ARM64 员工 Web 只交付员工 ZIP。 [Desktop 制包入口](../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)
 
 ## Delegra 专家运行时镜像
 
