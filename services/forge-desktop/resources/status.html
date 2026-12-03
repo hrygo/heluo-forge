@@ -427,6 +427,9 @@
         if (diagnoseBtn.disabled) return;
         diagnoseBtn.disabled = true;
         diagnoseBtn.textContent = '诊断中…';
+        lastDiagnosis = null;
+        copyFeedback.textContent = '';
+        copyText.hidden = true;
         diagList.hidden = true;
         diagHint.hidden = true;
         diagLoading.hidden = false;
@@ -438,14 +441,13 @@
           diagHint.textContent = '诊断未返回，请稍后再试';
           diagHint.hidden = false;
           diagnoseBtn.disabled = false;
-          diagnoseBtn.textContent = lastDiagnosis ? '重新诊断' : '一键诊断';
+          diagnoseBtn.textContent = '重新诊断';
         }, 15000);
         triggerShellSignal('#heluo-diagnose');
       });
     }
 
-    let resetTimer = null;
-    copyDiagBtn.addEventListener('click', async () => {
+    function diagnosticText() {
       const lines = [];
       if (code) lines.push('错误码：' + code + (installer ? '（安装器 ' + installer + '）' : ''));
       if (reason) lines.push('原因：' + reason);
@@ -462,12 +464,16 @@
           lines.push('建议：' + lastDiagnosis.hint.trim());
         }
       }
-      const payload = lines.join('\n') || '小原办公诊断信息';
+      return lines.join('\n') || '小原办公诊断信息';
+    }
+
+    let resetTimer = null;
+    copyDiagBtn.addEventListener('click', async () => {
       try {
         if (!window.navigator || !window.navigator.clipboard || typeof window.navigator.clipboard.writeText !== 'function') {
           throw new Error('clipboard unavailable');
         }
-        await window.navigator.clipboard.writeText(payload);
+        await window.navigator.clipboard.writeText(diagnosticText());
         copyDiagBtn.textContent = '已复制 ✓';
         copyFeedback.textContent = '';
         copyText.hidden = true;
@@ -475,7 +481,7 @@
         copyDiagBtn.textContent = '复制诊断信息';
         const shortcut = platform === 'darwin' ? '⌘C' : 'Ctrl+C';
         copyFeedback.textContent = '已选中诊断信息，按 ' + shortcut + ' 复制。';
-        copyText.textContent = payload;
+        copyText.textContent = diagnosticText();
         copyText.hidden = false;
         copyText.focus();
         copyText.select();

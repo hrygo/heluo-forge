@@ -76,7 +76,7 @@
 - 同一会话被壳与终端 `dsh web` 同时打开时的行为（两者端口不同，可以并行）。
 - pnpm store 不一致时的自动修复：真实 pnpm 触发反应式修复、`--pnpm-store` 预检在真实 pnpm 上的比对、Windows 上文件被占用时清空失败的表现、目录联接只删联接本身，均只有替身宿主的离线用例。
 - 固定端口 30810 被占用时的表现，尤其是上一次壳异常退出后遗留的 dsh 子进程占着端口：壳以 `PORT_CONFLICT` 启动失败，提示不带端口号。
-- 失败页专用小原状态形象（`brand/xiaoyuan.png`、`brand/xiaoyuan-failed.png`）、默认折叠详情与页内「一键诊断」（`#heluo-diagnose`）已有桌面壳离线单元测试（183 例通过）及 Chrome 无头 1024×640 浅/深色渲染核验；Electron 实机壳与真实企业 IAM 不可达场景尚待真机取证。
+- 失败页专用小原状态形象（`brand/xiaoyuan.png`、`brand/xiaoyuan-failed.png`）、默认折叠详情与页内「一键诊断」（`#heluo-diagnose`）已有桌面壳离线用例（185 例通过），覆盖 DNS 超时后重跑、Discovery 重定向拒绝、诊断结果复制与超时降级。Chrome 无头模式已核验 1024×640 浅/深色渲染，以及重新诊断期间的复制和超时后的文本全选回退。Electron 实机壳与真实企业 IAM 不可达场景尚待真机取证。
 
 ## 检查
 

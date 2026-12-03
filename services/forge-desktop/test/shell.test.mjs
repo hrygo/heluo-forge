@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
+import { probeIam } from '../src/iam-probe.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { chromeInjectionCss, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
@@ -2164,26 +2165,17 @@ test('all platforms including linux sync window and content backgroundColor on n
   assert.equal(window.titleBarOverlays, undefined, 'linux must not call setTitleBarOverlay');
 });
 
-test('IAM failure exposes diagnose=1 and #heluo-diagnose probes target, logs result, and pushes __heluoSetDiagnosis', async (t) => {
+test('IAM failure exposes diagnosis, records DNS timeout, and allows another probe', async (t) => {
   const root = temp(t);
   const log = join(root, 'logs', 'first-run.log');
+  const now = () => new Date('2026-12-03T02:20:00.000Z');
   const probed = [];
-  const sampleResult = {
-    at: '2026-12-03T02:20:00.000Z',
-    target: 'https://idp.corp.example/x',
-    checks: [
-      { id: 'dns', label: '域名解析', status: 'fail', detail: 'ENOTFOUND' },
-      { id: 'tcp', label: '端口连通', status: 'skipped', detail: '' },
-      { id: 'http', label: 'IAM 服务响应', status: 'skipped', detail: '' },
-    ],
-    verdict: 'dns',
-    hint: '本机解析不到 IAM 域名，请连接企业网络或 VPN 后重试。',
-  };
-  let deferred = Promise.withResolvers();
+  const pendingLookup = Promise.withResolvers();
+  let tcpAttempts = 0;
   let shouldPassSetup = false;
   const fx = world(t, {
     diagnosticLog: log,
-    now: () => new Date('2026-12-03T02:20:00.000Z'),
+    now,
     installer: async () => (shouldPassSetup
       ? { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } }
       : {
@@ -2199,9 +2191,19 @@ test('IAM failure exposes diagnose=1 and #heluo-diagnose probes target, logs res
           },
         },
       }),
-    probeIam: async (url) => {
+    probeIam: (url) => {
       probed.push(url);
-      return deferred.promise;
+      return probeIam(url, {
+        now,
+        lookup: async () => {
+          if (probed.length === 1) return pendingLookup.promise;
+          throw Object.assign(new Error('name not found'), { code: 'ENOTFOUND' });
+        },
+        connect: () => {
+          tcpAttempts += 1;
+          throw new Error('DNS failure must skip TCP');
+        },
+      });
     },
   });
   assert.deepEqual(await fx.shell.outcome, { started: false, code: 'FIRST_RUN_FAILED', retryable: true });
@@ -2212,21 +2214,39 @@ test('IAM failure exposes diagnose=1 and #heluo-diagnose probes target, logs res
   const statusUrl = pathToFileURL(resolve(path));
   statusUrl.search = new URLSearchParams(query).toString();
   statusUrl.hash = '#heluo-diagnose';
+  const diagnosisCall = 'window.__heluoSetDiagnosis?.(';
+  const results = () => page.probes
+    .filter((call) => call.startsWith(diagnosisCall))
+    .map((call) => JSON.parse(call.slice(diagnosisCall.length, -1)));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
 
   // Concurrent duplicate clicks while probing are ignored.
   page.own['did-navigate-in-page']({}, statusUrl.href, true);
   page.own['did-navigate-in-page']({}, statusUrl.href, true);
   assert.deepEqual(probed, ['https://idp.corp.example/x']);
-  deferred.resolve(sampleResult);
+  t.mock.timers.tick(3000);
   await tick();
-
-  assert.equal(page.probes.some((expr) => expr.includes('window.__heluoSetDiagnosis?.') && expr.includes('"verdict":"dns"')), true);
+  const [timedOut] = results();
+  assert.equal(timedOut?.verdict, 'dns', 'the shell publishes a result by the DNS deadline');
+  assert.deepEqual(timedOut.checks.map(({ id, status, detail }) => [id, status, detail]), [
+    ['dns', 'fail', 'ETIMEDOUT'],
+    ['tcp', 'skipped', ''],
+    ['http', 'skipped', ''],
+  ]);
   const logText = readFileSync(log, 'utf8');
   assert.match(logText, /=== 2026-12-03T02:20:00\.000Z IAM 连通性诊断 ===/u);
-  assert.match(logText, /✕ 域名解析：ENOTFOUND/u);
+  assert.match(logText, /✕ 域名解析：ETIMEDOUT/u);
+
+  page.own['did-navigate-in-page']({}, statusUrl.href, true);
+  assert.deepEqual(probed, ['https://idp.corp.example/x', 'https://idp.corp.example/x']);
+  await tick();
+  assert.equal(results()[1]?.checks[0].detail, 'ENOTFOUND');
+  pendingLookup.resolve([{ address: '192.0.2.10', family: 4 }]);
+  await tick();
+  assert.equal(tcpAttempts, 0, 'a timed-out lookup must not advance to TCP after resolving');
+  assert.equal(results().length, 2, 'a late lookup must not replace the current result');
 
   // Subsequent retry succeeds; #heluo-diagnose after workspace loads must be ignored.
-  deferred = Promise.withResolvers();
   shouldPassSetup = true;
   const retryUrl = new URL(statusUrl);
   retryUrl.hash = '#heluo-retry';
@@ -2236,7 +2256,7 @@ test('IAM failure exposes diagnose=1 and #heluo-diagnose probes target, logs res
   assert.equal(page.loads.length, 1);
   page.own['did-navigate-in-page']({}, statusUrl.href, true);
   await tick();
-  assert.equal(probed.length, 1, 'diagnosis signal must be ignored once workspace has loaded');
+  assert.equal(probed.length, 2, 'diagnosis signal must be ignored once workspace has loaded');
 });
 
 test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t) => {

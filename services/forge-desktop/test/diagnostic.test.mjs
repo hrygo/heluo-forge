@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import {
   DIAGNOSTIC_LOG_PARTS,
@@ -315,6 +316,67 @@ test('状态页约束：读取明细并只以文本显示，无外链、无脚�
     assert.ok(problems.length > 0, 'a mutated page must produce at least one problem');
     assert.match(problems.join('\n'), pattern);
   }
+});
+
+test('状态页开始新诊断后只复制当次结论，等待和超时期间只复制错误上下文', async (t) => {
+  const page = readFileSync(join(HERE, '..', 'resources', 'status.html'), 'utf8');
+  const script = /<script>([\s\S]+)<\/script>/u.exec(page)[1];
+  const elements = new Map();
+  const clicks = new Map();
+  function createElement(id) {
+    return {
+      dataset: {},
+      addEventListener(event, listener) {
+        if (event === 'click') clicks.set(id, listener);
+      },
+      append() {},
+      replaceChildren() {},
+      focus() {},
+      select() {},
+    };
+  }
+  const document = {
+    createElement,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, createElement(id));
+      return elements.get(id);
+    },
+  };
+  const copied = [];
+  let clipboardAvailable = true;
+  const clipboard = {
+    async writeText(text) {
+      if (!clipboardAvailable) throw new Error('clipboard unavailable');
+      copied.push(text);
+    },
+  };
+  const window = { navigator: { clipboard } };
+  const location = { search: '?state=failed&code=FIRST_RUN_FAILED&diagnose=1' };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  runInNewContext(script, { document, window, location, URLSearchParams, setTimeout, clearTimeout });
+
+  const diagnose = clicks.get('diagnose-btn');
+  const copy = clicks.get('copy-diag-btn');
+  const errorContext = '错误码：FIRST_RUN_FAILED';
+  diagnose();
+  window.__heluoSetDiagnosis({ checks: [{ status: 'fail', label: '域名解析', detail: 'ENOTFOUND' }] });
+  await copy();
+  assert.match(copied.at(-1), /诊断：域名解析 ✕ ENOTFOUND/u);
+
+  diagnose();
+  await copy();
+  assert.equal(copied.at(-1), errorContext);
+  t.mock.timers.tick(15000);
+  assert.equal(elements.get('diagnose-btn').disabled, false);
+  clipboardAvailable = false;
+  await copy();
+  assert.equal(elements.get('copy-text').textContent, errorContext);
+
+  diagnose();
+  assert.equal(elements.get('copy-text').hidden, true, 'starting a diagnosis clears the visible copy fallback');
+  window.__heluoSetDiagnosis({ checks: [{ status: 'ok', label: '域名解析', detail: '解析到 1 个地址' }] });
+  await copy();
+  assert.equal(elements.get('copy-text').textContent, errorContext + '\n诊断：域名解析 ✓ 解析到 1 个地址');
 });
 
 test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长 detail 折叠为单行有界文本', () => {

@@ -7,6 +7,7 @@ import { CLIENT_SECRET_BINDING_PATH } from './first-run.mjs';
 
 const DETAIL_LIMIT = 200;
 const DEFAULT_TIMEOUT_MS = 5000;
+const MAX_DNS_WAIT_MS = 3000;
 const REASON_URL = /：(https?:\/\/\S+)$/u;
 
 const oneLine = (text) => String(text ?? '').replace(/\s+/gu, ' ').trim();
@@ -145,8 +146,13 @@ export async function probeIam(
   ];
 
   // 1. DNS lookup
+  let dnsTimer;
   try {
-    const addresses = await lookup(host, { all: true });
+    // Bound the wait independently of the OS resolver, which may finish later.
+    const deadline = new Promise((_, reject) => {
+      dnsTimer = setTimeout(() => reject(new Error('ETIMEDOUT')), Math.min(timeoutMs, MAX_DNS_WAIT_MS));
+    });
+    const addresses = await Promise.race([lookup(host, { all: true }), deadline]);
     if (!Array.isArray(addresses) || addresses.length === 0) {
       checks[0] = { id: 'dns', label: '域名解析', status: 'fail', detail: '未解析到地址' };
       return failureResult({
@@ -168,6 +174,8 @@ export async function probeIam(
       verdict: 'dns',
       hint: '本机解析不到 IAM 域名，请连接企业网络或 VPN 后重试。',
     });
+  } finally {
+    clearTimeout(dnsTimer);
   }
 
   // 2. TCP connect
@@ -192,7 +200,7 @@ export async function probeIam(
   try {
     response = await fetchImpl(parsed.href, {
       signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'follow',
+      redirect: 'error',
     });
   } catch (error) {
     const cause = error?.cause;

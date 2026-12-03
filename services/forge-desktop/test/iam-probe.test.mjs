@@ -14,24 +14,18 @@ function temp(t, prefix = 'forge-iam-probe-') {
   return dir;
 }
 
-function fakeSocket({ event = 'connect', error, delayMs = 0 } = {}) {
-  return ({ host, port }) => {
+function fakeSocket({ event = 'connect', error } = {}) {
+  return () => {
     const socket = new EventEmitter();
     socket.destroyed = false;
     socket.destroy = () => {
       socket.destroyed = true;
     };
-    socket.setTimeout = (_ms, cb) => {
-      if (event === 'timeout') {
-        const timer = setTimeout(cb, delayMs);
-        timer.unref?.();
-      }
-    };
-    const timer = setTimeout(() => {
-      if (event === 'connect') socket.emit('connect', { host, port });
-      else if (event === 'error') socket.emit('error', error ?? new Error('connect failed'));
-    }, delayMs);
-    timer.unref?.();
+    // Dispatch once the probe has installed its listeners.
+    queueMicrotask(() => {
+      if (event === 'error') socket.emit('error', error ?? new Error('connect failed'));
+      else socket.emit(event);
+    });
     return socket;
   };
 }
@@ -155,14 +149,29 @@ test('probeIam: TCP ECONNREFUSED returns admin hint and skips HTTP', async () =>
 test('probeIam: TCP timeout returns network/VPN hint', async () => {
   const result = await probeIam('https://iam.corp.example/.well-known/openid-configuration', {
     lookup: async () => [{ address: '192.0.2.10', family: 4 }, { address: '2001:db8::1', family: 6 }],
-    connect: fakeSocket({ event: 'timeout', delayMs: 5 }),
-    timeoutMs: 30,
+    connect: fakeSocket({ event: 'timeout' }),
   });
   assert.equal(result.verdict, 'tcp');
   assert.equal(result.hint, '网络不通，请确认企业网络、VPN 或代理已放行。');
   assert.equal(result.checks[0].detail, '解析到 2 个地址');
   assert.deepEqual(result.checks[1], { id: 'tcp', label: '端口连通', status: 'fail', detail: 'ETIMEDOUT' });
   assert.equal(result.checks[2].status, 'skipped');
+});
+
+test('probeIam: Discovery request rejects redirects and reports an HTTP failure', async () => {
+  const url = 'https://iam.corp.example/.well-known/openid-configuration';
+  const requests = [];
+  const result = await probeIam(url, {
+    lookup: async () => [{ address: '192.0.2.10', family: 4 }],
+    connect: fakeSocket(),
+    fetchImpl: async (target, { redirect }) => {
+      requests.push({ target, redirect });
+      throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+    },
+  });
+  assert.deepEqual(requests, [{ target: url, redirect: 'error' }]);
+  assert.equal(result.verdict, 'http');
+  assert.equal(result.checks[2].status, 'fail');
 });
 
 test('probeIam: HTTP non-2xx, socket close, and missing issuer return http verdict', async () => {
