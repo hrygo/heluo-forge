@@ -10,7 +10,9 @@
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。
 
-**桌面壳内认证**（2026-12-04，本机合成环境）。离线用例覆盖账号设置、提醒条、首启向导、管理路由的桌面标头与授权存储隔离，CLI 通过隔离的实际 SQLite 存储分别读回桌面和 Web 身份。Electron 44.7.0 隔离探针核验同源 MFA、认证 Cookie 与工作台隔离、回调成功后关窗、错误回调状态的拦截及界面取消。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响域及真实刷新结果待企业联调。
+**桌面壳内认证**（2026-12-04，本机合成环境）。离线用例覆盖账号设置、提醒条、首启向导、管理路由的桌面标头与授权存储隔离，CLI 通过隔离的实际 SQLite 存储分别读回桌面和 Web 身份。Electron 44.7.0 隔离探针核验同源 MFA、认证 Cookie 与工作台隔离、回调成功后关窗、错误回调状态和新窗口请求的拦截及界面取消。
+
+macOS arm64 安装包 `0.1.0-iam.uat.2`（源码 `5aa8280b1215b3a70ff01f5856b4eea97844c62c`，DMG SHA-256 `c9f66d37478fe28cdbc37e04683f31e3f5f2b7e8d3b32c1697e57ac232b27f8a`）从挂载镜像复制后首启。向导在壳内完成取消、重登、MFA 和回调，独立 Chrome 测试配置的业务标签页前后相同。相同合成身份的业务浏览器退出并回到登录页后约 44 秒，同一 Host 和 `renewalId` 记录 `renewal-fired` 与 `refresh-committed`，随后工作台新请求获模拟网关 HTTP 200 和回复。包内 Node 启动的 IAM CLI 读回同一隔离凭据库的桌面身份。企业页面与 MFA 兼容性、普通业务系统 IAM 单点退出的影响范围和真实续期待 [联调交接 issue #651](https://github.com/hrygo/heluo-forge/issues/651) 取证。
 
 ## 多端与网关证据
 
