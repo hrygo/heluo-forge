@@ -127,12 +127,13 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'iam-cli-registration']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
   '        [--engineering <目录>] [--sha256 <hex>] [--dsh <path>] [--install-host] [--host-version <ver>]',
   '        [--dry-run] [--json]',
+  '        或 --unregister-cli --profile <web|heluo-desktop> [--json]',
   '',
   '  --release <目录>   私版交付目录（须含 private-release.json 与同名 tgz）',
   '  --engineering <目录>',
@@ -256,6 +257,8 @@ export function parseArgs(argv) {
     sha256: undefined,
     dsh: undefined,
     installHost: false,
+    unregisterCli: false,
+    registrationNode: undefined,
     hostVersion: DEFAULT_HOST_VERSION,
     pnpmFromHost: false,
     reinstallOnStoreMismatch: false,
@@ -274,6 +277,7 @@ export function parseArgs(argv) {
     ['--dsh', 'dsh'],
     ['--host-version', 'hostVersion'],
     ['--pnpm-store', 'pnpmStore'],
+    ['--registration-node', 'registrationNode'],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -291,6 +295,10 @@ export function parseArgs(argv) {
     }
     if (arg === '--install-host') {
       options.installHost = true;
+      continue;
+    }
+    if (arg === '--unregister-cli') {
+      options.unregisterCli = true;
       continue;
     }
     if (arg === '--pnpm-from-host') {
@@ -325,6 +333,20 @@ export function parseArgs(argv) {
     throw new InitError('BAD_ARGUMENT', `init: 未知参数「${arg}」`, '可用参数见 --help。');
   }
   if (options.help) return options;
+  if (options.unregisterCli) {
+    const allowed = new Set(['--json', '--unregister-cli', '--profile', `--profile=${options.profile}`, options.profile]);
+    if (options.registrationNode !== undefined && options.profile === 'heluo-desktop' && isAbsolute(options.registrationNode)) {
+      allowed.add('--registration-node');
+      allowed.add(options.registrationNode);
+    }
+    if (!['web', 'heluo-desktop'].includes(options.profile) || argv.some((arg) => !allowed.has(arg))) {
+      throw new InitError('BAD_ARGUMENT', 'init: --unregister-cli 只接受 --profile web 或 --profile heluo-desktop', '用 --help 查看用法。');
+    }
+    return options;
+  }
+  if (options.registrationNode !== undefined) {
+    throw new InitError('BAD_ARGUMENT', 'init: --registration-node 只用于桌面卸载', '用 --help 查看用法。');
+  }
   if (options.release === undefined) {
     throw new InitError('BAD_ARGUMENT', 'init: 缺少 --release <交付目录>', '先提供含 private-release.json 与同名 tgz 的交付目录。');
   }
@@ -2261,12 +2283,55 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
  *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
  *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
  */
-export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch } = {}) {
+function employeeCliRoot() {
+  return dirname(dirname(fileURLToPath(import.meta.url)));
+}
+
+function employeeCliSettings(cli, profile, release) {
+  if (cli !== undefined) return profile.name === 'heluo-desktop' && cli.session === 'desktop' ? cli : undefined;
+  const assetsRoot = employeeCliRoot();
+  const packageDirectory = join(assetsRoot, 'enterprise-plugin');
+  if (profile.name === 'web' && existsSync(join(assetsRoot, 'employee-manifest.json')) && existsSync(packageDirectory)
+      && realpathSync(release.dir) === realpathSync(packageDirectory)) {
+    return { assetsRoot, session: 'web', node: process.execPath };
+  }
+  return undefined;
+}
+
+async function loadCliTools(assetsRoot) {
+  const bundled = new URL('./cli-registration.mjs', import.meta.url);
+  const source = new URL('./lib/cli-registration.mjs', import.meta.url);
+  if (basename(dirname(fileURLToPath(import.meta.url))) === 'scripts' && existsSync(source)) return import(source.href);
+  if (assetsRoot !== undefined) {
+    const root = resolve(assetsRoot);
+    if (realpathSync(join(root, 'installer')) !== realpathSync(dirname(fileURLToPath(import.meta.url)))) {
+      throw Object.assign(new Error('employee installer mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+    }
+    const sums = readFileSync(join(root, 'SHA256SUMS'), 'utf8').split(/\r?\n/u);
+    if (!sums.includes(`${sha256File(fileURLToPath(bundled))}  installer/cli-registration.mjs`)) {
+      throw Object.assign(new Error('employee installer helper mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+    }
+  }
+  return import(bundled.href);
+}
+
+/** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
+export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false }) {
+  const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
+  if (artifactIdentityOf({ dir: profileDir }, release).identity !== 'confirmed') {
+    throw Object.assign(new Error('installed artifact does not match the employee package'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  }
+  const { registerCli } = await loadCliTools(assetsRoot);
+  return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
+}
+
+export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings } = {}) {
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
   let releaseLock;
   let retainRecoveryLock = false;
+  let releaseCliLease;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -2278,6 +2343,25 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     const options = parseArgs(argv);
     if (options.help) {
       return { code: 0, lines: [USAGE], warnings, result: { ok: true, status: 'help', usage: USAGE } };
+    }
+    if (options.unregisterCli) {
+      const session = options.profile === 'web' ? 'web' : 'desktop';
+      const profileDir = join(dshHomeOf(env, home), 'profiles', options.profile);
+      try {
+        const { unregisterCli } = await loadCliTools();
+        unregisterCli({ session, profileDir, env, home, expectedNode: options.registrationNode });
+      } catch (error) {
+        const code = typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
+        throw new InitError(code, '无法清理所选形态的命令行登记。', '请确认没有安装或修复正在运行，并从统一员工包重试。');
+      }
+      return { code: 0, lines: ['已取消所选形态的命令行登记。'], warnings, result: { ok: true, status: 'unregistered', session } };
+    }
+    if (exec === null) {
+      // The profile check and real dsh child must agree on the home, even when
+      // runInit is used from an application or an isolated install rehearsal.
+      const run = defaultExec();
+      const root = dshHomeOf(env, home);
+      exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
@@ -2471,6 +2555,37 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         selected: preserveNative ? suitePlan.selected : false,
       },
     } : null;
+    const cliOptions = employeeCliSettings(cliSettings, profile, release);
+    let cliFailure;
+    const unavailableCli = (error) => {
+      const code = typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
+      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或在小原办公的帮助菜单修复命令行工具。`);
+      return { status: 'unavailable', code };
+    };
+    const withdrawCliForUpdate = async () => {
+      if (cliOptions === undefined) return;
+      try {
+        const { beginCliUpdate } = await loadCliTools(cliOptions.assetsRoot);
+        releaseCliLease = beginCliUpdate({ ...cliOptions, profileDir: profile.dir, env, home });
+      } catch (error) {
+        cliFailure = unavailableCli(error);
+        if (error?.code === 'IAM_CLI_REGISTRATION_BUSY') {
+          throw new InitError(error.code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
+        }
+      }
+    };
+    const completeCli = async () => {
+      if (cliOptions === undefined) return {};
+      if (cliFailure !== undefined) return { cli: cliFailure };
+      try {
+        const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
+        if (registered.status === 'path-manual') warnings.push(registered.session === 'web'
+          ? `命令行工具需手动加入 PATH，或使用绝对路径：${registered.commandPath}`
+          : '命令行工具需手动加入 PATH，请打开帮助菜单查看命令路径。');
+        else lines.push('命令行工具已登记。首次启动对应产品后，新终端可查询登录状态。');
+        return { cli: registered };
+      } catch (error) { return { cli: unavailableCli(error) }; }
+    };
     const engineeringResultOf = (identity) => (engineeringPlan === null
       ? preservedEngineeringResult ?? {}
       : {
@@ -2514,6 +2629,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         refusal.next = `安装记录未改动；凭据状态未确认。请管理员核对凭据及交付文件，核对前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
         throw refusal;
       }
+      const registration = await completeCli();
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));
       return {
@@ -2527,6 +2643,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           verified: verification.verified,
           ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
+          ...registration,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
         },
@@ -2647,14 +2764,15 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     // 预检发现不一致：未获修复授权，就在改动 profile 之前停下；已获授权，就先清空再执行
     // 卸载与安装——「先删后装」的两侧因此都是确认过健康的操作。反应式自愈保留：预检漏报
     // （比对误判一致）时，包操作撞上的仍是同一条修复路径，只是晚一步。
-    if (preflight !== null && preflight.verdict === 'mismatch') {
-      if (!options.reinstallOnStoreMismatch) {
-        throw new InitError(
-          'PROFILE_STORE_MISMATCH',
-          `init: store 预检：profile「${profile.name}」的 node_modules 由另一个 pnpm store 装入（记录的 store：${preflight.recorded}；本次将用：${preflight.providedLabel}），未获修复授权，未改动 profile`,
-          `退出占用该 profile 的 DSH 进程，删除 profiles/${profile.name}/node_modules 后重跑；该 profile 里其他来源的插件须仍能重新获取。`,
-        );
-      }
+    if (preflight?.verdict === 'mismatch' && !options.reinstallOnStoreMismatch) {
+      throw new InitError(
+        'PROFILE_STORE_MISMATCH',
+        `init: store 预检：profile「${profile.name}」的 node_modules 由另一个 pnpm store 装入（记录的 store：${preflight.recorded}；本次将用：${preflight.providedLabel}），未获修复授权，未改动 profile`,
+        `退出占用该 profile 的 DSH 进程，删除 profiles/${profile.name}/node_modules 后重跑；该 profile 里其他来源的插件须仍能重新获取。`,
+      );
+    }
+    await withdrawCliForUpdate();
+    if (preflight?.verdict === 'mismatch') {
       storeRepaired = true;
       lines.push(`store 预检：先清空 profiles/${profile.name}/node_modules（--reinstall-on-store-mismatch）`);
       lines.push(resetProfileNodeModules(profile.dir) === 'removed'
@@ -2743,6 +2861,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     const identity = identities.get(ENTRY_PACKAGE);
     const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
+    const registration = await completeCli();
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));
     return {
@@ -2756,6 +2875,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         ...(replacing === null ? {} : { previousVersion: replacing }),
         verified: verification.verified,
         clientSecret: secret.status,
+        ...registration,
         artifact: { ...artifact, identity: identity.identity, detail: identity.detail },
         ...engineeringResultOf(identities.get(ENGINEERING_PACKAGE)?.identity),
       },
@@ -2778,7 +2898,9 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     }
     return { code: 1, lines: [`失败：${known.code}`, known.message, `下一步：${known.next}`], warnings: [], result: failure, progress };
   } finally {
-    if (!retainRecoveryLock) releaseLock?.();
+    try { releaseCliLease?.(); } finally {
+      if (!retainRecoveryLock) releaseLock?.();
+    }
   }
 }
 

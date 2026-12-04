@@ -56,6 +56,7 @@ const DEFAULT_BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
 const DEFAULT_APP_DIR = join('services', 'forge-desktop');
 const DEFAULT_AFTER_PACK = fileURLToPath(new URL('./lib/desktop-after-pack.mjs', import.meta.url));
 const DEFAULT_DIRECT_EXTRACT = fileURLToPath(new URL('./lib/desktop-nsis-direct-extract.mjs', import.meta.url));
+const CLI_UNINSTALL_INCLUDE = fileURLToPath(new URL('./lib/desktop-cli-uninstall.nsh', import.meta.url));
 
 const TARGET_ARCHES = Object.freeze({
   dir: ['arm64', 'x64', 'universal'],
@@ -269,6 +270,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     electronLanguages: [...ELECTRON_LANGUAGES],
     win: { icon: join(iconsDir, WIN_ICON), target: [{ target: 'nsis', arch: ['x64'] }] },
     nsis: {
+      include: CLI_UNINSTALL_INCLUDE,
       guid: identity.upgradeGuid,
       artifactName: `${identity.executableName}-\${version}-setup-\${arch}.\${ext}`,
       shortcutName: identity.displayName,

@@ -21,8 +21,8 @@ export const STORE_ARTIFACT = Object.freeze({
   KEYRING: 'iam-keyring',
 });
 
-/** 取票通道的可执行名（`bin/heluo-forge.mjs` 由 shebang 直接执行时也算）。 */
-export const CLI_NAMES = Object.freeze(['heluo-forge', 'heluo-forge.mjs']);
+/** 取票通道的可执行名，覆盖安装后的启动器和 IAM 插件脚本。 */
+export const CLI_NAMES = Object.freeze(['heluo-forge', 'heluo-forge.exe', 'heluo-forge.mjs']);
 
 /** 命令里裸文件名即可确认是存档的指纹。 */
 const STORE_FILE_FINGERPRINTS = Object.freeze([/^credentials\.sqlite(?:[-.].*)?$/u, /^keyring\.json$/u]);
@@ -363,8 +363,8 @@ const DATA_COMMANDS = new Set([
 ]);
 
 function isCliToken(token) {
-  const base = token.split(/[\\/]/u).pop() ?? token;
-  return CLI_NAMES.includes(base);
+  const base = token.split(/[\\/]/u).at(-1);
+  return CLI_NAMES.includes(base.toLowerCase());
 }
 
 function isDataCommand(executable) {
@@ -405,7 +405,10 @@ function scanCommands(text, depth = 0) {
       // 只输出/转写参数的命令：`echo 'Usage: heluo-forge auth token'` 是文档内容，不是取票。
       continue;
     } else if (isCliToken(executable)) {
-      const [command, subcommand] = args.filter((word) => !word.startsWith('-'));
+      const authArgs = args[0] === '--session' && (args[1] === 'web' || args[1] === 'desktop')
+        ? args.slice(2)
+        : args;
+      const [command, subcommand] = authArgs.filter((word) => !word.startsWith('-'));
       if (command === 'auth' && subcommand === 'token') {
         return { hit: true, executable, reason: 'cli' };
       }
@@ -417,8 +420,8 @@ function scanCommands(text, depth = 0) {
 /**
  * 识别命令型参数里的 CLI 取票调用。
  *
- * 覆盖：`heluo-forge auth token`、`node …/bin/heluo-forge.mjs auth token`、
- * `npx heluo-forge auth token`、`env … heluo-forge auth token`、
+ * 覆盖安装后的 `heluo-forge` / `heluo-forge.exe`、`node …/bin/heluo-forge.mjs`、
+ * 前置 `--session web|desktop` 及 `npx`、`env`、
  * `sh -c '… heluo-forge auth token'`。不覆盖运行期拼装（`"$(which …)" auth token`）。
  *
  * @param {{name?: string, arguments?: object}} exec

@@ -810,8 +810,10 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
-  for (const capability of CAPABILITIES) {
+  const flags = CAPABILITIES.filter((capability) => capability !== 'iam-cli-registration');
+  assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
+  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
+  for (const capability of flags) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
       : capability === 'engineering'

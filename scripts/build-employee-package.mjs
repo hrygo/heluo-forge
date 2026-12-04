@@ -38,6 +38,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   closeSync,
   copyFileSync,
   existsSync,
@@ -56,7 +57,8 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildPublicRelease } from './build-public-release.mjs';
-import { buildDelivery } from './release-delivery.mjs';
+import { buildDelivery, EMPLOYEE_CLI_GUIDE } from './release-delivery.mjs';
+import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
   buildConfig,
@@ -288,9 +290,8 @@ function assertDestinationFree(output, archive) {
  * @param {{tag: string, output: string, config?: object, configPath?: string, env?: object,
  *   repoRoot?: string, license?: string, withEngineering?: boolean, previousIssuers?: string[],
  *   allowDirty?: boolean, zipCommand?: string,
- *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function}} input
- *   The two `*Impl` options are injection points for tests; production always
- *   runs the real builders.
+ *   buildPublicReleaseImpl?: Function, buildDeliveryImpl?: Function, buildCliLaunchersImpl?: Function}} input
+ *   The `*Impl` options are injection points for tests.
  */
 export function buildEmployeePackage(input) {
   const root = resolve(input.repoRoot ?? repo);
@@ -374,6 +375,15 @@ export function buildEmployeePackage(input) {
       writeFileSync(join(content, 'desktop-iam.json'), stableJson(desktopIam));
     }
 
+    const cli = assembleCliAssets({
+      repoRoot: root,
+      toolRoot: repo,
+      assetsRoot: content,
+      enterpriseTarball: delivery.privateTarball,
+      buildCliLaunchersImpl: input.buildCliLaunchersImpl,
+    });
+    appendFileSync(join(content, 'INSTALL.md'), EMPLOYEE_CLI_GUIDE);
+
     // Key names only: `config` is never read below this point.
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,
@@ -382,6 +392,7 @@ export function buildEmployeePackage(input) {
       source: { commit: release.commit, dirty: isDirty(root) },
       host: { dshVersion: hostVersion(root) },
       packages,
+      cli,
       branding: delivery.branding,
       configKeys: desktopUpdate !== null ? [...delivery.configKeys, 'desktopUpdate'] : delivery.configKeys,
       clientSecretEmbedded: delivery.clientSecretEmbedded,
@@ -476,6 +487,7 @@ function main() {
     archive: result.archive,
     archiveSha256: result.archiveSha256,
     packages: result.packages,
+    cli: result.cli,
     configKeys: result.configKeys,
     clientSecretEmbedded: result.clientSecretEmbedded,
   };

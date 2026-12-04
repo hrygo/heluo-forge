@@ -197,6 +197,7 @@ async function main() {
       if (!existsSync(RUNTIME_NODE) || !existsSync(RUNTIME_PNPM)) fail('EMBEDDED_RUNTIME_MISSING', 'the bundled runtime entry the package operations run from is missing');
     },
     embeddedCommand: process.execPath,
+    cliNode: RUNTIME_NODE,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
       return resolvedEnv;

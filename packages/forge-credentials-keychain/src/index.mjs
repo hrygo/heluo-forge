@@ -6,6 +6,7 @@ import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
+import { prepareCliBinding } from './cli-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
 export const inject = [];
@@ -231,13 +232,6 @@ export const Config = {
  * @param {unknown} rawConfig
  */
 export function apply(ctx, rawConfig = {}) {
-  const result = validateConfig(rawConfig);
-  if ('issues' in result) {
-    throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {
-      issues: result.issues,
-    });
-  }
-
   if (typeof ctx?.provide !== 'function') {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.provide is required');
   }
@@ -246,6 +240,14 @@ export function apply(ctx, rawConfig = {}) {
   }
   if (typeof ctx?.effect !== 'function') {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.effect is required to own the provider lifecycle');
+  }
+
+  const publishCliBinding = prepareCliBinding(ctx.get('profileContext'));
+  const result = validateConfig(rawConfig);
+  if ('issues' in result) {
+    throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {
+      issues: result.issues,
+    });
   }
 
   const existing = ctx.get('credentials');
@@ -357,6 +359,9 @@ export function apply(ctx, rawConfig = {}) {
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));
+        if (publishCliBinding?.({ directory: resolvedDirectory, ...namespace }) === false) {
+          try { ctx.logger?.warn?.('凭据服务已就绪，CLI 绑定回执未写入。请重启对应 Host 后重试。'); } catch { /* Reporting is optional. */ }
+        }
       }
       return teardown;
     } catch (error) {

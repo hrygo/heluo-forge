@@ -38,7 +38,7 @@ function temp(t) {
 }
 
 /** An employee package as the unified build leaves it, client secret included. */
-function employeePackage(directory, { version = '1.2.3' } = {}) {
+function employeePackage(directory, { version = '1.2.3', cli = false } = {}) {
   mkdirSync(directory, { recursive: true });
   const put = (relative, content) => {
     mkdirSync(dirname(join(directory, relative)), { recursive: true });
@@ -48,12 +48,23 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
   put('enterprise-plugin/private-release.json', '{"schema":"heluo-private-release/1"}\n');
   put(SECRET, 'synthetic-client-secret-value');
   put(TARBALL, 'tarball bytes');
+  const launcher = cli ? {
+    protocol: 1,
+    entrySha256: sha256Of('IAM entry'),
+    binaries: ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].map((target) => {
+      const file = `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
+      put(file, target);
+      return { target, file, sha256: sha256Of(target) };
+    }),
+  } : null;
+  if (launcher !== null) put('installer/cli-registration.mjs', 'export {}\n');
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
     packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
     configKeys: ['iam.clientId'],
     clientSecretEmbedded: true,
+    ...(launcher === null ? {} : { cli: launcher }),
   }, null, 2)}\n`);
   const files = [];
   const walk = (current, prefix = '') => {
@@ -482,7 +493,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, cliNode, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -501,6 +512,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(dshVersion === undefined ? {} : { dshVersion }),
     bindHost,
     embeddedCommand: '/apps/electron',
+    cliNode,
     ...(resolveEnv === undefined ? { env: { PATH: '/usr/bin' } } : { resolveEnv }),
     exec,
     loadInstaller: loadInstaller ?? (() => asInstallerModule(installer ?? (async (input) => {
@@ -1166,6 +1178,67 @@ test('a package whose first run is done is not installed again; a changed one is
   const third = world(t, { version: '1.2.4', markerPath: join(first.root, 'userData', 'first-run.json') });
   assert.equal((await third.shell.outcome).started, true);
   assert.equal(third.installs.length, 1, 'another package is installed');
+});
+
+test('desktop CLI first-run failure preserves startup and the next launch repairs only registration', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  const cliNode = join(root, 'app', 'resources', 'node');
+  const cli = { assetsRoot: pkg.directory, node: cliNode, session: 'desktop' };
+  const diagnosticLog = join(root, 'first-run.log');
+  mkdirSync(profileDir, { recursive: true });
+  const options = { assets: pkg.directory, markerPath, diagnosticLog, profile: 'heluo-desktop', profileDir, cliNode };
+  const calls = [];
+  let failRepair = false;
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async (input) => {
+      calls.push({ action: 'install', input });
+      pkg.consumeSecret();
+      return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'unavailable', code: 'IAM_CLI_TARGET_UNAVAILABLE' } } };
+    },
+    repairCli: async (input) => {
+      calls.push({ action: 'repair', input });
+      if (failRepair) throw Object.assign(new Error('do not echo the underlying value'), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+      return { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+    },
+  };
+  const first = world(t, { ...options, loadInstaller: async () => installer });
+  assert.equal((await first.shell.outcome).started, true);
+  assert.deepEqual(calls.map(({ action }) => action), ['install']);
+  assert.deepEqual(calls[0].input.cli, cli);
+  assert.equal(readFirstRunMarker(markerPath).profile, 'heluo-desktop');
+  assert.equal(existsSync(join(pkg.directory, SECRET)), false);
+  assert.match(first.messages[0].message, /命令行工具未启用/);
+  assert.match(first.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
+
+  failRepair = true;
+  const second = world(t, { ...options, loadInstaller: async () => installer });
+  assert.equal((await second.shell.outcome).started, true);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
+  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: { PATH: '/usr/bin' } });
+  assert.match(second.messages[0].message, /命令行工具未启用/);
+  assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /do not echo the underlying value/);
+  const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（未启用）');
+  assert.ok(action);
+  assert.equal(action.enabled, true);
+
+  failRepair = false;
+  action.click();
+  await tick();
+  assert.equal(second.messages.length, 2);
+  assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair', 'repair']);
+  assert.match(second.messages[1].message, /命令行工具已启用/);
+  assert.ok(second.trays[0].menu.some(({ label }) => label === '修复命令行工具'));
+  assert.equal(second.processes.length, 1);
+
+  writeFileSync(join(pkg.directory, 'installer', 'cli-registration.mjs'), 'tampered helper');
+  const tampered = world(t, { ...options, loadInstaller: async () => assert.fail('tampered installer assets must not be loaded') });
+  assert.equal((await tampered.shell.outcome).started, true);
+  assert.match(tampered.messages[0].detail, /ASSETS_INVALID/);
+  assert.equal(calls.length, 3);
 });
 
 test('a failed first run keeps the window on the status page with a tray retry, and no dialog', async (t) => {

@@ -46,6 +46,7 @@ import { fileURLToPath } from 'node:url';
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
+import { employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { pngSize, readManifest, verifyAsset } from './derive-brand-icons.mjs';
 
@@ -804,7 +805,18 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     if (employeeAssets !== undefined) {
       const source = resolve(employeeAssets);
       if (!existsSync(join(source, 'employee-manifest.json'))) fail('ASSETS_INVALID', 'employee assets directory carries no employee-manifest.json');
-      cpSync(source, join(resources, ASSETS_DIR), { recursive: true });
+      const destination = join(resources, ASSETS_DIR);
+      // Keep the original digest list and all files it covers for desktop first run.
+      cpSync(source, destination, { recursive: true });
+      if (employeePackageHasCli(destination)) {
+        const inspected = inspectEmployeePackage(destination);
+        if (!inspected.ok) fail('ASSETS_INVALID', inspected.problems.join('; '));
+        const rule = PREBUILD_RULES[resolvedTarget];
+        const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
+        if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {
+          fail('ASSETS_INVALID', 'employee assets carry no CLI launcher for the desktop target');
+        }
+      }
       assets = ASSETS_DIR;
     }
 

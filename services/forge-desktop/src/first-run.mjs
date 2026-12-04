@@ -17,6 +17,8 @@ export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
 export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
+const CLI_HELPER_PATH = 'installer/cli-registration.mjs';
+const CLI_TARGETS = new Set(['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64']);
 const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
 const ENTRY_PACKAGE = '@heluo/forge-enterprise';
@@ -25,7 +27,7 @@ const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
 // Inside the package only: no absolute path, no `..` segment, no empty segment.
-const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\0\r\n]+$/u;
+const WITHIN_PACKAGE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*\/\/)[^\\\0\r\n]+$/u;
 
 const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -65,6 +67,30 @@ function regularFileWithin(root, relative) {
   return info.isFile();
 }
 
+function cliBinaries(manifest) {
+  const { cli } = manifest;
+  if (cli?.protocol !== 1 || !SHA256.test(cli.entrySha256 ?? '') || !Array.isArray(cli.binaries) || cli.binaries.length !== CLI_TARGETS.size) return null;
+  const targets = new Set();
+  for (const binary of cli.binaries) {
+    const target = binary?.target;
+    if (!CLI_TARGETS.has(target) || targets.has(target)) return null;
+    const file = `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
+    if (binary.file !== file || !SHA256.test(binary.sha256 ?? '')) return null;
+    targets.add(target);
+  }
+  return cli.binaries;
+}
+
+/** Read the manifest feature bit to avoid inspecting a legacy package on each launch. */
+export function employeePackageHasCli(directory) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(directory, MANIFEST_FILE), 'utf8'));
+    return manifest !== null && Object.hasOwn(manifest, 'cli');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read an employee package and prove it is intact: the manifest names the
  * enterprise plugin, the digest list covers every file the shell will rely on,
@@ -91,8 +117,10 @@ export function inspectEmployeePackage(directory) {
   if (problems.length > 0) return { ok: false, problems };
 
   let manifest;
+  let manifestBytes;
   try {
-    manifest = JSON.parse(readFileSync(join(root, MANIFEST_FILE), 'utf8'));
+    manifestBytes = readFileSync(join(root, MANIFEST_FILE));
+    manifest = JSON.parse(manifestBytes);
   } catch {
     return { ok: false, problems: [`${MANIFEST_FILE} is not valid JSON`] };
   }
@@ -123,6 +151,16 @@ export function inspectEmployeePackage(directory) {
   }
   // The digest list cannot list itself; everything else the shell relies on must be in it.
   const requiredCovered = [...required, enterprise.file];
+  if (Object.hasOwn(manifest, 'cli')) {
+    const binaries = cliBinaries(manifest);
+    if (binaries === null) return { ok: false, problems: [`${MANIFEST_FILE} has invalid CLI launcher metadata`] };
+    requiredCovered.push(CLI_HELPER_PATH, ...binaries.map(({ file }) => file));
+    for (const binary of binaries) {
+      if (listed.has(binary.file) && listed.get(binary.file) !== binary.sha256) {
+        problems.push(`${binary.file} does not match its manifest digest`);
+      }
+    }
+  }
   if (engineering !== undefined) {
     requiredCovered.push(ENGINEERING_MANIFEST, engineering.file);
     if (!regularFileWithin(root, ENGINEERING_MANIFEST)) {
@@ -154,7 +192,7 @@ export function inspectEmployeePackage(directory) {
   return {
     ok: true,
     manifest,
-    manifestDigest: digestOf(readFileSync(join(root, MANIFEST_FILE))),
+    manifestDigest: digestOf(manifestBytes),
     installerPath: join(root, INSTALLER_PATH),
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
@@ -190,9 +228,8 @@ export function readDesktopIamPolicy(directory) {
 
 /**
  * The digest of the package manifest, or null when there is no manifest. Read
- * alone, it is not proof of anything: it identifies a package that was already
- * verified and installed, so that a package whose first run is done is not
- * inspected again. (The installer removes the client secret file it consumed.)
+ * alone, it identifies a previously verified package for the first-run marker.
+ * Loading the installer for a CLI repair still requires a fresh asset check.
  */
 export function manifestDigestOf(directory) {
   try {
@@ -468,6 +505,20 @@ export function installerCapabilities(installer) {
   return capabilities;
 }
 
+function desktopCliOptions({ assets, installer, cliNode }) {
+  if (assets.manifest?.cli === undefined || !installerCapabilities(installer).has('iam-cli-registration')
+    || typeof cliNode !== 'string' || !isAbsolute(cliNode)) return null;
+  return { assetsRoot: assets.directory, node: cliNode, session: 'desktop' };
+}
+
+export async function repairProfileCli({ assets, installer, env, cliNode, profileDir }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode });
+  if (cli === null || typeof installer.repairCli !== 'function') {
+    fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the employee package cannot repair its desktop CLI registration');
+  }
+  return installer.repairCli({ ...cli, profileDir, env });
+}
+
 /**
  * Initialize the profile from the employee package, through the installer that
  * ships inside it. The installer owns every write: the plugin install, the
@@ -506,7 +557,7 @@ export function installerCapabilities(installer) {
  * installer uses its terminal form.
  *
  * @param {{assets: object, installer: object, env: object, exec: Function, scriptExec?: Function,
- *   profile: string, dsh: string, pnpmStore?: string|null}} input
+ *   profile: string, dsh: string, pnpmStore?: string|null, cliNode?: string}} input
  *   `installer` is the loaded module of the package's installer (`runInit` is
  *   its entry); `dsh` is the executable the installer is allowed to run, and
  *   `exec` starts it.
@@ -588,7 +639,7 @@ export function stageEnterpriseAssets({ assets, archiveRoot }) {
   };
 }
 
-export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore }) {
+export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
   }
@@ -613,11 +664,13 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const preserveEngineering = requestEngineering && capabilities.has('preserve-engineering-state');
   if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
   if (preserveEngineering) flags.push('--preserve-engineering-state');
+  const cli = desktopCliOptions({ assets, installer, cliNode });
   const outcome = await installer.runInit({
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,
     exec,
     ...(scriptExec === undefined ? {} : { scriptExec }),
+    ...(cli === null ? {} : { cli }),
   });
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';

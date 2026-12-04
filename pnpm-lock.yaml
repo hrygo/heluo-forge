@@ -148,6 +148,8 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
+  services/forge-cli-launcher: {}
+
   services/forge-desktop:
     devDependencies:
       electron:

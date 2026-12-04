@@ -26,7 +26,7 @@ import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const TAG = 'v1.2.3';
@@ -235,6 +235,7 @@ test('the package is complete, self-verifying and carries the configuration wher
     env: VALUES,
     withEngineering: true,
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
   });
 
   // Structure: what the employee runs, what is loaded first, and the record of both.
@@ -245,6 +246,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   );
   assert.equal(existsSync(join(output, 'installer', 'init-enterprise-plugin.mjs')), true);
   assert.equal(existsSync(`${output}.zip`), true);
+  assert.match(readFileSync(join(output, 'INSTALL.md'), 'utf8'), /--unregister-cli --profile web/);
   // A finished run leaves no staging directory behind.
   assert.deepEqual(readdirSync(out).sort(), ['heluo-forge-employee-1.2.3-assets', 'heluo-forge-employee-1.2.3-assets.zip']);
 
@@ -274,6 +276,15 @@ test('the package is complete, self-verifying and carries the configuration wher
         sha256: result.packages[1].sha256,
       },
     ],
+    cli: {
+      protocol: 1,
+      entrySha256: sha256Of('export const fixture = true;\n'),
+      binaries: ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].map((target) => ({
+        target,
+        file: `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`,
+        sha256: sha256Of(`fake executable for ${target}\n`),
+      })),
+    },
     branding: {
       manifestVersion: brandSource.version,
       identity: {
@@ -326,6 +337,11 @@ test('the package is complete, self-verifying and carries the configuration wher
   );
   assert.deepEqual([...listed.keys()].sort(), filesUnder(output).filter((file) => file !== 'SHA256SUMS'));
   for (const [file, digest] of listed) assert.equal(sha256Of(readFileSync(join(output, file))), digest, `${file} digest`);
+  assert.deepEqual(
+    readFileSync(join(output, 'installer', 'cli-registration.mjs')),
+    readFileSync(join(TOOL_ROOT, 'scripts', 'lib', 'cli-registration.mjs')),
+  );
+  for (const binary of manifest.cli.binaries) assert.equal(listed.get(binary.file), binary.sha256);
   assert.equal(result.archiveSha256, sha256Of(readFileSync(`${output}.zip`)));
 
   // The builders were asked for this tag from a clean checkout: enterprise first, engineering only on request.
@@ -340,6 +356,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   // Non-secret settings live in the patch layer of the private tarball; the
   // maker-side HTTP switch becomes the plugin's confidential-client switch.
   const entries = readBundleEntries(join(output, manifest.packages[0].file), { withContent: true });
+  assert.equal(entries.find(({ path }) => path === 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs').sha256, manifest.cli.entrySha256);
   const patch = entries.find((entry) => entry.path === 'cordis.patch.yml').content.toString('utf8');
   assert.ok(patch.includes(VALUES.HELUO_IAM_DISCOVERY_URL));
   assert.match(patch, /allowInsecureClientAuthHttp: true/);
@@ -375,6 +392,7 @@ test('without the engineering extension the package holds the enterprise plugin 
     output: join(out, 'package'),
     env: VALUES,
     buildPublicReleaseImpl: fakePublicBuilder({ commit, calls }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
   });
   assert.deepEqual(
     readdirSync(result.output).sort(),
@@ -399,6 +417,7 @@ test('no configuration value reaches the manifest, the release notes or the rece
     output: join(out, 'package'),
     env: VALUES,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
   });
   const texts = {
     manifest: readFileSync(join(result.output, EMPLOYEE_MANIFEST_FILE), 'utf8'),
@@ -463,7 +482,10 @@ test('an occupied destination is never replaced', (t) => {
   const out = temp(t, 'forge-employee-out-');
   const output = join(out, 'package');
   const build = (target = output) =>
-    buildEmployeePackage({ repoRoot: root, tag: TAG, output: target, env: VALUES, buildPublicReleaseImpl: fakePublicBuilder({ commit }) });
+    buildEmployeePackage({
+      repoRoot: root, tag: TAG, output: target, env: VALUES,
+      buildPublicReleaseImpl: fakePublicBuilder({ commit }), buildCliLaunchersImpl: fakeCliLaunchers,
+    });
   mkdirSync(output);
   writeFileSync(join(output, 'kept.txt'), 'placed by someone else');
   expectCode(build, 'OUTPUT_EXISTS', /not empty/);
@@ -495,6 +517,17 @@ test('a build whose record does not match the request is refused before the pack
   expectCode(() => buildWith(withoutCommit), 'SOURCE_UNKNOWN', /Git checkout/);
   // A record for another tag: the traceability chain is broken.
   expectCode(() => buildWith(fakePublicBuilder({ commit, tag: 'v9.9.9' })), 'TAG_MISMATCH', /v9\.9\.9/);
+  assert.deepEqual(readdirSync(out), []);
+});
+
+test('a missing entry in the private tarball prevents CLI compilation and publication', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  assert.throws(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'), env: VALUES,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit, cli: false }),
+    buildCliLaunchersImpl: () => assert.fail('entry digest must be known before compiling'),
+  }), { code: 'CLI_ENTRY_MISSING', message: /no bundled IAM CLI entry/ });
   assert.deepEqual(readdirSync(out), []);
 });
 

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { writeBundleTarball } from '../../scripts/lib/bundle-write.mjs';
@@ -98,12 +98,16 @@ function neutralPatch({ skills = false } = {}) {
 }
 
 /** The tarball a real public build produces for `name`: neutral, verifier-matched, closable. */
-export function publicTarball(name = '@heluo/forge-enterprise', { skills = false, version = '0.1.0' } = {}) {
+export function publicTarball(name = '@heluo/forge-enterprise', { skills = false, version = '0.1.0', cli = true } = {}) {
   const manifest = { name, version, license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } };
   return writeBundleTarball([
     { path: 'package.json', body: `${JSON.stringify(manifest, null, 2)}\n` },
     { path: 'cordis.patch.yml', body: neutralPatch({ skills }) },
     { path: 'README.md', body: '# fixture\n' },
+    ...(cli && name === '@heluo/forge-enterprise' ? [{
+      path: 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs',
+      body: 'export const fixture = true;\n',
+    }] : []),
     ...(skills ? [{
       path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
       body: readFileSync(join(TOOL_ROOT, 'packages/forge-skills-manager/lib/nacos.js')),
@@ -115,6 +119,16 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
   ]);
 }
 
+export function fakeCliLaunchers({ assetsRoot }) {
+  return ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].map((target) => {
+    const file = `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
+    const body = `fake executable for ${target}\n`;
+    mkdirSync(dirname(join(assetsRoot, file)), { recursive: true });
+    writeFileSync(join(assetsRoot, file), body, { mode: 0o755 });
+    return { target, file, sha256: sha256Of(body) };
+  });
+}
+
 /**
  * Stands in for `buildPublicRelease`: same output shape, no packing work.
  *
@@ -122,12 +136,12 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
  * the tag names, so the stand-in does too; a fixture that shipped `0.1.0` under
  * every tag would hide exactly the drift this versioning rule removes.
  */
-export function fakePublicBuilder({ commit, calls = [], tag }) {
+export function fakePublicBuilder({ commit, calls = [], tag, cli }) {
   return (input) => {
     calls.push(input);
     const name = input.entry ?? '@heluo/forge-enterprise';
     const version = input.pairedEnterpriseVersion ?? String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
-    const bytes = publicTarball(name, { version });
+    const bytes = publicTarball(name, { version, cli });
     const tarballName = `heluo-${name.slice('@heluo/'.length)}-${version}.tgz`;
     mkdirSync(input.output, { recursive: true });
     const tarball = join(input.output, tarballName);

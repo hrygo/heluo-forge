@@ -16,8 +16,10 @@ import { sessionView } from '../src/session-read.mjs';
 import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const USAGE = `用法：
-  heluo-forge auth whoami [--json]   输出当前身份与登录状态
-  heluo-forge auth token             输出当前可用的访问令牌（CLI 不直接刷新）
+  heluo-forge [--session web|desktop] auth whoami [--json]
+                                     输出所选会话的身份与登录状态
+  heluo-forge [--session web|desktop] auth token [--json]
+                                     输出所选会话的访问令牌（成功时始终输出原始令牌）
   heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref REF
                                      从标准输入读取密钥并写入专用凭据记录
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
@@ -29,7 +31,7 @@ const USAGE = `用法：
 环境变量：
   HELUO_FORGE_IAM_URL                 运行中的 DSH 地址（如 http://127.0.0.1:49196）；设置后
                                       auth token 经回环桥向 Host 取票，由 Host 按需刷新
-  HELUO_IAM_DESKTOP=1                 读取桌面会话与桥接能力，Host 地址须指向桌面 Host
+  HELUO_IAM_DESKTOP=1                 未指定 --session 时选择桌面会话，否则默认 Web
   HELUO_FORGE_STORE_DIRECTORY         凭据存储目录（默认与插件一致）
   HELUO_FORGE_KEYCHAIN_SERVICE        凭据命名空间的 service，默认 heluo-forge
   HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX 凭据命名空间的 account 前缀，默认 iam
@@ -171,11 +173,18 @@ async function main(argv) {
   if (args[0] === 'client-secret' && ['set', 'replace'].includes(args[1])) {
     return provisionClientSecret(args[1], args.slice(2));
   }
-  const json = args.includes('--json');
-  if (args[0] !== 'auth' || (args[1] !== 'whoami' && args[1] !== 'token')) {
+  const explicitSession = args[0] === '--session';
+  const session = explicitSession ? args[1] : undefined;
+  const authArgs = explicitSession ? args.slice(2) : args;
+  const [command, action, format] = authArgs;
+  if ((explicitSession && session !== 'web' && session !== 'desktop')
+    || command !== 'auth' || (action !== 'whoami' && action !== 'token')
+    || authArgs.length > 3 || (format !== undefined && format !== '--json')) {
     process.stderr.write(USAGE);
     return EXIT.USAGE;
   }
+  const json = format === '--json';
+  const desktop = explicitSession ? session === 'desktop' : process.env.HELUO_IAM_DESKTOP === '1';
 
   const opened = await openReader();
   if (opened.error) {
@@ -186,8 +195,7 @@ async function main(argv) {
 
   try {
     const hostUrl = process.env.HELUO_FORGE_IAM_URL;
-    const useBridge = args[1] === 'token' && Boolean(hostUrl);
-    const desktop = process.env.HELUO_IAM_DESKTOP === '1';
+    const useBridge = action === 'token' && Boolean(hostUrl);
     const recordKey = desktop ? DESKTOP_GRANT_KEY : SESSION_RECORD_KEY;
     let stored;
     try {
@@ -200,7 +208,7 @@ async function main(argv) {
     }
     const { record, clientSecretCurrent } = stored;
 
-    if (args[1] === 'whoami') {
+    if (action === 'whoami') {
       const session = clientSecretCurrent ? sessionFromRecord(record) : sessionView(undefined, 'error');
       if (json) process.stdout.write(`${JSON.stringify(session)}\n`);
       else if (session.principal) process.stdout.write(`${session.principal.subject} (${session.principal.issuer ?? 'unknown issuer'})\n`);

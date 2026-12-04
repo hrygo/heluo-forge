@@ -443,6 +443,32 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 - 不要把个人 Key、token 写入任何文件或发给他人。
 `;
 
+/** 统一员工包有平台启动器，单独的私版插件交付继续使用 profile 内入口。 */
+export const EMPLOYEE_CLI_GUIDE = `
+
+## 查询登录状态
+
+用本包安装 Web 版后，启动 dsh web 并登录。打开新终端运行：
+
+    heluo-forge auth whoami --json
+
+在小原办公桌面版完成首次初始化并登录后，查询桌面账号：
+
+    heluo-forge --session desktop auth whoami --json
+
+在独立终端中省略 --session 时，命令选择 Web。请先启动所选产品，使它确认本机凭据绑定。
+命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可在帮助菜单修复命令行工具。
+修复需要重新确认绑定时，重启所选产品。
+
+撤销 Web 命令行登记后，再执行原有的插件移除命令：
+
+    node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
+    dsh plugin --profile web remove @heluo/forge-enterprise
+
+若手工移除桌面版，可用同一员工包执行 --unregister-cli --profile heluo-desktop 清理当前用户的桌面登记。
+使用自定义 DSH_HOME 安装的用户，请在撤销时使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。
+`;
+
 /** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
 const EMBEDDED_SECRET_NOTE = `
 

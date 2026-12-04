@@ -1,0 +1,12 @@
+{
+  "name": "@heluo/forge-cli-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Native launcher for the Heluo Forge IAM CLI",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "scripts": {
+    "test": "go test ./..."
+  }
+}
