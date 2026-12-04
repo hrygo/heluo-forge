@@ -86,6 +86,35 @@ test('a command that outlives its timeout is killed and said so', async () => {
   assert.match(result.stderr, /did not finish within 10 ms and was killed/);
 });
 
+test('an aborted command never spawns, including through the embedded executor', async () => {
+  const signal = AbortSignal.abort();
+  const { spawn, calls } = fakeSpawn((child) => prints(child, { code: 0 }));
+  const exec = embeddedExec({ command: '/apps/electron', entry: '/apps/embedded-cli.mjs', spawn });
+  const direct = await runCommand('/bin/tool', [], { signal, spawn });
+  const embedded = await exec('/apps/electron', ['--version'], { signal });
+  assert.equal(calls.length, 0);
+  assert.notEqual(direct.code, 0);
+  assert.notEqual(embedded.code, 0);
+});
+
+test('an aborted embedded verifier terminates the child and waits for close', async () => {
+  const { spawn, calls } = fakeSpawn();
+  const exec = embeddedExec({ command: '/apps/electron', entry: '/apps/embedded-cli.mjs', spawn });
+  const abort = new AbortController();
+  let completed = false;
+  const pending = exec('/apps/electron', ['--version'], { signal: abort.signal });
+  void pending.then(() => { completed = true; });
+  const { child } = calls[0];
+  abort.abort();
+  assert.deepEqual(child.kills, ['SIGKILL']);
+  child.emit('error', new Error('child termination notification'));
+  child.emit('exit', null, 'SIGKILL');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed, false, 'neither error nor exit proves the child pipes closed');
+  child.emit('close', null, 'SIGKILL');
+  assert.notEqual((await pending).code, 0);
+});
+
 test('the embedded executor runs only the embedded runtime, as Node, with the dsh entry first', async () => {
   const { spawn, calls } = fakeSpawn((child) => prints(child, { out: '{}', code: 0 }));
   const base = { PATH: '/app/bin:/usr/bin', HOME: '/profiles/someone' };

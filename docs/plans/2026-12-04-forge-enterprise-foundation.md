@@ -138,3 +138,21 @@ flowchart LR
 ## 6. PR #647 整合（2026-12-04）
 
 项目负责人要求先拉取原 PR、解决冲突再提交。以远端 `cf1b83df` 为整合基点，保留原 PR 已验签的五笔提交，在其上整合隔离候选 `fbf465c3`。重复实现采用本方案的单底座契约：保护由底座登记、可选套件仍能启停、IAM 保留当前会话校验。原 PR 独有的 Linux x64 锁定宿主门禁、市场安装引导、已保存策略审计覆盖等按现有契约保留；安装与发布不引入对官方宿主源码、保护规则或生产环境的变更。
+
+## 7. 合并后的安装与桌面修复
+
+**基线：** [PR #647 的合并树](https://github.com/hrygo/heluo-forge/commit/a13fe70a119cf47b8e84436281e769ad34bd5494)。范围为审查确认的六项缺陷和归档覆盖缺口；不改变企业底座的独占/单向依赖、锁定宿主及 pnpm、旧归档回退判据、原生插件管理保护或现有 IAM 会话门禁。
+
+| 任务与文件 | 预期行为 | 反向与正向取证 |
+|---|---|---|
+| 安装事务：[员工安装器](../../scripts/init-enterprise-plugin.mjs) | 同版无写入复用按新交付摘要、安装回执与当前树判定，不要求原解压地址仍存在；修改包的维护仍核验原归档。Discovery 或只读预检失败可重试；已发起凭据写入且状态不明仍保留锁。 | [安装器用例](../../tests/init-enterprise-plugin.test.mjs)覆盖同制品异路径、旧归档缺失、写前 DNS 失败可重试、写入中断留锁；在基线确认新期望失败。 |
+| 套件生命周期：[员工安装器](../../scripts/init-enterprise-plugin.mjs)、[桌面首启](../../services/forge-desktop/src/first-run.mjs) | 底座启动证据不依赖原生安装的可选套件回执，但仍核验已选套件的精确 peer、组门与真实包内成员。无依赖、选择、目录的旧套件回执只作历史证据；桌面自动附带套件时保留已卸载状态，显式管理员安装可用新回执替换历史证据，失败恢复原回执。 | [锁定 Host 回归](../../tests/forge-enterprise-host.test.mjs)经原生 `plugin add/remove` 验证桌面复检和旧回执遗留；保留错版、重复装配和真实缺失的拒绝断言。 |
+| 复检和停止：[桌面首启](../../services/forge-desktop/src/first-run.mjs)、[运行时](../../services/forge-desktop/src/runtime.mjs)、[进程执行器](../../services/forge-desktop/src/process.mjs) | 用新版壳随 ASAR 打包的同源核验器；历史交付走有效配置/O3 检查，不需旧安装器导出新接口。首启记录后续可启动仍与实际挂载分开。停止时取消预检、禁止下一步执行并等待已开始的子进程退出。 | [首启用例](../../services/forge-desktop/test/first-run.test.mjs)和[运行时用例](../../services/forge-desktop/test/runtime.test.mjs)覆盖旧安装器、历史门禁拒绝、排队取消及在途退出。 |
+| Windows 更新：[更新器](../../services/forge-desktop/src/updater.mjs)、[窗口装配](../../services/forge-desktop/src/shell.mjs) | 员工交付保留检查、下载和查看安装包。不在无法证明跨版本保留回退材料、且安装助手不具备工作台就绪证明时启动 NSIS 或 ZIP 原位替换；转管理员维护，强制更新也不越过此限制。配套变更不提供无人值守升级。 | [更新器用例](../../services/forge-desktop/test/updater.test.mjs)验证两类 Windows 安装包路径均不停止工作台、不产生安装交接；macOS/Linux 既有行为不变。 |
+| 制品：[桌面构建](../../scripts/build-desktop-installer.mjs)、[归档核验](../../scripts/lib/desktop-archive.mjs) | 实际 ASAR 必须包含与源码一致的工作台门禁补丁和核验器；旧员工包仍可使用其自身初始安装脚本。归档比对和真实 Electron 内嵌 CLI 冒烟分别取证。 | [归档用例](../../tests/desktop-archive.test.mjs)覆盖缺件、重定向与字节不一致；按可用载荷运行打包入口，不将夹具称为已签名实机验收。 |
+
+集成复核把两条相邻路径纳入验收：交付摘要变化触发重跑且随包提供匹配套件时，若不需写包，原生已装套件可保留但不得获得受管回执；一旦写包，连同不在写入计划的旧包一起核对原归档和回退证据，不能只核对实际重装的成员。
+
+本机验证使用 Node `24.21.0`、pnpm `11.28.5`、DSH `0.2.2-rc.5`。隔离 macOS arm64 `--dir` 构建的实际 `app.asar` 由 afterPack 核对两条门禁资源，并用内嵌 Electron 的 Node 模式导入核验器、读取补丁；真实 Host 的合成包用例另验证原生套件生命周期。该构建不含员工私包、未使用正式签名，不代表正式安装包或企业认证已验。
+
+**完成判据：** 每项有基线失败及修复后通过证据；运行项目全量 `pnpm check`、锁定 Host/SDK 交付探针、`git diff --check` 和敏感扫描验签。保留 Windows 实际安装回退、目标签名包及真实企业访问的明确待验证边界。同仓修复 PR 须通过正式保护与审查；不改保护、不触发发版。

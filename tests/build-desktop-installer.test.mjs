@@ -408,8 +408,11 @@ test('打包配置：内嵌运行时整棵进归档，其余资源原样随包�
   const resourcesDir = join(root, 'resources');
   const identity = readAppIdentity(identityFile(root));
   const config = builderConfig({ identity, version: '1.2.3', resourcesDir, iconsDir: join(BRAND_DIR, 'icons'), appDir: join(REPO_ROOT, 'services', 'forge-desktop'), outputDir: join(root, 'dist') });
-  // 壳自己的代码，加上暂存资源里的 `dsh/` 一棵：归档里只有这两样。
-  assert.deepEqual(config.files.slice(0, -1), ['src/**/*', 'package.json', 'runtime-lock.json']);
+  // 壳代码、当前版本的同源核验器和暂存资源里的 `dsh/` 都进 ASAR。
+  assert.deepEqual(config.files.slice(0, -1), [
+    'src/**/*', 'package.json', 'runtime-lock.json',
+    { from: resolve(REPO_ROOT, 'scripts'), to: 'src', filter: ['init-enterprise-plugin.mjs'] },
+  ]);
   assert.deepEqual(config.files.at(-1), { from: resolve(resourcesDir), to: '.', filter: payloadFilter() });
   // 顺序就是规则：第三方开发用件先排除，许可证重新纳入，运行时不读的类型与映射图随后排除，制品目录原样保留，整棵解包的目录最后让出。
   const filter = payloadFilter();
@@ -477,6 +480,8 @@ function packedApp(t, electronPlatformName, { displayName = APP_IDENTITY.display
   const archivePath = join(resources, 'app.asar');
   const entries = [
     { path: 'src/main.mjs', content: 'the shell' },
+    { path: 'src/foundation-web.patch.yml', content: readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', 'src', 'foundation-web.patch.yml')) },
+    { path: 'src/init-enterprise-plugin.mjs', content: readFileSync(join(REPO_ROOT, 'scripts', 'init-enterprise-plugin.mjs')) },
     { path: MODULE, content: 'entry' },
     { path: NATIVE, content: MACHO, unpacked: true },
   ];
@@ -502,7 +507,7 @@ const resourcesOf = (app, electronPlatformName) => (electronPlatformName === 'da
 test('afterPack：每个平台先核对归档里的运行时与暂存逐字节一致，再清掉归档之外 Electron 自己的许可文件；macOS 另清理 Electron Framework 内多余 .lproj', async (t) => {
   const windows = packedApp(t, 'win32');
   for (const name of ELECTRON_LICENCES) writeFileSync(join(windows.appOutDir, name), `${name}\n`);
-  const archive = { files: 2, packed: 1, unpacked: 1, links: 0, trimmedManifests: 0, bytes: 'entry'.length, archiveBytes: statSync(windows.archivePath).size };
+  const archive = { files: 2, packed: 1, unpacked: 1, links: 0, trimmedManifests: 0, bytes: 'entry'.length, archiveBytes: statSync(windows.archivePath).size, foundationFiles: 2 };
   assert.deepEqual(
     await afterPack(windows.context),
     { archive, licences: { removed: 2, bytes: ELECTRON_LICENCES.reduce((sum, name) => sum + name.length + 1, 0) } },
@@ -611,6 +616,9 @@ test('afterPack 反向：归档与暂存不一致、或无从对照时，任何�
     // One byte of the packed runtime is not what was staged.
     writeAsar(app.archivePath, app.entries.map((entry) => (entry.path.endsWith('bin.js') ? { ...entry, content: 'tampered' } : entry)));
     await assert.rejects(afterPack(app.context), (error) => error.code === 'ARCHIVE_MISMATCH' && /bytes differ/u.test(error.message), electronPlatformName);
+    // Even with a complete runtime, a missing packaged Foundation gate fails the production hook.
+    writeAsar(app.archivePath, app.entries.filter((entry) => entry.path !== 'src/foundation-web.patch.yml'));
+    await assert.rejects(afterPack(app.context), (error) => error.code === 'ARCHIVE_MISMATCH' && /foundation-web\.patch\.yml/u.test(error.message), electronPlatformName);
     // The native library left inside the archive.
     writeAsar(app.archivePath, app.entries.map((entry) => ({ ...entry, unpacked: false })));
     await assert.rejects(afterPack(app.context), (error) => error.code === 'NATIVE_PACKED', electronPlatformName);

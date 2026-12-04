@@ -10,10 +10,10 @@
  */
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
@@ -30,7 +30,7 @@ import { primaryRuntimeVariable } from './primary-runtime.mjs';
 import { createRuntime } from './runtime.mjs';
 import { startShell } from './shell.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from './shell-env.mjs';
-import { applyWindowsZipUpdate, createUpdater, detectWindowsInstallKind, isDedicatedAppDir, readUpdateConfig, readWindowsInstallScope } from './updater.mjs';
+import { createUpdater, detectWindowsInstallKind, readUpdateConfig } from './updater.mjs';
 
 /**
  * The one profile the shell owns, under `$DSH_HOME/profiles/`. Not `web`: that
@@ -148,11 +148,7 @@ async function resolveUpdater(trustedPackageDir) {
     currentVersion: electron.app.getVersion(),
     platform: process.platform,
     installKind,
-    resolveNsisScope: async () => {
-      const metadata = JSON.parse(readFileSync(join(electron.app.getAppPath(), 'package.json'), 'utf8'));
-      return readWindowsInstallScope({ guid: metadata.heluoUpgradeGuid, execPath: process.execPath });
-    },
-    isDedicatedDir: () => isDedicatedAppDir(dirname(process.execPath), basename(process.execPath)),
+    windowsFoundationMaintenance: true,
     feedUrl: config.feedUrl,
     channel: config.channel,
     publicKey: config.publicKey ?? null,
@@ -225,16 +221,23 @@ async function main() {
       const env = requireResolvedEnv();
       return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env });
     },
-    createRuntime: (options) => createRuntime({
-      ...options,
-      beforeStart: () => {
-        const env = requireResolvedEnv();
-        return verifyProfileForWorkspace({
-          profileDir: profileDirectory(env), candidates: assetsCandidates, loadInstaller,
-          profile: PROFILE, dsh: process.execPath, env, exec, runtimePatch: FOUNDATION_WEB_PATCH,
-        });
-      },
-    }),
+    // The packaged shell owns revalidation. First run provides no cancellation
+    // (quit waits for the transaction); its read-only commands still wait for close.
+    verifyWorkspace: (signal = new AbortController().signal) => {
+      const env = requireResolvedEnv();
+      return verifyProfileForWorkspace({
+        profileDir: profileDirectory(env), profile: PROFILE, dsh: process.execPath, env,
+        runtimePatch: FOUNDATION_WEB_PATCH,
+        exec: (bin, args, options) => exec(bin, args, { ...options, signal }),
+        verifyInstalled: async (input) => {
+          signal.throwIfAborted();
+          const { verifyInstalledFoundation } = await import('./init-enterprise-plugin.mjs');
+          signal.throwIfAborted();
+          await verifyInstalledFoundation(input);
+        },
+      });
+    },
+    createRuntime,
     spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
@@ -243,15 +246,6 @@ async function main() {
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
-    applyZipUpdate: (zipPath, { beforeHandoff }) => applyWindowsZipUpdate({ zipPath, beforeHandoff }),
-    spawnInstaller: (installerPath, args) => new Promise((resolve, reject) => {
-      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        resolve(child.pid);
-      });
-    }),
   }).outcome;
 }
 

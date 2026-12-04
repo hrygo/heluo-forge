@@ -15,9 +15,16 @@
 import { createHash } from 'node:crypto';
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, posix, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import { DSH_DIR, isPackaged, isUnpacked, stagedRuntime } from './desktop-payload.mjs';
+
+export const FOUNDATION_VERIFIER_SOURCE = fileURLToPath(new URL('../init-enterprise-plugin.mjs', import.meta.url));
+const FOUNDATION_SHELL_FILES = new Map([
+  ['src/foundation-web.patch.yml', new URL('../../services/forge-desktop/src/foundation-web.patch.yml', import.meta.url)],
+  [`src/${basename(FOUNDATION_VERIFIER_SOURCE)}`, FOUNDATION_VERIFIER_SOURCE],
+]);
 
 export class ArchiveError extends Error {
   constructor(code, message) {
@@ -177,15 +184,16 @@ function compareWithStaged(path, bytes, stagedPath) {
 /**
  * Check the archive's runtime against the staged tree.
  *
- * @param {{archivePath: string, resourcesDir: string}} input
+ * @param {{archivePath: string, resourcesDir: string, requireFoundationShell?: boolean}} input
  *   `archivePath` is `app.asar`; `resourcesDir` is the staged directory it was packed from.
- * @returns {{files: number, packed: number, unpacked: number, links: number, trimmedManifests: number, bytes: number, archiveBytes: number}}
+ *   The production afterPack hook also requires the two Foundation startup files inside the ASAR.
+ * @returns {{files: number, packed: number, unpacked: number, links: number, trimmedManifests: number, bytes: number, archiveBytes: number, foundationFiles?: number}}
  *   `trimmedManifests` counts the dependency manifests electron-builder removed metadata from.
  * @throws {ArchiveError} `ARCHIVE_INVALID` when the archive cannot be read, `ARCHIVE_UNVERIFIED` when there is
  *   no staged tree to compare with, `NATIVE_PACKED` when a native program or library is inside the archive,
  *   and `ARCHIVE_MISMATCH` when the archive is not the staged tree.
  */
-export function verifyRuntimeArchive({ archivePath, resourcesDir }) {
+export function verifyRuntimeArchive({ archivePath, resourcesDir, requireFoundationShell = false }) {
   let staged;
   try {
     staged = stagedRuntime(resourcesDir);
@@ -199,6 +207,23 @@ export function verifyRuntimeArchive({ archivePath, resourcesDir }) {
     const problems = [];
     const native = [];
     const summary = { files: 0, packed: 0, unpacked: 0, links: 0, trimmedManifests: 0, bytes: 0, archiveBytes: statSync(archivePath).size };
+
+    if (requireFoundationShell) {
+      summary.foundationFiles = 0;
+      for (const [path, source] of FOUNDATION_SHELL_FILES) {
+        const entry = archive.files.get(path);
+        if (entry === undefined || entry.unpacked === true || entry.link !== undefined || typeof entry.offset !== 'string') {
+          problems.push(`${path} must be a regular file packed inside the archive`);
+          continue;
+        }
+        const expected = readFileSync(source);
+        if (entry.size !== expected.length || !archive.read(entry).equals(expected)) {
+          problems.push(`${path} is not the Foundation source file: bytes differ`);
+        } else {
+          summary.foundationFiles += 1;
+        }
+      }
+    }
 
     for (const [path, entry] of archive.files) {
       if (!path.startsWith(`${DSH_DIR}/`)) continue;

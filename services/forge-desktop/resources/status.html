@@ -350,12 +350,14 @@
     const updateLabel = new Map([
       ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
       ['locate-nsis', '查看安装包'],
+      ['locate-managed', '查看安装包'],
       ['locate-package', updatePackageVersion ? `查看 ${updatePackageVersion} 安装包` : '查看安装包'],
       ['locate-zip', '查看 ZIP'], ['retry-install', '重试安装'], ['retry-open', '重试打开'],
       ['exit', '退出小原办公'],
     ]).get(updatePrimary);
     const readySummary = new Map([
       ['locate-nsis', '退出小原办公后，请在安装器中核对原作用域和安装目录。'],
+      ['locate-managed', '此更新需要管理员维护。请先保留旧版交付归档，不要自行覆盖安装目录。'],
       ['locate-zip', '退出小原办公后，请将 ZIP 解压到独立目录。'],
     ]).get(updatePrimary) ?? '请完成更新后继续使用。';
     const updateSummary = new Map([

@@ -127,7 +127,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -153,6 +153,9 @@ export const USAGE = [
   '                     记录的 store 比对：不一致且已获修复授权时先清空 node_modules，未获授权时',
   '                     以 PROFILE_STORE_MISMATCH 停止且不改动 profile；未提供时保持失败后修复',
   '  --maintenance      管理员确认目标 DSH profile 已停止；替换受管底座或研发套件时必须提供',
+  '  --preserve-engineering-state',
+  '                     仅适用于同时指定 --engineering 的受管交付：保留已卸载状态；',
+  '                     不写包时保留匹配的原生套件，不生成受管安装证据。',
   '  --install-host     找不到 dsh 时用 npm 全局安装官方宿主（需要 npm 与网络）',
   '  --host-version <v> 安装宿主时锁定的版本；缺省 ' + DEFAULT_HOST_VERSION,
   '  --dry-run          只打印将执行的命令与核验点，不写入',
@@ -257,6 +260,7 @@ export function parseArgs(argv) {
     pnpmFromHost: false,
     reinstallOnStoreMismatch: false,
     maintenance: false,
+    preserveEngineeringState: false,
     pnpmStore: undefined,
     dryRun: false,
     json: false,
@@ -299,6 +303,10 @@ export function parseArgs(argv) {
     }
     if (arg === '--maintenance') {
       options.maintenance = true;
+      continue;
+    }
+    if (arg === '--preserve-engineering-state') {
+      options.preserveEngineeringState = true;
       continue;
     }
     const separator = arg.indexOf('=');
@@ -1050,10 +1058,11 @@ async function rebindClientSecret({ scriptExec, cli, store, secret, issuer, line
  * `process.execPath`，行为与引入本参数之前逐字一致；桌面壳传入自己的执行器
  * （应用二进制以 Node 运行该脚本），否则它的执行器会把 dsh 入口加在脚本路径前面。
  *
- * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string}} input
+ * `onCredentialWrite` marks dispatch to the real store; discovery and directory preflight do not write a credential.
+ * @param {{scriptExec?: Function, exec?: Function, profile: object, release: object, lines: string[], fetchImpl?: Function, storeDirectory?: string, onCredentialWrite?: () => void}} input
  * @returns {Promise<{status: 'provisioned'|'already-removed'|'absent'}>}
  */
-export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory }) {
+export async function provisionClientSecret({ scriptExec, exec, profile, release, lines, fetchImpl = fetch, storeDirectory, onCredentialWrite }) {
   if (scriptExec !== undefined && typeof scriptExec !== 'function') {
     throw new InitError(
       'BAD_ARGUMENT',
@@ -1100,6 +1109,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
   ];
   let result;
   try {
+    onCredentialWrite?.();
     result = await runScript(args, {
       timeout: PROVISION_TIMEOUT_MS,
       shell: false,
@@ -1113,8 +1123,11 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
       '密钥文件仍保留在交付目录；按提示修复后重跑本脚本即可重新预置。',
     );
   }
+  if (!Number.isInteger(result?.code)) {
+    throw new InitError('IAM_CLIENT_SECRET_PROVISION_FAILED', 'init: 凭据写入未返回可核验的退出码，密钥文件保留在交付目录');
+  }
   let reboundFrom;
-  if (typeof result?.code === 'number' && result.code !== 0) {
+  if (result.code !== 0) {
     const reason = reasonTail(result);
     const rebound = await rebindClientSecret({ scriptExec: runScript, cli, store, secret, issuer, lines });
     if (rebound.ok) reboundFrom = rebound.previous;
@@ -1921,7 +1934,7 @@ function grantsFoundationPeer(manifest, version) {
     && manifest.optionalDependencies?.[ENTRY_PACKAGE] === undefined;
 }
 
-function checkFoundationSelection(profile, release, engineering) {
+function checkFoundationSelection(profile, { version, writesBase = false, engineeringPlan = null }) {
   const { dependencies = {} } = profile.manifest;
   const selected = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(selected)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
@@ -1930,26 +1943,25 @@ function checkFoundationSelection(profile, release, engineering) {
   if (PRIVATE_FOUNDATION_MEMBERS.some((name) => Object.hasOwn(dependencies, name) || selectedForge.includes(name))) {
     throw new InitError('FOUNDATION_MEMBER_CONFLICT', 'init: 目标 profile 直接安装或选中了企业底座内件', '先由管理员处理独立安装记录；底座内件只能由企业底座归档提供。');
   }
-  for (const name of [ENTRY_PACKAGE, ENGINEERING_PACKAGE]) {
-    if (name === ENGINEERING_PACKAGE && engineering === null && !selected.includes(name)) continue;
-    const declared = Object.hasOwn(dependencies, name);
-    if ((name === ENTRY_PACKAGE && declared !== selected.includes(name)) || (!declared && selected.includes(name))) {
-      throw verifyFailure(`profile 内的 ${name} 安装和选择不一致`);
-    }
-  }
   const suiteInstalled = Object.hasOwn(dependencies, ENGINEERING_PACKAGE);
   const suiteSelected = selected.includes(ENGINEERING_PACKAGE);
-  const willSelectSuite = engineering !== null && (!suiteInstalled || suiteSelected);
-  if (willSelectSuite && selected.some((name) => ENGINEERING_MEMBERS.includes(name))) {
+  if (Object.hasOwn(dependencies, ENTRY_PACKAGE) !== selected.includes(ENTRY_PACKAGE)) throw verifyFailure(`profile 内的 ${ENTRY_PACKAGE} 安装和选择不一致`);
+  if (suiteSelected && !suiteInstalled) throw verifyFailure(`profile 内的 ${ENGINEERING_PACKAGE} 安装和选择不一致`);
+  if ((suiteSelected || engineeringPlan?.selected === true) && selected.some((name) => ENGINEERING_MEMBERS.includes(name))) {
     throw new InitError('ENGINEERING_SELECTION_CONFLICT', 'init: 已选中的独立 DOP/Gitee 与研发套件冲突', '先由管理员关闭冲突的独立扩展，或选用不带研发套件的交付。');
   }
-  if (engineering === null && (suiteSelected || (suiteInstalled && installedVersionOf(profile) !== release.version))) {
-    throw new InitError('ENGINEERING_RELEASE_REQUIRED', 'init: 目标 profile 已选中研发套件，或更换底座会使已安装的研发套件版本失配', '请提供对应同批企业底座与研发套件（--engineering）；安装器不会打开已停用的套件。');
+  if (engineeringPlan === null && suiteInstalled && writesBase) {
+    throw new InitError('ENGINEERING_RELEASE_REQUIRED', 'init: 更换底座需要同时核验已安装的研发套件', '请提供对应同批企业底座与研发套件（--engineering）；安装器不会打开已停用的套件。');
+  }
+  // A native selection requires the same peer and effective gates at boot or
+  // when reusing the base unchanged, irrespective of who installed the suite.
+  if (suiteSelected && engineeringPlan === null && !grantsFoundationPeer(installedManifestOf(profile, ENGINEERING_PACKAGE), version)) {
+    throw verifyFailure(`选中的 ${ENGINEERING_PACKAGE} 不依赖底座 ${version}`);
   }
   const standalone = selectedForge.filter((name) => name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE);
   for (const name of standalone) {
-    if (!Object.hasOwn(dependencies, name) || !grantsFoundationPeer(installedManifestOf(profile, name), release.version)) {
-      throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${release.version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
+    if (!Object.hasOwn(dependencies, name) || !grantsFoundationPeer(installedManifestOf(profile, name), version)) {
+      throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
     }
   }
   return standalone;
@@ -1975,8 +1987,8 @@ async function verifyFoundationPnpm(exec, launch, env, profile, foundation, line
 }
 
 // Desktop can recheck an already initialized profile without the original tgz
-// or secret files. The receipt is compared with the currently installed, selected
-// packages and the actual effective config; startup is still a separate verdict.
+// or secret files. Only the base requires a managed receipt here; a selected
+// optional suite still needs its exact peer, nested modules and effective gates.
 export async function verifyInstalledFoundation({ profile, dsh, env = process.env, exec, allowLegacy = false, runtimePatch }) {
   const loaded = inspectProfile({ profile, env });
   if (existsSync(foundationLockPath(loaded))) throw verifyFailure('安装事务尚未结束');
@@ -1996,19 +2008,13 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
     return;
   }
   const version = root.version;
-  const engineering = current.bundles.includes(ENGINEERING_PACKAGE);
-  const standalone = checkFoundationSelection(loaded, { version }, engineering ? {} : null);
-  const packages = engineering ? [ENTRY_PACKAGE, ENGINEERING_PACKAGE] : [ENTRY_PACKAGE];
-  for (const name of packages) {
-    const recordFile = name === ENTRY_PACKAGE ? INSTALL_RECORD_FILE : ENGINEERING_INSTALL_RECORD_FILE;
-    const record = readInstallRecord(loaded, name, recordFile);
-    if (record?.schema !== 1 || !SHA256.test(record.tarballSha256) || !SHA256.test(record.installedTreeSha256)
-      || record.version !== installedVersionOf(loaded, name)
-      || (name === ENTRY_PACKAGE && !isDeepStrictEqual(record.forgeEnterprise, foundation))
-      || (name === ENGINEERING_PACKAGE && !grantsFoundationPeer(installedManifestOf(loaded, name), version))
-      || installedTreeSha256(installedPackageDir(loaded, name)) !== record.installedTreeSha256) {
-      throw verifyFailure(`安装证据与 profile 当前的 ${name} 不一致`);
-    }
+  const standalone = checkFoundationSelection(loaded, { version });
+  const packages = current.bundles.includes(ENGINEERING_PACKAGE) ? [ENTRY_PACKAGE, ENGINEERING_PACKAGE] : [ENTRY_PACKAGE];
+  const record = readInstallRecord(loaded);
+  if (record?.schema !== 1 || !SHA256.test(record.tarballSha256) || !SHA256.test(record.installedTreeSha256)
+    || record.version !== version || !isDeepStrictEqual(record.forgeEnterprise, foundation)
+    || installedTreeSha256(installedPackageDir(loaded)) !== record.installedTreeSha256) {
+    throw verifyFailure(`安装证据与 profile 当前的 ${ENTRY_PACKAGE} 不一致`);
   }
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
   await verifyFoundationHost(cli, launch, env, foundation);
@@ -2031,14 +2037,62 @@ function originalReceipt(profile, plan) {
   }
 }
 
+function pathAbsent(path) {
+  try {
+    lstatSync(path); // A dangling link is still a residual package entry.
+    return false;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return true;
+    throw error;
+  }
+}
+
+function installationAbsent(profile, selection, name) {
+  return !Object.hasOwn(selection.dependencies, name) && !selection.bundles.includes(name)
+    && pathAbsent(installedPackageDir(profile, name));
+}
+
+function validHistoricalEngineeringReceipt(bytes) {
+  try {
+    const record = JSON.parse(bytes);
+    return record?.schema === 1 && record.package === ENGINEERING_PACKAGE
+      && typeof record.version === 'string' && /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.test(record.version)
+      && typeof record.tarballName === 'string' && /^[^/\\]+\.tgz$/u.test(record.tarballName)
+      && typeof record.tarballSha256 === 'string' && SHA256.test(record.tarballSha256)
+      && typeof record.installedTreeSha256 === 'string' && SHA256.test(record.installedTreeSha256)
+      && typeof record.installedAt === 'string' && Number.isFinite(Date.parse(record.installedAt));
+  } catch {
+    return false;
+  }
+}
+
+function recoveryUnavailable(name) {
+  return new InitError('ROLLBACK_UNAVAILABLE', `init: ${name} 缺少可核验的旧安装证据或旧制品归档`, '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。');
+}
+
+function preservesUninstalledEngineering(profile) {
+  const selection = { dependencies: profile.manifest.dependencies ?? {}, bundles: profile.manifest.dsh?.profile?.bundles ?? [] };
+  if (!Array.isArray(selection.bundles)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  try {
+    if (!installationAbsent(profile, selection, ENGINEERING_PACKAGE)) return false;
+    const bytes = originalReceipt(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE });
+    if (bytes === null) return false;
+    if (validHistoricalEngineeringReceipt(bytes)) return true;
+  } catch (error) {
+    if (error instanceof InitError) throw error;
+  }
+  throw recoveryUnavailable(ENGINEERING_PACKAGE);
+}
+
 function prepareRecovery(profile, plans, selection) {
   return plans.filter((plan) => plan.needsWrite).map((plan) => {
     const previousReceipt = originalReceipt(profile, plan);
-    if (!Object.hasOwn(selection.dependencies, plan.packageName) && !selection.bundles.includes(plan.packageName)
-      && !existsSync(installedPackageDir(profile, plan.packageName)) && previousReceipt === null) {
-      return { plan, path: null, receiptBytes: null };
-    }
     try {
+      if (installationAbsent(profile, selection, plan.packageName)
+        && (previousReceipt === null || (plan.packageName === ENGINEERING_PACKAGE && validHistoricalEngineeringReceipt(previousReceipt)))) {
+        // No previous package to reinstall; a former suite's receipt is still restored byte for byte.
+        return { plan, path: null, receiptBytes: previousReceipt };
+      }
       const record = previousReceipt === null ? null : JSON.parse(previousReceipt);
       const path = archivePathFor(profile, selection.dependencies[plan.packageName]);
       if (plan.replacing === null || record?.schema !== 1 || record.package !== plan.packageName
@@ -2048,7 +2102,7 @@ function prepareRecovery(profile, plans, selection) {
       archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
       return { plan, path, record, receiptBytes: previousReceipt };
     } catch {
-      throw new InitError('ROLLBACK_UNAVAILABLE', `init: ${plan.packageName} 缺少可核验的旧安装证据或旧制品归档`, '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。');
+      throw recoveryUnavailable(plan.packageName);
     }
   });
 }
@@ -2071,18 +2125,34 @@ function verifiedInstalledPackage(profile, plan, current) {
     || current.bundles.filter((name) => name === plan.packageName).length !== (plan.selected === false ? 0 : 1)) {
     throw verifyFailure(`实际安装、制品或选择与 ${plan.packageName} ${plan.bundle.version} 不一致`);
   }
-  archiveManifest(installedSpec, plan.packageName, plan.bundle.version, plan.bundle.sha256);
-}
-
-function retainedFoundationReceipt(profile, plan, foundation) {
-  const record = readInstallRecord(profile, plan.packageName, plan.recordFile);
-  if (plan.identity?.identity !== 'confirmed' || record?.schema !== 1
-    || (plan.packageName === ENTRY_PACKAGE && !isDeepStrictEqual(record.forgeEnterprise, foundation))) {
-    throw new InitError('FOUNDATION_RECEIPT_UNVERIFIED', `init: ${plan.packageName} 同版本安装缺少已核验的制品或底座记录`, '不会把旧记录升级为受管证据；请由管理员用已核验的交付版本和旧归档执行维护。');
+  // A no-write plan proves the reused bytes from the delivery, receipt and
+  // installation tree, not by reopening a former delivery path. A new add
+  // must still resolve to the just-verified delivery and its archive bytes.
+  if (plan.needsWrite) {
+    archiveManifest(installedSpec, plan.packageName, plan.bundle.version, plan.bundle.sha256);
+    if (realpathSync(installedSpec) !== realpathSync(plan.bundle.tarballPath)) {
+      throw verifyFailure(`宿主写入的 ${plan.packageName} 归档来源与本次交付不一致`);
+    }
   }
 }
 
-async function installFoundation({ activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, mutatesCredentials, foundation, lines }) {
+function verifyRetainedPackage(profile, plan, selection, foundation, { requireArchive = false } = {}) {
+  verifiedInstalledPackage(profile, plan, selection);
+  const record = readInstallRecord(profile, plan.packageName, plan.recordFile);
+  if (artifactIdentityOf(profile, plan.bundle, plan.packageName, plan.recordFile).identity !== 'confirmed' || record?.schema !== 1
+    || (plan.packageName === ENTRY_PACKAGE && !isDeepStrictEqual(record.forgeEnterprise, foundation))) {
+    throw new InitError('FOUNDATION_RECEIPT_UNVERIFIED', `init: ${plan.packageName} 同版本安装缺少已核验的制品或底座记录`, '不会把旧记录升级为受管证据；请由管理员用已核验的交付版本和旧归档执行维护。');
+  }
+  if (requireArchive) {
+    try {
+      archiveManifest(archivePathFor(profile, selection.dependencies[plan.packageName]), plan.packageName, plan.bundle.version, record.tarballSha256);
+    } catch {
+      throw recoveryUnavailable(plan.packageName);
+    }
+  }
+}
+
+async function installFoundation({ activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines }) {
   const identities = new Map();
   const published = [];
   let credentialStateUnknown = false;
@@ -2102,7 +2172,10 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
       || !isDeepStrictEqual(current.bundles.filter((name) => !newlyInstalled.has(name)), before.bundles)) {
       throw verifyFailure('宿主包操作改变了不属于本次维护的依赖或选择');
     }
-    for (const plan of activePlans) verifiedInstalledPackage(profile, plan, current);
+    for (const plan of activePlans) {
+      if (plan.needsWrite) verifiedInstalledPackage(profile, plan, current);
+      else verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
+    }
     const verification = await verify();
     // Publish the base receipt last. Until then the old one either still
     // matches the old tree or fails closed against the new tree and selection.
@@ -2121,8 +2194,7 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
     for (const plan of activePlans) identities.set(plan.packageName, plan.identity ?? { identity: 'confirmed' });
     // Provision last: a keychain write/rebind plus delivery-file cleanup is
     // not reversible by package rollback, and no evidence write follows it.
-    credentialStateUnknown = mutatesCredentials;
-    const secret = await provision();
+    const secret = await provision(() => { credentialStateUnknown = true; });
     return { verification, secret, identities };
   } catch (error) {
     let restored = true;
@@ -2141,7 +2213,7 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
         if (installedVersionOf(profile, plan.packageName) !== record.version
           || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
       }
-      if (newlyAdded.some(({ plan }) => existsSync(installedPackageDir(profile, plan.packageName)))) restored = false;
+      if (newlyAdded.some(({ plan }) => !pathAbsent(installedPackageDir(profile, plan.packageName)))) restored = false;
     } catch {
       restored = false;
     }
@@ -2158,8 +2230,12 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
       }
     }
     try {
-      if (!isDeepStrictEqual(profileSelection(profile), before) || await readDump() !== oldDump
+      const current = profileSelection(profile);
+      if (!isDeepStrictEqual(current, before) || await readDump() !== oldDump
         || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
+      for (const plan of activePlans) {
+        if (!plan.needsWrite) verifyRetainedPackage(profile, plan, current, foundation, { requireArchive: true });
+      }
     } catch {
       restored = false;
     }
@@ -2319,13 +2395,28 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     }
 
     const enterprisePlan = planPackageInstall(profile, { packageName: ENTRY_PACKAGE, recordFile: INSTALL_RECORD_FILE, bundle: release });
-    const engineeringPlan = engineering === null
+    const preserveEngineering = foundation !== null && engineering !== null && options.preserveEngineeringState;
+    const preserveUninstalled = preserveEngineering && preservesUninstalledEngineering(profile);
+    if (preserveUninstalled) lines.push('研发扩展：保留已卸载状态，本次不安装、不选择');
+    const suitePlan = engineering === null || preserveUninstalled
       ? null
       : planPackageInstall(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE, bundle: engineering });
-    if (foundation !== null && engineeringPlan !== null) {
-      engineeringPlan.selected = !Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE)
-        || (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE);
+    const suiteDeclared = Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE);
+    if (foundation !== null && suitePlan !== null) {
+      suitePlan.selected = !suiteDeclared || (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE);
     }
+    // A repeat desktop setup can bring matching assets without taking ownership
+    // of a native add. This exception never applies to a package write or to a
+    // present but unverifiable receipt; selected suites still pass verifyInstall.
+    const preserveNative = preserveEngineering && !enterprisePlan.needsWrite && suitePlan !== null && !suitePlan.needsWrite
+      && suiteDeclared && originalReceipt(profile, suitePlan) === null;
+    if (preserveNative) {
+      if (!grantsFoundationPeer(installedManifestOf(profile, ENGINEERING_PACKAGE), release.version)) {
+        throw verifyFailure(`原生安装的 ${ENGINEERING_PACKAGE} 不依赖底座 ${release.version}`);
+      }
+      lines.push('研发扩展：保留同版原生安装与选择，本次不生成套件安装证据');
+    }
+    const engineeringPlan = preserveNative ? null : suitePlan;
     const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
     const writes = activePlans.filter((plan) => plan.needsWrite);
     const command = foundation === null || writes.length === 0 ? enterprisePlan.command
@@ -2336,12 +2427,17 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
       throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
     }
-    const standalone = foundation === null ? [] : checkFoundationSelection(profile, release, engineering);
+    const standalone = foundation === null ? [] : checkFoundationSelection(profile, {
+      version: release.version, writesBase: enterprisePlan.needsWrite, engineeringPlan,
+    });
+    if (foundation !== null && engineeringPlan === null && profile.manifest.dsh?.profile?.bundles?.includes(ENGINEERING_PACKAGE)) {
+      verifiedPackages.push(ENGINEERING_PACKAGE);
+    }
     const verify = () => verifyInstall({
       exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone,
       ...(foundation === null ? {} : { env }),
     });
-    const provision = () => provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
+    const provision = (onCredentialWrite) => provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl, onCredentialWrite });
 
     if (plannedHostInstall) {
       lines.push(`dry-run：未找到 dsh，将执行 npm install -g ${HOST_PACKAGE}@${options.hostVersion}`);
@@ -2368,8 +2464,15 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     }
 
     const anyWrite = activePlans.some((plan) => plan.needsWrite);
+    const preservedEngineeringResult = preserveUninstalled || preserveNative ? {
+      engineering: {
+        entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
+        status: preserveNative ? 'preserved-native' : 'preserved-uninstalled',
+        selected: preserveNative ? suitePlan.selected : false,
+      },
+    } : null;
     const engineeringResultOf = (identity) => (engineeringPlan === null
-      ? {}
+      ? preservedEngineeringResult ?? {}
       : {
         engineering: {
           entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
@@ -2378,6 +2481,10 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           ...(foundation === null ? {} : { selected: engineeringPlan.selected }),
         },
       });
+
+    const dryRunEngineering = preservedEngineeringResult ?? (engineering === null ? {} : {
+      engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' },
+    });
 
     if (!anyWrite) {
       if (options.dryRun) {
@@ -2388,22 +2495,20 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           code: 0,
           lines,
           warnings,
-          result: { ...base, status: 'dry-run', command, verified: null, ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }) },
+          result: { ...base, status: 'dry-run', command, verified: null, ...dryRunEngineering },
         };
       }
       if (foundation !== null) {
         const current = profileSelection(profile);
-        for (const plan of activePlans) {
-          verifiedInstalledPackage(profile, plan, current);
-          retainedFoundationReceipt(profile, plan, foundation);
-        }
+        for (const plan of activePlans) verifyRetainedPackage(profile, plan, current, foundation);
       }
       const verification = await verify();
       let secret;
+      let credentialWriteStarted = false;
       try {
-        secret = await provision();
+        secret = await provision(() => { credentialWriteStarted = true; });
       } catch (error) {
-        if (foundation === null || release.secret?.path == null) throw error;
+        if (foundation === null || !credentialWriteStarted) throw error;
         const refusal = error instanceof InitError ? error : new InitError('IAM_CLIENT_AUTH_UNVERIFIED', 'init: 无法确认 IAM 客户端凭据是否已入库');
         refusal.rollback = { status: 'unconfirmed', credentials: 'unconfirmed' };
         refusal.next = `安装记录未改动；凭据状态未确认。请管理员核对凭据及交付文件，核对前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
@@ -2478,7 +2583,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           command,
           ...(replacing === null ? {} : { previousVersion: replacing }),
           verified: null,
-          ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }),
+          ...dryRunEngineering,
         },
       };
     }
@@ -2489,9 +2594,8 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
       const before = profileSelection(profile);
       const recovery = prepareRecovery(profile, activePlans, before);
-      for (const plan of activePlans.filter((plan) => !plan.needsWrite)) {
-        verifiedInstalledPackage(profile, plan, before);
-        retainedFoundationReceipt(profile, plan, foundation);
+      for (const plan of activePlans) {
+        if (!plan.needsWrite) verifyRetainedPackage(profile, plan, before, foundation, { requireArchive: true });
       }
       const readDump = async () => {
         const result = await runStep(cli, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
@@ -2509,7 +2613,6 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       };
       const installed = await installFoundation({
         activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
-        mutatesCredentials: release.secret?.path != null,
       });
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));

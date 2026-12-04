@@ -128,6 +128,15 @@ export function portProblem(value) {
   return null;
 }
 
+const pairedVerifier = (main) => /await import\('\.\/init-enterprise-plugin\.mjs'\)/u.test(main)
+  && /\bverifyInstalledFoundation\(input\)/u.test(main);
+
+test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async () => {
+  const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
+  assert.equal(pairedVerifier(main), true);
+  assert.equal(pairedVerifier(main.replace("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
+});
+
 /**
  * dsh is started only through the shell's own entry, which hands it the pnpm
  * of the bundled runtime; and all entry paths come from layout.mjs. Kept pure

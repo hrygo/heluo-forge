@@ -36,6 +36,7 @@ const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
   'reveal-nsis': ['locate-nsis', '查看安装包'],
+  'reveal-managed': ['locate-managed', '查看安装包'],
   'open-dmg': ['open-dmg', '打开安装包'],
   'open-deb': ['open-deb', '打开系统安装器'],
   'reveal-zip': ['locate-zip', '查看 ZIP'],
@@ -118,7 +119,8 @@ const originOf = (target) => {
  *   Menu: object, nativeImage: object, screen?: object, session: object, shell: object, dialog: object}} electron
  * @param {{platform: string, assetsCandidates: string[], markerPath: string, profile: string, bindHost: string,
  *   embeddedCommand: string, env?: object, resolveEnv?: Function, exec: Function, loadInstaller: Function,
- *   createRuntime: Function, spawnProfile: Function, runtimeOptions?: object, trayIcon?: string,
+ *   createRuntime: Function, spawnProfile: Function, verifyWorkspace?: (signal?: AbortSignal) => Promise<{foundation: boolean}>,
+ *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
@@ -128,7 +130,7 @@ const originOf = (target) => {
  */
 export function startShell(electron, options) {
   const { app } = electron;
-  const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, createRuntime, spawnProfile } = options;
+  const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, verifyWorkspace, createRuntime, spawnProfile } = options;
   const probeIam = options.probeIam ?? defaultProbeIam;
   const log = options.log ?? silentShellLog();
   const now = options.now ?? (() => new Date());
@@ -322,7 +324,10 @@ export function startShell(electron, options) {
     }
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
-    }).then((outcome) => {
+    }).then(async (outcome) => {
+      // Recheck the installed profile before recording setup. Quit waits for this
+      // check together with the installer, rather than leaving an independent child.
+      await verifyWorkspace?.();
       if (writeFirstRunMarker(markerPath, { manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion }) === null) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
@@ -570,6 +575,7 @@ export function startShell(electron, options) {
     context.runtimeStopAttempted = null;
     context.runtime = createRuntime({
       ...options.runtimeOptions,
+      ...(verifyWorkspace === undefined ? {} : { beforeStart: verifyWorkspace }),
       spawn: spawnProfile,
       // What the runtime saw, in the order it saw it; the launch address is not among it.
       onEvent: (event) => {

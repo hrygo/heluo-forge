@@ -38,7 +38,8 @@ const tailBox = () => {
  * process is asked to leave, and `{ type: 'exit', code, signal }` once its
  * exit is seen. None of them carries an address.
  *
- * @param {{ spawn: (foundation: boolean) => ProcessHandle, beforeStart?: () => Promise<{foundation: boolean} | void>,
+ * @param {{ spawn: (foundation: boolean) => ProcessHandle,
+ *   beforeStart?: (signal: AbortSignal) => {foundation: boolean} | void | Promise<{foundation: boolean} | void>,
  *   findLaunchUrl?: Function, startTimeoutMs?: number, stopGraceMs?: number, outputGraceMs?: number,
  *   setTimer?: Function, clearTimer?: Function, onEvent?: Function }} input
  *   Everything but `spawn` is an injection point for tests. `outputGraceMs`
@@ -63,6 +64,7 @@ export function createRuntime({
   let lastExit = null;
   let starting = null;
   let stopping = null;
+  let preflight = null;
   let cancelStart = null;
   let finishStop = null;
   let forceTimer;
@@ -240,6 +242,9 @@ export function createRuntime({
       onEvent({ type: 'exit', ...lastExit });
       if (child === handle) child = null;
       if (retiring === handle) retiring = null;
+      // While a restart awaits this retired process, that preflight owns the
+      // transition (including a concurrent stop), not the retired attempt.
+      if (preflight !== null) return;
       if (phase === 'stopping') {
         launch = null;
         lastFailure = null;
@@ -272,49 +277,68 @@ export function createRuntime({
     return starting;
   }
 
-  function beginChecked() {
-    if (beforeStart === undefined) return begin();
-    enter('starting');
+  function beginChecked(previous) {
+    if (beforeStart === undefined && previous === null) return begin();
+    const controller = new AbortController();
+    const { signal } = controller;
     const check = Promise.withResolvers();
-    starting = check.promise;
-    cancelStart = () => {
-      cancelStart = null;
-      starting = null;
-      check.reject(new ShellError('STOPPED', 'the web profile was stopped before verification finished'));
-    };
-    void Promise.resolve().then(beforeStart).then(
+    const settled = Promise.resolve().then(async () => {
+      // A process the runtime killed may still be letting go of its port.
+      if (previous !== null) await previous.exited;
+      signal.throwIfAborted();
+      return beforeStart?.(signal);
+    }).then(
       (readiness) => {
-        if (starting !== check.promise) return;
-        cancelStart = null;
+        if (signal.aborted) return;
+        preflight = null;
         starting = null;
         check.resolve(begin(readiness?.foundation === true));
       },
       (error) => {
-        if (starting !== check.promise) return;
-        cancelStart = null;
+        if (signal.aborted) return;
+        preflight = null;
         starting = null;
         check.reject(failWith('WORKSPACE_FOUNDATION_UNVERIFIED', error instanceof ShellError
           ? error.message : 'the managed enterprise profile could not be verified'));
       },
     );
+    preflight = {
+      settled,
+      cancel() {
+        const reason = new ShellError('STOPPED', 'the web profile was stopped before verification finished');
+        controller.abort(reason);
+        starting = null;
+        check.reject(reason);
+      },
+    };
+    starting = check.promise;
+    enter('starting');
     return check.promise;
   }
 
   function start() {
     if (phase === 'ready') return Promise.resolve({ ...launch });
-    if (starting !== null) return starting;
     if (phase === 'stopping') {
       return Promise.reject(new ShellError('STOPPING', 'the web profile is stopping; it can be started again once it has exited'));
     }
-    // A process the runtime killed may still be letting go of its port. The
-    // next one starts once its exit has been seen, or it would fail for a
-    // reason that belongs to the previous start.
-    if (retiring !== null) return (starting = retiring.exited.then(beginChecked));
-    return beginChecked();
+    if (starting !== null) return starting;
+    return beginChecked(retiring);
   }
 
   function stop() {
     if (stopping !== null) return stopping;
+    if (preflight !== null) {
+      stopping = preflight.settled.then(() => {
+        preflight = null;
+        stopping = null;
+        lastFailure = null;
+        launch = null;
+        enter('stopped');
+      });
+      enter('stopping');
+      preflight.cancel();
+      return stopping;
+    }
     if (cancelStart !== null) cancelStart();
     const handle = child;
     if (handle === null) {

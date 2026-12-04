@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,6 +44,7 @@ import {
   resetProfileNodeModules,
   runInit,
   verifyFoundationDump,
+  verifyInstalledFoundation,
   sha256File,
   shimEntryOf,
   storePreflight,
@@ -809,7 +810,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance']);
+  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
   for (const capability of CAPABILITIES) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
@@ -2235,9 +2236,18 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl } = {}) {
+function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
   const root = tempRoot(t);
   const profile = writeProfile(root, { profile: 'web', ...manifestOptions });
+  if (scriptExec !== undefined) {
+    const key = 'HELUO_FORGE_STORE_DIRECTORY';
+    const previous = process.env[key];
+    process.env[key] = join(root, 'fixture-credentials');
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
   const dshPath = writeDsh(root);
   const env = { DSH_HOME: join(profile.home, '.dsh') };
   const packageCalls = [];
@@ -2257,10 +2267,15 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
           assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
           const { manifest: packageManifest } = delivery;
           if (!Object.hasOwn(manifest.dependencies, packageManifest.name)) manifest.dsh.profile.bundles.push(packageManifest.name);
-          manifest.dependencies[packageManifest.name] = `file:${path}`;
+          manifest.dependencies[packageManifest.name] = fileSpec(path);
           const installed = join(profile.profileDir, 'node_modules', ...packageManifest.name.split('/'));
           mkdirSync(installed, { recursive: true });
           writeFileSync(join(installed, 'package.json'), JSON.stringify(packageManifest));
+          if (packageManifest.name === ENTRY_PACKAGE && scriptExec !== undefined) {
+            const cli = join(installed, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+            mkdirSync(dirname(cli), { recursive: true });
+            writeFileSync(cli, '// credential CLI fixture; the test supplies its executor');
+          }
           for (const member of delivery.members ?? []) {
             const entry = join(installed, 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
             mkdirSync(dirname(entry), { recursive: true });
@@ -2268,17 +2283,33 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
           }
         }
         writeFileSync(profile.manifestPath, JSON.stringify(manifest));
+        afterAdd(profile);
         return { code: 0, stdout: '', stderr: '' };
       }
-      return fakeExec({ profileDir: profile.profileDir }).exec(bin, args, options);
+      assert.equal(args[3], 'remove');
+      const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+      for (const name of args.slice(4)) {
+        assert.ok([ENTRY_PACKAGE, ENGINEERING_PACKAGE].includes(name));
+        const parent = join(realpathSync(profile.profileDir), 'node_modules', '@heluo');
+        const path = join(parent, name.split('/')[1]);
+        if (existsSync(path)) {
+          assert.equal(realpathSync(path), path);
+          rmSync(path, { recursive: true });
+        }
+        delete manifest.dependencies[name];
+        manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((selected) => selected !== name);
+      }
+      writeFileSync(profile.manifestPath, JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
     }
-    return { code: 0, stdout: configured, stderr: '' };
+    return { code: 0, stdout: typeof configured === 'function' ? configured() : configured, stderr: '' };
   };
   const run = (release, ...flags) => {
     deliveries.set(release.tarballPath, release);
-    return runInit({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl });
+    return runInit({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
   };
-  return { root, ...profile, deliveries, rejectNext, packageCalls, run, dump: (text) => { configured = text; } };
+  const verify = () => verifyInstalledFoundation({ profile: 'web', dsh: dshPath, env, exec });
+  return { root, ...profile, deliveries, rejectNext, packageCalls, run, verify, dump: (text) => { configured = text; } };
 }
 
 test('foundation v1 verifies effective rows and actual Host before attesting; installed is not mounted', async (t) => {
@@ -2371,40 +2402,157 @@ test('foundation replacement refuses untrusted old archives before touching the 
   assert.equal(JSON.parse(readFileSync(join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8')).version, '0.2.0');
 });
 
-test('foundation v1 keeps the workspace recovery barrier on uncertain credential provisioning', async (t) => {
-  let receiptBeforeProvision;
-  const fx = foundationFixture(t, { fetchImpl: async () => {
-    receiptBeforeProvision = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-enterprise-install.json'), 'utf8'));
-    throw new Error('synthetic provisioning error');
-  } });
-  const release = writeFoundationRelease(fx.root);
-  const secret = writeSecretBundle(release.dir);
-  release.metadata.config.secretEmbedded = true;
-  writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
-  const outcome = await fx.run(release);
-  assert.deepEqual(receiptBeforeProvision.forgeEnterprise, foundationMetadata, 'all installation evidence writes precede provisioning');
-  assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
-  assert.equal(existsSync(join(release.dir, secret.file)), true);
-  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
-  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
-  assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+const discoveryFixture = async () => ({
+  ok: true, status: 200, json: async () => ({ issuer: 'https://iam.corp.example/oidc' }),
 });
 
-test('same-version provisioning uncertainty retains the lock without changing packages or receipts', async (t) => {
-  const fx = foundationFixture(t, { fetchImpl: async () => { throw new Error('synthetic provisioning error'); } });
-  const release = writeFoundationRelease(fx.root);
-  assert.equal((await fx.run(release)).code, 0);
-  const receipt = join(fx.profileDir, '.heluo-enterprise-install.json');
-  const previous = readFileSync(receipt);
+function addFoundationSecret(release) {
   const secret = writeSecretBundle(release.dir);
   release.metadata.config.secretEmbedded = true;
   writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
+  return join(release.dir, secret.file);
+}
+
+for (const operation of ['first install', 'same version']) {
+  test(`foundation recovery: ${operation} holds the lock only after credential set is dispatched`, async (t) => {
+    let observedSet;
+    let receiptBeforeProvision;
+    const fx = foundationFixture(t, {
+      fetchImpl: discoveryFixture,
+      scriptExec: async (args) => {
+        observedSet = args.slice(1, 3);
+        receiptBeforeProvision = readFileSync(receipt);
+        throw new Error('synthetic credential executor interruption');
+      },
+    });
+    const receipt = join(fx.profileDir, '.heluo-enterprise-install.json');
+    const release = writeFoundationRelease(fx.root);
+    if (operation === 'same version') assert.equal((await fx.run(release)).code, 0);
+    const previous = existsSync(receipt) ? readFileSync(receipt) : null;
+    const secret = addFoundationSecret(release);
+    const outcome = await fx.run(release);
+    assert.deepEqual(observedSet, ['client-secret', 'set']);
+    assert.deepEqual(JSON.parse(receiptBeforeProvision).forgeEnterprise, foundationMetadata, 'all installation evidence writes precede provisioning');
+    assert.equal(outcome.result.error?.code, 'IAM_CLIENT_SECRET_PROVISION_FAILED');
+    assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
+    assert.deepEqual(existsSync(receipt) ? readFileSync(receipt) : null, previous);
+    if (operation === 'same version') assert.equal(fx.packageCalls.length, 1);
+    assert.equal(existsSync(secret), true);
+    assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+    assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+  });
+}
+
+test('foundation recovery: missing credential exit verdict cannot prove successful provisioning', async (t) => {
+  const fx = foundationFixture(t, { fetchImpl: discoveryFixture, scriptExec: async () => ({ stdout: '', stderr: '' }) });
+  const release = writeFoundationRelease(fx.root);
+  const secret = addFoundationSecret(release);
   const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'IAM_CLIENT_SECRET_PROVISION_FAILED');
   assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
-  assert.deepEqual(readFileSync(receipt), previous);
+  assert.equal(existsSync(secret), true);
+  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+});
+
+for (const operation of ['first install', 'upgrade', 'same version']) {
+  test(`foundation recovery: ${operation} can retry a Discovery failure before credential dispatch`, async (t) => {
+    let discoveryDown = true;
+    let calls = 0;
+    const fx = foundationFixture(t, {
+      fetchImpl: async () => {
+        if (discoveryDown) throw Object.assign(new Error('synthetic DNS failure'), { code: 'ENOTFOUND' });
+        return discoveryFixture();
+      },
+      scriptExec: async (args) => {
+        calls += 1;
+        assert.deepEqual(args.slice(1, 3), ['client-secret', 'set']);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+    const old = writeFoundationRelease(join(fx.root, 'old'));
+    if (operation !== 'first install') assert.equal((await fx.run(old)).code, 0);
+    const receipt = join(fx.profileDir, '.heluo-enterprise-install.json');
+    const before = readFileSync(fx.manifestPath);
+    const previous = existsSync(receipt) ? readFileSync(receipt) : null;
+    const release = operation === 'upgrade' ? writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' }) : old;
+    const secret = addFoundationSecret(release);
+    const run = () => fx.run(release, ...(operation === 'upgrade' ? ['--maintenance'] : []));
+
+    const failure = await run();
+    assert.equal(failure.result.error?.code, 'IAM_DISCOVERY_FAILED');
+    if (operation === 'same version') assert.equal(failure.result.rollback, undefined, 'the no-write retry has no package rollback to report');
+    else assert.deepEqual(failure.result.rollback, { status: 'restored' });
+    assert.equal(calls, 0);
+    assert.deepEqual(readFileSync(fx.manifestPath), before);
+    assert.deepEqual(existsSync(receipt) ? readFileSync(receipt) : null, previous);
+    assert.equal(existsSync(secret), true);
+    assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), false);
+
+    discoveryDown = false;
+    const retry = await run();
+    assert.equal(retry.code, 0, JSON.stringify(retry.result));
+    assert.equal(retry.result.clientSecret, 'provisioned');
+    assert.equal(calls, 1);
+    assert.equal(existsSync(secret), false);
+  });
+}
+
+test('foundation reuse: same bytes from a new delivery directory need no original archive for a no-write reuse', async (t) => {
+  const fx = foundationFixture(t);
+  const original = writeFoundationRelease(join(fx.root, 'original'));
+  const relocated = writeFoundationRelease(join(fx.root, 'relocated'));
+  assert.equal(original.metadata.tarball.sha256, relocated.metadata.tarball.sha256);
+  assert.equal((await fx.run(original)).code, 0);
+  const receipt = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const evidence = readFileSync(receipt);
+  const before = readFileSync(fx.manifestPath);
+  assert.equal(dirname(realpathSync(original.tarballPath)), realpathSync(original.dir));
+  renameSync(original.tarballPath, join(original.dir, 'kept-offline.tgz'));
+
+  const outcome = await fx.run(relocated);
+  assert.equal(outcome.result.status, 'already-installed', JSON.stringify(outcome.result));
+  assert.equal(outcome.result.artifact.identity, 'confirmed');
+  assert.deepEqual(readFileSync(receipt), evidence);
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
   assert.equal(fx.packageCalls.length, 1);
-  assert.equal(existsSync(join(release.dir, secret.file)), true);
-  assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+
+  const replacement = writeFoundationRelease(join(fx.root, 'replacement'), { version: '0.2.1' });
+  assert.equal((await fx.run(replacement, '--maintenance')).result.error?.code, 'ROLLBACK_UNAVAILABLE');
+  assert.equal(fx.packageCalls.length, 1, 'real replacement still requires the original archive');
+
+  const companion = writeFoundationSuite(fx, join(fx.root, 'new-suite'));
+  assert.equal((await fx.run(relocated, '--engineering', companion.dir)).result.error?.code, 'ROLLBACK_UNAVAILABLE');
+  assert.equal(fx.packageCalls.length, 1, 'adding a companion is a write, so the existing base still needs its original archive');
+});
+
+test('foundation recovery: changing an unchanged-plan base tree cannot report restored or release the maintenance lock', async (t) => {
+  let drift = false;
+  const fx = foundationFixture(t, { afterAdd: (profile) => {
+    if (drift) writeFileSync(join(profile.profileDir, 'node_modules', ENTRY_PACKAGE, 'fixture-drift.txt'), 'outside effective config');
+  } });
+  const release = writeFoundationRelease(join(fx.root, 'retained'));
+  assert.equal((await fx.run(release)).code, 0);
+  const before = readFileSync(fx.manifestPath);
+  const suite = writeFoundationSuite(fx, join(fx.root, 'planned-suite'));
+  drift = true;
+  const refusal = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(refusal.result.error?.code, 'FOUNDATION_RECEIPT_UNVERIFIED');
+  assert.deepEqual(readFileSync(fx.manifestPath), before, 'selection and dependency restoration alone do not prove the tree');
+  assert.deepEqual(refusal.result.rollback, { status: 'unconfirmed' });
+  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+});
+
+test('foundation install source: a new write must record the current delivery, not another file with identical bytes', async (t) => {
+  let duplicate;
+  const fx = foundationFixture(t, { fileSpec: () => `file:${duplicate.tarballPath}` });
+  const release = writeFoundationRelease(join(fx.root, 'delivery'));
+  duplicate = writeFoundationRelease(join(fx.root, 'different-source'));
+  assert.equal(release.metadata.tarball.sha256, duplicate.metadata.tarball.sha256);
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'VERIFY_FAILED');
+  assert.match(outcome.result.error.message, /归档来源/u);
+  assert.deepEqual(outcome.result.rollback, { status: 'restored' });
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
 });
 
 test('foundation v1 accepts folded member URLs and independent literal off switches; legacy still checks O3', () => {
@@ -2468,34 +2616,170 @@ test('foundation v1 refuses concurrent maintenance and direct private members be
   assert.deepEqual(ambiguous.packageCalls, []);
 });
 
-test('foundation upgrades a disabled engineering suite with its pair without re-enabling it', async (t) => {
-  const fx = foundationFixture(t);
-  const old = writeFoundationRelease(join(fx.root, 'old'));
-  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
-  const makeSuite = (root, version) => {
-    const manifest = { name: ENGINEERING_PACKAGE, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
-    const suite = writeEngineering(root, { version, bytes: writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]) });
-    fx.deliveries.set(suite.tarballPath, { manifest, members: ['devops', 'gitee'] });
-    return suite;
-  };
-  const oldSuite = makeSuite(join(fx.root, 'old'), '0.2.0');
-  const newSuite = makeSuite(join(fx.root, 'new'), '0.2.1');
-  const installed = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
-  let dump = foundationDump({ engineering: true });
+function writeFoundationSuite(fx, root, version = '0.2.0') {
+  const manifest = { name: ENGINEERING_PACKAGE, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+  const suite = writeEngineering(root, { version, bytes: writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]) });
+  fx.deliveries.set(suite.tarballPath, { manifest, members: ['devops', 'gitee'] });
+  return { ...suite, manifest };
+}
+
+function nestedFoundationDump(fx, version = '0.2.0') {
+  let dump = foundationDump({ engineering: true, version });
   for (const member of ['devops', 'gitee']) {
     const path = join(realpathSync(fx.profileDir), 'node_modules', ...ENGINEERING_PACKAGE.split('/'), 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
     dump = dump.replace(`'@heluo/forge-${member}'`, `>-\n        ${pathToFileURL(path).href}`);
   }
+  return dump;
+}
+
+test('foundation suite: preserve-engineering-state is a reported boolean capability', () => {
+  const input = ['--release', '/bundle', '--profile', 'web', '--engineering', '/suite'];
+  assert.equal(parseArgs([...input, '--preserve-engineering-state']).preserveEngineeringState, true);
+  assert.equal(parseArgs(input).preserveEngineeringState, false);
+  assert.throws(() => parseArgs([...input, '--preserve-engineering-state=false']), { code: 'BAD_ARGUMENT' });
+  assert.ok(CAPABILITIES.includes('preserve-engineering-state'));
+});
+
+test('foundation suite: matching selected native suite needs no asset for a same-version base reuse', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root);
+  fx.dump(nestedFoundationDump(fx));
+  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
+  const receipt = join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
+  assert.equal(dirname(realpathSync(receipt)), realpathSync(fx.profileDir));
+  renameSync(receipt, join(fx.profileDir, 'saved-suite-receipt.json'));
+  const reused = await fx.run(release);
+  assert.equal(reused.result.status, 'already-installed', JSON.stringify(reused.result));
+  assert.equal(reused.result.engineering, undefined, 'no managed result is inferred without a suite asset');
+  assert.equal(existsSync(receipt), false);
+  const upgraded = await fx.run(writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' }), '--maintenance');
+  assert.equal(upgraded.result.error?.code, 'ENGINEERING_RELEASE_REQUIRED');
+  assert.equal(fx.packageCalls.length, 1);
+});
+
+test('foundation suite boot still verifies the base receipt, exact mandatory peer, real member file and group gates', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root);
+  const dump = nestedFoundationDump(fx);
   fx.dump(dump);
-  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+  assert.equal((await fx.run(release, '--engineering', suite.dir)).code, 0);
+  const baseReceipt = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const installedSuite = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  const suiteReceipt = join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
+  assert.equal(dirname(realpathSync(suiteReceipt)), realpathSync(fx.profileDir));
+  renameSync(suiteReceipt, join(fx.profileDir, 'saved-suite-evidence.json'));
+  await fx.verify();
+
+  const evidence = readFileSync(baseReceipt);
+  writeFileSync(baseReceipt, JSON.stringify({ ...JSON.parse(evidence), installedTreeSha256: HEX('f') }));
+  await assert.rejects(fx.verify(), { code: 'VERIFY_FAILED', message: /安装证据.*forge-enterprise/u });
+  writeFileSync(baseReceipt, evidence);
+
+  const manifestPath = join(installedSuite, 'package.json');
+  const manifest = readFileSync(manifestPath);
+  for (const changed of [
+    { peerDependencies: { [ENTRY_PACKAGE]: '0.1.99' } },
+    { peerDependenciesMeta: { [ENTRY_PACKAGE]: { optional: true } } },
+  ]) {
+    writeFileSync(manifestPath, JSON.stringify({ ...JSON.parse(manifest), ...changed }));
+    await assert.rejects(fx.verify(), { code: 'VERIFY_FAILED', message: /选中的.*forge-engineering.*不依赖/u });
+  }
+  writeFileSync(manifestPath, manifest);
+
+  const child = join(installedSuite, 'node_modules', '@heluo', 'forge-devops', 'src', 'index.mjs');
+  assert.equal(dirname(realpathSync(child)), realpathSync(dirname(child)));
+  const standby = join(dirname(child), 'standby.mjs');
+  renameSync(child, standby);
+  await assert.rejects(fx.verify(), { code: 'VERIFY_FAILED', message: /归档内的 DOP\/Gitee/u });
+  assert.equal(dirname(realpathSync(standby)), realpathSync(dirname(child)));
+  renameSync(standby, child);
+
+  fx.dump(dump.replace('forgeEnterpriseBase@0.2.0: true', 'forgeEnterpriseBase@0.2.0: false'));
+  await assert.rejects(fx.verify(), { code: 'VERIFY_FAILED', message: /扩展门禁 heluo-engineering-gate/u });
+  fx.dump(dump);
+  await fx.verify();
+});
+
+test('foundation suite: explicit reinstall after native uninstall restores the historical receipt on rollback', async (t) => {
+  let failDiscovery = true;
+  let receiptDuringProvision;
+  const fx = foundationFixture(t, {
+    fetchImpl: async () => {
+      receiptDuringProvision = JSON.parse(readFileSync(receipt));
+      if (failDiscovery) throw new Error('synthetic Discovery failure');
+      return discoveryFixture();
+    },
+    scriptExec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+  const release = writeFoundationRelease(fx.root);
+  const suite = writeFoundationSuite(fx, fx.root);
+  const receipt = join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
+  const suiteDir = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  const historical = JSON.stringify({
+    schema: 1, package: ENGINEERING_PACKAGE, version: '0.1.99', tarballName: 'suite-0.1.99.tgz',
+    tarballSha256: HEX('a'), installedTreeSha256: HEX('b'), installedAt: '2026-12-01T00:00:00.000Z',
+  });
+  writeFileSync(receipt, historical);
+  assert.equal((await fx.run(release)).code, 0);
+  fx.dump(() => existsSync(suiteDir) ? nestedFoundationDump(fx) : foundationDump());
+  addFoundationSecret(release);
+  const refused = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(refused.result.error?.code, 'IAM_DISCOVERY_FAILED', JSON.stringify(refused.result));
+  assert.equal(receiptDuringProvision.version, suite.manifest.version, 'the new receipt existed before rollback');
+  assert.deepEqual(refused.result.rollback, { status: 'restored' });
+  assert.equal(readFileSync(receipt, 'utf8'), historical);
+  assert.equal(existsSync(suiteDir), false);
+  assert.equal(fx.packageCalls.length, 3);
+
+  failDiscovery = false;
+  const installed = await fx.run(release, '--engineering', suite.dir);
+  assert.equal(installed.code, 0, JSON.stringify(installed.result));
+  assert.equal(installed.result.engineering.status, 'installed');
+  assert.equal(JSON.parse(readFileSync(receipt)).version, suite.manifest.version);
+});
+
+test('foundation suite: automatic install refuses bad history or an undeclared residual directory', async (t) => {
+  for (const residual of [false, true]) {
+    const fx = foundationFixture(t);
+    const release = writeFoundationRelease(fx.root);
+    const suite = writeFoundationSuite(fx, fx.root);
+    const receipt = join(fx.profileDir, ENGINEERING_INSTALL_RECORD_FILE);
+    const evidence = residual ? JSON.stringify({
+      schema: 1, package: ENGINEERING_PACKAGE, version: '0.1.99', tarballName: 'suite-0.1.99.tgz',
+      tarballSha256: HEX('a'), installedTreeSha256: HEX('b'), installedAt: '2026-12-01T00:00:00.000Z',
+    }) : '{malformed';
+    writeFileSync(receipt, evidence);
+    if (residual) mkdirSync(join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/')), { recursive: true });
+    const refused = await fx.run(release, '--engineering', suite.dir, '--preserve-engineering-state');
+    assert.equal(refused.result.error?.code, 'ROLLBACK_UNAVAILABLE');
+    assert.equal(fx.packageCalls.length, 0);
+    assert.equal(readFileSync(receipt, 'utf8'), evidence);
+  }
+});
+
+test('foundation upgrades a disabled engineering suite with its pair without re-enabling it', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const oldSuite = writeFoundationSuite(fx, join(fx.root, 'old'));
+  const newSuite = writeFoundationSuite(fx, join(fx.root, 'new'), '0.2.1');
+  const installed = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  fx.dump(nestedFoundationDump(fx));
+  const first = await fx.run(old, '--engineering', oldSuite.dir, '--preserve-engineering-state');
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.equal(first.result.engineering.status, 'installed', 'no historical uninstall on first install');
+  assert.equal(first.result.engineering.selected, true);
   const profile = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
   profile.dsh.profile.bundles = [ENTRY_PACKAGE];
   writeFileSync(fx.manifestPath, JSON.stringify(profile));
   fx.dump(foundationDump());
   const refused = await fx.run(newer, '--maintenance');
   assert.equal(refused.result.error?.code, 'ENGINEERING_RELEASE_REQUIRED');
-  const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir);
+  const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir, '--preserve-engineering-state');
   assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.equal(upgraded.result.engineering.status, 'installed', 'disabled, not removed');
   assert.equal(upgraded.result.engineering.selected, false);
   assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, '0.2.1');
   assert.deepEqual(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles, [ENTRY_PACKAGE]);

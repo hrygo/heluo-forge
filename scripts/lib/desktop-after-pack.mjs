@@ -140,7 +140,7 @@ function packedResources(context) {
  */
 export function verifyPackedRuntime(context) {
   const { resourcesDir, resources } = packedResources(context);
-  return verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir });
+  return verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir, requireFoundationShell: true });
 }
 
 /**
