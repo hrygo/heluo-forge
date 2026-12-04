@@ -65,33 +65,43 @@ function oneParameter(url, name) {
   return values.length === 1 && values[0] !== '' ? values[0] : null;
 }
 
-function diagnoseLoginTarget(result, { origin, allowMockIam }) {
+function normalizeHttpOrigin(value) {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const trimmed = value.trim();
+  const parsed = parseWebTarget(trimmed);
+  if (!parsed || parsed.protocol !== 'http:' || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '' || parsed.origin !== trimmed) {
+    return null;
+  }
+  return parsed.origin;
+}
+
+function diagnoseLoginTarget(result, { origin, allowMockIam, allowedHttpOrigin }) {
   if (result?.view?.loginPresentation !== 'desktop') {
-    return { ok: false, code: 'PRESENTATION_INVALID', detail: `loginPresentation=${String(result?.view?.loginPresentation ?? 'none')}` };
+    return { ok: false, code: 'PRESENTATION_INVALID' };
   }
   const authorization = parseWebTarget(result?.authorizationUrl);
   if (!authorization) {
-    return { ok: false, code: 'AUTHORIZATION_URL_INVALID', detail: 'authorizationUrl is missing or invalid' };
+    return { ok: false, code: 'AUTHORIZATION_URL_INVALID' };
   }
   if (authorization.origin === origin) {
-    return { ok: false, code: 'AUTHORIZATION_SAME_ORIGIN', detail: 'authorizationUrl shares origin with local workspace' };
+    return { ok: false, code: 'AUTHORIZATION_SAME_ORIGIN' };
   }
   if (authorization.href.includes('#')) {
-    return { ok: false, code: 'AUTHORIZATION_HAS_FRAGMENT', detail: `origin=${authorization.origin}` };
+    return { ok: false, code: 'AUTHORIZATION_HAS_FRAGMENT' };
   }
-  const allowInsecureHttp = result?.allowInsecureHttp === true;
-  if (!(authorization.protocol === 'https:' || (allowMockIam && isLoopbackLiteral(authorization)) || (allowInsecureHttp && authorization.protocol === 'http:'))) {
-    return { ok: false, code: 'AUTHORIZATION_INSECURE_HTTP', detail: `scheme=${authorization.protocol} origin=${authorization.origin}` };
+  const matchesPinnedHttp = allowedHttpOrigin !== null && authorization.protocol === 'http:' && authorization.origin === allowedHttpOrigin;
+  if (!(authorization.protocol === 'https:' || (allowMockIam && isLoopbackLiteral(authorization)) || matchesPinnedHttp)) {
+    return { ok: false, code: 'AUTHORIZATION_INSECURE_HTTP' };
   }
   if (!isLegacyIamAuthorization(authorization)) {
-    return { ok: false, code: 'AUTHORIZATION_PARAMS_INVALID', detail: `origin=${authorization.origin}` };
+    return { ok: false, code: 'AUTHORIZATION_PARAMS_INVALID' };
   }
 
   const callback = parseWebTarget(oneParameter(authorization, 'redirect_uri'));
   const state = oneParameter(authorization, 'state');
   if (!callback || !isLoopbackLiteral(callback) || callback.origin === authorization.origin
       || !callback.port || callback.pathname === '/' || /[?#]/u.test(callback.href) || !state) {
-    return { ok: false, code: 'CALLBACK_INVALID', detail: `callback=${callback ? callback.origin : 'invalid'}` };
+    return { ok: false, code: 'CALLBACK_INVALID' };
   }
   return { ok: true, target: { authorization, callback, state } };
 }
@@ -139,7 +149,7 @@ async function cancelHost({ session, origin }) {
  * its own code, and `{ type: 'finish', reason }` once, with the reason the
  * user is told. The authorization address never reaches it.
  */
-export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent = () => {}, onDiagnostic = null } = {}) {
+export function createDesktopIamLogin(electron, { allowMockIam = false, allowedHttpOrigin = null, getAllowedHttpOrigin = null, onEvent = () => {}, onDiagnostic = null } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -158,6 +168,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
 
     const finished = Promise.withResolvers();
     const attempt = { modal: null, done: null, finish };
+    const startedAt = Date.now();
     let authSession;
     let contents;
     let timer;
@@ -175,7 +186,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
       clearTimeout(timer);
       if (diagnostic !== null && typeof onDiagnostic === 'function') {
         try {
-          onDiagnostic(diagnostic);
+          onDiagnostic({ ...diagnostic, durationMs: Date.now() - startedAt });
         } catch {
           // Diagnostic logging must never break login cleanup.
         }
@@ -197,12 +208,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
     function guardNavigation(event) {
       if (allowNavigation(event.url, event.isMainFrame === true)) return;
       event.preventDefault();
-      finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'NAVIGATION_BLOCKED', detail: event.url });
+      finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'NAVIGATION_BLOCKED' });
     }
 
     function denyDownload(event) {
       event.preventDefault();
-      finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'DOWNLOAD_BLOCKED', detail: 'download requested' });
+      finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'DOWNLOAD_BLOCKED' });
     }
 
     function createModal() {
@@ -217,7 +228,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
         if (mainFrame || subFrame) {
           const allowed = allowNavigation(url, mainFrame, method);
           reply({ cancel: !allowed });
-          if (!allowed) finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'REQUEST_BLOCKED', detail: `${method} ${url}` });
+          if (!allowed) finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'REQUEST_BLOCKED' });
           return;
         }
         const webUrl = parseWebTarget(url);
@@ -258,16 +269,14 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
         finish('failed', `企业认证页面异常退出（${goneCode}），请重试。`, {
           stage: 'page-load',
           code: goneCode,
-          detail: details?.reason ?? 'render-process-gone',
         });
       });
-      contents.on('did-fail-load', (_event, code, description, failedUrl, isMainFrame) => {
+      contents.on('did-fail-load', (_event, code, _description, _failedUrl, isMainFrame) => {
         if (isMainFrame && code !== -3) { // ERR_ABORTED can be a superseded load.
           const netCode = typeof code === 'number' ? `NET_${code}` : 'PAGE_LOAD_FAILED';
           finish('failed', `企业认证页面加载失败（${netCode}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
             stage: 'page-load',
             code: netCode,
-            detail: `${description ?? ''} ${failedUrl ?? ''}`.trim(),
           });
         }
       });
@@ -286,12 +295,12 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
           finish('failed', `登录回调返回异常状态（${statusCode}），请重试，如仍失败请联系管理员。`, {
             stage: 'callback',
             code: statusCode,
-            detail: `status=${status}`,
+            httpStatus: status,
           });
         }
       });
-      contents.setWindowOpenHandler(({ url }) => {
-        finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'WINDOW_OPEN_BLOCKED', detail: url ?? '' });
+      contents.setWindowOpenHandler(() => {
+        finish('blocked', REASONS.blocked, { stage: 'navigation-blocked', code: 'WINDOW_OPEN_BLOCKED' });
         return { action: 'deny' };
       });
       void modal.webContents.loadURL(TOOLBAR_URL).then(() => {
@@ -299,7 +308,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
       }, (error) => finish('failed', '企业登录窗口初始化失败，请重试，如仍失败请联系管理员。', {
         stage: 'toolbar-load',
         code: typeof error?.code === 'string' ? error.code : 'TOOLBAR_LOAD_FAILED',
-        detail: error?.message ?? 'toolbar load failed',
       }));
     }
 
@@ -318,7 +326,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
         }
         requested = true;
         const response = await post(workspaceSession, origin, 'sign-in', HOST_TIMEOUT_MS);
-        const result = await response.json();
+        let result = null;
+        let bodyInvalid = false;
+        try {
+          result = await response.json();
+        } catch {
+          bodyInvalid = true;
+        }
         if (reason !== undefined) return;
         if (!response.ok) {
           onEvent({ type: 'host-error', code: typeof result?.error?.code === 'string' ? result.error.code : null });
@@ -327,7 +341,15 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
           finish('failed', mapped ?? `企业账号登录未完成（${errorCode}）。请重试，如仍失败请联系管理员。`, {
             stage: 'host-sign-in-response',
             code: errorCode,
-            detail: `status=${response.status}`,
+            httpStatus: response.status,
+          });
+          return;
+        }
+        if (bodyInvalid || result === null || typeof result !== 'object') {
+          finish('failed', '企业账号登录未完成（HOST_INVALID_JSON）。请重试，如仍失败请联系管理员。', {
+            stage: 'host-sign-in-response',
+            code: 'HOST_INVALID_JSON',
+            httpStatus: response.status,
           });
           return;
         }
@@ -335,14 +357,13 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
           finish('success');
           return;
         }
-        const checked = diagnoseLoginTarget(result, { origin, allowMockIam });
+        const pinnedHttpOrigin = normalizeHttpOrigin(typeof getAllowedHttpOrigin === 'function' ? getAllowedHttpOrigin() : allowedHttpOrigin);
+        const checked = diagnoseLoginTarget(result, { origin, allowMockIam, allowedHttpOrigin: pinnedHttpOrigin });
         if (!checked.ok || !Number.isFinite(result.attemptExpiresAt)) {
           const validationCode = !checked.ok ? checked.code : 'ATTEMPT_EXPIRY_INVALID';
-          const validationDetail = !checked.ok ? checked.detail : 'attemptExpiresAt is missing or invalid';
           finish('failed', `企业认证地址不符合壳内登录约束（${validationCode}），请联系管理员。`, {
             stage: 'target-validation',
             code: validationCode,
-            detail: validationDetail,
           });
           return;
         }
@@ -360,7 +381,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
           finish('failed', `企业认证页面加载失败（${loadCode}）。请检查网络或代理设置后重试，如仍失败请联系管理员。`, {
             stage: 'page-load',
             code: loadCode,
-            detail: error?.message ?? loadCode,
           });
         });
         await finished.promise;
@@ -375,7 +395,6 @@ export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent 
         finish('failed', reqMessage, {
           stage: 'host-sign-in-request',
           code: reqCode,
-          detail: error?.message ?? reqCode,
         });
       } finally {
         if (requested && reason !== 'success') {

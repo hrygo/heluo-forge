@@ -1,7 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { applicationMenuTemplate, WORKSPACE_MENU_COMMANDS } from './application-menu.mjs';
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
@@ -11,6 +10,7 @@ import {
   identifyEmployeePackage,
   initializeProfile,
   locateEnterpriseAssets,
+  readDesktopIamPolicy,
   readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
@@ -139,6 +139,7 @@ export function startShell(electron, options) {
     allowMockIam: options.allowMockIam,
     // How a sign-in ended is for the log; the addresses it went through are never told.
     onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
+    getAllowedHttpOrigin: () => context.allowedHttpOrigin,
     onDiagnostic: (entry) => record(iamLoginRecord({ at: now(), ...entry })),
   });
   const context = {
@@ -173,6 +174,7 @@ export function startShell(electron, options) {
     updateRequiredRevision: 0,
     workspaceLoaded: false,
     trustedOrigin: null,
+    allowedHttpOrigin: options.allowedHttpOrigin ?? null,
     onStatusPage: false,
     statusAction: null,
     statusLoad: null,
@@ -291,6 +293,9 @@ export function startShell(electron, options) {
     if (!requiresFirstRun()) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
+    if (context.allowedHttpOrigin === null) {
+      context.allowedHttpOrigin = readDesktopIamPolicy(assets.directory).allowedHttpOrigin;
+    }
     updateStatusStep(2);
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
@@ -527,13 +532,18 @@ export function startShell(electron, options) {
   async function startWorkspace({ advanceStep = false, checkedUpdate } = {}) {
     await ensureEnv();
     if (context.quitting) return { started: false, code: 'STOPPED' };
-    if (context.updater === null && typeof options.resolveUpdater === 'function') {
-      // Optional update discovery must never block an already-initialized workspace if assets are absent or invalid.
+    if (context.allowedHttpOrigin === null || (context.updater === null && typeof options.resolveUpdater === 'function')) {
+      // Optional asset policy discovery must never block an already-initialized workspace if assets are absent or invalid.
       try {
         const verifiedAssets = locateEnterpriseAssets({ candidates: assetsCandidates });
-        context.updater = await options.resolveUpdater(verifiedAssets.directory);
+        if (context.allowedHttpOrigin === null) {
+          context.allowedHttpOrigin = readDesktopIamPolicy(verifiedAssets.directory).allowedHttpOrigin;
+        }
+        if (context.updater === null && typeof options.resolveUpdater === 'function') {
+          context.updater = await options.resolveUpdater(verifiedAssets.directory);
+        }
       } catch {
-        context.updater = null;
+        if (context.updater === null && typeof options.resolveUpdater === 'function') context.updater = null;
       }
       if (context.quitting) return { started: false, code: 'STOPPED' };
     }

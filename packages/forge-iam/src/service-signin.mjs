@@ -43,7 +43,6 @@ export function createSignIn(env) {
       view,
       authorizationUrl: current.authorizationUrl,
       ...(view.loginPresentation === 'desktop' ? { attemptExpiresAt: current.expiresAt } : {}),
-      ...(view.loginPresentation === 'desktop' && config.allowInsecureClientAuthHttp === true ? { allowInsecureHttp: true } : {}),
     };
   }
 

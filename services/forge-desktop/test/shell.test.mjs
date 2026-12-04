@@ -481,7 +481,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, appVersion, log, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -532,6 +532,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
     allowMockIam,
+    ...(allowedHttpOrigin === undefined ? {} : { allowedHttpOrigin }),
   });
   return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
 }
@@ -576,7 +577,7 @@ function iamNavigation(contents, name, url, params = {}) {
   return event.prevented;
 }
 
-function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop', allowInsecureHttp = false } = {}) {
+function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop' } = {}) {
   const requests = [];
   return {
     requests,
@@ -587,7 +588,6 @@ function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, canc
           view: { loginPresentation: presentation },
           authorizationUrl,
           attemptExpiresAt: Date.now() + 300_000,
-          ...(allowInsecureHttp ? { allowInsecureHttp: true } : {}),
         }));
       }
       return cancel ?? Promise.resolve(Response.json({ view: { state: 'signed-out' } }));
@@ -879,11 +879,12 @@ test('desktop IAM accepts mock HTTP only by explicit opt-in and refuses arbitrar
   }
 });
 
-test('desktop IAM allows intranet HTTP authorization when Host declares allowInsecureHttp and logs distinct failure stages', async (t) => {
-  // 1. Configured intranet HTTP IAM is allowed when Host explicitly declares allowInsecureHttp.
+test('desktop IAM allows only the configured intranet HTTP origin and logs structured failure stages', async (t) => {
+  // 1. Managed desktop-iam.json pins the allowed HTTP origin: matching origin loads, other HTTP origins are refused.
   const intranetUrl = iamAuthorizationUrl('http://iam.corp.example');
-  const allowedIam = iamFetchFixture({ authorizationUrl: intranetUrl, allowInsecureHttp: true });
-  const allowedFx = world(t, { electron: { iamFetch: allowedIam.fetch } });
+  const foreignHttpUrl = iamAuthorizationUrl('http://other.corp.example');
+  const allowedIam = iamFetchFixture({ authorizationUrl: intranetUrl });
+  const allowedFx = world(t, { electron: { iamFetch: allowedIam.fetch }, allowedHttpOrigin: 'http://iam.corp.example' });
   await allowedFx.shell.outcome;
   iamNavigation(allowedFx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
   await tick();
@@ -892,18 +893,28 @@ test('desktop IAM allows intranet HTTP authorization when Host declares allowIns
   allowedFx.windows[1].close();
   await tick();
 
-  // 2. Unmapped Host error code, target constraint failure, and page load failure each surface a distinct message and write a sanitized log entry.
+  // 2. Non-JSON 502, Host error code, foreign HTTP origin, and page load failure each surface a distinct stage and structured log without hostnames/paths/queries.
   const scenarios = [
+    {
+      name: 'non-json 502',
+      iam: iamFetchFixture({ begin: Promise.resolve(new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })) }),
+      allowedHttpOrigin: 'http://iam.corp.example',
+      trigger: () => {},
+      expectDialog: /HTTP_502/,
+      expectLog: ['阶段：host-sign-in-response', '错误码：HTTP_502', 'HTTP 状态：502'],
+    },
     {
       name: 'host error',
       iam: iamFetchFixture({ begin: Promise.resolve(Response.json({ error: { code: 'IAM_DISCOVERY_FAILED' } }, { status: 503 })) }),
+      allowedHttpOrigin: 'http://iam.corp.example',
       trigger: () => {},
       expectDialog: /Discovery 失败/,
-      expectLog: ['阶段：host-sign-in-response', '错误码：IAM_DISCOVERY_FAILED'],
+      expectLog: ['阶段：host-sign-in-response', '错误码：IAM_DISCOVERY_FAILED', 'HTTP 状态：503'],
     },
     {
-      name: 'target constraint',
-      iam: iamFetchFixture({ authorizationUrl: intranetUrl, allowInsecureHttp: false }),
+      name: 'foreign http origin rejected',
+      iam: iamFetchFixture({ authorizationUrl: foreignHttpUrl }),
+      allowedHttpOrigin: 'http://iam.corp.example',
       trigger: () => {},
       expectDialog: /AUTHORIZATION_INSECURE_HTTP/,
       expectLog: ['阶段：target-validation', '错误码：AUTHORIZATION_INSECURE_HTTP'],
@@ -911,15 +922,15 @@ test('desktop IAM allows intranet HTTP authorization when Host declares allowIns
     {
       name: 'page load failure',
       iam: iamFetchFixture(),
-      trigger: (modal) => modal.page.webContents.emit('did-fail-load', {}, -202, 'ERR_CERT_AUTHORITY_INVALID', 'https://iam.corp.example/auth?state=secret-state', true),
+      trigger: (modal) => modal.page.webContents.emit('did-fail-load', {}, -202, 'ERR_CERT_AUTHORITY_INVALID', 'https://iam.corp.example/oidc/auth?state=secret-state', true),
       expectDialog: /NET_-202/,
-      expectLog: ['阶段：page-load', '错误码：NET_-202', 'https://iam.corp.example/auth?…'],
+      expectLog: ['阶段：page-load', '错误码：NET_-202'],
     },
   ];
 
   for (const scenario of scenarios) {
     const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
-    const fx = world(t, { electron: { iamFetch: scenario.iam.fetch }, diagnosticLog });
+    const fx = world(t, { electron: { iamFetch: scenario.iam.fetch }, diagnosticLog, allowedHttpOrigin: scenario.allowedHttpOrigin });
     await fx.shell.outcome;
     iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
     await tick();
@@ -931,7 +942,10 @@ test('desktop IAM allows intranet HTTP authorization when Host declares allowIns
     for (const line of scenario.expectLog) {
       assert.equal(log.includes(line), true, `${scenario.name}: log contains ${line}`);
     }
-    assert.equal(log.includes('secret-state'), false, `${scenario.name}: query parameters are stripped`);
+    assert.match(log, /耗时：\d+ms/u, `${scenario.name}: log contains duration`);
+    assert.equal(log.includes('iam.corp.example'), false, `${scenario.name}: hostname is never logged`);
+    assert.equal(log.includes('/oidc/auth'), false, `${scenario.name}: path is never logged`);
+    assert.equal(log.includes('secret-state'), false, `${scenario.name}: query parameters are never logged`);
   }
 });
 

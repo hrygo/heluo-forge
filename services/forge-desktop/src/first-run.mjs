@@ -13,6 +13,8 @@ export const SUMS_FILE = 'SHA256SUMS';
 export const INSTALLER_PATH = 'installer/init-enterprise-plugin.mjs';
 /** The one file of the package that may be gone: the installer removes it once the secret is in the store. */
 export const CLIENT_SECRET_PATH = 'enterprise-plugin/iam-client-secret.txt';
+export const DESKTOP_IAM_CONFIG_FILE = 'desktop-iam.json';
+export const DESKTOP_IAM_CONFIG_SCHEMA = 'heluo-desktop-iam/1';
 const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
@@ -128,6 +130,12 @@ export function inspectEmployeePackage(directory) {
       problems.push(`${engineering.file} does not match its manifest digest`);
     }
   }
+  if (!absent(join(root, DESKTOP_IAM_CONFIG_FILE))) {
+    requiredCovered.push(DESKTOP_IAM_CONFIG_FILE);
+    if (!regularFileWithin(root, DESKTOP_IAM_CONFIG_FILE)) {
+      problems.push(`${DESKTOP_IAM_CONFIG_FILE} is not a regular file of the package`);
+    }
+  }
   for (const relative of requiredCovered) {
     if (relative !== SUMS_FILE && !listed.has(relative)) problems.push(`${relative} is not covered by ${SUMS_FILE}`);
   }
@@ -149,6 +157,33 @@ export function inspectEmployeePackage(directory) {
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
   };
+}
+
+/**
+ * Read optional `desktop-iam.json` from a verified employee package directory.
+ * Returns `{ allowedHttpOrigin: null }` when absent or invalid so unconfigured
+ * or malformed policies never widen the HTTPS-only boundary.
+ */
+export function readDesktopIamPolicy(directory) {
+  if (typeof directory !== 'string' || directory === '') return { allowedHttpOrigin: null };
+  const path = join(resolve(directory), DESKTOP_IAM_CONFIG_FILE);
+  if (!existsSync(path)) return { allowedHttpOrigin: null };
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8'));
+    if (raw?.schema !== DESKTOP_IAM_CONFIG_SCHEMA || typeof raw?.allowedHttpOrigin !== 'string') {
+      return { allowedHttpOrigin: null };
+    }
+    const trimmed = raw.allowedHttpOrigin.trim();
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' || parsed.username !== '' || parsed.password !== ''
+        || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== ''
+        || parsed.origin !== trimmed) {
+      return { allowedHttpOrigin: null };
+    }
+    return { allowedHttpOrigin: parsed.origin };
+  } catch {
+    return { allowedHttpOrigin: null };
+  }
 }
 
 /**

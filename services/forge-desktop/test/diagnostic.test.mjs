@@ -440,19 +440,24 @@ test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长
   ].join('\n'));
 });
 
-test('iamLoginRecord: 登录失败阶段与错误码写入日志，查询参数与令牌脱敏', () => {
+test('iamLoginRecord: 只记录受控阶段、错误码、HTTP 状态与耗时，不落盘地址或原始异常文本', () => {
   const entry = iamLoginRecord({
     at: AT,
     stage: 'page-load',
     code: 'NET_-202',
-    detail: 'ERR_CERT_AUTHORITY_INVALID https://iam.corp.example/auth?state=secret-state&code=secret-code',
+    httpStatus: 502,
+    durationMs: 1234.6,
+    detail: 'ERR_CERT_AUTHORITY_INVALID https://iam.corp.example/oidc/auth?state=secret-state',
   });
+  assert.equal(entry.includes('iam.corp.example'), false);
+  assert.equal(entry.includes('/oidc/auth'), false);
   assert.equal(entry.includes('secret-state'), false);
-  assert.equal(entry.includes('secret-code'), false);
+  assert.equal(entry.includes('ERR_CERT_AUTHORITY_INVALID'), false);
   assert.equal(entry, [
     '=== 2026-11-25T12:00:00.000Z 企业账号登录：失败 ===',
     '阶段：page-load',
     '错误码：NET_-202',
-    '说明：ERR_CERT_AUTHORITY_INVALID https://iam.corp.example/auth?…',
+    'HTTP 状态：502',
+    '耗时：1235ms',
   ].join('\n'));
 });
