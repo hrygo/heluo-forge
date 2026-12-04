@@ -262,7 +262,7 @@ test('unregister rejects custom profiles and options belonging to installation',
 });
 
 test('Windows launcher and Path use a sibling of the default credential root', () => {
-  const localAppData = 'C:\\Users\\Example User\\AppData\\Local';
+  const localAppData = 'C:\\Fixture Home\\AppData\\Local';
   assert.deepEqual(cliLayout({ LOCALAPPDATA: localAppData }, '', 'win32'), {
     root: `${localAppData}\\HeluoForge\\cli`,
     bin: `${localAppData}\\HeluoForge-CLI\\bin`,
