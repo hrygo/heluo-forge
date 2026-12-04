@@ -383,7 +383,7 @@ export function apply(ctx, rawConfig = {}) {
         disposers.push(ctx.provide('credentials-store-location', Object.freeze({
           directory: backendDirectory,
           keyDirectory: backendDirectory + '.keys',
-          ...(cliStore === undefined ? {} : { configuredDirectory: resolvedDirectory }),
+          ...(cliStore === undefined ? {} : { pinned: true }),
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));

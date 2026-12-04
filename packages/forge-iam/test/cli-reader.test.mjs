@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { apply as applyCredentials, setIamClientSecret } from '@heluo/forge-credentials-keychain';
@@ -167,7 +167,15 @@ test('managed secret write verifies current binding and installation after readi
   const digest = (value) => createHash('sha256').update(value).digest('hex');
   const bindingId = '9f678daa-fcf7-48f9-9990-acd13dcb12ae';
   const installId = 'fixture-install';
-  const registration = JSON.stringify({ schema: 1, profileDir, session: 'web', installId });
+  const installRecordPath = join(profileDir, '.heluo-enterprise-install.json');
+  const entryPath = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const installRecord = '{}\n';
+  const entry = await readFile(bin);
+  await mkdir(dirname(entryPath), { recursive: true });
+  const registration = JSON.stringify({
+    schema: 1, profileDir, session: 'web', installId,
+    installRecordSha256: digest(installRecord), entrySha256: digest(entry),
+  });
   const configPath = join(profileDir, 'cordis.patch.yml');
   const config = '{}\n';
   const proof = async (placeholder) => {
@@ -187,6 +195,8 @@ test('managed secret write verifies current binding and installation after readi
     writeFile(join(profileDir, '.heluo-iam-cli-target.json'), registration),
     writeFile(join(profileDir, `.heluo-iam-cli-binding-${bindingId}.json`), binding),
     writeFile(configPath, config),
+    writeFile(installRecordPath, installRecord),
+    writeFile(entryPath, entry),
     activate(bindingId),
   ]);
   const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_post', ref: 'fixture-managed-secret' };
@@ -210,11 +220,12 @@ test('managed secret write verifies current binding and installation after readi
     const stdin = process.stdin;
     const iterate = stdin[Symbol.asyncIterator].bind(stdin);
     stdin[Symbol.asyncIterator] = () => { process.send('reading'); return iterate(); };`;
-  async function submit(beforeInput, { marked = false, includeProof = true } = {}) {
+  async function submit(beforeInput, { marked = false, includeProof = true, invalid = false } = {}) {
     const child = fork(bin, [
       ...(marked ? ['--managed-client-secret'] : []),
       'client-secret', 'set', '--issuer', scope.issuer, '--client-id', scope.clientId,
       '--method', scope.method, '--ref', scope.ref,
+      ...(invalid ? ['--unknown-option'] : []),
     ], { execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(signalInput)], env: {
       SystemRoot: process.env.SystemRoot, HELUO_FORGE_STORE_DIRECTORY: directory,
       HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam',
@@ -245,6 +256,10 @@ test('managed secret write verifies current binding and installation after readi
   };
   await assertRefused(() => activate('c70b075f-3ea1-4967-bc34-88637ad91368'));
   await activate(bindingId);
+  await assertRefused(() => rm(installRecordPath));
+  await writeFile(installRecordPath, installRecord);
+  await assertRefused(() => writeFile(entryPath, '// updated IAM entry\n'));
+  await writeFile(entryPath, entry);
   const installationLease = join(registry, '.web.lock');
   await assertRefused(async () => {
     await mkdir(installationLease);
@@ -267,6 +282,9 @@ test('managed secret write verifies current binding and installation after readi
   await writeFile(join(registry, 'web.json'), registration);
   await writeFile(join(profileDir, '.heluo-iam-cli-target.json'), registration);
   await assertRefused(undefined, { marked: true, includeProof: false });
+  const invalid = await submit(undefined, { marked: true, invalid: true });
+  assert.equal(invalid.code, 65, invalid.stderr);
+  assert.equal(invalid.stdout, '');
   const provisioned = await submit(undefined, { marked: true });
   assert.equal(provisioned.code, 0, provisioned.stderr);
   assert.match(provisioned.stdout, /已预置/u);

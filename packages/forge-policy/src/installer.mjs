@@ -211,24 +211,23 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     const epoch = (storeEpoch += 1);
     let roots = [];
     try {
-      const declared = process.env[STORE_DIRECTORY_ENV];
-      if (typeof declared === 'string' && declared.trim() !== '') {
-        // The configured spelling can still match after an alias moves.
-        // Only the paths used by the mounted backend become guard roots.
-        const declaredRoot = canonicalize(declared);
-        const matchesStore = [location.directory, location.configuredDirectory]
-          .some((path) => typeof path === 'string' && canonicalize(path) === declaredRoot);
-        if (!matchesStore) {
+      // The managed launcher uses the Host binding. The standalone CLI
+      // still resolves its directory through the environment or default.
+      if (location.pinned !== true) {
+        const declared = process.env[STORE_DIRECTORY_ENV];
+        if (typeof declared === 'string' && declared.trim() !== '') {
+          if (canonicalize(declared) !== canonicalize(String(location.directory))) {
+            throw new PolicyCatalogError(
+              'HELUO_FORGE_STORE_DIRECTORY disagrees with the keychain store location',
+              'POLICY_STORE_DIRECTORY_CONFLICT',
+            );
+          }
+        } else if (location.isDefault !== true) {
           throw new PolicyCatalogError(
-            'HELUO_FORGE_STORE_DIRECTORY disagrees with the keychain store location',
+            'the keychain store directory is custom while HELUO_FORGE_STORE_DIRECTORY is unset; the CLI would open the platform default directory',
             'POLICY_STORE_DIRECTORY_CONFLICT',
           );
         }
-      } else if (location.isDefault !== true) {
-        throw new PolicyCatalogError(
-          'the keychain store directory is custom while HELUO_FORGE_STORE_DIRECTORY is unset; the CLI would open the platform default directory',
-          'POLICY_STORE_DIRECTORY_CONFLICT',
-        );
       }
       roots = storeRootsFrom(location);
     } catch (error) {

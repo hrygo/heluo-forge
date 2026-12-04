@@ -12,6 +12,7 @@ const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const ENTRY = ['node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs'];
 const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
+const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const MARK_START = '# >>> Heluo Forge CLI >>>';
 const MARK_END = '# <<< Heluo Forge CLI <<<';
@@ -152,14 +153,14 @@ function assertSameProfile(current, profileDir, session) {
       || !isAbsolute(current.profileDir) || !samePhysicalProfile(current.profileDir, profileDir))) fail('IAM_CLI_TARGET_CONFLICT');
 }
 
-function withdraw(root, session, profileDir) {
+function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}) {
   const path = registrationPath(root, session);
   const target = join(profileDir, TARGET_FILE);
   const current = objectOf(read(path));
   assertSameProfile(current, profileDir, session);
   const local = objectOf(read(target));
   assertSameProfile(local, profileDir, session);
-  if (current !== null) rmSync(path);
+  if (current !== null && !keepRegistryRecord) rmSync(path);
   if (local !== null) rmSync(target);
 }
 
@@ -464,7 +465,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
         : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
       // Repair upgrades older binding and management protocols even when
       // the employee package version stays the same.
-      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === true;
+      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === MANAGED_CLIENT_SECRET_PROTOCOL;
       const order = compatible ? compareVersion(asset.version, previous.version) : 1;
       const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
       if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
@@ -483,7 +484,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
           sha256: retained ? installedHash : asset.sha256,
           version: retained ? previous.version : asset.version,
           bindingSchema: 2,
-          managedClientSecret: true,
+          managedClientSecret: MANAGED_CLIENT_SECRET_PROTOCOL,
           fileID: fileID(staged ?? commandPath),
         };
         const sameBin = windows && previous?.windowsPathBin === bin;
@@ -522,23 +523,28 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
       }
-      withLock(root, 'registry', () => withdraw(root, session, profileDir));
-      if (Object.keys(PROFILE_NAMES).some((name) => read(registrationPath(root, name)) !== null)) return true;
+      const last = !Object.keys(PROFILE_NAMES).some((name) => name !== session && read(registrationPath(root, name)) !== null);
+      // Both copies are required to launch. Keep the last registry record as
+      // proof of ownership for the same uninstaller until cleanup succeeds.
+      withLock(root, 'registry', () => withdraw(root, session, profileDir, { keepRegistryRecord: last }));
+      if (!last) return true;
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
-      if (owner?.schema !== 1 || !SHA256.test(owner.sha256) || !Array.isArray(owner.shellFiles)) return true;
-      const windows = process.platform === 'win32';
-      if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
-        const bytes = read(commandPath);
-        if (bytes !== null && [owner.sha256, owner.pending?.sha256].includes(digest(bytes))) rmSync(commandPath);
+      if (owner?.schema === 1 && SHA256.test(owner.sha256) && Array.isArray(owner.shellFiles)) {
+        const windows = process.platform === 'win32';
+        if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
+          const bytes = read(commandPath);
+          if (bytes !== null && [owner.sha256, owner.pending?.sha256].includes(digest(bytes))) rmSync(commandPath);
+        }
+        if (windows && owner.windowsPathBin === bin && (owner.windowsPathOwned || owner.windowsPathPending)
+            && editPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');
+        for (const file of owner.shellFiles) {
+          if (typeof file === 'string' && isAbsolute(file) && equalPath(dirname(file), home)
+              && STARTUP_FILES.has(basename(file))) editShellFile(file, true);
+        }
+        rmSync(ownerPath);
       }
-      if (windows && owner.windowsPathBin === bin && (owner.windowsPathOwned || owner.windowsPathPending)
-          && editPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');
-      for (const file of owner.shellFiles) {
-        if (typeof file === 'string' && isAbsolute(file) && equalPath(dirname(file), home)
-            && STARTUP_FILES.has(basename(file))) editShellFile(file, true);
-      }
-      rmSync(ownerPath);
+      withLock(root, 'registry', () => withdraw(root, session, profileDir));
       return true;
     });
   } finally { release(); }

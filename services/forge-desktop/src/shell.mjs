@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
-  archiveIncompatibleProfile,
+  archiveProfileForRebuild,
   confirmProfileBackup,
   employeePackageHasCli,
   firstRunNeeded,
@@ -93,6 +93,7 @@ const GUIDANCE = Object.freeze({
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
   INSTALLER_CAPABILITY_MISSING: '员工包内的安装器不认识本应用交给它的参数。请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
+  IAM_CLI_REGISTRATION_BUSY: '桌面命令行工具正在写入或维护。请等当前操作完成后从托盘菜单重试。',
   IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前桌面安装不匹配。请检查应用版本并从托盘菜单修复。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
   UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
@@ -380,7 +381,10 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== ''
         && existingMarker.dshVersion !== options.dshVersion
       ) {
-        archiveIncompatibleProfile({ profileDir, markerPath, now });
+        await archiveProfileForRebuild({
+          assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.quitting,
+        });
+        if (context.quitting) return;
       }
     }
     const configuredHome = resolvedEnv?.DSH_HOME?.trim();
@@ -1085,17 +1089,21 @@ export function startShell(electron, options) {
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
     if (!context.pendingProfileReset || context.retrying || context.quitting || context.runtime !== null) return;
+    context.pendingProfileReset = false;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
-      locateEnterpriseAssets({ candidates: assetsCandidates });
-      archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
+      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const env = await ensureEnv();
+      await archiveProfileForRebuild({
+        assets, env, profileDir: resolvedProfileDir(), markerPath, now, canArchive: () => !context.quitting,
+      });
+      if (context.quitting) return;
     } catch (error) {
       context.pendingProfileReset = true;
       refreshTray();
       showFailure(error);
       return;
     }
-    context.pendingProfileReset = false;
     await retryFirstRun();
   }
 

@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
 import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
+import { beginCliUpdate } from '../../../scripts/lib/cli-registration.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
@@ -38,7 +39,7 @@ function temp(t) {
 }
 
 /** An employee package as the unified build leaves it, client secret included. */
-function employeePackage(directory, { version = '1.2.3', cli = false } = {}) {
+function employeePackage(directory, { version = '1.2.3', cli = false, cliHelper = 'export {}\n' } = {}) {
   mkdirSync(directory, { recursive: true });
   const put = (relative, content) => {
     mkdirSync(dirname(join(directory, relative)), { recursive: true });
@@ -57,7 +58,7 @@ function employeePackage(directory, { version = '1.2.3', cli = false } = {}) {
       return { target, file, sha256: sha256Of(target) };
     }),
   } : null;
-  if (launcher !== null) put('installer/cli-registration.mjs', 'export {}\n');
+  if (launcher !== null) put('installer/cli-registration.mjs', cliHelper);
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
@@ -3000,6 +3001,73 @@ test('a rejected openExternal call is recorded in the diagnostic log without lea
   assert.match(content, /错误码：ENOENT/);
   assert.equal(content.includes('secret-state'), false);
   assert.equal(content.includes('code_challenge'), false);
+});
+
+test('desktop version upgrade and tray reset keep the old profile while the CLI maintenance lease is busy', { timeout: 10_000 }, async (t) => {
+  for (const action of ['upgrade', 'reset']) await t.test(action, async (t) => {
+    const root = temp(t);
+    const env = { PATH: '/usr/bin', DSH_HOME: join(root, '.dsh'), LOCALAPPDATA: root };
+    const profileDir = join(env.DSH_HOME, 'profiles', 'heluo-desktop');
+    const markerPath = join(root, 'userData', 'first-run.json');
+    const begin = new URL('../../../scripts/lib/cli-registration.mjs', import.meta.url).href;
+    const assets = employeePackage(join(root, 'assets'), { cli: true, cliHelper: `
+      import { beginCliUpdate as begin } from ${JSON.stringify(begin)};
+      export const beginCliUpdate = (input) => begin({ ...input, home: ${JSON.stringify(root)} });
+    ` }).directory;
+    const dshVersion = '0.2.2-rc.5';
+    writeFirstRunMarker(markerPath, {
+      manifestDigest: identifyEmployeePackage({ candidates: [assets] }).manifestDigest, profile: 'heluo-desktop',
+      dshVersion: action === 'upgrade' ? '0.1.2-rc.1' : dshVersion,
+    });
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(join(profileDir, 'profile.fixture'), 'preserve this profile');
+    const release = beginCliUpdate({ session: 'desktop', profileDir, env, home: root });
+    try {
+      let installed = false;
+      let afterReset = false;
+      const resetFailure = Promise.withResolvers();
+      const recorded = recordingLog();
+      const log = {
+        ...recorded,
+        error(event, fields) {
+          recorded.error(event, fields);
+          if (afterReset && event === 'shell.failure') resetFailure.resolve(fields.code);
+        },
+      };
+      const fx = world(t, {
+        assets, markerPath, profile: 'heluo-desktop', profileDir, dshVersion, resolveEnv: async () => env, log,
+        installer: async () => {
+          installed = true;
+          return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+        },
+        spawnProfile: () => ({
+          kill: () => {},
+          exited: Promise.resolve({ code: 1, signal: null }),
+          output: (async function* () {})(),
+          errors: (async function* () {
+            yield 'dsh: disabling profile plugin row "tools": Plugin @deepseek-ai/dsh-tools@0.1.2-rc.1 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: 2 required plugins did not activate\n';
+          })(),
+        }),
+      });
+      const outcome = await fx.shell.outcome;
+      if (action === 'upgrade') {
+        assert.equal(outcome.code, 'IAM_CLI_REGISTRATION_BUSY');
+      } else {
+        assert.equal(outcome.code, 'PROFILE_INCOMPATIBLE');
+        const reset = fx.trays[0].menu.find(({ label }) => label === '重置桌面配置并重试');
+        afterReset = true;
+        reset.click();
+        assert.equal(await resetFailure.promise, 'IAM_CLI_REGISTRATION_BUSY');
+        assert.ok(fx.trays[0].menu.some(({ label }) => label === '重置桌面配置并重试'));
+      }
+      assert.equal(installed, false);
+      assert.equal(readFileSync(join(profileDir, 'profile.fixture'), 'utf8'), 'preserve this profile');
+      assert.notEqual(readFirstRunMarker(markerPath), null);
+      assert.deepEqual(readdirSync(dirname(profileDir)), ['heluo-desktop']);
+    } finally {
+      release();
+    }
+  });
 });
 
 test('upgrading dshVersion archives old profileDir before re-initializing, and PROFILE_INCOMPATIBLE recovers via tray reset', async (t) => {

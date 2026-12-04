@@ -127,8 +127,8 @@ test('the older remaining installation restores a missing compatible launcher', 
   assert.deepEqual(readFileSync(commandPath), first.cli, 'restores the surviving installation');
 });
 
-test('repair replaces a launcher missing a binding capability at the same package version', { skip: !posix }, async (t) => {
-  for (const capability of ['bindingSchema', 'managedClientSecret']) {
+test('repair replaces a launcher with an older binding or management interface at the same package version', { skip: !posix }, async (t) => {
+  for (const [capability, legacyValue] of [['bindingSchema', undefined], ['managedClientSecret', true]]) {
     await t.test(capability, (t) => {
       const f = fixture(t);
       const rebuilt = fixture(t, '0.1.0', 'current binding and managed writer');
@@ -136,14 +136,14 @@ test('repair replaces a launcher missing a binding capability at the same packag
       const { commandPath } = registerCli(web);
       const ownerPath = join(f.registry, 'launcher.json');
       const owner = JSON.parse(read(ownerPath));
-      delete owner[capability];
+      owner[capability] = legacyValue;
       writeFileSync(ownerPath, json(owner));
 
       assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
       assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
       const repaired = JSON.parse(read(ownerPath));
       assert.equal(repaired.bindingSchema, 2);
-      assert.equal(repaired.managedClientSecret, true);
+      assert.equal(repaired.managedClientSecret, 1);
     });
   }
 });
@@ -447,6 +447,34 @@ test('last unregister restores POSIX startup files after a failure saving PATH o
   assert.equal(configuredInteractive, existing);
 });
 
+test('guarded last unregister can retry cleanup after removing the profile marker', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const startup = join(f.home, '.bashrc');
+  writeFileSync(startup, '# existing configuration\n');
+  registerCli(desktop);
+  const request = { ...desktop, expectedNode: desktop.node };
+  const write = fs.writeFileSync;
+  const restore = t.mock.method(fs, 'writeFileSync', (path, ...args) => {
+    if (typeof path === 'string' && path.startsWith(startup + '.')) {
+      throw Object.assign(new Error('synthetic failure cleaning the startup file'), { code: 'EACCES' });
+    }
+    return write(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => unregisterCli(request), { code: 'EACCES' });
+  } finally {
+    restore.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
+  assert.equal(unregisterCli(request), true);
+  assert.equal(read(startup), '# existing configuration\n');
+  assert.equal(existsSync(join(f.registry, 'launcher.json')), false);
+  assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
+});
+
 test('guarded uninstall does not claim a different desktop runtime was unregistered', { skip: !posix }, async (t) => {
   const f = fixture(t);
   const desktop = f.profile('desktop');
@@ -530,8 +558,14 @@ test('Windows guarded uninstall cleans a Desktop registration interrupted during
   const { bin, commandPath } = cliLayout(f.env, f.home);
   assert.equal(existsSync(commandPath), true);
   assert.equal(read(fakePath), bin);
-  const removed = unregisterCli({
+  const guardedRequest = {
     ...desktop, profileDir: join(f.env.DSH_HOME, 'profiles', 'heluo-desktop'), env: f.env, expectedNode: desktop.node,
+  };
+  assert.throws(() => unregisterCli({ ...guardedRequest, editPath: () => null }), { code: 'IAM_CLI_PATH_UPDATE_FAILED' });
+  assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
+  assert.equal(read(fakePath), bin);
+  const removed = unregisterCli({
+    ...guardedRequest,
     editPath: (directory, _env, action) => {
       assert.equal(directory, read(fakePath));
       assert.equal(action, 'remove');

@@ -153,6 +153,7 @@ export async function withCliManagement(context, { directory, service, accountPr
       const record = JSON.parse(registration);
       if (registration === null || sha256(registration) !== registrationSha256
           || record?.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string'
+          || !SHA256.test(record.installRecordSha256) || !SHA256.test(record.entrySha256)
           || !isAbsolute(record.profileDir) || pathKey(record.profileDir) !== pathKey(join(dirname(dirname(record.profileDir)), 'profiles', profileName))) throw bindingChanged();
       const profile = record.profileDir;
       releaseBinding = acquireCliLease(bindingLease(profile));
@@ -162,13 +163,18 @@ export async function withCliManagement(context, { directory, service, accountPr
       if (receiptBytes === null || sha256(receiptBytes) !== bindingSha256
           || receipt?.schema !== 2 || receipt.installId !== record.installId || receipt.bindingId !== bindingId
           || receipt.service !== service || receipt.accountPrefix !== accountPrefix) throw bindingChanged();
+      const inputs = [
+        [join(profile, '.heluo-enterprise-install.json'), record.installRecordSha256],
+        [join(profile, 'node_modules', ENTERPRISE, 'node_modules', '@heluo/forge-iam', 'bin', 'heluo-forge.mjs'), record.entrySha256],
+        ...Object.entries(receipt.inputs),
+      ];
       assertCurrent = () => {
         try {
           const active = JSON.parse(metadata(join(profile, ACTIVATION)));
           if (active?.bindingId !== bindingId || !metadata(registrationPath)?.equals(registration)
               || !metadata(join(profile, TARGET))?.equals(registration) || !metadata(receiptPath)?.equals(receiptBytes)
               || !matchesCliStore(receipt) || !matchesCliStore({ ...receipt, directory })) throw bindingChanged();
-          for (const [path, digest] of Object.entries(receipt.inputs)) {
+          for (const [path, digest] of inputs) {
             const bytes = input(path);
             if ((bytes === null ? null : sha256(bytes)) !== digest) throw bindingChanged();
           }

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { fail } from './errors.mjs';
 
@@ -194,6 +195,7 @@ export function inspectEmployeePackage(directory) {
     manifest,
     manifestDigest: digestOf(manifestBytes),
     installerPath: join(root, INSTALLER_PATH),
+    ...(listed.has(CLI_HELPER_PATH) ? { cliRegistrationPath: join(root, CLI_HELPER_PATH) } : {}),
     pluginDirectory: join(root, 'enterprise-plugin'),
     engineeringDirectory: engineering === undefined ? null : join(root, 'engineering-plugin'),
   };
@@ -437,6 +439,24 @@ export function archiveIncompatibleProfile({ profileDir, markerPath, now = () =>
     }
   }
   return { archivedTo, markerRemoved };
+}
+
+export async function archiveProfileForRebuild({ assets, env, profileDir, markerPath, now, canArchive }) {
+  let beginCliUpdate;
+  if (typeof profileDir === 'string' && profileDir !== '' && lstatSync(profileDir, { throwIfNoEntry: false }) !== undefined) {
+    if (assets.cliRegistrationPath !== undefined) {
+      ({ beginCliUpdate } = await import(pathToFileURL(assets.cliRegistrationPath).href));
+      if (typeof beginCliUpdate !== 'function') fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the CLI maintenance entry is unavailable');
+    } else if (lstatSync(join(profileDir, '.heluo-iam-cli-target.json'), { throwIfNoEntry: false }) !== undefined) {
+      fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the CLI maintenance entry is unavailable');
+    }
+  }
+  if (!canArchive()) return;
+  // Withdraw under the same lease as a managed secret write, before the
+  // profile and its binding lock can move. The installer takes its own lease.
+  const release = beginCliUpdate?.({ session: 'desktop', profileDir, env });
+  try { archiveIncompatibleProfile({ profileDir, markerPath, now }); }
+  finally { release?.(); }
 }
 
 /**

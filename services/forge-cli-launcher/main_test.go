@@ -563,6 +563,23 @@ func TestManagementPassesArgsAndStandardInputExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestManagementDistinguishesLegacyEntryFromBadArguments(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry, "web")
+	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "legacy usage")
+	code, stdout, stderr := invoke("client-secret", "set", "--issuer", "https://corp.example", "--client-id", "synthetic",
+		"--method", "client_secret_post", "--ref", "synthetic-ref")
+	if code != exitUnavailable || stdout != "" || !strings.HasPrefix(stderr, "IAM_CLI_TARGET_INCOMPATIBLE: ") {
+		t.Fatalf("legacy usage = %d, %q, %q", code, stdout, stderr)
+	}
+
+	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "managed usage")
+	code, stdout, stderr = invoke("client-secret", "set", "--unknown-option")
+	if code != exitUsage || stdout != "" || stderr != "synthetic usage diagnostic\n" {
+		t.Fatalf("managed usage = %d, %q, %q", code, stdout, stderr)
+	}
+}
+
 func isolateLauncherEnv(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
@@ -796,6 +813,12 @@ func fixtureChild() int {
 	case "node error":
 		fmt.Fprintln(os.Stderr, "Node error at /local/path")
 		return 1
+	case "legacy usage":
+		fmt.Fprintln(os.Stderr, "synthetic legacy usage")
+		return exitUsage
+	case "managed usage":
+		fmt.Fprintln(os.Stderr, "synthetic usage diagnostic")
+		return 65
 	}
 	args := os.Args[2:]
 	var input []byte

@@ -42,6 +42,7 @@ const (
 	envAccountPrefix = "HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX"
 	envManagement    = "HELUO_FORGE_CLI_MANAGEMENT"
 	managedSecretArg = "--managed-client-secret"
+	managedUsageExit = 65
 )
 
 type invocation struct {
@@ -184,9 +185,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		case 2, 3, 4:
 			// IAM application errors retain the original diagnostic and exit code.
 		case exitUsage:
+			return report(stderr, call.json, &targetIncompatible)
+		case managedUsageExit:
 			if !call.management {
-				return report(stderr, call.json, &targetIncompatible)
+				return report(stderr, call.json, &targetUnavailable)
 			}
+			exitCode = exitUsage
 		default:
 			// Runtime startup errors may contain absolute paths and stacks.
 			return report(stderr, call.json, &targetUnavailable)

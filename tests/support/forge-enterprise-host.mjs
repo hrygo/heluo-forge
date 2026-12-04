@@ -48,6 +48,7 @@ export function apply(ctx) {
         await symlink(next, alias, 'dir');
         const { directory, keyDirectory } = root.get('credentials-store-location');
         result.storeLocation = await Promise.all([realpath(directory), realpath(keyDirectory)]);
+        result.protectedStoreLocation = root.get('policy').storeDirectories();
       }
       if (input.reload === 'drop-iam') {
         const hmr = root.get('hmr');

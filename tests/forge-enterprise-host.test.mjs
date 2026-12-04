@@ -414,7 +414,7 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
       mkdirSync(join(next, 'credentials'), { recursive: true, mode: 0o700 });
       mkdirSync(join(next, 'credentials.keys'), { mode: 0o700 });
       symlinkSync(first, alias, 'dir');
-      fixture.env.HELUO_FORGE_STORE_DIRECTORY = directory;
+      delete fixture.env.HELUO_FORGE_STORE_DIRECTORY;
       appendFileSync(join(dir, 'cordis.patch.yml'), `- id: heluo-credentials-keychain\n  config:\n    storeDirectory: ${JSON.stringify(directory)}\n`);
     }
     const result = fixture.boot({ waitForReady: true, ...(verifyLocation ? { moveStoreAlias: { alias, next } } : {}) }, ...args);
@@ -441,6 +441,7 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
         if (verifyLocation) {
           assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
           assert.deepEqual(result.storeLocation, ['credentials', 'credentials.keys'].map((name) => realpathSync(join(first, name))));
+          assert.deepEqual(result.protectedStoreLocation, result.storeLocation);
         }
       }
     }
