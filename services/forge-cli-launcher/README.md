@@ -9,9 +9,9 @@
 | 项 | 内容 |
 |---|---|
 | 包名 / 语言 | `@heluo/forge-cli-launcher` · Go（`go.mod` 基线 `1.27.0`，统一发版 CI 使用 Go `1.27.4`；零第三方依赖，仅用 Go 标准库） |
-| 核心职责 | 按登记与凭据绑定校验结果选定目标会话（桌面版 / Web 版），并以所选目标的 Node 拉起 `@heluo/forge-iam` CLI |
-| 不负责 | 不直接处理 OIDC 登录、令牌刷新、凭据解密或 Host 桥接通信（均由所选安装的 `@heluo/forge-iam` 插件处理） |
-| 关联文档 | [分发与会话选择方案](../../docs/plans/2026-12-04-iam-cli-distribution.md) · [凭据接入指南](../../packages/forge-iam/docs/credential-access.md) · [IAM 验证记录](../../docs/design/verification/forge-iam.md) |
+| 核心职责 | 按登记与凭据绑定校验结果选定目标会话（桌面版 / Web 版），并以所选目标的 Node 拉起 `@heluo/forge-core-iam` CLI |
+| 不负责 | 不直接处理 OIDC 登录、令牌刷新、凭据解密或 Host 桥接通信（均由所选安装的 `@heluo/forge-core-iam` 插件处理） |
+| 关联文档 | [分发与会话选择方案](../../docs/plans/2026-12-04-iam-cli-distribution.md) · [凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) · [IAM 验证记录](../../docs/design/verification/forge-iam.md) |
 
 ## 目录结构
 

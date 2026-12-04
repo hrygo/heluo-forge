@@ -9,7 +9,7 @@
 | 形态 | 条件建设的独立 HTTP 服务（MCP，目标 `streamable-http`） |
 | 职责 | 暴露只读查询工具面、校验令牌与受众、执行平台只读权限 |
 | 不负责 | 不决定客户端策略，不保存用户长期凭据，不提供生产写操作，不替代 DevOps 平台本身 |
-| 客户端 | [@heluo/forge-devops](../../packages/forge-devops/README.md) |
+| 客户端 | [@heluo/forge-plugin-devops](../../packages/forge-plugin-devops/README.md) |
 | 详细设计 | [DESIGN-011](../../docs/design/services/devops-mcp.md)（条件草案，已建立） |
 | 实现状态 | 尚未建立服务清单、源码、测试或部署配置 |
 

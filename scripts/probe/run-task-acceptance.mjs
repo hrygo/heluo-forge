@@ -4,7 +4,7 @@
  *
  * 与 P0/P1 探针的区别：不再由探针插件直接派发工具调用，而是启动一个真实的
  * headless 会话，让模型（本地 mock 的 OpenAI 兼容服务）自己发出工具调用，
- * 由宿主正常分发、由 `@heluo/forge-policy` 在 `tools/pre-execute` 拦截。
+ * 由宿主正常分发、由 `@heluo/forge-core-policy` 在 `tools/pre-execute` 拦截。
  *
  * 覆盖：read 读库、bash sqlite3 查表、bash 取票、读取无关文件放行、库未被改动、
  * 工具输出里没有 canary 明文。
@@ -74,7 +74,7 @@ writeFileSync(outsidePath, 'outside-ok\n');
 // 用凭据包自己的实现初始化库（表结构、密钥环与文件权限都由包定义），
 // 再往库里追加业务扩展表，模拟「后续新增的数据类型」。
 const { createDefaultBackend } = await import(
-  pathToFileURL(join(repo, 'packages', 'forge-credentials-keychain', 'src', 'backend-registry.mjs')).href
+  pathToFileURL(join(repo, 'packages', 'forge-core-credentials-keychain', 'src', 'backend-registry.mjs')).href
 );
 const initialized = createDefaultBackend({ directory: storeDir });
 await initialized.backend.set('probe/init/ref/probe', 'synthetic-init');
@@ -209,11 +209,11 @@ writeFileSync(patchPath, `# 任务级验收：测试专用 profile 的覆盖层�
   disabled: true
 - insert:
     - id: heluo-credentials-keychain
-      name: '@heluo/forge-credentials-keychain'
+      name: '@heluo/forge-core-credentials-keychain'
       config:
         storeDirectory: ${JSON.stringify(storeDir)}
     - id: heluo-policy
-      name: '@heluo/forge-policy'
+      name: '@heluo/forge-core-policy'
       config:
         catalog:
           - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }

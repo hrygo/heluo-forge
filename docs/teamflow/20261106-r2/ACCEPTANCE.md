@@ -135,6 +135,6 @@ skip 清单（3 条）：① `tests/host-probe.test.mjs` 两例（本单门控�
 
 - `check-docs` ok、`check-repo` ok（24 必填项 / 847 tracked files）、`check-bundle-tarballs` ok（7 packed / 295 files）、`dsh-version check` ok。
 - `node --test`：`tests 2809 / pass 2805 / fail 1 / skipped 3`。
-- 唯一失败为 `tests/keychain-spike.test.mjs`，报 `KEYCHAIN_BACKEND_FAILED: security add-generic-password failed (51)`。在干净 `origin/main` 的临时 worktree 复跑**同样失败**，且本分支未改动 `packages/forge-credentials-keychain/`、`scripts/probe/run-keychain-spike.mjs`、`tests/keychain-spike.test.mjs` ⇒ 属本机钥匙串环境状态，非本分支引入。
+- 唯一失败为 `tests/keychain-spike.test.mjs`，报 `KEYCHAIN_BACKEND_FAILED: security add-generic-password failed (51)`。在干净 `origin/main` 的临时 worktree 复跑**同样失败**，且本分支未改动 `packages/forge-core-credentials-keychain/`、`scripts/probe/run-keychain-spike.mjs`、`tests/keychain-spike.test.mjs` ⇒ 属本机钥匙串环境状态，非本分支引入。
 
 据此更新：AC-8 由 `FAIL` 转 `PASS`（台账与实测已一致）；AC-14 仍为 `FAIL`——docs 段已转绿，但整链 `pnpm check` 因上述钥匙串环境失败仍 exit 1，解锁钥匙串后复跑可望转绿。未关闭项收窄为 **AC-1（目标机）** 与 **AC-14（本机钥匙串环境 + 目标机 rc.3）**。

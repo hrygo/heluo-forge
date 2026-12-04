@@ -16,20 +16,20 @@
 | 最后更新 | 2026-12-04 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
-> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
+> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
 >
-> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
+> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
 
 ## 1. 结论与边界
 
-本契约定义独立扩展包 `@heluo/forge-devops-workbench`（「DOP 工作台」）一期所需的真实 HTTP 接口路由、双轨 `Authorization` 鉴权协议、数据结构、已有 CLI / 可选 MCP 分层边界、标准化提示词模板以及外网进程外挡板规范。
+本契约定义独立扩展包 `@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）一期所需的真实 HTTP 接口路由、双轨 `Authorization` 鉴权协议、数据结构、已有 CLI / 可选 MCP 分层边界、标准化提示词模板以及外网进程外挡板规范。
 
 1. **取数主通道与分域路由**：工作台所有看板与需求/RMP 数据均由 Host 后端直调企业 DOP 服务唯一基准地址（`apiBaseUrl`），按 Path 前缀区分后台域：
    - **DOP 域**：`/uam/api/**`、`/asd/api/**`、`/ppm/api/**`、`/bpm/api/**`、`/odo/api/**`、`/tmp/api/**`；
    - **RMP 域**：同一 DOP 服务入口下的反向代理路径 `/rdp/vpgatway/**`（无独立域名，不另配 Base URL）。
-2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持三层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT`（与 `@heluo/forge-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。
+2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-core-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持三层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT`（与 `@heluo/forge-plugin-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。
 3. **工作台简化（取消分队切换）**：经实测核对，DOP 工作台各进展板视角完全由各自 Query 参数与 `myProfile` 驱动，原原型中的分队/小组列表（`/uam/api/team/list`、`/uam/api/group/list`）仅为冗余展开，不参与面板过滤。顶部工作台仅保留「待办[N]▾」与「⚙ 定制」，彻底取消分队下拉框、`squadId` 请求参数与相关状态字段。
-4. **零内置 Mock 红线**：与 `@heluo/forge-iam` 一致，工作台插件源码（`packages/forge-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
+4. **零内置 Mock 红线**：与 `@heluo/forge-core-iam` 一致，工作台插件源码（`packages/forge-plugin-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
 5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试与效能研发全流程；P0 开放顶部待办汇聚、三大进展板及「需求」页签（含需求/故事深读与提示词构造），「项目」「研发」「效能」「测试」四页签留待二期澄清。卡片快捷动作严格只生成标准化工程提示词交由用户二次确认后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
 
 ## 2. 双轨鉴权与 HTTP Authorization 链路契约
@@ -47,7 +47,7 @@
 |---|---|---|---|---|
 | 1 | Host 进程内 IAM 服务注入 | DSH 本机/Web Host 插件后端唯一主路径 | `inject = ['iam']`；`ctx.iam.getSession()` 判态，发请求前调 `await ctx.iam.getAccessToken()` 按需刷新 | 令牌与 `_tk` 仅驻留 Host 进程内存，绝不落偏好库或传回前端 |
 | 2 | IAM CLI / 本地桥接复用 | 本地排查脚本或命令行联调辅助 | Web 使用 `heluo-forge --session web auth whoami --json` 与 `heluo-forge --session web auth token`；桌面调用改用 `--session desktop`。`HELUO_FORGE_IAM_URL=http://127.0.0.1:<port>` 必须指向同一形态的 Host，不参与选端 | 遵循退出码 `0` 正常 / `2` `NOT_SIGNED_IN` / `3` `REAUTH_REQUIRED` / `4` `UNAVAILABLE` / `64` `USAGE` |
-| 3 | 同源 Web 会话态查询 | 浏览器半展示登录态、引导去 `@heluo/forge-iam` 重登 | 复用 `GET /api/forge-iam/session` 查非敏态；工作台同源端点接入宿主 `connection` 鉴权并强校验 `x-forge-workbench-request: 1` | 浏览器禁止拉取上游业务 Token |
+| 3 | 同源 Web 会话态查询 | 浏览器半展示登录态、引导去 `@heluo/forge-core-iam` 重登 | 复用 `GET /api/forge-iam/session` 查非敏态；工作台同源端点接入宿主 `connection` 鉴权并强校验 `x-forge-workbench-request: 1` | 浏览器禁止拉取上游业务 Token |
 
 待内网联调核验的鉴权确认项：`/rdp/vpgatway/vrmprovider/rms/api/sso` 所需的 `<SSO token>` 参数是否直接传入与 DOP/IAM 一致的访问令牌（或是否需单独读取网关换票参数）。
 
@@ -142,13 +142,13 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 | 类别 | 通道 / 工具标识 | 载体与来源 | 一期权限 | 用途说明 |
 |---|---|---|---|---|
 | 工作台 UI 聚数主通道 | DOP 19 条 HTTP API（见 §3） | Host `src/shared/dop-client.mjs` + `src/domains/{overview,requirement}/api.mjs` + `src/shared/rmp-sso.mjs` | 一期 P0 只读 | 支撑 7 路待办、三大进展板、「我的需求」「我的用户故事」「RMP 文档检索/大纲/正文」全部面板与提示词上下文 |
-| 工作台只读模型工具 | `forge_workbench_requirement_read`、`forge_workbench_story_read`、`forge_workbench_rmp_doc_search`、`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`、`forge_workbench_todo_summary` | `@heluo/forge-devops-workbench` Host `src/tools.mjs`（经 `ctx.tools.register`） | 一期 P0 只读 | 供主对话大模型在用户确认发送提示词后按需深读需求/故事详情、RMP 文档大纲与章节正文（识别 `<p class="nodata"></p>`）及 7 路待办统计；失败返回脱敏 JSON 错误信封，零写上游接口 |
+| 工作台只读模型工具 | `forge_workbench_requirement_read`、`forge_workbench_story_read`、`forge_workbench_rmp_doc_search`、`forge_workbench_rmp_outline_read`、`forge_workbench_rmp_section_read`、`forge_workbench_todo_summary` | `@heluo/forge-plugin-devops-workbench` Host `src/tools.mjs`（经 `ctx.tools.register`） | 一期 P0 只读 | 供主对话大模型在用户确认发送提示词后按需深读需求/故事详情、RMP 文档大纲与章节正文（识别 `<p class="nodata"></p>`）及 7 路待办统计；失败返回脱敏 JSON 错误信封，零写上游接口 |
 | 对话框交互式澄清选单 | `ask_user_question` | DSH 内置 `@deepseek-ai/dsh-tool-ask-user` 与 `@deepseek-ai/dsh-client-ui-user-questions` | 对话交互协同 | 工作台提示词显式要求模型对缺失业务口径、阈值与拆分粒度优先发起原生单选/多选推荐卡片，待用户点选提交后再继续产出澄清结论或拆解方案 |
-| 已有 CLI 复用 | `forge_devops_query`、`forge_devops_change_context` | `@heluo/forge-devops`（`dop`） | 只读启用 | 联合读取故事关联 `systemChanges` 的变更详情、子系统与独立验收要求 |
-| 已有 CLI 复用 | `forge_devops_artifact_write` | `@heluo/forge-devops`（`dop`） | 本地产物 | 将 AI 生成的需求澄清纪要或方案草稿写入本机隔离工作区产物目录 |
-| 已有 CLI 复用 | `forge_devops_change_update` | `@heluo/forge-devops`（`dop`） | 默认拒绝 | 需经 `change.clarification.write` 策略与用户确认，一期不从工作台触发 |
-| 已有 CLI 复用 | `forge_gitee_*`（只读查询与评审判定） | `@heluo/forge-gitee`（`gh`） | 只读启用 | 核查待评审 PR/MR 与代码库上下文；写与 push 保持默认拒绝 |
-| 已有鉴权复用 | `heluo-forge auth whoami` / `token` | `@heluo/forge-iam` CLI 与 `ctx.iam` | 只读/刷新 | 为工作台 API 适配器与调试脚本提供统一会话判态与 Access Token |
+| 已有 CLI 复用 | `forge_devops_query`、`forge_devops_change_context` | `@heluo/forge-plugin-devops`（`dop`） | 只读启用 | 联合读取故事关联 `systemChanges` 的变更详情、子系统与独立验收要求 |
+| 已有 CLI 复用 | `forge_devops_artifact_write` | `@heluo/forge-plugin-devops`（`dop`） | 本地产物 | 将 AI 生成的需求澄清纪要或方案草稿写入本机隔离工作区产物目录 |
+| 已有 CLI 复用 | `forge_devops_change_update` | `@heluo/forge-plugin-devops`（`dop`） | 默认拒绝 | 需经 `change.clarification.write` 策略与用户确认，一期不从工作台触发 |
+| 已有 CLI 复用 | `forge_gitee_*`（只读查询与评审判定） | `@heluo/forge-plugin-gitee`（`gh`） | 只读启用 | 核查待评审 PR/MR 与代码库上下文；写与 push 保持默认拒绝 |
+| 已有鉴权复用 | `heluo-forge auth whoami` / `token` | `@heluo/forge-core-iam` CLI 与 `ctx.iam` | 只读/刷新 | 为工作台 API 适配器与调试脚本提供统一会话判态与 Access Token |
 | 对话 Agent 可选扩展 | DOP MCP Server | DSH 原生 `dsh-mcp-client` | 可选独立配置 | 供用户在将提示词填入对话并发送后，主对话大模型按需补充调用，不作为工作台看板轮询后端 |
 | 待定 / 二期候选 | 新建需求/流转写 API 及 `project` / `dev` / `eff` / `test` 四页签接口 | DOP API / 各领域平台 | 一期禁用 | 涉及写回平台与二期四个未定页签，需经需求澄清与策略 G2 审批后单列契约 |
 
@@ -165,10 +165,10 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 
 ## 6. 外网独立挡板与内网零 Mock 硬约束
 
-遵循与 `@heluo/forge-iam` 一致的“插件本体零内置 Mock + 进程外独立 HTTP 挡板”架构，从物理与工程双重维度保证内网环境绝不可能使用假数据：
+遵循与 `@heluo/forge-core-iam` 一致的“插件本体零内置 Mock + 进程外独立 HTTP 挡板”架构，从物理与工程双重维度保证内网环境绝不可能使用假数据：
 
 1. **插件代码与配置红线**：
-   - `packages/forge-devops-workbench/` 源码中禁止存在 `mock-provider`、测试 fixture JSON 文件、`authMode: 'mock'`、`credentialRef` 或 `allowMock` 开关。
+   - `packages/forge-plugin-devops-workbench/` 源码中禁止存在 `mock-provider`、测试 fixture JSON 文件、`authMode: 'mock'`、`credentialRef` 或 `allowMock` 开关。
    - 公版默认不内置真实内网域名（UI 示例占位 `https://dop.corp.example`）；内网可通过「本机连接配置（`apiBaseUrl` 热更新持久化）」>「企业私版包配置」>「环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`（及 `FORGE_DEVOPS_TIMEOUT_MS`）」三层快速切换（持久化文件仅保存 `apiBaseUrl` 与 `requestTimeoutMs`）；若均未配置且未设置环境变量则按 Fail-Closed 报错引导，不回退、不伪造空/假看板数据。
    - 若配置的 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost`，UI 仅在顶部渲染只读提示「当前连接本地联调端点」，用以防止本地调试与内网生产混淆，不改变真实请求行为。
 2. **外网进程外独立挡板（`scripts/probe/mock-dop-server.mjs`）**：

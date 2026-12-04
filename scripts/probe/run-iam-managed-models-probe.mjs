@@ -6,13 +6,13 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import iamManifest from '../../packages/forge-iam/package.json' with { type: 'json' };
+import iamManifest from '../../packages/forge-core-iam/package.json' with { type: 'json' };
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
-import { createIamService } from '../../packages/forge-iam/test/support/trusted-service.mjs';
-import { createAtomicGatewayFixture } from '../../packages/forge-iam/test/support/atomic-gateway.mjs';
-import { startMockOidc } from '../../packages/forge-iam/test/support/mock-oidc.mjs';
-import { validateConfig } from '../../packages/forge-iam/src/config.mjs';
-import { createManagedModelRuntime } from '../../packages/forge-iam/src/managed-models.mjs';
+import { createIamService } from '../../packages/forge-core-iam/test/support/trusted-service.mjs';
+import { createAtomicGatewayFixture } from '../../packages/forge-core-iam/test/support/atomic-gateway.mjs';
+import { startMockOidc } from '../../packages/forge-core-iam/test/support/mock-oidc.mjs';
+import { validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
+import { createManagedModelRuntime } from '../../packages/forge-core-iam/src/managed-models.mjs';
 
 const location = resolveDshProbeHost({ dsh: process.env.DSH_BIN ?? 'dsh', modules: process.env.DSH_NODE_MODULES });
 if ((location.runtime && realpathSync(process.execPath) !== location.runtime)

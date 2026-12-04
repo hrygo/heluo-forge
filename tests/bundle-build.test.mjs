@@ -21,7 +21,7 @@ function fixture(t, overrides = {}) {
   const root = mkdtempSync(join(tmpdir(), 'forge-build-test-'));
   t.after(() => { assert.ok(root.startsWith(join(tmpdir(), 'forge-build-test-'))); rmSync(root, { recursive: true, force: true }); });
   const member = { name: '@heluo/forge-member', version: '0.1.0', type: 'module', main: './src/index.mjs', files: ['src', 'README.md'] };
-  const enterprise = { ...member, name: '@heluo/forge-enterprise', dependencies: { [member.name]: 'workspace:*' }, bundledDependencies: [member.name], ...overrides };
+  const enterprise = { ...member, name: '@heluo/forge-enterprise-bundle', dependencies: { [member.name]: 'workspace:*' }, bundledDependencies: [member.name], ...overrides };
   for (const pkg of [member, enterprise]) {
     const path = `packages/${pkg.name.slice('@heluo/'.length)}`;
     put(root, `${path}/package.json`, pkg);
@@ -34,7 +34,7 @@ const digest = (path) => createHash('sha256').update(readFileSync(path)).digest(
 
 test('build closes workspace dependencies, is reproducible, and installs offline without cache', (t) => {
   const root = fixture(t);
-  const source = join(root, 'packages/forge-enterprise/package.json');
+  const source = join(root, 'packages/forge-enterprise-bundle/package.json');
   const before = readFileSync(source, 'utf8');
   const first = buildEnterpriseBundle({ root, destination: join(root, 'one') });
   const second = buildEnterpriseBundle({ root, destination: join(root, 'two') });
@@ -47,9 +47,9 @@ test('build closes workspace dependencies, is reproducible, and installs offline
   const project = join(root, 'clean-project');
   put(project, 'package.json', { name: 'clean-fixture', private: true });
   execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--registry=http://127.0.0.1:9', `--cache=${join(root, 'empty-cache')}`, first.tarball], { cwd: project, stdio: 'pipe' });
-  assert.deepEqual(auditReleaseClosure(join(project, 'node_modules/@heluo/forge-enterprise')), []);
+  assert.deepEqual(auditReleaseClosure(join(project, 'node_modules/@heluo/forge-enterprise-bundle')), []);
   assert.throws(() => buildEnterpriseBundle({ root, destination: join(root, 'one') }), /refusing to replace existing artifact/u);
-  assert.deepEqual(readdirSync(join(root, 'one')), ['heluo-forge-enterprise-0.1.0.tgz']);
+  assert.deepEqual(readdirSync(join(root, 'one')), ['heluo-forge-enterprise-bundle-0.1.0.tgz']);
   const upgrade = buildEnterpriseBundle({ root, destination: join(root, 'upgrade'), version: '0.1.1' });
   assert.equal(upgrade.manifest.version, '0.1.1');
   // Lockstep: the version applies to the bundled members too, and the pins the
@@ -106,7 +106,7 @@ test('buildBundle 以指定安装单元为根闭包构建，默认入口仍是�
   assert.deepEqual(member.members, {});
   assert.deepEqual(auditTarball({ label: 'member', manifest: member.manifest, packed: member.packed }), []);
   const umbrella = buildEnterpriseBundle({ root, destination: join(root, 'umbrella') });
-  assert.equal(umbrella.manifest.name, '@heluo/forge-enterprise');
+  assert.equal(umbrella.manifest.name, '@heluo/forge-enterprise-bundle');
   assert.equal(umbrella.manifest.dependencies['@heluo/forge-member'], '0.1.0');
 });
 
@@ -141,7 +141,7 @@ test('release audits reject missing/wrong member, workspace references, undeclar
   const root = fixture(t);
   const released = join(root, 'release');
   const member = { name: '@heluo/forge-member', version: '0.2.0', main: './src/missing.mjs', files: ['src'] };
-  put(released, 'package.json', { name: '@heluo/forge-enterprise', dependencies: { '@heluo/forge-member': '0.1.0', external: 'workspace:*' }, dsh: { bundle: { patch: './cordis.patch.yml' } }, scripts: { install: 'no' }, peerDependencies: { external: '1' } });
+  put(released, 'package.json', { name: '@heluo/forge-enterprise-bundle', dependencies: { '@heluo/forge-member': '0.1.0', external: 'workspace:*' }, dsh: { bundle: { patch: './cordis.patch.yml' } }, scripts: { install: 'no' }, peerDependencies: { external: '1' } });
   put(released, 'cordis.patch.yml', '- insert:\n    - id: undeclared\n      name: "@heluo/forge-other"\n');
   let errors = auditReleaseClosure(released);
   assert.ok(errors.some((message) => message.includes('missing member @heluo/forge-member')), errors.join('\n'));

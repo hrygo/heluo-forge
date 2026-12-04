@@ -160,7 +160,7 @@ test('the script executor runs the plugin\'s own CLI as Node, with nothing in fr
   const root = mkdtempSync(join(tmpdir(), 'forge-script-exec-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const profileDir = join(root, 'profiles', 'web');
-  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, 'export {};\n');
   const { spawn, calls } = fakeSpawn((child) => prints(child, { out: 'stored', code: 0 }));
@@ -181,7 +181,7 @@ test('反向：profile 之外的脚本、相对路径、目录与链接都拒绝
   const root = mkdtempSync(join(tmpdir(), 'forge-script-refuse-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const profileDir = join(root, 'profiles', 'web');
-  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, 'export {};\n');
   const outside = join(root, 'outside.mjs');

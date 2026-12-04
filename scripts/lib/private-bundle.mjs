@@ -19,7 +19,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { isConfigured, validateConfig } from '../../packages/forge-iam/src/config.mjs';
+import { isConfigured, validateConfig } from '../../packages/forge-core-iam/src/config.mjs';
 
 import { verifyBundle } from '../verify-enterprise-bundle.mjs';
 import { NACOS_ENV_MAP, parseNacosConfig, checkNacosRelease, assertNacosReleaseConfig as assertNacosConfig } from './nacos-release.mjs';
@@ -107,7 +107,7 @@ const validatedConfigs = new WeakSet();
 // `[::1]` form only appears inside a redirect URI, never as the bind address.
 const CALLBACK_ADDRESSES = new Set(['auto', '127.0.0.1', '::1']);
 
-// Mirrors of packages/forge-gitee/src/runtime-config.mjs. The maker bakes these
+// Mirrors of packages/forge-plugin-gitee/src/runtime-config.mjs. The maker bakes these
 // values into `cordis.patch.yml`, so a value the plugin refuses at load time has
 // to be refused here: otherwise the release "succeeds" and the Gitee capability
 // silently never loads on the employee's machine.
@@ -121,7 +121,7 @@ const GITEE_WRAPPER_SUFFIXES = Object.freeze(['.cmd', '.bat', '.ps1', '.com', '.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/u;
 
 /**
- * Mirror of `isConfigured` in packages/forge-iam/src/config.mjs. The plugin's
+ * Mirror of `isConfigured` in packages/forge-core-iam/src/config.mjs. The plugin's
  * own validator decides whether the rest of the config is usable at load time;
  * re-implementing that rule here is what let the maker ship a bundle the plugin
  * refused (issue #254 item 7). A discovery URL without a pinned issuer is ready:
@@ -141,7 +141,7 @@ export const DISCOVERY_TIMEOUT_MS = 15_000;
  * maker is about to bake into the private bundle is internally consistent.
  *
  * The discovery document is the issuer source for this mode: the bundle carries
- * no pinned `issuer`, and `packages/forge-iam/src/oidc.mjs` adopts
+ * no pinned `issuer`, and `packages/forge-core-iam/src/oidc.mjs` adopts
  * `document.issuer` at runtime. The maker therefore validates that the document
  * declares an allowed issuer (the runtime still needs one) but does not compare
  * it with a second configured value. Enterprise environments proved that a
@@ -706,7 +706,7 @@ export function skillsPatchEntry(entries) {
     }
   }
   if (!matches.length) return undefined;
-  if (matches.length !== 1 || !matches[0].insertion || matches[0].name !== '@heluo/forge-skills-manager' || matches[0].disabled) {
+  if (matches.length !== 1 || !matches[0].insertion || matches[0].name !== '@heluo/forge-plugin-skills-manager' || matches[0].disabled) {
     fail('PUBLIC_TARBALL_INVALID', 'Skill Manager must have exactly one enabled insert row with its expected package name in the declared patch layers');
   }
   return matches[0].entry;
@@ -726,7 +726,7 @@ export function patchLayerProblems(root, patchEntries) {
 }
 
 export function requiredRowsForEntry(name) {
-  return name === '@heluo/forge-engineering'
+  return name === '@heluo/forge-engineering-bundle'
     ? ['forge-devops', 'heluo-gitee']
     : ['heluo-iam'];
 }
@@ -827,10 +827,10 @@ function normalizeValidatorNewlines(content) {
 /** Bind the maker's validation code to the runtime inside the public artifact. */
 export function assertIamValidatorMatches(entries, { toolRoot } = {}) {
   for (const name of IAM_VALIDATOR_MODULES) {
-    const entry = entries.find((item) => item.path === `node_modules/@heluo/forge-iam/src/${name}`);
+    const entry = entries.find((item) => item.path === `node_modules/@heluo/forge-core-iam/src/${name}`);
     const path = toolRoot === undefined
-      ? new URL(`../../packages/forge-iam/src/${name}`, import.meta.url)
-      : join(toolRoot, 'packages/forge-iam/src', name);
+      ? new URL(`../../packages/forge-core-iam/src/${name}`, import.meta.url)
+      : join(toolRoot, 'packages/forge-core-iam/src', name);
     let expected;
     try {
       expected = readFileSync(path);
@@ -856,7 +856,7 @@ export function buildPrivateTarball({ entries, version, config, baseSha256, requ
     fail('VERSION_INVALID', 'private version must be a semver string with an explicit bump');
   }
   const { root, members } = membersOf(entries);
-  if (root.name !== '@heluo/forge-enterprise') fail('PUBLIC_TARBALL_INVALID', `unexpected entry package "${root.name}"`);
+  if (root.name !== '@heluo/forge-enterprise-bundle') fail('PUBLIC_TARBALL_INVALID', `unexpected entry package "${root.name}"`);
   assertIamValidatorMatches(entries);
   if (requireVersionChange && version === root.version) {
     fail('VERSION_UNCHANGED', `private version must differ from the public version ${root.version}: same name+version must mean the same bytes`);
@@ -1097,7 +1097,7 @@ export function inspectPublicTarball(publicPath) {
   const bytes = readFileSync(publicPath);
   const entries = readBundleEntries(bytes, { withContent: true });
   const { root } = membersOf(entries);
-  if (root.name !== '@heluo/forge-engineering') assertIamValidatorMatches(entries);
+  if (root.name !== '@heluo/forge-engineering-bundle') assertIamValidatorMatches(entries);
   const patchEntries = patchEntriesOf(entries);
   const problems = scanReleaseFiles(entries.map((entry) => ({ path: entry.path, body: entry.content })), { publicOnly: true });
   const layerProblems = patchLayerProblems(root, patchEntries);

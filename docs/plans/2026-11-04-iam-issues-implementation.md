@@ -39,7 +39,7 @@ mock、纯判定函数、文档描述都不算 PASS；这类结果只能写成 N
 
 | Issue | 复核后的现状 | 仓库内还可做 | 外部依赖 |
 |---|---|---|---|
-| #125 凭据静默落明文 | 组合补丁已 `disabled: true` 禁 `credentials`（`packages/forge-enterprise/cordis.patch.yml`）；keychain 后端不可用时抛错、无明文回退 | 组合级测试、开发覆盖层文档、错误文案与启动可见性 | 无 |
+| #125 凭据静默落明文 | 组合补丁已 `disabled: true` 禁 `credentials`（`packages/forge-enterprise-bundle/cordis.patch.yml`）；keychain 后端不可用时抛错、无明文回退 | 组合级测试、开发覆盖层文档、错误文案与启动可见性 | 无 |
 | #121 生产凭据与 secret 生命周期 | 两平台后端未实现；密钥生命周期只有 issue 描述，未成文；0600 校验待核 | 生命周期决策记录、配置校验用例 | Windows / 麒麟实机 |
 | #122 状态同步与执行入口 | 只读订阅接口已合（PR #118）；Remote/watch、取消、卸载未核验；入口门禁仍是纯函数 | 宿主能力核验、订阅接线、入口判定接入 | 目标宿主探针 |
 | #120 退出跨进程失效 | 本地拦截、条件标记、代际比较已合（PR #118）；跨进程用例缺；远端撤销无接口 | 双进程用例、失效语义文档、按令牌撤销接入 | IAM 撤销接口已确认（仅访问令牌，2026-11-04）；企业端点联调 |
@@ -119,8 +119,8 @@ AC 编号沿用 #124。结论只取 PASS、BLOCKED、NOT RUN；PASS 必须能指
 
 | AC | 结论 | 证据位置 | 说明 |
 |---|---|---|---|
-| AC1 官方登录/模型/API Key 不能绕开 | 部分 PASS | `packages/forge-enterprise/test/bundle-patch.test.mjs`；设计 §5.1.1 | 四行禁用与单 provider 有用例；真实执行入口复验仍缺，见 AC7/#122 |
-| AC2 回调精确匹配、客户端认证、重放 | PASS（隔离） | `packages/forge-iam/test/client-auth-*.test.mjs`（8 个文件） | 无企业联调，未覆盖真实 IAM 行为差异 |
+| AC1 官方登录/模型/API Key 不能绕开 | 部分 PASS | `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`；设计 §5.1.1 | 四行禁用与单 provider 有用例；真实执行入口复验仍缺，见 AC7/#122 |
+| AC2 回调精确匹配、客户端认证、重放 | PASS（隔离） | `packages/forge-core-iam/test/client-auth-*.test.mjs`（8 个文件） | 无企业联调，未覆盖真实 IAM 行为差异 |
 | AC3 双进程、轮换、超时、响应丢失 | PASS（隔离） | `test/dual-process-refresh.test.mjs`、`test/dual-process-signout.test.mjs` | 结果不确定的刷新令牌不重用；用文件后端共享 |
 | AC4 两平台系统凭据实测 | BLOCKED | 0600 门禁：`test/apply.test.mjs`；实机：无 | 需 Windows DPAPI / 麒麟 libsecret 的写入、读取、失效、跨进程可见记录 |
 | AC5 本地立即拦住并如实显示远端未确认 | PASS（本地）/ BLOCKED（服务端） | 设计 §5.7；`dual-process-signout.test.mjs` | 撤销三态 ok/failed/unknown 已区分；五分钟窗口无接口 |

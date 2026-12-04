@@ -41,9 +41,9 @@
 | 来源 | 时间/目标 | 操作与结果 | 证据边界 |
 |---|---|---|---|
 | 本阶段本地命令 | 2026-11-06 18:19～18:20 +08:00；当前工作树 | `pwd; git status --short`；确认既有版本检查器修改、Demo、IAM 探针和任务夹；`git branch --show-current` 返回 `feat/plugin-workflow` | 不沿用早期另一分支快照；保留场外改动。工具未附退出码标记，不虚构数值。 |
-| 本阶段本地命令 | 同上；三个业务包与当前已跟踪差异 | `git diff --stat -- packages/forge-devops packages/forge-gitee packages/forge-iam` 为空；`git diff --check` 无诊断 | 工具未附退出码标记；不覆盖未跟踪文件或包体完整审计。 |
+| 本阶段本地命令 | 同上；三个业务包与当前已跟踪差异 | `git diff --stat -- packages/forge-plugin-devops packages/forge-plugin-gitee packages/forge-core-iam` 为空；`git diff --check` 无诊断 | 工具未附退出码标记；不覆盖未跟踪文件或包体完整审计。 |
 | QA 命令记录（引用，非本阶段重跑） | 2026-11-06；本轮工作树；Node v24.13.0，宿主版本未取得 | `pnpm check` 退出码 1，12 项 `fragment on a non-Markdown target`；后续串行测试未运行 | D-1：P2，设计文档 4 处、技术文档 8 处源码链接；未见修复复验记录。 |
-| QA 命令记录（引用） | 同上；三个业务包测试目录 | `node --test packages/forge-devops/test/ packages/forge-gitee/test/ packages/forge-iam/test/` 退出码 1，3 fail、0 pass，`MODULE_NOT_FOUND` | 目录被当模块入口，没有执行真实用例；需核对有效测试入口，不是业务测试失败率。 |
+| QA 命令记录（引用） | 同上；三个业务包测试目录 | `node --test packages/forge-plugin-devops/test/ packages/forge-plugin-gitee/test/ packages/forge-core-iam/test/` 退出码 1，3 fail、0 pass，`MODULE_NOT_FOUND` | 目录被当模块入口，没有执行真实用例；需核对有效测试入口，不是业务测试失败率。 |
 | 开发/技术接线记录（引用） | 2026-11-06；Client Slots | `Slots.listSubTree: Client inspect query Slots.listSubTree timed out after 10000ms. Open or reconnect the Harness page, then retry.` | 已重复环境超时，本阶段不再查询或换途径绕过。 |
 
 未发现任务夹截图；UI 遮挡、布局、动画观感及辅助技术走查均 NOT RUN，采用 QA 人工补测清单，不制造视觉通过结论。当前宿主版本未知，不引用历史版本替代。真实企业联调、真实凭据、包体与安装回滚验证、双端验证均无本轮通过证据；双端不在本轮执行授权内。未安装插件、未操作日常 profile、未提交或推送。

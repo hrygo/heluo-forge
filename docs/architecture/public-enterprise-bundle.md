@@ -147,7 +147,7 @@ miniceM 对比并选择以下两条候选：
 
 **受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。套件补丁层的两条成员行以包名声明；安装器装入套件后把成员名写成指向套件内嵌副本的 `link:` 依赖并重跑一次 profile 安装，使裸名固定在该副本。底座就绪前复核两条成员名的解析路径与版本，偏离（直装同名包、副本缺失、版本不符）即整组不装入。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。支持归档暂存的桌面安装器将已核验的底座及研发套件 `.tgz` 暂存到 `$DSH_HOME/enterprise-archives/`，以其中的路径安装并支撑后续回退。Linux DEB 与系统只读交付使用未内嵌 IAM 客户端密钥的制品。普通用户可从默认安装目录首启，部署采用保密客户端时由管理员通过凭据接口在首次 IAM 登录前预置。获准在可写交付目录内嵌密钥时，桌面壳在变更 profile 前核对源文件是否可清理，预检失败以 `IAM_SECRET_DELIVERY_NOT_WRITABLE` 停止。安装器入库成功后删除源文件，清理出错时本次安装报告失败。 [Linux DEB 密钥边界](../design/services/desktop-shell.md#6-权限凭据与数据)
 
-完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
+完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
 
 安装回执记录制品身份与核验范围，不代表实时挂载或登录；不得用回执、包文件或 dump 代替 Host 验收。只对已核验的本次底座与锁定宿主启用进程内原生管理保护；普通管理入口不可停用、卸载或替换受管底座，仍可选择、停用或卸载可选扩展。桌面验证底座回执；合法原生安装的可选套件仍须验证精确依赖、装配门和实际来源，但不要求受管维护回执。桌面重复首启不重新安装已明确卸载的套件，管理员可在维护入口显式安装。若整次操作不写包，重复首启可保留同版、精确配对的原生套件及其选择，不为它补造受管回执。升级、修复和回退不放宽员工角色权限。锁失效应诊断并修复，不能回落到官方账号、仅 Key 或公网能力。
 
@@ -174,7 +174,7 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 | Skill | 实施范围 | 兼容性要求 |
 |---|---|---|
 | `.agents/skills/heluo-forge-release-bundle/` | 引导获准的 GitHub Actions 构建、草稿验收和失败恢复。配套 SOP 提供获准的两段式回退与终端交付步骤 | 兼容能读取项目技能和相对引用的宿主。离线工具链的回退步骤可由打包人员直接执行 |
-| `packages/forge-engineering/skills/issue-delivery/` | 维护已有研发 Skill 的标准 frontmatter 与引用资源 | `name` 与 `issue-delivery` 目录一致；DSH 以 `enterprise-issue-delivery` 入口注册，保持按需加载（指令显式点名时模型可加载，交接执行前需用户确认）、卸载清理和原有 Teamflow 职责 |
+| `packages/forge-engineering-bundle/skills/issue-delivery/` | 维护已有研发 Skill 的标准 frontmatter 与引用资源 | `name` 与 `issue-delivery` 目录一致；DSH 以 `enterprise-issue-delivery` 入口注册，保持按需加载（指令显式点名时模型可加载，交接执行前需用户确认）、卸载清理和原有 Teamflow 职责 |
 
 现有 DSH provider 从 `clauses.json` 提供发现摘要并读取包内 Skill 正文。标准元数据与宿主摘要须有一致性约束，避免形成互相矛盾的维护入口；实际注册名称是宿主的命名空间映射，不要求改名或迁移已有 DSH 入口。元数据变更后须验证候选、正文及相对 `references/` 在真实目标宿主仍可读取，不能只凭标准文件校验宣称 DSH 已兼容。
 

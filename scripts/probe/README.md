@@ -17,7 +17,7 @@
 | | `run-task-acceptance.mjs` | 任务级验收：headless profile + 本地 mock 模型自发 4 次调用验证拦截闭环 | `node scripts/probe/run-task-acceptance.mjs` |
 | | `run-credentials-composition-probe.mjs` | 真实 Cordis 下验证单凭据提供方互斥装配（两种激活顺序） | `node scripts/probe/run-credentials-composition-probe.mjs` |
 | | `installed-credential-smoke.mjs` | 对已安装凭据包执行合成数据与临时 SQLite 冒烟 | `node scripts/probe/installed-credential-smoke.mjs` |
-| | `mock-iam-gateway.mjs` | 跨平台回环模拟 IdP 与模型网关（供目标机交付包 UAT） | 见[IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包) |
+| | `mock-iam-gateway.mjs` | 跨平台回环模拟 IdP 与模型网关（供目标机交付包 UAT） | 见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包) |
 | | `run-iam-local-uat.sh` | 从 HEAD 打包并拉起隔离 Web profile + SQLite + Mock IAM/网关本地 UAT | `bash scripts/probe/run-iam-local-uat.sh` |
 | | `run-desktop-iam-uat.sh` | Apple Silicon Mac 上拉起隔离桌面 DMG App + Mock IAM/网关 UAT | `bash scripts/probe/run-desktop-iam-uat.sh <dmg>` |
 | | `run-iam-managed-models-probe.mjs` | 真实 Cordis/LLM/PiAiAdapter + 合成存储验证登录、目录、对话、刷新与退出 | `node scripts/probe/run-iam-managed-models-probe.mjs` |
@@ -27,11 +27,11 @@
 | | `issue100-user-agent-probe.mjs` | 真实 `llm/stream → pi-ai → loopback` 线路核验 UA 与请求头 | `node scripts/probe/issue100-user-agent-probe.mjs` |
 | 桌面壳与内置运行时 | `run-primary-runtime-probe.mjs` / `primary-runtime-probe-plugin.mjs` / `packed-runtime-facts.mjs` | 验证内置运行时在 `web` profile 与 `.app` 包内到达 agent 的全链路与归档事实 | `node scripts/probe/run-primary-runtime-probe.mjs --resources <dir>` |
 | | `run-desktop-shell-chrome-probe.mjs` | 用锁定 Electron 运行真实 `shell.mjs` 验证首启页、无边框避让、托盘退出与事件日志 | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs` |
-| 研发工具与专家插件 | `devops-read-probe.mjs` / `devops-reader-probe-plugin.mjs` | 宿主管线端到端验证 `@heluo/forge-devops` 只读工具经策略门禁到达适配器 | `node scripts/probe/devops-read-probe.mjs` |
+| 研发工具与专家插件 | `devops-read-probe.mjs` / `devops-reader-probe-plugin.mjs` | 宿主管线端到端验证 `@heluo/forge-plugin-devops` 只读工具经策略门禁到达适配器 | `node scripts/probe/devops-read-probe.mjs` |
 | | `mock-dop-server.mjs` | 127.0.0.1 离线 DOP/RMP 分域 HTTP 挡板（裸 Authorization / RMP `_tk` SSO） | `node scripts/probe/mock-dop-server.mjs` |
 | | `verify-dual-entry-association.mjs` | DOP/Gitee 双入口权威关联与需求版本只读取证（合成回归 / 企业授权） | `node scripts/probe/verify-dual-entry-association.mjs --mode synthetic` |
 | | `run-teamflow-scenario-matrix.mjs` / `check-teamflow-journal-roots.mjs` | Teamflow 9 类场景守则静态矩阵断言与 journal 工作区根一致性只读核查 | 见[Teamflow 证据探针](#3-teamflow-证据探针只读) |
-| | `run-forge-experts-host-preflight.mjs` | `@heluo/forge-experts` 独立构建、闭包、补丁层与真实 `storageDomain` 宿主预检 | `FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-experts-host-preflight.mjs` |
+| | `run-forge-experts-host-preflight.mjs` | `@heluo/forge-plugin-experts` 独立构建、闭包、补丁层与真实 `storageDomain` 宿主预检 | `FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-experts-host-preflight.mjs` |
 | 夹具数据 | `fixtures/` | 探针与离线挡板使用的脱敏夹具文件 | 供上述脚本只读加载 |
 
 ---
@@ -67,7 +67,7 @@ DSH_HOST_PROBE_DISABLE_OFFICIAL=0 node scripts/probe/run-host-probe.mjs  # 负�
 
 ### 组合层对照（官方七行禁用）
 
-驱动直接叠加 `packages/forge-enterprise/cordis.patch.yml` 并从 `packages/forge-enterprise/src/reflow.mjs` 读取 `OFFICIAL_ROWS`（共 7 行）与无补丁基线逐行比对 `--dump-config`，验证存在行均落 `disabled: true`。注意 `sdk` profile 基线无 LLM 提供方，运行时模型面在报告中单列 `blocked`，不冒充已证明。策略开关、路径与审计回归由 `packages/forge-policy/test/` 覆盖。
+驱动直接叠加 `packages/forge-enterprise-bundle/cordis.patch.yml` 并从 `packages/forge-enterprise-bundle/src/reflow.mjs` 读取 `OFFICIAL_ROWS`（共 7 行）与无补丁基线逐行比对 `--dump-config`，验证存在行均落 `disabled: true`。注意 `sdk` profile 基线无 LLM 提供方，运行时模型面在报告中单列 `blocked`，不冒充已证明。策略开关、路径与审计回归由 `packages/forge-core-policy/test/` 覆盖。
 
 ---
 
@@ -89,7 +89,7 @@ node scripts/probe/run-teamflow-scenario-matrix.mjs --report <qa-report.md>
 node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --root <授权 worktree>
 ```
 
-- **场景矩阵**：默认对 `packages/forge-engineering/skills` 与 `packages/forge-engineering/test/issue-delivery-contract.test.mjs` 做静态断言，确保 9 类场景守则齐全；`--report` 校验 QA 报告表格列齐且真实宿主列不得与夹具混写。
+- **场景矩阵**：默认对 `packages/forge-engineering-bundle/skills` 与 `packages/forge-engineering-bundle/test/issue-delivery-contract.test.mjs` 做静态断言，确保 9 类场景守则齐全；`--report` 校验 QA 报告表格列齐且真实宿主列不得与夹具混写。
 - **journal 根一致性**：`workspacePath` 为唯一判据（`aligned` 退出 0，`mismatch` 退出 1，无 `--journal` 打 `NOT RUN` 退出 0，用法/IO 错退出 2）；`stateRoot`/`commitRoot` 仅作观测披露到 stderr，不改变退出码。单测见 `tests/teamflow-evidence-tools.test.mjs`。
 
 ---
@@ -97,7 +97,7 @@ node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --r
 ## 4. SSE 心跳与模拟 IAM / 网关
 
 - **SSE 心跳看门狗**：`node scripts/probe/sse-heartbeat-probe.mjs --heartbeat-ms 15000 --first-token-ms 70000`（可用 `--pi-ai` / `PI_AI_DIR` 指定宿主 `@earendil-works/pi-ai`），用于验证 `: ping` 注释行不产生解析事件、不会重置 `streamIdleTimeoutMs`。
-- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。`MOCK_IAM_LOG=1` 输出逐请求日志、`--print-config` 输出制作期配置块、Discovery 兼容带路径前缀的 well-known 地址，网关的地址、路径前缀与模型清单可配（`MOCK_GATEWAY_*`）；完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
+- **模拟 IAM 与模型网关**：`mock-iam-gateway.mjs` 跨平台提供回环模拟 IdP 与模型网关；macOS Apple Silicon 可运行 `bash scripts/probe/run-desktop-iam-uat.sh <dmg>`。`MOCK_IAM_LOG=1` 输出逐请求日志、`--print-config` 输出制作期配置块、Discovery 兼容带路径前缀的 well-known 地址，网关的地址、路径前缀与模型清单可配（`MOCK_GATEWAY_*`）；完整参数与验收步骤见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)与[桌面内登录指南](../../packages/forge-core-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
 
 ---
 
@@ -107,7 +107,7 @@ node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --r
 DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-experts-host-preflight.mjs
 ```
 
-在临时工作区生成 `@heluo/forge-experts` 夹具、走真实构建器打包并离线安装至隔离 `DSH_HOME`，依次验证包体闭包、浏览器单 bundle 契约、目标 profile 补丁装配（`webServer`/`connection`/`storageDomain`/`ui-settings`/`ui-input-trigger`）及真实 `storageDomain` 跨重启偏好回读。
+在临时工作区生成 `@heluo/forge-plugin-experts` 夹具、走真实构建器打包并离线安装至隔离 `DSH_HOME`，依次验证包体闭包、浏览器单 bundle 契约、目标 profile 补丁装配（`webServer`/`connection`/`storageDomain`/`ui-settings`/`ui-input-trigger`）及真实 `storageDomain` 跨重启偏好回读。
 
 - **版本纪律**：宿主接缝与独立 profile 的行为**不锁定宿主版本**——`--version` 与 `.dsh-version` 不一致时仍继续取证，并把目标版本一致性单列为 `target-version-pin`（不符记 `NOT RUN`）；其它版本的 `PASS` 只证明同构接缝，不冒充目标版本证据。`FORGE_EXPERTS_TARGET=desktop` 目前只校验 `DSH_APP` 存在性并记 `BLOCKED`。
 - **证据边界**：`storageDomain` 由宿主自带的 `@deepseek-ai/dsh-storage`、`dsh-storage-json`、`dsh-storage-domain` 原样装配，`DomainSpec` 校验、`Domain.table`／`KvTable` 语义与重启回读都走真实实现；夹具只按真实签名 `provide` `webServer` 与 `connection` 两项**替身**，因此路由、SSE 与卸载项证明的是夹具在真实 Cordis 下的装配、鉴权与清理，不替代目标宿主自带 webserver/connection 的端到端验收。宿主未提供 `storageDomain` 时，`host-storage-domain-restart-readback` 记 `NOT RUN` 并注明 `storageKind`。
@@ -130,11 +130,11 @@ node scripts/probe/run-store-access-p0-probe.mjs
 ```sh
 node scripts/probe/run-store-access-p1-probe.mjs --label enterprise
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-engineering-first \
-  --patch packages/forge-engineering/cordis.patch.yml --patch packages/forge-enterprise/cordis.patch.yml
+  --patch packages/forge-engineering-bundle/cordis.patch.yml --patch packages/forge-enterprise-bundle/cordis.patch.yml
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-enterprise-first \
-  --patch packages/forge-enterprise/cordis.patch.yml --patch packages/forge-engineering/cordis.patch.yml
+  --patch packages/forge-enterprise-bundle/cordis.patch.yml --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=closed node scripts/probe/run-store-access-p1-probe.mjs \
-  --label engineering-only --patch packages/forge-engineering/cordis.patch.yml
+  --label engineering-only --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=fingerprint node scripts/probe/run-store-access-p1-probe.mjs \
   --label mismatch --keychain-default
 ```

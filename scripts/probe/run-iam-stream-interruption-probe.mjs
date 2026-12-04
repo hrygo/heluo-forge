@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createManagedModelRuntime } from '../../packages/forge-iam/src/managed-models.mjs';
+import { createManagedModelRuntime } from '../../packages/forge-core-iam/src/managed-models.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
 const location = resolveDshProbeHost({ dsh: process.env.DSH_BIN ?? 'dsh', modules: process.env.DSH_NODE_MODULES });

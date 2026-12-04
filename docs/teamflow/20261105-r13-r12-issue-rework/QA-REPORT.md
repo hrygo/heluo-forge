@@ -35,7 +35,7 @@
 | D-5 | `pnpm check` 因 docs 主机绝对路径失败 | 仅做等义脱敏与链接形式修复；`check-docs` 111 files / 802 tables / 999 links / 139 fragments / 36 controlled documents，`docs: ok` | 通过 | 见 §8 |
 | D-6 | 缺九类场景矩阵 | 探针 9/9 夹具断言通过并输出固定 7 列 9 行表；真实宿主列 `NOT RUN` | 通过 | captures/scenario-matrix.log；§5 |
 
-遗留观察项（P3，不计入本轮缺陷）：`packages/forge-gitee/src/index.mjs`、`packages/forge-gitee/cordis.patch.yml` 与部分测试注释仍写“10 个”，不在 AC-5 指定的四个文件范围，建议后续顺手清理。
+遗留观察项（P3，不计入本轮缺陷）：`packages/forge-plugin-gitee/src/index.mjs`、`packages/forge-plugin-gitee/cordis.patch.yml` 与部分测试注释仍写“10 个”，不在 AC-5 指定的四个文件范围，建议后续顺手清理。
 
 ## 4. 验收条件逐条（r13 AC-1～AC-16）
 
@@ -45,7 +45,7 @@
 | AC-2 | P0 | 通过 | 最终 tarball 114 文件，`SKILL.md`、`references/evidence.md`、`references/handoff.md`、`locale/en.json`、`locale/zh.json`、`icon.svg`、`skills/clauses.json` 全在；`node scripts/probe/run-bundle-install-rehearsal.mjs` 33/33 steps ok（隔离临时目录从 tarball 装入真实 Loader，断言 `resourceBase` 落在已装包内、candidate 形状、`get(candidate)`、卸载清 provider、重复 apply 幂等见 `issue-delivery-skill.test.mjs:111`） | host-execution + local-execution |
 | AC-3 | P0 | 通过 | 源码用 `workspace:*`，构建脚本在 tarball 内改写为精确 `0.1.0`；tarball manifest 五依赖、五 bundled、`workspace:/file:/link:` 0 处；补丁 6 行 insert（`heluo-policy`、`forge-devops`、`heluo-gitee` 等精确 id） | local-execution |
 | AC-4 | P0 | 通过 | `three-layer: ALL PASS`：dump 三段齐、无 isolate、`heluo-policy` 折叠前 3 行（按 id 折叠后 1 实例）、6 条策略并集逐字一致、官方行 `disabled: true`、loader 折叠后 6 个 id 各一实例 ACTIVE、11 gitee + 4 devops 工具可解析、skill provider 单份、卸载后注册归零；fail-closed 由成员包用例覆盖（`apply.test.mjs:78`、`actions.test.mjs:270`、`security-matrix.test.mjs:296-322`、`switches.test.mjs:26`）；停用只撤该条见 `issue-delivery-skill.test.mjs:127` | host-execution + local-execution |
-| AC-5 | P1 | 通过 | 四文件各 0 命中“10 个”，均写 11 个并补快照工具说明（`packages/forge-gitee/README.md:58`、`docs/design/plugins/forge-gitee.md:19/160`、`docs/design/README.md:34/66`、`docs/teamflow/memory.md:24`）；`GITEE_TOOLS.length=11` 实测；设计索引与契约引用一致 | local-execution |
+| AC-5 | P1 | 通过 | 四文件各 0 命中“10 个”，均写 11 个并补快照工具说明（`packages/forge-plugin-gitee/README.md:58`、`docs/design/plugins/forge-gitee.md:19/160`、`docs/design/README.md:34/66`、`docs/teamflow/memory.md:24`）；`GITEE_TOOLS.length=11` 实测；设计索引与契约引用一致 | local-execution |
 | AC-6 | P0 | 通过 | `pnpm check` exit 0（2727 项、2726 pass、1 skipped、0 fail）；`git diff --check` clean；检查器规则未改、无新增豁免（`scripts/check-docs.mjs` 无 diff）；`.gitignore` 命中 `logs/`、`dist/`、`*.tgz`、`.env`、`node_modules/`，状态无构建产物噪音 | local-execution |
 | AC-7 | P1 | 通过（真实宿主列 `NOT RUN`） | `node scripts/probe/run-teamflow-scenario-matrix.mjs` 9/9 fixture assertions ok；`--report` 校验见 §5；每例调用次数期望/实测见 §5.2，真实宿主一律未执行 | fixture + NOT RUN |
 | AC-8 | P0 | 通过 | 2727 项 ≥ 2718；唯一 skip 为 `tests/sensitive-scan-windows-paths.test.mjs:43` 的 win32 条件，既有且不在本次 diff；gitee/devops/enterprise `src` 仅两处 `execFile` 导入（`gitee-cli.mjs:30`、`cli-runner.mjs:28`），其余 spawn 命中均为注释/原因码；失败面、写门禁 0 调用、快照 11 工具、`?refresh=1` 重建、卸载幂等、tarball 闭包均有既有用例且全绿 | local-execution |

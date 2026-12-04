@@ -22,12 +22,12 @@
 
 ## 1. 定位、适用范围与责任边界
 
-本契约定义 `@heluo/forge-experts`（DSH 独立安装单元，Host 侧）与 Delegra 云端受限员工 API 之间的逻辑操作、字段语义、授权连续性、私有任务可见性、原子受理、回查对账及错误码规范。
+本契约定义 `@heluo/forge-plugin-experts`（DSH 独立安装单元，Host 侧）与 Delegra 云端受限员工 API 之间的逻辑操作、字段语义、授权连续性、私有任务可见性、原子受理、回查对账及错误码规范。
 
 - **Delegra 持有权威事实**：员工与组织映射、逐专家查看/调用权限、专家接单状态、可披露能力与权限摘要、私有任务可见性、运行上下文隔离及任务生命周期均由 Delegra 服务端独立裁决。
 - **DSH Host 仅持有个人偏好与短期投影**：Host 通过本契约按需读取目录与范围资格，仅在本机 `storageDomain` 持久保存员工个人启停偏好及 #247 最小请求关联，不得将本地缓存或前端筛选当作授权凭证。
-- **凭据换取只在 Host 侧 IAM 内完成**：DSH 进程内的 `@heluo/forge-iam` 是 IAM 访问令牌的唯一持有者，由它向 Delegra 换取员工专用凭据并把结果作为不透明句柄交给业务插件；浏览器、业务插件与本契约的下游都不得接触 IAM 访问令牌（见 §2.3）。
-- **分阶段准入**：第 2–5 节及第 8 节对应目录部分为 `@heluo/forge-experts` 管理包（#246）前置门禁；第 6–7 节及第 8 节对应受理与回查部分为生产 `@` 点选与真实委派（#245、#246、#247）前置门禁。
+- **凭据换取只在 Host 侧 IAM 内完成**：DSH 进程内的 `@heluo/forge-core-iam` 是 IAM 访问令牌的唯一持有者，由它向 Delegra 换取员工专用凭据并把结果作为不透明句柄交给业务插件；浏览器、业务插件与本契约的下游都不得接触 IAM 访问令牌（见 §2.3）。
+- **分阶段准入**：第 2–5 节及第 8 节对应目录部分为 `@heluo/forge-plugin-experts` 管理包（#246）前置门禁；第 6–7 节及第 8 节对应受理与回查部分为生产 `@` 点选与真实委派（#245、#246、#247）前置门禁。
 
 **路由形态状态**：本文列出的 REST 路径、传输形态与幂等键命名均为**拟议形态**，待 #244 与 Delegra 维护方会签后冻结，不构成当前可实现的既有接口。已被固定版本源码核验的既有表面使用不同的命名与粒度：`GET /api/companies/{companyId}/agents`（目录）、`POST /api/issues/{issueId}/comments` 配合 UUID `clientRequestId`（提交与幂等）、`GET /api/heartbeat-runs/{runId}/events?afterSeq=`（按 run 补读事件）、`POST /api/heartbeat-runs/{runId}/cancel`（取消粒度为 run，而非 task）。实施前必须先冻结版本段与路径族、提交传输形态（REST 直连或经既有 issue 通道）、幂等键命名（`requestId` 或 `clientRequestId`）以及取消与补读的粒度；这些差异已登记在 §9.3 第 1 项。
 
@@ -73,7 +73,7 @@
 
 | 项 | 要求 |
 | --- | --- |
-| 发起方 | `@heluo/forge-iam`（DSH 进程内、IAM 访问令牌的唯一持有者）。浏览器与业务插件不得发起换取，也不得接触 `subject_token` |
+| 发起方 | `@heluo/forge-core-iam`（DSH 进程内、IAM 访问令牌的唯一持有者）。浏览器与业务插件不得发起换取，也不得接触 `subject_token` |
 | 请求 | `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`，`subject_token` 为 IAM 访问令牌，`subject_token_type=urn:ietf:params:oauth:token-type:access_token`，`audience` 为目标 Delegra 实例，`resource` 为员工受限 API 根 |
 | 服务端校验 | Delegra 校验 IAM 令牌签名、`issuer`、`audience` 与有效期，并核对员工在请求 `orgId` 的成员资格；任一项不通过即拒绝换取，不签发凭据（映射见 §8） |
 | 响应 | `{ access_token, token_type: "Bearer", expires_in, issued_token_type, scope }`；`expires_in` 必须 ≤ `min(300, IAM 令牌剩余有效期)`，禁止换取服务续期延长（[需求基线 §4.6](../requirements/requirements-baseline.md#46-模型访问身份与专用凭证要求) REQ-01/02/03） |
@@ -353,7 +353,7 @@
 | 取消与事件补读粒度（按 task 或按已取证的 `heartbeat-runs/{runId}`） | 拟议 | Delegra 维护方 | 取消链路联调前 |
 | 专用凭据签发方式：IAM 访问令牌经服务端换票取得 Delegra 员工专用凭据（§2.3） | **已定**（2026-11-23 项目负责人确认；实测口径待 #244） | 平台组 | 管理包准入 |
 | 换票端点的路径、`audience`/`resource` 取值与 JWT 内声明集 | 待实测 | Delegra 维护方 | 管理包准入 |
-| `@heluo/forge-iam` 需新增的「按目标受众换取并下发不透明凭据」服务接口（当前 `getSession()` 只返回身份快照，不暴露访问令牌） | 待实现 | DSH 平台组 | 管理包准入 |
+| `@heluo/forge-core-iam` 需新增的「按目标受众换取并下发不透明凭据」服务接口（当前 `getSession()` 只返回身份快照，不暴露访问令牌） | 待实现 | DSH 平台组 | 管理包准入 |
 | 撤权收敛最大时限：是否沿用 [需求基线 §4.6](../requirements/requirements-baseline.md#46-模型访问身份与专用凭证要求) 的「IAM 停用或网关封禁起最迟五分钟拒绝新请求、不得续期延长」（REQ-01/02/03），以及该判据对目录、范围核验、受理与回查分别是否成立 | 待实测 | 企业环境负责人 | 管理包准入 |
 | `delegationScope` 的业务粒度（项目 ID、工作区或单组织默认范围） | 待冻结 | Delegra 维护方 | 会话范围核验联调前 |
 | 幂等回执与私有任务结果的保留期限 | 待冻结 | Delegra 维护方 | 回查链路联调前 |

@@ -23,9 +23,9 @@
 
 ## 1. 结论
 
-`@heluo/forge-enterprise`（**企业账号与模型**）作为面向全体企业员工的通用底座组合包，只回答一个问题：企业登录、凭证安全存储与模型访问由哪些基础能力、在什么前提下一起出现。
+`@heluo/forge-enterprise-bundle`（**企业账号与模型**）作为面向全体企业员工的通用底座组合包，只回答一个问题：企业登录、凭证安全存储与模型访问由哪些基础能力、在什么前提下一起出现。
 
-它是唯一企业根安装单元，随制品携带 `@heluo/forge-credentials-keychain`、`@heluo/forge-policy`、`@heluo/forge-iam` 与 `@heluo/forge-brand`。四个内件保留源码构建单元、既有 Host 行、Client 模块及 CLI 出口，不作为独立可安装 bundle。IAM 内置于 Forge 企业发行：员工不单装 IAM，官方 DSH 不增加内置插件、不改核心或官方载荷。JSON/YAML 配置及凭据数据沿用原有归属。
+它是唯一企业根安装单元，随制品携带 `@heluo/forge-core-credentials-keychain`、`@heluo/forge-core-policy`、`@heluo/forge-core-iam` 与 `@heluo/forge-core-brand`。四个内件保留源码构建单元、既有 Host 行、Client 模块及 CLI 出口，不作为独立可安装 bundle。IAM 内置于 Forge 企业发行：员工不单装 IAM，官方 DSH 不增加内置插件、不改核心或官方载荷。JSON/YAML 配置及凭据数据沿用原有归属。
 
 企业底座不含或装配研发扩展；[企业研发工具套件](forge-engineering.md)等扩展按需部署，但必须直接依赖同一 profile 中版本匹配的底座。共享 `heluo-policy` 及审计配置只由底座声明，扩展不带同名替代行。
 
@@ -75,8 +75,8 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
-| `@heluo/forge-iam` | 包 | 同批次版本 | 拒绝挂载，报明确错误 |
-| `@heluo/forge-policy` | 包 | 同批次版本 | 拒绝挂载；**不提供只读降级**，策略缺失即企业入口关闭 |
+| `@heluo/forge-core-iam` | 包 | 同批次版本 | 拒绝挂载，报明确错误 |
+| `@heluo/forge-core-policy` | 包 | 同批次版本 | 拒绝挂载；**不提供只读降级**，策略缺失即企业入口关闭 |
 | 网关接入设计 | 方案协同 | 同批次方案 | `forge-gateway` 当前为设计与配置入口，不作为运行时依赖或组合成员；模型适配由 IAM 受控运行时承载 |
 | `dsh-credentials` | 上游包 | 随目标 DSH | 拒绝挂载 |
 | `dsh-deepseek-account-platform`、`dsh-llm-deepseek-account`、`dsh-llm-deepseek-api-key`、`dsh-client-ui-settings-account` | 上游包 | 随目标 DSH | 作为默认禁用目标；目标缺失时警告并跳过，不能当作已禁用 |
@@ -108,22 +108,22 @@ Teamflow 唯一执行，Skill 只提供企业语义。充分 Issue 不另写规�
 ```yaml title="通用底座组合成员（结构示意；实际补丁见 §5.1.2）"
 insert:
   - id: heluo-enterprise-management
-    name: '@heluo/forge-enterprise/managed-plugins'
+    name: '@heluo/forge-enterprise-bundle/managed-plugins'
   - id: heluo-enterprise-base
-    name: '@heluo/forge-enterprise'
+    name: '@heluo/forge-enterprise-bundle'
   - id: heluo-credentials-keychain
-    name: '@heluo/forge-credentials-keychain'   # 已实现，§5.1.2 已挂
+    name: '@heluo/forge-core-credentials-keychain'   # 已实现，§5.1.2 已挂
   - id: heluo-policy
-    name: '@heluo/forge-policy'                 # 策略模块的稳定配置标识
+    name: '@heluo/forge-core-policy'                 # 策略模块的稳定配置标识
   - id: heluo-iam
-    name: '@heluo/forge-iam'                     # 已实现，§5.1.2 已挂
+    name: '@heluo/forge-core-iam'                     # 已实现，§5.1.2 已挂
   - id: heluo-brand
-    name: '@heluo/forge-brand'
+    name: '@heluo/forge-core-brand'
   - id: heluo-compaction-defaults
-    name: '@heluo/forge-enterprise/compaction-defaults'
+    name: '@heluo/forge-enterprise-bundle/compaction-defaults'
 ```
 
-研发扩展由可选的 `@heluo/forge-engineering` 装配。市场使用 DSH 原生索引源与 AIHUB 索引。
+研发扩展由可选的 `@heluo/forge-engineering-bundle` 装配。市场使用 DSH 原生索引源与 AIHUB 索引。
 
 ### 5.1 官方行默认禁用
 
@@ -147,13 +147,13 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 - `id` 以目标 profile 实际行为准；desktop 与 web 可能不同，G0 各核验一次。
 - 目标不存在时 Loader 会警告并跳过；跳过不等于已禁用。IAM 独占断言只检查 `deepseekAccount` 服务，其他官方行与执行旁路须由组合检查和目标环境验收分别核实。
 - 禁用官方 UI 后，onboarding 与账号、模型设置入口由 IAM 包提供；宿主默认模型由用户选择，IAM 只读观察，不自动接管或保存默认选择。
-- 升级 DSH 后重新应用补丁，并跑“官方行是否回灌”用例：检测器见 `packages/forge-enterprise/src/reflow.mjs`（判定依据是**实际生效配置**，不是“补丁文件还在不在”）。
+- 升级 DSH 后重新应用补丁，并跑“官方行是否回灌”用例：检测器见 `packages/forge-enterprise-bundle/src/reflow.mjs`（判定依据是**实际生效配置**，不是“补丁文件还在不在”）。
 
 配置字段以本设计为准；网关字段仍见[网关契约](../../contracts/gateway-contract.md)。
 
 #### 5.1.1 禁用实验（本机实测 2026-10-24）
 
-[cordis.patch.yml](../../../packages/forge-enterprise/cordis.patch.yml) 通过 `dsh.bundle.patch` 装配通用企业底座，停用七个官方账号、模型与明文凭据行。研发设置、Issue 交付 Skill、DevOps 和 Gitee 由独立研发套件装配。 [企业研发工具套件详细设计](forge-engineering.md)
+[cordis.patch.yml](../../../packages/forge-enterprise-bundle/cordis.patch.yml) 通过 `dsh.bundle.patch` 装配通用企业底座，停用七个官方账号、模型与明文凭据行。研发设置、Issue 交付 Skill、DevOps 和 Gitee 由独立研发套件装配。 [企业研发工具套件详细设计](forge-engineering.md)
 
 | 步骤 | 命令 | 结果 |
 |---|---|---|
@@ -168,13 +168,13 @@ O3 要求企业 IAM 是唯一登录，因此本包在补丁层默认关闭以下
 
 通用底座的 `insert:` 段装配四个内件、压缩预算、底座服务行与受管保护行。唯一 `heluo-policy` 行由底座提供，不使用 `isolate`，默认登记六条受控写动作（不登记只读动作）；登记不等于授权，策略与必要审计仍按动作判定。研发等下游不再自己插入策略或复制目录。
 
-**制品门**：扩展源码直接声明非可选 `@heluo/forge-enterprise: workspace:*` peer，制品用精确底座版本；底座不打入扩展，不通过 peer 自动选择进 DSH profile。
+**制品门**：扩展源码直接声明非可选 `@heluo/forge-enterprise-bundle: workspace:*` peer，制品用精确底座版本；底座不打入扩展，不通过 peer 自动选择进 DSH profile。
 
 **装配门**：`heluo-enterprise-base` 注入 `profileContext`、`iam`、`policy`、`credentials`、`iam-atomic-store`。它确认同一 profile 根声明依赖、选择列表中仅一条底座登记、实际根包是当前正在执行的底座包、没有独立直装的底座内件，并由 `iam-atomic-store.verify(credentials) === true` 确认凭据能力，才同时提供 `forgeEnterpriseBase` 与 `forgeEnterpriseBase@<version>`。二者共用只读投影 `{ contractVersion: 1, packageName, version, profile }`，不含凭据、会话或管理保护状态。扩展组需同时注入两项；底座或必要服务退出时撤销投影，依赖组停止挂载。清单、dump 中的组与实际装入的子行、Client 路径和工具面分开核验。
 
 **操作门**：员工是否登录不影响底座服务存在；登录与设置入口可先出现，受保护动作按现有 IAM、策略、凭据、必要审计与服务端授权判定。安装、配置、运行时存在以及业务许可互不替代；独占还需单独核对官方行实际处于禁用状态。
 
-SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役（依赖、bundledDependencies 与 bin 移除，包删除）；历史市场包 `@heluo/forge-market` 按 AC5 不挂；网关不作为独立插件行；品牌令牌以 `heluo-brand` 行装配，默认身份与配置边界见[品牌设计](forge-brand.md)。
+SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役（依赖、bundledDependencies 与 bin 移除，包删除）；历史市场包 `@heluo/forge-plugin-market` 按 AC5 不挂；网关不作为独立插件行；品牌令牌以 `heluo-brand` 行装配，默认身份与配置边界见[品牌设计](forge-brand.md)。
 
 本机实测（DSH `0.2.1-rc.2`，临时 `DSH_HOME`，profile 由 `--from-default-profile web` 建出；2026-10-24 实测时四个包以本地目录放进该 profile 的 `node_modules/@heluo/`，含当时的 SDD 插件行——2026-10-26 起 SDD 已移出 `insert:`，下述四行记录为历史形态，现行分层口径以两个补丁文件、`bundle-patch.test.mjs` 与安装演练 `run-bundle-install-rehearsal.mjs` 为准）：
 
@@ -189,9 +189,9 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 #### 5.1.3 企业模型配置入口收敛（2026-11-04）
 
-默认禁用范围在四个登录/模型/账户行之外，加入通用模型配置 `llm-pi-ai` 与自由模型设置 `ui-settings-models`，共六个官方行，另加 `credentials` 一行。`packages/forge-enterprise/src/reflow.mjs` 的 `OFFICIAL_ROWS` 与 `packages/forge-enterprise/test/bundle-patch.test.mjs` 同步断言这七行；缺席与禁用保持区分，不以隐藏导航代替执行门禁。
+默认禁用范围在四个登录/模型/账户行之外，加入通用模型配置 `llm-pi-ai` 与自由模型设置 `ui-settings-models`，共六个官方行，另加 `credentials` 一行。`packages/forge-enterprise-bundle/src/reflow.mjs` 的 `OFFICIAL_ROWS` 与 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 同步断言这七行；缺席与禁用保持区分，不以隐藏导航代替执行门禁。
 
-用户在「设置 → 企业账号」（`forge-iam`，`order: -10`）配置网关地址与个人 Key，在独立「设置 → 企业模型」（`forge-models`，`order: 10`，由 `@heluo/forge-iam` 托管）经 `${baseURL}/models` 动态获取模型并管理手动声明条目，不开放原生自由模型设置入口。例如，`baseURL` 为 `https://gateway.corp.example/v1` 时，请求路径为 `/v1/models`。模型调用由 IAM 内受控适配器与全局模型流事件检查，细节见 [IAM 设计 §13](<forge-iam.md#13-企业模型设置与执行闭环代拟>)与 [菜单统一设计](../enterprise-menu-and-token-unification.md)。
+用户在「设置 → 企业账号」（`forge-iam`，`order: -10`）配置网关地址与个人 Key，在独立「设置 → 企业模型」（`forge-models`，`order: 10`，由 `@heluo/forge-core-iam` 托管）经 `${baseURL}/models` 动态获取模型并管理手动声明条目，不开放原生自由模型设置入口。例如，`baseURL` 为 `https://gateway.corp.example/v1` 时，请求路径为 `/v1/models`。模型调用由 IAM 内受控适配器与全局模型流事件检查，细节见 [IAM 设计 §13](<forge-iam.md#13-企业模型设置与执行闭环代拟>)与 [菜单统一设计](../enterprise-menu-and-token-unification.md)。
 
 本轮证据限于补丁内容与离线用例：扩至七行后的组合层完整性、升级回灌与双端 GUI 未复测，不能写成生产或企业联调结论。
 
@@ -206,13 +206,13 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 两行都带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行。变量由桌面壳设置（[CORP-DSH-DESIGN-025](../services/desktop-shell.md)）；终端 CLI 使用同一个 `web` profile 而没有这个变量，行为与上游默认一致。sdk profile 里由 `@deepseek-ai/dsh-sdk-app` 插入的同名行同样被命中，差别只在 `root`：Windows 上它与 sdk profile 一样原地使用载荷，macOS 与 Linux 上则多了 Harness home 下的安装目录，载荷首次被调用时复制过去。`root` 的表达式读 `process.platform`，与 `process.env` 同出 Loader 挂载该行时的求值环境。Windows 不设是项目负责人的裁决：按用户安装的目录用户可写，原地使用省掉首次调用时把整个载荷再写一遍；`.app` 包与 deb 的安装目录不该被运行中的解释器写入，所以另两个平台保持复制。原地使用的代价与未验项见[桌面壳详细设计 §12](../services/desktop-shell.md#12-未决事项)。
 
-这两行不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定：启用与否取决于环境变量，而不是 `disabled: true` 有没有落地，`rowsFromDump` 读不出它们的状态。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明；运行层的核验由 `scripts/probe/run-primary-runtime-probe.mjs` 承担。
+这两行不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定：启用与否取决于环境变量，而不是 `disabled: true` 有没有落地，`rowsFromDump` 读不出它们的状态。补丁层的形态由 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明；运行层的核验由 `scripts/probe/run-primary-runtime-probe.mjs` 承担。
 
 #### 5.1.5 上游官方品牌占位停用
 
-通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-brand-official` 行（`@deepseek-ai/dsh-client-ui-brand-official`）。该插件给侧栏品牌标、品牌名与首页品牌位提供 DeepSeek Harness 的官方占位；停用后，应用内品牌由 `@heluo/forge-brand` 经正式插槽展示助手小原图标与「小原 Work」（占位规则见[品牌与外观详细设计 §5](forge-brand.md)）。
+通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-brand-official` 行（`@deepseek-ai/dsh-client-ui-brand-official`）。该插件给侧栏品牌标、品牌名与首页品牌位提供 DeepSeek Harness 的官方占位；停用后，应用内品牌由 `@heluo/forge-core-brand` 经正式插槽展示助手小原图标与「小原 Work」（占位规则见[品牌与外观详细设计 §5](forge-brand.md)）。
 
-这一行与七个官方行的性质不同：它管的是应用内品牌，不是账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行；此时 `@heluo/forge-brand` 的占位以更小的遮蔽优先级盖过官方占位，不与它同优先级冲突。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
+这一行与七个官方行的性质不同：它管的是应用内品牌，不是账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过，而不是命中一个恰好同 id 的别的行；此时 `@heluo/forge-core-brand` 的占位以更小的遮蔽优先级盖过官方占位，不与它同优先级冲突。补丁层的形态由 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
 
 本机实测（DSH `0.2.2-rc.5`，2026-12-01，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与安装企业包后的 dump 中，该行均带 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后侧栏与首页品牌位为河洛苍螭与「河洛」。`desktop` profile 与 Windows 端未复测。
 
@@ -230,11 +230,11 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-account-notifications` 行（`@deepseek-ai/dsh-client-ui-account-notifications`）。该客户端插件强依赖 `remote.account`（来自 `deepseek-account`）与 `accountUi`（来自 `ui-settings-account`）；在企业底座停用官方账号与账户设置 UI 后，若未一并停用该通知插件，客户端会一直处于 `waiting for activation` 状态并导致「内置插件」设置页同步失败。
 
-这一行不是独立账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
+这一行不是独立账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过。补丁层的形态由 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
 
-### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering`）
+### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering-bundle`）
 
-> 归属说明：研发交付 Skill（`issue-delivery-skill.mjs`、`skills.mjs`、`skills/issue-delivery/`）及五类研发开关（`switches.mjs`）由独立研发预装包 [`@heluo/forge-engineering`（CORP-DSH-DESIGN-019）](forge-engineering.md) 承载；`@heluo/forge-enterprise` 底座包本身不包含任何研发代码、Skill 或开关导出。以下保留通用底座与研发包共用的宿主 Skill 契约及既有实测基线。
+> 归属说明：研发交付 Skill（`issue-delivery-skill.mjs`、`skills.mjs`、`skills/issue-delivery/`）及五类研发开关（`switches.mjs`）由独立研发预装包 [`@heluo/forge-engineering-bundle`（CORP-DSH-DESIGN-019）](forge-engineering.md) 承载；`@heluo/forge-enterprise-bundle` 底座包本身不包含任何研发代码、Skill 或开关导出。以下保留通用底座与研发包共用的宿主 Skill 契约及既有实测基线。
 
 宿主技能服务（`ctx.skills`）探针结论（`skills-registry-discovery-and-load`，rc.2 实测通过）：直接 `register` 路径可用；`registerProvider` 懒加载路径已验证 list→get 真实往返——`list()` 只给无正文摘要（`summaryCarriesBody === false`）、`get(name)` 按需返回正文、加载零写入、`invocation` 权限字段原样传递（研发交付 Skill 的现行取值见下方「用户入口」规则）。
 
@@ -294,13 +294,13 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 主/子 Agent 与 scoped 工具的角色差异由补丁层的 `disabled` 与配置表达，不用多个包复制"企业版包含什么"；可见性不等于服务端授权。
 
-**五类开关的声明与判定（现归属 `packages/forge-engineering/src/switches.mjs`）**：本模块只做声明与判定，不写业务逻辑、不注册任何东西。判定顺序固定：① `policy` 未就绪 → 五类全 `blocked`；② 企业身份（`iam`）未就绪 → 五类全 `blocked`；③ 必要审计未就绪 → 四类动作 `blocked`（**不降级为无审计**），`observe` 因无出口为 `off`；④ `human-review` 在 C3 分类未批准前一律 `blocked`；⑤ 能力行不存在 → `blocked`（不预建虚构入口）；⑥ 未被组织批准 → `off`；⑦ 角色 preset 只收窄（`observer`/`reviewer`/`developer`/`publisher`/`approver`），角色**不能**把未批准的能力打开。返回项带 `serverAuthorization: 'required'`，明确"入口可见 ≠ 服务端授权"。
+**五类开关的声明与判定（现归属 `packages/forge-engineering-bundle/src/switches.mjs`）**：本模块只做声明与判定，不写业务逻辑、不注册任何东西。判定顺序固定：① `policy` 未就绪 → 五类全 `blocked`；② 企业身份（`iam`）未就绪 → 五类全 `blocked`；③ 必要审计未就绪 → 四类动作 `blocked`（**不降级为无审计**），`observe` 因无出口为 `off`；④ `human-review` 在 C3 分类未批准前一律 `blocked`；⑤ 能力行不存在 → `blocked`（不预建虚构入口）；⑥ 未被组织批准 → `off`；⑦ 角色 preset 只收窄（`observer`/`reviewer`/`developer`/`publisher`/`approver`），角色**不能**把未批准的能力打开。返回项带 `serverAuthorization: 'required'`，明确"入口可见 ≠ 服务端授权"。
 
 **实测（两次独立来源）**：
 
 | 证据 | 结果 |
 |---|---|
-| 离线用例 `packages/forge-engineering/test/switches.test.mjs`（8 项） | 空输入全 `blocked`；policy/iam/audit 缺失各自的全关与"无审计"否定；能力缺失 `blocked`；C3 未批准 review 关闭；**逐类开关关闭时其余四类状态不变**；角色只收窄且不能放大 |
+| 离线用例 `packages/forge-engineering-bundle/test/switches.test.mjs`（8 项） | 空输入全 `blocked`；policy/iam/audit 缺失各自的全关与"无审计"否定；能力缺失 `blocked`；C3 未批准 review 关闭；**逐类开关关闭时其余四类状态不变**；角色只收窄且不能放大 |
 | 宿主探针 `combination-switches-fail-closed-on-measured-host`（`dsh 0.2.1-rc.2`，profile `sdk`） | 把实测事实（policy 由同一次探针的 guard/pre 行为断言证明就绪；`ctx.get('iam')` 不存在；审计落点为 `memory` + `allowNonDurable` 的开发落点，按未就绪计）喂入判定 → **`on` 为空**，全部 `blocked`/`off`；另附合成输入验证"全就绪即全开"与"关一类不影响其他类"（合成部分不代表企业能力就绪） |
 | 宿主探针 `行级独立性`（`--dump-config` 对照） | 补丁命中 3 行、自行新增 2 行；**被意外改动的既有行为 0**——行级禁用是独立机制，不牵连其他行 |
 
@@ -332,18 +332,18 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 | 不得跨包导入源码路径（`@heluo/forge-*/src/` 或 `../…/forge-*/src/`） | AGENTS.md §4 |
 | 有 `cordis.patch.yml` 就必须列入 `files` 且声明 `dsh.bundle.patch` | AC4「patch 随包发行」 |
 | `insert:` 的 `name` 必须是本仓库已有包 | AC4/AC5「不预建虚构入口」 |
-| 除历史市场包自身外，任何补丁不得挂 `@heluo/forge-market` | AC5「不挂历史市场」 |
+| 除历史市场包自身外，任何补丁不得挂 `@heluo/forge-plugin-market` | AC5「不挂历史市场」 |
 | 有 `locale/en.json` 就必须同时有 `zh.json` 且 `locale` 随包发行 | AC4「en/zh 说明」 |
 
 **真实 tarball 核验**（`scripts/check-bundle-tarballs.mjs`，对每个有清单的包跑 `npm pack --dry-run --json`，只看实际打出来的文件与模式位）：声明的 `files` 条目必须真的进包；`package.json`/`README.md`/`main`/`exports`/`bin` 目标必须在包内；`bin` 目标必须带执行位；`locale/en.json` 与 `zh.json` 必须成对；`test/`、`coverage/`、`*.test.mjs`、`pnpm-lock.yaml` 不得混进包体。用 npm 而非 pnpm 是因为 CI 只装 Node：`.github/workflows/check.yml` 不安装 pnpm，而 pack 的文件选择与模式位正是 npm 的实现语义。
 
-**本机实测（2026-10-24，本仓库工作副本）**：规则接入后立即发现三个真实缺陷——① `@heluo/forge-enterprise` 的补丁层既未列入 `files`、也未声明 `dsh.bundle.patch`，即**包体不会带上禁用四行的补丁**；② 同包 `files` 缺少 `cordis.patch.yml` 的发行声明；③ `@heluo/forge-sdd` 的 `bin` 目标 `src/cli.mjs` 在仓库与 tarball 中都是 `644`（安装后 shim 无法执行）。三项已修复：`files` 增加补丁、新增 `dsh.bundle.patch`、`chmod +x src/cli.mjs`（`git` 记录 `100755`，`npm pack` 实测模式位由 `644` 变 `755`）。证据：`node scripts/check-repo.mjs`（修复前 2 项 + 修复后 1 项 → `repo: ok`）、`node scripts/check-bundle-tarballs.mjs`（6 个包、64 个文件 → `bundles: ok`）。
+**本机实测（2026-10-24，本仓库工作副本）**：规则接入后立即发现三个真实缺陷——① `@heluo/forge-enterprise-bundle` 的补丁层既未列入 `files`、也未声明 `dsh.bundle.patch`，即**包体不会带上禁用四行的补丁**；② 同包 `files` 缺少 `cordis.patch.yml` 的发行声明；③ `@heluo/forge-sdd` 的 `bin` 目标 `src/cli.mjs` 在仓库与 tarball 中都是 `644`（安装后 shim 无法执行）。三项已修复：`files` 增加补丁、新增 `dsh.bundle.patch`、`chmod +x src/cli.mjs`（`git` 记录 `100755`，`npm pack` 实测模式位由 `644` 变 `755`）。证据：`node scripts/check-repo.mjs`（修复前 2 项 + 修复后 1 项 → `repo: ok`）、`node scripts/check-bundle-tarballs.mjs`（6 个包、64 个文件 → `bundles: ok`）。
 
 **官方行回灌检测（#13 AC8，`src/reflow.mjs`，2026-10-24）**：判定输入是实际生效配置里的行状态（`rowsFromDump()` 解析 `dsh --dump-config`），输出 `reflowed`（仍启用 = 回灌）、`absent`（profile 里不存在，Loader 警告跳过，**跳过 ≠ 已禁用**）、`disabled`；状态无法解析时按回灌处理（宁可当启用）。`requireAll` 可选把缺席行也判失败。
 
 | 证据 | 结果 |
 |---|---|
-| 离线用例 `packages/forge-enterprise/test/reflow.test.mjs`（9 项） | 官方行（四个登录/模型行 + 官方明文凭据 `credentials`）全禁用 → 通过；重新启用 → 逐行报回灌并单列缺席；只有 `credentials` 重新启用也报回灌（#125 回归）；状态未知按回灌；无关行不影响；非法输入报错而非默默通过；dump 解析只认行级（2 空格缩进）的 `disabled:` 字段与 `#` 注释边界；行 `config:` 内嵌套的 `disabled: true` **不算**该行被禁用（2026-10-24 独立审查发现此处会伪造 `ok:true`，已收紧并加回归用例）。清单只维护在 `OFFICIAL_ROWS`，宿主探针、安装演练与禁用层探针都从它取值，不再各留一份副本 |
+| 离线用例 `packages/forge-enterprise-bundle/test/reflow.test.mjs`（9 项） | 官方行（四个登录/模型行 + 官方明文凭据 `credentials`）全禁用 → 通过；重新启用 → 逐行报回灌并单列缺席；只有 `credentials` 重新启用也报回灌（#125 回归）；状态未知按回灌；无关行不影响；非法输入报错而非默默通过；dump 解析只认行级（2 空格缩进）的 `disabled:` 字段与 `#` 注释边界；行 `config:` 内嵌套的 `disabled: true` **不算**该行被禁用（2026-10-24 独立审查发现此处会伪造 `ok:true`，已收紧并加回归用例）。清单只维护在 `OFFICIAL_ROWS`，宿主探针、安装演练与禁用层探针都从它取值，不再各留一份副本 |
 | 宿主探针（`dsh 0.2.1-rc.2`，profile `sdk`） | 基线 dump（= 升级后未重新应用补丁的形态）：认出 3 行启用 → 报回灌；打补丁后：回灌 0 行、缺席 1 行。驱动段 `probe: 回灌检测 ok`，探针 28/28 通过、2 blocked |
 
 **组合层序与整体替换实测（#37 AC1，2026-10-24，远程 MacBook，公有 DSH `0.2.1-rc.2`，profile `probe-custom`）**：同一行 id 在四层写不同值时，优先级从低到高是**组合包 patch → profile 级 `cordis.patch.yml` → home 级 `$DSH_HOME/cordis.patch.yml` → 启动参数 `--patch`（多个按参数顺序）**，后层覆盖前层，dump 用 `patched by …` 注释保留来源链且无覆盖警告。`config` 是**整个对象替换、不是按字段深合并**：profile 层一旦写 `config`，组合包里该行的其余字段在最终配置中不再存在。`--dump-default-config` 与 `--patch` 互斥（`error: --dump-default-config prints the bundle layers and takes no --patch`）。
@@ -386,7 +386,7 @@ flowchart TD
   A --> J[单独检查官方行禁用与回灌]
 ```
 
-**独占断言**：`@heluo/forge-iam` 启动及关键操作时检查 `ctx.get('deepseekAccount')`，发现该服务残留则拒绝受保护操作。它不证明其他官方行已禁用；组合层须核对实际生效配置，并在目标环境验证旁路是否关闭。
+**独占断言**：`@heluo/forge-core-iam` 启动及关键操作时检查 `ctx.get('deepseekAccount')`，发现该服务残留则拒绝受保护操作。它不证明其他官方行已禁用；组合层须核对实际生效配置，并在目标环境验证旁路是否关闭。
 
 **运行时变化**：底座服务由 Cordis 生命周期回收。必要服务退出时，依赖组连同 Host、Client 和 Skill 子行撤出；仍留在配置树中的行不代表继续运行。单个底座内件可先于底座服务就绪，不能因此宣称整套已挂载。
 
@@ -423,8 +423,8 @@ flowchart TD
 | 契约 | 补丁字段符合组合语义 | 契约用例 |
 | 集成 | 缺身份/缺策略/版本不符三种拒绝 | 本地夹具 |
 | 装配 | 缺底座、仅安装但未选中、版本不符或 IAM 不可用时，不导入下游行和 Client；正向核对唯一策略、去重和热重载撤销 | `DSH_BIN=<dsh> node --test tests/forge-enterprise-host.test.mjs` |
-| 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise test` |
-| Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering/test/issue-delivery-skill.test.mjs` |
+| 压缩预算 | 根压缩器与 Agent 预设使用企业默认值，压缩器显式字段与模型覆盖优先 | `pnpm --filter @heluo/forge-enterprise-bundle test` |
+| Skill 宿主契约（r12/r13） | 候选带齐 `source/rank/provider/resourceBase/locator` 且摘要无正文、`get(candidate)` 与 `get(name)` 同正文、重复 apply 返回同一 teardown、卸载后 provider 清空 | 真实宿主检查器 + `node --test packages/forge-engineering-bundle/test/issue-delivery-skill.test.mjs` |
 | 制品清单 | 企业底座 tarball 含实际四个私有内件，不含研发 Skill、研发套件或单装插件；套件 tarball 含声明的研发成员与 `skills/issue-delivery/**`，闭包无未解析的 `workspace:/file:/link:` | `node scripts/check-bundle-tarballs.mjs` |
 | 组合 | 禁用官方行后 shell/settings/onboarding/模型选择可用；官方入口不可见；`DEEPSEEK_API_KEY` 不构成旁路；升级回灌 | 组合夹具 |
 | 端到端 | 双端各完成一次挂载、官方入口不可见与整体禁用 | 手工 + 脚本 |
@@ -458,11 +458,11 @@ flowchart TD
 |---|---|---|
 | 清装基线 | `dsh --profile web --dump-config` | 四条官方行都未禁用；无我们的行 |
 | 安装 | `dsh plugin --profile web add ./artifacts/tarballs/<pkg>-0.1.0.tgz` ×6 | 首次 **exit 127**：`dsh plugin` 把参数**转发给 profile 目录里的 pnpm**，缺 pnpm 即失败；任务内装 `pnpm@11.28.5` 后六次均 exit 0 |
-| 组合落地 | 安装后 dump + 重复 dump | 四条官方行 `disabled: true`，重复 dump **无回灌**；`@heluo/forge-market` 的补丁层插入 `forge-market` 行；**其余四包（policy/iam/sdd/credentials-keychain）只是普通依赖、不进配置树**（只有声明 `dsh.bundle.patch` 的包才注册补丁层）——**安装 ≠ 挂载** |
+| 组合落地 | 安装后 dump + 重复 dump | 四条官方行 `disabled: true`，重复 dump **无回灌**；`@heluo/forge-plugin-market` 的补丁层插入 `forge-market` 行；**其余四包（policy/iam/sdd/credentials-keychain）只是普通依赖、不进配置树**（只有声明 `dsh.bundle.patch` 的包才注册补丁层）——**安装 ≠ 挂载** |
 | 版本不兼容 | `add` 一个 `engines.dsh: >=99.0.0` 的对照包 | rc.2 与 rc.3 都 **exit 1** 拒绝；安装器随后恢复清单、锁文件与原六包内容 |
 | 升级 | `npm install --prefix runtime/dsh @deepseek-ai/dsh@0.2.1-rc.3 --save-exact` → `dsh --version` = `0.2.1-rc.3` | 组合差异**只有上游新增一行** `entry-customization`；四条禁用自己的行 id 仍匹配、补丁继续生效、重复 dump 无回灌 |
 | 回退 | 同前缀装回 `0.2.1-rc.2` | 六包与四条禁用状态都保留（版本回退不动 profile 组合） |
-| 卸载 | `dsh plugin --profile web remove @heluo/forge-enterprise`，再 remove 其余五包（**按包名**） | 卸企业包后四条官方行**恢复默认**；再卸五包后 `forge-market` 行消失；最终 dump 与清装基线一致 |
+| 卸载 | `dsh plugin --profile web remove @heluo/forge-enterprise-bundle`，再 remove 其余五包（**按包名**） | 卸企业包后四条官方行**恢复默认**；再卸五包后 `forge-market` 行消失；最终 dump 与清装基线一致 |
 | 卸载参数 | `remove <包名>` 不接受安装专用参数（`--offline --ignore-scripts` → pnpm `Unknown options`，exit 1），且**必须沿用安装时的 store**（否则 `ERR_PNPM_UNEXPECTED_STORE`，exit 1） | 第二个真机任务实测；这些失败不作为卸载成功证据 |
 | 残留核查 | 前后快照逐文件对比 | 组合恢复（`package.json` 只少一个空 `dependencies: {}`，profile 的 `cordis.patch.yml` 逐字节一致）；**仍留下** `pnpm-lock.yaml`、`state.json`、`.plugin-manager/logs/*/pnpm.log` 及两处 pnpm 元数据哈希变化——**不能声称无残留回滚**，与"不宣称原子升级/自动回滚"一致 |
 

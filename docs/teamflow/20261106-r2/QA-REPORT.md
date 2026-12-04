@@ -21,7 +21,7 @@
 | F-03 | `pnpm verify:bundle /tmp/qa-r2-a/heluo-forge-enterprise-0.1.0.tgz` | 0 | 三行：`124 files \| 1694126 bytes`、`manifest ok (formatVersion 1, 6 packages)`、`bundle: ok` | AC-2 |
 | F-04 | `shasum -a 256 -c SHA256SUMS`（在产物目录） | 0 | tgz、manifest 两行 `OK`；GNU 两空格格式成立 | AC-2 |
 | F-05 | 检查 manifest 结构（keys/时间戳/绝对路径/成员数） | 0 | 键序 `formatVersion,entry,members,toolchain,tarball,files`；`files` 124 条按 path 升序、mode 四位；无 `20xx-xx-xxT` 时间戳、无 `/Users\|/home\|/tmp` 绝对路径；members 6 个包 | AC-2 |
-| F-06 | 真实产物篡改 1 字节后 `verify-enterprise-bundle.mjs <tgz> --manifest <json>` | 1 | 首错定位到具体文件：`package/node_modules/@heluo/forge-devops/client.js: size mismatch`，另有该文件 `sha256 mismatch`、tarball `sha256`/`bytes mismatch`，末行 `failed with 4 error(s); first: …client.js: size mismatch` | AC-3 ① |
+| F-06 | 真实产物篡改 1 字节后 `verify-enterprise-bundle.mjs <tgz> --manifest <json>` | 1 | 首错定位到具体文件：`package/node_modules/@heluo/forge-plugin-devops/client.js: size mismatch`，另有该文件 `sha256 mismatch`、tarball `sha256`/`bytes mismatch`，末行 `failed with 4 error(s); first: …client.js: size mismatch` | AC-3 ① |
 | F-07 | 同目录重复构建 `node scripts/build-enterprise-bundle.mjs /tmp/qa-r2-c`（已存在产物） | 1 | `refusing to replace existing artifact`；三件套字节/mtime 未变，无 `.tmp` 残留 | AC-4 |
 | F-08 | 不可达 registry + 空 cache：`npm_config_registry=http://127.0.0.1:9 npm_config_cache=/tmp/qa-empty-cache node scripts/build-enterprise-bundle.mjs /tmp/qa-r2-c` | 0 | 构建成功且 sha256 与 F-01 相同（离线可重建，不依赖 registry） | AC-4 |
 | F-09 | `node --test tests/bundle-verify.test.mjs` | 0 | 8/8 pass（正例 + 六负测：篡改/未声明/删除/`workspace:*`/bin 644/打入 tests；含两次构建同哈希、拒覆盖、sidecar 失败回滚、CLI 0/1/2） | AC-3 |

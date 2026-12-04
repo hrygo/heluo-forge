@@ -26,20 +26,20 @@
 
 | 包 | 形态 | 设计文档 |
 |---|---|---|
-| `@heluo/forge-iam` | Host + Client 插件 | [plugins/forge-iam.md](plugins/forge-iam.md) |
-| `@heluo/forge-credentials-keychain` | Host 凭据存储插件（SQLite 值级加密） | [credential-modes.md](credential-modes.md) · [多端凭据方案](../plans/2026-11-03-credential-multiplatform.md) |
-| `@heluo/forge-policy` | Host 插件 | [plugins/forge-policy.md](plugins/forge-policy.md) |
-| `@heluo/forge-skills-manager` | Host + Client 插件 | [plugins/forge-skills-manager.md](plugins/forge-skills-manager.md) |
-| `@heluo/forge-enterprise` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
-| `@heluo/forge-engineering` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
+| `@heluo/forge-core-iam` | Host + Client 插件 | [plugins/forge-iam.md](plugins/forge-iam.md) |
+| `@heluo/forge-core-credentials-keychain` | Host 凭据存储插件（SQLite 值级加密） | [credential-modes.md](credential-modes.md) · [多端凭据方案](../plans/2026-11-03-credential-multiplatform.md) |
+| `@heluo/forge-core-policy` | Host 插件 | [plugins/forge-policy.md](plugins/forge-policy.md) |
+| `@heluo/forge-plugin-skills-manager` | Host + Client 插件 | [plugins/forge-skills-manager.md](plugins/forge-skills-manager.md) |
+| `@heluo/forge-enterprise-bundle` | umbrella bundle（通用底座：企业账号与模型） | [plugins/forge-enterprise.md](plugins/forge-enterprise.md) |
+| `@heluo/forge-engineering-bundle` | umbrella bundle（企业研发工具套件） | [plugins/forge-engineering.md](plugins/forge-engineering.md) |
 | `@heluo/forge-xiaoyuan` | Host + Client 插件（小原AI助手通道） | [plugins/forge-xiaoyuan.md](plugins/forge-xiaoyuan.md) |
 | `@heluo/forge-gateway` | 配置 bundle | [plugins/forge-gateway.md](plugins/forge-gateway.md) |
 | `@heluo/forge-hindsight` | Host + Client 插件 | [plugins/forge-hindsight.md](plugins/forge-hindsight.md) |
-| `@heluo/forge-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |
-| `@heluo/forge-devops` | CLI 接入（工具面 + 设置页 + 新会话变更选择器） | [plugins/forge-devops.md](plugins/forge-devops.md) |
-| `@heluo/forge-devops-workbench` | Host + Client 插件 | [plugins/forge-devops-workbench.md](plugins/forge-devops-workbench.md) |
-| `@heluo/forge-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
-| `@heluo/forge-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
+| `@heluo/forge-core-brand` | 配置 bundle | [plugins/forge-brand.md](plugins/forge-brand.md) |
+| `@heluo/forge-plugin-devops` | CLI 接入（工具面 + 设置页 + 新会话变更选择器） | [plugins/forge-devops.md](plugins/forge-devops.md) |
+| `@heluo/forge-plugin-devops-workbench` | Host + Client 插件 | [plugins/forge-devops-workbench.md](plugins/forge-devops-workbench.md) |
+| `@heluo/forge-plugin-gitee` | CLI 接入（工具面 + 设置页） | [plugins/forge-gitee.md](plugins/forge-gitee.md) |
+| `@heluo/forge-plugin-experts` | Host + Client 插件 | [专家智能体管理插件详细设计](plugins/forge-experts.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 

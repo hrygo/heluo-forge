@@ -16,7 +16,7 @@
 
 - **功能层 12/12 通过**：七行顺序、身份六态与各自下一步、Key 五态（三条件齐才「已验证」）、检查四项 + 四层证据 + 六态、过期保留旧结果、迟到回包丢弃、Gitee 零请求、`?refresh=1` 单点、三层来源、导航能力探测与文字降级、死键接线与 zh/en 键集等值，均有可复现实证。
 - **唯一偏差（非阻断）**：AC-4 字面要求六态「均有可见文案」，实际「未检查」态渲染为 `检查：未执行`（与证据层的「未执行」同词），`readiness.state.unchecked`（"未检查"）在渲染路径上不可达。其余五态都有独立可见词。页面语义仍可读（未执行 ≠ 未检查 的歧义仅存在于既有词），故记为 D-1 建议修，不作为打回理由。
-- **红跑证据为事后重建**：HEAD 里没有 `ReadinessSection`（`git show HEAD:packages/forge-devops/client.js` 共 1021 行、`ReadinessSection` 0 次出现），用 HEAD 物化副本红跑 19 条用例得 `pass 3 / fail 16`，16 条失败点是 `TypeError: Section is not a function`，而不是「旧面板缺行」。失败数与 ACCEPTANCE §3 一致，但这是事后重建而非实现前留痕，**红跑的历史真实性不可证实**（无对应的 r15 提交可对照）。
+- **红跑证据为事后重建**：HEAD 里没有 `ReadinessSection`（`git show HEAD:packages/forge-plugin-devops/client.js` 共 1021 行、`ReadinessSection` 0 次出现），用 HEAD 物化副本红跑 19 条用例得 `pass 3 / fail 16`，16 条失败点是 `TypeError: Section is not a function`，而不是「旧面板缺行」。失败数与 ACCEPTANCE §3 一致，但这是事后重建而非实现前留痕，**红跑的历史真实性不可证实**（无对应的 r15 提交可对照）。
 - **GUI 装载 NOT RUN**：按 AC-11 交回主 agent，用隔离 profile `heluo-r16-uat` 执行；本报告不据此宣称「已装载」。
 
 ## 2. 验收对照（AC-1～12）
@@ -42,7 +42,7 @@
 
 | ID | 级别 | 位置 | 现象 | 影响与建议 |
 |---|---|---|---|---|
-| D-1 | P3（非阻断） | `packages/forge-devops/client.js`（`checkDetailOf` 的 `unchecked` 分支） | AC-4 要求六态均有可见文案；「未检查」渲染为「检查：未执行」，`readiness.state.unchecked`（"未检查"）不进入渲染路径 | 语义上「未执行」可读，但与证据层同词，用户可能把「检查没跑」与「层未执行」混淆。建议 `unchecked` 分支改用 `readiness.state.unchecked` 或给出「尚未检查」独立词，并补一条断言 |
+| D-1 | P3（非阻断） | `packages/forge-plugin-devops/client.js`（`checkDetailOf` 的 `unchecked` 分支） | AC-4 要求六态均有可见文案；「未检查」渲染为「检查：未执行」，`readiness.state.unchecked`（"未检查"）不进入渲染路径 | 语义上「未执行」可读，但与证据层同词，用户可能把「检查没跑」与「层未执行」混淆。建议 `unchecked` 分支改用 `readiness.state.unchecked` 或给出「尚未检查」独立词，并补一条断言 |
 | D-2 | 提示（非缺陷） | `client.js` `verdictOfEvidence` 与服务端 `src/readiness.mjs` `verdictOf` | 两端各实现一次结论算法（浏览器不能 import 服务端 src） | 当前等价（fail→fail、not-run→incomplete、全 pass→pass）；`tests/ui-contract` 只钉常量不钉算法。若后续改判定优先级，两处需同步，建议在 ui-contract 增加一组「同一证据两端同结论」的固定表 |
 | D-3 | 提示（证据性质） | AC-5 红跑 | 红跑用 HEAD 物化副本重建，失败点为 `TypeError: Section is not a function`（HEAD 无该组件），非「旧面板缺行」 | 交付声明未夸大；但「实现前红」不可考。建议后续轮次把红跑输出当场留存为日志文件，避免只能事后重建 |
 
@@ -62,13 +62,13 @@
 |---|---|
 | `node scripts/check-docs.mjs` | docs: ok，118 files / 835 tables / 995 links，exit 0 |
 | `git diff --check` | exit 0 |
-| `cd packages/forge-devops && node --test "test/*.test.mjs"` | 437 pass / 0 fail |
-| `cd packages/forge-gitee && node --test "test/*.test.mjs"` | 259 pass / 0 fail |
+| `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | 437 pass / 0 fail |
+| `cd packages/forge-plugin-gitee && node --test "test/*.test.mjs"` | 259 pass / 0 fail |
 | `node --test tests/host-probe.test.mjs` | 2/2 pass |
 | `node --test tests/host-probe-shape.test.mjs tests/ui-contract.test.mjs` | 13 pass（ui-contract 9） |
 | `node scripts/probe/run-host-probe.mjs` | exit 0，32/32 + 1 blocked |
 | `pnpm check` | exit 0，tests 2824 / pass 2823 / fail 0 / skipped 1 |
-| `node --test packages/forge-devops/test/{readiness,readiness-section,client-shape}.test.mjs` | 63 pass |
+| `node --test packages/forge-plugin-devops/test/{readiness,readiness-section,client-shape}.test.mjs` | 63 pass |
 | `FORGE_DEVOPS_CLIENT=…/probe/head/client.js node --test …/readiness-section.test.mjs` | 19 tests / 3 pass / 16 fail（红） |
 | `node --test …/readiness-section.test.mjs`（当前源码） | 19/19（绿） |
 | `node logs/teamflow/tf-mw4y10xm-5q3dff/scripts/qa-r16-readiness-probe.mjs` | 44 passed / 0 failed / 1 deviation |
@@ -83,7 +83,7 @@
 
 ## 7. 交接：GUI 装载（主 agent 执行）
 
-在隔离 profile `heluo-r16-uat` 中：装 `packages/forge-devops`、`packages/forge-gitee` 两个 tarball → 启动宿主 → 判据：
+在隔离 profile `heluo-r16-uat` 中：装 `packages/forge-plugin-devops`、`packages/forge-plugin-gitee` 两个 tarball → 启动宿主 → 判据：
 
 - 「企业研发」「企业 Gitee」两个分区出现（`order` 29 与 50）；
 - 就绪页七行齐全，身份行有按钮或「设置 → 企业账号」文字降级；

@@ -7,10 +7,10 @@
 
 ## 1. 范围与环境
 
-- 交付范围：`protectPaths`、`denyHumanRecord`、`denyUnknownAction` 三开关接线与三态、只读命令 `/policy-audit [N]`、四份文档同步（`docs/design/plugins/forge-policy.md`、`docs/design/policy-model.md`、`packages/forge-policy/README.md`、`docs/plans/2026-11-19-policy-minimal-gates.md`）。
+- 交付范围：`protectPaths`、`denyHumanRecord`、`denyUnknownAction` 三开关接线与三态、只读命令 `/policy-audit [N]`、四份文档同步（`docs/design/plugins/forge-policy.md`、`docs/design/policy-model.md`、`packages/forge-core-policy/README.md`、`docs/plans/2026-11-19-policy-minimal-gates.md`）。
 - 分支 `feat/policy-p3-gates`，HEAD `3377d47`（= `origin/main`），交付改动**未提交**：11 个源码 `M` + 4 份文档 `M` + 10 个既有用例 `M` + 3 个新源码 + 6 个新用例 + 任务夹（`git status --porcelain` 共 32 项）。
 - 环境：macOS darwin arm64；Node **24.21.0**（`.node-version`，`$NVM_DIR` 下的 24.21.0 `node` 二进制；默认 v24.13.0 会触发 forge-iam 的 SQLite 实验性告警用例失败，故全部命令固定 24.21.0）；pnpm 11.28.5；从 worktree 根执行。
-- 方法：只经公开入口（`packages/forge-policy/src/index.mjs` 再导出 + `apply` 假宿主）驱动，独立探针与被测代码分离；夹具全部落系统临时目录（`mkdtemp`），不触真实凭据与企业地址。
+- 方法：只经公开入口（`packages/forge-core-policy/src/index.mjs` 再导出 + `apply` 假宿主）驱动，独立探针与被测代码分离；夹具全部落系统临时目录（`mkdtemp`），不触真实凭据与企业地址。
 
 ## 2. 执行证据（命令 / 退出码 / 断言）
 
@@ -23,7 +23,7 @@
 | E5 | `git diff --check` | 0 | 无空白错误 |
 | E6 | `git status --porcelain` | 0 | 32 项均为预期交付物与任务夹；无 `*.tgz`、`dist/`、`logs/`（`logs/` 被 `.gitignore:86` 覆盖） |
 | E7 | `git diff --name-status --diff-filter=DR HEAD` / `git diff -U0 HEAD -- '*.test.mjs' \| grep '^\+.*skip'` | 0 / 1（无命中） | 无删除/改名；**无新增 skip 标记**（3 skip 为既有条件跳过） |
-| E8 | `grep -rn "child_process\|spawn(" packages/forge-policy/src` | 1（无命中） | 未新增子进程（AC-12「读取不新增进程」） |
+| E8 | `grep -rn "child_process\|spawn(" packages/forge-core-policy/src` | 1（无命中） | 未新增子进程（AC-12「读取不新增进程」） |
 | E9 | 单一真源 grep | 0 | `PROTECTED_NAME_PATTERNS` 仅 `src/paths.mjs`（index 再导出）；`ALLOWED_FIELDS`/`FORBIDDEN_FIELDS` 仅 `src/audit.mjs:25/59`；gate 不复制 |
 | E10 | 探针内「审计零泄漏」断言 | 0 | allow+settle 的 `params` 折叠为 `{"body":"[content]","path":"tmp/x.txt"}`，记录与命令输出均不含正文/令牌/工具输出；输出固定八列 |
 | E11 | 探针内 `apply` 假宿主：`service.checkPath/protectedPaths/decide/authorize` | 0 | 返回形态与文档一致：`{judged,protected,category?}`、追加模板数组、`policy-audit` 命令注册与 `{kind,text}` 结果 |
@@ -48,14 +48,14 @@
 | AC-14 policy-model.md | 判定顺序同源、三语义开关只收紧、schema 仅剩 `categories` 未接入 | 通过 | E1 G 组 |
 | AC-15 README + 实施计划 | 三态与失败关闭、命令入口、受保护路径口径；计划 P3 状态「进行中 / 待 #417」，P0 历史保留 | 通过 | E1 G 组 |
 | AC-16 工程门禁（P0） | Node 24.21.0 `pnpm check` 全绿、用例只增不减且无新增 skip、`git diff --check` 干净、检查器/白名单未放宽、新用例覆盖三态+命令三类+顺序 | 通过 | E4/E5/E7；新用例 6 文件全部入库（`git status` 未跟踪新 test） |
-| AC-17 边界与零新增依赖（P0） | 不改 DSH 本体、无新运行时依赖（`package.json` 依赖零变化）、无子进程、补丁层未写 `rules`、未改 #417 process-rules、夹具无真实邮箱/内网地址 | 通过 | E8；`git diff -- packages/forge-policy/package.json` 空 |
+| AC-17 边界与零新增依赖（P0） | 不改 DSH 本体、无新运行时依赖（`package.json` 依赖零变化）、无子进程、补丁层未写 `rules`、未改 #417 process-rules、夹具无真实邮箱/内网地址 | 通过 | E8；`git diff -- packages/forge-core-policy/package.json` 空 |
 | AC-18 交付形态（P0） | 独立分支 `feat/policy-p3-gates`、base main；`git status` 无 tgz/logs/dist；`.gitignore` 未放宽 | 部分通过（提交说明待提交时核验） | E6；当前未提交，「提交说明不以 # 开头」**NOT RUN** |
 
 ## 4. 缺陷表
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| D-1 | P2 | 配置装载（`packages/forge-policy/src/config.mjs` · `checkTemplateExpansion`） | 在仓库根执行末列命令：以未解析变量构造 `protectedPaths`/`paths.append` 后调 `resolveConfig`，观察装载期报错文本 | 报错带键路径并分面定位，如 `protectedPaths[0] …`、`protectedPaths[1] …`、`paths.append[0] …`（TECHNICAL §4.1「L2 报 protectedPaths[0]/paths.append[0]」与 PRD AC-2「错误含键路径」） | 统一输出 `protectedPaths/paths.append: 模板 $QA_P3_MISSING_A/** 无法展开（POLICY_PROTECTED_ROOT_UNRESOLVED）`：无 item 下标、两面共用同一标签；多条并列时分不清来源，与 L1 的 `label[i]` 口径不一致 | AC-2 | `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" node logs/teamflow/tf-mwsy841k-d5zxvq/scripts/qa-p3-defect-config-keypath.mjs`（当前 exit 1，3 条断言 FAIL） | 同一命令 exit 0，输出 3 条 PASS：报错含 `protectedPaths[0]`、`protectedPaths[1]`、`paths.append[0]` 键路径且不混键 |
+| D-1 | P2 | 配置装载（`packages/forge-core-policy/src/config.mjs` · `checkTemplateExpansion`） | 在仓库根执行末列命令：以未解析变量构造 `protectedPaths`/`paths.append` 后调 `resolveConfig`，观察装载期报错文本 | 报错带键路径并分面定位，如 `protectedPaths[0] …`、`protectedPaths[1] …`、`paths.append[0] …`（TECHNICAL §4.1「L2 报 protectedPaths[0]/paths.append[0]」与 PRD AC-2「错误含键路径」） | 统一输出 `protectedPaths/paths.append: 模板 $QA_P3_MISSING_A/** 无法展开（POLICY_PROTECTED_ROOT_UNRESOLVED）`：无 item 下标、两面共用同一标签；多条并列时分不清来源，与 L1 的 `label[i]` 口径不一致 | AC-2 | `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" node logs/teamflow/tf-mwsy841k-d5zxvq/scripts/qa-p3-defect-config-keypath.mjs`（当前 exit 1，3 条断言 FAIL） | 同一命令 exit 0，输出 3 条 PASS：报错含 `protectedPaths[0]`、`protectedPaths[1]`、`paths.append[0]` 键路径且不混键 |
 
 修复提示（非强制）：`checkTemplateExpansion` 逐面/逐项调用 `resolveProtectedRoots([template])` 并传 `label=protectedPaths[i]` / `paths.append[i]`；错误 code 保留 `POLICY_PROTECTED_ROOT_UNRESOLVED`。
 
@@ -71,7 +71,7 @@
 
 | # | 项 | 方法 / 工具 |
 |---|---|---|
-| 1 | 真实 DSH 宿主 profile 安装与重启加载 | 将 `@heluo/forge-policy` 装入 profile → 重启 `dsh --profile …` → 触发一次受控写，确认 `tools/pre-execute` 生效；回滚：从 profile 依赖移除并重启（安装前先记录卸载命令） |
+| 1 | 真实 DSH 宿主 profile 安装与重启加载 | 将 `@heluo/forge-core-policy` 装入 profile → 重启 `dsh --profile …` → 触发一次受控写，确认 `tools/pre-execute` 生效；回滚：从 profile 依赖移除并重启（安装前先记录卸载命令） |
 | 2 | P3 总体验收（#417） | `enforceProcessRules` 合入后跑全量顺序与独立验收 |
 | 3 | 企业 IAM 真实身份通道 | 内网环境登录后验证 `denyHumanRecord`/写门禁的身份解析路径 |
 | 4 | Windows / 麒麟 aarch64 路径语义 | 大小写折叠、驱动器、UNC、symlink 归一实机复核 |

@@ -32,7 +32,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| 7 个规则开关中仅 `contentGate`/`confirmPush`/`confirmDopWrite` 已实现 | `packages/forge-policy/src/config.mjs:43-47` |
+| 7 个规则开关中仅 `contentGate`/`confirmPush`/`confirmDopWrite` 已实现 | `packages/forge-core-policy/src/config.mjs:43-47` |
 | 三个新开关置 `true` 在装载期被拒 | `config.mjs:108-128`；`test/gate-path.test.mjs:48-50`、`test/write-register.test.mjs:194-199` |
 | 流水线阶段表已含十段，但只装配已实现开关 | `src/pipeline.mjs`（`STAGE_RULES`/`buildPipeline`，本任务不改） |
 | `protectedPaths`、`paths.append`、`categories` 三面在装载期一律拒绝 | `config.mjs:203-213` |
@@ -40,24 +40,24 @@
 | 门禁按命令式顺序执行，不按 `stages` 迭代；身份之前就 `decideAction` | `gate.mjs:359-598` |
 | `denyUnknownAction` 当前把"未登记的读动作"也拒了，与 AC-6 冲突 | `catalog.mjs`（`decideAction` 未登记分支） |
 | 审计写支持 memory/file，但两种 sink 都读不回来：file sink `records()` 恒 `[]` | `audit.mjs`（`createFileSink`） |
-| 命令面用法可参照 devops 入口 | `packages/forge-devops/src/entry.mjs:67-123` |
+| 命令面用法可参照 devops 入口 | `packages/forge-plugin-devops/src/entry.mjs:67-123` |
 
 ## 2. 现状与改动锚点
 
 | 文件 | 现状 | 本任务改动 |
 |---|---|---|
-| `packages/forge-policy/src/paths.mjs` | `resolveProtectedRoots`/`canonicalize`/`matchProtected`；无名称模式、无作用域 | 新增九类名称模式、`matchProtectedName`、`judgeProtectedPath`、`isPathTemplate` |
-| `packages/forge-policy/src/path-sources.mjs` | 不存在 | 新增：参数路径字段提取、`target` 路径确认、逐候选判定编排 |
-| `packages/forge-policy/src/config.mjs` | `IMPLEMENTED_RULES` 三键；两键装载期拒绝 | `IMPLEMENTED_RULES` 加三键；放开两键并做形状/语法校验；导出 `collectPathTemplates` |
-| `packages/forge-policy/src/catalog.mjs` | 未登记动作一律按开关拒 | `decideAction` 未登记分支按分类区分读/写（读放行） |
-| `packages/forge-policy/src/gate.mjs` | 身份→内容→确认；拒绝不写证据 | 顺序化阶段、三开关拒绝 + 单条证据、工作区根、文案常量 |
-| `packages/forge-policy/src/installer.mjs` | 默认根 `['$DSH_HOME/**']` 只展示 | 模板并集解析与错误聚合、`createGate` 新选项、注册 `/policy-audit`、服务面语义修正 |
-| `packages/forge-policy/src/audit.mjs` | file sink 读不回 | 两种 sink 增加 `read()`；barrier 增加 `read()` |
-| `packages/forge-policy/src/audit-query.mjs` | 不存在 | 新增：`N` 解析、记录格式化（纯函数） |
-| `packages/forge-policy/src/audit-command.mjs` | 不存在 | 新增：命令注册与只读读取编排 |
-| `packages/forge-policy/src/pipeline.mjs` | 阶段表完整 | **不改**（新开关随 `IMPLEMENTED_RULES` 自动装配） |
-| `packages/forge-policy/src/index.mjs` | 导出面固定 | **不改**（新模块为包内模块，不经索引面导出） |
-| `packages/forge-policy/package.json` | `exports` 已覆盖既有模块 | **不改**（新模块按包内相对路径导入；`./paths` 已导出，新增函数随之可用） |
+| `packages/forge-core-policy/src/paths.mjs` | `resolveProtectedRoots`/`canonicalize`/`matchProtected`；无名称模式、无作用域 | 新增九类名称模式、`matchProtectedName`、`judgeProtectedPath`、`isPathTemplate` |
+| `packages/forge-core-policy/src/path-sources.mjs` | 不存在 | 新增：参数路径字段提取、`target` 路径确认、逐候选判定编排 |
+| `packages/forge-core-policy/src/config.mjs` | `IMPLEMENTED_RULES` 三键；两键装载期拒绝 | `IMPLEMENTED_RULES` 加三键；放开两键并做形状/语法校验；导出 `collectPathTemplates` |
+| `packages/forge-core-policy/src/catalog.mjs` | 未登记动作一律按开关拒 | `decideAction` 未登记分支按分类区分读/写（读放行） |
+| `packages/forge-core-policy/src/gate.mjs` | 身份→内容→确认；拒绝不写证据 | 顺序化阶段、三开关拒绝 + 单条证据、工作区根、文案常量 |
+| `packages/forge-core-policy/src/installer.mjs` | 默认根 `['$DSH_HOME/**']` 只展示 | 模板并集解析与错误聚合、`createGate` 新选项、注册 `/policy-audit`、服务面语义修正 |
+| `packages/forge-core-policy/src/audit.mjs` | file sink 读不回 | 两种 sink 增加 `read()`；barrier 增加 `read()` |
+| `packages/forge-core-policy/src/audit-query.mjs` | 不存在 | 新增：`N` 解析、记录格式化（纯函数） |
+| `packages/forge-core-policy/src/audit-command.mjs` | 不存在 | 新增：命令注册与只读读取编排 |
+| `packages/forge-core-policy/src/pipeline.mjs` | 阶段表完整 | **不改**（新开关随 `IMPLEMENTED_RULES` 自动装配） |
+| `packages/forge-core-policy/src/index.mjs` | 导出面固定 | **不改**（新模块为包内模块，不经索引面导出） |
+| `packages/forge-core-policy/package.json` | `exports` 已覆盖既有模块 | **不改**（新模块按包内相对路径导入；`./paths` 已导出，新增函数随之可用） |
 
 ## 3. 数据模型与存储
 
@@ -467,7 +467,7 @@ if (staged('protected-paths')) { ...命中即 denyWithEvidence(rule:'protectPath
 | T7a 查询纯函数 | `src/audit-query.mjs`、`test/audit-query.test.mjs` | 无 | `parseAuditCount`、`formatAuditRecords` | 参数表全绿、八字段固定 |
 | T7b 命令 | `src/audit-command.mjs`、`test/audit-command.test.mjs` | T6、T7a | 注册、读取编排、三场景文案 | AC-9~12 |
 | T8 装配 | `src/installer.mjs`、`test/apply.test.mjs` | T3、T5、T7b | L2 展开与错误聚合、`createGate` 新选项、注册命令、服务面修正 | 挂载全绿、服务成员表更新 |
-| T9 文档 | `docs/design/plugins/forge-policy.md`、`docs/design/policy-model.md`、`packages/forge-policy/README.md`、`docs/plans/2026-11-19-policy-minimal-gates.md`、`test/package-shape.test.mjs` | T8（契约冻结） | 四份文档同步 + README 断言同步 | `pnpm check:docs` 零断链；关键词断言通过 |
+| T9 文档 | `docs/design/plugins/forge-policy.md`、`docs/design/policy-model.md`、`packages/forge-core-policy/README.md`、`docs/plans/2026-11-19-policy-minimal-gates.md`、`test/package-shape.test.mjs` | T8（契约冻结） | 四份文档同步 + README 断言同步 | `pnpm check:docs` 零断链；关键词断言通过 |
 
 并行波次：
 
@@ -493,7 +493,7 @@ if (staged('protected-paths')) { ...命中即 denyWithEvidence(rule:'protectPath
 验证命令（`verifyScripts`）：
 
 ```sh
-node --test packages/forge-policy/test/*.test.mjs        # 单包闭环
+node --test packages/forge-core-policy/test/*.test.mjs        # 单包闭环
 node --test --test-timeout=120000                        # 全仓单测
 pnpm check:docs && pnpm check:repo && pnpm check:version # 快检
 pnpm check                                               # 全量离线闭环（Node 24.21.0）

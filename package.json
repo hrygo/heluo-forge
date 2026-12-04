@@ -24,9 +24,9 @@
     "sensitive:keygen": "node scripts/sensitive-scan/keygen.mjs",
     "sensitive:verify": "node scripts/sensitive-scan/verify.mjs",
     "build:enterprise": "node scripts/build-enterprise-bundle.mjs",
-    "build:engineering": "node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-engineering",
+    "build:engineering": "node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-engineering-bundle",
     "verify:bundle": "node scripts/verify-enterprise-bundle.mjs",
     "uninstall:devops": "node scripts/uninstall-devops.mjs",
-    "check:skills-manager": "node packages/forge-skills-manager/scripts/check-generated.mjs && node packages/forge-skills-manager/node_modules/typescript/bin/tsc --noEmit -p packages/forge-skills-manager/tsconfig.json"
+    "check:skills-manager": "node packages/forge-plugin-skills-manager/scripts/check-generated.mjs && node packages/forge-plugin-skills-manager/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-skills-manager/tsconfig.json"
   }
 }

@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { prepareCliBinding } from '../packages/forge-credentials-keychain/src/cli-binding.mjs';
+import { prepareCliBinding } from '../packages/forge-core-credentials-keychain/src/cli-binding.mjs';
 import { beginCliUpdate, cliLayout, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
@@ -44,10 +44,10 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   writeFileSync(join(assetsRoot, 'SHA256SUMS'), `${hash(manifest)}  employee-manifest.json\n${hash(cli)}  ${file}\n`);
   function profile(session, root = env.DSH_HOME) {
     const profileDir = join(root, 'profiles', session === 'desktop' ? 'heluo-desktop' : 'web');
-    const installedEntry = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+    const installedEntry = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
     mkdirSync(dirname(installedEntry), { recursive: true });
     writeFileSync(installedEntry, entry);
-    writeFileSync(join(profileDir, '.heluo-enterprise-install.json'), json({ schema: 1, package: '@heluo/forge-enterprise', tarballSha256: tgz, installedTreeSha256: 'b'.repeat(64) }));
+    writeFileSync(join(profileDir, '.heluo-enterprise-install.json'), json({ schema: 1, package: '@heluo/forge-enterprise-bundle', tarballSha256: tgz, installedTreeSha256: 'b'.repeat(64) }));
     return { session, profileDir, assetsRoot, node: process.execPath, expectedTarballSha256: tgz, home, env: { ...env, DSH_HOME: root } };
   }
   const registry = win ? join(home, 'HeluoForge', 'cli') : process.platform === 'darwin'

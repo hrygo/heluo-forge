@@ -32,8 +32,8 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { validateConfig } from '../packages/forge-iam/src/config.mjs';
-import { validateGiteeConfig } from '../packages/forge-gitee/src/runtime-config.mjs';
+import { validateConfig } from '../packages/forge-core-iam/src/config.mjs';
+import { validateGiteeConfig } from '../packages/forge-plugin-gitee/src/runtime-config.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import {
   buildConfig,
@@ -47,7 +47,7 @@ import { assertOutsideDirectory, scanReleaseFiles } from '../scripts/lib/release
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(repo, 'scripts', 'make-private-bundle.mjs');
 const PUBLIC_VERSION = '0.1.0';
-const ENTRY = '@heluo/forge-enterprise';
+const ENTRY = '@heluo/forge-enterprise-bundle';
 
 const ENV = [
   'HELUO_IAM_ISSUER=https://iam.corp.example',
@@ -86,17 +86,17 @@ function patchText() {
     '# fixture composition',
     '- insert:',
     '    - id: heluo-credentials-keychain',
-    "      name: '@heluo/forge-credentials-keychain'",
+    "      name: '@heluo/forge-core-credentials-keychain'",
     '    - id: heluo-iam',
-    "      name: '@heluo/forge-iam'",
+    "      name: '@heluo/forge-core-iam'",
     '    - id: heluo-gitee',
-    "      name: '@heluo/forge-gitee'",
+    "      name: '@heluo/forge-plugin-gitee'",
     '      config: {}',
     '    - id: heluo-skills-manager',
-    "      name: '@heluo/forge-skills-manager'",
+    "      name: '@heluo/forge-plugin-skills-manager'",
     '      config: {}',
     '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
+    "      name: '@heluo/forge-plugin-devops'",
     '      config: {}',
     '',
   ].join('\n');
@@ -113,11 +113,11 @@ function publicTarball({ extraFiles = [] } = {}) {
     { path: 'src/index.mjs', body: 'export const fixture = true;\n' },
     // The maker refuses a public bundle whose bundled IAM validator differs from
     // the toolchain it is paired with, so the fixture ships the real modules.
-    { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
-      body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
+    { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
+      body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
-      path: `node_modules/@heluo/forge-iam/src/${name}`,
-      body: readFileSync(join(repo, 'packages', 'forge-iam', 'src', name)),
+      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
+      body: readFileSync(join(repo, 'packages', 'forge-core-iam', 'src', name)),
     })),
     ...extraFiles,
   ];
@@ -320,7 +320,7 @@ test('the direct maker CLI refuses an in-checkout output with a coded refusal', 
 /** A public tarball that records a linux-x64 addon and does not ship it. */
 function tarballMissingRecordedAddon() {
   const checksums = {
-    package: '@heluo/forge-credentials-keychain',
+    package: '@heluo/forge-core-credentials-keychain',
     version: '0.1.0',
     files: {
       'linux-x64/keyring.node': {

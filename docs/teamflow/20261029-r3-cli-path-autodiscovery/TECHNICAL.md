@@ -1,7 +1,7 @@
 # TECHNICAL.md — CLI 路径自动发现与配置页（r3）
 
 > 阶段：技术方案（tech）｜分支：`feat/devops-change-flow`｜依据：同目录 `PRD.md`（15 条 AC）、`DESIGN.md`（407 行）
-> 代码基线：`packages/forge-devops`（334 行 `src/index.mjs` + 5 个模块 + 6 个用例文件）
+> 代码基线：`packages/forge-plugin-devops`（334 行 `src/index.mjs` + 5 个模块 + 6 个用例文件）
 > 宿主基线：本机已装 `0.2.1-rc.2`（位于 npx 缓存里的 `@deepseek-ai/dsh` 包，只读核验，不写宿主绝对路径）；目标 `0.2.1-rc.3` **NOT RUN**
 > 本文只写实现口径；未实测项一律标 NOT RUN，不写成已验证。
 
@@ -26,17 +26,17 @@
 代价与替代：失去 `settings.update` 自带的 revision 栅栏 → 本方案自算 revision（§2.5）并写后回读校验；失去「六态表单 UI 组件」→ 自实现（偏离 3）。
 
 **偏离 2：页面数据通道 = 同源只读路由（新增 `/api/forge-devops`），不用 `configForms` remote。**
-`configForms` 的读也源自 `settings.describe()`，同样受偏离 1 的 schema 约束；而发现结果（命中路径、候选数）本就不是配置值，天然属于服务端事实。路由限定同源、`cache-control: no-store`、写操作要求 `x-forge-devops-request: 1`（沿 `packages/forge-iam` 的 CSRF 风格：`packages/forge-iam/client.js:7`）。
+`configForms` 的读也源自 `settings.describe()`，同样受偏离 1 的 schema 约束；而发现结果（命中路径、候选数）本就不是配置值，天然属于服务端事实。路由限定同源、`cache-control: no-store`、写操作要求 `x-forge-devops-request: 1`（沿 `packages/forge-core-iam` 的 CSRF 风格：`packages/forge-core-iam/client.js:7`）。
 **未核验**：企业 profile 里 `/api/*` 的连接层鉴权细节；本次只做同源 + 预检头 + 不回写日志三重收敛，不外推为"已鉴权"。
 
 **偏离 3：宿主表单组件不可复用，按 DESIGN 度量自实现。**
 `dsh-client-ui-settings` 的客户端模块只导出 `apply` / `inject`（`lib/client.js` 尾部），`SettingsForm` / `SettingsValueField` / `SettingsFormModel` 不是可 require 的契约面；`@deepseek-ai/dsh-client-ui-primitives` 在本机 node_modules **没有包清单**（只是 shell 种子模块，无类型无 README）。依赖一个无契约的种子模块违反 AGENTS.md §4「技术方案纪律」→ 自实现 4 个组件，度量逐项抄 DESIGN §1（label 13/500、input 34px、hint 12/18、field padding 12px 0、相邻 `.5px border-l2`）、颜色只取 `--dsw-*` token。
 
-> DESIGN 留给技术阶段的两件事在此定形：**数据通道** = 偏离 2 的路由；**客户端入口与文案落点** = 包根 `client.js`（单文件，`require('react')`）+ 内联双语字典（`ctx.locale.register('devops', { zh, en })`，与 `dsh-client-ui-settings-models/lib/client.js:4437-4444` 同法），不新建 `locale/` 目录（`packages/forge-iam/locale/*.json` 未被其 client 使用，不能作为「宿主会读 json」的证据）。
+> DESIGN 留给技术阶段的两件事在此定形：**数据通道** = 偏离 2 的路由；**客户端入口与文案落点** = 包根 `client.js`（单文件，`require('react')`）+ 内联双语字典（`ctx.locale.register('devops', { zh, en })`，与 `dsh-client-ui-settings-models/lib/client.js:4437-4444` 同法），不新建 `locale/` 目录（`packages/forge-core-iam/locale/*.json` 未被其 client 使用，不能作为「宿主会读 json」的证据）。
 
 ## 1. 现状事实（决定改哪里）
 
-**现有代码（`packages/forge-devops`）**
+**现有代码（`packages/forge-plugin-devops`）**
 
 | 位置 | 事实 | 本需求影响 |
 |---|---|---|
@@ -52,7 +52,7 @@
 | `test/config.test.mjs` | 表驱动、断言 `ENV_KEYS` 顺序与「不回显路径」 | 追加 schema 与三层优先级用例 |
 
 **宿主角（rc.2 实读，只读核验）**：`ctx.configEditor.{documentPath, entries(), configuration(), edit(entry, change)}`（`dsh-config-editor/lib/index.js`）；`ctx.webServer.register({kind:'exact'|'prefix', path, handler})`（`dsh-host-webserver/lib/types/index.d.ts:31-174`，重复 `(kind,path)` 抛错）；`ctx.locale.register(ns, dicts)` / `bind(ns)`（`dsh-client-locale/lib/types/client/index.d.ts:199-226`）；client 模块用 `window.__ModuleLoader__.load({id, factory(require)})`，`dsh.client` 声明字段 `platform/immediately/inject/external`。
-**宿主工作区事实**：`packages/forge-devops` 当前**没有** `Config` 导出、没有 `dsh.client`、`files` 白名单不含 client。
+**宿主工作区事实**：`packages/forge-plugin-devops` 当前**没有** `Config` 导出、没有 `dsh.client`、`files` 白名单不含 client。
 
 ## 2. 数据模型与存储
 
@@ -209,7 +209,7 @@ createDevopsReader({ ports, reason = …, unavailable = null })  // unavailable 
 
 ````js
 window.__ModuleLoader__.load({
-  id: '@heluo/forge-devops',
+  id: '@heluo/forge-plugin-devops',
   factory: (require) => {
     const React = require('react');
     const inject = ['slots', 'locale'];
@@ -296,8 +296,8 @@ save({ revision: expect, fields }) →
 | T2 | 三层合并 + 字段校验 + 脱敏描述 | `src/cli-config.mjs`、`src/runtime-config.mjs`、`test/cli-config.test.mjs`、`test/config.test.mjs`（追加） | `src/runtime-config.mjs` 原函数、`src/read.mjs` | 优先级矩阵、`default/missing` 语义、脱敏零命中、12 条非法值、`ConfigStandard` 校验 |
 | T3 | host 适配 + HTTP 契约 | `src/cli-access.mjs`、`src/http.mjs`、`test/cli-access.test.mjs`、`test/cli-http.test.mjs` | `src/cli-config.mjs`、`src/cli-discovery.mjs` | 快照/刷新/revision/保存四路径；GET/POST 状态码矩阵（200/400/409/422/503）、CSRF 头缺失拒绝、no-store |
 | T4 | 插件装配与失败文案 | `src/index.mjs`、`src/flow.mjs`、`package.json`、`cordis.patch.yml`、`test/wiring.test.mjs` | T1–T3 的导出、`src/tools.mjs`、`src/read.mjs` | `apply` 装配 access/service/路由；`Config` 导出生效；未命中 → `NO_READER`+`CLI_NOT_FOUND` 文案含页面指引且无路径；工具数仍 9；`dsh.client` 声明与 `./client` 导出就位 |
-| T5 | 配置页客户端 | `client.js`、`test/client-shape.test.mjs` | §3.1 契约、`DESIGN.md §3/§5`、`packages/forge-iam/client.js`（风格） | ModuleLoader id/inject、`settings.section` id/order、两个 fetch 端点、CSRF 头、双语字典键齐全、无 `innerHTML`/无 `console`、只读态逻辑存在 |
-| T6 | 文档口径（AC-12） | `packages/forge-devops/README.md` | `docs/teamflow/memory.md`、`DESIGN.md` | 配置页步骤在前、环境变量降为 CI 兜底、六键表、`.exe` 限制、回滚步骤；无绝对路径/内网地址 |
+| T5 | 配置页客户端 | `client.js`、`test/client-shape.test.mjs` | §3.1 契约、`DESIGN.md §3/§5`、`packages/forge-core-iam/client.js`（风格） | ModuleLoader id/inject、`settings.section` id/order、两个 fetch 端点、CSRF 头、双语字典键齐全、无 `innerHTML`/无 `console`、只读态逻辑存在 |
+| T6 | 文档口径（AC-12） | `packages/forge-plugin-devops/README.md` | `docs/teamflow/memory.md`、`DESIGN.md` | 配置页步骤在前、环境变量降为 CI 兜底、六键表、`.exe` 限制、回滚步骤；无绝对路径/内网地址 |
 | T7 | 交付自检（**不写 QA/ACCEPTANCE**） | `test/delivery-selfcheck.test.mjs`（就地扩展） | 全部新增文件 | §10 命令全绿；发现的问题当场修；只记录结论 |
 | G | **git 约束（PRD §10，随 T4/T7 执行，不单独提交）** | — | — | 分支保持 `feat/devops-change-flow`；不清理/不回退/不 stash/不 reset 他人改动（现有 `M docs/teamflow/memory.md`、`?? 任务夹` 必须原样保留）；**提交与推送需用户当次授权，任务内不得自行 commit/push**；运行插件不得让 `git status` 多出新文件 |
 
@@ -314,7 +314,7 @@ save({ revision: expect, fields }) →
 ## 10. 验证命令（交付口径）
 
 ```sh
-node --test "packages/forge-devops/test/*.test.mjs"
+node --test "packages/forge-plugin-devops/test/*.test.mjs"
 node --test "tests/*.test.mjs"
 pnpm check
 git diff --check

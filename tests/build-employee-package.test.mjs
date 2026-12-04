@@ -132,8 +132,8 @@ test('Windows private package keeps Xiaoyuan environment credentials private and
 });
 
 const TAG = 'v1.2.3';
-const ENTRY = '@heluo/forge-enterprise';
-const ENGINEERING = '@heluo/forge-engineering';
+const ENTRY = '@heluo/forge-enterprise-bundle';
+const ENGINEERING = '@heluo/forge-engineering-bundle';
 
 // Historical combined artifacts retain their own Nacos contract. They do not
 // use the current employee build's environment allowlist.
@@ -378,7 +378,7 @@ test('the package is complete, self-verifying and carries the configuration wher
         role: 'enterprise',
         name: ENTRY,
         version: '1.2.3-corp.1',
-        file: 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz',
+        file: 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
         sha256: result.packages[0].sha256,
       },
       {
@@ -386,7 +386,7 @@ test('the package is complete, self-verifying and carries the configuration wher
         name: ENGINEERING,
         // Configuration-neutral, paired to the exact private base.
         version: '1.2.3-corp.1',
-        file: 'engineering-plugin/heluo-forge-engineering-1.2.3-corp.1.tgz',
+        file: 'engineering-plugin/heluo-forge-engineering-bundle-1.2.3-corp.1.tgz',
         sha256: result.packages[1].sha256,
       },
     ],
@@ -470,7 +470,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   // Non-secret settings live in the patch layer of the private tarball; the
   // maker-side HTTP switch becomes the plugin's confidential-client switch.
   const entries = readBundleEntries(join(output, manifest.packages[0].file), { withContent: true });
-  assert.equal(entries.find(({ path }) => path === 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs').sha256, manifest.cli.entrySha256);
+  assert.equal(entries.find(({ path }) => path === 'node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs').sha256, manifest.cli.entrySha256);
   const patch = entries.find((entry) => entry.path === 'cordis.patch.yml').content.toString('utf8');
   assert.ok(patch.includes(VALUES.HELUO_IAM_DISCOVERY_URL));
   assert.match(patch, /allowInsecureClientAuthHttp: true/);

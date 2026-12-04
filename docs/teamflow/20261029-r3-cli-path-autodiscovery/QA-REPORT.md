@@ -7,7 +7,7 @@
 
 ## 1. 范围与环境
 
-被测对象：`packages/forge-devops` 的 CLI 入口自动发现 + 三层合并 + 同源配置路由 + Web 配置页（本需求 15 条 AC，P0 九条）。
+被测对象：`packages/forge-plugin-devops` 的 CLI 入口自动发现 + 三层合并 + 同源配置路由 + Web 配置页（本需求 15 条 AC，P0 九条）。
 
 | 项 | 值 |
 |---|---|
@@ -37,8 +37,8 @@
 
 | 命令 | 结果 |
 |---|---|
-| `cd packages/forge-devops && node --test "test/*.test.mjs"` | exit 0 · **425/425** |
-| `node --test "packages/forge-devops/test/client-rule-parity.test.mjs"` | exit 0 · **5/5**（含 4096 放行 / 4097 拒的页面-服务端同判） |
+| `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | exit 0 · **425/425** |
+| `node --test "packages/forge-plugin-devops/test/client-rule-parity.test.mjs"` | exit 0 · **5/5**（含 4096 放行 / 4097 拒的页面-服务端同判） |
 | `pnpm check` | exit 0 · **1211/1211** · `docs: ok`、`repo: ok` |
 | `node scripts/check-docs.mjs` | exit 0 · 55 files / 494 tables / 578 links / 18 controlled documents |
 | `node scripts/check-repo.mjs` | exit 0 · 24 entries / 10 packages / 576 tracked files |
@@ -51,7 +51,7 @@
 | 编号 | round-2 级 | 复跑命令（原样，未替代） | 本轮实测 | 结论 |
 |---|---|---|---|---|
 | R2-1 `ghOwner` 长度上界缺失（页面放行、保存才 422） | P2 | `node logs/.../scripts/qa-r3-rule-parity.mjs` | exit 0 · 一致 24/25 · 委托 1 · **漂移 0**（39 放行 / 40、45 两侧失焦即拒） | **已关闭**（`client.js:55` 改为 `/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/`） |
-| R2-2 文档把「等值副本」写成「共用实现」 | P3 | `grep -n "共用它" packages/forge-devops/README.md docs/teamflow/20261029-r3-cli-path-autodiscovery/TECHNICAL.md` | exit 1 · **0 命中** | **已关闭**（`README.md:61` 与 `TECHNICAL.md:43` 均改为「内联等值副本，一致性由 `test/client-rule-parity.test.mjs` 的跨面矩阵守护」） |
+| R2-2 文档把「等值副本」写成「共用实现」 | P3 | `grep -n "共用它" packages/forge-plugin-devops/README.md docs/teamflow/20261029-r3-cli-path-autodiscovery/TECHNICAL.md` | exit 1 · **0 命中** | **已关闭**（`README.md:61` 与 `TECHNICAL.md:43` 均改为「内联等值副本，一致性由 `test/client-rule-parity.test.mjs` 的跨面矩阵守护」） |
 
 > 两条都按上一轮表格里写的 Check command 原样执行；R2-1 的判据「末行无漂移」在本轮原文输出为`页面规则与服务端保存期判定在矩阵上无漂移`。
 
@@ -137,7 +137,7 @@
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| R3-1 | P3 | 架构·源码注释 | 读 `packages/forge-devops/client.js:50-53` 的「与服务端同源的字段规则」注释 | 注释指出的守护用例必须是真实存在跨面矩阵的那个 | 注释写「由 `test/client-shape.test.mjs` 的跨面矩阵用例守着」，但该文件既无 `MATRIX` / 矩阵，也不引用 `buildCliPatch` / `validateConfigField`（实为 `test/client-rule-parity.test.mjs`，README:61 与 TECHNICAL:43 已写对） | AC-12、AC-13 | `! grep -q "test/client-shape.test.mjs" packages/forge-devops/client.js`（当前 exit 1） | exit 0（注释改指 `test/client-rule-parity.test.mjs`；功能零改动） |
+| R3-1 | P3 | 架构·源码注释 | 读 `packages/forge-plugin-devops/client.js:50-53` 的「与服务端同源的字段规则」注释 | 注释指出的守护用例必须是真实存在跨面矩阵的那个 | 注释写「由 `test/client-shape.test.mjs` 的跨面矩阵用例守着」，但该文件既无 `MATRIX` / 矩阵，也不引用 `buildCliPatch` / `validateConfigField`（实为 `test/client-rule-parity.test.mjs`，README:61 与 TECHNICAL:43 已写对） | AC-12、AC-13 | `! grep -q "test/client-shape.test.mjs" packages/forge-plugin-devops/client.js`（当前 exit 1） | exit 0（注释改指 `test/client-rule-parity.test.mjs`；功能零改动） |
 
 ## 11. 结论
 

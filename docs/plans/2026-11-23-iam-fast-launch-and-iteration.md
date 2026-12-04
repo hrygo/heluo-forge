@@ -69,11 +69,11 @@
 
 | 编号 | 级别 | 组件与落点 | 改动内容 | 验收判据 | 责任 |
 |---|---|---|---|---|---|
-| MC-01 | P0 | 实测项，落点 `packages/forge-iam/src/oidc.mjs` 的当前行为；预期不改码 | 用一次真实授权请求验证目标部署接受 `code_challenge_method=S256`，结论写入验证记录。不新增 `plain` 路径；仅当 S256 被拒时才另立议题，按安全取舍交用户裁决 | 有“S256 被接受”的实测记录（授权请求 + 授权码发放）；代码中不存在 `plain` 分支 | 平台组 + IAM 团队 |
-| MC-02 | P1 | `packages/forge-iam/src/model-transport.mjs`、`src/service-gateway.mjs` | 把身份头名与 consumer 类型提取为配置（默认保持现值），所有请求经单一出口组装 | 头名与类型可配置且默认值不变；现有头断言用例保持通过；新增加载自定义头名的正向用例 | 平台组 |
-| MC-03 | P1 | `packages/forge-iam/src/exclusive.mjs` | 独占断言从单一 `deepseekAccount` 服务扩展为覆盖装配可见的官方行结论（或直接采用 reflow 的 `absent` 判定） | 官方行全部缺席时通过；注入任一行残留时拒绝且原因码可区分 | 平台组 |
-| MC-04 | P1 | `packages/forge-iam/src/exclusive.mjs` 或独立启动检查 | 启动检测 `DEEPSEEK_API_KEY` 等官方旁路环境变量，默认告警；是否阻断由用户裁决 | 存在变量时产生固定诊断与审计字段（不含变量值）；无变量时不产生噪声 | 平台组；阻断需裁决 |
-| MC-05 | P1 | `packages/forge-iam/src/service.mjs`、`scripts/lib/private-bundle.mjs` | 把 `profileFields` 映射开放为私版配置键，默认不投影；默认候选取较新答复的 `work_no`/`pinyin`，待 FB-IAM-06 二选一确认后固化 | 未配置时不请求 UserInfo；配置后可显示工号姓名；映射非法时拒绝启动而非静默不显示 | 平台组 |
+| MC-01 | P0 | 实测项，落点 `packages/forge-core-iam/src/oidc.mjs` 的当前行为；预期不改码 | 用一次真实授权请求验证目标部署接受 `code_challenge_method=S256`，结论写入验证记录。不新增 `plain` 路径；仅当 S256 被拒时才另立议题，按安全取舍交用户裁决 | 有“S256 被接受”的实测记录（授权请求 + 授权码发放）；代码中不存在 `plain` 分支 | 平台组 + IAM 团队 |
+| MC-02 | P1 | `packages/forge-core-iam/src/model-transport.mjs`、`src/service-gateway.mjs` | 把身份头名与 consumer 类型提取为配置（默认保持现值），所有请求经单一出口组装 | 头名与类型可配置且默认值不变；现有头断言用例保持通过；新增加载自定义头名的正向用例 | 平台组 |
+| MC-03 | P1 | `packages/forge-core-iam/src/exclusive.mjs` | 独占断言从单一 `deepseekAccount` 服务扩展为覆盖装配可见的官方行结论（或直接采用 reflow 的 `absent` 判定） | 官方行全部缺席时通过；注入任一行残留时拒绝且原因码可区分 | 平台组 |
+| MC-04 | P1 | `packages/forge-core-iam/src/exclusive.mjs` 或独立启动检查 | 启动检测 `DEEPSEEK_API_KEY` 等官方旁路环境变量，默认告警；是否阻断由用户裁决 | 存在变量时产生固定诊断与审计字段（不含变量值）；无变量时不产生噪声 | 平台组；阻断需裁决 |
+| MC-05 | P1 | `packages/forge-core-iam/src/service.mjs`、`scripts/lib/private-bundle.mjs` | 把 `profileFields` 映射开放为私版配置键，默认不投影；默认候选取较新答复的 `work_no`/`pinyin`，待 FB-IAM-06 二选一确认后固化 | 未配置时不请求 UserInfo；配置后可显示工号姓名；映射非法时拒绝启动而非静默不显示 | 平台组 |
 | MC-06 | P1 | `scripts/lib/private-bundle.mjs`、私版模板 | 私版模板**显式给出** `HELUO_IAM_SCOPES=openid profile`：未设置时私版不写 scopes，插件默认值含 `offline_access`，因此不能靠“删除”解决，只能显式覆盖。`gatewayResource` 保持留空（6.0.3 反馈：RT 非要件、`resource` 不支持）。插件兼容默认值不变 | 生成的补丁显式含 `openid profile`；不含 `offline_access` 与 `gatewayResource`；含 `gatewayResource` 时仍通过校验 | 平台组 |
 
 > 落地状态（2026-11-23）：MC-02、MC-03、MC-04（检测与告警）、MC-05（映射入口）、MC-06（模板）已完成代码与用例；MC-01 的 IAM 侧答复已到（S256 可用），只剩我方一次往返与客户端登记；MC-04 阻断口径待裁决；MC-07~MC-12 待 IAM 管理台与网关控制台。

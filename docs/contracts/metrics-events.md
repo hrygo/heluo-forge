@@ -140,4 +140,4 @@
 8. 指标仅来自可信操作结果和平台记录，不采聊天正文、代码行数或模型自报效率。
 9. 两种 `review.*` 动作均归为 `review_write` 且保留不同 `action`；结果回查不丢失该区分。不以评审动作成功推断批准或工程修订分类，未冻结的分类字段仍拒绝。
 
-以上为目标契约用例。**当前状态（2026-10-24）**：客户端投影与有界导出已在 `@heluo/forge-policy` 实现并有离线回归（`packages/forge-policy/test/observe.test.mjs`、`tests/observe-contract-limits.test.mjs`），真机假端探针 `scripts/probe/observe-export-probe.mjs` 在 darwin-arm64 与 Linux aarch64 各 21/21 步通过；**摄取侧（AC5）仍 NOT RUN**——没有内网摄取端与凭据，上述用例里依赖真实端点的行为（部分确认、幂等重送、限流口径）未在真实端点验证。本契约不新增实现或测试，仓库文档检查也不替代真实摄取验证。
+以上为目标契约用例。**当前状态（2026-10-24）**：客户端投影与有界导出已在 `@heluo/forge-core-policy` 实现并有离线回归（`packages/forge-core-policy/test/observe.test.mjs`、`tests/observe-contract-limits.test.mjs`），真机假端探针 `scripts/probe/observe-export-probe.mjs` 在 darwin-arm64 与 Linux aarch64 各 21/21 步通过；**摄取侧（AC5）仍 NOT RUN**——没有内网摄取端与凭据，上述用例里依赖真实端点的行为（部分确认、幂等重送、限流口径）未在真实端点验证。本契约不新增实现或测试，仓库文档检查也不替代真实摄取验证。

@@ -40,7 +40,7 @@
 
 ## 4. Starter Skills 推荐策展清单（开箱即用，默认停用）
 
-通过[技能管理器](../../../packages/forge-skills-manager/README.md)管理全局与项目 Skill。所有从技能库获取的 Skill **下载后默认处于停用状态，由员工按岗位需求显式启用**。
+通过[技能管理器](../../../packages/forge-plugin-skills-manager/README.md)管理全局与项目 Skill。所有从技能库获取的 Skill **下载后默认处于停用状态，由员工按岗位需求显式启用**。
 
 | 推荐组合 | 适用岗位 | 典型用途 | 当前真实接入状态（截至 2026-12-01） |
 |---|---|---|---|

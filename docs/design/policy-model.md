@@ -20,7 +20,7 @@
 | 确认事项 | 移除 `denyDelegatedWrites`，受控写规则目录保留七条 |
 | 适用范围 | 策略判定模型的规则目录。其他裁决见编制依据及实施计划 |
 
-> 编制依据：2026-11-16 内网 UAT 观测——活动 profile 的补丁层未覆盖 `heluo-policy`，生效配置由 `forge-enterprise`、`forge-devops`、`forge-gitee` 三个 bundle 层同 id 折叠而成；策略目录只有六条只读动作，六个写动作全部返回 `deny / unregistered-action`，零子进程、零远端调用。同日源码核验：`packages/forge-policy/src/catalog.mjs:66,68`（`egress` 缺省 `confirm`、`enabled` 仅接受布尔 `true`）、`packages/forge-policy/src/installer.mjs:223-226`、`packages/forge-policy/src/approvals.mjs:142`、`packages/forge-policy/src/gate.mjs:65-88`、`packages/forge-gitee/src/gitee-guard.mjs:212,281`、`packages/forge-gitee/src/gitee-actions.mjs:53-58,490`。规则格式复用 `scripts/sensitive-scan/rules.example.json`，推送前扫描的提交集合取法复用 `scripts/sensitive-scan/team-pre-push.mjs` 的 `rev-list base..head`。判定模型的取舍经项目负责人 2026-11-16 逐项确认（确认人：项目负责人；确认事项：默认分层、托管与签名、身份与确认、内容规则边界；适用范围：本文 §4–§9）。**2026-11-19 复决**：确认通道改用宿主问答卡片、范围票据整层取消、规则开关代码默认全关由部署者逐条开启（决策与阶段见[实施计划](../plans/2026-11-19-policy-minimal-gates.md)；2026-11-20 复决删除 `denyDelegatedWrites`，现为七条），本文已按此修订。
+> 编制依据：2026-11-16 内网 UAT 观测——活动 profile 的补丁层未覆盖 `heluo-policy`，生效配置由 `forge-enterprise`、`forge-devops`、`forge-gitee` 三个 bundle 层同 id 折叠而成；策略目录只有六条只读动作，六个写动作全部返回 `deny / unregistered-action`，零子进程、零远端调用。同日源码核验：`packages/forge-core-policy/src/catalog.mjs:66,68`（`egress` 缺省 `confirm`、`enabled` 仅接受布尔 `true`）、`packages/forge-core-policy/src/installer.mjs:223-226`、`packages/forge-core-policy/src/approvals.mjs:142`、`packages/forge-core-policy/src/gate.mjs:65-88`、`packages/forge-plugin-gitee/src/gitee-guard.mjs:212,281`、`packages/forge-plugin-gitee/src/gitee-actions.mjs:53-58,490`。规则格式复用 `scripts/sensitive-scan/rules.example.json`，推送前扫描的提交集合取法复用 `scripts/sensitive-scan/team-pre-push.mjs` 的 `rev-list base..head`。判定模型的取舍经项目负责人 2026-11-16 逐项确认（确认人：项目负责人；确认事项：默认分层、托管与签名、身份与确认、内容规则边界；适用范围：本文 §4–§9）。**2026-11-19 复决**：确认通道改用宿主问答卡片、范围票据整层取消、规则开关代码默认全关由部署者逐条开启（决策与阶段见[实施计划](../plans/2026-11-19-policy-minimal-gates.md)；2026-11-20 复决删除 `denyDelegatedWrites`，现为七条），本文已按此修订。
 >
 > **已验**：上述观测、源码位置与离线复现结果；**未验**：企业 dop 事实源字段、IAM principal 取值、组织策略签名与验签在真实宿主内的装载、内容规则在真实仓库上的误报率。
 >
@@ -164,7 +164,7 @@ HARD 级最小集合：私钥块、云厂商长期访问密钥、带凭据的连
 
 ## 8. 身份、批准与确认
 
-**身份**：`actor` 取 `@heluo/forge-iam` 只读身份视图的 `principal`，不可由调用参数或正文填充。无可信身份时写动作拒绝，只读照常并标注 `unattested`——"个人模式无 IAM 即只读"是项目负责人 2026-11-16 的决定。
+**身份**：`actor` 取 `@heluo/forge-core-iam` 只读身份视图的 `principal`，不可由调用参数或正文填充。无可信身份时写动作拒绝，只读照常并标注 `unattested`——"个人模式无 IAM 即只读"是项目负责人 2026-11-16 的决定。
 
 | 组织策略信封 | IAM 身份 | 模式 | 只读 | 写动作 |
 |---|---|---|---|---|
@@ -247,7 +247,7 @@ HARD 级最小集合：私钥块、云厂商长期访问密钥、带凭据的连
 
 | 层级 | 覆盖 | 命令 |
 |---|---|---|
-| 单元 | 三态合成取最严、HARD 不可被确认提升、放宽尝试被拒、脱敏片段、规则上限与截断 | `node --test packages/forge-policy/test/*.test.mjs` |
+| 单元 | 三态合成取最严、HARD 不可被确认提升、放宽尝试被拒、脱敏片段、规则上限与截断 | `node --test packages/forge-core-policy/test/*.test.mjs` |
 | 契约 | 决策体与审计字段（`policy_version` / `rule_ids` / `content_digest` / `unevaluated`）稳定 | 契约用例 |
 | 集成 | 六条写动作在默认分层下的放行与拒绝路径；`review.record` 拒绝；push 确认超时 | 本地夹具 |
 | 负测 | 组织验签失败只降级写；dop 不可用时动作继续并标记；策略过期不连累只读；含密钥载荷零执行且不回显 | 本地夹具 + 宿主探针 |

@@ -22,7 +22,7 @@
 4. 使用 locale namespace `heluo-settings-demo` 和 `ctx.effect` 托管资源；使用 `ctx.slots.inject` 等待现有设置槽位，再注册顺序 25 的“企业研发演示”分区。Host 入口不做任何工作。
 5. 本地验证模型、生成物语法及打包资源闭包。主代理单独负责获授权的安装和真实浏览器交互检查，本目录实现不执行安装、不改 profile、不启动服务器。
 
-包名：`@local/heluo-enterprise-settings-demo`。私有本地包；不是 `@heluo/forge-enterprise` 生产能力的替代品。资源清单与兼容性声明见 [包清单](./package.json)。图标为本演示原创齿轮与连接节点 SVG，无外部素材依赖。
+包名：`@local/heluo-enterprise-settings-demo`。私有本地包；不是 `@heluo/forge-enterprise-bundle` 生产能力的替代品。资源清单与兼容性声明见 [包清单](./package.json)。图标为本演示原创齿轮与连接节点 SVG，无外部素材依赖。
 
 ## 本地构建与验证
 

@@ -12,13 +12,13 @@
 | 依据 | 发现与设计影响 |
 |---|---|
 | [根清单](<../../../package.json>)、[开发约定](<../../engineering/development-conventions.md>)、[设计索引](<../../design/README.md>) | workspace 包间使用公开 exports，不跨包导入源码；本轮不增加包，减少装配及制品变化 |
-| [DevOps 配置](<../../../packages/forge-devops/src/cli-config.mjs>) | 四键解析唯一真源；普通页面仅 `dopBin/timeoutMs`；隐藏键不进入新普通页面 |
-| [DevOps 保存](<../../../packages/forge-devops/src/cli-access.mjs>) | 已有增量、revision、回读；现用写前计算的 `built.next` 回调，有并发窗口，必须在 editor 回调内再次核对基准并重新构造补丁 |
-| [DevOps HTTP](<../../../packages/forge-devops/src/http.mjs>)、[装配](<../../../packages/forge-devops/src/index.mjs>) | 原 HTTP 直接调 access.save，不能据 service.saveCliConfig 的存在声称 HTTP 已完成同一重建；本轮统一注入 service 保存编排 |
-| [Gitee 清单](<../../../packages/forge-gitee/package.json>)、[配置](<../../../packages/forge-gitee/src/runtime-config.mjs>) | 当前无 Client、无配置 HTTP；不新增 Gitee Client，新增自有 Host 配置面供总览消费 |
-| [Gitee 执行器](<../../../packages/forge-gitee/src/gitee-cli.mjs>) | 唯一 execFile、有界执行；默认 persistentToken=warn，block 才拦截；保持真实现状，不能沿用旧摘要宣称默认 block |
-| [IAM 视图](<../../../packages/forge-iam/src/state.mjs>)、[IAM 服务](<../../../packages/forge-iam/src/service.mjs>) | 现有视图含主体、网关地址与模型数据，不能整包转发至新总览；另做白名单状态投影 |
-| [IAM 注册](<../../../packages/forge-iam/client.js>) | 已有 settings.section id=forge-iam；保留其登录、onboarding、凭据与模型界面 |
+| [DevOps 配置](<../../../packages/forge-plugin-devops/src/cli-config.mjs>) | 四键解析唯一真源；普通页面仅 `dopBin/timeoutMs`；隐藏键不进入新普通页面 |
+| [DevOps 保存](<../../../packages/forge-plugin-devops/src/cli-access.mjs>) | 已有增量、revision、回读；现用写前计算的 `built.next` 回调，有并发窗口，必须在 editor 回调内再次核对基准并重新构造补丁 |
+| [DevOps HTTP](<../../../packages/forge-plugin-devops/src/http.mjs>)、[装配](<../../../packages/forge-plugin-devops/src/index.mjs>) | 原 HTTP 直接调 access.save，不能据 service.saveCliConfig 的存在声称 HTTP 已完成同一重建；本轮统一注入 service 保存编排 |
+| [Gitee 清单](<../../../packages/forge-plugin-gitee/package.json>)、[配置](<../../../packages/forge-plugin-gitee/src/runtime-config.mjs>) | 当前无 Client、无配置 HTTP；不新增 Gitee Client，新增自有 Host 配置面供总览消费 |
+| [Gitee 执行器](<../../../packages/forge-plugin-gitee/src/gitee-cli.mjs>) | 唯一 execFile、有界执行；默认 persistentToken=warn，block 才拦截；保持真实现状，不能沿用旧摘要宣称默认 block |
+| [IAM 视图](<../../../packages/forge-core-iam/src/state.mjs>)、[IAM 服务](<../../../packages/forge-core-iam/src/service.mjs>) | 现有视图含主体、网关地址与模型数据，不能整包转发至新总览；另做白名单状态投影 |
+| [IAM 注册](<../../../packages/forge-core-iam/client.js>) | 已有 settings.section id=forge-iam；保留其登录、onboarding、凭据与模型界面 |
 
 2026-11-06 Host Inspect 已取得真实 `configEditor.configuration()`、`configEditor.edit(entry, change)`、`connection.requestRejection(request)`、`webServer.register(route)` 合同。安装包 README 确认 config-editor 在 profile 锁内先调和外部变化，再计算候选，写入并完成 Loader 调和；失败恢复文档与旧补丁；只编辑根 Include 唯一条目，不编辑上层 home/命令行覆盖。**edit 接收完整 raw config，不是增量 patch**，适配器必须保留未知字段。
 
@@ -97,7 +97,7 @@ React 局部 reducer，无全局身份 store。每插件独立 `{snapshot,draft,
 
 ## 5. 前端组件与文件归属
 
-在 [DevOps Client](<../../../packages/forge-devops/client.js>) 内增加 `EnterprisePreparationPanel(props)`，不引入动态 import 的第二套构建链。内部拆分 `PreparationOverview`、`LocalConfigSection`、`OperationReceipt`、`CheckDetails`、`PublicConfigSection` 纯组件；旧 `CliPanel` 继续存在。两个分区使用同一 Host 接口而非复制解析器。新增 section id=`forge-enterprise-preparation`，建议 order=29，原 IAM=30 不动；注册前 T0 核验实际 Slots 合同。
+在 [DevOps Client](<../../../packages/forge-plugin-devops/client.js>) 内增加 `EnterprisePreparationPanel(props)`，不引入动态 import 的第二套构建链。内部拆分 `PreparationOverview`、`LocalConfigSection`、`OperationReceipt`、`CheckDetails`、`PublicConfigSection` 纯组件；旧 `CliPanel` 继续存在。两个分区使用同一 Host 接口而非复制解析器。新增 section id=`forge-enterprise-preparation`，建议 order=29，原 IAM=30 不动；注册前 T0 核验实际 Slots 合同。
 
 采用设计 §0 的尺寸/theme token/响应式，不复制 IAM 表单。新组件字符串走原 locale 命名空间，保持中英文状态语义对应。原生 details/button/label，分插件 aria-live、aria-busy、错误聚焦；320/564px、200%缩放、深浅主题及 reduced-motion 在 QA 阶段验收。只读 public 区无可编辑字段；未知来源不画空白可保存表单。导航有脏草稿先确认，默认不丢弃；卸载清理请求和监听。
 
@@ -108,10 +108,10 @@ React 局部 reducer，无全局身份 store。每插件独立 `{snapshot,draft,
 | 任务 | 修改所有权 | 依赖与验收 |
 |---|---|---|
 | T0 接线准入与证据 | 本任务夹 `INTEGRATION-NOTES.md` | 实施前用连接的独立 profile 核验 Slots 注册/导航/身份失效、editor 移除覆盖及注释保留、Gitee 重挂载；记录当前宿主版本与来源。公共维护仍无权则明确 AC-7 未完成，禁止造管理开关；前端导航不可核验则阻断接线 |
-| T1 DevOps 事务及路由统一 | `packages/forge-devops/src/cli-access.mjs`、`src/http.mjs`、`src/index.mjs`、`test/cli-access.test.mjs`、`test/cli-http.test.mjs`、`test/flow.test.mjs` | T0 后；回调内 CAS、未知嵌套保留、恢复继承、原 HTTP/服务重建同源、应用回执及认证；原刷新保证不退化 |
-| T2 Gitee 自有配置面 | `packages/forge-gitee/src/settings.mjs`、`src/index.mjs`、`test/settings.test.mjs`、`test/host-contract.test.mjs` | T0 后，可与 T1 并行；仅两键，复用五键校验，root profile 编辑与重挂载后回读；保留现有 read/execute/preflight 签名与全部工具 |
-| T3 安全准备编排 | `packages/forge-devops/src/preparation.mjs`、`test/preparation.test.mjs` | 可与 T1/T2 并行按合同开发，集成依赖两者；IAM 白名单状态投影、双基准检查、四层证据、零写/零 token、迟到拒收及复制白名单 |
-| T4 正式 UI | `packages/forge-devops/client.js`、`test/preparation-client.test.mjs`、`test/client-shape.test.mjs`、`test/client-rule-parity.test.mjs` | T0 后按 API 可并行开发；联调依赖 T1～3；双入口有效、分插件草稿、三回执、未知与 stale、账号导航、主题与无障碍 |
+| T1 DevOps 事务及路由统一 | `packages/forge-plugin-devops/src/cli-access.mjs`、`src/http.mjs`、`src/index.mjs`、`test/cli-access.test.mjs`、`test/cli-http.test.mjs`、`test/flow.test.mjs` | T0 后；回调内 CAS、未知嵌套保留、恢复继承、原 HTTP/服务重建同源、应用回执及认证；原刷新保证不退化 |
+| T2 Gitee 自有配置面 | `packages/forge-plugin-gitee/src/settings.mjs`、`src/index.mjs`、`test/settings.test.mjs`、`test/host-contract.test.mjs` | T0 后，可与 T1 并行；仅两键，复用五键校验，root profile 编辑与重挂载后回读；保留现有 read/execute/preflight 签名与全部工具 |
+| T3 安全准备编排 | `packages/forge-plugin-devops/src/preparation.mjs`、`test/preparation.test.mjs` | 可与 T1/T2 并行按合同开发，集成依赖两者；IAM 白名单状态投影、双基准检查、四层证据、零写/零 token、迟到拒收及复制白名单 |
+| T4 正式 UI | `packages/forge-plugin-devops/client.js`、`test/preparation-client.test.mjs`、`test/client-shape.test.mjs`、`test/client-rule-parity.test.mjs` | T0 后按 API 可并行开发；联调依赖 T1～3；双入口有效、分插件草稿、三回执、未知与 stale、账号导航、主题与无障碍 |
 | T5 交付自检 | `tests/enterprise-preparation.test.mjs`、`.gitignore`、本任务夹 `USAGE.md`、`DELIVERY-NOTES.md` | T1～4 后；修复自己发现的问题，跨所有权修复串行交回原 owner；只记录结论，不写 QA-REPORT/ACCEPTANCE，不预跑 QA 全矩阵。审计真实独立 profile/构建路径并补精确忽略，原有文件不得被泛化忽略 |
 
 接口装配顺序：配置事务→provider 服务→prepare 编排→HTTP 适配→Client。T1 负责唯一跨模块装配，把 T3 工厂接入 index 并注入 HTTP；T3 不修改 index，避免并行争用。T2 提供 `gitee.settingsSnapshot()`/`gitee.saveSettings()`；跨包仅 ctx 服务，不新增 DevOps→Gitee 源码依赖。IAM 源码不修改，其缓存 view 不是即时撤权授权证明。
@@ -127,7 +127,7 @@ React 局部 reducer，无全局身份 store。每插件独立 `{snapshot,draft,
 | Client 行为 | 真 Client 源码模拟渲染，不另造 Demo；脏草稿不丢、逐项错误、来源未知、禁用原因、回包代次、旧入口有效；AC-13 |
 | 交付 | 包体不含 profile/凭据/缓存/日志；独立 profile 安装与回滚步骤，标明安装管理操作需要当次授权；AC-14～15 |
 
-开发交付自检执行 `node --test packages/forge-devops/test/ packages/forge-gitee/test/ packages/forge-iam/test/`、`pnpm check`、`git diff --check`；记录真实结果，包括既有失败和 skip，不删除或放宽规则。全量通过不得替代真实浏览器。独立 profile 浏览器由后续 QA 验证账号导航、保存/应用/检查差异、未知恢复及恢复继承；不改日常 profile、不输入真实 Key、不调用收费模型。跨浏览器/真实企业/双端不在开发自检中预跑；用户本轮禁止双端，统一 NOT RUN。
+开发交付自检执行 `node --test packages/forge-plugin-devops/test/ packages/forge-plugin-gitee/test/ packages/forge-core-iam/test/`、`pnpm check`、`git diff --check`；记录真实结果，包括既有失败和 skip，不删除或放宽规则。全量通过不得替代真实浏览器。独立 profile 浏览器由后续 QA 验证账号导航、保存/应用/检查差异、未知恢复及恢复继承；不改日常 profile、不输入真实 Key、不调用收费模型。跨浏览器/真实企业/双端不在开发自检中预跑；用户本轮禁止双端，统一 NOT RUN。
 
 证据每项写操作/命令、时间、当前 Node/pnpm/宿主版本、目标别名、来源类型（源码/fixture/独立 profile UI/真实企业）。当前技术阶段仅阅读与 Inspect，未运行实现测试、未安装、未改 profile、未提交/推送，公共维护及浏览器导航未闭合。历史 2726 项结果不继承为本轮结论。发现相同环境错误不反复重试或换命令绕过。
 

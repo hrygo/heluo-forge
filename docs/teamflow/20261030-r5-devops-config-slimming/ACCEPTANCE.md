@@ -3,7 +3,7 @@
 - 需求：`docs/teamflow/20261030-r5-devops-config-slimming/PRD.md`（基线 r3，显式取代 r3 的 AC-6 / AC-9 / AC-12）
 - 技术方案：同夹 `TECHNICAL.md`（含架构蓝图）；QA：同夹 `QA-REPORT.md`
 - 分支：`feat/devops-change-flow`（未提交、未切分支、未 stash）；改动集合 = 10 个已跟踪文件 + 本任务夹
-- 交付面：`packages/forge-devops/{client.js, src/cli-config.mjs, README.md, cordis.patch.yml, package.json}` + `test/{client-shape, client-rule-parity, cli-config, cli-access}.test.mjs`
+- 交付面：`packages/forge-plugin-devops/{client.js, src/cli-config.mjs, README.md, cordis.patch.yml, package.json}` + `test/{client-shape, client-rule-parity, cli-config, cli-access}.test.mjs`
 - 验收人：产品经理（acceptance lead）· 2026-10-30
 
 ## 一、结论摘要
@@ -15,14 +15,14 @@ PRD 的 14 条 AC（P0 七条、P1 五条、P2 两条）逐条核对均有可复
 | 命令 | 结果 |
 |---|---|
 | `pnpm check` | exit 0；docs / repo / bundle-tarballs / dsh-version 全过；`node --test` 1398 tests、1395 pass、0 fail、3 skipped、0 todo |
-| `node --test "packages/forge-devops/test/*.test.mjs"` | exit 0；432/432 pass，skipped 0，todo 0 |
+| `node --test "packages/forge-plugin-devops/test/*.test.mjs"` | exit 0；432/432 pass，skipped 0，todo 0 |
 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-derivation.mjs` | exit 0；24/24 |
 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-save-contract.mjs` | exit 0；19/19 |
 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-client-render.mjs` | exit 0；22/22 |
 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-static.mjs` | exit 0；16/16 |
 | `git diff --check` | exit 0，零输出（空白与冲突标记干净） |
-| `git diff --name-only -- packages/forge-devops/src/` | 仅 `src/cli-config.mjs`（`http/index/flow/cli-access` 零改动） |
-| 旧名 grep（`packages/`、`docs/`、根 `README.md`，排除 `docs/teamflow/`） | 唯一命中 `packages/forge-devops/test/cli-config.test.mjs:121` 的反向断言（`includes(...) === false`），不是残留 |
+| `git diff --name-only -- packages/forge-plugin-devops/src/` | 仅 `src/cli-config.mjs`（`http/index/flow/cli-access` 零改动） |
+| 旧名 grep（`packages/`、`docs/`、根 `README.md`，排除 `docs/teamflow/`） | 唯一命中 `packages/forge-plugin-devops/test/cli-config.test.mjs:121` 的反向断言（`includes(...) === false`），不是残留 |
 | `test(` 计数对比 HEAD 与工作区（四个被改测试文件） | `client-shape` 37→43、`client-rule-parity` 6→7、`cli-config` 29→31、`cli-access` 19→20（合计 91→101，无一下降、无删除） |
 
 说明：仓库级 3 个 `skipped` 均来自 HEAD 既有的环境条件用例（`tests/bundle-install-rehearsal.test.mjs` 两个、`tests/host-probe.test.mjs` 一个，减跳条件均为 `dsh` 在 PATH），这两个文件本次未被修改，故非本交付引入；本包 28 个测试文件 skipped 0。AC-12 的「零 skip/todo」按「不得新增 skip、交付面零 skip」判为成立，口径见 §五 O-1。
@@ -31,7 +31,7 @@ PRD 的 14 条 AC（P0 七条、P1 五条、P2 两条）逐条核对均有可复
 
 | AC | 优先级 | 判据核对结果 | 证据（文件位置 / 探针） |
 |---|---|---|---|
-| AC-1 改名全链路 | P0 | zh `nav`/`title` 均为「企业 DevOps」，en 为 `Enterprise DevOps`；`CLI_PAGE_HINT` 逐字「设置 → 企业 DevOps」；分区 id 仍 `devops`、包名仍 `@heluo/forge-devops`、HTTP 端点与工具名未变 | `client.js:185/186`、`client.js:242/243`、`src/cli-config.mjs:96`、`test/cli-config.test.mjs:120`；探针 A 与静态探针（D） |
+| AC-1 改名全链路 | P0 | zh `nav`/`title` 均为「企业 DevOps」，en 为 `Enterprise DevOps`；`CLI_PAGE_HINT` 逐字「设置 → 企业 DevOps」；分区 id 仍 `devops`、包名仍 `@heluo/forge-plugin-devops`、HTTP 端点与工具名未变 | `client.js:185/186`、`client.js:242/243`、`src/cli-config.mjs:96`、`test/cli-config.test.mjs:120`；探针 A 与静态探针（D） |
 | AC-2 字段集收敛到 3 项 | P0 | 页面恰 3 个输入（`dopBin`/`ghBin`/`timeoutMs`）；隐藏三键零 DOM、零 staged、不发送；页面文本（含 hint、`title`、`aria`、占位符）对「事实来源」「连接与身份」「mock」「enterprise」「dopEndpoint」「ghOwner」「sourceType」零命中 | `client.js:50`（`PAGE_FIELDS` 三键）、`client.js:46` 注释；探针 C（22 项）与 D |
 | AC-3 用户可见文案去 `.exe` | P1 | 占位符「粘贴 dop 的完整路径」、帮助句「在资源管理器里选中 dop 文件右键 →「复制文件地址」，粘贴到这里」、包装脚本句「…请指向可直接执行的文件」；en 同键镜像；zh/en 用户可见文案 `.exe` 零命中；真实路径值不改写 | `client.js:201`、`client.js:208`、`client.js:105`（`WRAPPER_MESSAGE`）；探针 A/C；Windows 只认 `.exe` 的规则句按 DESIGN 保留 |
 | AC-4 路径区交互零回退 | P0 | 只读展示 / origin 标记 / 候选展开 / 改为手动指定 / 重置为自动发现 / 重新自动发现（`?refresh=1`、结论未变提示「位置未变」）/ 状态三态 / 未改动时保存 disabled 全部在位；`aria-live` 与键盘可达保留 | 探针 C（22 项中覆盖上述全部交互）；`client-shape` 回归用例改写未删除 |
@@ -69,7 +69,7 @@ PRD 的 14 条 AC（P0 七条、P1 五条、P2 两条）逐条核对均有可复
 |---|---|---|---|
 | 真实浏览器走查：改名可见、两段消失、`.exe` 文案、保存不回退、隐藏键仍在补丁层 | 以补丁装入 web profile 后逐项点选 | `dsh` + 浏览器 | 环境限制，本轮 NOT RUN |
 | 窄窗 < 700px 与 < 520px 不溢出 | DevTools 设备模式缩放截图，看 `.fdv-head` 换行与候选区滚动 | 浏览器 | 静态兜底已验，视觉需人眼 |
-| 真实 profile 安装、重启与 load-safety | `dsh --profile web --patch packages/forge-devops/cordis.patch.yml --dump-config` 后启动 | `dsh` | 本机 `dsh` 不在 PATH，未执行 |
+| 真实 profile 安装、重启与 load-safety | `dsh --profile web --patch packages/forge-plugin-devops/cordis.patch.yml --dump-config` 后启动 | `dsh` | 本机 `dsh` 不在 PATH，未执行 |
 | Windows 与麒麟 aarch64 实机（`.exe` 判据、路径大小写） | 目标机装入后指定真实入口 | Windows 与麒麟机器 | 环境限制，未执行 |
 | `prefers-reduced-motion` 视觉手感 | 系统开启「减少动效」后观察骨架与候选动画 | 浏览器 | 静态已在位，观感需人眼 |
 | 企业真实 `dop`/`gh` 保存链路 | 用企业 CLI 真实路径走一次保存与回读 | 企业环境 | 无企业凭据与环境 |

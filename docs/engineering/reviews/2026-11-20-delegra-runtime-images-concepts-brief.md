@@ -42,7 +42,7 @@
 
 ### 首版 DSH 网关授权
 
-用户在 DSH 发起任务时，授权所选专家的 Harness 使用该用户的网关连接。DSH Host 取得网关 `baseURL`、个人网关 Key 和当前 IAM access token，将这次授权绑定到用户、专家、任务和有效期。IAM Host 的 `resolveGatewayConnection()` 提供同属主的地址和个人 Key，`getAccessToken()` 提供当前访问令牌。授权交接前须验证两项凭据对应同一会话和当前有效授权。IAM 的刷新令牌由 DSH Host 管理。 [IAM 凭据接入指南](../../../packages/forge-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
+用户在 DSH 发起任务时，授权所选专家的 Harness 使用该用户的网关连接。DSH Host 取得网关 `baseURL`、个人网关 Key 和当前 IAM access token，将这次授权绑定到用户、专家、任务和有效期。IAM Host 的 `resolveGatewayConnection()` 提供同属主的地址和个人 Key，`getAccessToken()` 提供当前访问令牌。授权交接前须验证两项凭据对应同一会话和当前有效授权。IAM 的刷新令牌由 DSH Host 管理。 [IAM 凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md#33-dsh-host-插件宿主服务)
 
 Delegra 按已获授权的任务调度专家，将网关地址与该用户的两项凭据交给本次运行的 Harness。Codex 配置以 `base_url` 指定地址，通过 `env_key` 和 `env_http_headers` 取用运行时凭据，分别生成 `Authorization: Bearer …` 和 `X-IAM-Token`。固定部署标签 `deploy/v2026.1106.0-r2` 的 `codex_local` 适配器源码包含 `PAPERCLIP_CODEX_PROVIDERS` 配置入口。实际交接和目标 Runner 的注入隔离须联调。 [Codex Provider 配置](https://developers.openai.com/codex/config-reference)
 

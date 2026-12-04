@@ -110,7 +110,7 @@
 | AC-13 | P0 | **冷启动无警告、零残留**：清理后该 profile 补丁层对 `id: forge-devops` / `name: forge-devops` 计数 = 0，「补丁层条目集合 − 已装插件条目集合」为空（即不再有悬空条目）；宿主冷启动不再打印该条目的「entry not found」警告。真实冷启动由主 agent 执行，本轮 fixture 级验证并标 NOT RUN。 | fixture 断言 + 主 agent 真机复核 |
 | AC-14 | P0 | **回显删了什么**：命令输出显式列出 profile 名、被删条目 id/name、删除行号区间、删除前后行数、是否同时移除了插件；不回显绝对路径（沿用既有脱敏约定）。 | stdout 断言 |
 | AC-15 | P1 | **别人的一条不少**：卸载 devops 时兄弟插件条目（如 `heluo-policy-gitee`）、官方条目、用户手写注释逐字保留；清理按**精确条目 id/name** 匹配，源码内禁止前缀/正则模糊匹配。 | fixture 独立断言 + 源码 grep |
-| AC-16 | P1 | **文档口径**：`packages/forge-devops/README.md` 卸载段改为「清理补丁条目 + 移除插件」（一条命令或明确两步），并说明「上游 `remove_bundle` 不清理 profile 补丁层，残留行会触发启动警告」；全库（历史任务夹除外）对旧口径「卸载…无残留」零命中或已限定为「插件卸载本身」；memory.md 若有新团队约定按同主题替换（幂等，不追加变更日志）。 | grep + diff 复核 |
+| AC-16 | P1 | **文档口径**：`packages/forge-plugin-devops/README.md` 卸载段改为「清理补丁条目 + 移除插件」（一条命令或明确两步），并说明「上游 `remove_bundle` 不清理 profile 补丁层，残留行会触发启动警告」；全库（历史任务夹除外）对旧口径「卸载…无残留」零命中或已限定为「插件卸载本身」；memory.md 若有新团队约定按同主题替换（幂等，不追加变更日志）。 | grep + diff 复核 |
 | AC-17 | P1 | **门禁与回归**：仓库根 `pnpm check` 全绿、用例只增不减、0 skip、`git diff --check` 干净、`tests/plugin-patch-layers.test.mjs` 仍绿；新增用例覆盖三项修复的正反路径（含 no-op 与失败路径）。 | 命令实跑 + 用例计数 |
 
 ## 10. 工程约束

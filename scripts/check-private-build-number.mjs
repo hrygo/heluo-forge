@@ -35,12 +35,12 @@ const fail = (code, message) => {
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const PER_PAGE = 100;
 const MAX_PAGES = 100;
-const CORPORATE_NAME = /^heluo-forge-enterprise-(.+)-corp\.(\d+)\.tgz$/u;
+const CORPORATE_NAME = /^heluo-forge-enterprise-bundle-(.+)-corp\.(\d+)\.tgz$/u;
 
 /**
  * The highest build number this tag's own plugin asset carries, or 0.
  *
- * Only `heluo-forge-enterprise-<tag>-corp.<n>.tgz` counts: an unrelated asset
+ * Only `heluo-forge-enterprise-bundle-<tag>-corp.<n>.tgz` counts: an unrelated asset
  * (another tag's tarball left on the draft) must not raise the floor and block
  * every later build.
  *

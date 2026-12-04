@@ -28,7 +28,7 @@
 > **2026-10-24 候选平台只读事实（Ubuntu 24.04.5 / Linux aarch64，未做沙箱实验）**：`bwrap` 0.9.0 可用；Landlock 在活跃 LSM 列表中，`landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)` 返回 ABI **8**；glibc 2.39；`node-pty` 未安装（`MODULE_NOT_FOUND`，不能据此判断 ABI 或不兼容）。这只说明 Linux aarch64 上存在可用的沙箱原语，未验证具体规则能否满足产品需求，也不改变"策略与沙箱叠加顺序仍未实验"的结论。
 > **仍未实验**：审批 UI 的注册方式与超时语义、`$DSH_HOME` 的确切范围。有模型提供方的环境里“模型自决调用”与策略×沙箱叠加顺序已于 2026-10-24 实测（见 §9.2.2/§9.2.3）。
 > **仍未核验**：审批 UI 的注册方式与超时语义、`$DSH_HOME` 的确切范围。
-> **2026-11-16 内网 UAT 观测**：活动 profile 未覆盖本插件，生效目录来自三份 bundle 补丁层折叠，只有六条只读动作，六个写动作全部 `deny / unregistered-action`；同日源码核验 `packages/forge-policy/src/catalog.mjs:66,68`、`installer.mjs:223-226`、`approvals.mjs:142`、`gate.mjs:65-88`。目标判定规则见[策略判定模型设计](../policy-model.md)，实现状态以设计索引为准。**该观测对应 P0 之前的实现**：审批与范围票据通道已在 r19 P0 删除，现行判定见 §5.1「现行实现」。
+> **2026-11-16 内网 UAT 观测**：活动 profile 未覆盖本插件，生效目录来自三份 bundle 补丁层折叠，只有六条只读动作，六个写动作全部 `deny / unregistered-action`；同日源码核验 `packages/forge-core-policy/src/catalog.mjs:66,68`、`installer.mjs:223-226`、`approvals.mjs:142`、`gate.mjs:65-88`。目标判定规则见[策略判定模型设计](../policy-model.md)，实现状态以设计索引为准。**该观测对应 P0 之前的实现**：审批与范围票据通道已在 r19 P0 删除，现行判定见 §5.1「现行实现」。
 >
 > 关联文档：[总体架构 §7.2](../../architecture/platform-architecture.md)、[需求基线](../../requirements/requirements-baseline.md)、[策略判定模型设计](../policy-model.md)、[设计索引](../README.md)。
 
@@ -102,7 +102,7 @@ P0 已交付受控写骨架：动作目录、IAM 身份校验、恒开审计、�
 | `policy.observation.enums` | object | 空 | 启用导出时必填 | 已登记枚举（`status`/`action` 至少各一项）；本仓库不发明枚举取值 |
 | `policy.audit.requireDurable` | boolean | `false` | 否 | 是否要求持久审计落点；组织策略可强制为 `true`，本机不能改回 `false` |
 
-未接入判定链路的配置面一律在装载期拒绝，报错带键路径并列出全部问题，不静默忽略：`categories` 当前属此列（取值等于默认值时视为未设置，宿主 loader 回灌的规范化配置因此可以原样通过）。`protectedPaths` 与 `paths.append` 已接入 `protectPaths` 判定；`confirmation` 与 `content` 已在 P1/P2 接入。旧配置键 `confirmPaths`、全局 `egress`、`egressAllowlist`、`commandPatterns`、`auditSink` 既不被读取也报未知键；配置它们不能建立相应保护。判定链路、文件审计舱与规则开关的现行实现见[实施计划 CORP-DSH-PLAN-024](../../plans/2026-11-19-policy-minimal-gates.md)与包内 [README](../../../packages/forge-policy/README.md)。
+未接入判定链路的配置面一律在装载期拒绝，报错带键路径并列出全部问题，不静默忽略：`categories` 当前属此列（取值等于默认值时视为未设置，宿主 loader 回灌的规范化配置因此可以原样通过）。`protectedPaths` 与 `paths.append` 已接入 `protectPaths` 判定；`confirmation` 与 `content` 已在 P1/P2 接入。旧配置键 `confirmPaths`、全局 `egress`、`egressAllowlist`、`commandPatterns`、`auditSink` 既不被读取也报未知键；配置它们不能建立相应保护。判定链路、文件审计舱与规则开关的现行实现见[实施计划 CORP-DSH-PLAN-024](../../plans/2026-11-19-policy-minimal-gates.md)与包内 [README](../../../packages/forge-core-policy/README.md)。
 
 内容规则、动作上限与流程规则开关不来自本文件配置：内置集随包编译，组织层来自包内 `policy/` 数据目录的签名信封（§5.1.4），本机层只能收紧，不能放宽。
 
@@ -204,7 +204,7 @@ export interface PolicyDecision {
 - **未登记即出闸**：目录中没有的动作属于本门禁作用域之外，直接放行、不读身份、不写审计（`out-of-scope`）；`denyUnknownAction` 开启后，未登记的**写动作**改为 `unregistered-action` 硬拒绝，未登记的只读动作仍是 `out-of-scope`。
 - **默认决策不是批准**：`allow` 只表示"不因动作名本身拒绝"，进入身份与审计两段后才真正放行；内容规则（P2）与受保护路径（P3）已接入并逐次判定，HARD 命中不可被确认提升；流程规则待 #417。
 - **内容与流程规则不在本文复制**：内置规则集、阈值与降级语义见[判定模型 §6、§7](../policy-model.md)；分级阈值与误报只能在真实仓库上评估后冻结。
-- **断言现状**：`packages/forge-policy/test/write-register.test.mjs` 断言本表的动作、类别与默认决策同代码词表逐条一致；`packages/forge-policy/test/apply.test.mjs`、`gate-path.test.mjs`、`execution-lifecycle.test.mjs`、`execution-audit.test.mjs` 覆盖判定、一次性收据、执行前复验与审计字段。
+- **断言现状**：`packages/forge-core-policy/test/write-register.test.mjs` 断言本表的动作、类别与默认决策同代码词表逐条一致；`packages/forge-core-policy/test/apply.test.mjs`、`gate-path.test.mjs`、`execution-lifecycle.test.mjs`、`execution-audit.test.mjs` 覆盖判定、一次性收据、执行前复验与审计字段。
 
 #### 5.1.2 策略级批准
 
@@ -273,7 +273,7 @@ export interface PolicyDecision {
 
 装载由 `src/org-policy.mjs` 在 `apply` 阶段完成一次读取与验签，三态在 `installPolicy` 内一次确定，不暴露跨包服务、不做后台轮询与热更新。引擎按状态决定模式（身份矩阵见[判定模型 §8](../policy-model.md)）：`verified` 进入托管模式；`absent` 是"没有签名信封"的个人模式，不是失败；`invalid` 只降级写动作并记 `org_policy_invalid`，只读与本地研发照常。
 
-**随包分发**：平台组负责签发，组织策略与公钥内置在 `@heluo/forge-policy`，随该包版本更新；签发私钥不进入交付物。分发决策见 ADR-28。
+**随包分发**：平台组负责签发，组织策略与公钥内置在 `@heluo/forge-core-policy`，随该包版本更新；签发私钥不进入交付物。分发决策见 ADR-28。
 
 **不设有效期**：策略随包更新，旧信封不因时间到期而失效；`policy_version` 单调递增，回滚是合法运维动作但需显式确认。私钥不进仓库、不进 CI、不进交付物；公钥缺失按 `missing-key` 验签失败处理。轮换时新公钥随新版本分发，旧版本继续用旧公钥验签，不建在线吊销。
 
@@ -461,7 +461,7 @@ flowchart TD
 
 ### 9.2 投影与有界导出（#36，2026-10-24）
 
-实现落在 `packages/forge-policy/src/observe.mjs`（同包内部模块，**不新建包、不建服务、不建磁盘队列**），规则以[指标事件契约](../../contracts/metrics-events.md)为准：
+实现落在 `packages/forge-core-policy/src/observe.mjs`（同包内部模块，**不新建包、不建服务、不建磁盘队列**），规则以[指标事件契约](../../contracts/metrics-events.md)为准：
 
 | 能力 | 实现要点 | 证据 |
 |---|---|---|
@@ -551,7 +551,7 @@ flowchart TD
 
 ## 11. 打包、升级与回退
 
-包名 `@heluo/forge-policy`，`private: true`，声明 `engines.dsh`；信封与公钥存在时，`files` 必须包含 `policy` 与 `keys`（当前基线不含信封，条目暂不列出）。策略文件随包下发，用户不可编辑。组织调整规则只替换 `policy/` 与 `keys/` 内文件并随补丁版本发版，不动判定代码；不单独拆成数据包的理由见 §5.1.4。
+包名 `@heluo/forge-core-policy`，`private: true`，声明 `engines.dsh`；信封与公钥存在时，`files` 必须包含 `policy` 与 `keys`（当前基线不含信封，条目暂不列出）。策略文件随包下发，用户不可编辑。组织调整规则只替换 `policy/` 与 `keys/` 内文件并随补丁版本发版，不动判定代码；不单独拆成数据包的理由见 §5.1.4。
 
 回退：禁用插件后回到 DSH 默认策略，需在组合包中显式声明该后果，避免"禁用即放行"的误解。移除包内 `policy/` 数据目录不等于放宽策略——写动作按身份域回落（无 IAM 身份只读），分发说明必须写明这一点。
 

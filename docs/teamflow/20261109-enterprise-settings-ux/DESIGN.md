@@ -25,7 +25,7 @@
 5. **术语表**：`dop` 首次出现写「dop 命令」；`CLI`→「命令」；`凭据`→「个人 Key」（除 IAM 页的「个人访问凭证」保留）；`只读面 ready`→「只读命令可用」；`自动发现命中`→「已自动找到」。
 6. 分区页脚 `分区由 @heluo/xxx 0.1.0 提供 · 读取于 …` 从 Gitee/DevOps 两页删除；版本与时间只在研发页详情出现。
 
-## 3. 页面 A：企业研发（`packages/forge-devops/client.js` → `ReadinessSection`）
+## 3. 页面 A：企业研发（`packages/forge-plugin-devops/client.js` → `ReadinessSection`）
 
 ### 3.1 结构
 
@@ -77,7 +77,7 @@
 
 保留 `readiness.state.*` 与证据相关键不动；删除仅因七行存在的死键（例如 `readiness.row.public` / `row.write` / `row.devops` / `row.gitee`，以及以点号加 local 结尾的那一个 若不再被引用，按字典等值测试要求同步删 zh/en 两侧与引用）。
 
-### 3.4 测试改动（`packages/forge-devops/test/readiness-section.test.mjs`）
+### 3.4 测试改动（`packages/forge-plugin-devops/test/readiness-section.test.mjs`）
 
 - 「七行顺序与标签固定」→「两行顺序与标签固定，摘要行与页脚恒在场」，断言 `identity`/`tools` 顺序、行文本、摘要统计、`readiness.footer` 全文。
 - 「四组反例各自只改自己那一行」→ 改为只改自己那一组；其余组逐字不变。
@@ -86,7 +86,7 @@
 - 新增：`主列表不出现裸「未知」`（断言 `.fdv-row-state` 文本不含「未知」）；`每页免责只一条`。
 - 字典等值测试保留（zh/en 键集相同、无未引用键）。
 
-## 4. 页面 B：企业账号（`packages/forge-iam/client.js`）
+## 4. 页面 B：企业账号（`packages/forge-core-iam/client.js`）
 
 - 未登录时**只展开第一步**（登录企业账号），第二步（个人访问凭证）与第三步（模型）折叠成一行可点击的 `登录后可配置`；登录后三步全部展开，步骤条高亮当前步。
 - 问题清单只显示**最高优先级一条**（冲突 > 不完整 > 尚未设置），其余进 `查看全部问题` 折叠。
@@ -94,7 +94,7 @@
 - `复制问题信息` 收进 `诊断` 折叠（默认收起），仍在诊断里可点。
 - 免责保持一条：`登录只建立身份，不代表已获得业务写权限。`
 
-## 5. 页面 C：Gitee（`packages/forge-gitee/client.js`，标签改名）
+## 5. 页面 C：Gitee（`packages/forge-plugin-gitee/client.js`，标签改名）
 
 - 分区标签 `nav`/`title`：`企业 Gitee` → `Gitee`（en：`Gitee`）。同步 `tests/ui-contract.test.mjs` 中若断言标签文本的地方。
 - 顶部一句：`公共参数由企业分发；这一页只改本机差异。`
@@ -107,7 +107,7 @@
 - 删除页内「检查详情」整段与 `分区由 … 提供 · 读取于 …` 页脚。
 - 保存/刷新/错误提示保留；校验规则与持久化字段不变。
 
-## 6. 页面 D：DevOps（`packages/forge-devops/client.js` → `DevopsSection`，标签改名）
+## 6. 页面 D：DevOps（`packages/forge-plugin-devops/client.js` → `DevopsSection`，标签改名）
 
 - 分区标签：`企业 DevOps` → `DevOps`（en：`DevOps`）。
 - 顶部一句：`插件会自己找 dop；只有找不到时才需要指定。`
@@ -124,9 +124,9 @@
 ## 7. 测试与验收
 
 - 每包先改测试跑红，再改视图。命令：
-  - `node --test packages/forge-devops/test/*.test.mjs`
-  - `node --test packages/forge-gitee/test/*.test.mjs`
-  - `node --test packages/forge-iam/test/*.test.mjs`
+  - `node --test packages/forge-plugin-devops/test/*.test.mjs`
+  - `node --test packages/forge-plugin-gitee/test/*.test.mjs`
+  - `node --test packages/forge-core-iam/test/*.test.mjs`
   - `node --test tests/ui-contract.test.mjs`
 - 收口：`pnpm check` 全绿；`node scripts/check-docs.mjs` ok；`git diff --check` ok。
 - 上屏复验由主 agent 在一次性 profile 做，本轮不改日常 profile；结果与三处实机缺陷见 [VERIFICATION.md](VERIFICATION.md)。

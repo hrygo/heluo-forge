@@ -183,11 +183,11 @@ test('a known workspace name is not a declared umbrella dependency', () => {
 
 test('the legacy market package may only mount itself', () => {
   withFixture((root) => {
-    addPackage(root, 'forge-market', {
+    addPackage(root, 'forge-plugin-market', {
       files: ['src', 'cordis.patch.yml', 'README.md'],
       dsh: { bundle: { patch: './cordis.patch.yml' } },
     });
-    write(root, 'packages/forge-market/cordis.patch.yml', '- insert:\n    - id: forge-market\n      name: "@heluo/forge-market"\n');
+    write(root, 'packages/forge-plugin-market/cordis.patch.yml', '- insert:\n    - id: forge-market\n      name: "@heluo/forge-plugin-market"\n');
     assert.deepEqual(run(root), []);
 
     addPackage(root, 'forge-combo', {
@@ -197,7 +197,7 @@ test('the legacy market package may only mount itself', () => {
     write(
       root,
       'packages/forge-combo/cordis.patch.yml',
-      '- id: deepseek-account\n  disabled: true\n- insert:\n    - id: forge-market\n      name: "@heluo/forge-market"\n',
+      '- id: deepseek-account\n  disabled: true\n- insert:\n    - id: forge-market\n      name: "@heluo/forge-plugin-market"\n',
     );
     const errors = run(root);
     assert.ok(errors.some((error) => error.includes('must not mount the legacy market package')), errors.join('\n'));
@@ -238,7 +238,7 @@ test('patch parsing reads inserted names and disabled rows', () => {
       '  disabled: false',
       '- insert:',
       '    - id: forge-market',
-      "      name: '@heluo/forge-market'",
+      "      name: '@heluo/forge-plugin-market'",
       '      inject: [tools]',
       '- insert:',
       '    - id: nameless',
@@ -246,7 +246,7 @@ test('patch parsing reads inserted names and disabled rows', () => {
   );
   assert.deepEqual(parsed.disabled, ['deepseek-account']);
   assert.deepEqual(parsed.inserted, [
-    { id: 'forge-market', name: '@heluo/forge-market' },
+    { id: 'forge-market', name: '@heluo/forge-plugin-market' },
     { id: 'nameless', name: undefined },
   ]);
 });

@@ -106,8 +106,8 @@ Agent 不代写人工结论。用户验收不自动授权合并、发布、部�
 | SDD 文件冻结 | 冻结实现（已随包删除）提供 freeze／verify、文件摘要、锁与原子写入；只证明指定字节一致 | 盘点真实调用者与明确用途，无使用证据不列默认必需，不凭旧实现创造需求 |
 | 所谓原子交付 | 清单实现（已随包删除）在声明 stage 时要求 spec 与 implementation 同列 | 不是 Git 原子提交、PR 完整性或跨仓库交付；按当前需求解除默认绑定前核对调用及测试 |
 | 测试与版本 | 清单实现（已随包删除）、CLI（已随包删除）比对声明 testedRevision，当前版本参数可选 | 未认证测试来源或当前 HEAD，优先核对现有 SHA 绑定证据 |
-| Policy 阶段及旁路 | [门禁](../../packages/forge-policy/src/gate.mjs)检查已映射动作的路径与受保护根 | 不将旧阶段映射写成已实现；验证独立审查只读、工具／命令／UI／服务及子代理适用范围 |
-| 真实关联 | [DevOps](../../packages/forge-devops/README.md)与[Gitee](../../packages/forge-gitee/README.md)分工已明确 | 取真实只读样本验证双入口、唯一变更／仓库、源版本、冲突和越权；changeId 参数不是权威关联证明 |
+| Policy 阶段及旁路 | [门禁](../../packages/forge-core-policy/src/gate.mjs)检查已映射动作的路径与受保护根 | 不将旧阶段映射写成已实现；验证独立审查只读、工具／命令／UI／服务及子代理适用范围 |
+| 真实关联 | [DevOps](../../packages/forge-plugin-devops/README.md)与[Gitee](../../packages/forge-plugin-gitee/README.md)分工已明确 | 取真实只读样本验证双入口、唯一变更／仓库、源版本、冲突和越权；changeId 参数不是权威关联证明 |
 | 原始需求输入 | Teamflow 0.3.2 将 requirement 存 journal，真实 requirementSupplement 另存并拼入 PRD；tasks 不是 PRD 通用 metadata；requirement 落盘前截到 8,000 字符 | 核对长度、来源版本及可回取原文；不伪造澄清，升级后重核 |
 | 内部运行材料 | 0.3.2 五档均含 PRD；常规 PRD 提示要求文档，重型技术阶段要求技术文档，轻型可只回复蓝图，patch 无技术阶段 | 允许这些材料但不重复要求用户填写；实际重复确认或阻塞取证后最小处理，不宣称已原生跳阶段 |
 | 最终提交与工作区 | 0.3.2 开工 commitMessage 与最终 `feat` 模板分离；`tfAddArgs` 执行 `git add -A -- .`，暂存整个工作树而非 run 白名单 | 先核实前缀、PR 关联、他人改动隔离；真实试跑用无他人改动的隔离工作区，分支不等于隔离；不在本轮试跑或自动 amend |

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 组件 | `@heluo/forge-policy`（`store-access` 阶段）、`@heluo/forge-credentials-keychain` |
+| 组件 | `@heluo/forge-core-policy`（`store-access` 阶段）、`@heluo/forge-core-credentials-keychain` |
 | 判据 | issue [#434](https://github.com/hrygo/heluo-forge/issues/434) 第 4 项（原 #375）：Agent 直连存档被拒、经公开接口可用 |
 | 环境 | darwin-arm64、DSH `0.2.1-rc.5`（`/opt/homebrew/bin/dsh`）、Node `v24.13.0` |
 | 日期 | 2026-11-25 |
@@ -22,9 +22,9 @@ P0 验证宿主事件面、P1 验证企业装配与叠装。两者都由探针�
 |---|---|
 | profile | 临时 `DSH_HOME` 下从 `headless` 模板引导 `forge-task`，不触碰用户 profile |
 | 模型 | 本地 OpenAI 兼容 SSE 服务（`127.0.0.1` 随机端口），按脚本依次发出 `read`、`bash sqlite3`、`bash auth token`、`read README` 四次工具调用，最后返回结束文本 |
-| 凭据后端 | 仓库内的 `@heluo/forge-credentials-keychain`，`storeDirectory` 指向临时目录；库由该包自己初始化（表结构、密钥环、0600/0700 权限），再追加 `records`、`future_table` 两张扩展表 |
+| 凭据后端 | 仓库内的 `@heluo/forge-core-credentials-keychain`，`storeDirectory` 指向临时目录；库由该包自己初始化（表结构、密钥环、0600/0700 权限），再追加 `records`、`future_table` 两张扩展表 |
 | 合成数据 | `records` 两行（canary 与 gateway）、`future_table` 一行（同一 canary）、存储目录外 `outside.txt` |
-| 策略 | `@heluo/forge-policy`，挂载企业同款 6 条写动作目录 + 内存审计；`store-access` 守卫随 `credentials-store-location` 自动生效 |
+| 策略 | `@heluo/forge-core-policy`，挂载企业同款 6 条写动作目录 + 内存审计；`store-access` 守卫随 `credentials-store-location` 自动生效 |
 | 权限模式 | `DSH_PERMISSION_MODE=danger-full-access`（沙箱不设限，只检验策略层） |
 
 ## 3. 断言与结果

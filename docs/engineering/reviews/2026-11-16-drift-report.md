@@ -129,10 +129,10 @@ No drift detected.
 
 ## packages/ 和 services/market-index/ 的相关说明
 
-- 已修订 `packages/forge-iam/README.md`、`packages/forge-iam/docs/developer-guide.md`、`packages/forge-iam/docs/user-guide.md`：退出、流取消、SSE、Key 格式和手动模型说明。
-- 已修订 `packages/forge-policy/README.md`、`packages/forge-enterprise/README.md`、`packages/forge-engineering/README.md`：审计字段与持久 sink 的实现边界。
-- 已修订 `packages/forge-devops/README.md` 的包归属及 `services/market-index/README.md` 的校验覆盖范围。
-- 已移除 `packages/forge-gitee/README.md` 中将 Token 嵌入远端 URL 的建议，并修订审计说明。安全的替代认证传输须在目标环境核验，当前文档不宣称已经具备。
+- 已修订 `packages/forge-core-iam/README.md`、`packages/forge-core-iam/docs/developer-guide.md`、`packages/forge-core-iam/docs/user-guide.md`：退出、流取消、SSE、Key 格式和手动模型说明。
+- 已修订 `packages/forge-core-policy/README.md`、`packages/forge-enterprise-bundle/README.md`、`packages/forge-engineering-bundle/README.md`：审计字段与持久 sink 的实现边界。
+- 已修订 `packages/forge-plugin-devops/README.md` 的包归属及 `services/market-index/README.md` 的校验覆盖范围。
+- 已移除 `packages/forge-plugin-gitee/README.md` 中将 Token 嵌入远端 URL 的建议，并修订审计说明。安全的替代认证传输须在目标环境核验，当前文档不宣称已经具备。
 
 ## 文档入口与架构
 

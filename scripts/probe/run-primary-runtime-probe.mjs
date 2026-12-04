@@ -9,15 +9,15 @@
  * 以及 agent 自己的 shell 能否用返回的 Python 跑起 Office 库；再跑一组不带解锁的基线作对照。
  *
  * 解锁有两种交付方式，探针默认用第一种，给出 `--bundle` 时用第二种：
- *   - `--patch` 覆盖层携带两行，原文取自 `packages/forge-enterprise/cordis.patch.yml`；
+ *   - `--patch` 覆盖层携带两行，原文取自 `packages/forge-enterprise-bundle/cordis.patch.yml`；
  *   - 安装给出的企业底座包，由它的补丁层交付这两行（与首启安装器同一条路径）。
  *
  * 用法：
  *   node scripts/probe/run-primary-runtime-probe.mjs --resources <暂存好的 resources 目录> \
- *     [--electron <应用二进制：以 Node 模式运行 dsh>] [--bundle <heluo-forge-enterprise-*.tgz>] \
+ *     [--electron <应用二进制：以 Node 模式运行 dsh>] [--bundle <heluo-forge-enterprise-bundle-*.tgz>] \
  *     [--keep] [--out <path>]
  *   node scripts/probe/run-primary-runtime-probe.mjs --app <打出来的 .app> \
- *     [--bundle <heluo-forge-enterprise-*.tgz>] [--keep] [--out <path>]
+ *     [--bundle <heluo-forge-enterprise-bundle-*.tgz>] [--keep] [--out <path>]
  *   resources 由 scripts/stage-desktop-payload.mjs 与 scripts/stage-primary-runtime.mjs 暂存，
  *   其中已有 `dsh/node_modules` 与 `primary-runtime/runtime.json`。给出 `--app` 时以打出来的应用包为准：
  *   dsh 闭包取自应用归档之内、载荷取自归档之外，并用应用自己的 Electron（Node 模式）与 app.asar
@@ -35,18 +35,18 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_DIR } from '../../services/forge-desktop/src/layout.mjs';
-import { RUNTIME_ROWS } from '../../packages/forge-enterprise/src/reflow.mjs';
+import { RUNTIME_ROWS } from '../../packages/forge-enterprise-bundle/src/reflow.mjs';
 import { PROGRAM_STARTS, insideArchive } from './packed-runtime-facts.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '..', '..');
 const plugin = pathToFileURL(resolve(here, 'primary-runtime-probe-plugin.mjs')).href;
-const enterprisePatch = join(repo, 'packages', 'forge-enterprise', 'cordis.patch.yml');
+const enterprisePatch = join(repo, 'packages', 'forge-enterprise-bundle', 'cordis.patch.yml');
 const PROFILE = 'web';
 const INSTALL_ROOT = ['dsh-runtimes', 'dsh-primary-runtime'];
 /**
  * Windows 在桌面壳交出的位置上原地使用载荷，不复制；其他平台由上游工具装到 Harness home 下。
- * 两种形态都来自 `packages/forge-enterprise/cordis.patch.yml` 里 `root` 一行的取值，探针按所在平台核对对应的一种。
+ * 两种形态都来自 `packages/forge-enterprise-bundle/cordis.patch.yml` 里 `root` 一行的取值，探针按所在平台核对对应的一种。
  */
 const IN_PLACE = process.platform === 'win32';
 const TIMEOUT_MS = 180_000;
@@ -180,7 +180,7 @@ function launch(home, { unlocked, label }) {
     const installed = spawnSync(command, [dsh, 'plugin', '--profile', PROFILE, 'add', resolve(options.bundle)], { encoding: 'utf8', env, cwd: work });
     record('bundle-installed', installed.status === 0, `exit=${installed.status} ${(installed.stderr || installed.stdout || '').slice(-400)}`);
     const bundles = JSON.parse(readFileSync(join(home, 'profiles', PROFILE, 'package.json'), 'utf8')).dsh?.profile?.bundles ?? [];
-    record('bundle-listed-last', bundles.at(-1) === '@heluo/forge-enterprise', bundles);
+    record('bundle-listed-last', bundles.at(-1) === '@heluo/forge-enterprise-bundle', bundles);
   }
   // 给出 --bundle 时两行由企业底座包交付，覆盖层里只留探针插件。
   const overlay = join(work, 'probe.patch.yml');

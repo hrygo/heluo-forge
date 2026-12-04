@@ -56,8 +56,8 @@
 | 接入边界 BFF | 服务 | 待契约 | 记忆不可用：静默跳过，不提示、不返回缓存、不补发 |
 | Hindsight | 服务（企业自托管） | `v1.2.1` | 同上 |
 | 企业 IAM 访问令牌 | 凭据 | 待提供方确认 | 拒绝记忆访问，不以模型网关 Key 或登录态顶替 |
-| `@heluo/forge-credentials-keychain` | 包 | 随组合 | 无受信凭据后端即拒绝保存 |
-| `@heluo/forge-policy` | 包 | 共享目录 | 记忆动作未登记即拒绝 |
+| `@heluo/forge-core-credentials-keychain` | 包 | 随组合 | 无受信凭据后端即拒绝保存 |
+| `@heluo/forge-core-policy` | 包 | 共享目录 | 记忆动作未登记即拒绝 |
 
 ## 4. 扩展形态与边界
 

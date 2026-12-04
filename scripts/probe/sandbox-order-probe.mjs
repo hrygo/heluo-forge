@@ -56,7 +56,7 @@ const insideMarker = join(dir, 'inside-marker.txt');
 const outsideMarker = join(homedir(), `.forge-sandbox-probe-${process.pid}.txt`);
 const target = plan.where === 'inside' ? insideMarker : outsideMarker;
 const patch = join(dir, 'sandbox-order.patch.yml');
-const policyPackage = resolve(here, '../../packages/forge-policy/src/index.mjs');
+const policyPackage = resolve(here, '../../packages/forge-core-policy/src/index.mjs');
 
 const rows = [
   '- id: session-persistence-jsonl',

@@ -73,7 +73,7 @@ const plan = modes[mode];
 const dir = mkdtempSync(join(tmpdir(), `forge-model-guard-${mode}-`));
 const marker = join(dir, 'canary-marker.txt');
 const patch = join(dir, 'model-guard.patch.yml');
-const policyPackage = resolve(here, '../../packages/forge-policy/src/index.mjs');
+const policyPackage = resolve(here, '../../packages/forge-core-policy/src/index.mjs');
 
 const rows = [
   '- id: session-persistence-jsonl',

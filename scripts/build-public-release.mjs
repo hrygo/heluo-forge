@@ -140,7 +140,7 @@ const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
 const TOOL_SKILL_SOP = `${TOOL_SKILL_DIRECTORY}/references/sop.md`;
 // The maker runs the same IAM config validator as the IAM runtime, so the released
 // toolchain must carry its complete local import closure (issue #253).
-const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-iam/src/${name}`));
+const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`));
 
 /**
  * Resolve the toolchain file list, failing closed on an incomplete tool tree.
@@ -322,7 +322,7 @@ export function buildPublicRelease(input) {
               '解压后进入 `toolchain/`，使用 `.node-version` 锁定的 Node.js 版本。',
               `按[两段式制包回退 SOP](${TOOL_SKILL_SOP})核验公版、预览和制作员工 ZIP。`,
               '企业配置保存在仓库外权限为 `600` 的专用文件中，通过 `--config` 指定。',
-              '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
+              '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-plugin-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
               '终端凭据预置和受限交付条件见 SOP。个人 Key 和令牌由员工在目标终端使用。',
               '',
               `source commit: ${gitState.commit ?? 'not-a-git-checkout'}`,

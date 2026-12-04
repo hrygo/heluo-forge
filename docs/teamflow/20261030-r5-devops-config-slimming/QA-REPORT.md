@@ -4,7 +4,7 @@
 
 ## 1. 范围与环境
 
-- 交付面：`packages/forge-devops/{client.js,src/cli-config.mjs,README.md,cordis.patch.yml,package.json}` + 4 个测试文件；分支 `feat/devops-change-flow`（未提交、未切分支）。`src/{http,index,flow,cli-access}.mjs` 零改动（见 §3 AC-9）。
+- 交付面：`packages/forge-plugin-devops/{client.js,src/cli-config.mjs,README.md,cordis.patch.yml,package.json}` + 4 个测试文件；分支 `feat/devops-change-flow`（未提交、未切分支）。`src/{http,index,flow,cli-access}.mjs` 零改动（见 §3 AC-9）。
 - 本次行为变更：配置页三键一列、改名「企业 DevOps」、用户可见文案去 `.exe`、`sourceType` 后端单点推导；契约面（6 键快照/白名单/状态码）按 AC-9 不变。
 - 环境：macOS arm64、Node v24.13.0、pnpm 单仓。沙箱内**真实浏览器不可启动**（宿主沙箱限制，非交付缺陷），`dsh` 不在本机 PATH → 真实 web profile 安装/重启/`--dump-config` 无法执行。
 - 证据纪律（AC-13）：本轮为**组件级实测 + 静态审计**；真实浏览器走查、窄窗截图、真实 profile 重启**均未运行**，不得写成企业已验。AC-15～AC-25 属本产品既有契约、不在本次行为变更面，由包内 432 用例回归覆盖。
@@ -18,7 +18,7 @@
 | C 页面渲染与交互 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-client-render.mjs` | AC-1/2/3/4/5/6/11/14 | exit 0，**22/22** |
 | D 静态/接口/架构 | `node logs/teamflow/tf-mvuiifsi-0iovha/scripts/qa-r5-static.mjs` | 0a/0c + AC-1/2/10/11/12/14 | exit 0，**16/16** |
 | 回归门禁 | `pnpm check` | AC-12 | exit 0，tests 1398 / pass 1395 / fail 0 / skipped 3 |
-| 包内全量 | `node --test "packages/forge-devops/test/*.test.mjs"` | AC-12 | exit 0，**432/432**，skipped 0 |
+| 包内全量 | `node --test "packages/forge-plugin-devops/test/*.test.mjs"` | AC-12 | exit 0，**432/432**，skipped 0 |
 | 定向四条 | `node --test test/{cli-config,cli-access,client-shape,client-rule-parity}.test.mjs`（包内） | AC-11/12 | exit 0，**74/74**，skipped 0 |
 | 空白与冲突标记 | `git diff --check` | AC-12 | exit 0，零输出 |
 
@@ -26,7 +26,7 @@
 
 ## 3. 关键结论（逐条给证据）
 
-- **AC-1 改名全链路**：分区 label/nav/title「企业 DevOps」、「Enterprise DevOps」、「命令行入口与超时」、保存按钮文案均在渲染树上逐字命中；`CLI_PAGE_HINT === '设置 → 企业 DevOps'` 且 `cliGuidance` 含该句；分区 id 仍 `devops`、包名仍 `@heluo/forge-devops`（C + D + A）。
+- **AC-1 改名全链路**：分区 label/nav/title「企业 DevOps」、「Enterprise DevOps」、「命令行入口与超时」、保存按钮文案均在渲染树上逐字命中；`CLI_PAGE_HINT === '设置 → 企业 DevOps'` 且 `cliGuidance` 含该句；分区 id 仍 `devops`、包名仍 `@heluo/forge-plugin-devops`（C + D + A）。
 - **AC-2 字段收敛**：页面恰 3 个输入（`fdv-dopBin`/`fdv-ghBin`/`fdv-timeoutMs`），隐藏三键零 input、零 DOM，`.fdv-card` 2 + `.fdv-scalar` 1；页面文本/占位符/title 对「事实来源」「连接与身份」「变更流程」「change flow」「mock」「enterprise」「dopEndpoint」「ghOwner」「sourceType」零命中（C）。
 - **AC-3 去 `.exe`**：页面 zh/en 全表与渲染结果零 `.exe`；`WRAPPER_MESSAGE` 已改「请指向可直接执行的文件」。保留项与 DESIGN §6.3 一致：`cli-config.mjs:184` 的 Windows 规则句「（Windows 上请指向 .exe）」是规则事实，README 的 `.exe` 说明同为规则，按 DESIGN §6.4 口径不列入零命中面（A + D）。
 - **AC-4 路径区零回退**：状态三态（ready 带来源、检测中「正在检测命令行位置」+ 按钮「检测中…」disabled、missing 说明已查 PATH）、入口卡来源 Tag、候选默认收起→展开列出 2 条且仅当前生效项带「当前生效」、只读→「改为手动指定」并预填生效值、config 归属可编辑→「重置为自动发现」、`重新自动发现` 走 `?refresh=1` 且结论未变显示「位置未变」、未改动时保存 disabled（C + A）。
@@ -52,7 +52,7 @@
 |---|---|---|---|
 | 真实浏览器走查：改名可见、两段消失、`.exe` 文案、保存不回退、隐藏键仍在 patch | 以 patch 装入 web profile 后逐项点选 | `dsh` + 浏览器 | 环境限制，非交付缺陷 |
 | 窄窗 <700px / <520px 不溢出 | DevTools 设备模式缩放截图，看 `.fdv-head` 换行与候选区滚动 | 浏览器 | 环境限制，非交付缺陷（静态兜底已验） |
-| 真实 web profile 安装/重启/load-safety | `dsh --profile web --patch packages/forge-devops/cordis.patch.yml --dump-config` 后启动 | `dsh` | 本机 `dsh` 不在 PATH，未执行 |
+| 真实 web profile 安装/重启/load-safety | `dsh --profile web --patch packages/forge-plugin-devops/cordis.patch.yml --dump-config` 后启动 | `dsh` | 本机 `dsh` 不在 PATH，未执行 |
 | Windows / 麒麟 aarch64 实机（`.exe` 判据、路径大小写） | 在目标机装入后指定真实入口 | Windows/麒麟 机器 | 环境限制，非交付缺陷 |
 | `prefers-reduced-motion` 视觉手感 | 系统开启「减少动效」后看骨架/候选动画 | 浏览器 | 静态已在位，观感需人眼 |
 | 企业真实 `dop`/`gh` 保存链路 | 用企业 CLI 真实路径走一次保存与回读 | 企业环境 | 无企业凭据/环境 |

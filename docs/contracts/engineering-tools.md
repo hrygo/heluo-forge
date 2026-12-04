@@ -57,7 +57,7 @@
 | `change.list` | 唯一目标为 `@me`，须有当前可复核的 Host IAM 员工会话；可选状态过滤按 CLI 版本核验 | CLI 服务端允许当前平台账户看的变更清单（编号/标题/状态/类型）与总数 | 读；无会话或会话变化返回 `IAM_SESSION_REQUIRED`；企业侧 IAM 与 CLI 账户映射待验 |
 | `change.clarification.write` | 用户已采纳且属于变更层的澄清、目标及原版本 | 原平台新版本及关联确认（`change update --summary/--description/--ai-ac`） | 研发写；需求已确认，**默认不登记即拒绝**，登记 `enabled` 还须审批台账；工具面入口 `forge_devops_change_update`，写后回读，结果 done/failed/unknown |
 | `change.progress.write` | 平台确认的开始/进展字段及语义 | 实际记录值与版本 | 研发写；不得改最终完成/结束时间 |
-| `gitee.repository.read`, `gitee.issue.read`, `gitee.pr.read` | 明确仓库/对象 | 状态与可核对引用 | 读；只读基线；由 `@heluo/forge-gitee` 唯一实现 |
+| `gitee.repository.read`, `gitee.issue.read`, `gitee.pr.read` | 明确仓库/对象 | 状态与可核对引用 | 读；只读基线；由 `@heluo/forge-plugin-gitee` 唯一实现 |
 | `issue.create_or_update` | 当前变更、本仓库交付项、验收及真实关联 | 已创建／更新对象引用；本项澄清写回 Issue | 研发写；需求已确认，能力与门禁待验证 |
 | `branch.create`, `commit.record`, `pr.create_or_update` | 本 Issue／目标仓库、变更号、受控差异范围 | 按需分支、提交或关联 Issue 的 PR 引用 | 本地／远端写分开；需求已确认，能力与门禁待验证；保留 `[变更号]`，不强制新分支语法 |
 | `review.ai.publish` | 真实审查结果、对应 PR 版本及可信来源依据 | 可验证为 AI 来源的意见记录 | 评审写；不是人工批准 |
@@ -73,11 +73,11 @@
 
 | 动作族 | 归属 | 实现动作标识 | 登记状态 |
 |---|---|---|---|
-| 变更读取与澄清回写 | `@heluo/forge-devops` | `change.read`、`change.list`；`change.clarification.write` | 两条读不登记（按 out-of-scope 出闸，`change.list` 仍检查 IAM 会话）；澄清回写由底座目录登记，登记只决定由门禁负责，仍须 IAM 身份与前置执行记录，`confirmDopWrite` 开启后另经问答卡片确认；工具面入口 `forge_devops_change_update`（`change update`），需 `confirm{object}`，写后用 `change view` 回读 |
-| 仓库 / Issue / PR 读取 | `@heluo/forge-gitee` | `gitee.repository.read`、`gitee.issue.read`、`gitee.pr.read` | 读不进默认写目录 |
-| 交付就绪判定 | `@heluo/forge-gitee` | `gitee.delivery.judge` | 读不进默认写目录（`target: change`），只判定不执行 |
-| Issue / PR / 评审写 | `@heluo/forge-gitee` | `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record` | 底座登记但登记不等于放行：研发/评审写按分类受控，`gitee.review.record` 恒拒；push 类还需 `confirm{repo,object}` 逐字匹配 |
-| 本地提交与推送 | `@heluo/forge-gitee` | `git commit` 是**本地动作**（不进策略目录，首行 `[变更号]` 由 `git-message.mjs` 强校验）；`git push` 是远端写，动作 `gitee.git.push` | push 由底座登记、分类默认 `allow`，`confirmPush` 开启后弹确认卡片，需 `confirm{repo,object}` 逐字匹配 |
+| 变更读取与澄清回写 | `@heluo/forge-plugin-devops` | `change.read`、`change.list`；`change.clarification.write` | 两条读不登记（按 out-of-scope 出闸，`change.list` 仍检查 IAM 会话）；澄清回写由底座目录登记，登记只决定由门禁负责，仍须 IAM 身份与前置执行记录，`confirmDopWrite` 开启后另经问答卡片确认；工具面入口 `forge_devops_change_update`（`change update`），需 `confirm{object}`，写后用 `change view` 回读 |
+| 仓库 / Issue / PR 读取 | `@heluo/forge-plugin-gitee` | `gitee.repository.read`、`gitee.issue.read`、`gitee.pr.read` | 读不进默认写目录 |
+| 交付就绪判定 | `@heluo/forge-plugin-gitee` | `gitee.delivery.judge` | 读不进默认写目录（`target: change`），只判定不执行 |
+| Issue / PR / 评审写 | `@heluo/forge-plugin-gitee` | `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record` | 底座登记但登记不等于放行：研发/评审写按分类受控，`gitee.review.record` 恒拒；push 类还需 `confirm{repo,object}` 逐字匹配 |
+| 本地提交与推送 | `@heluo/forge-plugin-gitee` | `git commit` 是**本地动作**（不进策略目录，首行 `[变更号]` 由 `git-message.mjs` 强校验）；`git push` 是远端写，动作 `gitee.git.push` | push 由底座登记、分类默认 `allow`，`confirmPush` 开启后弹确认卡片，需 `confirm{repo,object}` 逐字匹配 |
 
 r10 起 devops 不再持有仓库/Issue/PR 的读写实现（gh 侧模块已删除），`change_context` 的承建仓库段降级为外部指引（`REPO_FACTS_EXTERNAL` → `forge_gitee_repository_read` / `forge_gitee_issue_read`）。`git commit` 不进策略目录不是放宽：策略对任何 `enabled` 的非读动作恒要求审批台账，而提交必须发生，因此改为本地动作 + 提交信息单源校验。
 

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { downloadArchive, installPlugin } from '../../packages/forge-market/src/install.mjs';
-import { extractTarball } from '../../packages/forge-market/src/tarball.mjs';
-import { buildRegistrationRow, renderPatch } from '../../packages/forge-market/src/registration.mjs';
-import { digestOf } from '../../packages/forge-market/src/installer.mjs';
+import { downloadArchive, installPlugin } from '../../packages/forge-plugin-market/src/install.mjs';
+import { extractTarball } from '../../packages/forge-plugin-market/src/tarball.mjs';
+import { buildRegistrationRow, renderPatch } from '../../packages/forge-plugin-market/src/registration.mjs';
+import { digestOf } from '../../packages/forge-plugin-market/src/installer.mjs';
 import { readDshVersion } from '../../scripts/lib/dsh-version.mjs';
 
 // 宿主版本从单一真源派生：这条用例断言"装到当前基线宿主上应当成功"，写死版本会在升版后失真。

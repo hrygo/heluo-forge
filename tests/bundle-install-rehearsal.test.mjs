@@ -34,9 +34,9 @@ test('rehearsal composition checks retain brand and skills and reject missing or
   const checks = source.slice(start, end);
   const readLeaves = (pkg) => parsePatchLayer(readFileSync(join(here, '..', 'packages', pkg, 'cordis.patch.yml'), 'utf8'))
     .inserted.filter(({ name }) => name !== 'cordis:group');
-  const base = readLeaves('forge-enterprise');
-  const engineering = readLeaves('forge-engineering');
-  const manager = readLeaves('forge-skills-manager');
+  const base = readLeaves('forge-enterprise-bundle');
+  const engineering = readLeaves('forge-engineering-bundle');
+  const manager = readLeaves('forge-plugin-skills-manager');
   const installed = [...base, ...engineering, ...manager];
   const without = (rows, id) => rows.filter((row) => row.id !== id);
   const evaluate = (baseRows, rows, engineeringRows = engineering, resolved = rows) => {

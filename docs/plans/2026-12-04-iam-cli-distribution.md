@@ -35,16 +35,16 @@ heluo-forge --session web auth whoami --json
 
 | 核验对象（2026-12-04） | 证据与适用范围 |
 |---|---|
-| `73d044cb` 的已安装插件 | macOS、Node.js 24.21.0、DSH 0.2.2-rc.5。用 `dsh plugin --profile <name> add <tgz>` 分别安装到隔离的 `web` 和 `heluo-desktop`。两处均有 IAM 脚本，标准终端按名称查找命令未命中。本项覆盖 DSH 安装步骤和合成会话，成品员工包入口另行验收。[安装器](../../scripts/init-enterprise-plugin.mjs) · [凭据接入指南](../../packages/forge-iam/docs/credential-access.md) |
-| 新语法与旧组件混装 | 五组身份查询中，`73d044cb` 能按桌面环境变量读取 B。在命令**末尾**追加尚未支持的 `--session desktop` 会退出 0 并返回 A，把该选项放在 `auth` **之前**则退出 64。父提交 `d937f2b4` 即使收到桌面环境变量也返回 A。两条记录使用同一隔离库中的不同合成主体。[当前解析逻辑](../../packages/forge-iam/bin/heluo-forge.mjs) · [父版本](https://github.com/hrygo/heluo-forge/blob/d937f2b4d13c7a9625804a921769ba4d82e13cb7/packages/forge-iam/bin/heluo-forge.mjs#L167-L193) |
-| 已有覆盖与交付边界 | CLI 读取与四入口一致性的 73 项用例在上述基线通过。它们覆盖现有行为。用户级启动器、Windows 默认子进程调用、图形安装及企业 IAM 属于目标版本验收项。[CLI 用例](../../packages/forge-iam/test/cli-reader.test.mjs) · [读取矩阵](../../packages/forge-iam/test/read-paths-matrix.test.mjs) |
+| `73d044cb` 的已安装插件 | macOS、Node.js 24.21.0、DSH 0.2.2-rc.5。用 `dsh plugin --profile <name> add <tgz>` 分别安装到隔离的 `web` 和 `heluo-desktop`。两处均有 IAM 脚本，标准终端按名称查找命令未命中。本项覆盖 DSH 安装步骤和合成会话，成品员工包入口另行验收。[安装器](../../scripts/init-enterprise-plugin.mjs) · [凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md) |
+| 新语法与旧组件混装 | 五组身份查询中，`73d044cb` 能按桌面环境变量读取 B。在命令**末尾**追加尚未支持的 `--session desktop` 会退出 0 并返回 A，把该选项放在 `auth` **之前**则退出 64。父提交 `d937f2b4` 即使收到桌面环境变量也返回 A。两条记录使用同一隔离库中的不同合成主体。[当前解析逻辑](../../packages/forge-core-iam/bin/heluo-forge.mjs) · [父版本](https://github.com/hrygo/heluo-forge/blob/d937f2b4d13c7a9625804a921769ba4d82e13cb7/packages/forge-core-iam/bin/heluo-forge.mjs#L167-L193) |
+| 已有覆盖与交付边界 | CLI 读取与四入口一致性的 73 项用例在上述基线通过。它们覆盖现有行为。用户级启动器、Windows 默认子进程调用、图形安装及企业 IAM 属于目标版本验收项。[CLI 用例](../../packages/forge-core-iam/test/cli-reader.test.mjs) · [读取矩阵](../../packages/forge-core-iam/test/read-paths-matrix.test.mjs) |
 | 外部调用约束 | 对照 Node.js v24.21.0，Windows 的 `execFile()` 默认直接启动可执行文件，单独交付批处理脚本无法满足指南中的示例。进程通常继承父进程的环境，修改用户 `PATH` 后须从取得新环境的进程验证。[Node.js 子进程文档](https://github.com/nodejs/node/blob/v24.21.0/doc/api/child_process.md#spawning-bat-and-cmd-files-on-windows) · [Windows 环境变量](https://learn.microsoft.com/en-us/windows/win32/procthread/environment-variables) |
 
 **现有版本的可用入口。** 以下适用于有 Node.js 24 的 macOS/Linux 终端，以及采用上述布局、支持桌面会话选择的版本。按实际登录端选择命令。企业 Host 自定义了存储目录或命名空间时，调用方须传入与 Host 一致的值。旧制品应查其随包指南。
 
 ```sh
 profiles="${DSH_HOME:-$HOME/.dsh}/profiles"
-iam_cli="node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs"
+iam_cli="node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"
 
 HELUO_IAM_DESKTOP=0 node "$profiles/web/$iam_cli" auth whoami --json
 HELUO_IAM_DESKTOP=1 node "$profiles/heluo-desktop/$iam_cli" auth whoami --json
@@ -76,8 +76,8 @@ heluo-forge [--session web|desktop] auth token [--json]
 - `auth token` 成功时 stdout 只有一行访问令牌。保留现有 `auth token --json` 的兼容行为，其成功输出仍是一行原始令牌。失败时 stdout 为空，错误写入 stderr，携带 `--json` 时沿用 `{"error":{"code":"…","message":"…"}}` 结构。调用方按退出码和错误码分支。
 - 命令行登记只回答「新终端能否按名称执行」。POSIX 上以两类证据判定：安装器自己写入的启动片段，或桌面壳已核验的登录 shell PATH 直接包含目标目录。两者都不成立时保留需用完整路径的结论和「复制命令」入口；登记本身与 PATH 结论分离，登录 PATH 不可得或启动文件不可管理不影响登记。
 - 已有退出码保持为 0（读取成功）、2（取票时未登录）、3（需重新认证或令牌不可用）、4（目标、凭据或 Host 不可用）、64（参数错误）。启动器新增的诊断按原因区分为 `IAM_CLI_TARGET_UNAVAILABLE`、`IAM_CLI_TARGET_INCOMPATIBLE` 和 `IAM_CLI_BINDING_MISMATCH`，均对应 4。IAM 已有错误按原契约转交。
-- `whoami` 始终只读本地会话。离线取票保持现有 30 秒边界。只有调用方显式设置 `HELUO_FORGE_IAM_URL` 时才走选中形态的本机 Host 桥，由 Host 按需刷新、CLI 回读核验。地址错配、不可达、刷新或登出结果未确认时，按现有规则失败，不取另一端或旧令牌。[凭据接入指南 §3.1](../../packages/forge-iam/docs/credential-access.md#31-独立进程heluo-forge)
-- 既有 `client-secret set` 和 `client-secret replace` 保留原语法和专用管理入口。`--session` 只作用于 `auth`。用户级入口在已确认绑定的安装中按既有环境选择目标，原样转交管理参数与标准输入，写操作不自动重试。首次部署仍由员工安装器按明确的 profile 路径和预置配置执行。脚本、日志、安装收据和诊断均不记录令牌或密钥。产品内 Agent 沿用身份自查与受信业务组件取票的既有边界。[凭据接入指南 §9](../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥) · [现有工具策略](../../packages/forge-policy/src/store-protection.mjs)
+- `whoami` 始终只读本地会话。离线取票保持现有 30 秒边界。只有调用方显式设置 `HELUO_FORGE_IAM_URL` 时才走选中形态的本机 Host 桥，由 Host 按需刷新、CLI 回读核验。地址错配、不可达、刷新或登出结果未确认时，按现有规则失败，不取另一端或旧令牌。[凭据接入指南 §3.1](../../packages/forge-core-iam/docs/credential-access.md#31-独立进程heluo-forge)
+- 既有 `client-secret set` 和 `client-secret replace` 保留原语法和专用管理入口。`--session` 只作用于 `auth`。用户级入口在已确认绑定的安装中按既有环境选择目标，原样转交管理参数与标准输入，写操作不自动重试。首次部署仍由员工安装器按明确的 profile 路径和预置配置执行。脚本、日志、安装收据和诊断均不记录令牌或密钥。产品内 Agent 沿用身份自查与受信业务组件取票的既有边界。[凭据接入指南 §9](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥) · [现有工具策略](../../packages/forge-core-policy/src/store-protection.mjs)
 
 ## 4. 安装、调用与版本绑定
 
@@ -115,7 +115,7 @@ heluo-forge [--session web|desktop] auth token [--json]
 
 用户可改的配置来源须在本次 Host 启动前稳定。运行中改动配置后，用对应 Host 重启确认。发布回执前，凭据插件核对同一 profile 的企业底座与 IAM 服务已就绪，并核对实际挂载的 `heluo-policy`。这里不要求用户已登录。有效回执在 Host 正常退出后仍可用于离线读取。生效策略的实际模块入口及源码须与底座交付物一致，指纹包括装配取票门禁的 pipeline。缺少该指纹的旧回执必须由 Host 重新确认。外部 CLI overlay、活动动态 YAML、未识别的组合来源、配置改变、策略不匹配或挂载失败均不能发布可用回执。指定该端的命令返回 4，提示检查对应 Host 或修复登记。默认选择按 §3.1 执行。登记和回执保留路径、凭据定位参数及摘要。
 
-`DSH_HOME` 和 profile 定位安装。身份隔离取决于凭据目录、命名空间及会话形态，UAT 与正式安装应使用不同的凭据绑定。仅更换 `DSH_HOME` 仍可能读到同一份同形态记录。[安装证据](../../scripts/init-enterprise-plugin.mjs) · [实际凭据配置与服务发布](../../packages/forge-credentials-keychain/src/index.mjs) · [随包 Node 定位](../../services/forge-desktop/src/layout.mjs)
+`DSH_HOME` 和 profile 定位安装。身份隔离取决于凭据目录、命名空间及会话形态，UAT 与正式安装应使用不同的凭据绑定。仅更换 `DSH_HOME` 仍可能读到同一份同形态记录。[安装证据](../../scripts/init-enterprise-plugin.mjs) · [实际凭据配置与服务发布](../../packages/forge-core-credentials-keychain/src/index.mjs) · [随包 Node 定位](../../services/forge-desktop/src/layout.mjs)
 
 ### 4.2 选择必须在接触凭据之前确定
 
@@ -152,7 +152,7 @@ flowchart TD
 4. 安装器在变更本形态包之前撤下其可用登记，核验新包后再发布。已有登记无法撤下时，安装器在写入插件前停止。同一用户的安装与卸载在独立的启动器锁下更新共享命令及 PATH。登记未变化时仅清理已确认退出的进程遗留的登记锁。实际发布或撤销登记持短锁，短锁覆盖登记读写。一次 `auth` 调用固定一对安装、绑定代号。返回前再次核对指纹，在与发布、撤销共用的登记锁内复核登记、绑定代号和物理目录。登记锁忙或任一证据失效时丢弃本次输出并退出 4。执行环境禁止写登记目录时无法加锁：此时不创建锁，改为按同一组登记、绑定与物理目录证据复核后返回，复核不通过仍丢弃输出并退出 4。成功采用结果后释放登记锁，再按原输出字节和退出码返回，诊断写入 stderr。
 5. 用户级 `client-secret set/replace` 保持原有的管理选端方式。启动器调用受管管理入口，IAM 脚本在读取 stdin 前确认所选凭据包提供受管写入接口。收完 stdin 后，写入进程获取所选端的安装维护锁和 Host 绑定锁，复核登记、安装回执、IAM 入口、绑定、命名空间、物理目录及输入指纹。SQLite 取得写事务后，进程在写入专用记录前再次复核。等待 stdin 期间可进行安装维护或 Host 激活。旧入口不支持受管协议、缺少受管写入接口、提交前证据变化或锁被占用时退出 4，原记录保留。受管入口认得命令但参数错误时退出 64。
 
-登记与摘要用于识别误配置、损坏和版本混装。同一操作系统账号下能够改写启动器和登记的进程仍处于现有本机信任边界内。Host 的桥接鉴权和 IAM 授权继续独立执行。[凭据存储说明](../../packages/forge-credentials-keychain/README.md)
+登记与摘要用于识别误配置、损坏和版本混装。同一操作系统账号下能够改写启动器和登记的进程仍处于现有本机信任边界内。Host 的桥接鉴权和 IAM 授权继续独立执行。[凭据存储说明](../../packages/forge-core-credentials-keychain/README.md)
 
 ### 4.3 可发现性、修复与卸载
 
@@ -175,8 +175,8 @@ flowchart TD
 
 | 批次 | 交付与改动位置 | 退出条件 |
 |---|---|---|
-| 1．当前版说明 | 在[凭据接入指南](../../packages/forge-iam/docs/credential-access.md)整理 Web、桌面、运行时及自定义目录示例，与开发者入口 [issue #260 第 4 节](https://github.com/hrygo/heluo-forge/issues/260)保持同一版本口径 | 示例在对应已安装的 profile 中能查到预设合成账号。当前用法与目标语法分开标注 |
-| 2．IAM 命令契约 | 修改[插件 CLI](../../packages/forge-iam/bin/heluo-forge.mjs)，复用已有会话判定和读存储端口。在[内置凭据插件](../../packages/forge-credentials-keychain/src/index.mjs)接入实际绑定的发布与失效。同批更新[工具策略](../../packages/forge-policy/src/store-protection.mjs)对原生命令名及新语法的判定，扩充[CLI 回归](../../packages/forge-iam/test/cli-reader.test.mjs)、[读取矩阵](../../packages/forge-iam/test/read-paths-matrix.test.mjs)和[策略用例](../../packages/forge-policy/test/store-protection.test.mjs) | 前置选项及冲突处理确定。Windows 和 POSIX 上，Agent 身份自查放行，Agent 直接取票仍受原有约束。既有业务调用、管理命令、离线读取和桥接通过回归 |
+| 1．当前版说明 | 在[凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)整理 Web、桌面、运行时及自定义目录示例，与开发者入口 [issue #260 第 4 节](https://github.com/hrygo/heluo-forge/issues/260)保持同一版本口径 | 示例在对应已安装的 profile 中能查到预设合成账号。当前用法与目标语法分开标注 |
+| 2．IAM 命令契约 | 修改[插件 CLI](../../packages/forge-core-iam/bin/heluo-forge.mjs)，复用已有会话判定和读存储端口。在[内置凭据插件](../../packages/forge-core-credentials-keychain/src/index.mjs)接入实际绑定的发布与失效。同批更新[工具策略](../../packages/forge-core-policy/src/store-protection.mjs)对原生命令名及新语法的判定，扩充[CLI 回归](../../packages/forge-core-iam/test/cli-reader.test.mjs)、[读取矩阵](../../packages/forge-core-iam/test/read-paths-matrix.test.mjs)和[策略用例](../../packages/forge-core-policy/test/store-protection.test.mjs) | 前置选项及冲突处理确定。Windows 和 POSIX 上，Agent 身份自查放行，Agent 直接取票仍受原有约束。既有业务调用、管理命令、离线读取和桥接通过回归 |
 | 3．启动器与员工包 | 独立工具拟置于 `services/forge-cli-launcher/`。构建端锁定 Go 工具链，产物附目标平台、架构、版本和摘要。接入[员工包构建](../../scripts/build-employee-package.mjs)、[交付脚本](../../scripts/release-delivery.mjs)及[企业插件安装器](../../scripts/init-enterprise-plugin.mjs)，保证安装脚本及辅助文件随包完整 | 从成品员工包离线完成登记。缺文件、错误架构、错版本、同名冲突均有可观察结果。记录各制品实际体积与构建耗时 |
 | 4．桌面和平台交付 | 通过[桌面载荷暂存](../../scripts/stage-desktop-payload.mjs)消费员工包。在[桌面装配](../../services/forge-desktop/src/main.mjs)、[首启流程](../../services/forge-desktop/src/first-run.mjs)和[安装包构建](../../scripts/build-desktop-installer.mjs)接入登记与撤销。把目标架构的启动器列为员工包摘要清单和桌面首启检查的必需项，已有首启标记也须核验 CLI 登记 | 同次构建的员工包与桌面包可追溯。包内缺项、架构错误或已装入口丢失可区分并修复。完成第 7 节相应行，再在[模块验证记录](../design/verification/forge-iam.md)登记平台、版本、证据及余项 |
 

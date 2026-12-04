@@ -15,11 +15,11 @@ async function deniedAll(h) {
 }
 
 test('root runtime lookup admits only the two exact declared isolated exports', async () => {
-  const iam = await loadPublicFactory('@heluo/forge-iam/isolated-testing');
-  const policy = await loadPublicFactory('@heluo/forge-policy/isolated-testing');
+  const iam = await loadPublicFactory('@heluo/forge-core-iam/isolated-testing');
+  const policy = await loadPublicFactory('@heluo/forge-core-policy/isolated-testing');
   assert.deepEqual(Object.keys(iam).sort(), ['createIamService', 'createIamViewConsumer', 'createIamViewObserver']);
   assert.deepEqual(Object.keys(policy), ['createIamConsumer', 'installIamConsumerModel', 'installIamConsumerTools']);
-  for (const specifier of ['@heluo/forge-iam', '@heluo/forge-iam/src/service.mjs', '@heluo/forge-policy/gate', '../../packages/forge-iam/src/service.mjs', '@other/package/isolated-testing']) {
+  for (const specifier of ['@heluo/forge-core-iam', '@heluo/forge-core-iam/src/service.mjs', '@heluo/forge-core-policy/gate', '../../packages/forge-core-iam/src/service.mjs', '@other/package/isolated-testing']) {
     await assert.rejects(loadPublicFactory(specifier), /unsupported isolated test specifier/);
   }
 });

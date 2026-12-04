@@ -159,7 +159,7 @@ function rebuildDraft() {
       { id: 52, name: SITE_RECEIPT, size: 10 },
       { id: 53, name: 'heluo-forge-site-v1.2.4.zip', size: 30 },
       { id: 54, name: `${SITE_ZIP}.bak`, size: 30 },
-      { id: 55, name: 'heluo-forge-engineering-1.2.3.tgz', size: 9 },
+      { id: 55, name: 'heluo-forge-engineering-bundle-1.2.3.tgz', size: 9 },
     ],
   };
 }
@@ -174,7 +174,7 @@ test('employee rebuilds remove only the prior site pair for the same tag after t
   assert.deepEqual(result.assets, [{ name: EMPLOYEE_ZIP, bytes: 20 }]);
   assert.equal(result.employeeAssetId, github.state.releases[0].assets.find(({ name }) => name === EMPLOYEE_ZIP).id);
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name), [
-    'heluo-forge-site-v1.2.4.zip', `${SITE_ZIP}.bak`, 'heluo-forge-engineering-1.2.3.tgz', EMPLOYEE_ZIP,
+    'heluo-forge-site-v1.2.4.zip', `${SITE_ZIP}.bak`, 'heluo-forge-engineering-bundle-1.2.3.tgz', EMPLOYEE_ZIP,
   ]);
   assert.deepEqual(otherTag.assets.map((asset) => asset.id), [80]);
   assert.equal(parseArguments(['--tag', TAG, '--directory', dir, '--prune-site-package']).pruneSitePackage, true);
@@ -348,7 +348,7 @@ test('the standalone plugin job attaches the guide beside the TGZ on the same dr
   const runnerTemp = directory(t, {});
   const uploadDir = join(runnerTemp, 'upload');
   mkdirSync(uploadDir);
-  const tgzName = 'heluo-forge-enterprise-1.2.3-corp.1.tgz';
+  const tgzName = 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
   const guideName = 'heluo-forge-enterprise-plugin-guide.md';
   writeFileSync(join(uploadDir, tgzName), 'existing TGZ bytes');
   const stageResult = spawnSync('bash', ['-e', '-c', stage[1]], {
@@ -432,15 +432,15 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
     draft: true,
     upload_url: uploadUrlOf(7),
     assets: [
-      { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 },
+      { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 },
       { id: 12, name: 'heluo-forge-employee-assets.zip', size: 9 },
       { id: 13, name: 'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg', size: 9 },
       // Someone else's tarball: not named after a package this job installs.
       { id: 15, name: 'release-tools-1.0.0.tgz', size: 9 },
-      { id: 14, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 9 },
+      { id: 14, name: 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz', size: 9 },
     ],
   };
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   const pruned = fakeGitHub({ releases: [structuredClone(draft)] });
   await run(pruned, dir, { pruneTarballs: true });
@@ -453,7 +453,7 @@ test('a stale plugin tarball is pruned after the uploads, and only when asked', 
     'heluo-forge-employee-assets.zip',
     'heluo-forge-enterprise-v1.2.3-mac-arm64.dmg',
     'release-tools-1.0.0.tgz',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
   ]);
 
   // Without the flag nothing is pruned: the default stays non-destructive.
@@ -467,7 +467,7 @@ test('a package swapped while the assets upload is detected and rolled back', as
   const draft = (assets) => ({ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets });
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [draft([employee])] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // The maintainer swaps the employee package right after the upload lands.
   let swapped = false;
@@ -497,7 +497,7 @@ test('a package swapped while the assets upload is detected and rolled back', as
 test('a rollback removes the assets this run created, never a namesake', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   let tampered = false;
   const fetchImpl = async (url, init = {}) => {
@@ -508,7 +508,7 @@ test('a rollback removes the assets this run created, never a namesake', async (
       release.assets = release.assets.filter((asset) => asset.id !== 42);
       release.assets.push({ id: 77, name: employee.name, size: 9 });
       // Someone else's asset happens to carry the name this run uploaded under.
-      release.assets.push({ id: 999, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 9 });
+      release.assets.push({ id: 999, name: 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz', size: 9 });
     }
     return response;
   };
@@ -525,12 +525,12 @@ test('a rollback removes the assets this run created, never a namesake', async (
 
 test('a rollback that cannot remove its assets says so, and the source package is not pruned', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }],
     faults: { delete: 403 },
   });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   let tampered = false;
   const fetchImpl = async (url, init = {}) => {
@@ -560,8 +560,8 @@ test('a failed upload removes the assets already attached by this run', async (t
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }],
   });
   const dir = directory(t, {
-    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+    'heluo-forge-engineering-bundle-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise',
   });
 
   // The first upload lands, the second one fails.
@@ -581,9 +581,9 @@ test('a failed upload removes the assets already attached by this run', async (t
 
 test('a Release published while the assets upload stops the run before any pruning', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   let published = false;
   const fetchImpl = async (url, init = {}) => {
@@ -606,7 +606,7 @@ test('a Release published while the assets upload stops the run before any pruni
 test('a package swapped after the first read-back is caught by the final check', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // The swap lands after the post-upload read-back has already seen a match.
   let readbacks = 0;
@@ -633,11 +633,11 @@ test('a package swapped after the first read-back is caught by the final check',
 
 test('a re-upload replaces the namesake, because GitHub keeps names unique', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const previous = { id: 55, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 10 };
+  const previous = { id: 55, name: 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz', size: 10 };
   const github = fakeGitHub({
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, previous] }],
   });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   await run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42 });
   const names = github.state.releases[0].assets.map((asset) => asset.name).sort();
@@ -647,9 +647,9 @@ test('a re-upload replaces the namesake, because GitHub keeps names unique', asy
 
 test('a failed re-upload leaves the hole it made, and the run says so', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const previous = { id: 55, name: 'heluo-forge-enterprise-1.2.3-corp.1.tgz', size: 10 };
+  const previous = { id: 55, name: 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz', size: 10 };
   const releases = [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, previous] }];
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // The name has to be freed before the upload, so a failed upload cannot keep
   // the old file; the next run is what restores it.
@@ -668,8 +668,8 @@ test('a failure after the Release was published deletes nothing', async (t) => {
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }],
   });
   const dir = directory(t, {
-    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+    'heluo-forge-engineering-bundle-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise',
   });
 
   // The first asset lands; the Release is published while the second upload is
@@ -688,7 +688,7 @@ test('a failure after the Release was published deletes nothing', async (t) => {
 
   await rejects(run(github, dir, { fetchImpl, expectReleaseId: 7, expectSourceAssetId: 42 }), 'ASSET_UPLOAD_FAILED', /still attached/u);
   assert.equal(github.of('DELETE', /\/releases\/assets\/\d+$/u).length, 0, 'a published Release was rolled back');
-  assert.equal(github.state.releases[0].assets.some((asset) => asset.name === 'heluo-forge-engineering-0.1.0.tgz'), true);
+  assert.equal(github.state.releases[0].assets.some((asset) => asset.name === 'heluo-forge-engineering-bundle-0.1.0.tgz'), true);
 
   // Published before the next upload even starts: the run stops without one.
   const early = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
@@ -711,7 +711,7 @@ test('a failure after the Release was published deletes nothing', async (t) => {
 test('a replaced asset of the same name and size fails the final check', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // After the read-back confirms the source, someone swaps the tarball for one
   // of the same name and size but other bytes.
@@ -733,29 +733,29 @@ test('a replaced asset of the same name and size fails the final check', async (
 
 test('the old tarball is pruned only after the new one is verified on the Release', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }],
     // The upload answers 201 but lands short: the new asset does not match.
     faults: { resize: -3 },
   });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   await rejects(run(github, dir, { expectReleaseId: 7, expectSourceAssetId: 42, pruneTarballs: true }), 'ASSET_MISMATCH', /were removed/u);
   assert.equal(github.of('DELETE', /\/releases\/assets\/11$/u).length, 0, 'the old tarball was pruned before the new one was verified');
   // The asset that did not match is not left behind either; the stale one stays,
   // because pruning is what would have removed it and pruning never ran.
   const names = github.state.releases[0].assets.map((asset) => asset.name);
-  assert.equal(names.includes('heluo-forge-enterprise-1.2.3-corp.1.tgz'), false);
-  assert.equal(names.includes('heluo-forge-engineering-0.1.0.tgz'), true);
+  assert.equal(names.includes('heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz'), false);
+  assert.equal(names.includes('heluo-forge-engineering-bundle-0.1.0.tgz'), true);
 });
 
 test('a package swapped between two uploads stops the next one', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
   const dir = directory(t, {
-    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+    'heluo-forge-engineering-bundle-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise',
   });
 
   let uploads = 0;
@@ -783,8 +783,8 @@ test('an unbound upload keeps what it already attached when a later file fails',
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
   const dir = directory(t, {
-    'heluo-forge-engineering-0.1.0.tgz': 'engineering',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise',
+    'heluo-forge-engineering-bundle-0.1.0.tgz': 'engineering',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise',
   });
 
   let uploads = 0;
@@ -805,9 +805,9 @@ test('an unbound upload keeps what it already attached when a later file fails',
 
 test('pruning works from the fresh snapshot when a stale tarball disappears', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const stale = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
+  const stale = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, stale] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // Someone removed the stale tarball while this run was uploading: the id from
   // the pre-upload snapshot is gone, and deleting it again would 404.
@@ -825,18 +825,18 @@ test('pruning works from the fresh snapshot when a stale tarball disappears', as
   assert.equal(receipt.releaseId, 7);
   assert.deepEqual(github.state.releases[0].assets.map((asset) => asset.name).sort(), [
     'heluo-forge-employee-assets.zip',
-    'heluo-forge-enterprise-1.2.3-corp.1.tgz',
+    'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
   ]);
 });
 
 test('a package swapped between two prunings leaves the rest in place', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
-  const staleOne = { id: 11, name: 'heluo-forge-engineering-0.1.0.tgz', size: 9 };
-  const staleTwo = { id: 12, name: 'heluo-forge-engineering-0.0.9.tgz', size: 9 };
+  const staleOne = { id: 11, name: 'heluo-forge-engineering-bundle-0.1.0.tgz', size: 9 };
+  const staleTwo = { id: 12, name: 'heluo-forge-engineering-bundle-0.0.9.tgz', size: 9 };
   const github = fakeGitHub({
     releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee, staleOne, staleTwo] }],
   });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   // The first removal frees the name; then the employee package is replaced.
   let deletes = 0;
@@ -864,7 +864,7 @@ test('a package swapped between two prunings leaves the rest in place', async (t
 test('a Release published before the final check ends the run without a rollback', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   let readbacks = 0;
   const fetchImpl = async (url, init = {}) => {
@@ -883,7 +883,7 @@ test('a Release published before the final check ends the run without a rollback
 test('a rollback survives a transport failure on one of its deletes', async (t) => {
   const employee = { id: 42, name: 'heluo-forge-employee-assets.zip', size: 9 };
   const github = fakeGitHub({ releases: [{ id: 7, tag_name: TAG, draft: true, upload_url: uploadUrlOf(7), assets: [employee] }] });
-  const dir = directory(t, { 'heluo-forge-enterprise-1.2.3-corp.1.tgz': 'enterprise' });
+  const dir = directory(t, { 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz': 'enterprise' });
 
   let readbacks = 0;
   const fetchImpl = async (url, init = {}) => {

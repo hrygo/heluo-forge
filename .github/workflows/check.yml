@@ -209,7 +209,7 @@ jobs:
           rm -rf node_modules/.forge-ci/install
           mkdir -p node_modules/.forge-ci/install
           node --input-type=module -e "import { execNpm } from './scripts/lib/bundle-rules.mjs'; execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', 'node_modules/.forge-ci/install', ...process.argv.slice(1)], { stdio: 'inherit' });" node_modules/.forge-ci/bundle/*.tgz
-          node scripts/probe/installed-credential-smoke.mjs node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-credentials-keychain
+          node scripts/probe/installed-credential-smoke.mjs node_modules/.forge-ci/install/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-credentials-keychain
       - name: Run the locked DSH host probe
         if: needs.changes.result != 'success' || needs.changes.outputs.run_dsh_host_probe != 'false'
         run: |

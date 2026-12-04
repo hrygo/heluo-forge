@@ -111,7 +111,7 @@
 - **启动链路**：窗口与托盘先出现；更新检查随窗口发起、工作台启动前读取结论（命中强制更新不启动工作台；开窗时的答案超过 30 秒即重新请求）；profile 核对与更新检查并行，同一次启动只做一次并保留到工作台门禁；命令行登记与工作台启动并行。每次启动在工作台页面加载或失败后记一行 `startup.timing`（各阶段耗时），安装器的分步耗时写入首启日志。登录 shell 按交互式登录读取（与终端一致），每次尝试至多 5 秒。
 - **原生无边框与托盘行为**：macOS 与 Windows 隐藏系统标题栏且不设壳自绘标题栏，内容视图铺满窗口，原生窗口控制按钮叠在内容上并由壳注入拖拽区与避让样式（macOS 侧栏上内边距 38px，Windows 顶栏按 `env(titlebar-area-x)` 留空且不小于 144px）；Linux 沿用系统框架。关窗仅隐藏窗口，托盘「退出」直接停服务后退出。
 - **载荷 pnpm 与 store 自愈**：包操作统一经载荷 Node 运行载荷 `bin/pnpm.mjs`；壳先核对安装器 `CAPABILITIES`（缺少 `--pnpm-from-host` 或持久归档能力报 `INSTALLER_CAPABILITY_MISSING`），并通过 `--pnpm-store` 预检 + `--reinstall-on-store-mismatch` 授权清空恢复 store 错配。
-- **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
+- **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
 - **内置运行时平台路径**：Windows 原地使用载荷不复制，macOS/Linux 首次调用复制到 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`；载荷缺失或非本机构建报 `EMBEDDED_RUNTIME_MISSING`。
 - **事件与首启日志**：事件日志写应用数据目录 `logs/shell-YYYY-MM-DD.log`（0600、保留 7 天，受 `HELUO_DESKTOP_LOG_LEVEL` 控制：`debug`/`info`/`warn`/`error`），首启与服务退出失败明细写 `logs/first-run.log`（两路输出各截尾至多 60 行 / 8 KiB）；全部日志抹除 URL 查询串/片段、`token=` 值与敏感键实值。
 

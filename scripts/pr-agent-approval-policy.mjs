@@ -11,9 +11,9 @@ const sensitivePaths = [
   ['sensitive_scan', /^scripts\/sensitive-scan\//u],
   ['lockfile', /^pnpm-lock\.yaml$/u],
   ['git_attributes', /(?:^|\/)\.gitattributes$/u],
-  ['iam', /^packages\/forge-iam\//u],
-  ['policy', /^packages\/forge-policy\//u],
-  ['credential_keychain', /^packages\/forge-credentials-keychain\//u],
+  ['iam', /^packages\/forge-core-iam\//u],
+  ['policy', /^packages\/forge-core-policy\//u],
+  ['credential_keychain', /^packages\/forge-core-credentials-keychain\//u],
 ];
 const clearSecurityConclusions = new Set([
   'no', 'none', '无', '没有', '无安全问题', '未发现安全问题', '未发现安全隐患', '未发现安全风险',

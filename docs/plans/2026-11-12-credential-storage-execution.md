@@ -19,7 +19,7 @@
 
 > 编制依据：[凭据存储整洁架构实施方案](<2026-11-12-credential-storage-clean-arch.md>)（`CORP-DSH-PLAN-017`）、PR #237 固定提交 `48136a7`、IAM 存储实现及其离线测试。本文是具体执行记录；与现行设计、契约冲突时，先同步设计与契约。旧 JSON/key 格式保留但不读取、删除或覆盖。
 >
-> 关联文档：[IAM 接入详细设计](../design/plugins/forge-iam.md)、[凭据包说明](../../packages/forge-credentials-keychain/README.md)、[总体架构](../architecture/platform-architecture.md)。
+> 关联文档：[IAM 接入详细设计](../design/plugins/forge-iam.md)、[凭据包说明](../../packages/forge-core-credentials-keychain/README.md)、[总体架构](../architecture/platform-architecture.md)。
 
 ## 实施边界与决策
 
@@ -62,12 +62,12 @@
 
 | 完成标准 | 验证入口与边界 |
 |---|---|
-| 共同会话判定与依赖方向 | Host 与 CLI 复用 `session-read.mjs`；[provider 隔离测试](../../packages/forge-credentials-keychain/test/provider-independence.test.mjs)验证不依赖具体测试后端。[密钥来源测试](../../packages/forge-credentials-keychain/test/sqlite-key-provider.test.mjs)以进程内替身验证 SQLite 读写、轮换及失败关闭；替身不证明其他来源的持久化或跨进程能力 |
-| 值往返、AAD 错位、篡改、截断、未知 `kid`、密钥权限拒绝 | [信封测试](../../packages/forge-credentials-keychain/test/cipher.test.mjs)、[密钥测试](../../packages/forge-credentials-keychain/test/keyring.test.mjs)；POSIX 权限判据不代替 Windows ACL 取证 |
-| 库、WAL、SHM 不含秘密明文 | [WAL 扫描](../../packages/forge-credentials-keychain/test/sqlite-wal-scan.test.mjs)实际启用 WAL，断言三个文件存在并扫描两种 32 字节合成秘密；属主等元数据按存储边界保留明文 |
-| 新后端通过登记接入 | [登记测试](../../packages/forge-credentials-keychain/test/backend-registry.test.mjs)验证 Host 和 reader 选择同一登记项、既有信封格式及信任拒绝；测试替身不证明新后端的跨进程能力 |
-| 四入口统一 | [四入口矩阵](../../packages/forge-iam/test/read-paths-matrix.test.mjs)对照共同会话、令牌与错误；保留输出封装、鉴权、时效和 Host 配置上下文的差异 |
-| 密钥轮换 | [SQLite 存储测试](../../packages/forge-credentials-keychain/test/sqlite-store.test.mjs)验证旧密钥可读、缺失时报 `CRED_KEY_UNAVAILABLE`；[密钥绑定测试](../../packages/forge-credentials-keychain/test/key-auth-lifecycle.test.mjs)验证历史密钥缺失或错配时写入拒绝 |
+| 共同会话判定与依赖方向 | Host 与 CLI 复用 `session-read.mjs`；[provider 隔离测试](../../packages/forge-core-credentials-keychain/test/provider-independence.test.mjs)验证不依赖具体测试后端。[密钥来源测试](../../packages/forge-core-credentials-keychain/test/sqlite-key-provider.test.mjs)以进程内替身验证 SQLite 读写、轮换及失败关闭；替身不证明其他来源的持久化或跨进程能力 |
+| 值往返、AAD 错位、篡改、截断、未知 `kid`、密钥权限拒绝 | [信封测试](../../packages/forge-core-credentials-keychain/test/cipher.test.mjs)、[密钥测试](../../packages/forge-core-credentials-keychain/test/keyring.test.mjs)；POSIX 权限判据不代替 Windows ACL 取证 |
+| 库、WAL、SHM 不含秘密明文 | [WAL 扫描](../../packages/forge-core-credentials-keychain/test/sqlite-wal-scan.test.mjs)实际启用 WAL，断言三个文件存在并扫描两种 32 字节合成秘密；属主等元数据按存储边界保留明文 |
+| 新后端通过登记接入 | [登记测试](../../packages/forge-core-credentials-keychain/test/backend-registry.test.mjs)验证 Host 和 reader 选择同一登记项、既有信封格式及信任拒绝；测试替身不证明新后端的跨进程能力 |
+| 四入口统一 | [四入口矩阵](../../packages/forge-core-iam/test/read-paths-matrix.test.mjs)对照共同会话、令牌与错误；保留输出封装、鉴权、时效和 Host 配置上下文的差异 |
+| 密钥轮换 | [SQLite 存储测试](../../packages/forge-core-credentials-keychain/test/sqlite-store.test.mjs)验证旧密钥可读、缺失时报 `CRED_KEY_UNAVAILABLE`；[密钥绑定测试](../../packages/forge-core-credentials-keychain/test/key-auth-lifecycle.test.mjs)验证历史密钥缺失或错配时写入拒绝 |
 | 三平台与 Electron 宿主 | 以下表记录已完成和仍缺失的证据；目标机与完整桌面宿主未完成前保持跟踪 |
 
 写事务不跨 `await`。以下历史测量使用旧版首次绑定实现；现行方案拒绝缺少密钥绑定的旧库，不再执行首次绑定。使用短合成凭据、无竞争并重复 8 次的本机测量中，已绑定库写入的提交调用中位数约 1 ms；模拟旧库未绑定状态时，10、100、1000 条记录的首次绑定提交调用分别约为 3、21、175 ms。首次绑定须认证全部既有密文，耗时随记录数增长；测量不构成大库或争用场景的延迟保证。

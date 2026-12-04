@@ -403,7 +403,7 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 ## 安装后
 
 1. 在终端运行 dsh web，打开它打印的本机地址（默认安装写入的是 web profile）。
-2. 在「设置 → 插件」确认 @heluo/forge-enterprise 已加载。对受管组合，还应确认底座与官方关闭项不能经面板切换；如果未受保护，联系管理员核对 DSH 与 pnpm，不将安装回执当作保护已生效。
+2. 在「设置 → 插件」确认 @heluo/forge-enterprise-bundle 已加载。对受管组合，还应确认底座与官方关闭项不能经面板切换；如果未受保护，联系管理员核对 DSH 与 pnpm，不将安装回执当作保护已生效。
 3. 本包内嵌了企业 IAM 客户端密钥，安装脚本会把它写入本机凭据库并删除包内副本；
    若安装时访问不到企业 IAM，脚本会报 IAM_DISCOVERY_FAILED 并**保留**该文件，
    按安装器提示恢复网络。若凭据结果未确认且保留维护锁，先联系管理员核验，不自行移除锁。按企业身份登录后录入**你个人**的网关 Key。
@@ -502,7 +502,7 @@ issuer），安装脚本会自动逐个尝试 client-secret replace 把绑定更
 失败时按提示在失败的那台机器上重跑启动器即可（文件仍在，会重新预置）；也可以手工执行：
 
 \`\`\`sh
-node "$DSH_HOME/profiles/web/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs" \
+node "$DSH_HOME/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs" \
   client-secret set --issuer <Discovery 文档里的 issuer> --client-id <本包 clientId> \
   --method client_secret_post --ref <本包 clientSecretRef> < enterprise-plugin/iam-client-secret.txt
 \`\`\`

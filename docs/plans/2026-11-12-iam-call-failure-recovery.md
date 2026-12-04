@@ -143,7 +143,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P0-1 会话预检返回有效 AT
 
-文件：`packages/forge-iam/src/service-token.mjs`。
+文件：`packages/forge-core-iam/src/service-token.mjs`。
 
 在 `retryablePreflight` 分支中，`ctx.state === 'ready'` 且 `isAccessExpired(ctx.lastGrant, now()) === false` 时，先 `scheduleRenewal({ retry: true })`，再 `return ctx.lastGrant.accessToken`，不抛错。AT 已过期或状态为 `expired` 时保留现有 `throw cause`。
 
@@ -151,7 +151,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P0-2 绑定比较与同地址换 Key
 
-文件：`packages/forge-iam/src/service-gateway.mjs`、`packages/forge-iam/src/managed-models.mjs`。
+文件：`packages/forge-core-iam/src/service-gateway.mjs`、`packages/forge-core-iam/src/managed-models.mjs`。
 
 - `resolveConnection()` 返回值增加 `subject`。
 - 新增 `sameBinding(a, b)`，比较规范化后的 `baseURL` 与 `subject`。
@@ -162,7 +162,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P0-3 派发前重建与一次重试
 
-文件：`packages/forge-iam/src/managed-models.mjs`。
+文件：`packages/forge-core-iam/src/managed-models.mjs`。
 
 - `protect(request, dispatch, captured, redispatch)` 增加 `emitted` 标志与一次重试。
 - catch 中仅当 `!emitted`、错误码为 `IAM_GATEWAY_BINDING_CHANGED`、尝试次数为 0 时，`await refresh()` 并调用 `redispatch?.()`，然后重新进入循环。
@@ -174,7 +174,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P0-4 流中只查授权
 
-文件：`packages/forge-iam/src/managed-models.mjs`。
+文件：`packages/forge-core-iam/src/managed-models.mjs`。
 
 新增 `authorizationRefusal(request)`，流中与流结束后的检查改用它。保留 `disposed`、`permit()`、`revokedCredential`、主体检查；移除 `captured !== version`、`backend` 与 `allowed`。
 
@@ -182,7 +182,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P0-5 错误码映射
 
-文件：`packages/forge-iam/src/gateway-failure.mjs`、`packages/forge-iam/src/managed-models.mjs`、`packages/forge-iam/src/error-contract.mjs`。
+文件：`packages/forge-core-iam/src/gateway-failure.mjs`、`packages/forge-core-iam/src/managed-models.mjs`、`packages/forge-core-iam/src/error-contract.mjs`。
 
 - 新增 `failureCode(cause)`，先看 `refusal()`，再查 IAM 映射，最后 `classifyFailure()`。
 - 映射至少覆盖：`IAM_MODEL_CONTEXT_CHANGED` → 自身；`IAM_GATEWAY_CREDENTIAL_REQUIRED` → 自身；`IAM_LOGIN_REQUIRED` / `IAM_NOT_SIGNED_IN` / `IAM_REAUTH_REQUIRED` → `IAM_LOGIN_REQUIRED`；`IAM_UNREACHABLE` / `IAM_HTTP_ERROR` → `ENTERPRISE_IAM_UNAVAILABLE`；`CRED_KEY_UNAVAILABLE` / `CRED_DECRYPT_FAILED` / `IAM_CREDENTIALS_UNAVAILABLE` → `ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE`；`IAM_DISPOSED` / `IAM_EXCLUSIVE_CONFLICT` → `ENTERPRISE_MODELS_UNAVAILABLE`；`IAM_GATEWAY_URL_INVALID` → 自身。
@@ -193,7 +193,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P1-1 解耦 Key 解析与令牌刷新
 
-文件：`packages/forge-iam/src/service-gateway.mjs`。
+文件：`packages/forge-core-iam/src/service-gateway.mjs`。
 
 `resolveConnection()` 不再以 `await resolveToken()` 作为前置。改为检查当前会话是否可继续（`lastGrant` 存在、主体一致、刷新令牌可用），把刷新交给随后的 `resolveIamToken()`。AT 过期但可刷新时，Key 仍可解析；刷新失败时由 `resolveIamToken()` 返回具体码。
 
@@ -201,7 +201,7 @@ resolveKey / resolveIamToken 抛出 IamError
 
 ### P1-2 重建中止补偿
 
-文件：`packages/forge-iam/src/managed-models.mjs`。
+文件：`packages/forge-core-iam/src/managed-models.mjs`。
 
 `refresh()` 的 catch 在 `mine !== version` 且未销毁时，为当前版本安排一次重建；用 `refreshRequestedVersion` 去重，避免循环。达到上限后停止并记录调试日志。
 
@@ -261,7 +261,7 @@ Windows 实机未取证前，上述结论标记为未验证。
 ### 7.4 命令
 
 ```sh
-node --test packages/forge-iam/test
+node --test packages/forge-core-iam/test
 pnpm check:repo
 git diff --check
 ```
@@ -305,20 +305,20 @@ P0-1～P0-5、P1-1、P1-2 已落地；P1-3 采用“failure 形状不变、内�
 
 | 项 | 文件 | 落地内容 |
 |---|---|---|
-| P0-1 | `packages/forge-iam/src/service-token.mjs` | `retryablePreflight` 分支在 AT 未过期时先按退避安排续期再返回当前 AT；AT 过期或状态非 ready 时保留原错误 |
-| P0-2 | `packages/forge-iam/src/service-gateway.mjs`、`src/managed-models.mjs` | `resolveConnection()` 返回 `subject`；新增 `sameBinding()` 只比较规范化地址与主体；同地址换 Key 直接采用新 Key，地址变化抛内部码 `IAM_GATEWAY_BINDING_CHANGED`（`ERROR_STATUS` 409），主体变化按登录失效处理 |
-| P0-3 | `packages/forge-iam/src/managed-models.mjs` | `protect()` 增加 `emitted` 守卫、一次重试预算与 `redispatch`；未产出分片、捕获码为 `IAM_GATEWAY_BINDING_CHANGED`、捕获时请求未取消且授权未拒绝时重建并重试；重建等待上限 5 秒。等待期间取消的复查及真实派发时序待验证 |
-| P0-4 | `packages/forge-iam/src/managed-models.mjs` | 新增 `authorizationRefusal()` 供流中使用，只查销毁、账号与凭据、吊销与主体；`prepareCall` 与 `stream` 间的代际变化改为重新准备一次 |
+| P0-1 | `packages/forge-core-iam/src/service-token.mjs` | `retryablePreflight` 分支在 AT 未过期时先按退避安排续期再返回当前 AT；AT 过期或状态非 ready 时保留原错误 |
+| P0-2 | `packages/forge-core-iam/src/service-gateway.mjs`、`src/managed-models.mjs` | `resolveConnection()` 返回 `subject`；新增 `sameBinding()` 只比较规范化地址与主体；同地址换 Key 直接采用新 Key，地址变化抛内部码 `IAM_GATEWAY_BINDING_CHANGED`（`ERROR_STATUS` 409），主体变化按登录失效处理 |
+| P0-3 | `packages/forge-core-iam/src/managed-models.mjs` | `protect()` 增加 `emitted` 守卫、一次重试预算与 `redispatch`；未产出分片、捕获码为 `IAM_GATEWAY_BINDING_CHANGED`、捕获时请求未取消且授权未拒绝时重建并重试；重建等待上限 5 秒。等待期间取消的复查及真实派发时序待验证 |
+| P0-4 | `packages/forge-core-iam/src/managed-models.mjs` | 新增 `authorizationRefusal()` 供流中使用，只查销毁、账号与凭据、吊销与主体；`prepareCall` 与 `stream` 间的代际变化改为重新准备一次 |
 | P0-5 | `src/gateway-failure.mjs`、`src/managed-models.mjs`、`src/error-contract.mjs`、`client.js` | 新增 `failureCode()` 与 `USER_CODE_BY_INTERNAL`（覆盖 `ERROR_STATUS` 全部 `IAM_*`／`CRED_*` 码）；登记 `ENTERPRISE_IAM_UNAVAILABLE`、`ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE`、`IAM_GATEWAY_BINDING_CHANGED`；客户端文案与宿主同步 |
-| P1-1 | `packages/forge-iam/src/service-gateway.mjs` | `resolveConnection()` 只在冷启动（内存无 grant）时读取会话，不再以 `resolveToken()` 为前置；续期可用即视为会话可继续 |
-| P1-2 | `packages/forge-iam/src/managed-models.mjs` | `refresh()` 因上下文变化作废时，为当前版本补一次重建；按版本去重，连续最多 3 次 |
-| P1-3 | `packages/forge-iam/src/managed-models.mjs`、`src/index.mjs` | failure 形状保持 `{ code, message }`；被映射的内部码经 `logFailure` 写入宿主调试日志 |
+| P1-1 | `packages/forge-core-iam/src/service-gateway.mjs` | `resolveConnection()` 只在冷启动（内存无 grant）时读取会话，不再以 `resolveToken()` 为前置；续期可用即视为会话可继续 |
+| P1-2 | `packages/forge-core-iam/src/managed-models.mjs` | `refresh()` 因上下文变化作废时，为当前版本补一次重建；按版本去重，连续最多 3 次 |
+| P1-3 | `packages/forge-core-iam/src/managed-models.mjs`、`src/index.mjs` | failure 形状保持 `{ code, message }`；被映射的内部码经 `logFailure` 写入宿主调试日志 |
 
 ### 12.2 自动化验证
 
 | 命令 | 结果 |
 |---|---|
-| `node --test`（`packages/forge-iam`） | 1569 通过、0 失败（新增 22 项：`iam-call-recovery` 19 项、`gateway-failure` 3 项） |
+| `node --test`（`packages/forge-core-iam`） | 1569 通过、0 失败（新增 22 项：`iam-call-recovery` 19 项、`gateway-failure` 3 项） |
 | `node scripts/check-docs.mjs` | `docs: ok`（157 文件、1048 表格、1226 本地链接、165 片段、46 受控文档） |
 | `node scripts/check-repo.mjs` | 通过 |
 | `node scripts/dsh-version.mjs check` | 通过 |
@@ -363,9 +363,9 @@ P0-1～P0-5、P1-1、P1-2 已落地；P1-3 采用“failure 形状不变、内�
 
 ### 12.6 虚拟机验证记录
 
-两台目标机从 `codex/issue-259-iam-recovery` 分支安装 `.node-version` 指定的 Node 24.21.0，运行 `packages/forge-iam` 测试套件：
+两台目标机从 `codex/issue-259-iam-recovery` 分支安装 `.node-version` 指定的 Node 24.21.0，运行 `packages/forge-core-iam` 测试套件：
 
-| 目标机 | 包级套件（`packages/forge-iam`） | 仓库级检查 |
+| 目标机 | 包级套件（`packages/forge-core-iam`） | 仓库级检查 |
 |---|---|---|
 | 麒麟 V10 SP1 ARM64 | 1569 用例全部通过 | `check:docs`／`check:repo`／`check:skills`／`check:bundle-tarballs`／`dsh-version check` 通过；`node --test` 3710 用例、3704 通过、0 失败、6 跳过 |
 | Windows 11 ARM64 | 1569 用例全部通过 | 未执行（该机只安装 Node，未安装 git） |

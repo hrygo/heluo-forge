@@ -28,11 +28,11 @@
 
 ## 2. 已核对的工程事实
 
-- 当前 worktree 就是项目根，不建 `products/<product>/` 镜像；遵循[团队约定](<../../../AGENTS.md>)。[企业组合清单](<../../../packages/forge-enterprise/package.json>)只依赖凭据、策略、IAM 三包，[组合补丁](<../../../packages/forge-enterprise/cordis.patch.yml>)未挂研发 Skill、DevOps 或 Gitee。
-- [Skill 装配](<../../../packages/forge-engineering/src/skills.mjs>)已有加载、选择、预算、注册和 dispose；[组合入口](<../../../packages/forge-enterprise/src/index.mjs>)是库导出，不是业务 Skill 自动注册 `apply`。现有 provider 的 `get(name)` 是历史形状，不能拿旧夹具证明目标宿主参数兼容。
+- 当前 worktree 就是项目根，不建 `products/<product>/` 镜像；遵循[团队约定](<../../../AGENTS.md>)。[企业组合清单](<../../../packages/forge-enterprise-bundle/package.json>)只依赖凭据、策略、IAM 三包，[组合补丁](<../../../packages/forge-enterprise-bundle/cordis.patch.yml>)未挂研发 Skill、DevOps 或 Gitee。
+- [Skill 装配](<../../../packages/forge-engineering-bundle/src/skills.mjs>)已有加载、选择、预算、注册和 dispose；[组合入口](<../../../packages/forge-enterprise-bundle/src/index.mjs>)是库导出，不是业务 Skill 自动注册 `apply`。现有 provider 的 `get(name)` 是历史形状，不能拿旧夹具证明目标宿主参数兼容。
 - [构建器](<../../../scripts/build-enterprise-bundle.mjs>)已经递归闭合 workspace 依赖、实体资源与 bundled dependencies，禁止未闭合依赖、软链和安装钩子；保留 `buildBundle({root,entry,destination,version})`／`buildEnterpriseBundle(options)`，不重写打包器。
-- [Gitee 入口](<../../../packages/forge-gitee/src/index.mjs>)已有服务与 10 工具；[Git 适配器](<../../../packages/forge-gitee/src/gitee-git.mjs>)提供 `head(into)`、`branch(into)`、`commit({changeId,message,cwd})`、`push({remote,branch,cwd})`。只有 HEAD／branch 无法描述脏代码，关闭四项判定也不是候选资格证明。
-- [Gitee 适配器](<../../../packages/forge-gitee/src/gitee-adapter.mjs>)及 [CLI 规格](<../../contracts/gh-cli-spec.md>)的 Issue 详情投影有 8 字段、无 `updated_at`；不能把 `created_at` 冒作要求最新版本。[DevOps 归一](<../../../packages/forge-devops/src/change-context.mjs>)不判仓库归属，业务字段继续单源映射。
+- [Gitee 入口](<../../../packages/forge-plugin-gitee/src/index.mjs>)已有服务与 10 工具；[Git 适配器](<../../../packages/forge-plugin-gitee/src/gitee-git.mjs>)提供 `head(into)`、`branch(into)`、`commit({changeId,message,cwd})`、`push({remote,branch,cwd})`。只有 HEAD／branch 无法描述脏代码，关闭四项判定也不是候选资格证明。
+- [Gitee 适配器](<../../../packages/forge-plugin-gitee/src/gitee-adapter.mjs>)及 [CLI 规格](<../../contracts/gh-cli-spec.md>)的 Issue 详情投影有 8 字段、无 `updated_at`；不能把 `created_at` 冒作要求最新版本。[DevOps 归一](<../../../packages/forge-plugin-devops/src/change-context.mjs>)不判仓库归属，业务字段继续单源映射。
 - 三层策略目前为 **6 条只读并集、0 条 write**，不是旧摘要中的 5 条。保持共享 `heluo-policy` 的完整 config 逐字一致、无 isolate，不新增默认审批或远端写。
 - [Node 声明](<../../../.node-version>)为 24.21.0，[根清单](<../../../package.json>)固定 pnpm 11.28.5；本阶段实跑 Node 24.13.0、pnpm 11.28.5。报告差异、不升级环境，不把声明当本轮运行版本。
 
@@ -62,20 +62,20 @@
 
 | 路径 | 职责／公开签名 | 依赖与装配次序 |
 |---|---|---|
-| `packages/forge-enterprise/src/issue-delivery-skill.mjs`（新） | Host 插件导出 name、`inject=['skills']`、`apply(ctx) -> void`；注册 enterprise-issue-delivery，dispose 撤注册，不注册业务工具／启动 run | 既有 assembleEnterpriseSkills，次序 2 |
-| [skills.mjs](<../../../packages/forge-engineering/src/skills.mjs>)（改） | 保留 `assembleEnterpriseSkills(ctx,input)`、`registerEnterpriseSkillsViaProvider(ctx,input)`、`registerEnterpriseSkills(ctx,input)`；input 增加可选 resourceBase，贯穿摘要／正文，并按实际核验契约兼容 lookup | 宿主 skills，次序 1；不复制加载器 |
-| `packages/forge-enterprise/skills/clauses.json`（新） | 单项 id=issue-delivery、level=hard、body=issue-delivery/SKILL.md，使用现有索引字段形状 | load/select，次序 1；不是第二业务要求 |
-| `packages/forge-enterprise/skills/issue-delivery/SKILL.md`（新） | 目的、显式触发、缺依赖短路、只读关联、原生交接、证据边界；references/handoff.md 与 references/evidence.md 按需加载 | 包内实体资源，次序 1 |
-| `packages/forge-gitee/src/gitee-snapshot.mjs`（新） | `createGiteeSnapshotReader({runner,now?}) -> {read(cwd): Promise<SnapshotResult>}`；`snapshotToolDefinitions(service,resolveCwd) -> ToolDefinition[]` | 同包 runner、Node fs/path/crypto、既有脱敏约定，次序 1 |
-| [Gitee 入口](<../../../packages/forge-gitee/src/index.mjs>)（改） | 服务追加 `snapshot(cwd) -> Promise<SnapshotResult>`，仅装配 reader；原有 read/write/git 契约不变 | 与既有 runner 共用执行体，次序 2 |
-| [Gitee 工具表](<../../../packages/forge-gitee/src/gitee-tools.mjs>)（改） | 保留 `buildGiteeTools(service,options={})`；新增 `GITEE_SNAPSHOT_TOOLS=['forge_gitee_delivery_snapshot']` 单源枚举，总工具升 11 | snapshot definitions，次序 3；计数、装配与文档同步 |
-| [企业清单](<../../../packages/forge-enterprise/package.json>)／[补丁](<../../../packages/forge-enterprise/cordis.patch.yml>)（改） | 增 DevOps/Gitee workspace 与 bundledDependencies，导出 ./issue-delivery-skill，包含 skills／locale／icon，插入同 id 研发能力及 Skill 行 | 现有 buildBundle，次序 3，不另建构建器 |
+| `packages/forge-enterprise-bundle/src/issue-delivery-skill.mjs`（新） | Host 插件导出 name、`inject=['skills']`、`apply(ctx) -> void`；注册 enterprise-issue-delivery，dispose 撤注册，不注册业务工具／启动 run | 既有 assembleEnterpriseSkills，次序 2 |
+| [skills.mjs](<../../../packages/forge-engineering-bundle/src/skills.mjs>)（改） | 保留 `assembleEnterpriseSkills(ctx,input)`、`registerEnterpriseSkillsViaProvider(ctx,input)`、`registerEnterpriseSkills(ctx,input)`；input 增加可选 resourceBase，贯穿摘要／正文，并按实际核验契约兼容 lookup | 宿主 skills，次序 1；不复制加载器 |
+| `packages/forge-enterprise-bundle/skills/clauses.json`（新） | 单项 id=issue-delivery、level=hard、body=issue-delivery/SKILL.md，使用现有索引字段形状 | load/select，次序 1；不是第二业务要求 |
+| `packages/forge-enterprise-bundle/skills/issue-delivery/SKILL.md`（新） | 目的、显式触发、缺依赖短路、只读关联、原生交接、证据边界；references/handoff.md 与 references/evidence.md 按需加载 | 包内实体资源，次序 1 |
+| `packages/forge-plugin-gitee/src/gitee-snapshot.mjs`（新） | `createGiteeSnapshotReader({runner,now?}) -> {read(cwd): Promise<SnapshotResult>}`；`snapshotToolDefinitions(service,resolveCwd) -> ToolDefinition[]` | 同包 runner、Node fs/path/crypto、既有脱敏约定，次序 1 |
+| [Gitee 入口](<../../../packages/forge-plugin-gitee/src/index.mjs>)（改） | 服务追加 `snapshot(cwd) -> Promise<SnapshotResult>`，仅装配 reader；原有 read/write/git 契约不变 | 与既有 runner 共用执行体，次序 2 |
+| [Gitee 工具表](<../../../packages/forge-plugin-gitee/src/gitee-tools.mjs>)（改） | 保留 `buildGiteeTools(service,options={})`；新增 `GITEE_SNAPSHOT_TOOLS=['forge_gitee_delivery_snapshot']` 单源枚举，总工具升 11 | snapshot definitions，次序 3；计数、装配与文档同步 |
+| [企业清单](<../../../packages/forge-enterprise-bundle/package.json>)／[补丁](<../../../packages/forge-enterprise-bundle/cordis.patch.yml>)（改） | 增 DevOps/Gitee workspace 与 bundledDependencies，导出 ./issue-delivery-skill，包含 skills／locale／icon，插入同 id 研发能力及 Skill 行 | 现有 buildBundle，次序 3，不另建构建器 |
 
 独立快照模块用于解决既有 HEAD／branch 不足，也避免继续膨胀 commit/push 模块。DevOps 只负责业务事实，Gitee 只负责仓库／Issue／PR／Git；不提取跨平台万能适配器，不在 Skill 重映射原生字段。
 
 ### 4.2 包体、发现与停用
 
-1. Skill 插件行固定 id=heluo-issue-delivery-skill、name=@heluo/forge-enterprise/issue-delivery-skill；DevOps 沿用 forge-devops，Gitee 沿用 heluo-gitee，策略沿用 heluo-policy。同 id 折叠，不靠 YAML 行序保证异步依赖。
+1. Skill 插件行固定 id=heluo-issue-delivery-skill、name=@heluo/forge-enterprise-bundle/issue-delivery-skill；DevOps 沿用 forge-devops，Gitee 沿用 heluo-gitee，策略沿用 heluo-policy。同 id 折叠，不靠 YAML 行序保证异步依赖。
 2. 企业组合从 3 扩为 5 个企业依赖包，加上组合自身。skills／tools／Teamflow／只读审查能力为宿主前置，不分发 DSH 本体，不在安装脚本补依赖；Teamflow 不符合现有仅企业 workspace 依赖的闭包规则，不偷偷加入 runtime dependency。
 3. Skill 摘要展示名称、用途、显式触发和权限；`modelInvocable:false/userInvocable:true`，沿用宿主真实用户入口。正式资源不读取、复制或删除个人试点 Skill，隔离用户目录也应可发现。
 4. resourceBase 指向包内 Skill 实体目录，正文的两个 references 全部进 files；路径逃逸、缺资源或越界软链拒绝注册。provider lookup 按已取证形状实现，不吞错后假成功。
@@ -110,7 +110,7 @@ requirementsRevision 优先平台真实版本。平台确无修订字段时，�
 
 - workspaceId 是规范化真实 worktree 身份摘要，不作授权；同仓库主目录与 linked worktree 也必须区分。commit/tree 使用实际完整对象 ID，不沿用短 SHA／固定 40 位假设误截断。
 - contentId 对规范排序的 HEAD、索引项、模式、工作树内容摘要及未跟踪集合计算 SHA-256。包含 staged／unstaged、删除、重命名、未跟踪代码；ignored 文件不进默认源码集合，若必需源码被忽略则缺完整覆盖，不能称完整版本。
-- 全部子进程仅走 [现有 runner](<../../../packages/forge-gitee/src/gitee-cli.mjs>) 的 `runGit({args,purpose,cwd})`。固定读取命令：rev-parse --show-toplevel、rev-parse HEAD、rev-parse HEAD^{tree}、branch --show-current、status --porcelain=v1 -z --untracked-files=all、ls-files --stage -z、ls-files --others --exclude-standard -z、show -s --format=%H%x00%B HEAD。不新增 shell、通用 argv、外部 diff/textconv、write-tree 或写命令。
+- 全部子进程仅走 [现有 runner](<../../../packages/forge-plugin-gitee/src/gitee-cli.mjs>) 的 `runGit({args,purpose,cwd})`。固定读取命令：rev-parse --show-toplevel、rev-parse HEAD、rev-parse HEAD^{tree}、branch --show-current、status --porcelain=v1 -z --untracked-files=all、ls-files --stage -z、ls-files --others --exclude-standard -z、show -s --format=%H%x00%B HEAD。不新增 shell、通用 argv、外部 diff/textconv、write-tree 或写命令。
 - NUL 分隔解析路径；拒绝逃逸、未知模式、未支持 gitlink、越界软链或不可读项。内容只在内存散列，不发给模型／日志。沿用 runner 超时和 1 MiB 输出上限；截断、超时或前后 Git 状态变化返回 unknown，不截掉余项后给有效版本。
 - 前后采样，收口时无运行中的写入者。两次一致不是 OS 原子快照保证；发现并发或不能证明稳定则暂停，不自建锁服务。
 - 新工具是本地只读，无企业远端动作，不新增策略 write，也不绕过宿主文件／工具权限。工具层及服务均保留工作区守卫，不能以模型传入根路径获得授权。
@@ -176,9 +176,9 @@ requirementsRevision 优先平台真实版本。平台确无修订字段时，�
 开发阶段可复跑入口，**不是本技术阶段已运行结果**：
 
 ```sh
-node --test packages/forge-enterprise/test/skills.test.mjs packages/forge-enterprise/test/issue-delivery-skill.test.mjs packages/forge-enterprise/test/issue-delivery-contract.test.mjs
-node --test packages/forge-gitee/test/snapshot.test.mjs
-node --test packages/forge-gitee/test/
+node --test packages/forge-enterprise-bundle/test/skills.test.mjs packages/forge-enterprise-bundle/test/issue-delivery-skill.test.mjs packages/forge-enterprise-bundle/test/issue-delivery-contract.test.mjs
+node --test packages/forge-plugin-gitee/test/snapshot.test.mjs
+node --test packages/forge-plugin-gitee/test/
 node --test tests/bundle-build.test.mjs tests/bundle-closure.test.mjs tests/bundle-install-rehearsal.test.mjs tests/plugin-patch-layers.test.mjs
 node scripts/probe/run-issue-delivery-probe.mjs
 pnpm check
@@ -206,7 +206,7 @@ git diff --check
 
 ### T2：只读代码版本快照
 
-- 新增：`packages/forge-gitee/src/gitee-snapshot.mjs`、`packages/forge-gitee/test/snapshot.test.mjs`；修改 Gitee src/index.mjs、src/gitee-tools.mjs 及同包所有受工具数量影响的既有测试。
+- 新增：`packages/forge-plugin-gitee/src/gitee-snapshot.mjs`、`packages/forge-plugin-gitee/test/snapshot.test.mjs`；修改 Gitee src/index.mjs、src/gitee-tools.mjs 及同包所有受工具数量影响的既有测试。
 - 只读：runner、Git 适配器、runtime-config、工具 schema 模式与 T0 授权契约。
 - 严格实现第 6.1 节签名；先临时真 Git 测脏代码／未跟踪／版本变化再接 runner；新模块不导入 child_process，不改变 commit/push。
 - 验收：11 工具单源枚举，cwd 无模型透传，全范围版本与 unknown 可复现，失败不泄漏路径／秘密，未支持形态不产有效快照。

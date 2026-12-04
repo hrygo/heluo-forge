@@ -1,7 +1,7 @@
 # QA 报告 · r8 Windows 入口路径校验放开（能保存 ≠ 能跑起来）
 
 - 需求：`docs/teamflow/20261030-r8-win-cli-path-validation/PRD.md`（AC-1…AC-12）；架构：同夹 `TECHNICAL.md`
-- 被测交付：`feat/devops-change-flow` 工作区未提交改动（16 个改动文件 + 2 个新增文件），产品线 `packages/forge-devops`
+- 被测交付：`feat/devops-change-flow` 工作区未提交改动（16 个改动文件 + 2 个新增文件），产品线 `packages/forge-plugin-devops`
 - 结论：**可验收**（未发现 P0/P1/P2 缺陷；4 条 P3 观察项见缺陷表，均不阻断）
 
 ## 1. 范围与环境
@@ -9,7 +9,7 @@
 | 项 | 值 |
 |---|---|
 | 被测范围 | 保存期校验（`src/cli-config.mjs`）、自动发现（`src/cli-discovery.mjs`）、入口形态单点（`src/entry-form.mjs`，新增）、运行期未启动归因（`src/dop-adapter.mjs` / `src/gh-adapter.mjs`）、配置页（`client.js`）、文档口径（`README.md` / `docs/teamflow/memory.md` / `cordis.patch.yml`） |
-| 不在范围 | `packages/forge-gitee/**`（跨包口径不一致已登记 TECHNICAL R1）、宿主装载/发布、真实企业 CLI 联调 |
+| 不在范围 | `packages/forge-plugin-gitee/**`（跨包口径不一致已登记 TECHNICAL R1）、宿主装载/发布、真实企业 CLI 联调 |
 | 宿主 | Darwin arm64，Node v24.13.0，分支 `feat/devops-change-flow`，测试时段 2026-10-30 19:52–20:06 (+08:00) |
 | 环境限制 | 沙箱内**无法启动真实浏览器**（Chromium crashpad 需 PROCESS_ALL_ACCESS，被宿主 Low integrity 拒绝；`--no-sandbox`/`--disable-breakpad` 无效）。属宿主限制，**非交付缺陷**；页面端改用 node:vm 装载真实 `client.js` + 既有 DOM 级用例驱动，未阻塞判定 |
 | 证据来源类型 | 本地实跑（pnpm check / node --test / 自建核对器 / dev 检查器）、静态审计（grep/源码切片）、夹具注入（假 fs、假 clock、execFile 桩）、历史记录（r6 基线口径，仅用于对照，未作为通过依据） |
@@ -24,11 +24,11 @@
 | E2 | AC-10 空白卫生 | `git diff --check` | exit 0 |
 | E3 | AC-1…AC-9 契约（自建核对器，26 项） | `node logs/teamflow/tf-mvuuvtsy-z0qvk7/scripts/qa-r8-contract.mjs` | exit 0：**26 passed / 0 failed** |
 | E4 | AC-5 运行期终态（真实 flow/runner/适配器，仅 execFile 换桩） | `node logs/teamflow/tf-mvuuvtsy-z0qvk7/scripts/dev-r8-t5-spawn-e2e.mjs` | exit 0：4 个终态全通过（`.cmd`+EINVAL / 原生 `.exe`+ENOENT / POSIX 无后缀 / win32 无后缀 shim） |
-| E5 | AC-5 适配器 + 写动作终态 | `cd packages/forge-devops && node --test test/dop-adapter.test.mjs test/gh-adapter.test.mjs test/actions.test.mjs test/flow.test.mjs` | exit 0：101/101 |
-| E6 | AC-7 页面双面 | `cd packages/forge-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs` | exit 0：34/34 |
-| E7 | AC-1/2/3/4 保存与发现链 | `cd packages/forge-devops && node --test test/cli-config.test.mjs test/cli-discovery.test.mjs test/cli-access.test.mjs test/entry-form.test.mjs test/delivery-selfcheck.test.mjs` | exit 0：103/103 |
-| E8 | AC-10 用例数只增不减 | `cd packages/forge-devops && node --test` | exit 0：**496 pass / 0 fail / 0 skip**（r6 基线 477 → 496，只增不减） |
-| E9 | AC-10 变异实验 | 备份后把 `src/entry-form.mjs:138` win32 分支改为「必须 `.exe`」→ `cd packages/forge-devops && node --test test/cli-config.test.mjs test/entry-form.test.mjs` | 变异版 exit 1：**2 条转红**（「AC-1 六形态放行」「isDirectlyExecutable：win32 六形态全 true」）；还原后 sha256 `a6c9b76f…d7afad5` 逐字节一致，核对器重跑 26/26 绿 |
+| E5 | AC-5 适配器 + 写动作终态 | `cd packages/forge-plugin-devops && node --test test/dop-adapter.test.mjs test/gh-adapter.test.mjs test/actions.test.mjs test/flow.test.mjs` | exit 0：101/101 |
+| E6 | AC-7 页面双面 | `cd packages/forge-plugin-devops && node --test test/client-shape.test.mjs test/client-rule-parity.test.mjs` | exit 0：34/34 |
+| E7 | AC-1/2/3/4 保存与发现链 | `cd packages/forge-plugin-devops && node --test test/cli-config.test.mjs test/cli-discovery.test.mjs test/cli-access.test.mjs test/entry-form.test.mjs test/delivery-selfcheck.test.mjs` | exit 0：103/103 |
+| E8 | AC-10 用例数只增不减 | `cd packages/forge-plugin-devops && node --test` | exit 0：**496 pass / 0 fail / 0 skip**（r6 基线 477 → 496，只增不减） |
+| E9 | AC-10 变异实验 | 备份后把 `src/entry-form.mjs:138` win32 分支改为「必须 `.exe`」→ `cd packages/forge-plugin-devops && node --test test/cli-config.test.mjs test/entry-form.test.mjs` | 变异版 exit 1：**2 条转红**（「AC-1 六形态放行」「isDirectlyExecutable：win32 六形态全 true」）；还原后 sha256 `a6c9b76f…d7afad5` 逐字节一致，核对器重跑 26/26 绿 |
 | E10 | AC-11 仓库卫生 | `git status --porcelain`，再对 `git diff -U0` 全量反查「本机绝对路径 + 真实用户名」关键词 | 15 个 M + 5 个 `??`（r7/r8 任务夹、`TEAM-FULL-INSTALL.md`、新增 source+test），**无** node_modules/dist/\*.tgz/logs/.DS_Store；diff 中本机绝对路径与实际用户名**零命中**（既有夹具里的用户名属 HEAD 存量，非本次新增） |
 | E11 | AC-8 旧口径 | 全库 grep「只接受 .exe / 只认 .exe / 请指向 .exe」（排除 `docs/teamflow/2*`、logs、node_modules） | 用户可见面（src/client.js/README/docs）**零命中**；唯一命中是 `test/cli-config.test.mjs:536` 守门注释自身写着「不许再出现」，见 Q-4 |
 
@@ -54,7 +54,7 @@
 - **蓝图落地**：`src/entry-form.mjs` 已抽出为无 IO 纯模块（仅 `node:path`），导出 7 个符号与蓝图一致（`WRAPPER_SUFFIXES`/`ENTRY_FORMS`/`wrapperSuffixOf`/`entryFormOf`/`isDirectlyExecutable`/`describeSpawnFailure`/`redactPathLike`）；保存侧 `cli-config.mjs:41/:201`、发现侧 `cli-discovery.mjs:47/:307`、两适配器 `dop-adapter.mjs:169`/`gh-adapter.mjs:426` 全部改为消费者，与蓝图「保存/发现/运行期共用一套判定」一致。
 - **无重复实现**：`WRAPPER_SUFFIXES`、`isDirectlyExecutable` 在 `src/` 内只有一份定义（E3 的 AC-4 断言）；旧三处后缀判断（cli-config/cli-discovery/client.js）中前两处已删、页面侧删的是 `WRAPPER_PATTERN`。
 - **接口一致性（静态 + 运行时双证）**：`flow.mjs` 的 `ports.gh.{readRepository,readIssue,readPr}`、`actions.mjs` 4 处 `assertGh` 名单全部在适配器上真实存在；`readPull` 全仓零引用（蓝图笔误，见 Q-2）；`resolveCliAccess/describeCliAccess/validateCliField/buildCliPatch` 均已导出且参数形状与调用点一致。
-- **重复风险（既有，超范围）**：`packages/forge-gitee/src/runtime-config.mjs:66-100` 仍自带 `WRAPPER_SUFFIXES` 与包装脚本拒收，与 `forge-devops` r8 口径不一致；TECHNICAL R1 已登记为独立后续需求，本轮不改（见 Q-3）。
+- **重复风险（既有，超范围）**：`packages/forge-plugin-gitee/src/runtime-config.mjs:66-100` 仍自带 `WRAPPER_SUFFIXES` 与包装脚本拒收，与 `forge-devops` r8 口径不一致；TECHNICAL R1 已登记为独立后续需求，本轮不改（见 Q-3）。
 - **未发现明显结构破坏**：`http.mjs`/`index.mjs`/`flow.mjs`/`cli-access.mjs` 零 diff，契约面（6 键、端点/状态码、工具名与参数、门禁）未动。
 
 ## 4. 缺陷表
@@ -62,9 +62,9 @@
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
 | Q-1 | P3 | 文档口径（PRD AC-5 vs 实现） | 读 PRD AC-5「只读 failed、写动作 unknown 且不重放」，再读 `TECHNICAL.md:61` 与 `src/actions.mjs:321-326` | 需求文档与实现同一口径 | PRD 写「写动作 unknown」，实现/TECHNICAL/r6 用例一致为**写动作也记 `failed`**并带「命令未启动（无副作用）」；实现更严格（确定性无副作用 ⇒ 不需要人工核对），无行为缺陷，仅 PRD 措辞未同步 | AC-5 | `grep -n "写动作 \`unknown\`" docs/teamflow/20261030-r8-win-cli-path-validation/PRD.md && grep -n "classifyWriteError" docs/teamflow/20261030-r8-win-cli-path-validation/TECHNICAL.md` | 两处口径一致（建议下轮改 PRD 为「写动作记 failed（无副作用）」）；本轮任务夹不可变，故仅记录 |
-| Q-2 | P3 | 架构（蓝图 api 字段笔误） | 按注入蓝图的 `dop-adapter` api 逐项 grep：`readChange` 有、`readIssue`/`readPull`/`readRepository` 无；`gh-adapter` 的 `readPull` 无（实现为 `readPr`） | 蓝图 api 字段与实现成员名一致 | dop 适配器真实成员为 `readChange/listChanges/capabilities`，issue/PR/repository 只读走 `gh`；`gh` 成员名为 `readPr`（r8 前既有）。所有真实调用点均能解析（`flow.mjs:49-51`、`actions.mjs` 4 处）故非接口断线，属蓝图文档笔误 | AC-4 / 接口一致性 | `grep -rn "readPull" packages/forge-devops/src packages/forge-devops/test` | 期望零命中（现为 exit 1 无输出，已满足）；文档侧待后续把 api 字段改成 `readPr` |
-| Q-3 | P3 | 架构（跨包重复实现残留） | `grep -n "WRAPPER_SUFFIXES\|wrapperSuffixOf" packages/forge-gitee/src/runtime-config.mjs` | 全仓入口形态判定单点 | `forge-gitee` 仍自带一份词表与拒收逻辑，与 r8 口径不一致（同形态入口在 gitee 侧仍被拒） | AC-4 | `grep -rn "WRAPPER_SUFFIXES" packages/forge-gitee/src` | 命中数 0（TECHNICAL R1 已登记独立后续需求，本轮明确不改） |
-| Q-4 | P3 | 验收口径（AC-10「零 skip」字面） / 旧口径守门注释 | `pnpm check` 汇总行显示 `skipped 3`；`grep -n "请指向 .exe\\|只接受 .exe" packages/forge-devops/test/cli-config.test.mjs` | AC-10 字面要求零 skip；旧口径零命中 | 3 条 skip 均为环境依赖（2 条 install rehearsal 需 dsh+npm，1 条目标 DSH 不在 PATH），r6 基线即存在、非本需求引入；`.exe` 命中仅出现在「不许再出现旧口径」的守门注释里，非用户可见文案 | AC-10 / AC-8 | `pnpm check`（看 `skipped` 行）/ 上述 grep | skip 数 ≤ 基线 3 且不新增；旧口径在 src/client.js/README/docs 零命中（已满足） |
+| Q-2 | P3 | 架构（蓝图 api 字段笔误） | 按注入蓝图的 `dop-adapter` api 逐项 grep：`readChange` 有、`readIssue`/`readPull`/`readRepository` 无；`gh-adapter` 的 `readPull` 无（实现为 `readPr`） | 蓝图 api 字段与实现成员名一致 | dop 适配器真实成员为 `readChange/listChanges/capabilities`，issue/PR/repository 只读走 `gh`；`gh` 成员名为 `readPr`（r8 前既有）。所有真实调用点均能解析（`flow.mjs:49-51`、`actions.mjs` 4 处）故非接口断线，属蓝图文档笔误 | AC-4 / 接口一致性 | `grep -rn "readPull" packages/forge-plugin-devops/src packages/forge-plugin-devops/test` | 期望零命中（现为 exit 1 无输出，已满足）；文档侧待后续把 api 字段改成 `readPr` |
+| Q-3 | P3 | 架构（跨包重复实现残留） | `grep -n "WRAPPER_SUFFIXES\|wrapperSuffixOf" packages/forge-plugin-gitee/src/runtime-config.mjs` | 全仓入口形态判定单点 | `forge-gitee` 仍自带一份词表与拒收逻辑，与 r8 口径不一致（同形态入口在 gitee 侧仍被拒） | AC-4 | `grep -rn "WRAPPER_SUFFIXES" packages/forge-plugin-gitee/src` | 命中数 0（TECHNICAL R1 已登记独立后续需求，本轮明确不改） |
+| Q-4 | P3 | 验收口径（AC-10「零 skip」字面） / 旧口径守门注释 | `pnpm check` 汇总行显示 `skipped 3`；`grep -n "请指向 .exe\\|只接受 .exe" packages/forge-plugin-devops/test/cli-config.test.mjs` | AC-10 字面要求零 skip；旧口径零命中 | 3 条 skip 均为环境依赖（2 条 install rehearsal 需 dsh+npm，1 条目标 DSH 不在 PATH），r6 基线即存在、非本需求引入；`.exe` 命中仅出现在「不许再出现旧口径」的守门注释里，非用户可见文案 | AC-10 / AC-8 | `pnpm check`（看 `skipped` 行）/ 上述 grep | skip 数 ≤ 基线 3 且不新增；旧口径在 src/client.js/README/docs 零命中（已满足） |
 
 未发现 P0/P1/P2 缺陷。
 

@@ -85,8 +85,8 @@ import { sha256, stableJson, versionFromTag, zipDirectory } from './lib/release-
 
 export const EMPLOYEE_PACKAGE_SCHEMA = 'heluo-employee-package/1';
 export const EMPLOYEE_MANIFEST_FILE = 'employee-manifest.json';
-export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise';
-export const ENGINEERING_ENTRY = '@heluo/forge-engineering';
+export const ENTERPRISE_ENTRY = '@heluo/forge-enterprise-bundle';
+export const ENGINEERING_ENTRY = '@heluo/forge-engineering-bundle';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
 const COMMIT = /^[0-9a-f]{40}$/u;
 const DESKTOP_EXTENSIONS = ['skills-manager', 'experts'];

@@ -42,14 +42,14 @@
 
 ### 3.1 Host 会话期限与发布
 
-- [x] 在 `packages/forge-iam/test/session-renewal-view.test.mjs` 构造有效访问令牌、已耗尽刷新窗口的会话，用假时钟验证两件事。仅推进墙钟时，`getView()` 和新 `watch()` 的首帧为 `expired`。推进到期计时器时，已订阅的 `watch()` 主动收到 `expired`，无需调用模型或读取路由。
-- [x] 在 `packages/forge-iam/src/service-state.mjs` 让 `view()` 和 `notify()` 复用按 `now()` 计算的有效状态。`view()` 只投影视图。会话轴以已发布快照的取样时间选取刷新截止，即使在排程前已跨过截止也会通知。通知时按当前墙钟计算剩余时长，唤醒晚于新截止的旧计时器重排。回调复核当前授权与截止，续期、退出或销毁废弃旧计时器。
+- [x] 在 `packages/forge-core-iam/test/session-renewal-view.test.mjs` 构造有效访问令牌、已耗尽刷新窗口的会话，用假时钟验证两件事。仅推进墙钟时，`getView()` 和新 `watch()` 的首帧为 `expired`。推进到期计时器时，已订阅的 `watch()` 主动收到 `expired`，无需调用模型或读取路由。
+- [x] 在 `packages/forge-core-iam/src/service-state.mjs` 让 `view()` 和 `notify()` 复用按 `now()` 计算的有效状态。`view()` 只投影视图。会话轴以已发布快照的取样时间选取刷新截止，即使在排程前已跨过截止也会通知。通知时按当前墙钟计算剩余时长，唤醒晚于新截止的旧计时器重排。回调复核当前授权与截止，续期、退出或销毁废弃旧计时器。
 - [x] 复跑期限、续期和 SQLite 多 Host 回归，覆盖访问令牌仍有效时的展示、续期替换原期限、过期会话失去续期能力，以及旧期限回调不能压过新授权。Host 装配与内部状态所有权由现有结构守卫核验。
 
 ### 3.2 共享客户端状态核验
 
-- [x] 在 `packages/forge-iam/test/client-shared-session-stream.test.mjs` 挂载侧栏和账号页。SSE 首帧 `ready` 后保持静默，推进至截止或模拟返回前台。断言两处清除成功提示，只有一个有界的 `/view` 读取，更新后的 `ready`、`expired` 或 `signed-out` 到达所有适用订阅者。
-- [x] 在 `packages/forge-iam/client.js` §11 扩展共享 `sessionStream`。保留单 SSE 和 2 秒断流回退，加入到期及前台恢复触发的一次共享 `/view` 读取。读取可在 SSE 已收到首帧时执行，仍受连接代际、订阅操作代际和超时保护。新帧、换号、卸载或操作屏障之后到达的旧响应不得覆盖当前状态。共享读取先被采纳时废弃原 SSE 代际，同次唤醒的会话与目录读取均按各自订阅者的视图修订拦截迟到响应。
+- [x] 在 `packages/forge-core-iam/test/client-shared-session-stream.test.mjs` 挂载侧栏和账号页。SSE 首帧 `ready` 后保持静默，推进至截止或模拟返回前台。断言两处清除成功提示，只有一个有界的 `/view` 读取，更新后的 `ready`、`expired` 或 `signed-out` 到达所有适用订阅者。
+- [x] 在 `packages/forge-core-iam/client.js` §11 扩展共享 `sessionStream`。保留单 SSE 和 2 秒断流回退，加入到期及前台恢复触发的一次共享 `/view` 读取。读取可在 SSE 已收到首帧时执行，仍受连接代际、订阅操作代际和超时保护。新帧、换号、卸载或操作屏障之后到达的旧响应不得覆盖当前状态。共享读取先被采纳时废弃原 SSE 代际，同次唤醒的会话与目录读取均按各自订阅者的视图修订拦截迟到响应。
 - [x] 用各组件已采纳快照中的 `accessExpiresAt` 或过期会话的 `refreshExpiresAt` 调度一次共享核验。期限缺失时继续依靠 Host 状态及连接核验。核验中的侧栏和账号页渲染非成功状态，幅面内使用相同状态语义。`expired` 且 `renewal=available` 时保留恢复入口，点击侧栏核验状态不会发起登录。其他状态和动作取自 Host 快照。
 - [x] 到期前发出的读取仍在途时保留一次共享到期核验。旧流先给出相同期限时要求新鲜读取，已退出等有效状态仍可直接收敛。浏览器走时超前时，由本地期限后发起的共享读取或新 SSE 确认真实的 Host 会话状态。同一主体、状态、期限与操作代际的快照延用确认，实际模型授权由 Host 裁决。
 - [x] 跟踪每个仍待确认期限的读取次数。核验超时、旧读取失效或采纳相同期限后投影仍已到达时，静默连接下延迟 2 秒补查一次。侧栏在核验期间只读会话，确认过期且 Host 允许登录时保留显式重新登录入口。
@@ -59,8 +59,8 @@
 
 ### 3.3 最终派发前续期
 
-- [x] 在 `packages/forge-iam/test/iam-call-recovery.test.mjs` 复用真实服务、模拟 IdP 和受控模型传输。首轮预检完成后在发送前跨越访问令牌截止。刷新仍可用的路径断言原调用成功，IdP 恰好换票一次，网关恰好收到一次使用新令牌的 POST。刷新耗尽、等待中退出／换号、绑定变化、用户取消和五秒到期覆盖零派发。
-- [x] 在 `packages/forge-iam/src/managed-models.mjs` 与受控发送链路收敛派发前恢复。只在服务端已确认同一登录且访问令牌到期、仍能续期、尚无 POST 时进入既有 `renewBeforeCall()` / `captureModelSession()` 的单飞。首次实际等待起算的五秒预算涵盖本次派发的续期、绑定核验和最终读库。受监控的原生适配器在原 SDK fetch 内完成恢复，实际取票依旧在 POST 前核对持久授权。Host guard 与适配器共用请求取消边界，访问时钟到期后的租约替换限于当前未派发调用。连接错误证实本次尝试未发送时，既有重试沿用进入本次尝试前的派发记录。
+- [x] 在 `packages/forge-core-iam/test/iam-call-recovery.test.mjs` 复用真实服务、模拟 IdP 和受控模型传输。首轮预检完成后在发送前跨越访问令牌截止。刷新仍可用的路径断言原调用成功，IdP 恰好换票一次，网关恰好收到一次使用新令牌的 POST。刷新耗尽、等待中退出／换号、绑定变化、用户取消和五秒到期覆盖零派发。
+- [x] 在 `packages/forge-core-iam/src/managed-models.mjs` 与受控发送链路收敛派发前恢复。只在服务端已确认同一登录且访问令牌到期、仍能续期、尚无 POST 时进入既有 `renewBeforeCall()` / `captureModelSession()` 的单飞。首次实际等待起算的五秒预算涵盖本次派发的续期、绑定核验和最终读库。受监控的原生适配器在原 SDK fetch 内完成恢复，实际取票依旧在 POST 前核对持久授权。Host guard 与适配器共用请求取消边界，访问时钟到期后的租约替换限于当前未派发调用。连接错误证实本次尝试未发送时，既有重试沿用进入本次尝试前的派发记录。
 - [x] 保留 `IAM_LOGIN_REQUIRED`、IAM 不可达、续期未确认、网关拒绝等分类。可观测的本地到期及换票沿用模型失败与会话续期两份脱敏日志。既有流式截断、凭据撤销、换绑及仅一次派发由受控模型和 SQLite 回归共同约束。
 - [x] 连接失败已经确认未发送时，在向 SDK 返回错误前恢复本次尝试前的派发记录。错误回调与退避期间跨访问期限都共享原请求的续期预算。复核原登录、时钟到期代际、模型准入和原网关凭据后才派发。先前已发出 POST 的调用由派发记录拦截。
 
@@ -75,8 +75,8 @@
 定向验证命令从仓库根目录执行。
 
 ```sh
-node --test packages/forge-iam/test/session-renewal-view.test.mjs packages/forge-iam/test/client-shared-session-stream.test.mjs packages/forge-iam/test/client-launcher.test.mjs
-node --test packages/forge-iam/test/iam-call-recovery.test.mjs packages/forge-iam/test/model-transport.test.mjs packages/forge-iam/test/model-transport-sqlite.test.mjs
+node --test packages/forge-core-iam/test/session-renewal-view.test.mjs packages/forge-core-iam/test/client-shared-session-stream.test.mjs packages/forge-core-iam/test/client-launcher.test.mjs
+node --test packages/forge-core-iam/test/iam-call-recovery.test.mjs packages/forge-core-iam/test/model-transport.test.mjs packages/forge-core-iam/test/model-transport-sqlite.test.mjs
 pnpm check
 git diff --check
 node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD

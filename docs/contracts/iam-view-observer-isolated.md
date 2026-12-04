@@ -23,14 +23,14 @@
 
 ## 1. 性质与边界
 
-本契约描述两个私有模块：[观察组](<../../packages/forge-iam/src/iam-view-observer.mjs>)（Host 侧）与[消费者](<../../packages/forge-iam/src/iam-view-consumer.mjs>)（Client 侧纯模块）。二者仅经[测试入口](<../../packages/forge-iam/src/isolated-testing.mjs>)的 `./isolated-testing` 子路径导出，不是 SDK 方法、生产端点或通用授权框架。
+本契约描述两个私有模块：[观察组](<../../packages/forge-core-iam/src/iam-view-observer.mjs>)（Host 侧）与[消费者](<../../packages/forge-core-iam/src/iam-view-consumer.mjs>)（Client 侧纯模块）。二者仅经[测试入口](<../../packages/forge-core-iam/src/isolated-testing.mjs>)的 `./isolated-testing` 子路径导出，不是 SDK 方法、生产端点或通用授权框架。
 
 | 项 | 本批状态 |
 |---|---|
 | 观察组、消费者、模拟管理传输 | 已实现并定向验收 |
-| 真实 IAM 登录来源 | 沿用实际 [createIamService](<../../packages/forge-iam/src/service.mjs>) 与 mock IdP，不另造登录状态机 |
+| 真实 IAM 登录来源 | 沿用实际 [createIamService](<../../packages/forge-core-iam/src/service.mjs>) 与 mock IdP，不另造登录状态机 |
 | 真实 Remote 注册、真实 Host 上下文、资源策略 | 未实施 |
-| [插件入口 apply](<../../packages/forge-iam/src/index.mjs>)、[Client 入口](<../../packages/forge-iam/client.js>)、[HTTP 路由](<../../packages/forge-iam/src/routes.mjs>) | 未改动 |
+| [插件入口 apply](<../../packages/forge-core-iam/src/index.mjs>)、[Client 入口](<../../packages/forge-core-iam/client.js>)、[HTTP 路由](<../../packages/forge-core-iam/src/routes.mjs>) | 未改动 |
 | SDK 依赖、包导出面与清单下限 | 未改动 |
 
 管理面准入与 IAM 登录相互独立：管理用户退出 IAM 后仍能读取登录页。本契约不为真实人员用途、额度或企业授权背书。
@@ -90,7 +90,7 @@ createIamViewConsumer({
 
 ## 5. 视图与 Client 生命周期
 
-**白名单。** 从当前 [createView](<../../packages/forge-iam/src/state.mjs>) 只投影 12 个非秘密字段：`state`、`configured`、`signedIn`、`canSignOut`、`canSignIn`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl`。`createView` 的 `modelAccess` 不在此私有契约的投影中。
+**白名单。** 从当前 [createView](<../../packages/forge-core-iam/src/state.mjs>) 只投影 12 个非秘密字段：`state`、`configured`、`signedIn`、`canSignOut`、`canSignIn`、`missing`、`error`、`exclusive`、`principal`、`accessExpiresAt`、`gatewayCredential`、`gatewayConsoleUrl`。`createView` 的 `modelAccess` 不在此私有契约的投影中。
 
 **复制规则。** 只复制自有 data 属性中的字符串、布尔、`null` 与字符串数组；结果冻结。未知字段不读，不调用 getter 或 `toJSON`。已知字段出现访问器、错误类型或额外对象结构时拒绝，不做隐式字符串化。
 

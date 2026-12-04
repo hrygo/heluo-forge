@@ -16,13 +16,13 @@
 | 最后更新 | 2026-11-20 |
 | 门禁 | 侧边栏启动器已实现，settings.launcher 挂载由 client-launcher.test.mjs 覆盖；目标桌面体验待取证 |
 
-> 编制依据：2026-11-04 对 DSH Client 插槽契约（`settings.launcher`）实测与 `@heluo/forge-iam` 现有 `client.js` 代码的只读核对，结合用户关于“默认头像采用 forge-iam banner / 盘龙盾徽”的明确设计决定。
+> 编制依据：2026-11-04 对 DSH Client 插槽契约（`settings.launcher`）实测与 `@heluo/forge-core-iam` 现有 `client.js` 代码的只读核对，结合用户关于“默认头像采用 forge-iam banner / 盘龙盾徽”的明确设计决定。
 >
 > 关联文档：[IAM 接入设计](<../design/plugins/forge-iam.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)、[需求基线](<../requirements/requirements-baseline.md>)。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 `@heluo/forge-iam` 客户端中认领并实现 DSH 侧边栏左下角 `settings.launcher` 单占位插槽，以专属盘龙盾徽作为常驻头像，提供员工身份/网关凭据复合就绪状态指示、未登录一键唤起、气泡安全菜单与 D1 契约设备级退出。
+**Goal:** 在 `@heluo/forge-core-iam` 客户端中认领并实现 DSH 侧边栏左下角 `settings.launcher` 单占位插槽，以专属盘龙盾徽作为常驻头像，提供员工身份/网关凭据复合就绪状态指示、未登录一键唤起、气泡安全菜单与 D1 契约设备级退出。
 
 **Architecture:** 客户端完全依托 DSH Cordis 插槽体系中的 `settings.launcher` 单占位机制，响应 `wide` 状态实现展开态（Wide）与收起态（56px Rail 导轨模式）的双态流体渲染；深度复用现有 2 秒轮询机制（`fetchView` / `useSessionPoll`）驱动复合状态机；气泡菜单封装脱敏诊断导出（navigator.clipboard）与设备安全退出（调用 `/api/forge-iam/sign-out`）。
 
@@ -35,7 +35,7 @@
 ## Global Constraints
 
 - **内核零入侵**：严禁修改 DSH 内核或官方包源码；完全依托 Client 插件的 `ctx.slots.inject('settings.launcher', ...)` 机制挂载。
-- **视觉真源一致**：头像图形直接复用 `packages/forge-iam/icon.svg` 声明的盘龙护盾（Cyber-Long 品牌精炼盾徽），保持渐变色阶与曲率逐字节一致，不另行手绘变形。
+- **视觉真源一致**：头像图形直接复用 `packages/forge-core-iam/icon.svg` 声明的盘龙护盾（Cyber-Long 品牌精炼盾徽），保持渐变色阶与曲率逐字节一致，不另行手绘变形。
 - **敏感信息白名单导出**：脱敏诊断信息严格限定于布尔标记、状态枚举、到期秒数与设备标签，严禁导出任何 Token、Secret、Verifier 或 Key 明文。
 - **D1 契约退出安全**：退出操作仅撤销本机访问令牌（调用现有 `POST /api/forge-iam/sign-out`）并清理本地登录凭据，保留个人长期网关 Key；绝不默认发起全局 RP 登出导致全浏览器会话下线。
 - **双态紧凑约束**：收起导轨态（56px Rail）严格居中约束在 36×36px 边界内，不得导致侧边栏横向溢出或纵向重排。
@@ -57,14 +57,14 @@
 ### Task 1: 契约测试先行 —— Launcher 结构、插槽挂载与状态映射断言
 
 **Files:**
-- Create: `packages/forge-iam/test/client-launcher.test.mjs`
-- Modify: `packages/forge-iam/test/client-shape.test.mjs:30-45`
+- Create: `packages/forge-core-iam/test/client-launcher.test.mjs`
+- Modify: `packages/forge-core-iam/test/client-shape.test.mjs:30-45`
 
 **Interfaces:**
-- Consumes: `packages/forge-iam/client.js`
+- Consumes: `packages/forge-core-iam/client.js`
 - Produces: `client-launcher.test.mjs` 测试套件，覆盖四个核心状态（未登录、已登录+缺Key、已登录+双就绪、已过期）及 `wide` 切换参数。
 
-- [ ] **Step 1: 在 `packages/forge-iam/test/client-launcher.test.mjs` 中编写失败测试**
+- [ ] **Step 1: 在 `packages/forge-core-iam/test/client-launcher.test.mjs` 中编写失败测试**
 
 ```javascript
 import test from 'node:test';
@@ -91,7 +91,7 @@ test('launcher renders composite status indicator for gateway and session', () =
 });
 ```
 
-- [ ] **Step 2: 在 `packages/forge-iam/test/client-shape.test.mjs` 中补充断言**
+- [ ] **Step 2: 在 `packages/forge-core-iam/test/client-shape.test.mjs` 中补充断言**
 
 增加对 `settings.launcher` 的注册断言：
 ```javascript
@@ -101,13 +101,13 @@ assert.match(client, /forge-iam-launcher/);
 
 - [ ] **Step 3: 运行测试以确认失败**
 
-运行：`node --test packages/forge-iam/test/client-launcher.test.mjs`
+运行：`node --test packages/forge-core-iam/test/client-launcher.test.mjs`
 预期结果：FAIL（由于当前尚未在 `client.js` 中声明 `settings.launcher` 与 `IamLauncher`）。
 
 - [ ] **Step 4: 提交测试桩代码**
 
 ```bash
-git add packages/forge-iam/test/client-launcher.test.mjs
+git add packages/forge-core-iam/test/client-launcher.test.mjs
 ```
 
 ---
@@ -115,15 +115,15 @@ git add packages/forge-iam/test/client-launcher.test.mjs
 ### Task 2: 品牌盾徽头像与复合状态指示点实现
 
 **Files:**
-- Modify: `packages/forge-iam/client.js` (在 UI 组件区增加 `IamShieldIcon` 与样式)
+- Modify: `packages/forge-core-iam/client.js` (在 UI 组件区增加 `IamShieldIcon` 与样式)
 
 **Interfaces:**
-- Consumes: `packages/forge-iam/icon.svg` 视觉定义
+- Consumes: `packages/forge-core-iam/icon.svg` 视觉定义
 - Produces: `IamShieldIcon({ size, grayscale })` 渲染函数、状态圆点计算函数 `getLauncherStatus(view)`
 
 - [ ] **Step 1: 编写 `IamShieldIcon` 渲染函数**
 
-在 `packages/forge-iam/client.js` 中新增内联 SVG 组件 `IamShieldIcon({ size, grayscale })`：
+在 `packages/forge-core-iam/client.js` 中新增内联 SVG 组件 `IamShieldIcon({ size, grayscale })`：
 - 复用 `icon.svg` 的 viewBox `0 0 320 320` 与线性渐变 `iamGradient`。
 - 支持 `grayscale: boolean` 参数；当未登录时，将 SVG 设为 `filter: grayscale(1); opacity: 0.55`。
 - 定义容器样式：Wide 模式下外层正圆直径 28px，内层盾徽 18px；Rail 模式下外层 36×36px，内层 22px。
@@ -162,14 +162,14 @@ function getLauncherStatus(view) {
 
 - [ ] **Step 4: 运行单测验证**
 
-运行：`node --test packages/forge-iam/test/client-launcher.test.mjs`
+运行：`node --test packages/forge-core-iam/test/client-launcher.test.mjs`
 
 ---
 
 ### Task 3: 启动器组件 `IamLauncher` 与气泡菜单实现
 
 **Files:**
-- Modify: `packages/forge-iam/client.js`
+- Modify: `packages/forge-core-iam/client.js`
 
 **Interfaces:**
 - Consumes: 宿主注入的 `SettingsLauncherOwnerProps` (`wide`, `settingsOpen`, `settingsShortcut`, `openSettings`, `openOnboarding`)
@@ -219,14 +219,14 @@ function IamLauncher(props) {
 ### Task 4: 注册挂载与端到端形态验证
 
 **Files:**
-- Modify: `packages/forge-iam/client.js:1770-1788`
-- Modify: `packages/forge-iam/test/client-shape.test.mjs`
+- Modify: `packages/forge-core-iam/client.js:1770-1788`
+- Modify: `packages/forge-core-iam/test/client-shape.test.mjs`
 
 **Interfaces:**
 - Consumes: `ctx.slots.inject('settings.launcher', ...)`
 - Produces: 运行时完整的左下角企业入口。
 
-- [ ] **Step 1: 在 `packages/forge-iam/client.js` 的 `apply(ctx)` 中注册**
+- [ ] **Step 1: 在 `packages/forge-core-iam/client.js` 的 `apply(ctx)` 中注册**
 
 ```javascript
 ctx.slots.inject('settings.launcher', () => ctx.slots.register({
@@ -237,14 +237,14 @@ ctx.slots.inject('settings.launcher', () => ctx.slots.register({
 
 - [ ] **Step 2: 运行定向测试套件**
 
-运行：`node --test packages/forge-iam/test/client-launcher.test.mjs`
+运行：`node --test packages/forge-core-iam/test/client-launcher.test.mjs`
 预期结果：PASS。
-运行：`node --test packages/forge-iam/test/client-shape.test.mjs`
+运行：`node --test packages/forge-core-iam/test/client-shape.test.mjs`
 预期结果：PASS。
 
 - [ ] **Step 3: 运行包内全体测试**
 
-运行：`node --test packages/forge-iam/test/client-*.test.mjs`
+运行：`node --test packages/forge-core-iam/test/client-*.test.mjs`
 预期结果：全部通过，无衰退。
 
 ---

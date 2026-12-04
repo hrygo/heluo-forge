@@ -30,7 +30,7 @@
 
 | 状态图例 | 当前涵盖能力 |
 |---|---|
-| ● **本地可体验** | `@heluo/forge-brand` 品牌外观与 Favicon 接管、`@heluo/forge-skills-manager` 本地技能管理与 Nacos 公共技能只读发现、企业身份/凭据/策略/研发工具离线骨架与模拟联调预览 |
+| ● **本地可体验** | `@heluo/forge-core-brand` 品牌外观与 Favicon 接管、`@heluo/forge-plugin-skills-manager` 本地技能管理与 Nacos 公共技能只读发现、企业身份/凭据/策略/研发工具离线骨架与模拟联调预览 |
 | ◐ **联调推进中** | 企业 IAM 真实登录与 5 分钟撤权验证、Kong AI 网关路由与个人/团队配额、DevOps/Gitee 只读 CLI 双端实机验证、桌面端安装包（Windows / macOS / 银河麒麟）目标机验收 |
 | ○ **蓝图规划** | Hindsight 个人长期记忆、企业 IM 互通与远程交办桌面助理、OA/HR/合同等业务专家智能体（Delegra）、AIHUB 托管插件市场全量联调 |
 

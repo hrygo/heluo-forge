@@ -37,10 +37,10 @@ const PATCH_LINES = [
   '  name: "@deepseek-ai/dsh-client-ui-settings-general"',
   '',
   '- id: forge-gitee',
-  "  name: '@heluo/forge-gitee'",
+  "  name: '@heluo/forge-plugin-gitee'",
   '',
   '- id: forge-devops',
-  "  name: '@heluo/forge-devops'",
+  "  name: '@heluo/forge-plugin-devops'",
   '  config:',
   '    dopBin: tools/dop',
   '',
@@ -111,7 +111,7 @@ test('主路径：先清补丁条目、再移除插件；回显五段且零绝�
     assert.deepEqual(result.lines, [
       'profile：web',
       '补丁层：cordis.patch.yml',
-      '已删除条目：id=forge-devops（name=@heluo/forge-devops）行 8-11（共 4 行）',
+      '已删除条目：id=forge-devops（name=@heluo/forge-plugin-devops）行 8-11（共 4 行）',
       '行数：19 → 15',
       '插件：已移除',
     ]);
@@ -127,7 +127,7 @@ test('主路径：先清补丁条目、再移除插件；回显五段且零绝�
     assert.equal(after, expected, '字节 diff 只能是被删区间');
     assert.equal(countEntries(after, { ids: ENTRY_IDS }), 0);
     assert.match(after, /^# profile 补丁层/u);
-    assert.match(after, /- id: forge-gitee\n {2}name: '@heluo\/forge-gitee'\n/u);
+    assert.match(after, /- id: forge-gitee\n {2}name: '@heluo\/forge-plugin-gitee'\n/u);
     assert.match(after, / {6}- id: deepseek-flash\n/u);
     assert.ok(after.endsWith('# tick 1793176584\n'));
   } finally {
@@ -146,10 +146,10 @@ test('--keep-plugin：删条目但不调用 dsh，回显含下一步命令', asy
     assert.deepEqual(result.lines, [
       'profile：web',
       '补丁层：cordis.patch.yml',
-      '已删除条目：id=forge-devops（name=@heluo/forge-devops）行 8-11（共 4 行）',
+      '已删除条目：id=forge-devops（name=@heluo/forge-plugin-devops）行 8-11（共 4 行）',
       '行数：19 → 15',
       '插件：未移除（--keep-plugin）',
-      '下一步：dsh plugin --profile web remove @heluo/forge-devops',
+      '下一步：dsh plugin --profile web remove @heluo/forge-plugin-devops',
     ]);
     assert.equal(countEntries(readFileSync(home.profiles.web.patchPath, 'utf8'), { ids: ENTRY_IDS }), 0);
   } finally {
@@ -191,7 +191,7 @@ test('没探测到 dsh：只清理并打印下一步，不尝试起子进程', a
     assert.equal(runner.calls.length, 0);
     assert.deepEqual(result.lines.slice(-2), [
       '插件：未移除（未探测到 dsh CLI）',
-      '下一步：dsh plugin --profile web remove @heluo/forge-devops',
+      '下一步：dsh plugin --profile web remove @heluo/forge-plugin-devops',
     ]);
     assert.equal(result.lines.length, 6);
   } finally {
@@ -206,7 +206,7 @@ test('插件移除非零退出：清理结论仍然成立，退出码 0 + 可重
     assert.equal(result.code, 0);
     assert.deepEqual(result.lines.slice(-2), [
       '插件：未移除（dsh 退出码 7）',
-      '下一步：dsh plugin --profile web remove @heluo/forge-devops',
+      '下一步：dsh plugin --profile web remove @heluo/forge-plugin-devops',
     ]);
     assert.equal(result.warnings.length, 1);
     assert.match(result.warnings[0], /dsh 退出码 7/u);
@@ -250,12 +250,12 @@ test('profile 无法确定：列出候选、不猜，且不动任何补丁层', 
 });
 
 test('补丁层用 name 写法也能识别，回显只带 name', async () => {
-  const byName = ['- name: "@heluo/forge-devops"', '  config:', '    dopBin: tools/dop', '', '- id: other', ''].join('\n');
+  const byName = ['- name: "@heluo/forge-plugin-devops"', '  config:', '    dopBin: tools/dop', '', '- id: other', ''].join('\n');
   const home = makeHome({ patchText: byName });
   try {
     const result = await runUninstall({ argv: ['--keep-plugin'], env: home.env, runner: stubRunner() });
     assert.equal(result.code, 0);
-    assert.equal(result.lines[2], '已删除条目：name=@heluo/forge-devops 行 1-3（共 3 行）');
+    assert.equal(result.lines[2], '已删除条目：name=@heluo/forge-plugin-devops 行 1-3（共 3 行）');
     assert.equal(result.lines[3], '行数：5 → 2');
   } finally {
     home.cleanup();
@@ -267,7 +267,7 @@ test('嵌套 insert 里的同名条目：不静默通过，报残留行号且不
     '- id: ui-settings-general',
     '- insert:',
     '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
+    "      name: '@heluo/forge-plugin-devops'",
     '',
   ].join('\n');
   const home = makeHome({ patchText: insertForm });
@@ -324,10 +324,10 @@ test('CLI 端到端：真实 runner 在空 PATH 下只清理并给出下一步�
     const stdout = execFileSync(process.execPath, [CLI], { encoding: 'utf8', env });
     const lines = stdout.trimEnd().split('\n');
     assert.deepEqual(lines.slice(0, 2), ['profile：web', '补丁层：cordis.patch.yml']);
-    assert.match(lines[2], /^已删除条目：id=forge-devops（name=@heluo\/forge-devops）行 8-11（共 4 行）$/u);
+    assert.match(lines[2], /^已删除条目：id=forge-devops（name=@heluo\/forge-plugin-devops）行 8-11（共 4 行）$/u);
     assert.deepEqual(lines.slice(-2), [
       '插件：未移除（未探测到 dsh CLI）',
-      '下一步：dsh plugin --profile web remove @heluo/forge-devops',
+      '下一步：dsh plugin --profile web remove @heluo/forge-plugin-devops',
     ]);
     assert.ok(!stdout.includes(home.root), 'stdout 不得出现绝对路径');
     assert.equal(countEntries(readFileSync(home.profiles.web.patchPath, 'utf8'), { ids: ENTRY_IDS }), 0);

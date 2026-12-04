@@ -8,8 +8,8 @@ import { run } from 'node:test';
 import { execNpm } from './lib/bundle-rules.mjs';
 import { linkWorkspace, REPO_ROOT } from './link-workspace.mjs';
 
-const credentialPath = 'packages/forge-credentials-keychain';
-const iamPath = 'packages/forge-iam';
+const credentialPath = 'packages/forge-core-credentials-keychain';
+const iamPath = 'packages/forge-core-iam';
 
 function casesIn(file, ...cases) {
   return { file, cases };
@@ -266,7 +266,7 @@ function smokeInstalledCredential() {
     execNpm(['install', '--prefix', install, join(artifacts, archives[0]), ...offline], options);
     execFileSync(process.execPath, [
       join(REPO_ROOT, 'scripts/probe/installed-credential-smoke.mjs'),
-      join(install, 'node_modules', '@heluo', 'forge-credentials-keychain'),
+      join(install, 'node_modules', '@heluo', 'forge-core-credentials-keychain'),
     ], options);
   } finally {
     rmSync(directory, { recursive: true, force: true });

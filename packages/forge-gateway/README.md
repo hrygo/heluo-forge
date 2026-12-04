@@ -9,7 +9,7 @@
 | 不负责 | 不实现服务端 AI 网关，不做本地计量，不持有上游模型密钥 |
 | 衔接点 | `llm-pi-ai` |
 | 详细设计 | [详细设计](../../docs/design/plugins/forge-gateway.md)（草案，已建立；状态见[设计索引](../../docs/design/README.md)） |
-| 实现状态 | 尚未建立 `package.json`、源码与测试；V1 的凭据注入与错误分流由 `@heluo/forge-iam` 受控模型运行时承载 |
+| 实现状态 | 尚未建立 `package.json`、源码与测试；V1 的凭据注入与错误分流由 `@heluo/forge-core-iam` 受控模型运行时承载 |
 
 ## 边界
 

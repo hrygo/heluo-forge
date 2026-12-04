@@ -34,7 +34,7 @@
 
 - H0 真实宿主初始化临时 `web` profile（等价员工先启动一次官方宿主）→ exit 0。
 - H1 合成含 `dsh.bundle.patch` 的私版 tgz + 合规 `private-release.json`（schema `heluo-private-release/1`）。
-- H2 脚本执行真实 `dsh plugin --profile web add <tgz>` → 回显「安装：dsh 退出码 0」「L2 --dump-config 含 @heluo/forge-enterprise」「mounted=unknown」。
+- H2 脚本执行真实 `dsh plugin --profile web add <tgz>` → 回显「安装：dsh 退出码 0」「L2 --dump-config 含 @heluo/forge-enterprise-bundle」「mounted=unknown」。
 - H3 真实 profile `dependencies` 记录该包、`dsh.profile.bundles` 含该包、`node_modules` 就位 —— 证明 L2 的「对齐」判据在真实宿主上成立（宿主 `@deepseek-ai/dsh-plugin-manager` `runPluginCommand`→`runProfilePnpm`→`reconcile` 会把声明 `dsh.bundle` 的新依赖追加进 bundles）。
 - H4 同版本重跑 → 「已安装同版本 9.9.9，本次不写入」，profile `package.json` 字节不变（幂等零写入）。
 - H5 脚本未编辑 profile `cordis.patch.yml`（不碰补丁层）。
@@ -47,7 +47,7 @@ dry-run 零 exec；argv 逐字 `['plugin','--profile','web','add',<tgz>]` 与随
 
 - 导入符号：`tests/init-enterprise-plugin.test.mjs` 的 `init-exports` 断言脚本导出名与实现一致（T-10），无「文件在、导出不在」。
 - 调用形态：`runInit({ argv, env, home, exec })` 与测试注入的 exec 签名 `(bin, args, options)` 一致；`main` 用 `process.exitCode` 回报，测试以子进程退出码断言（T-03/T-02）。
-- 生产者↔消费者：`scripts/lib/private-bundle.mjs:29/419/487/489-501/508-535` 写出的 `schema`/`entry`/`tarball{name,sha256,bytes}` 与 init 读取字段逐一对齐；`packages/forge-enterprise/package.json` 的 `dsh.bundle.patch` 是 L2 判据的真实前提（T-01 H3 已实测）。
+- 生产者↔消费者：`scripts/lib/private-bundle.mjs:29/419/487/489-501/508-535` 写出的 `schema`/`entry`/`tarball{name,sha256,bytes}` 与 init 读取字段逐一对齐；`packages/forge-enterprise-bundle/package.json` 的 `dsh.bundle.patch` 是 L2 判据的真实前提（T-01 H3 已实测）。
 - 宿主 CLI 契约：`dsh plugin --help` 的 `--profile <name>` 与剩余参数转发、`reconcile` 行为均已按源码核对并在 T-01 实跑命中。
 
 ## 4. 架构核查（0 · 轻量）
@@ -61,7 +61,7 @@ dry-run 零 exec；argv 逐字 `['plugin','--profile','web','add',<tgz>]` 与随
 ## 5. 交付形态与安装回滚（0b）
 
 - 形态：可执行 CLI + 单测 + 文档口径。本交付**不应被启动为服务**，采用「真实宿主安装 + 单测 + 静态门禁」组合验证。
-- 回滚纪律：任何真实安装前先写定回滚命令 `dsh plugin --profile <p> remove @heluo/forge-enterprise`；本次唯一真机安装发生在**临时 `DSH_HOME`**，回滚 = 删除临时目录，已执行，用户 profile 零改动（`~/.dsh/profiles/web` 未触碰，`git status` 无 profile 相关项）。
+- 回滚纪律：任何真实安装前先写定回滚命令 `dsh plugin --profile <p> remove @heluo/forge-enterprise-bundle`；本次唯一真机安装发生在**临时 `DSH_HOME`**，回滚 = 删除临时目录，已执行，用户 profile 零改动（`~/.dsh/profiles/web` 未触碰，`git status` 无 profile 相关项）。
 - L3 运行期挂载不伪造：脚本只输出 `mounted=unknown`，真实挂载确认进入人工补测清单。
 
 ## 6. 人工补测清单（环境限制，非交付缺陷）
@@ -69,7 +69,7 @@ dry-run 零 exec；argv 逐字 `['plugin','--profile','web','add',<tgz>]` 与随
 | # | 项目 | 方法 / 工具 | 验收判据 |
 | --- | --- | --- | --- |
 | M-1 | 真实企业私版 tgz（含企业 IAM/Gitee 配置、无密钥）在员工官方 DSH 上安装 | 按 `heluo-forge-release-bundle` SOP 在真机执行 `node scripts/init-enterprise-plugin.mjs --release <dir> --profile web --sha256 <独立摘要>` | exit 0，输出 `status=installed`、`L2` 通过、`mounted=unknown` |
-| M-2 | 安装后真实挂载确认 | 启动官方 DSH → 设置 → 插件 | 出现 `@heluo/forge-enterprise` 且其工具可调用（本机仅有 rc.5，未装 Desktop 宿主，故 NOT RUN） |
+| M-2 | 安装后真实挂载确认 | 启动官方 DSH → 设置 → 插件 | 出现 `@heluo/forge-enterprise-bundle` 且其工具可调用（本机仅有 rc.5，未装 Desktop 宿主，故 NOT RUN） |
 | M-3 | Desktop 宿主（首启后 `profiles/desktop`）路径 | 同上，`--profile desktop` | 与 web 同结论；本机未安装 Desktop 宿主 → 环境限制 |
 | M-4 | Windows / 麒麟 aarch64 | 真机执行同一脚本 | `dsh.exe` 判定、PATH 解析、pnpm 存在性均正常；Linux/arm64 本机不可得 |
 | M-5 | 慢网/宿主升级中并发安装 | 真机观察 `INSTALL_FAILED`/超时（300s）行为 | 失败即零半写入，回显回滚命令 |

@@ -68,9 +68,9 @@ const isolatedEnv = {
 // as well as the data we inject, so isolate their credential and CLI defaults too.
 for (const key of Object.keys(process.env)) delete process.env[key];
 for (const [key, value] of Object.entries(isolatedEnv)) if (value !== undefined) process.env[key] = value;
-const basePackage = '@heluo/forge-enterprise';
-const engineeringPackage = '@heluo/forge-engineering';
-const skillsManagerPackage = '@heluo/forge-skills-manager';
+const basePackage = '@heluo/forge-enterprise-bundle';
+const engineeringPackage = '@heluo/forge-engineering-bundle';
+const skillsManagerPackage = '@heluo/forge-plugin-skills-manager';
 const linkedSuiteMembers = Object.keys(SUITE_MEMBER_LINKS);
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const readManifest = (dir) => readJson(join(dir, 'package.json'));
@@ -79,9 +79,9 @@ const leaves = (rows) => rows.flatMap((row) => row.group === true && Array.isArr
 const plugin = (...args) => execFileSync(dsh, ['plugin', '--profile', rehearsalProfile, ...args], {
   cwd: project, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
 });
-const enterpriseDir = join(project, 'node_modules', '@heluo', 'forge-enterprise');
-const engineeringDir = join(project, 'node_modules', '@heluo', 'forge-engineering');
-const skillsManagerDir = join(project, 'node_modules', '@heluo', 'forge-skills-manager');
+const enterpriseDir = join(project, 'node_modules', '@heluo', 'forge-enterprise-bundle');
+const engineeringDir = join(project, 'node_modules', '@heluo', 'forge-engineering-bundle');
+const skillsManagerDir = join(project, 'node_modules', '@heluo', 'forge-plugin-skills-manager');
 const intact = () => readFileSync(join(project, 'user-file.txt'), 'utf8') === 'user-workspace-marker\n' && readFileSync(join(project, 'user-notes', 'notes.md'), 'utf8') === '# 用户笔记\n';
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const activationReportPath = (label) => join(dir, `${label}-activation.json`);
@@ -363,8 +363,8 @@ async function activateInstalled(label, host) {
     }
     const mounted = ['credentials', 'policy', 'iam', 'devops', 'gitee'].every((key) => ctx.get(key) !== undefined);
     const suiteMembers = [
-      ['forge-devops', '@heluo/forge-devops'],
-      ['heluo-gitee', '@heluo/forge-gitee'],
+      ['forge-devops', '@heluo/forge-plugin-devops'],
+      ['heluo-gitee', '@heluo/forge-plugin-gitee'],
     ];
     const anchored = await Promise.all(suiteMembers.map(async ([id, packageName]) => {
       const entry = downstreamRows().find(({ options }) => options.id === id);
@@ -448,9 +448,9 @@ async function activateInstalled(label, host) {
         ...Object.keys(skillsManagerManifest.dependencies ?? {}),
         ...(skillsManagerManifest.bundledDependencies ?? []),
       ];
-      record('enterprise-does-not-bundle-skills-manager', !members.includes('@heluo/forge-skills-manager')
-        && !Object.keys(enterpriseManifest.dependencies ?? {}).includes('@heluo/forge-skills-manager')
-        && !enterpriseManifest.bundledDependencies?.includes('@heluo/forge-skills-manager'), { members });
+      record('enterprise-does-not-bundle-skills-manager', !members.includes('@heluo/forge-plugin-skills-manager')
+        && !Object.keys(enterpriseManifest.dependencies ?? {}).includes('@heluo/forge-plugin-skills-manager')
+        && !enterpriseManifest.bundledDependencies?.includes('@heluo/forge-plugin-skills-manager'), { members });
       record('legacy-sdd-member-retired', !members.includes('@heluo/forge-sdd'), { members });
     }
     const policy = ctx.get('policy');
@@ -521,8 +521,8 @@ try {
   record('dsh-available', true, evidence.env);
   // This rehearsal checks composition with synthetic credentials, not production storage.
   const first = buildEnterpriseBundle({ destination: join(dir, 'pack-v1') });
-  const engineeringFirst = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'pack-v1-engineering') });
-  const skillsManagerFirst = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(dir, 'pack-v1-skills-manager') });
+  const engineeringFirst = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: join(dir, 'pack-v1-engineering') });
+  const skillsManagerFirst = buildBundle({ entry: '@heluo/forge-plugin-skills-manager', destination: join(dir, 'pack-v1-skills-manager') });
   evidence.artifact = {
     sha256: sha256(first.tarball),
     members: first.members,
@@ -554,7 +554,7 @@ try {
   ];
   record('installed-final-tarball-closure', closure.length === 0, { errors: closure, isolatedEmptyStore: true, registryUnreachable: true });
   pinInstalledSuite('install');
-  const installedIamCli = join(enterpriseDir, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const installedIamCli = join(enterpriseDir, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   const provision = spawnSync('node', [
     installedIamCli, 'client-secret', 'set', '--issuer', 'https://iam.corp.example',
     '--client-id', 'forge-console', '--method', 'client_secret_post', '--ref', 'enterprise-oidc',
@@ -576,7 +576,7 @@ try {
   const baselineRows = new Map(parseRows(base.stdout ?? '').map((row) => [row.id, row]));
   const patchedRows = parseRows(patched.stdout ?? '');
   const patchedById = new Map(patchedRows.map((row) => [row.id, row]));
-  const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise/src/reflow.mjs');
+  const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise-bundle/src/reflow.mjs');
   const present = officialRows.filter((id) => baselineRows.has(id));
   record('installed-patch-disables-official-rows', base.status === 0 && patched.status === 0 && present.length > 0
     && present.every((id) => patchedById.get(id)?.disabled === true && baselineRows.get(id).disabled !== true),
@@ -591,7 +591,7 @@ try {
     .map(parseRows);
   const leavesByLayer = sections.map(leaves);
   const ownerCounts = (id) => leavesByLayer.map((list) => list.filter((row) => row.id === id).length);
-  const policyRows = leavesByLayer.map((layer) => layer.filter(({ id, name }) => id === 'heluo-policy' || name === '@heluo/forge-policy'));
+  const policyRows = leavesByLayer.map((layer) => layer.filter(({ id, name }) => id === 'heluo-policy' || name === '@heluo/forge-core-policy'));
   const actions = policyRows[0]?.[0]?.config?.catalog?.map(({ action }) => action);
   const expectedActions = [
     'gitee.issue.write', 'gitee.pr.write', 'change.clarification.write',
@@ -611,8 +611,8 @@ try {
   await probeCompactionDefaults(host, patchedRows);
   activateInFreshProcess('install');
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
-  const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });
-  const skillsManagerUpgraded = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(dir, 'pack-v2-skills-manager'), version: '0.1.1' });
+  const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });
+  const skillsManagerUpgraded = buildBundle({ entry: '@heluo/forge-plugin-skills-manager', destination: join(dir, 'pack-v2-skills-manager'), version: '0.1.1' });
   replaceBundleSet('upgrade', upgraded, engineeringUpgraded, skillsManagerUpgraded);
   activateInFreshProcess('upgrade');
   record('upgrade-to-0.1.1-keeps-composition-and-workspace', JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).version === '0.1.1' && intact());

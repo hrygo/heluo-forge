@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
-const ENTRY = ['node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs'];
+const ENTRY = ['node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs'];
 const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
 const REGISTRATION_SCHEMA = 2;
 const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
@@ -594,7 +594,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
     const installed = read(join(profileDir, INSTALL_RECORD));
     const install = objectOf(installed);
     if (entry === null || digest(entry) !== asset.entrySha256 || install?.schema !== 1
-        || install.package !== '@heluo/forge-enterprise' || install.tarballSha256 !== expectedTarballSha256
+        || install.package !== '@heluo/forge-enterprise-bundle' || install.tarballSha256 !== expectedTarballSha256
         || !SHA256.test(install.installedTreeSha256)) fail('IAM_CLI_TARGET_INCOMPATIBLE');
     // The launcher lock serializes installer changes to the common binary and
     // PATH. Auth commits only need the separate, short-lived registration lock.

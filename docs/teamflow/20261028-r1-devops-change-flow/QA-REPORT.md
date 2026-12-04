@@ -10,7 +10,7 @@
 
 | 项 | 值 |
 |---|---|
-| 交付物 | `packages/forge-devops`：19 个 src 模块、20 个测试文件（含本轮新增 `patch-mount.test.mjs`）、`cordis.patch.yml`、`README.md`、`package.json` |
+| 交付物 | `packages/forge-plugin-devops`：19 个 src 模块、20 个测试文件（含本轮新增 `patch-mount.test.mjs`）、`cordis.patch.yml`、`README.md`、`package.json` |
 | 运行环境 | Node v24.13.0；pnpm 11.28.5；`dsh` 0.2.1-rc.2（PATH）；仓库 `.dsh-version`=0.2.1-rc.3 |
 | 安装探针 | 临时 `DSH_HOME` + `dsh plugin --profile qa add <tarball>`；真实 web profile **未写入**（仅只读组合探测） |
 | 边界 | 未重启真实宿主、无企业 dop/gh 凭据、无浏览器（宿主沙箱限制；纯 host 插件无 UI，craft 评审 N/A） |
@@ -23,7 +23,7 @@
 | R-2 | 装配/卸载 E2E | `node logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/assembly-e2e.mjs` | **PASS** exit 0；`toolsAfterMount=9`、afterTeardown=0、artifacts 3 份 |
 | R-3 | 审查/报告 E2E | `node logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/e2e-review-report.mjs` | **PASS** exit 0；`commitRejected: PREFIX_MISSING`；报告终态断言成立 |
 | R-4 | **N-1 原文判据** | `bash logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/install-load-probe.sh` | **PASS** 输出 `PASS install+load`，exit 0；无 `POLICY_ACTION_UNREGISTERED`、无 `did not activate` |
-| R-5 | 包级套件 | `cd packages/forge-devops && node --test "test/*.test.mjs"` | **PASS 290/290**，0 fail（第 2 轮 287 → +3） |
+| R-5 | 包级套件 | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | **PASS 290/290**，0 fail（第 2 轮 287 → +3） |
 | R-6 | 全仓门禁 | `pnpm check` | **PASS** 1076/1076，exit 0（docs/repo/tarball/version 均绿） |
 | R-7 | 工作区卫生 | `git diff --check`；`git status --porcelain` | **PASS** exit 0；50 行均为源码/文档/日志，噪声目录 0 |
 
@@ -36,19 +36,19 @@
 | 修复后补丁层 | `dump_code=0 ids=2 dump_err=0` | `boot_err=0` |
 | 人为删掉 `config.catalog` | `dump_code=0 ids=2 dump_err=0` | `boot_err=2`：`dsh: warning: 1 entry did not activate` + `DevopsReadError: POLICY_ACTION_UNREGISTERED: 策略目录缺失或未开放只读动作：change.read, repository.read, issue.read, pr.read` |
 
-即：**只看 dump-config 必然漏掉 N-1 这一类**，故 AC-8 的证据链改为「安装 + 启动激活」，并由交付测试 `patch-mount.test.mjs`（3 用例）把该形态固化为门禁（解析分发文件本体 → 用其中配置真实装配策略+devops → 断言 9 工具、读经门禁放行、审计有记录 → 全仓扫描任何插入 `@heluo/forge-devops` 的补丁层）。
+即：**只看 dump-config 必然漏掉 N-1 这一类**，故 AC-8 的证据链改为「安装 + 启动激活」，并由交付测试 `patch-mount.test.mjs`（3 用例）把该形态固化为门禁（解析分发文件本体 → 用其中配置真实装配策略+devops → 断言 9 工具、读经门禁放行、审计有记录 → 全仓扫描任何插入 `@heluo/forge-plugin-devops` 的补丁层）。
 
 ## 5. 验收条件逐条核对（23 条）
 
 | AC | 判据（简） | 本轮证据 | 结论 |
 |---|---|---|---|
-| AC-1 | 补丁层用包根名、dump 可见 id | 补丁层 `- id: heluo-policy` + `- id: forge-devops` / `name: '@heluo/forge-devops'`（`cordis.patch.yml:36,47`）；组合 dump 可见两者 | PASS |
+| AC-1 | 补丁层用包根名、dump 可见 id | 补丁层 `- id: heluo-policy` + `- id: forge-devops` / `name: '@heluo/forge-plugin-devops'`（`cordis.patch.yml:36,47`）；组合 dump 可见两者 | PASS |
 | AC-2 | 分发白名单 | `npm pack --dry-run` → 22 文件，含 `cordis.patch.yml`、`README.md`、`src/*.mjs` | PASS |
-| AC-3 | 依赖协议 | tarball 无 `workspace:`；`@heluo/forge-policy` 以 bundled 闭包入包（`0.1.0`） | PASS |
+| AC-3 | 依赖协议 | tarball 无 `workspace:`；`@heluo/forge-core-policy` 以 bundled 闭包入包（`0.1.0`） | PASS |
 | AC-4 | 宿主依赖 | src 无 `@deepseek-ai/*`、无 react 导入（bare host imports=0）→ 无真实宿主依赖，N/A 成立 | PASS |
 | AC-5 | 产物与源码同步 | 分发 `src/` 与工作树逐文件 sha256 **19/19 一致**（分发即源码，无 `lib` 陈旧产物） | PASS |
-| AC-6 | 装载安全 | `node -e "import('./packages/forge-devops/src/index.mjs')"` exit 0；导出 30 个符号，顶层不触 `ctx`/env | PASS |
-| AC-7 | 真实装入 | 隔离 profile：`dependencies` 出现 `@heluo/forge-devops`、`bundles` 含包名（R-4 内完成）；**真实 web profile 待人工**（§8，前置：先删 UAT 段） | 隔离 PASS / 真机待人工 |
+| AC-6 | 装载安全 | `node -e "import('./packages/forge-plugin-devops/src/index.mjs')"` exit 0；导出 30 个符号，顶层不触 `ctx`/env | PASS |
+| AC-7 | 真实装入 | 隔离 profile：`dependencies` 出现 `@heluo/forge-plugin-devops`、`bundles` 含包名（R-4 内完成）；**真实 web profile 待人工**（§8，前置：先删 UAT 段） | 隔离 PASS / 真机待人工 |
 | AC-8 | 装入后真实加载 | R-4 `PASS install+load`（rc.2 隔离 profile 实测）；`patch-mount` 断言 9 工具 + 门禁放行 + 审计落账；**重启真实宿主 = NOT RUN** | 隔离 PASS / 真机待人工 |
 | AC-9 | 安装带回滚 | 隔离 profile `remove` exit 0，`dependencies` 清空、`bundles` 仅剩基础项；真实 profile 卸载步骤见 §8 | PASS（隔离） |
 | AC-10 | 唯一入口只要变更号 | 探针 F1：缺参/中文/多参均 `MISSING_OR_INVALID` + 期望格式，零流程调用 | PASS |
@@ -70,8 +70,8 @@
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| P3-1 | P3 | 澄清回写 / 工具面 | 1) `grep -n "clarifyWrite" packages/forge-devops/src/index.mjs`；2) 观察工具参数 schema | 澄清单副本可经门禁落 gh issue comment，或被显式标注为未接线 | `index.mjs:269 clarifyWrite` 硬编码返回 `denied`；`tools.mjs` 的 `forge_devops_clarify_write` 只收 `target/body`；`flow.mjs` 未暴露该通道 → `actions.mjs` 的 issue 分支不可达 | AC-14（非强制项） | `grep -c "status: 'denied'" packages/forge-devops/src/index.mjs` 与 `grep -n "clarifyWrite" packages/forge-devops/src/flow.mjs` | 前者缩减为 0 或后者新增调用 `writeClarification` 的入口 |
-| P3-2 | P3 | 测试夹具（仓库卫生） | `grep -rnE "/Use[s]rs/" packages/forge-devops/test/` | 仓库内不出现本机绝对路径（AGENTS.md §1 用占位） | 2 命中：`test/context.test.mjs:244` 的假命令含开发者家目录绝对路径（`…/corp/bin/dop`），`:261` 的断言复用它 | AC-22 精神（非阻断） | `grep -rnE "/Use[s]rs/" packages/forge-devops/test/ \| wc -l` | 输出 0（改用 `<home>/ci/...` 之类中性占位并同步断言） |
+| P3-1 | P3 | 澄清回写 / 工具面 | 1) `grep -n "clarifyWrite" packages/forge-plugin-devops/src/index.mjs`；2) 观察工具参数 schema | 澄清单副本可经门禁落 gh issue comment，或被显式标注为未接线 | `index.mjs:269 clarifyWrite` 硬编码返回 `denied`；`tools.mjs` 的 `forge_devops_clarify_write` 只收 `target/body`；`flow.mjs` 未暴露该通道 → `actions.mjs` 的 issue 分支不可达 | AC-14（非强制项） | `grep -c "status: 'denied'" packages/forge-plugin-devops/src/index.mjs` 与 `grep -n "clarifyWrite" packages/forge-plugin-devops/src/flow.mjs` | 前者缩减为 0 或后者新增调用 `writeClarification` 的入口 |
+| P3-2 | P3 | 测试夹具（仓库卫生） | `grep -rnE "/Use[s]rs/" packages/forge-plugin-devops/test/` | 仓库内不出现本机绝对路径（AGENTS.md §1 用占位） | 2 命中：`test/context.test.mjs:244` 的假命令含开发者家目录绝对路径（`…/corp/bin/dop`），`:261` 的断言复用它 | AC-22 精神（非阻断） | `grep -rnE "/Use[s]rs/" packages/forge-plugin-devops/test/ \| wc -l` | 输出 0（改用 `<home>/ci/...` 之类中性占位并同步断言） |
 
 **根因（N-1，已关闭，留档）**：`cordis.patch.yml` 只插 `id`/`name` 不配 `catalog`；`forge-policy` 默认空目录并拒绝挂载。修复后补丁层含四动作（`target`：change/repository/issue/pull-request）+ 内存 `audit`（`allowNonDurable: true`，试点级；生产需注入持久 sink）。
 
@@ -81,15 +81,15 @@
 |---|---|---|---|
 | N-1 | P1 | **已关闭** | R-4 exit 0 `PASS install+load`；`probe-strength.sh` 输出 `STRENGTH ok`（删 catalog → `boot_err=2`，修复后 `boot_err=0`）；`node --test test/patch-mount.test.mjs` 3/3；`pnpm check` exit 0 |
 
-**同类命中计数对比**：修复前「`packages/*/cordis.patch.yml` 中插入 `@heluo/forge-devops` 但缺 `catalog`/`audit`」= **1**（本包自身）；修复后同一扫描 = **0**（`patch-mount.test.mjs` 用例 3 全仓扫描，仅 `.agents/worktrees/` 下的 gitignore 副本除外，不属分发范围）。
+**同类命中计数对比**：修复前「`packages/*/cordis.patch.yml` 中插入 `@heluo/forge-plugin-devops` 但缺 `catalog`/`audit`」= **1**（本包自身）；修复后同一扫描 = **0**（`patch-mount.test.mjs` 用例 3 全仓扫描，仅 `.agents/worktrees/` 下的 gitignore 副本除外，不属分发范围）。
 
 ## 8. 人工补测清单（环境限制，非交付缺陷）
 
 | 项 | 验收判据 | 方法/工具 | 前置 |
 |---|---|---|---|
-| AC-7 真实装入 | 真实 profile `dependencies` 出现 `@heluo/forge-devops`，`dsh.profile.bundles` 含包名，且**无重复 id** | `dsh plugin --profile web add <tarball 绝对路径>`；dsh 0.2.1-rc.2 | **必须先删真实 profile `cordis.patch.yml` 第 158–180 行 UAT 段**：当前仍在，3 条 `file://`（`id: forge-policy` / `heluo-uat-reader` / `id: forge-devops`）；实测叠加本包补丁层后 `- id: forge-devops` 出现 2 次（组合输出第 1700、1729 行）。备份 `cordis.patch.yml.bak-uat-20261028`（156 行）已存在，可直接回退 |
+| AC-7 真实装入 | 真实 profile `dependencies` 出现 `@heluo/forge-plugin-devops`，`dsh.profile.bundles` 含包名，且**无重复 id** | `dsh plugin --profile web add <tarball 绝对路径>`；dsh 0.2.1-rc.2 | **必须先删真实 profile `cordis.patch.yml` 第 158–180 行 UAT 段**：当前仍在，3 条 `file://`（`id: forge-policy` / `heluo-uat-reader` / `id: forge-devops`）；实测叠加本包补丁层后 `- id: forge-devops` 出现 2 次（组合输出第 1700、1729 行）。备份 `cordis.patch.yml.bak-uat-20261028`（156 行）已存在，可直接回退 |
 | AC-8 重启真实加载 | 重启后启动日志/插件列表出现插件；工具面 9 个（4 只读 + 聚合 + 3 写 + 落盘）；`--dump-config` 中 `id: forge-devops` 唯一 | 重启宿主 + `dsh --profile web --dump-config`；rc.2 实测，rc.3 记 NOT RUN | 同上 |
-| AC-9 回滚演练 | `dsh plugin --profile web remove @heluo/forge-devops` 后包从 `dependencies`/`bundles` 摘除，UAT 段按需恢复，宿主可启动 | 同上 CLI；装后立即演练 | 安装完成后立刻 |
+| AC-9 回滚演练 | `dsh plugin --profile web remove @heluo/forge-plugin-devops` 后包从 `dependencies`/`bundles` 摘除，UAT 段按需恢复，宿主可启动 | 同上 CLI；装后立即演练 | 安装完成后立刻 |
 | 企业 dop/gh | 真实 endpoint 取数与真实 `gh issue create/comment`（先展示目标仓库与对象、人工确认一次）；证据标 `enterprise`，mock 不得记企业已联调 | 企业凭据（当前未注入，`CONFIG_MISSING` fail closed 已验证） | 凭据可用时 |
 | UAT/CI/CD 边界 | 只读核对企业既有流水线，不发起部署、不建第二套流程 | 企业 CI/CD | 企业环境 |
 | 浏览器/视觉 | N/A：纯 host 插件无 UI | — | — |

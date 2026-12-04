@@ -200,17 +200,17 @@ const HOST_PROBE_INPUTS = new Set([
 
 // Packages imported by the probe or mounted by the enterprise patch it loads.
 const HOST_PROBE_PACKAGES = new Set([
-  'forge-brand',
-  'forge-credentials-keychain',
-  'forge-devops',
-  'forge-devops-workbench',
-  'forge-engineering',
-  'forge-enterprise',
-  'forge-experts',
-  'forge-gitee',
-  'forge-iam',
-  'forge-policy',
-  'forge-skills-manager',
+  'forge-core-brand',
+  'forge-core-credentials-keychain',
+  'forge-plugin-devops',
+  'forge-plugin-devops-workbench',
+  'forge-engineering-bundle',
+  'forge-enterprise-bundle',
+  'forge-plugin-experts',
+  'forge-plugin-gitee',
+  'forge-core-iam',
+  'forge-core-policy',
+  'forge-plugin-skills-manager',
 ]);
 
 function isHostProbeInput(path) {

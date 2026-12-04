@@ -48,7 +48,7 @@
 
 ## 3. 为什么需要最小私有见证
 
-当前[模型模块](<../../packages/forge-iam/src/model-gate.mjs>)只做纯判定；getView/getPrincipal 是缓存只读，不提供操作级会话连续性证据。测试专用注册回调已由实际 IAM 工厂交出只读 witness source；它只能见证本地会话，不授业务权限。
+当前[模型模块](<../../packages/forge-core-iam/src/model-gate.mjs>)只做纯判定；getView/getPrincipal 是缓存只读，不提供操作级会话连续性证据。测试专用注册回调已由实际 IAM 工厂交出只读 witness source；它只能见证本地会话，不授业务权限。
 
 见证在 signOut、cancel 和 dispose 的首个 await 前失效。会话采纳、实际 provider 解绑或替换使旧见证失效。绑定控制器只表达真实依赖的绑定代际，不维护第二份登录真相。
 
@@ -62,7 +62,7 @@
 
 ### 4.1 工具：复用 policy，不随 IAM 卸载撤闸
 
-复用[现有 policy 执行屏障](<../../packages/forge-policy/src/index.mjs>)及同步 tools.guard。消费 owner 与 IAM 实例分别拥有生命周期；IAM 缺席时保护仍在，只返回拒绝。仅处理测试组合明确登记的合成 action；普通未登记工具保持原有行为。
+复用[现有 policy 执行屏障](<../../packages/forge-core-policy/src/index.mjs>)及同步 tools.guard。消费 owner 与 IAM 实例分别拥有生命周期；IAM 缺席时保护仍在，只返回拒绝。仅处理测试组合明确登记的合成 action；普通未登记工具保持原有行为。
 
 许可准备和必要审计在异步阶段完成。最终 guard 只同步复验原见证、原许可、同一执行对象与规范化输入，不 await。若合成 callee 自身还要 await，发送前再次同步复验，复验到假下游之间不再 await。未经该入口的工具不在声明范围内。
 

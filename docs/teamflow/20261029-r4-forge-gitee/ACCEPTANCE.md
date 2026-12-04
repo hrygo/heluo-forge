@@ -1,7 +1,7 @@
-# ACCEPTANCE — r4 `@heluo/forge-gitee`（企业 Gitee 研发闭环插件）
+# ACCEPTANCE — r4 `@heluo/forge-plugin-gitee`（企业 Gitee 研发闭环插件）
 
 - 需求夹：`docs/teamflow/20261029-r4-forge-gitee/`（PRD 25 条 AC / TECHNICAL 蓝图 / QA-REPORT 复核轮）
-- 验收对象：`packages/forge-gitee`（独立单安装单元；3 读 + 5 受控写，8 个 `forge_gitee_*` 工具）
+- 验收对象：`packages/forge-plugin-gitee`（独立单安装单元；3 读 + 5 受控写，8 个 `forge_gitee_*` 工具）
   > r7 修订：原文结论为「3 读 + 5 受控写」；现为「3 读 + 1 只读判定 + 4 受控写」，8 个工具不变，判定随包登记为只读（target 逐字 change）、4 个写仍 denied。
 - 验收方式：独立复跑 QA 检查器 + 静态核对 + 架构一致性对照；不以“文件存在 / README 自称可用 / 历史记录”作证据
 - 环境：Node 24.13.0；`dsh` 0.2.1-rc.2（PATH 内，隔离 `DSH_HOME` 下装入）；目标 `.dsh-version` 为 0.2.1-rc.3；分支 `feat/devops-change-flow`（改动未提交，符合 PRD §10.2）；复跑时间 2026-10-29 20:04–20:08（+08:00）
@@ -10,12 +10,12 @@
 
 | AC | 判据要点 | 本轮证据（命令 → 结果） | 判定 |
 |---|---|---|---|
-| AC-1 | 补丁清单指向存在文件；insert 行 name 为包根名 | `package.json` 的 `dsh.bundle.patch=./cordis.patch.yml`；补丁解析出 2 行，name 均 `@heluo/forge-gitee`（根名）；`tests/plugin-patch-layers.test.mjs` 8/8 | 通过 |
+| AC-1 | 补丁清单指向存在文件；insert 行 name 为包根名 | `package.json` 的 `dsh.bundle.patch=./cordis.patch.yml`；补丁解析出 2 行，name 均 `@heluo/forge-plugin-gitee`（根名）；`tests/plugin-patch-layers.test.mjs` 8/8 | 通过 |
 | AC-2 | `files` 覆盖入口声明与 src，打包无 test/tgz | `npm pack --dry-run`（包目录）→ 14 文件：`cordis.patch.yml`+`src/`(11)+README+package.json；test、tgz 均不在 | 通过 |
-| AC-3 | 安装单元依赖为真实 semver、零本地协议 | `tk1-bundle-closure.mjs` → `problems: []`，`@heluo/forge-policy` 闭包为 0.1.0；真实 `dsh plugin add` 安装成功（pnpm 解析通过） | 通过 |
-| AC-4 | src 零宿主/React 导入，依赖仅策略包 | `qa-r4-shape.mjs` 23/23；`dependencies` 仅 `@heluo/forge-policy`；`@deepseek-ai/*`、`react` import 计数 0 | 通过 |
+| AC-3 | 安装单元依赖为真实 semver、零本地协议 | `tk1-bundle-closure.mjs` → `problems: []`，`@heluo/forge-core-policy` 闭包为 0.1.0；真实 `dsh plugin add` 安装成功（pnpm 解析通过） | 通过 |
+| AC-4 | src 零宿主/React 导入，依赖仅策略包 | `qa-r4-shape.mjs` 23/23；`dependencies` 仅 `@heluo/forge-core-policy`；`@deepseek-ai/*`、`react` import 计数 0 | 通过 |
 | AC-5 | 无 lib/dist；入口与工作区逐字节一致 | `tests/bundle-gitee.test.mjs` 断言入口 sha256 一致；包内无 `lib/`、`dist/`；`main`/`exports` 所指文件全在包内 | 通过 |
-| AC-6 | 动态 import 安全、顶层不抛错 | `node --input-type=module -e "await import('./packages/forge-gitee/src/index.mjs')"` → exit 0；缺能力路径抛可读 `GiteeMountError`（entry 用例） | 通过 |
+| AC-6 | 动态 import 安全、顶层不抛错 | `node --input-type=module -e "await import('./packages/forge-plugin-gitee/src/index.mjs')"` → exit 0；缺能力路径抛可读 `GiteeMountError`（entry 用例） | 通过 |
 | AC-7 | 默认 catalog 3 条只读、0 写、显式 audit/config | 补丁 3 条 `kind:read`（repository/issue/pr），无 write；`audit: memory/allowNonDurable`；插件行 `config: {}`；空 catalog 即 denied（patch-mount 用例）<br>r7 修订：原文结论为「默认 catalog 3 条只读」；现为 4 条（3 读 + 1 只读判定，kind: read、target 逐字 change、egress: allow），0 条 write 不变。 | 通过 |
 | AC-8 | 探测 profile 真实装入并回读清单 | `qa-r4-install-load.sh`：隔离 `DSH_HOME` 下 `dsh plugin --profile qa add <tgz>` → `dependencies` 与 `dsh.profile.bundles` 均出现包名；**用户真实 `web` profile 未装**（人工补测） | 通过（等价证据） |
 | AC-9 | 重启后加载、工具可枚举、无静默跳过 | 隔离 profile 启动 0 行激活失败；`qa-r4-host-contract.mjs` 以真实 `@deepseek-ai/dsh-tools@0.2.1-rc.2` 的 `register()` 判据验 8/8 工具、契约问题 0；会话内枚举无宿主命令可查（人工补测） | 通过（间接证据） |
@@ -40,9 +40,9 @@
 
 | # | 判据 | 实测 |
 |---|---|---|
-| 1 | 有 profile 层加载入口、name 为包根名 | `cordis.patch.yml` 两行均 `name: '@heluo/forge-gitee'`（根名，非子路径） |
+| 1 | 有 profile 层加载入口、name 为包根名 | `cordis.patch.yml` 两行均 `name: '@heluo/forge-plugin-gitee'`（根名，非子路径） |
 | 2 | 入口声明进分发白名单 | `files` 含 `cordis.patch.yml`；tgz 清单 14 文件含该文件与 `src/index.mjs` |
-| 3 | 依赖协议可解析（无 workspace:/file:/link:） | 安装单元闭包后 `@heluo/forge-policy=0.1.0`，真实 `dsh plugin add` 成功；`tk1` `problems: []` |
+| 3 | 依赖协议可解析（无 workspace:/file:/link:） | 安装单元闭包后 `@heluo/forge-core-policy=0.1.0`，真实 `dsh plugin add` 成功；`tk1` `problems: []` |
 | 4 | 宿主依赖按 peer/可选声明 | 包内 `dependencies` 仅策略包；`@deepseek-ai/*` 零出现（shape 23/23） |
 | 5 | 构建产物与源码同步 | 纯 ESM 直发 `src`，无 lib/dist；`bundle-gitee.test.mjs` 断言入口 sha256 与工作区逐字节一致 |
 | 6 | 装载安全（顶层不抛错） | 动态 import exit 0（ESM，`require` 不适用） |
@@ -57,14 +57,14 @@
 - **隔离与漂移**：`src` 对 `@deepseek-ai/*`、`react` import 为 0；`gitee-adapter` 不导入 `gh-adapter`（仅注释提及）；`GITEE_*` 字段表独立且与 JSON 子集同对象；`GH_*` 仅作默认凭据 env 名（`GH_TOKEN`/`GH_HOST`），无 GitHub 语义常量。无适配器漂移。
 - **受控重复**：唯一 `execFile` 出口、幂等台账、review 渲染、交付判定与 `forge-devops` 存在重复；TECHNICAL 决策 D-3 以“PRD 不改既有包 + 静态不变量测试”替代抽公共包。验收认为该取舍成立（抽包会扩大既有 provider 回归面与范围），无需返工。
 - **结论**：结构符合技术蓝图，无“应抽取未抽取”、无破坏既有结构。唯一偏差点为证据字段 `hostVersion` 运行期恒 null（D-4，P3 口径问题，非架构返工）。
-- **既有风险（非本需求引入）**：`packages/forge-enterprise/cordis.patch.yml:33` 与 `packages/forge-devops/cordis.patch.yml:42` 同为 `- id: heluo-policy`，同装会覆盖；AC-13 仅定义 devops×gitee 对，本需求未触碰这两个文件，列为产品级另案（D-5）。
+- **既有风险（非本需求引入）**：`packages/forge-enterprise-bundle/cordis.patch.yml:33` 与 `packages/forge-plugin-devops/cordis.patch.yml:42` 同为 `- id: heluo-policy`，同装会覆盖；AC-13 仅定义 devops×gitee 对，本需求未触碰这两个文件，列为产品级另案（D-5）。
 
 ## 4. 证据表（AC-24 口径：命令/时间/宿主版本/目标对象/来源类型）
 
 | 命令 | 时间（2026-10-29） | 宿主版本 | 目标对象 | 来源类型 | 结果 |
 |---|---|---|---|---|---|
 | `pnpm check` | 20:04 | 0.2.1-rc.2 | 仓库根（docs/repo/bundles/version + 全量用例） | 本机离线 | exit 0；1391/1391 pass |
-| `node --test "packages/forge-gitee/test/*.test.mjs"` | 20:08 | 同上 | `packages/forge-gitee` | 离线桩（真实子进程/真策略） | 171/171 pass |
+| `node --test "packages/forge-plugin-gitee/test/*.test.mjs"` | 20:08 | 同上 | `packages/forge-plugin-gitee` | 离线桩（真实子进程/真策略） | 171/171 pass |
 | `node --test tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs` | 20:08 | 同上 | 仓库级分发/补丁门禁 | 离线静态 | 8/8 pass |
 | `node logs/.../qa-r4-mainpath.mjs` | 20:05 | 同上 | 8 工具主路径（读/写/越界/幂等） | 离线桩 | 42/42，`TERMINAL ok` |
 | `node logs/.../qa-r4-host-contract.mjs` | 20:05 | `dsh-tools@0.2.1-rc.2` | 8 个工具定义 | 真实 `register()` 判据 | 8/8，契约问题 0 |

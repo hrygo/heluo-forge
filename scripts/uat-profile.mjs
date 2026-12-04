@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 export const DEFAULT_PROFILE = 'heluo-r15-uat';
 export const DEFAULT_PORT = 48490;
 export const UAT_ENTRIES = Object.freeze(['heluo-gitee', 'forge-devops']);
-export const UAT_PACKAGES = Object.freeze(['@heluo/forge-gitee', '@heluo/forge-devops']);
+export const UAT_PACKAGES = Object.freeze(['@heluo/forge-plugin-gitee', '@heluo/forge-plugin-devops']);
 export const PATCH_LAYER_FILE = 'cordis.patch.yml';
 
 /**
@@ -33,9 +33,9 @@ export const PATCH_LAYER_FILE = 'cordis.patch.yml';
  * 所以"挂载了"只能由同时带分区 id 与属主包名的注册证据证明；任意 `slot` 字样都不算。
  */
 export const UAT_SECTIONS = Object.freeze([
-  { id: 'devops-readiness', order: 29, owner: '@heluo/forge-devops' },
-  { id: 'gitee', order: 50, owner: '@heluo/forge-gitee' },
-  { id: 'devops', order: 60, owner: '@heluo/forge-devops' },
+  { id: 'devops-readiness', order: 29, owner: '@heluo/forge-plugin-devops' },
+  { id: 'gitee', order: 50, owner: '@heluo/forge-plugin-gitee' },
+  { id: 'devops', order: 60, owner: '@heluo/forge-plugin-devops' },
 ]);
 
 /**
@@ -43,8 +43,8 @@ export const UAT_SECTIONS = Object.freeze([
  * 所以默认计划分别安装这两个 tarball；企业组合包仅在显式 `--tarball` 时作为可选附加。
  */
 export const BUNDLE_ARTIFACTS = Object.freeze([
-  { package: '@heluo/forge-devops', entry: 'forge-devops', file: 'heluo-forge-devops-0.1.0.tgz' },
-  { package: '@heluo/forge-gitee', entry: 'heluo-gitee', file: 'heluo-forge-gitee-0.1.0.tgz' },
+  { package: '@heluo/forge-plugin-devops', entry: 'forge-devops', file: 'heluo-forge-plugin-devops-0.1.0.tgz' },
+  { package: '@heluo/forge-plugin-gitee', entry: 'heluo-gitee', file: 'heluo-forge-plugin-gitee-0.1.0.tgz' },
 ]);
 
 /** 失败信号：装错了会在冷启动日志里出现这些字样（大小写不敏感）。 */
@@ -139,7 +139,7 @@ export function planUat({ profile = DEFAULT_PROFILE, tarball, port = DEFAULT_POR
   });
   if (tarball !== undefined) {
     const enterprisePath = resolve(root, tarball);
-    artifacts.push({ package: '@heluo/forge-enterprise', entry: 'forge-enterprise', path: enterprisePath, exists: existsSync(enterprisePath) });
+    artifacts.push({ package: '@heluo/forge-enterprise-bundle', entry: 'forge-enterprise', path: enterprisePath, exists: existsSync(enterprisePath) });
   }
 
   const warnings = [];
@@ -152,10 +152,10 @@ export function planUat({ profile = DEFAULT_PROFILE, tarball, port = DEFAULT_POR
   const install = artifacts.map((artifact) => `dsh plugin --profile ${profile} add ${artifact.path}`);
   const remove = [
     `node scripts/uninstall-devops.mjs --profile ${profile}`,
-    `dsh plugin --profile ${profile} remove @heluo/forge-gitee`,
-    `dsh plugin --profile ${profile} remove @heluo/forge-devops`,
+    `dsh plugin --profile ${profile} remove @heluo/forge-plugin-gitee`,
+    `dsh plugin --profile ${profile} remove @heluo/forge-plugin-devops`,
   ];
-  if (tarball !== undefined) remove.push(`dsh plugin --profile ${profile} remove @heluo/forge-enterprise`);
+  if (tarball !== undefined) remove.push(`dsh plugin --profile ${profile} remove @heluo/forge-enterprise-bundle`);
 
   return {
     profile,
@@ -196,7 +196,7 @@ export function planUat({ profile = DEFAULT_PROFILE, tarball, port = DEFAULT_POR
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** 分区 id 必须是独立词：`devops` 不能命中 `devops-readiness` 或 `@heluo/forge-devops`。 */
+/** 分区 id 必须是独立词：`devops` 不能命中 `devops-readiness` 或 `@heluo/forge-plugin-devops`。 */
 function hasToken(text, token) {
   return new RegExp(`(?<![\\w-])${escapeRegExp(token)}(?![\\w-])`).test(text);
 }
