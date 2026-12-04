@@ -115,7 +115,7 @@
 | 仓库详情 | `repo view <仓库>` | `--json`（无值） | `name`、`path`、`path_with_namespace`、`description`、`default_branch`、`visibility`、`web_url`、`last_activity_at`、`archived`、`ssh_url_to_repo`、`http_url_to_repo` |
 | 仓库清单 | `repo list` | `--json`（无值）、`--limit` | `created_at`、`description`、`fork_from_path`、`http_url`、`id`、`last_activity_at`、`name`、`path_with_namespace`、`ssh_url` |
 | Issue 详情 | `issue view <编号> -R` | `--json`（无值）、`-R` | `author`、`created_at`、`description`、`id`、`labels`、`priority`、`state`、`title` |
-| Issue 清单 | `issue list` | `-R`、`--json`（无值）、`--state`、`--limit` | `description`、`id`、`labels`、`title`、`updated_at` |
+| Issue 清单 | `issue list` | `-R`、`--json`（无值）、`--state`、`--search`、`--limit` | `description`、`id`、`labels`、`title`、`updated_at` |
 | PR 详情 | `pr view <编号> -R` | `--json`（无值）、`-R` | `iid`、`title`、`state`、`web_url`、`updated_at`、`source_branch`、`target_branch`、`merge_status`、`merged_at`、`user_notes_count` |
 | PR 清单 | `pr list` | `-R`、`--json`（无值）、`--state`、`--limit` | `iid`、`title`、`state`、`web_url`、`source_branch`、`target_branch`、`merge_status` |
 | Issue 创建/评论 | `issue create` / `issue comment` | `-R`、`--title`、`--body` | —（人类文本，解析编号/链接） |

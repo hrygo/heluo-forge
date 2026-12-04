@@ -62,10 +62,10 @@ test('合成正例：平台结构化关联齐备时，双入口回到同一变�
   assert.equal(fromGitee.sideEffects.writeCommandCalls, 0);
 });
 
-test('内网标题匹配分流（A1）：经 state=all 全量检索 + issue view 核状态，1 条活跃直接复用、0 条全量指示新建', async () => {
+test('内网标题匹配分流（A1）：经 created + processing 双状态 --search 检索并逐条 issue view 核状态，1 条活跃直接复用、0 条全量指示新建', async () => {
   const { titleMatchFlow } = await runSyntheticSuite();
 
-  // 恰好命中 1 条活跃 Issue（processing 状态）：走 state=all 检索并核实状态后直接复用
+  // 恰好命中 1 条活跃 Issue（created 仅有模糊误命中单被标题过滤，processing 命中 1 条）→ 直接复用
   const single = titleMatchFlow.single;
   assert.equal(single.status, 'verified_by_title_match');
   assert.equal(single.associationMode, 'title_match_single');
@@ -75,8 +75,12 @@ test('内网标题匹配分流（A1）：经 state=all 全量检索 + issue view
   assert.equal(single.sideEffects.teamflowStartCalls, 1);
   assert.equal(single.sideEffects.writeCommandCalls, 0);
   assert.ok(
-    single.sideEffects.executedCommands.some((c) => c.args.includes('--state') && c.args.includes('all')),
-    '清单检索必须显式传 --state all，不能漏掉 processing 态 Issue',
+    single.sideEffects.executedCommands.some((c) => c.args.includes('--state') && c.args.includes('created') && c.args.includes('--search') && c.args.includes('ARD123456')),
+    '必须用 --search <变更号> 查询 --state created',
+  );
+  assert.ok(
+    single.sideEffects.executedCommands.some((c) => c.args.includes('--state') && c.args.includes('processing') && c.args.includes('--search') && c.args.includes('ARD123456')),
+    '必须用 --search <变更号> 查询 --state processing',
   );
   assert.ok(
     single.sideEffects.executedCommands.some((c) => c.args[0] === 'issue' && c.args[1] === 'view'),
@@ -85,7 +89,7 @@ test('内网标题匹配分流（A1）：经 state=all 全量检索 + issue view
   assert.match(single.associationNotice, /标题匹配（非平台结构化关联）/);
   assert.ok(single.structuredGaps.some((g) => g.code === 'MISSING_STRUCTURED_CHANGE_LINK'));
 
-  // 命中 0 条且清单全量覆盖：指示经受控写门禁新建 Issue 并回读
+  // 命中 0 条且两次检索均全量覆盖：指示经受控写门禁新建 Issue 并回读
   const zero = titleMatchFlow.zero;
   assert.equal(zero.status, 'create_issue_needed');
   assert.equal(zero.associationMode, 'title_match_empty');
@@ -198,7 +202,7 @@ test('B5 + B7 回归：写命令审计能失败；候选清单与单条详情自
   assert.ok(mismatch.blockingGaps.some((g) => g.code === 'CANDIDATE_LIST_MISMATCH'));
 });
 
-test('企业模式探针（B3 + B4）：入口 1 经 --workspace-repo 走 state=all 清单发现 Issue，入口 2 直接读 --issue，双路径独立互证且零写命令', async () => {
+test('企业模式探针（B3 + B4）：入口 1 经 --workspace-repo 走 created+processing 双状态 --search 发现 Issue，入口 2 直接读 --issue，双路径独立互证且零写命令', async () => {
   const invoked = [];
   const fakeExec = async (bin, args) => {
     invoked.push([bin, ...args].join(' '));
@@ -271,6 +275,7 @@ test('企业模式探针（B3 + B4）：入口 1 经 --workspace-repo 走 state=
   assert.equal(report.fromGitee.issueId, 'I2N6');
   assert.ok(report.fromDop.structuredGaps.some((g) => g.code === 'MISSING_STRUCTURED_CHANGE_LINK'));
   assert.equal(report.fromDop.requirementRevision.gitee.kind, 'content_digest');
-  assert.ok(invoked.some((cmd) => cmd.includes('issue list') && cmd.includes('--state all')), '入口 1 必须真实执行全状态清单检索');
+  assert.ok(invoked.some((cmd) => cmd.includes('issue list') && cmd.includes('--state created') && cmd.includes('--search ARD100')), '入口 1 必须按 --search 查 created 存量');
+  assert.ok(invoked.some((cmd) => cmd.includes('issue list') && cmd.includes('--state processing') && cmd.includes('--search ARD100')), '入口 1 必须按 --search 查 processing 存量');
   assert.equal(countWriteCommands(invoked), 0, '企业取证严禁触发任何写命令');
 });

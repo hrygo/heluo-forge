@@ -560,8 +560,9 @@ test('AC-9/14: 三个读工具名、顺序与参数面固定', async () => {
     assert.equal(typeof definition.output.render, 'function');
   }
   assert.deepEqual(Object.keys(definitions[0].parameters.properties), ['target']);
+  assert.deepEqual(Object.keys(definitions[1].parameters.properties), ['target', 'list', 'state', 'search', 'limit', 'json']);
+  assert.deepEqual(Object.keys(definitions[2].parameters.properties), ['target', 'list', 'state', 'limit', 'json']);
   for (const definition of definitions.slice(1)) {
-    assert.deepEqual(Object.keys(definition.parameters.properties), ['target', 'list', 'state', 'limit', 'json']);
     // D-1：参数面只能用宿主支持的子集（`minimum`/`maximum` 会被宿主判为不支持的关键字，
     // 取数边界由适配器 `ARG_INVALID` 强制）。范围仍要以文案写出来，模型看得见。
     assert.deepEqual(hostSchemaViolations(definition.parameters, 'parameters'), []);

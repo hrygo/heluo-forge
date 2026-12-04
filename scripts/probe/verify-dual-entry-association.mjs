@@ -443,15 +443,33 @@ export function evaluateDualEntryAssociation({
         detail: `当前仓库命中 ${activeMatchedCandidates.length} 条标题含 ${dopChangeId || expectedChangeId} 的活跃 Issue，无法自动唯一选定`,
       });
     } else if (isZeroCandidateCreateCase) {
-      // A1：0 条结论必须满足清单全量覆盖（显式 state='all'、未满页、total_count <= count），否则严禁自动建单
+      // A1：0 条结论必须满足活跃态全量覆盖（state='all' 或同时查完 created + processing，且均未满页、total_count <= count）
       const cov = isPlainObject(listCoverage) ? listCoverage : null;
       const limit = Number.isInteger(cov?.limit) && cov.limit > 0 ? cov.limit : GITEE_LIST_LIMIT;
       const count = Number.isInteger(cov?.count) ? cov.count : null;
       const totalCount = Number.isInteger(cov?.totalCount) ? cov.totalCount : null;
       const stateFilter = text(cov?.stateFilter);
-      const stateIncomplete = cov !== null && stateFilter !== '' && stateFilter !== 'all';
+      const statesQueried = Array.isArray(cov?.statesQueried)
+        ? cov.statesQueried.map((s) => text(s)).filter((s) => s !== '')
+        : [];
+      const coversActiveStates = stateFilter === 'all'
+        || (statesQueried.includes('created') && statesQueried.includes('processing'));
+      const stateIncomplete = cov !== null
+        && (stateFilter !== '' || statesQueried.length > 0)
+        && !coversActiveStates;
+      const queries = Array.isArray(cov?.queries) ? cov.queries : [];
+      const anyQueryIncomplete = queries.some((q) => {
+        const qLimit = Number.isInteger(q?.limit) && q.limit > 0 ? q.limit : limit;
+        const qCount = Number.isInteger(q?.count) ? q.count : null;
+        const qTotal = Number.isInteger(q?.totalCount) ? q.totalCount : null;
+        return (qTotal !== null && qCount !== null && qTotal > qCount)
+          || (qCount !== null && qCount >= qLimit)
+          || q?.truncated === true;
+      });
       const pageIncomplete = cov !== null && (
-        (totalCount !== null && count !== null && totalCount > count)
+        anyQueryIncomplete
+        || cov.incomplete === true
+        || (totalCount !== null && count !== null && totalCount > count)
         || (count !== null && count >= limit)
         || cov.truncated === true
       );
@@ -460,13 +478,13 @@ export function evaluateDualEntryAssociation({
         blockingGaps.push({
           source: 'gitee',
           code: 'ISSUE_LIST_STATE_INCOMPLETE',
-          detail: `清单检索仅过滤了 state=${stateFilter}（未覆盖 all，可能漏掉 processing 态已有 Issue），不得下 0 条结论`,
+          detail: `清单检索未同时覆盖 created 与 processing 两个活跃态（当前：${stateFilter || statesQueried.join(',')}），不得下 0 条结论`,
         });
       } else if (pageIncomplete) {
         blockingGaps.push({
           source: 'gitee',
           code: 'ISSUE_LIST_INCOMPLETE',
-          detail: `清单返回 ${count} 条（total_count=${totalCount ?? 'unknown'}，上限 ${limit}），未覆盖全部 Issue，不得下 0 条结论`,
+          detail: `存量检索未覆盖全部命中结果（count=${count ?? 'multi'}，total_count=${totalCount ?? 'unknown'}，上限 ${limit}），不得下 0 条结论`,
         });
       } else {
         status = 'create_issue_needed';
@@ -578,9 +596,11 @@ export function evaluateDualEntryAssociation({
 }
 
 /**
- * 在目标仓库执行“全状态清单检索 + 逐条 `issue view` 核实状态”的纯只读发现流程（A1 + B3）：
- * 1. 显式调用 `issue list -R <repo> --state all --limit 100 --json`（绝不依赖默认 `state=created`）；
- * 2. 筛选标题含 `changeId` 的候选（清单行没有 `state`，不能只靠清单行下结论）；
+ * 在目标仓库执行“双活跃态关键字检索 + 本地标题核对 + 逐条 `issue view` 核实状态”的纯只读发现流程：
+ * 1. 依次执行 `issue list -R <repo> --json --state created --search <changeId> --limit 100`
+ *    与 `issue list -R <repo> --json --state processing --search <changeId> --limit 100`
+ *    （同时覆盖待处理与进行中存量，天然避开已关闭单与大仓库满页问题）；
+ * 2. 合并去重后在本地按标题精确边界过滤掉 `--search` 模糊匹配误命中的条目；
  * 3. 对每条候选调用 `issue view <num> -R <repo> --json` 核实真实 `state` 与完整需求版本。
  */
 export async function discoverTitleMatchedIssues({
@@ -589,44 +609,75 @@ export async function discoverTitleMatchedIssues({
   repository,
   changeId,
   limit = GITEE_LIST_LIMIT,
-  stateFilter = 'all',
+  states = ['created', 'processing'],
 }) {
-  let listEnvelope;
-  try {
-    const rawList = await giteeAdapter.read('gitee.issue.read', repository, { list: true, state: stateFilter, limit });
-    listEnvelope = normalizeGiteeReadResult({ action: 'gitee.issue.read', target: repository, result: rawList, host: giteeHost });
-  } catch (error) {
-    listEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target: repository, error });
+  const queries = [];
+  const seenById = new Map();
+  const listEnvelopes = [];
+
+  for (const state of states) {
+    let listEnvelope;
+    try {
+      const rawList = await giteeAdapter.read('gitee.issue.read', repository, {
+        list: true,
+        state,
+        search: changeId,
+        limit,
+      });
+      listEnvelope = normalizeGiteeReadResult({ action: 'gitee.issue.read', target: repository, result: rawList, host: giteeHost });
+    } catch (error) {
+      listEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target: repository, error });
+    }
+    listEnvelopes.push(listEnvelope);
+
+    if (listEnvelope.status !== 'succeeded') {
+      return Object.freeze({
+        ok: false,
+        listEnvelope,
+        listEnvelopes: Object.freeze(listEnvelopes),
+        listCoverage: null,
+        candidates: Object.freeze([]),
+        activeDetails: Object.freeze([]),
+        inactiveDetails: Object.freeze([]),
+      });
+    }
+
+    const items = Array.isArray(listEnvelope.items) ? listEnvelope.items : [];
+    const count = Number.isInteger(listEnvelope.count) ? listEnvelope.count : items.length;
+    const totalCount = Number.isInteger(listEnvelope.total_count) ? listEnvelope.total_count : null;
+    queries.push(Object.freeze({
+      state,
+      search: changeId,
+      count,
+      totalCount,
+      limit,
+      truncated: listEnvelope.truncated === true,
+    }));
+
+    for (const item of items) {
+      if (!isPlainObject(item)) continue;
+      const issueNum = String(item.id ?? '').trim();
+      if (issueNum === '' || seenById.has(issueNum)) continue;
+      seenById.set(issueNum, item);
+    }
   }
 
-  if (listEnvelope.status !== 'succeeded') {
-    return Object.freeze({
-      ok: false,
-      listEnvelope,
-      listCoverage: null,
-      candidates: Object.freeze([]),
-      activeDetails: Object.freeze([]),
-      inactiveDetails: Object.freeze([]),
-    });
-  }
-
-  const items = Array.isArray(listEnvelope.items) ? listEnvelope.items : [];
   const listCoverage = Object.freeze({
-    count: Number.isInteger(listEnvelope.count) ? listEnvelope.count : items.length,
-    totalCount: Number.isInteger(listEnvelope.total_count) ? listEnvelope.total_count : null,
+    statesQueried: Object.freeze([...states]),
+    searchKeyword: changeId,
     limit,
-    stateFilter,
-    truncated: listEnvelope.truncated === true,
+    queries: Object.freeze(queries),
+    incomplete: queries.some((q) => (q.totalCount !== null && q.totalCount > q.count) || q.count >= q.limit || q.truncated),
   });
 
-  const matchedRows = items.filter((item) => isPlainObject(item) && titleContainsChangeId(item.title, changeId));
+  // `--search` 是服务端模糊搜索（可能命中正文里提及该变更号的无关单），本地再按标题精确边界过滤
+  const matchedRows = [...seenById.values()].filter((item) => titleContainsChangeId(item.title, changeId));
   const candidates = [];
   const activeDetails = [];
   const inactiveDetails = [];
 
   for (const row of matchedRows) {
     const issueNum = String(row.id ?? '').trim();
-    if (issueNum === '') continue;
     const target = `${repository}#${issueNum}`;
     let detailEnvelope;
     let detailRaw = null;
@@ -651,7 +702,8 @@ export async function discoverTitleMatchedIssues({
 
   return Object.freeze({
     ok: true,
-    listEnvelope,
+    listEnvelope: listEnvelopes[0] ?? null,
+    listEnvelopes: Object.freeze(listEnvelopes),
     listCoverage,
     candidates: Object.freeze(candidates),
     activeDetails: Object.freeze(activeDetails),
@@ -872,7 +924,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
   const { repository_ref: _r, issue_ref: _i, ...dopWithoutLinks } = baseDop;
   const { change_id: _c, path_with_namespace: _p, ...giteeWithoutLinks } = baseGitee;
 
-  // 2a. 恰好命中 1 条活跃 Issue（processing 状态，走真实 discoverFromWorkspace）→ 直接复用开干
+  // 2a. 恰好命中 1 条活跃 Issue（created 返回 0 条 + 正文模糊误命中单被标题过滤，processing 命中 1 条）→ 直接复用开干
   const titleMatchSingle = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -882,14 +934,26 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
       dopOut: () => okJson(dopWithoutLinks),
       giteeOut: ({ args }) => {
         if (args[1] === 'list') {
+          const stateIdx = args.indexOf('--state');
+          const stateVal = stateIdx >= 0 ? args[stateIdx + 1] : '';
+          if (stateVal === 'created') {
+            // 模拟 --search 模糊命中了一条仅正文提及 ARD123456 的无关单：应被本地标题核对过滤掉
+            return okJson({
+              data: {
+                list: [
+                  { id: 9, title: '关联说明汇总', description: '参考 ARD123456', labels: [], updated_at: '2026-11-20T10:00:00+08:00' },
+                ],
+              },
+              meta: { current_page: 1, total_count: 1, total_pages: 1 },
+            });
+          }
           return okJson({
             data: {
               list: [
                 { id: 12, title: giteeWithoutLinks.title, description: giteeWithoutLinks.description, labels: [], updated_at: '2026-12-02T11:22:31+08:00' },
-                { id: 1, title: '无关任务', description: '', labels: [], updated_at: '2026-11-18T19:12:39+08:00' },
               ],
             },
-            meta: { current_page: 1, total_count: 2, total_pages: 1 },
+            meta: { current_page: 1, total_count: 1, total_pages: 1 },
           });
         }
         return okJson({ data: giteeWithoutLinks });
@@ -899,7 +963,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: (payload) => positiveHandedOff.push(payload),
   });
 
-  // 2b. 命中 0 条且清单全量覆盖（total_count=1, count=1, state=all）→ 指示经门禁直接新建
+  // 2b. 命中 0 条且两次检索均全量覆盖（created 与 processing 均 0 条且未满页）→ 指示经门禁直接新建
   const titleMatchZero = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -908,8 +972,8 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     ...buildAdapters({
       dopOut: () => okJson(dopWithoutLinks),
       giteeOut: () => okJson({
-        data: { list: [{ id: 1, title: '无关任务', description: '', labels: [], updated_at: '2026-11-18T19:12:39+08:00' }] },
-        meta: { current_page: 1, total_count: 1, total_pages: 1 },
+        data: { list: [] },
+        meta: { current_page: 1, total_count: 0, total_pages: 1 },
       }),
     }),
     codeSnapshot: sampleCodeSnapshot,

@@ -229,7 +229,7 @@ export const GITEE_ARGV_FLAGS = Object.freeze({
   repositoryView: Object.freeze(['--json']),
   repositoryList: Object.freeze(['--json', '--limit']),
   issueView: Object.freeze(['-R', '--json']),
-  issueList: Object.freeze(['-R', '--json', '--state', '--limit']),
+  issueList: Object.freeze(['-R', '--json', '--state', '--search', '--limit']),
   issueCreate: Object.freeze(['-R', '--title', '--body']),
   issueComment: Object.freeze(['-R', '--body']),
   prView: Object.freeze(['-R', '--json']),
@@ -521,6 +521,16 @@ function assertParamValue(command, flag, value) {
         });
       }
       return state;
+    }
+    case '--search': {
+      const keyword = typeof value === 'string' ? value.trim() : '';
+      if (keyword === '' || keyword.length > 128 || CONTROL_PATTERN.test(keyword) || /[\r\n]/u.test(keyword) || keyword.startsWith('-')) {
+        fail(ADAPTER_REASONS.ARG_INVALID, `${command} 的 search 必须是非空单行关键词（≤128 字符，不以 - 开头）`, {
+          command,
+          field,
+        });
+      }
+      return keyword;
     }
     case '--limit': {
       const raw = typeof value === 'number' ? value : (typeof value === 'string' && /^\d{1,9}$/.test(value) ? Number(value) : NaN);
@@ -1073,11 +1083,11 @@ export function createGiteeAdapter({
       });
     }
     for (const key of Object.keys(options)) {
-      if (!['list', 'state', 'limit', 'json'].includes(key)) {
+      if (!['list', 'state', 'limit', 'search', 'json'].includes(key)) {
         fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `只读动作不接受参数 "${key}"`, {
           action: String(action),
           field: key,
-          allowed: ['list', 'state', 'limit', 'json'],
+          allowed: ['list', 'state', 'limit', 'search', 'json'],
         });
       }
     }
@@ -1090,6 +1100,7 @@ export function createGiteeAdapter({
     const projection = projectionFor(command, options.json);
     const argvParams = { target };
     const acceptsState = (GITEE_ARGV_FLAGS[command] ?? []).includes('--state');
+    const acceptsSearch = (GITEE_ARGV_FLAGS[command] ?? []).includes('--search');
     if (kind === 'list') {
       argvParams.limit = options.limit === undefined ? GITEE_LIST_LIMIT : options.limit;
       if (options.state !== undefined && !acceptsState) {
@@ -1099,14 +1110,23 @@ export function createGiteeAdapter({
           field: 'state',
         });
       }
+      if (options.search !== undefined && !acceptsSearch) {
+        fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 search`, {
+          action: actionKey,
+          command,
+          field: 'search',
+        });
+      }
       // 调用方不传就不发 `--state`：默认值归 CLI 自己（issue 默认 created、pr 默认 opened，
       // 规格 §2.4/§2.5）。替 CLI 填默认值等于把两份默认值抄进本包，CLI 一改这里就漂移。
       if (options.state !== undefined) argvParams.state = options.state;
-    } else if (options.state !== undefined || options.limit !== undefined) {
-      fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 state/limit（只有清单动作有这两个参数）`, {
+      if (options.search !== undefined) argvParams.search = options.search;
+    } else if (options.state !== undefined || options.limit !== undefined || options.search !== undefined) {
+      const rejectedField = options.state !== undefined ? 'state' : (options.search !== undefined ? 'search' : 'limit');
+      fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 state/search/limit（只有清单动作有这些参数）`, {
         action: actionKey,
         command,
-        field: options.state !== undefined ? 'state' : 'limit',
+        field: rejectedField,
       });
     }
     // `--json` 永远显式给出：省略时 CLI 会输出人类文本，解析不出来就只能算畸形结果。

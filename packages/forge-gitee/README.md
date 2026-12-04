@@ -56,7 +56,7 @@
 | 工具 | 参数 | 策略动作 | 默认 |
 |---|---|---|---|
 | `forge_gitee_repository_read` | `target` | `gitee.repository.read` | 放行（读动作不进策略目录，按 out-of-scope 出闸） |
-| `forge_gitee_issue_read` | `target`、`list`/`state`(created\|processing\|rejected\|finished\|all)/`limit`/`json` | `gitee.issue.read` | 放行（读动作不进策略目录，按 out-of-scope 出闸） |
+| `forge_gitee_issue_read` | `target`、`list`/`state`(created\|processing\|rejected\|finished\|all)/`search`/`limit`/`json` | `gitee.issue.read` | 放行（读动作不进策略目录，按 out-of-scope 出闸） |
 | `forge_gitee_pr_read` | `target`、`list`/`state`(opened\|closed\|merged\|all)/`limit`/`json` | `gitee.pr.read` | 放行（读动作不进策略目录，按 out-of-scope 出闸） |
 | `forge_gitee_issue_write` | `op`(create\|comment)、`target`、`changeId`、`body`、`confirm` | `gitee.issue.write` | 按分类放行：需 IAM 身份、落前置审计并持一次性收据；内容与流程规则待 P1–P3 |
 | `forge_gitee_pr_write` | `op`(create\|comment)、`target`、`changeId`、`body`、`closes`(create)、`confirm` | `gitee.pr.write` | 按分类放行：需 IAM 身份、落前置审计并持一次性收据；内容与流程规则待 P1–P3 |

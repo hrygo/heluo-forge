@@ -1143,3 +1143,36 @@ test('issue #636 回归：固定 created_at 修改正文后，Issue 需求版本
   assert.equal(truncated.source_revision_field, null);
   assert.equal(truncated.error_code, ADAPTER_REASONS.MISSING_SOURCE_REVISION);
 });
+
+test('issue #636：issueList 支持 --search 关键词过滤（与 --state 组合），越界或非列表命令零子进程拒绝', async () => {
+  assert.deepEqual(
+    argvFor('issueList', { target: REPO_TARGET, json: true, state: 'processing', search: 'ARD123456', limit: 100 }),
+    ['issue', 'list', '-R', REPO_TARGET, '--json', '--state', 'processing', '--search', 'ARD123456', '--limit', '100'],
+  );
+
+  // 非法关键词（空串 / 换行 / `-` 开头防参数注入 / 超长）均零子进程拒绝
+  for (const bad of ['', '   ', '-flag', 'ARD1\nARD2', 'x'.repeat(129)]) {
+    assert.throws(
+      () => assertArgv('issueList', { target: REPO_TARGET, search: bad }),
+      (error) => error.code === ADAPTER_REASONS.ARG_INVALID,
+    );
+  }
+
+  // 非 list 或不支持 search 的命令拒绝
+  const runner = fakeRunner(() => jsonOut(ISSUE_LIST_PAYLOAD));
+  const adapter = createGiteeAdapter({ runner, env: SECRET_ENV });
+  const ok = await adapter.read('gitee.issue.read', REPO_TARGET, { list: true, state: 'created', search: 'ARD123456' });
+  assert.equal(ok.status, 'succeeded');
+  assert.deepEqual(runner.calls[0].args, [
+    'issue', 'list', '-R', REPO_TARGET, '--json', '--state', 'created', '--search', 'ARD123456', '--limit', '100',
+  ]);
+  await assertRejectedAsync(
+    () => adapter.read('gitee.issue.read', ISSUE_TARGET, { search: 'ARD123456' }),
+    ADAPTER_REASONS.ARG_NOT_WHITELISTED,
+  );
+  await assertRejectedAsync(
+    () => adapter.read('gitee.pr.read', REPO_TARGET, { list: true, search: 'ARD123456' }),
+    ADAPTER_REASONS.ARG_NOT_WHITELISTED,
+  );
+  assert.equal(runner.calls.length, 1, '被拒绝的请求必须零子进程');
+});

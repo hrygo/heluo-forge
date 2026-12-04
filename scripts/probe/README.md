@@ -384,7 +384,7 @@ services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shel
 node scripts/probe/verify-dual-entry-association.mjs --mode synthetic
 
 # 2. 企业授权环境只读取证（记录真实 CLI 版本、观测时间、顶层键审计与双入口互证/分流结论）
-#    --workspace-repo 驱动入口 1（DOP 变更 → gh issue list --state all → 逐条 issue view 核状态）
+#    --workspace-repo 驱动入口 1（DOP 变更 → gh issue list --state created/processing --search <变更号> → 逐条 issue view 核状态）
 #    --issue          驱动入口 2（Gitee Issue → 核对 DOP 变更）
 node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
   --change <变更号> --workspace-repo <owner/repo> [--issue <owner/repo#数字编号>] \
