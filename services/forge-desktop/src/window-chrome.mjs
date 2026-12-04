@@ -1,6 +1,6 @@
 /**
- * Window chrome of the shell: native overlay window controls integrated directly
- * into the content view on macOS and Windows, with no separate outer title bar.
+ * Window chrome of the shell: macOS overlays its traffic lights on the workspace.
+ * Windows places native caption controls and a menu button in the shell title bar.
  * Pure, so each rule is tested without Electron; `shell.mjs` only applies it.
  */
 
@@ -39,11 +39,9 @@ export function titleBarOverlayOptions({ dark = false } = {}) {
 /**
  * The chrome on a platform.
  *
- * On macOS (`darwin`) and Windows (`win32`), the system title bar is hidden
- * while native overlay controls (traffic lights / caption overlay) float
- * directly over the content view (`barHeight: 0`). Any other platform keeps
- * the system frame. All platforms receive theme-matched `backgroundColor` and
- * minimum dimensions so startup never flashes white in dark mode.
+ * macOS and Windows hide the system title bar and keep native overlay controls.
+ * Windows reserves a row for the shell title bar. Other platforms keep the system frame.
+ * All platforms receive a theme-matched background and minimum dimensions.
  *
  * @param {{platform: string, dark?: boolean}} options
  * @returns {{frameless: boolean, barHeight: number, controls: 'traffic-lights' | 'caption' | null,
@@ -71,7 +69,7 @@ export function windowChrome({ platform, dark = false }) {
   if (platform === 'win32') {
     return {
       frameless: true,
-      barHeight: 0,
+      barHeight: OVERLAY_HEIGHT,
       controls: 'caption',
       hideSystemButtons: false,
       window: {
@@ -102,39 +100,26 @@ export function contentBounds({ width, height, barHeight = 0, fullscreen = false
 }
 
 /**
- * CSS injected into the content WebContentsView on frameless platforms so the
+ * CSS injected into the macOS content WebContentsView so the
  * top header / sidebar header acts as a drag region while interactive controls
  * remain clickable, and native overlay controls have clean clearance.
  *
- * @param {{platform: string}} options
  * @returns {string}
  */
-export function chromeInjectionCss({ platform }) {
-  const base = [
+export function chromeInjectionCss() {
+  return [
     'header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child {',
     '  -webkit-app-region: drag;',
     '}',
     'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="link"], [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
     '  -webkit-app-region: no-drag;',
     '}',
-  ];
-  if (platform === 'darwin') {
-    base.push(
-      // The host slot wrapper uses display: contents; its first child owns the sidebar layout.
-      '[data-slot="sidebar"] > :first-child {',
-      '  padding-top: 38px !important;',
-      '}',
-      '[data-slot="sidebar"] [data-window-drag] {',
-      '  -webkit-app-region: drag;',
-      '}',
-    );
-  } else if (platform === 'win32') {
-    base.push(
-      'header, [role="banner"], [class*="topbar" i], [class*="titlebar" i] {',
-      '  padding-right: 144px !important;',
-      '  padding-right: max(144px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) !important;',
-      '}',
-    );
-  }
-  return base.join('\n');
+    // The host slot wrapper uses display: contents; its first child owns the sidebar layout.
+    '[data-slot="sidebar"] > :first-child {',
+    '  padding-top: 38px !important;',
+    '}',
+    '[data-slot="sidebar"] [data-window-drag] {',
+    '  -webkit-app-region: drag;',
+    '}',
+  ].join('\n');
 }

@@ -45,7 +45,7 @@ test('macOS and Windows integrate native overlay controls directly over content;
 
   const winLight = windowChrome({ platform: 'win32', dark: false });
   assert.equal(winLight.frameless, true);
-  assert.equal(winLight.barHeight, 0);
+  assert.equal(winLight.barHeight, OVERLAY_HEIGHT);
   assert.equal(winLight.controls, 'caption');
   assert.equal(winLight.hideSystemButtons, false);
   assert.deepEqual(winLight.window, {
@@ -101,19 +101,12 @@ test('content fills the entire window when barHeight is 0, and respects barHeigh
   assert.deepEqual(contentBounds({ width: 1280, height: 800, barHeight: 28, fullscreen: true }), { x: 0, y: 0, width: 1280, height: 800 });
 });
 
-test('chromeInjectionCss sets drag region on headers, no-drag on interactive controls, and platform clearance', () => {
-  const macCss = chromeInjectionCss({ platform: 'darwin' });
+test('chromeInjectionCss sets drag region on macOS headers and clears the traffic lights', () => {
+  const macCss = chromeInjectionCss();
   assert.match(macCss, /-webkit-app-region:\s*drag/u);
   assert.match(macCss, /-webkit-app-region:\s*no-drag/u);
   assert.match(macCss, /\[data-slot="sidebar"\]\s*>\s*:first-child\s*\{\s*padding-top:\s*38px\s*!important/u);
   assert.match(macCss, /\[data-slot="sidebar"\]\s+\[data-window-drag\]\s*\{\s*-webkit-app-region:\s*drag/u);
-
-  const winCss = chromeInjectionCss({ platform: 'win32' });
-  assert.match(winCss, /-webkit-app-region:\s*drag/u);
-  assert.match(winCss, /-webkit-app-region:\s*no-drag/u);
-  assert.match(winCss, /\[role="banner"\]/u);
-  assert.match(winCss, /padding-right:\s*144px\s*!important/u);
-  assert.match(winCss, /env\(titlebar-area-width/u);
 });
 
 test('status.html includes an integrated top drag region, shimmer progressbar, and in-page self-heal controls', () => {
