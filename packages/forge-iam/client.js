@@ -1328,7 +1328,7 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l3);
         border-radius: var(--dsw-radius-xl, 14px);
-        box-shadow: 0 16px 36px -6px rgba(9, 25, 56, 0.2), 0 4px 12px rgba(9, 25, 56, 0.08);
+        box-shadow: var(--dsw-elevation-prominent, 0 16px 36px -6px rgba(9, 25, 56, 0.2), 0 4px 12px rgba(9, 25, 56, 0.08));
         padding: 12px;
         z-index: 950;
         font: var(--dsw-font-xs-13);
@@ -1396,11 +1396,6 @@ window.__ModuleLoader__.load({
         display: flex;
         flex-direction: column;
         gap: 7px;
-      }
-      .fiam-launcher-menu-section {
-        padding-bottom: 8px;
-        margin-bottom: 8px;
-        border-bottom: 0.5px solid var(--dsw-alias-border-l3);
       }
       .fiam-launcher-menu-row {
         display: flex;
@@ -5180,10 +5175,6 @@ window.__ModuleLoader__.load({
     }
 
     // §15 启动器
-    function accountInitials(name) {
-      return String(name).replace(/^E/i, '').slice(0, 2).toUpperCase() || '企';
-    }
-
     function IamLauncherMenu(props) {
       const { view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose } = props;
       const isSignedIn = deriveSessionUi(view).ready;
@@ -5230,7 +5221,6 @@ window.__ModuleLoader__.load({
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
       },
-        interactionStyle(),
         // 小原守护身份卡头
         h('div', { className: 'fiam-launcher-menu-header' },
           h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' },
@@ -5318,8 +5308,23 @@ window.__ModuleLoader__.load({
       const [confirmSignOut, setConfirmSignOut] = React.useState(false);
       const [signingOut, setSigningOut] = React.useState(false);
       const rootRef = React.useRef(null);
+      const mainBtnRef = React.useRef(null);
+      const noticeTimerRef = React.useRef(null);
       const signingInRef = React.useRef(false);
       const viewRevision = React.useRef(0);
+
+      const showNotice = React.useCallback((message, durationMs = 2500) => {
+        if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+        setNotice(message);
+        noticeTimerRef.current = setTimeout(() => {
+          noticeTimerRef.current = null;
+          setNotice(null);
+        }, durationMs);
+      }, []);
+
+      React.useEffect(() => () => {
+        if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      }, []);
 
       React.useEffect(() => {
         let live = true;
@@ -5357,6 +5362,7 @@ window.__ModuleLoader__.load({
           if (e.key === 'Escape') {
             setMenuOpen(false);
             setConfirmSignOut(false);
+            mainBtnRef.current?.focus?.();
           }
         };
         document.addEventListener('mousedown', onDocClick);
@@ -5407,11 +5413,9 @@ window.__ModuleLoader__.load({
         const payload = diagnosticSnapshot({ phase: 'ready', view });
         try {
           await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-          setNotice('脱敏诊断信息已复制');
-          setTimeout(() => setNotice(null), 2500);
+          showNotice('脱敏诊断信息已复制', 2500);
         } catch {
-          setNotice('复制失败');
-          setTimeout(() => setNotice(null), 2000);
+          showNotice('复制失败', 2000);
         }
       };
 
@@ -5433,13 +5437,11 @@ window.__ModuleLoader__.load({
             purgeModelCache();
           } else {
             setConfirmSignOut(false);
-            setNotice(resultNotice(result));
-            setTimeout(() => setNotice(null), 3000);
+            showNotice(resultNotice(result), 3000);
           }
         } catch {
           setConfirmSignOut(false);
-          setNotice('暂时无法连接服务，请稍后重试。');
-          setTimeout(() => setNotice(null), 3000);
+          showNotice('暂时无法连接服务，请稍后重试。', 3000);
         }
         finally {
           setSigningOut(false);
@@ -5456,6 +5458,7 @@ window.__ModuleLoader__.load({
       },
         interactionStyle(),
         h('button', {
+          ref: mainBtnRef,
           type: 'button',
           className: 'fiam-launcher-btn',
           title: status.tooltip,

@@ -51,6 +51,31 @@ test('launcher diagnostics exclude account identifiers, URLs and device labels',
   assert.equal(JSON.parse(copied).iamState, 'ready');
 });
 
+test('a new launcher notice keeps its full display time after a previous copy', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  let clipboardBlocked = false;
+  const panel = await mountPanel(async () => Response.json({ state: 'ready', principal: 'E90210' }), {
+    componentId: 'forge-iam-launcher', componentProps: { wide: true },
+    navigator: { clipboard: { async writeText() {
+      if (clipboardBlocked) throw new Error('Clipboard unavailable');
+    } } },
+  });
+  t.after(() => panel.close());
+  const launcher = panel.render().children.find(node => node?.props?.className === 'fiam-launcher-btn');
+  const menu = () => panel.render().children.find(node => node?.type?.name === 'IamLauncherMenu');
+  launcher.props.onClick({ stopPropagation() {} });
+
+  await menu().props.onCopyDiagnostics();
+  assert.equal(menu().props.notice, '脱敏诊断信息已复制');
+  panel.advanceTime(2000);
+  clipboardBlocked = true;
+  await menu().props.onCopyDiagnostics();
+  panel.advanceTime(500);
+  assert.equal(menu().props.notice, '复制失败');
+  panel.advanceTime(1500);
+  assert.equal(menu().props.notice, null);
+});
+
 test('launcher displays principal in wide mode and distinguishes owner-mismatch and model counts', async t => {
   const { mountPanel } = await import('./support/client-panel.mjs');
   const view = {
