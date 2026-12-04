@@ -4,12 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { runInNewContext } from 'node:vm';
 
-const MANAGER_PATCH = /\n- id: plugin-manager\n  name: '@deepseek-ai\/dsh-plugin-manager'\n  disabled: !!js \|-\n((?: {4}[^\n]+\n)+)/u;
 const bundleNames = ['forge-enterprise', 'forge-engineering'];
 
-async function hostFixture(t, setExpression) {
+async function hostFixture(t, setExpression, { version } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'forge-managed-plugins-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const scope = join(dir, 'node_modules', '@deepseek-ai');
@@ -19,7 +17,7 @@ async function hostFixture(t, setExpression) {
   await mkdir(official, { recursive: true });
   await mkdir(boot, { recursive: true });
   const anchor = join(dir, 'package.json');
-  await writeFile(anchor, '{}');
+  await writeFile(anchor, version === undefined ? '{}' : JSON.stringify({ version }));
   await writeFile(join(manager, 'package.json'), '{"main":"index.mjs"}');
   await writeFile(join(manager, 'index.mjs'), 'export {}');
   await writeFile(join(official, 'package.json'), '{"main":"index.mjs"}');
@@ -36,30 +34,16 @@ export const composeEntries = layers => layers.flat();
   return { profile: { installAnchor: anchor, dir }, protectedModules };
 }
 
-test('the enterprise base registers synchronously before allowing the native manager to run', async () => {
-  const text = await readFile(new URL('../../forge-enterprise/cordis.patch.yml', import.meta.url), 'utf8');
-  const expression = MANAGER_PATCH.exec(text)?.[1];
-  assert.ok(expression);
-  const profileContext = { dir: '/profile', installAnchor: '/host/package.json' };
-  const evaluate = (load) => runInNewContext(expression, {
-    profileContext, ctx: {},
-    process: { getBuiltinModule: name => name === 'module' ? { createRequire(anchor) {
-      assert.equal(anchor, join(profileContext.dir, 'package.json'));
-      return load;
-    } } : { join } },
-  });
-  let registered = false;
-  assert.equal(evaluate(name => {
-    assert.equal(name, '@heluo/forge-enterprise/managed-plugins');
-    return { registerManagedPlugins(profile) {
-      assert.equal(profile, profileContext);
-      registered = true;
-    } };
-  }), false);
-  assert.equal(registered, true);
-  assert.equal(evaluate(() => { throw new Error('host registry unavailable'); }), true);
-  const engineering = await readFile(new URL('../../forge-engineering/cordis.patch.yml', import.meta.url), 'utf8');
-  assert.doesNotMatch(engineering, /id: plugin-manager/u);
+test('the registration never rides on a disabled expression that could close the manager', async () => {
+  for (const bundle of bundleNames) {
+    const text = await readFile(new URL(`../../${bundle}/cordis.patch.yml`, import.meta.url), 'utf8');
+    // A top-level row is dropped when the host composes this bundle's own layer
+    // (`bundleRows` starts from an empty list), so it protects nothing.
+    assert.doesNotMatch(text, /^- id: plugin-manager$/mu, `${bundle}: a top-level manager override is invisible to bundleRows`);
+    // Registration is a mounted row; a failing expression would disable the whole manager.
+    assert.doesNotMatch(text, /- id: heluo-enterprise-plugin-protection[\s\S]{0,120}disabled:/u, `${bundle}: the protection row must stay mounted`);
+    assert.doesNotMatch(text, /^ {6}disabled: !!js/mu, `${bundle}: inserted members must not be disabled by an expression`);
+  }
 });
 
 test('registers selected enterprise members and requires the base before protecting the optional suite', async (t) => {
@@ -85,6 +69,7 @@ test('registers selected enterprise members and requires the base before protect
   registerManagedProfile(profile);
   assert.deepEqual(protectedModules, expected);
   assert.ok(!protectedModules.has('personal-plugin'));
+  assert.ok(protectedModules.has('@deepseek-ai/dsh-plugin-manager'), 'the host registry keeps its own protected names');
 });
 
 test('an unsupported host registry is rejected before any names are registered', async (t) => {
@@ -92,4 +77,66 @@ test('an unsupported host registry is rejected before any names are registered',
   const { profile, protectedModules } = await hostFixture(t, 'new Set()');
   assert.throws(() => registerManagedProfile(profile), /plugin protection registry is unavailable/u);
   assert.equal(protectedModules.size, 0);
+});
+
+async function mountFixture(t, { version, registry = "new Set(['@deepseek-ai/dsh-plugin-manager'])" } = {}) {
+  const { profile, protectedModules } = await hostFixture(t, registry, { version });
+  await writeFile(join(profile.dir, 'layers.json'), JSON.stringify({
+    layers: [{ packageName: '@heluo/forge-enterprise', patches: [{ name: '@heluo/forge-policy' }] }],
+  }));
+  const provided = [];
+  const listeners = [];
+  const warnings = [];
+  const ctx = {
+    profileContext: profile,
+    provide: (name, value) => provided.push([name, value]),
+    on: (event, callback) => listeners.push([event, callback]),
+    logger: { warn: (message) => warnings.push(message) },
+  };
+  return { ctx, protectedModules, provided, listeners, warnings };
+}
+
+test('an unavailable registry is reported, never turned into a disabled manager', async (t) => {
+  const { applyManagedProfile } = await import('../src/managed-plugins.mjs');
+  const { ctx, provided, warnings } = await mountFixture(t, { registry: 'new Set()' });
+  applyManagedProfile(ctx);
+  assert.deepEqual(provided, [['forgeManagedProtection', {
+    state: 'unavailable',
+    reason: 'forge: native plugin protection registry is unavailable',
+  }]]);
+  assert.match(warnings.at(-1), /native plugin protection is unavailable/u);
+  assert.equal(provided.some(([name]) => name === 'forgeEnterpriseBase'), false, 'no base signal is offered when nothing was registered');
+});
+
+test('a verified host reports an active lock and still provides the base for the optional suite', async (t) => {
+  const { applyManagedProfile } = await import('../src/managed-plugins.mjs');
+  const { ctx, provided, warnings, listeners } = await mountFixture(t, { version: '0.2.2-rc.5' });
+  applyManagedProfile(ctx);
+  const status = provided.find(([name]) => name === 'forgeManagedProtection')?.[1];
+  assert.equal(status.state, 'active');
+  assert.equal(status.hostVersion, '0.2.2-rc.5');
+  assert.equal(status.bundles[0], '@heluo/forge-enterprise');
+  assert.equal(provided.some(([name, value]) => name === 'forgeEnterpriseBase' && value === true), true);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(listeners.map(([event]) => event), ['plugin-manager/changed']);
+});
+
+test('an unverified host keeps protecting but says so', async (t) => {
+  const { applyManagedProfile } = await import('../src/managed-plugins.mjs');
+  const { ctx, provided, warnings } = await mountFixture(t, { version: '0.3.0' });
+  applyManagedProfile(ctx);
+  assert.equal(provided.find(([name]) => name === 'forgeManagedProtection')?.[1].state, 'unverified');
+  assert.match(warnings.at(-1), /0\.3\.0 is not one of 0\.2\.2-rc\.5/u);
+});
+
+test('the policy row registers the managed members too, and never throws', async (t) => {
+  const { registerIfPossible } = await import('../src/managed-plugins.mjs');
+  const ok = await mountFixture(t, { version: '0.2.2-rc.5' });
+  registerIfPossible(ok.ctx);
+  assert.ok(ok.protectedModules.has('@heluo/forge-policy'), 'the policy row registers on its own');
+  assert.equal(ok.provided.length, 0, 'the base signal belongs to the dedicated protection row');
+  const broken = await mountFixture(t, { registry: 'new Set()' });
+  assert.doesNotThrow(() => registerIfPossible(broken.ctx));
+  assert.deepEqual(broken.warnings, [], 'the dedicated row owns the visible status');
+  assert.equal(broken.protectedModules.size, 0);
 });

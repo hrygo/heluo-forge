@@ -121,7 +121,7 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'plugin-manager', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
     '顶层行只覆盖声明的官方停用项、内置运行时、压缩预算与插件管理依赖',
   );
 });
@@ -238,6 +238,14 @@ test('the Basic compaction engine and preset registry wait for Loader without re
     'inject: { loader: { await: true } }',
   ]);
   assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise\/compaction-defaults'\n {6}config:\n {8}headroomTokens: 32000\n {8}maxTokens: 12000$/mu);
+});
+
+test('the protection registration rides on a mounted row, not on a disabled expression', async () => {
+  const text = await read(BASE_PATCH);
+  assert.equal(topRows(text).has('plugin-manager'), false, '顶层覆盖行在 bundleRows 里命中不到，宿主会丢弃并告警');
+  // 失败时停用管理器的写法会把「保护不可用」放大成「面板不可用」；登记失败只降级并记录状态。
+  assert.doesNotMatch(text, /- id: heluo-enterprise-plugin-protection[\s\S]{0,120}disabled:/u, '登记行必须常驻，失败只告警');
+  assert.doesNotMatch(text, /^ {6}disabled: !!js/mu, '插入的成员行不得用表达式停用');
 });
 
 test('the base bundle mounts universal account, keychain, policy, brand and compaction rows', async () => {
