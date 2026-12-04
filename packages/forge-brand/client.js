@@ -18,9 +18,7 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = '@heluo/forge-brand';
     const STYLE_ID = 'heluo-forge-brand-style';
     const BRANDED_ATTR = 'data-heluo-branded';
-    const PRODUCT_NAME_STEM = '小原';
-    const PRODUCT_NAME_SUFFIX = '办公';
-    const PRODUCT_NAME = PRODUCT_NAME_STEM + PRODUCT_NAME_SUFFIX;
+    const PRODUCT_NAME = '小原办公';
     const PRODUCT_NAME_EN = 'XIAOYUAN WORK';
     const HERO_HEADLINE = '原启新境';
     const HERO_BADGE = '智能工作台';
@@ -265,8 +263,6 @@ window.__ModuleLoader__.load({
 
     const brandCss = `
       :root {
-        --heluo-brand-accent: #2563eb;
-        --heluo-brand-stem: #091938;
         --heluo-sidebar-text: var(--dsw-alias-label-primary, #0f172a);
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(15, 23, 42, 0.045));
         --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #2563eb);
@@ -296,7 +292,6 @@ window.__ModuleLoader__.load({
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-ds-theme-source='light']) {
-          --heluo-brand-stem: #f8fafc;
           --heluo-sidebar-text: var(--dsw-alias-label-primary, #f1f5f9);
           --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.06));
           --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #60a5fa);
@@ -326,7 +321,6 @@ window.__ModuleLoader__.load({
         }
       }
       [data-ds-dark-theme] {
-        --heluo-brand-stem: #f8fafc;
         --heluo-sidebar-text: var(--dsw-alias-label-primary, #f1f5f9);
         --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.06));
         --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #60a5fa);
@@ -418,8 +412,7 @@ window.__ModuleLoader__.load({
       }
       .heluo-brand-spark {
         flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
+        display: block;
         color: var(--heluo-sidebar-spark);
         opacity: 0.85;
         transform-origin: center;
