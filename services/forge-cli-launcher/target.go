@@ -32,14 +32,21 @@ type registration struct {
 	InstallRecordSHA256 string `json:"installRecordSha256"`
 }
 
+type storeDirectoryProof struct {
+	Path     string `json:"path"`
+	Identity string `json:"identity"`
+}
+
 type bindingReceipt struct {
-	Schema        int                `json:"schema"`
-	InstallID     string             `json:"installId"`
-	BindingID     string             `json:"bindingId"`
-	Directory     string             `json:"directory"`
-	Service       string             `json:"service"`
-	AccountPrefix string             `json:"accountPrefix"`
-	Inputs        map[string]*string `json:"inputs"`
+	Schema        int                 `json:"schema"`
+	InstallID     string              `json:"installId"`
+	BindingID     string              `json:"bindingId"`
+	Directory     string              `json:"directory"`
+	DataDirectory storeDirectoryProof `json:"dataDirectory"`
+	KeyDirectory  storeDirectoryProof `json:"keyDirectory"`
+	Service       string              `json:"service"`
+	AccountPrefix string              `json:"accountPrefix"`
+	Inputs        map[string]*string  `json:"inputs"`
 }
 
 type launchTarget struct {
@@ -191,7 +198,8 @@ func recheckGenerations(directory, session string, target launchTarget) *diagnos
 		return &targetIncompatible
 	}
 	receipt, err := readMetadata(filepath.Join(target.profile, bindingReceiptFile(target.binding.BindingID)))
-	if err != nil || !bytes.Equal(target.bindingBytes, receipt) || activeBindingID(target.profile) != target.binding.BindingID {
+	if err != nil || !bytes.Equal(target.bindingBytes, receipt) ||
+		activeBindingID(target.profile) != target.binding.BindingID || !target.binding.matchesStore() {
 		return &bindingMismatch
 	}
 	return nil
@@ -280,8 +288,9 @@ func sameRuntime(first, current launchTarget) bool {
 
 func verifyBinding(data []byte, installID string, requiredInputs []bindingInput) (bindingReceipt, bool) {
 	var receipt bindingReceipt
-	if json.Unmarshal(data, &receipt) != nil || receipt.Schema != 1 || receipt.InstallID != installID ||
-		!filepath.IsAbs(receipt.Directory) || !validValue(receipt.Service) || !validValue(receipt.AccountPrefix) {
+	if json.Unmarshal(data, &receipt) != nil || receipt.Schema != 2 || receipt.InstallID != installID ||
+		!filepath.IsAbs(receipt.Directory) || !validValue(receipt.Service) || !validValue(receipt.AccountPrefix) ||
+		!receipt.matchesStore() {
 		return receipt, false
 	}
 	seen := make(map[string]bool, len(receipt.Inputs))
@@ -312,6 +321,28 @@ func verifyBinding(data []byte, installID string, requiredInputs []bindingInput)
 		}
 	}
 	return receipt, true
+}
+
+func (receipt bindingReceipt) matchesStore() bool {
+	return receipt.DataDirectory.matches(receipt.Directory) &&
+		receipt.KeyDirectory.matches(receipt.Directory+".keys", receipt.DataDirectory.Path+".keys")
+}
+
+func (proof storeDirectoryProof) matches(paths ...string) bool {
+	if !filepath.IsAbs(proof.Path) || proof.Identity == "" {
+		return false
+	}
+	for _, path := range append(paths, proof.Path) {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		identity, ok := directoryIdentity(path, info)
+		if !ok || identity != proof.Identity {
+			return false
+		}
+	}
+	return true
 }
 
 func pathKey(path string) string {

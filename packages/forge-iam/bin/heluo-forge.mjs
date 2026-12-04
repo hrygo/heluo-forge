@@ -109,9 +109,11 @@ async function provisionClientSecret(operation, args) {
       return EXIT.UNAVAILABLE;
     }
     const { setIamClientSecret } = await import('@heluo/forge-credentials-keychain');
-    await setIamClientSecret(scope, value, { ...storeOptions(), previousBinding });
+    await setIamClientSecret(scope, value, { ...storeOptions(), previousBinding, cliManagement: process.env.HELUO_FORGE_CLI_MANAGEMENT });
   } catch (error) {
-    if (error.code === 'IAM_CLIENT_SECRET_BINDING_MISMATCH') {
+    if (error.code === 'IAM_CLI_BINDING_MISMATCH') {
+      fail(error.code, '所选 Host 绑定已变化或正在维护，请检查绑定后重试。', false);
+    } else if (error.code === 'IAM_CLIENT_SECRET_BINDING_MISMATCH') {
       fail(error.code, replacing ? '未找到与旧绑定一致的 IAM 客户端密钥记录' : '该凭据引用已绑定其他 IAM 客户端配置', false);
     } else {
       fail('IAM_CLIENT_SECRET_PROVISION_FAILED', '无法预置密钥，请核对输入、客户端登记与凭据存储', false);

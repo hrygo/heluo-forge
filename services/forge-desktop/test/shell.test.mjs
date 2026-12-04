@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -1215,10 +1215,17 @@ test('desktop CLI first-run failure preserves startup and the next launch repair
   assert.match(first.messages[0].detail, /IAM_CLI_TARGET_UNAVAILABLE/);
 
   failRepair = true;
-  const second = world(t, { ...options, loadInstaller: async () => installer });
+  const relativeHome = relative(process.cwd(), root);
+  const repairEnv = { PATH: '/usr/bin', DSH_HOME: relativeHome };
+  const second = world(t, {
+    ...options,
+    resolveEnv: async () => repairEnv,
+    resolveProfileDir: (env) => join(env.DSH_HOME, 'profiles', 'heluo-desktop'),
+    loadInstaller: async () => installer,
+  });
   assert.equal((await second.shell.outcome).started, true);
   assert.deepEqual(calls.map(({ action }) => action), ['install', 'repair']);
-  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: { PATH: '/usr/bin' } });
+  assert.deepEqual(calls[1].input, { ...cli, profileDir, env: repairEnv });
   assert.match(second.messages[0].message, /命令行工具未启用/);
   assert.doesNotMatch(readFileSync(diagnosticLog, 'utf8'), /do not echo the underlying value/);
   const action = second.trays[0].menu.find(({ label }) => label === '修复命令行工具（未启用）');

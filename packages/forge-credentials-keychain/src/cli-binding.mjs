@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { matchesCliStore } from './cli-store-binding.mjs';
 
 const TARGET = '.heluo-iam-cli-target.json';
 const ACTIVATION = '.heluo-iam-cli-binding.json';
@@ -95,6 +96,95 @@ function input(path, bootTime, limit = SOURCE_LIMIT) {
 }
 
 const metadata = (path) => input(path, undefined, METADATA_LIMIT);
+
+const bindingLease = (profile) => join(profile, '.heluo-iam-cli-write.lock');
+
+function acquireCliLease(lock) {
+  const stage = `${lock}.${randomUUID()}`;
+  mkdirSync(stage, { mode: 0o700 });
+  try {
+    writeFileSync(join(stage, `${process.pid}-${randomUUID()}`), '', { flag: 'wx', mode: 0o600 });
+    try {
+      renameSync(stage, lock);
+    } catch (error) {
+      if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error?.code)) throw error;
+      const entries = readdirSync(lock);
+      const match = entries.length === 1 ? /^(\d+)-[0-9a-f-]+$/u.exec(entries[0]) : null;
+      if (match === null) throw error;
+      try {
+        process.kill(Number(match[1]), 0);
+        throw error;
+      } catch (ownerError) {
+        if (ownerError?.code !== 'ESRCH') throw ownerError;
+      }
+      unlinkSync(join(lock, entries[0]));
+      rmdirSync(lock);
+      renameSync(stage, lock);
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+  return () => {
+    renameSync(lock, stage);
+    rmSync(stage, { recursive: true, force: true });
+  };
+}
+
+const bindingChanged = (cause) => Object.assign(new Error('CLI credential binding changed or is unavailable', { cause }), {
+  code: 'IAM_CLI_BINDING_MISMATCH',
+});
+
+/** Fence a native management command at the write, after stdin has closed. */
+export async function withCliManagement(context, { directory, service, accountPrefix }, write) {
+  let releaseInstallation;
+  let releaseBinding;
+  try {
+    let assertCurrent;
+    try {
+      const { registry, session, bindingId, registrationSha256, bindingSha256 } = JSON.parse(context);
+      const profileName = session === 'web' ? 'web' : session === 'desktop' ? 'heluo-desktop' : null;
+      if (profileName === null || typeof registry !== 'string' || !isAbsolute(registry)
+          || !BINDING_ID.test(bindingId) || !SHA256.test(registrationSha256) || !SHA256.test(bindingSha256)) throw bindingChanged();
+      const registrationPath = join(registry, `${session}.json`);
+      // The installer owns the same per-session lease from withdrawal until
+      // its new installation is verified. Host activation owns the local lease.
+      releaseInstallation = acquireCliLease(join(registry, `.${session}.lock`));
+      const registration = metadata(registrationPath);
+      const record = JSON.parse(registration);
+      if (registration === null || sha256(registration) !== registrationSha256
+          || record?.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string'
+          || !isAbsolute(record.profileDir) || pathKey(record.profileDir) !== pathKey(join(dirname(dirname(record.profileDir)), 'profiles', profileName))) throw bindingChanged();
+      const profile = record.profileDir;
+      releaseBinding = acquireCliLease(bindingLease(profile));
+      const receiptPath = receiptPathOf(profile, bindingId);
+      const receiptBytes = metadata(receiptPath);
+      const receipt = JSON.parse(receiptBytes);
+      if (receiptBytes === null || sha256(receiptBytes) !== bindingSha256
+          || receipt?.schema !== 2 || receipt.installId !== record.installId || receipt.bindingId !== bindingId
+          || receipt.service !== service || receipt.accountPrefix !== accountPrefix) throw bindingChanged();
+      assertCurrent = () => {
+        try {
+          const active = JSON.parse(metadata(join(profile, ACTIVATION)));
+          if (active?.bindingId !== bindingId || !metadata(registrationPath)?.equals(registration)
+              || !metadata(join(profile, TARGET))?.equals(registration) || !metadata(receiptPath)?.equals(receiptBytes)
+              || !matchesCliStore(receipt) || !matchesCliStore({ ...receipt, directory })) throw bindingChanged();
+          for (const [path, digest] of Object.entries(receipt.inputs)) {
+            const bytes = input(path);
+            if ((bytes === null ? null : sha256(bytes)) !== digest) throw bindingChanged();
+          }
+        } catch (cause) {
+          throw bindingChanged(cause);
+        }
+      };
+      assertCurrent();
+    } catch (cause) {
+      throw bindingChanged(cause);
+    }
+    return await write(assertCurrent);
+  } finally {
+    try { releaseBinding?.(); } finally { releaseInstallation?.(); }
+  }
+}
 
 function shippedManifest(path) {
   // The running installation supplies these manifests. ASAR synthesizes inode
@@ -311,19 +401,26 @@ export function prepareCliBinding(profile, {
   // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();
   const activation = JSON.stringify({ bindingId });
-  let previous;
-  try { previous = JSON.parse(metadata(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
+  let release;
   try {
-    publishJSON(activationPath, activation);
-  } catch (cause) {
-    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes);
-    if (unavailable === null) {
-      throw Object.assign(new Error('previous CLI credential binding could not be revoked', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+    release = acquireCliLease(bindingLease(profile.dir));
+    if (!metadata(targetPath)?.equals(targetBytes)) return null;
+    let previous;
+    try { previous = JSON.parse(metadata(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
+    try {
+      publishJSON(activationPath, activation);
+    } catch (cause) {
+      const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes);
+      if (unavailable === null) throw cause;
+      onUnavailable?.(unavailable);
+      return null;
     }
-    onUnavailable?.(unavailable);
-    return null;
+    if (typeof previous === 'string' && BINDING_ID.test(previous)) removeReceipt(receiptPathOf(profile.dir, previous));
+  } catch (cause) {
+    throw Object.assign(new Error('previous CLI credential binding could not be revoked', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+  } finally {
+    release?.();
   }
-  if (typeof previous === 'string' && BINDING_ID.test(previous)) removeReceipt(receiptPathOf(profile.dir, previous));
   if (desktop !== (session === 'desktop') || !allowedOverlays(profile.overlays, desktop)) return null;
   const enterprise = join(dir, 'node_modules', ENTERPRISE);
   const installPath = join(dir, '.heluo-enterprise-install.json');
@@ -342,14 +439,15 @@ export function prepareCliBinding(profile, {
 
   const receiptPath = receiptPathOf(profile.dir, bindingId);
   const isCurrent = () => metadata(activationPath)?.toString('utf8') === activation && metadata(targetPath)?.equals(targetBytes);
-  return ({ directory, service, accountPrefix, policyDirectory }) => {
+  return ({ directory, service, accountPrefix, policyDirectory, store }) => {
     try {
       const install = input(installPath);
       if (!isCurrent() || install === null || sha256(install) !== target.installRecordSha256
           || JSON.stringify(inputsOf(profile, dir, host)) !== JSON.stringify(inputs)) return false;
       const policyInputs = policyInputsOf(profile, dir, enterprise, policyDirectory, bootTime);
       if (policyInputs === null) return false;
-      const binding = { schema: 1, installId: target.installId, bindingId, directory, service, accountPrefix, inputs: { ...inputs, ...policyInputs } };
+      const binding = { schema: 2, installId: target.installId, bindingId, directory, service, accountPrefix, ...store, inputs: { ...inputs, ...policyInputs } };
+      if (!matchesCliStore(binding)) return false;
       publishJSON(receiptPath, JSON.stringify(binding));
       if (!isCurrent()) {
         removeReceipt(receiptPath);

@@ -79,6 +79,7 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HELUO_IAM_DESKTOP", tt.ambient)
 			t.Setenv("NODE_OPTIONS", "launcher-test-options")
+			t.Setenv(envManagement, "inherited management marker")
 			t.Setenv("NODE_PATH", "launcher-test-path")
 			t.Setenv("ELECTRON_RUN_AS_NODE", "launcher-test-electron")
 			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", tt.target.binding.Directory)
@@ -92,9 +93,9 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 			if tt.target.target.Session == "desktop" {
 				ambient = "1"
 			}
-			if value.Desktop != ambient || value.Directory != tt.target.binding.Directory ||
+			if value.Desktop != ambient || value.Directory != tt.target.binding.DataDirectory.Path ||
 				value.Service != tt.target.binding.Service || value.AccountPrefix != tt.target.binding.AccountPrefix ||
-				value.NodeOptions != "" || value.NodePath != "" || value.ElectronRunAsNode != "" {
+				value.NodeOptions != "" || value.NodePath != "" || value.ElectronRunAsNode != "" || value.Management != "" {
 				t.Errorf("unexpected child environment: %+v", value)
 			}
 		})
@@ -239,8 +240,44 @@ func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.
 	}
 	t.Setenv(envStore, directory)
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	if child := decodeChildResponse(t, code, stdout, stderr); child.Directory != target.binding.Directory {
-		t.Fatalf("child directory = %q, want %q", child.Directory, target.binding.Directory)
+	if child := decodeChildResponse(t, code, stdout, stderr); child.Directory != target.binding.DataDirectory.Path {
+		t.Fatalf("child directory = %q, want %q", child.Directory, target.binding.DataDirectory.Path)
+	}
+}
+
+func TestRejectsRetargetedCredentialDirectoryBeforeStartingIAM(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	fixture := newTarget(t, registry, "web")
+	before, after := filepath.Join(fixture.root, "volume-a"), filepath.Join(fixture.root, "volume-b")
+	for _, path := range []string{before, after} {
+		if err := os.MkdirAll(filepath.Join(path, "credentials"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(path, "credentials.keys"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(fixture.root, "storage alias")
+	if err := os.Symlink(before, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	fixture.binding.Directory = filepath.Join(alias, "credentials")
+	fixture.binding.DataDirectory = newStoreDirectoryProof(t, fixture.binding.Directory)
+	fixture.binding.KeyDirectory = newStoreDirectoryProof(t, fixture.binding.Directory+".keys")
+	writeFixtureJSON(t, fixture.receipt, fixture.binding)
+	code, stdout, stderr := invoke("--session", "web", "auth", "whoami", "--json")
+	decodeChildResponse(t, code, stdout, stderr)
+
+	removeFixtureFile(t, alias)
+	if err := os.Symlink(after, alias); err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(registry, "iam-started")
+	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
+	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+	if _, err := os.Stat(started); !os.IsNotExist(err) {
+		t.Fatalf("IAM was started with a different physical store: %v", err)
 	}
 }
 
@@ -293,6 +330,29 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
 		{"missing receipt", func(t *testing.T, f targetFixture) {
 			removeFixtureFile(t, f.receipt)
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"legacy receipt without physical directory proofs", func(t *testing.T, f targetFixture) {
+			f.binding.Schema = 1
+			f.binding.DataDirectory, f.binding.KeyDirectory = storeDirectoryProof{}, storeDirectoryProof{}
+			writeFixtureJSON(t, f.receipt, f.binding)
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"recreated credential directory at the same path", func(t *testing.T, f targetFixture) {
+			path := f.binding.DataDirectory.Path
+			if err := os.Rename(path, path+".previous"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"recreated key directory at the same path", func(t *testing.T, f targetFixture) {
+			path := f.binding.KeyDirectory.Path
+			if err := os.Rename(path, path+".previous"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
 		}, "IAM_CLI_BINDING_MISMATCH"},
 		{"new activation pending while old receipt remains", func(t *testing.T, f targetFixture) {
 			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
@@ -476,12 +536,24 @@ func TestManagementPassesArgsAndStandardInputExactlyOnce(t *testing.T) {
 			}
 			file := filepath.Join(registry, "child invocation count")
 			t.Setenv("FORGE_LAUNCHER_TEST_STARTED", file)
-			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", selected.receipt)
+			t.Setenv(envManagement, "inherited management marker")
 			var stdout, stderr bytes.Buffer
 			code := run(args, strings.NewReader(stdin), &stdout, &stderr)
 			value := decodeChildResponse(t, code, stdout.String(), stderr.String())
 			if !reflect.DeepEqual(value.Args, args) || value.AccountPrefix != selected.binding.AccountPrefix || value.Input != stdin {
 				t.Fatalf("management invocation = %+v", value)
+			}
+			var proof map[string]string
+			if err := json.Unmarshal([]byte(value.Management), &proof); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{
+				"registry": registry, "session": session, "bindingId": selected.binding.BindingID,
+				"registrationSha256": fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, filepath.Join(registry, session+".json")))),
+				"bindingSha256":      fmt.Sprintf("%x", sha256.Sum256(readFixtureFile(t, selected.receipt))),
+			}
+			if !reflect.DeepEqual(proof, want) {
+				t.Fatalf("management proof = %+v, want %+v", proof, want)
 			}
 			if got := string(readFixtureFile(t, file)); got != "called\n" {
 				t.Fatalf("child invocation count = %q", got)
@@ -500,7 +572,7 @@ func isolateLauncherEnv(t *testing.T) string {
 	unsetEnv(t, "DSH_HOME", "HELUO_IAM_DESKTOP", "HELUO_FORGE_STORE_DIRECTORY",
 		"HELUO_FORGE_KEYCHAIN_SERVICE", "HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX", "NODE_OPTIONS",
 		"NODE_PATH", "ELECTRON_RUN_AS_NODE", "FORGE_LAUNCHER_TEST_STARTED", "FORGE_LAUNCHER_TEST_CHANGE",
-		"FORGE_LAUNCHER_TEST_RESPONSE")
+		"FORGE_LAUNCHER_TEST_RESPONSE", envManagement)
 	switch runtime.GOOS {
 	case "windows":
 		return filepath.Join(base, "HeluoForge", "cli")
@@ -560,7 +632,7 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 	writeFixtureFile(t, fixture.entry, entryData)
 	writeFixtureFile(t, fixture.install, installData)
 	fixture.binding = bindingReceipt{
-		Schema: 1, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials "+session),
+		Schema: 2, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials "+session),
 		Service: "test-service-" + session, AccountPrefix: "test-prefix-" + session, Inputs: map[string]*string{},
 	}
 	for _, path := range []string{
@@ -573,9 +645,31 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 		fixture.binding.Inputs[path] = &digest
 	}
 	fixture.binding.Inputs[filepath.Join(root, "cordis.patch.yml")] = nil
+	fixture.binding.DataDirectory = newStoreDirectoryProof(t, fixture.binding.Directory)
+	fixture.binding.KeyDirectory = newStoreDirectoryProof(t, fixture.binding.Directory+".keys")
 	writeFixtureJSON(t, fixture.activation, map[string]string{"bindingId": fixtureBindingID})
 	writeFixtureJSON(t, fixture.receipt, fixture.binding)
 	return fixture
+}
+
+func newStoreDirectoryProof(t *testing.T, directory string) storeDirectoryProof {
+	t.Helper()
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	physicalPath, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(physicalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := directoryIdentity(physicalPath, info)
+	if !ok {
+		t.Fatal("cannot get physical directory identity")
+	}
+	return storeDirectoryProof{Path: physicalPath, Identity: identity}
 }
 
 func (fixture targetFixture) publishTarget(t *testing.T) {
@@ -643,7 +737,7 @@ type childResponse struct {
 	Args                                       []string
 	Desktop, Directory, Service, AccountPrefix string
 	NodeOptions, NodePath, ElectronRunAsNode   string
-	Input                                      string
+	Input, Management                          string
 }
 
 func decodeChildResponse(t *testing.T, code int, stdout, stderr string) childResponse {
@@ -712,6 +806,7 @@ func fixtureChild() int {
 		Directory: os.Getenv("HELUO_FORGE_STORE_DIRECTORY"), Service: os.Getenv("HELUO_FORGE_KEYCHAIN_SERVICE"),
 		AccountPrefix: os.Getenv("HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX"), NodeOptions: os.Getenv("NODE_OPTIONS"),
 		NodePath: os.Getenv("NODE_PATH"), ElectronRunAsNode: os.Getenv("ELECTRON_RUN_AS_NODE"), Input: string(input),
+		Management: os.Getenv(envManagement),
 	})
 	return 0
 }

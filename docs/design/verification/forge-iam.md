@@ -18,6 +18,8 @@
 
 **实际 Host 回执**（2026-12-04，macOS arm64，锁定 DSH 0.2.2-rc.5）。以隔离 profile 启动随包构建的企业底座：Web 和带受管就绪覆盖层的桌面在企业 IAM 已就绪、员工未登录时均发布绑定回执，回执包含策略装配源码摘要；Web 停用 IAM 时，即使凭据与策略仍挂载也不发布回执。额外启动覆盖层不发布回执。绑定路径被同名目录阻挡时不发布回执，但凭据服务仍挂载。未使用企业凭据或图形安装包。 [实测用例](../../../tests/forge-enterprise-host.test.mjs)
 
+**目录绑定与修复回归**（2026-12-04，macOS arm64，Go 1.27.4、Node.js 24.21.0）。启动器在父目录别名重指向、数据或密钥目录重建、回执格式过旧时拒绝读取。真实 IAM CLI 等待 stdin 时切换绑定或占用安装维护锁，退出 4 且未创建 SQLite 存储；绑定有效时预置的合成密钥可由凭据服务读回。安装器正常修复清理已退出进程留下的登记锁，并保留在用的锁。启动器替换前后中断可恢复或按归属撤销。桌面首启归档和相对 `DSH_HOME` 下的启动修复通过壳层用例。Windows x64 与 Linux arm64 启动器通过测试二进制交叉编译，平台运行结果按托管检查记录。 [启动器回归](../../../services/forge-cli-launcher/main_test.go) · [密钥管理回归](../../../packages/forge-iam/test/cli-reader.test.mjs) · [安装回归](../../../tests/iam-cli-registration.test.mjs) · [桌面回归](../../../services/forge-desktop/test/shell.test.mjs) · [PR 检查](https://github.com/hrygo/heluo-forge/pull/659/checks)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

@@ -283,7 +283,8 @@ export function startShell(electron, options) {
   }
 
   function resolvedProfileDir() {
-    return (context.resolvedEnv === null ? undefined : options.resolveProfileDir?.(context.resolvedEnv)) ?? options.profileDir;
+    const directory = (context.resolvedEnv === null ? undefined : options.resolveProfileDir?.(context.resolvedEnv)) ?? options.profileDir;
+    return typeof directory === 'string' && directory !== '' ? resolve(directory) : directory;
   }
 
   function requiresFirstRun() {
@@ -382,9 +383,10 @@ export function startShell(electron, options) {
         archiveIncompatibleProfile({ profileDir, markerPath, now });
       }
     }
-    const dshHome = typeof resolvedEnv?.DSH_HOME === 'string' && resolvedEnv.DSH_HOME !== ''
-      ? resolvedEnv.DSH_HOME
-      : (typeof profileDir === 'string' && profileDir !== '' ? dirname(dirname(profileDir)) : null);
+    const configuredHome = resolvedEnv?.DSH_HOME?.trim();
+    const dshHome = typeof profileDir === 'string' && profileDir !== ''
+      ? dirname(dirname(profileDir))
+      : (configuredHome ? resolve(configuredHome) : null);
     const installAssets = dshHome === null
       ? assets
       : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });

@@ -64,7 +64,7 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
   });
 }
 
-export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding) {
+export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding, assertCurrent) {
   const { issuer, clientId, method, ref } = scope;
   const binding = { issuer, clientId, method, ref };
   const url = typeof issuer === 'string' && URL.canParse(issuer) ? new URL(issuer) : undefined;
@@ -80,6 +80,7 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
   // A failed repair must not initialize a new store. Recheck the binding under the write lock.
   if (replacing && (await records.pin(key)) === undefined) throw bindingMismatch();
   await records.modify(key, (tx) => {
+    assertCurrent?.();
     const raw = tx.get();
     const record = raw === undefined ? undefined : decodeRecord(raw);
     if ((replacing || record !== undefined)

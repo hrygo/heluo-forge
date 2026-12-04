@@ -13,7 +13,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
@@ -114,7 +114,7 @@ async function environmentForChildren() {
 
 /** The directory of the profile the shell installs into. The rule is the installer's own for `$DSH_HOME` (dshHomeOf): the two must change together. */
 function profileDirectory(env) {
-  return join(env.DSH_HOME ?? join(homedir(), '.dsh'), 'profiles', PROFILE);
+  return resolve(env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'profiles', PROFILE);
 }
 
 /**

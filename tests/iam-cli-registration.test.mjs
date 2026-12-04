@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,6 +125,21 @@ test('the older remaining installation restores a missing compatible launcher', 
   rmSync(commandPath);
   registerCli(desktop);
   assert.deepEqual(readFileSync(commandPath), first.cli, 'restores the surviving installation');
+});
+
+test('repair replaces a launcher for legacy binding receipts at the same package version', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const rebuilt = fixture(t, '0.1.0', 'current binding format');
+  const web = f.profile('web');
+  const { commandPath } = registerCli(web);
+  const ownerPath = join(f.registry, 'launcher.json');
+  const { bindingSchema, ...legacyOwner } = JSON.parse(read(ownerPath));
+  assert.equal(bindingSchema, 2);
+  writeFileSync(ownerPath, json(legacyOwner));
+
+  assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
+  assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+  assert.equal(JSON.parse(read(ownerPath)).bindingSchema, 2);
 });
 
 test('a replacement failing the version check leaves the other target and launcher usable', { skip: !posix }, (t) => {
@@ -309,6 +325,85 @@ test('unchanged desktop repair does not contend with an auth result commit', { s
 
   assert.equal(registerCli(desktop).status, 'registered');
   assert.deepEqual([read(webRecord), read(desktopRecord)], before);
+});
+
+test('unchanged repair reclaims a registry lock left by an exited launcher', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  registerCli(desktop);
+  const registration = join(f.registry, 'desktop.json');
+  const before = read(registration);
+  const exited = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(exited.status, 0);
+  assert.throws(() => process.kill(exited.pid, 0), { code: 'ESRCH' });
+  const lock = join(f.registry, '.registry.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, `${exited.pid}-0123456789abcdef`), '');
+
+  assert.equal(registerCli(desktop).status, 'registered');
+  assert.equal(existsSync(lock), false);
+  assert.equal(read(registration), before);
+});
+
+test('failed ownership publication never exposes an unowned launcher', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const { commandPath } = cliLayout(f.env, f.home);
+  const ownerPath = join(f.registry, 'launcher.json');
+  const original = fs.writeFileSync;
+  const restore = t.mock.method(fs, 'writeFileSync', (path, ...args) => {
+    if (typeof path === 'string' && path.startsWith(ownerPath + '.')) {
+      throw Object.assign(new Error('synthetic launcher ownership write failure'), { code: 'EACCES' });
+    }
+    return original(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => registerCli(desktop), { code: 'EACCES' });
+  } finally {
+    restore.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(unregisterCli({ ...desktop, expectedNode: desktop.node }), true);
+  assert.equal(existsSync(commandPath), false);
+  assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
+  assert.equal(registerCli(desktop).status, 'registered');
+  assert.deepEqual(readFileSync(commandPath), f.cli);
+});
+
+test('replacement ownership survives interruption on either side of promotion', { skip: !posix }, async (t) => {
+  for (const promoted of [false, true]) await t.test(promoted ? 'after promotion' : 'before promotion', (t) => {
+    const f = fixture(t);
+    const upgraded = fixture(t, '0.2.0', 'replacement');
+    const web = f.profile('web');
+    const { commandPath } = registerCli(web);
+    const ownerPath = join(f.registry, 'launcher.json');
+    const rename = fs.renameSync;
+    const restore = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (promoted ? to === ownerPath && readFileSync(commandPath).equals(upgraded.cli) : to === commandPath) {
+        throw Object.assign(new Error('synthetic launcher promotion interruption'), { code: 'EACCES' });
+      }
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => registerCli({ ...web, assetsRoot: upgraded.assetsRoot }), { code: 'EACCES' });
+    } finally {
+      restore.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(readFileSync(commandPath), promoted ? upgraded.cli : f.cli);
+    const recorded = JSON.parse(read(ownerPath));
+    assert.equal(recorded.sha256, hash(f.cli));
+    assert.equal(recorded.pending.sha256, hash(upgraded.cli));
+    if (promoted) {
+      assert.equal(registerCli(web).status, 'registered');
+      assert.deepEqual(readFileSync(commandPath), upgraded.cli);
+    }
+    assert.equal(unregisterCli(web), true);
+    assert.equal(existsSync(commandPath), false);
+    assert.equal(existsSync(ownerPath), false);
+  });
 });
 
 test('guarded uninstall does not claim a different desktop runtime was unregistered', { skip: !posix }, async (t) => {

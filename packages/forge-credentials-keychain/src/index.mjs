@@ -6,7 +6,8 @@ import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
-import { activeCliPolicyDirectory, hasReadyCliIam, prepareCliBinding } from './cli-binding.mjs';
+import { activeCliPolicyDirectory, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
+import { prepareCliStore } from './cli-store-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
 export const inject = [];
@@ -211,12 +212,15 @@ export async function openCredentialReader({ directory, service, accountPrefix }
 }
 
 /** Provision only the dedicated IAM client record in the built-in store. */
-export async function setIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding } = {}) {
-  const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
-  try {
-    if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding);
-  } finally { await backend.close(); }
+export async function setIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding, cliManagement } = {}) {
+  const write = async (assertCurrent) => {
+    const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
+    try {
+      if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
+      await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding, assertCurrent);
+    } finally { await backend.close(); }
+  };
+  return cliManagement === undefined ? write() : withCliManagement(cliManagement, { directory, service, accountPrefix }, write);
 }
 
 export const Config = {
@@ -270,7 +274,14 @@ export function apply(ctx, rawConfig = {}) {
     throw new KeychainProviderError('KEYCHAIN_EPHEMERAL_REFUSED', 'an injected test backend requires allowEphemeral=true');
   }
   const resolvedDirectory = builtinBackend ? storeDirectory(result.value.storeDirectory) : undefined;
-  const registered = builtinBackend ? createDefaultBackend({ directory: resolvedDirectory }) : undefined;
+  let cliStore;
+  if (publishCliBinding !== null && resolvedDirectory !== undefined) {
+    try { cliStore = prepareCliStore(resolvedDirectory); }
+    catch { /* A store without a physical directory proof cannot be published for the CLI. */ }
+  }
+  const registered = builtinBackend ? createDefaultBackend({
+    directory: cliStore?.dataDirectory.path ?? resolvedDirectory,
+  }) : undefined;
   const backend = registered?.backend ?? result.value.backend;
   if (backend.available === false) {
     throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', backend.reason ?? 'keychain backend is unavailable');
@@ -374,9 +385,9 @@ export function apply(ctx, rawConfig = {}) {
             if (closed) return;
             let published = false;
             try {
-              if (hasReadyCliIam(ctx, profile.name)) {
+              if (cliStore !== undefined && hasReadyCliIam(ctx, profile.name)) {
                 const policyDirectory = activeCliPolicyDirectory(ctx);
-                published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory });
+                published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory, store: cliStore });
               }
             } catch { /* An unavailable Host service or resolution cannot establish CLI readiness. */ }
             if (!published) {

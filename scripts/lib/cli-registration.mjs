@@ -86,8 +86,22 @@ function processExists(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error?.code !== 'ESRCH'; }
 }
 
-// A stale owner can be reclaimed after an interruption. Unlinking that exact owner first
-// means only one contender may remove its directory. Fresh or ambiguous locks stay in place.
+// Unlinking the dead owner's exact entry lets only one contender remove the
+// directory. A live owner or an ambiguous lock must stay in place.
+function recoverAbandonedLock(lock) {
+  try {
+    const entries = readdirSync(lock);
+    const stale = entries.length === 1 ? /^(\d+)-[0-9a-f-]+$/u.exec(entries[0]) : null;
+    if (stale === null || processExists(Number(stale[1]))) return false;
+    unlinkSync(join(lock, entries[0]));
+    rmdirSync(lock);
+    return true;
+  } catch (error) {
+    if (['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error?.code)) return false;
+    throw error;
+  }
+}
+
 function acquire(root, name) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const lock = join(root, `.${name}.lock`);
@@ -100,11 +114,7 @@ function acquire(root, name) {
     } catch (error) {
       if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error?.code)) throw error;
       try {
-        const entries = readdirSync(lock);
-        const stale = entries.length === 1 ? /^(\d+)-[0-9a-f-]+$/u.exec(entries[0]) : null;
-        if (stale === null || processExists(Number(stale[1]))) fail('IAM_CLI_REGISTRATION_BUSY');
-        unlinkSync(join(lock, entries[0]));
-        rmdirSync(lock);
+        if (!recoverAbandonedLock(lock)) fail('IAM_CLI_REGISTRATION_BUSY');
         renameSync(stage, lock);
       } catch { fail('IAM_CLI_REGISTRATION_BUSY'); }
     }
@@ -403,7 +413,10 @@ function publishRegistration(root, registration) {
   const desired = { ...registration, profileDir: current?.profileDir ?? local?.profileDir ?? profileDir };
   if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
       && localBytes !== null && currentBytes.equals(localBytes)
-      && Object.entries(desired).every(([key, value]) => current[key] === value)) return;
+      && Object.entries(desired).every(([key, value]) => current[key] === value)) {
+    recoverAbandonedLock(join(root, '.registry.lock'));
+    return;
+  }
   const contents = json({ ...desired, installId: randomUUID() });
   withLock(root, 'registry', () => {
     publish(marker, contents, 0o600, localBytes);
@@ -429,15 +442,22 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
     // PATH. Auth commits only need the separate, short-lived registration lock.
     return withLock(root, 'launcher', () => {
       const ownerPath = join(root, 'launcher.json');
-      const previous = objectOf(read(ownerPath));
-      if (previous !== null && (previous.schema !== 1 || !SHA256.test(previous.sha256) || !Array.isArray(previous.shellFiles))) {
+      const ownership = objectOf(read(ownerPath));
+      if (ownership !== null && (ownership.schema !== 1 || !SHA256.test(ownership.sha256) || !Array.isArray(ownership.shellFiles))) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE');
       }
       const windows = process.platform === 'win32';
       if (windows && !isPlainWindowsBin(bin)) fail('IAM_CLI_TARGET_CONFLICT');
       const bytes = read(commandPath);
       const installedHash = bytes === null ? null : digest(bytes);
-      const order = previous === null ? 1 : compareVersion(asset.version, previous.version);
+      // An interrupted promotion can leave either the original or staged
+      // binary at the public path. Its digest determines which record applies.
+      const { pending, ...active } = ownership ?? {};
+      const previous = ownership === null ? null
+        : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
+      // Receipt generations need the matching reader even if a prerelease was
+      // rebuilt without changing the employee package version.
+      const order = previous?.bindingSchema === 2 ? compareVersion(asset.version, previous.version) : 1;
       const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
       if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
         fail('IAM_CLI_TARGET_CONFLICT');
@@ -447,27 +467,35 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
       try {
         if (staged === null) verifyLauncher(commandPath);
-        // Record which installation owns the target before exposing the command
-        // or changing PATH, so guarded uninstall can finish an interrupted repair.
         publishRegistration(root, {
           schema: 1, session, profileDir, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
         });
-        if (staged !== null) renameSync(staged, commandPath);
+
+        const binary = {
+          sha256: retained ? installedHash : asset.sha256,
+          version: retained ? previous.version : asset.version,
+          bindingSchema: 2,
+          fileID: fileID(staged ?? commandPath),
+        };
+        const sameBin = windows && previous?.windowsPathBin === bin;
+        const owner = {
+          schema: 1, ...binary, ...(windows ? { windowsPathBin: bin } : {}),
+          windowsPathOwned: sameBin && previous.windowsPathOwned === true,
+          windowsPathPending: sameBin && previous.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
+        };
+        const saveOwner = () => publish(ownerPath, json(owner));
+        if (staged !== null) {
+          // Keep proof for both binaries until the replacement is confirmed.
+          publish(ownerPath, json(previous === null ? owner : { ...previous, pending: binary }));
+          renameSync(staged, commandPath);
+        }
+        saveOwner();
+        const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
+        saveOwner();
+        return { status: onPath ? 'registered' : 'path-manual', session, commandPath };
       } finally {
         if (staged !== null) rmSync(staged, { force: true });
       }
-      const sameBin = windows && previous?.windowsPathBin === bin;
-      const owner = {
-        schema: 1, sha256: retained ? installedHash : asset.sha256, version: retained ? previous.version : asset.version,
-        fileID: fileID(commandPath), ...(windows ? { windowsPathBin: bin } : {}),
-        windowsPathOwned: sameBin && previous.windowsPathOwned === true,
-        windowsPathPending: sameBin && previous.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
-      };
-      const saveOwner = () => publish(ownerPath, json(owner));
-      saveOwner();
-      const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
-      saveOwner();
-      return { status: onPath ? 'registered' : 'path-manual', session, commandPath };
     });
   } finally { release(); }
 }
@@ -493,7 +521,7 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
       const windows = process.platform === 'win32';
       if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
         const bytes = read(commandPath);
-        if (bytes !== null && digest(bytes) === owner.sha256) rmSync(commandPath);
+        if (bytes !== null && [owner.sha256, owner.pending?.sha256].includes(digest(bytes))) rmSync(commandPath);
       }
       if (windows && owner.windowsPathBin === bin && (owner.windowsPathOwned || owner.windowsPathPending)
           && editPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');

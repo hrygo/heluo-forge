@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, fork } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -153,6 +154,101 @@ StatementSync.prototype.get = function (...args) {
       });
     }
   });
+});
+
+test('managed secret write verifies current binding and installation after reading input', { timeout: 10_000 }, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'forge-cli-management-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const directory = join(home, 'credentials');
+  const registry = join(home, 'registry');
+  const profileDir = join(home, 'profiles', 'web');
+  await Promise.all([registry, profileDir, directory, directory + '.keys'].map((path) =>
+    mkdir(path, { recursive: true, mode: 0o700 })));
+  const digest = (value) => createHash('sha256').update(value).digest('hex');
+  const bindingId = '9f678daa-fcf7-48f9-9990-acd13dcb12ae';
+  const installId = 'fixture-install';
+  const registration = JSON.stringify({ schema: 1, profileDir, session: 'web', installId });
+  const configPath = join(profileDir, 'cordis.patch.yml');
+  const config = '{}\n';
+  const proof = async (placeholder) => {
+    const path = await realpath(placeholder);
+    const { dev, ino } = await lstat(path, { bigint: true });
+    return { path, identity: BigInt.asUintN(64, dev) + ':' + BigInt.asUintN(64, ino) };
+  };
+  const binding = JSON.stringify({
+    schema: 2, installId, bindingId, directory, service: 'heluo-forge', accountPrefix: 'iam',
+    dataDirectory: await proof(directory), keyDirectory: await proof(directory + '.keys'),
+    inputs: { [configPath]: digest(config) },
+  });
+  const activation = join(profileDir, '.heluo-iam-cli-binding.json');
+  const activate = (id) => writeFile(activation, JSON.stringify({ bindingId: id }));
+  await Promise.all([
+    writeFile(join(registry, 'web.json'), registration),
+    writeFile(join(profileDir, '.heluo-iam-cli-target.json'), registration),
+    writeFile(join(profileDir, `.heluo-iam-cli-binding-${bindingId}.json`), binding),
+    writeFile(configPath, config),
+    activate(bindingId),
+  ]);
+  const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_post', ref: 'fixture-managed-secret' };
+  const input = 'synthetic-management-fixture';
+  const signalInput = `const stdin = process.stdin;
+    const iterate = stdin[Symbol.asyncIterator].bind(stdin);
+    stdin[Symbol.asyncIterator] = () => { process.send('reading'); return iterate(); };`;
+  async function submit(beforeInput) {
+    const child = fork(bin, [
+      'client-secret', 'set', '--issuer', scope.issuer, '--client-id', scope.clientId,
+      '--method', scope.method, '--ref', scope.ref,
+    ], { execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(signalInput)], env: {
+      SystemRoot: process.env.SystemRoot, HELUO_FORGE_STORE_DIRECTORY: directory,
+      HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam',
+      HELUO_FORGE_CLI_MANAGEMENT: JSON.stringify({
+        registry, session: 'web', bindingId, registrationSha256: digest(registration), bindingSha256: digest(binding),
+      }),
+    }, silent: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+    const closed = once(child, 'close');
+    try {
+      await Promise.race([once(child, 'message'), closed.then(() => assert.fail('CLI exited before reading stdin'))]);
+      await beforeInput?.();
+    } finally {
+      child.stdin.end(input);
+    }
+    const [code] = await closed;
+    return { code, stdout, stderr };
+  }
+  const assertRefused = async (beforeInput) => {
+    const { code, stdout, stderr } = await submit(beforeInput);
+    assert.equal(code, 4);
+    assert.equal(stdout, '');
+    assert.match(stderr, /IAM_CLI_BINDING_MISMATCH/u);
+    await assert.rejects(readFile(join(directory, 'credentials.sqlite')), { code: 'ENOENT' });
+  };
+  await assertRefused(() => activate('c70b075f-3ea1-4967-bc34-88637ad91368'));
+  await activate(bindingId);
+  const installationLease = join(registry, '.web.lock');
+  await assertRefused(async () => {
+    await mkdir(installationLease);
+    await writeFile(join(installationLease, `${process.pid}-abcdef`), '');
+  });
+  await rm(installationLease, { recursive: true });
+  const provisioned = await submit();
+  assert.equal(provisioned.code, 0, provisioned.stderr);
+  assert.match(provisioned.stdout, /已预置/u);
+  assert.doesNotMatch(provisioned.stdout + provisioned.stderr, /synthetic-management-fixture/u);
+  const services = new Map();
+  const close = applyCredentials({
+    get: (name) => services.get(name),
+    provide(name, service) { services.set(name, service); return () => services.delete(name); },
+    effect: (activate) => activate(),
+  }, { storeDirectory: directory });
+  try {
+    assert.equal((await services.get('iam-client-secret-source').read(scope)).value, input);
+  } finally {
+    await close();
+  }
 });
 
 test('CLI opens the shared reader with its namespace, preserves output and closes it', async (t) => {

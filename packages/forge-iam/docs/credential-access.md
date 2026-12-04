@@ -135,7 +135,7 @@ export async function currentToken() {
 
 `whoami` 能读取存储时返回 0，未登录、已过期或记录状态为错误也是 0；判断登录态请同时查看 JSON 里的 `status` 和 `signedIn`。存储缺失、数据库或密钥文件损坏或无法访问时返回 4，stdout 为空，错误在 stderr。`whoami` 始终读取本地记录，不因设置 Host 地址而改走 Host。
 
-用户级命令采用所选 Host 的凭据目录与命名空间。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
+用户级命令采用所选 Host 的凭据目录与命名空间，并核对数据目录和密钥目录是否仍指向回执确认的物理目录。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。更新产品后，以及目录被移动、重建或重新指向时，启动对应 Host 重新确认。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
 
 `IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动对应产品以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
 

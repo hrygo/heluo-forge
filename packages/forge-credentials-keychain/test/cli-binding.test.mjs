@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { activeCliPolicyDirectory, prepareCliBinding } from '../src/cli-binding.mjs';
+import { prepareCliStore } from '../src/cli-store-binding.mjs';
 import { apply, createMemoryBackend } from '../src/index.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -84,6 +85,7 @@ function fixture(t, name = 'web') {
   writeFileSync(target, JSON.stringify(registration));
   const profile = { name, dir, home, patchPath, installAnchor, overlays: [], startedBundles: bundles };
   const binding = { directory: join(home, 'store'), service: 'fixture-service', accountPrefix: 'fixture-prefix', policyDirectory: writePolicy(enterprise) };
+  binding.store = prepareCliStore(binding.directory);
   const options = { entry, desktop: false, bootTime: Date.now() + 1000, resolution };
   return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, options, resolution };
 }
@@ -97,6 +99,8 @@ test('managed Host receipt captures the mounted namespace and tracks missing and
   const actual = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
   assert.equal(actual.installId, f.registration.installId);
   assert.equal(actual.directory, f.binding.directory);
+  assert.deepEqual(actual.dataDirectory, f.binding.store.dataDirectory);
+  assert.deepEqual(actual.keyDirectory, f.binding.store.keyDirectory);
   assert.equal(actual.service, f.binding.service);
   assert.equal(actual.accountPrefix, f.binding.accountPrefix);
   assert.equal(actual.inputs[f.profile.patchPath], hash('# defaults describe !!js expressions\n[]\n'));

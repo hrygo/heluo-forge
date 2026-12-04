@@ -61,6 +61,26 @@ process.stdout.write(JSON.stringify({
 		fixture.target.Node = node
 		fixture.target.EntrySHA256 = fmt.Sprintf("%x", sha256.Sum256(entry))
 		fixture.publishTarget(t)
+		// Publish identities from the actual Windows runtime, as the Host does.
+		// A proof produced only by Go cannot catch disagreement with Node's stat.
+		probe := exec.CommandContext(t.Context(), node, "-e", `
+const { lstatSync, realpathSync } = require('node:fs');
+process.stdout.write(JSON.stringify(process.argv.slice(1).map((name) => {
+  const path = realpathSync.native(name);
+  const {dev, ino} = lstatSync(path, {bigint:true});
+  return {path, identity: BigInt.asUintN(64, dev) + ':' + BigInt.asUintN(64, ino)};
+})));
+`, fixture.binding.Directory, fixture.binding.Directory+".keys")
+		output, err := probe.Output()
+		if err != nil {
+			t.Fatalf("read Node directory identities: %v", err)
+		}
+		var proofs [2]storeDirectoryProof
+		if err := json.Unmarshal(output, &proofs); err != nil {
+			t.Fatal(err)
+		}
+		fixture.binding.DataDirectory, fixture.binding.KeyDirectory = proofs[0], proofs[1]
+		writeFixtureJSON(t, fixture.receipt, fixture.binding)
 	}
 
 	driver := filepath.Join(executables, "call without shell.mjs")
