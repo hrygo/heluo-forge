@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "XiaoYuan Work Brand Appearance",
-    "description": "Provides brand tokens for XiaoYuan Work. The web sidebar, page title and install name display 小原办公. The brand slots and browser icons use the static product icon.",
+    "title": "XiaoYuan Work Appearance",
+    "description": "One product name, icon and theme that follow the system light or dark mode.",
     "detail": "docs/DETAIL.md"
   }
 }

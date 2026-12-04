@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Encrypted SQLite enterprise credentials provider for Heluo Forge",
+  "icon": "./icon.svg",
   "engines": {
     "dsh": ">=0.2.2-rc.5"
   },
@@ -14,11 +15,13 @@
   "exports": {
     ".": "./src/index.mjs",
     "./backend": "./src/backend.mjs",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
   "files": [
     "src",
     "locale",
+    "icon.svg",
     "README.md",
     "docs"
   ]

@@ -51,7 +51,7 @@ test('清单形态：私有、图标导出、engines 与测试入口齐备', asy
 });
 
 test('品牌资源随包：icon 与双模式 wordmark 与品牌源文件逐字节一致且源在 manifest 账本内', async () => {
-  const icon = await assertIdenticalToSource('icon.svg', 'primary/symbol-color.svg');
+  const icon = await assertIdenticalToSource('icon.svg', 'primary/symbol-color-on-light.svg');
   const wordmark = await assertIdenticalToSource('assets/wordmark-color.svg', 'primary/wordmark-color.svg');
   const wordmarkLight = await assertIdenticalToSource('assets/wordmark-light.svg', 'primary/wordmark-light.svg');
   const wordmarkDark = await assertIdenticalToSource('assets/wordmark-dark.svg', 'primary/wordmark-dark.svg');
@@ -66,8 +66,8 @@ test('品牌资源随包：icon 与双模式 wordmark 与品牌源文件逐字�
 test('locale 使用中英文正式产品名且指向存在的明细文档', async () => {
   const en = JSON.parse(await readFile(join(PKG_ROOT, 'locale', 'en.json'), 'utf8'));
   const zh = JSON.parse(await readFile(join(PKG_ROOT, 'locale', 'zh.json'), 'utf8'));
-  assert.equal(en.meta.title, 'XiaoYuan Work Brand Appearance');
-  assert.equal(zh.meta.title, '小原办公品牌外观');
+  assert.equal(en.meta.title, 'XiaoYuan Work Appearance');
+  assert.equal(zh.meta.title, '小原办公外观');
   for (const meta of [en.meta, zh.meta]) {
     assert.ok(meta.description.trim().length > 0);
     await access(join(PKG_ROOT, meta.detail));

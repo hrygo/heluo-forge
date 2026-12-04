@@ -359,7 +359,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   assert.equal(
     Buffer.compare(
       readFileSync(join(PKG_DIR, 'icon.svg')),
-      readFileSync(join(PKG_DIR, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-devops-workbench-symbol.svg')),
+      readFileSync(join(PKG_DIR, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-devops-workbench-symbol-on-light.svg')),
     ),
     0,
     'icon.svg 必须与品牌源文档 forge-devops-workbench-symbol.svg 逐字节一致',

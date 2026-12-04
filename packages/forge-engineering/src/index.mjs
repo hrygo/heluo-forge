@@ -1,5 +1,5 @@
 /**
- * `@heluo/forge-engineering`：企业研发工具套件组合入口。
+ * `@heluo/forge-engineering`：研发套件组合入口。
  *
  * 本包作为独立的研发域预装包，集成「企业研发工具」设置容器、Issue 交付 Skill、
  * 五类研发能力开关判定，以及 DevOps（DOP）与 Gitee 工作流扩展；不包含企业账号或通用模型底座。

@@ -1,16 +1,16 @@
 {
   "meta": {
     "title": "DOP Workbench",
-    "description": "Connect to the enterprise DOP workbench for cross-platform to-dos, progress boards, and full-lifecycle delivery across requirements, projects, dev, test, and efficiency.",
+    "description": "To-dos and progress boards across requirements, projects, development, testing and efficiency.",
     "detail": "docs/DETAIL.en.md"
   },
   "plugin": {
     "name": "DOP Workbench",
-    "description": "Connect to the enterprise DOP workbench for cross-platform to-dos, progress boards, and full-lifecycle delivery across requirements, projects, dev, test, and efficiency."
+    "description": "To-dos and progress boards across requirements, projects, development, testing and efficiency."
   },
   "entry": {
     "buttonLabel": "DOP Workbench",
-    "buttonTooltip": "Open DOP Workbench (Right Sidebar Tab)",
+    "buttonTooltip": "Open DOP Workbench in the right sidebar",
     "tabTitle": "DOP Workbench"
   },
   "banner": {

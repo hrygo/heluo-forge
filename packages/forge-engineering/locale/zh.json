@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "企业研发工具套件",
-    "description": "可选研发工作台，集成 DevOps（DOP）、Gitee 与 Issue 交付 Skill。在 Web 或桌面中启用当前 profile 中版本匹配的「企业账号与模型」后，可在「设置 → 插件」启用本套件。",
+    "title": "研发套件",
+    "description": "DevOps、Gitee 与 Issue 交付一次装齐。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

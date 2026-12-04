@@ -1,4 +1,4 @@
-# Enterprise Encrypted Credentials
+# Credential Vault
 
 Provides local encrypted credential storage for enterprise plugins, replacing default plaintext storage.
 

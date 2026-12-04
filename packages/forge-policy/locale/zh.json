@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "企业门禁策略引擎",
-    "description": "为企业工具与命令提供统一的安全准入校验、敏感操作确认与操作审计保护。",
+    "title": "操作门禁",
+    "description": "高风险操作先确认再执行，并留下审计记录。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

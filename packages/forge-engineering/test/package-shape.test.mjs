@@ -40,10 +40,10 @@ test('package shape exports icon, bilingual locale metadata, and dedicated detai
   assert.doesNotMatch(`${detailZh}\n${detailEn}`, /只读|read-only/i, 'engineering bundle detail should not emphasize read-only DevOps copy');
 });
 
-test('bundled icon.svg is byte-identical to official forge-engineering-app-icon branding asset', () => {
+test('bundled icon.svg is byte-identical to official forge-engineering-symbol branding asset', () => {
   const actual = readFileSync(join(PKG_ROOT, 'icon.svg'));
   const canonical = readFileSync(
-    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-engineering-app-icon.svg'),
+    join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-engineering-symbol-on-light.svg'),
   );
   assert.equal(Buffer.compare(actual, canonical), 0);
 });

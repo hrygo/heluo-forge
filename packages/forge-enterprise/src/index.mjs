@@ -1,5 +1,5 @@
 /**
- * `@heluo/forge-enterprise`：企业账号与模型通用底座组合入口。
+ * `@heluo/forge-enterprise`：企业通用底座组合入口。
  *
  * 本包只包含通用底座装配与官方行回灌检测（`reflow.mjs`）；不承载研发域能力、
  * 研发 UI 或研发 Skill。

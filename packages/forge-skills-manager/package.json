@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "技能管理 — 本地技能管理与 Nacos 企业公共库",
+  "description": "Local Agent Skill management with the Nacos enterprise library",
+  "icon": "./assets/icon.svg",
   "engines": {
     "dsh": ">=0.2.2-rc.5"
   },

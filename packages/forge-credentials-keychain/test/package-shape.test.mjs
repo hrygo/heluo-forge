@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const here = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFile(join(here, file), 'utf8');
@@ -50,4 +51,23 @@ test('the README identifies SQLite and distinguishes unverified environments', a
   const text = await read('README.md');
   assert.ok(/SQLite/iu.test(text), 'README must describe SQLite');
   assert.ok(/未实机|未取证|未验证/u.test(text), 'README must distinguish unverified environments');
+});
+
+test('bundled icon.svg is byte-identical to the official keychain branding symbol', async () => {
+  const manifest = JSON.parse(await read('package.json'));
+  assert.equal(manifest.icon, './icon.svg');
+  assert.equal(manifest.exports['./icon'], './icon.svg');
+  assert.ok(manifest.files.includes('icon.svg'));
+
+  const repoRoot = join(here, '..', '..');
+  const brandingDir = join(repoRoot, 'docs', 'assets', 'branding', 'cyber-long');
+  const actual = await readFile(join(here, 'icon.svg'));
+  const canonical = await readFile(join(brandingDir, 'components', 'forge-credentials-keychain-symbol-on-light.svg'));
+  assert.equal(Buffer.compare(actual, canonical), 0);
+
+  const ledger = JSON.parse(await readFile(join(brandingDir, 'manifest.json'), 'utf8'));
+  const digest = createHash('sha256').update(actual).digest('hex');
+  const entry = ledger.assets.find((asset) => asset.path === 'components/forge-credentials-keychain-symbol-on-light.svg');
+  assert.ok(entry, 'manifest must register the keychain symbol');
+  assert.equal(entry.sha256, digest, 'registered digest must match the bundled bytes');
 });

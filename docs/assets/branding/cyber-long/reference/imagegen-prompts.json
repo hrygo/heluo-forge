@@ -4,5 +4,14 @@
   "date": "2026-10-23",
   "prompt": "A world-class minimalist tech logo for Heluo Forge representing a cyber water dragon (河洛玄螭 / 潜龙) in the exact style of DeepSeek. A single fluid aerodynamic leaping curve that suggests a celestial water dragon ascending gracefully. Pristine modern geometric vector art, ultra-clean continuous curves, zero clutter, no traditional whiskers or scales, pure fluid simplicity. Vibrant gradient from royal electric blue (#1D4ED8) to luminous neon aqua cyan (#00F5FF). Minimalist negative space eye notch. Centered on a dark obsidian slate navy background (#070C16). Pristine tech brand identity, Apple design quality, 1:1 app icon view, no text, no watermark.",
   "architecture": "forge-enterprise 直接复用平台主标，不采用独立标识；其余 10 个子组件基于螭龙母形按功能语义演变。",
-  "pipeline": "AI 原生生图概念母稿 (generate_image) -> 矢量特征提取与平滑建模 (potrace + bezier) -> 本地工具链全套生成与哈希校验 (rsvg-convert)"
+  "pipeline": "AI 原生生图概念母稿 (generate_image) -> 矢量特征提取与平滑建模 (potrace + bezier) -> 本地工具链全套生成与哈希校验 (rsvg-convert)",
+  "subComponents": {
+    "concept-12-credentials-keychain.png": {
+      "component": "forge-credentials-keychain",
+      "date": "2026-12-05",
+      "prompt": "Extremely simple solid black pictogram on pure white: a thick circular ring with a gap, the top-right end rising into a small dragon head facing right, and a solid keyhole shape nested in the ring center. Three elements only, no ornament, no scales, no claws. Bold minimalist mark, centered, no text.",
+      "selected": "三选一，取环形构图以区别于 IAM 的盾形与 policy 的罗盘形",
+      "trace": "Pillow 阈值 (128) -> PBM P4 -> potrace --turdsize 200 --alphamax 1.0 --opttolerance 0.4"
+    }
+  }
 }

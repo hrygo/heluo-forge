@@ -9,7 +9,11 @@ const read = (file) => readFile(join(here, file), 'utf8');
 
 test('the manifest points at files that exist', async () => {
   const manifest = JSON.parse(await read('package.json'));
-  for (const target of Object.values(manifest.exports)) await access(join(here, target));
+  // 子路径通配导出（如 ./locale/*.json）是映射而非单文件，跳过后由打包闭包断言覆盖。
+  for (const target of Object.values(manifest.exports)) {
+    if (target.includes('*')) continue;
+    await access(join(here, target));
+  }
   for (const file of manifest.files.filter((entry) => entry.includes('.'))) await access(join(here, file));
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(manifest.dsh.client.platform, 'web');
@@ -64,7 +68,7 @@ test('the packaged icon matches the official forge-market Cyber-Long symbol', as
   assert.ok(manifest.files.includes('icon.svg'));
   const packaged = await readFile(join(here, 'icon.svg'));
   const canonical = await readFile(
-    join(here, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-market-symbol.svg'),
+    join(here, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-market-symbol-on-light.svg'),
   );
   assert.equal(Buffer.compare(packaged, canonical), 0);
 });

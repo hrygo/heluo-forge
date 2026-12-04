@@ -15,12 +15,14 @@
   "exports": {
     ".": "./src/index.mjs",
     "./client": "./client.js",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "src",
     "client.js",
     "icon.svg",
+    "locale",
     "cordis.patch.yml",
     "README.md"
   ],

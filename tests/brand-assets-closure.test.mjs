@@ -121,6 +121,7 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
   const checked = verifyPackageIconsAgainstManifest(manifestBytes);
   assert.deepEqual(checked, [
     '@heluo/forge-brand',
+    '@heluo/forge-credentials-keychain',
     '@heluo/forge-devops',
     '@heluo/forge-devops-workbench',
     '@heluo/forge-engineering',
@@ -135,7 +136,7 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
 
   // 变异反证：任意源资产变动 1 字节，逐字节闭环判据必须失败
   const mutated = manifestBytes.map((item) =>
-    item.path === 'components/forge-experts-symbol.svg'
+    item.path === 'components/forge-experts-symbol-on-light.svg'
       ? { ...item, buf: Buffer.concat([item.buf, Buffer.from(' ')]) }
       : item,
   );

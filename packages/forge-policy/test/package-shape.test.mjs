@@ -39,7 +39,7 @@ test('bilingual plugin intro metadata, detail docs, and branding icon conform to
   assert.doesNotMatch(`${detailZh}\n${detailEn}`, /<[a-z!/]/i, 'DETAIL docs must avoid raw HTML');
 
   const actualIcon = await read('icon.svg');
-  const canonicalIcon = await readFile(join(here, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-policy-symbol.svg'), 'utf8');
+  const canonicalIcon = await readFile(join(here, '..', '..', 'docs', 'assets', 'branding', 'cyber-long', 'components', 'forge-policy-symbol-on-light.svg'), 'utf8');
   assert.equal(actualIcon, canonicalIcon);
 });
 

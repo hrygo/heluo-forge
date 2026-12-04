@@ -1,4 +1,4 @@
-# 企业 Gitee 代码托管
+# Gitee 代码托管
 
 集成企业 Gitee（`gh`）代码托管与 Git 工具，支持仓库、Issue 与 PR 查询及受控协同操作。
 

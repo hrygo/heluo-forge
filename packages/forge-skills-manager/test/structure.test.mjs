@@ -208,6 +208,6 @@ test('bundled Markdown only uses public Host React APIs', () => {
 
 test('packaged icon matches official forge-skills-manager Cyber-Long symbol', async () => {
   const packaged = await readFile(new URL('../assets/icon.svg', import.meta.url));
-  const canonical = await readFile(new URL('../../../docs/assets/branding/cyber-long/components/forge-skills-manager-symbol.svg', import.meta.url));
+  const canonical = await readFile(new URL('../../../docs/assets/branding/cyber-long/components/forge-skills-manager-symbol-on-light.svg', import.meta.url));
   assert.equal(Buffer.compare(packaged, canonical), 0);
 });
