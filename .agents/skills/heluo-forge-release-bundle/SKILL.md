@@ -89,7 +89,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 
 ### 核对 IAM 登录与 AI 服务
 
-1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
+1. 取件前确定是真实企业配置还是隔离 mock，核对随包 IAM 与网关地址。系统只读安装选用未内嵌 IAM 客户端密钥的制品，由管理员在员工首启前[单独预置客户端密钥](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。使用 mock 时，在启动新版前按[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)启动所需服务并核验 Discovery、JWKS 和回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
 2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
 3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
 
