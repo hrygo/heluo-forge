@@ -271,6 +271,7 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-enamel:
           linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0 1px, transparent 1px),
           radial-gradient(46px 30px at 20px 52%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
+          radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.16) 0%, transparent 72%),
           radial-gradient(rgba(37, 99, 235, 0.13) 0.75px, transparent 0.75px),
           linear-gradient(108deg, #d7eafe 0%, #eff6ff 56%, #dff0ff 100%);
         --heluo-sidebar-edge: #38bdf8;
@@ -309,6 +310,7 @@ window.__ModuleLoader__.load({
           --heluo-sidebar-enamel:
             linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
             radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
+            radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
             radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
             linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
           --heluo-sidebar-edge: #38bdf8;
@@ -347,6 +349,7 @@ window.__ModuleLoader__.load({
         --heluo-sidebar-enamel:
           linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
           radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
+          radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
           radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
           linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
         --heluo-sidebar-edge: #38bdf8;
@@ -385,12 +388,23 @@ window.__ModuleLoader__.load({
         object-fit: contain;
       }
       button:has(.heluo-brand-name) {
-        min-block-size: 36px;
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        max-inline-size: 248px;
+        min-block-size: 38px;
+        margin-inline-end: 6px;
+        justify-content: flex-start;
         isolation: isolate;
         filter: var(--heluo-sidebar-shadow);
         transition: filter 240ms ease;
       }
+      button:has(.heluo-brand-name) > :has(.heluo-brand-name) {
+        flex: 1 1 auto;
+        min-inline-size: 0;
+        display: inline-flex;
+      }
       button:has(.heluo-brand-name) .heluo-sidebar-mark {
+        flex: 0 0 auto;
         inline-size: 36px;
         block-size: 36px;
         filter: drop-shadow(0 3px 5px rgba(9, 25, 56, 0.24));
@@ -404,18 +418,22 @@ window.__ModuleLoader__.load({
       }
       .heluo-brand-name {
         position: relative;
+        flex: 1 1 auto;
         display: inline-flex;
         align-items: center;
-        gap: 7px;
+        gap: clamp(7px, 0.7vw, 11px);
         box-sizing: border-box;
-        inline-size: 118px;
-        block-size: 36px;
-        padding-inline: 6px 14px;
+        inline-size: 100%;
+        min-inline-size: 120px;
+        block-size: 38px;
+        padding-inline: 6px clamp(16px, 1.4vw, 22px);
         white-space: nowrap;
-        font-size: 19.5px;
+        user-select: none;
+        -webkit-user-select: none;
+        font-size: clamp(19px, 1.45vw, 20.5px);
         line-height: 24px;
         font-weight: 800;
-        letter-spacing: -0.02em;
+        letter-spacing: 0.01em;
         color: var(--heluo-brand-stem);
       }
       .heluo-brand-name > span:first-child {
@@ -432,12 +450,12 @@ window.__ModuleLoader__.load({
         pointer-events: none;
       }
       .heluo-brand-name::before {
-        /* 向左覆盖展开角色的 36px 及宿主两插槽间距。 */
+        /* 向左覆盖展开角色的 36px 及宿主两插槽间距，随侧栏宽度响应式延展。 */
         inset-block: 3px 2px;
         inset-inline: -41px 0;
         background: var(--heluo-sidebar-enamel);
-        background-size: 100% 100%, 100% 100%, 7px 7px, 100% 100%;
-        clip-path: polygon(0 76%, 14px 37%, 29px 7%, 42px 0, calc(100% - 13px) 0, 100% 43%, calc(100% - 9px) 100%, 6px 100%);
+        background-size: 100% 100%, 100% 100%, 100% 100%, 7px 7px, 100% 100%;
+        clip-path: polygon(0 76%, 14px 37%, 29px 7%, 42px 0, calc(100% - 14px) 0, 100% 46%, calc(100% - 10px) 100%, 6px 100%);
         transition: filter 240ms ease;
       }
       button:has(.heluo-brand-name):hover .heluo-brand-name::before {
@@ -445,24 +463,25 @@ window.__ModuleLoader__.load({
       }
       .heluo-brand-name::after {
         inset-block-end: 3px;
-        inset-inline: -33px 11px;
+        inset-inline: -34px 12px;
         block-size: 1.5px;
-        background: linear-gradient(90deg, transparent 0%, rgba(37, 99, 235, 0.55) 18%, var(--heluo-sidebar-edge) 56%, rgba(242, 184, 87, 0.52) 82%, transparent 100%);
+        background: linear-gradient(90deg, transparent 0%, rgba(37, 99, 235, 0.55) 16%, var(--heluo-sidebar-edge) 54%, rgba(242, 184, 87, 0.55) 84%, transparent 100%);
       }
       .heluo-brand-name-suffix {
         display: inline-grid;
         place-items: center;
-        min-inline-size: 38px;
-        block-size: 19px;
+        min-inline-size: 42px;
+        block-size: 20px;
+        padding-inline: 6px;
         border-radius: 5px;
         border: 0.5px solid var(--heluo-sidebar-pill-border);
         background: var(--heluo-sidebar-pill-bg);
         box-shadow: var(--heluo-sidebar-pill-shadow);
         color: #ffffff;
-        font-size: 11px;
+        font-size: 11.5px;
         line-height: 1;
         font-weight: 700;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.08em;
         transition: box-shadow 240ms ease;
       }
       button:has(.heluo-brand-name):hover .heluo-brand-name-suffix {
@@ -486,6 +505,8 @@ window.__ModuleLoader__.load({
         justify-content: center;
         gap: 14px;
         min-width: 0;
+        user-select: none;
+        -webkit-user-select: none;
         contain: layout style;
       }
       .heluo-hero-mark {
@@ -636,6 +657,52 @@ window.__ModuleLoader__.load({
         background-clip: text;
         color: transparent;
       }
+      .heluo-hero-char-btn {
+        appearance: none;
+        display: inline-block;
+        vertical-align: baseline;
+        padding: 0;
+        margin: 0;
+        border: none;
+        font: inherit;
+        line-height: inherit;
+        letter-spacing: inherit;
+        background: var(--heluo-hero-headline-grad);
+        background-size: 400% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        cursor: pointer;
+        transition: filter 220ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .heluo-hero-char-btn[data-heluo-trigger='pixels'] {
+        background-position: 0% 50%;
+      }
+      .heluo-hero-char-btn[data-heluo-trigger='code'] {
+        background-position: 66.7% 50%;
+      }
+      .heluo-hero-char-btn[data-heluo-trigger='pixels']:hover {
+        background: linear-gradient(135deg, var(--heluo-shenlong-body) 0%, var(--heluo-shenlong-bright) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        filter: drop-shadow(0 0 8px rgba(217, 119, 6, 0.42));
+        transform: translateY(-0.5px);
+      }
+      .heluo-hero-char-btn[data-heluo-trigger='code']:hover {
+        background: linear-gradient(135deg, var(--heluo-cangchi-ink) 0%, var(--heluo-cangchi-cyan) 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.46));
+        transform: translateY(-0.5px);
+      }
+      .heluo-hero-char-btn:active {
+        transform: translateY(0);
+      }
+      .heluo-hero-char-btn:focus-visible {
+        outline: 2px solid var(--heluo-cangchi-cyan);
+        outline-offset: 2px;
+        border-radius: 4px;
+      }
       .heluo-hero-badge {
         display: inline-flex;
         align-items: center;
@@ -750,6 +817,8 @@ window.__ModuleLoader__.load({
         }
         .heluo-hero-mark-btn:hover,
         .heluo-hero-mark-btn:hover .heluo-hero-frame-svg,
+        .heluo-hero-char-btn:hover,
+        .heluo-hero-char-btn:active,
         button:has(.heluo-brand-name):hover .heluo-sidebar-mark,
         button:has(.heluo-brand-name):active .heluo-sidebar-mark {
           transform: none;
@@ -1043,6 +1112,8 @@ window.__ModuleLoader__.load({
           for (const listener of listeners) listener();
         },
         replay: () => seat.player?.play(),
+        playPixels: () => seat.player?.play('pixels'),
+        playCode: () => seat.player?.play('code'),
         ride: () => seat.player?.play('ride'),
       };
       return seat;
@@ -2558,11 +2629,10 @@ window.__ModuleLoader__.load({
         }
       }
 
-      let nextSoloMode = 'code';
+      let nextSoloMode = 'pixels';
       let nextRideMode = 'pixels';
       let activeMode = 'pixels';
       let disposed = false;
-      let autoplayPending = true;
       let startedAt = null;
       let pausedAt = null;
       let lastFrameAt = -Infinity;
@@ -3398,7 +3468,7 @@ window.__ModuleLoader__.load({
             cancelTick();
             if (wasLaidOut && !orbit && !doc.hidden) mainCtx.clearRect(0, 0, width, height);
           }
-        } else if (autoplayPending) play('auto');
+        }
         syncReplayAvailability();
       };
 
@@ -3437,10 +3507,6 @@ window.__ModuleLoader__.load({
           if (disposed) return;
           syncReplayAvailability();
           if (!moving()) { stop(); return; }
-          if (autoplayPending) {
-            resize();
-            return;
-          }
           if (refreshTheme() && startedAt !== null && drawable()) {
             paint(currentTime());
           }
@@ -3463,7 +3529,6 @@ window.__ModuleLoader__.load({
 
       const play = (kind = 'solo') => {
         if (!moving() || !drawable() || (kind === 'ride' && riding)) return;
-        autoplayPending = false;
         stop();
         const mark = frame.querySelector(ORBIT_BRAND_SELECTOR)?.querySelector(ORBIT_TARGET_SELECTOR);
         refreshMascot(mark);
@@ -3475,8 +3540,8 @@ window.__ModuleLoader__.load({
           mascotMark?.setAttribute('data-heluo-mascot', 'away');
           activeMode = nextRideMode;
           nextRideMode = nextRideMode === 'pixels' ? 'code' : 'pixels';
-        } else if (kind === 'auto') {
-          activeMode = 'pixels';
+        } else if (kind === 'pixels' || kind === 'code') {
+          activeMode = kind;
         } else {
           activeMode = nextSoloMode;
           nextSoloMode = nextSoloMode === 'pixels' ? 'code' : 'pixels';
@@ -3509,7 +3574,6 @@ window.__ModuleLoader__.load({
       const editingEvents = ['beforeinput', 'input', 'compositionstart'];
       const onEdit = (event) => {
         if (!event.target?.closest?.(HERO_EDITORS_SELECTOR)) return;
-        autoplayPending = false;
         if (startedAt !== null) stop();
       };
       for (const event of editingEvents) frame.addEventListener(event, onEdit, true);
@@ -3656,7 +3720,38 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { className: 'heluo-hero-title-row' },
-            h('span', { className: 'heluo-hero-headline' }, HERO_HEADLINE),
+            replayAvailable
+              ? h(
+                'span',
+                { className: 'heluo-hero-headline' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-hero-char heluo-hero-char-btn',
+                    'data-heluo-trigger': 'pixels',
+                    onClick: seat.playPixels,
+                    'aria-label': '原，点击触发实体神龙',
+                    title: '点击触发实体神龙',
+                  },
+                  HERO_HEADLINE.slice(0, 1),
+                ),
+                HERO_HEADLINE.slice(1, 2),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'heluo-hero-char heluo-hero-char-btn',
+                    'data-heluo-trigger': 'code',
+                    onClick: seat.playCode,
+                    'aria-label': '新，点击触发数字神龙',
+                    title: '点击触发数字神龙',
+                  },
+                  HERO_HEADLINE.slice(2, 3),
+                ),
+                HERO_HEADLINE.slice(3),
+              )
+              : h('span', { className: 'heluo-hero-headline' }, HERO_HEADLINE),
             h(
               'span',
               { className: 'heluo-hero-badge' },
@@ -3686,7 +3781,7 @@ window.__ModuleLoader__.load({
       };
       const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, [seat]) : bindCanvas;
 
-      const onClick = (event) => {
+      const onDoubleClick = (event) => {
         if (!seat.player || event?.button !== 0) return;
         const target = event.target;
         const frame = event.currentTarget;
@@ -3699,7 +3794,7 @@ window.__ModuleLoader__.load({
 
       const frame = h(
         'div',
-        { className: 'heluo-hero-frame', onClick: hero ? onClick : undefined },
+        { className: 'heluo-hero-frame', onDoubleClick: hero ? onDoubleClick : undefined },
         hero ? h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }) : null,
         hero ? h('canvas', {
           ref: canvasRef,
