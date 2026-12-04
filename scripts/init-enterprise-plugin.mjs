@@ -2360,13 +2360,16 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     if (options.unregisterCli) {
       const session = options.profile === 'web' ? 'web' : 'desktop';
       const profileDir = join(dshHomeOf(env, home), 'profiles', options.profile);
+      let removed;
       try {
         const { unregisterCli } = await loadCliTools();
-        unregisterCli({ session, profileDir, env, home, expectedNode: options.registrationNode });
+        removed = unregisterCli({ session, profileDir, env, home, expectedNode: options.registrationNode });
       } catch (error) {
         throw new InitError(cliErrorCode(error), '无法清理所选形态的命令行登记。', '请确认没有安装或修复正在运行，并从统一员工包重试。');
       }
-      return { code: 0, lines: ['已取消所选形态的命令行登记。'], warnings, result: { ok: true, status: 'unregistered', session } };
+      const status = removed ? 'unregistered' : 'unregister-skipped';
+      lines.push(removed ? '已取消所选形态的命令行登记。' : '未找到与被卸载应用对应的命令行登记，未作清理。');
+      return { code: 0, lines, warnings, result: { ok: true, status, session } };
     }
     if (exec === null) {
       // The profile check and real dsh child must agree on the home, even when

@@ -201,6 +201,25 @@ test('a fresh zsh using a user startup directory needs manual PATH without execu
   assert.notEqual(shell.stdout.trim(), commandPath, 'fresh shell did not discover the product command');
 });
 
+test('late zsh login configuration requires manual PATH without editing startup files', { skip: !posix || !existsSync('/bin/zsh') }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const login = join(f.home, '.zlogin');
+  const settings = 'export PATH=/usr/bin:/bin\n';
+  writeFileSync(login, settings);
+  const env = { ...web.env, HOME: f.home, ZDOTDIR: f.home, SHELL: '/bin/zsh', TERM: 'dumb' };
+  const { status, commandPath } = registerCli({ ...web, env });
+  const shell = spawnSync('/bin/zsh', ['-ilc', 'command -v heluo-forge'], { env, timeout: 5000, encoding: 'utf8' });
+  assert.ifError(shell.error);
+  assert.equal(shell.status, 1);
+  assert.equal(shell.stdout.trim(), '');
+  assert.equal(status, 'path-manual');
+  assert.equal(existsSync(commandPath), true);
+  assert.equal(read(login), settings);
+  assert.equal(existsSync(join(f.home, '.zprofile')), false);
+  assert.equal(existsSync(join(f.home, '.zshrc')), false);
+});
+
 test('last unregister leaves user symlinks untouched and still removes owned state', { skip: !posix }, (t) => {
   const f = fixture(t);
   const web = f.profile('web');
@@ -253,6 +272,62 @@ test('another DSH home or a mismatched packaged binary cannot replace a working 
   assert.equal(read(path), before);
 });
 
+test('repair and withdrawal accept aliases of the same physical DSH home', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  const { commandPath } = registerCli(desktop);
+  const registry = join(f.registry, 'desktop.json');
+  const before = read(registry);
+  const alias = join(f.home, 'dsh-home-alias');
+  symlinkSync(desktop.env.DSH_HOME, alias, 'dir');
+  const viaAlias = { ...desktop, profileDir: join(alias, 'profiles', 'heluo-desktop'), env: { ...desktop.env, DSH_HOME: alias } };
+  assert.equal(registerCli(viaAlias).status, 'registered');
+  assert.equal(read(registry), before, 'an equivalent spelling must not rotate a healthy registration');
+
+  const release = beginCliUpdate(viaAlias);
+  try {
+    assert.equal(existsSync(registry), false);
+    assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
+  } finally { release(); }
+  registerCli(viaAlias);
+  unregisterCli(desktop);
+  assert.equal(existsSync(registry), false);
+  assert.equal(existsSync(commandPath), false);
+});
+
+test('unchanged desktop repair does not contend with an auth result commit', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  registerCli(f.profile('web'));
+  registerCli(desktop);
+  const webRecord = join(f.registry, 'web.json');
+  const desktopRecord = join(f.registry, 'desktop.json');
+  const before = [read(webRecord), read(desktopRecord)];
+  const lock = join(f.registry, '.registry.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, `${process.pid}-abcdef`), '');
+
+  assert.equal(registerCli(desktop).status, 'registered');
+  assert.deepEqual([read(webRecord), read(desktopRecord)], before);
+});
+
+test('guarded uninstall does not claim a different desktop runtime was unregistered', { skip: !posix }, async (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop');
+  registerCli(desktop);
+  const path = join(f.registry, 'desktop.json');
+  const before = read(path);
+  const anotherNode = join(f.home, 'other Node');
+  writeFileSync(anotherNode, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const result = await runInit({
+    argv: ['--unregister-cli', '--profile', 'heluo-desktop', '--registration-node', anotherNode],
+    env: f.env, home: f.home,
+  });
+  assert.equal(result.code, 0);
+  assert.equal(result.result.status, 'unregister-skipped');
+  assert.equal(read(path), before);
+});
+
 test('unregister rejects custom profiles and options belonging to installation', () => {
   for (const argv of [
     ['--unregister-cli', '--profile', 'uat'],
@@ -294,6 +369,46 @@ test('Windows CI registers and restores the actual user Path', {
     unregisterCli(web);
   }
   assert.equal(userPath(), before);
+});
+
+test('Windows guarded uninstall cleans a Desktop registration interrupted during Path publication', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const f = fixture(t);
+  const desktop = f.profile('desktop', join(f.home, 'custom DSH home'));
+  const fakePath = join(f.home, 'user-Path.fixture');
+  const helper = new URL('../scripts/lib/cli-registration.mjs', import.meta.url).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { writeFileSync, readFileSync } from 'node:fs';
+    const { helper, desktop, fakePath } = JSON.parse(readFileSync(0, 'utf8'));
+    const { registerCli } = await import(helper);
+    registerCli({ ...desktop, editPath: (bin, _env, action) => {
+      if (action === 'probe') return 'missing';
+      if (action !== 'add') throw new Error('unexpected Path operation');
+      writeFileSync(fakePath, bin);
+      process.exit(70);
+    } });
+  `], { input: JSON.stringify({ helper, desktop, fakePath }), encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+  assert.ifError(child.error);
+  assert.equal(child.status, 70, child.stderr);
+  const { bin, commandPath } = cliLayout(f.env, f.home);
+  assert.equal(existsSync(commandPath), true);
+  assert.equal(read(fakePath), bin);
+  const removed = unregisterCli({
+    ...desktop, profileDir: join(f.env.DSH_HOME, 'profiles', 'heluo-desktop'), env: f.env, expectedNode: desktop.node,
+    editPath: (directory, _env, action) => {
+      assert.equal(directory, read(fakePath));
+      assert.equal(action, 'remove');
+      writeFileSync(fakePath, '');
+      return 'changed';
+    },
+  });
+  assert.equal(removed, true);
+  assert.equal(read(fakePath), '');
+  assert.equal(existsSync(commandPath), false);
+  assert.equal(existsSync(join(f.registry, 'launcher.json')), false);
+  assert.equal(existsSync(join(f.registry, 'desktop.json')), false);
+  assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
 });
 
 test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {

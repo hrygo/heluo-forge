@@ -117,8 +117,8 @@ function acquire(root, name) {
   };
 }
 
-function withRegistry(root, action) {
-  const release = acquire(root, 'registry');
+function withLock(root, name, action) {
+  const release = acquire(root, name);
   try { return action(); } finally { release(); }
 }
 
@@ -131,9 +131,15 @@ function assertSession({ session, profileDir }) {
 
 function registrationPath(root, session) { return join(root, `${session}.json`); }
 
+function samePhysicalProfile(first, second) {
+  if (equalPath(first, second)) return true; // Also allows revoking an already removed profile.
+  try { return equalPath(realpathSync(first), realpathSync(second)); }
+  catch { return false; } // An unavailable alias cannot prove ownership.
+}
+
 function assertSameProfile(current, profileDir, session) {
   if (current !== null && (current.schema !== 1 || current.session !== session || typeof current.profileDir !== 'string'
-      || !equalPath(current.profileDir, profileDir))) fail('IAM_CLI_TARGET_CONFLICT');
+      || !isAbsolute(current.profileDir) || !samePhysicalProfile(current.profileDir, profileDir))) fail('IAM_CLI_TARGET_CONFLICT');
 }
 
 function withdraw(root, session, profileDir) {
@@ -153,7 +159,7 @@ export function beginCliUpdate({ session, profileDir, env, home = homedir() }) {
   const { root } = cliLayout(env, home);
   const release = acquire(root, session);
   try {
-    withRegistry(root, () => withdraw(root, session, profileDir));
+    withLock(root, 'registry', () => withdraw(root, session, profileDir));
     return release;
   } catch (error) {
     release();
@@ -219,15 +225,16 @@ function verifyLauncher(path) {
   fail('IAM_CLI_TARGET_INCOMPATIBLE');
 }
 
-function replaceLauncher(path, bytes) {
+function stageLauncher(path, bytes) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp${process.platform === 'win32' ? '.exe' : ''}`;
   try {
     writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o755 });
     verifyLauncher(temporary);
-    renameSync(temporary, path);
-  } finally {
+    return temporary;
+  } catch (error) {
     rmSync(temporary, { force: true });
+    throw error;
   }
 }
 
@@ -250,11 +257,11 @@ function pathState(env, bin, commandPath) {
 function shellFiles(env, home) {
   switch (basename(env.SHELL ?? '')) {
     case 'zsh': {
-      // A fresh terminal can pick a different config directory: .zshenv can
-      // set ZDOTDIR without exporting it. Do not run startup files under the lock.
+      // .zshenv can redirect startup files; .zlogin can override the PATH
+      // after both files we manage. Do not source or edit either to verify it.
       const zdotdir = env.ZDOTDIR;
       if ((zdotdir !== undefined && (!isAbsolute(zdotdir) || !equalPath(zdotdir, home)))
-          || statIfPresent(join(home, '.zshenv')) !== null) return [];
+          || ['.zshenv', '.zlogin'].some((name) => statIfPresent(join(home, name)) !== null)) return [];
       return ZSH_STARTUP.map((file) => join(home, file));
     }
     case 'bash': {
@@ -381,6 +388,29 @@ function checkedNode(node) {
   return realpathSync(node);
 }
 
+function publishRegistration(root, registration) {
+  const { session, profileDir } = registration;
+  const path = registrationPath(root, session);
+  const marker = join(profileDir, TARGET_FILE);
+  const currentBytes = read(path);
+  const localBytes = read(marker);
+  const current = objectOf(currentBytes);
+  const local = objectOf(localBytes);
+  assertSameProfile(current, profileDir, session);
+  assertSameProfile(local, profileDir, session);
+  // Preserve the spelling already used by both proofs, including through an
+  // equivalent DSH_HOME alias. Never revive a generation from one copy alone.
+  const desired = { ...registration, profileDir: current?.profileDir ?? local?.profileDir ?? profileDir };
+  if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
+      && localBytes !== null && currentBytes.equals(localBytes)
+      && Object.entries(desired).every(([key, value]) => current[key] === value)) return;
+  const contents = json({ ...desired, installId: randomUUID() });
+  withLock(root, 'registry', () => {
+    publish(marker, contents, 0o600, localBytes);
+    publish(path, contents, 0o600, currentBytes);
+  });
+}
+
 /** Publish a target only after the employee manifest and installed entry match the install record. */
 export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
@@ -395,14 +425,9 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
     if (entry === null || digest(entry) !== asset.entrySha256 || install?.schema !== 1
         || install.package !== '@heluo/forge-enterprise' || install.tarballSha256 !== expectedTarballSha256
         || !SHA256.test(install.installedTreeSha256)) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-    return withRegistry(root, () => {
-      const path = registrationPath(root, session);
-      const targetFile = join(profileDir, TARGET_FILE);
-      const currentBytes = read(path);
-      const localBytes = read(targetFile);
-      const current = objectOf(currentBytes);
-      assertSameProfile(current, profileDir, session);
-      assertSameProfile(objectOf(localBytes), profileDir, session);
+    // The launcher lock serializes installer changes to the common binary and
+    // PATH. Auth commits only need the separate, short-lived registration lock.
+    return withLock(root, 'launcher', () => {
       const ownerPath = join(root, 'launcher.json');
       const previous = objectOf(read(ownerPath));
       if (previous !== null && (previous.schema !== 1 || !SHA256.test(previous.sha256) || !Array.isArray(previous.shellFiles))) {
@@ -419,9 +444,18 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       }
       if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
       const retained = installedHash === previous?.sha256 && order <= 0;
-      if (!retained && installedHash !== asset.sha256) {
-        replaceLauncher(commandPath, asset.bytes);
-      } else verifyLauncher(commandPath);
+      const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
+      try {
+        if (staged === null) verifyLauncher(commandPath);
+        // Record which installation owns the target before exposing the command
+        // or changing PATH, so guarded uninstall can finish an interrupted repair.
+        publishRegistration(root, {
+          schema: 1, session, profileDir, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
+        });
+        if (staged !== null) renameSync(staged, commandPath);
+      } finally {
+        if (staged !== null) rmSync(staged, { force: true });
+      }
       const sameBin = windows && previous?.windowsPathBin === bin;
       const owner = {
         schema: 1, sha256: retained ? installedHash : asset.sha256, version: retained ? previous.version : asset.version,
@@ -433,17 +467,6 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       saveOwner();
       const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
       saveOwner();
-      const registration = {
-        schema: 1, session, profileDir, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
-      };
-      // Missing or divergent evidence may be a Host revocation. Do not revive
-      // the old receipt by reconstructing that generation from just one copy.
-      const unchanged = current !== null && localBytes !== null && currentBytes.equals(localBytes)
-        && Object.entries(registration).every(([key, value]) => current[key] === value);
-      registration.installId = unchanged && typeof current.installId === 'string' ? current.installId : randomUUID();
-      const contents = json(registration);
-      publish(targetFile, contents);
-      publish(path, contents);
       return { status: onPath ? 'registered' : 'path-manual', session, commandPath };
     });
   } finally { release(); }
@@ -455,18 +478,18 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = acquire(root, session);
   try {
-    return withRegistry(root, () => {
+    return withLock(root, 'launcher', () => {
       if (expectedNode !== undefined) {
         const current = objectOf(read(registrationPath(root, session)));
-        if (typeof current?.node !== 'string' || !equalPath(current.node, checkedNode(expectedNode))) return;
+        if (typeof current?.node !== 'string' || !equalPath(current.node, checkedNode(expectedNode))) return false;
         profileDir = current.profileDir;
         assertSession({ session, profileDir });
       }
-      withdraw(root, session, profileDir);
-      if (Object.keys(PROFILE_NAMES).some((name) => read(registrationPath(root, name)) !== null)) return;
+      withLock(root, 'registry', () => withdraw(root, session, profileDir));
+      if (Object.keys(PROFILE_NAMES).some((name) => read(registrationPath(root, name)) !== null)) return true;
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
-      if (owner?.schema !== 1 || !SHA256.test(owner.sha256) || !Array.isArray(owner.shellFiles)) return;
+      if (owner?.schema !== 1 || !SHA256.test(owner.sha256) || !Array.isArray(owner.shellFiles)) return true;
       const windows = process.platform === 'win32';
       if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
         const bytes = read(commandPath);
@@ -479,6 +502,7 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
             && STARTUP_FILES.has(basename(file))) editShellFile(file, true);
       }
       rmSync(ownerPath);
+      return true;
     });
   } finally { release(); }
 }
