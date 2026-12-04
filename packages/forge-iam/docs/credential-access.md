@@ -18,7 +18,7 @@
 | DSH Host 插件 | `ctx.iam.getSession()` | `ctx.iam.getAccessToken()` |
 | 已认证的 DSH 同源页面 | `GET /api/forge-iam/session` | `POST /api/forge-iam/token` |
 | 独立命令行或子进程 | `heluo-forge auth whoami --json` | `heluo-forge auth token` |
-| 需要 Host 协助刷新的本机进程 | `heluo-forge auth whoami --json` | 设置 `HELUO_FORGE_IAM_URL` 后调用 `heluo-forge auth token` |
+| 需要 Web Host 协助刷新的本机进程 | `heluo-forge --session web auth whoami --json` | 将 `HELUO_FORGE_IAM_URL` 指向该 Web Host，再调用 `heluo-forge --session web auth token` |
 
 本指南针对用户在 DSH 内交互的身份。无人值守的应用 Agent 使用按应用和环境管理的凭据，不能将当前用户的 IAM 访问令牌当作应用凭据；设计边界见[网关凭据双模式支持设计](../../../docs/design/credential-modes.md)。
 
@@ -31,11 +31,21 @@
 ```bash
 heluo-forge auth whoami --json   # 登录身份和状态
 heluo-forge auth token           # 访问令牌（stdout 只有令牌一行）
+heluo-forge --session web auth whoami --json
 ```
 
-命令需安装到 `PATH`。在已安装或链接工作区依赖的源码仓库内，也可用 `node packages/forge-iam/bin/heluo-forge.mjs` 代替 `heluo-forge`。
+支持 CLI 分发的统一员工包会为 Web 安装登记命令。小原办公桌面版在首次初始化时登记桌面目标。先启动对应产品，使 Host 确认凭据绑定，再从新终端调用。命令未找到时可使用安装器给出的绝对路径，或从桌面托盘选择「修复命令行工具」。包装配和平台验收状态见[分发方案](../../../docs/plans/2026-12-04-iam-cli-distribution.md)。
 
-小原办公的桌面 Host 和它启动的子进程以 `HELUO_IAM_DESKTOP=1` 读取 `heluo-iam/desktop-session`。独立终端默认读取 Web 版记录 `heluo-iam/session`。独立终端协助验证桌面时，使用桌面对应的凭据目录并显式设置 `HELUO_IAM_DESKTOP=1`。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向对应形态的 Host。
+在独立终端中，普通 `auth` 调用优先选通过安装和绑定校验的桌面版；桌面未通过校验才检查 Web。`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session desktop` 或 `--session web` 优先于环境变量。依赖固定账号的业务调用应显式选端。选定后，即使未登录、取票失败或绑定在调用中失效，也不会切换到另一端。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host，不参与选端。
+
+已安装插件、但交付物尚未分发用户级命令时，可由 Node 24 执行 profile 中的 IAM 脚本。以下 POSIX 示例适用于支持桌面会话环境变量的版本。桌面场景使用桌面所附 Node 或满足版本要求的独立 Node。
+
+```sh
+profiles="${DSH_HOME:-$HOME/.dsh}/profiles"
+iam_cli="node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs"
+HELUO_IAM_DESKTOP=0 node "$profiles/web/$iam_cli" auth whoami --json
+HELUO_IAM_DESKTOP=1 node "$profiles/heluo-desktop/$iam_cli" auth whoami --json
+```
 
 `whoami --json` 的身份快照示例：
 
@@ -110,8 +120,8 @@ export async function currentToken() {
 
 | 命令 | 用途 | 成功输出 |
 |---|---|---|
-| `heluo-forge auth whoami [--json]` | 查身份与登录态 | 身份 JSON 或 `000001 (https://iam.corp.example/oidc)` |
-| `heluo-forge auth token` | 取令牌 | 仅令牌一行 |
+| `heluo-forge [--session web\|desktop] auth whoami [--json]` | 查身份与登录态 | 身份 JSON 或 `000001 (https://iam.corp.example/oidc)` |
+| `heluo-forge [--session web\|desktop] auth token [--json]` | 取令牌 | 仅令牌一行 |
 
 退出码：
 
@@ -125,7 +135,9 @@ export async function currentToken() {
 
 `whoami` 能读取存储时返回 0，未登录、已过期或记录状态为错误也是 0；判断登录态请同时查看 JSON 里的 `status` 和 `signedIn`。存储缺失、数据库或密钥文件损坏或无法访问时返回 4，stdout 为空，错误在 stderr。`whoami` 始终读取本地记录，不因设置 Host 地址而改走 Host。
 
-Host 的 `storeDirectory` 与 CLI 的 `HELUO_FORGE_STORE_DIRECTORY` 应指向同一目录。Linux 默认使用当前 XDG 目录，不回退旧默认目录，也不自动合并或迁移数据。
+用户级命令采用所选 Host 的凭据目录与命名空间，并核对数据目录和密钥目录是否仍指向回执确认的物理目录。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。更新产品后，以及目录被移动、重建或重新指向时，启动对应 Host 重新确认。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
+
+`IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动对应产品以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
 
 `auth token` 失败时 stdout 为空、错误输出到 stderr；调用方应检查退出码。
 
@@ -136,8 +148,8 @@ Host 的 `storeDirectory` 与 CLI 的 `HELUO_FORGE_STORE_DIRECTORY` 应指向同
 设置 `HELUO_FORGE_IAM_URL` 后，`auth token` 通过本机 Host 桥获取令牌。Host 校验配置上下文并可按需刷新。CLI 回读时使用同一 SQLite 事务核对 V2 会话和密钥绑定，只接受属于同一会话且与当前记录一致的令牌。发生刷新时还须匹配该操作。缺少 `sessionInstanceId`、退出进行中、结果未确认或回读不匹配的会话不返回令牌。
 
 ```sh
-# 将端口替换为运行中的 DSH Host 地址；whoami 仍只读本地记录。
-HELUO_FORGE_IAM_URL=http://127.0.0.1:48388 heluo-forge auth token
+# 将端口替换为运行中的 Web Host 地址；桌面须改用 --session desktop 及桌面 Host 地址。
+HELUO_FORGE_IAM_URL=http://127.0.0.1:48388 heluo-forge --session web auth token
 ```
 
 配置 Host 地址后无法连接 Host 时返回错误，不自动改用离线读取。CLI 会自行读取桥接能力值，调用方无需将能力值放入命令参数。

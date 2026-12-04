@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,8 +63,8 @@ function tempRoot(t) {
   return root;
 }
 
-function writeRelease(root, { version = '0.1.0', bytes = Buffer.from('fake-tarball-bytes'), mutate } = {}) {
-  const dir = join(root, 'release');
+function writeRelease(root, { version = '0.1.0', bytes = Buffer.from('fake-tarball-bytes'), mutate, directory = 'release' } = {}) {
+  const dir = join(root, directory);
   mkdirSync(dir, { recursive: true });
   const name = `forge-enterprise-${version}.tgz`;
   const tarballPath = join(dir, name);
@@ -690,6 +690,52 @@ const ownedRun = (release, dshPath, home, extra, exec) => runInit({
   exec,
 });
 
+test('an installer that cannot withdraw a managed CLI target leaves the installed profile untouched', { skip: process.platform === 'win32' }, async (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root, { version: '0.2.0' });
+  const { home, profileDir, manifestPath } = writeProfile(root, {
+    profile: 'heluo-desktop', installedVersion: '0.1.0', bundles: [ENTRY_PACKAGE],
+  });
+  const target = join(profileDir, '.heluo-iam-cli-target.json');
+  writeFileSync(target, JSON.stringify({ schema: 1, session: 'desktop', profileDir }));
+  const manifestBefore = readFileSync(manifestPath);
+  const registry = process.platform === 'darwin'
+    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(home, '.local', 'share', 'heluo-forge', 'cli');
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, 'registry unavailable');
+  const { exec, calls } = fakeExec({ profileDir, version: '0.2.0' });
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
+    cli: { session: 'desktop', assetsRoot: root, node: process.execPath },
+    env: { DSH_HOME: join(home, '.dsh') }, home, exec,
+  });
+  assert.equal(outcome.result.error?.code, 'IAM_CLI_TARGET_UNAVAILABLE');
+  assert.equal(calls.some(({ args }) => args[0] === 'plugin'), false);
+  assert.deepEqual(readFileSync(manifestPath), manifestBefore);
+  assert.equal(existsSync(target), true);
+});
+
+test('a CLI registry failure during initial installation leaves the installed plugin usable', { skip: process.platform === 'win32' }, async (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root);
+  const { home, profileDir } = writeProfile(root, { profile: 'heluo-desktop' });
+  const registry = process.platform === 'darwin'
+    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(home, '.local', 'share', 'heluo-forge', 'cli');
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, 'registry unavailable');
+  const { exec } = fakeExec({ profileDir });
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
+    cli: { session: 'desktop', assetsRoot: root, node: process.execPath },
+    env: { DSH_HOME: join(home, '.dsh') }, home, exec,
+  });
+  assert.equal(outcome.code, 0);
+  assert.equal(outcome.result.status, 'installed');
+  assert.deepEqual(outcome.result.verified, { exitCode: 0, dumpConfig: true, profileAligned: true });
+  assert.deepEqual(outcome.result.cli, { status: 'unavailable', code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+  assert.equal(existsSync(join(profileDir, '.heluo-iam-cli-target.json')), false);
+});
+
 test('pnpm store 不一致且未获修复授权：PROFILE_STORE_MISMATCH 带出 profile 与记录的 store，不重试、不动 node_modules', { skip: process.platform === 'win32' }, async (t) => {
   const root = tempRoot(t);
   const release = writeRelease(root);
@@ -810,8 +856,10 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
-  for (const capability of CAPABILITIES) {
+  const flags = CAPABILITIES.filter((capability) => capability !== 'iam-cli-registration');
+  assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
+  assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state']);
+  for (const capability of flags) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
       : capability === 'engineering'
@@ -2199,10 +2247,24 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
 const pinnedPnpm = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).packageManager.split('@')[1].split('+')[0];
 const foundationMetadata = { contractVersion: 1, verifiedDsh: DEFAULT_HOST_VERSION, verifiedPnpm: pinnedPnpm };
 
-function writeFoundationRelease(root, { version = '0.2.0', metadata = foundationMetadata } = {}) {
+const bundledCliEntry = 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs';
+
+function writeFoundationRelease(root, { version = '0.2.0', metadata = foundationMetadata, cliEntry, directory } = {}) {
   const manifest = { name: ENTRY_PACKAGE, version, dsh: { bundle: { patch: './cordis.patch.yml' } }, forgeEnterprise: metadata };
-  const bytes = writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]);
-  return { ...writeRelease(root, { version, bytes }), manifest };
+  const bytes = writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) },
+    ...(cliEntry === undefined ? [] : [{ path: bundledCliEntry, body: cliEntry }])]);
+  return { ...writeRelease(root, { version, bytes, directory }), manifest, cliEntry };
+}
+
+async function copyEmployeeInstaller(root) {
+  const directory = join(root, 'installer');
+  const installer = join(directory, 'init-enterprise-plugin.mjs');
+  const helper = join(directory, 'cli-registration.mjs');
+  mkdirSync(directory, { recursive: true });
+  copyFileSync(SCRIPT, installer);
+  copyFileSync(join(TOOL_ROOT, 'scripts', 'lib', 'cli-registration.mjs'), helper);
+  writeFileSync(join(root, 'SHA256SUMS'), `${sha256File(helper)}  installer/cli-registration.mjs\n`);
+  return (await import(pathToFileURL(installer))).runInit;
 }
 
 function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
@@ -2249,8 +2311,12 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
     });
   }
   const dshPath = writeDsh(root);
-  const env = { DSH_HOME: join(profile.home, '.dsh') };
+  const env = { DSH_HOME: join(profile.home, '.dsh'), LOCALAPPDATA: join(profile.home, 'appdata'), SHELL: '/bin/bash' };
+  const registry = process.platform === 'win32' ? join(env.LOCALAPPDATA, 'HeluoForge', 'cli') : process.platform === 'darwin'
+    ? join(profile.home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(profile.home, '.local', 'share', 'heluo-forge', 'cli');
   const packageCalls = [];
+  const cliRecordsAtWrite = [];
+  const cliRecords = [join(registry, 'web.json'), join(profile.profileDir, '.heluo-iam-cli-target.json')];
   const deliveries = new Map();
   const rejectNext = new Set();
   let configured = dump;
@@ -2259,19 +2325,24 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
     if (args[0] === 'plugin') {
       if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
       packageCalls.push(args);
+      cliRecordsAtWrite.push(cliRecords.map(existsSync));
       if (rejectNext.delete(args[4])) return { code: 1, stdout: '', stderr: 'simulated add refusal' };
       if (args[3] === 'add') {
         const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
         for (const path of args.slice(4)) {
           const delivery = deliveries.get(path);
           assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
-          const { manifest: packageManifest } = delivery;
+          const { manifest: packageManifest, cliEntry } = delivery;
           if (!Object.hasOwn(manifest.dependencies, packageManifest.name)) manifest.dsh.profile.bundles.push(packageManifest.name);
           manifest.dependencies[packageManifest.name] = fileSpec(path);
           const installed = join(profile.profileDir, 'node_modules', ...packageManifest.name.split('/'));
           mkdirSync(installed, { recursive: true });
           writeFileSync(join(installed, 'package.json'), JSON.stringify(packageManifest));
-          if (packageManifest.name === ENTRY_PACKAGE && scriptExec !== undefined) {
+          if (cliEntry !== undefined) {
+            const entry = join(installed, bundledCliEntry);
+            mkdirSync(dirname(entry), { recursive: true });
+            writeFileSync(entry, cliEntry);
+          } else if (packageManifest.name === ENTRY_PACKAGE && scriptExec !== undefined) {
             const cli = join(installed, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
             mkdirSync(dirname(cli), { recursive: true });
             writeFileSync(cli, '// credential CLI fixture; the test supplies its executor');
@@ -2304,12 +2375,17 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
     }
     return { code: 0, stdout: typeof configured === 'function' ? configured() : configured, stderr: '' };
   };
+  let installer = runInit;
   const run = (release, ...flags) => {
     deliveries.set(release.tarballPath, release);
-    return runInit({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
+    return installer({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
   };
   const verify = () => verifyInstalledFoundation({ profile: 'web', dsh: dshPath, env, exec });
-  return { root, ...profile, deliveries, rejectNext, packageCalls, run, verify, dump: (text) => { configured = text; } };
+  return {
+    root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify,
+    useInstaller: (value) => { installer = value; },
+    dump: (text) => { configured = text; },
+  };
 }
 
 test('foundation v1 verifies effective rows and actual Host before attesting; installed is not mounted', async (t) => {
@@ -2372,15 +2448,24 @@ test('foundation v1 rejects a substring, disabled row, nested impostor or O3 ref
   }
 });
 
-test('foundation replacement refuses untrusted old archives before touching the profile and restores a known old archive on failure', async (t) => {
+test('the standalone installer withdraws CLI registrations only after managed rollback prerequisites pass', async (t) => {
   const fx = foundationFixture(t);
   const old = writeFoundationRelease(join(fx.root, 'old'));
-  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const standalone = join(fx.root, 'standalone');
+  const newer = writeFoundationRelease(standalone, { version: '0.2.1', directory: 'enterprise-plugin' });
+  fx.useInstaller(await copyEmployeeInstaller(standalone));
   const initial = await fx.run(old);
   assert.equal(initial.code, 0, JSON.stringify(initial.result));
   const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
   const originalReceipt = readFileSync(receiptPath, 'utf8');
   const originalArchive = readFileSync(old.tarballPath);
+  const seedCliRegistration = () => {
+    const record = JSON.stringify({ schema: 1, session: 'web', profileDir: realpathSync.native(fx.profileDir), node: process.execPath,
+      installId: 'old-registration', installRecordSha256: sha256File(receiptPath) });
+    mkdirSync(dirname(fx.cliRecords[0]), { recursive: true });
+    for (const file of fx.cliRecords) writeFileSync(file, record);
+  };
+  seedCliRegistration();
   const userPatchPath = join(fx.profileDir, 'cordis.patch.yml');
   writeFileSync(userPatchPath, '# employee-owned\n[]\n');
   fx.packageCalls.length = 0;
@@ -2390,16 +2475,68 @@ test('foundation replacement refuses untrusted old archives before touching the 
   assert.equal(refused.result.error?.code, 'ROLLBACK_UNAVAILABLE');
   assert.deepEqual(fx.packageCalls, []);
   assert.equal(readFileSync(receiptPath, 'utf8'), originalReceipt);
+  assert.deepEqual(fx.cliRecords.map(existsSync), [true, true], 'refused maintenance does not change the CLI registration');
 
   writeFileSync(old.tarballPath, originalArchive);
+  const sumsPath = join(standalone, 'SHA256SUMS');
+  const sums = readFileSync(sumsPath);
+  writeFileSync(sumsPath, `${HEX('0')}  installer/cli-registration.mjs\n`);
+  assert.equal((await fx.run(newer, '--maintenance')).result.error?.code, 'IAM_CLI_TARGET_INCOMPATIBLE');
+  assert.deepEqual(fx.packageCalls, [], 'a mismatched helper must never be imported to withdraw a target');
+  assert.deepEqual(fx.cliRecords.map(existsSync), [true, true]);
+  writeFileSync(sumsPath, sums);
+  fx.cliRecordsAtWrite.length = 0;
   fx.rejectNext.add(newer.tarballPath);
   const recovered = await fx.run(newer, '--maintenance');
   assert.equal(recovered.code, 1, 'rolling back still reports the failed upgrade');
-  assert.equal(recovered.result.rollback?.status, 'restored');
+  assert.equal(recovered.result.rollback?.status, 'restored', JSON.stringify(recovered.result));
   assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args[4] === old.tarballPath));
   assert.equal(readFileSync(receiptPath, 'utf8'), originalReceipt);
   assert.equal(readFileSync(userPatchPath, 'utf8'), '# employee-owned\n[]\n');
   assert.equal(JSON.parse(readFileSync(join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8')).version, '0.2.0');
+  assert.deepEqual(fx.cliRecordsAtWrite, [[false, false], [false, false]], 'withdraw before both upgrade and rollback package writes');
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false], 'rollback leaves the CLI withdrawn');
+
+  seedCliRegistration();
+  fx.cliRecordsAtWrite.length = 0;
+  const upgraded = await fx.run(newer, '--maintenance');
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.equal(upgraded.result.artifact.identity, 'confirmed');
+  assert.equal(upgraded.result.cli, undefined, 'standalone does not enable native CLI');
+  assert.deepEqual(fx.cliRecordsAtWrite, [[false, false]]);
+  assert.deepEqual(fx.cliRecords.map(existsSync), [false, false]);
+});
+
+test('the unified installer registers the CLI after a successful managed first installation', { skip: process.platform === 'win32' }, async (t) => {
+  const fx = foundationFixture(t);
+  const assetsRoot = join(fx.root, 'employee-assets');
+  fx.useInstaller(await copyEmployeeInstaller(assetsRoot));
+  const cliEntry = '// synthetic IAM entry\n';
+  const release = writeFoundationRelease(assetsRoot, { cliEntry, directory: 'enterprise-plugin' });
+  const target = `${process.platform}-${process.arch}`;
+  const launcherFile = `installer/cli/${target}/heluo-forge`;
+  const launcher = join(assetsRoot, launcherFile);
+  const manifestPath = join(assetsRoot, 'employee-manifest.json');
+  const sumsPath = join(assetsRoot, 'SHA256SUMS');
+  mkdirSync(dirname(launcher), { recursive: true });
+  writeFileSync(launcher, '#!/bin/sh\nprintf "heluo-forge cli/1\\n"\n');
+  writeFileSync(manifestPath, JSON.stringify({ schema: 'heluo-employee-package/1', version: '0.2.0',
+    packages: [{ role: 'enterprise', sha256: release.metadata.tarball.sha256 }], cli: {
+      protocol: 1, entrySha256: createHash('sha256').update(cliEntry).digest('hex'),
+      binaries: [{ target, file: launcherFile, sha256: sha256File(launcher) }],
+    } }));
+  writeFileSync(sumsPath, `${readFileSync(sumsPath, 'utf8')}${sha256File(manifestPath)}  employee-manifest.json\n${sha256File(launcher)}  ${launcherFile}\n`);
+  const outcome = await fx.run(release);
+  assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+  assert.deepEqual(fx.cliRecordsAtWrite, [[false, false]], 'no registration yet at the package write');
+  assert.equal(outcome.result.cli?.status, 'registered');
+  assert.equal(outcome.result.cli.session, 'web');
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
+  const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
+  const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
+  assert.equal(record.schema, 2);
+  assert.equal(record.profileRootIdentity, `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`);
+  assert.equal(record.installRecordSha256, sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
 });
 
 const discoveryFixture = async () => ({

@@ -178,6 +178,16 @@ jobs:
     steps:
       - *checkout
       - *node
+      - &cli_go
+        name: Set up Go for the CLI launcher
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - &cli_go_test
+        name: Test the CLI launcher
+        working-directory: services/forge-cli-launcher
+        run: go test -v ./...
       - name: Link workspace packages
         run: node scripts/link-workspace.mjs
       - name: Test Linux x64 compatibility
@@ -230,6 +240,8 @@ jobs:
     steps:
       - *checkout
       - *node
+      - *cli_go
+      - *cli_go_test
       - name: Test linux-arm64 compatibility
         run: node scripts/run-ci-platform.mjs --suite linux-arm64
 
@@ -267,8 +279,12 @@ jobs:
     steps:
       - *checkout
       - *node
+      - *cli_go
+      - *cli_go_test
       - name: Test windows-x64-iam compatibility
         run: node scripts/run-ci-platform.mjs --suite windows-x64-iam
+      - name: Test user CLI Path registration
+        run: node --test tests/iam-cli-registration.test.mjs
       - name: Check Git for Windows paths and hooks
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_windows_git != 'false') }}
         continue-on-error: true

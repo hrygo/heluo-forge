@@ -59,6 +59,7 @@ import {
 import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
 
 const INSTALLER_SCRIPT = 'init-enterprise-plugin.mjs';
+const CLI_HELPER = 'cli-registration.mjs';
 
 function fail(code, message, details) {
   throw new PrivateBundleError(code, message, details);
@@ -203,10 +204,14 @@ function sumsOf(root, files) {
   return `${lines.join('\n')}\n`;
 }
 
-function installerSource(toolRoot) {
-  const path = join(toolRoot, 'scripts', INSTALLER_SCRIPT);
-  if (!existsSync(path)) fail('TOOLS_INCOMPLETE', `release toolchain is missing scripts/${INSTALLER_SCRIPT}`);
-  return path;
+function installerSources(toolRoot) {
+  // Both deliveries can withdraw an existing CLI registration. Only the unified
+  // employee package adds native binaries and opts in to installing the CLI.
+  return [INSTALLER_SCRIPT, `lib/${CLI_HELPER}`].map((file) => {
+    const source = join(toolRoot, 'scripts', file);
+    if (!existsSync(source)) fail('TOOLS_INCOMPLETE', `release toolchain is missing scripts/${file}`);
+    return { source, name: basename(source) };
+  });
 }
 
 const BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -351,7 +356,15 @@ pause
 `,
 };
 
-const EMPLOYEE_GUIDE = `# ${APP_IDENTITY.displayName}安装说明
+const EMPLOYEE_CLI_ROLLBACK = `回到不带 CLI 登记的旧版本时，先在当前员工包的目录中撤销对应登记。Web 版运行：
+
+    node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
+
+小原办公桌面版使用 --profile heluo-desktop。再由管理员使用匹配的旧交付和 --maintenance 按上面的受管步骤回退。目标版本支持 CLI 登记时，也按同样的受管步骤回退，由安装器更新登记。
+撤销 CLI 登记不卸载受管底座；仅需撤销命令行入口或手工移除小原办公桌面版后，同样可以从当前员工包执行撤销。
+使用自定义 DSH_HOME 安装时，撤销登记须使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。`;
+
+const employeeGuide = (withCliGuide) => `# ${APP_IDENTITY.displayName}安装说明
 
 整个目录是「${APP_IDENTITY.displayName}」交付包，不需要再向管理员索取配置。
 
@@ -421,6 +434,7 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 受管 v1 的升级和回退均由管理员维护：先完全停止目标 Host，保留旧制品原路径和安装回执，再用匹配交付的安装器加 --maintenance 原位替换。已安装研发套件时一并提供匹配套件（--engineering），不会重新打开已经停用的套件。
 
 旧归档无法核验时安装器拒绝，不先卸载、不删除 profile；应用替换前应保留旧目录的底座及套件归档。若无法确认回退或凭据状态，保留维护锁和现场，不启动该 profile。没有受管回执的历史交付不提供这些保证。
+${withCliGuide ? EMPLOYEE_CLI_ROLLBACK : ''}
 
 ## 常见问题
 
@@ -441,6 +455,24 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 
 - 不要把本目录内的插件重新打包、改名或修改配置。
 - 不要把个人 Key、token 写入任何文件或发给他人。
+${withCliGuide ? EMPLOYEE_CLI_GUIDE : ''}`;
+
+/** 统一员工包有平台启动器，单独的私版插件交付继续使用 profile 内入口。 */
+const EMPLOYEE_CLI_GUIDE = `
+## 查询登录状态
+
+用本包安装 Web 版后，启动 dsh web 并登录。打开新终端运行：
+
+    heluo-forge --session web auth whoami --json
+
+在小原办公桌面版完成首次初始化并登录后，查询桌面账号：
+
+    heluo-forge --session desktop auth whoami --json
+
+普通调用优先选择通过安装与绑定校验的桌面版；桌面未通过才检查 Web。显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面。
+选定后不因未登录或调用失败换端。请先启动对应产品，使它确认本机凭据绑定。
+命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可从托盘菜单选择「修复命令行工具」。
+修复需要重新确认绑定时，重启所选产品。
 `;
 
 /** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
@@ -491,7 +523,7 @@ function launcherFiles() {
  *
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
- *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
+ *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string, withCliGuide?: boolean,
  *   warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
@@ -507,7 +539,7 @@ export function buildDelivery(input) {
     fail('PUBLIC_DIGEST_MISMATCH', `public tarball digest ${publicInfo.sha256} does not match ${input.publicSha256}`);
   }
   const toolRoot = resolve(input.toolRoot ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
-  const installer = installerSource(toolRoot);
+  const installerFiles = installerSources(toolRoot);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   const config = resolveBundleConfig({
     config: input.config,
@@ -624,7 +656,7 @@ export function buildDelivery(input) {
 
     const installerDir = join(content, 'installer');
     mkdirSync(installerDir, { recursive: true });
-    cpSync(installer, join(installerDir, INSTALLER_SCRIPT));
+    for (const { source, name } of installerFiles) cpSync(source, join(installerDir, name));
     for (const launcher of launcherFiles()) {
       const path = join(installerDir, launcher.name);
       const body = launcher.name.endsWith('.cmd') ? launcher.body.replace(/\n/gu, '\r\n') : launcher.body;
@@ -632,10 +664,10 @@ export function buildDelivery(input) {
       chmodSync(path, 0o755);
     }
     const branding = writeBrandingAssets(content, toolRoot, input.version);
-    const guide = clientSecretFile === null
-      ? EMPLOYEE_GUIDE
-      : `${EMPLOYEE_GUIDE
-        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+    let guide = employeeGuide(input.withCliGuide === true);
+    if (clientSecretFile !== null) {
+      guide = `${guide.replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+    }
     writeFileSync(join(content, 'INSTALL.md'), guide);
 
     const files = [];

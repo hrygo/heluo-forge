@@ -915,10 +915,13 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   mkdirSync(join(appDir, 'locales'), { recursive: true });
   mkdirSync(join(appDir, 'resources', 'brand'), { recursive: true });
   mkdirSync(join(appDir, 'resources', 'primary-runtime'), { recursive: true });
+  mkdirSync(join(appDir, 'resources', 'cli-maintenance'), { recursive: true });
   writeFileSync(execPath, 'old-exe');
   writeFileSync(join(appDir, 'resources', 'app.asar'), 'asar');
   writeFileSync(join(appDir, 'resources', 'brand', 'status.html'), 'status page');
   writeFileSync(join(appDir, 'resources', 'primary-runtime', 'runtime.json'), '{}');
+  writeFileSync(join(appDir, 'resources', 'cli-maintenance', 'desktop-cli-unregister.mjs'), '');
+  writeFileSync(join(appDir, 'resources', 'cli-maintenance', 'cli-registration.mjs'), '');
   writeFileSync(join(appDir, 'locales', 'zh-CN.pak'), 'pak');
   writeFileSync(join(appDir, 'ffmpeg.dll'), '');
   writeFileSync(join(appDir, 'dxcompiler.dll'), '');
@@ -958,6 +961,7 @@ test('applyWindowsZipUpdate extracts to sibling staging dir, spawns swap script 
   const ps1 = readFileSync(spawned.scriptPath, 'utf8');
   const expectedLayout = JSON.parse(readFileSync(`${spawned.scriptPath}.json`, 'utf8'));
   assert.ok(expectedLayout.includes('f:resources/primary-runtime/runtime.json'));
+  assert.ok(expectedLayout.includes('f:resources/cli-maintenance/desktop-cli-unregister.mjs'));
   assert.ok(expectedLayout.includes('d:resources/brand'));
   assert.ok(ps1.indexOf('Assert-AppLayout $AppDir') < ps1.indexOf('Rename-Item -LiteralPath $AppDir'));
   assert.match(ps1, /Assert-AppLayout \$BackupPath\r\n\s*\[System\.IO\.Directory\]::Move/u);

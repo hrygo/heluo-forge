@@ -104,7 +104,7 @@ export function createEncryptedAdapter({ backend, cipher, keys, integrity, kind 
       return action(token);
     }, integrity?.verify);
   }
-  function transact(id, mutate) {
+  function transact(id, mutate, assertCurrent) {
     return withLock(async (token) => {
       const original = await backend.withRead(() => read(id), token);
       let current = original;
@@ -113,6 +113,8 @@ export function createEncryptedAdapter({ backend, cipher, keys, integrity, kind 
       const result = await mutate(tx);
       if (changed) await commit(token, () => {
         if (!isDeepStrictEqual(read(id), original)) throw error('CRED_STORE_CONFLICT', 'credential changed during mutation');
+        // The backend can wait for SQLite readers before reaching this callback.
+        assertCurrent?.();
         if (current === undefined) backend.delete(id); else write(id, current);
       });
       return result;
@@ -170,9 +172,9 @@ export function createEncryptedAdapter({ backend, cipher, keys, integrity, kind 
         };
       });
     },
-    async modify(id, mutate) {
+    async modify(id, mutate, assertCurrent) {
       assertIamClientSecretId(id);
-      return transact(id, mutate);
+      return transact(id, mutate, assertCurrent);
     },
   });
 

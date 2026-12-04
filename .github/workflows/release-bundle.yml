@@ -86,6 +86,11 @@ jobs:
             --corp "$PRIVATE_BUILD" \
             --repo "$GITHUB_REPOSITORY" \
             --json
+      - name: Set up Go for the employee CLI launchers
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.4'
+          cache: false
       - name: Build the employee package
         id: build
         env:
@@ -138,6 +143,7 @@ jobs:
               appendFileSync(process.env.GITHUB_STEP_SUMMARY, "The employee package embeds a client secret. This run attaches artifacts to the draft only and skips the download site.\n");
             }
           ' "$RUNNER_TEMP/employee-package.json"
+          unzip -v "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" '*/installer/cli/*/heluo-forge*'
           # Only the archive is an asset: the Release body comes from the notes file.
           mkdir -p "$RUNNER_TEMP/upload"
           mv "$RUNNER_TEMP/employee/heluo-forge-employee-assets.zip" "$RUNNER_TEMP/upload/"

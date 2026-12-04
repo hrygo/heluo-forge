@@ -21,6 +21,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildConfig, parseEnvConfig, PrivateBundleError } from '../scripts/lib/private-bundle.mjs';
 import { zipDirectory } from '../scripts/lib/release-support.mjs';
+import { readZipEntries } from '../scripts/lib/zip-archive.mjs';
 
 const TOOL_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -244,8 +245,10 @@ test('both packaging CLIs accept a git-ignored in-repository .env', async (t) =>
   writeFileSync(join(root, '.gitignore'), readFileSync(join(TOOL_ROOT, '.gitignore')));
   execFileSync('git', ['init', '-q', root]);
   execFileSync('git', ['check-ignore', '-q', '--', '.env'], { cwd: root });
-  mkdirSync(join(root, 'scripts'));
-  writeFileSync(join(root, 'scripts', 'init-enterprise-plugin.mjs'), readFileSync(join(TOOL_ROOT, 'scripts', 'init-enterprise-plugin.mjs')));
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  for (const file of ['init-enterprise-plugin.mjs', 'lib/cli-registration.mjs']) {
+    writeFileSync(join(root, 'scripts', file), readFileSync(join(TOOL_ROOT, 'scripts', file)));
+  }
 
   const common = ['--public', publicPath, '--public-sha256', sha256, '--config', ignoredConfig, '--version', '0.1.0-corp.1', '--skip-discovery-check'];
   const commands = [
@@ -446,6 +449,7 @@ test('builder writes the employee package and a zip', (t) => {
     'enterprise-plugin/private-release.json',
     'enterprise-plugin/bundle-manifest.json',
     'installer/init-enterprise-plugin.mjs',
+    'installer/cli-registration.mjs',
     'installer/install-macos.command',
     'installer/install-linux.sh',
     'installer/install-windows.cmd',
@@ -472,6 +476,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(guide, /mounted=unknown/u);
   assert.match(guide, /--maintenance 原位替换/u, '受管异版本维护须保全旧归档后原位替换');
   assert.doesNotMatch(guide, /dsh plugin remove 卸载旧版本/u);
+  assert.doesNotMatch(guide, /--unregister-cli/u, 'standalone delivery does not install a user CLI');
   assert.match(guide, /内嵌了企业 IAM 客户端密钥/u);
   assert.match(guide, /IAM_DISCOVERY_FAILED/u);
   assert.match(guide, /HELUO_PROFILE/u, '说明要怎么写才能装到 uat 等自定义 profile');
@@ -491,6 +496,17 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(guide, /解除锁定/u);
   const sums = readFileSync(join(output, 'SHA256SUMS'), 'utf8');
   assert.match(sums, /enterprise-plugin\/heluo-forge-enterprise-0\.1\.0-corp\.1\.tgz/u);
+  const helper = 'installer/cli-registration.mjs';
+  const entries = new Map(readZipEntries(result.archive, { withContent: true }).map((entry) => [entry.path, entry.content]));
+  const helperBytes = entries.get(`${basename(output)}/${helper}`);
+  assert.deepEqual(helperBytes, readFileSync(join(TOOL_ROOT, 'scripts', 'lib', 'cli-registration.mjs')));
+  const installerMembers = [...entries.keys()].filter((path) => path.startsWith(`${basename(output)}/installer/`)
+    && !path.endsWith('/')).map((path) => path.slice(basename(output).length + 1)).sort();
+  assert.deepEqual(installerMembers, [helper, 'installer/init-enterprise-plugin.mjs', 'installer/install-linux.sh',
+    'installer/install-macos.command', 'installer/install-windows.cmd']);
+  assert.equal(entries.has(`${basename(output)}/employee-manifest.json`), false, 'standalone does not opt in to CLI registration');
+  assert.deepEqual(entries.get(`${basename(output)}/SHA256SUMS`), Buffer.from(sums));
+  assert.ok(sums.split('\n').includes(`${sha256Of(helperBytes)}  ${helper}`));
   assert.equal(sums.includes('config.example'), false);
   assert.equal(JSON.stringify(result).includes('iam.corp.example'), false);
 });

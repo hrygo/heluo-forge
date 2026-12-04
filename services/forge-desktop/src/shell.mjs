@@ -4,14 +4,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
-  archiveIncompatibleProfile,
+  archiveProfileForRebuild,
   confirmProfileBackup,
+  employeePackageHasCli,
   firstRunNeeded,
   identifyEmployeePackage,
   initializeProfile,
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
+  repairProfileCli,
   stageEnterpriseAssets,
   writeFirstRunMarker,
 } from './first-run.mjs';
@@ -91,6 +93,8 @@ const GUIDANCE = Object.freeze({
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',
   INSTALLER_CAPABILITY_MISSING: '员工包内的安装器不认识本应用交给它的参数。请换用与本应用同一次构建的员工包，然后从托盘菜单重试。',
+  IAM_CLI_REGISTRATION_BUSY: '桌面命令行工具正在写入或维护。请等当前操作完成后从托盘菜单重试。',
+  IAM_CLI_TARGET_INCOMPATIBLE: '命令行工具与当前桌面安装不匹配。请检查应用版本并从托盘菜单修复。',
   UPDATE_NOTICE_STATE_FAILED: '无法保存更新状态。请检查应用数据目录是否可写。',
   UPDATE_STOP_FAILED: '工作台暂未退出。请完成当前任务后重试。',
   UNKNOWN: '应用无法启动。请重新启动应用；仍然失败时请联系管理员并提供错误码。',
@@ -126,7 +130,7 @@ const originOf = (target) => {
  *   runtimeOptions?: object, trayIcon?: string,
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
- *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
+ *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string, cliNode?: string,
  *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
  *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
@@ -156,6 +160,8 @@ export function startShell(electron, options) {
     tray: null,
     runtime: null,
     firstRunInstall: null,
+    cliOutcome: null,
+    cliRepair: null,
     runtimeStopAttempted: null,
     quitting: false,
     retrying: false,
@@ -235,8 +241,8 @@ export function startShell(electron, options) {
     if (closeAction({ platform, trayAttached: context.tray !== null }) === 'quit') void quit({ reason: 'closed' });
   });
   app.on('before-quit', (event) => {
-    // Keep the single-instance lock while the installer can still change the profile.
-    if (context.quitting && context.firstRunInstall === null) return;
+    // Keep the single-instance lock while the installer can still change the profile or CLI registration.
+    if (context.quitting && context.firstRunInstall === null && context.cliRepair === null) return;
     event.preventDefault();
     void quit({ reason: 'system' });
   });
@@ -278,7 +284,8 @@ export function startShell(electron, options) {
   }
 
   function resolvedProfileDir() {
-    return (context.resolvedEnv === null ? undefined : options.resolveProfileDir?.(context.resolvedEnv)) ?? options.profileDir;
+    const directory = (context.resolvedEnv === null ? undefined : options.resolveProfileDir?.(context.resolvedEnv)) ?? options.profileDir;
+    return typeof directory === 'string' && directory !== '' ? resolve(directory) : directory;
   }
 
   function requiresFirstRun() {
@@ -291,13 +298,65 @@ export function startShell(electron, options) {
     });
   }
 
+  function reportCliOutcome(outcome, { notify = false } = {}) {
+    let code;
+    if (outcome?.status === 'registered' || outcome?.status === 'path-manual') {
+      context.cliOutcome = outcome;
+    } else {
+      code = typeof outcome?.code === 'string' && /^(?:IAM_CLI_[A-Z0-9_]{1,60}|ASSETS_INVALID)$/u.test(outcome.code)
+        ? outcome.code : 'IAM_CLI_TARGET_INCOMPATIBLE';
+      context.cliOutcome = { status: 'unavailable', code };
+      record(`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`);
+    }
+    refreshTray();
+    if (context.quitting || !notify) return;
+    const { status, commandPath } = context.cliOutcome;
+    const messages = {
+      registered: ['命令行工具已启用', '请在新开的终端运行 heluo-forge --session desktop auth whoami --json。如提示绑定不可用，请重启小原办公后重试。'],
+      'path-manual': ['请在终端使用命令行工具的完整路径', `${commandPath}\n\n加上 --session desktop 可指定桌面会话。可从托盘菜单重新修复命令行工具。`],
+      unavailable: ['应用可用，命令行工具未启用', `请从托盘菜单选择「修复命令行工具」，或重启小原办公重试。\n错误码：${code}`],
+    };
+    const [message, detail] = messages[status];
+    void electron.dialog.showMessageBox({
+      type: status === 'registered' ? 'info' : 'warning', title: TITLE, message, detail, buttons: ['好'],
+    }).catch(() => {});
+  }
+
+  function repairCli({ notify = false } = {}) {
+    if (context.quitting || context.firstRunInstall !== null) return;
+    if (context.cliRepair !== null) return context.cliRepair;
+    const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
+    if (candidate === null || !employeePackageHasCli(candidate.directory)) {
+      if (notify) reportCliOutcome({ code: 'ASSETS_INVALID' }, { notify });
+      return;
+    }
+    const repair = Promise.resolve().then(async () => {
+      const env = await ensureEnv();
+      const profileDir = resolvedProfileDir();
+      const assets = locateEnterpriseAssets({ candidates: [candidate.directory] });
+      if (firstRunNeeded({ markerPath, manifestDigest: assets.manifestDigest, profile, dshVersion: options.dshVersion, profileDir })) {
+        fail('IAM_CLI_TARGET_INCOMPATIBLE', 'the desktop profile has no matching installation record');
+      }
+      const installer = await loadInstaller(assets.installerPath);
+      if (context.quitting) return;
+      const outcome = await repairProfileCli({ assets, installer, env, profileDir, cliNode: options.cliNode });
+      reportCliOutcome(outcome, { notify });
+    }).catch((error) => {
+      reportCliOutcome({ code: error?.code }, { notify: true });
+    }).finally(() => {
+      context.cliRepair = null;
+      refreshTray();
+    });
+    context.cliRepair = repair;
+    refreshTray();
+    return repair;
+  }
+
   /** The installer-driven part: verify the package, install, record the run. */
   async function performFirstRun() {
     const resolvedEnv = await ensureEnv();
     if (context.quitting) return;
     updateStatusStep(1);
-    // Inspect the entire package only before installation; the installer may
-    // have consumed assets when a successful marker already exists.
     if (!requiresFirstRun()) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
     log.info('first-run.begin', { package: assets.manifest?.version ?? null });
@@ -322,17 +381,22 @@ export function startShell(electron, options) {
         && existingMarker.dshVersion !== ''
         && existingMarker.dshVersion !== options.dshVersion
       ) {
-        archiveIncompatibleProfile({ profileDir, markerPath, now });
+        await archiveProfileForRebuild({
+          assets, env: resolvedEnv, profileDir, markerPath, now, canArchive: () => !context.quitting,
+        });
+        if (context.quitting) return;
       }
     }
-    const dshHome = typeof resolvedEnv?.DSH_HOME === 'string' && resolvedEnv.DSH_HOME !== ''
-      ? resolvedEnv.DSH_HOME
-      : (typeof profileDir === 'string' && profileDir !== '' ? dirname(dirname(profileDir)) : null);
+    const configuredHome = resolvedEnv?.DSH_HOME?.trim();
+    const dshHome = typeof profileDir === 'string' && profileDir !== ''
+      ? dirname(dirname(profileDir))
+      : (configuredHome ? resolve(configuredHome) : null);
     const installAssets = dshHome === null
       ? assets
       : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
     const finishing = initializeProfile({
       assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+      cliNode: options.cliNode,
     }).then(async (outcome) => {
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.
@@ -343,6 +407,10 @@ export function startShell(electron, options) {
       record(firstRunDone({ at: now(), outcome }));
       // The installer's own account is the first-run log's; here is only how it ended.
       log.info('first-run.done', { code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN' });
+      if (assets.manifest.cli !== undefined) {
+        const cli = outcome.result.cli;
+        reportCliOutcome(cli, { notify: cli?.status !== 'registered' });
+      }
     });
     context.firstRunInstall = finishing;
     try {
@@ -1021,17 +1089,21 @@ export function startShell(electron, options) {
   /** Tray-driven reset when the local profile has plugins incompatible with the embedded dsh runtime. */
   async function resetAndRetryProfile() {
     if (!context.pendingProfileReset || context.retrying || context.quitting || context.runtime !== null) return;
+    context.pendingProfileReset = false;
     try {
       // Verify rebuild assets are intact before moving the existing profile or marker.
-      locateEnterpriseAssets({ candidates: assetsCandidates });
-      archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
+      const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+      const env = await ensureEnv();
+      await archiveProfileForRebuild({
+        assets, env, profileDir: resolvedProfileDir(), markerPath, now, canArchive: () => !context.quitting,
+      });
+      if (context.quitting) return;
     } catch (error) {
       context.pendingProfileReset = true;
       refreshTray();
       showFailure(error);
       return;
     }
-    context.pendingProfileReset = false;
     await retryFirstRun();
   }
 
@@ -1108,8 +1180,10 @@ export function startShell(electron, options) {
       }
       if (needed) {
         await performFirstRun();
-        if (context.quitting) return { started: false, code: 'STOPPED' };
+      } else {
+        await repairCli();
       }
+      if (context.quitting) return { started: false, code: 'STOPPED' };
       const launch = await startWorkspace({ advanceStep: needed });
       if (launch === null) return { started: false, code: 'UPDATE_REQUIRED' };
       if (launch.started === false) return launch;
@@ -1347,6 +1421,12 @@ export function startShell(electron, options) {
     return window;
   }
 
+  function cliRepairLabel() {
+    if (context.cliOutcome?.status === 'unavailable') return '修复命令行工具（未启用）';
+    if (context.cliOutcome?.status === 'path-manual') return '修复命令行工具（需要设置 PATH）';
+    return '修复命令行工具';
+  }
+
   /** Keep the tray in sync with update and recovery availability. */
   function refreshTray() {
     const model = updateModel();
@@ -1370,6 +1450,11 @@ export function startShell(electron, options) {
       ...(context.pendingProfileReset ? [{ label: '重置桌面配置并重试', click: () => void resetAndRetryProfile() }] : []),
       ...(context.pendingRetry ? [{ label: '重试企业配置', click: () => void retryFirstRun() }] : []),
       ...(context.pendingWorkspaceRetry ? [{ label: '重新启动工作台', click: () => void retryWorkspaceStart() }] : []),
+      ...(context.cliOutcome === null ? [] : [{
+        label: cliRepairLabel(),
+        enabled: context.cliRepair === null && context.firstRunInstall === null && !context.quitting,
+        click: () => void repairCli({ notify: true }),
+      }]),
       ...(trayUpdate === null ? [] : [trayUpdate]),
     ];
     const divider = { type: 'separator' };
@@ -1439,6 +1524,7 @@ export function startShell(electron, options) {
   async function quit({ fromUpdate = false, reason = 'system' } = {}) {
     if (context.quitting || (context.updateOperation && !fromUpdate)) return;
     const finishing = context.firstRunInstall;
+    const cliRepairing = context.cliRepair;
     log.info('app.quit', { reason, firstRun: finishing !== null, runtime: context.runtime !== null });
     if (finishing !== null) showStatus({ state: 'finishing-setup' });
     context.quitting = true;
@@ -1450,6 +1536,7 @@ export function startShell(electron, options) {
         showFailure(error);
       }
     }
+    if (cliRepairing !== null) await cliRepairing;
     // The app leaves only once the web profile has. A stop that never completes keeps the app alive.
     if (context.runtime !== null) await context.runtime.stop();
     app.quit();

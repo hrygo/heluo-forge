@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-025 |
 | 文档名称 | 河洛桌面壳详细设计 |
-| 版本 | V0.4.16 |
+| 版本 | V0.4.17 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -207,7 +207,7 @@ Linux 的标题栏由系统提供，不注入避让样式。关窗与退出见 �
 | 凭据存储 | forge-credentials-keychain 的 SQLite 值级加密与 0600 密钥文件，不使用系统钥匙串 | 随操作系统用户的应用数据目录（macOS `~/Library/Application Support/HeluoForge`、Windows `%LOCALAPPDATA%\HeluoForge`、Linux `$XDG_DATA_HOME/HeluoForge`），与 `DSH_HOME`、profile 无关 | 见该包失败模式 |
 | 首启标记 | 应用用户数据目录下的 `first-run.json`，记录员工包清单摘要、profile 和内置 DSH 版本 | 直到员工包、profile 或内置 DSH 版本变化 | 标记或实际 profile 缺失时重做首启 |
 | profile 归属 | 壳只创建、安装与启动 `$DSH_HOME/profiles/heluo-desktop`；终端的 `web` 与官方 Desktop 的 `desktop` 不读不写。profile 不存在时由安装器经内嵌运行时从 web 模板创建 | 随 `$DSH_HOME` | 创建失败即 `FIRST_RUN_FAILED`，不进入工作区 |
-| profile 版本兼容 | 壳以子进程最终采用的 `DSH_HOME` 定位专用 profile。标记记录的 DSH 版本变化时归档旧 profile，再由安装器重建。归档前在 profile 同级记录本次恢复的原 profile。首个同源工作台主文档返回 HTTP 2xx 并完成加载后，待确认记录转为已确认，保留所指原归档并轮换其余自动备份。已确认的旧记录仅供回读，后续启动保留后来生成的归档。手动备份及共享数据保留 | 从首次归档到工作台加载成功，恢复记录跨进程保留 | 启动失败或归档记录无法核实时保留备份。`PROFILE_INCOMPATIBLE` 确认子进程退出后，提供托盘「重置桌面配置并重试」。端口冲突、可恢复连接错误和工作台 HTTP 错误走原页重试 |
+| profile 版本兼容 | 壳以子进程最终采用的 `DSH_HOME` 定位专用 profile。标记记录的 DSH 版本变化或托盘重置时，持该端安装维护锁撤销受管 CLI 登记并归档旧 profile，再由安装器重建。归档前在 profile 同级记录本次恢复的原 profile。首个同源工作台主文档返回 HTTP 2xx 并完成加载后，待确认记录转为已确认，保留所指原归档并轮换其余自动备份。已确认的旧记录仅供回读，后续启动保留后来生成的归档。手动备份及共享数据保留 | 从首次归档到工作台加载成功，恢复记录跨进程保留 | 维护锁忙时保留旧 profile 和首启记录。启动失败或归档记录无法核实时保留备份。`PROFILE_INCOMPATIBLE` 确认子进程退出后，提供托盘「重置桌面配置并重试」。端口冲突、可恢复连接错误和工作台 HTTP 错误走原页重试 |
 | pnpm store 不一致 | `node_modules` 关联到另一 store 时 pnpm 拒绝继续装包（`ERR_PNPM_UNEXPECTED_STORE`）。底座契约 v1 保留现场，要求维护者核对原 store 与制品；仅历史员工包保留受限自愈，在自有 profile 上获授权后才清理依赖目录并重试一次，不清理共享数据 | 随 `$DSH_HOME` | v1 为 `PROFILE_STORE_MISMATCH`；历史修复失败为 `PROFILE_RESET_FAILED` 或 `PROFILE_STORE_MISMATCH` |
 | store 预检 | 壳使用载荷 Node 和 pnpm 在目标 profile 解析 store，探测到时以 `--pnpm-store` 传入。底座契约 v1 在预检或包操作发现 store 不匹配时以 `PROFILE_STORE_MISMATCH` 停止，不清空现有依赖树。历史员工包才可在安装器支持且壳授权时使用 `--reinstall-on-store-mismatch` | 随首启尝试 | 探测不到不是新 profile 的错误；v1 的实际冲突交维护者恢复 |
 | 与终端共享的状态 | 会话（`$DSH_HOME/sessions`）与官方凭据（`$DSH_HOME/.credentials.yaml`）在 `$DSH_HOME` 顶层，同一 `$DSH_HOME` 下的所有 profile 共用；设置与默认模型写入各 profile 自己的 `cordis.patch.yml`，不共用 | 随 `$DSH_HOME` | — |

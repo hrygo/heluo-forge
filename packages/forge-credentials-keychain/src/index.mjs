@@ -1,11 +1,13 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { createDefaultBackend } from './backend-registry.mjs';
 import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from './provider.mjs';
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
+import { activeCliPolicyDirectory, cliSessionForProfile, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
+import { prepareCliStore } from './cli-store-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
 export const inject = [];
@@ -23,24 +25,19 @@ export { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 
 const BACKEND_METHODS = ['get', 'set', 'delete', 'list'];
 
-/**
- * Mark an explicitly permitted non-production backend in the startup log.
- * The message stays generic: a file path or a backend reason could expose
- * local layout or credentials, and a failing logger must never turn a
- * permitted opt-in into a mount failure.
- *
- * @param {object} ctx plugin context
- * @param {object} backend selected backend
- */
+function existingAncestor(path) {
+  let current = path;
+  while (!existsSync(current) && dirname(current) !== current) current = dirname(current);
+  return current;
+}
+
 /**
  * A credential document that lives inside a git work tree is one `git add -A`
  * away from being published. Refuse it at mount instead of trusting the caller
  * to have picked a directory outside the repository.
  */
 function assertDirectoryOutsideRepository(path) {
-  let current = resolve(path);
-  while (!existsSync(current) && dirname(current) !== current) current = dirname(current);
-  current = realpathSync(current);
+  let current = realpathSync(existingAncestor(path));
   for (;;) {
     if (existsSync(join(current, '.git'))) {
       throw new KeychainProviderError(
@@ -54,6 +51,22 @@ function assertDirectoryOutsideRepository(path) {
   }
 }
 
+function physicalStoreDirectory(directory) {
+  // Resolve the parent without creating the store or following a final
+  // symlink. The backend still checks each of the two store directories.
+  const parent = existingAncestor(dirname(directory));
+  return join(realpathSync(parent), relative(parent, directory));
+}
+
+/**
+ * Mark an explicitly permitted non-production backend in the startup log.
+ * The message stays generic: a file path or a backend reason could expose
+ * local layout or credentials, and a failing logger must never turn a
+ * permitted opt-in into a mount failure.
+ *
+ * @param {object} ctx plugin context
+ * @param {object} backend selected backend
+ */
 function warnNonProduction(ctx, backend) {
   const notice = backend?.durable === false && backend?.available !== false
     ? 'credentials: 临时内存凭据后端已启用；进程退出即失效' : undefined;
@@ -210,11 +223,24 @@ export async function openCredentialReader({ directory, service, accountPrefix }
 }
 
 /** Provision only the dedicated IAM client record in the built-in store. */
-export async function setIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding } = {}) {
+export async function setIamClientSecret(scope, value, options) {
+  // Retain the fence for a previous CLI that resolves this package mid-upgrade.
+  if (options?.cliManagement !== undefined) {
+    return setManagedIamClientSecret(scope, value, options, options.cliManagement);
+  }
+  return writeIamClientSecret(scope, value, options);
+}
+
+/** The user-level launcher requires the guarded port, including during upgrades. */
+export function setManagedIamClientSecret(scope, value, options, context) {
+  return withCliManagement(context, options, (assertCurrent) => writeIamClientSecret(scope, value, options, assertCurrent));
+}
+
+async function writeIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding } = {}, assertCurrent) {
   const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
   try {
     if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding);
+    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding, assertCurrent);
   } finally { await backend.close(); }
 }
 
@@ -231,13 +257,6 @@ export const Config = {
  * @param {unknown} rawConfig
  */
 export function apply(ctx, rawConfig = {}) {
-  const result = validateConfig(rawConfig);
-  if ('issues' in result) {
-    throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {
-      issues: result.issues,
-    });
-  }
-
   if (typeof ctx?.provide !== 'function') {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.provide is required');
   }
@@ -246,6 +265,21 @@ export function apply(ctx, rawConfig = {}) {
   }
   if (typeof ctx?.effect !== 'function') {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.effect is required to own the provider lifecycle');
+  }
+
+  const profile = ctx.get('profileContext');
+  const publishCliBinding = prepareCliBinding(profile, {
+    resolution: ctx.get('pluginPackages')?.resolution,
+    onUnavailable: (reason) => {
+      const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。' : '请检查绑定文件位置并重新启动对应 Host。';
+      try { ctx.logger?.warn?.(`CLI 绑定未启用，Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
+    },
+  });
+  const result = validateConfig(rawConfig);
+  if ('issues' in result) {
+    throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {
+      issues: result.issues,
+    });
   }
 
   const existing = ctx.get('credentials');
@@ -261,7 +295,14 @@ export function apply(ctx, rawConfig = {}) {
     throw new KeychainProviderError('KEYCHAIN_EPHEMERAL_REFUSED', 'an injected test backend requires allowEphemeral=true');
   }
   const resolvedDirectory = builtinBackend ? storeDirectory(result.value.storeDirectory) : undefined;
-  const registered = builtinBackend ? createDefaultBackend({ directory: resolvedDirectory }) : undefined;
+  const managedStore = resolvedDirectory !== undefined && cliSessionForProfile(profile) !== null;
+  let cliStore;
+  if (publishCliBinding !== null && resolvedDirectory !== undefined) {
+    try { cliStore = prepareCliStore(resolvedDirectory); }
+    catch { /* A store without a physical directory proof cannot be published for the CLI. */ }
+  }
+  const backendDirectory = cliStore?.dataDirectory.path ?? (managedStore ? physicalStoreDirectory(resolvedDirectory) : resolvedDirectory);
+  const registered = builtinBackend ? createDefaultBackend({ directory: backendDirectory }) : undefined;
   const backend = registered?.backend ?? result.value.backend;
   if (backend.available === false) {
     throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', backend.reason ?? 'keychain backend is unavailable');
@@ -349,14 +390,33 @@ export function apply(ctx, rawConfig = {}) {
       if (trust) disposers.push(ctx.provide(JOINT_STORE_SERVICE, trust));
       if (clientSecretPort) disposers.push(ctx.provide('iam-client-secret-source', clientSecretPort));
       // 注入的测试后端没有稳定目录。内置后端最后发布位置，标志全部服务就绪。
-      if (resolvedDirectory !== undefined) {
+      if (backendDirectory !== undefined) {
         const isDefault = (result.value.storeDirectory ?? '') === '';
         disposers.push(ctx.provide('credentials-store-location', Object.freeze({
-          directory: resolvedDirectory,
-          keyDirectory: resolvedDirectory + '.keys',
+          directory: backendDirectory,
+          keyDirectory: backendDirectory + '.keys',
+          ...(managedStore ? { pinned: true, resolveDefaultDirectory: defaultStoreDirectory } : {}),
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));
+        const ready = publishCliBinding === null ? undefined : ctx.get('appReady');
+        if (typeof ready?.onReady === 'function') {
+          // The credentials and policy fibers mount independently. Wait for
+          // the launcher to confirm startup before inspecting the active gate.
+          disposers.push(ready.onReady(() => {
+            if (closed) return;
+            let published = false;
+            try {
+              if (cliStore !== undefined && hasReadyCliIam(ctx, profile.name)) {
+                const policyDirectory = activeCliPolicyDirectory(ctx);
+                published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory, store: cliStore });
+              }
+            } catch { /* An unavailable Host service or resolution cannot establish CLI readiness. */ }
+            if (!published) {
+              try { ctx.logger?.warn?.('CLI 绑定未确认。请核对对应 Host 的企业底座、IAM 服务与组合策略后重启。'); } catch { /* Reporting is optional. */ }
+            }
+          }));
+        }
       }
       return teardown;
     } catch (error) {

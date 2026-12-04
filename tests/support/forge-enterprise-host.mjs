@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const inject = ['loader'];
@@ -35,8 +35,21 @@ export function apply(ctx) {
     try {
       await ctx.loader.await();
       const root = ctx.root;
-      const result = { before: snapshot(root) };
       const input = JSON.parse(process.env.FORGE_HOST_INPUT);
+      if (input.waitForReady) await new Promise(resolve => root.get('appReady').onReady(resolve));
+      const result = { before: snapshot(root) };
+      if (input.waitForReady) {
+        result.credentialsMounted = Boolean(root.get('credentials'));
+        result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;
+      }
+      if (input.moveStoreAlias) {
+        const { alias, next } = input.moveStoreAlias;
+        await rename(alias, alias + '.previous');
+        await symlink(next, alias, 'dir');
+        const { directory, keyDirectory } = root.get('credentials-store-location');
+        result.storeLocation = [directory, keyDirectory];
+        result.protectedStoreLocation = root.get('policy').storeDirectories();
+      }
       if (input.reload === 'drop-iam') {
         const hmr = root.get('hmr');
         if (!hmr) throw new Error('the isolated Host profile needs native profile HMR');

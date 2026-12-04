@@ -19,6 +19,7 @@ import { pngSize } from '../scripts/derive-brand-icons.mjs';
 import { dedupeDshClosure, inspectDshClosure, officeEngineSourceNotice, parseArguments, pruneForeignPrebuilds, pruneOfficeEngineData, pruneRedundantOfficeEngine, StageError, stagePayload, unpackPnpm } from '../scripts/stage-desktop-payload.mjs';
 import { APP_IDENTITY } from '../scripts/release-delivery.mjs';
 import { zipArtifactName } from '../scripts/lib/desktop-directory-zip.mjs';
+import { fakeCliLauncherBytes, fakeCliLaunchers } from './support/employee-package-fixture.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
@@ -243,6 +244,62 @@ test('员工资产目录按 ASSETS_DIR 暂存', (t) => {
   const record = stagePayload(args);
   assert.equal(existsSync(join(root, 'out', 'resources', ASSETS_DIR, 'employee-manifest.json')), true);
   assert.equal(record.assets, ASSETS_DIR);
+});
+
+test('四种桌面载荷都带有对应 CLI，保留员工包完整校验清单', (t) => {
+  const root = temp(t);
+  const artifact = fixtureTgz(root);
+  const assets = join(root, 'employee');
+  const covered = new Map();
+  const put = (file, body) => {
+    mkdirSync(dirname(join(assets, file)), { recursive: true });
+    writeFileSync(join(assets, file), body);
+    covered.set(file, sha256(body));
+  };
+  const binaries = fakeCliLaunchers({ assetsRoot: assets });
+  for (const { file, sha256: digest } of binaries) covered.set(file, digest);
+  const tarball = 'enterprise-plugin/forge-enterprise.tgz';
+  put(tarball, 'enterprise fixture');
+  put('enterprise-plugin/private-release.json', '{}');
+  put('installer/init-enterprise-plugin.mjs', 'export {}\n');
+  put('installer/cli-registration.mjs', 'export {}\n');
+  const publishManifestAndSums = () => {
+    put('employee-manifest.json', JSON.stringify({
+      schema: 'heluo-employee-package/1',
+      packages: [{ role: 'enterprise', file: tarball, sha256: covered.get(tarball) }],
+      cli: { protocol: 1, entrySha256: sha256('IAM entry'), binaries },
+    }));
+    const sums = [...covered].map(([file, digest]) => `${digest}  ${file}\n`).join('');
+    writeFileSync(join(assets, 'SHA256SUMS'), sums);
+    return sums;
+  };
+  const sums = publishManifestAndSums();
+  const args = { ...stageArgs(root, artifact), employeeAssets: assets };
+  writeFileSync(args.lockPath, JSON.stringify(ledger(artifact)));
+  for (const [target, cliTarget] of [
+    ['mac-arm64', 'darwin-arm64'], ['win-x64', 'win32-x64'], ['linux-x64', 'linux-x64'], ['linux-arm64', 'linux-arm64'],
+  ]) {
+    const record = stagePayload({ ...args, target });
+    const staged = join(args.output, 'resources', record.assets);
+    const binary = binaries.find(({ target: name }) => name === cliTarget);
+    assert.equal(sha256(readFileSync(join(staged, binary.file))), binary.sha256);
+    assert.equal(readFileSync(join(staged, 'SHA256SUMS'), 'utf8'), sums);
+  }
+  assert.throws(() => stagePayload({ ...args, target: 'mac-x64' }), refused('ASSETS_INVALID'));
+  const win = binaries.find(({ target }) => target === 'win32-x64');
+  const winArm = fakeCliLauncherBytes(win.target);
+  winArm.writeUInt16LE(0xaa64, winArm.readUInt32LE(0x3c) + 4); // IMAGE_FILE_MACHINE_ARM64
+  put(win.file, winArm);
+  win.sha256 = covered.get(win.file);
+  publishManifestAndSums();
+  assert.throws(() => stagePayload({ ...args, target: 'win-x64' }), { code: 'ASSETS_INVALID', message: /wrong architecture.*win32-x64/u });
+  assert.equal(readFileSync(join(args.output, 'resources', ASSETS_DIR, 'SHA256SUMS'), 'utf8'), sums, 'refusal preserves the previous stage');
+
+  put(win.file, fakeCliLauncherBytes(win.target));
+  win.sha256 = covered.get(win.file);
+  publishManifestAndSums();
+  rmSync(join(assets, binaries[0].file));
+  assert.throws(() => stagePayload({ ...args, target: 'mac-arm64' }), refused('ASSETS_INVALID'));
 });
 
 test('反向：dsh 的摘要、字节数与台账不符即拒绝，且不动已有输出（fail-closed）', (t) => {

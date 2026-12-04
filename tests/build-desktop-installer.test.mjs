@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -22,6 +22,7 @@ import { ASAR_UNPACK, isPackaged, isUnpacked, payloadFilter, resourcesFilter, su
 import { isLicenceDocument } from '../scripts/lib/licence-documents.mjs';
 import { builderConfig, builderEntry, builderLaunch, installerReceiptPath, normalizeVersion, parseArguments, readAppIdentity, resolveTargetArch, stagedInsideAppDir } from '../scripts/build-desktop-installer.mjs';
 import { adaptInstallerHelpers, adaptInstallSection, checkStockTemplates, directExtractMacro, InstallerLayoutError, installDirectExtraction, readInstallerReceipt, readStockTemplates, resolveWindowsSevenZip, sevenZipGuard, TemplateChangedError, withDirectExtraction, writeInstallerReceipt } from '../scripts/lib/desktop-nsis-direct-extract.mjs';
+import { cliLayout } from '../scripts/lib/cli-registration.mjs';
 import { TRAY_ICON_2X_PARTS } from '../services/forge-desktop/src/layout.mjs';
 import { writeAsar } from './support/asar-fixture.mjs';
 
@@ -83,6 +84,77 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.extraResources.length, 1);
   assert.equal(config.win.icon, join(BRAND_DIR, 'icons', 'app-icon.ico'));
   assert.equal(config.mac.icon, join(BRAND_DIR, 'icons', 'app-icon.icns'));
+});
+
+test('Windows 卸载使用随应用交付的 CLI 清理助手，清理失败时保留应用文件', (t) => {
+  const root = temp(t);
+  const config = builderConfig({
+    identity: readAppIdentity(identityFile(root)), version: '1.2.3', resourcesDir: 'r', iconsDir: 'i', appDir: 'a', outputDir: 'o', target: 'win',
+  });
+  const maintenance = config.extraResources.find(({ to }) => to === 'cli-maintenance');
+  assert.ok(maintenance, 'the Windows build carries cleanup code even without employee assets');
+  assert.deepEqual(maintenance.filter, ['cli-registration.mjs', 'desktop-cli-unregister.mjs']);
+  for (const file of maintenance.filter) assert.equal(statSync(join(maintenance.from, file)).isFile(), true);
+  const include = readFileSync(config.nsis.include, 'utf8');
+  assert.doesNotMatch(include, /\$\{FileExists\}/u, 'missing cleanup files must take the failure path');
+  assert.match(include, /ClearErrors\s+ExecWait[^\n]+resources\\cli-maintenance\\desktop-cli-unregister\.mjs[^\n]+\$R0/u);
+  const failure = include.match(/\$\{If\} \$\{Errors\}\s+\$\{OrIf\} \$R0 != 0([^]*?)\$\{EndIf\}/u);
+  assert.ok(failure, 'both launch failure and a nonzero child status suspend uninstall');
+  assert.match(failure[1], /MessageBox[^\n]+\/SD IDOK/u);
+  assert.match(failure[1], /SetErrorLevel 2\s+Quit/u);
+  const pkg = appBuilderPackage();
+  if (pkg !== null) {
+    const template = readFileSync(join(dirname(pkg), 'templates', 'nsis', 'uninstaller.nsh'), 'utf8');
+    const hook = template.indexOf('!insertmacro customUnInstall');
+    assert.ok(hook >= 0 && hook < template.indexOf('RMDir /r $INSTDIR'));
+  }
+});
+
+test('随应用的清理助手独立于员工资产，并核对桌面登记的运行时归属', (t) => {
+  const root = temp(t);
+  const resourcesDir = join(root, 'resources');
+  const config = builderConfig({
+    identity: readAppIdentity(identityFile(root)), version: '1.2.3', resourcesDir, iconsDir: 'i', appDir: root, outputDir: 'o', target: 'win',
+  });
+  const { from, to, filter } = config.extraResources.find(({ to }) => to === 'cli-maintenance');
+  const program = join(resourcesDir, to, 'desktop-cli-unregister.mjs');
+  mkdirSync(dirname(program), { recursive: true });
+  for (const file of filter) copyFileSync(join(from, file), join(dirname(program), file));
+
+  const home = join(root, 'home');
+  const env = { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'appdata'), PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+  const clean = () => {
+    const run = spawnSync(process.execPath, [program], { env, encoding: 'utf8', timeout: 5000 });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+  };
+  mkdirSync(home);
+  clean();
+
+  const legacy = join(resourcesDir, 'enterprise-assets', 'installer', 'init-enterprise-plugin.mjs');
+  mkdirSync(dirname(legacy), { recursive: true });
+  writeFileSync(legacy, 'process.exitCode = 64;');
+  const dshHome = join(home, '.dsh');
+  const profile = join(dshHome, 'profiles', 'heluo-desktop');
+  mkdirSync(profile, { recursive: true });
+  const { dev, ino } = lstatSync(dshHome, { bigint: true });
+  const { root: registry } = cliLayout(env, home);
+  const records = [join(registry, 'desktop.json'), join(profile, '.heluo-iam-cli-target.json')];
+  const registration = {
+    schema: 2, session: 'desktop', profileDir: realpathSync.native(profile),
+    profileRootIdentity: `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`,
+  };
+  const seed = (node) => {
+    const data = JSON.stringify({ ...registration, node });
+    for (const path of records) writeFileSync(path, data);
+    return data;
+  };
+  const other = seed(join(home, 'other-runtime', 'node.exe'));
+  clean();
+  assert.deepEqual(records.map((path) => readFileSync(path, 'utf8')), [other, other]);
+  seed(realpathSync(process.execPath));
+  clean();
+  assert.deepEqual(records.map(existsSync), [false, false]);
 });
 
 test('配置反向：换掉身份任一字段，配置随之偏离真源（判据会失败）', (t) => {

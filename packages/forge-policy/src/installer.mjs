@@ -197,8 +197,8 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
   // IAM 存档/取票守卫不绑定规则开关：内置凭据后端提供 `credentials-store-location` 即生效。
   // Cordis 的服务只在声明 inject 的作用域可见，且条目按并行 fiber 装配，因此这里无条件
   // 注册注入回调，服务出现即 arm；服务始终缺席（例如 engineering 单装、没有内置凭据后端）
-  // 时守卫不生效，等价于关闭。arm 失败（目录与环境变量不一致）只降级为指纹兜底。
-  const storeGuard = { available: false, roots: [] };
+  // 时守卫不生效。已绑定的物理目录始终保护，直读 CLI 可能使用其他目录时补充指纹判定。
+  const storeGuard = { available: false, roots: [], mayUseAlternateStore: undefined };
   const warnStore = (message) => {
     if (typeof overrides.log === 'function') overrides.log(message);
     else if (typeof ctx.logger?.warn === 'function') ctx.logger.warn(message);
@@ -210,27 +210,34 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     if (location === undefined || location === null) return undefined;
     const epoch = (storeEpoch += 1);
     let roots = [];
+    let mayUseAlternateStore;
     try {
-      const declared = process.env[STORE_DIRECTORY_ENV];
-      if (typeof declared === 'string' && declared.trim() !== '') {
-        if (canonicalize(declared) !== canonicalize(String(location.directory))) {
-          throw new PolicyCatalogError(
-            'HELUO_FORGE_STORE_DIRECTORY disagrees with the keychain store location',
-            'POLICY_STORE_DIRECTORY_CONFLICT',
-          );
-        }
-      } else if (location.isDefault !== true) {
+      const pinned = location.pinned === true;
+      const matchesCliDirectory = () => {
+        const declared = process.env[STORE_DIRECTORY_ENV] || location.resolveDefaultDirectory?.();
+        return declared === undefined
+          ? location.isDefault === true
+          : canonicalize(declared) === canonicalize(String(location.directory));
+      };
+      if (pinned) {
+        roots = storeRootsFrom(location);
+        mayUseAlternateStore = () => {
+          try { return !matchesCliDirectory(); } catch { return true; }
+        };
+      }
+      if (!matchesCliDirectory()) {
         throw new PolicyCatalogError(
-          'the keychain store directory is custom while HELUO_FORGE_STORE_DIRECTORY is unset; the CLI would open the platform default directory',
+          'the direct CLI store directory disagrees with the keychain store location',
           'POLICY_STORE_DIRECTORY_CONFLICT',
         );
       }
-      roots = storeRootsFrom(location);
+      if (!pinned) roots = storeRootsFrom(location);
     } catch (error) {
-      warnStore(`the IAM store location cannot be armed (${error?.code ?? 'POLICY_STORE_LOCATION_INVALID'}); the gate falls back to store file/directory fingerprints`);
+      warnStore(`the IAM store location could not be fully resolved (${error?.code ?? 'POLICY_STORE_LOCATION_INVALID'}); the gate will also check store file/directory fingerprints`);
     }
     storeGuard.available = true;
     storeGuard.roots = roots;
+    storeGuard.mayUseAlternateStore = mayUseAlternateStore;
     return epoch;
   };
 
@@ -288,6 +295,7 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
         if (epoch === undefined || storeEpoch !== epoch) return;
         storeGuard.available = false;
         storeGuard.roots = [];
+        storeGuard.mayUseAlternateStore = undefined;
       };
     });
     if (typeof disposeArming === 'function') disposers.push(disposeArming);

@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { EMPLOYEE_MANIFEST_FILE, EMPLOYEE_PACKAGE_SCHEMA as BUILT_SCHEMA, buildEmployeePackage } from '../scripts/build-employee-package.mjs';
-import { CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
+import { CAPABILITIES, ENTRY_PACKAGE, parseArgs as installerArgs, isSupportedProfileName, provisionClientSecret, readPrivateRelease, repairCli, resolveDshLaunch, runInit } from '../scripts/init-enterprise-plugin.mjs';
 import { EMBEDDED_ENTRY } from '../services/forge-desktop/src/embedded-cli.mjs';
 import {
   CLIENT_SECRET_PATH,
@@ -29,7 +29,7 @@ import {
 } from '../services/forge-desktop/src/first-run.mjs';
 import { readDiagnosisTarget } from '../services/forge-desktop/src/iam-probe.mjs';
 import { embeddedExec, embeddedScriptExec } from '../services/forge-desktop/src/process.mjs';
-import { fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { fakeCliLaunchers, fakePublicBuilder, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 
 const TAG = 'v1.2.3';
 
@@ -44,6 +44,7 @@ function builtPackage(t, { withEngineering = false } = {}) {
     env: VALUES,
     withEngineering,
     buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: fakeCliLaunchers,
   });
 }
 
@@ -66,7 +67,7 @@ test('the shell and the build name the package and its installer the same way', 
   assert.equal(typeof runInit, 'function');
 });
 
-test('the shell accepts what the build produces, and no longer needs it once the first run is done', (t) => {
+test('the shell accepts the finished employee package and matches its first-run marker', (t) => {
   for (const withEngineering of [false, true]) {
     const built = builtPackage(t, { withEngineering });
     const inspected = inspectEmployeePackage(built.output);
@@ -248,7 +249,7 @@ test("the shell's first run gets past a profile that another pnpm linked: it has
   assert.ok(outcome.warnings.some((line) => line.includes('--reinstall-on-store-mismatch')), 'the conclusion says the directory was cleared');
 });
 
-test('every capability the installer lists is an argument it really parses', () => {
+test('every installer capability has a matching argument or desktop entry point', () => {
   // The shell passes only what the list names; a list naming an argument the
   // parser refuses would turn a capability into a BAD_ARGUMENT at first run.
   const base = ['--release', '/release', '--profile', 'web', '--dsh', '/apps/electron'];
@@ -260,7 +261,8 @@ test('every capability the installer lists is an argument it really parses', () 
     maintenance: [...base, '--maintenance'],
     'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
   };
-  assert.deepEqual([...CAPABILITIES], Object.keys(forms), 'the capabilities the shell may probe are all covered here');
+  assert.deepEqual([...CAPABILITIES], [...Object.keys(forms), 'iam-cli-registration']);
+  assert.equal(typeof repairCli, 'function', 'desktop CLI registration provides a repair entry point');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);
     assert.ok(parsed !== undefined, `${capability} parses`);

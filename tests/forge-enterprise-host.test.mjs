@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,7 @@ const runtimePatch = fileURLToPath(new URL('../services/forge-desktop/src/founda
 const observerPatch = '- insert:\n    - id: probe-foundation\n      name: ./probe-foundation.mjs\n';
 
 let bundles;
-function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true } = {}) {
+function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true, profile = 'forgeharnessprobe' } = {}) {
   bundles ??= (() => {
     const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
     process.on('exit', () => rmSync(output, { recursive: true, force: true }));
@@ -41,7 +41,6 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   const root = mkdtempSync(join(tmpdir(), 'forge-foundation-host-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, 'home');
-  const profile = 'forgeharnessprobe';
   const dir = join(home, 'profiles', profile);
   mkdirSync(home);
   const npmrc = join(root, 'npmrc');
@@ -60,7 +59,7 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     assert.equal(result.status, 0, `${args.join(' ')}: ${result.error?.message ?? result.stderr}\n${result.stdout.slice(-3500)}`);
     return result;
   }
-  run('--profile', profile, '--from-default-profile', 'web', '--dump-config');
+  run('--profile', profile, ...(profile === 'web' ? [] : ['--from-default-profile', 'web']), '--dump-config');
   const path = join(dir, 'package.json');
   const original = JSON.parse(readFileSync(path, 'utf8'));
   const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise'].tarball] : [];
@@ -122,9 +121,9 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
     dump: () => run('--profile', profile, '--dump-config').stdout,
     // The profile's isolated pnpm env is offline for both commands; only add accepts these flags.
     plugin: (action, ...args) => run('plugin', '--profile', profile, action, ...args, ...(action === 'add' ? ['--offline', '--ignore-scripts'] : [])),
-    boot(input = {}) {
+    boot(input = {}, ...overlays) {
       env.FORGE_HOST_INPUT = JSON.stringify(input);
-      run('--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open');
+      run('--profile', profile, ...overlays, '--host', '127.0.0.1', '--port', '0', '--no-open');
       assert.ok(existsSync(env.FORGE_HOST_RESULT), 'Host probe ran');
       return JSON.parse(readFileSync(env.FORGE_HOST_RESULT, 'utf8'));
     },
@@ -381,6 +380,88 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   assert.equal(JSON.parse(readFileSync(receipt)).version, upgraded.result.entry.version);
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
+
+for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
+  { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
+  { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
+  { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
+  { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
+  { name: 'Web with an unusable generation path and custom store', profile: 'web', obstruct: true, bound: false, verifyLocation: process.platform !== 'win32' },
+  { name: 'Web retries after a busy first activation', profile: 'web', busy: true, bound: true },
+]) {
+  test(`real Host CLI binding: ${name}`, options, (t) => {
+    const fixture = setup(t, { managed: true, installed: [], profile, disabledIam });
+    const dir = realpathSync(fixture.dir);
+    const desktop = profile === 'heluo-desktop';
+    const installId = 'synthetic-host-install';
+    fixture.env.HELUO_IAM_DESKTOP = desktop ? '1' : '0';
+    const marker = join(dir, '.heluo-iam-cli-target.json');
+    const activation = join(dir, '.heluo-iam-cli-binding.json');
+    const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const { dev, ino } = lstatSync(dirname(dirname(dir)), { bigint: true });
+    writeFileSync(marker, JSON.stringify({
+      schema: 2, session: desktop ? 'desktop' : 'web', profileDir: dir, installId,
+      profileRootIdentity: `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`,
+      installRecordSha256: hash(join(dir, INSTALL_RECORD_FILE)),
+    }));
+    if (obstruct) mkdirSync(activation);
+    if (busy) {
+      const lock = join(dir, '.heluo-iam-cli-write.lock');
+      mkdirSync(lock);
+      writeFileSync(join(lock, `${process.pid}-abcdef`), '');
+      assert.throws(() => fixture.boot({ waitForReady: true }), {
+        actual: 1, message: /CLI credential binding could not be confirmed inactive/u,
+      });
+      assert.equal(existsSync(marker), true);
+      assert.equal(existsSync(activation), false);
+      rmSync(lock, { recursive: true });
+    }
+    const otherPatch = join(fixture.root, 'unrelated.patch.yml');
+    if (overlay === 'other') writeFileSync(otherPatch, '- id: heluo-policy\n  config:\n    audit:\n      keepDays: 17\n');
+    const args = overlay ? ['--patch', overlay === 'foundation' ? runtimePatch : otherPatch] : [];
+    const first = join(fixture.root, 'mounted volume');
+    const next = join(fixture.root, 'replacement volume');
+    const alias = join(fixture.root, 'credential volume');
+    const directory = join(alias, 'credentials');
+    if (verifyLocation) {
+      mkdirSync(first);
+      mkdirSync(join(next, 'credentials'), { recursive: true, mode: 0o700 });
+      mkdirSync(join(next, 'credentials.keys'), { mode: 0o700 });
+      symlinkSync(first, alias, 'dir');
+      delete fixture.env.HELUO_FORGE_STORE_DIRECTORY;
+      appendFileSync(join(dir, 'cordis.patch.yml'), `- id: heluo-credentials-keychain\n  config:\n    storeDirectory: ${JSON.stringify(directory)}\n`);
+    }
+    const result = fixture.boot({ waitForReady: true, ...(verifyLocation ? { moveStoreAlias: { alias, next } } : {}) }, ...args);
+    assert.equal(result.credentialsMounted, true);
+    assert.equal(existsSync(marker), true);
+    if (disabledIam) {
+      assert.equal(result.before.policyMounted, true, 'the policy alone does not establish readiness');
+      assert.equal(result.before.base, null);
+      assert.equal(result.iamSignedIn, null, 'the Host has no IAM service');
+    } else if (bound) {
+      assert.equal(result.before.base?.profile, profile);
+      assert.equal(result.iamSignedIn, false, 'publishing does not require a signed-in user');
+    }
+    if (!obstruct) {
+      const { bindingId } = JSON.parse(readFileSync(activation));
+      const receipt = join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
+      assert.equal(existsSync(receipt), bound);
+      if (bound) {
+        const proof = JSON.parse(readFileSync(receipt));
+        const pipeline = join(dir, 'node_modules', base, 'node_modules', '@heluo/forge-policy', 'src', 'pipeline.mjs');
+        assert.equal(proof.installId, installId);
+        assert.equal(proof.bindingId, bindingId);
+        assert.equal(proof.inputs[pipeline], hash(pipeline));
+        if (verifyLocation) assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
+      }
+    }
+    if (verifyLocation) {
+      const mounted = realpathSync(first);
+      assert.deepEqual(result.storeLocation, ['credentials', 'credentials.keys'].map((name) => join(mounted, name)));
+      assert.deepEqual(result.protectedStoreLocation, result.storeLocation);
+    }
+  });
+}
 
 test('real offline v1 installer preserves optional suite state and a named policy audit override through rollback and upgrade', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [] });

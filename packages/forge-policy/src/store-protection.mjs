@@ -21,8 +21,8 @@ export const STORE_ARTIFACT = Object.freeze({
   KEYRING: 'iam-keyring',
 });
 
-/** 取票通道的可执行名（`bin/heluo-forge.mjs` 由 shebang 直接执行时也算）。 */
-export const CLI_NAMES = Object.freeze(['heluo-forge', 'heluo-forge.mjs']);
+/** 取票通道的可执行名，覆盖安装后的启动器和 IAM 插件脚本。 */
+export const CLI_NAMES = Object.freeze(['heluo-forge', 'heluo-forge.exe', 'heluo-forge.mjs']);
 
 /** 命令里裸文件名即可确认是存档的指纹。 */
 const STORE_FILE_FINGERPRINTS = Object.freeze([/^credentials\.sqlite(?:[-.].*)?$/u, /^keyring\.json$/u]);
@@ -158,8 +158,7 @@ function collectCommandTargets(text, workdir, depth = 0, inheritedCwd = undefine
         // Preserve parent components until the shared physical resolver evaluates them.
         targets.push(Object.freeze({ kind: 'path', text: cwd + sep + token }));
       } else if (fingerprint) {
-        // 裸文件名且 cwd 未定：只有位置服务缺席（或降级）时才靠文件名兜底，
-        // 位置已知时由 judgeStoreAccess 放弃判定，避免误伤仓库内同名夹具。
+        // 裸文件名且 cwd 未定，交给 judgeStoreAccess 决定是否启用指纹兜底。
         targets.push(Object.freeze({ kind: 'command', text: token }));
       } else if (pathLike) {
         targets.push(Object.freeze({ kind: 'path', text: token }));
@@ -281,16 +280,19 @@ function commandFingerprintHit(text) {
  *
  * @param {{name?: string, arguments?: object}} exec
  * @param {{raw: string, root: string, artifact: string}[]} roots
+ * @param {() => boolean} [mayUseAlternateStore] 判定直读 CLI 当前是否可能使用其他存档目录。
  * @returns {{hit: false} | {hit: true, artifact: string, reason: 'path'|'ancestor'|'command', recursive: boolean}}
  */
-export function judgeStoreAccess(exec, roots = []) {
-  // 调用方在位置服务缺席时跳过本判定。服务存在但目录不一致时以空根启用指纹兜底。
+export function judgeStoreAccess(exec, roots = [], mayUseAlternateStore) {
   const rootList = Array.isArray(roots) ? roots : [];
+  let fingerprints = rootList.length === 0 ? true : undefined;
+  const useFingerprints = () => {
+    fingerprints ??= mayUseAlternateStore?.() === true;
+    return fingerprints;
+  };
   for (const target of extractStoreTargets(exec)) {
     if (target.kind === 'command') {
-      // 文件名指纹只用于「位置未知」：服务缺席或目录错配降级时，裸文件名仍然点名存档；
-      // 位置已知时裸文件名可能只是别处同名文件（仓库内的 keyring.json 夹具），放行。
-      if (rootList.length === 0 && commandFingerprintHit(target.text)) {
+      if (commandFingerprintHit(target.text) && useFingerprints()) {
         return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'command', recursive: false });
       }
       continue;
@@ -323,7 +325,7 @@ export function judgeStoreAccess(exec, roots = []) {
         }
       }
     }
-    if (rootList.length === 0 && pathFingerprintHit(target.text)) {
+    if (pathFingerprintHit(target.text) && useFingerprints()) {
       return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'path', recursive: false });
     }
   }
@@ -363,8 +365,8 @@ const DATA_COMMANDS = new Set([
 ]);
 
 function isCliToken(token) {
-  const base = token.split(/[\\/]/u).pop() ?? token;
-  return CLI_NAMES.includes(base);
+  const base = token.split(/[\\/]/u).at(-1);
+  return CLI_NAMES.includes(base.toLowerCase());
 }
 
 function isDataCommand(executable) {
@@ -405,7 +407,10 @@ function scanCommands(text, depth = 0) {
       // 只输出/转写参数的命令：`echo 'Usage: heluo-forge auth token'` 是文档内容，不是取票。
       continue;
     } else if (isCliToken(executable)) {
-      const [command, subcommand] = args.filter((word) => !word.startsWith('-'));
+      const authArgs = args[0] === '--session' && (args[1] === 'web' || args[1] === 'desktop')
+        ? args.slice(2)
+        : args;
+      const [command, subcommand] = authArgs.filter((word) => !word.startsWith('-'));
       if (command === 'auth' && subcommand === 'token') {
         return { hit: true, executable, reason: 'cli' };
       }
@@ -417,8 +422,8 @@ function scanCommands(text, depth = 0) {
 /**
  * 识别命令型参数里的 CLI 取票调用。
  *
- * 覆盖：`heluo-forge auth token`、`node …/bin/heluo-forge.mjs auth token`、
- * `npx heluo-forge auth token`、`env … heluo-forge auth token`、
+ * 覆盖安装后的 `heluo-forge` / `heluo-forge.exe`、`node …/bin/heluo-forge.mjs`、
+ * 前置 `--session web|desktop` 及 `npx`、`env`、
  * `sh -c '… heluo-forge auth token'`。不覆盖运行期拼装（`"$(which …)" auth token`）。
  *
  * @param {{name?: string, arguments?: object}} exec
@@ -428,7 +433,7 @@ export function judgeTokenInvocation(exec) {
   const name = String(exec?.name ?? '');
   const args = argumentsOf(exec);
   const texts = [];
-  if (name === 'bash') texts.push(args.command);
+  if (name === 'bash' || name === 'pwsh') texts.push(args.command);
   if (name === 'terminal_send') texts.push(args.text);
   if (name === 'run_code') {
     texts.push(args.script);

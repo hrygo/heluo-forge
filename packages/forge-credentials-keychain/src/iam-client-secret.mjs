@@ -64,7 +64,7 @@ export function createIamClientSecretSource(records, { recordPrefix }) {
   });
 }
 
-export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding) {
+export async function storeIamClientSecret(records, { recordPrefix }, scope, value, previousBinding, assertCurrent) {
   const { issuer, clientId, method, ref } = scope;
   const binding = { issuer, clientId, method, ref };
   const url = typeof issuer === 'string' && URL.canParse(issuer) ? new URL(issuer) : undefined;
@@ -85,5 +85,5 @@ export async function storeIamClientSecret(records, { recordPrefix }, scope, val
     if ((replacing || record !== undefined)
       && (record?.kind !== 'grant' || !matches(record.payload, expected))) throw bindingMismatch();
     tx.set(JSON.stringify({ kind: 'grant', payload: { issuer, clientId, method, value } }));
-  });
+  }, assertCurrent);
 }
