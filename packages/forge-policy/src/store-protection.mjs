@@ -158,8 +158,7 @@ function collectCommandTargets(text, workdir, depth = 0, inheritedCwd = undefine
         // Preserve parent components until the shared physical resolver evaluates them.
         targets.push(Object.freeze({ kind: 'path', text: cwd + sep + token }));
       } else if (fingerprint) {
-        // 裸文件名且 cwd 未定：只有位置服务缺席（或降级）时才靠文件名兜底，
-        // 位置已知时由 judgeStoreAccess 放弃判定，避免误伤仓库内同名夹具。
+        // 裸文件名且 cwd 未定，交给 judgeStoreAccess 决定是否启用指纹兜底。
         targets.push(Object.freeze({ kind: 'command', text: token }));
       } else if (pathLike) {
         targets.push(Object.freeze({ kind: 'path', text: token }));
@@ -281,16 +280,15 @@ function commandFingerprintHit(text) {
  *
  * @param {{name?: string, arguments?: object}} exec
  * @param {{raw: string, root: string, artifact: string}[]} roots
+ * @param {boolean} fallbackFingerprints 直读 CLI 可能使用其他存档目录。
  * @returns {{hit: false} | {hit: true, artifact: string, reason: 'path'|'ancestor'|'command', recursive: boolean}}
  */
-export function judgeStoreAccess(exec, roots = []) {
-  // 调用方在位置服务缺席时跳过本判定。服务存在但目录不一致时以空根启用指纹兜底。
+export function judgeStoreAccess(exec, roots = [], fallbackFingerprints = false) {
   const rootList = Array.isArray(roots) ? roots : [];
+  const useFingerprints = rootList.length === 0 || fallbackFingerprints;
   for (const target of extractStoreTargets(exec)) {
     if (target.kind === 'command') {
-      // 文件名指纹只用于「位置未知」：服务缺席或目录错配降级时，裸文件名仍然点名存档；
-      // 位置已知时裸文件名可能只是别处同名文件（仓库内的 keyring.json 夹具），放行。
-      if (rootList.length === 0 && commandFingerprintHit(target.text)) {
+      if (useFingerprints && commandFingerprintHit(target.text)) {
         return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'command', recursive: false });
       }
       continue;
@@ -323,7 +321,7 @@ export function judgeStoreAccess(exec, roots = []) {
         }
       }
     }
-    if (rootList.length === 0 && pathFingerprintHit(target.text)) {
+    if (useFingerprints && pathFingerprintHit(target.text)) {
       return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'path', recursive: false });
     }
   }

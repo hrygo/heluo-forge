@@ -91,6 +91,7 @@ test('Windows 卸载在 CLI 清理失败时停止删除应用文件并保留原�
     identity: readAppIdentity(identityFile(root)), version: '1.2.3', resourcesDir: 'r', iconsDir: 'i', appDir: 'a', outputDir: 'o',
   });
   const include = readFileSync(config.nsis.include, 'utf8');
+  assert.doesNotMatch(include, /\$\{FileExists\}/u, 'missing cleanup files must take the failure path');
   assert.match(include, /ClearErrors\s+ExecWait[^\n]+--unregister-cli[^\n]+\$R0/u);
   const failure = include.match(/\$\{If\} \$\{Errors\}\s+\$\{OrIf\} \$R0 != 0([^]*?)\$\{EndIf\}/u);
   assert.ok(failure, 'both launch failure and a nonzero child status suspend uninstall');

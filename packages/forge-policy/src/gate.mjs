@@ -916,7 +916,7 @@ export function createGate({
       }
       {
         const roots = Array.isArray(storeGuard.roots) ? storeGuard.roots : [];
-        const verdict = judgeStoreAccess(exec, roots);
+        const verdict = judgeStoreAccess(exec, roots, storeGuard.fallbackFingerprints);
         if (verdict.hit) {
           return denyWithEvidence(
             semanticFields(exec, 'iam.store.access', verdict.artifact, meta, {

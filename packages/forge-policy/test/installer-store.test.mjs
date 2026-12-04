@@ -141,7 +141,7 @@ test('环境变量与位置服务一致：arm 两根', () => {
   }
 });
 
-test('策略初始化保护已绑定的存储，无须依赖 CLI 的环境变量或目录别名', async (t) => {
+test('策略初始化保护已绑定的存储，并在直读 CLI 目录不一致时补充指纹判定', async (t) => {
   const { base, directory, keyDirectory } = fixture();
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const parent = join(base, 'volume');
@@ -149,7 +149,7 @@ test('策略初始化保护已绑定的存储，无须依赖 CLI 的环境变量
   mkdirSync(join(replacement, 'store'), { recursive: true });
   symlinkSync(replacement, parent, 'junction');
   const other = join(parent, 'store');
-  for (const declared of [undefined, other]) {
+  for (const declared of [undefined, other, directory]) {
     await withEnv(declared, async () => {
       const { ctx, hooks, native } = host({ location: { directory, keyDirectory, pinned: true, isDefault: false } });
       installPolicy(ctx, {}, native);
@@ -161,6 +161,14 @@ test('策略初始化保护已绑定的存储，无须依赖 CLI 的环境变量
       const decision = await hooks.pre(execOf('glob', { path: other, pattern: '*.txt' }),
         async () => ({ kind: 'allow' }));
       assert.equal(decision.kind, 'allow');
+      for (const [tool, args] of [
+        ['read', { file_path: join(other, 'credentials.sqlite') }],
+        ['bash', { command: 'cat keyring.json' }],
+      ]) {
+        const fingerprint = await hooks.pre(execOf(tool, args), async () => ({ kind: 'allow' }));
+        assert.equal(fingerprint.kind, declared === directory ? 'allow' : 'deny');
+        if (declared !== directory) assert.equal(fingerprint.code, 'POLICY_STORE_ACCESS_DENIED');
+      }
     });
   }
 });
