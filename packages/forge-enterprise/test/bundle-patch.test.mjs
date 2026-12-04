@@ -76,20 +76,38 @@ function runtimeRowProblems(rows) {
 const expressionOf = (rows, id, key) => rows.get(id).find((line) => line.startsWith(`${key}: !!js `)).slice(key.length + 6).trim().replace(/^"|"$/gu, '');
 
 /**
+ * 带 name 守卫的停用行校验：逐行核对 `name` 守卫与 `disabled: true`。
+ * 保持纯函数，以便对变体复用。
+ */
+function guardedDisabledRowProblems(rows, id, expectedLines) {
+  const body = rows.get(id) ?? [];
+  if (body.length !== expectedLines.length) return [`${id}: carries ${body.length} lines, not ${expectedLines.length}`];
+  return expectedLines.flatMap((line, index) =>
+    body[index] === line ? [] : [`${id}: line ${index + 1} is ${JSON.stringify(body[index])}, not ${JSON.stringify(line)}`],
+  );
+}
+
+/**
  * 上游官方品牌占位那一行（`ui-brand-official`：DeepSeek Harness 的侧栏鲸鱼标、字标与首页鲸鱼框层），
  * 逐行写明停用形态。应用内品牌由 `@heluo/forge-brand` 经正式插槽占位（CORP-DSH-DESIGN-006 §5）。
  */
 const BRAND_ROW_TEXT = Object.freeze(["name: '@deepseek-ai/dsh-client-ui-brand-official'", 'disabled: true']);
 
+/**
+ * 上游官方账户通知那一行（`ui-account-notifications`）：强依赖已被停用的官方账户与账户设置 UI，
+ * 必须以 name 守卫一并停用，避免客户端卡在 waiting for activation。
+ */
+const ACCOUNT_NOTIFICATIONS_ROW_TEXT = Object.freeze([
+  "name: '@deepseek-ai/dsh-client-ui-account-notifications'",
+  'disabled: true',
+]);
+
 /** 官方品牌占位行为什么不是停用形态；空列表表示逐行一致。保持纯函数，以便对变体复用。 */
-function brandRowProblems(rows) {
-  const id = 'ui-brand-official';
-  const body = rows.get(id) ?? [];
-  if (body.length !== BRAND_ROW_TEXT.length) return [`${id}: carries ${body.length} lines, not ${BRAND_ROW_TEXT.length}`];
-  return BRAND_ROW_TEXT.flatMap((line, index) =>
-    body[index] === line ? [] : [`${id}: line ${index + 1} is ${JSON.stringify(body[index])}, not ${JSON.stringify(line)}`],
-  );
-}
+const brandRowProblems = (rows) => guardedDisabledRowProblems(rows, 'ui-brand-official', BRAND_ROW_TEXT);
+
+/** 官方账户通知行为什么不是停用形态；空列表表示逐行一致。 */
+const accountNotificationsRowProblems = (rows) =>
+  guardedDisabledRowProblems(rows, 'ui-account-notifications', ACCOUNT_NOTIFICATIONS_ROW_TEXT);
 
 /** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
 function evaluate(expression, env, platform = process.platform) {
@@ -121,9 +139,34 @@ test('the base patch disables official access, generic model configuration and l
   // A disabled row carries nothing else: there is no config left to run it with.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-account-notifications', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
     '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
   );
+});
+
+test('the upstream account notifications UI is disabled behind a name guard', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(accountNotificationsRowProblems(rows), []);
+  // 该行强依赖已被停用的官方账户与账户设置 UI，不是独立旁路，不进回灌检测。
+  assert.equal(OFFICIAL_ROWS.includes('ui-account-notifications'), false);
+});
+
+test('反向：官方账户通知行的任何一处改动都被识别（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const id = 'ui-account-notifications';
+  const replace = (from, to) => (variant) => variant.set(id, variant.get(id).map((line) => (line === from ? to : line)));
+  const variants = [
+    ['整行删除：客户端一直处于 waiting for activation', (variant) => variant.delete(id)],
+    ['去掉 name 守卫：上游换了包也照命中', (variant) => variant.set(id, ['disabled: true'])],
+    ['改为启用：客户端重新挂载未就绪插件', replace('disabled: true', 'disabled: false')],
+    ['只写守卫不停用', (variant) => variant.set(id, [ACCOUNT_NOTIFICATIONS_ROW_TEXT[0]])],
+    ['换成别的包', replace(ACCOUNT_NOTIFICATIONS_ROW_TEXT[0], "name: '@deepseek-ai/dsh-client-ui-other'")],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(accountNotificationsRowProblems(variant).length > 0, label);
+  }
 });
 
 test('the upstream official brand occupants are disabled behind a name guard', async () => {
