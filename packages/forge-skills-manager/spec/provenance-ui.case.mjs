@@ -102,6 +102,7 @@ const makeSkill = new Function('env', `
   const moreIcon = () => null, SourceSelect = function SourceSelect() {}, SkillSwitch = function SkillSwitch() {};
   const renderSkillStatusIcon = () => null, enableSwitch = () => h('switch', {}), renderLinkedNote = () => null, renderFallback = () => null, renderInvocationBadge = () => null, renderTokenBadge = () => null;
   const iconButton = (label) => h('button', { 'aria-label': label }), strokeIcon = () => null, canToggleSource = () => true;
+  const locateProps = () => ({}); // 技能行只向视图多要一个「是否为定位目标」的属性来源；这里没有定位。
   ${skillFns}
   return { renderSkill, sourceExtra };
 `);

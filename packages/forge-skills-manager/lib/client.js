@@ -124,7 +124,7 @@ var require_extend = __commonJS({
 // src/client.ts
 var primitives = __toESM(require("@deepseek-ai/dsh-client-ui-primitives"), 1);
 var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 
 // src/api-base.ts
 function pageBaseHref() {
@@ -223,7 +223,7 @@ var destinationCss = [
   ".dssm-destination-unavailable{display:flex;flex-direction:column;gap:2px}"
 ].join("");
 function createDestinationPicker({ react: react2, SourceSelect: SourceSelect2, translateError: translateError2 }) {
-  const h4 = react2.createElement;
+  const h5 = react2.createElement;
   return function DestinationPicker2({ t, value, onChange, workspaces, userDestinations, presetDestinations = [], allowAgents, disabled }) {
     const inWorkspace = value.scope === "workspace";
     const inPreset = value.scope === "preset";
@@ -255,18 +255,18 @@ function createDestinationPicker({ react: react2, SourceSelect: SourceSelect2, t
     const target = (key) => userDestinations.find((item) => item.key === key);
     const usable = (key) => locations.some((item) => item === key) && target(key)?.available !== false;
     const locationOptions = locations.map((key) => ({ value: key, label: t("dest.location." + key), disabled: target(key)?.available === false }));
-    const second = inWorkspace ? h4(
+    const second = inWorkspace ? h5(
       "div",
       { className: "dssm-field", key: "workspace" },
-      h4("span", { className: "dssm-label" }, t("dest.workspace")),
-      h4(SourceSelect2, { label: t("dest.workspace"), value: value.workspace, disabled: disabled || workspaces.length === 0, options: workspaceOptions, onChange: (next) => {
+      h5("span", { className: "dssm-label" }, t("dest.workspace")),
+      h5(SourceSelect2, { label: t("dest.workspace"), value: value.workspace, disabled: disabled || workspaces.length === 0, options: workspaceOptions, onChange: (next) => {
         if (!disabled && workspaces.length > 0 && (next === "" || destinationReady({ ...value, scope: "workspace", workspace: next }, workspaces))) onChange({ workspace: next });
       } })
-    ) : inPreset ? h4(
+    ) : inPreset ? h5(
       "div",
       { className: "dssm-field", key: "preset" },
-      h4("span", { className: "dssm-label" }, t("dest.preset")),
-      h4(SourceSelect2, {
+      h5("span", { className: "dssm-label" }, t("dest.preset")),
+      h5(SourceSelect2, {
         label: t("dest.preset"),
         value: value.presetKey || "",
         disabled: disabled || (presetDestinations || []).length === 0,
@@ -275,11 +275,11 @@ function createDestinationPicker({ react: react2, SourceSelect: SourceSelect2, t
           if (!disabled) onChange({ presetKey: next });
         }
       })
-    ) : h4(
+    ) : h5(
       "div",
       { className: "dssm-field", key: "location" },
-      h4("span", { className: "dssm-label" }, t("dest.location")),
-      h4(SourceSelect2, {
+      h5("span", { className: "dssm-label" }, t("dest.location")),
+      h5(SourceSelect2, {
         label: t("dest.location"),
         value: value.location,
         disabled: disabled || locations.length === 0,
@@ -292,17 +292,17 @@ function createDestinationPicker({ react: react2, SourceSelect: SourceSelect2, t
     );
     const path2 = inWorkspace ? chosen && chosen.available ? projectPreview(chosen.projectRoot || chosen.path) : "" : inPreset ? chosenPreset?.path ?? "" : target(value.location)?.path ?? "";
     const broken = inWorkspace || inPreset ? [] : locations.filter((key) => target(key)?.available === false);
-    return h4(
+    return h5(
       "div",
       { className: "dssm-destination" },
-      h4(
+      h5(
         "div",
         { className: "dssm-destination-pair" },
-        h4(
+        h5(
           "div",
           { className: "dssm-field", key: "scope" },
-          h4("span", { className: "dssm-label" }, t("dest.scope")),
-          h4(SourceSelect2, {
+          h5("span", { className: "dssm-label" }, t("dest.scope")),
+          h5(SourceSelect2, {
             label: t("dest.scope"),
             value: value.scope,
             disabled,
@@ -318,19 +318,19 @@ function createDestinationPicker({ react: react2, SourceSelect: SourceSelect2, t
         ),
         second
       ),
-      inWorkspace && workspaces.length === 0 ? h4("p", { className: "dssm-feedback dssm-warning", role: "status" }, t("dest.empty")) : null,
-      inWorkspace && workspaces.length > 0 && !chosen ? h4("p", { className: "dssm-note" }, t("dest.pickFirst")) : null,
-      path2 ? h4("code", { className: "dssm-destination-path" }, path2) : null,
+      inWorkspace && workspaces.length === 0 ? h5("p", { className: "dssm-feedback dssm-warning", role: "status" }, t("dest.empty")) : null,
+      inWorkspace && workspaces.length > 0 && !chosen ? h5("p", { className: "dssm-note" }, t("dest.pickFirst")) : null,
+      path2 ? h5("code", { className: "dssm-destination-path" }, path2) : null,
       // 不可用的位置在下拉里置灰，原因与路径写在这里，用户才知道为什么选不了。
-      broken.map((key) => h4(
+      broken.map((key) => h5(
         "div",
         { key, className: "dssm-note dssm-destination-unavailable" },
-        h4("span", null, t("dest.location." + key)),
-        h4("code", { className: "dssm-destination-path" }, target(key)?.path ?? ""),
-        h4("span", null, target(key)?.error ? translateError2(t, target(key).error) : "")
+        h5("span", null, t("dest.location." + key)),
+        h5("code", { className: "dssm-destination-path" }, target(key)?.path ?? ""),
+        h5("span", null, target(key)?.error ? translateError2(t, target(key).error) : "")
       )),
-      inWorkspace && chosen ? h4("p", { className: "dssm-note" }, t("dest.projectNote") + " " + t("dest.location.agentsOff")) : null,
-      inPreset && chosenPreset ? h4("p", { className: "dssm-note" }, t("dest.presetNote")) : null
+      inWorkspace && chosen ? h5("p", { className: "dssm-note" }, t("dest.projectNote") + " " + t("dest.location.agentsOff")) : null,
+      inPreset && chosenPreset ? h5("p", { className: "dssm-note" }, t("dest.presetNote")) : null
     );
   };
 }
@@ -389,6 +389,91 @@ var managementLocales = {
     "token.detailLine": "Description \u2248{description} tokens \xB7 Body \u2248{body} tokens"
   }
 };
+
+// src/manager-navigation.ts
+function navigationPlan(request) {
+  if (!request) return null;
+  const target = request.target;
+  if (target.tab === "panel") return { tab: "unchanged", reset: { nonce: request.seq } };
+  const name2 = typeof target.name === "string" ? target.name.trim() : "";
+  if (!name2) return null;
+  if (target.tab === "enterprise") return { tab: "repositories", search: { query: name2, nonce: request.seq } };
+  const workspace = target.scope === "project" && typeof target.workspace === "string" && target.workspace ? target.workspace : "";
+  return {
+    tab: workspace ? "project" : "user",
+    name: name2,
+    source: typeof target.source === "string" ? target.source : "",
+    ...workspace ? { workspace } : {}
+  };
+}
+function locateExpansionKeys(scope, prefix, source, name2, roots) {
+  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
+  for (const root4 of candidates2) {
+    const skill = (root4.skills || []).find((item) => item.name === name2);
+    if (!skill) continue;
+    const keys2 = [JSON.stringify([scope, prefix, root4.key, "", "", ""])];
+    const categories = root4.categories || [];
+    if (categories.length) keys2.push(JSON.stringify(["category", prefix, root4.key, skill.categoryId && categories.some((item) => item.id === skill.categoryId) ? skill.categoryId : "none"]));
+    return keys2;
+  }
+  return [];
+}
+function normalizeWorkspacePath(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const windows = /^[A-Za-z]:|^\\\\/.test(trimmed);
+  let normalized = windows ? trimmed.replace(/\\/g, "/").toLowerCase() : trimmed.replace(/\\/g, "/");
+  while (normalized.length > 1 && normalized.endsWith("/") && !(windows && /^[a-z]:\/$/.test(normalized))) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized;
+}
+function matchWorkspaceRow(rows, target) {
+  const wanted = normalizeWorkspacePath(target);
+  if (!wanted) return void 0;
+  const available = rows.filter((row) => row.available && typeof row.registeredPaths?.[0] === "string" && row.registeredPaths[0]);
+  const basesOf = (row) => [
+    ...row.registeredPaths,
+    ...typeof row.projectRoot === "string" ? [row.projectRoot] : [],
+    ...typeof row.path === "string" ? [row.path] : []
+  ].map(normalizeWorkspacePath).filter(Boolean);
+  for (const row of available) {
+    if (basesOf(row).includes(wanted)) return row;
+  }
+  let best;
+  for (const row of available) {
+    for (const base of basesOf(row)) {
+      const prefix = base === "/" || /^[a-z]:\/$/.test(base) ? base : base + "/";
+      if (wanted.startsWith(prefix) && (!best || base.length > best.depth)) {
+        best = { row, depth: base.length };
+      }
+    }
+  }
+  return best?.row;
+}
+function createManagerNavigation() {
+  let current = null;
+  let lastSeq = 0;
+  const listeners = /* @__PURE__ */ new Set();
+  return {
+    request(target) {
+      const seq = ++lastSeq;
+      current = Object.freeze({ seq, target: Object.freeze({ ...target }) });
+      for (const listener of [...listeners]) listener();
+      return seq;
+    },
+    read: () => current,
+    ack(seq) {
+      if (current && current.seq === seq) current = null;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+}
 
 // src/nacos-detail.ts
 var React = __toESM(require("react"), 1);
@@ -5213,7 +5298,7 @@ function resolveAllAttention(events, context) {
             },
             end
           };
-          const text7 = {
+          const text8 = {
             type: use > 1 ? "strongText" : "emphasisText",
             start: {
               ...events[open][1].end
@@ -5241,9 +5326,9 @@ function resolveAllAttention(events, context) {
           if (events[open][1].end.offset - events[open][1].start.offset) {
             nextEvents = push(nextEvents, [["enter", events[open][1], context], ["exit", events[open][1], context]]);
           }
-          nextEvents = push(nextEvents, [["enter", group, context], ["enter", openingSequence, context], ["exit", openingSequence, context], ["enter", text7, context]]);
+          nextEvents = push(nextEvents, [["enter", group, context], ["enter", openingSequence, context], ["exit", openingSequence, context], ["enter", text8, context]]);
           nextEvents = push(nextEvents, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + 1, index3), context));
-          nextEvents = push(nextEvents, [["exit", text7, context], ["enter", closingSequence, context], ["exit", closingSequence, context], ["exit", group, context]]);
+          nextEvents = push(nextEvents, [["exit", text8, context], ["enter", closingSequence, context], ["exit", closingSequence, context], ["exit", group, context]]);
           let offset = 0;
           if (events[index3][1].end.offset - events[index3][1].start.offset) {
             offset = 2;
@@ -6681,13 +6766,13 @@ function resolveHeadingAtx(events, context) {
       start: events[contentStart][1].start,
       end: events[contentEnd][1].end
     };
-    const text7 = {
+    const text8 = {
       type: "chunkText",
       start: events[contentStart][1].start,
       end: events[contentEnd][1].end,
       contentType: "text"
     };
-    splice(events, contentStart, contentEnd - contentStart + 1, [["enter", content3, context], ["enter", text7, context], ["exit", text7, context], ["exit", content3, context]]);
+    splice(events, contentStart, contentEnd - contentStart + 1, [["enter", content3, context], ["enter", text8, context], ["exit", text8, context], ["exit", content3, context]]);
   }
   return events;
 }
@@ -7552,7 +7637,7 @@ function resolveToLabelEnd(events, context) {
       ...events[close][1].end
     }
   };
-  const text7 = {
+  const text8 = {
     type: "labelText",
     start: {
       ...events[open + offset + 2][1].end
@@ -7563,9 +7648,9 @@ function resolveToLabelEnd(events, context) {
   };
   media = [["enter", group, context], ["enter", label, context]];
   media = push(media, events.slice(open + 1, open + offset + 3));
-  media = push(media, [["enter", text7, context]]);
+  media = push(media, [["enter", text8, context]]);
   media = push(media, resolveAll(context.parser.constructs.insideSpan.null, events.slice(open + offset + 4, close - 3), context));
-  media = push(media, [["exit", text7, context], events[close - 2], events[close - 1], ["exit", label, context]]);
+  media = push(media, [["exit", text8, context], events[close - 2], events[close - 1], ["exit", label, context]]);
   media = push(media, events.slice(close + 1));
   media = push(media, [["exit", group, context]]);
   splice(events, open, events.length, media);
@@ -7953,7 +8038,7 @@ function resolveToSetextUnderline(events, context) {
   const editMap = new EditMap();
   let index3 = events.length;
   let content3;
-  let text7;
+  let text8;
   let definition3;
   while (index3--) {
     if (events[index3][0] === "enter") {
@@ -7962,7 +8047,7 @@ function resolveToSetextUnderline(events, context) {
         break;
       }
       if (events[index3][1].type === "paragraph") {
-        text7 = index3;
+        text8 = index3;
       }
     } else {
       if (events[index3][1].type === "content") {
@@ -7982,9 +8067,9 @@ function resolveToSetextUnderline(events, context) {
       ...events[events.length - 1][1].end
     }
   };
-  events[text7][1].type = "setextHeadingText";
+  events[text8][1].type = "setextHeadingText";
   if (definition3) {
-    editMap.add(text7, 0, [["enter", heading3, context]]);
+    editMap.add(text8, 0, [["enter", heading3, context]]);
     editMap.add(definition3 + 1, 0, [["exit", events[content3][1], context]]);
     events[content3][1].end = {
       ...events[definition3][1].end
@@ -8087,10 +8172,10 @@ function initializeFactory(field) {
   function initializeText(effects) {
     const self2 = this;
     const constructs2 = this.parser.constructs[field];
-    const text7 = effects.attempt(constructs2, start2, notText);
+    const text8 = effects.attempt(constructs2, start2, notText);
     return start2;
     function start2(code4) {
-      return atBreak(code4) ? text7(code4) : notText(code4);
+      return atBreak(code4) ? text8(code4) : notText(code4);
     }
     function notText(code4) {
       if (code4 === null) {
@@ -8104,7 +8189,7 @@ function initializeFactory(field) {
     function data(code4) {
       if (atBreak(code4)) {
         effects.exit("data");
-        return text7(code4);
+        return text8(code4);
       }
       effects.consume(code4);
       return data;
@@ -9164,7 +9249,7 @@ function compiler(options) {
     const siblings = node2.children;
     let tail = siblings[siblings.length - 1];
     if (!tail || tail.type !== "text") {
-      tail = text7();
+      tail = text8();
       tail.position = {
         start: point3(token.start),
         // @ts-expect-error: we’ll add `end` later.
@@ -9423,7 +9508,7 @@ function compiler(options) {
       position: void 0
     };
   }
-  function text7() {
+  function text8() {
     return {
       type: "text",
       value: "",
@@ -9705,13 +9790,13 @@ function image(state, node2) {
 }
 
 function inlineCode(state, node2) {
-  const text7 = { type: "text", value: node2.value.replace(/\r?\n|\r/g, " ") };
-  state.patch(node2, text7);
+  const text8 = { type: "text", value: node2.value.replace(/\r?\n|\r/g, " ") };
+  state.patch(node2, text8);
   const result = {
     type: "element",
     tagName: "code",
     properties: {},
-    children: [text7]
+    children: [text8]
   };
   state.patch(node2, result);
   return state.applyData(node2, result);
@@ -14020,12 +14105,12 @@ function link2(node2, _, state, info) {
   const exit3 = state.enter("link");
   let subexit = state.enter("label");
   let value = tracker.move("[");
-  const text7 = state.containerPhrasing(node2, {
+  const text8 = state.containerPhrasing(node2, {
     before: value,
     after: "](",
     ...tracker.current()
   });
-  value += tracker.move(text7);
+  value += tracker.move(text8);
   subexit();
   value += tracker.move("](");
   const enclose = /[\0- \u007F]/.test(node2.url);
@@ -14033,10 +14118,10 @@ function link2(node2, _, state, info) {
   let title = node2.title || void 0;
   if (!title && !enclose && (last === "\n" || last === "\r")) {
     let index3 = 0;
-    while (index3 < text7.length && text7.charCodeAt(index3) !== 93) {
-      index3 += text7.charCodeAt(index3) === 92 ? 2 : 1;
+    while (index3 < text8.length && text8.charCodeAt(index3) !== 93) {
+      index3 += text8.charCodeAt(index3) === 92 ? 2 : 1;
     }
-    if (text7.charCodeAt(index3 + 1) === 58) title = "";
+    if (text8.charCodeAt(index3 + 1) === 58) title = "";
   }
   if (
     // If there’s no url but there is a title…
@@ -14088,12 +14173,12 @@ function linkReference2(node2, _, state, info) {
   let subexit = state.enter("label");
   const tracker = state.createTracker(info);
   let value = tracker.move("[");
-  const text7 = state.containerPhrasing(node2, {
+  const text8 = state.containerPhrasing(node2, {
     before: value,
     after: "]",
     ...tracker.current()
   });
-  value += tracker.move(text7 + "][");
+  value += tracker.move(text8 + "][");
   subexit();
   const stack = state.stack;
   state.stack = stack.filter(function(d) {
@@ -14108,7 +14193,7 @@ function linkReference2(node2, _, state, info) {
   subexit();
   state.stack = stack;
   exit3();
-  if (type === "full" || !text7 || text7 !== reference) {
+  if (type === "full" || !text8 || text8 !== reference) {
     value += tracker.move(reference + "]");
   } else if (type === "shortcut") {
     value = value.slice(0, -1);
@@ -15303,17 +15388,17 @@ function gfmStrikethrough(options) {
               start: Object.assign({}, events[open][1].start),
               end: Object.assign({}, events[index3][1].end)
             };
-            const text7 = {
+            const text8 = {
               type: "strikethroughText",
               start: Object.assign({}, events[open][1].end),
               end: Object.assign({}, events[index3][1].start)
             };
-            const nextEvents = [["enter", strikethrough2, context], ["enter", events[open][1], context], ["exit", events[open][1], context], ["enter", text7, context]];
+            const nextEvents = [["enter", strikethrough2, context], ["enter", events[open][1], context], ["exit", events[open][1], context], ["enter", text8, context]];
             const insideSpan2 = context.parser.constructs.insideSpan.null;
             if (insideSpan2) {
               splice(nextEvents, nextEvents.length, 0, resolveAll(insideSpan2, events.slice(open + 1, index3), context));
             }
-            splice(nextEvents, nextEvents.length, 0, [["exit", text7, context], ["enter", events[index3][1], context], ["exit", events[index3][1], context], ["exit", strikethrough2, context]]);
+            splice(nextEvents, nextEvents.length, 0, [["exit", text8, context], ["enter", events[index3][1], context], ["exit", events[index3][1], context], ["exit", strikethrough2, context]]);
             splice(events, open - 1, index3 - open + 3, nextEvents);
             index3 = open + nextEvents.length - 2;
             break;
@@ -16360,11 +16445,11 @@ var nacosLocales = {
   }
 };
 function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Button2, SourceSelect: SourceSelect2, destination, api, headers, translateError: translateError2 }) {
-  const h4 = react2.createElement;
+  const h5 = react2.createElement;
   const pendingDownloads = /* @__PURE__ */ new Map();
   const { defaultDestination: defaultDestination2, destinationPayload: destinationPayload2, destinationReady: destinationReady2 } = destination;
-  const icon = (path2, size = 16) => h4("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h4("path", { d: path2 }));
-  return function useNacosUI({ active, t, onInstalled, onNavigate }) {
+  const icon = (path2, size = 16) => h5("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h5("path", { d: path2 }));
+  return function useNacosUI({ active, t, onInstalled, onNavigate, searchRequest }) {
     const [query, setQuery] = react2.useState("");
     const [requested, setRequested] = react2.useState({ query: "", page: 1, revision: 0 });
     const [listing, setListing] = react2.useState(null);
@@ -16405,7 +16490,7 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         if (group) group.count++;
         else groups.set(key, { state: entry.state, project, count: 1 });
       }
-      return groups.size ? h4("div", { className: "dssm-nacos-installations", role: "status" }, [...groups].map(([key, group]) => h4("span", { key, className: "dssm-nacos-installation" }, t(statusKey(group.state)) + " \xB7 " + t(group.project ? "nacos.projectCopies" : "nacos.global", { count: group.count })))) : null;
+      return groups.size ? h5("div", { className: "dssm-nacos-installations", role: "status" }, [...groups].map(([key, group]) => h5("span", { key, className: "dssm-nacos-installation" }, t(statusKey(group.state)) + " \xB7 " + t(group.project ? "nacos.projectCopies" : "nacos.global", { count: group.count })))) : null;
     }
     async function complete(result, installedTarget, reconciled = false) {
       setSelected(null);
@@ -16440,8 +16525,11 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
         if (mounted.current) setChecking(false);
       }
     }
+    const searchNonce = react2.useRef(null);
+    const pendingSearch = () => !searchRequest || searchNonce.current === searchRequest.nonce || operation.current ? null : searchRequest;
     react2.useEffect(() => {
       if (!active) return;
+      if (pendingSearch()) return;
       const controller = new AbortController();
       const epoch = ++listEpoch.current;
       setListLoading(true);
@@ -16489,6 +16577,15 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     react2.useEffect(() => {
       if (!active) operation.current?.abort();
     }, [active]);
+    react2.useEffect(() => {
+      const pending = pendingSearch();
+      if (!pending) return;
+      searchNonce.current = pending.nonce;
+      detailEpoch.current++;
+      setSelected(null);
+      setDetail(null);
+      search2(pending.query);
+    }, [searchRequest?.nonce, installing]);
     react2.useEffect(() => {
       mounted.current = true;
       return () => {
@@ -16550,110 +16647,110 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
     function refresh() {
       setRequested((previous3) => ({ ...previous3, revision: previous3.revision + 1 }));
     }
-    const button = (key, onClick, disabled = false) => h4(Button2, { variant: "outline", size: "sm", onClick, disabled }, t(key));
-    const state = (title, text7, action) => h4(
+    const button = (key, onClick, disabled = false) => h5(Button2, { variant: "outline", size: "sm", onClick, disabled }, t(key));
+    const state = (title, text8, action) => h5(
       "div",
       { className: "dssm-nacos-state", role: "status" },
-      h4("span", { className: "dssm-nacos-icon" }, icon("M4 5h6l2 2h8v12H4z")),
-      h4("strong", null, t(title)),
-      h4("p", null, text7),
+      h5("span", { className: "dssm-nacos-icon" }, icon("M4 5h6l2 2h8v12H4z")),
+      h5("strong", null, t(title)),
+      h5("p", null, text8),
       action
     );
-    const content3 = h4(
+    const content3 = h5(
       "div",
       { key: "nacos", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-repositories", className: "dssm-nacos" },
-      h4("style", null, nacosCss),
-      h4("div", { className: "dssm-nacos-heading" }, h4("div", null, h4("h3", null, t("nacos.title")), h4("p", { className: "dssm-nacos-subtitle" }, t("nacos.subtitle")))),
-      h4(
+      h5("style", null, nacosCss),
+      h5("div", { className: "dssm-nacos-heading" }, h5("div", null, h5("h3", null, t("nacos.title")), h5("p", { className: "dssm-nacos-subtitle" }, t("nacos.subtitle")))),
+      h5(
         "form",
         { className: "dssm-nacos-tools", onSubmit: (event) => {
           event.preventDefault();
           if (!operation.current) search2();
         } },
-        h4(
+        h5(
           "div",
           { className: "dssm-nacos-search" },
-          h4(Input2, { value: query, maxLength: 100, placeholder: t("nacos.search"), "aria-label": t("nacos.search"), disabled: installing, onChange: (event) => setQuery(event.target.value) }),
-          query || requested.query ? h4(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("nacos.clear"), disabled: installing, onClick: () => search2("") }, icon("M6 6l12 12M18 6 6 18")) : null
+          h5(Input2, { value: query, maxLength: 100, placeholder: t("nacos.search"), "aria-label": t("nacos.search"), disabled: installing, onChange: (event) => setQuery(event.target.value) }),
+          query || requested.query ? h5(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("nacos.clear"), disabled: installing, onClick: () => search2("") }, icon("M6 6l12 12M18 6 6 18")) : null
         ),
-        h4(Button2, { variant: "outline", size: "sm", type: "submit", disabled: installing }, t("nacos.searchAction")),
-        h4(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("btn.refresh"), title: t("btn.refresh"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))
+        h5(Button2, { variant: "outline", size: "sm", type: "submit", disabled: installing }, t("nacos.searchAction")),
+        h5(Button2, { variant: "ghost", size: "sm", type: "button", "aria-label": t("btn.refresh"), title: t("btn.refresh"), disabled: listLoading || installing, onClick: refresh }, icon("M20 7v5h-5M4 17v-5h5M5.5 7a7 7 0 0 1 12-1L20 9M4 15l2.5 3a7 7 0 0 0 12-1"))
       ),
-      notice ? h4(
+      notice ? h5(
         "div",
         { className: "dssm-nacos-notice" + (notice.warning ? " is-warning" : ""), role: "status" },
-        h4("span", null, notice.text),
+        h5("span", null, notice.text),
         onNavigate ? button(notice.target.scope === "workspace" ? "nacos.openProject" : "nacos.openGlobal", () => onNavigate(notice.target), installing) : null
       ) : null,
-      listError ? page ? h4("div", { className: "dssm-nacos-notice is-error", role: "alert" }, h4("span", null, listError), button("nacos.retry", refresh, listLoading)) : state("nacos.failedTitle", listError, button("nacos.retry", refresh, listLoading)) : null,
-      listLoading && !page ? h4(
+      listError ? page ? h5("div", { className: "dssm-nacos-notice is-error", role: "alert" }, h5("span", null, listError), button("nacos.retry", refresh, listLoading)) : state("nacos.failedTitle", listError, button("nacos.retry", refresh, listLoading)) : null,
+      listLoading && !page ? h5(
         "div",
         { role: "status", "aria-label": t("nacos.loading"), className: "dssm-nacos-grid" },
-        [0, 1, 2].map((key) => h4("div", { key, className: "dssm-nacos-card dssm-nacos-skeleton", "aria-hidden": true }, h4("span"), h4("span"), h4("span")))
+        [0, 1, 2].map((key) => h5("div", { key, className: "dssm-nacos-card dssm-nacos-skeleton", "aria-hidden": true }, h5("span"), h5("span"), h5("span")))
       ) : null,
       page?.configured === false ? state("nacos.unconfiguredTitle", t("nacos.unconfigured"), button("nacos.retry", refresh, listLoading)) : null,
-      page?.configured ? h4(
+      page?.configured ? h5(
         react2.Fragment,
         null,
-        h4(
+        h5(
           "div",
           { className: "dssm-nacos-summary" },
-          h4(
+          h5(
             "p",
             { className: "dssm-nacos-count", role: "status", "aria-live": "polite" },
             t(listing?.query ? "nacos.resultsFor" : "nacos.count", { count: page.items.length, query: listing?.query }),
             listLoading ? " \xB7 " + t("nacos.refreshing") : ""
           ),
-          h4("span", { className: "dssm-nacos-sort" }, t("nacos.sortDownloads"))
+          h5("span", { className: "dssm-nacos-sort" }, t("nacos.sortDownloads"))
         ),
         !page.items.length && !listLoading ? state(
           listing?.query && !page.total ? "nacos.noResults" : "nacos.emptyTitle",
           t(listing?.query && !page.total ? "nacos.noResultsHint" : "nacos.empty"),
           listing?.query ? button("nacos.clear", () => search2(""), installing) : button("btn.refresh", refresh, installing)
         ) : null,
-        h4("div", { className: "dssm-nacos-grid", "aria-busy": listLoading }, page.items.map((item) => h4(
+        h5("div", { className: "dssm-nacos-grid", "aria-busy": listLoading }, page.items.map((item) => h5(
           "article",
           { className: "dssm-nacos-card", key: item.name + ":" + item.version },
-          h4(
+          h5(
             "div",
             { className: "dssm-nacos-card-head" },
-            h4("span", { className: "dssm-nacos-icon" }, icon("M14 3H6v18h12V7zM14 3v5h5M9 12h6M9 16h4")),
-            h4("h4", null, item.name),
-            h4("span", { className: "dssm-nacos-version" }, t("nacos.version", { version: item.version }))
+            h5("span", { className: "dssm-nacos-icon" }, icon("M14 3H6v18h12V7zM14 3v5h5M9 12h6M9 16h4")),
+            h5("h4", null, item.name),
+            h5("span", { className: "dssm-nacos-version" }, t("nacos.version", { version: item.version }))
           ),
-          h4("p", { className: "dssm-nacos-description" }, item.description || t("nacos.noDescription")),
+          h5("p", { className: "dssm-nacos-description" }, item.description || t("nacos.noDescription")),
           downloadBadges(item),
-          h4(
+          h5(
             "div",
             { className: "dssm-nacos-card-actions" },
-            h4(
+            h5(
               "div",
               { className: "dssm-nacos-meta" },
-              item.namespaceId ? h4(
+              item.namespaceId ? h5(
                 "span",
                 { className: "dssm-nacos-namespace", title: t("nacos.namespace", { namespace: item.namespaceId }), "aria-label": t("nacos.namespace", { namespace: item.namespaceId }) },
                 icon("M4 5h6l2 2h8v12H4z", 14),
-                h4("span", null, item.namespaceId)
+                h5("span", null, item.namespaceId)
               ) : null,
-              item.downloadCount !== void 0 ? h4(
+              item.downloadCount !== void 0 ? h5(
                 "span",
                 { className: "dssm-nacos-downloads", title: t("nacos.downloadCountHint"), "aria-label": t("nacos.downloadCount", { count: item.downloadCount }) + ". " + t("nacos.downloadCountHint") },
                 icon("M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5", 14),
                 t("nacos.downloadCount", { count: item.downloadCount.toLocaleString() })
               ) : null
             ),
-            h4(Button2, { variant: "outline", size: "sm", disabled: installing, onClick: () => open(item) }, t("btn.detail"))
+            h5(Button2, { variant: "outline", size: "sm", disabled: installing, onClick: () => open(item) }, t("btn.detail"))
           )
         ))),
-        page.page > 1 || page.total > page.pageSize ? h4(
+        page.page > 1 || page.total > page.pageSize ? h5(
           "nav",
           { className: "dssm-nacos-pagination", "aria-label": t("nacos.page", { page: page.page }) },
           button("nacos.previous", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page - 1 })), listLoading || installing || page.page <= 1),
-          h4("span", null, t("nacos.page", { page: page.page })),
+          h5("span", null, t("nacos.page", { page: page.page })),
           button("nacos.next", () => setRequested((previous3) => ({ ...previous3, query: listing.query, page: page.page + 1 })), listLoading || installing || page.page * page.pageSize >= page.total)
         ) : null
       ) : null,
-      selected && active ? h4(NacosDetailDialog, {
+      selected && active ? h5(NacosDetailDialog, {
         Modal: Modal2,
         Button: Button2,
         SourceSelect: SourceSelect2,
@@ -16696,8 +16793,8 @@ function TextArea(props) {
   });
 }
 var Input = Object.assign(import_dsh_client_ui_primitives.Input, { TextArea });
-function foldChevron(h4, open) {
-  return h4("svg", {
+function foldChevron(h5, open) {
+  return h5("svg", {
     className: "dssm-fold-chevron" + (open ? " is-open" : ""),
     viewBox: "0 0 16 16",
     width: 12,
@@ -16706,7 +16803,446 @@ function foldChevron(h4, open) {
     stroke: "currentColor",
     strokeWidth: 1.5,
     "aria-hidden": true
-  }, h4("path", { d: "M4 6l4 4 4-4", strokeLinecap: "round", strokeLinejoin: "round" }));
+  }, h5("path", { d: "M4 6l4 4 4-4", strokeLinecap: "round", strokeLinejoin: "round" }));
+}
+
+// src/query-tool-rows.ts
+var React3 = __toESM(require("react"), 1);
+var h2 = React3.createElement;
+var QUERY_ROW_TOOL_NAMES = ["skills_search", "skills_detail"];
+var QUERY_TURN_KEY = "skills-manager-query";
+var queryRowLocales = {
+  zh: {
+    "queryRow.search": "\u641C\u7D22\u6280\u80FD",
+    "queryRow.searchTitle": "\u641C\u7D22\u6280\u80FD\u300C{name}\u300D",
+    "queryRow.detail": "\u8BFB\u53D6\u6280\u80FD",
+    "queryRow.detailTitle": "\u8BFB\u53D6\u6280\u80FD\u300C{name}\u300D",
+    "queryRow.preparing": "\u51C6\u5907\u67E5\u8BE2",
+    "queryRow.running": "\u67E5\u8BE2\u4E2D",
+    "queryRow.failed": "\u67E5\u8BE2\u5931\u8D25",
+    "queryRow.found": "\u627E\u5230 {count} \u4E2A\u6280\u80FD",
+    "queryRow.foundNone": "\u6CA1\u6709\u5339\u914D\u7684\u6280\u80FD",
+    "queryRow.more": "\u8FD8\u6709 {count} \u4E2A\u672A\u663E\u793A",
+    "queryRow.device": "\u672C\u5730\u6280\u80FD",
+    "queryRow.enterprise": "\u4F01\u4E1A\u6280\u80FD\u5E93",
+    "queryRow.scopeFailed": "{scope}\u6682\u65F6\u65E0\u6CD5\u67E5\u8BE2",
+    "queryRow.hint": "\u56DE\u5230\u6280\u80FD\u7BA1\u7406\u7684\u5165\u53E3\u5728\u56DE\u7B54\u4E0B\u65B9\u3002",
+    "queryEntry.title": "\u6280\u80FD\u7BA1\u7406",
+    "queryEntry.more": "\u8FD8\u6709 {count} \u4E2A\u672A\u5217\u51FA",
+    "queryEntry.openLocal": "\u5728\u6280\u80FD\u7BA1\u7406\u4E2D\u67E5\u770B {name}",
+    "queryEntry.openEnterprise": "\u5230\u300C\u53D1\u73B0\u6280\u80FD\u300D\u67E5\u770B {name}",
+    "queryEntry.open": "\u6253\u5F00\u6280\u80FD\u7BA1\u7406",
+    "queryEntry.hint": "\u5B89\u88C5\u3001\u542F\u505C\u548C\u79FB\u9664\u90FD\u5728\u6280\u80FD\u7BA1\u7406\u4E2D\u64CD\u4F5C\uFF0C\u5BF9\u8BDD\u53EA\u8D1F\u8D23\u67E5\u8BE2\u3002",
+    "queryEntry.manual": "\u5165\u53E3\u5728\u8BBE\u7F6E\u91CC\u7684\u300C\u6280\u80FD\u7BA1\u7406\u300D\uFF1B\u5B89\u88C5\u3001\u542F\u505C\u548C\u79FB\u9664\u90FD\u5728\u90A3\u91CC\u64CD\u4F5C\u3002"
+  },
+  en: {
+    "queryRow.search": "Search skills",
+    "queryRow.searchTitle": "Search skills \u201C{name}\u201D",
+    "queryRow.detail": "Read skill",
+    "queryRow.detailTitle": "Read skill \u201C{name}\u201D",
+    "queryRow.preparing": "Preparing",
+    "queryRow.running": "Searching",
+    "queryRow.failed": "Query failed",
+    "queryRow.found": "{count} skills found",
+    "queryRow.foundNone": "No matching skills",
+    "queryRow.more": "{count} more not shown",
+    "queryRow.device": "Local skills",
+    "queryRow.enterprise": "Enterprise library",
+    "queryRow.scopeFailed": "{scope} could not be reached",
+    "queryRow.hint": "The way back to Skills Manager is below the answer.",
+    "queryEntry.title": "Skills Manager",
+    "queryEntry.more": "{count} more not listed",
+    "queryEntry.openLocal": "Open {name} in Skills Manager",
+    "queryEntry.openEnterprise": "Open {name} in Discover skills",
+    "queryEntry.open": "Open Skills Manager",
+    "queryEntry.hint": "Installing, enabling, disabling and removing happen in the Skills Manager page; chat only looks things up.",
+    "queryEntry.manual": "Find Skills Manager under Settings; installing, enabling, disabling and removing happen there."
+  }
+};
+var QUERY_ROW_STYLE_ID = "dssm-query-row-style";
+var queryRowCss = `
+.dssm-qrow{box-sizing:border-box;min-width:0;margin:4px 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dssm-qrow-line{display:flex;align-items:center;gap:8px;min-height:28px}
+.dssm-qrow-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left}
+.dssm-qrow-toggle[data-expandable="true"]{cursor:pointer}
+.dssm-qrow-toggle:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px;border-radius:4px}
+.dssm-qrow-icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary)}
+.dssm-qrow-title{flex:none;font-weight:500}
+.dssm-qrow-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.dssm-qrow[data-state="error"] .dssm-qrow-summary{color:var(--dsw-alias-state-error-primary)}
+.dssm-qrow-body{display:flex;flex-direction:column;gap:6px;padding:2px 0 8px 24px}
+.dssm-qrow-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+.dssm-qrow-item{display:flex;align-items:baseline;gap:6px;min-width:0}
+.dssm-qrow-name{flex:none;font-weight:500}
+.dssm-qrow-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+.dssm-qrow-item[data-state="disabled"] .dssm-qrow-name{color:var(--dsw-alias-label-secondary)}
+.dssm-qrow-more,.dssm-qrow-description,.dssm-qrow-note,.dssm-qrow-hint{margin:0;color:var(--dsw-alias-label-secondary)}
+.dssm-qrow-description{white-space:pre-wrap;word-break:break-word}
+.dssm-qentry{box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;margin:8px 0 4px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,10px);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.dssm-qentry-head{display:flex;align-items:center;gap:8px;min-width:0}
+.dssm-qentry-icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary)}
+.dssm-qentry-title{flex:1;min-width:0;font-weight:600}
+.dssm-qentry-open{flex:none;margin-inline-start:8px}
+.dssm-qentry-skills{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.dssm-qentry-skill{display:inline-flex;align-items:baseline;gap:6px;box-sizing:border-box;min-width:0;max-width:100%;margin:0;padding:2px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;text-align:left}
+button.dssm-qentry-skill{cursor:pointer}
+button.dssm-qentry-skill:hover{background:var(--dsw-alias-interactive-bg-hover)}
+button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:1px}
+.dssm-qentry-skill-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dssm-qentry-skill-where{color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.dssm-qentry-skill[data-state="disabled"] .dssm-qentry-skill-name{color:var(--dsw-alias-label-secondary)}
+.dssm-qentry-more,.dssm-qentry-note,.dssm-qentry-hint{margin:0;color:var(--dsw-alias-label-secondary)}
+.dssm-qentry-more{align-self:center}
+`;
+function ensureQueryRowStyle() {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(QUERY_ROW_STYLE_ID) !== null) return;
+  const style = document.createElement("style");
+  style.id = QUERY_ROW_STYLE_ID;
+  style.textContent = queryRowCss;
+  (document.head ?? document.documentElement).appendChild(style);
+}
+var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var text7 = (value) => typeof value === "string" ? value : "";
+var firstLine = (value) => text7(value).split("\n")[0] ?? "";
+var SUBJECT_MAX = 80;
+function skillsOf(meta) {
+  const skills = [];
+  const failed = [];
+  const of = (item) => {
+    if (!plain(item) || typeof item.name !== "string" || !item.name) return null;
+    const enterprise = item.where === "enterprise";
+    return {
+      key: `${enterprise ? "enterprise" : "local"}:${text7(item.source)}:${item.name}`,
+      name: item.name,
+      where: enterprise ? "enterprise" : "local",
+      label: enterprise ? "" : text7(item.label),
+      source: enterprise ? "" : text7(item.source),
+      scope: item.scope === "project" ? "project" : "user",
+      workspace: text7(item.workspace),
+      version: text7(item.version),
+      state: item.state === "enabled" || item.state === "disabled" ? item.state : null
+    };
+  };
+  if (meta.kind === "search") {
+    for (const item of Array.isArray(meta.items) ? meta.items : []) {
+      const skill = of(item);
+      if (skill) skills.push(skill);
+    }
+    for (const entry of Array.isArray(meta.failed) ? meta.failed : []) {
+      if (plain(entry) && (entry.scope === "local" || entry.scope === "enterprise") && !failed.some((item) => item.scope === entry.scope)) {
+        failed.push({ scope: entry.scope, reason: text7(entry.reason) });
+      }
+    }
+  } else if (meta.kind === "detail") {
+    const skill = of(meta);
+    if (skill) skills.push(skill);
+  }
+  return { skills, failed };
+}
+function mergeQuerySkills(results) {
+  const skills = [];
+  const failed = [];
+  let total = 0;
+  for (const result of results) {
+    if (!plain(result) || !plain(result.meta)) continue;
+    const merged = skillsOf(result.meta);
+    for (const skill of merged.skills) if (!skills.some((item) => item.key === skill.key)) skills.push(skill);
+    for (const entry of merged.failed) if (!failed.some((item) => item.scope === entry.scope)) failed.push(entry);
+    if (result.meta.kind === "search" && typeof result.meta.total === "number" && result.meta.total > total) total = result.meta.total;
+  }
+  return { skills, failed, total: Math.max(total, skills.length) };
+}
+function subjectOf(block) {
+  const raw = (plain(block.call) ? text7(block.call.argsRaw) : "") || text7(block.argsRaw);
+  if (!raw) return "";
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (caught) {
+    if (!(caught instanceof SyntaxError)) throw caught;
+    return "";
+  }
+  if (!plain(parsed)) return "";
+  const value = parsed.query ?? parsed.name;
+  return typeof value === "string" ? value.trim().slice(0, SUBJECT_MAX) : "";
+}
+function failureText(block) {
+  for (const part of Array.isArray(block.content) ? block.content : []) {
+    if (plain(part) && part.type === "text") return firstLine(part.text);
+  }
+  return "";
+}
+function queryRowModel(toolName, phase, block, t) {
+  const record = plain(block) ? block : {};
+  const search2 = toolName !== "skills_detail";
+  const subject = subjectOf(record);
+  const title = subject ? t(search2 ? "queryRow.searchTitle" : "queryRow.detailTitle", { name: subject }) : t(search2 ? "queryRow.search" : "queryRow.detail");
+  if (phase !== "result") {
+    return { state: phase === "preparing" ? "preparing" : "running", title, status: t(phase === "preparing" ? "queryRow.preparing" : "queryRow.running") };
+  }
+  const meta = record.meta;
+  if (!plain(meta)) return { state: "error", title, status: t("queryRow.failed"), detail: record.isError === true ? failureText(record) : "" };
+  if (meta.kind === "failure") return { state: "error", title, status: t("queryRow.failed"), detail: text7(meta.detail) || text7(meta.reason) };
+  const merged = skillsOf(meta);
+  if ((search2 ? meta.kind !== "search" : meta.kind !== "detail") || !search2 && !merged.skills.length) {
+    return { state: "error", title, status: t("queryRow.failed"), detail: failureText(record) };
+  }
+  const stateLabel = (state) => state === "enabled" ? t("status.enabled") : state === "disabled" ? t("status.disabled") : "";
+  const detail = (skill2) => [skill2.where === "enterprise" ? t("queryRow.enterprise") : skill2.label, skill2.version, stateLabel(skill2.state)].filter(Boolean).join(" \xB7 ");
+  if (search2) {
+    const total = typeof meta.total === "number" && meta.total >= merged.skills.length ? meta.total : merged.skills.length;
+    return {
+      state: "ok",
+      title,
+      summary: total > 0 ? t("queryRow.found", { count: total }) : t("queryRow.foundNone"),
+      items: merged.skills.map((skill2) => ({ key: skill2.key, name: skill2.name, detail: detail(skill2), state: skill2.state })),
+      more: total - merged.skills.length,
+      notes: merged.failed.map((entry) => t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") })),
+      description: ""
+    };
+  }
+  const skill = merged.skills[0];
+  return {
+    state: "ok",
+    title,
+    summary: detail(skill),
+    items: [],
+    more: 0,
+    notes: [],
+    description: text7(meta.description)
+  };
+}
+var ICON = h2(
+  "svg",
+  { viewBox: "0 0 16 16", width: 14, height: 14, fill: "none", stroke: "currentColor", strokeWidth: 1.5, "aria-hidden": "true" },
+  h2("circle", { cx: 7, cy: 7, r: 4 }),
+  h2("path", { d: "M10 10l3.5 3.5", strokeLinecap: "round" })
+);
+function QueryToolRow(props) {
+  ensureQueryRowStyle();
+  const model = queryRowModel(props.toolName, props.phase, props.block, props.t);
+  const [expanded, setExpanded] = React3.useState(false);
+  const expandable = model.state === "ok" && (model.items.length > 0 || model.more > 0 || model.notes.length > 0 || model.description !== "");
+  const summary = model.state === "ok" ? model.summary : model.status;
+  const toggleFromKeyboard = (event) => {
+    if (!expandable || event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    setExpanded((value) => !value);
+  };
+  return h2(
+    "div",
+    { className: "dssm-qrow", "data-tool": props.toolName, "data-state": model.state },
+    h2(
+      "div",
+      { className: "dssm-qrow-line" },
+      h2(
+        "div",
+        {
+          className: "dssm-qrow-toggle",
+          "data-expandable": expandable,
+          ...expandable ? { role: "button", tabIndex: 0, "aria-expanded": expanded, onClick: () => setExpanded((value) => !value), onKeyDown: toggleFromKeyboard } : {}
+        },
+        h2("span", { className: "dssm-qrow-icon" }, ICON),
+        h2("span", { className: "dssm-qrow-title" }, model.title),
+        h2("span", { className: "dssm-qrow-summary" }, model.state === "error" && !summary ? "" : summary)
+      )
+    ),
+    model.state === "error" && model.detail ? h2("p", { className: "dssm-qrow-note", role: "status" }, model.detail) : null,
+    expanded && model.state === "ok" ? h2(
+      "div",
+      { className: "dssm-qrow-body" },
+      model.items.length ? h2("ul", { className: "dssm-qrow-list" }, model.items.map((item) => h2(
+        "li",
+        { key: item.key, className: "dssm-qrow-item", "data-state": item.state ?? void 0 },
+        h2("span", { className: "dssm-qrow-name" }, item.name),
+        h2("span", { className: "dssm-qrow-meta" }, item.detail)
+      ))) : null,
+      model.more > 0 ? h2("p", { className: "dssm-qrow-more" }, props.t("queryRow.more", { count: model.more })) : null,
+      model.description ? h2("p", { className: "dssm-qrow-description" }, model.description) : null,
+      model.notes.map((note, index3) => h2("p", { key: index3, className: "dssm-qrow-note", role: "status" }, note)),
+      h2("p", { className: "dssm-qrow-hint" }, props.t("queryRow.hint"))
+    ) : null
+  );
+}
+var eventData = (event) => plain(event?.data) ? event.data : {};
+var isQueryTool = (name2) => QUERY_ROW_TOOL_NAMES.includes(text7(name2));
+function applyQueryEvent(state, event) {
+  const data = eventData(event);
+  if (event.type === "tool/call") {
+    if (!isQueryTool(data.name) || typeof data.callId !== "string") return state;
+    let args;
+    try {
+      args = JSON.parse(text7(data.arguments));
+    } catch (caught) {
+      if (!(caught instanceof SyntaxError)) throw caught;
+      args = void 0;
+    }
+    const calls = new Map(state.calls);
+    calls.set(data.callId, { name: data.name, args });
+    return { ...state, calls };
+  }
+  if (event.type !== "tool/result") return state;
+  const callId = plain(data.message) && plain(data.message.source) ? text7(data.message.source.callId) : "";
+  const call = callId ? state.calls.get(callId) : void 0;
+  if (!call) return state;
+  return { ...state, results: [...state.results, { callId, tool: call.name, args: call.args, meta: data.meta, isError: plain(data.message) && data.message.isError === true }] };
+}
+var queryTurnDefinition = {
+  kind: QUERY_TURN_KEY,
+  match(event) {
+    const data = eventData(event);
+    if (typeof data.turn !== "number" || !Number.isFinite(data.turn)) return null;
+    if (event?.type === "tool/call" && isQueryTool(data.name)) return { id: String(data.turn), role: "start" };
+    if (event?.type === "tool/result") return { id: String(data.turn), role: "start" };
+    return null;
+  },
+  start(_context, match) {
+    return applyQueryEvent({ turn: Number(eventData(match.event).turn), calls: /* @__PURE__ */ new Map(), results: [] }, match.event);
+  },
+  update(context, match) {
+    return applyQueryEvent(context.state, match.event);
+  },
+  buildLocationData(context, scope, previous3) {
+    if (scope !== "turn" || !context.state || !context.state.results.length) return null;
+    const value = { results: context.state.results };
+    if (previous3?.kind === "turn" && previous3.turn === context.state.turn && previous3.key === QUERY_TURN_KEY && plain(previous3.value) && previous3.value.results === value.results) return previous3;
+    return { kind: "turn", turn: context.state.turn, key: QUERY_TURN_KEY, value };
+  }
+};
+function queryTurnModel(turn) {
+  const data = turn?.data?.get(QUERY_TURN_KEY);
+  if (!plain(data) || !Array.isArray(data.results)) return null;
+  const merged = mergeQuerySkills(data.results);
+  return merged.skills.length || merged.failed.length ? merged : null;
+}
+function NativeButton(props) {
+  const { variant: _variant, size: _size, ...rest } = props;
+  return h2("button", { type: "button", ...rest });
+}
+var LISTED_SKILLS = 5;
+function QueryTurnEntry(props) {
+  ensureQueryRowStyle();
+  const readCanOpen = () => typeof props.getCanOpen === "function" ? props.getCanOpen() === true : props.canOpen === true;
+  const currentCanOpen = readCanOpen();
+  const [, setAvailabilityTick] = React3.useState(0);
+  const lastCanOpen = React3.useRef(currentCanOpen);
+  lastCanOpen.current = currentCanOpen;
+  const readCanOpenRef = React3.useRef(readCanOpen);
+  readCanOpenRef.current = readCanOpen;
+  React3.useEffect(() => {
+    if (typeof props.subscribeCanOpen !== "function") return;
+    const sync = () => {
+      const next = readCanOpenRef.current();
+      if (next !== lastCanOpen.current) {
+        lastCanOpen.current = next;
+        setAvailabilityTick((value) => value + 1);
+      }
+    };
+    sync();
+    return props.subscribeCanOpen(sync);
+  }, [props.subscribeCanOpen]);
+  const model = queryTurnModel(props.turn);
+  if (!model) return null;
+  const t = props.t;
+  const Button2 = props.Button ?? NativeButton;
+  const canOpen = currentCanOpen && typeof props.openManager === "function";
+  const open = props.openManager ?? (() => {
+  });
+  const targetOf = (skill) => skill.where === "enterprise" ? { tab: "enterprise", name: skill.name } : { tab: "local", name: skill.name, ...skill.scope === "project" && skill.workspace ? { scope: "project", workspace: skill.workspace } : {}, ...skill.source ? { source: skill.source } : {} };
+  const shown = model.skills.slice(0, LISTED_SKILLS);
+  const skillNode = (skill) => {
+    const where = skill.where === "enterprise" ? [t("queryRow.enterprise"), skill.version].filter(Boolean).join(" \xB7 ") : skill.label;
+    const label = t(skill.where === "enterprise" ? "queryEntry.openEnterprise" : "queryEntry.openLocal", { name: skill.name });
+    const identity = { key: skill.key, className: "dssm-qentry-skill", "data-where": skill.where, "data-state": skill.state ?? void 0 };
+    const content3 = [h2("span", { key: "name", className: "dssm-qentry-skill-name" }, skill.name), h2("span", { key: "where", className: "dssm-qentry-skill-where" }, where)];
+    return canOpen ? h2("button", { ...identity, type: "button", title: label, "aria-label": label, onClick: () => open(targetOf(skill)) }, content3) : h2("span", identity, content3);
+  };
+  return h2(
+    "div",
+    { className: "dssm-qentry", role: "group", "aria-label": t("queryEntry.title"), "data-skills": model.skills.length },
+    h2(
+      "div",
+      { className: "dssm-qentry-head" },
+      h2("span", { className: "dssm-qentry-icon" }, ICON),
+      h2("span", { className: "dssm-qentry-title" }, t("queryEntry.title")),
+      canOpen ? h2("span", { className: "dssm-qentry-open" }, h2(Button2, { variant: "ghost", size: "sm", onClick: () => open({ tab: "panel" }) }, t("queryEntry.open"))) : null
+    ),
+    shown.length ? h2("div", { className: "dssm-qentry-skills" }, [
+      ...shown.map(skillNode),
+      model.total > shown.length ? h2("span", { key: "more", className: "dssm-qentry-more" }, t("queryEntry.more", { count: model.total - shown.length })) : null
+    ]) : null,
+    model.failed.map((entry) => h2(
+      "p",
+      { key: entry.scope, className: "dssm-qentry-note", role: "status" },
+      t("queryRow.scopeFailed", { scope: entry.scope === "enterprise" ? t("queryRow.enterprise") : t("queryRow.device") })
+    )),
+    h2("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual"))
+  );
+}
+function setupQueryToolViews(ctx, options) {
+  ensureQueryRowStyle();
+  const disposers = [];
+  let released = false;
+  const release = () => {
+    released = true;
+    for (const dispose of disposers.splice(0)) {
+      try {
+        dispose();
+      } catch (caught) {
+        console.warn("skills-manager: query view disposal failed:", caught instanceof Error ? caught.name : "unknown");
+      }
+    }
+  };
+  if (typeof ctx.slots?.inject !== "function" || typeof ctx.slots?.register !== "function") return release;
+  const t = ctx.locale.bind(options.ns);
+  const track = (register) => {
+    try {
+      const unregister = register();
+      const rawDispose = typeof unregister === "function" ? unregister : () => {
+      };
+      let disposed = false;
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        rawDispose();
+      };
+      if (released) dispose();
+      else disposers.push(dispose);
+      return dispose;
+    } catch (caught) {
+      console.warn("skills-manager: register query view failed:", caught instanceof Error ? caught.message : String(caught));
+      return void 0;
+    }
+  };
+  for (const toolName of options.toolNames ?? QUERY_ROW_TOOL_NAMES) {
+    ctx.slots.inject("tool.call.toolview", () => {
+      if (released) return void 0;
+      return track(() => ctx.slots.register({ name: "tool.call.toolview", key: toolName, locale: options.ns }, (ownerProps) => h2(QueryToolRow, { toolName, ...ownerProps ?? {}, t })));
+    });
+  }
+  if (typeof ctx.inject === "function") {
+    ctx.inject(["uiConversation"], (scoped) => {
+      const events = scoped.uiConversation?.events;
+      if (released || !events || typeof events.register !== "function") return;
+      const register = () => track(() => events.register(queryTurnDefinition));
+      if (typeof scoped.effect === "function") scoped.effect(register, "skills-manager: query turn definition");
+      else register();
+    });
+  }
+  ctx.slots.inject("conversation.chat.turnTail", () => {
+    if (released) return void 0;
+    return track(() => ctx.slots.register({ name: "conversation.chat.turnTail", id: QUERY_TURN_KEY, order: 30, locale: options.ns }, (ownerProps) => h2(QueryTurnEntry, {
+      ...ownerProps ?? {},
+      t,
+      canOpen: options.canOpenManager?.() === true,
+      ...options.canOpenManager ? { getCanOpen: options.canOpenManager } : {},
+      ...options.subscribeCanOpenManager ? { subscribeCanOpen: options.subscribeCanOpenManager } : {},
+      openManager: options.openManager,
+      ...options.Button ? { Button: options.Button } : {}
+    })));
+  });
+  return release;
 }
 
 // src/settings-nav-icon.ts
@@ -16861,8 +17397,8 @@ function installSettingsNavIcon(ctx, resolveLabel) {
 
 // src/sidebar-entry.ts
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
-var React4 = __toESM(require("react"), 1);
-var h2 = React4.createElement;
+var React5 = __toESM(require("react"), 1);
+var h3 = React5.createElement;
 var BUNDLE_KEY = "@heluo/forge-skills-manager";
 var SIDEBAR_PANEL_ID = "skills-manager";
 var SIDEBAR_PANEL_ORDER = 2;
@@ -16905,7 +17441,7 @@ function ensureSidebarEntryStyle() {
 }
 function SkillSidebarIcon(props) {
   const size = props && typeof props.size === "number" ? props.size : 16;
-  return h2("svg", {
+  return h3("svg", {
     viewBox: "0 0 16 16",
     width: size,
     height: size,
@@ -16936,16 +17472,16 @@ function SkillBundleConfigCard(props) {
     }
   };
   const rows = [
-    h2(
+    h3(
       "div",
       { key: "entry-location", className: "dssm-bundle-row" },
-      h2(
+      h3(
         "div",
         { className: "dssm-bundle-label-box" },
-        h2("span", { className: "dssm-bundle-title" }, t("entry.location.title") || t("sidebar.entry.title")),
-        h2("span", { className: "dssm-bundle-desc" }, t("entry.location.desc") || t("sidebar.entry.desc"))
+        h3("span", { className: "dssm-bundle-title" }, t("entry.location.title") || t("sidebar.entry.title")),
+        h3("span", { className: "dssm-bundle-desc" }, t("entry.location.desc") || t("sidebar.entry.desc"))
       ),
-      h2(import_dsh_client_ui_primitives2.SegmentedControl, {
+      h3(import_dsh_client_ui_primitives2.SegmentedControl, {
         id: "dssm-bundle-entry-location",
         value: effectiveLocation,
         onChange: handleLocationChange,
@@ -16959,15 +17495,15 @@ function SkillBundleConfigCard(props) {
       })
     )
   ];
-  return h2(React4.Fragment, null, rows);
+  return h3(React5.Fragment, null, rows);
 }
 function SkillBundleConfigCardWrapper(props) {
-  const [location, setLocation] = React4.useState(props.getLocation);
-  const [savingLocation, setSavingLocation] = React4.useState(false);
-  const [pending, setPending] = React4.useState(props.operations?.getSnapshot());
-  const [error, setError] = React4.useState("");
-  React4.useEffect(() => props.operations?.subscribe(() => setPending(props.operations?.getSnapshot())), [props.operations]);
-  React4.useEffect(() => {
+  const [location, setLocation] = React5.useState(props.getLocation);
+  const [savingLocation, setSavingLocation] = React5.useState(false);
+  const [pending, setPending] = React5.useState(props.operations?.getSnapshot());
+  const [error, setError] = React5.useState("");
+  React5.useEffect(() => props.operations?.subscribe(() => setPending(props.operations?.getSnapshot())), [props.operations]);
+  React5.useEffect(() => {
     const syncState = () => {
       setLocation(props.getLocation());
     };
@@ -16983,14 +17519,14 @@ function SkillBundleConfigCardWrapper(props) {
       setSavingLocation(false);
     });
   };
-  const card = h2(SkillBundleConfigCard, {
+  const card = h3(SkillBundleConfigCard, {
     t: props.t,
     location,
     disabled: savingLocation || !!pending,
     onLocationChange
   });
   if (!pending && !error) return card;
-  return h2(React4.Fragment, null, card, h2("div", { role: "alert" }, pending ? props.t("mutation.pending") : error), pending?.phase === "pending" ? h2("button", { type: "button", disabled: savingLocation, onClick: () => {
+  return h3(React5.Fragment, null, card, h3("div", { role: "alert" }, pending ? props.t("mutation.pending") : error), pending?.phase === "pending" ? h3("button", { type: "button", disabled: savingLocation, onClick: () => {
     setSavingLocation(true);
     setError("");
     props.confirm().catch((reason) => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setSavingLocation(false));
@@ -17006,6 +17542,10 @@ function setupSidebarEntry(ctx, options) {
       isEnabled: () => false,
       isSupported: () => false,
       setEnabled: async () => false,
+      canOpenPanel: () => false,
+      openPanel: () => false,
+      subscribe: () => () => {
+      },
       destroy: () => {
       }
     };
@@ -17039,7 +17579,7 @@ function setupSidebarEntry(ctx, options) {
           key: SIDEBAR_PANEL_ID,
           locale: ns,
           inject: () => ({ t: ctx.locale?.bind ? ctx.locale.bind(ns) : void 0 })
-        }, (ownerProps) => h2("div", { className: "dssm-main-panel" }, renderPanel(ownerProps)));
+        }, (ownerProps) => h3("div", { className: "dssm-main-panel" }, renderPanel(ownerProps)));
         offPanel = typeof res === "function" ? res : () => {
         };
       }
@@ -17050,7 +17590,7 @@ function setupSidebarEntry(ctx, options) {
           order: SIDEBAR_PANEL_ORDER,
           label: () => ctx.locale.bind(ns)("title"),
           locale: ns
-        }, (ownerProps) => h2(SkillSidebarIcon, ownerProps));
+        }, (ownerProps) => h3(SkillSidebarIcon, ownerProps));
         offRow = typeof res === "function" ? res : () => {
         };
       }
@@ -17134,13 +17674,17 @@ function setupSidebarEntry(ctx, options) {
   });
   if (typeof ctx.inject === "function") {
     ctx.inject(["layout"], (scoped) => {
-      if (!destroyed) layoutService = scoped.layout;
+      if (!destroyed) {
+        layoutService = scoped.layout;
+        notify();
+      }
     });
   }
   ctx.slots.inject("sidebar.panellist", () => {
     if (destroyed) return;
     sidebarSupported = true;
     sync();
+    notify();
   });
   ctx.slots.inject("plugins.bundle.config", () => {
     if (destroyed) return;
@@ -17150,7 +17694,7 @@ function setupSidebarEntry(ctx, options) {
       locale: ns
     }, (ownerProps) => {
       if (ownerProps && ownerProps.view === "summary") return null;
-      return h2(SkillBundleConfigCardWrapper, {
+      return h3(SkillBundleConfigCardWrapper, {
         t: ctx.locale.bind(ns),
         getLocation: () => entryLocation,
         setLocation,
@@ -17174,12 +17718,31 @@ function setupSidebarEntry(ctx, options) {
     isEnabled: () => isSidebarEnabled(),
     isSupported: () => sidebarSupported,
     setEnabled,
+    canOpenPanel: () => !!offPanel && !!layoutService && typeof layoutService.selectPanel === "function",
+    openPanel: () => {
+      if (!offPanel || !layoutService || typeof layoutService.selectPanel !== "function") return false;
+      try {
+        layoutService.selectPanel(SIDEBAR_PANEL_ID);
+        return true;
+      } catch (caught) {
+        if (caught instanceof ReferenceError || caught instanceof TypeError) throw caught;
+        console.warn("skills-manager: open panel failed:", caught instanceof Error ? caught.name : "unknown");
+        return false;
+      }
+    },
+    subscribe: (listener) => {
+      if (destroyed) return () => {
+      };
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
       epoch++;
       layoutService = void 0;
-      listeners.clear();
       if (offRow) {
         try {
           offRow();
@@ -17193,6 +17756,14 @@ function setupSidebarEntry(ctx, options) {
         } catch {
         }
         offPanel = null;
+      }
+      const snapshot = [...listeners];
+      listeners.clear();
+      for (const listener of snapshot) {
+        try {
+          listener();
+        } catch {
+        }
       }
     }
   };
@@ -17213,7 +17784,7 @@ function handleSourceMenuEscape(event, close) {
 
 // src/source-select.ts
 function createSourceSelect(react2) {
-  const h4 = react2.createElement;
+  const h5 = react2.createElement;
   return function SourceSelect2(props) {
     const openState = react2.useState(false);
     const open = openState[0];
@@ -17254,10 +17825,10 @@ function createSourceSelect(react2) {
       });
     }, [props.options]);
     if (props.action) {
-      return h4(
+      return h5(
         "div",
         { className: "dssm-action-menu-wrap", style: { display: "inline-block" } },
-        h4(import_dsh_client_ui_primitives3.Menu, {
+        h5(import_dsh_client_ui_primitives3.Menu, {
           open,
           onClose: function() {
             setOpen(false);
@@ -17268,7 +17839,7 @@ function createSourceSelect(react2) {
           },
           align: "end",
           portal: true,
-          anchor: h4(import_dsh_client_ui_primitives3.Button, {
+          anchor: h5(import_dsh_client_ui_primitives3.Button, {
             variant: props.showLabel ? "primary" : "outline",
             size: "sm",
             disabled: props.disabled,
@@ -17293,10 +17864,10 @@ function createSourceSelect(react2) {
       return !opt.type && opt.value === props.value;
     });
     const currentText = props.text !== void 0 ? props.text : selectedOption ? selectedOption.label : props.label;
-    return h4(
+    return h5(
       "div",
       { className: "dssm-menu-select-wrap" },
-      h4(import_dsh_client_ui_primitives3.Menu, {
+      h5(import_dsh_client_ui_primitives3.Menu, {
         open,
         onClose: function() {
           setOpen(false);
@@ -17311,7 +17882,7 @@ function createSourceSelect(react2) {
         portal: true,
         dense: true,
         listClassName: "dssm-source-select-menu",
-        anchor: h4(
+        anchor: h5(
           import_dsh_client_ui_primitives3.Button,
           {
             variant: "outline",
@@ -17327,8 +17898,8 @@ function createSourceSelect(react2) {
               });
             }
           },
-          h4("span", { className: "dssm-menu-select-label" }, currentText),
-          h4("svg", {
+          h5("span", { className: "dssm-menu-select-label" }, currentText),
+          h5("svg", {
             className: "dssm-menu-select-arrow",
             viewBox: "0 0 16 16",
             width: 12,
@@ -17339,7 +17910,7 @@ function createSourceSelect(react2) {
             strokeLinecap: "round",
             strokeLinejoin: "round",
             style: { marginLeft: 4, transition: "transform 150ms ease", transform: open ? "rotate(180deg)" : "none" }
-          }, h4("path", { d: "m4 6 4 4 4-4" }))
+          }, h5("path", { d: "m4 6 4 4 4-4" }))
         ),
         items
       })
@@ -17395,16 +17966,16 @@ function createClientOperations(send) {
 
 // src/client.ts
 /*! §1 Pure projections, constants and stateless primitives */
-var react = React5;
-var h3 = react.createElement;
+var react = React6;
+var h4 = react.createElement;
 var FallbackCheckbox = function FallbackCheckbox2(props) {
-  return h3("label", { className: props.className }, h3("input", { type: "checkbox", checked: props.checked, disabled: props.disabled, onChange: function(event) {
+  return h4("label", { className: props.className }, h4("input", { type: "checkbox", checked: props.checked, disabled: props.disabled, onChange: function(event) {
     props.onChange(event.target.checked);
-  } }), h3("span", null, props.label));
+  } }), h4("span", null, props.label));
 };
 var DisplayCheckbox = primitives.Checkbox || FallbackCheckbox;
 var HostTag = primitives.Tag || function HostTag2(props) {
-  return h3("span", { className: props.className, title: props.title }, props.children);
+  return h4("span", { className: props.className, title: props.title }, props.children);
 };
 var MUTATION_HEADERS = { "content-type": "application/json", "x-dsh-skills-manager": "1" };
 var NS = "skills-manager";
@@ -17687,7 +18258,9 @@ var DICT = {
     "group.evidence.meta": "\u6280\u80FD\u5143\u6570\u636E",
     "group.evidence.root": "\u76EE\u5F55\u843D\u70B9",
     "group.openRepo": "\u6253\u5F00 {repo}",
-    "group.noRepo": "\u6CA1\u6709\u53EF\u6838\u67E5\u7684\u4ED3\u5E93\u8BB0\u5F55\uFF0C\u6309\u6765\u6E90\u76EE\u5F55\u5F52\u7C7B\u3002"
+    "group.noRepo": "\u6CA1\u6709\u53EF\u6838\u67E5\u7684\u4ED3\u5E93\u8BB0\u5F55\uFF0C\u6309\u6765\u6E90\u76EE\u5F55\u5F52\u7C7B\u3002",
+    "locate.missingSource": "\u5728\u6765\u6E90\u300C{source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6765\u6E90\u6216\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002",
+    "locate.missing": "\u672A\u627E\u5230\u76EE\u6807\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002"
   },
   en: {
     "summary.group.one": "{count} skill",
@@ -17967,7 +18540,9 @@ var DICT = {
     "group.evidence.meta": "Skill metadata",
     "group.evidence.root": "Directory fallback",
     "group.openRepo": "Open {repo}",
-    "group.noRepo": "No verifiable repository record; grouped by source directory."
+    "group.noRepo": "No verifiable repository record; grouped by source directory.",
+    "locate.missingSource": "Could not find \u201C{name}\u201D in source \u201C{source}\u201D (the source or skill may have been removed).",
+    "locate.missing": "Could not find skill \u201C{name}\u201D (it may have been removed)."
   }
 };
 var ROOT_PATH_LOCALES = {
@@ -18076,9 +18651,9 @@ var ROOT_PATH_LOCALES = {
     "error.customSource.empty": "No skill sources to add"
   }
 };
-Object.assign(DICT.zh, ROOT_PATH_LOCALES.zh, managementLocales.zh, nacosLocales.zh, destinationLocales.zh, sidebarLocales.zh);
-Object.assign(DICT.en, ROOT_PATH_LOCALES.en, managementLocales.en, nacosLocales.en, destinationLocales.en, sidebarLocales.en);
-var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);margin-bottom:16px}.dssm-sources{display:flex;flex-direction:column;gap:9px}.dssm-source-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-source-toggle:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}.dssm-fold-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transform:rotate(-90deg);transition:transform 160ms ease}.dssm-fold-chevron.is-open{transform:rotate(0deg)}@media (prefers-reduced-motion:reduce){.dssm-fold-chevron{transition:none}}.dssm-drag-handle{cursor:grab;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:22px;border-radius:var(--dsw-radius-sm,8px);flex-shrink:0;user-select:none;transition:color 0.15s}.dssm-skill-row:hover .dssm-drag-handle{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-drag-handle:active{cursor:grabbing}.dssm-cat.drag-over{border-color:var(--dsw-alias-brand-primary,#3b82f6);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.dragging{opacity:0.4;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent))}.dssm-skill-row.drop-before{box-shadow:inset 0 2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.drop-after{box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row{display:flex;align-items:center;gap:8px;margin:0;padding:11px 13px;border:0;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:0;background:transparent}.dssm-skill-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}.dssm-skill-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;line-height:18px}.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-skill-row .dssm-name{font-size:14px;font-weight:650;color:var(--dsw-alias-label-primary,#eeeeee)}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none}.dssm-textarea{box-sizing:border-box;display:block;width:100%;min-height:160px;margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical}.dssm-textarea:focus,.dssm-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}.dssm-textarea[readonly]{resize:none}.dssm-source-actions{display:flex;flex:none;align-items:center;gap:8px;margin-left:12px}.dssm-cat{margin:0 10px 8px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px)}.dssm-cat-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 6px}.dssm-cat-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:36px;padding:4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-cat-title{font-size:14px;font-weight:700;display:inline-flex;align-items:center}.dssm-cat-note{margin:2px 16px 8px}.dssm-fallback{margin-top:4px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-section{box-sizing:border-box;display:flex;width:100%;min-width:0;padding:2px 0 36px;container-type:inline-size;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,#eeeeee);font-family:inherit}.dssm-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}.dssm-title-block{min-width:0}.dssm-title-row{display:flex;align-items:center;gap:8px 12px;min-width:0;flex-wrap:wrap}.dssm-title{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}.dssm-desc{margin:12px 0 0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:14px;line-height:22px}.dssm-upload-link:focus-visible,.dssm-file-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));outline-offset:2px}.dssm-stat strong{margin-right:4px;color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:650}.dssm-filters{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%!important;min-width:0;box-sizing:border-box}.dssm-filter-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.dssm-filters .dssm-source-filter,.dssm-filters .dssm-status-filter,.dssm-filters .dssm-project-filter,.dssm-filters .dssm-menu-select-wrap,.dssm-filters span[class*="_root_"],.dssm-filters .dssm-source-select-menu,.dssm-filters .dssm-menu-select-trigger{width:auto!important;min-width:0!important;display:inline-flex!important;flex:none}.dssm-field .dssm-menu-select-wrap,.dssm-destination-pair .dssm-menu-select-wrap,.dssm-destination-pair span[class*="_root_"]{display:flex!important;width:100%!important;min-width:0!important;height:auto!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}.dssm-destination-pair .dssm-menu-select-trigger,.dssm-form .dssm-menu-select-trigger{display:flex!important;width:100%!important;height:36px!important;border-radius:var(--dsw-radius-md,10px)!important;padding:0 12px!important;box-sizing:border-box!important}.dssm-source-select-menu{min-width:130px;max-width:280px}.dssm-menu-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;user-select:none;width:max-content;min-width:8em;transition:border-color 120ms ease,background 120ms ease}.dssm-menu-select-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,#555)}.dssm-menu-select-trigger.is-open,.dssm-menu-select-trigger:focus-visible{border-color:var(--dsw-alias-brand-primary)!important;outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))!important;outline-offset:0!important}.dssm-menu-select-trigger:disabled{opacity:.5;cursor:default}.dssm-menu-select-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left}.dssm-menu-select-arrow{color:var(--dsw-alias-label-secondary);flex-shrink:0}.dssm-count{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap;flex:none}.dssm-name{overflow-wrap:anywhere;font-size:13px;font-weight:570}.dssm-note{overflow-wrap:anywhere;margin-top:2px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px;line-height:17px}.dssm-enabled{color:var(--dsw-alias-state-success-primary,#51b976);font-size:12px;white-space:nowrap}.dssm-disabled{color:var(--dsw-alias-state-warn-primary,#d49245);font-size:12px;white-space:nowrap}.dssm-shadowed{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap}.dssm-trash-count{padding:2px 7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px}.dssm-empty{padding:25px 14px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;text-align:center}.dssm-feedback{padding:9px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:12px}.dssm-warning{border-color:var(--dsw-alias-state-warn-primary,#d49245);color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-error{border-color:var(--dsw-alias-state-error-primary,#ef7272);color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-form,.dssm-field{display:flex;flex-direction:column}.dssm-form{gap:12px}.dssm-detail{display:flex;flex-direction:column;gap:12px;min-width:0}.dssm-detail .dssm-desc{margin:0}.dssm-field{gap:6px}.dssm-label{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-help{margin:0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:18px}.dssm-batch-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;margin:12px 0;padding:2px}.dssm-batch-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));cursor:pointer;user-select:none;transition:background 0.15s,border-color 0.15s}.dssm-batch-item:hover{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent));border-color:var(--dsw-alias-border-l2,#494949)}.dssm-batch-item.selected{border-color:var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-state-business-tertiary)}.dssm-batch-check{flex:none;gap:0!important;font-size:0;line-height:0}.dssm-batch-check>span,.dssm-batch-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.dssm-batch-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dssm-batch-name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.dssm-batch-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#eee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dssm-batch-cat-tag{font-size:10px;padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;flex-shrink:0}.dssm-batch-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#a0a0a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.dssm-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dssm-form+.dssm-modal-actions{margin-top:18px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2)}.dssm-hidden-input{display:none}.dssm-dropzone{box-sizing:border-box;display:flex;width:100%;min-height:170px;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:22px;border:1px dashed var(--dsw-alias-border-l3,#555555);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);transition:border-color 180ms ease,background 180ms ease}.dssm-dropzone:hover,.dssm-dropzone-active{border-color:var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.dssm-dropzone-title{color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:620}.dssm-dropzone-copy{font-size:12px;line-height:18px;text-align:center}.dssm-upload-choices{display:flex;align-items:center;gap:7px}.dssm-upload-link,.dssm-file-remove{padding:0;border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}.dssm-upload-link{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-upload-link:hover{color:var(--dsw-alias-label-primary,#eeeeee);text-decoration:underline}.dssm-upload-link:disabled{opacity:.45;cursor:default}.dssm-upload-divider{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px}.dssm-file{display:flex;align-items:center;gap:9px;padding:10px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-primary,#eeeeee);font-size:12px}.dssm-file-kind{display:inline-flex;min-width:30px;height:24px;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:9px;font-weight:700}.dssm-file-name{min-width:0;overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}.dssm-file-meta{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;white-space:nowrap}.dssm-file-remove{width:24px;height:24px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:18px}.dssm-upload-requirements{padding:1px 1px 0}.dssm-upload-requirements ul{display:flex;margin:7px 0 0;padding-left:18px;flex-direction:column;gap:5px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:17px}.dssm-detail-path{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;line-height:22px}.dssm-diag{font-size:14px;line-height:22px}.dssm-detail-path{padding:8px 10px;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);word-break:break-all}.dssm-diag{padding:8px 10px;border-left:2px solid var(--dsw-alias-state-warn-primary,#d49245);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-trash-panel{display:flex;flex-direction:column;gap:10px}.dssm-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:11px 13px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));border-radius:var(--dsw-radius-xl,20px);background:transparent}.dssm-trash-main{min-width:0;display:flex;flex-direction:column;gap:6px}.dssm-trash-item .dssm-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,inherit)}.dssm-trash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#909090);overflow-wrap:anywhere}.dssm-trash-source{min-width:0;background:transparent;color:var(--dsw-alias-label-tertiary,#a0a0a0)}.dssm-trash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+Object.assign(DICT.zh, ROOT_PATH_LOCALES.zh, managementLocales.zh, nacosLocales.zh, destinationLocales.zh, sidebarLocales.zh, queryRowLocales.zh);
+Object.assign(DICT.en, ROOT_PATH_LOCALES.en, managementLocales.en, nacosLocales.en, destinationLocales.en, sidebarLocales.en, queryRowLocales.en);
+var CSS = destinationCss + sidebarEntryCss + `.dssm-section-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:18px 20px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);margin-bottom:16px}.dssm-sources{display:flex;flex-direction:column;gap:9px}.dssm-source-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-source-toggle:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary));outline-offset:2px}.dssm-fold-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transform:rotate(-90deg);transition:transform 160ms ease}.dssm-fold-chevron.is-open{transform:rotate(0deg)}@media (prefers-reduced-motion:reduce){.dssm-fold-chevron{transition:none}}.dssm-drag-handle{cursor:grab;color:var(--dsw-alias-label-tertiary,#888);font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;width:16px;height:22px;border-radius:var(--dsw-radius-sm,8px);flex-shrink:0;user-select:none;transition:color 0.15s}.dssm-skill-row:hover .dssm-drag-handle{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-drag-handle:active{cursor:grabbing}.dssm-cat.drag-over{border-color:var(--dsw-alias-brand-primary,#3b82f6);box-shadow:0 0 0 1px var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.dragging{opacity:0.4;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent))}.dssm-skill-row.is-located{animation:dssm-located 2.4s ease-out}@keyframes dssm-located{0%,60%{box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-interactive-bg-hover,rgba(59,130,246,.08))}100%{box-shadow:inset 0 0 0 2px transparent;background:transparent}}@media (prefers-reduced-motion:reduce){.dssm-skill-row.is-located{animation:none;box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6)}}.dssm-skill-row.drop-before{box-shadow:inset 0 2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row.drop-after{box-shadow:inset 0 -2px 0 var(--dsw-alias-brand-primary,#3b82f6)}.dssm-skill-row{display:flex;align-items:center;gap:8px;margin:0;padding:11px 13px;border:0;border-top:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:0;background:transparent}.dssm-skill-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:nowrap}.dssm-skill-desc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;line-height:18px}.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-skill-row .dssm-name{font-size:14px;font-weight:650;color:var(--dsw-alias-label-primary,#eeeeee)}.dssm-skill-actions{display:flex;align-items:center;gap:8px;flex:none}.dssm-textarea{box-sizing:border-box;display:block;width:100%;min-height:160px;margin:0;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical}.dssm-textarea:focus,.dssm-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}.dssm-textarea[readonly]{resize:none}.dssm-source-actions{display:flex;flex:none;align-items:center;gap:8px;margin-left:12px}.dssm-cat{margin:0 10px 8px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px)}.dssm-cat-head{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 8px 0 6px}.dssm-cat-main{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:36px;padding:4px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.dssm-cat-title{font-size:14px;font-weight:700;display:inline-flex;align-items:center}.dssm-cat-note{margin:2px 16px 8px}.dssm-fallback{margin-top:4px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-section{box-sizing:border-box;display:flex;width:100%;min-width:0;padding:2px 0 36px;container-type:inline-size;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,#eeeeee);font-family:inherit}.dssm-head{display:flex;flex-direction:column;align-items:stretch;gap:16px}.dssm-title-block{min-width:0}.dssm-title-row{display:flex;align-items:center;gap:8px 12px;min-width:0;flex-wrap:wrap}.dssm-title{margin:0;font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.4px;white-space:nowrap}.dssm-desc{margin:12px 0 0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:14px;line-height:22px}.dssm-upload-link:focus-visible,.dssm-file-remove:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));outline-offset:2px}.dssm-stat strong{margin-right:4px;color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:650}.dssm-filters{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;width:100%!important;min-width:0;box-sizing:border-box}.dssm-filter-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}.dssm-filters .dssm-source-filter,.dssm-filters .dssm-status-filter,.dssm-filters .dssm-project-filter,.dssm-filters .dssm-menu-select-wrap,.dssm-filters span[class*="_root_"],.dssm-filters .dssm-source-select-menu,.dssm-filters .dssm-menu-select-trigger{width:auto!important;min-width:0!important;display:inline-flex!important;flex:none}.dssm-field .dssm-menu-select-wrap,.dssm-destination-pair .dssm-menu-select-wrap,.dssm-destination-pair span[class*="_root_"]{display:flex!important;width:100%!important;min-width:0!important;height:auto!important;padding:0!important;margin:0!important;border:0!important;background:transparent!important}.dssm-destination-pair .dssm-menu-select-trigger,.dssm-form .dssm-menu-select-trigger{display:flex!important;width:100%!important;height:36px!important;border-radius:var(--dsw-radius-md,10px)!important;padding:0 12px!important;box-sizing:border-box!important}.dssm-source-select-menu{min-width:130px;max-width:280px}.dssm-menu-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;user-select:none;width:max-content;min-width:8em;transition:border-color 120ms ease,background 120ms ease}.dssm-menu-select-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,#555)}.dssm-menu-select-trigger.is-open,.dssm-menu-select-trigger:focus-visible{border-color:var(--dsw-alias-brand-primary)!important;outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))!important;outline-offset:0!important}.dssm-menu-select-trigger:disabled{opacity:.5;cursor:default}.dssm-menu-select-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left}.dssm-menu-select-arrow{color:var(--dsw-alias-label-secondary);flex-shrink:0}.dssm-count{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap;flex:none}.dssm-name{overflow-wrap:anywhere;font-size:13px;font-weight:570}.dssm-note{overflow-wrap:anywhere;margin-top:2px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px;line-height:17px}.dssm-enabled{color:var(--dsw-alias-state-success-primary,#51b976);font-size:12px;white-space:nowrap}.dssm-disabled{color:var(--dsw-alias-state-warn-primary,#d49245);font-size:12px;white-space:nowrap}.dssm-shadowed{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;white-space:nowrap}.dssm-trash-count{padding:2px 7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:11px}.dssm-empty{padding:25px 14px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:12px;text-align:center}.dssm-feedback{padding:9px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:12px}.dssm-warning{border-color:var(--dsw-alias-state-warn-primary,#d49245);color:var(--dsw-alias-state-warn-primary,#d49245)}.dssm-error{border-color:var(--dsw-alias-state-error-primary,#ef7272);color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-form,.dssm-field{display:flex;flex-direction:column}.dssm-form{gap:12px}.dssm-detail{display:flex;flex-direction:column;gap:12px;min-width:0}.dssm-detail .dssm-desc{margin:0}.dssm-field{gap:6px}.dssm-label{font-size:12px;color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-help{margin:0;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:18px}.dssm-batch-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow-y:auto;margin:12px 0;padding:2px}.dssm-batch-item{display:flex;align-items:center;gap:10px;padding:8px 12px;border:0.5px solid var(--dsw-alias-border-l1,#3a3a3a);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));cursor:pointer;user-select:none;transition:background 0.15s,border-color 0.15s}.dssm-batch-item:hover{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-interactive-bg-hover,transparent));border-color:var(--dsw-alias-border-l2,#494949)}.dssm-batch-item.selected{border-color:var(--dsw-alias-brand-primary,#3b82f6);background:var(--dsw-alias-state-business-tertiary)}.dssm-batch-check{flex:none;gap:0!important;font-size:0;line-height:0}.dssm-batch-check>span,.dssm-batch-check>span *{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.dssm-batch-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dssm-batch-name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.dssm-batch-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#eee);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dssm-batch-cat-tag{font-size:10px;padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary,#b9b9b9);white-space:nowrap;flex-shrink:0}.dssm-batch-desc{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary,#a0a0a0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.dssm-modal-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dssm-form+.dssm-modal-actions{margin-top:18px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2)}.dssm-hidden-input{display:none}.dssm-dropzone{box-sizing:border-box;display:flex;width:100%;min-height:170px;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:22px;border:1px dashed var(--dsw-alias-border-l3,#555555);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);transition:border-color 180ms ease,background 180ms ease}.dssm-dropzone:hover,.dssm-dropzone-active{border-color:var(--dsw-alias-brand-primary,var(--dsw-alias-label-primary,#f2f2f2));background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}.dssm-dropzone-title{color:var(--dsw-alias-label-primary,#eeeeee);font-size:14px;font-weight:620}.dssm-dropzone-copy{font-size:12px;line-height:18px;text-align:center}.dssm-upload-choices{display:flex;align-items:center;gap:7px}.dssm-upload-link,.dssm-file-remove{padding:0;border:0;background:transparent;font:inherit;font-size:12px;cursor:pointer}.dssm-upload-link{color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-upload-link:hover{color:var(--dsw-alias-label-primary,#eeeeee);text-decoration:underline}.dssm-upload-link:disabled{opacity:.45;cursor:default}.dssm-upload-divider{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px}.dssm-file{display:flex;align-items:center;gap:9px;padding:10px 11px;border:0.5px solid var(--dsw-alias-border-l2,#494949);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-primary,#eeeeee);font-size:12px}.dssm-file-kind{display:inline-flex;min-width:30px;height:24px;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:9px;font-weight:700}.dssm-file-name{min-width:0;overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}.dssm-file-meta{color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;white-space:nowrap}.dssm-file-remove{width:24px;height:24px;color:var(--dsw-alias-label-secondary,#b9b9b9);font-size:18px}.dssm-upload-requirements{padding:1px 1px 0}.dssm-upload-requirements ul{display:flex;margin:7px 0 0;padding-left:18px;flex-direction:column;gap:5px;color:var(--dsw-alias-label-tertiary,#a0a0a0);font-size:11px;line-height:17px}.dssm-detail-path{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;line-height:22px}.dssm-diag{font-size:14px;line-height:22px}.dssm-detail-path{padding:8px 10px;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9);word-break:break-all}.dssm-diag{padding:8px 10px;border-left:2px solid var(--dsw-alias-state-warn-primary,#d49245);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-interactive-bg-hover,transparent));color:var(--dsw-alias-label-secondary,#b9b9b9)}.dssm-trash-panel{display:flex;flex-direction:column;gap:10px}.dssm-trash-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:11px 13px;border:0.5px solid var(--dsw-alias-border-l2,rgba(128,128,128,.2));border-radius:var(--dsw-radius-xl,20px);background:transparent}.dssm-trash-main{min-width:0;display:flex;flex-direction:column;gap:6px}.dssm-trash-item .dssm-name{font-size:14px;line-height:20px;color:var(--dsw-alias-label-primary,inherit)}.dssm-trash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,#909090);overflow-wrap:anywhere}.dssm-trash-source{min-width:0;background:transparent;color:var(--dsw-alias-label-tertiary,#a0a0a0)}.dssm-trash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @container(max-width:400px){}@media(max-width:760px){}@media(max-width:720px){.dssm-title-row{flex-wrap:wrap}}@container(max-width:520px){.dssm-trash-item{grid-template-columns:minmax(0,1fr)}.dssm-skill-row{flex-wrap:wrap}.dssm-skill-actions{width:100%;margin-inline-start:0;justify-content:flex-end}.dssm-trash-actions{justify-content:flex-end}.dssm-head{flex-direction:column}.dssm-filters{flex-wrap:wrap}.dssm-filters .dssm-source-filter .dssm-menu-select-wrap,.dssm-filters .dssm-status-filter .dssm-menu-select-wrap,.dssm-filters .dssm-project-filter .dssm-menu-select-wrap{width:100%!important;display:flex!important}.dssm-filters .dssm-source-filter .dssm-menu-select-trigger,.dssm-filters .dssm-status-filter .dssm-menu-select-trigger,.dssm-filters .dssm-project-filter .dssm-menu-select-trigger{width:100%!important;min-width:0!important}}.dssm-row-state{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .dssm-enable-switch{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l3,#555);cursor:pointer}.dssm-enable-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}.dssm-enable-switch:disabled{cursor:default;opacity:.5}.dssm-enable-switch:focus-visible{outline:var(--dsw-focus-ring-width,1px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}.dssm-enable-switch-thumb{display:block;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-primary-foreground,#fff);transition:transform 120ms ease;pointer-events:none}.dssm-enable-switch[aria-checked=false] .dssm-enable-switch-thumb{background:var(--dsw-alias-switch-thumb,#fff)}.dssm-enable-switch[aria-checked=true] .dssm-enable-switch-thumb{transform:translateX(16px)}
 .dssm-icon-action{box-sizing:border-box;width:22px;min-width:22px;height:22px;padding:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#b9b9b9);border-color:var(--dsw-alias-border-l2,#494949);border-style:solid;border-width:0.5px}.dssm-icon-action:not(:disabled):not(.dssm-icon-danger):hover{color:var(--dsw-alias-link,#4176e6)!important;border-color:var(--dsw-alias-link,#4176e6)!important}.dssm-icon-action.dssm-icon-danger{color:var(--dsw-alias-state-error-primary,#ef7272);border-color:var(--dsw-alias-state-error-primary,#ef7272)}.dssm-btn-danger:not(:disabled){color:var(--dsw-alias-state-error-primary,#ef7272)}
@@ -18334,21 +18909,21 @@ function SkillSwitch(props) {
 function hostButton(label, onClick, kind = "primary", disabled) {
   const variant = kind === "primary" ? "primary" : "outline";
   const className = kind === "danger" ? "dssm-btn-danger" : void 0;
-  return h3(import_dsh_client_ui_primitives4.Button, { variant, className, disabled, onClick }, label);
+  return h4(import_dsh_client_ui_primitives4.Button, { variant, className, disabled, onClick }, label);
 }
 function strokeIcon(d) {
-  return h3("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, focusable: "false" }, h3("path", { d, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }));
+  return h4("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, focusable: "false" }, h4("path", { d, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }));
 }
 function moreIcon() {
-  return h3("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, focusable: "false" }, [3.5, 8, 12.5].map(function(cx) {
-    return h3("circle", { key: cx, cx, cy: 8, r: 1.15, fill: "none", stroke: "currentColor", strokeWidth: 1.5 });
+  return h4("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, focusable: "false" }, [3.5, 8, 12.5].map(function(cx) {
+    return h4("circle", { key: cx, cx, cy: 8, r: 1.15, fill: "none", stroke: "currentColor", strokeWidth: 1.5 });
   }));
 }
 function iconButton(label, icon, onClick, danger, disabled) {
-  return h3(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", className: "dssm-icon-action" + (danger ? " dssm-icon-danger" : ""), disabled, "aria-label": label, title: label, icon, style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" }, onClick });
+  return h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", className: "dssm-icon-action" + (danger ? " dssm-icon-danger" : ""), disabled, "aria-label": label, title: label, icon, style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" }, onClick });
 }
 function filterActionButton(label, icon, onClick, disabled) {
-  return h3(import_dsh_client_ui_primitives4.Button, {
+  return h4(import_dsh_client_ui_primitives4.Button, {
     className: "dssm-icon-action",
     variant: "outline",
     size: "sm",
@@ -18370,7 +18945,7 @@ function filterActionButton(label, icon, onClick, disabled) {
   });
 }
 function enableSwitch(on, label, disabled, onToggle) {
-  return h3("button", {
+  return h4("button", {
     type: "button",
     role: "switch",
     "aria-checked": on,
@@ -18381,7 +18956,7 @@ function enableSwitch(on, label, disabled, onToggle) {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation();
       onToggle();
     }
-  }, h3("span", { className: "dssm-enable-switch-thumb", "aria-hidden": "true" }));
+  }, h4("span", { className: "dssm-enable-switch-thumb", "aria-hidden": "true" }));
 }
 var DSH_ICON_B64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAJ/ElEQVR42m2XbYxc1XnHf8+5987emdmZnfV6jb1mbWyzxiEUxwYacEmgxQ40QCipSSvUL60KtiMEVSOhJh+Squ2H9EMiFdEYQtKIEtrQkFCRurFCJVzb4PLit9iO7XUMBq+9Xu/b7Lzcua/n6Yc763WkHOno3HPmaP7/5/05wlVj9Lg6a2+SbH7/9BmtBucantQVMwCzdTCSTxEwwKwBUwe6Z7CwIsKST1aTZ26WxhWQHeqwcwFDrpyPqrNzrWT/+GtdVhnksXbIfZOXGZ6ZygrtjhJEKmEihBF0YogiiBNI43zNLGQJaAaphdSK2kwQY2K/xPlKL7s3reCFf31ExnlCHZ7NSQjAE6fVefYGyXZe0q047MRn8fQsTM/C3By0A2h3IIigE0IY5zNJIemuWQppCjaFLANrQW1OyCoYFwowdd0wO478lbw6T0J27FFn592S7ZzQh50CP23OwUwjTVqROu0AabeFIIQghE4sdEKI4gXgefAsywlolmvDdsHzqaqZZgmeV67AyiG++MuvyGvsUEdQlW+dYAklTkWWvnojsWFqnCCEoJNLH0b57ESSS95Ve5LkoFmWk7DZVdIrYIEM1Co2Z5QltmDKvpm79x7W/cfDXDaIaOyz3VaoTU4lWSs0TqMNra7aO9ECgSTObZ52wWwXOJtXfZeM2lxLrZbSailZprmt1TiujbKOUtv/HttB1AVkNuT+pIPOdUSiGIIYmp0cUFMhirtq70qddO09L7XOS6zgKMw1wVHlE0ug1AOnJiBVMCgYkSxExzvh/ar6d85XD2h1Yo6vNQMqrZaVekfEQfAtpLEwF+QgcXKV3ZP8rB3lROZNFYUQTUHRV975FgyNwGkVShYujisFT1FVseqKpKEZjVovuLPTrUJIjxuLx0wThn2oJRGtAZ9qqsydhQuXcymzGMTmkk8HsLwKQQK1XlheUXpLuf23fhbqvfDkPwtpBMs7iuvmeUFEMChixG2PdwpuO840UEgsNAPoqzq8+/ok7/QshqESvz+c8fnlQqigAh0rVDy4ZRBePCtsGoLhGnz/EMw40Ajhy28APwTEcuMaOHcYPG8h8yjgGCj2WnUdgU6QEzARHLwEn7trgIOvT5AOreLNsw7/WwAbZhBbCCyklq9/w+PJb7cIPmn4hy0ep3/WZNEQ+E7GSI9lcNBh0UCNt054JCheNz0KICgKoDVcBOIoJ6AZXLpsOTxQ5r7VPj8/eIKl1/gMVn28AvhVodAPmWt4+ewgt66bohm5/LixktvvzZCiS2xd2olwAYfNG5VDx1NmFTyjueh2PkvnhFyRPK1mCmmS22yuaRnZsIzKjGHj5gorP1HiR29BpwPtGAhhz2tAsBJGL3J6TiAsQdJN8b4FG/NexaWvJlwMXayAS4wVEGMQEXSeQJYIVqHRgqEiPPVHsO3fMupBH/t/5TA6FzG1P8pTHLkn9vrCbatcfucGODE9zuprCizuFa6twg92X+b9McPUqWs5earEK3+9i8Pnynzz9bupLQpIEUQMKLjUwSZ5nKYxRJpnPJ1twuRpZi/DbLPEfZt6eH7HNdQWLaFagbAZ4Pf7wMBCObUxmAIzaQ/vv+lxTgr87SP7+NKmb/Olde8w0/xPvntgM+UKYAVQjDGQZpAm0GPggwnl7feEW8otaAjldWth/U2s/d2VrFhT5f0jezh6/Ah+f4lmYJiaDQH4+jf+njvv2gJALA4YS1ngZ4eWwodnsB9Y9n68Bq8ExiyEg5mhWzC6zuEXhFfezbjtzuU4q9eQpRb8jCPjuX1Xr1rDtm3b+OrffI1KCRb3+wDU63Xe2r83/w/XARXKbsLBYyPc/8rr3POLQ5waX0Wfn2DtfB8guIvoptHuKPbAbAjGKisGXT6aDmFQGavnv6tCX/9i/vCBL/Dmm3s4duxXbNh4Cw8+8CAfnc8vtSMHkhSbGYrLAv579FPgwkBfSpIaVKDbzuAKeb1Wm4eIkbwATc3A9cs9PhwLAMuFdk6g6jn814//Ha9S5eK58xCHfObOWwGHzVvuRjXm1FwBvCInJ4CLHoUVlmLBEqcGUFRBsCAGdwZwc9++0k65Lpy7pFy/3OONCIxNiWKX7x1IeWD9EO/PwdFjGauXDjO5Ypitz8NnF7/Kkzc+Ah34yR3LCD6znl8Hd7Dnwzv4yhtbiKyh4Nhc0Nz/unkgL9l5huo2aJWicPgDywO3uqxd5TM6VodajcdeKsHLwOk2jz4K2zf5TM6kLL2jh2uLa8h6v4N1Psazv6SUnuDmwm5ufgj2jo3yk0Mj+H2W7ErDmGvDRYC0uydn5nswMaf8YHfIQxuLnKwpZycmOHnwHIxfhHKDl/98B8cn4PS08Mc3KWo20Ag3IIMQZBAIDJ5+DPf499j78Qj0dIvRFSgL1HDnQeejoLulvyoc/EA5uL/BXzzez94LFj9tEk/s4+mnNuShty/jUmioeUrBZFhr8QSqvrJ8sAc3OMDRsXVMjkPfIktmBZFucyICWscNW05+1G0oxORx6jh5tvrcvRXC6zyuTxexcdsXOHbhQdavy9n+2Q2C6yi/t0yZCg1BLNRDKDuG0TkYjqp858yXc+c2GapObmqTmyAsuOKWV5fjbExScbq9vgHjgLGCWmHDzS4feZa4CK/sF5qzwtMnhaVbM14cNfzJ9cpMB+qR4rtwUz/8zzQ89AsouG+zpgSFXsjUxZhcemsgTZ207A/F7o82m+ba/9MxT1gqGVYsjhhwXOjxDY2OcGrUcPzdDEoWjre5fUvCWNDPbEcJM5gI4Ew9L1TXVZVXDyZwpEDclzLdC70lQ9qVXBFrHUzmMvbDR6XpiqC3P8uuTsRtUScPDtP1lGq/Yde+hKXXdvCShORMg8/fVeabf9pPf8mycQCqjpJk8Kl+CBMFY3hoRcJLMxPQKtIu+TjFXoxnsSLY2KqUkaUD7BJBDaiMjPCcSamr6zh5Ys5dotgDc4nH8cMxzvkLcHQfT/9BzOJFDs1EWVYzOCUXt+ziFl3coke5zyEMEzjyNly4QNwRdN7F1GZpwXF6LPVPj/AcqMgTj6vz7Hclu+dFfXjyMj9tNUCyLFGLk1nEKsSpQxRYmjNtssYkg8U2DimlgqHkC6WiS7HHoVxy8Uo+Pz8QE0c+hWW9uL1FnB5RRLLYMV5vBVYM8cXD2+Q1tqsjAE99pM4/rZRsy7/o1kuT7ExgcdLJK2Rqc3WkNm8HghCCBtABoiRvQtI0LxIWcBxYUqJQzT+NC3iAD77D1PAQO448ftXTbD72n9ymzjPPS/aXu3TZyUs81mxyX3uG4TSxBWstVlTymmEQILNCqnlXY5XfGILFiigGjGfiYpXzlRq7P72aF16697c8TufH/CP1yv6oVi+faHigCxeF3/j+rUMXLiy5sZo8s/6q5/l2dXhuAeP/AWX1Ntb7YoAWAAAAAElFTkSuQmCC";
 var WB_ICON_B64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAf9SURBVFhHrVdrUJTXGd7RVNgb4BUvqKg1qTUx1WobTczFmmj8007bmU4nPzrtjG3TSWc6bWf6h/udZW9cNYpREYGxYpJJrWljEzKt2XO+2wJyUURAEASBXdjL9+0uuzyd8wErC5lJL7wzz+zZc973fd73Oec7365GM8+SbtVuTXDU2xJIQ2cCqZcTSAOWBmqujgRHg3WlcGXLfM6oGWjdr42kLmAk9VgKbBEasUv6cNG8kdQrBlL/yxhyI6n7hZHUYamwVWjEJ+4hSL5x/OhO06J1BgO5/CuVPNFRn2oktQEjuYylgnWwHW1+NzrkCbTLbpzouLnIx0guK2zLNQZHrc1AarFU2N/ykUraKU/grjyJe8okWvwuPOv8YJGvgdRaNHpS02kgl7BUsA21RYnvKx70Brx4EPDiumsAiZSRPvHVO2raNXpyUdaTGiwFUsUravfdigc9s+T9QR8eBv0YCsp4p8cRG+Oo8bMCsFT4Ux8fJX4Q8GEg6MNg0I9HIRkjIUWd2+W8GhOj0ZMLWAok0osQfKPoC3gXEMsYDSkYnwrAPRXE1bFerKRMgZk4jY6cx/+DVLEBv+t1oGlyaFZuH4aCfgyHZDwOKRibUuCaCmAiHIQnHII3HEK77MKbHR+r8RodeQ//C55vvoqzI53oVibVQ8a6/ipif2QKSiSM4HQEoekIPnYPQKMl1fhvsEG4BPNgSwzxjNz+BXLPkHfIbvQGPJBniaemI4hgGnOm0ZKz+E9xouM6eO9j9AU86A96o3IvJHb6RvFW102s4y9EY9n4tz3/UgufbxotOQOGBFqNdfx5dbwQOnIGv++7pXYyn3g45MfjkByV+64ygZPdTTBSptbiPAzJ/AX83d3/pICd0mX8xdWHFv8YbvvH1QPyT88Qrox1wzbUgj/2fYFTw22zcnsxGPRF5Z4jZuP8hwLW8uegJae/Egn0DFr9YzMFHLrdqH5pk8fRIbtwR3bjnjKB+8qk2vGDgGcR8Yzciip3w1gXdjlroSOno9CTU9DTLwE5FfU5fLsR4elpaJK4sxB9j1XiLmUC3coEegKTC/bZFyM3I6beYRxr/wBaNWkVdLQKelIFPa2CgVTCwD4XglSqPsyXxVQ+aoUmjlSh/FGL2nUssXcRMTtkzOc3PZ/BSFknldDRSugpI6yEkVYggVYgkZYjRXgXb3X9FdvFaiSpczPzbJ35spiNYjU0K0gljnd+iN4Ae6wWyj2v63AA1SNt2MhXI55UQksroKMV0NMKGNXE5UiiZVhJy7GKK4PDM6ju8X3FjRS+EqtpqTrPfJgvi9GTClZAhZrw5kT/lxKzQ9Yf8OBYx/uIdzDfCmjVYJakDAlq0lKspnaspXYkc3as5+wYDHqiJ900cAvr+Zk15rOKK0USKVXjNStIORi+f+ejqNyjqtwzXbMCjnVcQxwpRzwph46UQU/LYFSTsGQsqQ3rORs2cVakcFZs4SzIevBptAAlMoWDLWewmbNgI2dFMmfDGmpDErVD8zVSCoYVpBSfTz6MEk+Gg+r1WTXcrK7FkVJoiR06YoeBsyORWrGKs2ItZ8EGzoLNXAm28iXYwRdjp1CM3WIJuuXRaBEXRwTsEIpVn028GcnUgtXUygqwYw5HO65iIhyAJxyM3tv7Wi8hjtgRT23QERsM1IpEasFPu97HuREnDt8+hy28CTv4IjwjFGE3X4g9QgH2CgV4u6sueunWjFDsFgrxNF+EVN6EFM6EdZwZmqeIDfPBDqEcmUIgElaLWUGsiCNWxFMrdNQKI7Vgu1SpvkyY9QZc2CWU4BtCAZ4T87FPzMcBKQ8HxVwcknLwh+46lPTfwGFnobq2WyzATr4QW/libOBMrAAr5qM/6FGTs0uiW3FjhcOKOGqBllig5yxIJGZs5u2qSnNmfvgp9gh52C/m4qCUg8NSNl6VsnCEwZmljtncC2IO9oq52CUUYAdfiBSumBVglp8iFsyBPTZzbyumhJZaEU/M0BEzjLQESZwJazkT8gY+ixbgCwfxRosVB6VsvKySZuINKQPHnBk41pyhjtncYWcWDkjZeE7Iw04uH1kPPglplpOSzuXEDIbN0mn4IqFoYmb7W2sQR83Q0hIYONNsAUXYxpvQF3BF/WwDf8OLEus2E69L6TjuTMcJZxrebJ4ZH3Vm4BUpE9+RsrBXzId9sAn3lfGAZrnDZF1OSsBgGqIx5MwaxjoRR0ugo8UwUhNW0iKs45h8+fhZVx3Cs+/4k13v4SUpA685M/C6Mw3HnWk40TwDNj7qTMcrUgbe7jqPu/KwmvuG646k0Xxh2bSMFMvLiAnXxu8u5Fe3Y9/t84inxdDTIiTSIqzhCrCBL8BWPg8vt9pxpNWOvWI2vitmqkW8KqXhNWcaviel4YgzXR3/pM2Cf7jbonnZ3WAe+fyQ+u9omaPo58tIMaqGpRjyObvh7kY8KYKOK0ICLcQqmo9kPh8pfB62CTl4RsjGswKTNgsHxEy8IGXgRTEdL0npONqci/OPmhCYt7XsgF98LFyK+X+4zFF08gdd154c7QX2w7t/hpYrhIEWIokWYA2Xh/V8LjbzudjO5+BpIRvfFLOwh8/Et8QMfFvMRHpvI0ZCsb+ARkPeadPDpvIY8jlLdNpSr453cvcUV4A9AfNtKORFqlQGLS2AgeYjieZhNZeLZC4Hm/gcbOFzsE3IxteFTPy48wyc3ie/epRICL3KWPC6q118p6fx+fmc/wYNNEiugm3b7wAAAABJRU5ErkJggg==";
@@ -18401,114 +18976,114 @@ var OC_P2 = "M21.193 9.753c2.574-.5 3.378 1.433 2.411 3.365-.58 1.159-1.476 1.36
 function getRootBrandIcon(key) {
   var k = String(key || "").toLowerCase();
   if (k === "preset" || k.startsWith("preset-")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "currentColor", d: "M12 2a2 2 0 0 1 2 2v1.05A7.002 7.002 0 0 1 20 12v1a3 3 0 0 1-3 3h-1v2a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3v-2H7a3 3 0 0 1-3-3v-1a7.002 7.002 0 0 1 6-6.95V4a2 2 0 0 1 2-2zm-3 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z" })
+      h4("path", { fill: "currentColor", d: "M12 2a2 2 0 0 1 2 2v1.05A7.002 7.002 0 0 1 20 12v1a3 3 0 0 1-3 3h-1v2a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3v-2H7a3 3 0 0 1-3-3v-1a7.002 7.002 0 0 1 6-6.95V4a2 2 0 0 1 2-2zm-3 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z" })
     );
   }
   if (k.includes("dsh")) {
-    return h3("img", { src: DSH_ICON_B64, width: 16, height: 16, alt: "\u5C0F\u539F\u529E\u516C", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
+    return h4("img", { src: DSH_ICON_B64, width: 16, height: 16, alt: "\u5C0F\u539F\u529E\u516C", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
   }
   if (k.includes("workbuddy")) {
-    return h3("img", { src: WB_ICON_B64, width: 16, height: 16, alt: "WorkBuddy", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
+    return h4("img", { src: WB_ICON_B64, width: 16, height: 16, alt: "WorkBuddy", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
   }
   if (k.includes("ccswitch") || k.includes("cc-switch")) {
-    return h3("img", { src: CCSWITCH_ICON_B64, width: 16, height: 16, alt: "CC Switch", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
+    return h4("img", { src: CCSWITCH_ICON_B64, width: 16, height: 16, alt: "CC Switch", style: { width: 16, height: 16, objectFit: "contain", borderRadius: 3, display: "block" } });
   }
   if (k.includes("qoder") || k.includes("lingma")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#2ADB5C", d: QODER_P0 }),
-      h3("path", { fill: "#ffffff", d: QODER_P1 })
+      h4("path", { fill: "#2ADB5C", d: QODER_P0 }),
+      h4("path", { fill: "#ffffff", d: QODER_P1 })
     );
   }
   if (k.includes("codex")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 16 16", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "currentColor", d: CODEX_D })
+      h4("path", { fill: "currentColor", d: CODEX_D })
     );
   }
   if (k.includes("cursor")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "currentColor", fillRule: "evenodd", d: CURSOR_D })
+      h4("path", { fill: "currentColor", fillRule: "evenodd", d: CURSOR_D })
     );
   }
   if (k.includes("claude")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#D97757", fillRule: "evenodd", clipRule: "evenodd", d: "M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" })
+      h4("path", { fill: "#D97757", fillRule: "evenodd", clipRule: "evenodd", d: "M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" })
     );
   }
   if (k.includes("gemini")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#3b82f6", d: "M12 2C12 7.5 7.5 12 2 12c5.5 0 10 4.5 10 10 0-5.5 4.5-10 10-10-5.5 0-10-4.5-10-10z" })
+      h4("path", { fill: "#3b82f6", d: "M12 2C12 7.5 7.5 12 2 12c5.5 0 10 4.5 10 10 0-5.5 4.5-10 10-10-5.5 0-10-4.5-10-10z" })
     );
   }
   if (k.includes("opencode")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "currentColor", d: "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z" })
+      h4("path", { fill: "currentColor", d: "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z" })
     );
   }
   if (k.includes("copilot")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "currentColor", d: "M12 2a8 8 0 0 0-8 8v4a4 4 0 0 0 4 4h1v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2h1a4 4 0 0 0 4-4v-4a8 8 0 0 0-8-8zm-3 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" })
+      h4("path", { fill: "currentColor", d: "M12 2a8 8 0 0 0-8 8v4a4 4 0 0 0 4 4h1v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2h1a4 4 0 0 0 4-4v-4a8 8 0 0 0-8-8zm-3 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" })
     );
   }
   if (k.includes("windsurf")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#00d084", fillRule: "evenodd", clipRule: "evenodd", d: WINDSURF_D })
+      h4("path", { fill: "#00d084", fillRule: "evenodd", clipRule: "evenodd", d: WINDSURF_D })
     );
   }
   if (k.includes("trae")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#32F08C", d: TRAE_D })
+      h4("path", { fill: "#32F08C", d: TRAE_D })
     );
   }
   if (k.includes("openclaw") || k.includes("clawdbot")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#FF4D4D", fillRule: "evenodd", d: OC_P0 }),
-      h3("path", { fill: "#FF4D4D", d: OC_P1 }),
-      h3("path", { fill: "#FF4D4D", d: OC_P2 })
+      h4("path", { fill: "#FF4D4D", fillRule: "evenodd", d: OC_P0 }),
+      h4("path", { fill: "#FF4D4D", d: OC_P1 }),
+      h4("path", { fill: "#FF4D4D", d: OC_P2 })
     );
   }
   if (k.includes("roo")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("path", { fill: "#eab308", fillRule: "evenodd", d: ROO_D })
+      h4("path", { fill: "#eab308", fillRule: "evenodd", d: ROO_D })
     );
   }
   if (k.includes("codebuddy")) {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-      h3("rect", { width: 24, height: 24, rx: 5, fill: "#2EA99D" }),
-      h3("path", { fill: "#ffffff", d: CB_P0 }),
-      h3("path", { fill: "#ffffff", d: CB_P1 })
+      h4("rect", { width: 24, height: 24, rx: 5, fill: "#2EA99D" }),
+      h4("path", { fill: "#ffffff", d: CB_P0 }),
+      h4("path", { fill: "#ffffff", d: CB_P1 })
     );
   }
-  return h3(
+  return h4(
     "svg",
     { viewBox: "0 0 24 24", width: 16, height: 16, style: { display: "block" } },
-    h3("path", { fill: "#10b981", d: "M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h2a5 5 0 0 1 5 5v1a3 3 0 0 1 1 2.23V17a3 3 0 0 1-3 3h-1.1A6 6 0 0 1 12 22a6 6 0 0 1-4.9-2H6a3 3 0 0 1-3-3v-1.77A3 3 0 0 1 4 13v-1a5 5 0 0 1 5-5h2V5.73A2 2 0 0 1 10 4a2 2 0 0 1 2-2zm-3 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm-6 5a4 4 0 0 0 6 0H9z" })
+    h4("path", { fill: "#10b981", d: "M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h2a5 5 0 0 1 5 5v1a3 3 0 0 1 1 2.23V17a3 3 0 0 1-3 3h-1.1A6 6 0 0 1 12 22a6 6 0 0 1-4.9-2H6a3 3 0 0 1-3-3v-1.77A3 3 0 0 1 4 13v-1a5 5 0 0 1 5-5h2V5.73A2 2 0 0 1 10 4a2 2 0 0 1 2-2zm-3 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm-6 5a4 4 0 0 0 6 0H9z" })
   );
 }
 function resolveRepoBrand(url, repo) {
@@ -18551,13 +19126,13 @@ function renderRepoBrandIconByUrl(url, repo) {
     viewBox = "0 0 24 24";
     path2 = "M23.546 10.93L13.067.452a1.55 1.55 0 0 0-2.188 0L8.708 2.627l2.76 2.76a1.838 1.838 0 0 1 2.327 2.341l2.658 2.66a1.838 1.838 0 0 1 1.9 3.039a1.837 1.837 0 0 1-2.6 0a1.85 1.85 0 0 1-.404-1.996L12.86 8.955v6.525c.176.086.342.203.488.348a1.85 1.85 0 0 1 0 2.6a1.844 1.844 0 0 1-2.609 0a1.834 1.834 0 0 1 0-2.598c.182-.18.387-.316.605-.406V8.835a1.834 1.834 0 0 1-.996-2.41L7.636 3.7L.45 10.881c-.6.605-.6 1.584 0 2.189l10.48 10.477a1.545 1.545 0 0 0 2.186 0l10.43-10.43a1.544 1.544 0 0 0 0-2.187";
   }
-  return h3(
+  return h4(
     "span",
     { className: "dssm-brand-icon", "aria-hidden": true, title: brand },
-    h3(
+    h4(
       "svg",
       { viewBox, width: 16, height: 16, fill: "currentColor", focusable: "false" },
-      h3("path", { d: path2 })
+      h4("path", { d: path2 })
     )
   );
 }
@@ -18672,6 +19247,7 @@ var SourceSelect = createSourceSelect(react);
 var destinationKit = createDestinationKit({ react, SourceSelect, translateError });
 var DestinationPicker = destinationKit.DestinationPicker;
 var useRepositoryUI = createNacosUI({ react, Modal, Input, Button: import_dsh_client_ui_primitives4.Button, SourceSelect, destination: destinationKit, api: callApi, headers: MUTATION_HEADERS, translateError });
+var managerNavigation = createManagerNavigation();
 function hostLocale() {
   return localeService?.getLocale?.().active;
 }
@@ -18750,7 +19326,7 @@ function Modal(props) {
       document.removeEventListener("keydown", onKey, true);
     };
   }, []);
-  return h3(import_dsh_client_ui_primitives4.Modal, {
+  return h4(import_dsh_client_ui_primitives4.Modal, {
     open: true,
     title: props.title,
     description: props.description,
@@ -18759,13 +19335,13 @@ function Modal(props) {
     closeLabel: props.closeLabel || "Close",
     className: ["dssm-modal", props.className].filter(Boolean).join(" "),
     contentClassName: ["dssm-modal-content", props.contentClassName].filter(Boolean).join(" ")
-  }, props.children ? h3("div", { ref: bodyRef }, props.children) : void 0);
+  }, props.children ? h4("div", { ref: bodyRef }, props.children) : void 0);
 }
 function SkillManagerSection(props) {
   var t = resolveT(props && props.t);
   var sessionId = props && props.useSessions ? props.useSessions(currentSessionId) : void 0;
   var scopes = react.useState("user"), filtersState = react.useState({}), expandedState = react.useState({});
-  return h3(SkillManagerView, Object.assign({}, props, { t, key: sessionId || "no-session", sessionId, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
+  return h4(SkillManagerView, Object.assign({}, props, { t, key: sessionId || "no-session", sessionId, scope: scopes[0], setScope: scopes[1], savedFilters: filtersState[0], setSavedFilters: filtersState[1], expanded: expandedState[0], setExpanded: expandedState[1] }));
 }
 function SkillManagerView(props) {
   var t = resolveT(props && props.t);
@@ -18818,12 +19394,12 @@ function SkillManagerView(props) {
   var ds = react.useState(null), detail = ds[0], setDetail = ds[1];
   var dsk = react.useState(null), detailSkill = dsk[0], setDetailSkill = dsk[1];
   var copySt = react.useState("idle"), copyState = copySt[0], setCopyState = copySt[1];
-  function copyText(text7) {
+  function copyText(text8) {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       setCopyState("failed");
       return;
     }
-    navigator.clipboard.writeText(text7).then(function() {
+    navigator.clipboard.writeText(text8).then(function() {
       setCopyState("copied");
       setTimeout(function() {
         setCopyState("idle");
@@ -18845,7 +19421,9 @@ function SkillManagerView(props) {
     };
   }, []);
   function refresh(silent) {
-    if (!silent) setSnapshot({ loading: true, error: null, data: snapshot.data });
+    if (!silent) setSnapshot(function(previous3) {
+      return { loading: true, error: null, data: previous3.data };
+    });
     return sessionApi("/state").then(function(data2) {
       setSnapshot({ loading: false, error: null, data: data2 });
       return data2;
@@ -19105,6 +19683,7 @@ function SkillManagerView(props) {
     }) || overridableRoots[0];
     openRootPath(target);
   }
+  var fcs = react.useState(null), focusSkill = fcs[0], setFocusSkill = fcs[1];
   var filterKey = scope === "project" ? "project" : "user", filters = savedFilters[filterKey] || { query: "", source: "", status: "" }, query = filters.query, source = filters.source;
   function updateFilter(key, value) {
     setSavedFilters(function(previous3) {
@@ -19119,6 +19698,22 @@ function SkillManagerView(props) {
   }
   var selectedDetail = workspaceDetails[selectedWorkspace];
   var roots = scope === "trash" ? [] : scope === "project" ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
+  var locateTargetRoot = function() {
+    if (!focusSkill || focusSkill.scope !== scope) return "";
+    var candidates2 = focusSkill.source ? roots.filter(function(r) {
+      return r.key === focusSkill.source;
+    }) : roots;
+    var matched = candidates2.find(function(r) {
+      return (r.skills || []).some(function(s) {
+        return s.name === focusSkill.name;
+      });
+    });
+    return matched ? matched.key : "";
+  }();
+  function locateProps(rootKey, name2) {
+    if (!focusSkill || focusSkill.scope !== scope || !locateTargetRoot || focusSkill.name !== name2 || locateTargetRoot !== rootKey) return {};
+    return { "data-located": "true", ref: locatedRef };
+  }
   var filteredOptionsRoots = roots.filter(function(r) {
     return (r.skills || []).length > 0;
   });
@@ -19147,9 +19742,7 @@ function SkillManagerView(props) {
       var items = listed.items || [];
       setWorkspaceRows(items);
       setWorkspaceList({ loading: false, error: null });
-      var selected = items.find(function(row) {
-        return row.available && workspacePath(row) === selectedWorkspaceRef.current;
-      }) || items.find(function(row) {
+      var selected = matchWorkspaceRow(items, selectedWorkspaceRef.current) || items.find(function(row) {
         return row.available && workspacePath(row);
       });
       var path2 = selected ? workspacePath(selected) : "";
@@ -19221,7 +19814,7 @@ function SkillManagerView(props) {
     return translateOrFallback(t, "root." + (item.root?.localeKey || item.root?.key || "dsh"), item.root?.label || t("root.dsh"));
   }
   function renderRootIcon(key) {
-    return h3("span", { className: "dssm-brand-icon", "aria-hidden": true, style: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, flexShrink: 0 } }, getRootBrandIcon(key));
+    return h4("span", { className: "dssm-brand-icon", "aria-hidden": true, style: { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 16, height: 16, flexShrink: 0 } }, getRootBrandIcon(key));
   }
   var options = [{
     value: "",
@@ -19234,7 +19827,7 @@ function SkillManagerView(props) {
   }));
   function renderLinkedNote(skill) {
     if (skill.linked !== true) return null;
-    return h3("div", { className: "dssm-note" }, t("skill.linked"));
+    return h4("div", { className: "dssm-note" }, t("skill.linked"));
   }
   function renderFallback(skill) {
     if (!skill.fallbackTo) return null;
@@ -19242,15 +19835,15 @@ function SkillManagerView(props) {
       return root4.key === skill.fallbackTo.root;
     });
     if (!target) return null;
-    return h3("div", { className: "dssm-note dssm-fallback" }, t("status.fallback." + skill.fallbackTo.scope, { source: rootDisplayName(t, target) }));
+    return h4("div", { className: "dssm-note dssm-fallback" }, t("status.fallback." + skill.fallbackTo.scope, { source: rootDisplayName(t, target) }));
   }
   function renderInvocationBadge(skill) {
     var kind = skillDeclaredInvocationKind(skill);
     if (kind !== "manual") return null;
-    return h3("span", {
+    return h4("span", {
       className: "dssm-invocation-badge",
       title: t("invocation.manualOnlyTip")
-    }, h3(HostTag, {
+    }, h4(HostTag, {
       tone: "neutral"
     }, t("invocation.manualOnly")));
   }
@@ -19262,7 +19855,7 @@ function SkillManagerView(props) {
     var isExplicitDisabled = skill && (skill.enabled === false || skill.managerOverride === false);
     var declaredKind = skill ? skillDeclaredInvocationKind(skill) : "all";
     var tipKey = isShadowed ? "token.badgeTip.shadowed" : isExplicitDisabled ? "token.badgeTip.disabled" : declaredKind === "manual" ? "token.badgeTip.manualOnly" : declaredKind === "none" ? "token.badgeTip.blocked" : "token.badgeTip";
-    return h3("span", {
+    return h4("span", {
       className: "dssm-token-badge",
       tabIndex: 0,
       role: "note",
@@ -19278,26 +19871,26 @@ function SkillManagerView(props) {
     var isExplicitDisabled = skill && (skill.enabled === false || skill.managerOverride === false);
     var declaredKind = skill ? skillDeclaredInvocationKind(skill) : "all";
     var noteKey = isShadowed ? "token.note.shadowed" : isExplicitDisabled ? "token.note.disabled" : declaredKind === "manual" ? "token.note.manualOnly" : declaredKind === "none" ? "token.note.blocked" : "token.note";
-    return h3(
+    return h4(
       "div",
       { className: "dssm-detail-tokens" },
-      h3("span", { className: "dssm-token-line" }, t("token.detailLine", { description: descStr, body: bodyStr })),
-      h3("span", { className: "dssm-token-note" }, t(noteKey))
+      h4("span", { className: "dssm-token-line" }, t("token.detailLine", { description: descStr, body: bodyStr })),
+      h4("span", { className: "dssm-token-note" }, t(noteKey))
     );
   }
   function renderDetailPolicy(skill) {
     if (!skill) return null;
     var kind = skillDeclaredInvocationKind(skill);
     var colon = t("format.locale") === "zh-CN" ? "\uFF1A" : ":";
-    var text7 = kind === "manual" ? t("detail.policy.manualOnly") : kind === "none" ? t("detail.policy.blocked") : t("detail.policy.all");
-    return h3(
+    var text8 = kind === "manual" ? t("detail.policy.manualOnly") : kind === "none" ? t("detail.policy.blocked") : t("detail.policy.all");
+    return h4(
       "div",
       { className: "dssm-detail-policy" },
-      h3(
+      h4(
         "div",
         { className: "dssm-detail-policy-item" },
-        h3("span", { className: "dssm-detail-policy-label" }, t("detail.invocation") + colon),
-        h3("span", { className: "dssm-detail-policy-val" }, text7)
+        h4("span", { className: "dssm-detail-policy-label" }, t("detail.invocation") + colon),
+        h4("span", { className: "dssm-detail-policy-val" }, text8)
       )
     );
   }
@@ -19308,7 +19901,7 @@ function SkillManagerView(props) {
     var color2 = isSuccess ? "var(--dsw-alias-state-success-primary, #51b976)" : isWarn ? "var(--dsw-alias-state-warn-primary, #d49245)" : isError ? "var(--dsw-alias-state-error-primary, #ef7272)" : "var(--dsw-alias-label-tertiary, #a0a0a0)";
     var iconD = isSuccess ? "M8 0a8 8 0 100 16A8 8 0 008 0zm3.28 6.72l-4 4a.75.75 0 01-1.06 0l-2-2a.75.75 0 111.06-1.06L7 9.44l3.47-3.47a.75.75 0 011.06 1.06z" : isWarn ? "M8 0a8 8 0 100 16A8 8 0 008 0zm3 8.75H5a.75.75 0 010-1.5h6a.75.75 0 010 1.5z" : isError ? "M8.982 1.566a1.13 1.13 0 00-1.96 0L.165 13.233c-.457.778.091 1.767.98 1.767h13.713c.889 0 1.438-.99.98-1.767L8.982 1.566zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 01-1.1 0L7.1 5.995A.905.905 0 018 5zm.002 6a1 1 0 110 2 1 1 0 010-2z" : "M8.28 1.34a.75.75 0 00-.56 0l-6.5 2.5a.75.75 0 000 1.41l6.5 2.5a.75.75 0 00.56 0l6.5-2.5a.75.75 0 000-1.41l-6.5-2.5zm5.97 6.41L8 10.15 1.75 7.75l-.5.19a.75.75 0 000 1.41l6.5 2.5a.75.75 0 00.56 0l6.5-2.5a.75.75 0 000-1.41l-.56-.2zM14.25 11.5L8 13.9 1.75 11.5l-.5.19a.75.75 0 000 1.41l6.5 2.5a.75.75 0 00.56 0l6.5-2.5a.75.75 0 000-1.41l-.56-.19z";
     var tooltip = title || t(key);
-    return h3(
+    return h4(
       "span",
       {
         className: "dssm-status " + (cls || ""),
@@ -19316,10 +19909,10 @@ function SkillManagerView(props) {
         "aria-label": tooltip,
         style: { display: "inline-flex", alignItems: "center", justifyContent: "center", color: color2, width: 20, height: 20, verticalAlign: "middle" }
       },
-      h3(
+      h4(
         "svg",
         { viewBox: "0 0 16 16", width: 14, height: 14, fill: "currentColor", "aria-hidden": true },
-        h3("path", { d: iconD })
+        h4("path", { d: iconD })
       )
     );
   }
@@ -19352,7 +19945,7 @@ function SkillManagerView(props) {
       return winner ? rootDisplayName(t, winner) : skill.shadowedBy.root;
     }() }) : void 0;
     var skillActions = [
-      h3(SourceSelect, { action: true, icon: moreIcon(), label: t("btn.more"), disabled: busy, options: menu, onChange: function(action) {
+      h4(SourceSelect, { action: true, icon: moreIcon(), label: t("btn.more"), disabled: busy, options: menu, onChange: function(action) {
         if (action === "detail") openDetail(root4, skill, workspacePath2);
         if (action.indexOf("category:") === 0) {
           var categoryId = action.slice("category:".length);
@@ -19368,7 +19961,7 @@ function SkillManagerView(props) {
         if (action === "trash") setModal({ type: "trash-confirm", root: root4.key, name: skill.name, workspace: workspacePath2 });
       } })
     ];
-    skillActions.push(h3("div", { className: "dssm-row-state" }, showStatus ? renderSkillStatusIcon(statusKey, statusTitle, cls) : null, showSwitch ? enableSwitch(enabled, t("skill.toggle") + " " + skill.name, busy || root4.enabled === false || !enabled && skill.loadable === false, function() {
+    skillActions.push(h4("div", { className: "dssm-row-state" }, showStatus ? renderSkillStatusIcon(statusKey, statusTitle, cls) : null, showSwitch ? enableSwitch(enabled, t("skill.toggle") + " " + skill.name, busy || root4.enabled === false || !enabled && skill.loadable === false, function() {
       post2(enabled ? "/disable" : "/enable", scoped({ root: root4.key, name: skill.name }));
     }) : null));
     var skillName = skill.declaredName || skill.name;
@@ -19377,11 +19970,14 @@ function SkillManagerView(props) {
     var canDrag = filters.group !== "repo" && (root4.mutable === true || !!(root4.categories && root4.categories.length));
     var descTitle = hasCustomNote ? skill.description ? `${skill.customNote}
 (${t("detail.description")}: ${skill.description})` : skill.customNote : skill.description || void 0;
-    return h3(
+    return h4(
       "div",
       {
         key: root4.key + ":" + skill.name,
         className: "dssm-skill-row",
+        "data-skill": skill.name,
+        "data-root": root4.key,
+        ...locateProps(root4.key, skill.name),
         draggable: canDrag,
         onDragStart: filters.group === "repo" ? void 0 : function(e) {
           if (!canDrag) return;
@@ -19419,9 +20015,9 @@ function SkillManagerView(props) {
           post2("/category-move", scoped({ root: root4.key, name: dragInfo.name, category: skill.categoryId || "", targetName: skill.name, position: e.clientY < rect.top + rect.height / 2 ? "before" : "after" }), "category.moved", { name: dragInfo.name });
         }
       },
-      canDrag ? h3("div", { className: "dssm-drag-handle", title: t("category.dragTip") }, "\u22EE\u22EE") : null,
-      h3("div", { className: "dssm-skill-copy" }, h3("div", { className: "dssm-name" }, skillName, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h3("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)),
-      h3("div", { className: "dssm-skill-actions" }, skillActions)
+      canDrag ? h4("div", { className: "dssm-drag-handle", title: t("category.dragTip") }, "\u22EE\u22EE") : null,
+      h4("div", { className: "dssm-skill-copy" }, h4("div", { className: "dssm-name" }, skillName, renderInvocationBadge(skill), renderTokenBadge(skill.descriptionTokens, skill.bodyTokens, skill)), h4("div", { className: "dssm-skill-desc" + (hasCustomNote ? " dssm-custom-note" : ""), title: descTitle }, description), renderLinkedNote(skill), renderFallback(skill)),
+      h4("div", { className: "dssm-skill-actions" }, skillActions)
     );
   }
   var rows = roots.flatMap(function(root4) {
@@ -19436,40 +20032,40 @@ function SkillManagerView(props) {
   var enabledDescriptionTokens = sumEnabledDescriptionTokens(rows);
   function sourceExtra(root4, workspacePath2, displayName) {
     var scoped = workspacePath2 ? { root: root4.key, workspace: workspacePath2 } : { root: root4.key };
-    var categoryAction = filters.group !== "repo" ? h3("button", { type: "button", className: "dssm-icon-action dssm-category-action", "aria-label": t("category.create"), title: t("category.create"), disabled: busy, onClick: function() {
+    var categoryAction = filters.group !== "repo" ? h4("button", { type: "button", className: "dssm-icon-action dssm-category-action", "aria-label": t("category.create"), title: t("category.create"), disabled: busy, onClick: function() {
       setCategoryName("");
       setModal({ type: "category-create", root: root4.key, workspace: workspacePath2 });
     } }, strokeIcon("M8 2.5H3a.5.5 0 0 0-.5.5v5l5.5 5.5L13.5 8M5 5h.01M12 1.5v5M9.5 4h5")) : null;
-    var directoryAction = !workspacePath2 && root4.mutable !== true && root4.kind !== "preset" && root4.scope !== "preset" ? h3("button", { type: "button", className: "dssm-icon-action", "aria-label": t("rootPath.edit"), title: t("rootPath.edit"), disabled: busy, onClick: function() {
+    var directoryAction = !workspacePath2 && root4.mutable !== true && root4.kind !== "preset" && root4.scope !== "preset" ? h4("button", { type: "button", className: "dssm-icon-action", "aria-label": t("rootPath.edit"), title: t("rootPath.edit"), disabled: busy, onClick: function() {
       openRootPath(root4);
     } }, strokeIcon("M7 12.5H2V3.5h4l1.5 2H14V7M13.5 11a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M12 7.5v1M12 13.5v1M8.5 11h1M14.5 11h1M9.5 8.5l.7.7M13.8 12.8l.7.7M9.5 13.5l.7-.7M13.8 9.2l.7-.7")) : null;
-    return h3(
+    return h4(
       "span",
       { className: "dssm-source-controls" },
-      h3("span", { className: "dssm-source-management" }, h3("span", { className: "dssm-source-action-slot" }, categoryAction), h3("span", { className: "dssm-source-action-slot" }, directoryAction)),
-      h3("span", { className: "dssm-source-enabled" }, canToggleSource(root4) ? h3(SkillSwitch, { on: root4.enabled, disabled: busy, label: t("source.toggle") + " " + displayName, onClick: function() {
+      h4("span", { className: "dssm-source-management" }, h4("span", { className: "dssm-source-action-slot" }, categoryAction), h4("span", { className: "dssm-source-action-slot" }, directoryAction)),
+      h4("span", { className: "dssm-source-enabled" }, canToggleSource(root4) ? h4(SkillSwitch, { on: root4.enabled, disabled: busy, label: t("source.toggle") + " " + displayName, onClick: function() {
         post2(root4.enabled ? "/source-disable" : "/source-enable", scoped);
       } }) : null)
     );
   }
   function sourceColumns() {
-    return h3("div", { className: "dssm-source-columns", "aria-hidden": true }, ["sources", "count", "manage", "enabled"].map(function(column) {
-      return h3("span", { key: column }, t("layout." + column));
+    return h4("div", { className: "dssm-source-columns", "aria-hidden": true }, ["sources", "count", "manage", "enabled"].map(function(column) {
+      return h4("span", { key: column }, t("layout." + column));
     }));
   }
   function AntdFolderClosed() {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 1024 1024", width: 16, height: 16, "aria-hidden": true, focusable: "false", style: { display: "inline-block", verticalAlign: "-2px", flexShrink: 0, marginRight: 6 } },
-      h3("path", { fill: "#f59e0b", d: "M880 298.4H521L403.7 186.2a8.15 8.15 0 0 0-5.5-2.2H144c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V330.4c0-17.7-14.3-32-32-32z" })
+      h4("path", { fill: "#f59e0b", d: "M880 298.4H521L403.7 186.2a8.15 8.15 0 0 0-5.5-2.2H144c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h736c17.7 0 32-14.3 32-32V330.4c0-17.7-14.3-32-32-32z" })
     );
   }
   function AntdFolderOpen() {
-    return h3(
+    return h4(
       "svg",
       { viewBox: "0 0 1024 1024", width: 16, height: 16, "aria-hidden": true, focusable: "false", style: { display: "inline-block", verticalAlign: "-2px", flexShrink: 0, marginRight: 6 } },
-      h3("path", { fill: "#fde68a", opacity: 0.85, d: "M159 768h612.3l103.4-256H262.3z" }),
-      h3("path", { fill: "#f59e0b", d: "M928 444H820V330.4c0-17.7-14.3-32-32-32H473L355.7 186.2a8.15 8.15 0 0 0-5.5-2.2H96c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h698c13 0 24.8-7.9 29.7-20l134-332c1.5-3.8 2.3-7.9 2.3-12 0-17.7-14.3-32-32-32zM136 256h188.5l119.6 114.4H748V444H238c-13 0-24.8 7.9-29.7 20L136 643.2V256zm635.3 512H159l103.3-256h612.4L771.3 768z" })
+      h4("path", { fill: "#fde68a", opacity: 0.85, d: "M159 768h612.3l103.4-256H262.3z" }),
+      h4("path", { fill: "#f59e0b", d: "M928 444H820V330.4c0-17.7-14.3-32-32-32H473L355.7 186.2a8.15 8.15 0 0 0-5.5-2.2H96c-17.7 0-32 14.3-32 32v592c0 17.7 14.3 32 32 32h698c13 0 24.8-7.9 29.7-20l134-332c1.5-3.8 2.3-7.9 2.3-12 0-17.7-14.3-32-32-32zM136 256h188.5l119.6 114.4H748V444H238c-13 0-24.8 7.9-29.7 20L136 643.2V256zm635.3 512H159l103.3-256h612.4L771.3 768z" })
     );
   }
   function clearDragHighlights(element2) {
@@ -19493,7 +20089,7 @@ function SkillManagerView(props) {
     var scoped = function(extra) {
       return workspacePath2 ? Object.assign({}, extra, { workspace: workspacePath2 }) : extra;
     };
-    return h3(
+    return h4(
       "section",
       {
         key: root4.key + ":" + (bucket.id || "none"),
@@ -19528,10 +20124,10 @@ function SkillManagerView(props) {
           }
         }
       },
-      h3(
+      h4(
         "div",
         { className: "dssm-cat-head" },
-        h3(
+        h4(
           "button",
           { type: "button", className: "dssm-cat-main", "aria-expanded": open, onClick: function() {
             setExpanded(function(previous3) {
@@ -19540,10 +20136,10 @@ function SkillManagerView(props) {
               return Object.assign({}, previous3, next);
             });
           } },
-          h3("span", { className: "dssm-cat-title" }, open ? h3(AntdFolderOpen) : h3(AntdFolderClosed), bucket.name),
-          h3("span", { className: "dssm-count" }, t("category.progress", { count: counted.length, enabled: enabledCount, usable: usable.length }))
+          h4("span", { className: "dssm-cat-title" }, open ? h4(AntdFolderOpen) : h4(AntdFolderClosed), bucket.name),
+          h4("span", { className: "dssm-count" }, t("category.progress", { count: counted.length, enabled: enabledCount, usable: usable.length }))
         ),
-        h3(
+        h4(
           "span",
           { className: "dssm-source-actions", onClick: function(event) {
             event.stopPropagation();
@@ -19580,9 +20176,9 @@ function SkillManagerView(props) {
           })
         )
       ),
-      open ? bucket.skills.length ? h3("div", { className: "dssm-skill-list" }, bucket.skills.map(function(row) {
+      open ? bucket.skills.length ? h4("div", { className: "dssm-skill-list" }, bucket.skills.map(function(row) {
         return renderSkill(root4, row.skill, workspacePath2);
-      })) : h3("div", { className: "dssm-empty" }, t("category.empty")) : null
+      })) : h4("div", { className: "dssm-empty" }, t("category.empty")) : null
     );
   }
   function renderSourceBody(root4, filtered, workspacePath2, keyPrefix, scopeRows) {
@@ -19604,9 +20200,9 @@ function SkillManagerView(props) {
         return item.row;
       });
     };
-    if (!categories.length) return filtered.length ? h3("div", { className: "dssm-skill-list" }, orderRows(filtered, "").map(function(row) {
+    if (!categories.length) return filtered.length ? h4("div", { className: "dssm-skill-list" }, orderRows(filtered, "").map(function(row) {
       return renderSkill(root4, row.skill, workspacePath2);
-    })) : h3("div", { className: "dssm-empty" }, t("empty.source"));
+    })) : h4("div", { className: "dssm-empty" }, t("empty.source"));
     var known = {};
     var allRows = scopeRows || filtered;
     categories.forEach(function(item) {
@@ -19622,7 +20218,7 @@ function SkillManagerView(props) {
     });
     buckets.push({ id: "", name: t("category.uncategorized"), locked: true, skills: inCategory(filtered, ""), scope: inCategory(allRows, "") });
     var searching = !!(query || filters.status);
-    return h3("div", null, h3("p", { className: "dssm-note dssm-cat-note" }, t("category.note")), buckets.filter(function(bucket) {
+    return h4("div", null, h4("p", { className: "dssm-note dssm-cat-note" }, t("category.note")), buckets.filter(function(bucket) {
       return !searching || bucket.skills.length;
     }).map(function(bucket) {
       return renderCategory(root4, bucket, workspacePath2, keyPrefix, allRows);
@@ -19640,23 +20236,23 @@ function SkillManagerView(props) {
     var open = expanded[expansionKey] === void 0 ? workspacePath2 ? true : !!(query || activeSource || filters.status) : expanded[expansionKey];
     var displayName = workspacePath2 ? rootDisplayName(t, Object.assign({}, root4, { projectName: void 0 })) : rootDisplayName(t, root4);
     var readonlyRelative = (root4.kind === "preset" || root4.scope === "preset") && root4.native === false && root4.mutable === false;
-    return h3(
+    return h4(
       "section",
       { key: (keyPrefix || "") + root4.key, className: "dssm-source", "data-source-key": root4.key },
-      h3(
+      h4(
         "div",
         { className: "dssm-source-head" },
-        h3("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: function() {
+        h4("button", { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: function() {
           setExpanded(function(previous3) {
             var next = {};
             next[expansionKey] = !open;
             return Object.assign({}, previous3, next);
           });
-        } }, foldChevron(h3, open), h3("div", { className: "dssm-source-label" }, renderRootIcon(root4.key), h3("div", { className: "dssm-source-copy" }, h3("div", { className: "dssm-source-name" }, h3("span", { className: "dssm-source-title" }, displayName), root4.overridden ? h3("span", { className: "dssm-source-custom" }, t("rootPath.custom")) : readonlyRelative ? h3("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null), h3("span", { className: "dssm-source-path", title: root4.overridden ? t("rootPath.overrideTitle", { path: root4.defaultPath || "" }) : readonlyRelative ? t("preset.readonlyRelativeTitle") : root4.path }, root4.path)))),
-        h3("span", { className: "dssm-count dssm-source-count" }, t(countKey("summary.group", filtered.length), { count: filtered.length })),
+        } }, foldChevron(h4, open), h4("div", { className: "dssm-source-label" }, renderRootIcon(root4.key), h4("div", { className: "dssm-source-copy" }, h4("div", { className: "dssm-source-name" }, h4("span", { className: "dssm-source-title" }, displayName), root4.overridden ? h4("span", { className: "dssm-source-custom" }, t("rootPath.custom")) : readonlyRelative ? h4("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null), h4("span", { className: "dssm-source-path", title: root4.overridden ? t("rootPath.overrideTitle", { path: root4.defaultPath || "" }) : readonlyRelative ? t("preset.readonlyRelativeTitle") : root4.path }, root4.path)))),
+        h4("span", { className: "dssm-count dssm-source-count" }, t(countKey("summary.group", filtered.length), { count: filtered.length })),
         sourceExtra(root4, workspacePath2, displayName)
       ),
-      open ? h3("div", { className: "dssm-source-body", role: "region" }, renderSourceBody(root4, filtered, workspacePath2, keyPrefix, scopeRows)) : null
+      open ? h4("div", { className: "dssm-source-body", role: "region" }, renderSourceBody(root4, filtered, workspacePath2, keyPrefix, scopeRows)) : null
     );
   }
   function provenanceOfRow(row) {
@@ -19718,7 +20314,7 @@ function SkillManagerView(props) {
     return category || t("group.repoRoot");
   }
   function renderProvenanceSkills(rows2, workspacePath2) {
-    return h3("div", { className: "dssm-skill-list" }, rows2.map(function(row) {
+    return h4("div", { className: "dssm-skill-list" }, rows2.map(function(row) {
       return renderSkill(row.root, row.skill, workspacePath2);
     }));
   }
@@ -19728,13 +20324,13 @@ function SkillManagerView(props) {
   function renderProvenanceCategory(rootGroup, repoGroup, category, rows2, workspacePath2) {
     var catKey = JSON.stringify(["provcat", filterKey, workspacePath2 || "", rootGroup.key, repoGroup.key, category, query, activeSource, filters.status]);
     var open = expanded[catKey] === void 0 ? provenanceAutoOpen() : expanded[catKey];
-    return h3(
+    return h4(
       "section",
       { className: "dssm-cat dssm-prov-cat", key: catKey },
-      h3(
+      h4(
         "div",
         { className: "dssm-cat-head" },
-        h3(
+        h4(
           "button",
           { type: "button", className: "dssm-cat-main", "aria-expanded": open, onClick: function() {
             setExpanded(function(previous3) {
@@ -19743,9 +20339,9 @@ function SkillManagerView(props) {
               return Object.assign({}, previous3, next);
             });
           } },
-          foldChevron(h3, open),
-          h3("span", { className: "dssm-cat-title" }, categoryLabel(category)),
-          h3("span", { className: "dssm-count" }, t(countKey("summary.group", rows2.length), { count: rows2.length }))
+          foldChevron(h4, open),
+          h4("span", { className: "dssm-cat-title" }, categoryLabel(category)),
+          h4("span", { className: "dssm-count" }, t(countKey("summary.group", rows2.length), { count: rows2.length }))
         )
       ),
       open ? renderProvenanceSkills(rows2, workspacePath2) : null
@@ -19771,13 +20367,13 @@ function SkillManagerView(props) {
         return rows2.length ? renderProvenanceCategory(rootGroup, repoGroup, category, rows2, workspacePath2) : null;
       });
     }
-    return h3(
+    return h4(
       "section",
       { className: "dssm-cat dssm-prov-repo", key: repoGroup.key },
-      h3(
+      h4(
         "div",
         { className: "dssm-cat-head" },
-        h3(
+        h4(
           "button",
           { type: "button", className: "dssm-cat-main", "aria-expanded": open, onClick: function() {
             setExpanded(function(previous3) {
@@ -19786,13 +20382,13 @@ function SkillManagerView(props) {
               return Object.assign({}, previous3, next);
             });
           } },
-          foldChevron(h3, open),
+          foldChevron(h4, open),
           repoGroup.repo ? renderRepoBrandIconByUrl(repoGroup.url, repoGroup.repo) : null,
-          h3("span", { className: "dssm-cat-title" }, label),
-          h3("span", { className: "dssm-count" }, t(countKey("summary.group", repoGroup.rows.length), { count: repoGroup.rows.length })),
-          h3("span", { className: "dssm-prov-badge", title: t("group.hint") }, t("group.evidence." + repoGroup.kind))
+          h4("span", { className: "dssm-cat-title" }, label),
+          h4("span", { className: "dssm-count" }, t(countKey("summary.group", repoGroup.rows.length), { count: repoGroup.rows.length })),
+          h4("span", { className: "dssm-prov-badge", title: t("group.hint") }, t("group.evidence." + repoGroup.kind))
         ),
-        repoGroup.url ? h3("span", { className: "dssm-source-actions" }, h3("a", { className: "dssm-icon-action dssm-prov-repo-link", href: repoGroup.url, target: "_blank", rel: "noopener noreferrer", "aria-label": t("group.openRepo", { repo: repoGroup.repo || "" }), title: t("group.openRepo", { repo: repoGroup.repo || "" }), style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" } }, strokeIcon("M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5m4-1h3.5m0 0v3.5m0-3.5L7 10"))) : null
+        repoGroup.url ? h4("span", { className: "dssm-source-actions" }, h4("a", { className: "dssm-icon-action dssm-prov-repo-link", href: repoGroup.url, target: "_blank", rel: "noopener noreferrer", "aria-label": t("group.openRepo", { repo: repoGroup.repo || "" }), title: t("group.openRepo", { repo: repoGroup.repo || "" }), style: { width: 22, minWidth: 22, height: 22, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--dsw-radius-sm, 8px)" } }, strokeIcon("M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5m4-1h3.5m0 0v3.5m0-3.5L7 10"))) : null
       ),
       body
     );
@@ -19804,7 +20400,7 @@ function SkillManagerView(props) {
     var readonlyRelative = (rootGroup.root.kind === "preset" || rootGroup.root.scope === "preset") && rootGroup.root.native === false && rootGroup.root.mutable === false;
     var body = null;
     if (open) {
-      body = h3(
+      body = h4(
         "div",
         { className: "dssm-source-body", role: "region" },
         rootGroup.hasEvidence ? rootGroup.repos.map(function(repoGroup) {
@@ -19812,13 +20408,13 @@ function SkillManagerView(props) {
         }) : renderProvenanceSkills(rootGroup.rows, workspacePath2)
       );
     }
-    return h3(
+    return h4(
       "section",
       { key: rootGroup.key, className: "dssm-source", "data-source-key": rootGroup.key },
-      h3(
+      h4(
         "div",
         { className: "dssm-source-head" },
-        h3(
+        h4(
           "button",
           { type: "button", className: "dssm-source-toggle", "aria-expanded": open, onClick: function() {
             setExpanded(function(previous3) {
@@ -19827,21 +20423,21 @@ function SkillManagerView(props) {
               return Object.assign({}, previous3, next);
             });
           } },
-          foldChevron(h3, open),
-          h3("div", { className: "dssm-source-label" }, renderRootIcon(rootGroup.root.key), h3(
+          foldChevron(h4, open),
+          h4("div", { className: "dssm-source-label" }, renderRootIcon(rootGroup.root.key), h4(
             "div",
             { className: "dssm-source-copy" },
-            h3(
+            h4(
               "div",
               { className: "dssm-source-name" },
-              h3("span", { className: "dssm-source-title" }, displayName),
-              readonlyRelative ? h3("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null,
-              rootGroup.hasEvidence ? null : h3("span", { className: "dssm-prov-badge", title: t("group.noRepo") }, t("group.unknownSource"))
+              h4("span", { className: "dssm-source-title" }, displayName),
+              readonlyRelative ? h4("span", { className: "dssm-source-custom", title: t("preset.readonlyRelativeTitle") }, t("preset.readonlyRelative")) : null,
+              rootGroup.hasEvidence ? null : h4("span", { className: "dssm-prov-badge", title: t("group.noRepo") }, t("group.unknownSource"))
             ),
-            h3("span", { className: "dssm-source-path", title: readonlyRelative ? t("preset.readonlyRelativeTitle") : rootGroup.root.path }, rootGroup.root.path)
+            h4("span", { className: "dssm-source-path", title: readonlyRelative ? t("preset.readonlyRelativeTitle") : rootGroup.root.path }, rootGroup.root.path)
           ))
         ),
-        h3("span", { className: "dssm-count dssm-source-count" }, t(countKey("summary.group", rootGroup.rows.length), { count: rootGroup.rows.length })),
+        h4("span", { className: "dssm-count dssm-source-count" }, t(countKey("summary.group", rootGroup.rows.length), { count: rootGroup.rows.length })),
         sourceExtra(rootGroup.root, workspacePath2, displayName)
       ),
       body
@@ -19849,7 +20445,7 @@ function SkillManagerView(props) {
   }
   function renderProvenanceList(workspacePath2) {
     var rootGroups = collectProvenanceRoots();
-    if (!rootGroups.length) return h3("div", { className: "dssm-empty" }, query || filters.status ? t("empty.search") : t("empty.source"));
+    if (!rootGroups.length) return h4("div", { className: "dssm-empty" }, query || filters.status ? t("empty.search") : t("empty.source"));
     var reposSeen = /* @__PURE__ */ Object.create(null);
     rootGroups.forEach(function(group) {
       group.repos.forEach(function(repoGroup) {
@@ -19863,11 +20459,11 @@ function SkillManagerView(props) {
         if (repoGroup.fallback) unknownCount += repoGroup.rows.length;
       });
     });
-    return h3(
+    return h4(
       "div",
       { className: "dssm-sources dssm-provenance" },
-      h3("p", { className: "dssm-note dssm-prov-note" }, h3("strong", null, t("group.provenanceCount", { repos: repoCount, unknown: unknownCount })), " ", t("group.hint")),
-      h3("div", { className: "dssm-source-list" }, sourceColumns(), rootGroups.map(function(group) {
+      h4("p", { className: "dssm-note dssm-prov-note" }, h4("strong", null, t("group.provenanceCount", { repos: repoCount, unknown: unknownCount })), " ", t("group.hint")),
+      h4("div", { className: "dssm-source-list" }, sourceColumns(), rootGroups.map(function(group) {
         return renderProvenanceRoot(group, workspacePath2);
       }))
     );
@@ -19880,37 +20476,37 @@ function SkillManagerView(props) {
       var groups = roots.map(function(root4) {
         return renderRoot(root4, path2, void 0, path2 ? path2 + "|" : void 0);
       }).filter(Boolean);
-      body = groups.length ? h3("div", { className: "dssm-source-list" }, sourceColumns(), groups) : h3("div", { className: "dssm-empty" }, query || filters.status ? t("empty.search") : t("empty.source"));
+      body = groups.length ? h4("div", { className: "dssm-source-list" }, sourceColumns(), groups) : h4("div", { className: "dssm-empty" }, query || filters.status ? t("empty.search") : t("empty.source"));
     }
     if (project) {
-      if (workspaceList.error) body = h3("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.listFailed", { error: workspaceList.error }));
-      else if (workspaceList.loading || selectedWorkspace && (!selectedDetail || selectedDetail.loading)) body = h3("div", { className: "dssm-empty" }, t("workspace.loading"));
-      else if (!selectedWorkspace) body = h3("div", { className: "dssm-empty" }, t(workspaceRows.length ? "workspace.unavailable" : "project.empty"));
-      else if (selectedDetail?.error) body = h3("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.loadFailed", { error: selectedDetail.error }));
-      else if (!rows.length && !query && !filters.status) body = h3("div", { className: "dssm-empty" }, t("workspace.noSkills"));
+      if (workspaceList.error) body = h4("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.listFailed", { error: workspaceList.error }));
+      else if (workspaceList.loading || selectedWorkspace && (!selectedDetail || selectedDetail.loading)) body = h4("div", { className: "dssm-empty" }, t("workspace.loading"));
+      else if (!selectedWorkspace) body = h4("div", { className: "dssm-empty" }, t(workspaceRows.length ? "workspace.unavailable" : "project.empty"));
+      else if (selectedDetail?.error) body = h4("div", { className: "dssm-feedback dssm-error", role: "alert" }, t("workspace.loadFailed", { error: selectedDetail.error }));
+      else if (!rows.length && !query && !filters.status) body = h4("div", { className: "dssm-empty" }, t("workspace.noSkills"));
     }
-    return h3("div", { key: "sources", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-" + scope, className: "dssm-sources" }, body);
+    return h4("div", { key: "sources", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-" + scope, className: "dssm-sources" }, body);
   }
   function renderTrash() {
-    return h3(
+    return h4(
       "div",
       { key: "trash", id: "dssm-scope-panel", role: "tabpanel", "aria-labelledby": "dssm-tab-trash", className: "dssm-trash-panel" },
       data.trash.length ? data.trash.map(function(item) {
-        return h3(
+        return h4(
           "div",
           { key: item.id, className: "dssm-trash-item", role: "group", "aria-label": item.name },
-          h3(
+          h4(
             "div",
             { className: "dssm-trash-main" },
-            h3("div", { className: "dssm-name" }, item.name),
-            h3(
+            h4("div", { className: "dssm-name" }, item.name),
+            h4(
               "div",
               { className: "dssm-trash-meta" },
-              h3("time", { dateTime: item.deletedAt }, t("trash.deletedAt", { time: formatTrashTime(t, item.deletedAt) })),
-              h3("span", { className: "dssm-trash-source" }, t("trash.source", { source: trashRootLabel(item) }))
+              h4("time", { dateTime: item.deletedAt }, t("trash.deletedAt", { time: formatTrashTime(t, item.deletedAt) })),
+              h4("span", { className: "dssm-trash-source" }, t("trash.source", { source: trashRootLabel(item) }))
             )
           ),
-          h3(
+          h4(
             "div",
             { className: "dssm-trash-actions" },
             iconButton(t("btn.restore"), strokeIcon("M3.5 6.5A4.5 4.5 0 1 1 5 11.5M3.5 3.5v3h3"), function() {
@@ -19922,9 +20518,129 @@ function SkillManagerView(props) {
             }, true, busy)
           )
         );
-      }) : h3("div", { className: "dssm-empty" }, t("trash.empty"))
+      }) : h4("div", { className: "dssm-empty" }, t("trash.empty"))
     );
   }
+  function locateSkill(target) {
+    var nextScope = target.scope === "workspace" ? "project" : "user";
+    rs[1](null);
+    setSavedFilters(function(previous3) {
+      return Object.assign({}, previous3, { [nextScope]: { query: "", source: "", status: "", group: "" } });
+    });
+    if (target.scope === "workspace") {
+      selectedWorkspaceRef.current = target.workspace ?? "";
+      setSelectedWorkspace(target.workspace ?? "");
+      loadWorkspaces(true, true);
+    }
+    focusNonce.current++;
+    setFocusSkill({ scope: nextScope, source: target.source ?? "", name: target.name, workspace: target.scope === "workspace" ? target.workspace ?? "" : "", nonce: focusNonce.current });
+    setScope(nextScope);
+  }
+  var navigationSeq = react.useRef(0);
+  var focusNonce = react.useRef(0);
+  var locatedNonce = react.useRef(0);
+  var locatedTimer = react.useRef(null);
+  var locatedElement = react.useRef(null);
+  function clearLocatedHighlight() {
+    if (locatedTimer.current) {
+      clearTimeout(locatedTimer.current);
+      locatedTimer.current = null;
+    }
+    if (locatedElement.current) {
+      locatedElement.current.classList.remove("is-located");
+      locatedElement.current = null;
+    }
+  }
+  var locatedRef = function(element2) {
+    if (!element2 || !focusSkill || locatedNonce.current === focusSkill.nonce) return;
+    locatedNonce.current = focusSkill.nonce;
+    var flash = function() {
+      clearLocatedHighlight();
+      if (typeof element2.scrollIntoView === "function") element2.scrollIntoView({ block: "center" });
+      element2.classList.add("is-located");
+      locatedElement.current = element2;
+      locatedTimer.current = setTimeout(function() {
+        element2.classList.remove("is-located");
+        if (locatedElement.current === element2) locatedElement.current = null;
+        locatedTimer.current = null;
+      }, 2400);
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flash);
+    else flash();
+  };
+  react.useEffect(function() {
+    return clearLocatedHighlight;
+  }, []);
+  var revealedNonce = react.useRef(0);
+  react.useEffect(function() {
+    if (!focusSkill || revealedNonce.current === focusSkill.nonce) return;
+    var project = focusSkill.scope === "project";
+    if (project) {
+      if (workspaceList.loading) return;
+      if (workspaceList.error) return;
+      if (selectedWorkspace && (!selectedDetail || selectedDetail.loading)) return;
+      if (selectedDetail && selectedDetail.error) return;
+    } else {
+      if (snapshot.loading || !snapshot.data) return;
+      if (snapshot.error) return;
+    }
+    var targetRoots = project ? selectedWorkspace ? visibleSkillRoots(selectedDetail?.roots || []) : [] : scopeSkillRoots(allRoots);
+    var keys2 = locateExpansionKeys(focusSkill.scope, project ? selectedWorkspace + "|" : "", focusSkill.source, focusSkill.name, targetRoots);
+    revealedNonce.current = focusSkill.nonce;
+    if (!keys2.length) {
+      var matchedRoot = focusSkill.source ? targetRoots.find(function(r) {
+        return r.key === focusSkill.source;
+      }) : void 0;
+      var sourceName = matchedRoot ? rootDisplayName(t, matchedRoot) : translateOrFallback(t, "root." + focusSkill.source, focusSkill.source);
+      setFocusSkill(null);
+      rs[1]({
+        ok: false,
+        warning: true,
+        scope: focusSkill.scope,
+        text: focusSkill.source ? t("locate.missingSource", { name: focusSkill.name, source: sourceName }) : t("locate.missing", { name: focusSkill.name })
+      });
+      return;
+    }
+    rs[1](null);
+    setExpanded(function(previous3) {
+      var next = Object.assign({}, previous3);
+      keys2.forEach(function(key) {
+        next[key] = true;
+      });
+      return next;
+    });
+  }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading, workspaceList.error]);
+  var ess = react.useState(null), enterpriseSearch = ess[0], setEnterpriseSearch = ess[1];
+  function applyNavigation(request) {
+    if (!request || request.seq === navigationSeq.current) return;
+    navigationSeq.current = request.seq;
+    managerNavigation.ack(request.seq);
+    var plan = navigationPlan(request);
+    if (!plan) return;
+    if (plan.tab === "repositories") {
+      setScope("repositories");
+      setEnterpriseSearch(plan.search);
+      return;
+    }
+    if (plan.tab === "unchanged") {
+      clearLocatedHighlight();
+      setFocusSkill(null);
+      rs[1](null);
+      setEnterpriseSearch({ query: "", nonce: plan.reset.nonce });
+      return;
+    }
+    refresh(false);
+    locateSkill({ name: plan.name, scope: plan.tab === "project" ? "workspace" : "user", workspace: plan.workspace, source: plan.source });
+  }
+  var applyNavigationRef = react.useRef(applyNavigation);
+  applyNavigationRef.current = applyNavigation;
+  react.useEffect(function() {
+    if (props.acceptNavigation !== true) return;
+    applyNavigationRef.current(managerNavigation.read());
+    return managerNavigation.subscribe(function() {
+      applyNavigationRef.current(managerNavigation.read());
+    });
+  }, [props.acceptNavigation]);
   var repositoryUI = useRepositoryUI({
     active: scope === "repositories",
     t,
@@ -19940,44 +20656,20 @@ function SkillManagerView(props) {
         }) || !await loadWorkspaceDetail(target.workspace)) throw new Error("Local project skills refresh failed");
       }
     },
-    onNavigate: function(target) {
-      var nextScope = target.scope === "workspace" ? "project" : "user";
-      setSavedFilters(function(previous3) {
-        return Object.assign({}, previous3, { [nextScope]: { query: target.name, source: target.scope === "workspace" ? "" : "dsh", status: "", group: "" } });
-      });
-      setExpanded(function(previous3) {
-        var next = Object.assign({}, previous3), prefix = target.scope === "workspace" ? target.workspace + "|" : "";
-        Object.keys(next).forEach(function(key) {
-          var parts;
-          try {
-            parts = JSON.parse(key);
-          } catch {
-            return;
-          }
-          if (!Array.isArray(parts) || parts[1] !== prefix) return;
-          if (parts[0] === nextScope && parts[3] === target.name || parts[0] === "category" && (nextScope === "project" || parts[2] === "dsh")) delete next[key];
-        });
-        return next;
-      });
-      if (target.scope === "workspace") {
-        selectedWorkspaceRef.current = target.workspace;
-        setSelectedWorkspace(target.workspace);
-        loadWorkspaces(true, true);
-      }
-      setScope(nextScope);
-    }
+    onNavigate: locateSkill,
+    searchRequest: enterpriseSearch
   });
   var tabItems = ["user", "project", "repositories", "trash"].map(function(value) {
-    var text7 = t("scope." + value);
+    var text8 = t("scope." + value);
     var count = value === "trash" ? (data.trash || []).length : 0;
     return {
       value,
       id: "dssm-tab-" + value,
       panelId: "dssm-scope-panel",
-      label: count > 0 ? [text7, h3("span", { className: "dssm-trash-count" }, count)] : text7
+      label: count > 0 ? [text8, h4("span", { className: "dssm-trash-count" }, count)] : text8
     };
   });
-  var tabs = h3(import_dsh_client_ui_primitives4.SegmentedTabs, { key: "tabs", className: "dssm-scope-tabs", label: t("scope.label"), value: scope, onChange: function(next) {
+  var tabs = h4(import_dsh_client_ui_primitives4.SegmentedTabs, { key: "tabs", className: "dssm-scope-tabs", label: t("scope.label"), value: scope, onChange: function(next) {
     setScope(next);
     if (next === "project" || next === "trash") loadWorkspaces(next === "project");
     if (next === "trash") refresh(true);
@@ -20015,22 +20707,22 @@ function SkillManagerView(props) {
     else if (actionVal === "import") openImport();
     else if (actionVal === "root-path") openRootPathPicker();
   }
-  var skillControls = [h3("div", { key: "overview", className: "dssm-overview" }, scope === "project" ? null : h3("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function(item) {
-    return h3("div", { key: item[1], className: "dssm-stat" + (item[0] === "invalid" && summary.invalid > 0 ? " dssm-stat-warning" : "") }, h3("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), ""));
-  })), scope === "project" || enabledDescriptionTokens < 1 ? null : h3("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h3("span", { className: "dssm-token-summary-text" }, t("layout.tokens")), h3("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "\u2248" + enabledDescriptionTokens.toLocaleString(t("format.locale"))))), h3(
+  var skillControls = [h4("div", { key: "overview", className: "dssm-overview" }, scope === "project" ? null : h4("div", { key: "summary", className: "dssm-summary" }, [["total", "summary.total"], ["enabled", "summary.enabled"], ["disabled", "summary.disabled"], ["invalid", "summary.invalid"]].map(function(item) {
+    return h4("div", { key: item[1], className: "dssm-stat" + (item[0] === "invalid" && summary.invalid > 0 ? " dssm-stat-warning" : "") }, h4("strong", null, summary[item[0]]), t(countKey(item[1], summary[item[0]]), { count: summary[item[0]] }).replace(String(summary[item[0]]), ""));
+  })), scope === "project" || enabledDescriptionTokens < 1 ? null : h4("div", { key: "token-summary", className: "dssm-token-summary", title: t("token.note") }, h4("span", { className: "dssm-token-summary-text" }, t("layout.tokens")), h4("span", { className: "dssm-token-badge dssm-token-summary-badge" }, "\u2248" + enabledDescriptionTokens.toLocaleString(t("format.locale"))))), h4(
     "div",
     { key: "filters", className: "dssm-filters" },
-    h3("div", { className: "dssm-search-field" }, h3(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function(e) {
+    h4("div", { className: "dssm-search-field" }, h4(Input, { className: "dssm-search", allowClear: true, value: query, "aria-label": t("search"), placeholder: t("search.placeholder"), onChange: function(e) {
       setQuery(e.target.value);
     } })),
-    scope === "project" ? null : h3("div", { className: "dssm-source-filter" }, h3(SourceSelect, { value: activeSource, label: t("filter.source"), options, onChange: setSource })),
-    h3("div", { className: "dssm-status-filter" }, h3(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })),
-    scope === "project" ? h3("div", { className: "dssm-project-filter" }, h3(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !workspaceRows.length, options: workspaceRows.map(function(row) {
+    scope === "project" ? null : h4("div", { className: "dssm-source-filter" }, h4(SourceSelect, { value: activeSource, label: t("filter.source"), options, onChange: setSource })),
+    h4("div", { className: "dssm-status-filter" }, h4(SourceSelect, { values: ["group:" + (filters.group || ""), "status:" + (filters.status || "")], label: t("filter.status"), text: statusGroupLabel, options: statusOptions, onChange: onStatusGroupChange })),
+    scope === "project" ? h4("div", { className: "dssm-project-filter" }, h4(SourceSelect, { value: selectedWorkspace, label: t("filter.workspace"), disabled: workspaceList.loading || !workspaceRows.length, options: workspaceRows.map(function(row) {
       return { value: workspacePath(row), label: row.name + (!row.available ? " \xB7 " + (row.errorCode === "ENOENT" || row.errorCode === "ENOTDIR" ? t("workspace.missing") : row.errorCode === "EACCES" || row.errorCode === "EPERM" ? t("workspace.unreadable") : t("workspace.unavailable")) : "") + (workspaceRows.filter(function(other) {
         return other.name === row.name;
       }).length > 1 ? " \xB7 " + workspacePath(row) : ""), disabled: !row.available || !workspacePath(row) };
     }), onChange: selectWorkspace })) : null,
-    scope !== "trash" ? h3(
+    scope !== "trash" ? h4(
       "div",
       { className: "dssm-filter-actions" },
       filterActionButton(t("btn.refresh"), strokeIcon("M13.5 8A5.5 5.5 0 118 2.5c2.3 0 4.3 1.4 5.1 3.5m.4-3.5v3.5H10"), function() {
@@ -20039,23 +20731,23 @@ function SkillManagerView(props) {
       }, busy || snapshot.loading)
     ) : null
   )];
-  var content3 = [h3("style", { key: "css" }, CSS), h3("div", { key: "head-card", className: "dssm-section-card" }, h3("div", { key: "head", className: "dssm-head" }, h3("div", { className: "dssm-title-block" }, h3("div", { className: "dssm-title-row" }, h3("h2", { className: "dssm-title" }, t("title"))), h3("p", { className: "dssm-desc" }, t("desc"))), scope === "user" || scope === "project" ? h3(SourceSelect, { action: true, showLabel: true, icon: strokeIcon("M8 2.5v11M2.5 8h11"), label: t("layout.add"), ariaLabel: t("btn.add"), disabled: busy, options: addMenuOptions, onChange: onAddAction }) : null)), tabs].concat(scope === "trash" || scope === "repositories" ? [] : skillControls, [result && modal !== "import" ? h3("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function(warning, index3) {
-    return h3("div", { key: "warning-" + index3, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning));
-  }), [snapshot.error ? h3("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : snapshot.loading && !snapshot.data ? h3("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
-  if (modal === "create") content3.push(h3(Modal, { key: "create", title: t("create.title"), closeLabel: t("btn.close"), onClose: function() {
+  var content3 = [h4("style", { key: "css" }, CSS), h4("div", { key: "head-card", className: "dssm-section-card" }, h4("div", { key: "head", className: "dssm-head" }, h4("div", { className: "dssm-title-block" }, h4("div", { className: "dssm-title-row" }, h4("h2", { className: "dssm-title" }, t("title"))), h4("p", { className: "dssm-desc" }, t("desc"))), scope === "user" || scope === "project" ? h4(SourceSelect, { action: true, showLabel: true, icon: strokeIcon("M8 2.5v11M2.5 8h11"), label: t("layout.add"), ariaLabel: t("btn.add"), disabled: busy, options: addMenuOptions, onChange: onAddAction }) : null)), tabs].concat(scope === "trash" || scope === "repositories" ? [] : skillControls, [result && modal !== "import" ? h4("div", { key: "result", className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error") }, result.text) : null], (data.warnings || []).map(function(warning, index3) {
+    return h4("div", { key: "warning-" + index3, className: "dssm-feedback dssm-warning", role: "alert" }, translateError(t, warning));
+  }), [snapshot.error ? h4("div", { key: "error", className: "dssm-feedback dssm-error" }, snapshot.error) : null, scope === "repositories" ? repositoryUI.content : snapshot.loading && !snapshot.data ? h4("div", { key: "loading", className: "dssm-empty" }, t("loading")) : scope === "trash" ? renderTrash() : renderList()]);
+  if (modal === "create") content3.push(h4(Modal, { key: "create", title: t("create.title"), closeLabel: t("btn.close"), onClose: function() {
     setModal(null);
-  } }, h3("div", { className: "dssm-form" }, h3(DestinationPicker, { t, value: createDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations, presetDestinations, onChange: function(next) {
+  } }, h4("div", { className: "dssm-form" }, h4(DestinationPicker, { t, value: createDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations, presetDestinations, onChange: function(next) {
     setCreateDestination(Object.assign({}, createDestination, next));
   } }), [["name", "create.name", "create.name.placeholder"], ["description", "create.description", "create.description.placeholder"]].map(function(field) {
-    return h3("label", { key: field[0], className: "dssm-field" }, h3("span", { className: "dssm-label" }, t(field[1])), h3(Input, { value: form[field[0]], placeholder: t(field[2]), onChange: function(e) {
+    return h4("label", { key: field[0], className: "dssm-field" }, h4("span", { className: "dssm-label" }, t(field[1])), h4(Input, { value: form[field[0]], placeholder: t(field[2]), onChange: function(e) {
       updateForm(field[0], e.target.value);
     } }));
-  }), h3("label", { className: "dssm-field" }, h3("span", { className: "dssm-label" }, t("create.body")), h3(Input.TextArea, { rows: 8, value: form.body, placeholder: t("create.body.placeholder"), onChange: function(e) {
+  }), h4("label", { className: "dssm-field" }, h4("span", { className: "dssm-label" }, t("create.body")), h4(Input.TextArea, { rows: 8, value: form.body, placeholder: t("create.body.placeholder"), onChange: function(e) {
     updateForm("body", e.target.value);
-  } })), h3("p", { className: "dssm-help" }, t("create.chat.note"))), h3("div", { className: "dssm-modal-actions" }, hostButton(t("btn.cancel"), function() {
+  } })), h4("p", { className: "dssm-help" }, t("create.chat.note"))), h4("div", { className: "dssm-modal-actions" }, hostButton(t("btn.cancel"), function() {
     setModal(null);
   }, "outline"), hostButton(t("btn.create.now"), submitCreate, "primary", busy || !form.name.trim() || !form.description.trim() || !form.body.trim() || !destinationReady(createDestination, workspaceRows, userDestinations, presetDestinations)))));
-  if (modal === "import") content3.push(h3(
+  if (modal === "import") content3.push(h4(
     Modal,
     { key: "import", className: "dssm-modal-import", title: t("import.title"), closeLabel: t("btn.close"), onClose: function() {
       pickerOpenRef.current = false;
@@ -20063,15 +20755,15 @@ function SkillManagerView(props) {
       setResult(null);
       setModal(null);
     } },
-    h3("input", { ref: importInputRef, className: "dssm-hidden-input", type: "file", accept: ".zip,.md", onChange: function(event) {
+    h4("input", { ref: importInputRef, className: "dssm-hidden-input", type: "file", accept: ".zip,.md", onChange: function(event) {
       selectUploadFiles(event.target.files);
       event.target.value = "";
     } }),
-    h3("input", { ref: folderInputRef, className: "dssm-hidden-input", type: "file", multiple: true, webkitdirectory: "", directory: "", onChange: function(event) {
+    h4("input", { ref: folderInputRef, className: "dssm-hidden-input", type: "file", multiple: true, webkitdirectory: "", directory: "", onChange: function(event) {
       selectUploadFiles(event.target.files);
       event.target.value = "";
     } }),
-    h3(
+    h4(
       "div",
       { className: "dssm-dropzone", onDragOver: function(event) {
         event.preventDefault();
@@ -20085,25 +20777,25 @@ function SkillManagerView(props) {
           setResult({ ok: false, text: translateError(t, error) });
         });
       } },
-      h3("span", { className: "dssm-dropzone-title" }, t("upload.drop.title")),
-      h3("span", { className: "dssm-dropzone-copy" }, t("upload.drop.copy")),
-      h3("div", { className: "dssm-upload-choices" }, h3("button", { type: "button", className: "dssm-upload-link", disabled: busy, onClick: function(event) {
+      h4("span", { className: "dssm-dropzone-title" }, t("upload.drop.title")),
+      h4("span", { className: "dssm-dropzone-copy" }, t("upload.drop.copy")),
+      h4("div", { className: "dssm-upload-choices" }, h4("button", { type: "button", className: "dssm-upload-link", disabled: busy, onClick: function(event) {
         event.stopPropagation();
         openNativePicker(folderInputRef);
-      } }, t("btn.folder.pick")), h3("span", { className: "dssm-upload-divider" }, "/"), h3("button", { type: "button", className: "dssm-upload-link", disabled: busy, onClick: function(event) {
+      } }, t("btn.folder.pick")), h4("span", { className: "dssm-upload-divider" }, "/"), h4("button", { type: "button", className: "dssm-upload-link", disabled: busy, onClick: function(event) {
         event.stopPropagation();
         openNativePicker(importInputRef);
       } }, t("btn.file.pick")))
     ),
-    upload ? h3("div", { className: "dssm-file", title: upload.name }, h3("span", { className: "dssm-file-kind", "aria-hidden": "true" }, upload.kind === "zip" ? "ZIP" : upload.kind === "folder" ? "DIR" : "MD"), h3("span", { className: "dssm-file-name" }, upload.name), h3("span", { className: "dssm-file-meta" }, t(countKey("upload.selected", upload.count), { count: upload.count, size: upload.size < 1024 ? upload.size + " B" : Math.ceil(upload.size / 1024) + " KB" })), h3("button", { type: "button", className: "dssm-file-remove", "aria-label": t("upload.remove"), onClick: function() {
+    upload ? h4("div", { className: "dssm-file", title: upload.name }, h4("span", { className: "dssm-file-kind", "aria-hidden": "true" }, upload.kind === "zip" ? "ZIP" : upload.kind === "folder" ? "DIR" : "MD"), h4("span", { className: "dssm-file-name" }, upload.name), h4("span", { className: "dssm-file-meta" }, t(countKey("upload.selected", upload.count), { count: upload.count, size: upload.size < 1024 ? upload.size + " B" : Math.ceil(upload.size / 1024) + " KB" })), h4("button", { type: "button", className: "dssm-file-remove", "aria-label": t("upload.remove"), onClick: function() {
       setUpload(null);
     } }, "\xD7")) : null,
-    h3(DestinationPicker, { t, value: importDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations, presetDestinations, onChange: function(next) {
+    h4(DestinationPicker, { t, value: importDestination, disabled: busy, allowAgents: true, workspaces: workspaceRows, userDestinations, presetDestinations, onChange: function(next) {
       setImportDestination(Object.assign({}, importDestination, next));
     } }),
-    result ? h3("div", { className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error"), role: "alert" }, result.text) : null,
-    h3("div", { className: "dssm-upload-requirements" }, h3("div", { className: "dssm-label" }, t("upload.requirements")), h3("ul", null, h3("li", null, t("upload.requirement.skill")), h3("li", null, t("upload.requirement.frontmatter")), h3("li", null, t("upload.requirement.copy")))),
-    h3("div", { className: "dssm-modal-actions" }, hostButton(t("btn.cancel"), function() {
+    result ? h4("div", { className: "dssm-feedback" + (result.warning ? " dssm-warning" : result.ok ? "" : " dssm-error"), role: "alert" }, result.text) : null,
+    h4("div", { className: "dssm-upload-requirements" }, h4("div", { className: "dssm-label" }, t("upload.requirements")), h4("ul", null, h4("li", null, t("upload.requirement.skill")), h4("li", null, t("upload.requirement.frontmatter")), h4("li", null, t("upload.requirement.copy")))),
+    h4("div", { className: "dssm-modal-actions" }, hostButton(t("btn.cancel"), function() {
       pickerOpenRef.current = false;
       setUpload(null);
       setResult(null);
@@ -20113,7 +20805,7 @@ function SkillManagerView(props) {
   if (modal && typeof modal === "object" && modal.type === "root-path") {
     var rootPathModal = modal;
     var scanResult = customSourceScan;
-    content3.push(h3(
+    content3.push(h4(
       Modal,
       {
         key: "root-path",
@@ -20124,15 +20816,15 @@ function SkillManagerView(props) {
           setRootPathError(null);
         }
       },
-      h3(
+      h4(
         "div",
         { className: "dssm-form" },
-        h3("p", { className: "dssm-note" }, t("rootPath.desc")),
-        overridableRoots.length > 0 ? h3(
+        h4("p", { className: "dssm-note" }, t("rootPath.desc")),
+        overridableRoots.length > 0 ? h4(
           "label",
           { className: "dssm-field" },
-          h3("span", { className: "dssm-label" }, t("rootPath.source")),
-          h3(SourceSelect, {
+          h4("span", { className: "dssm-label" }, t("rootPath.source")),
+          h4(SourceSelect, {
             value: rootPathModal.root,
             label: t("rootPath.source"),
             disabled: busy,
@@ -20147,16 +20839,16 @@ function SkillManagerView(props) {
             }
           })
         ) : null,
-        h3(
+        h4(
           "label",
           { className: "dssm-field" },
-          h3("span", { className: "dssm-label" }, t("rootPath.label")),
-          h3(Input, { value: rootPathValue, placeholder: t("rootPath.placeholder"), disabled: busy, onChange: function(event) {
+          h4("span", { className: "dssm-label" }, t("rootPath.label")),
+          h4(Input, { value: rootPathValue, placeholder: t("rootPath.placeholder"), disabled: busy, onChange: function(event) {
             setRootPathValue(event.target.value);
             setRootPathError(null);
           } })
         ),
-        h3(
+        h4(
           "div",
           { className: "dssm-root-path-actions" },
           hostButton(t("rootPath.browse"), pickRootPathDirectory, "outline", busy || rootPathPicking),
@@ -20167,15 +20859,15 @@ function SkillManagerView(props) {
             removeCustomSourceEntry(rootPathModal.root);
           }, "outline", busy) : null
         ),
-        h3("p", { className: "dssm-help" }, t("rootPath.defaultHint", { path: rootPathModal.defaultPath || rootPathModal.path })),
-        rootPathError ? h3("div", { className: "dssm-feedback dssm-error", role: "alert" }, rootPathError) : null,
-        h3(
+        h4("p", { className: "dssm-help" }, t("rootPath.defaultHint", { path: rootPathModal.defaultPath || rootPathModal.path })),
+        rootPathError ? h4("div", { className: "dssm-feedback dssm-error", role: "alert" }, rootPathError) : null,
+        h4(
           "div",
           { className: "dssm-custom-sources" },
-          h3(
+          h4(
             "div",
             { className: "dssm-custom-source-head" },
-            h3("span", { className: "dssm-label" }, t("customSource.title")),
+            h4("span", { className: "dssm-label" }, t("customSource.title")),
             hostButton(customSourceOpen ? t("btn.cancel") : t("customSource.add"), function() {
               if (customSourceOpen) {
                 setCustomSourceOpen(false);
@@ -20184,28 +20876,28 @@ function SkillManagerView(props) {
               } else openCustomSourceForm();
             }, "outline", busy || customSourceBusy)
           ),
-          h3("p", { className: "dssm-help" }, t("customSource.desc")),
-          customSourceOpen ? h3(
+          h4("p", { className: "dssm-help" }, t("customSource.desc")),
+          customSourceOpen ? h4(
             "div",
             { className: "dssm-form" },
-            h3(
+            h4(
               "label",
               { className: "dssm-field" },
-              h3("span", { className: "dssm-label" }, t("customSource.label")),
-              h3(Input, { value: customSourceLabel, maxLength: 48, placeholder: t("customSource.label.placeholder"), disabled: busy || customSourceBusy, onChange: function(event) {
+              h4("span", { className: "dssm-label" }, t("customSource.label")),
+              h4(Input, { value: customSourceLabel, maxLength: 48, placeholder: t("customSource.label.placeholder"), disabled: busy || customSourceBusy, onChange: function(event) {
                 setCustomSourceLabel(event.target.value);
               } })
             ),
-            h3(
+            h4(
               "label",
               { className: "dssm-field" },
-              h3("span", { className: "dssm-label" }, t("customSource.path")),
-              h3(Input, { value: customSourcePath, placeholder: t("customSource.path.placeholder"), disabled: busy || customSourceBusy, onChange: function(event) {
+              h4("span", { className: "dssm-label" }, t("customSource.path")),
+              h4(Input, { value: customSourcePath, placeholder: t("customSource.path.placeholder"), disabled: busy || customSourceBusy, onChange: function(event) {
                 setCustomSourcePath(event.target.value);
                 setCustomSourceError(null);
               } })
             ),
-            h3(
+            h4(
               "div",
               { className: "dssm-root-path-actions" },
               hostButton(t("rootPath.browse"), pickCustomSourceDirectory, "outline", busy || customSourceBusy),
@@ -20214,12 +20906,12 @@ function SkillManagerView(props) {
                 submitCustomSources([{ label: (customSourceLabel || "").trim(), path: (customSourcePath || "").trim() }]);
               }, "primary", busy || customSourceBusy || !(customSourcePath || "").trim())
             ),
-            customSourceError ? h3("div", { className: "dssm-feedback dssm-error", role: "alert" }, customSourceError) : null,
-            scanResult ? h3(
+            customSourceError ? h4("div", { className: "dssm-feedback dssm-error", role: "alert" }, customSourceError) : null,
+            scanResult ? h4(
               "div",
               { className: "dssm-custom-scan" },
-              h3("p", { className: "dssm-help" }, t("customSource.scanResult", { count: scanResult.candidates.length, path: scanResult.root })),
-              scanResult.candidates.length ? h3("div", { className: "dssm-root-path-actions" }, hostButton(t("customSource.addAll"), function() {
+              h4("p", { className: "dssm-help" }, t("customSource.scanResult", { count: scanResult.candidates.length, path: scanResult.root })),
+              scanResult.candidates.length ? h4("div", { className: "dssm-root-path-actions" }, hostButton(t("customSource.addAll"), function() {
                 submitCustomSources(scanResult.candidates.filter(function(item) {
                   return !item.registered && !item.conflict;
                 }).map(function(item) {
@@ -20229,16 +20921,16 @@ function SkillManagerView(props) {
                 return !item.registered && !item.conflict;
               }))) : null,
               scanResult.candidates.map(function(item, index3) {
-                return h3(
+                return h4(
                   "div",
                   { key: "candidate-" + index3, className: "dssm-custom-candidate" },
-                  h3(
+                  h4(
                     "div",
                     { className: "dssm-custom-candidate-text" },
-                    h3("span", { className: "dssm-custom-candidate-name" }, item.label),
-                    h3("span", { className: "dssm-custom-candidate-meta" }, item.path + " \xB7 " + t(countKey("customSource.skillCount", item.skillCount), { count: item.skillCount }))
+                    h4("span", { className: "dssm-custom-candidate-name" }, item.label),
+                    h4("span", { className: "dssm-custom-candidate-meta" }, item.path + " \xB7 " + t(countKey("customSource.skillCount", item.skillCount), { count: item.skillCount }))
                   ),
-                  item.registered ? h3("span", { className: "dssm-custom-candidate-state" }, t("customSource.registered")) : item.conflict ? h3("span", { className: "dssm-custom-candidate-state" }, t("customSource.conflict")) : hostButton(t("customSource.addOne"), function() {
+                  item.registered ? h4("span", { className: "dssm-custom-candidate-state" }, t("customSource.registered")) : item.conflict ? h4("span", { className: "dssm-custom-candidate-state" }, t("customSource.conflict")) : hostButton(t("customSource.addOne"), function() {
                     submitCustomSources([{ label: item.label, path: item.path, group: item.group }]);
                   }, "outline", busy || customSourceBusy)
                 );
@@ -20247,7 +20939,7 @@ function SkillManagerView(props) {
           ) : null
         )
       ),
-      h3(
+      h4(
         "div",
         { className: "dssm-modal-actions" },
         hostButton(t("btn.cancel"), function() {
@@ -20263,19 +20955,19 @@ function SkillManagerView(props) {
   if (modal === "detail") {
     var currentDetail = detail;
     var detailTitle = currentDetail ? currentDetail.declaredName || currentDetail.name : "";
-    content3.push(h3(Modal, { key: "detail", className: "dssm-modal-wide", title: t("detail.title"), closeLabel: t("btn.close"), onClose: function() {
+    content3.push(h4(Modal, { key: "detail", className: "dssm-modal-wide", title: t("detail.title"), closeLabel: t("btn.close"), onClose: function() {
       setCopyState("idle");
       setDetailSkill(null);
       setModal(null);
-    } }, currentDetail ? h3("div", { className: "dssm-detail" }, h3("div", { className: "dssm-detail-head" }, h3("div", { className: "dssm-name", title: detailTitle }, detailTitle), currentDetail.body ? h3(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function() {
+    } }, currentDetail ? h4("div", { className: "dssm-detail" }, h4("div", { className: "dssm-detail-head" }, h4("div", { className: "dssm-name", title: detailTitle }, detailTitle), currentDetail.body ? h4(import_dsh_client_ui_primitives4.Button, { variant: "outline", size: "sm", "aria-live": "polite", onClick: function() {
       if (currentDetail && currentDetail.body) copyText(currentDetail.body);
-    } }, copyState === "copied" ? t("detail.copied") : copyState === "failed" ? t("detail.copyFailed") : t("detail.copyBody")) : null), currentDetail.customNote ? h3("p", { className: "dssm-desc dssm-custom-note", title: t("detail.customNote") }, currentDetail.customNote) : null, currentDetail.description ? h3("p", { className: "dssm-desc" + (currentDetail.customNote ? " dssm-desc-secondary" : "") }, currentDetail.description) : null, h3("div", { className: "dssm-detail-path" }, currentDetail.path), renderDetailTokens(currentDetail.descriptionTokens, currentDetail.bodyTokens, detailSkill), renderDetailPolicy(detailSkill), currentDetail.diagnostics.length ? currentDetail.diagnostics.map(function(item, index3) {
-      return h3("div", { key: index3, className: "dssm-diag" }, t(item.code, item.params || {}));
-    }) : null, h3(Input.TextArea, { className: "dssm-detail-body", readOnly: true, value: currentDetail.body || "", rows: 16 })) : h3("div", { className: "dssm-empty" }, t("loading"))));
+    } }, copyState === "copied" ? t("detail.copied") : copyState === "failed" ? t("detail.copyFailed") : t("detail.copyBody")) : null), currentDetail.customNote ? h4("p", { className: "dssm-desc dssm-custom-note", title: t("detail.customNote") }, currentDetail.customNote) : null, currentDetail.description ? h4("p", { className: "dssm-desc" + (currentDetail.customNote ? " dssm-desc-secondary" : "") }, currentDetail.description) : null, h4("div", { className: "dssm-detail-path" }, currentDetail.path), renderDetailTokens(currentDetail.descriptionTokens, currentDetail.bodyTokens, detailSkill), renderDetailPolicy(detailSkill), currentDetail.diagnostics.length ? currentDetail.diagnostics.map(function(item, index3) {
+      return h4("div", { key: index3, className: "dssm-diag" }, t(item.code, item.params || {}));
+    }) : null, h4(Input.TextArea, { className: "dssm-detail-body", readOnly: true, value: currentDetail.body || "", rows: 16 })) : h4("div", { className: "dssm-empty" }, t("loading"))));
   }
-  if (modal && typeof modal === "object" && modal.type === "trash-confirm") content3.push(h3(Modal, { key: "trash-confirm", title: t("confirm.trash.title"), description: t("confirm.trash.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
+  if (modal && typeof modal === "object" && modal.type === "trash-confirm") content3.push(h4(Modal, { key: "trash-confirm", title: t("confirm.trash.title"), description: t("confirm.trash.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
     setModal(null);
-  }, footer: h3(React5.Fragment, null, hostButton(t("btn.cancel"), function() {
+  }, footer: h4(React6.Fragment, null, hostButton(t("btn.cancel"), function() {
     setModal(null);
   }, "outline"), hostButton(t("btn.trash"), function() {
     post2("/delete", Object.assign({ root: modal.root, name: modal.name }, modal.workspace ? { workspace: modal.workspace } : {}), "result.trashed", { name: modal.name }).then(function() {
@@ -20283,9 +20975,9 @@ function SkillManagerView(props) {
     }).catch(function() {
     });
   }, "danger", busy)) }));
-  if (modal && typeof modal === "object" && modal.type === "delete-confirm") content3.push(h3(Modal, { key: "delete-confirm", title: t("confirm.delete.title"), description: t("confirm.delete.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
+  if (modal && typeof modal === "object" && modal.type === "delete-confirm") content3.push(h4(Modal, { key: "delete-confirm", title: t("confirm.delete.title"), description: t("confirm.delete.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
     setModal(null);
-  }, footer: h3(React5.Fragment, null, hostButton(t("btn.cancel"), function() {
+  }, footer: h4(React6.Fragment, null, hostButton(t("btn.cancel"), function() {
     setModal(null);
   }, "outline"), hostButton(t("btn.delete.forever"), function() {
     post2("/trash-delete", { id: modal.id }, "result.deleted", { name: modal.name }).then(function() {
@@ -20306,20 +20998,20 @@ function SkillManagerView(props) {
       }).catch(function() {
       });
     };
-    content3.push(h3(
+    content3.push(h4(
       Modal,
       { key: modal.type, title: renaming ? t("category.rename") : t("category.create"), closeLabel: t("btn.close"), onClose: function() {
         setModal(null);
       } },
-      h3(
+      h4(
         "div",
         { className: "dssm-form" },
-        h3("label", { className: "dssm-field" }, h3("span", { className: "dssm-label" }, t("category.name")), h3(Input, { value: categoryName, maxLength: 24, "aria-label": t("category.name"), onChange: function(event) {
+        h4("label", { className: "dssm-field" }, h4("span", { className: "dssm-label" }, t("category.name")), h4(Input, { value: categoryName, maxLength: 24, "aria-label": t("category.name"), onChange: function(event) {
           setCategoryName(event.target.value);
         }, onPressEnter: submitCategory })),
-        h3("p", { className: "dssm-help" }, t("category.note"))
+        h4("p", { className: "dssm-help" }, t("category.note"))
       ),
-      h3(
+      h4(
         "div",
         { className: "dssm-modal-actions" },
         hostButton(t("btn.cancel"), function() {
@@ -20341,22 +21033,22 @@ function SkillManagerView(props) {
     var chosenCount = Object.keys(addSelection).filter(function(k) {
       return addSelection[k] && candidateNames.has(k);
     }).length;
-    content3.push(h3(
+    content3.push(h4(
       Modal,
       { key: "category-add", title: t("category.selectSkills", { name: addModal.name }), closeLabel: t("btn.close"), onClose: function() {
         setAddSelection({});
         setAddSearch("");
         setModal(null);
       } },
-      h3(Input, { placeholder: t("search.placeholder"), value: addSearch, allowClear: true, onChange: function(e) {
+      h4(Input, { placeholder: t("search.placeholder"), value: addSearch, allowClear: true, onChange: function(e) {
         setAddSearch(e.target.value);
       } }),
-      h3(
+      h4(
         "div",
         { className: "dssm-batch-list" },
         availableList.length ? availableList.map(function(item) {
           var isChecked = !!addSelection[item.name];
-          return h3(
+          return h4(
             "div",
             { key: item.name, className: "dssm-batch-item" + (isChecked ? " selected" : ""), onClick: function() {
               var next = Object.assign({}, addSelection);
@@ -20365,23 +21057,23 @@ function SkillManagerView(props) {
               setAddSelection(next);
             } },
             // 点击由整行 onClick 处理，复选框自身只反映状态，避免重复切换。
-            h3(DisplayCheckbox, { className: "dssm-batch-check", checked: isChecked, label: item.declaredName || item.name, onChange: function() {
+            h4(DisplayCheckbox, { className: "dssm-batch-check", checked: isChecked, label: item.declaredName || item.name, onChange: function() {
             } }),
-            h3(
+            h4(
               "div",
               { className: "dssm-batch-info" },
-              h3(
+              h4(
                 "div",
                 { className: "dssm-batch-name-row" },
-                h3("span", { className: "dssm-batch-name" }, item.declaredName || item.name),
-                item.currentCatName ? h3("span", { className: "dssm-batch-cat-tag" }, item.currentCatName) : null
+                h4("span", { className: "dssm-batch-name" }, item.declaredName || item.name),
+                item.currentCatName ? h4("span", { className: "dssm-batch-cat-tag" }, item.currentCatName) : null
               ),
-              item.description ? h3("div", { className: "dssm-batch-desc", title: item.description }, item.description) : null
+              item.description ? h4("div", { className: "dssm-batch-desc", title: item.description }, item.description) : null
             )
           );
-        }) : h3("div", { className: "dssm-empty" }, t("category.noAvailableSkills"))
+        }) : h4("div", { className: "dssm-empty" }, t("category.noAvailableSkills"))
       ),
-      h3(
+      h4(
         "div",
         { className: "dssm-modal-actions" },
         hostButton(t("btn.cancel"), function() {
@@ -20438,19 +21130,19 @@ function SkillManagerView(props) {
       }).catch(function() {
       });
     };
-    content3.push(h3(
+    content3.push(h4(
       Modal,
       { key: "skill-note", title: t("note.title"), closeLabel: t("btn.close"), onClose: function() {
         setModal(null);
       } },
-      h3(
+      h4(
         "div",
         { className: "dssm-form" },
-        h3(
+        h4(
           "label",
           { className: "dssm-field" },
-          h3("span", { className: "dssm-label" }, t("note.label")),
-          h3(Input.TextArea, {
+          h4("span", { className: "dssm-label" }, t("note.label")),
+          h4(Input.TextArea, {
             value: skillNoteText,
             maxLength: 500,
             rows: 4,
@@ -20461,9 +21153,9 @@ function SkillManagerView(props) {
             }
           })
         ),
-        h3("p", { className: "dssm-help" }, t("note.help"))
+        h4("p", { className: "dssm-help" }, t("note.help"))
       ),
-      h3(
+      h4(
         "div",
         { className: "dssm-modal-actions" },
         hostButton(t("btn.cancel"), function() {
@@ -20476,9 +21168,9 @@ function SkillManagerView(props) {
       )
     ));
   }
-  if (modal && typeof modal === "object" && modal.type === "category-delete") content3.push(h3(Modal, { key: "category-delete", title: t("confirm.category.title"), description: t("confirm.category.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
+  if (modal && typeof modal === "object" && modal.type === "category-delete") content3.push(h4(Modal, { key: "category-delete", title: t("confirm.category.title"), description: t("confirm.category.desc", { name: modal.name }), closeLabel: t("btn.close"), onClose: function() {
     setModal(null);
-  }, footer: h3(React5.Fragment, null, hostButton(t("btn.cancel"), function() {
+  }, footer: h4(React6.Fragment, null, hostButton(t("btn.cancel"), function() {
     setModal(null);
   }, "outline"), hostButton(t("category.delete"), function() {
     post2("/category-delete", { root: modal.root, id: modal.id, workspace: modal.workspace }, "category.deleted", { name: modal.name }).then(function() {
@@ -20486,10 +21178,10 @@ function SkillManagerView(props) {
     }).catch(function() {
     });
   }, "danger", busy)) }));
-  if (pendingMutation) content3.unshift(h3("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function() {
+  if (pendingMutation) content3.unshift(h4("div", { key: "pending-operation", className: "dssm-feedback dssm-warning", role: "alert" }, t("mutation.pending"), pendingMutation.phase === "pending" ? hostButton(t("mutation.check"), function() {
     void confirmMutation();
   }, "outline", bs[0]) : null));
-  return h3("section", { className: "dssm-section" }, content3);
+  return h4("section", { className: "dssm-section" }, content3);
 }
 /*! §5 Host registration and exports */
 var inject = ["slots", "locale"];
@@ -20626,13 +21318,31 @@ function apply(ctx) {
     operations: clientMutations,
     headers: MUTATION_HEADERS,
     renderPanel: function(ownerProps) {
-      return h3(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS) }, ownerProps));
+      return h4(SkillManagerSection, Object.assign({ t: ctx.locale.bind(NS), acceptNavigation: true }, ownerProps));
     },
     ns: NS,
     onLocationChange: function() {
       syncSettingsSection();
     }
   });
+  ctx.effect(function() {
+    return setupQueryToolViews(ctx, {
+      ns: NS,
+      Button: import_dsh_client_ui_primitives4.Button,
+      canOpenManager: function() {
+        return !!sidebarController && sidebarController.canOpenPanel();
+      },
+      subscribeCanOpenManager: function(listener) {
+        return sidebarController ? sidebarController.subscribe(listener) : function() {
+        };
+      },
+      openManager: function(target) {
+        if (!sidebarController || !sidebarController.canOpenPanel()) return;
+        var seq = managerNavigation.request(target);
+        if (!sidebarController.openPanel()) managerNavigation.ack(seq);
+      }
+    });
+  }, "skills-manager: chat query tool rows");
   ctx.effect(function() {
     return function() {
       if (sidebarController && typeof sidebarController.destroy === "function") {

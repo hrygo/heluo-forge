@@ -105,14 +105,14 @@ async function harness(t, initial = {}) {
   function SourceSelect({ value, options, onChange, label, disabled }) { return h('select', { 'aria-label': label, value, disabled, onChange: event => onChange(event.target.value) }, options.map(option => h('option', { key: option.value, value: option.value, disabled: option.disabled }, option.label))); }
   const useUI = createNacosUI({ react: React, Modal, Input: 'input', Button, SourceSelect,
     destination: { defaultDestination, destinationPayload, destinationReady }, api, headers: { 'x-dsh-skills-manager': '1' }, translateError: (_t, error) => { const details = clientModule.failureDetails(error); return details.code ? translate(details.code) : details.message; } });
-  function App() { return useUI({ active, t: translate, onInstalled: async () => { refreshed++; if (options.failRefresh) throw new Error('Synthetic refresh failure'); }, onNavigate: value => navigated.push(value) }).content; }
+  function App() { return useUI({ active, t: translate, onInstalled: async () => { refreshed++; if (options.failRefresh) throw new Error('Synthetic refresh failure'); }, onNavigate: value => navigated.push(value), searchRequest: options.searchRequest ?? null }).content; }
   const flush = async () => { await act(async () => { await tick(); }); };
   async function event(fn) { act(fn); await flush(); }
   await act(async () => { renderer = TestRenderer.create(h(App)); await tick(); });
   t.after(() => { act(() => renderer.unmount()); });
   const button = label => renderer.root.findAllByType('button').find(node => text(node) === label || node.props['aria-label'] === label);
   const body = () => text(renderer.toJSON());
-  return { options, data, calls, lists, details, installs, navigated, renderer, flush, event, button, body,
+  return { options, data, calls, lists, details, installs, navigated, renderer, flush, event, button, body, App,
     click: label => event(() => { const node = button(label); assert.ok(node, `Button missing: ${label}`); assert.ok(!node.props.disabled, `Button disabled: ${label}`); node.props.onClick?.(); }),
     async search(value) { await event(() => renderer.root.findByType('input').props.onChange({ target: { value } })); await event(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} })); },
     async stop() { active = false; await event(() => renderer.update(h(App))); },
@@ -372,6 +372,50 @@ test('Markdown 渲染标题、列表、代码与表格，禁止 HTML、图片和
 
 test('实际客户端接入独立详情和导航端口，中文英文词条一致', async () => {
   const source = await readFile(new URL('../src/client.ts', import.meta.url), 'utf8');
-  assert.match(source, /useRepositoryUI = createNacosUI/); assert.match(source, /onNavigate: function \(target\)/);
+  assert.match(source, /useRepositoryUI = createNacosUI/);
+  // 企业库下载提示与对话工具行共用同一个本地定位入口；来源不再写死为 dsh。
+  assert.match(source, /function locateSkill\(target: \{ name: string; scope: "user" \| "workspace"; workspace\?: string; source\?: string \}\)/);
+  assert.match(source, /onNavigate: locateSkill,/); assert.match(source, /searchRequest: enterpriseSearch,/);
   assert.deepEqual(Object.keys(nacosLocales.zh).sort(), Object.keys(nacosLocales.en).sort());
+});
+
+test('对话工具行的定位请求让发现页用指定名称搜索一次，重复的请求不重复搜索', async t => {
+  const ui = await harness(t, { holdList: true });
+  assert.deepEqual(ui.lists.length, 1, '挂载时先做一次默认列表请求');
+  ui.options.searchRequest = { query: 'example-skill', nonce: 7 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  assert.equal(ui.lists.length, 2, 'the request triggers exactly one search');
+  assert.equal(ui.renderer.root.findByType('input').props.value, 'example-skill');
+  ui.options.searchRequest = { query: 'example-skill', nonce: 7 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  assert.equal(ui.lists.length, 2, 'the same nonce does not search again');
+  ui.options.searchRequest = { query: 'other-skill', nonce: 8 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  assert.equal(ui.lists.length, 3);
+  for (const pending of ui.lists) pending.resolve({ ...structuredClone(ui.data), items: [], total: 0 });
+  await ui.flush();
+  assert.deepEqual(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path), ['/nacos/list?q=&page=1', '/nacos/list?q=example-skill&page=1', '/nacos/list?q=other-skill&page=1']);
+});
+
+test('下载进行中收到对话定位搜索不打断安装，安装完成后补做目标定位搜索且后续搜索正常', async t => {
+  const ui = await harness(t, { holdInstall: true });
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, 1);
+  await ui.click('查看详情');
+  await ui.click('下载到本地');
+  // 安装进行中连续发来定位搜索请求：不打断安装，只保留最新一条，待安装结束后补做一次。
+  ui.options.searchRequest = { query: 'stale-skill', nonce: 10 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  ui.options.searchRequest = { query: 'other-skill', nonce: 11 };
+  await ui.event(() => ui.renderer.update(h(ui.App)));
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, 1, '安装进行中不中断并发起新列表搜索');
+  ui.installs[0].resolve({ name: 'example-skill', root: '/workspace/skills' });
+  await ui.flush();
+  await ui.flush();
+  const listPaths = ui.calls.filter(call => call.path.startsWith('/nacos/list?')).map(call => call.path);
+  assert.equal(listPaths.filter(path => path === '/nacos/list?q=other-skill&page=1').length, 1, '下载结束后补做等待中的目标定位搜索一次');
+  assert.equal(listPaths.includes('/nacos/list?q=stale-skill&page=1'), false, '只应用最新的待处理定位请求');
+  assert.equal(ui.renderer.root.findByType('input').props.value, 'other-skill', '搜索框同步填入目标名称');
+  const beforeManual = ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length;
+  await ui.search('manual-query');
+  assert.equal(ui.calls.filter(call => call.path.startsWith('/nacos/list?')).length, beforeManual + 1, '安装完成后手动搜索仍正常发起请求');
 });

@@ -253,7 +253,15 @@ function createNacosClient(config, fetcher = (...args) => fetch(...args)) {
         entries.push({ path, data: Buffer.from(files[name]).toString("base64") });
       }
       const id = identity(input);
-      const detail = { ...selected, description: document.map.description, body: document.body, files: entries.map((e) => e.path), digest: digest.digest("hex") };
+      const detail = {
+        ...selected,
+        namespaceId: cfg.namespace,
+        ...Number.isSafeInteger(item.downloadCount) && Number(item.downloadCount) >= 0 ? { downloadCount: Number(item.downloadCount) } : {},
+        description: document.map.description,
+        body: document.body,
+        files: entries.map((e) => e.path),
+        digest: digest.digest("hex")
+      };
       return { id, pack: { name: selected.name, entries }, detail };
     });
   }

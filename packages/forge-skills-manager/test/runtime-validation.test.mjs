@@ -8,7 +8,7 @@ import test from 'node:test';
 import { inspectRuntime } from '../scripts/verify-runtime.mjs';
 
 const baseline = readFileSync(new URL('../../../.dsh-version', import.meta.url), 'utf8').trim();
-const requiredSdk = ['cordis', 'dsh-skill', 'dsh-scope', 'dsh-skill-filesystem', 'dsh-tool-skill'];
+const requiredSdk = ['cordis', 'dsh-skill', 'dsh-scope', 'dsh-skill-filesystem', 'dsh-tool-skill', 'dsh-tools', 'dsh-system-prompt'];
 
 function fixture(context) {
   const root = mkdtempSync(join(tmpdir(), 'forge-runtime-check-'));

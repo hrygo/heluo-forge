@@ -184,6 +184,12 @@ export interface SidebarEntryController {
   isEnabled(): boolean;
   isSupported(): boolean;
   setEnabled(enabled: boolean): Promise<boolean>;
+  /** 侧边栏面板已注册且宿主提供布局服务；此时才能从对话行等处打开技能管理面板。 */
+  canOpenPanel(): boolean;
+  /** 打开技能管理面板并返回是否成功；入口位置为「仅设置」或宿主无布局服务时返回 false。 */
+  openPanel(): boolean;
+  /** 订阅入口位置与面板可用性变化，返回退订函数。 */
+  subscribe(listener: () => void): () => void;
   destroy(): void;
 }
 
@@ -200,6 +206,9 @@ export function setupSidebarEntry(
       isEnabled: () => false,
       isSupported: () => false,
       setEnabled: async () => false,
+      canOpenPanel: () => false,
+      openPanel: () => false,
+      subscribe: () => () => {},
       destroy: () => {},
     };
   }
@@ -323,7 +332,10 @@ export function setupSidebarEntry(
   // 监听宿主 layout 服务
   if (typeof (ctx as any).inject === "function") {
     (ctx as any).inject(["layout"], (scoped: any) => {
-      if (!destroyed) layoutService = scoped.layout;
+      if (!destroyed) {
+        layoutService = scoped.layout;
+        notify();
+      }
     });
   }
 
@@ -332,6 +344,7 @@ export function setupSidebarEntry(
     if (destroyed) return;
     sidebarSupported = true;
     sync();
+    notify();
   });
 
   // 监听宿主插件管理页的 plugins.bundle.config 槽位
@@ -366,13 +379,30 @@ export function setupSidebarEntry(
     isEnabled: () => isSidebarEnabled(),
     isSupported: () => sidebarSupported,
     setEnabled,
+    canOpenPanel: () => !!offPanel && !!layoutService && typeof layoutService.selectPanel === "function",
+    openPanel: () => {
+      if (!offPanel || !layoutService || typeof layoutService.selectPanel !== "function") return false;
+      try {
+        layoutService.selectPanel(SIDEBAR_PANEL_ID);
+        return true;
+      } catch (caught) {
+        if (caught instanceof ReferenceError || caught instanceof TypeError) throw caught;
+        // 宿主拒绝切换面板时按未打开处理，记录错误类别，调用方保留文字指引。
+        console.warn("skills-manager: open panel failed:", caught instanceof Error ? caught.name : "unknown");
+        return false;
+      }
+    },
+    subscribe: (listener: () => void) => {
+      if (destroyed) return () => {};
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     destroy: () => {
       if (destroyed) return;
       // 让在途初始化请求和保存失败的回滚失效，避免卸载后重新注册或通知。
       destroyed = true;
       epoch++;
       layoutService = undefined;
-      listeners.clear();
       if (offRow) {
         try { offRow(); } catch {}
         offRow = null;
@@ -380,6 +410,11 @@ export function setupSidebarEntry(
       if (offPanel) {
         try { offPanel(); } catch {}
         offPanel = null;
+      }
+      const snapshot = [...listeners];
+      listeners.clear();
+      for (const listener of snapshot) {
+        try { listener(); } catch {}
       }
     },
   };

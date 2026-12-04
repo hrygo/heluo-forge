@@ -3701,6 +3701,7 @@ async function state(options = {}) {
       scope: root.scope || "user",
       ...root.custom ? { custom: true } : {},
       ...root.group ? { group: root.group } : {},
+      ...root.presetId ? { presetId: root.presetId } : {},
       ...root.projectRoot ? {
         projectRoot: root.projectRoot,
         projectName: root.projectName,
@@ -3714,22 +3715,29 @@ async function state(options = {}) {
       categoryOrder: policyResult.state.categoryOrder[root.key] || {}
     });
   }
-  const userItems = all.filter((item) => item.root.scope !== "project");
-  markWinners(userItems);
-  const projectGroups = /* @__PURE__ */ new Map();
-  for (const item of all.filter(
-    (candidate) => candidate.root.scope === "project"
-  )) {
-    const group = projectGroups.get(item.root.projectRoot) || [];
-    group.push(item);
-    projectGroups.set(item.root.projectRoot, group);
-  }
-  for (const projectItems of projectGroups.values()) {
-    const userCopies = userItems.map((item) => ({
-      ...item,
-      view: { ...item.view }
-    }));
-    markWinners([...projectItems, ...userCopies]);
+  if (options.activePresetId !== void 0) {
+    const activeItems = all.filter(
+      (item) => item.root.kind !== "preset" || options.activePresetId !== null && item.root.presetId === options.activePresetId
+    );
+    markWinners(activeItems);
+  } else {
+    const userItems = all.filter((item) => item.root.scope !== "project");
+    markWinners(userItems);
+    const projectGroups = /* @__PURE__ */ new Map();
+    for (const item of all.filter(
+      (candidate) => candidate.root.scope === "project"
+    )) {
+      const group = projectGroups.get(item.root.projectRoot) || [];
+      group.push(item);
+      projectGroups.set(item.root.projectRoot, group);
+    }
+    for (const projectItems of projectGroups.values()) {
+      const userCopies = userItems.map((item) => ({
+        ...item,
+        view: { ...item.view }
+      }));
+      markWinners([...projectItems, ...userCopies]);
+    }
   }
   const seenProjects = /* @__PURE__ */ new Set();
   for (const root of result.roots.filter((item) => item.scope === "project")) {

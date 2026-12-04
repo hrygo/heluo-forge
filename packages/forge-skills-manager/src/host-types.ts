@@ -30,6 +30,29 @@ interface Sessions {
     list: () => Session[];
     get?: (id: string) => Session | undefined;
 }
+/** 一次工具调用的身份：发起调用的 Agent 以会话为标识，取消信号由调用方持有。 */
+export interface ToolRun {
+    agent?: { id?: unknown; ctx?: unknown };
+    signal: AbortSignal;
+}
+/** 宿主工具注册的最小契约；参数、输出与展示的完整形状由宿主工具文档约定。 */
+export interface ToolDefinition {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+    output: {
+        schema: Record<string, unknown>;
+        render: (args: unknown, value: unknown) => { type: "text"; text: string }[];
+        /** Host 随工具结果持久化的展示投影，供客户端对话行读取；必须是纯函数。 */
+        presentationMeta?: (args: unknown, value: unknown) => unknown;
+    };
+    execute: (args: unknown, exec: ToolRun) => Promise<unknown>;
+    timeoutMs?: number;
+    isConcurrencySafe?: (args: unknown) => boolean;
+}
+interface Tools {
+    register: (definition: ToolDefinition) => () => void;
+}
 export interface Agent {
     id: string;
     ctx: {
@@ -40,8 +63,12 @@ export interface Agent {
 interface Services {
     workspaceRegistry: WorkspaceRegistry;
     sessions: Sessions;
+    tools: Tools;
     agents: {
         list: () => Agent[];
+    };
+    agentPresets?: {
+        composedPreset?: (agentCtx: unknown) => unknown;
     };
     desktopProfiles: {
         current?: {
@@ -55,6 +82,8 @@ export interface HostContext {
     get?: <K extends keyof Services>(key: K) => Services[K] | undefined;
     sessions?: Sessions;
     skills: Skills;
+    /** 必需注入；直接调用 apply 的替身宿主可能缺失，装配时按缺失拒绝。 */
+    tools?: Tools;
     connection?: {
         fetch: {
             register: (route: {

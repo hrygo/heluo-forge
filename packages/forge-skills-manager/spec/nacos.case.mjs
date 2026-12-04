@@ -148,6 +148,10 @@ test("下载次数与命名空间透传，零值保留，缺失或异常统计�
   item.namespaceId = "other-namespace";
   await rejects(client.list(), "response");
   await rejects(client.load({ skillName: "example-skill", version: "1.0.0" }), "response");
+  state.listData = { code: 0, data: { totalCount: 1, pageItems: [{ ...item, namespaceId: "public", downloadCount: 17 }] } };
+  const detail = await client.detail(selected);
+  assert.equal(detail.namespaceId, "public", "detail exposes namespaceId");
+  assert.equal(detail.downloadCount, 17, "detail exposes downloadCount");
 });
 
 test("搜索、刷新和跨页均请求服务端下载降序，不重排或抓取其他页面", async () => {

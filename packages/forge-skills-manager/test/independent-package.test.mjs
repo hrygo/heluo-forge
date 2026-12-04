@@ -15,6 +15,6 @@ test('the package owns its mount row and has no enterprise or IAM package depend
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(manifest.dependencies, undefined);
   assert.match(patch, /id: heluo-skills-manager\n\s+name: '@heluo\/forge-skills-manager'/u);
-  assert.match(source, /export const inject = \['connection', 'skills', 'sessions'\]/u);
+  assert.match(source, /export const inject = \['connection', 'skills', 'sessions', 'tools'\]/u);
   assert.doesNotMatch(source, /forge-enterprise|forge-iam/u);
 });

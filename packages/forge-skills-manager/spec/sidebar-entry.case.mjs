@@ -58,6 +58,7 @@ try {
     connection,
     effect(fn) { return fn(); },
     skills: { registerProvider() { return () => {}; } },
+    tools: { register() { return () => {}; } },
   });
 
   const server = createServer(handler);
