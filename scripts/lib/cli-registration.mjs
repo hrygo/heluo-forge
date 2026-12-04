@@ -155,25 +155,39 @@ function physicalProfilePath(profileDir) {
   return physical;
 }
 
+function matchesPinnedProfile(recordedDir, profileDir) {
+  if (recordedDir === profileDir) return true;
+  // An old physical spelling can still name the directory after a case-only rename.
+  let ancestor = dirname(dirname(recordedDir));
+  while (true) {
+    if (statIfPresent(ancestor)?.isDirectory() !== true) return false;
+    const parent = dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+  return physicalProfilePath(recordedDir) === profileDir;
+}
+
 function assertSameProfile(record, profileDir, session, hasLocalProof) {
-  if (record === null) return;
+  if (record === null) return false;
   if (record.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
     fail('IAM_CLI_TARGET_CONFLICT');
   }
-  if (record.profileDir === profileDir) return;
+  const pinned = matchesPinnedProfile(record.profileDir, profileDir);
   // An older record can contain an alias. Only a copy in the requested
   // physical profile proves the alias still belongs to that installation.
-  if (!hasLocalProof || physicalProfilePath(record.profileDir) !== profileDir) fail('IAM_CLI_TARGET_CONFLICT');
+  if (!pinned && (!hasLocalProof || physicalProfilePath(record.profileDir) !== profileDir)) fail('IAM_CLI_TARGET_CONFLICT');
+  return pinned;
 }
 
 function readOwnedRegistration(currentBytes, localBytes, profileDir, session) {
   const current = objectOf(currentBytes);
   const local = objectOf(localBytes);
-  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
+  const pinned = assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
   // An interrupted migration leaves the original generation at the already pinned root.
-  const pinnedLegacyCopy = current?.profileDir === profileDir
+  const pinnedLegacyCopy = pinned
     && typeof local?.profileDir === 'string' && isAbsolute(local.profileDir)
-    && isDeepStrictEqual(current, { ...local, profileDir });
+    && isDeepStrictEqual(current, { ...local, profileDir: current.profileDir });
   if (!pinnedLegacyCopy) assertSameProfile(local, profileDir, session, true);
   return current;
 }

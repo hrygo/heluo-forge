@@ -362,6 +362,14 @@ test('repair and withdrawal accept aliases of the same physical DSH home', { ski
     denyRemoval.mock.restore();
     syncBuiltinESMExports();
   }
+  const rootPath = desktop.env.DSH_HOME;
+  const recased = join(dirname(rootPath), '.DSH');
+  if (existsSync(recased)) {
+    const temporary = join(f.home, 'dsh-with-new-case');
+    renameSync(rootPath, temporary);
+    renameSync(temporary, recased);
+    assert.throws(() => registerCli(viaAlias), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  }
   assert.equal(unregisterCli(desktop), true);
   assert.equal(existsSync(registry), false);
   assert.equal(existsSync(commandPath), true);
@@ -420,6 +428,13 @@ test('repair and withdrawal cannot take over registration through a retargeted D
     assert.equal(existsSync(join(replacement.profileDir, marker)), false);
     assert.deepEqual(readFileSync(commandPath), f.cli);
   }
+  const physicalRoot = original.env.DSH_HOME;
+  const savedRoot = join(f.home, 'saved-original-root');
+  renameSync(physicalRoot, savedRoot);
+  symlinkSync(replacement.env.DSH_HOME, physicalRoot, 'dir');
+  assert.throws(() => registerCli(replacement), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  rmSync(physicalRoot);
+  renameSync(savedRoot, physicalRoot);
   assert.equal(unregisterCli(original), true);
   assert.equal(registerCli(viaAlias).status, 'registered');
   assert.equal(read(join(replacement.profileDir, marker)), read(registry));
