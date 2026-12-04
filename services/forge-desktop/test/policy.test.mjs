@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { ShellError } from '../src/errors.mjs';
 import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
-import { closeAction, quitConfirmation } from '../src/lifecycle.mjs';
+import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
 import { classifyTarget, permissionAllowed } from '../src/navigation.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv } from '../src/shell-env.mjs';
@@ -153,7 +153,6 @@ test('closing the window hides it where the app stays reachable and quits elsewh
   assert.equal(closeAction({ platform: 'linux', trayAttached: false }), 'quit');
   assert.equal(closeAction({ platform: 'win32', trayAttached: false }), 'quit');
   assert.equal(closeAction({ platform: 'win32', trayAttached: true }), 'hide');
-  // The shell cannot yet tell whether a task is running, so quitting is always confirmed.
-  assert.equal(quitConfirmation().required, true);
-  assert.match(quitConfirmation().message, /中断/);
+  // Closing never quits where the window can be brought back: with a tray, always on macOS.
+  assert.equal(closeAction({ platform: 'darwin', trayAttached: true }), 'hide');
 });

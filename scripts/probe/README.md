@@ -343,3 +343,34 @@ node scripts/probe/run-primary-runtime-probe.mjs --app <staged 以外打出来�
 2026-11-26 实测（macOS arm64，DSH 0.2.2-rc.5 的闭包与 mac-arm64 载荷）：`--patch` 配 Electron 44.7.0
 运行器 23/23；企业底座包配 Node 24.21.0 运行器 27/27；`--app` 配企业底座包 28/28；单次约 60 秒。
 记录见 [docs/design/verification/desktop-primary-runtime.md](../../docs/design/verification/desktop-primary-runtime.md)。
+
+## `run-desktop-shell-chrome-probe.mjs`（桌面壳：窗口、退出与事件日志）
+
+以壳钉版的 Electron 运行真实的 `services/forge-desktop/src/shell.mjs`，核对从系统看到的事实：
+窗口组成、原生窗口控制按钮的位置避让、关窗与托盘退出的语义，以及事件日志的落盘。
+不需要员工包与 dsh：合成员工包由壳自己的规则校验，安装器是替身，web profile 是本进程派生的
+一个回环页面。用户数据、profile 与员工包都在一个临时目录里，全部成立时移除。
+
+```sh
+services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs
+```
+
+- 它是 Electron 的主脚本，不用 `node` 运行；用 `node` 启动会打印用法并以退出码 2 结束。
+- 屏幕上会出现一个窗口和一个托盘图标，约两秒。退出码：0 全部成立 / 1 有事实不成立（临时目录保留供查看）/ 2 没能问到最后。
+- 每项事实一行，前面是回显的事件日志。设计见 [桌面壳详细设计 §10](../../docs/design/services/desktop-shell.md#10-测试矩阵)。
+
+| 事实 | 含义 |
+|---|---|
+| `content-is-the-window`、`no-system-title-bar` | 内容视图铺满客户区；macOS 与 Windows 上窗口外框与内容尺寸一致，没有系统标题栏。Linux 上 `system-frame-kept` |
+| `no-menu-of-the-shell`、`the-window-loads-nothing-itself` | 壳不设置应用菜单（菜单栏只有 Electron 的默认项），窗口自身不加载任何页面 |
+| `top-of-page-drags` | 注入样式生效：顶栏是拖拽区，其中的按钮不是 |
+| `traffic-lights-keep-their-corner` | macOS：侧栏头部上内边距 38，首个控件位于红绿灯下方 |
+| `caption-buttons-keep-their-corner`、`caption-buttons-are-as-tall-as-configured` | Windows：顶栏自按钮起点留空且不少于 138 像素，页面读到的按钮高度与配置一致 |
+| `log-has-…`、`log-keeps-no-token` | 事件日志有启动、首启、服务就绪、页面加载与页面报错各行，且不含进程令牌 |
+| `closing-hides-the-window`、`closing-keeps-the-web-profile`、`closing-is-in-the-log` | 关窗只隐藏窗口，web profile 继续运行 |
+| `tray-brings-the-window-back`、`tray-shows-the-way-to-the-logs` | 托盘找回窗口；托盘菜单依次是显示窗口、打开日志文件夹、退出 |
+| `renderer-gone-is-in-the-log` | 渲染进程消失被记下 |
+| `tray-quit-leaves`、`tray-quit-asks-nobody`、`tray-quit-stops-the-web-profile-first`、`tray-quit-is-in-the-log` | 托盘退出不弹对话框，web profile 先退出，随后应用才请求退出 |
+
+2026-12-04 实测（macOS 15.7.3 arm64，Electron 44.7.0）：连续三次 25/25，退出码 0。Windows 与 Linux 未执行。
+探针里的工作台是按壳的选择器搭的合成页面：真实工作台页面上的避让不在这份证据之内。

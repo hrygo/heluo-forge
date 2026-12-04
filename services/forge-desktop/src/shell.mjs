@@ -1,7 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { applicationMenuTemplate, WORKSPACE_MENU_COMMANDS } from './application-menu.mjs';
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, installerVerdict, statusQuery } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import {
@@ -16,8 +15,9 @@ import {
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
 import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
-import { closeAction, quitConfirmation } from './lifecycle.mjs';
+import { closeAction } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
+import { consoleLevel, silentShellLog } from './log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from './navigation.mjs';
 import { createUpdateNoticeState } from './update-notice-state.mjs';
 import { createUpdateNoticeView } from './update-notice-view.mjs';
@@ -31,7 +31,6 @@ import {
 } from './window-chrome.mjs';
 
 const TITLE = '小原办公';
-const WINDOWS_MENU_PAGE = fileURLToPath(new URL('./windows-menu-bar.html', import.meta.url));
 const PACKAGE_ACTIONS = {
   'install-nsis': ['install', '安装更新'],
   'install-zip': ['install', '安装更新'],
@@ -94,10 +93,20 @@ export function guidanceFor(code) {
   return GUIDANCE[code] ?? null;
 }
 
+/** The origin of an address, or null: an address itself can carry what the log must not. */
+const originOf = (target) => {
+  try {
+    return new URL(String(target)).origin;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Assemble the shell on an Electron interface: first run, then the web profile,
- * then the window and the system menus that show it. Every decision is made by the
- * modules above; this file only connects them.
+ * then the window and the tray that show it. Every decision is made by the
+ * modules above; this file only connects them, and tells `log` what it
+ * connected, in the order it happened.
  *
  * The Electron interface is passed in, so the wiring is tested against a stand-in.
  *
@@ -109,24 +118,28 @@ export function guidanceFor(code) {
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
- *   probeIam?: Function, allowMockIam?: boolean}} options
+ *   probeIam?: Function, allowMockIam?: boolean, log?: object, appVersion?: string}} options
+ *   `log` is the shell's log (`log.mjs`); without one, nothing is written.
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
   const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, createRuntime, spawnProfile } = options;
   const probeIam = options.probeIam ?? defaultProbeIam;
-  const iamLogin = createDesktopIamLogin(electron, { allowMockIam: options.allowMockIam });
+  const log = options.log ?? silentShellLog();
+  const iamLogin = createDesktopIamLogin(electron, {
+    allowMockIam: options.allowMockIam,
+    // How a sign-in ended is for the log; the addresses it went through are never told.
+    onEvent: ({ type, ...detail }) => log.info('iam.login', { event: type, ...detail }),
+  });
   const context = {
     window: null,
     content: null,
-    applicationMenu: null,
     tray: null,
     runtime: null,
     firstRunInstall: null,
     runtimeStopAttempted: null,
     quitting: false,
-    quitConfirmationOpen: false,
     retrying: false,
     retryingUpdate: false,
     pendingRetry: false,
@@ -192,23 +205,27 @@ export function startShell(electron, options) {
 
   if (app.requestSingleInstanceLock() === false) {
     // Another copy owns the profile; starting a second web profile would collide with it.
+    log.info('app.another-instance');
     app.quit();
     return { outcome: Promise.resolve({ started: false, code: 'ANOTHER_INSTANCE' }) };
   }
-  app.on('second-instance', () => reveal());
+  app.on('second-instance', () => {
+    log.info('app.launched-again');
+    reveal();
+  });
   if (platform === 'darwin') {
     app.on('activate', (_event, hasVisibleWindows) => {
       if (!hasVisibleWindows) reveal();
     });
   }
   app.on('window-all-closed', () => {
-    if (closeAction({ platform, trayAttached: context.tray !== null }) === 'quit') void quit();
+    if (closeAction({ platform, trayAttached: context.tray !== null }) === 'quit') void quit({ reason: 'closed' });
   });
   app.on('before-quit', (event) => {
     // Keep the single-instance lock while the installer can still change the profile.
     if (context.quitting && context.firstRunInstall === null) return;
     event.preventDefault();
-    void quit();
+    void quit({ reason: 'system' });
   });
 
   /** Validate that an in-page navigation URL belongs to the given shell-owned file. */
@@ -270,6 +287,7 @@ export function startShell(electron, options) {
     // have consumed assets when a successful marker already exists.
     if (!requiresFirstRun()) return;
     const assets = locateEnterpriseAssets({ candidates: assetsCandidates });
+    log.info('first-run.begin', { package: assets.manifest?.version ?? null });
     updateStatusStep(2);
     // main.mjs resolves the installer module through a dynamic import: await
     // it, or the profile initializer receives a Promise instead of a module.
@@ -298,6 +316,8 @@ export function startShell(electron, options) {
         fail('FIRST_RUN_MARKER', 'the first-run record could not be written');
       }
       record(firstRunDone({ at: now(), outcome }));
+      // The installer's own account is the first-run log's; here is only how it ended.
+      log.info('first-run.done', { code: outcome?.code, status: outcome?.result?.status ?? 'UNKNOWN' });
     });
     context.firstRunInstall = finishing;
     try {
@@ -318,9 +338,9 @@ export function startShell(electron, options) {
   function showStatus(query, diagnosisTarget = null) {
     if (context.quitting) return;
     context.workspaceLoaded = false;
-    updateApplicationMenu();
     context.updateNotice?.hide();
     void iamLogin.cancel();
+    log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.statusAction = query?.action ?? null;
     context.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.window === null) return;
@@ -340,7 +360,11 @@ export function startShell(electron, options) {
         replayStatusStep();
         present();
       },
-      () => { if (context.statusLoad === load) present(); },
+      () => {
+        if (context.statusLoad !== load) return;
+        log.warn('window.status-load-failed');
+        present();
+      },
     );
   }
 
@@ -362,6 +386,13 @@ export function startShell(electron, options) {
     record(context.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
       : failureRecord({ at: now(), code, message: error?.message, service: context.runtime.snapshot() }));
+    // The entry above is the whole account; this is its place in time.
+    log.error('shell.failure', {
+      code,
+      stage: context.runtime === null ? 'first-run' : 'workspace',
+      ...(verdict === null ? {} : { installer: verdict.code }),
+      ...(error?.message === undefined ? {} : { message: error.message }),
+    });
     const fallback = code === 'EXITED' && action === 'retry-workspace'
       ? '本机服务连接已断开。请点击「重新检查并启动」重试。'
       : guidanceFor(code);
@@ -383,6 +414,7 @@ export function startShell(electron, options) {
     try {
       const result = await probeIam(target.url);
       record(diagnosisRecord({ at: now(), result }));
+      log.info('iam.diagnosis', { verdict: result?.verdict ?? null });
       if (context.statusLoad === load && context.onStatusPage && !context.quitting) {
         void Promise.resolve(
           context.content?.webContents.executeJavaScript?.(`window.__heluoSetDiagnosis?.(${JSON.stringify(result)})`),
@@ -425,7 +457,7 @@ export function startShell(electron, options) {
     const code = showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
     context.runtime = null;
     context.runtimeStopAttempted = null;
-    refreshMenus();
+    refreshTray();
     return { started: false, code, retryable: true };
   }
 
@@ -457,6 +489,7 @@ export function startShell(electron, options) {
         void handleWorkspaceStartFailure({ code: 'WORKSPACE_HTTP_ERROR', message: `HTTP ${responseCode}` });
         return;
       }
+      log.info('workspace.loaded', { origin: launch.origin, status: responseCode });
       present();
       afterLoad();
     }
@@ -465,6 +498,8 @@ export function startShell(electron, options) {
       if (typeof error?.url === 'string' && !isWorkspace(error.url)) return;
       if (!stopObserving() || context.quitting) return;
       const failure = context.runtime.snapshot().failure;
+      // Electron's error can carry the launch address: only its code is safe to repeat.
+      log.warn('workspace.load-failed', { code: error?.code ?? null, runtime: failure?.code ?? null });
       const code = failure?.code ?? 'EXITED';
       // Electron's error message can contain the full launch URL. Only the runtime's message is safe to record.
       if (failure?.code === 'EXITED' || WORKSPACE_CONNECTION_FAILURES.has(error?.code)) {
@@ -517,13 +552,23 @@ export function startShell(electron, options) {
     if (advanceStep) updateStatusStep(3);
 
     context.runtimeStopAttempted = null;
-    context.runtime = createRuntime({ ...options.runtimeOptions, spawn: spawnProfile });
+    context.runtime = createRuntime({
+      ...options.runtimeOptions,
+      spawn: spawnProfile,
+      // What the runtime saw, in the order it saw it; the launch address is not among it.
+      onEvent: (event) => {
+        options.runtimeOptions?.onEvent?.(event);
+        const { type, ...detail } = event;
+        log.info(`runtime.${type}`, detail);
+      },
+    });
     let launch;
     try {
       launch = await context.runtime.start();
     } catch (error) {
       return handleWorkspaceStartFailure(error);
     }
+    log.info('workspace.serving', { origin: launch.origin });
     if (context.quitting) {
       await stopRuntimeBounded();
       return { started: false, code: 'STOPPED' };
@@ -538,7 +583,7 @@ export function startShell(electron, options) {
     if (platform === 'win32' && context.window !== null) {
       context.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
     }
-    refreshMenus();
+    refreshTray();
     loadWorkspacePage(launch, () => {
       confirmProfileStart();
       context.workspaceLoaded = true;
@@ -565,6 +610,11 @@ export function startShell(electron, options) {
     if (!updater || context.quitting) return null;
     const checked = await updater.checkForUpdates();
     const force = checked?.available?.force;
+    log.info('update.check', {
+      status: checked?.status ?? null,
+      ...(checked?.available?.version === undefined ? {} : { version: checked.available.version }),
+      ...(checked?.error == null ? {} : { code: checked.error.code ?? null }),
+    });
     if (checked?.status !== 'available' || typeof force !== 'boolean' || context.quitting) return checked;
     context.updateVersion = checked.available.version ?? null;
     context.updateForce = force;
@@ -576,7 +626,7 @@ export function startShell(electron, options) {
         code: 'UPDATE_REQUIRED',
         reason: `当前版本过低，正在下载强制更新 ${context.updateVersion ?? ''}`.trim(),
       });
-      refreshMenus();
+      refreshTray();
     }
     return checked;
   }
@@ -591,6 +641,11 @@ export function startShell(electron, options) {
       ready = { status: 'error', error };
     }
     if (context.quitting) return;
+    log.info('update.download', {
+      status: ready?.status ?? null,
+      ...(ready.available?.version === undefined ? {} : { version: ready.available.version }),
+      ...(ready.error == null ? {} : { code: ready.error.code ?? null }),
+    });
     context.updateReady = ready.status === 'ready';
     if (ready.status !== 'ready') {
       updateDownloadFailed(ready.error?.code ?? 'UPDATE_DOWNLOAD_FAILED');
@@ -654,7 +709,7 @@ export function startShell(electron, options) {
       return;
     }
     if (!context.window.isFocused() && context.updateNotice === null) return;
-    if (allowAutomatic && !context.quitConfirmationOpen && !context.updateOperation && context.window.isFocused()
+    if (allowAutomatic && !context.updateOperation && context.window.isFocused()
       && (model.phase === 'ready' || model.phase === 'updated')
       && context.updateShownVersion !== model.version
       && (model.phase === 'updated' || context.updateOfferRequired
@@ -672,7 +727,8 @@ export function startShell(electron, options) {
       onError: () => {
         context.updateNoticeUnavailable = true;
         record(failureRecord({ at: now(), code: 'UPDATE_NOTICE_LOAD_FAILED' }));
-        refreshMenus();
+        log.error('update.notice-load-failed');
+        refreshTray();
       },
     });
     const expanded = context.updateExpanded;
@@ -721,12 +777,13 @@ export function startShell(electron, options) {
   function updatePresentation({ focus = false, allowAutomatic = true } = {}) {
     if (context.updateForce) showRequiredUpdate();
     else refreshUpdateNotice({ focus, allowAutomatic });
-    refreshMenus();
+    refreshTray();
   }
 
   function updateDownloadFailed(code) {
     context.updateFeedback = { phase: 'download-error', needsPackage: code === 'UPDATE_PACKAGE_CHANGED' };
     record(failureRecord({ at: now(), code }));
+    log.warn('update.download-failed', { code });
     updatePresentation({ allowAutomatic: false });
   }
 
@@ -740,7 +797,7 @@ export function startShell(electron, options) {
     context.retryingUpdate = true;
     const required = context.updateForce;
     if (required) showStatus({ state: 'failed', code: 'UPDATE_REQUIRED', reason: '正在检查强制更新。' });
-    refreshMenus();
+    refreshTray();
     try {
       const checked = required ? await checkBeforeWorkspace() : await context.updater.checkForUpdates();
       if (context.quitting) return;
@@ -772,7 +829,7 @@ export function startShell(electron, options) {
       }
       context.updateForce = false;
       context.updateFeedback = null;
-      refreshMenus();
+      refreshTray();
       if (context.runtime === null) {
         showStatus({ state: 'starting' });
         await startWorkspace({ checkedUpdate: checked });
@@ -781,7 +838,7 @@ export function startShell(electron, options) {
       if (!context.quitting) updateDownloadFailed(error?.code ?? 'UPDATE_CHECK_FAILED');
     } finally {
       context.retryingUpdate = false;
-      if (!context.quitting) refreshMenus();
+      if (!context.quitting) refreshTray();
     }
   }
 
@@ -814,6 +871,7 @@ export function startShell(electron, options) {
     if (action === 'reopen' && !model.canReopen) return;
     const primary = action === 'locate' ? 'locate-package' : action === 'reopen' ? 'retry-open' : model.primary;
     if (primary === 'none') return;
+    log.info('update.action', { action: primary, version: model.version });
     if (primary === 'retry-download') {
       await retryUpdateCheckAndDownload();
       return;
@@ -875,6 +933,7 @@ export function startShell(electron, options) {
       });
       if (response !== 0 || context.quitting) return;
       confirmed = true;
+      log.info('update.apply', { version });
       context.updateFeedback = { phase: 'installing' };
       updatePresentation({ allowAutomatic: false });
       const result = await context.updater.applyUpdate({
@@ -891,9 +950,11 @@ export function startShell(electron, options) {
       });
       if (result.processId !== undefined) updatePreference((preferences) => preferences.setInstallerPid(result.processId));
       context.quitting = true;
+      log.info('app.quit', { reason: 'update', version });
       app.quit();
     } catch (error) {
       if (!confirmed || context.quitting) return;
+      log.warn('update.apply-failed', { code: error?.code ?? 'UPDATE_APPLY_FAILED' });
       if (began) updatePreference((preferences) => preferences.failInstall());
       context.updateStopPending = lateStop !== null;
       if (error?.code === 'UPDATE_PACKAGE_CHANGED') {
@@ -935,7 +996,7 @@ export function startShell(electron, options) {
       archiveIncompatibleProfile({ profileDir: resolvedProfileDir(), markerPath, now });
     } catch (error) {
       context.pendingProfileReset = true;
-      refreshMenus();
+      refreshTray();
       showFailure(error);
       return;
     }
@@ -949,7 +1010,7 @@ export function startShell(electron, options) {
     context.retrying = true;
     context.pendingRetry = false;
     context.pendingProfileReset = false;
-    refreshMenus();
+    refreshTray();
     showStatus({ state: 'initializing', step: '1' });
     try {
       await ensureEnv();
@@ -964,7 +1025,7 @@ export function startShell(electron, options) {
         return;
       }
       context.pendingRetry = true;
-      refreshMenus();
+      refreshTray();
       showFailure(error, 'retry-setup');
     } finally {
       context.retrying = false;
@@ -976,7 +1037,7 @@ export function startShell(electron, options) {
     if (context.retrying || context.runtime !== null || context.quitting) return;
     context.retrying = true;
     context.pendingWorkspaceRetry = false;
-    refreshMenus();
+    refreshTray();
     showStatus({ state: 'starting' });
     try {
       await ensureEnv();
@@ -990,7 +1051,13 @@ export function startShell(electron, options) {
   }
 
   async function boot() {
-    installApplicationMenu();
+    // First, so that a boot that stops anywhere below is placed after a start that was reached.
+    log.info('app.start', {
+      version: options.appVersion ?? null,
+      platform,
+      chrome: context.chrome.frameless ? context.chrome.controls : 'system',
+      ...(typeof options.dshVersion === 'string' ? { dsh: options.dshVersion } : {}),
+    });
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
@@ -998,7 +1065,7 @@ export function startShell(electron, options) {
     // The interface exists from the first moment; a bare default profile must
     // not (the official sign-in bypasses stay open until the patch is in).
     openWindow();
-    refreshMenus();
+    refreshTray();
     showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
     try {
       await ensureEnv();
@@ -1022,7 +1089,7 @@ export function startShell(electron, options) {
       // The enterprise setup is incomplete, not broken: the window stays on the
       // status page and the tray offers an idempotent retry.
       context.pendingRetry = true;
-      refreshMenus();
+      refreshTray();
       const code = showFailure(error, 'retry-setup');
       return { started: false, code, retryable: true };
     }
@@ -1032,6 +1099,7 @@ export function startShell(electron, options) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
     // With the service's record when there is one: how it ended and what it printed.
     record(failureRecord({ at: now(), code, message: error?.message, service: context.runtime?.snapshot() }));
+    log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
     context.quitting = true;
     await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
@@ -1086,8 +1154,8 @@ export function startShell(electron, options) {
     context.content = content;
     window.contentView.addChildView(content);
     layoutContent();
-    if (platform === 'darwin') {
-      const css = chromeInjectionCss();
+    if (chrome.frameless) {
+      const css = chromeInjectionCss({ platform });
       content.webContents.on('did-finish-load', () => {
         void Promise.resolve(content.webContents.insertCSS?.(css)).catch(() => {});
       });
@@ -1096,6 +1164,7 @@ export function startShell(electron, options) {
       electron.nativeTheme.on('updated', () => {
         if (window.isDestroyed()) return;
         const dark = Boolean(electron.nativeTheme.shouldUseDarkColors);
+        log.debug('window.theme', { dark });
         const nextBg = themeBackgroundColor({ dark });
         window.setBackgroundColor?.(nextBg);
         content.setBackgroundColor?.(nextBg);
@@ -1141,18 +1210,25 @@ export function startShell(electron, options) {
     window.webContents.on('will-navigate', stay);
     window.webContents.on('will-redirect', stay);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    if (platform === 'win32') {
-      // A frameless Electron window registers accelerators but has no visible application menu bar.
-      window.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-        if (!isMainFrame) return;
-        const parsed = parseShellPageUrl(url, WINDOWS_MENU_PAGE);
-        if (parsed?.hash === '#open-application-menu' && parsed.search === '') openWindowsMenu();
-      });
-      void window.loadFile(WINDOWS_MENU_PAGE).catch(() => {
-        record(failureRecord({ at: now(), code: 'WINDOW_MENU_LOAD_FAILED' }));
-      });
-    }
     const workspace = content.webContents;
+    // What a page reports wrong is the log's, from warning up; its ordinary output is not.
+    const page = () => (context.onStatusPage ? 'status' : 'workspace');
+    workspace.on('console-message', (details, legacyLevel, legacyMessage) => {
+      const level = consoleLevel(details, legacyLevel);
+      const text = details?.message ?? legacyMessage;
+      if (level !== null && typeof text === 'string') log[level]('renderer.console', { page: page(), text });
+    });
+    workspace.on('render-process-gone', (_event, details) => {
+      log.error('renderer.gone', { page: page(), reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
+    });
+    // The one shortcut the shell owns: the update notice, where there is one to open.
+    workspace.on('before-input-event', (event, input) => {
+      if (!context.workspaceLoaded || context.updateForce || context.updateNoticeUnavailable || !options.updatePage) return;
+      if (input.type !== 'keyDown' || input.isAutoRepeat || !input.alt || !(platform === 'darwin' ? input.meta : input.control)
+        || (input.code !== 'KeyU' && input.key?.toLowerCase() !== 'u') || updateModel() === null) return;
+      event.preventDefault();
+      revealUpdateNotice();
+    });
     workspace.on('will-frame-navigate', (event) => {
       if (!isDesktopIamTarget(event.url)) return;
       event.preventDefault();
@@ -1170,7 +1246,13 @@ export function startShell(electron, options) {
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.trustedOrigin ?? undefined });
       if (action === 'external') {
-        const logOpenFailure = (error) => record(externalOpenFailed({ at: now(), target, error }));
+        // The origin is the log's; the address may carry a one-time code.
+        const origin = originOf(target);
+        log.info('external.open', { origin });
+        const logOpenFailure = (error) => {
+          record(externalOpenFailed({ at: now(), target, error }));
+          log.warn('external.open-failed', { origin, ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+        };
         try {
           void Promise.resolve(electron.shell.openExternal(target)).catch(logOpenFailure);
         } catch (error) {
@@ -1199,8 +1281,9 @@ export function startShell(electron, options) {
       const action = closeAction({ platform, trayAttached: context.tray !== null });
       if (context.firstRunInstall === null && context.quitting) return;
       event.preventDefault();
+      log.info('window.close', { action });
       // With no tray, the first close requests quit without destroying the finishing window.
-      if (action === 'quit' && !context.quitting) void quit();
+      if (action === 'quit' && !context.quitting) void quit({ reason: 'close' });
       else window.hide();
     });
     window.on('resize', layoutContent);
@@ -1216,66 +1299,18 @@ export function startShell(electron, options) {
     window.on('hide', () => context.updateNotice?.hide());
     window.on('closed', () => context.updateNotice?.close());
     const fullScreenChanged = () => {
+      log.debug('window.fullscreen', { on: window.isFullScreen() });
       layoutContent();
-      const item = context.applicationMenu?.getMenuItemById('full-screen');
-      if (item) item.label = window.isFullScreen() ? '退出全屏幕' : '进入全屏幕';
     };
     window.on('enter-full-screen', fullScreenChanged);
     window.on('leave-full-screen', fullScreenChanged);
     return window;
   }
 
-  function installApplicationMenu() {
-    context.applicationMenu = electron.Menu.buildFromTemplate(applicationMenuTemplate({
-      platform,
-      title: TITLE,
-      showUpdates: revealUpdateNotice,
-      showWindow: reveal,
-      openWindowsMenu,
-      showShortcuts: showKeyboardShortcuts,
-      runWorkspaceCommand: (method) => workspaceToolTarget()?.[method](),
-    }));
-    electron.Menu.setApplicationMenu(context.applicationMenu);
-  }
-
-  function openWindowsMenu() {
-    const { window, applicationMenu } = context;
-    if (window === null || window.isDestroyed() || context.quitting) return;
-    applicationMenu.popup({ window, x: 8, y: window.isFullScreen() ? 0 : context.chrome.barHeight });
-  }
-
-  function showKeyboardShortcuts() {
-    const keys = platform === 'darwin'
-      ? ['⌘W  关闭窗口', '⌘M  最小化', '⌃⌘F  全屏幕', '⌥⌘U  版本与更新', '⌥⌘I  开发者工具']
-      : ['Ctrl+W  关闭窗口', 'F11  全屏幕', 'Ctrl+Alt+U  版本与更新', 'Ctrl+Shift+I  开发者工具'];
-    if (platform === 'win32') keys.unshift('F10  打开应用菜单');
-    void electron.dialog.showMessageBox({
-      type: 'info',
-      title: TITLE,
-      buttons: ['好'],
-      message: '键盘快捷键',
-      detail: keys.join('\n') + '\n\n更多快捷键可在工作台设置中查看。',
-    }).catch(() => {});
-  }
-
-  function workspaceToolTarget() {
-    if (!context.workspaceLoaded || context.quitting || context.updateForce || context.window?.isDestroyed()) return null;
-    return context.content?.webContents ?? null;
-  }
-
-  function updateApplicationMenu(hasNotice = false) {
-    const menu = context.applicationMenu;
-    if (menu === null) return;
-    menu.getMenuItemById('version-and-updates').enabled = hasNotice;
-    const toolsEnabled = workspaceToolTarget() !== null;
-    for (const { id } of WORKSPACE_MENU_COMMANDS) menu.getMenuItemById(id).enabled = toolsEnabled;
-  }
-
-  /** Keep the application menu and tray in sync with update and recovery availability. */
-  function refreshMenus() {
+  /** Keep the tray in sync with update and recovery availability. */
+  function refreshTray() {
     const model = updateModel();
     const hasNotice = canShowUpdateNotice() && model !== null;
-    updateApplicationMenu(hasNotice);
 
     const action = model?.primary;
     const label = {
@@ -1283,7 +1318,7 @@ export function startShell(electron, options) {
       'retry-download': '重试下载更新', 'locate-package': '查看安装包',
     }[action] ?? PACKAGE_ACTIONS[packageAction()]?.[1];
     const trayUpdate = hasNotice
-      ? { label: '版本与更新', click: revealUpdateNotice }
+      ? { label: '版本与更新', accelerator: 'CommandOrControl+Alt+U', click: revealUpdateNotice }
       : (action && action !== 'none' && label && (action !== 'retry-download' || canRetryUpdate()) ? {
         label: action === 'install' ? `${label} ${model.version}`.trim() : label,
         click: () => {
@@ -1298,12 +1333,16 @@ export function startShell(electron, options) {
       ...(trayUpdate === null ? [] : [trayUpdate]),
     ];
     const divider = { type: 'separator' };
+    // Where the logs are, when there are any: whoever is asked for them can be told "the tray".
+    const logs = typeof log.directory === 'string' && log.directory !== '' ? [{ label: '打开日志文件夹', click: openLogDirectory }] : [];
     const template = [
       { label: '显示窗口', click: reveal },
       ...(actions.length > 0 ? [divider] : []),
       ...actions,
       divider,
-      { label: '退出', click: () => void quit() },
+      ...logs,
+      ...(logs.length > 0 ? [divider] : []),
+      { label: '退出', click: () => void quit({ reason: 'tray' }) },
     ];
     const menu = electron.Menu.buildFromTemplate(template);
     if (context.tray !== null) {
@@ -1323,9 +1362,24 @@ export function startShell(electron, options) {
     }
   }
 
+  function openLogDirectory() {
+    if (typeof log.directory !== 'string' || log.directory === '') return;
+    const failed = (error) => log.warn('log.open-failed', { message: typeof error === 'string' ? error : error?.message });
+    try {
+      // Electron answers with the error message when the folder could not be opened, and with nothing when it was.
+      void Promise.resolve(electron.shell.openPath(log.directory)).then((message) => {
+        if (message) failed(message);
+      }, failed);
+    } catch (error) {
+      failed(error);
+    }
+  }
+
   function reveal() {
     if ((context.quitting && context.firstRunInstall === null) || context.window === null || context.window.isDestroyed()) return;
-    if (context.window.isMinimized()) context.window.restore();
+    const minimized = context.window.isMinimized();
+    if (minimized) context.window.restore();
+    log.debug('window.reveal', { minimized });
     present();
     context.window.focus();
   }
@@ -1337,31 +1391,15 @@ export function startShell(electron, options) {
     refreshUpdateNotice({ focus: true });
   }
 
-  async function quit({ fromUpdate = false } = {}) {
-    if (context.quitting || context.quitConfirmationOpen || (context.updateOperation && !fromUpdate)) return;
-    if (context.firstRunInstall === null) {
-      const confirmation = quitConfirmation();
-      if (confirmation.required) {
-        context.quitConfirmationOpen = true;
-        let response;
-        try {
-          ({ response } = await electron.dialog.showMessageBox({
-            type: 'question',
-            buttons: ['退出', '取消'],
-            defaultId: 1,
-            cancelId: 1,
-            title: TITLE,
-            message: confirmation.message,
-          }));
-        } catch {
-          return;
-        } finally {
-          context.quitConfirmationOpen = false;
-        }
-        if (response !== 0 || context.quitting) return;
-      }
-    }
+  /**
+   * Leave: the installer, if one is running, is waited for; then the web
+   * profile is stopped, and the app leaves only once it has. Nothing is asked
+   * on the way — `reason` says who asked.
+   */
+  async function quit({ fromUpdate = false, reason = 'system' } = {}) {
+    if (context.quitting || (context.updateOperation && !fromUpdate)) return;
     const finishing = context.firstRunInstall;
+    log.info('app.quit', { reason, firstRun: finishing !== null, runtime: context.runtime !== null });
     if (finishing !== null) showStatus({ state: 'finishing-setup' });
     context.quitting = true;
     await iamLogin.cancel();
