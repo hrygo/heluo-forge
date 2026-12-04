@@ -1,33 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { prepareCliBinding } from '../src/cli-binding.mjs';
+import { dirname, join, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { activeCliPolicyDirectory, prepareCliBinding } from '../src/cli-binding.mjs';
+import { apply, createMemoryBackend } from '../src/index.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-const policyFiles = ['package.json', 'src/index.mjs', 'src/installer.mjs', 'src/gate.mjs', 'src/store-protection.mjs'];
+const policyFiles = ['index', 'installer', 'gate', 'store-protection', 'pipeline', 'rule-input'];
+const dshVersion = '0.2.2-test';
+const baseName = '@deepseek-ai/dsh-base';
+const enterpriseName = '@heluo/forge-enterprise';
+const policyName = '@heluo/forge-policy';
+const patch = 'cordis.patch.yml';
 
 function writePolicy(bundle, gate = 'current token policy') {
-  const directory = join(bundle, 'node_modules', '@heluo', 'forge-policy');
-  for (const file of policyFiles) {
-    const path = join(directory, file);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, file === 'src/store-protection.mjs' ? gate : 'same policy source');
-  }
+  const directory = join(bundle, 'node_modules', policyName);
+  mkdirSync(join(directory, 'src'), { recursive: true });
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: policyName, exports: { '.': './src/index.mjs' } }));
+  for (const name of policyFiles) writeFileSync(join(directory, 'src', `${name}.mjs`), name === 'store-protection' ? gate : 'same policy source');
   return directory;
 }
 
-function fixture(t) {
+function writeBundle(directory, name, patches = `./${patch}`) {
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({
+    name, version: dshVersion, dsh: { bundle: { patch: patches } },
+    ...(name === enterpriseName ? { forgeEnterprise: { verifiedDsh: dshVersion } } : {}),
+  }));
+  for (const file of [patches].flat()) writeFileSync(join(directory, file), '[]\n');
+}
+
+function fixture(t, name = 'web') {
   const home = mkdtempSync(join(tmpdir(), 'forge-cli-binding-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const dir = join(home, 'profiles', 'web');
+  const dir = join(home, 'profiles', name);
   const enterprise = join(dir, 'node_modules', '@heluo', 'forge-enterprise');
   const entry = join(enterprise, 'node_modules', '@heluo', 'forge-credentials-keychain', 'src', 'index.mjs');
   mkdirSync(dirname(entry), { recursive: true });
-  const bundles = ['@deepseek-ai/dsh-base', '@heluo/forge-enterprise'];
-  const patchPath = join(dir, 'cordis.patch.yml');
+  const bundles = [baseName, enterpriseName];
+  const patchPath = join(dir, patch);
+  const installDir = join(home, 'dsh');
+  const installAnchor = join(installDir, 'package.json');
+  const bootName = '@deepseek-ai/dsh-app-boot';
+  const bootDir = join(installDir, 'node_modules', bootName);
+  const baseDir = join(installDir, 'node_modules', baseName);
+  mkdirSync(bootDir, { recursive: true });
+  writeFileSync(installAnchor, JSON.stringify({ name: '@deepseek-ai/dsh', version: dshVersion, dependencies: { [baseName]: dshVersion, [bootName]: dshVersion } }));
+  writeFileSync(join(bootDir, 'package.json'), JSON.stringify({ name: bootName, version: dshVersion, main: 'index.cjs' }));
+  writeFileSync(join(bootDir, 'index.cjs'), `
+    const { join, dirname } = require('node:path');
+    const { existsSync } = require('node:fs');
+    const { createRequire } = require('node:module');
+    exports.resolveBundleDir = (label, name, anchor, profileDir) => [dirname(anchor), profileDir]
+      .map(root => join(root, 'node_modules', name)).find(dir => existsSync(join(dir, 'package.json')));
+    exports.bundlePatchPaths = (dir, bundle) => [bundle.patch].flat().map(file => join(dir, file));
+    exports.resolvePluginResource = (name, source) => createRequire(source).resolve(name);
+  `);
+  writeBundle(baseDir, baseName);
+  const resolution = { profileDir: dir, entries: [
+    { name: baseName, packageDir: baseDir, version: dshVersion, declarer: installAnchor, scope: 'installation' },
+    { name: bootName, packageDir: bootDir, version: dshVersion, declarer: installAnchor, scope: 'installation' },
+  ] };
   const releaseRecord = '{"schema":1}';
   const target = join(dir, '.heluo-iam-cli-target.json');
   const activation = join(dir, '.heluo-iam-cli-binding.json');
@@ -39,19 +76,21 @@ function fixture(t) {
   writeFileSync(entry, '');
   writeFileSync(patchPath, '# defaults describe !!js expressions\n[]\n');
   writeFileSync(join(dir, 'cordis.yml'), '# generated DSH root\n[]\n');
-  writeFileSync(join(enterprise, 'cordis.patch.yml'), '[]\n');
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles } } }));
+  writeBundle(enterprise, enterpriseName);
+  const writeManifest = () => writeFileSync(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles } } }));
+  writeManifest();
   writeFileSync(join(dir, '.heluo-enterprise-install.json'), releaseRecord);
-  const registration = { schema: 1, session: 'web', profileDir: dir, installId: 'fixture-install', installRecordSha256: hash(releaseRecord) };
+  const registration = { schema: 1, session: name === 'web' ? 'web' : 'desktop', profileDir: dir, node: process.execPath, entrySha256: hash('fixture'), installId: 'fixture-install', installRecordSha256: hash(releaseRecord) };
   writeFileSync(target, JSON.stringify(registration));
-  const profile = { name: 'web', dir, home, patchPath, overlays: [], startedBundles: bundles };
+  const profile = { name, dir, home, patchPath, installAnchor, overlays: [], startedBundles: bundles };
   const binding = { directory: join(home, 'store'), service: 'fixture-service', accountPrefix: 'fixture-prefix', policyDirectory: writePolicy(enterprise) };
-  return { home, profile, entry, hasReceipt, receiptPath, target, registration, binding };
+  const options = { entry, desktop: false, bootTime: Date.now() + 1000, resolution };
+  return { home, profile, entry, hasReceipt, receiptPath, target, activation, registration, binding, writeManifest, options, resolution };
 }
 
 test('managed Host receipt captures the mounted namespace and tracks missing and present inputs', (t) => {
   const f = fixture(t);
-  const prepare = () => prepareCliBinding(f.profile, { entry: f.entry, desktop: false, bootTime: Date.now() + 1000 });
+  const prepare = () => prepareCliBinding(f.profile, f.options);
   const publish = prepare();
   assert.equal(f.hasReceipt(), false);
   assert.equal(publish(f.binding), true);
@@ -73,7 +112,7 @@ test('managed Host receipt captures the mounted namespace and tracks missing and
 
 test('overlays and stale files revoke the offline binding without selecting a different store', (t) => {
   const f = fixture(t);
-  const options = { entry: f.entry, desktop: false, bootTime: Date.now() + 1000 };
+  const { options } = f;
   assert.equal(prepareCliBinding(f.profile, options)(f.binding), true);
   assert.equal(prepareCliBinding({ ...f.profile, overlays: [{}] }, options), null);
   assert.equal(f.hasReceipt(), false);
@@ -91,7 +130,7 @@ test('overlays and stale files revoke the offline binding without selecting a di
 
 test('a later Host activation supersedes a prepared but unpublished binding', (t) => {
   const f = fixture(t);
-  const options = { entry: f.entry, desktop: false, bootTime: Date.now() + 1000 };
+  const { options } = f;
   const prepared = prepareCliBinding(f.profile, options);
   assert.equal(prepareCliBinding({ ...f.profile, overlays: [{}] }, options), null);
   assert.equal(prepared(f.binding), false);
@@ -108,10 +147,10 @@ test('the first-resolved policy must provide the installed CLI gate even with bo
   const engineering = join(f.profile.dir, 'node_modules', '@heluo', 'forge-engineering');
   const engineeringName = '@heluo/forge-engineering';
   f.profile.startedBundles.splice(1, 0, engineeringName);
-  writeFileSync(join(f.profile.dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles: f.profile.startedBundles } } }));
+  f.writeManifest();
+  writeBundle(engineering, engineeringName);
   const oldPolicy = writePolicy(engineering, 'legacy token policy');
-  writeFileSync(join(engineering, 'cordis.patch.yml'), '[]\n');
-  const prepare = () => prepareCliBinding(f.profile, { entry: f.entry, desktop: false, bootTime: Date.now() + 1000 });
+  const prepare = () => prepareCliBinding(f.profile, f.options);
 
   assert.equal(prepare()({ ...f.binding, policyDirectory: oldPolicy }), false);
   assert.equal(f.hasReceipt(), false);
@@ -125,8 +164,156 @@ test('the first-resolved policy must provide the installed CLI gate even with bo
 
 test('a config changed between DSH reading it and credential activation cannot authorize offline reads', (t) => {
   const f = fixture(t);
-  const bootTime = Date.now() - 1000;
-  assert.equal(prepareCliBinding(f.profile, { entry: f.entry, desktop: false, bootTime }), null);
+  assert.equal(prepareCliBinding(f.profile, { ...f.options, bootTime: Date.now() - 1000 }), null);
   assert.equal(f.hasReceipt(), false);
-  assert.equal(prepareCliBinding(f.profile, { entry: f.entry, desktop: false, bootTime: Date.now() + 1000 })(f.binding), true);
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+});
+
+function hostContext(profile) {
+  const services = new Map([['profileContext', profile]]);
+  const warnings = [];
+  const ctx = {
+    get: (key) => services.get(key),
+    provide(key, value) { services.set(key, value); return () => services.delete(key); },
+    effect: (publish) => publish(),
+    logger: { warn: (message) => warnings.push(message) },
+  };
+  return { services, ctx, warnings };
+}
+
+const memoryConfig = () => ({ backend: createMemoryBackend(), allowEphemeral: true });
+
+function refuseFileOperation(t, operation, blockedPath) {
+  const original = fs[operation];
+  t.mock.method(fs, operation, (...args) => {
+    if (args[operation === 'renameSync' ? 1 : 0] === blockedPath) {
+      throw Object.assign(new Error('fixture file operation unavailable'), { code: 'EACCES' });
+    }
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+}
+
+test('a directory blocking the CLI activation preserves Host credentials and the repairable registration', async (t) => {
+  const f = fixture(t);
+  mkdirSync(f.activation);
+  const { services, ctx, warnings } = hostContext(f.profile);
+  const close = apply(ctx, memoryConfig());
+  assert.ok(services.has('credentials'));
+  assert.ok(warnings.some((message) => message.includes('CLI')));
+  assert.ok(existsSync(f.target));
+  await close();
+  rmSync(f.activation, { recursive: true });
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+});
+
+test('a failed activation with a pending old generation withdraws the local registration before preserving Host credentials', async (t) => {
+  const f = fixture(t);
+  const late = prepareCliBinding(f.profile, f.options);
+  assert.equal(f.hasReceipt(), false);
+  refuseFileOperation(t, 'renameSync', f.activation);
+  const { ctx, services } = hostContext(f.profile);
+  const close = apply(ctx, memoryConfig());
+  assert.ok(services.has('credentials'));
+  assert.equal(existsSync(f.target), false);
+  assert.equal(late(f.binding), false);
+  assert.equal(f.hasReceipt(), false);
+  await close();
+});
+
+test('Host credentials stay closed when neither the activation nor the registration can be withdrawn', (t) => {
+  const f = fixture(t);
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+  refuseFileOperation(t, 'renameSync', f.activation);
+  refuseFileOperation(t, 'unlinkSync', f.target);
+  const { ctx, services } = hostContext(f.profile);
+  assert.throws(() => apply(ctx, memoryConfig()), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+  assert.equal(services.has('credentials'), false);
+});
+
+test('equivalent DSH_HOME aliases publish using the registered Go input keys', (t) => {
+  const f = fixture(t);
+  const alias = join(f.home, 'home-alias');
+  symlinkSync(f.home, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const aliasProfile = join(alias, 'profiles', 'web');
+  const prepare = () => prepareCliBinding(f.profile, f.options);
+  assert.equal(prepare()(f.binding), true);
+  const older = JSON.parse(readFileSync(f.receiptPath(), 'utf8')).bindingId;
+  writeFileSync(f.target, JSON.stringify({ ...f.registration, profileDir: aliasProfile }));
+  assert.equal(prepare()(f.binding), true);
+  const { inputs, bindingId } = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
+  assert.notEqual(bindingId, older);
+  for (const path of [join(aliasProfile, patch), join(aliasProfile, 'package.json'), join(aliasProfile, 'cordis.yml'), join(alias, patch),
+    join(aliasProfile, 'node_modules', enterpriseName, patch), join(aliasProfile, 'node_modules', enterpriseName, 'node_modules', policyName, 'src', 'pipeline.mjs')]) {
+    assert.ok(Object.hasOwn(inputs, path), path);
+  }
+  assert.equal(Object.hasOwn(inputs, f.profile.patchPath), false);
+});
+
+test('the actual installation source must own a DSH bundle regardless of package scope', (t) => {
+  const f = fixture(t);
+  const localName = '@deepseek-ai/fixture-extension';
+  const directory = join(f.profile.dir, 'node_modules', localName);
+  writeBundle(directory, localName);
+  f.profile.startedBundles.push(localName);
+  f.writeManifest();
+  f.resolution.entries.push({ name: localName, packageDir: directory, version: dshVersion, declarer: join(f.profile.dir, 'package.json'), scope: 'profile' });
+  assert.equal(prepareCliBinding(f.profile, f.options), null);
+  assert.equal(f.hasReceipt(), false);
+});
+
+test('activation fingerprints the policy pipeline and additional package-local source files', (t) => {
+  const f = fixture(t);
+  const engineering = join(f.profile.dir, 'node_modules', '@heluo', 'forge-engineering');
+  const engineeringName = '@heluo/forge-engineering';
+  writeBundle(engineering, engineeringName);
+  const policyDirectory = writePolicy(engineering);
+  f.profile.startedBundles.push(engineeringName);
+  f.writeManifest();
+  const prepare = () => prepareCliBinding(f.profile, f.options);
+  assert.equal(prepare()({ ...f.binding, policyDirectory }), true);
+  const { inputs } = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
+  const paths = ['pipeline', 'rule-input'].map((name) => join('src', `${name}.mjs`));
+  for (const path of paths) {
+    assert.equal(inputs[join(f.binding.policyDirectory, path)], hash('same policy source'));
+    assert.equal(inputs[join(policyDirectory, path)], hash('same policy source'));
+    writeFileSync(join(policyDirectory, path), 'different source version');
+    assert.equal(prepare()({ ...f.binding, policyDirectory }), false);
+    writeFileSync(join(policyDirectory, path), 'same policy source');
+  }
+});
+
+test('policy attribution requires the live Loader entry to resolve the enrolled policy entry module', (t) => {
+  const f = fixture(t);
+  const directory = f.binding.policyDirectory;
+  const baseUrl = pathToFileURL(`${f.profile.dir}${sep}`).href;
+  const loader = { entries: () => [{
+    options: { id: 'heluo-policy', name: policyName }, fiber: { state: 2 }, parent: { tree: { ctx: { baseUrl } } },
+  }] };
+  let reported = directory;
+  const pluginPackages = { resolution: f.resolution, packageOf: () => ({ name: policyName, dir: reported }) };
+  const ctx = { get: (key) => ({ loader, pluginPackages, profileContext: f.profile })[key] };
+  const resolved = join(f.profile.dir, 'node_modules', policyName);
+  mkdirSync(dirname(resolved), { recursive: true });
+  symlinkSync(directory, resolved, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.equal(activeCliPolicyDirectory(ctx), directory);
+  reported = writePolicy(join(f.home, 'standalone'));
+  assert.equal(activeCliPolicyDirectory(ctx), undefined);
+});
+
+test('managed Desktop accepts only the fixed parsed readiness overlay', (t) => {
+  const f = fixture(t, 'heluo-desktop');
+  const overlays = [
+    { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
+    { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
+  ];
+  const prepare = (overlay) => prepareCliBinding({ ...f.profile, overlays: overlay }, { ...f.options, desktop: true });
+  const publish = prepare(overlays);
+  assert.equal(typeof publish, 'function');
+  assert.equal(publish(f.binding), true);
+  assert.equal(prepare([overlays[0], { ...overlays[1], disabled: true }]), null);
+  assert.equal(f.hasReceipt(), false);
+  assert.equal(prepare([...overlays, { id: 'additional-config' }]), null);
+  assert.equal(f.hasReceipt(), false);
 });

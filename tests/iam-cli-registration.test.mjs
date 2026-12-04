@@ -270,6 +270,30 @@ test('Windows launcher and Path use a sibling of the default credential root', (
   });
 });
 
+test('Windows CI registers and restores the actual user Path', {
+  skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
+}, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const userPath = () => execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command',
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($null -ne $key) { $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }"],
+  { encoding: 'utf8', windowsHide: true, timeout: 15000 }).replace(/\r?\n$/u, '');
+  const before = userPath();
+  try {
+    const result = registerCli(web);
+    assert.equal(result.status, 'registered');
+    const after = userPath();
+    assert.equal(after.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
+    assert.equal(after.split(';').slice(0, -1).join(';'), before, 'existing user entries and order are preserved');
+    registerCli(web);
+    assert.equal(userPath(), after, 'retry does not duplicate the new directory');
+  } finally {
+    unregisterCli(web);
+  }
+  assert.equal(userPath(), before);
+});
+
 test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {
   skip: process.platform !== 'win32',
 }, (t) => {

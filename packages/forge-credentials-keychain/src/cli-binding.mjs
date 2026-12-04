@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const TARGET = '.heluo-iam-cli-target.json';
 const ACTIVATION = '.heluo-iam-cli-binding.json';
@@ -10,19 +12,38 @@ const PATCH = 'cordis.patch.yml';
 const ENTERPRISE = '@heluo/forge-enterprise';
 const ENGINEERING = '@heluo/forge-engineering';
 const POLICY = '@heluo/forge-policy';
-const TOKEN_GATE_FILES = ['package.json', 'src/index.mjs', 'src/installer.mjs', 'src/gate.mjs', 'src/store-protection.mjs'];
+const DSH = '@deepseek-ai/dsh';
+const APP_BOOT = '@deepseek-ai/dsh-app-boot';
+// ProfileContext publishes parsed --patch rows, not their source path. Only
+// this exact desktop readiness effect can be accepted, regardless of spelling.
+const DESKTOP_READINESS_OVERLAY = [
+  { id: 'webserver', name: '@deepseek-ai/dsh-host-webserver', inject: ['webStartup', 'forgeEnterpriseBase'] },
+  { id: 'web-runtime', name: '@deepseek-ai/dsh-web-app', inject: ['webStartup', 'forgeEnterpriseBase'] },
+];
+const allowedOverlays = (overlays, desktop) => Array.isArray(overlays)
+  && (overlays.length === 0 || (desktop && isDeepStrictEqual(overlays, DESKTOP_READINESS_OVERLAY)));
+const SOURCE_LIMIT = 8 * 1024 * 1024;
+// Metadata must be usable under the native launcher's readMetadata contract.
+const METADATA_LIMIT = 256 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const BINDING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const ownEntry = fileURLToPath(new URL('./index.mjs', import.meta.url));
-
 const receiptPathOf = (dir, bindingId) => join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
+const pathKey = (path) => process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
+const samePath = (left, right) => pathKey(realpathSync(left)) === pathKey(realpathSync(right));
+
+function isInside(directory, path) {
+  const child = relative(realpathSync(directory), realpathSync(path));
+  return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+}
 
 function removeReceipt(path) {
   try { rmSync(path, { force: true }); } catch { /* Unselected receipts cannot authorize reads. */ }
 }
 
 function publishJSON(path, json) {
+  if (Buffer.byteLength(json) > METADATA_LIMIT) throw new Error('CLI binding metadata exceeds the launcher limit');
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, json, { flag: 'wx', mode: 0o600 });
@@ -32,67 +53,156 @@ function publishJSON(path, json) {
   }
 }
 
-function input(path, bootTime) {
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.size > 8 * 1024 * 1024) throw new Error('CLI binding input is not a bounded regular file');
-    if (bootTime !== undefined && Math.max(info.ctimeMs, info.mtimeMs) >= bootTime) throw new Error('CLI binding input changed during Host startup');
-    const data = readFileSync(path);
-    if (bootTime !== undefined) {
-      const after = lstatSync(path);
-      if (after.ctimeMs !== info.ctimeMs || after.mtimeMs !== info.mtimeMs || after.ino !== info.ino || after.dev !== info.dev) {
-        throw new Error('CLI binding input changed during Host startup');
-      }
-    }
-    return data;
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      // A file present when DSH loaded the profile may have been removed before
-      // the provider mounted. A changed directory cannot prove prior absence.
-      if (bootTime !== undefined && lstatSync(dirname(path)).mtimeMs >= bootTime) throw new Error('CLI binding source directory changed during Host startup');
+function unchanged(left, right) {
+  return right.isFile() && left.dev === right.dev && left.ino === right.ino && left.size === right.size
+    && left.ctimeMs === right.ctimeMs && left.mtimeMs === right.mtimeMs;
+}
+
+function missingInput(path, bootTime) {
+  if (bootTime === undefined) return null;
+  // Use the existing ancestor that would have changed if the file (or its
+  // containing directory) had been removed since startup.
+  for (let parent = dirname(path); ; parent = dirname(parent)) {
+    const info = statSync(parent, { throwIfNoEntry: false });
+    if (info !== undefined) {
+      if (!info.isDirectory() || info.mtimeMs >= bootTime) throw new Error('CLI binding source directory changed during Host startup');
       return null;
     }
-    throw error;
+    if (parent === dirname(parent)) throw new Error('CLI binding source directory is unavailable');
   }
 }
 
-function inputsOf(profile, enterprise, bootTime) {
-  const home = dirname(dirname(profile.dir));
-  const manifestPath = join(profile.dir, 'package.json');
+function input(path, bootTime, limit = SOURCE_LIMIT) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (info === undefined) return missingInput(path, bootTime);
+  if (!info.isFile() || info.size > limit) throw new Error('CLI binding input is not a bounded regular file');
+  if (bootTime !== undefined && Math.max(info.ctimeMs, info.mtimeMs) >= bootTime) throw new Error('CLI binding input changed during Host startup');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!unchanged(info, fstatSync(fd))) throw new Error('CLI binding input changed before open');
+    const data = Buffer.allocUnsafe(info.size + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const count = readSync(fd, data, offset, data.length - offset, null);
+      if (count === 0) break;
+      offset += count;
+    }
+    if (offset !== info.size || !unchanged(info, lstatSync(path))) throw new Error('CLI binding input changed during read');
+    return data.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const metadata = (path) => input(path, undefined, METADATA_LIMIT);
+
+function shippedManifest(path) {
+  // The running installation supplies these manifests. ASAR synthesizes inode
+  // and time values for its members, so use startup resolution as their
+  // provenance, not the editable profile files' inode/time checks.
+  const info = lstatSync(path);
+  if (!info.isFile() || info.size > METADATA_LIMIT) return null;
+  const bytes = readFileSync(path);
+  return bytes.length === info.size ? JSON.parse(bytes) : null;
+}
+
+function stopStaleBinding(activationPath, targetPath, targetBytes) {
+  try {
+    const state = lstatSync(activationPath, { throwIfNoEntry: false });
+    // Neither is selectable by readMetadata. A prepared older Host can write
+    // only its receipt, not restore its activation. Keep registration repairable.
+    if (state === undefined || state.isDirectory()) return 'activation-unavailable';
+    // Never infer revocation from a missing receipt: an older Host may still publish it.
+    const marker = metadata(targetPath);
+    if (marker === null) return 'registration-withdrawn';
+    if (!marker.equals(targetBytes)) return null;
+    try { unlinkSync(targetPath); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+    return lstatSync(targetPath, { throwIfNoEntry: false }) === undefined ? 'registration-withdrawn' : null;
+  } catch {
+    return null; // An I/O fault is not evidence that the launcher rejects the previous binding.
+  }
+}
+
+function installedDependency(profile, resolution, manifest, name) {
+  const row = resolution.entries.find((item) => item.name === name && item.scope === 'installation');
+  if (row === undefined || !Object.hasOwn(manifest.dependencies ?? {}, name)
+      || manifest.dependencies[name] !== manifest.version || row.version !== manifest.version
+      || !samePath(row.declarer, profile.installAnchor)) return null;
+  return row.packageDir;
+}
+
+function hostResolution(profile, resolution) {
+  if (typeof profile?.installAnchor !== 'string' || !isAbsolute(profile.installAnchor)
+      || typeof resolution?.profileDir !== 'string' || !Array.isArray(resolution?.entries)
+      || !samePath(resolution.profileDir, profile.dir)) return null;
+  const manifest = shippedManifest(profile.installAnchor);
+  if (manifest?.name !== DSH || typeof manifest.version !== 'string' || manifest.version === '') return null;
+  const bootDir = installedDependency(profile, resolution, manifest, APP_BOOT);
+  const bootManifest = bootDir && shippedManifest(join(bootDir, 'package.json'));
+  if (bootManifest?.name !== APP_BOOT || bootManifest.version !== manifest.version) return null;
+  const require = createRequire(profile.installAnchor);
+  if (!isInside(bootDir, require.resolve(APP_BOOT))) return null;
+  return { boot: require(APP_BOOT), manifest, resolution };
+}
+
+function bundleInputs(profile, dir, bundles, host, bootTime) {
+  const inputs = [];
+  for (const name of bundles) {
+    const local = name === ENTERPRISE || name === ENGINEERING;
+    // The pinned app owns shipped bundles. A package that merely uses the
+    // same scope or resolves through the profile fallback is not shipped.
+    const directory = local ? join(dir, 'node_modules', name) : installedDependency(profile, host.resolution, host.manifest, name);
+    if (directory === null) return null;
+    const source = host.boot.resolveBundleDir('dsh', name, profile.installAnchor, profile.dir);
+    if (!samePath(source, directory)) return null;
+    if (!local) {
+      const official = shippedManifest(join(directory, 'package.json'));
+      if (official?.name !== name || official.version !== host.manifest.version) return null;
+      continue;
+    }
+    if (!isInside(dir, directory)) return null;
+    const manifestPath = join(directory, 'package.json');
+    const bytes = input(manifestPath, bootTime);
+    const manifest = JSON.parse(bytes);
+    if (manifest?.name !== name
+        || (name === ENTERPRISE && manifest.forgeEnterprise?.verifiedDsh !== host.manifest.version)) return null;
+    const patches = host.boot.bundlePatchPaths(directory, manifest.dsh?.bundle);
+    // Managed Forge artifacts declare exactly this patch. Other composition
+    // forms require a new host contract, rather than guessing their inputs.
+    const patch = join(directory, PATCH);
+    if (patches.length !== 1 || pathKey(patches[0]) !== pathKey(patch)) return null;
+    const patchBytes = input(patch, bootTime);
+    if (patchBytes === null) return null;
+    inputs.push([manifestPath, sha256(bytes)], [patch, sha256(patchBytes)]);
+  }
+  return inputs;
+}
+
+function inputsOf(profile, dir, host, bootTime) {
+  const home = dirname(dirname(dir));
+  const manifestPath = join(dir, 'package.json');
   const manifest = input(manifestPath, bootTime);
   const bundles = JSON.parse(manifest)?.dsh?.profile?.bundles;
   if (!Array.isArray(bundles) || !Array.isArray(profile.startedBundles) || !bundles.includes(ENTERPRISE)
-      || JSON.stringify(bundles) !== JSON.stringify(profile.startedBundles)
-      || bundles.some((name) => typeof name !== 'string' || name !== ENTERPRISE && name !== ENGINEERING && !name.startsWith('@deepseek-ai/'))) return null;
-  // The shipped DSH bundles are part of the packaged runtime. The profile, home
-  // and enterprise layers can change independently of it and must match offline.
-  const editable = [join(profile.dir, PATCH), join(home, PATCH)];
+      || bundles.some((name) => typeof name !== 'string') || new Set(bundles).size !== bundles.length
+      || JSON.stringify(bundles) !== JSON.stringify(profile.startedBundles)) return null;
   const inputs = [[manifestPath, sha256(manifest)]];
-  for (const path of editable) {
+  for (const path of [join(dir, PATCH), join(home, PATCH)]) {
     const bytes = input(path, bootTime);
-    // Custom YAML tags can evaluate outside the tracked files. Require a stable
-    // plain YAML layer for the installed entry. Direct SDK reads remain separate.
-    if (bytes === null && path === profile.patchPath) return null;
+    // Custom YAML tags in editable layers can evaluate outside the tracked files.
+    if (bytes === null && path === join(dir, PATCH)) return null;
     if (bytes !== null && bytes.toString('utf8').split('\n').some((line) => !line.trimStart().startsWith('#') && /!!|%TAG/iu.test(line))) return null;
     inputs.push([path, bytes === null ? null : sha256(bytes)]);
   }
-  // The pinned DSH writes its empty root during launch. Confirm its shape and
-  // track its bytes, while applying the boot-time seal to the user layers.
-  const rootPath = join(profile.dir, 'cordis.yml');
+  // Pinned DSH rewrites its empty root during launch.
+  const rootPath = join(dir, 'cordis.yml');
   const root = input(rootPath);
   if (root === null || root.toString('utf8').split('\n').map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#')).join('\n') !== '[]') return null;
-  inputs.push([rootPath, sha256(root)]);
-  const patches = [join(enterprise, PATCH)];
-  if (bundles.includes(ENGINEERING)) patches.push(join(profile.dir, 'node_modules', ENGINEERING, PATCH));
-  for (const path of patches) {
-    const bytes = input(path, bootTime);
-    if (bytes === null) return null;
-    inputs.push([path, sha256(bytes)]);
-  }
-  return Object.fromEntries(inputs);
+  const layers = bundleInputs(profile, dir, bundles, host, bootTime);
+  return layers === null ? null : Object.fromEntries([...inputs, [rootPath, sha256(root)], ...layers]);
 }
 
-/** Use the same active Loader entry and package resolution as Host startup diagnostics. */
+/** Use the live Loader row's origin and the pinned resolver, not only package metadata. */
 export function activeCliPolicyDirectory(ctx) {
   const entries = [...(ctx.get('loader')?.entries() ?? [])];
   const matches = entries.filter((row) => row.options?.id === 'heluo-policy' || row.id === 'heluo-policy');
@@ -100,76 +210,135 @@ export function activeCliPolicyDirectory(ctx) {
   if (matches.length !== 1 || row.options?.name !== POLICY || row.disabled || row.fiber?.state !== 2) return undefined;
   const source = row.parent?.tree?.ctx?.baseUrl;
   if (typeof source !== 'string') return undefined;
-  return ctx.get('pluginPackages')?.packageOf(POLICY, source)?.dir;
+  const profile = ctx.get('profileContext');
+  const packages = ctx.get('pluginPackages');
+  const host = hostResolution(profile, packages?.resolution);
+  if (host === null) return undefined;
+  // The native include tree resolves its configured modules from the profile
+  // directory URL; also accept the generated root file as that same anchor.
+  const anchor = fileURLToPath(source);
+  if (!samePath(anchor, profile.dir) && !samePath(anchor, join(profile.dir, 'cordis.yml'))) return undefined;
+  const pkg = packages.packageOf(POLICY, source);
+  const entry = host.boot.resolvePluginResource(POLICY, source);
+  return pkg?.name === POLICY && samePath(entry, join(pkg.dir, 'src', 'index.mjs')) ? pkg.dir : undefined;
 }
 
-function policyInputsOf(profile, enterprise, policyDirectory, bootTime) {
+function policyFiles(directory, bootTime) {
+  const paths = ['package.json'];
+  const visit = (folder) => {
+    const path = join(directory, folder);
+    const info = lstatSync(path);
+    if (!info.isDirectory() || Math.max(info.ctimeMs, info.mtimeMs) >= bootTime) throw new Error('unverified CLI policy source directory');
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      const file = join(folder, entry.name);
+      if (entry.isDirectory()) visit(file);
+      else if (entry.isFile()) paths.push(file);
+      else throw new Error('unverified CLI policy source entry');
+    }
+  };
+  visit('src');
+  if (!paths.includes(join('src', 'pipeline.mjs'))) return null;
+  return paths.sort();
+}
+
+function policyInputsOf(profile, dir, enterprise, policyDirectory, bootTime) {
   if (typeof policyDirectory !== 'string' || !isAbsolute(policyDirectory)) return null;
   const expected = join(enterprise, 'node_modules', POLICY);
-  const active = realpathSync(policyDirectory);
-  if (active !== realpathSync(expected)) {
-    const engineeringPolicy = join(profile.dir, 'node_modules', ENGINEERING, 'node_modules', POLICY);
-    if (!profile.startedBundles.includes(ENGINEERING) || active !== realpathSync(engineeringPolicy)) return null;
+  let active = expected;
+  if (!isInside(enterprise, expected)) return null;
+  if (!samePath(policyDirectory, expected)) {
+    const engineering = join(dir, 'node_modules', ENGINEERING);
+    active = join(engineering, 'node_modules', POLICY);
+    if (!profile.startedBundles.includes(ENGINEERING) || !samePath(policyDirectory, active) || !isInside(engineering, active)) return null;
   }
-
-  const inputs = {};
-  for (const relative of TOKEN_GATE_FILES) {
-    const expectedPath = join(expected, relative);
-    const activePath = join(policyDirectory, relative);
+  // The installed policy has no external modules. Seal the whole local source
+  // tree (including newly added helpers), the manifest, and known runtime data.
+  const files = policyFiles(expected, bootTime);
+  if (files === null || (active !== expected && JSON.stringify(policyFiles(active, bootTime)) !== JSON.stringify(files))) return null;
+  const manifest = JSON.parse(input(join(expected, 'package.json'), bootTime));
+  if (manifest?.name !== POLICY || manifest.exports?.['.'] !== './src/index.mjs'
+      || ['dependencies', 'optionalDependencies', 'peerDependencies', 'imports'].some((key) => Object.keys(manifest[key] ?? {}).length !== 0)) return null;
+  const optional = [join('policy', 'org-policy.json'), join('policy', 'org-policy.sig'), join('keys', 'org-policy.pub')];
+  const inputs = [];
+  for (const file of [...files, ...optional]) {
+    const expectedPath = join(expected, file);
+    const activePath = join(active, file);
     const bytes = input(expectedPath, bootTime);
+    if (bytes === null && !optional.includes(file)) return null;
     const activeBytes = activePath === expectedPath ? bytes : input(activePath, bootTime);
-    if (bytes === null || activeBytes === null || !bytes.equals(activeBytes)) return null;
-    inputs[expectedPath] = sha256(bytes);
-    if (process.platform !== 'win32' || activePath.toLowerCase() !== expectedPath.toLowerCase()) inputs[activePath] = inputs[expectedPath];
+    if (bytes === null ? activeBytes !== null : activeBytes === null || !bytes.equals(activeBytes)) return null;
+    const digest = bytes === null ? null : sha256(bytes);
+    inputs.push([expectedPath, digest]);
+    if (activePath !== expectedPath) inputs.push([activePath, digest]);
   }
-  return inputs;
+  return Object.fromEntries(inputs);
 }
 
 /** Capture the selected Host's sources before publishing its credential services. */
-export function prepareCliBinding(profile, { desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin } = {}) {
-  if (profile === null || typeof profile !== 'object' || !isAbsolute(profile.dir ?? '')) return null;
+export function prepareCliBinding(profile, {
+  desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin,
+  resolution, onUnavailable,
+} = {}) {
+  if (typeof profile?.dir !== 'string' || !isAbsolute(profile.dir)) return null;
   const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
   if (session === null) return null;
   const targetPath = join(profile.dir, TARGET);
   const activationPath = join(profile.dir, ACTIVATION);
   let targetBytes;
   let target;
+  let dir;
   try {
-    targetBytes = input(targetPath);
+    targetBytes = metadata(targetPath);
     target = JSON.parse(targetBytes);
-  } catch { return null; } // Invalid registration will also be refused by the launcher.
-  if (target?.schema !== 1 || target.session !== session || target.profileDir !== profile.dir
-      || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
-  // Select a new generation before checking eligibility. A slow older Host
-  // can only publish its own receipt, even if this activation cannot bind.
+    if (target?.schema !== 1 || target.session !== session || typeof target.profileDir !== 'string' || !isAbsolute(target.profileDir)
+        || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
+    // Resolve identity as DSH/Go do, but keep the registration spelling for
+    // all evidence paths; the launcher checks exactly those keys.
+    dir = normalize(target.profileDir);
+    const root = dirname(dirname(dir));
+    if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
+        || pathKey(realpathSync(dir)) !== pathKey(join(realpathSync(root), 'profiles', profile.name))) return null;
+  } catch { return null; } // Bad registration is not evidence to authorize this profile.
+  // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();
   const activation = JSON.stringify({ bindingId });
   let previous;
-  try { previous = JSON.parse(input(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
-  try { publishJSON(activationPath, activation); } catch {
-    throw Object.assign(new Error('previous CLI credential binding could not be revoked'), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+  try { previous = JSON.parse(metadata(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
+  try {
+    publishJSON(activationPath, activation);
+  } catch (cause) {
+    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes);
+    if (unavailable === null) {
+      throw Object.assign(new Error('previous CLI credential binding could not be revoked', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+    }
+    onUnavailable?.(unavailable);
+    return null;
   }
   if (typeof previous === 'string' && BINDING_ID.test(previous)) removeReceipt(receiptPathOf(profile.dir, previous));
-  if (desktop !== (session === 'desktop') || !Array.isArray(profile.overlays) || profile.overlays.length !== 0
-      || profile.patchPath !== join(profile.dir, PATCH) || resolve(profile.home ?? '') !== dirname(dirname(profile.dir))) return null;
-  const enterprise = join(profile.dir, 'node_modules', ENTERPRISE);
-  const installPath = join(profile.dir, '.heluo-enterprise-install.json');
+  if (desktop !== (session === 'desktop') || !allowedOverlays(profile.overlays, desktop)) return null;
+  const enterprise = join(dir, 'node_modules', ENTERPRISE);
+  const installPath = join(dir, '.heluo-enterprise-install.json');
   let inputs;
+  let host;
   try {
     const expected = join(enterprise, 'node_modules', '@heluo', 'forge-credentials-keychain', 'src', 'index.mjs');
     const install = input(installPath, bootTime);
-    if (realpathSync(expected) !== realpathSync(entry) || install === null || sha256(install) !== target.installRecordSha256) return null;
-    inputs = inputsOf(profile, enterprise, bootTime);
-  } catch { return null; } // Missing or unreadable source: no offline binding is available.
+    if (!samePath(profile.patchPath, join(dir, PATCH)) || !samePath(profile.home, dirname(dirname(dir)))
+        || !samePath(expected, entry) || install === null || sha256(install) !== target.installRecordSha256) return null;
+    host = hostResolution(profile, resolution);
+    if (host === null) return null;
+    inputs = inputsOf(profile, dir, host, bootTime);
+  } catch { return null; } // Missing, changed or unreadable source cannot establish an offline binding.
   if (inputs === null) return null;
 
   const receiptPath = receiptPathOf(profile.dir, bindingId);
-  const isCurrent = () => input(activationPath)?.toString('utf8') === activation;
+  const isCurrent = () => metadata(activationPath)?.toString('utf8') === activation && metadata(targetPath)?.equals(targetBytes);
   return ({ directory, service, accountPrefix, policyDirectory }) => {
     try {
-      if (!isCurrent() || !input(targetPath)?.equals(targetBytes) || sha256(input(installPath)) !== target.installRecordSha256
-          || JSON.stringify(inputsOf(profile, enterprise)) !== JSON.stringify(inputs)) return false;
-      const policyInputs = policyInputsOf(profile, enterprise, policyDirectory, bootTime);
+      const install = input(installPath);
+      if (!isCurrent() || install === null || sha256(install) !== target.installRecordSha256
+          || JSON.stringify(inputsOf(profile, dir, host)) !== JSON.stringify(inputs)) return false;
+      const policyInputs = policyInputsOf(profile, dir, enterprise, policyDirectory, bootTime);
       if (policyInputs === null) return false;
       const binding = { schema: 1, installId: target.installId, bindingId, directory, service, accountPrefix, inputs: { ...inputs, ...policyInputs } };
       publishJSON(receiptPath, JSON.stringify(binding));
@@ -179,7 +348,7 @@ export function prepareCliBinding(profile, { desktop = process.env.HELUO_IAM_DES
       }
       return true;
     } catch {
-      return false; // Credential storage is online; the separate CLI receipt could not be written.
+      return false; // Credential storage is online; the separate CLI receipt was not confirmed.
     }
   };
 }

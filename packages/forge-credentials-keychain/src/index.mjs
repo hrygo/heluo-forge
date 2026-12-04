@@ -242,7 +242,13 @@ export function apply(ctx, rawConfig = {}) {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.effect is required to own the provider lifecycle');
   }
 
-  const publishCliBinding = prepareCliBinding(ctx.get('profileContext'));
+  const publishCliBinding = prepareCliBinding(ctx.get('profileContext'), {
+    resolution: ctx.get('pluginPackages')?.resolution,
+    onUnavailable: (reason) => {
+      const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。' : '请检查绑定文件位置并重新启动对应 Host。';
+      try { ctx.logger?.warn?.(`CLI 绑定未启用，Host 凭据服务继续运行。${repair}`); } catch { /* Reporting must not prevent Host startup. */ }
+    },
+  });
   const result = validateConfig(rawConfig);
   if ('issues' in result) {
     throw new KeychainProviderError('KEYCHAIN_CONFIG_INVALID', 'keychain provider config is invalid', {
