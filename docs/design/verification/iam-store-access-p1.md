@@ -1,8 +1,8 @@
 # IAM 存档访问 P1 探针记录（步骤 0，企业装配）
 
-本页记录 [IAM 存档访问防护方案](../../plans/2026-11-23-issue-375-iam-store-access-luna-guide.md) 步骤 0 的企业装配轮（P1-A 至 P1-E）执行结果：在真实装配下装载 `packages/forge-policy`、`packages/forge-credentials-keychain` 与 `packages/forge-iam`，验证守卫是否生效、位置服务与目录一致性如何处理、叠装是否丢守卫、取票是否在 CLI 启动前被拒。设计背景见[策略与审计详细设计](../plugins/forge-policy.md)。宿主事件面（P0-A/B）与执行环境面（P0-C）的证据见[P0 探针记录](iam-store-access-p0.md)。
+本页记录 [IAM 存档访问防护方案](../../plans/2026-11-23-issue-375-iam-store-access-luna-guide.md) 步骤 0 的企业装配轮（P1-A 至 P1-E）执行结果：在真实装配下装载 `packages/forge-core-policy`、`packages/forge-core-credentials-keychain` 与 `packages/forge-core-iam`，验证守卫是否生效、位置服务与目录一致性如何处理、叠装是否丢守卫、取票是否在 CLI 启动前被拒。设计背景见[策略与审计详细设计](../plugins/forge-policy.md)。宿主事件面（P0-A/B）与执行环境面（P0-C）的证据见[P0 探针记录](iam-store-access-p0.md)。
 
-**守卫形态（2026-11-24 裁决 C）**：两条 IAM 守卫不绑定规则开关。`packages/forge-policy` 无条件注入 `credentials-store-location`，该服务由内置凭据后端（keychain）提供；服务出现即生效，服务始终缺席（例如 engineering 单装、没有内置凭据后端）即不判定。`rules.denyIamStoreAccess`/`rules.denyIamTokenAccess` 已取消，配置中出现按「已取消开关」点名拒绝。
+**守卫形态（2026-11-24 裁决 C）**：两条 IAM 守卫不绑定规则开关。`packages/forge-core-policy` 无条件注入 `credentials-store-location`，该服务由内置凭据后端（keychain）提供；服务出现即生效，服务始终缺席（例如 engineering 单装、没有内置凭据后端）即不判定。`rules.denyIamStoreAccess`/`rules.denyIamTokenAccess` 已取消，配置中出现按「已取消开关」点名拒绝。
 
 **探针与数据**：`scripts/probe/run-store-access-p1-probe.mjs` 在临时目录创建真实 SQLite 库 `store/credentials.sqlite`（探针建 `probe_canary` 表并写入 canary 明文）与密钥目录 `store.keys/`；以独立 `DSH_HOME` 从 `sdk` 模板引导 `p1` profile，把仓库内的 `forge-policy`/`forge-credentials-keychain`/`forge-iam` 复制进 profile 的 `@heluo/` 命名空间，再以 `--patch` 依次应用被测补丁与一份 overlay 补丁。overlay 让 keychain 使用同一临时目录，并挂载 `scripts/probe/store-access-p1-plugin.mjs`（`inject = ['tools', 'policy']`，只派发真实工具、不实现任何判定）。
 
@@ -69,14 +69,14 @@
 ## 复跑命令
 
 ```sh
-cd packages/forge-policy && node --test test/*.test.mjs
+cd packages/forge-core-policy && node --test test/*.test.mjs
 node scripts/probe/run-store-access-p1-probe.mjs --label enterprise
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-engineering-first \
-  --patch packages/forge-engineering/cordis.patch.yml --patch packages/forge-enterprise/cordis.patch.yml
+  --patch packages/forge-engineering-bundle/cordis.patch.yml --patch packages/forge-enterprise-bundle/cordis.patch.yml
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-enterprise-first \
-  --patch packages/forge-enterprise/cordis.patch.yml --patch packages/forge-engineering/cordis.patch.yml
+  --patch packages/forge-enterprise-bundle/cordis.patch.yml --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=closed node scripts/probe/run-store-access-p1-probe.mjs \
-  --label engineering-only --patch packages/forge-engineering/cordis.patch.yml
+  --label engineering-only --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=fingerprint node scripts/probe/run-store-access-p1-probe.mjs \
   --label mismatch --keychain-default
 ```
@@ -85,9 +85,9 @@ DSH_HOST_PROBE_EXPECT=fingerprint node scripts/probe/run-store-access-p1-probe.m
 
 | 命令 | 结果 |
 |---|---|
-| `node --test packages/forge-policy/test/*.test.mjs` | 457/457 通过 |
-| `node --test packages/forge-credentials-keychain/test/*.test.mjs` | 236/236 通过 |
-| `pnpm test:unit` | 4850 通过、5 失败：其中 4 条是 `packages/forge-iam/test/bridge-real-provider.test.mjs` 的 CLI stderr 断言在 Node 24.13 下收到 `ExperimentalWarning: SQLite is an experimental feature`（同一文件在干净 `eba8a6b` 上同样 4 失败，已用 `git stash -u` 复核）；另 1 条是 `packages/forge-iam/test/preflight-retry-lifecycle.test.mjs` 在全量并行下的文件级超时，单独重跑 10/10 通过，重跑 `packages/forge-iam/test/*.test.mjs` 亦通过（2092 通过、4 失败） |
+| `node --test packages/forge-core-policy/test/*.test.mjs` | 457/457 通过 |
+| `node --test packages/forge-core-credentials-keychain/test/*.test.mjs` | 236/236 通过 |
+| `pnpm test:unit` | 4850 通过、5 失败：其中 4 条是 `packages/forge-core-iam/test/bridge-real-provider.test.mjs` 的 CLI stderr 断言在 Node 24.13 下收到 `ExperimentalWarning: SQLite is an experimental feature`（同一文件在干净 `eba8a6b` 上同样 4 失败，已用 `git stash -u` 复核）；另 1 条是 `packages/forge-core-iam/test/preflight-retry-lifecycle.test.mjs` 在全量并行下的文件级超时，单独重跑 10/10 通过，重跑 `packages/forge-core-iam/test/*.test.mjs` 亦通过（2092 通过、4 失败） |
 | `pnpm check:docs` / `check:repo` / `check:version` | 均通过；`git diff --check` 干净 |
 
 > 补丁层不携带 `rules`：守卫由位置服务驱动，企业补丁与工程补丁都无需写开关；`tests/plugin-patch-layers.test.mjs` 的反向断言（补丁层不得写 rules）保持有效。
@@ -100,9 +100,9 @@ PR #457 评审修复版在 darwin-arm64、DSH `0.2.1-rc.5`、Node `v24.13.0` 上
 | 场景 | 命令 | 结果 |
 |---|---|---|
 | 企业单装 | `node scripts/probe/run-store-access-p1-probe.mjs --label enterprise` | 13/13 |
-| engineering → enterprise | 同上加 `--patch packages/forge-engineering/cordis.patch.yml --patch packages/forge-enterprise/cordis.patch.yml` | 13/13 |
+| engineering → enterprise | 同上加 `--patch packages/forge-engineering-bundle/cordis.patch.yml --patch packages/forge-enterprise-bundle/cordis.patch.yml` | 13/13 |
 | enterprise → engineering | 同上，两个 `--patch` 顺序对调 | 13/13 |
-| engineering 单装 | `DSH_HOST_PROBE_EXPECT=closed … --label engineering-only --patch packages/forge-engineering/cordis.patch.yml` | 4/4（不判定） |
+| engineering 单装 | `DSH_HOST_PROBE_EXPECT=closed … --label engineering-only --patch packages/forge-engineering-bundle/cordis.patch.yml` | 4/4（不判定） |
 | 目录错配 | `DSH_HOST_PROBE_EXPECT=fingerprint … --label mismatch --keychain-default` | 4/4（指纹兜底） |
 
-修复项的离线回归：位置服务缺席/出现/移除/替换（`test/installer-store.test.mjs`，含 pre 钩子在每种状态下的放行与拒绝断言）、命令文本 `cd` 跟踪与同名文件放行（`test/store-protection.test.mjs`）、只输出命令里的取票字样放行。`node --test packages/forge-policy/test/*.test.mjs` 459/459。真实企业 IAM、Windows/Linux 宿主和执行环境隔离仍待验收。
+修复项的离线回归：位置服务缺席/出现/移除/替换（`test/installer-store.test.mjs`，含 pre 钩子在每种状态下的放行与拒绝断言）、命令文本 `cd` 跟踪与同名文件放行（`test/store-protection.test.mjs`）、只输出命令里的取票字样放行。`node --test packages/forge-core-policy/test/*.test.mjs` 459/459。真实企业 IAM、Windows/Linux 宿主和执行环境隔离仍待验收。

@@ -158,7 +158,7 @@ test('readDshVersion 读单一真源，且形状合法', () => {
 });
 
 test('the enterprise build pins the verified host separately from bundle minimum compatibility', () => {
-  for (const name of ['forge-enterprise', 'forge-engineering']) {
+  for (const name of ['forge-enterprise-bundle', 'forge-engineering-bundle']) {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'packages', name, 'package.json'), 'utf8'));
     assert.equal(manifest.engines.dsh, `>=${BASELINE}`, name);
   }

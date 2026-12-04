@@ -1,7 +1,7 @@
 # 验收报告 · r8 Windows CLI 入口不再按后缀拦截（能保存 ≠ 能跑起来）
 
 - 需求：`docs/teamflow/20261030-r8-win-cli-path-validation/PRD.md`（AC-1…AC-12）；架构：同夹 `TECHNICAL.md`；测试证据：同夹 `QA-REPORT.md`
-- 被测交付：`feat/devops-change-flow` 工作区未提交改动，16 个修改文件 + 4 个新增路径（`src/entry-form.mjs`、`test/entry-form.test.mjs`、r7/r8 任务夹）；产品线 `packages/forge-devops`
+- 被测交付：`feat/devops-change-flow` 工作区未提交改动，16 个修改文件 + 4 个新增路径（`src/entry-form.mjs`、`test/entry-form.test.mjs`、r7/r8 任务夹）；产品线 `packages/forge-plugin-devops`
 - 验收环境：Darwin arm64，Node v24.13.0；验收时段 2026-10-30 20:08–20:11 (+08:00)；来源类型＝本地实跑 + 静态审计 + 变异实验 + 历史记录（r6 基线，仅作对照）
 - 结论：**通过**，无阻塞项；4 条 P3 观察 + 1 条跨包遗留（已登记为独立后续需求）见 §4。
 
@@ -12,10 +12,10 @@
 | A1 | AC-1…AC-9 契约 | `node logs/teamflow/tf-mvuuvtsy-z0qvk7/scripts/qa-r8-contract.mjs` | exit 0：**26 passed / 0 failed** |
 | A2 | AC-10 回归基线 | `pnpm check` | exit 0：docs 71 files/581 表/580 链接 ok；repo 24 entries/641 tracked ok；bundles 8 包/179 文件 ok；version ok；`node --test` **1510 tests / 1507 pass / 0 fail / 3 skip / 0 todo**（11.1s） |
 | A3 | AC-10 空白卫生 | `git diff --check` | exit 0 |
-| A4 | AC-10 包内用例 | `cd packages/forge-devops && node --test` | exit 0：**496 pass / 0 fail / 0 skip**（r6 基线 477，只增不减） |
+| A4 | AC-10 包内用例 | `cd packages/forge-plugin-devops && node --test` | exit 0：**496 pass / 0 fail / 0 skip**（r6 基线 477，只增不减） |
 | A5 | AC-10 变异实验（本轮重做） | 备份 → 把 `src/entry-form.mjs:138` win32 分支改为 `/\.exe$/iu.test(name)` → `node --test test/cli-config.test.mjs test/entry-form.test.mjs` → 还原 | 变异版 exit 1：**2 条转红**（「AC-1 六形态放行」「isDirectlyExecutable：win32 六形态全 true」）；还原后 sha256 `a6c9b76f…d7afad5` 与备份**逐字节一致**，重跑 33/33 绿 |
 | A6 | AC-4 / AC-6 静态审计 | grep 定义点与子进程出口 | `WRAPPER_SUFFIXES`/`isDirectlyExecutable`/`describeSpawnFailure` 在 `src/` **各仅 1 处定义**（`entry-form.mjs:39/:129/:210`）；4 个消费者 import；`cli-discovery.mjs:47` 再导出；唯一 `execFile` 在 `cli-runner.mjs:28`，`shell:false` 未放宽 |
-| A7 | AC-7 页面后缀残留 | `grep -n "WRAPPER_PATTERN\|wrapperScript\|\.exe" packages/forge-devops/client.js` | **零命中** |
+| A7 | AC-7 页面后缀残留 | `grep -n "WRAPPER_PATTERN\|wrapperScript\|\.exe" packages/forge-plugin-devops/client.js` | **零命中** |
 | A8 | AC-8 旧口径 | 全库 grep（排除 `docs/teamflow/2026*`、logs、node_modules） | 唯一命中为 `test/cli-config.test.mjs:536` 守门注释自身（「不许再出现」），用户可见面零命中 |
 | A9 | AC-8 memory 口径 | `git diff docs/teamflow/memory.md` | 同主题行**替换**（1 行，无追加日志）；`sourceType` 措辞随 AC-9 改为「入口均已解析」 |
 | A10 | AC-12 卫生 | `git status --porcelain` + `git diff` 正则扫描 | 16 M + 4 ??（r7/r8 任务夹、entry-form 源码+测试）；无 tgz/logs/dist/node_modules/.DS_Store；diff 与新增文件对本机绝对路径/真实用户名**零命中** |
@@ -45,7 +45,7 @@
 - **排序表达正确**：`.exe` 优先由候选名下标（`rankByName`）表达而非 PATH 先后，符合蓝图「候选名扩到 6 项后优先级必须由下标表达」。
 - **契约面与执行出口零 diff**：`http.mjs`、`index.mjs`、`flow.mjs`、`actions.mjs`、`cli-runner.mjs` 均不在改动清单；六键、端点/状态码、工具名与参数、门禁、四状态与幂等未动。
 - **无适配漂移**：`flow.mjs` 的 `ports.gh.{readRepository,readIssue,readPr}` 与 `actions.mjs` 4 处调用点在适配器上均真实存在（`readPr`，非蓝图笔误的 `readPull`，见 Q-2）；两适配器失败分类已收敛，无「一头改一头漏」。
-- **判定：无重工项**。唯一「重复实现」是 `packages/forge-gitee/src/runtime-config.mjs:66-100` 自带的 `WRAPPER_SUFFIXES` 与包装脚本拒收——蓝图与 `TECHNICAL.md:204`（R1）明确本轮不改、登记为独立后续需求，故不构成对蓝图的偏离；本轮已把它写入 `docs/teamflow/memory.md` 的待办，避免只留在本任务夹。
+- **判定：无重工项**。唯一「重复实现」是 `packages/forge-plugin-gitee/src/runtime-config.mjs:66-100` 自带的 `WRAPPER_SUFFIXES` 与包装脚本拒收——蓝图与 `TECHNICAL.md:204`（R1）明确本轮不改、登记为独立后续需求，故不构成对蓝图的偏离；本轮已把它写入 `docs/teamflow/memory.md` 的待办，避免只留在本任务夹。
 
 ## 4. 意见、观察与遗留
 

@@ -11,9 +11,9 @@
 
 | 缺陷 | 落点（唯一改点） | 判据 |
 |---|---|---|
-| D-1 候选契约不符（`source` 非字符串、`get(candidate)` 取不到正文） | `packages/forge-enterprise/src/skills.mjs` | AC-1/AC-2 |
-| D-2 隔离装配/撤销/重复 apply 无证据 | `packages/forge-enterprise/src/issue-delivery-skill.mjs` | AC-2 |
-| D-3 企业闭包缺 DevOps/Gitee | `packages/forge-enterprise/package.json`、`packages/forge-enterprise/cordis.patch.yml` | AC-3/AC-4/AC-8 |
+| D-1 候选契约不符（`source` 非字符串、`get(candidate)` 取不到正文） | `packages/forge-enterprise-bundle/src/skills.mjs` | AC-1/AC-2 |
+| D-2 隔离装配/撤销/重复 apply 无证据 | `packages/forge-enterprise-bundle/src/issue-delivery-skill.mjs` | AC-2 |
+| D-3 企业闭包缺 DevOps/Gitee | `packages/forge-enterprise-bundle/package.json`、`packages/forge-enterprise-bundle/cordis.patch.yml` | AC-3/AC-4/AC-8 |
 | D-4 工具面文档仍写 10 个 | 四份文档（见 §6.4） | AC-5 |
 | D-5 `pnpm check` 因历史夹 5 个 docs 错误失败 | r12 `PRD.md` 1 处路径、`ACCEPTANCE.md` 4 处 `#L` 链接 | AC-6（与 F1 同一处，只做等义修复） |
 | D-6 缺九类场景矩阵 / G0 根一致性证据 | `scripts/probe/run-teamflow-scenario-matrix.mjs`、`scripts/probe/check-teamflow-journal-roots.mjs`（新增，只读） | AC-7/AC-9，真实列 NOT RUN |
@@ -65,11 +65,11 @@ clause.bodyPath // string：相对 pack.root 的规范化路径，如 'issue-del
 
 ### 2.3 清单闭包
 
-`packages/forge-enterprise/package.json` 的 `dependencies` 与 `bundledDependencies` **同含五项**：`@heluo/forge-credentials-keychain`、`@heluo/forge-devops`、`@heluo/forge-gitee`、`@heluo/forge-iam`、`@heluo/forge-policy`（`workspace:*`）。`buildBundle()` 由 `dependencies` 递归 stage 成员并在产物里重写 `bundledDependencies`，两字段同时在源清单声明是对 AC-3 的显式承诺，也避免「源清单与实际闭包」两份口径。devops/gitee 各自只依赖 `@heluo/forge-policy`（已是成员），闭包没有环、没有 peer/optional，也没有安装期脚本；`files` 里没有 `test/tests/node_modules`，`copyResource()` 的拒绝名单不会命中。
+`packages/forge-enterprise-bundle/package.json` 的 `dependencies` 与 `bundledDependencies` **同含五项**：`@heluo/forge-credentials-keychain`、`@heluo/forge-devops`、`@heluo/forge-gitee`、`@heluo/forge-iam`、`@heluo/forge-policy`（`workspace:*`）。`buildBundle()` 由 `dependencies` 递归 stage 成员并在产物里重写 `bundledDependencies`，两字段同时在源清单声明是对 AC-3 的显式承诺，也避免「源清单与实际闭包」两份口径。devops/gitee 各自只依赖 `@heluo/forge-policy`（已是成员），闭包没有环、没有 peer/optional，也没有安装期脚本；`files` 里没有 `test/tests/node_modules`，`copyResource()` 的拒绝名单不会命中。
 
 ## 3. 模块 API（下游按此逐字调用）
 
-`packages/forge-enterprise/src/skills.mjs`
+`packages/forge-enterprise-bundle/src/skills.mjs`
 
 ```js
 loadClausePack({ root, index, indexFile }) -> { root, version, clauses }   // clause 新增 bodyPath
@@ -86,7 +86,7 @@ assembleEnterpriseSkills(ctx, { root, pack, systems, budgetTokens, namePrefix, i
 - `registerEnterpriseSkills`（无 `registerProvider` 的降级路径）同样传 `resourceBase` 与 `path`；`source` 由宿主登记为 `runtime`，`rank` 用宿主默认。降级路径的差异写进 README，不在两条路径里各写一份候选逻辑。
 - `assembleEnterpriseSkills` 把 `loaded.root` 作为 `root` 传给两条注册路径；`bodyFor(id)`/`constraintsFor(id)` 行为不变。
 
-`packages/forge-enterprise/src/issue-delivery-skill.mjs`
+`packages/forge-enterprise-bundle/src/issue-delivery-skill.mjs`
 
 ```js
 export const name = 'enterprise-issue-delivery'
@@ -118,7 +118,7 @@ node scripts/probe/run-bundle-install-rehearsal.mjs [--keep]
 
 ## 5. 前端与呈现面（无新增组件）
 
-本轮不新增页面、组件或状态容器。Skill 在 Web UI 的呈现完全由宿主技能列表按 `name/description/invocation/locale/icon` 渲染：`packages/forge-enterprise/locale/{zh,en}.json`、`icon.svg` 已在 `files` 中随包发布，`exports` 的 `./issue-delivery-skill/locale/*.json` 与 `./issue-delivery-skill/icon` 是既有入口，不改。唯一与 UI 相关的验收是 AC-2 的 `npm pack` 清单里这些资源必须实际存在（缺 icon/locale 宿主退化为纯文本，不报错，所以只能用制品清单守）。
+本轮不新增页面、组件或状态容器。Skill 在 Web UI 的呈现完全由宿主技能列表按 `name/description/invocation/locale/icon` 渲染：`packages/forge-enterprise-bundle/locale/{zh,en}.json`、`icon.svg` 已在 `files` 中随包发布，`exports` 的 `./issue-delivery-skill/locale/*.json` 与 `./issue-delivery-skill/icon` 是既有入口，不改。唯一与 UI 相关的验收是 AC-2 的 `npm pack` 清单里这些资源必须实际存在（缺 icon/locale 宿主退化为纯文本，不报错，所以只能用制品清单守）。
 
 ## 6. 关键实现点与边界（逐 AC）
 
@@ -148,11 +148,11 @@ node scripts/probe/run-bundle-install-rehearsal.mjs [--keep]
 
 ### 6.4 AC-5：工具面文档 11 个
 
-事实源是 `packages/forge-gitee/src/gitee-tools.mjs` 的 `GITEE_TOOLS.length === 11` 与 `GITEE_SNAPSHOT_TOOLS`。四份文档按同一张表更新（数量、分组、快照工具名 `forge_gitee_delivery_snapshot`、空参数 `additionalProperties:false`、只读本地 git、无策略动作/不进审批、唯一 `execFile` 出口 `runGit`、失败只给 `reason/next`）：
+事实源是 `packages/forge-plugin-gitee/src/gitee-tools.mjs` 的 `GITEE_TOOLS.length === 11` 与 `GITEE_SNAPSHOT_TOOLS`。四份文档按同一张表更新（数量、分组、快照工具名 `forge_gitee_delivery_snapshot`、空参数 `additionalProperties:false`、只读本地 git、无策略动作/不进审批、唯一 `execFile` 出口 `runGit`、失败只给 `reason/next`）：
 
 | 文档 | 需改处 |
 |---|---|
-| `packages/forge-gitee/README.md` | 工具清单与「10 个」口径 |
+| `packages/forge-plugin-gitee/README.md` | 工具清单与「10 个」口径 |
 | `docs/design/plugins/forge-gitee.md` | 能力表、工具计数、快照工具段 |
 | `docs/design/README.md` | 索引摘要里的工具数 |
 | `docs/teamflow/memory.md` | 跨需求约定行（同主题替换，不追加流水账） |
@@ -172,14 +172,14 @@ node scripts/probe/run-bundle-install-rehearsal.mjs [--keep]
 
 ### 6.7 AC-9/AC-16：工作区与证据边界
 
-全部实施在授权隔离工作树；不 `stash`、不 `commit`、不 `push`、不 `merge`、不 `reset --hard`、不 `checkout --`。每个任务收尾只跑 `git status --short` 记录新增文件，不清理他人改动。`.gitignore` 审计：`dist/`、`*.tgz`、`logs/` 命中忽略；`packages/forge-enterprise/skills/`、`locale/`、`icon.svg` 必须**不**被忽略（`git check-ignore -v` 反查为空）。无缺口就记「已覆盖」，不重写规则。
+全部实施在授权隔离工作树；不 `stash`、不 `commit`、不 `push`、不 `merge`、不 `reset --hard`、不 `checkout --`。每个任务收尾只跑 `git status --short` 记录新增文件，不清理他人改动。`.gitignore` 审计：`dist/`、`*.tgz`、`logs/` 命中忽略；`packages/forge-enterprise-bundle/skills/`、`locale/`、`icon.svg` 必须**不**被忽略（`git check-ignore -v` 反查为空）。无缺口就记「已覆盖」，不重写规则。
 
 ## 7. 测试策略
 
 | 层 | 载体 | 覆盖 |
 |---|---|---|
-| 单元/fixture | `packages/forge-enterprise/test/issue-delivery-contract.test.mjs`、`…/issue-delivery-skill.test.mjs` | 候选形状、`get` 双形状、幂等 apply、dispose 后 list 为空、provider 重名不重复注册 |
-| 仓库门禁 | `packages/forge-enterprise/test/bundle-patch.test.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/bundle-build.test.mjs`、`tests/bundle-install-rehearsal.test.mjs` | 6 行 insert、三包策略行逐字一致且单实例、成员闭包与 tarball 清单、隔离装配 |
+| 单元/fixture | `packages/forge-enterprise-bundle/test/issue-delivery-contract.test.mjs`、`…/issue-delivery-skill.test.mjs` | 候选形状、`get` 双形状、幂等 apply、dispose 后 list 为空、provider 重名不重复注册 |
+| 仓库门禁 | `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/bundle-build.test.mjs`、`tests/bundle-install-rehearsal.test.mjs` | 6 行 insert、三包策略行逐字一致且单实例、成员闭包与 tarball 清单、隔离装配 |
 | 制品 | `scripts/check-bundle-tarballs.mjs`（`pnpm check` 内） | 企业包递归 6 成员、无 `workspace:/file:/link:`、资源与模式位 |
 | 真实宿主 | r12 原 `qa-r12-skill-host.mjs`（`DSH_MODULES` 指向 rc.5 安装） | AC-1 的 `host-execution` 证据 |
 | 证据探针 | `scripts/probe/run-teamflow-scenario-matrix.mjs`、`scripts/probe/check-teamflow-journal-roots.mjs`、`tests/teamflow-evidence-tools.test.mjs` | 九类矩阵结构与填表校验、journal 根一致性三个负测 + 一个正例 |
@@ -188,7 +188,7 @@ node scripts/probe/run-bundle-install-rehearsal.mjs [--keep]
 复跑命令（从仓库根）：
 
 ```sh
-cd packages/forge-enterprise && node --test
+cd packages/forge-enterprise-bundle && node --test
 node --test tests/plugin-patch-layers.test.mjs tests/bundle-build.test.mjs tests/bundle-install-rehearsal.test.mjs
 node --test tests/teamflow-evidence-tools.test.mjs
 node scripts/probe/run-teamflow-scenario-matrix.mjs
@@ -202,7 +202,7 @@ git diff --check
 
 ### 8.1 九类矩阵 `scripts/probe/run-teamflow-scenario-matrix.mjs`
 
-- `SCENARIOS` 9 条固定 id：首次交接、同任务重复进入、运行中进入、中断续跑、已完成再进入、关联冲突、版本变化、缺依赖、伪造通过声明。每条带 `evidence`（该场景应当存在的守则，如「已有 run 先查询」「缺依赖即停并列出缺什么」「未取证的通过声明不得写成已验证」）与 `fixtureProbe`（对 `packages/forge-enterprise/skills/**` 与仓库内既有团队流用例的静态断言）。
+- `SCENARIOS` 9 条固定 id：首次交接、同任务重复进入、运行中进入、中断续跑、已完成再进入、关联冲突、版本变化、缺依赖、伪造通过声明。每条带 `evidence`（该场景应当存在的守则，如「已有 run 先查询」「缺依赖即停并列出缺什么」「未取证的通过声明不得写成已验证」）与 `fixtureProbe`（对 `packages/forge-enterprise-bundle/skills/**` 与仓库内既有团队流用例的静态断言）。
 - 默认 `--fixtures`：逐条跑 `fixtureProbe`，输出 Markdown 表格骨架，`真实宿主` 列固定 `NOT RUN`；任一条守则缺失即以非零退出（证明表不是恒绿）。不调用模型、不创建业务 run、不 ping 宿主。
 - `--report <path>`：解析 QA 报告里的同一张 9 行表，校验列齐、`来源类型 ∈ {local-execution, host-execution, fixture, NOT RUN}`、真实宿主列非 `NOT RUN` 时必须有命令与时间，否则失败——把「填表纪律」变成可复跑断言，而不是人工检查。
 - 结论口径：夹具列可写「满足/不满足」，真实列只能 `NOT RUN` 或带证据的实测；两者不混列。
@@ -218,10 +218,10 @@ git diff --check
 
 | 任务 | 修改文件（ownership） | 只读依赖 | 依赖 | 验收 |
 |---|---|---|---|---|
-| T1 Skill 宿主契约 | `packages/forge-enterprise/src/skills.mjs`、`packages/forge-enterprise/src/issue-delivery-skill.mjs`、`packages/forge-enterprise/test/issue-delivery-contract.test.mjs`、`packages/forge-enterprise/test/issue-delivery-skill.test.mjs` | 宿主 `dsh-skill` 源码、`assembleEnterpriseSkills` 调用方 | — | AC-1/AC-2 的 fixture 断言全绿；真机命令可复跑 |
-| T2 企业闭包与补丁层 | `packages/forge-enterprise/package.json`、`packages/forge-enterprise/cordis.patch.yml`、`packages/forge-enterprise/test/bundle-patch.test.mjs`、`packages/forge-enterprise/README.md` | `scripts/lib/bundle-rules.mjs`、两个成员的清单 | — | 6 行 insert、五项依赖、README 状态如实 |
+| T1 Skill 宿主契约 | `packages/forge-enterprise-bundle/src/skills.mjs`、`packages/forge-enterprise-bundle/src/issue-delivery-skill.mjs`、`packages/forge-enterprise-bundle/test/issue-delivery-contract.test.mjs`、`packages/forge-enterprise-bundle/test/issue-delivery-skill.test.mjs` | 宿主 `dsh-skill` 源码、`assembleEnterpriseSkills` 调用方 | — | AC-1/AC-2 的 fixture 断言全绿；真机命令可复跑 |
+| T2 企业闭包与补丁层 | `packages/forge-enterprise-bundle/package.json`、`packages/forge-enterprise-bundle/cordis.patch.yml`、`packages/forge-enterprise-bundle/test/bundle-patch.test.mjs`、`packages/forge-enterprise-bundle/README.md` | `scripts/lib/bundle-rules.mjs`、两个成员的清单 | — | 6 行 insert、五项依赖、README 状态如实 |
 | T3 装配与制品证据 | `scripts/probe/run-bundle-install-rehearsal.mjs`、`tests/bundle-install-rehearsal.test.mjs`、`tests/bundle-build.test.mjs`、`tests/plugin-patch-layers.test.mjs` | 两成员的 `cordis.patch.yml`、`build-enterprise-bundle.mjs` | T1、T2 | AC-2/AC-3/AC-4 的装配与清单断言 |
-| T4 文档同步与 F1 | `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md`、`docs/design/plugins/forge-enterprise.md`、r12 `PRD.md`/`ACCEPTANCE.md`（仅 F1 最小修复） | `gitee-tools.mjs`、`gitee-snapshot.mjs`、r12 结论段 | — | AC-5/AC-6 的 grep 与 `check-docs` |
+| T4 文档同步与 F1 | `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md`、`docs/design/plugins/forge-enterprise.md`、r12 `PRD.md`/`ACCEPTANCE.md`（仅 F1 最小修复） | `gitee-tools.mjs`、`gitee-snapshot.mjs`、r12 结论段 | — | AC-5/AC-6 的 grep 与 `check-docs` |
 | T5 证据探针 | `scripts/probe/run-teamflow-scenario-matrix.mjs`、`scripts/probe/check-teamflow-journal-roots.mjs`、`tests/teamflow-evidence-tools.test.mjs` | 现有 `scripts/probe/README.md`、Skill 正文 | — | AC-7/AC-9 的可复跑夹具结论 |
 | T6 交付自检（无新产物） | 仅修 T1–T5 中的即时缺陷 | 全部 | T1–T5 | AC-6/AC-8/AC-16：`pnpm check`、`git diff --check`、用例数、`git check-ignore`、`git status` 结论记录 |
 

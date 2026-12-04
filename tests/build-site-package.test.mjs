@@ -60,8 +60,8 @@ async function rejects(promise, code, pattern) {
 function fakeRelease(t, { update = true, channel = 'stable', engineering = true, winZip = true, manifest, packageCopy, digest, extraEnterpriseFiles = {} } = {}) {
   const root = directory(t);
   const name = (kind) => installerName(kind, { version: VERSION });
-  const enterprise = `heluo-forge-enterprise-${VERSION}-corp.1.tgz`;
-  const engineeringName = `heluo-forge-engineering-${VERSION}.tgz`;
+  const enterprise = `heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`;
+  const engineeringName = `heluo-forge-engineering-bundle-${VERSION}.tgz`;
   // The tarball on the release is the one inside the package: same bytes, and the manifest says so.
   const enterpriseBytes = Buffer.from('enterprise tarball bytes');
   const engineeringBytes = Buffer.from('engineering tarball bytes');
@@ -70,8 +70,8 @@ function fakeRelease(t, { update = true, channel = 'stable', engineering = true,
   const content = join(staging, PACKAGE_DIR);
   mkdirSync(join(content, 'enterprise-plugin'), { recursive: true });
   // `packageCopy` puts other bytes inside the package; `digest` has the manifest declare another digest.
-  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
-  if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
+  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/${enterprise}`, sha256: digest ?? sha256(enterpriseBytes) }];
+  if (engineering) packages.push({ role: 'engineering', name: '@heluo/forge-engineering-bundle', version: VERSION, file: `engineering-plugin/${engineeringName}`, sha256: sha256(engineeringBytes) });
   writeFileSync(join(content, EMPLOYEE_MANIFEST_FILE), `${JSON.stringify(manifest ?? { schema: 'heluo-employee-package/1', tag: TAG, version: VERSION, clientSecretEmbedded: false, packages }, null, 2)}\n`);
   writeFileSync(join(content, 'enterprise-plugin', enterprise), packageCopy ?? enterpriseBytes);
   for (const [name, body] of Object.entries(extraEnterpriseFiles)) {
@@ -327,7 +327,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       tag: TAG,
       version: VERSION,
       clientSecretEmbedded: true,
-      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: VERSION, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}.tgz`, sha256: '0'.repeat(64) }],
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: VERSION, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}.tgz`, sha256: '0'.repeat(64) }],
     },
   });
   await rejects(buildSitePackage({ tag: TAG, assetsDir: embedded.dir, output: join(embedded.root, 'site'), releaseDate: RELEASE_DATE }), 'CLIENT_SECRET_EMBEDDED', /clientSecretEmbedded/u);
@@ -342,7 +342,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
         tag: TAG,
         version: VERSION,
         ...(flag === undefined ? {} : { clientSecretEmbedded: flag }),
-        packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+        packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
       },
     });
     await rejects(buildSitePackage({ tag: TAG, assetsDir: missingFlag.dir, output: join(missingFlag.root, 'site'), releaseDate: RELEASE_DATE }), 'PACKAGE_INCOMPLETE', /boolean clientSecretEmbedded/u);
@@ -364,7 +364,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       tag: TAG,
       version: VERSION,
       clientSecretEmbedded: false,
-      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
     },
   });
   const dmgName = desktopEmbedded.name('dmg');
@@ -398,7 +398,7 @@ test('离线组装的失败关闭：缺产物、输出已存在、包不对版�
       tag: TAG,
       version: VERSION,
       clientSecretEmbedded: true,
-      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
+      packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${VERSION}-corp.1`, file: `enterprise-plugin/heluo-forge-enterprise-bundle-${VERSION}-corp.1.tgz`, sha256: sha256(Buffer.from('enterprise tarball bytes')) }],
     },
     extraEnterpriseFiles: { 'iam-client-secret.txt': 'synthetic-client-secret' },
   });

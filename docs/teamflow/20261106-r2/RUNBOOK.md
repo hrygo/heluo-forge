@@ -287,7 +287,7 @@
   ```sh
   node scripts/fetch-native-keyring.mjs
   ```
-  预期四行 `staged <triple>/keyring.node (<bytes> bytes)`，末行 `native keyring: 4 addon(s) under packages/forge-credentials-keychain/vendor; registry <url>`。
+  预期四行 `staged <triple>/keyring.node (<bytes> bytes)`，末行 `native keyring: 4 addon(s) under packages/forge-core-credentials-keychain/vendor; registry <url>`。
 - **退出码**：`0`；缺文件、addon 或许可证的长度与哈希不符、对象头不符 → `1`。
 - **失败分支**：
   - `staged file is missing` → 先执行上面的暂存命令；网络不可达 → `BLOCKED`（阻塞点：发布机无法获取固定版本 addon），**不得**跳过本步直接 S2.1（会得到缺 addon 的坏产物，构建现在也会拒绝）；
@@ -400,7 +400,7 @@ Windows/Linux 的原生适配器仍属未审核样机。企业默认补丁不启
 
 覆盖层替换整个 `config`，不会逐字段合并；若需非默认 `service` 或 `accountPrefix`，须在此层一并写全。试点结束后移除此覆盖层，即恢复默认拒绝；不得改企业默认补丁或重新启用官方明文凭据行。此开关只允许试点取证，不表示适配器已审核或可用于生产。
 
-Windows 目标机须具备 Microsoft Visual C++ 2015–2022 Redistributable；Linux 目标机须有可用的 Secret Service 会话和集合，且系统运行库满足对应 addon 要求，详见[凭据包平台前提](../../../packages/forge-credentials-keychain/README.md)。目标机的加载、读写及重启后持久性仍须实测并按实际结果记账；缺少前提时停止依赖该适配器的步骤，不以 CI 结果替代目标机证据。
+Windows 目标机须具备 Microsoft Visual C++ 2015–2022 Redistributable；Linux 目标机须有可用的 Secret Service 会话和集合，且系统运行库满足对应 addon 要求，详见[凭据包平台前提](../../../packages/forge-core-credentials-keychain/README.md)。目标机的加载、读写及重启后持久性仍须实测并按实际结果记账；缺少前提时停止依赖该适配器的步骤，不以 CI 结果替代目标机证据。
 
 ### S3.1 前置：`dsh plugin` 的 pnpm 转发可用
 
@@ -465,9 +465,9 @@ Windows 目标机须具备 Microsoft Visual C++ 2015–2022 Redistributable；Li
   ```sh
   dsh --profile <profile> --dump-config > "$EVIDENCE_ROOT/dump-installed.txt" 2> "$EVIDENCE_ROOT/dump-installed.err"
   ```
-- **预期关键行**（取证环境：`E-LOCAL`，2026-11-06 实测口径演示。本机**未安装**，用显式补丁层合成同一层：`dsh --profile sdk --patch packages/forge-enterprise/cordis.patch.yml --dump-config`，退出码 `0`。**此结果不替代目标机安装后的 dump**）：
+- **预期关键行**（取证环境：`E-LOCAL`，2026-11-06 实测口径演示。本机**未安装**，用显式补丁层合成同一层：`dsh --profile sdk --patch packages/forge-enterprise-bundle/cordis.patch.yml --dump-config`，退出码 `0`。**此结果不替代目标机安装后的 dump**）：
   ```text
-  # == @deepseek-ai/dsh-base, patched by <workspace>/packages/forge-enterprise/cordis.patch.yml
+  # == @deepseek-ai/dsh-base, patched by <workspace>/packages/forge-enterprise-bundle/cordis.patch.yml
   ```
   文件尾段出现 `insert` 六行（见 S4.2）。
 - **预期关键行**（取证环境：`E-TARGET`，未执行）：退出码 `0`，`dump-installed.txt` 中出现 `patched by` 标记的补丁层段与六行 `heluo-*`/`forge-devops`。
@@ -906,7 +906,7 @@ Windows 目标机须具备 Microsoft Visual C++ 2015–2022 Redistributable；Li
 | `pnpm build:enterprise artifacts/release-a`（目录已存在） | PASS | E-LOCAL | 2026-11-06 | exit 1，`refusing to replace existing artifact …` |
 | `git check-ignore -v artifacts/release-a/{*.tgz,bundle-manifest.json,SHA256SUMS}` | PASS | E-LOCAL | 2026-11-06 | 三条命中 `.gitignore:49:/artifacts/` |
 | `git status --short packages/` | PASS | E-LOCAL | 2026-11-06 | 无输出（0 差异） |
-| `dsh --profile sdk --patch packages/forge-enterprise/cordis.patch.yml --dump-config` | PASS | E-LOCAL | 2026-11-06 | exit 0；六行 insert；5/7 官方行 disabled；2 条 `not found` |
+| `dsh --profile sdk --patch packages/forge-enterprise-bundle/cordis.patch.yml --dump-config` | PASS | E-LOCAL | 2026-11-06 | exit 0；六行 insert；5/7 官方行 disabled；2 条 `not found` |
 | `grep -cE '^- id: (…六行…)$' dump` | PASS | E-LOCAL | 2026-11-06 | `6` |
 | `awk … /disabled: true/ … \| grep -Ex '…七行…' \| sort` | PASS | E-LOCAL | 2026-11-06 | 5 行（sdk 无 UI 行，另 2 行缺席） |
 | `grep -c 'not found' dump.err` | PASS | E-LOCAL | 2026-11-06 | `2`（`ui-settings-account`、`ui-settings-models`） |

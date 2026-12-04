@@ -7,14 +7,14 @@
 
 ## 1. 结论
 
-新增**独立单安装单元** `packages/forge-gitee/`（`@heluo/forge-gitee`），复用 `@heluo/forge-policy` 的硬门禁与审计前置，**不导入** `forge-devops` 的任何源码，靠"同一套不变量 + 契约测试"而不是共享代码来保证两个 provider 语义一致。
+新增**独立单安装单元** `packages/forge-plugin-gitee/`（`@heluo/forge-gitee`），复用 `@heluo/forge-policy` 的硬门禁与审计前置，**不导入** `forge-devops` 的任何源码，靠"同一套不变量 + 契约测试"而不是共享代码来保证两个 provider 语义一致。
 
 四条决定性的架构判断：
 
 | # | 判断 | 理由 |
 |---|---|---|
 | D-1 | **provider 靠本包常量声明，不靠调用点推断**：`GITEE_PROVIDER = 'gitee'` 出现在每个信封、每个工具返回、每份 `gitee.*` 动作名；非 `gitee.*` 动作在 `gitee-guard` 边界直接拒绝且零子进程 | AC-11/AC-12。沿用 devops 的"调用点即证据"做法会在双包共存时无法自证来源 |
-| D-2 | **策略实例全 profile 只有一个**：本包补丁层自带 `heluo-policy` 行（3 条 `gitee.*` 只读 + 内存审计舱），**共存走"并层"而不是"叠加两层"**；README 与补丁注释写明推荐形态 | `packages/forge-policy/src/index.mjs:239-241` 在已有策略服务时抛 `POLICY_SERVICE_CONFLICT`；PRD R4 要求"补丁层不制造第二个同名 id 的隐式叠加"。叠加的后果见 §8.2 三形态表<br>r7 修订：原文结论为「3 条 gitee.* 只读」；现为 4 条（3 读 + 1 只读判定 gitee.delivery.judge，kind: read、target 逐字 change、egress: allow），写仍 0 条。 |
+| D-2 | **策略实例全 profile 只有一个**：本包补丁层自带 `heluo-policy` 行（3 条 `gitee.*` 只读 + 内存审计舱），**共存走"并层"而不是"叠加两层"**；README 与补丁注释写明推荐形态 | `packages/forge-core-policy/src/index.mjs:239-241` 在已有策略服务时抛 `POLICY_SERVICE_CONFLICT`；PRD R4 要求"补丁层不制造第二个同名 id 的隐式叠加"。叠加的后果见 §8.2 三形态表<br>r7 修订：原文结论为「3 条 gitee.* 只读」；现为 4 条（3 读 + 1 只读判定 gitee.delivery.judge，kind: read、target 逐字 change、egress: allow），写仍 0 条。 |
 | D-3 | **受控重复而非抽公共包**：`gitee-cli.mjs`（唯一 `execFile` 出口）、幂等台账、`review.md` 渲染、交付判定各自实现，不抽 `@heluo/forge-actioncore` | PRD 非目标"不改写 forge-devops"；抽包要动 devops 源码与 27+ 用例。用**静态门禁测试**（禁项 grep、枚举值一致性、出口唯一性）替代共享代码，漂移风险落成 `§12 R-2` |
 | D-4 | **配置只有 4 个扁平键**（`cliPath`/`host`/`timeoutMs`/`authEnv`），不做 Web 配置页 | PRD T5 推荐项；CLI 名已确认，r3 配置页的收益（自动发现）在本轮不存在。PRD 里的 `gitee.cliPath` 是命名空间标注，不是嵌套对象——不放两份配置副本 |
 
@@ -45,20 +45,20 @@
 
 | 序 | 路径 | 职责 | 导出 API（签名） | 依赖 |
 |---|---|---|---|---|
-| 1 | `packages/forge-gitee/src/runtime-config.mjs` | 4 个配置键的解析/校验/脱敏描述；凭据只从 env 取 | `CONFIG_KEYS`、`DEFAULT_CLI_PATH='gh'`、`DEFAULT_TIMEOUT_MS=20000`、`MIN_TIMEOUT_MS=1000`、`MAX_TIMEOUT_MS=600000`、`DEFAULT_AUTH_ENV=['GH_TOKEN']`、`CONFIG_REASONS`、`validateGiteeConfig(input) -> {value} \| {issues}`、`resolveGiteeConfig({config,env}) -> {cliPath,host,timeoutMs,authEnv,tokenSource,missing}`、`describeGiteeConfig(config) -> string`、`ConfigStandard` | — |
-| 2 | `packages/forge-gitee/src/gitee-cli.mjs` | 唯一子进程出口：`{bin,args,purpose}` 三键、`shell:false`、超时、1 MiB、env 白名单、token 脱敏 | `DEFAULT_MAX_OUTPUT_BYTES=1048576`、`INVOCATION_KEYS=['bin','args','purpose']`、`ENV_ALLOWLIST`、`class GiteeCliError`、`createGiteeRunner({execFile,env,timeoutMs,maxOutputBytes,now}) -> {run({bin,args,purpose})}`、`scrubSecrets(text,tokens) -> string` | — |
-| 3 | `packages/forge-gitee/src/gitee-adapter.mjs` | `GITEE_*` 命令/字段/参数表；argv 构造与越界拒绝；只读/写调用归一 | `GITEE_PROVIDER='gitee'`、`GITEE_LOGICAL_NAME`、`GITEE_COMMANDS`、`GITEE_ARGV_FLAGS`、`GITEE_JSON_SUBSETS`、`GITEE_REPO_FIELDS`、`GITEE_REPO_LIST_FIELDS`、`GITEE_ISSUE_FIELDS`、`GITEE_PR_FIELDS`、`GITEE_ISSUE_LIST_FIELDS`、`GITEE_PR_LIST_FIELDS`、`GITEE_FORBIDDEN_FIELDS`、`GITEE_LIST_LIMIT=100`、`ADAPTER_REASONS`、`assertArgv(command,params)`、`argvFor(command,params)`、`createGiteeAdapter({runner,cliPath,host,authEnv,now,env}) -> {provider,logicalName,preflight(),invoke(command,params,purpose),read(action,target,params),describe()}` | gitee-cli、runtime-config |
-| 4 | `packages/forge-gitee/src/gitee-read.mjs` | 3 个只读动作的请求校验 + 信封归一（`provider` 必填）+ 读工具定义 | `GITEE_READ_ACTIONS`、`GITEE_READ_STATUSES`、`READ_REASONS`、`class GiteeReadError`、`assertGiteeReadRequest(action,target)`、`normalizeGiteeReadResult({action,target,result})`、`normalizeGiteeReadError({action,target,error})`、`readToolDefinitions(service)` | gitee-adapter |
-| 5 | `packages/forge-gitee/src/gitee-guard.mjs` | 写路径的门禁适配：动作前缀/catalog/确认/审计四关，一次装配只做一次 | `GUARD_STATUSES=['done','denied','failed']`、`GUARD_REASONS`、`createGiteeGuard({policy,provider}) -> {execute({action,target,payload,confirm})}` | forge-policy |
-| 6 | `packages/forge-gitee/src/gitee-session.mjs` | 幂等台账（进程内）+ 动作证据构造 | `idempotencyKey({change,objectType,title}) -> string`、`createGiteeSession({now,ttlMs}) -> {lookup,record,forget,size}`、`buildEvidence({command,at,hostVersion,target,sourceType})` | — |
-| 7 | `packages/forge-gitee/src/gitee-actions.mjs` | 平台写三动作：`issue_write`/`pr_write`/`review_publish`（四状态 + 幂等 + 回读 + 不重放） | `GITEE_ACTIONS`、`ACTION_STATUSES=['done','failed','denied','unknown']`、`GITEE_OBJECT_TYPES`、`ACTION_REASONS`、`createIssueWrite()`、`createPrWrite()`、`publishReview()`、`writeToolDefinitions(service)` | guard、session、adapter |
-| 8 | `packages/forge-gitee/src/gitee-review.mjs` | `review.md`：四段 + AI/人工分栏 + 模型名 + sha + `stale` + 跨 provider 拒覆盖 | `REVIEW_SECTIONS=['问题','风险','意见','结论']`、`REVIEW_DECISIONS`、`REVIEW_STALENESS`、`class ReviewError`、`buildReviewRecord({changeId,commit,model,findings,risks,opinion,conclusion})`、`recordHumanConfirmation(review,{by,at,commit,decision,note})`、`reviewStaleness(review,currentCommit)`、`renderReview(review)`、`assertReviewSections(text)`、`writeReviewFile({repoRoot,changeId,review}) -> {path,sha256}` | — |
-| 9 | `packages/forge-gitee/src/gitee-delivery.mjs` | 提交信息 `[变更号]` 校验 + 关闭条件四项判定（只判定不执行） | `expectedCommitFormat(changeId)`、`assertCommitMessage({changeId,change,message})`、`COMMIT_REASONS`、`CLOSE_ITEMS=['acceptance','merged','pendingDelivery','humanConfirmed']`、`CLOSE_REASONS`、`judgeCloseReadiness({criteria})` | — |
-| 10 | `packages/forge-gitee/src/gitee-tools.mjs` | 8 个工具注册表（顺序：3 读 → 5 受控动作） | `GITEE_TOOLS`、`GITEE_WRITE_TOOLS`、`TOOL_REASONS`、`buildGiteeTools(service) -> ToolDefinition[]` | gitee-read、gitee-actions<br>r7 修订：原文口径为「3 读 → 5 受控动作」；现为 3 读 + 1 判定 + 4 写，GITEE_WRITE_TOOLS 收敛为 4 个写工具、新增 GITEE_JUDGE_TOOLS，8 个工具与顺序不变。 |
-| 11 | `packages/forge-gitee/src/index.mjs` | 插件入口：`name`/`inject`/`Config`/`apply`；装配期 fail closed | `name='forge-gitee'`、`inject=['tools','policy']`、`Config`、`SERVICE_KEY='gitee'`、`ADAPTER_KEY='giteeAdapter'`、`GITEE_REASONS`、`class GiteeMountError`、`apply(ctx,rawConfig={})`、再导出 §3 的公共符号 | 全部 |
-| — | `packages/forge-gitee/package.json` | 单安装单元清单 | — | — |
-| — | `packages/forge-gitee/cordis.patch.yml` | 补丁层：`heluo-policy`（3 条 `gitee.*` 只读 + `audit: memory`）+ `heluo-gitee`（`config: {}`）<br>r7 修订：原文结论为「3 条 gitee.* 只读」；现为 4 条（3 读 + 1 只读判定，kind: read、target 逐字 change、egress: allow）。 | — | — |
-| — | `packages/forge-gitee/README.md` | 状态（从"规划"改为实际）、安装/回滚、**共存 vs 二选一**推荐形态、证据表 + `NOT RUN` | — | — |
+| 1 | `packages/forge-plugin-gitee/src/runtime-config.mjs` | 4 个配置键的解析/校验/脱敏描述；凭据只从 env 取 | `CONFIG_KEYS`、`DEFAULT_CLI_PATH='gh'`、`DEFAULT_TIMEOUT_MS=20000`、`MIN_TIMEOUT_MS=1000`、`MAX_TIMEOUT_MS=600000`、`DEFAULT_AUTH_ENV=['GH_TOKEN']`、`CONFIG_REASONS`、`validateGiteeConfig(input) -> {value} \| {issues}`、`resolveGiteeConfig({config,env}) -> {cliPath,host,timeoutMs,authEnv,tokenSource,missing}`、`describeGiteeConfig(config) -> string`、`ConfigStandard` | — |
+| 2 | `packages/forge-plugin-gitee/src/gitee-cli.mjs` | 唯一子进程出口：`{bin,args,purpose}` 三键、`shell:false`、超时、1 MiB、env 白名单、token 脱敏 | `DEFAULT_MAX_OUTPUT_BYTES=1048576`、`INVOCATION_KEYS=['bin','args','purpose']`、`ENV_ALLOWLIST`、`class GiteeCliError`、`createGiteeRunner({execFile,env,timeoutMs,maxOutputBytes,now}) -> {run({bin,args,purpose})}`、`scrubSecrets(text,tokens) -> string` | — |
+| 3 | `packages/forge-plugin-gitee/src/gitee-adapter.mjs` | `GITEE_*` 命令/字段/参数表；argv 构造与越界拒绝；只读/写调用归一 | `GITEE_PROVIDER='gitee'`、`GITEE_LOGICAL_NAME`、`GITEE_COMMANDS`、`GITEE_ARGV_FLAGS`、`GITEE_JSON_SUBSETS`、`GITEE_REPO_FIELDS`、`GITEE_REPO_LIST_FIELDS`、`GITEE_ISSUE_FIELDS`、`GITEE_PR_FIELDS`、`GITEE_ISSUE_LIST_FIELDS`、`GITEE_PR_LIST_FIELDS`、`GITEE_FORBIDDEN_FIELDS`、`GITEE_LIST_LIMIT=100`、`ADAPTER_REASONS`、`assertArgv(command,params)`、`argvFor(command,params)`、`createGiteeAdapter({runner,cliPath,host,authEnv,now,env}) -> {provider,logicalName,preflight(),invoke(command,params,purpose),read(action,target,params),describe()}` | gitee-cli、runtime-config |
+| 4 | `packages/forge-plugin-gitee/src/gitee-read.mjs` | 3 个只读动作的请求校验 + 信封归一（`provider` 必填）+ 读工具定义 | `GITEE_READ_ACTIONS`、`GITEE_READ_STATUSES`、`READ_REASONS`、`class GiteeReadError`、`assertGiteeReadRequest(action,target)`、`normalizeGiteeReadResult({action,target,result})`、`normalizeGiteeReadError({action,target,error})`、`readToolDefinitions(service)` | gitee-adapter |
+| 5 | `packages/forge-plugin-gitee/src/gitee-guard.mjs` | 写路径的门禁适配：动作前缀/catalog/确认/审计四关，一次装配只做一次 | `GUARD_STATUSES=['done','denied','failed']`、`GUARD_REASONS`、`createGiteeGuard({policy,provider}) -> {execute({action,target,payload,confirm})}` | forge-policy |
+| 6 | `packages/forge-plugin-gitee/src/gitee-session.mjs` | 幂等台账（进程内）+ 动作证据构造 | `idempotencyKey({change,objectType,title}) -> string`、`createGiteeSession({now,ttlMs}) -> {lookup,record,forget,size}`、`buildEvidence({command,at,hostVersion,target,sourceType})` | — |
+| 7 | `packages/forge-plugin-gitee/src/gitee-actions.mjs` | 平台写三动作：`issue_write`/`pr_write`/`review_publish`（四状态 + 幂等 + 回读 + 不重放） | `GITEE_ACTIONS`、`ACTION_STATUSES=['done','failed','denied','unknown']`、`GITEE_OBJECT_TYPES`、`ACTION_REASONS`、`createIssueWrite()`、`createPrWrite()`、`publishReview()`、`writeToolDefinitions(service)` | guard、session、adapter |
+| 8 | `packages/forge-plugin-gitee/src/gitee-review.mjs` | `review.md`：四段 + AI/人工分栏 + 模型名 + sha + `stale` + 跨 provider 拒覆盖 | `REVIEW_SECTIONS=['问题','风险','意见','结论']`、`REVIEW_DECISIONS`、`REVIEW_STALENESS`、`class ReviewError`、`buildReviewRecord({changeId,commit,model,findings,risks,opinion,conclusion})`、`recordHumanConfirmation(review,{by,at,commit,decision,note})`、`reviewStaleness(review,currentCommit)`、`renderReview(review)`、`assertReviewSections(text)`、`writeReviewFile({repoRoot,changeId,review}) -> {path,sha256}` | — |
+| 9 | `packages/forge-plugin-gitee/src/gitee-delivery.mjs` | 提交信息 `[变更号]` 校验 + 关闭条件四项判定（只判定不执行） | `expectedCommitFormat(changeId)`、`assertCommitMessage({changeId,change,message})`、`COMMIT_REASONS`、`CLOSE_ITEMS=['acceptance','merged','pendingDelivery','humanConfirmed']`、`CLOSE_REASONS`、`judgeCloseReadiness({criteria})` | — |
+| 10 | `packages/forge-plugin-gitee/src/gitee-tools.mjs` | 8 个工具注册表（顺序：3 读 → 5 受控动作） | `GITEE_TOOLS`、`GITEE_WRITE_TOOLS`、`TOOL_REASONS`、`buildGiteeTools(service) -> ToolDefinition[]` | gitee-read、gitee-actions<br>r7 修订：原文口径为「3 读 → 5 受控动作」；现为 3 读 + 1 判定 + 4 写，GITEE_WRITE_TOOLS 收敛为 4 个写工具、新增 GITEE_JUDGE_TOOLS，8 个工具与顺序不变。 |
+| 11 | `packages/forge-plugin-gitee/src/index.mjs` | 插件入口：`name`/`inject`/`Config`/`apply`；装配期 fail closed | `name='forge-gitee'`、`inject=['tools','policy']`、`Config`、`SERVICE_KEY='gitee'`、`ADAPTER_KEY='giteeAdapter'`、`GITEE_REASONS`、`class GiteeMountError`、`apply(ctx,rawConfig={})`、再导出 §3 的公共符号 | 全部 |
+| — | `packages/forge-plugin-gitee/package.json` | 单安装单元清单 | — | — |
+| — | `packages/forge-plugin-gitee/cordis.patch.yml` | 补丁层：`heluo-policy`（3 条 `gitee.*` 只读 + `audit: memory`）+ `heluo-gitee`（`config: {}`）<br>r7 修订：原文结论为「3 条 gitee.* 只读」；现为 4 条（3 读 + 1 只读判定，kind: read、target 逐字 change、egress: allow）。 | — | — |
+| — | `packages/forge-plugin-gitee/README.md` | 状态（从"规划"改为实际）、安装/回滚、**共存 vs 二选一**推荐形态、证据表 + `NOT RUN` | — | — |
 
 `apply` 的动作（顺序即失败顺序，全部 fail closed、可读错误、退出码 0 不算成功）：
 
@@ -288,7 +288,7 @@ updatedAt: <ISO>
 - **麒麟 aarch64**：本包不做交叉编译、不带二进制；CLI 缺失即 `SPAWN_FAILED` 并提示，**不**回落 MCP（设计文档已定结论）。
 - **F1 字段不稳**：`--json` 子集是白名单常量；CLI 报"未知字段"→ `UNSUPPORTED_FIELD` 可见失败，不静默空成功。
 - **并发**：同一 `idempotencyKey` 并发两次 → 第二次在台账上 `reused`（`Map` 同步置位，不等待网络）；`review.md` 写入用临时文件 + `rename`，并发写不产生半截文件。
-- **审计 provider 槽**：`@heluo/forge-policy` 的审计白名单（`packages/forge-policy/src/audit.mjs` 的 `ALLOWED_FIELDS`）不含 `provider`，越界字段被丢弃。因此本包的 provider 证据**不依赖推断**：`subject` 固定 `'gitee'`、`action` 以 `gitee.` 开头，并在门禁返回后由 `gitee-guard` 断言这两处（`GITEE_AUDIT_PROVIDER_MISMATCH`）。不改策略包（PRD §10.2 目录边界）。
+- **审计 provider 槽**：`@heluo/forge-policy` 的审计白名单（`packages/forge-core-policy/src/audit.mjs` 的 `ALLOWED_FIELDS`）不含 `provider`，越界字段被丢弃。因此本包的 provider 证据**不依赖推断**：`subject` 固定 `'gitee'`、`action` 以 `gitee.` 开头，并在门禁返回后由 `gitee-guard` 断言这两处（`GITEE_AUDIT_PROVIDER_MISMATCH`）。不改策略包（PRD §10.2 目录边界）。
 
 ## 9. 测试策略
 
@@ -315,23 +315,23 @@ updatedAt: <ISO>
 
 | 任务 | 拥有文件（MODIFY） | 只读（READS） | 验收 |
 |---|---|---|---|
-| **TK1 骨架与装载面** | `packages/forge-gitee/package.json`、`packages/forge-gitee/cordis.patch.yml`、`packages/forge-gitee/src/index.mjs`、`packages/forge-gitee/src/gitee-tools.mjs`、`packages/forge-gitee/test/entry.test.mjs`、`packages/forge-gitee/test/patch-mount.test.mjs`、`packages/forge-gitee/test/coexistence.test.mjs`、`packages/forge-gitee/test/helpers/fake-host.mjs` | `packages/forge-devops/package.json`、`packages/forge-devops/cordis.patch.yml`、`packages/forge-devops/test/patch-mount.test.mjs`、`packages/forge-policy/src/index.mjs` | AC-1/6/7/13/17 的装配面用例通过；`node --test packages/forge-gitee/test/` 绿 |
-| **TK2 配置、出口与凭据** | `src/runtime-config.mjs`、`src/gitee-cli.mjs`、`test/config.test.mjs`、`test/cli.test.mjs` | `packages/forge-devops/src/runtime-config.mjs`、`packages/forge-devops/src/cli-runner.mjs` | AC-22/23 用例；脱敏与持久令牌阻断 |
-| **TK3 适配器与命令面** | `src/gitee-adapter.mjs`、`test/adapter.test.mjs` | `packages/forge-devops/src/gh-adapter.mjs`（**只看语义，不导入**） | AC-12/14 用例；字段分表与禁项 |
-| **TK4 只读面** | `src/gitee-read.mjs`、`test/read.test.mjs` | `packages/forge-devops/src/read.mjs` | AC-15 用例；信封 `provider` 必填 |
-| **TK5 受控动作与会话** | `src/gitee-actions.mjs`、`src/gitee-session.mjs`、`src/gitee-guard.mjs`、`test/actions.test.mjs`、`test/session.test.mjs` | `packages/forge-devops/src/actions.mjs`、`packages/forge-devops/src/policy-guard.mjs` | AC-16/17 用例；四状态 + 幂等 + 0 调用负测 |
-| **TK6 审查与交付** | `src/gitee-review.mjs`、`src/gitee-delivery.mjs`、`test/review.test.mjs`、`test/delivery.test.mjs` | `packages/forge-devops/src/review.mjs`、`packages/forge-devops/src/commit-message.mjs`、`packages/forge-devops/src/report.mjs` | AC-18/19/20/21 用例 |
-| **TK7 文档与登记** | `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`tests/bundle-gitee.test.mjs` | `packages/forge-devops/README.md`、`docs/design/plugins/forge-devops.md` | AC-2/3/5/24/25；文档检查器通过；证据表与 `NOT RUN` 齐全 |
+| **TK1 骨架与装载面** | `packages/forge-plugin-gitee/package.json`、`packages/forge-plugin-gitee/cordis.patch.yml`、`packages/forge-plugin-gitee/src/index.mjs`、`packages/forge-plugin-gitee/src/gitee-tools.mjs`、`packages/forge-plugin-gitee/test/entry.test.mjs`、`packages/forge-plugin-gitee/test/patch-mount.test.mjs`、`packages/forge-plugin-gitee/test/coexistence.test.mjs`、`packages/forge-plugin-gitee/test/helpers/fake-host.mjs` | `packages/forge-plugin-devops/package.json`、`packages/forge-plugin-devops/cordis.patch.yml`、`packages/forge-plugin-devops/test/patch-mount.test.mjs`、`packages/forge-core-policy/src/index.mjs` | AC-1/6/7/13/17 的装配面用例通过；`node --test packages/forge-plugin-gitee/test/` 绿 |
+| **TK2 配置、出口与凭据** | `src/runtime-config.mjs`、`src/gitee-cli.mjs`、`test/config.test.mjs`、`test/cli.test.mjs` | `packages/forge-plugin-devops/src/runtime-config.mjs`、`packages/forge-plugin-devops/src/cli-runner.mjs` | AC-22/23 用例；脱敏与持久令牌阻断 |
+| **TK3 适配器与命令面** | `src/gitee-adapter.mjs`、`test/adapter.test.mjs` | `packages/forge-plugin-devops/src/gh-adapter.mjs`（**只看语义，不导入**） | AC-12/14 用例；字段分表与禁项 |
+| **TK4 只读面** | `src/gitee-read.mjs`、`test/read.test.mjs` | `packages/forge-plugin-devops/src/read.mjs` | AC-15 用例；信封 `provider` 必填 |
+| **TK5 受控动作与会话** | `src/gitee-actions.mjs`、`src/gitee-session.mjs`、`src/gitee-guard.mjs`、`test/actions.test.mjs`、`test/session.test.mjs` | `packages/forge-plugin-devops/src/actions.mjs`、`packages/forge-plugin-devops/src/policy-guard.mjs` | AC-16/17 用例；四状态 + 幂等 + 0 调用负测 |
+| **TK6 审查与交付** | `src/gitee-review.mjs`、`src/gitee-delivery.mjs`、`test/review.test.mjs`、`test/delivery.test.mjs` | `packages/forge-plugin-devops/src/review.mjs`、`packages/forge-plugin-devops/src/commit-message.mjs`、`packages/forge-plugin-devops/src/report.mjs` | AC-18/19/20/21 用例 |
+| **TK7 文档与登记** | `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`tests/bundle-gitee.test.mjs` | `packages/forge-plugin-devops/README.md`、`docs/design/plugins/forge-devops.md` | AC-2/3/5/24/25；文档检查器通过；证据表与 `NOT RUN` 齐全 |
 | **TK8 交付自检** | 仅修：TK1~TK7 产出的缺陷（就地修，不新建产物） | 全部 | `pnpm check` + `git diff --check` 退出码 0；结论写回本任务夹记录（**不写** `QA-REPORT.md`/`ACCEPTANCE.md`，不跑 QA 全矩阵） |
 
 - 并行度：TK2~TK6 五路并行（文件互斥，契约以本文 §3/§4/§5 为准）；TK1 可与 TK2 并行但需先落 `index.mjs` 骨架；TK7 在 TK1~TK6 之后（文档要写实际状态）；TK8 最后。
-- **工程约束（PRD §10.2，必须随任务执行）**：留在 `feat/devops-change-flow`，**不新建/不切换分支，不提交、不推送、不合并**；不得 `git reset --hard`/`git checkout --`；只写 `packages/forge-gitee/`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、本任务夹；不在项目根堆放日志、不写宿主 `docs/<role>/`；不写 `$DSH_HOME/profiles/**`。
+- **工程约束（PRD §10.2，必须随任务执行）**：留在 `feat/devops-change-flow`，**不新建/不切换分支，不提交、不推送、不合并**；不得 `git reset --hard`/`git checkout --`；只写 `packages/forge-plugin-gitee/`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、本任务夹；不在项目根堆放日志、不写宿主 `docs/<role>/`；不写 `$DSH_HOME/profiles/**`。
 - 安装与回滚（AC-8/9/10）由**主 agent** 按 PRD §10.3 执行，开发任务只准备产物与 README 步骤。
 
 ## 11. 验证命令
 
 ```sh
-node --test packages/forge-gitee/test/
+node --test packages/forge-plugin-gitee/test/
 node --test "tests/*.test.mjs"
 node scripts/check-docs.mjs
 node scripts/check-repo.mjs
@@ -340,10 +340,10 @@ node scripts/dsh-version.mjs check
 pnpm check
 git diff --check
 # AC-6 装载安全：动态 import 必须退出码 0
-node -e "import('./packages/forge-gitee/src/index.mjs').then(m=>console.log(m.name))"
+node -e "import('./packages/forge-plugin-gitee/src/index.mjs').then(m=>console.log(m.name))"
 # AC-3/10 安装单元（主 agent）
 node --input-type=module -e "import('./scripts/build-enterprise-bundle.mjs').then(m=>m.buildBundle({entry:'@heluo/forge-gitee',destination:'dist/r4'}))"
-dsh --profile web --patch packages/forge-gitee/cordis.patch.yml --dump-config
+dsh --profile web --patch packages/forge-plugin-gitee/cordis.patch.yml --dump-config
 ```
 
 **NOT RUN（设计阶段如实记账）**：Windows 实机、麒麟 aarch64 产物、真实企业凭据、`--json` 字段稳定性、真实 profile 二次装载与重启（AC-8/9/10/13 真机部分）、宿主 `0.2.1-rc.3`（本机 `0.2.1-rc.2`）。

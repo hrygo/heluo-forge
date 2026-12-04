@@ -221,7 +221,7 @@ audit:
 
 | 层 | 内容 | 位置 |
 |---|---|---|
-| 单元 | 每开关三态（关/开/依赖缺失）；9 条内容规则正反例；决策复用与 LRU；审计摘要与 file sink 轮转；配置校验 | `packages/forge-policy/test/` |
+| 单元 | 每开关三态（关/开/依赖缺失）；9 条内容规则正反例；决策复用与 LRU；审计摘要与 file sink 轮转；配置校验 | `packages/forge-core-policy/test/` |
 | 组合 | 四个补丁层 catalog 逐字一致、`permission` 条目已撤回、`composeEntries` 仿真无告警 | `tests/plugin-patch-layers.test.mjs` |
 | 契约 | 卡片请求/应答结构、错误码、`/policy-audit` 输出 | 单元级，假 `userQuestions` |
 | 实机 | 桌面端弹卡、允许执行、拒绝零写入、审计落盘 | 隔离 profile 手工，不进 CI |
@@ -274,7 +274,7 @@ audit:
 | [研发工具套件设计](<../design/plugins/forge-engineering.md>) | 删除研发层覆写段落 |
 | [确认通道检查清单](<../operations/approval-channel-checklist.md>) | 改为确认卡片路径，保留 approval 排查作为历史 |
 | [工程工具契约](<../contracts/engineering-tools.md>) | 动作目录 12 → 6 写，澄清写入需确认 |
-| `packages/forge-policy/README.md` | 大改 + 推荐配置模板 |
+| `packages/forge-core-policy/README.md` | 大改 + 推荐配置模板 |
 | `packages/forge-{gitee,devops,enterprise,engineering}/README.md` | 动作目录与确认语义同步 |
 | [逐模块设计索引](<../design/README.md>) | 实现与验证入口更新 |
 | [文档清单](<../DOCUMENT-REGISTER.md>) | 各行版本同步 |

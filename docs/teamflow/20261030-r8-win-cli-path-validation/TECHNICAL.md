@@ -13,21 +13,21 @@
 
 1. **保存**只回答「这个值像不像一个能指向的入口」：存在 → 普通文件 → POSIX 执行位。**没有后缀门槛**（win32 上 `.exe`/无后缀/`.cmd`/`.ps1`/`.bat`/`.EXE` 同权）。
 2. **发现**只回答「机器上哪个名字存在」：候选名表按 `native → 裸名 → .cmd → .ps1 → .bat → .com` 排序，排序即优先级，`.exe` 恒排前面。
-3. **执行**一条不松：唯一出口仍是 `packages/forge-devops/src/cli-runner.mjs:204-212` 的 `execFile(bin, args, { shell:false, timeout, maxBuffer })`；本轮不新增任何子进程调用点、不新增解释器通道。
+3. **执行**一条不松：唯一出口仍是 `packages/forge-plugin-devops/src/cli-runner.mjs:204-212` 的 `execFile(bin, args, { shell:false, timeout, maxBuffer })`；本轮不新增任何子进程调用点、不新增解释器通道。
 4. **未启动**的提示按「形态 + `exitCode === null`」归因，**不读 errno**；且不进绝对路径、不进 endpoint。
 
 ## 1. 现状与改动面（逐文件）
 
 | 文件 | 现有编码旧口径的位置 | 本轮动作 |
 |---|---|---|
-| `packages/forge-devops/src/entry-form.mjs` | —（新文件） | 新建：后缀词表、形态判定、可直接执行判定、未启动提示、路径脱敏 |
-| `packages/forge-devops/src/cli-config.mjs` | `:180-185` `checkExecutableSuffix`；`:222-236` `checkFieldValue` 先按包装脚本拒收再按后缀判；`:105` `WRAPPER_MESSAGE`；`:187-191` `binaryLabel` 返回 `dop.exe` | 删 `checkExecutableSuffix`/`WRAPPER_MESSAGE`/包装脚本分支；`probeFile` 末审改调 `isDirectlyExecutable`；目录文案去 `.exe` |
-| `packages/forge-devops/src/cli-discovery.mjs` | `:43` `WRAPPER_SUFFIXES`；`:135-138` `wrapperSuffixOf`；`:166-170` 候选名只有 `.exe`；`:231-243` `isDirectlyExecutable` 的后缀门槛；`:276`/`:329-333` `rejected` 记 `wrapper-script`；`:346-350` 只按 tier+path 排序 | 定义搬去 `entry-form.mjs` 并在此**再导出**（契约面不变）；候选名扩为 6 个；`found` 排序加「候选名次序」层；`rejected` 恒为空数组 |
-| `packages/forge-devops/src/dop-adapter.mjs` | `:152-158` `spawnFailed` 判定 + `failureLine` 直出 | 未启动时改调 `describeSpawnFailure`，新增可选 `platform` 入参 |
-| `packages/forge-devops/src/gh-adapter.mjs` | `:411-421` 同上（两处各写一份） | 同上（与 dop 共用同一函数，消重） |
-| `packages/forge-devops/client.js` | `:59` `WRAPPER_PATTERN`；`:223`/`:280` `error.wrapperScript`（zh/en）；`:326-329` blur 里后缀拒收 | 删三处，`validateField` 入口字段只判长度（4096） |
-| `packages/forge-devops/README.md` | `:26`、`:62`、`:64`「只接受 `.exe`」；`:69` 页面只判长度的说明含 Win32 `.exe`；`:75-79` 发现名字表与「拒收包装脚本」段 | 按新口径改写，新增「可保存但运行期可能起不来」的说明段 |
-| `packages/forge-devops/cordis.patch.yml` | `:15-16` 注释「只认 .exe 与执行位，.cmd/.bat 一律拒」 | 只改注释（装配行为无关），否则 AC-8 的旧口径 grep 会命中这份分发层副本 |
+| `packages/forge-plugin-devops/src/entry-form.mjs` | —（新文件） | 新建：后缀词表、形态判定、可直接执行判定、未启动提示、路径脱敏 |
+| `packages/forge-plugin-devops/src/cli-config.mjs` | `:180-185` `checkExecutableSuffix`；`:222-236` `checkFieldValue` 先按包装脚本拒收再按后缀判；`:105` `WRAPPER_MESSAGE`；`:187-191` `binaryLabel` 返回 `dop.exe` | 删 `checkExecutableSuffix`/`WRAPPER_MESSAGE`/包装脚本分支；`probeFile` 末审改调 `isDirectlyExecutable`；目录文案去 `.exe` |
+| `packages/forge-plugin-devops/src/cli-discovery.mjs` | `:43` `WRAPPER_SUFFIXES`；`:135-138` `wrapperSuffixOf`；`:166-170` 候选名只有 `.exe`；`:231-243` `isDirectlyExecutable` 的后缀门槛；`:276`/`:329-333` `rejected` 记 `wrapper-script`；`:346-350` 只按 tier+path 排序 | 定义搬去 `entry-form.mjs` 并在此**再导出**（契约面不变）；候选名扩为 6 个；`found` 排序加「候选名次序」层；`rejected` 恒为空数组 |
+| `packages/forge-plugin-devops/src/dop-adapter.mjs` | `:152-158` `spawnFailed` 判定 + `failureLine` 直出 | 未启动时改调 `describeSpawnFailure`，新增可选 `platform` 入参 |
+| `packages/forge-plugin-devops/src/gh-adapter.mjs` | `:411-421` 同上（两处各写一份） | 同上（与 dop 共用同一函数，消重） |
+| `packages/forge-plugin-devops/client.js` | `:59` `WRAPPER_PATTERN`；`:223`/`:280` `error.wrapperScript`（zh/en）；`:326-329` blur 里后缀拒收 | 删三处，`validateField` 入口字段只判长度（4096） |
+| `packages/forge-plugin-devops/README.md` | `:26`、`:62`、`:64`「只接受 `.exe`」；`:69` 页面只判长度的说明含 Win32 `.exe`；`:75-79` 发现名字表与「拒收包装脚本」段 | 按新口径改写，新增「可保存但运行期可能起不来」的说明段 |
+| `packages/forge-plugin-devops/cordis.patch.yml` | `:15-16` 注释「只认 .exe 与执行位，.cmd/.bat 一律拒」 | 只改注释（装配行为无关），否则 AC-8 的旧口径 grep 会命中这份分发层副本 |
 
 不动：`src/cli-runner.mjs`（执行出口）、`src/http.mjs`（端点与状态码）、`src/runtime-config.mjs`（`validateConfigField` 的六键基础规则）、`src/cli-access.mjs`（快照字段集）、`src/actions.mjs`（四状态与不重放）、`src/read.mjs`、策略门禁与工具面。
 
@@ -62,7 +62,7 @@
 
 ## 3. API 设计
 
-### 3.1 新模块 `packages/forge-devops/src/entry-form.mjs`（纯函数、无 IO）
+### 3.1 新模块 `packages/forge-plugin-devops/src/entry-form.mjs`（纯函数、无 IO）
 
 ```js
 export const WRAPPER_SUFFIXES = Object.freeze(['.cmd', '.bat', '.ps1', '.com', '.vbs']);
@@ -124,7 +124,7 @@ fail(READ_REASONS.COMMAND_FAILED, `${command} 失败（${spawnFailed ? '未启�
 ```
 `platform` 只服务于测试注入 win32（默认值保证现有调用零改动）。
 
-## 4. 前端组件与页面切分（`packages/forge-devops/client.js`）
+## 4. 前端组件与页面切分（`packages/forge-plugin-devops/client.js`）
 
 页面结构与组件不变（`EntryField` / `CandidateList` / `StatusLine`，3 项字段，保存 3 键）：
 
@@ -156,7 +156,7 @@ fail(READ_REASONS.COMMAND_FAILED, `${command} 失败（${spawnFailed ? '未启�
 6. **`rejected` 恒空**：`cli-access.pathEntry` 保持 `rejected: Object.freeze([])` 透传；页面不渲染该键，无需改。
 7. **运行期归因不依赖 errno**：`EINVAL`（`.cmd`）与 `ENOENT`（无后缀 shim）走同一分支，只按 `entryFormOf(bin)` + `exitCode === null` 选文案；`EACCES`/其它原生入口失败仍走原证据行（脱敏后）。
 8. **脱敏**：`redactPathLike` 覆盖 `C:\...`、`\\server\share\...`、以 `/` 开头的 POSIX 绝对路径；提示行截断 200 字符。**非未启动**的失败分支（退出码非 0）仍回显 CLI 自身 stderr，属既有行为，本轮不动（记风险 R3）。
-9. **写动作语义不变**：`spawnFailed → failed（无副作用）`、超时/不确定 → `unknown（转人工、不重放）`，`packages/forge-devops/src/actions.mjs:314-330` 一字不改；新增文案不得包含「重试」字样。
+9. **写动作语义不变**：`spawnFailed → failed（无副作用）`、超时/不确定 → `unknown（转人工、不重放）`，`packages/forge-plugin-devops/src/actions.mjs:314-330` 一字不改；新增文案不得包含「重试」字样。
 10. **端到端不变**：工具名、参数、门禁动作、审计舱、回滚流程不动；本轮只有「同一入口值从被拒变为可存」。
 
 ## 7. 测试策略
@@ -171,16 +171,16 @@ fail(READ_REASONS.COMMAND_FAILED, `${command} 失败（${spawnFailed ? '未启�
 | 运行期 | `test/dop-adapter.test.mjs`、`test/gh-adapter.test.mjs` | 注入 `spawn EINVAL`（`.cmd` 桩）与 `spawn ENOENT`（无后缀桩）：`detail.spawnFailed===true`、message 含三段、**不含** `C:\`/endpoint、原生入口不套用；写动作仍 `failed` 不重放 |
 | 静默守门 | `test/delivery-selfcheck.test.mjs` | `export const WRAPPER_SUFFIXES` 只在 `entry-form.mjs`；`cli-config.mjs` import 复用；`src/` 无 `shell:true`/`cmd.exe`/`spawn` |
 
-**变异实验（AC-10，两轮）**：`shasum -a 256 packages/forge-devops/src/entry-form.mjs` 记基线 → 把 `isDirectlyExecutable` 的 win32 分支临时改为「必须 `.exe`」→ `node --test packages/forge-devops/test/` 必须红（保存与发现两侧同报）→ 还原 → 哈希逐字节一致 + `git diff` 该文件干净。
+**变异实验（AC-10，两轮）**：`shasum -a 256 packages/forge-plugin-devops/src/entry-form.mjs` 记基线 → 把 `isDirectlyExecutable` 的 win32 分支临时改为「必须 `.exe`」→ `node --test packages/forge-plugin-devops/test/` 必须红（保存与发现两侧同报）→ 还原 → 哈希逐字节一致 + `git diff` 该文件干净。
 
-**全量门禁**：`node --test packages/forge-devops/test/`、`pnpm check`、`git diff --check`；用例数只增不减、零 `skip`/`todo`。
+**全量门禁**：`node --test packages/forge-plugin-devops/test/`、`pnpm check`、`git diff --check`；用例数只增不减、零 `skip`/`todo`。
 
 **静态扫描（AC-6/AC-8/AC-12）**：
 ```sh
-grep -rn "shell[[:space:]]*:[[:space:]]*true\|cmd\.exe /c\|child_process" packages/forge-devops/src
-grep -rn "endsWith('\.exe')" packages/forge-devops/src          # 只允许 entry-form 的形态分类
+grep -rn "shell[[:space:]]*:[[:space:]]*true\|cmd\.exe /c\|child_process" packages/forge-plugin-devops/src
+grep -rn "endsWith('\.exe')" packages/forge-plugin-devops/src          # 只允许 entry-form 的形态分类
 grep -rn "只接受 \`\.exe\`\|只认 \`\.exe\`\|请指向 \`\.exe\`" README.md packages docs/teamflow/memory.md | grep -v docs/teamflow/2026
-grep -rn "wrapperScript\|WRAPPER_PATTERN" packages/forge-devops
+grep -rn "wrapperScript\|WRAPPER_PATTERN" packages/forge-plugin-devops
 git status --short
 ```
 
@@ -195,13 +195,13 @@ git status --short
 | T3 | 发现同口径与 `.exe` 优先 | `src/cli-discovery.mjs`、`test/cli-discovery.test.mjs`、`test/cli-access.test.mjs` | T1 | AC-3；再导出保持契约；`rejected` 恒空；排序用例含双形态并存 |
 | T4 | 页面去后缀拦截 | `client.js`、`test/client-shape.test.mjs`、`test/client-rule-parity.test.mjs` | — | AC-7；i18n 成对删除、无悬空键；双面矩阵逐行对齐 |
 | T5 | 运行期未启动提示 | `src/dop-adapter.mjs`、`src/gh-adapter.mjs`、`test/dop-adapter.test.mjs`、`test/gh-adapter.test.mjs` | T1 | AC-5、AC-6（不改执行出口）；两适配器共用同一函数 |
-| T6 | 文档口径 + 收口自检 | `packages/forge-devops/README.md`、`packages/forge-devops/cordis.patch.yml`（注释）+ 发现问题就地修 | T1–T5 | AC-8、AC-10、AC-11、AC-12；变异两轮；`pnpm check`/`git diff --check`；**只写交付自检结论，不写 QA-REPORT/ACCEPTANCE** |
+| T6 | 文档口径 + 收口自检 | `packages/forge-plugin-devops/README.md`、`packages/forge-plugin-devops/cordis.patch.yml`（注释）+ 发现问题就地修 | T1–T5 | AC-8、AC-10、AC-11、AC-12；变异两轮；`pnpm check`/`git diff --check`；**只写交付自检结论，不写 QA-REPORT/ACCEPTANCE** |
 
 **从 PRD §10 承接的工程约束（进每个任务 spec，不得丢失）**：分支 `feat/devops-change-flow` 保持不动，不新建/不切换/不 rebase；本阶段**不 commit / 不 push / 不 tag**；不动 r7/r8 两个未跟踪任务夹与他人改动；仓库内不写本机绝对路径与真实用户名（一律 `%APPDATA%\npm\dop`）；不新增依赖、不改 `package.json` 与 `engines`；`.gitignore` 审计（`dist/`、`*.tgz`、`logs/`、`node_modules/`、`.pnpm-store/`、`.DS_Store`、`.env*`、`coverage/`）作为 T6 的独立核对行。
 
 ## 9. 风险与未验证项
 
-- **R1 已定位的跨包副本**：`packages/forge-gitee/src/runtime-config.mjs:66-100` 自带 `WRAPPER_SUFFIXES` 与包装脚本拒收，r8 后与 devops 口径不一致（gitee 的 `cliPath` 仍拒 `.cmd`）。本需求不改：跨包 import 源码路径被仓库约定禁止，且 PRD 非目标明确「不改契约面」。作为**独立后续需求**记录，不夹带。
+- **R1 已定位的跨包副本**：`packages/forge-plugin-gitee/src/runtime-config.mjs:66-100` 自带 `WRAPPER_SUFFIXES` 与包装脚本拒收，r8 后与 devops 口径不一致（gitee 的 `cliPath` 仍拒 `.cmd`）。本需求不改：跨包 import 源码路径被仓库约定禁止，且 PRD 非目标明确「不改契约面」。作为**独立后续需求**记录，不夹带。
 - **R2 排序语义的取舍**：同 tier 内 `.exe` 压过 PATH 先后，可能出现「用户在 PATH 前面放的 `dop.cmd` 不被选中」。这是 PRD Q3-A 的显式选择；若企业反馈相反，只需改名字表次序（单点）。
 - **R3 既有行为**：非未启动的失败（退出码非 0）仍原样回显 CLI 的 stderr，可能含绝对路径；本需求只保证新增的未启动提示脱敏。
 - **R4 保存变绿但跑不起来**：产品风险的缓解是 AC-5 提示 + README 说明 + `ready` 语义边界；是否再加页面级非阻塞提示仍待用户定（PRD Q2，默认不加）。

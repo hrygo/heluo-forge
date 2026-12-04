@@ -33,7 +33,7 @@
 | 包体从哪来 | 企业 Artifactory；索引和终端配置如何共同指定该入口见 §5–§6 |
 | 本项目做什么 | 定义字段、校验工具、验收清单；不生成、不托管、不代理 |
 | 不包含什么 | integrity、OS/CPU、policyRevision、installEnabled、expiresAt、证据 |
-| 当前状态 | 目标链路为 DSH 原生「索引源」+ AIHUB 托管 format-1 JSON，不要求企业发行预置自定义市场插件；`packages/forge-market` 与旧 HTTP 服务为历史参考；企业审核批准、AIHUB 索引交付、三目标安装与发行分发尚未完成 |
+| 当前状态 | 目标链路为 DSH 原生「索引源」+ AIHUB 托管 format-1 JSON，不要求企业发行预置自定义市场插件；`packages/forge-plugin-market` 与旧 HTTP 服务为历史参考；企业审核批准、AIHUB 索引交付、三目标安装与发行分发尚未完成 |
 
 一句话：**索引只回答“有哪些包、哪些精确版本、从哪个 npm 源装”，不回答“现在是否允许装”。**
 
@@ -185,7 +185,7 @@ node services/market-index/validate-index.mjs ./index.json --base https://aihub.
 
 ## 附录 A 历史参考实现（HTTP 服务契约，不属目标）
 
-以下保留旧 HTTP 参考服务的端点/错误码表，仅供 `packages/forge-market` 的历史契约测试与追溯；该服务已从本仓库移除，当前轻量模式不使用该服务，也不代表目标链路。本附录对端点和行为的描述均指旧参考实现，不表示当前有可运行服务。
+以下保留旧 HTTP 参考服务的端点/错误码表，仅供 `packages/forge-plugin-market` 的历史契约测试与追溯；该服务已从本仓库移除，当前轻量模式不使用该服务，也不代表目标链路。本附录对端点和行为的描述均指旧参考实现，不表示当前有可运行服务。
 
 ### 旧服务说明（自有 JSON 服务）
 
@@ -280,7 +280,7 @@ GET  /api/admin/unindexed          已实现（返回空列表）；未收录条
 
 ### A.5 格式校验码
 
-下表保留 `packages/forge-market/src/validate.mjs` 校验码及旧内部包规范；旧插件自检调用该校验器，已移除的旧 HTTP 服务提交/审批当时**并未执行完整校验**，不能把“不进索引”误认成目标链路已强制。
+下表保留 `packages/forge-plugin-market/src/validate.mjs` 校验码及旧内部包规范；旧插件自检调用该校验器，已移除的旧 HTTP 服务提交/审批当时**并未执行完整校验**，不能把“不进索引”误认成目标链路已强制。
 
 | 错误码 | 触发条件 | 处理 |
 |---|---|---|
@@ -305,7 +305,7 @@ GET  /api/admin/unindexed          已实现（返回空列表）；未收录条
 
 `cordis.patch.yml` 会被 loader 执行，按代码对待而非配置：格式校验通过后仍要过内容规则，两者同属索引前置条件。
 
-判定逻辑由 `packages/forge-market/src/validate.mjs` 承担；规则变更需同步该文件、本表与 `test/error-codes.test.mjs`。
+判定逻辑由 `packages/forge-plugin-market/src/validate.mjs` 承担；规则变更需同步该文件、本表与 `test/error-codes.test.mjs`。
 
 ### A.6 计数与持久化局限
 
@@ -315,7 +315,7 @@ GET  /api/admin/unindexed          已实现（返回空列表）；未收录条
 
 ### A.7 参考测试
 
-`node --test services/market-index/test/*.test.mjs packages/forge-market/test/contract.test.mjs packages/forge-market/test/error-codes.test.mjs` 检查现有 format-1 解析器及旧插件的文档契约；旧 HTTP 服务已移除，这些测试不证明旧服务仍可运行，也不证明企业 npm、双端安装或授权已验证。
+`node --test services/market-index/test/*.test.mjs packages/forge-plugin-market/test/contract.test.mjs packages/forge-plugin-market/test/error-codes.test.mjs` 检查现有 format-1 解析器及旧插件的文档契约；旧 HTTP 服务已移除，这些测试不证明旧服务仍可运行，也不证明企业 npm、双端安装或授权已验证。
 
 ## 附录 B 原生解析行为（2026-10-21 只读核验）
 

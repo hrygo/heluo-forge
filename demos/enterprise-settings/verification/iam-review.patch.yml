@@ -24,7 +24,7 @@
     - id: review-memory-credentials
       name: '../../../scripts/probe/iam-review-memory-credentials.mjs'
     - id: review-heluo-iam
-      name: '../../../packages/forge-iam/src/index.mjs'
+      name: '../../../packages/forge-core-iam/src/index.mjs'
       inject:
         - connection
       config: {}

@@ -50,7 +50,7 @@ import {
 } from '../scripts/init-enterprise-plugin.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
-import { OFFICIAL_ROWS } from '../packages/forge-enterprise/src/reflow.mjs';
+import { OFFICIAL_ROWS } from '../packages/forge-enterprise-bundle/src/reflow.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/init-enterprise-plugin.mjs', import.meta.url));
 const TOOL_ROOT = dirname(dirname(SCRIPT));
@@ -428,7 +428,7 @@ test('readPrivateRelease 核验 sidecar 与 tgz，逐项 fail-closed', (t) => {
 
   const checks = [
     { label: 'schema', mutate: (meta) => { meta.schema = 'heluo-private-release/2'; }, code: 'SIDECAR_INVALID' },
-    { label: 'entry', mutate: (meta) => { meta.entry.name = '@heluo/forge-devops'; }, code: 'SIDECAR_INVALID' },
+    { label: 'entry', mutate: (meta) => { meta.entry.name = '@heluo/forge-plugin-devops'; }, code: 'SIDECAR_INVALID' },
     { label: 'secret', mutate: (meta) => { meta.config.secretEmbedded = true; }, code: 'SECRET_BUNDLE_INCOMPLETE' },
     { label: 'traversal', mutate: (meta) => { meta.tarball.name = '../escape.tgz'; }, code: 'SIDECAR_INVALID' },
     { label: 'digest-format', mutate: (meta) => { meta.tarball.sha256 = 'nope'; }, code: 'SIDECAR_INVALID' },
@@ -958,7 +958,7 @@ const CRASH = [
   '\tif (name === "" || name.includes("/")) throw new Error(`dsh: invalid profile name ${JSON.stringify(name)}`);',
   '\t                                                                                                                                ^',
   '',
-  'Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs"',
+  'Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"',
   '    at resolveProfileDir (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:547:130)',
   '    at loadProfile (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:1066:14)',
   '    at async Module.runCli (file:///apps/Resources/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js:253:5)',
@@ -968,7 +968,7 @@ const CRASH = [
 
 test('reasonTail：子进程因异常退出时带回真正的报错行，而不是占满末尾的调用栈', () => {
   const reason = reasonTail({ stdout: '', stderr: `${CRASH}\n` });
-  assert.ok(reason.includes('Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs"'), reason);
+  assert.ok(reason.includes('Error: dsh: invalid profile name "/profiles/web/node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs"'), reason);
   assert.equal(reason.includes('at resolveProfileDir'), false, '调用栈只说明代码位置，不是原因');
   assert.equal(reason.includes('at async Module.runCli'), false);
   assert.equal(reason.includes('index.js:547\n'), false, '源码位置与插入符同样不算');
@@ -1519,7 +1519,7 @@ test('provisionClientSecret 用 Discovery 的 issuer 写入凭据库并删除密
   const root = tempRoot(t);
   const { dir, file, secret } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = readPrivateRelease(writeRelease(root, {
@@ -1555,7 +1555,7 @@ test('scriptExec：密钥预置经调用方的执行器运行插件 CLI（args[0
   const root = tempRoot(t);
   const { dir, file, secret } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = readPrivateRelease(writeRelease(root, {
@@ -1637,7 +1637,7 @@ test('readEmbeddedClientSecret 校验 previousIssuers 只接受 http(s) URL 数�
 function secretProfile(root) {
   const { dir, file, secret } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   return { dir, file, secret, profile };
@@ -1700,7 +1700,7 @@ test('provisionClientSecret 失败时保留密钥文件，且不静默降级', a
   const root = tempRoot(t);
   const { dir, file } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = { secret: readEmbeddedClientSecret(dir) };
@@ -1727,7 +1727,7 @@ test('IAM Discovery 连不上时原因带上底层错误，处理办法按失败
   const root = tempRoot(t);
   const { dir } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = { secret: readEmbeddedClientSecret(dir) };
@@ -1804,7 +1804,7 @@ test('反向：拿不到原因的 Discovery 失败，结论与原先一样；原
   const root = tempRoot(t);
   const { dir } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = { secret: readEmbeddedClientSecret(dir) };
@@ -1906,7 +1906,7 @@ test('凭据目录不可写时给出 IAM_SECRET_STORE_UNWRITABLE，而不是笼�
   const root = tempRoot(t);
   const { dir } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = { secret: readEmbeddedClientSecret(dir) };
@@ -1930,7 +1930,7 @@ test('既有存储不可用时用空目录诊断区分 IAM_SECRET_STORE_UNHEALTH
   const root = tempRoot(t);
   const { dir, file } = writeSecretBundle(join(root, 'release'));
   const profile = { dir: join(root, 'profile') };
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, '// placeholder\n');
   const release = { secret: readEmbeddedClientSecret(dir) };
@@ -2090,7 +2090,7 @@ test('readPrivateRelease accepts only the declared Nacos credential exception', 
 function writeEngineering(root, { version = '0.1.30', bytes = Buffer.from('engineering-tgz'), mutate } = {}) {
   const dir = join(root, 'engineering-plugin');
   mkdirSync(dir, { recursive: true });
-  const tarballName = `heluo-forge-engineering-${version}.tgz`;
+  const tarballName = `heluo-forge-engineering-bundle-${version}.tgz`;
   const tarballPath = join(dir, tarballName);
   writeFileSync(tarballPath, bytes);
   const manifest = {
@@ -2206,20 +2206,20 @@ function writeFoundationRelease(root, { version = '0.2.0', metadata = foundation
 
 function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   return [
-    '# == @heluo/forge-enterprise',
+    '# == @heluo/forge-enterprise-bundle',
     '- id: heluo-enterprise-base',
     `  name: '${ENTRY_PACKAGE}'`,
     '- id: heluo-iam',
-    "  name: '@heluo/forge-iam'",
+    "  name: '@heluo/forge-core-iam'",
     '- id: heluo-policy',
-    "  name: '@heluo/forge-policy'",
+    "  name: '@heluo/forge-core-policy'",
     '- id: heluo-credentials-keychain',
-    "  name: '@heluo/forge-credentials-keychain'",
+    "  name: '@heluo/forge-core-credentials-keychain'",
     ...OFFICIAL_ROWS.flatMap((id) => [`- id: ${id}`, '  disabled: true']),
     ...(engineering ? [
       ['heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE],
-      ['heluo-devops-gate', 'forge-devops', '@heluo/forge-devops'],
-      ['heluo-gitee-gate', 'heluo-gitee', '@heluo/forge-gitee'],
+      ['heluo-devops-gate', 'forge-devops', '@heluo/forge-plugin-devops'],
+      ['heluo-gitee-gate', 'heluo-gitee', '@heluo/forge-plugin-gitee'],
     ].flatMap(([gate, id, name]) => [
       `- id: ${gate}`,
       '  name: cordis:group',
@@ -2262,7 +2262,7 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
           mkdirSync(installed, { recursive: true });
           writeFileSync(join(installed, 'package.json'), JSON.stringify(packageManifest));
           for (const member of delivery.members ?? []) {
-            const entry = join(installed, 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
+            const entry = join(installed, 'node_modules', '@heluo', `forge-plugin-${member}`, 'src', 'index.mjs');
             mkdirSync(dirname(entry), { recursive: true });
             writeFileSync(entry, 'export function apply() {}');
           }
@@ -2328,8 +2328,8 @@ test('foundation v1 rejects an unverified actual Host before changing package se
 test('foundation v1 rejects a substring, disabled row, nested impostor or O3 reflow without success evidence', async (t) => {
   for (const dump of [
     `# ${ENTRY_PACKAGE}\n- id: unrelated\n  name: harmless\n`,
-    foundationDump().replace("name: '@heluo/forge-iam'", "name: '@heluo/forge-iam'\n  disabled: true"),
-    foundationDump().replace("- id: heluo-iam\n  name: '@heluo/forge-iam'", "  config:\n    - id: heluo-iam\n      name: '@heluo/forge-iam'"),
+    foundationDump().replace("name: '@heluo/forge-core-iam'", "name: '@heluo/forge-core-iam'\n  disabled: true"),
+    foundationDump().replace("- id: heluo-iam\n  name: '@heluo/forge-core-iam'", "  config:\n    - id: heluo-iam\n      name: '@heluo/forge-core-iam'"),
     foundationDump().replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: false'),
     foundationDump().replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: !!js true'),
   ]) {
@@ -2409,7 +2409,7 @@ test('same-version provisioning uncertainty retains the lock without changing pa
 
 test('foundation v1 accepts folded member URLs and independent literal off switches; legacy still checks O3', () => {
   const suite = new Map(['devops', 'gitee'].map((member) => [
-    `@heluo/forge-${member}`, `file:///profile/node_modules/${'long-component/'.repeat(7)}forge-${member}/src/index.mjs`,
+    `@heluo/forge-plugin-${member}`, `file:///profile/node_modules/${'long-component/'.repeat(7)}forge-plugin-${member}/src/index.mjs`,
   ]));
   let dump = foundationDump({ engineering: true });
   for (const [name, url] of suite) dump = dump.replace(`name: '${name}'`, `name: >-\n        ${url}\n      disabled: true`);
@@ -2463,7 +2463,7 @@ test('foundation v1 refuses concurrent maintenance and direct private members be
   mkdirSync(lock);
   assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
   assert.equal(existsSync(lock), true, 'do not release a lock owned by another process');
-  const ambiguous = foundationFixture(t, { manifestOptions: { dependencies: { '@heluo/forge-policy': '0.2.0' } } });
+  const ambiguous = foundationFixture(t, { manifestOptions: { dependencies: { '@heluo/forge-core-policy': '0.2.0' } } });
   assert.equal((await ambiguous.run(release)).result.error?.code, 'FOUNDATION_MEMBER_CONFLICT');
   assert.deepEqual(ambiguous.packageCalls, []);
 });
@@ -2483,8 +2483,8 @@ test('foundation upgrades a disabled engineering suite with its pair without re-
   const installed = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
   let dump = foundationDump({ engineering: true });
   for (const member of ['devops', 'gitee']) {
-    const path = join(realpathSync(fx.profileDir), 'node_modules', ...ENGINEERING_PACKAGE.split('/'), 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
-    dump = dump.replace(`'@heluo/forge-${member}'`, `>-\n        ${pathToFileURL(path).href}`);
+    const path = join(realpathSync(fx.profileDir), 'node_modules', ...ENGINEERING_PACKAGE.split('/'), 'node_modules', '@heluo', `forge-plugin-${member}`, 'src', 'index.mjs');
+    dump = dump.replace(`'@heluo/forge-plugin-${member}'`, `>-\n        ${pathToFileURL(path).href}`);
   }
   fx.dump(dump);
   assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
@@ -2502,7 +2502,7 @@ test('foundation upgrades a disabled engineering suite with its pair without re-
 });
 
 test('foundation v1 refuses duplicate standalone DOP/Gitee while selecting engineering', async (t) => {
-  for (const standalone of ['@heluo/forge-devops', '@heluo/forge-gitee']) {
+  for (const standalone of ['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']) {
     const fx = foundationFixture(t, { manifestOptions: { bundles: [standalone] } });
     const release = writeFoundationRelease(fx.root);
     const engineering = writeEngineering(fx.root, {

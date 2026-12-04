@@ -849,12 +849,12 @@ html[data-theme="paper"] .am-md table { font-family: var(--font-sans); }
 </thead>
 <tbody><tr>
 <td>forge-enterprise</td>
-<td>packages/forge-enterprise</td>
+<td>packages/forge-enterprise-bundle</td>
 <td>组合包、角色 preset与默认依赖</td>
 </tr>
 <tr>
 <td>forge-iam</td>
-<td>packages/forge-iam</td>
+<td>packages/forge-core-iam</td>
 <td>Host和Client；认证结果与令牌生命周期</td>
 </tr>
 <tr>
@@ -864,17 +864,17 @@ html[data-theme="paper"] .am-md table { font-family: var(--font-sans); }
 </tr>
 <tr>
 <td>forge-policy</td>
-<td>packages/forge-policy</td>
+<td>packages/forge-core-policy</td>
 <td>Host策略、工具门禁和审计</td>
 </tr>
 <tr>
 <td>forge-devops</td>
-<td>packages/forge-devops</td>
+<td>packages/forge-plugin-devops</td>
 <td>复用 DevOps CLI，受控只读命令；MCP 服务仅在另行决策后建设</td>
 </tr>
 <tr>
 <td>forge-gitee</td>
-<td>packages/forge-gitee</td>
+<td>packages/forge-plugin-gitee</td>
 <td>复用 gh 兼容 CLI，受控只读命令</td>
 </tr>
 <tr>
@@ -884,12 +884,12 @@ html[data-theme="paper"] .am-md table { font-family: var(--font-sans); }
 </tr>
 <tr>
 <td>forge-market</td>
-<td>packages/forge-market</td>
+<td>packages/forge-plugin-market</td>
 <td>私有市场客户端接入配置</td>
 </tr>
 <tr>
 <td>forge-brand</td>
-<td>packages/forge-brand</td>
+<td>packages/forge-core-brand</td>
 <td>品牌配置，不扩展为白标客户端发行</td>
 </tr>
 </tbody></table></div>
@@ -911,7 +911,7 @@ html[data-theme="paper"] .am-md table { font-family: var(--font-sans); }
 </thead>
 <tbody><tr>
 <td>市场接入配置</td>
-<td>packages/forge-market</td>
+<td>packages/forge-plugin-market</td>
 <td>复用DSH市场与安装机制，不另造无必要UI</td>
 </tr>
 <tr>
@@ -1083,15 +1083,15 @@ docs/
 ## C 九个包分别维护，扩展形态不混淆
 | 规划包 | 位置 | 形态与责任 |
 |---|---|---|
-| forge-enterprise | packages/forge-enterprise | 组合包、角色 preset与默认依赖 |
-| forge-iam | packages/forge-iam | Host和Client；认证结果与令牌生命周期 |
+| forge-enterprise | packages/forge-enterprise-bundle | 组合包、角色 preset与默认依赖 |
+| forge-iam | packages/forge-core-iam | Host和Client；认证结果与令牌生命周期 |
 | forge-gateway | packages/forge-gateway | 网关接入配置，不实现服务端AI网关 |
-| forge-policy | packages/forge-policy | Host策略、工具门禁和审计 |
-| forge-devops | packages/forge-devops | 复用 DevOps CLI，以受控只读命令提供工具面；MCP 服务需另行决策 |
-| forge-gitee | packages/forge-gitee | 复用 gh 兼容 CLI，以受控只读命令提供工具面 |
+| forge-policy | packages/forge-core-policy | Host策略、工具门禁和审计 |
+| forge-devops | packages/forge-plugin-devops | 复用 DevOps CLI，以受控只读命令提供工具面；MCP 服务需另行决策 |
+| forge-gitee | packages/forge-plugin-gitee | 复用 gh 兼容 CLI，以受控只读命令提供工具面 |
 | forge-sdd | packages/forge-sdd | Skill pack与CLI |
-| forge-market | packages/forge-market | 私有市场客户端接入配置 |
-| forge-brand | packages/forge-brand | 品牌配置，不扩展为白标客户端发行 |
+| forge-market | packages/forge-plugin-market | 私有市场客户端接入配置 |
+| forge-brand | packages/forge-core-brand | 品牌配置，不扩展为白标客户端发行 |
 
 包名保留 @heluo/forge-*。
 设计索引和统一模板先建立，九份真实详细设计逐项完成。
@@ -1111,7 +1111,7 @@ group 企业服务与资产: 市场目录与发布控制, 私有npm制品仓库
 
 | 层次 | 建议位置 | 边界 |
 |---|---|---|
-| 市场接入配置 | packages/forge-market | 复用DSH市场与安装机制，不另造无必要UI |
+| 市场接入配置 | packages/forge-plugin-market | 复用DSH市场与安装机制，不另造无必要UI |
 | 目录校验和发布控制 | services/market-index | 优先可审计静态目录，不预设常驻服务 |
 | npm制品存储 | deploy/registry | 优先复用企业仓库，不自研registry |
 

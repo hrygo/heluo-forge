@@ -41,7 +41,7 @@
 
 ### 3.1 范围
 
-- `packages/forge-policy` 内实现身份常开、子代理拒绝、`ctx.userQuestions` 确认通道、决策复用及其审计。
+- `packages/forge-core-policy` 内实现身份常开、子代理拒绝、`ctx.userQuestions` 确认通道、决策复用及其审计。
 - 只放开 `denyDelegatedWrites`、`confirmPush`、`confirmDopWrite` 三个开关；`IMPLEMENTED_RULES` 追加这三项，其余五个保持未实现。
 - 单测覆盖 §7 全部 AC；包内文档补最小使用说明；独立 PR 交付。
 - 与 `forge-devops`/`forge-gitee` 的消费面只做必要适配：动作名与卡片所需的目标定位信息取自既有工具调用参数，不改变业务写实现。

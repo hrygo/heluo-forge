@@ -15,17 +15,17 @@
 
 ## 2. 范围、环境与证据纪律
 
-- **范围**：`packages/forge-devops` 的 7 个模块（新增 `src/repo-ref.mjs`，改 `change-context`/`gh-adapter`/`actions`/`tools`/`flow`/`repository-resolver`）、7 个测试文件、2 份 mock 夹具；`docs/teamflow/memory.md` 的约定/待办同步。
-- **不在范围（技术变更单显式排除）**：`src/http.mjs`、`src/index.mjs`、`src/runtime-config.mjs`、`client.js`、`packages/forge-gitee/**` 零改动（E2 已验证）；`forge-gitee` 同源两段假设与 `{data:{list}}` 未解包**另开单**（memory.md 待办已记）。
-- **夹具**：`packages/forge-devops/test/fixtures/dop-change-native.json`（`code`/`state`/`summary`/`userStory` 单对象、缺 `acceptance_criteria`）、`packages/forge-devops/test/fixtures/gh-repo-list-gitee.json`（`{data:{list}}` + `path_with_namespace`）均按 UAT 报告描述的形状手工构造，**非企业实测**。
+- **范围**：`packages/forge-plugin-devops` 的 7 个模块（新增 `src/repo-ref.mjs`，改 `change-context`/`gh-adapter`/`actions`/`tools`/`flow`/`repository-resolver`）、7 个测试文件、2 份 mock 夹具；`docs/teamflow/memory.md` 的约定/待办同步。
+- **不在范围（技术变更单显式排除）**：`src/http.mjs`、`src/index.mjs`、`src/runtime-config.mjs`、`client.js`、`packages/forge-plugin-gitee/**` 零改动（E2 已验证）；`forge-gitee` 同源两段假设与 `{data:{list}}` 未解包**另开单**（memory.md 待办已记）。
+- **夹具**：`packages/forge-plugin-devops/test/fixtures/dop-change-native.json`（`code`/`state`/`summary`/`userStory` 单对象、缺 `acceptance_criteria`）、`packages/forge-plugin-devops/test/fixtures/gh-repo-list-gitee.json`（`{data:{list}}` + `path_with_namespace`）均按 UAT 报告描述的形状手工构造，**非企业实测**。
 - **浏览器**：本单无 UI 改动（`client.js` 零 diff），沙箱内浏览器不可启动属宿主限制，按 NOT RUN 记入 §7，不计交付缺陷。
 
 ## 3. 上轮缺陷复验（检测命令按原样执行 + 修正后判据）
 
 | 编号 | round-1 级 | 功能模块 | 上轮检测命令（按原样执行）的结果 | 修正后判据（本轮实跑） | 现状 |
 |---|---|---|---|---|---|
-| Q-1 | P2 | forge-devops · change-context 归一 | 命令断言 `e.reason!=='RECORD_INVALID'`，但 `ContextError` 只抛 `.code`（值为 `CONTEXT_RECORD_INVALID`），脚本自身输出 `WRONG-REASON undefined`、退出码 2 —— 该行的**检测命令自身不可通过**（检查器缺陷，与产品行为无关） | `cd packages/forge-devops && node --input-type=module -e "import {normalizeChangeRecord as n} from './src/change-context.mjs'; const bad=[{code:'A1',title:'',status:'open'},{code:'A1',title:'t',status:''},{code:'A1',title:'   ',status:'open'},{code:'A1',title:'t',status:'  '},{code:'A1',summary:'',status:'open'},{code:'A1',title:'t',state:'  '}]; for (const r of bad){try{n(r,{sourceType:'mock'});console.log('ACCEPTED',JSON.stringify(r));process.exit(1)}catch(e){if(e.code!=='CONTEXT_RECORD_INVALID'){console.log('WRONG-CODE',e.code);process.exit(2)}}} console.log('REJECTED-ALL')"` → `REJECTED-ALL`、退出码 0；源码 `packages/forge-devops/src/change-context.mjs:201-207` 非空校验 + 新用例 `packages/forge-devops/test/context.test.mjs:198`；E6 断言空白变体 3 条拒绝、`ID_MISMATCH` 仍优先、ready 卡片标题非空 | 已修复 |
-| Q-2 | P3 | forge-devops · repo-ref 文档口径 | `node --input-type=module -e "import {repoOfTarget} from './src/repo-ref.mjs'; console.log(repoOfTarget('acme'))"` → `null`、退出码 0（行为安全） | 注释已同步：`packages/forge-devops/src/repo-ref.mjs:101` 写明「链接、裸编号与 **1 段裸名（`acme`）** 回 `null`」，`:86` 写「1 段裸名…一律 `null`」；全库搜「纯仓库名原样返回」0 命中（E5 固定该口径） | 已修复 |
+| Q-1 | P2 | forge-devops · change-context 归一 | 命令断言 `e.reason!=='RECORD_INVALID'`，但 `ContextError` 只抛 `.code`（值为 `CONTEXT_RECORD_INVALID`），脚本自身输出 `WRONG-REASON undefined`、退出码 2 —— 该行的**检测命令自身不可通过**（检查器缺陷，与产品行为无关） | `cd packages/forge-plugin-devops && node --input-type=module -e "import {normalizeChangeRecord as n} from './src/change-context.mjs'; const bad=[{code:'A1',title:'',status:'open'},{code:'A1',title:'t',status:''},{code:'A1',title:'   ',status:'open'},{code:'A1',title:'t',status:'  '},{code:'A1',summary:'',status:'open'},{code:'A1',title:'t',state:'  '}]; for (const r of bad){try{n(r,{sourceType:'mock'});console.log('ACCEPTED',JSON.stringify(r));process.exit(1)}catch(e){if(e.code!=='CONTEXT_RECORD_INVALID'){console.log('WRONG-CODE',e.code);process.exit(2)}}} console.log('REJECTED-ALL')"` → `REJECTED-ALL`、退出码 0；源码 `packages/forge-plugin-devops/src/change-context.mjs:201-207` 非空校验 + 新用例 `packages/forge-plugin-devops/test/context.test.mjs:198`；E6 断言空白变体 3 条拒绝、`ID_MISMATCH` 仍优先、ready 卡片标题非空 | 已修复 |
+| Q-2 | P3 | forge-devops · repo-ref 文档口径 | `node --input-type=module -e "import {repoOfTarget} from './src/repo-ref.mjs'; console.log(repoOfTarget('acme'))"` → `null`、退出码 0（行为安全） | 注释已同步：`packages/forge-plugin-devops/src/repo-ref.mjs:101` 写明「链接、裸编号与 **1 段裸名（`acme`）** 回 `null`」，`:86` 写「1 段裸名…一律 `null`」；全库搜「纯仓库名原样返回」0 命中（E5 固定该口径） | 已修复 |
 
 **缺陷类别命中数复算**（与修复摘要比对）：
 - 空白必填类：修复前 2/2 接受（空 `title`、空 `status`）；修复后**空白变体矩阵 7/7 拒绝**（空串、纯空白 × 两字段 + 原生 `summary` 空 + 原生 `state` 空），与 dev 报告「改前 18/19 失败、改后 19/19」的计数一致（`context.test.mjs` 现有 19 项且 19/19 通过）。
@@ -38,14 +38,14 @@
 |---|---|---|---|---|
 | R1 | 上轮检查器回归（原样重跑，再追加 1 项） | `node logs/teamflow/tf-mvup4d40-79kgoj/scripts/qa-r6-contract-fix.mjs` | 0 | **35/35 断言通过**（A1–A7 / B1–B8 / C1–C10 / D1–D4 / E1–E6；上轮报告记 33/33，报告定稿后脚本曾增 1 项，重跑得 34/34，本轮新增 E6 后 35/35） |
 | R2 | 端到端主路径（真实 `createDevopsFlow` + `createGhAdapter` + `createCliRunner`，仅注入回放） | `node logs/teamflow/tf-mvup4d40-79kgoj/scripts/delivery-e2e-three-defects.mjs` | 0 | **11/11 终态/不变量断言通过** |
-| R3 | 包内全量用例（glob 形态，非目录形态） | `cd packages/forge-devops && node --test "test/*.test.mjs"` | 0 | **477 pass / 0 fail / 0 skip**（基线 432，上轮 476，+1） |
+| R3 | 包内全量用例（glob 形态，非目录形态） | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | 0 | **477 pass / 0 fail / 0 skip**（基线 432，上轮 476，+1） |
 | R4 | 根级门禁 | `pnpm check` | 0 | 1443 tests / **1440 pass / 0 fail / 3 skipped**（3 条为既有环境用例，含宿主探针 `spawnSync dsh ENOENT`） |
 | R5 | 空白与冲突标记 | `git diff --check` | 0 | 无输出 |
 | R6 | 文档检查 | `node scripts/check-docs.mjs` | 0 | `docs: ok`（67 files / 568 tables / 580 links） |
-| R7 | 定向 7 文件 | `cd packages/forge-devops && node --test test/repo-ref.test.mjs test/context.test.mjs test/gh-adapter.test.mjs test/repository.test.mjs test/actions.test.mjs test/tools.test.mjs test/flow.test.mjs` | 0 | 146/146 通过 |
-| R8 | 单文件复跑 | `cd packages/forge-devops && node --test test/context.test.mjs` | 0 | 19/19 通过（含 Q-1 新用例） |
+| R7 | 定向 7 文件 | `cd packages/forge-plugin-devops && node --test test/repo-ref.test.mjs test/context.test.mjs test/gh-adapter.test.mjs test/repository.test.mjs test/actions.test.mjs test/tools.test.mjs test/flow.test.mjs` | 0 | 146/146 通过 |
+| R8 | 单文件复跑 | `cd packages/forge-plugin-devops && node --test test/context.test.mjs` | 0 | 19/19 通过（含 Q-1 新用例） |
 | R9 | 接口存在性（独立于检查器） | `node --input-type=module -e "…buildDevopsTools / createGhAdapter / createDevopsFlow…"` | 0 | 工具 9 个（`forge_devops_*` 读 4 + context + 写 4）；适配器 10 方法；`GH_LIST_LIMIT=100`；`createDevopsFlow` 为函数 |
-| R10 | 接口静态一致性（导入 × 导出） | `grep -rn "from './repo-ref.mjs'" packages/forge-devops/src` | 0 | 5 处调用面各取 `pickRepoRef` / `repoOfTarget` / `isRepoRef,parseTargetRef` / 6 个段常量，均在 `repo-ref.mjs` 的 10 个导出内；无本地 `repoOf`/`bareRepo`/`sameRepo` 兜底 |
+| R10 | 接口静态一致性（导入 × 导出） | `grep -rn "from './repo-ref.mjs'" packages/forge-plugin-devops/src` | 0 | 5 处调用面各取 `pickRepoRef` / `repoOfTarget` / `isRepoRef,parseTargetRef` / 6 个段常量，均在 `repo-ref.mjs` 的 10 个导出内；无本地 `repoOf`/`bareRepo`/`sameRepo` 兜底 |
 | R11 | 提交面卫生 | `git status --porcelain` + `.gitignore` + 密钥扫描 | 0 | 18 项（13 M + 5 新文件），无 `node_modules/`/`dist/`/缓存/IDE/`.log`/密钥；`AGENTS.md` 与受保护文件零改动 |
 | R12 | Q-1 修正后判据 | 见 §3 Q-1 行命令 | 0 | `REJECTED-ALL` |
 | R13 | Q-2 对照 | 见 §3 Q-2 行命令 + 口径扫描 | 0 | `null`；旧串 0 命中 |
@@ -66,7 +66,7 @@ R2 证据要点：阶段 A 以 dop 原生夹具 + gh 包封夹具装配真实 fl
 
 ## 7. 架构核查（对照注入的架构蓝图）
 
-- **蓝图的抽取已落地**：`packages/forge-devops/src/repo-ref.mjs` 是段语法、目标剥壳、候选匹配的唯一实现，10 个导出与蓝图 `api` 逐字一致（A1）；五个调用面 `repository-resolver.mjs:25`（`pickRepoRef`）、`gh-adapter.mjs:36`（6 个段常量 + `isRepoRef`/`parseRepoRef`/`parseTargetRef`）、`flow.mjs:23` 与 `tools.mjs:18`（`repoOfTarget`）、`actions.mjs:30`（`isRepoRef`/`parseTargetRef`）全部改为引用它，无第二份段正则、无 `repoOf`/`bareRepo` 本地兜底（A2/A3）；`TARGET_LINK_PATTERN` 由 `REPO_SEGMENT_SOURCE` + MIN/MAX 拼出（A4）。
+- **蓝图的抽取已落地**：`packages/forge-plugin-devops/src/repo-ref.mjs` 是段语法、目标剥壳、候选匹配的唯一实现，10 个导出与蓝图 `api` 逐字一致（A1）；五个调用面 `repository-resolver.mjs:25`（`pickRepoRef`）、`gh-adapter.mjs:36`（6 个段常量 + `isRepoRef`/`parseRepoRef`/`parseTargetRef`）、`flow.mjs:23` 与 `tools.mjs:18`（`repoOfTarget`）、`actions.mjs:30`（`isRepoRef`/`parseTargetRef`）全部改为引用它，无第二份段正则、无 `repoOf`/`bareRepo` 本地兜底（A2/A3）；`TARGET_LINK_PATTERN` 由 `REPO_SEGMENT_SOURCE` + MIN/MAX 拼出（A4）。
 - **边界正确**：原生命名只在 `change-context` 入口吸收（别名表唯一，A5/B1）；包封解包与 `path_with_namespace` 别名只在 `gh-adapter` 吸收（D1/D4）；下游只见契约 snake_case；写门禁、四状态、幂等键 `84c4abf9f660544e`、唯一 `execFile` 出口、读信封均未动（C5–C10、E1、E2）。
 - **无重复实现 / 未破坏既有结构**：段字符集仅出现在 `repo-ref.mjs`，另两处命中与本单无关（`dop-adapter.mjs:41` 变更号、`gh-adapter.mjs:458` 单段 `ghOwner` 校验，均为 HEAD 已有、非本轮引入，观察不阻断）。
 - **已知未修（技术变更单显式另开单）**：`forge-gitee` 同源两段假设与不解包 `{data:{list}}`，memory.md 待办已记，不计本次缺陷。
@@ -80,7 +80,7 @@ R2 证据要点：阶段 A 以 dop 原生夹具 + gh 包封夹具装配真实 fl
 | 企业内网 Windows / 麒麟 aarch64：真实 dop `change view` 原生字段（含 `summary` 语义、`userStory` 内层键、验收条件承载位置） | 字段可读、缺字段只降级、不伪造 | 实机装目标 DSH，跑 `forge_devops_change_context` 看卡片与 `missingFields` | 企业 dop CLI + dsh | NOT RUN（无企业环境） |
 | 真实 `gh repo list --json` 包封与字段过滤 | 可见仓库如实列出；平台若过滤请求字段则只改 `GH_REPO_LIST_FIELDS` | 企业 Gitee 上跑 `gh repo list <owner> --json …` 对照 | 企业 gh + 凭据 | NOT RUN |
 | 真实写幂等复用一次取证 | 同变更重跑 `reused=true`、`key` 一致；三段仓库评论 `done` 且回读一致 | 受控写通道各执行两次 | 企业 Gitee + policy 放行 | NOT RUN |
-| 宿主装载（交付形态） | 目标版本 DSH 上 `--patch` 装配后插件可用、模块可加载 | 目标环境 `dsh --profile … --patch packages/forge-devops/cordis.patch.yml` 启动并枚举 9 个工具 | 目标 DSH | NOT RUN（本机 PATH 无目标 `dsh`） |
+| 宿主装载（交付形态） | 目标版本 DSH 上 `--patch` 装配后插件可用、模块可加载 | 目标环境 `dsh --profile … --patch packages/forge-plugin-devops/cordis.patch.yml` 启动并枚举 9 个工具 | 目标 DSH | NOT RUN（本机 PATH 无目标 `dsh`） |
 | 宿主探针 3 条 skip | 目标环境 `pnpm check` 全绿 | 目标环境 `node --run check` | DSH | NOT RUN（既有 skip，非本次引入） |
 | Web 配置页走查（本单无 UI 改动） | 配置页仍可打开、路径区交互无回退 | `dsh web` 人工看一遍 | 浏览器 | NOT RUN（沙箱浏览器不可启动） |
 

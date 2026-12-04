@@ -138,7 +138,7 @@ electron.app.on('before-quit', (event) => {
 // ---------------------------------------------------------------------------------------------
 
 const TOKEN = `probe-${randomUUID()}`;
-const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-0.0.0-probe.1.tgz';
+const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-bundle-0.0.0-probe.1.tgz';
 const SECRET = 'enterprise-plugin/iam-client-secret.txt';
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -156,7 +156,7 @@ function employeePackage() {
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version: '0.0.0',
-    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: '0.0.0-probe.1', file: TARBALL, sha256: sha256Of('tarball bytes') }],
+    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: '0.0.0-probe.1', file: TARBALL, sha256: sha256Of('tarball bytes') }],
     configKeys: ['iam.clientId'],
     clientSecretEmbedded: true,
   }, null, 2)}\n`);

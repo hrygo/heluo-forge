@@ -23,19 +23,19 @@
 
 ## 1. 结论
 
-`@heluo/forge-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域与 RMP `/rdp/vpgatway/**` 真实 HTTP API 聚合 7 路待办、三大进展板与「需求」页签上下文（顶部精简为「待办[N]▾」+「⚙ 定制」，无分队下拉框），同时按需复用 `@heluo/forge-devops`（`dop`）、`@heluo/forge-gitee`（`gh`）、`@heluo/forge-iam` 与 `@heluo/forge-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并由用户二次确认后填入对话草稿箱，外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
+`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域与 RMP `/rdp/vpgatway/**` 真实 HTTP API 聚合 7 路待办、三大进展板与「需求」页签上下文（顶部精简为「待办[N]▾」+「⚙ 定制」，无分队下拉框），同时按需复用 `@heluo/forge-plugin-devops`（`dop`）、`@heluo/forge-plugin-gitee`（`gh`）、`@heluo/forge-core-iam` 与 `@heluo/forge-core-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并由用户二次确认后填入对话草稿箱，外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
 
 ## 2. 目标与非目标
 
 - 目标：
   - 点击 DSH 左侧侧栏入口时，在右侧多页签工作区新增或聚焦「DOP 工作台」页签（`sidebarRight`），与其他右侧页签（文件预览、Browser 等）并行存在而不打断当前主对话画布。
   - 在 Host 端实现基于单一网关的 DOP（裸 `Authorization` 头 + 403 处理）与 RMP（`/sso` 换 `_tk` + 12h 内存缓存 + `Bearer <_tk>` + 表单提交 + 401 自动续换）双轨客户端、7 路待办并发与局部超时降级、`uam_myProfile` 超大响应白名单投影缓存及个人定制持久化。
-  - 严格对齐 `@heluo/forge-iam` 零内置 Mock 架构规范与 [DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) P1–P9，物理杜绝内网环境使用假数据，外网通过进程外挡板 1:1 仿真测试。
+  - 严格对齐 `@heluo/forge-core-iam` 零内置 Mock 架构规范与 [DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md) P1–P9，物理杜绝内网环境使用假数据，外网通过进程外挡板 1:1 仿真测试。
 - 非目标：
   - 严格不修改、不覆盖、不通过运行时猴子补丁篡改 DSH 核心布局、多页签容器或会话内核代码。
   - 不实现分队切换下拉框与冗余团队列表接口调用（`/uam/api/team/list`、`/uam/api/group/list`）；不向工作台插件包内嵌入任何模拟数据、测试夹具或 Mock 切换开关。
   - 不用 MCP 协议承担工作台侧边栏的高频看板/待办轮询取数；一期不实现「项目」「研发」「效能」「测试」四个待定页签。
-  - 一期不提供从工作台自动向模型发送消息（`send()`）或直接向需求/代码/测试平台提交变更写请求的能力；不复制 `dop`/`gh` CLI 解析器或 `@heluo/forge-iam` OAuth 实现。
+  - 一期不提供从工作台自动向模型发送消息（`send()`）或直接向需求/代码/测试平台提交变更写请求的能力；不复制 `dop`/`gh` CLI 解析器或 `@heluo/forge-core-iam` OAuth 实现。
 
 ## 3. 需求与依赖
 
@@ -51,16 +51,16 @@
 | `@deepseek-ai/dsh` 宿主（`slots`/`locale`） | 运行时宿主 | 见 [.dsh-version](../../../.dsh-version) | 无法装载插件，Host 启动阶段显式报依赖缺失 |
 | 宿主右侧页签服务（`sidebarRight` / `sidebarRightTabs`） | 宿主可选 UI seam | 待在基线宿主核验 | 若基线版本未提供，按 §8 显式降级为 `shell.overlay` 侧拉面板或弹窗并提示兼容受限 |
 | 宿主会话服务（`conversation`） | 宿主可选 seam | 待在基线宿主核验 | 若未挂载，提示词生成确认后降级为高亮预览 + 一键复制到剪贴板 |
-| [企业底座 `@heluo/forge-enterprise`](forge-enterprise.md) | 非可选 peer + Cordis 装配门 | 源码 `workspace:*`，制品依赖精确版本 | 缺失、未选择、版本不匹配或服务不可用时不装入工作台 |
+| [企业底座 `@heluo/forge-enterprise-bundle`](forge-enterprise.md) | 非可选 peer + Cordis 装配门 | 源码 `workspace:*`，制品依赖精确版本 | 缺失、未选择、版本不匹配或服务不可用时不装入工作台 |
 | `iam` | 底座内件提供的唯一认证源 | 同一 profile | 工作台已挂载但未登录时显示 `UNAUTHORIZED`，引导前往「设置 → 企业账号」；无静态凭据模式 |
-| `@heluo/forge-devops` / `@heluo/forge-gitee` | 可选扩展能力复用 | 同一底座版本 | 仅经公开导出或约定接口边界衔接；缺失时系统变更拓展卡片灰化并标注不可用原因，零深导入源码 |
+| `@heluo/forge-plugin-devops` / `@heluo/forge-plugin-gitee` | 可选扩展能力复用 | 同一底座版本 | 仅经公开导出或约定接口边界衔接；缺失时系统变更拓展卡片灰化并标注不可用原因，零深导入源码 |
 | `policy` | 底座提供的共享策略 | 同一 profile | 工作台遵守输入与外发约束，不自行装入策略副本 |
 
 ## 4. 扩展形态与边界
 
 | 项 | 内容 |
 |---|---|
-| 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-devops-workbench`，必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
+| 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-plugin-devops-workbench`，必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
 | 运行位置 | 本机 Host（Node.js 聚数/HTTP 双轨客户端/RMP `/sso` 会话管理/同源路由/偏好存储） + 浏览器端单文件 `client.js` |
 | 目标 DSH 与 SDK | 随仓库根 [.dsh-version](../../../.dsh-version)（右侧多页签 `sidebarRightTabs`/`sidebarRight` 与会话输入 `conversation` 接口于 2026-11-25 依据本地 0.2.2-rc.3 实测核验，基线版本兼容待实机复核） |
 | 使用的 seam 或服务 | 左侧主入口 `sidebar.panellist`（`order: 20`，紧接「自动化任务」正下方，联动 `layout.panelInfo` 切换并先 `selectPanel(null)` + 等待 `sidebarRight.mounted` 挂载再 `openTab` 防误弹抽屉；旧基线无 `layout` 时自动回退 `sidebar.footer.action`）、插件详情页配置槽 `plugins.bundle.config`、右侧页签注册 `sidebarRightTabs.register` / `sidebarRight.openTab`、页签渲染槽位 `slots.inject('sidebar.right.pane.tab', ...)`、会话草稿 `conversation.input`（回退 `sessionInput`）、Host 只读工具挂载 `tools.register`（6 个 `forge_workbench_*` 只读工具，引导联动内置 `ask_user_question`）、外部详情直跳 `window.open(..., '_blank', 'noopener,noreferrer')`、同源 HTTP 端点 `/api/forge-devops-workbench/*`、Host 服务 `iam`/`credentials`/`sqlite` |
@@ -92,7 +92,7 @@
 |---|---|---|---|---|
 | `enabled` | `boolean` | `true` | 否 | 控制工作台插件是否向左侧动作槽位与右侧多页签栏注册入口 |
 | `apiBaseUrl` | `string` | `""` | 是（启用时） | 企业 DOP 服务基准地址（示例占位 `https://dop.corp.example`，同时承载 DOP 与 `/rdp/vpgatway/**`）；按「本机连接配置覆写 > 插件配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`」生效，均缺失则 Fail-Closed 不发起请求 |
-| `authMode` | `'iam'` | `'iam'` | 否 | 统一企业认证模式：固定为 `'iam'`（自动复用 `@heluo/forge-iam` 会话），拒绝 `credential`/`mock` 模式 |
+| `authMode` | `'iam'` | `'iam'` | 否 | 统一企业认证模式：固定为 `'iam'`（自动复用 `@heluo/forge-core-iam` 会话），拒绝 `credential`/`mock` 模式 |
 | `requestTimeoutMs` | `number` | `10000` | 否 | 单次上游 HTTP API 请求上限毫秒数（1,000–60,000），可复用 `FORGE_DEVOPS_TIMEOUT_MS` 覆盖 |
 
 视觉防混淆提示（非开关）：当 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost` 时，`/bootstrap` 响应向前端透出 `isLoopbackEndpoint: true`，UI 顶栏据此渲染只读徽标「当前连接本地联调端点」，不改变插件任何数据请求逻辑。
@@ -138,10 +138,10 @@ export interface WorkbenchTabRegistration {
 |---|---|---|
 | 同源 HTTP 路由 | 在 `domains/<domain>/routes.mjs` 定义 `/api/forge-devops-workbench/<domain>/<resource>`（如 `/projects/*`、`/dev/*`、`/efficiency/*`、`/testing/*`）并接入 `src/http.mjs` | 自动复用宿主 `connection` 同源鉴权与 `x-forge-workbench-request: 1` 头校验，统一 `no-store` 且零 CORS |
 | 上游鉴权与取数 | 在 `domains/<domain>/api.mjs` 复用 `src/shared/dop-client.mjs`（DOP 裸头）与 `src/shared/rmp-sso.mjs`（RMP `_tk`） | 通过 `shared/session-runtime.mjs` 无参 `await ctx.iam.getAccessToken()` 取票；严禁新增静态凭据字段或向浏览器下发令牌 |
-| 宿主模型工具 | 在 `domains/<domain>/tools.mjs` 定义 `forge_workbench_<domain>_<action>`，于 `src/tools.mjs` 统一登记 | 默认仅开放只读工具；若二期引入受控写操作，须单列设计评审并接入 `@heluo/forge-policy` 门禁与 C3 确认 |
+| 宿主模型工具 | 在 `domains/<domain>/tools.mjs` 定义 `forge_workbench_<domain>_<action>`，于 `src/tools.mjs` 统一登记 | 默认仅开放只读工具；若二期引入受控写操作，须单列设计评审并接入 `@heluo/forge-core-policy` 门禁与 C3 确认 |
 | 提示词动作键 | 在 `domains/<domain>/prompts.mjs` 定义 `<domain>.<entity>.<action>`，注册入 `src/prompt-builder.mjs` 与 `src/service.mjs` 分派表 | 强制长度裁剪上限与二次确认弹窗，仅写入对话草稿箱或剪贴板，严禁自动触发发送 |
 | 外部跳转链接 | 在 `domains/<domain>/links.mjs` 定义并汇总至 `src/portal-links.mjs`（基于 `shared/url-safety.mjs`） | 统一基于 `apiBaseUrl` 构造安全 `http:`/`https:` 链接；严禁在前端硬拼 URL 或携带令牌参数 |
-| 既有能力复用 | 经 `src/shared/cli-bridge.mjs` 复用 `@heluo/forge-devops` 与 `@heluo/forge-gitee` 公开边界 | 代码仓/PR/Issue/变更查询优先复用已有包导出，严禁跨包使用相对路径深导入源码 |
+| 既有能力复用 | 经 `src/shared/cli-bridge.mjs` 复用 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 公开边界 | 代码仓/PR/Issue/变更查询优先复用已有包导出，严禁跨包使用相对路径深导入源码 |
 
 3. **新领域页签四步开发准入清单**：
    1. **契约先行**：核验内网真实接口结构与字段约束，先同步更新 [工作台契约](../../contracts/devops-workbench-contract.md)（标注未实际联调项）。
@@ -155,7 +155,7 @@ export interface WorkbenchTabRegistration {
 
 | 项 | 处理方式 | 生命周期 | 失败时 |
 |---|---|---|---|
-| 凭据与 RMP `_tk` 会话 | DOP 令牌唯一由 `@heluo/forge-iam`（`ctx.iam`）托管；RMP `_tk` 由 `src/shared/rmp-sso.mjs` 仅在 Host 内存按当前用户标识缓存（上限 11.5h，切换账号/登出即清空），绝不落盘或下发给 `client.js` | 随 IAM 会话刷新、登出清理或 `_tk` 过期自动重换 | 返回 `UNAUTHORIZED` / `UPSTREAM_AUTH_DENIED` / `RMP_SSO_EXCHANGE_FAILED` 引导重登，不伪造数据 |
+| 凭据与 RMP `_tk` 会话 | DOP 令牌唯一由 `@heluo/forge-core-iam`（`ctx.iam`）托管；RMP `_tk` 由 `src/shared/rmp-sso.mjs` 仅在 Host 内存按当前用户标识缓存（上限 11.5h，切换账号/登出即清空），绝不落盘或下发给 `client.js` | 随 IAM 会话刷新、登出清理或 `_tk` 过期自动重换 | 返回 `UNAUTHORIZED` / `UPSTREAM_AUTH_DENIED` / `RMP_SSO_EXCHANGE_FAILED` 引导重登，不伪造数据 |
 | `myProfile` 与业务上下文 | 4.77 MB 全量 `myProfile` 仅在 Host 端流式/内存解析并按白名单字段裁剪投影（只留 ~1 KiB 非敏基础字段），原始全量体随解析立即释放 | 请求级与短内存会话缓存（账号切换失效） | 解析异常触发明确降级错误，不向前端传递未裁剪大对象 |
 | 用户定制偏好数据 | 通过 `src/shared/preferences.mjs` 写入独立配置表，仅存 `rolePreset` 与看板/页签排序/显隐开关 | 用户主动调整覆盖；卸载可清理或保留配置 | 读失败回退默认布局；写失败保留当前状态并显式提示 |
 | 运行与安全日志 | 只记录 `requestId`、逻辑路由名、HTTP 状态码与耗时；严禁打印 `Authorization` 头、`_tk`、Cookie、RMP 文档正文与宿主机路径 | 沿用宿主审计与日志轮转策略 | 日志失败按策略告警但不泄露敏感字段 |
@@ -217,19 +217,19 @@ flowchart TD
 | 层级 | 覆盖 | 命令 |
 |---|---|---|
 | 静态规范与结构守卫 | `client.js` 单文件零相对导入、`// §1`–`// §8` 含 `§5.5` 与 `§6.1`–`§6.6` 锚点、`service.mjs` 无状态薄装配、shared/domains 单向零耦合及变异破坏必败断言；零内置 Mock 与 `mock` 字样禁项扫描（对照发布文件）；文档登记与版本一致 | `node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/dsh-version.mjs check`、包内 `test/client-structure.test.mjs` 与 `test/service-structure.test.mjs` |
-| 单元与状态机 | 7 路并发局部超时降级、视角切换并发去抖、`myProfile` 4.77 MB 裁剪投影、`requirement_progress` `null` 平均时长处理、四类提示词截断及空正文过滤 | `node --test "packages/forge-devops-workbench/test/*.test.mjs"` |
+| 单元与状态机 | 7 路并发局部超时降级、视角切换并发去抖、`myProfile` 4.77 MB 裁剪投影、`requirement_progress` `null` 平均时长处理、四类提示词截断及空正文过滤 | `node --test "packages/forge-plugin-devops-workbench/test/*.test.mjs"` |
 | 外网独立挡板协议测试 | 真实子进程启动 `scripts/probe/mock-dop-server.mjs`，验证 34 份夹具二次脱敏底线、DOP 裸头/错加 `Bearer` 返回 403、RMP 直透返回 401 空体、`/sso` 换 `_tk` 闭环、`getOutlineTree` form 强校验及 401/403/429/503 故障注入 | `node --test tests/probe-mock-dop-server.test.mjs` |
 | 宿主接线与多页签探针 | 模拟/真实宿主环境验证 `sidebar.footer.action` 点击唤起/聚焦 `sidebarRight.openTab`、多页签并存与无 `sidebarRight` 时的 `shell.overlay` 降级 | 包内宿主接缝集成测试与 DSH 实机探针 |
 | 端到端离线联合联调 | 同时拉起 `mock-iam-gateway.mjs` + `mock-dop-server.mjs`，完整走通登录 → 打开右页签 → 7 路待办与三板切换 → 需求/故事/RMP 文档澄清 → 二次确认写入草稿箱（未调用 `send()`） | 端到端离线脚本与桌面走查（内网真网关单列验收） |
 
-> 阶段 3/4 离线与隔离 E2E 实测证据（2026-11-26）：`packages/forge-devops-workbench/test/*.test.mjs` 共 17 项包内单测（含 Cordis 严格代理防崩溃回归与 6 个 `forge_workbench_*` 工具端到端调用）及 `tests/probe-mock-dop-server.test.mjs` 共 2 项挡板集成测试（含 5 类外链 HTML 示意页与节点空正文校验）全部通过；并于 2026-11-26 在隔离临时 `DSH_HOME`（候选宿主 `0.2.2-rc.3` Web + 进程外独立挡板 + 外网推理模型）完成真浏览器 6 步 E2E 闭环（左侧唤起右侧多页签、待办汇总与 RMP 大纲加载、外部新页签跳转详情页、二次确认仅写入原生对话草稿箱不自动发送、模型真实调用只读工具并通过内置 `ask_user_question` 发起多轮交互选单后输出拆解方案，控制台零致命错、页面报错数为 0）。**以上结论均基于外网挡板与候选宿主获得，不代表仓库基线 `.dsh-version` 宿主及内网企业统一网关验收通过。**
+> 阶段 3/4 离线与隔离 E2E 实测证据（2026-11-26）：`packages/forge-plugin-devops-workbench/test/*.test.mjs` 共 17 项包内单测（含 Cordis 严格代理防崩溃回归与 6 个 `forge_workbench_*` 工具端到端调用）及 `tests/probe-mock-dop-server.test.mjs` 共 2 项挡板集成测试（含 5 类外链 HTML 示意页与节点空正文校验）全部通过；并于 2026-11-26 在隔离临时 `DSH_HOME`（候选宿主 `0.2.2-rc.3` Web + 进程外独立挡板 + 外网推理模型）完成真浏览器 6 步 E2E 闭环（左侧唤起右侧多页签、待办汇总与 RMP 大纲加载、外部新页签跳转详情页、二次确认仅写入原生对话草稿箱不自动发送、模型真实调用只读工具并通过内置 `ask_user_question` 发起多轮交互选单后输出拆解方案，控制台零致命错、页面报错数为 0）。**以上结论均基于外网挡板与候选宿主获得，不代表仓库基线 `.dsh-version` 宿主及内网企业统一网关验收通过。**
 
 ## 11. 打包、升级与回退
 
-1. **包与入口约定**：包名 `@heluo/forge-devops-workbench`，目录 `packages/forge-devops-workbench/`，声明 `"private": true` 与 `"engines": { "dsh": "..." }`；`peerDependencies` 仅可按宿主规范将 `react` 声明为可选对等依赖，禁止将 `@deepseek-ai/dsh` 打入依赖闭包或运行 `install` 生命周期脚本。
+1. **包与入口约定**：包名 `@heluo/forge-plugin-devops-workbench`，目录 `packages/forge-plugin-devops-workbench/`，声明 `"private": true` 与 `"engines": { "dsh": "..." }`；`peerDependencies` 仅可按宿主规范将 `react` 声明为可选对等依赖，禁止将 `@deepseek-ai/dsh` 打入依赖闭包或运行 `install` 生命周期脚本。
 2. **产物严格隔离**：发布 tarball 仅包含 `package.json`、`README.md`、`client.js`、`src/**/*.mjs`（含 `src/shared/*` 与 `src/domains/*`）、`locale/*.json` 与可选补丁层/说明文档；`scripts/probe/` 下的独立挡板与脱敏夹具、`test/` 与 `node_modules/@deepseek-ai/` 均被 `auditTarball` 物理阻断进入发布包。
 3. **升级与内网配置**：公版发布产物零企业地址且零内置 Mock；支持「本机连接配置覆写 > 企业私版预置包配置 > 环境变量 `FORGE_DEVOPS_DOP_ENDPOINT` / `FORGE_DEVOPS_TIMEOUT_MS`」三层内网快速切换，企业内网打包或切换环境变量即可直接联调上线，无切换分支风险。
-4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-devops`、`@heluo/forge-gitee` 与 `@heluo/forge-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
+4. **回退策略**：无需改动 DSH 核心，卸载包或置 `enabled: false` 即时摘除入口，不影响 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` 与 `@heluo/forge-core-iam`；卸载前自动丢弃内存中 `_tk` 缓存。
 5. **未验证清单**：基线宿主（见 [.dsh-version](../../../.dsh-version)）右栏多页签 API 实机可用性、RMP `/sso` 参数 `<SSO token>` 与 IAM 令牌同源性、三大进展板精确列表筛选外链在目标企业实例中的实机跳页行为、Windows/麒麟/UOS 实机布局。
 
 ## 12. 未决事项
@@ -239,11 +239,11 @@ flowchart TD
 | 仓库基线 DSH 版本（见 [.dsh-version](../../../.dsh-version)）是否已包含 `0.2.2-rc.3` 同等 `sidebarRightTabs` / `sidebarRight.openTab` 与 `conversation.input` 接口，或是否需走 `shell.overlay` 降级通道 | DSH 宿主团队 / 本机基线实测 | 决定右侧多页签原生直连还是启用一级兼容降级视图 | G1 / G2 |
 | RMP `/rdp/vpgatway/vrmprovider/rms/api/sso` 所需的 `<SSO token>` 是否直接复用当前 IAM / DOP 同一令牌 | DOP / RMP 提供方 / 内网探针实测 | 决定 `src/shared/rmp-sso.mjs` 换票入参是直接取 `ctx.iam.getAccessToken()` 还是经前序 SSO 接口获取 | G1 |
 | 「项目」「研发」「效能」「测试」四个领域页签的具体卡片交互、HTTP API 与提示词场景范围 | 业务需求方 | 决定二期扩展接口列表与页签组件范围，不影响一期上线 | 需求澄清 |
-| 未来二期若开放从工作台直接触发需求新建或状态流转（受控写），其 C3 确认粒度、幂等台账与回查策略如何接入 `@heluo/forge-policy` | 安全与策略团队 / 平台负责人 | 仅影响二期受控写放开准入 | G2 |
+| 未来二期若开放从工作台直接触发需求新建或状态流转（受控写），其 C3 确认粒度、幂等台账与回查策略如何接入 `@heluo/forge-core-policy` | 安全与策略团队 / 平台负责人 | 仅影响二期受控写放开准入 | G2 |
 
 ## 实现与验证记录
 
-**实现边界**：`@heluo/forge-devops-workbench`（「DOP 工作台」）一期 MVP 已实现并完成内部结构分层收口（`src/shared/` 11 个基础设施模块 + `src/domains/{overview,requirement}/` 业务域隔离 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.6` `DOMAIN_VIEW_RENDERERS` 视图注册表），提供顶部 7 路待办与三大进展板聚合、「需求」页签（我的需求/故事、RMP 文档检索与大纲正文澄清、四类提示词二次确认写入草稿箱）、6 个 `forge_workbench_*` 只读模型工具、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具、零分队开关。
+**实现边界**：`@heluo/forge-plugin-devops-workbench`（「DOP 工作台」）一期 MVP 已实现并完成内部结构分层收口（`src/shared/` 11 个基础设施模块 + `src/domains/{overview,requirement}/` 业务域隔离 + `client.js` 单文件 `// §5.5` 与 `// §6.1`–`// §6.6` `DOMAIN_VIEW_RENDERERS` 视图注册表），提供顶部 7 路待办与三大进展板聚合、「需求」页签（我的需求/故事、RMP 文档检索与大纲正文澄清、四类提示词二次确认写入草稿箱）、6 个 `forge_workbench_*` 只读模型工具、三层内网切换配置热更新与纯 IAM 无参取票认证；插件本体零内置 Mock、零测试夹具、零分队开关。
 
 **本地离线与隔离闭环测试**：包内单元测试/结构守卫（含 `test/service-structure.test.mjs` 与 `test/client-structure.test.mjs` 变异破坏验证）及进程外独立挡板测试 `tests/probe-mock-dop-server.test.mjs` 均已纳入本地回归验证；受控文档、版本规则与包体闭包/tarball 审计均通过。此前在隔离临时 `DSH_HOME`（候选 Web 宿主 + 外网挡板 + 外网推理模型）走通真浏览器全链路 E2E 闭环（零控制台与页面报错）。
 

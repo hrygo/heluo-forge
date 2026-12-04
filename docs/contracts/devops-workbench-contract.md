@@ -16,9 +16,9 @@
 | 最后更新 | 2026-11-28 |
 | 门禁 | G1 接口事实与脱敏样本核验；G2 工具与隔离模拟冻结 |
 
-> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
+> 编制依据：基于仓库现行 [需求与场景基线](../requirements/requirements-baseline.md)、[企业工程工具最小契约](engineering-tools.md)、[dop CLI 接口规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)，并结合内网 DOP 前端源码分析与脱敏 HTTP 探针样本（含 P0-1~P0-5 外链、`odo_procalmation` 纯数组报文、`sprint/{sprintId}/issue/list`、`/odo/api/online/process/url` 以及三大进展板卡片跳转映射）定版；RMP `/sso` 令牌同源性待内网联调确认。
 >
-> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
+> 关联文档：[需求基线](../requirements/requirements-baseline.md)、[总体架构](../architecture/platform-architecture.md)、[DOP 工作台详细设计](../design/plugins/forge-devops-workbench.md)、[企业 DevOps 插件设计](../design/plugins/forge-devops.md)、[工程工具契约](engineering-tools.md)、[dop CLI 规格](dop-cli-spec.md)、[IAM 凭据访问说明](../../packages/forge-core-iam/docs/credential-access.md)、[IAM 隔离开发契约](iam-client-auth-isolated.md)。
 
 ## 1. 结论与边界
 
@@ -29,7 +29,7 @@
    - **RMP 域**：同一 DOP 服务入口下的反向代理路径 `/rdp/vpgatway/**`（无独立域名，不另配 Base URL）。
 2. **认证方式与内网快速切换**：认证方式统一复用 `@heluo/forge-iam`（「企业账号（IAM）」），不单独暴露静态凭据模式。公版默认不内置内网域名（示例使用脱敏域名 `https://dop.corp.example`），内网切换按优先级支持三层：`本机连接配置热更新` > `企业包配置 (apiBaseUrl)` > `环境变量 FORGE_DEVOPS_DOP_ENDPOINT`（与 `@heluo/forge-devops` 复用同一端点和 `FORGE_DEVOPS_TIMEOUT_MS` 超时环境变量）。
 3. **工作台简化（取消分队切换）**：经实测核对，DOP 工作台各进展板视角完全由各自 Query 参数与 `myProfile` 驱动，原原型中的分队/小组列表（`/uam/api/team/list`、`/uam/api/group/list`）仅为冗余展开，不参与面板过滤。顶部工作台仅保留「待办[N]▾」与「⚙ 定制」，彻底取消分队下拉框、`squadId` 请求参数与相关状态字段。
-4. **零内置 Mock 红线**：与 `@heluo/forge-iam` 一致，工作台插件源码（`packages/forge-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
+4. **零内置 Mock 红线**：与 `@heluo/forge-iam` 一致，工作台插件源码（`packages/forge-plugin-devops-workbench/`）**零内置 Mock、零夹具文件、零 Mock 开关**；外网研发与测试通过进程外独立挡板 `scripts/probe/mock-dop-server.mjs` 提供 1:1 真实 HTTP 仿真。
 5. **全流程定位与一期边界**：插件覆盖需求、项目、研发、测试与效能研发全流程；P0 开放顶部待办汇聚、三大进展板及「需求」页签（含需求/故事深读与提示词构造），「项目」「研发」「效能」「测试」四页签留待二期澄清。卡片快捷动作严格只生成标准化工程提示词交由用户二次确认后填入对话草稿箱或剪贴板，不自动调用消息发送，不直写上游平台。
 
 ## 2. 双轨鉴权与 HTTP Authorization 链路契约
@@ -168,7 +168,7 @@ DOP 平台无单一待办聚合接口，Host 总览域服务 `src/domains/overvi
 遵循与 `@heluo/forge-iam` 一致的“插件本体零内置 Mock + 进程外独立 HTTP 挡板”架构，从物理与工程双重维度保证内网环境绝不可能使用假数据：
 
 1. **插件代码与配置红线**：
-   - `packages/forge-devops-workbench/` 源码中禁止存在 `mock-provider`、测试 fixture JSON 文件、`authMode: 'mock'`、`credentialRef` 或 `allowMock` 开关。
+   - `packages/forge-plugin-devops-workbench/` 源码中禁止存在 `mock-provider`、测试 fixture JSON 文件、`authMode: 'mock'`、`credentialRef` 或 `allowMock` 开关。
    - 公版默认不内置真实内网域名（UI 示例占位 `https://dop.corp.example`）；内网可通过「本机连接配置（`apiBaseUrl` 热更新持久化）」>「企业私版包配置」>「环境变量 `FORGE_DEVOPS_DOP_ENDPOINT`（及 `FORGE_DEVOPS_TIMEOUT_MS`）」三层快速切换（持久化文件仅保存 `apiBaseUrl` 与 `requestTimeoutMs`）；若均未配置且未设置环境变量则按 Fail-Closed 报错引导，不回退、不伪造空/假看板数据。
    - 若配置的 `apiBaseUrl` 主机为 `127.0.0.1` 或 `localhost`，UI 仅在顶部渲染只读提示「当前连接本地联调端点」，用以防止本地调试与内网生产混淆，不改变真实请求行为。
 2. **外网进程外独立挡板（`scripts/probe/mock-dop-server.mjs`）**：

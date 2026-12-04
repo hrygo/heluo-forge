@@ -125,16 +125,16 @@ heluo-forge/
 
 | 包名 | 代码位置 | 形态与边界 | 后续详细设计位置 |
 |---|---|---|---|
-| `@heluo/forge-enterprise` | `packages/forge-enterprise/` | umbrella bundle；组合、角色 preset、默认依赖，不重复实现各插件 | `docs/design/plugins/forge-enterprise.md` |
-| `@heluo/forge-engineering` | `packages/forge-engineering/` | Web 与企业桌面的可选研发套件；依赖同一 profile 的匹配底座，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
-| `@heluo/forge-iam` | `packages/forge-iam/` | Host + Client；授权流程、令牌 broker 与账户 UI | `docs/design/plugins/forge-iam.md` |
+| `@heluo/forge-enterprise` | `packages/forge-enterprise-bundle/` | umbrella bundle；组合、角色 preset、默认依赖，不重复实现各插件 | `docs/design/plugins/forge-enterprise.md` |
+| `@heluo/forge-engineering` | `packages/forge-engineering-bundle/` | Web 与企业桌面的可选研发套件；依赖同一 profile 的匹配底座，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
+| `@heluo/forge-iam` | `packages/forge-core-iam/` | Host + Client；授权流程、令牌 broker 与账户 UI | `docs/design/plugins/forge-iam.md` |
 | `@heluo/forge-gateway` | `packages/forge-gateway/` | 网关接入配置；不是服务端 AI 网关实现 | `docs/design/plugins/forge-gateway.md` |
-| `@heluo/forge-policy` | `packages/forge-policy/` | Host 策略、执行前门禁与决策审计 | `docs/design/plugins/forge-policy.md` |
-| `@heluo/forge-devops` | `packages/forge-devops/` | 复用现有 DevOps CLI，读取系统变更及独立验收；查询基线 + 受控写目标（待批/默认禁用），MCP 另评 | `docs/design/plugins/forge-devops.md` |
-| `@heluo/forge-gitee` | `packages/forge-gitee/` | 复用现有 `gh` 兼容 CLI，提供查询基线及常规研发/评审写目标（待批/默认禁用） | `docs/design/plugins/forge-gitee.md` |
+| `@heluo/forge-policy` | `packages/forge-core-policy/` | Host 策略、执行前门禁与决策审计 | `docs/design/plugins/forge-policy.md` |
+| `@heluo/forge-devops` | `packages/forge-plugin-devops/` | 复用现有 DevOps CLI，读取系统变更及独立验收；查询基线 + 受控写目标（待批/默认禁用），MCP 另评 | `docs/design/plugins/forge-devops.md` |
+| `@heluo/forge-gitee` | `packages/forge-plugin-gitee/` | 复用现有 `gh` 兼容 CLI，提供查询基线及常规研发/评审写目标（待批/默认禁用） | `docs/design/plugins/forge-gitee.md` |
 | `@heluo/forge-sdd` | `packages/forge-sdd/`（已删除） | 历史库／CLI；2026-11-03 按用户决定全量退役，目录与命令已移除；已安装 profile／发布制品不动 | `docs/design/plugins/forge-sdd.md` |
-| `@heluo/forge-market` | `packages/forge-market/` | 历史参考包：Host + Client、十个工具、面板、bundle 与测试；不属轻量模式目标 | `docs/design/plugins/forge-market.md` |
-| `@heluo/forge-brand` | `packages/forge-brand/` | 品牌配置；不隐含白标客户端发行授权 | `docs/design/plugins/forge-brand.md` |
+| `@heluo/forge-market` | `packages/forge-plugin-market/` | 历史参考包：Host + Client、十个工具、面板、bundle 与测试；不属轻量模式目标 | `docs/design/plugins/forge-market.md` |
+| `@heluo/forge-brand` | `packages/forge-core-brand/` | 品牌配置；不隐含白标客户端发行授权 | `docs/design/plugins/forge-brand.md` |
 
 上表列出产品包与已退役的历史入口。逐包实现及验证状态以[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)为准；凭据支撑包 `@heluo/forge-credentials-keychain` 的实现入口同样见该索引。
 

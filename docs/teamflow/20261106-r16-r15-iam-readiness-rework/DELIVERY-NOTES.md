@@ -9,20 +9,20 @@
 
 - 按 TECHNICAL §11 的 T1～T5 全部落地：新增服务端 `src/readiness.mjs` 与四层证据投影、客户端七行就绪面板（身份六态 / Key 五态 / 检查四项 + 四层证据 / 三层来源 / 导航探测与文字降级）、探针单次派发、15 条文档最小清理与 `.gitignore` 两条目。
 - 本轮**未**做：真实企业 IAM 联调、生产 Key 验证、企业 `dop` 只读实跑、Windows/麒麟实机、真实浏览器 DOM/Network、tarball GUI 装载（见 §5 NOT RUN）。
-- 无新增依赖、无新增路由、无新增身份/凭据存储；两包 `src` 仍零 `spawn(`、零 `shell: true`，子进程只有 `execFile` 一个出口（`packages/forge-devops/src/cli-runner.mjs:127`、`packages/forge-gitee/src/gitee-cli.mjs:425`）。
+- 无新增依赖、无新增路由、无新增身份/凭据存储；两包 `src` 仍零 `spawn(`、零 `shell: true`，子进程只有 `execFile` 一个出口（`packages/forge-plugin-devops/src/cli-runner.mjs:127`、`packages/forge-plugin-gitee/src/gitee-cli.mjs:425`）。
 
 ## 2. 变更文件
 
 | 文件 | 变更 |
 |---|---|
-| `packages/forge-devops/src/readiness.mjs` | 新增：`buildReadiness` / `projectLayers` / `verdictOf` 与四层证据常量（纯函数，零 IO、零子进程） |
-| `packages/forge-devops/src/cli-access.mjs` | 快照增 `layers`（只键名）与 `readAt`；新增只读访问器 `rowForReadiness()` |
-| `packages/forge-devops/src/index.mjs` | `withReadiness()` 包住四个快照出口（GET / cliSnapshot / 保存成功回读 / 保存失败回读） |
-| `packages/forge-devops/client.js` | 七行就绪面板、身份六态与导航探测、Key 五态、检查四项与四层证据、三层来源折叠、过期与迟到回包、zh/en 文案与样式 |
-| `packages/forge-devops/test/readiness.test.mjs` | 新增：服务端四层证据三态、verdict 一致性、layers 只键名、降级、来源类型、零副作用 |
-| `packages/forge-devops/test/support/readiness-harness.mjs` | 新增：客户端 hook 运行时 + 三源 fetch 夹具 |
-| `packages/forge-devops/test/readiness-section.test.mjs` | 新增：19 条客户端行为用例（先红后绿，见 §3） |
-| `packages/forge-devops/test/client-shape.test.mjs` | 只增：两分区 `inject` 带 `navigate`、七行含 `key`、导航能力探测；旧文案断言收窄理由见 §7 |
+| `packages/forge-plugin-devops/src/readiness.mjs` | 新增：`buildReadiness` / `projectLayers` / `verdictOf` 与四层证据常量（纯函数，零 IO、零子进程） |
+| `packages/forge-plugin-devops/src/cli-access.mjs` | 快照增 `layers`（只键名）与 `readAt`；新增只读访问器 `rowForReadiness()` |
+| `packages/forge-plugin-devops/src/index.mjs` | `withReadiness()` 包住四个快照出口（GET / cliSnapshot / 保存成功回读 / 保存失败回读） |
+| `packages/forge-plugin-devops/client.js` | 七行就绪面板、身份六态与导航探测、Key 五态、检查四项与四层证据、三层来源折叠、过期与迟到回包、zh/en 文案与样式 |
+| `packages/forge-plugin-devops/test/readiness.test.mjs` | 新增：服务端四层证据三态、verdict 一致性、layers 只键名、降级、来源类型、零副作用 |
+| `packages/forge-plugin-devops/test/support/readiness-harness.mjs` | 新增：客户端 hook 运行时 + 三源 fetch 夹具 |
+| `packages/forge-plugin-devops/test/readiness-section.test.mjs` | 新增：19 条客户端行为用例（先红后绿，见 §3） |
+| `packages/forge-plugin-devops/test/client-shape.test.mjs` | 只增：两分区 `inject` 带 `navigate`、七行含 `key`、导航能力探测；旧文案断言收窄理由见 §7 |
 | `tests/ui-contract.test.mjs` | 只增 3 条：四层/来源类型/原因与 `readiness.mjs` 逐字一致、三层键名同源、Gitee 分区零探测 |
 | `tests/host-probe-shape.test.mjs` | 新增：单次 `execute` 形状（`{callId,name,arguments,signal}`，无 `calls` 信封） |
 | `scripts/probe/host-probe-plugin.mjs` | 三处批式派发统一改 `dispatchTool`；`arguments` 改传对象（单次契约） |
@@ -35,13 +35,13 @@
 
 ```sh
 # 红：把 HEAD 的旧 client.js 物化到 probe/head，用例指向它
-git show HEAD:packages/forge-devops/client.js > logs/teamflow/tf-mw4y10xm-5q3dff/probe/head/client.js
+git show HEAD:packages/forge-plugin-devops/client.js > logs/teamflow/tf-mw4y10xm-5q3dff/probe/head/client.js
 FORGE_DEVOPS_CLIENT=logs/teamflow/tf-mw4y10xm-5q3dff/probe/head/client.js \
-  node --test packages/forge-devops/test/readiness-section.test.mjs
+  node --test packages/forge-plugin-devops/test/readiness-section.test.mjs
 # → tests 19 / pass 3 / fail 16
 
 # 绿：当前源码
-node --test packages/forge-devops/test/readiness-section.test.mjs
+node --test packages/forge-plugin-devops/test/readiness-section.test.mjs
 # → tests 19 / pass 19 / fail 0
 ```
 
@@ -127,8 +127,8 @@ fbf615d1f14623341b8a04940639a5c75376c27f63291bcdfbd7a933a5e52886  tests/dsh-vers
 
 | 命令 | 结果 |
 |---|---|
-| `cd packages/forge-devops && node --test "test/*.test.mjs"` | 437 pass / 0 fail（≥404，不回退） |
-| `cd packages/forge-gitee && node --test "test/*.test.mjs"` | 259 pass / 0 fail（=259，不回退） |
+| `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | 437 pass / 0 fail（≥404，不回退） |
+| `cd packages/forge-plugin-gitee && node --test "test/*.test.mjs"` | 259 pass / 0 fail（=259，不回退） |
 | `node --test tests/ui-contract.test.mjs` | 9 pass / 0 fail（≥6，只增） |
 | `node --test tests/host-probe.test.mjs` | 2 pass / 0 fail |
 | `node --test tests/host-probe-shape.test.mjs` | 4 pass / 0 fail |

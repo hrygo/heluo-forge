@@ -31,11 +31,11 @@
 
 | # | 冲突 | 双方依据 | 现行结论 | 证据与边界 | 确认范围 |
 |---|---|---|---|---|---|
-| C1 | **policy fail-open**：策略失效是否放行 | 需求基线要求缺可靠控制时禁用；早期有只读兜底提议 | **关闭，无 fail-open 开关**：策略缺失、加载失败或必要依赖缺失时拒绝受门禁动作，不以只读标签降级 | [gate 拒绝用例](../../packages/forge-policy/test/apply.test.mjs)（未登记／未开放／缺目标均拒绝）及历史宿主 guard 负测；不等于服务端权限可豁免 | 责任方 2026-10-24 已确认；当前边界保持 |
+| C1 | **policy fail-open**：策略失效是否放行 | 需求基线要求缺可靠控制时禁用；早期有只读兜底提议 | **关闭，无 fail-open 开关**：策略缺失、加载失败或必要依赖缺失时拒绝受门禁动作，不以只读标签降级 | [gate 拒绝用例](../../packages/forge-core-policy/test/apply.test.mjs)（未登记／未开放／缺目标均拒绝）及历史宿主 guard 负测；不等于服务端权限可豁免 | 责任方 2026-10-24 已确认；当前边界保持 |
 | C2 | **无 policy 降只读**：工具是否仍挂载 | 组合设计将 policy 列为硬依赖；只读可用性提议 | **不降级**：依赖策略的入口关闭，无可调用残留；不存在禁用策略后保留只读权限档位 | [组合设计 §5](plugins/forge-enterprise.md#5-接口与配置)与 gate 空／缺目录负测；未验全入口不宣称覆盖 | 责任方 2026-10-24 已确认；当前边界保持 |
 | C3 | **审计失败是否阻断** | IAM 本地会话审计与受门禁动作必要审计不是同一条路径 | **分作用域**：本地登录／会话事件审计失败不阻断登录；C3 外发及受控写在必要审计不可用时拒绝。可选指标故障不能冒充必要审计，也不统一转研发停机 | [IAM §9](plugins/forge-iam.md#9-安全审计与可观测性)、[policy §5.5](plugins/forge-policy.md#55-必要审计前置与执行后缺口)及 gate sink 负测 | 责任方 2026-10-24 已确认；必要审计和可选观察分别处理 |
 | C4 | **SDD 本地／CI 双路径** | 旧设计强调本地前置不替代 CI；当前 Issue 默认交付不要求 SDD 清单 | **同项单规则集**：仅对现存明确调用，本地与 CI 的同一检查用同一规则、同一版本；本地标“未经 CI 验证”，不替代 CI，不一致按缺陷处理。不要求每次双跑或每 Issue 必跑 SDD | [SDD §4](plugins/forge-sdd.md#4-明确调用下的单规则集)（历史兼容语义）；SDD 测试目录已随包删除，静态结论不认证企业 CI | 保留 2026-10-24 历史确认；当前适用由用户 2026-11-03 决定 |
-| C5 | **历史市场行与 SDD 挂载口径** | 市场走原生索引；旧表称 enterprise 插入凭据／policy／IAM／SDD 四包 | **不挂历史 market；实际仅三 Host**：credentials-keychain、policy、IAM。SDD 从未是第四 Host，且已于 2026-11-03 从依赖、bundledDependencies 与 bin 移除并删除包；已安装 profile 与已发布制品不动 | [实际补丁](../../packages/forge-enterprise/cordis.patch.yml)、[清单](../../packages/forge-enterprise/package.json)；历史四行 dump 仅见[组合设计 §5.1.2](plugins/forge-enterprise.md#512-insert-最小挂载本机实测-2026-10-24) | 2026-10-24 不挂历史 market 的确认保留；挂载与依赖事实按源码纠正，非新组织裁决 |
+| C5 | **历史市场行与 SDD 挂载口径** | 市场走原生索引；旧表称 enterprise 插入凭据／policy／IAM／SDD 四包 | **不挂历史 market；实际仅三 Host**：credentials-keychain、policy、IAM。SDD 从未是第四 Host，且已于 2026-11-03 从依赖、bundledDependencies 与 bin 移除并删除包；已安装 profile 与已发布制品不动 | [实际补丁](../../packages/forge-enterprise-bundle/cordis.patch.yml)、[清单](../../packages/forge-enterprise-bundle/package.json)；历史四行 dump 仅见[组合设计 §5.1.2](plugins/forge-enterprise.md#512-insert-最小挂载本机实测-2026-10-24) | 2026-10-24 不挂历史 market 的确认保留；挂载与依赖事实按源码纠正，非新组织裁决 |
 
 默认 Issue 交付按需求基线执行：Teamflow 唯一执行，充分 Issue 不另写规格，必要设计按需；本地验证＋独立只读 AI 审查后交用户验收实际版本。必要 CI 与分支保护不豁免，但 CI、验收、merge、Issue close、业务结束必须分开，不能用 C4 推导统一“CI 通过／PR 先合并才能验收”。
 

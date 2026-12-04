@@ -595,7 +595,7 @@ heluo-forge/
 以下保留 2026-10-22 Key-only 及更早 MCP 的历史概念组合，不体现 ADR-16 的当前目标；不能据此开放调用。当前目标须在 G1 能力/接口确认后重新冻结配置。以下为历史示意，**不是已核验可直接安装的生产配置**。拟议企业包配置与 auth broker 扩展需在实施前对照锁定版本的真实 schema/接口验证；`maxRetries: 0` 表示不自动重试，具体边界仍须实测。UAG 个人凭证由控制台签发、用户录入，示例不表示控制台、模型白名单或日志策略已联调；Windows/麒麟插件可用性也须按回函调整，本文不据示例宣称这些能力已存在。
 
 ```yaml
-# packages/forge-enterprise/cordis.patch.yml
+# packages/forge-enterprise-bundle/cordis.patch.yml
 - insert:
     - id: corp-iam
       name: '@heluo/forge-iam'

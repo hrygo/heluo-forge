@@ -47,7 +47,7 @@ dry-run 零 exec；argv 逐字 `['plugin','--profile','web','add',<tgz>]` 与随
 
 - 导入符号：`tests/init-enterprise-plugin.test.mjs` 的 `init-exports` 断言脚本导出名与实现一致（T-10），无「文件在、导出不在」。
 - 调用形态：`runInit({ argv, env, home, exec })` 与测试注入的 exec 签名 `(bin, args, options)` 一致；`main` 用 `process.exitCode` 回报，测试以子进程退出码断言（T-03/T-02）。
-- 生产者↔消费者：`scripts/lib/private-bundle.mjs:29/419/487/489-501/508-535` 写出的 `schema`/`entry`/`tarball{name,sha256,bytes}` 与 init 读取字段逐一对齐；`packages/forge-enterprise/package.json` 的 `dsh.bundle.patch` 是 L2 判据的真实前提（T-01 H3 已实测）。
+- 生产者↔消费者：`scripts/lib/private-bundle.mjs:29/419/487/489-501/508-535` 写出的 `schema`/`entry`/`tarball{name,sha256,bytes}` 与 init 读取字段逐一对齐；`packages/forge-enterprise-bundle/package.json` 的 `dsh.bundle.patch` 是 L2 判据的真实前提（T-01 H3 已实测）。
 - 宿主 CLI 契约：`dsh plugin --help` 的 `--profile <name>` 与剩余参数转发、`reconcile` 行为均已按源码核对并在 T-01 实跑命中。
 
 ## 4. 架构核查（0 · 轻量）

@@ -12,14 +12,14 @@
 |---|---|---|
 | QA 独立探针（三修复 + 蓝图接口） | `node logs/teamflow/tf-mvykcipp-3eo1wi/scripts/qa-r9-three-fixes.mjs` | exit 0，**24/24 通过** |
 | 全仓门禁 | `pnpm check` | exit 0：docs ok（78 files/629 tables/581 links/71 fragments/18 controlled）、repo ok（24 项/10 包/653 文件）、bundles ok（8 packed/180 files）、version ok；`node --test` **1510 例 / 1507 通过 / 0 失败 / 3 跳过**（上轮 1468 → +42） |
-| 刷新与 HTTP 用例 | `cd packages/forge-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | exit 0，31/31 |
+| 刷新与 HTTP 用例 | `cd packages/forge-plugin-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | exit 0，31/31 |
 | 刷新具名用例 | `node --test --test-name-pattern="刷新" test/flow.test.mjs` | exit 0，2/2（改名后新路径 / 不可发现 NO_READER） |
 | 卸载与块模型用例 | `node --test tests/plugin-patch-layers.test.mjs tests/patch-layer-blocks.test.mjs tests/uninstall-devops.test.mjs` | exit 0，31/31（AC-17 回归项仍绿） |
-| 契约自检 | `node --test packages/forge-devops/test/delivery-selfcheck.test.mjs` | exit 0，33/33 |
+| 契约自检 | `node --test packages/forge-plugin-devops/test/delivery-selfcheck.test.mjs` | exit 0，33/33 |
 | 根 tests 全量 | `node --test "tests/*.test.mjs"` | exit 0，141 通过 / 3 跳过（既有环境门）/ 0 失败 |
 | 空白与冲突 | `git diff --check` | exit 0 |
-| 旧口径 | `grep -rn "remove @heluo/forge-devops" packages docs README.md \| grep -v docs/teamflow/2026` | 仅 `packages/forge-devops/README.md:117` 的新卸载段；`docs/teamflow/memory.md:8` 同主题替换完成 |
-| 单点/唯一出口 | `grep -rn "refresh: true\|rebuild: true" packages/forge-devops/src`；`grep -rnE "\bspawn\(\|\bexec\(\|\bexecFile\(" packages/forge-devops/src` | 刷新仅 `index.mjs:327` 一处；src 唯一子进程出口 `cli-runner.mjs:127 execFile`，其余为 `RegExp.exec` |
+| 旧口径 | `grep -rn "remove @heluo/forge-devops" packages docs README.md \| grep -v docs/teamflow/2026` | 仅 `packages/forge-plugin-devops/README.md:117` 的新卸载段；`docs/teamflow/memory.md:8` 同主题替换完成 |
+| 单点/唯一出口 | `grep -rn "refresh: true\|rebuild: true" packages/forge-plugin-devops/src`；`grep -rnE "\bspawn\(\|\bexec\(\|\bexecFile\(" packages/forge-plugin-devops/src` | 刷新仅 `index.mjs:327` 一处；src 唯一子进程出口 `cli-runner.mjs:127 execFile`，其余为 `RegExp.exec` |
 | 口令扫描 | `grep -rnE "ghp_[A-Za-z0-9]{20,}\|glpat-[A-Za-z0-9_-]{20,}\|BEGIN .*PRIVATE KEY" packages scripts services docs` | 零命中 |
 | 提交面卫生 | `git status --porcelain` | 31 项，全部为源码/测试/文档；无 dist、*.tgz、node_modules、日志；`logs/` 由 `.gitignore:81` 忽略 |
 
@@ -67,7 +67,7 @@
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| OBS-1 | P3 | 架构/技术文档 | 对比 TECHNICAL 蓝图接口表与 `tools.mjs`/`change-context.mjs` 实际导出 | 蓝图接口名与实现导出一致，或注明以实现为准 | 蓝图写 `registerTools`/`failureOf`/`renderChangeContext`，实现为 `buildDevopsTools`/私有 `failureOf`/`renderContextCard` | AC-5/AC-25 | `node --input-type=module -e "import('./packages/forge-devops/src/tools.mjs').then(m=>console.log(Object.keys(m).join(',')))"` | 输出包含蓝图名称，或 TECHNICAL 已更正为实际导出名 |
+| OBS-1 | P3 | 架构/技术文档 | 对比 TECHNICAL 蓝图接口表与 `tools.mjs`/`change-context.mjs` 实际导出 | 蓝图接口名与实现导出一致，或注明以实现为准 | 蓝图写 `registerTools`/`failureOf`/`renderChangeContext`，实现为 `buildDevopsTools`/私有 `failureOf`/`renderContextCard` | AC-5/AC-25 | `node --input-type=module -e "import('./packages/forge-plugin-devops/src/tools.mjs').then(m=>console.log(Object.keys(m).join(',')))"` | 输出包含蓝图名称，或 TECHNICAL 已更正为实际导出名 |
 | OBS-2 | P3 | 卸载命令帮助 | `node scripts/uninstall-devops.mjs --help` | 帮助里给出 README 推荐的 `pnpm uninstall:devops` 入口 | 仅显示 `node scripts/uninstall-devops.mjs` 用法 | AC-11 | `node scripts/uninstall-devops.mjs --help \| grep "uninstall:devops"` | 命令 exit 0 且输出含 `pnpm uninstall:devops` |
 | OBS-3 | P3 | 失败面脱敏（非注入场景） | 已运行但失败（exitCode≠null）时证据行脱敏结果 | 路径/errno 零命中，栈帧占位文本可按需保留 | 脱敏后仍可见 `at ChildProcess.spawn <路径>` 字样（无真实路径、无 errno；spawn 注入面不经过该分支） | AC-2 | `node logs/teamflow/tf-mvykcipp-3eo1wi/scripts/qa-r9-three-fixes.mjs` | 探针 24/24 通过且 AC-2 扫描对 spawn 面零命中；建议后续统一占位词 |
 
@@ -88,9 +88,9 @@ Craft 评分：本交付无新增可见 UI 组件（仅配置页错误文案与�
 |---|---|---|---|---|
 | `node logs/.../scripts/qa-r9-three-fixes.mjs` | 2026-11-02 10:16–10:21 | Darwin arm64 / Node 24.13.0 | 本机执行 | 24/24 |
 | `pnpm check` | 2026-11-02 10:08–10:10 | 同上 | 本机执行 | 1510/1507/0/3，四 checker ok |
-| `cd packages/forge-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | 2026-11-02 10:18 | 同上 | 本机执行 | 31/31 |
+| `cd packages/forge-plugin-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | 2026-11-02 10:18 | 同上 | 本机执行 | 31/31 |
 | `node --test tests/plugin-patch-layers.test.mjs tests/patch-layer-blocks.test.mjs tests/uninstall-devops.test.mjs` | 2026-11-02 10:18 | 同上 | 本机执行 | 31/31 |
-| `node --test packages/forge-devops/test/delivery-selfcheck.test.mjs` | 2026-11-02 10:20 | 同上 | 本机执行 | 33/33 |
+| `node --test packages/forge-plugin-devops/test/delivery-selfcheck.test.mjs` | 2026-11-02 10:20 | 同上 | 本机执行 | 33/33 |
 | `git diff --check` / `git status --porcelain` | 2026-11-02 10:20 | 同上 | 本机执行 | 干净 / 31 项无产物 |
 | 真实安装、冷启动、真机、浏览器页面 | — | — | **NOT RUN** | 见 §5 |
 

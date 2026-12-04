@@ -27,9 +27,9 @@
 
 ### 1.1 系统定位与核心结论
 
-`@heluo/forge-iam` 是 [Forge 企业底座](forge-enterprise.md)内置的企业身份与凭据管理实现。底座交付时预置 IAM；员工不单独安装，官方 DSH 不增加内置插件、不改变宿主载荷。包内保留既有 Host 行、Client 模块名、`heluo-forge auth` 出口与数据归属。其安全目标为**企业 IAM 独占登录（O3）**，不保留公网或仅 Key 回落：
+`@heluo/forge-core-iam` 是 [Forge 企业底座](forge-enterprise.md)内置的企业身份与凭据管理实现。底座交付时预置 IAM；员工不单独安装，官方 DSH 不增加内置插件、不改变宿主载荷。包内保留既有 Host 行、Client 模块名、`heluo-forge auth` 出口与数据归属。其安全目标为**企业 IAM 独占登录（O3）**，不保留公网或仅 Key 回落：
 
-1. **企业唯一登录源**：企业 IAM 为系统唯一认证入口，官方账号体系（`deepseek-account` 等）由 `@heluo/forge-enterprise` 在组合层禁用，切断官方 API Key 旁路；
+1. **企业唯一登录源**：企业 IAM 为系统唯一认证入口，官方账号体系（`deepseek-account` 等）由 `@heluo/forge-enterprise-bundle` 在组合层禁用，切断官方 API Key 旁路；
 2. **三层准入解耦**：严格区分应用外壳展示、员工身份凭据和模型执行授权：
    - **外壳展示**：未登录不拦截 DSH 本地外壳与工作区启动；
    - **身份凭据**：企业 IAM 登录会话（存储于 `heluo-iam/session`）仅证明员工身份合法性与有效期；
@@ -106,7 +106,7 @@
 | `dsh-attachment`（`ctx.attachments`） | 基础服务 | 随目标 DSH 挂载 | 无法投影图片输入：历史含图片的请求在发送前被上游以 `UNSUPPORTED_CONTENT` 拒绝，该会话此后无法完成任何请求 |
 | `dsh-agent-default-model` | 只读观察依赖 | 随目标 DSH 挂载 | 缺失时不观察宿主默认模型；用户仍在宿主中选择可用模型 |
 | 企业 IAM OIDC 认证中心 | 外部服务 | 标准 OIDC / RFC 6749 | 未配置或不可达时显示 `unconfigured` / `unreachable` |
-| `@heluo/forge-enterprise` | 方案协同 | 同批次方案包 | 组合层打入禁用补丁；本包排他性断言检查 `deepseekAccount`，其他官方行与旁路须另行核验 |
+| `@heluo/forge-enterprise-bundle` | 方案协同 | 同批次方案包 | 组合层打入禁用补丁；本包排他性断言检查 `deepseekAccount`，其他官方行与旁路须另行核验 |
 | 网关接入设计 | 方案协同 | 同批次方案 | `forge-gateway` 保留设计与配置入口；当前模型请求与门禁由 IAM 的受控模型运行时承载，凭据探测未实现 |
 
 ---
@@ -234,7 +234,7 @@ flowchart TB
 
 补丁层在目标 Profile 下共停用七行：上表四项之外，还有 `llm-pi-ai`（自由添加网关）、`ui-settings-models`（自由配置模型入口）与 `credentials`（官方明文凭据提供方）。后三行同样构成旁路，不因本表只列账号相关四行而省略。
 
-装配期的官方行核验由 `@heluo/forge-enterprise` 的补丁与 `OFFICIAL_ROWS` 断言承担：缺席的行记为 `absent`，Loader 警告跳过不等于已禁用。插件自身的运行期独占断言位于 `src/exclusive.mjs`，按 `exclusiveServices`（默认 `['deepseekAccount']`）逐个检查宿主服务；任一残留即拒绝受保护操作，并在装配日志给出具体服务名。企业补丁把其余官方行登记进该列表后，运行期也能覆盖到那些行；未登记的行仍只能由装配期断言发现。环境变量旁路（如 `DEEPSEEK_API_KEY`）在组合装配时检测：`exclusive.mjs` 的 `detectEnvBypass` 只读取变量名，`apply` 在 `requireExclusive` 未关闭时以固定文案告警一次，文案不含变量值。检测默认只告警，是否拒绝启动尚未实现，须由用户裁决后另行变更。`exclusive-violation` 审计事件及持久落点仍是待验证目标，不能由本地诊断或拒绝行为推断已交付。
+装配期的官方行核验由 `@heluo/forge-enterprise-bundle` 的补丁与 `OFFICIAL_ROWS` 断言承担：缺席的行记为 `absent`，Loader 警告跳过不等于已禁用。插件自身的运行期独占断言位于 `src/exclusive.mjs`，按 `exclusiveServices`（默认 `['deepseekAccount']`）逐个检查宿主服务；任一残留即拒绝受保护操作，并在装配日志给出具体服务名。企业补丁把其余官方行登记进该列表后，运行期也能覆盖到那些行；未登记的行仍只能由装配期断言发现。环境变量旁路（如 `DEEPSEEK_API_KEY`）在组合装配时检测：`exclusive.mjs` 的 `detectEnvBypass` 只读取变量名，`apply` 在 `requireExclusive` 未关闭时以固定文案告警一次，文案不含变量值。检测默认只告警，是否拒绝启动尚未实现，须由用户裁决后另行变更。`exclusive-violation` 审计事件及持久落点仍是待验证目标，不能由本地诊断或拒绝行为推断已交付。
 
 ### 4.4 客户端 UI 交互设计
 
@@ -246,7 +246,7 @@ flowchart TB
 
 #### 4.4.1 左下角企业账号启动器（settings.launcher）规格
 
-1. **品牌视觉**：采用精炼盘龙盾徽标识 `packages/forge-iam/icon.svg`。展开态采用 28×28px 圆形容器内嵌 18×18px 盾徽；折叠态（Rail, 56px）采用 36×36px 圆角卡片内嵌 22×22px 盾徽；
+1. **品牌视觉**：采用精炼盘龙盾徽标识 `packages/forge-core-iam/icon.svg`。展开态采用 28×28px 圆形容器内嵌 18×18px 盾徽；折叠态（Rail, 56px）采用 36×36px 圆角卡片内嵌 22×22px 盾徽；
 2. **复合状态指示点（7px 实心）**：
    - 🟢 **绿色（双就绪）**：`state === 'ready'` 且 `gatewayCredential.state === 'configured'`；
    - 🟡 **黄色（缺少凭据）**：`state === 'ready'` 但网关凭据未配置或属主不匹配；
@@ -292,7 +292,7 @@ DSH 内置的 `ctx.authorization` flow 面向“单次凭据唤起与 commit 录
 
 ### 4.7 client secret 生命周期与轮换规范
 
-管理员通过[凭据接入指南](../../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)为目标 Host 所用账号与命名空间预置密钥。内置凭据组合读专用加密记录，核对 issuer、clientId、方法和来源。私版保存非秘密引用。
+管理员通过[凭据接入指南](../../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)为目标 Host 所用账号与命名空间预置密钥。内置凭据组合读专用加密记录，核对 issuer、clientId、方法和来源。私版保存非秘密引用。
 
 每次写入产生新 revision。模式、方法、引用或 revision 变化后使用新登录，Host 拒绝采用旧会话的 AT 和 RT。已经发出的刷新请求仍遵循原防重放协议。
 
@@ -304,7 +304,7 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 
 ### 5.1 配置项规范
 
-配置对象在挂载插件时传入，格式校验遵循 [`packages/forge-iam/src/config.mjs`](<../../../packages/forge-iam/src/config.mjs>)：
+配置对象在挂载插件时传入，格式校验遵循 [`packages/forge-core-iam/src/config.mjs`](<../../../packages/forge-core-iam/src/config.mjs>)：
 
 | 配置项 | 类型 | 默认值 | 必填 | 语义与安全约束说明 |
 |---|---|---|---|---|
@@ -601,7 +601,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 首次建库通过初始化标记协调并发写入；中断后无法确认完整性时保留原物并拒绝写入，已完整初始化的数据库和活动密钥通过校验后可继续使用。POSIX 平台在活动密钥切换前同步密钥文件和所在目录，同步失败时不切换；Windows 目录持久性待实证。
 
-Linux 使用当前绝对路径形式的 `XDG_DATA_HOME`；未设置或无效时使用用户目录下的 `.local/share`，不回退旧默认目录。Host 与 CLI 使用同一 `D`、service 和 accountPrefix 并确定相同密钥位置；不自动迁移或合并存储。停止所有相关进程后，备份须同时保存整个 `D` 和 `D.keys`；恢复至不存在的目标位置时保留对应布局并核对权限，不覆盖已有存储。备份含未加密密钥，服务端过期或撤销的令牌不会因恢复而重新有效。默认目录、备份与旧存储保护边界见[凭据包说明](../../../packages/forge-credentials-keychain/README.md)。
+Linux 使用当前绝对路径形式的 `XDG_DATA_HOME`；未设置或无效时使用用户目录下的 `.local/share`，不回退旧默认目录。Host 与 CLI 使用同一 `D`、service 和 accountPrefix 并确定相同密钥位置；不自动迁移或合并存储。停止所有相关进程后，备份须同时保存整个 `D` 和 `D.keys`；恢复至不存在的目标位置时保留对应布局并核对权限，不覆盖已有存储。备份含未加密密钥，服务端过期或撤销的令牌不会因恢复而重新有效。默认目录、备份与旧存储保护边界见[凭据包说明](../../../packages/forge-core-credentials-keychain/README.md)。
 
 | 存储错误 | 含义与处置 |
 |---|---|
@@ -655,7 +655,7 @@ flowchart TD
 
 #### 7.2.1 端到端核心时序
 
-`service.mjs` 在此图中代表整个 Host 服务：它只是装配入口，会话状态、协议校验、刷新、勘定、登录与退出分别由 `src/service-*.mjs` 承担，模块与职责对应见[模块 README](../../../packages/forge-iam/README.md#host-分轴模块)。
+`service.mjs` 在此图中代表整个 Host 服务：它只是装配入口，会话状态、协议校验、刷新、勘定、登录与退出分别由 `src/service-*.mjs` 承担，模块与职责对应见[模块 README](../../../packages/forge-core-iam/README.md#host-分轴模块)。
 
 
 ```mermaid
@@ -787,7 +787,7 @@ OAuth 安全最佳实践规定公共客户端刷新令牌的重放防护，并�
 
 #### 7.5.1 门禁纯函数判定（`evaluateModelGate`）
 
-位于 [`packages/forge-iam/src/model-gate.mjs`](<../../../packages/forge-iam/src/model-gate.mjs>)，不触发网络与配置修改：
+位于 [`packages/forge-core-iam/src/model-gate.mjs`](<../../../packages/forge-core-iam/src/model-gate.mjs>)，不触发网络与配置修改：
 
 | 判定顺序 | 判定输入条件 | 输出动作及原因码 |
 |---|---|---|
@@ -935,7 +935,7 @@ flowchart TD
 
 ### 8.1 网关失败分类与换网关适配
 
-企业模型调用根据失败对象与受控传输提供的证据归类。实现位于 `packages/forge-iam/src/gateway-failure.mjs`，`managed-models.mjs` 在流内 `finish` 块与抛出异常两条路径上共用 `failureCode()`。该入口先用 `USER_CODE_BY_INTERNAL` 将插件内部的 `IAM_*`／`CRED_*` 码映射为已登记用户码，再交给 `classifyFailure()` 归类网关证据。
+企业模型调用根据失败对象与受控传输提供的证据归类。实现位于 `packages/forge-core-iam/src/gateway-failure.mjs`，`managed-models.mjs` 在流内 `finish` 块与抛出异常两条路径上共用 `failureCode()`。该入口先用 `USER_CODE_BY_INTERNAL` 将插件内部的 `IAM_*`／`CRED_*` 码映射为已登记用户码，再交给 `classifyFailure()` 归类网关证据。
 
 #### 本地调用诊断
 
@@ -1006,7 +1006,7 @@ flowchart TD
 1. **取样**：在目标网关触发一次失败，取回响应体或模型层错误码。
 2. **定位**：对照 §8.1.1 判断应命中的层级。若只命中第 4 层且语义不符，说明响应体词表缺少该网关的词汇。
 3. **补表**：在 `LAYER_CODES` 或 `BODY_CODES` 增加一行映射（键为归一化形式：小写并去除分隔符），值是已登记的 `ENTERPRISE_*` 码。
-4. **补用例**：在 `packages/forge-iam/test/gateway-failure.test.mjs` 增加一条正向断言；该用例会同时校验表键可命中、值已登记。
+4. **补用例**：在 `packages/forge-core-iam/test/gateway-failure.test.mjs` 增加一条正向断言；该用例会同时校验表键可命中、值已登记。
 
 新增映射只改数据，不改分类流程。若某网关返回 4xx/5xx 却无可用词表，分类会落到状态码对应层级，语义按 HTTP 定义解释，不额外猜测。
 
@@ -1081,7 +1081,7 @@ flowchart TD
 
 1. **绝对脱敏规则**：日志、审计事件、错误回显及诊断导出中，**绝对禁止记录** Access Token、Refresh Token、网关 Key、Authorization Code、PKCE Verifier、ID Token 原文及未经白名单过滤的 JWT Claims；
 2. **PII 数据防泄漏**：审计关联仅采用 `iss` 与 `sub` 哈希；严禁将员工姓名、邮箱、部门等个人身份数据注入模型推理请求中；
-3. **审计门禁责任**：本地审计写入失败不阻断登录流程；集中合规模式下若必要集中审计服务不可用，由 `@heluo/forge-policy` 执行 Fail-Closed 阻断。
+3. **审计门禁责任**：本地审计写入失败不阻断登录流程；集中合规模式下若必要集中审计服务不可用，由 `@heluo/forge-core-policy` 执行 Fail-Closed 阻断。
 
 ---
 
@@ -1115,12 +1115,12 @@ flowchart TD
 
 ### 10.4 双进程并发刷新实测
 
-在 `packages/forge-iam/test/dual-process-refresh.test.mjs` 中验证：两个独立子进程共享同一凭据存储文件：
+在 `packages/forge-core-iam/test/dual-process-refresh.test.mjs` 中验证：两个独立子进程共享同一凭据存储文件：
 - 面对过期 Token 时，IdP 仅收到 **1 次**刷新请求；
 - 两进程均成功取得轮换后的新 Token，旧 Token 在服务端完成消费；
 - 刷新响应超时时，已提交的 pending 标记有效阻止二次重放。
 
-`packages/forge-iam/test/model-transport-sqlite.test.mjs` 使用真实 SQLite、环回 HTTP 与合成 IAM，验证 7200 秒访问令牌在到期前 10 分钟触发单、双 Host 续期。覆盖原 HTTP 流暂停与继续、新请求一次派发、双 Host 同时达到续期点只换票一次、超时与迟到回执、退出和已观测网关凭据撤销。
+`packages/forge-core-iam/test/model-transport-sqlite.test.mjs` 使用真实 SQLite、环回 HTTP 与合成 IAM，验证 7200 秒访问令牌在到期前 10 分钟触发单、双 Host 续期。覆盖原 HTTP 流暂停与继续、新请求一次派发、双 Host 同时达到续期点只换票一次、超时与迟到回执、退出和已观测网关凭据撤销。
 
 ### 10.5 插件生命周期与禁用实测
 
@@ -1135,9 +1135,9 @@ flowchart TD
 
 ### 11.1 包结构与依赖规范
 
-- **工程标识**：`@heluo/forge-iam`，声明 `private: true`；
+- **工程标识**：`@heluo/forge-core-iam`，声明 `private: true`；
 - **构建边界**：Host 插件与 Client 插件独立构建，清单准确声明 `engines.dsh`；
-- **存储解耦**：本机凭据存储由独立模块 `@heluo/forge-credentials-keychain` 承载，解耦依赖与更新。
+- **存储解耦**：本机凭据存储由独立模块 `@heluo/forge-core-credentials-keychain` 承载，解耦依赖与更新。
 
 ### 11.2 升级策略
 
@@ -1233,8 +1233,8 @@ flowchart TD
 
 - **目录与声明协同**：`manual` 条目仅记录本机声明，不随目录刷新移除；若目录后来返回同 ID，以目录元数据为准并标为 `source: 'gateway'`，同时以 `hasManualEntry` 保留可删除的手动声明。删除手动声明会停用该模型、移除其配置并按当前生效选择重指 `defaultModelId`；同 ID 的网关目录条目仍保留。删除不存在的声明是幂等成功，不写库。
 - **目录不可用时的声明与启用**：目录同步被拒或不可达时，已保存的手动声明与启用集仍从本机记录还原并可在面板中查看、增删与启用；启用集保存不要求已有目录或已建适配器，改由手动条目重建适配器，重建失败仍保留声明并回 `rebuildError`。此时目录中的条目不可见，保存启用集不删除这些不可见但已启用的条目，避免把「本次看不到」当作「网关已撤下」；目录成功读取后（包括成功返回空列表）仍按目录裁剪，网关已撤下的条目不会随下一次保存复活。
-- **应用入口（已实施，未实机验证）**：`updateManualModel` 已由 `createIamService` 暴露，并经 `POST /api/forge-iam/models/manual`（同源 + `x-forge-iam-request` 预检头）开放；浏览器侧（`packages/forge-iam/client.js`）已在独立「企业模型」页（`forge-models`，`order: 10`）提供手动添加表单、手动条目或声明的徽标与删除按钮、`manualTruncated` 警告以及 `rebuildError` 降级提示。实际增删后写入失败返回 `persisted: false` 并提示用户；对不存在的手动 ID 执行 `remove` 则返回 `removed: false, persisted: false`，不发生变更或写入，也不按写入失败提示。离线单测与合成宿主探针不代表目标 GUI 已验证。
-- **扩展凭据托管服务（已实施，目标环境待验）**：宿主侧经 `forgeIamCredentialBroker` 提供者接线（`registerDescriptor` / `resolveChildEnv` / `saveToken` / `clearToken` / 状态投影），并有 `GET`、`PUT`、`DELETE /api/forge-iam/ext-credentials[/<extensionId>]` 三个同源端点；研发扩展 Token 的前端交互内聚在 `@heluo/forge-devops` 与 `@heluo/forge-gitee` 各自面板底部（`设置 → 企业研发工具` 内），`设置 → 企业账号` 不承载研发扩展项。扩展令牌与元数据使用共享凭据 provider，不构成物理隔离；按扩展在进程内排队，引用与元数据分两次写入，失败时尽力回滚并校验摘要，不是跨记录联合原子事务。目标平台的权限、隔离和恢复边界与 GUI 联动须另行验证。
+- **应用入口（已实施，未实机验证）**：`updateManualModel` 已由 `createIamService` 暴露，并经 `POST /api/forge-iam/models/manual`（同源 + `x-forge-iam-request` 预检头）开放；浏览器侧（`packages/forge-core-iam/client.js`）已在独立「企业模型」页（`forge-models`，`order: 10`）提供手动添加表单、手动条目或声明的徽标与删除按钮、`manualTruncated` 警告以及 `rebuildError` 降级提示。实际增删后写入失败返回 `persisted: false` 并提示用户；对不存在的手动 ID 执行 `remove` 则返回 `removed: false, persisted: false`，不发生变更或写入，也不按写入失败提示。离线单测与合成宿主探针不代表目标 GUI 已验证。
+- **扩展凭据托管服务（已实施，目标环境待验）**：宿主侧经 `forgeIamCredentialBroker` 提供者接线（`registerDescriptor` / `resolveChildEnv` / `saveToken` / `clearToken` / 状态投影），并有 `GET`、`PUT`、`DELETE /api/forge-iam/ext-credentials[/<extensionId>]` 三个同源端点；研发扩展 Token 的前端交互内聚在 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 各自面板底部（`设置 → 企业研发工具` 内），`设置 → 企业账号` 不承载研发扩展项。扩展令牌与元数据使用共享凭据 provider，不构成物理隔离；按扩展在进程内排队，引用与元数据分两次写入，失败时尽力回滚并校验摘要，不是跨记录联合原子事务。目标平台的权限、隔离和恢复边界与 GUI 联动须另行验证。
 - **存储与安全边界**：手动条目存入 `heluo-iam/model-selection.manual`，不存放密钥或网关地址；不改变登录、凭据与启用校验，无法绕过企业网关授权（同权进程内 JS 可绕过进程内门禁；最终裁决仍在企业网关）。当前行为尚待在真实企业网关与目标客户端实机验证。
 
 ### 13.3 企业路由的宿主接缝装配（代拟）

@@ -10,7 +10,7 @@
 
 r15（`docs/teamflow/20261106-r15-enterprise-iam-ui/`）的验收结论为不通过，见 [r15 验收报告](../20261106-r15-enterprise-iam-ui/ACCEPTANCE.md)。打回项如下，本轮按条闭环，不重写 r15 的方案：
 
-- **P0 D-2（AC-1/2/3/9/10/13）**：`packages/forge-devops/client.js` 的 `ReadinessSection` 未按 r15 DESIGN §3.1 落表——缺「前往企业账号」导航、缺「Key 已配置但未验证」独立行、身份「退出未知」落到通用 unknown、六态无各自下一步、检查结果未上屏基准/对象/来源/四层证据，且该组件零渲染交互用例。
+- **P0 D-2（AC-1/2/3/9/10/13）**：`packages/forge-plugin-devops/client.js` 的 `ReadinessSection` 未按 r15 DESIGN §3.1 落表——缺「前往企业账号」导航、缺「Key 已配置但未验证」独立行、身份「退出未知」落到通用 unknown、六态无各自下一步、检查结果未上屏基准/对象/来源/四层证据，且该组件零渲染交互用例。
 - **P1 D-1**：`node scripts/check-docs.mjs` 报 14 errors（本轮复测 15 条，见 1.2），其中含本任务夹自身的非 Markdown 片段与本机绝对路径。
 - **P2 D-3（AC-4/9）**：汇总页只列本机覆盖键名，未上屏三层来源与检查四项。
 - **P2 D-4（AC-20）**：`tests/host-probe.test.mjs` 两项失败，根因在 `scripts/probe/host-probe-plugin.mjs:90-91` 以 `{calls:[...]}` 调用 `ctx.tools.execute` 后读 `batch.results[0]`，与宿主单次执行契约不符。
@@ -48,7 +48,7 @@ AC 只属于本需求，从 AC-1 编号；每条均可在离线 fixture 下自�
 | AC-2 | P0 | Key（个人网关凭据）独立成行，状态只取 `/api/forge-iam/view` 的非敏感字段（`gatewayCredential.state`、`matchesAccount`、`modelAccess.state`），至少五态：未配置 / 已配置·未验证 / 已验证 / 未知 / 未安装（404），每态有独立文案与下一步。`gatewayCredential.state` 为已配置而 `matchesAccount` 非 true 时必须显示「已配置·未验证」，不得显示「已验证」。固定声明句仍须存在，但与 Key 行状态分开断言，不得互相替代。四组反例各有独立用例并断言其余行不变：①身份已登录、CLI 未配置；②CLI 可读、身份未登录；③Key 已配置未验证；④检查通过、写门禁关闭。页面与文档出现「企业联调已通过」类结论 0 处。 |
 | AC-3 | P0 | 身份覆盖六态：未登录（`unconfigured`/`signed-out`）、登录中（`authenticating`）、已登录（`ready`）、过期（`expired`）、不可达（`unreachable`）、退出未确认（`error` 及未列出的 state）；「退出未确认」是独立状态词，不得落回通用 unknown，也不得渲染成未登录或未配置。六态各有可见下一步：未登录→前往企业账号；登录中→返回账号页；已登录→前往企业账号；过期→前往企业账号；不可达→重试与前往账号页；退出未确认→前往账号页核对。迟到回包用例：先 ready，再 signed-out，旧 ready 最后到达，最终只显示未登录，且不清空既有记录、不改写 Key/CLI/写权限行。IAM 不可达时本机配置仍可读，IAM 写请求计数 0。 |
 | AC-4 | P0 | 检查结果上屏四项：配置基准短号（revision 前 8 位）、检查时间、检查对象（DevOps）、来源类型（本地诊断/夹具/企业真实证据，取不到显示未知）；同时逐层显示四层证据：文件存在 / 可启动 / 目标可识别 / 只读可访问，每层为通过/未通过/未执行 + 原因，不得用单一 ready 或固定声明句替代。检查状态六态（未检查/检查中/通过/失败/未知/已过期）均有可见文案；基准 revision 与当前快照不一致时标「已过期」并保留旧结果；旧检查回包晚于新检查到达时被丢弃。Gitee 行不发请求，检查按钮禁用并显示「未执行·未获批准的只读探测」。检查写配置 0 次；`?refresh=1` 只由「检查 DevOps」发出，「刷新」不带。 |
-| AC-5 | P0 | 先失败后实现：新增 `packages/forge-devops/test/readiness-section.test.mjs`，至少覆盖四组反例逐组（含其余行不变）、六态与各自下一步、迟到 IAM 回包与迟到检查回包丢弃、导航存在与降级、固定声明文案、Key 五态映射、检查四项与四层证据上屏、过期标记、Gitee 检查禁用。用例在实现前运行必须失败，交付说明记录红→绿两次运行（命令、时间、失败/通过摘要）或等价的两次提交；既有 `client-shape`/`ui-contract` 断言只增不减，本轮新增 skip 0。 |
+| AC-5 | P0 | 先失败后实现：新增 `packages/forge-plugin-devops/test/readiness-section.test.mjs`，至少覆盖四组反例逐组（含其余行不变）、六态与各自下一步、迟到 IAM 回包与迟到检查回包丢弃、导航存在与降级、固定声明文案、Key 五态映射、检查四项与四层证据上屏、过期标记、Gitee 检查禁用。用例在实现前运行必须失败，交付说明记录红→绿两次运行（命令、时间、失败/通过摘要）或等价的两次提交；既有 `client-shape`/`ui-contract` 断言只增不减，本轮新增 skip 0。 |
 
 ### 故事 B：维护者能核对“为什么生效、检查凭什么”（P2）
 
@@ -83,16 +83,16 @@ AC 只属于本需求，从 AC-1 编号；每条均可在离线 fixture 下自�
 | 编号 | 优先级 | 验收标准（可测） |
 |---|---|---|
 | AC-11 | P1 | 证据边界：真实 IAM 企业联调、生产凭据存储、企业 Gitee/DevOps CLI 只读探测、Windows 与麒麟 aarch64 双端、真实浏览器 DOM/Network 安全扫描本轮均不执行，逐项标 NOT RUN 并给命令、期望证据与未执行原因；Mock/夹具结果不得写成企业已验证，页面、文档、交付说明出现「企业联调已通过」「已向企业分发」类结论 0 处；`DEMO-CHG-0042`、`DEMO-WORK-18`、`demo-only-7c3a` 在 `packages/`、`tests/` 与两包 tarball 解包全文 0 命中。GUI 装载证据本轮不执行，改为与主 agent 交接：在隔离 profile（建议 `heluo-r16-uat`）装两个 tarball、启动宿主、截图或 aria 证明「企业研发」「企业 Gitee」出现、启动日志无 `entry not found` 或 `did not activate`、随后回滚；交接文档写清命令与判据，本轮不装日常 desktop profile、不伪造截图。 |
-| AC-12 | P1 | 范围与保留：代码改动只落在 `packages/forge-devops`、`packages/forge-gitee`、相关测试与本任务夹；D-4/D-5 指定的 `scripts/probe/host-probe-plugin.mjs`、`tests/host-probe.test.mjs`、`.gitignore` 除外，不扩大到其他包。历史任务夹仅 AC-8 的最小字面清理。`demos/`、`scripts/probe/iam-review-memory-credentials.mjs`、`scripts/lib/dsh-version.mjs`、`tests/dsh-version.test.mjs` 的未提交修正原样保留（前后 sha256 一致）。不新建身份或凭据存储、不自动向 CLI 注入 IAM token、不放开真实写；两包 `src` 仍零 `spawn(`/`exec(`/`shell:true`，唯一 `execFile` 出口、固定 argv 白名单、超时与 1MiB 上限、策略默认拒绝均不变。 |
+| AC-12 | P1 | 范围与保留：代码改动只落在 `packages/forge-plugin-devops`、`packages/forge-plugin-gitee`、相关测试与本任务夹；D-4/D-5 指定的 `scripts/probe/host-probe-plugin.mjs`、`tests/host-probe.test.mjs`、`.gitignore` 除外，不扩大到其他包。历史任务夹仅 AC-8 的最小字面清理。`demos/`、`scripts/probe/iam-review-memory-credentials.mjs`、`scripts/lib/dsh-version.mjs`、`tests/dsh-version.test.mjs` 的未提交修正原样保留（前后 sha256 一致）。不新建身份或凭据存储、不自动向 CLI 注入 IAM token、不放开真实写；两包 `src` 仍零 `spawn(`/`exec(`/`shell:true`，唯一 `execFile` 出口、固定 argv 白名单、超时与 1MiB 上限、策略默认拒绝均不变。 |
 
 ## 3. 范围与非目标
 
 ### 3.1 范围
 
-- `packages/forge-devops/client.js`：`ReadinessSection` 的导航、Key 行、六态下一步、检查四项与四层证据、过期与迟到处理、zh/en 文案。
-- `packages/forge-devops` 的检查结果与快照投影（如需补字段），以及读取 `/api/forge-iam/view` 的非敏感字段映射。
-- `packages/forge-gitee` 汇总侧的三层来源展示（若其快照字段不足以支撑 inherited 层，只补投影，不改 CLI 行为）。
-- 新增 `packages/forge-devops/test/readiness-section.test.mjs`；扩展现有 `client-shape`、`ui-contract` 断言；新增/调整 `tests/host-probe.test.mjs` 与探针实现。
+- `packages/forge-plugin-devops/client.js`：`ReadinessSection` 的导航、Key 行、六态下一步、检查四项与四层证据、过期与迟到处理、zh/en 文案。
+- `packages/forge-plugin-devops` 的检查结果与快照投影（如需补字段），以及读取 `/api/forge-iam/view` 的非敏感字段映射。
+- `packages/forge-plugin-gitee` 汇总侧的三层来源展示（若其快照字段不足以支撑 inherited 层，只补投影，不改 CLI 行为）。
+- 新增 `packages/forge-plugin-devops/test/readiness-section.test.mjs`；扩展现有 `client-shape`、`ui-contract` 断言；新增/调整 `tests/host-probe.test.mjs` 与探针实现。
 - `.gitignore`；r16 任务夹文档；r14/r15 历史任务夹按 AC-8 的最小字面清理。
 
 ### 3.2 非目标
@@ -142,7 +142,7 @@ AC 只属于本需求，从 AC-1 编号；每条均可在离线 fixture 下自�
 ## 7. 依赖与风险
 
 - **依赖 r15 DESIGN §3.1/§3.2/§3.3 与 TECHNICAL 的字段口径**：六态、四层证据、基准与过期、来源类型均以既有设计为准；Key 独立行是 AC-2 第③组的落地，设计阶段以增补记录，不改六行结论。
-- **依赖 IAM view 的非敏感字段**：`gatewayCredential.state`、`matchesAccount`、`modelAccess.state` 当前由 observer/service 投影；实现前先核对 `packages/forge-iam/src/routes.mjs` 的实际字段，语义不符则先改设计再实现，不得从 CLI 状态反推 Key 已验证。
+- **依赖 IAM view 的非敏感字段**：`gatewayCredential.state`、`matchesAccount`、`modelAccess.state` 当前由 observer/service 投影；实现前先核对 `packages/forge-core-iam/src/routes.mjs` 的实际字段，语义不符则先改设计再实现，不得从 CLI 状态反推 Key 已验证。
 - **检查四项与四层证据可能缺数据**：现有检查结果只有 state/at/basis/reason，四层证据与来源类型需投影补齐；缺项一律显示「未知/未执行 + 原因」，不得用默认通过或检查时间冒充。
 - **三层来源在 DevOps 侧可能不全**：Gitee 快照已有 origin/value/overrides/inherited；DevOps 快照可能没有 inherited 层。缺层显示「未知 + 阻塞原因」，不为凑三层伪造默认值。
 - **探针 blocked 项是环境结果**：`official-rows-runtime-model-surface` 因本 profile 无 LLM 提供方而 blocked；如实记录名称与原因，不重试到“通过”，也不删除该检查。

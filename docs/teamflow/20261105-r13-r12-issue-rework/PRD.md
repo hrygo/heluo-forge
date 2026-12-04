@@ -12,8 +12,8 @@
 - r12 验收结论“不通过”：D-1/D-2 企业 Skill 与真实 DSH rc.5 `SkillRegistry` 契约不符（`list()` 因 `source` 非字符串抛错，`get(candidate)` 返回 undefined）；D-3 企业组合缺 DevOps/Gitee 闭包；D-4 工具面文档仍写 10 个；D-5 `pnpm check` 因文档含主机绝对路径失败；D-6 缺九类矩阵。逐项判定见 r12 [ACCEPTANCE](<../20261105-r12-issue-delivery/ACCEPTANCE.md>) 第 3、6 节。
 - 本轮开工实测（2026-11-05）：执行根为授权隔离工作树，分支 `feat/plugin-workflow-new`，HEAD `55e964c7d347`；13 个已跟踪文件存在未提交改动，另有新增未跟踪资源与 r12 任务夹。未触碰主工作目录。
 - `node scripts/check-docs.mjs` 当前 5 个错误：r12 `PRD.md` 1 处主机绝对路径；r12 `ACCEPTANCE.md` 4 处指向源码的 `#L` 片段链接（片段只允许 Markdown 目标）。这是 D-5 的完整现状，不止 QA 当时记录的 1 条。
-- `packages/forge-enterprise/package.json` 的 `dependencies` 与 `bundledDependencies` 仍只有凭据、策略、IAM 三包；`cordis.patch.yml` 的 `insert` 仍为 4 行（三包 + Skill），未挂 DevOps/Gitee。
-- `packages/forge-enterprise/src/skills.mjs` 的 provider `list()` 摘要缺 `source`/`resourceBase`，`get()` 只认字符串 name；Gitee `GITEE_TOOLS.length` 为 11，但 `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md` 仍写 10 个（QA 记录 15 处）。
+- `packages/forge-enterprise-bundle/package.json` 的 `dependencies` 与 `bundledDependencies` 仍只有凭据、策略、IAM 三包；`cordis.patch.yml` 的 `insert` 仍为 4 行（三包 + Skill），未挂 DevOps/Gitee。
+- `packages/forge-enterprise-bundle/src/skills.mjs` 的 provider `list()` 摘要缺 `source`/`resourceBase`，`get()` 只认字符串 name；Gitee `GITEE_TOOLS.length` 为 11，但 `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md` 仍写 10 个（QA 记录 15 处）。
 - G0–G5 仍无解除证据：宿主 journal 收口根指向主工作树、最终提交模板固定 `feat:`、无权威关联与可信 run 查询、无独立只读审查的写拒绝证据、目标 rc.3 与企业条件 `NOT RUN`。见 r12 [HOST-VERIFICATION](<../20261105-r12-issue-delivery/HOST-VERIFICATION.md>) 第 2 节。
 - 工具链：仓库声明 Node 24.21.0（本轮实测 24.13.0）、pnpm 11.28.5、DSH 0.2.1-rc.5（仓库目标 0.2.1-rc.3）。不自动升级或修改全局环境。
 
@@ -51,14 +51,14 @@ AC 编号仅属于本任务夹。本轮 AC 是 r12 缺陷的返工切片；r12 �
 |---|---|---|
 | AC-1 | P0 | 真实 DSH rc.5 上重跑 QA 原检查器（`qa-r12-skill-host.mjs` 或等价命令）：`registry.list({})` 成功枚举 `enterprise-issue-delivery`，每项 `source` 为非空字符串、`resourceBase` 指向包内 `skills/`、摘要不含 `content`、权限为 `modelInvocable=false`/`userInvocable=true`；`registry.get('enterprise-issue-delivery')` 返回正文且含流程标题；provider `get(candidate)` 与 `get(name)` 均返回可用结果。装配仍只经 `assembleEnterpriseSkills`/`issue-delivery-skill.apply` 单点，不新增第二加载器、不复制条款资源。 |
 | AC-2 | P0 | 以最终构建 tarball 验证资源闭包：`npm pack --dry-run` 清单含 `SKILL.md`、两份 references、locale、icon；在无个人 Skill 副本、无源码目录依赖的隔离装配中可发现并读取；`dispose`/卸载后再次 `list()` 不再出现该 Skill，重复 `apply` 不产生重复 provider。安装演练的 Skill 断言必须改为宿主 candidate 形状（`provider.get(candidate)`），仅按 name 调用的结果不得单独判通过。 |
-| AC-3 | P0 | `packages/forge-enterprise/package.json` 的 `dependencies` 与 `bundledDependencies` 同时含 `@heluo/forge-devops`、`@heluo/forge-gitee`；`cordis.patch.yml` 以精确 id 挂载 `forge-devops` 与 `heluo-gitee`，与 `heluo-policy`、`heluo-iam`、`heluo-issue-delivery-skill` 共存；企业构建产物递归包含两包及其实体资源，安装清单无 `workspace:`/`file:`/`link:` 协议、无未闭合依赖。 |
+| AC-3 | P0 | `packages/forge-enterprise-bundle/package.json` 的 `dependencies` 与 `bundledDependencies` 同时含 `@heluo/forge-devops`、`@heluo/forge-gitee`；`cordis.patch.yml` 以精确 id 挂载 `forge-devops` 与 `heluo-gitee`，与 `heluo-policy`、`heluo-iam`、`heluo-issue-delivery-skill` 共存；企业构建产物递归包含两包及其实体资源，安装清单无 `workspace:`/`file:`/`link:` 协议、无未闭合依赖。 |
 | AC-4 | P0 | 三层补丁（devops/gitee/enterprise）同装后：`--dump-config` 中 `heluo-policy` 恰一条且目录逐字等于 6 条并集，无 `isolate`；devops/gitee 工具各只注册一次、无重复条目；官方账户/模型/本地凭据行仍 `disabled: true`；缺 IAM/凭据配置时企业入口 fail-closed（拒绝而非回落明文或匿名），停用 Skill 行不删除用户配置/企业对象；卸载后本插件行与工具面归零、其他条目与配置逐字保留。 |
 
 ### US-2：接手人能在最终版本上看到绿色门禁与可复跑证据
 
 | 编号 | 优先级 | 可测试验收条件 |
 |---|---|---|
-| AC-5 | P1 | Gitee 工具面在 `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md` 与 `docs/teamflow/memory.md` 同主题处统一为 11 个（3 读 + 1 只读判定 + 4 受控写 + 2 git + 1 快照），并补快照工具名、用途、空参数与只读白名单说明；`grep -rn '10 个'` 在以上文件 0 命中；设计索引模块条目、契约引用与 `GITEE_TOOLS.length=11` 一致。 |
+| AC-5 | P1 | Gitee 工具面在 `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md` 与 `docs/teamflow/memory.md` 同主题处统一为 11 个（3 读 + 1 只读判定 + 4 受控写 + 2 git + 1 快照），并补快照工具名、用途、空参数与只读白名单说明；`grep -rn '10 个'` 在以上文件 0 命中；设计索引模块条目、契约引用与 `GITEE_TOOLS.length=11` 一致。 |
 | AC-6 | P0 | 在最终版本（改动完整、无未记录差异）上串行执行 `pnpm check` 与 `git diff --check`：均 exit 0；`pnpm check` 覆盖 docs、repo、tarball、版本与全量 `node --test`，0 失败、0 新增 skip；docs 的主机绝对路径扫描保持原强度，检查器规则与白名单无新增豁免；授权引文按用户确认做等义脱敏（占位符表达同一授权范围与限制，不改语义），不删改检查规则；`dist/`、`*.tgz`、`logs/`、缓存与本地秘密不入库。 |
 | AC-7 | P1 | 提供可复跑矩阵，覆盖九类：正常首次交接、相同任务重复进入、运行中进入、中断续跑、已完成再进入、关联冲突、版本变化、缺依赖、伪造通过声明。每例记录：前置对象与版本、`start`/`resume`/写调用次数（期望值与实测值）、关联与要求版本、候选资格、失败提示、执行命令与证据位置；夹具列与真实宿主列分列，真实宿主未执行的写 `NOT RUN` 并说明 G2/G3 等阻塞，不得用夹具结果填真实列。 |
 | AC-8 | P0 | r9/r10/r12 既有通过项不回归：`src` 零 `spawn`/`exec`/`shell:true`（唯一 `execFile` 出口）、失败面零路径/零 errno、写门禁默认拒绝且 0 调用、快照工具 11 个与 `?refresh=1` 重建、卸载幂等、tarball 闭包；全仓 `node --test` 用例数不低于 r12 QA 基线（2718 项），新增用例 0 失败、0 新增 skip，skip 来源单列。 |
@@ -157,7 +157,7 @@ AC 编号仅属于本任务夹。本轮 AC 是 r12 缺陷的返工切片；r12 �
 ### 8.2 版本控制、工具链与忽略规则
 
 - 工具链按 `.node-version`（24.21.0）、根 `package.json`（pnpm 11.28.5）与 `.dsh-version`（0.2.1-rc.3）核对；实测差异如实报告，不自动升级。
-- **开发阶段必做：审计并补齐 `.gitignore`**。现有规则已覆盖 `node_modules/`、`.pnpm-store/`、`dist/`、`build/`、`coverage/`、`*.tgz`、`logs/`、`.env*`、密钥与 IDE 文件；新增的 `packages/forge-enterprise/skills/`、`locale/`、`icon.svg` 不得被忽略；构建/探针产生的 tarball、dist、缓存须命中忽略。给出 `git check-ignore` 命中与 `git status` 未暂存噪音的核对证据；无缺口则记录“已覆盖”，不为凑改动重写规则。
+- **开发阶段必做：审计并补齐 `.gitignore`**。现有规则已覆盖 `node_modules/`、`.pnpm-store/`、`dist/`、`build/`、`coverage/`、`*.tgz`、`logs/`、`.env*`、密钥与 IDE 文件；新增的 `packages/forge-enterprise-bundle/skills/`、`locale/`、`icon.svg` 不得被忽略；构建/探针产生的 tarball、dist、缓存须命中忽略。给出 `git check-ignore` 命中与 `git status` 未暂存噪音的核对证据；无缺口则记录“已覆盖”，不为凑改动重写规则。
 - 不提交、不推送、不合并；不执行 `git stash`、`git reset --hard`、`git checkout --` 清理他人或既有改动。最终 diff 只含本需求授权差异。
 
 ### 8.3 文档与工作区边界

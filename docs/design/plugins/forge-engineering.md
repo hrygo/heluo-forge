@@ -23,19 +23,19 @@
 
 ## 1. 结论
 
-`@heluo/forge-engineering`（**企业研发工具套件 / Enterprise Engineering Suite**）是独立打包、按需选择的研发扩展。它用于 Web 与企业桌面，要求同一 profile 中版本精确匹配、已选择且实际挂载的 [企业底座 `@heluo/forge-enterprise`](forge-enterprise.md)。具备插件管理权限的用户可在「设置 → 插件」按需启用套件。员工包可只交付底座；底座不依赖套件。
+`@heluo/forge-engineering-bundle`（**企业研发工具套件 / Enterprise Engineering Suite**）是独立打包、按需选择的研发扩展。它用于 Web 与企业桌面，要求同一 profile 中版本精确匹配、已选择且实际挂载的 [企业底座 `@heluo/forge-enterprise-bundle`](forge-enterprise.md)。具备插件管理权限的用户可在「设置 → 插件」按需启用套件。员工包可只交付底座；底座不依赖套件。
 
 本包承担三项职责：
 
 1. **统一研发设置入口（`heluo-engineering-ui`）**：在 DSH「设置」导航注册独立分区 `forge-engineering`（`order: 30`，中文「企业研发工具」），声明子槽位 `heluo.engineering.tab`，收纳 `DevOps`（`order: 10`）与 `Gitee`（`order: 20`）两个工具面板，并注册矢量分区图标。
-2. **企业平台工具能力**：宿主在装配门内挂载制品随带的 `@heluo/forge-devops` 与 `@heluo/forge-gitee`，两者消费底座唯一的 `policy`。本机工具就绪、凭据配置与企业动作授权分别核对。
+2. **企业平台工具能力**：宿主在装配门内挂载制品随带的 `@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee`，两者消费底座唯一的 `policy`。本机工具就绪、凭据配置与企业动作授权分别核对。
 3. **按需 Issue 交付技能（`heluo-issue-delivery-skill`）**：导出 `./issue-delivery-skill`、`./skills`、`./switches` 与标准 Agent Skill 资源 `skills/issue-delivery/`，以 `enterprise-issue-delivery` 向 DSH 注册可按需加载的 Issue 交付工作流与条款装配能力；指令显式点名 `issue-delivery` 时模型可加载该入口，交接执行前仍需用户确认。正式流程沿用宿主随包技能的 `rank: 600`；技能管理器在自己的创建、导入及 provider 路径拒绝 `enterprise-*` 个人候选，既有文件保留。管理器不改变原生 provider 的同名候选选择规则，也不提供同权插件隔离。
 
 **责任边界**：套件不禁用 DSH 官方账号、模型或凭据行，不向「设置 → 企业账号」注入研发条目；在同一 profile 的底座就绪后挂载，业务权限仍由各动作判定。
 
 ## 2. 定位、组合关系与共存机制
 
-| 维度 | `@heluo/forge-enterprise`（企业账号与模型） | `@heluo/forge-engineering`（企业研发工具套件） |
+| 维度 | `@heluo/forge-enterprise-bundle`（企业账号与模型） | `@heluo/forge-engineering-bundle`（企业研发工具套件） |
 |---|---|---|
 | 适用对象 | 所有企业终端用户（个人助理底座） | 需要 DevOps / Gitee / Issue 交付的研发人员 |
 | 包含组件 | 凭据、策略、IAM、品牌四个内件 | 研发容器、Issue 交付 Skill、DevOps、Gitee；不含底座及策略副本 |
@@ -53,11 +53,11 @@
 
 ### 3.1 包清单与导出边界
 
-`@heluo/forge-engineering` 声明为私有插件包（`private: true`、`type: module`），主要分发入口与元数据如下：
+`@heluo/forge-engineering-bundle` 声明为私有插件包（`private: true`、`type: module`），主要分发入口与元数据如下：
 
 | 字段 / 出口 | 值 | 用途 |
 |---|---|---|
-| `name` | `@heluo/forge-engineering` | DSH 组合包与 npm workspace 包名 |
+| `name` | `@heluo/forge-engineering-bundle` | DSH 组合包与 npm workspace 包名 |
 | `main` | `./src/index.mjs` | 组合与 Skill / Switch 纯逻辑聚合入口 |
 | `dsh.bundle.patch` | `./cordis.patch.yml` | 组合层 `insert:` 定义 |
 | `engines.dsh` | 见包清单 | 宿主兼容声明；受管保护另核验实际 DSH 和 pnpm 的锁定版本 |
@@ -67,8 +67,8 @@
 | `exports['./switches']` | `./src/switches.mjs` | 企业研发五类开关状态与角色预设纯计算 |
 | `exports['./locale/*.json']` | `./locale/*.json` | 插件市场及详情页中英双语元数据 |
 | `exports['./icon']` | `./icon.svg` | 套件 SVG 图标（逐字节复用官方 `forge-cli-app-icon.svg`） |
-| `dependencies` / `bundledDependencies` | `@heluo/forge-devops`、`@heluo/forge-gitee` | 源码 `workspace:*`；发布制品携带两个成员，不携带底座或策略内件 |
-| 非可选 `peerDependencies` | `@heluo/forge-enterprise` | 源码 `workspace:*`，发布固定为同一 profile 的精确底座版本；所随带的成员同样钉住该版本 |
+| `dependencies` / `bundledDependencies` | `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee` | 源码 `workspace:*`；发布制品携带两个成员，不携带底座或策略内件 |
+| 非可选 `peerDependencies` | `@heluo/forge-enterprise-bundle` | 源码 `workspace:*`，发布固定为同一 profile 的精确底座版本；所随带的成员同样钉住该版本 |
 
 ### 3.2 `cordis.patch.yml` 插入行
 
@@ -84,7 +84,7 @@
 
 ### 4.1 研发工具设置容器（`client.js`）
 
-`packages/forge-engineering/client.js` 以单一浏览器 IIFE 模块（`id: '@heluo/forge-engineering'`，`__ModuleLoader__.load`）向宿主注册：
+`packages/forge-engineering-bundle/client.js` 以单一浏览器 IIFE 模块（`id: '@heluo/forge-engineering-bundle'`，`__ModuleLoader__.load`）向宿主注册：
 
 1. `settings.section`：
    - `id: 'forge-engineering'`、`order: 30`、`label: () => t('section.label')`（导航「企业研发工具」 / `Enterprise Engineering`）；
@@ -109,13 +109,13 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号
 
 为确保插件在 DSH「插件管理 / 市场详情页」呈现准确、简洁且具辨识度的信息，本套件随包携带以下静态资产：
 
-- `icon.svg`：逐字节复制自 [赛博苍螭 cli App Icon](<../../assets/branding/cyber-long/components/forge-cli-app-icon.svg>)，与 `@heluo/forge-enterprise` 主标形成视觉区分；
+- `icon.svg`：逐字节复制自 [赛博苍螭 cli App Icon](<../../assets/branding/cyber-long/components/forge-cli-app-icon.svg>)，与 `@heluo/forge-enterprise-bundle` 主标形成视觉区分；
 - `locale/zh.json` 与 `locale/en.json`：定义 `meta.title`、`meta.description` 与 `meta.detail`（指向 `./docs/DETAIL.zh.md` 与 `./docs/DETAIL.md`）；
 - `docs/DETAIL.zh.md` 与 `docs/DETAIL.md`：面向终端研发人员，介绍 DevOps、Gitee 和 Issue 交付 Skill，以及同一 profile 的企业底座前置条件与启用步骤。
 
 ## 7. 验证基线与未覆盖事项
 
-- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering/test/*.test.mjs` 执行离线覆盖；
+- **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering-bundle/test/*.test.mjs` 执行离线覆盖；
 - **隔离 Host 装配验证**：锁定 DSH 的[Host 回归](../../../tests/forge-enterprise-host.test.mjs)核对无匹配底座时无下游行或 Client、就绪时单策略且套件与单装不重复挂载、必要服务撤出后卸载；配置 dump 不单独算挂载。
 - **未联调外部项**：真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
 

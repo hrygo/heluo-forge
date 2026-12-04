@@ -43,7 +43,7 @@ import json, os
 from pathlib import Path
 r = Path(os.environ['IAM_UAT_ROOT']); p = r / 'dsh/profiles/uat'
 tarball = next((r / 'artifacts').glob('*.tgz'))
-profile = {'name': 'heluo-isolated-uat', 'private': True, 'dsh': {'profile': {'bundles': ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@heluo/forge-enterprise']}}, 'dependencies': {'@heluo/forge-enterprise': 'file:' + str(tarball)}}
+profile = {'name': 'heluo-isolated-uat', 'private': True, 'dsh': {'profile': {'bundles': ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@heluo/forge-enterprise-bundle']}}, 'dependencies': {'@heluo/forge-enterprise-bundle': 'file:' + str(tarball)}}
 (p / 'package.json').write_text(json.dumps(profile))
 (p / 'cordis.yml').write_text('[]\n')
 PY
@@ -64,7 +64,7 @@ if (!Number.isInteger(callbackPort) || (callbackPort !== 0 && (callbackPort < 10
 if (hostPort === entryPort) throw new Error('宿主端口和入口端口不能相同');
 const gatewayUrl = new URL(gateway);
 if (gatewayUrl.protocol !== 'http:' || gatewayUrl.hostname !== '127.0.0.1' || gatewayUrl.username || gatewayUrl.password || gatewayUrl.search || gatewayUrl.hash || !gatewayUrl.pathname.endsWith('/v1')) throw new Error('测试网关必须是本机 127.0.0.1 的 HTTP /v1 地址');
-const { startMockOidc } = await import(pathToFileURL(`${root}/source/packages/forge-iam/test/support/mock-oidc.mjs`));
+const { startMockOidc } = await import(pathToFileURL(`${root}/source/packages/forge-core-iam/test/support/mock-oidc.mjs`));
 const mock = await startMockOidc({ clientId: 'isolated-uat', accessTtl: 120 });
 await writeFile(`${root}/dsh/profiles/uat/cordis.patch.yml`, `- id: heluo-credentials-keychain\n  config:\n    storeDirectory: ${root}/dsh/credentials\n- id: heluo-iam\n  config:\n    clientId: isolated-uat\n    callbackPort: ${callbackPort}\n    issuer: ${mock.issuer}\n    authorizationEndpoint: ${mock.issuer}/authorize\n    tokenEndpoint: ${mock.issuer}/token\n    jwksUri: ${mock.issuer}/jwks\n    revocationEndpoint: ${mock.issuer}/revoke\n    refreshSkewSeconds: 30\n    managedModels:\n      baseURL: ${JSON.stringify(gateway)}\n`);
 const child = spawn(process.env.DSH_BIN || 'dsh', ['--profile', 'uat', '--host', '127.0.0.1', '--port', String(hostPort), '--no-open'], { cwd: `${root}/workspace`, env: { ...process.env, DSH_HOME: `${root}/dsh` }, stdio: ['ignore', 'pipe', 'pipe'] });

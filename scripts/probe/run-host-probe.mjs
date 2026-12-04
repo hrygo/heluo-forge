@@ -35,8 +35,8 @@ const out = join(dir, 'probe-raw.json');
 // Keep user profiles and plugins out of both the probe run and its config comparisons.
 const probeEnv = { ...process.env, DSH_HOME: join(dir, 'dsh-home') };
 const patch = join(dir, 'probe.patch.yml');
-const policyPackage = resolve(here, '../../packages/forge-policy/src/index.mjs');
-const bundlePatch = resolve(here, '../../packages/forge-enterprise/cordis.patch.yml');
+const policyPackage = resolve(here, '../../packages/forge-core-policy/src/index.mjs');
+const bundlePatch = resolve(here, '../../packages/forge-enterprise-bundle/cordis.patch.yml');
 writeFileSync(
   patch,
   [
@@ -71,7 +71,7 @@ const patchArgs = disableOfficial ? ['--patch', patch, '--patch', bundlePatch] :
 // provider with a synthetic in-memory fixture. The unmodified bundle is still
 // used for the independent --dump-config comparisons below.
 const fixtureModule = join(dir, 'credentials-fixture.mjs');
-const credentialsPackage = pathToFileURL(resolve(here, '../../packages/forge-credentials-keychain/src/index.mjs')).href;
+const credentialsPackage = pathToFileURL(resolve(here, '../../packages/forge-core-credentials-keychain/src/index.mjs')).href;
 writeFileSync(fixtureModule, `import { apply as mount, createMemoryBackend } from ${JSON.stringify(credentialsPackage)};\nexport const name = 'probe-credentials';\nexport function apply(ctx) { return mount(ctx, { backend: createMemoryBackend(), allowEphemeral: true }); }\n`);
 const fixturePatch = join(dir, 'runtime-fixture.patch.yml');
 writeFileSync(fixturePatch, [
@@ -134,7 +134,7 @@ const run = await runHarness();
 // `credentials` 是官方本地明文凭据提供方：企业组合默认禁用它是 #125 的修复项，
 // 因此它和四个登录/模型行一样属于“被补丁命中的既有行”。
 // 官方行清单与回灌检测同源：多份副本会静默漏掉新增行（#125 的 credentials）。
-const { detectOfficialRowReflow, OFFICIAL_ROWS, rowsFromDump } = await import('../../packages/forge-enterprise/src/reflow.mjs');
+const { detectOfficialRowReflow, OFFICIAL_ROWS, rowsFromDump } = await import('../../packages/forge-enterprise-bundle/src/reflow.mjs');
 const officialIds = [...OFFICIAL_ROWS];
 const dumpBase = spawnSync(dsh, ['--profile', profile, '--dump-config'], { encoding: 'utf8', env: probeEnv });
 const dumpPatched = spawnSync(dsh, ['--profile', profile, ...patchArgs, '--dump-config'], { encoding: 'utf8', env: probeEnv });

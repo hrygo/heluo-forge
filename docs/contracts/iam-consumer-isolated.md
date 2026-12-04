@@ -115,7 +115,7 @@ interface SyntheticAuthorizer {
 
 服务保留原许可身份及独立字段副本；字段变异、撤销、换人或 scope 改变均使旧 operation 失效。不存在给调用方传 allowed=true 的授权捷径。client-secret source 与本授权源职责不同，不互相替代。
 
-当前[局部算法](<../../packages/forge-policy/src/iam-consumer.mjs>)从owner控制的getSources取得稳定stage；stage只保存实际iam、witnessSource、authorizer、consumer四引用。同四对象重绑也更换stage身份，不能复用旧代际；getter或verifier换函数同样使旧操作失效。这是内部测试装配约定，不是SDK服务、配置字段或自报可信证明。
+当前[局部算法](<../../packages/forge-core-policy/src/iam-consumer.mjs>)从owner控制的getSources取得稳定stage；stage只保存实际iam、witnessSource、authorizer、consumer四引用。同四对象重绑也更换stage身份，不能复用旧代际；getter或verifier换函数同样使旧操作失效。这是内部测试装配约定，不是SDK服务、配置字段或自报可信证明。
 
 ## 5. 操作与错误
 

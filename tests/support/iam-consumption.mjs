@@ -1,15 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import { startMockOidc } from '../../packages/forge-iam/test/support/mock-oidc.mjs';
-import { MemoryCredentials } from '../../packages/forge-iam/test/support/memory-credentials.mjs';
-import { createClientSecretFixture } from '../../packages/forge-iam/test/support/client-secret-source.mjs';
-import { createToolRuntime } from '../../packages/forge-policy/test/support/tool-runtime.mjs';
-import { createModelRuntime } from '../../packages/forge-policy/test/support/model-runtime.mjs';
+import { startMockOidc } from '../../packages/forge-core-iam/test/support/mock-oidc.mjs';
+import { MemoryCredentials } from '../../packages/forge-core-iam/test/support/memory-credentials.mjs';
+import { createClientSecretFixture } from '../../packages/forge-core-iam/test/support/client-secret-source.mjs';
+import { createToolRuntime } from '../../packages/forge-core-policy/test/support/tool-runtime.mjs';
+import { createModelRuntime } from '../../packages/forge-core-policy/test/support/model-runtime.mjs';
 
 // Exactly two test-only runtime specifiers. Pure scaffolding above is not a
 // runtime API; no helper that creates a private factory or fake witness is used.
 const publicEntries = new Map([
-  ['@heluo/forge-iam/isolated-testing', new URL('../../packages/forge-iam/', import.meta.url)],
-  ['@heluo/forge-policy/isolated-testing', new URL('../../packages/forge-policy/', import.meta.url)],
+  ['@heluo/forge-core-iam/isolated-testing', new URL('../../packages/forge-core-iam/', import.meta.url)],
+  ['@heluo/forge-core-policy/isolated-testing', new URL('../../packages/forge-core-policy/', import.meta.url)],
 ]);
 export async function loadPublicFactory(specifier) {
   const root = publicEntries.get(specifier);
@@ -50,7 +50,7 @@ const sameScope = (left, right) => ['kind', 'target', 'purpose'].every((key) => 
 
 export async function jointFixture(t, { confidential = false, beforeTool, modelSend, subject = 'E1001', onActualWitness } = {}) {
   const [{ createIamService }, { installIamConsumerTools, installIamConsumerModel }] = await Promise.all([
-    loadPublicFactory('@heluo/forge-iam/isolated-testing'), loadPublicFactory('@heluo/forge-policy/isolated-testing'),
+    loadPublicFactory('@heluo/forge-core-iam/isolated-testing'), loadPublicFactory('@heluo/forge-core-policy/isolated-testing'),
   ]);
   const clientSecret = 'SYNTHETIC_E_CLIENT_PRIVATE';
   const mock = await startMockOidc({ subject, ...(confidential ? { clientAuthMethod: 'client_secret_basic', clientSecret } : {}) });

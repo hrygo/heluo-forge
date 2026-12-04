@@ -356,7 +356,7 @@ test('the provisioning command the shell hands the plugin CLI is that CLI itself
   const home = mkdtempSync(join(tmpdir(), 'forge-contract-secret-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const profileDir = join(home, 'profiles', 'web');
-  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profileDir, 'node_modules', '@heluo', 'forge-enterprise-bundle', 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   // A stand-in of the plugin's own CLI: it writes down what reached it, on its command line and on stdin.
   const witnessed = join(home, 'witness.json');

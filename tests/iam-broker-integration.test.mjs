@@ -8,22 +8,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createCredentialRegistry } from '../packages/forge-iam/src/credential-registry.mjs';
-import { createExtTokenStore } from '../packages/forge-iam/src/ext-token-store.mjs';
-import { createCredentialBroker, createExtTokensService } from '../packages/forge-iam/src/service-ext-tokens.mjs';
-import { MemoryCredentials } from '../packages/forge-iam/test/support/memory-credentials.mjs';
-import { isolateHostDiagnostics } from '../packages/forge-iam/test/support/isolated-host-diagnostics.mjs';
+import { createCredentialRegistry } from '../packages/forge-core-iam/src/credential-registry.mjs';
+import { createExtTokenStore } from '../packages/forge-core-iam/src/ext-token-store.mjs';
+import { createCredentialBroker, createExtTokensService } from '../packages/forge-core-iam/src/service-ext-tokens.mjs';
+import { MemoryCredentials } from '../packages/forge-core-iam/test/support/memory-credentials.mjs';
+import { isolateHostDiagnostics } from '../packages/forge-core-iam/test/support/isolated-host-diagnostics.mjs';
 import {
   DEVOPS_CREDENTIAL_DESCRIPTOR,
   createDevopsResolveChildEnv,
   registerDevopsCredential,
-} from '../packages/forge-devops/src/credential-descriptor.mjs';
-import { apply as applyIam } from '../packages/forge-iam/src/index.mjs';
+} from '../packages/forge-plugin-devops/src/credential-descriptor.mjs';
+import { apply as applyIam } from '../packages/forge-core-iam/src/index.mjs';
 import {
   GITEE_CREDENTIAL_DESCRIPTOR,
   createGiteeResolveChildEnv,
   registerGiteeCredential,
-} from '../packages/forge-gitee/src/credential-descriptor.mjs';
+} from '../packages/forge-plugin-gitee/src/credential-descriptor.mjs';
 
 isolateHostDiagnostics();
 

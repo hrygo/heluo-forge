@@ -19,7 +19,7 @@ const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
-const ENTRY_PACKAGE = '@heluo/forge-enterprise';
+const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;

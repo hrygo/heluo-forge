@@ -18,7 +18,7 @@
 
 > 编制依据：对照专家智能体企业级五层架构映射（见 [Kubernetes 智能调度设计](delegra-k8s-scheduling.md)、[运行时镜像设计](delegra-runtime-images.md) `CORP-DSH-DESIGN-022`、[heluo-forge#540](https://github.com/hrygo/heluo-forge/issues/540)）以及既有终端策略判定模型（[策略判定模型设计](policy-model.md) `CORP-DSH-DESIGN-020`）、集群级零信任代理设计（[模块 3 集群级零信任代理](delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md) `CORP-DSH-DESIGN-024C`）与受限员工访问契约（[专家智能体管理插件详细设计](plugins/forge-experts.md) `CORP-DSH-DESIGN-023`）。
 >
-> **已验**：终端侧 `@heluo/forge-policy` 门禁框架、Delegra `POST /internal/runner/v1/gateway-authorize` 逐请求零信任鉴权及 DSH 宿主问答卡片机制均已有离线单测或局部实测证据；**未验**：云端专家运行时高风险写动作的跨端策略裁决、HITL 挂起-恢复-撤权状态机在真实集群中的端到端压测与误报率。
+> **已验**：终端侧 `@heluo/forge-core-policy` 门禁框架、Delegra `POST /internal/runner/v1/gateway-authorize` 逐请求零信任鉴权及 DSH 宿主问答卡片机制均已有离线单测或局部实测证据；**未验**：云端专家运行时高风险写动作的跨端策略裁决、HITL 挂起-恢复-撤权状态机在真实集群中的端到端压测与误报率。
 >
 > 关联文档：[需求基线](../requirements/requirements-baseline.md)、[策略判定模型设计](policy-model.md)、[专家智能体管理插件详细设计](plugins/forge-experts.md)、[运行时镜像设计](delegra-runtime-images.md)、[Kubernetes 智能调度设计](delegra-k8s-scheduling.md)、[设计索引](README.md)；追踪 Issue：[Epic #243](https://github.com/hrygo/heluo-forge/issues/243)、[#395](https://github.com/hrygo/heluo-forge/issues/395)、[#420](https://github.com/hrygo/heluo-forge/issues/420)、[#540](https://github.com/hrygo/heluo-forge/issues/540)。
 
@@ -28,7 +28,7 @@
 
 - **核心红线 1（Skill ≠ 授权边界）**：Skill（Markdown/脚本提示词）仅定义领域工作方法与步骤，严禁作为权限声明、密级豁免或安全边界；任何 Skill 越界声明或提示词注入诱导的动作调用，均由独立策略引擎按主体权限、动作类别与数据密级实时裁决。
 - **核心红线 2（越权必拒，HITL 仅限已授权高风险动作）**：三态裁决语义固定为 `allow` / `deny` / `require_hitl`，合成按 `deny > require_hitl > allow` 取最严；越权调用、未知动作、密级越界、内容护栏 HARD 命中或策略服务不可达一律 `deny`（100% fail-closed），严禁用人工确认把 `deny` 翻转为 `allow`。
-- **双端协同与单调收紧**：终端侧 `@heluo/forge-policy`（发起前出境门禁）与云端 Delegra 策略控制面 / `delegra-gateway-proxy`（执行期工具与模型逐请求门禁）共享统一的动作分类与密级契约，遵循**单调收紧**原则——任一端裁决 `deny` 均终局阻断，云端绝不信任终端自报的“已放行”布尔值，只验证带签名的策略版本、绑定同一 `contentDigest` 的可信边界扫描结论与服务端一次性执行收据。
+- **双端协同与单调收紧**：终端侧 `@heluo/forge-core-policy`（发起前出境门禁）与云端 Delegra 策略控制面 / `delegra-gateway-proxy`（执行期工具与模型逐请求门禁）共享统一的动作分类与密级契约，遵循**单调收紧**原则——任一端裁决 `deny` 均终局阻断，云端绝不信任终端自报的“已放行”布尔值，只验证带签名的策略版本、绑定同一 `contentDigest` 的可信边界扫描结论与服务端一次性执行收据。
 - **HITL 强绑定、原子裁决与可对账执行**：`require_hitl` 与执行收据共用同一 6 字段规范编码摘要 `bindingDigest`；最终执行边界在同一串行原子裁决点内先检查撤权/代次再核销一次性收据，且将“收据核销发出请求（`Executing`）”与“目标确认写入（`Executed`）”分离，响应丢失时转入 `AcceptanceUnknown` 待幂等对账，绝不提前报成功或盲目重发。
 
 ## 2. 目标与非目标
@@ -36,7 +36,7 @@
 **目标**
 
 - 冻结专家智能体运行时策略输入/输出契约（动作分类、数据密级 `C1–C4`、可信边界内容扫描结论、目标系统范围、三态裁决与 fail-closed 默认值）。
-- 划清终端侧 `@heluo/forge-policy` 与云端 Delegra / `delegra-gateway-proxy` 之间的职责边界，消除双端策略漂移与绕过面。
+- 划清终端侧 `@heluo/forge-core-policy` 与云端 Delegra / `delegra-gateway-proxy` 之间的职责边界，消除双端策略漂移与绕过面。
 - 定义高风险工具调用与外部写动作的 Guardrails 拦截、撤权原子裁决边界、HITL 审批流与响应丢失后的幂等对账状态机。
 - 给出可执行的正负向安全验收矩阵，覆盖提示词注入越权、Skill 越界、合成凭据 HARD 拦截、审批后原样单次执行、TOCTOU 篡改、撤权竞态与响应丢失对账。
 
@@ -110,13 +110,13 @@ bindingDigest = sha256(canonicalJson([
 
 ## 4. 双端策略协同边界（DSH Forge Policy ↔ Delegra 控制面）
 
-终端侧（DSH `@heluo/forge-policy`）与云端（Delegra 策略控制面 + `delegra-gateway-proxy`）承担不同位置的门禁职责，严禁单端信任或双端策略漂移：
+终端侧（DSH `@heluo/forge-core-policy`）与云端（Delegra 策略控制面 + `delegra-gateway-proxy`）承担不同位置的门禁职责，严禁单端信任或双端策略漂移：
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant U as 员工（DSH 主会话）
-  participant FP as DSH @heluo/forge-policy
+  participant FP as DSH @heluo/forge-core-policy
   participant DC as Delegra 控制面（Policy/HITL）
   participant RB as 可信执行边界（Runner Bridge）
   participant GP as delegra-gateway-proxy
@@ -210,7 +210,7 @@ sequenceDiagram
 
 ### 双端职责与防漂移机制
 
-| 维度 | 终端侧（`@heluo/forge-policy`） | 云端侧（Delegra 控制面 + 可信执行边界 + Proxy） | 防漂移与防绕过约束 |
+| 维度 | 终端侧（`@heluo/forge-core-policy`） | 云端侧（Delegra 控制面 + 可信执行边界 + Proxy） | 防漂移与防绕过约束 |
 |---|---|---|---|
 | 拦截时机 | 委派/追问离开员工本机前 | 模型推理请求（Proxy）与高风险工具执行前（Runner Bridge） | 云端独立重算内容扫描与裁决，不信任终端或沙箱自报结果 |
 | 策略版本 | 随企业包签名信封下发（ed25519） | 控制面加载同一套组织策略基线并下发版本号 | 终端发起携带 `clientPolicyVersion`；若云端基线更严格或版本不兼容，云端按更严策略裁决或拒绝 |

@@ -45,7 +45,7 @@ node scripts/probe/run-host-probe.mjs
 | `delegation-service-start-activation` | 真实 `fork` 服务创建子会话、接收首条消息、进入终态并完成清理 |
 | `subagent-fork-tool-scopes` | 父 Agent 的本地 guard、工具和 `restrict` 各自隔离，临时工具和限制随卸载清理 |
 
-策略开关、受保护路径和审计状态分别由[开关回归](../../packages/forge-policy/test/gate-semantic-switches.test.mjs)、[路径回归](../../packages/forge-policy/test/gate-protected-paths.test.mjs)和[审计回归](../../packages/forge-policy/test/execution-audit.test.mjs)覆盖。
+策略开关、受保护路径和审计状态分别由[开关回归](../../packages/forge-core-policy/test/gate-semantic-switches.test.mjs)、[路径回归](../../packages/forge-core-policy/test/gate-protected-paths.test.mjs)和[审计回归](../../packages/forge-core-policy/test/execution-audit.test.mjs)覆盖。
 
 ## 组合层对照（官方四行禁用，#13 本地区块）
 
@@ -54,7 +54,7 @@ node scripts/probe/run-host-probe.mjs
 `patch: entry "<id>" not found` 警告"：
 
 ```sh
-node scripts/probe/run-host-probe.mjs                                 # 应用 packages/forge-enterprise/cordis.patch.yml
+node scripts/probe/run-host-probe.mjs                                 # 应用 packages/forge-enterprise-bundle/cordis.patch.yml
 DSH_HOST_PROBE_DISABLE_OFFICIAL=0 node scripts/probe/run-host-probe.mjs  # 负向对照：应为 composition FAIL、退出码 1
 ```
 
@@ -93,7 +93,7 @@ node scripts/probe/run-teamflow-scenario-matrix.mjs --report <qa-report.md>
 node scripts/probe/check-teamflow-journal-roots.mjs --journal <journal.json> --root <授权 worktree>
 ```
 
-- 矩阵：默认对 `packages/forge-enterprise/skills/**` 与既有团队流用例做静态断言，逐条核对
+- 矩阵：默认对 `packages/forge-enterprise-bundle/skills/**` 与既有团队流用例做静态断言，逐条核对
   9 类场景应当存在的守则；任一守则缺失即非零退出（证明表不是恒绿）。`--report` 校验 QA 报告里的
   同一张表：列齐、`来源类型` 合法（`local-execution`/`host-execution`/`fixture`/`NOT RUN`），
   真实宿主列不是 `NOT RUN` 时必须带命令与时间。真实列只能写 `NOT RUN` 或带证据的实测，不能与夹具列混写。
@@ -142,9 +142,9 @@ node scripts/probe/sse-heartbeat-probe.mjs --heartbeat-ms 15000 --first-token-ms
 
 ## 模拟 IAM 与模型网关（交付包目标机验证）
 
-`mock-iam-gateway.mjs` 在 macOS、Linux 和 Windows 的目标机上提供回环监听的模拟 IdP 与模型网关，供独立测试交付包验证 Discovery、登录回调、凭据和模型使用。启动命令、静态 hosts、配置项及实测判据见 [IAM 本地模拟验收指南](../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)。
+`mock-iam-gateway.mjs` 在 macOS、Linux 和 Windows 的目标机上提供回环监听的模拟 IdP 与模型网关，供独立测试交付包验证 Discovery、登录回调、凭据和模型使用。启动命令、静态 hosts、配置项及实测判据见 [IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包)。
 
-Apple Silicon Mac 可用 `bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg` 启动隔离 App 和模拟服务。测试包配置和验收步骤见[桌面内登录与业务浏览器会话](../../packages/forge-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
+Apple Silicon Mac 可用 `bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg` 启动隔离 App 和模拟服务。测试包配置和验收步骤见[桌面内登录与业务浏览器会话](../../packages/forge-core-iam/docs/local-mock-testing.md#桌面内登录与业务浏览器会话)。
 
 ## 专家智能体插件建包前宿主预检（#246）
 
@@ -152,8 +152,8 @@ Apple Silicon Mac 可用 `bash scripts/probe/run-desktop-iam-uat.sh /path/to/moc
 DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-experts-host-preflight.mjs
 ```
 
-在独立临时工作区生成仅供取证的 `@heluo/forge-experts` Host + Client 夹具，调用
-`scripts/build-enterprise-bundle.mjs --root <tmp> --entry @heluo/forge-experts` 走真实构建器
+在独立临时工作区生成仅供取证的 `@heluo/forge-plugin-experts` Host + Client 夹具，调用
+`scripts/build-enterprise-bundle.mjs --root <tmp> --entry @heluo/forge-plugin-experts` 走真实构建器
 产出独立 tarball（含 `bundle-manifest.json` 与 `SHA256SUMS`），再在隔离的 `DSH_HOME` 中完成：
 
 - 离线安装与 `auditReleaseClosure` 包体闭包核验；
@@ -230,11 +230,11 @@ P0 探针验证宿主事件面；P1 探针验证**真实装配**：把仓库内�
 ```sh
 node scripts/probe/run-store-access-p1-probe.mjs --label enterprise
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-engineering-first \
-  --patch packages/forge-engineering/cordis.patch.yml --patch packages/forge-enterprise/cordis.patch.yml
+  --patch packages/forge-engineering-bundle/cordis.patch.yml --patch packages/forge-enterprise-bundle/cordis.patch.yml
 node scripts/probe/run-store-access-p1-probe.mjs --label stack-enterprise-first \
-  --patch packages/forge-enterprise/cordis.patch.yml --patch packages/forge-engineering/cordis.patch.yml
+  --patch packages/forge-enterprise-bundle/cordis.patch.yml --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=closed node scripts/probe/run-store-access-p1-probe.mjs \
-  --label engineering-only --patch packages/forge-engineering/cordis.patch.yml
+  --label engineering-only --patch packages/forge-engineering-bundle/cordis.patch.yml
 DSH_HOST_PROBE_EXPECT=fingerprint node scripts/probe/run-store-access-p1-probe.mjs \
   --label mismatch --keychain-default
 ```
@@ -306,7 +306,7 @@ node scripts/stage-primary-runtime.mjs --target <mac-arm64|win-x64> --output <st
 node scripts/probe/run-primary-runtime-probe.mjs --resources <staged>/resources
 node scripts/probe/run-primary-runtime-probe.mjs --resources <staged>/resources --electron <应用二进制>
 node scripts/probe/run-primary-runtime-probe.mjs --resources <staged>/resources \
-  --bundle <heluo-forge-enterprise-*.tgz> --keep --out /tmp/primary-runtime-probe.json
+  --bundle <heluo-forge-enterprise-bundle-*.tgz> --keep --out /tmp/primary-runtime-probe.json
 
 # 以打出来的应用包为准：dsh 闭包取自应用归档之内、载荷取自归档之外，应用自己的 Electron 与
 # app.asar 里的壳入口（目前只认 macOS 的 .app）。此时另核对归档布局（packed-runtime-facts.mjs）：
@@ -314,11 +314,11 @@ node scripts/probe/run-primary-runtime-probe.mjs --resources <staged>/resources 
 # node-pty 起一个真实 pty、Office 引擎包解析到归档之外并把一份 docx 真转成 PDF；输入 docx 由载荷
 # 自带的 Python 造出。`--bundle` 经归档内的 dsh 与随包 pnpm 安装企业底座包，即首启安装器的路。
 node scripts/probe/run-primary-runtime-probe.mjs --app <staged 以外打出来的 .app> \
-  --bundle <heluo-forge-enterprise-*.tgz>
+  --bundle <heluo-forge-enterprise-bundle-*.tgz>
 ```
 
 解锁的两种交付方式都要成立：默认由 `--patch` 覆盖层携带两行（原文取自
-`packages/forge-enterprise/cordis.patch.yml`）；给出 `--bundle` 时改为安装该企业底座包，由它的补丁层
+`packages/forge-enterprise-bundle/cordis.patch.yml`）；给出 `--bundle` 时改为安装该企业底座包，由它的补丁层
 交付这两行。`root` 一行按平台取值：Windows 不设，载荷在桌面壳交出的位置上被原地使用、不复制；macOS 与 Linux
 设为 Harness home 下的目录，首次调用时复制过去。探针按所在平台核对对应的一种。`--electron` 让 dsh 以 Electron 的 Node 模式运行，与桌面壳一致。给出 `--app` 时以打出来的应用包为准，
 与桌面壳的启动方式一致。退出码：0 全部通过；

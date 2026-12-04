@@ -20,14 +20,14 @@
 | G7 交付静态门禁 | 六 token 零活跃命中、14 工具 ↔ 5 条目录对账 | `node …/scripts/t7-delivery-gate.mjs` | T7 gate **PASSED** |
 | G8 **新表面：三层补丁同装** | 企业层 + devops + gitee 三层真实 `dsh --dump-config`（隔离 `DSH_HOME`） | `node …/scripts/qa-r10-three-layer-compose.mjs` | **7 PASS / 0 FAIL** |
 | G9 补丁层静态门禁 | 同 id、目录逐字、无 isolate、门禁有牙（变异用例） | `node --test tests/plugin-patch-layers.test.mjs` | **8/8 PASS** |
-| G10 客户端规则/形态 | 页面两行一列、规则与服务端同源 | `node --test packages/forge-devops/test/client-shape.test.mjs packages/forge-devops/test/client-rule-parity.test.mjs` | **35/35 PASS** |
+| G10 客户端规则/形态 | 页面两行一列、规则与服务端同源 | `node --test packages/forge-plugin-devops/test/client-shape.test.mjs packages/forge-plugin-devops/test/client-rule-parity.test.mjs` | **35/35 PASS** |
 
 ### 1.1 首轮未覆盖的表面与本轮补法
 
 | 漏点 | 为什么首轮没覆盖 | 本轮补法 |
 |---|---|---|
-| 企业层 `packages/forge-enterprise/cordis.patch.yml` 也插 `heluo-policy` | 首轮只合成 devops + gitee 两层（D-5 正是这个盲区暴露出来的） | G8 隔离 `DSH_HOME` 三层同装：`dump-config` exit 0（98 行）、策略行 3、三行 catalog 逐条同为 5 条并集、无 `isolate`、无 `heluo-policy-gitee`、插件行 `forge-devops`/`heluo-gitee`/`heluo-iam` 俱在 |
-| 工艺（0d） | 首轮只测功能 | `packages/forge-devops/client.js` 静态核对：常驻 status 行（`role=status aria-live=polite`、ready/missing/unavailable 三态）、skeleton 载入骨架、hover/focus-visible/disabled、`aria-invalid` + `aria-describedby`、i18n 双语；**未发现工艺缺口**（不记 P3） |
+| 企业层 `packages/forge-enterprise-bundle/cordis.patch.yml` 也插 `heluo-policy` | 首轮只合成 devops + gitee 两层（D-5 正是这个盲区暴露出来的） | G8 隔离 `DSH_HOME` 三层同装：`dump-config` exit 0（98 行）、策略行 3、三行 catalog 逐条同为 5 条并集、无 `isolate`、无 `heluo-policy-gitee`、插件行 `forge-devops`/`heluo-gitee`/`heluo-iam` 俱在 |
+| 工艺（0d） | 首轮只测功能 | `packages/forge-plugin-devops/client.js` 静态核对：常驻 status 行（`role=status aria-live=polite`、ready/missing/unavailable 三态）、skeleton 载入骨架、hover/focus-visible/disabled、`aria-invalid` + `aria-describedby`、i18n 双语；**未发现工艺缺口**（不记 P3） |
 
 G8 附注：`dsh --dump-config` 在 profile 目录不存在时报 `Error: dsh: profile "<name>" does not exist`（用法错误，非缺陷）；探针已在隔离 `DSH_HOME` 下建最小 profile 后再跑。
 
@@ -37,11 +37,11 @@ G8 附注：`dsh --dump-config` 在 profile 目录不存在时报 `Error: dsh: p
 
 | 编号 | round-1 级 | 模块 | 首轮检测命令 | 本轮结果 | 状态 |
 |---|---|---|---|---|---|
-| D-1 | P2 | 文档/卸载回滚 | `grep -rn "forge-gitee 条目\|id: forge-gitee" packages/forge-gitee/README.md docs/design/plugins/forge-gitee.md` | exit 1，**0 行**；README:98-100 与 design:237 三处均改为 `heluo-gitee` | **已修复** |
-| D-2 | P3 | 架构/文档 | `sed -n '48,54p' packages/forge-devops/cordis.patch.yml` | 注释现为「loader 按 id 折叠成**一个**条目（后写 config 覆盖先前，不重复挂载两个实例）…三层逐字相同的并集目录…`tests/plugin-patch-layers.test.mjs` 静态守三份一致」 | **已修复** |
-| D-3 | P3 | 包元数据 | `grep -n "GitHub (forge-devops)" packages/forge-gitee/package.json` | 0 命中；description 改为 Gitee 单一平台 + 同一门禁下的本地 commit/push | **已修复** |
+| D-1 | P2 | 文档/卸载回滚 | `grep -rn "forge-gitee 条目\|id: forge-gitee" packages/forge-plugin-gitee/README.md docs/design/plugins/forge-gitee.md` | exit 1，**0 行**；README:98-100 与 design:237 三处均改为 `heluo-gitee` | **已修复** |
+| D-2 | P3 | 架构/文档 | `sed -n '48,54p' packages/forge-plugin-devops/cordis.patch.yml` | 注释现为「loader 按 id 折叠成**一个**条目（后写 config 覆盖先前，不重复挂载两个实例）…三层逐字相同的并集目录…`tests/plugin-patch-layers.test.mjs` 静态守三份一致」 | **已修复** |
+| D-3 | P3 | 包元数据 | `grep -n "GitHub (forge-devops)" packages/forge-plugin-gitee/package.json` | 0 命中；description 改为 Gitee 单一平台 + 同一门禁下的本地 commit/push | **已修复** |
 | D-4 | P3 | 架构 | `node …/scripts/qa-r10-interface.mjs`（A 段） | 六个蓝图符号全部可 import：`createReviewRecord`/`createDeliveryGate`（gitee-actions）、`failureEnvelope`/`isReadEnvelope`（gitee-read）、`createPorts`（devops flow）、`normalizeBuilding`（change-context）；0 missing | **已修复** |
-| D-5 | P3 | 架构/装配 | `grep -n "id: heluo-policy" -A3 packages/forge-enterprise/cordis.patch.yml` | 企业层 36-47 行现含完整 catalog（`change.read` + 3 条 `gitee.*` 读 + `gitee.delivery.judge`）与 audit 双写；G8 三层实跑目录逐字一致 | **已修复** |
+| D-5 | P3 | 架构/装配 | `grep -n "id: heluo-policy" -A3 packages/forge-enterprise-bundle/cordis.patch.yml` | 企业层 36-47 行现含完整 catalog（`change.read` + 3 条 `gitee.*` 读 + `gitee.delivery.judge`）与 audit 双写；G8 三层实跑目录逐字一致 | **已修复** |
 | D-6 | P3 | 版本控制 | `git status --porcelain --untracked-files=all \| grep TEAM-FULL-INSTALL` | 仍输出 `?? TEAM-FULL-INSTALL.md` | **仍 OPEN**（非本交付引入，见 §3） |
 
 缺陷类命中数重算（与修复摘要对账）：**D-1 类（文档引用不存在的插件行 id）0 处**（修复摘要称 3 处，与实际 README 3 处一致）；**D-4 类（蓝图符号私有）0/6**（修复摘要称 6 处，一致）；**D-5 类（缺目录的策略行）0/1**（修复摘要称 1 处，一致）。三类计数无分歧。
@@ -59,7 +59,7 @@ G8 附注：`dsh --dump-config` 在 profile 目录不存在时报 `Error: dsh: p
 | 判据 | 实测 | 结论 |
 |---|---|---|
 | 模块抽取 | `git-message.mjs` 为提交信息唯一实现（5 原因码、抛错形态），`gitee-delivery.mjs:18` 反向 re-export；`gitee-git.mjs` 不做子进程（零 `child_process` import），runner 注入 | 符合蓝图 |
-| 唯一子进程出口 | gitee 侧唯一 `execFile` 站点 `packages/forge-gitee/src/gitee-cli.mjs:29`（`run`/`runGit` 共用）；devops 侧 `packages/forge-devops/src/cli-runner.mjs:28`；全仓零 `shell:true`/`spawn`/`execSync` | 符合 AC-23 |
+| 唯一子进程出口 | gitee 侧唯一 `execFile` 站点 `packages/forge-plugin-gitee/src/gitee-cli.mjs:29`（`run`/`runGit` 共用）；devops 侧 `packages/forge-plugin-devops/src/cli-runner.mjs:28`；全仓零 `shell:true`/`spawn`/`execSync` | 符合 AC-23 |
 | 去重 | devops 19 模块，7 个 gh 侧模块已删（`gh-adapter`/`actions`/`repo-ref`/`repository-resolver`/`commit-message`/`report`/`review`）；`judgeCloseReadiness` 唯一定义 `gitee-delivery.mjs:339`；`GITEE_PROVIDER`/`GITEE_FORBIDDEN_FIELDS`/`MIXED_PROVIDER_FIELDS` 零活跃命中 | 符合「按平台切库」 |
 | 受控重复（蓝图声明不合并） | `failure-face.mjs` 与 gitee adapter 脱敏、`policy-guard.mjs` 与 `gitee-guard.mjs` 保留各自语义、包间零源码导入 | 与蓝图一致，非漂移 |
 | 抽象未抽取 | 未发现该抽未抽的第二份实现；工具名/读面/动作名均单一枚举 | 无发现 |

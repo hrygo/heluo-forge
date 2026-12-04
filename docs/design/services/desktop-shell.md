@@ -165,7 +165,7 @@ primaryRuntimeVariable(resources)   // { DSH_PRIMARY_RUNTIME: <resources>/primar
 
 内置运行时是上游为同一 dsh 版本锁定的载荷，布局为 `primary-runtime/runtime.json` 与 `dependencies/{node,pnpm,python}`。壳不读载荷内部，也不在载荷里拼任何路径：它只在子进程环境里写出上表的变量，上游的 `load_workspace_dependencies` 工具与 Office 技能的配置行按这个变量生效。上游自己只把这两行对名为 `desktop` 的 profile 打开；`@heluo/forge-enterprise` 的补丁层按 id 覆盖它们，去掉 profile 名这一条限制，其余语义不变。没有这个变量时工具行保持停用、Office 技能指向用户自己的 Python，所以终端的 `web` profile 不受影响。
 
-上游工具的 `root` 配置按平台取值（`packages/forge-enterprise/cordis.patch.yml`）：Windows 不设，首次被调用时在壳交出的位置上原地使用载荷，不复制——按用户安装的目录用户可写，首次调用也就不必把整个载荷再写一遍；macOS 与 Linux 设为 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`，首次被调用时复制过去并复用到 `runtime.json` 变化，因为 `.app` 包与 deb 的安装目录不该被运行中的解释器写入。这一行由企业补丁层交付，壳不参与。载荷的 pnpm 只解包这一份：agent 的工具行与 dsh 的每次包操作运行的都是它，壳不再另带一份。
+上游工具的 `root` 配置按平台取值（`packages/forge-enterprise-bundle/cordis.patch.yml`）：Windows 不设，首次被调用时在壳交出的位置上原地使用载荷，不复制——按用户安装的目录用户可写，首次调用也就不必把整个载荷再写一遍；macOS 与 Linux 设为 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`，首次被调用时复制过去并复用到 `runtime.json` 变化，因为 `.app` 包与 deb 的安装目录不该被运行中的解释器写入。这一行由企业补丁层交付，壳不参与。载荷的 pnpm 只解包这一份：agent 的工具行与 dsh 的每次包操作运行的都是它，壳不再另带一份。
 
 插件自带的 CLI 不经这个入口：安装器预置密钥（set、replace、空目录诊断三处）直接运行已安装插件的 `@heluo/forge-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；终端单独运行安装器时不传它，行为与原先一致。
 

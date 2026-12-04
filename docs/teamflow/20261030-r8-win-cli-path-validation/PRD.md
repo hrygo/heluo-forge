@@ -12,12 +12,12 @@
 **实测报障**（企业内网 Windows x64，「设置 → 企业 DevOps」配置页）：dop 与 gh 由 npm 安装，位置是 `%APPDATA%\npm\dop` 与 `...\npm\gh`（npm 在 Windows 上生成的 shim，没有 `.exe`），两个字段下方都报红「不是可直接执行的文件（Windows 上请指向 .exe）」，页面无法保存。
 
 **根因**（已定位，三处硬编码同一口径）：
-- `packages/forge-devops/src/cli-config.mjs:180-185` `checkExecutableSuffix`：路径形态的值必须 `endsWith('.exe')`；
-- `packages/forge-devops/src/cli-config.mjs:222-236` `checkFieldValue`：先用 `wrapperSuffixOf` 拒收包装脚本，再按后缀判定；
-- `packages/forge-devops/src/cli-discovery.mjs:166-170` 候选名表、`:231-243` `isDirectlyExecutable`（win32 只认 `.exe`）、`:276` 把 `WRAPPER_SUFFIXES` 记为 `rejected`（`packages/forge-devops/src/cli-discovery.mjs:43` 定义 `.cmd`/`.bat`/`.ps1`/`.com`/`.vbs`）；
-- `packages/forge-devops/client.js:59` `WRAPPER_PATTERN`、`:329` blur 直接拒收、`:223`/`:280` `error.wrapperScript` 文案。
+- `packages/forge-plugin-devops/src/cli-config.mjs:180-185` `checkExecutableSuffix`：路径形态的值必须 `endsWith('.exe')`；
+- `packages/forge-plugin-devops/src/cli-config.mjs:222-236` `checkFieldValue`：先用 `wrapperSuffixOf` 拒收包装脚本，再按后缀判定；
+- `packages/forge-plugin-devops/src/cli-discovery.mjs:166-170` 候选名表、`:231-243` `isDirectlyExecutable`（win32 只认 `.exe`）、`:276` 把 `WRAPPER_SUFFIXES` 记为 `rejected`（`packages/forge-plugin-devops/src/cli-discovery.mjs:43` 定义 `.cmd`/`.bat`/`.ps1`/`.com`/`.vbs`）；
+- `packages/forge-plugin-devops/client.js:59` `WRAPPER_PATTERN`、`:329` blur 直接拒收、`:223`/`:280` `error.wrapperScript` 文案。
 
-**用户澄清（已问过）**：只放开拦截，不改启动方式——Windows 上无后缀、`.cmd`、`.ps1` 等真实存在的文件都允许保存；自动发现按同一口径（不再只找 `.exe`）；执行层保持 `execFile` + `shell:false`（`packages/forge-devops/src/cli-runner.mjs:204-212`），不引入 shell、不拼接命令字符串；真正调用不起来时给准确、可行动的报错，把原因归于运行时能力而不是路径格式；校验本身仍拒绝不存在的路径、目录等明显无效值。
+**用户澄清（已问过）**：只放开拦截，不改启动方式——Windows 上无后缀、`.cmd`、`.ps1` 等真实存在的文件都允许保存；自动发现按同一口径（不再只找 `.exe`）；执行层保持 `execFile` + `shell:false`（`packages/forge-plugin-devops/src/cli-runner.mjs:204-212`），不引入 shell、不拼接命令字符串；真正调用不起来时给准确、可行动的报错，把原因归于运行时能力而不是路径格式；校验本身仍拒绝不存在的路径、目录等明显无效值。
 
 **目标**
 1. 普通用户把 npm 装的 dop / gh 位置填进配置页即可保存成功，不再被 `.exe` 后缀（或任何后缀）挡住。
@@ -40,14 +40,14 @@
 
 | AC | 优先级 | 验收标准（可测、可量化） | 判定方式 |
 |---|---|---|---|
-| AC-1 | P0 | **Windows 保存不再按后缀拦截**：win32 下，路径形态的值只要**存在且是普通文件**即通过校验，覆盖 6 种形态——无后缀 `dop`、`.cmd`、`.ps1`、`.bat`、`.exe`、大写 `.EXE`；`validateCliField` 与保存路径 `buildCliPatch` 结论一致（均 ok）；保存成功后补丁层写入**原值逐字**（不补后缀、不改大小写、不把 `/` 换成 `\`、不 trim 出别的形态）；保存响应的该字段 origin 仍为 `config`。 | `node --test packages/forge-devops/test/cli-config.test.mjs` 表驱动 + HTTP 保存用例 + 补丁层回读 |
+| AC-1 | P0 | **Windows 保存不再按后缀拦截**：win32 下，路径形态的值只要**存在且是普通文件**即通过校验，覆盖 6 种形态——无后缀 `dop`、`.cmd`、`.ps1`、`.bat`、`.exe`、大写 `.EXE`；`validateCliField` 与保存路径 `buildCliPatch` 结论一致（均 ok）；保存成功后补丁层写入**原值逐字**（不补后缀、不改大小写、不把 `/` 换成 `\`、不 trim 出别的形态）；保存响应的该字段 origin 仍为 `config`。 | `node --test packages/forge-plugin-devops/test/cli-config.test.mjs` 表驱动 + HTTP 保存用例 + 补丁层回读 |
 | AC-2 | P0 | **仍拒绝明显无效值，且原因指向真问题**：不存在路径 →「找不到这个文件」；目录 →「这是目录，需要指向 dop 的可执行文件本体」（文案**不再点名 `.exe`**，gh 同理）；空值/纯空白仍表示「清除该层」并回落下一层；POSIX 一侧继续要求执行位（缺执行位文案不变）；六键契约中非路径字段（endpoint/owner/sourceType/timeoutMs）的拒绝语义与文案零变化；任一字段非法仍整包 422、逐字段原因、其余字段不丢。 | 表驱动单测（12 条非法值按新口径改写）+ 保存 422 用例 |
-| AC-3 | P0 | **自动发现同口径**：win32 候选名集合至少含 `dop.exe`、`dop`（裸名）、`dop.cmd`、`dop.ps1`、`dop.bat`（gh 同理），只纳入真实存在的普通文件；不再产出 `rejected[].why = "wrapper-script"`；结果排序固定为**原生 `.exe` 优先**，其后裸名、`.cmd`、`.ps1`、`.bat`、`.com`；同目录/同 PATH 同时存在 `.exe` 与脚本形态时，`found[0]` 是 `.exe`；文件名大小写不敏感、去重、候选预算（≤200 项）与时限不变；发现仍零子进程、零写入。 | `node --test packages/forge-devops/test/cli-discovery.test.mjs`（名字表、入选/rejected、排序、预算用例重写） |
+| AC-3 | P0 | **自动发现同口径**：win32 候选名集合至少含 `dop.exe`、`dop`（裸名）、`dop.cmd`、`dop.ps1`、`dop.bat`（gh 同理），只纳入真实存在的普通文件；不再产出 `rejected[].why = "wrapper-script"`；结果排序固定为**原生 `.exe` 优先**，其后裸名、`.cmd`、`.ps1`、`.bat`、`.com`；同目录/同 PATH 同时存在 `.exe` 与脚本形态时，`found[0]` 是 `.exe`；文件名大小写不敏感、去重、候选预算（≤200 项）与时限不变；发现仍零子进程、零写入。 | `node --test packages/forge-plugin-devops/test/cli-discovery.test.mjs`（名字表、入选/rejected、排序、预算用例重写） |
 | AC-4 | P1 | **形态判定单点**：win32「可直接启动」的判定只剩一处实现（`isDirectlyExecutable` 与保存侧 `probeFile` 共用同一 helper 或同一导出常量），不允许校验侧与发现侧各写一份后缀规则；除运行期提示外，仓库内不再有「`endsWith('.exe')` 即通过」类判定。 | 源码 grep + 静态断言用例（唯一实现处） |
 | AC-5 | P0 | **运行期失败要准确、可行动**：当生效入口是包装脚本形态（后缀 ∈ `WRAPPER_SUFFIXES`）或无后缀入口、且子进程**未启动**（`exitCode === null`）时，工具结论仍 fail-closed（只读 `failed`、写动作 `unknown` 且不重放），message 必须同时含：①入口形态判断（包装脚本 / npm 生成的无后缀 shim）；②原因归属运行时能力（固定 argv + `shell:false` 不能启动脚本，与路径写法无关）；③下一步（指向该 CLI 原生可执行文件，或改用提供原生二进制的安装方式）；④不含绝对路径、不含 endpoint。`.exe` 入口启动失败时**不得**套用包装脚本解释；提示判定不依赖具体 errno（EINVAL/ENOENT 兼容），只依赖形态 + `exitCode === null`。 | 适配器注入桩（`spawn EINVAL` / `spawn ENOENT`）+ 脱敏正则 + `detail.spawnFailed` 断言 |
 | AC-6 | P0 | **执行与安全边界零放宽**：仍只有 `src/cli-runner.mjs` 一处 `execFile`，`shell: false`、固定 argv 白名单、超时与 1 MiB 上限；`src/` 内无 `spawn`/`exec`/`execSync`/`shell:true`/`cmd.exe`/`/c` 拼接、无「为启动包装脚本而调用解释器」的分支；既有安全扫描与静态断言用例只增不减、判据不放松。 | 全仓 grep + `cli-runner`/`cli-discovery` 静态断言用例 + 安全扫描用例 |
 | AC-7 | P0 | **页面双面口径一致**：`client.js` 的 `WRAPPER_PATTERN`、blur 拒收分支、`error.wrapperScript`（zh/en 成对）移除，无悬空 i18n 键；入口路径 blur 只剩长度上界（4096）；`dop`/`dop.cmd` 粘贴后无红字、可提交；页面帮助句与占位符保持现状、仍不写 `.exe`；跨面矩阵用例（`test/client-rule-parity.test.mjs`）按新口径改写后仍逐行对齐页面 3 键与服务端 6 键。 | `client-shape` + `client-rule-parity` 用例 |
-| AC-8 | P1 | **文档口径同步**：`packages/forge-devops/README.md` 配置表与自动发现段落删除「Windows 上只接受/只认 `.exe`」；新增一段说明「npm 生成的 `.cmd`/无后缀 shim 可以保存并被发现，但在 `shell:false` 下通常无法直接启动，运行期会给提示，建议指向原生可执行文件」；`docs/teamflow/memory.md` 同主题约定行按新口径**替换**（幂等，不追加变更日志）；全库（历史任务夹除外）对「只接受 `.exe`」「只认 `.exe`」「请指向 .exe」零命中；`CLI_PAGE_HINT` 与其他指引不变。 | grep（含排除路径）+ diff 复核 |
+| AC-8 | P1 | **文档口径同步**：`packages/forge-plugin-devops/README.md` 配置表与自动发现段落删除「Windows 上只接受/只认 `.exe`」；新增一段说明「npm 生成的 `.cmd`/无后缀 shim 可以保存并被发现，但在 `shell:false` 下通常无法直接启动，运行期会给提示，建议指向原生可执行文件」；`docs/teamflow/memory.md` 同主题约定行按新口径**替换**（幂等，不追加变更日志）；全库（历史任务夹除外）对「只接受 `.exe`」「只认 `.exe`」「请指向 .exe」零命中；`CLI_PAGE_HINT` 与其他指引不变。 | grep（含排除路径）+ diff 复核 |
 | AC-9 | P1 | **ready 语义不撒谎**：`ready` 只表示「入口已解析」，不编码「已验证可运行」；保存成功后快照不得新增「可直接执行 / 已验证」类断言字段，也不得把包装脚本静默描述成原生入口；启动失败时 `detail.spawnFailed: true` 保留，便于区分「起不来」与「业务失败」。 | 快照字段断言 + 失败用例断言 |
 | AC-10 | P0 | **回归基线 + 用例改写纪律**：`pnpm check` 与 `git diff --check` 全绿；`node --test` 自动发现范围用例数只增不减、零 `skip`/`todo`；下列既有断言**按新口径改写而非整段删除**——`test/cli-config.test.mjs`（12 条非法值里的 `.exe` 两条与包装脚本拒收）、`test/cli-discovery.test.mjs`（名字表、`isDirectlyExecutable`、`rejected` 用例）、`test/client-shape.test.mjs`（`.cmd` 失焦拒收断言）、`test/client-rule-parity.test.mjs`（双面矩阵与 `.exe` 路径构造）；变异实验：把 win32 校验临时改回「必须 `.exe`」→ 新增/改写用例必须转红，还原后文件 hash 一致。 | 全量跑 + 用例计数 + 变异两轮 |
 | AC-11 | P1 | **证据纪律**：每条「已实测」写命令、时间、宿主版本、目标对象与来源类型；本轮实测只到离线桩与组件渲染；企业内部 Windows 实机保存（原截图场景）、真实 npm shim 的启动失败提示、真实浏览器走查一律标 `NOT RUN`，mock 结论不得写成企业已联调。 | 证据表复核 |
@@ -123,8 +123,8 @@
 - **既有未提交改动**：工作区现有 2 处未跟踪任务夹（`docs/teamflow/20261030-r7-judge-default-catalog/`、`docs/teamflow/20261030-r8-win-cli-path-validation/`），属他人/前序产物，**不得修改、删除或纳入本次功能改动**；发现并行改动与本次目标文件冲突时暂停并核实来源。
 - **脱敏**：仓库内（源码、测试、文档、日志）不写本机绝对路径与真实用户名；报障截图路径一律写 `%APPDATA%\npm\dop`，示例用 `corp.example`。
 - **`.gitignore` 审计（dev 阶段动作）**：核对本仓库 pnpm monorepo 的忽略项——`dist/`、`*.tgz`、`logs/`、`node_modules/`、`.pnpm-store/`、`.DS_Store`、`.env*`、`coverage/` 已覆盖；本需求不新增构建产物/日志/打包件入库；`logs/teamflow/` 属宿主临时区，不入库。若发现缺口（例如某个新的构建目录）在 dev 阶段补进 `.gitignore`，作为独立一行，不夹带其它改动。
-- **文档落点**：只改 `packages/forge-devops/README.md` 与 `docs/teamflow/memory.md` 的同主题约定行；历史任务夹不改，取代声明只写在本夹 PRD 头部。
-- **验证命令**：`pnpm check`、`git diff --check`（仓库根执行）；定向用 `node --test packages/forge-devops/test/`；不自动升级/修改全局环境。
+- **文档落点**：只改 `packages/forge-plugin-devops/README.md` 与 `docs/teamflow/memory.md` 的同主题约定行；历史任务夹不改，取代声明只写在本夹 PRD 头部。
+- **验证命令**：`pnpm check`、`git diff --check`（仓库根执行）；定向用 `node --test packages/forge-plugin-devops/test/`；不自动升级/修改全局环境。
 - **依赖**：不新增依赖；新增用例进入 `node --test` 自动发现范围，不建零用例入口。
 
 ## 11. 里程碑建议

@@ -54,13 +54,13 @@ Skill Manager 正式交付由包内 `scripts/package.mjs` 读取下列配置。�
 
 私版元数据的 `config.embeddedSecrets` 仅列包内 Nacos 密码（`["nacos.password"]` 或 `[]`）；`config.clientSecretEmbedded` 单独声明是否采用现有 IAM 客户端密钥独立文件交付，`config.secretEmbedded` 是两者的合计布尔值。Nacos 密码不触发 IAM 绑定文件读取；两者同时交付时，安装器分别核验 Nacos 必填字段和 IAM 绑定文件。旧版仅以 `secretEmbedded: true` 声明的 IAM 交付继续要求有效绑定文件。IAM 客户端密钥不写入插件补丁或元数据，仍按其独立流程预置到目标凭据库。
 
-Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `scripts/lib/nacos-release.mjs`；独立制包及既有企业私版入口共用此模块。独立包核对根目录的 `lib/nacos.js`，历史组合包核对嵌套成员的同一文件，只允许 LF/CRLF 差异；缺失或不匹配报 `NACOS_RUNTIME_MISMATCH`。独立制包在写出前完成字段、包体和敏感文件校验，并生成 manifest、SHA-256 及只含字段名的预置回执。`--dry-run` 仅预检、不生成最终输出。既有企业私版工具的摘要确认语义保持。制包步骤见[包内说明](../../packages/forge-skills-manager/docs/packaging.md)。
+Nacos 专项字段解析、完整性与运行文件匹配判据集中在 `scripts/lib/nacos-release.mjs`；独立制包及既有企业私版入口共用此模块。独立包核对根目录的 `lib/nacos.js`，历史组合包核对嵌套成员的同一文件，只允许 LF/CRLF 差异；缺失或不匹配报 `NACOS_RUNTIME_MISMATCH`。独立制包在写出前完成字段、包体和敏感文件校验，并生成 manifest、SHA-256 及只含字段名的预置回执。`--dry-run` 仅预检、不生成最终输出。既有企业私版工具的摘要确认语义保持。制包步骤见[包内说明](../../packages/forge-plugin-skills-manager/docs/packaging.md)。
 
 ### 1.2 开发配置与生效方式
 
 安装后在目标 profile 的 `cordis.patch.yml` 配置 `heluo-skills-manager.config.nacos` 并重启 Host，无需重新编译或打包。旧开发环境可继续使用 `usernameEnv`、`passwordEnv`；只要显式提供了 `username` 或 `password` 任一字段，就必须提供完整账号密码，不回落环境变量。引用模式只接受 `bundled` 且禁止混用上述直配和环境字段；每次远端操作读取自身包内固定文件。文件不存在、不可读、链接、损坏、超限或字段无效时返回固定 `error.nacos.config`（503），错误不包含文件内容、路径或解析异常；不发送远端请求，不复用缓存令牌，不回落旧配置。本地管理仍可使用。凭据变化后重新登录，令牌仅缓存于内存。插件不自行加载 `.env`，也不实现 IAM 换票。
 
-正式交付 TGZ 已包含部署值；更新包内配置须使用新私版版本重新预检和安装，并备份、移除会遮盖预置值的旧 profile 覆盖项。profile 直配仅作为开发联调覆盖。安装时不读取或注入制包 `.env`。完整命令见[随包打包说明](../../packages/forge-skills-manager/docs/packaging.md)。
+正式交付 TGZ 已包含部署值；更新包内配置须使用新私版版本重新预检和安装，并备份、移除会遮盖预置值的旧 profile 覆盖项。profile 直配仅作为开发联调覆盖。安装时不读取或注入制包 `.env`。完整命令见[随包打包说明](../../packages/forge-plugin-skills-manager/docs/packaging.md)。
 
 ### 1.3 凭据与交付边界
 

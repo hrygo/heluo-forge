@@ -137,7 +137,7 @@ const TOOL_SKILL_DIRECTORY = '.agents/skills/heluo-forge-release-bundle';
 const TOOL_SKILL_ENTRY = `${TOOL_SKILL_DIRECTORY}/SKILL.md`;
 // The maker runs the same IAM config validator as the IAM runtime, so the released
 // toolchain must carry its complete local import closure (issue #253).
-const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-iam/src/${name}`));
+const RELEASE_IAM_FILES = Object.freeze(IAM_VALIDATOR_MODULES.map((name) => `packages/forge-core-iam/src/${name}`));
 
 /**
  * Resolve the toolchain file list, failing closed on an incomplete tool tree.
@@ -317,7 +317,7 @@ export function buildPublicRelease(input) {
               '',
               '离线发布工具链。解压后按 `toolchain/.agents/skills/heluo-forge-release-bundle/SKILL.md` 的步骤执行；',
               '企业配置从不提交的 `.env` 读取；放在仓库内时须受 Git 忽略规则保护。',
-              '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
+              '包含技能管理器时，同时阅读 [技能管理器打包说明](packages/forge-plugin-skills-manager/docs/packaging.md)，补齐 Nacos 四项配置后再预检。',
               '说明包含配置字段、命令、预检和凭据边界；公共 Skill 及 SOP 保持原样。IAM client secret、个人 Key 和令牌仍禁止交付。',
               '',
               `source commit: ${gitState.commit ?? 'not-a-git-checkout'}`,

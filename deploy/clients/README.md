@@ -22,7 +22,7 @@ Web 端建议使用支持 `AbortSignal.any()` 的新版 Chrome 或 Chromium；Ch
 | Windows zip（解压即用） | 不经安装向导，解压即运行 | CI 已产草稿包；实机未验 |
 | macOS arm64 / x64 安装包与首开引导 | 自助安装（Gatekeeper 未签名绕过指引） | `arm64` 已验证安装和打开首启页；工作区、Gatekeeper 与 `x64` 待验。见[版本实测记录](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4) |
 | 麒麟 deb/apt 包与 `systemd --user` 单元 | Electron 桌面端安装与开机自启（或 web deb 兜底） | 双架构已有 CI 草稿；目标机安装与首启待验 |
-| 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise` 与凭据入库 | 已随统一构建产出 |
+| 随包企业资产目录（`enterprise-assets/`） | 首启自动装载 `@heluo/forge-enterprise-bundle` 与凭据入库 | 已随统一构建产出 |
 | 升级与回退语义 | 异版本先卸载再安装并保留用户数据 | 见下文参数与配置；实机未验 |
 | 下载站点包（`heluo-forge-site-<tag>.zip`） | 解压到内网下载站根目录即为站点：更新源、该版本资产、下载页与校验清单 | `site` 作业已接入统一构建；尚未产出，未实机验证 |
 | 下载站 nginx 示例配置（[download-site.nginx.conf](<download-site.nginx.conf>)） | 内网下载站的静态文件服务 | 代拟；已过 nginx 1.28.0 的 `nginx -t` 与本机实测，未在目标 nginx 上验证 |
@@ -104,6 +104,6 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## IAM 安装准入
 
-目标企业私版配置机密客户端与 PKCE S256。打包人员确认授权码换票和刷新使用 IAM 登记的同一种客户端认证方法。终端管理员在首次登录前向 Host 使用的凭据库预置密钥，私版配置仅携带非秘密引用。见[管理员预置与轮换](../../packages/forge-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
+目标企业私版配置机密客户端与 PKCE S256。打包人员确认授权码换票和刷新使用 IAM 登记的同一种客户端认证方法。终端管理员在首次登录前向 Host 使用的凭据库预置密钥，私版配置仅携带非秘密引用。见[管理员预置与轮换](../../packages/forge-core-iam/docs/credential-access.md#9-管理员预置与轮换-iam-客户端密钥)。
 
 Windows 与麒麟分别安装实际交付制品。新登录后验证计划续期日志出现 `refresh-committed` 且会话保持 `ready`。当前登记与两端闭环均待实测。见[双端验收矩阵](../../docs/plans/2026-11-04-iam-dual-platform-acceptance.md)。

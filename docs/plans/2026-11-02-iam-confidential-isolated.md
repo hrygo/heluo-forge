@@ -44,11 +44,11 @@ A/B 与 C 已按阶段接入。临时全拒绝只在实际服务 guard 和具体
 
 ## 2. 文件职责
 
-- [配置](<../../packages/forge-iam/src/config.mjs>)：认证 tagged union、归一化可重验与拒绝组合；public 归一化不产生 secretRef。
-- [认证 helper](<../../packages/forge-iam/src/client-auth.mjs>)：短小私有来源/非秘密 pin 与 HTTP 构造 helper；不创建 Cordis Service、公共工具或通用安全框架。最终函数拆分可由 builder 决定，但 IAM-002 私有签名不得偷改。
-- [OIDC](<../../packages/forge-iam/src/oidc.mjs>)：三条 POST 共享认证构造与真正发送前同步 guard；现有白名单、成功体、redirect:error、安全端点、S256 保持。
-- [codec](<../../packages/forge-iam/src/record.mjs>)、[store](<../../packages/forge-iam/src/store.mjs>)：V1/V2 与完整上下文比较；不把能解析当成能采用。
-- [service](<../../packages/forge-iam/src/service.mjs>)：认证操作固定、双向格式/上下文准入、共享刷新和 cleanup；getter/verifier 不进入 [apply](<../../packages/forge-iam/src/index.mjs>) 的真实来源组合。
+- [配置](<../../packages/forge-core-iam/src/config.mjs>)：认证 tagged union、归一化可重验与拒绝组合；public 归一化不产生 secretRef。
+- [认证 helper](<../../packages/forge-core-iam/src/client-auth.mjs>)：短小私有来源/非秘密 pin 与 HTTP 构造 helper；不创建 Cordis Service、公共工具或通用安全框架。最终函数拆分可由 builder 决定，但 IAM-002 私有签名不得偷改。
+- [OIDC](<../../packages/forge-core-iam/src/oidc.mjs>)：三条 POST 共享认证构造与真正发送前同步 guard；现有白名单、成功体、redirect:error、安全端点、S256 保持。
+- [codec](<../../packages/forge-core-iam/src/record.mjs>)、[store](<../../packages/forge-core-iam/src/store.mjs>)：V1/V2 与完整上下文比较；不把能解析当成能采用。
+- [service](<../../packages/forge-core-iam/src/service.mjs>)：认证操作固定、双向格式/上下文准入、共享刷新和 cleanup；getter/verifier 不进入 [apply](<../../packages/forge-core-iam/src/index.mjs>) 的真实来源组合。
 - 新认证 fixture 与测试仅本包 test/support、test；root 独占随包指南、设计/契约、登记/验收与本计划，避免与 source writer 重叠。
 
 ## 3. 按交付验收
@@ -91,7 +91,7 @@ A/B 与 C 已按阶段接入。临时全拒绝只在实际服务 guard 和具体
 | 验证 | 结果与边界 |
 |---|---|
 | 基础测试 | 配置32、来源52、传输25、记录58，共167项；helper自动发现不算业务用例 |
-| 实际C服务 | [service](<../../packages/forge-iam/test/client-auth-service.test.mjs>)26、[lifecycle](<../../packages/forge-iam/test/client-auth-lifecycle.test.mjs>)14、[refresh](<../../packages/forge-iam/test/client-auth-refresh.test.mjs>)11、[routes](<../../packages/forge-iam/test/client-auth-routes.test.mjs>)3，共54项 |
+| 实际C服务 | [service](<../../packages/forge-core-iam/test/client-auth-service.test.mjs>)26、[lifecycle](<../../packages/forge-core-iam/test/client-auth-lifecycle.test.mjs>)14、[refresh](<../../packages/forge-core-iam/test/client-auth-refresh.test.mjs>)11、[routes](<../../packages/forge-core-iam/test/client-auth-routes.test.mjs>)3，共54项 |
 | 必要合并 | 显式Node24、关闭keychain spike；851/851通过，0失败/跳过/取消，18.413s，exit0 |
 | 代表性内存变异 | 仅移除共享刷新最终auth guard，原11项有2项因旧token错误获准而失败；9通过、2失败，exit1，非加载错误；正版11/11通过，exit0；14文件指纹前后一致 |
 | 完整检查 | 有效完整检查1689项、1687通过、0失败、2项既有平台跳过、0取消，47.021s、exit0，输出已收集；七源码冻结一致。包内链接修复另有5/5定向通过 |

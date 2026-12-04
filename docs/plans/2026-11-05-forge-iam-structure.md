@@ -17,9 +17,9 @@
 | 门禁 | 目标宿主验收待取证；只拆改变耦合的边界，不拆文件的部分按 DRY/SOLID 整改，不引入新工具链 |
 | 交付门禁 | 结构整改已提交 PR #170，仓库离线检查与结构断言通过，见 §8；目标宿主安装和行为验收待取证 |
 
-> 编制依据：2026-11-05 以 `origin/main` = `2684cb8` 为基准只读核对 [issue #161](https://github.com/hrygo/heluo-forge/issues/161) 正文、[client.js](<../../packages/forge-iam/client.js>) 与 [service.mjs](<../../packages/forge-iam/src/service.mjs>) 的行数、分节、组件内部状态与重复实现统计，`git log` 的变更热力，本机已安装的 `@deepseek-ai/dsh-client-modules`（0.2.1-rc.2，即各包 `engines.dsh` 下限所在发布线）的 `lib/client.js`、`lib/index.js`、`README.zh.md`，以及 [check.yml](<../../.github/workflows/check.yml>) 的「不安装依赖」约束。同日在干净 worktree（无 `node_modules`，仅 `scripts/link-workspace.mjs` 离线链接）实跑 `node --run check`：2724 个顶层用例、2723 通过、1 跳过、0 失败；`packages/forge-iam/test` 单独 1210 个用例全绿。换基后 §1.4 与 §2.1 的数字均按该提交重测。未安装测试插件，**装载器多文件能力为源码与文档依据，非运行时实测**。
+> 编制依据：2026-11-05 以 `origin/main` = `2684cb8` 为基准只读核对 [issue #161](https://github.com/hrygo/heluo-forge/issues/161) 正文、[client.js](<../../packages/forge-core-iam/client.js>) 与 [service.mjs](<../../packages/forge-core-iam/src/service.mjs>) 的行数、分节、组件内部状态与重复实现统计，`git log` 的变更热力，本机已安装的 `@deepseek-ai/dsh-client-modules`（0.2.1-rc.2，即各包 `engines.dsh` 下限所在发布线）的 `lib/client.js`、`lib/index.js`、`README.zh.md`，以及 [check.yml](<../../.github/workflows/check.yml>) 的「不安装依赖」约束。同日在干净 worktree（无 `node_modules`，仅 `scripts/link-workspace.mjs` 离线链接）实跑 `node --run check`：2724 个顶层用例、2723 通过、1 跳过、0 失败；`packages/forge-core-iam/test` 单独 1210 个用例全绿。换基后 §1.4 与 §2.1 的数字均按该提交重测。未安装测试插件，**装载器多文件能力为源码与文档依据，非运行时实测**。
 
-> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[模块 README](<../../packages/forge-iam/README.md>)、[开发指南](<../../packages/forge-iam/docs/developer-guide.md>)、[开发约定](<../engineering/development-conventions.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
+> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[模块 README](<../../packages/forge-core-iam/README.md>)、[开发指南](<../../packages/forge-core-iam/docs/developer-guide.md>)、[开发约定](<../engineering/development-conventions.md>)、[文档清单](<../DOCUMENT-REGISTER.md>)。
 
 > **版本说明**：V0.1 把「文件行数达标」当目标，于是出现为凑边界而生的模块与装配器。V0.2 改为先定判据再让边界自证，删掉行数门槛。V0.3 记录 D-1、D-3 的确认。V0.4 按 ROI 重排。V0.5 补上「不拆文件的部分也必须守 DRY/SOLID」：客户端从「只加导航」升级为四段结构与契约整改，`Panel` 的职责拆分改为同文件内按 hook 实施，并新增可执行的标记区守卫。V0.6 更名：文档职责已从「拆文件」扩为「结构整改」，标题与登记同步。V0.7 换基到 `origin/main` 2684cb8 后重测：基线 2723 通过，热力升至 14/20，并补入「客户端错误文案表与宿主 `MESSAGES` 靠约定同步」这一实测缺口。
 
@@ -48,8 +48,8 @@
 
 | 文件 | 最近 20 个提交中占比 | 近期单次改动规模 | 爆炸半径 | 结论 |
 |---|---|---|---|---|
-| `packages/forge-iam/client.js` | 14 / 20（70%） | 近 15 次 13–396 行，典型 40–150 行 | 界面（可见但不泄密） | 全仓最热，改动集中在模型卡、面板、引导 |
-| `packages/forge-iam/src/service.mjs` | 6 / 20（30%） | 近 10 次 2–82 行，多为个位数 | 凭据与会话（最高） | 改动并不罕见（近 20 次里 6 次，都是 IAM 修复），但每次都要在 45 个状态里定位 |
+| `packages/forge-core-iam/client.js` | 14 / 20（70%） | 近 15 次 13–396 行，典型 40–150 行 | 界面（可见但不泄密） | 全仓最热，改动集中在模型卡、面板、引导 |
+| `packages/forge-core-iam/src/service.mjs` | 6 / 20（30%） | 近 10 次 2–82 行，多为个位数 | 凭据与会话（最高） | 改动并不罕见（近 20 次里 6 次，都是 IAM 修复），但每次都要在 45 个状态里定位 |
 
 ### 1.5 ROI 口径
 
@@ -97,7 +97,7 @@
 |---|---|---|---|
 | 状态判定散落 | `view.state`/`view?.state` 比较 39 行、43 处，涉及 6 个状态字面量（`ready` 15、`authenticating` 15、`error` 5、`unreachable` 3、`unconfigured` 3、`expired` 2） | DRY、OCP | 新增或改名一个状态要翻遍全文；同一状态在不同组件的判定口径可能已经不一致 |
 | 错误映射重复 | `errorNotice(result.body?.error?.code …)` 12 处、`if (!result.ok)` 11 处近似分支 | DRY | 默认兜底码、文案选择有 12 份副本，改口径必漏 |
-| 文案决策表写成控制流 | `errorNotice` 有 40 个 `if (code === …)` 分支；宿主 [managed-models.mjs](<../../packages/forge-iam/src/managed-models.mjs>) 的 `MESSAGES` 有 14 条，两边靠注释「逐字重复」加一个手挑 11 个码的用例对齐；`IAM_GATEWAY_CREDENTIAL_REQUIRED` 在客户端没有分支，也未登记为宿主专用 | DRY、OCP | 新增错误码要改两处，漏一处只有人工比对能发现 |
+| 文案决策表写成控制流 | `errorNotice` 有 40 个 `if (code === …)` 分支；宿主 [managed-models.mjs](<../../packages/forge-core-iam/src/managed-models.mjs>) 的 `MESSAGES` 有 14 条，两边靠注释「逐字重复」加一个手挑 11 个码的用例对齐；`IAM_GATEWAY_CREDENTIAL_REQUIRED` 在客户端没有分支，也未登记为宿主专用 | DRY、OCP | 新增错误码要改两处，漏一处只有人工比对能发现 |
 | 存储访问分散 | `window.localStorage` 12 处，其中 3 处直接写 `forge-iam.model-options.v1`、2 处清旧缓存 | DRY、DIP | 键名与序列化逻辑分散；组件直接依赖全局存储 |
 | 入参膨胀 | `renderModelsCard` 34 个键、`renderAccountCard` 26、`renderModelItem` 21、`renderGatewayCard` 16 | ISP | 每个组件都拿到大量自己不用字段，调用点与实现同时难改 |
 | 单函数四职责 | `Panel` 594 行，占 10 个 `useState`、10 个 `useRef`、6 个 `useEffect`、2 个 `useCallback`，同时管视图轮询、目录缓存、筛选、展开、吸顶滚动、凭据表单 | SRP | 改任一类状态都要在 26 个状态单元里判断影响面 |
@@ -231,7 +231,7 @@ issue 原标准是「拆分后 `client.js`（或其对等生成物）≤ 1200 �
 
 ## 5. 实施步骤
 
-顺序即 §4.6。每单元结束都应满足：`node --test packages/forge-iam/test` 全绿 → `node --run check` 全绿 → `git diff --check` 无输出。每单元一个提交；本仓提交由敏感扫描钩子签名，签名后不改写历史。
+顺序即 §4.6。每单元结束都应满足：`node --test packages/forge-core-iam/test` 全绿 → `node --run check` 全绿 → `git diff --check` 无输出。每单元一个提交；本仓提交由敏感扫描钩子签名，签名后不改写历史。
 
 ### U0 基线与分支
 
@@ -270,7 +270,7 @@ issue 原标准是「拆分后 `client.js`（或其对等生成物）≤ 1200 �
 - 条目渲染同步改为 `{ h, item, actions }`；`renderHelpTip` 提到文件级，只定义一次。
 - `renderModelsCard` 不再拆工具栏/列表：卡片体是一个 `h('section', …)` 表达式树，拆开等于让两个新函数各自重新解构二十多个局部名，接口反而变宽——这与「不为分割而分割」冲突，故不实施。
 - 关键约束：元素树形状与节点属性不变（`aria-label`、`className`、文案逐字保持），否则行为测试的查找会失效——这正是本步的自动校验。
-- 完成条件：四个入口的入参键 ≤ 4（实测 3/3/3/4，条目 3）；`node --test packages/forge-iam/test` 全绿；`git diff` 中不含文案或 class 变化。
+- 完成条件：四个入口的入参键 ≤ 4（实测 3/3/3/4，条目 3）；`node --test packages/forge-core-iam/test` 全绿；`git diff` 中不含文案或 class 变化。
 
 ### U5 宿主：状态与视图发布轴
 
@@ -333,7 +333,7 @@ issue 原标准是「拆分后 `client.js`（或其对等生成物）≤ 1200 �
 
 - 模块 README：模块表按轴分列；补「客户端四段与契约」「改动落点表」。
 - [开发约定](<../engineering/development-conventions.md>) 与根 [README](<../../README.md>) 补一段「宿主按轴拆模块、客户端单文件四段 + 标记区守卫」的约定，`pnpm check` 定义不变。
-- 核对 [IAM 接入详细设计](<../design/plugins/forge-iam.md>) 与 [开发指南](<../../packages/forge-iam/docs/developer-guide.md>) 中指向 `service.mjs`/`client.js` 的表述：两者仍是入口，只补一句「内部按轴/四段组织，落点见模块 README」。
+- 核对 [IAM 接入详细设计](<../design/plugins/forge-iam.md>) 与 [开发指南](<../../packages/forge-core-iam/docs/developer-guide.md>) 中指向 `service.mjs`/`client.js` 的表述：两者仍是入口，只补一句「内部按轴/四段组织，落点见模块 README」。
 - 实现记录：模块 README 新增「Host 分轴模块」表（10 行，含各轴拥有的状态与职责边界）与客户端四段 ↔ 锚点区间表；改动落点表补齐 9 行宿主轴。开发约定新增 §4.1「宿主按轴、客户端按段」。IAM 详细设计与开发指南各补一句指向模块 README。
 - 与计划的偏差：根 README 不加结构约定——[AGENTS.md §1](<../../AGENTS.md>) 规定根 README 是产品宣传页，禁止写入检查器规则与开发手册内容；该约定改放[开发约定 §4.1](<../engineering/development-conventions.md#41-结构约定宿主按轴客户端按段>)。
 - 完成条件：`node --run check` 全绿；`git diff --check` 无输出。
@@ -398,9 +398,9 @@ issue 原标准是「拆分后 `client.js`（或其对等生成物）≤ 1200 �
 
 | 层次 | 用例 | 作用 |
 |---|---|---|
-| 既有回归 | `packages/forge-iam/test` 全部（1210 个） | 每单元必跑；宿主的四个敏感函数与客户端的行为路径都在其中 |
-| 既有契约 | [client-shape.test.mjs](<../../packages/forge-iam/test/client-shape.test.mjs>)、[client-managed-models.test.mjs](<../../packages/forge-iam/test/client-managed-models.test.mjs>)、[client-launcher.test.mjs](<../../packages/forge-iam/test/client-launcher.test.mjs>)、`client-signout-behavior` | 继续读 `client.js`，断言不改；证明文案、路由、CSRF 头、插槽 id 未变 |
-| 既有行为 | 5 个使用 [client-panel.mjs](<../../packages/forge-iam/test/support/client-panel.mjs>) 在 `node:vm` 里执行 `client.js` 的测试文件 | 证明挂载、轮询、剪贴板、退出流程未变；U3/U4 的元素树不变由它们守 |
+| 既有回归 | `packages/forge-core-iam/test` 全部（1210 个） | 每单元必跑；宿主的四个敏感函数与客户端的行为路径都在其中 |
+| 既有契约 | [client-shape.test.mjs](<../../packages/forge-core-iam/test/client-shape.test.mjs>)、[client-managed-models.test.mjs](<../../packages/forge-core-iam/test/client-managed-models.test.mjs>)、[client-launcher.test.mjs](<../../packages/forge-core-iam/test/client-launcher.test.mjs>)、`client-signout-behavior` | 继续读 `client.js`，断言不改；证明文案、路由、CSRF 头、插槽 id 未变 |
+| 既有行为 | 5 个使用 [client-panel.mjs](<../../packages/forge-core-iam/test/support/client-panel.mjs>) 在 `node:vm` 里执行 `client.js` 的测试文件 | 证明挂载、轮询、剪贴板、退出流程未变；U3/U4 的元素树不变由它们守 |
 | 新增 | `client-structure.test.mjs`：标记区、入参、依赖方向 | 把 §1.6 的 DRY/SRP/OCP/ISP/DIP 变成回归门 |
 | 新增 | `service-modules.test.mjs`：无横向 import、唯一写者、聚合入口无业务判定 | 把 M2/M3 变成回归门 |
 | 新增 | `client-panel.mjs` 的 hook 序列守卫 | 条件调用 hook 在测试期失败，而不是等实机白屏 |
@@ -412,10 +412,10 @@ issue 原标准是「拆分后 `client.js`（或其对等生成物）≤ 1200 �
 | 项 | 命令/方式 | 预期 |
 |---|---|---|
 | 全量检查 | `node scripts/link-workspace.mjs && node --run check` | exit 0；2723 通过 + 1 跳过 + 新增守卫用例通过 |
-| IAM 单独 | `node --test packages/forge-iam/test` | exit 0 |
-| DRY：状态映射 | `grep -cE "view(\?)?\.state ===" packages/forge-iam/client.js` 与标记区比对 | 全部落在 §1 映射区，或总数降至 ≤ 6（映射函数内的一处 switch） |
-| DRY：存储 | `grep -n "window.localStorage" packages/forge-iam/client.js` | 全部落在 §2 IO 区 |
-| DRY：错误映射 | `grep -c "errorNotice(result.body?.error?.code" packages/forge-iam/client.js` | 0（已被 `expectOk` 取代）或仅 §2 内 1 处 |
+| IAM 单独 | `node --test packages/forge-core-iam/test` | exit 0 |
+| DRY：状态映射 | `grep -cE "view(\?)?\.state ===" packages/forge-core-iam/client.js` 与标记区比对 | 全部落在 §1 映射区，或总数降至 ≤ 6（映射函数内的一处 switch） |
+| DRY：存储 | `grep -n "window.localStorage" packages/forge-core-iam/client.js` | 全部落在 §2 IO 区 |
+| DRY：错误映射 | `grep -c "errorNotice(result.body?.error?.code" packages/forge-core-iam/client.js` | 0（已被 `expectOk` 取代）或仅 §2 内 1 处 |
 | ISP | `client-structure.test.mjs` 的入参断言 | 四个 render 入口键数 ≤ 4 |
 | SRP | `Panel` 行数与 hook 归属 | `Panel` 约 150–200 行，只做装配 |
 | 宿主结构 | `service-modules.test.mjs` | 无横向 import、每字段单写者、装配入口无业务判定 |

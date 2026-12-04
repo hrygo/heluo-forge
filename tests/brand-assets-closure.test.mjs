@@ -120,17 +120,17 @@ test('全仓扩展包图标闭环：所有声明 icon 的现役包均逐字节�
 
   const checked = verifyPackageIconsAgainstManifest(manifestBytes);
   assert.deepEqual(checked, [
-    '@heluo/forge-brand',
-    '@heluo/forge-devops',
-    '@heluo/forge-devops-workbench',
-    '@heluo/forge-engineering',
-    '@heluo/forge-enterprise',
-    '@heluo/forge-experts',
-    '@heluo/forge-gitee',
-    '@heluo/forge-iam',
-    '@heluo/forge-market',
-    '@heluo/forge-policy',
-    '@heluo/forge-skills-manager',
+    '@heluo/forge-core-brand',
+    '@heluo/forge-core-iam',
+    '@heluo/forge-core-policy',
+    '@heluo/forge-engineering-bundle',
+    '@heluo/forge-enterprise-bundle',
+    '@heluo/forge-plugin-devops',
+    '@heluo/forge-plugin-devops-workbench',
+    '@heluo/forge-plugin-experts',
+    '@heluo/forge-plugin-gitee',
+    '@heluo/forge-plugin-market',
+    '@heluo/forge-plugin-skills-manager',
   ]);
 
   // 变异反证：任意源资产变动 1 字节，逐字节闭环判据必须失败
@@ -196,10 +196,10 @@ test('设计语言手册 index.html 零断链且完整展示新现役组件与�
   }
 
   for (const activePkg of [
-    '@heluo/forge-skills-manager',
-    '@heluo/forge-devops-workbench',
-    '@heluo/forge-engineering',
-    '@heluo/forge-experts',
+    '@heluo/forge-plugin-skills-manager',
+    '@heluo/forge-plugin-devops-workbench',
+    '@heluo/forge-engineering-bundle',
+    '@heluo/forge-plugin-experts',
   ]) {
     assert.equal(html.includes(`<code>${activePkg}</code>`), true, `index.html 现役展柜缺少 ${activePkg}`);
   }
@@ -284,10 +284,10 @@ test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
   const prompts = readFileSync(join(REPO_ROOT, 'docs', 'assets', 'branding', 'prompts.md'), 'utf8');
   assert.match(prompts, /06\.\s*`@heluo\/forge-sdd`[^#\n]*已退役归档/u);
   for (const spec of [
-    '12. `@heluo/forge-skills-manager`',
-    '13. `@heluo/forge-devops-workbench`',
-    '14. `@heluo/forge-engineering`',
-    '15. `@heluo/forge-experts`',
+    '12. `@heluo/forge-plugin-skills-manager`',
+    '13. `@heluo/forge-plugin-devops-workbench`',
+    '14. `@heluo/forge-engineering-bundle`',
+    '15. `@heluo/forge-plugin-experts`',
     '16. `@heluo/forge-hindsight`',
   ]) {
     assert.equal(prompts.includes(spec), true, `prompts.md 缺少规范章节：${spec}`);

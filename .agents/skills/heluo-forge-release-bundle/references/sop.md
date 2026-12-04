@@ -47,7 +47,7 @@ git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
 ```
 heluo-enterprise-release-<version>/
   enterprise-plugin/
-    heluo-forge-enterprise-<version>.tgz
+    heluo-forge-enterprise-bundle-<version>.tgz
     private-release.json
     bundle-manifest.json
     SHA256SUMS
@@ -83,7 +83,7 @@ heluo-forge client-secret set --issuer https://iam.corp.example \
 使用 profile 内的标准安装时，从安装企业插件的 profile 目录运行随包 Node 入口。安装器写入的 Web profile 路径为 `$DSH_HOME/profiles/web`，未设置 `DSH_HOME` 时从当前用户的 `.dsh` 目录定位。
 
 ```sh
-node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
+node node_modules/@heluo/forge-enterprise-bundle/node_modules/@heluo/forge-core-iam/bin/heluo-forge.mjs client-secret set --issuer https://iam.corp.example --client-id forge-console --method client_secret_post --ref enterprise-oidc
 ```
 
 由获准的密钥分发工具通过管道或重定向向命令的标准输入发送原始 UTF-8 字节。禁止交互输入、回显、将值放入参数或环境变量；只有密钥原文包含尾部换行时保留该换行。管理员命令通过专用端口保存值级加密的 `iam-client-secret/<ref>`，并绑定 issuer、client ID 和方法。

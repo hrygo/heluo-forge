@@ -81,8 +81,8 @@
 |---|---|---|---|---|---|---|---|---|
 | D-1 | P1 | 架构（企业 Skill 分发） | 用真实宿主 `SkillRegistry`（rc.5）注册后 `await registry.list({})` | 枚举出 `enterprise-issue-delivery`（摘要、不含正文、`resourceBase` 指向包内 `skills/`） | 宿主抛 `TypeError: skill provider "enterprise-clauses" returned skill "enterprise-issue-delivery" with a non-string source`，该层技能目录整体不可枚举 | AC-1、AC-2、AC-16 | `node logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-skill-host.mjs` | 退出码 0 且输出 `PASS D-1 可枚举`、`PASS D-1 resourceBase`（candidate 需带 `source` 与 `resourceBase`） |
 | D-2 | P1 | 架构（企业 Skill 分发） | 同上，`await registry.get('enterprise-issue-delivery')`；并检查 provider 自身两种参数 | 按需返回正文与 `references` 可解析 | `registry.get()` 返回 undefined：provider 的 `get` 只认字符串 name，宿主传 candidate 对象（`dsh-skill/lib/index.js:268`）；离线夹具与安装演练都按 name 调用，故假绿 | AC-1、AC-16 | `node logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-skill-host.mjs` | 退出码 0 且 `PASS D-2 按需取正文`、`PASS D-2 provider 依据`（`get(candidate)` 可用） |
-| D-3 | P1 | 架构（企业组合闭包） | 读 `packages/forge-enterprise/package.json` 依赖与 `cordis.patch.yml` insert 行，对照蓝图 api 与 TECHNICAL §4.2「3 扩为 5 个企业依赖包」 | 依赖与 bundledDependencies 含 `@heluo/forge-devops`、`@heluo/forge-gitee`；patch insert `forge-devops`、`heluo-gitee` | 依赖仅 3 包；insert 仅 credentials/policy/iam/Skill 4 行；装企业组合后本链路所需读面仍缺 | AC-2、AC-16 | `grep -Eq "forge-devops" packages/forge-enterprise/package.json && grep -Eq "heluo-gitee" packages/forge-enterprise/cordis.patch.yml` | 退出码 0 |
-| D-4 | P2 | 文档（口径同步） | 全库检索 gitee 工具面数字 | 文档写 11 个工具（含快照），与 `GITEE_TOOLS` 一致 | `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md` 共 15 处仍写「10 个」，快照工具无任何文档入口 | AC-20、AC-11 | `grep -rn "10 个" packages/forge-gitee/README.md docs/design/plugins/forge-gitee.md docs/design/README.md docs/teamflow/memory.md \| wc -l` | 输出 `0`（改为 11 个并补快照工具说明） |
+| D-3 | P1 | 架构（企业组合闭包） | 读 `packages/forge-enterprise-bundle/package.json` 依赖与 `cordis.patch.yml` insert 行，对照蓝图 api 与 TECHNICAL §4.2「3 扩为 5 个企业依赖包」 | 依赖与 bundledDependencies 含 `@heluo/forge-devops`、`@heluo/forge-gitee`；patch insert `forge-devops`、`heluo-gitee` | 依赖仅 3 包；insert 仅 credentials/policy/iam/Skill 4 行；装企业组合后本链路所需读面仍缺 | AC-2、AC-16 | `grep -Eq "forge-devops" packages/forge-enterprise-bundle/package.json && grep -Eq "heluo-gitee" packages/forge-enterprise-bundle/cordis.patch.yml` | 退出码 0 |
+| D-4 | P2 | 文档（口径同步） | 全库检索 gitee 工具面数字 | 文档写 11 个工具（含快照），与 `GITEE_TOOLS` 一致 | `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、`docs/teamflow/memory.md` 共 15 处仍写「10 个」，快照工具无任何文档入口 | AC-20、AC-11 | `grep -rn "10 个" packages/forge-plugin-gitee/README.md docs/design/plugins/forge-gitee.md docs/design/README.md docs/teamflow/memory.md \| wc -l` | 输出 `0`（改为 11 个并补快照工具说明） |
 | D-5 | P2 | 文档/门禁 | `node scripts/check-docs.mjs`（`pnpm check` 第一步） | `docs: 0 error(s)`，`pnpm check` 全绿 | 1 error：`PRD.md:144` 授权原文含主机绝对路径，`pnpm check` exit 1 | AC-20、AC-12 | `node scripts/check-docs.mjs` | 退出码 0 且输出 `docs: 0 error(s)`（需用户决定：脱敏授权原文，或为授权引文提供检查器例外，不改写引用语义） |
 | D-6 | P2 | 验收举证 | 检查任务夹内是否存在 AC-19 的 9 类场景矩阵 | 存在矩阵：9 类场景各列计数、关联/版本、候选资格、夹具与真实宿主分列 | 无矩阵文件，`packages/`、`tests/` 也无对应场景用例，`TECHNICAL.md:226` 只有一句验收要求 | AC-19 | `node -e "const fs=require('fs');const d='docs/teamflow/20261105-r12-issue-delivery';const keys=['正常首次交接','相同任务重复进入','运行中进入','中断续跑','已完成再进入','关联冲突','版本变化','缺依赖','伪造通过'];const hit=fs.readdirSync(d).filter(f=>f.endsWith('.md')&&!['PRD.md','TECHNICAL.md'].includes(f)).some(f=>{const t=fs.readFileSync(d+'/'+f,'utf8');return keys.every(k=>t.includes(k))});process.exit(hit?0:1)"` | 退出码 0 |
 
@@ -90,7 +90,7 @@
 
 | 项 | 原因 | 补测方法/工具 |
 |---|---|---|
-| 真实 profile 装入/卸载企业组合 | 不装当前 profile（不替换 GUI/不动宿主） | 按 AC-11 的 `dsh --profile <p> --patch packages/forge-enterprise/cordis.patch.yml`，装后 `--dump-config` 与 `skill` 目录枚举，再按包 README 卸载并回读；先写明卸载命令 |
+| 真实 profile 装入/卸载企业组合 | 不装当前 profile（不替换 GUI/不动宿主） | 按 AC-11 的 `dsh --profile <p> --patch packages/forge-enterprise-bundle/cordis.patch.yml`，装后 `--dump-config` 与 `skill` 目录枚举，再按包 README 卸载并回读；先写明卸载命令 |
 | 真实冷启动无警告零残留 | 需重启宿主 | 冷启动后 `dump-config` 计数本插件行 =1、无悬空 id，`skills` 目录可枚举；人工执行 |
 | 真实企业 Gitee/DevOps 读、凭据与 IAM | 无企业对象/凭据 | 用真实 Issue+变更跑 `forge_gitee_issue_read`/`forge_devops_change_context`，核对唯一关联 |
 | 原生 Teamflow 启动/查询/续跑与提交前缀 | 0 次启动（按设计） | 真实宿主跑 9 类场景，核对 start/resume/write 计数与提交首行 `[变更号]`；目标 rc.3 另测 |
@@ -102,6 +102,6 @@
 
 - 主路径探针：`logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-mainpath.mjs`（exit 1，A/A2 失败，其余 5 项通过）。
 - 缺陷检查器：`logs/teamflow/tf-mw39rd97-pmo6is/scripts/qa-r12-skill-host.mjs`（exit 1，4 项失败）；修复后应 exit 0，作为回归。
-- 交付方假绿证据：`scripts/probe/run-bundle-install-rehearsal.mjs:110` 用 `provider.get('enterprise-issue-delivery')`，`packages/forge-enterprise/test/issue-delivery-skill.test.mjs` 同样按 name 调用，两处都不镜像宿主 `get(candidate)` 形状。
+- 交付方假绿证据：`scripts/probe/run-bundle-install-rehearsal.mjs:110` 用 `provider.get('enterprise-issue-delivery')`，`packages/forge-enterprise-bundle/test/issue-delivery-skill.test.mjs` 同样按 name 调用，两处都不镜像宿主 `get(candidate)` 形状。
 - 全量回归：`node --test` 2718/2717/0/1；`pnpm check` exit 1（仅 docs）；`git diff --check` clean；`check-repo`/`check-bundle-tarballs` ok。
 - 本报告状态：`candidate`（不可验收）；用户验收、CI、合入、Issue 状态与业务结束均为**未知**，不得据此关闭任何对象或调用 `change done`／合并／发版。

@@ -1,7 +1,7 @@
 /**
  * Two-package release tree with a staged native resource.
  *
- * `@heluo/forge-enterprise` depends on `@heluo/forge-credentials-keychain`, whose
+ * `@heluo/forge-enterprise-bundle` depends on `@heluo/forge-core-credentials-keychain`, whose
  * `vendor/CHECKSUMS.json` is the single source of truth for the four addons.
  * The build, the artifact verifier and the tests all judge the same record, so
  * the fixture that writes it lives in one place instead of three near-copies.
@@ -16,10 +16,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 /** Member package that ships the native addons. */
-export const MEMBER = '@heluo/forge-credentials-keychain';
+export const MEMBER = '@heluo/forge-core-credentials-keychain';
 
 /** Umbrella package whose tarball is the release artifact. */
-export const ENTRY = '@heluo/forge-enterprise';
+export const ENTRY = '@heluo/forge-enterprise-bundle';
 
 /** Every triple the enterprise release must carry. */
 export const TRIPLES = ['linux-arm64-gnu', 'linux-x64-gnu', 'win32-arm64-msvc', 'win32-x64-msvc'];
@@ -76,7 +76,7 @@ export function createReleaseTree(t, options = {}) {
     put(root, `${path}/README.md`, '# Release tree fixture\n');
     put(root, `${path}/src/index.mjs`, 'export const fixture = true;\n');
   }
-  const vendor = `packages/forge-credentials-keychain/vendor`;
+  const vendor = `packages/forge-core-credentials-keychain/vendor`;
   const files = {};
   for (const triple of triples) {
     const bytes = addonBytes(triple);

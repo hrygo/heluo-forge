@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-const IAM_SRC = readFileSync(join(ROOT, 'packages/forge-iam/client.js'), 'utf8');
-const ENG_SRC = readFileSync(join(ROOT, 'packages/forge-engineering/client.js'), 'utf8');
-const DEVOPS_SRC = readFileSync(join(ROOT, 'packages/forge-devops/client.js'), 'utf8');
-const GITEE_SRC = readFileSync(join(ROOT, 'packages/forge-gitee/client.js'), 'utf8');
+const IAM_SRC = readFileSync(join(ROOT, 'packages/forge-core-iam/client.js'), 'utf8');
+const ENG_SRC = readFileSync(join(ROOT, 'packages/forge-engineering-bundle/client.js'), 'utf8');
+const DEVOPS_SRC = readFileSync(join(ROOT, 'packages/forge-plugin-devops/client.js'), 'utf8');
+const GITEE_SRC = readFileSync(join(ROOT, 'packages/forge-plugin-gitee/client.js'), 'utf8');
 
 const SHARED_CARD_SURFACE_TOKENS = [
   '--dsw-alias-settings-card-fill',
@@ -35,7 +35,7 @@ const SHARED_FORM_AND_BUTTON_TOKENS = [
   '--dsw-radius-xs',
 ];
 
-test('all engineering suite UI packages align core design tokens with @heluo/forge-iam', () => {
+test('all engineering suite UI packages align core design tokens with @heluo/forge-core-iam', () => {
   for (const token of [...SHARED_CARD_SURFACE_TOKENS, ...SHARED_FORM_AND_BUTTON_TOKENS]) {
     assert.ok(IAM_SRC.includes(token), `reference forge-iam must contain ${token}`);
   }

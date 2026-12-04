@@ -17,7 +17,7 @@ import { auditTarball, npmLaunch, parsePackOutput } from '../scripts/lib/bundle-
 // 真实 buildBundle、真实 npm pack、真实 tgz 字节，而不是清单里写了什么。
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const packageDir = join(root, 'packages/forge-gitee');
+const packageDir = join(root, 'packages/forge-plugin-gitee');
 
 const withTemp = (prefix, body) => {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -55,18 +55,18 @@ function readTarball(path) {
 
 test('Gitee 产物将必选底座 peer 固定为真实发布版本，不带任何运行时副本（AC-3）', () => {
   const source = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
-  assert.equal(source.peerDependencies['@heluo/forge-enterprise'], 'workspace:*');
-  assert.notEqual(source.peerDependenciesMeta?.['@heluo/forge-enterprise']?.optional, true);
+  assert.equal(source.peerDependencies['@heluo/forge-enterprise-bundle'], 'workspace:*');
+  assert.notEqual(source.peerDependenciesMeta?.['@heluo/forge-enterprise-bundle']?.optional, true);
 
   withTemp('gitee-bundle-', (dir) => {
-    const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir, version: '2.3.4' });
+    const built = buildBundle({ root, entry: '@heluo/forge-plugin-gitee', destination: dir, version: '2.3.4' });
     const artifact = readTarball(built.tarball);
     const manifest = JSON.parse(artifact.get('package/package.json').toString('utf8'));
 
-    assert.equal(manifest.name, '@heluo/forge-gitee');
+    assert.equal(manifest.name, '@heluo/forge-plugin-gitee');
     assert.equal(manifest.dependencies, undefined, '底座由目标 profile 提供');
     assert.equal(manifest.bundledDependencies, undefined);
-    assert.deepEqual(manifest.peerDependencies, { '@heluo/forge-enterprise': '2.3.4', react: '>=18' });
+    assert.deepEqual(manifest.peerDependencies, { '@heluo/forge-enterprise-bundle': '2.3.4', react: '>=18' });
     assert.deepEqual(manifest.peerDependenciesMeta, { react: { optional: true } }, '只有宿主 React 是可选 peer');
     assert.equal(manifest.devDependencies, undefined);
     assert.ok(![...artifact.keys()].some(path => path.startsWith('package/node_modules/')), '产物不得内嵌策略、底座或 React');
@@ -127,7 +127,7 @@ test('分发内容就是产物内容：源码、补丁层与 README，无测试�
 
   // 声明与实际必须同一份：本产物不带任何 node_modules。
   withTemp('gitee-pack-', (dir) => {
-    const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir });
+    const built = buildBundle({ root, entry: '@heluo/forge-plugin-gitee', destination: dir });
     const shipped = [...readTarball(built.tarball).keys()].map((path) => path.replace(/^package\//u, ''));
     assert.deepEqual(shipped.sort(), [...paths].sort(), '分发清单与产物内容不一致');
   });
@@ -135,7 +135,7 @@ test('分发内容就是产物内容：源码、补丁层与 README，无测试�
 
 test('产物入口与工作区逐字节一致，缺失或被改动都能被测出来（AC-5）；业务补丁随包分发，受控写目录只在底座制品（AC-11）', () => {
   withTemp('gitee-artifact-', (dir) => {
-    const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir });
+    const built = buildBundle({ root, entry: '@heluo/forge-plugin-gitee', destination: dir });
     const artifact = readTarball(built.tarball);
     const entryPath = 'package/src/index.mjs';
 
@@ -160,8 +160,8 @@ test('产物入口与工作区逐字节一致，缺失或被改动都能被测�
     const patch = patchBytes.toString('utf8');
     assert.match(patch, /^ {4}- id: heluo-gitee-gate$/mu);
     assert.match(patch, /inject: \{ forgeEnterpriseBase: true,/u);
-    assert.doesNotMatch(patch, /@heluo\/forge-policy|^\s*catalog:/mu);
-    const baseBundle = buildBundle({ root, entry: '@heluo/forge-enterprise', destination: dir });
+    assert.doesNotMatch(patch, /@heluo\/forge-core-policy|^\s*catalog:/mu);
+    const baseBundle = buildBundle({ root, entry: '@heluo/forge-enterprise-bundle', destination: dir });
     const basePatch = readTarball(baseBundle.tarball).get(patchPath);
     assert.ok(basePatch, '底座产物必须包含共享策略层');
     const catalogRows = basePatch.toString('utf8')
@@ -218,7 +218,7 @@ test('产物入口与工作区逐字节一致，缺失或被改动都能被测�
 
 test('设计索引与包 README 登记的是实现的现状，不是规划（AC-24 / AC-25）', () => {
   const index = readFileSync(join(root, 'docs/design/README.md'), 'utf8');
-  const row = index.split('\n').find((line) => line.startsWith('| `@heluo/forge-gitee`'));
+  const row = index.split('\n').find((line) => line.startsWith('| `@heluo/forge-plugin-gitee`'));
   assert.ok(row, '设计索引必须登记 forge-gitee');
   assert.match(row, /plugins\/forge-gitee\.md/u, '索引行必须指向模块设计');
 

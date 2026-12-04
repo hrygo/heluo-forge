@@ -34,7 +34,7 @@
 
 ### 1.2 概览
 
-`@heluo/forge-experts` 提供「设置 → 专家智能体」、聊天输入框的 `@` 专家候选组，以及新建会话时位于模型选择器左侧的**非阻塞专家选择器**（默认 `local` / `main`，表示不使用专家）。目录呈现获准查看的专家和可披露的能力与权限摘要。「可调用」视图呈现所选组织内当前员工在至少一个有效委派范围内有调用资格的所有专家。用户通过「启用」「停用」按钮管理个人候选。首次使用与新增调用资格默认未启用。管理页独立开放时显示聊天委派尚未开放。 [专家 PRD §3、§4](../../requirements/delegra-experts-prd.md#3-场景与协作方式)
+`@heluo/forge-plugin-experts` 提供「设置 → 专家智能体」、聊天输入框的 `@` 专家候选组，以及新建会话时位于模型选择器左侧的**非阻塞专家选择器**（默认 `local` / `main`，表示不使用专家）。目录呈现获准查看的专家和可披露的能力与权限摘要。「可调用」视图呈现所选组织内当前员工在至少一个有效委派范围内有调用资格的所有专家。用户通过「启用」「停用」按钮管理个人候选。首次使用与新增调用资格默认未启用。管理页独立开放时显示聊天委派尚未开放。 [专家 PRD §3、§4](../../requirements/delegra-experts-prd.md#3-场景与协作方式)
 
 本包独立交付，必须使用同一 profile 内精确匹配、已选择且实际挂载的[企业底座](forge-enterprise.md)；缺失时不装入专家管理、候选与委派入口。底座就绪不证明员工登录、目录可见或委派获准，后者分别由 IAM、组织范围与 Delegra 判定。
 
@@ -71,13 +71,13 @@ Delegra 持有专家目录、权限、接单状态和任务生命周期。插件
 
 ### 3.1 宿主装配与证据
 
-`@heluo/forge-experts` 采用独立的 Host + Client 插件形态。浏览器侧使用一个 `client.js`，通过 `settings.section` 注册管理页，通过 `inputTriggers.registerSource` 注册独立的 `@` 专家组，并通过 `ctx.slots.inject('conversation.input.right', ...)` 在模型选择器左侧注册非阻塞专家选择器（详见 §3.7）。Host 使用经过 DSH 连接鉴权的同源路由提供目录、偏好与候选。`cordis.patch.yml` 装配已核验的宿主服务。真实委派另使用 Forge Policy，在实际外发入口判定动作、目标、内容及所需的本机人工确认。Delegra 独立判定任务的服务端授权与受理。 [DSH 插件高阶规范 §3](../../engineering/dsh-plugin-conventions.md#3-逐条规范) · [接入方案 §3](../../plans/2026-11-18-forge-experts-integration-proposal.md#3-dsh-选择与委派绑定)
+`@heluo/forge-plugin-experts` 采用独立的 Host + Client 插件形态。浏览器侧使用一个 `client.js`，通过 `settings.section` 注册管理页，通过 `inputTriggers.registerSource` 注册独立的 `@` 专家组，并通过 `ctx.slots.inject('conversation.input.right', ...)` 在模型选择器左侧注册非阻塞专家选择器（详见 §3.7）。Host 使用经过 DSH 连接鉴权的同源路由提供目录、偏好与候选。`cordis.patch.yml` 装配已核验的宿主服务。真实委派另使用 Forge Policy，在实际外发入口判定动作、目标、内容及所需的本机人工确认。Delegra 独立判定任务的服务端授权与受理。 [DSH 插件高阶规范 §3](../../engineering/dsh-plugin-conventions.md#3-逐条规范) · [接入方案 §3](../../plans/2026-11-18-forge-experts-integration-proposal.md#3-dsh-选择与委派绑定)
 
 | 接入面 | 2026-11-20 核验依据 | 目标发行物验收 |
 | --- | --- | --- |
 | 管理页与候选 | DSH `dsh-v0.2.1-rc.3` 的 `ui-settings/src/client/contract/slots.ts` 声明根级设置槽。`ui-input-trigger/src/client/service.ts` 的候选源注册返回注销函数。`controller.ts` 的注销会移除当前组，异步重查会在结算前保留旧行 | 验证原生设置页装入、销毁、组标签、已开菜单失效与恢复、其他候选组与原草稿保留 |
 | Host 存储 | 同一标签 `packages/bundle/base/cordis.patch.yml` 装配 `storageDomain`，默认以 DSH 用户目录中的 JSON 后端持久化。`storage-domain/src/index.ts` 与 `domain.ts` 提供版本检查、串行写入及关闭。`storage-json/src/atomic.ts` 定义文件替换的写入完成点。现有 `workspace` 通过公开 `storageDomain.open()` 使用独立数据域 | 在目标 profile 验证依赖已装载、目录归属、单 Host 写入、重启回读、失败恢复及卸载后原数据可读 |
-| Host 路由 | Forge IAM 已使用 `webServer.register`、DSH 连接鉴权和同源事件流。[装配](../../../packages/forge-iam/src/index.mjs) · [路由](../../../packages/forge-iam/src/routes.mjs) | 核对 Client 在目标 Electron 或 Web 连接下的读取、写入、事件断开、重连与失效回读 |
+| Host 路由 | Forge IAM 已使用 `webServer.register`、DSH 连接鉴权和同源事件流。[装配](../../../packages/forge-core-iam/src/index.mjs) · [路由](../../../packages/forge-core-iam/src/routes.mjs) | 核对 Client 在目标 Electron 或 Web 连接下的读取、写入、事件断开、重连与失效回读 |
 | Delegra 权限 | `deploy/v2026.1106.0-r2` 的 `paperclip_list_agents` 按 `agent:read` 提供目录，任务创建另按专家、项目等上下文检查 `tasks:assign` | 用授权员工账号验证组织内调用资格、当前会话范围、接单状态、分页完整性及撤权收敛。[#244](https://github.com/hrygo/heluo-forge/issues/244) |
 
 固定源码提交分别为 DSH `1f81c047fc48fa190a683e469daa699857e9afe8` 与 Delegra `25c86a283a9c787a01911c714618d78df7552af7`。源码核验覆盖接口实现。目标发行物装入和企业授权按表中判据实测。
@@ -97,7 +97,7 @@ flowchart LR
     Send -->|按当次任务授权| Task[Delegra 受限受理]
 ```
 
-下表路径相对于计划中的 `packages/forge-experts/`。
+下表路径相对于计划中的 `packages/forge-plugin-experts/`。
 
 | 部件 | 计划落点 | 职责 |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ flowchart LR
 
 ### 3.3 员工授权与目录
 
-Host 以 Forge IAM 的 `getSession()` 取得当前员工身份快照。专用凭据必须经目标 Delegra 服务验证，并按员工契约绑定本次请求的实例、组织与员工。Host 在凭据取得后、查询出站及发布结果前复验请求仍属于当前作用域。绑定不明或匹配失败时拒绝请求，响应不包含受限字段。浏览器只接收最小展示字段和非凭据的范围标识。 [IAM 凭据接入指南 §3.3](../../../packages/forge-iam/docs/credential-access.md#33-dsh-host-插件宿主服务) · [接入方案 §4](../../plans/2026-11-18-forge-experts-integration-proposal.md#4-delegra-权限隔离与数据)
+Host 以 Forge IAM 的 `getSession()` 取得当前员工身份快照。专用凭据必须经目标 Delegra 服务验证，并按员工契约绑定本次请求的实例、组织与员工。Host 在凭据取得后、查询出站及发布结果前复验请求仍属于当前作用域。绑定不明或匹配失败时拒绝请求，响应不包含受限字段。浏览器只接收最小展示字段和非凭据的范围标识。 [IAM 凭据接入指南 §3.3](../../../packages/forge-core-iam/docs/credential-access.md#33-dsh-host-插件宿主服务) · [接入方案 §4](../../plans/2026-11-18-forge-experts-integration-proposal.md#4-delegra-权限隔离与数据)
 
 Delegra 决定员工在所选组织内可以查看的专家。管理页的「可调用」视图从该目录呈现至少有一个委派范围具备调用资格的专家。候选另按实际会话的委派范围核对调用资格和接单状态。缺少该会话的范围证据时暂停该会话的候选。
 
@@ -200,7 +200,7 @@ Host 在实际发送入口将外发动作、目标及内容交给配置的 `eval
 #### 3.7.3 DSH 插槽方案与工程约束
 
 1. **插槽选型与布局位序**：注册至 DSH `ui-conversation` 声明的 `conversation.input.right`（`kind: 'list'`、`scope: 'session'`），通过 `order`（如 `order: 10`）排在 `conversation.input.model` 紧左侧。不覆写 `conversation.input.model`（`single` 槽，且官方模型弹窗内部无扩展子槽），不抢占 `conversation.hero.agentPreset`（`single` 槽，避免与官方 Agent Preset 冲突）。
-2. **依赖延迟挂接与生命周期回收**：在 `packages/forge-experts/client.js` 中通过 `ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'forge-experts-picker', order: 10 }, ExpertPicker))` 注册，避免依赖插件加载顺序；返回的 disposer 纳入既有 `ctx.effect` 清理链统一释放。
+2. **依赖延迟挂接与生命周期回收**：在 `packages/forge-plugin-experts/client.js` 中通过 `ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'forge-experts-picker', order: 10 }, ExpertPicker))` 注册，避免依赖插件加载顺序；返回的 disposer 纳入既有 `ctx.effect` 清理链统一释放。
 3. **浮层 Portal 与响应式收敛**：DSH docked composer 拥有独立合成层（`will-change: transform`），会成为 `position: fixed` 后代的包含块，下拉面板与 Tooltip **必须**经 `Menu` / `MenuSurface` 的 portal 或 `createPortal(..., document.body)` 渲染。触发器高度与输入栏 `32px` 中心线对齐，样式仅消费 `--dsw-*` 语义变量；窄屏宽度受限时折叠为「图标 + 选中态指示点」，与模型选择器的 `--dsh-composer-model-text-display` 收缩行为保持一致。
 4. **列表过滤排序与隔离边界**：面板内即时搜索遵循 DSH 统一列表过滤顺序（忽略大小写与全半角：名称前缀 → 名称子串 → 词首模糊子序列 → 职责摘要子串）。视图组件严禁直接访问 Cordis `ctx`，仅消费注入的派生 Props；代码合入 `client.js` 既有 `// §5` 与 `// §6` 锚点段（P1），所有错误统一经 `resultCode` / `resultNotice` 解包（P5），并做渲染期防御性判空与本地错误边界兜底，防止未捕获异常触发 DSH 槽位退位（abdication）。
 5. **开放门禁**：遵循 §5 的阶段开放规则，`dispatchEnabled` 关闭时仅在隔离配置验证插槽渲染、候选投影与失效；生产委派未通过 #245 可信绑定验收前不开放生产提交。
@@ -265,23 +265,23 @@ Host 在实际发送入口将外发动作、目标及内容交给配置的 `eval
 | 取证与准入 | `docs/design/plugins/forge-experts.md`（更新） | 按已获证的终端、配置和接口冻结宿主注入、包导出、记录 schema、公开导入与卸载接缝。按阶段记录准入结论及待验项 |
 | 取证与准入、交付 | `docs/design/verification/forge-experts.md` | 实施者记录版本、终端及 profile、制品摘要、安装入口、通过判据、复跑命令和结果。区分合成夹具、固定发行物与企业环境。登记已知和未知格式的保全与恢复 |
 | 交付 | `docs/design/README.md`（更新） | 已登记规划形态。首次取得模块实测记录时在 §2.2 增加结果链接 |
-| 管理包 | `packages/forge-experts/package.json` | 声明 `private: true`、核验通过的 `engines.dsh` 下限、`node --test` 入口、Host 与 Client 导出、补丁层、语言与图标资源。包体闭包含实际声明的依赖和出口 |
-| 管理包、可信委派 | `packages/forge-experts/cordis.patch.yml` | 注册该模块和适用配置。目标 profile 通过公开装配提供 IAM、连接、Web Server 与 `storageDomain`。真实委派接入经验证的 Policy 门禁 |
+| 管理包 | `packages/forge-plugin-experts/package.json` | 声明 `private: true`、核验通过的 `engines.dsh` 下限、`node --test` 入口、Host 与 Client 导出、补丁层、语言与图标资源。包体闭包含实际声明的依赖和出口 |
+| 管理包、可信委派 | `packages/forge-plugin-experts/cordis.patch.yml` | 注册该模块和适用配置。目标 profile 通过公开装配提供 IAM、连接、Web Server 与 `storageDomain`。真实委派接入经验证的 Policy 门禁 |
 | 管理包 | `pnpm-lock.yaml`（更新） | 记录新增工作区包及实际依赖解析。用项目锁定的 pnpm 更新，并复验冻结锁文件安装 |
-| 管理包、可信委派 | `packages/forge-experts/src/index.mjs` | 使用 `inject` 装配 Host 服务、同源路由和各职责模块。装入时建立存储句柄、路由和事件订阅，退出时释放。可信委派阶段接入选择校验与 Policy |
-| 管理包 | `packages/forge-experts/src/scope.mjs` | 维护当前员工、实例、组织和作用域代次。验证连接身份和员工凭据映射，为请求、缓存和晚到结果提供可校验的范围 |
-| 管理包 | `packages/forge-experts/src/catalog.mjs` | 按实际员工接口加载目录、调用与接单资格。按授权后的结果分页，保留完成状态。核验响应和有效期，并合并同一范围的并发读 |
-| 管理包 | `packages/forge-experts/src/preferences.mjs` | 接入 `forge_experts` 原生存储域。按 §3.4 处理版本、并发、确认回读、授权变化与存储恢复。只发布已确认状态 |
-| 管理包、候选与可信委派 | `packages/forge-experts/src/routes.mjs` | 管理阶段接入目录、单项偏好和同源通知。候选阶段取证 `mentions` 投影，可信绑定接入获证的发送接缝。统一输入校验、连接鉴权、版本、错误和生命周期 |
-| 管理包、候选与可信委派 | `packages/forge-experts/client.js` | 用单 bundle 在设置槽呈现目录、授权摘要、启停和搜索。在隔离环境验证原生候选组和失效，可信委派阶段开放生产点选。通过 Host 回读处理保存未定与重连 |
-| 管理包 | `packages/forge-experts/locale/en.json`、`packages/forge-experts/locale/zh.json`、`packages/forge-experts/icon.svg` | 声明对应语种的 `meta.title`、`meta.description`、按钮和状态。包内图标采用项目已授权的品牌资源，核对清单与导出路径 |
-| 管理包、交付 | `packages/forge-experts/README.md` | 说明安装形态、依赖、管理入口、使用条件与实际验证范围。引用模块设计和实测记录 |
-| 管理包 | `packages/forge-experts/test/scope-catalog.test.mjs`、`packages/forge-experts/test/preferences.test.mjs` | 前者覆盖组织及账号隔离、两类访问资格、分页和回包顺序。后者覆盖默认值、版本冲突、授权连续性、持久成功与失败、未知结果及重开 |
-| 管理包、`@` 联动 | `packages/forge-experts/test/routes.test.mjs`、`packages/forge-experts/test/client.test.mjs` | 通过模块的正常路由和 Client 注册，验证认证、按钮操作、保存失败、回读、SSE 中断及旧候选移除。联动阶段覆盖相同专家 ID 在不同会话范围的变化 |
-| 管理包、`@` 联动 | `packages/forge-experts/test/package-shape.test.mjs`、`packages/forge-experts/test/structure.test.mjs` | 校验清单、Client 单 bundle、locale、补丁层与关闭行为。按符号责任校验 Host 状态所有权、跨轴注入、候选失效和唯一错误解析。用临时变异证明每项结构守卫会失败 |
-| 可信委派 | `packages/forge-experts/src/selection.mjs`、`packages/forge-experts/test/selection.test.mjs` | 通过 #245 已核验的公开接缝准备并绑定员工、专家、实际会话、草稿与原生提交。验证同名、普通文本、重复与复制、过期、内容变化和各阶段的草稿恢复 |
-| 可信委派 | `packages/forge-experts/src/dispatch.mjs`、`packages/forge-experts/test/dispatch.test.mjs` | 经正式 Host 工具入口消费本次绑定，在实际传输前执行 §3.6。通过 #247 唯一持有的请求关联端口持久化 `requestId` 与员工、原会话的最小关系。未知结果按原 `requestId` 授权回查。覆盖模型未调用、停用与出站两种顺序、拒发、重复派发与丢回执重启 |
-| 固定发行物验收 | `packages/forge-experts/test/host-install.test.mjs` | 显式指定终端和独立制品目录，按已获证的公开安装入口装入临时环境。分别执行 Host 装配与原生管理页用例，记录目标实际产物、重启、卸载和回退结果 |
+| 管理包、可信委派 | `packages/forge-plugin-experts/src/index.mjs` | 使用 `inject` 装配 Host 服务、同源路由和各职责模块。装入时建立存储句柄、路由和事件订阅，退出时释放。可信委派阶段接入选择校验与 Policy |
+| 管理包 | `packages/forge-plugin-experts/src/scope.mjs` | 维护当前员工、实例、组织和作用域代次。验证连接身份和员工凭据映射，为请求、缓存和晚到结果提供可校验的范围 |
+| 管理包 | `packages/forge-plugin-experts/src/catalog.mjs` | 按实际员工接口加载目录、调用与接单资格。按授权后的结果分页，保留完成状态。核验响应和有效期，并合并同一范围的并发读 |
+| 管理包 | `packages/forge-plugin-experts/src/preferences.mjs` | 接入 `forge_experts` 原生存储域。按 §3.4 处理版本、并发、确认回读、授权变化与存储恢复。只发布已确认状态 |
+| 管理包、候选与可信委派 | `packages/forge-plugin-experts/src/routes.mjs` | 管理阶段接入目录、单项偏好和同源通知。候选阶段取证 `mentions` 投影，可信绑定接入获证的发送接缝。统一输入校验、连接鉴权、版本、错误和生命周期 |
+| 管理包、候选与可信委派 | `packages/forge-plugin-experts/client.js` | 用单 bundle 在设置槽呈现目录、授权摘要、启停和搜索。在隔离环境验证原生候选组和失效，可信委派阶段开放生产点选。通过 Host 回读处理保存未定与重连 |
+| 管理包 | `packages/forge-plugin-experts/locale/en.json`、`packages/forge-plugin-experts/locale/zh.json`、`packages/forge-plugin-experts/icon.svg` | 声明对应语种的 `meta.title`、`meta.description`、按钮和状态。包内图标采用项目已授权的品牌资源，核对清单与导出路径 |
+| 管理包、交付 | `packages/forge-plugin-experts/README.md` | 说明安装形态、依赖、管理入口、使用条件与实际验证范围。引用模块设计和实测记录 |
+| 管理包 | `packages/forge-plugin-experts/test/scope-catalog.test.mjs`、`packages/forge-plugin-experts/test/preferences.test.mjs` | 前者覆盖组织及账号隔离、两类访问资格、分页和回包顺序。后者覆盖默认值、版本冲突、授权连续性、持久成功与失败、未知结果及重开 |
+| 管理包、`@` 联动 | `packages/forge-plugin-experts/test/routes.test.mjs`、`packages/forge-plugin-experts/test/client.test.mjs` | 通过模块的正常路由和 Client 注册，验证认证、按钮操作、保存失败、回读、SSE 中断及旧候选移除。联动阶段覆盖相同专家 ID 在不同会话范围的变化 |
+| 管理包、`@` 联动 | `packages/forge-plugin-experts/test/package-shape.test.mjs`、`packages/forge-plugin-experts/test/structure.test.mjs` | 校验清单、Client 单 bundle、locale、补丁层与关闭行为。按符号责任校验 Host 状态所有权、跨轴注入、候选失效和唯一错误解析。用临时变异证明每项结构守卫会失败 |
+| 可信委派 | `packages/forge-plugin-experts/src/selection.mjs`、`packages/forge-plugin-experts/test/selection.test.mjs` | 通过 #245 已核验的公开接缝准备并绑定员工、专家、实际会话、草稿与原生提交。验证同名、普通文本、重复与复制、过期、内容变化和各阶段的草稿恢复 |
+| 可信委派 | `packages/forge-plugin-experts/src/dispatch.mjs`、`packages/forge-plugin-experts/test/dispatch.test.mjs` | 经正式 Host 工具入口消费本次绑定，在实际传输前执行 §3.6。通过 #247 唯一持有的请求关联端口持久化 `requestId` 与员工、原会话的最小关系。未知结果按原 `requestId` 授权回查。覆盖模型未调用、停用与出站两种顺序、拒发、重复派发与丢回执重启 |
+| 固定发行物验收 | `packages/forge-plugin-experts/test/host-install.test.mjs` | 显式指定终端和独立制品目录，按已获证的公开安装入口装入临时环境。分别执行 Host 装配与原生管理页用例，记录目标实际产物、重启、卸载和回退结果 |
 
 固定版本在宿主上下文注入 `storageDomain.open()`，`defineDomain` 是包导出，记录 schema 使用 Zod。安装前探针须复用构建器的 `--root` 临时工作区入口并通过相同 tarball 闭包。按公开安装入口装入实际目标 profile，验证 `storageDomain`、包导出和 schema 的实际解析来源及同存储域重启回读。探针检查两个 Host 指向同一目录时的写入归属，证明该存储域只有一个 Host 写入。现行闭包仅允许可选 `react` 宿主 peer。任一必要接缝无法通过时保留建包阻塞，由设计取证确定可行接口。 [包体闭包规则](../../../scripts/lib/bundle-rules.mjs) · [发布约定](../../engineering/development-conventions.md#7-版本与发布)
 
@@ -311,10 +311,10 @@ DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web node scripts/probe/run-forge-exper
 管理包和实际安装用例落地后从仓库根目录构建独立制品并复跑。目标终端记录相容回退制品及安装入口。无制品或目标运行时的自动跳过显示为 `NOT RUN`。
 
 ```sh
-pnpm --filter @heluo/forge-experts test
+pnpm --filter @heluo/forge-plugin-experts test
 forge_experts_artifacts=$(mktemp -d)
-node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-experts "$forge_experts_artifacts"
-DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web FORGE_EXPERTS_ARTIFACT_DIR="$forge_experts_artifacts" node --test packages/forge-experts/test/host-install.test.mjs
+node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-plugin-experts "$forge_experts_artifacts"
+DSH_BIN=/path/to/dsh FORGE_EXPERTS_TARGET=web FORGE_EXPERTS_ARTIFACT_DIR="$forge_experts_artifacts" node --test packages/forge-plugin-experts/test/host-install.test.mjs
 pnpm check
 git diff --check
 ```

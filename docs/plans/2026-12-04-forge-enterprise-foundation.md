@@ -76,16 +76,16 @@ flowchart LR
 
 ### Task 2: 统一 Host 底座门禁及 DOP 身份约束
 
-**文件：** `packages/forge-enterprise/src/index.mjs`、`packages/forge-enterprise/src/base.mjs`、底座与六个下游补丁、DOP 现有调用链与测试、`tests/plugin-patch-layers.test.mjs`、[原生 Host 探针](../../tests/forge-enterprise-host.test.mjs)、各包装配测试。
+**文件：** `packages/forge-enterprise-bundle/src/index.mjs`、`packages/forge-enterprise-bundle/src/base.mjs`、底座与六个下游补丁、DOP 现有调用链与测试、`tests/plugin-patch-layers.test.mjs`、[原生 Host 探针](../../tests/forge-enterprise-host.test.mjs)、各包装配测试。
 
 **接口：** `forgeEnterpriseBase` 是 Host Cordis 生命周期服务，挂载依赖 `profileContext`、`iam`、`policy` 和企业凭据提供方；值仅含上文 4 项。复用 `heluo-iam`、`heluo-policy` 和既有子行 ID。`requireEmployeeSession`/`assertEmployeeSession` 或实际等价接口收敛在 DOP 的 `employee-session.mjs`，不向 Agent 暴露身份凭据。
 
 - [x] RED：断言六个下游无底座不产生能力行；只安装未选择、错 profile、核心成员停用、重复套件选择不算就绪。写 DOP 当前 IAM 用户改变后不执行、不交付旧响应，以及正版会话正常请求的测试。
-- [x] GREEN：发布和撤销底座服务；全量下游改吃同一个门禁；移除 DOP/Gitee/工程套件里的共享政策复制，保留设置、Skill、配置行和独立能力开关。可选插件未安装不影响底座。带单个业务包或套件的真正 DSH 启动应观察到 `policy` 唯一且授权状态区分清楚。执行 `node --test tests/plugin-patch-layers.test.mjs packages/forge-enterprise/test/*.test.mjs packages/forge-devops/test/{flow,read,tools}.test.mjs` 与锁定宿主探针。
+- [x] GREEN：发布和撤销底座服务；全量下游改吃同一个门禁；移除 DOP/Gitee/工程套件里的共享政策复制，保留设置、Skill、配置行和独立能力开关。可选插件未安装不影响底座。带单个业务包或套件的真正 DSH 启动应观察到 `policy` 唯一且授权状态区分清楚。执行 `node --test tests/plugin-patch-layers.test.mjs packages/forge-enterprise-bundle/test/*.test.mjs packages/forge-plugin-devops/test/{flow,read,tools}.test.mjs` 与锁定宿主探针。
 
 ### Task 3: 交付、锁定版管理保护和回退
 
-**文件：** `packages/forge-enterprise/src/managed-plugins.mjs`（及必要的包管理适配）、企业补丁、`scripts/init-enterprise-plugin.mjs`、员工/桌面首启和相关夹具、`tests/init-enterprise-plugin.test.mjs`、Host 探针。**不**把注册和探测放进通用 `forge-policy`。
+**文件：** `packages/forge-enterprise-bundle/src/managed-plugins.mjs`（及必要的包管理适配）、企业补丁、`scripts/init-enterprise-plugin.mjs`、员工/桌面首启和相关夹具、`tests/init-enterprise-plugin.test.mjs`、Host 探针。**不**把注册和探测放进通用 `forge-policy`。
 
 **接口：** 从现有安装证据识别受管 profile，`forgeManagedProtection` 单独报告 `active | unavailable | unverified`。底座版本/选中检查与已安装文件摘要分开输出；`--engineering`、版本对齐和证据原样兼容。授权维护在停宿主且目标验证后执行，失败仍给精确的已回退或未确认结论。
 

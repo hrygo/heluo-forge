@@ -100,9 +100,9 @@
 分支 `fix/acceptance-20261026`（基线 `6aaf0e9` 上 +8）：`21d79aa`（#27）、`09da095`（#24/#21/#23）、`9414433`（#37）、`db26c4b`（#21）、`5bcbdd1`（#21）、`73685cb`（#37/#21）、`223b989`（#37/#28）、`b8d7bf2`（#37/#28）。
 
 ```sh
-node --test packages/forge-policy/test/*.test.mjs        # 148/148
-node --test packages/forge-devops/test/*.test.mjs         # 29/29
-node --test packages/forge-enterprise/test/*.test.mjs     # 31/31
+node --test packages/forge-core-policy/test/*.test.mjs        # 148/148
+node --test packages/forge-plugin-devops/test/*.test.mjs         # 29/29
+node --test packages/forge-enterprise-bundle/test/*.test.mjs     # 31/31
 node scripts/check-docs.mjs && git diff --check
 pnpm check   # 全量（收口时执行）
 ```

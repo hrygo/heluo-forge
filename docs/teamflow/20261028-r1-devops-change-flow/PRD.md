@@ -4,7 +4,7 @@
 
 基线依赖：无
 
-> 本需求是 heluo-forge 产品线的首个 TeamFlow 需求，没有前置任务夹。仓库既有资产（`packages/forge-devops` 只读骨架、`@heluo/forge-policy` 门禁、`@heluo/forge-enterprise` 组合与自包含 tarball 构建链路）作为**现状输入**写入背景，不作为基线依赖项。
+> 本需求是 heluo-forge 产品线的首个 TeamFlow 需求，没有前置任务夹。仓库既有资产（`packages/forge-plugin-devops` 只读骨架、`@heluo/forge-policy` 门禁、`@heluo/forge-enterprise` 组合与自包含 tarball 构建链路）作为**现状输入**写入背景，不作为基线依赖项。
 
 ## 1. 背景与目标
 
@@ -12,7 +12,7 @@
 
 | 事实 | 证据 |
 |---|---|
-| 只读骨架已落地、写动作全关 | `packages/forge-devops/README.md`：四个只读工具 `forge_devops_change_read` / `forge_devops_repository_read` / `forge_devops_issue_read` / `forge_devops_pr_read`，参数名必须是 `target`（门禁只读 `exec.arguments.target`），策略缺失时拒绝挂载；企业 CLI **未联调** |
+| 只读骨架已落地、写动作全关 | `packages/forge-plugin-devops/README.md`：四个只读工具 `forge_devops_change_read` / `forge_devops_repository_read` / `forge_devops_issue_read` / `forge_devops_pr_read`，参数名必须是 `target`（门禁只读 `exec.arguments.target`），策略缺失时拒绝挂载；企业 CLI **未联调** |
 | 宿主里是靠手写 `file://` 补丁行挂上的，不是安装进来的 | `$DSH_HOME/profiles/web/cordis.patch.yml` 的「Heluo Forge UAT 叠加（2026-10-28，可整段删除回退）」段：`forge-policy`、`heluo-uat-reader`、`forge-devops` 三行 `name` 都是外部 worktree 的绝对路径，`allowWrites: false` |
 | profile 的 `dsh.profile.bundles` 里没有任何 `@heluo/*` | `$DSH_HOME/profiles/web/package.json` 的 bundles 列表 |
 | 可安装的声明与闭包机制已有先例 | 已装插件 `dsh-plugin-teamflow@0.3.2` 的 `dsh.bundle.patch` + `files` + 全部 `@deepseek-ai/*` 走 optional peer；`scripts/build-enterprise-bundle.mjs`（ADR-12/#37）在构建期把 `workspace:*` 闭包成精确版本 |

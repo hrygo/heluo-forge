@@ -12,9 +12,9 @@ import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { auditTarball, checkBundleClosure } from '../scripts/lib/bundle-rules.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const base = '@heluo/forge-enterprise';
-const internal = ['forge-brand', 'forge-credentials-keychain', 'forge-iam', 'forge-policy'];
-const historical = 'forge-market';
+const base = '@heluo/forge-enterprise-bundle';
+const internal = ['forge-core-brand', 'forge-core-credentials-keychain', 'forge-core-iam', 'forge-core-policy'];
+const historical = 'forge-plugin-market';
 const manifestOf = (name) => JSON.parse(readFileSync(join(root, 'packages', name, 'package.json'), 'utf8'));
 const exact = '10.2.3';
 
@@ -42,22 +42,22 @@ test('every active downstream bundle declares a required profile-supplied base a
     }
   }
   assert.deepEqual(active.sort(), [
-    'forge-devops', 'forge-devops-workbench', 'forge-engineering', 'forge-experts', 'forge-gitee', 'forge-skills-manager',
+    'forge-engineering-bundle', 'forge-plugin-devops', 'forge-plugin-devops-workbench', 'forge-plugin-experts', 'forge-plugin-gitee', 'forge-plugin-skills-manager',
   ]);
   for (const name of internal) assert.equal(manifestOf(name).dsh?.bundle, undefined, name);
-  assert.deepEqual(Object.keys(manifestOf('forge-enterprise').dependencies).sort(), internal.map((name) => `@heluo/${name}`).sort());
+  assert.deepEqual(Object.keys(manifestOf('forge-enterprise-bundle').dependencies).sort(), internal.map((name) => `@heluo/${name}`).sort());
 });
 
 test('the released suite and its DOP/Gitee members bind the same base without bundling it or policy', (t) => {
-  const built = buildBundle({ entry: '@heluo/forge-engineering', destination: temp(t), version: exact });
+  const built = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: temp(t), version: exact });
   const entries = readBundleEntries(built.tarball, { withContent: true });
   const fromArchive = (path) => JSON.parse(entries.find((entry) => entry.path === path).content.toString('utf8'));
   assert.equal(built.manifest.peerDependencies?.[base], exact);
-  assert.deepEqual(Object.keys(built.members).sort(), ['@heluo/forge-devops', '@heluo/forge-gitee']);
+  assert.deepEqual(Object.keys(built.members).sort(), ['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee']);
   for (const name of Object.keys(built.members)) {
     assert.equal(fromArchive(`node_modules/${name}/package.json`).peerDependencies[base], exact);
   }
-  assert.ok(!entries.some(({ path }) => path.startsWith('node_modules/@heluo/forge-enterprise/')));
+  assert.ok(!entries.some(({ path }) => path.startsWith('node_modules/@heluo/forge-enterprise-bundle/')));
   assert.equal(verifyBundle(built.tarball).ok, true);
   const patch = entries.find(({ path }) => path === 'cordis.patch.yml').content.toString();
   const archivedCopy = (name, patchText, extras = []) => {
@@ -67,7 +67,7 @@ test('the released suite and its DOP/Gitee members bind the same base without bu
     })), ...extras]));
     return verifyBundle(target).errors.join('\n');
   };
-  assert.match(archivedCopy('wrong-suite-member.tgz', patch.replace('./node_modules/@heluo/forge-devops/src/index.mjs', '@heluo/forge-devops')), /suite member must resolve from its own bundled copy/u);
+  assert.match(archivedCopy('wrong-suite-member.tgz', patch.replace('./node_modules/@heluo/forge-plugin-devops/src/index.mjs', '@heluo/forge-plugin-devops')), /suite member must resolve from its own bundled copy/u);
   assert.match(archivedCopy('extra-layer.tgz', patch, [{ path: 'cordis.patch.extra.yml', body: '- insert: []' }]), /must not ship extra patch layers/u);
 
 });
@@ -75,7 +75,7 @@ test('the released suite and its DOP/Gitee members bind the same base without bu
 test('archive verification requires actual nested v1 members and anchored targets, without sidecars', (t) => {
   const dir = temp(t);
   const enterprise = buildBundle({ destination: join(dir, 'base'), version: exact });
-  const suite = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'suite'), version: exact });
+  const suite = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: join(dir, 'suite'), version: exact });
   const witness = (built, artifact, keep, transform = (_, content) => content) => {
     const target = join(dir, artifact);
     writeFileSync(target, writeBundleTarball(readBundleEntries(built.tarball, { withContent: true })
@@ -84,18 +84,18 @@ test('archive verification requires actual nested v1 members and anchored target
   };
   assert.equal(verifyBundle(enterprise.tarball).ok, true);
   assert.equal(verifyBundle(suite.tarball).ok, true);
-  const iam = 'node_modules/@heluo/forge-iam/package.json';
-  assert.match(witness(enterprise, 'missing-iam.tgz', path => path !== iam), /missing bundled member @heluo\/forge-iam/u);
+  const iam = 'node_modules/@heluo/forge-core-iam/package.json';
+  assert.match(witness(enterprise, 'missing-iam.tgz', path => path !== iam), /missing bundled member @heluo\/forge-core-iam/u);
   assert.match(witness(enterprise, 'skewed-iam.tgz', () => true, (path, content) => {
     if (path !== iam) return content;
     return JSON.stringify({ ...JSON.parse(content.toString()), version: '10.2.2' });
-  }), /bundled member identity or version mismatch for @heluo\/forge-iam/u);
-  assert.match(witness(suite, 'missing-devops-target.tgz', path => path !== 'node_modules/@heluo/forge-devops/src/index.mjs'), /missing suite entry.*forge-devops/u);
+  }), /bundled member identity or version mismatch for @heluo\/forge-core-iam/u);
+  assert.match(witness(suite, 'missing-devops-target.tgz', path => path !== 'node_modules/@heluo/forge-plugin-devops/src/index.mjs'), /missing suite entry.*forge-plugin-devops/u);
 });
 
 test('raw archives cannot opt out or copy a second base, and internal packages cannot ship as release roots', (t) => {
   const label = 'fixture';
-  const good = { name: '@heluo/forge-gitee', version: exact, peerDependencies: { [base]: exact } };
+  const good = { name: '@heluo/forge-plugin-gitee', version: exact, peerDependencies: { [base]: exact } };
   const packed = ['package.json', 'README.md'].map((path) => ({ path }));
   assert.deepEqual(auditTarball({ label, manifest: good, packed }), []);
   for (const manifest of [
@@ -106,8 +106,8 @@ test('raw archives cannot opt out or copy a second base, and internal packages c
     { ...good, dependencies: { [base]: exact }, bundledDependencies: [base] },
   ]) assert.match(auditTarball({ label, manifest, packed }).join('\n'), /enterprise base/u);
   assert.match(auditTarball({ label, manifest: good, packed: [...packed, { path: `node_modules/${base}/package.json` }] }).join('\n'), /enterprise base/u);
-  assert.throws(() => buildBundle({ entry: '@heluo/forge-iam', destination: temp(t) }), /internal.*release root/u);
-  assert.throws(() => buildBundle({ entry: '@heluo/forge-market', destination: temp(t) }), /historical.*release root/u);
+  assert.throws(() => buildBundle({ entry: '@heluo/forge-core-iam', destination: temp(t) }), /internal.*release root/u);
+  assert.throws(() => buildBundle({ entry: '@heluo/forge-plugin-market', destination: temp(t) }), /historical.*release root/u);
 });
 
 test('the complete workspace satisfies the dependency contract', () => {
@@ -120,7 +120,7 @@ test('independent private pairing pins even the real archive and rejects a stale
   const dir = temp(t);
   const version = '0.2.0-corp.3';
   const built = JSON.parse(execFileSync(process.execPath, [
-    join(root, 'scripts/build-enterprise-bundle.mjs'), '--entry', '@heluo/forge-devops-workbench', '--version', version, join(dir, 'valid'),
+    join(root, 'scripts/build-enterprise-bundle.mjs'), '--entry', '@heluo/forge-plugin-devops-workbench', '--version', version, join(dir, 'valid'),
   ], { encoding: 'utf8' }));
   assert.equal(verifyBundle(built.tarball).ok, true);
   const entries = readBundleEntries(built.tarball, { withContent: true });

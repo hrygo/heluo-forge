@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-02 |
 | 门禁 | W0 已过 → W1 已落代码/资产 → W2（1 已交付，4 待真机截图） → W3 文档与清单就绪（待真机实测）。「小原办公」员工入口按启动 UX 方案 §1.1 验收 |
 
-> 编制依据：2026-12-01 核验仓库现状（[根 README](../../README.md)、[产品手册](../product-manual.md)、[品牌与外观详细设计](../design/plugins/forge-brand.md)、[品牌全景页](../assets/branding/cyber-long/index.html)、[品牌生图规范](../assets/branding/prompts.md)、[品牌资产清单](../assets/branding/cyber-long/manifest.json)，以及 `packages/forge-brand/`、`packages/forge-iam/`、`services/forge-desktop/`、`scripts/release-delivery.mjs` 源码）与 2025–2026 年企业 AI 研发平台及智能个人助理最佳实践调研；并记录负责人于 2026-12-01 确认采用四项推荐品牌决策（UI 与日常主称谓「河洛」、正式抬头「河洛 · Heluo Forge」并取消客户端「企业版」后缀；视觉主调「精密藏蓝 + 瓷白/深石板双模式」；Slogan 方案 A；按 P0→P1→P2 分波次落地）。2026-12-02 负责人确认正式产品名「小原办公 / XiaoYuan Work」及助手名「小原」，执行范围与验收见[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)。**未验项**：所有真机浅/深双模式渲染、企业内网 IAM 回调实测、银河麒麟 Web 应用窗口实机体验与 800 人试点口碑指标均待对应门禁实测，本方案落盘不构成生产就绪声明。
+> 编制依据：2026-12-01 核验仓库现状（[根 README](../../README.md)、[产品手册](../product-manual.md)、[品牌与外观详细设计](../design/plugins/forge-brand.md)、[品牌全景页](../assets/branding/cyber-long/index.html)、[品牌生图规范](../assets/branding/prompts.md)、[品牌资产清单](../assets/branding/cyber-long/manifest.json)，以及 `packages/forge-core-brand/`、`packages/forge-core-iam/`、`services/forge-desktop/`、`scripts/release-delivery.mjs` 源码）与 2025–2026 年企业 AI 研发平台及智能个人助理最佳实践调研；并记录负责人于 2026-12-01 确认采用四项推荐品牌决策（UI 与日常主称谓「河洛」、正式抬头「河洛 · Heluo Forge」并取消客户端「企业版」后缀；视觉主调「精密藏蓝 + 瓷白/深石板双模式」；Slogan 方案 A；按 P0→P1→P2 分波次落地）。2026-12-02 负责人确认正式产品名「小原办公 / XiaoYuan Work」及助手名「小原」，执行范围与验收见[启动 UX 实施方案 §1.1](2026-12-01-app-launch-journey-and-ux-upgrade.md#11-小原办公员工入口统一实施方案)。**未验项**：所有真机浅/深双模式渲染、企业内网 IAM 回调实测、银河麒麟 Web 应用窗口实机体验与 800 人试点口碑指标均待对应门禁实测，本方案落盘不构成生产就绪声明。
 >
 > 关联文档：[产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[需求与场景基线](../requirements/requirements-baseline.md)、[总体架构设计](../architecture/platform-architecture.md)、[逐模块设计索引](../design/README.md)、[推广实施方案](rollout-plan.md)、[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)。
 
@@ -65,8 +65,8 @@
 | 类别 | 现状实测证据与涉及路径 | 对品牌格调与接受度的影响 |
 |---|---|---|
 | **定位口径与锁标副标滞后** | [根 README](../../README.md) 主打「企业级智能研发平台 × 智能个人助理」（研发在前），[产品手册](../product-manual.md) 写「以智能个人助理为核心，智能研发是特化场景」（助理在前）；主视觉锁标 `docs/assets/branding/cyber-long/primary/lockup-horizontal.png` 与 `wordmark-color.svg` 副标仍只写「企业级智能研发平台」 | 非研发岗位员工第一眼易误判为“纯研发工具”，难以建立全员工作台心智；材料间存在认知落差 |
-| **三套视觉语言割裂与浅底失效** | 品牌全景页 `cyber-long/index.html` 采用 `#070C16` + `#00F5FF` 霓虹风；蓝图与价值矩阵 SVG 采用瓷白 `#F4F8FC` + 藏蓝 `#003584` 编辑风；`packages/forge-brand/src/config.mjs` 使用 `#2563eb`。<br>同时 `primary/wordmark-color.svg` 中文“河洛”填色 `#FFFFFF`（浅底不可见），`lockup-horizontal.png` 白底配 `#00F5FF` 对比度不足 | 视觉气质不统一；浅色背景展示直接失效；霓虹风偏重极客/游戏感，缺少企业日常工作台的沉静与精密感 |
-| **命名冗长与宿主名称“穿帮”** | 名称在「河洛」「河洛 · Heluo Forge」「河洛 Forge 企业版」「河洛 Forge」间混用；`packages/forge-iam/src/routes.mjs` 与 `packages/forge-iam/client.js` 在 OAuth 回调页和认证向导中直接向员工展示「返回 DeepSeek Harness」「DeepSeek Harness 不收集或存储您的企业账号密码」 | 「企业版」后缀带有售卖感与 IT 强推感；普通员工在首次登录即看到陌生的底层宿主名，产生割裂感并削弱信任 |
+| **三套视觉语言割裂与浅底失效** | 品牌全景页 `cyber-long/index.html` 采用 `#070C16` + `#00F5FF` 霓虹风；蓝图与价值矩阵 SVG 采用瓷白 `#F4F8FC` + 藏蓝 `#003584` 编辑风；`packages/forge-core-brand/src/config.mjs` 使用 `#2563eb`。<br>同时 `primary/wordmark-color.svg` 中文“河洛”填色 `#FFFFFF`（浅底不可见），`lockup-horizontal.png` 白底配 `#00F5FF` 对比度不足 | 视觉气质不统一；浅色背景展示直接失效；霓虹风偏重极客/游戏感，缺少企业日常工作台的沉静与精密感 |
+| **命名冗长与宿主名称“穿帮”** | 名称在「河洛」「河洛 · Heluo Forge」「河洛 Forge 企业版」「河洛 Forge」间混用；`packages/forge-core-iam/src/routes.mjs` 与 `packages/forge-core-iam/client.js` 在 OAuth 回调页和认证向导中直接向员工展示「返回 DeepSeek Harness」「DeepSeek Harness 不收集或存储您的企业账号密码」 | 「企业版」后缀带有售卖感与 IT 强推感；普通员工在首次登录即看到陌生的底层宿主名，产生割裂感并削弱信任 |
 | **图标族谱断层与首启页运维味重** | `forge-skills-manager`、`forge-gateway`、`forge-market`、`forge-credentials-keychain` 缺 `icon.svg`；`forge-devops-workbench` 使用「蓝橙小火箭图标」脱离苍螭家族；`forge-engineering` 借用 `forge-cli`；已退役的 `forge-sdd` 仍占着 `prompts.md` 与 `manifest.json` 主展示位。<br>桌面壳 `services/forge-desktop/resources/status.html` 硬编码 `color-scheme: dark`，仅有纯文字渐变标志，无苍螭主标与步骤进度感 | 套件工艺参差不齐；首启瞬间偏像 IT 安装脚本，缺乏“迎宾仪式感”与完成预期 |
 | **叙事重架构防御、轻员工首胜** | [根 README](../../README.md) 开篇即进入长篇抗周期理论与 8 行矩阵，缺乏 15 秒具象场景共鸣与实景界面锚点；首启向导收尾缺少“现在就能做什么”的引导入口 | 极易打动 CTO 与架构师，但一线员工体感门槛偏高，难以在首周自发形成高频留存 |
 
@@ -154,23 +154,23 @@ W0 与 W1 的工作清单保留 2026-12-01 的命名基线。现行员工入口�
 
 #### 工作包 B：`@heluo/forge-brand` 令牌与前端接管升级
 - **改动路径**：
-  - `packages/forge-brand/src/config.mjs`：更新 `BRAND_DEFAULTS.productName` 为 `'河洛'`，`BRAND_DEFAULTS.footerText` 为 `'河洛 · 企业专属安全工作空间'`，同步默认 `logoPath`。
-  - `packages/forge-brand/client.js`：
+  - `packages/forge-core-brand/src/config.mjs`：更新 `BRAND_DEFAULTS.productName` 为 `'河洛'`，`BRAND_DEFAULTS.footerText` 为 `'河洛 · 企业专属安全工作空间'`，同步默认 `logoPath`。
+  - `packages/forge-core-brand/client.js`：
     1. 消除 `PRODUCT_TITLE` / `PRODUCT_SHORT` 与 `config.mjs` 脱节的硬编码，将标题规范化为 `'河洛'`（页签标题可根据上下文设为 `'河洛 · 智能工作台'` 或 `'河洛'`）。
     2. 新增 **Favicon 接管**：在 `applyBranding(doc, restorers)` 中将页面 `<link rel="icon">` 替换为内联 Data URI 版河洛苍螭图标（并在 `dispose` 时通过 `restorers` 还原原 `href`，保证卸载无残留），彻底解决 Web 模式（含 400 台麒麟终端浏览器标签页）仍显示上游图标的问题。
     3. 支持根据 `prefers-color-scheme` 或宿主深浅色类动态切换浅/深字标颜色（`.heluo-brand-wordmark` 使用 `var(--dsw-alias-label-primary, currentColor)`，避免在浅底/暗底失真）。
-  - `packages/forge-brand/assets/`、`packages/forge-brand/locale/zh.json`、`packages/forge-brand/README.md`、`packages/forge-brand/docs/DETAIL.md`、`packages/forge-brand/docs/DETAIL.zh.md`：同步随包 SVG 与说明文案。
-  - `packages/forge-brand/test/config.test.mjs`、`client.test.mjs`、`package-shape.test.mjs`：补充 Favicon 接管与还原用例，更新默认名称与 SHA-256 校验断言。
+  - `packages/forge-core-brand/assets/`、`packages/forge-core-brand/locale/zh.json`、`packages/forge-core-brand/README.md`、`packages/forge-core-brand/docs/DETAIL.md`、`packages/forge-core-brand/docs/DETAIL.zh.md`：同步随包 SVG 与说明文案。
+  - `packages/forge-core-brand/test/config.test.mjs`、`client.test.mjs`、`package-shape.test.mjs`：补充 Favicon 接管与还原用例，更新默认名称与 SHA-256 校验断言。
 
 #### 工作包 C：`@heluo/forge-iam` 清除宿主穿帮与信任护栏升级
 - **改动路径**：
-  - `packages/forge-iam/src/routes.mjs`：
+  - `packages/forge-core-iam/src/routes.mjs`：
     1. 在 OAuth 回调页 `renderCallbackPage` 顶部注入内联 SVG 河洛苍螭微标（纯内联 SVG，保持 `default-src 'none'` 严格 CSP，不引入外链与脚本）。
     2. 替换 `返回 DeepSeek Harness` 与 `返回 DeepSeek Harness 继续操作` 为「返回河洛工作台」「身份已核验，可关闭此页并返回河洛继续工作」，微调浅/深色回调卡片色彩使其对齐精密藏蓝令牌。
-  - `packages/forge-iam/client.js`：
+  - `packages/forge-core-iam/client.js`：
     1. 改造 `CREDENTIAL_SAVE_UNKNOWN_NOTICE`、登录安全说明等用户可见文本中的 `DeepSeek Harness` 为 `河洛`（底层技术错误码与代码注释不变）。
     2. 在账号初始化向导首页与完成页增加克制温和的**透明护栏背书一行字**（如「企业统一认证保护 · 河洛不接触或保存你的密码」）与清晰的就绪引导提示。
-  - `packages/forge-iam/test/` 下对应路由与 UI 文案单测：更新断言以防 `DeepSeek Harness` 回归用户可见回调页面或向导文案。
+  - `packages/forge-core-iam/test/` 下对应路由与 UI 文案单测：更新断言以防 `DeepSeek Harness` 回归用户可见回调页面或向导文案。
 
 #### 工作包 D：`services/forge-desktop` 引导页升级与交互文案统一
 - **改动路径**：
@@ -194,7 +194,7 @@ W0 与 W1 的工作清单保留 2026-12-01 的命名基线。现行员工入口�
 
 | 工作项 | 具体交付内容 | 涉及路径 |
 |---|---|---|
-| **1. 苍螭图标族谱齐套** | ① 在 `prompts.md` 中将 `forge-sdd` 标为已退役归档；② 新增 `forge-skills-manager`（藏卷衔珠）、`forge-devops-workbench`（玄螭中枢，替代蓝橙火箭）、`forge-engineering`（玄螭矩尺）与 `forge-hindsight`（回澜溯影）生图与矢量化规范；③ 补齐 `packages/forge-skills-manager/icon.svg`、`packages/forge-gateway/icon.svg` 等缺失图标，统一各包 `icon.svg` 的 `aria-label` 与渐变矩阵；④ 刷新 `manifest.json` | `docs/assets/branding/prompts.md`、`docs/assets/branding/cyber-long/components/`、`manifest.json`、`packages/forge-*/icon.svg` |
+| **1. 苍螭图标族谱齐套** | ① 在 `prompts.md` 中将 `forge-sdd` 标为已退役归档；② 新增 `forge-skills-manager`（藏卷衔珠）、`forge-devops-workbench`（玄螭中枢，替代蓝橙火箭）、`forge-engineering`（玄螭矩尺）与 `forge-hindsight`（回澜溯影）生图与矢量化规范；③ 补齐 `packages/forge-plugin-skills-manager/icon.svg`、`packages/forge-gateway/icon.svg` 等缺失图标，统一各包 `icon.svg` 的 `aria-label` 与渐变矩阵；④ 刷新 `manifest.json` | `docs/assets/branding/prompts.md`、`docs/assets/branding/cyber-long/components/`、`manifest.json`、`packages/forge-*/icon.svg` |
 | **2. 升级品牌设计语言手册** | 将 `cyber-long/index.html` 从纯暗黑图库升级为支持**浅/深模式实时切换**的《河洛品牌设计语言手册》（仍保持单文件离线自包含、零外部 CDN/字体），新增：**色板与对比度卡（一键复制 Hex）**、**字体层级与间距规范**、**字标使用正反例（Do / Don't）**、**现役套件图标库（移除已退役模块，补齐新套件）** | `docs/assets/branding/cyber-long/index.html` |
 | **3. 产品手册同步与三套一页纸** | ① 同步润色[产品手册](../product-manual.md)的称谓、语气与成熟度图例；② 新增三份面向不同受众的一页纸宣介/赋能资产（建议放在 `docs/assets/` 或 `docs/enablement/`，纳入仓库白名单或 `docs/` 导航）：《河洛一页价值白皮书》（管理层/评审）、《河洛 5 分钟上手卡片》（一线员工 Day-1）、《把团队经验沉淀为 Skill》（内部生态共建者） | `docs/product-manual.md`、一页纸 Markdown/自包含 HTML 资产 |
 | **4. 实景双模式产品截图采编** | 在完成 Wave 1 触点升级后，基于真实或本地模拟装配的客户端（macOS / Windows / 麒麟 Web），采集浅色与暗色双模式高清界面截图（含首启页、企业登录页、技能管理器、研发工作台），经裁剪与脱敏后嵌入[根 README](../../README.md) 与[产品手册](../product-manual.md) | `docs/assets/`、README 与产品手册 |
@@ -224,8 +224,8 @@ W0 与 W1 的工作清单保留 2026-12-01 的命名基线。现行员工入口�
 | 风险场景 | 触发条件与潜在影响 | 防护措施与回退方案 |
 |---|---|---|
 | **1. `APP_IDENTITY.displayName` 变更引发系统安装路径/升级断裂** | 改动底层身份或目录可能造成早期预览版与新版并存、旧快捷方式失效 | 员工显示名使用「小原办公」，沿用底层安装标识符。Windows/macOS 成品须按平台交付路径验证版本更换、配置保留、启动与卸载。回退显示层时沿用既有安装身份与员工数据 |
-| **2. `forge-brand` 随包 SVG 与 `manifest.json` 校验失败** | `packages/forge-brand/test/package-shape.test.mjs` 强制校验证明包内图标/字标与 `docs/assets/branding/cyber-long/` 源文件逐字节一致且匹配 `manifest.json` 的 SHA-256；若仅改一方未同步另一方，CI 将立即拦截 | 每次更新字标或组件图标，必须在同一变更内同步源资产、随包副本与 `manifest.json`（推荐通过统一脚本重新生成校验和），并运行 `node --test packages/forge-brand/test/*.test.mjs` |
-| **3. 前端 DOM / Favicon 接管引发 React 卸载异常或误伤正文** | `packages/forge-brand/client.js` 若直接移除宿主 React 管理的 DOM 节点，会导致 `NotFoundError` 白屏；若选择器过宽，会误改聊天消息中的 `"DeepSeek Harness"` 或模型名 | 严格复用现有的 `mountReplacement`（隐藏原节点而非删除）与 `EXCLUDED_ANCESTORS` 排除链；新增 Favicon 接管必须通过 `restorers` Map 注册精确回滚函数，确保插件停用/卸载时完整恢复原 Favicon 与 `title` |
+| **2. `forge-brand` 随包 SVG 与 `manifest.json` 校验失败** | `packages/forge-core-brand/test/package-shape.test.mjs` 强制校验证明包内图标/字标与 `docs/assets/branding/cyber-long/` 源文件逐字节一致且匹配 `manifest.json` 的 SHA-256；若仅改一方未同步另一方，CI 将立即拦截 | 每次更新字标或组件图标，必须在同一变更内同步源资产、随包副本与 `manifest.json`（推荐通过统一脚本重新生成校验和），并运行 `node --test packages/forge-core-brand/test/*.test.mjs` |
+| **3. 前端 DOM / Favicon 接管引发 React 卸载异常或误伤正文** | `packages/forge-core-brand/client.js` 若直接移除宿主 React 管理的 DOM 节点，会导致 `NotFoundError` 白屏；若选择器过宽，会误改聊天消息中的 `"DeepSeek Harness"` 或模型名 | 严格复用现有的 `mountReplacement`（隐藏原节点而非删除）与 `EXCLUDED_ANCESTORS` 排除链；新增 Favicon 接管必须通过 `restorers` Map 注册精确回滚函数，确保插件停用/卸载时完整恢复原 Favicon 与 `title` |
 | **4. 桌面壳 `status.html` 与 `forge-iam` 回调页违反 CSP 或离线边界** | 引入外部图片 URL、外部字体 CDN、未授权脚本或 preload 桥接，将破坏现有窗口隔离模型或在内网无外网环境失效 | 两处 HTML 必须保持**零外链、纯内联 SVG + 内联 CSS**；`status.html` 保持无 preload、仅从白名单 query 参数读取纯文本；`forge-iam` 回调页保持 `default-src 'none'` 与既有 `nonce` 策略 |
 | **5. 混淆“离线通过”与“真实双端/企业就绪”** | 离线单元测试与静态检查全绿后，误以为 Windows/麒麟真机渲染、品牌消费面或试点口碑已自动达成 | 严格按 §6 分层验收：Wave 1/2 的离线单测仅证明代码与资产契约正确；双端浅/深色渲染、麒麟浏览器 `--app` 模式与企业 IAM 真实回调均标为「待真机/企业实测」，在目标机取证前不宣称完成 |
 
@@ -243,8 +243,8 @@ W0 与 W1 的工作清单保留 2026-12-01 的命名基线。现行员工入口�
   1. [品牌与外观详细设计](../design/plugins/forge-brand.md) 明确双模式字标路径、默认名称「河洛」及页脚「河洛 · 企业专属安全工作空间」，且 `pnpm check:docs` 零错误。
   2. `APP_IDENTITY.displayName` 变更对安装目录/升级的影响有明确书面裁决记录。
 - **Wave 1（P0）验收**：
-  1. 全仓检索 `packages/forge-iam/src/routes.mjs`、`packages/forge-iam/client.js`、`packages/forge-brand/`、`services/forge-desktop/resources/status.html`，面向终端用户的 UI 字符串中**零出现** `DeepSeek Harness` 与「河洛 Forge 企业版」（底层架构注释、旧测试兼容夹具与契约字段除外）。
-  2. `packages/forge-brand` 单测验证：默认 `productName === '河洛'`、交互主色 `#2563EB` 在浅底 `#FFFFFF` 与暗底 `#090E1A` 均满足 $\ge 3:1$ 对比度、Favicon 接管与 `dispose` 还原成立、随包 SVG 与 `manifest.json` SHA-256 逐字节一致。
+  1. 全仓检索 `packages/forge-core-iam/src/routes.mjs`、`packages/forge-core-iam/client.js`、`packages/forge-core-brand/`、`services/forge-desktop/resources/status.html`，面向终端用户的 UI 字符串中**零出现** `DeepSeek Harness` 与「河洛 Forge 企业版」（底层架构注释、旧测试兼容夹具与契约字段除外）。
+  2. `packages/forge-core-brand` 单测验证：默认 `productName === '河洛'`、交互主色 `#2563EB` 在浅底 `#FFFFFF` 与暗底 `#090E1A` 均满足 $\ge 3:1$ 对比度、Favicon 接管与 `dispose` 还原成立、随包 SVG 与 `manifest.json` SHA-256 逐字节一致。
   3. `status.html` 与 `routes.mjs` 渲染测试通过：浅色与暗色 CSS 变量完整存在、无外链请求、内联苍螭 SVG 存在且不破坏已有错误码与排障字段展示。
   4. [根 README](../../README.md) 通过 `pnpm check:docs` 链接与锚点检查，保持产品宣传向定位（无内部调试命令）。
 - **Wave 2（P1）验收**：
@@ -267,8 +267,8 @@ pnpm check:repo
 pnpm check:version
 
 # 3. 品牌、IAM 与桌面壳定向单元测试
-node --test packages/forge-brand/test/*.test.mjs
-node --test packages/forge-iam/test/*.test.mjs
+node --test packages/forge-core-brand/test/*.test.mjs
+node --test packages/forge-core-iam/test/*.test.mjs
 node --test services/forge-desktop/test/*.test.mjs
 
 # 4. 全量离线单测与变更格式检查

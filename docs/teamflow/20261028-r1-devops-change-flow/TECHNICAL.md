@@ -8,13 +8,13 @@
 
 | 事实 | 位置 | 对设计的影响 |
 |---|---|---|
-| `@heluo/forge-devops` 已有只读骨架：`name='forge-devops'`、`inject=['tools','policy']`、`apply(ctx, config)`，服务键 `devops`、适配器键 `devopsReader` | `packages/forge-devops/src/index.mjs:1-137` | 不重写插件形态，只在同一 `apply` 内接流程原语；不破坏既有 `read`/`tools` 导出 |
-| 只读契约已存在：`READ_ACTIONS`（4 条）、`assertReadRequest`、`normalizeReadResult`、`DevopsReadError`、`READ_REASONS` | `packages/forge-devops/src/read.mjs:1-94` | 新增状态/原因码不另立一套；已有 `POLICY_DENIED`/`NO_READER` 等语义直接复用 |
-| 四个模型可见只读工具已注册，参数名统一 `target`（对齐门禁 `exec.arguments.target`） | `packages/forge-devops/src/tools.mjs:1-79` | 新工具沿用 `target` 参数约定与 `json()` 渲染形态 |
-| 策略门禁是硬依赖：`catalog.get(action).enabled !== true` 即拒绝挂载；读也走 `policy.executeAction` | `packages/forge-devops/src/index.mjs:96-118` | 写动作**不新增**绕过通道，一律走同一 `executeAction`；未覆盖即 `denied` 可见 |
-| 包内**无** `cordis.patch.yml`、无 `dsh.bundle.patch`、无 `dependencies`、`files` 只含 `src`+`README.md` | `packages/forge-devops/package.json` | AC-1/2/7 需要新增补丁层与清单字段（本次改动范围） |
+| `@heluo/forge-devops` 已有只读骨架：`name='forge-devops'`、`inject=['tools','policy']`、`apply(ctx, config)`，服务键 `devops`、适配器键 `devopsReader` | `packages/forge-plugin-devops/src/index.mjs:1-137` | 不重写插件形态，只在同一 `apply` 内接流程原语；不破坏既有 `read`/`tools` 导出 |
+| 只读契约已存在：`READ_ACTIONS`（4 条）、`assertReadRequest`、`normalizeReadResult`、`DevopsReadError`、`READ_REASONS` | `packages/forge-plugin-devops/src/read.mjs:1-94` | 新增状态/原因码不另立一套；已有 `POLICY_DENIED`/`NO_READER` 等语义直接复用 |
+| 四个模型可见只读工具已注册，参数名统一 `target`（对齐门禁 `exec.arguments.target`） | `packages/forge-plugin-devops/src/tools.mjs:1-79` | 新工具沿用 `target` 参数约定与 `json()` 渲染形态 |
+| 策略门禁是硬依赖：`catalog.get(action).enabled !== true` 即拒绝挂载；读也走 `policy.executeAction` | `packages/forge-plugin-devops/src/index.mjs:96-118` | 写动作**不新增**绕过通道，一律走同一 `executeAction`；未覆盖即 `denied` 可见 |
+| 包内**无** `cordis.patch.yml`、无 `dsh.bundle.patch`、无 `dependencies`、`files` 只含 `src`+`README.md` | `packages/forge-plugin-devops/package.json` | AC-1/2/7 需要新增补丁层与清单字段（本次改动范围） |
 | 包间引用用 `workspace:`，跨包导入源码路径被禁止 | `AGENTS.md` §4 | 需要策略能力时只能经 `workspace:*` 依赖 + 闭包发布（ADR-12 模式），或经 `ctx.get('policy')`；**不得** `import '../forge-policy/src/...'` |
-| 企业补丁层形状：`insert:` 段逐行 `id`+`name`，`heluo-policy` 行不带 config | `packages/forge-enterprise/cordis.patch.yml:34-41` | devops 补丁照此形状：先 `heluo-policy` 后 `forge-devops`，不塞默认凭据/默认 endpoint |
+| 企业补丁层形状：`insert:` 段逐行 `id`+`name`，`heluo-policy` 行不带 config | `packages/forge-enterprise-bundle/cordis.patch.yml:34-41` | devops 补丁照此形状：先 `heluo-policy` 后 `forge-devops`，不塞默认凭据/默认 endpoint |
 | 仓库级闭包与制品检查：`tests/package-shape.test.mjs`、`tests/bundle-closure.test.mjs`，脚本 `scripts/build-enterprise-bundle.mjs`、`scripts/check-bundle-tarballs.mjs` | `tests/`、`scripts/` | 若 devops 声明 `dependencies`，必须走同一闭包构建器，否则现有 `workspace:` 断言会失败（见 §9 风险 R2） |
 
 结论：**形态不变（host-only ESM 插件 + 门禁 + 服务端口），把"入口 / 取数 / 分流 / 计划 / 写动作 / 审查 / 报告 / 落盘"拆成可注入、可离线测的纯函数模块**，`apply()` 只做装配。
@@ -53,7 +53,7 @@
 
 | 文件 | 职责 | 关键导出（下游按此逐字调用） |
 |---|---|---|
-| `packages/forge-devops/src/index.mjs`（改，⑧） | 装配：读配置→建 runner/适配器→建 guard→建 service→注册工具与入口；不抛给模型看 | `apply(ctx, config)`、`name`、`inject`、`validateConfig`、`SERVICE_KEY='devops'` |
+| `packages/forge-plugin-devops/src/index.mjs`（改，⑧） | 装配：读配置→建 runner/适配器→建 guard→建 service→注册工具与入口；不抛给模型看 | `apply(ctx, config)`、`name`、`inject`、`validateConfig`、`SERVICE_KEY='devops'` |
 | `src/runtime-config.mjs`（新，①） | env → 运行配置；**不读文档、不硬编码路径**；只报"已配/未配" | `resolveRuntimeConfig(env)`、`describeRuntimeConfig(cfg)`、`ENV_KEYS` |
 | `src/cli-runner.mjs`（新，②） | 唯一子进程出口：`execFile`、`shell:false`、超时、输出上限、无拼串 | `createCliRunner({execFile, env, timeoutMs, maxOutputBytes})` → `{ run({bin,args,purpose}) }` |
 | `src/dop-adapter.mjs`（新，③） | dop 固定命令面：`change view` / `change list` | `createDopAdapter({runner, dopBin, dopEndpoint})` → `{ readChange, listChanges, capabilities }`、`DOP_COMMANDS` |
@@ -73,7 +73,7 @@
 | `src/read.mjs`（改，⑤） | 复用既有归一化；只扩状态/原因码，不改语义 | 既有 4 个导出 + `READ_STATUSES` 增项 |
 | `src/tools.mjs`（改，⑧） | 9 个工具定义（唯一真源：工具名→动作映射表） | `READ_TOOLS`（既有 4 条）、`FLOW_TOOLS`（新 5 条）、`buildDevopsTools(service)` |
 | `cordis.patch.yml`（新，⑧） | 补丁层：先 `heluo-policy` 后 `forge-devops` | — |
-| `packages/forge-devops/package.json`（改，①） | `dsh.bundle.patch`、`files`、`dependencies` | — |
+| `packages/forge-plugin-devops/package.json`（改，①） | `dsh.bundle.patch`、`files`、`dependencies` | — |
 
 装配序 ①→⑧ 即依赖方向；①–⑦ 之间除 ⑦ 依赖 ⑤⑥ 的纯函数签名外无环形依赖。
 
@@ -286,16 +286,16 @@ ContextCard = {
 |---|---|---|
 | R1 | `@heluo/forge-devops` 需要 `@heluo/forge-policy` 才能挂载，而 AC-7 要求删除 profile 里的 `file://` UAT 段（其中含 policy 行） | 采用**单安装单元**：devops 声明 `dependencies: {"@heluo/forge-policy":"workspace:*"}`，走既有闭包构建（ADR-12 模式）打成自包含 tarball；`cordis.patch.yml` 先插 `heluo-policy` 后插 `forge-devops`；回滚 = 一条 `remove` + 摘 bundles + 恢复 UAT 段 |
 | R2 | 声明 `workspace:*` 会让 `tests/bundle-closure.test.mjs` / `scripts/check-bundle-tarballs.mjs`（目前只对 enterprise 特判）报错 | 同一任务内把闭包构建器的特判泛化为 `buildBundle({entry})`（`buildEnterpriseBundle` 保留为默认包装），并把 devops 加入 tarball 检查目标；既有 enterprise 行为不变 |
-| R3 | 策略服务默认目录是否包含写动作、默认是否 `enabled:true` 未逐条核验（`packages/forge-policy` 默认 catalog） | 实现时以实测为准：未覆盖即 `denied` 可见（本就是 AC-16 要求）；devops 只在补丁注释里说明需要哪些 action，不代策略做默认开放 |
+| R3 | 策略服务默认目录是否包含写动作、默认是否 `enabled:true` 未逐条核验（`packages/forge-core-policy` 默认 catalog） | 实现时以实测为准：未覆盖即 `denied` 可见（本就是 AC-16 要求）；devops 只在补丁注释里说明需要哪些 action，不代策略做默认开放 |
 | R4 | gh 写动作指向真实远端（AC-16 取证） | 写工具一律要求 `confirm{repo,object}` 明示 + 门禁 confirm；单测全部用假 runner，真实写只出现在安装后的人工确认步骤 |
 | R5 | rc.2 已实测、rc.3 `NOT RUN` | 安装/重启证据只写 rc.2；报告不得写"rc.3 已验证" |
 | R6 | `.dsh-devops/` 属于目标仓库内产物，本仓库自测时不得把夹具产物提交 | 测试用临时目录（`fs.mkdtemp`）；仓库 `.gitignore` 增 `.dsh-devops/` 与 `logs/`（避免 `?? logs/` 混入提交） |
 
 ## 10. 测试策略（离线、可复现、无真实远端）
 
-- 运行器：仓库既有 `node --test`（根 `pnpm check` 已串接），包级 `node --test "packages/forge-devops/test/*.test.mjs"`。
+- 运行器：仓库既有 `node --test`（根 `pnpm check` 已串接），包级 `node --test "packages/forge-plugin-devops/test/*.test.mjs"`。
 - **注入子进程**：`createCliRunner({ execFile: fake })`，测试不 spawn 真实 `gh`/`dop`；`fake` 按 `{bin,args}` 返回夹具 stdout/stderr/exitCode，并可模拟超时（返回 `timedOut:true`）。
-- 夹具：`packages/forge-devops/test/fixtures/dop-change-ard123456.json`、`dop-change-ard222222.json`（首 story `release_info` 空）、`gh-repo-list.json`、`gh-issue-list.json`、`gh-pr-list.json`、`policy-catalog.json`（读开/写关两态）。
+- 夹具：`packages/forge-plugin-devops/test/fixtures/dop-change-ard123456.json`、`dop-change-ard222222.json`（首 story `release_info` 空）、`gh-repo-list.json`、`gh-issue-list.json`、`gh-pr-list.json`、`policy-catalog.json`（读开/写关两态）。
 - 分层：纯函数单测（context/clarify/plan/review/report/artifacts/commit-message/actions）→ 适配器契约测（argv 逐字断言、禁项不存在）→ 装配测（假 ctx + 假 policy 挂载后工具数/命令面/teardown）→ 边界测（§7.7 表逐行）。
 - 断言取向：结构性断言（状态、reason 码、argv 数组、front matter 键序），不做长文本快照；禁止在单测里断言"企业已联调"类文案。
 - **不做的**：真实 dop/gh 调用、安装/卸载/重启（AC-7/8/9 属主 agent 执行步骤，证据单列 `sourceType`）。
@@ -306,7 +306,7 @@ ContextCard = {
 
 | 任务 | 文件（拥有） | 读取 | 验收要点 |
 |---|---|---|---|
-| **T1 基础层** | `package.json`、`cordis.patch.yml`、`README.md`（含 §5.4 变量表与安装/回滚步骤）、`src/runtime-config.mjs`、`src/cli-runner.mjs`、`test/config.test.mjs`、`test/cli-runner.test.mjs` | `src/read.mjs`、`src/index.mjs`、`packages/forge-enterprise/cordis.patch.yml` | 清单含 `dsh.bundle.patch`+`files:["src","cordis.patch.yml","README.md"]`；包根名 insert；env 未配 fail closed 且不硬编码路径；runner 无 shell、有超时与输出上限 |
+| **T1 基础层** | `package.json`、`cordis.patch.yml`、`README.md`（含 §5.4 变量表与安装/回滚步骤）、`src/runtime-config.mjs`、`src/cli-runner.mjs`、`test/config.test.mjs`、`test/cli-runner.test.mjs` | `src/read.mjs`、`src/index.mjs`、`packages/forge-enterprise-bundle/cordis.patch.yml` | 清单含 `dsh.bundle.patch`+`files:["src","cordis.patch.yml","README.md"]`；包根名 insert；env 未配 fail closed 且不硬编码路径；runner 无 shell、有超时与输出上限 |
 | **T2 适配器** | `src/dop-adapter.mjs`、`src/gh-adapter.mjs`、`test/dop-adapter.test.mjs`、`test/gh-adapter.test.mjs`、`test/fixtures/*.json` | `src/cli-runner.mjs`、`docs/contracts/engineering-tools.md` | argv 逐字匹配 §5.3；禁项不存在；输出解析失败抛明确错误；不拼 shell |
 | **T3 读取面与上下文卡** | `src/read.mjs`、`src/change-context.mjs`、`src/repository-resolver.mjs`、`test/context.test.mjs`、`test/repository.test.mjs` | `src/tools.mjs`（既有形态） | 字段映射全覆盖；`release_info` 首个非空两夹具；`unknown` 带原因；多候选 `blocked`+证据；不按变更号文本推仓库 |
 | **T4 澄清与计划** | `src/clarify.mjs`、`src/plan.mjs`、`test/clarify.test.mjs`、`test/plan.test.mjs` | `src/report.mjs`（未建，仅接口约定） | 硬门禁仅两类；选项 ≥2 且实质；无选项判不通过；H-n 稳定编号；计划逐条映射验收条件、无固定阶段模板 |
@@ -328,7 +328,7 @@ ContextCard = {
 ## 12. 验证命令（实现完成后由 T8 执行）
 
 ```sh
-node --test "packages/forge-devops/test/*.test.mjs"
+node --test "packages/forge-plugin-devops/test/*.test.mjs"
 node --test "tests/*.test.mjs"   # 包形/闭包/制品/文档检查（受 R2 影响需同步更新）
 pnpm check                    # 文档检查 + 仓库检查 + 全部 node --test
 git diff --check

@@ -22,7 +22,7 @@
 >
 > 修订记录：V0.2.0 修掉服务层透传缺失、写后重拉目录、`remove` 被 backend 锁死、上限矛盾；V0.3.0 依据第二轮独立复核修掉适配器重建仍被 `backend` 前置、`stale` 被手动条目污染、`manualTruncated` 链路断点、`manualModels` 重置点缺失、删除时默认值顺序、add 与在途 refresh 的竞态窗口、`source`/错误码口径不一致。
 
-> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[逐模块设计索引](<../design/README.md>)、[网关接入契约](<../contracts/gateway-contract.md>)、[IAM 调用失败自愈方案](<2026-11-12-iam-call-failure-recovery.md>)、[forge-iam 开发指南](<../../packages/forge-iam/docs/developer-guide.md>)、[forge-iam 使用手册](<../../packages/forge-iam/docs/user-guide.md>)。
+> 关联文档：[IAM 接入详细设计](<../design/plugins/forge-iam.md>)、[逐模块设计索引](<../design/README.md>)、[网关接入契约](<../contracts/gateway-contract.md>)、[IAM 调用失败自愈方案](<2026-11-12-iam-call-failure-recovery.md>)、[forge-iam 开发指南](<../../packages/forge-core-iam/docs/developer-guide.md>)、[forge-iam 使用手册](<../../packages/forge-core-iam/docs/user-guide.md>)。
 
 ---
 
@@ -34,11 +34,11 @@
 
 2026-11-16 对当前源码和测试的静态核对如下：
 
-- [路由](<../../packages/forge-iam/src/routes.mjs>)只接受 `POST /api/forge-iam/models/manual`，请求体为 `{ action: 'add' | 'remove', id }`，要求 DSH Connection 认证、同源策略、`Content-Type: application/json` 与 `x-forge-iam-request: 1`；成功响应包含操作结果和最新 `view`。
-- [错误映射](<../../packages/forge-iam/src/error-contract.mjs>)登记 `IAM_MANUAL_MODEL_INVALID`（400）、`IAM_MANUAL_MODEL_LIMIT`（409）、`IAM_MANUAL_MODEL_CONFLICT`（409）与 `IAM_MANUAL_MODEL_NOT_FOUND`（404）。当前运行时对非法 action 或 ID 返回 `INVALID`，重复添加返回 `CONFLICT`，超限返回 `LIMIT`；删除不存在的有效手动 ID 为幂等成功，不触发 `NOT_FOUND`。
-- 对不存在的有效手动 ID 执行 `remove` 返回 `ok: true, removed: false, persisted: false`，此时没有内存变更，也没有尝试写库；不能仅凭 `persisted: false` 判定写入失败。真实变更后写入失败的情况与此区分，见[回归用例](<../../packages/forge-iam/test/manual-models-backend.test.mjs>)。
-- 网关条目同 ID 同时存在手动声明时，`view.modelAccess.models[]` 保留 `source: 'gateway'` 和 `hasManualEntry: true`，允许删除该手动声明；网关条目本身仍保留。增删响应顶层的 `models[]` 不带 `hasManualEntry`，调用方应读取返回的 `view`。证据见[合并函数](<../../packages/forge-iam/src/model-options.mjs>)与[客户端用例](<../../packages/forge-iam/test/client-manual-models.test.mjs>)。
-- §5 U3 曾提出写入失败时回滚内存并抛错；当前[运行时](<../../packages/forge-iam/src/managed-models.mjs>)采用 best-effort，返回 `persisted: false`、保留当次内存变更并由界面告警；后续刷新可能恢复此前持久状态。预期应采用哪种语义仍待用户裁决，现有代码和测试不替代该决定。
+- [路由](<../../packages/forge-core-iam/src/routes.mjs>)只接受 `POST /api/forge-iam/models/manual`，请求体为 `{ action: 'add' | 'remove', id }`，要求 DSH Connection 认证、同源策略、`Content-Type: application/json` 与 `x-forge-iam-request: 1`；成功响应包含操作结果和最新 `view`。
+- [错误映射](<../../packages/forge-core-iam/src/error-contract.mjs>)登记 `IAM_MANUAL_MODEL_INVALID`（400）、`IAM_MANUAL_MODEL_LIMIT`（409）、`IAM_MANUAL_MODEL_CONFLICT`（409）与 `IAM_MANUAL_MODEL_NOT_FOUND`（404）。当前运行时对非法 action 或 ID 返回 `INVALID`，重复添加返回 `CONFLICT`，超限返回 `LIMIT`；删除不存在的有效手动 ID 为幂等成功，不触发 `NOT_FOUND`。
+- 对不存在的有效手动 ID 执行 `remove` 返回 `ok: true, removed: false, persisted: false`，此时没有内存变更，也没有尝试写库；不能仅凭 `persisted: false` 判定写入失败。真实变更后写入失败的情况与此区分，见[回归用例](<../../packages/forge-core-iam/test/manual-models-backend.test.mjs>)。
+- 网关条目同 ID 同时存在手动声明时，`view.modelAccess.models[]` 保留 `source: 'gateway'` 和 `hasManualEntry: true`，允许删除该手动声明；网关条目本身仍保留。增删响应顶层的 `models[]` 不带 `hasManualEntry`，调用方应读取返回的 `view`。证据见[合并函数](<../../packages/forge-core-iam/src/model-options.mjs>)与[客户端用例](<../../packages/forge-core-iam/test/client-manual-models.test.mjs>)。
+- §5 U3 曾提出写入失败时回滚内存并抛错；当前[运行时](<../../packages/forge-core-iam/src/managed-models.mjs>)采用 best-effort，返回 `persisted: false`、保留当次内存变更并由界面告警；后续刷新可能恢复此前持久状态。预期应采用哪种语义仍待用户裁决，现有代码和测试不替代该决定。
 - 只移除路由或界面不会停用已加载的手动模型；旧版本写入选择记录可能覆盖 `manual` 和目录外手动模型的启用项。回退与恢复方案须单独设计并验证，不能承诺无损。
 
 ## 1. 问题结论
@@ -55,7 +55,7 @@
 
 ### 2.1 准入判定把「已知条目」写成了硬条件
 
-- `packages/forge-iam/src/managed-models.mjs:190`：`allowed = route === provider && enabled(model) && enabledInCatalog(model)`。
+- `packages/forge-core-iam/src/managed-models.mjs:190`：`allowed = route === provider && enabled(model) && enabledInCatalog(model)`。
 - `enabledInCatalog` 定义在 `:189`，实参是内存中的 `models`（`:483` 由 `applyModelOptions(rawModels, modelOptions)` 派生）；`rawModels` 只来自 `discover()`（`:462`），即网关目录。
 - `managed-models.mjs:285`（流守卫 `refusal`）、`:595`（`prepareCall`）、`:612`（`resolveModel`）在判定失败时统一抛 `ENTERPRISE_MODEL_NOT_ALLOWED`（文案见 `:47`）。
 - 目录外的模型因此既不会出现在 `listModels`（只返回启用项，`:578-589`），也无法发起调用。
@@ -218,9 +218,9 @@
 
 ### U6 文档同步与探针
 
-- `packages/forge-iam/docs/developer-guide.md`「可配置网关与动态模型目录」（`:347` 起）：补手动条目、存储字段、错误码与边界。
-- `packages/forge-iam/docs/user-guide.md`：补操作步骤与「手动录入不等于企业授权」。
-- `packages/forge-iam/README.md`（`:22` 附近）能力列表补一行。
+- `packages/forge-core-iam/docs/developer-guide.md`「可配置网关与动态模型目录」（`:347` 起）：补手动条目、存储字段、错误码与边界。
+- `packages/forge-core-iam/docs/user-guide.md`：补操作步骤与「手动录入不等于企业授权」。
+- `packages/forge-core-iam/README.md`（`:22` 附近）能力列表补一行。
 - 契约 `docs/contracts/gateway-contract.md` **不改**：调用协议、请求头与鉴权不变。
 - 探针（可选取证）：`scripts/probe/run-iam-managed-models-probe.mjs` 增一条「目录不含、手动声明后调用」的合成路径，结果写入 §8。
 
@@ -337,7 +337,7 @@
 
 以下是待实施和隔离验证的操作方案，当前没有现成的全局停用开关；不得据此对实际用户数据或生产制品直接操作。
 
-1. 在合成数据环境先停止所有使用存储的进程，按[凭据包的配对备份要求](../../packages/forge-credentials-keychain/README.md#密钥生命周期与备份)保护数据库目录与同级密钥目录，并验证恢复到空的隔离位置。密钥备份须按敏感材料保护；目标机恢复能力尚需实测。
+1. 在合成数据环境先停止所有使用存储的进程，按[凭据包的配对备份要求](../../packages/forge-core-credentials-keychain/README.md#密钥生命周期与备份)保护数据库目录与同级密钥目录，并验证恢复到空的隔离位置。密钥备份须按敏感材料保护；目标机恢复能力尚需实测。
 2. **只关闭管理入口**：另行实现并验证界面与手动模型管理路由的关闭；确认新增和删除入口不可用，同时确认此前已启用的手动模型仍可进入原有运行路径。这不构成撤回运行支持。
 3. **撤回运行支持**：另行实现并验证运行时拒绝使用手动声明作为目录来源；用已启用的目录外手动 ID 验证不能选用或派发，使用同时有网关来源的同 ID 验证不会误禁合法网关条目。模拟凭据和网络桩须证明被拒项的下游调用次数为零。实际策略与发布须单独决定，不能把撤 UI 当作完成。
 4. **降级及恢复**：隔离验证旧版读取与写入，旧版可能覆盖手动声明和启用项。未能证明旧版不会写入对应记录时，不对已有数据执行该降级；如需恢复，在已验证且受保护的备份上恢复到空的隔离位置，再逐项比对声明与启用状态，不能承诺直接覆盖现有数据或无损升级。

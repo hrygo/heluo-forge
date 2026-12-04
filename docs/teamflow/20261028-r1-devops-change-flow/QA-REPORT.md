@@ -10,7 +10,7 @@
 
 | 项 | 值 |
 |---|---|
-| 交付物 | `packages/forge-devops`：19 个 src 模块、20 个测试文件（含本轮新增 `patch-mount.test.mjs`）、`cordis.patch.yml`、`README.md`、`package.json` |
+| 交付物 | `packages/forge-plugin-devops`：19 个 src 模块、20 个测试文件（含本轮新增 `patch-mount.test.mjs`）、`cordis.patch.yml`、`README.md`、`package.json` |
 | 运行环境 | Node v24.13.0；pnpm 11.28.5；`dsh` 0.2.1-rc.2（PATH）；仓库 `.dsh-version`=0.2.1-rc.3 |
 | 安装探针 | 临时 `DSH_HOME` + `dsh plugin --profile qa add <tarball>`；真实 web profile **未写入**（仅只读组合探测） |
 | 边界 | 未重启真实宿主、无企业 dop/gh 凭据、无浏览器（宿主沙箱限制；纯 host 插件无 UI，craft 评审 N/A） |
@@ -23,7 +23,7 @@
 | R-2 | 装配/卸载 E2E | `node logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/assembly-e2e.mjs` | **PASS** exit 0；`toolsAfterMount=9`、afterTeardown=0、artifacts 3 份 |
 | R-3 | 审查/报告 E2E | `node logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/e2e-review-report.mjs` | **PASS** exit 0；`commitRejected: PREFIX_MISSING`；报告终态断言成立 |
 | R-4 | **N-1 原文判据** | `bash logs/teamflow/tf-mvs2kw8z-teiyf1/scripts/install-load-probe.sh` | **PASS** 输出 `PASS install+load`，exit 0；无 `POLICY_ACTION_UNREGISTERED`、无 `did not activate` |
-| R-5 | 包级套件 | `cd packages/forge-devops && node --test "test/*.test.mjs"` | **PASS 290/290**，0 fail（第 2 轮 287 → +3） |
+| R-5 | 包级套件 | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | **PASS 290/290**，0 fail（第 2 轮 287 → +3） |
 | R-6 | 全仓门禁 | `pnpm check` | **PASS** 1076/1076，exit 0（docs/repo/tarball/version 均绿） |
 | R-7 | 工作区卫生 | `git diff --check`；`git status --porcelain` | **PASS** exit 0；50 行均为源码/文档/日志，噪声目录 0 |
 
@@ -47,7 +47,7 @@
 | AC-3 | 依赖协议 | tarball 无 `workspace:`；`@heluo/forge-policy` 以 bundled 闭包入包（`0.1.0`） | PASS |
 | AC-4 | 宿主依赖 | src 无 `@deepseek-ai/*`、无 react 导入（bare host imports=0）→ 无真实宿主依赖，N/A 成立 | PASS |
 | AC-5 | 产物与源码同步 | 分发 `src/` 与工作树逐文件 sha256 **19/19 一致**（分发即源码，无 `lib` 陈旧产物） | PASS |
-| AC-6 | 装载安全 | `node -e "import('./packages/forge-devops/src/index.mjs')"` exit 0；导出 30 个符号，顶层不触 `ctx`/env | PASS |
+| AC-6 | 装载安全 | `node -e "import('./packages/forge-plugin-devops/src/index.mjs')"` exit 0；导出 30 个符号，顶层不触 `ctx`/env | PASS |
 | AC-7 | 真实装入 | 隔离 profile：`dependencies` 出现 `@heluo/forge-devops`、`bundles` 含包名（R-4 内完成）；**真实 web profile 待人工**（§8，前置：先删 UAT 段） | 隔离 PASS / 真机待人工 |
 | AC-8 | 装入后真实加载 | R-4 `PASS install+load`（rc.2 隔离 profile 实测）；`patch-mount` 断言 9 工具 + 门禁放行 + 审计落账；**重启真实宿主 = NOT RUN** | 隔离 PASS / 真机待人工 |
 | AC-9 | 安装带回滚 | 隔离 profile `remove` exit 0，`dependencies` 清空、`bundles` 仅剩基础项；真实 profile 卸载步骤见 §8 | PASS（隔离） |
@@ -70,8 +70,8 @@
 
 | 编号 | 严重级(P0/P1/P2/P3) | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
-| P3-1 | P3 | 澄清回写 / 工具面 | 1) `grep -n "clarifyWrite" packages/forge-devops/src/index.mjs`；2) 观察工具参数 schema | 澄清单副本可经门禁落 gh issue comment，或被显式标注为未接线 | `index.mjs:269 clarifyWrite` 硬编码返回 `denied`；`tools.mjs` 的 `forge_devops_clarify_write` 只收 `target/body`；`flow.mjs` 未暴露该通道 → `actions.mjs` 的 issue 分支不可达 | AC-14（非强制项） | `grep -c "status: 'denied'" packages/forge-devops/src/index.mjs` 与 `grep -n "clarifyWrite" packages/forge-devops/src/flow.mjs` | 前者缩减为 0 或后者新增调用 `writeClarification` 的入口 |
-| P3-2 | P3 | 测试夹具（仓库卫生） | `grep -rnE "/Use[s]rs/" packages/forge-devops/test/` | 仓库内不出现本机绝对路径（AGENTS.md §1 用占位） | 2 命中：`test/context.test.mjs:244` 的假命令含开发者家目录绝对路径（`…/corp/bin/dop`），`:261` 的断言复用它 | AC-22 精神（非阻断） | `grep -rnE "/Use[s]rs/" packages/forge-devops/test/ \| wc -l` | 输出 0（改用 `<home>/ci/...` 之类中性占位并同步断言） |
+| P3-1 | P3 | 澄清回写 / 工具面 | 1) `grep -n "clarifyWrite" packages/forge-plugin-devops/src/index.mjs`；2) 观察工具参数 schema | 澄清单副本可经门禁落 gh issue comment，或被显式标注为未接线 | `index.mjs:269 clarifyWrite` 硬编码返回 `denied`；`tools.mjs` 的 `forge_devops_clarify_write` 只收 `target/body`；`flow.mjs` 未暴露该通道 → `actions.mjs` 的 issue 分支不可达 | AC-14（非强制项） | `grep -c "status: 'denied'" packages/forge-plugin-devops/src/index.mjs` 与 `grep -n "clarifyWrite" packages/forge-plugin-devops/src/flow.mjs` | 前者缩减为 0 或后者新增调用 `writeClarification` 的入口 |
+| P3-2 | P3 | 测试夹具（仓库卫生） | `grep -rnE "/Use[s]rs/" packages/forge-plugin-devops/test/` | 仓库内不出现本机绝对路径（AGENTS.md §1 用占位） | 2 命中：`test/context.test.mjs:244` 的假命令含开发者家目录绝对路径（`…/corp/bin/dop`），`:261` 的断言复用它 | AC-22 精神（非阻断） | `grep -rnE "/Use[s]rs/" packages/forge-plugin-devops/test/ \| wc -l` | 输出 0（改用 `<home>/ci/...` 之类中性占位并同步断言） |
 
 **根因（N-1，已关闭，留档）**：`cordis.patch.yml` 只插 `id`/`name` 不配 `catalog`；`forge-policy` 默认空目录并拒绝挂载。修复后补丁层含四动作（`target`：change/repository/issue/pull-request）+ 内存 `audit`（`allowNonDurable: true`，试点级；生产需注入持久 sink）。
 

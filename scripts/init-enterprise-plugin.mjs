@@ -32,21 +32,21 @@ import { isDeepStrictEqual } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
 /** 本插件在 profile 中的包名；与私版清单、补丁层同源。 */
-export const ENTRY_PACKAGE = '@heluo/forge-enterprise';
+export const ENTRY_PACKAGE = '@heluo/forge-enterprise-bundle';
 
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
-export const ENGINEERING_PACKAGE = '@heluo/forge-engineering';
-const DEVOPS_PACKAGE = '@heluo/forge-devops';
-const GITEE_PACKAGE = '@heluo/forge-gitee';
+export const ENGINEERING_PACKAGE = '@heluo/forge-engineering-bundle';
+const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
+const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
 const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
 const suiteMemberPath = (profile, member) => join(installedPackageDir(profile, ENGINEERING_PACKAGE), 'node_modules', ...member.split('/'), 'src', 'index.mjs');
-const PRIVATE_FOUNDATION_MEMBERS = ['@heluo/forge-iam', '@heluo/forge-policy', '@heluo/forge-credentials-keychain', '@heluo/forge-brand'];
+const PRIVATE_FOUNDATION_MEMBERS = ['@heluo/forge-core-iam', '@heluo/forge-core-policy', '@heluo/forge-core-credentials-keychain', '@heluo/forge-core-brand'];
 export const FOUNDATION_CONTRACT_VERSION = 1;
 const FOUNDATION_ROWS = new Map([
   ['heluo-enterprise-base', ENTRY_PACKAGE],
-  ['heluo-iam', '@heluo/forge-iam'],
-  ['heluo-policy', '@heluo/forge-policy'],
-  ['heluo-credentials-keychain', '@heluo/forge-credentials-keychain'],
+  ['heluo-iam', '@heluo/forge-core-iam'],
+  ['heluo-policy', '@heluo/forge-core-policy'],
+  ['heluo-credentials-keychain', '@heluo/forge-core-credentials-keychain'],
 ]);
 // Same O3 IDs as forge-enterprise/reflow. This installer is copied on its own.
 const OFFICIAL_ROWS = [
@@ -896,7 +896,7 @@ async function resolveSecretIssuer(binding, fetchImpl) {
 }
 
 /**
- * 本机凭据库目录。规则与 `@heluo/forge-credentials-keychain` 的
+ * 本机凭据库目录。规则与 `@heluo/forge-core-credentials-keychain` 的
  * `selectDefaultStoreDirectory` 一致；安装器单文件自包含、不 import 仓库模块，故在此复刻，
  * 两处规则必须一起改。
  */
@@ -1069,7 +1069,7 @@ export async function provisionClientSecret({ scriptExec, exec, profile, release
     return { status: 'already-removed' };
   }
   const issuer = await resolveSecretIssuer(secret.binding, fetchImpl);
-  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  const cli = join(profile.dir, 'node_modules', ENTRY_PACKAGE, 'node_modules', '@heluo', 'forge-core-iam', 'bin', 'heluo-forge.mjs');
   if (!existsSync(cli)) {
     throw new InitError(
       'IAM_CLIENT_SECRET_CLI_MISSING',

@@ -4,7 +4,7 @@
 
 - 需求来源：[PRD](./PRD.md)（req-7，20 条 AC）。
 - 基线依赖：`docs/teamflow/20261029-r4-forge-gitee/`（r4 四份按 AC-17 就地修订，取代 r4#AC-7、r4#AC-17 的目录口径；用户已授权覆盖 ADR-0008 的"历史夹不修改"）。
-- 行号基准：当前工作区 HEAD `65ca732`，本文件落笔时 `packages/forge-gitee/src` 与补丁层**尚未修改**（本文件描述目标态）。
+- 行号基准：当前工作区 HEAD `65ca732`，本文件落笔时 `packages/forge-plugin-gitee/src` 与补丁层**尚未修改**（本文件描述目标态）。
 - 证据边界：本轮只做离线实现与离线验证；真实 profile 装入/重启/回滚由主 agent 执行（AC-13/14/15，标 **NOT RUN**）。
 
 ## 1. 结论与不变量
@@ -15,19 +15,19 @@
 
 | 文件 | 改动 | 对应 AC |
 |---|---|---|
-| `packages/forge-gitee/cordis.patch.yml` | `config.catalog` 增第 4 条；文件头注释与"并层"说明改口径；门禁说明指向的测试不变 | AC-1 / AC-9 / AC-10 |
-| `packages/forge-gitee/src/gitee-actions.mjs` | 判定 readback 增 `executed`；`actionResult` 增可选 `executed` 入参并透传；`:18`/`:39`/`:1175` 注释口径；判定工具描述补"随包默认登记、只判定"一句 | AC-2 / AC-7 |
-| `packages/forge-gitee/src/gitee-tools.mjs` | `GITEE_WRITE_TOOLS` 收敛为 4 个写工具；新增 `GITEE_JUDGE_TOOLS`；`GITEE_TOOLS` 仍 8 个且顺序不变（判定最后） | AC-3 |
-| `packages/forge-gitee/src/index.mjs` | `service.writeTools()` 返回 4 个写工具（判定不再混进"写工具"集合） | AC-3 |
+| `packages/forge-plugin-gitee/cordis.patch.yml` | `config.catalog` 增第 4 条；文件头注释与"并层"说明改口径；门禁说明指向的测试不变 | AC-1 / AC-9 / AC-10 |
+| `packages/forge-plugin-gitee/src/gitee-actions.mjs` | 判定 readback 增 `executed`；`actionResult` 增可选 `executed` 入参并透传；`:18`/`:39`/`:1175` 注释口径；判定工具描述补"随包默认登记、只判定"一句 | AC-2 / AC-7 |
+| `packages/forge-plugin-gitee/src/gitee-tools.mjs` | `GITEE_WRITE_TOOLS` 收敛为 4 个写工具；新增 `GITEE_JUDGE_TOOLS`；`GITEE_TOOLS` 仍 8 个且顺序不变（判定最后） | AC-3 |
+| `packages/forge-plugin-gitee/src/index.mjs` | `service.writeTools()` 返回 4 个写工具（判定不再混进"写工具"集合） | AC-3 |
 
-**明确不在改动面**（回归时必须证明没被顺手改）：`src/gitee-guard.mjs`（唯一准入点，逻辑 0 行变化）、`src/gitee-delivery.mjs`（判定判决体）、`src/gitee-adapter.mjs` / `src/gitee-cli.mjs` / `src/gitee-read.mjs` / `src/gitee-review.mjs` / `src/gitee-session.mjs`、`packages/forge-policy/**`（既有 `compileCatalog` / `decide` / `needsApproval` 语义已足够）、`packages/forge-devops/**`、8 个工具的 `name`/参数 schema/四状态、`package.json` 与 `files` 白名单（AC-9/10 只需证明未变）。
+**明确不在改动面**（回归时必须证明没被顺手改）：`src/gitee-guard.mjs`（唯一准入点，逻辑 0 行变化）、`src/gitee-delivery.mjs`（判定判决体）、`src/gitee-adapter.mjs` / `src/gitee-cli.mjs` / `src/gitee-read.mjs` / `src/gitee-review.mjs` / `src/gitee-session.mjs`、`packages/forge-core-policy/**`（既有 `compileCatalog` / `decide` / `needsApproval` 语义已足够）、`packages/forge-plugin-devops/**`、8 个工具的 `name`/参数 schema/四状态、`package.json` 与 `files` 白名单（AC-9/10 只需证明未变）。
 
 不变量：
 
 | 编号 | 不变量 |
 |---|---|
 | I1 | 准入唯一出口 `src/gitee-guard.mjs`；判定与写动作一样先过 `policy.decide` 再 `policy.executeAction` |
-| I2 | 判定 `kind: read` ⇒ `needsApproval(entry) === false`（`packages/forge-policy/src/approvals.mjs:102`），不建审批台账、不要求 `approvals` 条目 |
+| I2 | 判定 `kind: read` ⇒ `needsApproval(entry) === false`（`packages/forge-core-policy/src/approvals.mjs:102`），不建审批台账、不要求 `approvals` 条目 |
 | I3 | 四个写动作（`gitee.issue.write` / `gitee.pr.write` / `gitee.review.publish` / `gitee.review.record`）默认不登记 ⇒ `denied` / `rule: 'unregistered-action'` / 门禁 operation 0 / 子进程 0 |
 | I4 | `apply()` fail-closed 仍**只**要求 3 个只读动作；目录缺判定时挂载成功、判定降级 `denied`（AC-8） |
 | I5 | 判定 `executed` 恒 `false`、`remote_calls: 0`；无 close/merge/release 通道，判定不在 `CONFIRM_REQUIRED_ACTIONS` |
@@ -37,7 +37,7 @@
 
 ### 2.1 策略目录（权限唯一真源，进程内）
 
-补丁层目标态（`packages/forge-gitee/cordis.patch.yml`，保持一个 `- insert:` 块、两行、策略行在前）：
+补丁层目标态（`packages/forge-plugin-gitee/cordis.patch.yml`，保持一个 `- insert:` 块、两行、策略行在前）：
 
 ```yaml
         catalog:
@@ -47,7 +47,7 @@
           - { action: 'gitee.delivery.judge', kind: 'read', target: 'change', enabled: true, egress: 'allow' }
 ```
 
-编译后条目形状（`packages/forge-policy/src/catalog.mjs` 的 `compileCatalog`）：
+编译后条目形状（`packages/forge-core-policy/src/catalog.mjs` 的 `compileCatalog`）：
 
 ```json
 { "action": "gitee.delivery.judge", "kind": "read", "target": "change",
@@ -57,8 +57,8 @@
 
 三处必须解释清楚的取值（不是风格问题，是行为问题）：
 
-1. **`egress: "allow"` 必需**。门禁统一以 `EGRESS_PLATFORM_WRITE = 'platform-write'` 发起裁决（`src/gitee-guard.mjs:69`、`:199`），而 `compileCatalog` 对缺席的 `egress` 取默认 `'confirm'`（`packages/forge-policy/src/catalog.mjs:66`）。条目漏写 `egress: allow` 时裁决落到 `{ action: 'confirm', rule: 'egress-confirm' }`，`executeAction` 在无 `approvals` 台账时会拒绝——永远拿不到 AC-2 要求的 `rule: 'registered-action'`。写条目保持默认 `confirm` 是对的，这里只对"只读判定"这一条显式放开。
-2. **`kind: "read"` 而非 `write`**。`needsApproval = entry.kind !== 'read' && entry.enabled === true`（`packages/forge-policy/src/approvals.mjs:102`）：登记成 `write` 会让每次判定都要求审批台账（与"只读判定默认可用"直接冲突）；判定本身没有远端写、没有回放风险（`executed: false`、`remote_calls: 0`），登记成 `write` 还会把"只判定"误标成写能力。
+1. **`egress: "allow"` 必需**。门禁统一以 `EGRESS_PLATFORM_WRITE = 'platform-write'` 发起裁决（`src/gitee-guard.mjs:69`、`:199`），而 `compileCatalog` 对缺席的 `egress` 取默认 `'confirm'`（`packages/forge-core-policy/src/catalog.mjs:66`）。条目漏写 `egress: allow` 时裁决落到 `{ action: 'confirm', rule: 'egress-confirm' }`，`executeAction` 在无 `approvals` 台账时会拒绝——永远拿不到 AC-2 要求的 `rule: 'registered-action'`。写条目保持默认 `confirm` 是对的，这里只对"只读判定"这一条显式放开。
+2. **`kind: "read"` 而非 `write`**。`needsApproval = entry.kind !== 'read' && entry.enabled === true`（`packages/forge-core-policy/src/approvals.mjs:102`）：登记成 `write` 会让每次判定都要求审批台账（与"只读判定默认可用"直接冲突）；判定本身没有远端写、没有回放风险（`executed: false`、`remote_calls: 0`），登记成 `write` 还会把"只判定"误标成写能力。
 3. **`target` 逐字 `"change"`**。AC-1 明令非等价串；补丁层、README 工具表、设计文档 §6 三处**同一字面**，禁止 `delivery` / `gitee-change` 等替代写法。
 
 存储语义：**无新增存储**。目录在 `apply()` 期间从补丁层读入并编译进 `policy.catalog`（内存 `Map`，条目由 `compileCatalog` 产出），不落盘、不版本化；审计仍 `sink: memory` + `allowNonDurable: true`（联调舱，进程退出即丢，AC-19 只作离线证据）。
@@ -131,25 +131,25 @@ AC-2 的合法入参（测试与 QA 共用这一份，注意 `statusOf` 只认 `
 ### 3.3 内部契约（下游任务逐字使用，名字不得自创）
 
 ```js
-// packages/forge-gitee/src/gitee-tools.mjs
+// packages/forge-plugin-gitee/src/gitee-tools.mjs
 export const GITEE_WRITE_TOOLS;   // 4 个写工具名，顺序：issue_write, pr_write, review_publish, review_record
 export const GITEE_JUDGE_TOOLS;   // ['forge_gitee_delivery_gate']
 export const GITEE_TOOLS;         // 8 个，顺序 = 3 读 + 4 写 + 1 判定
 export function buildGiteeTools(service); // -> Record<name, ToolDefinition>
 
-// packages/forge-gitee/src/gitee-actions.mjs
+// packages/forge-plugin-gitee/src/gitee-actions.mjs
 export const GITEE_ACTIONS;                       // 5 个受控动作（名字即策略目录 action）
 export function actionResult(input);              // -> Envelope；input.executed 可选，仅非 undefined 时输出
 export function createDeliveryGate();             // -> { tool, action, run(args, service) }
 export function writeToolDefinitions(service);    // -> ToolDefinition[]（5 个定义：4 写 + 1 判定；名字沿用，勿改名）
 function settleVerdict(spec, verdict, { target, key }); // 内部：把 produced.executed 原样带入信封
 
-// packages/forge-gitee/src/index.mjs
+// packages/forge-plugin-gitee/src/index.mjs
 export function apply(ctx, rawConfig);            // -> teardown
 export function createService({ ctx, policy, adapter, guard, session, config }); // -> service
 // service.writeTools() -> string[]（本次起为 4 个写工具）
 
-// packages/forge-gitee/src/gitee-delivery.mjs（不改）
+// packages/forge-plugin-gitee/src/gitee-delivery.mjs（不改）
 export function judgeCloseReadiness({ changeId, commit, criteria });
 // -> { kind, provider, changeId, commit, status, ready, items, blocking, unknown, executed:false, note, judgedAt }
 ```
@@ -175,7 +175,7 @@ function actionResult({ ..., executed, ...rest }) {
 
 ## 4. 前端与页面
 
-**无前端改动**。本包没有 HTTP 面与配置页（`docs/design/plugins/forge-gitee.md` §1 原则 4 已写明"本轮无前端、无 HTTP 面、无配置页"），判定是模型可见工具，不产生页面差异；`packages/forge-devops/client.js` 的"企业 DevOps"配置页属另一个包、不在本需求范围，**不得顺手改**。用户/验收人可观察到的变化只有两处：工具返回体（判定从 `denied` 变为 `done`/`unknown`/`failed`）与补丁层目录内容。
+**无前端改动**。本包没有 HTTP 面与配置页（`docs/design/plugins/forge-gitee.md` §1 原则 4 已写明"本轮无前端、无 HTTP 面、无配置页"），判定是模型可见工具，不产生页面差异；`packages/forge-plugin-devops/client.js` 的"企业 DevOps"配置页属另一个包、不在本需求范围，**不得顺手改**。用户/验收人可观察到的变化只有两处：工具返回体（判定从 `denied` 变为 `done`/`unknown`/`failed`）与补丁层目录内容。
 
 ## 5. 状态管理
 
@@ -199,7 +199,7 @@ function actionResult({ ..., executed, ...rest }) {
 
 **K5 fail-closed 不放松**：`assertReadCatalog` 的必需集合仍是 `GITEE_READ_ACTIONS`（3 条）；不改错误码、不改 `detail.missing` 形状。缺判定时的表现是"挂载成功 + 判定 `denied`"，不是挂载失败。
 
-**K6 文档口径同步**：`packages/forge-gitee/README.md`（:7 形态、工具表 judge 行、:70 策略门禁段、共存表"7 条目录"、回滚段第 1 条、测试覆盖段）、`docs/design/plugins/forge-gitee.md`（:36 边界、:134 策略目录段、:201/:209 §11 打包、:214 §12 未决行）、`docs/design/README.md`（:34 状态、:63 表格）。r4 四份按 AC-17 就地修订：**原文不动**，在每处命中后另起一行加 `> r7 修订：原文结论为「3 条只读 / 5 个受控动作全部 denied」；现为「3 读 + 1 只读判定 + 4 受控写」，判定随包登记为只读（target 逐字 change），四个写仍默认 denied。` 并保留原证据编号。
+**K6 文档口径同步**：`packages/forge-plugin-gitee/README.md`（:7 形态、工具表 judge 行、:70 策略门禁段、共存表"7 条目录"、回滚段第 1 条、测试覆盖段）、`docs/design/plugins/forge-gitee.md`（:36 边界、:134 策略目录段、:201/:209 §11 打包、:214 §12 未决行）、`docs/design/README.md`（:34 状态、:63 表格）。r4 四份按 AC-17 就地修订：**原文不动**，在每处命中后另起一行加 `> r7 修订：原文结论为「3 条只读 / 5 个受控动作全部 denied」；现为「3 读 + 1 只读判定 + 4 受控写」，判定随包登记为只读（target 逐字 change），四个写仍默认 denied。` 并保留原证据编号。
 
 **K7 安装 / 重装 / 回滚**（主 agent，AC-13/14）：`node --input-type=module -e "...buildBundle({entry:'@heluo/forge-gitee',destination:'dist/r7'})"` → `dsh plugin --profile web remove @heluo/forge-gitee` → `dsh plugin --profile web add dist/r7/heluo-forge-gitee-0.1.0.tgz` → 四项复核（`--dump-config` 目录 4 条 / 工具 8 个 / `grep -c` 补丁层 / sha256）。同版本重装必须先 `remove` 再 `add`；回滚点是对旧 tarball 的 `a0a506f3ee300030b7bc94f4e04e1c1d4e173e30749299f6a01b58843d92092c` 校验后装回。
 
@@ -222,11 +222,11 @@ function actionResult({ ..., executed, ...rest }) {
 
 | 层 | 文件 | 目的 |
 |---|---|---|
-| 判定判决体单测 | `packages/forge-gitee/test/delivery.test.mjs`（不改） | 四项条件语义、`executed:false` |
-| 动作/门禁单测 | `packages/forge-gitee/test/actions.test.mjs` | AC-5/AC-6 断言补齐（状态、固定 reason、零子进程） |
-| **真实装配**（真补丁层 + 真策略服务） | `packages/forge-gitee/test/patch-mount.test.mjs` | AC-1/2/3/4/8 主战场 |
-| 补丁层形状 | `packages/forge-gitee/test/entry.test.mjs` | 4 条目录、`kind`/`target`/`egress`/`enabled`、`compileCatalog` 通过 |
-| 共存 | `packages/forge-gitee/test/coexistence.test.mjs` | 形态 A/C 的目录条数 3→4、并层 7→8 |
+| 判定判决体单测 | `packages/forge-plugin-gitee/test/delivery.test.mjs`（不改） | 四项条件语义、`executed:false` |
+| 动作/门禁单测 | `packages/forge-plugin-gitee/test/actions.test.mjs` | AC-5/AC-6 断言补齐（状态、固定 reason、零子进程） |
+| **真实装配**（真补丁层 + 真策略服务） | `packages/forge-plugin-gitee/test/patch-mount.test.mjs` | AC-1/2/3/4/8 主战场 |
+| 补丁层形状 | `packages/forge-plugin-gitee/test/entry.test.mjs` | 4 条目录、`kind`/`target`/`egress`/`enabled`、`compileCatalog` 通过 |
+| 共存 | `packages/forge-plugin-gitee/test/coexistence.test.mjs` | 形态 A/C 的目录条数 3→4、并层 7→8 |
 | 打包产物 | `tests/bundle-gitee.test.mjs` | 产物 `package/cordis.patch.yml` 含 judge 条目 |
 
 ### 7.2 用例清单（名字按 AC 编号，QA 按名字取证）
@@ -249,9 +249,9 @@ function actionResult({ ..., executed, ...rest }) {
 
 脚本 `logs/teamflow/tf-mvutl9xh-fjab7l/scripts/mutation-judge-default.mjs`（**扩展既有共享脚本，不重建**；若不存在则新建这一个）：
 
-1. 读 `packages/forge-gitee/cordis.patch.yml` 文本，`sha256` 记录（变异前）；
+1. 读 `packages/forge-plugin-gitee/cordis.patch.yml` 文本，`sha256` 记录（变异前）；
 2. 写备份 `*.bak`，删除 judge 那一行（仅那一行）写回；
-3. `node --test packages/forge-gitee/test/patch-mount.test.mjs` → **必须非 0 退出**，输出断言片段（期望 AC-4 用例失败，因为 `catalog.size` 3 或 judge 未登记）；
+3. `node --test packages/forge-plugin-gitee/test/patch-mount.test.mjs` → **必须非 0 退出**，输出断言片段（期望 AC-4 用例失败，因为 `catalog.size` 3 或 judge 未登记）；
 4. 用备份恢复（**不用 `git checkout --`**），再次 `sha256` 与变异前比对必须一致；
 5. 再跑同一文件 → 必须全绿；把两次输出片段与两个 hash 写入 `logs/teamflow/tf-mvutl9xh-fjab7l/state/`（证据，不写入文档）。
 
@@ -262,8 +262,8 @@ function actionResult({ ..., executed, ...rest }) {
 ### 7.5 验证命令（dev 与 QA 共用）
 
 ```sh
-cd packages/forge-gitee && node --test "test/*.test.mjs"      # 包内全量
-cd packages/forge-gitee && node --test test/patch-mount.test.mjs test/entry.test.mjs test/coexistence.test.mjs
+cd packages/forge-plugin-gitee && node --test "test/*.test.mjs"      # 包内全量
+cd packages/forge-plugin-gitee && node --test test/patch-mount.test.mjs test/entry.test.mjs test/coexistence.test.mjs
 node --test tests/bundle-gitee.test.mjs
 node --input-type=module -e "import('./scripts/build-enterprise-bundle.mjs').then(m=>m.buildBundle({entry:'@heluo/forge-gitee',destination:'dist/r7'}))"
 node logs/teamflow/tf-mvutl9xh-fjab7l/scripts/mutation-judge-default.mjs
@@ -277,10 +277,10 @@ grep -rn '3 条只读\|五个受控动作\|5 个写工具\|5 个受控写\|3 读
 
 | 波次 | 任务 | 文件（own） | reads | 依赖 |
 |---|---|---|---|---|
-| W1 | T1 生产码（目录 + 信封 + 常量） | `packages/forge-gitee/cordis.patch.yml`、`src/gitee-actions.mjs`、`src/gitee-tools.mjs`、`src/index.mjs` | `src/gitee-guard.mjs`、`packages/forge-policy/src/{catalog,approvals}.mjs` | — |
-| W1 | T2 文档口径（README/设计/索引） | `packages/forge-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md` | 补丁层、T1 目标契约 | — |
+| W1 | T1 生产码（目录 + 信封 + 常量） | `packages/forge-plugin-gitee/cordis.patch.yml`、`src/gitee-actions.mjs`、`src/gitee-tools.mjs`、`src/index.mjs` | `src/gitee-guard.mjs`、`packages/forge-core-policy/src/{catalog,approvals}.mjs` | — |
+| W1 | T2 文档口径（README/设计/索引） | `packages/forge-plugin-gitee/README.md`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md` | 补丁层、T1 目标契约 | — |
 | W1 | T3 r4 四份就地修订（AC-17） | `docs/teamflow/20261029-r4-forge-gitee/{PRD,QA-REPORT,ACCEPTANCE,TECHNICAL}.md` | 本 PRD、T2 口径表 | — |
-| W2 | T4 包内测试 | `packages/forge-gitee/test/patch-mount.test.mjs`、`entry.test.mjs`、`coexistence.test.mjs`、`actions.test.mjs` | T1 四个源文件、`src/gitee-delivery.mjs`、`test/helpers/fake-host.mjs` | T1 |
+| W2 | T4 包内测试 | `packages/forge-plugin-gitee/test/patch-mount.test.mjs`、`entry.test.mjs`、`coexistence.test.mjs`、`actions.test.mjs` | T1 四个源文件、`src/gitee-delivery.mjs`、`test/helpers/fake-host.mjs` | T1 |
 | W3 | T5 仓库根测试 + 交付自检 | `tests/bundle-gitee.test.mjs`、`logs/teamflow/tf-mvutl9xh-fjab7l/scripts/mutation-judge-default.mjs` | 全部测试、`scripts/build-enterprise-bundle.mjs` | T4 |
 
 - **T1 spec**：按 §2.1 写第 4 条目录（含 `egress: 'allow'`、`target: 'change'`）并改文件头/并层注释；`gitee-actions.mjs` 按 §3.3 透传 `executed`、judge 工具描述补"随包默认登记、只判定"、`:18`/`:39`/`:1175` 注释改口径；`gitee-tools.mjs` 拆分常量（8 个工具顺序不变）；`index.mjs` `writeTools()` 返回 4。自检：`node -e "import('./src/gitee-tools.mjs').then(m=>console.log(m.GITEE_TOOLS.length, m.GITEE_WRITE_TOOLS.length, m.GITEE_JUDGE_TOOLS.length))"` → `8 4 1`；`node --test test/actions.test.mjs`（应全绿，既有负测不因目录变化受影响）。
@@ -303,7 +303,7 @@ grep -rn '3 条只读\|五个受控动作\|5 个写工具\|5 个受控写\|3 读
 | AC-7 | patch-mount AC-1/AC-3 + actions `CONFIRM_REQUIRED_ACTIONS` 断言 | 离线测试 |
 | AC-8 | patch-mount `AC-8` 用例（缺 judge 仍挂载） | 离线测试 |
 | AC-9 / AC-10 | `node --test tests/bundle-gitee.test.mjs`（清单/白名单/闭包） | 离线构建 |
-| AC-11 | `buildBundle({destination:'dist/r7'})` + 产物 sha256/补丁层断言；`shasum -a 256 packages/forge-gitee/src/gitee-actions.mjs` | 离线构建 |
+| AC-11 | `buildBundle({destination:'dist/r7'})` + 产物 sha256/补丁层断言；`shasum -a 256 packages/forge-plugin-gitee/src/gitee-actions.mjs` | 离线构建 |
 | AC-12 | 产物入口 `node --input-type=module -e "import('dist/r7/package/src/index.mjs')"` | 离线构建 |
 | AC-13 / AC-14 | 主 agent 手动 remove/add 四项复核；回滚装回 `a0a506f3…` 旧包 | **NOT RUN**（本阶段） |
 | AC-15 | 重启后 8 工具出现、判定不再 `unregistered` | **NOT RUN**（宿主重启） |

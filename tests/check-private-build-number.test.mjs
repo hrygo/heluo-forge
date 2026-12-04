@@ -23,11 +23,11 @@ const rejects = (promise, code, pattern) => assert.rejects(promise, (error) => {
 
 test('the highest build number of this tag\'s own asset wins', () => {
   assert.equal(buildNumberIn([], 'v1.2.3'), 0);
-  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }, { name: 'heluo-forge-employee-assets.zip' }], 'v1.2.3'), 2);
-  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.3-corp.10.tgz' }, { name: 'heluo-forge-enterprise-1.2.3-corp.9.tgz' }], 'v1.2.3'), 10);
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.2.tgz' }, { name: 'heluo-forge-employee-assets.zip' }], 'v1.2.3'), 2);
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.10.tgz' }, { name: 'heluo-forge-enterprise-bundle-1.2.3-corp.9.tgz' }], 'v1.2.3'), 10);
   // Another tag's tarball on the same draft must not raise the floor, and a
   // neutral name carries no build number at all.
-  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-1.2.2-corp.9.tgz' }, { name: 'heluo-forge-engineering-1.2.3.tgz' }], 'v1.2.3'), 0);
+  assert.equal(buildNumberIn([{ name: 'heluo-forge-enterprise-bundle-1.2.2-corp.9.tgz' }, { name: 'heluo-forge-engineering-bundle-1.2.3.tgz' }], 'v1.2.3'), 0);
   assert.equal(buildNumberIn([{ name: 'corp.7' }], 'v1.2.3'), 0);
 });
 
@@ -40,7 +40,7 @@ test('a draft is found through the list, which the tags endpoint would not retur
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(String(url));
-    return reply(200, [{ tag_name: 'v1.2.3', draft: true, assets: [{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }] }]);
+    return reply(200, [{ tag_name: 'v1.2.3', draft: true, assets: [{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.2.tgz' }] }]);
   };
   await rejects(
     checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl }),
@@ -78,19 +78,19 @@ test('a Release for another tag is not this tag\'s floor', async () => {
     privateBuild: 1,
     repo: 'owner/name',
     token: TOKEN,
-    fetchImpl: async () => reply(200, [{ tag_name: 'v1.2.2', assets: [{ name: 'heluo-forge-enterprise-1.2.2-corp.9.tgz' }] }]),
+    fetchImpl: async () => reply(200, [{ tag_name: 'v1.2.2', assets: [{ name: 'heluo-forge-enterprise-bundle-1.2.2-corp.9.tgz' }] }]),
   });
   assert.deepEqual(result, { existing: 0, behind: false });
 });
 
 test('a build number equal to the delivered one is allowed', async () => {
-  const result = await checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 2, repo: 'owner/name', token: TOKEN, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }]) });
+  const result = await checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 2, repo: 'owner/name', token: TOKEN, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.2.tgz' }]) });
   assert.deepEqual(result, { existing: 2, behind: false });
 });
 
 test('a build number below the delivered one is refused', async () => {
   await rejects(
-    checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }]) }),
+    checkPrivateBuildNumber({ tag: 'v1.2.3', privateBuild: 1, repo: 'owner/name', token: TOKEN, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.2.tgz' }]) }),
     'BUILD_NUMBER_BEHIND',
     /already carries build 2/u,
   );
@@ -111,13 +111,13 @@ test('the CLI reports the numbers and refuses a lower one', async () => {
     argv: ['--tag', 'v1.2.3', '--corp', '3', '--repo', 'owner/name'],
     env: { GH_TOKEN: TOKEN },
     stdout,
-    fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-1.2.3-corp.3.tgz' }]),
+    fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.3.tgz' }]),
   });
   assert.deepEqual(result, { existing: 3, behind: false });
   assert.match(chunks.join(''), /existing build number: 3; requested: 3/u);
 
   await assert.rejects(
-    runCli({ argv: ['--tag', 'v1.2.3', '--corp', '1', '--repo', 'owner/name'], env: { GH_TOKEN: TOKEN }, stdout, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-1.2.3-corp.2.tgz' }]) }),
+    runCli({ argv: ['--tag', 'v1.2.3', '--corp', '1', '--repo', 'owner/name'], env: { GH_TOKEN: TOKEN }, stdout, fetchImpl: async () => draft([{ name: 'heluo-forge-enterprise-bundle-1.2.3-corp.2.tgz' }]) }),
     (error) => error.code === 'BUILD_NUMBER_BEHIND',
   );
 });

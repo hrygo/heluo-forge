@@ -16,9 +16,9 @@
 | 最后更新 | 2026-11-20 |
 | 门禁 | 新增或修改 SQLite 存储时复核 |
 
-> 编制依据：仓库凭据存储与 IAM 源码、测试和[凭据包说明](../../packages/forge-credentials-keychain/README.md)，以及 [SQLite 官方文档](https://www.sqlite.org/docs.html)和 [Node.js 24 SQLite API](https://github.com/nodejs/node/blob/v24.21.0/doc/api/sqlite.md)；核验日期为 2026-11-12。本文的业务数据库示例使用内存数据库；现有离线测试与示例不代表目标宿主、企业环境或生产备份恢复已完成验证。
+> 编制依据：仓库凭据存储与 IAM 源码、测试和[凭据包说明](../../packages/forge-core-credentials-keychain/README.md)，以及 [SQLite 官方文档](https://www.sqlite.org/docs.html)和 [Node.js 24 SQLite API](https://github.com/nodejs/node/blob/v24.21.0/doc/api/sqlite.md)；核验日期为 2026-11-12。本文的业务数据库示例使用内存数据库；现有离线测试与示例不代表目标宿主、企业环境或生产备份恢复已完成验证。
 >
-> 关联文档：[开发约定](development-conventions.md)、[DSH 插件高阶规范](dsh-plugin-conventions.md)、[IAM 凭据接入指南](../../packages/forge-iam/docs/credential-access.md)、[设计索引](../design/README.md#22-实现与验证入口)。
+> 关联文档：[开发约定](development-conventions.md)、[DSH 插件高阶规范](dsh-plugin-conventions.md)、[IAM 凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)、[设计索引](../design/README.md#22-实现与验证入口)。
 
 ## 1. 适用范围
 
@@ -37,11 +37,11 @@
 
 ### 2.1 宿主插件接入
 
-企业组合通过 `@heluo/forge-credentials-keychain` 提供 `ctx.credentials`。插件为自己的凭据使用独立引用名；引用在共享命名空间中须避免与其他插件冲突，只能包含字母、数字和下划线，且以字母或下划线开头。值必须是非空字符串。引用名以明文保存，不放真实凭据或个人信息。
+企业组合通过 `@heluo/forge-core-credentials-keychain` 提供 `ctx.credentials`。插件为自己的凭据使用独立引用名；引用在共享命名空间中须避免与其他插件冲突，只能包含字母、数字和下划线，且以字母或下划线开头。值必须是非空字符串。引用名以明文保存，不放真实凭据或个人信息。
 
 引用名只用于避免命名冲突，不是访问控制。获得同一 `ctx.credentials` 服务的同权插件可按引用名读写；该接口不按插件身份隔离凭据。
 
-业务插件通过 `set()`、`resolve()` 和 `unset()` 管理自己的引用，完整示例见[凭据接入指南 §3.4](../../packages/forge-iam/docs/credential-access.md#34-保存业务插件自己的凭据)。凭据值由用户界面或其他受控输入提供。引用未配置时 `resolve()` 返回 `undefined`；存储或解密失败会抛错，调用方不得把异常当成“未配置”，更不能自动清空、覆盖或退回明文。凭据、令牌及包含这些值的对象不进入日志、命令参数、提示词或错误输出。单引用操作不构成多条记录的联合事务。
+业务插件通过 `set()`、`resolve()` 和 `unset()` 管理自己的引用，完整示例见[凭据接入指南 §3.4](../../packages/forge-core-iam/docs/credential-access.md#34-保存业务插件自己的凭据)。凭据值由用户界面或其他受控输入提供。引用未配置时 `resolve()` 返回 `undefined`；存储或解密失败会抛错，调用方不得把异常当成“未配置”，更不能自动清空、覆盖或退回明文。凭据、令牌及包含这些值的对象不进入日志、命令参数、提示词或错误输出。单引用操作不构成多条记录的联合事务。
 
 内置凭据提供器的常见结果如下；业务接口可能将其映射为自己的错误码：
 
@@ -52,7 +52,7 @@
 | `CRED_LOCK_TIMEOUT`、`CRED_LOCK_RECOVERY_FAILED` | 提示存储暂不可用；写结果未确认时先核对，不盲目重放。 |
 | `CRED_KEY_UNAVAILABLE`、`CRED_DECRYPT_FAILED` | 保留数据库与密钥原物，按凭据包说明排查，不自动重建或覆盖。 |
 
-IAM access token、refresh token 和 IAM 会话记录由 IAM 管理；插件按需调用 `ctx.iam.getAccessToken()`，不把令牌复制到自己的引用。个人网关 Key 使用企业账号页面或 `ctx.iam.saveGatewayCredential()`，不直接修改 IAM 的内部记录。完整示例和令牌读取边界见[凭据接入指南](../../packages/forge-iam/docs/credential-access.md)。
+IAM access token、refresh token 和 IAM 会话记录由 IAM 管理；插件按需调用 `ctx.iam.getAccessToken()`，不把令牌复制到自己的引用。个人网关 Key 使用企业账号页面或 `ctx.iam.saveGatewayCredential()`，不直接修改 IAM 的内部记录。完整示例和令牌读取边界见[凭据接入指南](../../packages/forge-core-iam/docs/credential-access.md)。
 
 机密客户端密钥保存于凭据命名空间内保留的 `iam-client-secret/<ref>` 记录域，绑定 issuer、clientId 和认证方法。管理员预置与 IAM 只读来源使用专用端口，复用值级加密及单记录提交。通用读写、离线记录读取与联合操作拒绝访问该域，通用枚举在解密前跳过。此规则约束凭据接口，同账户文件访问受 §2.2 所述限制。参见[客户端认证契约](../contracts/iam-client-auth-isolated.md)。
 
@@ -60,9 +60,9 @@ IAM access token、refresh token 和 IAM 会话记录由 IAM 管理；插件按�
 
 现有组合把每个凭据值经 AES-256-GCM 独立加密后保存到 SQLite。数据库键、类型、属主、密钥版本、修订号与更新时间不是密文；记录中的 `subject` 或 `ownerSubject` 可作为明文属主，因此这些字段不能包含秘密，身份标识按实际数据分类和环境规则保护。密钥文件自身未加密，同一操作系统账户下的进程可读取或修改文件；分目录不提供按应用隔离，也不能防止删除和回滚。
 
-提供器对更新事件失败的日志处理见[凭据包说明](../../packages/forge-credentials-keychain/README.md#装配与读取)；监听器自身的日志和错误输出仍须遵循本节的敏感信息要求。
+提供器对更新事件失败的日志处理见[凭据包说明](../../packages/forge-core-credentials-keychain/README.md#装配与读取)；监听器自身的日志和错误输出仍须遵循本节的敏感信息要求。
 
-Host 和 CLI 要读取同一存储时，目录与命名空间必须一致。该后端只支持同机、同 PID namespace 的本地文件系统，存储目录必须在 Git 工作区外。数据库与 keyring 的布局、平台默认目录、权限要求、旧格式处理行为和错误细节以[凭据包说明](../../packages/forge-credentials-keychain/README.md)为准。
+Host 和 CLI 要读取同一存储时，目录与命名空间必须一致。该后端只支持同机、同 PID namespace 的本地文件系统，存储目录必须在 Git 工作区外。数据库与 keyring 的布局、平台默认目录、权限要求、旧格式处理行为和错误细节以[凭据包说明](../../packages/forge-core-credentials-keychain/README.md)为准。
 
 写入通过凭据后端的逻辑锁串行化，实际数据库写事务保持短暂。默认 `lockTimeoutMs` 是每个等待阶段的上限，不是整次操作的总时限。`modifyRecord()` 的回调即使是异步的，也不能在回调内再次调用同一后端的写接口；远程请求和用户交互应移出锁与写事务。回调返回 `undefined` 表示不写入；删除使用 `deleteRecord()`。更新时返回新记录，不原地修改输入后返回 `undefined`。单记录更新不能代替网关凭据与元数据的联合条件提交；IAM 的受信组合能力不对外扩展成任意业务表事务。
 
@@ -72,7 +72,7 @@ Host 和 CLI 要读取同一存储时，目录与命名空间必须一致。该�
 
 备份或恢复凭据前，关闭使用该存储的 Host、CLI 和其他进程；数据库目录与密钥目录须成对备份并按密钥保护，恢复时不得覆盖已有存储。没有配套密钥时密文无法恢复，恢复后的令牌仍受服务端过期和撤销状态约束。
 
-目录布局、恢复条件、权限和旧密钥处理以[凭据包说明](../../packages/forge-credentials-keychain/README.md#密钥生命周期与备份)为准。当前没有内置备份、恢复或迁移命令；实际启用前须在目标平台验证恢复流程。
+目录布局、恢复条件、权限和旧密钥处理以[凭据包说明](../../packages/forge-core-credentials-keychain/README.md#密钥生命周期与备份)为准。当前没有内置备份、恢复或迁移命令；实际启用前须在目标平台验证恢复流程。
 
 ## 3. 新业务数据的设计与所有权
 
@@ -150,7 +150,7 @@ node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const d
 凭据实现的现有回归入口：
 
 ```sh
-node --test packages/forge-credentials-keychain/test/*.test.mjs
+node --test packages/forge-core-credentials-keychain/test/*.test.mjs
 pnpm check
 ```
 

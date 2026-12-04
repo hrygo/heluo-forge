@@ -20,12 +20,12 @@ import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
-import { chromeInjectionCss, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
+import { chromeInjectionCss, chromeInjectionScript, DARK_BACKGROUND, DARK_SYMBOL_COLOR, LIGHT_BACKGROUND, LIGHT_SYMBOL_COLOR, OVERLAY_HEIGHT } from '../src/window-chrome.mjs';
 
 const TOKEN = 'process-token-7f3a9c';
 const ORIGIN = 'http://127.0.0.1:43210';
 const LAUNCH = `${ORIGIN}/?token=${TOKEN}`;
-const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz';
+const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz';
 const SECRET = 'enterprise-plugin/iam-client-secret.txt';
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -50,7 +50,7 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     version,
-    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
+    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise-bundle', version: `${version}-corp.1`, file: TARBALL, sha256: sha256Of('tarball bytes') }],
     configKeys: ['iam.clientId'],
     clientSecretEmbedded: true,
   }, null, 2)}\n`);
@@ -2106,6 +2106,21 @@ for (const platform of ['darwin', 'win32']) {
     // No title bar of the shell's own: the content view is the whole window.
     assert.deepEqual(window.webContents.fileLoads, undefined);
     assert.deepEqual(content.webContents.insertedCss, [chromeInjectionCss({ platform })]);
+    const chromeScripts = () => (content.webContents.probes ?? []).filter((entry) => entry.includes('windowsTitlebar'));
+    if (platform === 'darwin') {
+      assert.deepEqual(chromeScripts(), []);
+    } else {
+      assert.deepEqual(chromeScripts(), [chromeInjectionScript({ platform, fullscreen: false })]);
+      window.fullscreen = true;
+      window.own['enter-full-screen']();
+      window.fullscreen = false;
+      window.own['leave-full-screen']();
+      assert.deepEqual(chromeScripts(), [
+        chromeInjectionScript({ platform, fullscreen: false }),
+        chromeInjectionScript({ platform, fullscreen: true }),
+        chromeInjectionScript({ platform, fullscreen: false }),
+      ]);
+    }
     assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
     window.size = [900, 600];
     window.own.resize();

@@ -4,10 +4,10 @@ import { readFile } from 'node:fs/promises';
 
 // Root integration tests use each package's declared public entry, without an
 // installed dependency or a hard-coded import of implementation modules.
-const iamManifestUrl = new URL('../../packages/forge-iam/package.json', import.meta.url);
+const iamManifestUrl = new URL('../../packages/forge-core-iam/package.json', import.meta.url);
 const iamManifest = JSON.parse(await readFile(iamManifestUrl, 'utf8'));
 const { createIamService } = await import(new URL(iamManifest.exports['.'], iamManifestUrl));
-const keychainManifestUrl = new URL('../../packages/forge-credentials-keychain/package.json', import.meta.url);
+const keychainManifestUrl = new URL('../../packages/forge-core-credentials-keychain/package.json', import.meta.url);
 const keychainManifest = JSON.parse(await readFile(keychainManifestUrl, 'utf8'));
 const { createKeychainProvider, createMemoryBackend } = await import(new URL(keychainManifest.exports['.'], keychainManifestUrl));
 const GRANT_KEY = 'heluo-iam/session';

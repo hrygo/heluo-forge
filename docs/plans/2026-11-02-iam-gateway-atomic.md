@@ -18,7 +18,7 @@
 
 > 编制依据：2026-11-02 用户选定的严格保护策略、运行时 credentials SDK 只读核验、当前后端源码与受控内存复现。当前仅有隔离模拟结果，未核验生产联合存储、真实 IAM、网关及双端环境。
 >
-> 关联文档：[IAM 模块设计](<../design/plugins/forge-iam.md>)、[验收清单](<../design/README.md#221-iam-离线验收清单>)、[开发者指南](<../../packages/forge-iam/docs/developer-guide.md>)。
+> 关联文档：[IAM 模块设计](<../design/plugins/forge-iam.md>)、[验收清单](<../design/README.md#221-iam-离线验收清单>)、[开发者指南](<../../packages/forge-core-iam/docs/developer-guide.md>)。
 
 ## 1. 目标与依据
 
@@ -63,6 +63,6 @@
 
 ## 4. 文件职责与交付判断
 
-[存储适配](<../../packages/forge-iam/src/store.mjs>)负责联合能力准入与数据代际；[IAM 服务](<../../packages/forge-iam/src/service.mjs>)负责本地生命周期与 provider 绑定；管理路由和 Client 只转换错误与展示。测试夹具只模拟明确注入的能力，不参与产品配置。
+[存储适配](<../../packages/forge-core-iam/src/store.mjs>)负责联合能力准入与数据代际；[IAM 服务](<../../packages/forge-core-iam/src/service.mjs>)负责本地生命周期与 provider 绑定；管理路由和 Client 只转换错误与展示。测试夹具只模拟明确注入的能力，不参与产品配置。
 
 交付要求是实际业务路径及正负用例通过、旧数据不被迁移、指南描述当前行为。全仓检查显式关闭真实 macOS keychain spike；未安装到当前 profile、未提交、未发布，不以模拟结果代替企业或双端验证。

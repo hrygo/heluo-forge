@@ -5,7 +5,7 @@
 
 **意图：像宿主设置里多了一页“准备清单”，不像新增的企业管理门户。** 视觉重心只有三类：分项状态、一个可直接做的下一步、编辑控件。页面不加外框卡片、品牌色、插图或渐变；所有颜色取自 `--dsw-alias-*` / `--dsw-static-*` 宿主 token，新增色值 0 个。
 
-新分区复用 `@heluo/forge-devops` 现有 [client.js 度量与样式](<../../../packages/forge-devops/client.js>) 的 `METRICS` 与 `.fdv-*` 类族（同包、同一份 CSS），不新增第二套视觉方言；`@heluo/forge-gitee` 的新页面按同一组数值自建 `fge-*` 类（仓库禁止跨包 import 源码），数值逐项相同并由视觉走查核对。以下规格只约束本轮新增/修订，不改 IAM 既有卡片。
+新分区复用 `@heluo/forge-devops` 现有 [client.js 度量与样式](<../../../packages/forge-plugin-devops/client.js>) 的 `METRICS` 与 `.fdv-*` 类族（同包、同一份 CSS），不新增第二套视觉方言；`@heluo/forge-gitee` 的新页面按同一组数值自建 `fge-*` 类（仓库禁止跨包 import 源码），数值逐项相同并由视觉走查核对。以下规格只约束本轮新增/修订，不改 IAM 既有卡片。
 
 ### 0.1 表面与尺寸（可直接落成常量）
 
@@ -78,15 +78,15 @@
 
 | 事实 | 位置 |
 |---|---|
-| 新分区可复用同包度量与样式 | `packages/forge-devops/client.js:72-178`（`METRICS` + `.fdv-*`） |
-| 挂载必须是两段式 | `packages/forge-devops/client.js:992-1013`：`slots.inject('settings.section', () => slots.register({ name:'settings.section', id:'devops', order:60, ... }))` |
-| 既有分区 id / order | `packages/forge-iam/client.js:4031-4047`（`forge-iam` / 30）、`packages/forge-devops/client.js:1000-1010`（`devops` / 60） |
-| 身份非敏感视图端点 | `packages/forge-iam/src/routes.mjs:434-441`：GET `/api/forge-iam/view` → `service.getView()` |
-| 身份状态取值 | `packages/forge-iam/src/state.mjs:6-10`：signed-out / authenticating / ready / expired / unreachable |
-| DevOps 同源端点 | `packages/forge-devops/src/http.mjs:6,24`：前缀 `/api/forge-devops`，端点 `/cli` |
-| Gitee 五键与默认值 | `packages/forge-gitee/src/runtime-config.mjs:35-57`：`cliPath`/`host`/`timeoutMs`/`authEnv`/`persistentToken`，默认 `gh` / 20s / warn |
-| Gitee 目前没有 client 半 | `packages/forge-gitee/package.json` 无 `dsh.client`，`files` 不含 `client.js` |
-| 样本 client 声明 | `packages/forge-devops/package.json` 的 `dsh.client`（web / immediately / inject `slots`,`locale`） |
+| 新分区可复用同包度量与样式 | `packages/forge-plugin-devops/client.js:72-178`（`METRICS` + `.fdv-*`） |
+| 挂载必须是两段式 | `packages/forge-plugin-devops/client.js:992-1013`：`slots.inject('settings.section', () => slots.register({ name:'settings.section', id:'devops', order:60, ... }))` |
+| 既有分区 id / order | `packages/forge-core-iam/client.js:4031-4047`（`forge-iam` / 30）、`packages/forge-plugin-devops/client.js:1000-1010`（`devops` / 60） |
+| 身份非敏感视图端点 | `packages/forge-core-iam/src/routes.mjs:434-441`：GET `/api/forge-iam/view` → `service.getView()` |
+| 身份状态取值 | `packages/forge-core-iam/src/state.mjs:6-10`：signed-out / authenticating / ready / expired / unreachable |
+| DevOps 同源端点 | `packages/forge-plugin-devops/src/http.mjs:6,24`：前缀 `/api/forge-devops`，端点 `/cli` |
+| Gitee 五键与默认值 | `packages/forge-plugin-gitee/src/runtime-config.mjs:35-57`：`cliPath`/`host`/`timeoutMs`/`authEnv`/`persistentToken`，默认 `gh` / 20s / warn |
+| Gitee 目前没有 client 半 | `packages/forge-plugin-gitee/package.json` 无 `dsh.client`，`files` 不含 `client.js` |
+| 样本 client 声明 | `packages/forge-plugin-devops/package.json` 的 `dsh.client`（web / immediately / inject `slots`,`locale`） |
 
 ### 1.3 对 r14 设计的取代与修订（本轮按此执行）
 

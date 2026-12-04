@@ -26,8 +26,8 @@ r9 三项修复（失败面脱敏与单点、刷新重建读面、卸载清理�
 | AC-2（P0） | 六种注入（EINVAL/ENOENT/EACCES/相对路径 bin/绝对路径与 UNC/URI）全文正则零命中 | 通过 | 探针六注入全量扫描：绝对路径、盘符、UNC、URI、`~/`、`spawn ` 前缀、errno token 零命中；相对路径入口（`bin/dop`）已纳入注入矩阵 |
 | AC-3（P0） | 类别与 next 可行动；`.exe` 不套包装脚本；判定只依赖形态+exitCode | 通过 | 探针：`.cmd`/`.ps1`/无后缀 shim/原生入口四类措辞互异且都含 `设置 → 企业 DevOps`；`.exe` 走原生入口；同一 `.cmd` 有退出码时走「已运行」分支，证明只看形态与 `exitCode:null` |
 | AC-4（P1） | fail-closed 不回归：只读与写动作状态语义不变、不重放、单次调用 | 通过（PRD 措辞差异见 P3-4） | 探针与 `dop/gh-adapter.test.mjs`：注入 runner 均只调用 1 次；写动作 `failed`、零重放；写门禁未通过时下游 operation 0 次；四状态语义未被本轮改动（`TECHNICAL.md` §3.4 有对照表） |
-| AC-5（P1） | 脱敏渲染只一处实现并共用，适配器/动作层不得直传底层错误文本 | 通过 | 用户可见「未启动」文案仅出自 `packages/forge-devops/src/failure-face.mjs`；`describeSpawnFailure`/`redactPathLike` 在 `src/` 零命中；read/actions/tools/dop/gh/change-context 全部引用该模块 |
-| AC-6（P0） | `?refresh=1` 在响应前完成发现+重合并+读面重建，与工具调用同源 | 通过 | `packages/forge-devops/src/http.mjs` 只调注入快照源；`index.mjs:324 refreshSnapshot()` 被 HTTP（:355）、`cliSnapshot`（:439）、`rediscover`（:448）共用；flow/HTTP 用例 31/31 |
+| AC-5（P1） | 脱敏渲染只一处实现并共用，适配器/动作层不得直传底层错误文本 | 通过 | 用户可见「未启动」文案仅出自 `packages/forge-plugin-devops/src/failure-face.mjs`；`describeSpawnFailure`/`redactPathLike` 在 `src/` 零命中；read/actions/tools/dop/gh/change-context 全部引用该模块 |
+| AC-6（P0） | `?refresh=1` 在响应前完成发现+重合并+读面重建，与工具调用同源 | 通过 | `packages/forge-plugin-devops/src/http.mjs` 只调注入快照源；`index.mjs:324 refreshSnapshot()` 被 HTTP（:355）、`cliSnapshot`（:439）、`rediscover`（:448）共用；flow/HTTP 用例 31/31 |
 | AC-7（P0） | 改名/移动后下一次调用用新路径；不可发现时 `NO_READER`，不按旧路径 spawn | 通过 | 具名用例 3/3：改名后 `argv[0]` 为新路径；移走后 `ready:false`+`NO_READER` 且 spawn 计数不增 |
 | AC-8（P0） | 发现→重建→组装无中间态，响应后立即调用不出现卡面与读面不一致 | 通过 | `flow.test.mjs` 断言响应前协作者实例已换新；HTTP 探针断言响应体与重建快照同一对象；重建顺序即 `access.snapshot({refresh:true})`→`syncFaces({rebuild:true})`→`access.snapshot()` |
 | AC-9（P1） | 刷新幂等无副作用：不写盘、不新增进程、发现 1 次/刷新、工具 0 次；steady 行为不变 | 通过（浏览器侧 NOT RUN） | 探针：刷新路径 spawn 0 次、无写盘调用；flow 用例：同内容再刷新 revision 不跳；见 §6 页面回归项 |
@@ -37,7 +37,7 @@ r9 三项修复（失败面脱敏与单点、刷新重建读面、卸载清理�
 | AC-13（P0） | 冷启动无警告零残留：本插件条目计数 0、无悬空条目 | 通过（库级）；真冷启动 NOT RUN | `countEntries`=0、无悬空条目；真实安装→卸载→冷启动需 Windows 实机与目标 DSH，按 PRD 约定由主 agent 在关闭前执行（§6） |
 | AC-14（P0） | 回显 profile、条目 id、删除行区间、前后行数、是否移除；不回显绝对路径 | 通过 | 探针与编排用例：`行 2-6（共 5 行）`、前后行数差=删除行数、插件是否移除；全程绝对路径零命中 |
 | AC-15（P1） | 兄弟插件/官方/手写注释逐字保留；禁止前缀或正则模糊匹配 | 通过 | 删除后与逐行期望逐字节相等；兄弟插件、前缀同名、深层 `- id:`（llm 模型表）、注释全部保留 |
-| AC-16（P1） | README 卸载段改为「清理+移除」并说明上游不清理；旧口径零命中；memory 同主题替换 | 通过 | `packages/forge-devops/README.md:117` 新口径；`packages/forge-gitee/README.md:96` 补限定；`docs/teamflow/memory.md:8` 同主题替换；旧「remove 即完成」零命中（`docs/design/plugins/forge-gitee.md:217` 已限定为先删补丁条目、且指缓存/临时文件） |
+| AC-16（P1） | README 卸载段改为「清理+移除」并说明上游不清理；旧口径零命中；memory 同主题替换 | 通过 | `packages/forge-plugin-devops/README.md:117` 新口径；`packages/forge-plugin-gitee/README.md:96` 补限定；`docs/teamflow/memory.md:8` 同主题替换；旧「remove 即完成」零命中（`docs/design/plugins/forge-gitee.md:217` 已限定为先删补丁条目、且指缓存/临时文件） |
 | AC-17（P1） | `pnpm check` 全绿、用例只增不减、0 skip 新增、`git diff --check` 干净、patch-layer 门禁仍绿 | 通过（3 条既有 skip 见 P3 注） | `pnpm check` exit 0：1510 tests/1507 pass/0 fail/3 skip；与 r8 验收记录 1510 持平，devops 包 496→511（+15）；无测试文件删除；`git diff --check` 干净；`tests/plugin-patch-layers.test.mjs` 仍绿 |
 
 ### 3.2 继承门禁（产品级 AC-18~25）
@@ -49,7 +49,7 @@ r9 三项修复（失败面脱敏与单点、刷新重建读面、卸载清理�
 | AC-20 | 提交面卫生：无 tgz/logs/dist，构建产物被既有 gitignore 覆盖 | 通过 | 31 项变更均为源码/测试/文档；无 `dist/`、`*.tgz`、`node_modules`、日志；`logs/` 由既有 `.gitignore` 忽略；`TEAM-FULL-INSTALL.md` 为既有未跟踪文件，按约定保持原样、不纳入交付 |
 | AC-21 | 关闭四项逐条给证据与来源类型；CI/UAT 取不到标 unknown；只判定不关闭；白名单无 close/merge | 通过（判定不关闭） | 见 §7：验收通过=是，其余三项 unknown；未调用任何关闭/合并动作 |
 | AC-22 | token 只经环境变量注入；输出/报告/日志/文档正则零命中；持久令牌阻断 | 通过 | 口令正则（`ghp_`/`glpat-`/私钥头）全仓扫描零命中（仅测试内 pattern 定义）；本轮未新增凭据路径 |
-| AC-23 | 唯一 execFile 出口；src 零 spawn/exec/shell:true；argv 白名单/超时/1MiB 未放宽；禁项不含 merge/close/release/workflow/change done | 通过 | `packages/forge-devops/src/cli-runner.mjs:127` 为唯一 `execFile`；`spawn(`/`exec(`/`shell: true` 零命中（其余为 `RegExp.exec`）；本轮未触碰白名单与超时配置 |
+| AC-23 | 唯一 execFile 出口；src 零 spawn/exec/shell:true；argv 白名单/超时/1MiB 未放宽；禁项不含 merge/close/release/workflow/change done | 通过 | `packages/forge-plugin-devops/src/cli-runner.mjs:127` 为唯一 `execFile`；`spawn(`/`exec(`/`shell: true` 零命中（其余为 `RegExp.exec`）；本轮未触碰白名单与超时配置 |
 | AC-24 | 证据逐条写命令/时间/宿主版本/目标对象+来源类型；Windows/麒麟 aarch64/真实凭据/`--json` 稳定性标 NOT RUN；mock 不写成企业联调 | 通过（报告面；真机 NOT RUN） | 见 §8 来源类型列；本机结果均标「本机执行」，未写成企业联调 |
 | AC-25 | 设计文档与索引同步、README 状态更新、`pnpm check` 与 `git diff --check` 通过 | 通过 | `forge-devops` README 与 memory 同主题更新；设计索引无 devops 卸载旧口径；`check-docs`/`check-repo` 均 ok；`git diff --check` exit 0 |
 
@@ -113,10 +113,10 @@ r9 三项修复（失败面脱敏与单点、刷新重建读面、卸载清理�
 |---|---|---|---|---|---|
 | 1 | `pnpm check` | 2026-11-02 10:08–10:10（QA）/10:23（验收复核） | Darwin arm64 / Node v24.13.0 / pnpm 11.28.5 | 本机执行 | exit 0；docs/repo/bundles/version 全 ok；1510 tests / 1507 pass / 0 fail / 3 skip |
 | 2 | `node logs/teamflow/tf-mvykcipp-3eo1wi/scripts/qa-r9-three-fixes.mjs` | 2026-11-02 10:16–10:21（QA）/10:24（验收复核） | 同上 | 本机执行 | 24/24 通过（三修复 + 蓝图接口） |
-| 3 | `cd packages/forge-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | 2026-11-02 10:24 | 同上 | 本机执行 | 31/31 |
+| 3 | `cd packages/forge-plugin-devops && node --test test/flow.test.mjs test/cli-http.test.mjs` | 2026-11-02 10:24 | 同上 | 本机执行 | 31/31 |
 | 4 | `node --test --test-name-pattern="刷新\|改名\|不可发现\|重建" test/flow.test.mjs` | 2026-11-02 10:25 | 同上 | 本机执行 | 3/3（改名新路径、不可发现 NO_READER、重建 500+恢复） |
 | 5 | `node --test tests/plugin-patch-layers.test.mjs tests/patch-layer-blocks.test.mjs tests/uninstall-devops.test.mjs` | 2026-11-02 10:25 | 同上 | 本机执行 | 27/27（AC-17 回归项仍绿） |
-| 6 | `cd packages/forge-devops && node --test` | 2026-11-02 10:26 | 同上 | 本机执行 | 511/511 |
+| 6 | `cd packages/forge-plugin-devops && node --test` | 2026-11-02 10:26 | 同上 | 本机执行 | 511/511 |
 | 7 | `node --test "tests/*.test.mjs"` | 2026-11-02 10:26 | 同上 | 本机执行 | 141 pass / 3 skip / 0 fail |
 | 8 | `node scripts/uninstall-devops.mjs --help` | 2026-11-02 10:27 | 同上 | 本机执行 | exit 0，输出用法（P3-2） |
 | 9 | 单点/旧口径/口令/卫生 grep 与 `git diff --check`、`git status --porcelain` | 2026-11-02 10:27–10:29 | 同上 | 本机执行 | 单点成立；旧口径零命中；口令零命中；无构建产物；diff --check 干净 |

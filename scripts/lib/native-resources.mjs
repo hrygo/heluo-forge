@@ -2,7 +2,7 @@
  * Release-resource audit for the staged `@napi-rs/keyring` addons.
  *
  * The addons never enter Git (`.gitignore` ignores
- * `packages/forge-credentials-keychain/vendor/<triple>/`), so "which native
+ * `packages/forge-core-credentials-keychain/vendor/<triple>/`), so "which native
  * files must ship" is recorded only in
  * `vendor/CHECKSUMS.json`. Issue #216 is the consequence of nobody reading that
  * record at build or verification time: a clean checkout produced a tarball with

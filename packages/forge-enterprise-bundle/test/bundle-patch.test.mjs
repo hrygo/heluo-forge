@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { OFFICIAL_ROWS, RUNTIME_ROWS } from '../src/reflow.mjs';
+
+const here = join(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = join(here, '..', '..');
+const read = (file) => readFile(join(here, file), 'utf8');
+
+const BASE_PATCH = 'cordis.patch.yml';
+
+/**
+ * 逐行解析补丁的顶层行：`- id: X` 到下一个顶层条目之间的正文（去注释、去空行、去缩进）。
+ * `insert:` 段不在此列。
+ */
+function topRows(text) {
+  const rows = new Map();
+  let current;
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.replace(/#.*$/u, '').trimEnd();
+    if (line.trim() === '') continue;
+    // An indented line belongs to the top-level entry above it; only column zero starts an entry.
+    if (!/^- /u.test(line)) {
+      if (current !== undefined) rows.get(current).push(line.trim());
+      continue;
+    }
+    const row = /^- id: (.+)$/u.exec(line);
+    if (row !== null) {
+      current = row[1].trim();
+      rows.set(current, []);
+      continue;
+    }
+    current = undefined;
+  }
+  return rows;
+}
+
+const isDisabledRow = (body) => body.length === 1 && body[0] === 'disabled: true';
+
+/**
+ * 内置运行时的两行，逐行写明桌面壳与上游工具所依赖的形态（CORP-DSH-DESIGN-025）。
+ * 改动其中任何一处都必须同时改这里：两行是通用底座里唯一"启用"官方能力的补丁。
+ */
+const RUNTIME_ROW_TEXT = Object.freeze({
+  'workspace-dependencies': [
+    "name: '@deepseek-ai/dsh-tool-workspace-dependencies'",
+    'disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"',
+    'config:',
+    'source: !!js process.env.DSH_PRIMARY_RUNTIME',
+    "root: !!js \"process.platform === 'win32' ? undefined : dshHomePath('dsh-runtimes', 'dsh-primary-runtime')\"",
+  ],
+  'skill-office': [
+    "name: '@deepseek-ai/dsh-skill-office'",
+    'config:',
+    'pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? \'workspace-dependencies\' : \'user\'"',
+  ],
+});
+
+/** 内置运行时行为什么不是上面写明的形态；空列表表示两行逐行一致。保持纯函数，以便对变体复用。 */
+function runtimeRowProblems(rows) {
+  const problems = [];
+  for (const [id, expected] of Object.entries(RUNTIME_ROW_TEXT)) {
+    const body = rows.get(id) ?? [];
+    if (body.length !== expected.length) problems.push(`${id}: carries ${body.length} lines, not ${expected.length}`);
+    expected.forEach((line, index) => {
+      if (body[index] !== line) problems.push(`${id}: line ${index + 1} is ${JSON.stringify(body[index])}, not ${JSON.stringify(line)}`);
+    });
+  }
+  return problems;
+}
+
+/** 取某行一个键的 `!!js` 表达式原文。 */
+const expressionOf = (rows, id, key) => rows.get(id).find((line) => line.startsWith(`${key}: !!js `)).slice(key.length + 6).trim().replace(/^"|"$/gu, '');
+
+/**
+ * 上游官方品牌占位那一行（`ui-brand-official`：DeepSeek Harness 的侧栏鲸鱼标、字标与首页鲸鱼框层），
+ * 逐行写明停用形态。应用内品牌由 `@heluo/forge-core-brand` 经正式插槽占位（CORP-DSH-DESIGN-006 §5）。
+ */
+const BRAND_ROW_TEXT = Object.freeze(["name: '@deepseek-ai/dsh-client-ui-brand-official'", 'disabled: true']);
+
+/** 官方品牌占位行为什么不是停用形态；空列表表示逐行一致。保持纯函数，以便对变体复用。 */
+function brandRowProblems(rows) {
+  const id = 'ui-brand-official';
+  const body = rows.get(id) ?? [];
+  if (body.length !== BRAND_ROW_TEXT.length) return [`${id}: carries ${body.length} lines, not ${BRAND_ROW_TEXT.length}`];
+  return BRAND_ROW_TEXT.flatMap((line, index) =>
+    body[index] === line ? [] : [`${id}: line ${index + 1} is ${JSON.stringify(body[index])}, not ${JSON.stringify(line)}`],
+  );
+}
+
+/** 按 Loader 挂载该行时的样子求值一个表达式：`process.env`、`process.platform` 与 `dshHomePath`。 */
+function evaluate(expression, env, platform = process.platform) {
+  const home = [];
+  const value = new Function('process', 'dshHomePath', `return (${expression});`)({ env, platform }, (...parts) => {
+    home.push(parts);
+    return `/harness/${parts.join('/')}`;
+  });
+  return { value, home };
+}
+
+const PAYLOAD = { DSH_PRIMARY_RUNTIME: '/resources/primary-runtime' };
+const INSTALLED_ROOT = { value: '/harness/dsh-runtimes/dsh-primary-runtime', home: [['dsh-runtimes', 'dsh-primary-runtime']] };
+const IN_PLACE_ROOT = { value: undefined, home: [] };
+
+/** `insert:` 段里的 `id` → `name` 映射（缩进四级）。 */
+function insertedRows(text) {
+  return [...text.matchAll(/^ {4}- id: (\S+)\n {6}name: '([^']+)'$/gmu)].map((m) => [m[1], m[2]]);
+}
+
+test('the base patch disables official access, generic model configuration and local credentials', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const disabled = [...rows.entries()].filter(([, body]) => isDisabledRow(body)).map(([id]) => id);
+  assert.deepEqual(
+    disabled.sort(),
+    ['credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'ui-settings-account', 'ui-settings-models'],
+    '官方账号、通用模型配置与本地凭据提供方都必须以 disabled: true 关闭',
+  );
+  // A disabled row carries nothing else: there is no config left to run it with.
+  assert.deepEqual(
+    [...rows.keys()].sort(),
+    ['agent-preset-registry', 'compaction-basic', 'credentials', 'deepseek-account', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'skill-office', 'ui-brand-official', 'ui-settings-account', 'ui-settings-models', 'workspace-dependencies'],
+    '顶层行只覆盖声明的官方停用项、内置运行时与压缩预算的启动依赖',
+  );
+});
+
+test('the upstream official brand occupants are disabled behind a name guard', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(brandRowProblems(rows), []);
+  // 这一行管的是应用内品牌，不是账号、模型或凭据旁路：它不进回灌检测，品牌停用与否不改变企业准入判定。
+  assert.equal(OFFICIAL_ROWS.includes('ui-brand-official'), false);
+});
+
+test('反向：官方品牌占位行的任何一处改动都被识别，并说出它造成的后果（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const replace = (from, to) => (variant) => variant.set('ui-brand-official', variant.get('ui-brand-official').map((line) => (line === from ? to : line)));
+  const variants = [
+    ['整行删除：上游鲸鱼标回到侧栏', (variant) => variant.delete('ui-brand-official')],
+    ['去掉 name 守卫：上游换了包也照命中', (variant) => variant.set('ui-brand-official', ['disabled: true'])],
+    ['改为启用：官方占位重新进场', replace('disabled: true', 'disabled: false')],
+    ['只写守卫不停用', (variant) => variant.set('ui-brand-official', [BRAND_ROW_TEXT[0]])],
+    ['换成别的包', replace(BRAND_ROW_TEXT[0], "name: '@deepseek-ai/dsh-client-ui-other'")],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(brandRowProblems(variant).length > 0, label);
+  }
+  // 品牌行停用后，侧栏与首页品牌位只剩 forge-brand 一个占位者；forge-brand 的占位带更小的遮蔽优先级，
+  // 即便这一行没停用也是遮蔽而不是冲突（遮蔽语义见 packages/forge-core-brand/test/client.test.mjs）。
+  assert.ok(rows.has('heluo-brand') === false, 'forge-brand 以 insert 行挂载，不在这张顶层覆盖表里');
+  assert.match(await read(BASE_PATCH), /^ {4}- id: heluo-brand\n {6}name: '@heluo\/forge-core-brand'$/mu);
+});
+
+test('the local credentials row is disabled rather than removed or re-enabled', async () => {
+  const text = await read(BASE_PATCH);
+  assert.deepEqual(topRows(text).get('credentials'), ['disabled: true'], '官方 local 提供方必须命中，且除禁用外不带任何配置');
+  assert.doesNotMatch(text, /^ {4}- id: credentials$/mu, '不得把官方 local 行复制进 insert 段');
+});
+
+test('内置运行时两行只在桌面壳交出载荷时生效，否则与上游默认行为一致', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  assert.deepEqual(runtimeRowProblems(rows), []);
+  assert.deepEqual(Object.keys(RUNTIME_ROW_TEXT), [...RUNTIME_ROWS], 'the rows whose text is pinned here are exactly the two the detector module names');
+  const tool = 'workspace-dependencies';
+  const disabled = expressionOf(rows, tool, 'disabled');
+  const source = expressionOf(rows, tool, 'source');
+  const root = expressionOf(rows, tool, 'root');
+  const python = expressionOf(rows, 'skill-office', 'pythonEnvironment');
+  // Without the variable nothing changes for a terminal CLI or a machine without the payload.
+  assert.equal(evaluate(disabled, {}).value, true, 'the tool row stays disabled');
+  assert.equal(evaluate(python, {}).value, 'user', "the Office skills keep pointing the model at the user's Python");
+  // With it the tool reads the payload where the shell put it. Where it goes from there is the platform's:
+  // Windows uses it in place and copies nothing; macOS and Linux install it under the Harness home.
+  assert.equal(evaluate(disabled, PAYLOAD).value, false);
+  assert.equal(evaluate(source, PAYLOAD).value, PAYLOAD.DSH_PRIMARY_RUNTIME);
+  assert.deepEqual(evaluate(root, PAYLOAD, 'win32'), IN_PLACE_ROOT, 'Windows: no root, the payload is used where it lies');
+  for (const platform of ['darwin', 'linux']) {
+    assert.deepEqual(evaluate(root, PAYLOAD, platform), INSTALLED_ROOT, `${platform}: the payload is installed under the Harness home`);
+  }
+  assert.equal(evaluate(python, PAYLOAD, 'win32').value, 'workspace-dependencies');
+  assert.equal(evaluate(python, PAYLOAD).value, 'workspace-dependencies');
+  // Both rows name the upstream package they override, so a replaced package is skipped, not patched.
+  assert.equal(rows.get(tool)[0], RUNTIME_ROW_TEXT[tool][0]);
+  assert.equal(rows.get('skill-office')[0], RUNTIME_ROW_TEXT['skill-office'][0]);
+  // The Office skills are never switched off by this patch, whichever way the variable is set.
+  assert.equal(rows.get('skill-office').some((line) => line.startsWith('disabled:')), false);
+});
+
+test('反向：内置运行时两行的任何一处改动都被识别，并说出它造成的后果（变异证明）', async () => {
+  const rows = topRows(await read(BASE_PATCH));
+  const replace = (id, from, to) => (variant) => variant.set(id, variant.get(id).map((line) => (line === from ? to : line)));
+  const disabledLine = RUNTIME_ROW_TEXT['workspace-dependencies'][1];
+  const rootLine = RUNTIME_ROW_TEXT['workspace-dependencies'][4];
+  const pythonLine = RUNTIME_ROW_TEXT['skill-office'][2];
+  const variants = [
+    ['工具行失去停用条件', (variant) => variant.set('workspace-dependencies', variant.get('workspace-dependencies').filter((line) => !line.startsWith('disabled:')))],
+    ['工具行无条件启用', replace('workspace-dependencies', disabledLine, 'disabled: false')],
+    ['工具行换个包也照命中', replace('workspace-dependencies', RUNTIME_ROW_TEXT['workspace-dependencies'][0], "name: '@deepseek-ai/dsh-tool-other'")],
+    ['载荷装到 Harness home 之外', replace('workspace-dependencies', rootLine, "root: !!js '/tmp/elsewhere'")],
+    ['Windows 也把载荷复制到 Harness home', replace('workspace-dependencies', rootLine, "root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')")],
+    ['各平台都原地使用载荷', replace('workspace-dependencies', rootLine, 'root: !!js undefined')],
+    ['Office 技能无条件用内置依赖', replace('skill-office', pythonLine, "pythonEnvironment: 'workspace-dependencies'")],
+    ['Office 技能被整体停用', (variant) => variant.set('skill-office', ['disabled: true'])],
+    ['去掉 name 守卫', (variant) => variant.set('skill-office', variant.get('skill-office').slice(1))],
+  ];
+  for (const [label, mutate] of variants) {
+    const variant = new Map(rows);
+    mutate(variant);
+    assert.ok(runtimeRowProblems(variant).length > 0, label);
+  }
+  // The edits that matter most are spelled out by what they would do.
+  const alwaysOn = new Map(rows);
+  replace('workspace-dependencies', disabledLine, 'disabled: !!js "false"')(alwaysOn);
+  assert.equal(evaluate(expressionOf(alwaysOn, 'workspace-dependencies', 'disabled'), {}).value, false, 'a tool with no payload behind it would be offered to the model');
+  const alwaysBundled = new Map(rows);
+  replace('skill-office', pythonLine, "pythonEnvironment: 'workspace-dependencies'")(alwaysBundled);
+  assert.equal(alwaysBundled.get('skill-office').at(-1), "pythonEnvironment: 'workspace-dependencies'", 'the Office skills would send the model to a tool that is not there');
+  const copiedOnWindows = new Map(rows);
+  replace('workspace-dependencies', rootLine, "root: !!js dshHomePath('dsh-runtimes', 'dsh-primary-runtime')")(copiedOnWindows);
+  assert.deepEqual(evaluate(expressionOf(copiedOnWindows, 'workspace-dependencies', 'root'), PAYLOAD, 'win32'), INSTALLED_ROOT, 'every first call on Windows would write the whole payload a second time');
+  const inPlaceEverywhere = new Map(rows);
+  replace('workspace-dependencies', rootLine, 'root: !!js undefined')(inPlaceEverywhere);
+  assert.deepEqual(evaluate(expressionOf(inPlaceEverywhere, 'workspace-dependencies', 'root'), PAYLOAD, 'darwin'), IN_PLACE_ROOT, 'an app bundle would be written into by the interpreters it carries');
+});
+
+test('the Basic compaction engine and preset registry wait for Loader without requiring the budget plugin', async () => {
+  const text = await read(BASE_PATCH);
+  const rows = topRows(text);
+  assert.deepEqual(rows.get('compaction-basic'), [
+    "name: '@deepseek-ai/dsh-compaction-basic'",
+    'inject: { loader: { await: true } }',
+  ]);
+  assert.deepEqual(rows.get('agent-preset-registry'), [
+    "name: '@deepseek-ai/dsh-agent-preset-registry'",
+    'inject: { loader: { await: true } }',
+  ]);
+  assert.match(text, /^ {4}- id: heluo-compaction-defaults\n {6}name: '@heluo\/forge-enterprise-bundle\/compaction-defaults'\n {6}config:\n {8}headroomTokens: 32000\n {8}maxTokens: 12000$/mu);
+});
+
+test('the base bundle mounts universal account, keychain, policy, brand and compaction rows', async () => {
+  const text = await read(BASE_PATCH);
+  assert.deepEqual(
+    insertedRows(text),
+    [
+      ['heluo-credentials-keychain', '@heluo/forge-core-credentials-keychain'],
+      ['heluo-policy', '@heluo/forge-core-policy'],
+      ['heluo-iam', '@heluo/forge-core-iam'],
+      ['heluo-brand', '@heluo/forge-core-brand'],
+      ['heluo-compaction-defaults', '@heluo/forge-enterprise-bundle/compaction-defaults'],
+      ['heluo-enterprise-base', '@heluo/forge-enterprise-bundle'],
+      ['heluo-enterprise-management', '@heluo/forge-enterprise-bundle/managed-plugins'],
+    ],
+    '通用底座包含凭据、策略、IAM、品牌与压缩预算',
+  );
+  assert.doesNotMatch(text, /forge-devops|heluo-gitee|issue-delivery-skill|heluo-engineering-ui/u);
+  assert.doesNotMatch(text, /^\s*name: '@heluo\/forge-(devops|gitee|engineering)'$/mu);
+  assert.doesNotMatch(text, /^\s*name: '@heluo\/forge-plugin-market'$/mu, '历史市场包不挂（AC5）');
+  assert.doesNotMatch(text, /^- id: (enterprise|forge)-/mu, '禁用段不复制企业行，只覆写官方行');
+  assert.match(text, /DEEPSEEK_API_KEY/, '文件需说明 API Key 旁路这条核验依据');
+});
+
+test('the base manifest declares only universal dependencies and no R&D exports or client UI', async () => {
+  const manifest = JSON.parse(await read('package.json'));
+  assert.equal(manifest.name, '@heluo/forge-enterprise-bundle');
+  assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
+  assert.equal(manifest.dsh.client, undefined);
+  assert.deepEqual(
+    Object.keys(manifest.dependencies ?? {}).sort(),
+    ['@heluo/forge-core-brand', '@heluo/forge-core-credentials-keychain', '@heluo/forge-core-iam', '@heluo/forge-core-policy'],
+  );
+  assert.deepEqual(manifest.bundledDependencies.slice().sort(), Object.keys(manifest.dependencies).sort());
+  assert.equal(manifest.exports['./client'], undefined);
+  assert.equal(manifest.exports['./skills'], undefined);
+  assert.equal(manifest.exports['./switches'], undefined);
+  assert.equal(manifest.exports['./issue-delivery-skill'], undefined);
+  assert.equal(manifest.files.includes('cordis.patch.engineering.yml'), false);
+  assert.equal(manifest.files.includes('client.js'), false);
+  assert.equal(manifest.files.includes('skills'), false);
+});
+
+test('every inserted package exists, is private, and has a manifest', async () => {
+  const text = await read(BASE_PATCH);
+  const names = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
+  assert.equal(names.length, 7);
+  for (const name of names) {
+    const segments = name.split('/');
+    const packageName = segments.slice(0, 2).join('/');
+    const dir = join(repoRoot, 'packages', segments[1]);
+    const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+    assert.equal(manifest.name, packageName);
+    assert.equal(manifest.private, true);
+    assert.ok(manifest.engines?.dsh);
+    if (segments.length > 2) {
+      assert.ok(manifest.exports?.[`./${segments.slice(2).join('/')}`], `${name} must be exported by its package`);
+    }
+  }
+});
+
+test('the README states the universal base status honestly without R&D leakage', async () => {
+  const text = await read('README.md');
+  assert.match(text, /状态：可用（组合骨架/);
+  assert.match(text, /cordis\.patch\.yml/);
+  assert.doesNotMatch(text, /cordis\.patch\.engineering\.yml/);
+  assert.doesNotMatch(text, /issue-delivery|dop|gh\s+CLI|企业研发工具/u);
+});

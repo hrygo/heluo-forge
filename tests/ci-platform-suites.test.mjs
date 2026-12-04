@@ -7,8 +7,8 @@ import { dirname, join } from 'node:path';
 
 const root = new URL('../', import.meta.url);
 const runner = new URL('scripts/run-ci-platform.mjs', root);
-const credentialTest = 'packages/forge-credentials-keychain/test/';
-const iamTest = 'packages/forge-iam/test/';
+const credentialTest = 'packages/forge-core-credentials-keychain/test/';
+const iamTest = 'packages/forge-core-iam/test/';
 const hostDefault = 'Host and reader use the platform default with a sibling key directory';
 
 function temp(t) {

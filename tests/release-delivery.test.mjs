@@ -38,15 +38,15 @@ function neutralPatch() {
     '# fixture composition',
     '- insert:',
     '    - id: heluo-iam',
-    "      name: '@heluo/forge-iam'",
+    "      name: '@heluo/forge-core-iam'",
     '    - id: heluo-gitee',
-    "      name: '@heluo/forge-gitee'",
+    "      name: '@heluo/forge-plugin-gitee'",
     '      config: {}',
     '    - id: heluo-skills-manager',
-    "      name: '@heluo/forge-skills-manager'",
+    "      name: '@heluo/forge-plugin-skills-manager'",
     '      config: {}',
     '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
+    "      name: '@heluo/forge-plugin-devops'",
     '      config: {}',
     '',
   ].join('\n');
@@ -56,15 +56,15 @@ function publicTarball() {
   return writeBundleTarball([
     {
       path: 'package.json',
-      body: `${JSON.stringify({ name: '@heluo/forge-enterprise', version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
+      body: `${JSON.stringify({ name: '@heluo/forge-enterprise-bundle', version: '0.1.0', license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }, null, 2)}\n`,
     },
     { path: 'cordis.patch.yml', body: neutralPatch() },
     { path: 'README.md', body: '# fixture\n' },
-    { path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
-      body: readFileSync(new URL('../packages/forge-skills-manager/lib/nacos.js', import.meta.url)) },
+    { path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
+      body: readFileSync(new URL('../packages/forge-plugin-skills-manager/lib/nacos.js', import.meta.url)) },
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((name) => ({
-      path: `node_modules/@heluo/forge-iam/src/${name}`,
-      body: readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url)),
+      path: `node_modules/@heluo/forge-core-iam/src/${name}`,
+      body: readFileSync(new URL(`../packages/forge-core-iam/src/${name}`, import.meta.url)),
     })),
   ]);
 }
@@ -212,8 +212,8 @@ test('Nacos preflight runs before confirmation in both packaging CLIs', async t 
     let entries = sourceEntries;
     if (scenario === 'old-runtime') entries = entries.map(entry => entry.path.endsWith('/lib/nacos.js') ? { ...entry, content: Buffer.from('// old runtime\n') } : entry);
     if (scenario === 'missing-runtime') entries = entries.filter(entry => !entry.path.endsWith('/lib/nacos.js'));
-    if (scenario === 'without-plugin') entries = entries.filter(entry => !entry.path.includes('@heluo/forge-skills-manager/')).map(entry => entry.path === 'cordis.patch.yml'
-      ? { ...entry, content: Buffer.from(neutralPatch().replace(/    - id: heluo-skills-manager\n      name: '@heluo\/forge-skills-manager'\n      config: \{\}\n/u, '')) } : entry);
+    if (scenario === 'without-plugin') entries = entries.filter(entry => !entry.path.includes('@heluo/forge-plugin-skills-manager/')).map(entry => entry.path === 'cordis.patch.yml'
+      ? { ...entry, content: Buffer.from(neutralPatch().replace(/    - id: heluo-skills-manager\n      name: '@heluo\/forge-plugin-skills-manager'\n      config: \{\}\n/u, '')) } : entry);
     const bytes = writeBundleTarball(entries.map(entry => ({ path: entry.path, body: entry.content })));
     writeFileSync(publicPath, bytes);
     writeFileSync(configPath, ['missing-config', 'without-plugin'].includes(scenario)
@@ -442,7 +442,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.equal(result.written, true);
   assert.match(result.archiveSha256, /^[0-9a-f]{64}$/u);
   for (const path of [
-    'enterprise-plugin/heluo-forge-enterprise-0.1.0-corp.1.tgz',
+    'enterprise-plugin/heluo-forge-enterprise-bundle-0.1.0-corp.1.tgz',
     'enterprise-plugin/private-release.json',
     'enterprise-plugin/bundle-manifest.json',
     'installer/init-enterprise-plugin.mjs',
@@ -490,7 +490,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(windows, /DSH_HOME/u);
   assert.match(guide, /解除锁定/u);
   const sums = readFileSync(join(output, 'SHA256SUMS'), 'utf8');
-  assert.match(sums, /enterprise-plugin\/heluo-forge-enterprise-0\.1\.0-corp\.1\.tgz/u);
+  assert.match(sums, /enterprise-plugin\/heluo-forge-enterprise-bundle-0\.1\.0-corp\.1\.tgz/u);
   assert.equal(sums.includes('config.example'), false);
   assert.equal(JSON.stringify(result).includes('iam.corp.example'), false);
 });

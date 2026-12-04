@@ -41,7 +41,7 @@
 
 边界：本模块不实现授权，授权由 DevOps 服务端校验。查询为现有基线；经需求方确认的受控回写目标见 §13，范围/安全/接口未准入前禁用，不把设计确认当作服务授权。
 
-**范围与平台边界（r10）**：本模块只讲 dop（DevOps 平台）变更流程。仓库、Issue、PR 的读写事实由 `@heluo/forge-gitee` 唯一负责，devops 不再持有 `gh` 侧实现（gh 适配器、actions、repository-resolver、repo-ref、review、report、commit-message 七个模块已删除）。因此 `change_context` 的承建仓库段降级为外部指引：`REPO_FACTS_EXTERNAL` + 下一步 `forge_gitee_repository_read` / `forge_gitee_issue_read`，不猜第二次。工具面为四个（`forge_devops_query` / `forge_devops_change_context` / `forge_devops_change_update` / `forge_devops_artifact_write`），配置四键（`dopBin` / `dopEndpoint` / `sourceType` / `timeoutMs`），页面可编辑两项（dop 入口、超时）。只读面不再按能力逐个开工具：一个 runner 以枚举动作分发（`change.read` / `change.list`），每个动作有自己的参数 schema，写动作永不入表；清单读取补上了原 CLI 已有、旧工具面缺失的 `change list`。
+**范围与平台边界（r10）**：本模块只讲 dop（DevOps 平台）变更流程。仓库、Issue、PR 的读写事实由 `@heluo/forge-plugin-gitee` 唯一负责，devops 不再持有 `gh` 侧实现（gh 适配器、actions、repository-resolver、repo-ref、review、report、commit-message 七个模块已删除）。因此 `change_context` 的承建仓库段降级为外部指引：`REPO_FACTS_EXTERNAL` + 下一步 `forge_gitee_repository_read` / `forge_gitee_issue_read`，不猜第二次。工具面为四个（`forge_devops_query` / `forge_devops_change_context` / `forge_devops_change_update` / `forge_devops_artifact_write`），配置四键（`dopBin` / `dopEndpoint` / `sourceType` / `timeoutMs`），页面可编辑两项（dop 入口、超时）。只读面不再按能力逐个开工具：一个 runner 以枚举动作分发（`change.read` / `change.list`），每个动作有自己的参数 schema，写动作永不入表；清单读取补上了原 CLI 已有、旧工具面缺失的 `change list`。
 
 ## 2. 目标与非目标
 
@@ -102,7 +102,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 四键的值共用同一条校验规则 `validateConfigField`（页面保存、环境变量层与宿主 loader 都走它）：先去掉首尾空白，再剥掉**一层**成对包裹引号——`FORGE_DEVOPS_TIMEOUT_MS='30000'` 这类启动脚本写法与带双引号的全路径属搬运噪声，不构成配置错误；剥完仍带引号的（单边或两层）判 `CLI_CONFIG_INVALID`，整层不回落下一层。后一项是必要的：环境变量层不读盘，带引号的 `dopBin` 能通过装配期，直到 `execFile` 才以 `ENOENT` 失败。
 
-任务输入以系统变更及独立验收为主，所属故事只作背景。以下是业务动作，不是自由拼接 CLI 的命令清单；已知参数以对应版本的 CLI 规格为证，企业字段和权限仍待核验。仓库、Issue、PR 的读写动作归 `@heluo/forge-gitee`，本模块不保留同名入口。
+任务输入以系统变更及独立验收为主，所属故事只作背景。以下是业务动作，不是自由拼接 CLI 的命令清单；已知参数以对应版本的 CLI 规格为证，企业字段和权限仍待核验。仓库、Issue、PR 的读写动作归 `@heluo/forge-plugin-gitee`，本模块不保留同名入口。
 
 | 业务动作示意 | 必须取得的事实 | 状态 |
 |---|---|---|
@@ -135,7 +135,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 ### 5.2 设置页（r15）
 
-本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering` 在场时，`devops` 与 `devops-readiness` 合并挂载到容器子槽位 `heluo.engineering.tab`（`order: 10`，上就绪摘要下配置表单与内置访问凭证卡片），在已挂载底座但无套件容器时保留独立分区。面板内置 `DevopsCredentialItem`，通过底座 IAM 的 `/api/forge-iam/ext-credentials` 提供加密托管：
+本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering-bundle` 在场时，`devops` 与 `devops-readiness` 合并挂载到容器子槽位 `heluo.engineering.tab`（`order: 10`，上就绪摘要下配置表单与内置访问凭证卡片），在已挂载底座但无套件容器时保留独立分区。面板内置 `DevopsCredentialItem`，通过底座 IAM 的 `/api/forge-iam/ext-credentials` 提供加密托管：
 
 | 分区 / 槽位 | id | order | 职责 |
 |---|---|---|---|
@@ -196,7 +196,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 ```yaml
 - id: forge-devops
-  name: "@heluo/forge-devops"
+  name: "@heluo/forge-plugin-devops"
   config:
     promptTemplate: |
       变更 {code}：先读变更详情，提炼需求与验收标准；
@@ -264,9 +264,9 @@ flowchart TD
 | 单元 | 白名单、参数脱敏、输出解析 | `node --test` |
 | 契约 | 枚举动作、每动作参数 schema、写回 confirm/绑定/回读三态、`body`/`data` 互斥、clarify/plan 机检 | `node --test` |
 | 集成 | 未授权、超时、非 JSON 三类 | 本地仿 CLI |
-| 设置页（r15） | 两个分区的 id/order（容器在场时合并为 `heluo.engineering.tab` 一个条目，`order` 10，容器塌陷时回退到两个独立分区）与两段式挂载、九种状态词、六行互不推导、`?refresh=1` 只由检查触发、保存/应用/检查三行互不覆盖、`applied` 透传与 `CLI_REBUILD_FAILED` 降级 | `node --test "packages/forge-devops/test/*.test.mjs"`（`client-shape.test.mjs`、`save-applied.test.mjs`）、`node scripts/check-client-module.mjs packages/forge-devops/client.js`、`node --test tests/ui-contract.test.mjs` |
-| 提示词模板（r20） | 默认正文与产品口径逐字一致、两端字面量一致、`{code}` 校验与 CRLF/trim 归一、非法配置回落默认值、端点只读（POST/PUT/DELETE→405 + `allow: GET`）、响应头与错误体口径、客户端不存在编辑入口 | `node --test packages/forge-devops/test/prompt-template.test.mjs packages/forge-devops/test/prompt-api.test.mjs` |
-| 会话起始选择器（r19） | 注册槽位/id/order 与 `locale`、`inject` 面、端点路径与「只读 GET」、失败体复用、prompt 模板逐字一致、插入走 `captureInsertion` + `insertText` 且失败不回写 `setDraft`、清单投影（去空/去重/上限） | `node --test packages/forge-devops/test/changes-api.test.mjs packages/forge-devops/test/client-picker.test.mjs packages/forge-devops/test/client-shape.test.mjs` |
+| 设置页（r15） | 两个分区的 id/order（容器在场时合并为 `heluo.engineering.tab` 一个条目，`order` 10，容器塌陷时回退到两个独立分区）与两段式挂载、九种状态词、六行互不推导、`?refresh=1` 只由检查触发、保存/应用/检查三行互不覆盖、`applied` 透传与 `CLI_REBUILD_FAILED` 降级 | `node --test "packages/forge-plugin-devops/test/*.test.mjs"`（`client-shape.test.mjs`、`save-applied.test.mjs`）、`node scripts/check-client-module.mjs packages/forge-plugin-devops/client.js`、`node --test tests/ui-contract.test.mjs` |
+| 提示词模板（r20） | 默认正文与产品口径逐字一致、两端字面量一致、`{code}` 校验与 CRLF/trim 归一、非法配置回落默认值、端点只读（POST/PUT/DELETE→405 + `allow: GET`）、响应头与错误体口径、客户端不存在编辑入口 | `node --test packages/forge-plugin-devops/test/prompt-template.test.mjs packages/forge-plugin-devops/test/prompt-api.test.mjs` |
+| 会话起始选择器（r19） | 注册槽位/id/order 与 `locale`、`inject` 面、端点路径与「只读 GET」、失败体复用、prompt 模板逐字一致、插入走 `captureInsertion` + `insertText` 且失败不回写 `setDraft`、清单投影（去空/去重/上限） | `node --test packages/forge-plugin-devops/test/changes-api.test.mjs packages/forge-plugin-devops/test/client-picker.test.mjs packages/forge-plugin-devops/test/client-shape.test.mjs` |
 | 端到端 | 双端各完成一次只读查询 | 手工 |
 
 离线用例还覆盖：两条读动作各自路由、清单 `@me` 之外拒绝且零下游调用、`facts` 透传、归一失败只记 `normalize_error`、clarify 零选项与 plan 缺验证方式被拒且不落盘。
@@ -275,7 +275,7 @@ flowchart TD
 
 本包可以单独交付，也可由研发套件携带。两者共用 `heluo-devops-gate` 下的 `forge-devops` 行；一个 profile 只选一个来源，并先选择匹配的企业底座。不捆绑策略，消费底座 `policy`；CLI 由 DevOps 团队分发与升级。
 
-`exports['./client']` 指向包内浏览器模块；`react` 是宿主可选 peer，非可选的 `@heluo/forge-enterprise` peer 是另一条契约，发布时固定精确版本。两者均不进入扩展包体。版本投影由 Host 从本包清单读取。
+`exports['./client']` 指向包内浏览器模块；`react` 是宿主可选 peer，非可选的 `@heluo/forge-enterprise-bundle` peer 是另一条契约，发布时固定精确版本。两者均不进入扩展包体。版本投影由 Host 从本包清单读取。
 
 升级及回退按底座与扩展完整配对。关闭工具面应停用其安装来源；若使用套件，移除冗余的单装制品不能停用套件内的 DevOps。清理已确认归属的本地覆盖，保留用户数据及底座策略，核对工具、端点与设置入口是否退出。
 

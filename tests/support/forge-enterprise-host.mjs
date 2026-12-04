@@ -6,14 +6,14 @@ export const inject = ['loader'];
 
 const base = 'forgeEnterpriseBase';
 const packages = [
-  '@heluo/forge-engineering', '@heluo/forge-devops', '@heluo/forge-gitee',
-  '@heluo/forge-devops-workbench', '@heluo/forge-skills-manager', '@heluo/forge-experts',
+  '@heluo/forge-engineering-bundle', '@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee',
+  '@heluo/forge-plugin-devops-workbench', '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-experts',
 ];
 
 function snapshot(ctx) {
   const modules = ctx.get('clientModules');
   const entries = [...ctx.loader.entries()];
-  const policies = entries.filter(({ options }) => options.name === '@heluo/forge-policy');
+  const policies = entries.filter(({ options }) => options.name === '@heluo/forge-core-policy');
   const audit = policies.find(({ options }) => options.id === 'heluo-policy')?.options.config?.audit;
   return {
     base: ctx.get(base) ?? null,
@@ -24,8 +24,8 @@ function snapshot(ctx) {
     policyAudit: { sink: audit?.sink, keepDays: audit?.keepDays },
     clients: packages.filter(name => modules?.clientPath(name) !== undefined),
     rows: entries.map(({ options, moduleNamespace }) => ({ id: options.id, version: moduleNamespace?.DEVOPS_PLUGIN?.version })),
-    devopsClient: modules?.clientPath('@heluo/forge-devops') ?? null,
-    giteeClient: modules?.clientPath('@heluo/forge-gitee') ?? null,
+    devopsClient: modules?.clientPath('@heluo/forge-plugin-devops') ?? null,
+    giteeClient: modules?.clientPath('@heluo/forge-plugin-gitee') ?? null,
   };
 }
 
@@ -53,7 +53,7 @@ export function apply(ctx) {
         const bundles = await m.listBundles();
         const rows = await m.listPlugins();
         result.readOnly = {
-          base: bundles.find(({ name }) => name === '@heluo/forge-enterprise')?.readOnlyReason,
+          base: bundles.find(({ name }) => name === '@heluo/forge-enterprise-bundle')?.readOnlyReason,
           official: rows.find(({ entryId }) => entryId.endsWith(':deepseek-account'))?.readOnlyReason,
         };
       }
@@ -71,8 +71,8 @@ export function apply(ctx) {
 async function management(ctx, { replacement, privateMember, personal, editEngineering }) {
   const m = ctx.get('pluginManager');
   const { dir } = ctx.get('profileContext');
-  const foundation = '@heluo/forge-enterprise';
-  const suite = '@heluo/forge-engineering';
+  const foundation = '@heluo/forge-enterprise-bundle';
+  const suite = '@heluo/forge-engineering-bundle';
   const bundles = await m.listBundles();
   const current = bundles.find(({ name }) => name === foundation);
   const optional = bundles.find(({ name }) => name === suite);
@@ -80,7 +80,7 @@ async function management(ctx, { replacement, privateMember, personal, editEngin
   const row = inventory.find(entry => entry.entryId.endsWith(':heluo-enterprise-base'));
   const o3Ids = new Set(['deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek', 'llm-pi-ai', 'ui-settings-models', 'credentials']);
   const o3 = inventory.filter(({ entryId }) => o3Ids.has(entryId.split(':').at(-1)));
-  const files = ['package.json', 'pnpm-lock.yaml', 'node_modules/@heluo/forge-enterprise/package.json'];
+  const files = ['package.json', 'pnpm-lock.yaml', 'node_modules/@heluo/forge-enterprise-bundle/package.json'];
   const contents = () => Promise.all(files.map(file => readFile(join(dir, file), 'utf8')));
   const before = await contents();
   const replaced = await m.installBundle(replacement, { enabled: false });

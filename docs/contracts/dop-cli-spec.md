@@ -18,7 +18,7 @@
 
 > 编制依据：2026-11-03 对 dop-cli 1.0.4（Windows）的 `--help`、`--debug` 与输出样例整理；**本文件为脱敏版**——内网地址、账号、真实业务编号与仓库路径已替换为占位，原始捕获不入库；本轮未重新实机复核，标“推断”的条目仍为推断。
 >
-> 关联文档：[工程工具契约](engineering-tools.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[包 README](../../packages/forge-devops/README.md)。
+> 关联文档：[工程工具契约](engineering-tools.md)、[DevOps 接入详细设计](../design/plugins/forge-devops.md)、[包 README](../../packages/forge-plugin-devops/README.md)。
 
 > 用途：作为 dop 接口事实的核对基准，供适配器、测试与 mock 实现逐条对照。
 > 采集环境：Windows，dop-cli **1.0.4**（Go + cobra 编译的 `dop.exe`，经 npm 包 `@cli-tools/dop` 分发），

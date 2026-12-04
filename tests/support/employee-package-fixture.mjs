@@ -84,13 +84,13 @@ function neutralPatch({ skills = false } = {}) {
     '# fixture composition',
     '- insert:',
     '    - id: heluo-iam',
-    "      name: '@heluo/forge-iam'",
+    "      name: '@heluo/forge-core-iam'",
     '    - id: heluo-gitee',
-    "      name: '@heluo/forge-gitee'",
+    "      name: '@heluo/forge-plugin-gitee'",
     '      config: {}',
     ...(skills ? [
       '    - id: heluo-skills-manager',
-      "      name: '@heluo/forge-skills-manager'",
+      "      name: '@heluo/forge-plugin-skills-manager'",
       '      config: {}',
     ] : []),
     '',
@@ -98,19 +98,19 @@ function neutralPatch({ skills = false } = {}) {
 }
 
 /** The tarball a real public build produces for `name`: neutral, verifier-matched, closable. */
-export function publicTarball(name = '@heluo/forge-enterprise', { skills = false, version = '0.1.0' } = {}) {
+export function publicTarball(name = '@heluo/forge-enterprise-bundle', { skills = false, version = '0.1.0' } = {}) {
   const manifest = { name, version, license: 'Apache-2.0', dsh: { bundle: { patch: './cordis.patch.yml' } } };
   return writeBundleTarball([
     { path: 'package.json', body: `${JSON.stringify(manifest, null, 2)}\n` },
     { path: 'cordis.patch.yml', body: neutralPatch({ skills }) },
     { path: 'README.md', body: '# fixture\n' },
     ...(skills ? [{
-      path: 'node_modules/@heluo/forge-skills-manager/lib/nacos.js',
-      body: readFileSync(join(TOOL_ROOT, 'packages/forge-skills-manager/lib/nacos.js')),
+      path: 'node_modules/@heluo/forge-plugin-skills-manager/lib/nacos.js',
+      body: readFileSync(join(TOOL_ROOT, 'packages/forge-plugin-skills-manager/lib/nacos.js')),
     }] : []),
     ...['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs'].map((module) => ({
-      path: `node_modules/@heluo/forge-iam/src/${module}`,
-      body: readFileSync(join(TOOL_ROOT, 'packages/forge-iam/src', module)),
+      path: `node_modules/@heluo/forge-core-iam/src/${module}`,
+      body: readFileSync(join(TOOL_ROOT, 'packages/forge-core-iam/src', module)),
     })),
   ]);
 }
@@ -125,7 +125,7 @@ export function publicTarball(name = '@heluo/forge-enterprise', { skills = false
 export function fakePublicBuilder({ commit, calls = [], tag }) {
   return (input) => {
     calls.push(input);
-    const name = input.entry ?? '@heluo/forge-enterprise';
+    const name = input.entry ?? '@heluo/forge-enterprise-bundle';
     const version = input.pairedEnterpriseVersion ?? String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
     const bytes = publicTarball(name, { version });
     const tarballName = `heluo-${name.slice('@heluo/'.length)}-${version}.tgz`;

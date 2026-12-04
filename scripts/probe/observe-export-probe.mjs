@@ -10,8 +10,8 @@
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { apply } from '../../packages/forge-policy/src/index.mjs';
-import { SCHEMA_VERSION } from '../../packages/forge-policy/src/observe.mjs';
+import { apply } from '../../packages/forge-core-policy/src/index.mjs';
+import { SCHEMA_VERSION } from '../../packages/forge-core-policy/src/observe.mjs';
 
 const results = [];
 let failures = 0;

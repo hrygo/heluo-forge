@@ -3,7 +3,7 @@
 //
 // 为什么需要：CI 的 `node --run check` 刻意不安装依赖（见 .github/workflows/check.yml
 // 的 "avoid dependency installation" 注释）。而包内测试按裸包名 import 同仓的兄弟包
-// （例如 `@heluo/forge-policy`），没有 node_modules 就 ERR_MODULE_NOT_FOUND。
+// （例如 `@heluo/forge-core-policy`），没有 node_modules 就 ERR_MODULE_NOT_FOUND。
 // 这里只做 `pnpm install` 本来就会建的那一层目录链接：不联网、不下载、不执行脚本。
 //
 // 归属：docs/engineering/development-conventions.md §「本地检查」。

@@ -16,7 +16,7 @@
 | 最后更新 | 2026-12-04 |
 | 门禁 | P1 桌面壳秒开、零白闪与原地自愈 → P2 向导品牌化与企业模型首选项 → P3 Windows/macOS 桌面壳和企业环境取证 |
 
-> 编制依据：2026-12-01 核验仓库现状并经 2026-12-02 对抗式设计及源码对照审查复核（`services/forge-desktop/src/{main,shell,window-chrome,diagnostic,first-run,lifecycle}.mjs`、`services/forge-desktop/resources/status.html`、`packages/forge-iam/client.js`、`packages/forge-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-brand/client.js` 及对应测试套件）与 2025–2026 年桌面端 AI 应用启动与首次启用最佳实践调研。**未验项**：Electron 实机冷/热启动耗时、浅/深双模式渲染零白闪、企业内网 OAuth + 强制更新联调与 10 人内测 TTFV 均待对应门禁在真机环境取证，本方案落盘不构成生产就绪声明。
+> 编制依据：2026-12-01 核验仓库现状并经 2026-12-02 对抗式设计及源码对照审查复核（`services/forge-desktop/src/{main,shell,window-chrome,diagnostic,first-run,lifecycle}.mjs`、`services/forge-desktop/resources/status.html`、`packages/forge-core-iam/client.js`、`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-brand/client.js` 及对应测试套件）与 2025–2026 年桌面端 AI 应用启动与首次启用最佳实践调研。**未验项**：Electron 实机冷/热启动耗时、浅/深双模式渲染零白闪、企业内网 OAuth + 强制更新联调与 10 人内测 TTFV 均待对应门禁在真机环境取证，本方案落盘不构成生产就绪声明。
 >
 > 关联文档：[产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[桌面端成套打包工作计划](2026-11-19-desktop-bundle-packaging.md)（CORP-DSH-PLAN-026）、[IAM 快速启动与迭代实施方案](2026-11-23-iam-fast-launch-and-iteration.md)（CORP-DSH-PLAN-025）、[河洛品牌影响力与用户接受度升级方案](2026-12-01-brand-influence-and-adoption-upgrade.md)（CORP-DSH-PLAN-032）、[桌面壳详细设计](../design/services/desktop-shell.md)、[企业身份与网关详细设计](../design/plugins/forge-iam.md)、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)。
 
@@ -93,18 +93,18 @@ flowchart LR
 
 1. **窗口出现前同步阻塞读取登录环境**（[services/forge-desktop/src/main.mjs:111-113 (L111-L113)](../../services/forge-desktop/src/main.mjs)）：`main()` 先 `await environmentForChildren()`（调用 login shell，超时上限 `15_000ms`）然后才调用 `startShell()` 建窗，双击图标后在部分终端存在长达数秒至十余秒的“零界面响应”窗口真空。
 2. **日常非首次启动黑盒干等**（[services/forge-desktop/src/shell.mjs:332-338 (L332-L338)](../../services/forge-desktop/src/shell.mjs)）：当 `firstRunNeeded(...)` 返回 `false` 时，`boot()` 跳过 `showStatus(...)` 直接进入 `startWorkspace()`（先检查更新再拉起 `dsh` 并轮询就绪 URL），窗口长期处于 `show: false`，员工易误判未打开而重复点击。
-3. **向导第 3 步未闭环默认模型选择**（[packages/forge-iam/client.js:5368-5378 (L5368-L5378)](../../packages/forge-iam/client.js)、[5649 (L5649)](../../packages/forge-iam/client.js)）：后端 [managed-models.mjs:1967 (L1967)](../../packages/forge-iam/src/managed-models.mjs) 虽已提供模型选项与默认模型能力，但向导 Step 3 仅将模型渲染为不可点击的 `<span>` 标签并把默认模型选择推给“设置 → 企业模型”。
+3. **向导第 3 步未闭环默认模型选择**（[packages/forge-core-iam/client.js:5368-5378 (L5368-L5378)](../../packages/forge-core-iam/client.js)、[5649 (L5649)](../../packages/forge-core-iam/client.js)）：后端 [managed-models.mjs:1967 (L1967)](../../packages/forge-core-iam/src/managed-models.mjs) 虽已提供模型选项与默认模型能力，但向导 Step 3 仅将模型渲染为不可点击的 `<span>` 标签并把默认模型选择推给“设置 → 企业模型”。
 4. **失败页缺少原地自愈按钮且提示方向错误**（[services/forge-desktop/resources/status.html:133-135 (L133-L135)](../../services/forge-desktop/resources/status.html)、[services/forge-desktop/src/shell.mjs:340-378 (L340-L378)](../../services/forge-desktop/src/shell.mjs)）：
    - `status.html` 固定提示“点击屏幕右上角托盘图标”，对 Windows（右下角）与部分 Linux 桌面造成误导；且没有页面内的「立即重试」或「一键复制诊断信息」按钮；
    - 非首启运行前失败（如 `PORT_CONFLICT`、`START_TIMEOUT`、`EXITED_BEFORE_READY`）在 `boot()` 中因 `!needed` 直接抛出并落入 `report()`，弹出原生 `dialog.showMessageBox` 后强制退出 `app.quit()`，无法就地排查重试。
-5. **登录成功但未配凭据时向导不再续接**（[packages/forge-iam/client.js:5504 (L5504)](../../packages/forge-iam/client.js)、[5157-5165 (L5157-L5165)](../../packages/forge-iam/client.js)）：若员工在 Step 1 登录完去网关生成 Key 期间重启或关窗，下次启动因 `deriveSessionUi(view).signedOut === false` 向导不再弹出；且 `SignedOutBanner` 针对 `gatewayIssue` 仅显示纯文本，无一键呼出向导继续按钮。
+5. **登录成功但未配凭据时向导不再续接**（[packages/forge-core-iam/client.js:5504 (L5504)](../../packages/forge-core-iam/client.js)、[5157-5165 (L5157-L5165)](../../packages/forge-core-iam/client.js)）：若员工在 Step 1 登录完去网关生成 Key 期间重启或关窗，下次启动因 `deriveSessionUi(view).signedOut === false` 向导不再弹出；且 `SignedOutBanner` 针对 `gatewayIssue` 仅显示纯文本，无一键呼出向导继续按钮。
 
 ### P1 级（视觉与认知断层）
 
 6. **暗色模式白闪与非精密色窗控按钮**（[services/forge-desktop/src/window-chrome.mjs:15-61 (L15-L61)](../../services/forge-desktop/src/window-chrome.mjs)、[shell.mjs:392-405 (L392-L405)](../../services/forge-desktop/src/shell.mjs)）：`BrowserWindow` 与 `WebContentsView` 未配置随主题变化的 `backgroundColor`，且无 `minWidth` / `minHeight` 下限；`titleBarOverlayOptions` 颜色 `#f2f2f2 / #1a1a1a` 未对齐河洛 V2.2 色板。
 7. **假进度条停滞**（[services/forge-desktop/src/shell.mjs:306 (L306)](../../services/forge-desktop/src/shell.mjs)、[334 (L334)](../../services/forge-desktop/src/shell.mjs)）：仅在进入初始化时加载一次 `state=initializing`，之后阶段变化（环境核验 → 企业能力装配 → 启动工作台）从未向页面推进 `step=2`、`step=3`。
-8. **应用内向导命名与视觉身份降格**（[packages/forge-iam/client.js:5697-5703 (L5697-L5703)](../../packages/forge-iam/client.js)）：向导卡片抬头为通用运维感「企业服务初始化向导」，缺少「河洛」主品牌名称与苍螭视觉符号呼应。
-9. **Step 2 表单过载**（[packages/forge-iam/client.js:5381-5418 (L5381-L5418)](../../packages/forge-iam/client.js)）：即使企业版已通过 `config` 预置网关地址，依然作为第一个输入框平铺，且与可选“设备标签”混排。
+8. **应用内向导命名与视觉身份降格**（[packages/forge-core-iam/client.js:5697-5703 (L5697-L5703)](../../packages/forge-core-iam/client.js)）：向导卡片抬头为通用运维感「企业服务初始化向导」，缺少「河洛」主品牌名称与苍螭视觉符号呼应。
+9. **Step 2 表单过载**（[packages/forge-core-iam/client.js:5381-5418 (L5381-L5418)](../../packages/forge-core-iam/client.js)）：即使企业版已通过 `config` 预置网关地址，依然作为第一个输入框平铺，且与可选“设备标签”混排。
 
 ### P2 级（微交互与首日收口细节）
 
@@ -188,19 +188,19 @@ flowchart LR
 
 ## 6. Phase 2 详细设计：欢迎向导品牌化与默认模型闭环（Issue #584）
 
-> 对应模块：`packages/forge-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-iam/client.js` 及单测。本节原有标题中的「默认模型」指企业模型首选项。新对话模型由员工在 DSH 宿主选择，见 [IAM 详细设计 §7.6.2](../design/plugins/forge-iam.md#762-新会话默认模型只读观察)。
+> 对应模块：`packages/forge-core-iam/src/{routes,service,managed-models}.mjs`、`packages/forge-core-iam/client.js` 及单测。本节原有标题中的「默认模型」指企业模型首选项。新对话模型由员工在 DSH 宿主选择，见 [IAM 详细设计 §7.6.2](../design/plugins/forge-iam.md#762-新会话默认模型只读观察)。
 
 ### 6.1 后端默认模型原子指定扩展（向下兼容）
 
-实测核验真实 4 层调用链 [routes.mjs (L495-L505)](../../packages/forge-iam/src/routes.mjs) → [service.mjs (L369-L373)](../../packages/forge-iam/src/service.mjs) → [managed-models.mjs (L1767 / L1947 / L1967)](../../packages/forge-iam/src/managed-models.mjs)（`runtime.updateModelOptions` 第 2 参为 `settings`，**并非 `src/index.mjs`**）：
+实测核验真实 4 层调用链 [routes.mjs (L495-L505)](../../packages/forge-core-iam/src/routes.mjs) → [service.mjs (L369-L373)](../../packages/forge-core-iam/src/service.mjs) → [managed-models.mjs (L1767 / L1947 / L1967)](../../packages/forge-core-iam/src/managed-models.mjs)（`runtime.updateModelOptions` 第 2 参为 `settings`，**并非 `src/index.mjs`**）：
 1. **`routes.mjs`（L499）**：校验可选 `body?.defaultModelId`，并向服务层传入 `service.updateModelOptions(body?.options, { defaultModelId: body?.defaultModelId })`；**仅当 `body?.options === undefined` 且 `body?.defaultModelId === undefined` 时才回退 `options = {}`**，避免仅传 `{ defaultModelId }` 时清空已启用模型。
 2. **`service.mjs`（L369）**：扩展 `async updateModelOptions(nextOptions, extra)`，通过 `gateway.withModelSettings((settings) => runtime.updateModelOptions(nextOptions, settings, extra))` **保持 `settings` 占据第 2 参并将 `extra` 作为独立第 3 参透传**。
 3. **`managed-models.mjs`（L1967 / L1947 / L1767）**：同步将 `updateModelOptions(nextOptions = undefined, settings = iam.captureModelSettings?.(), extra = {})` → `queueSettings(applyOptions, nextOptions, settings, extra)` → `applyOptions(nextOptions, settings, extra)` 三处签名对齐；当 `nextOptions === undefined && typeof extra?.defaultModelId === 'string'` 时，在 `applyOptions` 内克隆现有 `{ ...modelOptions }`（并在 `extra.defaultModelId` 属于 `rawModels` 且支持流式时补标启用）而不是按 `{}` 全量清空。
 4. **严格合法性过滤与原子同步**：若传入的 `defaultModelId` 不存在或不属于流式模型导致被过滤，绝不静默写入非法 ID，整笔请求返回 `400 IAM_REQUEST_INVALID`，原启用集与首选项保持有效。请求体与显式提交的 `options` 均须为 JSON 对象，空请求对象保留清空启用集的既有语义。同时提交启用集与首选项时，集合须包含指定的模型。合法写入经 `persistSelection(...)` 与既有身份、代际检查持久化；`syncHostDefault()` 按 ADR-20 只读观察宿主新对话的选择。
 
-### 6.2 前端欢迎向导 UX/UI 全面升级（`packages/forge-iam/client.js`）
+### 6.2 前端欢迎向导 UX/UI 全面升级（`packages/forge-core-iam/client.js`）
 
-严格遵循 `packages/forge-iam/client.js` 既有单文件结构、`fiam-*` 样式体系与 `CORP-DSH-ENG-003` 单报错解析口、`client-structure.test.mjs` 约束与防重复提交不变量：
+严格遵循 `packages/forge-core-iam/client.js` 既有单文件结构、`fiam-*` 样式体系与 `CORP-DSH-ENG-003` 单报错解析口、`client-structure.test.mjs` 约束与防重复提交不变量：
 
 1. **品牌视觉升级与 Stepper 网格修正（「你好，我是小原，你的 AI 助手。」）**：
    - 向导头部用随包同源 32 px PNG 显示定稿小原角色图标，同时显示「**你好，我是小原，你的 AI 助手。**」与步骤进度。登录回执使用大字「小原」配小字「办公」的文字锁标，并以「返回小原办公」指引回到应用。回执页不加载外部图像。
@@ -240,7 +240,7 @@ flowchart LR
 ## 7. Phase 3 演进与双端真机验收计划（Issue #585）
 
 1. **零空态首胜引导（已随 Phase 2 Step 3 同步落地）**：
-   - 在 `packages/forge-iam/client.js` Step 3 嵌入 2 条首日示范提示词卡片（研发 / 办公），支持一键复制与剪贴板不可用时的温和降级提示，并已在 `client-onboarding-behavior.test.mjs` 完成单测覆盖。
+   - 在 `packages/forge-core-iam/client.js` Step 3 嵌入 2 条首日示范提示词卡片（研发 / 办公），支持一键复制与剪贴板不可用时的温和降级提示，并已在 `client-onboarding-behavior.test.mjs` 完成单测覆盖。
 2. **系统级全局快捷唤起（`Option + Space` / `Alt + Space`）内网冲突评估与门禁结论**：
    - 本期保持全局快捷唤起关闭。后续是否实现取决于 10 人内测反馈。启用、配置和冲突处理遵循[产品品牌与员工体验规范 §4](../architecture/product-brand-and-employee-experience.md#4-首次启用与恢复)，下表保留候选键评估。
 
@@ -344,8 +344,8 @@ UAT-5 以打开向导为起点。需求基线的 30 秒以登录及网关授权�
 | **页内重试越权信号、重复点击与更新器路由** | `did-navigate-in-page` 使用 `pathToFileURL(resolve(options.statusPage))` 校验源路径（兼容 Windows/中文路径），`showStatus()` 清空 `trustedOrigin`，`onStatusPage = false` 后永久拒收；`status.html` 设 hash 后立即 `history.replaceState` 归位；强制更新下载中省略操作，失败和待安装时分别提供 `retry-update` 和 `apply-update`，`retryUpdateCheckAndDownload()` 带重入锁并支持强制更新解除后恢复进工作台 | 在 `services/forge-desktop/test/shell.test.mjs` 新增正反用例：① 状态页连续触发 `#heluo-retry` 与 `#heluo-apply-update`；② `onStatusPage = false` 时触发 `#heluo-retry` 零响应；③ 全部 4 处更新器状态转换与解除后进工作台 |
 | **可恢复失败与 `quit()` 退出竞态 / 日志保留** | 主动退出优先。仅在运行时确认停止后允许重试。停机超时直接进入致命错误处理，保留日志并复用本次等待结果。 | 在 `shell.test.mjs` 模拟 `PORT_CONFLICT`、`START_TIMEOUT`（含 `stop()` 超时分支）、`runtime.start()` 中途 `quit()` 与 `!needed` 日常启动：同步更新 `shell.test.mjs`（L1012）`focusCount` 预期（`2` → `3`），验证日志留存与无退出重开窗 |
 | **Window Chrome 与全平台主题同步** | 新增 `backgroundColor` 与 `minWidth/minHeight` 会改变 `windowChrome()` 返回结构；`nativeTheme.on('updated')` 须移至 `if (chrome.frameless)` 之外（仅 `setTitleBarOverlay` 限 `win32`） | 同步更新 `services/forge-desktop/test/window-chrome.test.mjs` 与 `shell.test.mjs` Linux/macOS/Windows 主题切换测试 |
-| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 完成时直接收口、跳过时取消 + `finally` 重置 `closingRef`/`closing` + 依据向导最近观测的共享会话重新定位 + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
-| **`addressAuthoritative`、`updateModelOptions` 签名与结构合规** | Step 2 遵循 `issue #226`：`gatewayUi.addressAuthoritative === true` 时 `<details>` 内仅渲染只读网关地址（不渲染可编辑 `<input aria-label="网关地址">`）；遵守 `client-structure.test.mjs`（禁用原始 `.state` 读取与 `if (code === '...')` 分支）；后端保持 `updateModelOptions(nextOptions, settings, extra)` 3 参传递并在仅改 `defaultModelId` 时保留现有启用模型；Stepper 改为 `repeat(3, 1fr)` | 运行 `packages/forge-iam/test/client-structure.test.mjs`、`client-onboarding-behavior.test.mjs`（验证 `步骤 1 / 3`–`3 / 3`、`准备就绪`、`个人访问凭证已保存` 与模型切换防覆盖）、`client-managed-models.test.mjs`（含 `addressAuthoritative` 与 3 参 `defaultModelId`） |
+| **Onboarding 重开生命周期、`Enter` 与 `Banner` 召回** | `openGenerationRef` + 完成时直接收口、跳过时取消 + `finally` 重置 `closingRef`/`closing` + 依据向导最近观测的共享会话重新定位 + 模块级 `Set` 注册/卸载 `onboardingOpener`；`primaryActionRef` 防 `Enter` 陈旧闭包并加 `event.isComposing \|\| event.keyCode === 229` 中文 IME 保护 | 在 `packages/forge-core-iam/test/support/client-panel.mjs` 扩展双组件同挂能力，在 `client-onboarding-behavior.test.mjs` 新增「关闭后由轻条重开不锁死且拿最新 view」「中文 IME 组词 `Enter` 不误提交」「有输入时 `Enter` 提交正确 `keyValue`」用例 |
+| **`addressAuthoritative`、`updateModelOptions` 签名与结构合规** | Step 2 遵循 `issue #226`：`gatewayUi.addressAuthoritative === true` 时 `<details>` 内仅渲染只读网关地址（不渲染可编辑 `<input aria-label="网关地址">`）；遵守 `client-structure.test.mjs`（禁用原始 `.state` 读取与 `if (code === '...')` 分支）；后端保持 `updateModelOptions(nextOptions, settings, extra)` 3 参传递并在仅改 `defaultModelId` 时保留现有启用模型；Stepper 改为 `repeat(3, 1fr)` | 运行 `packages/forge-core-iam/test/client-structure.test.mjs`、`client-onboarding-behavior.test.mjs`（验证 `步骤 1 / 3`–`3 / 3`、`准备就绪`、`个人访问凭证已保存` 与模型切换防覆盖）、`client-managed-models.test.mjs`（含 `addressAuthoritative` 与 3 参 `defaultModelId`） |
 
 ---
 
@@ -361,7 +361,7 @@ UAT-5 以打开向导为起点。需求基线的 30 秒以登录及网关授权�
 2. **Phase 2 完成准出**：
    - `PUT /api/forge-iam/models` 经 `routes → service → managed-models` 3 参契约支持显式 `defaultModelId` 且不清空既有已启用模型，`client-managed-models.test.mjs` 新增正反用例通过；
    - `forge-iam/client.js` 向导品牌化为「你好，我是小原，你的 AI 助手。」（3 列 Stepper），Step 2 按 `addressAuthoritative` 合规折叠预置项、第 3 步支持原地切换企业模型首选项与复制首日提示词、支持半完成态续接与轻条「继续配置」安全重开召回、支持防陈旧闭包与防 IME 误触的 `Enter` 快捷键；
-   - `node --test packages/forge-iam/test/*.test.mjs` 全量通过。
+   - `node --test packages/forge-core-iam/test/*.test.mjs` 全量通过。
 3. **Phase 3 完成准出**：
    - 完成 Windows/macOS 桌面壳冷／热启动、浅深外观和断网恢复的实机取证。企业环境验证向导、企业模型首选项和首次对话，并采集 10 人内测从首次打开向导到收到首句回复的耗时（`≤ 3 分钟`）。
 
@@ -372,7 +372,7 @@ pnpm check:docs
 pnpm check:repo
 pnpm check:version
 node --test services/forge-desktop/test/*.test.mjs
-node --test packages/forge-iam/test/*.test.mjs
+node --test packages/forge-core-iam/test/*.test.mjs
 git diff --check
 ```
 

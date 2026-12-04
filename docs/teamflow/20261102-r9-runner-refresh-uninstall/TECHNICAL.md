@@ -21,23 +21,23 @@
 
 | 文件 | 现有编码旧口径的位置 | 本轮动作 |
 |---|---|---|
-| `packages/forge-devops/src/failure-face.mjs` | —（新文件） | 新建：形态→类别/文案、`redactFailureText`、`failureFaceOf`、`toolFailureOf`、`writeFailureOf` |
-| `packages/forge-devops/src/entry-form.mjs` | `:145` `ERRNO_LIKE` 保留注释、`:170-206` `redactPathLike`、`:210-229` `describeSpawnFailure` | 删这两个导出（迁入 failure-face），保留后缀词表/四形态/`isDirectlyExecutable`；文件头契约注释同步 |
-| `packages/forge-devops/src/dop-adapter.mjs` | `:164-176` 内联 `spawnFailed` + `describeSpawnFailure` + 拼 message | 改调 `failureFaceOf`，`fail(face.code, face.message, face.detail)`；非 spawn 证据行也走同一渲染 |
-| `packages/forge-devops/src/gh-adapter.mjs` | `:421-436` 同构重复（含 `mayHaveSideEffect: true`） | 同上，消重；`mayHaveSideEffect` 仍为 true 并透传进 detail |
-| `packages/forge-devops/src/tools.mjs` | `:82-90` `failure()` 把 detail 转字符串；`:141`/`:166`/`:221` 直传 `error.message` | 新增 `failureOf(action, error)`：spawn 失败走 `toolFailureOf`（结构化 detail + `next_action`），其余保持字符串 |
-| `packages/forge-devops/src/actions.mjs` | `:317-328` `classifyWriteError` 用 `describeError` 拼底层 message | spawn 分支改 `writeFailureOf`：`reason: CLI_SPAWN_FAILED` + `category`/`next` + 无路径 detail 文本；`ACTION_REASONS` 增 `SPAWN_FAILED` |
-| `packages/forge-devops/src/read.mjs` | `:128` 信封 `message` = `error.message`（带 `CODE: ` 前缀与证据） | 用 `failureMessageOf` 去前缀并保证脱敏；`detail` 仍浅拷贝结构化面 |
-| `packages/forge-devops/src/change-context.mjs` | `:335-355` `toUnknown` 只留 `{field,reason,command}`；`:702-712` 渲染无类别/下一步 | `toUnknown` 增 `category`/`next`（来自 spawn 面），渲染追加「类别 · 下一步」 |
-| `packages/forge-devops/src/http.mjs` | `:173-194` `createCliApi({access})`、`handleGet` 直调 `access.snapshot({refresh})`；`:69-74` `fail` 无 detail | 增可注入 `snapshot` 源；`fail` 增 `detail` 参数；500 分支带 `detail.reason/next` |
-| `packages/forge-devops/src/index.mjs` | `:284` `createCliApi({ access })`；`:260-271` `syncFaces` 边算边赋值；`:356-360` `service.rediscover` | 新增 `refreshSnapshot()` 单点 + `computeFaces/commitFaces/degradeFaces`；`cliApi` 与 `service.rediscover` 共用它 |
-| `packages/forge-devops/src/cli-config.mjs` | `:63-67` `CLI_REASONS` 四值 | 增 `REBUILD_FAILED: 'CLI_REBUILD_FAILED'`（降级原因码，页面按错误码展示） |
+| `packages/forge-plugin-devops/src/failure-face.mjs` | —（新文件） | 新建：形态→类别/文案、`redactFailureText`、`failureFaceOf`、`toolFailureOf`、`writeFailureOf` |
+| `packages/forge-plugin-devops/src/entry-form.mjs` | `:145` `ERRNO_LIKE` 保留注释、`:170-206` `redactPathLike`、`:210-229` `describeSpawnFailure` | 删这两个导出（迁入 failure-face），保留后缀词表/四形态/`isDirectlyExecutable`；文件头契约注释同步 |
+| `packages/forge-plugin-devops/src/dop-adapter.mjs` | `:164-176` 内联 `spawnFailed` + `describeSpawnFailure` + 拼 message | 改调 `failureFaceOf`，`fail(face.code, face.message, face.detail)`；非 spawn 证据行也走同一渲染 |
+| `packages/forge-plugin-devops/src/gh-adapter.mjs` | `:421-436` 同构重复（含 `mayHaveSideEffect: true`） | 同上，消重；`mayHaveSideEffect` 仍为 true 并透传进 detail |
+| `packages/forge-plugin-devops/src/tools.mjs` | `:82-90` `failure()` 把 detail 转字符串；`:141`/`:166`/`:221` 直传 `error.message` | 新增 `failureOf(action, error)`：spawn 失败走 `toolFailureOf`（结构化 detail + `next_action`），其余保持字符串 |
+| `packages/forge-plugin-devops/src/actions.mjs` | `:317-328` `classifyWriteError` 用 `describeError` 拼底层 message | spawn 分支改 `writeFailureOf`：`reason: CLI_SPAWN_FAILED` + `category`/`next` + 无路径 detail 文本；`ACTION_REASONS` 增 `SPAWN_FAILED` |
+| `packages/forge-plugin-devops/src/read.mjs` | `:128` 信封 `message` = `error.message`（带 `CODE: ` 前缀与证据） | 用 `failureMessageOf` 去前缀并保证脱敏；`detail` 仍浅拷贝结构化面 |
+| `packages/forge-plugin-devops/src/change-context.mjs` | `:335-355` `toUnknown` 只留 `{field,reason,command}`；`:702-712` 渲染无类别/下一步 | `toUnknown` 增 `category`/`next`（来自 spawn 面），渲染追加「类别 · 下一步」 |
+| `packages/forge-plugin-devops/src/http.mjs` | `:173-194` `createCliApi({access})`、`handleGet` 直调 `access.snapshot({refresh})`；`:69-74` `fail` 无 detail | 增可注入 `snapshot` 源；`fail` 增 `detail` 参数；500 分支带 `detail.reason/next` |
+| `packages/forge-plugin-devops/src/index.mjs` | `:284` `createCliApi({ access })`；`:260-271` `syncFaces` 边算边赋值；`:356-360` `service.rediscover` | 新增 `refreshSnapshot()` 单点 + `computeFaces/commitFaces/degradeFaces`；`cliApi` 与 `service.rediscover` 共用它 |
+| `packages/forge-plugin-devops/src/cli-config.mjs` | `:63-67` `CLI_REASONS` 四值 | 增 `REBUILD_FAILED: 'CLI_REBUILD_FAILED'`（降级原因码，页面按错误码展示） |
 | `scripts/lib/patch-layer-blocks.mjs` | —（新文件） | 新建：profile 解析、块解析、精确删块、条目计数 |
 | `scripts/lib/uninstall-devops.mjs` | —（新文件） | 新建：卸载编排（清理→回显→插件移除/下一步），runner 可注入 |
 | `scripts/uninstall-devops.mjs` | —（新文件） | 新建：CLI 包装（解析 `--profile/--keep-plugin`，打印、置 exit code） |
 | `package.json` | `:10-18` scripts | 增 `"uninstall:devops": "node scripts/uninstall-devops.mjs"` |
-| `packages/forge-devops/README.md` | `:117` 旧口径「卸载：`dsh plugin --profile web remove …`」；`:147` 用例清单 | 卸载段改「一条命令：清补丁条目 + 移除插件」，补「上游 remove_bundle 不清理补丁层」；用例清单同步 |
-| `packages/forge-gitee/README.md` | `:96` 同样一行 `dsh plugin --profile web remove` | 加一句限定：该命令只移除依赖，不清理 profile 补丁层（口径对齐，不新增能力） |
+| `packages/forge-plugin-devops/README.md` | `:117` 旧口径「卸载：`dsh plugin --profile web remove …`」；`:147` 用例清单 | 卸载段改「一条命令：清补丁条目 + 移除插件」，补「上游 remove_bundle 不清理补丁层」；用例清单同步 |
+| `packages/forge-plugin-gitee/README.md` | `:96` 同样一行 `dsh plugin --profile web remove` | 加一句限定：该命令只移除依赖，不清理 profile 补丁层（口径对齐，不新增能力） |
 | `docs/teamflow/memory.md` | `:8` 已写「卸载不等于 remove」但无命令名 | 同主题替换：补 `pnpm uninstall:devops --profile <名>`；不追加变更日志 |
 
 不动：`src/cli-runner.mjs`（唯一 `execFile` 出口）、`src/cli-discovery.mjs`（发现算法与预算）、`src/cli-access.mjs`（快照字段集与 revision 栅栏）、`src/runtime-config.mjs`、`client.js`（页面已发 `?refresh=1`，失败按错误码展示）、策略门禁与工具清单、写动作默认 denied 口径。
@@ -235,7 +235,7 @@ node scripts/uninstall-devops.mjs [--profile <名>] [--keep-plugin]
 
 | 文件 | 覆盖 |
 |---|---|
-| `packages/forge-devops/test/failure-face.test.mjs`（新） | 三类别文案互斥且都含 `CLI_PAGE_HINT`；`.exe` 不套包装解释；六注入（EINVAL/ENOENT/EACCES/`bin/dop`/绝对路径与 UNC/URI）下 `JSON.stringify` 全文正则零命中；`failureFaceOf` 非 spawn 分支保留退出码但脱敏；`toolFailureOf`/`writeFailureOf` 形状 |
+| `packages/forge-plugin-devops/test/failure-face.test.mjs`（新） | 三类别文案互斥且都含 `CLI_PAGE_HINT`；`.exe` 不套包装解释；六注入（EINVAL/ENOENT/EACCES/`bin/dop`/绝对路径与 UNC/URI）下 `JSON.stringify` 全文正则零命中；`failureFaceOf` 非 spawn 分支保留退出码但脱敏；`toolFailureOf`/`writeFailureOf` 形状 |
 | `test/entry-form.test.mjs` | 保留形态/可执行判定；删 spawn 段（用例总数由新文件补回并增加） |
 | `test/dop-adapter.test.mjs`、`test/gh-adapter.test.mjs` | spawn 失败 `detail.reason/category/next`、无 errno、`execFile` 计数 1；非 spawn 证据行脱敏；超时分支不变 |
 | `test/actions.test.mjs` | spawn → `failed` + `CLI_SPAWN_FAILED` + `category`/`next`；非 spawn 仍 `unknown`；不重放 |
@@ -249,11 +249,11 @@ node scripts/uninstall-devops.mjs [--profile <名>] [--keep-plugin]
 验证命令（阶段交付自检与 QA 复用）：
 
 ```sh
-cd packages/forge-devops && node --test "test/*.test.mjs"
+cd packages/forge-plugin-devops && node --test "test/*.test.mjs"
 node --test "tests/*.test.mjs"
 pnpm check
 git diff --check
-grep -rn "describeSpawnFailure\|redactPathLike" packages/forge-devops/src   # 期望零命中（AC-5）
+grep -rn "describeSpawnFailure\|redactPathLike" packages/forge-plugin-devops/src   # 期望零命中（AC-5）
 grep -rn "remove @heluo/forge-devops" packages docs README.md | grep -v docs/teamflow/2026   # 只允许带口径限定的行
 ```
 
@@ -275,7 +275,7 @@ grep -rn "remove @heluo/forge-devops" packages docs README.md | grep -v docs/tea
 验收：§9 后两行 + AC-11/12/13/14/15；`tests/plugin-patch-layers.test.mjs` 仍绿。
 
 **T4 文档口径（与 T1-T3 并行，命令名以本文件为准）**
-文件：`packages/forge-devops/README.md`、`packages/forge-gitee/README.md`、`docs/teamflow/memory.md`
+文件：`packages/forge-plugin-devops/README.md`、`packages/forge-plugin-gitee/README.md`、`docs/teamflow/memory.md`
 验收：AC-16（旧口径零命中或已限定）、`pnpm check:docs`。
 
 **T5 交付自检（串行，最后）**

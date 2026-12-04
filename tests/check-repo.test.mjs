@@ -73,7 +73,7 @@ export function buildValidRepo(root) {
   write(root, '.gitattributes', '* text=auto eol=lf\n');
   write(root, '.gitignore', 'node_modules/\ncoverage/\n.DS_Store\n');
   write(root, '.github/workflows/check.yml', WORKFLOW);
-  write(root, 'packages/forge-iam/README.md', '# forge-iam\n\n状态：规划\n');
+  write(root, 'packages/forge-core-iam/README.md', '# forge-iam\n\n状态：规划\n');
   write(root, 'services/devops-mcp/README.md', '# devops-mcp\n\n状态：规划\n');
   mkdirSync(join(root, 'tests'), { recursive: true });
 }
@@ -416,7 +416,7 @@ test('any other workflow that declares contents: write is rejected', () => {
 test('package claimed usable without a manifest is rejected', () => {
   const root = fixture();
   try {
-    write(root, 'packages/forge-iam/README.md', '# forge-iam\n\n状态：可用\n');
+    write(root, 'packages/forge-core-iam/README.md', '# forge-iam\n\n状态：可用\n');
     const { errors } = checkRepo(root);
     assert.ok(errors.some((error) => error.includes('without package.json')), errors.join('\n'));
   } finally {
@@ -427,8 +427,8 @@ test('package claimed usable without a manifest is rejected', () => {
 test('manifest without engines.dsh or test script is rejected', () => {
   const root = fixture();
   try {
-    write(root, 'packages/forge-iam/README.md', '# forge-iam\n\n状态：可用\n');
-    write(root, 'packages/forge-iam/package.json', '{"name":"@heluo/forge-iam","private":true}\n');
+    write(root, 'packages/forge-core-iam/README.md', '# forge-iam\n\n状态：可用\n');
+    write(root, 'packages/forge-core-iam/package.json', '{"name":"@heluo/forge-core-iam","private":true}\n');
     const { errors } = checkRepo(root);
     assert.ok(errors.some((error) => error.includes('engines.dsh')), errors.join('\n'));
     assert.ok(errors.some((error) => error.includes('test script')), errors.join('\n'));

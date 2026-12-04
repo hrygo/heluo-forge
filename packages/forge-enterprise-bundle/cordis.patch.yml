@@ -1,0 +1,109 @@
+# @heluo/forge-enterprise-bundle 的基础补丁层（CORP-DSH-DESIGN-004）。
+#
+# 本包是面向全体企业成员的「企业账号与模型」通用底座：只负责官方账号/模型/明文凭据七行停用（O3）、
+# 系统钥匙串加密凭据存储、共享策略目录、企业 IAM（含 AI 网关与模型目录管理）与压缩预算。
+# 研发工作台、DevOps（DOP）、Gitee 与交付规范等研发扩展能力已拆分为独立预装包
+# `@heluo/forge-engineering-bundle`（CORP-DSH-DESIGN-019），互不强耦合。
+#
+# 命中不到的 id 会警告 `patch: entry "<id>" not found` 后跳过；`disabled: true` 由覆写层
+# 给命中行加上，行本身仍出现在 dump 里（核验见 docs/design/plugins/forge-enterprise.md §5.1）。
+#
+# 复核：dsh --profile web --dump-config | grep -A2 "id: heluo-"
+
+# 官方登录与账户 UI：企业 IAM 是唯一登录（O3），不保留公网回落。
+- id: deepseek-account
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+
+# 官方模型两条路：账户登录模型与 API Key 模型。两者都关掉，
+# `DEEPSEEK_API_KEY` 才不构成旁路（核验见 docs/design/plugins/forge-enterprise.md §5.1）。
+- id: llm-deepseek-account
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+
+# 企业模型由 IAM 内的受控适配器提供，关闭自由添加网关和独立 Key 的入口。
+- id: llm-pi-ai
+  disabled: true
+- id: ui-settings-models
+  disabled: true
+
+# 官方本地凭据提供方（0600 明文 YAML）默认停用：企业凭据由下方凭据包管理。
+# 只禁用、不删除该行——覆写层给命中行加 `disabled: true`，行本身仍出现在 dump 里。
+# 该包使用值级加密 SQLite 和文件 keyring；保护边界与平台验证状态见包 README。
+# 不得为了让组合起来而重新启用该行，也不得以本补丁存在证明凭据存储已具备生产资格。
+- id: credentials
+  disabled: true
+
+# 上游官方品牌占位（DeepSeek Harness 的侧栏鲸鱼标、字标与首页鲸鱼框层）停用：应用内品牌由下方
+# `@heluo/forge-core-brand` 经正式插槽显示「小原办公」与助手小原图标。该品牌行不参与账号、模型或凭据回灌判定
+# （reflow.mjs 的 OFFICIAL_ROWS）。带 name 守卫：上游更换实现包时补丁警告跳过，而不是命中一个恰好同 id
+# 的别的行；此时 forge-brand 的占位仍以更小的遮蔽优先级盖过官方占位，不会与它同优先级冲突。
+- id: ui-brand-official
+  name: '@deepseek-ai/dsh-client-ui-brand-official'
+  disabled: true
+
+# 内置运行时（CORP-DSH-DESIGN-025）：桌面壳随包携带上游的 primary runtime，并以 DSH_PRIMARY_RUNTIME
+# 交出它的位置。上游自己把这两行只对名为 desktop 的 profile 打开；这里只去掉 profile 名这一条限制，
+# 其余语义与上游一致——没有该变量时工具行保持停用、Office 技能照旧指向用户自己的 Python，
+# 所以终端 CLI 与不带载荷的环境不受影响。两行都带 name 守卫：上游更换实现包时补丁警告跳过，
+# 而不是命中一个恰好同 id 的别的行。sdk profile 里由 @deepseek-ai/dsh-sdk-app 插入的同名行同样被命中。
+# `root` 按平台取值。Windows 不设：工具在桌面壳交出的位置上原地使用载荷，不复制——按用户安装的目录
+# 用户可写，首次调用也就不必把整个载荷再写一遍。macOS 与 Linux 设为 Harness home 下的目录：载荷首次
+# 被调用时复制过去，因为 .app 包与 deb 的安装目录不该被运行中的解释器写入。
+- id: workspace-dependencies
+  name: '@deepseek-ai/dsh-tool-workspace-dependencies'
+  disabled: !!js "!process.env.DSH_PRIMARY_RUNTIME"
+  config:
+    source: !!js process.env.DSH_PRIMARY_RUNTIME
+    root: !!js "process.platform === 'win32' ? undefined : dshHomePath('dsh-runtimes', 'dsh-primary-runtime')"
+
+- id: skill-office
+  name: '@deepseek-ai/dsh-skill-office'
+  config:
+    pythonEnvironment: !!js "process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
+
+# Loader 完成本轮挂载后，独立 profile 的根压缩器与 Web 的预设注册器才启动。
+# compaction-basic 的包名同时限定 src/compaction-defaults.mjs 的匹配范围。
+- id: compaction-basic
+  name: '@deepseek-ai/dsh-compaction-basic'
+  inject: { loader: { await: true } }
+- id: agent-preset-registry
+  name: '@deepseek-ai/dsh-agent-preset-registry'
+  inject: { loader: { await: true } }
+
+# 企业底座独占共享策略目录与审计。应用层只消费 policy，不插入第二份。
+- insert:
+    - id: heluo-credentials-keychain
+      name: '@heluo/forge-core-credentials-keychain'
+    - id: heluo-policy
+      name: '@heluo/forge-core-policy'
+      config:
+        catalog:
+          - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }
+          - { action: 'gitee.pr.write', target: 'pull-request', category: 'dev-write' }
+          - { action: 'change.clarification.write', target: 'change', category: 'dev-write' }
+          - { action: 'gitee.review.publish', target: 'pull-request', category: 'review-write' }
+          - { action: 'gitee.git.push', target: 'repository', category: 'remote-write' }
+          - { action: 'gitee.review.record', target: 'pull-request', category: 'human-record' }
+        audit:
+          sink: memory
+          buffer: 1000
+          keepDays: 7
+    - id: heluo-iam
+      name: '@heluo/forge-core-iam'
+    # 品牌令牌 bundle：行不带 config（公版中性），「小原办公」是包内默认显示名。Host 侧经 ctx.provide('forge-brand')
+    # 暴露令牌；Web 客户端经正式插槽占住侧栏与首页品牌位，并接管页面标题、图标链接与 Web 清单
+    # （CORP-DSH-DESIGN-006 §5）。
+    - id: heluo-brand
+      name: '@heluo/forge-core-brand'
+    - id: heluo-compaction-defaults
+      name: '@heluo/forge-enterprise-bundle/compaction-defaults'
+      config:
+        headroomTokens: 32000
+        maxTokens: 12000
+    - id: heluo-enterprise-base
+      name: '@heluo/forge-enterprise-bundle'
+    - id: heluo-enterprise-management
+      name: '@heluo/forge-enterprise-bundle/managed-plugins'

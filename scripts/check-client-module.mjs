@@ -8,7 +8,7 @@
  * 而不是用正则匹配文本：文本对了但 `factory` 抛错、`apply` 注册错 slot、
  * effect 返回了元素而不是 disposer，装到页面上都只会得到一片空白。
  *
- * 用法：node scripts/check-client-module.mjs packages/forge-gitee/client.js [...]
+ * 用法：node scripts/check-client-module.mjs packages/forge-plugin-gitee/client.js [...]
  * 退出码：全部通过 0；任一文件失败 1（stderr 给原因，stdout 给 JSON 摘要）。
  */
 import { readFileSync } from 'node:fs';
@@ -193,7 +193,7 @@ function checkOne(file) {
     errors.push('factory must return the module object');
     return { file, id, errors };
   }
-  const isIamModule = id === '@heluo/forge-iam';
+  const isIamModule = id === '@heluo/forge-core-iam';
   const expectedInject = isIamModule ? REQUIRED_INJECT : NON_IAM_REQUIRED_INJECT;
   if (typeof exported.apply !== 'function') errors.push('module must export apply(ctx)');
   if (!Array.isArray(exported.inject)) errors.push('module must export inject as an array');

@@ -184,10 +184,10 @@ AIHUB 需要提供：稳定只读 URL、合法 format-1 JSON、企业 registry �
 
 ## 11. 历史参考实现（不属目标）
 
-`packages/forge-market/` 与附录 A 是旧的 Gitee 归档参考实现（自定义市场插件、HTTP 服务、安装流水线与策略接口），保留仅为历史追踪与旧契约测试；市场当前模式与状态见[索引契约 §1](<../services/market-index.md#1-一页速览>)。
+`packages/forge-plugin-market/` 与附录 A 是旧的 Gitee 归档参考实现（自定义市场插件、HTTP 服务、安装流水线与策略接口），保留仅为历史追踪与旧契约测试；市场当前模式与状态见[索引契约 §1](<../services/market-index.md#1-一页速览>)。
 
 ```text
-packages/forge-market/
+packages/forge-plugin-market/
 ├── cordis.patch.yml          挂载声明（顶层数组，- insert: …）：只写 serviceUrl、allowedHosts、timeoutMs；可选项留空不写
 ├── client.js                 客户端面板：列表、加载与缓存状态
 ├── src/
@@ -425,7 +425,7 @@ slot 类型允许 `view: 'summary' | 'page'`，但当前插件管理页只在 bu
 
 ### A.9 参考测试
 
-`node --test packages/forge-market/test/*.test.mjs` 覆盖排序、版本选择、路径/摘要/patch、旧 API 字段、失败码、策略接线与包形态；`tests/integration/` 覆盖本地归档安装。它们只证明旧参考实现，不证明 npm 目标。
+`node --test packages/forge-plugin-market/test/*.test.mjs` 覆盖排序、版本选择、路径/摘要/patch、旧 API 字段、失败码、策略接线与包形态；`tests/integration/` 覆盖本地归档安装。它们只证明旧参考实现，不证明 npm 目标。
 
 ## 准入核对要点
 

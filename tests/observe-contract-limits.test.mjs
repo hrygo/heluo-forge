@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createBoundedBuffer, createBoundedExporter } from '../packages/forge-policy/src/observe.mjs';
+import { createBoundedBuffer, createBoundedExporter } from '../packages/forge-core-policy/src/observe.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // 有界缓冲只按 event_id 与字节数记账，不重新校验投影；这里用最小合法事件即可。

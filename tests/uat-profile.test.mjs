@@ -18,8 +18,8 @@ test('planUat: builds a web-template profile and installs devops/gitee as separa
 
   assert.equal(plan.commands.createProfile, 'dsh --profile uat --from-default-profile web --dump-config');
   assert.deepEqual(plan.commands.install, [
-    'dsh plugin --profile uat add /repo/dist/heluo-forge-devops-0.1.0.tgz',
-    'dsh plugin --profile uat add /repo/dist/heluo-forge-gitee-0.1.0.tgz',
+    'dsh plugin --profile uat add /repo/dist/heluo-forge-plugin-devops-0.1.0.tgz',
+    'dsh plugin --profile uat add /repo/dist/heluo-forge-plugin-gitee-0.1.0.tgz',
   ]);
   assert.equal(plan.commands.dumpConfig, 'dsh --profile uat --dump-config');
   // 启动不带 web 尾词：`dsh web --profile uat` 会被宿主当成额外参数拒绝；
@@ -32,7 +32,7 @@ test('planUat: builds a web-template profile and installs devops/gitee as separa
   assert.ok(installPaths.every((path) => path.startsWith('/repo/dist/')), 'tarball paths must be absolute');
   assert.deepEqual(
     plan.artifacts.map((artifact) => artifact.package),
-    ['@heluo/forge-devops', '@heluo/forge-gitee'],
+    ['@heluo/forge-plugin-devops', '@heluo/forge-plugin-gitee'],
   );
 });
 
@@ -47,8 +47,8 @@ test('planUat: rollback cleans the patch layer insert block and both packages', 
   assert.match(rollback.patchLayer.instruction, /heluo-gitee/);
   assert.deepEqual(rollback.commands, [
     'node scripts/uninstall-devops.mjs --profile uat',
-    'dsh plugin --profile uat remove @heluo/forge-gitee',
-    'dsh plugin --profile uat remove @heluo/forge-devops',
+    'dsh plugin --profile uat remove @heluo/forge-plugin-gitee',
+    'dsh plugin --profile uat remove @heluo/forge-plugin-devops',
   ]);
   assert.equal(rollback.verify.command, 'dsh --profile uat --dump-config');
   assert.match(rollback.verify.expect.join('\n'), /bundles/);
@@ -68,31 +68,31 @@ test('planUat: reports a patch layer that still carries insert entries', (t) => 
 
 test('planUat: an explicit --tarball adds the optional enterprise bundle last', (t) => {
   const home = tempHome(t);
-  const plan = planUat({ profile: 'uat', tarball: '/artifacts/heluo-forge-enterprise-0.1.0.tgz', env: { DSH_HOME: home }, root: '/repo' });
+  const plan = planUat({ profile: 'uat', tarball: '/artifacts/heluo-forge-enterprise-bundle-0.1.0.tgz', env: { DSH_HOME: home }, root: '/repo' });
   assert.deepEqual(plan.commands.install, [
-    'dsh plugin --profile uat add /repo/dist/heluo-forge-devops-0.1.0.tgz',
-    'dsh plugin --profile uat add /repo/dist/heluo-forge-gitee-0.1.0.tgz',
-    'dsh plugin --profile uat add /artifacts/heluo-forge-enterprise-0.1.0.tgz',
+    'dsh plugin --profile uat add /repo/dist/heluo-forge-plugin-devops-0.1.0.tgz',
+    'dsh plugin --profile uat add /repo/dist/heluo-forge-plugin-gitee-0.1.0.tgz',
+    'dsh plugin --profile uat add /artifacts/heluo-forge-enterprise-bundle-0.1.0.tgz',
   ]);
-  assert.deepEqual(plan.commands.rollback.commands.slice(-1), ['dsh plugin --profile uat remove @heluo/forge-enterprise']);
+  assert.deepEqual(plan.commands.rollback.commands.slice(-1), ['dsh plugin --profile uat remove @heluo/forge-enterprise-bundle']);
 });
 
 const ENTRIES = [
   '- id: heluo-gitee',
-  '  name: "@heluo/forge-gitee"',
+  '  name: "@heluo/forge-plugin-gitee"',
   '- id: forge-devops',
-  '  name: "@heluo/forge-devops"',
+  '  name: "@heluo/forge-plugin-devops"',
   'dependencies:',
-  '  "@heluo/forge-gitee": 0.1.0',
-  '  "@heluo/forge-devops": 0.1.0',
+  '  "@heluo/forge-plugin-gitee": 0.1.0',
+  '  "@heluo/forge-plugin-devops": 0.1.0',
 ];
 
 test('verifyLog: target sections need section-specific evidence, not any "slot" substring', () => {
   const log = [
     ...ENTRIES,
-    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-devops',
-    '[slots] settings.section gitee order=50 owner=@heluo/forge-gitee',
-    '[slots] settings.section devops order=60 owner=@heluo/forge-devops',
+    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-plugin-devops',
+    '[slots] settings.section gitee order=50 owner=@heluo/forge-plugin-gitee',
+    '[slots] settings.section devops order=60 owner=@heluo/forge-plugin-devops',
   ].join('\n');
   const result = verifyLog(log);
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -105,15 +105,15 @@ test('verifyLog: a registration block is accepted when id and owner are on adjac
     ...ENTRIES,
     '[slots] register settings.section',
     '  id: devops-readiness order: 29',
-    '  plugin: @heluo/forge-devops',
+    '  plugin: @heluo/forge-plugin-devops',
     '',
     '[slots] register settings.section',
     '  id: gitee order: 50',
-    '  plugin: @heluo/forge-gitee',
+    '  plugin: @heluo/forge-plugin-gitee',
     '',
     '[slots] register settings.section',
     '  id: devops order: 60',
-    '  plugin: @heluo/forge-devops',
+    '  plugin: @heluo/forge-plugin-devops',
   ].join('\n');
   assert.equal(verifyLog(log).ok, true, JSON.stringify(verifyLog(log)));
 });
@@ -130,8 +130,8 @@ test('verifyLog: section ids without their owning package stay unverified', () =
   const log = [
     ...ENTRIES,
     '[slots] settings.section devops-readiness order=29 registered',
-    '[slots] settings.section gitee order=50 owner=@heluo/forge-devops',
-    '[slots] settings.section devops order=60 owner=@heluo/forge-devops',
+    '[slots] settings.section gitee order=50 owner=@heluo/forge-plugin-devops',
+    '[slots] settings.section devops order=60 owner=@heluo/forge-plugin-devops',
   ].join('\n');
   const result = verifyLog(log);
   assert.equal(result.ok, false);
@@ -142,9 +142,9 @@ test('verifyLog: section ids without their owning package stay unverified', () =
 test('verifyLog: a mismatched order is not evidence for the expected section', () => {
   const log = [
     ...ENTRIES,
-    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-devops',
-    '[slots] settings.section gitee order=51 owner=@heluo/forge-gitee',
-    '[slots] settings.section devops order=60 owner=@heluo/forge-devops',
+    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-plugin-devops',
+    '[slots] settings.section gitee order=51 owner=@heluo/forge-plugin-gitee',
+    '[slots] settings.section devops order=60 owner=@heluo/forge-plugin-devops',
   ].join('\n');
   const result = verifyLog(log);
   assert.equal(result.ok, false);
@@ -154,10 +154,10 @@ test('verifyLog: a mismatched order is not evidence for the expected section', (
 test('verifyLog: failure markers still fail even with full evidence', () => {
   const log = [
     ...ENTRIES,
-    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-devops',
-    '[slots] settings.section gitee order=50 owner=@heluo/forge-gitee',
-    '[slots] settings.section devops order=60 owner=@heluo/forge-devops',
-    'error: entry not found: @heluo/forge-devops',
+    '[slots] settings.section devops-readiness order=29 owner=@heluo/forge-plugin-devops',
+    '[slots] settings.section gitee order=50 owner=@heluo/forge-plugin-gitee',
+    '[slots] settings.section devops order=60 owner=@heluo/forge-plugin-devops',
+    'error: entry not found: @heluo/forge-plugin-devops',
   ].join('\n');
   const result = verifyLog(log);
   assert.equal(result.ok, false);
@@ -168,9 +168,9 @@ test('verifyLog: expected section table keeps id, order and owning package toget
   assert.deepEqual(
     UAT_SECTIONS.map((section) => [section.id, section.order, section.owner]),
     [
-      ['devops-readiness', 29, '@heluo/forge-devops'],
-      ['gitee', 50, '@heluo/forge-gitee'],
-      ['devops', 60, '@heluo/forge-devops'],
+      ['devops-readiness', 29, '@heluo/forge-plugin-devops'],
+      ['gitee', 50, '@heluo/forge-plugin-gitee'],
+      ['devops', 60, '@heluo/forge-plugin-devops'],
     ],
   );
   assert.equal(DEFAULT_PROFILE, 'heluo-r15-uat');

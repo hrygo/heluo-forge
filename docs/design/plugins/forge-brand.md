@@ -27,7 +27,7 @@
 
 本包覆盖名称、Logo、主色调、默认主题与页脚。首次欢迎语「你好，我是小原，你的 AI 助手。」由应用内 IAM 向导负责。安全提示、审批与审计入口保持原样。白标对外发行不在范围内。
 
-`packages/forge-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原办公」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；「小原办公」首屏动效的本机验证范围见实现与验证记录。
+`packages/forge-core-brand` 按本设计实现：Host 侧的令牌校验、回退语义与随包资产的一致性校验；Web 客户端经宿主正式插槽占据应用内的三个品牌位，并把页面标题、图标链接与 Web 应用清单接到「小原办公」身份上。品牌位的遮蔽语义在上游 SlotCore 上有用例。macOS 隔离 Web 宿主已验证品牌位渲染与页面身份接管；「小原办公」首屏动效的本机验证范围见实现与验证记录。
 
 ## 2. 目标与非目标
 
@@ -57,7 +57,7 @@
 | `@deepseek-ai/dsh-client-ui-slots` | 上游包（`slots` 服务的注册核心） | 随目标 DSH；测试以 devDependency 钉在 `.dsh-version` 基线 | Web 客户端保持等待（`inject: ['slots']`），不注册品牌位 |
 | `@deepseek-ai/dsh-client-ui-sidebar` | 上游包 | 随目标 DSH | 声明 `sidebar.brand.mark` 与 `sidebar.brand.name`；未声明时这两个位不注册，宿主渲染自身回退 |
 | `@deepseek-ai/dsh-client-ui-conversation` | 上游包 | 随目标 DSH | 声明 `conversation.hero.brand.mark`；未声明时首页品牌位不注册 |
-| `@deepseek-ai/dsh-client-ui-brand-official` | 上游包（官方占位） | 随目标 DSH | 由 `@heluo/forge-enterprise` 补丁层停用；仍在组合里时被更小优先级遮蔽 |
+| `@deepseek-ai/dsh-client-ui-brand-official` | 上游包（官方占位） | 随目标 DSH | 由 `@heluo/forge-enterprise-bundle` 补丁层停用；仍在组合里时被更小优先级遮蔽 |
 | 客户端主题包 | 上游包 | 随目标 DSH | 用上游默认主题 |
 
 `@deepseek-ai/dsh-brand` 只提供 TypeScript 名义类型辅助函数（`brandString`、`brandNumber`），与产品名、Logo 无关，不是本包的依赖，宿主也没有可读取品牌令牌的同名服务。
@@ -190,7 +190,7 @@ flowchart TD
 
 | 层级 | 覆盖 | 命令 | 状态 |
 |---|---|---|---|
-| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、首页画布与对话态子节点、装饰动效与减动效、页面身份与还原 | `pnpm --filter @heluo/forge-brand test` | 2026-12-04 品牌包 65 项通过，其中客户端 49 项；见[实现与验证记录](#实现与验证记录) |
+| 单元 | 配置校验、对比度与回退、品牌位注册与遮蔽（上游 SlotCore）、主图标资源一致性、首页画布与对话态子节点、装饰动效与减动效、页面身份与还原 | `pnpm --filter @heluo/forge-core-brand test` | 2026-12-04 品牌包 65 项通过，其中客户端 49 项；见[实现与验证记录](#实现与验证记录) |
 | 渲染抽查 | Chromium 夹具：侧栏字标的字号层次和无障碍名称，侧栏和首页的图标解码、显示尺寸与宿主类名，Favicon、Apple 主屏链接和应用清单使用同一图标 | 本机无头 Chromium | 2026-12-04 隔离 Web 在浅色和深色下验证了侧栏展开与收起 |
 | 契约 | 槽名、宿主传入与上游 `0.2.2-rc.5` 一致 | 对照上游包源码 | 已核对（离线） |
 | 集成 | macOS 本机 DSH `0.2.2-rc.5` Web 宿主：企业包品牌位与页面身份；单独装载品牌包的隔离首屏 | `dsh --profile web` + 浏览器 DOM 核对 | 2026-12-01 企业包验证苍螭与「河洛」。2026-12-04 单独装载品牌包，验证宽窄首屏的实体龙、数字龙与驭龙交互。桌面壳、Windows 与目标部署环境另行验收 |
@@ -198,11 +198,11 @@ flowchart TD
 
 ## 11. 打包、升级与回退
 
-包名 `@heluo/forge-brand`，`private: true`，含配置、本地资源与 Web 客户端脚本，声明 `engines.dsh`。浏览器侧只向宿主 `require('react')`，按发布闭包规则写成可选的宿主 peer（`react >=18`）。`@deepseek-ai/dsh-client-ui-slots` 只是测试依赖，发布清单不携带。
+包名 `@heluo/forge-core-brand`，`private: true`，含配置、本地资源与 Web 客户端脚本，声明 `engines.dsh`。浏览器侧只向宿主 `require('react')`，按发布闭包规则写成可选的宿主 peer（`react >=18`）。`@deepseek-ai/dsh-client-ui-slots` 只是测试依赖，发布清单不携带。
 
 升级：资源路径保持不变，替换文件即可；新增 token 时保留旧默认。
 
-回退：禁用本包后页面标题与图标链接回到宿主原值，品牌位回到宿主自身回退；如需恢复上游官方品牌，同时恢复 `@heluo/forge-enterprise` 补丁层中的 `ui-brand-official` 行。
+回退：禁用本包后页面标题与图标链接回到宿主原值，品牌位回到宿主自身回退；如需恢复上游官方品牌，同时恢复 `@heluo/forge-enterprise-bundle` 补丁层中的 `ui-brand-official` 行。
 
 ## 12. 未决事项
 
@@ -230,15 +230,15 @@ flowchart TD
 
 ## 实现与验证记录
 
-- 实现基线（2026-12-01）：`packages/forge-brand/` 已实现六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
+- 实现基线（2026-12-01）：`packages/forge-core-brand/` 已实现六字段校验与归一（对比度双底 `#FFFFFF` / `#090E1A` ≥3:1 门槛、产品名「河洛」、页脚「河洛 · 企业专属安全工作空间」、32 字符截断、Logo 外链与路径逃逸拒绝、缺失回退品牌默认）、`apply(ctx, config)` 挂载接缝（`ctx.provide('forge-brand')`）、Web 客户端经 `slots` 占据 `sidebar.brand.mark`、`sidebar.brand.name` 与 `conversation.hero.brand.mark`（`priority: -10`），并接管页面标题、图标链接与 Web 清单（卸载还原）；应用内主标与 Favicon 共用同一份定义，路径、变换与眼隙取自 `icon.svg`；`icon.svg`、`assets/wordmark-color.svg`、`assets/wordmark-light.svg`、`assets/wordmark-dark.svg` 与品牌源文件逐字节一致，并经品牌 manifest SHA-256 交叉校验。
 - W0-2 安装包兼容性裁决（2026-12-01）：`scripts/release-delivery.mjs` 中 `APP_IDENTITY` 保持底层安装标识符稳态（`appId`、`upgradeGuid`、`productName: 'Heluo Forge Enterprise'`、`executableName: 'heluo-forge-enterprise'` 不变，确保 Windows NSIS 与 macOS `.app` 升级路径不断裂），仅将 `displayName` 及用户可见界面标题、引导页与安装说明统一升级为「河洛」。
-- 分发：`@heluo/forge-enterprise` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性；同一补丁层停用上游官方品牌占位 `ui-brand-official`（[组合包设计 §5.1.5](forge-enterprise.md)）。
-- 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-brand/test` 39 项与 `packages/forge-enterprise/test` 22 项通过；对 `client.js` 的 25 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、渐变 id 改回删标点、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、应用根不跟宿主清单地址走、清单地址失效后仍留用过期应用根、吞掉非 URL 解析错误、幂等判断不比对图标类型、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、还原时不看当前值是否仍由本插件持有、再次接管时不记宿主新值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
+- 分发：`@heluo/forge-enterprise-bundle` 依赖闭包与补丁层中性行（不带 config）携带本包，品牌身份为包内默认值，公版保持配置中性；同一补丁层停用上游官方品牌占位 `ui-brand-official`（[组合包设计 §5.1.5](forge-enterprise.md)）。
+- 本机证据（2026-12-01，DSH `0.2.2-rc.5`）：`packages/forge-core-brand/test` 39 项与 `packages/forge-enterprise-bundle/test` 22 项通过；对 `client.js` 的 25 项受控变异（去掉优先级、调高优先级、观察整个文档、观察器不看属性、渐变 id 全页共用、渐变 id 改回删标点、更换主体路径、放弃清单、清单丢掉启动入口、启动入口取当前页面、应用根不跟宿主清单地址走、清单地址失效后仍留用过期应用根、吞掉非 URL 解析错误、幂等判断不比对图标类型、丢失宿主类名、不注册品牌位、不再接管安装名、还原器不还原原值、还原时不看当前值是否仍由本插件持有、再次接管时不记宿主新值、跳过图标类型还原、延迟路径不报告侧栏冲突、延迟路径不报告首页冲突、冲突后不抛回宿主、拆散成对注册）均有用例变红；Chromium 夹具（上游 SlotCore + 最小渲染器 + 上游品牌位样式）在浅/深两种底色下渲染出苍螭与「河洛」，上游官方占位在场与停用两种情形下胜者一致。
 - 真实宿主证据（2026-12-01，DSH `0.2.2-rc.5`，macOS 本机，隔离的 `DSH_HOME`）：`dsh --profile web --patch <补丁> --dump-config` 与 `dsh plugin --profile web add <企业包 tarball>` 之后的 dump 中，`ui-brand-official` 均为 `disabled: true`，且没有 `entry … not found` 警告；启动 Web 界面后，浅/深两种主题下侧栏与首页渲染苍螭与「河洛」，上游鲸鱼路径不在 DOM 中，标题、图标链接、manifest 链接与安装名 `meta` 均已接管，清单的 `start_url` 与 `scope` 解析为应用根，首页像素鲸鱼框层不存在，页面 DOM 中 `DeepSeek Harness`、`Harness` 与 `DSH` 均为 0 处；经 profile 自有补丁层把 `ui-brand-official` 重新启用后，三个品牌位仍是河洛（遮蔽成立，无激活报错），此时出现该插件的首页像素鲸鱼框层。**未验**：桌面壳内与 Windows 端的渲染、浏览器安装行为、主题 token 覆盖（§12）。
 
 - 2026-12-03 离线验证通过品牌包 46 项用例与品牌资产闭包 7 项用例。覆盖侧栏图标与名称、首页图标尺寸与重放按钮、首页与对话态的子节点位置、苍螭双模游动与起收势龙印、窄画布轨道、零尺寸暂停与恢复、深色主题标记、首次自播、装饰脉冲时长与减动效、Favicon 与 Web 清单及卸载还原。Chromium 夹具使用 React 18.3.1，实测双向切换保留宿主子树与焦点，34px 和 48px 图标及徽章在宽窄视口按传入尺寸渲染，320×600 画布双模式各抽样 139 帧均留有边距。主题切换时画布尺寸稳定且更新了点阵色板与代码纹理，画布折叠期间停止绘制并在恢复时保留游动进度，徽章在重放可用时支持 Enter 键激活，两处装饰脉冲在 4.8 秒内结束。当时目标宿主桌面壳、Web 实机渲染与 Windows 端尚待实测，后续 Web 首屏证据见下（§12）。
 
-- 2026-12-04 本地执行 `pnpm --filter @heluo/forge-brand test`，品牌包 60 项全部通过，其中客户端 44 项、配置与包形态 16 项。用例覆盖键入及组字取消待播、隐藏页签和零尺寸画布的暂停与恢复。将环游缩短到 60% 或将蓝光移出鳞缘 4 CSS px，两项变异均使对应断言失败。
+- 2026-12-04 本地执行 `pnpm --filter @heluo/forge-core-brand test`，品牌包 60 项全部通过，其中客户端 44 项、配置与包形态 16 项。用例覆盖键入及组字取消待播、隐藏页签和零尺寸画布的暂停与恢复。将环游缩短到 60% 或将蓝光移出鳞缘 4 CSS px，两项变异均使对应断言失败。
 
 - 历史隔离 Web 首屏证据（2026-12-04，短轨道版本，已被下方全程轨道取代；macOS 本机，DSH `0.2.2-rc.5`，Chrome `158.0.8127.89`）：隔离 Web profile 单独装载当时的 `forge-brand`。原生首播共五组，每组于 0.08–4.12 秒采样 103 次。1280×800 与 390×780 浅、深主题的内容绘制与锁标实际最小间距均为 22 CSS px，320×600 浅色为 20 CSS px，均在 4.12 秒清空。设计下限为 16 CSS px。320×320 真实宿主中品牌顶 y=52、画布顶 y=40，因可用空间过低转为静态。真实 Lexical 文本输入及中文组字使动效提前收势，草稿与焦点留在输入框。徽章 Enter 触发数字形态重放，减少动态效果时只显示静态徽章。首尾为六瓣票纹，中间异纹带 `¥`。该记录覆盖隔离 Web 首屏。桌面壳、Windows、浏览器安装与目标部署环境另行验收。
 

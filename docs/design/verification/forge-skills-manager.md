@@ -1,6 +1,6 @@
 # forge-skills-manager 实现与验证记录
 
-编制：Agent（代拟）。使用说明见[技能管理器](../../../packages/forge-skills-manager/README.md)，行为与边界见[模块设计](../plugins/forge-skills-manager.md)。
+编制：Agent（代拟）。使用说明见[技能管理器](../../../packages/forge-plugin-skills-manager/README.md)，行为与边界见[模块设计](../plugins/forge-skills-manager.md)。
 
 ## 当前实现
 
@@ -8,7 +8,7 @@
 
 ## 2026-12-04 匹配底座与真实 Host 探针
 
-锁定 DSH `0.2.2-rc.5`，使用隔离 profile、配对的中性底座与合成 Nacos。中性探针 12/12，通过同进程撤销 IAM 后管理路由退回 404、恢复后返回 200 且本地数据摘要不变；错误 peer 版本在创建 profile 前拒绝。预置探针分别通过安装 CLI 与官方 Electron 的 ASAR CLI 入口执行，各 3/3，均核对底座摘要、配置诊断脱敏与无凭据时的拒绝。复跑命令见[包内自动化验证](../../../packages/forge-skills-manager/README.md#自动化验证)；结果不代表真实企业 Nacos 只读权限、浏览器交互或目标终端安装已验。
+锁定 DSH `0.2.2-rc.5`，使用隔离 profile、配对的中性底座与合成 Nacos。中性探针 12/12，通过同进程撤销 IAM 后管理路由退回 404、恢复后返回 200 且本地数据摘要不变；错误 peer 版本在创建 profile 前拒绝。预置探针分别通过安装 CLI 与官方 Electron 的 ASAR CLI 入口执行，各 3/3，均核对底座摘要、配置诊断脱敏与无凭据时的拒绝。复跑命令见[包内自动化验证](../../../packages/forge-plugin-skills-manager/README.md#自动化验证)；结果不代表真实企业 Nacos 只读权限、浏览器交互或目标终端安装已验。
 
 ## 2026-12-04 PR 657 评审意见修复
 
@@ -23,8 +23,8 @@
 | 命令与范围 | 结果与耗时 |
 |---|---|
 | `pnpm --filter @heluo/forge-skills-manager build`；`pnpm check:skills-manager` | 通过：27 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
-| `node --test packages/forge-skills-manager/spec/query-tools.case.mjs packages/forge-skills-manager/spec/nacos.case.mjs packages/forge-skills-manager/spec/nacos-ui.case.mjs packages/forge-skills-manager/spec/query-tool-rows.case.mjs packages/forge-skills-manager/spec/route-lifecycle.case.mjs packages/forge-skills-manager/spec/sidebar-entry-lifecycle.case.mjs packages/forge-skills-manager/test/structure.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs tests/skills-manager-iam.test.mjs` | 205/205 通过，约 11.5 秒（新增真实 `core.state()` 保留 `presetId` 与非激活/跨预设同名覆盖测试、下载中多次定位结束后补做最新 `/nacos/list` 测试、`locateExpansionKeys` 显式来源缺失返回空数组测试） |
-| `node packages/forge-skills-manager/spec/query-row-entry.case.mjs` | 通过（显式移除来源 `claude` 胶囊不误高亮 `dsh` 同名副本、保留完整列表并展示警告提示，随后无来源本地胶囊按名称定位并清除提示） |
+| `node --test packages/forge-plugin-skills-manager/spec/query-tools.case.mjs packages/forge-plugin-skills-manager/spec/nacos.case.mjs packages/forge-plugin-skills-manager/spec/nacos-ui.case.mjs packages/forge-plugin-skills-manager/spec/query-tool-rows.case.mjs packages/forge-plugin-skills-manager/spec/route-lifecycle.case.mjs packages/forge-plugin-skills-manager/spec/sidebar-entry-lifecycle.case.mjs packages/forge-plugin-skills-manager/test/structure.test.mjs packages/forge-plugin-skills-manager/test/independent-package.test.mjs tests/skills-manager-iam.test.mjs` | 205/205 通过，约 11.5 秒（新增真实 `core.state()` 保留 `presetId` 与非激活/跨预设同名覆盖测试、下载中多次定位结束后补做最新 `/nacos/list` 测试、`locateExpansionKeys` 显式来源缺失返回空数组测试） |
+| `node packages/forge-plugin-skills-manager/spec/query-row-entry.case.mjs` | 通过（显式移除来源 `claude` 胶囊不误高亮 `dsh` 同名副本、保留完整列表并展示警告提示，随后无来源本地胶囊按名称定位并清除提示） |
 | 其余受影响离线单测（`categories-ui`、`client-scope`、`invocation-policy-ui`、`provenance-ui`、`settings-nav-icon`、`unified-filter-actions`、`workspace-project-page`、`project-root-skills`、`project-sources`、`host-fallback`、`host-fence` 及 `test/*.test.mjs` 非环回套件） | 通过（`core.case.mjs` 与 `preset-skills.case.mjs` 的状态/i18n/详情段通过，仅 HTTP 端到端段受沙盒环回限制；`build-output.test.mjs` 的异路径临时目录比对受沙盒 `/var/folders` 路径映射影响） |
 | `pnpm check:docs`、`pnpm check:repo`、`git diff --check` | 通过（255 文档、2333 本地链接、13 个包） |
 | `pnpm check:version` | 本次修改零告警；仅本机被忽略的 `.claude/settings.local.json` 报 2 项既有告警 |
@@ -37,7 +37,7 @@
 
 - **Host 侧（`query-tools.ts`、`workspace-scope.ts`、`nacos.ts`）**：放宽 `KEY` 正则以接受合法的冒号来源键（`project-*:<16hex>`、`custom:<slug>`）并禁止 `..`；含企业库范围时将 `query` 上限对齐 Nacos 的 100 字符；`queryRowMeta` 改为企业库命中优先且企业库计数只计本页实际可用条目、不累加含草稿/下线的上游 `page.total`；按当前会话的项目覆盖关系与激活预设 `agentPreset` 计算 `loadedByHost`；本地查询响应 `exec.signal.aborted`；`nacos.detail` 透传 `namespaceId` 与合法 `downloadCount`。
 - **客户端与导航（`manager-navigation.ts`、`sidebar-entry.ts`、`query-tool-rows.ts`、`nacos-ui.ts`、`client.ts`、`client-types.ts`）**：定位存储新增单调 `seq` 返回值与 `ack(seq)` 消费，仅侧边栏主面板消费定位请求，避免重挂载、切换会话或打开设置页重放旧定位；新增 `matchWorkspaceRow` 支持登记路径、`projectRoot`/符号链接、子目录与 Windows 路径归一匹配；`SidebarEntryController` 暴露 `subscribe` 并在 `layout`/`sidebar.panellist`/`destroy` 变更时通知，`QueryTurnEntry` 订阅面板可用性变化以响应异步 `/sidebar-entry` 与运行期入口切换；`openManager` 在不可打开或打开失败时撤回请求；`nacos-ui` 在下载进行中收到定位搜索时推进序号并提前返回，消除安装结束后列表拉取永久锁死；`SkillManagerView` 修正 `applyNavigation` 过期闭包、`refresh` 函数式更新、全局定位避开 `allRoots` 中排前的项目根、`locateProps` 校验当前页签并单目标匹配，以及切换目标/清空定位时清理旧节点 `is-located` 类；`queryTurnDefinition` 校验有限数字 `turn`、空结果轮次返回 `null` 并绑定 `scoped.effect` 清理。
-- **结构守卫与文档**：`scripts/structure.mjs` 将 `createManagerNavigation` 纳入工厂所有权表并补齐变异测试；`packages/forge-skills-manager/README.md` 对齐入口卡片仅在有命中技能或部分来源查询失败时显示的事实表述；重建 `lib/` 产物。
+- **结构守卫与文档**：`scripts/structure.mjs` 将 `createManagerNavigation` 纳入工厂所有权表并补齐变异测试；`packages/forge-plugin-skills-manager/README.md` 对齐入口卡片仅在有命中技能或部分来源查询失败时显示的事实表述；重建 `lib/` 产物。
 
 环境：macOS arm64，Node 24.22.3（受限沙盒，无法绑定 `127.0.0.1` 环回端口），验证对象为分支 `feat/skills-chat-query` 修复后的源码与生成物。全部新增回归用例均先在未修复代码上运行确认因原缺陷失败，修复后复测通过。
 
@@ -45,7 +45,7 @@
 |---|---|
 | `pnpm --filter @heluo/forge-skills-manager build`；`pnpm check:skills-manager` | 通过：27 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
 | `node --test spec/query-tools.case.mjs spec/nacos.case.mjs spec/nacos-ui.case.mjs spec/query-tool-rows.case.mjs spec/route-lifecycle.case.mjs spec/sidebar-entry-lifecycle.case.mjs test/structure.test.mjs test/independent-package.test.mjs tests/skills-manager-iam.test.mjs` | 204/204 通过，约 11.3 秒（覆盖冒号来源键、100 字符企业库限制、取消信号、企业库优先与可用计数、`loadedByHost` 项目覆盖与激活预设、`nacos.detail` 字段、下载中定位防锁死、入口卡片响应式订阅、`ack` 消费、工作区匹配、无效 `turn`/空轮次/`scoped.effect` 清理与 `createManagerNavigation` 重复实例化变异） |
-| `node packages/forge-skills-manager/spec/query-row-entry.case.mjs` | 通过（新增重挂载与设置页不重放、`/sidebar-entry` 异步到达响应式升级、子目录/符号链接项目定位、全局定位避开项目根与切页不串标、已挂载面板不闪空与切换目标清理旧高亮） |
+| `node packages/forge-plugin-skills-manager/spec/query-row-entry.case.mjs` | 通过（新增重挂载与设置页不重放、`/sidebar-entry` 异步到达响应式升级、子目录/符号链接项目定位、全局定位避开项目根与切页不串标、已挂载面板不闪空与切换目标清理旧高亮） |
 | 其余受影响包内回归（`categories-ui`、`client-scope`、`invocation-policy-ui`、`provenance-ui`、`settings-nav-icon`、`unified-filter-actions`、`workspace-project-page`、`bundled-credentials`、`nacos-credentials`、`p1-resource-admission`、`p2-reliability`、`provider-policy`、`runtime-validation`） | 51/51 通过，约 0.44 秒 |
 | `pnpm check:docs`、`pnpm check:repo`、`git diff --check` | 通过（255 文档、2324 本地链接、13 个包） |
 | `pnpm check:version` | 本次修改零告警；仅本机被忽略的 `.claude/settings.local.json` 报 2 项既有告警 |
@@ -68,7 +68,7 @@
 | 既有隔离函数用例 `spec/invocation-policy-ui.case.mjs`、`spec/provenance-ui.case.mjs` | 两者单独求值技能行渲染函数，技能行新增一个依赖后补上替身，均通过。为控制依赖面，定位标记收敛为视图里的一个属性函数，技能行不直接引用定位状态 |
 | `pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>` | 通过，2 个用例 |
 | `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `c57b21c6b70b05758eb229c68d0b2e6dcdf79ac36c743f4926907714da42dc39`，校验通过；包内 README 与客户端包均为本轮内容。该制品取代上两节所记的同分支制品 |
-| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过 |
+| `node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过 |
 | `pnpm check:docs`、`pnpm check:repo`、`pnpm check:skills-manager`、`pnpm check:tarballs` | 通过 |
 | `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关 |
 | `pnpm test:unit` | 6354 项中 6345 通过、2 失败、7 跳过，约 107.4 秒。2 项失败与下两节相同，属本机工具链限制 |
@@ -94,7 +94,7 @@
 | 客户端包集成 `spec/query-row-entry.case.mjs` | 加载实际 `lib/client.js` 并经真实装配：本地技能入口打开面板后全局页签按名称筛选；企业库技能入口切到「发现」页签且只发出一次带名称的搜索；面板尚未挂载时挂载后补做定位；入口位置为「仅设置」时没有按钮也不打开面板。用例使用按依赖比较收集副作用的替身 React，不代替浏览器验收 |
 | `pnpm --filter @heluo/forge-skills-manager test:compat <已安装宿主目录>` | 通过，约 0.4 秒；宿主真实 `ToolsService` 接受带输出投影的工具定义 |
 | `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `6913536387f8f9b4049500c3b3b66479feaef0f46eef137ce2c121602546942d`，校验通过；包内 README 与客户端包均含对话行入口。该制品取代下节所记的同分支制品 |
-| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过；真实宿主装载带对话行入口的同一制品后管理路由可用 |
+| `node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 通过，11 项全过；真实宿主装载带对话行入口的同一制品后管理路由可用 |
 | `pnpm check:docs`、`pnpm check:repo`、`pnpm check:skills-manager`、`pnpm check:tarballs` | 通过：文档 242 个文件、2091 个本地链接；仓库 13 个包；生成物 27 个文件一致；13 个包 662 个文件的归档审计 |
 | `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关 |
 | `pnpm test:unit` | 6353 项中 6344 通过、2 失败、7 跳过，约 107.4 秒。2 项失败与下节相同，属本机工具链限制 |
@@ -117,7 +117,7 @@
 | `pnpm check:version` | 仅本机 `.claude/settings.local.json` 的权限规则路径报 2 项；该文件被 Git 忽略，与改动无关。新增用例中一度把技能版本字面量与来源键写在同一行而被误判，已拆行 |
 | `pnpm test:unit` | 6347 项中 6338 通过、2 失败、7 跳过，约 103.8 秒。2 项失败在 `tests/stage-primary-runtime.test.mjs`，原因是 Homebrew 版 Node 依赖动态库、暂存后无法启动，属本机工具链限制；仓库级 `tests/skills-manager-iam.test.mjs` 补充 `tools` 服务后通过 |
 | `node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <仓库外新目录>`；`node scripts/verify-enterprise-bundle.mjs …` | 中性 TGZ 33 个文件，SHA-256 `334e99f831c1c63ad9d07e992c38b0a980c126390aff730623a29df0135af37c`，校验通过 |
-| `node packages/forge-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 2026-12-02 通过，11 项全过，约 13.1 秒。真实 CLI 在全新临时 profile 离线安装本轮 TGZ，启动仅绑定环回地址的 web 宿主，核对认证路由、并发管理、下载回执、重启恢复、同进程禁用与重载、卸载保留数据。管理路由可用，同时说明对话查询工具已先于路由完成注册。证据记录宿主版本、制品摘要与逐项结果，令牌与 Cookie 只在内存使用 |
+| `node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <已安装 CLI> <tgz>` | 2026-12-02 通过，11 项全过，约 13.1 秒。真实 CLI 在全新临时 profile 离线安装本轮 TGZ，启动仅绑定环回地址的 web 宿主，核对认证路由、并发管理、下载回执、重启恢复、同进程禁用与重载、卸载保留数据。管理路由可用，同时说明对话查询工具已先于路由完成注册。证据记录宿主版本、制品摘要与逐项结果，令牌与 Cookie 只在内存使用 |
 
 验证所用的已安装宿主与调试 profile 原先位于系统临时目录，2026-12-02 被系统例行清理后重建到仓库外的持久目录：宿主以 `npm install --ignore-scripts` 精确钉住基线版本重装，674 个包、约 1.4 GB、21 秒（命中本机 npm 缓存）；调试 profile 按 README 的本地人工调试步骤重建并装入本轮 TGZ，`--dump-config` 核对插件恰好挂载一次，启动冒烟确认管理路由可用、来源识别正常。
 
@@ -131,7 +131,7 @@
 
 | 命令与范围 | 结果与耗时 |
 |---|---|
-| `node --test packages/forge-skills-manager/test/bundled-credentials.test.mjs packages/forge-skills-manager/test/nacos-credentials.test.mjs` | 17 项全部通过，约 1.1 秒；包括目录链接拒绝、包内及开发凭据读取、令牌失效与轮换 |
+| `node --test packages/forge-plugin-skills-manager/test/bundled-credentials.test.mjs packages/forge-plugin-skills-manager/test/nacos-credentials.test.mjs` | 17 项全部通过，约 1.1 秒；包括目录链接拒绝、包内及开发凭据读取、令牌失效与轮换 |
 | `node --test --test-name-pattern='readPrivateRelease\|parseArgs：--pnpm-store\|storePreflight\|预检演练' tests/init-enterprise-plugin.test.mjs` | 6 项中 5 通过、1 失败，约 0.45 秒；失败为 main 新增 store 预检用例的 Windows 绝对路径预期。对 `6e4bfef` 隔离源码归档运行同一失败用例，约 0.23 秒，以相同差异复现；不是自动合并引入。去除该已核验失败项的五项定向回归全部通过，约 0.69 秒 |
 | 根目录 `pnpm check` | 生成物一致性、类型、文档、仓库结构、技能、12 包 618 文件归档审计与版本检查通过；5488 项中 5312 通过、109 失败、67 跳过，整体约 405.6 秒、测试约 355.6 秒。失败涉及 Windows 路径、权限、IAM 锁等待与 POSIX 工具等；失败明细未列出 Skill Manager 包内用例。除上述 store 用例外，本轮未逐项基线对照，不记全库通过 |
 | `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`（rebase 后、收尾记录提交前） | 27 个提交签名校验通过，约 5.9 秒；推送前再次核验 |
@@ -145,7 +145,7 @@
 | 命令与范围 | 结果与耗时 |
 |---|---|
 | 修复前 [Ubuntu CI](https://github.com/hrygo/heluo-forge/actions/runs/45787743527/job/139798835330) | 5478 项中 5469 通过、1 失败、8 跳过，测试约 91.6 秒；既有 `a linked private directory is rejected before remote access` 用例因未拒绝目录链接而失败 |
-| `node packages/forge-skills-manager/scripts/build.mjs`；`node --test packages/forge-skills-manager/test/bundled-credentials.test.mjs packages/forge-skills-manager/test/nacos-credentials.test.mjs` | 构建通过，仅更新 Nacos 生成模块；17 项全部通过，测试约 1.0 秒，覆盖目录链接拒绝、正常包内凭据、旧显式/环境配置、远端读取、凭据失效和令牌轮换 |
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`；`node --test packages/forge-plugin-skills-manager/test/bundled-credentials.test.mjs packages/forge-plugin-skills-manager/test/nacos-credentials.test.mjs` | 构建通过，仅更新 Nacos 生成模块；17 项全部通过，测试约 1.0 秒，覆盖目录链接拒绝、正常包内凭据、旧显式/环境配置、远端读取、凭据失效和令牌轮换 |
 | WSL 隔离目录建立符号链接，分别对带与不带末尾斜杠的路径执行 `stat -c '%F'` 并断言类型 | 通过，约 7.3 秒；原路径识别为目标目录，修复路径识别为符号链接。该项是 Linux 文件系统语义探针，不代替 Node 自动化或企业环境验收 |
 | 根目录 `pnpm check` | 生成物一致性、类型、文档、结构、技能、12 个包的 618 文件归档审计及版本检查通过；5469 项中 5297 通过、108 失败、64 跳过，整体约 405.0 秒、测试约 358.8 秒。失败涉及 Windows 下的 IAM 锁等待、路径、权限及 POSIX 工具等，失败明细未列出 Skill Manager 包内用例；本轮未逐项主线对照，不将全量检查记为通过 |
 
@@ -159,7 +159,7 @@
 
 | 命令与范围 | 结果与耗时 |
 |---|---|
-| `pnpm install --ignore-scripts`、`node packages/forge-skills-manager/scripts/build.mjs` | 依赖安装通过，约 12.6 秒；构建通过、生成物无差异，未单独计时 |
+| `pnpm install --ignore-scripts`、`node packages/forge-plugin-skills-manager/scripts/build.mjs` | 依赖安装通过，约 12.6 秒；构建通过、生成物无差异，未单独计时 |
 | 包目录 `node --run verify` | 176 项全部通过，无跳过；测试约 332.8 秒，生成物一致性与类型检查通过 |
 | `verify-runtime.mjs <installed-dsh-dir>`（包内脚本） | 官方目标 DSH 及四个 dsh SDK 精确版本核验通过；真实 Scope/SkillRegistry/skill.execute 禁用与恢复回归通过，约 2.8 秒 |
 | `verify-preset-host.mjs <installed-dsh-cli.js>`（包内脚本） | 3 项通过，约 39.8 秒；最终预置 TGZ、新 HOME/profile/空缓存、合成账号登录成功；安装 stdout/stderr、启动前后配置诊断、HTTP/Host 输出及排障分类无凭据原值；删除凭据文件后拒绝缓存远端访问、本地管理可用 |
@@ -180,12 +180,12 @@
 | 命令与范围 | 结果与耗时 |
 |---|---|
 | 根目录：`node --test --test-reporter=spec --test-name-pattern='private TGZ' tests/skills-manager-package.test.mjs`，修复前执行新增断言 | 因补丁仍含账号密码且缺少引用，1 项按原缺陷失败，约 5.5 秒；修复后同入口通过，约 11.5 秒 |
-| 根目录：`node packages/forge-skills-manager/scripts/build.mjs` | 通过，更新跟踪的 `lib/nacos.js`；未单独计时 |
-| 根目录：`node --test packages/forge-skills-manager/test/bundled-credentials.test.mjs` | 5 项通过，约 1.3 秒；覆盖冻结 Host 配置、列表/详情/下载、精确保留凭据字节、缺失/损坏/超限/编码/字段错误、混用拒绝、缓存撤销/恢复/轮换及目录链接拒绝 |
+| 根目录：`node packages/forge-plugin-skills-manager/scripts/build.mjs` | 通过，更新跟踪的 `lib/nacos.js`；未单独计时 |
+| 根目录：`node --test packages/forge-plugin-skills-manager/test/bundled-credentials.test.mjs` | 5 项通过，约 1.3 秒；覆盖冻结 Host 配置、列表/详情/下载、精确保留凭据字节、缺失/损坏/超限/编码/字段错误、混用拒绝、缓存撤销/恢复/轮换及目录链接拒绝 |
 | 包目录：`node --run verify` | 176 项全部通过，无跳过，测试约 102.2 秒；26 个生成文件一致、类型检查通过，包含既有明文与环境凭据、管理/Nacos/UI 回归、并发与结构变异 |
-| 根目录：`node --test tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs tests/employee-skills-boundary.test.mjs packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs` | 16 项通过，约 32.7 秒；最终预置 TGZ、归档模式、清单保留凭据文件、其他条目无凭据、摘要与回执脱敏、空缓存离线安装及超限拒绝；保持 enterprise 装配和同 Host IAM 服务绑定 |
-| 根目录：`node packages/forge-skills-manager/scripts/verify-preset-host.mjs <installed-dsh-cli.js> <official-electron-executable>` | 首轮及补充 npm stderr 核验后的重跑均为 3 项通过；首轮约 20.5 秒。该入口自行构建最终预置 TGZ，以全新 HOME/profile/空缓存离线安装，实际 DSH 为 0.2.2-rc.2。合成账号登录成功；错误环境凭据无效；启动前后 `--dump-config`、npm 输出、HTTP 成功/失败响应和 Host 日志无账号密码原值；文件删除后返回 503/config，本地状态仍可读，排障回执仅装载状态与错误分类 |
-| 根目录：`node packages/forge-skills-manager/scripts/package.mjs --config <existing-private-nacos.env> --version 0.1.0-corp.20261126.3 --output <new-output-dir>`，先 `--dry-run` 后正式写出，再运行 `verify-enterprise-bundle.mjs` 独立核验；仓库外本机验证脚本对最终 TGZ 离线安装和启动真实 Host | 制包与独立核验通过，约 8.0 秒，34 文件；归档 SHA-256 为 `08fa01098a49a1306367d8c7d31918f4b71d2636265c471e5970d677074b99aa`。沿用已有本机私有配置且未打印凭据，凭据文件 0600、补丁仅引用；新 HOME/profile/空缓存，实际 DSH 0.2.2-rc.2，3 项通过，约 7.8 秒；本机 Nacos 登录及列表 HTTP 200，首屏 3 项，安装输出及启动前后配置诊断无凭据，profile 补丁无回写。测试 Host 已停止。构建来源为 `51fd504` 加本地未提交修改，制品目录保存源状态与回执；不是企业环境取证 |
+| 根目录：`node --test tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs tests/employee-skills-boundary.test.mjs packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-plugin-skills-manager/test/independent-package.test.mjs` | 16 项通过，约 32.7 秒；最终预置 TGZ、归档模式、清单保留凭据文件、其他条目无凭据、摘要与回执脱敏、空缓存离线安装及超限拒绝；保持 enterprise 装配和同 Host IAM 服务绑定 |
+| 根目录：`node packages/forge-plugin-skills-manager/scripts/verify-preset-host.mjs <installed-dsh-cli.js> <official-electron-executable>` | 首轮及补充 npm stderr 核验后的重跑均为 3 项通过；首轮约 20.5 秒。该入口自行构建最终预置 TGZ，以全新 HOME/profile/空缓存离线安装，实际 DSH 为 0.2.2-rc.2。合成账号登录成功；错误环境凭据无效；启动前后 `--dump-config`、npm 输出、HTTP 成功/失败响应和 Host 日志无账号密码原值；文件删除后返回 503/config，本地状态仍可读，排障回执仅装载状态与错误分类 |
+| 根目录：`node packages/forge-plugin-skills-manager/scripts/package.mjs --config <existing-private-nacos.env> --version 0.1.0-corp.20261126.3 --output <new-output-dir>`，先 `--dry-run` 后正式写出，再运行 `verify-enterprise-bundle.mjs` 独立核验；仓库外本机验证脚本对最终 TGZ 离线安装和启动真实 Host | 制包与独立核验通过，约 8.0 秒，34 文件；归档 SHA-256 为 `08fa01098a49a1306367d8c7d31918f4b71d2636265c471e5970d677074b99aa`。沿用已有本机私有配置且未打印凭据，凭据文件 0600、补丁仅引用；新 HOME/profile/空缓存，实际 DSH 0.2.2-rc.2，3 项通过，约 7.8 秒；本机 Nacos 登录及列表 HTTP 200，首屏 3 项，安装输出及启动前后配置诊断无凭据，profile 补丁无回写。测试 Host 已停止。构建来源为 `51fd504` 加本地未提交修改，制品目录保存源状态与回执；不是企业环境取证 |
 | 根目录：`pnpm check` | 生成物、类型、文档、结构与技能检查通过；在既有 enterprise/IAM 的 bin 0644 归档审计失败，未进入全库单测，不记全库通过；未单独计时 |
 | 根目录：`node scripts/check-docs.mjs`、`node scripts/check-repo.mjs`、`node scripts/dsh-version.mjs check`、`git diff --check` | 同步验证记录前通过，约 4.2 秒；最终文档补写后另行复核 |
 
@@ -201,7 +201,7 @@
 |---|---|
 | 新增 P2 的 UI、HTTP、回执容量回归；再扩展回收恢复用例 | 修复前首组 7 项失败；暂存夹具修正为实际变更后仍因 ENOSPC 失败。回收组 4 项因原缺陷失败；修复后对应项通过。覆盖未写入、拒绝后重试、原 UUID、未知异常，以及目录和双形态、本地修改、来源替换、移动前中断与删除后的提交失败 |
 | 包目录：`node --run verify` | 最终 171 项全部通过，无失败或跳过；26 个生成文件一致、类型检查通过；测试约 103.1 秒，整体约 110.7 秒。包含许可证及异地构建可复现性、管理/Nacos/UI、存储并发和结构变异 |
-| 根目录：`node --test tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs tests/employee-skills-boundary.test.mjs packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs` | 16 项通过，约 15.8 秒；正式预置及声明文件、空缓存离线安装、同 Host IAM 动态注入与 enterprise 不挂载 manager 的既有行为保持 |
+| 根目录：`node --test tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs tests/employee-skills-boundary.test.mjs packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-plugin-skills-manager/test/independent-package.test.mjs` | 16 项通过，约 15.8 秒；正式预置及声明文件、空缓存离线安装、同 Host IAM 动态注入与 enterprise 不挂载 manager 的既有行为保持 |
 | 根目录：`node --test tests/private-bundle.test.mjs tests/build-employee-package.test.mjs tests/release-delivery.test.mjs tests/release-public.test.mjs`，与隔离 `90922cd` 源码对照 | 最终 112 项中 62 通过、47 失败、3 跳过，约 60.3 秒；基线 111 项中 61 通过、47 失败、3 跳过，约 46.4 秒。失败名称逐项一致，为 Windows 权限、链接夹具及缺少 `zip` 等既有环境限制；声明清单夹具同步后无新增失败。抽取发布工具的实际导入闭包验证通过 |
 | 最终中性 TGZ 的 `verify-host.mjs`，仓库外仅适配为官方 Electron 执行 ASAR CLI | 11 项通过，约 25.2 秒；真实 DSH 0.2.2-rc.2、新 HOME/profile、空缓存、合成 Nacos。覆盖认证、准入拒绝、丢失响应核对、默认禁用、完整资源、并发写入、重启、热停启和卸载保留数据 |
 | 预置 TGZ 的单层及声明双层隔离 Host 探针 | 各 4 项通过，约 8.1 / 9.1 秒；包内预置完成合成 Nacos 登录与列表，错误环境凭据未覆盖预置，无 profile Nacos 覆盖或启动回写，声明文件保留。双层为从预置 TGZ 重组的合成夹具；不是正式多层产品制包。探针后仅调整复合操作错误处理与演练断言，连接预置及声明逻辑不变 |
@@ -217,7 +217,7 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 
 | 命令与范围 | 结果与耗时 |
 |---|---|
-| `node --test packages/forge-skills-manager/test/p1-resource-admission.test.mjs`；隔离副本替换为修复前 `3758dce` 的生成模块，运行同一组可比较用例 | 修复前 7 项中 5 因原缺陷失败，截断归档拒绝和正常资源 2 项通过，约 0.67 秒；修复后 8 项全部通过，约 0.78 秒。覆盖所选版本下线但技能启用、latest 不变且其他版本在线，下载前临时下线，缺失或未知版本状态，CRC、声明长度、结构及预算；拒绝路径核对既有技能、策略和安装记录不变 |
+| `node --test packages/forge-plugin-skills-manager/test/p1-resource-admission.test.mjs`；隔离副本替换为修复前 `3758dce` 的生成模块，运行同一组可比较用例 | 修复前 7 项中 5 因原缺陷失败，截断归档拒绝和正常资源 2 项通过，约 0.67 秒；修复后 8 项全部通过，约 0.78 秒。覆盖所选版本下线但技能启用、latest 不变且其他版本在线，下载前临时下线，缺失或未知版本状态，CRC、声明长度、结构及预算；拒绝路径核对既有技能、策略和安装记录不变 |
 | 包目录：`node --run verify` | 最终 157 项通过，无失败或跳过，测试约 99.6 秒、整体约 105.5 秒；含 25 个生成文件一致性、类型、全部管理/Nacos/UI 回归、跨平台路径及结构变异 |
 | 生成物检查及 `node --test test/build-output.test.mjs test/p1-resource-admission.test.mjs`（包目录） | 提交钩子将第三方 CP437 表的数字字母表误报为电话；生成器改用等价字符串连接，不修改扫描规则。10 项通过，测试约 2.1 秒、含生成物检查约 4.1 秒；逐字符比对原库编码表、核验两个依赖许可证，并复测两项 P1 |
 | `node --test tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs` | 5 项通过，约 14.9 秒；含正式预置 TGZ、空缓存离线安装、运行入口导入及同 Host IAM 动态注入 |
@@ -239,7 +239,7 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 |---|---|
 | 根目录：`node --test tests/employee-skills-boundary.test.mjs`，先运行新用例再修复 | 修复前 1 通过、3 因原缺陷失败，约 0.29 秒；当前 enterprise 补丁在保留 Nacos 环境值时触发 `PUBLIC_TARBALL_INVALID`。修复后 4 项通过，约 0.23 秒；覆盖实际企业补丁制作、遗留或非法环境值隔离、工作流/白名单边界和独立包四项必填 |
 | 根目录：`node --test --test-name-pattern='configuration list\|every configuration\|historical\|release-bundle is admitted' tests/build-employee-package.test.mjs tests/check-repo.test.mjs` | 5 项通过，约 2.96 秒；检查器变异覆盖五项 Nacos Secret 映射均被拒绝，IAM 输入与历史组合包断言保留 |
-| 根目录：`node --test --test-reporter=spec tests/employee-skills-boundary.test.mjs tests/build-employee-package.test.mjs tests/check-repo.test.mjs tests/desktop-shell-contract.test.mjs tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs` | 55 项中 48 通过、7 失败，无跳过，约 18.25 秒；失败为员工包/桌面契约中缺少 `zip` 及 Windows POSIX 文件权限检查 |
+| 根目录：`node --test --test-reporter=spec tests/employee-skills-boundary.test.mjs tests/build-employee-package.test.mjs tests/check-repo.test.mjs tests/desktop-shell-contract.test.mjs tests/skills-manager-package.test.mjs tests/skills-manager-iam.test.mjs packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-plugin-skills-manager/test/independent-package.test.mjs` | 55 项中 48 通过、7 失败，无跳过，约 18.25 秒；失败为员工包/桌面契约中缺少 `zip` 及 Windows POSIX 文件权限检查 |
 | 隔离 `0a446a6` HEAD 源码：`node --test --test-reporter=tap tests/build-employee-package.test.mjs tests/desktop-shell-contract.test.mjs` | 约 3.88 秒；逐项核对失败名称与上述 7 项一致，未新增失败；仅补入当前未改动的 manager 生成文件用于加载测试，不修改基线源码 |
 | 根目录：`pnpm check` | 生成物、类型、文档、结构和技能检查通过，仍在 enterprise/IAM 的 bin 0644 制品审计失败，未进入全库单测；未单独计时，不记全库通过 |
 
@@ -247,7 +247,7 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 
 ## 2026-11-26 独立交付包预置 Nacos
 
-保留 2026-11-24 已确认的制包预置要求，独立制包入口为 `packages/forge-skills-manager/scripts/package.mjs`，包脚本为 `pack:private`。复用 Nacos 字段与运行文件校验、补丁注入、TGZ 编写及独立制品核验，不修改项目级安装器和交付器。设计、契约、包 README 与操作说明统一为正式包预置、profile 仅开发覆盖；根产品首页未加入开发操作。
+保留 2026-11-24 已确认的制包预置要求，独立制包入口为 `packages/forge-plugin-skills-manager/scripts/package.mjs`，包脚本为 `pack:private`。复用 Nacos 字段与运行文件校验、补丁注入、TGZ 编写及独立制品核验，不修改项目级安装器和交付器。设计、契约、包 README 与操作说明统一为正式包预置、profile 仅开发覆盖；根产品首页未加入开发操作。
 
 固定 Node 24.21.0、pnpm 11.28.5、npm 11.19.0，本机 Windows 验证如下：
 
@@ -257,8 +257,8 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 | `node --test --test-reporter=spec tests/skills-manager-package.test.mjs` 联合 enterprise 补丁/形状、manager 独立包及同 Host IAM 用例 | 14 项通过，无失败或跳过，约 16.2 秒；覆盖四项必填、HTTP、未知/无关字段拒绝与脱敏、实际 Windows ACL、CLI 预检不写最终目录、版本区分、已有输出拒绝、独立闭包和空缓存离线安装 |
 | 同一预置断言分别读取原中性构建与新私版 TGZ | 原构建缺少配置，断言按预期失败；新包通过。除 package.json、补丁及新增预置元数据外，原文件内容与模式保持一致；安装后使用实际 Nacos 客户端登录合成服务，无 enterprise/IAM 依赖及 profile 配置 |
 | `node --test --test-reporter=spec --test-name-pattern='Nacos\|nacos\|standalone toolchain includes' tests/private-bundle.test.mjs tests/private-bundle-boundary.test.mjs tests/release-public.test.mjs` | 10 项通过，约 0.6 秒；保留既有企业私版字段、嵌套运行文件和元数据语义 |
-| `node --test --test-reporter=spec packages/forge-skills-manager/test/nacos-credentials.test.mjs packages/forge-skills-manager/test/nacos-installation.test.mjs` | 13 项通过，约 0.8 秒；覆盖显式配置及环境兼容、配置撤销/轮换、缺项拒绝和下载资源保留 |
-| `node packages/forge-skills-manager/scripts/package.mjs --config <private-nacos.env> --version <private-semver> --output <new-output-dir>`，分别预检与写出 | 通过，含配置准备约 8.7 秒；实际候选版本 `0.1.0-corp.20261126.1`，32 文件，附 manifest、摘要及脱敏回执。专用文件由原本机配置提取四项 Nacos 字段，限制 Windows ACL；原文件保留 |
+| `node --test --test-reporter=spec packages/forge-plugin-skills-manager/test/nacos-credentials.test.mjs packages/forge-plugin-skills-manager/test/nacos-installation.test.mjs` | 13 项通过，约 0.8 秒；覆盖显式配置及环境兼容、配置撤销/轮换、缺项拒绝和下载资源保留 |
+| `node packages/forge-plugin-skills-manager/scripts/package.mjs --config <private-nacos.env> --version <private-semver> --output <new-output-dir>`，分别预检与写出 | 通过，含配置准备约 8.7 秒；实际候选版本 `0.1.0-corp.20261126.1`，32 文件，附 manifest、摘要及脱敏回执。专用文件由原本机配置提取四项 Nacos 字段，限制 Windows ACL；原文件保留 |
 | 仓库外 `verify-preset-host.mjs`：预置合成 Nacos 的实际 TGZ、全新 profile、空缓存离线安装及真实 DSH HTTP 访问 | 3 项通过，约 9.2 秒；实际 DSH 0.2.2-rc.2，无 profile Nacos 覆盖，故意提供错误环境凭据仍以包内值登录并列出技能；启动后未回写连接配置 |
 | `pnpm check` | 约 40.9 秒后仍在 enterprise/IAM 的 bin 0644 制品审计失败；生成物、类型、文档、仓库结构及技能检查通过，未进入全库单测，不记全库通过 |
 | `check-docs.mjs`、`check-repo.mjs`、`dsh-version.mjs check`、`git diff --check` | 通过，约 3.7 秒；实际预配置 TGZ 另经独立 manifest 校验通过 |
@@ -292,16 +292,16 @@ Nacos 目录仅展示已启用、latest 精确版本状态为 `online` 的条目
 
 ## 2026-11-26 独立打包安装与 IAM 共存
 
-项目负责人确认安装与打包解耦：enterprise 的依赖、捆绑清单及补丁移除 Skill Manager，底座仅保留品牌、凭据、IAM、策略四个成员；Skill Manager 继续用自己的入口与补丁。项目级员工交付器和安装器未修改。操作见[独立制包安装说明](../../../packages/forge-skills-manager/docs/packaging.md)。根 README 的产品受众职责保持，设计、需求与 Nacos 当前安装路径同步。
+项目负责人确认安装与打包解耦：enterprise 的依赖、捆绑清单及补丁移除 Skill Manager，底座仅保留品牌、凭据、IAM、策略四个成员；Skill Manager 继续用自己的入口与补丁。项目级员工交付器和安装器未修改。操作见[独立制包安装说明](../../../packages/forge-plugin-skills-manager/docs/packaging.md)。根 README 的产品受众职责保持，设计、需求与 Nacos 当前安装路径同步。
 
 环境为 Windows、固定 Node 24.21.0 / pnpm 11.28.5，子进程 PATH 使用同一 Node，构建器记录 npm 11.19.0。所有安装使用仓库外临时目录与合成数据，未修改用户现用 profile。下表为本地离线证据，不表示真实企业 IAM、Nacos 或生产发布验收。
 
 | 命令与范围 | 结果与耗时 |
 |---|---|
 | 根目录：`pnpm install --frozen-lockfile --ignore-scripts` | 通过，约 14.2 秒；锁文件无需重新解析 |
-| 根目录：`node packages/forge-skills-manager/scripts/build.mjs` | 通过，约 1.7 秒；生成物与既有内容一致 |
+| 根目录：`node packages/forge-plugin-skills-manager/scripts/build.mjs` | 通过，约 1.7 秒；生成物与既有内容一致 |
 | 包目录：`node --run verify` | 最终 149 项通过，无失败或跳过，约 118.0 秒；含生成物一致性、类型、管理/Nacos/UI 回归与结构变异。跨包 IAM 用例单列于根测试 |
-| 根目录：`node --test --test-reporter=spec packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-enterprise/test/package-shape.test.mjs packages/forge-enterprise/test/reflow.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs tests/skills-manager-iam.test.mjs tests/bundle-install-rehearsal.test.mjs` | 22 项通过、2 项跳过，约 0.8 秒；缺少可被入口识别的 DSH 可执行文件，SDK/web 完整装卸演练未运行 |
+| 根目录：`node --test --test-reporter=spec packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-enterprise-bundle/test/package-shape.test.mjs packages/forge-enterprise-bundle/test/reflow.test.mjs packages/forge-plugin-skills-manager/test/independent-package.test.mjs tests/skills-manager-iam.test.mjs tests/bundle-install-rehearsal.test.mjs` | 22 项通过、2 项跳过，约 0.8 秒；缺少可被入口识别的 DSH 可执行文件，SDK/web 完整装卸演练未运行 |
 | 上述文件另加 `tests/bundle-build.test.mjs tests/bundle-closure.test.mjs tests/bundle-verify.test.mjs` | 98 通过、4 失败、2 跳过，约 26.1 秒；四项失败为两处 Windows symlink EPERM、执行位夹具、POSIX npm 路径夹具，与此前主线对照记录一致 |
 | 根目录：`node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <new-output-dir>` | 通过，约 2.7 秒；31 个文件，无运行时依赖成员，附 manifest 与摘要 |
 | 根目录：`node scripts/verify-enterprise-bundle.mjs <skills-manager.tgz> --manifest <output-dir>/bundle-manifest.json --json` | 通过，约 0.3 秒；核验实际 TGZ、入口、包体闭包与 SHA-256 |
@@ -327,7 +327,7 @@ PR 分支保留协作者的锁文件与版本检查收口，19 个功能提交�
 | 隔离未修代码副本，包目录：`node --test --test-name-pattern="partially committed\|confirmed failure to persist" test/host-mutations.test.mjs` | 同一最终回归用例 3 项均因原缺陷失败，约 1.9 秒：两类恢复始终 pending，首次意图写失败返回 pending 而非 rejected |
 | 修复后包目录：`node --test test/host-mutations.test.mjs test/install-operations.test.mjs test/nacos-installation.test.mjs` | 20 项通过，约 3.3 秒；覆盖正常 HTTP 入口、管理视图恢复、只读核对、客户端后续写入、来源替换与文件变更拒绝、意图持续写失败及新 UUID 重试、读取失败与已提交意图的保守判定、卸载及热重载 |
 | 包目录：`node --run verify` | 148 项全部通过，无失败或跳过；含 25 个生成文件一致性、类型检查及结构变异验证，测试约 94.3 秒、整体约 102.4 秒 |
-| 根目录：`node --test packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-enterprise/test/package-shape.test.mjs packages/forge-enterprise/test/reflow.test.mjs packages/forge-engineering/test/skills.test.mjs tests/bundle-install-rehearsal.test.mjs` | 35 项通过、2 项跳过，约 0.7 秒；跳过 SDK/web 完整装卸演练，本机入口未识别可执行 DSH |
+| 根目录：`node --test packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-enterprise-bundle/test/package-shape.test.mjs packages/forge-enterprise-bundle/test/reflow.test.mjs packages/forge-engineering-bundle/test/skills.test.mjs tests/bundle-install-rehearsal.test.mjs` | 35 项通过、2 项跳过，约 0.7 秒；跳过 SDK/web 完整装卸演练，本机入口未识别可执行 DSH |
 | 根目录：`pnpm check` | 约 75.6 秒后在工作区链接步骤因 Windows symlink `EPERM` 停止；随后仅在忽略的 `node_modules` 内补齐缺失目录 junction，未修改全局权限或检查器 |
 | 根目录：`node --run check` | 生成物、类型、文档、仓库结构及技能检查通过；约 34.3 秒后在制品审计停止：IAM 与企业组合的 IAM bin 在 tarball 内为 0644。未进入全库单测阶段，不记全库通过 |
 | 主线 `1ebfc5e` 隔离归档：`node scripts/check-bundle-tarballs.mjs` | 约 17.9 秒，同样仅上述两个 bin 执行位审计失败；确认该失败在相同主线基线存在，不放宽归档判据 |
@@ -349,7 +349,7 @@ PR 分支保留协作者的锁文件与版本检查收口，19 个功能提交�
 | `pnpm install --frozen-lockfile --ignore-scripts` | 通过，约 4.5 秒 |
 | `pnpm --filter @heluo/forge-skills-manager verify` | 142 项通过，无失败或跳过；测试约 97.1 秒、整体约 105.7 秒 |
 | `node --run check:skills-manager` | 25 个生成文件与源码一致、类型检查通过，约 8.9 秒 |
-| `node --test --test-reporter=spec packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-enterprise/test/package-shape.test.mjs packages/forge-enterprise/test/reflow.test.mjs tests/bundle-install-rehearsal.test.mjs` | 20 通过、2 跳过，约 1.0 秒；跳过 sdk/web 完整安装演练，本机测试入口未识别可执行 DSH |
+| `node --test --test-reporter=spec packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-enterprise-bundle/test/package-shape.test.mjs packages/forge-enterprise-bundle/test/reflow.test.mjs tests/bundle-install-rehearsal.test.mjs` | 20 通过、2 跳过，约 1.0 秒；跳过 sdk/web 完整安装演练，本机测试入口未识别可执行 DSH |
 | `node --test --test-reporter=spec --test-name-pattern='standalone toolchain includes Nacos rules runtime and packaging instructions' tests/release-public.test.mjs` | 原失败用例修复后通过，约 0.8 秒 |
 | `node scripts/check-docs.mjs` / `node scripts/dsh-version.mjs check` | 通过；221 文件、94 份受控文档，约 1.7 / 1.3 秒 |
 | `node scripts/check-repo.mjs` | 失败，仅 IAM bin 执行位检查报错，约 2.8 秒 |
@@ -360,7 +360,7 @@ PR 分支保留协作者的锁文件与版本检查收口，19 个功能提交�
 | `node --test --test-reporter=spec` 后的文件列表 | 本分支 | 主线基线 |
 |---|---|---|
 | `tests/build-employee-package.test.mjs tests/release-delivery.test.mjs tests/derive-brand-icons.test.mjs tests/upload-draft-release.test.mjs tests/desktop-shell-contract.test.mjs` | 73 项：43 通过、27 失败、3 跳过，约 5.5 秒 | 69 项：39 通过、相同 27 失败、3 跳过，约 4.3 秒 |
-| `packages/forge-enterprise/test/bundle-patch.test.mjs packages/forge-enterprise/test/package-shape.test.mjs packages/forge-enterprise/test/reflow.test.mjs packages/forge-brand/test/config.test.mjs packages/forge-brand/test/package-shape.test.mjs tests/dsh-version.test.mjs` | 56 项：55 通过、1 失败，约 6.0 秒 | 55 项：54 通过、相同 1 失败，约 6.0 秒 |
+| `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs packages/forge-enterprise-bundle/test/package-shape.test.mjs packages/forge-enterprise-bundle/test/reflow.test.mjs packages/forge-core-brand/test/config.test.mjs packages/forge-core-brand/test/package-shape.test.mjs tests/dsh-version.test.mjs` | 56 项：55 通过、1 失败，约 6.0 秒 | 55 项：54 通过、相同 1 失败，约 6.0 秒 |
 | `tests/bundle-build.test.mjs tests/bundle-closure.test.mjs tests/bundle-verify.test.mjs tests/bundle-install-rehearsal.test.mjs`（增加演练判据回归前） | 81 项：75 通过、4 失败、2 跳过，约 26.8 秒 | 81 项：75 通过、相同 4 失败、2 跳过，约 25.3 秒 |
 | `tests/private-bundle.test.mjs tests/private-bundle-boundary.test.mjs tests/init-enterprise-plugin.test.mjs tests/release-public.test.mjs`（说明链接修复后） | 141 项：104 通过、36 失败、1 跳过，约 45.0 秒 | 130 项：93 通过、相同 36 失败、1 跳过，约 61.3 秒 |
 
@@ -378,4 +378,4 @@ PR 分支保留协作者的锁文件与版本检查收口，19 个功能提交�
 
 ## 历史验证记录
 
-2026-11-24 插件验证：Windows、固定 Node 24.21.0 / pnpm 11.28.5；写请求仅接受 `x-dsh-skills-manager: 1` 客户端标记。`pnpm --filter @heluo/forge-skills-manager verify` 142 项通过、零失败/跳过（测试约 98.9 秒，包含 25 个生成物一致性、类型检查与标记准入回归）；单插件实际 tarball 构建通过（31 文件，约 2.8 秒）。文档、版本检查通过；`check:repo` 仍因既有 IAM bin 执行位失败，不记全库通过。本轮未更新已安装实例或发布交付物，企业环境及目标平台未重验。 2026-11-24 包内凭据与制包规则补验：Windows，实际 Node 24.13.1 / pnpm 11.25.0（与固定 24.21.0 / 11.28.5 不同）。`node packages/forge-skills-manager/scripts/build.mjs` 成功；插件 `verify` 142 项通过（测试约 99.9 秒，含生成物、类型与结构/变异验证）。最终五文件回归（`tests/private-bundle.test.mjs`、`tests/private-bundle-boundary.test.mjs`、`tests/release-delivery.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/release-public.test.mjs`）136 项中 85 通过、47 失败、4 跳过（约 45.2 秒）；隔离 HEAD 源码对照 131 项中 80 通过、相同 47 项失败、4 跳过（约 45.7 秒），无新增失败。失败涉及 Windows POSIX 600 权限、符号链接、发布路径及安装夹具，跳过为 POSIX shell 相关场景；不记完整交付通过。Nacos 定向 10 项通过（测试约 2.0 秒），覆盖两个公共 CLI 确认前拒绝缺配置/缺运行文件/旧文件、无插件不要求 Nacos 及工具链归档解压后的独立导入；Windows CLI 该项仅对合成配置文件模拟 POSIX 模式位，不作为权限验证。README 与随包说明 17 个本地链接/锚点独立核验通过。本次合成验证覆盖正式制包四项必填、缺项拒绝、HTTP 无开关、包内标量实际登录、旧公版运行文件不匹配拒绝、账号密码原值、显式不完整配置禁止回退、轮换/撤销缓存与安装器限定例外及矛盾元数据声明拒绝；不代表真实企业 IAM/Nacos、完整员工 zip 或目标平台验收。`pnpm check` 在生成物/类型/文档通过后因 IAM bin 执行位失败停止（约 9.4 秒）；不记全库通过。单插件 tarball 构建及独立 manifest 核验通过（31 文件，约 13.3 秒）；发布源码/配套工具扫描 2 项通过（测试约 4.9 秒；源码归档读取 HEAD，配套工具读取工作区）；本次 24 个改动文件另行扫描通过。公共 Skill 与 SOP 相对 HEAD 无修改，文档/版本检查通过。本轮未读取真实企业凭据，未发布；提交状态以 Git 记录为准。下列历史实测不作为本版包内凭据方案的证据。 2026-11-18 main 集成补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；保留主线企业底座与研发套件独立分发，正式交付 Skill 归研发套件，双包共存按 id 合并为八行。`pnpm install --frozen-lockfile --ignore-scripts` 通过（约 5.8 秒）；八文件集成回归 96 通过、2 跳过（约 25.6 秒），跳过项为缺少 PATH 中 `dsh` 的 sdk/web Loader 演练；两包构建及独立制品校验通过（约 11.4 秒）。`verify-host.mjs` 使用真实本机 CLI、隔离 profile 与合成 Nacos，11 项 HTTP/重启/热禁用/卸载检查通过（约 124.3 秒），不代表双包完整装卸或企业环境联调。全库 `pnpm check` 静态阶段通过；4353 项测试中 4253 通过、68 失败、32 跳过（整体约 321.5 秒），其中 PATH 键名集成断言已修复并单独回归 20 项通过（约 0.9 秒）；其余失败涉及 Windows 路径、权限、符号链接与发布夹具，未逐项对照 main，不记全库通过。当前用户预览未更新。2026-11-18 市场下载状态补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；`node scripts/build.mjs` 通过，`node --test test/nacos-download-state.test.mjs test/nacos-installation.test.mjs spec/nacos-ui.case.mjs` 的 32 项定向测试通过（约 1.7 秒），覆盖重入/重挂载、同名来源隔离、版本变化、全局与项目、登记子目录与 Windows 路径大小写、本地修改、移除及回收恢复、待确认与不可核验、记录损坏及未知异常传播；列表投影不额外下载 ZIP。`pnpm --filter @heluo/forge-skills-manager verify` 的 123 项顶层测试通过（测试约 89.1 秒，包含生成物一致性、类型检查、保留回归及结构/变异检查）；登记子目录及 Windows 路径匹配另由上述定向用例覆盖。生成物已更新，未重新打包或更新当前用户预览；实际浏览器、企业 Nacos/IAM 与目标平台未补验。 2026-11-18 预览版环境变量接入补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；`node scripts/build.mjs` 生成 24 个运行文件（约 1.6 秒）；`node --test test/nacos-credentials.test.mjs test/nacos-installation.test.mjs spec/nacos.case.mjs` 的 26 项定向测试通过（约 1.5 秒），`pnpm --filter @heluo/forge-skills-manager typecheck` 通过（约 6.0 秒）；`pnpm --filter @heluo/forge-skills-manager verify` 的 120 项顶层测试通过（约 97.9 秒，含生成物一致性、类型检查、完整保留回归及 89 项结构/变异测试）。覆盖默认及自定义环境变量、缺失/空白值拒绝且零网络、原值保留、凭据移除阻止旧令牌复用、账号密码轮换重新登录、无 credentials 服务的实际 Cordis 装载及错误体脱敏。`buildBundle` 构建独立 30 文件及企业组合 173 文件制品（合计约 5.8 秒）；`node packages/forge-skills-manager/scripts/verify-host.mjs <installed-dsh-cli.js> <tarball>` 分别在真实 DSH CLI 0.2.2-rc.1 下完成 11 项 HTTP 验收（约 57.6 / 59.9 秒），合成账号仅经验收子进程环境注入，仿 Nacos 校验实际登录表单。`pnpm check:docs`、`pnpm check:repo`、`pnpm check:version` 通过（约 1.9 / 2.4 / 2.3 秒），`git diff --check` 通过。仅验证技能管理器及直接组合路径；当前用户预览未重新安装，企业 Nacos/IAM、国产平台及完整桌面 GUI 未验；P8 受信存储的环境变量临时例外仅适用预览版。 此前 Host 凭据版补验（2026-11-18，不能作为当前环境变量版验证结论）：固定 Node 24.21.0 / pnpm 11.28.5、Windows 下，`pnpm --filter @heluo/forge-skills-manager verify` 的 120 项顶层测试通过（约 95.2 秒，含生成物一致性、类型检查、完整保留回归与 89 项结构/变异测试）；覆盖普通写入响应丢失和只读核对、跨组件重挂载、刷新失败不展示旧成功、卸载与热重载交叠、未知异常注入、凭据撤销和轮换。使用 `buildBundle` 构建独立 30 文件及企业组合 173 文件制品，分别在真实 DSH CLI 0.2.2-rc.1 的新临时 HOME/profile 下完成 11 项 HTTP 验收（约 56.2 / 60.0 秒）；额外验证普通本地写入丢弃响应后回执成功及变更请求重放拒绝。合成账号经实际 Host credentials 写入和解析，未使用环境变量提供 Nacos 秘密；Nacos 服务为合成夹具。当前用户预览未重新安装；未验真实企业权限、国产平台与完整桌面 GUI，不承诺跨进程幂等。此前隔离验收：Windows、固定 Node 24.21.0 / pnpm 11.28.5 下插件 `verify` 的 36 项顶层测试通过（约 83.8 秒，含生成物一致性与类型检查）；真实本机 DSH CLI 0.2.2-rc.1 分别安装独立 30 文件制品与企业组合 173 文件制品，各 10 项 HTTP 验收通过（约 46.2 / 48.5 秒）。覆盖已认证路由及匿名拒绝、未登记和禁止目标拒绝、正式技能重名保护、完整资源与默认禁用、丢弃成功响应后的只读回执及零重复下载、pending 同目标拒绝、并发启停/备注/分类/入口写入、重启恢复和未知回执 pending、同一宿主进程内禁用清理与重新启用、离线卸载保留技能/策略/备注；本轮仅验收 skillmanager 及直接组合链路，不代表其他企业插件完整功能通过。验收脚本为 `packages/forge-skills-manager/scripts/verify-host.mjs`，每次使用新临时 HOME/profile 和合成 Nacos，不读取用户默认配置；未验真实企业 Nacos/IAM、国产平台及完整桌面 GUI，不承诺跨进程幂等。此前整改记录：2026-11-18 本机 Windows：插件 `verify` 的 36 项顶层测试通过（约 2 分钟，含生成物一致性与类型检查）；本轮界面定向 23 项通过（约 1.3 秒），企业补丁、组合包构建/闭包/校验及正式技能集成 74 项通过（约 22.3 秒）；30 文件独立 tarball 完成离线安装及 Host 入口导入（约 4 秒），不等于真实 DSH profile 安装。本轮全库 `pnpm check` 静态阶段通过，3827 项测试中 3710 通过、85 失败、32 跳过（测试约 206.6 秒）；失败位于未修改的 IAM、发布工具及 Windows 路径/权限等用例，未运行基线对照，不能据此认定全属既有失败。实际 Node 24.13.1 / pnpm 11.25.0 与仓库固定 24.21.0 / 11.28.5 不同。回执不保证跨进程幂等，该轮未重验企业环境、目标平台及真实宿主；真实 CLI 补验结果见前述记录。历史证据：2026-11-17 本机 Nacos 3.2.3 只读查询确认 namespaceId/downloadCount 字段；orderBy=download_count、pageSize=1 的三页查询返回次数 22、17、14，验证先排序后分页；Nacos/界面定向 33 项通过（约 1.2 秒），插件 verify 20 项顶层测试通过（约 115 秒，含生成物一致性及类型），组合构建/闭包/校验与正式技能集成 69 项通过（约 27 秒）。实际源码组件配合合成数据及原语替身，在本机 Chromium 的 564px/864px/300px 容器与深浅主题下无横向溢出、详情按钮均在卡片内，长命名空间省略；该布局矩阵使用合成页面。另在本机 DSH 0.2.2-rc.2 企业组合的隔离 web 预览中，通过开发覆盖加载本轮全部生成物，实测浏览器卡片显示 public 命名空间和 22、17、14 次下载，Host 列表与前端降序一致；未重新打包发行制品，不代表企业环境联调。2026-11-17 未使用代码清理后，固定 Node/pnpm 下插件 `verify` 的 20 项顶层测试通过（约 99 秒，含完整本地管理与 Nacos 回归），正式技能保护及组合包构建/闭包/校验 69 项通过（约 25 秒）；旧布尔入口配置读取及 HTTP 兼容回归通过。2026-11-17 本机 Windows、固定 Node/pnpm：插件 `verify` 的 19 项顶层测试通过（测试约 115 秒，含完整保留回归）；UI/结构定向 33 项通过（约 2.3 秒），正式技能保护、组合包闭包/构建/校验及企业包定向集成 118 项通过（约 27 秒）。全库 `pnpm check` 的生成物/类型/文档/仓库/版本/制品静态阶段通过；3811 项测试中 3713 通过、66 失败、32 跳过（整体约 361 秒），失败涉及 Windows 路径/权限/软链及发布夹具，不记全库通过。企业组合 web 调试环境采用客户端开发覆盖，默认 564px 面板完整显示三个本机 Nacos 3.2.3 演示技能、864px 容器双列、深浅主题、回车搜索/清空、Tab/Esc 通过；390px 窄窗口与合成长名称/长 Markdown 无横向溢出，标题/操作固定，原始 HTML 和图片不执行/加载。真实本机 Nacos 全局下载保持禁用、定位及重开折叠分组通过；项目下载定位与已完成下载后列表刷新失败提示使用浏览器临时响应夹具，未写入用户默认工作区。宽面板与长正文亦为浏览器夹具。独立/企业 tarball 离线安装、资源下载与显式启停/卸载保留文件通过；实际桌面 SDK `0.2.2-rc.2` 的 Cordis/SkillRegistry 装载与路由清理通过（连接/会话为合成夹具），目标 SDK 按根 `.dsh-version` 管理。未验企业 Nacos、个人权限、三目标实机、完整桌面 UI 与七行企业能力真实联调
+2026-11-24 插件验证：Windows、固定 Node 24.21.0 / pnpm 11.28.5；写请求仅接受 `x-dsh-skills-manager: 1` 客户端标记。`pnpm --filter @heluo/forge-skills-manager verify` 142 项通过、零失败/跳过（测试约 98.9 秒，包含 25 个生成物一致性、类型检查与标记准入回归）；单插件实际 tarball 构建通过（31 文件，约 2.8 秒）。文档、版本检查通过；`check:repo` 仍因既有 IAM bin 执行位失败，不记全库通过。本轮未更新已安装实例或发布交付物，企业环境及目标平台未重验。 2026-11-24 包内凭据与制包规则补验：Windows，实际 Node 24.13.1 / pnpm 11.25.0（与固定 24.21.0 / 11.28.5 不同）。`node packages/forge-plugin-skills-manager/scripts/build.mjs` 成功；插件 `verify` 142 项通过（测试约 99.9 秒，含生成物、类型与结构/变异验证）。最终五文件回归（`tests/private-bundle.test.mjs`、`tests/private-bundle-boundary.test.mjs`、`tests/release-delivery.test.mjs`、`tests/init-enterprise-plugin.test.mjs`、`tests/release-public.test.mjs`）136 项中 85 通过、47 失败、4 跳过（约 45.2 秒）；隔离 HEAD 源码对照 131 项中 80 通过、相同 47 项失败、4 跳过（约 45.7 秒），无新增失败。失败涉及 Windows POSIX 600 权限、符号链接、发布路径及安装夹具，跳过为 POSIX shell 相关场景；不记完整交付通过。Nacos 定向 10 项通过（测试约 2.0 秒），覆盖两个公共 CLI 确认前拒绝缺配置/缺运行文件/旧文件、无插件不要求 Nacos 及工具链归档解压后的独立导入；Windows CLI 该项仅对合成配置文件模拟 POSIX 模式位，不作为权限验证。README 与随包说明 17 个本地链接/锚点独立核验通过。本次合成验证覆盖正式制包四项必填、缺项拒绝、HTTP 无开关、包内标量实际登录、旧公版运行文件不匹配拒绝、账号密码原值、显式不完整配置禁止回退、轮换/撤销缓存与安装器限定例外及矛盾元数据声明拒绝；不代表真实企业 IAM/Nacos、完整员工 zip 或目标平台验收。`pnpm check` 在生成物/类型/文档通过后因 IAM bin 执行位失败停止（约 9.4 秒）；不记全库通过。单插件 tarball 构建及独立 manifest 核验通过（31 文件，约 13.3 秒）；发布源码/配套工具扫描 2 项通过（测试约 4.9 秒；源码归档读取 HEAD，配套工具读取工作区）；本次 24 个改动文件另行扫描通过。公共 Skill 与 SOP 相对 HEAD 无修改，文档/版本检查通过。本轮未读取真实企业凭据，未发布；提交状态以 Git 记录为准。下列历史实测不作为本版包内凭据方案的证据。 2026-11-18 main 集成补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；保留主线企业底座与研发套件独立分发，正式交付 Skill 归研发套件，双包共存按 id 合并为八行。`pnpm install --frozen-lockfile --ignore-scripts` 通过（约 5.8 秒）；八文件集成回归 96 通过、2 跳过（约 25.6 秒），跳过项为缺少 PATH 中 `dsh` 的 sdk/web Loader 演练；两包构建及独立制品校验通过（约 11.4 秒）。`verify-host.mjs` 使用真实本机 CLI、隔离 profile 与合成 Nacos，11 项 HTTP/重启/热禁用/卸载检查通过（约 124.3 秒），不代表双包完整装卸或企业环境联调。全库 `pnpm check` 静态阶段通过；4353 项测试中 4253 通过、68 失败、32 跳过（整体约 321.5 秒），其中 PATH 键名集成断言已修复并单独回归 20 项通过（约 0.9 秒）；其余失败涉及 Windows 路径、权限、符号链接与发布夹具，未逐项对照 main，不记全库通过。当前用户预览未更新。2026-11-18 市场下载状态补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；`node scripts/build.mjs` 通过，`node --test test/nacos-download-state.test.mjs test/nacos-installation.test.mjs spec/nacos-ui.case.mjs` 的 32 项定向测试通过（约 1.7 秒），覆盖重入/重挂载、同名来源隔离、版本变化、全局与项目、登记子目录与 Windows 路径大小写、本地修改、移除及回收恢复、待确认与不可核验、记录损坏及未知异常传播；列表投影不额外下载 ZIP。`pnpm --filter @heluo/forge-skills-manager verify` 的 123 项顶层测试通过（测试约 89.1 秒，包含生成物一致性、类型检查、保留回归及结构/变异检查）；登记子目录及 Windows 路径匹配另由上述定向用例覆盖。生成物已更新，未重新打包或更新当前用户预览；实际浏览器、企业 Nacos/IAM 与目标平台未补验。 2026-11-18 预览版环境变量接入补验：Windows、固定 Node 24.21.0 / pnpm 11.28.5；`node scripts/build.mjs` 生成 24 个运行文件（约 1.6 秒）；`node --test test/nacos-credentials.test.mjs test/nacos-installation.test.mjs spec/nacos.case.mjs` 的 26 项定向测试通过（约 1.5 秒），`pnpm --filter @heluo/forge-skills-manager typecheck` 通过（约 6.0 秒）；`pnpm --filter @heluo/forge-skills-manager verify` 的 120 项顶层测试通过（约 97.9 秒，含生成物一致性、类型检查、完整保留回归及 89 项结构/变异测试）。覆盖默认及自定义环境变量、缺失/空白值拒绝且零网络、原值保留、凭据移除阻止旧令牌复用、账号密码轮换重新登录、无 credentials 服务的实际 Cordis 装载及错误体脱敏。`buildBundle` 构建独立 30 文件及企业组合 173 文件制品（合计约 5.8 秒）；`node packages/forge-plugin-skills-manager/scripts/verify-host.mjs <installed-dsh-cli.js> <tarball>` 分别在真实 DSH CLI 0.2.2-rc.1 下完成 11 项 HTTP 验收（约 57.6 / 59.9 秒），合成账号仅经验收子进程环境注入，仿 Nacos 校验实际登录表单。`pnpm check:docs`、`pnpm check:repo`、`pnpm check:version` 通过（约 1.9 / 2.4 / 2.3 秒），`git diff --check` 通过。仅验证技能管理器及直接组合路径；当前用户预览未重新安装，企业 Nacos/IAM、国产平台及完整桌面 GUI 未验；P8 受信存储的环境变量临时例外仅适用预览版。 此前 Host 凭据版补验（2026-11-18，不能作为当前环境变量版验证结论）：固定 Node 24.21.0 / pnpm 11.28.5、Windows 下，`pnpm --filter @heluo/forge-skills-manager verify` 的 120 项顶层测试通过（约 95.2 秒，含生成物一致性、类型检查、完整保留回归与 89 项结构/变异测试）；覆盖普通写入响应丢失和只读核对、跨组件重挂载、刷新失败不展示旧成功、卸载与热重载交叠、未知异常注入、凭据撤销和轮换。使用 `buildBundle` 构建独立 30 文件及企业组合 173 文件制品，分别在真实 DSH CLI 0.2.2-rc.1 的新临时 HOME/profile 下完成 11 项 HTTP 验收（约 56.2 / 60.0 秒）；额外验证普通本地写入丢弃响应后回执成功及变更请求重放拒绝。合成账号经实际 Host credentials 写入和解析，未使用环境变量提供 Nacos 秘密；Nacos 服务为合成夹具。当前用户预览未重新安装；未验真实企业权限、国产平台与完整桌面 GUI，不承诺跨进程幂等。此前隔离验收：Windows、固定 Node 24.21.0 / pnpm 11.28.5 下插件 `verify` 的 36 项顶层测试通过（约 83.8 秒，含生成物一致性与类型检查）；真实本机 DSH CLI 0.2.2-rc.1 分别安装独立 30 文件制品与企业组合 173 文件制品，各 10 项 HTTP 验收通过（约 46.2 / 48.5 秒）。覆盖已认证路由及匿名拒绝、未登记和禁止目标拒绝、正式技能重名保护、完整资源与默认禁用、丢弃成功响应后的只读回执及零重复下载、pending 同目标拒绝、并发启停/备注/分类/入口写入、重启恢复和未知回执 pending、同一宿主进程内禁用清理与重新启用、离线卸载保留技能/策略/备注；本轮仅验收 skillmanager 及直接组合链路，不代表其他企业插件完整功能通过。验收脚本为 `packages/forge-plugin-skills-manager/scripts/verify-host.mjs`，每次使用新临时 HOME/profile 和合成 Nacos，不读取用户默认配置；未验真实企业 Nacos/IAM、国产平台及完整桌面 GUI，不承诺跨进程幂等。此前整改记录：2026-11-18 本机 Windows：插件 `verify` 的 36 项顶层测试通过（约 2 分钟，含生成物一致性与类型检查）；本轮界面定向 23 项通过（约 1.3 秒），企业补丁、组合包构建/闭包/校验及正式技能集成 74 项通过（约 22.3 秒）；30 文件独立 tarball 完成离线安装及 Host 入口导入（约 4 秒），不等于真实 DSH profile 安装。本轮全库 `pnpm check` 静态阶段通过，3827 项测试中 3710 通过、85 失败、32 跳过（测试约 206.6 秒）；失败位于未修改的 IAM、发布工具及 Windows 路径/权限等用例，未运行基线对照，不能据此认定全属既有失败。实际 Node 24.13.1 / pnpm 11.25.0 与仓库固定 24.21.0 / 11.28.5 不同。回执不保证跨进程幂等，该轮未重验企业环境、目标平台及真实宿主；真实 CLI 补验结果见前述记录。历史证据：2026-11-17 本机 Nacos 3.2.3 只读查询确认 namespaceId/downloadCount 字段；orderBy=download_count、pageSize=1 的三页查询返回次数 22、17、14，验证先排序后分页；Nacos/界面定向 33 项通过（约 1.2 秒），插件 verify 20 项顶层测试通过（约 115 秒，含生成物一致性及类型），组合构建/闭包/校验与正式技能集成 69 项通过（约 27 秒）。实际源码组件配合合成数据及原语替身，在本机 Chromium 的 564px/864px/300px 容器与深浅主题下无横向溢出、详情按钮均在卡片内，长命名空间省略；该布局矩阵使用合成页面。另在本机 DSH 0.2.2-rc.2 企业组合的隔离 web 预览中，通过开发覆盖加载本轮全部生成物，实测浏览器卡片显示 public 命名空间和 22、17、14 次下载，Host 列表与前端降序一致；未重新打包发行制品，不代表企业环境联调。2026-11-17 未使用代码清理后，固定 Node/pnpm 下插件 `verify` 的 20 项顶层测试通过（约 99 秒，含完整本地管理与 Nacos 回归），正式技能保护及组合包构建/闭包/校验 69 项通过（约 25 秒）；旧布尔入口配置读取及 HTTP 兼容回归通过。2026-11-17 本机 Windows、固定 Node/pnpm：插件 `verify` 的 19 项顶层测试通过（测试约 115 秒，含完整保留回归）；UI/结构定向 33 项通过（约 2.3 秒），正式技能保护、组合包闭包/构建/校验及企业包定向集成 118 项通过（约 27 秒）。全库 `pnpm check` 的生成物/类型/文档/仓库/版本/制品静态阶段通过；3811 项测试中 3713 通过、66 失败、32 跳过（整体约 361 秒），失败涉及 Windows 路径/权限/软链及发布夹具，不记全库通过。企业组合 web 调试环境采用客户端开发覆盖，默认 564px 面板完整显示三个本机 Nacos 3.2.3 演示技能、864px 容器双列、深浅主题、回车搜索/清空、Tab/Esc 通过；390px 窄窗口与合成长名称/长 Markdown 无横向溢出，标题/操作固定，原始 HTML 和图片不执行/加载。真实本机 Nacos 全局下载保持禁用、定位及重开折叠分组通过；项目下载定位与已完成下载后列表刷新失败提示使用浏览器临时响应夹具，未写入用户默认工作区。宽面板与长正文亦为浏览器夹具。独立/企业 tarball 离线安装、资源下载与显式启停/卸载保留文件通过；实际桌面 SDK `0.2.2-rc.2` 的 Cordis/SkillRegistry 装载与路由清理通过（连接/会话为合成夹具），目标 SDK 按根 `.dsh-version` 管理。未验企业 Nacos、个人权限、三目标实机、完整桌面 UI 与七行企业能力真实联调

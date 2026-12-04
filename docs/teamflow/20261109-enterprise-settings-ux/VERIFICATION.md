@@ -60,30 +60,30 @@
 ### D-1 企业账号页重复报错
 
 - 现象：问题清单之外多一行通用错误 `操作未完成，请重试；如仍有问题，请联系管理员。`
-- 根因：`/api/forge-iam/view` 的 `error` 是服务端原始 reason `exclusive-violation`（`packages/forge-iam/src/exclusive.mjs:8`、`src/service.mjs:166`），`errorNotice()` 只识别 `IAM_*` 码，落到兜底句；而问题清单已用中文说明同一件事。
-- 修复 `packages/forge-iam/client.js`：`errorNotice` 增加 `exclusive-violation` → `登录设置有冲突，请联系管理员。`、`exclusive-check-unavailable` → `暂时无法确认登录设置是否与其他插件冲突，请稍后重试。`；面板用 `hostErrorText` / `hostErrorDuplicatesIssue` 去重。
-- 用例：`packages/forge-iam/test/client-settings-ux.test.mjs` 夹具补 `error: 'exclusive-violation'`，并断言正文不含 `操作未完成`。
+- 根因：`/api/forge-iam/view` 的 `error` 是服务端原始 reason `exclusive-violation`（`packages/forge-core-iam/src/exclusive.mjs:8`、`src/service.mjs:166`），`errorNotice()` 只识别 `IAM_*` 码，落到兜底句；而问题清单已用中文说明同一件事。
+- 修复 `packages/forge-core-iam/client.js`：`errorNotice` 增加 `exclusive-violation` → `登录设置有冲突，请联系管理员。`、`exclusive-check-unavailable` → `暂时无法确认登录设置是否与其他插件冲突，请稍后重试。`；面板用 `hostErrorText` / `hostErrorDuplicatesIssue` 去重。
+- 用例：`packages/forge-core-iam/test/client-settings-ux.test.mjs` 夹具补 `error: 'exclusive-violation'`，并断言正文不含 `操作未完成`。
 
 ### D-2 Gitee「保存」按钮黑底黑字
 
 - 现象：按钮只剩黑色圆角块，文字不可见。
-- 根因：`.fge-primary` 用 `--dsw-alias-brand-primary` 作底色、`--dsw-alias-label-inverse` 作文字色，当前主题两个 token 都解析为 `rgb(15,17,21)`。宿主成对用法见 `packages/forge-iam/client.js:20-23`：`--dsw-alias-button-primary-fill` + `--dsw-alias-label-primary-foreground`（实测后者为白色）。
-- 修复 `packages/forge-gitee/client.js`：改用上述配对。
-- 用例：`packages/forge-gitee/test/client-shape.test.mjs` 新增「主按钮用宿主的填充色/反白文字 token 配对」；回退 token 后 12 pass / 1 fail，恢复后 13/13。
+- 根因：`.fge-primary` 用 `--dsw-alias-brand-primary` 作底色、`--dsw-alias-label-inverse` 作文字色，当前主题两个 token 都解析为 `rgb(15,17,21)`。宿主成对用法见 `packages/forge-core-iam/client.js:20-23`：`--dsw-alias-button-primary-fill` + `--dsw-alias-label-primary-foreground`（实测后者为白色）。
+- 修复 `packages/forge-plugin-gitee/client.js`：改用上述配对。
+- 用例：`packages/forge-plugin-gitee/test/client-shape.test.mjs` 新增「主按钮用宿主的填充色/反白文字 token 配对」；回退 token 后 12 pass / 1 fail，恢复后 13/13。
 
 ### D-3 DevOps 页脚两行小字被挤成一行
 
 - 现象：`检查` `保存` 右侧紧接两句说明，与设计「按钮下方两行小字」不符。
 - 根因：`.fdv-footer` 为单行 `display:flex`，两个 `.fdv-receipt-hint` 被当作同一行的 flex 项。
-- 修复 `packages/forge-devops/client.js`：`.fdv-footer` 加 `flex-wrap:wrap`，`.fdv-receipt-hint` 加 `flex:0 0 100%`，`.fdv-receipt` 加 `flex:1 1 100%`。
-- 用例：`packages/forge-devops/test/client-shape.test.mjs` 新增「两行小字各占一行」；变异回退后 0 pass / 1 fail，恢复后 448/448。
+- 修复 `packages/forge-plugin-devops/client.js`：`.fdv-footer` 加 `flex-wrap:wrap`，`.fdv-receipt-hint` 加 `flex:0 0 100%`，`.fdv-receipt` 加 `flex:1 1 100%`。
+- 用例：`packages/forge-plugin-devops/test/client-shape.test.mjs` 新增「两行小字各占一行」；变异回退后 0 pass / 1 fail，恢复后 448/448。
 
 ## 5. 检查结果
 
 ```sh
-node --test packages/forge-gitee/test/*.test.mjs     # 262 / 262 pass
-node --test packages/forge-devops/test/*.test.mjs    # 448 / 448 pass
-node --test packages/forge-iam/test/*.test.mjs       # 1209 / 1209 pass
+node --test packages/forge-plugin-gitee/test/*.test.mjs     # 262 / 262 pass
+node --test packages/forge-plugin-devops/test/*.test.mjs    # 448 / 448 pass
+node --test packages/forge-core-iam/test/*.test.mjs       # 1209 / 1209 pass
 node --test tests/ui-contract.test.mjs               # 9 / 9 pass
 pnpm check                                           # exit 0；2846 例 / 2845 通过 / 0 失败 / 1 跳过
 ```

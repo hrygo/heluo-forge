@@ -8,16 +8,16 @@
 
 | 现状 | 事实（文件:行） | 与 AC 的差距 |
 |---|---|---|
-| 汇总分区只有六行 | `packages/forge-devops/client.js:116`（`READINESS_ROWS`）、`:826-848`（`rows()`） | 缺 Key 行（AC-2）、缺每行「下一步」（AC-3）、缺三层来源（AC-6） |
-| `error` 被压成「未知」 | `packages/forge-devops/client.js:99-107`（`IAM_STATE_OF.error → READINESS_STATES.unknown`） | D-2：退出未确认必须独立状态词（AC-3） |
-| 检查只有一句详情 | `packages/forge-devops/client.js:851-880`（`runCheck`）、`:876-882`（`checkStateOf`）、`:891-946`（`checkDetail` + 页脚） | D-4：无四项（revision 短号/时间/对象/来源类型）、无四层证据、无「已过期」保留旧值（AC-4） |
-| 检查回包无代次校验 | `packages/forge-devops/client.js:851-880` 只判 `mounted.current`，无 `checkSeq` | 迟到回包会覆盖新结论（AC-4 第 5 段） |
-| 无导航动作，也不降级 | `packages/forge-devops/client.js:1400-1440` 两处 `inject: () => ({ t })`；组件拿不到 ctx | AC-1 无处可去；也没有「不可用就只给文字」的分支 |
+| 汇总分区只有六行 | `packages/forge-plugin-devops/client.js:116`（`READINESS_ROWS`）、`:826-848`（`rows()`） | 缺 Key 行（AC-2）、缺每行「下一步」（AC-3）、缺三层来源（AC-6） |
+| `error` 被压成「未知」 | `packages/forge-plugin-devops/client.js:99-107`（`IAM_STATE_OF.error → READINESS_STATES.unknown`） | D-2：退出未确认必须独立状态词（AC-3） |
+| 检查只有一句详情 | `packages/forge-plugin-devops/client.js:851-880`（`runCheck`）、`:876-882`（`checkStateOf`）、`:891-946`（`checkDetail` + 页脚） | D-4：无四项（revision 短号/时间/对象/来源类型）、无四层证据、无「已过期」保留旧值（AC-4） |
+| 检查回包无代次校验 | `packages/forge-plugin-devops/client.js:851-880` 只判 `mounted.current`，无 `checkSeq` | 迟到回包会覆盖新结论（AC-4 第 5 段） |
+| 无导航动作，也不降级 | `packages/forge-plugin-devops/client.js:1400-1440` 两处 `inject: () => ({ t })`；组件拿不到 ctx | AC-1 无处可去；也没有「不可用就只给文字」的分支 |
 | 分区组件只拿 `{t}` | 同上（`inject` 返回值即组件 props） | 导航能力必须在 `apply` 期捕获、经 `inject` 传入，不能靠 props 猜 |
-| DevOps 快照无三层 | `packages/forge-devops/src/cli-access.mjs:238-259`（`buildSnapshot`）；`:165-182`（`readRow` 已拿到 `{entry,inherited,override}`）、`:192-196`（`mergedLayer`） | D-1/AC-6：行中已有三层数据，快照却只投影 `origin/value/overrides` → 三层键名丢失 |
-| Gitee 快照已有三层 | `packages/forge-gitee/src/config-access.mjs:283-341` | 无需改服务端；客户端缺展示 |
-| 四个死 i18n 键 | `packages/forge-devops/client.js`（zh/en 字典区，`readiness.public.readonly`/`loading`/`failed`/`draftWarning` 零引用） | AC-9：三个接入真实状态、一个 zh/en 同步删除 |
-| 检查只 `?refresh=1` | `packages/forge-devops/client.js:537`（`refreshUrl`，唯一拼法，`tests/ui-contract.test.mjs` 钉死） | 保持；新增调用点不得出现第二处拼法 |
+| DevOps 快照无三层 | `packages/forge-plugin-devops/src/cli-access.mjs:238-259`（`buildSnapshot`）；`:165-182`（`readRow` 已拿到 `{entry,inherited,override}`）、`:192-196`（`mergedLayer`） | D-1/AC-6：行中已有三层数据，快照却只投影 `origin/value/overrides` → 三层键名丢失 |
+| Gitee 快照已有三层 | `packages/forge-plugin-gitee/src/config-access.mjs:283-341` | 无需改服务端；客户端缺展示 |
+| 四个死 i18n 键 | `packages/forge-plugin-devops/client.js`（zh/en 字典区，`readiness.public.readonly`/`loading`/`failed`/`draftWarning` 零引用） | AC-9：三个接入真实状态、一个 zh/en 同步删除 |
+| 检查只 `?refresh=1` | `packages/forge-plugin-devops/client.js:537`（`refreshUrl`，唯一拼法，`tests/ui-contract.test.mjs` 钉死） | 保持；新增调用点不得出现第二处拼法 |
 | 探针批式派发 | `scripts/probe/host-probe-plugin.mjs:90-91`（`{calls:[…]}` + `batch.results[0]?.result`）、`:1043`、`:1053` 同型 | AC-7：宿主契约为单次 `execute({callId,name,arguments,signal})` 返回单结果 |
 | 文档门禁 15 条 | `node scripts/check-docs.mjs` 实跑：`docs: 15 error(s)`（r14 12 + r15 3） | AC-8：逐条最小字面清理 |
 
@@ -53,13 +53,13 @@
 设计取舍（附理由）：
 
 1. **四层证据放服务端算，客户端只渲染。** 客户端没有 `statSync`、也不该拿策略对象；证据判定必须与被测对象（同一份快照、同一份 `platform`）同源，否则页面会凭旧快照猜「文件存在」。客户端因此不新增任何文件系统或进程能力（AC-12：两包 `src` 零 `spawn(`/`exec(`/`shell:true` 不变）。
-2. **证据不新建端点，挂在既有快照的附加字段上。** 现有 GET 已经是最小读面（`packages/forge-devops/src/http.mjs`），新增端点会多一处鉴权/契约面，也让 `?refresh=1` 的「只此一处」约束出现歧义。
-3. **Gitee 服务端零改动。** `packages/forge-gitee/src/config-access.mjs` 已逐字段投影 `inherited`/`override`/`origin`，三层展示只需客户端读取。
+2. **证据不新建端点，挂在既有快照的附加字段上。** 现有 GET 已经是最小读面（`packages/forge-plugin-devops/src/http.mjs`），新增端点会多一处鉴权/契约面，也让 `?refresh=1` 的「只此一处」约束出现歧义。
+3. **Gitee 服务端零改动。** `packages/forge-plugin-gitee/src/config-access.mjs` 已逐字段投影 `inherited`/`override`/`origin`，三层展示只需客户端读取。
 4. **导航做能力探测，不做路由猜测。** 宿主设置壳是否提供分区切换公开通道**未核验**（§13 NOT RUN-7）；探测不到就渲染文字指引，绝不渲染无响应按钮（AC-1）。
 
 ## 3. 服务端契约
 
-### 3.1 新模块 `packages/forge-devops/src/readiness.mjs`（纯函数，无 I/O 写、无子进程）
+### 3.1 新模块 `packages/forge-plugin-devops/src/readiness.mjs`（纯函数，无 I/O 写、无子进程）
 
 导出（`Object.freeze` 常量 + 两个函数）：
 
@@ -105,18 +105,18 @@ export function buildReadiness({
 | 层 | 通过（`pass`） | 未通过（`fail`） | 未执行（`not-run`） |
 |---|---|---|---|
 | `file` | `dopBin` 是可解析路径且 `statSync` 返回普通文件；`basis: filesystem-stat` | `FILE_NOT_FOUND` / `IS_DIRECTORY` / 非普通文件 | `dopBin` 未配置 → `NO_DOP_BIN`；是裸命令名（PATH 名）→ `PATH_RESOLUTION_REQUIRED`；`statSync` 未注入 → `NO_EVIDENCE` |
-| `executable` | 同一 `stat` 经 `isDirectlyExecutable({path,platform,stat})` 为真（`packages/forge-devops/src/entry-form.mjs`，末审唯一处） | `NOT_EXECUTABLE`（含 POSIX 缺执行位、非普通文件） | 与 `file` 同因（未拿到 `stat` 时一律 `not-run`，不得凭后缀或名字猜可执行） |
+| `executable` | 同一 `stat` 经 `isDirectlyExecutable({path,platform,stat})` 为真（`packages/forge-plugin-devops/src/entry-form.mjs`，末审唯一处） | `NOT_EXECUTABLE`（含 POSIX 缺执行位、非普通文件） | 与 `file` 同因（未拿到 `stat` 时一律 `not-run`，不得凭后缀或名字猜可执行） |
 | `target` | `deriveSourceType(entries)` 能判定（`enterprise`/`mock`），且 `dopEndpoint` 通过 `validateConfigField` 形状校验；`basis: config-shape` | `SOURCE_TYPE_UNKNOWN`（来源不可判定） | `dopBin` 与 `dopEndpoint` 都未配置 → `NO_EVIDENCE` |
 | `readonly` | 策略 `admit({ action: 'change.read', target: 'dop:change.read' })` 返回 `allowed`；`basis: policy-admission` | `POLICY_DENIED`（denied） | `confirm` → `CONFIRMATION_REQUIRED`；无策略对象 → `POLICY_UNAVAILABLE`；`admit` 未注入 → `NO_EVIDENCE` |
 
-- `admit` 只做前置可见性判定，**不启动子进程**（`packages/forge-devops/src/policy-guard.mjs` 的 `admit` 语义），因此 `readonly: pass` 的含义是「策略准入允许只读动作」，**不是**「已跑过真实只读探测」。客户端必须把这一层显示为「策略准入（未发起真实请求）」，真实探测整体标 NOT RUN（§13）。
+- `admit` 只做前置可见性判定，**不启动子进程**（`packages/forge-plugin-devops/src/policy-guard.mjs` 的 `admit` 语义），因此 `readonly: pass` 的含义是「策略准入允许只读动作」，**不是**「已跑过真实只读探测」。客户端必须把这一层显示为「策略准入（未发起真实请求）」，真实探测整体标 NOT RUN（§13）。
 - `verdict`：任一层 `fail` → `'fail'`，`blockedBy` 取第一个 `fail` 层；否则任一层 `not-run` → `'incomplete'`，`blockedBy` 取第一个 `not-run` 层；全 `pass` → `'pass'`，`blockedBy: null`。
 - `reason`：`blockedBy` 层的 `reason`（`fail`/`not-run` 必有原因，`pass` 恒 `null`）。
 - 写入次数 0：本模块只读 `snapshot`、`row`、注入的 `statSync`/`admit`，不 import `node:fs` 的写面，不 import `child_process`（AC-4「检查写配置 0 次」）。
 - `at`：`now().toISOString()`；同一次响应内只取一次。
 - `sourceType` 映射（`READINESS_SOURCE_TYPES`）：快照 `deriveSourceType` 为 `enterprise` → `'local-diagnostic'`（本机配置诊断，**不是**企业证据）；`mock` → `'fixture'`；不可判定 → `'unknown'`；`'enterprise-evidence'` 只在真实企业探测执行后产生，本轮**不产生**（保留枚举与文案位，写法见 §4.5）。
 
-### 3.2 改动 `packages/forge-devops/src/cli-access.mjs`
+### 3.2 改动 `packages/forge-plugin-devops/src/cli-access.mjs`
 
 `buildSnapshot(row)`（:238-259）在冻结对象上增两个键，其余逐字不动：
 
@@ -126,9 +126,9 @@ readAt: now().toISOString(),          // 读面时间（检查四项的「时间
 ```
 
 - `projectLayers` 从 `src/readiness.mjs` 引入（同包 import，不跨包）；`now` 沿用 `createCliAccess` 现有注入风格（缺省 `() => new Date()`），便于用例固定时钟。
-- `entries` **不得**新增 `inherited`/`override` 的值（AC-12：值不进快照；`packages/forge-devops/test/cli-access.test.mjs` 现有「entries 无继承层值」断言保留并补一条）。Gitee 侧例外，因为它早在 r15 就逐字段投影了 `inherited`/`override` 的值 —— 该差异在 §13 风险表记为已知双形，不在本轮抹平。
+- `entries` **不得**新增 `inherited`/`override` 的值（AC-12：值不进快照；`packages/forge-plugin-devops/test/cli-access.test.mjs` 现有「entries 无继承层值」断言保留并补一条）。Gitee 侧例外，因为它早在 r15 就逐字段投影了 `inherited`/`override` 的值 —— 该差异在 §13 风险表记为已知双形，不在本轮抹平。
 
-### 3.3 改动 `packages/forge-devops/src/index.mjs`
+### 3.3 改动 `packages/forge-plugin-devops/src/index.mjs`
 
 `projectSnapshot`（:68-75）保持模块级纯函数不动，在 `apply` 内新增闭包级投影，让快照的所有出口一致：
 
@@ -155,13 +155,13 @@ const withReadiness = (snapshot) => {
 - 出口逐一替换（只加投影，不改语义）：`snapshot`（:431）、`cliSnapshot`（:502）、保存回读（:519、:524）。
 - `access.rowForReadiness()`：在 `createCliAccess` 增一个只读访问器，返回**当次** `readRow()` 的 `{inherited, override}` 键名（内部已有 `readRow`），不缓存（revision 栅栏语义不变）。
 - `apply` 期已有 `policy`（缺失即抛 `POLICY_REQUIRED`）与 `guard`，为 `admit` 的确定性来源；`ctx.get('configEditor')` 缺失时 `row === null`，`layers` 全 `missing`、`revision: null`，检查结论落在 `incomplete/NO_EVIDENCE`，不伪造。
-- 不新增服务方法、不改 `inject`（仍 `['tools','policy']`）、不改 handler 数量（`packages/forge-devops/test/tools.test.mjs`/`patch-mount.test.mjs` 不受影响）。
+- 不新增服务方法、不改 `inject`（仍 `['tools','policy']`）、不改 handler 数量（`packages/forge-plugin-devops/test/tools.test.mjs`/`patch-mount.test.mjs` 不受影响）。
 
-### 3.4 `packages/forge-devops/src/http.mjs` 与 Gitee 服务端
+### 3.4 `packages/forge-plugin-devops/src/http.mjs` 与 Gitee 服务端
 
-零改动。`http.mjs` 只透传 `service.snapshot()` 的结果，`?refresh=1` 仍走注入的 `refreshSnapshot()`（发现 → 重建 → 同源响应），`POST` 仍只认 `revision` + `fields`。Gitee 侧 `packages/forge-gitee/src/config-access.mjs` 三层已足（§1 表）。
+零改动。`http.mjs` 只透传 `service.snapshot()` 的结果，`?refresh=1` 仍走注入的 `refreshSnapshot()`（发现 → 重建 → 同源响应），`POST` 仍只认 `revision` + `fields`。Gitee 侧 `packages/forge-plugin-gitee/src/config-access.mjs` 三层已足（§1 表）。
 
-## 4. 前端契约（`packages/forge-devops/client.js`，唯一写者）
+## 4. 前端契约（`packages/forge-plugin-devops/client.js`，唯一写者）
 
 ### 4.1 常量与行模型
 
@@ -215,10 +215,10 @@ function keyStateOf(source) {          // source = readSource('/api/forge-iam/vi
 }
 ```
 
-- 只读 `gatewayCredential.state`、`gatewayCredential.matchesAccount`、`modelAccess.state` 三个字段；`storage`/`baseURL`/`deviceLabel`/`enteredAt` 一律不读（`packages/forge-iam/src/service.mjs:706-735` 的其余字段即使在工作树里也淘汰）。
+- 只读 `gatewayCredential.state`、`gatewayCredential.matchesAccount`、`modelAccess.state` 三个字段；`storage`/`baseURL`/`deviceLabel`/`enteredAt` 一律不读（`packages/forge-core-iam/src/service.mjs:706-735` 的其余字段即使在工作树里也淘汰）。
 - 状态词：未配置（`unconfigured`）/已配置·未验证（`keyUnverified`）/已验证（`keyVerified`）/未知（`unknown`）/未安装（`missing`）。
 - 「已验证」从严（PRD §10-3）：必须三条件同时成立；`matchesAccount !== true`（含 `owner-mismatch`、`invalid`、字段缺失）一律「已配置·未验证」，并在 detail 里给原因（`readiness.key.reason.ownerMismatch|notConfigured|invalid|modelUnavailable`），**不得**并入已验证。
-- `modelAccess.state ∈ {loading, error, unconfigured, ready}`（`packages/forge-iam/src/managed-models.mjs`）；非 `ready` 时即使凭据匹配也是「已配置·未验证」。
+- `modelAccess.state ∈ {loading, error, unconfigured, ready}`（`packages/forge-core-iam/src/managed-models.mjs`）；非 `ready` 时即使凭据匹配也是「已配置·未验证」。
 
 ### 4.3 三层来源（AC-6）
 
@@ -381,13 +381,13 @@ function sectionNavigatorOf(ctx) {
 1. 身份白名单：`state`、`accessExpiresAt`（只换算成「已过期/剩余天数」文本）、`gatewayCredential.state`、`gatewayCredential.matchesAccount`、`modelAccess.state`、`error.code`。禁读/禁渲染：`principal`、`gatewayConsoleUrl`、`baseURL`、`storage` token、`authorizationUrl`、邮箱/工号。
 2. 配置面白名单：`origin`、`overrides`、键名、`revision` 前 8 位、`plugin.name/version`、`host.platform`。路径只允许出现在 `DevopsSection` 的输入框值与 `title`（r15 既有约束），汇总分区永不出现。
 3. 服务端：`readiness.mjs` 不读环境变量、不读 token、不 import `child_process`；`statSync` 只做存在性/形态判定，不读取文件内容。
-4. 不变式（`tests/ui-contract.test.mjs` 保留）：两包 `src` 零 `spawn(`/`exec(`/`shell:true`；`packages/forge-gitee/src/gitee-cli.mjs` 仍是唯一 execFile 出口；argv 白名单、超时、1 MiB 上限、策略默认拒绝不变。
+4. 不变式（`tests/ui-contract.test.mjs` 保留）：两包 `src` 零 `spawn(`/`exec(`/`shell:true`；`packages/forge-plugin-gitee/src/gitee-cli.mjs` 仍是唯一 execFile 出口；argv 白名单、超时、1 MiB 上限、策略默认拒绝不变。
 5. 文档与页面 0 处「企业联调已通过」「已向企业分发」；示例域仍用 `corp.example`/`svc-ci`。
 
 ## 9. 打包、清单与环境
 
-- `packages/forge-devops/package.json` 的 `files` 已含 `src/`，新文件 `src/readiness.mjs` 自动入包；不改 `exports`（不对外暴露新入口）、不改 `dsh.client`（仍 `platform: web`、`immediately: true`、`inject: ["slots","locale"]`）、不改 `engines.dsh`。
-- `packages/forge-gitee/package.json` 零改动（本轮不改 Gitee 客户端）。
+- `packages/forge-plugin-devops/package.json` 的 `files` 已含 `src/`，新文件 `src/readiness.mjs` 自动入包；不改 `exports`（不对外暴露新入口）、不改 `dsh.client`（仍 `platform: web`、`immediately: true`、`inject: ["slots","locale"]`）、不改 `engines.dsh`。
+- `packages/forge-plugin-gitee/package.json` 零改动（本轮不改 Gitee 客户端）。
 - `.gitignore`（AC-9）：在现有条目后追加两行 `artifacts/`、`tarballs/`；既有 `node_modules/`、`.pnpm-store/`、`dist/`、`build/`、`coverage/`、`*.tgz`、`*.log`、`logs/`、`.dsh-devops/`、`.env*`、`*.pem|*.key|*.p12` 全部保留（逐行审计，不重排、不合并）。
 - 不新增依赖、不升级 Node（`.node-version` 与 `package.json` 的 `engines` 不动）；`pnpm-lock.yaml` 不变。
 
@@ -397,9 +397,9 @@ function sectionNavigatorOf(ctx) {
 
 | 文件 | 归属任务 | 断言要点 |
 |---|---|---|
-| `packages/forge-devops/test/support/readiness-harness.mjs` | T1 | hook 运行时（`useState/useEffect/useRef` + 调度队列）、`mountReadiness({fetch, props, services})` → `{ tree, text(), find(label), click(label), flush(), calls, unmount(), props }`；`deferred()`；`loadClient({ services })` 返回 `{ module, dictionaries }`。参照 `packages/forge-iam/test/support/client-panel.mjs`（**不得跨包 import**） |
-| `packages/forge-devops/test/readiness-section.test.mjs` | T1 | 客户端全部 AC-1/2/3/4/6 用例（见 10.2） |
-| `packages/forge-devops/test/readiness.test.mjs` | T2 | 服务端纯函数：四层各三态、`verdict/blockedBy/reason` 一致性、`projectLayers` 只出键名、无 `policy`/无 `statSync` 的降级、`sourceType` 四枚举、`fs` 只读（注入 spy 断言只调 `statSync`） |
+| `packages/forge-plugin-devops/test/support/readiness-harness.mjs` | T1 | hook 运行时（`useState/useEffect/useRef` + 调度队列）、`mountReadiness({fetch, props, services})` → `{ tree, text(), find(label), click(label), flush(), calls, unmount(), props }`；`deferred()`；`loadClient({ services })` 返回 `{ module, dictionaries }`。参照 `packages/forge-core-iam/test/support/client-panel.mjs`（**不得跨包 import**） |
+| `packages/forge-plugin-devops/test/readiness-section.test.mjs` | T1 | 客户端全部 AC-1/2/3/4/6 用例（见 10.2） |
+| `packages/forge-plugin-devops/test/readiness.test.mjs` | T2 | 服务端纯函数：四层各三态、`verdict/blockedBy/reason` 一致性、`projectLayers` 只出键名、无 `policy`/无 `statSync` 的降级、`sourceType` 四枚举、`fs` 只读（注入 spy 断言只调 `statSync`） |
 | `tests/host-probe-shape.test.mjs` | T1 | 探针派发形状：`{calls:[…]}` 形状必须失败/不被消费；单次 `execute({callId,name,arguments,signal})` 的返回值被原样消费（见 10.4） |
 
 ### 10.2 `readiness-section.test.mjs` 用例清单（最低覆盖，逐条可命名）
@@ -426,7 +426,7 @@ function sectionNavigatorOf(ctx) {
 
 ### 10.3 既有用例只增不减
 
-`packages/forge-devops/test/client-shape.test.mjs`：导出集合仍为 `['CandidateList','CliEntryField','DevopsSection','ReadinessSection','StatusLine','apply','inject']`、`inject === ['slots','locale']`、effects 仍 4 条且各有 label、两分区 `{devops:60, devops-readiness:29}`、`?refresh=1` 单处。新增：`apply` 的 `inject` 返回含 `navigate` 键（`null` 或函数）、`READINESS_ROWS` 含 `key`。
+`packages/forge-plugin-devops/test/client-shape.test.mjs`：导出集合仍为 `['CandidateList','CliEntryField','DevopsSection','ReadinessSection','StatusLine','apply','inject']`、`inject === ['slots','locale']`、effects 仍 4 条且各有 label、两分区 `{devops:60, devops-readiness:29}`、`?refresh=1` 单处。新增：`apply` 的 `inject` 返回含 `navigate` 键（`null` 或函数）、`READINESS_ROWS` 含 `key`。
 `tests/ui-contract.test.mjs`：现有断言原样保留，新增「三层键名/四项文案与 `src/readiness.mjs` 常量逐字一致」「Gitee 分区文本无请求动作」。
 
 ### 10.4 探针形状用例（AC-7）
@@ -448,7 +448,7 @@ execute(exec) → { content:[…], isError:false }
 M1 顺序：先落 `readiness-section.test.mjs` + `support/readiness-harness.mjs` + `readiness.test.mjs` + `host-probe-shape.test.mjs`，然后运行并**原样记录**：
 
 ```sh
-cd packages/forge-devops && node --test "test/readiness-section.test.mjs" "test/readiness.test.mjs"
+cd packages/forge-plugin-devops && node --test "test/readiness-section.test.mjs" "test/readiness.test.mjs"
 node --test tests/host-probe-shape.test.mjs
 ```
 
@@ -468,10 +468,10 @@ T5 文档与 .gitignore ───┘
 
 | # | 任务 | 写（独占） | 读 | 依赖 | 验收 |
 |---|---|---|---|---|---|
-| T1 | 客户端测试先行（红） | `packages/forge-devops/test/support/readiness-harness.mjs`(新)、`packages/forge-devops/test/readiness-section.test.mjs`(新)、`tests/host-probe-shape.test.mjs`(新) | `packages/forge-devops/client.js`、`packages/forge-iam/test/support/client-panel.mjs`、`packages/forge-devops/test/client-shape.test.mjs` | 无 | 两个新用例文件能跑起来且**红**；红日志存档 |
-| T2 | 服务端四层证据 + 三层投影 | `packages/forge-devops/src/readiness.mjs`(新)、`packages/forge-devops/src/cli-access.mjs`、`packages/forge-devops/src/index.mjs`、`packages/forge-devops/test/readiness.test.mjs`(新)、`packages/forge-devops/test/cli-access.test.mjs` | `packages/forge-devops/src/cli-config.mjs`、`entry-form.mjs`、`policy-guard.mjs`、`http.mjs` | 无 | `cd packages/forge-devops && node --test "test/readiness.test.mjs" "test/cli-access.test.mjs" "test/cli-http.test.mjs"` 全绿；快照新增 `readiness`/`layers` 且 entries 未新增继承值 |
-| T3 | 客户端七行/导航/检查/三层/i18n | `packages/forge-devops/client.js`、`packages/forge-devops/test/client-shape.test.mjs`、`tests/ui-contract.test.mjs` | T1 用例、`packages/forge-devops/src/readiness.mjs`、`packages/forge-gitee/src/config-access.mjs` | T1（红已就位）、T2（真实字段） | `cd packages/forge-devops && node --test "test/readiness-section.test.mjs" "test/client-shape.test.mjs"` 全绿；`node --test tests/ui-contract.test.mjs` 全绿 |
-| T4 | 探针单次 execute | `scripts/probe/host-probe-plugin.mjs` | `tests/host-probe.test.mjs`、`packages/forge-policy/test/support/tool-runtime.mjs` | T1（形状用例先红） | `node --test tests/host-probe-shape.test.mjs` 绿；`node --test tests/host-probe.test.mjs` 2/2；`node scripts/probe/run-host-probe.mjs` ≥31/32、0 FAIL、1 blocked（`official-rows-runtime-model-surface`） |
+| T1 | 客户端测试先行（红） | `packages/forge-plugin-devops/test/support/readiness-harness.mjs`(新)、`packages/forge-plugin-devops/test/readiness-section.test.mjs`(新)、`tests/host-probe-shape.test.mjs`(新) | `packages/forge-plugin-devops/client.js`、`packages/forge-core-iam/test/support/client-panel.mjs`、`packages/forge-plugin-devops/test/client-shape.test.mjs` | 无 | 两个新用例文件能跑起来且**红**；红日志存档 |
+| T2 | 服务端四层证据 + 三层投影 | `packages/forge-plugin-devops/src/readiness.mjs`(新)、`packages/forge-plugin-devops/src/cli-access.mjs`、`packages/forge-plugin-devops/src/index.mjs`、`packages/forge-plugin-devops/test/readiness.test.mjs`(新)、`packages/forge-plugin-devops/test/cli-access.test.mjs` | `packages/forge-plugin-devops/src/cli-config.mjs`、`entry-form.mjs`、`policy-guard.mjs`、`http.mjs` | 无 | `cd packages/forge-plugin-devops && node --test "test/readiness.test.mjs" "test/cli-access.test.mjs" "test/cli-http.test.mjs"` 全绿；快照新增 `readiness`/`layers` 且 entries 未新增继承值 |
+| T3 | 客户端七行/导航/检查/三层/i18n | `packages/forge-plugin-devops/client.js`、`packages/forge-plugin-devops/test/client-shape.test.mjs`、`tests/ui-contract.test.mjs` | T1 用例、`packages/forge-plugin-devops/src/readiness.mjs`、`packages/forge-plugin-gitee/src/config-access.mjs` | T1（红已就位）、T2（真实字段） | `cd packages/forge-plugin-devops && node --test "test/readiness-section.test.mjs" "test/client-shape.test.mjs"` 全绿；`node --test tests/ui-contract.test.mjs` 全绿 |
+| T4 | 探针单次 execute | `scripts/probe/host-probe-plugin.mjs` | `tests/host-probe.test.mjs`、`packages/forge-core-policy/test/support/tool-runtime.mjs` | T1（形状用例先红） | `node --test tests/host-probe-shape.test.mjs` 绿；`node --test tests/host-probe.test.mjs` 2/2；`node scripts/probe/run-host-probe.mjs` ≥31/32、0 FAIL、1 blocked（`official-rows-runtime-model-surface`） |
 | T5 | 文档 15 条 + `.gitignore` | `docs/teamflow/20261106-r14-enterprise-iam-ui/DESIGN.md`、`.../TECHNICAL.md`、`docs/teamflow/20261106-r15-enterprise-iam-ui/DESIGN.md`、`.../PRD.md`、`.../ACCEPTANCE.md`、`.gitignore` | §12 表 | 无 | `node scripts/check-docs.mjs` → `docs: 0 error(s)`（exit 0）；`git diff --check` 干净 |
 | T6 | 门禁与交付说明 | `docs/teamflow/20261106-r16-r15-iam-readiness-rework/ACCEPTANCE.md`(新，含 GUI 交接) | 全部 | T1～T5 | §14 全量命令；交付说明六必备项齐备 |
 
@@ -491,7 +491,7 @@ T5 文档与 .gitignore ───┘
 
 | # | 文件 | 行 | 现状 | 改法 |
 |---|---|---|---|---|
-| 1 | `docs/teamflow/20261106-r14-enterprise-iam-ui/DESIGN.md` | 46 | 链接目标 `../../../packages/forge-devops/client.js#L72-L178` | 目标去掉 `#L72-L178` |
+| 1 | `docs/teamflow/20261106-r14-enterprise-iam-ui/DESIGN.md` | 46 | 链接目标 `../../../packages/forge-plugin-devops/client.js#L72-L178` | 目标去掉 `#L72-L178` |
 | 2 | 同上 | 46 | `forge-iam/client.js#L24-L133` | 去掉 `#L24-L133` |
 | 3 | 同上 | 46 | `forge-devops/src/cli-config.mjs#L43-L50` | 去掉 `#L43-L50` |
 | 4 | 同上 | 46 | `forge-gitee/src/runtime-config.mjs#L35` | 去掉 `#L35` |
@@ -503,7 +503,7 @@ T5 文档与 .gitignore ───┘
 | 10 | 同上 | 20 | `forge-iam/src/state.mjs#L111-L126` | 去掉片段 |
 | 11 | 同上 | 20 | `forge-iam/src/service.mjs#L248-L262` | 去掉片段 |
 | 12 | 同上 | 21 | `forge-iam/client.js#L4028-L4048` | 去掉片段 |
-| 13 | `docs/teamflow/20261106-r15-enterprise-iam-ui/DESIGN.md` | 8 | 链接目标 `../../../packages/forge-devops/client.js#L72-L178`（链接文字「client.js 度量与样式」） | 去掉 `#L72-L178` |
+| 13 | `docs/teamflow/20261106-r15-enterprise-iam-ui/DESIGN.md` | 8 | 链接目标 `../../../packages/forge-plugin-devops/client.js#L72-L178`（链接文字「client.js 度量与样式」） | 去掉 `#L72-L178` |
 | 14 | `docs/teamflow/20261106-r15-enterprise-iam-ui/PRD.md` | 22 | `本机：`DSH_HOME=<本机绝对路径>`` | 改为 `DSH_HOME=<profile 根目录>`，其余描述不动 |
 | 15 | `docs/teamflow/20261106-r15-enterprise-iam-ui/ACCEPTANCE.md` | 70 | 条目复述同一串本机绝对路径 | 同样改为 `DSH_HOME=<profile 根目录>`，保留「违反仓库约定」的判断 |
 
@@ -538,8 +538,8 @@ T5 文档与 .gitignore ───┘
 
 ```sh
 # 单元（分包）
-cd packages/forge-devops && node --test "test/*.test.mjs"        # ≥404 pass，新增文件计入
-cd packages/forge-gitee  && node --test "test/*.test.mjs"        # ≥259 pass（不回退）
+cd packages/forge-plugin-devops && node --test "test/*.test.mjs"        # ≥404 pass，新增文件计入
+cd packages/forge-plugin-gitee  && node --test "test/*.test.mjs"        # ≥259 pass（不回退）
 node --test tests/ui-contract.test.mjs                            # ≥6 pass（只增不减）
 node --test tests/host-probe.test.mjs                             # 2/2
 node --test tests/host-probe-shape.test.mjs                       # 新增，全绿

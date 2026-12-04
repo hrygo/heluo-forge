@@ -31,8 +31,8 @@ my-team-skill/
 
 ## 3. 从编写到团队共享的三步闭环
 
-1. **本地创建与调试**：通过[技能管理器](../../../packages/forge-skills-manager/README.md)导入或创建本地 Skill（支持全局或项目级分类），在真实工作任务中验证触发准确度与输出质量。
+1. **本地创建与调试**：通过[技能管理器](../../../packages/forge-plugin-skills-manager/README.md)导入或创建本地 Skill（支持全局或项目级分类），在真实工作任务中验证触发准确度与输出质量。
 2. **组织策展与注册（◐ 联调推进中）**：将经过团队复核的 Skill 提交至企业 **Nacos AI 注册中心** 或 **AIHUB 能力门户** 目录，标明适用岗位、权限前提与维护人。
 3. **同事一键获取**：试点成员在技能管理器中检索关键词、阅读详情后下载完整资源到本地，显式启用即可复用。
 
-> 参考实现与规范：[技能管理器说明](../../../packages/forge-skills-manager/README.md) · [Nacos Skill Registry](https://nacos.io/en/docs/v3.2/manual/user/ai/skill-registry/) · [品牌与外观设计](../../design/plugins/forge-brand.md)
+> 参考实现与规范：[技能管理器说明](../../../packages/forge-plugin-skills-manager/README.md) · [Nacos Skill Registry](https://nacos.io/en/docs/v3.2/manual/user/ai/skill-registry/) · [品牌与外观设计](../../design/plugins/forge-brand.md)

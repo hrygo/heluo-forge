@@ -34,7 +34,7 @@ A world-class minimalist tech logo emblem for Heluo Forge representing a cyber w
 
 ---
 
-### 01. `@heluo/forge-iam` · 盘龙护盾
+### 01. `@heluo/forge-core-iam` · 盘龙护盾
 * **所属模块**：统一身份与凭据网关（Unified IAM & Credentials）
 * **动势构想**：螭龙身躯优雅盘旋合围，龙躯如坚盾自体合拢，龙首与尾梢形成坚实的外壁回流，中央以开阔留白表现守护；不使用星芒、光晕或细碎装饰。
 
@@ -54,7 +54,7 @@ A world-class minimalist tech logo emblem for Heluo Forge Gateway representing a
 
 ---
 
-### 03. `@heluo/forge-market` · 衔晶凌虚
+### 03. `@heluo/forge-plugin-market` · 衔晶凌虚
 * **所属模块**：插件与制品市场（Plugin Registry & Market）
 * **动势构想**：螭龙以连续平滑的新月流线环抱一枚简洁六角晶体；去除龙身多边碎面和晶体内部细线，以开阔间隙保持小尺寸识别。
 
@@ -64,7 +64,7 @@ A world-class minimalist tech logo emblem for Heluo Forge Market representing a 
 
 ---
 
-### 04. `@heluo/forge-devops` · 衔尾双环
+### 04. `@heluo/forge-plugin-devops` · 衔尾双环
 * **所属模块**：研发工单与 CI/CD 流水线（Unified Pipeline & Work Orders）
 * **动势构想**：螭龙首尾自然穿插游弋，龙躯与尾鳍游转形成一条闭环互锁的莫比乌斯无限流动环（Infinity Loop），寓意生生不息的持续集成交付。
 
@@ -74,7 +74,7 @@ A world-class minimalist tech logo emblem for Heluo Forge DevOps representing au
 
 ---
 
-### 05. `@heluo/forge-policy` · 巡天浑仪
+### 05. `@heluo/forge-core-policy` · 巡天浑仪
 * **所属模块**：策略规则与审计合规引擎（Policy Engine & Governance）
 * **动势构想**：螭龙首尾咬合成严谨的浑天经纬仪轨环形，龙身中脊如天平平衡指针，静中带动，象征公正、合规与不可篡改的审计之衡。
 
@@ -95,7 +95,7 @@ A world-class minimalist tech logo emblem for Heluo Forge SDD representing spec-
 
 ---
 
-### 07. `@heluo/forge-gitee` · 双歧流束
+### 07. `@heluo/forge-plugin-gitee` · 双歧流束
 * **所属模块**：企业代码源桥接与同步（Git Provider Sync Adapter）
 * **动势构想**：螭龙腾跃的身躯如同一道平滑分叉又重新归流的代码脉冲管线，龙躯关节化为明亮的提交节点，兼备生命灵动与版本树状拓扑。
 
@@ -105,7 +105,7 @@ A world-class minimalist tech logo emblem for Heluo Forge Gitee representing cod
 
 ---
 
-### 08. `@heluo/forge-enterprise` · 复用平台主标
+### 08. `@heluo/forge-enterprise-bundle` · 复用平台主标
 * **所属模块**：企业底座与多租户组织（Enterprise Org & RBAC Foundation）
 * **标识规则**：直接使用平台主标，不设计、不生成独立变体。组件路径保留为主标副本，图文组合仅保留组件名称与说明。
 * **母图来源**：`cyber-long/reference/concept-b-cyber-long.jpg`。
@@ -142,7 +142,7 @@ A world-class minimalist tech logo emblem for Heluo Forge DevOps-MCP representin
 
 ---
 
-### 12. `@heluo/forge-skills-manager` · 藏卷衔珠
+### 12. `@heluo/forge-plugin-skills-manager` · 藏卷衔珠
 * **所属模块**：本地技能管理与企业 Nacos 公共技能库（Local Skills & Enterprise Registry）
 * **动势构想**：苍螭昂首衔浮珠，新月龙躯环护中央双页拱卷典籍；明珠象征精选共享技能节点，卷册象征本地与企业公共技能沉淀，32px 小尺寸下仍保持清晰脊缝与珠形剪影。
 
@@ -152,7 +152,7 @@ A world-class minimalist tech logo emblem for Heluo Forge Skills Manager represe
 
 ---
 
-### 13. `@heluo/forge-devops-workbench` · 玄螭中枢
+### 13. `@heluo/forge-plugin-devops-workbench` · 玄螭中枢
 * **所属模块**：DOP 研发协同工作台（Unified DevOps Workbench & Delivery Flow）
 * **动势构想**：以河洛苍螭新月躯壳环抱三联精炼中枢轻轨看板（1 枚左纵主栏 + 2 枚右叠卡片模块），全面取代早期的蓝橙小火箭图标，呼应工作台「跨平台待办 + 三大进展看板」产品形态。
 
@@ -162,7 +162,7 @@ A world-class minimalist tech logo emblem for Heluo Forge DevOps Workbench repre
 
 ---
 
-### 14. `@heluo/forge-engineering` · 玄螭矩尺
+### 14. `@heluo/forge-engineering-bundle` · 玄螭矩尺
 * **所属模块**：研发工程套件与交付流水线聚合包（Full-Lifecycle R&D Engineering Suite）
 * **动势构想**：苍螭新月环抱一枚建筑与精密制造级的 L 型工程矩尺与校准方标，从视觉上与 `@heluo/forge-cli` 的终端锐角符号 `>` 明确区隔，体现系统级工程规范、多包装配与交付准星。
 
@@ -172,7 +172,7 @@ A world-class minimalist tech logo emblem for Heluo Forge Engineering representi
 
 ---
 
-### 15. `@heluo/forge-experts` · 群螭协鸣
+### 15. `@heluo/forge-plugin-experts` · 群螭协鸣
 * **所属模块**：专家智能体路由与多角色协同（Specialist Agent Routing & Collaboration）
 * **动势构想**：苍螭龙躯温柔环护三枚呈等边共鸣阵列排布的精炼节点，喻示多位领域专家智能体协同呼应与汇聚决策，取代早期白底单人轮廓方块。
 

@@ -73,8 +73,8 @@
 ## 5. 测试
 
 - `tests/cli-entry-parity.test.mjs`（根目录）：两包词表/形态矩阵/解析结论/原因码逐条相等，且两份实现都在包内（不是转发）。
-- `packages/forge-devops/test/`：发现 r18 反转用例、选中只取 spawnable、只读面 `rejected` 非空、readiness FAIL、自检报告与 HTTP 路由、页面字典与形状。
-- `packages/forge-gitee/test/`：`cli-entry` 解析用例、快照真实候选、装配期注入解析后路径。
+- `packages/forge-plugin-devops/test/`：发现 r18 反转用例、选中只取 spawnable、只读面 `rejected` 非空、readiness FAIL、自检报告与 HTTP 路由、页面字典与形状。
+- `packages/forge-plugin-gitee/test/`：`cli-entry` 解析用例、快照真实候选、装配期注入解析后路径。
 - 纪律：删掉一条判据必须能说明为何失效；新增判据须能被变异转红（改回宽松判定应使对应用例失败）。
 
 ## 6. 风险与未验证项
@@ -86,6 +86,6 @@
 
 ## 7. 交付物
 
-- `packages/forge-devops/`：`entry-form`/`cli-discovery`/`cli-config`/`cli-access`/`readiness`/`http`/`index`/`client.js`/`package.json` 与测试。
-- `packages/forge-gitee/`：`runtime-config`/`cli-entry`/`config-access`/`index`/`package.json` 与测试。
+- `packages/forge-plugin-devops/`：`entry-form`/`cli-discovery`/`cli-config`/`cli-access`/`readiness`/`http`/`index`/`client.js`/`package.json` 与测试。
+- `packages/forge-plugin-gitee/`：`runtime-config`/`cli-entry`/`config-access`/`index`/`package.json` 与测试。
 - 文档：两包设计文档与 README、`docs/contracts/dop-cli-spec.md` 附注、`docs/teamflow/memory.md`。

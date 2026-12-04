@@ -141,7 +141,7 @@ P3 的第一批「流程闸接入四条纯参数规则」在 PR #417（另一分
 - P0 schema 注记中只保留 `categories` 的装载期拒绝；`protectedPaths`、`paths.append`、`confirmation`、`content` 不再列为“未接入拒绝”。
 - 不复制字段表，与 `forge-policy.md` 交叉引用。
 
-**AC-15 `packages/forge-policy/README.md` 与实施计划（P2）**
+**AC-15 `packages/forge-core-policy/README.md` 与实施计划（P2）**
 - README 删除“未实现的开关置真一律装载期拒绝”的全局表述；三条新开关分别说明默认关闭、三态与失败关闭；受保护路径段改为“工作区九类 + 追加式配置 + 工作区外交沙箱”。
 - README 增加 `/policy-audit [N]` 一句话入口；`enforceProcessRules` 单列为“待 #417”，不与本 PR 的四项混写。
 - `docs/plans/2026-11-19-policy-minimal-gates.md` 的 P3 交付行写“本 PR 交付四项（三个开关 + 只读命令）；P3 总体验收待 #417 合入”，验收列由“八开关全开”改为“七开关全开”；状态行写“进行中”，不得写“已完成”或“未开始”。

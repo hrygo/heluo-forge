@@ -73,7 +73,7 @@ let keychain;
 try {
   ({ Context } = await load('@deepseek-ai/cordis'));
   ({ default: LocalProvider } = await load('@deepseek-ai/dsh-credentials-local'));
-  keychain = await import(pathToFileURL(join(repo, 'packages/forge-credentials-keychain/src/index.mjs')).href);
+  keychain = await import(pathToFileURL(join(repo, 'packages/forge-core-credentials-keychain/src/index.mjs')).href);
 } catch (error) {
   console.error(`credentials-composition: cannot load the host SDK or the plugin: ${error.message}`);
   rmSync(work, { recursive: true, force: true });

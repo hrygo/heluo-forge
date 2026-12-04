@@ -30,8 +30,8 @@ import { fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const TAG = 'v1.2.3';
-const ENTRY = '@heluo/forge-enterprise';
-const ENGINEERING = '@heluo/forge-engineering';
+const ENTRY = '@heluo/forge-enterprise-bundle';
+const ENGINEERING = '@heluo/forge-engineering-bundle';
 
 // Historical combined artifacts retain their own Nacos contract. They do not
 // use the current employee build's environment allowlist.
@@ -262,7 +262,7 @@ test('the package is complete, self-verifying and carries the configuration wher
         role: 'enterprise',
         name: ENTRY,
         version: '1.2.3-corp.1',
-        file: 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz',
+        file: 'enterprise-plugin/heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz',
         sha256: result.packages[0].sha256,
       },
       {
@@ -270,7 +270,7 @@ test('the package is complete, self-verifying and carries the configuration wher
         name: ENGINEERING,
         // Configuration-neutral, paired to the exact private base.
         version: '1.2.3-corp.1',
-        file: 'engineering-plugin/heluo-forge-engineering-1.2.3-corp.1.tgz',
+        file: 'engineering-plugin/heluo-forge-engineering-bundle-1.2.3-corp.1.tgz',
         sha256: result.packages[1].sha256,
       },
     ],

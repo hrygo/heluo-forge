@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import * as iam from '@heluo/forge-iam';
-import * as manager from '@heluo/forge-skills-manager';
+import * as iam from '@heluo/forge-core-iam';
+import * as manager from '@heluo/forge-plugin-skills-manager';
 
 // Use the manager's pinned development SDK; the repository test owns the
 // cross-package IAM contract, while the manager's own verify stays independent.
-const managerRequire = createRequire(new URL('../packages/forge-skills-manager/package.json', import.meta.url));
+const managerRequire = createRequire(new URL('../packages/forge-plugin-skills-manager/package.json', import.meta.url));
 const { Context } = await import(pathToFileURL(managerRequire.resolve('@deepseek-ai/cordis')).href);
 
 test('an independently mounted manager scope can dynamically inject the same Host IAM service', async () => {

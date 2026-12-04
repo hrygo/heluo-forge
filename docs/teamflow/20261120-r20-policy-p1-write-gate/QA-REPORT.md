@@ -1,7 +1,7 @@
 # QA-REPORT · r20 P1 受控写安全基线（身份 / 子代理 / 确认卡片 / 决策复用）
 
 - 需求夹：`docs/teamflow/20261120-r20-policy-p1-write-gate/`（PRD 21 条 AC、TECHNICAL §5 API 契约）
-- 测试对象：`packages/forge-policy` P1 交付 + `packages/forge-devops`、`packages/forge-gitee` 的 `callId` 透传
+- 测试对象：`packages/forge-core-policy` P1 交付 + `packages/forge-plugin-devops`、`packages/forge-plugin-gitee` 的 `callId` 透传
 - 结论：**可验收**。P0/P1/P2 缺陷 0；1 条 P3 加固观察；未完成项均为环境受限的实机核验（见 §6）
 
 ## 1. 范围与环境
@@ -18,12 +18,12 @@
 | # | 检查 | 命令（仓库根） | 结果 |
 |---|---|---|---|
 | E1 | 全量门禁（AC-19） | `PATH=$HOME/.nvm/versions/node/v24.21.0/bin:$PATH pnpm check` | **exit 0**：tests 4409 / pass 4406 / fail 0 / cancelled 0 / skipped 3（3 skip 为既有环境门控） |
-| E2 | policy 单包（AC-1~17 用例面） | `cd packages/forge-policy && node --test` | exit 0：**315/315 pass**，0 fail，0 skip |
+| E2 | policy 单包（AC-1~17 用例面） | `cd packages/forge-core-policy && node --test` | exit 0：**315/315 pass**，0 fail，0 skip |
 | E3 | 主路径 E2E 探针（独立于单测） | `node logs/teamflow/tf-mwo9owz2-ov2any/scripts/qa-r20-mainpath.mjs` | exit 0：**26/26 checks pass** |
 | E4 | 接口一致性（0a/0a2） | `node logs/teamflow/tf-mwo9owz2-ov2any/scripts/qa-r20-interface.mjs` | exit 0：**21/21 checks pass** |
 | E5 | 空白/产物门禁 | `git diff --check` | exit 0 |
 | E6 | 提交面卫生（0c） | `git status --porcelain --untracked-files=all` | 34 项；`node_modules/`、`dist/`、`*.tgz`、`logs/`、`.env` **0 命中**（`.gitignore:85` 覆盖 `logs/`） |
-| E7 | 无新增依赖（AC-19） | `git diff -- packages/forge-policy/package.json` | 仅 `./confirm`/`./delegation`/`./reuse` 三个 exports，**依赖 0 变更** |
+| E7 | 无新增依赖（AC-19） | `git diff -- packages/forge-core-policy/package.json` | 仅 `./confirm`/`./delegation`/`./reuse` 三个 exports，**依赖 0 变更** |
 | E8 | 文档口径（AC-18） | `grep -rn "八开关全部可用\|所有受控写都会弹卡" README.md packages docs --include=*.md \| grep -v docs/teamflow` | 0 命中；README/DETAIL/设计文档均为「三开关已实现、其余五个装载期报错 / 只 push 与 DOP 弹卡 / 120000 ms / 32 条 LRU」 |
 
 ### 2.1 E3 主路径探针覆盖（host 事件面 `tools/pre-execute → guard → 操作体 → tools/post-execute` 真实顺序驱动）
@@ -62,7 +62,7 @@
 
 **P0/P1/P2 缺陷：未发现。**
 
-> 观察（不计缺陷）：首次 `pnpm check`（pinned 24.21.0，负载下）出现 1 例 cancelled —— `packages/forge-iam/test/model-transport-sqlite.test.mjs:430` 10s 超时；该包未被本交付改动，单跑 17/17 pass 3.4s。第二次全量 **exit 0 / 0 cancelled**，与 dev 证据一致，判定为负载偶发；记录以供 CI 抖动排查。
+> 观察（不计缺陷）：首次 `pnpm check`（pinned 24.21.0，负载下）出现 1 例 cancelled —— `packages/forge-core-iam/test/model-transport-sqlite.test.mjs:430` 10s 超时；该包未被本交付改动，单跑 17/17 pass 3.4s。第二次全量 **exit 0 / 0 cancelled**，与 dev 证据一致，判定为负载偶发；记录以供 CI 抖动排查。
 
 ## 4. 验收项映射（PRD AC-1~21）
 

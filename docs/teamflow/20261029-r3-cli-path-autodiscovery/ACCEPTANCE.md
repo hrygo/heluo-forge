@@ -13,7 +13,7 @@
 | # | 命令 | 实测结果 |
 |---|---|---|
 | 1 | `pnpm check` | exit 0 · **1211/1211** pass · docs / repo / 全仓测试全绿 |
-| 2 | `cd packages/forge-devops && node --test "test/*.test.mjs"` | exit 0 · **425/425** pass |
+| 2 | `cd packages/forge-plugin-devops && node --test "test/*.test.mjs"` | exit 0 · **425/425** pass |
 | 3 | `bash logs/…/install-load-probe.sh` | exit 0 · **PASS install+load**（隔离 profile：装入 → 激活 → 9 工具 → 卸载） |
 | 4 | `node logs/…/qa-r3-cli-mainpath.mjs` | exit 0 · **13/13**（A1–A6 / B1–B7，含状态码矩阵与 4097 字符零写盘） |
 | 5 | `node logs/…/qa-r3-client-render.mjs` | exit 0 · **14/14**（渲染态保存 / 409 / 降级只读 / 失焦即拒） |
@@ -37,7 +37,7 @@
 | AC-9 非法值逐字段拒 | P0 | 逐字段原因、冲突不覆盖、原配置不动 | 矩阵 26/27 漂移 0；B2 400/409/422/503；B7 4097 字符 → 422 且 `edits=0`、4096 不误伤 | 通过 |
 | AC-10 回显边界 | P0 | 路径/endpoint 只在配置页内 | B5：错误体/响应头/脱敏描述零路径；验收人直跑 `describeCliAccess` 零命中 | 通过 |
 | AC-11 环境变量仍可用 | P1 | 三层互不排斥，任一成功即可用 | 三层矩阵 env 行；验收人直跑 env 解析 ready | 通过 |
-| AC-12 文档 UI 优先 | P1 | 配置页步骤在前、环境变量降为兜底、六键表 | `packages/forge-devops/README.md`：`配置（配置页优先，环境变量兜底）` 在 `环境变量兜底（CI / 无界面 profile）` 之前，含六键表与 `.exe` 限制；补丁注释同口径；仓库内另无在册 devops 安装/UAT 长文（旧长文仅存于未合并 worktree） | 通过 |
+| AC-12 文档 UI 优先 | P1 | 配置页步骤在前、环境变量降为兜底、六键表 | `packages/forge-plugin-devops/README.md`：`配置（配置页优先，环境变量兜底）` 在 `环境变量兜底（CI / 无界面 profile）` 之前，含六键表与 `.exe` 限制；补丁注释同口径；仓库内另无在册 devops 安装/UAT 长文（旧长文仅存于未合并 worktree） | 通过 |
 | AC-13 证据纪律 | P0 | 命令/时间/宿主/OS/来源类型齐全，未跑标 NOT RUN | `QA-REPORT.md` §1–§9 + 本文件 §2/§5；未跑项逐条标 NOT RUN | 通过 |
 | AC-14 零回退 | P0 | 白名单/四状态/幂等/审计/提交信息校验不退化 | 包内 425/425、根 1211/1211、`READ_REASONS` 11 码、工具 9 个、`policy-guard`/适配器未改 | 通过 |
 | AC-15 可回滚 | P1 | 清空/卸载回到自动发现、无残留 | B4 清空回落；`cli-access` 全空走删除路径；README「回滚」段 | 通过 |
@@ -52,7 +52,7 @@
 
 ## 5. 遗留、未验范围与风险
 
-1. **R3-1（P3，QA 编号，验收人复核仍在）**：`packages/forge-devops/client.js:52` 注释写「等值关系由 `test/client-shape.test.mjs` 的跨面矩阵用例守着」，实际矩阵在 `test/client-rule-parity.test.mjs`（`client-shape.test.mjs` 内 `MATRIX`/`buildCliPatch`/`validateConfigField` 命中 0）。功能零影响，随后续改动改指即可，不阻断。
+1. **R3-1（P3，QA 编号，验收人复核仍在）**：`packages/forge-plugin-devops/client.js:52` 注释写「等值关系由 `test/client-shape.test.mjs` 的跨面矩阵用例守着」，实际矩阵在 `test/client-rule-parity.test.mjs`（`client-shape.test.mjs` 内 `MATRIX`/`buildCliPatch`/`validateConfigField` 命中 0）。功能零影响，随后续改动改指即可，不阻断。
 2. **NOT RUN（环境限制，非交付缺陷）**：Windows 实机零配置（AC-1/2）、真实浏览器点击走查（AC-6/7）、真实 web profile 重启（AC-8，且该 profile 现存 2026-10-28 的 `file://` UAT 段需先删再装）、`0.2.1-rc.3` 差分、企业 `dop.exe` 离线探针与安装目录分布（PRD openQuestion F1/F2）。
 3. **构建产物提示**：`dist/UAT-WINDOWS.md`（11:34 生成的旧口径，仍写环境变量为前置）与 `dist/heluo-forge-devops-0.1.0.tgz`（11:32，早于 r3 改动）位于被 `.gitignore:41` 忽略的 `dist/`，**不属本次交付**，勿作为 r3 包或 UAT 材料分发；发布前须重建。
 4. **企业安装/UAT 长文**（`enterprise-install-and-uat.md`）目前只存在于未合并 worktree `.agents/worktrees/fix-acceptance-20261026/`，合入时须按 AC-12 新口径改写。

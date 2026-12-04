@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * #15 / D4 宿主管线端到端证据：把 `@heluo/forge-devops` 真的挂进宿主 profile，
+ * #15 / D4 宿主管线端到端证据：把 `@heluo/forge-plugin-devops` 真的挂进宿主 profile，
  * 让模型自决调用只读工具，用**会话记录 + 适配器调用日志**两头对证。
  *
  * 断言（每个模式各自判定）：
@@ -37,8 +37,8 @@ if (process.env.DSH_HOME === undefined) {
 }
 
 const target = 'group/repo#1';
-const devopsPackage = resolve(here, '../../packages/forge-devops/src/index.mjs');
-const policyPackage = resolve(here, '../../packages/forge-policy/src/index.mjs');
+const devopsPackage = resolve(here, '../../packages/forge-plugin-devops/src/index.mjs');
+const policyPackage = resolve(here, '../../packages/forge-core-policy/src/index.mjs');
 const readerPackage = resolve(here, 'devops-reader-probe-plugin.mjs');
 const dir = mkdtempSync(join(tmpdir(), `forge-devops-read-${mode}-`));
 const readerLog = join(dir, 'reader-calls.jsonl');

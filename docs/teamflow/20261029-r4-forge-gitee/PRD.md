@@ -7,9 +7,9 @@
 
 ### 1.1 背景
 
-企业研发事实（仓库、Issue、PR、评审记录）落在 Gitee 侧，而本仓库现有 `@heluo/forge-devops` 的仓库通道是 **GitHub 语义**：`packages/forge-devops/src/gh-adapter.mjs` 固定了 `GH_REPO_FIELDS`/`GH_ISSUE_FIELDS`/`GH_PR_FIELDS` 与 `-R <repo>` 参数形态，并用 `mergedAt`、`statusCheckRollup` 判定合入与检查状态。企业已有的 `gh` 是 **Gitee CLI**——命令名相同，字段与语义不同。若继续在同一个适配器里加分支，两套语义会共用同一张字段表，最终表现为"查得到、读错义"。
+企业研发事实（仓库、Issue、PR、评审记录）落在 Gitee 侧，而本仓库现有 `@heluo/forge-devops` 的仓库通道是 **GitHub 语义**：`packages/forge-plugin-devops/src/gh-adapter.mjs` 固定了 `GH_REPO_FIELDS`/`GH_ISSUE_FIELDS`/`GH_PR_FIELDS` 与 `-R <repo>` 参数形态，并用 `mergedAt`、`statusCheckRollup` 判定合入与检查状态。企业已有的 `gh` 是 **Gitee CLI**——命令名相同，字段与语义不同。若继续在同一个适配器里加分支，两套语义会共用同一张字段表，最终表现为"查得到、读错义"。
 
-`packages/forge-gitee/` 目前只有 README（状态=规划），无清单、源码、测试；`docs/design/plugins/forge-gitee.md`（V0.2.0，草案）已给出形态结论（复用 CLI、不自建 MCP、不交叉编译）。本需求把该结论落成一个**可安装、可回滚、可验证**的插件包。
+`packages/forge-plugin-gitee/` 目前只有 README（状态=规划），无清单、源码、测试；`docs/design/plugins/forge-gitee.md`（V0.2.0，草案）已给出形态结论（复用 CLI、不自建 MCP、不交叉编译）。本需求把该结论落成一个**可安装、可回滚、可验证**的插件包。
 
 ### 1.2 已定前提（用户已确认，不再讨论）
 
@@ -91,12 +91,12 @@ token 只从环境注入、输出零回显；所有子进程经唯一 `execFile`
 
 | 编号 | 判据（可测） | 优先级 | 验证方式 |
 |---|---|---|---|
-| AC-1 | `packages/forge-gitee/package.json` 的 `dsh.bundle.patch` 指向存在的 `./cordis.patch.yml`；该文件 insert 行的 `name` **精确等于** `@heluo/forge-gitee`（包根名，不得写子路径）；两份声明均可被解析 | P0 | `node --test` 用例：解析清单 + 解析补丁 + 断言包名等值；断言文件存在 |
+| AC-1 | `packages/forge-plugin-gitee/package.json` 的 `dsh.bundle.patch` 指向存在的 `./cordis.patch.yml`；该文件 insert 行的 `name` **精确等于** `@heluo/forge-gitee`（包根名，不得写子路径）；两份声明均可被解析 | P0 | `node --test` 用例：解析清单 + 解析补丁 + 断言包名等值；断言文件存在 |
 | AC-2 | `files` 覆盖 `src`、`cordis.patch.yml`、`README.md`；打包 dry-run 清单含 `package/cordis.patch.yml` 与 `package/src/index.mjs`，不含 `test/`、`node_modules/`、`*.tgz` | P0 | `npm pack --dry-run --json` 清单断言 + `node scripts/check-bundle-tarballs.mjs` |
 | AC-3 | 安装单元（`buildBundle({entry:'@heluo/forge-gitee'})` 产物）内 `package.json`：`dependencies` 全为真实 semver、`bundledDependencies` 覆盖 `@heluo/forge-policy`，`workspace:\|file:\|link:` 正则**零命中**；源码清单沿用仓库约定 `workspace:*`，不得直接作为安装单元；宿主给的 `readFileSync('package.json')` 检查在**仓库根**退出码 0 | P0 | 构建命令 + `tar -xOf <tgz> package/package.json` + 正则 grep 退出码 |
-| AC-4 | `src/` 对 `@deepseek-ai/*` 与 `react` 的 import 数 = 0（宿主能力经 ctx 注入）；`dependencies` 仅 `@heluo/forge-policy`；若引入宿主包，只允许出现在 `peerDependencies` 且每项在 `peerDependenciesMeta` 标 `optional` | P0 | `grep -rn "@deepseek-ai/\|from 'react'" packages/forge-gitee/src` 计数为 0 + 清单断言 |
+| AC-4 | `src/` 对 `@deepseek-ai/*` 与 `react` 的 import 数 = 0（宿主能力经 ctx 注入）；`dependencies` 仅 `@heluo/forge-policy`；若引入宿主包，只允许出现在 `peerDependencies` 且每项在 `peerDependenciesMeta` 标 `optional` | P0 | `grep -rn "@deepseek-ai/\|from 'react'" packages/forge-plugin-gitee/src` 计数为 0 + 清单断言 |
 | AC-5 | 包内无 `lib/`、`dist/` 或其他生成目录；安装单元内 `package/src/index.mjs` 的 sha256 与工作区同名文件逐字节一致；`main`/`exports` 指向的文件在产物中全部存在 | P0 | 解包后 `shasum -a 256` 双向比对；产物文件清单核对 |
-| AC-6 | `node --input-type=module -e "await import('./packages/forge-gitee/src/index.mjs')"` 退出码 0；模块顶层不访问未注入的 `ctx.settings`/`ctx.tools`、不发起子进程与网络；`apply()` 遇缺能力返回可读错误（`POLICY_HOST_UNAVAILABLE` 语义）而非顶层未捕获异常 | P0 | 命令退出码 + 用例：import 后断言无副作用、且不依赖宿主 |
+| AC-6 | `node --input-type=module -e "await import('./packages/forge-plugin-gitee/src/index.mjs')"` 退出码 0；模块顶层不访问未注入的 `ctx.settings`/`ctx.tools`、不发起子进程与网络；`apply()` 遇缺能力返回可读错误（`POLICY_HOST_UNAVAILABLE` 语义）而非顶层未捕获异常 | P0 | 命令退出码 + 用例：import 后断言无副作用、且不依赖宿主 |
 | AC-7 | `cordis.patch.yml` 自带非空 `config.catalog`：3 条只读 `gitee.repository.read` / `gitee.issue.read` / `gitee.pr.read`（`kind: read`、`enabled: true`），**0 条 write**；显式 `config.audit`（`sink: memory`、`allowNonDurable: true`）；插件 entry 带显式 `config: {}`；离线 `compileCatalog` 后 3 条可用；catalog 为空时工具必须 `denied` 而非静默放行 | P0 | 解析补丁 + 直接调 `compileCatalog` 断言条数与 kind；空 catalog 反向用例<br>r7 修订：原文结论为「3 条只读、compileCatalog 后 3 条可用」；现为 4 条（3 读 + 1 只读判定，kind: read、target 逐字 change、egress: allow），0 条 write 与「空 catalog 即 denied」不变。 |
 | AC-8 | 由**主 agent** 在探测到的 profile 目录（`$DSH_HOME/profiles/web`）执行 §10.3 安装；装后 profile `dependencies` 出现 `@heluo/forge-gitee`、`dsh.profile.bundles` 含包名；证据写明 dsh 版本（本机 0.2.1-rc.2，仓库目标 0.2.1-rc.3）、命令与时间 | P0 | 读 profile 清单 + 安装日志（不写死路径以外的东西；探测失败则问用户） |
 | AC-9 | 重启宿主后，启动日志/插件列表出现 `@heluo/forge-gitee`，其工具在工具列表中可枚举；不出现"无 client 声明而静默跳过"；仅有源码或 tarball 不算 | P0 | 加载后的工具列表证据（日志行/截图），与 dsh 版本同框 |
@@ -121,7 +121,7 @@ token 只从环境注入、输出零回显；所有子进程经唯一 `execFile`
 
 ### 4.1 在范围内
 
-1. **包骨架与装载面**：`packages/forge-gitee/{package.json,cordis.patch.yml,src/,test/,README.md}`；`dsh.bundle.patch` 声明；构建期闭包（`@heluo/forge-policy`）；离线测试进入 `node --test` 自动发现。
+1. **包骨架与装载面**：`packages/forge-plugin-gitee/{package.json,cordis.patch.yml,src/,test/,README.md}`；`dsh.bundle.patch` 声明；构建期闭包（`@heluo/forge-policy`）；离线测试进入 `node --test` 自动发现。
 2. **工具面 8 个**（命名与 devops 对齐，provider 前缀 `forge_gitee_`）：
    - 读：`forge_gitee_repository_read`、`forge_gitee_issue_read`、`forge_gitee_pr_read`
    - 写（默认禁用）：`forge_gitee_issue_write`（创建/评论）、`forge_gitee_pr_write`（建 PR：head/base；评论）、`forge_gitee_review_publish`（AI 意见发布/评论；受门禁）、`forge_gitee_review_record`（本地 `review.md` 记录）、`forge_gitee_delivery_gate`（提交信息校验 + 关闭条件判定，只读）
@@ -228,7 +228,7 @@ token 只从环境注入、输出零回显；所有子进程经唯一 `execFile`
 
 - 当前分支 `feat/devops-change-flow`；未提交改动仅 `docs/teamflow/20261029-r4-forge-gitee/`（本任务夹）。**不新建分支、不切换分支**；本轮产生的代码与文档改动留在该分支工作区。
 - 提交、推送、合并均需用户当次明确授权，本次未授权：**不提交、不推送**。worktree 中他人未提交改动一律不覆盖、不回退（不得 `git reset --hard` / `git checkout --`）。
-- 目录边界：代码与文档只写 `packages/forge-gitee/`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、本任务夹；不写宿主 `docs/<role>/`，不在项目根堆放日志。
+- 目录边界：代码与文档只写 `packages/forge-plugin-gitee/`、`docs/design/plugins/forge-gitee.md`、`docs/design/README.md`、本任务夹；不写宿主 `docs/<role>/`，不在项目根堆放日志。
 
 ### 10.3 安装与回滚（**由主 agent 执行**，子代理无工作区外写权限）
 

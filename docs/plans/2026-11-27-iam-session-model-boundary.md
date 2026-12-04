@@ -27,7 +27,7 @@
 
 ## 2. 当前调用链与目标边界
 
-[`service-state.mjs`](../../packages/forge-iam/src/service-state.mjs) 的 `view()` 调用模型 `getView()`，后者执行 `sample()` 并回读 `iam.getView()`。这一回边也负责处理部分没有现成通知的变化，例如普通网关回读清空摘要、另一 Host 替换同账号的登录实例，以及取消已结束的登录尝试。目录发布通过 [Host 装配](../../packages/forge-iam/src/index.mjs) 调用 `service.notifyView()`，触发会话监听、续期与到期调度。 [网关摘要采纳](../../packages/forge-iam/src/service-gateway.mjs) · [会话采纳](../../packages/forge-iam/src/service-reconcile.mjs) · [取消登录](../../packages/forge-iam/src/service-signin.mjs)
+[`service-state.mjs`](../../packages/forge-core-iam/src/service-state.mjs) 的 `view()` 调用模型 `getView()`，后者执行 `sample()` 并回读 `iam.getView()`。这一回边也负责处理部分没有现成通知的变化，例如普通网关回读清空摘要、另一 Host 替换同账号的登录实例，以及取消已结束的登录尝试。目录发布通过 [Host 装配](../../packages/forge-core-iam/src/index.mjs) 调用 `service.notifyView()`，触发会话监听、续期与到期调度。 [网关摘要采纳](../../packages/forge-core-iam/src/service-gateway.mjs) · [会话采纳](../../packages/forge-core-iam/src/service-reconcile.mjs) · [取消登录](../../packages/forge-core-iam/src/service-signin.mjs)
 
 ```mermaid
 flowchart LR
@@ -102,26 +102,26 @@ IAM 在 `getView()`、`watch()` 首帧、原生模型列表、预检与派发的
 
 | 修改落点 | 工作项 |
 |---|---|
-| `packages/forge-iam/src/service-state.mjs`、`state.mjs` | 抽取共享会话取样。状态轴保有会话、期限及会话、私有模型、公开帧三组监听集合与清理。`composeIamView()` 放在 `state.mjs`，复用 `createView()`。 |
-| `packages/forge-iam/src/service.mjs` | 经私有装配入口交付模型访问能力、订阅和 `publishModelView()`。公开门面在业务完成后组合各直接或嵌套视图。保留 `notifyView()` 的会话语义，以及令牌模块的两处直接会话监听。 |
-| `packages/forge-iam/src/service-signin.mjs`、`service-signout.mjs`、`service-reconcile.mjs`、`service-gateway.mjs`、`service-store.mjs` | 在 §2.2 的事件所有者完成采纳时交付信号。验证凭据写入使用当前凭据摘要，内部登录、退出和恢复流程消费会话样本。完整视图在这些业务结果返回后由门面组合。 |
-| `packages/forge-iam/src/index.mjs`、`managed-models.mjs` | 将运行时初始化、私有订阅、`onChange`、SDK 事件及销毁按实例接线。实例装配后由现有 `ready` 启动路径订阅并发现目录。从显式模型操作、定时器及 §2.2 的订阅推进运行时。模型 `getView(context)` 实现 §2.3 的纯投影。 |
+| `packages/forge-core-iam/src/service-state.mjs`、`state.mjs` | 抽取共享会话取样。状态轴保有会话、期限及会话、私有模型、公开帧三组监听集合与清理。`composeIamView()` 放在 `state.mjs`，复用 `createView()`。 |
+| `packages/forge-core-iam/src/service.mjs` | 经私有装配入口交付模型访问能力、订阅和 `publishModelView()`。公开门面在业务完成后组合各直接或嵌套视图。保留 `notifyView()` 的会话语义，以及令牌模块的两处直接会话监听。 |
+| `packages/forge-core-iam/src/service-signin.mjs`、`service-signout.mjs`、`service-reconcile.mjs`、`service-gateway.mjs`、`service-store.mjs` | 在 §2.2 的事件所有者完成采纳时交付信号。验证凭据写入使用当前凭据摘要，内部登录、退出和恢复流程消费会话样本。完整视图在这些业务结果返回后由门面组合。 |
+| `packages/forge-core-iam/src/index.mjs`、`managed-models.mjs` | 将运行时初始化、私有订阅、`onChange`、SDK 事件及销毁按实例接线。实例装配后由现有 `ready` 启动路径订阅并发现目录。从显式模型操作、定时器及 §2.2 的订阅推进运行时。模型 `getView(context)` 实现 §2.3 的纯投影。 |
 | `scripts/probe/run-iam-managed-models-probe.mjs` | 与真实 Host 使用同一私有端口，保持模拟宿主的正常进入和销毁路径。 |
 
-同步迁移 `packages/forge-iam/test/` 下直接创建运行时的 `automatic-renewal`、`gateway-save-confirmation`、`gateway-sqlite-regression`、`host-default-model`、`iam-call-recovery`、`managed-models`、`manual-models-backend`、`model-transport` 和 `model-transport-sqlite` 的 `.test.mjs` 夹具。`manual-models-backend.test.mjs` 直接构造状态轴的适用断言转到投影入口。`session-read-lock-recovery.test.mjs`、`session-renewal-view.test.mjs` 与 `iam-view-consumer.test.mjs` 的视图桩按新门面接线。
+同步迁移 `packages/forge-core-iam/test/` 下直接创建运行时的 `automatic-renewal`、`gateway-save-confirmation`、`gateway-sqlite-regression`、`host-default-model`、`iam-call-recovery`、`managed-models`、`manual-models-backend`、`model-transport` 和 `model-transport-sqlite` 的 `.test.mjs` 夹具。`manual-models-backend.test.mjs` 直接构造状态轴的适用断言转到投影入口。`session-read-lock-recovery.test.mjs`、`session-renewal-view.test.mjs` 与 `iam-view-consumer.test.mjs` 的视图桩按新门面接线。
 
 §3.2 的取样、投影、失效与发布作为一个可构建、可测试、可回退的代码单元。全部接线就绪后统一进入 §3.3。路由序列化、浏览器共享会话流、凭据及传输契约由 §4 的回归核对。
 
 ### 3.3 验证依赖边界与实现记录
 
 - [ ] 扩展 `service-state-structure.test.mjs`，核对运行时只依赖私有模型端口，显示投影链没有 `sample()` 或业务写入，模型 `onChange` 只通向展示发布。三条边分别在隔离副本恢复一次，记录各自守卫因对应越界失败，恢复后通过。沿用状态所有权和横向 import 守卫。
-- [ ] 运行 §4 的定向回归与全量离线检查，单独记录合成 Host 探针及目标环境证据。实现验收后，在 [IAM 详细设计](../design/plugins/forge-iam.md)、[模块 README](../../packages/forge-iam/README.md) 与 [模块验证记录](../design/verification/forge-iam.md) 回写边界、实测证据和目标环境待验项。
+- [ ] 运行 §4 的定向回归与全量离线检查，单独记录合成 Host 探针及目标环境证据。实现验收后，在 [IAM 详细设计](../design/plugins/forge-iam.md)、[模块 README](../../packages/forge-core-iam/README.md) 与 [模块验证记录](../design/verification/forge-iam.md) 回写边界、实测证据和目标环境待验项。
 
 ## 4. 验收与回退
 
 ### 4.1 可判定的回归
 
-表中的测试位于 `packages/forge-iam/test/`。新增用例使用正常的命令、路由、SDK 或已验证的投影入口。测试中的初始注册、触发点和清理结果均由屏障或可控时钟确认。
+表中的测试位于 `packages/forge-core-iam/test/`。新增用例使用正常的命令、路由、SDK 或已验证的投影入口。测试中的初始注册、触发点和清理结果均由屏障或可控时钟确认。
 
 | 场景与测试落点 | 通过条件 |
 |---|---|
@@ -149,13 +149,13 @@ IAM 在 `getView()`、`watch()` 首帧、原生模型列表、预检与派发的
   iam_test_root=$(mktemp -d) || exit 1
   export DSH_HOME="$iam_test_root/dsh"
 
-  node --test --test-timeout=120000 packages/forge-iam/test/*.test.mjs &&
+  node --test --test-timeout=120000 packages/forge-core-iam/test/*.test.mjs &&
     pnpm check &&
     git diff --check
 )
 ```
 
-准备目标版本的宿主后，按 [本地模拟测试指南](../../packages/forge-iam/docs/local-mock-testing.md#自动验证)配置 `DSH_BIN` 和 `DSH_NODE_MODULES`，单独运行 `node scripts/probe/run-iam-managed-models-probe.mjs`。记录实际宿主版本、目录注册、模拟对话、同登录续期与退出后拒绝。宿主缺失时记录该探针待验证。真实 Windows 制品、企业 IAM 与网关按 [PLAN-028 的目标环境判据](2026-11-27-iam-session-freshness.md#5-windows-与真实-iam-取证)单独取证。
+准备目标版本的宿主后，按 [本地模拟测试指南](../../packages/forge-core-iam/docs/local-mock-testing.md#自动验证)配置 `DSH_BIN` 和 `DSH_NODE_MODULES`，单独运行 `node scripts/probe/run-iam-managed-models-probe.mjs`。记录实际宿主版本、目录注册、模拟对话、同登录续期与退出后拒绝。宿主缺失时记录该探针待验证。真实 Windows 制品、企业 IAM 与网关按 [PLAN-028 的目标环境判据](2026-11-27-iam-session-freshness.md#5-windows-与真实-iam-取证)单独取证。
 
 ### 4.3 回退
 

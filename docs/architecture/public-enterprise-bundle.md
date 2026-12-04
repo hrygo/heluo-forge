@@ -144,7 +144,7 @@ miniceM 对比并选择以下两条候选：
 
 **受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。
 
-完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
+完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-plugin-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
 
 安装回执记录制品身份与核验范围，不代表实时挂载或登录；不得用回执、包文件或 dump 代替 Host 验收。只对已核验的本次底座与锁定宿主启用进程内原生管理保护；普通管理入口不可停用、卸载或替换受管底座，仍可选择、停用或卸载可选扩展。升级、修复和回退走授权维护入口，不放宽员工角色权限。锁失效应诊断并修复，不能回落到官方账号、仅 Key 或公网能力。
 
@@ -165,7 +165,7 @@ Skill 不依赖 Codex 专有接口、工具名或路径；由具备读取技能�
 | Skill | 实施范围 | 兼容性要求 |
 |---|---|---|
 | `.agents/skills/heluo-forge-release-bundle/` | 以问答方式向打包人员收集企业字段，调用 `release-delivery` 生成含私版插件、启动器、安装说明与校验和的员工 zip；提供制作脚本、初始化脚本及按需手册；不装配宿主安装包，不面向安装用户询问企业配置 | 不依赖 Codex 专有工具；制作脚本在 macOS 验证，并随公开 Release 取得；普通 SOP 支持不通过 Agent 手工运行 |
-| `packages/forge-engineering/skills/issue-delivery/` | 维护已有研发 Skill 的标准 frontmatter 与引用资源 | `name` 与 `issue-delivery` 目录一致；DSH 以 `enterprise-issue-delivery` 入口注册，保持按需加载（指令显式点名时模型可加载，交接执行前需用户确认）、卸载清理和原有 Teamflow 职责 |
+| `packages/forge-engineering-bundle/skills/issue-delivery/` | 维护已有研发 Skill 的标准 frontmatter 与引用资源 | `name` 与 `issue-delivery` 目录一致；DSH 以 `enterprise-issue-delivery` 入口注册，保持按需加载（指令显式点名时模型可加载，交接执行前需用户确认）、卸载清理和原有 Teamflow 职责 |
 
 现有 DSH provider 从 `clauses.json` 提供发现摘要并读取包内 Skill 正文。标准元数据与宿主摘要须有一致性约束，避免形成互相矛盾的维护入口；实际注册名称是宿主的命名空间映射，不要求改名或迁移已有 DSH 入口。元数据变更后须验证候选、正文及相对 `references/` 在真实目标宿主仍可读取，不能只凭标准文件校验宣称 DSH 已兼容。
 

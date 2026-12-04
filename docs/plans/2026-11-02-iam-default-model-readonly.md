@@ -18,7 +18,7 @@
 
 > **2026-11-05 用户决定**：内网环境官方模型不可用，“真实 Host 不自动写”导致首次登录新对话报 `session/model-unavailable`。当时决定在宿主默认模型可证明不可用时自动对齐；本计划所述 `reconcileDefaultModel()` 观察路径保持只读。
 >
-> **2026-11-12 用户确认**：默认模型始终由用户选择，目录刷新和启用集变更不自动写入宿主设置。现行行为见 [forge-iam 开发指南](<../../packages/forge-iam/docs/developer-guide.md#新对话默认模型只读观察>)。
+> **2026-11-12 用户确认**：默认模型始终由用户选择，目录刷新和启用集变更不自动写入宿主设置。现行行为见 [forge-iam 开发指南](<../../packages/forge-core-iam/docs/developer-guide.md#新对话默认模型只读观察>)。
 >
 > 编制依据：用户于 2026-11-02 明确选择“严格保护，真实 Host 不自动写”。同日只读 SDK 核验确认 currentSelection 没有 explicit 或明确空态，saveSelection 完整覆盖且排队，无条件提交、guard 或取消能力；记录式测试不补足这些契约。
 >
@@ -40,7 +40,7 @@
 
 ## 2. 文件职责与步骤
 
-一个 writer 独占[Host 入口](<../../packages/forge-iam/src/index.mjs>)与[IAM 服务](<../../packages/forge-iam/src/service.mjs>)，必要时新增小型只读协调模块；新增 `test/model-selection-host.test.mjs`。root 维护本计划、用户/开发指南、模块和验收索引；独立 reviewer 不写相同文件。
+一个 writer 独占[Host 入口](<../../packages/forge-core-iam/src/index.mjs>)与[IAM 服务](<../../packages/forge-core-iam/src/service.mjs>)，必要时新增小型只读协调模块；新增 `test/model-selection-host.test.mjs`。root 维护本计划、用户/开发指南、模块和验收索引；独立 reviewer 不写相同文件。
 
 内部接缝为工厂参数 `getModelSelectionServices()`，同步提供 `{ llm, agentDefaultModel }` 或缺失；这是本包组合函数，不是 SDK 新方法。Host 内部协调方法 `reconcileDefaultModel()` 返回冻结的 `{ mode: 'read-only', written: false, verified: false, reason }`，reason 只取固定枚举；不带原始选择、attempted、主体或异常，也不改动公开 view、HTTP 或 Remote。
 

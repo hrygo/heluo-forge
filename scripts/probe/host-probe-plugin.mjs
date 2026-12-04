@@ -259,7 +259,7 @@ export function apply(ctx) {
       }
     })();
     const availableProviderIds = llmService === undefined ? [] : llmService.listProviders().map((entry) => entry.id);
-    const { evaluateModelGate } = await import('../../packages/forge-iam/src/model-gate.mjs');
+    const { evaluateModelGate } = await import('../../packages/forge-core-iam/src/model-gate.mjs');
     await step('model-gate-denies-on-measured-host-state', async () => {
       const measured = evaluateModelGate({
         signedIn: false,
@@ -297,7 +297,7 @@ export function apply(ctx) {
 
     // #13 AC6：默认模型写入接线。判定用宿主实测状态，写入用记录式 sink（**不写**真实设置，
     // 也不碰正在使用的会话），最后再读一次真实选择确认没有被改动。
-    const { applyModelSelection } = await import('../../packages/forge-iam/src/model-gate.mjs');
+    const { applyModelSelection } = await import('../../packages/forge-core-iam/src/model-gate.mjs');
     await step('model-selection-write-guard-on-measured-host', async () => {
       const enterprise = { provider: 'enterprise-probe', model: 'probe-model' };
       const disabledProviders = ['deepseek'];
@@ -503,7 +503,7 @@ export function apply(ctx) {
 
     // 五类开关：把宿主实测的依赖事实喂给组合声明（纯判定，不注册任何东西），
     // 再附一组合成输入验证"全就绪即全开"与"关一类不影响其他类"。
-    const { resolveSwitches } = await import('../../packages/forge-engineering/src/switches.mjs');
+    const { resolveSwitches } = await import('../../packages/forge-engineering-bundle/src/switches.mjs');
     const policyProvenReady = ['guard-deny-zero-side-effect', 'guard-monotonic-no-force-allow', 'pre-execute-async-deny']
       .every((id) => checks.find((entry) => entry.id === id)?.ok === true);
     const measuredIdentity = ctx.get('iam') === undefined ? 'missing' : 'ready';
@@ -550,8 +550,8 @@ export function apply(ctx) {
 
     // #13 AC8/AC1：IAM 插件缺席、挂载后未就绪、禁用（dispose）后企业调用是否 fail closed；
     // 独占冲突用"真实机制 + 夹具服务"注入，观察真实状态机是否转 error（不 ready）。
-    const iamPlugin = await import('../../packages/forge-iam/src/index.mjs');
-    const { checkExclusive } = await import('../../packages/forge-iam/src/exclusive.mjs');
+    const iamPlugin = await import('../../packages/forge-core-iam/src/index.mjs');
+    const { checkExclusive } = await import('../../packages/forge-core-iam/src/exclusive.mjs');
     await step('iam-absent-and-disabled-fail-closed', async () => {
       const request = { enterprise: { provider: 'enterprise', model: 'corp-model' }, gatewayCredential: 'present' };
       const absent = ctx.get('iam') === undefined;
@@ -565,7 +565,7 @@ export function apply(ctx) {
       let conflictState = null;
       let mountDiagnostics = null;
       if (pluginApi) {
-        const { validateConfig } = await import('../../packages/forge-iam/src/config.mjs');
+        const { validateConfig } = await import('../../packages/forge-core-iam/src/config.mjs');
         const configResult = validateConfig({});
         const child = ctx.plugin(iamPlugin.apply, {});
         await sleep(30);
@@ -679,7 +679,7 @@ export function apply(ctx) {
     });
 
     await step('protected-root-resolution', async () => {
-      const { resolveConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-policy/src/index.mjs');
+      const { resolveConfig, resolveProtectedRoots, matchProtected } = await import('../../packages/forge-core-policy/src/index.mjs');
       const home = process.env.DSH_HOME;
       const config = resolveConfig({ paths: { append: ['$DSH_HOME/probe-protected/**'] } });
       const roots = resolveProtectedRoots(config.protectedPaths, { DSH_HOME: home });

@@ -47,13 +47,13 @@
 
 | 验收项 | 判据（摘要） | 实测命令 | 结果 |
 |---|---|---|---|
-| AC-1 | 目录恰 4 条（3 读 + 1 判定）、judge `kind:read`/`target` 逐字 `change`/`egress:allow`/`enabled`、0 条 write | `t1-judge-default-envelope.mjs`；`cd packages/forge-gitee && node --test test/entry.test.mjs` | pass（catalogSize 4；编译后 `egress` 仍 `allow`） |
+| AC-1 | 目录恰 4 条（3 读 + 1 判定）、judge `kind:read`/`target` 逐字 `change`/`egress:allow`/`enabled`、0 条 write | `t1-judge-default-envelope.mjs`；`cd packages/forge-plugin-gitee && node --test test/entry.test.mjs` | pass（catalogSize 4；编译后 `egress` 仍 `allow`） |
 | AC-2 | 判定默认可用：`done`/`rule=ready`/`executed:false`/`remote_calls:0`；**照描述写也到 `done`** | 同上 + `gate-judge-criteria-parity.mjs` + `actions.test.mjs:570` 门禁用例 | pass（返修后成立） |
 | AC-3 | 4 个写工具仍 `denied` + `unregistered-action`；门禁 operation 仅判定 1 次 | `t1-judge-default-envelope.mjs` | pass（4× denied；信件封无 `executed` 键） |
 | AC-4 | 断言名含「默认登记判定、不默认登记写」+ 删 judge 行变异必红、还原 sha256 一致 | `mutation-judge-default.mjs` | pass（两腿 exit 0，`afterHashStable=true`） |
-| AC-5 | `criteria` 含 unknown → `status:unknown`、固定 reason、不计通过 | `cd packages/forge-gitee && node --test test/actions.test.mjs` | pass（含在 177/177 内） |
+| AC-5 | `criteria` 含 unknown → `status:unknown`、固定 reason、不计通过 | `cd packages/forge-plugin-gitee && node --test test/actions.test.mjs` | pass（含在 177/177 内） |
 | AC-6 | 缺参 / 非法入参 fail closed，零子进程 | 同上 | pass |
-| AC-7 | 判定零副作用：适配器/execFile 0 次、`executed:false`、无 close/merge 通道、不产审批台账 | 探针信封 + `grep -rn "child_process" packages/forge-gitee/src` | pass |
+| AC-7 | 判定零副作用：适配器/execFile 0 次、`executed:false`、无 close/merge 通道、不产审批台账 | 探针信封 + `grep -rn "child_process" packages/forge-plugin-gitee/src` | pass |
 | AC-8 | fail-closed 仍只要 3 条读；缺 judge 时挂载成功、判定降级 `denied` | 探针 `ac8` 段 | pass |
 | AC-9 | `dsh.bundle.patch` 存在、`files` 白名单含 `cordis.patch.yml` | 产物 `package.json` 解包 | pass（`files:["src","cordis.patch.yml","README.md"]`） |
 | AC-10 | 产物无 `workspace:`、真版本依赖 + bundledDependencies | 解包 `package.json` | pass（`grep -c workspace:` = 0；`@heluo/forge-policy 0.1.0` 且 bundled） |
@@ -87,7 +87,7 @@
 
 | 复核点 | 结论 |
 |---|---|
-| 蓝图「权限事实只改补丁层」 | 遵守：唯一权限事实在 `packages/forge-gitee/cordis.patch.yml` 第 4 条，由 `compileCatalog` 装配期编译；源码无开关，`assertReadCatalog` 仍只要 3 条读 |
+| 蓝图「权限事实只改补丁层」 | 遵守：唯一权限事实在 `packages/forge-plugin-gitee/cordis.patch.yml` 第 4 条，由 `compileCatalog` 装配期编译；源码无开关，`assertReadCatalog` 仍只要 3 条读 |
 | 返修是否越界 | 否：返修只动 `src/gitee-delivery.mjs`（新增 `conclusionOf` :269、归一递归 :299）与 `src/gitee-actions.mjs` 的描述文本；门禁/四状态/写动作/策略包零改动 |
 | 接口一致性（0a） | pass：`conclusionOf`(:269) 被 `:299` 调用；`evaluateCriterion(item, raw, currentCommit = null)`(:293) 的递归调用参数形状（对象 `{status}`）与对象分支(:361) 一致——A3 腿实测三种 status 与 `count`/`decision` 形态全部落地；`GITEE_WRITE_TOOLS`(4)/`GITEE_JUDGE_TOOLS`/`GITEE_TOOLS`(8)/`buildGiteeTools` 均实际导出且被测试与探针成功导入 |
 | 重复实现 / 该抽未抽 | 无：目录真源唯一（`grep -rln "gitee.delivery.judge"` 无第二份目录副本）；判定与写在常量层各成一集合 |
@@ -98,23 +98,23 @@
 | 编号 | round-2 级 | 功能模块 | 复验 Check command（原文照跑） | 复验实测 | 结论 |
 |---|---|---|---|---|---|
 | DEF-1 | 已闭合（原 P2） | forge-gitee 判定工具面（模型面参数描述） | `node logs/teamflow/tf-mvutl9xh-fjab7l/scripts/judge-criteria-doc-parity.mjs`；Pass criterion：exit 0 且「描述取值」腿 `ready=true` + 控制腿 `ready=true` | exit 0；A1 描述取值整表 `ready=true`、B 控制腿 `ready=true`、A2 12/12、A3 7/7、A4 32/32 | **闭合**：描述已改为「取值 pass\|fail\|unknown（四项通用）+ 对象事实写法」，实现加 `conclusionOf` 归一；两者双向一致 |
-| DEF-1 回归门禁 | 新增并生效 | 包内测试 | `cd packages/forge-gitee && node --test test/actions.test.mjs` | pass（21 例含 `:570`「AC-2 模型面描述与判定接受面一致」；从真实注册定义读描述回放） | 闭合；变异脚本证明该门禁会红（基线绿→变异红→还原 sha256 一致） |
+| DEF-1 回归门禁 | 新增并生效 | 包内测试 | `cd packages/forge-plugin-gitee && node --test test/actions.test.mjs` | pass（21 例含 `:570`「AC-2 模型面描述与判定接受面一致」；从真实注册定义读描述回放） | 闭合；变异脚本证明该门禁会红（基线绿→变异红→还原 sha256 一致） |
 | 缺陷类命中数对比 | 一致 | — | dev 宣称「类扫描 1 站点 1→1」；本轮独立重算 | 站点数 **1→1**（gitee 工具描述里唯一声明判定结论取值的站点 = `criteria`）；该类不一致数 **1→0**；横向扩展扫描 31 个枚举取值 × 2 包 = 0 缺失 | 与修复摘要**一致** |
 | OBS-1 | P3 仍开 | 门禁口径 | `node --test "tests/*.test.mjs"` | 117 tests / 114 pass / 0 fail / **3 skipped**（既有环境 skip：`dsh` 不在 PATH 的 bundle 装/升/卸 rehearsal ×2 + host probe ×1），本轮未新增 skip | 保持观察 |
-| OBS-2 | P3 仍开 | 架构 | `node -e "import('./packages/forge-gitee/src/gitee-tools.mjs').then(m=>console.log(Array.isArray(m.buildGiteeTools(new Proxy({},{get:()=>async()=>({})})))))"` | `true`（蓝图写 `Record<string, ToolDefinition>`，实为 8 条数组；无功能影响） | 保持观察 |
+| OBS-2 | P3 仍开 | 架构 | `node -e "import('./packages/forge-plugin-gitee/src/gitee-tools.mjs').then(m=>console.log(Array.isArray(m.buildGiteeTools(new Proxy({},{get:()=>async()=>({})})))))"` | `true`（蓝图写 `Record<string, ToolDefinition>`，实为 8 条数组；无功能影响） | 保持观察 |
 | OBS-3 | P3 仍开 | 文档卫生 | `grep -rn '3 条只读\|5 个受控写' docs/teamflow/20261030-r7-judge-default-catalog` | 10 处（PRD 5 / TECHNICAL 3 / 前一轮本报告 2），均为引述被取代措辞或 grep 命令本体（AC-16 明示例外） | 保持观察 |
 | OBS-4 | P3 仍开 | 版本控制 | `git status --porcelain \| grep TEAM-FULL-INSTALL` | 仍为未跟踪文件（既有团队分发包说明，非本次产物） | 保持观察 |
-| OBS-5（本轮新提） | P3 | 文档卫生（测试注释） | `grep -rn '5 个写工具' packages/forge-gitee/test/` | `test/host-contract.test.mjs:6`、`test/helpers/fake-host.mjs:209` 两处注释仍写「5 个写工具」，描述 r4 期 D-1 事故；不在 AC-16 grep 范围（该 AC 只覆盖 README/design/任务夹），仅注释、无契约影响 | 观察 |
+| OBS-5（本轮新提） | P3 | 文档卫生（测试注释） | `grep -rn '5 个写工具' packages/forge-plugin-gitee/test/` | `test/host-contract.test.mjs:6`、`test/helpers/fake-host.mjs:209` 两处注释仍写「5 个写工具」，描述 r4 期 D-1 事故；不在 AC-16 grep 范围（该 AC 只覆盖 README/design/任务夹），仅注释、无契约影响 | 观察 |
 
 ## 5. 缺陷表（仅 OPEN）
 
 | 编号 | 严重级 | 功能模块 | 复现步骤 | 期望行为 | 实际行为 | 关联验收项 | 检测命令 | 通过判据 |
 |---|---|---|---|---|---|---|---|---|
 | OBS-1 | P3 | 门禁口径 | 读 AC-18 字面「0 skip」 | 套件 0 skip | 3 条既有**环境** skip（`dsh` 不在 PATH 的 bundle 装/升/卸 rehearsal ×2、host probe ×1），本次交付未新增 | AC-18 | `node --test "tests/*.test.mjs" 2>&1 \| grep -E "^ℹ (tests\|pass\|fail\|skipped)"` | - |
-| OBS-2 | P3 | 架构（蓝图措辞） | 读 TECH 蓝图 `buildGiteeTools -> Record<string, ToolDefinition>` | 返回 Record | 实为 8 条数组（调用方按数组迭代，无功能影响） | - | `node -e "import('./packages/forge-gitee/src/gitee-tools.mjs').then(m=>console.log(Array.isArray(m.buildGiteeTools(new Proxy({},{get:()=>async()=>({})})))))"` | - |
+| OBS-2 | P3 | 架构（蓝图措辞） | 读 TECH 蓝图 `buildGiteeTools -> Record<string, ToolDefinition>` | 返回 Record | 实为 8 条数组（调用方按数组迭代，无功能影响） | - | `node -e "import('./packages/forge-plugin-gitee/src/gitee-tools.mjs').then(m=>console.log(Array.isArray(m.buildGiteeTools(new Proxy({},{get:()=>async()=>({})})))))"` | - |
 | OBS-3 | P3 | 文档卫生 | 在 r7 任务夹内 grep 旧措辞 | 任务夹不引旧措辞 | 10 处引述被取代措辞或 grep 命令本体（AC-16 允许的例外），会让后人 grep 时命中任务夹 | AC-16 | `grep -rn '3 条只读\|5 个受控写' docs/teamflow/20261030-r7-judge-default-catalog` | - |
 | OBS-4 | P3 | 版本控制 | `git status --porcelain` | 只含本需求改动 | 另有未跟踪 `TEAM-FULL-INSTALL.md`（既有团队敏感扫描工具分发包说明，非本次交付产物），提交前需确认是否纳入 | AC-20 | `git status --porcelain \| grep TEAM-FULL-INSTALL` | - |
-| OBS-5 | P3 | 文档卫生（测试注释） | `grep -rn '5 个写工具' packages/forge-gitee/test/` | 注释与现口径一致 | 两处注释仍写「5 个写工具」（r4 期事故记述）；仅注释、不影响契约 | AC-16（范围外） | `grep -rn '5 个写工具' packages/forge-gitee/test/` | - |
+| OBS-5 | P3 | 文档卫生（测试注释） | `grep -rn '5 个写工具' packages/forge-plugin-gitee/test/` | 注释与现口径一致 | 两处注释仍写「5 个写工具」（r4 期事故记述）；仅注释、不影响契约 | AC-16（范围外） | `grep -rn '5 个写工具' packages/forge-plugin-gitee/test/` | - |
 
 **未发现 OPEN 的 P0 / P1 / P2 缺陷**；未发现「文件存在但主路径不工作」类问题（主路径由真策略装配探针 + 177 例包内用例实跑）。
 
