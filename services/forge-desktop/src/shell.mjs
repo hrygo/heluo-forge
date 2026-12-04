@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { appendDiagnostic, diagnosisRecord, externalOpenFailed, failureRecord, firstRunDone, firstRunStopped, iamLoginRecord, installerVerdict, statusQuery } from './diagnostic.mjs';
@@ -12,6 +12,7 @@ import {
   locateEnterpriseAssets,
   readDesktopIamPolicy,
   readFirstRunMarker,
+  stageEnterpriseAssets,
   writeFirstRunMarker,
 } from './first-run.mjs';
 import { createDesktopIamLogin } from './iam-login.mjs';
@@ -70,6 +71,7 @@ const WORKSPACE_CONNECTION_FAILURES = new Set([
 const GUIDANCE = Object.freeze({
   ASSETS_NOT_FOUND: '未找到企业资产包。请确认员工包已随应用放置，然后从托盘菜单重试。',
   ASSETS_INVALID: '企业资产包不完整或已被改动。请重新放置完整的员工包，然后从托盘菜单重试。',
+  ASSETS_ARCHIVE_INVALID: '无法缓存企业插件归档。请检查应用数据目录是否可写且未被篡改，然后从托盘菜单重试。',
   FIRST_RUN_FAILED: '企业插件初始化失败。回到企业网络后从托盘菜单「重试企业配置」续跑；仍然失败时请联系管理员并提供错误码。',
   FIRST_RUN_FOUNDATION_UNVERIFIED: '首次配置未能验证企业底座、选中的插件和内嵌宿主版本。请使用同批员工包并联系管理员。',
   FIRST_RUN_MARKER: '无法记录初始化结果。请检查应用数据目录是否可写后重新启动。',
@@ -323,8 +325,14 @@ export function startShell(electron, options) {
         archiveIncompatibleProfile({ profileDir, markerPath, now });
       }
     }
+    const dshHome = typeof resolvedEnv?.DSH_HOME === 'string' && resolvedEnv.DSH_HOME !== ''
+      ? resolvedEnv.DSH_HOME
+      : (typeof profileDir === 'string' && profileDir !== '' ? dirname(dirname(profileDir)) : null);
+    const installAssets = dshHome === null
+      ? assets
+      : stageEnterpriseAssets({ assets, archiveRoot: join(dshHome, 'enterprise-archives') });
     const finishing = initializeProfile({
-      assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
+      assets: installAssets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec, profile, dsh: embeddedCommand, pnpmStore,
     }).then(async (outcome) => {
       // Recheck the installed profile before recording setup. Quit waits for this
       // check together with the installer, rather than leaving an independent child.

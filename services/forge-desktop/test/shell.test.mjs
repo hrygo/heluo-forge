@@ -3778,3 +3778,29 @@ test('non-target failure omits diagnose=1 and ignores #heluo-diagnose', async (t
   await tick();
   assert.equal(probed, 0);
 });
+
+test('first run stages enterprise archives under DSH_HOME so overwriting the app dir keeps old tarballs', async (t) => {
+  const dshHome = mkdtempSync(join(tmpdir(), 'forge-shell-dsh-home-'));
+  t.after(() => rmSync(dshHome, { recursive: true, force: true }));
+  const profileDir = join(dshHome, 'profiles', 'heluo-desktop');
+  const fx = world(t, {
+    profile: 'heluo-desktop',
+    profileDir,
+    resolveEnv: async () => ({ PATH: '/usr/bin', DSH_HOME: dshHome }),
+  });
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true);
+  assert.equal(fx.installs.length, 1);
+
+  const releaseArgIndex = fx.installs[0].argv.indexOf('--release');
+  assert.notEqual(releaseArgIndex, -1);
+  const passedPluginDir = fx.installs[0].argv[releaseArgIndex + 1];
+  const manifestDigest = sha256Of(readFileSync(join(fx.pkg.directory, 'employee-manifest.json')));
+  const expectedStagedDir = join(dshHome, 'enterprise-archives', manifestDigest.slice(0, 12), 'enterprise-plugin');
+  assert.equal(passedPluginDir, expectedStagedDir);
+
+  // Even after the app install directory is replaced, the staged tarball remains intact for --maintenance upgrades.
+  const expectedTgzHash = sha256Of(readFileSync(join(fx.pkg.directory, TARBALL)));
+  rmSync(fx.pkg.directory, { recursive: true, force: true });
+  assert.equal(sha256Of(readFileSync(join(expectedStagedDir, 'heluo-forge-enterprise-bundle-1.2.3-corp.1.tgz'))), expectedTgzHash);
+});
