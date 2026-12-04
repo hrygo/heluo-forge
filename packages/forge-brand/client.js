@@ -717,16 +717,28 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    const cangchiPlayers = new Set();
-    const cangchiReplaySubscribers = new Set();
-    const canReplayCangchi = () => cangchiPlayers.size > 0;
-    function subscribeCangchiReplay(notify) {
-      cangchiReplaySubscribers.add(notify);
-      return () => cangchiReplaySubscribers.delete(notify);
-    }
+    const CangchiContext = React.createContext?.(null);
+    const unavailableReplay = () => false;
+    const subscribeStaticReplay = () => () => {};
 
-    function triggerCangchiSwim() {
-      for (const play of cangchiPlayers) play();
+    function createCangchiSeat() {
+      const listeners = new Set();
+      let available = false;
+      const seat = {
+        player: null,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        canReplay: () => available,
+        setAvailable(value) {
+          if (value === available) return;
+          available = value;
+          for (const listener of listeners) listener();
+        },
+        replay: () => seat.player?.play(),
+      };
+      return seat;
     }
 
     /**
@@ -737,6 +749,9 @@ window.__ModuleLoader__.load({
      */
     const CANGCHI_START_ANGLE = Math.PI * 7 / 6;
     const ORBIT_TARGET_SELECTOR = '.heluo-hero-mark';
+    const ORBIT_BRAND_SELECTOR = '[data-heluo-hero-brand]';
+    // Keep the minimum headroom of the earlier animation lane.
+    const ORBIT_MIN_HEADROOM = 149;
     const HERO_EDITORS_SELECTOR =
       'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), [contenteditable]:not([contenteditable="false"])';
 
@@ -745,19 +760,27 @@ window.__ModuleLoader__.load({
       return fraction * fraction * (3 - 2 * fraction);
     }
 
-    function orbitLayout(canvas, width, height) {
+    function orbitLayout(canvas, width, height, view, brandElement, markElement, composerElement) {
       const bounds = canvas.getBoundingClientRect();
-      const frame = canvas.closest('.heluo-hero-frame');
-      const mark = (frame?.querySelector(ORBIT_TARGET_SELECTOR) ?? canvas.ownerDocument.querySelector(ORBIT_TARGET_SELECTOR))?.getBoundingClientRect();
-      const brand = (frame?.querySelector('[data-heluo-hero-brand]') ?? canvas.ownerDocument.querySelector('[data-heluo-hero-brand]'))?.getBoundingClientRect();
+      const brand = brandElement?.getBoundingClientRect();
+      const mark = markElement?.getBoundingClientRect();
+      if (!brand?.width || !brand.height || !mark?.width || !mark.height || !bounds.width || !bounds.height) return null;
+      const viewport = view.visualViewport;
+      const viewLeft = viewport?.offsetLeft ?? 0;
+      const viewTop = viewport?.offsetTop ?? 0;
+      const viewRight = viewLeft + (viewport?.width ?? view.innerWidth ?? bounds.right);
+      const viewBottom = viewTop + (viewport?.height ?? view.innerHeight ?? bounds.bottom);
+      if (brand.bottom <= viewTop || brand.top >= viewBottom || brand.right <= viewLeft || brand.left >= viewRight) return null;
+      const headroom = Math.min(bounds.bottom, viewBottom, brand.top) - Math.max(bounds.top, viewTop);
+      if (headroom < ORBIT_MIN_HEADROOM) return null;
       const narrow = width < 620;
-      const card = frame?.querySelector('[data-composer-card]')?.getBoundingClientRect();
+      const card = composerElement?.getBoundingClientRect();
       const composer = card?.width && card?.height ? {
         left: card.left - bounds.left, top: card.top - bounds.top,
         right: card.right - bounds.left, bottom: card.bottom - bounds.top,
       } : null;
-      const badgeX = mark?.width ? mark.left - bounds.left + mark.width / 2 : width * (narrow ? .24 : .382);
-      const badgeY = mark?.height ? mark.top - bounds.top + mark.height / 2 : height * (narrow ? .36 : .3645);
+      const badgeX = mark.left - bounds.left + mark.width / 2;
+      const badgeY = mark.top - bounds.top + mark.height / 2;
       if (!narrow) {
         return {
           cx: width * .499, cy: height * 360 / 760,
@@ -767,9 +790,7 @@ window.__ModuleLoader__.load({
         };
       }
 
-      const titleTop = brand?.height
-        ? brand.top - bounds.top
-        : Math.min(height - 140, Math.max(142, height * 9 / 14 - 234));
+      const titleTop = brand.top - bounds.top;
       const available = Math.max(44, titleTop - 10);
       const short = Math.max(0, Math.min(1, (180 - available) / 38));
       const cy = Math.min(116, available * .5 + 3 * short);
@@ -1574,13 +1595,16 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function attachCangchiOrbit(canvas) {
+    function attachCangchiOrbit(canvas, seat) {
       const noop = { play: () => {}, dispose: () => {} };
       if (!canvas || typeof canvas.getContext !== 'function') return noop;
       const mainCtx = canvas.getContext('2d');
       if (mainCtx === null) return noop;
       const doc = canvas.ownerDocument;
       if (!doc || typeof doc.createElement !== 'function') return noop;
+      const frame = canvas.closest('.heluo-hero-frame');
+      if (!frame) return noop;
+      const view = doc.defaultView ?? window;
 
       const maskCanvas = doc.createElement('canvas');
       const maskCtx = maskCanvas.getContext?.('2d') ?? null;
@@ -1618,6 +1642,7 @@ window.__ModuleLoader__.load({
       let height = 0;
       let dpr = 1;
       let orbit = null;
+      let observedLayout = [];
       let codeTextureDirty = true;
       let cachedWakeFont = '';
       let cachedWakeFontUnit = -1;
@@ -1637,15 +1662,9 @@ window.__ModuleLoader__.load({
 
       const currentTime = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
       const moving = () => !(media?.matches);
-      const laidOut = () => !disposed && width > 0 && height > 0;
+      const laidOut = () => !disposed && orbit !== null;
       const drawable = () => laidOut() && !(doc.hidden);
-      const syncReplayAvailability = () => {
-        const available = laidOut() && moving();
-        if (available === cangchiPlayers.has(play)) return;
-        if (available) cangchiPlayers.add(play);
-        else cangchiPlayers.delete(play);
-        for (const notify of cangchiReplaySubscribers) notify();
-      };
+      const syncReplayAvailability = () => seat.setAvailable(drawable() && moving());
 
       const refreshTheme = () => {
         if (typeof getComputedStyle !== 'function') return false;
@@ -2252,6 +2271,7 @@ window.__ModuleLoader__.load({
         if (nextW <= 0 || nextH <= 0) {
           width = nextW;
           height = nextH;
+          orbit = null;
           if (startedAt !== null) pausedAt ??= currentTime();
           cancelTick();
           syncReplayAvailability();
@@ -2269,28 +2289,37 @@ window.__ModuleLoader__.load({
           canvas.height = pixelH;
         }
         mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        orbit = orbitLayout(canvas, width, height);
+        const brand = frame.querySelector(ORBIT_BRAND_SELECTOR);
+        const mark = brand?.querySelector(ORBIT_TARGET_SELECTOR);
+        const composer = frame.querySelector('[data-composer-card]');
+        const layout = [brand, mark, composer].filter(Boolean);
+        for (const element of observedLayout) if (!layout.includes(element)) sizeObserver?.unobserve(element);
+        for (const element of layout) if (!observedLayout.includes(element)) sizeObserver?.observe(element);
+        observedLayout = layout;
+        const wasLaidOut = laidOut();
+        orbit = orbitLayout(canvas, width, height, view, brand, mark, composer);
         refreshTheme();
         if (startedAt !== null) {
           const now = currentTime();
-          if (pausedAt !== null) {
-            startedAt += now - pausedAt;
-            pausedAt = null;
-          }
           if (drawable() && moving()) {
+            if (pausedAt !== null) {
+              startedAt += now - pausedAt;
+              pausedAt = null;
+              lastFrameAt = -Infinity;
+            }
             paint(now);
             scheduleTick();
+          } else {
+            pausedAt ??= now;
+            cancelTick();
+            if (wasLaidOut && !orbit && !doc.hidden) mainCtx.clearRect(0, 0, width, height);
           }
         } else if (autoplayPending) play();
         syncReplayAvailability();
       };
 
-      const scheduleResize = ([entry]) => {
+      const scheduleResize = () => {
         if (disposed) return;
-        if (entry.contentRect.width <= 0 || entry.contentRect.height <= 0) {
-          resize();
-          return;
-        }
         if (layoutRaf) return;
         if (typeof requestAnimationFrame === 'function') {
           layoutRaf = requestAnimationFrame(() => {
@@ -2326,22 +2355,10 @@ window.__ModuleLoader__.load({
         if (doc.hidden) {
           if (startedAt !== null) pausedAt ??= currentTime();
           cancelTick();
+          syncReplayAvailability();
           return;
         }
-        if (autoplayPending) {
-          resize();
-          return;
-        }
-        if (startedAt !== null && moving() && drawable()) {
-          const now = currentTime();
-          if (pausedAt !== null) {
-            startedAt += now - pausedAt;
-            pausedAt = null;
-          }
-          lastFrameAt = -Infinity;
-          paint(now);
-          scheduleTick();
-        }
+        resize();
       };
 
       const play = () => {
@@ -2358,7 +2375,11 @@ window.__ModuleLoader__.load({
         scheduleTick();
       };
 
-      const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
+      const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+        const collapsed = entries.some(({ target, contentRect }) => target === canvas && (!contentRect.width || !contentRect.height));
+        if (collapsed) resize();
+        else scheduleResize();
+      }) : null;
       sizeObserver?.observe(canvas);
       const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleTheme) : null;
       if (doc.documentElement) {
@@ -2367,14 +2388,23 @@ window.__ModuleLoader__.load({
           attributeFilter: ['data-ds-theme-source', 'data-ds-dark-theme', 'style', 'class'],
         });
       }
-      const editorHost = canvas.closest('.heluo-hero-frame') ?? doc;
+      const layoutObserver = typeof MutationObserver === 'function' ? new MutationObserver((records) => {
+        const composer = frame.querySelector('[data-composer-card]');
+        if (records.some(({ target }) => !composer?.contains(target))) scheduleResize();
+      }) : null;
+      layoutObserver?.observe(frame, { childList: true, subtree: true });
       const editingEvents = ['beforeinput', 'input', 'compositionstart'];
       const onEdit = (event) => {
-        if (startedAt === null || !event.target?.closest?.(HERO_EDITORS_SELECTOR)) return;
-        stop();
+        if (!event.target?.closest?.(HERO_EDITORS_SELECTOR)) return;
+        autoplayPending = false;
+        if (startedAt !== null) stop();
       };
-      for (const event of editingEvents) editorHost.addEventListener(event, onEdit, true);
+      for (const event of editingEvents) frame.addEventListener(event, onEdit, true);
       doc.addEventListener?.('visibilitychange', onVisibility);
+      doc.addEventListener?.('scroll', scheduleResize, true);
+      view.addEventListener?.('resize', scheduleResize);
+      view.visualViewport?.addEventListener('resize', scheduleResize);
+      view.visualViewport?.addEventListener('scroll', scheduleResize);
       media?.addEventListener?.('change', scheduleTheme);
       darkMedia?.addEventListener?.('change', scheduleTheme);
       resize();
@@ -2395,8 +2425,13 @@ window.__ModuleLoader__.load({
           themeRaf = 0;
           sizeObserver?.disconnect();
           themeObserver?.disconnect();
-          for (const event of editingEvents) editorHost.removeEventListener(event, onEdit, true);
+          layoutObserver?.disconnect();
+          for (const event of editingEvents) frame.removeEventListener(event, onEdit, true);
           doc.removeEventListener?.('visibilitychange', onVisibility);
+          doc.removeEventListener?.('scroll', scheduleResize, true);
+          view.removeEventListener?.('resize', scheduleResize);
+          view.visualViewport?.removeEventListener('resize', scheduleResize);
+          view.visualViewport?.removeEventListener('scroll', scheduleResize);
           media?.removeEventListener?.('change', scheduleTheme);
           darkMedia?.removeEventListener?.('change', scheduleTheme);
         },
@@ -2460,12 +2495,17 @@ window.__ModuleLoader__.load({
     /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
-      const replayAvailable = React.useSyncExternalStore?.(subscribeCangchiReplay, canReplayCangchi, () => false);
+      const seat = CangchiContext ? React.useContext(CangchiContext) : null;
+      const replayAvailable = React.useSyncExternalStore?.(
+        seat?.subscribe ?? subscribeStaticReplay,
+        seat?.canReplay ?? unavailableReplay,
+        unavailableReplay,
+      );
       const markProps = replayAvailable
         ? {
           className: 'heluo-hero-mark heluo-hero-mark-btn',
           type: 'button',
-          onClick: triggerCangchiSwim,
+          onClick: seat.replay,
           'aria-label': '重放苍螭动效',
           title: '重放苍螭动效',
         }
@@ -2521,25 +2561,27 @@ window.__ModuleLoader__.load({
 
     /** `conversation.hero.frame`：首页渲染装饰层，宿主子树在两种状态下保持同一父级和位置。 */
     function HeroFrameLayer({ hero, children } = {}) {
-      const orbitRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
+      const seatRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
+      seatRef.current ??= createCangchiSeat();
+      const seat = seatRef.current;
       const bindCanvas = (node) => {
-        orbitRef.current?.dispose?.();
-        orbitRef.current = node ? attachCangchiOrbit(node) : null;
+        seat.player?.dispose();
+        seat.player = node ? attachCangchiOrbit(node, seat) : null;
       };
-      const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, []) : bindCanvas;
+      const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, [seat]) : bindCanvas;
 
       const onClick = (event) => {
-        if (!orbitRef.current || event?.button !== 0) return;
+        if (!seat.player || event?.button !== 0) return;
         const target = event.target;
         const frame = event.currentTarget;
         if (!target || !frame || typeof target.closest !== 'function') return;
         if (target.closest(HERO_CONTROLS_SELECTOR)) return;
         const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
         if (selection && !selection.isCollapsed && frame.contains?.(selection.anchorNode)) return;
-        orbitRef.current.play();
+        seat.replay();
       };
 
-      return h(
+      const frame = h(
         'div',
         { className: 'heluo-hero-frame', onClick: hero ? onClick : undefined },
         hero ? h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }) : null,
@@ -2551,6 +2593,7 @@ window.__ModuleLoader__.load({
         }) : null,
         children,
       );
+      return CangchiContext ? h(CangchiContext.Provider, { value: seat }, frame) : frame;
     }
 
     /** 已报告过的席位注册失败：同步路径上内外两层都会遇到同一个错误，只报一次。 */

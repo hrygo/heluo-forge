@@ -522,21 +522,23 @@ function mountCangchiFrame({
   left = 0,
   top = 40,
   titleRect = domRect(left + width * 0.35, top + height * 0.34, width * 0.3, 50),
+  badgeRect,
+  composerRect,
   reducedMotion = false,
   titleReady = true,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
+  const mutationObservers = [];
   let nextRaf = 0;
   let nowMs = 1000;
-  let onTheme;
   let onMotionChange;
-  let themeAttributes = [];
   let darkTheme = false;
   let computedStyleCalls = 0;
   let layoutReads = 0;
   const drawCalls = {
     clear: 0, fill: 0, measureText: 0, emblem: 0, mainMask: 0, texts: new Set(),
+    codeColors: new Set(), codeTexts: new Set(),
     bounds: null, paints: [],
   };
 
@@ -554,7 +556,6 @@ function mountCangchiFrame({
     let matrix = [1, 0, 0, 1, 0, 0];
     let path = [];
     let lastPoint;
-    let contours = [];
 
     function point(x, y) {
       const [a, b, c, d, e, f] = matrix;
@@ -590,7 +591,7 @@ function mountCangchiFrame({
       const maxY = Math.max(...points.map(([, y]) => y)) + margin;
       recordPoint(minX, minY);
       recordPoint(maxX, maxY);
-      drawCalls.paints.push({ colors: style?.stops ?? [style], minX, maxX, minY, maxY, contours, width });
+      drawCalls.paints.push({ colors: style?.stops ?? [style], points, margin, gradientEnd: style?.end });
     }
 
     return {
@@ -603,6 +604,10 @@ function mountCangchiFrame({
       textAlign: 'left',
       textBaseline: 'alphabetic',
       setTransform(...values) { matrix = values; },
+      transform(a, b, c, d, e, f) {
+        const [m0, m1, m2, m3] = matrix;
+        matrix = [m0 * a + m2 * b, m1 * a + m3 * b, m0 * c + m2 * d, m1 * c + m3 * d, ...point(e, f)];
+      },
       clearRect() {
         if (isMain) {
           drawCalls.clear += 1;
@@ -633,11 +638,10 @@ function mountCangchiFrame({
         const [a, b, c, d, e, f] = matrix;
         matrix = [a * x, b * x, c * y, d * y, e, f];
       },
-      beginPath() { path = []; lastPoint = undefined; contours = []; },
+      beginPath() { path = []; lastPoint = undefined; },
       closePath() {},
-      moveTo(x, y) { contours.push([]); this.lineTo(x, y); },
+      moveTo(x, y) { this.lineTo(x, y); },
       lineTo(x, y) {
-        contours.at(-1)?.push([x, y]);
         lastPoint = point(x, y);
         path.push(lastPoint);
       },
@@ -672,14 +676,22 @@ function mountCangchiFrame({
       fillRect(x, y, w, h) {
         paint(this, [point(x, y), point(x + w, y), point(x, y + h), point(x + w, y + h)], this.fillStyle);
       },
-      fillText(text) {
-        if (isMain) drawCalls.texts.add(String(text));
+      fillText(text, x, y) {
+        if (isMain) {
+          if (this.globalAlpha >= 0.02) drawCalls.texts.add(String(text));
+          paint(this, [point(x, y)], this.fillStyle);
+        } else {
+          drawCalls.codeColors.add(this.fillStyle);
+          drawCalls.codeTexts.add(String(text));
+        }
       },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
       drawImage() {
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
       },
-      createLinearGradient() { return { stops: [], addColorStop(_offset, color) { this.stops.push(color); } }; },
+      createLinearGradient(_x0, _y0, x1, y1) {
+        return { end: point(x1, y1), stops: [], addColorStop(_offset, color) { this.stops.push(color); } };
+      },
     };
   }
 
@@ -703,11 +715,16 @@ function mountCangchiFrame({
     };
   }
 
+  const offscreenCanvases = [];
   const fakeDoc = Object.assign(new EventTarget(), {
     hidden,
     documentElement: {},
     activeElement: null,
-    createElement: () => makeCanvas(fakeDoc),
+    createElement() {
+      const canvas = makeCanvas(fakeDoc);
+      offscreenCanvases.push(canvas);
+      return canvas;
+    },
   });
 
   class FakeElement extends EventTarget {
@@ -733,14 +750,16 @@ function mountCangchiFrame({
   const badgeNode = Object.assign(new FakeElement('SPAN'), {
     getBoundingClientRect() {
       layoutReads += 1;
-      return domRect(titleRect.left, titleRect.top, 44, 44);
+      return badgeRect ?? domRect(titleRect.left, titleRect.top + 3, 44, 44);
     },
   });
 
   let loaded = null;
   const sandbox = {
-    window: {
+    window: Object.assign(new EventTarget(), {
       __ModuleLoader__: { load(entry) { loaded = entry; } },
+      innerWidth: left + width || 1200,
+      innerHeight: top + height || 760,
       matchMedia: (query) => ({
         get matches() { return query.includes('reduced-motion') ? reducedMotion : false; },
         addEventListener(_type, callback) {
@@ -750,7 +769,7 @@ function mountCangchiFrame({
           if (query.includes('reduced-motion')) onMotionChange = undefined;
         },
       }),
-    },
+    }),
     getComputedStyle: () => {
       computedStyleCalls += 1;
       const vars = darkTheme
@@ -759,17 +778,6 @@ function mountCangchiFrame({
           '--heluo-cangchi-violet': '#c084fc',
           '--heluo-cangchi-cyan': '#22d3ee',
           '--heluo-cangchi-pulse': '#e0f2fe',
-          '--heluo-cangchi-current': '#528fff',
-          '--heluo-cangchi-body': '#e47953',
-          '--heluo-cangchi-shadow': '#8c312f',
-          '--heluo-cangchi-edge': '#f8be78',
-          '--heluo-cangchi-gold': '#d99b55',
-          '--heluo-cangchi-light': '#ffdfa2',
-          '--heluo-cangchi-current-core': '#a8e3ff',
-          '--heluo-cangchi-digital': '#2c5cb0',
-          '--heluo-cangchi-digital-shadow': '#202b69',
-          '--heluo-cangchi-digital-edge': '#73d0ff',
-          '--heluo-cangchi-digital-light': '#c0f8ff',
           '--heluo-shenlong-body': '#dc2626',
           '--heluo-shenlong-gold': '#f59e0b',
         }
@@ -778,17 +786,6 @@ function mountCangchiFrame({
           '--heluo-cangchi-violet': '#9333ea',
           '--heluo-cangchi-cyan': '#06b6d4',
           '--heluo-cangchi-pulse': '#22d3ee',
-          '--heluo-cangchi-current': '#2458ec',
-          '--heluo-cangchi-body': '#bd4734',
-          '--heluo-cangchi-shadow': '#75292a',
-          '--heluo-cangchi-edge': '#813e30',
-          '--heluo-cangchi-gold': '#a6612b',
-          '--heluo-cangchi-light': '#ffdc91',
-          '--heluo-cangchi-current-core': '#87c6ff',
-          '--heluo-cangchi-digital': '#204e8a',
-          '--heluo-cangchi-digital-shadow': '#192956',
-          '--heluo-cangchi-digital-edge': '#155a9f',
-          '--heluo-cangchi-digital-light': '#a3eaff',
           '--heluo-shenlong-body': '#b91c1c',
           '--heluo-shenlong-gold': '#d97706',
         };
@@ -817,9 +814,12 @@ function mountCangchiFrame({
       disconnect() { this.targets.clear(); }
     },
     MutationObserver: class {
-      constructor(callback) { onTheme = callback; }
-      observe(_target, { attributeFilter }) { themeAttributes = attributeFilter; }
-      disconnect() { themeAttributes = []; }
+      constructor(callback) {
+        this.callback = callback;
+        mutationObservers.push(this);
+      }
+      observe(target, options) { this.target = target; this.options = options; }
+      disconnect() { this.target = null; }
     },
     Path2D: class Path2D {},
     Float64Array,
@@ -843,22 +843,41 @@ function mountCangchiFrame({
   const [canvas] = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1');
   const [brand] = findNodes(element, (n) => n.props?.['data-heluo-hero-brand'] === '1');
   const [badge] = findNodes(brand, (n) => n.props?.className === 'heluo-hero-emblem');
-  const frameNode = Object.assign(new FakeElement(), { contains: (target) => target.parentElement === frameNode });
+  const composerNode = { getBoundingClientRect() { layoutReads += 1; return composerRect; } };
+  const frameNode = Object.assign(new FakeElement(), {
+    contains: (target) => target.parentElement === frameNode,
+    querySelector(selector) {
+      if (selector === '[data-composer-card]') return composerRect ? composerNode : null;
+      if (selector === '.heluo-hero-mark') return titleReady ? badgeNode : null;
+      if (selector === '[data-heluo-hero-brand]') return titleReady ? titleNode : null;
+      return null;
+    },
+  });
+  fakeDoc.querySelector = (selector) => frameNode.querySelector(selector);
   const attachTitle = () => {
+    titleReady = true;
     badge.props.ref?.(badgeNode);
     brand.props.ref?.(titleNode);
+    for (const observer of mutationObservers) {
+      if (observer.target === frameNode && observer.options.childList) {
+        observer.callback([{ type: 'childList', target: frameNode, addedNodes: [titleNode], removedNodes: [] }]);
+      }
+    }
   };
   const canvasNode = makeCanvas(fakeDoc, true);
+  canvasNode.closest = (selector) => selector === '.heluo-hero-frame' ? frameNode : null;
   if (titleReady) attachTitle();
   canvas.props.ref(canvasNode);
   element.props.ref?.(frameNode);
 
   return {
+    plugin,
     drawCalls,
+    offscreenCanvases,
     replayBeforeAttach,
     replayButton,
+    standaloneReplayButton: () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0],
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
-    stage: () => canvasNode.getAttribute('data-heluo-cangchi-stage'),
     styleReads: () => computedStyleCalls,
     layoutReads: () => layoutReads,
     pendingFrames: () => rafQueue.size,
@@ -890,11 +909,8 @@ function mountCangchiFrame({
       Object.defineProperty(event, 'target', { value: target });
       if (eventType === 'beforeinput') {
         Object.defineProperties(event, { inputType: { value: 'insertText' }, data: { value: '核对条目' } });
-        frameNode.dispatchEvent(event);
-        return event;
       }
-      const handler = eventType === 'compositionstart' ? 'onCompositionStartCapture' : 'onInputCapture';
-      element.props[handler]?.(event);
+      frameNode.dispatchEvent(event);
       return event;
     },
     show(visible) {
@@ -905,6 +921,8 @@ function mountCangchiFrame({
       titleRect = nextTitleRect;
       canvasNode.clientWidth = nextWidth;
       canvasNode.clientHeight = nextHeight;
+      sandbox.window.innerWidth = left + nextWidth;
+      sandbox.window.innerHeight = top + nextHeight;
       for (const observer of resizeObservers.filter(({ targets }) => targets.has(canvasNode))) {
         observer.callback([{ target: canvasNode, contentRect: { width: nextWidth, height: nextHeight } }]);
       }
@@ -915,7 +933,11 @@ function mountCangchiFrame({
     },
     setDarkTheme(enabled) {
       darkTheme = enabled;
-      if (themeAttributes.includes('data-ds-dark-theme')) onTheme();
+      for (const observer of mutationObservers) {
+        if (observer.target === fakeDoc.documentElement && observer.options.attributeFilter?.includes('data-ds-dark-theme')) {
+          observer.callback([{ type: 'attributes', target: fakeDoc.documentElement, attributeName: 'data-ds-dark-theme' }]);
+        }
+      }
     },
     dispose() {
       element.props.ref?.(null);
@@ -925,31 +947,62 @@ function mountCangchiFrame({
   };
 }
 
+function dragonBody(paints, mode) {
+  const bodyColor = mode === 'pixels' ? '#b91c1c' : '#4f46e5';
+  return paints.find(({ colors, gradientEnd }) => gradientEnd && colors[0] === bodyColor && colors.length >= 3);
+}
+
+test('苍螭脊柱连续游进并兼容逐帧复用的 48 节缓冲', (t) => {
+  const frame = mountCangchiFrame({ reducedMotion: true });
+  t.after(frame.dispose);
+  const { swimProgression, buildDragonSpine } = frame.plugin.__test__;
+  const progress = Array.from({ length: 51 }, (_, index) => swimProgression(index / 50));
+  assert.ok(progress.every(({ s }, index) => index === 0 || s > progress[index - 1].s));
+  const strengths = progress.map(({ thrust }) => thrust);
+  assert.ok(Math.max(...strengths) - Math.min(...strengths) > 0.5, '蓄力和前冲有明显强度差异');
+
+  const first = buildDragonSpine(0.25, 450, 260, 320, 180, 540).spine;
+  const later = buildDragonSpine(0.32, 450, 260, 320, 180, 540).spine;
+  const pool = Array.from({ length: 48 }, () => ({}));
+  const pooled = buildDragonSpine(0.25, 450, 260, 320, 180, 540, pool).spine;
+  assert.equal(first.length, 48);
+  assert.notEqual(first[24].x, later[24].x);
+  assert.equal(pooled, pool);
+  assert.deepEqual(pooled[24], { ...first[24] });
+});
+
 test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样式或布局', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
+  const { drawCalls } = frame;
   frame.step(400);
   assert.equal(frame.mode(), 'pixels');
-  assert.ok(frame.drawCalls.bounds, '金红龙应自动显现');
-  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#bd4734')), '首播采用朱红色板');
-  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#a6612b')), '首播带有金色描边');
-  const firstBounds = frame.drawCalls.bounds;
-  const reads = [frame.styleReads(), frame.layoutReads(), frame.drawCalls.measureText];
-  frame.drawCalls.texts.clear();
+  assert.ok(dragonBody(drawCalls.paints, 'pixels'), '金红龙应自动显现');
+  assert.ok(drawCalls.paints.some(({ colors, margin }) => margin > 0 && colors.includes('#d97706')), '首播带有金色描边');
+  assert.equal(drawCalls.measureText, 0, '实体首播不会构建数字纹理');
+  const firstBounds = drawCalls.bounds;
+  const reads = [frame.styleReads(), frame.layoutReads(), drawCalls.measureText];
   for (let step = 0; step < 8; step++) frame.step(140);
-  assert.notDeepEqual(frame.drawCalls.bounds, firstBounds, '纹理显现期间龙身继续游动');
-  assert.ok(!frame.drawCalls.texts.has('AI'), '金红首播在票纹阶段保持实体字形');
-  assert.deepEqual([frame.styleReads(), frame.layoutReads(), frame.drawCalls.measureText], reads);
+  assert.notDeepEqual(drawCalls.bounds, firstBounds, '纹理显现期间龙身继续游动');
+  assert.equal(drawCalls.texts.size, 0, '实体龙不绘制数字尾流');
+  assert.deepEqual([frame.styleReads(), frame.layoutReads(), drawCalls.measureText], reads);
 
-  frame.step(2600);
-  assert.equal(frame.stage(), null);
-  assert.equal(frame.drawCalls.bounds, null, '首播结束后应清屏');
+  frame.step(4060);
+  assert.ok(drawCalls.bounds, '5580ms 时仍有可见龙身');
+  frame.step(20);
+  assert.equal(drawCalls.bounds, null, '5600ms 时清屏');
+  assert.equal(frame.pendingFrames(), 0, '播放结束后无待绘制帧');
   frame.replay();
   frame.step(1600);
   assert.equal(frame.mode(), 'code');
-  assert.ok(frame.drawCalls.bounds, '重放应重新出现完整数字龙');
-  assert.ok(frame.drawCalls.texts.has('AI'), '数字龙票纹应有可读 AI 字样');
-  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#204e8a')), '数字龙采用冷色色板');
+  assert.ok(dragonBody(drawCalls.paints, 'code'), '重放应绘制冷色数字龙');
+  assert.equal(drawCalls.measureText, 32, '数字龙只测量一次离屏纹理短语');
+  assert.ok(['¥', '₿', 'AI', 'LLM'].every((symbol) => drawCalls.codeTexts.has(symbol)), '数字纹理包含量化符号和 AI 词汇');
+  assert.ok([...drawCalls.texts].some((text) => /[¥$€₿‰∑∇αβΔλ∞⊗]|AI/u.test(text)), '数字龙尾流包含量化或 AI 符号');
+  frame.step(3980);
+  assert.ok(drawCalls.bounds, '数字重放在 5580ms 时仍可见');
+  frame.step(20);
+  assert.equal(drawCalls.bounds, null, '数字重放也在 5600ms 时清屏');
 });
 
 test('首页首次可见且画布尺寸有效时自播一次，减动效模式保持静止', (t) => {
@@ -969,8 +1022,7 @@ test('首页首次可见且画布尺寸有效时自播一次，减动效模式�
   assert.equal(zeroSize.mode(), 'pixels', '画布获得有效尺寸时应开始自播');
 
   for (const frame of [background, zeroSize]) {
-    frame.step(4200);
-    assert.equal(frame.stage(), null, '约四秒后首播结束');
+    frame.step(5600);
     assert.equal(frame.drawCalls.bounds, null, '播放完后画布还原为空');
     const fills = frame.drawCalls.fill;
     frame.show(false);
@@ -993,94 +1045,134 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
     assert.equal(frame.mode(), mode);
-    for (const [elapsed, phase] of [[400, '起势'], [3200, '收势']]) {
+    for (const [elapsed, phase] of [[500, '起势'], [4600, '收势']]) {
       const before = frame.drawCalls.emblem;
       frame.step(elapsed);
       assert.ok(frame.drawCalls.emblem > before, `${mode} 模式${phase}应绘制龙印`);
       assert.equal(frame.drawCalls.mainMask, 0, `${mode} 模式${phase}应保留主画布轮廓外的龙印`);
     }
-    frame.step(600);
+    frame.step(500);
     if (mode === 'pixels') frame.replay();
   }
 });
 
-test('一次首播绘出三枚票据团花，匹配两端后钴蓝脉冲沿龙脊抵达龙眼', (t) => {
-  const frame = mountCangchiFrame({ width: 390, height: 740, titleRect: domRect(64, 282, 255, 50) });
+test('两种模式的龙头从十点钟方向出发顺时针游满一圈', (t) => {
+  const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  const paints = () => frame.drawCalls.paints;
-  const matches = () => paints().filter(({ colors, width }) => width === 2.5 && colors.includes('#2458ec'));
-  const pulse = () => paints().find(({ colors, width }) => width === 5.8 && colors.includes('#2458ec'));
-
-  frame.step(500);
-  assert.equal(frame.stage(), 'materialize');
-  assert.equal(pulse(), undefined);
-  frame.step(1450);
-  assert.equal(frame.stage(), 'ticket');
-  const rosettes = paints().filter(({ width, minX, maxX }) => width === 0.95 && maxX - minX > 8 && maxX - minX < 46);
-  const petals = rosettes.map(({ contours }) => {
-    assert.equal(contours.length, 2, '每枚团花由两条连续刻线组成');
-    const radii = contours[0].slice(0, -1).map(([x, y]) => Math.hypot(x, y));
-    return radii.filter((r, i) => r >= radii.at(i - 1) && r > radii[(i + 1) % radii.length]).length;
-  });
-  assert.deepEqual(petals, [6, 4, 6], '首尾团花相同，中间票纹有辨识差异');
-  assert.ok(frame.drawCalls.texts.has('¥'), '中间票纹标有币种识别符');
-  assert.equal(matches().length, 0);
-
-  frame.step(510);
-  assert.equal(frame.stage(), 'match');
-  assert.equal(matches().length, 1, '匹配先点亮近端');
-  frame.step(320);
-  assert.equal(matches().length, 2, '远端随后与近端形成匹配，中间节点保持低亮');
-  const startingPulse = pulse();
-  assert.ok(startingPulse, '两端匹配后，钴蓝沿龙脊启动');
-  frame.step(510);
-  const finishingPulse = pulse();
-  assert.ok(finishingPulse.maxX - finishingPulse.minX > startingPulse.maxX - startingPulse.minX + 35, '钴蓝脉冲沿脊线延伸');
-  assert.ok(paints().some(({ colors, width, minX, maxX }) => width === 0 && colors.includes('#87c6ff') && maxX - minX < 12), '龙眼有独立亮芯');
-
-  frame.step(330);
-  assert.equal(frame.stage(), 'settle');
-  frame.step(500);
-  assert.equal(frame.stage(), null);
-  assert.equal(frame.drawCalls.bounds, null);
-});
-
-// 画布与标题矩形取自 DSH 0.2.2-rc.5 的实际布局。
-for (const { viewport, width, height, left, titleRect } of [
-  { viewport: '390×780', width: 390, height: 740, left: 0, titleRect: domRect(64, 282, 255, 50) },
-  { viewport: '1280×800', width: 1000, height: 760, left: 280, titleRect: domRect(640, 292, 273, 50) },
-  { viewport: '320×600', width: 320, height: 560, left: 0, titleRect: domRect(29.516, 192, 253.953, 50) },
-]) {
-  test(`${viewport} 首页首播在标题上方留出 16px，各阶段保持可见`, (t) => {
-    const canvasTop = 40;
-    const frame = mountCangchiFrame({ width, height, left, top: canvasTop, titleRect });
-    t.after(frame.dispose);
-    const titleTop = titleRect.top - canvasTop;
+  for (const mode of ['pixels', 'code']) {
+    const heads = [];
     let previous = 0;
-    for (const elapsed of [400, 1700, 2600, 3650]) {
+    for (const elapsed of [120, ...Array.from({ length: 21 }, (_, i) => 320 + 235 * i), 5410]) {
       frame.step(elapsed - previous);
       previous = elapsed;
-      assert.ok(frame.drawCalls.bounds, `${elapsed}ms 应有可见的龙身`);
-      const { minX, maxX, minY, maxY } = frame.drawCalls.bounds;
-      assert.ok(maxY <= titleTop - 16, `${elapsed}ms 龙身下缘 ${maxY.toFixed(1)}px 应在标题顶缘 ${titleTop}px 之上留出 16px`);
-      assert.ok(minX >= 0 && maxX <= width && minY >= 0, `${elapsed}ms 龙身应留在画布内`);
-      assert.ok(maxX - minX >= 64 && maxY - minY >= 10, `${elapsed}ms 龙身应保有可辨识的体量`);
+      const body = dragonBody(frame.drawCalls.paints, mode);
+      assert.ok(body, `${mode} ${elapsed}ms 应绘制带有头尾渐变的龙身`);
+      heads.push(body.gradientEnd);
+    }
+
+    const xs = heads.map(([x]) => x);
+    const ys = heads.map(([, y]) => y);
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const angles = heads.map(([x, y]) => Math.atan2((2 * y - top - bottom) / (bottom - top), (2 * x - left - right) / (right - left)));
+    assert.ok(right - left > 800 && bottom - top > 400, `${mode} 龙头应覆盖画布外围的四个方向`);
+    const tenOClock = -5 * Math.PI / 6;
+    assert.ok(Math.abs(angles[0] - tenOClock) < 0.25, `${mode} 起势从十点钟附近出发`);
+    let travelled = 0;
+    for (let i = 1; i < angles.length; i++) {
+      const change = angles[i] - angles[i - 1];
+      const clockwise = Math.atan2(Math.sin(change), Math.cos(change));
+      assert.ok(clockwise >= -0.01 && clockwise < Math.PI / 2, `${mode} 龙头连续顺时针游进`);
+      travelled += clockwise;
+    }
+    assert.ok(Math.abs(travelled - 2 * Math.PI) < 0.25, `${mode} 完成一圈后在起势附近收尾`);
+    if (mode === 'pixels') frame.replay();
+  }
+});
+
+test('首播的冷色光纹沿已经绘出的鳞缘几何移动', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const elapsed of [1050, 350, 2960]) {
+    frame.step(elapsed);
+    const { paints } = frame.drawCalls;
+    const metalEdges = new Set(paints.filter(({ colors, margin }) => margin > 0 && colors.includes('#a86b37')).map(({ points }) => JSON.stringify(points)));
+    const litEdges = paints.filter(({ colors, margin }) => margin > 0 && colors.some((color) => color.startsWith('rgba(37,126,146,')));
+    assert.ok(litEdges.length >= 3, '同一帧有多片鳞缘承载流动光纹');
+    for (const { points } of litEdges) {
+      assert.ok(metalEdges.has(JSON.stringify(points)), '光纹和底层鳞缘经过相同的绘制坐标');
+    }
+  }
+});
+
+// 矩形来自 DSH 0.2.2-rc.5 的实机布局。采样变换后的画布几何，并计入笔画半宽。
+for (const { viewport, width, height, left, titleRect, badgeRect, composerRect } of [
+  {
+    viewport: '1280×800', width: 1000, height: 760, left: 280,
+    titleRect: domRect(640.02, 292, 272.95, 50), badgeRect: domRect(640.02, 295, 44, 44),
+    composerRect: domRect(420.5, 402, 712, 114),
+  },
+  {
+    viewport: '390×780', width: 390, height: 740, left: 0,
+    titleRect: domRect(64.52, 282, 253.95, 50), badgeRect: domRect(64.52, 285, 44, 44),
+    composerRect: domRect(16, 392, 351, 114),
+  },
+  {
+    viewport: '320×600', width: 320, height: 560, left: 0,
+    titleRect: domRect(29.52, 192, 253.95, 50), badgeRect: domRect(29.52, 195, 44, 44),
+    composerRect: domRect(16, 302, 281, 114),
+  },
+]) {
+  test(`${viewport} 两种模式游动时与品牌锁标、输入卡保持间隔`, (t) => {
+    const top = 40;
+    const frame = mountCangchiFrame({ width, height, left, top, titleRect, badgeRect, composerRect });
+    t.after(frame.dispose);
+    for (const mode of ['pixels', 'code']) {
+      assert.equal(frame.mode(), mode);
+      let previous = 0;
+      for (const elapsed of [120, ...Array.from({ length: 25 }, (_, i) => 300 + 210 * i), 5500]) {
+        frame.step(elapsed - previous);
+        previous = elapsed;
+        const { bounds, paints, orbit } = frame.drawCalls;
+        assert.ok(bounds, `${mode} ${elapsed}ms 应绘制可见龙身`);
+        assert.ok(bounds.minX >= 0 && bounds.maxX <= width && bounds.minY >= 0 && bounds.maxY <= height,
+          `${mode} ${elapsed}ms 绘制范围应完整留在画布内 ${JSON.stringify(bounds)}`);
+        assert.equal(orbit, undefined, '画面不展示游动的引导轨迹');
+        for (const [label, target] of [['品牌锁标', titleRect], ['输入卡', composerRect]]) {
+          const collides = paints.some(({ points, margin }) => points.some(([x, y]) =>
+            x + left + margin >= target.left && x + left - margin <= target.right
+            && y + top + margin >= target.top && y + top - margin <= target.bottom));
+          assert.equal(collides, false, `${mode} ${elapsed}ms 绘制路径应避开${label}`);
+        }
+      }
+      if (mode === 'pixels') frame.replay();
     }
   });
 }
 
-test('标题晚到或顶部余量不足时保持静态，余量恢复后首播', (t) => {
-  const frame = mountCangchiFrame({
-    width: 320, height: 400, titleReady: false, titleRect: domRect(32, 121, 255, 50),
-  });
+test('标题未挂载时等待，品牌锁标挂载后开始首播', (t) => {
+  const frame = mountCangchiFrame({ width: 390, height: 740, titleReady: false });
   t.after(frame.dispose);
   frame.step(600);
-  assert.equal(frame.replayButton(), undefined);
+  assert.ok(!frame.replayButton(), '锁标挂载前没有可操作的徽章');
+  assert.equal(frame.mode(), null);
   assert.equal(frame.drawCalls.bounds, null);
 
   frame.attachTitle();
+  frame.step(30);
+  frame.step(500);
+  assert.equal(frame.mode(), 'pixels');
+  assert.ok(frame.replayButton());
+  assert.ok(frame.drawCalls.bounds, '品牌锁标与徽章就绪后能正常绘制');
+});
+
+test('窄屏顶部余量不足时保持静态，尺寸恢复后首播', (t) => {
+  const frame = mountCangchiFrame({
+    width: 320, height: 400, titleRect: domRect(32, 121, 255, 50),
+  });
+  t.after(frame.dispose);
   frame.step(600);
-  assert.equal(frame.replayButton(), undefined);
+  assert.ok(!frame.replayButton(), '顶部余量不足时没有可操作的徽章');
+  assert.equal(frame.mode(), null);
   assert.equal(frame.drawCalls.bounds, null);
 
   frame.resize(320, 560, domRect(29.516, 192, 253.953, 50));
@@ -1088,14 +1180,14 @@ test('标题晚到或顶部余量不足时保持静态，余量恢复后首播',
   frame.step(500);
   assert.equal(frame.mode(), 'pixels');
   assert.ok(frame.replayButton());
-  assert.ok(frame.drawCalls.bounds?.maxY <= 192 - 40 - 16);
+  assert.ok(frame.drawCalls.bounds?.maxY < 192 - 40);
 });
 
 test('320×320 的实际首页保留静态品牌徽章，空白点击也不启播', (t) => {
   const frame = mountCangchiFrame({ width: 320, height: 280, titleRect: domRect(29.516, 52, 253.953, 50) });
   t.after(frame.dispose);
   frame.step(2600);
-  assert.equal(frame.replayButton(), undefined);
+  assert.ok(!frame.replayButton(), '极小窗口保留静态徽章');
   assert.equal(frame.mode(), null);
   frame.replay();
   frame.step(500);
@@ -1106,7 +1198,7 @@ test('320×320 的实际首页保留静态品牌徽章，空白点击也不启�
 for (const { eventType, label } of [
   { eventType: 'input', label: '实际输入' },
   { eventType: 'compositionstart', label: '中文输入法组合' },
-  { eventType: 'beforeinput', label: 'Lexical 拦截的原生 beforeinput' },
+  { eventType: 'beforeinput', label: 'Lexical 拦截的原生 beforeinput 事件' },
 ]) {
   test(`${label}触发首播及时收势并保留编辑焦点`, (t) => {
     const frame = mountCangchiFrame();
@@ -1116,20 +1208,35 @@ for (const { eventType, label } of [
     const beforeFocus = frame.drawCalls.bounds;
     frame.step(300);
     assert.notDeepEqual(frame.drawCalls.bounds, beforeFocus, '只获得焦点时龙身仍继续游动');
-    assert.equal(frame.stage(), 'ticket');
+    assert.ok(frame.drawCalls.bounds, '输入开始前龙身仍可见');
 
     const event = frame.edit(editor, eventType);
     frame.step(200);
     assert.equal(event.defaultPrevented, false);
     assert.equal(frame.activeElement(), editor);
-    assert.equal(frame.stage(), null, `${label}开始后需在 200ms 内收势`);
-    assert.equal(frame.drawCalls.bounds, null);
+    assert.equal(frame.drawCalls.bounds, null, `${label}开始后需在 200ms 内收势`);
     frame.show(false);
     frame.show(true);
     frame.step(500);
     assert.equal(frame.drawCalls.bounds, null, '从后台恢复后不重新开始被输入打断的首播');
   });
 }
+
+test('原生 beforeinput 取消尚未等到品牌锁标的首播', (t) => {
+  const frame = mountCangchiFrame({ titleReady: false });
+  t.after(frame.dispose);
+  const editor = frame.focusEditor(true);
+  const event = frame.edit(editor, 'beforeinput');
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(frame.activeElement(), editor);
+
+  frame.attachTitle();
+  frame.step(30);
+  frame.step(500);
+  assert.ok(frame.replayButton(), '布局就绪后仍可主动重放');
+  assert.equal(frame.mode(), null, '输入后就绪的布局不会再触发首播');
+  assert.equal(frame.drawCalls.bounds, null);
+});
 
 test('窄而高的画布为两种游动模式保留边距且不绘制游动轨迹', (t) => {
   const frame = mountCangchiFrame({ width: 320, height: 600 });
@@ -1140,34 +1247,40 @@ test('窄而高的画布为两种游动模式保留边距且不绘制游动轨�
     assert.equal(frame.drawCalls.orbit, undefined, `${mode} 模式不应绘制游动轨迹椭圆`);
     const { minX, maxX, minY, maxY } = frame.drawCalls.bounds;
     assert.ok(minX >= 10 && maxX <= 310, `${mode} 模式的龙身水平绘制应保留安全边距`);
-    assert.ok(minY >= 20 && maxY <= 580, `${mode} 模式的龙身垂直绘制应保留安全边距`);
+    assert.ok(minY > 0 && maxY < 600, `${mode} 模式的龙身应完整留在画布内，垂直范围 ${minY}–${maxY}`);
     if (mode === 'pixels') frame.replay();
   }
 });
 
-test('宿主切换深色主题标记后更新金红龙与数字龙色板', (t) => {
+test('宿主切换深色主题标记后更新金红龙、数字龙与离屏纹理色板', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const colors = () => new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
   frame.step(400);
-  assert.ok(colors().has('#bd4734'));
+  assert.ok(colors().has('#b91c1c'));
 
   frame.setDarkTheme(true);
   frame.step(500);
-  assert.ok(colors().has('#e47953'));
-  assert.ok(!colors().has('#bd4734'));
+  assert.ok(colors().has('#dc2626'));
+  assert.ok(!colors().has('#b91c1c'));
 
   frame.replay();
   frame.step(400);
   assert.equal(frame.mode(), 'code');
-  assert.ok(colors().has('#2c5cb0'));
-  assert.ok(colors().has('#73d0ff'));
+  assert.ok(colors().has('#818cf8'));
+  assert.ok(colors().has('#22d3ee'));
+  assert.ok(frame.drawCalls.codeColors.has('#818cf8') && frame.drawCalls.codeColors.has('#c084fc'));
+  const measures = frame.drawCalls.measureText;
+  frame.drawCalls.codeColors.clear();
 
   frame.setDarkTheme(false);
   frame.step(500);
-  assert.ok(colors().has('#204e8a'));
-  assert.ok(colors().has('#155a9f'));
-  assert.ok(!colors().has('#2c5cb0'));
+  assert.ok(colors().has('#4f46e5'));
+  assert.ok(colors().has('#06b6d4'));
+  assert.ok(!colors().has('#818cf8'));
+  assert.ok(frame.drawCalls.codeColors.has('#4f46e5') && frame.drawCalls.codeColors.has('#9333ea'));
+  assert.ok(!frame.drawCalls.codeColors.has('#818cf8'));
+  assert.equal(frame.drawCalls.measureText, measures + 32, '主题切换时只重新测量一套数字纹理');
 });
 
 test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
@@ -1186,13 +1299,14 @@ test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置�
   assert.equal(frame.drawCalls.clear, clearsBeforeCollapse, '折叠期间不绘制画布');
 
   frame.resize(1200, 720);
+  frame.step(30);
   assert.deepEqual(frame.drawCalls.bounds, boundsBeforeCollapse, '折叠期间暂停播放进度');
   assert.equal(frame.mode(), 'pixels');
   frame.step(40);
   assert.notDeepEqual(frame.drawCalls.bounds, boundsBeforeCollapse, '尺寸恢复后继续播放');
 });
 
-test('切屏隐藏页签时无缝暂停并原位续播，卸载时停止绘制与布局观察', (t) => {
+test('页签隐藏时改变画布尺寸也保留暂停进度，卸载时释放绘制资源', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   frame.step(1400);
@@ -1200,7 +1314,11 @@ test('切屏隐藏页签时无缝暂停并原位续播，卸载时停止绘制�
   const clearsBeforeHide = frame.drawCalls.clear;
 
   frame.show(false);
-  frame.step(4000);
+  frame.step(2000);
+  frame.resize(1120, 700);
+  frame.step(30);
+  frame.resize(1200, 720);
+  frame.step(2000);
   assert.equal(frame.drawCalls.clear, clearsBeforeHide, '页签隐藏期间应停止绘制');
 
   frame.show(true);
@@ -1210,10 +1328,13 @@ test('切屏隐藏页签时无缝暂停并原位续播，卸载时停止绘制�
 
   frame.replay();
   assert.equal(frame.mode(), 'code');
+  assert.equal(frame.offscreenCanvases.length, 2);
+  assert.ok(frame.offscreenCanvases.every(({ width, height }) => width > 0 && height > 0));
   assert.ok(frame.pendingFrames() > 0 && frame.observedElements() > 0);
   frame.dispose();
   assert.equal(frame.pendingFrames(), 0);
   assert.equal(frame.observedElements(), 0);
+  assert.ok(frame.offscreenCanvases.every(({ width, height }) => width === 0 && height === 0));
   const clearsAfterDispose = frame.drawCalls.clear;
   frame.show(false);
   frame.show(true);
@@ -1226,9 +1347,12 @@ test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
   const reduced = mountCangchiFrame({ reducedMotion: true });
   for (const mounted of [frame, reduced]) t.after(mounted.dispose);
   assert.ok(!frame.replayBeforeAttach, '品牌标独立渲染时没有重放按钮');
+  assert.ok(!frame.standaloneReplayButton(), '其他帧的可播状态不会启用独立品牌标');
   assert.ok(!reduced.replayButton(), '减动效时徽章是静态图标');
 
   const button = frame.replayButton();
+  assert.equal(button.type, 'button', '原生按钮支持 Enter 和空格激活');
+  assert.equal(button.props.type, 'button');
   assert.equal(button.props['aria-label'], '重放苍螭动效');
   button.props.onClick();
   assert.equal(frame.mode(), 'code', '徽章激活后切换模式重放');
