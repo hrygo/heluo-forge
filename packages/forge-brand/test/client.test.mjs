@@ -473,8 +473,9 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.match(css, /--heluo-sidebar-text:\s*var\(--dsw-alias-label-primary/u, '侧栏文字应绑定 DSH 主文本语义令牌');
   assert.doesNotMatch(css, /\.heluo-brand-name::before/u, '极简原生方案不叠加拟物胶囊或光晕底板');
   const reducedMotionRule = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]+?)\}\s*$/u.exec(css.trim());
-  assert.ok(reducedMotionRule, '品牌样式应包含减动效媒体查询');
-  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下星芒悬停应保持静止');
+  assert.ok(reducedMotionRule, '侧栏品牌样式应包含减动效媒体查询');
+  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下侧栏星芒悬停应保持静止');
+  assert.doesNotMatch(reducedMotionRule[1], /\.heluo-(?:hero|cangchi)-/u, '首页动效应在减动效模式下完整保留');
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
@@ -1180,11 +1181,11 @@ test('点击「原」触发实体神龙，点击「新」触发数字神龙，�
   assert.equal(frame.mode(), 'pixels', '第三次空白双击循环回实体神龙');
 });
 
-test('首页可见性与尺寸就绪后保持静默不自播，减动效模式禁用交互触发', (t) => {
+test('首页就绪后等待用户触发，系统减动效下也可手动播放', (t) => {
   const background = mountCangchiFrame({ hidden: true });
   const visibleTitle = domRect(420, 285, 273, 50);
   const zeroSize = mountCangchiFrame({ width: 0, height: 0, titleRect: visibleTitle });
-  const reduced = mountCangchiFrame({ hidden: true, width: 0, height: 0, reducedMotion: true });
+  const reduced = mountCangchiFrame({ reducedMotion: true });
   for (const frame of [background, zeroSize, reduced]) {
     t.after(frame.dispose);
     assert.equal(frame.mode(), null);
@@ -1211,15 +1212,24 @@ test('首页可见性与尺寸就绪后保持静默不自播，减动效模式�
     assert.equal(frame.drawCalls.fill, fills, '后续可见性和尺寸变化不应自动触发播放');
   }
 
-  reduced.show(true);
-  reduced.resize(1200, 720);
-  reduced.step(30);
-  assert.equal(reduced.mode(), null);
-  assert.equal(reduced.replayButton(), undefined);
-  assert.equal(reduced.charButton('pixels'), undefined);
-  assert.equal(reduced.charButton('code'), undefined);
-  reduced.replay();
   assert.equal(reduced.drawCalls.fill, 0);
+
+  for (const mode of ['pixels', 'code']) {
+    reduced.clickChar(mode);
+    reduced.step(400);
+    assert.equal(reduced.mode(), mode);
+    assert.ok(dragonBody(reduced.drawCalls.paints, mode));
+  }
+
+  reduced.replay();
+  reduced.step(400);
+  assert.equal(reduced.mode(), 'pixels');
+  assert.ok(dragonBody(reduced.drawCalls.paints, 'pixels'));
+
+  reduced.activateBadge();
+  reduced.step(900);
+  assert.equal(reduced.mascotState(), 'away');
+  assert.ok(reduced.mascotDraws.main.some((draw) => draw.visor));
 });
 
 test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
@@ -1535,11 +1545,9 @@ test('页签隐藏时改变画布尺寸也保留暂停进度，卸载时释放�
 
 test('品牌徽章只在帧层可以播放时提供原生驭龙按钮', (t) => {
   const frame = mountCangchiFrame();
-  const reduced = mountCangchiFrame({ reducedMotion: true });
-  for (const mounted of [frame, reduced]) t.after(mounted.dispose);
+  t.after(frame.dispose);
   assert.ok(!frame.replayBeforeAttach, '品牌标独立渲染时没有重放按钮');
   assert.ok(!frame.standaloneReplayButton(), '其他帧的可播状态不会启用独立品牌标');
-  assert.ok(!reduced.replayButton(), '减动效时徽章是静态图标');
 
   const button = frame.replayButton();
   assert.equal(button.type, 'button', '原生按钮支持 Enter 和空格激活');
@@ -1547,12 +1555,13 @@ test('品牌徽章只在帧层可以播放时提供原生驭龙按钮', (t) => {
   assert.equal(button.props['aria-label'], '小原驭龙');
   assert.equal(button.props.title, '小原驭龙');
 
+  frame.activateBadge();
+  frame.step(900);
   frame.reduceMotion();
   frame.step(40);
-  assert.equal(frame.replayButton(), undefined);
-  frame.reduceMotion(false);
-  frame.step(40);
-  assert.ok(frame.replayButton(), '关闭减动效后恢复重放按钮');
+  assert.ok(frame.replayButton(), '开启减动效后徽章仍可激活');
+  assert.equal(frame.mascotState(), 'away', '开启减动效后当前骑乘继续');
+  assert.ok(frame.mascotDraws.main.some((draw) => draw.visor));
 
   frame.resize(0, 720);
   assert.equal(frame.replayButton(), undefined);
@@ -1676,7 +1685,7 @@ test('徽章或脸部原画未就绪时保留单龙，解码后仍可首次骑�
   }
 });
 
-test('输入、减动效和卸载均能恢复中央小原并清除骑乘图像', (t) => {
+test('输入和卸载均能恢复中央小原并清除骑乘图像', (t) => {
   for (const [label, interrupt] of [
     ['输入', (frame) => {
       const editor = frame.focusEditor(true);
@@ -1684,7 +1693,6 @@ test('输入、减动效和卸载均能恢复中央小原并清除骑乘图像',
       assert.equal(event.defaultPrevented, false);
       assert.equal(frame.activeElement(), editor);
     }],
-    ['减动效', (frame) => frame.reduceMotion()],
     ['卸载', (frame) => frame.dispose()],
   ]) {
     const frame = mountCangchiFrame();
