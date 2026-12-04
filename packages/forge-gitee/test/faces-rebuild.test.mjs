@@ -15,15 +15,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { apply } from '../src/index.mjs';
 import { GITEE_API_PREFIX, GITEE_CONFIG_ROUTE, GITEE_REQUEST_HEADER } from '../src/http.mjs';
 import { GITEE_ENTRY_ID } from '../src/config-access.mjs';
 import { GITEE_TOOLS } from '../src/gitee-tools.mjs';
-import { createFakeHost, readPatch } from './helpers/fake-host.mjs';
-
-const PATCH_FILE = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
+import { createFakeHost, readGiteeRows } from './helpers/fake-host.mjs';
 const ONE = '/opt/gitee/bin/gh-one';
 const TWO = '/opt/gitee/bin/gh-two';
 const THREE = '/opt/gitee/bin/gh-three';
@@ -59,10 +56,9 @@ function makeServer({ conflict = false } = {}) {
   };
 }
 
-/** 按分发补丁层挂载（策略行 + 插件行），并返回宿主与已注入的可选服务。 */
+/* 按实际分发配置装配底座策略和 Gitee 行，保留可选服务 seam。 */
 async function mount({ editor = null, server = null } = {}) {
-  const rows = await readPatch(PATCH_FILE);
-  const [policyRow, pluginRow] = rows;
+  const { policyRow, pluginRow } = await readGiteeRows();
   const host = createFakeHost();
   const mountedPolicy = host.mountPolicy({ catalog: policyRow.catalog, audit: policyRow.audit });
   assert.equal(mountedPolicy.ok, true, `策略层挂载失败：${mountedPolicy.error?.message ?? ''}`);
@@ -245,13 +241,13 @@ test('AC-9/AC-22: 刷新遇到非法配置 → 关读面并报错，不得把 pe
 test('AC-9/AC-22: 挂载时生效层非法 → 拒绝挂载，不得退回全默认配置', async () => {
   // 与"刷新"同一个洞：非法层让所有字段退化默认值，安全策略随之被悄悄放宽。
   // 挂载期就要失败——宁可不装，也不拿一份没有效力的配置去跑。
-  const rows = await readPatch(PATCH_FILE);
+  const { policyRow, pluginRow } = await readGiteeRows();
   const host = createFakeHost();
-  const mountedPolicy = host.mountPolicy({ catalog: rows[0].catalog, audit: rows[0].audit });
+  const mountedPolicy = host.mountPolicy({ catalog: policyRow.catalog, audit: policyRow.audit });
   assert.equal(mountedPolicy.ok, true, `策略层挂载失败：${mountedPolicy.error?.message ?? ''}`);
   host.ctx.provide('configEditor', makeEditor({ override: { cliPath: ONE, persistentToken: 'block', timeoutMs: 10 } }));
 
-  const mounted = host.mount(apply, rows[1].config, rows[1].name);
+  const mounted = host.mount(apply, pluginRow.config, pluginRow.name);
 
   assert.equal(mounted.ok, false, '生效层非法时挂载必须失败');
   assert.equal(mounted.error?.code, 'GITEE_CONFIG_INVALID', '原因码要说清是配置不合法，而不是宿主不可用');

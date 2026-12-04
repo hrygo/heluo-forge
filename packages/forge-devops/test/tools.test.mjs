@@ -353,7 +353,7 @@ test('service 缺方法时工具报 INTERNAL，而不是静默成功', async () 
 /* ─────────────────────────── 装配层（index.mjs）─────────────────────────── */
 
 /** 假宿主：策略目录齐全、可按需注入只读端口/流程端口/命令面。 */
-function mountIndex({ flow, reader, commands, write = false, onAction = null, onExec = null } = {}) {
+function mountIndex({ flow, reader, commands, iam, write = false, onAction = null, onExec = null, execute = (operation) => operation() } = {}) {
   const catalog = new Map(READ_ACTIONS.map((action) => [action, { action, kind: 'read', enabled: true }]));
   if (write === true) {
     catalog.set(FLOW_ACTIONS.CHANGE_UPDATE, { action: FLOW_ACTIONS.CHANGE_UPDATE, kind: 'write', enabled: true });
@@ -363,7 +363,7 @@ function mountIndex({ flow, reader, commands, write = false, onAction = null, on
     executeAction: async (_ctx, action, exec, operation) => {
       onAction?.({ action, target: exec?.arguments?.target });
       onExec?.({ action, exec });
-      return operation();
+      return execute(operation);
     },
   };
   const provided = new Map();
@@ -374,6 +374,7 @@ function mountIndex({ flow, reader, commands, write = false, onAction = null, on
       if (key === READER_KEY) return reader;
       if (key === FLOW_KEY) return flow;
       if (key === 'commands') return commands;
+      if (key === 'iam') return iam;
       return undefined;
     },
     provide: (key, value) => {
@@ -404,6 +405,103 @@ const fakeCommands = () => {
     },
   };
 };
+
+function employeeIam(binding = () => 'login-1') {
+  return {
+    getSession: () => binding() === null ? null : {
+      status: 'ready', signedIn: true, principal: { issuer: 'https://iam.example.invalid', subject: 'employee-1' },
+    },
+    getView: () => ({ state: 'ready', signedIn: true, sessionBinding: binding() }),
+  };
+}
+
+const MY_CHANGES_QUERY = { action: 'change.list', target: '@me' };
+const EMPLOYEE_LIST = {
+  status: 'succeeded', source_revision: 'dop:fixture', user: 'dop-fixture-account', items: [{ code: 'CHG-1' }],
+};
+
+test('DOP employee session: rejects inconsistent or expired IAM projections before the policy and reader', async () => {
+  const iam = employeeIam();
+  const readySession = iam.getSession();
+  const readyView = iam.getView();
+  let session = readySession;
+  let view = readyView;
+  let actions = 0;
+  let reads = 0;
+  const { registered } = mountIndex({
+    iam: { getSession: () => session, getView: () => view },
+    reader: { read: async () => { reads += 1; return EMPLOYEE_LIST; } },
+    onAction: () => { actions += 1; },
+  });
+  const tool = registered.get(QUERY_TOOL);
+  for (const [invalidSession, invalidView] of [
+    [undefined, readyView],
+    [{ ...readySession, status: 'expired' }, readyView],
+    [{ ...readySession, signedIn: false }, readyView],
+    [readySession, { ...readyView, state: 'expired' }],
+  ]) {
+    session = invalidSession;
+    view = invalidView;
+    const denied = parse(await tool.execute(MY_CHANGES_QUERY));
+    assert.equal(denied.reason, 'IAM_SESSION_REQUIRED');
+    assert.equal(denied.next_action, 'sign-in');
+  }
+  assert.equal(actions, 0);
+  assert.equal(reads, 0);
+
+  session = readySession;
+  view = readyView;
+  assert.equal(parse(await tool.execute(MY_CHANGES_QUERY)).ok, true);
+  assert.equal(actions, 1);
+  assert.equal(reads, 1);
+});
+
+test('DOP employee session: policy delay cannot dispatch the old request under a new login', async () => {
+  let binding = 'login-1';
+  let reads = 0;
+  const entered = Promise.withResolvers();
+  const admitted = Promise.withResolvers();
+  const { registered } = mountIndex({
+    iam: employeeIam(() => binding),
+    reader: { read: async () => { reads += 1; return EMPLOYEE_LIST; } },
+    async execute(operation) {
+      entered.resolve();
+      await admitted.promise;
+      return operation();
+    },
+  });
+  const result = registered.get(QUERY_TOOL).execute(MY_CHANGES_QUERY);
+  await entered.promise;
+  binding = 'login-2';
+  admitted.resolve();
+  assert.equal(parse(await result).reason, 'IAM_SESSION_REQUIRED');
+  assert.equal(reads, 0);
+});
+
+test('DOP employee session: tool withholds completed results if IAM changes before policy returns', async () => {
+  let binding = 'login-1';
+  const completed = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  const { registered } = mountIndex({
+    iam: employeeIam(() => binding),
+    reader: { read: async () => EMPLOYEE_LIST },
+    async execute(operation) {
+      const result = await operation();
+      completed.resolve();
+      await delivered.promise;
+      return result;
+    },
+  });
+  const result = registered.get(QUERY_TOOL).execute(MY_CHANGES_QUERY);
+  await completed.promise;
+  binding = 'login-2';
+  delivered.resolve();
+  const denied = parse(await result);
+  assert.equal(denied.reason, 'IAM_SESSION_REQUIRED');
+  assert.equal(denied.next_action, 'sign-in');
+  assert.equal(denied.facts, undefined);
+  assert.equal(denied.envelope, undefined);
+});
 
 test('装配：3 个工具全部注册，缺命令面时 entryStatus=no-command-face 而工具面照常可用', () => {
   const { registered, service } = mountIndex();
@@ -813,7 +911,7 @@ test('端到端：query change.read 经工具→服务→门禁→流程读成�
       context: async (input) => ({ card: { change: input.target }, text: '## 上下文卡' }),
       startFromChange: async () => ({ ok: true, text: '## 上下文卡' }),
     };
-    const { registered, service } = mountIndex({ flow, reader });
+    const { registered, service } = mountIndex({ flow, reader, iam: employeeIam() });
     assert.equal(service.readActions().length, 2);
     assert.equal(service.entryStatus(), 'no-command-face', '本用例没有命令面：落盘只能靠读成功后的绑定');
 

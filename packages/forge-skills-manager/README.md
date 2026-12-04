@@ -8,7 +8,7 @@
 
 再次进入或刷新发现页时，卡片显示当前版本已下载的全局/项目范围，详情按所选位置提示并避免重复下载。本地修改保留下载标识并单独提示；移入回收站或移除后重新核验，恢复后重新显示。状态来自宿主安装记录及本地资源，不依赖浏览器历史；待确认或暂不可核验时不显示下载成功。不同来源及版本分别识别，不自动覆盖同名技能或升级。
 
-本包以独立 TGZ 安装到 DSH profile。目标宿主版本由根 `.dsh-version` 管理。实现与部署边界见[设计](../../docs/design/plugins/forge-skills-manager.md)，配置字段见[Nacos 契约](../../docs/contracts/nacos-skills.md)。
+本包独立打包，须在同一 DSH profile 安装并选择精确匹配的[企业底座](../forge-enterprise/README.md)。底座未挂载时不出现技能管理及查询工具；Nacos 使用自己的只读账号，不要求员工先登录 IAM。目标宿主、配置字段和部署边界见[设计](../../docs/design/plugins/forge-skills-manager.md)与[Nacos 契约](../../docs/contracts/nacos-skills.md)。
 
 上传和企业库下载的资源文件名采用 Windows、macOS、Linux 共同可用的规则：拒绝保留字符、设备名、末尾点或空格，并拒绝大小写或 Unicode 规范化后重复的路径。macOS 标准 `/tmp`、`/var`、`/etc` 系统目录别名可用，普通祖先链接及技能内部链接仍受拒绝。上传与企业 ZIP 下载不还原 POSIX 执行位；脚本请通过 `bash`、`python3` 等已安装解释器调用。源码级兼容检查不代表 macOS 实机验证。
 
@@ -105,7 +105,7 @@ pnpm check:version
 ```sh
 node scripts/build-enterprise-bundle.mjs --entry @heluo/forge-skills-manager <new-output-dir>
 node scripts/verify-enterprise-bundle.mjs <tarball.tgz> --manifest <new-output-dir>/bundle-manifest.json --json
-node packages/forge-skills-manager/scripts/package.mjs --config <private-nacos.env> --version <private-semver> --output <new-private-output-dir>
+node packages/forge-skills-manager/scripts/package.mjs --config <private-nacos.env> --version <private-semver> --enterprise-version <base-semver> --output <new-private-output-dir>
 ```
 
 输出目录位于仓库外，包含 TGZ、manifest 和 SHA-256；私版还记录预配置字段名，不记录值。专用配置输入、安装与装载核验见[制包安装说明](docs/packaging.md)；完全隔离的持续试用见[本地人工调试](#本地人工调试)。
@@ -125,15 +125,15 @@ pnpm --filter @heluo/forge-skills-manager test:compat <installed-dsh-dir>
 隔离宿主验收使用已安装 DSH 的 CLI 入口和本轮制品：
 
 ```sh
-node packages/forge-skills-manager/scripts/verify-host.mjs <installed-dsh-cli.js> <skills-manager.tgz>
+node packages/forge-skills-manager/scripts/verify-host.mjs <dsh-or-cli.js> <skills-manager.tgz> <matching-neutral-base.tgz>
 ```
 
-该命令离线安装到全新临时 profile，启动仅绑定环回地址的真实 web 宿主，核对认证路由、并发管理、下载中断回执、重启恢复、同进程禁用/重载及卸载保留数据。Nacos 为合成 HTTP 服务，不读取用户默认配置；证据写入命令返回的临时目录。使用 Skill Manager 独立制品执行。运行环境须提供与 Node 配套的 npm；浏览器交互、企业权限及目标平台另行验收。命令结束后停止测试宿主和合成 Nacos，不是持续运行的人工调试服务器。
+该命令把两个匹配制品离线装入全新临时 profile，启动仅绑定环回地址的真实 web 宿主，核对认证路由、并发管理、下载中断回执、重启恢复、同进程禁用/重载及卸载保留数据。Nacos 为合成 HTTP 服务，不读取用户默认配置；证据写入命令返回的临时目录。浏览器交互、企业权限及目标平台另行验收。命令结束后停止测试宿主和合成 Nacos，不是持续运行的人工调试服务器。
 
-最终预置 TGZ 的凭据与诊断回归入口如下。该入口自行制包，全部使用合成凭据与隔离目录，验证真实 Host 登录、启动前后配置诊断、安装输出及文件缺失时的错误分类；可选第二参数指定官方 Electron 执行文件，通过 ASAR CLI 运行时仅为测试子进程设置 `ELECTRON_RUN_AS_NODE=1`：
+最终预置 TGZ 的凭据与诊断回归入口自行构建中性底座及合成 Nacos 预置技能包，使用隔离目录验证 Host 路由鉴权、启动前后配置诊断、安装输出及文件缺失时的错误分类。若第一参数为 CLI JavaScript 文件，可另指定 Node 或官方 Electron 可执行文件；ASAR CLI 路径仅对测试子进程设置 `ELECTRON_RUN_AS_NODE=1`：
 
 ```sh
-node packages/forge-skills-manager/scripts/verify-preset-host.mjs <installed-dsh-cli.js> [node-or-electron-executable]
+node packages/forge-skills-manager/scripts/verify-preset-host.mjs <dsh-or-cli.js> [node-or-electron-for-cli.js]
 ```
 
 ## 本地人工调试
@@ -187,19 +187,14 @@ description: 本地隔离来源识别测试
 
 ### 2. 安装并登记一个 bundle
 
-在上述终端初始化全新 web profile：
+在上述终端初始化全新 web profile，再安装版本配对的两个制品（须用已核验的本地文件）：
 
 ```sh
 dsh --profile skills-debug --from-default-profile web --dump-config
+dsh plugin --profile skills-debug add <absolute-base.tgz> <absolute-skills-manager.tgz> --offline --ignore-scripts
 ```
 
-切换到刚生成的 `DSH_HOME/profiles/skills-debug` 目录；PowerShell 使用 `$env:DSH_HOME`，Bash 使用 `$DSH_HOME`。将参数替换为制品的绝对路径后执行：
-
-```sh
-npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false <absolute-tarball.tgz>
-```
-
-在该目录现有 `package.json` 的 `dsh.profile.bundles` 数组中追加 `@heluo/forge-skills-manager`。如需 IAM，再追加 `@heluo/forge-enterprise`；保留其他字段和默认 bundle，每个包只登记一次。安装依赖和登记装配是两个步骤，不能只安装而未挂载。
+保留 profile 的其他配置，核对 `dsh.profile.bundles` 中 `@heluo/forge-enterprise`、`@heluo/forge-skills-manager` 各选一次。安装依赖、选择 bundle 和实际挂载分别验证。
 
 ### 3. 配置与启动
 
@@ -207,7 +202,7 @@ npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false
 
 中性开发包不含部署值；需要连接 Nacos 时，在该 profile 的 `cordis.patch.yml` 合并本文「开发 profile 配置」中的 `heluo-skills-manager` 行。只有本机 Nacos 演示才将 `serverUrl` 改为 `http://127.0.0.1:8848/nacos`。未配置 Nacos 时，本地管理仍可使用，发现页显示未配置。
 
-已有 profile 不可整份覆盖；最终有效装配中 `heluo-skills-manager` 只挂载一次。若 enterprise 也安装在同一 Host，保留其 IAM 配置和补丁。预配置包的连接更新通过新版本重新制包、安装并重启；中性开发包的临时覆盖修改后重启对应 profile。
+已有 profile 不可整份覆盖；最终有效装配中 `heluo-skills-manager` 只挂载一次。保留同一 Host 的底座组件与 IAM 配置。预配置包的连接更新通过新版本重新制包、安装并重启；中性开发包的临时覆盖修改后重启对应 profile。
 
 从测试 workspace 运行：
 

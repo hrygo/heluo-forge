@@ -5,7 +5,8 @@
  * already installed SDK modules. No downloads, symlinks, servers or OS keychain.
  * The measured macOS desktop launcher uses its installed Electron runtime to
  * read app.asar; ordinary CLI installations keep their original Node runtime.
- * The memory credential backend is an explicit LOCAL fixture, not enterprise IAM evidence.
+ * A built-in credential backend in a new temporary directory contains only synthetic
+ * fixture data. That proves provider binding, not enterprise IAM or target storage.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,11 +16,12 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBundle, buildEnterpriseBundle } from '../build-enterprise-bundle.mjs';
-import { auditReleaseClosure, execNpm, parsePatchLayer } from '../lib/bundle-rules.mjs';
+import { auditReleaseClosure, execNpm } from '../lib/bundle-rules.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const dsh = process.env.DSH_BIN ?? 'dsh';
+const dshInput = process.env.DSH_BIN ?? 'dsh';
+const dsh = /[/\\]/u.test(dshInput) ? resolve(dshInput) : dshInput;
 const hostLocation = resolveDshProbeHost({ dsh, modules: process.env.DSH_NODE_MODULES });
 // Vanilla Node cannot import modules inside ASAR. Re-enter once using this
 // installation's own Electron, preserving argv, exit status and the Node/npm PATH.
@@ -33,7 +35,7 @@ if (hostLocation.runtime !== null && realpathSync(process.execPath) !== hostLoca
 }
 const profile = process.env.DSH_HOST_PROBE_PROFILE ?? 'sdk';
 const { OFFICIAL_ROWS: officialRows } = await import('../../packages/forge-enterprise/src/reflow.mjs');
-const dir = mkdtempSync(join(tmpdir(), 'forge-install-rehearsal-'));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-install-rehearsal-')));
 const project = join(dir, 'project');
 const evidence = { probe: 'forge-bundle-install-rehearsal', startedAt: new Date().toISOString(), scope: 'local final-tarball composition, NOT enterprise IAM/keychain/registry acceptance', env: { profile, platform: `${process.platform}-${process.arch}`, node: process.version, operatorRole: 'authorized local sol_worker; synthetic credential fixture' }, steps: [], ok: true };
 const record = (id, ok, detail = {}) => {
@@ -41,9 +43,27 @@ const record = (id, ok, detail = {}) => {
   if (!ok) evidence.ok = false;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${id}${ok ? '' : ` ${JSON.stringify(detail)}`}`);
 };
-const isolatedEnv = { ...process.env, DSH_HOME: join(dir, 'dsh-home'), npm_config_cache: join(dir, 'npm-cache'), npm_config_userconfig: join(dir, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9' };
-delete isolatedEnv.DSH_PROFILE;
-delete isolatedEnv.DSH_PROFILE_DIR;
+const isolatedHome = join(dir, 'home');
+const isolatedEnv = {
+  PATH: process.env.PATH,
+  ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT } : {}),
+  HOME: isolatedHome, USERPROFILE: isolatedHome, XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
+  XDG_CACHE_HOME: join(dir, 'cache'), LOCALAPPDATA: join(dir, 'local-appdata'),
+  TEMP: dir, TMP: dir, TMPDIR: dir,
+  DSH_HOME: join(dir, 'dsh-home'), DSH_TELEMETRY_DISABLED: '1',
+  npm_config_cache: join(dir, 'npm-cache'), npm_config_userconfig: join(dir, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9',
+};
+// The probe command owns this process. In-process SDK plugins use process.env
+// as well as the data we inject, so isolate their credential and CLI defaults too.
+for (const key of Object.keys(process.env)) delete process.env[key];
+for (const [key, value] of Object.entries(isolatedEnv)) if (value !== undefined) process.env[key] = value;
+const basePackage = '@heluo/forge-enterprise';
+const engineeringPackage = '@heluo/forge-engineering';
+const skillsManagerPackage = '@heluo/forge-skills-manager';
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const readManifest = (dir) => readJson(join(dir, 'package.json'));
+// Keep real groups on the Loader input; flatten only for ownership/count evidence.
+const leaves = (rows) => rows.flatMap((row) => row.group === true && Array.isArray(row.config) ? leaves(row.config) : [row]);
 const npm = (args) => execNpm(['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', ...args], { cwd: project, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const enterpriseDir = join(project, 'node_modules', '@heluo', 'forge-enterprise');
 const engineeringDir = join(project, 'node_modules', '@heluo', 'forge-engineering');
@@ -52,16 +72,31 @@ const intact = () => readFileSync(join(project, 'user-file.txt'), 'utf8') === 'u
 const statusAtStart = execFileSync('git', ['status', '--porcelain'], { cwd: repo, encoding: 'utf8' });
 const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
 
-async function probeCompactionDefaults(host, composedYaml) {
+/** Move the exact peer set together without asking npm to ignore stale peers. */
+function replaceBundleSet(label, base, engineering, skillsManager) {
+  npm(['uninstall', engineeringPackage, skillsManagerPackage]);
+  record(`${label}-withdraws-consumers-before-replacing-base`, existsSync(enterpriseDir)
+    && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && intact());
+  npm(['install', base.tarball]);
+  record(`${label}-installs-base-before-consumers`, readManifest(enterpriseDir).version === base.manifest.version
+    && !existsSync(engineeringDir) && !existsSync(skillsManagerDir) && intact());
+  npm(['install', engineering.tarball, skillsManager.tarball]);
+}
+
+async function loaderYaml(host) {
   const include = '@deepseek-ai/cordis-plugin-include';
+  const { entryListSchema } = await import(pathToFileURL(host.resolve(include)).href);
+  const yaml = createRequire(host.resolve(`${include}/package.json`))('js-yaml');
+  return (text) => yaml.load(text, { schema: entryListSchema }) ?? [];
+}
+
+async function probeCompactionDefaults(host, profileRows) {
   const load = name => import(pathToFileURL(host.resolve(name)).href);
-  const [{ Context }, { default: Loader }, { default: Group }, { entryListSchema }, { createScope }] =
+  const [{ Context }, { default: Loader }, { default: Group }, { createScope }] =
     await Promise.all([
       load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader'), load('@deepseek-ai/cordis-plugin-group'),
-      load(include), load('@deepseek-ai/dsh-scope'),
+      load('@deepseek-ai/dsh-scope'),
     ]);
-  const yaml = createRequire(host.resolve(`${include}/package.json`))('js-yaml');
-  const profileRows = yaml.load(composedYaml, { schema: entryListSchema });
   const budgetRow = profileRows.find(row => row.id === 'heluo-compaction-defaults');
   if (!budgetRow) throw new Error(`installed ${profile} lacks heluo-compaction-defaults`);
   const requireEnterprise = createRequire(join(enterpriseDir, 'package.json'));
@@ -135,59 +170,58 @@ async function probeCompactionDefaults(host, composedYaml) {
 
 async function activateInstalled(label, host) {
   const load = (name) => import(pathToFileURL(host.resolve(name)).href);
-  const [{ Context }, { default: Loader }, { default: SystemPrompt }, { default: Tools }, { PluginPackages, createRuntimeResolution }] = await Promise.all([
-    load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader'), load('@deepseek-ai/dsh-system-prompt'), load('@deepseek-ai/dsh-tools'), load('@deepseek-ai/dsh-app-boot'),
+  const [{ Context }, { default: Loader }, { default: Group }, { default: SystemPrompt }, { default: Tools }, boot] = await Promise.all([
+    load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader'), load('@deepseek-ai/cordis-plugin-group'),
+    load('@deepseek-ai/dsh-system-prompt'), load('@deepseek-ai/dsh-tools'), load('@deepseek-ai/dsh-app-boot'),
   ]);
-  const enterpriseInstalledPath = realpathSync(enterpriseDir);
-  const engineeringInstalledPath = realpathSync(engineeringDir);
-  const skillsManagerInstalledPath = realpathSync(skillsManagerDir);
-  const enterpriseRequire = createRequire(pathToFileURL(join(enterpriseInstalledPath, 'package.json')));
-  const engineeringRequire = createRequire(pathToFileURL(join(engineeringInstalledPath, 'package.json')));
-  const skillsManagerRequire = createRequire(pathToFileURL(join(skillsManagerInstalledPath, 'package.json')));
-  // 通用底座、技能管理器与企业研发套件各自携带补丁；技能管理器不属于
-  // enterprise 依赖闭包，三者在同一 Host 中只共享 `heluo-policy` 策略行。
-  const enterprisePatch = parsePatchLayer(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'));
-  const engineeringPatch = parsePatchLayer(readFileSync(join(engineeringDir, 'cordis.patch.yml'), 'utf8'));
-  const skillsManagerPatch = parsePatchLayer(readFileSync(join(skillsManagerDir, 'cordis.patch.yml'), 'utf8'));
-  const mergedRows = new Map();
-  for (const row of [...enterprisePatch.inserted, ...engineeringPatch.inserted, ...skillsManagerPatch.inserted]) {
-    if (!mergedRows.has(row.id)) mergedRows.set(row.id, row);
-  }
-  const patch = { inserted: [...mergedRows.values()] };
+  const { PluginPackages, composeEntries, createRuntimeResolution, loadProfileDirectory } = boot;
+  const installAnchor = host.resolve('@deepseek-ai/dsh/package.json');
+  const profileInfo = loadProfileDirectory('dsh', project, installAnchor);
+  if (profileInfo.skippedBundles.length > 0) throw new Error(`${label}: native profile skipped installed bundles`);
+  const owners = new Map(profileInfo.layers.map((layer) => [layer.packageName, {
+    dir: realpathSync(layer.packageDir),
+    entries: composeEntries([layer.patches]),
+    require: createRequire(join(layer.packageDir, 'package.json')),
+  }]));
+  const enterprise = owners.get(basePackage);
+  const engineering = owners.get(engineeringPackage);
+  const skillsManager = owners.get(skillsManagerPackage);
+  const engineeringInstalledPath = engineering.dir;
+  const enterprisePatch = { inserted: leaves(enterprise.entries) };
+  const engineeringPatch = { inserted: leaves(engineering.entries) };
+  const skillsManagerPatch = { inserted: leaves(skillsManager.entries) };
+  const patch = { inserted: leaves(composeEntries(profileInfo.layers.map(({ patches }) => patches))) };
+  const expectedBaseVersion = readManifest(enterprise.dir).version;
   const ctx = new Context();
   let unloaded = false;
-  const ids = [];
   try {
-    const resolution = await createRuntimeResolution({
-      installAnchor: host.resolve('@deepseek-ai/dsh/package.json'),
-      home: isolatedEnv.DSH_HOME,
-      profile: {
-        dir: project,
-        layers: [
-          { packageName: '@heluo/forge-enterprise', packageDir: enterpriseInstalledPath },
-          { packageName: '@heluo/forge-engineering', packageDir: engineeringInstalledPath },
-          { packageName: '@heluo/forge-skills-manager', packageDir: skillsManagerInstalledPath },
-        ],
-        skippedBundles: [],
-      },
-    });
+    const resolution = await createRuntimeResolution({ installAnchor, home: isolatedEnv.DSH_HOME, profile: profileInfo });
     await ctx.plugin(PluginPackages, { resolution }).await();
-    const enterpriseDeps = Object.keys(JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).dependencies);
-    const engineeringDeps = Object.keys(JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).dependencies);
-    const skillsManagerDeps = Object.keys(JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).dependencies ?? {});
-    const sharedDeps = new Set(enterpriseDeps.filter((name) => engineeringDeps.includes(name)));
-    const resolvedFrom = (name, prefixes) => resolution.entries.some(
-      (entry) => entry.name === name
-        && entry.scope === 'profile'
-        && prefixes.some((prefix) => realpathSync(entry.packageDir).startsWith(`${prefix}/`)),
-    );
-    const enterpriseResolves = enterpriseDeps.every((name) => resolvedFrom(name, sharedDeps.has(name) ? [enterpriseInstalledPath, engineeringInstalledPath] : [enterpriseInstalledPath]));
-    const engineeringResolves = engineeringDeps.every((name) => resolvedFrom(name, sharedDeps.has(name) ? [enterpriseInstalledPath, engineeringInstalledPath] : [engineeringInstalledPath]));
-    const skillsManagerResolves = skillsManagerDeps.every((name) => resolvedFrom(name, [skillsManagerInstalledPath]));
-    record(`${label}-native-runtime-resolves-bundled-members`, enterpriseResolves && engineeringResolves && skillsManagerResolves);
+    const strictlyInside = (dir, path) => {
+      const rel = relative(dir, path);
+      return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    };
+    const resolvedFrom = (name, dir) => resolution.entries.some(({ name: resolvedName, scope, packageDir }) => (
+      name === resolvedName && scope === 'profile' && strictlyInside(dir, realpathSync(packageDir))
+    ));
+    record(`${label}-native-runtime-resolves-bundled-members`, [...owners].every(([, owner]) =>
+      Object.keys(readManifest(owner.dir).dependencies ?? {}).every((name) => resolvedFrom(name, owner.dir))));
+    record(`${label}-downstreams-pin-selected-base`, [engineering, skillsManager].every((owner) => {
+      const pkg = readManifest(owner.dir);
+      return pkg.peerDependencies?.[basePackage] === expectedBaseVersion
+        && pkg.peerDependenciesMeta?.[basePackage]?.optional !== true
+        && owner.entries.every((row) => row.group === true && row.inject?.forgeEnterpriseBase === true
+          && row.inject?.[`forgeEnterpriseBase@${expectedBaseVersion}`] === true)
+        && !existsSync(join(owner.dir, 'node_modules', basePackage));
+    }));
+    ctx.provide('profileContext', {
+      name: profileInfo.name, dir: profileInfo.dir, patchPath: profileInfo.patchPath, installAnchor,
+      cwd: project, home: isolatedEnv.DSH_HOME, startedBundles: [...owners.keys()], overlays: [],
+    });
     await ctx.plugin(SystemPrompt, {}).await();
     await ctx.plugin(Tools, {}).await();
-    await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(enterpriseInstalledPath, 'cordis.patch.yml')).href }).await();
+    await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(project, 'package.json')).href }).await();
+    ctx.loader.builtins.group = Group;
     // 正式企业研发 Skill 入口声明 `inject: ['skills']`：真实宿主里该服务由 Skill 能力提供，
     // 这个最小夹具没有它。给一份"只记录注册"的最小服务，入口才能真正进入 ACTIVE，并顺带
     // 证明"装上就有入口可枚举"（AC-1）——而不是被 inject 挡在 PENDING 冒充通过或冒充失败。
@@ -211,62 +245,53 @@ async function activateInstalled(label, host) {
       managerRoutes.set(route.path, route);
       return () => managerRoutes.delete(route.path);
     } } });
-    const enterpriseIdSet = new Set(enterprisePatch.inserted.map((row) => row.id));
-    const engineeringIdSet = new Set(engineeringPatch.inserted.map((row) => row.id));
-    const skillsManagerIdSet = new Set(skillsManagerPatch.inserted.map((row) => row.id));
-    const enterpriseCatalogText = readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8');
-    const resolved = [];
-    for (const row of patch.inserted) {
-      const fromSkillsManager = skillsManagerIdSet.has(row.id);
-      const fromEngineering = engineeringIdSet.has(row.id) && !enterpriseIdSet.has(row.id);
-      const ownerRequire = fromSkillsManager ? skillsManagerRequire : fromEngineering ? engineeringRequire : enterpriseRequire;
-      const ownerPath = fromSkillsManager ? skillsManagerInstalledPath : fromEngineering ? engineeringInstalledPath : enterpriseInstalledPath;
-      const entry = ownerRequire.resolve(row.name);
-      const memberPath = relative(ownerPath, entry);
-      if (memberPath.startsWith('..') || isAbsolute(memberPath)) throw new Error(`member escaped installed tarball: ${row.name}`);
-      resolved.push({ name: row.name, entry: memberPath });
-      // 行配置必须**照抄补丁里的 config**：策略目录就在 heluo-policy 行里，
-      // 两个预装包携带逐字一致的 6 条动作目录，合并后按 id 去重只实例化一份。
-      // 只有凭据后端与策略审计是显式本地夹具（内存实现，非企业 IAM 证据）。
-      const config = row.name === '@heluo/forge-credentials-keychain'
-        ? { ...(row.config ?? {}), backend: (await import(pathToFileURL(entry).href)).createMemoryBackend(), allowEphemeral: true }
-        : row.name === '@heluo/forge-policy'
-          ? { catalog: catalogFromPatch(enterpriseCatalogText), audit: { sink: 'memory', buffer: 1000, keepDays: 7 } }
-          : (row.config ?? {});
-      ids.push(await ctx.loader.create({ id: row.id, name: row.name, config }));
-    }
+    const resolved = [...owners.values()].flatMap((owner) => leaves(owner.entries).map((row) => {
+      // The native patch loader turns file paths into URLs against the owning
+      // patch, including leaves in groups. Bare specifiers still use Node lookup.
+      const path = realpathSync(row.name.startsWith('file:') ? fileURLToPath(row.name) : owner.require.resolve(row.name));
+      if (!strictlyInside(owner.dir, path)) throw new Error(`member escaped installed tarball: ${row.name}`);
+      return { id: row.id, name: row.name, entry: relative(owner.dir, path) };
+    }));
+    const downstream = [...engineering.entries, ...skillsManager.entries];
+    const downstreamIds = new Set(leaves(downstream).map(({ id }) => id));
+    const downstreamRows = () => [...ctx.loader.entries()].filter(({ options }) => downstreamIds.has(options.id));
+    const downstreamTools = () => ctx.get('tools').definitions().filter(({ name }) => /^forge_(?:devops|gitee)_/u.test(name));
+    // All packages are present; placing the actual group rows first proves that
+    // package resolution alone cannot expose the tools, routes, or skill.
+    await ctx.loader.root.update(structuredClone(downstream));
     await ctx.loader.await();
-    // 底座五行、研发套件五行与独立技能管理器一行按 id 去重合并为 10 行；
-    // 唯一共享行是 `heluo-policy`，manager 行由其自身补丁提供。
+    record(`${label}-downstreams-wait-without-mounted-base`, ctx.get('forgeEnterpriseBase') === undefined
+      && downstreamRows().length === 0 && downstreamTools().length === 0 && skillProviders.size === 0 && managerRoutes.size === 0);
+    // Preserve all native row config, including versioned group injection and
+    // the sole policy catalog. Override only the storage path, not the provider.
+    const baseRows = enterprise.entries.map((row) => row.id === 'heluo-credentials-keychain'
+      ? { ...row, config: { ...row.config, storeDirectory: join(dir, 'activation-store') } }
+      : row);
+    await ctx.loader.root.update(structuredClone([...baseRows, ...downstream]));
+    await ctx.loader.await();
     record(
       `${label}-patch-mounts-base-and-overlay`,
-      patch.inserted.length === 10 && new Set(patch.inserted.map((row) => row.id)).size === 10 && resolved.length === 10,
+      patch.inserted.length === 12 && new Set(patch.inserted.map((row) => row.id)).size === 12
+        && resolved.length === 12 && new Set(resolved.map((row) => row.id)).size === 12,
       { ids: patch.inserted.map((row) => row.id) },
     );
-    // 分包隔离要被证明：底座不得偷带研发成员，研发套件不得携带 IAM/凭据行，仅共享 heluo-policy。
     const baseIds = enterprisePatch.inserted.map((row) => row.id);
     const engineeringIdsAll = engineeringPatch.inserted.map((row) => row.id);
     const skillsManagerIds = skillsManagerPatch.inserted.map((row) => row.id);
-    const sharedIds = baseIds.filter((id) => engineeringIdsAll.includes(id));
     const engineeringOnlyIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee'];
-    const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults'];
+    const baseOnlyIds = ['heluo-credentials-keychain', 'heluo-policy', 'heluo-iam', 'heluo-brand', 'heluo-compaction-defaults', 'heluo-enterprise-base', 'heluo-enterprise-management'];
     record(
       `${label}-layers-are-disjoint`,
-      baseIds.length === 5
-        && engineeringIdsAll.length === 5
-        && skillsManagerIds.length === 1
-        && skillsManagerIds[0] === 'heluo-skills-manager'
-        && sharedIds.length === 1
-        && sharedIds[0] === 'heluo-policy'
-        && engineeringOnlyIds.every((id) => engineeringIdsAll.includes(id) && !baseIds.includes(id))
-        && baseOnlyIds.every((id) => baseIds.includes(id) && !engineeringIdsAll.includes(id))
-        && !baseIds.includes('heluo-skills-manager'),
-      { baseIds, engineeringIds: engineeringIdsAll, skillsManagerIds, sharedIds },
+      baseIds.length === baseOnlyIds.length && baseOnlyIds.every((id) => baseIds.includes(id))
+        && engineeringIdsAll.length === engineeringOnlyIds.length && engineeringOnlyIds.every((id) => engineeringIdsAll.includes(id))
+        && skillsManagerIds.length === 1 && skillsManagerIds[0] === 'heluo-skills-manager',
+      { baseIds, engineeringIds: engineeringIdsAll, skillsManagerIds },
     );
-    // 失败行要给出**原因**：只报 phase=3 的探针会把"配置被拒"和"依赖缺失"混成一句话。
+    // Report actual fiber phases; do not mistake a configured row blocked by
+    // a missing injection for a mounted plugin.
     const phases = [];
-    for (const id of ids) {
-      const fiber = ctx.loader.resolve(id).fiber;
+    for (const { id } of patch.inserted) {
+      const fiber = [...ctx.loader.entries()].find((entry) => entry.options.id === id)?.fiber;
       let error;
       if (fiber !== undefined && fiber.state !== 2) {
         try {
@@ -278,7 +303,25 @@ async function activateInstalled(label, host) {
       phases.push({ id, phase: fiber?.state, ...(error === undefined ? {} : { error }) });
     }
     const mounted = ['credentials', 'policy', 'iam', 'devops', 'gitee'].every((key) => ctx.get(key) !== undefined);
-    record(`${label}-real-loader-instantiates-members`, mounted && phases.every((entry) => entry.phase === 2 /* FiberState.ACTIVE (const enum in the installed SDK) */), { resolved, phases, fixture: 'memory credentials; no real identity, keychain or network' });
+    const suiteMembers = [
+      ['forge-devops', '@heluo/forge-devops'],
+      ['heluo-gitee', '@heluo/forge-gitee'],
+    ];
+    const anchored = await Promise.all(suiteMembers.map(async ([id, packageName]) => {
+      const entry = downstreamRows().find(({ options }) => options.id === id);
+      const expected = pathToFileURL(join(engineeringInstalledPath, 'node_modules', packageName, 'src/index.mjs')).href;
+      // Selected and imported are distinct: prove the mounted entry holds the
+      // module namespace of the exact embedded Host file, not a bare fallback.
+      return entry?.options.name === expected && entry.moduleNamespace === await import(expected);
+    }));
+    record(`${label}-suite-members-mount-from-own-tarball`, anchored.every(Boolean), { ids: suiteMembers.map(([id]) => id), anchored });
+    const baseStatus = ctx.get('forgeEnterpriseBase');
+    record(`${label}-real-loader-instantiates-members`, mounted && phases.every((entry) => entry.phase === 2 /* FiberState.ACTIVE */),
+      { resolved, phases, fixture: 'isolated credential store with synthetic data; no enterprise identity or network' });
+    record(`${label}-base-is-ready-without-managed-receipt`, baseStatus?.version === expectedBaseVersion
+      && baseStatus.profile === profileInfo.name && baseStatus.contractVersion === 1 && baseStatus.packageName === basePackage
+      && ctx.get(`forgeEnterpriseBase@${expectedBaseVersion}`) === baseStatus
+      && ctx.get('forgeManagedProtection')?.state === 'unverified');
     record(`${label}-skills-manager-mounted`, managerRoutes.has('/api/forge-skills-manager/nacos/list') && skillProviders.has('dsh-skills-manager-external'));
     let dynamicallyBoundIam;
     const iamBinding = ctx.inject(['iam'], (services) => { dynamicallyBoundIam = services.iam; });
@@ -354,10 +397,19 @@ async function activateInstalled(label, host) {
     const policy = ctx.get('policy');
     const iam = ctx.get('iam');
     record(`${label}-services-queryable`, policy !== undefined && Array.isArray(policy.actions()) && iam !== undefined && typeof iam.getView === 'function' && iam.getView() !== undefined);
-    // Removing actual Loader rows must own and remove registrations, not merely files.
-    for (const id of ids.reverse()) ctx.loader.remove(id);
+    const activeTools = downstreamTools().length;
+    ctx.loader.remove('heluo-iam');
     await ctx.loader.await();
-    unloaded = ['credentials', 'policy', 'iam', 'devops', 'gitee'].every((key) => ctx.get(key) === undefined);
+    record(`${label}-loss-of-iam-unmounts-downstreams`, activeTools > 0
+      && ctx.get('forgeEnterpriseBase') === undefined && ctx.get(`forgeEnterpriseBase@${expectedBaseVersion}`) === undefined
+      && ctx.get('policy') !== undefined && ctx.get('credentials') !== undefined
+      && ctx.get('devops') === undefined && ctx.get('gitee') === undefined
+      && downstreamRows().length === 0 && downstreamTools().length === 0 && skillProviders.size === 0 && managerRoutes.size === 0,
+    { activeTools, remainingDownstreamRows: downstreamRows().length, registeredProviders: skillProviders.size, registeredRoutes: managerRoutes.size });
+    // Removing actual Loader rows must own and remove registrations, not merely files.
+    await ctx.loader.root.update([]);
+    await ctx.loader.await();
+    unloaded = ['credentials', 'policy', 'iam', 'devops', 'gitee', 'forgeEnterpriseBase', 'forgeManagedProtection'].every((key) => ctx.get(key) === undefined);
     record(`${label}-loader-unload-clears-registrations`, unloaded);
     record(`${label}-loader-unload-clears-skill-providers`, skillProviders.size === 0, { providers: [...skillProviders.keys()] });
     record(`${label}-loader-unload-clears-manager-routes`, managerRoutes.size === 0);
@@ -367,51 +419,24 @@ async function activateInstalled(label, host) {
   if (!unloaded) throw new Error(`${label}: lifecycle cleanup was not proven`);
 }
 
-/**
- * 补丁行配置只重建 `heluo-policy` 的策略目录：它是 Gitee/DevOps 装配期的硬依赖，
- * 而 `parsePatchLayer` 只读 id/name。从**安装后的**补丁文本取值，避免把目录写死在
- * 夹具里、与真实组合悄悄漂移。审计 sink 仍是内存夹具（不落盘、不对接企业审计）。
- */
-function catalogFromPatch(text) {
-  const catalog = [];
-  for (const line of text.split('\n')) {
-    const flow = line.match(/^\s*- \{ (?<body>.+) \}\s*$/u);
-    if (flow === null) continue;
-    const entry = {};
-    for (const [, key, quoted, raw] of flow.groups.body.matchAll(/([A-Za-z_][\w-]*):\s*(?:'([^']*)'|([^,}]+))/gu)) {
-      const plain = raw?.trim();
-      entry[key] = quoted ?? (plain === 'true' ? true : plain === 'false' ? false : Number.isNaN(Number(plain)) ? plain : Number(plain));
-    }
-    if (typeof entry.action === 'string') catalog.push(entry);
-  }
-  return catalog;
-}
-
 function dump(patches) {
   const layers = patches === undefined || patches === null ? [] : (Array.isArray(patches) ? patches : [patches]);
   const args = ['--profile', profile];
   for (const layer of layers) args.push('--patch', layer);
   args.push('--dump-config');
-  return spawnSync(dsh, args, { env: isolatedEnv, encoding: 'utf8' });
-}
-function rows(text) {
-  const found = new Map();
-  let id;
-  for (const line of text.split('\n')) {
-    const match = line.match(/^\s*-?\s*id:\s*['"]?([^'"\s]+)['"]?\s*$/u);
-    if (match) { id = match[1]; found.set(id, false); }
-    if (id && /^\s*disabled:\s*true\s*$/u.test(line)) found.set(id, true);
-  }
-  return found;
+  return spawnSync(dsh, args, { cwd: project, env: isolatedEnv, encoding: 'utf8' });
 }
 
+mkdirSync(isolatedHome);
 mkdirSync(join(project, 'user-notes'), { recursive: true });
-writeFileSync(join(project, 'package.json'), '{"name":"rehearsal-project","private":true}\n');
+writeFileSync(join(project, 'package.json'), `${JSON.stringify({
+  name: 'rehearsal-project', private: true, dsh: { profile: { bundles: [basePackage, engineeringPackage, skillsManagerPackage] } },
+})}\n`);
 writeFileSync(join(project, 'user-file.txt'), 'user-workspace-marker\n');
 writeFileSync(join(project, 'user-notes', 'notes.md'), '# 用户笔记\n');
 writeFileSync(join(dir, 'empty-npmrc'), '');
 try {
-  const version = spawnSync(dsh, ['--version'], { env: isolatedEnv, encoding: 'utf8' });
+  const version = spawnSync(dsh, ['--version'], { cwd: project, env: isolatedEnv, encoding: 'utf8' });
   if (version.status !== 0) throw new Error(`DSH unavailable: ${version.error?.message ?? version.stderr}`);
   evidence.env.dshVersion = version.stdout.trim();
   evidence.env.npmVersion = execNpm(['--version'], { encoding: 'utf8' }).trim();
@@ -464,6 +489,7 @@ try {
     installedIamCli, 'client-secret', 'set', '--issuer', 'https://iam.corp.example',
     '--client-id', 'forge-console', '--method', 'client_secret_post', '--ref', 'enterprise-oidc',
   ], {
+    cwd: project,
     env: { ...isolatedEnv, HELUO_FORGE_STORE_DIRECTORY: join(dir, 'provisioning-store') },
     encoding: 'utf8',
     input: 'synthetic-client-secret-for-rehearsal',
@@ -476,69 +502,50 @@ try {
     join(engineeringDir, 'cordis.patch.yml'),
     join(skillsManagerDir, 'cordis.patch.yml'),
   ]);
-  const baselineRows = rows(base.stdout ?? '');
-  const patchedRows = rows(patched.stdout ?? '');
+  const parseRows = await loaderYaml(host);
+  const baselineRows = new Map(parseRows(base.stdout ?? '').map((row) => [row.id, row]));
+  const patchedRows = parseRows(patched.stdout ?? '');
+  const patchedById = new Map(patchedRows.map((row) => [row.id, row]));
   const present = officialRows.filter((id) => baselineRows.has(id));
-  record('installed-patch-disables-official-rows', base.status === 0 && patched.status === 0 && present.length > 0 && present.every((id) => patchedRows.get(id) === true && baselineRows.get(id) === false), { present, absent: officialRows.filter((id) => !baselineRows.has(id)), note: 'dump proves composition only; absent rows are NOT disabled' });
-  // enterprise 与 engineering 的 heluo-policy 目录逐字一致；manager 使用第三层独立补丁。
-  // 带 `, patched by <path>` 的是被本补丁改写的官方 bundle 头，必须与独立插入段区分。
-  const patchedLines = (patched.stdout ?? '').split('\n');
-  const sectionStarts = [];
-  for (let i = 0; i < patchedLines.length; i += 1) {
-    const line = patchedLines[i];
-    if (line.startsWith('# == ') && line.includes('cordis.patch.yml') && !line.includes('patched by')) {
-      sectionStarts.push(i);
-    }
-  }
-  const sections = sectionStarts.map((start, idx) => patchedLines.slice(start, sectionStarts[idx + 1] ?? patchedLines.length).join('\n'));
-  const section = sections.join('\n');
-  const rowCount = (text, id) => (text.match(new RegExp(`^-\\s*id:\\s*${id}\\s*$`, 'gmu')) ?? []).length;
-  const actionsOf = (text) => [...text.matchAll(/^\s*-\s*action:\s*([\w.]+)\s*$/gmu)].map((match) => match[1]);
+  record('installed-patch-disables-official-rows', base.status === 0 && patched.status === 0 && present.length > 0
+    && present.every((id) => patchedById.get(id)?.disabled === true && baselineRows.get(id).disabled !== true),
+  { present, absent: officialRows.filter((id) => !baselineRows.has(id)), note: 'dump proves composition only; absent rows are NOT disabled' });
+  // Sections show who inserted a row; official sections merely modified by a
+  // Forge patch are not Forge-owned. Parse the sections with the Loader dialect.
+  const sections = (patched.stdout ?? '').split(/(?=^# == )/mu)
+    .filter((section) => {
+      const heading = section.split('\n', 1)[0];
+      return heading.startsWith('# == ') && heading.includes('cordis.patch.yml') && !heading.includes('patched by');
+    })
+    .map(parseRows);
+  const leavesByLayer = sections.map(leaves);
+  const ownerCounts = (id) => leavesByLayer.map((list) => list.filter((row) => row.id === id).length);
+  const policyRows = leavesByLayer.map((layer) => layer.filter(({ id, name }) => id === 'heluo-policy' || name === '@heluo/forge-policy'));
+  const actions = policyRows[0]?.[0]?.config?.catalog?.map(({ action }) => action);
   const expectedActions = [
-    'gitee.issue.write',
-    'gitee.pr.write',
-    'change.clarification.write',
-    'gitee.review.publish',
-    'gitee.git.push',
-    'gitee.review.record',
+    'gitee.issue.write', 'gitee.pr.write', 'change.clarification.write',
+    'gitee.review.publish', 'gitee.git.push', 'gitee.review.record',
   ];
-  const enterprisePolicyCatalog = catalogFromPatch(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'));
-  const engineeringPolicyCatalog = catalogFromPatch(readFileSync(join(engineeringDir, 'cordis.patch.yml'), 'utf8'));
-  const skillsManagerPatchText = readFileSync(join(skillsManagerDir, 'cordis.patch.yml'), 'utf8');
-  const catalogsIdentical = JSON.stringify(enterprisePolicyCatalog) === JSON.stringify(engineeringPolicyCatalog);
   record(
     'installed-patch-independent-manager-and-policy-union',
-    patched.status === 0
-      && sections.length === 3
-      && sections.slice(0, 2).every((chunk) => rowCount(chunk, 'heluo-policy') === 1 && actionsOf(chunk).join() === expectedActions.join())
-      && catalogsIdentical
-      && rowCount(sections[2] ?? '', 'heluo-skills-manager') === 1
-      && !/heluo-skills-manager/u.test(readFileSync(join(enterpriseDir, 'cordis.patch.yml'), 'utf8'))
-      && /heluo-skills-manager/u.test(skillsManagerPatchText)
-      && rowCount(section, 'forge-devops') === 1
-      && rowCount(section, 'heluo-gitee') === 1
-      && rowCount(section, 'heluo-engineering-ui') === 1
-      && !/isolate/u.test(section),
-    {
-      sections: sections.length,
-      perSectionPolicyRows: sections.map((chunk) => rowCount(chunk, 'heluo-policy')),
-      perSectionActions: sections.map(actionsOf),
-      managerRows: sections.map((chunk) => rowCount(chunk, 'heluo-skills-manager')),
-      catalogsIdentical,
-      devopsRows: rowCount(section, 'forge-devops'),
-      giteeRows: rowCount(section, 'heluo-gitee'),
-      containerRows: rowCount(section, 'heluo-engineering-ui'),
-    },
+    patched.status === 0 && sections.length === 3
+      && policyRows.map((rows) => rows.length).join() === '1,0,0' && actions?.join() === expectedActions.join()
+      && ownerCounts('heluo-skills-manager').join() === '0,0,1'
+      && ['forge-devops', 'heluo-gitee', 'heluo-engineering-ui', 'heluo-issue-delivery-skill'].every((id) => ownerCounts(id).join() === '0,1,0')
+      && sections.slice(1).every((roots) => roots.every((row) => row.group === true && row.inject?.forgeEnterpriseBase === true))
+      && !sections.flat().some(({ isolate }) => isolate !== undefined)
+      && !leavesByLayer.flat().some(({ isolate }) => isolate !== undefined),
+    { sections: sections.length, policyRows: policyRows.map((rows) => rows.length), actions, managerRows: ownerCounts('heluo-skills-manager') },
   );
-  await probeCompactionDefaults(host, patched.stdout);
+  await probeCompactionDefaults(host, patchedRows);
   await activateInstalled('install', host);
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
   const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });
   const skillsManagerUpgraded = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(dir, 'pack-v2-skills-manager'), version: '0.1.1' });
-  npm(['install', upgraded.tarball, engineeringUpgraded.tarball, skillsManagerUpgraded.tarball]);
+  replaceBundleSet('upgrade', upgraded, engineeringUpgraded, skillsManagerUpgraded);
   await activateInstalled('upgrade', host);
   record('upgrade-to-0.1.1-keeps-composition-and-workspace', JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).version === '0.1.1' && JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).version === '0.1.1' && intact());
-  npm(['install', first.tarball, engineeringFirst.tarball, skillsManagerFirst.tarball]);
+  replaceBundleSet('rollback', first, engineeringFirst, skillsManagerFirst);
   await activateInstalled('rollback', host);
   record('rollback-to-0.1.0-keeps-composition-and-workspace', JSON.parse(readFileSync(join(enterpriseDir, 'package.json'), 'utf8')).version === first.manifest.version && JSON.parse(readFileSync(join(engineeringDir, 'package.json'), 'utf8')).version === engineeringFirst.manifest.version && JSON.parse(readFileSync(join(skillsManagerDir, 'package.json'), 'utf8')).version === skillsManagerFirst.manifest.version && intact());
   npm(['uninstall', '@heluo/forge-enterprise', '@heluo/forge-engineering', '@heluo/forge-skills-manager']);

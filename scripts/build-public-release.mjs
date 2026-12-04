@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { buildBundle, writeBundleArtifacts } from './build-enterprise-bundle.mjs';
 import { verifyBundle } from './verify-enterprise-bundle.mjs';
 import { ARCHIVE_LIMITS, readBundleEntries } from './lib/bundle-archive.mjs';
+import { ENTERPRISE_BASE, ENGINEERING_SUITE } from './lib/forge-dependency-rules.mjs';
 import { writeBundleTarball } from './lib/bundle-write.mjs';
 import { IAM_VALIDATOR_MODULES, NACOS_RUNTIME_FILE, TOOL_NAME, TOOL_VERSION, assertIamValidatorMatches, assertNeutralPatch, patchEntriesOf, patchLayerProblems, requiredRowsForEntry } from './lib/private-bundle.mjs';
 import { NACOS_PACKAGING_GUIDE } from './lib/nacos-release.mjs';
@@ -191,12 +192,16 @@ export function createReleaseSource({ root, version, destination }) {
  * Build the public release directory.
  *
  * @param {{root?: string, toolRoot?: string, output: string, tag?: string, license?: string,
- *   allowDirty?: boolean, includeSource?: boolean}} input
+ *   allowDirty?: boolean, includeSource?: boolean, entry?: string, pairedEnterpriseVersion?: string}} input
  * `toolRoot` is where the maker/initializer toolchain is read from; it defaults to
  * the built checkout but tests (and a release captain assembling tools from a
  * separate verified tree) can point it elsewhere. It is never shipped as source.
  */
 export function buildPublicRelease(input) {
+  const entry = input.entry ?? ENTERPRISE_BASE;
+  if (entry !== ENTERPRISE_BASE && entry !== ENGINEERING_SUITE) {
+    fail('ENTRY_UNSUPPORTED', 'the full release supports only the enterprise base and engineering suite; use build-enterprise-bundle.mjs --entry --version for separately paired extensions');
+  }
   const root = resolve(input.root ?? repo);
   const toolRoot = resolve(input.toolRoot ?? root);
   const output = resolve(input.output);
@@ -232,8 +237,16 @@ export function buildPublicRelease(input) {
     // version (CORP-DSH-PLAN-026 §7), so a member's name@version never means two
     // different byte sets across releases. Without a tag (the fallback path) the
     // source versions are kept as they are.
-    const releaseVersion = input.tag === undefined ? undefined : versionOfTag(input.tag);
-    const built = buildBundle({ root, entry: input.entry, destination: bundleDirectory, version: releaseVersion });
+    const tagVersion = input.tag === undefined ? undefined : versionOfTag(input.tag);
+    // Internal employee assembly may pair the neutral engineering bundle with
+    // the private base version. The source tag is unchanged.
+    const paired = input.pairedEnterpriseVersion;
+    if (paired !== undefined && (typeof paired !== 'string' || entry !== ENGINEERING_SUITE || input.includeSource !== false || tagVersion === undefined
+      || !paired.startsWith(`${tagVersion}-corp.`) || !/^[1-9]\d*$/u.test(paired.slice(tagVersion.length + 6)))) {
+      fail('VERSION_INVALID', 'the paired version must be a private enterprise build of the engineering source tag');
+    }
+    const releaseVersion = paired ?? tagVersion;
+    const built = buildBundle({ root, entry, destination: bundleDirectory, version: releaseVersion });
     // Windows runners join with backslashes; extracting the name must survive
     // either separator or the whole absolute path becomes the "name" and the
     // rename below joins it into a nonexistent destination.
@@ -252,7 +265,7 @@ export function buildPublicRelease(input) {
     // on the set so a row that lives in an optional layer still counts.
     const neutral = assertNeutralPatch(patchEntries.map((entry) => entry.content.toString('utf8')), { required: requiredRowsForEntry(built.manifest.name) });
     if (neutral.length > 0) fail('ARTIFACT_NOT_NEUTRAL', `public tarball carries enterprise configuration:\n- ${neutral.join('\n- ')}`);
-    if (built.manifest.name !== '@heluo/forge-engineering') assertIamValidatorMatches(entries, { toolRoot });
+    if (entry === ENTERPRISE_BASE) assertIamValidatorMatches(entries, { toolRoot });
     const scan = scanReleaseFiles(entries.map((entry) => ({ path: entry.path, body: entry.content })), { publicOnly: true });
     if (scan.length > 0) fail('ARTIFACT_SENSITIVE', `public tarball failed the sensitive scan:\n- ${scan.join('\n- ')}`);
 

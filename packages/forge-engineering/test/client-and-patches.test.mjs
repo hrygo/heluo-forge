@@ -64,7 +64,7 @@ function applyToFakeClient(exports, overrides = {}) {
 
 const read = (relative) => readFileSync(join(PKG_ROOT, relative), 'utf8');
 
-test('bundle manifest points to its standalone patch layer and declares all R&D members', () => {
+test('bundle manifest declares only R&D members and a required base peer', () => {
   const manifest = JSON.parse(read('package.json'));
   assert.equal(manifest.name, '@heluo/forge-engineering');
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
@@ -76,37 +76,60 @@ test('bundle manifest points to its standalone patch layer and declares all R&D 
   assert.ok(manifest.files.includes('icon.svg'));
   assert.deepEqual(
     Object.keys(manifest.dependencies ?? {}).sort(),
-    ['@heluo/forge-devops', '@heluo/forge-gitee', '@heluo/forge-policy'],
+    ['@heluo/forge-devops', '@heluo/forge-gitee'],
   );
+  assert.equal(manifest.peerDependencies['@heluo/forge-enterprise'], 'workspace:*');
+  assert.notEqual(manifest.peerDependenciesMeta?.['@heluo/forge-enterprise']?.optional, true);
+  assert.deepEqual(manifest.bundledDependencies, ['@heluo/forge-devops', '@heluo/forge-gitee']);
   assert.equal(manifest.dependencies['@heluo/forge-iam'], undefined);
   assert.equal(manifest.dependencies['@heluo/forge-credentials-keychain'], undefined);
 });
 
-test('cordis.patch.yml mounts policy + workbench UI + skill + DevOps + Gitee with zero official row disables and zero isolate', () => {
+// Match only the product's insert stanzas, retaining the children belonging to each group.
+const groupsIn = (text) => new Map([...text.matchAll(/^ {4}- id: (\S+)\n((?: {6}[^\n]*\n?)+)/gmu)]
+  .map(([, id, body]) => [id, body]));
+const packagePatch = (name) => readFileSync(join(REPO_ROOT, 'packages', name, 'cordis.patch.yml'), 'utf8');
+const childrenOf = (group) => [...group.matchAll(/^ {8}- id: (\S+)\n {10}name: '([^']+)'$/gmu)]
+  .map(([, id, name]) => [id, name]);
+
+test('engineering UI, skill, DevOps and Gitee are nested under matching base gates', () => {
   const patch = read('cordis.patch.yml');
-  assert.match(patch, /id: heluo-policy[\s\S]*name: '@heluo\/forge-policy'/);
-  assert.match(patch, /id: heluo-engineering-ui[\s\S]*name: '@heluo\/forge-engineering'/);
-  assert.match(patch, /id: heluo-issue-delivery-skill[\s\S]*name: '@heluo\/forge-engineering\/issue-delivery-skill'/);
-  assert.match(patch, /id: forge-devops[\s\S]*name: '@heluo\/forge-devops'/);
-  assert.match(patch, /id: heluo-gitee[\s\S]*name: '@heluo\/forge-gitee'/);
-  assert.doesNotMatch(patch, /heluo-iam/);
-  assert.doesNotMatch(patch, /heluo-credentials-keychain/);
-  assert.doesNotMatch(patch, /disabled:\s*true/);
+  const groups = groupsIn(patch);
+  const expected = new Map([
+    ['heluo-engineering-gate', [
+      ['heluo-engineering-ui', '@heluo/forge-engineering'],
+      ['heluo-issue-delivery-skill', '@heluo/forge-engineering/issue-delivery-skill'],
+    ]],
+    ['heluo-devops-gate', [['forge-devops', './node_modules/@heluo/forge-devops/src/index.mjs']]],
+    ['heluo-gitee-gate', [['heluo-gitee', './node_modules/@heluo/forge-gitee/src/index.mjs']]],
+  ]);
+  assert.deepEqual([...patch.matchAll(/^ {4}- id: (\S+)$/gmu)].map(([, id]) => id), [...expected.keys()]);
+  const baseVersion = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise', 'package.json'), 'utf8')).version;
+  for (const [id, children] of expected) {
+    const group = groups.get(id);
+    assert.ok(group, id);
+    assert.match(group, /^ {6}name: cordis:group\n {6}group: true\n/mu);
+    assert.ok(group.includes(`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@${baseVersion}': true }`), id);
+    assert.deepEqual(childrenOf(group), children);
+  }
+  assert.doesNotMatch(patch, /heluo-policy|heluo-iam|heluo-credentials-keychain|disabled:\s*true/u);
   assert.doesNotMatch(patch, /^\s*isolate:/mu);
 });
 
 test('every inserted package exists, is private, and resolves within the repo', () => {
   const patch = read('cordis.patch.yml');
-  const names = [...patch.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 5);
+  const names = [...patch.matchAll(/^\s*name:\s*'([^']+)'$/gmu)].map((m) => m[1]);
+  assert.equal(names.length, 4);
   for (const name of names) {
-    const segments = name.split('/');
+    const embedded = /^\.\/node_modules\/(.+)\/src\/index\.mjs$/u.exec(name);
+    const segments = (embedded?.[1] ?? name).split('/');
     const packageName = segments.slice(0, 2).join('/');
     const dir = join(REPO_ROOT, 'packages', segments[1]);
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     assert.equal(manifest.name, packageName);
     assert.equal(manifest.private, true);
     assert.ok(manifest.engines?.dsh);
+    if (embedded) assert.equal(manifest.main, './src/index.mjs');
     if (segments.length > 2) {
       const subpath = `./${segments.slice(2).join('/')}`;
       assert.equal(typeof manifest.exports?.[subpath], 'string');
@@ -114,19 +137,19 @@ test('every inserted package exists, is private, and resolves within the repo', 
   }
 });
 
-test('the engineering policy catalog stays byte-identical to forge-enterprise, devops, and gitee', () => {
-  const catalogOf = (text) => {
-    const match = text.match(/catalog:\n([\s\S]*?)\n\s+audit:/);
-    assert.ok(match, 'missing policy catalog');
-    return match[1].trim();
-  };
-  const engineering = catalogOf(read('cordis.patch.yml'));
-  const enterprise = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
-  const devops = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-devops', 'cordis.patch.yml'), 'utf8'));
-  const gitee = catalogOf(readFileSync(join(REPO_ROOT, 'packages', 'forge-gitee', 'cordis.patch.yml'), 'utf8'));
-  assert.equal(engineering, enterprise);
-  assert.equal(engineering, devops);
-  assert.equal(engineering, gitee);
+test('suite and standalone share IDs and pins but preserve member origin; only the base assembles policy', () => {
+  const suite = read('cordis.patch.yml');
+  const devops = packagePatch('forge-devops');
+  const gitee = packagePatch('forge-gitee');
+  for (const [id, patch, name] of [['heluo-devops-gate', devops, '@heluo/forge-devops'], ['heluo-gitee-gate', gitee, '@heluo/forge-gitee']]) {
+    const standalone = groupsIn(patch).get(id);
+    assert.ok(standalone, id);
+    assert.equal(groupsIn(suite).get(id), standalone.replace(`'${name}'`, `'./node_modules/${name}/src/index.mjs'`), `${id} only differs in origin`);
+  }
+  for (const patch of [suite, devops, gitee]) assert.doesNotMatch(patch, /heluo-policy|@heluo\/forge-policy|^\s*catalog:/mu);
+  const enterprise = packagePatch('forge-enterprise');
+  assert.equal([...enterprise.matchAll(/^ {6}name: '@heluo\/forge-policy'$/gmu)].length, 1);
+  assert.equal([...enterprise.matchAll(/^ {10}- \{ action: /gmu)].length, 6);
 });
 
 test('client.js registers the section with a declared child slot, an icon, and no host-side leakage', () => {

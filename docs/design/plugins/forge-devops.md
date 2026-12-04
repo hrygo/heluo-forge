@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.13.0 |
+| 版本 | V0.14.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-24 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | G1 |
 | 模块状态 | 可用（四个工具：只读 runner（`change.read` / `change.list`）、上下文卡、受控写回（`change update`）、产物落盘（含 clarify/plan 机检）；新会话编辑器提供变更选择器（只读清单 + 模板插入）；写回默认关闭，企业 dop CLI 未联调，见设计索引 §2.2） |
 
@@ -70,8 +70,8 @@
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
 | DevOps CLI | 工具 | 由 DevOps 团队提供 | 工具面不可用，明确报错 |
-| 企业策略插件 | 包 | 同批次 | 命令面不开放 |
-| IAM 扩展凭据 broker | 可选宿主服务 | 同批次 | 缺席时按 standalone 环境与 CLI 原有凭据机制运行；托管凭据归属不匹配、不可读等状态拒绝调用 |
+| [企业底座](forge-enterprise.md) | 非可选 peer + 装配门 | 源码 `workspace:*`；制品与同 profile 底座精确匹配 | 未选择或底座服务不可用，不装入 Host 工具、路由及 Client |
+| `policy` 与 IAM 托管凭据 | 底座内件提供的 Host 服务 | 同一 profile | 策略缺失不启用工具；`change.list` 须有当前 IAM 员工会话，托管凭据归属不匹配或不可读时拒绝 |
 
 ## 4. 扩展形态与边界
 
@@ -107,7 +107,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 | 业务动作示意 | 必须取得的事实 | 状态 |
 |---|---|---|
 | 系统变更读取（`change.read`） | 独立描述/验收、系统/仓库、要求版本、所属故事 | 查询基线；实际命令/字段待核验 |
-| 当前用户变更清单（`change.list`） | 用户可见清单与可选状态 | 查询基线；`dop` 1.0.4 的状态过滤使用 `--state`，目标版本须核验 |
+| 当前用户变更清单（`change.list`） | 持续有效的 Host IAM 会话、服务端可见清单与可选状态 | 查询基线；`dop` 1.0.4 的状态过滤使用 `--state`，目标版本须核验 |
 | 已确认澄清/研发进展回写 | 正确对象、原版本、真实确认及结果引用 | 受控写目标；范围/C3批准及验证前禁用 |
 
 实际工具字段与失败语义见[工程工具契约](../../contracts/engineering-tools.md)，不能从上述动作名拼造未确认命令。
@@ -126,6 +126,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 四条边界：
 
 - **枚举而非自由命令**：`action` 只允许契约里登记的两个读动作；清单的 `target` 只接受 `@me`（CLI 的 list 天然是当前登录人范围），其他取值在工具层拒绝、零下游调用。以后新增只读子命令时，先取证真实 flag，再把动作与 schema 加进枚举——不引入「把 argv 交给模型」的通用入口。
+- **我的变更按次校验员工会话**。工具、变更选择器和宿主读端口使用同一 IAM 校验，见 [§6](#6-权限凭据与数据)。
 - **原始与归一分层**：`facts.raw` 是平台原始事实（仅当前受权会话，不落指标/审计/产物）；`facts.normalized` 是契约形状（与上下文卡同一映射），归一失败不抛错，`normalize_error` 可见。
 - **写回受门禁约束**：`change update` 是平台写，按契约登记为 `change.clarification.write`；分类默认允许，但每次执行仍须 IAM 身份与前置执行记录（[判定模型 §5、§6](../../design/policy-model.md)），内容、流程与确认三类规则由独立开关控制在 P1–P3 接入，确认走宿主问答卡片、取消或超时一律拒绝。工具面始终暴露入口，拒绝必须可见；写前要求先读该变更（`target` 必须等于会话绑定的变更号），写后回读核对，**不做通用 argv 透传**。
 - **产物不绕过机检**：`clarify` / `plan` 两类只接受结构化 `data`，正文由 `renderClarifySheet` / `renderPlan` 生成；`body` 与 `data` 互斥，手写正文无法混过检查。澄清单作为本地产物待人工确认；另有受控回写的 `change update` 入口，企业命令与结果仍待核验。
@@ -134,7 +135,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 ### 5.2 设置页（r15）
 
-本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering` 在场时，`devops` 与 `devops-readiness` 合并挂载到容器子槽位 `heluo.engineering.tab`（`order: 10`，上就绪摘要下配置表单与内置访问凭证卡片），套件缺席（ADR-0012 单包安装）时保留独立分区；当 `@heluo/forge-iam` 在场时内置的 `DevopsCredentialItem` 通过 `/api/forge-iam/ext-credentials` 提供加密托管，缺席时静默提示仅使用本机环境或需安装「企业账号与模型」：
+本包在设置页按场景承载以下入口，都由包内 `client.js` 提供（`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`）；当研发套件 `@heluo/forge-engineering` 在场时，`devops` 与 `devops-readiness` 合并挂载到容器子槽位 `heluo.engineering.tab`（`order: 10`，上就绪摘要下配置表单与内置访问凭证卡片），在已挂载底座但无套件容器时保留独立分区。面板内置 `DevopsCredentialItem`，通过底座 IAM 的 `/api/forge-iam/ext-credentials` 提供加密托管：
 
 | 分区 / 槽位 | id | order | 职责 |
 |---|---|---|---|
@@ -208,12 +209,14 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 
 | 项 | 处理方式 | 生命周期 | 失败时 |
 |---|---|---|---|
-| 访问令牌 | IAM broker 可用时优先使用与当前账号绑定的加密托管令牌，按次注入 `DEVOPS_API_KEY`；无托管令牌或 broker 缺席时可使用白名单环境及 CLI 原有凭据机制 | 托管记录由凭据后端管理；子进程环境随调用 | 托管凭据归属不匹配、未登录或不可读时拒绝；CLI 与服务端最终判定认证 |
+| 访问令牌 | IAM broker 可用时优先使用与当前账号绑定的加密托管令牌，按次注入 `DEVOPS_API_KEY`；没有托管值时按部署使用白名单环境或原有 CLI 凭据机制；`change.list` 仍须通过员工会话门禁 | 托管记录由凭据后端管理；子进程环境随调用 | 托管凭据归属不匹配、未登录或不可读时拒绝；CLI 与服务端最终判定认证 |
 | 必要审计 | 策略记录允许字段内的动作、目标与结论，不记录令牌、业务正文、参数值或 stdout/stderr | 发行补丁配置内存 sink，进程结束后丢失；正式留存须接入持久 sink | 前置审计失败或超时则依赖该审计的策略动作不执行；事后补记失败保留执行结果并记录缺口，后续动作受限 |
 | 查询结果 | 仅在会话内使用，不落日志 | 单次 | 失败即丢弃 |
 | 输出缓存 | 不缓存 | — | — |
 
-IAM 与插件可能并发装载，broker 尚未就绪的窗口按 standalone 环境处理；补丁行顺序本身不证明就绪。不能仅凭已安装 IAM 宣称全程不会使用环境凭据，依赖该保证的部署须另行验证就绪与配置。
+`change.list` 只接受 `@me`。工具与 `GET /api/forge-devops/changes` 使用同一限制：读取凭据前捕获当前已登录员工的 Host IAM 会话，在凭据解析后、启动 CLI 前及采纳结果前复核；身份、登录代次或 IAM 实例变化则拒绝使用结果，原因 `IAM_SESSION_REQUIRED`（HTTP 403）。无会话时不启动子进程。配置页的 `dop --version` 自检不读取变更，不属于此动作。
+
+现有白名单环境及 CLI 凭据库是满足该会话门禁后的传输方式，不是匿名或仅 Key 的准入替代。Host 会话复核不证明 `dop` 当前账户与 IAM 员工标识一致；实际归属、凭据继承和服务端权限须在企业环境核验。
 
 ## 7. 流程
 
@@ -270,13 +273,11 @@ flowchart TD
 
 ## 11. 打包、升级与回退
 
-形态为配置与技能资产，不新增常驻进程；CLI 由 DevOps 团队分发与升级。
+本包可以单独交付，也可由研发套件携带。两者共用 `heluo-devops-gate` 下的 `forge-devops` 行；一个 profile 只选一个来源，并先选择匹配的企业底座。不捆绑策略，消费底座 `policy`；CLI 由 DevOps 团队分发与升级。
 
-浏览器半（r15）：`exports['./client'] = './client.js'`、`files` 含 `client.js`、`peerDependencies = {react:'>=18'}` 且 `peerDependenciesMeta.react.optional = true`（react 由宿主 Web 外壳提供，不进闭包、不进 tarball）。版本投影：`src/index.mjs` 读自己的 `package.json` 注入快照的 `plugin`，页面只用服务端给的值。
+`exports['./client']` 指向包内浏览器模块；`react` 是宿主可选 peer，非可选的 `@heluo/forge-enterprise` peer 是另一条契约，发布时固定精确版本。两者均不进入扩展包体。版本投影由 Host 从本包清单读取。
 
-升级：命令面只增不删；删除命令视为能力收缩，需说明。
-
-回退：移除白名单即关闭工具面；不影响其他能力。
+升级及回退按底座与扩展完整配对。关闭工具面应停用其安装来源；若使用套件，移除冗余的单装制品不能停用套件内的 DevOps。清理已确认归属的本地覆盖，保留用户数据及底座策略，核对工具、端点与设置入口是否退出。
 
 ## 12. 未决事项
 

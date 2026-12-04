@@ -22,6 +22,7 @@
  * 工具只做 schema、目标规范化与错误映射，业务判定留在纯函数模块里，
  * 这样"哪个工具走哪个门禁动作"可以逐条核对（静态门禁也按这张表验 3 个名字）。
  */
+import { IAM_SESSION_REQUIRED } from './employee-session.mjs';
 import { failureMessageOf, toolFailureOf } from './failure-face.mjs';
 import { READ_ACTIONS } from './read.mjs';
 
@@ -75,6 +76,7 @@ const TARGET_HINT = Object.freeze({
 
 const NEXT_ACTION = Object.freeze({
   NO_READER: 'configure-reader',
+  [IAM_SESSION_REQUIRED]: 'sign-in',
   POLICY_REQUIRED: 'report-to-admin',
   POLICY_ACTION_UNREGISTERED: 'report-to-admin',
   POLICY_DENIED: 'report-to-admin',
@@ -162,8 +164,9 @@ function queryTool(service) {
     name: QUERY_TOOL,
     description:
       'Read-only DevOps query with two actions: change.read (one system change: the raw platform ' +
-      'record plus its normalized projection) and change.list (the current user change list; target ' +
-      'is @me only, optional status filter). Returns the platform envelope with its source revision; ' +
+      'record plus its normalized projection) and change.list (changes for the current DOP account; ' +
+      'requires an active enterprise IAM session; target @me only, with an optional status filter). ' +
+      'Returns the platform envelope with its source revision; ' +
       'an exit code or free text alone is reported as unknown instead of success. Never writes to ' +
       'the platform.',
     parameters: {

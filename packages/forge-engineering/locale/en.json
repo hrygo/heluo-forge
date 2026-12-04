@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Enterprise engineering suite",
-    "description": "Engineering workbench bundle for Heluo Forge integrating DevOps (DOP), Gitee repository and review workflows, the Settings -> Enterprise Engineering panel, and the enterprise issue-delivery skill. Works standalone or alongside Enterprise account & models; tool credentials follow your local CLI session by default or can be set per tool.",
+    "description": "Optional DevOps (DOP), Gitee, and Issue Delivery tools for Web and desktop. Enable the matching Enterprise Account & Models version in the same profile before enabling this suite in Settings → Plugins.",
     "detail": "docs/DETAIL.md"
   }
 }

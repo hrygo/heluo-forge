@@ -1,25 +1,8 @@
 /**
- * 共存三形态（r10：AC-13 由「两行隔离」翻转为「同一行单实例」）。
- *
- * r4 时代靠 `isolate: { policy: gitee }` 把两个 bundle 隔到不同服务域，代价是同装后有两份
- * 策略实例、两套读面事实。r10 按平台切库：两份补丁层插**同一个** `id: heluo-policy`、目录是
- * 6 条受控写、两处都**不写** `isolate`——loader 按 id 覆盖 config，装配后果只应有一个策略实例。
- *
- * P0 起（TECH-CHANGE §3.1/§3.4）只读动作不登记：目录条目只有 action/target/category，
- * 挂载前置只要求策略提供 `executeAction`。旧事实（12 条并集、enabled:true、缺只读动作
- * 即拒绝挂载）已被本阶段取代。
- *
- * 三种形态都是**装载后果**，不是设计偏好，所以全部用"真实策略服务 + 真实补丁层数据"离线复现：
- *   A 单装本包——11 个工具（3 读 + 4 写 + 1 判定 + 1 快照 + 2 git）、6 条受控写目录、策略落在 root 域。
- *   B 叠加两层——按 loader 语义合并（同 id 覆盖、后装者胜）后只有一个策略实例、15 个工具
- *     全枚举、0 行激活失败；两个方向的叠加必须对称。
- *   B- 反证——单边把 `gitee.pr.write` 从本包目录里删掉再叠加：幸存配置由装配顺序决定，
- *     但挂载不再因此失败；未登记的动作只是变成 out-of-scope，不再进入受控流水线。
- *   C 并层单一策略行——同一份 6 条目录 / 15 个工具；卸载归零；六条写随包登记但
- *     `gitee.review.record` 恒拒、`gitee.git.push` 逐次确认。
- *
- * devops 侧用等价假插件（4 个哑工具 + 同样只要求策略 admission 入口）：本包测试不导入
- * devops 源码（包间零源码依赖），而"叠加"这个后果只取决于"它也要求策略入口"这一点。
+ * 使用真实分发数据和真实策略验证装配后的能力：
+ * 底座单独持有策略，Gitee 和 DevOps 可独立选择，也可以共用同一份目录；
+ * 研发套件与单装层重叠时，保留一份工具面。原生等待与销毁另由 Host 探针验证。
+ * DevOps 用四工具等价夹具，不跨包导入源码。
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -32,6 +15,8 @@ import { createEquivalentPlatformPlugin, createFakeHost, readPatch } from './hel
 
 const GITEE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
 const DEVOPS_PATCH = fileURLToPath(new URL('../../forge-devops/cordis.patch.yml', import.meta.url));
+const BASE_PATCH = fileURLToPath(new URL('../../forge-enterprise/cordis.patch.yml', import.meta.url));
+const SUITE_PATCH = fileURLToPath(new URL('../../forge-engineering/cordis.patch.yml', import.meta.url));
 
 const POLICY_NAME = '@heluo/forge-policy';
 const SHARED_POLICY_ID = 'heluo-policy';
@@ -62,41 +47,19 @@ const DEVOPS_EQUIVALENT_TOOLS = Object.freeze(
 const TOTAL_TOOL_COUNT = GITEE_TOOL_COUNT + DEVOPS_EQUIVALENT_TOOLS.length;
 
 async function layers() {
-  const gitee = await readPatch(GITEE_PATCH);
-  const devops = await readPatch(DEVOPS_PATCH);
-  const giteePolicy = gitee.find((row) => row.name === POLICY_NAME);
-  const giteePlugin = gitee.find((row) => row.name === '@heluo/forge-gitee');
-  const devopsPolicy = devops.find((row) => row.name === POLICY_NAME);
-  const devopsPlugin = devops.find((row) => row.name === '@heluo/forge-devops');
-  assert.ok(giteePolicy && giteePlugin, 'gitee 补丁层缺行');
-  assert.ok(devopsPolicy && devopsPlugin, 'devops 补丁层缺行');
-  assert.equal(giteePolicy.id, SHARED_POLICY_ID, 'gitee 策略行 id 必须是 heluo-policy（r10 单实例）');
-  assert.equal(devopsPolicy.id, SHARED_POLICY_ID, 'devops 策略行 id 必须是 heluo-policy');
-  assert.deepEqual(
-    giteePolicy.catalog.map((entry) => entry.action),
-    [...UNION_ACTIONS],
-    'gitee 侧目录必须是 6 条受控写（只读动作不登记）',
-  );
-  for (const action of READ_ACTIONS) {
-    assert.equal(
-      giteePolicy.catalog.some((entry) => entry.action === action),
-      false,
-      `${action} 是只读动作，不得进入目录`,
-    );
+  const [base, gitee, devops, suite] = await Promise.all([BASE_PATCH, GITEE_PATCH, DEVOPS_PATCH, SUITE_PATCH].map(readPatch));
+  const policies = base.filter(row => row.name === POLICY_NAME);
+  assert.deepEqual(policies.map(row => row.id), [SHARED_POLICY_ID]);
+  const [policy] = policies;
+  assert.deepEqual(policy.catalog.map(entry => entry.action), [...UNION_ACTIONS]);
+  for (const row of policy.catalog) assert.deepEqual(Object.keys(row).sort(), ['action', 'category', 'target']);
+  for (const [name, rows] of [['gitee', gitee], ['devops', devops], ['engineering', suite]]) {
+    assert.ok(!rows.some(row => row.name === POLICY_NAME || row.id === SHARED_POLICY_ID), `${name} 不得复制底座策略`);
   }
-  for (const entry of giteePolicy.catalog) {
-    assert.equal(entry.enabled, undefined, 'P0 目录条目只有 action/target/category，没有 enabled');
-    assert.ok(entry.target && entry.category, `${entry.action} 必须声明 target 与 category`);
+  for (const row of [policy, ...gitee, ...devops, ...suite]) {
+    assert.equal(row.isolate, undefined, `${row.id} 不得分隔共享策略`);
   }
-  assert.deepEqual(
-    devopsPolicy.catalog,
-    giteePolicy.catalog,
-    '两份补丁层的目录必须逐字相同：loader 只留一份 config',
-  );
-  for (const [name, row] of [['gitee', giteePolicy], ['gitee', giteePlugin], ['devops', devopsPolicy], ['devops', devopsPlugin]]) {
-    assert.equal(row.isolate, undefined, `${name} 的 ${row.id} 不得写 isolate：r10 两个 bundle 同处 root 域`);
-  }
-  return { gitee, devops, giteePolicy, giteePlugin, devopsPolicy, devopsPlugin };
+  return { base, gitee, devops, suite, policy };
 }
 
 function devopsEquivalent() {
@@ -107,10 +70,7 @@ function devopsEquivalent() {
   });
 }
 
-/**
- * 模拟 loader 的补丁层合并：**同 id 覆盖 config、后装者胜、位置按首次出现**。
- * 这正是 r10 依赖的实测语义（r4 D-2），所以不能用"两行都挂"代替。
- */
+/** 对已就绪组合按 Loader 行 ID 去重，单独验证业务挂载后果。 */
 function mergeRows(layersInOrder) {
   const byId = new Map();
   for (const rows of layersInOrder) {
@@ -131,17 +91,17 @@ function mountLayer(host, rows) {
     const plugin = row.name === '@heluo/forge-gitee' ? apply : row.name === '@heluo/forge-devops' ? devopsEquivalent() : undefined;
     if (plugin === undefined) continue;
     const mounted = host.mount(plugin, row.config, row.name, { isolate: row.isolate });
-    results.push({ kind: 'plugin', tool: row.name, ...mounted });
+    results.push({ kind: 'plugin', row, ...mounted });
   }
   return results;
 }
 
 const failuresOf = (results) => results.filter((result) => result.ok !== true).map((result) => `${result.row.id}:${result.code ?? 'ok'}`);
 
-test('形态 A: 单装本包——11 个工具、6 条受控写目录、单实例落在 root 域', async () => {
-  const { gitee } = await layers();
+test('形态 A: 底座 + Gitee——11 个工具、6 条受控写目录、单实例落在 root 域', async () => {
+  const { base, gitee } = await layers();
   const host = createFakeHost();
-  const results = mountLayer(host, mergeRows([gitee]));
+  const results = mountLayer(host, mergeRows([base, gitee]));
 
   assert.deepEqual(failuresOf(results), [], '单装不该有任何失败行');
   assert.equal(host.services.get('gitee').status(), 'ready');
@@ -165,22 +125,22 @@ test('形态 A: 单装本包——11 个工具、6 条受控写目录、单实�
   assert.equal(GITEE_JUDGE_TOOLS.length, 1, '判定仍是一条只读工具');
 });
 
-test('形态 A\': 单装 devops 层同样自洽——并集目录让任一插件单独装都能用', async () => {
-  const { devops } = await layers();
+test("形态 A': 底座 + DevOps——4 个工具独立装配，不依赖 Gitee", async () => {
+  const { base, devops } = await layers();
   const host = createFakeHost();
-  const results = mountLayer(host, mergeRows([devops]));
+  const results = mountLayer(host, mergeRows([base, devops]));
 
   assert.deepEqual(failuresOf(results), [], 'devops 单装不该失败（缺 gitee 的读动作不影响它）');
   assert.equal(host.policyIn(undefined).catalog.size, UNION_ACTIONS.length);
   assert.deepEqual(host.toolNames(), [...DEVOPS_EQUIVALENT_TOOLS]);
 });
 
-test('形态 B: 叠加两层——同 id 覆盖后只有一个策略实例，15 个工具全枚举、0 行失败', async () => {
-  const { gitee, devops } = await layers();
+test('形态 B: 叠加两个业务层——只有底座提供策略，15 个工具全枚举、0 行失败', async () => {
+  const { base, gitee, devops } = await layers();
 
   for (const [first, second, label] of [[devops, gitee, '先 devops 后 gitee'], [gitee, devops, '先 gitee 后 devops']]) {
     const host = createFakeHost();
-    const results = mountLayer(host, mergeRows([first, second]));
+    const results = mountLayer(host, mergeRows([base, first, second]));
 
     assert.deepEqual(failuresOf(results), [], `${label}：叠加不得让任何一行失败（AC-13 的判据）`);
     assert.equal(host.realms.size, 0, `${label}：两处都不写 isolate，不应产生隔离域`);
@@ -198,36 +158,28 @@ test('形态 B: 叠加两层——同 id 覆盖后只有一个策略实例，15 
   }
 });
 
-test('形态 B-: 单边删一条目录——幸存配置取决于装配顺序，但不再阻断挂载（门禁对未登记动作放行）', async () => {
-  // 取代事实（TECH-CHANGE §3.4）：旧实现把"缺目录"变成挂载期 GITEE_ACTION_UNREGISTERED；
-  // P0 只读动作不登记，目录漂移的后果降级为"该动作不进受控流水线（out-of-scope）"。
-  const { gitee, devops, giteePolicy } = await layers();
-  const driftedPolicy = {
-    ...giteePolicy,
-    catalog: giteePolicy.catalog.filter((entry) => entry.action !== 'gitee.pr.write'),
-  };
-  const driftedGitee = gitee.map((row) => (row.id === SHARED_POLICY_ID ? driftedPolicy : row));
+test('形态 B-: 底座删一条受控写时，业务层顺序不会补回该动作，也不阻断其余挂载', async () => {
+  const { base, gitee, devops, policy } = await layers();
+  const altered = base.map(row => row === policy
+    ? { ...row, catalog: row.catalog.filter(entry => entry.action !== 'gitee.pr.write') }
+    : row);
 
-  // 缺条目的一份后装 → loader 留下的就是缺条目的那份；两行都必须装配成功。
-  const host = createFakeHost();
-  const results = mountLayer(host, mergeRows([devops, driftedGitee]));
-  assert.deepEqual(failuresOf(results), [], '目录缺一条不再拒绝挂载');
-  assert.equal(host.policyIn(undefined).catalog.size, UNION_ACTIONS.length - 1);
-  assert.equal(host.policyIn(undefined).catalog.has('gitee.pr.write'), false, '被删的写动作未登记');
-  assert.equal(host.services.get('gitee').status(), 'ready', '工具面照常就绪');
-
-  // 换个顺序，后装的 devops 层目录获胜——幸存配置确实取决于装配顺序。
-  const reverse = createFakeHost();
-  assert.deepEqual(failuresOf(mountLayer(reverse, mergeRows([driftedGitee, devops]))), []);
-  assert.equal(reverse.policyIn(undefined).catalog.size, UNION_ACTIONS.length);
-  assert.equal(reverse.policyIn(undefined).catalog.has('gitee.pr.write'), true, '后装层目录覆盖前者');
+  for (const overlays of [[gitee, devops], [devops, gitee]]) {
+    const host = createFakeHost();
+    const results = mountLayer(host, mergeRows([altered, ...overlays]));
+    assert.deepEqual(failuresOf(results), [], '目录缺一条不再拒绝挂载');
+    assert.equal(host.policyIn(undefined).catalog.size, UNION_ACTIONS.length - 1);
+    assert.equal(host.policyIn(undefined).catalog.has('gitee.pr.write'), false, '业务层不得补回底座已删的条目');
+    assert.equal(host.services.get('gitee').status(), 'ready');
+    assert.equal(host.toolNames().length, TOTAL_TOOL_COUNT);
+  }
 });
 
-test('形态 C: 并层单一策略行——6 条受控写 / 15 个工具；卸载归零；写随包登记但按分类受控', async () => {
-  const { gitee, devops, giteePolicy, devopsPolicy } = await layers();
+test('形态 C: 研发套件叠加单装层——6 条受控写、15 个唯一工具；卸载归零', async () => {
+  const { base, gitee, devops, suite, policy: basePolicy } = await layers();
   const host = createFakeHost();
 
-  const merged = mergeRows([devops, gitee]);
+  const merged = mergeRows([base, suite, devops, gitee]);
   const results = mountLayer(host, merged);
   assert.deepEqual(failuresOf(results), []);
   const policy = host.policyIn(undefined);
@@ -244,8 +196,7 @@ test('形态 C: 并层单一策略行——6 条受控写 / 15 个工具；卸�
   assert.equal(host.services.get('gitee'), undefined);
 
   // 目录是 6 条受控写：登记只决定可见性，放行由内置分类决定。
-  assert.equal(policy.catalog.size, devopsPolicy.catalog.length);
-  assert.equal(policy.catalog.size, giteePolicy.catalog.length);
+  assert.equal(policy.catalog.size, basePolicy.catalog.length);
   assert.equal(
     [...policy.catalog.values()].filter((entry) => entry.enabled === true || entry.enabled === false).length,
     0,

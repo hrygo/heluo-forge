@@ -38,14 +38,16 @@ const tailBox = () => {
  * process is asked to leave, and `{ type: 'exit', code, signal }` once its
  * exit is seen. None of them carries an address.
  *
- * @param {{ spawn: () => ProcessHandle, findLaunchUrl?: Function, startTimeoutMs?: number,
- *   stopGraceMs?: number, outputGraceMs?: number, setTimer?: Function, clearTimer?: Function, onEvent?: Function }} input
+ * @param {{ spawn: (foundation: boolean) => ProcessHandle, beforeStart?: () => Promise<{foundation: boolean} | void>,
+ *   findLaunchUrl?: Function, startTimeoutMs?: number, stopGraceMs?: number, outputGraceMs?: number,
+ *   setTimer?: Function, clearTimer?: Function, onEvent?: Function }} input
  *   Everything but `spawn` is an injection point for tests. `outputGraceMs`
  *   bounds how long the verdict of a failed start waits for the rest of the
  *   process's output.
  */
 export function createRuntime({
   spawn,
+  beforeStart,
   findLaunchUrl: findUrl = findLaunchUrl,
   startTimeoutMs = 60_000,
   stopGraceMs = 5_000,
@@ -86,11 +88,11 @@ export function createRuntime({
     return new ShellError(code, message);
   }
 
-  function begin() {
-    enter('starting');
+  function begin(foundation = false) {
+    if (phase !== 'starting') enter('starting');
     let handle;
     try {
-      handle = spawn();
+      handle = spawn(foundation);
     } catch (error) {
       return Promise.reject(failWith('SPAWN_FAILED', `the web profile could not be started (${error?.code ?? 'UNKNOWN'})`));
     }
@@ -142,7 +144,11 @@ export function createRuntime({
     };
     const portConflictVerdict = () => (addressInUse(err.current()) ? ['PORT_CONFLICT', 'the web profile could not bind its port'] : null);
     const incompatibleVerdict = () => (profileIncompatible(err.current()) ? ['PROFILE_INCOMPATIBLE', 'the web profile has plugins incompatible with the embedded dsh'] : null);
-    const failureVerdict = () => portConflictVerdict() ?? incompatibleVerdict();
+    // The native required-entry audit prints this row only when it couldn't
+    // activate. Don't infer Foundation failure from a generic missing service.
+    const foundationVerdict = () => foundation && /^[ \t]+web-runtime \(required\)[ \t]+[^\r\n]*\bforgeEnterpriseBase\b/mu.test(err.current())
+      ? ['WORKSPACE_FOUNDATION_UNVERIFIED', 'the live enterprise base did not activate'] : null;
+    const failureVerdict = () => portConflictVerdict() ?? foundationVerdict() ?? incompatibleVerdict();
     const settleReady = (lines) => {
       let url;
       try {
@@ -259,11 +265,39 @@ export function createRuntime({
       kill(handle, 'SIGKILL');
       retiring = handle;
       failAfterOutput(
-        () => portConflictVerdict() ?? ['START_TIMEOUT', `the web profile did not announce its address within ${startTimeoutMs} ms`],
+        () => portConflictVerdict() ?? foundationVerdict() ?? ['START_TIMEOUT', `the web profile did not announce its address within ${startTimeoutMs} ms`],
         { waitExit: true },
       );
     }, startTimeoutMs);
     return starting;
+  }
+
+  function beginChecked() {
+    if (beforeStart === undefined) return begin();
+    enter('starting');
+    const check = Promise.withResolvers();
+    starting = check.promise;
+    cancelStart = () => {
+      cancelStart = null;
+      starting = null;
+      check.reject(new ShellError('STOPPED', 'the web profile was stopped before verification finished'));
+    };
+    void Promise.resolve().then(beforeStart).then(
+      (readiness) => {
+        if (starting !== check.promise) return;
+        cancelStart = null;
+        starting = null;
+        check.resolve(begin(readiness?.foundation === true));
+      },
+      (error) => {
+        if (starting !== check.promise) return;
+        cancelStart = null;
+        starting = null;
+        check.reject(failWith('WORKSPACE_FOUNDATION_UNVERIFIED', error instanceof ShellError
+          ? error.message : 'the managed enterprise profile could not be verified'));
+      },
+    );
+    return check.promise;
   }
 
   function start() {
@@ -275,8 +309,8 @@ export function createRuntime({
     // A process the runtime killed may still be letting go of its port. The
     // next one starts once its exit has been seen, or it would fail for a
     // reason that belongs to the previous start.
-    if (retiring !== null) return (starting = retiring.exited.then(begin));
-    return begin();
+    if (retiring !== null) return (starting = retiring.exited.then(beginChecked));
+    return beginChecked();
   }
 
   function stop() {

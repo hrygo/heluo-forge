@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-028 |
 | 文档名称 | DOP 工作台插件详细设计 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | 内部 |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-28 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | G1 接口事实；G2 策略与基线兼容性核验 |
 | 模块状态 | 可用（一期分层重整：`src/shared/` 基础设施 + `src/domains/{overview,requirement}/` 分域隔离 + `// §6.1`–`// §6.6` 前端视图注册表，6 个只读工具、可视化连接配置与实测外链闭环；含隔离候选 DSH 实测，待基线实机与内网 DOP 平台验收） |
 
@@ -23,7 +23,7 @@
 
 ## 1. 结论
 
-`@heluo/forge-devops-workbench`（「DOP 工作台」）作为独立 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域与 RMP `/rdp/vpgatway/**` 真实 HTTP API 聚合 7 路待办、三大进展板与「需求」页签上下文（顶部精简为「待办[N]▾」+「⚙ 定制」，无分队下拉框），同时按需复用 `@heluo/forge-devops`（`dop`）、`@heluo/forge-gitee`（`gh`）、`@heluo/forge-iam` 与 `@heluo/forge-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并由用户二次确认后填入对话草稿箱，外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
+`@heluo/forge-devops-workbench`（「DOP 工作台」）作为独立打包、依赖同 profile 企业底座的 DSH 插件（Host 后端 + Browser 单文件客户端 `client.js`），在不修改任何 DSH 核心文件的前提下，在右侧多页签侧栏提供常驻研发协同工作台（覆盖需求、项目、研发、测试与效能全流程）。插件本体**零内置 Mock、零测试夹具、零 Mock 开关**，Host 后端仅配置单一 DOP 服务基准地址 `apiBaseUrl`（纯 IAM 认证），并发直调 DOP 域与 RMP `/rdp/vpgatway/**` 真实 HTTP API 聚合 7 路待办、三大进展板与「需求」页签上下文（顶部精简为「待办[N]▾」+「⚙ 定制」，无分队下拉框），同时按需复用 `@heluo/forge-devops`（`dop`）、`@heluo/forge-gitee`（`gh`）、`@heluo/forge-iam` 与 `@heluo/forge-policy` 已有能力；内网 DOP MCP 仅留作主对话大模型的可选扩展（由 DSH `dsh-mcp-client` 独立挂载）。一期工作台交互严格收敛为生成标准化工程提示词并由用户二次确认后填入对话草稿箱，外网开发通过进程外独立挡板 `mock-dop-server.mjs` 完成全链路联调。
 
 ## 2. 目标与非目标
 
@@ -51,15 +51,16 @@
 | `@deepseek-ai/dsh` 宿主（`slots`/`locale`） | 运行时宿主 | 见 [.dsh-version](../../../.dsh-version) | 无法装载插件，Host 启动阶段显式报依赖缺失 |
 | 宿主右侧页签服务（`sidebarRight` / `sidebarRightTabs`） | 宿主可选 UI seam | 待在基线宿主核验 | 若基线版本未提供，按 §8 显式降级为 `shell.overlay` 侧拉面板或弹窗并提示兼容受限 |
 | 宿主会话服务（`conversation`） | 宿主可选 seam | 待在基线宿主核验 | 若未挂载，提示词生成确认后降级为高亮预览 + 一键复制到剪贴板 |
-| `@heluo/forge-iam`（`iam` 服务与 CLI） | 同仓依赖 / 唯一认证源 | `workspace:*` | 未登录或无 `iam` 时工作台展示 `UNAUTHORIZED` 引导前往「设置 → 企业账号」登录；不再单独提供静态凭据模式 |
-| `@heluo/forge-devops` / `@heluo/forge-gitee` | 同仓扩展能力复用 | `workspace:*` | 仅经公开导出或约定接口边界衔接；缺失时系统变更拓展卡片灰化并标注不可用原因，零深导入源码 |
-| `@heluo/forge-policy` | 同仓策略边界 | `workspace:*` | 受控写门禁继续受策略目录控制；一期纯只读模式亦遵守敏感外发与输入校验约束 |
+| [企业底座 `@heluo/forge-enterprise`](forge-enterprise.md) | 非可选 peer + Cordis 装配门 | 源码 `workspace:*`，制品依赖精确版本 | 缺失、未选择、版本不匹配或服务不可用时不装入工作台 |
+| `iam` | 底座内件提供的唯一认证源 | 同一 profile | 工作台已挂载但未登录时显示 `UNAUTHORIZED`，引导前往「设置 → 企业账号」；无静态凭据模式 |
+| `@heluo/forge-devops` / `@heluo/forge-gitee` | 可选扩展能力复用 | 同一底座版本 | 仅经公开导出或约定接口边界衔接；缺失时系统变更拓展卡片灰化并标注不可用原因，零深导入源码 |
+| `policy` | 底座提供的共享策略 | 同一 profile | 工作台遵守输入与外发约束，不自行装入策略副本 |
 
 ## 4. 扩展形态与边界
 
 | 项 | 内容 |
 |---|---|
-| 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-devops-workbench`，可与 `@heluo/forge-engineering` 并装或在企业配置中挂载） |
+| 形态 | Host 插件 + Client 插件（独立单安装包 `@heluo/forge-devops-workbench`，必接入同一 profile 精确匹配的企业底座，可另选研发套件） |
 | 运行位置 | 本机 Host（Node.js 聚数/HTTP 双轨客户端/RMP `/sso` 会话管理/同源路由/偏好存储） + 浏览器端单文件 `client.js` |
 | 目标 DSH 与 SDK | 随仓库根 [.dsh-version](../../../.dsh-version)（右侧多页签 `sidebarRightTabs`/`sidebarRight` 与会话输入 `conversation` 接口于 2026-11-25 依据本地 0.2.2-rc.3 实测核验，基线版本兼容待实机复核） |
 | 使用的 seam 或服务 | 左侧主入口 `sidebar.panellist`（`order: 20`，紧接「自动化任务」正下方，联动 `layout.panelInfo` 切换并先 `selectPanel(null)` + 等待 `sidebarRight.mounted` 挂载再 `openTab` 防误弹抽屉；旧基线无 `layout` 时自动回退 `sidebar.footer.action`）、插件详情页配置槽 `plugins.bundle.config`、右侧页签注册 `sidebarRightTabs.register` / `sidebarRight.openTab`、页签渲染槽位 `slots.inject('sidebar.right.pane.tab', ...)`、会话草稿 `conversation.input`（回退 `sessionInput`）、Host 只读工具挂载 `tools.register`（6 个 `forge_workbench_*` 只读工具，引导联动内置 `ask_user_question`）、外部详情直跳 `window.open(..., '_blank', 'noopener,noreferrer')`、同源 HTTP 端点 `/api/forge-devops-workbench/*`、Host 服务 `iam`/`credentials`/`sqlite` |

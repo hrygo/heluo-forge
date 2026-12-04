@@ -9,7 +9,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { ENTERPRISE_BASE, forgeDependencyErrors, patchMemberName, forgePackageRole } from './forge-dependency-rules.mjs';
+
 const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
+
 const DEP_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 const KERNEL_PACKAGE = '@deepseek-ai/dsh';
 const MARKET_PACKAGE = '@heluo/forge-market';
@@ -28,7 +31,7 @@ export const HOST_PEERS = new Set(['react']);
 const HOST_PEER_RANGE = /^(?:\^|~|>=)?\s?\d+(?:\.\d+){0,2}$/u;
 
 /**
- * 发布物的 peer 规则（TECHNICAL §9）：只有宿主 peer 可以留在清单里，
+ * 发布物的 peer 规则：企业底座由独立合同验证，其他仅允许宿主 peer，
  * 且必须同时满足三条——键在白名单、`peerDependenciesMeta[key].optional === true`、
  * 值是具体 semver 范围（禁 `workspace:*`）。peer 不进闭包、不进 `bundledDependencies`、
  * 不出现在 tarball 的 `node_modules/` 里；其余情形保持原有 `unclosed peerDependencies` 文案。
@@ -38,6 +41,7 @@ export function peerDependencyErrors(label, pkg, { prefix = 'bundle: ' } = {}) {
   const peers = Object.entries(pkg.peerDependencies ?? {});
   const meta = pkg.peerDependenciesMeta ?? {};
   for (const [dep, spec] of peers) {
+    if (dep === ENTERPRISE_BASE && forgePackageRole(pkg) === 'consumer') continue;
     if (!HOST_PEERS.has(dep)) {
       errors.push(`${prefix}${label} has unclosed peerDependencies`);
       continue;
@@ -273,6 +277,7 @@ function checkPatchLayer(label, base, pkg, known, errors) {
     }
     const { inserted } = parsePatchLayer(readFileSync(join(base, layer), 'utf8'));
     for (const entry of inserted) {
+      if (entry.name === 'cordis:group') continue;
       if (entry.name === undefined) {
         errors.push(`bundle: ${label}/${layer} insert row ${entry.id} must declare a package name`);
         continue;
@@ -287,10 +292,11 @@ function checkPatchLayer(label, base, pkg, known, errors) {
       const selfSubpath = typeof pkg.name === 'string'
         && entry.name.startsWith(`${pkg.name}/`)
         && Object.prototype.hasOwnProperty.call(pkg.exports ?? {}, `./${entry.name.slice(pkg.name.length + 1)}`);
-      if (!known.has(entry.name) && !selfSubpath) {
+      const name = patchMemberName(pkg.name, entry.name);
+      if (!known.has(name) && !selfSubpath) {
         errors.push(`bundle: ${label}/${layer} inserts ${entry.name}, which is not a workspace package`);
       }
-      if (entry.name !== pkg.name && !selfSubpath && known.has(entry.name) && pkg.dependencies?.[entry.name] === undefined) {
+      if (entry.name !== pkg.name && !selfSubpath && known.has(name) && pkg.dependencies?.[name] === undefined) {
         errors.push(`bundle: ${label}/${layer} inserts ${entry.name} without a declared build-time dependency`);
       }
       if (entry.name === MARKET_PACKAGE && pkg.name !== MARKET_PACKAGE) {
@@ -336,6 +342,7 @@ export function checkBundleClosure(root, errors) {
     const label = `packages/${name}`;
     const base = join(packagesDir, name);
     checkManifestShape(label, pkg, errors);
+    errors.push(...forgeDependencyErrors(`bundle: ${label}`, pkg, { source: true }));
     checkFileList(label, base, pkg, errors);
     checkEntryPoints(label, base, pkg, errors);
     checkWorkspaceDeps(label, pkg, known, errors);
@@ -359,6 +366,7 @@ export function auditTarball({ label, manifest, packed }) {
       paths.set(entry.path.replace(/^\.\//u, ''), entry.mode);
     }
   }
+  errors.push(...forgeDependencyErrors(`bundle: ${label} tarball`, manifest, { packed: [...paths.keys()] }));
   const bundled = new Set(manifest.bundledDependencies ?? []);
   for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
     if (!bundled.has(name) || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {
@@ -444,6 +452,7 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
     checkEntryPoints(`release ${pkg.name}`, dir, pkg, errors, { platform, gitStatus });
     const bundled = new Set(pkg.bundledDependencies ?? []);
     errors.push(...peerDependencyErrors(pkg.name, pkg, { prefix: 'bundle: release ' }));
+    errors.push(...forgeDependencyErrors(`bundle: release ${pkg.name}`, pkg, { root: dir === base }));
     for (const [name, spec] of Object.entries(pkg.dependencies ?? {})) {
       const member = join(rootModules, name);
       if (!name.startsWith('@heluo/forge-') || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {
@@ -466,7 +475,7 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
         const selfSubpath = typeof row.name === 'string'
           && row.name.startsWith(`${pkg.name}/`)
           && Object.prototype.hasOwnProperty.call(pkg.exports ?? {}, `./${row.name.slice(pkg.name.length + 1)}`);
-        if (row.name !== pkg.name && !selfSubpath && pkg.dependencies?.[row.name] === undefined) {
+        if (row.name !== 'cordis:group' && row.name !== pkg.name && !selfSubpath && pkg.dependencies?.[patchMemberName(pkg.name, row.name)] === undefined) {
           errors.push(`bundle: release patch inserts undeclared member ${row.name}`);
         }
       }

@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export const inject = ['loader'];
+
+const base = 'forgeEnterpriseBase';
+const packages = [
+  '@heluo/forge-engineering', '@heluo/forge-devops', '@heluo/forge-gitee',
+  '@heluo/forge-devops-workbench', '@heluo/forge-skills-manager', '@heluo/forge-experts',
+];
+
+function snapshot(ctx) {
+  const modules = ctx.get('clientModules');
+  const entries = [...ctx.loader.entries()];
+  const policies = entries.filter(({ options }) => options.name === '@heluo/forge-policy');
+  const audit = policies.find(({ options }) => options.id === 'heluo-policy')?.options.config?.audit;
+  return {
+    base: ctx.get(base) ?? null,
+    protection: ctx.get('forgeManagedProtection') ?? null,
+    hmr: ctx.get('hmr') != null,
+    policyRows: policies.length,
+    policyMounted: typeof ctx.get('policy')?.authorize === 'function',
+    policyAudit: { sink: audit?.sink, keepDays: audit?.keepDays },
+    clients: packages.filter(name => modules?.clientPath(name) !== undefined),
+    rows: entries.map(({ options, moduleNamespace }) => ({ id: options.id, version: moduleNamespace?.DEVOPS_PLUGIN?.version })),
+    devopsClient: modules?.clientPath('@heluo/forge-devops') ?? null,
+    giteeClient: modules?.clientPath('@heluo/forge-gitee') ?? null,
+  };
+}
+
+export function apply(ctx) {
+  setImmediate(async () => {
+    const path = process.env.FORGE_HOST_RESULT;
+    try {
+      await ctx.loader.await();
+      const root = ctx.root;
+      const result = { before: snapshot(root) };
+      const input = JSON.parse(process.env.FORGE_HOST_INPUT);
+      if (input.reload === 'drop-iam') {
+        const hmr = root.get('hmr');
+        if (!hmr) throw new Error('the isolated Host profile needs native profile HMR');
+        const patch = root.get('profileContext').patchPath;
+        await hmr.runExclusive(async () => {
+          await writeFile(patch, `- id: heluo-iam\n  disabled: true\n${await readFile(patch, 'utf8')}`);
+          await hmr.reconcileProfile();
+        });
+        await ctx.loader.await();
+        result.after = snapshot(root);
+      }
+      if (input.inspectProtection) {
+        const m = root.get('pluginManager');
+        const bundles = await m.listBundles();
+        const rows = await m.listPlugins();
+        result.readOnly = {
+          base: bundles.find(({ name }) => name === '@heluo/forge-enterprise')?.readOnlyReason,
+          official: rows.find(({ entryId }) => entryId.endsWith(':deepseek-account'))?.readOnlyReason,
+        };
+      }
+      if (input.manage) result.manager = await management(root, input);
+      await writeFile(path, JSON.stringify(result));
+      process.exit(0);
+    } catch (error) {
+      console.error(error);
+      process.exit(1);
+    }
+  });
+}
+
+
+async function management(ctx, { replacement, privateMember, personal, editEngineering }) {
+  const m = ctx.get('pluginManager');
+  const { dir } = ctx.get('profileContext');
+  const foundation = '@heluo/forge-enterprise';
+  const suite = '@heluo/forge-engineering';
+  const bundles = await m.listBundles();
+  const current = bundles.find(({ name }) => name === foundation);
+  const optional = bundles.find(({ name }) => name === suite);
+  const inventory = await m.listPlugins();
+  const row = inventory.find(entry => entry.entryId.endsWith(':heluo-enterprise-base'));
+  const o3Ids = new Set(['deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek', 'llm-pi-ai', 'ui-settings-models', 'credentials']);
+  const o3 = inventory.filter(({ entryId }) => o3Ids.has(entryId.split(':').at(-1)));
+  const files = ['package.json', 'pnpm-lock.yaml', 'node_modules/@heluo/forge-enterprise/package.json'];
+  const contents = () => Promise.all(files.map(file => readFile(join(dir, file), 'utf8')));
+  const before = await contents();
+  const replaced = await m.installBundle(replacement, { enabled: false });
+  const internalAdded = privateMember === undefined ? null : await m.installBundle(privateMember, { enabled: false });
+  const after = await contents();
+  const official = await Promise.all(o3.map(async ({ entryId, enabled, readOnlyReason }) => ({
+    patchId: entryId.split(':').at(-1), enabled, readOnlyReason: readOnlyReason ?? null,
+    ...(readOnlyReason === 'management-required' ? { reason: (await m.setPluginEnabled(entryId, true)).error?.code } : {}),
+  })));
+  const disable = (await m.setBundleEnabled(foundation, false)).error?.code;
+  const remove = (await m.removeBundle(foundation)).error?.code;
+  const rowDisable = row && (await m.setPluginEnabled(row.entryId, false)).error?.code;
+  let personalBundle;
+  if (personal !== undefined) {
+    // Count one *successful* resolution; the refused replacement above is a
+    // separate pnpm invocation and must not contribute to this count.
+    const hookLog = process.env.FORGE_FIXTURE_HOOK_LOG;
+    await writeFile(hookLog, '');
+    const installed = await m.installBundle(personal.tarball, { enabled: false });
+    const bundle = (await m.listBundles()).find(({ name }) => name === personal.name);
+    personalBundle = {
+      error: installed.error ?? null,
+      installed: bundle?.installed,
+      enabled: bundle?.enabled,
+      readOnlyReason: bundle?.readOnlyReason ?? null,
+      hooks: (await readFile(hookLog, 'utf8')).split(/\r?\n/u).filter(Boolean),
+    };
+  }
+  let engineeringEnabled;
+  let engineeringDisabled;
+  let engineeringOverrides;
+  if (optional !== undefined) {
+    engineeringEnabled = (await m.setBundleEnabled(suite, true)).error === undefined
+      && (await m.listBundles()).find(({ name }) => name === suite)?.enabled === true;
+    if (editEngineering) engineeringOverrides = await editEngineeringMembers(ctx);
+    engineeringDisabled = (await m.setBundleEnabled(suite, false)).error === undefined
+      && (await m.listBundles()).find(({ name }) => name === suite)?.enabled === false;
+  }
+  return {
+    reason: current?.readOnlyReason,
+    official,
+    replacement: replaced.error,
+    privateMember: internalAdded?.error,
+    installationUnchanged: JSON.stringify(before) === JSON.stringify(after),
+    engineeringInitiallyReadOnly: optional?.readOnlyReason ?? null,
+    engineeringInitiallyEnabled: optional?.enabled,
+    disable, remove, rowDisable,
+    engineeringEnabled, engineeringDisabled, engineeringOverrides, personalBundle,
+  };
+}
+
+async function editEngineeringMembers(ctx) {
+  const editor = ctx.get('configEditor');
+  const changed = {};
+  for (const id of ['forge-devops', 'heluo-gitee']) {
+    const entry = editor.entries().find(row => row.options.id === id);
+    assert.ok(entry, `${id} is editable in the current Host`);
+    await editor.edit(entry, current => ({ ...current, timeoutMs: 9000 }));
+    changed[id] = editor.configuration().find(row => row.entry.options.id === id)?.override.timeoutMs;
+  }
+  return changed;
+}

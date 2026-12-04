@@ -181,17 +181,36 @@ const HOST_PROBE_INPUTS = new Set([
   'scripts/link-workspace.mjs',
   'scripts/probe/host-probe-plugin.mjs',
   'scripts/probe/run-host-probe.mjs',
+  'services/forge-desktop/runtime-lock.json',
   'tests/host-probe.test.mjs',
+  'scripts/build-enterprise-bundle.mjs',
+  'scripts/init-enterprise-plugin.mjs',
+  'scripts/lib/bundle-archive.mjs',
+  'scripts/lib/bundle-manifest.mjs',
+  'scripts/lib/bundle-rules.mjs',
+  'scripts/lib/bundle-write.mjs',
+  'scripts/lib/forge-dependency-rules.mjs',
+  'scripts/lib/forge-gate-rules.mjs',
+  'scripts/lib/native-resources.mjs',
+  'services/forge-desktop/src/foundation-web.patch.yml',
+  'services/forge-desktop/src/runtime.mjs',
+  'tests/forge-enterprise-host.test.mjs',
+  'tests/support/forge-enterprise-host.mjs',
 ]);
 
 // Packages imported by the probe or mounted by the enterprise patch it loads.
 const HOST_PROBE_PACKAGES = new Set([
   'forge-brand',
   'forge-credentials-keychain',
+  'forge-devops',
+  'forge-devops-workbench',
   'forge-engineering',
   'forge-enterprise',
+  'forge-experts',
+  'forge-gitee',
   'forge-iam',
   'forge-policy',
+  'forge-skills-manager',
 ]);
 
 function isHostProbeInput(path) {
@@ -305,11 +324,12 @@ export function classifyChanges({ eventName, event, githubSha, cwd = process.cwd
     if (docsCandidate && changes.some(({ path }) => collidesWithTree(tree, path))) {
       return full('documentation path collides in the checkout');
     }
-    const runPlatforms = changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
+    const runDshHostProbe = changes.some(({ path }) => isHostProbeInput(path));
+    const runPlatforms = runDshHostProbe || changes.some(({ path }) => !isIsolatedNonPlatformPath(path));
     return {
       test_suite: docsCandidate ? 'docs' : 'full',
       run_platforms: runPlatforms,
-      run_dsh_host_probe: changes.some(({ path }) => isHostProbeInput(path)),
+      run_dsh_host_probe: runDshHostProbe,
       run_windows_git: runPlatforms && changes.some(({ path }) => isWindowsGitInput(path)),
       reason: runPlatforms ? 'platform-relevant changes' : changes.every(({ path }) => isApprovedDocPath(path))
         ? 'documentation-only changes' : 'isolated non-platform changes',

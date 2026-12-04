@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, issue-delivery skill, and shared policy catalog",
+  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, and issue-delivery skill; uses the enterprise foundation",
   "icon": "./icon.svg",
   "engines": {
     "dsh": ">=0.2.2-rc.5"
@@ -13,15 +13,14 @@
   },
   "dependencies": {
     "@heluo/forge-devops": "workspace:*",
-    "@heluo/forge-gitee": "workspace:*",
-    "@heluo/forge-policy": "workspace:*"
+    "@heluo/forge-gitee": "workspace:*"
   },
   "bundledDependencies": [
     "@heluo/forge-devops",
-    "@heluo/forge-gitee",
-    "@heluo/forge-policy"
+    "@heluo/forge-gitee"
   ],
   "peerDependencies": {
+    "@heluo/forge-enterprise": "workspace:*",
     "react": ">=18"
   },
   "peerDependenciesMeta": {
@@ -66,4 +65,3 @@
     }
   }
 }
-

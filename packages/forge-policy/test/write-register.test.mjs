@@ -16,7 +16,7 @@ const design = readFileSync(join(root, 'docs/design/plugins/forge-policy.md'), '
  * 出闸放行、不审计；登记只与写动作一一对应）。本文件把设计 §5.1.1 的分类表
  * 变成可复现证据：
  *   1. 词表仍按设计表分类，默认决策与代码一致（防文档漂移）；
- *   2. 随包补丁层只登记 6 条写动作，四层逐字同序、无 enabled；
+ *   2. 企业底座是唯一登记方，目录恰好 6 条受控写且不接受 enabled；
  *   3. 全关时写动作通过、只加一条审计；身份缺失仍拒绝；
  *   4. 三个开关（denyHumanRecord / confirmPush / denyUnknownAction）打开后才收紧。
  */
@@ -108,65 +108,37 @@ test('D1: 设计分类表的每个动作都在策略词表里，且默认决策�
   assert.deepEqual([...BUILTIN_ACTIONS.keys()].sort(), [...documented].sort(), '策略词表与设计分类表必须一一对应');
 });
 
-test('D1: 随包补丁层只登记 6 条写动作，四层逐字同序且无 enabled', () => {
-  // 认「登记」而不是认字符串：注释里提到共享策略行不是登记，否则注释措辞会
-  // 把不带策略行的 bundle 拉进本用例，用一条缺行断言误报成配置缺陷。
-  const POLICY_ROW = /^ {4}- id: heluo-policy$/mu;
-  const layers = readdirSync(join(root, 'packages'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(root, 'packages', entry.name, 'cordis.patch.yml'))
-    .filter((path) => {
-      try {
-        return POLICY_ROW.test(readFileSync(path, 'utf8'));
-      } catch {
-        return false;
-      }
-    });
-  assert.ok(layers.length >= 2, '至少两个 bundle 带策略补丁层');
-
-  const catalogs = layers.map((path) => {
-    const text = readFileSync(path, 'utf8');
-    const start = text.search(POLICY_ROW);
-    assert.ok(start >= 0, `${path} 缺 YAML 策略行（注释里的 \`id: heluo-policy\` 不算登记）`);
-    const section = text.slice(start).split('audit:')[0];
-    const lines = section
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('- { action: '));
-    for (const line of lines) {
-      assert.match(
-        line,
-        /^- \{ action: '[^']+', target: '[^']+', category: '(dev-write|review-write|remote-write|human-record)' \}$/u,
-        `${path} 的登记行必须只写 action / target / category（类别与默认决策由内置词表决定）：${line}`,
-      );
+test('D1: 唯一策略归企业底座，实发目录严格等于六条受控写', () => {
+  const base = join(root, 'packages', 'forge-enterprise', 'cordis.patch.yml');
+  const policyId = /^\s*- id: ['"]?heluo-policy['"]?[ \t]*(?:#.*)?$/mu;
+  const policyName = /^\s*name: ['"]?@heluo\/forge-policy['"]?[ \t]*(?:#.*)?$/mu;
+  const owners = [];
+  for (const pkg of readdirSync(join(root, 'packages'), { withFileTypes: true })) {
+    if (!pkg.isDirectory()) continue;
+    const dir = join(root, 'packages', pkg.name);
+    for (const file of readdirSync(dir).filter((name) => /^cordis\.patch(?:\.[^.]+)*\.ya?ml$/u.test(name))) {
+      const path = join(dir, file);
+      const yaml = readFileSync(path, 'utf8');
+      if (policyId.test(yaml) || policyName.test(yaml)) owners.push(path);
     }
-    return { path, actions: lines.map((line) => /action: '([^']+)'/u.exec(line)[1]) };
+  }
+  assert.deepEqual(owners, [base], '业务层不能插入或覆盖底座的策略行');
+  const yaml = readFileSync(base, 'utf8');
+  const policyRows = [...yaml.matchAll(/^ {4}- id: heluo-policy\n((?: {6}[^\n]*\n?)+)/gmu)];
+  assert.equal(policyRows.length, 1);
+  const [, row] = policyRows[0];
+  assert.match(row, /^ {6}name: '@heluo\/forge-policy'$/mu);
+  const catalog = row.match(/^ {8}catalog:\n((?: {10}[^\n]*\n?)+)/mu);
+  assert.ok(catalog, '企业底座必须声明共享写目录');
+  const entries = catalog[1].trim().split('\n').map((line) => {
+    const match = /^- \{ action: '([^']+)', target: '([^']+)', category: '([^']+)' \}$/u.exec(line.trim());
+    assert.ok(match, `目录条目必须只写 action / target / category：${line}`);
+    const [, action, target, category] = match;
+    return { action, target, category };
   });
-
-  const [baseline, ...rest] = catalogs;
-  for (const { path, actions } of rest) {
-    assert.deepEqual(
-      actions,
-      baseline.actions,
-      `${path} 的目录必须与 ${baseline.path} 逐字同序：loader 按 id 只保留最后一份 config，单边改动会让幸存目录取决于装配顺序`,
-    );
-  }
-
-  const documented = new Map();
-  for (const row of designRows()) {
-    for (const action of row.actions) {
-      if (action === 'git commit') continue;
-      documented.set(action, /^allow/u.test(row.decision) ? 'allow' : /^confirm/u.test(row.decision) ? 'confirm' : 'deny');
-    }
-  }
-  const writes = baseline.actions.filter((action) => BUILTIN_ACTIONS.get(action)?.category !== 'read');
-  assert.equal(writes.length, 6, '六条写动作必须随包登记');
-  assert.deepEqual([...writes].sort(), WRITES.toSorted(), '随包登记必须与六个写动作一一对应');
-  for (const action of writes) {
-    assert.equal(CATALOG.find((entry) => entry.action === action).category, BUILTIN_ACTIONS.get(action).category);
-    assert.equal(defaultDecision(action), documented.get(action), `随包目录的 "${action}" 默认决策必须与设计表一致`);
-  }
-  assert.ok(baseline.actions.every((action) => !baseline.actions.includes('gitee.repository.read')), '只读动作不进入目录');
+  const byAction = (a, b) => a.action.localeCompare(b.action);
+  assert.deepEqual(entries.toSorted(byAction), CATALOG.toSorted(byAction), '目录项须与六个写动作及实际分类、目标完全一致');
+  assert.match(row, /^ {8}audit:\n {10}sink: memory\n {10}buffer: 1000\n {10}keepDays: 7$/mu);
 });
 
 test('P0: 全关时写动作直接通过，且一次受控调用只记一条初始记录', async () => {

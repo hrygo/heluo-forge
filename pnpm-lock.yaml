@@ -25,15 +25,18 @@ importers:
 
   packages/forge-devops:
     dependencies:
-      '@heluo/forge-policy':
+      '@heluo/forge-enterprise':
         specifier: workspace:*
-        version: link:../forge-policy
+        version: link:../forge-enterprise
       react:
         specifier: '>=18'
         version: 18.3.1
 
   packages/forge-devops-workbench:
     dependencies:
+      '@heluo/forge-enterprise':
+        specifier: workspace:*
+        version: link:../forge-enterprise
       react:
         specifier: '>=18'
         version: 18.3.1
@@ -43,12 +46,12 @@ importers:
       '@heluo/forge-devops':
         specifier: workspace:*
         version: link:../forge-devops
+      '@heluo/forge-enterprise':
+        specifier: workspace:*
+        version: link:../forge-enterprise
       '@heluo/forge-gitee':
         specifier: workspace:*
         version: link:../forge-gitee
-      '@heluo/forge-policy':
-        specifier: workspace:*
-        version: link:../forge-policy
       react:
         specifier: '>=18'
         version: 18.3.1
@@ -70,15 +73,18 @@ importers:
 
   packages/forge-experts:
     dependencies:
+      '@heluo/forge-enterprise':
+        specifier: workspace:*
+        version: link:../forge-enterprise
       react:
         specifier: '>=18'
         version: 18.3.1
 
   packages/forge-gitee:
     dependencies:
-      '@heluo/forge-policy':
+      '@heluo/forge-enterprise':
         specifier: workspace:*
-        version: link:../forge-policy
+        version: link:../forge-enterprise
       react:
         specifier: '>=18'
         version: 18.3.1
@@ -94,6 +100,10 @@ importers:
   packages/forge-policy: {}
 
   packages/forge-skills-manager:
+    dependencies:
+      '@heluo/forge-enterprise':
+        specifier: workspace:*
+        version: link:../forge-enterprise
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.1.0

@@ -203,17 +203,23 @@ jobs:
         run: |
           set -euo pipefail
           dsh_version=$(node --input-type=module -e 'import { readDshVersion } from "./scripts/lib/dsh-version.mjs"; console.log(readDshVersion())')
+          pnpm_spec=$(node -p '"pnpm@" + require("./services/forge-desktop/runtime-lock.json").pnpm.version')
           probe_dir=$(mktemp -d "$RUNNER_TEMP/dsh-host-probe.XXXXXX")
-          npm install --prefix "$probe_dir" --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version"
+          npm install --prefix "$probe_dir" --registry=https://registry.npmjs.org --no-package-lock --ignore-scripts --no-audit --no-fund "@deepseek-ai/dsh@$dsh_version" "$pnpm_spec"
           dsh_bin="$probe_dir/node_modules/.bin/dsh"
           mkdir "$probe_dir/home"
-          probe_env=(env -i "PATH=$PATH" "HOME=$probe_dir/home" DSH_TELEMETRY_MODE=DISABLED)
+          probe_env=(env -i "PATH=$probe_dir/node_modules/.bin:$PATH" "HOME=$probe_dir/home" DSH_TELEMETRY_MODE=DISABLED)
+          actual_pnpm=$("${probe_env[@]}" pnpm --version)
+          if [ "pnpm@$actual_pnpm" != "$pnpm_spec" ]; then
+            printf 'Expected %s but found pnpm@%s\n' "$pnpm_spec" "$actual_pnpm" >&2
+            exit 1
+          fi
           actual_version=$("${probe_env[@]}" "$dsh_bin" --version)
           if [ "$actual_version" != "$dsh_version" ]; then
             printf 'Expected DSH %s but found %s\n' "$dsh_version" "$actual_version" >&2
             exit 1
           fi
-          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs
+          "${probe_env[@]}" DSH_BIN="$dsh_bin" DSH_HOST_PROBE_REQUIRED=1 node --test tests/host-probe.test.mjs tests/forge-enterprise-host.test.mjs
 
   native-linux-arm64:
     name: SQLite and IAM (linux-arm64, ubuntu-24.04-arm)

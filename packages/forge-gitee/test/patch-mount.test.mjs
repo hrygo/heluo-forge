@@ -7,8 +7,8 @@
  * 新增 AC-2（判定默认可用且 executed=false）、AC-4（默认登记判定、不默认登记写）、
  * AC-8（目录缺 judge 仍可挂载、判定降级 denied）。
  *
- * 这些用例一律从**真实的 `cordis.patch.yml`** 里取目录来挂真实策略服务，再挂真实插件：
- * "判定开箱可用 / 写动作默认禁用"的证据必须是分发配置本身，而不是测试里自造的目录。
+ * 用真实底座补丁层装配策略目录与审计，再用真实 Gitee 门内的行配置挂装插件；
+ * 判定和写动作的负测来自实际分发配置，而不是测试里自造的目录。
  *
  * "0 次调用"以**门禁 operation 回调的调用次数**计量：`policy.executeAction` 的 operation 回调
  * 是通往 `service.invoke → 适配器 → execFile` 的唯一路径，计数它既等价于"适配器与 execFile
@@ -25,9 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { apply } from '../src/index.mjs';
 import { GITEE_READ_ACTIONS } from '../src/gitee-read.mjs';
 import { GITEE_JUDGE_TOOLS, GITEE_TOOLS, GITEE_WRITE_TOOLS } from '../src/gitee-tools.mjs';
-import { createFakeHost, invokeTool, parsePatch, readPatch } from './helpers/fake-host.mjs';
-
-const PATCH_FILE = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
+import { createFakeHost, invokeTool, parsePatch, readGiteeRows } from './helpers/fake-host.mjs';
 const PACKAGES_DIR = fileURLToPath(new URL('../../', import.meta.url));
 
 /** 5 个受控工具的最小合法入参（4 写 + 1 判定；判定的"全通过"输入另见 DELIVERY_CALL）。 */
@@ -92,16 +90,6 @@ const DELIVERY_CALL = Object.freeze({
     humanConfirmed: { decision: 'confirmed' },
   },
 });
-/** 取分发补丁层的两行（策略行 + 插件行）。 */
-async function shippedRows() {
-  const rows = await readPatch(PATCH_FILE);
-  const policyRow = rows.find((row) => row.name === '@heluo/forge-policy');
-  const pluginRow = rows.find((row) => row.name === '@heluo/forge-gitee');
-  assert.ok(policyRow !== undefined, '分发补丁层必须自带策略行（否则插件装上也用不了）');
-  assert.ok(pluginRow !== undefined, '分发补丁层必须插入本包');
-  return { rows, policyRow, pluginRow };
-}
-
 /**
  * 用**真服务 + 真目录**挂载，并给门禁的 operation 回调计数。
  *
@@ -109,7 +97,7 @@ async function shippedRows() {
  * 完全由 `@heluo/forge-policy` 决定。
  */
 async function mountWithRealPolicy({ catalog, pluginConfig } = {}) {
-  const { policyRow, pluginRow } = await shippedRows();
+  const { policyRow, pluginRow } = await readGiteeRows();
   const host = createFakeHost();
   const counter = { operations: 0, actions: [] };
   const installed = host.mountPolicy({ catalog: catalog ?? policyRow.catalog, audit: policyRow.audit });
@@ -133,7 +121,7 @@ async function mountWithRealPolicy({ catalog, pluginConfig } = {}) {
 
 /** 放行桩：目录取自真实编译结果，但门禁一律放行（反向证明用）。 */
 async function mountWithAdmittingPolicy({ pluginConfig } = {}) {
-  const { policyRow, pluginRow } = await shippedRows();
+  const { policyRow, pluginRow } = await readGiteeRows();
   const host = createFakeHost();
   const installed = host.mountPolicy({ catalog: policyRow.catalog, audit: policyRow.audit });
   assert.equal(installed.ok, true);
@@ -272,7 +260,7 @@ test('AC-4: 默认目录恰好 6 条受控写：读动作不登记，写按内�
 });
 
 test('AC-8: 判定不再要求登记——未登记的判定按 out-of-scope 透传（取代事实：旧实现缺 judge 时降级 denied）', async () => {
-  const { policyRow, pluginRow } = await shippedRows();
+  const { policyRow, pluginRow } = await readGiteeRows();
   const { host, counter, real, mounted } = await mountWithRealPolicy({
     catalog: policyRow.catalog,
     pluginConfig: pluginRow.config,
@@ -311,7 +299,7 @@ test('AC-3 反向: 放行的策略服务下同一工具不再 denied——默认
 // r7 保留（编号不变）：AC-8 证明"缺判定不影响挂载"，这里反过来证明"目录空/缺一条同样不影响挂载"。
 // P0 取代事实：旧实现要求 3 条只读动作必须登记且 enabled，缺一条即拒绝挂载（TECH-CHANGE §3.4）。
 test('AC-7 反向: 目录为空或缺一条时仍可挂载——只读动作不参与控制面（P0 取代事实）', async () => {
-  const { policyRow, pluginRow } = await shippedRows();
+  const { policyRow, pluginRow } = await readGiteeRows();
 
   const empty = createFakeHost();
   const emptyMounted = empty.mountPolicy({ catalog: [], audit: policyRow.audit });
@@ -327,11 +315,10 @@ test('AC-7 反向: 目录为空或缺一条时仍可挂载——只读动作不�
   assert.deepEqual(partial.toolNames(), [...GITEE_TOOLS], '缺一条受控写不影响其余工具面');
 });
 
-test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（全仓扫描）', async () => {
+test('AC-7/AC-1: 全仓只有底座插入共享策略，所有 Gitee 行在底座门内', async () => {
   const packagesUrl = new URL('../../', import.meta.url);
   const entries = await readdir(packagesUrl, { withFileTypes: true });
-  // 一个包可以有多层（底座 `cordis.patch.yml` + 叠加层 `cordis.patch.*.yml`），
-  // 判据按**包的补丁集合**求并集：单文件自带目录不再成立，但装完这份包必须自带。
+  // 逐包扫描基础和叠加补丁，避免引入另一份 policy 或无门禁的能力行。
   const layers = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -353,34 +340,37 @@ test('AC-7/AC-1: 任何插入本包的补丁层都必须自带目录与审计（
   }
   assert.ok(layers.length >= 2, '至少本包与 forge-devops 各有补丁层');
 
+  const policies = layers.flatMap(({ package: owner, rows }) => rows
+    .filter(row => row.name === '@heluo/forge-policy' || row.id === 'heluo-policy')
+    .map(row => ({ owner, row })));
+  assert.deepEqual(policies.map(({ owner, row }) => [owner, row.id, row.name]), [
+    ['forge-enterprise', 'heluo-policy', '@heluo/forge-policy'],
+  ]);
+  const [{ row: policyRow }] = policies;
+  assert.equal(policyRow.catalog.length, 6);
+  for (const entry of policyRow.catalog) {
+    assert.equal(typeof entry.action, 'string');
+    assert.equal(typeof entry.target, 'string');
+    assert.match(entry.category, /^(?:dev-write|review-write|remote-write|human-record)$/u);
+    assert.deepEqual(Object.keys(entry).sort(), ['action', 'category', 'target']);
+  }
+  assert.deepEqual(policyRow.audit, { sink: 'memory', buffer: '1000', keepDays: '7' });
+
+  const standaloneEntry = '@heluo/forge-gitee';
+  const suiteEntry = './node_modules/@heluo/forge-gitee/src/index.mjs';
   const inserting = [];
   for (const { package: packageName, rows } of layers) {
-    const giteeRow = rows.find((row) => row.name === '@heluo/forge-gitee');
-    if (giteeRow === undefined) continue;
-    inserting.push(packageName);
-    const policyRow = rows.find((row) => row.name === '@heluo/forge-policy');
-    assert.ok(policyRow !== undefined, `${packageName} 插入 gitee 却没有自带策略行`);
-    // P0：策略目录只登记 6 条受控写（action/target/category 三元组），
-    // 只读动作不登记、不参与控制面（TECH-CHANGE §3.1 / §3.4）。
-    assert.equal(policyRow.catalog.length, 6, `${packageName} 的策略行应恰好 6 条受控写`);
-    for (const entry of policyRow.catalog) {
-      assert.equal(typeof entry.action, 'string', `${packageName} 的目录条目缺 action`);
-      assert.equal(typeof entry.target, 'string', `${packageName} 的目录条目缺 target`);
-      assert.match(entry.category, /^(?:dev-write|review-write|remote-write|human-record)$/u);
-      assert.equal(entry.enabled, undefined, `${packageName} 的目录条目不得声明 enabled`);
-      assert.equal(entry.revision, undefined, `${packageName} 的目录条目不得声明 revision`);
-      assert.equal(entry.kind, undefined, `${packageName} 的目录条目不得声明 kind`);
+    for (const giteeRow of rows.filter(row => row.id === 'heluo-gitee' || [standaloneEntry, suiteEntry].includes(row.name))) {
+      inserting.push(packageName);
+      assert.equal(giteeRow.id, 'heluo-gitee');
+      assert.equal(giteeRow.name, packageName === 'forge-engineering' ? suiteEntry : standaloneEntry);
+      const gate = rows.find(row => row.id === giteeRow.parentId);
+      assert.equal(gate?.id, 'heluo-gitee-gate', packageName);
+      assert.equal(gate.name, 'cordis:group', packageName);
+      assert.equal(gate.inject?.forgeEnterpriseBase, true, packageName);
+      assert.equal(typeof giteeRow.config, 'object', `${packageName} 的 Gitee 行缺显式 config`);
+      assert.notEqual(giteeRow.config, null);
     }
-    assert.equal(policyRow.audit.sink, 'memory', `${packageName} 的策略行缺显式审计舱`);
-    assert.equal(String(policyRow.audit.buffer), '1000', `${packageName} 的策略行缺环形缓冲容量`);
-    assert.equal(String(policyRow.audit.keepDays), '7', `${packageName} 的策略行缺保留天数`);
-    assert.equal(policyRow.audit.allowNonDurable, undefined, `${packageName} 不得再声明 allowNonDurable`);
-    assert.equal(typeof giteeRow.config, 'object', `${packageName} 的 gitee 行缺显式 config`);
-    assert.equal(giteeRow.config === null, false);
   }
-  // 分包后由独立研发工具包 @heluo/forge-engineering 挂载 gitee 与政策行，
-  // 通用底座 @heluo/forge-enterprise 不得包含 gitee，devops 仍不得偷偷插入。
-  assert.deepEqual(inserting.sort(), ['forge-engineering', 'forge-gitee'], '只有本包与企业研发套件插入 gitee');
-  assert.ok(!inserting.includes('forge-enterprise'), '通用企业底座不得引入 gitee');
-  assert.ok(!inserting.includes('forge-devops'), 'devops 的补丁层不得偷偷插入本包');
+  assert.deepEqual(inserting.sort(), ['forge-engineering', 'forge-gitee'], '只有本包与研发套件插入 Gitee');
 });

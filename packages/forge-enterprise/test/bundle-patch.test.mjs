@@ -250,6 +250,8 @@ test('the base bundle mounts universal account, keychain, policy, brand and comp
       ['heluo-iam', '@heluo/forge-iam'],
       ['heluo-brand', '@heluo/forge-brand'],
       ['heluo-compaction-defaults', '@heluo/forge-enterprise/compaction-defaults'],
+      ['heluo-enterprise-base', '@heluo/forge-enterprise'],
+      ['heluo-enterprise-management', '@heluo/forge-enterprise/managed-plugins'],
     ],
     '通用底座包含凭据、策略、IAM、品牌与压缩预算',
   );
@@ -282,7 +284,7 @@ test('the base manifest declares only universal dependencies and no R&D exports 
 test('every inserted package exists, is private, and has a manifest', async () => {
   const text = await read(BASE_PATCH);
   const names = [...text.matchAll(/^ {6}name: '([^']+)'$/gmu)].map((m) => m[1]);
-  assert.equal(names.length, 5);
+  assert.equal(names.length, 7);
   for (const name of names) {
     const segments = name.split('/');
     const packageName = segments.slice(0, 2).join('/');

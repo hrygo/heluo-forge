@@ -470,8 +470,8 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(guide, /「小原办公」交付包/u);
   assert.match(guide, /install-macos\.command/u);
   assert.match(guide, /mounted=unknown/u);
-  assert.match(guide, /有旧版本时先执行\s*$/mu, '安装流程必须说明异版本先卸载再安装');
-  assert.match(guide, /dsh plugin remove 卸载旧版本/u);
+  assert.match(guide, /--maintenance 原位替换/u, '受管异版本维护须保全旧归档后原位替换');
+  assert.doesNotMatch(guide, /dsh plugin remove 卸载旧版本/u);
   assert.match(guide, /内嵌了企业 IAM 客户端密钥/u);
   assert.match(guide, /IAM_DISCOVERY_FAILED/u);
   assert.match(guide, /HELUO_PROFILE/u, '说明要怎么写才能装到 uat 等自定义 profile');
@@ -885,8 +885,12 @@ test('employee guide starts dsh web and Desktop is documented separately (issue 
   // The desktop shell owns its own profile: an employee with both the terminal and the app installs twice.
   assert.match(guide, /桌面应用（Windows \/ macOS 安装包）使用自己的 heluo-desktop profile/u, '须说明桌面应用使用独立 profile，本启动器只装 web profile');
   assert.match(guide, /它使用 heluo-desktop profile，\s*与 web profile 各自安装、各自升级/u, '终端与桌面应用各自安装、各自升级');
-  // The launcher never clears node_modules itself: the guide says what the employee is to do when pnpm refuses the profile.
-  assert.match(guide, /提示 PROFILE_STORE_MISMATCH：这个 profile 的 node_modules 是另一个 pnpm 用别的 store 装的。退出所有 DSH 进程（含托盘驻留的），删除 ~\/\.dsh\/profiles\/<profile 名>\/node_modules，再运行本启动器/u, '须给出 PROFILE_STORE_MISMATCH 的处理办法');
+  assert.match(guide, /PROFILE_STORE_MISMATCH：受管安装不会清空 node_modules/u);
+  assert.match(guide, /--maintenance 原位替换/u);
+  assert.match(guide, /PNPM_VERSION_UNVERIFIED：按安装器要求准备精确的 pnpm 版本/u);
+  assert.match(guide, /已安装匹配但尚未启用的研发套件，可在「设置 → 插件」启用/u);
+  assert.match(guide, /尚未安装时，请管理员提供匹配的底座与研发套件交付/u);
+  assert.doesNotMatch(guide, /先卸载旧版本|删除 .*node_modules/u);
   assert.match(guide, /自算值\*\*（自证）/u, '自算摘要必须标成自证，而不是独立口径');
 
   for (const name of ['install-macos.command', 'install-linux.sh']) {

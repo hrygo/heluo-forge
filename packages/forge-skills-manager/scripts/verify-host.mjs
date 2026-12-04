@@ -9,14 +9,29 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { zipSync, strToU8 } from 'fflate';
 import { execNpm } from '../../../scripts/lib/bundle-rules.mjs';
+import { ENTERPRISE_BASE } from '../../../scripts/lib/forge-dependency-rules.mjs';
+import { assertNeutralPatch, declaredPatchEntriesOf, PRIVATE_METADATA_FILE } from '../../../scripts/lib/private-bundle.mjs';
 import { verifyBundle } from '../../../scripts/verify-enterprise-bundle.mjs';
 
-const [cliArgument, tarballArgument] = process.argv.slice(2);
-assert.ok(cliArgument && tarballArgument, 'Usage: node scripts/verify-host.mjs <installed-dsh-cli.js> <tarball>');
-const cli = resolve(cliArgument), tarball = resolve(tarballArgument);
+const [cliArgument, tarballArgument, baseArgument] = process.argv.slice(2);
+assert.equal(process.argv.length, 5, 'Usage: node scripts/verify-host.mjs <dsh-executable-or-cli.js> <skills-manager.tgz> <neutral-enterprise-base.tgz>');
+const cli = resolve(cliArgument), tarball = resolve(tarballArgument), baseTarball = resolve(baseArgument);
+const cliEntry = /\.[cm]?js$/iu.test(cli);
+const executable = cliEntry ? process.execPath : cli;
+const cliPrefix = cliEntry ? ['--expose-internals', cli] : [];
 const verdict = verifyBundle(tarball);
 assert.equal(verdict.ok, true, verdict.errors.join('\n'));
 assert.equal(verdict.summary.entryName, '@heluo/forge-skills-manager', 'use the independently built Skill Manager tarball');
+const base = verifyBundle(baseTarball);
+assert.equal(base.ok, true, base.errors.join('\n'));
+assert.equal(base.summary.entryName, ENTERPRISE_BASE, 'use a separate enterprise base tarball');
+const pkg = JSON.parse(verdict.entries.find(({ path }) => path === 'package.json').content);
+const basePkg = JSON.parse(base.entries.find(({ path }) => path === 'package.json').content);
+assert.equal(basePkg.forgeEnterprise?.contractVersion, 1, 'the base must provide the current enterprise contract');
+assert.equal(pkg.peerDependencies?.[ENTERPRISE_BASE], basePkg.version, 'the base must match the manager peer version exactly');
+assert.ok(!base.entries.some(({ path }) => path === PRIVATE_METADATA_FILE), 'provide a neutral, not employee, base tarball');
+const neutralProblems = assertNeutralPatch(declaredPatchEntriesOf(base.entries, basePkg).map(({ content }) => content.toString('utf8')));
+assert.deepEqual(neutralProblems, [], 'the base must ship a neutral IAM and credentials configuration');
 const directory = await fs.mkdtemp(join(tmpdir(), 'forge-skills-host-'));
 const home = join(directory, 'dsh'), user = join(directory, 'user'), workspace = join(directory, 'workspace');
 const profile = join(home, 'profiles', 'manager-probe');
@@ -24,6 +39,7 @@ const environment = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'WINDIR', 
 Object.assign(environment, {
   HOME: user, USERPROFILE: user, APPDATA: join(user, 'AppData', 'Roaming'), LOCALAPPDATA: join(user, 'AppData', 'Local'),
   DSH_HOME: home, DSH_AGENTS_HOME: join(directory, 'agents'), DSH_TELEMETRY_DISABLED: '1', CI: '1',
+  HELUO_FORGE_STORE_DIRECTORY: join(directory, 'credentials'),
   npm_config_cache: join(directory, 'npm-cache'), npm_config_userconfig: join(directory, 'empty-npmrc'),
   npm_config_registry: 'http://127.0.0.1:9',
 });
@@ -32,9 +48,13 @@ await fs.mkdir(user, { recursive: true });
 await fs.writeFile(join(directory, 'empty-npmrc'), '');
 const evidence = { probe: 'skills-manager-real-host', startedAt: new Date().toISOString(), node: process.version,
   dsh: '', entry: verdict.summary.entryName, sha256: verdict.summary.sha256,
+  base: { version: basePkg.version, sha256: base.summary.sha256 },
   scope: 'local real CLI and HTTP; synthetic Nacos; enterprise permissions and desktop GUI unverified', checks: [], ok: false };
 const record = name => { evidence.checks.push(name); console.log(`ok ${name}`); };
-const runCli = args => execFileSync(process.execPath, ['--expose-internals', cli, ...args], { cwd: workspace, env: environment, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+const runCli = args => execFileSync(executable, [...cliPrefix, ...args], { cwd: workspace, env: environment, encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'] });
+const runNpm = args => execNpm([...args, '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false'], {
+  cwd: profile, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000,
+});
 const prefix = '/api/forge-skills-manager';
 const names = ['receipt-skill', 'pending-skill'];
 const downloads = new Map();
@@ -83,10 +103,11 @@ await new Promise(accept => nacos.listen(0, '127.0.0.1', accept));
 const config = { nacos: { serverUrl: `http://127.0.0.1:${nacos.address().port}/nacos`, namespaceId: 'public',
   username: 'svc-ci', password: 'synthetic-password' } };
 const patch = join(profile, 'cordis.patch.yml');
-const writePatch = disabled => fs.writeFile(patch, `- id: heluo-skills-manager\n  disabled: ${disabled}\n  config: ${JSON.stringify(config)}\n`);
+const writePatch = (disabled, disableIam = false) => fs.writeFile(patch,
+  `${disableIam ? '- id: heluo-iam\n  disabled: true\n' : ''}- id: heluo-skills-manager\n  disabled: ${disabled}\n  config: ${JSON.stringify(config)}\n`);
 
 async function start() {
-  child = spawn(process.execPath, ['--expose-internals', cli, '--profile', 'manager-probe', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  child = spawn(executable, [...cliPrefix, '--profile', 'manager-probe', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
     cwd: workspace, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = '';
@@ -145,15 +166,23 @@ const hashes = async () => Object.fromEntries(await Promise.all(['receipt-skill'
 try {
   evidence.dsh = runCli(['--version']).trim();
   runCli(['--profile', 'manager-probe', '--from-default-profile', 'web', '--dump-config']);
-  execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', tarball], { cwd: profile, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
   const manifestPath = join(profile, 'package.json');
-  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-  manifest.dsh.profile.bundles.push(verdict.summary.entryName);
-  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  async function select(name) {
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    assert.ok(Object.hasOwn(manifest.dependencies, name), `${name} must be installed at the profile root`);
+    assert.ok(!manifest.dsh.profile.bundles.includes(name), `${name} must not already be selected`);
+    manifest.dsh.profile.bundles.push(name);
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
+  runNpm(['install', baseTarball]);
+  await select(ENTERPRISE_BASE);
+  runNpm(['install', '--strict-peer-deps', tarball]);
+  await select(verdict.summary.entryName);
   await writePatch(false);
   const dump = runCli(['--profile', 'manager-probe', '--dump-config']);
-  assert.equal((dump.match(/name: ['"]?@heluo\/forge-skills-manager['"]?/g) ?? []).length, 1);
-  record('offline profile installation and one composed manager row');
+  assert.equal((dump.match(/^\s*name: ['"]?@heluo\/forge-enterprise['"]?\s*$/gmu) ?? []).length, 1);
+  assert.equal((dump.match(/^\s*name: ['"]?@heluo\/forge-skills-manager['"]?\s*$/gmu) ?? []).length, 1);
+  record('matching base installed and selected first offline, followed by exactly one composed manager row');
   await start();
   // 路由可用同时说明对话查询工具已在真实宿主注册：结构守卫要求工具先于路由装配，工具注册失败会中止整个激活。
   assert.equal((await fetch(origin + prefix + '/state')).status, 401);
@@ -260,10 +289,16 @@ try {
   assert.deepEqual(await hashes(), before);
   assert.equal(child.pid, livePid);
   record('live reactivation registers one working route set without restarting Host');
+  await writePatch(false, true); await waitForRoute(404);
+  await writePatch(false); await waitForRoute(200);
+  assert.equal(child.pid, livePid);
+  assert.deepEqual(await hashes(), before);
+  record('live loss and restoration of base IAM withdraws and restores manager routes without restarting Host');
   await stop();
-  execNpm(['uninstall', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', verdict.summary.entryName], { cwd: profile, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+  runNpm(['uninstall', verdict.summary.entryName]);
   const uninstalled = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   uninstalled.dsh.profile.bundles = uninstalled.dsh.profile.bundles.filter(name => name !== verdict.summary.entryName);
+  assert.ok(Object.hasOwn(uninstalled.dependencies, ENTERPRISE_BASE) && uninstalled.dsh.profile.bundles.includes(ENTERPRISE_BASE));
   await fs.writeFile(manifestPath, JSON.stringify(uninstalled, null, 2));
   await fs.writeFile(patch, '[]\n');
   await start();

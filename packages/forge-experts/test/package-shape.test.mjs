@@ -24,7 +24,9 @@ function checkManifest(pkg) {
     assert.ok(existsSync(join(pkgDir, required)), `declared file ${required} must exist`);
   }
   const peers = Object.keys(pkg.peerDependencies ?? {});
-  assert.deepEqual(peers, ['react']);
+  assert.deepEqual(peers, ['@heluo/forge-enterprise', 'react']);
+  assert.equal(pkg.peerDependencies['@heluo/forge-enterprise'], 'workspace:*');
+  assert.notEqual(pkg.peerDependenciesMeta?.['@heluo/forge-enterprise']?.optional, true);
   assert.equal(pkg.peerDependenciesMeta?.react?.optional, true);
 }
 

@@ -146,7 +146,7 @@ function parseRecord(stdout, detail, { allowArray = false } = {}) {
  * `platform` 只影响**未启动时的归因文案**（入口形态判定），可选注入是为了让 win32 提示
  * 能在任意宿主上离线断言；不传时跟随 `process.platform`，现有调用零改动。
  *
- * @param {{runner: {run: Function}, dopBin?: string, dopEndpoint?: string, now?: () => string, platform?: string}} options
+ * @param {{runner: {run: Function}, dopBin?: string, dopEndpoint?: string, now?: () => string, platform?: string, requireListSession?: () => () => void}} options
  */
 export function createDopAdapter({
   runner = null,
@@ -154,6 +154,7 @@ export function createDopAdapter({
   dopEndpoint = '',
   now = () => new Date().toISOString(),
   platform = process.platform,
+  requireListSession,
 } = {}) {
   if (runner === null || typeof runner !== 'object' || typeof runner.run !== 'function') {
     throw new TypeError('createDopAdapter 需要可注入的 runner（{ run({bin,args,purpose}) }），不允许在适配器内自建子进程');
@@ -206,12 +207,12 @@ export function createDopAdapter({
     }
   }
 
-  async function invoke({ args, purpose }) {
+  async function invoke({ args, purpose }, assertCurrent) {
     const command = labelOf(args);
     const observedAt = at();
     const context = { command, observedAt };
     assertConfigured(context);
-    const result = await runner.run({ bin, args: argvOf(args), purpose });
+    const result = await runner.run({ bin, args: argvOf(args), purpose }, assertCurrent);
     assertSucceeded(result, context);
     return { result, context };
   }
@@ -362,7 +363,15 @@ export function createDopAdapter({
       const filter = status === undefined || status === null || text(status) === '' ? '' : assertStatus(status);
       // 真实 1.x 的清单过滤 flag 是 `--state`（`--status` 不存在）；分页/搜索/team 尚未接入。
       const args = [...DOP_COMMANDS.changeList, '--json', ...(filter === '' ? [] : ['--state', filter])];
-      const { result, context } = await invoke({ args, purpose: 'dop.change.list' });
+      const assertCurrent = requireListSession?.();
+      let outcome;
+      try {
+        outcome = await invoke({ args, purpose: 'dop.change.list' }, assertCurrent);
+      } finally {
+        // Neither a list nor a CLI error may carry results from the previous login.
+        assertCurrent?.();
+      }
+      const { result, context } = outcome;
       const raw = parseRecord(result.stdout, context, { allowArray: true });
       // 真实 1.x 的 JSON 是数组（无 changes/total 包裹，也没有分页元数据）；旧 mock 是对象。
       const list = Array.isArray(raw) ? null : asObject(raw);

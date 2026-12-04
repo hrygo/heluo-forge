@@ -1,11 +1,11 @@
 # @heluo/forge-devops
 
-状态：可用（变更查询 runner + 上下文卡 + 产物落盘 + 门禁骨架 + Web 配置页与 CLI 自动发现；#15 / D4，责任方 2026-10-24 决定；2026-11-03 用户确认 D 方案：变更查询改为枚举式 runner；2026-11-04 起新增受控写回 `change update`；写动作随包登记，写前须解析 IAM 身份并先落一条前置执行记录，内容、流程与确认三类规则由独立开关控制、代码默认全关）。"可用"指本包有清单、源码与离线可执行的用例；**企业 CLI 未联调**，`merge`/`close`/`change done` 不在命令白名单内，澄清回写没有 dop 命令面（不再保留恒失败工具，澄清单落本地产物）。
+状态：可用（变更查询、上下文卡、受控澄清回写、产物落盘及 Web 配置；仓内实现与离线用例，不表示企业 CLI 已联调）
 
 | 项 | 内容 |
 |---|---|
-| 形态 | 现有 CLI 接入：查询基线（单条 / 清单）+ 上下文卡与产物落盘；受控回写目标见详细设计（写面归 `@heluo/forge-gitee`，澄清回写无 dop 命令面） |
-| 前置条件 | 装好即可用，不需要预先设置环境变量：装配期自动发现 dop；只有机器上确实找不到时才需要到配置页指定位置（见「配置」） |
+| 形态 | DevOps CLI 接入：单条或清单查询、上下文卡、受控 `change update` 与产物落盘 |
+| 前置条件 | 同一 profile 已选择且已挂载精确匹配的企业底座；`dop` 可自动发现，查询「我的变更」及受控澄清回写须验证当前员工 IAM 会话 |
 | 配置入口 | `设置 → 企业 DevOps`（单独安装）或 `设置 → 企业研发工具`（随研发套件安装时收拢进容器；页面上只设 2 项：dop 入口 / 超时）；三层来源「配置页 > 环境变量 > 自动发现」，环境变量只作 CI 与无界面 profile 的兜底 |
 | 职责 | 复用 DevOps CLI，以固定 argv、凭据注入与策略门禁查询系统变更（单条 / 清单）及独立验收、所属故事背景；产出上下文卡；分析后回写标题/描述/验收标准（`change update`，默认关闭）；产物落盘（clarify / plan 由纯函数机检后生成正文） |
 | 不负责 | 不碰仓库 / Issue / PR 的读写（这些事实由 `@heluo/forge-gitee` 唯一负责）、不内置平台凭据、不接入生产写工具、不替代平台权限 |
@@ -16,14 +16,9 @@
 
 ## 安装
 
-```sh
-# 安装（tarball 由构建步骤产出，自带策略闭包）
-dsh plugin --profile web add <tarball>
-# 复核补丁层是否进了组合树
-dsh --profile web --dump-config | grep -A2 "id: forge-devops"
-```
+在同一 profile 先安装并选择精确匹配的[企业底座](../forge-enterprise/README.md)。已启用研发套件时不另选单装版本；否则使用与该底座配对的 DevOps TGZ。`dsh --profile web --dump-config` 可核对 `heluo-devops-gate` 与 `forge-devops` 配置，实际可用还须检查 Host 工具和设置入口。安装后查询「我的变更」前须登录「企业账号」。
 
-装好后重载 profile（或重启宿主）即可用：Windows 上只要 `dop` 的可执行入口在 PATH 或候选目录里，插件在装配期就能找到，**不需要任何环境变量**。npm 全局安装留下的无后缀 shim / `.cmd` / `.ps1` 也认得：插件会沿 shim 文本解析到包内的原生程序再交给 `dop`。**能不能保存**与**能不能按本插件方式启动**是两件事（见「存得下 ≠ 能启动」）。安装单元、补丁层顺序与策略门禁要求见「安装单元与策略门禁」；`forge-devops` 层与 `@heluo/forge-engineering` 研发套件的组合层可独立或共用策略，loader 按同一 `id: heluo-policy` 折叠为一个条目，不是重复挂载。
+Windows 上可自动发现 `dop` 入口，不必先设 CLI 环境变量。npm shim（无后缀、`.cmd`、`.ps1`）可用于解析对应的原生程序；启动仍不经过 Shell。**能保存不等于能启动**，见「存得下 ≠ 能启动」。
 
 ## 配置（配置页优先，环境变量兜底）
 
@@ -50,7 +45,7 @@ dsh --profile web --dump-config | grep -A2 "id: forge-devops"
 
 ### 企业研发（`设置 → 企业研发`，r15 新增）
 
-同一 profile 装了研发容器（`@heluo/forge-engineering` 的 `forge-engineering` 分区）时，上面两个分区收进容器的子槽位 `heluo.engineering.tab`（order 10，上就绪检查、下配置表单；四层明细收拢到诊断详情），不再各占侧栏分区；容器缺席（单包安装）时保持 `devops` 与 `devops-readiness` 两个独立分区。凭据条目内置于 DevOps 面板：IAM 在场时可按需指定托管 Token 或处理归属冲突；未接入时使用本机配置。凭据来源状态不证明 CLI 已认证。
+同一 profile 装了研发容器（`@heluo/forge-engineering` 的 `forge-engineering` 分区）时，上面两个分区收进容器的子槽位 `heluo.engineering.tab`（order 10，上就绪检查、下配置表单；四层明细收拢到诊断详情），不再各占侧栏分区；容器缺席（单包安装）时保持 `devops` 与 `devops-readiness` 两个独立分区。凭据条目内置于 DevOps 面板：可通过底座 IAM 指定托管 Token 或处理归属冲突。凭据来源状态不证明 CLI 已认证。
 
 本包在设置页还有第二个分区：id `devops-readiness`、order 29。它**只汇总本机可见性**，页面顶部固定声明「本页只汇总本机可见性，不代表业务授权」。六行各读各的源，一行失败只影响自己：
 
@@ -156,7 +151,6 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 
 ```yaml
 - id: forge-devops
-  name: "@heluo/forge-devops"
   config:
     promptTemplate: |
       变更 {code}：先读变更详情，提炼需求与验收标准；
@@ -186,10 +180,11 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 
 ## 安装单元与策略门禁（20261028-r1）
 
-单个包就是完整安装单元：清单声明 `dsh.bundle.patch: ./cordis.patch.yml`、`files` 带补丁层与 `client.js`、`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`，并把 `@heluo/forge-policy` 声明为包依赖（`workspace:*`），使"只装 devops"也能挂载。r15 起清单另带 `peerDependencies = {react:'>=18'}` 与 `peerDependenciesMeta.react.optional = true`：react 由宿主 Web 外壳提供，构建期的 `HOST_PEERS` 规则允许它留在清单里但不进闭包、不进 `bundledDependencies`、不出现在 tarball 的 `node_modules/` 里。补丁层**先插策略、后插 devops**，两行都用包根名——策略先行是硬依赖，顺序错了按 fail-closed 拒绝挂载。若同一 profile 已 apply `@heluo/forge-enterprise` 的补丁层（其中已插策略），仍可叠加本层：两层策略行同 `id`、目录逐字相同，loader 按 id 折叠为一个条目（后写入的 `config` 覆盖先前的，不是重复挂载两份策略实例），幸存目录不取决于装配顺序。
+非可选底座 peer 与 `heluo-devops-gate` 同时钉住精确底座版本；缺少服务或版本不匹配时不挂载 Host 与 Client。DevOps 与研发套件使用同一组 ID，策略只由底座提供。可选的 `react` peer 由 Web 宿主提供，不在扩展制品中。
 
-策略行自带**六条写动作目录**（与 `@heluo/forge-gitee`、企业层、工程层逐字相同）；读动作不登记，未登记即按 out-of-scope 出闸，devops 的两条读 `change.read`（`target: change`）/`change.list`（`target: changes`）因此不再要求目录里出现——空目录也能挂载，只有真正执行写动作时才按目录判定。若策略拒绝读面（例如开启 `denyUnknownAction` 而动作未登记），只读工具以 `POLICY_ACTION_UNREGISTERED` 失败并给出配置页指引。这条策略行与 gitee 补丁层的那条 **id 相同、目录逐字相同**，同装时 loader 按 id 覆盖、只留一个实例（r10 起不再写 `isolate`）。登记行只声明 `action`、`target`、`category`，旧键 `enabled` 与其他未知字段在装载期拒绝；六条写随包登记，但**登记不等于放行**：写仍要 IAM 身份、前置执行记录与一次性收据，执行前复验、执行后结清；`gitee.git.push` 与 `change.clarification.write` 的确认卡片分别由 `confirmPush`/`confirmDopWrite` 控制，代码默认关闭，本阶段置真会在装载期 fail closed。收紧一律走组织信封下发上限或在补丁层删行。审计默认落 `memory`（缓冲 1000 条），属**联调/试点级**证据；生产须在 profile 注入文件 sink（`sink: file`，按天 JSONL、保留 `keepDays` 天），组织信封要求持久审计时 `memory` 会被拒（`POLICY_AUDIT_NOT_DURABLE`）。补丁层也不写 `tools` 映射：devops 自己每次读/写都调 `policy.executeAction`，宿主层再映射会重复准入与重复审计，未映射的宿主工具按策略自身的 out-of-scope 语义放行。
-以上配置由 `test/patch-mount.test.mjs` 固化为门禁：解析分发出去的补丁层，用其中配置真实装配策略 + devops（4 个工具、读经门禁放行、审计记录落账），并全仓扫描任何插入 `@heluo/forge-devops` 的补丁层。
+`change.read` 与 `change.list` 不在默认写目录中，按 `policy.executeAction` 的读规则判定。`change.list` 额外且只接受 `@me`：缺少当前 IAM 员工会话或会话变化返回 `IAM_SESSION_REQUIRED`。读取凭据、启动 CLI 及采纳结果分别检查会话连续性。只有在满足这一前提后才能复用已配置的 CLI 凭据通道，不能以 Key 代替 IAM；真实 `dop` 账号映射仍待联调。
+
+底座目录登记 `change.clarification.write`，写前仍须满足 IAM 身份、前置执行记录与收据；组织策略可收紧，必要持久审计不得用进程内 `memory` 替代。详见[企业底座设计](../../docs/design/plugins/forge-enterprise.md)与[开发规范](../../docs/engineering/dsh-plugin-conventions.md)。
 
 子进程只有一个出口（`src/cli-runner.mjs`）：`execFile` + `shell: false` + 超时 + 单流输出上限；入参只接受 `{ bin, args, purpose }`，程序名与参数分开传，没有"把整条命令当字符串"的通道；`execFile` 可注入，离线测试用假实现，不 spawn 真实 CLI。失败是数据不是异常：非零退出、超时、起不来分别落到 `exitCode`、`timedOut`、`exitCode: null`，由适配器映射为 `failed`/`unknown`，不重放。子进程环境沿用宿主进程环境，覆盖项只放非机密开关。
 
@@ -202,7 +197,7 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 
 宿主接线（`src/index.mjs` 是唯一装配点）：`apply()` 按「配置（三层合并）→ 子进程出口 → dop 适配器 → 门禁适配 → 流程协作者 → 工具与入口注册」装配。配置由 `createCliAccess` 在装配期做一次三层合并（配置页 > 环境变量 > 自动发现；页面「重新自动发现」是唯一重扫入口），合并结果只以**显式配置**的形式交给流程，流程侧不再自己读一次进程环境；子进程只有一个出口 `createCliRunner`；适配器只有 `createDopAdapter`（gh 侧适配器已随模块删除）；门禁用 `createPolicyGuard` 包住 `policy.executeAction`；流程协作者由 `createDevopsFlow` 生产，并以服务键 `devopsFlow` 提供（只读端口另以 `devopsReader` 提供，未就绪时不提供）。宿主注入同名协作者时以注入为准（离线测试或网关替换用），不注入即包内自建——两条路都由本包保证可达。
 
-策略服务是硬依赖，拿不到或没有 admission 入口就不挂载（入口关闭），不提供"无策略只读"降级；挂载时校验策略目录覆盖两条读动作且已开放（空目录/漏映射/未开放一律拒绝挂载，`POLICY_ACTION_UNREGISTERED`）；`change_read` / `change_list` 每次调用都经同一门禁（`POLICY_DENIED` 时零下游调用），调用方自带 `role` 等参数不进入 admission 身份（不扩权）。**已知边界**：上下文卡（`change_context`）的 dop 读取在挂载期目录校验后直连适配器，运行期不重复准入，也不产生第二条审计；若要求它与查询同口径，需单独接线（未在本轮范围）。卸载后插件服务与全部工具注册一并移除、无残留（此处指插件自身；profile 补丁层里的条目由 `pnpm uninstall:devops` 清理，见[回滚](#回滚)）。
+策略服务是硬依赖，拿不到或没有 admission 入口就不挂载（入口关闭），不提供"无策略只读"降级；读动作不在底座默认写目录中；`change_read` / `change_list` 每次调用都经同一门禁（`POLICY_DENIED` 时零下游调用），调用方自带 `role` 等参数不进入 admission 身份（不扩权）。**已知边界**：上下文卡（`change_context`）的 dop 读取在挂载期目录校验后直连适配器，运行期不重复准入，也不产生第二条审计；若要求它与查询同口径，需单独接线（未在本轮范围）。卸载后插件服务与全部工具注册一并移除、无残留（此处指插件自身；profile 补丁层里的条目由 `pnpm uninstall:devops` 清理，见[回滚](#回滚)）。
 
 模型可见面注册四个工具：`forge_devops_query`（只读 runner，动作为枚举的 `change.read` / `change.list`；单条读取返回读信封 + `facts`（平台记录与归一结果），清单返回 `user` / `total` / `count` / `items` / `filter`；归一失败只记 `normalize_error`，raw 仍返回）、`forge_devops_change_context`（聚合读，产出上下文卡；承建仓库段为外部指引 `REPO_FACTS_EXTERNAL`）、`forge_devops_change_update`（受控写回：`summary` 标题 / `description` 描述 / `aiAc` 验收标准，动作 `change.clarification.write`，随包登记但写前仍须 IAM 身份与前置执行记录；`confirmDopWrite` 开启后弹确认卡片，需 `confirm{object}` 且目标必须是会话已读到的变更）、`forge_devops_artifact_write`（产物落盘，唯一落盘出口；`clarify` 需 `data.findings`、`plan` 需 `data.items` 且必须过机检，`body` 与 `data` 互斥）。参数名统一用 `target`：策略门禁只读 `exec.arguments.target`，用 `command`/`path` 之类名字会让 `target-required` 永远无法满足（2026-10-24 实测的目录缺口）。未就绪时流程面仍可达，但只产出 `blocked` 卡（零子进程调用），只读工具按 `NO_READER` 失败并给出配置页指引；产物落盘在写文件之前按「变更号绑定 → kind/参数（body 与 data 互斥）→ meta 证据」三段校验，clarify/plan 机检失败零落盘。配置页的读写端点在同源 `/api/forge-devops` 下（`GET` 快照、`POST` 保存；写请求要求自定义请求头，响应一律 `no-store`），`webServer` 缺失或前缀冲突时只降级，不影响工具面与流程面。
 
@@ -213,7 +208,7 @@ fail closed 语义不变，但文案改成人话：只读工具仍以 `NO_READER
 - **只有三个字段**：`summary`（标题）、`description`（描述）、`aiAc`（`--ai-ac`，验收标准）；至少给一个，空字段不拼 flag，不做通用 argv 透传。
 - **三层前置**：`confirm{object}` 与目标逐字一致 → 目标必须等于本次会话已读到的变更号（先读再写）→ 策略门禁 `change.clarification.write`（需 IAM 身份、前置执行记录与一次性收据；`confirmDopWrite` 开启时另经问答卡片确认）。
 - **写后回读**：`change view --json` 核对三个字段（`summary` / `description` / `userStory.storyAC`，平台可能 HTML 包裹），结果只有 `done` / `failed` / `unknown`；退出码 0 不单独算成功，`unknown` 不重放。
-- **登记与放行**：分发补丁层登记六条写动作（含 `change.clarification.write`）；默认决策来自内置分类（该动作为研发写、allow），登记只决定由本门禁负责，放行仍要过 IAM 身份、前置执行记录与一次性收据；内容、流程、确认三类规则按独立开关在 P1–P3 接入。要收紧，由组织信封下发上限或在补丁层删行（并视需要开启 `denyUnknownAction`），本机配置不能放宽：
+- **登记与放行**：底座补丁层登记六条写动作（含 `change.clarification.write`）；默认决策来自内置分类（该动作为研发写、allow），登记只决定由本门禁负责，放行仍要过 IAM 身份、前置执行记录与一次性收据；内容、流程、确认三类规则按独立开关在 P1–P3 接入。要收紧，由组织信封下发上限或在补丁层删行（并视需要开启 `denyUnknownAction`），本机配置不能放宽：
 
 ```yaml
 catalog:

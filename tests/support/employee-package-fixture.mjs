@@ -126,7 +126,7 @@ export function fakePublicBuilder({ commit, calls = [], tag }) {
   return (input) => {
     calls.push(input);
     const name = input.entry ?? '@heluo/forge-enterprise';
-    const version = String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
+    const version = input.pairedEnterpriseVersion ?? String(input.tag ?? tag ?? 'v0.1.0').replace(/^v/u, '');
     const bytes = publicTarball(name, { version });
     const tarballName = `heluo-${name.slice('@heluo/'.length)}-${version}.tgz`;
     mkdirSync(input.output, { recursive: true });

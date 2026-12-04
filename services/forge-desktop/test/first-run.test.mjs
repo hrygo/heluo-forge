@@ -24,6 +24,7 @@ import {
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
   readFirstRunMarker,
+  verifyProfileForWorkspace,
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
 
@@ -518,4 +519,59 @@ test('readDesktopIamPolicy accepts only an explicit http origin and rejects path
     writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify(bad));
     assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
   }
+});
+
+test('a managed installer cannot complete desktop first run without structural Foundation evidence', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t));
+  const verification = { exitCode: 0, dumpConfig: true, profileAligned: true };
+  const run = (result) => initializeProfile({
+    assets,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', 'maintenance'],
+      FOUNDATION_CONTRACT_VERSION: 1,
+      DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+      runInit: async () => ({ code: 0, result: { ok: true, status: 'installed', mounted: 'unknown', ...result } }),
+    },
+    env: {},
+    exec: async () => ({ code: 0 }),
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  await assert.rejects(run({ verified: verification }), { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run({ verified: verification, forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.3-alpha.1' } }), { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  const accepted = await run({
+    verified: { ...verification, foundation: true },
+    forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' },
+    artifact: { identity: 'confirmed' },
+    profile: 'heluo-desktop',
+  });
+  assert.equal(accepted.result.mounted, 'unknown');
+});
+
+test('workspace boot rechecks the installed profile even when first run already completed', async (t) => {
+  const directory = employeePackage(t);
+  const profileDir = temp(t);
+  const entry = '@heluo/forge-enterprise';
+  const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+  const selection = (bundles) => writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:archive.tgz' }, dsh: { profile: { bundles } } }));
+  selection([entry]);
+  const observed = [];
+  let refuse = false;
+  const check = () => verifyProfileForWorkspace({
+    profileDir, candidates: [directory], profile: 'heluo-desktop', dsh: '/apps/electron', env: {},
+    loadInstaller: async () => ({
+      verifyInstalledFoundation: async ({ profile, allowLegacy }) => {
+        observed.push([profile, allowLegacy]);
+        if (refuse) throw new Error('effective config drift');
+      },
+    }),
+  });
+  assert.deepEqual(await check(), { foundation: true });
+  refuse = true;
+  await assert.rejects(check(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
+  selection([]);
+  await assert.rejects(check(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
+  assert.deepEqual(observed, [['heluo-desktop', false], ['heluo-desktop', false]]);
 });

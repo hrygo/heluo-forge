@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { createServer } from 'node:http';
@@ -7,12 +8,19 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { packageSkillsManager } from './package.mjs';
+import { buildBundle } from '../../../scripts/build-enterprise-bundle.mjs';
+import { readBundleEntries } from '../../../scripts/lib/bundle-archive.mjs';
 import { npmLaunch } from '../../../scripts/lib/bundle-rules.mjs';
+import { ENTERPRISE_BASE } from '../../../scripts/lib/forge-dependency-rules.mjs';
 
 // Builds and installs a final private TGZ with synthetic credentials, never employee inputs.
 const [cliArgument, runtimeArgument] = process.argv.slice(2);
-assert.ok(cliArgument, 'Usage: node scripts/verify-preset-host.mjs <installed-dsh-cli.js> [node-or-electron-executable]');
-const cli = resolve(cliArgument), runtime = runtimeArgument ? resolve(runtimeArgument) : process.execPath;
+assert.ok(cliArgument && process.argv.length <= 4, 'Usage: node scripts/verify-preset-host.mjs <dsh-executable-or-cli.js> [node-or-electron-executable for cli.js]');
+const cli = resolve(cliArgument);
+const cliEntry = /\.[cm]?js$/iu.test(cli);
+assert.ok(cliEntry || runtimeArgument === undefined, 'a separate runtime applies only to a JavaScript CLI entry');
+const runtime = cliEntry ? runtimeArgument ? resolve(runtimeArgument) : process.execPath : cli;
+const cliPrefix = cliEntry ? ['--expose-internals', cli] : [];
 const directory = await fs.mkdtemp(join(tmpdir(), 'forge-preset-diagnostics-'));
 const home = join(directory, 'dsh'), user = join(directory, 'user'), workspace = join(directory, 'workspace');
 const profile = join(home, 'profiles', 'preset-probe');
@@ -24,13 +32,14 @@ const environment = Object.fromEntries(['PATH', 'Path', 'SystemRoot', 'WINDIR', 
 Object.assign(environment, {
   HOME: user, USERPROFILE: user, APPDATA: join(user, 'AppData/Roaming'), LOCALAPPDATA: join(user, 'AppData/Local'),
   DSH_HOME: home, DSH_AGENTS_HOME: join(directory, 'agents'), CI: '1', DSH_TELEMETRY_DISABLED: '1',
+  HELUO_FORGE_STORE_DIRECTORY: join(directory, 'credentials'),
   FORGE_NACOS_USERNAME: 'wrong-environment-user', FORGE_NACOS_PASSWORD: 'wrong-environment-password',
   npm_config_cache: join(directory, 'empty-cache'), npm_config_userconfig: join(directory, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9',
-  ...(/electron|deepseek harness/i.test(runtime) ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+  ...(cliEntry && /electron|deepseek harness/i.test(runtime) ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
 });
 const execute = promisify(execFile);
 const runCli = async args => {
-  const result = await execute(runtime, ['--expose-internals', cli, '--profile', 'preset-probe', ...args], { cwd: workspace, env: environment, windowsHide: true, timeout: 60000 });
+  const result = await execute(runtime, [...cliPrefix, '--profile', 'preset-probe', ...args], { cwd: workspace, env: environment, windowsHide: true, timeout: 60000 });
   noSecrets(result.stdout); noSecrets(result.stderr); return result.stdout;
 };
 let child, logs = '', logins = 0;
@@ -51,28 +60,39 @@ try {
   await fs.mkdir(workspace, { recursive: true }); await fs.mkdir(user, { recursive: true });
   await fs.writeFile(join(directory, 'empty-npmrc'), '');
   await new Promise(accept => nacos.listen(0, '127.0.0.1', accept));
+  const base = buildBundle({ entry: ENTERPRISE_BASE, destination: join(directory, 'base'), version: '0.1.0-preset-probe.test' });
   const made = packageSkillsManager({ configText: [
     `HELUO_NACOS_SERVER_URL=http://127.0.0.1:${nacos.address().port}/nacos`, 'HELUO_NACOS_NAMESPACE_ID=public',
     `HELUO_NACOS_USERNAME=${secrets.username}`, `HELUO_NACOS_PASSWORD=${JSON.stringify(secrets.password)}`,
-  ].join('\n'), output: join(directory, 'package'), version: '0.1.0-diagnostic.test' });
+  ].join('\n'), output: join(directory, 'package'), version: '0.1.0-diagnostic.test', enterpriseBaseVersion: base.manifest.version });
   noSecrets(JSON.stringify(made)); evidence.sha256 = made.sha256;
+  const manager = JSON.parse(readBundleEntries(made.tarball, { withContent: true }).find(({ path }) => path === 'package.json').content);
+  assert.equal(manager.peerDependencies?.[ENTERPRISE_BASE], base.manifest.version);
+  evidence.base = { version: base.manifest.version, sha256: createHash('sha256').update(await fs.readFile(base.tarball)).digest('hex') };
   evidence.dsh = (await runCli(['--version'])).trim();
   await runCli(['--from-default-profile', 'web', '--dump-config']);
   const npm = npmLaunch();
-  const installed = await execute(npm.command, [...npm.prefix, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', made.tarball], {
-    cwd: profile, env: environment, encoding: 'utf8', windowsHide: true, timeout: 60000,
-  });
-  noSecrets(installed.stdout); noSecrets(installed.stderr);
   const manifestPath = join(profile, 'package.json');
-  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-  manifest.dsh.profile.bundles.push('@heluo/forge-skills-manager');
-  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  async function installAndSelect(tarball, name) {
+    const installed = await execute(npm.command, [...npm.prefix, 'install', '--strict-peer-deps', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', tarball], {
+      cwd: profile, env: environment, encoding: 'utf8', windowsHide: true, timeout: 60000,
+    });
+    noSecrets(installed.stdout); noSecrets(installed.stderr);
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    assert.ok(Object.hasOwn(manifest.dependencies, name));
+    assert.ok(!manifest.dsh.profile.bundles.includes(name));
+    manifest.dsh.profile.bundles.push(name);
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  }
+  await installAndSelect(base.tarball, ENTERPRISE_BASE);
+  await installAndSelect(made.tarball, manager.name);
   const patchPath = join(profile, 'cordis.patch.yml');
   const originalPatch = await fs.readFile(patchPath, 'utf8');
   const dump = await runCli(['--dump-config']);
-  assert.match(dump, /credentialsRef: ['"]?bundled/);
-  record('final TGZ installs offline and pre-start config diagnostics contain only a credential reference');
-  child = spawn(runtime, ['--expose-internals', cli, '--profile', 'preset-probe', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  assert.match(dump, /^\s*name: ['"]?@heluo\/forge-enterprise['"]?\s*$/mu);
+  assert.match(dump, /credentialsRef: ['"]?bundled/u);
+  record('matching base then final preset TGZ install offline; pre-start config diagnostics contain only a credential reference');
+  child = spawn(runtime, [...cliPrefix, '--profile', 'preset-probe', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
     cwd: workspace, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const launch = await new Promise((accept, reject) => {

@@ -13,8 +13,7 @@
  *
  * 依赖方向只有一个：`flow → (runner, dop-adapter, change-context, read)`。工具层永远拿不到 runner。
  *
- * `ctx` / `policy` / `guard` 仍作为可选入参被接受，但本模块**不再读取它们**：写权限随写端口
- * 一起交给了 forge-gitee，装配层保留同一个门禁适配（`createPolicyGuard`）不在这里复制第二份。
+ * `ctx` 提供清单查询的员工会话与业务凭据。策略准入仍由装配层负责，本模块不复制策略。
  */
 import { createCliRunner } from './cli-runner.mjs';
 import { createDevopsResolveChildEnv, getOptionalBroker } from './credential-descriptor.mjs';
@@ -27,6 +26,7 @@ import {
   renderContextCard,
 } from './change-context.mjs';
 import { createDevopsReader, DevopsReadError, READ_REASONS } from './read.mjs';
+import { requireEmployeeSession } from './employee-session.mjs';
 import { parseChangeId } from './entry.mjs';
 
 /** 流程面自己的拒绝原因；平台动作四状态之外的值只用于"没走到平台"的早退。 */
@@ -81,7 +81,7 @@ function normalizeResolution(config, env) {
  *
  * 不再有 `gh` 端口——仓库 / Issue / PR 的读写在 `@heluo/forge-gitee`，这里连 import 都不该出现。
  */
-export function createPorts({ runtime, execFile, now, resolveChildEnv = null, processEnv = undefined }) {
+export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined }) {
   // 注入环境必须同时是子进程基线环境：只把它喂给托管解析会让 standalone 的
   // `DEVOPS_API_KEY`（以及 `env` 里的代理/CA）到不了子进程。
   const runner = createCliRunner({
@@ -92,7 +92,10 @@ export function createPorts({ runtime, execFile, now, resolveChildEnv = null, pr
   });
   return {
     runner,
-    dop: createDopAdapter({ runner, dopBin: runtime.dopBin, dopEndpoint: runtime.dopEndpoint, now }),
+    dop: createDopAdapter({
+      runner, dopBin: runtime.dopBin, dopEndpoint: runtime.dopEndpoint, now,
+      requireListSession: () => requireEmployeeSession(ctx),
+    }),
   };
 }
 
@@ -100,7 +103,7 @@ export function createPorts({ runtime, execFile, now, resolveChildEnv = null, pr
  * 流程协作者工厂。
  *
  * @param {object} [options]
- * @param {object|null} [options.ctx] 宿主 ctx（r10 起本模块不写平台，仅保持装配签名稳定）。
+ * @param {object|null} [options.ctx] 宿主 ctx，提供当前员工会话与业务凭据。
  * @param {object|null} [options.policy] 策略服务（同上；只读准入在装配层的 `service.read`）。
  * @param {object|null} [options.guard] 门禁适配（同上；写路径已迁到 forge-gitee）。
  * @param {object|null} [options.config] `resolveRuntimeConfig` 的结果或裸配置。
@@ -120,9 +123,7 @@ export function createDevopsFlow({
   execFile,
   now = () => new Date().toISOString(),
 } = {}) {
-  // 入参保持稳定（装配层仍在同一条装配顺序里传它们），但 r10 起本模块没有写端口：
-  // 显式 void 掉，避免"看起来在用、其实没人读"的误判。
-  void ctx;
+  // 保持装配签名；策略准入由调用方执行。
   void policy;
   void guard;
 
@@ -143,7 +144,7 @@ export function createDevopsFlow({
   });
   const ports = runtime === null
     ? null
-    : createPorts({ runtime, execFile, now, resolveChildEnv, processEnv: baseEnv });
+    : createPorts({ ctx, runtime, execFile, now, resolveChildEnv, processEnv: baseEnv });
   const reader = createDevopsReader({
     ports,
     reason: unavailableReason ?? FLOW_REASONS.CONFIG_MISSING,

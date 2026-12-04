@@ -27,6 +27,7 @@
   "exports": {
     ".": "./src/index.mjs",
     "./compaction-defaults": "./src/compaction-defaults.mjs",
+    "./managed-plugins": "./src/managed-plugins.mjs",
     "./package.json": "./package.json",
     "./reflow": "./src/reflow.mjs",
     "./locale/*.json": "./locale/*.json",
@@ -44,5 +45,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "forgeEnterprise": {
+    "contractVersion": 1
   }
 }

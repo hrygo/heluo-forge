@@ -11,6 +11,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ARCHIVE_LIMITS, readBundleEntries, summarizeBundle } from './lib/bundle-archive.mjs';
+import { ENTERPRISE_BASE, ENGINEERING_SUITE, INTERNAL_MEMBERS, embeddedSuiteEntries, exactEnterpriseVersion, forgeDependencyErrors, forgePackageRole, hasEnterpriseContract } from './lib/forge-dependency-rules.mjs';
+import { enterpriseGroupErrors } from './lib/forge-gate-rules.mjs';
 import { createBundleManifest, diffBundleManifest, parseBundleManifest } from './lib/bundle-manifest.mjs';
 import { auditPackagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS } from './lib/native-resources.mjs';
 
@@ -52,8 +54,48 @@ function inspectBundle(entries) {
     manifests.push({ dir: entry.path.slice(0, entry.path.length - 'package.json'.length), label, pkg });
     if (typeof pkg.name === 'string' && typeof pkg.version === 'string') members.set(pkg.name, pkg.version);
   }
+  // Verify actual direct member identities even when there is no sidecar. The
+  // historical combined base keeps its earlier archive rules.
+  const expectedMembers = hasEnterpriseContract(root) ? INTERNAL_MEMBERS
+    : root?.name === ENGINEERING_SUITE ? Object.keys(embeddedSuiteEntries) : null;
+  if (expectedMembers !== null) {
+    const packed = new Map(manifests.filter(({ dir }) => /^node_modules\/(?:@[^/]+\/)?[^/]+\/$/u.test(dir))
+      .map(({ dir, pkg }) => [dir.slice('node_modules/'.length, -1), pkg]));
+    const bundled = Array.isArray(root.bundledDependencies) ? root.bundledDependencies : [];
+    const requested = Object.keys(root.dependencies ?? {});
+    for (const name of new Set([...packed.keys(), ...bundled, ...requested])) {
+      if (!expectedMembers.includes(name)) errors.push(`package.json: unexpected bundled member ${name}`);
+    }
+    for (const name of expectedMembers) {
+      const member = packed.get(name);
+      const spec = root.dependencies?.[name];
+      if (member === undefined || !bundled.includes(name)) errors.push(`package.json: missing bundled member ${name}`);
+      else if (!exactEnterpriseVersion(spec) || member.name !== name || member.version !== spec) {
+        errors.push(`package.json: bundled member identity or version mismatch for ${name}`);
+      }
+    }
+    if (root.name === ENGINEERING_SUITE) {
+      for (const path of Object.values(embeddedSuiteEntries)) {
+        if (!files.has(path.slice(2))) errors.push(`package.json: missing suite entry ${path}`);
+      }
+    }
+  }
   // Regression cover for the #37 defect: a `workspace:` spec never reaches a terminal.
-  for (const { label, pkg } of manifests) {
+  for (const { dir, label, pkg } of manifests) {
+    if (pkg !== null) {
+      const packed = [...files.keys()].filter(path => path.startsWith(dir)).map(path => path.slice(dir.length));
+      errors.push(...forgeDependencyErrors(label, pkg, { root: dir === '', packed }));
+    }
+    if (pkg !== null && forgePackageRole(pkg) === 'consumer') {
+      const patch = pkg.dsh?.bundle?.patch;
+      const baseVersion = pkg.peerDependencies?.[ENTERPRISE_BASE];
+      const content = typeof patch === 'string' ? files.get(`${dir}${patch.replace(/^\.\//u, '')}`)?.content : undefined;
+      if (content === undefined) errors.push(`${label}: missing declared downstream patch`);
+      else errors.push(...enterpriseGroupErrors(label, content.toString('utf8'), baseVersion, pkg.name));
+      if (dir !== '' && forgePackageRole(root) === 'consumer' && root.peerDependencies?.[ENTERPRISE_BASE] !== baseVersion) {
+        errors.push(`${label}: bundled member and suite require different enterprise base versions`);
+      }
+    }
     for (const field of DEPENDENCY_FIELDS) {
       for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
         if (typeof spec === 'string' && spec.includes('workspace:')) errors.push(`${label}: unclosed ${field} ${name} (${spec})`);

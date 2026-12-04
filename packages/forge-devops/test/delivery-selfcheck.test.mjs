@@ -232,7 +232,7 @@ test('蓝图接口契约：已落地模块导出全部声明成员（未落地�
   t.diagnostic(`已落地 ${landed}/${MODULE_CONTRACTS.length} 个流程模块`);
 });
 
-test('包清单与补丁层一致：声明即存在、策略先行、insert 行用包根名', (t) => {
+test('包清单与补丁层一致：底座 peer 必选、门内业务行用包根名', (t) => {
   const manifest = JSON.parse(read(pkgPath('package.json')));
   assert.equal(manifest.name, '@heluo/forge-devops');
   assert.equal(manifest.type, 'module');
@@ -247,18 +247,23 @@ test('包清单与补丁层一致：声明即存在、策略先行、insert 行�
   assert.equal(patchDeclared, './cordis.patch.yml', 'dsh.bundle.patch 必须指向包内补丁层（仓规只认 ./ 形式）');
   assert.ok(existsSync(patchFile), `清单声明了 ${patchDeclared} 但文件不存在`);
   assert.ok(manifest.files.includes('cordis.patch.yml'), '发布文件清单必须含补丁层');
-  assert.ok(manifest.dependencies?.['@heluo/forge-policy'], '策略是硬依赖：单安装单元必须自带闭包（AC-2/3）');
+  assert.equal(manifest.peerDependencies?.['@heluo/forge-enterprise'], 'workspace:*');
+  assert.notEqual(manifest.peerDependenciesMeta?.['@heluo/forge-enterprise']?.optional, true);
+  for (const member of ['@heluo/forge-enterprise', '@heluo/forge-policy']) {
+    assert.equal(manifest.dependencies?.[member], undefined, `不得复制 ${member}`);
+    assert.ok(!manifest.bundledDependencies?.includes(member));
+  }
   const yaml = read(patchFile);
   // 只看 insert 的 `- id:` 行：文件头部注释里两个包名都会出现，按整段文本 indexOf 比顺序会误判。
   const insertIds = [...yaml.matchAll(/^\s*-\s*id:\s*(\S+)\s*$/gm)].map((match) => match[1]);
   assert.deepEqual(
     insertIds,
-    ['heluo-policy', 'forge-devops'],
-    '补丁层只插这两个 id 且顺序必须策略先行、devops 在后（硬依赖）',
+    ['heluo-devops-gate', 'forge-devops'],
+    '补丁层仅由底座门和其子行组成',
   );
-  for (const match of yaml.matchAll(/^\s*name:\s*(\S+)\s*$/gm)) {
-    assert.ok(!/^@[^/]+\/[^/]+\/.+/.test(match[1]), `insert 行 name 必须用包根名：${match[1]}`);
-  }
+  assert.match(yaml, /^ {6}name: cordis:group$/mu);
+  assert.match(yaml, /^ {6}inject: [^\n]*\bforgeEnterpriseBase: true\b/mu);
+  assert.match(yaml, /^ {10}name: '@heluo\/forge-devops'$/mu);
 });
 
 test('环境注入 fail closed：未配置点名字段，describe 不回显值', async (t) => {
@@ -681,7 +686,7 @@ test('r3 清单声明客户端半：dsh.client + ./client 导出 + 发布白名�
   assert.ok(manifest.files?.includes('client.js'), '发布白名单必须含 client.js（否则安装后页面 404）');
 });
 
-test('r3 文档口径 UI 优先：README 配置页在前、四键表齐全、补丁注释同步改写（AC-12；r10 收键）', (t) => {
+test('文档口径 UI 优先：README 明示来源优先级，四键表齐全（AC-12）', (t) => {
   if (!r3Landed()) return deferred(t, 'README.md', 'T4/T6(r3)', 'r3 装配尚未落地，文档口径检查随波次生效');
   const readme = read(pkgPath('README.md'));
   const pageAt = readme.indexOf('配置页');
@@ -694,7 +699,7 @@ test('r3 文档口径 UI 优先：README 配置页在前、四键表齐全、补
   for (const gone of ['ghBin', 'ghOwner']) {
     assert.ok(!readme.includes(gone), `README 仍写 ${gone}：gh 侧字段已随模块删除，配置面 6 → 4 键（r10）`);
   }
-  assert.match(read(pkgPath('cordis.patch.yml')), /配置页/, '补丁层注释口径必须改为「配置页优先、环境变量兜底」（旧口径会持续误导运维）');
+  assert.match(readme, /配置页\s*>\s*环境变量\s*>\s*自动发现/u, '配置来源优先级必须由使用者文档明确说明');
 });
 
 test('r3 零回退：READ_REASONS 不加码，只读面语义与工具数不变（AC-14）', async () => {

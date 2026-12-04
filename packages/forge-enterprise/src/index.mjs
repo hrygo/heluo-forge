@@ -12,5 +12,5 @@ export {
 } from './reflow.mjs';
 
 export const name = 'forge-enterprise';
-
-export function apply() {}
+export const inject = ['profileContext', 'iam', 'policy', 'credentials', 'iam-atomic-store'];
+export { mountEnterpriseBase as apply } from './base.mjs';

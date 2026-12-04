@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-006 |
 | 文档名称 | 公版插件、企业私有包与官方 DSH 集成方案 |
-| 版本 | V0.9.6 |
+| 版本 | V0.10.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -15,9 +15,9 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-04 |
 | 门禁 | 轻量集成方案待用户确认；问答式交付打包与员工启动器已本地验证；企业接口与目标平台待实测 |
-| 交付门禁 | 启动器自动准备宿主/web profile；已配置的 IAM Discovery 可由制作器校验；dsh 0.2.1-rc.5 拒绝 CLI 管理 Desktop profile 已实测；异版本先卸载再安装的编排已由离线用例覆盖、`dsh plugin remove` 已在 0.2.1-rc.5 上取证，企业私版 tgz 的升级路径未端到端实测；企业 IAM/宿主目标平台待实测 |
+| 交付门禁 | 受管底座和扩展的精确配对、实际挂载、管理保护、替换／回退分别验收；企业 IAM 与目标端待实测 |
 
-> 编制依据：官方宿主集成及 IAM 客户端认证分别依据[总体架构 ADR-26 和 ADR-31](<platform-architecture.md#14-架构决策记录>)，具体范围见 §1。文档为技术方案草案，不表示企业接口、安装流程或目标平台已实测。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)。
+> 编制依据：官方宿主集成、IAM 客户端认证和单向底座依赖依据[总体架构 ADR-26、ADR-31、ADR-34](<platform-architecture.md#14-架构决策记录>)。现有实现与验证见[设计索引 §2.2](<../design/README.md#22-实现与验证入口>)；安装回执、本机隔离探针、目标端与企业接口证据分别记账。
 >
 > 关联文档：[需求与场景基线](<../requirements/requirements-baseline.md>)、[总体架构](<platform-architecture.md>)、[企业插件制品源决策](<plugin-registry-source-decision.md>)、[企业组合包设计](<../design/plugins/forge-enterprise.md>)、[IAM 机密认证契约](<../contracts/iam-client-auth-isolated.md>)、[工程开发与发布约定](<../engineering/development-conventions.md>)。
 
@@ -65,6 +65,8 @@ flowchart LR
 
 已有 DSH 的插件安装遵循现行角色策略：具备插件管理权限的用户可自行安装，受限角色采用经验证的管理员或受管理预置路径，不放宽 `plugin_manager` 权限。公开下载不自动授予使用或再分发许可；项目插件、制作工具及上游二进制和第三方组件的许可分别核验。
 
+原生插件页面和 `plugin_manager` 共用宿主管理服务。两者均按 [§4.3](#43-安装首启与更新) 区分受管底座保护与普通扩展管理；安装与回退不需要放宽原生管理权限。
+
 本机进程内门禁不能阻止同权限 JavaScript 或本机管理员绕过；企业服务端须独立鉴权。归档摘要证明字节一致性，不单独证明来源可信或系统信任。公开源码归档、Release 资产、日志和缓存分别检查，通用扫描不能证明未知企业命名均已识别。
 
 ## 3. 配置分类与交互
@@ -83,7 +85,7 @@ flowchart LR
 使用 OIDC Discovery 时私版不固定 `issuer`：运行时采用 Discovery 文档声明的 `issuer`，并以 ID Token 的 `iss` 与其精确比对；制作器校验文档包含合法 issuer 及授权、token、JWKS 端点。显式端点模式不使用 Discovery，必须在私版中提供 `issuer`。同一份配置同时给出 `discoveryUrl` 与 `issuer` 会被制作器拒绝：企业环境已验证，两者不一致时固定 issuer 会使登录无法跳转，Discovery 已是该模式的唯一 issuer 来源。运行时在冷启动恢复已保存会话前解析该文档；文档不可达或声明的 issuer 与记录不一致时不恢复身份并保留记录，需重新启动或重新登录后重试。生产回调的路径、端口与 IPv4 / IPv6 策略按企业注册规则核验。企业 IAM 登记、S256 和回调行为均须在企业环境验证。
 
 
-Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息、可选 Gitee host 和输出位置。插件专项说明随独立工具链交付，公共 Skill 与 SOP 保持原样。`release-delivery` 从权限为 600 的专用 `.env` 读取允许的配置，制包人员可复用该文件；完整 `.env` 不进入交付物。IAM 客户端密钥沿用显式选择的独立文件预置流程。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：员工只需有 Node.js（含 npm），缺少官方 dsh 时由脚本以 npm 全局安装锁定版本，再用 `dsh --profile web --dump-config` 无界面创建 web profile（已有 web 则复用）。随后以本次交付版本为准收敛：profile 内没有企业插件时只执行一次 `dsh plugin add`；已装版本与交付版本不同时先 `dsh plugin remove` 卸载旧版本，成功后再 `dsh plugin add`；已装版本与交付版本相同则不再写入。卸载失败即停止，不执行安装、也不留下半程状态。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 web 形态或在 Desktop 应用内插件设置中安装，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
+Skill 引导助手收集公版摘要、企业版本、IAM 登录和撤销端点、client_id、客户端认证模式、方法和非秘密引用、网关地址与 provider、回调信息和输出位置。当次企业底座不设置 Gitee host；通过目标 profile 的研发套件或独立 Gitee 行配置，历史组合包的旧制包键不用于新底座。`release-delivery` 从权限为 600 的专用 `.env` 读取允许的配置，制包人员可复用该文件；完整 `.env` 不进入交付物。IAM 客户端密钥沿用显式选择的独立文件预置流程。用户核对配置与预览摘要后才生成；取消或校验失败不输出被标为成功的包，也不覆盖已有文件。制作器默认只接受 HTTPS；确需内网 HTTP 时由打包人员显式确认明文传输风险，再设置 `HELUO_IAM_ALLOW_INSECURE_HTTP=true`。机密模式下该设置写入 Host 的 `allowInsecureClientAuthHttp: true`。Host 默认要求携带客户端密钥的 POST 使用 HTTPS，并按运行时选中的端点逐次检查。员工端初始化脚本按 `--release` 与 `--profile` 执行；交付 zip 内的 macOS/Linux/Windows 启动器以 `--profile auto --install-host` 运行：终端需准备 Node.js（含 npm）和锁定 pnpm；缺少官方 dsh 时由脚本以 npm 全局安装锁定版本。已有 profile 复用，仅在目标目录不存在时调用官方 web 模板创建。受管 profile 的安装、选择、同版本核验及异版本替换按 [§4.3](#43-安装首启与更新) 执行。官方 Desktop 应用独占 desktop profile，且锁定版公开 CLI 无条件拒绝管理该 profile；启动器因此在只检测到 desktop profile 时报 `DESKTOP_PROFILE_UNSUPPORTED`，提示改用 Web 或使用独立的企业桌面发行，不会误改 Electron 的 profile。员工不需要手工填写任何企业字段，也不需要预装 DSH。Windows 同时兼容原生 `dsh.exe` 与 npm 全局安装的 `dsh.cmd`/`dsh.bat`：启动器与初始化脚本解析 shim 中的 JS 入口后直接用 node 执行，不要求员工机存在 `dsh.exe`，也不通过 shell 拼接命令。包含企业配置的暂存文件与私版插件置于仓库外，按平台使用受限制的文件权限；失败时只清理本次运行可确认归属的暂存，不清理用户已有数据。
 
 ## 4. 公版构建与本地二次制作
 
@@ -120,7 +122,7 @@ miniceM 对比并选择以下两条候选：
 | 管理员/受限角色 | 需管理员分发宿主、运行依赖与更新，受限角色依赖受管预置 | 员工可自助安装插件；受限角色是否允许 `dsh plugin` 与 npm 安装须实测，不放宽 `plugin_manager` |
 | 平台宿主与运行依赖 | 每个目标需准备并核验宿主、Node/Electron 依赖与架构；macOS arm64 已有本地证据 | 宿主由官方渠道按平台提供；npm 自动安装需要可用的官方 registry 或企业镜像，麒麟/Windows 离线场景未实测 |
 | 离线依赖 | 可在内网分发完整材料，但宿主与依赖需随包校验 | 终端无公网时需要企业镜像或预置宿主；启动器未内置离线宿主包，离线路径未实测 |
-| 更新与回退 | 需同时管理宿主与插件版本；回退由企业包控制 | 宿主更新由官方渠道负责；插件升级与回退都由启动器按本次交付版本收敛（异版本先卸载再安装，同版本零写入）；记录存在却读不出版本、或同版本核对不出一制品时 fail closed、不自动卸载。pnpm 因 profile 的 `node_modules` 由另一个 store 链接而拒绝包操作（`ERR_PNPM_UNEXPECTED_STORE`）时同样 fail closed：报 `PROFILE_STORE_MISMATCH`，给出该 profile 与其记录的 store，启动器不自动清空。清空 `node_modules` 后重试的修复只对声明拥有该 profile 的调用方开放（`--reinstall-on-store-mismatch`，企业版桌面壳的首启使用）；企业版桌面壳另把其 pnpm 解析出的 store 以 `--pnpm-store` 交给安装器，安装器据此在首个包操作之前先比对、先处理（已授权先清空、未授权提前停），反应式修复保留为漏报回落 |
+| 更新与回退 | 同时管理宿主、底座与扩展匹配版本；保留可核验的旧制品组 | 宿主走官方渠道，受管底座按锁定版本验收；完好同版本复用，替换在停宿主维护时原位进行，旧归档或旧安装证据不可验证则拒绝。受管 profile 的 pnpm store 不一致时报 `PROFILE_STORE_MISMATCH`，不清空现有依赖树，交管理员维护 |
 | 用户数据保留 | 取决于安装位置；当前启动器不改 profile 数据，未做保留测试 | 当前启动器不改用户 profile/数据，未做保留测试；卸载与恢复按 #123 |
 | 许可与再分发 | 必须取得官方宿主及第三方组件的企业内再分发许可，结论未出 | 不随企业材料分发宿主，许可风险较低；官方制品来源与版本须可核验 |
 | 签名与系统信任 | 不重签；外层材料完整性不等于上游签名，Gatekeeper/SmartScreen 未验证 | 同左；宿主走官方签名载荷，企业插件为未签名 npm 包 |
@@ -138,7 +140,15 @@ miniceM 对比并选择以下两条候选：
 
 ### 4.3 安装、首启与更新
 
-集成使用目标 DSH 版本支持的插件管理和 profile 机制，不以插件文件存在代替实际挂载。锁定版 [Desktop 官方文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/apps/desktop/README.md>)给出的插件管理顺序是：首次启动并初始化 Desktop profile、完全退出、通过 `dsh plugin --profile desktop add <package>` 安装、重新启动。**2026-11-11 本机在 npm 安装的 dsh 0.2.1-rc.5 上复核：CLI 对任何 `--profile desktop` 调用（含 `--dump-config` 与 `plugin add`）都直接报 `profile "desktop" is managed exclusively by the Electron application`，该顺序在当前公开 CLI 上不可执行**；因此启动器不再自动选择 Desktop，只检测到 Desktop profile 时以 `DESKTOP_PROFILE_UNSUPPORTED` 明确拒绝，提示改用 web 形态或在 Desktop 应用内插件设置安装。Desktop 内的实际安装路径、权限与运行期挂载仍待官方能力或目标版本支持后实测。现有用户 profile、对话、工作区、非企业设置和个人凭据均须保留；覆盖层使企业必需配置失效时，保留原文件、报告冲突并使受保护能力 fail closed。
+集成使用目标 DSH 版本支持的插件管理和 profile 机制，不以插件文件存在代替实际挂载。官方原生 `desktop` profile 由 Electron 管理，员工安装器不将其作为受管入口。历史的 [Desktop 官方文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/apps/desktop/README.md>)给出了 CLI 安装流程，但 2026-11-11 的独立 npm 版 `0.2.1-rc.5` 实测中，针对原生 `desktop` 的 `--dump-config` 与 `plugin add` 均被拒绝。启动器只检测到该 profile 时以 `DESKTOP_PROFILE_UNSUPPORTED` 停止；受管部署使用 Web 或企业桌面发行，不把原生应用内手工安装作为等价路径。现有用户 profile、对话、工作区、非企业设置和个人凭据均须保留；覆盖层使企业必需配置失效时，保留原文件、报告冲突并使受保护能力 fail closed。
+
+**受管企业安装**以员工包初始化器为入口，桌面壳用内嵌 CLI 对独占的 `heluo-desktop` profile 执行同一契约；原生 `desktop` profile 不是这一入口。先核验并选择私版底座，再按 `--engineering` 选择匹配套件。员工包内套件保持配置中性；其非可选 peer 与版本化装配门均固定为**当次私版**底座的精确版本。受管安装不接受同套件与单装 DevOps/Gitee 同时选中。其他扩展按需交付，不写入底座闭包。套件维护保留已停用的选择。安装器核验实际 DSH 与目标 profile 使用的 pnpm 双版本；终端管理员准备锁定 pnpm 并用于后续启动，桌面壳复用随包载荷。
+
+完整公版发布器的入口限于企业底座与研发套件。制作其他配置中性的扩展时，通过 `node scripts/build-enterprise-bundle.mjs --entry <forge-package> --version <private-base-version> <output-dir>` 与目标私版底座配对。制品清单和组门同步钉住版本，不复制 IAM 配置。技能管理器私版制作使用 [独立入口的 `--enterprise-version`](../../packages/forge-skills-manager/docs/packaging.md#2-构建并核验) 指定底座版本；公版扩展与公版对应底座配对。
+
+安装回执记录制品身份与核验范围，不代表实时挂载或登录；不得用回执、包文件或 dump 代替 Host 验收。只对已核验的本次底座与锁定宿主启用进程内原生管理保护；普通管理入口不可停用、卸载或替换受管底座，仍可选择、停用或卸载可选扩展。升级、修复和回退走授权维护入口，不放宽员工角色权限。锁失效应诊断并修复，不能回落到官方账号、仅 Key 或公网能力。
+
+升级／回退前准备完整匹配制品组和 profile 回退材料，不只保存 YAML。管理员确认目标 Host 已停止后，使用安装器 `--maintenance` 核验旧安装记录及原路径归档并原位替换；该参数是维护声明，不是系统级权限证明。替换桌面应用前应保存旧交付归档及原签名应用。若旧 profile 的引用指向应用内部且新安装会移除该归档，应在其仍可访问时安排维护；缺失时保留现场，恢复原签名应用或使用能保留原归档引用的运维方案，不向已签名应用包追加文件。应用原地替换后的无人值守升级不是本轮已验收能力。缺旧归档或证据时以 `ROLLBACK_UNAVAILABLE` 停止；旧 DOP/Gitee 覆盖层仍以原裸包名绑定的，维护者先核对并将该已知子行的覆盖改用稳定 ID，安装器不代写。安装异常时验证是否恢复原制品、选择、有效配置与回执。安装期间各员工安装器按目标 profile 互斥，管理员仍须停止目标 Host，并避免并发执行外部包操作。若企业凭据写入状态不明，即使原制品恢复也不得报完整回退。恢复未确认时保留现场，不启动该 profile，不用删除 profile 代替恢复。安装及恢复均不代表实际挂载、O3 独占或企业业务授权。目标端、真实企业续期／撤销、DOP/Gitee 账户与权限，以及目标端离线回退另行取证。
 
 Web 目标只监听本机回环；回环本身不证明多用户隔离。[锁定版 Web 文档](<https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.3/packages/bundle/web-app/README.md>)说明启动 URL 包含进程凭据，`printUrl: false` 可阻止输出该行；是否能配合浏览器启动和重复入口安全使用仍须验证。会话隔离、并发、重启、端口冲突及令牌泄露均需检查；令牌不得进入其他用户可读的日志或输出。目标终端禁公网、更新与恢复行为和系统卸载数据保留均按 #123 在实际环境验证。
 

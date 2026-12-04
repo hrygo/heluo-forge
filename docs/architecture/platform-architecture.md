@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-ARCH-001 |
 | 文档名称 | 河洛企业级智能研发平台总体架构设计 |
-| 版本 | V3.11.1 |
+| 版本 | V3.12.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -160,23 +160,22 @@ flowchart TB
     M["mcp"]
     S["skills"]
     H["hooks / credentials"]
+    MKT["DSH 原生插件市场"]
   end
-  subgraph P["企业插件层（双独立预装包）"]
+  subgraph P["企业插件层"]
     direction LR
     subgraph PE["@heluo/forge-enterprise（企业账号与模型）"]
       KEY["credentials-keychain"]
       IAM["iam + models"]
       POL1["policy"]
-      SMAN["skills-manager"]
     end
-    subgraph PENG["@heluo/forge-engineering（企业研发工具套件）"]
+    subgraph PENG["@heluo/forge-engineering（可选研发套件）"]
       ENGUI["engineering-ui"]
       DEV["devops"]
       GIT["gitee"]
       FLOW["issue-delivery skill / Teamflow 接入"]
-      POL2["policy（同 id 目录）"]
     end
-    MKT["market"]
+    SMAN["skills-manager（按需选择）"]
   end
   subgraph PL["企业平台"]
     direction LR
@@ -188,13 +187,15 @@ flowchart TB
     NACOS["Nacos 公共技能库"]
     OT["OTel Collector"]
   end
-  C -->|"同一插件组合，两套 profile"| R
-  R -->|"每个插件可单独开关"| P
+  C -->|"Web 与桌面各自的 profile"| R
+  R -->|"按 profile 装配"| P
+  PENG -->|"要求同一 profile 的匹配底座"| PE
+  SMAN -->|"要求同一 profile 的匹配底座"| PE
   P -->|"令牌、工具与审计"| PL
   SMAN -->|"只读发现与下载"| NACOS
 ```
 
-> 图：客户端 / DSH 运行时 / 企业能力 / 企业平台四层；能力格是职责视图，不等于现有 Host 挂载行。企业语义由 Skill 提供，研发执行归 Teamflow。通用底座 `@heluo/forge-enterprise` 插入 credentials-keychain、policy、IAM、brand 四个 Host；研发套件 `@heluo/forge-engineering` 作为独立预装包插入 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops`、`forge-gitee` 与同目录 `heluo-policy`；SDD 已于 2026-11-03 退役，不是 Host。运行时中未逐一展开的 `authorization`、`settings`、`webServer` 见 §5。
+> 图：客户端 / DSH 运行时 / 企业能力 / 企业平台四层；能力格是职责视图，不等于现有 Host 挂载行。企业语义由 Skill 提供，研发执行归 Teamflow。通用底座 `@heluo/forge-enterprise` 插入 credentials-keychain、policy、IAM、brand 四个 Host；可选研发套件 `@heluo/forge-engineering` 通过底座装配门提供 `heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops` 和 `forge-gitee`，复用底座唯一的 `heluo-policy`；SDD 已于 2026-11-03 退役，不是 Host。运行时中未逐一展开的 `authorization`、`settings`、`webServer` 见 §5。
 
 五条请求路径：
 
@@ -253,19 +254,30 @@ flowchart TB
 
 | 包 | 形态 | 职责 | 依赖的 seam |
 |---|---|---|---|
-| `@heluo/forge-enterprise` | umbrella bundle | 组合通用底座（`forge-credentials-keychain`、`forge-policy`、`forge-iam`、`forge-brand`）并禁用官方账号/模型行 | `cordis.patch.yml` |
-| `@heluo/forge-skills-manager` | Host + Client 插件 | 本地技能管理与 Nacos 只读发现、下载 | 宿主技能、会话与连接服务；自有 `cordis.patch.yml` |
-| `@heluo/forge-engineering` | umbrella bundle | 独立组合研发能力（`heluo-policy` 共享目录、`heluo-engineering-ui`、`heluo-issue-delivery-skill`、`forge-devops`、`forge-gitee`） | `cordis.patch.yml` |
-| `@heluo/forge-iam` | Host + Client 插件 | 企业 IAM 独占登录、刷新、登录态与网关凭据录入、账户 UI；官方行由组合包禁用；MCP token broker 仅按后续获批集成需要评估 | `credentials`、`webServer`、`settings`、`llm-pi-ai`（消费方）、`agentDefaultModel`；`authorization` 仅作后续通用凭据 UI 适配 |
-| `@heluo/forge-gateway` | 配置 bundle | 企业模型路由、白名单、重试策略 | `llm-pi-ai` |
-| `@heluo/forge-policy` | Host 插件 | 工具门禁、路径规则、`$DSH_HOME` 硬拒绝、客户数据外发确认、决策审计 | `tools/pre-execute`、`tools.guard`、`otel` |
-| `@heluo/forge-devops` | CLI 接入（工具面） | 复用 DevOps CLI，经白名单开放已确认的只读命令；不建设 MCP 服务 | bash seam、策略门禁、凭据注入、审计 |
-| `@heluo/forge-gitee` | CLI 接入（工具面） | 复用 Gitee 的 `gh` 兼容 CLI，经白名单开放只读命令；不自建 MCP 或交叉编译 | bash seam、策略门禁、凭据注入、审计 |
-| `@heluo/forge-sdd` | 已退役（包与 CLI 已删除，2026-11-03） | 历史规则与 freeze/verify 语义仅留档；无在库实现 | 已从 enterprise 依赖、bundledDependencies 与 bin 移除；非 Host 行；已安装 profile／发布制品不动 |
+| `@heluo/forge-enterprise` | 唯一企业根组合包 | 独占企业身份、凭据、策略、品牌、压缩默认值与官方入口覆盖；不依赖、不装配任何业务扩展 | `cordis.patch.yml`、`forgeEnterpriseBase` |
+| `@heluo/forge-skills-manager` | 可选 Host + Client 扩展 | 本地技能管理与 Nacos 只读发现、下载 | 企业底座；宿主技能、会话与连接服务 |
+| `@heluo/forge-engineering` | 可选研发组合包 | `heluo-engineering-ui`、`heluo-issue-delivery-skill` 与所随带的 DevOps／Gitee 能力 | 企业底座；`cordis.patch.yml` |
+| `@heluo/forge-iam` | 底座内件（Host + Client） | 企业 IAM 登录、刷新、登录态与网关凭据录入、账户 UI；不是官方 DSH 内置插件 | `credentials`、`webServer`、`settings`、`llm-pi-ai`（消费方）、`agentDefaultModel`；`authorization` 仅作后续通用凭据 UI 适配 |
+| `@heluo/forge-credentials-keychain` | 底座内件（Host） | 值级加密凭据存储与 IAM 原子事务能力 | `credentials`、`iam-atomic-store` |
+| `@heluo/forge-policy` | 底座内件（Host） | 唯一 `heluo-policy` 行及共享动作目录；工具门禁、路径规则、客户数据外发确认和决策审计 | `tools/pre-execute`、`tools.guard`、`otel` |
+| `@heluo/forge-devops` | 可选 CLI 扩展 | 复用 DevOps CLI，经白名单与门禁开放已确认动作；不建设 MCP 服务 | 企业底座；`policy`、`iam`、工具注册 |
+| `@heluo/forge-gitee` | 可选 CLI 扩展 | 复用 Gitee 的 `gh` 兼容 CLI；不自建 MCP 或交叉编译 | 企业底座；`policy`、凭据注入、工具注册 |
+| `@heluo/forge-devops-workbench` | 可选 Host + Client 扩展 | DOP 工作台，复用企业 IAM 会话读取平台数据 | 企业底座；同源路由、宿主右侧页签 |
+| `@heluo/forge-experts` | 可选 Host + Client 扩展 | 企业专家目录、个人启停与按阶段开放的委派入口 | 企业底座；IAM、宿主会话与设置 |
+| `@heluo/forge-gateway` | 设计与配置入口 | 企业模型路由由 IAM 受控运行时承载，不作为独立安装单元 | `llm-pi-ai` 协议 |
+| `@heluo/forge-sdd` | 已退役 | 历史规则与 freeze/verify 语义仅留档，见[退役设计](../design/plugins/forge-sdd.md) | — |
 | DSH 原生插件市场 | DSH 内置 | 读取 AIHUB 索引、展示插件并调用官方 manager 安装 | `pluginMarket`、`pluginManager` |
-| `@heluo/forge-brand` | 配置 bundle + Web 客户端插件 | 产品名、Logo、主题 token；应用内品牌位与页面身份 | `slots`（侧栏与首页品牌位）；页面 `<head>`（标题、图标链接、manifest）；主题 token 消费面待实测 |
+| `@heluo/forge-brand` | 底座内件（Host + Client） | 企业品牌令牌、应用内品牌位与页面身份 | `slots`、页面 `<head>`；主题 token 消费面待实测 |
 
-组合方式区分目标职责与实际交付：当前 enterprise patch 既有官方行 `disabled` 覆写，也以 `insert` 插入 credentials-keychain、policy、IAM、brand 四个 Host。`@heluo/forge-sdd` 已于 2026-11-03 从依赖、bundledDependencies 与 bin 移除并删除包，不属于 Host。已安装 profile 与已发布制品不动；历史兼容语义见[SDD 兼容与退役设计](../design/plugins/forge-sdd.md)。**可被关闭不等于关闭后仍保持依赖权限**：IAM、policy 和必要审计须在相关操作时满足安全依赖，缺失则拒绝；可执行性仍须按门禁取得负向验收证据。
+```mermaid
+flowchart LR
+  DSH[官方 DSH 宿主] --> Base[当前 profile 的企业底座]
+  Base --> Core[内置 IAM / 凭据 / 策略 / 品牌]
+  Ext[按需选择的 Forge 扩展] -->|精确 peer 与双服务装配门| Base
+  Ext -->|业务动作单独授权| Auth[IAM 会话、策略与目标服务权限]
+```
+
+扩展可按需选择，**对底座的依赖不可选**。源码用非可选 `workspace:*` peer，发布包钉住精确底座版本且不嵌入底座副本。同一 profile 先安装并选择底座；只安装文件不足以让扩展运行。实际挂载由稳定与版本化两个底座 Host 服务共同约束；会话、策略、目标凭据及服务端权限仍按业务动作分别判定。受管底座的原生管理保护属于锁定 DSH 的兼容措施，不改变扩展的增卸，也不构成系统级防篡改或企业授权。协议与恢复判据见[底座设计](../design/plugins/forge-enterprise.md)与[交付规范](public-enterprise-bundle.md)。
 
 ## 7. 领域设计
 
@@ -533,6 +545,7 @@ G0 先取得方向、负责人、可联调性与计划，但 P0 要求的验证�
 | ADR-31 | 目标企业部署显式使用预注册的机密客户端、PKCE S256 和与 IAM 登记一致的 token 端点认证方法；授权码换票与刷新共用该方法。客户端密钥由终端独立预置到加密 SQLite，经受信 Host 来源读取；私版仅携带非秘密配置。 | 继续使用 public 直至刷新失败、按 grant 或响应切换认证方法、把密钥写入制品或配置、迁移或重放旧授权 | 取代 ADR-26 的 IAM 客户端认证基线，并明确 ADR-21 的真实来源接线范围。兼容 public 仅适用于已验证两个 grant 均允许免客户端认证的部署。机密 V2、公共 V1；模式、方法或密钥修订变化后重新登录。IAM 侧确认缺少客户端凭据会在校验刷新令牌前收到 401；实际登记方法、计划续期和目标平台仍待联调。详见[问题 #408](https://github.com/hrygo/heluo-forge/issues/408#issuecomment-7034227656)与[机密认证契约](<../contracts/iam-client-auth-isolated.md>)。 |
 | ADR-32 | IAM 与网关的能力基线固定为 IAM 6.0.3 版本反馈：厂商 21 项回函、内部校验回函(3)、接入确认函 C1—C11 与 D1—D3、最终确认函 13 题。6.3.0 与 AIGS 仅作演进观察，不作 V1 的设计或规划前提 | 按 6.3.0 宣传能力预建 PKCE 回退、SCIM 出站或 JWT 受众令牌；用第三方检索结论替代企业书面答复；把“计划支持”当当前可用 | 项目负责人于 2026-11-23 确认以 6.0.3 反馈能力为准。同一版本内答复冲突时取企业 IAM 团队较新日期的书面答复；无先后可取时按不假设能力存在处理。据此：PKCE 具备但未强制 S256（S256 接受度待实测）；回环回调按前缀登记、端口可随机，固定端口精确匹配为可选形态；`resource` 不支持；AT 为不透明令牌且无标准内省端点，网关按有效性回查＋短 TTL＋事件通道判定；撤销只有按访问令牌一条路径，RT 按 7300 秒自然过期。能力答复不等于联调通过，五分钟撤权、UserInfo 字段口径与有效性回查接口仍待实测 |
 | ADR-33 | OIDC 授权码流程的回调合法性由客户端承担：`redirect_uri` 不作为服务端强制边界，PKCE S256 为唯一边界，`plain` 与省略 `code_challenge_method` 一律不使用 | 依赖管理台前缀登记充当边界；接受 `plain` 或依赖参数默认值；用 `redirect_uri` 白名单替代 PKCE | 2026-11-23 书面答复：OIDC 授权流程不校验 `redirect_uri`（OAuth 授权流程校验），且省略 `code_challenge_method` 时按 `plain` 处理。授权码因此可能被投递到请求指定的任意地址，只有 S256 的本地 verifier 能阻止换票。据此固定：显式携带 S256、不接受降级、插件侧严格校验回环地址与路径；该缺口作为 IAM 侧风险登记，列入 FB-IAM-09 |
+| ADR-34 | `@heluo/forge-enterprise` 是全部独立 Forge 扩展的无条件单向依赖；IAM 随企业版预置，不进入官方 DSH | 把 IAM 纳入官方内置；让套件在裸宿主独立运行并复制策略；在扩展中嵌套底座；把整个插件管理器设为只读 | 项目负责人于 2026-12-04 确认。一次部署只管理一份身份与策略，扩展按需选择但版本与装配必须匹配；锁定版仅对核验过的底座启用原生管理兼容保护。方案与证据边界见 [CORP-DSH-PLAN-035](../plans/2026-12-04-forge-enterprise-foundation.md)。 |
 
 ADR-11 的来源方向及 ADR-12 的自包含三目标首版策略已由用户确认；2026-10-21 用户进一步决定采用 ADR-13 轻量模式：AIHUB 维护并托管 format-1 索引，用户在原生「索引源」添加 URL，官方 manager 安装。本项目不再建设生成器、`current/policy/evidence`、CI 单写发布、15 分钟租约或写前授权；只保留索引契约、只读校验器与三目标验收。2026-10-22 用户裁决采用 ADR-14：UAG 个人凭证为 V1 模型网关凭据，ADR-2 令牌直通退出主路径。2026-10-23 需求方补充确认 ADR-16，Key-only 不再满足当前目标；2026-11-07 最终裁决选定路线 B，ADR-16 据该决策变更修订。其余团队接口、生产准入与本文件审核/批准不据此代签。
 
@@ -560,7 +573,7 @@ ADR-11 的来源方向及 ADR-12 的自包含三目标首版策略已由用户�
 heluo-forge/
 ├─ packages/
 │  ├─ forge-enterprise/   # 通用底座组合包：企业账号、AI 网关、模型管理、钥匙串与共享策略
-│  ├─ forge-engineering/  # 研发套件组合包：研发工具工作台容器、DevOps、Gitee、交付规范与共享策略
+│  ├─ forge-engineering/  # 依赖企业底座的可选研发套件：研发工作台、DevOps、Gitee 与交付规范
 │  ├─ forge-iam/           # host + client (企业登录、AI 网关凭据与模型管理)
 │  ├─ forge-gateway/      # bundle only
 │  ├─ forge-policy/        # host plugin (含门禁、$DSH_HOME 保护、SDD 路径规则与审计)

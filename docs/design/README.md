@@ -55,7 +55,7 @@
 策略判定横跨策略引擎、内容规则与组织策略分发，单独成文：[策略判定模型设计](policy-model.md)（CORP-DSH-DESIGN-020；动作分类 + 内容规则 + 流程规则 + 身份与证据五轴，目录只登记六条写动作、读动作出闸，内容/流程/路径/确认各由独立开关控制且默认全关，`gitee.git.push` 与 DOP 状态流转在开关开启后经问答卡片确认，`gitee.review.record` 不由 Agent 发起；内容规则 ≤30 条正则、不做语义分析；流程事实源不可用时跳过并记 `unevaluated`）。组织策略以包内 `policy/` 数据目录的签名信封随包下发（[策略与审计详细设计 §5.1.4](plugins/forge-policy.md#514-组织策略数据目录2026-11-16)）：ed25519 验签、不设有效期、随补丁版本更新，不单独成数据包（签发权与发版权同在平台组，拆包的生命周期成本高于收益）。需求基线口径已按本文同步修订（V3.3.0，2026-11-20）：写动作按分类默认开放，拦截由八条独立开关逐条开启；范围票据已取消，确认走宿主问答卡片。
 [DSH 客户端标识（UA）方案设计](client-identification.md)（CORP-DSH-DESIGN-015）定义 Heluo 发行版本头与宿主默认 UA 的装配，字段清单见 [AI 网关请求头契约](../contracts/gateway-request-headers.md)。
 
-企业设置菜单收敛与凭据统一跨多个插件与配置层，单独成文：[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)（CORP-DSH-DESIGN-018；面向「智能个人助理 × 智能研发平台」一体双定位解耦架构，拆分为 `@heluo/forge-enterprise`（**企业账号与模型**）与 `@heluo/forge-engineering`（**企业研发工具套件**）两个独立可预装包：`设置 → 企业账号` 保持零研发耦合（无 `heluo.iam.credential-item` 研发条），DevOps 与 Gitee 的 Token 设置条目内置于各自研发面板中并在无 IAM 时静默降级；严格不修改 DSH 宿主；四包代码、UI 契约与合成宿主探针离线闭环；容器级状态/诊断聚合属后续项，企业网关、工具侧凭据库、GUI 和联邦换票专项证据待补充）。
+企业底座独立交付账号和模型功能。Web 与企业桌面可按需启用研发套件，依赖同一 profile 的匹配底座；DevOps 与 Gitee 的凭据设置位于各自面板。见[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)。
 
 市场的社区/官方源码调研与选型依据见[企业插件市场调研与落地建议](<../architecture/plugin-market-research.md>)；Gitee 侧能力澄清见[专题问询函](<../collaboration/gitee-market-clarification.md>)。原研究为历史证据，来源方向由 [ADR-11](<../architecture/plugin-registry-source-decision.md>)，轻量索引模式由 ADR-13 替代；契约与真实接入仍需分别验证；市场模式与当前状态见[索引契约 §1](<services/market-index.md#1-一页速览>)。
 

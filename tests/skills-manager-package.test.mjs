@@ -69,7 +69,7 @@ Set-Acl -LiteralPath $env:FORGE_SKILLS_TEST_FILE -AclObject $acl
   } finally { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
 });
 
-test('private TGZ carries working Nacos credentials and installs offline without enterprise, IAM or profile config', async () => {
+test('private TGZ carries Nacos credentials and installs offline with the exact external base', async () => {
   const work = mkdtempSync(join(tmpdir(), 'forge-skills-preset-test-'));
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -86,7 +86,8 @@ test('private TGZ carries working Nacos credentials and installs offline without
     const output = join(work, 'private');
     const preview = packageSkillsManager({ configText, output, version: '0.1.0-corp.test', dryRun: true });
     assert.equal(preview.written, false); assert.equal(existsSync(output), false);
-    const made = packageSkillsManager({ configText, output, version: '0.1.0-corp.test' });
+    const enterpriseBaseVersion = '0.1.1-corp.9';
+    const made = packageSkillsManager({ configText, output, version: '0.1.0-corp.test', enterpriseBaseVersion });
     assert.equal(made.written, true); assert.equal(verifyBundle(made.tarball).ok, true);
     assert.equal(JSON.stringify(made).includes('synthetic password'), false);
     assert.equal(readFileSync(join(output, 'packaging-receipt.json'), 'utf8').includes('synthetic password'), false);
@@ -106,6 +107,8 @@ test('private TGZ carries working Nacos credentials and installs offline without
     assert.equal(credentials.mode, '0600');
     assert.deepEqual(JSON.parse(credentials.content), { username, password });
     const manifest = JSON.parse(entries.find(e => e.path === 'package.json').content);
+    assert.equal(manifest.peerDependencies['@heluo/forge-enterprise'], enterpriseBaseVersion);
+    assert.match(entries.find(e => e.path === 'cordis.patch.yml').content.toString(), /'forgeEnterpriseBase@0\.1\.1-corp\.9': true/u);
     assert.ok(manifest.files.includes('private/nacos-credentials.json'), 'repacking must retain the credential file');
     const neutral = buildBundle({ entry: '@heluo/forge-skills-manager', destination: join(work, 'neutral') });
     const before = readBundleEntries(neutral.tarball, { withContent: true });
@@ -118,12 +121,14 @@ test('private TGZ carries working Nacos credentials and installs offline without
     }
     const project = join(work, 'install'); mkdirSync(project);
     writeFileSync(join(work, 'empty-npmrc'), '');
-    const installation = execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', made.tarball], {
+    const base = buildBundle({ entry: '@heluo/forge-enterprise', destination: join(work, 'base'), version: enterpriseBaseVersion });
+    const installation = execNpm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', base.tarball, made.tarball], {
       cwd: project, env: { ...process.env, npm_config_cache: join(work, 'empty-cache'), npm_config_userconfig: join(work, 'empty-npmrc'), npm_config_registry: 'http://127.0.0.1:9' }, stdio: 'pipe', timeout: 60000,
     });
     assert.ok(!String(installation).includes(username)); assert.ok(!String(installation).includes(password));
     const installed = join(project, 'node_modules', '@heluo', 'forge-skills-manager');
-    assert.equal(existsSync(join(project, 'node_modules', '@heluo', 'forge-enterprise')), false);
+    assert.ok(existsSync(join(project, 'node_modules', '@heluo', 'forge-enterprise', 'package.json')));
+    assert.equal(existsSync(join(installed, 'node_modules', '@heluo', 'forge-enterprise')), false);
     assert.equal(existsSync(join(project, 'node_modules', '@heluo', 'forge-iam')), false);
     assert.deepEqual(readPreset(readFileSync(join(installed, 'cordis.patch.yml'), 'utf8')), config);
     const { createNacosClient } = await import(pathToFileURL(join(installed, 'lib/nacos.js')).href);

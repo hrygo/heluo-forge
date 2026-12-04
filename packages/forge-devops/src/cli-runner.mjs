@@ -20,9 +20,8 @@
  * `node:child_process` 的同名实现，装配层无需额外代码。`env` 是叠加在
  * `process.env` 之上的**覆盖项**，用于给子进程注入非机密开关。
  *
- * **不抛异常**：命令失败是数据不是异常——它们表现为 `exitCode !== 0`、`timedOut` 或
- * `exitCode === null`（起不来），由适配器映射成 `unknown`/`failed`。只有「调用方代码写错」
- * （缺 `bin`、`args` 不是字符串数组、多余字段）才抛 `TypeError`。
+ * 命令失败表现为 `exitCode !== 0`、`timedOut` 或 `exitCode === null`，由适配器映射为失败结果。
+ * 入参不合法抛 `TypeError`；装配层传入的同步门禁抛错时不解析凭据或启动进程。
  */
 
 import { execFile as nodeExecFile } from 'node:child_process';
@@ -289,12 +288,14 @@ export function createCliRunner({
 
   /**
    * @param {{bin: string, args?: string[], purpose?: string}} invocation
+   * @param {() => void} [assertCurrent] Host-only synchronous check; throws when admission is no longer valid.
    */
-  async function run(invocation) {
+  async function run(invocation, assertCurrent) {
     const { bin, args } = normalizeInvocation(invocation);
     const childEnv = { ...pickAllowlistedEnv(processEnv), ...staticOverrides };
 
     if (typeof resolveChildEnv === 'function') {
+      assertCurrent?.();
       let resolved;
       try {
         resolved = await resolveChildEnv();
@@ -339,6 +340,7 @@ export function createCliRunner({
     };
 
     const startedAt = Date.now();
+    assertCurrent?.();
     const outcome = await invoke(execFile, bin, args, options);
     const durationMs = Date.now() - startedAt;
 

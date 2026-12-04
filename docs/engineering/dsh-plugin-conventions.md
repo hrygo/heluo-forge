@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-06 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | 每个新插件准入时对照复核 |
 
 > 编制依据：2026-11-06 核对 `packages/forge-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。
@@ -52,6 +52,7 @@
 - 浏览器侧一个包只加载一个 bundle。`client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 的单文件形态，**不得 `import src/*.mjs`**，也不进 Node 模块图。
 - 单文件内部边界用固定锚点（`// §N`）表达，段与段之间单向依赖：纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口。
 - **不得为"文件更短"引入打包步骤**：新增构建期产物就要有"生成物与源一致"的校验，否则等于用构建复杂度换取评审便利。
+- 每个独立 Forge 扩展的 Host、Client 与 Skill 行放进声明 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`。npm peer、bundle 选择、运行时服务与每次动作授权不是同一判据；包已安装却未选择或服务不可用时，不导入下游行。套件和单装共用同一能力组 ID，不复制底座内件、共享策略行或绕过组门重新插入子行。
 
 反例：为拆分把 `client.js` 改成多文件并加 esbuild，随后每次改动都要先想"源还是产物"。
 

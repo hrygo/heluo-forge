@@ -691,11 +691,18 @@ export function skillsPatchEntry(entries) {
     for (const block of parsed.blocks) {
       const insertion = /^\s*- insert:\s*(?:#.*)?$/u.test(parsed.lines[block.start]);
       const rows = insertion ? parsePatchBlocks(parsed.lines.slice(block.start + 1, block.end).join('\n')) : { lines: parsed.lines, blocks: [block] };
-      for (const row of rows.blocks) {
-        if (row.id !== 'heluo-skills-manager') continue;
-        const properties = rows.lines.slice(row.start, row.end).filter(line => new RegExp(`^ {${row.indent + 2}}\\S`, 'u').test(line));
-        matches.push({ entry, insertion, name: row.name, disabled: properties.some(line => /^\s+disabled:/u.test(line) && !/^\s+disabled:\s*false\s*(?:#.*)?$/u.test(line)) });
-      }
+      const visit = (level, row) => {
+        const direct = level.lines.slice(row.start, row.end).filter(line => new RegExp(`^ {${row.indent + 2}}\\S`, 'u').test(line));
+        if (row.id === 'heluo-skills-manager') {
+          matches.push({ entry, insertion, name: row.name, disabled: direct.some(line => /^\s+disabled:/u.test(line) && !/^\s+disabled:\s*false\s*(?:#.*)?$/u.test(line)) });
+        }
+        if (!insertion || row.name !== 'cordis:group' || !direct.some(line => /^\s+group: true\s*$/u.test(line))) return;
+        const head = level.lines.findIndex((line, index) => index > row.start && index < row.end && new RegExp(`^ {${row.indent + 2}}config:\\s*$`, 'u').test(line));
+        if (head < 0) return;
+        const children = parsePatchBlocks(level.lines.slice(head + 1, row.end).join('\n'));
+        for (const child of children.blocks) visit(children, child);
+      };
+      for (const row of rows.blocks) visit(rows, row);
     }
   }
   if (!matches.length) return undefined;

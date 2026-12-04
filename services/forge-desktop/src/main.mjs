@@ -20,7 +20,7 @@ import * as electron from 'electron';
 import { diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
-import { readEmbeddedDshVersion } from './first-run.mjs';
+import { readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
@@ -64,6 +64,7 @@ const RUNTIME_NODE = join(process.resourcesPath, ...primaryRuntimeNodeParts(proc
 const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
 const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtime-lock.json');
+const FOUNDATION_WEB_PATCH = fileURLToPath(new URL('./foundation-web.patch.yml', import.meta.url));
 const USER_DATA = electron.app.getPath('userData');
 /**
  * The shell's own log (`log.mjs`): a file per day under the user data, made
@@ -122,8 +123,9 @@ function profileDirectory(env) {
  * terminal `dsh web` can run at the same time and the window's origin stays put.
  */
 function spawnProfile(env) {
-  return () => {
-    const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
+  return (foundation = false) => {
+    const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
+    const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -173,6 +175,11 @@ async function main() {
     arch: process.arch,
     log: SHELL_LOG.path(),
   });
+  const loadInstaller = (path) => import(pathToFileURL(path).href);
+  const exec = (...args) => {
+    const env = requireResolvedEnv();
+    return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
+  };
   await startShell(electron, {
     platform: process.platform,
     assetsCandidates,
@@ -202,17 +209,14 @@ async function main() {
     // which hands dsh the bundled pnpm for every package operation. The plugin's own CLI — the secret
     // provisioning commands — runs through the script executor instead: dsh would read that script's
     // path as a profile name, so nothing of dsh is put in front of it.
-    exec: (...args) => {
-      const env = requireResolvedEnv();
-      return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
-    },
+    exec,
     scriptExec: (...args) => {
       const env = requireResolvedEnv();
       return embeddedScriptExec({ command: process.execPath, profileDir: profileDirectory(env), env })(...args);
     },
     // The whole installer module, not just its entry: the first run reads from
     // it what the installer is able to accept before handing anything over.
-    loadInstaller: (path) => import(pathToFileURL(path).href),
+    loadInstaller,
     // The store the bundled pnpm resolves for the shell's profile, asked of
     // that pnpm once per first-run attempt in the setting the package
     // operations will see. A store it cannot name is simply not handed over:
@@ -221,8 +225,17 @@ async function main() {
       const env = requireResolvedEnv();
       return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd: profileDirectory(env), env });
     },
-    createRuntime,
-    spawnProfile: () => spawnProfile(requireResolvedEnv())(),
+    createRuntime: (options) => createRuntime({
+      ...options,
+      beforeStart: () => {
+        const env = requireResolvedEnv();
+        return verifyProfileForWorkspace({
+          profileDir: profileDirectory(env), candidates: assetsCandidates, loadInstaller,
+          profile: PROFILE, dsh: process.execPath, env, exec, runtimePatch: FOUNDATION_WEB_PATCH,
+        });
+      },
+    }),
+    spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),

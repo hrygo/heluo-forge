@@ -11,10 +11,8 @@
   "scripts": {
     "test": "node --test"
   },
-  "dependencies": {
-    "@heluo/forge-policy": "workspace:*"
-  },
   "peerDependencies": {
+    "@heluo/forge-enterprise": "workspace:*",
     "react": ">=18"
   },
   "peerDependenciesMeta": {

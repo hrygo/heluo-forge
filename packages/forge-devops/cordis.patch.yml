@@ -1,76 +1,10 @@
-# @heluo/forge-devops 的补丁层（ADR-0012 单安装单元）。
-#
-# 本文件只做一件事：把 devops 所需的最小挂载插进 profile，使"只装 devops 一个包"也能挂载。
-#   1. `heluo-policy` 必须先行：devops 的策略门禁是硬依赖，`policy` 服务缺失时
-#      `apply()` 按 fail-closed 语义拒绝挂载（不降级、不放行）。顺序即加载顺序。
-#   2. `forge-devops` 紧随其后，行 `name` 用包根名（与清单 `name` 一致），
-#      否则安装后的 profile 解析不到该包。
-#
-# 业务配置只给最小集：dop 的位置与 endpoint 口径是**配置页优先、环境变量兜底**
-# （r10 把配置面收敛成四键 dopBin / dopEndpoint / sourceType / timeoutMs，页面只暴露
-# dopBin 与 timeoutMs 两项）：
-#   1. 装配后在「设置 → 企业 DevOps」配置页指定两项（dopBin / timeoutMs），保存即写回本
-#      profile 的补丁层，重启后仍生效；页面只提交这两项，另外两项契约键（dopEndpoint /
-#      sourceType）页面不展示、保存时逐字保留，但仍可写在下面 `config:` 段里（或走环境变量）；
-#   2. 配置页没有指定时回落环境变量（CI / 无头场景的兜底，不是普通用户的主路径）；
-#   3. 两层都没有时在装配期自动发现操作系统里可直接执行的 dop（零子进程、只读、有界）。
-#      Windows 上按「存在且是普通文件」判定，不按扩展名拦截：原生 .exe、npm 生成的无后缀
-#      shim 与 .cmd / .ps1 / .bat 都能保存、也都会被发现（同一位置有 .exe 时 .exe 优先）；
-#      POSIX 仍要求执行位。执行层不变（固定 argv + shell:false）。
-# `sourceType` 不写就在这里由后端推导（dop 解析到可执行文件即 enterprise，否则 mock），
-# 落在既有 default 槽位，不新增词表；显式配置与环境变量优先于推导。
-# 补丁层因此不写默认值，也不写任何主机绝对路径；凭据仍只由环境注入，不落配置页与文档。
-# 代码托管（仓库 / Issue / PR / 评审 / 交付判定）由 `@heluo/forge-gitee` 提供，本包不再持有
-# 跨平台写入口，也不再猜承建仓库——变更卡片给出 `forge_gitee_repository_read` 的下一步指引。
-#
-# 策略目录（catalog）只登记 **6 条写动作**：四条研发/评审写 + `gitee.git.push` + `gitee.review.record`。
-# 只读动作不登记：未登记的动作按 out-of-scope 出闸放行、不审计，devops 的读面因此不再依赖目录。
-#   - 这一份 6 条目录**逐字**写在本包与 `@heluo/forge-gitee`、`@heluo/forge-enterprise`、
-#     `@heluo/forge-engineering` 的补丁层里，行都叫 `id: heluo-policy`，都不另立服务域：loader 按 id
-#     覆盖 config，同装后只剩一个 `policy` 实例、一份目录；任一插件单独装也能自洽。几处文本必须完全
-#     一致，否则幸存目录取决于装配顺序（`tests/plugin-patch-layers.test.mjs` 静态守这份一致，
-#     `coexistence.test.mjs` 再验装配后果）。
-#   - 空目录可以挂载：读面不登记，写面在真正执行时才按目录判定。
-#   - 写动作随包登记，但登记不等于放行：P0 六个规则开关均关闭，受控写仍要求 IAM 身份并落一条执行
-#     记录，内容、路径、流程、确认四类规则都不介入；打开任一开关会在挂载期 fail closed。
-#     devops 的读面不使用这些写动作，目录只为同装时共用同一份策略实例。
-#   - 不写 `tools` 映射：devops 的每个读/写都自己调 `policy.executeAction`，宿主工具层再映射
-#     会重复准入、重复审计；未映射的宿主工具按策略自身的 out-of-scope 语义放行。
-#
-# 审计舱：每次受控写恰好一条 `begin` 记录（执行后追加一条 `settle`），始终开启，与规则开关解耦。
-# 内存 sink 是进程内环形缓冲（默认 1000 条）。没有可用 sink 或写盘失败时受控写中止（fail closed）。
-# 这里给内存审计舱，属**联调/试点级**证据；生产或合规场景把 sink 换成 `file`
-# （按天轮转，`keepDays` 保留），或由 profile 注入持久 sink。
-#
-# 用法：dsh --profile web --patch <包内 cordis.patch.yml>
-# 复核：dsh --profile web --patch <该文件> --dump-config | grep -A2 "id: heluo-"
-# 门禁：packages/forge-devops/test/patch-mount.test.mjs 会解析本文件，用其中的 config
-# 真实装配策略 + devops（并全仓扫描任何插入 forge-devops 的补丁层）。
-#
-# 注意：本补丁层面向"单独安装 devops"的安装单元。若同一 profile 已 apply
-# `@heluo/forge-enterprise` 的补丁层（其中已插 heluo-policy），仍可叠加本层：
-# loader 按 id 折叠成**一个**条目（后写入的 config 覆盖先前的，而不是重复挂载两份策略实例）；
-# 企业 / devops / gitee 三层的策略行携带逐字相同的并集目录与审计配置，因此装配顺序不影响
-# 幸存配置；`tests/plugin-patch-layers.test.mjs` 静态守这三份一致。
-
+# 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
 - insert:
-    - id: heluo-policy
-      name: '@heluo/forge-policy'
+    - id: heluo-devops-gate
+      name: cordis:group
+      group: true
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
       config:
-        catalog:
-          - { action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }
-          - { action: 'gitee.pr.write', target: 'pull-request', category: 'dev-write' }
-          - { action: 'change.clarification.write', target: 'change', category: 'dev-write' }
-          - { action: 'gitee.review.publish', target: 'pull-request', category: 'review-write' }
-          - { action: 'gitee.git.push', target: 'repository', category: 'remote-write' }
-          - { action: 'gitee.review.record', target: 'pull-request', category: 'human-record' }
-        audit:
-          sink: memory
-          buffer: 1000
-          keepDays: 7
-    - id: forge-devops
-      name: '@heluo/forge-devops'
-      # 显式空配置：宿主 resolveConfig 会把**缺席**的 `config:` 当 `undefined` 交给
-      # `ConfigStandard.validate`，校验器抛错则整条 entry 不激活（插件整体不挂载）。
-      # `config: {}` 让"零配置"是写下来的事实，而不是靠校验器容忍 `undefined` 的巧合。
-      config: {}
+        - id: forge-devops
+          name: '@heluo/forge-devops'
+          config: {}
