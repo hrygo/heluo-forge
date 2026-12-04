@@ -115,7 +115,7 @@ r10 起 devops 不再持有仓库/Issue/PR 的读写实现（gh 侧模块已删�
 | `command` | 实际执行的逻辑命令标签（不含 endpoint、盘符与绝对路径），供复核与来源记录；不是可执行字符串 |
 | `truncated` | 输出是否被长度上限截断；为 `true` 时只能作诊断线索，不得据此判定事实完整 |
 | `facts` | 平台原始事实（仅当前受权会话）：单条读取携带平台记录与归一结果，清单读取携带 `user`/`total`/`count`/`items`/`filter`。不得进入指标、审计或产物；原始记录中的契约外字段不落盘 |
-| `observed_at`, `source_revision` | 原始观察时间和来源版本；来源版本取该对象在提供方输出里**实际存在**的时间事实（Gitee 实测：Issue/PR 为 `updated_at`，仓库只有 `last_activity_at`，见 [Gitee 接入详细设计](../design/plugins/forge-gitee.md) §5.2）；取不到时才标缺失，不伪造冻结事实，也不拿不相干的时间字段冒充 |
+| `observed_at`, `source_revision`, `source_revision_kind` | 原始观察时间、来源版本与版本来源类型（`platform_revision` / `content_digest`）；优先取提供方输出里**实际存在**的可变修订字段（Gitee PR/Issue 为 `updated_at`、仓库为 `last_activity_at`，见 [Gitee 接入详细设计](../design/plugins/forge-gitee.md) §5.2，读信封可附 `source_revision_field` 标明实际取用字段）。提供方未返回修订字段但输出完整未截断权威载荷时（如 `dop change view` 与 Gitee `issue view` 无 `updated_at` 场景），按规范键序序列化对**完整权威载荷**计算稳定内容摘要，并显式标明 `source_revision_kind: 'content_digest'`（内容版本，非平台修订号；整条载荷变化时版本随之更新）。禁止以不可变的 `created_at` 冒充修订版本；输出截断或载荷残缺时降级 `unknown`，不伪造版本 |
 
 字段名以提供方输出与 CLI 的**实测结果**为准，不按其他平台的命名习惯改写（例如 Gitee 的 PR 编号是 `iid`、Issue 是 `id`，仓库链接是 `web_url`）；实测不存在的字段按缺失处理，不用同名近似字段替代。读取侧不假设 CLI 具备字段过滤能力：字段子集只是本地投影，取不到的键走 `missing_fields`，不因此伪造字段或降级成猜测值。
 

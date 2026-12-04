@@ -1111,7 +1111,9 @@ test('issue #636 回归：固定 created_at 修改正文后，Issue 需求版本
   assert.equal(first.status, 'succeeded');
   assert.equal(second.status, 'succeeded');
   assert.equal(first.source_revision_kind, 'content_digest', '无平台修订字段时应标明为内容版本');
+  assert.equal(first.source_revision_field, 'content_digest');
   assert.equal(second.source_revision_kind, 'content_digest');
+  assert.equal(second.source_revision_field, 'content_digest');
   assert.equal(first.source_revision, reordered.source_revision, '同内容不同键序必须给出一致的内容版本');
   assert.notEqual(
     first.source_revision,
@@ -1120,14 +1122,15 @@ test('issue #636 回归：固定 created_at 修改正文后，Issue 需求版本
   );
   assert.notEqual(first.source_revision, baseIssue.created_at, '不得再以不可变的 created_at 冒充需求版本');
 
-  // 平台提供 updated_at 时优先使用平台修订号
+  // 平台提供 updated_at 时优先使用平台修订号（含从未编辑过、updated_at === created_at 的合法新 Issue）
   const withPlatformRevision = await createGiteeAdapter({
-    runner: fakeRunner(() => jsonOut({ data: { ...baseIssue, updated_at: '2026-11-05T10:00:00+08:00' } })),
+    runner: fakeRunner(() => jsonOut({ data: { ...baseIssue, updated_at: baseIssue.created_at } })),
     env: SECRET_ENV,
   }).read('gitee.issue.read', ISSUE_TARGET);
   assert.equal(withPlatformRevision.status, 'succeeded');
-  assert.equal(withPlatformRevision.source_revision, '2026-11-05T10:00:00+08:00');
+  assert.equal(withPlatformRevision.source_revision, baseIssue.created_at);
   assert.equal(withPlatformRevision.source_revision_kind, 'platform_revision');
+  assert.equal(withPlatformRevision.source_revision_field, 'updated_at');
 
   // 截断载荷不得生成内容版本，必须降级为 unknown
   const truncated = await createGiteeAdapter({
@@ -1137,5 +1140,6 @@ test('issue #636 回归：固定 created_at 修改正文后，Issue 需求版本
   assert.equal(truncated.status, 'unknown');
   assert.equal(truncated.source_revision, null);
   assert.equal(truncated.source_revision_kind, null);
+  assert.equal(truncated.source_revision_field, null);
   assert.equal(truncated.error_code, ADAPTER_REASONS.MISSING_SOURCE_REVISION);
 });

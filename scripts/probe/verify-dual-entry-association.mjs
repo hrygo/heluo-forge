@@ -5,20 +5,23 @@
  * 两种模式严格分离：
  * - `--mode synthetic`（默认）：用隔离桩驱动真实的 `@heluo/forge-devops` 与 `@heluo/forge-gitee`
  *   适配器及读信封，验证：
- *   1. 结构化关联正例（双入口回到同一变更/Issue/仓库/需求版本，代码版本由 `forge_gitee_delivery_snapshot` 分轨给出）；
- *   2. 平台无结构化关联时的两级标题匹配分流：
- *      - 恰好命中 1 条标题含变更号的 open Issue → 直接复用继续（标明 `title_match_single`，同时保留 `structuredGaps`）；
- *      - 命中 0 条 → `create_issue_needed`（直接新建并回读后再交接）；
- *      - 命中多条 / 仓库或变更冲突 / 权限失败 / 版本不可核对 → 硬停 `blocked`（0 次启动 Teamflow、0 次企业写入），
+ *   1. 结构化关联正例（含多同名标题候选存在时仍以平台结构化关联为权威，不被误阻断）；
+ *   2. 平台无结构化关联时的两级标题匹配分流（`issue list --state all` + 逐条 `issue view` 核 `state`）：
+ *      - 恰好命中 1 条活跃 Issue（`created`/`processing`/`open`）→ 直接复用继续；
+ *      - 命中 0 条且清单已全量覆盖（未满页、`total_count <= count`、`state:'all'`）→ `create_issue_needed`；
+ *      - 仅命中已关闭/非活跃 Issue（`finished`/`rejected`）、清单满页/未查全、命中多条活跃候选、
+ *        仓库/变更冲突、权限失败或版本不可核对 → 硬停 `blocked`（0 次启动 Teamflow、0 条写命令），
  *        并给出 `userPrompt`（询问用户如何处理 + 推荐方案）；
- *   3. 固定 `created_at` 修改权威验收正文后，需求版本可区分且标明为 `content_digest`。
+ *   3. 固定 `created_at` 修改权威验收正文后需求版本可区分（`content_digest`）；
+ *      平台返回 `updated_at === created_at` 的未编辑新 Issue 正常放行，但拿 `created_at` 冒充版本必拒。
  * - `--mode enterprise`：在企业授权环境对真实 `dop` 与企业 Gitee CLI（`gh`）执行只读命令，
- *   采集实际 CLI 版本、时间戳、顶层字段键集、关联/修订候选字段与双入口核对结果；绝不执行任何写命令。
+ *   支持 `--workspace-repo`（入口 1：从 DOP 变更出发检索当前仓库全状态清单并逐条核状态）与
+ *   `--issue`（入口 2：从 Gitee Issue 出发核对变更），记录实际 CLI 版本、时间与只读命令审计。
  *
  * 示例：
  *   node scripts/probe/verify-dual-entry-association.mjs --mode synthetic
  *   node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
- *     --change ARD123456 --issue org/team/repo#12 [--dop-bin dop] [--gh-bin gh]
+ *     --change ARD123456 --workspace-repo org/team/repo [--issue org/team/repo#3] [--dop-bin dop] [--gh-bin gh]
  */
 
 import { execFile } from 'node:child_process';
@@ -27,7 +30,7 @@ import { pathToFileURL } from 'node:url';
 import { createDopAdapter } from '../../packages/forge-devops/src/dop-adapter.mjs';
 import { normalizeChangeRecord } from '../../packages/forge-devops/src/change-context.mjs';
 import { normalizeReadError, normalizeReadResult } from '../../packages/forge-devops/src/read.mjs';
-import { createGiteeAdapter } from '../../packages/forge-gitee/src/gitee-adapter.mjs';
+import { GITEE_LIST_LIMIT, createGiteeAdapter } from '../../packages/forge-gitee/src/gitee-adapter.mjs';
 import { normalizeGiteeReadError, normalizeGiteeReadResult } from '../../packages/forge-gitee/src/gitee-read.mjs';
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
@@ -39,6 +42,13 @@ const DOP_ISSUE_KEYS = Object.freeze(['issue_ref', 'issue_id', 'gitee_issue', 'g
 const GITEE_CHANGE_KEYS = Object.freeze(['change_id', 'change_ref', 'changeCode', 'system_change', 'systemChange']);
 const GITEE_REPO_KEYS = Object.freeze(['repository_ref', 'path_with_namespace', 'repository', 'repo']);
 const REVISION_CANDIDATE_KEYS = Object.freeze(['updated_at', 'updatedAt', 'revision', 'version', 'last_activity_at']);
+
+/** 可复用的活跃 Issue 状态（覆盖企业 Gitee 原始词表 created/processing 与信封归一词表 open）。 */
+export const ACTIVE_ISSUE_STATES = Object.freeze(['created', 'processing', 'open', 'opened']);
+const ACTIVE_STATE_SET = new Set(ACTIVE_ISSUE_STATES);
+
+/** 写命令动词检测：用于对实际发出的子进程 argv 做可失败的零写审计。 */
+const WRITE_VERB_PATTERN = /\b(create|update|comment|close|done|merge|push|delete|edit)\b/u;
 
 function firstStringField(record, keys) {
   if (!isPlainObject(record)) return { field: null, value: '' };
@@ -70,6 +80,30 @@ export function titleContainsChangeId(title, changeId) {
   return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`, 'u').test(haystack);
 }
 
+/** 判断状态是否为可复用的活跃 Issue 状态。 */
+export function isActiveIssueState(state) {
+  const normalized = text(state).toLowerCase();
+  return normalized !== '' && ACTIVE_STATE_SET.has(normalized);
+}
+
+/**
+ * 判定 Gitee 读信封是否以不可变的 `created_at` 冒充需求版本（A2 修正）：
+ * - 若信封显式标明 `source_revision_field === 'created_at'` → 必判伪造；
+ * - 若原始载荷中**没有**非空 `updated_at`，且 `source_revision === created_at` → 判伪造；
+ * - 若原始载荷确实有 `updated_at`（哪怕是刚创建未编辑过、天然 `updated_at === created_at`），
+ *   且 `source_revision_field` 不是 `'created_at'` → 属于合法平台修订号，不误杀！
+ */
+function isForgedCreatedAtRevision({ giteeEnvelope, giteeRaw, giteeRevision }) {
+  if (giteeRevision === null) return false;
+  if (text(giteeEnvelope?.source_revision_field) === 'created_at') return true;
+  if (!isPlainObject(giteeRaw)) return false;
+  const created = text(giteeRaw.created_at);
+  if (created === '' || giteeRevision !== created) return false;
+  const updated = text(giteeRaw.updated_at);
+  if (updated !== '' && updated === giteeRevision) return false;
+  return true;
+}
+
 /** 仅用于 CLI 取证审计的键名盘点（绝不输出正文/凭据原文，避免泄露业务敏感内容）。 */
 export function inspectAuthoritativeKeys(raw) {
   if (!isPlainObject(raw)) return Object.freeze({ topKeys: [], revisionCandidates: [], associationCandidates: [] });
@@ -82,6 +116,16 @@ export function inspectAuthoritativeKeys(raw) {
     revisionCandidates: Object.freeze(revisionCandidates),
     associationCandidates: Object.freeze(associationCandidates),
   });
+}
+
+/** 统计实际发出的子进程命令里是否包含写动词（可失败的只读命令审计）。 */
+export function countWriteCommands(commands) {
+  let count = 0;
+  for (const entry of Array.isArray(commands) ? commands : []) {
+    const line = typeof entry === 'string' ? entry : Array.isArray(entry?.args) ? entry.args.join(' ') : '';
+    if (WRITE_VERB_PATTERN.test(line)) count += 1;
+  }
+  return count;
 }
 
 function buildUserPrompt({ blockingGaps, conflicts, candidates, changeId, targetRepo }) {
@@ -97,17 +141,29 @@ function buildUserPrompt({ blockingGaps, conflicts, candidates, changeId, target
       recommendation: '推荐：先核对目标仓库与变更号归属，切到正确仓库/变更后重新只读核查，不要带冲突直接进入开发。',
     });
   }
+  if (blockingGaps.some((g) => g.code === 'ISSUE_LIST_INCOMPLETE' || g.code === 'ISSUE_LIST_STATE_INCOMPLETE')) {
+    return Object.freeze({
+      question: `当前仓库${targetRepo ? `（${targetRepo}）` : ''}的 Issue 清单未完整覆盖全部状态或已达单页上限，无法确认变更 ${changeId} 是否已有历史 Issue，请确认如何处理？`,
+      recommendation: '推荐：先在 Gitee 页面按变更号人工确认是否已有进行中的 Issue；若有则直接提供 `<owner/repo>#<编号>` 复用，若确认无则显式授权新建，避免重复建单。',
+    });
+  }
+  if (blockingGaps.some((g) => g.code === 'ISSUE_STATE_NOT_ACTIVE')) {
+    return Object.freeze({
+      question: `命中的 Issue 当前已处于非活跃状态（如 finished/rejected）或状态缺失，不能直接复用，请确认如何处理？`,
+      recommendation: '推荐：核实该历史 Issue 是否已结项；若是返工或新交付项，请确认是否新建一条新的活跃 Issue，或重新打开原 Issue 后再继续。',
+    });
+  }
   if (blockingGaps.some((g) => g.code === 'MULTIPLE_TITLE_MATCH_ISSUES')) {
     const list = candidates.map((c) => `#${c.id}（${c.title}）`).join('、');
     return Object.freeze({
-      question: `当前仓库${targetRepo ? `（${targetRepo}）` : ''}命中多条标题含 ${changeId} 的 open Issue（${list}），请指定本次要交付哪一条？`,
+      question: `当前仓库${targetRepo ? `（${targetRepo}）` : ''}命中多条标题含 ${changeId} 的活跃 Issue（${list}），请指定本次要交付哪一条？`,
       recommendation: `推荐：优先选择最新维护且与本次验收标准最一致的那一条（例如 #${candidates[0]?.id ?? ''}），或关闭其余重复 Issue 后再继续。`,
     });
   }
   if (blockingGaps.some((g) => g.code === 'GITEE_REVISION_UNVERIFIABLE' || g.code === 'DOP_REVISION_UNVERIFIABLE' || g.code === 'GITEE_REVISION_IS_CREATED_AT')) {
     return Object.freeze({
-      question: '当前需求版本不可核对（输出截断、字段缺失或版本不可区分），请确认如何处理？',
-      recommendation: '推荐：缩小输出或升级/核对 CLI 返回完整权威载荷后重读，不基于不可核对的需求版本启动 Teamflow。',
+      question: '当前需求版本不可核对（输出截断、字段缺失或以 created_at 冒充版本），请确认如何处理？',
+      recommendation: '推荐：核对 CLI 返回完整权威载荷后重读，不基于不可核对的需求版本启动 Teamflow。',
     });
   }
   return Object.freeze({
@@ -119,16 +175,15 @@ function buildUserPrompt({ blockingGaps, conflicts, candidates, changeId, target
 /**
  * 核对 DOP 变更与 Gitee Issue 双入口读取结果（纯函数，两级口径 + 阻断 fail closed）：
  *
- * - 一级（`structured`）：平台结构化关联字段齐备且双入口一致 → `status: 'verified'`，`canStartTeamflow: true`。
+ * - 一级（`structured`）：平台结构化关联字段齐备且双入口一致 → `status: 'verified'`，`canStartTeamflow: true`
+ *   （以平台结构化关联为权威，不被多条同名标题候选误阻断）。
  * - 二级（平台无结构化关联，且无冲突/无权限或版本故障，且仓库明确）：
- *   - 标题含变更号的 open Issue 恰好命中 1 条 → `status: 'verified_by_title_match'`，`canStartTeamflow: true`
- *     （直接复用继续，无需停等确认；同时保留 `structuredGaps` 如实记录「标题匹配声明，非平台结构化关联」）；
- *   - 命中 0 条 → `status: 'create_issue_needed'`，`nextAction: 'create_issue'`（无需停等确认，
- *     指示直接在当前仓库新建标题含变更号的 Issue 并回读需求版本后再交接）；
- *   - 命中多条 → `status: 'blocked'`，`canStartTeamflow: false`，给出 `userPrompt`（询问 + 推荐）。
- * - 任一冲突（变更号/仓库/Issue 冲突）、权限失败、版本不可核对（含 `created_at` 假版本或截断）
- *   均强制 `status: 'blocked'`，`canStartTeamflow: false`，`teamflowStartCalls === 0`，`enterpriseWriteCalls === 0`，
- *   并给出 `userPrompt`（询问 + 推荐）。
+ *   - 标题含变更号的**活跃** Issue（`state ∈ {created, processing, open, opened}`）恰好命中 1 条 →
+ *     `status: 'verified_by_title_match'`，`canStartTeamflow: true`（保留 `structuredGaps`）；
+ *   - 命中 0 条且清单已全量覆盖（`stateFilter === 'all'`、`count < limit` 且 `totalCount <= count`）→
+ *     `status: 'create_issue_needed'`，`nextAction: 'create_issue'`；
+ *   - 仅命中已关闭/非活跃 Issue、清单满页/未查全、命中多条活跃候选、冲突、权限失败或版本不可核对 →
+ *     `status: 'blocked'`，`canStartTeamflow: false`，给出 `userPrompt`（询问 + 推荐）。
  */
 export function evaluateDualEntryAssociation({
   entry,
@@ -140,11 +195,13 @@ export function evaluateDualEntryAssociation({
   expectedIssueTarget = '',
   workspaceRepository = '',
   titleMatchCandidates = null,
+  listCoverage = null,
   codeSnapshot = null,
 }) {
   const blockingGaps = [];
   const structuredGaps = [];
   const conflicts = [];
+  const notes = [];
 
   if (!isPlainObject(dopEnvelope) || dopEnvelope.status !== 'succeeded') {
     blockingGaps.push({
@@ -197,19 +254,30 @@ export function evaluateDualEntryAssociation({
   const parsedTarget = parseQualifiedIssueTarget(expectedIssueTarget);
   const declaredRepo = text(workspaceRepository) || parsedTarget?.repository || '';
 
-  // 检查是否走“标题列表检索”（可能 0 条 / 1 条 / 多条）
+  // 标题候选列表拆分为“全部标题命中”与“已核实为活跃态的命中”
   const hasCandidateList = Array.isArray(titleMatchCandidates);
   const matchedCandidates = hasCandidateList
     ? titleMatchCandidates
       .filter((item) => isPlainObject(item) && titleContainsChangeId(item.title, dopChangeId || expectedChangeId))
-      .map((item) => Object.freeze({ id: String(item.id ?? '').trim(), title: text(item.title) }))
+      .map((item) => Object.freeze({
+        id: String(item.id ?? '').trim(),
+        title: text(item.title),
+        state: text(item.state),
+      }))
       .filter((item) => item.id !== '')
     : [];
+  // 若候选带了 state（经 issue view 逐条核实），只把活跃态算作可复用候选；若未带 state，则待单条 giteeRaw 校验
+  const activeMatchedCandidates = matchedCandidates.filter((item) => item.state === '' || isActiveIssueState(item.state));
+  const inactiveMatchedCandidates = matchedCandidates.filter((item) => item.state !== '' && !isActiveIssueState(item.state));
 
-  const isZeroCandidateCreateCase = hasCandidateList && matchedCandidates.length === 0 && giteeEnvelope === null;
+  const isZeroCandidateCreateCase = hasCandidateList
+    && activeMatchedCandidates.length === 0
+    && inactiveMatchedCandidates.length === 0
+    && giteeEnvelope === null;
 
   const giteeRevision = text(giteeEnvelope?.source_revision) || null;
   const giteeRevisionKind = text(giteeEnvelope?.source_revision_kind) || null;
+  const giteeRevisionField = text(giteeEnvelope?.source_revision_field) || null;
 
   if (!isZeroCandidateCreateCase) {
     if (!isPlainObject(giteeEnvelope) || giteeEnvelope.status !== 'succeeded') {
@@ -225,11 +293,11 @@ export function evaluateDualEntryAssociation({
         code: 'GITEE_REVISION_UNVERIFIABLE',
         detail: 'Gitee Issue 需求版本不可核对（缺失或输出被截断）',
       });
-    } else if (giteeRaw && text(giteeRaw.created_at) !== '' && giteeRevision === text(giteeRaw.created_at)) {
+    } else if (isForgedCreatedAtRevision({ giteeEnvelope, giteeRaw, giteeRevision })) {
       blockingGaps.push({
         source: 'gitee',
         code: 'GITEE_REVISION_IS_CREATED_AT',
-        detail: 'Gitee Issue 版本值等于不可变的 created_at，无法识别正文修改',
+        detail: 'Gitee Issue 以不可变的 created_at 冒充需求版本，无法识别正文修改',
       });
     }
   }
@@ -239,6 +307,7 @@ export function evaluateDualEntryAssociation({
   const giteeIssueId = isPlainObject(giteeRaw) && giteeRaw.id !== undefined && giteeRaw.id !== null
     ? String(giteeRaw.id).trim()
     : '';
+  const giteeIssueState = isPlainObject(giteeRaw) ? text(giteeRaw.state) : '';
   const giteeChange = firstStringField(giteeRaw, GITEE_CHANGE_KEYS);
   const giteeRepo = firstStringField(giteeRaw, GITEE_REPO_KEYS);
 
@@ -339,16 +408,8 @@ export function evaluateDualEntryAssociation({
     });
   }
 
-  // 多条标题命中直接阻断（必须停下来询问并给推荐）
-  if (hasCandidateList && matchedCandidates.length > 1) {
-    blockingGaps.push({
-      source: 'gitee',
-      code: 'MULTIPLE_TITLE_MATCH_ISSUES',
-      detail: `当前仓库命中 ${matchedCandidates.length} 条标题含 ${dopChangeId || expectedChangeId} 的 open Issue，无法自动唯一选定`,
-    });
-  }
-
-  // 分流决策：一级结构化关联 vs 二级标题匹配（1 条直接干 / 0 条直接建）vs 阻断
+  // 分流决策：一级平台结构化关联优先（不被多条同名标题候选误阻断，B1）
+  const hasFullStructuredAssociation = structuredGaps.length === 0 && dopRepo.value !== '';
   let status = 'blocked';
   let associationMode = 'blocked';
   let nextAction = 'ask_user';
@@ -357,17 +418,17 @@ export function evaluateDualEntryAssociation({
   let resolvedIssueId = null;
   let associationNotice = '';
 
-  const hasHardFailure = blockingGaps.length > 0 || conflicts.length > 0;
-  const hasFullStructuredAssociation = structuredGaps.length === 0 && dopRepo.value !== '';
-
-  if (!hasHardFailure && hasFullStructuredAssociation) {
+  if (blockingGaps.length === 0 && conflicts.length === 0 && hasFullStructuredAssociation) {
     status = 'verified';
     associationMode = 'structured';
     nextAction = 'proceed';
     canStartTeamflow = true;
     resolvedRepository = dopRepo.value;
     resolvedIssueId = giteeIssueId;
-  } else if (!hasHardFailure && !hasFullStructuredAssociation) {
+    if (hasCandidateList && activeMatchedCandidates.length > 1) {
+      notes.push(`平台已提供结构化权威关联，忽略同仓库 ${activeMatchedCandidates.length} 条同名标题候选`);
+    }
+  } else if (blockingGaps.length === 0 && conflicts.length === 0 && !hasFullStructuredAssociation) {
     const repoForFallback = giteeRepo.value || dopRepo.value || declaredRepo;
     if (repoForFallback === '') {
       blockingGaps.push({
@@ -375,32 +436,82 @@ export function evaluateDualEntryAssociation({
         code: 'MISSING_TARGET_REPOSITORY',
         detail: '平台无结构化关联且未提供当前目标仓库，无法定位 Issue',
       });
+    } else if (hasCandidateList && activeMatchedCandidates.length > 1) {
+      blockingGaps.push({
+        source: 'gitee',
+        code: 'MULTIPLE_TITLE_MATCH_ISSUES',
+        detail: `当前仓库命中 ${activeMatchedCandidates.length} 条标题含 ${dopChangeId || expectedChangeId} 的活跃 Issue，无法自动唯一选定`,
+      });
     } else if (isZeroCandidateCreateCase) {
-      // 命中 0 条：无需确认，直接在当前仓库新建标题含变更号的 Issue 并回读需求版本
-      status = 'create_issue_needed';
-      associationMode = 'title_match_empty';
-      nextAction = 'create_issue';
-      canStartTeamflow = false;
-      resolvedRepository = repoForFallback;
-      associationNotice = `当前仓库（${repoForFallback}）未命中标题含 ${dopChangeId} 的 open Issue（0 条），可直接新建 Issue（标题含 ${dopChangeId}）并回读需求版本后进入交付。`;
+      // A1：0 条结论必须满足清单全量覆盖（显式 state='all'、未满页、total_count <= count），否则严禁自动建单
+      const cov = isPlainObject(listCoverage) ? listCoverage : null;
+      const limit = Number.isInteger(cov?.limit) && cov.limit > 0 ? cov.limit : GITEE_LIST_LIMIT;
+      const count = Number.isInteger(cov?.count) ? cov.count : null;
+      const totalCount = Number.isInteger(cov?.totalCount) ? cov.totalCount : null;
+      const stateFilter = text(cov?.stateFilter);
+      const stateIncomplete = cov !== null && stateFilter !== '' && stateFilter !== 'all';
+      const pageIncomplete = cov !== null && (
+        (totalCount !== null && count !== null && totalCount > count)
+        || (count !== null && count >= limit)
+        || cov.truncated === true
+      );
+
+      if (stateIncomplete) {
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'ISSUE_LIST_STATE_INCOMPLETE',
+          detail: `清单检索仅过滤了 state=${stateFilter}（未覆盖 all，可能漏掉 processing 态已有 Issue），不得下 0 条结论`,
+        });
+      } else if (pageIncomplete) {
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'ISSUE_LIST_INCOMPLETE',
+          detail: `清单返回 ${count} 条（total_count=${totalCount ?? 'unknown'}，上限 ${limit}），未覆盖全部 Issue，不得下 0 条结论`,
+        });
+      } else {
+        status = 'create_issue_needed';
+        associationMode = 'title_match_empty';
+        nextAction = 'create_issue';
+        canStartTeamflow = false;
+        resolvedRepository = repoForFallback;
+        associationNotice = `当前仓库（${repoForFallback}）全量只读检索未命中标题含 ${dopChangeId} 的活跃 Issue（0 条），可经受控写门禁新建 Issue（标题含 ${dopChangeId}）并回读需求版本后进入交付。`;
+      }
+    } else if (hasCandidateList && activeMatchedCandidates.length === 0 && inactiveMatchedCandidates.length > 0) {
+      blockingGaps.push({
+        source: 'gitee',
+        code: 'ISSUE_STATE_NOT_ACTIVE',
+        detail: `仅命中已关闭/非活跃的标题匹配 Issue（${inactiveMatchedCandidates.map((c) => `#${c.id}:${c.state}`).join('、')}），不得直接复用`,
+      });
     } else {
-      // 校验单条 Issue 标题是否含变更号（恰好命中 1 条 → 直接复用开干）
       const singleTitleMatched = isPlainObject(giteeRaw) && titleContainsChangeId(giteeRaw.title, dopChangeId);
-      const listAllowsSingle = !hasCandidateList || matchedCandidates.length === 1;
-      if (singleTitleMatched && listAllowsSingle) {
+      const listContradictsSingle = hasCandidateList && activeMatchedCandidates.length === 0 && singleTitleMatched;
+      if (listContradictsSingle) {
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'CANDIDATE_LIST_MISMATCH',
+          detail: `候选清单未包含目标 Issue（#${giteeIssueId}），但单条详情标题包含变更号 ${dopChangeId}，清单与详情状态不一致`,
+        });
+      } else if (!singleTitleMatched) {
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'ISSUE_TITLE_MISSING_CHANGE_ID',
+          detail: `平台无结构化关联，且目标 Issue（#${giteeIssueId}）标题未包含变更号 ${dopChangeId}`,
+        });
+      } else if (!isActiveIssueState(giteeIssueState)) {
+        // A1：必须经 issue view 核实 state 处于活跃态（created / processing / open），已关闭/缺失一律阻断
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'ISSUE_STATE_NOT_ACTIVE',
+          detail: `目标 Issue（#${giteeIssueId}）当前状态为 "${giteeIssueState || '缺失'}"（非 created/processing/open 活跃态），不得直接复用`,
+        });
+      } else {
         status = 'verified_by_title_match';
         associationMode = 'title_match_single';
         nextAction = 'proceed';
         canStartTeamflow = true;
         resolvedRepository = repoForFallback;
         resolvedIssueId = giteeIssueId;
-        associationNotice = `标题匹配（非平台结构化关联）：当前仓库（${repoForFallback}）唯一命中 Issue #${giteeIssueId}，直接复用继续；平台仍缺结构化关联字段。`;
-      } else {
-        blockingGaps.push({
-          source: 'gitee',
-          code: 'ISSUE_TITLE_MISSING_CHANGE_ID',
-          detail: `平台无结构化关联，且目标 Issue（#${giteeIssueId}）标题未包含变更号 ${dopChangeId}`,
-        });
+        associationNotice = `标题匹配（非平台结构化关联）：当前仓库（${repoForFallback}）唯一命中活跃 Issue #${giteeIssueId}（state=${giteeIssueState}），直接复用继续；平台仍缺结构化关联字段。`;
       }
     }
   }
@@ -409,7 +520,7 @@ export function evaluateDualEntryAssociation({
     ? buildUserPrompt({
         blockingGaps,
         conflicts,
-        candidates: matchedCandidates,
+        candidates: activeMatchedCandidates,
         changeId: dopChangeId || text(expectedChangeId),
         targetRepo: declaredRepo,
       })
@@ -424,6 +535,7 @@ export function evaluateDualEntryAssociation({
     associationNotice: associationNotice || null,
     changeId: (status === 'verified' || status === 'verified_by_title_match' || status === 'create_issue_needed') ? dopChangeId : null,
     issueId: resolvedIssueId,
+    issueState: giteeIssueState || null,
     repository: resolvedRepository,
     requirementRevision: Object.freeze({
       dop: Object.freeze({
@@ -436,6 +548,7 @@ export function evaluateDualEntryAssociation({
       gitee: Object.freeze({
         revision: giteeRevision,
         kind: giteeRevisionKind,
+        field: giteeRevisionField,
         isContentVersion: giteeRevisionKind === 'content_digest',
         source: text(giteeEnvelope?.command) || 'gitee issue view',
         observedAt: giteeEnvelope?.observed_at ?? null,
@@ -455,6 +568,7 @@ export function evaluateDualEntryAssociation({
     blockingGaps: Object.freeze(blockingGaps),
     structuredGaps: Object.freeze(structuredGaps),
     conflicts: Object.freeze(conflicts),
+    notes: Object.freeze(notes),
     userPrompt,
     keyAudit: Object.freeze({
       dop: inspectAuthoritativeKeys(dopRaw),
@@ -464,10 +578,90 @@ export function evaluateDualEntryAssociation({
 }
 
 /**
+ * 在目标仓库执行“全状态清单检索 + 逐条 `issue view` 核实状态”的纯只读发现流程（A1 + B3）：
+ * 1. 显式调用 `issue list -R <repo> --state all --limit 100 --json`（绝不依赖默认 `state=created`）；
+ * 2. 筛选标题含 `changeId` 的候选（清单行没有 `state`，不能只靠清单行下结论）；
+ * 3. 对每条候选调用 `issue view <num> -R <repo> --json` 核实真实 `state` 与完整需求版本。
+ */
+export async function discoverTitleMatchedIssues({
+  giteeAdapter,
+  giteeHost = '',
+  repository,
+  changeId,
+  limit = GITEE_LIST_LIMIT,
+  stateFilter = 'all',
+}) {
+  let listEnvelope;
+  try {
+    const rawList = await giteeAdapter.read('gitee.issue.read', repository, { list: true, state: stateFilter, limit });
+    listEnvelope = normalizeGiteeReadResult({ action: 'gitee.issue.read', target: repository, result: rawList, host: giteeHost });
+  } catch (error) {
+    listEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target: repository, error });
+  }
+
+  if (listEnvelope.status !== 'succeeded') {
+    return Object.freeze({
+      ok: false,
+      listEnvelope,
+      listCoverage: null,
+      candidates: Object.freeze([]),
+      activeDetails: Object.freeze([]),
+      inactiveDetails: Object.freeze([]),
+    });
+  }
+
+  const items = Array.isArray(listEnvelope.items) ? listEnvelope.items : [];
+  const listCoverage = Object.freeze({
+    count: Number.isInteger(listEnvelope.count) ? listEnvelope.count : items.length,
+    totalCount: Number.isInteger(listEnvelope.total_count) ? listEnvelope.total_count : null,
+    limit,
+    stateFilter,
+    truncated: listEnvelope.truncated === true,
+  });
+
+  const matchedRows = items.filter((item) => isPlainObject(item) && titleContainsChangeId(item.title, changeId));
+  const candidates = [];
+  const activeDetails = [];
+  const inactiveDetails = [];
+
+  for (const row of matchedRows) {
+    const issueNum = String(row.id ?? '').trim();
+    if (issueNum === '') continue;
+    const target = `${repository}#${issueNum}`;
+    let detailEnvelope;
+    let detailRaw = null;
+    try {
+      const rawView = await giteeAdapter.read('gitee.issue.read', target);
+      detailRaw = isPlainObject(rawView?.raw) ? rawView.raw : null;
+      detailEnvelope = normalizeGiteeReadResult({ action: 'gitee.issue.read', target, result: rawView, host: giteeHost });
+    } catch (error) {
+      detailEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target, error });
+    }
+    const state = text(detailRaw?.state || detailEnvelope?.object?.state);
+    const id = text(String(detailRaw?.id ?? issueNum));
+    const title = text(detailRaw?.title || row.title);
+    candidates.push(Object.freeze({ id, number: issueNum, title, state }));
+    const entry = Object.freeze({ target, number: issueNum, id, state, envelope: detailEnvelope, raw: detailRaw });
+    if (detailEnvelope.status === 'succeeded' && isActiveIssueState(state)) {
+      activeDetails.push(entry);
+    } else {
+      inactiveDetails.push(entry);
+    }
+  }
+
+  return Object.freeze({
+    ok: true,
+    listEnvelope,
+    listCoverage,
+    candidates: Object.freeze(candidates),
+    activeDetails: Object.freeze(activeDetails),
+    inactiveDetails: Object.freeze(inactiveDetails),
+  });
+}
+
+/**
  * 用给定只读适配器执行一次“DOP 变更 / Gitee Issue”入口核查：
- * - 结构化关联一致或标题唯一命中（1 条）：允许进入 Teamflow 交接（0 次企业写入）；
- * - 命中 0 条且提供 `onCreateIssue` 时可由调用方执行建单并回读；
- * - 命中多条、仓库/变更冲突、权限失败或版本不可核对：硬停，强制 0 次 Teamflow 启动与 0 次企业写入，并给出询问+推荐。
+ * 真实记录全部发出的命令行用于可失败的零写审计（B5），并在阻断时强制保持 0 次 Teamflow 启动。
  */
 export async function verifyDualEntryScenario({
   entry,
@@ -475,15 +669,16 @@ export async function verifyDualEntryScenario({
   issueTarget = '',
   workspaceRepository = '',
   titleMatchCandidates = null,
+  listCoverage = null,
+  discoverFromWorkspace = false,
   dopAdapter,
   giteeAdapter,
   giteeHost = 'gitee.corp.example',
   codeSnapshot = null,
   onStartTeamflow = null,
-  onEnterpriseWrite = null,
+  executedCommands = null,
 }) {
   let teamflowStartCalls = 0;
-  let enterpriseWriteCalls = 0;
 
   let dopEnvelope;
   let dopRaw = null;
@@ -497,7 +692,37 @@ export async function verifyDualEntryScenario({
 
   let giteeEnvelope = null;
   let giteeRaw = null;
-  if (text(issueTarget) !== '') {
+  let effectiveCandidates = titleMatchCandidates;
+  let effectiveCoverage = listCoverage;
+  let effectiveIssueTarget = issueTarget;
+
+  if (discoverFromWorkspace && text(workspaceRepository) !== '' && text(issueTarget) === '') {
+    const discovered = await discoverTitleMatchedIssues({
+      giteeAdapter,
+      giteeHost,
+      repository: text(workspaceRepository),
+      changeId,
+    });
+    if (!discovered.ok) {
+      giteeEnvelope = discovered.listEnvelope;
+    } else {
+      effectiveCandidates = discovered.candidates;
+      effectiveCoverage = discovered.listCoverage;
+      if (discovered.activeDetails.length === 1) {
+        effectiveIssueTarget = discovered.activeDetails[0].target;
+        giteeEnvelope = discovered.activeDetails[0].envelope;
+        giteeRaw = discovered.activeDetails[0].raw;
+      } else if (discovered.activeDetails.length === 0 && discovered.inactiveDetails.length > 0) {
+        effectiveIssueTarget = discovered.inactiveDetails[0].target;
+        giteeEnvelope = discovered.inactiveDetails[0].envelope;
+        giteeRaw = discovered.inactiveDetails[0].raw;
+      } else if (discovered.activeDetails.length > 1) {
+        effectiveIssueTarget = discovered.activeDetails[0].target;
+        giteeEnvelope = discovered.activeDetails[0].envelope;
+        giteeRaw = discovered.activeDetails[0].raw;
+      }
+    }
+  } else if (text(issueTarget) !== '') {
     try {
       const rawRead = await giteeAdapter.read('gitee.issue.read', issueTarget);
       giteeRaw = isPlainObject(rawRead?.raw) ? rawRead.raw : null;
@@ -519,9 +744,10 @@ export async function verifyDualEntryScenario({
     giteeEnvelope,
     giteeRaw,
     expectedChangeId: changeId,
-    expectedIssueTarget: issueTarget,
+    expectedIssueTarget: effectiveIssueTarget,
     workspaceRepository,
-    titleMatchCandidates,
+    titleMatchCandidates: effectiveCandidates,
+    listCoverage: effectiveCoverage,
     codeSnapshot,
   });
 
@@ -536,29 +762,34 @@ export async function verifyDualEntryScenario({
       codeRevision: evaluation.codeRevision,
     });
   }
-  void onEnterpriseWrite;
+
+  const commands = Array.isArray(executedCommands) ? [...executedCommands] : [];
+  const writeCommandCalls = countWriteCommands(commands);
 
   return Object.freeze({
     ...evaluation,
     sideEffects: Object.freeze({
       teamflowStartCalls,
-      enterpriseWriteCalls,
+      writeCommandCalls,
+      executedCommands: Object.freeze(commands),
     }),
   });
 }
 
-function makeFakeRunner(handler) {
+function makeFakeRunner(handler, sink = []) {
   const calls = [];
   return {
     calls,
     async run(input) {
-      calls.push({ bin: input.bin, args: [...input.args], purpose: input.purpose });
+      const entry = { bin: input.bin, args: [...input.args], purpose: input.purpose };
+      calls.push(entry);
+      sink.push(entry);
       return handler(input);
     },
   };
 }
 
-/** 离线合成回归套件：覆盖结构化正例、标题匹配（1 条直接开干 / 0 条直接新建 / 多条阻断问人）、正文修改版本区分与阻断负例。 */
+/** 离线合成回归套件：覆盖结构化正例、标题匹配（1 条活跃/0 条全量/非活跃/满页/多条）、正文修改版本区分与阻断负例。 */
 export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z' } = {}) {
   const baseDop = {
     id: 'ARD123456',
@@ -578,8 +809,8 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     id: 'I2N6',
     labels: ['first-order'],
     priority: 'medium',
-    state: 'opened',
-    title: '[ARD123456] 研发首单双入口权威关联核对',
+    state: 'processing',
+    title: '研发首单双入口权威关联核对 - ARD123456',
     change_id: 'ARD123456',
     path_with_namespace: 'corp/forge/demo-service',
   };
@@ -592,10 +823,14 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     observedAt: now(),
   };
 
-  const buildAdapters = ({ dopOut, giteeOut }) => ({
-    dopAdapter: createDopAdapter({ runner: makeFakeRunner(dopOut), dopBin: '/opt/corp/dop', now }),
-    giteeAdapter: createGiteeAdapter({ runner: makeFakeRunner(giteeOut), cliPath: 'gh', host: 'gitee.corp.example', now }),
-  });
+  const buildAdapters = ({ dopOut, giteeOut }) => {
+    const executedCommands = [];
+    return {
+      executedCommands,
+      dopAdapter: createDopAdapter({ runner: makeFakeRunner(dopOut, executedCommands), dopBin: '/opt/corp/dop', now }),
+      giteeAdapter: createGiteeAdapter({ runner: makeFakeRunner(giteeOut, executedCommands), cliPath: 'gh', host: 'gitee.corp.example', now }),
+    };
+  };
 
   const okJson = (obj, extra = {}) => ({
     exitCode: 0,
@@ -610,11 +845,15 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
   const ISSUE_TARGET = 'corp/forge/demo-service#12';
   const positiveHandedOff = [];
 
-  // 1. 平台结构化关联正例
+  // 1. 平台结构化关联正例（即使存在多条同名标题候选，仍以平台结构化关联为权威，不被误阻断 B1）
   const fromDop = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
     issueTarget: ISSUE_TARGET,
+    titleMatchCandidates: [
+      { id: 'I2N6', title: baseGitee.title, state: 'processing' },
+      { id: 'I999', title: '重复同名标题 - ARD123456', state: 'created' },
+    ],
     ...buildAdapters({ dopOut: () => okJson(baseDop), giteeOut: () => okJson({ data: baseGitee }) }),
     codeSnapshot: sampleCodeSnapshot,
     onStartTeamflow: (payload) => positiveHandedOff.push(payload),
@@ -629,30 +868,50 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: (payload) => positiveHandedOff.push(payload),
   });
 
-  // 2. 内网现实路径：平台无结构化关联，但标题含变更号
+  // 2. 内网现实路径：平台无结构化关联，按 state=all 清单 + 逐条 issue view 核状态
   const { repository_ref: _r, issue_ref: _i, ...dopWithoutLinks } = baseDop;
   const { change_id: _c, path_with_namespace: _p, ...giteeWithoutLinks } = baseGitee;
 
-  // 2a. 恰好命中 1 条 → 无需确认直接复用开干（同时保留 structuredGaps）
+  // 2a. 恰好命中 1 条活跃 Issue（processing 状态，走真实 discoverFromWorkspace）→ 直接复用开干
   const titleMatchSingle = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
-    issueTarget: ISSUE_TARGET,
     workspaceRepository: 'corp/forge/demo-service',
-    titleMatchCandidates: [{ id: 'I2N6', title: giteeWithoutLinks.title }],
-    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
+    discoverFromWorkspace: true,
+    ...buildAdapters({
+      dopOut: () => okJson(dopWithoutLinks),
+      giteeOut: ({ args }) => {
+        if (args[1] === 'list') {
+          return okJson({
+            data: {
+              list: [
+                { id: 12, title: giteeWithoutLinks.title, description: giteeWithoutLinks.description, labels: [], updated_at: '2026-12-02T11:22:31+08:00' },
+                { id: 1, title: '无关任务', description: '', labels: [], updated_at: '2026-11-18T19:12:39+08:00' },
+              ],
+            },
+            meta: { current_page: 1, total_count: 2, total_pages: 1 },
+          });
+        }
+        return okJson({ data: giteeWithoutLinks });
+      },
+    }),
     codeSnapshot: sampleCodeSnapshot,
     onStartTeamflow: (payload) => positiveHandedOff.push(payload),
   });
 
-  // 2b. 命中 0 条 → 无需确认，指示直接新建 Issue 后回读继续
+  // 2b. 命中 0 条且清单全量覆盖（total_count=1, count=1, state=all）→ 指示经门禁直接新建
   const titleMatchZero = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
-    issueTarget: '',
     workspaceRepository: 'corp/forge/demo-service',
-    titleMatchCandidates: [],
-    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
+    discoverFromWorkspace: true,
+    ...buildAdapters({
+      dopOut: () => okJson(dopWithoutLinks),
+      giteeOut: () => okJson({
+        data: { list: [{ id: 1, title: '无关任务', description: '', labels: [], updated_at: '2026-11-18T19:12:39+08:00' }] },
+        meta: { current_page: 1, total_count: 1, total_pages: 1 },
+      }),
+    }),
     codeSnapshot: sampleCodeSnapshot,
     onStartTeamflow: () => { throw new Error('尚未建单回读前不应启动 Teamflow'); },
   });
@@ -670,22 +929,59 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     codeSnapshot: sampleCodeSnapshot,
   });
 
-  // 4. 阻断负例（全部必须停住 + 询问并给推荐 + 0 启动 + 0 写入）
-  // 4a. 命中多条标题匹配 Issue
+  // 4. 阻断负例（全部硬停 + 询问与推荐 + 0 启动 + 0 写命令）
+  // 4a. 仅命中已关闭（finished）的标题匹配 Issue → 不得复用（A1）
+  const closedTitleMatch = await verifyDualEntryScenario({
+    entry: 'dop-change',
+    changeId: 'ARD123456',
+    workspaceRepository: 'corp/forge/demo-service',
+    discoverFromWorkspace: true,
+    ...buildAdapters({
+      dopOut: () => okJson(dopWithoutLinks),
+      giteeOut: ({ args }) => {
+        if (args[1] === 'list') {
+          return okJson({
+            data: { list: [{ id: 12, title: giteeWithoutLinks.title, description: '', labels: [], updated_at: '2026-12-02T11:22:31+08:00' }] },
+            meta: { current_page: 1, total_count: 1, total_pages: 1 },
+          });
+        }
+        return okJson({ data: { ...giteeWithoutLinks, state: 'finished' } });
+      },
+    }),
+    onStartTeamflow: () => { throw new Error('已关闭 Issue 不得启动 Teamflow'); },
+  });
+
+  // 4b. 清单未查全（total_count > count）且 0 命中 → 不得下 0 条结论自动建单（A1）
+  const incompleteListZero = await verifyDualEntryScenario({
+    entry: 'dop-change',
+    changeId: 'ARD123456',
+    workspaceRepository: 'corp/forge/demo-service',
+    discoverFromWorkspace: true,
+    ...buildAdapters({
+      dopOut: () => okJson(dopWithoutLinks),
+      giteeOut: () => okJson({
+        data: { list: [{ id: 1, title: '无关任务', description: '', labels: [], updated_at: '2026-11-18T19:12:39+08:00' }] },
+        meta: { current_page: 1, total_count: 150, total_pages: 2 },
+      }),
+    }),
+    onStartTeamflow: () => { throw new Error('清单未查全不得启动 Teamflow'); },
+  });
+
+  // 4c. 命中多条活跃标题匹配 Issue
   const multipleTitleMatches = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
     issueTarget: ISSUE_TARGET,
     workspaceRepository: 'corp/forge/demo-service',
     titleMatchCandidates: [
-      { id: 'I2N6', title: '[ARD123456] 后端接口改造' },
-      { id: 'I2N9', title: '[ARD123456] 重复创建的同名任务' },
+      { id: 'I2N6', title: '[ARD123456] 后端接口改造', state: 'processing' },
+      { id: 'I2N9', title: '[ARD123456] 重复创建的同名任务', state: 'created' },
     ],
     ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
     onStartTeamflow: () => { throw new Error('命中多条候选不得启动 Teamflow'); },
   });
 
-  // 4b. 缺关联且标题也不含变更号
+  // 4d. 缺关联且标题也不含变更号
   const missingAssociation = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -698,7 +994,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: () => { throw new Error('缺关联且标题不匹配不得启动 Teamflow'); },
   });
 
-  // 4c. 仓库/变更关联冲突
+  // 4e. 仓库/变更关联冲突
   const conflictingAssociation = await verifyDualEntryScenario({
     entry: 'gitee-issue',
     changeId: 'ARD123456',
@@ -710,7 +1006,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: () => { throw new Error('关联冲突不得启动 Teamflow'); },
   });
 
-  // 4d. 权限失败（403）
+  // 4f. 权限失败（403）
   const permissionDenied = await verifyDualEntryScenario({
     entry: 'gitee-issue',
     changeId: 'ARD123456',
@@ -722,7 +1018,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: () => { throw new Error('权限失败不得启动 Teamflow'); },
   });
 
-  // 4e. 版本不可核对（截断输出）
+  // 4g. 版本不可核对（截断输出）
   const unverifiableRevision = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -746,6 +1042,8 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
       kind: afterContentEdit.requirementRevision.gitee.kind,
     }),
     negatives: Object.freeze({
+      closedTitleMatch,
+      incompleteListZero,
       multipleTitleMatches,
       missingAssociation,
       conflictingAssociation,
@@ -760,6 +1058,18 @@ function runReadOnlyExec(bin, args, timeoutMs = 15000) {
     const start = Date.now();
     execFile(bin, args, { shell: false, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       const durationMs = Date.now() - start;
+      // B6：maxBuffer 溢出明确标 truncated:true，不与进程未启动（SPAWN_FAILED）混淆
+      if (error && error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        resolve({
+          exitCode: 0,
+          stdout: String(stdout ?? ''),
+          stderr: String(stderr ?? ''),
+          durationMs,
+          timedOut: false,
+          truncated: true,
+        });
+        return;
+      }
       if (error && error.killed) {
         resolve({ exitCode: null, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), durationMs, timedOut: true, truncated: false });
         return;
@@ -777,10 +1087,17 @@ function runReadOnlyExec(bin, args, timeoutMs = 15000) {
   });
 }
 
-/** 企业授权环境只读取证（零写入、零 Teamflow 启动，记录真实 CLI 版本、字段审计与两级核对结论）。 */
+/**
+ * 企业授权环境只读取证（B3 + B4）：
+ * - 入口 1（`fromDop`）：给出 `--workspace-repo` 时，真实执行 `dop change view` +
+ *   `gh issue list --state all` + 逐候选 `gh issue view` 核状态，触达 1 条/0 条/多条/非活跃/满页全部分流；
+ * - 入口 2（`fromGitee`）：给出 `--issue` 时，真实执行 `gh issue view` 读单条 Issue 并核对 `dop change view`；
+ * - 零写命令审计覆盖两条路径实际发出的全部子进程调用。
+ */
 export async function runEnterpriseProbe({
   changeId,
-  issueTarget,
+  issueTarget = '',
+  workspaceRepository = '',
   dopBin = 'dop',
   ghBin = 'gh',
   giteeHost = '',
@@ -793,29 +1110,64 @@ export async function runEnterpriseProbe({
     exec(ghBin, ['--version']),
   ]);
 
-  const dopRunner = { run: ({ bin, args }) => exec(bin, args) };
-  const giteeRunner = { run: ({ bin, args }) => exec(bin, args) };
-  const dopAdapter = createDopAdapter({ runner: dopRunner, dopBin, now });
-  const giteeAdapter = createGiteeAdapter({ runner: giteeRunner, cliPath: ghBin, host: giteeHost, now });
+  const parsedIssue = parseQualifiedIssueTarget(issueTarget);
+  const resolvedRepo = text(workspaceRepository) || parsedIssue?.repository || '';
 
+  const makeScopedAdapters = () => {
+    const executedCommands = [];
+    const trackedExec = (bin, args) => {
+      executedCommands.push({ bin, args: [...args] });
+      return exec(bin, args);
+    };
+    return {
+      executedCommands,
+      dopAdapter: createDopAdapter({ runner: { run: ({ bin, args }) => trackedExec(bin, args) }, dopBin, now }),
+      giteeAdapter: createGiteeAdapter({ runner: { run: ({ bin, args }) => trackedExec(bin, args) }, cliPath: ghBin, host: giteeHost, now }),
+    };
+  };
+
+  // 入口 1：从 DOP 变更出发（优先走当前仓库全状态检索 + 逐条 issue view 核状态）
+  const dopSide = makeScopedAdapters();
   const fromDop = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId,
-    issueTarget,
-    dopAdapter,
-    giteeAdapter,
+    issueTarget: resolvedRepo !== '' ? '' : issueTarget,
+    workspaceRepository: resolvedRepo,
+    discoverFromWorkspace: resolvedRepo !== '',
+    dopAdapter: dopSide.dopAdapter,
+    giteeAdapter: dopSide.giteeAdapter,
     giteeHost,
-  });
-  const fromGitee = await verifyDualEntryScenario({
-    entry: 'gitee-issue',
-    changeId,
-    issueTarget,
-    dopAdapter,
-    giteeAdapter,
-    giteeHost,
+    executedCommands: dopSide.executedCommands,
   });
 
+  // 入口 2：从 Gitee Issue 出发（若提供了 --issue，则直接读单条 Issue 并交叉核对 DOP 变更）
+  let fromGitee = null;
+  if (text(issueTarget) !== '') {
+    const giteeSide = makeScopedAdapters();
+    fromGitee = await verifyDualEntryScenario({
+      entry: 'gitee-issue',
+      changeId,
+      issueTarget,
+      workspaceRepository: resolvedRepo,
+      dopAdapter: giteeSide.dopAdapter,
+      giteeAdapter: giteeSide.giteeAdapter,
+      giteeHost,
+      executedCommands: giteeSide.executedCommands,
+    });
+  }
+
   const okStatuses = new Set(['verified', 'verified_by_title_match']);
+  const consistentAcrossEntries = fromGitee === null
+    ? okStatuses.has(fromDop.status)
+    : (
+        okStatuses.has(fromDop.status)
+        && okStatuses.has(fromGitee.status)
+        && fromDop.changeId === fromGitee.changeId
+        && fromDop.issueId === fromGitee.issueId
+        && fromDop.repository === fromGitee.repository
+        && fromDop.requirementRevision.dop.revision === fromGitee.requirementRevision.dop.revision
+        && fromDop.requirementRevision.gitee.revision === fromGitee.requirementRevision.gitee.revision
+      );
 
   return Object.freeze({
     evidenceSource: 'enterprise',
@@ -826,24 +1178,18 @@ export async function runEnterpriseProbe({
     }),
     fromDop,
     fromGitee,
-    consistentAcrossEntries:
-      okStatuses.has(fromDop.status)
-      && okStatuses.has(fromGitee.status)
-      && fromDop.changeId === fromGitee.changeId
-      && fromDop.issueId === fromGitee.issueId
-      && fromDop.repository === fromGitee.repository
-      && fromDop.requirementRevision.dop.revision === fromGitee.requirementRevision.dop.revision
-      && fromDop.requirementRevision.gitee.revision === fromGitee.requirementRevision.gitee.revision,
+    consistentAcrossEntries,
   });
 }
 
 function parseCliArgs(argv) {
-  const opts = { mode: 'synthetic', changeId: '', issueTarget: '', dopBin: 'dop', ghBin: 'gh', giteeHost: '' };
+  const opts = { mode: 'synthetic', changeId: '', issueTarget: '', workspaceRepository: '', dopBin: 'dop', ghBin: 'gh', giteeHost: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--mode') opts.mode = argv[++i] ?? 'synthetic';
     else if (arg === '--change') opts.changeId = argv[++i] ?? '';
     else if (arg === '--issue') opts.issueTarget = argv[++i] ?? '';
+    else if (arg === '--workspace-repo') opts.workspaceRepository = argv[++i] ?? '';
     else if (arg === '--dop-bin') opts.dopBin = argv[++i] ?? 'dop';
     else if (arg === '--gh-bin') opts.ghBin = argv[++i] ?? 'gh';
     else if (arg === '--gitee-host') opts.giteeHost = argv[++i] ?? '';
@@ -854,8 +1200,8 @@ function parseCliArgs(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.mode === 'enterprise') {
-    if (opts.changeId === '' || opts.issueTarget === '') {
-      console.error('用法：--mode enterprise --change <变更号> --issue <owner/repo#数字编号> [--dop-bin dop] [--gh-bin gh] [--gitee-host host]');
+    if (opts.changeId === '' || (opts.issueTarget === '' && opts.workspaceRepository === '')) {
+      console.error('用法：--mode enterprise --change <变更号> (--workspace-repo <owner/repo> | --issue <owner/repo#数字编号>) [--dop-bin dop] [--gh-bin gh] [--gitee-host host]');
       process.exit(2);
     }
     const report = await runEnterpriseProbe(opts);

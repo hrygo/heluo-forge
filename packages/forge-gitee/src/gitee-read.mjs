@@ -32,6 +32,7 @@ import {
 } from './gitee-adapter.mjs';
 
 const VALID_REVISION_KINDS = new Set(Object.values(GITEE_REVISION_KINDS));
+const VALID_REVISION_FIELDS = new Set(['updated_at', 'last_activity_at', 'content_digest']);
 
 /** 只读动作（唯一真源）：入口 `readActions()`、补丁层目录与工具定义都从这里取。 */
 export const GITEE_READ_ACTIONS = Object.freeze([
@@ -326,6 +327,9 @@ function payloadOf(facts) {
   if (typeof facts.source_revision_kind === 'string' && VALID_REVISION_KINDS.has(facts.source_revision_kind)) {
     payload.source_revision_kind = facts.source_revision_kind;
   }
+  if (typeof facts.source_revision_field === 'string' && VALID_REVISION_FIELDS.has(facts.source_revision_field)) {
+    payload.source_revision_field = facts.source_revision_field;
+  }
   if (typeof facts.command === 'string' && facts.command !== '') payload.command = facts.command;
   if (isPlainObject(facts.object)) payload.object = facts.object;
   if (Array.isArray(facts.items)) payload.items = Object.freeze([...facts.items]);
@@ -535,7 +539,7 @@ export function normalizeGiteeReadResult(request = {}) {
       resultRefs,
       missingFields,
       payload,
-      message: '结果里取不到 updated_at：事实版本不可核对，降级 unknown（不编版本号）',
+      message: '结果里取不到修订字段或完整权威载荷：事实版本不可核对，降级 unknown（不编版本号）',
     });
   }
 

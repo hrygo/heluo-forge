@@ -638,6 +638,7 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
   assert.equal(repositoryEnvelope.status, 'succeeded');
   assert.equal(repositoryEnvelope.source_revision, REPO_JSON.last_activity_at);
   assert.equal(repositoryEnvelope.source_revision_kind, 'platform_revision');
+  assert.equal(repositoryEnvelope.source_revision_field, 'last_activity_at');
   assert.equal(runner.calls.length, 1);
 
   const listEnvelope = parseBody(await issue.execute({ target: 'group/repo', list: true, limit: 2 }));
@@ -649,6 +650,7 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
   assert.equal(singleEnvelope.status, 'succeeded');
   assert.match(singleEnvelope.source_revision, /^content:sha256:[0-9a-f]{16}$/u);
   assert.equal(singleEnvelope.source_revision_kind, 'content_digest');
+  assert.equal(singleEnvelope.source_revision_field, 'content_digest');
   assert.notEqual(singleEnvelope.source_revision, ISSUE_JSON.created_at);
   // 详情载荷没有 web_url：宁可 result_refs 为空，也不猜链接。
   assert.deepEqual([...singleEnvelope.result_refs], []);

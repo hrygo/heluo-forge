@@ -192,8 +192,9 @@ export const GITEE_PR_LIST_FIELDS = Object.freeze([
  *
  * 当企业 Gitee CLI 的 `issue view --json` 仅返回完整权威 8 字段而不含 `updated_at` 时，
  * 对**完整未截断的权威载荷**计算稳定内容摘要（`content:sha256:<16hex>`），并显式标明
- * `source_revision_kind: 'content_digest'`（内容版本，非平台修订号）。截断或残缺载荷一律
- * 降级 `unknown`（`MISSING_SOURCE_REVISION` / `OUTPUT_TRUNCATED`），不编版本号。
+ * `source_revision_kind: 'content_digest'`、`source_revision_field: 'content_digest'`
+ * （内容版本，非平台修订号）。截断或残缺载荷一律降级 `unknown`（适配器输出
+ * `MISSING_SOURCE_REVISION`，读层在 `truncated: true` 时归一为 `OUTPUT_TRUNCATED`），不编版本号。
  */
 export const GITEE_REVISION_FIELDS = Object.freeze({
   repositoryView: 'last_activity_at',
@@ -826,21 +827,26 @@ function hasCompleteIssuePayload(raw) {
  */
 export function resolveObjectRevision(command, raw, { truncated = false } = {}) {
   if (truncated === true || !isPlainObject(raw)) {
-    return Object.freeze({ revision: null, kind: null });
+    return Object.freeze({ revision: null, kind: null, field: null });
   }
   const revisionField = GITEE_REVISION_FIELDS[command] ?? 'updated_at';
   const platformRevision = text(raw[revisionField]);
   if (platformRevision !== '') {
-    return Object.freeze({ revision: platformRevision, kind: GITEE_REVISION_KINDS.PLATFORM });
+    return Object.freeze({
+      revision: platformRevision,
+      kind: GITEE_REVISION_KINDS.PLATFORM,
+      field: revisionField,
+    });
   }
   if (command === 'issueView' && hasCompleteIssuePayload(raw)) {
     const digest = createHash('sha256').update(stableStringify(raw), 'utf8').digest('hex').slice(0, 16);
     return Object.freeze({
       revision: `content:sha256:${digest}`,
       kind: GITEE_REVISION_KINDS.CONTENT_DIGEST,
+      field: GITEE_REVISION_KINDS.CONTENT_DIGEST,
     });
   }
-  return Object.freeze({ revision: null, kind: null });
+  return Object.freeze({ revision: null, kind: null, field: null });
 }
 
 /**
@@ -1130,6 +1136,7 @@ export function createGiteeAdapter({
         // 列表不承诺单对象修订号，对象读才要求 created_at/updated_at/last_activity_at。
         source_revision: null,
         source_revision_kind: null,
+        source_revision_field: null,
         observed_at: outcome.observedAt,
         result_refs: Object.freeze([]),
         command: outcome.label,
@@ -1144,7 +1151,7 @@ export function createGiteeAdapter({
     }
     const { value: raw } = unwrapOutput(parseJsonOutcome(outcome.stdout, outcome.label), 'object', outcome.label);
     const { object, missing } = pickFields(raw, projection);
-    const { revision, kind: revisionKind } = resolveObjectRevision(command, raw, { truncated: outcome.truncated });
+    const { revision, kind: revisionKind, field: revisionFieldUsed } = resolveObjectRevision(command, raw, { truncated: outcome.truncated });
     // 链接只认 `web_url`（实测字段名）；取不到就空 result_refs，不拿别的键拼一个像链接的东西。
     const link = text(raw.web_url) || null;
     // 唯一的降级理由：缺事实版本（不许编版本号）。投影清单之外的键本来就不进 object。
@@ -1157,6 +1164,7 @@ export function createGiteeAdapter({
       status: errorCode === null ? 'succeeded' : 'unknown',
       source_revision: revision,
       source_revision_kind: revisionKind,
+      source_revision_field: revisionFieldUsed,
       observed_at: outcome.observedAt,
       result_refs: Object.freeze(link === null ? [] : [link]),
       command: outcome.label,

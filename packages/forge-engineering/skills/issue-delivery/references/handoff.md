@@ -5,13 +5,13 @@
 无论从 **DOP 系统变更** 还是 **Gitee Issue** 进入，都先只读核实，每一步留下“读了什么、读到什么、实际 CLI 版本与时间”：
 
 1. 读变更：`forge_devops_change_context({target:'<变更号>'})` 或 `forge_devops_query({action:'change.read',target})`。得到变更号、验收标准、`source_revision`、`source_revision_kind`。
-2. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`（单条）或 `forge_gitee_issue_read({target:'<owner/repo>', list:true})`（按当前授权仓库检索）。得到标题、正文、状态、`source_revision`、`source_revision_kind` 与 `result_refs`。
+2. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`（单条详情）或 `forge_gitee_issue_read({target:'<owner/repo>', list:true, state:'all'})`（全状态检索当前授权仓库）。注意：企业 `issue list` 默认只查 `state:'created'` 且清单行**不含 `state`**、单次上限 100 条无分页；检索时**必须**显式 `state:'all'`（避免漏掉 `processing` 态已有 Issue），并对每条标题命中候选逐一用 `forge_gitee_issue_read({target:'<owner/repo>#<数字id>'})` 核实真实 `state` 与完整需求版本。
 3. 双入口关联核对（两级口径）：
-   - **一级（平台结构化关联）**：DOP 与 Gitee 双方结构化字段互指**同一系统变更、同一 Issue、唯一仓库**，直接记为平台结构化关联。
-   - **二级（平台无结构化关联时的标题匹配路径）**：当 DOP 无法关联 Issue、仅在 Issue 标题中携带变更号时，在当前已授权的目标仓库只读检索标题含该变更号的 open Issue：
-     - **恰好命中 1 条**：无需停等二次确认，直接复用该 Issue 并继续（在交接记录中如实标注为「标题匹配声明，非平台结构化关联」）；
-     - **命中 0 条**：在当前授权仓库且变更验收条件齐备时，可直接新建标题含变更号的 Issue，并写后回读取得该 Issue 的需求版本再继续；
-     - **命中多条候选、仓库/变更冲突、权限失败或需求版本不可核对**：立即停止，**启动 Teamflow 为 0 次、企业写入为 0 次**，向用户列出具体缺口/候选，**询问如何处理并给出推荐方案**。
+   - **一级（平台结构化关联）**：DOP 与 Gitee 双方结构化字段互指**同一系统变更、同一 Issue、唯一仓库**，直接记为平台结构化关联（以平台结构化关联为权威，不被同名标题候选覆盖）。
+   - **二级（平台无结构化关联时的标题匹配路径）**：当 DOP 无法关联 Issue、仅在 Issue 标题中携带变更号时，在当前已授权的目标仓库按 `state:'all'` 只读检索标题含该变更号的候选，并逐条 `issue view` 核实 `state`（仅活跃态 `created` / `processing` / `open` 计入有效候选，`finished` / `rejected` 等关闭态一律不复用）：
+     - **恰好命中 1 条活跃 Issue**：无需停等二次确认，直接复用该 Issue 并继续（在交接记录中如实标注为「标题匹配声明，非平台结构化关联」）；
+     - **命中 0 条活跃 Issue（前提：清单已全量覆盖，即 `count < 100` 且 `total_count <= count`）**：在当前授权仓库且变更验收条件齐备时，经 `@heluo/forge-policy` 门禁与当前用户 IAM 身份受控新建标题含变更号的 Issue，并写后回读取得该 Issue 的需求版本再继续；若清单满页（达到 100 条上限）或 `total_count > count`（未查全），**不得下 0 条结论，也不得自动建单**，直接停住询问用户；
+     - **命中多条活跃候选、仅命中非活跃/已关闭 Issue、仓库/变更冲突、权限失败或需求版本不可核对**：立即停止，**启动 Teamflow 为 0 次、企业写入为 0 次**，向用户列出具体缺口/候选，**询问如何处理并给出推荐方案**。
 4. 核对需求版本：优先采用平台真实修订字段（`source_revision_kind: 'platform_revision'`，如 `updated_at`）。平台未提供修订字段时，只能对**完整未截断的权威读取载荷**计算稳定内容摘要（`source_revision_kind: 'content_digest'`），并明确标注“内容版本，非平台修订号”；**禁止以不可变的 `created_at` 冒充需求版本**。
 
 ## 2. 已有 run 查询
