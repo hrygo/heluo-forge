@@ -463,6 +463,12 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.ok(expandedRule, '角色放大只发生在带字标的展开按钮内');
   assert.match(expandedRule[1], /inline-size:\s*36px/u);
   assert.match(expandedRule[1], /block-size:\s*36px/u);
+  const expandedButtonRule = /button:has\(\.heluo-brand-name\)\s*\{([^}]+)\}/u.exec(css);
+  assert.ok(expandedButtonRule, '展开按钮应参与响应式横向伸缩');
+  assert.match(expandedButtonRule[1], /flex:\s*1 1 auto/u);
+  const brandNameRule = /\.heluo-brand-name\s*\{([^}]+)\}/u.exec(css);
+  assert.ok(brandNameRule, '展开品牌名应具备响应式宽度规则');
+  assert.match(brandNameRule[1], /inline-size:\s*100%/u);
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
@@ -496,6 +502,7 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(frameChat.type, frameHero.type, '切换首页与对话态时宿主子节点的父级保持稳定');
   assert.equal(frameChat.props.className, 'heluo-hero-frame');
   assert.equal(frameChat.props.onClick, undefined);
+  assert.equal(frameChat.props.onDoubleClick, undefined);
   assert.deepEqual(frameChat.children, [...frameHero.children.slice(0, -1).map(() => null), content], '只移除装饰层，宿主子节点保持位置');
 
   const iconSvg = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
@@ -544,6 +551,7 @@ function mountCangchiFrame({
   titleReady = true,
   badgeReady = true,
   faceReady = true,
+  selectedTextRects,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
@@ -922,6 +930,14 @@ function mountCangchiFrame({
     },
   });
   markNode.parentElement = frameNode;
+  if (selectedTextRects) {
+    sandbox.window.getSelection = () => ({
+      isCollapsed: false,
+      anchorNode: { parentElement: frameNode },
+      rangeCount: 1,
+      getRangeAt: () => ({ getClientRects: () => selectedTextRects }),
+    });
+  }
   fakeDoc.querySelector = (selector) => frameNode.querySelector(selector);
   const attachTitle = () => {
     titleReady = true;
@@ -944,6 +960,7 @@ function mountCangchiFrame({
     plugin,
     drawCalls,
     offscreenCanvases,
+    flightCanvas: flightNode,
     replayBeforeAttach,
     replayButton,
     mascotDraws,
@@ -952,6 +969,7 @@ function mountCangchiFrame({
     standaloneReplayButton: () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0],
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
     styleReads: () => computedStyleCalls,
+    scroll() { fakeDoc.dispatchEvent(new Event('scroll')); },
     layoutReads: () => layoutReads,
     pendingFrames: () => rafQueue.size,
     observedElements: () => resizeObservers.reduce((total, observer) => total + observer.targets.size, 0),
@@ -963,11 +981,18 @@ function mountCangchiFrame({
         if (rafQueue.delete(id)) callback(nowMs);
       }
     },
-    replay() {
-      element.props.onClick({
-        button: 0,
-        target: { closest: () => null },
-        currentTarget: { contains: () => false },
+    charButton(trigger) {
+      return findNodes(render(frameTree)[0], (node) => node.type === 'button' && node.props?.['data-heluo-trigger'] === trigger)[0];
+    },
+    clickChar(trigger) {
+      const button = this.charButton(trigger);
+      assert.ok(button, `字标触发按钮 ${trigger} 应已就绪`);
+      button.props.onClick({ button: 0, target: new FakeElement('BUTTON'), currentTarget: frameNode });
+    },
+    replay(clientX = 0, clientY = 0) {
+      element.props.onDoubleClick({
+        button: 0, clientX, clientY,
+        target: frameNode, currentTarget: frameNode,
       });
     },
     activateBadge() {
@@ -975,7 +1000,7 @@ function mountCangchiFrame({
       assert.ok(button, '徽章已就绪并提供原生按钮');
       const event = { button: 0, target: markNode, currentTarget: markNode };
       button.props.onClick(event);
-      element.props.onClick({ ...event, currentTarget: frameNode });
+      element.props.onDoubleClick({ ...event, currentTarget: frameNode });
     },
     focusEditor(contentEditable = false) {
       const target = new FakeElement(contentEditable ? 'DIV' : 'TEXTAREA');
@@ -1053,15 +1078,21 @@ test('苍螭脊柱连续游进并兼容逐帧复用的 48 节缓冲', (t) => {
   assert.deepEqual(pooled[24], { ...first[24] });
 });
 
-test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样式或布局', (t) => {
+test('默认不自动播放，空白处双击循环触发实体金红龙与数字字符龙，画布逐帧免读样式或布局', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const { drawCalls } = frame;
   frame.step(400);
+  assert.equal(frame.mode(), null, '挂载后默认静默，不自动播放');
+  assert.equal(drawCalls.bounds, null);
+  assert.equal(frame.pendingFrames(), 0);
+
+  frame.replay();
+  frame.step(400);
   assert.equal(frame.mode(), 'pixels');
-  assert.ok(dragonBody(drawCalls.paints, 'pixels'), '金红龙应自动显现');
-  assert.ok(drawCalls.paints.some(({ colors, margin }) => margin > 0 && colors.includes('#d97706')), '首播带有金色描边');
-  assert.equal(drawCalls.measureText, 0, '实体首播不会构建数字纹理');
+  assert.ok(dragonBody(drawCalls.paints, 'pixels'), '首次双击空白区域应触发实体金红龙');
+  assert.ok(drawCalls.paints.some(({ colors, margin }) => margin > 0 && colors.includes('#d97706')), '实体神龙带有金色描边');
+  assert.equal(drawCalls.measureText, 0, '实体龙不会构建数字纹理');
   const firstBounds = drawCalls.bounds;
   const reads = [frame.styleReads(), frame.layoutReads(), drawCalls.measureText];
   for (let step = 0; step < 8; step++) frame.step(140);
@@ -1072,7 +1103,7 @@ test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样�
   frame.step(3680);
   assert.equal(frame.mascotState(), 'notice', '收势时龙回望，徽章内的小原作出回应');
   assert.ok(frame.mascotSignal() > 0.5, '小原的清单星光出现');
-  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] }, '首播期间小原留在徽章内');
+  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] }, '独游期间小原留在徽章内');
   frame.step(380);
   assert.ok(drawCalls.bounds, '5580ms 时仍有可见龙身');
   frame.step(20);
@@ -1083,17 +1114,62 @@ test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样�
   frame.replay();
   frame.step(1600);
   assert.equal(frame.mode(), 'code');
-  assert.ok(dragonBody(drawCalls.paints, 'code'), '重放应绘制冷色数字龙');
+  assert.ok(dragonBody(drawCalls.paints, 'code'), '再次双击空白区域应绘制冷色数字字符龙');
   assert.equal(drawCalls.measureText, 32, '数字龙只测量一次离屏纹理短语');
   assert.ok(['¥', '₿', 'AI', 'LLM'].every((symbol) => drawCalls.codeTexts.has(symbol)), '数字纹理包含量化符号和 AI 词汇');
   assert.ok([...drawCalls.texts].some((text) => /[¥$€₿‰∑∇αβΔλ∞⊗]|AI/u.test(text)), '数字龙尾流包含量化或 AI 符号');
   frame.step(3980);
-  assert.ok(drawCalls.bounds, '数字重放在 5580ms 时仍可见');
+  assert.ok(drawCalls.bounds, '数字神龙在 5580ms 时仍可见');
   frame.step(20);
-  assert.equal(drawCalls.bounds, null, '数字重放也在 5600ms 时清屏');
+  assert.equal(drawCalls.bounds, null, '数字神龙也在 5600ms 时清屏');
+
+  frame.replay();
+  frame.step(400);
+  assert.equal(frame.mode(), 'pixels', '第三次双击空白区域应循环回到实体神龙');
 });
 
-test('首页首次可见且画布尺寸有效时自播一次，减动效模式保持静止', (t) => {
+test('双击空白处绕过浏览器自动选中的附近文字，直接双击文字不出动', (t) => {
+  const frame = mountCangchiFrame({ selectedTextRects: [domRect(420, 296, 60, 18), domRect(420, 321, 80, 18)] });
+  t.after(frame.dispose);
+
+  frame.replay(430, 330);
+  assert.equal(frame.mode(), null, '双击选中文字应留在静止状态');
+
+  for (const mode of ['pixels', 'code', 'pixels']) {
+    frame.replay(490, 304);
+    assert.equal(frame.mode(), mode, '光标落在文字行的实际选区之外时应出动');
+  }
+});
+
+test('点击「原」触发实体神龙，点击「新」触发数字神龙，且不打乱空白双击循环与小原驭龙顺序', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  const yuanBtn = frame.charButton('pixels');
+  const xinBtn = frame.charButton('code');
+  assert.equal(textOf(yuanBtn), '原');
+  assert.equal(textOf(xinBtn), '新');
+
+  frame.clickChar('code');
+  frame.step(400);
+  assert.equal(frame.mode(), 'code', '点击「新」应直接触发数字神龙');
+  assert.ok(dragonBody(frame.drawCalls.paints, 'code'));
+  assert.equal(frame.mascotState(), null);
+
+  frame.clickChar('pixels');
+  frame.step(400);
+  assert.equal(frame.mode(), 'pixels', '点击「原」应直接触发实体神龙');
+  assert.ok(dragonBody(frame.drawCalls.paints, 'pixels'));
+
+  // 空白处双击仍按「实体 → 字符 → 实体」独立循环
+  frame.replay();
+  assert.equal(frame.mode(), 'pixels', '首次空白双击仍为实体神龙');
+  frame.replay();
+  assert.equal(frame.mode(), 'code', '再次空白双击切换为字符神龙');
+  frame.replay();
+  assert.equal(frame.mode(), 'pixels', '第三次空白双击循环回实体神龙');
+});
+
+test('首页可见性与尺寸就绪后保持静默不自播，减动效模式禁用交互触发', (t) => {
   const background = mountCangchiFrame({ hidden: true });
   const visibleTitle = domRect(420, 285, 273, 50);
   const zeroSize = mountCangchiFrame({ width: 0, height: 0, titleRect: visibleTitle });
@@ -1104,12 +1180,16 @@ test('首页首次可见且画布尺寸有效时自播一次，减动效模式�
   }
 
   background.show(true);
-  assert.equal(background.mode(), 'pixels', '后台挂载后回到前台应开始自播');
+  assert.equal(background.mode(), null, '后台挂载后回到前台不应自动播放');
+  assert.ok(background.replayButton(), '前台就绪后应激活交互按钮');
   zeroSize.resize(1200, 720);
   zeroSize.step(30);
-  assert.equal(zeroSize.mode(), 'pixels', '画布获得有效尺寸时应开始自播');
+  assert.equal(zeroSize.mode(), null, '画布获得有效尺寸后不应自动播放');
+  assert.ok(zeroSize.replayButton(), '获得有效尺寸后应激活交互按钮');
 
   for (const frame of [background, zeroSize]) {
+    frame.replay();
+    assert.equal(frame.mode(), 'pixels');
     frame.step(5600);
     assert.equal(frame.drawCalls.bounds, null, '播放完后画布还原为空');
     const fills = frame.drawCalls.fill;
@@ -1117,14 +1197,17 @@ test('首页首次可见且画布尺寸有效时自播一次，减动效模式�
     frame.show(true);
     frame.resize(1000, 640);
     frame.step(30);
-    assert.equal(frame.mode(), 'pixels');
-    assert.equal(frame.drawCalls.fill, fills, '后续可见性和尺寸变化不应再次触发自播');
+    assert.equal(frame.drawCalls.fill, fills, '后续可见性和尺寸变化不应自动触发播放');
   }
 
   reduced.show(true);
   reduced.resize(1200, 720);
   reduced.step(30);
   assert.equal(reduced.mode(), null);
+  assert.equal(reduced.replayButton(), undefined);
+  assert.equal(reduced.charButton('pixels'), undefined);
+  assert.equal(reduced.charButton('code'), undefined);
+  reduced.replay();
   assert.equal(reduced.drawCalls.fill, 0);
 });
 
@@ -1132,6 +1215,7 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
+    frame.replay();
     assert.equal(frame.mode(), mode);
     for (const [elapsed, phase] of [[500, '起势'], [4600, '收势']]) {
       const before = frame.drawCalls.emblem;
@@ -1140,7 +1224,6 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
       assert.equal(frame.drawCalls.mainMask, 0, `${mode} 模式${phase}应保留主画布轮廓外的龙印`);
     }
     frame.step(500);
-    if (mode === 'pixels') frame.replay();
   }
 });
 
@@ -1148,6 +1231,7 @@ test('两种模式的龙头从十点钟方向出发顺时针游满一圈', (t) =
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
+    frame.replay();
     const heads = [];
     let previous = 0;
     for (const elapsed of [120, ...Array.from({ length: 21 }, (_, i) => 320 + 235 * i), 5410]) {
@@ -1173,13 +1257,13 @@ test('两种模式的龙头从十点钟方向出发顺时针游满一圈', (t) =
       travelled += clockwise;
     }
     assert.ok(Math.abs(travelled - 2 * Math.PI) < 0.25, `${mode} 完成一圈后在起势附近收尾`);
-    if (mode === 'pixels') frame.replay();
   }
 });
 
-test('首播的冷色光纹沿已经绘出的鳞缘几何移动', (t) => {
+test('实体龙的冷色光纹沿已经绘出的鳞缘几何移动', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
+  frame.clickChar('pixels');
   for (const elapsed of [1050, 350, 2960]) {
     frame.step(elapsed);
     const { paints } = frame.drawCalls;
@@ -1215,6 +1299,7 @@ for (const { viewport, width, height, left, titleRect, badgeRect, composerRect }
     const frame = mountCangchiFrame({ width, height, left, top, titleRect, badgeRect, composerRect });
     t.after(frame.dispose);
     for (const mode of ['pixels', 'code']) {
+      frame.replay();
       assert.equal(frame.mode(), mode);
       let previous = 0;
       for (const elapsed of [120, ...Array.from({ length: 25 }, (_, i) => 300 + 210 * i), 5500]) {
@@ -1232,12 +1317,11 @@ for (const { viewport, width, height, left, titleRect, badgeRect, composerRect }
           assert.equal(collides, false, `${mode} ${elapsed}ms 绘制路径应避开${label}`);
         }
       }
-      if (mode === 'pixels') frame.replay();
     }
   });
 }
 
-test('标题未挂载时等待，品牌锁标挂载后开始首播', (t) => {
+test('标题未挂载时等待，品牌锁标挂载后启用交互触发', (t) => {
   const frame = mountCangchiFrame({ width: 390, height: 740, titleReady: false });
   t.after(frame.dispose);
   frame.step(600);
@@ -1247,13 +1331,15 @@ test('标题未挂载时等待，品牌锁标挂载后开始首播', (t) => {
 
   frame.attachTitle();
   frame.step(30);
+  assert.equal(frame.mode(), null, '锁标就绪后默认不自动播放');
+  assert.ok(frame.replayButton());
+  frame.replay();
   frame.step(500);
   assert.equal(frame.mode(), 'pixels');
-  assert.ok(frame.replayButton());
-  assert.ok(frame.drawCalls.bounds, '品牌锁标与徽章就绪后能正常绘制');
+  assert.ok(frame.drawCalls.bounds, '品牌锁标与徽章就绪后触发能正常绘制');
 });
 
-test('窄屏顶部余量不足时保持静态，尺寸恢复后首播', (t) => {
+test('窄屏顶部余量不足时保持静态，尺寸恢复后可触发游龙', (t) => {
   const frame = mountCangchiFrame({
     width: 320, height: 400, titleRect: domRect(32, 121, 255, 50),
   });
@@ -1265,9 +1351,11 @@ test('窄屏顶部余量不足时保持静态，尺寸恢复后首播', (t) => {
 
   frame.resize(320, 560, domRect(29.516, 192, 253.953, 50));
   frame.step(30);
+  assert.ok(frame.replayButton());
+  assert.equal(frame.mode(), null, '尺寸恢复后默认静默');
+  frame.replay();
   frame.step(500);
   assert.equal(frame.mode(), 'pixels');
-  assert.ok(frame.replayButton());
   assert.ok(frame.drawCalls.bounds?.maxY < 192 - 40);
 });
 
@@ -1288,9 +1376,10 @@ for (const { eventType, label } of [
   { eventType: 'compositionstart', label: '中文输入法组合' },
   { eventType: 'beforeinput', label: 'Lexical 拦截的原生 beforeinput 事件' },
 ]) {
-  test(`${label}触发首播及时收势并保留编辑焦点`, (t) => {
+  test(`${label}触发播放中游龙及时收势并保留编辑焦点`, (t) => {
     const frame = mountCangchiFrame();
     t.after(frame.dispose);
+    frame.replay();
     frame.step(550);
     const editor = frame.focusEditor(eventType === 'beforeinput');
     const beforeFocus = frame.drawCalls.bounds;
@@ -1330,13 +1419,13 @@ test('窄而高的画布为两种游动模式保留边距且不绘制游动轨�
   const frame = mountCangchiFrame({ width: 320, height: 600 });
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
+    frame.replay();
     assert.equal(frame.mode(), mode);
     frame.step(2000);
     assert.equal(frame.drawCalls.orbit, undefined, `${mode} 模式不应绘制游动轨迹椭圆`);
     const { minX, maxX, minY, maxY } = frame.drawCalls.bounds;
     assert.ok(minX >= 10 && maxX <= 310, `${mode} 模式的龙身水平绘制应保留安全边距`);
     assert.ok(minY > 0 && maxY < 600, `${mode} 模式的龙身应完整留在画布内，垂直范围 ${minY}–${maxY}`);
-    if (mode === 'pixels') frame.replay();
   }
 });
 
@@ -1344,6 +1433,7 @@ test('宿主切换深色主题标记后更新金红龙、数字龙与离屏纹�
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const colors = () => new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
+  frame.replay();
   frame.step(400);
   assert.ok(colors().has('#b91c1c'));
 
@@ -1374,6 +1464,7 @@ test('宿主切换深色主题标记后更新金红龙、数字龙与离屏纹�
 test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
+  frame.replay();
   frame.step(1600);
   const boundsBeforeCollapse = frame.drawCalls.bounds;
   const clearsBeforeCollapse = frame.drawCalls.clear;
@@ -1397,6 +1488,7 @@ test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置�
 test('页签隐藏时改变画布尺寸也保留暂停进度，卸载时释放绘制资源', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
+  frame.replay();
   frame.step(1400);
   const boundsBeforeHide = frame.drawCalls.bounds;
   const clearsBeforeHide = frame.drawCalls.clear;
@@ -1990,5 +2082,73 @@ test('品牌客户端不扫描、不改写页面正文（变异证明）', () =>
   ]) {
     assert.doesNotMatch(source, guard, label);
     assert.match(`${source}\n// ${label}: document.body querySelectorAll('*') alt*=`, guard, `守卫自身要能认出${label}`);
+  }
+});
+
+test('骑乘飞行画布按需分配显存，独游与收势后保持零尺寸释放', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  assert.ok(frame.flightCanvas, '帧层应挂载飞行画布');
+  frame.step(400);
+  assert.equal(frame.flightCanvas.width, 0, '首播独游期间不分配飞行画布像素缓冲');
+  assert.equal(frame.flightCanvas.height, 0);
+
+  frame.activateBadge();
+  frame.step(80);
+  assert.ok(frame.flightCanvas.width > 0 && frame.flightCanvas.height > 0, '进入驭龙模式后按需分配飞行画布');
+
+  frame.step(7000);
+  assert.equal(frame.flightCanvas.width, 0, '驭龙收势后即时释放飞行画布显存');
+  assert.equal(frame.flightCanvas.height, 0);
+});
+
+test('滚动事件只刷新轨道布局，不触发 getComputedStyle 样式重算', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  frame.step(300);
+  const stylesBefore = frame.styleReads();
+  const layoutsBefore = frame.layoutReads();
+  frame.scroll();
+  frame.step(20);
+  assert.ok(frame.layoutReads() > layoutsBefore, '滚动后应更新轨道几何布局');
+  assert.equal(frame.styleReads(), stylesBefore, '滚动事件不应触发 getComputedStyle');
+});
+
+test('鳞片合批显著压低单帧绘制指令数，数字模式仅在脉冲波峰局部点亮', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  // pixels 模式脉冲波峰帧（1050ms）与非波峰帧（3200ms）
+  frame.clickChar('pixels');
+  frame.step(1050);
+  const pixelsWavePaints = frame.drawCalls.paints.length;
+  assert.ok(pixelsWavePaints < 180, `pixels 波峰帧绘制调用应受合批控制，实际 ${pixelsWavePaints}`);
+  frame.step(2150);
+  const pixelsCalmPaints = frame.drawCalls.paints.length;
+  assert.ok(pixelsCalmPaints < 60, `pixels 非波峰帧应高度合批，实际 ${pixelsCalmPaints}`);
+
+  // code 模式非波峰帧（3200ms）仅保留轻骨架，不堆叠静态鳞片
+  frame.step(2500);
+  frame.clickChar('code');
+  frame.step(3200);
+  assert.equal(frame.mode(), 'code');
+  const codeCalmPaints = frame.drawCalls.paints.length;
+  assert.ok(codeCalmPaints < 60, `code 非波峰帧应避免静态鳞片堆叠，实际 ${codeCalmPaints}`);
+});
+
+test('小原驭龙精雕：双模领巾、双层清单板与四角星光随形态换色', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const [mode, scarfColor, cardBack, starColor] of [
+    ['pixels', '#c83424', '#f2b857', '#ffe694'],
+    ['code', '#1e63d6', '#67a6f8', '#b8f7ff'],
+  ]) {
+    frame.activateBadge();
+    frame.step(1400);
+    assert.equal(frame.mode(), mode);
+    const colors = new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
+    assert.ok(colors.has(scarfColor), `${mode} 驭龙态应绘制对应色系的驭风领巾`);
+    assert.ok(colors.has(cardBack), `${mode} 驭龙态应绘制双层清单板的背卡`);
+    assert.ok(colors.has(starColor), `${mode} 驭龙态应绘制标志性四角星光`);
+    frame.step(6000);
   }
 });

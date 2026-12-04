@@ -114,3 +114,16 @@ test('the package ships plugin display metadata and an icon', async () => {
     assert.ok(meta.meta.description);
   }
 });
+
+test('the bottom-left launcher uses the official XiaoYuan Guard icon bytes verbatim', async () => {
+  const client = await read('client.js');
+  const asset = await readFile(join(here, '../../docs/assets/branding/cyber-long/sub-brands/guard/app-icon-64.png'));
+  const expectedBase64 = asset.toString('base64');
+  const match = client.match(/const GUARD_AVATAR = 'data:image\/png;base64,'([\s\S]*?);/);
+  assert.ok(match, 'GUARD_AVATAR data URI must exist in client.js');
+  const embeddedBase64 = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).join('');
+  assert.equal(embeddedBase64, expectedBase64);
+  assert.doesNotMatch(client, /SHIELD_PATHS|forge-iam 精炼盘龙护盾/);
+  assert.match(client, /src: GUARD_AVATAR/);
+  assert.match(client, /fiam-guard-icon/);
+});

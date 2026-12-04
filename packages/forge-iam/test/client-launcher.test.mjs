@@ -51,6 +51,31 @@ test('launcher diagnostics exclude account identifiers, URLs and device labels',
   assert.equal(JSON.parse(copied).iamState, 'ready');
 });
 
+test('a new launcher notice keeps its full display time after a previous copy', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  let clipboardBlocked = false;
+  const panel = await mountPanel(async () => Response.json({ state: 'ready', principal: 'E90210' }), {
+    componentId: 'forge-iam-launcher', componentProps: { wide: true },
+    navigator: { clipboard: { async writeText() {
+      if (clipboardBlocked) throw new Error('Clipboard unavailable');
+    } } },
+  });
+  t.after(() => panel.close());
+  const launcher = panel.render().children.find(node => node?.props?.className === 'fiam-launcher-btn');
+  const menu = () => panel.render().children.find(node => node?.type?.name === 'IamLauncherMenu');
+  launcher.props.onClick({ stopPropagation() {} });
+
+  await menu().props.onCopyDiagnostics();
+  assert.equal(menu().props.notice, '脱敏诊断信息已复制');
+  panel.advanceTime(2000);
+  clipboardBlocked = true;
+  await menu().props.onCopyDiagnostics();
+  panel.advanceTime(500);
+  assert.equal(menu().props.notice, '复制失败');
+  panel.advanceTime(1500);
+  assert.equal(menu().props.notice, null);
+});
+
 test('launcher displays principal in wide mode and distinguishes owner-mismatch and model counts', async t => {
   const { mountPanel } = await import('./support/client-panel.mjs');
   const view = {
@@ -72,18 +97,30 @@ test('launcher displays principal in wide mode and distinguishes owner-mismatch 
 });
 
 for (const wide of [true, false]) {
-  test(`the ${wide ? 'wide' : 'collapsed'} account launcher reuses the signed-in account avatar`, async t => {
+  test(`the ${wide ? 'wide' : 'collapsed'} account launcher uses the XiaoYuan Guard icon`, async t => {
     const { mountPanel } = await import('./support/client-panel.mjs');
     const panel = await mountPanel(async () => Response.json({
       state: 'ready', principal: 'E90210', gatewayCredential: { state: 'unconfigured' },
     }), { componentId: 'forge-iam-launcher', componentProps: { wide } });
     t.after(() => panel.close());
     const main = panel.render().children.find((node) => node?.props?.className === 'fiam-launcher-btn');
-    assert.equal(panel.text(main.children[0]), '90');
+    assert.match(main.props['aria-label'], /E90210.*已登录/u);
+    const [launcherAvatar] = main.children[0].children;
+    assert.equal(typeof launcherAvatar?.type, 'function', 'the launcher renders a guard avatar');
+    const launcherIcon = launcherAvatar.type(launcherAvatar.props);
+    assert.equal(launcherIcon.type, 'img');
+    assert.equal(launcherIcon.props.className, 'fiam-guard-icon');
+    assert.ok(launcherIcon.props.src?.startsWith('data:image/png;base64,'));
+
     main.props.onClick({ stopPropagation() {} });
     const menu = panel.render().children.find((node) => node?.type?.name === 'IamLauncherMenu');
     const header = menu.type(menu.props).children.find((node) => node?.props?.className === 'fiam-launcher-menu-header');
-    assert.equal(panel.text(header.children[0]), '90');
+    const [headerAvatar] = header.children[0].children;
+    assert.equal(typeof headerAvatar?.type, 'function', 'the menu header renders a guard avatar');
+    const headerIcon = headerAvatar.type(headerAvatar.props);
+    assert.equal(headerIcon.type, 'img');
+    assert.ok(headerIcon.props.src === launcherIcon.props.src, 'the menu and launcher use the same icon');
+    assert.match(panel.text(header), /E90210.*企业账号已登录/u);
   });
 }
 
