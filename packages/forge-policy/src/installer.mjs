@@ -211,8 +211,8 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     const epoch = (storeEpoch += 1);
     let roots = [];
     try {
-      // The managed launcher uses the Host binding. The standalone CLI
-      // still resolves its directory through the environment or default.
+      // The managed Host selects its own store before CLI binding. The
+      // standalone CLI resolves its directory through the environment or default.
       if (location.pinned !== true) {
         const declared = process.env[STORE_DIRECTORY_ENV];
         if (typeof declared === 'string' && declared.trim() !== '') {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
+import { readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const inject = ['loader'];
@@ -47,7 +47,7 @@ export function apply(ctx) {
         await rename(alias, alias + '.previous');
         await symlink(next, alias, 'dir');
         const { directory, keyDirectory } = root.get('credentials-store-location');
-        result.storeLocation = await Promise.all([realpath(directory), realpath(keyDirectory)]);
+        result.storeLocation = [directory, keyDirectory];
         result.protectedStoreLocation = root.get('policy').storeDirectories();
       }
       if (input.reload === 'drop-iam') {

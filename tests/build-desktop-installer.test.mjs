@@ -85,6 +85,25 @@ test('配置逐字段来自身份真源：appId/GUID/productName/可执行名/�
   assert.equal(config.mac.icon, join(BRAND_DIR, 'icons', 'app-icon.icns'));
 });
 
+test('Windows 卸载在 CLI 清理失败时停止删除应用文件并保留原入口', (t) => {
+  const root = temp(t);
+  const config = builderConfig({
+    identity: readAppIdentity(identityFile(root)), version: '1.2.3', resourcesDir: 'r', iconsDir: 'i', appDir: 'a', outputDir: 'o',
+  });
+  const include = readFileSync(config.nsis.include, 'utf8');
+  assert.match(include, /ClearErrors\s+ExecWait[^\n]+--unregister-cli[^\n]+\$R0/u);
+  const failure = include.match(/\$\{If\} \$\{Errors\}\s+\$\{OrIf\} \$R0 != 0([^]*?)\$\{EndIf\}/u);
+  assert.ok(failure, 'both launch failure and a nonzero child status suspend uninstall');
+  assert.match(failure[1], /MessageBox[^\n]+\/SD IDOK/u);
+  assert.match(failure[1], /SetErrorLevel 2\s+Quit/u);
+  const pkg = appBuilderPackage();
+  if (pkg !== null) {
+    const template = readFileSync(join(dirname(pkg), 'templates', 'nsis', 'uninstaller.nsh'), 'utf8');
+    const hook = template.indexOf('!insertmacro customUnInstall');
+    assert.ok(hook >= 0 && hook < template.indexOf('RMDir /r $INSTDIR'));
+  }
+});
+
 test('配置反向：换掉身份任一字段，配置随之偏离真源（判据会失败）', (t) => {
   const root = temp(t);
   const real = builderConfig({ identity: readAppIdentity(identityFile(root)), version: '1', resourcesDir: 'r', iconsDir: 'i', appDir: 'a', outputDir: 'o' });

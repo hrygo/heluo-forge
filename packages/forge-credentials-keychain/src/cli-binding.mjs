@@ -379,13 +379,19 @@ function policyInputsOf(profile, dir, enterprise, policyDirectory, bootTime) {
   return Object.fromEntries(inputs);
 }
 
+export function cliSessionForProfile(profile) {
+  if (typeof profile?.dir !== 'string' || !isAbsolute(profile.dir)) return null;
+  if (profile.name === 'web') return 'web';
+  if (profile.name === 'heluo-desktop') return 'desktop';
+  return null;
+}
+
 /** Capture the selected Host's sources before publishing its credential services. */
 export function prepareCliBinding(profile, {
   desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin,
   resolution, onUnavailable,
 } = {}) {
-  if (typeof profile?.dir !== 'string' || !isAbsolute(profile.dir)) return null;
-  const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
+  const session = cliSessionForProfile(profile);
   if (session === null) return null;
   const targetPath = join(profile.dir, TARGET);
   const activationPath = join(profile.dir, ACTIVATION);

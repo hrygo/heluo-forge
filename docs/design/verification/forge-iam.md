@@ -24,6 +24,8 @@
 
 **受管目录、维护与撤销**（2026-12-04，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 在自定义目录且未设置 CLI 环境变量时发布有效回执，守卫在别名重指向后仍覆盖实际数据与密钥目录。等待 stdin 时删除安装回执或改动 IAM 入口，CLI 退出 4 且未写库。维护锁占用期间，桌面升级和托盘重置均保留旧 profile 与首启记录。模拟最后一端清理失败后，同一运行时入口可重试并还原 PATH。Windows 使用托管作业中的隔离 Path 适配器复测，图形卸载留在目标机验收范围。 [真实 Host](../../../tests/forge-enterprise-host.test.mjs) · [CLI 管理](../../../packages/forge-iam/test/cli-reader.test.mjs) · [桌面归档](../../../services/forge-desktop/test/shell.test.mjs) · [卸载重试](../../../tests/iam-cli-registration.test.mjs)
 
+**冷绑定故障和卸载终止**（2026-12-05，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 的 Web Host 在冷绑定锁被占用时仍提供凭据服务，且自定义目录别名改指后仍保护实际数据目录与密钥目录。离线用例确认这一路径保持惰性初始化。Windows 安装器结构用例核对了已锁定的 electron-builder 模板和实际引用的 NSIS 回调，确认助手启动失败或返回非零时在删除文件前退出。图形卸载过程仍待 Windows 目标机验收。 [真实 Host](../../../tests/forge-enterprise-host.test.mjs) · [冷启动故障用例](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [安装器回调测试](../../../tests/build-desktop-installer.test.mjs)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

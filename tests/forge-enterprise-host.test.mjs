@@ -381,12 +381,13 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
-for (const { name, profile, overlay, disabledIam = false, obstruct = false, bound, verifyLocation = false } of [
+for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy = false, bound, verifyLocation = false } of [
   { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
   { name: 'Web with an unusable generation path', profile: 'web', obstruct: true, bound: false },
+  { name: 'Web with a busy cold binding and custom store', profile: 'web', busy: true, bound: false, verifyLocation: process.platform !== 'win32' },
 ]) {
   test(`real Host CLI binding: ${name}`, options, (t) => {
     const fixture = setup(t, { managed: true, installed: [], profile, disabledIam });
@@ -402,6 +403,11 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
       installRecordSha256: hash(join(dir, INSTALL_RECORD_FILE)),
     }));
     if (obstruct) mkdirSync(activation);
+    if (busy) {
+      const lock = join(dir, '.heluo-iam-cli-write.lock');
+      mkdirSync(lock);
+      writeFileSync(join(lock, `${process.pid}-abcdef`), '');
+    }
     const otherPatch = join(fixture.root, 'unrelated.patch.yml');
     if (overlay === 'other') writeFileSync(otherPatch, '- id: heluo-policy\n  config:\n    audit:\n      keepDays: 17\n');
     const args = overlay ? ['--patch', overlay === 'foundation' ? runtimePatch : otherPatch] : [];
@@ -428,7 +434,8 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
       assert.equal(result.before.base?.profile, profile);
       assert.equal(result.iamSignedIn, false, 'publishing does not require a signed-in user');
     }
-    if (!obstruct) {
+    if (busy) assert.equal(existsSync(activation), false);
+    if (!obstruct && !busy) {
       const { bindingId } = JSON.parse(readFileSync(activation));
       const receipt = join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
       assert.equal(existsSync(receipt), bound);
@@ -438,12 +445,13 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
         assert.equal(proof.installId, installId);
         assert.equal(proof.bindingId, bindingId);
         assert.equal(proof.inputs[pipeline], hash(pipeline));
-        if (verifyLocation) {
-          assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
-          assert.deepEqual(result.storeLocation, ['credentials', 'credentials.keys'].map((name) => realpathSync(join(first, name))));
-          assert.deepEqual(result.protectedStoreLocation, result.storeLocation);
-        }
+        if (verifyLocation) assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
       }
+    }
+    if (verifyLocation) {
+      const mounted = realpathSync(first);
+      assert.deepEqual(result.storeLocation, ['credentials', 'credentials.keys'].map((name) => join(mounted, name)));
+      assert.deepEqual(result.protectedStoreLocation, result.storeLocation);
     }
   });
 }

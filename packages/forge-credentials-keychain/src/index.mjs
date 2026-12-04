@@ -1,12 +1,12 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { createDefaultBackend } from './backend-registry.mjs';
 import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from './provider.mjs';
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
-import { activeCliPolicyDirectory, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
+import { activeCliPolicyDirectory, cliSessionForProfile, hasReadyCliIam, prepareCliBinding, withCliManagement } from './cli-binding.mjs';
 import { prepareCliStore } from './cli-store-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
@@ -25,24 +25,19 @@ export { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 
 const BACKEND_METHODS = ['get', 'set', 'delete', 'list'];
 
-/**
- * Mark an explicitly permitted non-production backend in the startup log.
- * The message stays generic: a file path or a backend reason could expose
- * local layout or credentials, and a failing logger must never turn a
- * permitted opt-in into a mount failure.
- *
- * @param {object} ctx plugin context
- * @param {object} backend selected backend
- */
+function existingAncestor(path) {
+  let current = path;
+  while (!existsSync(current) && dirname(current) !== current) current = dirname(current);
+  return current;
+}
+
 /**
  * A credential document that lives inside a git work tree is one `git add -A`
  * away from being published. Refuse it at mount instead of trusting the caller
  * to have picked a directory outside the repository.
  */
 function assertDirectoryOutsideRepository(path) {
-  let current = resolve(path);
-  while (!existsSync(current) && dirname(current) !== current) current = dirname(current);
-  current = realpathSync(current);
+  let current = realpathSync(existingAncestor(path));
   for (;;) {
     if (existsSync(join(current, '.git'))) {
       throw new KeychainProviderError(
@@ -56,6 +51,22 @@ function assertDirectoryOutsideRepository(path) {
   }
 }
 
+function physicalStoreDirectory(directory) {
+  // Resolve the parent without creating the store or following a final
+  // symlink. The backend still checks each of the two store directories.
+  const parent = existingAncestor(dirname(directory));
+  return join(realpathSync(parent), relative(parent, directory));
+}
+
+/**
+ * Mark an explicitly permitted non-production backend in the startup log.
+ * The message stays generic: a file path or a backend reason could expose
+ * local layout or credentials, and a failing logger must never turn a
+ * permitted opt-in into a mount failure.
+ *
+ * @param {object} ctx plugin context
+ * @param {object} backend selected backend
+ */
 function warnNonProduction(ctx, backend) {
   const notice = backend?.durable === false && backend?.available !== false
     ? 'credentials: 临时内存凭据后端已启用；进程退出即失效' : undefined;
@@ -284,12 +295,13 @@ export function apply(ctx, rawConfig = {}) {
     throw new KeychainProviderError('KEYCHAIN_EPHEMERAL_REFUSED', 'an injected test backend requires allowEphemeral=true');
   }
   const resolvedDirectory = builtinBackend ? storeDirectory(result.value.storeDirectory) : undefined;
+  const managedStore = resolvedDirectory !== undefined && cliSessionForProfile(profile) !== null;
   let cliStore;
   if (publishCliBinding !== null && resolvedDirectory !== undefined) {
     try { cliStore = prepareCliStore(resolvedDirectory); }
     catch { /* A store without a physical directory proof cannot be published for the CLI. */ }
   }
-  const backendDirectory = cliStore?.dataDirectory.path ?? resolvedDirectory;
+  const backendDirectory = cliStore?.dataDirectory.path ?? (managedStore ? physicalStoreDirectory(resolvedDirectory) : resolvedDirectory);
   const registered = builtinBackend ? createDefaultBackend({ directory: backendDirectory }) : undefined;
   const backend = registered?.backend ?? result.value.backend;
   if (backend.available === false) {
@@ -383,7 +395,7 @@ export function apply(ctx, rawConfig = {}) {
         disposers.push(ctx.provide('credentials-store-location', Object.freeze({
           directory: backendDirectory,
           keyDirectory: backendDirectory + '.keys',
-          ...(cliStore === undefined ? {} : { pinned: true }),
+          ...(managedStore ? { pinned: true } : {}),
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -212,11 +212,20 @@ for (const priorBinding of [false, true]) {
       assert.equal(services.has('credentials'), false);
       assert.equal(f.hasReceipt(), true);
     } else {
-      const close = apply(ctx, memoryConfig());
-      assert.ok(services.has('credentials'));
-      assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用')));
-      assert.equal(existsSync(f.activation), false);
-      await close();
+      const directory = join(realpathSync(f.home), 'credentials');
+      const close = apply(ctx, { storeDirectory: directory });
+      try {
+        assert.ok(services.has('credentials'));
+        assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用')));
+        assert.equal(existsSync(f.activation), false);
+        const location = services.get('credentials-store-location');
+        assert.equal(location.pinned, true);
+        assert.equal(location.directory, directory);
+        assert.equal(location.keyDirectory, directory + '.keys');
+        assert.equal(existsSync(directory), false, 'an unbound store stays lazy');
+      } finally {
+        await close();
+      }
     }
     assert.equal(existsSync(f.target), true);
   });
