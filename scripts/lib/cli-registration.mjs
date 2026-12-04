@@ -146,9 +146,11 @@ function registrationPath(root, session) { return join(root, `${session}.json`);
 function physicalProfilePath(profileDir) {
   const root = dirname(dirname(profileDir));
   if (statIfPresent(root) === null) return profileDir;
-  const physical = join(realpathSync.native(root), 'profiles', basename(profileDir));
-  if (statIfPresent(profileDir) !== null && realpathSync.native(profileDir) !== physical) {
-    fail('IAM_CLI_TARGET_CONFLICT');
+  const profiles = join(realpathSync.native(root), 'profiles');
+  const physical = join(profiles, basename(profileDir));
+  for (const path of [profiles, physical]) {
+    const stat = statIfPresent(path);
+    if (stat !== null && !stat.isDirectory()) fail('IAM_CLI_TARGET_CONFLICT');
   }
   return physical;
 }
@@ -183,13 +185,12 @@ function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}
   const currentBytes = read(path);
   const localBytes = read(target);
   const current = readOwnedRegistration(currentBytes, localBytes, profileDir, session);
-  if (current !== null) {
-    if (!keepRegistryRecord) rmSync(path);
-    else if (current.profileDir !== profileDir) {
-      publish(path, json({ ...current, profileDir }), 0o600, currentBytes);
-    }
+  // Preserve the physical ownership proof until the local registration is gone.
+  if (current !== null && current.profileDir !== profileDir) {
+    publish(path, json({ ...current, profileDir }), 0o600, currentBytes);
   }
   if (localBytes !== null) rmSync(target);
+  if (current !== null && !keepRegistryRecord) rmSync(path);
 }
 
 /** Withdraw only the selected target before profile writes. The returned lease spans the install. */

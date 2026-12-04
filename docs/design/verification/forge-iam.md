@@ -30,6 +30,8 @@
 
 **登记迁移中断与大小写别名**（2026-12-05，macOS arm64，Node.js 24.21.0、Go 1.27.4）。在 `bd7d863a` 上复现了旧登记迁移中断后改指别名导致原 profile 再操作失败，以及大小写不敏感卷的同根别名被拒绝。持久化物理归属后，即使旧别名已改指，原 profile 仍可恢复登记、在更新前撤下登记或卸载，新目标无法接管旧登记。同一物理根的大小写别名通过原生 CLI 选端、Host 发布回执、登记修复和撤销用例。 [登记恢复](../../../tests/iam-cli-registration.test.mjs) · [原生选端](../../../services/forge-cli-launcher/main_test.go) · [Host 回执](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs)
 
+**撤销中断与同一 profile 重启**（2026-12-05，macOS arm64 隔离验证）。在 `8fe9e4d1` 上复现了另一端仍安装、本地登记删除失败后丢失全局归属，以及 `profiles` 仅改大小写后 Host 保留旧绑定。现有用例确认本地删除失败时原全局归属可用于重试，另一端和共享入口继续可用。大小写不敏感卷上的同一 profile 在 Host 重启时撤下旧回执，再发布指向新存储的回执。将实际子目录改为指向其他位置的链接时，安装和 Host 均拒绝采用。 [撤销重试](../../../tests/iam-cli-registration.test.mjs) · [旧回执撤下](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

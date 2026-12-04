@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
@@ -352,6 +352,30 @@ test('Host can publish for a registered root opened through an equivalent case v
   assert.equal(publish(f.binding), true);
   const { inputs } = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
   assert.equal(Object.hasOwn(inputs, f.profile.patchPath), true);
+});
+
+test('restarting Host after a case-only profiles rename withdraws its old store binding', (t) => {
+  const f = fixture(t);
+  const renamed = join(f.home, 'Profiles');
+  if (!existsSync(renamed)) return t.skip('case-sensitive fixture volume');
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+  const previous = f.receiptPath();
+  const temporary = join(f.home, 'profiles-with-new-case');
+  renameSync(join(f.home, 'profiles'), temporary);
+  renameSync(temporary, renamed);
+  const restart = prepareCliBinding(f.profile, f.options);
+  assert.equal(typeof restart, 'function');
+  assert.equal(existsSync(previous), false);
+  assert.equal(f.hasReceipt(), false);
+  const directory = join(f.home, 'new-store');
+  const store = prepareCliStore(directory);
+  assert.equal(restart({ ...f.binding, directory, store }), true);
+  assert.equal(JSON.parse(readFileSync(f.receiptPath(), 'utf8')).dataDirectory.path, store.dataDirectory.path);
+
+  const moved = join(f.home, 'moved-profiles');
+  renameSync(renamed, moved);
+  symlinkSync(moved, renamed, 'junction');
+  assert.equal(prepareCliBinding(f.profile, f.options), null);
 });
 
 test('the actual installation source must own a DSH bundle regardless of package scope', (t) => {

@@ -408,7 +408,7 @@ export function prepareCliBinding(profile, {
     dir = normalize(target.profileDir);
     const root = dirname(dirname(dir));
     if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
-        || pathKey(realpathSync.native(dir)) !== pathKey(join(realpathSync.native(root), 'profiles', profile.name))) return null;
+        || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory()) return null;
   } catch { return null; } // Bad registration is not evidence to authorize this profile.
   // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();

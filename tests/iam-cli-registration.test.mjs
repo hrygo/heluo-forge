@@ -345,8 +345,27 @@ test('repair and withdrawal accept aliases of the same physical DSH home', { ski
 
   writeFileSync(registry, interruptedRecord);
   writeFileSync(marker, legacy);
+  const web = f.profile('web');
+  registerCli(web);
+  const remove = fs.rmSync;
+  const denyRemoval = t.mock.method(fs, 'rmSync', (path, ...args) => {
+    if (path === physicalMarker) throw Object.assign(new Error('synthetic profile receipt removal failure'), { code: 'EACCES' });
+    return remove(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => unregisterCli(desktop), { code: 'EACCES' });
+    assert.equal(read(registry), interruptedRecord);
+    assert.equal(read(marker), legacy);
+    assert.throws(() => registerCli(viaAlias), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  } finally {
+    denyRemoval.mock.restore();
+    syncBuiltinESMExports();
+  }
   assert.equal(unregisterCli(desktop), true);
   assert.equal(existsSync(registry), false);
+  assert.equal(existsSync(commandPath), true);
+  assert.equal(unregisterCli(web), true);
   assert.equal(existsSync(commandPath), false);
 });
 
@@ -360,6 +379,9 @@ test('case variants share registration only if they name the same physical DSH h
   const sameRoot = existsSync(alternate);
   const request = f.profile('desktop', alternate);
   if (sameRoot) {
+    const temporary = join(original.env.DSH_HOME, 'profiles-with-new-case');
+    renameSync(join(original.env.DSH_HOME, 'profiles'), temporary);
+    renameSync(temporary, join(original.env.DSH_HOME, 'Profiles'));
     assert.equal(registerCli(request).status, 'registered');
     assert.equal(read(registry), before);
     const release = beginCliUpdate(request);
@@ -401,6 +423,18 @@ test('repair and withdrawal cannot take over registration through a retargeted D
   assert.equal(unregisterCli(original), true);
   assert.equal(registerCli(viaAlias).status, 'registered');
   assert.equal(read(join(replacement.profileDir, marker)), read(registry));
+});
+
+test('registration refuses a redirected profiles subdirectory under the registered home', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const profiles = dirname(web.profileDir);
+  const moved = join(f.home, 'moved-profiles');
+  renameSync(profiles, moved);
+  symlinkSync(moved, profiles, 'dir');
+  assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  assert.equal(existsSync(join(f.registry, 'web.json')), false);
+  assert.equal(existsSync(join(web.profileDir, '.heluo-iam-cli-target.json')), false);
 });
 
 test('unchanged desktop repair does not contend with an auth result commit', { skip: !posix }, (t) => {
