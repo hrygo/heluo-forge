@@ -211,7 +211,7 @@ function shippedManifest(path) {
   return bytes.length === info.size ? JSON.parse(bytes) : null;
 }
 
-function stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw }) {
+function stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw, schema }) {
   try {
     // Check the lease first. A writer that has released it already finished
     // updating the activation. A live owner may still publish its first one.
@@ -222,8 +222,12 @@ function stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWi
     const marker = metadata(targetPath);
     if (marker === null) return 'registration-withdrawn';
     if (!canWithdraw || !marker.equals(targetBytes)) return null;
-    try { unlinkSync(targetPath); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
-    return lstatSync(targetPath, { throwIfNoEntry: false }) === undefined ? 'registration-withdrawn' : null;
+    // Legacy repair needs both registration copies. Retire only its activation.
+    const withdrawMarker = schema === REGISTRATION_SCHEMA;
+    const path = withdrawMarker ? targetPath : activationPath;
+    try { unlinkSync(path); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return null;
+    return withdrawMarker ? 'registration-withdrawn' : 'activation-unavailable';
   } catch {
     return null; // An I/O fault is not evidence that the launcher rejects the previous binding.
   }
@@ -407,15 +411,15 @@ export function prepareCliBinding(profile, {
   const activationPath = join(profile.dir, ACTIVATION);
   const lock = bindingLease(profile.dir);
   let targetBytes;
+  let target;
   const handleBindingFailure = (cause, canWithdraw = false) => {
-    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw });
+    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw, schema: target?.schema });
     if (unavailable === null) {
       throw Object.assign(new Error('CLI credential binding could not be confirmed inactive', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
     }
     onUnavailable?.(unavailable);
     return null;
   };
-  let target;
   let dir;
   try {
     targetBytes = metadata(targetPath);

@@ -370,6 +370,20 @@ test('Host credentials stay closed when neither the activation nor the registrat
   assert.equal(services.has('credentials'), false);
 });
 
+test('failed legacy activation retirement preserves the registration for repair', (t) => {
+  const f = fixture(t);
+  const legacy = JSON.stringify({ ...f.registration, schema: 1, profileRootIdentity: undefined });
+  writeFileSync(f.target, legacy);
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+  refuseFileOperation(t, 'renameSync', f.activation);
+  refuseFileOperation(t, 'unlinkSync', f.activation);
+  const { ctx, services } = hostContext(f.profile);
+  assert.throws(() => apply(ctx, memoryConfig()), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+  assert.equal(services.has('credentials'), false);
+  assert.equal(f.hasReceipt(), true);
+  assert.equal(readFileSync(f.target, 'utf8'), legacy);
+});
+
 test('equivalent DSH_HOME aliases publish using the registered Go input keys', (t) => {
   const f = fixture(t);
   const alias = join(f.home, 'home-alias');

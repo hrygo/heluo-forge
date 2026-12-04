@@ -40,6 +40,8 @@
 
 **登记读取故障与旧包卸载**（2026-12-05，macOS arm64 隔离验证）。`4949e12a` 在登记首次读取失败时仍会保留已激活的旧回执并挂载凭据服务，Windows 安装配置也依赖员工包内的卸载入口。当前回归确认旧绑定无法证明停用时拒绝挂载，无代号且无持锁写入时仍可降级。按 Windows 构建配置复制助手后，以隔离 Node 进程验证没有员工资产、使用旧员工安装脚本、运行时归属匹配与归属不匹配时的清理结果。便携 ZIP 更新仍识别应用的资源目录并保存归档布局以便回退。Windows 图形与静默卸载待目标机验收。 [读取故障](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [安装器配置与清理助手](../../../tests/build-desktop-installer.test.mjs) · [便携更新](../../../services/forge-desktop/test/updater.test.mjs)
 
+**旧格式安装的降级恢复**（2026-12-05，macOS arm64，Node.js 24.21.0）。在 `ddbd5907` 上，旧格式绑定代号写入失败后，安装修复和 `--unregister-cli` 都因登记副本缺失而拒绝继续。隔离回归确认代号撤销后两份安装登记仍一致，修复可迁移两份登记，卸载可清理本端入口。代号也无法撤销时，Host 拒绝挂载并保留旧登记。 [登记恢复](../../../tests/iam-cli-registration.test.mjs) · [Host 降级](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareCliBinding } from '../packages/forge-credentials-keychain/src/cli-binding.mjs';
 import { beginCliUpdate, cliLayout, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
@@ -544,6 +545,50 @@ test('repair verifies both copies and recovers an interrupted legacy registratio
   assert.notEqual(migrated.installId, issued.installId);
   assert.equal(read(marker), read(registry));
 });
+
+for (const repair of [false, true]) {
+  test(`legacy CLI ${repair ? 'repair' : 'uninstall'} remains available after a failed Host activation`, { skip: !posix }, async (t) => {
+    const f = fixture(t);
+    const desktop = f.profile('desktop');
+    const { commandPath } = registerCli(desktop);
+    const registry = join(f.registry, 'desktop.json');
+    const issued = JSON.parse(read(registry));
+    const marker = join(issued.profileDir, '.heluo-iam-cli-target.json');
+    const activation = join(issued.profileDir, '.heluo-iam-cli-binding.json');
+    const legacy = json({ ...issued, schema: 1, profileRootIdentity: undefined });
+    writeFileSync(registry, legacy);
+    writeFileSync(marker, legacy);
+    writeFileSync(activation, json({ bindingId: 'e31a066c-7494-4103-8783-d59725b52320' }));
+
+    const rename = fs.renameSync;
+    const interrupt = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (to === activation) throw Object.assign(new Error('synthetic activation publication failure'), { code: 'EACCES' });
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal(prepareCliBinding({ name: 'heluo-desktop', dir: issued.profileDir }, { desktop: true }), null);
+    } finally {
+      interrupt.mock.restore();
+      syncBuiltinESMExports();
+    }
+    const legacyMarker = existsSync(marker) ? read(marker) : null;
+    const retainedActivation = existsSync(activation);
+
+    if (repair) {
+      assert.equal(registerCli(desktop).status, 'registered');
+      assert.equal(JSON.parse(read(registry)).schema, 2);
+      assert.equal(read(marker), read(registry));
+    } else {
+      const outcome = await runInit({ argv: ['--unregister-cli', '--profile', 'heluo-desktop', '--json'], env: desktop.env, home: f.home });
+      assert.equal(outcome.code, 0, JSON.stringify(outcome.result));
+      assert.equal(outcome.result.status, 'unregistered');
+      for (const path of [registry, marker, commandPath]) assert.equal(existsSync(path), false);
+    }
+    assert.equal(legacyMarker, legacy);
+    assert.equal(retainedActivation, false);
+  });
+}
 
 test('unchanged desktop repair does not contend with an auth result commit', { skip: !posix }, (t) => {
   const f = fixture(t);
