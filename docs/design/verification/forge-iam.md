@@ -10,6 +10,8 @@
 
 四端启动器完成交叉构建。提交 `e6591f4a` 的 Windows x64 托管 runner 用 Node `execFile()` 从含空格的 PATH 目录直接调用原生启动器，并核验当前用户 Path 的登记、修复与撤销。Linux x64、ARM64 托管 runner 的启动器测试通过。图形安装包、Windows NSIS 实机卸载、Linux 目标机安装和企业 IAM 仍按平台验收。[托管检查](https://github.com/hrygo/heluo-forge/actions/runs/47260596445) · [方案与平台验收表](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)
 
+**CLI 绑定与分发回归**（2026-12-04，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 启动 Web 和 `heluo-desktop` 专用 profile。Host 正常退出后，启动器读取所选端的预期合成主体。绑定代号切换时保留旧回执，查询退出 4 且 stdout 为空。先装旧研发组合、再装新底座时，真实 Host 解析到旧策略，启动器拒绝读取并保持 stdout 为空。策略门禁用例使用 DSH 的 `pwsh` 工具名和命令字段，验证取票被拒、身份自查可执行。发布用例覆盖 SHA 一致但架构错误的资产。安装回归覆盖新版不能启动时保留共享命令、存活安装恢复入口、撤销失败时保留已装插件和新 bash、zsh 进程按名称解析命令。[绑定回归](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [策略回归](../../../packages/forge-policy/test/gate-store.test.mjs) · [安装回归](../../../tests/iam-cli-registration.test.mjs) · [产物回归](../../../tests/stage-desktop-payload.test.mjs)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

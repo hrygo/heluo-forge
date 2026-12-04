@@ -38,7 +38,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync,
   closeSync,
   copyFileSync,
   existsSync,
@@ -57,7 +56,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildPublicRelease } from './build-public-release.mjs';
-import { buildDelivery, EMPLOYEE_CLI_GUIDE } from './release-delivery.mjs';
+import { buildDelivery } from './release-delivery.mjs';
 import { assembleCliAssets } from './lib/build-cli-launchers.mjs';
 import { readDshVersion } from './lib/dsh-version.mjs';
 import {
@@ -330,6 +329,7 @@ export function buildEmployeePackage(input) {
       toolRoot: repo,
       confirm: planDigest({ publicSha256: release.artifact.sha256, version: pluginVersion, config, platforms: SUPPORTED_PLATFORMS }),
       embedClientSecret: true,
+      withCliGuide: true,
       previousIssuers,
       discovery: DISCOVERY_NOT_RUN,
       zipCommand: input.zipCommand,
@@ -382,8 +382,6 @@ export function buildEmployeePackage(input) {
       enterpriseTarball: delivery.privateTarball,
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,
     });
-    appendFileSync(join(content, 'INSTALL.md'), EMPLOYEE_CLI_GUIDE);
-
     // Key names only: `config` is never read below this point.
     const result = {
       schema: EMPLOYEE_PACKAGE_SCHEMA,

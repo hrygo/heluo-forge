@@ -351,7 +351,25 @@ pause
 `,
 };
 
-const EMPLOYEE_GUIDE = `# ${APP_IDENTITY.displayName}安装说明
+const STANDALONE_ROLLBACK = `回到旧版本：用旧交付包里的启动器重新运行，走同一条路。
+
+只卸载不重装：dsh plugin --profile <desktop|web> remove @heluo/forge-enterprise`;
+
+const EMPLOYEE_CLI_ROLLBACK = `回到不带 CLI 登记的旧版本时，先在当前员工包的目录中撤销对应登记。Web 版运行：
+
+    node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
+
+小原办公桌面版使用 --profile heluo-desktop。再运行旧交付包的安装入口。
+回到支持 CLI 登记的版本时，可以直接运行该版本的安装入口。
+
+只卸载 Web 插件时，先按上面步骤撤销 Web 登记，再运行：
+
+    dsh plugin --profile web remove @heluo/forge-enterprise
+
+手工移除小原办公桌面版时，可以用当前员工包撤销 heluo-desktop 登记。
+使用自定义 DSH_HOME 安装时，撤销登记须使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。`;
+
+const employeeGuide = (withCliGuide) => `# ${APP_IDENTITY.displayName}安装说明
 
 整个目录是「${APP_IDENTITY.displayName}」交付包，不需要再向管理员索取配置。
 
@@ -421,6 +439,7 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 受管 v1 的升级和回退均由管理员维护：先完全停止目标 Host，保留旧制品原路径和安装回执，再用匹配交付的安装器加 --maintenance 原位替换。已安装研发套件时一并提供匹配套件（--engineering），不会重新打开已经停用的套件。
 
 旧归档无法核验时安装器拒绝，不先卸载、不删除 profile；应用替换前应保留旧目录的底座及套件归档。若无法确认回退或凭据状态，保留维护锁和现场，不启动该 profile。没有受管回执的历史交付不提供这些保证。
+${withCliGuide ? EMPLOYEE_CLI_ROLLBACK : ''}
 
 ## 常见问题
 
@@ -441,11 +460,10 @@ Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只�
 
 - 不要把本目录内的插件重新打包、改名或修改配置。
 - 不要把个人 Key、token 写入任何文件或发给他人。
-`;
+${withCliGuide ? EMPLOYEE_CLI_GUIDE : ''}`;
 
 /** 统一员工包有平台启动器，单独的私版插件交付继续使用 profile 内入口。 */
-export const EMPLOYEE_CLI_GUIDE = `
-
+const EMPLOYEE_CLI_GUIDE = `
 ## 查询登录状态
 
 用本包安装 Web 版后，启动 dsh web 并登录。打开新终端运行：
@@ -459,14 +477,6 @@ export const EMPLOYEE_CLI_GUIDE = `
 在独立终端中省略 --session 时，命令选择 Web。请先启动所选产品，使它确认本机凭据绑定。
 命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可在帮助菜单修复命令行工具。
 修复需要重新确认绑定时，重启所选产品。
-
-撤销 Web 命令行登记后，再执行原有的插件移除命令：
-
-    node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
-    dsh plugin --profile web remove @heluo/forge-enterprise
-
-若手工移除桌面版，可用同一员工包执行 --unregister-cli --profile heluo-desktop 清理当前用户的桌面登记。
-使用自定义 DSH_HOME 安装的用户，请在撤销时使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。
 `;
 
 /** 内嵌客户端密钥时追加到安装说明末尾的章节（未内嵌时整篇不含此段）。 */
@@ -517,7 +527,7 @@ function launcherFiles() {
  *
  * @param {{publicPath: string, publicSha256: string, configPath?: string,
  *   config?: ReturnType<typeof import('./lib/private-bundle.mjs').buildConfig>, version: string,
- *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string,
+ *   output: string, toolRoot?: string, dryRun?: boolean, confirm?: string, zipCommand?: string, withCliGuide?: boolean,
  *   warn?: (message: string) => void}} input
  *   `zipCommand` 仅供测试注入（默认当前平台的原生归档器，POSIX 为 `zip`）：打包失败必须什么也不发布。
  *   `warn` 仅供测试注入（默认写 stderr）：清理时跳过别人的产物必须告警，不能静默。
@@ -658,10 +668,10 @@ export function buildDelivery(input) {
       chmodSync(path, 0o755);
     }
     const branding = writeBrandingAssets(content, toolRoot, input.version);
-    const guide = clientSecretFile === null
-      ? EMPLOYEE_GUIDE
-      : `${EMPLOYEE_GUIDE
-        .replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+    let guide = employeeGuide(input.withCliGuide === true);
+    if (clientSecretFile !== null) {
+      guide = `${guide.replace('→ 读回配置确认插件已登记。', '→ 读回配置确认插件已登记 → 取 Discovery 的 issuer，把包内客户端密钥写入本机凭据库并删除该文件。')}${EMBEDDED_SECRET_NOTE}`;
+    }
     writeFileSync(join(content, 'INSTALL.md'), guide);
 
     const files = [];

@@ -14,6 +14,9 @@ import (
 	"testing"
 )
 
+const fixtureBindingID = "d75e90f4-bbe0-4ac7-bd2f-abcdabcdefab"
+const otherBindingID = "eab5ed44-acbd-4afd-9afc-efabcdefabcd"
+
 func TestNoCredentialsRequiredForVersionHelpOrUsage(t *testing.T) {
 	unsetEnv(t, "HOME", "LOCALAPPDATA", "XDG_DATA_HOME")
 	t.Setenv("DSH_HOME", "invalid relative path")
@@ -140,6 +143,23 @@ func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
 	decodeChildResponse(t, code, stdout, stderr)
 }
 
+func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	target := newTarget(t, registry, "web")
+	parent := filepath.Dir(target.root)
+	t.Chdir(parent)
+	t.Setenv("DSH_HOME", filepath.Base(target.root))
+	directory, err := filepath.Rel(parent, target.binding.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envStore, directory)
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	if child := decodeChildResponse(t, code, stdout, stderr); child.Directory != target.binding.Directory {
+		t.Fatalf("child directory = %q, want %q", child.Directory, target.binding.Directory)
+	}
+}
+
 func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -190,6 +210,13 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 		{"missing receipt", func(t *testing.T, f targetFixture) {
 			removeFixtureFile(t, f.receipt)
 		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"new activation pending while old receipt remains", func(t *testing.T, f targetFixture) {
+			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"receipt belongs to another activation", func(t *testing.T, f targetFixture) {
+			f.binding.BindingID = otherBindingID
+			writeFixtureJSON(t, f.receipt, f.binding)
+		}, "IAM_CLI_BINDING_MISMATCH"},
 		{"receipt from prior install", func(t *testing.T, f targetFixture) {
 			f.binding.InstallID = "old-test-install"
 			writeFixtureJSON(t, f.receipt, f.binding)
@@ -238,6 +265,7 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 		code string
 	}{
 		{"receipt republished with different bytes", func(f targetFixture) string { return f.receipt }, "IAM_CLI_BINDING_MISMATCH"},
+		{"new Host activation", func(f targetFixture) string { return f.activation }, "IAM_CLI_BINDING_MISMATCH"},
 		{"configuration changed", func(f targetFixture) string { return filepath.Join(f.profile, "cordis.patch.yml") }, "IAM_CLI_BINDING_MISMATCH"},
 		{"previously absent configuration published", func(f targetFixture) string { return filepath.Join(f.root, "cordis.patch.yml") }, "IAM_CLI_BINDING_MISMATCH"},
 		{"registration changed", func(f targetFixture) string { return f.registration }, "IAM_CLI_TARGET_INCOMPATIBLE"},
@@ -321,7 +349,7 @@ func isolateLauncherEnv(t *testing.T) string {
 	case "darwin":
 		return filepath.Join(base, "Library", "Application Support", "HeluoForge", "cli")
 	default:
-		return filepath.Join(base, "heluo-forge", "cli")
+		return filepath.Join(base, ".local", "share", "heluo-forge", "cli")
 	}
 }
 
@@ -336,9 +364,9 @@ func unsetEnv(t *testing.T, keys ...string) {
 }
 
 type targetFixture struct {
-	root, profile, registration, marker, install, entry, receipt string
-	target                                                       registration
-	binding                                                      bindingReceipt
+	root, profile, registration, marker, install, entry, activation, receipt string
+	target                                                                   registration
+	binding                                                                  bindingReceipt
 }
 
 func newTarget(t *testing.T, registry, session string) targetFixture {
@@ -353,7 +381,8 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 	fixture := targetFixture{
 		root: root, profile: profile, registration: filepath.Join(registry, session+".json"),
 		marker: filepath.Join(profile, ".heluo-iam-cli-target.json"), install: filepath.Join(profile, ".heluo-enterprise-install.json"),
-		entry: filepath.Join(enterprise, "node_modules", "@heluo", "forge-iam", "bin", "heluo-forge.mjs"), receipt: filepath.Join(profile, ".heluo-iam-cli-binding.json"),
+		entry:      filepath.Join(enterprise, "node_modules", "@heluo", "forge-iam", "bin", "heluo-forge.mjs"),
+		activation: filepath.Join(profile, bindingActivationFile), receipt: filepath.Join(profile, bindingReceiptFile(fixtureBindingID)),
 	}
 	entryData := []byte("// synthetic IAM entry\n")
 	installData := []byte("{\"synthetic\":true}\n")
@@ -369,16 +398,17 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 	writeFixtureFile(t, fixture.entry, entryData)
 	writeFixtureFile(t, fixture.install, installData)
 	fixture.binding = bindingReceipt{
-		Schema: 1, InstallID: fixture.target.InstallID, Directory: filepath.Join(root, "credentials "+session),
+		Schema: 1, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials "+session),
 		Service: "test-service-" + session, AccountPrefix: "test-prefix-" + session, Inputs: map[string]*string{},
 	}
-	for _, path := range []string{filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "package.json"), filepath.Join(enterprise, "cordis.patch.yml")} {
+	for _, path := range []string{filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "cordis.yml"), filepath.Join(profile, "package.json"), filepath.Join(enterprise, "cordis.patch.yml")} {
 		data := []byte("# synthetic input\n")
 		writeFixtureFile(t, path, data)
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		fixture.binding.Inputs[path] = &digest
 	}
 	fixture.binding.Inputs[filepath.Join(root, "cordis.patch.yml")] = nil
+	writeFixtureJSON(t, fixture.activation, map[string]string{"bindingId": fixtureBindingID})
 	writeFixtureJSON(t, fixture.receipt, fixture.binding)
 	return fixture
 }
@@ -478,7 +508,11 @@ func fixtureChild() int {
 		fmt.Fprintln(file, "called")
 		file.Close()
 	}
-	if path := os.Getenv("FORGE_LAUNCHER_TEST_CHANGE"); path != "" {
+	if path := os.Getenv("FORGE_LAUNCHER_TEST_CHANGE"); filepath.Base(path) == bindingActivationFile {
+		if err := os.WriteFile(path, []byte(`{"bindingId":"`+otherBindingID+`"}`), 0o600); err != nil {
+			return 1
+		}
+	} else if path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			return 1

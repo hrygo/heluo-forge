@@ -15,7 +15,7 @@ const json = (value) => JSON.stringify(value) + '\n';
 const read = (file) => readFileSync(file, 'utf8');
 const tgz = 'a'.repeat(64);
 
-function fixture(t, version = '0.1.0', build = 'initial') {
+function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-forge cli/1') {
   const home = mkdtempSync(join(tmpdir(), 'forge-cli-registration-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const win = process.platform === 'win32';
@@ -31,7 +31,7 @@ function fixture(t, version = '0.1.0', build = 'initial') {
     const launcher = fileURLToPath(new URL('../services/forge-cli-launcher', import.meta.url));
     execFileSync('go', ['build', '-trimpath', '-o', binary, '.'], { cwd: launcher, timeout: 120_000 });
   } else {
-    writeFileSync(binary, `#!/bin/sh\n# ${build}\nprintf 'heluo-forge cli/1\\n'\n`);
+    writeFileSync(binary, `#!/bin/sh\n# ${build}\nprintf '${cliVersion}\\n'\n`);
   }
   const cli = readFileSync(binary);
   const manifest = json({ schema: 'heluo-employee-package/1', version, packages: [{ role: 'enterprise', sha256: tgz }],
@@ -47,8 +47,8 @@ function fixture(t, version = '0.1.0', build = 'initial') {
     return { session, profileDir, assetsRoot, node: process.execPath, expectedTarballSha256: tgz, home, env: { ...env, DSH_HOME: root } };
   }
   const registry = win ? join(home, 'HeluoForge', 'cli') : process.platform === 'darwin'
-    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(env.XDG_DATA_HOME, 'heluo-forge', 'cli');
-  return { home, env, registry, cli, binary, profile };
+    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(home, '.local', 'share', 'heluo-forge', 'cli');
+  return { home, env, registry, cli, binary, profile, assetsRoot };
 }
 
 test('the managed command supports both installation orders and unregisters one target at a time', { skip: !posix }, async (t) => {
@@ -109,6 +109,73 @@ test('registration repairs a missing or damaged owned entry and preserves a repl
   assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_CONFLICT' });
   unregisterCli(web);
   assert.equal(read(commandPath), 'third party');
+});
+
+test('the older remaining installation restores a missing compatible launcher', { skip: !posix }, (t) => {
+  const first = fixture(t);
+  const newer = fixture(t, '0.2.0', 'new build');
+  const desktop = first.profile('desktop');
+  const web = { ...first.profile('web'), assetsRoot: newer.assetsRoot };
+  const { commandPath } = registerCli(desktop);
+  registerCli(web);
+  unregisterCli(web);
+  registerCli(desktop);
+  assert.deepEqual(readFileSync(commandPath), newer.cli, 'preserves the installed newer launcher');
+  rmSync(commandPath);
+  registerCli(desktop);
+  assert.deepEqual(readFileSync(commandPath), first.cli, 'restores the surviving installation');
+});
+
+test('a replacement failing the version check leaves the other target and launcher usable', { skip: !posix }, (t) => {
+  const first = fixture(t);
+  const bad = fixture(t, '0.2.0', 'wrong protocol', 'incompatible cli/0');
+  const desktop = first.profile('desktop');
+  const web = { ...first.profile('web'), assetsRoot: bad.assetsRoot };
+  const { commandPath } = registerCli(desktop);
+  const desktopRegistration = read(join(first.registry, 'desktop.json'));
+  assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  assert.deepEqual(readFileSync(commandPath), first.cli);
+  assert.equal(read(join(first.registry, 'desktop.json')), desktopRegistration);
+  assert.equal(registerCli(desktop).status, 'registered');
+});
+
+test('Linux launcher ownership does not split when the two installers have different XDG data homes', {
+  skip: process.platform !== 'linux',
+}, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const desktop = { ...f.profile('desktop'), env: { ...f.env, XDG_DATA_HOME: join(f.home, 'different-data') } };
+  const { commandPath } = registerCli(web);
+  assert.equal(registerCli(desktop).commandPath, commandPath);
+  unregisterCli(web);
+  assert.deepEqual(readFileSync(commandPath), f.cli, 'the other target still owns the launcher');
+  unregisterCli(desktop);
+  assert.equal(existsSync(commandPath), false);
+});
+
+test('a process-only PATH entry is persisted for fresh bash and zsh terminals', { skip: !posix }, async (t) => {
+  for (const [shell, startup] of [['bash', ['.profile', '.bashrc']], ['zsh', ['.zprofile', '.zshrc']]]) {
+    const executable = `/bin/${shell}`;
+    await t.test(shell, { skip: !existsSync(executable) }, (t) => {
+      const f = fixture(t);
+      const web = f.profile('web');
+      const path = '/usr/bin:/bin';
+      const env = { HOME: f.home, ZDOTDIR: f.home, SHELL: executable, PATH: path };
+      const { status, commandPath } = registerCli({
+        ...web, env: { ...env, PATH: `${path}:${join(f.home, '.local', 'bin')}` },
+      });
+      assert.equal(status, 'registered');
+      for (const file of startup) {
+        const shellArgs = shell === 'bash' ? ['--noprofile', '--norc'] : ['-f'];
+        const found = execFileSync(executable, [...shellArgs, '-c', '. "$1"; command -v heluo-forge', 'fixture', join(f.home, file)], {
+          env, encoding: 'utf8',
+        });
+        assert.equal(found.trim(), commandPath);
+      }
+      unregisterCli(web);
+      for (const file of startup) assert.equal(read(join(f.home, file)), '');
+    });
+  }
 });
 
 test('another DSH home or a mismatched packaged binary cannot replace a working target', { skip: !posix }, (t) => {

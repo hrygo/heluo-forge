@@ -472,6 +472,7 @@ test('builder writes the employee package and a zip', (t) => {
   assert.match(guide, /mounted=unknown/u);
   assert.match(guide, /--maintenance 原位替换/u, '受管异版本维护须保全旧归档后原位替换');
   assert.doesNotMatch(guide, /dsh plugin remove 卸载旧版本/u);
+  assert.doesNotMatch(guide, /--unregister-cli/u, 'standalone delivery does not install a user CLI');
   assert.match(guide, /内嵌了企业 IAM 客户端密钥/u);
   assert.match(guide, /IAM_DISCOVERY_FAILED/u);
   assert.match(guide, /HELUO_PROFILE/u, '说明要怎么写才能装到 uat 等自定义 profile');

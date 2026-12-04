@@ -45,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ArchiveError, readBundleEntries } from './lib/bundle-archive.mjs';
 import { execNpm } from './lib/bundle-rules.mjs';
+import { cliLauncherTarget } from './lib/cli-launcher-architecture.mjs';
 import { pruneLicenceDocuments } from './lib/licence-documents.mjs';
 import { employeePackageHasCli, inspectEmployeePackage } from '../services/forge-desktop/src/first-run.mjs';
 import { ASSETS_DIR, DSH_ENTRY_PARTS, STATUS_MARK_FAILED_PARTS, STATUS_MARK_PARTS, STATUS_PAGE_PARTS, THIRD_PARTY_SOURCES_PARTS, TRAY_ICON_2X_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS } from '../services/forge-desktop/src/layout.mjs';
@@ -815,6 +816,11 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
         const cliTarget = rule === undefined ? null : `${rule.os}-${resolvedTarget.split('-').at(-1)}`;
         if (!inspected.manifest.cli.binaries.some(({ target }) => target === cliTarget)) {
           fail('ASSETS_INVALID', 'employee assets carry no CLI launcher for the desktop target');
+        }
+        for (const { target, file } of inspected.manifest.cli.binaries) {
+          if (cliLauncherTarget(readFileSync(join(destination, file))) !== target) {
+            fail('ASSETS_INVALID', `CLI launcher has the wrong architecture for ${target}`);
+          }
         }
       }
       assets = ASSETS_DIR;

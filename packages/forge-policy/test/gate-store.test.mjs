@@ -75,15 +75,20 @@ test('取票调用拒绝发生在 CLI 之前：命令不执行', async () => {
   const { base, roots } = fixture();
   try {
     const { gate } = gateWith(armed(roots));
-    let executed = false;
-    const decision = await gate.preExecute({}, execOf('bash', { command: 'heluo-forge auth token' }), async () => {
-      executed = true;
-      return { kind: 'allow' };
-    });
-    assert.equal(decision.kind, 'deny');
-    assert.equal(decision.code, 'POLICY_IAM_TOKEN_DENIED');
-    assert.match(decision.reason, /auth token/u);
-    assert.equal(executed, false);
+    for (const [name, command] of [
+      ['bash', 'heluo-forge auth token'],
+      ['pwsh', String.raw`& "C:\Program Files\Heluo Forge\heluo-forge.exe" --session desktop auth token --json`],
+    ]) {
+      let executed = false;
+      const decision = await gate.preExecute({}, execOf(name, { command }), async () => {
+        executed = true;
+        return { kind: 'allow' };
+      });
+      assert.equal(decision.kind, 'deny', name);
+      assert.equal(decision.code, 'POLICY_IAM_TOKEN_DENIED');
+      assert.match(decision.reason, /auth token/u);
+      assert.equal(executed, false);
+    }
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -112,6 +117,7 @@ test('公开 API 与无关读写照常放行；whoami 不被误伤', async () =>
     const { gate } = gateWith(armed(roots));
     for (const [name, args] of [
       ['bash', { command: 'heluo-forge auth whoami --json' }],
+      ['pwsh', { command: 'heluo-forge.exe --session desktop auth whoami --json' }],
       ['bash', { command: 'heluo-forge auth login --json' }],
       ['read', { file_path: join(base, 'notes.txt') }],
       ['bash', { command: 'git status' }],

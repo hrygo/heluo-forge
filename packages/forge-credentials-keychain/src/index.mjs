@@ -6,7 +6,7 @@ import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
-import { prepareCliBinding } from './cli-binding.mjs';
+import { activeCliPolicyDirectory, prepareCliBinding } from './cli-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
 export const inject = [];
@@ -359,8 +359,21 @@ export function apply(ctx, rawConfig = {}) {
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));
-        if (publishCliBinding?.({ directory: resolvedDirectory, ...namespace }) === false) {
-          try { ctx.logger?.warn?.('凭据服务已就绪，CLI 绑定回执未写入。请重启对应 Host 后重试。'); } catch { /* Reporting is optional. */ }
+        const ready = publishCliBinding === null ? undefined : ctx.get('appReady');
+        if (typeof ready?.onReady === 'function') {
+          // The credentials and policy fibers mount independently. Wait for
+          // the launcher to confirm startup before inspecting the active gate.
+          disposers.push(ready.onReady(() => {
+            if (closed) return;
+            let published = false;
+            try {
+              const policyDirectory = activeCliPolicyDirectory(ctx);
+              published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory });
+            } catch { /* An unavailable Host resolution cannot establish CLI readiness. */ }
+            if (!published) {
+              try { ctx.logger?.warn?.('CLI 绑定未确认。请核对对应 Host 的企业底座和研发组合策略后重启。'); } catch { /* Reporting is optional. */ }
+            }
+          }));
         }
       }
       return teardown;

@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { readBundleEntries } from './bundle-archive.mjs';
+import { cliLauncherTarget } from './cli-launcher-architecture.mjs';
 import { sha256 } from './release-support.mjs';
 
 const ENTRY_PATH = 'node_modules/@heluo/forge-iam/bin/heluo-forge.mjs';
@@ -53,7 +54,13 @@ export function assembleCliAssets({ repoRoot, toolRoot, assetsRoot, enterpriseTa
   buildCliLaunchersImpl({ repoRoot, assetsRoot });
   const binaries = TARGETS.map(({ target }) => {
     const file = launcherFile(target);
-    return { target, file, sha256: sha256(readFileSync(join(assetsRoot, file))) };
+    const bytes = readFileSync(join(assetsRoot, file));
+    if (cliLauncherTarget(bytes) !== target) {
+      throw Object.assign(new Error(`CLI launcher has the wrong architecture for ${target}`), {
+        code: 'CLI_ARCHITECTURE_MISMATCH',
+      });
+    }
+    return { target, file, sha256: sha256(bytes) };
   });
   copyFileSync(join(toolRoot, 'scripts', 'lib', 'cli-registration.mjs'), join(assetsRoot, 'installer', 'cli-registration.mjs'));
   return { protocol: 1, entrySha256: entry.sha256, binaries };

@@ -5,13 +5,32 @@ import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
 const TARGET = '.heluo-iam-cli-target.json';
-const RECEIPT = '.heluo-iam-cli-binding.json';
+const ACTIVATION = '.heluo-iam-cli-binding.json';
 const PATCH = 'cordis.patch.yml';
 const ENTERPRISE = '@heluo/forge-enterprise';
 const ENGINEERING = '@heluo/forge-engineering';
+const POLICY = '@heluo/forge-policy';
+const TOKEN_GATE_FILES = ['package.json', 'src/index.mjs', 'src/installer.mjs', 'src/gate.mjs', 'src/store-protection.mjs'];
 const SHA256 = /^[0-9a-f]{64}$/u;
+const BINDING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const ownEntry = fileURLToPath(new URL('./index.mjs', import.meta.url));
+
+const receiptPathOf = (dir, bindingId) => join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
+
+function removeReceipt(path) {
+  try { rmSync(path, { force: true }); } catch { /* Unselected receipts cannot authorize reads. */ }
+}
+
+function publishJSON(path, json) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, json, { flag: 'wx', mode: 0o600 });
+    renameSync(temporary, path);
+  } finally {
+    removeReceipt(temporary);
+  }
+}
 
 function input(path, bootTime) {
   try {
@@ -73,13 +92,46 @@ function inputsOf(profile, enterprise, bootTime) {
   return Object.fromEntries(inputs);
 }
 
+/** Use the same active Loader entry and package resolution as Host startup diagnostics. */
+export function activeCliPolicyDirectory(ctx) {
+  const entries = [...(ctx.get('loader')?.entries() ?? [])];
+  const matches = entries.filter((row) => row.options?.id === 'heluo-policy' || row.id === 'heluo-policy');
+  const [row] = matches;
+  if (matches.length !== 1 || row.options?.name !== POLICY || row.disabled || row.fiber?.state !== 2) return undefined;
+  const source = row.parent?.tree?.ctx?.baseUrl;
+  if (typeof source !== 'string') return undefined;
+  return ctx.get('pluginPackages')?.packageOf(POLICY, source)?.dir;
+}
+
+function policyInputsOf(profile, enterprise, policyDirectory, bootTime) {
+  if (typeof policyDirectory !== 'string' || !isAbsolute(policyDirectory)) return null;
+  const expected = join(enterprise, 'node_modules', POLICY);
+  const active = realpathSync(policyDirectory);
+  if (active !== realpathSync(expected)) {
+    const engineeringPolicy = join(profile.dir, 'node_modules', ENGINEERING, 'node_modules', POLICY);
+    if (!profile.startedBundles.includes(ENGINEERING) || active !== realpathSync(engineeringPolicy)) return null;
+  }
+
+  const inputs = {};
+  for (const relative of TOKEN_GATE_FILES) {
+    const expectedPath = join(expected, relative);
+    const activePath = join(policyDirectory, relative);
+    const bytes = input(expectedPath, bootTime);
+    const activeBytes = activePath === expectedPath ? bytes : input(activePath, bootTime);
+    if (bytes === null || activeBytes === null || !bytes.equals(activeBytes)) return null;
+    inputs[expectedPath] = sha256(bytes);
+    if (process.platform !== 'win32' || activePath.toLowerCase() !== expectedPath.toLowerCase()) inputs[activePath] = inputs[expectedPath];
+  }
+  return inputs;
+}
+
 /** Capture the selected Host's sources before publishing its credential services. */
 export function prepareCliBinding(profile, { desktop = process.env.HELUO_IAM_DESKTOP === '1', entry = ownEntry, bootTime = performance.timeOrigin } = {}) {
   if (profile === null || typeof profile !== 'object' || !isAbsolute(profile.dir ?? '')) return null;
   const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
   if (session === null) return null;
   const targetPath = join(profile.dir, TARGET);
-  const receiptPath = join(profile.dir, RECEIPT);
+  const activationPath = join(profile.dir, ACTIVATION);
   let targetBytes;
   let target;
   try {
@@ -88,11 +140,16 @@ export function prepareCliBinding(profile, { desktop = process.env.HELUO_IAM_DES
   } catch { return null; } // Invalid registration will also be refused by the launcher.
   if (target?.schema !== 1 || target.session !== session || target.profileDir !== profile.dir
       || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
-  // Keep a successful receipt after ordinary shutdown. Before a new activation
-  // it must disappear, even when that activation cannot supply an offline binding.
-  try { rmSync(receiptPath, { force: true }); } catch {
+  // Select a new generation before checking eligibility. A slow older Host
+  // can only publish its own receipt, even if this activation cannot bind.
+  const bindingId = randomUUID();
+  const activation = JSON.stringify({ bindingId });
+  let previous;
+  try { previous = JSON.parse(input(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
+  try { publishJSON(activationPath, activation); } catch {
     throw Object.assign(new Error('previous CLI credential binding could not be revoked'), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
   }
+  if (typeof previous === 'string' && BINDING_ID.test(previous)) removeReceipt(receiptPathOf(profile.dir, previous));
   if (desktop !== (session === 'desktop') || !Array.isArray(profile.overlays) || profile.overlays.length !== 0
       || profile.patchPath !== join(profile.dir, PATCH) || resolve(profile.home ?? '') !== dirname(dirname(profile.dir))) return null;
   const enterprise = join(profile.dir, 'node_modules', ENTERPRISE);
@@ -106,19 +163,23 @@ export function prepareCliBinding(profile, { desktop = process.env.HELUO_IAM_DES
   } catch { return null; } // Missing or unreadable source: no offline binding is available.
   if (inputs === null) return null;
 
-  return ({ directory, service, accountPrefix }) => {
-    const temporary = `${receiptPath}.${randomUUID()}.tmp`;
+  const receiptPath = receiptPathOf(profile.dir, bindingId);
+  const isCurrent = () => input(activationPath)?.toString('utf8') === activation;
+  return ({ directory, service, accountPrefix, policyDirectory }) => {
     try {
-      if (!input(targetPath)?.equals(targetBytes) || sha256(input(installPath)) !== target.installRecordSha256
+      if (!isCurrent() || !input(targetPath)?.equals(targetBytes) || sha256(input(installPath)) !== target.installRecordSha256
           || JSON.stringify(inputsOf(profile, enterprise)) !== JSON.stringify(inputs)) return false;
-      const binding = { schema: 1, installId: target.installId, bindingId: randomUUID(), directory, service, accountPrefix, inputs };
-      writeFileSync(temporary, JSON.stringify(binding), { flag: 'wx', mode: 0o600 });
-      renameSync(temporary, receiptPath);
+      const policyInputs = policyInputsOf(profile, enterprise, policyDirectory, bootTime);
+      if (policyInputs === null) return false;
+      const binding = { schema: 1, installId: target.installId, bindingId, directory, service, accountPrefix, inputs: { ...inputs, ...policyInputs } };
+      publishJSON(receiptPath, JSON.stringify(binding));
+      if (!isCurrent()) {
+        removeReceipt(receiptPath);
+        return false;
+      }
       return true;
     } catch {
       return false; // Credential storage is online; the separate CLI receipt could not be written.
-    } finally {
-      try { rmSync(temporary, { force: true }); } catch { /* No usable receipt was published. */ }
     }
   };
 }

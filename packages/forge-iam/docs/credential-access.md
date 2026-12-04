@@ -137,7 +137,7 @@ export async function currentToken() {
 
 用户级命令采用所选 Host 的凭据目录与命名空间。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
 
-`IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。先按错误原因检查所选产品的安装，首次挂载或配置变更后启动对应产品。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
+`IAM_CLI_TARGET_UNAVAILABLE` 表示所选安装或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动对应产品以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
 
 `auth token` 失败时 stdout 为空、错误输出到 stderr；调用方应检查退出码。
 

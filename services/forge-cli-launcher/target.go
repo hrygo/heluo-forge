@@ -10,11 +10,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
 
 const maxMetadataSize = 256 << 10
+const bindingActivationFile = ".heluo-iam-cli-binding.json"
+
+var bindingIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type registration struct {
 	Schema              int    `json:"schema"`
@@ -29,6 +33,7 @@ type registration struct {
 type bindingReceipt struct {
 	Schema        int                `json:"schema"`
 	InstallID     string             `json:"installId"`
+	BindingID     string             `json:"bindingId"`
 	Directory     string             `json:"directory"`
 	Service       string             `json:"service"`
 	AccountPrefix string             `json:"accountPrefix"`
@@ -52,9 +57,7 @@ func registryDirectory() (string, bool) {
 		home, err := os.UserHomeDir()
 		return filepath.Join(home, "Library", "Application Support", "HeluoForge", "cli"), err == nil && filepath.IsAbs(home)
 	case "linux":
-		if xdg := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(xdg) {
-			return filepath.Join(xdg, "heluo-forge", "cli"), true
-		}
+		// The registry and shared bin must have the same user scope in every shell.
 		home, err := os.UserHomeDir()
 		return filepath.Join(home, ".local", "share", "heluo-forge", "cli"), err == nil && filepath.IsAbs(home)
 	default:
@@ -103,10 +106,11 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		return target, &targetIncompatible
 	}
 	if explicitRoot := strings.TrimSpace(os.Getenv("DSH_HOME")); explicitRoot != "" {
-		if !filepath.IsAbs(explicitRoot) {
+		absolute, err := filepath.Abs(explicitRoot)
+		if err != nil {
 			return target, &targetIncompatible
 		}
-		explicitReal, err := filepath.EvalSymlinks(explicitRoot)
+		explicitReal, err := filepath.EvalSymlinks(absolute)
 		if err != nil || pathKey(explicitReal) != pathKey(realRoot) {
 			return target, &targetIncompatible
 		}
@@ -135,17 +139,14 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 			return target, &targetIncompatible
 		}
 	}
-	bindingBytes, err := readMetadata(filepath.Join(profile, ".heluo-iam-cli-binding.json"))
-	if err != nil {
-		return target, &bindingMismatch
-	}
 	requiredInputs := []string{
 		filepath.Join(profile, "cordis.patch.yml"),
+		filepath.Join(profile, "cordis.yml"),
 		filepath.Join(profile, "package.json"),
 		filepath.Join(root, "cordis.patch.yml"),
 		filepath.Join(enterprise, "cordis.patch.yml"),
 	}
-	binding, ok := verifyBinding(bindingBytes, record.InstallID, requiredInputs)
+	binding, bindingBytes, ok := activeBinding(profile, record.InstallID, requiredInputs)
 	if !ok {
 		return target, &bindingMismatch
 	}
@@ -153,6 +154,32 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		node: node, entry: entry, nodeInfo: nodeInfo,
 		registrationBytes: registered, bindingBytes: bindingBytes, binding: binding,
 	}, nil
+}
+
+func bindingReceiptFile(id string) string {
+	return ".heluo-iam-cli-binding-" + id + ".json"
+}
+
+func activeBinding(profile, installID string, requiredInputs []string) (bindingReceipt, []byte, bool) {
+	var activation struct {
+		BindingID string `json:"bindingId"`
+	}
+	statePath := filepath.Join(profile, bindingActivationFile)
+	state, err := readMetadata(statePath)
+	if err != nil || json.Unmarshal(state, &activation) != nil || !bindingIDPattern.MatchString(activation.BindingID) {
+		return bindingReceipt{}, nil, false
+	}
+	data, err := readMetadata(filepath.Join(profile, bindingReceiptFile(activation.BindingID)))
+	if err != nil {
+		return bindingReceipt{}, nil, false
+	}
+	binding, ok := verifyBinding(data, installID, requiredInputs)
+	if !ok || binding.BindingID != activation.BindingID {
+		return bindingReceipt{}, nil, false
+	}
+	// A new activation may have withdrawn this receipt during source validation.
+	current, err := readMetadata(statePath)
+	return binding, data, err == nil && bytes.Equal(state, current)
 }
 
 func inspectRuntime(path string) (fs.FileInfo, error) {
@@ -215,7 +242,11 @@ func pathKey(path string) string {
 }
 
 func sameDirectory(first, second string) bool {
-	if !filepath.IsAbs(first) || !filepath.IsAbs(second) {
+	if first == "" || !filepath.IsAbs(second) {
+		return false
+	}
+	first, err := filepath.Abs(first)
+	if err != nil {
 		return false
 	}
 	if pathKey(first) == pathKey(second) {

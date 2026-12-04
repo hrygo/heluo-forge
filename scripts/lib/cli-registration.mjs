@@ -60,7 +60,7 @@ function layout(env, home) {
   let root;
   if (process.platform === 'darwin') root = join(home, 'Library', 'Application Support', 'HeluoForge', 'cli');
   else if (process.platform === 'win32' && isAbsolute(env.LOCALAPPDATA ?? '')) root = join(env.LOCALAPPDATA, 'HeluoForge', 'cli');
-  else if (process.platform === 'linux') root = join(isAbsolute(env.XDG_DATA_HOME ?? '') ? env.XDG_DATA_HOME : join(home, '.local', 'share'), 'heluo-forge', 'cli');
+  else if (process.platform === 'linux') root = join(home, '.local', 'share', 'heluo-forge', 'cli');
   else fail('IAM_CLI_TARGET_UNAVAILABLE');
   const bin = process.platform === 'win32' ? join(root, 'bin') : join(home, '.local', 'bin');
   return { root, bin, commandPath: join(bin, process.platform === 'win32' ? 'heluo-forge.exe' : 'heluo-forge') };
@@ -192,6 +192,29 @@ function canExecute(path) {
   try { accessSync(path, constants.X_OK); return lstatSync(realpathSync(path)).isFile(); } catch { return false; }
 }
 
+function verifyLauncher(path) {
+  if (process.platform !== 'win32' && !canExecute(path)) chmodSync(path, 0o755);
+  try {
+    const version = execFileSync(path, ['--version'], { windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (version.equals(Buffer.from('heluo-forge cli/1\n'))) return;
+  } catch {
+    // A staged file that cannot run must stay out of the shared command path.
+  }
+  fail('IAM_CLI_TARGET_INCOMPATIBLE');
+}
+
+function replaceLauncher(path, bytes) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${randomUUID()}.tmp${process.platform === 'win32' ? '.exe' : ''}`;
+  try {
+    writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o755 });
+    verifyLauncher(temporary);
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 function fileID(path) {
   const { dev, ino } = lstatSync(path, { bigint: true });
   return ino === 0n ? null : `${dev}:${ino}`;
@@ -313,7 +336,7 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner }) {
       return result === 'changed' || result === 'present';
     } catch { return false; } // Managed registry policy or a missing PowerShell.
   }
-  if (current === 'managed') return true;
+  // An inherited PATH can be local to the installer process.
   let files;
   try { files = shellFiles(env, home); } catch { return false; }
   const changed = files.map((path) => {
@@ -364,18 +387,11 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
         fail('IAM_CLI_TARGET_CONFLICT');
       }
-      if (order < 0 && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+      if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
       const retained = installedHash === previous?.sha256 && order <= 0;
-      // A missing binary can be restored by the eligible, currently installed asset.
       if (!retained && installedHash !== asset.sha256) {
-        mkdirSync(bin, { recursive: true, mode: 0o700 });
-        publish(commandPath, asset.bytes, 0o755);
-      }
-      if (process.platform !== 'win32' && !canExecute(commandPath)) chmodSync(commandPath, 0o755);
-      try {
-        const version = execFileSync(commandPath, ['--version'], { windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
-        if (!version.equals(Buffer.from('heluo-forge cli/1\n'))) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-      } catch { fail('IAM_CLI_TARGET_INCOMPATIBLE'); }
+        replaceLauncher(commandPath, asset.bytes);
+      } else verifyLauncher(commandPath);
       const owner = {
         schema: 1, sha256: retained ? installedHash : asset.sha256, version: retained ? previous.version : asset.version,
         fileID: fileID(commandPath), windowsPathOwned: previous?.windowsPathOwned === true,

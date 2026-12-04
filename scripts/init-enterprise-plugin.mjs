@@ -1251,6 +1251,7 @@ function verificationPoints(profile, packages = [ENTRY_PACKAGE], foundation = nu
 /** 安装时刻留存的制品证据文件名；只放在 profile 目录下，不进 profile 清单。 */
 export const INSTALL_RECORD_FILE = '.heluo-enterprise-install.json';
 export const ENGINEERING_INSTALL_RECORD_FILE = '.heluo-engineering-install.json';
+const CLI_TARGET_FILE = '.heluo-iam-cli-target.json';
 
 const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profile.dir, 'node_modules', ...packageName.split('/'));
 
@@ -2315,6 +2316,19 @@ async function loadCliTools(assetsRoot) {
   return import(bundled.href);
 }
 
+function hasManagedCliTarget(profileDir) {
+  try {
+    lstatSync(join(profileDir, CLI_TARGET_FILE));
+    return true;
+  } catch (error) {
+    return error?.code !== 'ENOENT';
+  }
+}
+
+function cliErrorCode(error) {
+  return typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
+}
+
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */
 export async function repairCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(), leaseHeld = false }) {
   const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'));
@@ -2351,8 +2365,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         const { unregisterCli } = await loadCliTools();
         unregisterCli({ session, profileDir, env, home, expectedNode: options.registrationNode });
       } catch (error) {
-        const code = typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
-        throw new InitError(code, '无法清理所选形态的命令行登记。', '请确认没有安装或修复正在运行，并从统一员工包重试。');
+        throw new InitError(cliErrorCode(error), '无法清理所选形态的命令行登记。', '请确认没有安装或修复正在运行，并从统一员工包重试。');
       }
       return { code: 0, lines: ['已取消所选形态的命令行登记。'], warnings, result: { ok: true, status: 'unregistered', session } };
     }
@@ -2558,20 +2571,27 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     const cliOptions = employeeCliSettings(cliSettings, profile, release);
     let cliFailure;
     const unavailableCli = (error) => {
-      const code = typeof error?.code === 'string' && error.code.startsWith('IAM_CLI_') ? error.code : 'IAM_CLI_TARGET_UNAVAILABLE';
+      const code = cliErrorCode(error);
       warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或在小原办公的帮助菜单修复命令行工具。`);
       return { status: 'unavailable', code };
     };
     const withdrawCliForUpdate = async () => {
-      if (cliOptions === undefined) return;
+      const session = profile.name === 'web' ? 'web' : profile.name === 'heluo-desktop' ? 'desktop' : null;
+      if (session === null) return;
+      const managed = hasManagedCliTarget(profile.dir);
+      if (cliOptions === undefined && !managed) return;
       try {
-        const { beginCliUpdate } = await loadCliTools(cliOptions.assetsRoot);
-        releaseCliLease = beginCliUpdate({ ...cliOptions, profileDir: profile.dir, env, home });
+        const { beginCliUpdate } = await loadCliTools(cliOptions?.assetsRoot);
+        releaseCliLease = beginCliUpdate({ session, profileDir: profile.dir, env, home });
       } catch (error) {
-        cliFailure = unavailableCli(error);
-        if (error?.code === 'IAM_CLI_REGISTRATION_BUSY') {
-          throw new InitError(error.code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
+        const code = cliErrorCode(error);
+        if (code === 'IAM_CLI_REGISTRATION_BUSY') {
+          throw new InitError(code, '选定形态正在安装或撤销 CLI 登记。', '等当前操作完成后重新运行安装器。');
         }
+        if (managed || hasManagedCliTarget(profile.dir)) {
+          throw new InitError(code, '无法撤销现有 CLI 登记，未修改插件。', '请检查 CLI 登记目录，或从统一员工包撤销所选形态的登记后重试。');
+        }
+        cliFailure = unavailableCli(error);
       }
     };
     const completeCli = async () => {

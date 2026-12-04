@@ -690,6 +690,52 @@ const ownedRun = (release, dshPath, home, extra, exec) => runInit({
   exec,
 });
 
+test('an installer that cannot withdraw a managed CLI target leaves the installed profile untouched', { skip: process.platform === 'win32' }, async (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root, { version: '0.2.0' });
+  const { home, profileDir, manifestPath } = writeProfile(root, {
+    profile: 'heluo-desktop', installedVersion: '0.1.0', bundles: [ENTRY_PACKAGE],
+  });
+  const target = join(profileDir, '.heluo-iam-cli-target.json');
+  writeFileSync(target, JSON.stringify({ schema: 1, session: 'desktop', profileDir }));
+  const manifestBefore = readFileSync(manifestPath);
+  const registry = process.platform === 'darwin'
+    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(home, '.local', 'share', 'heluo-forge', 'cli');
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, 'registry unavailable');
+  const { exec, calls } = fakeExec({ profileDir, version: '0.2.0' });
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
+    cli: { session: 'desktop', assetsRoot: root, node: process.execPath },
+    env: { DSH_HOME: join(home, '.dsh') }, home, exec,
+  });
+  assert.equal(outcome.result.error?.code, 'IAM_CLI_TARGET_UNAVAILABLE');
+  assert.equal(calls.some(({ args }) => args[0] === 'plugin'), false);
+  assert.deepEqual(readFileSync(manifestPath), manifestBefore);
+  assert.equal(existsSync(target), true);
+});
+
+test('a CLI registry failure during initial installation leaves the installed plugin usable', { skip: process.platform === 'win32' }, async (t) => {
+  const root = tempRoot(t);
+  const release = writeRelease(root);
+  const { home, profileDir } = writeProfile(root, { profile: 'heluo-desktop' });
+  const registry = process.platform === 'darwin'
+    ? join(home, 'Library', 'Application Support', 'HeluoForge', 'cli') : join(home, '.local', 'share', 'heluo-forge', 'cli');
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, 'registry unavailable');
+  const { exec } = fakeExec({ profileDir });
+  const outcome = await runInit({
+    argv: ['--release', release.dir, '--profile', 'heluo-desktop', '--dsh', writeDsh(root), '--pnpm-from-host', '--json'],
+    cli: { session: 'desktop', assetsRoot: root, node: process.execPath },
+    env: { DSH_HOME: join(home, '.dsh') }, home, exec,
+  });
+  assert.equal(outcome.code, 0);
+  assert.equal(outcome.result.status, 'installed');
+  assert.deepEqual(outcome.result.verified, { exitCode: 0, dumpConfig: true, profileAligned: true });
+  assert.deepEqual(outcome.result.cli, { status: 'unavailable', code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+  assert.equal(existsSync(join(profileDir, '.heluo-iam-cli-target.json')), false);
+});
+
 test('pnpm store 不一致且未获修复授权：PROFILE_STORE_MISMATCH 带出 profile 与记录的 store，不重试、不动 node_modules', { skip: process.platform === 'win32' }, async (t) => {
   const root = tempRoot(t);
   const release = writeRelease(root);

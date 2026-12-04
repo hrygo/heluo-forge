@@ -431,7 +431,7 @@ export function judgeTokenInvocation(exec) {
   const name = String(exec?.name ?? '');
   const args = argumentsOf(exec);
   const texts = [];
-  if (name === 'bash') texts.push(args.command);
+  if (name === 'bash' || name === 'pwsh') texts.push(args.command);
   if (name === 'terminal_send') texts.push(args.text);
   if (name === 'run_code') {
     texts.push(args.script);

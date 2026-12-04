@@ -26,7 +26,7 @@ import { desktopUpdateConfigFromEnv, isReleaseSecret, RELEASE_CONFIG_KEYS } from
 import { NACOS_ENV_MAP } from '../scripts/lib/nacos-release.mjs';
 import { buildDelivery } from '../scripts/release-delivery.mjs';
 import { buildPrivateTarball } from '../scripts/lib/private-bundle.mjs';
-import { fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
+import { fakeCliLauncherBytes, fakeCliLaunchers, fakePublicBuilder, FREE_FORM, publicTarball, sha256Of, sourceRepo, temp, TOOL_ROOT, VALUES } from './support/employee-package-fixture.mjs';
 import { readUpdateConfig } from '../services/forge-desktop/src/updater.mjs';
 
 const TAG = 'v1.2.3';
@@ -246,7 +246,10 @@ test('the package is complete, self-verifying and carries the configuration wher
   );
   assert.equal(existsSync(join(output, 'installer', 'init-enterprise-plugin.mjs')), true);
   assert.equal(existsSync(`${output}.zip`), true);
-  assert.match(readFileSync(join(output, 'INSTALL.md'), 'utf8'), /--unregister-cli --profile web/);
+  const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
+  const rollback = guide.split('## 换版本与回滚\n')[1].split('\n## ')[0];
+  assert.match(rollback, /回到不带 CLI 登记的旧版本[\s\S]*--unregister-cli --profile web[\s\S]*再运行旧交付包/u);
+  assert.doesNotMatch(rollback, /只卸载不重装：dsh plugin/u, 'the unified guide must not direct employees to bypass deregistration');
   // A finished run leaves no staging directory behind.
   assert.deepEqual(readdirSync(out).sort(), ['heluo-forge-employee-1.2.3-assets', 'heluo-forge-employee-1.2.3-assets.zip']);
 
@@ -282,7 +285,7 @@ test('the package is complete, self-verifying and carries the configuration wher
       binaries: ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].map((target) => ({
         target,
         file: `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`,
-        sha256: sha256Of(`fake executable for ${target}\n`),
+        sha256: sha256Of(fakeCliLauncherBytes(target)),
       })),
     },
     branding: {
@@ -528,6 +531,23 @@ test('a missing entry in the private tarball prevents CLI compilation and public
     buildPublicReleaseImpl: fakePublicBuilder({ commit, cli: false }),
     buildCliLaunchersImpl: () => assert.fail('entry digest must be known before compiling'),
   }), { code: 'CLI_ENTRY_MISSING', message: /no bundled IAM CLI entry/ });
+  assert.deepEqual(readdirSync(out), []);
+});
+
+test('the employee package build rejects a launcher compiled for the wrong architecture', (t) => {
+  const { root, commit } = sourceRepo(t);
+  const out = temp(t, 'forge-employee-out-');
+  assert.throws(() => buildEmployeePackage({
+    repoRoot: root, tag: TAG, output: join(out, 'package'), env: VALUES,
+    buildPublicReleaseImpl: fakePublicBuilder({ commit }),
+    buildCliLaunchersImpl: (input) => {
+      const binaries = fakeCliLaunchers(input);
+      const darwin = binaries.find(({ target }) => target === 'darwin-arm64');
+      const x64 = fakeCliLauncherBytes(darwin.target);
+      x64.writeUInt32LE(0x01000007, 4); // CPU_TYPE_X86_64 in a valid Mach-O header
+      writeFileSync(join(input.assetsRoot, darwin.file), x64);
+    },
+  }), { code: 'CLI_ARCHITECTURE_MISMATCH', message: /darwin-arm64/u });
   assert.deepEqual(readdirSync(out), []);
 });
 
