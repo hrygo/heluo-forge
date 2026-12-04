@@ -461,14 +461,20 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   const { textContent: css } = document.getElementById('heluo-forge-brand-style');
   const expandedRule = /button:has\(\.heluo-brand-name\)\s+\.heluo-sidebar-mark\s*\{([^}]+)\}/u.exec(css);
   assert.ok(expandedRule, '角色放大只发生在带字标的展开按钮内');
-  assert.match(expandedRule[1], /inline-size:\s*36px/u);
-  assert.match(expandedRule[1], /block-size:\s*36px/u);
+  assert.match(expandedRule[1], /inline-size:\s*28px/u);
+  assert.match(expandedRule[1], /block-size:\s*28px/u);
   const expandedButtonRule = /button:has\(\.heluo-brand-name\)\s*\{([^}]+)\}/u.exec(css);
-  assert.ok(expandedButtonRule, '展开按钮应参与响应式横向伸缩');
+  assert.ok(expandedButtonRule, '展开按钮应参与响应式横向伸缩并融入原生侧栏');
   assert.match(expandedButtonRule[1], /flex:\s*1 1 auto/u);
+  assert.match(expandedButtonRule[1], /background:\s*transparent/u);
   const brandNameRule = /\.heluo-brand-name\s*\{([^}]+)\}/u.exec(css);
   assert.ok(brandNameRule, '展开品牌名应具备响应式宽度规则');
   assert.match(brandNameRule[1], /inline-size:\s*100%/u);
+  assert.match(css, /--heluo-sidebar-text:\s*var\(--dsw-alias-label-primary/u, '侧栏文字应绑定 DSH 主文本语义令牌');
+  assert.doesNotMatch(css, /\.heluo-brand-name::before/u, '极简原生方案不叠加拟物胶囊或光晕底板');
+  const reducedMotionRule = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]+?)\}\s*$/u.exec(css.trim());
+  assert.ok(reducedMotionRule, '品牌样式应包含减动效媒体查询');
+  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下星芒悬停应保持静止');
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
@@ -488,8 +494,13 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(name.props.role, 'img', '按图形字标向读屏呈现完整名称');
   assert.equal(name.props['aria-label'], '小原办公');
   assert.equal(textOf(name), '小原办公');
-  assert.deepEqual(name.children.map(textOf), ['小原', '办公']);
-  assert.equal(name.children[1].props.className, 'heluo-brand-name-suffix');
+  assert.equal(name.children.length, 2, '侧栏字标由纯文本与右侧智慧星芒组成');
+  assert.equal(name.children[0].props.className, 'heluo-brand-name-text');
+  assert.equal(textOf(name.children[0]), '小原办公');
+  assert.equal(name.children[1].type, 'svg');
+  assert.equal(name.children[1].props.className, 'heluo-brand-spark');
+  assert.equal(name.children[1].props['aria-hidden'], 'true');
+  assert.equal(name.children[1].children.length, 2, '智慧星芒由主星与副微星双路径构成');
 
   const content = createElement('section', { id: 'scroll' }, 'ok');
   const frame = seatRecord(facade, 'conversation.hero.frame').component;
