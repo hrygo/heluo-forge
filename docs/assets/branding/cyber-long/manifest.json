@@ -20,423 +20,423 @@
   "assets": [
     {
       "path": "components/devops-mcp-app-icon.png",
-      "bytes": 22147,
-      "sha256": "4bd3f2006a70ce9b664ee0fb923b0866c9b620cb7deb1c6e84eeb6c013339945"
+      "bytes": 23471,
+      "sha256": "022f717154bd4ef4ba7079669f056923efeb05e67678087568707c4a47ba132b"
     },
     {
       "path": "components/devops-mcp-app-icon.svg",
-      "bytes": 1292,
-      "sha256": "8081c86742ad904b3f1bb612fc61f07b0988f76c8fa21955e2adf889ff000c32"
+      "bytes": 1505,
+      "sha256": "1587d1e8c76e57f11cec30b66cbdff89236de476eb4fcc82d018d3958f1d566e"
     },
     {
       "path": "components/devops-mcp-lockup.png",
-      "bytes": 61053,
-      "sha256": "9412f2eeb98a53faef0d53f09984f555b5f782ab6a3521c0e616d39e0a460a08"
+      "bytes": 62484,
+      "sha256": "31bd4c617da227a0301e93217c70bb109f9c71ffcb8d50bb8058cd6b39ef0a32"
     },
     {
       "path": "components/devops-mcp-lockup.svg",
-      "bytes": 1834,
-      "sha256": "c3c9c217b4c57714e5c67cd95588f7b6fbcd5281142dddd919b5f00ff541429f"
+      "bytes": 2047,
+      "sha256": "387ad364b16882a5491dad2ebc9add06ed6b67fdeb7648c41d6b36628fa88520"
     },
     {
       "path": "components/devops-mcp-symbol-mono-dark.png",
-      "bytes": 14691,
-      "sha256": "d75c075909af27f7a65d00b7891f70abacc285a8f9bdc31f7db2730a28bc246d"
+      "bytes": 15961,
+      "sha256": "0d238a473764ce6211f43d20a042369ae3be01d940c451b2a5545230ccfb42af"
     },
     {
       "path": "components/devops-mcp-symbol-mono-dark.svg",
-      "bytes": 830,
-      "sha256": "e5eaa7a395ca67c53598ce5aaaf1713c61d23b2f2a5c08256d4c630df0a2281e"
+      "bytes": 1043,
+      "sha256": "068f2bc92adf971081209396c2c2ed14b305d514a2b7fbb6f777874df2d1be61"
     },
     {
       "path": "components/devops-mcp-symbol-mono-light.png",
-      "bytes": 11880,
-      "sha256": "4079c16806a9cc78cef2218a622df548aed64499c5759b4f52b5e6fdd2d73a92"
+      "bytes": 12790,
+      "sha256": "e3d23b34f25c6443ab17dc50c5fc45d06b18871cea240e0c710b683677989036"
     },
     {
       "path": "components/devops-mcp-symbol-mono-light.svg",
-      "bytes": 830,
-      "sha256": "04bd4cc13b578c52e5975aa53c177a1b0ee4ade5c923143631dff1b9da47ce0f"
+      "bytes": 1043,
+      "sha256": "f024526c08dbcb24a0021111ab5ef54c6508fe3b23e722fc2b7400d398c9311b"
     },
     {
       "path": "components/devops-mcp-symbol-on-light.png",
-      "bytes": 22687,
-      "sha256": "e96fb777cc1474a16a72c57336e66130766248b1fb221248dcd62d162fe9014f"
+      "bytes": 24251,
+      "sha256": "ac3786acadb4aaeb41a8e27b1cc44f786cf2bea03027c2fd5bcc5303c1426fba"
     },
     {
       "path": "components/devops-mcp-symbol-on-light.svg",
-      "bytes": 1191,
-      "sha256": "dfbdf191c68c4125bab657741e262bca4930ae544ea1c2fb51a31fef3c4f7eed"
+      "bytes": 1404,
+      "sha256": "80d2445b16dcd93dc2a0a64ebde746f5355b333ecbcaadbc4dac565a7ba55f14"
     },
     {
       "path": "components/devops-mcp-symbol-outline.png",
-      "bytes": 22891,
-      "sha256": "7a6e84b73ef1973491087c771c2aee1372211806141cbd139c6497cff2cf066a"
+      "bytes": 24869,
+      "sha256": "5d02b9360376c69e53df648dda5f01d7a80184a273068235f422f5307f4d374c"
     },
     {
       "path": "components/devops-mcp-symbol-outline.svg",
-      "bytes": 906,
-      "sha256": "fd0eb03fced362bb486d124c67bcf38b5fe60700a0a553d941a588dd8b95957b"
+      "bytes": 1119,
+      "sha256": "0444668b1cc3438864695807cdc5a08cb7c62359571fbf820b4d91f3491c9a1c"
     },
     {
       "path": "components/devops-mcp-symbol.png",
-      "bytes": 22736,
-      "sha256": "8bbc7dbe77b5ca7f07e71faf1fe7d9b6f3dd9b1b26abffe881e067dbf45d5e02"
+      "bytes": 24278,
+      "sha256": "c958d04c4226d0e1b0159ae2cd9f927f376d237a90d34a13c6735dc9053b276b"
     },
     {
       "path": "components/devops-mcp-symbol.svg",
-      "bytes": 1163,
-      "sha256": "4786761d76502012da4464bee947ee5ade0609954c6c6737479e5fa4c70debf9"
+      "bytes": 1376,
+      "sha256": "60d4fa5337564a8c66a5e8d4385a2c1ae661151b24c2d46392e5b2eeb57db6ae"
     },
     {
       "path": "components/forge-cli-app-icon.png",
-      "bytes": 22437,
-      "sha256": "0d4b2a986cad4a1a1b4c36af11a9d76c1e78ce2cb1722eca32aed0455773c0bb"
+      "bytes": 23514,
+      "sha256": "285bbfe3ea1d2ae3c0d7796f719d0877927ce95436e6e094e56d31a516e0976e"
     },
     {
       "path": "components/forge-cli-app-icon.svg",
-      "bytes": 941,
-      "sha256": "ce290ae3c7b5c7088043f43f80d3af4b87b2b66ccc28d05f965f7c778a25ce0b"
+      "bytes": 1040,
+      "sha256": "9b086f0f635296b030fabcaa1006ff7f171ca468aed7a60de566bc216d6826cd"
     },
     {
       "path": "components/forge-cli-lockup.png",
-      "bytes": 49495,
-      "sha256": "80ffe4b770eda4ee0c72ccd073fdc801ca23f691ab430d882f0359db34d1c5f0"
+      "bytes": 50177,
+      "sha256": "e0600f3f7a30b192abad79ec70435f08441597e4fd66792f2eea51b013eb2126"
     },
     {
       "path": "components/forge-cli-lockup.svg",
-      "bytes": 1469,
-      "sha256": "ba863e751aff589a2e8e953a2801e370b9c36853a994842aab2305927229f14a"
+      "bytes": 1568,
+      "sha256": "fdeb039f032ec8c26673390d50e2b6e7a75acdda3f9f560fe88d4bd47d00a8aa"
     },
     {
       "path": "components/forge-cli-symbol-mono-dark.png",
-      "bytes": 13630,
-      "sha256": "2de9a0bbc6f1bf0643349c70cacba9179d733edff8cb9a8eca889d4410e63c1f"
+      "bytes": 13335,
+      "sha256": "c81ae81279ae0d2303537c54b05e9926fba18c1e1619dfbf0f118589a94145c1"
     },
     {
       "path": "components/forge-cli-symbol-mono-dark.svg",
-      "bytes": 479,
-      "sha256": "e7453aae97717442aa54cc5c44a8cb211c9afba560b3d967992b74c9dac5bff4"
+      "bytes": 578,
+      "sha256": "78f77e0d011a9b11f34e31b4e9120c994e8c01597c687c759f849ae765af8765"
     },
     {
       "path": "components/forge-cli-symbol-mono-light.png",
-      "bytes": 11048,
-      "sha256": "9665e8251400296f65dbbcd6899f63c62f9b7a5f853184028734330b5d653e6d"
+      "bytes": 10720,
+      "sha256": "febff14c72d88c4f221d6b86588bbcdd02dab8c494d24465caf240a36f2eb19d"
     },
     {
       "path": "components/forge-cli-symbol-mono-light.svg",
-      "bytes": 479,
-      "sha256": "e0d89e668507145b8195d934a67c8953ad740d110559473fd0619ab5fc448c66"
+      "bytes": 578,
+      "sha256": "dd595a05df48b6fd91ac8f252172a109930330384d451cda52bd0e14e015a068"
     },
     {
       "path": "components/forge-cli-symbol-on-light.png",
-      "bytes": 21923,
-      "sha256": "f8408e5f3471aba815a11a17ceec3d53966e80f291cffafdd2f8340703def8ae"
+      "bytes": 23716,
+      "sha256": "0deafabfdcbe82bb23961de3ffbd4cf65d18f196f2bd5d020280254c7ae9956a"
     },
     {
       "path": "components/forge-cli-symbol-on-light.svg",
-      "bytes": 840,
-      "sha256": "ca760834b72bd24b30e5c021df17ecffa65d04080dd410b5d93113ab5ba3de10"
+      "bytes": 939,
+      "sha256": "32e11e7551c8c00d05e76ec1975d50b3ce415dce5f220372230803e5b71eb84c"
     },
     {
       "path": "components/forge-cli-symbol-outline.png",
-      "bytes": 20145,
-      "sha256": "94d8cec0039a458f378401a7f52d7cdfe286fb3f399b20ae40b002c50730b278"
+      "bytes": 20093,
+      "sha256": "19b23ce729aba570b29ab42ff3a6e2dd567acf003562f8a3b2ee7e754d740d90"
     },
     {
       "path": "components/forge-cli-symbol-outline.svg",
-      "bytes": 555,
-      "sha256": "188666b7961973a0a9a43e484f434299e9c00100234ef98964813ec89b787deb"
+      "bytes": 654,
+      "sha256": "324250dde51cb9e1cadfdd510578adc00ec0839975d5e0fa182bae56cedc90b0"
     },
     {
       "path": "components/forge-cli-symbol.png",
-      "bytes": 22818,
-      "sha256": "c049788dab1163c79bd15eed5ecea2553900fbcf4e66c65ab802797b5926d503"
+      "bytes": 24500,
+      "sha256": "cbc46f86bd0f1adde9453706dd3fb80d26a8b21e2e5d95a27437a30ddedff6c7"
     },
     {
       "path": "components/forge-cli-symbol.svg",
-      "bytes": 812,
-      "sha256": "d453a8aa9970d060c0e712683a0783e54bc29b2a8f0ad0cd228c4ecddefb9c94"
+      "bytes": 911,
+      "sha256": "c5647fbe5abd301765493e64fa037d635434dc804531b8d630c3996c240d3ce9"
     },
     {
       "path": "components/forge-credentials-keychain-app-icon.png",
-      "bytes": 27793,
-      "sha256": "61ead1850fa78eea2622af4b5aa1dc536d9025ffc1f1d9ecaa65a16b192d2935"
+      "bytes": 27931,
+      "sha256": "2ffd8a74629bce310b89744f093b9ee102202aabf22a16d4abd6a10d7d57ea03"
     },
     {
       "path": "components/forge-credentials-keychain-app-icon.svg",
-      "bytes": 1194,
-      "sha256": "e1334bd3744b49061e4c7e7926380792613a838e09919d429ea7eaae3bdd191f"
+      "bytes": 1272,
+      "sha256": "1b85b30e3a2a84254690f37b706f386c7d009e32e04c6ab0ead40189d315c5f4"
     },
     {
       "path": "components/forge-credentials-keychain-lockup.png",
-      "bytes": 66357,
-      "sha256": "8139d921d5b14ce671300da99c6c800d1690966571f8a8feec30b9693b850e6b"
+      "bytes": 66793,
+      "sha256": "b68edd1b8693ebfc680a15f2cd7a41090ac0c33288b9f3120790a9bff93ecb25"
     },
     {
       "path": "components/forge-credentials-keychain-lockup.svg",
-      "bytes": 1739,
-      "sha256": "57b21b8a61d44042ea7a787d934ec571c04c02580256f89d57f8f9064b532af3"
+      "bytes": 1817,
+      "sha256": "0dd8402efb8f97cac29127f4032f63a5a062ee751bec602a128cda3b9d106d23"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-mono-dark.png",
-      "bytes": 18655,
-      "sha256": "3a7d8ff38bc08670e835e75c06e7cb55146a5ce189bc6dc5e9934fcc1feb5f75"
+      "bytes": 19014,
+      "sha256": "8581e0238bb310383a9b3cb8df0942e26184104c610d9cf954c7733925e413fe"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-mono-dark.svg",
-      "bytes": 732,
-      "sha256": "aedc668a923660eab821eba2679a63eb41301a1e3ece31c621bd2f74f82a556b"
+      "bytes": 810,
+      "sha256": "bda52909dde33781d4bae6bf2ff2023e02252b67cea960e181d9386d93c15992"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-mono-light.png",
-      "bytes": 14908,
-      "sha256": "2ce83985916ecbd77189e56a610df5cf56f26be7c54d91373b7f595258fc7d38"
+      "bytes": 15243,
+      "sha256": "6b1af7342e07ede920d79c3945a934977ee3d03e53b730264b807a6782f02441"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-mono-light.svg",
-      "bytes": 732,
-      "sha256": "33cb532066a78f8ca2e12a63168c2795631ee4f29e831d5ec9816c350ebdb8ab"
+      "bytes": 810,
+      "sha256": "fa9243fc3b4dbd26e070178870574a92558d89a3a7c1f9bce7bd7f7707640d3d"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-on-light.png",
-      "bytes": 29533,
-      "sha256": "51d17647f00c0b8a88107e5eda3847e98708e333e831c3356b233a28db4da1ad"
+      "bytes": 30216,
+      "sha256": "c22a5518363e9d337cd2896271b580840dbd6ebbffa715d28c22e4bea1dae0e9"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-on-light.svg",
-      "bytes": 1093,
-      "sha256": "14418ed5cd611bcd558d0944d0bfdaf104518a40cba3313c7b3ce4be3b037ee6"
+      "bytes": 1171,
+      "sha256": "bf7b3433eb03720137ec0d2164fbd227d5fd7d6c82a6452b89c8f0684d67159a"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-outline.png",
-      "bytes": 29340,
-      "sha256": "3ec244c70b63b6f3c629db9ba5dd80fed17d450eabde2b71d6d3ea67ff7b2298"
+      "bytes": 29693,
+      "sha256": "330c5a9d0e49d8b947fde105b4db04598e83bb2e22b3fa72992cc77fc3e35b7f"
     },
     {
       "path": "components/forge-credentials-keychain-symbol-outline.svg",
-      "bytes": 808,
-      "sha256": "08d68f7fa772b890fbe090d53a315429178147a0f9998caaad540aef482d062d"
+      "bytes": 886,
+      "sha256": "34459261b9536e96cfec1f21bad245627feebc103174525a1de9bc4aaf5f6b7b"
     },
     {
       "path": "components/forge-credentials-keychain-symbol.png",
-      "bytes": 29309,
-      "sha256": "789dce28cc650886f2f3cdf8d11a4909b251c1de3b4647ada17601d2eb68c50a"
+      "bytes": 29618,
+      "sha256": "cd9ccb485f2a7d3b6bb5980dff35462450e5cdb46792070a89bac9d813f6aa37"
     },
     {
       "path": "components/forge-credentials-keychain-symbol.svg",
-      "bytes": 1065,
-      "sha256": "10dac8014151cffbda64ffad7908a4d571cc87ba11d4d4f0140c267cc1dd6b49"
+      "bytes": 1143,
+      "sha256": "0c2667b564fc0c5cb212ede48904ca0309471d2de90e28046bde81b417a838f0"
     },
     {
       "path": "components/forge-devops-app-icon.png",
-      "bytes": 25581,
-      "sha256": "bd1539473e7ef25e823e4fb06fc57b6d053c3b4c5cfaf650db79de7354b8f486"
+      "bytes": 26110,
+      "sha256": "b0bf116468b8c8da13773c1ac127e3bdc5fd8ea001bee244633f7534bfbbb7a5"
     },
     {
       "path": "components/forge-devops-app-icon.svg",
-      "bytes": 1168,
-      "sha256": "bf698d320d14da4c63220b2d45268458c5e3aba49654a427f7708bea9e1b5481"
+      "bytes": 1252,
+      "sha256": "9397dbd14da54be1351a29e674593d1a0c5ee97bc4838c78e1c2daa17e975f43"
     },
     {
       "path": "components/forge-devops-lockup.png",
-      "bytes": 59904,
-      "sha256": "17396919c5e54bcea394e6448fe3a1cff4c769e07ccc817d37f11001d820e694"
+      "bytes": 60705,
+      "sha256": "ae2aeb4923f8ec136d2b15c4abc660a9fca9759d830685e11a6e1d25e2376ad3"
     },
     {
       "path": "components/forge-devops-lockup.svg",
-      "bytes": 1705,
-      "sha256": "ee795e1630fccd77e121964ebe9501e7a2d36a668e55600b37d0ea6e1c17c490"
+      "bytes": 1789,
+      "sha256": "d1e8064bb6b6d1e0dc7027493bbd4c3acbd8ebdf2b26c2373db5dcae35565056"
     },
     {
       "path": "components/forge-devops-symbol-mono-dark.png",
-      "bytes": 16573,
-      "sha256": "bcce89ac92f7d9f3694fbf8d8321ef2fdc2c3bda505d484f3a2ac465f7b11946"
+      "bytes": 16947,
+      "sha256": "46b12775d4890677c22ea89750e96cde6011b44aee8bf5b41079e81ae3170044"
     },
     {
       "path": "components/forge-devops-symbol-mono-dark.svg",
-      "bytes": 706,
-      "sha256": "944dd0242da306bc0111e38241c50bd9429e88e2713c0fe25d84cbe1524e69be"
+      "bytes": 790,
+      "sha256": "95fd39114e6c369aa5042dd16f81f1b930db554668ec16808ef7c99437780656"
     },
     {
       "path": "components/forge-devops-symbol-mono-light.png",
-      "bytes": 13198,
-      "sha256": "e0e4cb7dce88fca866711faf45ed7f981289f5d81c1b74688746e5f9830181c3"
+      "bytes": 13629,
+      "sha256": "c92b29babb49e738e8627450b401d44145100097b362705213cae35a9bbaecad"
     },
     {
       "path": "components/forge-devops-symbol-mono-light.svg",
-      "bytes": 706,
-      "sha256": "42ac16360dcbdea22032b9720687493f3f50b76e49714a71cf3222976945d93b"
+      "bytes": 790,
+      "sha256": "ea4819bedb4930017250e7ab06ced7cd0d2f20b5b5194543ed7ba621f47550ad"
     },
     {
       "path": "components/forge-devops-symbol-on-light.png",
-      "bytes": 26584,
-      "sha256": "679457a2a9b477cd2659f5b519f77174a191361862a18a25ba0552892c1ba3c7"
+      "bytes": 27145,
+      "sha256": "8743958be0cfe801c16e6c9916d750f5b219f3f3b46104485fe6a7565470ab0b"
     },
     {
       "path": "components/forge-devops-symbol-on-light.svg",
-      "bytes": 1067,
-      "sha256": "da351284b2d2e012e6d4eb4371575851f722fc4cfa86784ebd1482cb3658b5e4"
+      "bytes": 1151,
+      "sha256": "7109c68718637f452a968a8d372793f607f9d22719e706451f86b81bfd403125"
     },
     {
       "path": "components/forge-devops-symbol-outline.png",
-      "bytes": 25636,
-      "sha256": "33164004c8de6eb3d6af977bc1bc345a02455fdb7856a77d8df1c21ff9a12320"
+      "bytes": 26342,
+      "sha256": "597943c4a031094b64a98e7d0d23060354d54fc8ee56bceee5acc58c364186ef"
     },
     {
       "path": "components/forge-devops-symbol-outline.svg",
-      "bytes": 782,
-      "sha256": "8a411b64ab1b66d55c04a7659bd64b7f4c8c1efd961b8b910bb5b6c44c0d404a"
+      "bytes": 866,
+      "sha256": "96a92ec04046e41719367d644d662738530b49575929441fe36ea791e83081ad"
     },
     {
       "path": "components/forge-devops-symbol.png",
-      "bytes": 25965,
-      "sha256": "beff196dfd7877fb4acb768e130e4b8b6a005f7e9e4c6b349adb32456a95ab5d"
+      "bytes": 26263,
+      "sha256": "dcf3ab1bb83dee873f32ddf2bbc7c9c157f6ee5db677f68b24f580a2aa88d1bc"
     },
     {
       "path": "components/forge-devops-symbol.svg",
-      "bytes": 1039,
-      "sha256": "3d93dd321b732cbc75a45747089f88ceeb2f31139ac56cdf34417620cd8a14a6"
+      "bytes": 1123,
+      "sha256": "450313ca83838a1261e2406af7ac906705469096c42c5470a76ce676264ecbcf"
     },
     {
       "path": "components/forge-devops-workbench-app-icon.png",
-      "bytes": 24593,
-      "sha256": "6faae1fd6a9c183ceebed9d24f1c764e49d06057d91db82d2a38b74ce373fdc7"
+      "bytes": 26707,
+      "sha256": "51a47218101d0495a6d4fba73649d68c9acf5386825caeb24a91998af03ac049"
     },
     {
       "path": "components/forge-devops-workbench-app-icon.svg",
-      "bytes": 1174,
-      "sha256": "f721a0fbf540a390452d14dbef65c332f124f160904fec6c8c106d050ccf6d54"
+      "bytes": 1345,
+      "sha256": "53290de5a4603b67e0738ffee4946a5c395d5e0eda82a8a569041f84baaad1ec"
     },
     {
       "path": "components/forge-devops-workbench-lockup.png",
-      "bytes": 61127,
-      "sha256": "6d33f12d35dad4a07e8b84cac52d7d593f2ee007a0bd4271874ff04bf867f050"
+      "bytes": 61859,
+      "sha256": "e25c472411b37e4175238c735265665b0ca079964ffad62b9925ff22f9369ac2"
     },
     {
       "path": "components/forge-devops-workbench-lockup.svg",
-      "bytes": 1717,
-      "sha256": "637135dd8ecad54d2908c44c77176ac2598b89d4e63a6d86469f7d6a620775a9"
+      "bytes": 1888,
+      "sha256": "4b15528db74bab4409d892894535647e5603277ceca3070e42242431711130e0"
     },
     {
       "path": "components/forge-devops-workbench-symbol-mono-dark.png",
-      "bytes": 10193,
-      "sha256": "5dc00d4f1c1ea3e4b7eec46be6bd0022a9db4a25cad9a2939e1a8fb25251dfda"
+      "bytes": 13083,
+      "sha256": "8d43f6998d020d195ce4f6e36399a8b24e6697b657821f4af1bf2237b4fd6990"
     },
     {
       "path": "components/forge-devops-workbench-symbol-mono-dark.svg",
-      "bytes": 712,
-      "sha256": "f326759c20561f92ed37124b2b9073514bb5fbc243adb698158717fc456df9e4"
+      "bytes": 883,
+      "sha256": "6dde6bf47013337f4ba0a0dc842aa1e37d255bbfab10094ae33858a7e4f30376"
     },
     {
       "path": "components/forge-devops-workbench-symbol-mono-light.png",
-      "bytes": 8388,
-      "sha256": "f4fa69ce101aa5b21d753a3da274ece606dc4955df1553a027479f5df4abed89"
+      "bytes": 10463,
+      "sha256": "ba7dd6a0c0804f09ce2bcd91c41dba4ce39108decc1d0724148cb47f68f54bab"
     },
     {
       "path": "components/forge-devops-workbench-symbol-mono-light.svg",
-      "bytes": 712,
-      "sha256": "106ad6d206f08cf47d38f552673a7a7a29b008fc868a39c753fa2ca16bdeb03c"
+      "bytes": 883,
+      "sha256": "726b1fdb97f98d2c304bccec07115af621627ae84db6c85c83b103e91d8878c9"
     },
     {
       "path": "components/forge-devops-workbench-symbol-on-light.png",
-      "bytes": 27731,
-      "sha256": "73f500dc51e784a1231e951c7dc88439022fd852e48ade723e4fc45ead7e24f2"
+      "bytes": 29902,
+      "sha256": "8245a3016308300ee56d5e6bc827c2754b928df7dcbf3befac7e9f08246cd2ae"
     },
     {
       "path": "components/forge-devops-workbench-symbol-on-light.svg",
-      "bytes": 1073,
-      "sha256": "615b9561f4503ee6d4c00e437ee865f46aefeb0915c7d698a7ac8705be7e80af"
+      "bytes": 1244,
+      "sha256": "ed8d289a978abc9320aac9ecfcd8f7b636b68af905535287ad4df1baea4742ab"
     },
     {
       "path": "components/forge-devops-workbench-symbol-outline.png",
-      "bytes": 15504,
-      "sha256": "ead9c2be7892a7c6e0bec4a4fa9585b79b27ec28ed3db269417f37880deb08da"
+      "bytes": 19896,
+      "sha256": "8c7cebd999ee5ad53885dcb5437e0e5ea846472f1c06735f44a53c0afb4a1f91"
     },
     {
       "path": "components/forge-devops-workbench-symbol-outline.svg",
-      "bytes": 788,
-      "sha256": "14c87124e951665592faf9818157fb77d062888d752003b1b6d8f1d9a29fa9e3"
+      "bytes": 959,
+      "sha256": "1e28ae17c2976318b953c6268eda37160181bffbf9090f08a2504a6999af9d37"
     },
     {
       "path": "components/forge-devops-workbench-symbol.png",
-      "bytes": 27332,
-      "sha256": "8d6ee7970441b7fa2b75953c85cf80181b601babb3f00402eda454278029b8c9"
+      "bytes": 29884,
+      "sha256": "584923fa2c29495b57f7341efa993e577d67bc895ce75c0f05b24b3f1e7e3834"
     },
     {
       "path": "components/forge-devops-workbench-symbol.svg",
-      "bytes": 1045,
-      "sha256": "8a4252a15e4359beb31b161e0d4c30a0b905148955c8af19c0a30ccfca23225c"
+      "bytes": 1216,
+      "sha256": "eac5c4242f23e09ba79e581ad38a8c15fdaa5902ebd0282f249e4650c980476c"
     },
     {
       "path": "components/forge-engineering-app-icon.png",
-      "bytes": 19198,
-      "sha256": "238364746f14a6d70ca30b2fd49cb32e3a86ac7f71cff8b87e9637d133ae5a00"
+      "bytes": 19858,
+      "sha256": "0fae3589f3335f16c94d3ffe226f2e8c38ef52881e7d4a23f06393d90039fb18"
     },
     {
       "path": "components/forge-engineering-app-icon.svg",
-      "bytes": 942,
-      "sha256": "02568dfbb9af5675746de52f4771ce9b785a6477d028666d4b04f7062624e074"
+      "bytes": 1085,
+      "sha256": "8877933ed82702dec95cb10dc19ae7c1a2c0ea15025c12661d9334e642f6f58c"
     },
     {
       "path": "components/forge-engineering-lockup.png",
-      "bytes": 52680,
-      "sha256": "d65b2fa5d1c70a8a90cf05446d1b901ca1900c688b43a9c3ba432bb4eae2e1bf"
+      "bytes": 53233,
+      "sha256": "fad474dccf3de04f973571c473b3dfe4e9268824d4bd9b015f7060eca04f0307"
     },
     {
       "path": "components/forge-engineering-lockup.svg",
-      "bytes": 1480,
-      "sha256": "7b582cbad9fd476e3c3d5fddd48116866cde1f499b76c5b37536a7b4bf3ea1b7"
+      "bytes": 1623,
+      "sha256": "700db3a9caf6e3d3a4ceaec0611de086bb15e07b87f4b7a2743b807a26e3b6c5"
     },
     {
       "path": "components/forge-engineering-symbol-mono-dark.png",
-      "bytes": 7832,
-      "sha256": "60a7952bd1684e435c8689769fdcf49b087af16782be7ef937f74ad7bde6ac44"
+      "bytes": 9346,
+      "sha256": "838bf80f7349b680f06e8f99cd543431fc5ad85daa925980067420e8530a6ba7"
     },
     {
       "path": "components/forge-engineering-symbol-mono-dark.svg",
-      "bytes": 480,
-      "sha256": "c91c1f4696df87d9167dc0b764758532322eafcd7dbe7d4c26b68fa55e6bab00"
+      "bytes": 623,
+      "sha256": "8fbc36c29869f4d52fb8e1bb36822c3bf77dd08f8619d7825db7ed8429e8905f"
     },
     {
       "path": "components/forge-engineering-symbol-mono-light.png",
-      "bytes": 6731,
-      "sha256": "f48a479beb17e7ef133256df5d325ee3e6a7eea5a24e60edbd7c1061a8a8dbae"
+      "bytes": 7704,
+      "sha256": "b6e879ca2f4803c064ba24146fef68edd2810280ef0943f6f75668ab5d68c44a"
     },
     {
       "path": "components/forge-engineering-symbol-mono-light.svg",
-      "bytes": 480,
-      "sha256": "461c1c4ca424105e0e08120bc07d541d2a2b3b70630fc21960ac650593dacbfb"
+      "bytes": 623,
+      "sha256": "0a3ea1c5a8abfb8c0d027817e2d8bea7446477555030e54e14973e89bc998994"
     },
     {
       "path": "components/forge-engineering-symbol-on-light.png",
-      "bytes": 19723,
-      "sha256": "de6933d54a42952742a37fad0f0b7a3ccec18b02db1d76cb4ede3e9e21413639"
+      "bytes": 20360,
+      "sha256": "4f1a97b3ff5604ef0f86fb65a91a4935692e0bb33091ca37524059c205c4b32e"
     },
     {
       "path": "components/forge-engineering-symbol-on-light.svg",
-      "bytes": 841,
-      "sha256": "f1fd7ae0c119b254ec11c7217bae071936cd8125dc191356f3dc83a93959aec5"
+      "bytes": 984,
+      "sha256": "6a61fb1f49fb7c6471cecb6319cbfca9c170d784a77e51b91674527509b7b44f"
     },
     {
       "path": "components/forge-engineering-symbol-outline.png",
-      "bytes": 12133,
-      "sha256": "e3eef42c50bf3bf17af2c445c693fdecdc6a09ee40b025317184a81d7c2f5acd"
+      "bytes": 14137,
+      "sha256": "e347eba88bc264afa7db40a650a8a8de0ce0ee50e6a4b2baa2f6f78a5ec78510"
     },
     {
       "path": "components/forge-engineering-symbol-outline.svg",
-      "bytes": 556,
-      "sha256": "933e05dd0a0e522f2a66415561f709b0e2923c21b04b9dac0c2a1f0a66cda8cf"
+      "bytes": 699,
+      "sha256": "87d4a16e84409e0bfae7f58d6b1b63cdfd20781a8d78a870573627b63c818e4f"
     },
     {
       "path": "components/forge-engineering-symbol.png",
-      "bytes": 19055,
-      "sha256": "9c9ed4730173c74accc96789a921f99337d1115f56e65a98c1e6897fe9c1b036"
+      "bytes": 20211,
+      "sha256": "e866f6b57d82cb6d130b711f5496a8d585ebb8efc0e4ab32f5eb064cd880067c"
     },
     {
       "path": "components/forge-engineering-symbol.svg",
-      "bytes": 813,
-      "sha256": "b408fb869282adbe9f96178607a9cee59156a40154fed6798f5a77af6118395e"
+      "bytes": 956,
+      "sha256": "bdf37ea4e88a022e63cebc926936db6c940035c485394c31ad52a0e6506ded86"
     },
     {
       "path": "components/forge-enterprise-app-icon.png",
@@ -510,633 +510,633 @@
     },
     {
       "path": "components/forge-experts-app-icon.png",
-      "bytes": 22626,
-      "sha256": "386ab03a31104217ceb288d9ce0b1580b70b6b062ca34ef7b0b8f20a4505704e"
+      "bytes": 26324,
+      "sha256": "64da891c5e52633ab231678917e5caf753644eb12709040c2f1515781d75153e"
     },
     {
       "path": "components/forge-experts-app-icon.svg",
-      "bytes": 1511,
-      "sha256": "3afcb37ce573c671ff085cf54c5e0afb12d17a220682433b3dab44d3ba49c763"
+      "bytes": 1833,
+      "sha256": "5eb27e979b90b545d7ed59290e3fd51dbcda4ad0b40615eaae170e62f23109dc"
     },
     {
       "path": "components/forge-experts-lockup.png",
-      "bytes": 55812,
-      "sha256": "34534c13f9f3bdd523dcd8faa07211a0fedc8c7b504b8f38151eda76711fb6e6"
+      "bytes": 59313,
+      "sha256": "049aa657d20baf55bf6d290c091689b2f50b287afc7ece568a74f77aa8eaa674"
     },
     {
       "path": "components/forge-experts-lockup.svg",
-      "bytes": 2048,
-      "sha256": "ee1768ed44b75e1285ca52d7d40a9e43416bcea60c035b3daa334da947a9db85"
+      "bytes": 2370,
+      "sha256": "c246cfbb8069ba1fbcc229d589cda7d06cee8df1d9a953fff90f7d5e319436ee"
     },
     {
       "path": "components/forge-experts-symbol-mono-dark.png",
-      "bytes": 15636,
-      "sha256": "3920b5133b814acf726e5c72159849f7d53528c524ac086abe7084087b9bcc4b"
+      "bytes": 18584,
+      "sha256": "14ea491be041e88ca058612ce1fd4ad53e4756c9ae4fe9bb7382b272aa159180"
     },
     {
       "path": "components/forge-experts-symbol-mono-dark.svg",
-      "bytes": 1049,
-      "sha256": "4724e5ac0f41e5d30ab69bea409a93ad903dfff22ee8a3e3f29dc49924dbb616"
+      "bytes": 1371,
+      "sha256": "14272aae6e3f941e60f28a77f00b0eec20a5bb173882bddc179cc8d76e5e6919"
     },
     {
       "path": "components/forge-experts-symbol-mono-light.png",
-      "bytes": 12507,
-      "sha256": "429f43b1040b0a09f81d158de08eea85823e97b6888c5f849abf3ecf5e8b5055"
+      "bytes": 14973,
+      "sha256": "c946a791eb607203ac39392f19c65d1c46737752d1626b606ca51f315b6183fe"
     },
     {
       "path": "components/forge-experts-symbol-mono-light.svg",
-      "bytes": 1049,
-      "sha256": "b3853a8cb60eb1c9214c5ebb06949dd9743c86e4e215de1eda2060c5c54f498c"
+      "bytes": 1371,
+      "sha256": "1788f435b1fe971d662134bde3f38099c13b7030f8faab427a7c28887928a841"
     },
     {
       "path": "components/forge-experts-symbol-on-light.png",
-      "bytes": 22581,
-      "sha256": "cfa9543f855e1dadba03ea181752c6afbbbb07736eb48a2588a427d9b254b1fa"
+      "bytes": 27479,
+      "sha256": "0e1fe2601d5851a65a88e4e53ff98565a402b11ab5fba788f9ee19143d6b3a79"
     },
     {
       "path": "components/forge-experts-symbol-on-light.svg",
-      "bytes": 1410,
-      "sha256": "64618613949d39aba1f8b3a0039f27d833bd5a2ee85f1d35abac75fc2205d629"
+      "bytes": 1732,
+      "sha256": "535febf5e0ec4fe881acf11507fb09b6e787d7834067cdd68b7bb11347181e63"
     },
     {
       "path": "components/forge-experts-symbol-outline.png",
-      "bytes": 23797,
-      "sha256": "51dda875ab1174d6160d5b092cad4cd814428ddc17ef2d26729b4d5cfbd7e08b"
+      "bytes": 28782,
+      "sha256": "f6b9f91ecd8bcbea108997317e004bda86d7a4363e2cc4563848c851f4e0ab44"
     },
     {
       "path": "components/forge-experts-symbol-outline.svg",
-      "bytes": 1125,
-      "sha256": "2dc0360e64c10e9e7120bd6af6259502d1241830111d7105a1e52f6285eaafa5"
+      "bytes": 1447,
+      "sha256": "3aefde23c436ca8b485a09490372e70b430ff114898d76ff4e3be8ce77f0baf2"
     },
     {
       "path": "components/forge-experts-symbol.png",
-      "bytes": 22158,
-      "sha256": "10bbacfb7207353ac9dfcb50b3ff5880a1b7700cff044ce6d2c56585b0f1f630"
+      "bytes": 26820,
+      "sha256": "891843a8d6f9606f489abad0efa110633a90d868b278f90e16afd09d95f08cad"
     },
     {
       "path": "components/forge-experts-symbol.svg",
-      "bytes": 1382,
-      "sha256": "ae0f9af1daef37115a7fcc4dab9b5be55146952b166602a1f5c453685cfb79d4"
+      "bytes": 1704,
+      "sha256": "3dd8ffc0c0884da4aa5642da91446893fbf8cfc41f8bbc3838c78ebfd9227239"
     },
     {
       "path": "components/forge-gateway-app-icon.png",
-      "bytes": 26376,
-      "sha256": "a11322fa17896c093695974ffe6f5df6ed86ff006b0d2f7665ad7361221bd053"
+      "bytes": 31921,
+      "sha256": "82e9d90ee006100a73e4b74ddc99c3feedc03e6a6c840d95abf10d0123badd9b"
     },
     {
       "path": "components/forge-gateway-app-icon.svg",
-      "bytes": 1478,
-      "sha256": "9f1b50d1e2f95ab7af059a36c8ac5276956e1404825429e5eb3cb8dcb0bae208"
+      "bytes": 2076,
+      "sha256": "2a65dbfdf00bcb6927de557c3902186b3837948a5c56d2d326aa1150d68e2906"
     },
     {
       "path": "components/forge-gateway-lockup.png",
-      "bytes": 58198,
-      "sha256": "dce306d44c47480aa3188f12b9aeb5397bee75340623ddd7fc8d03991813557e"
+      "bytes": 62529,
+      "sha256": "5253cc0ccf762ba50445dd4a8095af123fe641713bc83b00f5323593e4afaf75"
     },
     {
       "path": "components/forge-gateway-lockup.svg",
-      "bytes": 2010,
-      "sha256": "36734b0d5392b045ad568c7e6a9351cf94e20509857777c30481216b13811e5a"
+      "bytes": 2608,
+      "sha256": "9ba073c73f940dbb15639d50103b231a80bf3efda54234cb0738befb6c1675ee"
     },
     {
       "path": "components/forge-gateway-symbol-mono-dark.png",
-      "bytes": 17875,
-      "sha256": "73641f16c6134d39c9b517707b7602918a3f72ae499ce3935559d5bed9c43ab0"
+      "bytes": 23484,
+      "sha256": "1ce9ea009e70a94f51b5fd858dee8dd4ac1127386ccae0ddec0fd99c6d4836c5"
     },
     {
       "path": "components/forge-gateway-symbol-mono-dark.svg",
-      "bytes": 1016,
-      "sha256": "1de26eeb3148d529c12323fa91f8876d60c4ba783534df51d7a03d6ec1c53c51"
+      "bytes": 1614,
+      "sha256": "313182c623f5d3e8f1dab16aa0c2a6f5ace2d473164fdf9287974ef0e2e4b583"
     },
     {
       "path": "components/forge-gateway-symbol-mono-light.png",
-      "bytes": 14631,
-      "sha256": "f2b3bfdb8246aa5d675415485a1513fb18640670e0d74c1a95705cd28a839401"
+      "bytes": 19000,
+      "sha256": "b7fdc1ef99606d4f8d2b60f5a36c22a45d501851eb326fc20fe879c37b8bdd09"
     },
     {
       "path": "components/forge-gateway-symbol-mono-light.svg",
-      "bytes": 1016,
-      "sha256": "b86c6528cf2307baff0d38f380a1259c1a69d23e0296e02a2686c52e7bfe2261"
+      "bytes": 1614,
+      "sha256": "ce4c6a660985b79b8248547b2a72c9377042a3da30a0be48303244487061c4c1"
     },
     {
       "path": "components/forge-gateway-symbol-on-light.png",
-      "bytes": 25949,
-      "sha256": "0607251b30a6c38bcd71c4cde9a34313308f94fab9806524718d95dd18f06bb9"
+      "bytes": 32513,
+      "sha256": "1933ec410923b53b027d20e7430359661a2cce477a71a73dbf8f02e8fa5d5421"
     },
     {
       "path": "components/forge-gateway-symbol-on-light.svg",
-      "bytes": 1377,
-      "sha256": "53a3bc16fc951b3529398b634f35ffea18fb76c496e9543e620e5e3b20019c74"
+      "bytes": 1975,
+      "sha256": "9bb35e9f4d01dbd4cf15db1679d02b798fc69233891d4d8da3cfa4274c9c93fc"
     },
     {
       "path": "components/forge-gateway-symbol-outline.png",
-      "bytes": 26366,
-      "sha256": "b025c6f4bfbd044d10cbe88a10abe0c481d0a1ef0b26c7e3b75709b7db554fff"
+      "bytes": 33598,
+      "sha256": "e41d2fdb37bdf2b6d7693d7a9f04a0c7f4ffba1debb57a44eab960ee29cd28c0"
     },
     {
       "path": "components/forge-gateway-symbol-outline.svg",
-      "bytes": 1092,
-      "sha256": "1aefeda6499fecafcc179a66ad58ea620b96b0aaaa8c6911020c362b93b59ed5"
+      "bytes": 1690,
+      "sha256": "c2444f0fa03403fbdb6a783ce86ba968595f848d1cce8dfb461cc8d7129831d9"
     },
     {
       "path": "components/forge-gateway-symbol.png",
-      "bytes": 26285,
-      "sha256": "a5999bc1549930750fea015cde0148c860829df6fed3a6bca45a804a2107bbc8"
+      "bytes": 32351,
+      "sha256": "e91dfd60af0742a810c7d6193ccd2d7190e43bccfa0cdc7c8f7bbdd5e5d8d6a9"
     },
     {
       "path": "components/forge-gateway-symbol.svg",
-      "bytes": 1349,
-      "sha256": "dc9240394c15fd852bc89563fda238422605906cfe82da019c50b88982380e20"
+      "bytes": 1947,
+      "sha256": "bc998841cdf9dad16f9ac6812d68cc9d8ce1229f0ee326ba387117b6b2a72e50"
     },
     {
       "path": "components/forge-gitee-app-icon.png",
-      "bytes": 21267,
-      "sha256": "f2e9c28afffe19572436c06537296ce6d9c846315f9eb67a0fc888c6ccf4105c"
+      "bytes": 24395,
+      "sha256": "85f7b02b3720020ae668807dd9c937ebf914ddea404bc87c1f4f30a95258186f"
     },
     {
       "path": "components/forge-gitee-app-icon.svg",
-      "bytes": 1055,
-      "sha256": "f7254e0f0de921c0b311c04d5b0e676bb78a7521d503fceaf74e774026290216"
+      "bytes": 1354,
+      "sha256": "577e1ad941755e04c134850786d118cbf77fc3e8bbd992c4a20d287d60afa63c"
     },
     {
       "path": "components/forge-gitee-lockup.png",
-      "bytes": 57378,
-      "sha256": "aa852ec9485d44f7f02755f69cfc67bf33306f8da85068fe9f258c71c3aca6f9"
+      "bytes": 59164,
+      "sha256": "5fe9afd38f65fa91b2fdc4811faea4dc17a5599d663acc9bb63331863a300e4b"
     },
     {
       "path": "components/forge-gitee-lockup.svg",
-      "bytes": 1591,
-      "sha256": "18b143dc389a2813cc170cd1605fe3d0293fefc5126283bf9b6dc755828be59a"
+      "bytes": 1890,
+      "sha256": "c7bb47318555d4745d5f39d6a792a13453afcdb982973b96b67e21f7de489a98"
     },
     {
       "path": "components/forge-gitee-symbol-mono-dark.png",
-      "bytes": 12946,
-      "sha256": "8d764f8a860f6575955446da0f1d100d9882e0cbb2bff1148440c9cc270d9178"
+      "bytes": 16272,
+      "sha256": "cb2e79497f4351899ce5994ab6098353ef6ec4bf87b4d28db1babd378d2f933a"
     },
     {
       "path": "components/forge-gitee-symbol-mono-dark.svg",
-      "bytes": 593,
-      "sha256": "89d51b223bd5257c167925b222983e7075b3296d1d3b0d7ac0dda94501637caf"
+      "bytes": 892,
+      "sha256": "8582bbf7d2f6185c14a16956470b6df477f439a59b00a4c1918d2a68fd3be9ce"
     },
     {
       "path": "components/forge-gitee-symbol-mono-light.png",
-      "bytes": 10838,
-      "sha256": "cb372b4887e21f15fe4a6f3de4498aa2deb2644155248ffd0b9964532bafa761"
+      "bytes": 13303,
+      "sha256": "e8341aea6b85a93530aa467275171b4e5450a9f95a1c8596662c78e9c322b960"
     },
     {
       "path": "components/forge-gitee-symbol-mono-light.svg",
-      "bytes": 593,
-      "sha256": "5d03e257147ec4f7981f28d340305c510d770b4fa1b823a110298e47a79f7039"
+      "bytes": 892,
+      "sha256": "ef46ddfb95d6169a750d5a2f3075ef4fe4f2ad0d1c9ccc090e5fc6f2973bceab"
     },
     {
       "path": "components/forge-gitee-symbol-on-light.png",
-      "bytes": 20636,
-      "sha256": "70e402c5d4728e22c1b0a9b1b23ed3a5e7a554395fac82836a66cff2bb48231b"
+      "bytes": 23831,
+      "sha256": "c39bde0ae76cb9c5d4797ee3d5ea74dfa1d26a688a8ec1e15019bcb9c2b8c4f5"
     },
     {
       "path": "components/forge-gitee-symbol-on-light.svg",
-      "bytes": 954,
-      "sha256": "4f64420e9a16e0c5b650b49d267f744e737b9f0e4b971a78e076969f3529a00a"
+      "bytes": 1253,
+      "sha256": "f82857eafe49ab1b6695a1387e8c856fcdc243aab485b1ded7168c0549ecba48"
     },
     {
       "path": "components/forge-gitee-symbol-outline.png",
-      "bytes": 20587,
-      "sha256": "12defa6e60ca0be852aef7d2a5104808835b572fb0f0656541575db40c20ab8d"
+      "bytes": 25570,
+      "sha256": "7f2e145da64bc72b2480e746927ed88394441bb975a458cee39cb0e77dd4da5b"
     },
     {
       "path": "components/forge-gitee-symbol-outline.svg",
-      "bytes": 669,
-      "sha256": "f1c8f663c738e74b93175c912be524d467ce70375b2411f7bfbf831f7b2e1c2e"
+      "bytes": 968,
+      "sha256": "4be0c5d44f1e5e142e85ee9fae83abe56ba95561708fd1faeb66b3047e225c5b"
     },
     {
       "path": "components/forge-gitee-symbol.png",
-      "bytes": 21725,
-      "sha256": "c1527f3636f59a93a3ab12ad9c291184f0876062f3ee34c3586860a27aa08ebd"
+      "bytes": 25118,
+      "sha256": "8e89764d057be41b17ae34488498333f048ca1c8695d6b3f9af1636da754d870"
     },
     {
       "path": "components/forge-gitee-symbol.svg",
-      "bytes": 926,
-      "sha256": "852da463c70bb49b458f520c7ead4092e79ac83e731fb109f9d9f18bce5910a6"
+      "bytes": 1225,
+      "sha256": "6ea97ef794b65f7e4ed2fff16a37f9070eb647dfd3b2587a90e1501265080be9"
     },
     {
       "path": "components/forge-iam-app-icon.png",
-      "bytes": 24997,
-      "sha256": "7802c3eb3dbe21f7c5c7ada9ca5a7e3f5c1ff32d739e97b89cf83713b386cd66"
+      "bytes": 24927,
+      "sha256": "ae3c47aa774a1777ea32daacd73c4e339a48bff6d76f6631eab4e8ce85d74719"
     },
     {
       "path": "components/forge-iam-app-icon.svg",
-      "bytes": 1173,
-      "sha256": "38627c4b41bde39c13cf47278e51929eb6b5e23203826427488f3da527452938"
+      "bytes": 1146,
+      "sha256": "7d5e90ce644e26f2780fe4f52346b3a2013a563d94c41098e652c096f331be81"
     },
     {
       "path": "components/forge-iam-lockup.png",
-      "bytes": 51281,
-      "sha256": "7c38b7b7031a7c995f4b07700b9ba9cf88f9cbae4551a005511ccc61315fd192"
+      "bytes": 51539,
+      "sha256": "899d9de7e56910a9748defe7e6e638ed93656b69ee9f6231db9f0a78762d924f"
     },
     {
       "path": "components/forge-iam-lockup.svg",
-      "bytes": 1697,
-      "sha256": "3d5d3892a0389e3da2454aed7b3a5d851e83f0df90d45c705323d4a018a92abe"
+      "bytes": 1670,
+      "sha256": "e82a494819969d549aa2fdb1696b8b05a7f6cf6eb89eb8b0b7125a4e1075c67c"
     },
     {
       "path": "components/forge-iam-symbol-mono-dark.png",
-      "bytes": 17117,
-      "sha256": "2060ec479209bf472d7f9aa61e80414d030ef98cb863ca4f2d85b240f3819fc4"
+      "bytes": 16856,
+      "sha256": "d01af7a8da4ed11d2b393e16867ed79d3d659dd2d13309187270c496dbe1fc34"
     },
     {
       "path": "components/forge-iam-symbol-mono-dark.svg",
-      "bytes": 711,
-      "sha256": "bc3f7469a1c981d9f6d308c004b6112eff9a69708d46820bd4e5ef709528d83e"
+      "bytes": 684,
+      "sha256": "edda4a99b13d6e170beefc7f01869bcf628adfa674da0c916eba2827568e3274"
     },
     {
       "path": "components/forge-iam-symbol-mono-light.png",
-      "bytes": 13758,
-      "sha256": "60c7ec395d637381fce8169720758c5abc68ca299872c1405973277ae9d841e0"
+      "bytes": 13359,
+      "sha256": "e4803e443d1f5e8a90a74ff48d513c7947b501cb2de3e4d0186bb28130e286c3"
     },
     {
       "path": "components/forge-iam-symbol-mono-light.svg",
-      "bytes": 711,
-      "sha256": "5a5973a655024b73600631e4d55bd8acef0f1ad16aca6dfba9ba296efbd5f85a"
+      "bytes": 684,
+      "sha256": "bcbd25b18b00e86ea79e4e3b1353906df1d506826860903b094fb018d286c5a0"
     },
     {
       "path": "components/forge-iam-symbol-on-light.png",
-      "bytes": 25490,
-      "sha256": "c93e2358979e0943cf963b171a7f0143e7a3acefa6ca666a3fd16c78b25f6bb8"
+      "bytes": 25126,
+      "sha256": "112da3c2b5ba55f8701cbf90fb272989c2c3dc8763760a6373ad219ce18abb81"
     },
     {
       "path": "components/forge-iam-symbol-on-light.svg",
-      "bytes": 1072,
-      "sha256": "a51844a0fff484d566bb82eaad8b97ec60621007032c4e4e856d3c9d05c85976"
+      "bytes": 1045,
+      "sha256": "bcb69665ce5e68e0c84408d621556b20c801aa3950903b667add551606eb2117"
     },
     {
       "path": "components/forge-iam-symbol-outline.png",
-      "bytes": 26143,
-      "sha256": "a3ee972a6d40b0f36180bab613ae40155f444d15e1dec5f7ffa55333f2348eed"
+      "bytes": 25714,
+      "sha256": "fa3af7057cf7bdda95dbc7e414cf4948312f3f3729f121b7f7c80139873b1a87"
     },
     {
       "path": "components/forge-iam-symbol-outline.svg",
-      "bytes": 787,
-      "sha256": "c03f48716c971f2cba7f8fe62d3d38565db31ff0cdcfe951e0dee649a7384d5c"
+      "bytes": 760,
+      "sha256": "04ab3935cc862a0fe2a77e0e885398fb641a9047f84ff2ba63707c13b7ad7be9"
     },
     {
       "path": "components/forge-iam-symbol.png",
-      "bytes": 25282,
-      "sha256": "8f1cb29069e6e56aaa397c4ad6f426eff05d2c183b2c6c2ba9d936e2ac251f20"
+      "bytes": 25600,
+      "sha256": "951298eb4117a1f96dbb43f45cd807419010336eec874424be5f9677b453f5fc"
     },
     {
       "path": "components/forge-iam-symbol.svg",
-      "bytes": 1044,
-      "sha256": "3b668069c1db7fbc2025d7fb1cf2699daba660a3e6aa0da52da6609252697b97"
+      "bytes": 1017,
+      "sha256": "a1633586d557908bc232d7236ed8c2f994d790c3bea51d8a1d8646f6dbe1ea8c"
     },
     {
       "path": "components/forge-market-app-icon.png",
-      "bytes": 24800,
-      "sha256": "c697e9307a902a58478a0cf639f847f5d70b72b13e2670a95c23ec5e581f49f3"
+      "bytes": 25044,
+      "sha256": "2c6665cd09412a5a871d16747d3c068dd517fdd1d08f3e1b1c1667af4e3202c6"
     },
     {
       "path": "components/forge-market-app-icon.svg",
-      "bytes": 971,
-      "sha256": "5c614c3ad3b2a95495efa1193bdc0612f727fe84af69b8ecb4ec7550ee435303"
+      "bytes": 1176,
+      "sha256": "78d2661b2de861253e20901b4f2e81792e6480f4d07bf953a6e63427472cd7f2"
     },
     {
       "path": "components/forge-market-lockup.png",
-      "bytes": 53456,
-      "sha256": "de4850f8bcf152dc728dfdfe4e3cb0e60352bc5d20c3c61de740a2ab70863c76"
+      "bytes": 53676,
+      "sha256": "76e5ebb7a8e422f9eca0f42c440fdf294c444726326197a949b5a4010b6f409d"
     },
     {
       "path": "components/forge-market-lockup.svg",
-      "bytes": 1499,
-      "sha256": "a3b263baa93a0c2949f413bfd297793054d448b11963f207ed5f5a2a1f2b21cb"
+      "bytes": 1704,
+      "sha256": "458dadcebb07c45e7e29845162b2e3503f145e59e09db26431eddd1e4960a0fb"
     },
     {
       "path": "components/forge-market-symbol-mono-dark.png",
-      "bytes": 13837,
-      "sha256": "1efde46947a56fdb2183caefa73d66f868611b683dd4f710642b5b8610fff108"
+      "bytes": 14039,
+      "sha256": "266988c523319ac0c950abac7a15b37512fbcc6c498bfa142cf3ba19b9f4fd4a"
     },
     {
       "path": "components/forge-market-symbol-mono-dark.svg",
-      "bytes": 509,
-      "sha256": "f390ce52a2cf78a020f2a75723179568bcfad14b301309f5ba547294a619609d"
+      "bytes": 714,
+      "sha256": "71c82ce49ded98699b5598b2a9672bd7b3e8ad4a3247c4e12dbb105334e6d64b"
     },
     {
       "path": "components/forge-market-symbol-mono-light.png",
-      "bytes": 11422,
-      "sha256": "1c89d56a6646b46dbad17f308139f8ff90baa753597c475b9b639840e5c03240"
+      "bytes": 11615,
+      "sha256": "4fde4b405d6f26777dc5babdabca5bf9a72e9b11ba45cf11b8306a37c0d4ef74"
     },
     {
       "path": "components/forge-market-symbol-mono-light.svg",
-      "bytes": 509,
-      "sha256": "c82bdb1f1cbd302e505b2642ff3a71e993a41799ccad82510bae46fba8185338"
+      "bytes": 714,
+      "sha256": "7be7caa627923e98af01d5c576cc6081fd417c6cf78efd2dd31284ddaae8ed3e"
     },
     {
       "path": "components/forge-market-symbol-on-light.png",
-      "bytes": 24582,
-      "sha256": "5d297c59c3763b1b7a9354c54252de7c8db3e5be2a5c475a8a40bf8b7b5358af"
+      "bytes": 24918,
+      "sha256": "2bb621a76494d7d00fae172c54d447d646c0a42b5beba24f2a5a5cd4041a7c80"
     },
     {
       "path": "components/forge-market-symbol-on-light.svg",
-      "bytes": 870,
-      "sha256": "8d24d8ab9e296201b4611e921ab97e995714b5fb1ec0909db79ecb25cd0bd49e"
+      "bytes": 1075,
+      "sha256": "ea5ff816745751903df5ab10c07bc74cd8d0616e37481fce9f10b75a1906c1dc"
     },
     {
       "path": "components/forge-market-symbol-outline.png",
-      "bytes": 21991,
-      "sha256": "1027d39dc5a98206a6308b0f97ea2f77f284250cfe6bf21bdba7641d2e9d2993"
+      "bytes": 20800,
+      "sha256": "70e4cf4153c5c79f807d050c6e1ca6396123bf2f432f161b95447c5bae8fedcf"
     },
     {
       "path": "components/forge-market-symbol-outline.svg",
-      "bytes": 585,
-      "sha256": "2279915c2bfc5fe256b60262a0f8823f16b94adce9bfc8f8f6ddda50b287f147"
+      "bytes": 790,
+      "sha256": "657a0bb8e7a03fdeafce707ed2a75e38380d53386a6a50693f035c88c54fc220"
     },
     {
       "path": "components/forge-market-symbol.png",
-      "bytes": 25443,
-      "sha256": "180dbebad684c9694b61932cbde9ceb992da434e753d3148257e4dba0749947a"
+      "bytes": 25594,
+      "sha256": "a3794ffb6a92adb687d00fda77c32a2f9b4e86d873d0b22ec31ce8232aff664a"
     },
     {
       "path": "components/forge-market-symbol.svg",
-      "bytes": 842,
-      "sha256": "ee62107eec0cad06e2b3000e3ff61a3ed88fbd15729305d36166265abd54565c"
+      "bytes": 1047,
+      "sha256": "03eb1a0f02ae9cdb78b898fce467f56eb15a407fa5c68dbe1bf9eaa518c80cfb"
     },
     {
       "path": "components/forge-policy-app-icon.png",
-      "bytes": 21938,
-      "sha256": "cf94dcf801566a909ad48b27390e68a07bfc2f862b5373486a43882267b92f1e"
+      "bytes": 22803,
+      "sha256": "6f0bca9d365e96f2ad16f1167d74ba38d017140852b78a1f44fd4eefe31bcc63"
     },
     {
       "path": "components/forge-policy-app-icon.svg",
-      "bytes": 1063,
-      "sha256": "5a6fa55a7608d4d0e1c349524ebfbe9147d2b97258b61839c9229ffaa8aa7fba"
+      "bytes": 1160,
+      "sha256": "7f661eb4062a1e0937983a6de7731285c12c173deb54587aef460f0c05773163"
     },
     {
       "path": "components/forge-policy-lockup.png",
-      "bytes": 50854,
-      "sha256": "29bbcb68641acbb1b476474fdcf88825a0fc88a5b061c67ce2653f7d4a778380"
+      "bytes": 51405,
+      "sha256": "f9c493c95026d106a450bafbcb8b0f0b7e44474091c01d716e0b64b2cd1e5802"
     },
     {
       "path": "components/forge-policy-lockup.svg",
-      "bytes": 1594,
-      "sha256": "1f453a85b9ab70e1403ad8da865e154ce285f56453d90a09150bd3e9e5ae34a4"
+      "bytes": 1691,
+      "sha256": "827eabe92407cdc6def8200922c9c60ae636678c8d875fc0a1fc9be5a4fb7de8"
     },
     {
       "path": "components/forge-policy-symbol-mono-dark.png",
-      "bytes": 11592,
-      "sha256": "e95a1a58b0147307e25c8db33bfddd08a2997927e5e1ca9835581f7e8c9bded1"
+      "bytes": 12672,
+      "sha256": "ca710447e7f618ed94ed4954c16a320daf4eca41bc24c1a3e8e83493882b7a8e"
     },
     {
       "path": "components/forge-policy-symbol-mono-dark.svg",
-      "bytes": 601,
-      "sha256": "f7bb163820198c5981342434270915e9d1434238be1379cfcb3aaf25d9e7c3fb"
+      "bytes": 698,
+      "sha256": "d57c510d453c725d42e87064af46fa255208c5fc5fbd65cf48fbb9c3a7271bc2"
     },
     {
       "path": "components/forge-policy-symbol-mono-light.png",
-      "bytes": 9789,
-      "sha256": "4cbeaf5d96a35e70e2fea0c7dda201b7bb4ac9fd38c51ca07bca31417ba08ecd"
+      "bytes": 10554,
+      "sha256": "102e872eaf3af102488315a9e332ece44d7461e0025c7d1799f9591371a68f6e"
     },
     {
       "path": "components/forge-policy-symbol-mono-light.svg",
-      "bytes": 601,
-      "sha256": "2eb71452ee3d749783854c08aa4815d25a7201e20bbe908b29fd9c5cc24120aa"
+      "bytes": 698,
+      "sha256": "9e0962fa89903daa8665f7956292c5551a05b12c6a4977fe672fee8ea9cd7669"
     },
     {
       "path": "components/forge-policy-symbol-on-light.png",
-      "bytes": 22654,
-      "sha256": "aa2289a6d6eb1166cc366196ee6681c1d59374d8a08e8969c755225da1e25f75"
+      "bytes": 24461,
+      "sha256": "067e9cfd544ee9a11f16e39733e94476d344b90c64a8e4c6e1a389cbb31a7723"
     },
     {
       "path": "components/forge-policy-symbol-on-light.svg",
-      "bytes": 962,
-      "sha256": "476f5ef6ede8ca356d9a5675cd3513946f9189bdd573b1adc1cb1d8bfba4c4e4"
+      "bytes": 1059,
+      "sha256": "634f0af603a76e4de0742544080b6d36d5007c5461ec945dd192d232147d806e"
     },
     {
       "path": "components/forge-policy-symbol-outline.png",
-      "bytes": 18019,
-      "sha256": "72eaa3abee7faf18fb3c131eb343b818289434741587ba29fbf3fd3497d17668"
+      "bytes": 19375,
+      "sha256": "f5aab0191e2e17ce4ce6e58756decfddd23af3ee626a0973942e9965b5187b9e"
     },
     {
       "path": "components/forge-policy-symbol-outline.svg",
-      "bytes": 677,
-      "sha256": "2b76fa71a5137497b6bf56fe3c2dbb8c4d38c5499e35aaa4381b7eb8504f7f11"
+      "bytes": 774,
+      "sha256": "776df3a8b3e5e5cb01b7f1a6d2efff2628a2f0f7135dcee307fd8b143043914c"
     },
     {
       "path": "components/forge-policy-symbol.png",
-      "bytes": 23173,
-      "sha256": "c31418ac3dbaece3dc76ff5507e9eb7dd72c3a4d49bbf1dcb5cfe7629dc74f6f"
+      "bytes": 24155,
+      "sha256": "a77c6d191e1e00cb73ca4eee80b35a46cc843a283f2b22ba334e707702e8fc32"
     },
     {
       "path": "components/forge-policy-symbol.svg",
-      "bytes": 934,
-      "sha256": "8d5564a957f197d81b5333969911b2e58bd5fee2b02b52086f2f75af45c7c515"
+      "bytes": 1031,
+      "sha256": "2d8413fae9d88db0ad6644c9f86472d3f439a663f284509fd32cec60510ea76b"
     },
     {
       "path": "components/forge-sdd-app-icon.png",
-      "bytes": 22506,
-      "sha256": "84210529283fd1ad5fee7d1d4c80a58cfaf5f5b2f50609f7420536795451d459"
+      "bytes": 23728,
+      "sha256": "a8f1c833659029efa2939af6ad912e56f2777d9c11fddef76ce058e0c8af4921"
     },
     {
       "path": "components/forge-sdd-app-icon.svg",
-      "bytes": 1041,
-      "sha256": "f1a2707c0234810cfb49eef55884e64dce4787fbe9c9ceea6aaa43d0a515c5e9"
+      "bytes": 1157,
+      "sha256": "db4a2d5d81c4c774eda8d2a05b7c0680ae950dc6a2d7f0f4a88bbc96edba96de"
     },
     {
       "path": "components/forge-sdd-lockup.png",
-      "bytes": 57060,
-      "sha256": "9688f5ba10600e8ca4a62364ef3eaae57e4415767fa0088bd2983be527d3da72"
+      "bytes": 57991,
+      "sha256": "0b0ec8d85961a1167bf80ea6617559799958aac859de11becb69a7078714baf3"
     },
     {
       "path": "components/forge-sdd-lockup.svg",
-      "bytes": 1574,
-      "sha256": "3cff16ed6ccc6c34b0e9fa8edb175e18db749f803744c5a75d52f94cd3091579"
+      "bytes": 1690,
+      "sha256": "f217e6a9656ec23a2522e823cdd3d88a150ba1a83353a7d936ad4b0a0f8000da"
     },
     {
       "path": "components/forge-sdd-symbol-mono-dark.png",
-      "bytes": 14625,
-      "sha256": "0198b453c6576b2cefe5b0740cc02b2a852ca3f6bdb358485966187d996ad9c5"
+      "bytes": 15904,
+      "sha256": "aaa1b4d18e5f4598049fcc7bc6bd9c0aae6909d1124b7e0510b95c1b9d6fd847"
     },
     {
       "path": "components/forge-sdd-symbol-mono-dark.svg",
-      "bytes": 579,
-      "sha256": "1b11ccca037a395397aeb48110ce3e7074ddf64245a687956d3aed59e875b649"
+      "bytes": 695,
+      "sha256": "4261806964655c5f70b193fe007328d25dab1f988961b0b6c7ce6503755d2b24"
     },
     {
       "path": "components/forge-sdd-symbol-mono-light.png",
-      "bytes": 11899,
-      "sha256": "529610b25070db501ff9cc97f345e4e95cf2fa71d89883332f823d8c6300d8e2"
+      "bytes": 12877,
+      "sha256": "7cd9b597969ff1f6c8d3f648714469adfee3a6f762b22535795ed9d795dab57c"
     },
     {
       "path": "components/forge-sdd-symbol-mono-light.svg",
-      "bytes": 579,
-      "sha256": "3c7c86db1df9cd7d25bd4c2247177f7c93da5bb9d6fc4c3d14d37cc78678086d"
+      "bytes": 695,
+      "sha256": "650b2b6cc072a2a72b2adcfc5267e143965ab002314916b9a5b4e98a4c6651d1"
     },
     {
       "path": "components/forge-sdd-symbol-on-light.png",
-      "bytes": 21773,
-      "sha256": "cb641b8383bdc7881bc9cbcfa495cfacf5efadeee2143325785a95c162fa0680"
+      "bytes": 23790,
+      "sha256": "e4e7150fa10df3f8b9eb63111e266d2a807ead3ff9670cbca5f146f03c35f697"
     },
     {
       "path": "components/forge-sdd-symbol-on-light.svg",
-      "bytes": 940,
-      "sha256": "34adb7ff2586054cb3832eff6cf636cb8cdfc7e043826cad89c139edd332938a"
+      "bytes": 1056,
+      "sha256": "bbfc929c404cd1f7a481210c74380ca9add977acce970efcbfe279186ce75651"
     },
     {
       "path": "components/forge-sdd-symbol-outline.png",
-      "bytes": 23098,
-      "sha256": "e96931f11a63c8617e03719cd657167b9fcca0238bc3fd95c00c9f210a5808cd"
+      "bytes": 24603,
+      "sha256": "86f1b134b7279db7747dafd05ef8d5b433243268d7bf04b9d44c3ff54042d8cf"
     },
     {
       "path": "components/forge-sdd-symbol-outline.svg",
-      "bytes": 655,
-      "sha256": "7b75adb149ea785266515312322e213b73976269c8ea6cb7bbe4c0616581fa32"
+      "bytes": 771,
+      "sha256": "b448fd528a394fc6168ff1ef7c700ce6a2ece9a1e968d8a922df1779278016ee"
     },
     {
       "path": "components/forge-sdd-symbol.png",
-      "bytes": 21748,
-      "sha256": "0c02af4ff2c9de6955ecd924af084df65b776e0c7a156fd8eacf477aa4b25573"
+      "bytes": 23834,
+      "sha256": "0e5363f7ed6a25d5eb648f8e3505178b729277a8d3c81653a9895d2299f179c9"
     },
     {
       "path": "components/forge-sdd-symbol.svg",
-      "bytes": 912,
-      "sha256": "670b2f392cc86f0f286379cc413060a44380ce26b938b32448b083acad8861d6"
+      "bytes": 1028,
+      "sha256": "d124cfc2828c554b7a93c2795438a09f28e8d41ac74c9180652be90184ed63e1"
     },
     {
       "path": "components/forge-skills-manager-app-icon.png",
-      "bytes": 24298,
-      "sha256": "15f83ba27efab4bc1a7baa7f608c97f3a0ac386f3b290015b014de20b2a14dc3"
+      "bytes": 25960,
+      "sha256": "293759e639232c39b442e6e5728db51c7d96a640ac331d932e8ac596f2e81f7d"
     },
     {
       "path": "components/forge-skills-manager-app-icon.svg",
-      "bytes": 1054,
-      "sha256": "6dfdea103ff70fd67f00414afdffe79f982ad7784fc57f69c884ebbbe43db91a"
+      "bytes": 1220,
+      "sha256": "7118a928b32e8149bf8d3b40c72b5556b5c5bbb04fd4c558eae7c7bc8e837fe2"
     },
     {
       "path": "components/forge-skills-manager-lockup.png",
-      "bytes": 58141,
-      "sha256": "9d4d839082394778721b696ab2e474df45dc55a58824cec015070717c1a1eb64"
+      "bytes": 59123,
+      "sha256": "d102946541258915e9c89e50a59dac3ba4db61d20a715f0869c22b45196b8ad4"
     },
     {
       "path": "components/forge-skills-manager-lockup.svg",
-      "bytes": 1594,
-      "sha256": "a7c925d6ad870dba81707301a015af3f665fba1ca42be7fb72109a7a28027e00"
+      "bytes": 1760,
+      "sha256": "5713f583a84309cbec256a168b5c15dd9a52b9a09701a3844928d9e70bab36f1"
     },
     {
       "path": "components/forge-skills-manager-symbol-mono-dark.png",
-      "bytes": 13583,
-      "sha256": "5ddb2c5eb644c7e5668b0aca7bc477a991adeef8d62c7eedfb64d98262dd1839"
+      "bytes": 14777,
+      "sha256": "0aed78859c11c96337103c194985cca410a8df5b60b46596c66246d221c2dc5a"
     },
     {
       "path": "components/forge-skills-manager-symbol-mono-dark.svg",
-      "bytes": 592,
-      "sha256": "bd6dca341ff3fab4bbda4d00523a19226c05fe192be394e8dc4a4ce988265d10"
+      "bytes": 758,
+      "sha256": "ab8d624c1bb9ba7d951197da676904aa4caafd8b516907b7393688276ce09f9d"
     },
     {
       "path": "components/forge-skills-manager-symbol-mono-light.png",
-      "bytes": 10786,
-      "sha256": "a6cd2090454650cf3bde69e55ffb01825f1647568a3928db5da0832e55aa630a"
+      "bytes": 11859,
+      "sha256": "15d7e617860b4b2225bc33f14e7d1e727e02c394ac6b64203a946e88b30fdb06"
     },
     {
       "path": "components/forge-skills-manager-symbol-mono-light.svg",
-      "bytes": 592,
-      "sha256": "9e2cfd9876711bf53e1ec5cabfcc7ab73e3d586b34fac40e4e3bf3ec49c56f16"
+      "bytes": 758,
+      "sha256": "0b3e6f0170a9029f81ab248f8dc2c414ff3cb8d0a0e673641425bcf52f2e25ac"
     },
     {
       "path": "components/forge-skills-manager-symbol-on-light.png",
-      "bytes": 26325,
-      "sha256": "01001ae8c6e2bb007e37201ce69a419e715a269042ee167dbf3c89fe484aadc2"
+      "bytes": 28476,
+      "sha256": "cc6cf61a7ac576acc3dc4a19a0932159807bd13373db0878abd7ed0dd77740e9"
     },
     {
       "path": "components/forge-skills-manager-symbol-on-light.svg",
-      "bytes": 953,
-      "sha256": "42528a591c4b24df7ff86d29d57317087b2081c11e619af641061d5ea1582084"
+      "bytes": 1119,
+      "sha256": "5e9032e72d1b0d27793c22432c89040cb9a8e42d6d86d2886f4bb9259ea705d5"
     },
     {
       "path": "components/forge-skills-manager-symbol-outline.png",
-      "bytes": 20843,
-      "sha256": "2bd31eef0aa96c563402906fc29fb6c8a2bfabe9f276ccc7be55afaa6de3d1cd"
+      "bytes": 22536,
+      "sha256": "0cbd12786463745110fb6ed23b0700add554d27f070967830493abc4c564a5c3"
     },
     {
       "path": "components/forge-skills-manager-symbol-outline.svg",
-      "bytes": 668,
-      "sha256": "e042783b1ec0956ee47613ce61706a01653bc2f8eb0a78e5c04f50f2afdebe6a"
+      "bytes": 834,
+      "sha256": "102a68cca2c5ecc762d46c0d189cced258d8cb4b2aa210072465fde50b78bde7"
     },
     {
       "path": "components/forge-skills-manager-symbol.png",
-      "bytes": 25594,
-      "sha256": "08c7974630855d201b89f39220e387259d26bb55c54654da11caceced904b6ce"
+      "bytes": 27415,
+      "sha256": "521d68be8e4b724433774a60a8ac4267442896d12e69583aee580e416a23af2e"
     },
     {
       "path": "components/forge-skills-manager-symbol.svg",
-      "bytes": 925,
-      "sha256": "2122865591226617bfc60f0e005bf7f5f1a48bf99cbbd054a51304a21a18c88e"
+      "bytes": 1091,
+      "sha256": "3f10c1054878d5f02f81efd189763bf615d2c71713dfed2004a52fef09a0cfc9"
     },
     {
       "path": "components/market-index-app-icon.png",
-      "bytes": 24668,
-      "sha256": "74c6132ff731d3fd4334f806184d25f5101b56aa04377e27b4713b315e88c4e6"
+      "bytes": 25323,
+      "sha256": "96f2bafafca4253fbd995d8bc056ad907e760f278d3b7d228cbb36c1004f30c9"
     },
     {
       "path": "components/market-index-app-icon.svg",
-      "bytes": 1069,
-      "sha256": "b0e9448bce7a9f55360dbab777b988c64a879d2e441e2cf42c0e5b8dabf7cfb3"
+      "bytes": 1128,
+      "sha256": "04d09968d0a8cb0b7375e3fedeb71ffd93a1469c651e123f2f7aaefe2c02a04d"
     },
     {
       "path": "components/market-index-lockup.png",
-      "bytes": 61351,
-      "sha256": "4db119cea0bf3f6317cba7c1549fadd6a27bc62c01a48f5488dafb7d05d75463"
+      "bytes": 61991,
+      "sha256": "d0fab1a9a27e58642ef68af864bd3ca68c8f9bde4a47f20c607d63b2230ad1ce"
     },
     {
       "path": "components/market-index-lockup.svg",
-      "bytes": 1614,
-      "sha256": "9b5808d0aeb440f0a5e05db56ad7580a91935df4e9b94aaffd72b874ae0f6c27"
+      "bytes": 1673,
+      "sha256": "071d327f8956b41a9535b4e504bffbc1a72e7193f4fb9dd78c3be560c595b646"
     },
     {
       "path": "components/market-index-symbol-mono-dark.png",
-      "bytes": 16105,
-      "sha256": "abd4d51edbb48199eb35202b3fc203b98952e2b3cc6544a563631bb92d67a92f"
+      "bytes": 16662,
+      "sha256": "bf94b2bd90773c0b63455ddc72da783d48a7bd25f9e76c7c9429f6705000a471"
     },
     {
       "path": "components/market-index-symbol-mono-dark.svg",
-      "bytes": 607,
-      "sha256": "18782248d18eac0c8a72aa823c3b72f171a511e927a50b48b2c04e38c712cbc4"
+      "bytes": 666,
+      "sha256": "b6d0fc0199f555a0b4ce2670d7888b997ec295474d59d9217145023782453eb2"
     },
     {
       "path": "components/market-index-symbol-mono-light.png",
-      "bytes": 12749,
-      "sha256": "aba615f3b22777993006d1ee57c79edd2816e7afb9c39a77bd8e2ad8a355b7fe"
+      "bytes": 13276,
+      "sha256": "2b559af220d363c3fd5a55b3fa6ef9ae12dd4125a8d4cf1f3dfdf4323134b31c"
     },
     {
       "path": "components/market-index-symbol-mono-light.svg",
-      "bytes": 607,
-      "sha256": "c17b74cc4828cbd709475267594f62ca79fc7d589a426fedcb1a89bfdddff5ef"
+      "bytes": 666,
+      "sha256": "aa1d0deebdab58c58019311a025c82c6ff1107187495306e6d689b8de0dd7a6a"
     },
     {
       "path": "components/market-index-symbol-on-light.png",
-      "bytes": 25083,
-      "sha256": "759f0f6e375341a0c0a245a42b3f7cddc3d604b2f351159cadc5de7a85754987"
+      "bytes": 25936,
+      "sha256": "a13498c9f86a2311669834195ea765195aa0bd27c7afd922bb1ff428602325a5"
     },
     {
       "path": "components/market-index-symbol-on-light.svg",
-      "bytes": 968,
-      "sha256": "36f8b719ac476f4c72417b73fb99ecd72b56f9a74dff46df9af4101daa9b29a5"
+      "bytes": 1027,
+      "sha256": "a9e2a66c390cb220b1a2ed510c22a079017841e13a0f13e26897b091f4d51468"
     },
     {
       "path": "components/market-index-symbol-outline.png",
-      "bytes": 24139,
-      "sha256": "f08b219a3de5cd1e4cfe5dd552ee24cad2828b9619850f2ac7e15349a9320f75"
+      "bytes": 25009,
+      "sha256": "b28875e920171a58f1cc51dbe33384329c042eaf8ceffbd813801e4f55cf8b28"
     },
     {
       "path": "components/market-index-symbol-outline.svg",
-      "bytes": 683,
-      "sha256": "e42fa15ea17a5ae65d4bb4d692edaee60b253e2dc2823628e01fcf68d525c854"
+      "bytes": 742,
+      "sha256": "6ff5697761481f539445edc181bff7f935184b851ed39b31805fbd44a71a2d05"
     },
     {
       "path": "components/market-index-symbol.png",
-      "bytes": 25106,
-      "sha256": "547fff3b85cf712cd9af195913384bbc5c0c26db10481f359f1e8ba2e66b8261"
+      "bytes": 25769,
+      "sha256": "cea76bddf6aba9504ea35ef8fa5f490ed6d3fdea645c0f92c8bc74c92f249298"
     },
     {
       "path": "components/market-index-symbol.svg",
-      "bytes": 940,
-      "sha256": "98a6c9eb3d9092d8587e3942d53734f0d7625ce214cf422251e3519a47c7eecd"
+      "bytes": 999,
+      "sha256": "014bf33f45ff0e48f808bd5c8c7951d963ae8d135a2254f19a1aee010b17a311"
     },
     {
       "path": "icons/app-icon.icns",
@@ -1385,8 +1385,8 @@
     },
     {
       "path": "reference/redesign-16plus1-comparison.png",
-      "bytes": 197736,
-      "sha256": "165bc2bc2761661b3df3feca17601ae75fc84e9ed999f1c3964c9e28f11eba3c"
+      "bytes": 211909,
+      "sha256": "7f11bdbb0058401159901eeeb8708475ad7eb28cf9026bf11dd1e04444f5aaa5"
     },
     {
       "path": "sizes/app-icon-1024.png",
@@ -1435,213 +1435,213 @@
     },
     {
       "path": "sizes/devops-mcp-1024.png",
-      "bytes": 53349,
-      "sha256": "df25857b9a2d49731de32c034ad5a2833d902554620f7eb22b30f1aca542f95a"
+      "bytes": 56815,
+      "sha256": "199049c6eb5147b8b315b24383f288b9465783e72b529a04381f2dd93b7eb835"
     },
     {
       "path": "sizes/devops-mcp-128.png",
-      "bytes": 4140,
-      "sha256": "070269faceb8a391adecfc8efac49cafea139438a1e3192c5157b8e5c29d07d5"
+      "bytes": 4402,
+      "sha256": "8fcb0fed725337f1dbb73ee1e0f907ea63c71abb8a453ff799ac3c79b00468f6"
     },
     {
       "path": "sizes/devops-mcp-16.png",
-      "bytes": 517,
-      "sha256": "502834984ee37da0208eea841ff217aaf5750ea1a4fb99476410fc33ac0d351d"
+      "bytes": 544,
+      "sha256": "4ed4513e2990d44201a76cb97b2e897bd379c16dbe87e6762df208ea7bcbd43d"
     },
     {
       "path": "sizes/devops-mcp-256.png",
-      "bytes": 9339,
-      "sha256": "4deed850c769832a18597cdce67ec94590297debaca58ebd0a112e6c5b846236"
+      "bytes": 10102,
+      "sha256": "826b9d9b50b5fcc7fd5b36cb26ab3630b7984c1f0391442e4d15088c941d295c"
     },
     {
       "path": "sizes/devops-mcp-32.png",
-      "bytes": 994,
-      "sha256": "26b28fd1e5a7c539935703b8b74fab5d0ee48133540e950a8a3ebf9fabc36fc0"
+      "bytes": 1045,
+      "sha256": "ee74a55f219bc34c85fb6cff8b49e71dfef36fa7d0929e1e7875dcac83504d11"
     },
     {
       "path": "sizes/devops-mcp-512.png",
-      "bytes": 22736,
-      "sha256": "8bbc7dbe77b5ca7f07e71faf1fe7d9b6f3dd9b1b26abffe881e067dbf45d5e02"
+      "bytes": 24278,
+      "sha256": "c958d04c4226d0e1b0159ae2cd9f927f376d237a90d34a13c6735dc9053b276b"
     },
     {
       "path": "sizes/devops-mcp-64.png",
-      "bytes": 1940,
-      "sha256": "488e020e65d105ad8b6cea15df0cd4e723124e2b359239d1b96286a167178429"
+      "bytes": 2022,
+      "sha256": "4a922f78c1769449638a21f39bf5f54cf5a7ceda6d63346eb8bb01e6d13a3333"
     },
     {
       "path": "sizes/forge-cli-1024.png",
-      "bytes": 55076,
-      "sha256": "695ecf02d417fff0062ec419ca8ae8b1b7cd3452e4979efa2b4863a5a79271c0"
+      "bytes": 58432,
+      "sha256": "71664b1bae49aae0de7cddae40ee221c5a79f69723a0ca90eccc30c19cbe02a3"
     },
     {
       "path": "sizes/forge-cli-128.png",
-      "bytes": 3975,
-      "sha256": "7298b2a9adbba67e631423d2871801392c2139db53705b7c78092a4f61918a9d"
+      "bytes": 4265,
+      "sha256": "5b844b4a54fcff07e4c3a072c0c07a3266b8e4ef0786ebdc1546090cb7398c24"
     },
     {
       "path": "sizes/forge-cli-16.png",
-      "bytes": 529,
-      "sha256": "e7c4aaca38a7791437310f481b3a65b81076a5986b6e1242c7b3782d9061a687"
+      "bytes": 540,
+      "sha256": "37f0982f3947ca95825dad25fecad00c1fd75fd802f240029765c16e564c31c1"
     },
     {
       "path": "sizes/forge-cli-256.png",
-      "bytes": 8966,
-      "sha256": "29d98289eceb537ed51fddabe1eb9a3b6c5555e7fb0ea01724b7a36f7c108179"
+      "bytes": 9711,
+      "sha256": "db911ce8f4757652e71fda8d017b3b4db203591fb5275389d342f87eae7ed3dc"
     },
     {
       "path": "sizes/forge-cli-32.png",
-      "bytes": 981,
-      "sha256": "62c5c37a432079a502fea3c6cd4dc57c16582764a3f9ece4b25422fef0a499ea"
+      "bytes": 1034,
+      "sha256": "6afb5b29c932ad235d0c1d84ac514067b978e4253e03385125aa176933f2fb3b"
     },
     {
       "path": "sizes/forge-cli-512.png",
-      "bytes": 22818,
-      "sha256": "c049788dab1163c79bd15eed5ecea2553900fbcf4e66c65ab802797b5926d503"
+      "bytes": 24500,
+      "sha256": "cbc46f86bd0f1adde9453706dd3fb80d26a8b21e2e5d95a27437a30ddedff6c7"
     },
     {
       "path": "sizes/forge-cli-64.png",
-      "bytes": 1872,
-      "sha256": "358a3e40fa0344da763e1b7759796deb1d10089823a4cf8a6103c404f86d8d72"
+      "bytes": 1953,
+      "sha256": "0af3843dae2e7731b6d895b9238fd47a6f97daf31cc782e8711d669bcf439721"
     },
     {
       "path": "sizes/forge-credentials-keychain-1024.png",
-      "bytes": 69274,
-      "sha256": "60895f770245f2b1168f5f8d814e36bd498d3d3856640e10172acbdb972c02b5"
+      "bytes": 70432,
+      "sha256": "1930105a05cae90a89d4425c6e36cb4cdfeeae3540210a96e295dc000eb17eb8"
     },
     {
       "path": "sizes/forge-credentials-keychain-128.png",
-      "bytes": 5460,
-      "sha256": "7e614a89e2d97b714c4ece58ec59b285431f74acb556a28640f26ba1862003a9"
+      "bytes": 5622,
+      "sha256": "b312593eb4e2d51726d49b02b4debe3cdf71d5c4d3fa5fe30139487da2cdad9c"
     },
     {
       "path": "sizes/forge-credentials-keychain-16.png",
-      "bytes": 616,
-      "sha256": "b83f20bfb7a5371d4e0c5e179ad2d59816474d75cdd5fc78af1c700030f823b4"
+      "bytes": 619,
+      "sha256": "28fe6eab3e7fabd1b3850a5a1446b48241aeb5fe62049a75dfffe7f6fe64279a"
     },
     {
       "path": "sizes/forge-credentials-keychain-256.png",
-      "bytes": 12540,
-      "sha256": "382e7283de63fc071df4651d65603a141c18a9787ba15648d6d97dd94f42c8c2"
+      "bytes": 12664,
+      "sha256": "594107409d9677d46702999c905ef8de95695695e8f65dc508021e41ad238421"
     },
     {
       "path": "sizes/forge-credentials-keychain-32.png",
-      "bytes": 1226,
-      "sha256": "057fb11969f137bfa9e2f4c78d90122f527e365cd65b7d3fdda6f292fd653695"
+      "bytes": 1259,
+      "sha256": "28964d59d3c5f9e051e0f9250786ee45121b4a1f0f78ce23151e6d106640d047"
     },
     {
       "path": "sizes/forge-credentials-keychain-512.png",
-      "bytes": 29309,
-      "sha256": "789dce28cc650886f2f3cdf8d11a4909b251c1de3b4647ada17601d2eb68c50a"
+      "bytes": 29618,
+      "sha256": "cd9ccb485f2a7d3b6bb5980dff35462450e5cdb46792070a89bac9d813f6aa37"
     },
     {
       "path": "sizes/forge-credentials-keychain-64.png",
-      "bytes": 2515,
-      "sha256": "b41b1d0911c8d36b50bfff0a51d870d16bdce46341e32789bb33ca8a993b3b54"
+      "bytes": 2541,
+      "sha256": "f0c26c24bbf725b62cd49b6119d357244570c658b01d1c56f716718c540262b4"
     },
     {
       "path": "sizes/forge-devops-1024.png",
-      "bytes": 59299,
-      "sha256": "a1fe1ba66fad532f0895f9174ed6ae452269c4ae9936f5c1aac47c117272b30d"
+      "bytes": 59969,
+      "sha256": "20c7a8887ca5ab4b9a14f9dedae3d64b1e1025317eea77ab057db6754872f3d7"
     },
     {
       "path": "sizes/forge-devops-128.png",
-      "bytes": 4771,
-      "sha256": "0bfb2d9c034728839824660c690e50fbc8522a2b629c1f1133f3600a3c1c2c54"
+      "bytes": 4837,
+      "sha256": "a285125d02684d0d6d8344f75ee0229a7318c006d0be1518fe87ac7c4cbd19e7"
     },
     {
       "path": "sizes/forge-devops-16.png",
-      "bytes": 497,
-      "sha256": "ff9ff1b085dd33becc0edd189390119cfd4a429d1357a27ab2bf94a9cde3416f"
+      "bytes": 498,
+      "sha256": "14a5e9e13c570e800df8596f2f1589c93db0544d0248514f540b2d9f3cb5a54d"
     },
     {
       "path": "sizes/forge-devops-256.png",
-      "bytes": 11042,
-      "sha256": "ab8b37b4daa042c901d2f87f2ec0b624d9a1342ea5bad2e77c8431095664daf7"
+      "bytes": 11285,
+      "sha256": "617978fe5cc2b31778613ca853b2983a522ba3a6ed9eb3fbb292e3848e196187"
     },
     {
       "path": "sizes/forge-devops-32.png",
       "bytes": 1033,
-      "sha256": "a68494a6eb2fd12e29c65ed79d984424bb763326080058edf85f61de7f37a4b9"
+      "sha256": "4c168219af67f66acc1e93f5bc19582bbeb5b2aa0fa5535f25c8c123bf737dbb"
     },
     {
       "path": "sizes/forge-devops-512.png",
-      "bytes": 25965,
-      "sha256": "beff196dfd7877fb4acb768e130e4b8b6a005f7e9e4c6b349adb32456a95ab5d"
+      "bytes": 26263,
+      "sha256": "dcf3ab1bb83dee873f32ddf2bbc7c9c157f6ee5db677f68b24f580a2aa88d1bc"
     },
     {
       "path": "sizes/forge-devops-64.png",
-      "bytes": 2163,
-      "sha256": "df3844df566112fea1969c3576fded660b7acca528ea87f5591a8d9aea9169f6"
+      "bytes": 2185,
+      "sha256": "19922b66662ae155deea9b8b006a40f5901e327b166c1e884c8bdf66cde77a40"
     },
     {
       "path": "sizes/forge-devops-workbench-1024.png",
-      "bytes": 65487,
-      "sha256": "da9e9377f5a5f0e395efc303130f546fa485b605775e4a13277d786ba392e1ea"
+      "bytes": 69722,
+      "sha256": "1715f35e2bfc0e31f2388054fe225888a0a50a6a50089fbe1f78bf76564903d6"
     },
     {
       "path": "sizes/forge-devops-workbench-128.png",
-      "bytes": 4267,
-      "sha256": "84df09217d0c4b33b29a4ce5a1a1c4224182e1f740a2fc243d9758ee3dd0f355"
+      "bytes": 5215,
+      "sha256": "94508759008c27ac1b2231c2488d8124ff7dd17eb1e3484af679b8ffedff27fe"
     },
     {
       "path": "sizes/forge-devops-workbench-16.png",
-      "bytes": 535,
-      "sha256": "53962a595cee2d3b3ee762e92b7c4a5aee1c853094e9406d0f25933173978086"
+      "bytes": 604,
+      "sha256": "88d18930ad2609a5533155507f1738bc184bc59ba171546d32582febe17f076e"
     },
     {
       "path": "sizes/forge-devops-workbench-256.png",
-      "bytes": 10439,
-      "sha256": "870828c88c227541d6171fdb59fa41d6473f27bc7b142cc3428646ca7792f3ef"
+      "bytes": 12110,
+      "sha256": "f5a3ecb1c68fd92edfcd08169dc7cf0e43e00428000e3ccd2fe101ca64a15d2a"
     },
     {
       "path": "sizes/forge-devops-workbench-32.png",
-      "bytes": 1017,
-      "sha256": "7256b54ff81bae4a4df92aba34823b3541b0dc6340c1dabce7a164a9ac5c931d"
+      "bytes": 1132,
+      "sha256": "ada5b42fe63563bd1c692c87416eb2f98a8aa30f1dc3b4ffd6ea8d2c673a5f5d"
     },
     {
       "path": "sizes/forge-devops-workbench-512.png",
-      "bytes": 27332,
-      "sha256": "8d6ee7970441b7fa2b75953c85cf80181b601babb3f00402eda454278029b8c9"
+      "bytes": 29884,
+      "sha256": "584923fa2c29495b57f7341efa993e577d67bc895ce75c0f05b24b3f1e7e3834"
     },
     {
       "path": "sizes/forge-devops-workbench-64.png",
-      "bytes": 1877,
-      "sha256": "3990683fae29810b0b73c48a4263b98ec4a2b335c4b449df5ea06d39bb5970e3"
+      "bytes": 2242,
+      "sha256": "56e55444361eb1fa71c45a71906b2569f442a3701e32df1ce7537cd64a22a85c"
     },
     {
       "path": "sizes/forge-engineering-1024.png",
-      "bytes": 47307,
-      "sha256": "01bc500f60486137d41e6a8ffb3258835c6a7e43af75a1c6595c5578193f311e"
+      "bytes": 48955,
+      "sha256": "20e694ee375fa8667e11f21e8ee5c77801aa96aa702eac05f383cf93778ad3db"
     },
     {
       "path": "sizes/forge-engineering-128.png",
-      "bytes": 3166,
-      "sha256": "f85e5e2c54fcd3becbca2e1b4305cce1d0011eaceec505629656afb92d7e0ef4"
+      "bytes": 3605,
+      "sha256": "f753a4cd871249c365981db86518884c059c0ae1ac6d4ce5a26ae599f2e4f9e3"
     },
     {
       "path": "sizes/forge-engineering-16.png",
-      "bytes": 473,
-      "sha256": "0a6d7720dc997e54ec3e482893b8ab552b97b4f1d3a12c2fdc7c41257804c726"
+      "bytes": 477,
+      "sha256": "eb102974799513793fcf6f0b68febcfcaf60de1ced964899ea389debc8efa25a"
     },
     {
       "path": "sizes/forge-engineering-256.png",
-      "bytes": 7408,
-      "sha256": "06796fa9aec8ca2bced3af11cae1fd6e3f6ba647e96f4b14cc9a61acb9bc7ad7"
+      "bytes": 8080,
+      "sha256": "c14b2e25fdc55b42c07ee1f7d314d5c53f9e0aa4969c7c35c85dee7d6cce6165"
     },
     {
       "path": "sizes/forge-engineering-32.png",
-      "bytes": 793,
-      "sha256": "2c8444ae7bcec7fcaed973c7030bdc392be40ce83416951360015348164ab6d4"
+      "bytes": 868,
+      "sha256": "846d037d7f52c3e862a1eee5e8419212f3fcbe25d5268652f30fc03db05b05cd"
     },
     {
       "path": "sizes/forge-engineering-512.png",
-      "bytes": 19055,
-      "sha256": "9c9ed4730173c74accc96789a921f99337d1115f56e65a98c1e6897fe9c1b036"
+      "bytes": 20211,
+      "sha256": "e866f6b57d82cb6d130b711f5496a8d585ebb8efc0e4ab32f5eb064cd880067c"
     },
     {
       "path": "sizes/forge-engineering-64.png",
-      "bytes": 1470,
-      "sha256": "b4a94465c089749818c9e664455806e677435d49946806f8d82fd0964919f967"
+      "bytes": 1697,
+      "sha256": "8d793f4145a2cf723763a2faf104bd0cb2643f3d9ade195f7a93121e43b0b664"
     },
     {
       "path": "sizes/forge-enterprise-1024.png",
@@ -1680,318 +1680,318 @@
     },
     {
       "path": "sizes/forge-experts-1024.png",
-      "bytes": 51837,
-      "sha256": "59e9ef3e925d44e9db7f48021ed4f7a1fe85b7aeb9ba2b6d2a9353f7369e87a3"
+      "bytes": 61672,
+      "sha256": "907247b68d04ebc7255ebebb73778470165b71dfa0e0ea3abf7ccdf51de68623"
     },
     {
       "path": "sizes/forge-experts-128.png",
-      "bytes": 4231,
-      "sha256": "4d8fddaf7de85e309025800377939ff0c716404b4009b61adbb1dc825c007baf"
+      "bytes": 5175,
+      "sha256": "ef3f54aec2393ef5f050a4a7345deccdc1b8429abbda393615178a2a132f87a8"
     },
     {
       "path": "sizes/forge-experts-16.png",
-      "bytes": 506,
-      "sha256": "a12cf5e2d1b61db8c44ad897e122aa19a8182ec06218aad482b807e7ab9f190f"
+      "bytes": 546,
+      "sha256": "b5e4f25b0a4dad04992a6f0afdbb9665c46558bdea217b5548e56e0b3ffa6e1b"
     },
     {
       "path": "sizes/forge-experts-256.png",
-      "bytes": 9592,
-      "sha256": "6013aeadd86713c4bf902290b2c8c145ceb25142076fe459f8a99abb213b0760"
+      "bytes": 11639,
+      "sha256": "5c6912ad19504c59ce3937ee6e23dee31e229abc3214764f0556c1c23033c863"
     },
     {
       "path": "sizes/forge-experts-32.png",
-      "bytes": 984,
-      "sha256": "dea3972739995556e6c8de9f1786e452d39d27d7b0e870fa645c19c0102e9e92"
+      "bytes": 1134,
+      "sha256": "1854b43128f4b00beaae7a80171d14db83d064f99d923feae1251eae2a0132e9"
     },
     {
       "path": "sizes/forge-experts-512.png",
-      "bytes": 22158,
-      "sha256": "10bbacfb7207353ac9dfcb50b3ff5880a1b7700cff044ce6d2c56585b0f1f630"
+      "bytes": 26820,
+      "sha256": "891843a8d6f9606f489abad0efa110633a90d868b278f90e16afd09d95f08cad"
     },
     {
       "path": "sizes/forge-experts-64.png",
-      "bytes": 1983,
-      "sha256": "b3d5a135f8a85cb1e55426644726f533d3d7f2392059d973ff5df8ad9ca12633"
+      "bytes": 2399,
+      "sha256": "4287a7970b10dd6f18ae8a5e9d78a8cf6398fc410c80fbd3e41be4559bd6bf8f"
     },
     {
       "path": "sizes/forge-gateway-1024.png",
-      "bytes": 59123,
-      "sha256": "6731201a66b66393823c9014c8fd0de8993db3c5e4353302a04877f87a5cb577"
+      "bytes": 71573,
+      "sha256": "9edc33c73401a8b7a492a16dd8d431e00a1a0d8d807401985a46a2e8bbbfc4fd"
     },
     {
       "path": "sizes/forge-gateway-128.png",
-      "bytes": 5103,
-      "sha256": "2bbb3f6f94b1a5ce39d6d227f2a84e31b7566e6df593bf3e40308ce533c6bc41"
+      "bytes": 6432,
+      "sha256": "c902c128bfa41a63abcfe37c42576dd0d4d8c640ea2ea58ba8ff17e445198dae"
     },
     {
       "path": "sizes/forge-gateway-16.png",
-      "bytes": 543,
-      "sha256": "46e6bd1a6feee2ab9f6a703bee69caac974621580250b99f40cb8b23f95f8c82"
+      "bytes": 586,
+      "sha256": "15b3027aca9b61ab73e60230c966edcbe4180a0f78d88275631fd52be351e8ac"
     },
     {
       "path": "sizes/forge-gateway-256.png",
-      "bytes": 11551,
-      "sha256": "2efa7cac93cfd8307813fc609fe535eba96d119e1739aa02e039a1a15bb44026"
+      "bytes": 14656,
+      "sha256": "f02a3e5695e898faff2c26c9ea05086241adbf5eaa418300b1f5ea8b04723f8c"
     },
     {
       "path": "sizes/forge-gateway-32.png",
-      "bytes": 1124,
-      "sha256": "8104dd6ec9dd7210a034b02e58f24c1aa078a13e059da8011c09266ae47e87dd"
+      "bytes": 1338,
+      "sha256": "7d753d57dd6bf451665ac62b296335bf29b5e4f8d5fa9b4a4057010f80950745"
     },
     {
       "path": "sizes/forge-gateway-512.png",
-      "bytes": 26285,
-      "sha256": "a5999bc1549930750fea015cde0148c860829df6fed3a6bca45a804a2107bbc8"
+      "bytes": 32351,
+      "sha256": "e91dfd60af0742a810c7d6193ccd2d7190e43bccfa0cdc7c8f7bbdd5e5d8d6a9"
     },
     {
       "path": "sizes/forge-gateway-64.png",
-      "bytes": 2367,
-      "sha256": "1147ef5faddb9d7d8cebb52a08ece7f63487fdcf677dffbc53f32a6b1095ab99"
+      "bytes": 2870,
+      "sha256": "235c35f67ce96202ea09861eb8572b2fb606e4c91a26c0cde6d5b5affa9ce8cc"
     },
     {
       "path": "sizes/forge-gitee-1024.png",
-      "bytes": 52679,
-      "sha256": "91f1811c7decbdb41c0833f411060e5db2c9c46cbf43fa164ba0a9a7b52dd91f"
+      "bytes": 58098,
+      "sha256": "612518a8ea11fe25adb99855e2bc4ce2adbc99eb6a252b9db0f7298e362e4d76"
     },
     {
       "path": "sizes/forge-gitee-128.png",
-      "bytes": 4009,
-      "sha256": "d5a862e4140212f992405745a94b76d968db6221bd203b29532f8bc6ab5c70d0"
+      "bytes": 4738,
+      "sha256": "51c1fc7d813efbf800ada6134d22a8de46f02b88f8fdb93f40467c8c4eedf089"
     },
     {
       "path": "sizes/forge-gitee-16.png",
-      "bytes": 529,
-      "sha256": "1651611aaa07183ab61565ad827c712ff9dcfc564ced59617bf871c11abc9abf"
+      "bytes": 540,
+      "sha256": "606152e9fe2ac3bfec918685c8bb8b98bf07e1328be933ed127800cbfd7a45e6"
     },
     {
       "path": "sizes/forge-gitee-256.png",
-      "bytes": 9045,
-      "sha256": "b3d1b18493bce68e12d65c67bc2d33ceb147930f8f02dfd25d5dfadaccff194c"
+      "bytes": 11166,
+      "sha256": "d2b0b8365c1d7d6b3e96aa72702330c0a0c2b0bfb1edcf2ac560f00471b951f5"
     },
     {
       "path": "sizes/forge-gitee-32.png",
-      "bytes": 920,
-      "sha256": "a0856dfacc4d55aa423ccef2f9dd95f3e4feee9fce34a85eb18c74c69f7ae358"
+      "bytes": 1077,
+      "sha256": "0b10e99ffc5f1c680628401ce5a58a2d7f47d25ce7c0ed9f638f23de0c5b0781"
     },
     {
       "path": "sizes/forge-gitee-512.png",
-      "bytes": 21725,
-      "sha256": "c1527f3636f59a93a3ab12ad9c291184f0876062f3ee34c3586860a27aa08ebd"
+      "bytes": 25118,
+      "sha256": "8e89764d057be41b17ae34488498333f048ca1c8695d6b3f9af1636da754d870"
     },
     {
       "path": "sizes/forge-gitee-64.png",
-      "bytes": 1902,
-      "sha256": "8e56269a5a2d52e997b6a869cbc4c827ef2c4557e1b4569706a5142ef1648638"
+      "bytes": 2259,
+      "sha256": "5d004d7485ff41c335b709649facee96ec74e4b5acbebaf9fdc390a54625b7e4"
     },
     {
       "path": "sizes/forge-iam-1024.png",
-      "bytes": 59670,
-      "sha256": "b70a32e60994ddfec6a8fbdf3007a134f2671ed85bebfe352150a51e6b87fa55"
+      "bytes": 60312,
+      "sha256": "45dabbe0d118a7bebbb512827492a1ac48fcf91250094f29141125bee23e9522"
     },
     {
       "path": "sizes/forge-iam-128.png",
-      "bytes": 4836,
-      "sha256": "be8cb00da3eadd72090bb7894165083fa76075f6c81ebd4e98caf1eee344c164"
+      "bytes": 4748,
+      "sha256": "dd2b7dca0fec5e3e37f03151c1b65df69088c292bef107f971ffd6dc2df8548c"
     },
     {
       "path": "sizes/forge-iam-16.png",
-      "bytes": 565,
-      "sha256": "d8f26ec14dab2447542884283e740b609f17c171611bfbd04d451ac5ffe75566"
+      "bytes": 543,
+      "sha256": "7f3a409d2e83fe25d4f312df7a7f0dc1936b5484020f7d5bcf0c6cc2ce433e39"
     },
     {
       "path": "sizes/forge-iam-256.png",
-      "bytes": 11082,
-      "sha256": "1ed36703c0b95ad07f5469ec05ea3cda7225595876d49c6c004743b140379a74"
+      "bytes": 11143,
+      "sha256": "cf00572b57bf6bcef0ec52d2110b4320f7fdd95fb7169791def6ec1bcb5218fe"
     },
     {
       "path": "sizes/forge-iam-32.png",
-      "bytes": 1076,
-      "sha256": "4357b735ab21365840ee3e5377a05cd17009071a5d6edea6165d1378dc75ab0a"
+      "bytes": 1079,
+      "sha256": "70582c97f0100b352a3dc1db471b1b1652ce4e474a0fd6384bb142e3de11ba68"
     },
     {
       "path": "sizes/forge-iam-512.png",
-      "bytes": 25282,
-      "sha256": "8f1cb29069e6e56aaa397c4ad6f426eff05d2c183b2c6c2ba9d936e2ac251f20"
+      "bytes": 25600,
+      "sha256": "951298eb4117a1f96dbb43f45cd807419010336eec874424be5f9677b453f5fc"
     },
     {
       "path": "sizes/forge-iam-64.png",
-      "bytes": 2233,
-      "sha256": "3bea2325aeee79e778eb84de0ffe484ca3684ed259b7f71a254eeefa4bc575ce"
+      "bytes": 2163,
+      "sha256": "3a2f8dda832d2e2dbed055a5df651e57ae26e2881f5f3d769dcfa45d99c4dd38"
     },
     {
       "path": "sizes/forge-market-1024.png",
-      "bytes": 58884,
-      "sha256": "51e972d9dfe91e0f2e3df666bdbf41418da5ce33eb819ce638a7d2a7ad510168"
+      "bytes": 58935,
+      "sha256": "6159a6e8eb4de39656755d44c32a5b0125362243455a6d7fab56f3e5c8f1d9c1"
     },
     {
       "path": "sizes/forge-market-128.png",
-      "bytes": 5118,
-      "sha256": "d76a300977b00078043e6e910bff24c0606451065866c3908e61ba1bbfd7c24b"
+      "bytes": 5055,
+      "sha256": "29b4f59f8b75368bf1304398f123c10f60efb4b5669c8ad617377f5f9a4b178c"
     },
     {
       "path": "sizes/forge-market-16.png",
-      "bytes": 571,
-      "sha256": "328fbf2780a44da89a66867030c22cfd28061fe64c5e4e4d65b62bbd9161bf39"
+      "bytes": 570,
+      "sha256": "a00da547b703f4a4970a9c03d3195fb0eb314820112b850745e98ea2eec41ecd"
     },
     {
       "path": "sizes/forge-market-256.png",
-      "bytes": 10918,
-      "sha256": "1421a5a41c119f05d7dcaac08374af9cd91751209e6ab2509372ba1efbd757ac"
+      "bytes": 11077,
+      "sha256": "3cbeef906175b9a743bfed68af5c1087abee11ead67f773fe70796954a509102"
     },
     {
       "path": "sizes/forge-market-32.png",
-      "bytes": 1196,
-      "sha256": "32198e4126d231424cfc25d4c860774ef8bf2e499fa65c376ee3c2b3a7338a27"
+      "bytes": 1193,
+      "sha256": "29010f4b48489f69aa15bef95fa04066c36ef0ee194cfd29640a984f6b3dbda7"
     },
     {
       "path": "sizes/forge-market-512.png",
-      "bytes": 25443,
-      "sha256": "180dbebad684c9694b61932cbde9ceb992da434e753d3148257e4dba0749947a"
+      "bytes": 25594,
+      "sha256": "a3794ffb6a92adb687d00fda77c32a2f9b4e86d873d0b22ec31ce8232aff664a"
     },
     {
       "path": "sizes/forge-market-64.png",
-      "bytes": 2271,
-      "sha256": "75ecfddc9f28263ae7d10eaf7db8e8a0433d5a5b48b75b6f9cf5e82ee2c0cbff"
+      "bytes": 2326,
+      "sha256": "1baf3df074ab37c18446c4d19b153575798e9e013bb4af2337fa8576a6241483"
     },
     {
       "path": "sizes/forge-policy-1024.png",
-      "bytes": 53653,
-      "sha256": "684dc2ef90221cd284f2a346fce368eb174d748c20dc5caa55d232a485d9e7ff"
+      "bytes": 57005,
+      "sha256": "b0c67ada2bf56ea7b1220e16e4b891ec0bd43363c2cd41c6c11cc6384a0847e3"
     },
     {
       "path": "sizes/forge-policy-128.png",
-      "bytes": 4565,
-      "sha256": "b1b5621bd5fd9538bb2cb4ce9411917799e8d8249367edde5523414894c31557"
+      "bytes": 4741,
+      "sha256": "aa8d30951caa4e40502368a82ee0a8a5a0dcc5c9b2fff45c53aa6436e2f86b85"
     },
     {
       "path": "sizes/forge-policy-16.png",
-      "bytes": 571,
-      "sha256": "65ef9d4fe7ab20e70af90fb8c7d9470a7c160f2ca4781c493031e1988c99613a"
+      "bytes": 572,
+      "sha256": "7e42d55d480ab936da406a2889cda7867534d8d6908197f02976ca8cfe000e86"
     },
     {
       "path": "sizes/forge-policy-256.png",
-      "bytes": 10211,
-      "sha256": "eea4c829fb399350f6805be7fb6c361fa072556f80e816cc7fcc48e657552b6c"
+      "bytes": 10721,
+      "sha256": "80eb911c38597addb8d5c0daf8676d74d4e75105c4505aa621a1b7619b3405f6"
     },
     {
       "path": "sizes/forge-policy-32.png",
-      "bytes": 1122,
-      "sha256": "a15474fe7d2288fa0cf55b85b51303f79a8cdd44e9b6bb1380308d7e79964c8b"
+      "bytes": 1158,
+      "sha256": "2d162ad9849cd46f03dd4b1184002350d9f20c8d49f6ec7adc0c0f0eb116a6ca"
     },
     {
       "path": "sizes/forge-policy-512.png",
-      "bytes": 23173,
-      "sha256": "c31418ac3dbaece3dc76ff5507e9eb7dd72c3a4d49bbf1dcb5cfe7629dc74f6f"
+      "bytes": 24155,
+      "sha256": "a77c6d191e1e00cb73ca4eee80b35a46cc843a283f2b22ba334e707702e8fc32"
     },
     {
       "path": "sizes/forge-policy-64.png",
-      "bytes": 2149,
-      "sha256": "6b1993ec17c845d055797a3beaac9e0c72a91254a4f1cc161184d1201a0b31a0"
+      "bytes": 2257,
+      "sha256": "d1dceebb9653630fd24f96151e04ac5b0c189f245964f7097842c25fbcfc1263"
     },
     {
       "path": "sizes/forge-sdd-1024.png",
-      "bytes": 51488,
-      "sha256": "a6d45eaa22d80f81b07fe6a9a3650aa88b2452a90ad81fb6077ca7b495c90aa2"
+      "bytes": 54796,
+      "sha256": "5d51eb1df179cd48efd8b112f8db9bb91d55abdcbafe2f10899588229826963c"
     },
     {
       "path": "sizes/forge-sdd-128.png",
-      "bytes": 4428,
-      "sha256": "ae0d0de16222ca4e757e76a0fc2ea9bda4e16c6f87cbf50dfa2e9868cac22517"
+      "bytes": 4613,
+      "sha256": "6e7cdd1f60a952e0cb62ed08db3874b8b6ba3e3eaec7e4afb6c5b9992386b4a8"
     },
     {
       "path": "sizes/forge-sdd-16.png",
-      "bytes": 513,
-      "sha256": "93a96455bd0cccae6817592a639a988554a214a348aeebad06ef8567d48c309d"
+      "bytes": 570,
+      "sha256": "0ef86f131e2a33386cdd7ea94fca5742358c575c06f04b1d87f8ed044c0deeb5"
     },
     {
       "path": "sizes/forge-sdd-256.png",
-      "bytes": 9523,
-      "sha256": "e43c2bcae8424053a828c046074d64a82f33d8a08e0b7bf6e50783b23f84b69f"
+      "bytes": 10088,
+      "sha256": "4388123c8b89ee630c3069dd116cd5bee71beb36a0ddb61f272ecc70755ea352"
     },
     {
       "path": "sizes/forge-sdd-32.png",
-      "bytes": 1049,
-      "sha256": "5a6242b1bf0b5b1ae7aff6d83b489993d0be86058ee74f7353d156ff81ce9cd7"
+      "bytes": 1119,
+      "sha256": "5edf431bdbb78b012bd46108238232395df6235d18ffdb5a77774443fc9b45d9"
     },
     {
       "path": "sizes/forge-sdd-512.png",
-      "bytes": 21748,
-      "sha256": "0c02af4ff2c9de6955ecd924af084df65b776e0c7a156fd8eacf477aa4b25573"
+      "bytes": 23834,
+      "sha256": "0e5363f7ed6a25d5eb648f8e3505178b729277a8d3c81653a9895d2299f179c9"
     },
     {
       "path": "sizes/forge-sdd-64.png",
-      "bytes": 2054,
-      "sha256": "c07d60c398e47200d9d4d270f96e6330f75948935ab1dcae59812faba3eb196f"
+      "bytes": 2197,
+      "sha256": "7829e99d929bce8171b9d7025ce744dc78b9c152417456abfe210c1f19a23990"
     },
     {
       "path": "sizes/forge-skills-manager-1024.png",
-      "bytes": 60414,
-      "sha256": "4a97affd91bb727ca31ef0a6b2669e4a3354bbadb1ba9007690074f1c4e567dc"
+      "bytes": 63775,
+      "sha256": "45a72d8fcb3005733e8fceeac72b5edfa588c811799634cb513db75e0d945d01"
     },
     {
       "path": "sizes/forge-skills-manager-128.png",
-      "bytes": 4530,
-      "sha256": "652591611764f0ffa69e0ea0e6b5891232d9024e3e1b6c99024bfb8618a8c88d"
+      "bytes": 4723,
+      "sha256": "1ee033c56b038e1ef7c30bd8580c5b34486483a73feb10ab0ee0b8b24deb7120"
     },
     {
       "path": "sizes/forge-skills-manager-16.png",
-      "bytes": 523,
-      "sha256": "c31d3423b46c8b441f88dcae2796e7fc7aa8bc4bdeeaa56a7e5865aae2286879"
+      "bytes": 547,
+      "sha256": "f3eb8e7db7b3477bfd7153a47c32ab599f16efe46d07a0ee8198b2a54dcfa85b"
     },
     {
       "path": "sizes/forge-skills-manager-256.png",
-      "bytes": 10404,
-      "sha256": "1fb9091e50cf801aa9c601187372939890c33fc0bdbc36a89854a1faff4a7df3"
+      "bytes": 11300,
+      "sha256": "f5e31442f52c863c159d53d625815e10ed81702ed616f54ea18428d8fb77e98a"
     },
     {
       "path": "sizes/forge-skills-manager-32.png",
-      "bytes": 1017,
-      "sha256": "d77e825beb03e0384adae37de2a2e21682ecef5feeb1e8f55c2de4f602ae5f3b"
+      "bytes": 1084,
+      "sha256": "504f098f6ce317a78672f91797825dae27ceca445856b725ecda4625e0d8882c"
     },
     {
       "path": "sizes/forge-skills-manager-512.png",
-      "bytes": 25594,
-      "sha256": "08c7974630855d201b89f39220e387259d26bb55c54654da11caceced904b6ce"
+      "bytes": 27415,
+      "sha256": "521d68be8e4b724433774a60a8ac4267442896d12e69583aee580e416a23af2e"
     },
     {
       "path": "sizes/forge-skills-manager-64.png",
-      "bytes": 2053,
-      "sha256": "e896cb293972f149afcbe0a685954d36fa5b82a818af7e63d46ff60fbc322f31"
+      "bytes": 2188,
+      "sha256": "3c9346779063ec76c0c250a69b4f40e55f0227a0c793ebdf0599c268c5cbe45c"
     },
     {
       "path": "sizes/market-index-1024.png",
-      "bytes": 59157,
-      "sha256": "afee472481cf2040754d6b6c9f405eafee719f2a973c1c3809d2e8b595b9caf7"
+      "bytes": 60889,
+      "sha256": "e406094a5da7ac06be7d8744684a38c65664fe09a39306f2bb80b118d186794b"
     },
     {
       "path": "sizes/market-index-128.png",
-      "bytes": 4563,
-      "sha256": "b9d7e7ee995e9c0c62d3effad2ec788343cd172437926a8b8849658bdf2a06a7"
+      "bytes": 4654,
+      "sha256": "2a577992cf47ae8bbd3527092b95fc9186041cba35cef0001743091d3b744a65"
     },
     {
       "path": "sizes/market-index-16.png",
-      "bytes": 541,
-      "sha256": "fd39266009331dd8303f8ce1357665ed0d79b3038cf1dd75aad11add48e83945"
+      "bytes": 550,
+      "sha256": "5bae8bf7f7438d0785b5d3a3b7dec27e53fa25279a4f123fbe6042681f3a8b05"
     },
     {
       "path": "sizes/market-index-256.png",
-      "bytes": 10389,
-      "sha256": "574a8868722a06e10b91e668b14f22c3a8d2128fda9db75a43cdc8d45168668f"
+      "bytes": 10782,
+      "sha256": "98a11ae9060f2bdf02fa47922de1d29a487ec7a01c210e8107f7e841505816f8"
     },
     {
       "path": "sizes/market-index-32.png",
-      "bytes": 1037,
-      "sha256": "1e98d8b5476663adc3896783be18059e61cbc674e9df02fc9628208dff785fbf"
+      "bytes": 1068,
+      "sha256": "bfe214b4355dc7655dbb5a402b7d8083f1c7be225675c2d2be4e8593382e5186"
     },
     {
       "path": "sizes/market-index-512.png",
-      "bytes": 25106,
-      "sha256": "547fff3b85cf712cd9af195913384bbc5c0c26db10481f359f1e8ba2e66b8261"
+      "bytes": 25769,
+      "sha256": "cea76bddf6aba9504ea35ef8fa5f490ed6d3fdea645c0f92c8bc74c92f249298"
     },
     {
       "path": "sizes/market-index-64.png",
-      "bytes": 2101,
-      "sha256": "54ffa9e1e160949d391ad7890e3cdec20518fa03f71fae07c3c969cdef94a5c7"
+      "bytes": 2198,
+      "sha256": "2199bd76867cc262b45839e66bd64319cdc999f7bf0efaf8f770aee79d862e00"
     },
     {
       "path": "sizes/symbol-1024.png",
@@ -2653,77 +2653,77 @@
       "historicalReference": "reference/concept-b-cyber-long.jpg（历史参考）"
     },
     "forge-iam": {
-      "bone": "倒三角尖底盾廓盘螭：苍螭龙首居顶右探，双弧龙身左右环抱向下收束成锐利盾尖",
-      "rationale": "以盘螭双抱成盾的封闭守护骨相表达企业账号统一认证与身份边界防护，在 16 px 下以尖底盾廓区分。",
+      "bone": "一体成型盘龙护盾：苍螭龙脊自左盾翼连贯上扬化作弯角龙首，右盾尾顺势下抱收锋成盾尖",
+      "rationale": "以一体盘抱成盾的苍螭守护骨相表达企业账号统一认证与身份边界防护，在 16 px 下以尖底盾廓与开阔盾心区分。",
       "historicalReference": "reference/concept-01-iam-v2.png（历史参考）"
     },
     "forge-credentials-keychain": {
-      "bone": "正圆环龙护钥心：苍螭首尾相衔围成正圆玉环，龙首居右上，中央一枚厚实钥孔负空间清晰",
-      "rationale": "以首尾相衔的闭环苍螭锁护钥心，表达凭据本地加密封存与不落盘泄出；正圆环 + 中央锁孔在 16 px 下极易辨识。",
+      "bone": "一体成型正圆环龙护钥心：单一连续苍螭首尾相衔盘成正圆玉环，龙脊顺切线自然化出弯角龙首，中央厚实钥孔清晰",
+      "rationale": "以首尾相衔的闭环苍螭锁护钥心，表达凭据本地加密封存与零泄出；正圆玉环 + 居中钥孔在 16 px 下极易辨识。",
       "historicalReference": "reference/concept-12-credentials-keychain.png（历史参考）"
     },
     "forge-policy": {
-      "bone": "厚重方印盘螭 + 龙首斜跃断势：外框为切角方印龙垣，一条昂首苍螭自印心左下斜贯右上破框成判锋",
-      "rationale": "以方印龙垣象征制度门禁与审计留痕，昂首破框的苍螭脊线象征高风险动作人工放行判定的决断力。",
+      "bone": "切角玉印龙垣 + 一体破框判螭：外框为厚重切角方印，一条连续苍螭自左下折锋斜跃右上顺势化出龙首定音",
+      "rationale": "以方印龙垣象征制度门禁与审计留痕，一体破框昂首的苍螭判锋象征高风险动作人工放行判定的决断力。",
       "historicalReference": "reference/concept-05-policy.png（历史参考）"
     },
     "forge-devops": {
-      "bone": "扁宽横向 ∞ 游龙：苍螭龙首居右上横掠，龙身交错盘出左右双环，中心带立体穿插断缝",
-      "rationale": "以横置双环游龙循环往复的骨相表达 DevOps 变更单与发布流水线的持续闭环，扁宽比例在 16 px 下独一无二。",
+      "bone": "一体成型横向 ∞ 游龙：双环游龙在右上环顶顺切线自然化出弯角龙首，中心保留立体穿插断缝",
+      "rationale": "以横置双环游龙循环往复的一体骨相表达 DevOps 变更单与发布流水线的持续闭环，扁宽比例在 16 px 下独一无二。",
       "historicalReference": "reference/concept-04-devops.png（历史参考）"
     },
     "forge-devops-workbench": {
-      "bone": "左立主龙柱 + 右上下双伏龙翼：以一柱双翼的苍螭中枢格局映射三栏待办与进展看板",
-      "rationale": "摒弃呆板方格，以直立主龙柱统筹右侧双伏龙翼，既传达 DOP 工作台的跨平台汇聚中枢，又在 16 px 下呈现清晰左一右二骨架。",
+      "bone": "左立龙脊主柱 + 右上一体伏螭龙首翼 + 右下卷尾伏翼，三区自然咬合无拼接缝隙",
+      "rationale": "以左立主龙柱统筹右侧双伏龙翼，表达 DOP 工作台的跨平台待办汇聚与多维进展看板，16 px 下左一右二轮廓清晰。",
       "historicalReference": "无（V2.9 手写贝塞尔原创）"
     },
     "forge-engineering": {
-      "bone": "敞开 90° 直角 L 形折身苍螭：龙首居顶向右昂出，龙身垂直下折再水平右展如鲁班矩尺，内角嵌一枚龙鳞三角",
-      "rationale": "以苍螭直角折身化作工程矩尺，表达研发套件的标准化流程与多包编排尺规；开放 L 形轮廓在 16 px 下辨识度极高。",
+      "bone": "一体成型 90° 折脊矩尺苍螭：竖向龙脊顶端顺势化出弯角龙首，底部直角横展为渐细龙尾，内角嵌流线龙鳞三角尺",
+      "rationale": "以一体折身化作精工矩尺的苍螭表达研发套件的工程规范与多包编排尺规；开放 L 形轮廓在 16 px 下极具识别度。",
       "historicalReference": "无（V2.9 手写贝塞尔原创）"
     },
     "forge-gitee": {
-      "bone": "Y 形双歧分流苍螭：左直龙干昂首向上、底端卷尾，中腹化出第二道苍螭流翼斜扬右上成双歧分叉",
-      "rationale": "以一干双歧的游龙分流拓扑映射 Git 代码托管的分支派生与 PR 合入，Y 形分叉剪影在 16 px 下极具区分度。",
+      "bone": "Y 形一体分流苍螭：左直龙干配上下空心锚环，中腹沿流畅 S 弧一体生长出右上昂首苍螭",
+      "rationale": "以一干双歧的游龙分流拓扑映射 Git 代码托管的分支派生与 PR 协同，Y 形分叉剪影在 16 px 下辨识度极高。",
       "historicalReference": "reference/concept-07-gitee.png（历史参考）"
     },
     "forge-market": {
-      "bone": "六角凌虚托晶苍螭：外廓呈直立六边形晶态，苍螭自左绕顶俯衔中央一枚硕大菱晶，右尾环抱托底",
-      "rationale": "保留「衔晶凌虚」的经典意象，把六角晶体放大为视觉核心并与苍螭外环融合，表达企业插件市场对精品模块的策展与分发。",
+      "bone": "一体六角凌虚托晶苍螭：上弧苍螭沿六角边连贯上扬化出龙首俯衔中央璀璨菱晶，下尾渐细环抱托底",
+      "rationale": "承袭「衔晶凌虚」意象并将六角晶体与一体苍螭外环深度融合，表达插件市场对企业精品模块的策展与分发。",
       "historicalReference": "reference/concept-03-market-v2.png（历史参考）"
     },
     "forge-skills-manager": {
-      "bone": "居中昂首双翼飞螭：苍螭龙首居中昂起，左右两道对称流线龙翼如展开书卷般向两侧舒展",
-      "rationale": "以苍螭展翼如开卷的意象统筹「本机技能」与「企业公共技能库」双翼，M 形宽展双翼轮廓在 16 px 下辨识极佳。",
+      "bone": "居中昂首双翼飞螭：龙颈自双翼脊谷间连贯升起化作弯角龙首，左右两翼以同心留白弧缝对称舒展",
+      "rationale": "以苍螭展翼如开卷的一体意象统筹「本机技能」与「企业公共技能库」双翼，M 形宽展轮廓在 16 px 下极具识别度。",
       "historicalReference": "无（V2.9 手写贝塞尔原创）"
     },
     "forge-experts": {
-      "bone": "120° 旋转对称三螭涡旋：三条精简苍螭首尾相逐，围合出中央清晰三角负空间",
-      "rationale": "真正兑现「群螭协鸣」意象，以三条首尾呼应的苍螭表达多领域专家智能体路由分发与协同作业。",
+      "bone": "120° 旋转对称三螭涡旋：三条一体成型苍螭（均带弯角、龙吻与杏眼镂空）首尾相逐，围合中央等边三角气场",
+      "rationale": "真正兑现「群螭协鸣」意象，以三条首尾呼应的一体苍螭表达多领域专家智能体路由分发与协同作业。",
       "historicalReference": "无（V2.9 手写贝塞尔原创）"
     },
     "forge-gateway": {
-      "bone": "90° 四向对称旋龙翼 + 中央菱形闸心：四道苍螭流翼向中心汇流收口",
+      "bone": "90° 四向对称镂脊龙翼 + 中央菱形闸心：四道带月牙气脉切缝的苍螭流翼向中心汇流收口",
       "rationale": "以四向飞螭向心汇流之势表达模型接入网关的跨模型出站路由、统一鉴权与配额收口。",
       "historicalReference": "reference/concept-02-gateway.png（历史参考）"
     },
     "forge-cli": {
-      "bone": "Z/S 形折锋闪电升龙：苍螭化作一道凌厉折锋，顶首斜掠、中脊锐折、底尾如命令光标横扫",
-      "rationale": "以离弦破空的折锋升龙呼应命令行终端的迅捷执行与脚手架直达体验，Z 形对角轮廓在 16 px 下极易识别。",
+      "bone": "一体成型 Z 形闪电升龙：顶脊横掠右伸自然化作弯角龙首，中脊疾折下切，底尾渐细破空",
+      "rationale": "以离弦破空的一体折锋升龙呼应命令行终端的迅捷执行与脚手架直达体验，Z 形对角剪影在 16 px 下极易识别。",
       "historicalReference": "reference/concept-09-cli.png（历史参考）"
     },
     "market-index": {
-      "bone": "左上回环龙首 + 右下斜探长尾：苍螭在左上盘成探索回环，龙尾笔直斜探右下形成 45° 对角重心",
-      "rationale": "以苍螭回环凝眸、长尾探渊的姿态隐喻只读索引校验器的目录检索与契约扫描，对角长尾剪影与其余环龙彻底区隔。",
+      "bone": "一体成型玉环回龙 + 斜探剑尾：单一连续苍螭左上盘成圆环并顺切线昂首右上，长尾笔直斜探右下",
+      "rationale": "以苍螭一体回环凝眸、长尾探渊的姿态隐喻只读索引校验器的目录扫描与契约检索，对角长尾剪影与其余环龙彻底区隔。",
       "historicalReference": "reference/concept-10-market-index.png（历史参考）"
     },
     "devops-mcp": {
-      "bone": "180° 中心对称双螭互抱：上下两条苍螭首尾相向，龙首扣入对方身弯，中间留出 S 形太极桥缝",
-      "rationale": "以双螭对称咬合、互为榫卯的经典中式结构表达 MCP 协议的双向桥接与上下文互通。",
+      "bone": "180° 中心对称双螭互抱：上下两条一体成型苍螭（均带弯角、龙吻与杏眼镂空）首尾相向咬合，中留宽阔 S 形桥缝",
+      "rationale": "以双螭对称互咬、互为榫卯的中式结构表达 MCP 协议的双向桥接与上下文互通。",
       "historicalReference": "reference/concept-11-devops-mcp.png（历史参考）"
     },
     "forge-sdd": {
-      "bone": "窄高纵向三折盘升苍螭：龙首居顶昂起，龙身自下而上三层宽距盘升，纵高阶梯比例独一无二",
+      "bone": "纵向三折盘升苍螭：顶层为一笔贯通的飞翼龙首阶，下方两层渐宽飞翼龙阶宽距叠加，纵高比例独一无二",
       "rationale": "以三阶盘升的苍螭骨相表达规格驱动开发由架构蓝图逐层演进的理念（已退役归档，保留资产连续性）。",
       "historicalReference": "reference/concept-06-sdd.png（历史参考）"
     }

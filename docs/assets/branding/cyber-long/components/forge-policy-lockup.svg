@@ -9,8 +9,8 @@
   </defs>
   <g transform="translate(22 17) scale(0.52)">
   <g fill="url(#cyberLongGrad)">
-    <path d="M 186 44 L 84 44 L 44 84 L 44 236 L 84 276 L 236 276 L 276 236 L 276 164 L 236 188 L 236 220 L 220 236 L 100 236 L 84 220 L 84 100 L 100 84 L 160 84 Z"/>
-    <path d="M 102 166 C 116 154 132 156 146 172 L 154 180 C 182 138 214 96 246 62 C 242 46 248 34 260 28 C 262 46 272 56 288 60 C 288 76 276 90 258 94 C 228 134 198 178 164 216 C 154 226 142 226 132 214 L 104 182 C 98 176 98 170 102 166 Z"/>
+    <path d="M 176 44 L 84 44 L 42 86 L 42 234 L 84 276 L 234 276 L 276 234 L 276 160 L 236 186 L 236 218 L 218 236 L 102 236 L 84 218 L 84 102 L 102 84 L 152 84 Z" fill-rule="evenodd"/>
+    <path d="M 100 166 C 114 152 132 154 146 172 L 154 180 C 184 140 214 98 242 62 C 242 46 250 34 264 26 C 266 44 278 52 294 56 C 294 74 282 90 262 94 C 232 136 200 180 166 218 C 156 228 142 228 132 216 L 102 182 C 96 176 96 170 100 166 Z M 254 60 C 262 54 274 56 280 62 C 272 68 260 68 254 60 Z" fill-rule="evenodd"/>
   </g>
   </g>
   <text x="218" y="78" fill="#F1F5F9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', sans-serif" font-size="26" font-weight="700">@heluo/forge-policy</text>
