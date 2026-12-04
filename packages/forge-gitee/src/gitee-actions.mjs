@@ -424,43 +424,60 @@ async function recoverCreatedRef(service, spec, { repo, title, before }) {
  * 有界回读（写前快照 + 正文归属），仍取不到就是 `READBACK_PENDING`——绝不能因为"退出码 0"
  * 就当写成功了。
  */
-/** 请求正文里出现过的编号：它们是"引用"，不是本次创建的编号。 */
-function referencedNumbers(body) {
-  const text = typeof body === 'string' ? body : '';
-  const found = new Set();
-  for (const match of text.matchAll(/(?:[#!]|\/(?:issues|pulls)\/)(\d{1,9})\b/gu)) {
-    const number = Number.parseInt(match[1], 10);
-    if (Number.isSafeInteger(number) && number > 0) found.add(number);
+/** 引用编号的对象类型：Issue 与 PR 在 Gitee 上是两套编号，不能只按数字比对。 */
+const REF_KINDS = Object.freeze({ ISSUE: 'issue', PR: 'pr' });
+
+/** 把文本里的引用按类型分开：`#12` / `/issues/12` 是 Issue，`!12` / `/pulls/12` 是 PR。 */
+function referencedNumbers({ title = '', body = '' } = {}) {
+  const issue = new Set();
+  const pr = new Set();
+  for (const source of [title, body]) {
+    const text = typeof source === 'string' ? source : '';
+    for (const match of text.matchAll(/(#|!|\/issues\/|\/pulls\/)(\d{1,9})\b/gu)) {
+      const number = Number.parseInt(match[2], 10);
+      if (!Number.isSafeInteger(number) || number <= 0) continue;
+      (match[1] === '!' || match[1] === '/pulls/' ? pr : issue).add(number);
+    }
   }
-  return found;
+  return { issue, pr };
 }
 
-function parseCreatedRef(stdout, repo, { body } = {}) {
+/** 创建类动作的输出里，该对象类型自己的编号形状；Issue 只认路径，PR 认 `!<n>` 与路径。 */
+const CREATE_NUMBER_PATTERNS = Object.freeze({
+  // Issue 只认 `/issues/<n>`：裸 `#<n>` 太容易是回显正文里的引用（issue #599 review）。
+  [REF_KINDS.ISSUE]: /\/issues\/(\d{1,9})\b/gu,
+  [REF_KINDS.PR]: /!(\d{1,9})\b|\/pulls\/(\d{1,9})\b/gu,
+});
+
+function parseCreatedRef(stdout, repo, { title = '', body = '', kind = REF_KINDS.ISSUE } = {}) {
   const raw = typeof stdout === 'string' ? stdout : '';
-  // 命令行可能先回显我们提交的正文（里面带 `#12`、`/pulls/12`），再打印真正创建出来的编号。
-  // 正文里出现过的编号一律排除，避免把"引用"当成"本次创建的对象"（issue #599 review）。
-  const referenced = referencedNumbers(body);
-  const candidate = (number) => Number.isSafeInteger(number) && number > 0 && number <= 999999 && !referenced.has(number);
+  // 输出可能先回显我们提交的标题/正文（里面带 `!12`、`/issues/34`），再打印本次创建的编号。
+  // 回显里的引用按**对象类型**排除：创建 PR 时正文引用 Issue #34 不该把 PR !34 一起排除
+  // （issue #599 review）。
+  const referenced = referencedNumbers({ title, body });
+  const excluded = kind === REF_KINDS.PR ? referenced.pr : referenced.issue;
+  const candidate = (number) => Number.isSafeInteger(number) && number > 0 && number <= 999999 && !excluded.has(number);
   const link = OBJECT_LINK_PATTERN.exec(raw)?.[0] ?? '';
-  const qualified = QUALIFIED_PATTERN.exec(link);
+  const linkKind = link.includes('/pulls/') || link.includes('/pull/') ? REF_KINDS.PR : REF_KINDS.ISSUE;
   const tail = link === '' ? '' : (link.split('/').pop() ?? '');
   const number = /^\d{1,9}$/u.test(tail) ? Number.parseInt(tail, 10) : null;
-  if (link !== '' && number !== null && candidate(number)) {
+  if (link !== '' && linkKind === kind && number !== null && candidate(number)) {
     return { ref: `${repo}#${number}`, link, number };
   }
-  if (link !== '' && number === null) {
+  if (link !== '' && linkKind === kind && number === null) {
     // Issue 的 id 不一定是纯数字：没有编号可判时仍按链接回读。
     return { ref: link, link, number: null };
   }
+  const qualified = QUALIFIED_PATTERN.exec(link);
   if (qualified !== null) {
     const qualifiedNumber = Number.parseInt(qualified[2], 10);
     if (candidate(qualifiedNumber)) {
       return { ref: `${qualified[1]}#${qualifiedNumber}`, link: '', number: qualifiedNumber };
     }
   }
-  // 没有可用链接时收集所有候选编号，只接受唯一一个（其余情况交给有界回读）。
+  // 没有可用链接时收集该类型的全部候选编号，只接受唯一一个（其余情况交给有界回读）。
   const bare = new Set();
-  for (const match of raw.matchAll(BARE_NUMBER_PATTERN)) {
+  for (const match of raw.matchAll(CREATE_NUMBER_PATTERNS[kind])) {
     const value = Number.parseInt(match[1] ?? match[2], 10);
     if (candidate(value)) bare.add(value);
   }
@@ -757,7 +774,11 @@ async function runWrite(service, spec) {
 
   const repo = repoOf(target);
   let created = spec.refFromOutput === true
-    ? parseCreatedRef(outcome?.stdout, repo, { body: spec.params?.body })
+    ? parseCreatedRef(outcome?.stdout, repo, {
+        title: spec.title,
+        body: spec.params?.body,
+        kind: spec.objectType === GITEE_OBJECT_TYPES.PR ? REF_KINDS.PR : REF_KINDS.ISSUE,
+      })
     : null;
   if (spec.refFromOutput === true && (created === null || text(created.ref) === '')) {
     created = await recoverCreatedRef(service, spec, { repo, title: spec.title, before });

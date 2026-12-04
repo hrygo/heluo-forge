@@ -1508,3 +1508,26 @@ test('输出里出现两个不同编号时不猜，进入有界回读（issue #5
   assert.equal(body.status, 'unknown');
   assert.equal(body.reason, ACTION_REASONS.READBACK_PENDING);
 });
+
+test('创建 PR 时正文引用 Issue #34 不排除本次的 PR !34，且不回读回显里的 !12（issue #599 评审）', async () => {
+  const readTargets = [];
+  const harness = createHarness({
+    // 标题里带 !12（会被回显），正文引用 Issue #34，输出先报创建结果 !34 再回显标题。
+    invoke: createdStdout('prCreate', () => '已创建 !34\n关联 !12'),
+    read: ({ action, target }) => {
+      readTargets.push({ action, target });
+      if (action === 'gitee.pr.read') {
+        return { object: { iid: 34, title: '关联 !12', source_branch: PR_CREATE.head, state: 'opened' }, source_revision: 'r1' };
+      }
+      return { kind: 'list', items: [] };
+    },
+  });
+  const body = await runTool(harness.service, 'forge_gitee_pr_write', {
+    ...PR_CREATE,
+    title: '关联 !12',
+    body: '实现见 Issue #34',
+  });
+  assert.equal(body.status, 'done');
+  assert.equal(body.object_ref, 'acme/repo#34');
+  assert.equal(readTargets.some((entry) => entry.target === 'acme/repo#12'), false, '不得回读回显里的 12');
+});
