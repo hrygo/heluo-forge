@@ -461,8 +461,8 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   const { textContent: css } = document.getElementById('heluo-forge-brand-style');
   const expandedRule = /button:has\(\.heluo-brand-name\)\s+\.heluo-sidebar-mark\s*\{([^}]+)\}/u.exec(css);
   assert.ok(expandedRule, '角色放大只发生在带字标的展开按钮内');
-  assert.match(expandedRule[1], /inline-size:\s*28px/u);
-  assert.match(expandedRule[1], /block-size:\s*28px/u);
+  assert.match(expandedRule[1], /inline-size:\s*30px/u);
+  assert.match(expandedRule[1], /block-size:\s*30px/u);
   const expandedButtonRule = /button:has\(\.heluo-brand-name\)\s*\{([^}]+)\}/u.exec(css);
   assert.ok(expandedButtonRule, '展开按钮应参与响应式横向伸缩并融入原生侧栏');
   assert.match(expandedButtonRule[1], /flex:\s*1 1 auto/u);
@@ -471,11 +471,19 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.ok(brandNameRule, '展开品牌名应具备响应式宽度规则');
   assert.match(brandNameRule[1], /inline-size:\s*100%/u);
   assert.match(css, /--heluo-sidebar-text:\s*var\(--dsw-alias-label-primary/u, '侧栏文字应绑定 DSH 主文本语义令牌');
+  assert.match(css, /--heluo-sidebar-hero-start:\s*#/u, '侧栏主字标应定义墨金渐变色值令牌');
+  assert.match(css, /--heluo-sidebar-seal:\s*#/u, '侧栏应定义朱砂印章色值令牌');
+  assert.match(css, /--heluo-sidebar-seal-glow:\s*rgba\(/u, '侧栏应定义双主题独立的心形印章光晕令牌');
+  assert.match(css, /--heluo-sidebar-mark-hover-filter:/u, '侧栏小原悬停滤镜应分主题独立定义，保留深色提亮');
+  assert.match(css, /@keyframes\s+heluo-heart-beat\b/u, '心形朱砂印应配套常开心搏微动效');
+  assert.match(css, /@keyframes\s+heluo-heart-hover-pulse\b/u, '心形朱砂印应配套悬停律动光晕特效');
+  assert.match(css, /@keyframes\s+heluo-spark-glint\b/u, '心形印内 AI 智芒应配套同步闪耀动效');
   assert.doesNotMatch(css, /\.heluo-brand-name::before/u, '极简原生方案不叠加拟物胶囊或光晕底板');
-  const reducedMotionRule = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]+?)\}\s*$/u.exec(css.trim());
-  assert.ok(reducedMotionRule, '侧栏品牌样式应包含减动效媒体查询');
-  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下侧栏星芒悬停应保持静止');
-  assert.doesNotMatch(reducedMotionRule[1], /\.heluo-(?:hero|cangchi)-/u, '首页动效应在减动效模式下完整保留');
+  assert.doesNotMatch(
+    css,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)/u,
+    '侧栏品牌的心搏、智芒与悬停按压微动效常开，样式不再按系统减动效关闭',
+  );
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
@@ -494,14 +502,26 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.equal(name.props.title, '小原办公');
   assert.equal(name.props.role, 'img', '按图形字标向读屏呈现完整名称');
   assert.equal(name.props['aria-label'], '小原办公');
-  assert.equal(textOf(name), '小原办公');
-  assert.equal(name.children.length, 2, '侧栏字标由纯文本与右侧智慧星芒组成');
-  assert.equal(name.children[0].props.className, 'heluo-brand-name-text');
-  assert.equal(textOf(name.children[0]), '小原办公');
+  assert.equal(name.children.length, 3, '侧栏字标按「小原 ❤️(AI) 办公」居中红心布局，由墨金「小原」、居中「AI 智心」朱砂闲章与「办公」组成');
+  assert.equal(name.children[0].type, 'svg');
+  assert.equal(name.children[0].props.className, 'heluo-brand-hero');
+  assert.equal(name.children[0].props.viewBox, '0 0 543 304');
+  assert.equal(name.children[0].props['aria-hidden'], 'true');
+  assert.equal(findNodes(name.children[0], (n) => n.type === 'linearGradient').length, 1, '主字标「小原」应使用墨金线性渐变');
+  assert.equal(findNodes(name.children[0], (n) => n.type === 'path' && n.props?.d?.length > 1000).length, 1, '大师行楷「小原」应内联完整矢量路径');
   assert.equal(name.children[1].type, 'svg');
-  assert.equal(name.children[1].props.className, 'heluo-brand-spark');
+  assert.equal(name.children[1].props.className, 'heluo-brand-seal');
+  assert.equal(name.children[1].props.width, 20);
+  assert.equal(name.children[1].props.height, 19);
+  assert.equal(name.children[1].props.viewBox, '0 0 40 38');
   assert.equal(name.children[1].props['aria-hidden'], 'true');
-  assert.equal(name.children[1].children.length, 2, '智慧星芒由主星与副微星双路径构成');
+  assert.equal(name.children[1].children.length, 5, '居中「AI 智心」朱砂闲章由朱砂渐变、残边心形印底、金石电路残栏、借形篆意 AI 与同步闪耀智芒组构成');
+  assert.equal(findNodes(name.children[1], (n) => n.props?.className === 'heluo-seal-spark').length, 1, '心形印内应包含有机融合的 AI 智芒与神经节点组');
+  assert.equal(name.children[2].type, 'svg');
+  assert.equal(name.children[2].props.className, 'heluo-brand-sub');
+  assert.equal(name.children[2].props.viewBox, '0 0 416 219');
+  assert.equal(name.children[2].props['aria-hidden'], 'true');
+  assert.equal(findNodes(name.children[2], (n) => n.type === 'path' && n.props?.d?.length > 1000).length, 1, '行楷「办公」应内联完整矢量路径');
 
   const content = createElement('section', { id: 'scroll' }, 'ok');
   const frame = seatRecord(facade, 'conversation.hero.frame').component;
@@ -1802,7 +1822,9 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
 
   const sidebarBuf = decodePng(sidebar.props.src);
   const heroAsset = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
-  assert.ok(sidebarBuf.equals(heroAsset), '24px 侧栏槽完整缩放首页小原的清单图标');
+  assert.equal(sidebarBuf.readUInt32BE(16), 96, '侧栏小原变体为 96×96 透明 PNG');
+  assert.equal(sidebarBuf.readUInt32BE(20), 96);
+  assert.equal(sidebarBuf.equals(heroAsset), false, '侧栏采用墨韵鎏金重配色变体，不直接使用深蓝原图');
 
   const heroBuf = decodePng(heroImg.props.src);
   assert.ok(heroBuf.equals(heroAsset));
