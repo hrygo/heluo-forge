@@ -34,6 +34,28 @@
 
 模块之间不互相持有状态；跨模块只经参数与回调传递。`shell.mjs` 接收 Electron 接口对象而不是直接 import `electron`，因此接线可以用替身离线测试；只有 `main.mjs` 依赖真实的 `electron`。
 
+## 历史安装的覆盖升级
+
+早期桌面 `heluo-desktop` profile（包括 `v0.1.34`）可能把插件的 `file:` 依赖指向旧 App 内的员工包。管理员先完全退出旧 App 及其 Host，使用该 profile 实际的 `DSH_HOME`，在旧 App 仍在原位时运行新版员工安装器的准备命令。
+
+在源码工作区从仓库根目录执行。
+
+```sh
+node scripts/init-enterprise-plugin.mjs --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
+```
+
+使用已挂载的新版 macOS DMG 时，将 `FORGE_CANDIDATE_APP` 设为挂载卷中新版 App 的绝对路径，再执行。
+
+```sh
+ELECTRON_RUN_AS_NODE=1 "$FORGE_CANDIDATE_APP/Contents/MacOS/heluo-forge-enterprise" \
+  "$FORGE_CANDIDATE_APP/Contents/Resources/enterprise-assets/installer/init-enterprise-plugin.mjs" \
+  --prepare-desktop-rollback --profile heluo-desktop --maintenance --json
+```
+
+`desktop-rollback-prepared` 表示已依据安装回执核对原归档和安装树，并将底座及已安装研发套件的归档保存在 `$DSH_HOME/enterprise-archives/desktop-rollback/`。确认该结果后按原安装方式覆盖并启动新版。
+
+新版维护优先核对旧 `file:` 来源，必要时复核保留归档的包名、版本和 SHA-256。包替换失败时通过宿主恢复旧包，核对安装树、选择、有效配置及安装回执。使用保留归档恢复的插件由宿主生成持久 `file:` 引用。遇 `ROLLBACK_UNAVAILABLE` 按[安装与回退要求](../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)保留现场并恢复受信旧交付。
+
 ## 边界
 
 - web 服务只绑定 `127.0.0.1` 的固定端口 30810（不是终端 `dsh web` 的默认端口 3080，两者可同时运行）；launch URL 不是回环地址时拒绝加载。端口固定，窗口的源跨启动不变，Web 客户端存在窗口 `localStorage` 里的会话草稿、快捷键覆盖、布局状态得以保留。

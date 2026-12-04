@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
@@ -2298,9 +2298,9 @@ function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
   ].join('\n');
 }
 
-function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
+function foundationFixture(t, { profileName = 'web', hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl, scriptExec, fileSpec = (path) => `file:${path}`, afterAdd = () => {} } = {}) {
   const root = tempRoot(t);
-  const profile = writeProfile(root, { profile: 'web', ...manifestOptions });
+  const profile = writeProfile(root, { profile: profileName, ...manifestOptions });
   if (scriptExec !== undefined) {
     const key = 'HELUO_FORGE_STORE_DIRECTORY';
     const previous = process.env[key];
@@ -2378,11 +2378,15 @@ function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion 
   let installer = runInit;
   const run = (release, ...flags) => {
     deliveries.set(release.tarballPath, release);
-    return installer({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
+    return installer({ argv: ['--release', release.dir, '--profile', profileName, '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl, scriptExec });
   };
-  const verify = () => verifyInstalledFoundation({ profile: 'web', dsh: dshPath, env, exec });
+  const verify = () => verifyInstalledFoundation({ profile: profileName, dsh: dshPath, env, exec });
+  const prepare = () => runInit({
+    argv: ['--prepare-desktop-rollback', '--profile', profileName, '--maintenance', '--json'],
+    env, home: profile.home, exec: async () => assert.fail('rollback preparation must not start the host'),
+  });
   return {
-    root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify,
+    root, ...profile, deliveries, rejectNext, packageCalls, cliRecordsAtWrite, cliRecords, run, verify, prepare,
     useInstaller: (value) => { installer = value; },
     dump: (text) => { configured = text; },
   };
@@ -2768,6 +2772,113 @@ function nestedFoundationDump(fx, version = '0.2.0') {
   }
   return dump;
 }
+
+function legacyDesktopArchive(fx, release) {
+  const archive = join(fx.home, '.dsh', 'enterprise-archives', 'desktop-rollback', sha256File(release.tarballPath), basename(release.tarballPath));
+  fx.deliveries.set(archive, fx.deliveries.get(release.tarballPath));
+  return archive;
+}
+
+test('legacy desktop 0.1.34 first overwrite can roll back both plugins and then retry', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const live = join(fx.root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldVersion = '0.1.34-corp.1';
+  const newVersion = '0.1.35-corp.1';
+  const old = writeFoundationRelease(live, { version: oldVersion });
+  const oldSuite = writeFoundationSuite(fx, live, oldVersion);
+  fx.dump(nestedFoundationDump(fx, oldVersion));
+  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+
+  const oldProfile = readFileSync(fx.manifestPath);
+  const receipts = ['.heluo-enterprise-install.json', ENGINEERING_INSTALL_RECORD_FILE].map((name) => join(fx.profileDir, name));
+  const oldReceipts = receipts.map((path) => readFileSync(path));
+  const patch = join(fx.profileDir, 'cordis.patch.yml');
+  writeFileSync(patch, '# employee-owned patch');
+  const oldCache = legacyDesktopArchive(fx, old);
+  const suiteCache = legacyDesktopArchive(fx, oldSuite);
+  fx.packageCalls.length = 0;
+
+  const prepared = await fx.prepare();
+  assert.equal(prepared.result.status, 'desktop-rollback-prepared', JSON.stringify(prepared.result));
+  assert.equal((await fx.prepare()).code, 0, 'preparing the same archive twice is safe');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.deepEqual(readFileSync(fx.manifestPath), oldProfile);
+  assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
+  assert.deepEqual(readFileSync(oldCache), readFileSync(old.tarballPath));
+  assert.deepEqual(readFileSync(suiteCache), readFileSync(oldSuite.tarballPath));
+
+  rmSync(live, { recursive: true });
+  const next = writeFoundationRelease(live, { version: newVersion });
+  const nextSuite = writeFoundationSuite(fx, live, newVersion);
+  const currentBase = join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json');
+  let failNewVerification = true;
+  fx.dump(() => {
+    const { version } = JSON.parse(readFileSync(currentBase, 'utf8'));
+    const dump = nestedFoundationDump(fx, version);
+    return version === newVersion && failNewVerification ? dump.replace('id: heluo-iam', 'id: invalid-fixture') : dump;
+  });
+  const upgrade = () => fx.run(next, '--engineering', nextSuite.dir, '--maintenance');
+  const stopped = await upgrade();
+  assert.equal(stopped.result.error?.code, 'VERIFY_FAILED', JSON.stringify(stopped.result));
+  assert.deepEqual(stopped.result.rollback, { status: 'restored' });
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [
+    [next.tarballPath, nextSuite.tarballPath], [oldCache, suiteCache],
+  ]);
+  const rolledBack = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  assert.deepEqual(rolledBack.dependencies, { [ENTRY_PACKAGE]: `file:${oldCache}`, [ENGINEERING_PACKAGE]: `file:${suiteCache}` });
+  assert.deepEqual(rolledBack.dsh, JSON.parse(oldProfile).dsh);
+  assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
+  assert.equal(readFileSync(patch, 'utf8'), '# employee-owned patch');
+  await fx.verify();
+
+  failNewVerification = false;
+  const done = await upgrade();
+  assert.equal(done.result.status, 'installed', JSON.stringify(done.result));
+  assert.equal(done.result.previousVersion, oldVersion);
+  assert.equal(readFileSync(patch, 'utf8'), '# employee-owned patch');
+  await fx.verify();
+});
+
+test('legacy desktop overwrite refuses corrupted preserved bytes before package writes', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const old = writeFoundationRelease(join(fx.root, 'installed.app'));
+  assert.equal((await fx.run(old)).code, 0);
+  const cache = legacyDesktopArchive(fx, old);
+  assert.equal((await fx.prepare()).code, 0);
+  const previous = readFileSync(fx.manifestPath);
+  rmSync(old.dir, { recursive: true });
+  writeFileSync(cache, 'untrusted fixture');
+  const next = writeFoundationRelease(join(fx.root, 'update'), { version: '0.2.1' });
+  fx.packageCalls.length = 0;
+  const stopped = await fx.run(next, '--maintenance');
+  assert.equal(stopped.result.error?.code, 'ROLLBACK_UNAVAILABLE');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.deepEqual(readFileSync(fx.manifestPath), previous);
+});
+
+test('desktop maintenance moves a retained Foundation reference when adding Engineering', async (t) => {
+  const fx = foundationFixture(t, { profileName: 'heluo-desktop' });
+  const old = writeFoundationRelease(join(fx.root, 'old.app'));
+  assert.equal((await fx.run(old)).code, 0);
+  assert.equal((await fx.prepare()).code, 0);
+  rmSync(old.dir, { recursive: true });
+
+  const nextRoot = join(fx.root, 'new.app');
+  const retained = writeFoundationRelease(nextRoot);
+  const newSuite = writeFoundationSuite(fx, nextRoot);
+  fx.dump(nestedFoundationDump(fx));
+  fx.packageCalls.length = 0;
+  const changed = await fx.run(retained, '--engineering', newSuite.dir, '--maintenance');
+  assert.equal(changed.code, 0, JSON.stringify(changed.result));
+  assert.deepEqual(fx.packageCalls.map((args) => args.slice(4)), [[retained.tarballPath, newSuite.tarballPath]]);
+  await fx.verify();
+});
+
+test('desktop rollback preparation is reserved for stopped heluo-desktop maintenance', () => {
+  assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'heluo-desktop']), { code: 'BAD_ARGUMENT' });
+  assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'web', '--maintenance']), { code: 'BAD_ARGUMENT' });
+  assert.throws(() => parseArgs(['--prepare-desktop-rollback', '--profile', 'heluo-desktop', '--maintenance', '--release', '/other']), { code: 'BAD_ARGUMENT' });
+});
 
 test('foundation suite: preserve-engineering-state is a reported boolean capability', () => {
   const input = ['--release', '/bundle', '--profile', 'web', '--engineering', '/suite'];

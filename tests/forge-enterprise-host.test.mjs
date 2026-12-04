@@ -296,10 +296,14 @@ for (const disabledIam of [false, true]) {
 }
 
 
-function materializeDelivery(fixture, name, suite = false) {
+function materializeDelivery(fixture, name, suite = false, destination) {
   const { tarball, manifest } = fixture.bundles[name];
-  const directory = dirname(tarball);
+  const directory = destination ?? dirname(tarball);
   const content = readFileSync(tarball);
+  if (destination !== undefined) {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, basename(tarball)), content);
+  }
   writeFileSync(join(directory, suite ? 'bundle-manifest.json' : 'private-release.json'), JSON.stringify({
     schema: 'heluo-private-release/1', entry: { name: manifest.name, version: manifest.version },
     config: { secretEmbedded: false },
@@ -311,6 +315,60 @@ function materializeDelivery(fixture, name, suite = false) {
 function runEmployeeInit(fixture, release, ...flags) {
   return runInit({ argv: ['--release', release, '--profile', fixture.profile, '--dsh', dsh, '--json', ...flags], env: fixture.env, home: fixture.env.HOME });
 }
+
+test('real offline desktop upgrades and restores a legacy profile after its App archives are replaced', options, async (t) => {
+  const fixture = setup(t, {
+    profile: 'heluo-desktop', installedBase: false, selectedBase: false, installed: [], hostProbe: false,
+  });
+  const { dir, env, profile, root } = fixture;
+  const assets = join(root, 'installed.app', 'Contents', 'Resources', 'enterprise-assets');
+  const oldBase = materializeDelivery(fixture, 'older-enterprise', false, join(assets, 'enterprise-plugin'));
+  const oldSuite = materializeDelivery(fixture, 'older-engineering', true, join(assets, 'engineering-plugin'));
+  const newestBase = materializeDelivery(fixture, 'forge-enterprise');
+  const newestSuite = materializeDelivery(fixture, 'forge-engineering', true);
+  let failVerification = false;
+  let pendingFailure = false;
+  const exec = async (bin, args, commandOptions) => {
+    if (pendingFailure && args.includes('--dump-config')) {
+      pendingFailure = false;
+      return { code: 1, stdout: '', stderr: 'synthetic verification failure after native add' };
+    }
+    const packageAdd = args[0] === 'plugin' && args[3] === 'add';
+    const result = spawnSync(bin, packageAdd ? [...args, '--offline', '--ignore-scripts'] : args, {
+      env: commandOptions.env ?? env, cwd: root, encoding: 'utf8', timeout: 30_000,
+    });
+    if (failVerification && packageAdd && result.status === 0) {
+      failVerification = false;
+      pendingFailure = true;
+    }
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const run = (release, suite, ...flags) => runInit({
+    argv: ['--release', release, '--engineering', suite, '--profile', profile, '--dsh', dsh, '--json', ...flags],
+    env, home: env.HOME, exec,
+  });
+
+  const initial = await run(oldBase, oldSuite);
+  assert.equal(initial.result.status, 'installed', JSON.stringify(initial.result));
+  const receipts = [INSTALL_RECORD_FILE, ENGINEERING_INSTALL_RECORD_FILE].map((name) => join(dir, name));
+  const oldReceipts = receipts.map((path) => readFileSync(path));
+  const prepare = await runInit({
+    argv: ['--prepare-desktop-rollback', '--profile', profile, '--maintenance', '--json'], env, home: env.HOME,
+  });
+  assert.equal(prepare.result.status, 'desktop-rollback-prepared', JSON.stringify(prepare.result));
+  rmSync(assets, { recursive: true });
+
+  failVerification = true;
+  const rolledBack = await run(newestBase, newestSuite, '--maintenance');
+  assert.equal(rolledBack.result.error?.code, 'VERIFY_FAILED', JSON.stringify(rolledBack.result));
+  assert.deepEqual(rolledBack.result.rollback, { status: 'restored' });
+  assert.deepEqual(receipts.map((path) => readFileSync(path)), oldReceipts);
+  await verifyInstalledFoundation({ profile, dsh, env, exec });
+
+  const upgraded = await run(newestBase, newestSuite, '--maintenance');
+  assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
+  await verifyInstalledFoundation({ profile, dsh, env, exec });
+});
 
 test('real offline suite lifecycle: native add of a matching selection needs no managed suite receipt to boot or reuse the base', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
