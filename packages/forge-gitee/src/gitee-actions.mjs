@@ -433,7 +433,7 @@ function referencedNumbers({ title = '', body = '' } = {}) {
   const pr = new Set();
   for (const source of [title, body]) {
     const text = typeof source === 'string' ? source : '';
-    for (const match of text.matchAll(/(#|!|\/issues\/|\/pulls\/)(\d{1,9})\b/gu)) {
+    for (const match of text.matchAll(/(#|!|\/issues?\/|\/pulls?\/)(\d{1,9})\b/gu)) {
       const number = Number.parseInt(match[2], 10);
       if (!Number.isSafeInteger(number) || number <= 0) continue;
       (match[1] === '!' || match[1] === '/pulls/' ? pr : issue).add(number);
@@ -445,8 +445,8 @@ function referencedNumbers({ title = '', body = '' } = {}) {
 /** 创建类动作的输出里，该对象类型自己的编号形状；Issue 只认路径，PR 认 `!<n>` 与路径。 */
 const CREATE_NUMBER_PATTERNS = Object.freeze({
   // Issue 只认 `/issues/<n>`：裸 `#<n>` 太容易是回显正文里的引用（issue #599 review）。
-  [REF_KINDS.ISSUE]: /\/issues\/(\d{1,9})\b/gu,
-  [REF_KINDS.PR]: /!(\d{1,9})\b|\/pulls\/(\d{1,9})\b/gu,
+  [REF_KINDS.ISSUE]: /\/issues?\/(\d{1,9})\b/gu,
+  [REF_KINDS.PR]: /!(\d{1,9})\b|\/pulls?\/(\d{1,9})\b/gu,
 });
 
 function parseCreatedRef(stdout, repo, { title = '', body = '', kind = REF_KINDS.ISSUE } = {}) {
@@ -458,7 +458,10 @@ function parseCreatedRef(stdout, repo, { title = '', body = '', kind = REF_KINDS
   const excluded = kind === REF_KINDS.PR ? referenced.pr : referenced.issue;
   const candidate = (number) => Number.isSafeInteger(number) && number > 0 && number <= 999999 && !excluded.has(number);
   const link = OBJECT_LINK_PATTERN.exec(raw)?.[0] ?? '';
-  const linkKind = link.includes('/pulls/') || link.includes('/pull/') ? REF_KINDS.PR : REF_KINDS.ISSUE;
+  // 按**路径段**判定类型：仓库名或分组名里带 pull/issues 时，子串匹配会把 Issue 链接当成 PR。
+  const linkKind = /\/(?:pulls?)\/[A-Za-z0-9_-]+$/u.test(link)
+    ? REF_KINDS.PR
+    : /\/(?:issues?)\/[A-Za-z0-9_-]+$/u.test(link) ? REF_KINDS.ISSUE : '';
   const tail = link === '' ? '' : (link.split('/').pop() ?? '');
   const number = /^\d{1,9}$/u.test(tail) ? Number.parseInt(tail, 10) : null;
   if (link !== '' && linkKind === kind && number !== null && candidate(number)) {
@@ -467,13 +470,6 @@ function parseCreatedRef(stdout, repo, { title = '', body = '', kind = REF_KINDS
   if (link !== '' && linkKind === kind && number === null) {
     // Issue 的 id 不一定是纯数字：没有编号可判时仍按链接回读。
     return { ref: link, link, number: null };
-  }
-  const qualified = QUALIFIED_PATTERN.exec(link);
-  if (qualified !== null) {
-    const qualifiedNumber = Number.parseInt(qualified[2], 10);
-    if (candidate(qualifiedNumber)) {
-      return { ref: `${qualified[1]}#${qualifiedNumber}`, link: '', number: qualifiedNumber };
-    }
   }
   // 没有可用链接时收集该类型的全部候选编号，只接受唯一一个（其余情况交给有界回读）。
   const bare = new Set();
