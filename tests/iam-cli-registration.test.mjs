@@ -274,9 +274,10 @@ test('Windows CI registers and restores the actual user Path', {
   skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
 }, (t) => {
   const f = fixture(t);
-  const systemRoot = process.env.SystemRoot;
-  const web = { ...f.profile('web'), env: { ...f.env, SystemRoot: systemRoot, TEMP: f.home, TMP: f.home } };
-  const shell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // This CI-only test exercises the real OS adapter (including Add-Type).
+  // Keep the runner's Windows environment; only product data homes are isolated.
+  const web = { ...f.profile('web'), env: { ...process.env, ...f.env } };
+  const shell = join(web.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const userPath = () => execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command',
     "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($null -ne $key) { $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }"],
   { encoding: 'utf8', windowsHide: true, timeout: 15000 }).replace(/\r?\n$/u, '');
