@@ -128,6 +128,7 @@
 - **分支与 PR 来源**：
   - GitHub 保护 `main`。变更经同仓 PR 合并进入 `main`，遵守 GitHub 的保护规则与必需检查。推送任务分支前执行[敏感扫描 Attestation 校验](#71-阶梯式验证流程)。
   - PR 一律来自本仓库内分支：在 `origin` 上建立短分支并推送（`git push origin <branch>`），**不使用 fork 分支**；`verify (ubuntu-x64)` 在检出代码前拒绝 head 仓库不是本仓库的 PR；
+  - 创建 PR 时，正文须单独一行填写 `Closes #编号` 或 `Part of #编号` 关联本仓库已有 Issue（由 `scripts/check-pr-issue.mjs` 强制校验）；无对应 Issue 时先确认新建还是 `Part of` 既有 Issue，再发起 PR；
   - 迁移既有 fork PR 时把同一分支推到 `origin`，从仓库内分支重开 PR 并保留原关联 Issue（`Closes` / `Part of`），原 PR 关闭并注明替代关系；
   - 更新 PR 分支只用本地 `git rebase --force-rebase origin/main` 后 `git push --force-with-lease origin <branch>`，不用网页 Update branch（服务端重写提交会让验签失效）。
 - **提交签名与历史改写**：
