@@ -44,6 +44,14 @@
   name: '@deepseek-ai/dsh-client-ui-brand-official'
   disabled: true
 
+# 上游官方账户通知 UI 停用：该插件在客户端 inject remote.account 与 accountUi，强依赖已被
+# 上方停用的 deepseek-account 与 ui-settings-account；不停用会一直处于 waiting for activation，
+# 导致「内置插件」页同步失败。该行不是独立旁路，不参与回灌判定（OFFICIAL_ROWS）。
+# 带 name 守卫：上游更换实现包时补丁警告跳过，而不是命中一个恰好同 id 的别的行。
+- id: ui-account-notifications
+  name: '@deepseek-ai/dsh-client-ui-account-notifications'
+  disabled: true
+
 # 内置运行时（CORP-DSH-DESIGN-025）：桌面壳随包携带上游的 primary runtime，并以 DSH_PRIMARY_RUNTIME
 # 交出它的位置。上游自己把这两行只对名为 desktop 的 profile 打开；这里只去掉 profile 名这一条限制，
 # 其余语义与上游一致——没有该变量时工具行保持停用、Office 技能照旧指向用户自己的 Python，

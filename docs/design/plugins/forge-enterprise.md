@@ -226,6 +226,12 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 本机实测（DSH `0.2.2-rc.5`，2026-12-02，隔离的 `DSH_HOME`）：通过 `dsh plugin add` 安装企业包后，Web 模板引导的 `heluo-desktop` 内四种会话预设 `standard`、`ptc`、`minimal`、`cordis` 与 `sdk` 的根压缩器均使用企业预算。自定义预设的显式余量与按模型摘要上限保留。安装演练从实际 profile 的 `--dump-config` 读取压缩装配，通过真实 Loader 逐一验证 SDK 根压缩器和 Web 的四种预设在预算插件启用、停用与误配时的预算。真实企业网关的摘要请求待联调。
 
+#### 5.1.7 上游官方账户通知停用
+
+通用底座以 `disabled: true` 覆写上游 web 组合里的 `ui-account-notifications` 行（`@deepseek-ai/dsh-client-ui-account-notifications`）。该客户端插件强依赖 `remote.account`（来自 `deepseek-account`）与 `accountUi`（来自 `ui-settings-account`）；在企业底座停用官方账号与账户设置 UI 后，若未一并停用该通知插件，客户端会一直处于 `waiting for activation` 状态并导致「内置插件」设置页同步失败。
+
+这一行不是独立账号、模型或凭据旁路，因此不在 `OFFICIAL_ROWS` 之内，也不参与回灌判定。行带 `name` 守卫：上游更换实现包时，补丁按 Loader 语义警告并跳过。补丁层的形态由 `packages/forge-enterprise/test/bundle-patch.test.mjs` 逐行断言，并对每一种改动给出变异证明。
+
 ### 5.2 按需企业 Skill 与规范条款加载（已独立至 `@heluo/forge-engineering`）
 
 > 归属说明：研发交付 Skill（`issue-delivery-skill.mjs`、`skills.mjs`、`skills/issue-delivery/`）及五类研发开关（`switches.mjs`）由独立研发预装包 [`@heluo/forge-engineering`（CORP-DSH-DESIGN-019）](forge-engineering.md) 承载；`@heluo/forge-enterprise` 底座包本身不包含任何研发代码、Skill 或开关导出。以下保留通用底座与研发包共用的宿主 Skill 契约及既有实测基线。
