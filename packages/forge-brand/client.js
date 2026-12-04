@@ -3,7 +3,7 @@
  *
  * 做两件事：
  *   1. 品牌位：按区域定制侧栏品牌锁标、首页右侧整体品牌锁标（底座化小原徽章 + 「原启新境 · 智能工作台」
- *      + 「小原办公 · XIAOYUAN WORK」）与首页帧层（河洛苍螭浅弧双模画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
+ *      + 「小原办公 · XIAOYUAN WORK」）与首页帧层（河洛苍螭蛇形游动双模数字画布）。走宿主正式插槽（`ctx.slots`），不扫描节点树。
  *   2. 页面身份：把文档标题、图标链接与 Web 应用清单接到小原办公身份上，卸载时原样还原。
  *
  * 严格约束：单文件、零相对 ESM import/export、无构建步骤，只 `require('react')` 取宿主 React。
@@ -103,17 +103,16 @@ window.__ModuleLoader__.load({
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.065);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.055);
         --heluo-hero-grid-dot: rgba(37, 99, 235, 0.09);
-        --heluo-cangchi-body: #bd4734;
-        --heluo-cangchi-shadow: #75292a;
-        --heluo-cangchi-edge: #813e30;
-        --heluo-cangchi-gold: #a6612b;
-        --heluo-cangchi-light: #ffdc91;
-        --heluo-cangchi-current: #2458ec;
-        --heluo-cangchi-current-core: #87c6ff;
-        --heluo-cangchi-digital: #204e8a;
-        --heluo-cangchi-digital-shadow: #192956;
-        --heluo-cangchi-digital-edge: #155a9f;
-        --heluo-cangchi-digital-light: #a3eaff;
+        --heluo-cangchi-ink: #4f46e5;
+        --heluo-cangchi-violet: #9333ea;
+        --heluo-cangchi-cyan: #06b6d4;
+        --heluo-cangchi-pulse: #22d3ee;
+        --heluo-shenlong-body: #b91c1c;
+        --heluo-shenlong-gold: #d97706;
+        --heluo-shenlong-bright: #f59e0b;
+        --heluo-shenlong-eye: #fef08a;
+        --heluo-shenlong-ink: #7f1d1d;
+        --heluo-cangchi-alpha: 0.36;
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-ds-theme-source='light']) {
@@ -132,17 +131,16 @@ window.__ModuleLoader__.load({
           --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
           --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
           --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
-          --heluo-cangchi-body: #e47953;
-          --heluo-cangchi-shadow: #8c312f;
-          --heluo-cangchi-edge: #f8be78;
-          --heluo-cangchi-gold: #d99b55;
-          --heluo-cangchi-light: #ffdfa2;
-          --heluo-cangchi-current: #528fff;
-          --heluo-cangchi-current-core: #a8e3ff;
-          --heluo-cangchi-digital: #2c5cb0;
-          --heluo-cangchi-digital-shadow: #202b69;
-          --heluo-cangchi-digital-edge: #73d0ff;
-          --heluo-cangchi-digital-light: #c0f8ff;
+          --heluo-cangchi-ink: #818cf8;
+          --heluo-cangchi-violet: #c084fc;
+          --heluo-cangchi-cyan: #22d3ee;
+          --heluo-cangchi-pulse: #e0f2fe;
+          --heluo-shenlong-body: #dc2626;
+          --heluo-shenlong-gold: #f59e0b;
+          --heluo-shenlong-bright: #fde047;
+          --heluo-shenlong-eye: #fef9c3;
+          --heluo-shenlong-ink: #450a0a;
+          --heluo-cangchi-alpha: 0.44;
         }
       }
       [data-ds-dark-theme] {
@@ -161,17 +159,16 @@ window.__ModuleLoader__.load({
         --heluo-hero-ambient-1: rgba(37, 99, 235, 0.2);
         --heluo-hero-ambient-2: rgba(0, 210, 254, 0.14);
         --heluo-hero-grid-dot: rgba(56, 189, 248, 0.15);
-        --heluo-cangchi-body: #e47953;
-        --heluo-cangchi-shadow: #8c312f;
-        --heluo-cangchi-edge: #f8be78;
-        --heluo-cangchi-gold: #d99b55;
-        --heluo-cangchi-light: #ffdfa2;
-        --heluo-cangchi-current: #528fff;
-        --heluo-cangchi-current-core: #a8e3ff;
-        --heluo-cangchi-digital: #2c5cb0;
-        --heluo-cangchi-digital-shadow: #202b69;
-        --heluo-cangchi-digital-edge: #73d0ff;
-        --heluo-cangchi-digital-light: #c0f8ff;
+        --heluo-cangchi-ink: #818cf8;
+        --heluo-cangchi-violet: #c084fc;
+        --heluo-cangchi-cyan: #22d3ee;
+        --heluo-cangchi-pulse: #e0f2fe;
+        --heluo-shenlong-body: #dc2626;
+        --heluo-shenlong-gold: #f59e0b;
+        --heluo-shenlong-bright: #fde047;
+        --heluo-shenlong-eye: #fef9c3;
+        --heluo-shenlong-ink: #450a0a;
+        --heluo-cangchi-alpha: 0.44;
       }
 
       /* 1 处：风格 A 一体实心铭牌锁标 */
@@ -384,7 +381,7 @@ window.__ModuleLoader__.load({
         opacity: 0.88;
       }
 
-      /* 首页装饰层，画布内的可绘制区域由品牌锁标定位。 */
+      /* 2 处底层帧：空间轻光场 + 苍螭蛇形数字游动画布 */
       .heluo-hero-frame {
         display: contents;
       }
@@ -416,6 +413,7 @@ window.__ModuleLoader__.load({
         display: block;
         pointer-events: none;
         contain: strict;
+        font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
       }
 
       .heluo-hero-frame-node,
@@ -719,792 +717,1688 @@ window.__ModuleLoader__.load({
      */
     const SEAT_PRIORITY = -10;
 
-    // §3.1 首页动效：每个帧槽只接受其内部品牌槽提供的锚点。
-    const CangchiContext = React.createContext?.(null) ?? null;
-    const CANGCHI_DURATION = 4000;
-    const CANGCHI_CLEARANCE = 16;
-    const CANGCHI_SECTIONS = 32;
-    const CANGCHI_TICKETS = [7, 15, 23];
-    const CANGCHI_FINS = [6, 11, 16, 22];
-    const HERO_CONTROLS_SELECTOR =
-      'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-composer-card]';
-    const HERO_EDITORS_SELECTOR = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), [contenteditable]:not([contenteditable="false"])';
-
-    function createCangchiSeat() {
-      const listeners = new Set();
-      let available = false;
-      const notify = () => {
-        for (const listener of listeners) listener();
-      };
-      const seat = {
-        anchor: null,
-        emblem: null,
-        player: null,
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-        canReplay: () => available,
-        setAvailable(value) {
-          if (value === available) return;
-          available = value;
-          notify();
-        },
-        setAnchor(node) {
-          seat.anchor = node;
-          seat.player?.setAnchor(node);
-        },
-        setEmblem(node) {
-          seat.emblem = node;
-        },
-        replay: () => seat.player?.play(),
-      };
-      return seat;
+    const cangchiPlayers = new Set();
+    const cangchiReplaySubscribers = new Set();
+    const canReplayCangchi = () => cangchiPlayers.size > 0;
+    function subscribeCangchiReplay(notify) {
+      cangchiReplaySubscribers.add(notify);
+      return () => cangchiReplaySubscribers.delete(notify);
     }
 
-    const unitInterval = (n) => Math.max(0, Math.min(1, n));
-    function cangchiEase(from, to, time) {
-      const t = unitInterval((time - from) / (to - from));
-      return t * t * (3 - 2 * t);
+    function triggerCangchiSwim() {
+      for (const play of cangchiPlayers) play();
     }
 
-    function cangchiStage(time) {
-      if (time < 800) return 'materialize';
-      if (time < 2400) return 'ticket';
-      if (time < 3400) return 'match';
-      return 'settle';
+    /**
+     * 2 处：河洛苍螭蛇形游动双模（量化/AI 鳞甲光脉 / 量化与 AI 符号矩阵）画布引擎。
+     * 采用 48 节脊柱追随动力学 + 蓄力-发力脉冲节奏 + 从头向尾传递的行进正弦摆动波，
+     * 塑造威仪修长的中国神龙（如意鼻吻、分叉鹿角、丹凤龙眼、飘逸双须、三叉龙爪、云棘背鳍与三叉云焰尾），
+     * 不绘制游动轨迹线，以量化与 AI 数字符号织就数字化神龙。
+     */
+    const CANGCHI_START_ANGLE = Math.PI * 7 / 6;
+    const ORBIT_TARGET_SELECTOR = '.heluo-hero-mark';
+    const HERO_EDITORS_SELECTOR =
+      'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), [contenteditable]:not([contenteditable="false"])';
+
+    function smoothStep(start, end, value) {
+      const fraction = Math.max(0, Math.min(1, (value - start) / (end - start)));
+      return fraction * fraction * (3 - 2 * fraction);
     }
 
-    /** 画布坐标系中的可视区域。锁标到达前、滚出视口或余量不足时徽章保持静态。 */
-    function measureCangchiLane(canvas, seat, result) {
-      const canvasRect = canvas.getBoundingClientRect();
-      result.width = canvasRect.width;
-      result.height = canvasRect.height;
-      const brand = seat.anchor?.getBoundingClientRect();
-      if (!brand || brand.width <= 0 || brand.height <= 0 || canvasRect.width <= 0 || canvasRect.height <= 0) return false;
-      const view = canvas.ownerDocument.defaultView ?? window;
-      const viewport = view.visualViewport;
-      const viewLeft = viewport?.offsetLeft ?? 0;
-      const viewTop = viewport?.offsetTop ?? 0;
-      const viewRight = viewLeft + (viewport?.width ?? view.innerWidth ?? canvasRect.right);
-      const viewBottom = viewTop + (viewport?.height ?? view.innerHeight ?? canvasRect.bottom);
-      if (brand.bottom <= viewTop || brand.top >= viewBottom || brand.right <= viewLeft || brand.left >= viewRight) return false;
-
-      const left = Math.max(canvasRect.left, viewLeft) + 8;
-      const right = Math.min(canvasRect.right, viewRight) - 8;
-      const top = Math.max(canvasRect.top, viewTop) + 8;
-      const bottom = Math.min(canvasRect.bottom, viewBottom, brand.top - CANGCHI_CLEARANCE);
-      const laneW = right - left;
-      const laneH = bottom - top;
-      const broad = unitInterval((laneW - 370) / 495);
-      const span = 142 + 252 * broad;
-      const travel = 32 + 48 * broad;
-      // 在完整轮廓及整个行程之外保留描边余量。低于此尺寸时票纹和面部已无法清楚呈现。
-      const scale = Math.min(1.21, laneW / (span + travel + 184), laneH / 207);
-      if (scale < 0.60) return false;
-
-      const emblem = seat.emblem?.getBoundingClientRect();
-      const targetX = emblem ? (emblem.left + emblem.right) / 2 : brand.left + 24;
-      const targetY = emblem ? (emblem.top + emblem.bottom) / 2 : brand.top + 24;
-      const minHead = left + 156 * scale;
-      const maxHead = right - (span + 26 + travel) * scale;
-      // 收势时龙眼靠近徽章的垂线，同时给向右展开的龙身留足空间。
-      const end = Math.max(minHead, Math.min(maxHead, targetX + 56 * scale));
-      const baseY = Math.max(top + (127 + 11 * broad) * scale, bottom - 68 * scale - Math.max(0, laneH - 218) * 0.12);
-      result.left = left - canvasRect.left;
-      result.right = right - canvasRect.left;
-      result.top = top - canvasRect.top;
-      result.bottom = bottom - canvasRect.top;
-      result.end = end - canvasRect.left;
-      result.baseY = baseY - canvasRect.top;
-      result.targetX = targetX - canvasRect.left;
-      result.targetY = targetY - canvasRect.top;
-      result.scale = scale;
-      result.span = span;
-      result.travel = travel;
-      result.broad = broad;
-      return true;
-    }
-
-    function shapeCangchiSpine(spine, span, broad, time) {
-      const phase = time * 0.0026;
-      for (let i = 0; i < spine.length; i++) {
-        const u = i / (spine.length - 1);
-        const p = spine[i];
-        p.x = -span * u;
-        p.y = Math.sin(Math.PI * 2 * u) * (13 + 13 * broad)
-          + Math.sin(Math.PI * u) * (9 + 13 * broad) * Math.sin(phase - u * 6.4);
-        if (u < 0.75) p.radius = 12 + 8 * Math.sin(u * Math.PI * 1.35);
-        else p.radius = 11.7 * (1 - u) / 0.25 + 0.8;
-        p.top = p.y - p.radius;
-        p.bottom = p.y + p.radius;
+    function orbitLayout(canvas, width, height) {
+      const bounds = canvas.getBoundingClientRect();
+      const frame = canvas.closest('.heluo-hero-frame');
+      const mark = (frame?.querySelector(ORBIT_TARGET_SELECTOR) ?? canvas.ownerDocument.querySelector(ORBIT_TARGET_SELECTOR))?.getBoundingClientRect();
+      const brand = (frame?.querySelector('[data-heluo-hero-brand]') ?? canvas.ownerDocument.querySelector('[data-heluo-hero-brand]'))?.getBoundingClientRect();
+      const narrow = width < 620;
+      const card = frame?.querySelector('[data-composer-card]')?.getBoundingClientRect();
+      const composer = card?.width && card?.height ? {
+        left: card.left - bounds.left, top: card.top - bounds.top,
+        right: card.right - bounds.left, bottom: card.bottom - bounds.top,
+      } : null;
+      const badgeX = mark?.width ? mark.left - bounds.left + mark.width / 2 : width * (narrow ? .24 : .382);
+      const badgeY = mark?.height ? mark.top - bounds.top + mark.height / 2 : height * (narrow ? .36 : .3645);
+      if (!narrow) {
+        return {
+          cx: width * .499, cy: height * 360 / 760,
+          rx: width * .438, ry: height * 253 / 760,
+          sceneH: Math.min(550, width * .55, height * .73),
+          badgeX, badgeY, effectsBottom: height, wide: true, composer,
+        };
       }
+
+      const titleTop = brand?.height
+        ? brand.top - bounds.top
+        : Math.min(height - 140, Math.max(142, height * 9 / 14 - 234));
+      const available = Math.max(44, titleTop - 10);
+      const short = Math.max(0, Math.min(1, (180 - available) / 38));
+      const cy = Math.min(116, available * .5 + 3 * short);
+      const ry = Math.max(8, Math.min(72, cy - Math.max(20, available * .18) - 6.5 * short));
+      return {
+        cx: width / 2, cy, rx: Math.max(32, Math.min(width * 143 / 390, (width - 88) / 2)), ry,
+        sceneH: Math.max(212, Math.min(399, ry * 5.15)),
+        badgeX, badgeY, effectsBottom: titleTop,
+      };
     }
 
-    function cangchiStroke(ctx, color, width) {
+    function orbitProgress(progress) {
+      const braking = Math.max(0, Math.min(1, (progress - .92) / .04));
+      return Math.min(1, (progress - .02 * braking * braking) / .94);
+    }
+
+    function bendNeck(spine, progress, targetX, targetY) {
+      const head = spine[0];
+      const turnOn = smoothStep(.85, .98, progress);
+      const eyeOn = smoothStep(.815, .93, progress);
+      const whipOn = smoothStep(.90, .995, progress);
+      const targetAngle = Math.atan2(targetY - head.y, targetX - head.x);
+      const heading = Math.atan2(head.ty, head.tx);
+      const delta = Math.atan2(Math.sin(targetAngle - heading), Math.cos(targetAngle - heading));
+      const turn = Math.max(-2.24, Math.min(2.24, delta)) * turnOn;
+      if (turn !== 0) {
+        for (let i = 1; i < 9; i++) {
+          const point = spine[i];
+          const angle = turn * (1 - smoothStep(1, 9, i));
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
+          const dx = point.x - head.x;
+          const dy = point.y - head.y;
+          point.x = head.x + dx * cos - dy * sin;
+          point.y = head.y + dx * sin + dy * cos;
+        }
+        for (let i = 0; i <= 9; i++) {
+          const point = spine[i];
+          const fore = spine[Math.max(0, i - 1)];
+          const aft = spine[i + 1];
+          const dx = fore.x - aft.x;
+          const dy = fore.y - aft.y;
+          const length = Math.hypot(dx, dy) || 1;
+          point.tx = dx / length;
+          point.ty = dy / length;
+          point.nx = -point.ty;
+          point.ny = point.tx;
+        }
+      }
+      const eyeSide = eyeOn * Math.sign(delta);
+      const rebound = Math.sin(whipOn * Math.PI * 1.6) * (1 - whipOn);
+      return { head: turnOn, eye: eyeOn, eyeSide, whisker: (whipOn + .4 * rebound - turnOn) * Math.sign(delta) };
+    }
+
+    function stroke(ctx, color, width) {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.stroke();
     }
 
-    function cangchiFill(ctx, color) {
-      ctx.fillStyle = color;
-      ctx.fill();
+    function carveEyes(ctx, head, unit, pose, palette, fade, isCodeMode) {
+      ctx.save();
+      ctx.transform(head.tx * unit, head.ty * unit, head.nx * unit, head.ny * unit, head.x, head.y);
+      ctx.lineCap='round';
+      ctx.lineJoin='round';
+      ctx.globalAlpha = fade;
+      for (const side of [-1,1]) {
+        ctx.save();
+        ctx.scale(1,side);
+        const lift=.10+.12*pose.eye;
+        const far=side<0 ? .06*pose.head : 0;
+        ctx.beginPath();ctx.moveTo(.14,1.51);
+        ctx.bezierCurveTo(.70,1.61,1.45,1.31,1.97,.89);ctx.quadraticCurveTo(1.32,1.60,.55,1.76);
+        ctx.quadraticCurveTo(.23,1.72,.14,1.51);
+        ctx.fillStyle=isCodeMode ? palette.ink : 'rgba(154,87,44,.20)';ctx.fill();
+        // Tapered vermilion brow, with a short warm reflected edge.
+        ctx.beginPath();
+        ctx.moveTo(2.21,.51); ctx.bezierCurveTo(1.91,.74,1.50,1.08+lift,1.16,1.16+lift);
+        ctx.bezierCurveTo(.79,1.29+lift,.51,1.37+lift,.20,1.63+lift);
+        ctx.bezierCurveTo(.52,1.34,.72,1.14,1.04,1.03);
+        ctx.bezierCurveTo(1.46,.96,1.89,.69,2.21,.51); ctx.closePath();
+        ctx.fillStyle=isCodeMode ? palette.violet : palette.shenlongGold; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(.45,1.46+lift); ctx.quadraticCurveTo(.87,1.14+lift,1.30,1.12+lift);
+        stroke(ctx,isCodeMode ? palette.pulse : '#f3c889',.045);
+        // Almond opening. The near and far pupils both turn towards the workbench.
+        ctx.beginPath(); ctx.moveTo(2.20,.46);
+        ctx.bezierCurveTo(1.86,.88+lift-far,1.22,1.05+lift-far,.74,1.01+lift-far);
+        ctx.bezierCurveTo(.98,.73,1.49,.36+far,1.77,.40+far);
+        ctx.quadraticCurveTo(2.02,.40,2.20,.46); ctx.closePath();
+        const irisBase=ctx.createLinearGradient(1,.36,1,1.22);
+        irisBase.addColorStop(0,isCodeMode ? '#e7fcff' : '#fff7cd'); irisBase.addColorStop(.55,isCodeMode ? palette.pulse : '#f9de8b'); irisBase.addColorStop(1,isCodeMode ? palette.cyan : '#c47b37');
+        ctx.fillStyle=irisBase; ctx.fill(); stroke(ctx,isCodeMode ? palette.ink : '#71402d',.072);
+        ctx.save(); ctx.clip();
+        const ex=1.54 + .105*(1-pose.eye) - .08*pose.eye;
+        const ey=.724+side * .155 * pose.eyeSide + (side>0?.015:-.015);
+        ctx.fillStyle=isCodeMode ? palette.violet : '#9d632e'; ctx.beginPath(); ctx.ellipse(ex,ey,.237,.27,-.15,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle=isCodeMode ? '#18274a' : '#30282b'; ctx.beginPath();
+        ctx.moveTo(ex+.06,ey-.225); ctx.quadraticCurveTo(ex+.144,ey-.07,ex+.08,ey+.09);
+        ctx.quadraticCurveTo(ex+.045,ey+.155,ex-.065,ey+.237);
+        ctx.quadraticCurveTo(ex-.184,ey+.04,ex-.07,ey-.122); ctx.closePath(); ctx.fill();
+        ctx.fillStyle=isCodeMode ? '#ecfdff' : '#fffbed'; ctx.beginPath(); ctx.arc(ex+.072,ey-.087,.082,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+        ctx.beginPath(); ctx.moveTo(.71,1.02+lift-far);
+        ctx.bezierCurveTo(1.12,1.07+lift-far,1.68,.99+lift-far,2.16,.48);
+        stroke(ctx,isCodeMode ? palette.ink : '#693d30',.102);
+        // Flared nostril and a second value on the cheek keep the snout legible at speed.
+        ctx.fillStyle=isCodeMode ? palette.violet : '#a36742'; ctx.beginPath();
+        ctx.moveTo(3.24,.40); ctx.quadraticCurveTo(3.00,.72,2.76,.58);
+        ctx.quadraticCurveTo(2.93,.41,3.24,.40); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(2.52,.88); ctx.bezierCurveTo(2.04,.94,1.35,1.49,.79,1.56);
+        stroke(ctx,isCodeMode ? palette.cyan : '#b88352',.058);
+        ctx.restore();
+      }
+      ctx.restore();
     }
 
-    function paintCangchiBody(ctx, spine, colors, span, digital) {
-      const tail = spine[spine.length - 1];
-      const plume = Math.min(1, span / 290);
-      const body = ctx.createLinearGradient(0, -37, 0, 36);
-      body.addColorStop(0, colors.body);
-      body.addColorStop(0.30, colors.gold);
-      body.addColorStop(0.52, colors.body);
-      body.addColorStop(0.88, colors.shadow);
-      body.addColorStop(1, colors.shadow);
+    // Each address is a distance along the living spine and a fraction of its local half-width.
+    // Neighbouring scale edges share the same endpoints. The light travels on these very edges.
+    const livingScaleMesh = (() => {
+      const rows = 16;
+      const count = 10;
+      const pitch = 2.57;
+      const first = 1.22;
+      const edges = [];
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      function address(index, side) {
+        const i = clamp(index, 0, 45.999);
+        const base = Math.floor(i);
+        return { index:base, t:i-base, side };
+      }
+      function cubic(a, b, c, d, t) {
+        const v=1-t;
+        return v*v*v*a+3*v*v*t*b+3*v*t*t*c+t*t*t*d;
+      }
+      function center(row) {
+        return [first+row*pitch, .035*Math.sin(.73*row)];
+      }
+      function flank(row, sign) {
+        return [first+pitch*(row+.46+.043*Math.sin(row*.67+sign)), sign*(.52+.043*Math.sin(row*.45+.91*sign))];
+      }
+      function outer(row, sign) {
+        return [first+pitch*(row+.94+.08*Math.sin(row*.51+sign)),sign*(.92+.036*Math.sin(row*.57+sign))];
+      }
+      function heavierRidge(row,sign,zone,offset) {
+        if (row===2) return sign<0 && zone===1;
+        if (row===3) return sign<0 && zone===0 && offset===.5;
+        if (row===4 || row===7) return sign>0 && (zone===1 || offset===0);
+        if (row===5) return sign>0 && zone===1;
+        if (row===6) return sign>0 && zone===0 && offset===.5;
+        return false;
+      }
+      function strip(addresses) { return {addresses, xy:addresses.map(()=>[0,0])}; }
+      function add(row, sign, zone, offset, a, b, c, d) {
+        const base=[], under=[], lip=[], fine=[], counter=[];
+        const phase=row*.46+sign*.53;
+        for(let k=0;k<=count;k++) {
+          const t=k/count;
+          const u=cubic(a[0],b[0],c[0],d[0],t);
+          const side=cubic(a[1],b[1],c[1],d[1],t);
+          const taper=Math.sin(Math.PI*t);
+          const wave=Math.sin(phase+Math.PI*2*t);
+          base.push(address(u,side));
+          under.push(address(u+pitch*(.018+.145*taper),side*.986));
+          lip.push(address(u-pitch*.043*taper,side));
+          // Interlaced cuts converge back into each scale root like intaglio on a banknote.
+          fine.push(address(u+pitch*(.190+.117*wave)*taper,side*(1-.040*taper)));
+          counter.push(address(u+pitch*(.286-.112*wave)*taper,side*(1+.035*taper)));
+        }
+        edges.push({row,sign,zone,offset,heavy:heavierRidge(row,sign,zone,offset),
+          base:strip(base),under:strip(under),lip:strip(lip),fine:strip(fine),counter:strip(counter)});
+      }
+      for(const sign of [-1,1]) {
+        const joint=flank(0,sign), rim=outer(0,sign);
+        add(-1,sign,0,.53,[.02,.38*sign],[.35,.44*sign],[joint[0]-.55,.50*sign],joint);
+        add(-1,sign,1,.92,[.8,.79*sign],[1.34,.84*sign],[rim[0]-.62,.92*sign],rim);
+      }
+      for (let j=0;j<rows;j++) {
+        const root=center(j), next=center(j+1);
+        for (const sign of [-1,1]) {
+          const joint=flank(j,sign), following=flank(j+1,sign), rim=outer(j,sign);
+          add(j,sign,0,0,root,[root[0]-.15*pitch,sign*.19],[joint[0]-.27*pitch,joint[1]-.055*sign],joint);
+          add(j,sign,0,.5,joint,[joint[0]+.02*pitch,joint[1]-.235*sign],[next[0]-.26*pitch,next[1]+.055*sign],next);
+          add(j,sign,1,.45,joint,[joint[0]-.06*pitch,sign*.68],[rim[0]-.20*pitch,rim[1]-.013*sign],rim);
+          add(j,sign,1,.94,rim,[rim[0]+.005*pitch,rim[1]-.12*sign],[following[0]-.26*pitch,following[1]+.045*sign],following);
+        }
+      }
+      const find=(row,sign,zone,offset)=>edges.find(e=>e.row===row && e.sign===sign && e.zone===zone && e.offset===offset);
+      const plates=[];
+      for(let j=0;j<rows-1;j++) {
+        const upper=[find(j,-1,0,0),find(j,-1,0,.5)];
+        const lower=[find(j,1,0,0),find(j,1,0,.5)];
+        plates.push({row:j,side:0,rim:[[upper[0],1],[upper[1],1],[lower[1],-1],[lower[0],-1]],upper,lower});
+        for(const sign of [-1,1]) {
+          plates.push({row:j,side:sign,rim:[
+            [find(j,sign,1,.45),1],[find(j,sign,1,.94),1],
+            [find(j+1,sign,0,0),-1],[find(j,sign,0,.5),-1]
+          ]});
+        }
+      }
+      return {edges,plates,count};
+    })();
 
-      // 尾端回卷，画出云焰的实心轮廓。
-      ctx.beginPath();
-      ctx.moveTo(tail.x + 9, tail.y + 2);
-      ctx.bezierCurveTo(tail.x - 10, tail.y + 7, tail.x - 25, tail.y - 2, tail.x - 20, tail.y - 22 * plume);
-      ctx.quadraticCurveTo(tail.x - 18, tail.y - 12 * plume, tail.x - 9, tail.y - 14 * plume);
-      ctx.quadraticCurveTo(tail.x - 10, tail.y - 22 * plume, tail.x - 3, tail.y - 27 * plume);
-      ctx.quadraticCurveTo(tail.x - 6, tail.y - 11 * plume, tail.x + 7, tail.y - 3);
+    function paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode) {
+      if (fade <= 0 || !spine || spine.length < 47) return;
+      const mesh=livingScaleMesh;
+      const tone=Math.min(1,palette.alpha*2.35);
+      const dark=palette.alpha>.40;
+      const shadow=isCodeMode?palette.ink:(dark?'#ac7545':'#98643c');
+      const line=isCodeMode?palette.cyan:(dark?'#d7a65b':'#a86b37');
+      const fineInk=isCodeMode?palette.violet:(dark?'#f1bf73':'#b87643');
+      const bevel=isCodeMode?palette.pulse:(dark?'#f2d18b':'#ffedbd');
+      const cold=isCodeMode||dark?'101,213,223':'37,126,146';
+      const sharp=isCodeMode||dark?'194,246,245':'170,219,214';
+      const startup=.045, outwardEnd=.40, returnStart=.69, returnEnd=.94;
+      let front=-100, waveStrength=0, fromTail=false;
+      if (progress>=startup && progress<=outwardEnd) {
+        const p=(progress-startup)/(outwardEnd-startup);
+        front=9.40-p*10.30;
+        waveStrength=Math.min(1,p*9,(1-p)*7);
+        fromTail=true;
+      } else if (progress>=returnStart && progress<=returnEnd) {
+        const p=(progress-returnStart)/(returnEnd-returnStart);
+        front=10.2-p*10.95;
+        waveStrength=Math.min(1,p*8,(1-p)*8);
+        fromTail=true;
+      }
+      if (isCodeMode) waveStrength*=.87;
+      function geometry(strip) {
+        // Interpolating the two offsets keeps every mark attached to the deforming skin.
+        for(let i=0;i<strip.addresses.length;i++) {
+          const a=strip.addresses[i], pt=strip.xy[i];
+          const p=spine[a.index],q=spine[a.index+1],t=a.t,v=1-t;
+          pt[0]=v*(p.x+p.nx*p.r*a.side)+t*(q.x+q.nx*q.r*a.side);
+          pt[1]=v*(p.y+p.ny*p.r*a.side)+t*(q.y+q.ny*q.r*a.side);
+        }
+        return strip.xy;
+      }
+      function path(points, first=0, last=mesh.count, join=false) {
+        const start=Math.min(mesh.count-.0001,Math.max(0,first));
+        const stop=Math.min(mesh.count,Math.max(start,last));
+        const i=Math.floor(start), t=start-i;
+        const a=points[i], b=points[i+1];
+        const sx=a[0]+(b[0]-a[0])*t, sy=a[1]+(b[1]-a[1])*t;
+        if (join) ctx.lineTo(sx,sy); else ctx.moveTo(sx,sy);
+        for(let k=i+1;k<stop;k++) ctx.lineTo(points[k][0],points[k][1]);
+        const j=Math.floor(stop);
+        const c=points[j], d=points[Math.min(mesh.count,j+1)];
+        ctx.lineTo(c[0]+(d[0]-c[0])*(stop-j),c[1]+(d[1]-c[1])*(stop-j));
+      }
+      function ink(color,width,alpha) {
+        ctx.strokeStyle=color;ctx.lineWidth=width;ctx.globalAlpha=fade*alpha;ctx.stroke();
+      }
+      function movingTint(points,index,at,rgb,lead,heavy=false) {
+        const a=points[0],b=points[mesh.count];
+        const gradient=ctx.createLinearGradient(a[0],a[1],b[0],b[1]);
+        const width=lead?.21:heavy?1.35:.51;
+        for(let k=0;k<=4;k++) {
+          const t=k/4;
+          const phase=(at-index-.5*t)*(fromTail?-1:1);
+          const distance=(phase-(lead?0:heavy?1.1:.29))/width;
+          gradient.addColorStop(t,'rgba('+rgb+','+Math.exp(-distance*distance*1.3).toFixed(3)+')');
+        }
+        return gradient;
+      }
+      ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+      for(const edge of mesh.edges) geometry(edge.base);
+      for(const plate of mesh.plates) {
+        const j=plate.row;
+        if(j>12)continue;
+        const exposure=Math.min(1,(j+.4)/2.5,(14-j)/4);
+        const first=plate.rim[0][0].base.xy[0];
+        const last=plate.rim[1][0].base.xy[mesh.count];
+        const grad=ctx.createLinearGradient(first[0],first[1],last[0],last[1]);
+        if(isCodeMode) {
+          grad.addColorStop(0,'rgba(79,94,188,.16)');grad.addColorStop(.69,'rgba(96,214,212,.08)');grad.addColorStop(1,'rgba(74,117,163,.14)');
+        } else {
+          grad.addColorStop(0,dark?'rgba(86,48,34,.30)':'rgba(125,67,42,.23)');
+          grad.addColorStop(.26,dark?'rgba(237,170,87,.12)':'rgba(244,175,99,.12)');
+          grad.addColorStop(.79,dark?'rgba(251,207,112,.22)':'rgba(255,240,197,.50)');
+          grad.addColorStop(1,dark?'rgba(148,85,48,.18)':'rgba(181,108,63,.18)');
+        }
+        ctx.beginPath();ctx.moveTo(first[0],first[1]);
+        for(const [edge,direction] of plate.rim) {
+          const xy=edge.base.xy;
+          for(let k=0;k<=mesh.count;k++) {
+            const p=xy[direction===1?k:mesh.count-k];ctx.lineTo(p[0],p[1]);
+          }
+        }
+        ctx.closePath();ctx.fillStyle=grad;ctx.globalAlpha=fade*tone*exposure*(plate.side===1?.84:1);ctx.fill();
+        if(plate.side || j<1 || j>10)continue;
+        // A pair of engraved filaments begins and ends at the actual shared tips of
+        // each plate. Successive plates therefore make a continuous woven watermark.
+        const lines=unit>=5.5 && j>1 && j<9 ? 2 : 1;
+        ctx.beginPath();
+        for(let lineIndex=0;lineIndex<lines;lineIndex++) {
+          for(let k=0;k<=2*mesh.count;k++) {
+            const t=k/(2*mesh.count), half=k<=mesh.count?0:1, at=k-half*mesh.count;
+            const a=plate.upper[half].base.xy[at], b=plate.lower[half].base.xy[at];
+            const weave=.50+.14*Math.sin(j*.88+t*4.35)+(lineIndex?1:-1)*.135*Math.cos(j*.59+t*5.7);
+            const x=a[0]+(b[0]-a[0])*weave, y=a[1]+(b[1]-a[1])*weave;
+            if(k)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+          }
+        }
+        ink(fineInk,Math.max(.36,unit*.052),tone*exposure*(isCodeMode?.23:.55));
+      }
+      for(const edge of mesh.edges) {
+        const j=edge.row, outer=edge.zone===1;
+        const throat=.21+.79*Math.min(1,(Math.max(-.8,j)+1.1)/3.0);
+        const weight=throat*(.17+.83*Math.min(1,(16-j)/5))*(outer?.78:1);
+        const crest=edge.base.xy;
+        const edging=geometry(edge.under);
+        ctx.beginPath();path(crest);
+        for(let i=mesh.count;i>=0;i--)ctx.lineTo(edging[i][0],edging[i][1]);
+        ctx.closePath();ctx.fillStyle=shadow;ctx.globalAlpha=fade*tone*weight*(isCodeMode?.105:.21);ctx.fill();
+        ctx.beginPath();path(crest);
+        const width=Math.max(.54,unit*(outer?.080:.106))*(edge.heavy?1.20:1);
+        ink(line,width,tone*weight*(isCodeMode?.38:edge.heavy?.85:.69));
+        if (j<11) {
+          ctx.beginPath();path(geometry(edge.lip));
+          ink(bevel,Math.max(.34,unit*.053),tone*weight*(isCodeMode?.24:.81));
+        }
+        if (j>=1 && j<12 && (edge.zone===0 || j<8)) {
+          ctx.beginPath();path(geometry(edge.fine));
+          if (!outer && j>=2 && j<=8 && unit>5.3) path(geometry(edge.counter));
+          ink(fineInk,Math.max(.35,unit*.052),tone*weight*(isCodeMode?.24:.69));
+        }
+        if (waveStrength>0) {
+          const index=j+edge.offset;
+          // One pulse follows the pre-existing metal edges. The central wave forks into
+          // near and far flanks and recombines at the next real root of a scale.
+          const lag=fromTail ? -.14 : .14;
+          const at=front+(outer?-lag:0);
+          if(index>=at-1.5 && index<=at+(edge.heavy?4.6:1.4)) {
+            const wash=movingTint(crest,index,at,cold,false,edge.heavy);
+            ctx.beginPath();path(crest);
+            for(let k=mesh.count;k>=0;k--)ctx.lineTo(edging[k][0],edging[k][1]);
+            ctx.closePath();ctx.fillStyle=wash;ctx.globalAlpha=fade*waveStrength*weight*.29;ctx.fill();
+            ctx.beginPath();path(crest);
+            ink(wash,Math.max(.78,width*1.05),waveStrength*weight*(edge.heavy?1:.76));
+            ctx.beginPath();path(geometry(edge.lip));
+            ink(movingTint(crest,index,at,sharp,true),Math.max(.48,unit*.056),waveStrength*weight*.89);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    const CANGCHI_SEGMENTS = 48;
+    const CANGCHI_DURATION_MS = 5600;
+    const CANGCHI_FRAME_MS = 1000 / 60;
+    const LIMB_SPECS = Object.freeze([
+      Object.freeze({ idx: 10, reach: 2.35, sweep: 1.65 }),
+      Object.freeze({ idx: 27, reach: 1.85, sweep: 1.45 }),
+    ]);
+    const CANGCHI_PHRASES = Object.freeze([
+      '¥',
+      '$',
+      '€',
+      '₿',
+      '%',
+      '‰',
+      '∑',
+      '∇',
+      'α',
+      'β',
+      'Δ',
+      'λ',
+      '∞',
+      '⊗',
+      'AI',
+      'LLM',
+      'RAG',
+      'MCP',
+      'ROI',
+      'VaR',
+      'T+0',
+      '0101',
+      '0xA1',
+      '¥9,842.50',
+      '+2.84%',
+      'α/β·Σ',
+      '∇L(θ)',
+      'Attention(Q,K,V)',
+      'agent.orchestrate()',
+      'risk.eval(VaR)',
+      '小原办公',
+      '河出龙图',
+    ]);
+    const CANGCHI_SYMBOLS = Object.freeze([
+      '¥', '$', '€', '₿', '‰', '∑', '∇', 'α', 'β', 'Δ', 'λ', '∞', '⊗', 'AI', '01', '10',
+    ]);
+    const HERO_CONTROLS_SELECTOR =
+      'button, a, input, textarea, select, label, [contenteditable], [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-composer-card]';
+
+    /** 计算神龙各截面的归一化身躯轮廓半径（u=0 为修颈，u=0.2 为劲肩，u=0.68..0.9 为纤尾，0.9..1.0 为云焰尾基）。 */
+    function dragonHalfWidth(u, unit) {
+      if (u < 0.08) return (0.74 + u * 4.0) * unit;
+      if (u < 0.24) return (1.06 + Math.sin(((u - 0.08) / 0.16) * Math.PI * 0.65) * 0.62) * unit;
+      if (u < 0.68) return (1.62 - ((u - 0.24) / 0.44) * 0.76) * unit;
+      if (u < 0.9) {
+        const tailFrac = (u - 0.68) / 0.22;
+        return (0.86 - tailFrac * 0.64) * unit;
+      }
+      const plumeFrac = (u - 0.9) / 0.1;
+      return Math.max(0.16 * unit, (0.22 + Math.sin(plumeFrac * Math.PI) * 0.36) * unit);
+    }
+
+    // 预计算 48 节静态脊柱查找表与轮廓缓冲，彻底消除逐帧 Math.pow 与临时数组分配
+    const SPINE_U = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_BASE_AMP = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_SNAP_AMP = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_WAVE_OFF = new Float64Array(CANGCHI_SEGMENTS);
+    const SPINE_HALF_NORM = new Float64Array(CANGCHI_SEGMENTS);
+    for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+      const u = i / (CANGCHI_SEGMENTS - 1);
+      SPINE_U[i] = u;
+      SPINE_BASE_AMP[i] = 0.004 + 0.042 * Math.pow(u, 1.55);
+      SPINE_SNAP_AMP[i] = 0.005 * Math.pow(u, 2.3);
+      SPINE_WAVE_OFF[i] = u * Math.PI * 3.25;
+      SPINE_HALF_NORM[i] = dragonHalfWidth(u, 1);
+    }
+    const CONTOUR_LX = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_LY = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_RX = new Float64Array(CANGCHI_SEGMENTS);
+    const CONTOUR_RY = new Float64Array(CANGCHI_SEGMENTS);
+
+    /** 蓄力→发力前冲→滑翔的严格单调游进曲线，同时返回瞬时发力强度 [0, 1]。 */
+    function swimProgression(progress) {
+      const p = Math.max(0, Math.min(1, progress));
+      // 3.5 次有力摆尾脉冲，导数恒正（min >= 0.38），保证前行自然流畅又有劲道
+      const a7 = p * Math.PI * 7;
+      const a14 = a7 * 2;
+      const s = p + 0.018 * Math.sin(a7) - 0.005 * Math.sin(a14);
+      const velocity = 1 + 0.018 * Math.PI * 7 * Math.cos(a7) - 0.005 * Math.PI * 14 * Math.cos(a14);
+      const thrust = Math.max(0, Math.min(1, (velocity - 0.55) / 0.95));
+      return { s, thrust };
+    }
+
+    /** 生成带行进 S 波（头→尾传导）的 48 节活体苍螭脊柱坐标与法向量；传入 outSpine 时零分配复用。 */
+    function buildDragonSpine(progress, cx, cy, rx, ry, sceneH, outSpine, wide = false) {
+      const { s: headS, thrust } = swimProgression(orbitProgress(progress));
+      const bodySpan = 0.26;
+      const unit = Math.max(4.4, sceneH * 0.0195);
+      const waveHead = progress * Math.PI * 14;
+      const snapScale = sceneH * (0.6 + thrust * 0.5);
+      const raw = outSpine || new Array(CANGCHI_SEGMENTS);
+
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        const u = SPINE_U[i];
+        const segS = headS - u * bodySpan;
+        const theta = CANGCHI_START_ANGLE + segS * Math.PI * 2;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        let routeRadius = 1;
+        let radiusSlope = 0;
+        if (wide && sinT > -.10) {
+          // Keep the upper arc elliptical; the wider lower sides clear the input card corners.
+          const exponent = 4.15;
+          const arc = Math.min(1, (sinT + .10) / .32);
+          const blend = arc * arc * (3 - 2 * arc);
+          const blendSlope = 6 * arc * (1 - arc) * cosT / .32;
+          const total = Math.abs(cosT) ** exponent + Math.abs(sinT) ** exponent;
+          const radius = total ** (-1 / exponent);
+          const totalSlope = -sinT * Math.sign(cosT) * Math.abs(cosT) ** (exponent - 1)
+            + cosT * Math.sign(sinT) * Math.abs(sinT) ** (exponent - 1);
+          routeRadius += (radius - 1) * blend;
+          radiusSlope = (radius - 1) * blendSlope - blend * radius / total * totalSlope;
+        }
+        const bx = cx + rx * routeRadius * cosT;
+        const by = cy + ry * routeRadius * sinT;
+        const dx = rx * (radiusSlope * cosT - routeRadius * sinT);
+        const dy = ry * (radiusSlope * sinT + routeRadius * cosT);
+        const invLen = 1 / (Math.hypot(dx, dy) || 1);
+        const nx = -dy * invLen;
+        const ny = dx * invLen;
+
+        // The head stays on the guide ellipse. The sway opens towards the tail.
+        const wavePhase = waveHead - SPINE_WAVE_OFF[i];
+        const rise = Math.min(1, u * 7);
+        const outward = .031 * Math.sin(2 * theta - .55) - .015 * Math.cos(3 * theta);
+        const wave = SPINE_BASE_AMP[i] * sceneH * Math.sin(wavePhase)
+          + SPINE_SNAP_AMP[i] * snapScale * Math.sin(wavePhase * 2 - .55);
+        const swayX = rx * outward * cosT + nx * wave;
+        const nearEdge = Math.min(bx, 2 * cx - bx);
+        const edgePressure = 1 - smoothStep(unit * 4, unit * 10, nearEdge);
+        const space = swayX * cosT > 0 ? 1 - .88 * edgePressure : 1;
+        const inset = Math.sign(cosT) * edgePressure * unit * .86;
+        const x = bx + rise * (swayX * space - inset);
+        const y = by + rise * (ry * outward * sinT + ny * wave);
+        const r = SPINE_HALF_NORM[i] * unit;
+        const pt = raw[i];
+        if (pt) {
+          pt.x = x;
+          pt.y = y;
+          pt.u = u;
+          pt.r = r;
+        } else {
+          raw[i] = { x, y, u, r, tx: 1, ty: 0, nx: 0, ny: 1 };
+        }
+      }
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        const prev = raw[i > 0 ? i - 1 : 0];
+        const next = raw[i < CANGCHI_SEGMENTS - 1 ? i + 1 : CANGCHI_SEGMENTS - 1];
+        const tx = prev.x - next.x;
+        const ty = prev.y - next.y;
+        const invT = 1 / (Math.hypot(tx, ty) || 1);
+        const pt = raw[i];
+        pt.tx = tx * invT;
+        pt.ty = ty * invT;
+        pt.nx = -pt.ty;
+        pt.ny = pt.tx;
+      }
+      return { spine: raw, unit, thrust };
+    }
+
+    /** 构造精雕中国神龙身体路径（如意卷云鼻吻、雕塑眉骨颊颧龙头、双叉鹿角、8 枚云棘背鳍、三叉龙爪与三叉云焰尾梢）。 */
+    function traceDragonBody(ctx, spine, unit, thrust) {
+      const n = spine.length;
+      for (let i = 0; i < n; i++) {
+        const p = spine[i];
+        const ox = p.nx * p.r;
+        const oy = p.ny * p.r;
+        CONTOUR_LX[i] = p.x + ox;
+        CONTOUR_LY[i] = p.y + oy;
+        CONTOUR_RX[i] = p.x - ox;
+        CONTOUR_RY[i] = p.y - oy;
+      }
+      const head = spine[0];
+      const snoutX = head.x + head.tx * unit * 3.65;
+      const snoutY = head.y + head.ty * unit * 3.65;
+      const lNostrilX = head.x + head.tx * unit * 2.95 + head.nx * unit * 0.88;
+      const lNostrilY = head.y + head.ty * unit * 2.95 + head.ny * unit * 0.88;
+      const rNostrilX = head.x + head.tx * unit * 2.95 - head.nx * unit * 0.88;
+      const rNostrilY = head.y + head.ty * unit * 2.95 - head.ny * unit * 0.88;
+      const lBridgeX = head.x + head.tx * unit * 2.18 + head.nx * unit * 0.74;
+      const lBridgeY = head.y + head.ty * unit * 2.18 + head.ny * unit * 0.74;
+      const rBridgeX = head.x + head.tx * unit * 2.18 - head.nx * unit * 0.74;
+      const rBridgeY = head.y + head.ty * unit * 2.18 - head.ny * unit * 0.74;
+      const lBrowX = head.x + head.tx * unit * 1.42 + head.nx * unit * 1.52;
+      const lBrowY = head.y + head.ty * unit * 1.42 + head.ny * unit * 1.52;
+      const rBrowX = head.x + head.tx * unit * 1.42 - head.nx * unit * 1.52;
+      const rBrowY = head.y + head.ty * unit * 1.42 - head.ny * unit * 1.52;
+      const lCheekX = head.x + head.tx * unit * 0.48 + head.nx * unit * 1.82;
+      const lCheekY = head.y + head.ty * unit * 0.48 + head.ny * unit * 1.82;
+      const rCheekX = head.x + head.tx * unit * 0.48 - head.nx * unit * 1.82;
+      const rCheekY = head.y + head.ty * unit * 0.48 - head.ny * unit * 1.82;
+
+      if (typeof ctx.beginPath === 'function') ctx.beginPath();
+      // 威仪龙头：饱满如意云鼻 → 翘起双鼻翼 → 雕塑感收束鼻梁 → 隆起双眉骨 → 棱角颊颧腮鬓 → 修颈
+      ctx.moveTo(snoutX, snoutY);
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 3.55 + head.nx * unit * 0.68,
+        head.y + head.ty * unit * 3.55 + head.ny * unit * 0.68,
+        lNostrilX,
+        lNostrilY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 2.58 + head.nx * unit * 0.94,
+        head.y + head.ty * unit * 2.58 + head.ny * unit * 0.94,
+        lBridgeX,
+        lBridgeY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 1.82 + head.nx * unit * 1.24,
+        head.y + head.ty * unit * 1.82 + head.ny * unit * 1.24,
+        lBrowX,
+        lBrowY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 0.92 + head.nx * unit * 1.9,
+        head.y + head.ty * unit * 0.92 + head.ny * unit * 1.9,
+        lCheekX,
+        lCheekY,
+      );
+      ctx.quadraticCurveTo(
+        head.x - head.tx * unit * 0.14 + head.nx * unit * 1.18,
+        head.y - head.ty * unit * 0.14 + head.ny * unit * 1.18,
+        CONTOUR_LX[1],
+        CONTOUR_LY[1],
+      );
+      for (let i = 1; i < n - 1; i++) {
+        ctx.quadraticCurveTo(
+          CONTOUR_LX[i],
+          CONTOUR_LY[i],
+          (CONTOUR_LX[i] + CONTOUR_LX[i + 1]) * 0.5,
+          (CONTOUR_LY[i] + CONTOUR_LY[i + 1]) * 0.5,
+        );
+      }
+
+      // 三叉云焰龙尾梢（左右舒展卷云侧羽 + 修长飘逸中焰尾尖）
+      const tail = spine[n - 1];
+      const lPlumeX = tail.x - tail.tx * unit * 1.65 + tail.nx * unit * 1.15;
+      const lPlumeY = tail.y - tail.ty * unit * 1.65 + tail.ny * unit * 1.15;
+      const lNotchX = tail.x - tail.tx * unit * 1.05 + tail.nx * unit * 0.36;
+      const lNotchY = tail.y - tail.ty * unit * 1.05 + tail.ny * unit * 0.36;
+      const midTipX = tail.x - tail.tx * unit * 2.95;
+      const midTipY = tail.y - tail.ty * unit * 2.95;
+      const rNotchX = tail.x - tail.tx * unit * 1.05 - tail.nx * unit * 0.36;
+      const rNotchY = tail.y - tail.ty * unit * 1.05 - tail.ny * unit * 0.36;
+      const rPlumeX = tail.x - tail.tx * unit * 1.65 - tail.nx * unit * 1.15;
+      const rPlumeY = tail.y - tail.ty * unit * 1.65 - tail.ny * unit * 1.15;
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 0.55 + tail.nx * unit * 0.92,
+        tail.y - tail.ty * unit * 0.55 + tail.ny * unit * 0.92,
+        lPlumeX,
+        lPlumeY,
+      );
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 1.45 + tail.nx * unit * 0.62,
+        tail.y - tail.ty * unit * 1.45 + tail.ny * unit * 0.62,
+        lNotchX,
+        lNotchY,
+      );
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 1.95 + tail.nx * unit * 0.34,
+        tail.y - tail.ty * unit * 1.95 + tail.ny * unit * 0.34,
+        midTipX,
+        midTipY,
+      );
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 1.95 - tail.nx * unit * 0.34,
+        tail.y - tail.ty * unit * 1.95 - tail.ny * unit * 0.34,
+        rNotchX,
+        rNotchY,
+      );
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 1.45 - tail.nx * unit * 0.62,
+        tail.y - tail.ty * unit * 1.45 - tail.ny * unit * 0.62,
+        rPlumeX,
+        rPlumeY,
+      );
+      ctx.quadraticCurveTo(
+        tail.x - tail.tx * unit * 0.55 - tail.nx * unit * 0.92,
+        tail.y - tail.ty * unit * 0.55 - tail.ny * unit * 0.92,
+        CONTOUR_RX[n - 1],
+        CONTOUR_RY[n - 1],
+      );
+
+      for (let i = n - 1; i >= 2; i--) {
+        ctx.quadraticCurveTo(
+          CONTOUR_RX[i],
+          CONTOUR_RY[i],
+          (CONTOUR_RX[i] + CONTOUR_RX[i - 1]) * 0.5,
+          (CONTOUR_RY[i] + CONTOUR_RY[i - 1]) * 0.5,
+        );
+      }
+      ctx.quadraticCurveTo(
+        head.x - head.tx * unit * 0.14 - head.nx * unit * 1.18,
+        head.y - head.ty * unit * 0.14 - head.ny * unit * 1.18,
+        rCheekX,
+        rCheekY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 0.92 - head.nx * unit * 1.9,
+        head.y + head.ty * unit * 0.92 - head.ny * unit * 1.9,
+        rBrowX,
+        rBrowY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 1.82 - head.nx * unit * 1.24,
+        head.y + head.ty * unit * 1.82 - head.ny * unit * 1.24,
+        rBridgeX,
+        rBridgeY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 2.58 - head.nx * unit * 0.94,
+        head.y + head.ty * unit * 2.58 - head.ny * unit * 0.94,
+        rNostrilX,
+        rNostrilY,
+      );
+      ctx.quadraticCurveTo(
+        head.x + head.tx * unit * 3.55 - head.nx * unit * 0.68,
+        head.y + head.ty * unit * 3.55 - head.ny * unit * 0.68,
+        snoutX,
+        snoutY,
+      );
       ctx.closePath();
-      cangchiFill(ctx, colors.body);
-      cangchiStroke(ctx, colors.edge, 1.5);
 
-      // 四枚贴脊的短背鳍。前肢置于身后，给票纹留出一条完整横面。
-      ctx.beginPath();
-      for (const i of CANGCHI_FINS) {
-        const point = spine[i];
-        ctx.moveTo(point.x - 11, point.top + 3);
-        ctx.quadraticCurveTo(point.x + 6, point.top - 2, point.x + 11, point.top - 10);
-        ctx.quadraticCurveTo(point.x + 12, point.top + 1, point.x + 21, point.top + 5);
+      // 鹿角状双叉龙角（主枝修长后掠，中后段各生一支雅致上挑副叉）
+      const neck = spine[2];
+      const midNeck = spine[4];
+      const hornTipSpan = unit * (2.65 + thrust * 0.25);
+      for (let sIdx = 0; sIdx < 2; sIdx++) {
+        const side = sIdx === 0 ? -1 : 1;
+        const baseX = head.x + head.tx * unit * 0.15 + head.nx * side * unit * 0.85;
+        const baseY = head.y + head.ty * unit * 0.15 + head.ny * side * unit * 0.85;
+        const fork1X = neck.x - neck.tx * unit * 0.55 + neck.nx * side * unit * 1.85;
+        const fork1Y = neck.y - neck.ty * unit * 0.55 + neck.ny * side * unit * 1.85;
+        const tine1X = neck.x + neck.tx * unit * 0.45 + neck.nx * side * unit * 2.75;
+        const tine1Y = neck.y + neck.ty * unit * 0.45 + neck.ny * side * unit * 2.75;
+        const fork2X = midNeck.x - midNeck.tx * unit * 0.55 + midNeck.nx * side * unit * 2.25;
+        const fork2Y = midNeck.y - midNeck.ty * unit * 0.55 + midNeck.ny * side * unit * 2.25;
+        const tine2X = midNeck.x + midNeck.tx * unit * 0.18 + midNeck.nx * side * unit * 3.1;
+        const tine2Y = midNeck.y + midNeck.ty * unit * 0.18 + midNeck.ny * side * unit * 3.1;
+        const tipX = spine[7].x - spine[7].tx * unit * 0.95 + spine[7].nx * side * hornTipSpan;
+        const tipY = spine[7].y - spine[7].ty * unit * 0.95 + spine[7].ny * side * hornTipSpan;
+        ctx.moveTo(baseX, baseY);
+        ctx.quadraticCurveTo(fork1X, fork1Y, tipX, tipY);
+        ctx.quadraticCurveTo(
+          fork1X - head.nx * side * unit * 0.36,
+          fork1Y - head.ny * side * unit * 0.36,
+          baseX - head.tx * unit * 0.65,
+          baseY - head.ty * unit * 0.65,
+        );
+        ctx.closePath();
+        // 前叉
+        ctx.moveTo(fork1X - head.nx * side * unit * 0.14, fork1Y - head.ny * side * unit * 0.14);
+        ctx.quadraticCurveTo(
+          (fork1X + tine1X) * 0.5 + head.tx * unit * 0.25,
+          (fork1Y + tine1Y) * 0.5 + head.ty * unit * 0.25,
+          tine1X,
+          tine1Y,
+        );
+        ctx.quadraticCurveTo(
+          (fork1X + tine1X) * 0.5 - head.tx * unit * 0.15,
+          (fork1Y + tine1Y) * 0.5 - head.ty * unit * 0.15,
+          fork1X - head.tx * unit * 0.38,
+          fork1Y - head.ty * unit * 0.38,
+        );
+        ctx.closePath();
+        // 后叉
+        ctx.moveTo(fork2X - midNeck.nx * side * unit * 0.12, fork2Y - midNeck.ny * side * unit * 0.12);
+        ctx.quadraticCurveTo(
+          (fork2X + tine2X) * 0.5 + midNeck.tx * unit * 0.18,
+          (fork2Y + tine2Y) * 0.5 + midNeck.ty * unit * 0.18,
+          tine2X,
+          tine2Y,
+        );
+        ctx.quadraticCurveTo(
+          (fork2X + tine2X) * 0.5 - midNeck.tx * unit * 0.14,
+          (fork2Y + tine2Y) * 0.5 - midNeck.ty * unit * 0.14,
+          fork2X - midNeck.tx * unit * 0.34,
+          fork2Y - midNeck.ty * unit * 0.34,
+        );
         ctx.closePath();
       }
-      cangchiFill(ctx, colors.gold);
-      cangchiStroke(ctx, colors.edge, 1.2);
 
-      const fore = spine[4];
-      ctx.beginPath();
-      ctx.moveTo(fore.x + 9, fore.bottom - 9);
-      ctx.quadraticCurveTo(fore.x + 4, fore.bottom + 10, fore.x + 27, fore.bottom + 9);
-      ctx.quadraticCurveTo(fore.x + 34, fore.bottom + 5, fore.x + 41, fore.bottom + 8);
-      ctx.quadraticCurveTo(fore.x + 42, fore.bottom + 10, fore.x + 39, fore.bottom + 11);
-      ctx.lineTo(fore.x + 32, fore.bottom + 11);
-      ctx.quadraticCurveTo(fore.x + 42, fore.bottom + 13, fore.x + 43, fore.bottom + 16);
-      ctx.quadraticCurveTo(fore.x + 42, fore.bottom + 19, fore.x + 32, fore.bottom + 15);
-      ctx.quadraticCurveTo(fore.x + 36, fore.bottom + 18, fore.x + 36, fore.bottom + 21);
-      ctx.quadraticCurveTo(fore.x + 33, fore.bottom + 22, fore.x + 27, fore.bottom + 17);
-      ctx.quadraticCurveTo(fore.x + 15, fore.bottom + 19, fore.x + 10, fore.bottom + 15);
-      ctx.quadraticCurveTo(fore.x - 9, fore.bottom + 19, fore.x - 9, fore.bottom - 10);
-      ctx.closePath();
-      cangchiFill(ctx, colors.shadow);
-      cangchiStroke(ctx, colors.edge, 1.5);
-      ctx.beginPath();
-      ctx.moveTo(fore.x + 14, fore.bottom + 9);
-      ctx.quadraticCurveTo(fore.x + 22, fore.bottom + 16, fore.x + 32, fore.bottom + 11);
-      cangchiStroke(ctx, colors.gold, 1.2);
-
-      ctx.beginPath();
-      ctx.moveTo(spine[0].x, spine[0].top);
-      for (const p of spine) ctx.lineTo(p.x, p.top);
-      for (let i = spine.length - 1; i >= 0; i--) ctx.lineTo(spine[i].x, spine[i].bottom);
-      ctx.closePath();
-      cangchiFill(ctx, body);
-      cangchiStroke(ctx, colors.edge, 1.8);
-
-      ctx.beginPath();
-      ctx.moveTo(spine[1].x, spine[1].bottom - 4);
-      for (let i = 2; i < spine.length - 2; i++) ctx.lineTo(spine[i].x, spine[i].bottom - 3);
-      cangchiStroke(ctx, colors.gold, 2);
-
-      ctx.save();
-      ctx.globalAlpha *= 0.52;
-      ctx.beginPath();
-      for (const i of [4, 5, 11, 12, 19, 20, 26, 28]) {
-        const p = spine[i];
-        ctx.moveTo(p.x + 5, p.y - p.radius * 0.58);
-        if (digital) {
-          ctx.lineTo(p.x - 2, p.y - 1);
-          ctx.lineTo(p.x + 2, p.y + p.radius * 0.5);
-        } else ctx.quadraticCurveTo(p.x - 8, p.y + 2, p.x + 3, p.y + p.radius * 0.58);
+      // 8 枚错落云棘背鳍（沿外弧背脊低伏向后掠出，勾勒精致龙脊）
+      for (let idx = 6; idx <= 34; idx += 4) {
+        const anchor = spine[idx];
+        const aft = spine[idx + 3 < n ? idx + 3 : n - 1];
+        const taper = 1 - (idx - 6) / 34;
+        const finH = (0.42 + taper * 0.52) * unit;
+        const sx = anchor.x - anchor.nx * anchor.r * 0.85;
+        const sy = anchor.y - anchor.ny * anchor.r * 0.85;
+        const tipX = aft.x - aft.tx * unit * 0.95 - aft.nx * (aft.r + finH);
+        const tipY = aft.y - aft.ty * unit * 0.95 - aft.ny * (aft.r + finH);
+        const ex = aft.x - aft.nx * aft.r * 0.85;
+        const ey = aft.y - aft.ny * aft.r * 0.85;
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(
+          (sx + tipX) * 0.5 + anchor.tx * unit * 0.35,
+          (sy + tipY) * 0.5 + anchor.ty * unit * 0.35,
+          tipX,
+          tipY,
+        );
+        ctx.quadraticCurveTo(
+          (tipX + ex) * 0.5 - aft.tx * unit * 0.15,
+          (tipY + ey) * 0.5 - aft.ty * unit * 0.15,
+          ex,
+          ey,
+        );
+        ctx.closePath();
       }
-      cangchiStroke(ctx, colors.light, 1.1);
-      ctx.restore();
-      if (digital) {
-        ctx.beginPath();
-        for (let i = 4; i < 28; i += 3) {
-          const p = spine[i];
-          const y = p.bottom - 4.5;
-          ctx.moveTo(p.x + 3, y);
-          ctx.lineTo(p.x + 1, y);
-          ctx.lineTo(p.x - 1, y - 2);
-          ctx.lineTo(p.x - 4, y - 2);
-        }
-        cangchiStroke(ctx, colors.light, 1.2);
-      }
-    }
 
-    /** 侧视头部。双叉主角和颈线分离，鼻吻、鬓鬃和须以清晰轮廓相接。 */
-    function paintCangchiHead(ctx, colors, time, yaw, gaze) {
-      ctx.save();
-      ctx.rotate(yaw);
+      // 矫健四肢与三叉龙爪 + 肘部云焰（传统中国神龙苍劲腾跃姿态）
+      const limbFactor = 1.05 - thrust * 0.14;
+      for (let l = 0; l < LIMB_SPECS.length; l++) {
+        const { idx, reach, sweep } = LIMB_SPECS[l];
+        const anchor = spine[idx];
+        const aft = spine[idx + 4 < n ? idx + 4 : n - 1];
+        const rLen = reach * unit * limbFactor;
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
+          const sx = anchor.x + anchor.nx * side * anchor.r * 0.82;
+          const sy = anchor.y + anchor.ny * side * anchor.r * 0.82;
+          const elbowX = anchor.x - anchor.tx * unit * 0.85 + anchor.nx * side * (anchor.r + rLen * 0.56);
+          const elbowY = anchor.y - anchor.ty * unit * 0.85 + anchor.ny * side * (anchor.r + rLen * 0.56);
+          const wristX = aft.x - aft.tx * unit * (sweep * 0.62) + aft.nx * side * (aft.r + rLen * 0.82);
+          const wristY = aft.y - aft.ty * unit * (sweep * 0.62) + aft.ny * side * (aft.r + rLen * 0.82);
+          const talon1X = wristX + aft.tx * unit * 0.55 + aft.nx * side * unit * 0.68;
+          const talon1Y = wristY + aft.ty * unit * 0.55 + aft.ny * side * unit * 0.68;
+          const talon2X = wristX - aft.tx * unit * 0.18 + aft.nx * side * unit * 0.82;
+          const talon2Y = wristY - aft.ty * unit * 0.18 + aft.ny * side * unit * 0.82;
+          const talon3X = wristX - aft.tx * unit * 0.88 + aft.nx * side * unit * 0.52;
+          const talon3Y = wristY - aft.ty * unit * 0.88 + aft.ny * side * unit * 0.52;
+          const tuftX = elbowX - anchor.tx * unit * 1.15 + anchor.nx * side * unit * 0.32;
+          const tuftY = elbowY - anchor.ty * unit * 1.15 + anchor.ny * side * unit * 0.32;
+          const ex = aft.x + aft.nx * side * aft.r * 0.82;
+          const ey = aft.y + aft.ny * side * aft.r * 0.82;
 
-      // 远侧角在近侧主角的缺口露出，冷暖明暗分开两层。
-      ctx.beginPath();
-      ctx.moveTo(21, -33);
-      ctx.quadraticCurveTo(24, -51, 10, -68);
-      ctx.quadraticCurveTo(1, -79, -9, -89);
-      ctx.quadraticCurveTo(11, -83, 25, -63);
-      ctx.quadraticCurveTo(37, -54, 33, -35);
-      ctx.closePath();
-      cangchiFill(ctx, colors.gold);
-      cangchiStroke(ctx, colors.edge, 1.8);
-
-      ctx.beginPath();
-      ctx.moveTo(0, -29);
-      ctx.bezierCurveTo(-11, -46, -29, -64, -51, -73);
-      ctx.quadraticCurveTo(-64, -80, -73, -102);
-      ctx.quadraticCurveTo(-57, -88, -44, -85);
-      ctx.quadraticCurveTo(-49, -99, -43, -114);
-      ctx.quadraticCurveTo(-40, -94, -26, -82);
-      ctx.quadraticCurveTo(-20, -78, -15, -74);
-      ctx.quadraticCurveTo(-14, -87, -20, -99);
-      ctx.quadraticCurveTo(-2, -90, -4, -66);
-      ctx.quadraticCurveTo(5, -59, 14, -42);
-      ctx.lineTo(14, -24);
-      ctx.closePath();
-      cangchiFill(ctx, colors.gold);
-      cangchiStroke(ctx, colors.edge, 2);
-      ctx.beginPath();
-      ctx.moveTo(-62, -90);
-      ctx.quadraticCurveTo(-44, -78, -30, -75);
-      ctx.quadraticCurveTo(-7, -66, 6, -44);
-      ctx.moveTo(-41, -101);
-      ctx.quadraticCurveTo(-39, -87, -27, -80);
-      cangchiStroke(ctx, colors.light, 1.6);
-      ctx.beginPath();
-      ctx.moveTo(-66, -94);
-      ctx.quadraticCurveTo(-59, -77, -37, -72);
-      ctx.quadraticCurveTo(-11, -59, 3, -37);
-      ctx.moveTo(-16, -90);
-      ctx.quadraticCurveTo(-11, -83, -11, -72);
-      cangchiStroke(ctx, colors.shadow, 1.2);
-
-      // 颈鬃向后扬，最高点以下保留角与颈之间的留白。
-      ctx.beginPath();
-      ctx.moveTo(24, -30);
-      ctx.quadraticCurveTo(-1, -47, -27, -41);
-      ctx.quadraticCurveTo(-21, -35, -16, -32);
-      ctx.quadraticCurveTo(-35, -30, -49, -36);
-      ctx.quadraticCurveTo(-48, -20, -29, -13);
-      ctx.quadraticCurveTo(-43, -9, -51, -14);
-      ctx.quadraticCurveTo(-37, 9, -15, 8);
-      ctx.quadraticCurveTo(-27, 20, -37, 21);
-      ctx.quadraticCurveTo(-14, 27, 5, 17);
-      ctx.closePath();
-      cangchiFill(ctx, colors.shadow);
-      cangchiStroke(ctx, colors.edge, 1.9);
-      ctx.beginPath();
-      ctx.moveTo(-40, -26);
-      ctx.quadraticCurveTo(-28, -19, -9, -20);
-      ctx.moveTo(-38, -7);
-      ctx.quadraticCurveTo(-28, 1, -15, 1);
-      ctx.moveTo(-24, 16);
-      ctx.quadraticCurveTo(-14, 17, -5, 12);
-      cangchiStroke(ctx, colors.gold, 1.9);
-
-      const face = ctx.createLinearGradient(18, -38, 33, 29);
-      face.addColorStop(0, colors.gold);
-      face.addColorStop(0.35, colors.body);
-      face.addColorStop(1, colors.shadow);
-      ctx.beginPath();
-      ctx.moveTo(-12, 7);
-      ctx.bezierCurveTo(-16, -15, -6, -37, 15, -42);
-      ctx.quadraticCurveTo(28, -45, 42, -32);
-      ctx.quadraticCurveTo(49, -24, 63, -26);
-      ctx.bezierCurveTo(80, -26, 84, -41, 98, -38);
-      ctx.bezierCurveTo(114, -36, 115, -20, 104, -14);
-      ctx.bezierCurveTo(96, -9, 82, -16, 74, -10);
-      ctx.quadraticCurveTo(63, 0, 52, 2);
-      ctx.quadraticCurveTo(77, 12, 101, -4);
-      ctx.quadraticCurveTo(98, 10, 83, 15);
-      ctx.quadraticCurveTo(64, 23, 43, 21);
-      ctx.quadraticCurveTo(27, 31, 9, 24);
-      ctx.quadraticCurveTo(-5, 20, -12, 7);
-      ctx.closePath();
-      cangchiFill(ctx, face);
-      cangchiStroke(ctx, colors.edge, 2.1);
-
-      ctx.beginPath();
-      ctx.moveTo(69, -8);
-      ctx.lineTo(73, 3);
-      ctx.lineTo(80, -12);
-      ctx.moveTo(58, -1);
-      ctx.lineTo(59, 4);
-      ctx.lineTo(65, -4);
-      cangchiFill(ctx, colors.light);
-      ctx.beginPath();
-      ctx.moveTo(15, 12);
-      ctx.quadraticCurveTo(34, 15, 47, 3);
-      ctx.moveTo(38, 19);
-      ctx.quadraticCurveTo(51, 16, 56, 11);
-      ctx.moveTo(1, -4);
-      ctx.quadraticCurveTo(16, 8, 32, 3);
-      ctx.moveTo(4, -11);
-      ctx.quadraticCurveTo(16, -5, 25, -7);
-      ctx.moveTo(51, -23);
-      ctx.quadraticCurveTo(75, -17, 90, -29);
-      ctx.moveTo(89, -29);
-      ctx.bezierCurveTo(100, -35, 105, -22, 98, -21);
-      ctx.quadraticCurveTo(93, -21, 94, -25);
-      cangchiStroke(ctx, colors.light, 1.8);
-
-      // 长须以大曲线越过鼻吻，第二条回到下颌外侧。
-      const drift = 4 * Math.sin(time * 0.003);
-      ctx.beginPath();
-      ctx.moveTo(92, -18);
-      ctx.bezierCurveTo(118, -25, 128, -55 + drift, 141, -48 + drift);
-      ctx.quadraticCurveTo(145, -45 + drift, 141, -40 + drift);
-      ctx.moveTo(86, -15);
-      ctx.bezierCurveTo(104, -11, 135, 2 + drift, 124, 16 + drift);
-      ctx.quadraticCurveTo(118, 23 + drift, 111, 16 + drift);
-      cangchiStroke(ctx, colors.edge, 2.85);
-      cangchiStroke(ctx, colors.light, 1.4);
-
-      // 岩眉和眼睑形成单侧丹凤眼，瞳孔在末段向徽章移动。
-      ctx.beginPath();
-      ctx.moveTo(15, -26);
-      ctx.quadraticCurveTo(24, -37, 38, -28);
-      ctx.quadraticCurveTo(42, -26, 46, -20);
-      cangchiStroke(ctx, colors.light, 2.8);
-      ctx.beginPath();
-      ctx.moveTo(16, -22);
-      ctx.quadraticCurveTo(29, -29, 44, -19);
-      ctx.quadraticCurveTo(31, -9, 20, -16);
-      ctx.closePath();
-      cangchiFill(ctx, colors.light);
-      cangchiStroke(ctx, colors.shadow, 1.4);
-      ctx.translate(3 * gaze, 2 * gaze);
-      ctx.beginPath();
-      ctx.moveTo(27, -24);
-      ctx.quadraticCurveTo(34, -24, 36, -22);
-      ctx.quadraticCurveTo(30, -21, 29, -15);
-      ctx.quadraticCurveTo(26, -20, 27, -24);
-      cangchiFill(ctx, '#182440');
-      ctx.restore();
-    }
-
-    function traceCangchiRosette(ctx, petals, phase, radius, depth) {
-      const steps = 96;
-      for (let i = 0; i <= steps; i++) {
-        const angle = i * 2 * Math.PI / steps;
-        const r = radius + depth * Math.cos(petals * angle + phase);
-        const x = r * Math.cos(angle);
-        const y = r * Math.sin(angle);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-    }
-
-    function paintCangchiTicket(ctx, spine, colors, glow, matchGlow, digital, index) {
-      const section = CANGCHI_TICKETS[index];
-      const point = spine[section];
-      const tangentY = spine[section - 1].y - spine[section + 1].y;
-      const tangentX = spine[section - 1].x - spine[section + 1].x;
-      const petals = index === 1 ? 4 : 6;
-      const matched = matchGlow > 0;
-      ctx.save();
-      ctx.translate(point.x, point.y);
-      ctx.rotate(Math.atan2(tangentY, tangentX));
-      ctx.scale(Math.min(1, point.radius / 13), 1);
-
-      // 扇贝形鳞缘与身体切线同向。券面压印和团花都收在轮廓内。
-      ctx.beginPath();
-      ctx.moveTo(-20, 0);
-      ctx.bezierCurveTo(-14, -4, -9, -13, 3, -13);
-      ctx.quadraticCurveTo(16, -13, 17, 0);
-      ctx.quadraticCurveTo(16, 13, 3, 13);
-      ctx.bezierCurveTo(-9, 13, -14, 4, -20, 0);
-      ctx.closePath();
-      const alpha = ctx.globalAlpha;
-      ctx.globalAlpha *= 0.23 + 0.12 * glow;
-      cangchiFill(ctx, colors.shadow);
-      ctx.globalAlpha = alpha * (0.44 + 0.42 * glow);
-      cangchiStroke(ctx, colors.light, 1.22);
-
-      ctx.translate(2, 0);
-      ctx.globalAlpha = alpha * (0.24 + 0.7 * Math.max(glow, matchGlow));
-      ctx.beginPath();
-      ctx.arc(0, 0, 10.4, 0, Math.PI * 2);
-      cangchiStroke(ctx, matched ? colors.current : colors.light, 0.65);
-      ctx.beginPath();
-      traceCangchiRosette(ctx, petals, 0, 5.8, 3.4);
-      traceCangchiRosette(ctx, petals, 1.55, 5.8, 3.1);
-      cangchiStroke(ctx, matched ? colors.currentCore : colors.light, 0.95);
-
-      ctx.beginPath();
-      ctx.arc(0, 0, index === 1 ? 4.6 : 2.25, 0, Math.PI * 2);
-      ctx.globalAlpha = alpha * (0.47 + 0.53 * Math.max(glow, matchGlow));
-      cangchiFill(ctx, colors.shadow);
-      cangchiStroke(ctx, matched ? colors.current : colors.light, matched ? 2.5 : 0.7);
-      if (index === 1) {
-        ctx.scale(-1, 1);
-        ctx.font = digital ? '700 7px monospace' : '700 9px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = colors.light;
-        ctx.fillText(digital ? 'AI' : '¥', 0, 3);
-      }
-      ctx.restore();
-    }
-
-    function paintCangchiCurrent(ctx, spine, colors, time, yaw) {
-      const strength = cangchiEase(2640, 2740, time) * (1 - cangchiEase(3450, 3760, time));
-      if (strength <= 0) return;
-      const arrival = cangchiEase(2700, 3260, time);
-      const tip = (1 - arrival) * (CANGCHI_TICKETS[2] + 5) - 5 * arrival;
-      const start = CANGCHI_TICKETS[2];
-      ctx.save();
-      ctx.globalAlpha *= strength;
-      const alpha = ctx.globalAlpha;
-      let lightX = spine[start].x;
-      let lightY = spine[start].top - 2;
-      ctx.beginPath();
-      ctx.moveTo(spine[start].x, spine[start].y - 10);
-      ctx.lineTo(lightX, lightY);
-      for (let i = start - 1; i >= Math.ceil(tip) && i >= 0; i--) ctx.lineTo(spine[i].x, spine[i].top - 2);
-      if (tip >= 0 && tip < start) {
-        const a = spine[Math.floor(tip)];
-        const b = spine[Math.ceil(tip)];
-        const k = tip % 1;
-        lightX = a.x + (b.x - a.x) * k;
-        lightY = a.top + (b.top - a.top) * k - 2;
-        ctx.lineTo(lightX, lightY);
-      }
-      const eyeX = 31 * Math.cos(yaw) + 20 * Math.sin(yaw);
-      const eyeY = 31 * Math.sin(yaw) - 20 * Math.cos(yaw);
-      if (tip < 0) {
-        const headProgress = -tip / 5;
-        lightX = eyeX * headProgress;
-        lightY = -14 + (eyeY + 14) * headProgress;
-        ctx.quadraticCurveTo(8 * headProgress, -30, lightX, lightY);
-      }
-      ctx.globalAlpha = alpha * 0.31;
-      cangchiStroke(ctx, colors.current, 5.8);
-      ctx.globalAlpha = alpha;
-      cangchiStroke(ctx, colors.current, 2.3);
-      cangchiStroke(ctx, colors.currentCore, 1.05);
-      const near = spine[CANGCHI_TICKETS[0]];
-      if (tip < CANGCHI_TICKETS[0]) {
-        ctx.beginPath();
-        ctx.moveTo(near.x, near.top - 2);
-        ctx.lineTo(near.x, near.y - 10);
-        cangchiStroke(ctx, colors.current, 1.8);
-      }
-      if (arrival > 0 && arrival <= 0.985) {
-        ctx.beginPath();
-        ctx.arc(lightX, lightY, 3.15, 0, Math.PI * 2);
-        cangchiFill(ctx, colors.current);
-        ctx.beginPath();
-        ctx.arc(lightX, lightY, 1.65, 0, Math.PI * 2);
-        cangchiFill(ctx, colors.currentCore);
-      } else if (arrival > 0.985) {
-        ctx.beginPath();
-        ctx.arc(eyeX, eyeY, 3.85, 0, Math.PI * 2);
-        cangchiFill(ctx, colors.current);
-        ctx.beginPath();
-        ctx.arc(eyeX, eyeY, 2, 0, Math.PI * 2);
-        cangchiFill(ctx, colors.currentCore);
-      }
-      ctx.restore();
-    }
-
-    /** 品牌图形在起收两端作为小型票券压印出现。 */
-    function paintCangchiSeal(ctx, seal, colors, time) {
-      if (!seal) return;
-      const appear = cangchiEase(0, 180, time) * (1 - cangchiEase(490, 800, time));
-      const settle = cangchiEase(3420, 3690, time);
-      if (appear + settle <= 0) return;
-      const { cx, cy, scaleX, scaleY, tx, ty } = CYBER_LONG_TRANSFORM;
-      ctx.save();
-      ctx.globalAlpha *= (appear + settle) * 0.58;
-      ctx.translate(-79, -34);
-      ctx.scale(-0.13, 0.13);
-      ctx.translate(-cx, -cy);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(scaleX, scaleY);
-      ctx.translate(tx, ty);
-      ctx.fillStyle = colors.gold;
-      ctx.fill(seal.symbol);
-      ctx.restore();
-      ctx.fillStyle = colors.light;
-      ctx.fill(seal.eye);
-      ctx.restore();
-    }
-
-    function paintCangchi(ctx, lane, spine, colors, time, digital, opacity, seal) {
-      const reveal = 0.32 + 0.68 * cangchiEase(0, 720, time);
-      const settle = cangchiEase(3400, 4000, time);
-      const advance = cangchiEase(0, 3890, time);
-      const x = lane.end + lane.travel * lane.scale * (1 - advance);
-      const y = lane.baseY - Math.sin(Math.PI * advance) * (12 + 11 * lane.broad) * lane.scale;
-      const toward = Math.atan2(lane.targetY - y, Math.max(24, x - lane.targetX));
-      const yaw = -0.08 + 0.06 * Math.sin(time * 0.002) + settle * Math.min(0.43, toward * 0.47);
-      shapeCangchiSpine(spine, lane.span, lane.broad, time);
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(lane.left, lane.top, lane.right - lane.left, lane.bottom - lane.top);
-      ctx.clip();
-      ctx.translate(x, y);
-      ctx.scale(-lane.scale, lane.scale);
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.globalAlpha = reveal * (1 - settle) * opacity;
-      paintCangchiSeal(ctx, seal, colors, time);
-      paintCangchiBody(ctx, spine, colors, lane.span, digital);
-      paintCangchiHead(ctx, colors, time, yaw, settle);
-
-      if (time >= 800) {
-        for (let i = 0; i < CANGCHI_TICKETS.length; i++) {
-          const appearAt = 800 + i * 330;
-          if (time < appearAt) continue;
-          const ticketGlow = cangchiEase(appearAt, appearAt + 310, time) * (1 - cangchiEase(2270, 2450, time));
-          const matchGlow = i === 0 ? cangchiEase(2410, 2500, time) : i === 2 ? cangchiEase(2640, 2730, time) : 0;
-          const mainAlpha = ctx.globalAlpha;
-          ctx.globalAlpha *= 0.55 + 0.45 * Math.max(matchGlow, ticketGlow);
-          paintCangchiTicket(ctx, spine, colors, ticketGlow, matchGlow, digital, i);
-          ctx.globalAlpha = mainAlpha;
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(elbowX, elbowY, wristX + aft.tx * unit * 0.2, wristY + aft.ty * unit * 0.2);
+          ctx.lineTo(talon1X, talon1Y);
+          ctx.lineTo(wristX + aft.nx * side * unit * 0.18, wristY + aft.ny * side * unit * 0.18);
+          ctx.lineTo(talon2X, talon2Y);
+          ctx.lineTo(wristX - aft.tx * unit * 0.22, wristY - aft.ty * unit * 0.22);
+          ctx.lineTo(talon3X, talon3Y);
+          ctx.quadraticCurveTo(tuftX, tuftY, ex, ey);
+          ctx.closePath();
         }
       }
-      paintCangchiCurrent(ctx, spine, colors, time, yaw);
-      ctx.restore();
     }
 
-    // §3.2 画布生命周期：尺寸、主题、可见性和主动编辑。
-    function readCangchiPalettes(canvas) {
-      const style = typeof getComputedStyle === 'function' ? getComputedStyle(canvas) : null;
-      const color = (key, fallback) => style?.getPropertyValue('--heluo-cangchi-' + key).trim() || fallback;
-      const current = color('current', '#2458ec');
-      const currentCore = color('current-core', '#87c6ff');
-      const light = color('digital-light', '#a3eaff');
-      return {
-        pixels: {
-          body: color('body', '#bd4734'),
-          shadow: color('shadow', '#75292a'),
-          edge: color('edge', '#813e30'),
-          gold: color('gold', '#a6612b'),
-          light: color('light', '#ffdc91'),
-          current,
-          currentCore,
-        },
-        code: {
-          body: color('digital', '#204e8a'),
-          shadow: color('digital-shadow', '#192956'),
-          edge: color('digital-edge', '#155a9f'),
-          gold: color('digital-edge', '#155a9f'),
-          light,
-          current,
-          currentCore,
-        },
-      };
-    }
-
-    function attachCangchiAnimation(canvas, seat) {
-      const ctx = canvas.getContext?.('2d');
+    function attachCangchiOrbit(canvas) {
+      const noop = { play: () => {}, dispose: () => {} };
+      if (!canvas || typeof canvas.getContext !== 'function') return noop;
+      const mainCtx = canvas.getContext('2d');
+      if (mainCtx === null) return noop;
       const doc = canvas.ownerDocument;
-      if (!ctx || !doc) return null;
+      if (!doc || typeof doc.createElement !== 'function') return noop;
 
-      const view = doc.defaultView ?? window;
-      const motion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
-      const dark = view.matchMedia?.('(prefers-color-scheme: dark)');
-      const spine = Array.from({ length: CANGCHI_SECTIONS }, () => ({ x: 0, y: 0, radius: 0, top: 0, bottom: 0 }));
-      const seal = typeof Path2D === 'function'
-        ? { symbol: new Path2D(CYBER_LONG_PATH), eye: new Path2D(CYBER_LONG_EYE_PATH) }
+      const maskCanvas = doc.createElement('canvas');
+      const maskCtx = maskCanvas.getContext?.('2d') ?? null;
+      const textCanvas = doc.createElement('canvas');
+      const textCtx = textCanvas.getContext?.('2d') ?? null;
+      if (!maskCtx || !textCtx) return noop;
+
+      const dragonEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_PATH) : null;
+      const dragonEyeEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_EYE_PATH) : null;
+      const hasPath2DGeometry = typeof Path2D === 'function' && typeof Path2D.prototype?.quadraticCurveTo === 'function';
+      const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
-      const lane = {};
-      let palettes = readCangchiPalettes(canvas);
-      let anchor = null;
+      const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+
+      // 复用 48 节脊柱缓冲，消除动画循环中的逐帧 GC 抖动
+      const spinePool = new Array(CANGCHI_SEGMENTS);
+      for (let i = 0; i < CANGCHI_SEGMENTS; i++) {
+        spinePool[i] = { x: 0, y: 0, u: SPINE_U[i], r: 0, tx: 1, ty: 0, nx: 0, ny: 1 };
+      }
+
+      let nextMode = 'pixels';
+      let activeMode = 'pixels';
       let disposed = false;
-      let rafId = 0;
-      let layoutRaf = 0;
-      let dpr = 1;
-      let pending = true;
+      let autoplayPending = true;
       let startedAt = null;
       let pausedAt = null;
-      let editedAt = null;
-      let activeMode = null;
-      let stage = null;
-      let hasPaint = false;
+      let lastFrameAt = -Infinity;
+      let rafId = 0;
+      let layoutRaf = 0;
+      let themeRaf = 0;
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+      let orbit = null;
+      let codeTextureDirty = true;
+      let cachedWakeFont = '';
+      let cachedWakeFontUnit = -1;
+      let cachedPalette = {
+        ink: '#4f46e5',
+        violet: '#9333ea',
+        cyan: '#06b6d4',
+        pulse: '#22d3ee',
+        shenlongBody: '#b91c1c',
+        shenlongGold: '#d97706',
+        shenlongBright: '#f59e0b',
+        shenlongEye: '#fef08a',
+        shenlongInk: '#7f1d1d',
+        alpha: 0.36,
+        fontFamily: 'monospace',
+      };
 
       const currentTime = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const moving = () => !motion?.matches;
-      const clear = () => {
-        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-        hasPaint = false;
-      };
-      const cancelTick = () => {
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = 0;
-      };
-      const setStage = (value) => {
-        if (stage === value) return;
-        stage = value;
-        if (value === null) canvas.removeAttribute('data-heluo-cangchi-stage');
-        else canvas.setAttribute('data-heluo-cangchi-stage', value);
+      const moving = () => !(media?.matches);
+      const laidOut = () => !disposed && width > 0 && height > 0;
+      const drawable = () => laidOut() && !(doc.hidden);
+      const syncReplayAvailability = () => {
+        const available = laidOut() && moving();
+        if (available === cangchiPlayers.has(play)) return;
+        if (available) cangchiPlayers.add(play);
+        else cangchiPlayers.delete(play);
+        for (const notify of cangchiReplaySubscribers) notify();
       };
 
-      function stop() {
+      const refreshTheme = () => {
+        if (typeof getComputedStyle !== 'function') return false;
+        const cs = getComputedStyle(canvas);
+        const ink = cs.getPropertyValue('--heluo-cangchi-ink').trim() || '#4f46e5';
+        const violet = cs.getPropertyValue('--heluo-cangchi-violet').trim() || '#9333ea';
+        const cyan = cs.getPropertyValue('--heluo-cangchi-cyan').trim() || '#06b6d4';
+        const pulse = cs.getPropertyValue('--heluo-cangchi-pulse').trim() || '#22d3ee';
+        const shenlongBody = cs.getPropertyValue('--heluo-shenlong-body').trim() || '#b91c1c';
+        const shenlongGold = cs.getPropertyValue('--heluo-shenlong-gold').trim() || '#d97706';
+        const shenlongBright = cs.getPropertyValue('--heluo-shenlong-bright').trim() || '#f59e0b';
+        const shenlongEye = cs.getPropertyValue('--heluo-shenlong-eye').trim() || '#fef08a';
+        const shenlongInk = cs.getPropertyValue('--heluo-shenlong-ink').trim() || '#7f1d1d';
+        const alpha = Number.parseFloat(cs.getPropertyValue('--heluo-cangchi-alpha')) || 0.36;
+        const fontFamily = cs.fontFamily || 'monospace';
+        if (
+          ink === cachedPalette.ink &&
+          violet === cachedPalette.violet &&
+          cyan === cachedPalette.cyan &&
+          pulse === cachedPalette.pulse &&
+          shenlongBody === cachedPalette.shenlongBody &&
+          shenlongGold === cachedPalette.shenlongGold &&
+          shenlongBright === cachedPalette.shenlongBright &&
+          shenlongEye === cachedPalette.shenlongEye &&
+          shenlongInk === cachedPalette.shenlongInk &&
+          alpha === cachedPalette.alpha &&
+          fontFamily === cachedPalette.fontFamily
+        ) {
+          return false;
+        }
+        cachedPalette = {
+          ink,
+          violet,
+          cyan,
+          pulse,
+          shenlongBody,
+          shenlongGold,
+          shenlongBright,
+          shenlongEye,
+          shenlongInk,
+          alpha,
+          fontFamily,
+        };
+        cachedWakeFontUnit = -1;
+        codeTextureDirty = true;
+        return true;
+      };
+
+      /** 仅在真正进入 code 模式且尺寸/主题变更时惰性构建 AI-Native 极光量化/AI 符号纹理，零首屏阻塞。 */
+      const ensureCodeTexture = () => {
+        if (!codeTextureDirty || width <= 0 || height <= 0) return;
+        codeTextureDirty = false;
+        if (textCanvas.width !== canvas.width || textCanvas.height !== canvas.height) {
+          textCanvas.width = canvas.width;
+          textCanvas.height = canvas.height;
+          maskCanvas.width = canvas.width;
+          maskCanvas.height = canvas.height;
+        }
+        textCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        textCtx.clearRect(0, 0, width, height);
+
+        const { ink, violet, cyan, pulse, fontFamily } = cachedPalette;
+        const fontSize = 8;
+        textCtx.font = `600 ${fontSize}px ${fontFamily}`;
+        textCtx.textBaseline = 'middle';
+
+        // 仅测量全部量化/AI 短语与符号一次并缓存宽度，避免渲染循环内重复 measureText
+        const widths = CANGCHI_PHRASES.map((phrase) => textCtx.measureText?.(phrase)?.width ?? phrase.length * fontSize * 0.6);
+
+        let seed = 0x9e3779b9;
+        const rand = () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 0x100000000;
+        };
+        for (let y = fontSize * 0.8; y < height; y += fontSize * 1.14) {
+          let x = -rand() * fontSize * 6;
+          while (x < width) {
+            const pIdx = Math.floor(rand() * CANGCHI_PHRASES.length);
+            const tone = rand();
+            textCtx.fillStyle = tone > 0.88 ? pulse : tone > 0.56 ? cyan : tone > 0.28 ? violet : ink;
+            textCtx.globalAlpha = 0.76 + rand() * 0.24;
+            textCtx.fillText(CANGCHI_PHRASES[pIdx], x, y);
+            x += widths[pIdx] + fontSize * (0.28 + rand() * 0.36);
+          }
+        }
+        textCtx.globalAlpha = 1;
+      };
+
+      const cancelTick = () => {
+        if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+        rafId = 0;
+      };
+
+      const stop = () => {
         cancelTick();
         startedAt = null;
         pausedAt = null;
-        editedAt = null;
-        setStage(null);
-        if (hasPaint) clear();
-      }
+        mainCtx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+      };
 
-      function suspend(now, stillVisible) {
-        if (startedAt !== null) pausedAt ??= now;
-        cancelTick();
-        setStage(null);
-        if (stillVisible && hasPaint) clear();
-      }
-
-      function updateLane() {
-        const available = !disposed && !doc.hidden && moving() && measureCangchiLane(canvas, seat, lane);
-        seat.setAvailable(available);
-        return available;
-      }
-
-      function prepareCanvas() {
-        dpr = Math.min(view.devicePixelRatio ?? 1, 2);
-        const width = Math.round(lane.width * dpr);
-        const height = Math.round(lane.height * dpr);
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-
-      function display(now) {
-        if (pausedAt !== null) {
-          startedAt += now - pausedAt;
-          pausedAt = null;
+      /** 起势与收势处的龙印回响（实体神龙鎏金印 / 数字神龙 AI 极光印，复用 icon.svg 历史路径）。 */
+      const paintEmblemEcho = (ctx, x, y, strength, scaleMul, palette, fade, isCodeMode) => {
+        if (!dragonEmblemPath || strength <= 0.01) return;
+        ctx.save();
+        ctx.translate(x, y);
+        const s = 0.22 * scaleMul;
+        ctx.scale(s, s);
+        ctx.translate(-CYBER_LONG_TRANSFORM.cx, -CYBER_LONG_TRANSFORM.cy);
+        ctx.save();
+        ctx.translate(CYBER_LONG_TRANSFORM.cx, CYBER_LONG_TRANSFORM.cy);
+        ctx.scale(CYBER_LONG_TRANSFORM.scaleX, CYBER_LONG_TRANSFORM.scaleY);
+        ctx.translate(CYBER_LONG_TRANSFORM.tx, CYBER_LONG_TRANSFORM.ty);
+        ctx.fillStyle = isCodeMode ? palette.violet : palette.shenlongGold;
+        ctx.globalAlpha = strength * palette.alpha * 0.58 * fade;
+        ctx.fill(dragonEmblemPath);
+        ctx.restore();
+        if (dragonEyeEmblemPath) {
+          ctx.fillStyle = isCodeMode ? palette.pulse : palette.shenlongEye;
+          ctx.globalAlpha = strength * palette.alpha * 0.92 * fade;
+          ctx.fill(dragonEyeEmblemPath);
         }
-        const elapsed = Math.max(0, now - startedAt);
-        const opacity = editedAt === null ? 1 : 1 - cangchiEase(editedAt, editedAt + 160, now);
-        if (elapsed >= CANGCHI_DURATION || opacity === 0) {
-          stop();
+        ctx.restore();
+      };
+
+      /** 精雕龙头刻画：双侧丹凤神目、烈焰眉骨、如意鼻翼卷云、鼻梁高光、额心宝纹、鹿角骨光与分层龙须腮鬃。 */
+      const paintDragonHeadDetails = (ctx, spine, unit, progress, thrust, palette, fade, isCodeMode, gaze) => {
+        const head = spine[0];
+        const neck = spine[2];
+        const midNeck = spine[4];
+        const primaryStroke = isCodeMode ? palette.cyan : palette.shenlongGold;
+        const brightStroke = isCodeMode ? palette.pulse : palette.shenlongBright;
+        const eyeGlow = isCodeMode ? palette.pulse : palette.shenlongEye;
+        const secondaryAccent = isCodeMode ? palette.violet : palette.shenlongGold;
+
+        ctx.save();
+
+        // 1. 鼻梁立体高光脊线 + 如意鼻端卷云双涡 + 颊颧颌缘微光 + 鹿角根部环座（单次合批描边）
+        ctx.strokeStyle = brightStroke;
+        ctx.lineWidth = Math.max(0.75, unit * 0.12);
+        ctx.globalAlpha = Math.min(1, palette.alpha * 1.45) * fade;
+        ctx.beginPath();
+        ctx.moveTo(head.x + head.tx * unit * 1.45, head.y + head.ty * unit * 1.45);
+        ctx.lineTo(head.x + head.tx * unit * 3.3, head.y + head.ty * unit * 3.3);
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
+          // 如意鼻端卷云双涡
+          const nxBase = head.x + head.tx * unit * 2.88 + head.nx * side * unit * 0.42;
+          const nyBase = head.y + head.ty * unit * 2.88 + head.ny * side * unit * 0.42;
+          ctx.moveTo(nxBase + head.tx * unit * 0.34, nyBase + head.ty * unit * 0.34);
+          ctx.quadraticCurveTo(
+            nxBase + head.tx * unit * 0.12 + head.nx * side * unit * 0.44,
+            nyBase + head.ty * unit * 0.12 + head.ny * side * unit * 0.44,
+            nxBase - head.tx * unit * 0.28 + head.nx * side * unit * 0.26,
+            nyBase - head.ty * unit * 0.28 + head.ny * side * unit * 0.26,
+          );
+          // 颊颧至鼻翼颌缘立体微光
+          ctx.moveTo(head.x + head.tx * unit * 2.45 + head.nx * side * unit * 0.68, head.y + head.ty * unit * 2.45 + head.ny * side * unit * 0.68);
+          ctx.quadraticCurveTo(
+            head.x + head.tx * unit * 1.38 + head.nx * side * unit * 1.46,
+            head.y + head.ty * unit * 1.38 + head.ny * side * unit * 1.46,
+            head.x + head.tx * unit * 0.52 + head.nx * side * unit * 1.56,
+            head.y + head.ty * unit * 0.52 + head.ny * side * unit * 1.56,
+          );
+          // 双鹿角根部金/晶环座
+          const rBaseX = head.x - head.tx * unit * 0.08 + head.nx * side * unit * 0.88;
+          const rBaseY = head.y - head.ty * unit * 0.08 + head.ny * side * unit * 0.88;
+          ctx.moveTo(rBaseX + head.tx * unit * 0.26 - head.nx * side * unit * 0.18, rBaseY + head.ty * unit * 0.26 - head.ny * side * unit * 0.18);
+          ctx.quadraticCurveTo(
+            rBaseX + head.tx * unit * 0.06 + head.nx * side * unit * 0.14,
+            rBaseY + head.ty * unit * 0.06 + head.ny * side * unit * 0.14,
+            rBaseX - head.tx * unit * 0.34 + head.nx * side * unit * 0.22,
+            rBaseY - head.ty * unit * 0.34 + head.ny * side * unit * 0.22,
+          );
+        }
+        ctx.stroke();
+
+        // 2. 额心宝纹 / 龙额印（实体龙鎏金宝印 / 数字龙 AI 菱晶节点 + 量子微光框）
+        const crestX = head.x + head.tx * unit * 1.25;
+        const crestY = head.y + head.ty * unit * 1.25;
+        const crestL = unit * 0.44;
+        const crestW = unit * 0.24;
+        ctx.fillStyle = eyeGlow;
+        ctx.globalAlpha = Math.min(1, palette.alpha * 2.15) * fade;
+        ctx.beginPath();
+        ctx.moveTo(crestX + head.tx * crestL, crestY + head.ty * crestL);
+        ctx.lineTo(crestX + head.nx * crestW, crestY + head.ny * crestW);
+        ctx.lineTo(crestX - head.tx * crestL * 0.85, crestY - head.ty * crestL * 0.85);
+        ctx.lineTo(crestX - head.nx * crestW, crestY - head.ny * crestW);
+        ctx.closePath();
+        ctx.fill();
+        if (isCodeMode) {
+          ctx.strokeStyle = palette.cyan;
+          ctx.lineWidth = Math.max(0.6, unit * 0.085);
+          ctx.globalAlpha = Math.min(1, palette.alpha * 1.55) * fade;
+          ctx.stroke();
+        }
+
+        carveEyes(ctx, head, unit, gaze, palette, fade, isCodeMode);
+
+        // 4. 双侧烈焰龙眉（含飞扬副眉丝）+ 鹿角角骨高光脊线
+        ctx.strokeStyle = brightStroke;
+        ctx.lineWidth = Math.max(0.8, unit * 0.13);
+        ctx.globalAlpha = Math.min(1, palette.alpha * 1.35) * fade;
+        ctx.beginPath();
+        const hornTipSpan = unit * (2.65 + thrust * 0.25);
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
+          // 烈焰主眉脊
+          ctx.moveTo(head.x + head.tx * unit * 2.22 + head.nx * side * unit * 0.56, head.y + head.ty * unit * 2.22 + head.ny * side * unit * 0.56);
+          ctx.quadraticCurveTo(
+            head.x + head.tx * unit * 1.48 + head.nx * side * unit * 1.32,
+            head.y + head.ty * unit * 1.48 + head.ny * side * unit * 1.32,
+            head.x + head.tx * unit * 0.35 + head.nx * side * unit * 1.66,
+            head.y + head.ty * unit * 0.35 + head.ny * side * unit * 1.66,
+          );
+          // 飞扬烈焰副眉丝（同批描边，零额外 draw call）
+          ctx.moveTo(head.x + head.tx * unit * 1.78 + head.nx * side * unit * 0.94, head.y + head.ty * unit * 1.78 + head.ny * side * unit * 0.94);
+          ctx.quadraticCurveTo(
+            head.x + head.tx * unit * 1.05 + head.nx * side * unit * 1.56,
+            head.y + head.ty * unit * 1.05 + head.ny * side * unit * 1.56,
+            head.x + head.tx * unit * 0.14 + head.nx * side * unit * 1.92,
+            head.y + head.ty * unit * 0.14 + head.ny * side * unit * 1.92,
+          );
+          // 鹿角主枝高光骨脊
+          const baseX = head.x + head.tx * unit * 0.05 + head.nx * side * unit * 0.85;
+          const baseY = head.y + head.ty * unit * 0.05 + head.ny * side * unit * 0.85;
+          const fork1X = neck.x - neck.tx * unit * 0.55 + neck.nx * side * unit * 1.85;
+          const fork1Y = neck.y - neck.ty * unit * 0.55 + neck.ny * side * unit * 1.85;
+          const tine1X = neck.x + neck.tx * unit * 0.45 + neck.nx * side * unit * 2.75;
+          const tine1Y = neck.y + neck.ty * unit * 0.45 + neck.ny * side * unit * 2.75;
+          const tipX = spine[7].x - spine[7].tx * unit * 0.95 + spine[7].nx * side * hornTipSpan;
+          const tipY = spine[7].y - spine[7].ty * unit * 0.95 + spine[7].ny * side * hornTipSpan;
+          ctx.moveTo(baseX, baseY);
+          ctx.quadraticCurveTo(fork1X, fork1Y, tipX, tipY);
+          ctx.moveTo(fork1X, fork1Y);
+          ctx.quadraticCurveTo(
+            (fork1X + tine1X) * 0.5 + head.tx * unit * 0.12,
+            (fork1Y + tine1Y) * 0.5 + head.ty * unit * 0.12,
+            tine1X,
+            tine1Y,
+          );
+          // 后叉高光
+          const fork2X = midNeck.x - midNeck.tx * unit * 0.55 + midNeck.nx * side * unit * 2.25;
+          const fork2Y = midNeck.y - midNeck.ty * unit * 0.55 + midNeck.ny * side * unit * 2.25;
+          const tine2X = midNeck.x + midNeck.tx * unit * 0.18 + midNeck.nx * side * unit * 3.1;
+          const tine2Y = midNeck.y + midNeck.ty * unit * 0.18 + midNeck.ny * side * unit * 3.1;
+          ctx.moveTo(fork2X, fork2Y);
+          ctx.lineTo(tine2X, tine2Y);
+        }
+        ctx.stroke();
+
+        // 5. 分层飘逸 S 形双长主龙须 + 细副须丝 + 双侧火焰腮鬃与颈鬣
+        const whiskerWave = progress * Math.PI * 20;
+        ctx.strokeStyle = primaryStroke;
+        ctx.lineWidth = Math.max(0.9, unit * 0.15);
+        ctx.globalAlpha = Math.min(1, palette.alpha * 1.35) * fade;
+        ctx.beginPath();
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
+          const wStartX = head.x + head.tx * unit * 2.76 + head.nx * side * unit * 0.62;
+          const wStartY = head.y + head.ty * unit * 2.76 + head.ny * side * unit * 0.62;
+          const f1 = Math.sin(whiskerWave + side) * unit * 0.68;
+          const f2 = Math.sin(whiskerWave - 1.7 + side) * unit * 1.18;
+          const f3 = Math.sin(whiskerWave - 3.2 + side) * unit * .98 + gaze.whisker * unit * 3.8;
+          const cp1X = wStartX - head.tx * unit * 1.45 + head.nx * (side * unit * 1.65 + f1);
+          const cp1Y = wStartY - head.ty * unit * 1.45 + head.ny * (side * unit * 1.65 + f1);
+          const midX = wStartX - head.tx * unit * 3.55 + head.nx * (side * unit * 1.98 + f2);
+          const midY = wStartY - head.ty * unit * 3.55 + head.ny * (side * unit * 1.98 + f2);
+          const cp2X = wStartX - head.tx * unit * 5.35 + head.nx * (side * unit * 2.55 + f3);
+          const cp2Y = wStartY - head.ty * unit * 5.35 + head.ny * (side * unit * 2.55 + f3);
+          const endX = wStartX - head.tx * unit * 7.25 + head.nx * (side * unit * 2.25 + f3 * 0.92);
+          const endY = wStartY - head.ty * unit * 7.25 + head.ny * (side * unit * 2.25 + f3 * 0.92);
+          ctx.moveTo(wStartX, wStartY);
+          ctx.quadraticCurveTo(cp1X, cp1Y, midX, midY);
+          ctx.quadraticCurveTo(cp2X, cp2Y, endX, endY);
+        }
+        ctx.stroke();
+
+        // 副须丝 + 双层火焰腮鬃（更细更飘逸）
+        ctx.strokeStyle = secondaryAccent;
+        ctx.lineWidth = Math.max(0.65, unit * 0.1);
+        ctx.globalAlpha = palette.alpha * 1.05 * fade;
+        ctx.beginPath();
+        for (let sIdx = 0; sIdx < 2; sIdx++) {
+          const side = sIdx === 0 ? -1 : 1;
+          const f1 = Math.sin(whiskerWave + side) * unit * 0.52;
+          const f2 = Math.sin(whiskerWave - 1.6 + side) * unit * 0.9;
+          // 副须丝
+          const sStartX = head.x + head.tx * unit * 2.48 + head.nx * side * unit * 0.72;
+          const sStartY = head.y + head.ty * unit * 2.48 + head.ny * side * unit * 0.72;
+          ctx.moveTo(sStartX, sStartY);
+          ctx.quadraticCurveTo(
+            sStartX - head.tx * unit * 1.7 + head.nx * (side * unit * 1.38 + f1),
+            sStartY - head.ty * unit * 1.7 + head.ny * (side * unit * 1.38 + f1),
+            sStartX - head.tx * unit * 3.85 + head.nx * (side * unit * 1.52 + f2),
+            sStartY - head.ty * unit * 3.85 + head.ny * (side * unit * 1.52 + f2),
+          );
+          // 前层火焰腮鬃
+          const m1X = head.x + head.tx * unit * 0.62 + head.nx * side * unit * 1.62;
+          const m1Y = head.y + head.ty * unit * 0.62 + head.ny * side * unit * 1.62;
+          ctx.moveTo(m1X, m1Y);
+          ctx.quadraticCurveTo(
+            m1X - head.tx * unit * 1.35 + head.nx * (side * unit * 0.92 + f1 * 0.45),
+            m1Y - head.ty * unit * 1.35 + head.ny * (side * unit * 0.92 + f1 * 0.45),
+            m1X - head.tx * unit * 2.95 + head.nx * (side * unit * 0.58 + f2 * 0.35),
+            m1Y - head.ty * unit * 2.95 + head.ny * (side * unit * 0.58 + f2 * 0.35),
+          );
+          // 后层火焰颈鬣
+          const m2X = head.x + head.tx * unit * 0.12 + head.nx * side * unit * 1.32;
+          const m2Y = head.y + head.ty * unit * 0.12 + head.ny * side * unit * 1.32;
+          ctx.moveTo(m2X, m2Y);
+          ctx.quadraticCurveTo(
+            m2X - head.tx * unit * 1.55 + head.nx * (side * unit * 0.85 - f1 * 0.35),
+            m2Y - head.ty * unit * 1.55 + head.ny * (side * unit * 0.85 - f1 * 0.35),
+            m2X - head.tx * unit * 3.45 + head.nx * (side * unit * 0.48 + f2 * 0.28),
+            m2Y - head.ty * unit * 3.45 + head.ny * (side * unit * 0.48 + f2 * 0.28),
+          );
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      function paintBodyScales(ctx, bodyPath, spine, unit, progress, thrust, palette, fade, isCodeMode) {
+        ctx.save();
+        if (bodyPath) ctx.clip(bodyPath);
+        else ctx.clip();
+        paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode);
+        ctx.restore();
+      }
+
+      const paintDigitalAccents = (ctx, spine, unit, progress, thrust, palette, fade, isCodeMode, gaze) => {
+        const accentSpace = (x, y) => {
+          const canvasSpace = Math.min(x, width - x, y, orbit.effectsBottom - y);
+          const card = orbit.composer;
+          if (!card) return canvasSpace;
+          const dx = Math.max(card.left - x, x - card.right, 0);
+          const dy = Math.max(card.top - y, y - card.bottom, 0);
+          const cardSpace = Math.hypot(dx, dy) - 10;
+          return Math.min(canvasSpace, cardSpace);
+        };
+        const n = spine.length;
+        const wakeFontPx = Math.max(8, Math.round(unit * 1.24));
+        if (wakeFontPx !== cachedWakeFontUnit) {
+          cachedWakeFontUnit = wakeFontPx;
+          cachedWakeFont = `600 ${wakeFontPx}px ${palette.fontFamily}`;
+        }
+
+        if (isCodeMode) {
+          // 2. 脊柱光脉（实体龙为鎏金龙脊 / 数字龙为 AI 极光紫青神经双脉）+ 4 枚游走菱形光核
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(spine[1].x, spine[1].y);
+          for (let i = 2; i < n - 1; i++) {
+            ctx.quadraticCurveTo(
+              spine[i].x,
+              spine[i].y,
+              (spine[i].x + spine[i + 1].x) * 0.5,
+              (spine[i].y + spine[i + 1].y) * 0.5,
+            );
+          }
+          ctx.strokeStyle = isCodeMode ? palette.violet : palette.shenlongGold;
+          ctx.lineWidth = Math.max(1.1, unit * 0.24);
+          ctx.globalAlpha = palette.alpha * (isCodeMode ? 0.9 : 0.95) * fade;
+          ctx.stroke();
+          ctx.strokeStyle = isCodeMode ? palette.cyan : palette.shenlongBright;
+          ctx.lineWidth = Math.max(0.65, unit * 0.11);
+          ctx.globalAlpha = palette.alpha * 0.85 * fade;
+          ctx.stroke();
+
+          ctx.fillStyle = isCodeMode ? palette.pulse : palette.shenlongEye;
+          ctx.globalAlpha = Math.min(1, palette.alpha * 1.95) * fade;
+          const pulseLen = unit * (0.44 + thrust * 0.26);
+          const pulseWid = pulseLen * 0.54;
+          ctx.beginPath();
+          for (let k = 0; k < 4; k++) {
+            const uPulse = 1 - ((progress * 3.1 + k * 0.25) % 1);
+            const idx = Math.min(n - 1, Math.max(1, Math.floor(uPulse * (n - 1))));
+            const pt = spine[idx];
+            ctx.moveTo(pt.x + pt.tx * pulseLen, pt.y + pt.ty * pulseLen);
+            ctx.lineTo(pt.x + pt.nx * pulseWid, pt.y + pt.ny * pulseWid);
+            ctx.lineTo(pt.x - pt.tx * pulseLen, pt.y - pt.ty * pulseLen);
+            ctx.lineTo(pt.x - pt.nx * pulseWid, pt.y - pt.ny * pulseWid);
+            ctx.closePath();
+          }
+          ctx.fill();
+
+          // 摆尾发力瞬间的细微能量波环（实体龙金光波纹 / 数字龙量子青波环）
+          if (thrust > 0.58) {
+            const pulsePhase = (thrust - 0.58) / 0.42;
+            const burst = spine[28];
+            const ringR = Math.max(0, Math.min(unit * (1.6 + pulsePhase * 2.8), accentSpace(burst.x, burst.y) - 2));
+            ctx.strokeStyle = isCodeMode ? palette.pulse : palette.shenlongBright;
+            ctx.lineWidth = Math.max(0.75, unit * 0.12);
+            ctx.globalAlpha = (1 - pulsePhase) * palette.alpha * 0.95 * fade;
+            ctx.beginPath();
+            ctx.arc(burst.x, burst.y, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 3. 精雕龙头细节刻画
+        paintDragonHeadDetails(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode, gaze);
+
+        // 4. 摆尾尾流：实体中国神龙挥洒鎏金祥云流焰与金星芒；数字化神龙甩出 AI-Native 量化/AI 符号流
+        ctx.save();
+        const wakeCount = 22;
+        const driftScale = unit * (3.0 + thrust * 3.0);
+        const alphaBoost = palette.alpha * (0.62 + thrust * 0.45) * fade;
+        if (isCodeMode) {
+          ctx.font = cachedWakeFont;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const symCount = CANGCHI_SYMBOLS.length;
+          for (let k = 0; k < wakeCount; k++) {
+            const frac = (k + 1) / wakeCount;
+            const anchorIdx = Math.min(n - 1, Math.floor(n * (0.38 + frac * 0.62)));
+            const pt = spine[anchorIdx];
+            const phase = (progress * 3.2 + k * 0.17) % 1;
+            const alpha = (1 - phase) * alphaBoost;
+            if (alpha < 0.02) continue;
+            const spread = (k % 2 === 0 ? 1 : -1) * (unit * (0.72 + phase * 3.0));
+            const driftBack = phase * driftScale;
+            const px = pt.x - pt.tx * driftBack + pt.nx * spread;
+            const py = pt.y - pt.ty * driftBack + pt.ny * spread;
+            ctx.globalAlpha = alpha * smoothStep(unit * 1.15, unit * 2.1, accentSpace(px, py));
+            ctx.fillStyle = k % 4 === 0 ? palette.pulse : k % 3 === 0 ? palette.violet : k % 2 === 0 ? palette.cyan : palette.ink;
+            if (k % 2 === 0) {
+              const sym = CANGCHI_SYMBOLS[(k + Math.floor(progress * 12)) % symCount];
+              ctx.fillText(sym, px, py);
+            } else if (k % 3 === 0) {
+              ctx.fillRect(px - unit * 0.72, py - 0.65, unit * 1.44, 1.3);
+            } else {
+              const sq = Math.max(1.6, (1 - phase) * unit * 0.5);
+              ctx.fillRect(px - sq * 0.5, py - sq * 0.5, sq, sq);
+            }
+          }
+        } else {
+          // 实体神龙：祥云流焰丝缕（按金/耀金双批合批 stroke）+ 鎏金赤焰星芒微粒
+          ctx.lineWidth = Math.max(0.7, unit * 0.11);
+          for (let bucket = 0; bucket < 2; bucket++) {
+            ctx.strokeStyle = bucket === 0 ? palette.shenlongBright : palette.shenlongGold;
+            ctx.globalAlpha = alphaBoost * (bucket === 0 ? 0.62 : 0.48);
+            ctx.beginPath();
+            for (let k = bucket * 3; k < wakeCount; k += 6) {
+              const frac = (k + 1) / wakeCount;
+              const anchorIdx = Math.min(n - 1, Math.floor(n * (0.36 + frac * 0.64)));
+              const pt = spine[anchorIdx];
+              const phase = (progress * 3.0 + k * 0.17) % 1;
+              if ((1 - phase) * alphaBoost < 0.02) continue;
+              const side = k % 2 === 0 ? 1 : -1;
+              const spread = side * (unit * (0.68 + phase * 2.8));
+              const driftBack = phase * driftScale;
+              const px = pt.x - pt.tx * driftBack + pt.nx * spread;
+              const py = pt.y - pt.ty * driftBack + pt.ny * spread;
+              if (accentSpace(px, py) < unit * 1.15) continue;
+              const arcLen = unit * (0.85 + (1 - phase) * 0.6);
+              ctx.moveTo(px + pt.tx * arcLen * 0.4, py + pt.ty * arcLen * 0.4);
+              ctx.quadraticCurveTo(
+                px - pt.tx * arcLen * 0.1 + pt.nx * side * unit * 0.5,
+                py - pt.ty * arcLen * 0.1 + pt.ny * side * unit * 0.5,
+                px - pt.tx * arcLen * 0.65,
+                py - pt.ty * arcLen * 0.65,
+              );
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      };
+
+      const paint = (now) => {
+        mainCtx.clearRect(0, 0, width, height);
+        if (startedAt === null) return;
+        const progress = (now - startedAt) / CANGCHI_DURATION_MS;
+        if (progress >= 1) {
+          startedAt = null;
           return;
         }
-        prepareCanvas();
-        clear();
-        setStage(cangchiStage(elapsed));
-        const digital = activeMode === 'code';
-        paintCangchi(ctx, lane, spine, palettes[activeMode], elapsed, digital, opacity, seal);
-        hasPaint = true;
-        if (!rafId && typeof requestAnimationFrame === 'function') rafId = requestAnimationFrame(tick);
-      }
 
-      function tick(now) {
+        // 统一圆润笔触与转角，消除鹿角、龙爪、眉梢与龙须末端的毛边尖刺
+        mainCtx.lineCap = 'round';
+        mainCtx.lineJoin = 'round';
+
+        const { cx, cy, rx, ry, sceneH, badgeX, badgeY, wide } = orbit;
+        const { spine, unit, thrust } = buildDragonSpine(progress, cx, cy, rx, ry, sceneH, spinePool, wide);
+        const gaze = bendNeck(spine, progress, badgeX, badgeY);
+        const fade = Math.min(1, progress * 16, (1 - progress) * 19);
+        const palette = cachedPalette;
+        const isCodeMode = activeMode === 'code';
+
+        // 起势（0..0.15）与潜龙归印收势（0.82..1）处的龙印回响
+        if (progress < 0.16) {
+          const intro = Math.sin((progress / 0.16) * Math.PI);
+          paintEmblemEcho(mainCtx, spine[0].x, spine[0].y, intro, 0.85 + progress * 1.5, palette, fade, isCodeMode);
+        } else if (progress > 0.82) {
+          const outro = Math.sin(((progress - 0.82) / 0.18) * Math.PI);
+          paintEmblemEcho(mainCtx, spine[0].x, spine[0].y, outro, 0.9 + (progress - 0.82) * 1.8, palette, fade, isCodeMode);
+        }
+
+        if (isCodeMode) {
+          ensureCodeTexture();
+          // 浏览器环境将龙身路径单次编译为 Path2D，同时复用于离屏遮罩与主画布描边/底衬，省去一半路径构造成本
+          const bodyPath = hasPath2DGeometry ? new Path2D() : null;
+          if (bodyPath) traceDragonBody(bodyPath, spine, unit, thrust);
+
+          maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          maskCtx.clearRect(0, 0, width, height);
+          maskCtx.save();
+          maskCtx.fillStyle = '#ffffff';
+          if (bodyPath) {
+            maskCtx.fill(bodyPath);
+          } else {
+            traceDragonBody(maskCtx, spine, unit, thrust);
+            maskCtx.fill();
+          }
+          maskCtx.restore();
+
+          // 纹理只与离屏的龙身遮罩合成，主画布保留起势与收势的龙印。
+          maskCtx.save();
+          maskCtx.globalCompositeOperation = 'source-in';
+          maskCtx.drawImage(textCanvas, 0, 0, width, height);
+          maskCtx.restore();
+
+          // AI-Native 极光渐变底衬与细腻霓虹轮廓，确保龙头、鹿角、龙爪与三叉云焰尾梢清晰通透
+          const head = spine[0];
+          const tail = spine[spine.length - 1];
+          const aiGrad = mainCtx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+          aiGrad.addColorStop(0, palette.ink);
+          aiGrad.addColorStop(0.5, palette.violet);
+          aiGrad.addColorStop(1, palette.cyan);
+
+          mainCtx.save();
+          mainCtx.fillStyle = aiGrad;
+          mainCtx.globalAlpha = palette.alpha * 0.2 * fade;
+          mainCtx.strokeStyle = palette.cyan;
+          mainCtx.lineWidth = Math.max(0.75, unit * 0.12);
+          if (bodyPath) {
+            mainCtx.fill(bodyPath);
+            mainCtx.globalAlpha = palette.alpha * 0.64 * fade;
+            mainCtx.stroke(bodyPath);
+          } else {
+            traceDragonBody(mainCtx, spine, unit, thrust);
+            mainCtx.fill();
+            mainCtx.globalAlpha = palette.alpha * 0.64 * fade;
+            mainCtx.stroke();
+          }
+          mainCtx.restore();
+
+          mainCtx.save();
+          mainCtx.globalAlpha = Math.min(1, palette.alpha * 1.52) * fade;
+          mainCtx.drawImage(maskCanvas, 0, 0, width, height);
+          mainCtx.restore();
+
+          paintBodyScales(mainCtx, bodyPath, spine, unit, progress, thrust, palette, fade, true);
+          paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, true, gaze);
+          return;
+        }
+
+        // pixels 模式：传统中国神龙御色（朱砂赤红躯干 + 鎏金胸肩龙头过渡 + 鎏金描边 + 精雕龙头与叠鳞）
+        const head = spine[0];
+        const tail = spine[spine.length - 1];
+        const grad = mainCtx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+        grad.addColorStop(0, palette.shenlongBody);
+        grad.addColorStop(0.58, palette.shenlongBody);
+        grad.addColorStop(0.86, palette.shenlongGold);
+        grad.addColorStop(1, palette.shenlongBright);
+
+        mainCtx.save();
+        traceDragonBody(mainCtx, spine, unit, thrust);
+        mainCtx.fillStyle = grad;
+        mainCtx.globalAlpha = palette.alpha * 0.76 * fade;
+        mainCtx.fill();
+        mainCtx.strokeStyle = palette.shenlongGold;
+        mainCtx.lineWidth = Math.max(0.85, unit * 0.14);
+        mainCtx.globalAlpha = palette.alpha * 0.96 * fade;
+        mainCtx.stroke();
+        mainCtx.restore();
+
+        paintBodyScales(mainCtx, null, spine, unit, progress, thrust, palette, fade, false);
+        paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, false, gaze);
+      };
+
+      const scheduleTick = () => {
+        if (!rafId && startedAt !== null && typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(tick);
+        }
+      };
+
+      const tick = (now) => {
         rafId = 0;
-        if (startedAt !== null) display(now);
-      }
+        if (!drawable()) return;
+        if (!moving()) { stop(); return; }
+        if (now - lastFrameAt + 0.5 >= CANGCHI_FRAME_MS) {
+          paint(now);
+          lastFrameAt = now;
+        }
+        scheduleTick();
+      };
 
-      function start(now) {
-        pending = false;
+      const resize = () => {
+        const nextW = canvas.clientWidth || 0;
+        const nextH = canvas.clientHeight || 0;
+        if (nextW <= 0 || nextH <= 0) {
+          width = nextW;
+          height = nextH;
+          if (startedAt !== null) pausedAt ??= currentTime();
+          cancelTick();
+          syncReplayAvailability();
+          return;
+        }
+        const nextDpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
+        const pixelW = Math.round(nextW * nextDpr);
+        const pixelH = Math.round(nextH * nextDpr);
+        if (nextW !== width || nextH !== height || nextDpr !== dpr) codeTextureDirty = true;
+        width = nextW;
+        height = nextH;
+        dpr = nextDpr;
+        if (canvas.width !== pixelW || canvas.height !== pixelH) {
+          canvas.width = pixelW;
+          canvas.height = pixelH;
+        }
+        mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        orbit = orbitLayout(canvas, width, height);
+        refreshTheme();
+        if (startedAt !== null) {
+          const now = currentTime();
+          if (pausedAt !== null) {
+            startedAt += now - pausedAt;
+            pausedAt = null;
+          }
+          if (drawable() && moving()) {
+            paint(now);
+            scheduleTick();
+          }
+        } else if (autoplayPending) play();
+        syncReplayAvailability();
+      };
+
+      const scheduleResize = ([entry]) => {
+        if (disposed) return;
+        if (entry.contentRect.width <= 0 || entry.contentRect.height <= 0) {
+          resize();
+          return;
+        }
+        if (layoutRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          layoutRaf = requestAnimationFrame(() => {
+            layoutRaf = 0;
+            resize();
+          });
+        } else {
+          resize();
+        }
+      };
+
+      const scheduleTheme = () => {
+        if (disposed || themeRaf) return;
+        const run = () => {
+          themeRaf = 0;
+          if (disposed) return;
+          syncReplayAvailability();
+          if (!moving()) { stop(); return; }
+          if (autoplayPending) {
+            resize();
+            return;
+          }
+          if (refreshTheme() && startedAt !== null && drawable()) {
+            paint(currentTime());
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') themeRaf = requestAnimationFrame(run);
+        else run();
+      };
+
+      const onVisibility = () => {
+        if (disposed) return;
+        if (doc.hidden) {
+          if (startedAt !== null) pausedAt ??= currentTime();
+          cancelTick();
+          return;
+        }
+        if (autoplayPending) {
+          resize();
+          return;
+        }
+        if (startedAt !== null && moving() && drawable()) {
+          const now = currentTime();
+          if (pausedAt !== null) {
+            startedAt += now - pausedAt;
+            pausedAt = null;
+          }
+          lastFrameAt = -Infinity;
+          paint(now);
+          scheduleTick();
+        }
+      };
+
+      const play = () => {
+        if (!moving() || !drawable()) return;
+        autoplayPending = false;
         cancelTick();
         pausedAt = null;
-        editedAt = null;
-        startedAt = now;
-        activeMode = activeMode === 'pixels' ? 'code' : 'pixels';
-        canvas.setAttribute('data-heluo-cangchi-mode', activeMode);
-        display(now);
-      }
+        activeMode = nextMode;
+        nextMode = activeMode === 'pixels' ? 'code' : 'pixels';
+        canvas.setAttribute?.('data-heluo-cangchi-mode', activeMode);
+        startedAt = currentTime();
+        lastFrameAt = -Infinity;
+        paint(startedAt);
+        scheduleTick();
+      };
 
-      function refreshLayout() {
-        if (disposed) return;
-        const now = currentTime();
-        if (!moving()) {
-          stop();
-          seat.setAvailable(false);
-        } else if (!updateLane()) suspend(now, !doc.hidden && lane.width > 0 && lane.height > 0);
-        else if (startedAt !== null) display(now);
-        else if (pending) start(now);
-      }
-
-      function scheduleLayout() {
-        if (disposed || layoutRaf) return;
-        if (typeof requestAnimationFrame !== 'function') {
-          refreshLayout();
-          return;
-        }
-        layoutRaf = requestAnimationFrame(() => {
-          layoutRaf = 0;
-          refreshLayout();
-        });
-      }
-
-      function refreshTheme() {
-        if (disposed) return;
-        palettes = readCangchiPalettes(canvas);
-        scheduleLayout();
-      }
-
-      const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(refreshLayout) : null;
+      const sizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleResize) : null;
       sizeObserver?.observe(canvas);
-      const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(refreshTheme) : null;
+      const themeObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleTheme) : null;
       if (doc.documentElement) {
         themeObserver?.observe(doc.documentElement, {
           attributes: true,
           attributeFilter: ['data-ds-theme-source', 'data-ds-dark-theme', 'style', 'class'],
         });
       }
-      doc.addEventListener('visibilitychange', refreshLayout);
-      doc.addEventListener('scroll', scheduleLayout, true);
-      view.addEventListener?.('resize', scheduleLayout);
-      view.visualViewport?.addEventListener('resize', scheduleLayout);
-      view.visualViewport?.addEventListener('scroll', scheduleLayout);
-      motion?.addEventListener('change', refreshLayout);
-      dark?.addEventListener('change', refreshTheme);
+      const editorHost = canvas.closest('.heluo-hero-frame') ?? doc;
+      const editingEvents = ['beforeinput', 'input', 'compositionstart'];
+      const onEdit = (event) => {
+        if (startedAt === null || !event.target?.closest?.(HERO_EDITORS_SELECTOR)) return;
+        stop();
+      };
+      for (const event of editingEvents) editorHost.addEventListener(event, onEdit, true);
+      doc.addEventListener?.('visibilitychange', onVisibility);
+      media?.addEventListener?.('change', scheduleTheme);
+      darkMedia?.addEventListener?.('change', scheduleTheme);
+      resize();
 
-      function setAnchor(node) {
-        if (node === anchor) return;
-        if (anchor) sizeObserver?.unobserve?.(anchor);
-        anchor = node;
-        if (anchor) sizeObserver?.observe(anchor);
-        refreshLayout();
-      }
-
-      setAnchor(seat.anchor);
       return {
-        setAnchor,
-        play() {
-          if (updateLane()) start(currentTime());
-        },
-        endForEditing() {
-          pending = false;
-          if (pausedAt !== null) stop();
-          else if (startedAt !== null) editedAt ??= currentTime();
-        },
+        play,
         dispose() {
           disposed = true;
           stop();
-          seat.setAvailable(false);
-          if (layoutRaf) cancelAnimationFrame(layoutRaf);
+          maskCanvas.width = 0;
+          maskCanvas.height = 0;
+          textCanvas.width = 0;
+          textCanvas.height = 0;
+          syncReplayAvailability();
+          if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
+          if (themeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(themeRaf);
+          layoutRaf = 0;
+          themeRaf = 0;
           sizeObserver?.disconnect();
           themeObserver?.disconnect();
-          doc.removeEventListener('visibilitychange', refreshLayout);
-          doc.removeEventListener('scroll', scheduleLayout, true);
-          view.removeEventListener?.('resize', scheduleLayout);
-          view.visualViewport?.removeEventListener('resize', scheduleLayout);
-          view.visualViewport?.removeEventListener('scroll', scheduleLayout);
-          motion?.removeEventListener('change', refreshLayout);
-          dark?.removeEventListener('change', refreshTheme);
-          canvas.width = 0;
-          canvas.height = 0;
+          for (const event of editingEvents) editorHost.removeEventListener(event, onEdit, true);
+          doc.removeEventListener?.('visibilitychange', onVisibility);
+          media?.removeEventListener?.('change', scheduleTheme);
+          darkMedia?.removeEventListener?.('change', scheduleTheme);
         },
       };
     }
@@ -1533,9 +2427,11 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const useOrbitId = React.useId;
+
     /** 2 处右侧整体品牌徽章的数字四角光框，呼应数字苍螭视觉语言。 */
     function HeroBrandFrame() {
-      const uid = typeof React.useId === 'function' ? String(React.useId()).replace(/[^A-Za-z0-9_-]/gu, '_') : 'frame';
+      const uid = typeof useOrbitId === 'function' ? String(useOrbitId()).replace(/[^A-Za-z0-9_-]/gu, '_') : 'frame';
       const gradId = `heluo-emblem-ring-${uid}`;
       return h(
         'svg',
@@ -1561,39 +2457,29 @@ window.__ModuleLoader__.load({
       );
     }
 
-    const unavailableReplay = () => false;
-    const subscribeStaticReplay = () => () => {};
-
-    /** `conversation.hero.brand.mark`：锁标和徽章通过引用为所属帧槽提供坐标。 */
+    /** `conversation.hero.brand.mark`：右侧整体 Brand 锁标（底座化小原方圆徽章 + 「原启新境 智能工作台」 + 「小原办公 · XIAOYUAN WORK」），维持宿主类名。 */
     function HeroBrandMark({ size = 34, className } = {}) {
       const imgClass = className ? `${className} heluo-hero-mark-img` : 'heluo-hero-mark-img';
-      const seat = CangchiContext ? React.useContext(CangchiContext) : null;
-      const replayAvailable = React.useSyncExternalStore?.(
-        seat?.subscribe ?? subscribeStaticReplay,
-        seat?.canReplay ?? unavailableReplay,
-        unavailableReplay,
-      );
-      const anchorRef = React.useCallback?.((node) => seat?.setAnchor(node), [seat]);
-      const emblemRef = React.useCallback?.((node) => seat?.setEmblem(node), [seat]);
+      const replayAvailable = React.useSyncExternalStore?.(subscribeCangchiReplay, canReplayCangchi, () => false);
       const markProps = replayAvailable
         ? {
           className: 'heluo-hero-mark heluo-hero-mark-btn',
           type: 'button',
-          onClick: seat.replay,
+          onClick: triggerCangchiSwim,
           'aria-label': '重放苍螭动效',
           title: '重放苍螭动效',
         }
         : { className: 'heluo-hero-mark', 'aria-hidden': 'true' };
       return h(
         'span',
-        { ref: anchorRef, className: 'heluo-hero-brand', 'data-heluo-hero-brand': '1' },
+        { className: 'heluo-hero-brand', 'data-heluo-hero-brand': '1' },
         h(
           replayAvailable ? 'button' : 'span',
           { ...markProps, style: { '--heluo-hero-mark-size': `${size}px` } },
           h(HeroBrandFrame),
           h(
             'span',
-            { ref: emblemRef, className: 'heluo-hero-emblem', 'aria-hidden': 'true' },
+            { className: 'heluo-hero-emblem', 'aria-hidden': 'true' },
             h('span', { className: 'heluo-hero-emblem-grid' }),
             h('img', {
               src: HERO_MARK_ICON.src,
@@ -1635,46 +2521,27 @@ window.__ModuleLoader__.load({
 
     /** `conversation.hero.frame`：首页渲染装饰层，宿主子树在两种状态下保持同一父级和位置。 */
     function HeroFrameLayer({ hero, children } = {}) {
-      const seatRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
-      seatRef.current ??= createCangchiSeat();
-      const seat = seatRef.current;
-      const frameNodeRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
+      const orbitRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null };
       const bindCanvas = (node) => {
-        seat.player?.dispose();
-        seat.player = node ? attachCangchiAnimation(node, seat) : null;
+        orbitRef.current?.dispose?.();
+        orbitRef.current = node ? attachCangchiOrbit(node) : null;
       };
-      const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, [seat]) : bindCanvas;
-
-      const onEdit = React.useCallback((event) => {
-        if (event.target?.closest?.(HERO_EDITORS_SELECTOR)) seat.player?.endForEditing();
-      }, [seat]);
-      const frameRef = React.useCallback((node) => {
-        frameNodeRef.current?.removeEventListener?.('beforeinput', onEdit, true);
-        frameNodeRef.current = node;
-        // Lexical 可自行消费原生 beforeinput，编辑仍生效但不再派发 input。
-        node?.addEventListener?.('beforeinput', onEdit, true);
-      }, [onEdit]);
+      const canvasRef = typeof React.useCallback === 'function' ? React.useCallback(bindCanvas, []) : bindCanvas;
 
       const onClick = (event) => {
-        if (!seat.player || event?.button !== 0) return;
+        if (!orbitRef.current || event?.button !== 0) return;
         const target = event.target;
         const frame = event.currentTarget;
         if (!target || !frame || typeof target.closest !== 'function') return;
         if (target.closest(HERO_CONTROLS_SELECTOR)) return;
         const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
         if (selection && !selection.isCollapsed && frame.contains?.(selection.anchorNode)) return;
-        seat.replay();
+        orbitRef.current.play();
       };
 
-      const frame = h(
+      return h(
         'div',
-        {
-          className: 'heluo-hero-frame',
-          ref: hero ? frameRef : undefined,
-          onClick: hero ? onClick : undefined,
-          onInputCapture: hero ? onEdit : undefined,
-          onCompositionStartCapture: hero ? onEdit : undefined,
-        },
+        { className: 'heluo-hero-frame', onClick: hero ? onClick : undefined },
         hero ? h('div', { className: 'heluo-hero-ambient', 'aria-hidden': 'true' }) : null,
         hero ? h('canvas', {
           ref: canvasRef,
@@ -1684,7 +2551,6 @@ window.__ModuleLoader__.load({
         }) : null,
         children,
       );
-      return CangchiContext ? h(CangchiContext.Provider, { value: seat }, frame) : frame;
     }
 
     /** 已报告过的席位注册失败：同步路径上内外两层都会遇到同一个错误，只报一次。 */
@@ -1763,7 +2629,7 @@ window.__ModuleLoader__.load({
       name: 'forge-brand',
       inject,
       apply,
-      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri },
+      __test__: { applyBranding, linkKind, linkTakeover, metaTakeover, manifestDataUri, swimProgression, buildDragonSpine },
     };
   },
 });
