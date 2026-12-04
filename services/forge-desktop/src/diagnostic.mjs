@@ -226,3 +226,26 @@ export function diagnosisRecord({ at, result }) {
     oneLine(result?.hint) === '' ? '' : `建议：${clipped(result.hint, REMEDY_LIMIT)}`,
   ].filter(Boolean).join('\n');
 }
+
+/**
+ * Format a desktop IAM sign-in failure for the local diagnostic log.
+ * Records only controlled stage, error code, optional HTTP status and duration;
+ * never logs URLs, hostnames, paths, query parameters or raw exception messages.
+ *
+ * @param {{at: Date|string, stage?: string, code?: string, httpStatus?: number, durationMs?: number}} input
+ */
+export function iamLoginRecord({ at, stage, code, httpStatus, durationMs }) {
+  const safeToken = (value, fallback) => {
+    const text = oneLine(value);
+    return /^[A-Za-z0-9_.-]+$/u.test(text) ? text : fallback;
+  };
+  return [
+    `=== ${stamp(at)} 企业账号登录：失败 ===`,
+    `阶段：${safeToken(stage, 'unknown')}`,
+    `错误码：${safeToken(code, 'UNKNOWN')}`,
+    ...(Number.isInteger(httpStatus) ? [`HTTP 状态：${httpStatus}`] : []),
+    ...(typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0
+      ? [`耗时：${Math.round(durationMs)}ms`]
+      : []),
+  ].join('\n');
+}

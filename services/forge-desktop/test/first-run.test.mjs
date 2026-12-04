@@ -22,6 +22,7 @@ import {
   locateEnterpriseAssets,
   pruneManagedBackups,
   readEmbeddedDshVersion,
+  readDesktopIamPolicy,
   readFirstRunMarker,
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
@@ -496,4 +497,25 @@ test('an employee package with engineering-plugin is verified and handed to an i
     '--engineering', inspected.engineeringDirectory,
     '--json',
   ]);
+});
+
+test('readDesktopIamPolicy accepts only an explicit http origin and rejects paths, https or missing schema', (t) => {
+  const dir = temp(t);
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+
+  writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify({ schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example:8080' }));
+  assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: 'http://iam.corp.example:8080' });
+
+  const withCredentials = new URL('http://iam.corp.example');
+  withCredentials.username = 'user';
+  withCredentials.password = 'synthetic';
+  for (const bad of [
+    { schema: 'wrong/1', allowedHttpOrigin: 'http://iam.corp.example' },
+    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'https://iam.corp.example' },
+    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: 'http://iam.corp.example/path' },
+    { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: withCredentials.href },
+  ]) {
+    writeFileSync(join(dir, 'desktop-iam.json'), JSON.stringify(bad));
+    assert.deepEqual(readDesktopIamPolicy(dir), { allowedHttpOrigin: null });
+  }
 });

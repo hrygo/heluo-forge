@@ -189,6 +189,22 @@ export function resolveEmployeeConfig({ config, configPath, env } = {}) {
   return resolveBundleConfig({ configPath, allowSecret: true });
 }
 
+function desktopIamConfigFromConfig(config) {
+  if (config?.iam?.allowInsecureHttp !== true) return null;
+  for (const candidate of [config.iam.authorizationEndpoint, config.iam.issuer, config.iam.discoveryUrl]) {
+    if (typeof candidate !== 'string' || candidate.trim() === '') continue;
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === 'http:') {
+        return { schema: 'heluo-desktop-iam/1', allowedHttpOrigin: url.origin };
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 function readReleaseManifest(path) {
   let release;
   try {
@@ -348,6 +364,10 @@ export function buildEmployeePackage(input) {
     const desktopUpdate = input.env !== undefined ? desktopUpdateConfigFromEnv(input.env) : null;
     if (desktopUpdate !== null) {
       writeFileSync(join(content, 'desktop-update.json'), stableJson(desktopUpdate));
+    }
+    const desktopIam = desktopIamConfigFromConfig(config);
+    if (desktopIam !== null) {
+      writeFileSync(join(content, 'desktop-iam.json'), stableJson(desktopIam));
     }
 
     // Key names only: `config` is never read below this point.
