@@ -38,7 +38,10 @@ export function apply(ctx) {
       const input = JSON.parse(process.env.FORGE_HOST_INPUT);
       if (input.waitForReady) await new Promise(resolve => root.get('appReady').onReady(resolve));
       const result = { before: snapshot(root) };
-      if (input.waitForReady) result.credentialsMounted = Boolean(root.get('credentials'));
+      if (input.waitForReady) {
+        result.credentialsMounted = Boolean(root.get('credentials'));
+        result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;
+      }
       if (input.reload === 'drop-iam') {
         const hmr = root.get('hmr');
         if (!hmr) throw new Error('the isolated Host profile needs native profile HMR');

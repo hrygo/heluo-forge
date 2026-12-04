@@ -202,6 +202,15 @@ function inputsOf(profile, dir, host, bootTime) {
   return layers === null ? null : Object.fromEntries([...inputs, [rootPath, sha256(root)], ...layers]);
 }
 
+/** Observe the live base admission contract without subscribing to its dependencies. */
+export function hasReadyCliIam(ctx, profileName) {
+  const key = 'forgeEnterpriseBase';
+  const base = ctx.get(key);
+  return base?.contractVersion === 1 && base.packageName === ENTERPRISE && base.profile === profileName
+    && typeof base.version === 'string' && base.version !== '' && ctx.get(`${key}@${base.version}`) === base
+    && typeof ctx.get('iam')?.getSession === 'function';
+}
+
 /** Use the live Loader row's origin and the pinned resolver, not only package metadata. */
 export function activeCliPolicyDirectory(ctx) {
   const entries = [...(ctx.get('loader')?.entries() ?? [])];

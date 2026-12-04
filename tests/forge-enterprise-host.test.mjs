@@ -381,14 +381,15 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
-for (const { name, profile, overlay, obstruct = false, bound } of [
-  { name: 'Web', profile: 'web', bound: true },
+for (const { name, profile, overlay, disabledIam = false, obstruct = false, bound } of [
+  { name: 'Web before sign-in', profile: 'web', bound: true },
+  { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
   { name: 'Web with an unusable generation path', profile: 'web', obstruct: true, bound: false },
 ]) {
   test(`real Host CLI binding: ${name}`, options, (t) => {
-    const fixture = setup(t, { managed: true, installed: [], profile });
+    const fixture = setup(t, { managed: true, installed: [], profile, disabledIam });
     const dir = realpathSync(fixture.dir);
     const desktop = profile === 'heluo-desktop';
     const installId = 'synthetic-host-install';
@@ -407,6 +408,14 @@ for (const { name, profile, overlay, obstruct = false, bound } of [
     const result = fixture.boot({ waitForReady: true }, ...args);
     assert.equal(result.credentialsMounted, true);
     assert.equal(existsSync(marker), true);
+    if (disabledIam) {
+      assert.equal(result.before.policyMounted, true, 'the policy alone does not establish readiness');
+      assert.equal(result.before.base, null);
+      assert.equal(result.iamSignedIn, null, 'the Host has no IAM service');
+    } else if (bound) {
+      assert.equal(result.before.base?.profile, profile);
+      assert.equal(result.iamSignedIn, false, 'publishing does not require a signed-in user');
+    }
     if (!obstruct) {
       const { bindingId } = JSON.parse(readFileSync(activation));
       const receipt = join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);

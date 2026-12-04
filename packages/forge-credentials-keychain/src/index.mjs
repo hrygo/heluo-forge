@@ -6,7 +6,7 @@ import { createKeychainProvider, KeychainProviderError, namespacePrefixes } from
 import { createJointStore, JOINT_STORE_SERVICE } from './joint-store.mjs';
 import { createIamClientSecretSource, readIamSession, storeIamClientSecret } from './iam-client-secret.mjs';
 import { selectDefaultStoreDirectory } from './default-store-directory.mjs';
-import { activeCliPolicyDirectory, prepareCliBinding } from './cli-binding.mjs';
+import { activeCliPolicyDirectory, hasReadyCliIam, prepareCliBinding } from './cli-binding.mjs';
 
 export const name = 'forge-credentials-keychain';
 export const inject = [];
@@ -242,7 +242,8 @@ export function apply(ctx, rawConfig = {}) {
     throw new KeychainProviderError('KEYCHAIN_HOST_UNAVAILABLE', 'ctx.effect is required to own the provider lifecycle');
   }
 
-  const publishCliBinding = prepareCliBinding(ctx.get('profileContext'), {
+  const profile = ctx.get('profileContext');
+  const publishCliBinding = prepareCliBinding(profile, {
     resolution: ctx.get('pluginPackages')?.resolution,
     onUnavailable: (reason) => {
       const repair = reason === 'registration-withdrawn' ? '请修复命令行登记并重新启动对应 Host。' : '请检查绑定文件位置并重新启动对应 Host。';
@@ -373,11 +374,13 @@ export function apply(ctx, rawConfig = {}) {
             if (closed) return;
             let published = false;
             try {
-              const policyDirectory = activeCliPolicyDirectory(ctx);
-              published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory });
-            } catch { /* An unavailable Host resolution cannot establish CLI readiness. */ }
+              if (hasReadyCliIam(ctx, profile.name)) {
+                const policyDirectory = activeCliPolicyDirectory(ctx);
+                published = publishCliBinding({ directory: resolvedDirectory, ...namespace, policyDirectory });
+              }
+            } catch { /* An unavailable Host service or resolution cannot establish CLI readiness. */ }
             if (!published) {
-              try { ctx.logger?.warn?.('CLI 绑定未确认。请核对对应 Host 的企业底座和研发组合策略后重启。'); } catch { /* Reporting is optional. */ }
+              try { ctx.logger?.warn?.('CLI 绑定未确认。请核对对应 Host 的企业底座、IAM 服务与组合策略后重启。'); } catch { /* Reporting is optional. */ }
             }
           }));
         }
