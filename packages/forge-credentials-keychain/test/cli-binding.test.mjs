@@ -5,10 +5,11 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { activeCliPolicyDirectory, prepareCliBinding } from '../src/cli-binding.mjs';
 import { prepareCliStore } from '../src/cli-store-binding.mjs';
-import { apply, createMemoryBackend } from '../src/index.mjs';
+import { apply, createMemoryBackend, setIamClientSecret, setManagedIamClientSecret } from '../src/index.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const policyFiles = ['index', 'installer', 'gate', 'store-protection', 'pipeline', 'rule-input'];
@@ -112,6 +113,59 @@ test('managed Host receipt captures the mounted namespace and tracks missing and
   const updated = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
   assert.equal(updated.accountPrefix, 'next-prefix');
   assert.notEqual(updated.bindingId, actual.bindingId);
+});
+
+test('managed client secret rechecks bound inputs after SQLite write lock contention', async (t) => {
+  const f = fixture(t);
+  const options = { directory: f.binding.store.dataDirectory.path, service: f.binding.service, accountPrefix: f.binding.accountPrefix };
+  const iamEntry = join(f.profile.dir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs');
+  mkdirSync(dirname(iamEntry), { recursive: true });
+  writeFileSync(iamEntry, 'fixture');
+  const registry = join(f.home, 'registry');
+  mkdirSync(registry);
+  const registration = readFileSync(f.target);
+  writeFileSync(join(registry, 'web.json'), registration);
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+  const receipt = readFileSync(f.receiptPath());
+  const binding = JSON.stringify({
+    registry, session: 'web', bindingId: JSON.parse(receipt).bindingId,
+    registrationSha256: hash(registration), bindingSha256: hash(receipt),
+  });
+  const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_basic', ref: 'oidc' };
+  await setIamClientSecret(scope, 'synthetic-original', options);
+  const reader = new DatabaseSync(join(options.directory, 'credentials.sqlite'));
+  try {
+    const envelope = () => hash(reader.prepare('SELECT envelope FROM secret').get().envelope);
+    const original = envelope();
+    const patch = readFileSync(f.profile.patchPath);
+    const exec = DatabaseSync.prototype.exec;
+    let contended = false;
+    t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql !== 'BEGIN EXCLUSIVE' || contended) return exec.call(this, sql);
+      exec.call(reader, 'BEGIN');
+      try {
+        envelope();
+        return exec.call(this, sql);
+      } catch (error) {
+        if (error.errcode === 5 || error.errcode === 6) {
+          writeFileSync(f.profile.patchPath, '# updated config\n[]\n');
+          contended = true;
+        }
+        throw error;
+      } finally {
+        exec.call(reader, 'ROLLBACK');
+      }
+    });
+    await assert.rejects(setManagedIamClientSecret(scope, 'synthetic-replacement', options, binding),
+      { code: 'IAM_CLI_BINDING_MISMATCH' });
+    assert.equal(contended, true, 'a real reader must block the beginning of the write transaction');
+    assert.equal(envelope(), original);
+    writeFileSync(f.profile.patchPath, patch);
+    await setManagedIamClientSecret(scope, 'synthetic-replacement', options, binding);
+    assert.notEqual(envelope(), original);
+  } finally {
+    reader.close();
+  }
 });
 
 test('overlays and stale files revoke the offline binding without selecting a different store', (t) => {

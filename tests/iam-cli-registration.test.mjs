@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -306,6 +306,30 @@ test('repair and withdrawal accept aliases of the same physical DSH home', { ski
   assert.equal(registerCli(viaAlias).status, 'registered');
   assert.equal(read(registry), before, 'an equivalent spelling must not rotate a healthy registration');
 
+  const marker = join(desktop.profileDir, '.heluo-iam-cli-target.json');
+  const legacy = json({ ...JSON.parse(before), profileDir: viaAlias.profileDir });
+  writeFileSync(registry, legacy);
+  writeFileSync(marker, legacy);
+  const physicalMarker = realpathSync(marker);
+  const rename = fs.renameSync;
+  const interrupted = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === physicalMarker) throw Object.assign(new Error('synthetic profile receipt publication failure'), { code: 'EACCES' });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => registerCli(viaAlias), { code: 'EACCES' });
+    assert.equal(JSON.parse(read(registry)).profileDir, realpathSync(desktop.profileDir));
+    assert.equal(read(marker), legacy);
+  } finally {
+    interrupted.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(registerCli(viaAlias).status, 'registered');
+  assert.equal(JSON.parse(read(registry)).profileDir, realpathSync(desktop.profileDir));
+  assert.equal(read(marker), read(registry));
+  assert.notEqual(JSON.parse(read(registry)).installId, JSON.parse(legacy).installId);
+
   const release = beginCliUpdate(viaAlias);
   try {
     assert.equal(existsSync(registry), false);
@@ -315,6 +339,33 @@ test('repair and withdrawal accept aliases of the same physical DSH home', { ski
   unregisterCli(desktop);
   assert.equal(existsSync(registry), false);
   assert.equal(existsSync(commandPath), false);
+});
+
+test('repair and withdrawal cannot take over registration through a retargeted DSH home alias', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const original = f.profile('web');
+  const replacement = f.profile('web', join(f.home, 'some-other-dsh'));
+  const alias = join(f.home, 'active-dsh');
+  symlinkSync(original.env.DSH_HOME, alias, 'dir');
+  const viaAlias = { ...original, profileDir: join(alias, 'profiles', 'web'), env: { ...original.env, DSH_HOME: alias } };
+  const { commandPath } = registerCli(viaAlias);
+  const registry = join(f.registry, 'web.json');
+  const marker = '.heluo-iam-cli-target.json';
+  const before = read(registry);
+  assert.equal(JSON.parse(before).profileDir, realpathSync(original.profileDir));
+  assert.equal(read(join(original.profileDir, marker)), before);
+  rmSync(alias);
+  symlinkSync(replacement.env.DSH_HOME, alias, 'dir');
+  for (const action of [registerCli, beginCliUpdate, unregisterCli]) {
+    assert.throws(() => action(viaAlias), { code: 'IAM_CLI_TARGET_CONFLICT' }, action.name);
+    assert.equal(read(registry), before);
+    assert.equal(read(join(original.profileDir, marker)), before);
+    assert.equal(existsSync(join(replacement.profileDir, marker)), false);
+    assert.deepEqual(readFileSync(commandPath), f.cli);
+  }
+  assert.equal(unregisterCli(original), true);
+  assert.equal(registerCli(viaAlias).status, 'registered');
+  assert.equal(read(join(replacement.profileDir, marker)), read(registry));
 });
 
 test('unchanged desktop repair does not contend with an auth result commit', { skip: !posix }, (t) => {

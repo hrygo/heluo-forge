@@ -280,15 +280,19 @@ function commandFingerprintHit(text) {
  *
  * @param {{name?: string, arguments?: object}} exec
  * @param {{raw: string, root: string, artifact: string}[]} roots
- * @param {boolean} fallbackFingerprints 直读 CLI 可能使用其他存档目录。
+ * @param {() => boolean} [mayUseAlternateStore] 判定直读 CLI 当前是否可能使用其他存档目录。
  * @returns {{hit: false} | {hit: true, artifact: string, reason: 'path'|'ancestor'|'command', recursive: boolean}}
  */
-export function judgeStoreAccess(exec, roots = [], fallbackFingerprints = false) {
+export function judgeStoreAccess(exec, roots = [], mayUseAlternateStore) {
   const rootList = Array.isArray(roots) ? roots : [];
-  const useFingerprints = rootList.length === 0 || fallbackFingerprints;
+  let fingerprints = rootList.length === 0 ? true : undefined;
+  const useFingerprints = () => {
+    fingerprints ??= mayUseAlternateStore?.() === true;
+    return fingerprints;
+  };
   for (const target of extractStoreTargets(exec)) {
     if (target.kind === 'command') {
-      if (useFingerprints && commandFingerprintHit(target.text)) {
+      if (commandFingerprintHit(target.text) && useFingerprints()) {
         return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'command', recursive: false });
       }
       continue;
@@ -321,7 +325,7 @@ export function judgeStoreAccess(exec, roots = [], fallbackFingerprints = false)
         }
       }
     }
-    if (useFingerprints && pathFingerprintHit(target.text)) {
+    if (pathFingerprintHit(target.text) && useFingerprints()) {
       return Object.freeze({ hit: true, artifact: STORE_ARTIFACT.STORE_DIR, reason: 'path', recursive: false });
     }
   }

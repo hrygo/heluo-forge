@@ -36,12 +36,12 @@ function host({ location } = {}) {
   return { ctx, hooks, native };
 }
 
-function withEnv(value, run) {
+async function withEnv(value, run) {
   const previous = process.env[ENV_KEY];
   if (value === undefined) delete process.env[ENV_KEY];
   else process.env[ENV_KEY] = value;
   try {
-    return run();
+    return await run();
   } finally {
     if (previous === undefined) delete process.env[ENV_KEY];
     else process.env[ENV_KEY] = previous;
@@ -77,7 +77,7 @@ test('位置服务缺席（如 engineering 单装）：装载成功，存档判�
 test('位置服务出现且目录一致：暴露两根并拒绝读库', async () => {
   const { base, directory, keyDirectory } = fixture();
   try {
-    withEnv(undefined, () => {
+    await withEnv(undefined, () => {
       const { ctx, native } = host({ location: { directory, keyDirectory, isDefault: true } });
       installPolicy(ctx, {}, native);
       const service = ctx.get('policy');
@@ -128,10 +128,10 @@ test('自定义目录但环境变量缺席：不 arm 根，降级为指纹兜底
   }
 });
 
-test('环境变量与位置服务一致：arm 两根', () => {
+test('环境变量与位置服务一致：arm 两根', async () => {
   const { base, directory, keyDirectory } = fixture();
   try {
-    withEnv(directory, () => {
+    await withEnv(directory, () => {
       const { ctx, native } = host({ location: { directory, keyDirectory, isDefault: false } });
       installPolicy(ctx, {}, native);
       assert.deepEqual(ctx.get('policy').storeDirectories(), [directory, keyDirectory]);
@@ -169,6 +169,38 @@ test('策略初始化保护已绑定的存储，并在直读 CLI 目录不一致
         assert.equal(fingerprint.kind, declared === directory ? 'allow' : 'deny');
         if (declared !== directory) assert.equal(fingerprint.code, 'POLICY_STORE_ACCESS_DENIED');
       }
+    });
+  }
+});
+
+test('Host 运行中改指直读 CLI 目录别名后继续保护两个实际存档根并启用指纹', async (t) => {
+  for (const isDefault of [false, true]) {
+    await t.test(isDefault ? '平台默认目录' : '环境变量目录', async (t) => {
+      const { base, directory, keyDirectory } = fixture();
+      t.after(() => rmSync(base, { recursive: true, force: true }));
+      const alias = join(base, 'active-volume');
+      const other = join(base, 'other-volume');
+      const aliasDirectory = join(alias, 'store');
+      mkdirSync(join(other, 'store'), { recursive: true });
+      symlinkSync(base, alias, 'junction');
+      const location = { directory, keyDirectory, pinned: true, isDefault, resolveDefaultDirectory: () => aliasDirectory };
+      await withEnv(isDefault ? undefined : aliasDirectory, async () => {
+        const { ctx, hooks, native } = host({ location });
+        installPolicy(ctx, {}, native);
+        const readDb = (path) => hooks.pre(execOf('read', { file_path: join(path, 'credentials.sqlite') }),
+          async () => ({ kind: 'allow' }));
+        assert.equal((await readDb(join(other, 'store'))).kind, 'allow');
+        assert.equal((await readDb(aliasDirectory)).code, 'POLICY_STORE_ACCESS_DENIED');
+        rmSync(alias, { recursive: true });
+        symlinkSync(other, alias, 'junction');
+        assert.deepEqual(ctx.get('policy').storeDirectories(), [directory, keyDirectory]);
+        for (const path of [directory, keyDirectory, aliasDirectory]) {
+          assert.equal((await readDb(path)).code, 'POLICY_STORE_ACCESS_DENIED');
+        }
+        rmSync(alias, { recursive: true });
+        symlinkSync(base, alias, 'junction');
+        assert.equal((await readDb(join(other, 'store'))).kind, 'allow');
+      });
     });
   }
 });

@@ -142,26 +142,43 @@ function assertSession({ session, profileDir }) {
 
 function registrationPath(root, session) { return join(root, `${session}.json`); }
 
-function samePhysicalProfile(first, second) {
-  if (equalPath(first, second)) return true; // Also allows revoking an already removed profile.
-  try { return equalPath(realpathSync(first), realpathSync(second)); }
-  catch { return false; } // An unavailable alias cannot prove ownership.
+function physicalProfilePath(profileDir) {
+  const root = dirname(dirname(profileDir));
+  if (statIfPresent(root) === null) return profileDir;
+  const physical = join(realpathSync(root), 'profiles', basename(profileDir));
+  if (statIfPresent(profileDir) !== null && !equalPath(realpathSync(profileDir), physical)) {
+    fail('IAM_CLI_TARGET_CONFLICT');
+  }
+  return physical;
 }
 
-function assertSameProfile(current, profileDir, session) {
-  if (current !== null && (current.schema !== 1 || current.session !== session || typeof current.profileDir !== 'string'
-      || !isAbsolute(current.profileDir) || !samePhysicalProfile(current.profileDir, profileDir))) fail('IAM_CLI_TARGET_CONFLICT');
+function assertSameProfile(record, profileDir, session, hasLocalProof) {
+  if (record === null) return;
+  if (record.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
+    fail('IAM_CLI_TARGET_CONFLICT');
+  }
+  if (equalPath(record.profileDir, profileDir)) return;
+  // An older record can contain an alias. Only a copy in the requested
+  // physical profile proves the alias still belongs to that installation.
+  if (!hasLocalProof || !equalPath(physicalProfilePath(record.profileDir), profileDir)) fail('IAM_CLI_TARGET_CONFLICT');
 }
 
 function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}) {
+  profileDir = physicalProfilePath(profileDir);
   const path = registrationPath(root, session);
   const target = join(profileDir, TARGET_FILE);
-  const current = objectOf(read(path));
-  assertSameProfile(current, profileDir, session);
-  const local = objectOf(read(target));
-  assertSameProfile(local, profileDir, session);
-  if (current !== null && !keepRegistryRecord) rmSync(path);
-  if (local !== null) rmSync(target);
+  const currentBytes = read(path);
+  const localBytes = read(target);
+  const current = objectOf(currentBytes);
+  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
+  assertSameProfile(objectOf(localBytes), profileDir, session, true);
+  if (current !== null) {
+    if (!keepRegistryRecord) rmSync(path);
+    else if (!equalPath(current.profileDir, profileDir)) {
+      publish(path, json({ ...current, profileDir }), 0o600, currentBytes);
+    }
+  }
+  if (localBytes !== null) rmSync(target);
 }
 
 /** Withdraw only the selected target before profile writes. The returned lease spans the install. */
@@ -413,22 +430,22 @@ function publishRegistration(root, registration) {
   const currentBytes = read(path);
   const localBytes = read(marker);
   const current = objectOf(currentBytes);
-  const local = objectOf(localBytes);
-  assertSameProfile(current, profileDir, session);
-  assertSameProfile(local, profileDir, session);
-  // Preserve the spelling already used by both proofs, including through an
-  // equivalent DSH_HOME alias. Never revive a generation from one copy alone.
-  const desired = { ...registration, profileDir: current?.profileDir ?? local?.profileDir ?? profileDir };
+  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
+  assertSameProfile(objectOf(localBytes), profileDir, session, true);
+  // Never revive a generation from one copy alone.
   if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
       && localBytes !== null && currentBytes.equals(localBytes)
-      && Object.entries(desired).every(([key, value]) => current[key] === value)) {
+      && Object.entries(registration).every(([key, value]) => current[key] === value)) {
     recoverAbandonedLock(join(root, '.registry.lock'));
     return;
   }
-  const contents = json({ ...desired, installId: randomUUID() });
+  const contents = json({ ...registration, installId: randomUUID() });
   withLock(root, 'registry', () => {
+    const migratingAlias = current !== null && !equalPath(current.profileDir, profileDir);
+    // Pin the global path before replacing the legacy copy that proved ownership.
+    if (migratingAlias) publish(path, contents, 0o600, currentBytes);
     publish(marker, contents, 0o600, localBytes);
-    publish(path, contents, 0o600, currentBytes);
+    if (!migratingAlias) publish(path, contents, 0o600, currentBytes);
   });
 }
 
@@ -438,6 +455,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(root, session);
   try {
+    profileDir = physicalProfilePath(profileDir);
     const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
     const runtime = checkedNode(node);
     const entry = read(join(profileDir, ...ENTRY));
