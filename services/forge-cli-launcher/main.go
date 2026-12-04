@@ -28,8 +28,8 @@ const usage = `用法：
   heluo-forge --help
   heluo-forge --version
 
-  auth 省略 --session 时优先选通过安装与绑定校验的桌面版，否则检查 Web 版。
-  HELUO_IAM_DESKTOP=1 固定选择桌面版，显式 --session 优先。
+  auth 省略 --session 时固定选择 Web；HELUO_IAM_DESKTOP=1 时固定选择桌面版。
+  显式 --session 优先，所选会话不可用时不切换到另一端。
   client-secret 从标准输入读取原始 UTF-8 字节。
 `
 
@@ -48,7 +48,7 @@ type invocation struct {
 }
 
 func parseInvocation(args []string) (invocation, bool) {
-	var session string
+	session := "web"
 	if os.Getenv(envDesktop) == "1" {
 		session = "desktop"
 	}
@@ -57,9 +57,6 @@ func parseInvocation(args []string) (invocation, bool) {
 			if arg == "--session" || strings.HasPrefix(arg, "--session=") {
 				return invocation{}, false
 			}
-		}
-		if session == "" {
-			session = "web"
 		}
 		return invocation{session: session, args: args, management: true}, true
 	}
@@ -121,17 +118,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return report(stderr, call.json, &targetUnavailable)
 	}
 	session := call.session
-	if session == "" {
-		session = "desktop"
-	}
 	target, failure := loadTarget(registryDir, session)
-	if failure != nil && call.session == "" {
-		web, webFailure := loadTarget(registryDir, "web")
-		// Keep the desktop diagnostic when Web has no registration to use or repair.
-		if webFailure != &targetNotRegistered {
-			session, target, failure = "web", web, webFailure
-		}
-	}
 	if failure != nil {
 		return report(stderr, call.json, failure)
 	}
@@ -155,18 +142,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	err := cmd.Run()
 
-	if !call.management {
-		current, failure := loadTarget(registryDir, session)
-		if failure != nil {
-			return report(stderr, call.json, failure)
-		}
-		if !bytes.Equal(target.registrationBytes, current.registrationBytes) || !sameRuntime(target, current) {
-			return report(stderr, call.json, &targetIncompatible)
-		}
-		if !bytes.Equal(target.bindingBytes, current.bindingBytes) {
-			return report(stderr, call.json, &bindingMismatch)
-		}
-	}
 	if childOut.overflow || childErr.overflow {
 		return report(stderr, call.json, &targetUnavailable)
 	}
@@ -188,6 +163,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		default:
 			// Runtime startup errors may contain absolute paths and stacks.
 			return report(stderr, call.json, &targetUnavailable)
+		}
+	}
+	if !call.management {
+		if failure := commitAuthResult(registryDir, session, target); failure != nil {
+			return report(stderr, call.json, failure)
 		}
 	}
 	if exitCode == 0 {

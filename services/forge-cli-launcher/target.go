@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -41,11 +43,11 @@ type bindingReceipt struct {
 }
 
 type launchTarget struct {
-	node, entry       string
-	nodeInfo          fs.FileInfo
-	registrationBytes []byte
-	bindingBytes      []byte
-	binding           bindingReceipt
+	profile, node, entry string
+	nodeInfo             fs.FileInfo
+	registrationBytes    []byte
+	bindingBytes         []byte
+	binding              bindingReceipt
 }
 
 func registryDirectory() (string, bool) {
@@ -135,20 +137,94 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 			return target, &targetIncompatible
 		}
 	}
-	requiredInputs := []string{
-		filepath.Join(profile, "cordis.patch.yml"),
-		filepath.Join(profile, "cordis.yml"),
-		filepath.Join(profile, "package.json"),
-		filepath.Join(root, "cordis.patch.yml"),
-		filepath.Join(enterprise, "cordis.patch.yml"),
+	requiredInputs := []bindingInput{
+		{path: filepath.Join(profile, "cordis.patch.yml")},
+		{path: filepath.Join(profile, "cordis.yml")},
+		{path: filepath.Join(profile, "package.json")},
+		{path: filepath.Join(root, "cordis.patch.yml"), mayBeAbsent: true},
+		{path: filepath.Join(enterprise, "cordis.patch.yml")},
+		{path: filepath.Join(enterprise, "node_modules", "@heluo", "forge-policy", "src", "pipeline.mjs")},
 	}
 	binding, bindingBytes, ok := activeBinding(profile, record.InstallID, requiredInputs)
 	if !ok {
 		return target, &bindingMismatch
 	}
 	return launchTarget{
-		node: node, entry: entry, nodeInfo: nodeInfo,
+		profile: profile, node: node, entry: entry, nodeInfo: nodeInfo,
 		registrationBytes: registered, bindingBytes: bindingBytes, binding: binding,
+	}, nil
+}
+
+func commitAuthResult(directory, session string, target launchTarget) *diagnostic {
+	current, failure := loadTarget(directory, session)
+	if failure != nil {
+		return failure
+	}
+	if !bytes.Equal(target.registrationBytes, current.registrationBytes) || !sameRuntime(target, current) {
+		return &targetIncompatible
+	}
+	if !bytes.Equal(target.bindingBytes, current.bindingBytes) {
+		return &bindingMismatch
+	}
+
+	// Commit the result under the same lock used to withdraw an installation.
+	// The expensive digests and the caller's potentially blocked streams stay
+	// outside this lock. Re-read the generations after acquiring it.
+	release, err := lockRegistry(directory)
+	if err != nil {
+		return &targetUnavailable
+	}
+	failure = recheckGenerations(directory, session, target)
+	if err := release(); err != nil && failure == nil {
+		return &targetUnavailable
+	}
+	return failure
+}
+
+func recheckGenerations(directory, session string, target launchTarget) *diagnostic {
+	registered, err := readMetadata(filepath.Join(directory, session+".json"))
+	if err != nil || !bytes.Equal(target.registrationBytes, registered) {
+		return &targetIncompatible
+	}
+	marker, err := readMetadata(filepath.Join(target.profile, ".heluo-iam-cli-target.json"))
+	if err != nil || !bytes.Equal(target.registrationBytes, marker) {
+		return &targetIncompatible
+	}
+	receipt, err := readMetadata(filepath.Join(target.profile, bindingReceiptFile(target.binding.BindingID)))
+	if err != nil || !bytes.Equal(target.bindingBytes, receipt) || activeBindingID(target.profile) != target.binding.BindingID {
+		return &bindingMismatch
+	}
+	return nil
+}
+
+// Match the installer's nonempty-directory lease. Never remove a lock we did
+// not publish. An interrupted owner can be reclaimed by installer repair.
+func lockRegistry(directory string) (func() error, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	owner := fmt.Sprintf("%d-%x", os.Getpid(), nonce)
+	lock := filepath.Join(directory, ".registry.lock")
+	stage := lock + "." + owner
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		return nil, err
+	}
+	ownerPath := filepath.Join(stage, owner)
+	cleanup := func() error {
+		return errors.Join(os.Remove(ownerPath), os.Remove(stage))
+	}
+	if err := os.WriteFile(ownerPath, nil, 0o600); err != nil {
+		return nil, errors.Join(err, cleanup())
+	}
+	if err := os.Rename(stage, lock); err != nil {
+		return nil, errors.Join(err, cleanup())
+	}
+	return func() error {
+		if err := os.Rename(lock, stage); err != nil {
+			return err
+		}
+		return cleanup()
 	}, nil
 }
 
@@ -156,26 +232,34 @@ func bindingReceiptFile(id string) string {
 	return ".heluo-iam-cli-binding-" + id + ".json"
 }
 
-func activeBinding(profile, installID string, requiredInputs []string) (bindingReceipt, []byte, bool) {
+func activeBindingID(profile string) string {
 	var activation struct {
 		BindingID string `json:"bindingId"`
 	}
-	statePath := filepath.Join(profile, bindingActivationFile)
-	state, err := readMetadata(statePath)
+	state, err := readMetadata(filepath.Join(profile, bindingActivationFile))
 	if err != nil || json.Unmarshal(state, &activation) != nil || !bindingIDPattern.MatchString(activation.BindingID) {
+		return ""
+	}
+	return activation.BindingID
+}
+
+type bindingInput struct {
+	path        string
+	mayBeAbsent bool
+}
+
+func activeBinding(profile, installID string, requiredInputs []bindingInput) (bindingReceipt, []byte, bool) {
+	id := activeBindingID(profile)
+	if id == "" {
 		return bindingReceipt{}, nil, false
 	}
-	data, err := readMetadata(filepath.Join(profile, bindingReceiptFile(activation.BindingID)))
+	data, err := readMetadata(filepath.Join(profile, bindingReceiptFile(id)))
 	if err != nil {
 		return bindingReceipt{}, nil, false
 	}
 	binding, ok := verifyBinding(data, installID, requiredInputs)
-	if !ok || binding.BindingID != activation.BindingID {
-		return bindingReceipt{}, nil, false
-	}
 	// A new activation may have withdrawn this receipt during source validation.
-	current, err := readMetadata(statePath)
-	return binding, data, err == nil && bytes.Equal(state, current)
+	return binding, data, ok && binding.BindingID == id && activeBindingID(profile) == id
 }
 
 func inspectRuntime(path string) (fs.FileInfo, error) {
@@ -194,7 +278,7 @@ func sameRuntime(first, current launchTarget) bool {
 		first.nodeInfo.ModTime().Equal(current.nodeInfo.ModTime())
 }
 
-func verifyBinding(data []byte, installID string, requiredInputs []string) (bindingReceipt, bool) {
+func verifyBinding(data []byte, installID string, requiredInputs []bindingInput) (bindingReceipt, bool) {
 	var receipt bindingReceipt
 	if json.Unmarshal(data, &receipt) != nil || receipt.Schema != 1 || receipt.InstallID != installID ||
 		!filepath.IsAbs(receipt.Directory) || !validValue(receipt.Service) || !validValue(receipt.AccountPrefix) {
@@ -206,10 +290,10 @@ func verifyBinding(data []byte, installID string, requiredInputs []string) (bind
 			return receipt, false
 		}
 		key := pathKey(path)
-		if seen[key] {
+		if _, exists := seen[key]; exists {
 			return receipt, false
 		}
-		seen[key] = true
+		seen[key] = hash != nil
 		if hash == nil {
 			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 				return receipt, false
@@ -221,8 +305,9 @@ func verifyBinding(data []byte, installID string, requiredInputs []string) (bind
 			}
 		}
 	}
-	for _, path := range requiredInputs {
-		if !seen[pathKey(path)] {
+	for _, input := range requiredInputs {
+		present, known := seen[pathKey(input.path)]
+		if !known || (!present && !input.mayBeAbsent) {
 			return receipt, false
 		}
 	}
@@ -279,11 +364,25 @@ func openRegularFile(path string) (*os.File, error) {
 }
 
 func readMetadata(path string) ([]byte, error) {
-	file, err := openRegularFile(path)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errInvalidMetadata
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, errInvalidMetadata
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxMetadataSize+1))
 	if len(data) > maxMetadataSize {
 		return nil, errInvalidMetadata

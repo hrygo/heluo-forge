@@ -2,11 +2,11 @@
 
 状态：可用（本地实现与离线验证，成品验收按平台记录）
 
-`heluo-forge auth` 默认优先选择通过安装和凭据绑定校验的桌面版，再检查 Web 版。`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session` 优先。启动器用所选目标的 Node 执行 IAM 读取入口。身份、令牌和 Host 桥接由 IAM 插件处理。
+`heluo-forge auth` 默认固定选 Web，`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session` 优先。只校验并调用选定的安装，不因失败切换。启动器用所选目标的 Node 执行 IAM 读取入口。身份、令牌和 Host 桥接由 IAM 插件处理。
 
 ```sh
-heluo-forge auth whoami --json
 heluo-forge --session web auth whoami --json
+heluo-forge --session desktop auth whoami --json
 ```
 
 统一员工包与小原办公桌面版分发同一协议的四个目标制品。员工包构建使用 Go 1.27.4；启动器只依赖 Go 标准库。运行阶段只需要所选安装的 Node 和 IAM 插件。

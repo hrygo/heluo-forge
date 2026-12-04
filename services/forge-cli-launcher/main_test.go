@@ -68,9 +68,9 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 		args    []string
 		target  targetFixture
 	}{
-		{"default desktop", "", []string{"auth", "whoami", "--json"}, desktop},
-		{"token also defaults to desktop", "", []string{"auth", "token", "--json"}, desktop},
-		{"zero uses automatic selection", "0", []string{"auth", "whoami", "--json"}, desktop},
+		{"default Web", "", []string{"auth", "whoami", "--json"}, web},
+		{"token also defaults to Web", "", []string{"auth", "token", "--json"}, web},
+		{"zero selects Web", "0", []string{"auth", "whoami", "--json"}, web},
 		{"inherited desktop", "1", []string{"auth", "whoami", "--json"}, desktop},
 		{"explicit desktop", "0", []string{"--session", "desktop", "auth", "whoami", "--json"}, desktop},
 		{"explicit web", "1", []string{"--session", "web", "auth", "whoami", "--json"}, web},
@@ -101,40 +101,38 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 	}
 }
 
-func TestDesktopOnlyUsesDesktopByDefault(t *testing.T) {
+func TestDesktopOnlyRequiresDesktopSelection(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	desktop := newTarget(t, registry, "desktop")
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+	code, stdout, stderr = invoke("--session", "desktop", "auth", "whoami", "--json")
 	if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != desktop.binding.AccountPrefix {
 		t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, desktop.binding.AccountPrefix)
 	}
-	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
-	if strings.Contains(stderr, "--session desktop") {
-		t.Fatalf("explicit Web failure suggested another session: %q", stderr)
-	}
 }
 
-func TestAutomaticSelectionUsesWebWhenDesktopIsNotReady(t *testing.T) {
+func TestDefaultWebDoesNotSwitchToDesktop(t *testing.T) {
 	tests := []struct {
 		name       string
 		invalidate func(*testing.T, targetFixture)
+		diagnostic string
 	}{
-		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }},
+		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }, "IAM_CLI_TARGET_UNAVAILABLE"},
 		{"stale binding receipt", func(t *testing.T, f targetFixture) {
 			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
-		}},
-		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }},
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }, "IAM_CLI_TARGET_INCOMPATIBLE"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			desktop := newTarget(t, registry, "desktop")
+			newTarget(t, registry, "desktop")
 			web := newTarget(t, registry, "web")
-			tt.invalidate(t, desktop)
-			code, stdout, stderr := invoke("auth", "whoami", "--json")
-			if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != web.binding.AccountPrefix {
-				t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, web.binding.AccountPrefix)
+			tt.invalidate(t, web)
+			for _, action := range []string{"whoami", "token"} {
+				code, stdout, stderr := invoke("auth", action, "--json")
+				expectLauncherError(t, code, stdout, stderr, tt.diagnostic)
 			}
 		})
 	}
@@ -152,19 +150,11 @@ func TestPinnedDesktopRequiresItsBindingEvenWithWebAvailable(t *testing.T) {
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
 
-func TestUnreadyDesktopOnlyReportsItsBindingFailure(t *testing.T) {
+func TestDefaultWebDoesNotUseDesktopFromCredentialEnvironment(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	desktop := newTarget(t, registry, "desktop")
-	removeFixtureFile(t, desktop.receipt)
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
-}
-
-func TestAutomaticSelectionKeepsDesktopOnCredentialEnvironmentConflict(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	newTarget(t, registry, "desktop")
-	web := newTarget(t, registry, "web")
-	t.Setenv(envStore, web.binding.Directory)
+	newTarget(t, registry, "web")
+	t.Setenv(envStore, desktop.binding.Directory)
 	code, stdout, stderr := invoke("auth", "token", "--json")
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
@@ -284,6 +274,16 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 			delete(f.binding.Inputs, filepath.Join(f.root, "cordis.patch.yml"))
 			writeFixtureJSON(t, f.receipt, f.binding)
 		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"legacy receipt without policy pipeline", func(t *testing.T, f targetFixture) {
+			delete(f.binding.Inputs, filepath.Join(f.profile, policyPipelinePath()))
+			writeFixtureJSON(t, f.receipt, f.binding)
+		}, "IAM_CLI_BINDING_MISMATCH"},
+		{"policy pipeline absent", func(t *testing.T, f targetFixture) {
+			pipeline := filepath.Join(f.profile, policyPipelinePath())
+			removeFixtureFile(t, pipeline)
+			f.binding.Inputs[pipeline] = nil
+			writeFixtureJSON(t, f.receipt, f.binding)
+		}, "IAM_CLI_BINDING_MISMATCH"},
 		{"changed input", func(t *testing.T, f targetFixture) {
 			writeFixtureFile(t, filepath.Join(f.profile, "cordis.patch.yml"), []byte("changed\n"))
 		}, "IAM_CLI_BINDING_MISMATCH"},
@@ -317,6 +317,37 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 	}
 }
 
+func TestMetadataFilesCannotBeSymbolicLinks(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		path func(targetFixture) string
+		code string
+	}{
+		{"user registration", func(f targetFixture) string { return f.registration }, "IAM_CLI_TARGET_INCOMPATIBLE"},
+		{"profile marker", func(f targetFixture) string { return f.marker }, "IAM_CLI_TARGET_INCOMPATIBLE"},
+		{"binding generation", func(f targetFixture) string { return f.activation }, "IAM_CLI_BINDING_MISMATCH"},
+		{"binding receipt", func(f targetFixture) string { return f.receipt }, "IAM_CLI_BINDING_MISMATCH"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			registry := isolateLauncherEnv(t)
+			fixture := newTarget(t, registry, "web")
+			path := testCase.path(fixture)
+			original := path + ".saved"
+			if err := os.Rename(path, original); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(original, path); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlinks are unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			code, stdout, stderr := invoke("auth", "whoami", "--json")
+			expectLauncherError(t, code, stdout, stderr, testCase.code)
+		})
+	}
+}
+
 func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 	tests := []struct {
 		name string
@@ -337,7 +368,7 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 			fixture := newTarget(t, registry, "desktop")
 			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", tt.path(fixture))
 			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
-			code, stdout, stderr := invoke("auth", "token", "--json")
+			code, stdout, stderr := invoke("--session", "desktop", "auth", "token", "--json")
 			expectLauncherError(t, code, stdout, stderr, tt.code)
 			if strings.Contains(stderr, "synthetic child diagnostic") {
 				t.Errorf("retained stderr from discarded child result: %q", stderr)
@@ -346,12 +377,34 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 	}
 }
 
+func TestDiscardsAuthResultWhileInstallerHoldsRegistry(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	newTarget(t, registry, "web")
+	lock := filepath.Join(registry, ".registry.lock")
+	owner := filepath.Join(lock, fmt.Sprintf("%d-abcdef", os.Getpid()))
+	writeFixtureFile(t, owner, []byte{})
+	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+	if strings.Contains(stderr, "synthetic child diagnostic") {
+		t.Fatalf("retained child diagnostic from an uncommitted result: %q", stderr)
+	}
+	removeFixtureFile(t, owner)
+	removeFixtureFile(t, lock)
+	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "")
+	code, stdout, stderr = invoke("auth", "whoami", "--json")
+	decodeChildResponse(t, code, stdout, stderr)
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("commit lock was not released: %v", err)
+	}
+}
+
 func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	newTarget(t, registry, "web")
 	newTarget(t, registry, "desktop")
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "desktop signed-out")
-	code, stdout, stderr := invoke("auth", "token", "--json")
+	code, stdout, stderr := invoke("--session", "desktop", "auth", "token", "--json")
 	if code != 2 || stdout != "" || stderr != "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}\n" {
 		t.Fatalf("result = %d, %q, %q", code, stdout, stderr)
 	}
@@ -439,6 +492,10 @@ type targetFixture struct {
 	binding                                                                  bindingReceipt
 }
 
+func policyPipelinePath() string {
+	return filepath.FromSlash("node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-policy/src/pipeline.mjs")
+}
+
 func newTarget(t *testing.T, registry, session string) targetFixture {
 	t.Helper()
 	root := filepath.Join(filepath.Dir(registry), "DSH root")
@@ -471,7 +528,10 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 		Schema: 1, InstallID: fixture.target.InstallID, BindingID: fixtureBindingID, Directory: filepath.Join(root, "credentials "+session),
 		Service: "test-service-" + session, AccountPrefix: "test-prefix-" + session, Inputs: map[string]*string{},
 	}
-	for _, path := range []string{filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "cordis.yml"), filepath.Join(profile, "package.json"), filepath.Join(enterprise, "cordis.patch.yml")} {
+	for _, path := range []string{
+		filepath.Join(profile, "cordis.patch.yml"), filepath.Join(profile, "cordis.yml"), filepath.Join(profile, "package.json"),
+		filepath.Join(enterprise, "cordis.patch.yml"), filepath.Join(profile, policyPipelinePath()),
+	} {
 		data := []byte("# synthetic input\n")
 		writeFixtureFile(t, path, data)
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))

@@ -18,7 +18,7 @@
 | DSH Host 插件 | `ctx.iam.getSession()` | `ctx.iam.getAccessToken()` |
 | 已认证的 DSH 同源页面 | `GET /api/forge-iam/session` | `POST /api/forge-iam/token` |
 | 独立命令行或子进程 | `heluo-forge auth whoami --json` | `heluo-forge auth token` |
-| 需要 Host 协助刷新的本机进程 | `heluo-forge auth whoami --json` | 设置 `HELUO_FORGE_IAM_URL` 后调用 `heluo-forge auth token` |
+| 需要 Web Host 协助刷新的本机进程 | `heluo-forge --session web auth whoami --json` | 将 `HELUO_FORGE_IAM_URL` 指向该 Web Host，再调用 `heluo-forge --session web auth token` |
 
 本指南针对用户在 DSH 内交互的身份。无人值守的应用 Agent 使用按应用和环境管理的凭据，不能将当前用户的 IAM 访问令牌当作应用凭据；设计边界见[网关凭据双模式支持设计](../../../docs/design/credential-modes.md)。
 
@@ -36,7 +36,7 @@ heluo-forge --session web auth whoami --json
 
 支持 CLI 分发的统一员工包会为 Web 安装登记命令。小原办公桌面版在首次初始化时登记桌面目标。先启动对应产品，使 Host 确认凭据绑定，再从新终端调用。命令未找到时可使用安装器给出的绝对路径，或从桌面托盘选择「修复命令行工具」。包装配和平台验收状态见[分发方案](../../../docs/plans/2026-12-04-iam-cli-distribution.md)。
 
-在独立终端中，用户级启动器优先读取通过安装与绑定校验的桌面会话。桌面未通过校验时，检查 Web 安装与绑定。桌面 Host 的 `HELUO_IAM_DESKTOP=1` 固定选桌面。业务调用可用 `--session desktop` 或 `--session web` 显式指定账号来源，优先于环境变量。选定端的登录状态或错误直接返回。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host。
+在独立终端中，省略 `--session` 固定读取 Web 会话；`HELUO_IAM_DESKTOP=1` 固定选桌面。即使只装桌面版，也用 `--session desktop` 显式选端。业务调用可用 `--session desktop` 或 `--session web` 固定账号来源，优先于环境变量。所选端不可用时直接报错，不换端。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host，不参与选端。
 
 已安装插件、但交付物尚未分发用户级命令时，可由 Node 24 执行 profile 中的 IAM 脚本。以下 POSIX 示例适用于支持桌面会话环境变量的版本。桌面场景使用桌面所附 Node 或满足版本要求的独立 Node。
 
@@ -148,8 +148,8 @@ export async function currentToken() {
 设置 `HELUO_FORGE_IAM_URL` 后，`auth token` 通过本机 Host 桥获取令牌。Host 校验配置上下文并可按需刷新。CLI 回读时使用同一 SQLite 事务核对 V2 会话和密钥绑定，只接受属于同一会话且与当前记录一致的令牌。发生刷新时还须匹配该操作。缺少 `sessionInstanceId`、退出进行中、结果未确认或回读不匹配的会话不返回令牌。
 
 ```sh
-# 将端口替换为运行中的 DSH Host 地址；whoami 仍只读本地记录。
-HELUO_FORGE_IAM_URL=http://127.0.0.1:48388 heluo-forge auth token
+# 将端口替换为运行中的 Web Host 地址；桌面须改用 --session desktop 及桌面 Host 地址。
+HELUO_FORGE_IAM_URL=http://127.0.0.1:48388 heluo-forge --session web auth token
 ```
 
 配置 Host 地址后无法连接 Host 时返回错误，不自动改用离线读取。CLI 会自行读取桥接能力值，调用方无需将能力值放入命令参数。
