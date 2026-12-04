@@ -14,7 +14,8 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ShellError } from '../src/errors.mjs';
-import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
+import { verifyInstalledFoundation } from '../../../scripts/init-enterprise-plugin.mjs';
+import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, verifyProfileForWorkspace, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
 import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
@@ -481,7 +482,7 @@ function recordingLog({ directory, level = 'info' } = {}) {
 }
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, allowedHttpOrigin, appVersion, log, verifyWorkspace, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   const shellLog = log ?? recordingLog();
@@ -508,6 +509,7 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
       return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
     }))),
     ...(pnpmStore === undefined ? {} : { pnpmStore }),
+    verifyWorkspace,
     createRuntime: makeRuntime,
     spawnProfile: spawnProfile ?? (() => {
       const process = webProfile();
@@ -1003,6 +1005,72 @@ test('the first run installs the package, then a window shows the local service 
   assert.equal(window.page.webContents.loads[0].includes(TOKEN), true);
   assert.equal(shownAndOpened(fx).includes(TOKEN), false);
   assert.deepEqual(fx.processes[0].kills, []);
+});
+
+function workspaceVerifierFixture(t, contract = 'legacy') {
+  const home = temp(t);
+  const profile = 'heluo-desktop';
+  const profileDir = join(home, 'profiles', profile);
+  const entry = '@heluo/forge-enterprise';
+  const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
+  const markerPath = join(home, 'state', 'first-run.json');
+  const calls = [];
+  let o3Disabled = true;
+  const initialize = () => {
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: entry, version: '1.2.3', ...(contract === 'v1' ? {
+      forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5', verifiedPnpm: '11.28.5' },
+    } : {}) }));
+    writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:archive.tgz' }, dsh: { profile: { bundles: [entry] } } }));
+  };
+  const verifyWorkspace = (signal) => verifyProfileForWorkspace({
+    profileDir, profile, dsh: process.execPath, env: { DSH_HOME: home }, verifyInstalled: verifyInstalledFoundation,
+    exec: async (_bin, args) => {
+      calls.push({ signal, args, markerExists: existsSync(markerPath) });
+      const rows = [
+        '- id: heluo-iam\n  name: "@heluo/forge-iam"',
+        '- id: heluo-policy\n  name: "@heluo/forge-policy"',
+        '- id: heluo-credentials-keychain\n  name: "@heluo/forge-credentials-keychain"',
+        ...['deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek', 'llm-pi-ai', 'ui-settings-models', 'credentials']
+          .map((id) => `- id: ${id}\n  disabled: ${id !== 'deepseek-account' || o3Disabled}`),
+      ];
+      return { code: 0, stdout: rows.join('\n'), stderr: '' };
+    },
+  });
+  return { profile, profileDir, markerPath, verifyWorkspace, calls, initialize, enableOfficialAccount: () => { o3Disabled = false; } };
+}
+
+test('old installer without a verifier still boots using the shell verifier before and after recording setup', async (t) => {
+  const fixture = workspaceVerifierFixture(t);
+  const fx = world(t, { ...fixture, installer: async () => {
+    fixture.initialize();
+    fx.pkg.consumeSecret();
+    return { code: 0, result: { ok: true, status: 'installed' } };
+  } });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fixture.calls.length, 2);
+  assert.deepEqual(fixture.calls.map(({ args, markerExists }) => [args, markerExists]), [
+    [['--profile', fixture.profile, '--dump-config'], false], [['--profile', fixture.profile, '--dump-config'], true],
+  ]);
+  assert.ok(fixture.calls[1].signal instanceof AbortSignal);
+  const daily = world(t, { ...fixture, candidates: [], loadInstaller: () => assert.fail('daily verification must not load an employee installer') });
+  assert.equal((await daily.shell.outcome).started, true);
+  assert.equal(fixture.calls.length, 3);
+});
+
+test('a real workspace verifier refusal does not write a first-run success marker', async (t) => {
+  for (const contract of ['legacy', 'v1']) {
+    const fixture = workspaceVerifierFixture(t, contract);
+    fixture.enableOfficialAccount();
+    const fx = world(t, { ...fixture, installer: async () => {
+      fixture.initialize();
+      return { code: 0, result: { ok: true, status: 'installed' } };
+    } });
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+    assert.equal(existsSync(fixture.markerPath), false);
+    assert.equal(fx.processes.length, 0);
+    assert.equal(fixture.calls.length, contract === 'legacy' ? 1 : 0, 'legacy checks O3 and v1 without receipt stops before any CLI');
+  }
 });
 
 test('a loader that hands back a promise (the main.mjs wiring) is awaited before the first run', async (t) => {
@@ -2010,6 +2078,27 @@ test('quitting during enterprise setup waits for the installer and records only 
   }
 });
 
+test('quit waits for the in-flight first-run verifier as part of setup', async (t) => {
+  const entered = Promise.withResolvers();
+  const closing = Promise.withResolvers();
+  const slow = world(t, {
+    verifyWorkspace() { entered.resolve(); return closing.promise; },
+  });
+  // The verifier must actually have started; use the outcome as a finite failure if it was skipped.
+  assert.equal(await Promise.race([entered.promise.then(() => true), slow.shell.outcome.then(() => false)]), true);
+  const marker = join(slow.root, 'userData', 'first-run.json');
+  slow.handlers['before-quit'][0]({ preventDefault() {} });
+  await tick();
+  assert.equal(slow.log.includes('quit'), false);
+  assert.equal(existsSync(marker), false);
+  closing.resolve({ foundation: true });
+  assert.deepEqual(await slow.shell.outcome, { started: false, code: 'STOPPED' });
+  await tick();
+  assert.equal(slow.log.at(-1), 'quit');
+  assert.equal(existsSync(marker), true);
+  assert.equal(slow.processes.length, 0);
+});
+
 test('repeated quit and relaunch preserve the first-run owner and reveal its finishing status', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const entered = Promise.withResolvers();
@@ -2518,6 +2607,26 @@ test('a forced manual update shows the system action and waits for an explicit e
   page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-exit-update`, true);
   await tick();
   assert.equal(fx.log.at(-1), 'quit');
+});
+
+test('required Windows employee update offers admin maintenance without installing or quitting', async (t) => {
+  let located = 0;
+  const updater = readyUpdate('reveal-managed', {
+    force: true,
+    open: async () => { located += 1; return { action: 'reveal-managed' }; },
+    apply: () => assert.fail('employee shell must not hand off a Windows installer'),
+  });
+  const fx = world(t, { electron: { platform: 'win32' }, updater, updatePage: '/brand/update.html' });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'UPDATE_REQUIRED' });
+  await tick();
+  const page = fx.windows[0].page.webContents;
+  assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'locate-managed');
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-apply-update`, true);
+  await tick();
+  assert.equal(located, 1);
+  assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'locate-managed');
+  assert.equal(fx.processes.length, 0);
+  assert.equal(fx.log.includes('quit'), false);
 });
 
 test('an unknown prior handoff allows retrying a required download and locating its verified package only', async (t) => {

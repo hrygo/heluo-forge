@@ -666,6 +666,7 @@ export function createUpdater({
   platform = process.platform,
   arch = process.arch,
   installKind = 'nsis',
+  windowsFoundationMaintenance = false,
   resolveNsisScope = async () => null,
   isDedicatedDir = () => false,
   feedUrl,
@@ -681,6 +682,10 @@ export function createUpdater({
   downloadFile = defaultDownloadFile,
   onStateChange = () => {},
 } = {}) {
+  // Neither a verified download nor a force-update policy proves that the
+  // old Foundation archives survive replacement, or that the new workspace
+  // is ready. Employee deliveries hand this maintenance to an administrator.
+  const maintenanceOnly = platform === 'win32' && windowsFoundationMaintenance === true;
   // The shell passes the feed and channel normalized by readUpdateConfig.
   const scopeKey = createHash('sha256').update(JSON.stringify([feedUrl, channel])).digest('hex');
   let actionInFlight = false;
@@ -892,7 +897,7 @@ export function createUpdater({
   }
 
   async function packageReady(downloadedPath, incremental) {
-    if (platform === 'win32') {
+    if (platform === 'win32' && !maintenanceOnly) {
       if (installKind === 'win-zip') zipCanReplace = isDedicatedDir();
       else nsisScope = await resolveNsisScope().catch(() => null);
     }
@@ -902,6 +907,7 @@ export function createUpdater({
   function getAction() {
     if (state.status !== 'ready' || !state.downloadedPath || !state.available) return null;
     if (compareSemver(state.available.version, currentVersion) <= 0) return null;
+    if (maintenanceOnly) return 'reveal-managed';
     if (platform === 'win32') {
       if (installKind !== 'win-zip') return nsisScope === '/currentuser' || nsisScope === '/allusers' ? 'install-nsis' : 'reveal-nsis';
       return zipCanReplace ? 'install-zip' : 'reveal-zip';

@@ -548,30 +548,80 @@ test('a managed installer cannot complete desktop first run without structural F
   assert.equal(accepted.result.mounted, 'unknown');
 });
 
-test('workspace boot rechecks the installed profile even when first run already completed', async (t) => {
-  const directory = employeePackage(t);
+test('workspace boot rechecks managed configuration without employee assets', async (t) => {
   const profileDir = temp(t);
   const entry = '@heluo/forge-enterprise';
   const packageDir = join(profileDir, 'node_modules', ...entry.split('/'));
   mkdirSync(packageDir, { recursive: true });
-  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+  const manifestPath = join(packageDir, 'package.json');
+  writeFileSync(manifestPath, JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
   const selection = (bundles) => writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:archive.tgz' }, dsh: { profile: { bundles } } }));
   selection([entry]);
   const observed = [];
   let refuse = false;
   const check = () => verifyProfileForWorkspace({
-    profileDir, candidates: [directory], profile: 'heluo-desktop', dsh: '/apps/electron', env: {},
-    loadInstaller: async () => ({
-      verifyInstalledFoundation: async ({ profile, allowLegacy }) => {
-        observed.push([profile, allowLegacy]);
-        if (refuse) throw new Error('effective config drift');
-      },
-    }),
+    profileDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {}, runtimePatch: '/apps/guard.yml',
+    verifyInstalled: async ({ profile, allowLegacy, runtimePatch }) => {
+      observed.push([profile, allowLegacy, runtimePatch]);
+      if (refuse) throw new Error('effective config drift');
+    },
   });
   assert.deepEqual(await check(), { foundation: true });
   refuse = true;
   await assert.rejects(check(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
+  // A managed receipt is still managed if the package no longer declares the contract.
+  writeFileSync(manifestPath, JSON.stringify({ name: entry }));
+  writeFileSync(join(profileDir, '.heluo-enterprise-install.json'), JSON.stringify({ forgeEnterprise: { contractVersion: 1 } }));
+  await assert.rejects(check(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
   selection([]);
   await assert.rejects(check(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
-  assert.deepEqual(observed, [['heluo-desktop', false], ['heluo-desktop', false]]);
+  assert.deepEqual(observed, Array.from({ length: 3 }, () => ['heluo-desktop', false, '/apps/guard.yml']));
+});
+
+test('desktop accepts preserved Engineering states only with a matching managed outcome and negotiated capability', async (t) => {
+  const assets = inspectEmployeePackage(employeePackage(t, { engineering: true }));
+  const run = (engineering, { supported = true, withEngineering = true, legacy = false, status = 'already-installed' } = {}) => {
+    const calls = [];
+    const outcome = initializeProfile({
+      assets: withEngineering ? assets : { pluginDirectory: assets.pluginDirectory },
+      installer: {
+        CAPABILITIES: ['pnpm-from-host', 'engineering', ...(supported ? ['preserve-engineering-state'] : [])],
+        FOUNDATION_CONTRACT_VERSION: 1,
+        DEFAULT_HOST_VERSION: '0.2.2-rc.5',
+        runInit: async ({ argv }) => {
+          calls.push(...argv);
+          return { code: 0, result: {
+            ok: true, status, profile: 'heluo-desktop',
+            ...(legacy ? { foundationStatus: 'legacy-release' } : {}),
+            artifact: { identity: 'confirmed' }, verified: { foundation: true, dumpConfig: true, profileAligned: true },
+            forgeEnterprise: { contractVersion: 1, verifiedDsh: '0.2.2-rc.5' }, engineering,
+          } };
+        },
+      },
+      env: {}, exec: () => assert.fail('the fixture does not run a process'), profile: 'heluo-desktop', dsh: '/apps/electron',
+    });
+    return { calls, outcome };
+  };
+  const flag = '--preserve-engineering-state';
+  const preserved = { status: 'preserved-uninstalled', selected: false };
+  const requested = run(preserved);
+  assert.equal((await requested.outcome).result.engineering, preserved);
+  assert.ok(requested.calls.includes(flag));
+  const unsupported = run(preserved, { supported: false });
+  await assert.rejects(unsupported.outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  assert.ok(!unsupported.calls.includes(flag));
+  const withoutAssets = run(undefined, { withEngineering: false });
+  await withoutAssets.outcome;
+  assert.ok(!withoutAssets.calls.includes(flag));
+  await assert.rejects(run(preserved, { withEngineering: false }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run(preserved, { legacy: true }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run({ ...preserved, selected: true, artifact: { identity: 'confirmed' } }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  const native = { status: 'preserved-native', selected: true };
+  await run(native).outcome;
+  await run({ ...native, selected: false }).outcome;
+  await assert.rejects(run(native, { supported: false }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run(native, { status: 'installed' }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run({ ...native, selected: 'true' }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await assert.rejects(run({ status: 'installed', selected: true }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
+  await run({ status: 'installed', selected: true, artifact: { identity: 'confirmed' } }).outcome;
 });

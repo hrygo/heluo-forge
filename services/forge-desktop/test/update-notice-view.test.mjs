@@ -60,7 +60,7 @@ test('the collapsed entry exposes pending status and only sends the toggle signa
 test('the expanded notice presents each allowed primary action and emits fixed signals on repeated clicks', () => {
   const actions = [
     ['install', '安装更新'], ['open-dmg', '打开安装包'], ['open-deb', '打开系统安装器'],
-    ['locate-zip', '查看 ZIP'], ['retry-download', '重试下载'], ['retry-install', '重试安装'],
+    ['locate-zip', '查看 ZIP'], ['locate-managed', '查看安装包'], ['retry-download', '重试下载'], ['retry-install', '重试安装'],
     ['retry-open', '重试打开'], ['exit', '退出小原办公'],
   ];
   for (const [primary, label] of actions) {
@@ -74,6 +74,11 @@ test('the expanded notice presents each allowed primary action and emits fixed s
     assert.equal(new URLSearchParams(location.search).get('primary'), primary);
     assert.equal(location.hash, '');
   }
+});
+
+test('the Windows employee notice instructs administrators to retain the old delivery', () => {
+  const { elements } = renderNotice({ expanded: '1', phase: 'ready', primary: 'locate-managed' });
+  assert.match(elements.get('update-detail').textContent, /管理员维护.*保留旧版交付归档/u);
 });
 
 test('phase text stays specific and all dynamic labels render as plain text', () => {

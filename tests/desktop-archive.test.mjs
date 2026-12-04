@@ -141,6 +141,25 @@ test('反向：归档内容与暂存不一致时构建失败，并点出是哪�
   assert.throws(() => verify(), (error) => error.code === 'ARCHIVE_MISMATCH' && /link/u.test(error.message));
 });
 
+test('受管首启归档必须包含与源码字节一致的工作台补丁和现版核验器', (t) => {
+  const f = fixture(t);
+  const verify = () => verifyRuntimeArchive({ archivePath: f.archivePath, resourcesDir: f.resources, requireFoundationShell: true });
+  const patch = 'src/foundation-web.patch.yml';
+  const verifier = 'src/init-enterprise-plugin.mjs';
+  const expected = [
+    { path: patch, content: readFileSync(join(REPO_ROOT, 'services', 'forge-desktop', patch)) },
+    { path: verifier, content: readFileSync(join(REPO_ROOT, 'scripts', 'init-enterprise-plugin.mjs')) },
+  ];
+  writeAsar(f.archivePath, [...f.faithful, ...expected]);
+  assert.doesNotThrow(verify);
+  for (const change of [null, { content: 'other bytes' }, { unpacked: true }, { link: 'src/main.mjs' }]) {
+    for (const member of expected) {
+      writeAsar(f.archivePath, [...f.faithful, ...expected.flatMap((entry) => entry !== member ? [entry] : change === null ? [] : [{ ...entry, ...change }])]);
+      assert.throws(verify, (error) => error.code === 'ARCHIVE_MISMATCH' && error.message.includes(member.path));
+    }
+  }
+});
+
 test('反向：规则不认识的原生程序被留在归档里时构建失败，并点出路径；绕过规则解包同样失败', (t) => {
   const f = fixture(t);
   f.write(`${N}some-new-package/native/helper`, ELF);

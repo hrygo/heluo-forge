@@ -235,9 +235,9 @@ export function locateEnterpriseAssets({ candidates = [] } = {}) {
 }
 
 // A first-run marker is not a credential or proof of today's configuration.
-// For a managed install use the verified employee installer to re-read the
-// actual selected profile before the shell will spawn its web process.
-export async function verifyProfileForWorkspace({ profileDir, candidates, loadInstaller, profile, dsh, env, exec, runtimePatch }) {
+// Re-read the selected profile through the verifier paired with the app; the
+// employee installer is only used to initialize, never to decide later readiness.
+export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, profile, dsh, env, exec, runtimePatch }) {
   try {
     const root = JSON.parse(readFileSync(join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8'));
     const profileManifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
@@ -251,15 +251,7 @@ export async function verifyProfileForWorkspace({ profileDir, candidates, loadIn
       if (error?.code !== 'ENOENT') throw error;
     }
     const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
-    const identified = identifyEmployeePackage({ candidates });
-    if (identified === null || !regularFileWithin(identified.directory, INSTALLER_PATH)
-      || !regularFileWithin(identified.directory, SUMS_FILE)) throw new Error();
-    const expected = readFileSync(join(identified.directory, SUMS_FILE), 'utf8').split(/\r?\n/u)
-      .map((line) => SUM_LINE.exec(line)).filter((match) => match?.[2] === INSTALLER_PATH);
-    const path = join(identified.directory, INSTALLER_PATH);
-    if (expected.length !== 1 || expected[0][1] !== digestOf(readFileSync(path))) throw new Error();
-    const installer = await loadInstaller(path);
-    await installer.verifyInstalledFoundation({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
+    await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
     return { foundation: !allowLegacy };
   } catch {
     // Do not send raw dump/config/error details into the desktop logs.
@@ -292,13 +284,15 @@ export function readFirstRunMarker(path) {
 /**
  * Whether the profile must be initialized from scratch: never done, or last
  * done from a different package, for a different profile, or for a different
- * recorded embedded dsh runtime. A legacy marker without `dshVersion` is kept
- * as compatible until runtime actually reports incompatibility.
+ * recorded embedded dsh runtime. Absent employee assets do not invalidate an
+ * existing marker by themselves; the installed profile still has to pass the
+ * paired verifier before workspace startup. A legacy marker without `dshVersion`
+ * is kept as compatible until runtime actually reports incompatibility.
  */
 export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion = null, profileDir = null }) {
   if (typeof profileDir === 'string' && profileDir !== '' && !existsSync(profileDir)) return true;
   const marker = readFirstRunMarker(markerPath);
-  if (marker === null || marker.manifestDigest !== manifestDigest || marker.profile !== profile) return true;
+  if (marker === null || marker.profile !== profile || (manifestDigest !== null && marker.manifestDigest !== manifestDigest)) return true;
   if (
     typeof dshVersion === 'string'
     && dshVersion !== ''
@@ -538,9 +532,11 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   if (capabilities.has('maintenance')) flags.push('--maintenance');
   if (capabilities.has('reinstall-on-store-mismatch')) flags.push('--reinstall-on-store-mismatch');
   if (capabilities.has('pnpm-store') && typeof pnpmStore === 'string' && pnpmStore !== '') flags.push('--pnpm-store', pnpmStore);
-  if (capabilities.has('engineering') && typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '') {
-    flags.push('--engineering', assets.engineeringDirectory);
-  }
+  const hasEngineering = typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '';
+  const requestEngineering = hasEngineering && capabilities.has('engineering');
+  const preserveEngineering = requestEngineering && capabilities.has('preserve-engineering-state');
+  if (requestEngineering) flags.push('--engineering', assets.engineeringDirectory);
+  if (preserveEngineering) flags.push('--preserve-engineering-state');
   const outcome = await installer.runInit({
     argv: ['--release', assets.pluginDirectory, '--profile', profile, '--dsh', dsh, ...flags, '--json'],
     env,
@@ -562,13 +558,19 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     });
   }
   const result = outcome.result;
-  if (installer.FOUNDATION_CONTRACT_VERSION === 1 && result.foundationStatus !== 'legacy-release'
+  const suite = result.engineering;
+  const managed = installer.FOUNDATION_CONTRACT_VERSION === 1 && result.foundationStatus !== 'legacy-release';
+  const preserved = suite?.status === 'preserved-uninstalled' || suite?.status === 'preserved-native';
+  const validPreservation = preserved && managed && preserveEngineering && suite.artifact === undefined
+    && (suite.status === 'preserved-uninstalled' ? suite.selected === false
+      : result.status === 'already-installed' && typeof suite.selected === 'boolean');
+  if ((preserved && !validPreservation) || (managed
     && (result.profile !== profile || !['installed', 'already-installed'].includes(result.status)
       || result.artifact?.identity !== 'confirmed' || result.verified?.foundation !== true
       || result.verified?.dumpConfig !== true || result.verified?.profileAligned !== true
       || result.forgeEnterprise?.contractVersion !== 1 || typeof installer.DEFAULT_HOST_VERSION !== 'string'
       || result.forgeEnterprise.verifiedDsh !== installer.DEFAULT_HOST_VERSION
-      || (assets.engineeringDirectory && result.engineering?.artifact?.identity !== 'confirmed'))) {
+      || (hasEngineering && !preserved && suite?.artifact?.identity !== 'confirmed')))) {
     fail('FIRST_RUN_FOUNDATION_UNVERIFIED', 'the installer did not verify the selected Foundation, its artifact, and the pinned host; the first run is incomplete');
   }
   return outcome;

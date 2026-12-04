@@ -4,27 +4,36 @@ import { isAbsolute, resolve, sep } from 'node:path';
 
 /**
  * Run one command to completion and report what happened: `{ code, stdout,
- * stderr }`. A command that cannot start, or that exceeds `timeout`, resolves
+ * stderr }`. A command that cannot start, times out or is cancelled resolves
  * with a non-zero code rather than throwing, so callers branch on one shape.
+ * A cancelled child must close before its owner can proceed.
  * The command is never run through a shell. What a command prints is kept up
  * to `MAX_CAPTURE` per stream, the end first: an error is at the end, and a
  * command that talks too much must not take the shell's memory with it.
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{timeout?: number, env?: object, input?: string, cwd?: string, spawn?: Function}} [options]
+ * @param {{timeout?: number, env?: object, input?: string, cwd?: string, signal?: AbortSignal, spawn?: Function}} [options]
  *   `spawn` is an injection point for tests.
  */
 export const MAX_CAPTURE = 1024 * 1024;
 
-export function runCommand(command, args, { timeout, env, input, cwd, spawn: spawnImpl = nodeSpawn } = {}) {
+export function runCommand(command, args, { timeout, env, input, cwd, signal, spawn: spawnImpl = nodeSpawn } = {}) {
+  if (signal?.aborted) return Promise.resolve({ code: 1, stdout: '', stderr: 'the command was cancelled' });
   return new Promise((settle) => {
     let timer;
     let stdout = '';
     let stderr = '';
+    let failed = false;
+    const abort = () => {
+      clearTimeout(timer);
+      stderr = keepEnd(`${stderr}the command was cancelled`);
+      child.kill('SIGKILL');
+    };
     const finish = (code) => {
       clearTimeout(timer);
-      settle({ code: typeof code === 'number' ? code : 1, stdout, stderr });
+      signal?.removeEventListener('abort', abort);
+      settle({ code: !failed && !signal?.aborted && typeof code === 'number' ? code : 1, stdout, stderr });
     };
     let child;
     try {
@@ -48,13 +57,17 @@ export function runCommand(command, args, { timeout, env, input, cwd, spawn: spa
     child.stderr.on('data', (chunk) => {
       stderr = keepEnd(stderr + chunk);
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(input);
     child.on('error', (error) => {
+      failed = true;
       stderr = keepEnd(stderr + (error?.message ?? ''));
-      finish(1);
+      // With an owner awaiting cancellation, an error is not proof of closure.
+      if (signal === undefined) finish(1);
     });
     child.on('close', finish);
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
   });
 }
 
@@ -78,6 +91,7 @@ export function embeddedExec({ command, entry, env = {}, spawn: spawnImpl = node
       timeout: options.timeout,
       cwd: options.cwd,
       input: options.input,
+      signal: options.signal,
       env: { ...env, ...options.env, ELECTRON_RUN_AS_NODE: '1' },
       spawn: spawnImpl,
     });

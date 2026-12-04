@@ -258,12 +258,15 @@ test('every capability the installer lists is an argument it really parses', () 
     'pnpm-store': [...base, '--pnpm-store', '/store/v10'],
     engineering: [...base, '--engineering', '/engineering'],
     maintenance: [...base, '--maintenance'],
+    'preserve-engineering-state': [...base, '--engineering', '/engineering', '--preserve-engineering-state'],
   };
   assert.deepEqual([...CAPABILITIES], Object.keys(forms), 'the capabilities the shell may probe are all covered here');
   for (const [capability, argv] of Object.entries(forms)) {
     const parsed = installerArgs(argv);
     assert.ok(parsed !== undefined, `${capability} parses`);
   }
+  assert.equal(installerArgs(forms['preserve-engineering-state']).preserveEngineeringState, true);
+  assert.equal(installerArgs(forms.engineering).preserveEngineeringState, false);
   // The valued capability is validated like every other valued argument.
   assert.throws(() => installerArgs([...base, '--pnpm-store', 'relative/store']), (error) => error.code === 'BAD_ARGUMENT');
   assert.throws(() => installerArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/u.test(error.message));

@@ -98,30 +98,66 @@ function fakeProcess() {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test('workspace spawn is gated on preflight; stopped attempts cannot spawn after a late verification', async () => {
+test('stopping a queued workspace preflight never invokes it', async () => {
+  let checks = 0;
+  const runtime = createRuntime({
+    beforeStart: () => { checks += 1; return { foundation: true }; },
+    spawn: () => assert.fail('a stopped start must not spawn'),
+  });
+  const refused = rejectsCode(runtime.start(), 'STOPPED');
+  await Promise.all([refused, runtime.stop()]);
+  assert.equal(checks, 0);
+  assert.equal(runtime.snapshot().phase, 'stopped');
+});
+
+test('stopping an in-flight preflight aborts it and waits before reporting stopped', async () => {
   const pending = Promise.withResolvers();
+  const next = fakeProcess();
+  let signal;
+  let checks = 0;
   let spawns = 0;
   const runtime = createRuntime({
-    beforeStart: () => pending.promise,
-    spawn: () => { spawns += 1; throw new Error('must not start'); },
+    beforeStart: (received) => {
+      signal = received;
+      checks += 1;
+      return checks === 1 ? pending.promise : { foundation: true };
+    },
+    spawn: () => { spawns += 1; return next.handle; },
   });
   const starting = runtime.start();
+  const refused = rejectsCode(starting, 'STOPPED');
   assert.equal(runtime.start(), starting, 'one preflight per in-flight start');
   await flush();
+  assert.equal(checks, 1);
   assert.equal(spawns, 0);
-  await runtime.stop();
-  await rejectsCode(starting, 'STOPPED');
-  pending.resolve();
+  let stopped = false;
+  const stopping = runtime.stop();
+  void stopping.then(() => { stopped = true; });
+  assert.equal(runtime.stop(), stopping, 'repeated stop awaits the same preflight');
+  assert.equal(signal?.aborted, true);
+  await rejectsCode(runtime.start(), 'STOPPING');
   await flush();
-  assert.equal(spawns, 0);
+  assert.equal(stopped, false);
+  assert.equal(runtime.snapshot().phase, 'stopping');
 
+  pending.resolve({ foundation: true });
+  await Promise.all([refused, stopping]);
+  assert.equal(runtime.snapshot().phase, 'stopped');
+  assert.equal(spawns, 0, 'the old readiness result is discarded');
+  const restarted = runtime.start();
+  next.say(ANNOUNCE);
+  assert.equal((await restarted).origin, ORIGIN);
+  assert.equal(checks, 2);
+  assert.equal(signal.aborted, false);
+});
+
+test('workspace preflight refusal does not start the web process', async () => {
   const refused = createRuntime({
     beforeStart: async () => { throw new ShellError('WORKSPACE_FOUNDATION_UNVERIFIED', 'managed profile check failed'); },
-    spawn: () => { spawns += 1; },
+    spawn: () => assert.fail('a refused start must not spawn'),
   });
   await rejectsCode(refused.start(), 'WORKSPACE_FOUNDATION_UNVERIFIED');
   assert.equal(refused.snapshot().phase, 'failed');
-  assert.equal(spawns, 0);
 });
 
 async function rejectsCode(promise, code) {
@@ -626,6 +662,32 @@ test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_IN
   fxWarnOnly.fake.complain('dsh: disabling profile plugin row "optional": Plugin @example/opt@0.1.0 is incompatible with dsh 0.2.2-rc.5\ndsh: startup failed: invalid config\n');
   fxWarnOnly.fake.exit({ code: 1, signal: null });
   await rejectsCode(startingWarnOnly, 'EXITED_BEFORE_READY');
+});
+
+test('stop cancels the next preflight while an earlier web process is still retiring', async () => {
+  const stale = fakeProcess();
+  const timers = manualTimers();
+  let checks = 0;
+  let spawns = 0;
+  const runtime = createRuntime({
+    beforeStart: () => { checks += 1; return { foundation: true }; },
+    spawn: () => {
+      assert.equal(++spawns, 1, 'the cancelled restart must not spawn');
+      return stale.handle;
+    },
+    startTimeoutMs: 1_000, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+  });
+  const expired = rejectsCode(runtime.start(), 'START_TIMEOUT');
+  await flush();
+  assert.ok(timers.fire(1_000));
+  assert.ok(timers.fire(1_000));
+  await expired;
+  const restart = rejectsCode(runtime.start(), 'STOPPED');
+  const stopped = runtime.stop();
+  stale.exit({ code: null, signal: 'SIGKILL' });
+  await Promise.all([restart, stopped]);
+  assert.equal(checks, 1);
+  assert.equal(runtime.snapshot().phase, 'stopped');
 });
 
 test('the same after an address the shell may not load', async () => {

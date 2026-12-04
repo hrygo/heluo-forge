@@ -274,6 +274,37 @@ test('planBlockmapDownload and createUpdater reconstruct new installer via HTTP 
   assert.equal(updater.getAction(), 'install-nsis');
 });
 
+for (const installKind of ['nsis', 'win-zip']) {
+  test(`employee Windows ${installKind} only reveals the verified package, even for a required update`, async (t) => {
+    const dir = tempDir(t);
+    const payload = Buffer.from('synthetic employee update');
+    const name = installKind === 'nsis' ? 'app-0.2.0-setup-x64.exe' : 'app-0.2.0-win-x64.zip';
+    const updater = createUpdater({
+      currentVersion: '0.1.0', platform: 'win32', installKind, windowsFoundationMaintenance: true,
+      resolveNsisScope: async () => '/currentuser', isDedicatedDir: () => true,
+      feedUrl: 'https://update.corp.example/desktop', cacheDir: join(dir, 'cache'),
+      fetchText: async () => `version: 0.2.0\npath: ${name}\nsha512: ${sha512Base64(payload)}\nminSupportedVersion: 0.2.0\n`,
+      downloadFile: async (_url, dest) => writeFileSync(dest, payload),
+    });
+    assert.equal((await updater.checkForUpdates()).available.force, true);
+    const ready = await updater.downloadUpdate();
+    assert.equal(ready.status, 'ready');
+    assert.equal(updater.getAction(), 'reveal-managed');
+    const effects = [];
+    await assert.rejects(updater.applyUpdate({
+      stopRuntime: async () => effects.push('stopped'),
+      spawnInstaller: async () => effects.push('nsis'),
+      applyZipUpdate: async () => effects.push('zip'),
+    }), { code: 'UPDATE_MANUAL_INSTALL_REQUIRED' });
+    assert.deepEqual(effects, [], 'no stop, Profile mutation, or install handoff');
+    await updater.openUpdatePackage({
+      openPath: () => assert.fail('must not launch the installer'),
+      showInFolder: (path) => effects.push(path),
+    });
+    assert.deepEqual(effects, [ready.downloadedPath]);
+  });
+}
+
 test('createUpdater deletes corrupted download on SHA-512 mismatch and handles darwin reveal', async (t) => {
   const dir = tempDir(t);
   const cacheDir = join(dir, 'cache');

@@ -9,12 +9,12 @@ import test from 'node:test';
 import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
-import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
+import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, locateDsh, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 const base = '@heluo/forge-enterprise';
 const consumers = ['forge-engineering', 'forge-devops', 'forge-gitee', 'forge-devops-workbench', 'forge-skills-manager', 'forge-experts'];
-const dsh = process.env.DSH_BIN ?? 'dsh';
+const dsh = process.env.DSH_BIN ?? locateDsh(process.env) ?? 'dsh';
 const requiredVersion = readFileSync(new URL('../.dsh-version', import.meta.url), 'utf8').trim();
 const hostVersion = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 5000 });
 const actualVersion = hostVersion.status === 0 ? hostVersion.stdout.trim() : null;
@@ -120,6 +120,8 @@ function setup(t, { installedBase = true, selectedBase = true, installed = consu
   return {
     env, dir, root, profile, bundles, manifest,
     dump: () => run('--profile', profile, '--dump-config').stdout,
+    // The profile's isolated pnpm env is offline for both commands; only add accepts these flags.
+    plugin: (action, ...args) => run('plugin', '--profile', profile, action, ...args, ...(action === 'add' ? ['--offline', '--ignore-scripts'] : [])),
     boot(input = {}) {
       env.FORGE_HOST_INPUT = JSON.stringify(input);
       run('--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open');
@@ -295,21 +297,96 @@ for (const disabledIam of [false, true]) {
 }
 
 
+function materializeDelivery(fixture, name, suite = false) {
+  const { tarball, manifest } = fixture.bundles[name];
+  const directory = dirname(tarball);
+  const content = readFileSync(tarball);
+  writeFileSync(join(directory, suite ? 'bundle-manifest.json' : 'private-release.json'), JSON.stringify({
+    schema: 'heluo-private-release/1', entry: { name: manifest.name, version: manifest.version },
+    config: { secretEmbedded: false },
+    tarball: { name: basename(tarball), bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') },
+  }));
+  return directory;
+}
+
+function runEmployeeInit(fixture, release, ...flags) {
+  return runInit({ argv: ['--release', release, '--profile', fixture.profile, '--dsh', dsh, '--json', ...flags], env: fixture.env, home: fixture.env.HOME });
+}
+
+test('real offline suite lifecycle: native add of a matching selection needs no managed suite receipt to boot or reuse the base', options, async (t) => {
+  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
+  const release = materializeDelivery(fixture, 'forge-enterprise');
+  const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
+  const initial = await runEmployeeInit(fixture, release);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+  fixture.plugin('add', fixture.bundles['forge-engineering'].tarball);
+  assert.equal(existsSync(receipt), false);
+  const before = readFileSync(join(fixture.dir, 'package.json'));
+  assert.ok(JSON.parse(before).dsh.profile.bundles.includes('@heluo/forge-engineering'));
+  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
+  const reused = await runEmployeeInit(fixture, release);
+  assert.equal(reused.result.status, 'already-installed', JSON.stringify(reused.result));
+  // A changed employee manifest reruns setup with the optional suite assets too.
+  const suite = materializeDelivery(fixture, 'forge-engineering', true);
+  const repeatedSetup = await runEmployeeInit(fixture, release, '--engineering', suite, '--preserve-engineering-state');
+  assert.equal(repeatedSetup.result.status, 'already-installed', JSON.stringify(repeatedSetup.result));
+  assert.deepEqual(repeatedSetup.result.engineering, {
+    entry: { name: '@heluo/forge-engineering', version: fixture.bundles['forge-engineering'].manifest.version },
+    status: 'preserved-native', selected: true,
+  });
+  assert.deepEqual(readFileSync(join(fixture.dir, 'package.json')), before);
+  assert.equal(existsSync(receipt), false, 'the native suite must not be attested as a managed install');
+});
+
+test('real offline suite lifecycle: native uninstall is preserved by an automatic paired upgrade', options, async (t) => {
+  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [], hostProbe: false });
+  const older = materializeDelivery(fixture, 'older-enterprise');
+  const newer = materializeDelivery(fixture, 'forge-enterprise');
+  const oldSuite = materializeDelivery(fixture, 'older-engineering', true);
+  const newSuite = materializeDelivery(fixture, 'forge-engineering', true);
+  const name = '@heluo/forge-engineering';
+  const receipt = join(fixture.dir, ENGINEERING_INSTALL_RECORD_FILE);
+  const selected = () => JSON.parse(readFileSync(join(fixture.dir, 'package.json')));
+  const initial = await runEmployeeInit(fixture, older, '--engineering', oldSuite);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+  const historical = readFileSync(receipt);
+  fixture.plugin('remove', name);
+  assert.equal(Object.hasOwn(selected().dependencies, name), false);
+  assert.equal(selected().dsh.profile.bundles.includes(name), false);
+  assert.deepEqual(readFileSync(receipt), historical);
+
+  const expected = {
+    entry: { name, version: fixture.bundles['forge-engineering'].manifest.version }, status: 'preserved-uninstalled', selected: false,
+  };
+  const preserve = ['--engineering', newSuite, '--preserve-engineering-state'];
+  const upgraded = await runEmployeeInit(fixture, newer, '--maintenance', ...preserve);
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.deepEqual(upgraded.result.engineering, expected);
+  const reused = await runEmployeeInit(fixture, newer, ...preserve);
+  assert.equal(reused.result.status, 'already-installed', JSON.stringify(reused.result));
+  assert.deepEqual(reused.result.engineering, expected);
+  const dry = await runEmployeeInit(fixture, newer, '--dry-run', ...preserve);
+  assert.equal(dry.result.status, 'dry-run');
+  assert.deepEqual(dry.result.engineering, expected);
+  assert.equal(Object.hasOwn(selected().dependencies, name), false);
+  assert.equal(selected().dsh.profile.bundles.includes(name), false);
+  assert.deepEqual(readFileSync(receipt), historical);
+  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
+
+  const reinstalled = await runEmployeeInit(fixture, newer, '--engineering', newSuite);
+  assert.equal(reinstalled.code, 0, JSON.stringify(reinstalled.result));
+  assert.equal(reinstalled.result.engineering.status, 'installed');
+  assert.equal(reinstalled.result.engineering.artifact.identity, 'confirmed');
+  assert.ok(selected().dsh.profile.bundles.includes(name));
+  assert.equal(JSON.parse(readFileSync(receipt)).version, upgraded.result.entry.version);
+  await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
+});
+
 test('real offline v1 installer preserves optional suite state and a named policy audit override through rollback and upgrade', options, async (t) => {
   const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [] });
   const { dir, root, profile, env } = fixture;
   const launcher = process.env.DSH_BIN ?? dsh;
-  const materialize = (name, suite = false) => {
-    const { tarball, manifest } = fixture.bundles[name];
-    const directory = dirname(tarball);
-    const content = readFileSync(tarball);
-    writeFileSync(join(directory, suite ? 'bundle-manifest.json' : 'private-release.json'), JSON.stringify({
-      schema: 'heluo-private-release/1', entry: { name: manifest.name, version: manifest.version },
-      config: { secretEmbedded: false },
-      tarball: { name: basename(tarball), bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') },
-    }));
-    return directory;
-  };
+  const materialize = (name, suite) => materializeDelivery(fixture, name, suite);
   const older = materialize('older-enterprise');
   const newer = materialize('forge-enterprise');
   const oldSuite = materialize('older-engineering', true);
