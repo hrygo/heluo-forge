@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST_PEERS, peerDependencyErrors } from './lib/bundle-rules.mjs';
+import { enterpriseGroupErrors } from './lib/forge-gate-rules.mjs';
+import { ENTERPRISE_BASE, exactEnterpriseVersion, forgeDependencyErrors, forgePackageRole, forgeReleaseRootError } from './lib/forge-dependency-rules.mjs';
 import { readBundleEntries } from './lib/bundle-archive.mjs';
 import { rewriteArchiveModes } from './lib/bundle-write.mjs';
 import { createBundleManifest, serializeBundleManifest, serializeSha256Sums } from './lib/bundle-manifest.mjs';
@@ -13,6 +15,7 @@ import { auditReleaseClosure, auditTarball, execNpm } from './lib/bundle-rules.m
 import { auditPackagedNativeResources, auditStagedNativeResources, describeNativeFindings, NATIVE_CHECKSUMS } from './lib/native-resources.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const normalizePatchPath = (path) => typeof path === 'string' ? path.replace(/^\.\//u, '') : undefined;
 const readManifest = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
 const fail = (message) => { throw new Error(`bundle build: ${message}`); };
 
@@ -51,7 +54,8 @@ export { HOST_PEERS };
  * (test fixtures with `requireNativeResources: false`) may skip it, and
  * `verify-enterprise-bundle.mjs` independently rejects such an artifact.
  */
-export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, version, requireNativeResources = true } = {}) {
+export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, version, enterpriseBaseVersion, requireNativeResources = true } = {}) {
+  if (version !== undefined && !exactEnterpriseVersion(version)) fail('version must be an exact semver');
   const work = mkdtempSync(join(tmpdir(), 'forge-bundle-build-'));
   const stage = join(work, 'package');
   const output = destination === undefined ? mkdtempSync(join(tmpdir(), 'forge-bundle-artifact-')) : resolve(destination);
@@ -68,10 +72,17 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
       const dir = join(root, 'packages', entry.name);
       if (entry.isDirectory() && existsSync(join(dir, 'package.json'))) sources.set(readManifest(dir).name, dir);
     }
+    const baseSource = sources.get(ENTERPRISE_BASE);
+    const sourceBaseVersion = baseSource === undefined ? undefined : readManifest(baseSource).version;
+    const baseVersion = enterpriseBaseVersion ?? version ?? sourceBaseVersion;
     const visit = (name, target) => {
       const source = sources.get(name);
       if (source === undefined) fail(`missing workspace member ${name}`);
       const manifest = readManifest(source);
+      const rootError = name === entry ? forgeReleaseRootError(manifest) : null;
+      if (rootError !== null) fail(rootError);
+      const dependencyErrors = forgeDependencyErrors(name, manifest, { source: true });
+      if (dependencyErrors.length > 0) fail(dependencyErrors.join('; '));
       if (members.has(name)) return;
       // Lockstep: one release version for the entry and every member it bundles,
       // so a member's name@version is unique per release instead of a frozen
@@ -95,6 +106,9 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
         if (!sources.has(dep)) fail(`missing workspace member ${dep}`);
       }
       if (!Array.isArray(manifest.files) || manifest.files.length === 0) fail(`${name} must declare release files`);
+      if (forgePackageRole(manifest) === 'consumer' && !manifest.files.includes(normalizePatchPath(manifest.dsh?.bundle?.patch))) {
+        fail(`${name} must ship one declared enterprise-gated patch`);
+      }
       if (requireNativeResources) {
         // Before anything is copied: a release that ships a package with declared
         // native resources must carry the record and all of its bytes. Fail
@@ -108,12 +122,31 @@ export function buildBundle({ root = repo, entry = DEFAULT_ENTRY, destination, v
       for (const resource of new Set([...manifest.files, 'README.md'])) {
         if (typeof resource !== 'string' || isAbsolute(resource) || resource.split('/').some((part) => ['..', 'node_modules', 'test', 'tests', 'coverage', '.git'].includes(part)) || /[*?\\]/u.test(resource)) fail(`${name} has unsafe release resource ${resource}`);
         copyResource(join(source, resource), join(target, resource));
+        if (forgePackageRole(manifest) === 'consumer' && normalizePatchPath(manifest.dsh?.bundle?.patch) === resource) {
+          if (!exactEnterpriseVersion(baseVersion)) fail(`${name} has no exact enterprise base version`);
+          const path = join(target, resource);
+          const patch = readFileSync(path, 'utf8');
+          const errors = enterpriseGroupErrors(name, patch, sourceBaseVersion);
+          if (errors.length > 0) fail(errors.join('; '));
+          if (sourceBaseVersion !== baseVersion) writeFileSync(path, patch.replaceAll(`'forgeEnterpriseBase@${sourceBaseVersion}'`, `'forgeEnterpriseBase@${baseVersion}'`));
+        }
       }
       const released = { ...manifest };
       // The terminal never runs source scripts or sees workspace references.
       delete released.scripts;
       delete released.devDependencies;
       released.version = effectiveVersion;
+      if (manifest.forgeEnterprise !== undefined && name === ENTERPRISE_BASE) {
+        released.forgeEnterprise = {
+          contractVersion: 1,
+          verifiedDsh: readFileSync(join(root, '.dsh-version'), 'utf8').trim(),
+          verifiedPnpm: readManifest(root).packageManager?.match(/^pnpm@([^+]+)(?:\+.*)?$/u)?.[1],
+        };
+      }
+      if (forgePackageRole(manifest) === 'consumer') {
+        if (baseVersion === undefined) fail(`${name} requires a workspace enterprise base`);
+        released.peerDependencies = { ...manifest.peerDependencies, [ENTERPRISE_BASE]: baseVersion };
+      }
       if (deps.length > 0) {
         // The dependency pins must name the version the bundle actually ships,
         // or the installed tree would point at a version that does not exist.
@@ -262,7 +295,7 @@ export function writeBundleArtifacts({ destination, tarballPath, entry, members,
 }
 
 /**
- * CLI arguments: `[--root <dir>] [destination]`.
+ * CLI arguments: `[--root <dir>] [--entry <pkg>] [--version <semver>] [destination]`.
  *
  * `--root` selects the workspace to build; it exists so a fixture workspace can
  * exercise this exact entry point (sidecars, refusal paths, exit codes) without
@@ -272,6 +305,7 @@ export function writeBundleArtifacts({ destination, tarballPath, entry, members,
 function parseArguments(argv) {
   let root;
   let entry;
+  let version;
   let destination;
   let help = false;
   for (let index = 0; index < argv.length; index += 1) {
@@ -288,6 +322,11 @@ function parseArguments(argv) {
       if (entry === undefined) throw new Error('--entry needs a package name');
       continue;
     }
+    if (argument === '--version') {
+      if (version !== undefined || !exactEnterpriseVersion(argv[index + 1])) throw new Error('--version needs one exact semver');
+      version = argv[++index];
+      continue;
+    }
     if (argument === '--help' || argument === '-h') {
       help = true;
       continue;
@@ -295,26 +334,27 @@ function parseArguments(argv) {
     if (destination !== undefined) throw new Error(`unexpected argument ${argument}`);
     destination = argument;
   }
-  return { root, entry, destination, help };
+  return { root, entry, destination, version, help };
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let tarball;
   try {
-    const { root, entry, destination, help } = parseArguments(process.argv.slice(2));
+    const { root, entry, destination, version, help } = parseArguments(process.argv.slice(2));
     if (help) {
       console.log([
-        'Usage: node scripts/build-enterprise-bundle.mjs [--root <dir>] [--entry <pkg>] [destination]',
+        'Usage: node scripts/build-enterprise-bundle.mjs [--root <dir>] [--entry <pkg>] [--version <semver>] [destination]',
         '',
         'Build an enterprise bundle with its manifest and SHA256SUMS.',
         '',
         '  --root <dir>   Workspace root (default: repository root)',
         `  --entry <pkg>  Bundle workspace entry package (default: ${DEFAULT_ENTRY})`,
+        '  --version      Exact release pin for the bundle, its members and enterprise base peer',
         '  destination    Output directory (default: a new temporary directory)',
         '  -h, --help     Show this help without building',
       ].join('\n'));
     } else {
-      const result = buildBundle({ root, entry: entry ?? DEFAULT_ENTRY, destination });
+      const result = buildBundle({ root, entry: entry ?? DEFAULT_ENTRY, destination, version });
       tarball = result.tarball;
       const bytes = readFileSync(tarball);
       const entries = readBundleEntries(tarball);

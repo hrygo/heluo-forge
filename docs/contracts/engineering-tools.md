@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-TOOLS-001 |
 | 文档名称 | 企业工程工具最小契约 |
-| 版本 | V0.3.3 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -26,7 +26,7 @@
 
 相同业务动作在人类 CLI 与 Agent 面共享资源、身份、结果和审计语义。优先直接使用现有 CLI；以下字段只描述必须取得的事实，可映射原有 JSON，不因命名不同而新建包装层。只有必要缺口经确认后才做薄适配。
 
-查询可用不代表写可用。任务入口不是任意 Shell 的授权；写必须满足动作开关、当前用户服务端权限、任务范围、必要人工确认与审计。不能证明控制或结果时关闭相关能力，不用模型生成的 `approved`、`readOnly` 等标志作证明。
+安装制品并选中版本匹配的企业底座才能挂载工具，但挂载不证明授权。查询可用不代表写可用。任务入口不是任意 Shell 的授权；写必须满足动作开关、当前用户服务端权限、任务范围、必要人工确认与审计。不能证明控制或结果时关闭相关能力，不用模型生成的 `approved`、`readOnly` 等标志作证明。
 
 ## 2. 范围与对象真源
 
@@ -54,7 +54,7 @@
 | 动作标识 | 输入/前置事实 | 预期结果 | 属性/目标状态 |
 |---|---|---|---|
 | `change.read` | 明确变更号、当前用户 | 要求、验收、归属与版本 | 读；只读基线 |
-| `change.list` | 有效 Forge IAM 会话、`@me`、可选状态过滤（真实 flag 待核验） | 当前 DOP 登录账号可见的变更清单（编号/标题/状态/类型）与总数 | 读。员工会话缺失、未就绪或变更时返回 `IAM_SESSION_REQUIRED` |
+| `change.list` | 唯一目标为 `@me`，须有当前可复核的 Host IAM 员工会话；可选状态过滤按 CLI 版本核验 | CLI 服务端允许当前平台账户看的变更清单（编号/标题/状态/类型）与总数 | 读；无会话或会话变化返回 `IAM_SESSION_REQUIRED`；企业侧 IAM 与 CLI 账户映射待验 |
 | `change.clarification.write` | 用户已采纳且属于变更层的澄清、目标及原版本 | 原平台新版本及关联确认（`change update --summary/--description/--ai-ac`） | 研发写；需求已确认，**默认不登记即拒绝**，登记 `enabled` 还须审批台账；工具面入口 `forge_devops_change_update`，写后回读，结果 done/failed/unknown |
 | `change.progress.write` | 平台确认的开始/进展字段及语义 | 实际记录值与版本 | 研发写；不得改最终完成/结束时间 |
 | `gitee.repository.read`, `gitee.issue.read`, `gitee.pr.read` | 明确仓库/对象 | 状态与可核对引用 | 读；只读基线；由 `@heluo/forge-gitee` 唯一实现 |
@@ -73,11 +73,11 @@
 
 | 动作族 | 归属 | 实现动作标识 | 登记状态 |
 |---|---|---|---|
-| 变更读取与澄清回写 | `@heluo/forge-devops` | `change.read`、`change.list`；`change.clarification.write` | 两条读不登记（按 out-of-scope 出闸）；澄清回写随包登记，登记只决定由门禁负责，仍须 IAM 身份与前置执行记录，`confirmDopWrite` 开启后另经问答卡片确认；工具面入口 `forge_devops_change_update`（`change update`），需 `confirm{object}`，写后用 `change view` 回读 |
-| 仓库 / Issue / PR 读取 | `@heluo/forge-gitee` | `gitee.repository.read`、`gitee.issue.read`、`gitee.pr.read` | 随包登记（只读） |
-| 交付就绪判定 | `@heluo/forge-gitee` | `gitee.delivery.judge` | 随包登记为只读判定（`target: change`），只判定不执行 |
-| Issue / PR / 评审写 | `@heluo/forge-gitee` | `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record` | 随包登记但登记不等于放行：研发/评审写按分类受控，`gitee.review.record` 恒拒；push 类还需 `confirm{repo,object}` 逐字匹配 |
-| 本地提交与推送 | `@heluo/forge-gitee` | `git commit` 是**本地动作**（不进策略目录，首行 `[变更号]` 由 `git-message.mjs` 强校验）；`git push` 是远端写，动作 `gitee.git.push` | push 随包登记、分类默认 `allow`，`confirmPush` 开启后弹确认卡片，需 `confirm{repo,object}` 逐字匹配 |
+| 变更读取与澄清回写 | `@heluo/forge-devops` | `change.read`、`change.list`；`change.clarification.write` | 两条读不登记（按 out-of-scope 出闸，`change.list` 仍检查 IAM 会话）；澄清回写由底座目录登记，登记只决定由门禁负责，仍须 IAM 身份与前置执行记录，`confirmDopWrite` 开启后另经问答卡片确认；工具面入口 `forge_devops_change_update`（`change update`），需 `confirm{object}`，写后用 `change view` 回读 |
+| 仓库 / Issue / PR 读取 | `@heluo/forge-gitee` | `gitee.repository.read`、`gitee.issue.read`、`gitee.pr.read` | 读不进默认写目录 |
+| 交付就绪判定 | `@heluo/forge-gitee` | `gitee.delivery.judge` | 读不进默认写目录（`target: change`），只判定不执行 |
+| Issue / PR / 评审写 | `@heluo/forge-gitee` | `gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record` | 底座登记但登记不等于放行：研发/评审写按分类受控，`gitee.review.record` 恒拒；push 类还需 `confirm{repo,object}` 逐字匹配 |
+| 本地提交与推送 | `@heluo/forge-gitee` | `git commit` 是**本地动作**（不进策略目录，首行 `[变更号]` 由 `git-message.mjs` 强校验）；`git push` 是远端写，动作 `gitee.git.push` | push 由底座登记、分类默认 `allow`，`confirmPush` 开启后弹确认卡片，需 `confirm{repo,object}` 逐字匹配 |
 
 r10 起 devops 不再持有仓库/Issue/PR 的读写实现（gh 侧模块已删除），`change_context` 的承建仓库段降级为外部指引（`REPO_FACTS_EXTERNAL` → `forge_gitee_repository_read` / `forge_gitee_issue_read`）。`git commit` 不进策略目录不是放宽：策略对任何 `enabled` 的非读动作恒要求审批台账，而提交必须发生，因此改为本地动作 + 提交信息单源校验。
 
@@ -98,6 +98,8 @@ r10 起 devops 不再持有仓库/Issue/PR 的读写实现（gh 侧模块已删�
 当前用户已确认有限委托目标，不需平台／安全／PMO 再批准需求；Agent 仍须核验 C3 动作分类、既有审批台账、可信确认、真实权限及必要审计。核验／实现不足时，相关动作按现行 ask 或关闭处理；入口确认不能绕过 C3。依据为[需求 §2.3](../requirements/requirements-baseline.md)及[能力设计](../design/plugins/forge-devops-lifecycle.md)。满足实际门禁的普通获准研发写才可沿有限委托推进，不反复逐步询问。以下不被入口吞并：业务取舍、采纳后的澄清内容、人工正式 review，以及 C3 外发等原有强制确认。确认必须对应实际动作、目标和要求/PR 版本，取消/过期/版本变化后不再生效；身份与确认来源不能由模型自行填参数证明。现有宿主不支持时停止相应写能力，列待核验，不用提示词伪造保证。
 
 凭据按对应提供方确认方式注入，业务凭据不进模型上下文。命令行参数、Shell 历史、错误输出、配置目录和子进程继承是否泄漏均需两端验证；未验证不开放。安全清单是策略维护者登记，不信任工具自报读写属性。只读、普通研发写、人工确认动作分别开关，默认空清单拒绝。
+
+`change.list @me` 的工具和同源清单 API 在解析凭据前、启动 CLI 前及采纳返回结果前核对同一次 Host IAM 员工会话。会话不可用或切换则返回 `IAM_SESSION_REQUIRED`（HTTP 403），不交付旧会话数据。CLI 传输凭据不能取代 IAM；员工标识与 CLI 平台账户的对应关系须企业验收。
 
 ### 4.2 规范化结果
 

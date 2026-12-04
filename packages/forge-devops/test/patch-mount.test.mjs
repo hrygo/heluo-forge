@@ -10,25 +10,19 @@ import { apply as applyDevops, READ_ACTIONS, READ_REASONS, READER_KEY, SERVICE_K
 import { ConfigStandard } from '../src/runtime-config.mjs';
 
 /**
- * QA N-1（2026-10-28 第 2 轮，P1）：补丁层只插策略行的 `id`/`name`，没给 `catalog`。
- *
- * `@heluo/forge-policy` 的 `catalog` 缺省是 `[]`（编译出空目录），而 devops 把"四个只读动作
- * 已登记且 `enabled`"当作挂载前置（硬依赖、fail closed）。空目录 → `apply()` 抛
- * `POLICY_ACTION_UNREGISTERED`，宿主 `dump-config` 超时，AC-8 不成立。
- *
- * 本文件是这条缺陷的**永久门禁**：直接解析分发出去的 `cordis.patch.yml`，把其中的策略配置
- * 交给真实的 `@heluo/forge-policy` 装配，再在同一个假宿主上挂 devops。它同时覆盖两类
- * 容易只修一半的形态——只补目录不补审计（挂载通过但每个动作都被 `POLICY_AUDIT_*` 拒绝），
- * 以及只在 devops 补丁层修、其他挂 devops 的补丁层继续缺目录（第 3、4 条用例做全仓扫描）。
+ * 使用实际分发数据装配底座策略及 DevOps 插件：确保唯一策略目录和审计可用、
+ * DevOps 行有合法配置且在底座门内。原生 Loader 的门禁与生命周期由 Host 探针验证。
  */
 
 const here = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(here, '..', '..');
+const BASE_PATCH = join(repoRoot, 'packages', 'forge-enterprise', 'cordis.patch.yml');
 
-const ROW = /^(?: {4}| {8})- id: (\S+)\s*$/u;
-const NAME = /^(?: {6}| {10})name: '([^']+)'\s*$/u;
-const CONFIG = /^(?: {6}| {10})config:\s*$/u;
-const INLINE_CONFIG = /^(?: {6}| {10})config:\s*\{\s*\}\s*$/u;
+const ROW = /^( {4}| {8})- id: (\S+)\s*$/u;
+const NAME = /^ {6}name: (.+?)\s*$/u;
+const INJECT = /^ {6}inject:\s*(\{.*\})\s*$/u;
+const CONFIG = /^ {6}config:\s*$/u;
+const INLINE_CONFIG = /^ {6}config:\s*\{\s*\}\s*$/u;
 const CATALOG = /^ {8}catalog:\s*$/u;
 const AUDIT = /^ {8}audit:\s*$/u;
 const CATALOG_ENTRY = /^ {10}- (\{.*\})\s*$/u;
@@ -48,8 +42,8 @@ function flowMap(text) {
   const body = text.replace(/^\{/u, '').replace(/\}$/u, '');
   const parsed = {};
   for (const chunk of body.split(',')) {
-    const match = /^\s*([A-Za-z][\w]*):\s*(.+?)\s*$/u.exec(chunk);
-    if (match !== null) parsed[match[1]] = scalar(match[2]);
+    const match = /^\s*([A-Za-z][\w]*|'[^']+'):\s*(.+?)\s*$/u.exec(chunk);
+    if (match !== null) parsed[scalar(match[1])] = scalar(match[2]);
   }
   return parsed;
 }
@@ -64,18 +58,41 @@ export function parsePatch(text) {
   const rows = [];
   let current = null;
   let section = null;
-  for (const line of text.split('\n')) {
-    const row = ROW.exec(line);
+  let group;
+  let indent = 4;
+  let insideInsert = false;
+  for (const raw of text.split('\n')) {
+    if (raw.startsWith('- ')) {
+      insideInsert = /^- insert:\s*$/u.test(raw);
+      current = null;
+      group = undefined;
+      continue;
+    }
+    if (!insideInsert) continue;
+    const row = ROW.exec(raw);
     if (row !== null) {
-      current = { id: row[1], name: null, config: undefined, catalog: [], audit: {} };
+      indent = row[1].length;
+      if (indent === 4) group = undefined;
+      current = { id: row[2], name: null, group: false, parentId: group?.id, config: undefined, catalog: [], audit: {} };
       rows.push(current);
       section = null;
       continue;
     }
     if (current === null) continue;
+    const line = raw.slice(indent - 4);
     const name = NAME.exec(line);
     if (name !== null) {
-      current.name = name[1];
+      current.name = scalar(name[1]);
+      continue;
+    }
+    if (/^ {6}group: true\s*$/u.test(line)) {
+      current.group = true;
+      group = current;
+      continue;
+    }
+    const inject = INJECT.exec(line);
+    if (inject !== null) {
+      current.inject = flowMap(inject[1]);
       continue;
     }
     if (INLINE_CONFIG.test(line)) {
@@ -110,14 +127,15 @@ export function parsePatch(text) {
 }
 
 /**
- * 挂 devops 的补丁层必须自带的策略配置（P0 / TECH-CHANGE §3.1）：
+ * 唯一底座策略配置（P0 / TECH-CHANGE §3.1）：
  * 目录只登记六条受控写，条目只有 action/target/category；审计配置显式给出。
  * 旧事实（devops 要求两条读动作已登记且 enabled:true）已被本阶段取代。
  */
 function assertPolicyConfigComplete(patch, label) {
-  const policy = patch.find((row) => /^@heluo\/forge-(?:policy|enterprise\/policy)$/u.test(row.name));
-  assert.ok(policy, `${label}：必须插入共享策略（devops 的策略门禁是硬依赖）`);
-  assert.ok(policy.catalog.length > 0, `${label}：策略行必须带 config.catalog；空目录无法同装共用`);
+  const policies = patch.filter(row => row.name === '@heluo/forge-policy');
+  assert.deepEqual(policies.map(row => row.id), ['heluo-policy'], `${label}：应恰有一份共享策略`);
+  const [policy] = policies;
+  assert.equal(policy.catalog.length, 6, `${label}：策略行必须登记六条受控写`);
   const registered = new Map(policy.catalog.map((entry) => [entry.action, entry]));
   for (const action of READ_ACTIONS) {
     assert.equal(registered.has(action), false, `${label}：只读动作 ${action} 不得登记（读面按 out-of-scope 放行）`);
@@ -184,15 +202,29 @@ const goodReader = () => ({
   }),
 });
 
-test('补丁层给 devops 挂载所需的最小策略目录，并显式配置审计', async () => {
-  const text = await readFile(join(here, 'cordis.patch.yml'), 'utf8');
-  const patch = parsePatch(text);
-  assert.deepEqual(
-    patch.map((row) => row.id),
-    ['heluo-policy', 'forge-devops'],
-    '补丁层只插这两行且策略先行',
-  );
-  assertPolicyConfigComplete(patch, 'packages/forge-devops/cordis.patch.yml');
+const DEVOPS_ENTRY = '@heluo/forge-devops';
+const SUITE_DEVOPS_ENTRY = './node_modules/@heluo/forge-devops/src/index.mjs';
+const isDevopsRow = ({ id, name }) => id === 'forge-devops' || [DEVOPS_ENTRY, SUITE_DEVOPS_ENTRY].includes(name);
+
+function assertDevopsGate(patch, label, expectedEntry = DEVOPS_ENTRY) {
+  const rows = patch.filter(isDevopsRow);
+  assert.deepEqual(rows.map(row => [row.id, row.name]), [['forge-devops', expectedEntry]], label);
+  assert.ok(!patch.some(row => row.id === 'heluo-policy' || row.name === '@heluo/forge-policy'), `${label} 不得复制底座策略`);
+  const gate = patch.find(row => row.id === rows[0].parentId);
+  assert.equal(gate?.id, 'heluo-devops-gate', label);
+  assert.equal(gate.name, 'cordis:group', label);
+  assert.equal(gate.group, true, label);
+  assert.equal(gate.inject?.forgeEnterpriseBase, true, label);
+  return rows[0];
+}
+
+const readBasePolicy = async () => assertPolicyConfigComplete(parsePatch(await readFile(BASE_PATCH, 'utf8')), BASE_PATCH);
+
+test('DevOps 补丁层只有底座门与业务行，策略目录及审计由底座提供', async () => {
+  const patch = parsePatch(await readFile(join(here, 'cordis.patch.yml'), 'utf8'));
+  assert.deepEqual(patch.map(row => row.id), ['heluo-devops-gate', 'forge-devops']);
+  assertDevopsGate(patch, '@heluo/forge-devops');
+  await readBasePolicy();
 });
 
 /**
@@ -227,8 +259,8 @@ test('宿主不传 config（undefined）时按空配置通过校验：补丁层�
 test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、两条读动作各经门禁放行', async () => {
   const text = await readFile(join(here, 'cordis.patch.yml'), 'utf8');
   const patch = parsePatch(text);
-  const policyRow = assertPolicyConfigComplete(patch, 'packages/forge-devops/cordis.patch.yml');
-  const devopsRow = patch.find((row) => row.name === '@heluo/forge-devops');
+  const policyRow = await readBasePolicy();
+  const devopsRow = assertDevopsGate(patch, '@heluo/forge-devops');
 
   const host = createHost();
   // 1) 用补丁层里的 config 挂真实的策略服务（不造假目录）。YAML 子集解析把数字读成字符串，
@@ -260,16 +292,18 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   const read = await service.read({ action: 'change.read', target: 'CHG-2026-0042' });
   assert.equal(read.status, 'succeeded', '读结果必须原样归一化返回');
   await assert.rejects(service.read({ action: 'change.list', target: '@me' }), { code: 'IAM_SESSION_REQUIRED' });
-  host.services.set('iam', { getSession: () => ({
-    status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
-  }), getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }) });
+  host.services.set('iam', {
+    getSession: () => ({ status: 'ready', signedIn: true, principal: { issuer: 'https://iam.example.invalid', subject: 'employee-1' } }),
+    getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'login-1' }),
+  });
   const listed = await service.read({ action: 'change.list', target: '@me', status: 'open' });
-  assert.equal(listed.status, 'succeeded', 'change.list 同样按 out-of-scope 放行');
+  assert.equal(listed.status, 'succeeded', '有当前员工会话时，change.list 不需要登记读策略');
+  host.services.delete('iam');
   assert.equal(policy.auditRecords().length, recordsBefore, '只读动作不登记、不审计');
 
   // 4) 目录是跨包并集：六条写动作随包登记，但 devops 的读面仍只收只读动作。
   const writeEntries = [...policy.catalog.values()].filter((entry) => entry.category !== 'read');
-  assert.equal(writeEntries.length, 6, '六条写动作与 Gitee 独立包及企业底座的目录一致');
+  assert.equal(writeEntries.length, 6, '六条写动作由底座统一登记，不由业务层复制');
   await assert.rejects(service.read({ action: 'change.clarification.write', target: 'CHG-2026-0042' }), {
     code: READ_REASONS.UNKNOWN_ACTION,
   });
@@ -282,9 +316,8 @@ test('按补丁层配置真实装配策略 + devops：挂载不抛、4 工具、
   );
 });
 
-test('全仓扫描：任何插入 forge-devops 的补丁层都必须有可用策略目录与可校验的 config', async () => {
+test('全仓扫描：所有 DevOps 行在底座门内，且 config 可校验', async () => {
   const packagesDir = join(repoRoot, 'packages');
-  const base = parsePatch(await readFile(join(packagesDir, 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
   const entries = await readdir(packagesDir, { withFileTypes: true });
   const mounting = [];
   for (const entry of entries) {
@@ -296,19 +329,14 @@ test('全仓扫描：任何插入 forge-devops 的补丁层都必须有可用策
       continue; // 该包没有补丁层
     }
     const patch = parsePatch(text);
-    if (patch.some((row) => row.name === '@heluo/forge-devops')) mounting.push({ dir: entry.name, patch });
+    if (patch.some(isDevopsRow)) mounting.push({ dir: entry.name, patch });
   }
   assert.deepEqual(mounting.map(({ dir }) => dir).sort(), ['forge-devops', 'forge-engineering']);
   for (const { dir, patch } of mounting) {
-    assertPolicyConfigComplete(dir === 'forge-engineering' ? base : patch, `packages/${dir}/cordis.patch.yml`);
-    // D-1 的全仓面：别的补丁层若把 devops 写进来，同样不能依赖宿主替它补一个 config。
-    for (const row of patch.filter((item) => item.name === '@heluo/forge-devops')) {
-      const result = ConfigStandard['~standard'].validate(row.config);
-      assert.equal(
-        'issues' in result,
-        false,
-        `${dir} 的 devops 行 config 过不了校验（缺 config: {} 或校验器回退）：entry 会不激活`,
-      );
-    }
+    const row = assertDevopsGate(patch, `packages/${dir}/cordis.patch.yml`, dir === 'forge-engineering' ? SUITE_DEVOPS_ENTRY : DEVOPS_ENTRY);
+    // D-1：任何装配入口都不能依赖宿主替它补齐 config。
+    assert.deepEqual(row.config, {}, `${dir} 的 DevOps 子行必须显式声明空配置`);
+    const result = ConfigStandard['~standard'].validate(row.config);
+    assert.equal('issues' in result, false, `${dir} 的 DevOps 子行不能通过配置校验`);
   }
 });

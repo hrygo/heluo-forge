@@ -157,11 +157,15 @@ test('readDshVersion 读单一真源，且形状合法', () => {
   assert.equal(readDshVersion(ROOT), BASELINE);
 });
 
-test('the enterprise bundles declare the exact host version they protect', () => {
+test('the enterprise build pins the verified host separately from bundle minimum compatibility', () => {
   for (const name of ['forge-enterprise', 'forge-engineering']) {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'packages', name, 'package.json'), 'utf8'));
-    assert.equal(manifest.engines.dsh, BASELINE, name);
+    assert.equal(manifest.engines.dsh, `>=${BASELINE}`, name);
   }
+  const lock = JSON.parse(readFileSync(join(ROOT, 'services/forge-desktop/runtime-lock.json'), 'utf8'));
+  const workspace = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(lock.dsh.version, BASELINE);
+  assert.equal(lock.pnpm.version, /^pnpm@([^+]+)(?:\+|$)/u.exec(workspace.packageManager)?.[1]);
 });
 
 test('声明的基线位置都能在正文命中（防止正文改写后工具静默失效）', () => {

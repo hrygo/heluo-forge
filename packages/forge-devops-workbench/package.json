@@ -12,6 +12,7 @@
     "test": "node --test"
   },
   "peerDependencies": {
+    "@heluo/forge-enterprise": "workspace:*",
     "react": ">=18"
   },
   "peerDependenciesMeta": {

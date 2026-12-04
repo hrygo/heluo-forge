@@ -357,8 +357,8 @@ const EMPLOYEE_GUIDE = `# ${APP_IDENTITY.displayName}安装说明
 
 ## 安装前
 
-只需要安装 **Node.js LTS**（自带 npm）。DSH 可以已经装好，也可以完全不装：
-启动脚本发现缺少官方 DSH 时，会用 npm 自动安装并在本机创建 web profile；安装插件依赖 pnpm，缺少时启动脚本会用同一个 npm 自动补装。
+终端安装需要 **Node.js LTS**（自带 npm）和交付指定的 **pnpm**。启动脚本发现缺少官方 DSH 时，会用 npm 安装锁定版本。
+受管底座安装器会用目标 DSH 检查实际 pnpm；终端请按安装器要求准备精确版本，后续也用它运行同一 profile。受管安装不会自动补装其他 pnpm；小原办公桌面应用使用随包 pnpm，不要求系统另装。
 
 > 官方 Desktop 应用由 Electron 独占 desktop profile，命令行无法管理它
 > （锁定基线版实测：profile "desktop" is managed exclusively by the Electron application）。
@@ -372,10 +372,8 @@ const EMPLOYEE_GUIDE = `# ${APP_IDENTITY.displayName}安装说明
 - Windows：双击 installer/install-windows.cmd。
 - 麒麟 / Linux：终端执行 sh installer/install-linux.sh。
 
-脚本会依次完成：检查 Node.js → 检查/安装官方 DSH → 创建或选择 profile →
-校验插件摘要 → 检查 profile 内是否已有其它版本的企业插件（有旧版本时先执行
-dsh plugin remove 卸载旧版本）→ 执行 dsh plugin add → 读回配置确认插件已登记。
-已装版本与本次交付相同时，脚本不再写入，只读回配置核对。
+安装器核对交付摘要、锁定宿主、目标 profile 和实际 pnpm，再安装底座与随包套件。安装后分别读取选择、制品及有效配置。
+已装同一组合时复用原包并核验安装证据；安装或修复中可能需要完成企业客户端密钥预置。
 
 要装到别的 profile（例如另留一个 uat 试新版本）：给启动器加环境变量 HELUO_PROFILE
 再运行，macOS/Linux 例如「HELUO_PROFILE=uat sh installer/install-linux.sh」，Windows 先
@@ -392,14 +390,14 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 ## 安装后
 
 1. 在终端运行 dsh web，打开它打印的本机地址（默认安装写入的是 web profile）。
-2. 在「设置 → 插件」确认 @heluo/forge-enterprise 已加载。
+2. 在「设置 → 插件」确认 @heluo/forge-enterprise 已加载。对受管组合，还应确认底座与官方关闭项不能经面板切换；如果未受保护，联系管理员核对 DSH 与 pnpm，不将安装回执当作保护已生效。
 3. 本包内嵌了企业 IAM 客户端密钥，安装脚本会把它写入本机凭据库并删除包内副本；
    若安装时访问不到企业 IAM，脚本会报 IAM_DISCOVERY_FAILED 并**保留**该文件，
-   恢复网络后重跑安装即可重新预置。按企业身份登录后录入**你个人**的网关 Key。
+   按安装器提示恢复网络。若凭据结果未确认且保留维护锁，先联系管理员核验，不自行移除锁。按企业身份登录后录入**你个人**的网关 Key。
 
 如果本包包含企业技能库，其连接和只读账号已由管理员预置，无需设置 Nacos 环境变量；如不可用请联系管理员。
 
-如果交付包包含 engineering-plugin/，可在 Web 或桌面的当前 profile 完成底座初始化后，通过「设置 → 插件」安装和启用企业研发工具套件。随后在「设置 → 企业研发工具」配置 DevOps 和 Gitee。研发套件为可选组件，员工包可只交付企业底座。
+如果当前 profile 已安装匹配但尚未启用的研发套件，可在「设置 → 插件」启用，再到「设置 → 企业研发工具」配置 DevOps 和 Gitee。尚未安装时，请管理员提供匹配的底座与研发套件交付，不单装不匹配的归档。员工包可只交付企业底座。
 
 ### 首次启用 3 件事（5 分钟上手）
 
@@ -416,35 +414,23 @@ node installer/init-enterprise-plugin.mjs --release enterprise-plugin --profile 
 ## Desktop 用户
 
 Desktop 的 desktop profile 由应用独占，本启动器不会写入它（只检测到 Desktop profile
-时会直接拒绝）。在 Desktop 中使用企业插件需要：
-
-1. 完全退出 Desktop 应用（含托盘/菜单栏里的进程），确认没有 dsh 进程占用该 profile。
-2. 在应用的插件设置中安装同一份 enterprise-plugin/*.tgz；若应用不提供安装入口，则用
-   应用自带的命令行在应用完全退出后执行 dsh plugin --profile desktop add <tgz>。
-3. 重新打开 Desktop，在「设置 → 插件」确认已加载——desktop profile 的挂载只能在应用内
-   确认；命令行 --profile desktop --dump-config 可能被拒绝，不能作为核验依据。
+时会直接拒绝）。受管员工交付使用小原办公桌面应用或本启动器管理的自定义 Web profile。官方 Desktop 中自行安装制品不取得受管安装回执，也不是本交付的验证路径。
 
 ## 换版本与回滚
 
-升级到新交付：用新目录里的启动器重新运行；脚本检测到已装版本与本次交付不同，
-会先卸载旧版本再安装。
+受管 v1 的升级和回退均由管理员维护：先完全停止目标 Host，保留旧制品原路径和安装回执，再用匹配交付的安装器加 --maintenance 原位替换。已安装研发套件时一并提供匹配套件（--engineering），不会重新打开已经停用的套件。
 
-回到旧版本：用旧交付包里的启动器重新运行，走同一条路。
-
-只卸载不重装：dsh plugin --profile <desktop|web> remove @heluo/forge-enterprise
-
-卸载插件不会删除对话、工作区或个人凭据。卸载失败时脚本不会继续安装，profile
-保持原样；按提示完全退出 DSH（Desktop 用户含托盘进程）后重跑即可。
+旧归档无法核验时安装器拒绝，不先卸载、不删除 profile；应用替换前应保留旧目录的底座及套件归档。若无法确认回退或凭据状态，保留维护锁和现场，不启动该 profile。没有受管回执的历史交付不提供这些保证。
 
 ## 常见问题
 
 - Windows 双击后窗口一闪而过：右键该文件 → 属性 → 勾选“解除锁定”，或在命令提示符里手动运行。日志位于 %TEMP%\\heluo-enterprise-install.log。
 - Windows 提示 Node.js was not found：先安装 Node.js LTS，再重跑本文件。
 - 提示 dsh 安装失败：确认 npm 可用且能访问企业允许的 registry；也可由管理员先手工安装官方 DSH，再重跑本文件。
-- 提示卸载旧版本失败：确认没有 dsh 进程占用该 profile（Desktop 用户需完全退出应用含托盘进程），再重跑本文件；本次不会执行安装。
+- 提示 MAINTENANCE_REQUIRED / ROLLBACK_UNAVAILABLE：完全退出目标宿主，由管理员核验并保留旧制品与回执后执行原位维护。
 - Windows 上提示 dsh 安装失败但 npm 正常：npm 全局安装的 dsh.cmd/.bat 会被启动脚本解析成 node 入口直接运行，不需要手工改 PATH；仍失败时看日志里的 dsh 输出。
-- 提示 pnpm 安装失败：确认 npm 能访问企业允许的 registry；也可由管理员预先执行 npm install -g pnpm 后重跑。
-- 提示 PROFILE_STORE_MISMATCH：这个 profile 的 node_modules 是另一个 pnpm 用别的 store 装的。退出所有 DSH 进程（含托盘驻留的），删除 ~/.dsh/profiles/<profile 名>/node_modules，再运行本启动器；该 profile 里其他来源的插件需要能重新获取。启动器不会自动清空它。
+- 提示 PNPM_VERSION_UNVERIFIED：按安装器要求准备精确的 pnpm 版本，并保证后续 DSH 启动使用同一版本。
+- 提示 PROFILE_STORE_MISMATCH：受管安装不会清空 node_modules。完全停止目标 DSH，使用原 pnpm store 或请管理员核验和维护 profile。
 - 设置页没有「企业研发 / 企业账号 / Gitee / DevOps」：多半装到了别的 profile。确认安装脚本输出的 profile 与随后启动的 DSH profile 一致。
 - 页面仍提示「企业登录尚未设置」：确认安装脚本输出 loginReady 或已包含管理员配置，并确认 IAM Discovery 地址在该机器可达；仍失败时把日志和 profile 名发给管理员。
 - 页面提示「凭据存储不可用」：请管理员核对 Host 使用的 SQLite 目录、磁盘空间与权限，以及同级 <目录>.keys/keyring.json 是否可用。

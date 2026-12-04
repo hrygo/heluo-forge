@@ -176,7 +176,8 @@ test('a known workspace name is not a declared umbrella dependency', () => {
     write(root, 'packages/forge-combo/cordis.patch.yml', '- insert:\n    - id: member\n      name: "@heluo/forge-member"\n');
     assert.ok(run(root).some((error) => error.includes('without a declared build-time dependency')));
     addPackage(root, 'forge-combo', { ...fields, dependencies: { '@heluo/forge-member': 'workspace:*' } });
-    assert.deepEqual(run(root), []);
+    assert.ok(!run(root).some((error) => error.includes('without a declared build-time dependency')));
+    assert.ok(run(root).some((error) => error.includes('enterprise base must be a required peer')));
   });
 });
 

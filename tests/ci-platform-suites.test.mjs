@@ -106,7 +106,12 @@ test('the platform entry rejects an incompatible OS before running cases', () =>
 
 function fixtureCheckout(t, version = process.versions.node) {
   const directory = temp(t);
-  for (const path of ['scripts/run-ci-platform.mjs', 'scripts/lib/bundle-rules.mjs', 'scripts/link-workspace.mjs']) {
+  for (const path of [
+    'scripts/run-ci-platform.mjs',
+    'scripts/lib/bundle-rules.mjs',
+    'scripts/lib/forge-dependency-rules.mjs',
+    'scripts/link-workspace.mjs',
+  ]) {
     const target = join(directory, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(new URL(path, root), target);

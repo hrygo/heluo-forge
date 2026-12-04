@@ -153,6 +153,15 @@ test('读清单：失败收敛成原因词，不外溢服务端消息或异常�
   });
   assert.deepEqual(unavailable, { ok: false, code: 'unavailable' });
 
+  const signedOut = await CLIENT.fetchChangeList({
+    fetchImpl: async () => jsonResponse(403, { ok: false, code: 'READ_FAILED', detail: { reason: 'IAM_SESSION_REQUIRED' }, message: 'untrusted' }),
+  });
+  assert.deepEqual(signedOut, { ok: false, code: 'iam-session-required' });
+  const denied = await CLIENT.fetchChangeList({
+    fetchImpl: async () => jsonResponse(403, { ok: false, code: 'READ_FAILED', detail: { reason: 'POLICY_DENIED' } }),
+  });
+  assert.deepEqual(denied, { ok: false, code: 'failed', status: 403 });
+
   const failed = await CLIENT.fetchChangeList({ fetchImpl: async () => jsonResponse(500, { ok: false }) });
   assert.deepEqual(failed, { ok: false, code: 'failed', status: 500 });
 

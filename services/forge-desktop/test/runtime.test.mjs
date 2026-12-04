@@ -98,6 +98,32 @@ function fakeProcess() {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test('workspace spawn is gated on preflight; stopped attempts cannot spawn after a late verification', async () => {
+  const pending = Promise.withResolvers();
+  let spawns = 0;
+  const runtime = createRuntime({
+    beforeStart: () => pending.promise,
+    spawn: () => { spawns += 1; throw new Error('must not start'); },
+  });
+  const starting = runtime.start();
+  assert.equal(runtime.start(), starting, 'one preflight per in-flight start');
+  await flush();
+  assert.equal(spawns, 0);
+  await runtime.stop();
+  await rejectsCode(starting, 'STOPPED');
+  pending.resolve();
+  await flush();
+  assert.equal(spawns, 0);
+
+  const refused = createRuntime({
+    beforeStart: async () => { throw new ShellError('WORKSPACE_FOUNDATION_UNVERIFIED', 'managed profile check failed'); },
+    spawn: () => { spawns += 1; },
+  });
+  await rejectsCode(refused.start(), 'WORKSPACE_FOUNDATION_UNVERIFIED');
+  assert.equal(refused.snapshot().phase, 'failed');
+  assert.equal(spawns, 0);
+});
+
 async function rejectsCode(promise, code) {
   await assert.rejects(promise, (error) => {
     assert.ok(error instanceof ShellError, `expected ShellError, got ${error?.message}`);

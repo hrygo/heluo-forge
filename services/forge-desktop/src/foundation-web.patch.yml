@@ -1,0 +1,8 @@
+# Launch-only overlay for the verified Forge profile. The official Web rows
+# still own binding and URL publication; neither starts without the live base.
+- id: webserver
+  name: '@deepseek-ai/dsh-host-webserver'
+  inject: [webStartup, forgeEnterpriseBase]
+- id: web-runtime
+  name: '@deepseek-ai/dsh-web-app'
+  inject: [webStartup, forgeEnterpriseBase]

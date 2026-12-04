@@ -23,7 +23,7 @@ import {
   name as pluginName,
 } from '../src/index.mjs';
 import { GITEE_READ_ACTIONS as READ_ACTIONS_FROM_READ, failureEnvelope, isReadEnvelope } from '../src/gitee-read.mjs';
-import { createFakeHost, parsePatch, readPatch } from './helpers/fake-host.mjs';
+import { createFakeHost, readGiteeRows } from './helpers/fake-host.mjs';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
@@ -117,18 +117,17 @@ test('AC-1: exports 与 files 白名单互相自洽（没有声明了却打不�
   }
 });
 
-test('AC-4: 依赖面只有策略包（入口判定在本包实现），且不引入宿主私有包（src 计数为 0）', async () => {
+test('AC-4: Gitee 强制依赖同一底座，不拷贝策略，也不引入宿主私有包', async () => {
   const pkg = await manifest();
-  // r18 裁决（C）：两个包各自实现入口判定，不新增共享包，安装面因此保持 r17 的形状。
-  assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['@heluo/forge-policy']);
-  assert.equal(pkg.dependencies['@heluo/forge-policy'], 'workspace:*', '包间用 workspace:，由构建期闭包成真版本');
+  assert.deepEqual(Object.keys(pkg.dependencies ?? {}), []);
+  assert.deepEqual(pkg.bundledDependencies ?? [], [], '不得随包打入底座或其成员');
   assert.equal(
     await readFile(new URL('../../forge-cli-entry/package.json', import.meta.url), 'utf8').then(() => true, () => false),
     false,
     '不得再出现共享入口包：C 方案要求两份实现 + 交叉对齐测试',
   );
-  assert.deepEqual(pkg.peerDependencies, { react: '>=18' }, 'UI 半只需要宿主提供的 react，且必须是语义版本范围');
-  assert.deepEqual(pkg.peerDependenciesMeta, { react: { optional: true } }, 'peer 必须 optional：宿主不装 react 时服务端半仍要能加载');
+  assert.deepEqual(pkg.peerDependencies, { '@heluo/forge-enterprise': 'workspace:*', react: '>=18' });
+  assert.deepEqual(pkg.peerDependenciesMeta, { react: { optional: true } }, 'React 可选，企业底座 peer 不可选');
   assert.equal(pkg.optionalDependencies, undefined);
 
   // 安装期脚本一律不带（构建闭包会直接拒绝）。
@@ -231,16 +230,14 @@ test('AC-6: 配置非法在挂载期拒绝，错误里只带字段与原因', ()
 });
 
 test('AC-1/AC-7: 真实补丁层可装配——11 个工具按固定顺序注册，卸载后干净', async () => {
-  const rows = await readPatch(PATCH_FILE);
-  assert.equal(rows.length, 2, '分发补丁层只插两行（策略 + 本插件），不多插别的东西');
-  const [policyRow, pluginRow] = rows;
-  assert.equal(policyRow.name, '@heluo/forge-policy');
+  const { rows, policyRow, pluginRow } = await readGiteeRows();
+  assert.deepEqual(rows.map(row => row.id), ['heluo-gitee-gate', 'heluo-gitee']);
+  assert.equal(pluginRow.parentId, 'heluo-gitee-gate');
   assert.equal(pluginRow.name, '@heluo/forge-gitee');
   assert.equal(typeof pluginRow.config, 'object', '插件行必须写显式 config（否则宿主交给 schema 的是 undefined）');
 
   const host = createFakeHost();
-  // 按**分发补丁层原样**挂载：两行都在根服务域（r10 取消独立服务域），同装 devops 时
-  // 另一份同 id 的策略行按 id 覆盖 config，最终只有一个 `policy` 实例、一份 12 条并集目录。
+  // 真实分发配置：底座策略在共享服务域，本测试直接装配门内的 Gitee 插件。
   const mountedPolicy = host.mountPolicy({ catalog: policyRow.catalog, audit: policyRow.audit });
   assert.equal(mountedPolicy.ok, true, `策略层挂载失败：${mountedPolicy.error?.message ?? ''}`);
 
@@ -266,14 +263,9 @@ test('AC-1/AC-7: 真实补丁层可装配——11 个工具按固定顺序注册
   assert.equal(typeof mounted.teardown, 'function');
 });
 
-// 并集目录现在是 12 条：devops 的两条 dop 变更读（`change.read` / `change.list`）+ 3 条 gitee 只读
-// + 1 条只读判定 + 6 条写动作，与 forge-devops / forge-enterprise / forge-engineering 补丁层逐字
-// 共用同一份并集。登记只决定"动作是否可见"，放行仍由内置分类承担
-// （研发/评审写 allow、`gitee.git.push` confirm、`gitee.review.record` deny）。
-test('AC-7: 补丁层自带 6 条受控写目录与审计，四层共用同一行 heluo-policy（P0 取代 12 条并集）', async () => {
-  const rows = await readPatch(PATCH_FILE);
-  const policyRow = rows.find((row) => row.name === '@heluo/forge-policy');
-  assert.ok(policyRow !== undefined);
+// 受控写由底座登记，放行仍由内置分类和每次执行的授权承担。
+test('AC-7: 底座提供唯一的 6 条受控写目录与审计，Gitee 在独立门内消费', async () => {
+  const { rows, policyRow } = await readGiteeRows();
   const catalog = policyRow.catalog;
   assert.equal(catalog.length, 6, '目录恰好 6 条受控写；只读动作不登记（P0 / TECH-CHANGE §3.1）');
   assert.deepEqual(
@@ -335,18 +327,13 @@ test('AC-7: 补丁层自带 6 条受控写目录与审计，四层共用同一�
     );
   }
 
-  // 补丁层自己不得重复插入策略行（叠加安装才会出现两个 heluo-policy）。
   const ids = rows.map((row) => row.id);
   assert.equal(new Set(ids).size, ids.length, `补丁层 id 重复：${ids.join(', ')}`);
-  // r10 单实例：策略行与 forge-devops 的补丁层**同名同目录**（loader 按 id 覆盖 config），
-  // 且两行都不写隔离域——任一条单边改动都会让幸存配置取决于装配顺序。
-  assert.equal(policyRow.id, 'heluo-policy', '策略行必须与 forge-devops 补丁层同 id（r10 单实例）');
-  for (const row of rows) {
-    assert.equal(row.isolate, undefined, `${row.id} 不得写 isolate（r10 取消独立服务域）`);
+  for (const row of [policyRow, ...rows]) {
+    assert.equal(row.isolate, undefined, `${row.id} 不得隔离共享策略`);
   }
   const text = await readFile(PATCH_FILE, 'utf8');
-  assert.doesNotMatch(text, /isolate/u, '补丁层文本不得出现 isolate（tests/plugin-patch-layers.test.mjs 同口径）');
-  assert.equal(parsePatch(text).length, 2);
+  assert.doesNotMatch(text, /^\s*isolate:/mu);
   assert.equal((text.match(/- insert:/gu) ?? []).length, 1, '只允许一个 insert 块');
 });
 

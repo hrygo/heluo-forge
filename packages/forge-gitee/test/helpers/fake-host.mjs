@@ -7,13 +7,9 @@
  *     不造假目录、不假 deny——空目录、少登记、`enabled:false` 的后果必须与线上一致。
  *   - 宿主用最小 ctx（`get/provide/effect/on/tools.register/tools.guard`），形状取自
  *     `@heluo/forge-policy` 与 `@heluo/forge-devops` 实际用到的 seam。
- *   - GitHub（devops）侧只用**等价假插件**（9 个哑工具 + 同样的"目录未登记即 fail closed"），
- *     因为本包的测试不允许导入 devops 源码；它的策略目录来自 devops 自己的补丁层（当数据读）。
+ *   - DevOps 侧用等价假插件，不跨包导入源码。两个业务层都使用底座提供的唯一策略。
  *
- * 补丁层解析只覆盖分发用到的 YAML 子集：`- insert:` / 4 空格 `- id:` / `name:` /
- * `isolate:`（`policy: gitee` 这类紧邻字段的映射） / `config:`（含 `config: {}`）/ `catalog:` 流式
- * 映射条目 / `audit:` 键值。写别的语法会让解析结果失真，因此入口测试同时断言解析出的行数、
- * id 顺序与 isolate 声明。
+ * 解析只覆盖仓库补丁行用的 YAML 子集（含原生 group 和子行）；真正装载/卸载由 DSH 集成探针验证。
  *
  * 两条"夹具不许偷懒"的纪律（D-1/D-2 的直接成因，本文件是它们唯一的常驻门禁）：
  *   - `tools.register()` **镜像宿主判据**：缺 `output.render` 或 `output.schema` 用了宿主
@@ -23,6 +19,7 @@
  *     （cordis `Context.isolate` + loader `isolate` entry 选项）。两行策略不会因为同名 id
  *     互相覆盖，也不会因为 `policy` 单实例约束互相打掉。
  */
+import assert from 'node:assert/strict';
 import { apply as applyPolicy } from '@heluo/forge-policy';
 import { readFile } from 'node:fs/promises';
 
@@ -41,17 +38,19 @@ export const HOST_ANNOTATION_KEYWORDS = Object.freeze(['description', 'title', '
 const CONSTRAINT_KEYWORDS = new Set(HOST_CONSTRAINT_KEYWORDS);
 const ANNOTATION_KEYWORDS = new Set(HOST_ANNOTATION_KEYWORDS);
 
-const ROW = /^(?: {4}| {8})- id: (\S+)\s*$/u;
-const NAME = /^(?: {6}| {10})name: '([^']+)'\s*$/u;
-const ISOLATE = /^ {6}isolate:\s*\{(.*)\}\s*$/u;
-const ISOLATE_HEAD = /^ {6}isolate:\s*$/u;
-const ISOLATE_PAIR = /^ {8}([A-Za-z][\w]*): (.+?)\s*$/u;
-const CONFIG = /^ {6}config:\s*$/u;
-const INLINE_CONFIG = /^(?: {6}| {10})config:\s*\{\s*\}\s*$/u;
-const CATALOG = /^ {8}catalog:\s*$/u;
-const AUDIT = /^ {8}audit:\s*$/u;
-const CATALOG_ENTRY = /^ {10}- (\{.*\})\s*$/u;
-const AUDIT_PAIR = /^ {10}([A-Za-z][\w]*): (.+?)\s*$/u;
+const ROW = /^( *)- id: (\S+)\s*$/u;
+const NAME = /^ {2}name: (.+?)\s*$/u;
+const INJECT = /^ {2}inject:\s*(\{.*\})\s*$/u;
+const GROUP = /^ {2}group:\s*true\s*$/u;
+const ISOLATE = /^ {2}isolate:\s*(\{.*\})\s*$/u;
+const ISOLATE_HEAD = /^ {2}isolate:\s*$/u;
+const CONFIG = /^ {2}config:\s*$/u;
+const INLINE_CONFIG = /^ {2}config:\s*\{\s*\}\s*$/u;
+const CATALOG = /^ {4}catalog:\s*$/u;
+const AUDIT = /^ {4}audit:\s*$/u;
+const CATALOG_ENTRY = /^ {6}- (\{.*\})\s*$/u;
+const ISOLATE_PAIR = /^ {4}([A-Za-z][\w]*): (.+?)\s*$/u;
+const AUDIT_PAIR = /^ {6}([A-Za-z][\w]*): (.+?)\s*$/u;
 
 function scalar(raw) {
   const value = raw.trim();
@@ -65,8 +64,8 @@ function scalar(raw) {
 function flowMap(text) {
   const parsed = {};
   for (const chunk of text.replace(/^\{/u, '').replace(/\}$/u, '').split(',')) {
-    const match = /^\s*([A-Za-z][\w]*):\s*(.+?)\s*$/u.exec(chunk);
-    if (match !== null) parsed[match[1]] = scalar(match[2]);
+    const match = /^\s*([A-Za-z][\w]*|'[^']+'):\s*(.+?)\s*$/u.exec(chunk);
+    if (match !== null) parsed[scalar(match[1])] = scalar(match[2]);
   }
   return parsed;
 }
@@ -130,63 +129,57 @@ export function hostSchemaViolations(node, path = 'schema') {
  */
 export function parsePatch(text) {
   const rows = [];
-  let current = null;
-  let section = null;
+  let insideInsert = false;
+  const ancestors = [];
   for (const line of text.split('\n')) {
-    const row = ROW.exec(line);
-    if (row !== null) {
-      current = { id: row[1], name: null, isolate: undefined, config: undefined, catalog: [], audit: {} };
-      rows.push(current);
-      section = null;
+    if (line.startsWith('- ')) {
+      insideInsert = /^- insert:\s*$/u.test(line);
+      ancestors.length = 0;
       continue;
     }
-    if (current === null) continue;
-    const name = NAME.exec(line);
-    if (name !== null) {
-      current.name = name[1];
+    if (!insideInsert) continue;
+    const last = ancestors.at(-1);
+    const match = ROW.exec(line);
+    if (match !== null) {
+      const indent = match[1].length;
+      while (ancestors.length > 0 && ancestors.at(-1).indent >= indent) ancestors.pop();
+      const parent = ancestors.at(-1);
+      if (parent ? indent !== parent.indent + 4 || !parent.row.group || parent.section !== 'config' : indent !== 4) continue;
+      const row = { id: match[2], parentId: parent?.row.id, name: null, isolate: undefined, config: undefined, catalog: [], audit: {} };
+      rows.push(row);
+      ancestors.push({ indent, row, section: null });
       continue;
     }
-    const isolateInline = ISOLATE.exec(line);
-    if (isolateInline !== null) {
-      current.isolate = flowMap(`{${isolateInline[1]}}`);
-      section = 'isolate';
-      continue;
-    }
-    if (ISOLATE_HEAD.test(line)) {
-      current.isolate ??= {};
-      section = 'isolate';
-      continue;
-    }
-    if (INLINE_CONFIG.test(line)) {
-      current.config = {};
-      section = 'config';
-      continue;
-    }
-    if (CONFIG.test(line)) {
-      section = 'config';
-      continue;
-    }
-    if (CATALOG.test(line)) {
-      section = 'catalog';
-      continue;
-    }
-    if (AUDIT.test(line)) {
-      section = 'audit';
-      continue;
-    }
-    const isolatePair = ISOLATE_PAIR.exec(line);
-    if (isolatePair !== null && section === 'isolate') {
-      current.isolate[isolatePair[1]] = scalar(isolatePair[2]);
-      continue;
-    }
-    const entry = CATALOG_ENTRY.exec(line);
-    if (entry !== null && section === 'catalog') {
-      current.catalog.push(flowMap(entry[1]));
-      continue;
-    }
-    const pair = AUDIT_PAIR.exec(line);
-    if (pair !== null && section === 'audit') {
-      current.audit[pair[1]] = scalar(pair[2]);
+    if (!last) continue;
+    const { row } = last;
+    const field = line.slice(last.indent);
+    const name = NAME.exec(field);
+    const inject = INJECT.exec(field);
+    const isolate = ISOLATE.exec(field);
+    if (name) row.name = scalar(name[1]);
+    else if (inject) row.inject = flowMap(inject[1]);
+    else if (GROUP.test(field)) row.group = true;
+    else if (isolate) {
+      row.isolate = flowMap(isolate[1]);
+      last.section = 'isolate';
+    } else if (ISOLATE_HEAD.test(field)) {
+      row.isolate = {};
+      last.section = 'isolate';
+    } else if (INLINE_CONFIG.test(field)) {
+      row.config = {};
+      last.section = 'config';
+    } else if (CONFIG.test(field)) last.section = 'config';
+    else if (CATALOG.test(field)) last.section = 'catalog';
+    else if (AUDIT.test(field)) last.section = 'audit';
+    else if (last.section === 'isolate') {
+      const pair = ISOLATE_PAIR.exec(field);
+      if (pair) row.isolate[pair[1]] = scalar(pair[2]);
+    } else if (last.section === 'catalog') {
+      const entry = CATALOG_ENTRY.exec(field);
+      if (entry) row.catalog.push(flowMap(entry[1]));
+    } else if (last.section === 'audit') {
+      const pair = AUDIT_PAIR.exec(field);
+      if (pair) row.audit[pair[1]] = scalar(pair[2]);
     }
   }
   return rows;
@@ -195,6 +188,23 @@ export function parsePatch(text) {
 /** 读并解析一个补丁层文件。 */
 export async function readPatch(path) {
   return parsePatch(await readFile(path, 'utf8'));
+}
+
+/** Actual distributed fixture: profile base owns policy, the Gitee gate owns its plugin row. */
+export async function readGiteeRows() {
+  const [base, rows] = await Promise.all([
+    readPatch(new URL('../../../forge-enterprise/cordis.patch.yml', import.meta.url)),
+    readPatch(new URL('../../cordis.patch.yml', import.meta.url)),
+  ]);
+  const policies = base.filter(row => row.name === '@heluo/forge-policy');
+  assert.deepEqual(policies.map(row => row.id), ['heluo-policy']);
+  assert.ok(!rows.some(row => row.name === '@heluo/forge-policy' || row.id === 'heluo-policy'), 'Gitee must not copy base policy');
+  const pluginRow = rows.find(row => row.name === '@heluo/forge-gitee');
+  const gate = rows.find(row => row.id === pluginRow?.parentId);
+  assert.equal(gate?.name, 'cordis:group');
+  assert.equal(gate?.group, true);
+  assert.equal(gate?.inject?.forgeEnterpriseBase, true);
+  return { rows, policyRow: policies[0], pluginRow };
 }
 
 /**

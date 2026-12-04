@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildBundle } from './build-enterprise-bundle.mjs';
+import { forgePackageRole } from './lib/forge-dependency-rules.mjs';
 
 import { auditTarball, execNpm, npmLaunch, parsePackOutput } from './lib/bundle-rules.mjs';
 
@@ -44,9 +45,12 @@ for (const target of targets) {
     errors.push(`bundle: ${target.label}/package.json is not valid JSON`);
     continue;
   }
+  const role = forgePackageRole(target.manifest);
+  // Base members are audited from the real enterprise archive, not as installable roots.
+  if (role === 'internal') continue;
   let packed;
   try {
-    if (Object.keys(target.manifest.dependencies ?? {}).length > 0) {
+    if (role === 'consumer' || Object.keys(target.manifest.dependencies ?? {}).length > 0) {
       // Audit the same declared resources and dependency closure as the release build.
       const result = buildBundle({ root, entry: target.manifest.name });
       packedFiles += result.packed.length;

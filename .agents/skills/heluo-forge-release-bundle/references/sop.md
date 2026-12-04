@@ -4,7 +4,7 @@
 
 - 公版 `.tgz` 已下载；SHA-256 来自发布页或另一条可信渠道，不采用制品同目录的 `SHA256SUMS`。
 - 使用与公版配套的制作工具链；工具检查其 IAM 校验模块与公版内的运行时一致，只允许 LF / CRLF 换行差异。
-- 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、Gitee host（可选）、交付版本号。
+- 打包人员能提供：企业 IAM Discovery URL（优先），或显式 issuer 与授权/token/JWKS 端点、client_id、访问令牌撤销端点、网关 baseURL 和 provider、回调地址（端口默认随机）、交付版本号。
 - 输出目录在仓库之外，且不存在或为空；磁盘空间足够。
 - 企业目标部署显式使用机密客户端与 PKCE S256。打包人员须知道 IAM 登记的 token 认证方法及非秘密引用，终端管理员另行预置密钥。制作器只接收非秘密配置。
 
@@ -16,7 +16,7 @@
 4. client_id、认证模式、方法与引用：企业 IAM 登记的客户端 ID，目标部署配置 `HELUO_IAM_AUTH_MODE=confidential`、`HELUO_IAM_CLIENT_AUTH_METHOD=client_secret_basic` 或 `client_secret_post`（须与登记的 `token_endpoint_auth_method` 一致）、`HELUO_IAM_CLIENT_SECRET_REF=<ref>`（匹配 `^[a-z][a-z0-9-]*$`）。只有明确允许无客户端认证换票和刷新的部署才使用兼容默认 `public` / `none`，同时省略引用。
 5. 网关 baseURL 和 provider：地址用于 `managedModels.baseURL`，按网关实际路径填写；provider 使用准确的模型路由标识。http 同上需显式确认。
 6. 回调端口与地址：端口默认 `0`（系统分配），地址默认 `127.0.0.1`（不接受 `localhost` 或 `[::1]`）。企业 IAM 按 `http://127.0.0.1:` 前缀登记回环回调，端口可随机，不需要为每个包约定固定值；只有 IAM 明确要求精确匹配固定 URI 时，才填 1024–65535，并保证与登记值逐字节一致。固定端口被占用会直接拒绝登录（`IAM_CALLBACK_PORT_UNAVAILABLE`），不回落随机端口。
-7. Gitee host：只填主机名（可带端口，如 `gitee.corp.example`），不带 `https://`、路径或用户名密码；带协议会被插件拒绝加载，maker 也会在制作前拒绝。没有企业 Gitee 就跳过，不写空键。
+7. Gitee host：在所选研发套件或独立 Gitee 的目标 profile 配置主机名（可带端口，如 `gitee.corp.example`），不带协议、路径或用户名密码。`HELUO_GITEE_HOST` 只用于含 Gitee 行的历史组合包，不用于当前底座。
 8. 版本号：私版为公版版本加 `-corp.N`（例如 `0.1.0-corp.1`，重建已发布版本时提高 N）；同名同版本不允许不同字节。
 9. 输出目录：仓库外、不存在或为空。
 10. 凭据存储：插件使用 SQLite 值级加密存储和文件 keyring，`.env` 不需要相关配置；Windows、Linux/麒麟与 macOS 的目标宿主兼容性和权限仍须实测。
@@ -31,7 +31,7 @@ config="<仓库根目录>/.env"
 git -C "<仓库根目录>" check-ignore -q -- .env && chmod 600 "$config"
 ```
 
-忽略检查失败时停止。独立工具链没有 Git 仓库时，将 `config` 指向不受版本管理的专用文件并设置权限为 `600`。脚本只将文件按 `KEY=VALUE` 数据解析，不执行 `source` 或变量展开。允许的企业配置会写入私版中声明行所在的那一层补丁（默认 `cordis.patch.yml`，研发叠加层为 `cordis.patch.engineering.yml`）；公版包必须随包发出 `package.json` 的 `dsh.bundle.patch` 所指默认层，缺层或缺行都会在打包前置检查里被拒绝；完整 `.env`、个人 Key、令牌和 `client_secret` 不进入交付包。配置值不要放入命令行参数、提交到仓库或写入报告。
+忽略检查失败时停止。独立工具链没有 Git 仓库时，将 `config` 指向不受版本管理的专用文件并设置权限为 `600`。脚本只将文件按 `KEY=VALUE` 数据解析，不执行 `source` 或变量展开。允许的企业配置会写入私版中声明行所在的那一层补丁（当前底座为 `cordis.patch.yml`；研发套件独立交付并保留配置中性）；公版包必须随包发出 `package.json` 的 `dsh.bundle.patch` 所指默认层，缺层或缺行都会在打包前置检查里被拒绝；完整 `.env`、个人 Key、令牌和 `client_secret` 不进入交付包。配置值不要放入命令行参数、提交到仓库或写入报告。
 
 插件的 `refreshSkewSeconds`、`httpTimeoutMs` 和 `logoutMode` 使用运行时默认值 `60`、`10000` 和 `local`。制作器仅接受白名单内的 `.env` 配置。后台续期以较早的已知令牌到期点为准，目标提前量为 10 分钟，上限为排程时剩余时间的一半。`refreshSkewSeconds` 用于前台预刷新和剩余时间短于 4 分钟的后台续期。
 
@@ -64,14 +64,12 @@ zip 与目录同名；zip 的 SHA-256 作为交付摘要。启动器把同一份
 
 ## 5. 员工安装
 
-1. 员工机器只需有 Node.js LTS（自带 npm）。DSH 可以已安装，也可以完全没装。
+1. 终端员工使用 Node.js LTS（自带 npm）和制品锁定的 pnpm。缺官方 DSH 时启动器安装交付指定版本；受管安装器校验目标宿主实际使用的 pnpm，不自动补装其他版本。
 2. macOS 双击 `installer/install-macos.command`；Windows 双击 `installer/install-windows.cmd`；麒麟/Linux 运行 `sh installer/install-linux.sh`。
-3. 启动器会：检查 Node.js → 缺 dsh 时执行 `npm install -g @deepseek-ai/dsh@<锁定版本>` → 用 `dsh --profile web --dump-config` 创建 web profile（若已有 desktop/web 则复用）→ 校验插件摘要 → 只调用 `dsh plugin --profile <p> add <tgz>`。
-4. 在终端运行 `dsh web`，打开它打印的本机地址，在「设置 → 插件」确认已加载（默认安装写入的是 web profile）；登录后录入个人网关 Key。不要用「打开 Desktop」代替这一步：Desktop 是另一个 profile，看不到本次安装。河洛 Forge 企业版桌面应用（`heluo-desktop` profile）同理，它由应用首启自行安装。
+3. 安装器核对归档、工具链、目标 profile、已登记依赖与有效配置。组合替换时保留旧归档原路径和两份回执，停目标宿主并用 `--maintenance`；未确认回退或凭据状态时保留维护现场。
+4. 用相同工具与 profile 运行 `dsh web`（默认 profile）或 `dsh --profile <p>`，在「设置 → 插件」确认底座实际挂载及受管行限制，再登录并录入个人网关 Key。`mounted=unknown` 不等于已挂载。
 
-官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理（锁定基线版实测：`profile "desktop" is managed exclusively by the Electron application`）。Desktop 用户须在应用完全退出后于应用内插件设置中安装同一份 tgz，并在应用内确认挂载；`--profile desktop --dump-config` 可能被拒绝，不能作为核验依据。显式指定 desktop 时启动器会先探测该核验是否可用，不支持就在写入前拒绝；仅检测到 Desktop profile 时也会报 `DESKTOP_PROFILE_UNSUPPORTED`。
-
-脚本回显 `mounted=unknown` 是预期行为：运行期挂载只能在宿主内确认。
+小原办公桌面应用用随包工具与独立 `heluo-desktop`，由首启动作自行安装。官方 Desktop 的 `desktop` profile 由原生应用独占，不是受管员工安装入口；仅检测到官方 Desktop profile 时启动器返回 `DESKTOP_PROFILE_UNSUPPORTED`。
 
 ### 5.1 终端管理员预置与轮换
 

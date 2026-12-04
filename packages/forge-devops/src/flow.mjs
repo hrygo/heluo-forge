@@ -13,8 +13,7 @@
  *
  * 依赖方向只有一个：`flow → (runner, dop-adapter, change-context, read)`。工具层永远拿不到 runner。
  *
- * `ctx` / `policy` / `guard` 仍作为可选入参被接受，但本模块**不再读取它们**：写权限随写端口
- * 一起交给了 forge-gitee，装配层保留同一个门禁适配（`createPolicyGuard`）不在这里复制第二份。
+ * `ctx` 提供清单查询的员工会话与业务凭据。策略准入仍由装配层负责，本模块不复制策略。
  */
 import { createCliRunner } from './cli-runner.mjs';
 import { createDevopsResolveChildEnv, getOptionalBroker } from './credential-descriptor.mjs';
@@ -27,7 +26,7 @@ import {
   renderContextCard,
 } from './change-context.mjs';
 import { createDevopsReader, DevopsReadError, READ_REASONS } from './read.mjs';
-import { withEmployeeSession } from './employee-session.mjs';
+import { requireEmployeeSession } from './employee-session.mjs';
 import { parseChangeId } from './entry.mjs';
 
 /** 流程面自己的拒绝原因；平台动作四状态之外的值只用于"没走到平台"的早退。 */
@@ -85,23 +84,18 @@ function normalizeResolution(config, env) {
 export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = null, processEnv = undefined }) {
   // 注入环境必须同时是子进程基线环境：只把它喂给托管解析会让 standalone 的
   // `DEVOPS_API_KEY`（以及 `env` 里的代理/CA）到不了子进程。
-  const child = createCliRunner({
+  const runner = createCliRunner({
     execFile,
     timeoutMs: runtime.timeoutMs,
     resolveChildEnv,
     ...(processEnv === undefined ? {} : { processEnv }),
   });
-  const runner = Object.freeze({
-    run(invocation) {
-      if (invocation?.purpose === 'dop.change.list') {
-        return withEmployeeSession(ctx, recheck => child.run(invocation, recheck));
-      }
-      return child.run(invocation);
-    },
-  });
   return {
     runner,
-    dop: createDopAdapter({ runner, dopBin: runtime.dopBin, dopEndpoint: runtime.dopEndpoint, now }),
+    dop: createDopAdapter({
+      runner, dopBin: runtime.dopBin, dopEndpoint: runtime.dopEndpoint, now,
+      requireListSession: () => requireEmployeeSession(ctx),
+    }),
   };
 }
 
@@ -109,7 +103,7 @@ export function createPorts({ ctx, runtime, execFile, now, resolveChildEnv = nul
  * 流程协作者工厂。
  *
  * @param {object} [options]
- * @param {object|null} [options.ctx] 宿主 ctx，提供当前员工会话及业务凭据。
+ * @param {object|null} [options.ctx] 宿主 ctx，提供当前员工会话与业务凭据。
  * @param {object|null} [options.policy] 策略服务（同上；只读准入在装配层的 `service.read`）。
  * @param {object|null} [options.guard] 门禁适配（同上；写路径已迁到 forge-gitee）。
  * @param {object|null} [options.config] `resolveRuntimeConfig` 的结果或裸配置。
@@ -129,7 +123,7 @@ export function createDevopsFlow({
   execFile,
   now = () => new Date().toISOString(),
 } = {}) {
-  // 策略准入由调用方执行，保留公共装配签名。
+  // 保持装配签名；策略准入由调用方执行。
   void policy;
   void guard;
 

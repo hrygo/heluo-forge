@@ -531,20 +531,22 @@ test('英文文案不含中文（漏译会混排）', () => {
 test('页面文案零命中旧显示名与隐藏字段词（收窄后不得残留说明）', () => {
   // 页面只问「入口在哪、超时多少」：事实来源改由后端推导，所以页面上不该再出现
   // 服务地址 / gh 组织 / 事实来源 / mock / .exe 任何一处（DESIGN §2.3）。
-  // r16 起「企业账号 / 企业真实证据」是契约里的正式名词，只允许出现在 readiness.* 文案里。
+  // 既有就绪/凭据文案与选择器的正式登录入口可使用「企业账号」，不恢复旧显示名。
   const forbidden = /dop 服务地址|gh 组织|事实来源|\bmock\b|\.exe/u;
   for (const [locale, dict] of [['zh', zh], ['en', en]]) {
     const hits = Object.keys(dict).filter((key) => forbidden.test(dict[key]));
     assert.deepEqual(hits, [], `${locale} 里仍有旧字段/旧显示名文案：${hits.join(', ')}`);
     const enterpriseHits = Object.keys(dict).filter(
-      (key) => /enterprise/iu.test(dict[key]) && !key.startsWith('readiness.') && !key.startsWith('credential.') && key !== 'nav' && key !== 'title',
+      (key) => /enterprise/iu.test(dict[key]) && !key.startsWith('readiness.') && !key.startsWith('credential.') && key !== 'nav' && key !== 'title' && key !== 'picker.iamRequired',
     );
-    assert.deepEqual(enterpriseHits, [], `${locale} 把「企业」用在了 readiness 之外的文案：${enterpriseHits.join(', ')}`);
+    assert.deepEqual(enterpriseHits, [], `${locale} 在未登记的页面文案中使用了「企业」：${enterpriseHits.join(', ')}`);
   }
   // 显示名与进入路径同源改名：「企业 DevOps」，中英一处两边都改。
   assert.equal(zh.nav, 'DevOps');
   assert.equal(zh.title, zh.nav, 'nav 与 title 必须同句，否则侧栏与页头两个名字');
   assert.equal(en.nav, 'DevOps');
+  assert.match(zh['picker.iamRequired'], /设置 → 企业账号/u);
+  assert.match(en['picker.iamRequired'], /Settings → Enterprise account/u);
   // 隐藏两键的文案整组删除：留着就是给不可见字段写说明。
   for (const key of ['field.dopEndpoint', 'field.dopEndpoint.hint', 'field.sourceType', 'field.sourceType.hint', 'error.endpoint', 'error.source', 'section.connection']) {
     assert.ok(!Object.prototype.hasOwnProperty.call(zh, key), `隐藏键文案 ${key} 必须删除（页面不持有不可见字段）`);

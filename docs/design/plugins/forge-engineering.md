@@ -14,44 +14,40 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-04 |
-| 门禁 | G2：真实企业 CLI、OS 凭据库和双端 GUI 待联调 |
-| 模块状态 | 可选套件，包含设置容器、Issue 交付 Skill、DevOps 与 Gitee；实现与验证见[设计索引 §2.2](../README.md#22-实现与验证入口) |
+| 门禁 | G2：包体与锁定版隔离 Host 装配已验证；真实企业 CLI、系统凭据、双端 GUI 待联调 |
+| 模块状态 | 可用（研发设置、Issue 交付 Skill、DevOps 与 Gitee；须在同一 profile 先选择精确匹配的企业底座；验证见 §7） |
 
-> 编制依据：[总体架构](../../architecture/platform-architecture.md)、[企业组合包详细设计](forge-enterprise.md)、[企业设置菜单统一与 Token 收敛详细设计](../enterprise-menu-and-token-unification.md)、[DevOps 接入设计](forge-devops.md) 与 [Gitee 接入设计](forge-gitee.md)。
+> 编制依据：依据 [总体架构](../../architecture/platform-architecture.md)、[企业组合包详细设计](forge-enterprise.md)、[企业设置菜单统一与 Token 收敛详细设计](../enterprise-menu-and-token-unification.md)、[DevOps 接入设计](forge-devops.md) 与 [Gitee 接入设计](forge-gitee.md) 编制；装配门基于 [ADR-34](../../architecture/platform-architecture.md#14-架构决策记录) 与锁定版隔离 Host 回归。真实企业 DevOps / Gitee CLI、OS 凭据库与双端 GUI 实机联调尚未完成。
 >
 > 关联文档：[文档清单](../../DOCUMENT-REGISTER.md)、[逐模块设计索引](../README.md)、[企业账号与模型组合包](forge-enterprise.md)、[设置菜单统一与 Token 收敛](../enterprise-menu-and-token-unification.md)、[DevOps 接入](forge-devops.md)、[Gitee 接入](forge-gitee.md)。
 
 ## 1. 结论
 
-`@heluo/forge-engineering`（**企业研发工具套件 / Enterprise Engineering Suite**）可用于 Web 或桌面。用户在同一 profile 安装并启用底座 `@heluo/forge-enterprise`（**企业账号与模型**）后，可在「设置 → 插件」启用研发套件。两包分别构建，研发套件是员工包的可选制品，企业底座可单独交付和使用。
+`@heluo/forge-engineering`（**企业研发工具套件 / Enterprise Engineering Suite**）是独立打包、按需选择的研发扩展。它用于 Web 与企业桌面，要求同一 profile 中版本精确匹配、已选择且实际挂载的 [企业底座 `@heluo/forge-enterprise`](forge-enterprise.md)。具备插件管理权限的用户可在「设置 → 插件」按需启用套件。员工包可只交付底座；底座不依赖套件。
 
 本包承担三项职责：
 
 1. **统一研发设置入口（`heluo-engineering-ui`）**：在 DSH「设置」导航注册独立分区 `forge-engineering`（`order: 30`，中文「企业研发工具」），声明子槽位 `heluo.engineering.tab`，收纳 `DevOps`（`order: 10`）与 `Gitee`（`order: 20`）两个工具面板，并注册矢量分区图标。
-2. **企业平台工具能力**：装配 `@heluo/forge-devops` 与 `@heluo/forge-gitee`，使用底座提供的 IAM 和策略服务，支持工具就绪检查、本地命令行配置、Token 指定与受控研发操作。
+2. **企业平台工具能力**：宿主在装配门内挂载制品随带的 `@heluo/forge-devops` 与 `@heluo/forge-gitee`，两者消费底座唯一的 `policy`。本机工具就绪、凭据配置与企业动作授权分别核对。
 3. **按需 Issue 交付技能（`heluo-issue-delivery-skill`）**：导出 `./issue-delivery-skill`、`./skills`、`./switches` 与标准 Agent Skill 资源 `skills/issue-delivery/`，以 `enterprise-issue-delivery` 向 DSH 注册可按需加载的 Issue 交付工作流与条款装配能力；指令显式点名 `issue-delivery` 时模型可加载该入口，交接执行前仍需用户确认。正式流程沿用宿主随包技能的 `rank: 600`；技能管理器在自己的创建、导入及 provider 路径拒绝 `enterprise-*` 个人候选，既有文件保留。管理器不改变原生 provider 的同名候选选择规则，也不提供同权插件隔离。
 
-DevOps 与 Gitee 的 Token 配置及状态提示位于各自的设置面板。官方账号、模型和凭据行由企业底座统一编排。
-
-本套件支持在应用内选择稍后启用。启用后，原生插件管理器拒绝停用或卸载本套件，并拒绝停用其成员。DevOps 和 Gitee 的设置通过原生配置编辑器保存。 [企业插件保护与运维边界](forge-enterprise.md#5-接口与配置)
+**责任边界**：套件不禁用 DSH 官方账号、模型或凭据行，不向「设置 → 企业账号」注入研发条目；在同一 profile 的底座就绪后挂载，业务权限仍由各动作判定。
 
 ## 2. 定位、组合关系与共存机制
 
 | 维度 | `@heluo/forge-enterprise`（企业账号与模型） | `@heluo/forge-engineering`（企业研发工具套件） |
 |---|---|---|
 | 适用对象 | 所有企业终端用户（个人助理底座） | 需要 DevOps / Gitee / Issue 交付的研发人员 |
-| 包含组件 | `forge-credentials-keychain`、`forge-policy`、`forge-iam`、`forge-brand` | `forge-engineering`（容器 + 交付 Skill）、`forge-devops`、`forge-gitee` |
+| 包含组件 | 凭据、策略、IAM、品牌四个内件 | 研发容器、Issue 交付 Skill、DevOps、Gitee；不含底座及策略副本 |
 | 官方行处理 | 禁用 7 个官方账号、模型与明文凭据行 | 不修改官方行（保持中性） |
 | 设置侧栏条目 | `企业账号`（`order: -10`）、`企业模型`（`order: 10`） | `企业研发工具`（`order: 30`，内含 `DevOps` 与 `Gitee` 标签页） |
-| 安装方式 | 员工包内置；支持单独分发 | 员工包可选随附；在已装配底座的 profile 的原生插件页安装并启用 |
+| 安装方式 | 必装，选择后可独立运行 | 独立打包、按需选择；必须与同一 profile 的底座精确配对 |
 
 ### 2.1 profile 底座前置校验
 
-前置检查随当前研发制品交付。使用早期独立研发制品的 profile 需要由运维更新研发套件，才能应用本节的装配规则。
+`heluo-policy`、共享写动作目录和审计只由底座装配；套件与单装 DevOps/Gitee 只消费 `policy`，不携带策略包或备用配置。登记不等于放行；策略、身份和必要审计仍按动作核验，生产持久审计另行取证。
 
-- 安装器检查目标 profile 已保存的研发套件启用选择。已选择套件时，安装器核对当前 profile 的底座启用记录及管理保护、策略、IAM 三个必要条目。
-- profile 的 `heluo-engineering` 组取得底座提供的 `forgeEnterpriseBase`、`iam` 和 `policy` 后，才创建四个研发条目与浏览器端入口。Web 与桌面使用相同装配规则。原生管理器可保留用户的启用选择，前置缺失时该选择不生效。
-- 套件使用底座的 `heluo-policy`，共享六项受控写动作及审计配置。审计默认使用内存缓冲，仅适用于本地与试点验证。受控动作在策略目录或必要审计不可用时拒绝执行。配置见[企业底座接口与配置](forge-enterprise.md#5-接口与配置)。
+套件和单装保留相同的 `heluo-devops-gate`、`heluo-gitee-gate` 与子行 ID，但模块路径按来源区分：套件的 Host 和 Client 固定解析包内成员，单装使用自己的入口。不能让 profile 根目录中未选择的同名包遮蔽套件成员。受管安装禁止同时选中套件和其单装成员；不把行 ID 收敛视为并行装配的兼容保证。需要单独管理两者时，先取消选择套件，再选择匹配底座的单装扩展。
 
 ## 3. 清单、导出与补丁架构
 
@@ -64,35 +60,25 @@ DevOps 与 Gitee 的 Token 配置及状态提示位于各自的设置面板。�
 | `name` | `@heluo/forge-engineering` | DSH 组合包与 npm workspace 包名 |
 | `main` | `./src/index.mjs` | 组合与 Skill / Switch 纯逻辑聚合入口 |
 | `dsh.bundle.patch` | `./cordis.patch.yml` | 组合层 `insert:` 定义 |
-| `engines.dsh` | 与仓库 `.dsh-version` 精确对齐 | 约束原生插件管理适配版本 |
+| `engines.dsh` | 见包清单 | 宿主兼容声明；受管保护另核验实际 DSH 和 pnpm 的锁定版本 |
 | `dsh.client` | `{ platform: 'web', immediately: true, inject: ['slots', 'locale'] }` | Web 设置页容器注册入口（`exports['./client'] = './client.js'`） |
 | `exports['./issue-delivery-skill']` | `./src/issue-delivery-skill.mjs` | DSH Host Skill Provider 插件入口 |
 | `exports['./skills']` | `./src/skills.mjs` | 条款包加载、预算校验与 Skill 装配工具 |
 | `exports['./switches']` | `./src/switches.mjs` | 企业研发五类开关状态与角色预设纯计算 |
 | `exports['./locale/*.json']` | `./locale/*.json` | 插件市场及详情页中英双语元数据 |
 | `exports['./icon']` | `./icon.svg` | 套件 SVG 图标（逐字节复用官方 `forge-cli-app-icon.svg`） |
-| `dependencies` / `bundledDependencies` | `@heluo/forge-devops`、`@heluo/forge-gitee` | 统一使用 `workspace:*` 并打入 tarball 闭包；底座前置由同一 profile 的宿主服务满足 |
+| `dependencies` / `bundledDependencies` | `@heluo/forge-devops`、`@heluo/forge-gitee` | 源码 `workspace:*`；发布制品携带两个成员，不携带底座或策略内件 |
+| 非可选 `peerDependencies` | `@heluo/forge-enterprise` | 源码 `workspace:*`，发布固定为同一 profile 的精确底座版本；所随带的成员同样钉住该版本 |
 
 ### 3.2 `cordis.patch.yml` 插入行
 
-```yaml
-- insert:
-    - id: heluo-engineering
-      name: 'cordis:group'
-      group: true
-      inject: { forgeEnterpriseBase: true, iam: true, policy: true }
-      config:
-        - id: heluo-engineering-ui
-          name: '@heluo/forge-engineering'
-        - id: heluo-issue-delivery-skill
-          name: '@heluo/forge-engineering/issue-delivery-skill'
-        - id: forge-devops
-          name: '@heluo/forge-devops'
-          config: {}
-        - id: heluo-gitee
-          name: '@heluo/forge-gitee'
-          config: {}
-```
+| `cordis:group` | 受门禁保护的子行 |
+|---|---|
+| `heluo-engineering-gate` | `heluo-engineering-ui`、`heluo-issue-delivery-skill` |
+| `heluo-devops-gate` | `forge-devops` |
+| `heluo-gitee-gate` | `heluo-gitee` |
+
+每组同时要求 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<version>`；条件不满足时不装入子行。发布构建同步写入组门和清单 peer。公开中性套件匹配公开底座；员工包内套件保持中性配置，但匹配该交付的私版底座精确版本。无需手工叠加补丁。
 
 ## 4. 客户端设置界面与独立凭证归位
 
@@ -101,14 +87,17 @@ DevOps 与 Gitee 的 Token 配置及状态提示位于各自的设置面板。�
 `packages/forge-engineering/client.js` 以单一浏览器 IIFE 模块（`id: '@heluo/forge-engineering'`，`__ModuleLoader__.load`）向宿主注册：
 
 1. `settings.section`：
-   - `id: 'forge-engineering'`、`order: 30`、`label: () => t('section.label')`（默认「企业研发工具」 / `Engineering Tools`）；
+   - `id: 'forge-engineering'`、`order: 30`、`label: () => t('section.label')`（导航「企业研发工具」 / `Enterprise Engineering`）；
    - `children: { 'heluo.engineering.tab': { kind: 'list', scope: 'root' } }`。
 2. `settings.section.icon`：匹配 `id: 'forge-engineering'` 的 SVG 终端锐角标识。
 3. 顶部说明：明确声明「统一管理 DevOps 与 Gitee 工具就绪状态、本地命令行路径及访问凭证」；未安装任何研发子插件或子槽位为空时，容器内呈现明确占位引导而非静默空白。
 
 ### 4.2 工具面板与访问凭证
 
-DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）的凭据条目位于各自面板底部。用户登录企业账号后，可通过 `/api/forge-iam/ext-credentials` 管理加密托管凭据。本机 CLI 凭据用于工具服务端认证。依赖员工身份的操作必须通过 `forge-iam` 验证当前员工身份，并遵循底座策略。
+DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）不再向「企业账号」注槽，而是将各自凭据条目组件（`DevopsCredentialItem`、`GiteeCredentialItem`）直接渲染在对应的 `DevopsSection` 与 `GiteeSection` 底部区域：
+
+- 两个面板都经底座 IAM 的 `/api/forge-iam/ext-credentials` 管理相应账号的加密托管凭据，保留清除恢复、归属校验和 Gitee 明文风险告警，不重设企业账号页。
+- 只有套件容器可选：底座加单装工具时，面板使用自己的独立设置分区。托管路由的可达性、本机 CLI 配置与业务授权分别判断；不以面板可见、旧 CLI 登录或已有 Key 替代当前人员／动作要求。
 
 ## 5. 按需研发 Skill 与条款开关
 
@@ -127,15 +116,17 @@ DevOps（`DEVOPS_API_KEY`）与 Gitee（`GITEE_TOKEN`）的凭据条目位于各
 ## 7. 验证基线与未覆盖事项
 
 - **包结构与闭环门禁**：由 `pnpm check:repo`、`pnpm check:tarballs`、`node scripts/check-skills.mjs`、`tests/plugin-patch-layers.test.mjs`、`tests/ui-contract.test.mjs` 及 `packages/forge-engineering/test/*.test.mjs` 执行离线覆盖；
-- **安装与装配验证**：核对员工包省略研发制品时可独立使用，已选择研发套件时安装器验证同一 profile 的底座。通过真实 DSH 验证 Web 与桌面 profile 的首次启用、缺少前置时保持未挂载、复用唯一策略实例及启用后的保护；
+- **隔离 Host 装配验证**：锁定 DSH 的[Host 回归](../../../tests/forge-enterprise-host.test.mjs)核对无匹配底座时无下游行或 Client、就绪时单策略且套件与单装不重复挂载、必要服务撤出后卸载；配置 dump 不单独算挂载。
 - **未联调外部项**：真实企业 DevOps CLI、Gitee 内网 `gh` CLI、企业 OS 凭据库联动及双端桌面 GUI 交互流程仍待外部环境实机联调。
 
 ## 实现与验证记录
 
-macOS 上的 DSH `0.2.2-rc.5` 隔离环境验证了 Web 与桌面 profile 首次启用、四个研发成员与三个客户端模块注册、插件保护及 DevOps/Gitee 原生配置保存。底座缺失、未启用或 IAM 行停用时，宿主未注册研发成员和浏览器模块。企业环境双端 GUI 待验收。
+**实现边界**：`forge-engineering` 研发容器、`heluo.engineering.tab`、按需 `issue-delivery` Skill、DevOps、Gitee 与五类开关；底座拥有共享策略，套件不复制身份或策略。
+
+**验证结果与限制**：以 §7 的离线守卫及原生 Host 探针为根据；不能据此判断目标端 GUI 或研发服务端可用。
 
 ## 准入核对要点
 
-**设计与接入边界**：可选研发制品，四个条目均须取得同一 profile 的底座服务；企业底座独立交付。
+**设计与接入边界**：套件只依赖同一 profile 已选择且实际挂载的匹配底座；受管安装只选择套件或对应单装之一，不禁用官方行。
 
 **准入关注点**：双端、真实 DevOps/Gitee CLI 与企业 OSS 凭据库、`ai-publish`/`human-review` 业务行、角色 preset 粒度。

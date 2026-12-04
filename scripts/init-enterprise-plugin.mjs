@@ -6,20 +6,15 @@
  * 只依赖 `node:` 内置模块，不 import 仓库内任何模块，也不依赖源码工作区结构。把本文件
  * 与私版交付目录一起拷到员工机即可运行。
  *
- * 写入面有四处：`dsh plugin --profile <p> remove <包名>`（仅当 profile 里已装的是另一个版本时，
- * 先卸载再安装）、`dsh plugin --profile <p> add <tgz 绝对路径>`（execFile、shell:false、固定 argv）、
- * 安装成功后在本 profile 目录下写一份制品证据（`profiles/<p>/.heluo-enterprise-install.json`：
- * 本次 tgz 摘要 + 已安装目录摘要），供下次同版本重跑判断"已安装的是不是这份交付"；以及
- * 清空 `profiles/<p>/node_modules`（pnpm 的链接产物，不是用户文件）：调用方以
- * `--reinstall-on-store-mismatch` 声明拥有该 profile 时，pnpm 报 store 不一致
- * （node_modules 由另一个 pnpm 的 store 链接）后重试一次；调用方再以 `--pnpm-store`
- * 声明本次将用的 store 且预检发现与 profile 记录的不一致时，则发生在任何包操作之前。
- * 同版本重跑保持零写入；版本不同时按交付包升级或回退，命令都经官方 CLI
- * 转发 pnpm。缺失的 profile 只经官方宿主的 web 模板创建。脚本不启动或重启宿主、不直接
- * 编辑 profile 清单、不改 plugin_manager 权限、不删除用户文件。
+ * 包操作一律走官方 CLI（execFile、shell:false、固定 argv），安装后记录 tgz 摘要和实际
+ * 已安装目录摘要。同版本重跑不改包及安装证据。缺失的 profile 只经官方 web 模板创建，
+ * 不替换已有目录；脚本不启动或重启宿主、不改用户补丁和 profile 清单。旧交付保留既有的
+ * --reinstall-on-store-mismatch 修复行为；底座 v1 不清空 node_modules。若交付声明内嵌
+ * IAM 客户端密钥，在包和配置核验后才经插件 CLI 预置。
  *
- * 核验只到脚本能证明的层次：L1 安装命令退出码、L2 `--dump-config` 含本插件且 profile
- * 记录对齐；L3 运行期挂载只输出 `mounted=unknown`，必须由员工在设置页确认。
+ * 底座 v1 验证归档、实际锁定宿主、目标 profile 的有效配置和制品证据。受管替换使用
+ * 原位安装：管理员先停宿主，提供 --maintenance，保留旧记录对应的原 tgz；失败恢复旧组合，
+ * 恢复未确认时保留维护锁。旧交付不获得 v1 受管证据。运行挂载始终为 mounted=unknown。
  *
  * 归属：docs/teamflow/20261110-r17-dsh-lite-integration/TECH-CHANGE.md §3.2。
  *
@@ -28,16 +23,36 @@
  *     [--sha256 <hex>] [--dsh <path>] [--dry-run] [--json]
  */
 import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
 /** 本插件在 profile 中的包名；与私版清单、补丁层同源。 */
 export const ENTRY_PACKAGE = '@heluo/forge-enterprise';
+
 /** 研发扩展插件在 profile 中的包名；与公开仓 bundle-manifest 同源。 */
 export const ENGINEERING_PACKAGE = '@heluo/forge-engineering';
+const DEVOPS_PACKAGE = '@heluo/forge-devops';
+const GITEE_PACKAGE = '@heluo/forge-gitee';
+const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
+const suiteMemberPath = (profile, member) => join(installedPackageDir(profile, ENGINEERING_PACKAGE), 'node_modules', ...member.split('/'), 'src', 'index.mjs');
+const PRIVATE_FOUNDATION_MEMBERS = ['@heluo/forge-iam', '@heluo/forge-policy', '@heluo/forge-credentials-keychain', '@heluo/forge-brand'];
+export const FOUNDATION_CONTRACT_VERSION = 1;
+const FOUNDATION_ROWS = new Map([
+  ['heluo-enterprise-base', ENTRY_PACKAGE],
+  ['heluo-iam', '@heluo/forge-iam'],
+  ['heluo-policy', '@heluo/forge-policy'],
+  ['heluo-credentials-keychain', '@heluo/forge-credentials-keychain'],
+]);
+// Same O3 IDs as forge-enterprise/reflow. This installer is copied on its own.
+const OFFICIAL_ROWS = [
+  'deepseek-account', 'ui-settings-account', 'llm-deepseek-account', 'llm-deepseek',
+  'llm-pi-ai', 'ui-settings-models', 'credentials',
+];
 
 /** 研发扩展包目录内的清单文件名；与 `scripts/lib/bundle-manifest.mjs` 同源。 */
 export const BUNDLE_MANIFEST_FILE = 'bundle-manifest.json';
@@ -112,7 +127,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile <desktop|web|auto|名称>',
@@ -137,13 +152,14 @@ export const USAGE = [
   '                     目录（绝对路径）。安装器在执行任何包操作之前先与 profile 的 node_modules',
   '                     记录的 store 比对：不一致且已获修复授权时先清空 node_modules，未获授权时',
   '                     以 PROFILE_STORE_MISMATCH 停止且不改动 profile；未提供时保持失败后修复',
+  '  --maintenance      管理员确认目标 DSH profile 已停止；替换受管底座或研发套件时必须提供',
   '  --install-host     找不到 dsh 时用 npm 全局安装官方宿主（需要 npm 与网络）',
   '  --host-version <v> 安装宿主时锁定的版本；缺省 ' + DEFAULT_HOST_VERSION,
   '  --dry-run          只打印将执行的命令与核验点，不写入',
   '  --json             输出同一结论的结构化版本',
   '',
-  '已装版本与交付版本不同时，脚本先执行 dsh plugin remove 卸载旧版本，再安装本次交付；',
-  '同版本重跑保持零写入。卸载失败则不执行安装。',
+  '受管底座原位替换须保留当前 profile 的 file: 所指旧归档，并提供 --maintenance；',
+  '受管安装不清空 node_modules。旧交付沿用先卸载再安装。同版本重跑不改包和安装证据。',
 ].join('\n');
 
 /** 可分类的失败：`code` 是稳定判据，`next` 是给员工的下一步。 */
@@ -240,6 +256,7 @@ export function parseArgs(argv) {
     hostVersion: DEFAULT_HOST_VERSION,
     pnpmFromHost: false,
     reinstallOnStoreMismatch: false,
+    maintenance: false,
     pnpmStore: undefined,
     dryRun: false,
     json: false,
@@ -278,6 +295,10 @@ export function parseArgs(argv) {
     }
     if (arg === '--reinstall-on-store-mismatch') {
       options.reinstallOnStoreMismatch = true;
+      continue;
+    }
+    if (arg === '--maintenance') {
+      options.maintenance = true;
       continue;
     }
     const separator = arg.indexOf('=');
@@ -327,6 +348,61 @@ export function parseArgs(argv) {
 /** 文件摘要：hex 小写，与 `scripts/lib/release-support.mjs` 的 `sha256` 同口径。 */
 export function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+// The employee installer ships as one Node file. Inspect the metadata actually inside the
+// digest-checked archive, without extracting files, running scripts, or trusting the sidecar
+// to say whether the archive opts into the Foundation contract.
+function archiveManifest(path, packageName, version, sha256) {
+  try {
+    if (!statSync(path).isFile() || statSync(path).size > 32 * 1024 * 1024) throw new Error();
+    const bytes = readFileSync(path);
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error();
+    const tar = gunzipSync(bytes, { maxOutputLength: 128 * 1024 * 1024 });
+    const text = (start, size) => tar.toString('utf8', start, start + size).split('\0', 1)[0];
+    let manifest;
+    let pax = false;
+    for (let offset = 0; offset + 512 <= tar.length; ) {
+      if (tar.subarray(offset, offset + 512).every((byte) => byte === 0)) {
+        if (!pax && manifest?.name === packageName && manifest?.version === version) return manifest;
+        break;
+      }
+      const sizeText = text(offset + 124, 12).trim();
+      if (text(offset + 257, 6) !== 'ustar' || !/^[0-7]+$/u.test(sizeText)) break;
+      const size = Number.parseInt(sizeText, 8);
+      const start = offset + 512;
+      const next = start + Math.ceil(size / 512) * 512;
+      if (next > tar.length) break;
+      const type = tar[offset + 156];
+      const prefix = text(offset + 345, 155);
+      const name = `${prefix === '' ? '' : `${prefix}/`}${text(offset, 100)}`;
+      if (type === 120) { // Our writer uses local PAX records only for long member paths.
+        const record = tar.toString('utf8', start, start + size);
+        if (pax || !/^\d+ path=package\/[^\n]+\n$/u.test(record) || record.includes('path=package/package.json\n')) break;
+        pax = true;
+      } else {
+        if (name === 'package/package.json') {
+          if (pax || manifest !== undefined || (type !== 0 && type !== 48) || size > 1024 * 1024) break;
+          manifest = JSON.parse(tar.toString('utf8', start, start + size));
+        }
+        pax = false;
+      }
+      offset = next;
+    }
+  } catch {
+    // Do not print archive contents or parser errors (configuration can contain secrets).
+  }
+  throw new InitError('TARBALL_MANIFEST_INVALID', `init: ${packageName} ${version} 的归档根清单无法核验`, '请取得完整的交付包，核对包名、版本和摘要后重试。');
+}
+
+function foundationOf(manifest) {
+  if (!Object.hasOwn(manifest, 'forgeEnterprise')) return null;
+  const marker = manifest.forgeEnterprise;
+  if (marker?.contractVersion !== 1 || marker?.verifiedDsh !== DEFAULT_HOST_VERSION
+    || typeof marker.verifiedPnpm !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.test(marker.verifiedPnpm)) {
+    throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 企业归档未声明本安装器核验的底座契约及锁定宿主、pnpm 版本', '使用同一批构建的安装器、企业底座和宿主。');
+  }
+  return { contractVersion: 1, verifiedDsh: marker.verifiedDsh, verifiedPnpm: marker.verifiedPnpm };
 }
 
 /** `DSH_HOME` 优先，否则 `<home>/.dsh`，再拼 `profiles/<name>`。 */
@@ -1097,20 +1173,19 @@ export function inspectProfile({ profile, env = {}, home = homedir() }) {
   return { name: profile, dir, manifestPath, manifest, dshHome };
 }
 
-function installedVersionOf(profile, packageName = ENTRY_PACKAGE) {
+function installedManifestOf(profile, packageName = ENTRY_PACKAGE) {
   const path = join(profile.dir, 'node_modules', ...packageName.split('/'), 'package.json');
-  if (!existsSync(path)) return null;
   try {
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
-    return typeof manifest?.version === 'string' && manifest.version !== '' ? manifest.version : null;
+    return manifest?.name === packageName ? manifest : null;
   } catch {
     return null;
   }
 }
 
-function bundleSelected(manifest, packageName) {
-  const bundles = manifest?.dsh?.profile?.bundles;
-  return Array.isArray(bundles) && bundles.includes(packageName);
+function installedVersionOf(profile, packageName = ENTRY_PACKAGE) {
+  const version = installedManifestOf(profile, packageName)?.version;
+  return typeof version === 'string' && version !== '' ? version : null;
 }
 
 function profileAligned(profile, packageName = ENTRY_PACKAGE) {
@@ -1118,17 +1193,19 @@ function profileAligned(profile, packageName = ENTRY_PACKAGE) {
   try {
     manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
   } catch {
-    return { dependencies: false, bundles: false, engineeringSelected: false };
+    return { dependencies: false, bundles: false };
   }
   const dependencies = manifest?.dependencies?.[packageName] !== undefined;
-  return {
-    dependencies,
-    bundles: bundleSelected(manifest, packageName),
-    engineeringSelected: bundleSelected(manifest, ENGINEERING_PACKAGE),
-  };
+  const bundles = Array.isArray(manifest?.dsh?.profile?.bundles) && manifest.dsh.profile.bundles.includes(packageName);
+  return { dependencies, bundles };
 }
 
-function verificationPoints(profile, packages = [ENTRY_PACKAGE]) {
+function verificationPoints(profile, packages = [ENTRY_PACKAGE], foundation = null) {
+  if (foundation !== null) return [
+    `核验点：实际 dsh --version 必须等于 ${foundation.verifiedDsh}`,
+    `核验点：目标 profile 的 --dump-config 中底座、O3 行与所选扩展门禁必须满足契约，包版本、选择和归档须一致`,
+    '核验点：有效配置不是运行挂载证据；安装器只报 mounted=unknown',
+  ];
   return [
     `核验点：L1 安装命令退出码为 0`,
     `核验点：L2 dsh --profile ${profile.name} --dump-config 含 ${packages.join('、')}，且 profile dependencies 与 dsh.profile.bundles 对齐`,
@@ -1410,11 +1487,11 @@ async function installHost({ exec, env, platform, version, lines }) {
  * `web` 由宿主直接初始化；自定义名（如 `uat`）从 shipped 的 web 模板复制，
  * 因为宿主只为 shipped 名字准备模板，自定义名必须显式给出 `--from-default-profile`。
  */
-async function createProfile({ exec, launch, name, lines }) {
+async function createProfile({ exec, launch, name, lines, env }) {
   const args = name === 'web'
     ? ['--profile', 'web', '--dump-config']
     : ['--profile', name, '--from-default-profile', 'web', '--dump-config'];
-  const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'PROFILE_CREATE_FAILED');
+  const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'PROFILE_CREATE_FAILED', { env });
   if (result.code !== 0) {
     throw new InitError(
       'PROFILE_CREATE_FAILED',
@@ -1445,43 +1522,160 @@ async function assertDesktopVerifiable({ exec, launch, profile, lines }) {
   lines.push('profile：宿主支持 desktop 的 --dump-config，继续安装（挂载仍需在应用内确认）');
 }
 
-const BUILTIN_MANAGED_PLUGIN_IDS = new Set([
-  'heluo-enterprise-plugin-protection', 'heluo-credentials-keychain', 'heluo-policy', 'heluo-iam',
-  'heluo-brand', 'heluo-compaction-defaults', 'heluo-engineering-plugin-protection',
-  'heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee',
-]);
-const ENGINEERING_BASE_ROWS = [
-  ['heluo-enterprise-plugin-protection', '@heluo/forge-enterprise/managed-plugins'],
-  ['heluo-policy', '@heluo/forge-policy'],
-  ['heluo-iam', '@heluo/forge-iam'],
-];
-
-function dumpRootRows(dump) {
-  return new Map(dump.split(/\r?\n(?=- id: |# == )/u).flatMap(row => {
-    const id = /^- id: (\S+)/u.exec(row)?.[1];
-    return id === undefined ? [] : [[id, row]];
-  }));
+// The pinned DSH emits block-style YAML from the already composed Loader entries.
+// Decode only its row envelope (not arbitrary YAML or plugin configs). Unknown
+// field shapes never count as evidence; in particular expressions are not booleans.
+function dumpScalar(value) {
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (/^[A-Za-z0-9@._:/+%-]+$/u.test(value) || /^file:\/\/\S+$/u.test(value)) return value;
+  if (/^'(?:[^']|'')*'$/u.test(value)) return value.slice(1, -1).replaceAll("''", "'");
+  if (value.startsWith('"')) {
+    try { return JSON.parse(value); } catch { /* Unsupported quoted scalar. */ }
+  }
+  return undefined;
 }
 
-function baseRowEnabled(rows, id, expectedName) {
-  const row = rows.get(id);
-  if (row === undefined) return false;
-  const name = /^  name: (.+)$/mu.exec(row)?.[1]?.replace(/^(['"])(.*)\1$/u, '$2');
-  const disabled = /^  disabled: (.+)$/mu.exec(row)?.[1];
-  return name === expectedName && (disabled === undefined || disabled === 'false');
+function dumpRows(text) {
+  const lines = text.split(/\r?\n/u);
+  const scalarKeys = new Set(['id', 'name', 'disabled', 'group']);
+  function parseRows(start, end, indent) {
+    const rows = [];
+    const pad = ' '.repeat(indent);
+    for (let index = start; index < end; ) {
+      const line = lines[index];
+      if (!line.startsWith(`${pad}- `)) { index += 1; continue; }
+      const fields = new Map();
+      const required = [];
+      let configStart = -1;
+      let configEnd = -1;
+      let field;
+      let ambiguous = false;
+      do {
+        const rowLine = lines[index];
+        const key = /^(\S+?):(?: (.*))?$/u.exec(rowLine.slice(indent + 2));
+        if (index === start || rowLine[indent] === '-' || rowLine[indent + 2] !== ' ') {
+          if (field === 'config') configEnd = index;
+          field = key?.[1];
+          if (scalarKeys.has(field)) {
+            if (fields.has(field)) ambiguous = true;
+            let value = key[2] ?? '';
+            if (field === 'name' && value === '>-' && lines[index + 1]?.startsWith(`${pad}    `)
+              && !lines[index + 2]?.startsWith(`${pad}    `)) {
+              // js-yaml folds an overlong file URL into one continuation line.
+              value = lines[index + 1].slice(indent + 4);
+            }
+            fields.set(field, dumpScalar(value));
+          }
+          if (field === 'config' && key[2] === undefined) configStart = index + 1;
+          if (field === 'inject' && key[2] !== undefined) field = undefined;
+        } else if (field === 'inject' && rowLine[indent + 4] !== ' ') {
+          const text = rowLine.slice(indent + 4);
+          const item = /^([^:]+): true$/u.exec(text) ?? /^- (\S+)$/u.exec(text);
+          if (item !== null) required.push(dumpScalar(item[1]));
+        }
+        index += 1;
+      } while (index < end && lines[index].startsWith(`${pad}  `));
+      if (field === 'config') configEnd = index;
+      rows.push({ fields, required, ambiguous, children: fields.get('group') === true && configStart >= 0
+        ? parseRows(configStart, configEnd, indent + 4) : [] });
+    }
+    return rows;
+  }
+  return parseRows(0, lines.length, 0);
 }
 
-function managedDisabledRows(rows) {
-  const group = rows.get('heluo-engineering') ?? '';
-  const members = group.split(/\r?\n(?= {4}- id: )/u).slice(1).map(row => row.replace(/^ {4}/gmu, ''));
-  return [...rows.values(), ...members].flatMap(row => {
-    const id = /^- id: (\S+)/u.exec(row)?.[1];
-    return BUILTIN_MANAGED_PLUGIN_IDS.has(id) && /^  disabled: true\s*$/mu.test(row) ? [id] : [];
-  });
+const rowId = (row) => row.fields.get('id');
+const rowName = (row) => row.fields.get('name');
+// Path spelling can differ even for the same member (e.g. /var and
+// /private/var on macOS). Only a genuine file URL resolving to the already
+// checked suite entry is equivalent; never match by the package name alone.
+function sameModule(actual, expected) {
+  if (actual === expected) return true;
+  if (typeof actual !== 'string' || !actual.startsWith('file:') || !expected.startsWith('file:')) return false;
+  try {
+    const url = new URL(actual);
+    return url.search === '' && url.hash === '' && realpathSync(fileURLToPath(url)) === fileURLToPath(expected);
+  } catch {
+    return false;
+  }
+}
+const rowEnabled = (row) => !row.ambiguous && (!row.fields.has('disabled') || row.fields.get('disabled') === false);
+const rowToggleable = (row) => !row.ambiguous && (!row.fields.has('disabled') || typeof row.fields.get('disabled') === 'boolean');
+const allRows = (rows) => rows.flatMap((row) => [row, ...allRows(row.children)]);
+
+function verifyFailure(detail) {
+  return new InitError('VERIFY_FAILED', `init: 安装后核验失败：${detail}`, '核对目标 profile 的有效配置、底座/扩展选择与旧覆盖层；安装器不会改写用户补丁。');
 }
 
-async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], warnings = [] }) {
-  const result = await runStep(exec, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED');
+export function verifyFoundationDump(text, { version, engineering = false, standalone = [], suiteModules = new Map(), legacy = false, webGate = false } = {}) {
+  const roots = dumpRows(text);
+  const rows = allRows(roots);
+  const assertRow = (id, name, pool = roots, validState = rowEnabled) => {
+    const matches = rows.filter((row) => rowId(row) === id);
+    if (matches.length !== 1 || !pool.includes(matches[0]) || !sameModule(rowName(matches[0]), name) || !validState(matches[0])) {
+      throw verifyFailure(`有效配置中的 ${id} 缺失、重复、来源或启停状态不符`);
+    }
+    return matches[0];
+  };
+  for (const [id, name] of FOUNDATION_ROWS) {
+    if (legacy && id === 'heluo-enterprise-base') continue;
+    const row = assertRow(id, name);
+    if (rows.filter((item) => rowName(item) === name).length !== 1 || row.fields.has('group')) {
+      throw verifyFailure(`有效配置重复或改变了底座行 ${id}`);
+    }
+  }
+  for (const id of OFFICIAL_ROWS) {
+    const matches = rows.filter((row) => rowId(row) === id);
+    if (matches.length !== 1 || !roots.includes(matches[0]) || matches[0].ambiguous || matches[0].fields.get('disabled') !== true) {
+      throw verifyFailure(`有效配置中的 O3 行 ${id} 必须唯一且为字面量 disabled: true`);
+    }
+  }
+  if (legacy) return;
+  if (webGate) {
+    for (const [id, name] of [['webserver', '@deepseek-ai/dsh-host-webserver'], ['web-runtime', '@deepseek-ai/dsh-web-app']]) {
+      const row = assertRow(id, name);
+      if (!row.required.includes('webStartup') || !row.required.includes('forgeEnterpriseBase')) {
+        throw verifyFailure(`桌面宿主启动行 ${id} 未同时依赖 webStartup 和企业底座`);
+      }
+    }
+  }
+  const gate = (id, childId, packageName, selected) => {
+    const childName = suiteModules.get(packageName) ?? packageName;
+    const matchesSource = (row) => rowName(row) === packageName || sameModule(rowName(row), childName);
+    if (!selected) {
+      if (rows.some((row) => rowId(row) === id || rowId(row) === childId || matchesSource(row))) {
+        throw verifyFailure(`未选中的扩展在有效配置仍有 ${id}/${childId}（可能有旧覆盖层）`);
+      }
+      return;
+    }
+    const parent = assertRow(id, 'cordis:group', roots, rowToggleable);
+    if (parent.fields.get('group') !== true || !parent.required.includes('forgeEnterpriseBase')
+      || !parent.required.includes(`forgeEnterpriseBase@${version}`)) throw verifyFailure(`扩展门禁 ${id} 未依赖此版本的底座`);
+    const child = assertRow(childId, childName, parent.children, rowToggleable);
+    if (rows.some((row) => row !== child && matchesSource(row))) throw verifyFailure(`扩展 ${packageName} 重复装配`);
+  };
+  gate('heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE, engineering);
+  gate('heluo-devops-gate', 'forge-devops', DEVOPS_PACKAGE, engineering || standalone.includes(DEVOPS_PACKAGE));
+  gate('heluo-gitee-gate', 'heluo-gitee', GITEE_PACKAGE, engineering || standalone.includes(GITEE_PACKAGE));
+}
+
+function suiteModulesOf(profile) {
+  try {
+    const root = realpathSync(installedPackageDir(profile, ENGINEERING_PACKAGE));
+    return new Map(ENGINEERING_MEMBERS.map((member) => {
+      const path = realpathSync(suiteMemberPath(profile, member));
+      if (!path.startsWith(root + sep) || !statSync(path).isFile()) throw new Error();
+      return [member, pathToFileURL(path).href];
+    }));
+  } catch {
+    throw verifyFailure('研发套件未提供自身归档内的 DOP/Gitee 入口');
+  }
+}
+
+async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, env, runtimePatch }) {
+  const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
+  const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
   if (result.code !== 0) {
     throw new InitError(
       'VERIFY_FAILED',
@@ -1489,46 +1683,34 @@ async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_P
       `手工运行 dsh --profile ${profile.name} --dump-config 查看原因；必要时 dsh plugin --profile ${profile.name} remove ${ENTRY_PACKAGE} 后重装。`,
     );
   }
-  const rows = /^- id: /mu.test(result.stdout) ? dumpRootRows(result.stdout) : new Map();
-  const aligned = profileAligned(profile);
-  if (aligned.engineeringSelected) {
-    // 行级检查只在 --dump-config 输出行形状时生效：测试或宿主可能只回 JSON 清单，
-    // 此时仍以 profile 清单里的底座依赖与选择为准，不当成"底座配置缺失"。
-    const baseRowsEnabled = rows.size === 0 || ENGINEERING_BASE_ROWS.every(([id, name]) => baseRowEnabled(rows, id, name));
-    if (!aligned.dependencies || !aligned.bundles || !baseRowsEnabled) {
-      throw new InitError(
-        'ENGINEERING_BASE_REQUIRED',
-        'init: 企业研发工具套件要求同一 profile 启用「企业账号与模型」，当前底座配置不完整或有必要组件被停用',
-        '请恢复当前 profile 的底座配置，再重新初始化。',
-      );
+  if (foundation !== null) {
+    const engineering = packages.includes(ENGINEERING_PACKAGE);
+    if (engineering && /name mismatch for\s+["']?(?:forge-devops|heluo-gitee)\b/u.test(result.stderr)) {
+      throw verifyFailure('旧覆盖层对研发套件 DOP/Gitee 使用了不匹配的 name 守卫；保留该覆盖，请管理员校对');
     }
-    lines.push('核验：研发套件所需的企业底座装配配置已对齐');
+    verifyFoundationDump(result.stdout, { version, engineering, standalone, suiteModules: engineering ? suiteModulesOf(profile) : undefined, webGate: runtimePatch !== undefined });
   }
   for (const packageName of packages) {
-    if (!result.stdout.includes(packageName)) {
+    if (foundation === null && !result.stdout.includes(packageName)) {
       throw new InitError(
         'VERIFY_FAILED',
         `init: 安装后核验失败：--dump-config 输出不含 ${packageName}`,
         '确认安装命令写入的是目标 profile；必要时移除后重装，不要直接编辑 profile 文件。',
       );
     }
-    const packageAligned = profileAligned(profile, packageName);
-    if (!packageAligned.dependencies || !packageAligned.bundles) {
+    const aligned = profileAligned(profile, packageName);
+    if (!aligned.dependencies || !aligned.bundles) {
       throw new InitError(
         'VERIFY_FAILED',
-        `init: 安装后核验失败：profile 记录未对齐（${packageName}: dependencies=${packageAligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${packageAligned.bundles ? '有' : '无'}）`,
+        `init: 安装后核验失败：profile 记录未对齐（${packageName}: dependencies=${aligned.dependencies ? '有' : '无'}，dsh.profile.bundles=${aligned.bundles ? '有' : '无'}）`,
         '不要在脚本外手工改 profile；先 remove 再重装，或检查 profile 是否被其它进程改写。',
       );
     }
   }
-  lines.push(`核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`);
-  const verified = { exitCode: 0, dumpConfig: true, profileAligned: true };
-  const disabledPlugins = managedDisabledRows(rows);
-  if (disabledPlugins.length > 0) {
-    verified.disabledPlugins = disabledPlugins;
-    warnings.push(`warn: profile ${profile.name} 中的企业插件仍处于停用状态（${disabledPlugins.join('、')}）。请由运维确认并清理相应的 disabled 覆写。`);
-  }
-  return { verified };
+  lines.push(foundation === null
+    ? `核验：L1 退出码 0；L2 --dump-config 含 ${packages.join('、')}，dependencies 与 dsh.profile.bundles 已对齐`
+    : '核验：L2 底座、O3 字面停用、扩展门禁与 profile 选择均通过；这是有效配置证据，不是运行挂载证据');
+  return { verified: { exitCode: 0, dumpConfig: true, profileAligned: true, ...(foundation === null ? {} : { foundation: true }) } };
 }
 
 /**
@@ -1710,6 +1892,288 @@ function planPackageInstall(profile, { packageName, recordFile, bundle }) {
   return { packageName, recordFile, bundle, installed, replacing, identity: null, needsWrite: true, command, removeCommand };
 }
 
+const foundationLockPath = (profile) => join(dirname(profile.dir), `.${profile.name}.heluo-foundation-lock`);
+
+function acquireFoundationLock(profile) {
+  const path = foundationLockPath(profile);
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    mkdirSync(path, { mode: 0o700 });
+  } catch {
+    throw new InitError('FOUNDATION_TRANSACTION_LOCKED', 'init: 目标 profile 的底座维护锁不可取得', '确认另一安装器已退出；若中断留下维护锁，管理员停宿主并核对安装状态后处理。');
+  }
+  // The native package lock only spans one CLI call. This lock serializes
+  // Forge installers through verification and rollback, not external callers.
+  return () => {
+    try { rmdirSync(path); } catch { /* Retain an unremovable lock; do not assume it is safe to reuse. */ }
+  };
+}
+
+function profileSelection(profile) {
+  const current = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+  return { dependencies: current.dependencies ?? {}, bundles: current.dsh?.profile?.bundles ?? [] };
+}
+
+function grantsFoundationPeer(manifest, version) {
+  return manifest?.peerDependencies?.[ENTRY_PACKAGE] === version
+    && manifest?.peerDependenciesMeta?.[ENTRY_PACKAGE]?.optional !== true
+    && manifest.dependencies?.[ENTRY_PACKAGE] === undefined
+    && manifest.optionalDependencies?.[ENTRY_PACKAGE] === undefined;
+}
+
+function checkFoundationSelection(profile, release, engineering) {
+  const { dependencies = {} } = profile.manifest;
+  const selected = profile.manifest.dsh?.profile?.bundles ?? [];
+  if (!Array.isArray(selected)) throw verifyFailure('profile 的 dsh.profile.bundles 不是列表');
+  const selectedForge = selected.filter((name) => typeof name === 'string' && name.startsWith('@heluo/forge-'));
+  if (new Set(selectedForge).size !== selectedForge.length) throw verifyFailure('profile 重复选中 Forge bundle');
+  if (PRIVATE_FOUNDATION_MEMBERS.some((name) => Object.hasOwn(dependencies, name) || selectedForge.includes(name))) {
+    throw new InitError('FOUNDATION_MEMBER_CONFLICT', 'init: 目标 profile 直接安装或选中了企业底座内件', '先由管理员处理独立安装记录；底座内件只能由企业底座归档提供。');
+  }
+  for (const name of [ENTRY_PACKAGE, ENGINEERING_PACKAGE]) {
+    if (name === ENGINEERING_PACKAGE && engineering === null && !selected.includes(name)) continue;
+    const declared = Object.hasOwn(dependencies, name);
+    if ((name === ENTRY_PACKAGE && declared !== selected.includes(name)) || (!declared && selected.includes(name))) {
+      throw verifyFailure(`profile 内的 ${name} 安装和选择不一致`);
+    }
+  }
+  const suiteInstalled = Object.hasOwn(dependencies, ENGINEERING_PACKAGE);
+  const suiteSelected = selected.includes(ENGINEERING_PACKAGE);
+  const willSelectSuite = engineering !== null && (!suiteInstalled || suiteSelected);
+  if (willSelectSuite && selected.some((name) => ENGINEERING_MEMBERS.includes(name))) {
+    throw new InitError('ENGINEERING_SELECTION_CONFLICT', 'init: 已选中的独立 DOP/Gitee 与研发套件冲突', '先由管理员关闭冲突的独立扩展，或选用不带研发套件的交付。');
+  }
+  if (engineering === null && (suiteSelected || (suiteInstalled && installedVersionOf(profile) !== release.version))) {
+    throw new InitError('ENGINEERING_RELEASE_REQUIRED', 'init: 目标 profile 已选中研发套件，或更换底座会使已安装的研发套件版本失配', '请提供对应同批企业底座与研发套件（--engineering）；安装器不会打开已停用的套件。');
+  }
+  const standalone = selectedForge.filter((name) => name !== ENTRY_PACKAGE && name !== ENGINEERING_PACKAGE);
+  for (const name of standalone) {
+    if (!Object.hasOwn(dependencies, name) || !grantsFoundationPeer(installedManifestOf(profile, name), release.version)) {
+      throw new InitError('EXTENSION_VERSION_MISMATCH', `init: 选中的 ${name} 不依赖此次交付的底座 ${release.version}`, '先由管理员关闭不匹配的扩展，或使用完整同批交付；本次不更改选择。');
+    }
+  }
+  return standalone;
+}
+
+async function verifyFoundationHost(exec, launch, env, foundation) {
+  const result = await runStep(exec, launch, ['--version'], VERIFY_TIMEOUT_MS, 'HOST_VERSION_UNVERIFIED', { env });
+  if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedDsh) {
+    throw new InitError('HOST_VERSION_UNVERIFIED', `init: 实际宿主版本未通过底座锁定版本 ${foundation.verifiedDsh} 的核验`, '核对 --dsh 指向的实际宿主，不以兼容版本下限或 --host-version 代替。');
+  }
+}
+
+// Only ask the profile after the safe create-or-open step: the native plugin
+// command would otherwise create a profile itself. This is the same launcher
+// (including the app's embedded pnpm) and profile used for the ensuing add.
+async function verifyFoundationPnpm(exec, launch, env, profile, foundation, lines) {
+  const result = await runStep(exec, launch, ['plugin', '--profile', profile.name, '--version'], VERIFY_TIMEOUT_MS, 'PNPM_VERSION_UNVERIFIED', { env });
+  if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedPnpm) {
+    throw new InitError('PNPM_VERSION_UNVERIFIED', `init: 宿主未使用锁定的 pnpm ${foundation.verifiedPnpm}`,
+      `桌面端请核对随包载荷；终端请由管理员准备 pnpm@${foundation.verifiedPnpm} 并使当前 PATH 和后续 DSH 启动都使用此版本。安装器不补装其他版本。`);
+  }
+  lines.push(`工具：目标宿主报告锁定 pnpm ${foundation.verifiedPnpm}`);
+}
+
+// Desktop can recheck an already initialized profile without the original tgz
+// or secret files. The receipt is compared with the currently installed, selected
+// packages and the actual effective config; startup is still a separate verdict.
+export async function verifyInstalledFoundation({ profile, dsh, env = process.env, exec, allowLegacy = false, runtimePatch }) {
+  const loaded = inspectProfile({ profile, env });
+  if (existsSync(foundationLockPath(loaded))) throw verifyFailure('安装事务尚未结束');
+  const root = installedManifestOf(loaded);
+  const foundation = root === null ? null : foundationOf(root);
+  const current = profileSelection(loaded);
+  const launch = resolveCommandLaunch(dsh);
+  if (launch === null) throw verifyFailure('无法定位正在核验的宿主');
+  const cli = resolveExec(exec);
+  if (foundation === null) {
+    if (!allowLegacy || root === null || readInstallRecord(loaded)?.forgeEnterprise !== undefined
+      || !Object.hasOwn(current.dependencies, ENTRY_PACKAGE)
+      || current.bundles.filter((name) => name === ENTRY_PACKAGE).length !== 1) throw verifyFailure('无法确认已安装的企业底座契约');
+    const result = await runStep(cli, launch, ['--profile', profile, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+    if (result.code !== 0) throw verifyFailure('无法读取旧版企业 profile 的有效配置');
+    verifyFoundationDump(result.stdout, { legacy: true });
+    return;
+  }
+  const version = root.version;
+  const engineering = current.bundles.includes(ENGINEERING_PACKAGE);
+  const standalone = checkFoundationSelection(loaded, { version }, engineering ? {} : null);
+  const packages = engineering ? [ENTRY_PACKAGE, ENGINEERING_PACKAGE] : [ENTRY_PACKAGE];
+  for (const name of packages) {
+    const recordFile = name === ENTRY_PACKAGE ? INSTALL_RECORD_FILE : ENGINEERING_INSTALL_RECORD_FILE;
+    const record = readInstallRecord(loaded, name, recordFile);
+    if (record?.schema !== 1 || !SHA256.test(record.tarballSha256) || !SHA256.test(record.installedTreeSha256)
+      || record.version !== installedVersionOf(loaded, name)
+      || (name === ENTRY_PACKAGE && !isDeepStrictEqual(record.forgeEnterprise, foundation))
+      || (name === ENGINEERING_PACKAGE && !grantsFoundationPeer(installedManifestOf(loaded, name), version))
+      || installedTreeSha256(installedPackageDir(loaded, name)) !== record.installedTreeSha256) {
+      throw verifyFailure(`安装证据与 profile 当前的 ${name} 不一致`);
+    }
+  }
+  if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
+  await verifyFoundationHost(cli, launch, env, foundation);
+  await verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version, standalone, env, runtimePatch });
+}
+
+function archivePathFor(profile, spec) {
+  return typeof spec === 'string' && spec.startsWith('file:') && spec.length > 5
+    ? resolve(profile.dir, spec.slice(5)) : null;
+}
+
+function originalReceipt(profile, plan) {
+  const path = installRecordPath(profile, plan.recordFile);
+  try {
+    if (!lstatSync(path).isFile()) throw new Error();
+    return readFileSync(path);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw new InitError('RECEIPT_UNAVAILABLE', `init: 无法安全读取 ${plan.packageName} 的安装证据`, '请管理员核对 profile 的记录文件；本次不覆盖该文件。');
+  }
+}
+
+function prepareRecovery(profile, plans, selection) {
+  return plans.filter((plan) => plan.needsWrite).map((plan) => {
+    const previousReceipt = originalReceipt(profile, plan);
+    if (!Object.hasOwn(selection.dependencies, plan.packageName) && !selection.bundles.includes(plan.packageName)
+      && !existsSync(installedPackageDir(profile, plan.packageName)) && previousReceipt === null) {
+      return { plan, path: null, receiptBytes: null };
+    }
+    try {
+      const record = previousReceipt === null ? null : JSON.parse(previousReceipt);
+      const path = archivePathFor(profile, selection.dependencies[plan.packageName]);
+      if (plan.replacing === null || record?.schema !== 1 || record.package !== plan.packageName
+        || record.version !== plan.replacing || !SHA256.test(record.tarballSha256)
+        || path === null || selection.bundles.includes(plan.packageName) !== (plan.selected !== false)
+        || artifactIdentityOf(profile, { version: plan.replacing, sha256: record.tarballSha256 }, plan.packageName, plan.recordFile).identity !== 'confirmed') throw new Error();
+      archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
+      return { plan, path, record, receiptBytes: previousReceipt };
+    } catch {
+      throw new InitError('ROLLBACK_UNAVAILABLE', `init: ${plan.packageName} 缺少可核验的旧安装证据或旧制品归档`, '保留目标 profile，准备安装时记录的旧交付归档并恢复到 profile file: 所指位置后重试；不能先卸载再尝试。');
+    }
+  });
+}
+
+function recordAtomic(profile, plan, contents) {
+  const target = installRecordPath(profile, plan.recordFile);
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, contents, { mode: 0o600, flag: 'wx' });
+    renameSync(temp, target);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
+  }
+}
+
+function verifiedInstalledPackage(profile, plan, current) {
+  const manifest = installedManifestOf(profile, plan.packageName);
+  const installedSpec = archivePathFor(profile, current.dependencies[plan.packageName]);
+  if (!isDeepStrictEqual(manifest, plan.bundle.packageManifest) || installedSpec === null
+    || current.bundles.filter((name) => name === plan.packageName).length !== (plan.selected === false ? 0 : 1)) {
+    throw verifyFailure(`实际安装、制品或选择与 ${plan.packageName} ${plan.bundle.version} 不一致`);
+  }
+  archiveManifest(installedSpec, plan.packageName, plan.bundle.version, plan.bundle.sha256);
+}
+
+function retainedFoundationReceipt(profile, plan, foundation) {
+  const record = readInstallRecord(profile, plan.packageName, plan.recordFile);
+  if (plan.identity?.identity !== 'confirmed' || record?.schema !== 1
+    || (plan.packageName === ENTRY_PACKAGE && !isDeepStrictEqual(record.forgeEnterprise, foundation))) {
+    throw new InitError('FOUNDATION_RECEIPT_UNVERIFIED', `init: ${plan.packageName} 同版本安装缺少已核验的制品或底座记录`, '不会把旧记录升级为受管证据；请由管理员用已核验的交付版本和旧归档执行维护。');
+  }
+}
+
+async function installFoundation({ activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, mutatesCredentials, foundation, lines }) {
+  const identities = new Map();
+  const published = [];
+  let credentialStateUnknown = false;
+  const add = ['plugin', '--profile', profile.name, 'add'];
+  try {
+    // Give native pnpm the complete peer set in a single package operation.
+    const install = await packageStep([...add, ...recovery.map(({ plan }) => plan.bundle.tarballPath)], 'INSTALL_FAILED');
+    if (install.code !== 0) {
+      throw new InitError('INSTALL_FAILED', `init: dsh plugin add 失败（退出码 ${install.code}）`, '停止目标 DSH，并检查宿主包管理日志后重试。');
+    }
+    lines.push('安装：受管组合 dsh 退出码 0');
+    const current = profileSelection(profile);
+    const changed = new Set(recovery.map(({ plan }) => plan.packageName));
+    const newlyInstalled = new Set(recovery.filter(({ path }) => path === null).map(({ plan }) => plan.packageName));
+    const unchangedDependencies = ({ dependencies }) => Object.fromEntries(Object.entries(dependencies).filter(([name]) => !changed.has(name)));
+    if (!isDeepStrictEqual(unchangedDependencies(current), unchangedDependencies(before))
+      || !isDeepStrictEqual(current.bundles.filter((name) => !newlyInstalled.has(name)), before.bundles)) {
+      throw verifyFailure('宿主包操作改变了不属于本次维护的依赖或选择');
+    }
+    for (const plan of activePlans) verifiedInstalledPackage(profile, plan, current);
+    const verification = await verify();
+    // Publish the base receipt last. Until then the old one either still
+    // matches the old tree or fails closed against the new tree and selection.
+    for (const item of recovery.toReversed()) {
+      const { plan } = item;
+      const record = {
+        schema: 1, package: plan.packageName, version: plan.bundle.version,
+        tarballName: plan.bundle.tarballName, tarballSha256: plan.bundle.sha256,
+        installedTreeSha256: installedTreeSha256(installedPackageDir(profile, plan.packageName)),
+        installedAt: new Date().toISOString(),
+        ...(plan.packageName === ENTRY_PACKAGE ? { forgeEnterprise: foundation } : {}),
+      };
+      published.push(item);
+      recordAtomic(profile, plan, `${JSON.stringify(record, null, 2)}\n`);
+    }
+    for (const plan of activePlans) identities.set(plan.packageName, plan.identity ?? { identity: 'confirmed' });
+    // Provision last: a keychain write/rebind plus delivery-file cleanup is
+    // not reversible by package rollback, and no evidence write follows it.
+    credentialStateUnknown = mutatesCredentials;
+    const secret = await provision();
+    return { verification, secret, identities };
+  } catch (error) {
+    let restored = true;
+    try {
+      // Remove only newly added packages, then reinstall any previous members
+      // as one native operation so neither generation has mismatched peers.
+      const newlyAdded = recovery.filter(({ path }) => path === null);
+      const previous = recovery.filter(({ path }) => path !== null);
+      const now = profileSelection(profile);
+      const remove = newlyAdded.map(({ plan }) => plan.packageName)
+        .filter((name) => Object.hasOwn(now.dependencies, name));
+      if (remove.length > 0 && (await packageStep(['plugin', '--profile', profile.name, 'remove', ...remove], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      for (const { plan, path, record } of previous) archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
+      if (previous.length > 0 && (await packageStep([...add, ...previous.map(({ path }) => path)], 'ROLLBACK_FAILED')).code !== 0) restored = false;
+      for (const { plan, record } of previous) {
+        if (installedVersionOf(profile, plan.packageName) !== record.version
+          || installedTreeSha256(installedPackageDir(profile, plan.packageName)) !== record.installedTreeSha256) restored = false;
+      }
+      if (newlyAdded.some(({ plan }) => existsSync(installedPackageDir(profile, plan.packageName)))) restored = false;
+    } catch {
+      restored = false;
+    }
+    for (const { plan, receiptBytes } of published) {
+      try {
+        if (receiptBytes === null) {
+          const target = installRecordPath(profile, plan.recordFile);
+          if (existsSync(target)) unlinkSync(target);
+        } else {
+          recordAtomic(profile, plan, receiptBytes);
+        }
+      } catch {
+        restored = false;
+      }
+    }
+    try {
+      if (!isDeepStrictEqual(profileSelection(profile), before) || await readDump() !== oldDump
+        || recovery.some(({ plan, receiptBytes }) => !isDeepStrictEqual(originalReceipt(profile, plan), receiptBytes))) restored = false;
+    } catch {
+      restored = false;
+    }
+    const known = error instanceof InitError ? error : new InitError('INSTALL_EVIDENCE_FAILED', 'init: 无法留存本次安装验证证据');
+    restored &&= !credentialStateUnknown;
+    known.rollback = { status: restored ? 'restored' : 'unconfirmed', ...(credentialStateUnknown ? { credentials: 'unconfirmed' } : {}) };
+    known.next = restored
+      ? `已核对原组合恢复，升级仍失败。${known.next}`
+      : `无法确认原组合已恢复。请管理员停宿主并保留 profile、旧归档与证据；核对恢复结果前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
+    lines.push(restored ? '恢复：已核验原安装、选择、有效配置和证据' : '恢复：未确认，保留现场供管理员处理');
+    throw known;
+  }
+}
+
 /**
  * 执行一次初始化。
  *
@@ -1725,6 +2189,8 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
+  let releaseLock;
+  let retainRecoveryLock = false;
   try {
     if (scriptExec !== undefined && typeof scriptExec !== 'function') {
       throw new InitError(
@@ -1747,7 +2213,16 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         '确认制品未损坏，或从可信渠道重新取得摘要；不按 sidecar 自证放行。',
       );
     }
+    release.packageManifest = archiveManifest(release.tarballPath, ENTRY_PACKAGE, release.version, release.sha256);
+    const foundation = foundationOf(release.packageManifest);
+    if (foundation !== null && engineering !== null) {
+      engineering.packageManifest = archiveManifest(engineering.tarballPath, ENGINEERING_PACKAGE, engineering.version, engineering.sha256);
+      if (!grantsFoundationPeer(engineering.packageManifest, release.version)) {
+        throw new InitError('EXTENSION_VERSION_MISMATCH', 'init: 研发套件不依赖此次交付的企业底座版本', '请取得同批构建且版本匹配的企业底座与研发套件。');
+      }
+    }
     const platform = process.platform;
+    const cli = resolveExec(exec);
     let launch = null;
     let plannedHostInstall = false;
     if (options.dsh !== undefined) {
@@ -1774,6 +2249,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
     }
 
+    if (!options.dryRun && foundation !== null) await verifyFoundationHost(cli, launch, env, foundation);
     let profileName = options.profile;
     if (profileName === 'auto') {
       const existing = existingProfileName({ env, home });
@@ -1786,8 +2262,11 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
       profileName = existing ?? 'web';
     }
+    const dshHome = dshHomeOf(env, home);
+    const target = { name: profileName, dir: join(dshHome, 'profiles', profileName), dshHome };
     let profile;
     let plannedProfileCreate = false;
+    if (foundation !== null && !options.dryRun) releaseLock = acquireFoundationLock(target);
     if (profileExists(profileName, { env, home })) {
       profile = inspectProfile({ profile: profileName, env, home });
     } else if (profileName === 'desktop') {
@@ -1796,22 +2275,24 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         'init: profile「desktop」尚未初始化（缺少 profiles/desktop/package.json）',
         'Desktop profile 由官方 Electron 应用独占创建：先启动一次官方 DeepSeek Harness Desktop 并完全退出，再重跑本脚本。',
       );
-    } else if (options.dryRun || launch === null) {
-      plannedProfileCreate = true;
-      const dshHome = dshHomeOf(env, home);
-      profile = {
-        name: profileName,
-        dir: join(dshHome, 'profiles', profileName),
-        manifestPath: join(dshHome, 'profiles', profileName, 'package.json'),
-        manifest: {},
-        dshHome,
-      };
     } else {
-      await createProfile({ exec: resolveExec(exec), launch, name: profileName, lines });
-      profile = inspectProfile({ profile: profileName, env, home });
+      // Native --from-default-profile replaces an existing directory. An absent
+      // manifest does not prove that it is safe to replace (or delete) one.
+      try {
+        lstatSync(target.dir);
+        throw new InitError('PROFILE_INVALID', `init: profile「${profileName}」目录已存在但缺少 package.json`, '保留现有目录和其中的数据；请管理员修复原 profile 或安装到一个新的明确 profile。');
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+      if (options.dryRun || launch === null) {
+        plannedProfileCreate = true;
+        profile = { ...target, manifestPath: join(target.dir, 'package.json'), manifest: {} };
+      } else {
+        await createProfile({ exec: cli, launch, name: profileName, lines, env: { ...env, DSH_HOME: dshHome } });
+        profile = inspectProfile({ profile: profileName, env, home });
+      }
     }
-
-    const command = ['plugin', '--profile', profile.name, 'add', release.tarballPath];
+    if (!options.dryRun && foundation !== null) await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
     const artifact = { name: release.tarballName, sha256: release.sha256, source: digestSource };
     const base = {
       ok: true,
@@ -1819,6 +2300,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       entry: { name: ENTRY_PACKAGE, version: release.version },
       artifact,
       mounted: 'unknown',
+      ...(foundation === null ? { foundationStatus: 'legacy-release' } : {}),
     };
 
     lines.push('企业插件初始化');
@@ -1840,9 +2322,26 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     const engineeringPlan = engineering === null
       ? null
       : planPackageInstall(profile, { packageName: ENGINEERING_PACKAGE, recordFile: ENGINEERING_INSTALL_RECORD_FILE, bundle: engineering });
+    if (foundation !== null && engineeringPlan !== null) {
+      engineeringPlan.selected = !Object.hasOwn(profile.manifest.dependencies ?? {}, ENGINEERING_PACKAGE)
+        || (profile.manifest.dsh?.profile?.bundles ?? []).includes(ENGINEERING_PACKAGE);
+    }
     const activePlans = engineeringPlan === null ? [enterprisePlan] : [enterprisePlan, engineeringPlan];
-    const verifiedPackages = activePlans.map((plan) => plan.packageName);
+    const writes = activePlans.filter((plan) => plan.needsWrite);
+    const command = foundation === null || writes.length === 0 ? enterprisePlan.command
+      : ['plugin', '--profile', profile.name, 'add', ...writes.map((plan) => plan.bundle.tarballPath)];
+    const verifiedPackages = activePlans.filter((plan) => plan.selected !== false).map((plan) => plan.packageName);
     const replacing = enterprisePlan.replacing;
+    if (foundation === null && (installedManifestOf(profile)?.forgeEnterprise !== undefined
+      || readInstallRecord(profile)?.forgeEnterprise !== undefined)) {
+      throw new InitError('FOUNDATION_CONTRACT_UNVERIFIED', 'init: 旧交付不能覆盖已经采用底座契约的 profile', '使用同一批受支持的宿主、企业底座和研发套件。');
+    }
+    const standalone = foundation === null ? [] : checkFoundationSelection(profile, release, engineering);
+    const verify = () => verifyInstall({
+      exec: cli, launch, profile, lines, packages: verifiedPackages, foundation, version: release.version, standalone,
+      ...(foundation === null ? {} : { env }),
+    });
+    const provision = () => provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
 
     if (plannedHostInstall) {
       lines.push(`dry-run：未找到 dsh，将执行 npm install -g ${HOST_PACKAGE}@${options.hostVersion}`);
@@ -1876,6 +2375,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           entry: { name: ENGINEERING_PACKAGE, version: engineering.version },
           artifact: { name: engineering.tarballName, sha256: engineering.sha256, ...(identity === undefined ? {} : { identity }) },
           status: engineeringPlan.needsWrite ? 'installed' : 'already-installed',
+          ...(foundation === null ? {} : { selected: engineeringPlan.selected }),
         },
       });
 
@@ -1883,7 +2383,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       if (options.dryRun) {
         lines.push('dry-run：未执行安装，未写入 profile');
         if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
-        lines.push(...verificationPoints(profile, verifiedPackages));
+        lines.push(...verificationPoints(profile, verifiedPackages, foundation));
         return {
           code: 0,
           lines,
@@ -1891,8 +2391,24 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           result: { ...base, status: 'dry-run', command, verified: null, ...(engineering === null ? {} : { engineering: { entry: { name: ENGINEERING_PACKAGE, version: engineering.version }, status: 'dry-run' } }) },
         };
       }
-      const verification = await verifyInstall({ exec: resolveExec(exec), launch, profile, lines, packages: verifiedPackages, warnings });
-      const secret = await provisionClientSecret({ scriptExec, exec: resolveExec(exec), profile, release, lines, fetchImpl });
+      if (foundation !== null) {
+        const current = profileSelection(profile);
+        for (const plan of activePlans) {
+          verifiedInstalledPackage(profile, plan, current);
+          retainedFoundationReceipt(profile, plan, foundation);
+        }
+      }
+      const verification = await verify();
+      let secret;
+      try {
+        secret = await provision();
+      } catch (error) {
+        if (foundation === null || release.secret?.path == null) throw error;
+        const refusal = error instanceof InitError ? error : new InitError('IAM_CLIENT_AUTH_UNVERIFIED', 'init: 无法确认 IAM 客户端凭据是否已入库');
+        refusal.rollback = { status: 'unconfirmed', credentials: 'unconfirmed' };
+        refusal.next = `安装记录未改动；凭据状态未确认。请管理员核对凭据及交付文件，核对前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
+        throw refusal;
+      }
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));
       return {
@@ -1904,6 +2420,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           status: 'already-installed',
           command,
           verified: verification.verified,
+          ...(foundation === null ? {} : { forgeEnterprise: foundation }),
           clientSecret: secret.status,
           artifact: { ...artifact, identity: enterprisePlan.identity.identity },
           ...engineeringResultOf(engineeringPlan?.identity?.identity),
@@ -1914,8 +2431,12 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     for (const plan of activePlans) {
       if (!plan.needsWrite) continue;
       if (plan.replacing !== null) {
-        lines.push(`状态：${plan.packageName} 已安装 ${plan.replacing}，与交付版本 ${plan.bundle.version} 不同，先卸载再安装`);
-        lines.push(`卸载：dsh ${plan.removeCommand.join(' ')}`);
+        if (foundation !== null) {
+          lines.push(`状态：${plan.packageName} ${plan.replacing} → ${plan.bundle.version}，需要停宿主并以 --maintenance 核验旧归档后原位替换`);
+        } else {
+          lines.push(`状态：${plan.packageName} 已安装 ${plan.replacing}，与交付版本 ${plan.bundle.version} 不同，先卸载再安装`);
+          lines.push(`卸载：dsh ${plan.removeCommand.join(' ')}`);
+        }
       }
     }
     // store 预检（--pnpm-store）：这里只做只读比对并把结论带进回显；据此采取的动作写在
@@ -1931,21 +2452,22 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         lines.push(`store 预检：profile「${profile.name}」的 node_modules 由另一个 pnpm store 装入（记录的 store：${preflight.recorded}；本次将用：${preflight.providedLabel}）`);
       }
     }
-    for (const plan of activePlans) {
-      if (plan.needsWrite) lines.push(`命令：dsh ${plan.command.join(' ')}`);
-    }
+    if (foundation !== null) lines.push(`命令：dsh ${command.join(' ')}`);
+    else for (const plan of writes) lines.push(`命令：dsh ${plan.command.join(' ')}`);
     if (options.dryRun) {
       const anyReplace = activePlans.some((plan) => plan.needsWrite && plan.replacing !== null);
-      lines.push(anyReplace ? 'dry-run：未执行卸载与安装，未写入 profile' : 'dry-run：未执行安装，未写入 profile');
+      lines.push(anyReplace && foundation === null ? 'dry-run：未执行卸载与安装，未写入 profile' : 'dry-run：未执行安装，未写入 profile');
       if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
-      if (options.reinstallOnStoreMismatch) lines.push(REINSTALL_LINE);
+      if (foundation === null && options.reinstallOnStoreMismatch) lines.push(REINSTALL_LINE);
       if (preflight?.verdict === 'mismatch') {
-        lines.push(options.reinstallOnStoreMismatch
-          ? `dry-run：store 不一致，将先清空 profiles/${profile.name}/node_modules 再执行包操作`
-          : 'dry-run：store 不一致且未获修复授权，将以 PROFILE_STORE_MISMATCH 停止且不改动 profile');
+        lines.push(foundation !== null
+          ? 'dry-run：受管安装发现 store 不一致，将以 PROFILE_STORE_MISMATCH 停止且不清空 node_modules'
+          : options.reinstallOnStoreMismatch
+            ? `dry-run：store 不一致，将先清空 profiles/${profile.name}/node_modules 再执行包操作`
+            : 'dry-run：store 不一致且未获修复授权，将以 PROFILE_STORE_MISMATCH 停止且不改动 profile');
       }
       if (release.secret !== null) lines.push('dry-run：安装完成后会把交付目录内的 IAM 客户端密钥写入本机凭据库，并删除该密钥文件');
-      lines.push(...verificationPoints(profile, verifiedPackages));
+      lines.push(...verificationPoints(profile, verifiedPackages, foundation));
       return {
         code: 0,
         lines,
@@ -1961,7 +2483,52 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       };
     }
 
-    const cli = resolveExec(exec);
+    if (foundation !== null) {
+      if (activePlans.some((plan) => plan.replacing !== null) && !options.maintenance) {
+        throw new InitError('MAINTENANCE_REQUIRED', 'init: 替换已有企业底座或研发套件需要停宿主维护', '退出占用目标 profile 的 DSH 后，管理员用原命令加 --maintenance 重试。');
+      }
+      const before = profileSelection(profile);
+      const recovery = prepareRecovery(profile, activePlans, before);
+      for (const plan of activePlans.filter((plan) => !plan.needsWrite)) {
+        verifiedInstalledPackage(profile, plan, before);
+        retainedFoundationReceipt(profile, plan, foundation);
+      }
+      const readDump = async () => {
+        const result = await runStep(cli, launch, ['--profile', profile.name, '--dump-config'], VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+        if (result.code !== 0) throw verifyFailure('无法在写入前读取目标 profile 的有效配置');
+        return result.stdout;
+      };
+      const oldDump = await readDump();
+      if (options.pnpmFromHost) lines.push(PNPM_FROM_HOST_LINE);
+      const storeFailure = () => new InitError('PROFILE_STORE_MISMATCH', 'init: 受管安装的目标 profile 使用另一 pnpm store；未清理 node_modules', '退出目标宿主后使用创建该 profile 的 pnpm/store，或由管理员先核验并修复 profile。');
+      if (preflight?.verdict === 'mismatch') throw storeFailure();
+      const packageStep = async (args, failureCode) => {
+        const result = await runStep(cli, launch, args, INSTALL_TIMEOUT_MS, failureCode, { env });
+        if (result.code !== 0 && pnpmErrorCode(result) === STORE_MISMATCH_CODE) throw storeFailure();
+        return result;
+      };
+      const installed = await installFoundation({
+        activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+        mutatesCredentials: release.secret?.path != null,
+      });
+      lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
+      lines.push(nextStepLine(profile.name));
+      return {
+        code: 0, lines, warnings,
+        result: {
+          ...base,
+          status: enterprisePlan.needsWrite ? 'installed' : 'already-installed',
+          command,
+          ...(replacing === null ? {} : { previousVersion: replacing }),
+          verified: installed.verification.verified,
+          forgeEnterprise: foundation,
+          clientSecret: installed.secret.status,
+          artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
+          ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
+        },
+      };
+    }
+
     if (profile.name === 'desktop') {
       await assertDesktopVerifiable({ exec: cli, launch, profile, lines });
     }
@@ -2071,7 +2638,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       identities.set(plan.packageName, identity);
     }
     const identity = identities.get(ENTRY_PACKAGE);
-    const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages, warnings });
+    const verification = await verifyInstall({ exec: cli, launch, profile, lines, packages: verifiedPackages });
     const secret = await provisionClientSecret({ scriptExec, exec: cli, profile, release, lines, fetchImpl });
     lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
     lines.push(nextStepLine(profile.name));
@@ -2098,13 +2665,17 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         `init: 未预期的失败（${typeof error?.code === 'string' ? error.code : error?.message ?? 'UNKNOWN'}）`,
         '检查上述原因后重跑；需要时用 --dry-run 查看将执行的命令。',
       );
-    const failure = { ok: false, error: { code: known.code, message: known.message, next: known.next } };
+    retainRecoveryLock = known.rollback?.status === 'unconfirmed';
+    const failure = { ok: false, error: { code: known.code, message: known.message, next: known.next },
+      ...(known.rollback === undefined ? {} : { rollback: known.rollback }) };
     // 走到失败为止的回显，按顺序留给读结论的调用方（桌面壳据此写日志）；终端模式下照旧不打印它们。
     const progress = [...lines];
     if (requestedJson) {
       return { code: 1, lines: [], warnings, result: failure, progress };
     }
     return { code: 1, lines: [`失败：${known.code}`, known.message, `下一步：${known.next}`], warnings: [], result: failure, progress };
+  } finally {
+    if (!retainRecoveryLock) releaseLock?.();
   }
 }
 

@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-002 |
 | 文档名称 | 工程开发与发布约定 |
-| 版本 | V0.17.0 |
+| 版本 | V0.18.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | 随首个可发布包复核，托管检查和发版按实施计划取证 |
 | 确认人 | 项目负责人 |
 | 确认日期 | 2026-12-03 |
@@ -36,7 +36,7 @@
 
 - 根 `package.json` 固定 `private: true`、`packageManager` 与 `engines.node`；工作区成员由 `pnpm-workspace.yaml` 声明。
 - 平台名称统一为“河洛 / Heluo Forge”，根工程名为 `heluo-forge`，包名为 `@heluo/forge-*`，包目录为 `packages/forge-*`；DSH 指上游运行时，`CORP-DSH-*` 保留为文档编号。
-- 包之间使用 `workspace:` 协议引用，禁止跨包直接导入源码路径。
+- 包之间使用 `workspace:` 协议引用，禁止跨包直接导入源码路径。所有可独立安装的 Forge 扩展必须直接声明非可选 `peerDependencies["@heluo/forge-enterprise"] = "workspace:*"`；发布时改写为精确底座版本，且同步写入补丁层的版本化服务门。禁止将底座标为 optional、列入普通/可选/捆绑依赖或嵌入归档。底座及其内件不反向依赖扩展；新增 Forge bundle 必须先纳入分类与验包规则。参见[插件装载规范 §3.1](dsh-plugin-conventions.md#31-p1-装载形态先定再谈结构)。
 - 新增依赖须有真实消费者，并在变更说明中写清用途与许可证；不为“可能用到”预装框架、SDK 或构建缓存。
 - 升级 Node 主版本、pnpm 主版本或引入构建编排工具，单独提案并记录理由，不夹带在功能变更中。
 - 锁文件提交入库；安装使用 `--frozen-lockfile`，避免不同机器解析结果漂移。
@@ -81,7 +81,7 @@
 
 ### 5.1 包体闭包检查
 
-`scripts/lib/bundle-rules.mjs` 接入 `scripts/lib/repo-rules.mjs`，对 `packages/*` 做静态闭包核验：包名与目录一致、`engines.dsh` 具体、无 install 期构建脚本、不依赖 DSH 内核、`files`/`main`/`bin`/`exports` 目标存在、`@heluo/*` 依赖必须 `workspace:` 且可解析、不跨包导入源码路径、补丁层随包发行且 `insert:` 不指向不存在的包、不挂历史市场包、`locale` 双语文案随包发行。规则来源与用途见[企业组合设计 §5.3](../design/plugins/forge-enterprise.md#53-组合与包体闭包e01-37)；正反向夹具在 `tests/bundle-closure.test.mjs`。静态规则不替代真实 tarball 与安装语义验证。
+`scripts/lib/bundle-rules.mjs` 接入 `scripts/lib/repo-rules.mjs`，对 `packages/*` 做静态闭包核验：包名与目录一致、`engines.dsh` 具体、无 install 期构建脚本、不依赖 DSH 内核、`files`/`main`/`bin`/`exports` 目标存在、`@heluo/*` 依赖必须 `workspace:` 且可解析、不跨包导入源码路径、补丁层随包发行且 `insert:` 不指向不存在的包、不挂历史市场包、`locale` 双语文案随包发行。规则来源与用途见[企业组合设计 §5.3](../design/plugins/forge-enterprise.md#53-组合与包体闭包e01-37)；正反向夹具在 `tests/bundle-closure.test.mjs`。静态规则不替代真实 tarball 与安装语义验证。底座与扩展角色、非可选 peer、归档内精确版本、版本化服务与无底座副本由 [依赖规则](../../scripts/lib/forge-dependency-rules.mjs) 和[装配门规则](../../scripts/lib/forge-gate-rules.mjs)检查；原生 DSH 的选择、实际挂载、依赖撤销与重复来源验证用 [隔离 Host 回归](../../tests/forge-enterprise-host.test.mjs)，不能只核对 YAML。
 
 企业制品的离线验包统一走 `scripts/verify-enterprise-bundle.mjs` 的 `verifyBundle()`：`verify:bundle`、私版制作预检与交付预检都调用这一个入口，不各自复制校验逻辑。归档读取层（`scripts/lib/bundle-archive.mjs`）对压缩输入、解压总量与单文件设三档预算，默认值按实测制品定：企业包 0.41 MB 压缩 / 1.46 MB 解压 / 264 KB 最大单文件，工程包 0.51 MB / 1.64 MB / 189 KB（2026-11-24 实测），预算取 32 MiB / 128 MiB / 64 MiB，保留约两个数量级余量以容纳原生扩展与镜像。超预算、内容损坏与摘要不符分别给出 `archive budget exceeded`、`archive unreadable`、`digest mismatch` 三类诊断；有随包清单的可信摘要时先比对摘要再解析结构，结构检查仍继续，用于指出具体漂移。团队敏感扫描对无法解析的工作簿只回固定类别「工作簿格式不受支持（范围：workbook）」，不把解析器内部信息带给提交者。
 

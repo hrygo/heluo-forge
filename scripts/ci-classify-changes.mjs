@@ -183,8 +183,19 @@ const HOST_PROBE_INPUTS = new Set([
   'scripts/probe/run-host-probe.mjs',
   'services/forge-desktop/runtime-lock.json',
   'tests/host-probe.test.mjs',
-  'tests/integration/managed-plugins-host.test.mjs',
-  'tests/support/managed-plugins-host.mjs',
+  'scripts/build-enterprise-bundle.mjs',
+  'scripts/init-enterprise-plugin.mjs',
+  'scripts/lib/bundle-archive.mjs',
+  'scripts/lib/bundle-manifest.mjs',
+  'scripts/lib/bundle-rules.mjs',
+  'scripts/lib/bundle-write.mjs',
+  'scripts/lib/forge-dependency-rules.mjs',
+  'scripts/lib/forge-gate-rules.mjs',
+  'scripts/lib/native-resources.mjs',
+  'services/forge-desktop/src/foundation-web.patch.yml',
+  'services/forge-desktop/src/runtime.mjs',
+  'tests/forge-enterprise-host.test.mjs',
+  'tests/support/forge-enterprise-host.mjs',
 ]);
 
 // Packages imported by the probe or mounted by the enterprise patch it loads.
@@ -192,11 +203,14 @@ const HOST_PROBE_PACKAGES = new Set([
   'forge-brand',
   'forge-credentials-keychain',
   'forge-devops',
+  'forge-devops-workbench',
   'forge-engineering',
   'forge-enterprise',
+  'forge-experts',
   'forge-gitee',
   'forge-iam',
   'forge-policy',
+  'forge-skills-manager',
 ]);
 
 function isHostProbeInput(path) {

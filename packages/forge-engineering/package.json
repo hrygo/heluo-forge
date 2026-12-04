@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Optional DevOps, Gitee, and issue delivery tools for Web and desktop. Requires Enterprise Account & Models in the same profile.",
+  "description": "Enterprise engineering workbench bundle for DeepSeek Harness: workbench settings, DevOps (DOP), Gitee workflow, and issue-delivery skill; uses the enterprise foundation",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": ">=0.2.2-rc.5"
   },
   "scripts": {
     "test": "node --test"
@@ -20,6 +20,7 @@
     "@heluo/forge-gitee"
   ],
   "peerDependencies": {
+    "@heluo/forge-enterprise": "workspace:*",
     "react": ">=18"
   },
   "peerDependenciesMeta": {
@@ -64,4 +65,3 @@
     }
   }
 }
-

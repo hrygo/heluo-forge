@@ -1,13 +1,13 @@
-# @heluo/forge-experts 独立安装单元补丁层（方案 B · Stage 3A-1 管理包）。
-#
-# 1. managementEnabled 与 dispatchEnabled 默认均为 false（fail-closed）；
-#    管理页需按 #244/#246 准入证据显式开启，真实委派须待 #245/#247 验收通过后开放。
-# 2. 不写入 isolate、permission、sandbox 或 rules；可信委派阶段接入 @heluo/forge-policy 时
-#    须沿用共享 id: heluo-policy 与全仓逐字一致的并集目录（D-2 / D-5）。
-
+# 本层由已选中的企业底座约束，底座服务不可用时不加载子行。
+# 管理与委派分别默认关闭；企业 IAM/政策准入保持独立。
 - insert:
-    - id: forge-experts
-      name: '@heluo/forge-experts'
+    - id: heluo-experts-gate
+      name: cordis:group
+      group: true
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
       config:
-        managementEnabled: false
-        dispatchEnabled: false
+        - id: forge-experts
+          name: '@heluo/forge-experts'
+          config:
+            managementEnabled: false
+            dispatchEnabled: false

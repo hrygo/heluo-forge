@@ -47,6 +47,7 @@
     "yauzl": "3.4.0"
   },
   "peerDependencies": {
+    "@heluo/forge-enterprise": "workspace:*",
     "react": ">=18"
   },
   "peerDependenciesMeta": {

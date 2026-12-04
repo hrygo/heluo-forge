@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-027 |
 | 文档名称 | 企业技能管理器详细设计 |
-| 版本 | V1.2.0 |
+| 版本 | V1.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 需求确认 | 当前用户（项目负责人），2026-12-03；回到技能管理的入口放在回答下方而不在过程区；本地技能定位时不做名称筛选，滚动到该技能并高亮 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-03 |
+| 最后更新 | 2026-12-04 |
 | 门禁 | 本地实现验证；企业环境与三目标联调待验 |
 | 模块状态 | 可用（本地实现与离线制品；企业环境待验） |
 
@@ -25,7 +25,7 @@
 
 `@heluo/forge-skills-manager` 是 DSH Host + Client 插件，界面名称为「技能管理」，提供本地技能管理、Nacos 公共库发现与下载，以及对话内的只读技能查询。范围以[需求基线 §2](../../requirements/requirements-baseline.md#2-范围边界唯一真源)为准。源码与构建产物在本工作区维护。
 
-装载使用宿主的 `connection.fetch`、`tools.register`、`skills.registerProvider`、会话及浏览器 slots/locale/primitives 接口；`tools` 是必需注入，宿主缺少工具注册服务时插件不激活。目标版本从根 `.dsh-version` 读取。插件用自己的包和 `cordis.patch.yml` 装配。需要身份能力时，可通过 Cordis 动态服务注入使用同一 Host 已安装的 `iam` 服务；当前没有具体 IAM 消费功能，IAM 不属于必需注入或 npm 运行时依赖。准入按[插件高阶规范](../../engineering/dsh-plugin-conventions.md)建立可失败的判据，验证结果见[模块记录](../verification/forge-skills-manager.md)。
+装载使用宿主的 `connection.fetch`、`tools.register`、`skills.registerProvider`、会话及浏览器 slots/locale/primitives 接口；`tools` 是必需注入，宿主缺少工具注册服务时插件不激活。目标版本从根 `.dsh-version` 读取。插件以单独 TGZ 交付，清单声明不可选的[企业底座](forge-enterprise.md) peer；同一 profile 的底座版本匹配、已选择且提供两项装配服务后，才装入 `heluo-skills-manager`。本地技能管理及 Nacos 专用只读认证不以员工 IAM 登录作为业务输入，不向 Nacos 转交个人 IAM 令牌；这不免除底座的制品和装配前提。准入按[插件高阶规范](../../engineering/dsh-plugin-conventions.md)建立可失败的判据，验证结果见[模块记录](../verification/forge-skills-manager.md)。
 
 插件制品当前为 `0.1.0`，阶段为预览；`engines.dsh` 声明安装下限，精确 SDK 与兼容验收基线由 `.dsh-version` 管理，不推定范围内全部版本可用。文档版本独立于插件与宿主版本。同版本制品用 SHA-256、包体 manifest、源提交及工作区是否含未提交修改追溯，不仅以文件名或版本号判断。源码构建、制品构建、严格兼容和实际宿主试用的结果分别记账。
 
@@ -53,7 +53,7 @@ HTTP 生命周期为运行、关闭中、已关闭。关闭时停止新任务准
 
 正式交付由本包的 `scripts/package.mjs` 在制包时预置 Nacos 连接：地址、命名空间和固定 `credentialsRef: bundled` 写入独立 TGZ 的 `cordis.patch.yml`，专用只读账号密码写入包内 `private/nacos-credentials.json`，归档模式为 0600。Host 的 Nacos 模块从自身包位置读取固定文件，不接受任意路径，不将凭据回填宿主配置；无需员工填写 profile。源码构建的中性 TGZ 不含部署值，仅用于开发与构建核验。开发联调可通过 profile 的 `heluo-skills-manager.config.nacos` 覆盖；未配置时本地管理仍可使用。字段及错误语义见[Nacos 契约](../../contracts/nacos-skills.md)。
 
-制包入口只接受 Nacos 专用配置，不要求 enterprise、IAM 配置或企业交付器。复用现有 Nacos 字段校验、补丁注入、归档与独立校验器；配置按数据解析，四项缺失、未知键或配置权限过宽时在写入产物前拒绝。POSIX 要求配置权限 0600，Windows 要求禁用继承且 ACL 仅授权当前用户、SYSTEM 和 Administrators。输出必须为仓库外的新目录，先在临时目录构建与校验，全部通过后发布。交付版本须区别于中性包；回执只列字段名、摘要与 `nacos.password` 已内嵌声明，不含原配置文件、密码或令牌。企业安装器与交付器不负责本包。
+制包入口只接受 Nacos 专用配置，不读取 enterprise/IAM 配置；使用 `--enterprise-version` 指定目标私版底座的精确版本，缺省匹配源码底座版本。不由通用员工包安装器装配本插件。复用现有 Nacos 字段校验、补丁注入、归档与独立校验器；配置按数据解析，四项缺失、未知键或配置权限过宽时在写入产物前拒绝。POSIX 要求配置权限 0600，Windows 要求禁用继承且 ACL 仅授权当前用户、SYSTEM 和 Administrators。输出必须为仓库外的新目录，先在临时目录构建与校验，全部通过后发布。交付版本须区别于中性包；回执只列字段名、摘要与 `nacos.password` 已内嵌声明，不含原配置文件、密码或令牌。企业安装器与交付器不负责本包。
 
 DSH「打开配置文件」显示 profile 补丁；插件不提供 Nacos 配置表单，也不向浏览器返回地址、账号、密码或凭据变量名，技能命名空间仍可展示。本机配置可由同账户用户读取，不提供配置加密。
 
@@ -131,7 +131,7 @@ Markdown 及其依赖在构建期内联进唯一客户端 bundle，React 复用�
 
 | 验收项 | 完成条件 | 边界与依赖 |
 |---|---|---|
-| 预览功能收口 | 独立单包闭包通过；隔离 profile 验证来源识别、创建导入、下载默认禁用、已下载投影、显式启停、回收恢复、重启和卸载保留数据；与 enterprise 共用 Host 时验证 IAM 服务可动态注入 | 自动化 HTTP、浏览器操作和三包共存分别留证，不用其中一项替代全部验收 |
+| 预览功能收口 | 独立制品与企业底座的精确 peer、同 profile 装配通过；隔离 profile 验证来源识别、创建导入、下载默认禁用、已下载投影、显式启停、回收恢复、重启和卸载保留数据；没有匹配底座时不挂载 | 自动化 HTTP、浏览器操作和三包共存分别留证，不用其中一项替代全部验收 |
 | 宿主基线兼容 | `test:compat` 在与 `.dsh-version` 精确一致的宿主及所需 SDK 下通过原生发现、scope 和实际调用用例 | 本机其他版本的 CLI 试用单独记录；不能改宽预检或把拒绝记作兼容成功 |
 | 正式凭据接入 | 独立制包预置四项连接信息；缺项拒绝、回执脱敏、实际 TGZ 离线安装后无需 profile 连接覆盖即可访问 Nacos；轮换以新版本重新制包安装 | 包内配置可被读取；服务端只读权限须实测，不实现 IAM 换票 |
 | 企业 Nacos 联调 | 真实部署核验登录、分页排序、发布过滤、完整 ZIP、只读账号拒写及错误语义 | 本机 Java Nacos 和合成服务不能证明企业服务端权限；真实 IAM、网关联合行为另验 |

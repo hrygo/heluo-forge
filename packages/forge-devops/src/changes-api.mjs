@@ -15,6 +15,7 @@
  * 本模块与框架无关：`handleGet` 返回 `{status, headers, body}`，`toChangesRoute` 是唯一的
  * Node 适配面，因此状态码矩阵可以在离线用例里逐条断言。
  */
+import { IAM_SESSION_REQUIRED } from './employee-session.mjs';
 import { CLI_API_PREFIX, fail, normalizeRoutePath, ok, splitRequestUrl, writeResponse } from './http.mjs';
 
 /** 端点全路径：前缀 + `/changes`（客户端 `client.js` 用同一字面量，由用例逐字比对）。 */
@@ -37,7 +38,7 @@ export const CHANGES_CODES = Object.freeze({
 /** 读层原因 → HTTP 状态：页面只按类别词选文案，具体原因走 `detail.reason`。 */
 const STATUS_BY_REASON = Object.freeze({
   NO_READER: 503,
-  IAM_SESSION_REQUIRED: 403,
+  [IAM_SESSION_REQUIRED]: 403,
   POLICY_REQUIRED: 503,
   POLICY_ACTION_UNREGISTERED: 503,
   POLICY_DENIED: 403,
@@ -53,7 +54,7 @@ const STATUS_BY_REASON = Object.freeze({
 /** 原因 → 固定消息（中文词表；不拼 `error.message`）。 */
 const MESSAGE_BY_REASON = Object.freeze({
   NO_READER: '尚未解析到可用的 dop 入口',
-  IAM_SESSION_REQUIRED: '请确认当前企业账号已登录，再查询我的变更',
+  [IAM_SESSION_REQUIRED]: '请确认当前企业账号已登录，再查询我的变更',
   POLICY_REQUIRED: '策略面不可用，变更清单暂不可读',
   POLICY_ACTION_UNREGISTERED: '策略目录未登记 change.list，变更清单暂不可读',
   POLICY_DENIED: '策略拒绝了变更清单查询',

@@ -1,20 +1,6 @@
 /**
- * 分发补丁层的**跨包**约束（D-2 的永久门禁）。
- *
- * 两个 bundle 各自带一行 `@heluo/forge-policy`，装进同一个 profile 就变成两行。loader 按
- * `id` 覆盖 config、宿主按服务名 provide 单实例——r4 时代用 `isolate` 把两者隔到不同服务域，
- * 结果是同装后模型看到两套读面、两套事实（r4 QA 的 D-2 实际形态）。r10 按平台切库后判据翻转：
- *
- *  1. 同一层内行 id 唯一、策略行至多一行（自己跟自己撞车同样是配置被覆盖）；
- *  2. 两个 coexist bundle（`forge-devops` × `forge-gitee`）必须插**同一个** `id: heluo-policy`，
- *     且 `config.catalog` **逐字相同**：同 id ⇒ loader 只保留一份，目录是两边读动作的并集，
- *     任一插件单独装也能自洽；单边编辑会让幸存配置取决于装配顺序，所以由静态门禁守死；
- *  3. 两侧都**不得**再出现 `isolate`（含 `heluo-policy-gitee` 这类派生 id）：单实例是设计，
- *     不是妥协——`isolate` 一回来就重新分裂服务域；
- *  4. 任何一层只要某行写了 `isolate`，同层的策略行与插件行就必须是同一个 label（历史回归项，
- *     防止未来的新 bundle 以「只隔插件不隔策略」的半套写法复活同一个缺陷）。
- *
- * 全部静态：纯文件扫描，不装包不起进程。
+ * 配置层的跨包约束。企业底座拥有唯一策略行及六条受控写目录；下游通过服务消费。
+ * 这里检查制品源，真实生命周期由 forge-enterprise-host.test.mjs 的隔离宿主另行验证。
  */
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -141,58 +127,19 @@ const READ_ACTIONS = [
 ];
 const layersByName = () => new Map(bundles().map((bundle) => [bundle.name, rowsOf(bundle.text)]));
 const textsByName = () => new Map(bundles().map((bundle) => [bundle.name, bundle.text]));
-const isPolicyRow = (row) => row.name === POLICY_NAME;
-const policyRowOf = (rows) => rows.find(isPolicyRow);
-const pluginRowsOf = (rows) => rows.filter(row => !isPolicyRow(row));
+const policyRowOf = (rows) => rows.find((row) => row.name === POLICY_NAME);
+const pluginRowsOf = (rows) => rows.filter((row) => row.name !== POLICY_NAME);
 
-/** 共存对的判据本体：正常用例与「门禁有牙」自证共用同一个谓词。 */
-function assertSharedPolicyRow({ devops, gitee, devopsText, giteeText }) {
-  const devopsPolicy = policyRowOf(devops);
-  const giteePolicy = policyRowOf(gitee);
-  assert.ok(devopsPolicy !== undefined, 'forge-devops 补丁层缺策略行');
-  assert.ok(giteePolicy !== undefined, 'forge-gitee 补丁层缺策略行');
-  assert.equal(
-    devopsPolicy.id,
-    SHARED_POLICY_ID,
-    `forge-devops 策略行 id 必须是 ${SHARED_POLICY_ID}（r10 单实例：两包共用同一策略行）`,
-  );
-  assert.equal(
-    giteePolicy.id,
-    SHARED_POLICY_ID,
-    `forge-gitee 策略行 id 必须是 ${SHARED_POLICY_ID}：同 id 才会被 loader 覆盖成一份，`
-    + '写成 heluo-policy-gitee 之类会分裂成两个策略实例（D-2 复发）',
-  );
-  for (const [name, row] of [['forge-devops', devopsPolicy], ['forge-gitee', giteePolicy]]) {
-    assert.equal(row.isolate, undefined, `${name} 的策略行不得写 isolate：r10 是单实例单目录`);
-  }
-  const devopsCatalog = catalogLines(devopsText);
-  const giteeCatalog = catalogLines(giteeText);
-  assert.deepEqual(
-    giteeCatalog,
-    devopsCatalog,
-    '两份补丁层的 catalog 必须逐字相同：缺口由 loader 按 id 覆盖决定，单边编辑会让幸存配置取决于装配顺序',
-  );
-  assert.deepEqual(
-    devopsCatalog.map((line) => /\{ action: '([^']+)'/u.exec(line)[1]),
-    UNION_ACTIONS,
-    `策略目录必须是 6 条受控写（${UNION_ACTIONS.join(' / ')}）；只读动作不登记，放行由内置分类承担`,
-  );
-  for (const line of devopsCatalog) {
-    assert.match(
-      line,
-      /^ {10}- \{ action: '[^']+', target: '[^']+', category: '(?:dev-write|review-write|remote-write|human-record)' \}$/u,
-      `策略目录条目只允许 action/target/category 三键：${line}`,
-    );
-  }
-  // 文本口径也要守：单行没有 isolate 还不够，注释里写回 isolate 同样会被下一步照抄成真实配置
-  // （r4 的隔离域形态就是从示例里长出来的），所以这段文本级断言必须落在同一个谓词里。
-  for (const [name, text] of [['forge-devops', devopsText], ['forge-gitee', giteeText]]) {
-    assert.ok(
-      !/isolate/u.test(text),
-      `${name} 补丁层文本仍出现 isolate：两个 bundle 必须同处 root 域、共用一份策略实例`,
-    );
-  }
-  return { devopsPolicy, giteePolicy };
+function assertSinglePolicy(layers) {
+  const owners = layers.filter(({ text }) => /^\s*name: '@heluo\/forge-policy'$/mu.test(text));
+  assert.deepEqual(owners.map(({ name }) => name), ['forge-enterprise'], '只有企业底座可插入策略');
+  const base = owners[0];
+  const policy = policyRowOf(rowsOf(base.text));
+  assert.equal(policy.id, SHARED_POLICY_ID);
+  assert.equal(policy.isolate, undefined, '共享策略不得在隔离域中挂载');
+  const entries = catalogLines(base.text);
+  assert.deepEqual(entries.map((line) => /\{ action: '([^']+)'/u.exec(line)[1]), UNION_ACTIONS);
+  for (const line of entries) assert.match(line, /^ {10}- \{ action: '[^']+', target: '[^']+', category: '(?:dev-write|review-write|remote-write|human-record)' \}$/u);
 }
 
 test('D-2: 同一层内行 id 唯一且至多一行策略（自己覆盖自己也是 config 被覆盖）', () => {
@@ -201,32 +148,19 @@ test('D-2: 同一层内行 id 唯一且至多一行策略（自己覆盖自己�
   for (const [name, rows] of all) {
     const ids = rows.map((row) => row.id);
     assert.equal(new Set(ids).size, ids.length, `${name} 行 id 重复：${ids.join(', ')}`);
-    const policyRows = rows.filter(isPolicyRow);
+    const policyRows = rows.filter((row) => row.name === POLICY_NAME);
     assert.ok(policyRows.length <= 1, `${name} 插了 ${policyRows.length} 行 ${POLICY_NAME}，同层重复 Provide 会互相覆盖`);
   }
 });
 
-test('D-2: r10 共存对（forge-devops × forge-gitee）共用 heluo-policy，catalog 逐字相同', () => {
-  const all = layersByName();
-  const texts = textsByName();
-  const devops = all.get('forge-devops');
-  const gitee = all.get('forge-gitee');
-  assert.ok(devops !== undefined && gitee !== undefined, '仓库里应有 forge-devops 与 forge-gitee 两个 bundle');
-
-  const { devopsPolicy, giteePolicy } = assertSharedPolicyRow({
-    devops,
-    gitee,
-    devopsText: texts.get('forge-devops'),
-    giteeText: texts.get('forge-gitee'),
-  });
-
-  // 每层都要有自己的插件行；同 id 策略行 + 并集目录，任一插件单独装都能自洽。
-  for (const [name, rows] of [['forge-devops', devops], ['forge-gitee', gitee]]) {
-    const policyRow = policyRowOf(rows);
-    assert.ok(policyRow.catalog.length > 0, `${name} 的策略行没有 catalog：插件将无目录可读`);
-    assert.ok(pluginRowsOf(rows).length >= 1, `${name} 没有插件行`);
+test('D-2: DOP、Gitee 和工程套件统一消费底座策略', () => {
+  assertSinglePolicy(mergedLayers());
+  const all = textsByName();
+  for (const name of ['forge-devops', 'forge-gitee', 'forge-engineering']) {
+    const text = all.get(name);
+    assert.match(text, /inject: \{ forgeEnterpriseBase: true,/u);
+    assert.doesNotMatch(text, /heluo-policy|isolate/u);
   }
-  assert.equal(devopsPolicy.id, giteePolicy.id, '同一个策略行才只有一个实例（D-2）');
 });
 
 test('D-2: 不存在 heluo-policy-gitee 与 isolate 残留（单实例是设计，不是隔离域）', () => {
@@ -246,40 +180,12 @@ test('D-2: 不存在 heluo-policy-gitee 与 isolate 残留（单实例是设计�
   }
 });
 
-test('D-2 门禁有牙: 单边改一条目录或加回 isolate，判据必须失败（断言不是恒真）', () => {
-  const all = layersByName();
-  const texts = textsByName();
-  const giteeRows = all.get('forge-gitee');
-  const giteeText = texts.get('forge-gitee');
-
-  const driftedCatalog = giteeText.replace(
-    "          - { action: 'gitee.pr.write', target: 'pull-request', category: 'dev-write' }\n",
-    '',
-  );
-  assert.notEqual(driftedCatalog, giteeText, '自证前提：样例改写必须真的删掉一行目录');
-  assert.throws(
-    () =>
-      assertSharedPolicyRow({
-        devops: all.get('forge-devops'),
-        gitee: giteeRows,
-        devopsText: texts.get('forge-devops'),
-        giteeText: driftedCatalog,
-      }),
-    /逐字相同/u,
-  );
-
-  const isolated = giteeText.replace('    - id: heluo-policy\n', '    - id: heluo-policy\n      isolate: { policy: gitee }\n');
-  assert.notEqual(isolated, giteeText, '自证前提：样例改写必须真的加上 isolate');
-  assert.throws(
-    () =>
-      assertSharedPolicyRow({
-        devops: all.get('forge-devops'),
-        gitee: giteeRows,
-        devopsText: texts.get('forge-devops'),
-        giteeText: isolated,
-      }),
-    /isolate/u,
-  );
+test('D-2 门禁有牙：恢复重复策略或隔离域会导致失败', () => {
+  const layers = mergedLayers();
+  const duplicate = "    - id: heluo-policy\n      name: '@heluo/forge-policy'\n";
+  assert.throws(() => assertSinglePolicy([...layers, { name: 'forge-shadow', text: duplicate }]), /只有企业底座/u);
+  const isolate = (text) => text.replace("      name: '@heluo/forge-policy'", "      name: '@heluo/forge-policy'\n      isolate: { policy: other }");
+  assert.throws(() => assertSinglePolicy(layers.map(layer => ({ ...layer, text: isolate(layer.text) }))), /隔离域/u);
 });
 
 test('D-2: 未来若新增写了 isolate 的层，策略行与插件行必须同 label（历史回归项）', () => {
@@ -321,27 +227,6 @@ function giteeRollbackIdProblems(text) {
   return problems;
 }
 
-/** D-5：所有携带 `heluo-policy` 的补丁层，策略目录必须与 devops 层逐字相同。 */
-function assertUniformPolicyCatalogs(layers) {
-  const policyLayers = layers.filter((bundle) => rowsOf(bundle.text).some(isPolicyRow));
-  assert.ok(policyLayers.length >= 3, `应覆盖企业 / devops / gitee 三层携带策略行的补丁层，实际 ${policyLayers.length}`);
-  const devopsLayer = policyLayers.find((bundle) => bundle.name === 'forge-devops');
-  assert.ok(devopsLayer !== undefined, '缺少 forge-devops 补丁层，无法给出并集目录的基准');
-  const expected = catalogLines(devopsLayer.text);
-  assert.deepEqual(
-    expected.map((line) => /\{ action: '([^']+)'/u.exec(line)[1]),
-    UNION_ACTIONS,
-    `基准目录必须是 6 条受控写（${UNION_ACTIONS.join(' / ')}）`,
-  );
-  for (const layer of policyLayers) {
-    assert.deepEqual(
-      catalogLines(layer.text),
-      expected,
-      `${layer.name} 的策略行 catalog 必须与 devops 层逐字相同：同 id 覆盖后最后装配的一层会决定幸存目录，缺目录 = 空策略（fail-closed）`,
-    );
-  }
-}
-
 test('D-1: gitee 回滚文档引用真实插件行 id（heluo-gitee），不得写成包名 forge-gitee', () => {
   const docs = [
     join(packagesDir, 'forge-gitee', 'README.md'),
@@ -359,9 +244,9 @@ test('D-1: gitee 回滚文档引用真实插件行 id（heluo-gitee），不得�
   assert.ok(giteeRollbackIdProblems(broken).length > 0, '写回 `id: forge-gitee` 后判据必须能识别');
 });
 
-test('D-5: 企业 / devops / gitee 三层的策略目录逐字相同（企业层不得清空目录）', () => {
+test('D-5: 只由企业层提供六条受控写目录且不得清空', () => {
   const layers = mergedLayers();
-  assertUniformPolicyCatalogs(layers);
+  assertSinglePolicy(layers);
 
   // 门禁有牙：把企业层的 catalog 段删掉（等价于修复前的「只插行、不带 config」），判据必须失败。
   const enterprise = layers.find((bundle) => bundle.name === 'forge-enterprise');
@@ -370,9 +255,9 @@ test('D-5: 企业 / devops / gitee 三层的策略目录逐字相同（企业层
   assert.notEqual(strippedText, enterprise.text, '自证前提：样例改写必须真的删掉 catalog 段');
   assert.deepEqual(catalogLines(strippedText), [], '自证前提：删掉 catalog 段后解析结果为空');
   assert.throws(
-    () => assertUniformPolicyCatalogs([...layers.filter((bundle) => bundle.name !== 'forge-enterprise'), { name: 'forge-enterprise', text: strippedText }]),
-    /逐字相同/u,
-    '缺目录的企业层排在最后时必须能让门禁失败',
+    () => assertSinglePolicy([...layers.filter((bundle) => bundle.name !== 'forge-enterprise'), { name: 'forge-enterprise', text: strippedText }]),
+    { code: 'ERR_ASSERTION' },
+    '缺少底座目录必须让门禁失败',
   );
 });
 
@@ -398,8 +283,8 @@ test('D-2: 补丁层文档不得再写「同 id 会重复挂载 / 不要叠加�
  * 目录条目带 `enabled`/`revision`。P0 把三层口径都收回：补丁层只给目录与审计配置。
  */
 test('P0: 补丁层不写 permission/sandbox、不写 rules、目录不带 enabled/revision', () => {
-  const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some(isPolicyRow));
-  assert.equal(layers.length, 3, '企业底座与 DevOps、Gitee 独立包各携带策略行');
+  const layers = mergedLayers().filter((bundle) => rowsOf(bundle.text).some((row) => row.name === POLICY_NAME));
+  assert.deepEqual(layers.map(layer => layer.name), ['forge-enterprise']);
   for (const layer of layers) {
     assert.doesNotMatch(layer.text, /^\s+(permission|sandbox):/mu, `${layer.name} 补丁层仍写宿主权限键`);
     assert.doesNotMatch(layer.text, /^\s+rules:/mu, `${layer.name} 补丁层仍写 rules：P0 八开关全关，规则只能由策略默认值给出`);

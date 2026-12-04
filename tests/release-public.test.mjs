@@ -1,8 +1,8 @@
 /**
  * Public release builder tests (issue #222 item ③).
  *
- * The fixture is a tagged two-package checkout with the four native addons, so
- * the test exercises the real `build-enterprise-bundle` path rather than a mock.
+ * The fixture is a tagged v1 enterprise base with its four internal members
+ * and synthetic native addons. It runs the real public builder and verifier.
  * What it cannot prove: the published artifact was produced by GitHub Actions
  * from the public repository. That stays a CI-only claim.
  */
@@ -36,6 +36,27 @@ test('the artifact name survives a runner that joins with backslashes', () => {
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TOOL_ROOT = REPO;
 const VERSION = '0.1.0';
+const DSH_VERSION = readFileSync(join(REPO, '.dsh-version'), 'utf8').trim();
+const PNPM = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).packageManager;
+const BASE_DIR = 'packages/forge-enterprise';
+const BASE_LAYER = 'cordis.patch.yml';
+const IDENTITY_LAYER = 'cordis.patch.identity.yml';
+const INTERNAL = ['@heluo/forge-brand', MEMBER, '@heluo/forge-iam', '@heluo/forge-policy'];
+const BASE_ROWS = [
+  ['heluo-credentials-keychain', MEMBER],
+  ['heluo-policy', '@heluo/forge-policy'],
+  ['heluo-brand', '@heluo/forge-brand'],
+];
+const IAM_ROW = ['heluo-iam', '@heluo/forge-iam'];
+const IDENTITY_ROWS = [IAM_ROW, ['heluo-enterprise-base', ENTRY]];
+
+function putLayer(root, path, rows) {
+  put(root, `${BASE_DIR}/${path}`, ['- insert:', ...rows.flatMap(([id, name, config]) => [
+    `    - id: ${id}`,
+    `      name: '${name}'`,
+    ...(config ?? []),
+  ]), ''].join('\n'));
+}
 
 function temp(t, prefix = 'forge-public-test-') {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -57,49 +78,35 @@ function commitAll(root, message) {
 
 function licensedTree(t, { license = 'Apache-2.0', splitLayers = false, dropRow } = {}) {
   const tree = createReleaseTree(t);
-  put(tree.root, 'package.json', { name: 'heluo-forge-fixture', version: VERSION, private: true, license });
-  for (const path of [`packages/forge-enterprise/package.json`, `packages/forge-credentials-keychain/package.json`]) {
-    const manifest = JSON.parse(readFileSync(join(tree.root, path), 'utf8'));
-    manifest.license = license;
-    put(tree.root, path, manifest);
-  }
-  // The umbrella package declares the composition patch it installs; the public
-  // artifact must ship it and the patch must stay configuration-neutral.
-  const rows = (ids) => ids.flatMap(([id, name]) => [
-    `    - id: ${id}`,
-    `      name: '${name}'`,
-    ...(id === 'heluo-iam' ? [] : ['      config: {}']),
-  ]);
-  const wants = (id) => dropRow !== id;
-  const baseRows = [['heluo-iam', '@heluo/forge-iam']].filter(([id]) => wants(id));
-  const overlayRows = [['heluo-gitee', '@heluo/forge-gitee'], ['forge-devops', '@heluo/forge-devops']].filter(([id]) => wants(id));
-  if (splitLayers) {
-    // 两层形态：默认层只放 IAM，研发叠加层放 Gitee 与 DevOps（与真实组合方式一致）。
-    put(tree.root, 'packages/forge-enterprise/cordis.patch.yml', ['- insert:', ...rows(baseRows), ''].join('\n'));
-    put(tree.root, 'packages/forge-enterprise/cordis.patch.engineering.yml', ['- insert:', ...rows(overlayRows), ''].join('\n'));
-  } else {
-    put(tree.root, 'packages/forge-enterprise/cordis.patch.yml', ['- insert:', ...rows([...baseRows, ...overlayRows]), ''].join('\n'));
-  }
-  for (const name of ['forge-iam', 'forge-gitee', 'forge-devops']) {
-    put(tree.root, `packages/${name}/package.json`, { name: `@heluo/${name}`, version: '0.1.0', type: 'module', main: './src/index.mjs', files: ['src', 'README.md'], license });
-    put(tree.root, `packages/${name}/README.md`, `# ${name} fixture\n`);
-    put(tree.root, `packages/${name}/src/index.mjs`, 'export const fixture = true;\n');
+  put(tree.root, '.dsh-version', `${DSH_VERSION}\n`);
+  put(tree.root, 'package.json', { name: 'heluo-forge-fixture', version: VERSION, private: true, license, packageManager: PNPM });
+  put(tree.root, 'packages/forge-credentials-keychain/package.json', { ...tree.member, license });
+  for (const name of INTERNAL.filter((name) => name !== MEMBER)) {
+    const path = `packages/${name.slice('@heluo/'.length)}`;
+    put(tree.root, `${path}/package.json`, {
+      name, version: VERSION, type: 'module', main: './src/index.mjs', files: ['src', 'README.md'], license,
+      ...(name === IAM_ROW[1] ? { dependencies: { [MEMBER]: 'workspace:*' } } : {}),
+    });
+    put(tree.root, `${path}/README.md`, `# ${name} fixture\n`);
+    put(tree.root, `${path}/src/index.mjs`, 'export const fixture = true;\n');
   }
   for (const name of ['config.mjs', 'model-options.mjs', 'http-url.mjs', 'errors.mjs', 'header-contract.mjs']) {
     put(tree.root, `packages/forge-iam/src/${name}`, readFileSync(new URL(`../packages/forge-iam/src/${name}`, import.meta.url)));
   }
-  const enterprisePath = join(tree.root, 'packages/forge-enterprise/package.json');
-  const enterprise = JSON.parse(readFileSync(enterprisePath, 'utf8'));
-  enterprise.files = [...enterprise.files, 'cordis.patch.yml', ...(splitLayers ? ['cordis.patch.engineering.yml'] : [])];
-  enterprise.dsh = { bundle: { patch: './cordis.patch.yml' } };
-  enterprise.dependencies = {
-    ...enterprise.dependencies,
-    '@heluo/forge-iam': 'workspace:*',
-    '@heluo/forge-gitee': 'workspace:*',
-    '@heluo/forge-devops': 'workspace:*',
-  };
-  enterprise.bundledDependencies = [...(enterprise.bundledDependencies ?? []), '@heluo/forge-iam', '@heluo/forge-gitee', '@heluo/forge-devops'];
-  put(tree.root, 'packages/forge-enterprise/package.json', enterprise);
+  // Split the internal rows, not the optional R&D suite. Placing the only IAM
+  // row in the second declared layer makes the neutrality check span both.
+  const baseRows = BASE_ROWS.filter(([id]) => id !== dropRow);
+  const identityRows = IDENTITY_ROWS.filter(([id]) => id !== dropRow);
+  const layers = splitLayers ? [BASE_LAYER, IDENTITY_LAYER] : [BASE_LAYER];
+  putLayer(tree.root, BASE_LAYER, splitLayers ? baseRows : [...baseRows, ...identityRows]);
+  if (splitLayers) putLayer(tree.root, IDENTITY_LAYER, identityRows);
+  put(tree.root, `${BASE_DIR}/package.json`, {
+    ...tree.entry, license, files: [...tree.entry.files, ...layers],
+    dsh: { bundle: { patch: splitLayers ? layers.map((name) => `./${name}`) : `./${BASE_LAYER}` } },
+    forgeEnterprise: { contractVersion: 1 },
+    dependencies: Object.fromEntries(INTERNAL.map((name) => [name, 'workspace:*'])),
+    bundledDependencies: INTERNAL,
+  });
   return tree;
 }
 
@@ -164,6 +171,14 @@ function toolTree(t, { omit } = {}) {
   return root;
 }
 
+test('the full public wrapper directs isolated extensions to the paired archive builder', (t) => {
+  const tree = taggedTree(t);
+  const destination = output(t);
+  assert.throws(() => buildPublicRelease({ root: tree.root, output: destination, entry: '@heluo/forge-gitee' }),
+    { code: 'ENTRY_UNSUPPORTED', message: /build-enterprise-bundle\.mjs/u });
+  assert.equal(existsSync(destination), false);
+});
+
 test('a tag that npm could not publish is refused', (t) => {
   // Leading zeros and empty prerelease identifiers are not SemVer 2.0.0, and the
   // version now reaches every package.json in the artifact.
@@ -212,7 +227,7 @@ test('every package in the artifact carries the version the tag names', (t) => {
     if (match === null) continue;
     shipped.set(match[1] ?? manifest.entry.name, JSON.parse(String(entry.content)).version);
   }
-  assert.equal(shipped.size > 1, true, 'the fixture artifact ships no dependency to check');
+  assert.deepEqual([...shipped.keys()].sort(), [ENTRY, ...INTERNAL].sort(), 'only the base and its four internal members ship');
   for (const [name, version] of shipped) assert.equal(version, '2.5.0', `${name} kept ${version}`);
 
   // The sidecar records the same version for the entry and every member, or the
@@ -220,7 +235,7 @@ test('every package in the artifact carries the version the tag names', (t) => {
   const sidecar = JSON.parse(readFileSync(join(release.output, 'bundle-manifest.json'), 'utf8'));
   assert.equal(sidecar.entry.version, '2.5.0');
   for (const [name, version] of Object.entries(sidecar.members ?? {})) assert.equal(version, '2.5.0', `${name} kept ${version}`);
-  assert.equal(Object.keys(sidecar.members ?? {}).length > 1, true, 'the sidecar records no dependency');
+  assert.deepEqual(Object.keys(sidecar.members).sort(), [...shipped.keys()].sort());
 });
 
 test('builds a configuration-neutral public release from a tagged checkout', (t) => {
@@ -263,7 +278,10 @@ test('builds a configuration-neutral public release from a tagged checkout', (t)
     assert.ok(entry, `the standalone maker must include IAM validation dependency ${name}`);
     assert.deepEqual(entry.content, readFileSync(join(TOOL_ROOT, 'packages/forge-iam/src', name)));
   }
-  for (const path of ['packages/forge-skills-manager/lib/nacos.js', 'packages/forge-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs']) {
+  for (const path of [
+    'packages/forge-skills-manager/lib/nacos.js', 'packages/forge-skills-manager/docs/packaging.md', 'scripts/lib/nacos-release.mjs',
+    'scripts/lib/forge-dependency-rules.mjs', 'scripts/lib/forge-gate-rules.mjs',
+  ]) {
     assert.deepEqual(tools.find(entry => entry.path === `toolchain/${path}`)?.content, readFileSync(join(TOOL_ROOT, path)));
   }
   const readme = tools.find(entry => entry.path === 'toolchain/README.md').content.toString();
@@ -346,11 +364,9 @@ test('requires an explicit license', (t) => {
 
 test('refuses an artifact that carries enterprise configuration', (t) => {
   const tree = taggedTree(t);
-  put(tree.root, 'packages/forge-enterprise/cordis.patch.yml', ['- insert:', '    - id: heluo-iam', "      name: '@heluo/forge-iam'", '      config:', '        issuer: https://iam.corp.example', ''].join('\n'));
-  const manifestPath = join(tree.root, 'packages/forge-enterprise/package.json');
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  manifest.files = [...manifest.files, 'cordis.patch.yml'];
-  put(tree.root, 'packages/forge-enterprise/package.json', manifest);
+  putLayer(tree.root, BASE_LAYER, [...BASE_ROWS, ...IDENTITY_ROWS.map((row) => row === IAM_ROW
+    ? [...row, ['      config:', '        issuer: https://iam.corp.example']]
+    : row)]);
   commitAll(tree.root, 'add a non-neutral patch');
   git(tree.root, ['tag', '-f', `v${VERSION}`]);
   expectCode(
@@ -365,12 +381,15 @@ test('a split-layer public release ships both layers and is still judged as one 
   assert.equal(release.neutral, true);
   const entries = readBundleEntries(readFileSync(release.tarball), { withContent: true });
   const layers = entries.map((entry) => entry.path).filter((path) => /^cordis\.patch(?:\.[A-Za-z0-9-]+)?\.yml$/u.test(path)).sort();
-  assert.deepEqual(layers, ['cordis.patch.engineering.yml', 'cordis.patch.yml'], '两层都必须进产物');
-  const base = String(entries.find((entry) => entry.path === 'cordis.patch.yml').content);
-  const overlay = String(entries.find((entry) => entry.path === 'cordis.patch.engineering.yml').content);
-  assert.match(base, /heluo-iam/u);
-  assert.match(overlay, /heluo-gitee/u);
-  assert.match(overlay, /forge-devops/u);
+  assert.deepEqual(layers, [IDENTITY_LAYER, BASE_LAYER], '两层都必须进产物');
+  const manifest = JSON.parse(String(entries.find((entry) => entry.path === 'package.json').content));
+  assert.deepEqual(manifest.dsh.bundle.patch, [`./${BASE_LAYER}`, `./${IDENTITY_LAYER}`]);
+  const base = String(entries.find((entry) => entry.path === BASE_LAYER).content);
+  const identity = String(entries.find((entry) => entry.path === IDENTITY_LAYER).content);
+  assert.match(base, /id: heluo-policy/u);
+  assert.doesNotMatch(base, /id: heluo-iam/u);
+  assert.match(identity, /id: heluo-iam/u);
+  assert.match(identity, /id: heluo-enterprise-base/u);
 });
 
 test('refuses a split bundle whose required row lives in no layer at all', (t) => {
@@ -381,36 +400,50 @@ test('refuses a split bundle whose required row lives in no layer at all', (t) =
   );
 });
 
-test('universal @heluo/forge-enterprise without R&D rows passes public release neutrality check', (t) => {
-  const tree = taggedTree(t, { dropRow: 'heluo-gitee' });
-  // Also drop forge-devops so cordis.patch.yml mirrors the universal 3-row base bundle (heluo-iam only).
-  const patchPath = join(tree.root, 'packages/forge-enterprise/cordis.patch.yml');
-  const universalPatch = readFileSync(patchPath, 'utf8').replace(/ {4}- id: forge-devops\n {6}name: '@heluo\/forge-devops'\n {6}config: \{\}\n/u, '');
-  put(tree.root, 'packages/forge-enterprise/cordis.patch.yml', universalPatch);
-  commitAll(tree.root, 'universal base bundle without R&D rows');
-  git(tree.root, ['tag', '-f', `v${VERSION}`]);
-  const release = buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag: `v${VERSION}`, license: 'Apache-2.0' });
+test('the public enterprise base carries pinned toolchain evidence and no R&D dependency or row', (t) => {
+  const tree = taggedTree(t);
+  const release = buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: output(t), tag: `v${VERSION}`, license: 'Apache-2.0', includeSource: false });
   assert.equal(release.neutral, true);
-  const entries = readBundleEntries(readFileSync(release.tarball), { withContent: true });
-  const base = String(entries.find((entry) => entry.path === 'cordis.patch.yml').content);
-  assert.match(base, /heluo-iam/u);
-  assert.doesNotMatch(base, /forge-devops|heluo-gitee/u);
+  const entries = readBundleEntries(release.tarball, { withContent: true });
+  const manifest = JSON.parse(String(entries.find((entry) => entry.path === 'package.json').content));
+  assert.deepEqual(manifest.forgeEnterprise, {
+    contractVersion: 1,
+    verifiedDsh: DSH_VERSION,
+    verifiedPnpm: PNPM.slice('pnpm@'.length).split('+')[0],
+  });
+  assert.deepEqual(manifest.dependencies, Object.fromEntries(INTERNAL.map((name) => [name, VERSION])));
+  assert.deepEqual(manifest.bundledDependencies.slice().sort(), INTERNAL.slice().sort());
+  assert.equal(manifest.peerDependencies, undefined);
+  const base = String(entries.find((entry) => entry.path === BASE_LAYER).content);
+  for (const [id, name] of [...BASE_ROWS, ...IDENTITY_ROWS]) assert.ok(base.includes(`- id: ${id}\n      name: '${name}'`), id);
+  assert.doesNotMatch(base, /forge-(devops|gitee|engineering)/u);
+});
+
+test('the public build cannot republish a pre-v1 enterprise source or add an R&D dependency', (t) => {
+  const cases = [
+    [manifest => { delete manifest.forgeEnterprise; }, /enterprise base is missing the verified Host contract/u],
+    [manifest => { manifest.dependencies['@heluo/forge-devops'] = 'workspace:*'; }, /enterprise base may carry only its four internal members/u],
+  ];
+  for (const [mutate, expected] of cases) {
+    const tree = taggedTree(t);
+    const path = `${BASE_DIR}/package.json`;
+    const manifest = JSON.parse(readFileSync(join(tree.root, path), 'utf8'));
+    mutate(manifest);
+    put(tree.root, path, manifest);
+    commitAll(tree.root, 'invalidate the source enterprise contract');
+    git(tree.root, ['tag', '-f', `v${VERSION}`]);
+    const destination = output(t);
+    assert.throws(() => buildPublicRelease({ root: tree.root, toolRoot: TOOL_ROOT, output: destination, tag: `v${VERSION}`, license: 'Apache-2.0' }), expected);
+    assert.equal(existsSync(destination), false);
+  }
 });
 
 test('refuses a split bundle whose non-default layer carries enterprise configuration', (t) => {
   const tree = taggedTree(t, { splitLayers: true });
   // 默认层干净、叠加层带企业配置：只判第一层就会放过。
-  put(tree.root, 'packages/forge-enterprise/cordis.patch.engineering.yml', [
-    '- insert:',
-    '    - id: heluo-gitee',
-    "      name: '@heluo/forge-gitee'",
-    '      config:',
-    '        host: gitee.corp.example',
-    '    - id: forge-devops',
-    "      name: '@heluo/forge-devops'",
-    '      config: {}',
-    '',
-  ].join('\n'));
+  putLayer(tree.root, IDENTITY_LAYER, IDENTITY_ROWS.map((row) => row === IAM_ROW
+    ? [...row, ['      config:', '        issuer: https://iam.corp.example']]
+    : row));
   commitAll(tree.root, 'dirty overlay layer');
   git(tree.root, ['tag', '-f', `v${VERSION}`]);
   expectCode(
@@ -582,6 +615,8 @@ test('standalone toolchain includes Nacos rules runtime and packaging instructio
     'HELUO_NACOS_USERNAME=svc-ci',
     'HELUO_NACOS_PASSWORD=synthetic-password',
   ].join('\n')));
+  // Historical artifacts that bundled Skill Manager are verified as existing
+  // bytes, not built by the current v1 source packaging path.
   const runtimePath = 'node_modules/@heluo/forge-skills-manager/lib/nacos.js';
   const publicEntries = [
     { path: 'package.json', content: Buffer.from(JSON.stringify({ name: '@heluo/forge-enterprise', version: '0.1.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } })) },

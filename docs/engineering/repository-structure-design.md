@@ -126,7 +126,7 @@ heluo-forge/
 | 包名 | 代码位置 | 形态与边界 | 后续详细设计位置 |
 |---|---|---|---|
 | `@heluo/forge-enterprise` | `packages/forge-enterprise/` | umbrella bundle；组合、角色 preset、默认依赖，不重复实现各插件 | `docs/design/plugins/forge-enterprise.md` |
-| `@heluo/forge-engineering` | `packages/forge-engineering/` | Web 与桌面的可选研发套件；使用同一 profile 的底座服务，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
+| `@heluo/forge-engineering` | `packages/forge-engineering/` | Web 与企业桌面的可选研发套件；依赖同一 profile 的匹配底座，装配研发设置、交付 Skill 与工具 | `docs/design/plugins/forge-engineering.md` |
 | `@heluo/forge-iam` | `packages/forge-iam/` | Host + Client；授权流程、令牌 broker 与账户 UI | `docs/design/plugins/forge-iam.md` |
 | `@heluo/forge-gateway` | `packages/forge-gateway/` | 网关接入配置；不是服务端 AI 网关实现 | `docs/design/plugins/forge-gateway.md` |
 | `@heluo/forge-policy` | `packages/forge-policy/` | Host 策略、执行前门禁与决策审计 | `docs/design/plugins/forge-policy.md` |

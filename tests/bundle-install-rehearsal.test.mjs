@@ -32,28 +32,32 @@ test('rehearsal composition checks retain brand and skills and reject missing or
   const end = source.indexOf('    const phases = [];', start);
   assert.ok(start >= 0 && end > start, 'the actual rehearsal composition checks must be located');
   const checks = source.slice(start, end);
-  const base = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-enterprise', 'cordis.patch.yml'), 'utf8'));
-  const engineeringRows = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-engineering', 'cordis.patch.yml'), 'utf8')).inserted;
-  const engineering = { inserted: engineeringRows.filter(row => row.group !== true) };
-  const manager = parsePatchLayer(readFileSync(join(here, '..', 'packages', 'forge-skills-manager', 'cordis.patch.yml'), 'utf8'));
-  const merged = [...new Map([...base.inserted, ...engineering.inserted, ...manager.inserted].map((row) => [row.id, row])).values()];
-  const evaluate = (baseRows, rows) => {
+  const readLeaves = (pkg) => parsePatchLayer(readFileSync(join(here, '..', 'packages', pkg, 'cordis.patch.yml'), 'utf8'))
+    .inserted.filter(({ name }) => name !== 'cordis:group');
+  const base = readLeaves('forge-enterprise');
+  const engineering = readLeaves('forge-engineering');
+  const manager = readLeaves('forge-skills-manager');
+  const installed = [...base, ...engineering, ...manager];
+  const without = (rows, id) => rows.filter((row) => row.id !== id);
+  const evaluate = (baseRows, rows, engineeringRows = engineering, resolved = rows) => {
     const results = [];
     runInNewContext(checks, {
-      label: 'test', patch: { inserted: rows }, resolved: rows,
-      enterprisePatch: { inserted: baseRows }, engineeringPatch: engineering, skillsManagerPatch: manager,
+      label: 'test', patch: { inserted: rows }, resolved,
+      enterprisePatch: { inserted: baseRows }, engineeringPatch: { inserted: engineeringRows }, skillsManagerPatch: { inserted: manager },
       record: (id, ok) => results.push(ok),
     });
     return results;
   };
-  assert.deepEqual(evaluate(base.inserted, merged), [true, true]);
-  assert.deepEqual(evaluate(base.inserted.filter((row) => row.id !== 'heluo-brand'), merged.filter((row) => row.id !== 'heluo-brand')), [false, false]);
-  assert.deepEqual(evaluate(base.inserted.filter((row) => row.id !== 'heluo-compaction-defaults'), merged.filter((row) => row.id !== 'heluo-compaction-defaults')), [false, false]);
-  assert.equal(evaluate(base.inserted, merged.filter((row) => row.id !== 'heluo-skills-manager'))[0], false);
-  assert.equal(evaluate([...base.inserted, ...manager.inserted], merged)[1], false, 'manager must not re-enter enterprise patch');
-  assert.equal(evaluate(base.inserted, [...merged.slice(0, -1), merged[0]])[0], false);
-  assert.equal(evaluate([...base.inserted, engineering.inserted.find((row) => row.id === 'heluo-gitee')], merged)[1], false);
-  assert.equal(evaluate(base.inserted, merged.slice(0, -1))[0], false);
+  assert.deepEqual(evaluate(base, installed), [true, true]);
+  for (const id of ['heluo-brand', 'heluo-compaction-defaults', 'heluo-enterprise-base', 'heluo-enterprise-management', 'heluo-policy']) {
+    assert.deepEqual(evaluate(without(base, id), without(installed, id)), [false, false], id);
+  }
+  assert.equal(evaluate(base, without(installed, 'heluo-skills-manager'))[0], false);
+  assert.equal(evaluate([...base, ...manager], installed)[1], false, 'manager must not re-enter enterprise patch');
+  assert.equal(evaluate(base, [...installed.slice(0, -1), installed[0]])[0], false);
+  assert.equal(evaluate([...base, engineering.find((row) => row.id === 'heluo-gitee')], installed)[1], false);
+  assert.equal(evaluate(base, installed, [...engineering, base.find((row) => row.id === 'heluo-policy')])[1], false, 'suite must not restore duplicate policy');
+  assert.equal(evaluate(base, installed, engineering, [...installed.slice(0, -1), installed[0]])[0], false, 'duplicate resolved member must not count as a mount');
 });
 
 for (const profile of profiles) {
@@ -69,8 +73,13 @@ for (const profile of profiles) {
       assert.match(output, new RegExp(`^ok +installed-compaction-defaults-can-be-disabled/${target}$`, 'mu'));
       assert.match(output, new RegExp(`^ok +installed-invalid-compaction-defaults-leave-the-host-budget/${target}$`, 'mu'));
     }
-    // 底座六个成员 + 研发四个成员 + 独立管理器一行。
+    // 七个底座行 + 四个研发叶行 + 一个独立 Skill Manager 叶行；分组门不算业务行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
+    for (const phase of ['install', 'upgrade', 'rollback']) {
+      for (const proof of ['downstreams-pin-selected-base', 'downstreams-wait-without-mounted-base', 'base-is-ready-without-managed-receipt', 'suite-members-mount-from-own-tarball', 'loss-of-iam-unmounts-downstreams']) {
+        assert.match(output, new RegExp(`^ok +${phase}-${proof}$`, 'mu'));
+      }
+    }
     assert.match(output, /install-real-loader-instantiates-members/);
     assert.match(output, /installed-skill-candidate-shape/);
     assert.match(output, /installed-skill-get-by-candidate/);
@@ -78,8 +87,11 @@ for (const profile of profiles) {
     assert.match(output, /install-independent-skills-manager-shares-iam-host/);
     assert.match(output, /install-loader-unload-clears-skill-providers/);
     assert.match(output, /legacy-sdd-member-retired/);
-    assert.match(output, /upgrade-real-loader-instantiates-members/);
-    assert.match(output, /rollback-real-loader-instantiates-members/);
+    for (const phase of ['upgrade', 'rollback']) {
+      assert.match(output, new RegExp(`^ok +${phase}-withdraws-consumers-before-replacing-base$`, 'mu'));
+      assert.match(output, new RegExp(`^ok +${phase}-installs-base-before-consumers$`, 'mu'));
+      assert.match(output, new RegExp(`^ok +${phase}-real-loader-instantiates-members$`, 'mu'));
+    }
     assert.match(output, /rollback-loader-unload-clears-registrations/);
     assert.match(output, /install-services-queryable/);
     assert.match(output, /rollback-services-queryable/);

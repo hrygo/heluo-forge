@@ -2,7 +2,7 @@
 
 > 状态：可用（管理包 Stage 3A-1/3A-2 本地单测与独立制品构建已通过；目标 DSH 实机与真实 Delegra 联调待验收）
 
-河洛（Heluo Forge）面向 DeepSeek Harness（DSH `>=0.2.2-rc.5`）的**专家智能体独立插件包**（方案 B 单安装单元）。
+河洛（Heluo Forge）面向 DeepSeek Harness（DSH `>=0.2.2-rc.5`）的**专家智能体扩展**。它独立打包，须与精确匹配的[企业底座](../forge-enterprise/README.md)安装并选择在同一 profile；底座服务未就绪时不挂载。底座挂载不自动启用目录、候选或委派。
 
 ## 定位与当前范围
 

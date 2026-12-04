@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import {
@@ -43,11 +43,14 @@ import {
   resolveDshLaunch,
   resetProfileNodeModules,
   runInit,
+  verifyFoundationDump,
   sha256File,
   shimEntryOf,
   storePreflight,
 } from '../scripts/init-enterprise-plugin.mjs';
 import { readDshVersion } from '../scripts/lib/dsh-version.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { OFFICIAL_ROWS } from '../packages/forge-enterprise/src/reflow.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/init-enterprise-plugin.mjs', import.meta.url));
 const TOOL_ROOT = dirname(dirname(SCRIPT));
@@ -64,6 +67,10 @@ function writeRelease(root, { version = '0.1.0', bytes = Buffer.from('fake-tarba
   mkdirSync(dir, { recursive: true });
   const name = `forge-enterprise-${version}.tgz`;
   const tarballPath = join(dir, name);
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) bytes = writeBundleTarball([
+    { path: 'package.json', body: JSON.stringify({ name: ENTRY_PACKAGE, version }) },
+    { path: 'fixture.txt', body: bytes },
+  ]);
   writeFileSync(tarballPath, bytes);
   const metadata = {
     schema: RELEASE_SCHEMA,
@@ -802,7 +809,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering']);
+  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance']);
   for (const capability of CAPABILITIES) {
     const argv = capability === 'pnpm-store'
       ? [...base, '--pnpm-store', '/store/v10']
@@ -1040,92 +1047,6 @@ test('runInit 同版本幂等：只跑 dump-config，不调用 add', async (t) =
   assert.ok(outcome.lines.every((line) => !line.includes('逐字节')), '没有安装时刻证据时不得声称逐字节一致');
   assert.ok(outcome.warnings.some((line) => line.includes('无法确认两者是同一制品')));
   assert.deepEqual(calls.map((call) => call.args[0]), ['--profile']);
-});
-
-test('runInit identifies disabled managed entries without rewriting the profile', async (t) => {
-  const root = tempRoot(t);
-  const release = writeRelease(root);
-  const { home, profileDir } = writeProfile(root, {
-    profile: 'web', installedVersion: '0.1.0', dependencies: { [ENTRY_PACKAGE]: 'file:bundle.tgz' }, bundles: [ENTRY_PACKAGE],
-  });
-  const patch = join(profileDir, 'cordis.patch.yml');
-  const original = '- id: heluo-iam\n  name: \'@heluo/forge-iam\'\n  disabled: true\n';
-  writeFileSync(patch, original);
-  const stdout = `# == ${ENTRY_PACKAGE}\n${original}# == personal\n- id: sample\n  disabled: true\n- id: heluo-policy\n  config:\n    disabled: true\n- id: heluo-engineering\n  name: cordis:group\n  group: true\n  config:\n    - id: forge-devops\n      disabled: true\n    - id: heluo-gitee\n      config:\n        disabled: true\n`;
-  const outcome = await runInit({
-    argv: ['--release', release.dir, '--profile', 'web', '--dsh', writeDsh(root)],
-    env: { DSH_HOME: join(home, '.dsh') }, home,
-    exec: async () => ({ code: 0, stdout, stderr: '' }),
-  });
-  assert.equal(outcome.result.status, 'already-installed');
-  assert.deepEqual(outcome.result.verified.disabledPlugins, ['heluo-iam', 'forge-devops']);
-  assert.ok(outcome.warnings.some(warning => warning.includes('heluo-iam')));
-  assert.equal(readFileSync(patch, 'utf8'), original);
-});
-
-test('the installer enforces the base prerequisite in the selected engineering profile', async (t) => {
-  const suite = '@heluo/forge-engineering';
-  const dump = `# == ${ENTRY_PACKAGE}
-- id: heluo-enterprise-plugin-protection
-  name: '@heluo/forge-enterprise/managed-plugins'
-- id: heluo-policy
-  name: '@heluo/forge-policy'
-- id: heluo-iam
-  name: '@heluo/forge-iam'
-`;
-
-  async function initialize(t, { profile = 'web', selected = true,
-    baseSelected = true, version = '0.1.0', stdout = dump } = {}) {
-    const root = tempRoot(t);
-    const release = writeRelease(root);
-    const { home, profileDir, manifestPath } = writeProfile(root, {
-      profile, installedVersion: version,
-      dependencies: { [suite]: 'file:engineering.tgz', ...(version === null ? {} : { [ENTRY_PACKAGE]: 'file:base.tgz' }) },
-      bundles: [...(selected ? [suite] : []), ...(baseSelected ? [ENTRY_PACKAGE] : [])],
-    });
-    const before = readFileSync(manifestPath, 'utf8');
-    const { exec } = fakeExec({ profileDir });
-    const outcome = await runInit({
-      argv: ['--release', release.dir, '--profile', profile, '--dsh', writeDsh(root), '--pnpm-from-host'],
-      env: { DSH_HOME: join(home, '.dsh') },
-      home,
-      exec: async (bin, args, options) => {
-        const result = await exec(bin, args, options);
-        return args.includes('--dump-config') ? { ...result, stdout } : result;
-      },
-    });
-    const after = readFileSync(manifestPath, 'utf8');
-    return { outcome, before, after };
-  }
-
-  for (const profile of ['web', 'heluo-desktop']) {
-    await t.test(`initializes the base and preserves the engineering selection in ${profile}`, async (t) => {
-      const { outcome, after } = await initialize(t, { profile, version: null, baseSelected: false });
-      assert.equal(outcome.result.status, 'installed', JSON.stringify(outcome.result));
-      assert.deepEqual(JSON.parse(after).dsh.profile.bundles, [suite, ENTRY_PACKAGE]);
-    });
-  }
-  await t.test('permits a staged but unselected suite', async (t) => {
-    const { outcome } = await initialize(t, { selected: false });
-    assert.equal(outcome.result.status, 'already-installed');
-  });
-  await t.test('accepts an enabled legacy suite that also declares the shared policy', async (t) => {
-    const stdout = `${dump}# == ${suite}\n- id: heluo-policy\n  name: '@heluo/forge-policy'\n`;
-    const { outcome, before, after } = await initialize(t, { stdout });
-    assert.equal(outcome.result.status, 'already-installed');
-    assert.equal(after, before);
-  });
-  for (const blocked of [
-    { baseSelected: false },
-    { stdout: dump.replace("  name: '@heluo/forge-iam'\n", "  name: '@heluo/forge-iam'\n  disabled: true\n") },
-    { stdout: dump.replace("- id: heluo-policy\n  name: '@heluo/forge-policy'\n", '') },
-  ]) {
-    await t.test('rejects a missing selection or unavailable base row without rewriting the profile', async (t) => {
-      const { outcome, before, after } = await initialize(t, blocked);
-      assert.equal(outcome.result.error?.code, 'ENGINEERING_BASE_REQUIRED');
-      assert.equal(after, before);
-    });
-  }
 });
 
 test('runInit 装完但留不下制品证据：结论降级为无法确认，不报假 confirmed（PR #256 复查）', async (t) => {
@@ -2272,4 +2193,323 @@ test('runInit --engineering：同时安装企业插件与研发扩展、记录�
   assert.equal(second.result.engineering.status, 'already-installed');
   assert.equal(second.result.engineering.artifact.identity, 'confirmed');
   assert.equal(calls.filter((a) => a[0] === 'plugin').length, 0);
+});
+
+const pinnedPnpm = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).packageManager.split('@')[1].split('+')[0];
+const foundationMetadata = { contractVersion: 1, verifiedDsh: DEFAULT_HOST_VERSION, verifiedPnpm: pinnedPnpm };
+
+function writeFoundationRelease(root, { version = '0.2.0', metadata = foundationMetadata } = {}) {
+  const manifest = { name: ENTRY_PACKAGE, version, dsh: { bundle: { patch: './cordis.patch.yml' } }, forgeEnterprise: metadata };
+  const bytes = writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]);
+  return { ...writeRelease(root, { version, bytes }), manifest };
+}
+
+function foundationDump({ engineering = false, version = '0.2.0' } = {}) {
+  return [
+    '# == @heluo/forge-enterprise',
+    '- id: heluo-enterprise-base',
+    `  name: '${ENTRY_PACKAGE}'`,
+    '- id: heluo-iam',
+    "  name: '@heluo/forge-iam'",
+    '- id: heluo-policy',
+    "  name: '@heluo/forge-policy'",
+    '- id: heluo-credentials-keychain',
+    "  name: '@heluo/forge-credentials-keychain'",
+    ...OFFICIAL_ROWS.flatMap((id) => [`- id: ${id}`, '  disabled: true']),
+    ...(engineering ? [
+      ['heluo-engineering-gate', 'heluo-engineering-ui', ENGINEERING_PACKAGE],
+      ['heluo-devops-gate', 'forge-devops', '@heluo/forge-devops'],
+      ['heluo-gitee-gate', 'heluo-gitee', '@heluo/forge-gitee'],
+    ].flatMap(([gate, id, name]) => [
+      `- id: ${gate}`,
+      '  name: cordis:group',
+      '  group: true',
+      '  inject:',
+      '    forgeEnterpriseBase: true',
+      `    forgeEnterpriseBase@${version}: true`,
+      '  config:',
+      `    - id: ${id}`,
+      `      name: '${name}'`,
+    ]) : []),
+    '',
+  ].join('\n');
+}
+
+function foundationFixture(t, { hostVersion = DEFAULT_HOST_VERSION, pnpmVersion = pinnedPnpm, dump = foundationDump(), manifestOptions = {}, fetchImpl } = {}) {
+  const root = tempRoot(t);
+  const profile = writeProfile(root, { profile: 'web', ...manifestOptions });
+  const dshPath = writeDsh(root);
+  const env = { DSH_HOME: join(profile.home, '.dsh') };
+  const packageCalls = [];
+  const deliveries = new Map();
+  const rejectNext = new Set();
+  let configured = dump;
+  const exec = async (bin, args, options) => {
+    if (args[0] === '--version') return { code: 0, stdout: `${hostVersion}\n`, stderr: '' };
+    if (args[0] === 'plugin') {
+      if (args[3] === '--version') return { code: 0, stdout: `${pnpmVersion}\n`, stderr: '' };
+      packageCalls.push(args);
+      if (rejectNext.delete(args[4])) return { code: 1, stdout: '', stderr: 'simulated add refusal' };
+      if (args[3] === 'add') {
+        const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+        for (const path of args.slice(4)) {
+          const delivery = deliveries.get(path);
+          assert.ok(delivery, 'installs a known input or the recorded rollback tarball');
+          const { manifest: packageManifest } = delivery;
+          if (!Object.hasOwn(manifest.dependencies, packageManifest.name)) manifest.dsh.profile.bundles.push(packageManifest.name);
+          manifest.dependencies[packageManifest.name] = `file:${path}`;
+          const installed = join(profile.profileDir, 'node_modules', ...packageManifest.name.split('/'));
+          mkdirSync(installed, { recursive: true });
+          writeFileSync(join(installed, 'package.json'), JSON.stringify(packageManifest));
+          for (const member of delivery.members ?? []) {
+            const entry = join(installed, 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
+            mkdirSync(dirname(entry), { recursive: true });
+            writeFileSync(entry, 'export function apply() {}');
+          }
+        }
+        writeFileSync(profile.manifestPath, JSON.stringify(manifest));
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      return fakeExec({ profileDir: profile.profileDir }).exec(bin, args, options);
+    }
+    return { code: 0, stdout: configured, stderr: '' };
+  };
+  const run = (release, ...flags) => {
+    deliveries.set(release.tarballPath, release);
+    return runInit({ argv: ['--release', release.dir, '--profile', 'web', '--dsh', dshPath, '--pnpm-from-host', '--json', ...flags], env, home: profile.home, exec, fetchImpl });
+  };
+  return { root, ...profile, deliveries, rejectNext, packageCalls, run, dump: (text) => { configured = text; } };
+}
+
+test('foundation v1 verifies effective rows and actual Host before attesting; installed is not mounted', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const first = await fx.run(release);
+  assert.equal(first.code, 0, JSON.stringify(first.result));
+  assert.deepEqual(first.result.forgeEnterprise, foundationMetadata);
+  assert.equal(first.result.mounted, 'unknown');
+  const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const raw = readFileSync(receiptPath, 'utf8');
+  assert.deepEqual(JSON.parse(raw).forgeEnterprise, foundationMetadata);
+  assert.equal(JSON.parse(raw).tarballSha256, release.metadata.tarball.sha256);
+  assert.equal((await fx.run(release)).result.status, 'already-installed');
+  assert.equal(fx.packageCalls.length, 1);
+  assert.equal(readFileSync(receiptPath, 'utf8'), raw);
+
+  const oldReceipt = JSON.parse(raw);
+  delete oldReceipt.forgeEnterprise;
+  writeFileSync(receiptPath, JSON.stringify(oldReceipt));
+  const legacy = await fx.run(release);
+  assert.notDeepEqual(legacy.result.forgeEnterprise, foundationMetadata, 'a legacy receipt cannot attest to the managed contract');
+  assert.equal(JSON.parse(readFileSync(receiptPath, 'utf8')).forgeEnterprise, undefined);
+});
+
+test('foundation v1 refuses a different native pnpm before changing an existing profile', async (t) => {
+  const fx = foundationFixture(t, { pnpmVersion: '0.0.1' });
+  const release = writeFoundationRelease(fx.root);
+  const before = readFileSync(fx.manifestPath);
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'PNPM_VERSION_UNVERIFIED');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.deepEqual(readFileSync(fx.manifestPath), before);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
+});
+
+test('foundation v1 rejects an unverified actual Host before changing package selection', async (t) => {
+  const fx = foundationFixture(t, { hostVersion: '0.2.3-alpha.1' });
+  const release = writeFoundationRelease(fx.root);
+  const before = readFileSync(fx.manifestPath, 'utf8');
+  const outcome = await fx.run(release);
+  assert.equal(outcome.result.error?.code, 'HOST_VERSION_UNVERIFIED');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.equal(readFileSync(fx.manifestPath, 'utf8'), before);
+});
+
+test('foundation v1 rejects a substring, disabled row, nested impostor or O3 reflow without success evidence', async (t) => {
+  for (const dump of [
+    `# ${ENTRY_PACKAGE}\n- id: unrelated\n  name: harmless\n`,
+    foundationDump().replace("name: '@heluo/forge-iam'", "name: '@heluo/forge-iam'\n  disabled: true"),
+    foundationDump().replace("- id: heluo-iam\n  name: '@heluo/forge-iam'", "  config:\n    - id: heluo-iam\n      name: '@heluo/forge-iam'"),
+    foundationDump().replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: false'),
+    foundationDump().replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: !!js true'),
+  ]) {
+    const fx = foundationFixture(t, { dump });
+    const release = writeFoundationRelease(fx.root);
+    const outcome = await fx.run(release);
+    assert.equal(outcome.result.error?.code, 'VERIFY_FAILED');
+    assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
+  }
+});
+
+test('foundation replacement refuses untrusted old archives before touching the profile and restores a known old archive on failure', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const initial = await fx.run(old);
+  assert.equal(initial.code, 0, JSON.stringify(initial.result));
+  const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const originalReceipt = readFileSync(receiptPath, 'utf8');
+  const originalArchive = readFileSync(old.tarballPath);
+  const userPatchPath = join(fx.profileDir, 'cordis.patch.yml');
+  writeFileSync(userPatchPath, '# employee-owned\n[]\n');
+  fx.packageCalls.length = 0;
+  writeFileSync(old.tarballPath, 'no longer the trusted archive');
+  assert.equal((await fx.run(newer)).result.error?.code, 'MAINTENANCE_REQUIRED');
+  const refused = await fx.run(newer, '--maintenance');
+  assert.equal(refused.result.error?.code, 'ROLLBACK_UNAVAILABLE');
+  assert.deepEqual(fx.packageCalls, []);
+  assert.equal(readFileSync(receiptPath, 'utf8'), originalReceipt);
+
+  writeFileSync(old.tarballPath, originalArchive);
+  fx.rejectNext.add(newer.tarballPath);
+  const recovered = await fx.run(newer, '--maintenance');
+  assert.equal(recovered.code, 1, 'rolling back still reports the failed upgrade');
+  assert.equal(recovered.result.rollback?.status, 'restored');
+  assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args[4] === old.tarballPath));
+  assert.equal(readFileSync(receiptPath, 'utf8'), originalReceipt);
+  assert.equal(readFileSync(userPatchPath, 'utf8'), '# employee-owned\n[]\n');
+  assert.equal(JSON.parse(readFileSync(join(fx.profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8')).version, '0.2.0');
+});
+
+test('foundation v1 keeps the workspace recovery barrier on uncertain credential provisioning', async (t) => {
+  let receiptBeforeProvision;
+  const fx = foundationFixture(t, { fetchImpl: async () => {
+    receiptBeforeProvision = JSON.parse(readFileSync(join(fx.profileDir, '.heluo-enterprise-install.json'), 'utf8'));
+    throw new Error('synthetic provisioning error');
+  } });
+  const release = writeFoundationRelease(fx.root);
+  const secret = writeSecretBundle(release.dir);
+  release.metadata.config.secretEmbedded = true;
+  writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
+  const outcome = await fx.run(release);
+  assert.deepEqual(receiptBeforeProvision.forgeEnterprise, foundationMetadata, 'all installation evidence writes precede provisioning');
+  assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
+  assert.equal(existsSync(join(release.dir, secret.file)), true);
+  assert.equal(existsSync(join(fx.profileDir, '.heluo-enterprise-install.json')), false);
+  assert.equal(existsSync(join(dirname(fx.profileDir), '.web.heluo-foundation-lock')), true);
+  assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+});
+
+test('same-version provisioning uncertainty retains the lock without changing packages or receipts', async (t) => {
+  const fx = foundationFixture(t, { fetchImpl: async () => { throw new Error('synthetic provisioning error'); } });
+  const release = writeFoundationRelease(fx.root);
+  assert.equal((await fx.run(release)).code, 0);
+  const receipt = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const previous = readFileSync(receipt);
+  const secret = writeSecretBundle(release.dir);
+  release.metadata.config.secretEmbedded = true;
+  writeFileSync(join(release.dir, METADATA_FILE), JSON.stringify(release.metadata));
+  const outcome = await fx.run(release);
+  assert.deepEqual(outcome.result.rollback, { status: 'unconfirmed', credentials: 'unconfirmed' });
+  assert.deepEqual(readFileSync(receipt), previous);
+  assert.equal(fx.packageCalls.length, 1);
+  assert.equal(existsSync(join(release.dir, secret.file)), true);
+  assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+});
+
+test('foundation v1 accepts folded member URLs and independent literal off switches; legacy still checks O3', () => {
+  const suite = new Map(['devops', 'gitee'].map((member) => [
+    `@heluo/forge-${member}`, `file:///profile/node_modules/${'long-component/'.repeat(7)}forge-${member}/src/index.mjs`,
+  ]));
+  let dump = foundationDump({ engineering: true });
+  for (const [name, url] of suite) dump = dump.replace(`name: '${name}'`, `name: >-\n        ${url}\n      disabled: true`);
+  assert.doesNotThrow(() => verifyFoundationDump(dump, { version: '0.2.0', engineering: true, suiteModules: suite }));
+  assert.throws(() => verifyFoundationDump(dump.replace('disabled: true\n- id: heluo-gitee-gate', 'disabled: !!js true\n- id: heluo-gitee-gate'), {
+    version: '0.2.0', engineering: true, suiteModules: suite,
+  }), { code: 'VERIFY_FAILED' });
+  const legacy = foundationDump().replace(`- id: heluo-enterprise-base\n  name: '${ENTRY_PACKAGE}'\n`, '');
+  assert.doesNotThrow(() => verifyFoundationDump(legacy, { legacy: true }));
+  assert.throws(() => verifyFoundationDump(legacy.replace('id: credentials\n  disabled: true', 'id: credentials\n  disabled: false'), { legacy: true }), { code: 'VERIFY_FAILED' });
+});
+
+test('workspace gate requires both native start rows to await the enterprise base', () => {
+  const webPatchDump = [
+    ['webserver', '@deepseek-ai/dsh-host-webserver'], ['web-runtime', '@deepseek-ai/dsh-web-app'],
+  ].flatMap(([id, name]) => [`- id: ${id}`, `  name: '${name}'`, '  inject:', '    webStartup: true', '    forgeEnterpriseBase: true', '']).join('\n');
+  const dump = foundationDump() + webPatchDump;
+  const options = { version: '0.2.0', webGate: true };
+  assert.doesNotThrow(() => verifyFoundationDump(dump, options));
+  assert.throws(() => verifyFoundationDump(dump.replace('forgeEnterpriseBase: true', 'forgeEnterpriseBase: false'), options), { code: 'VERIFY_FAILED' });
+  assert.throws(() => verifyFoundationDump(dump.replace('dsh-host-webserver', 'other-module'), options), { code: 'VERIFY_FAILED' });
+});
+
+test('foundation v1 never replaces an existing custom profile directory without a manifest', async (t) => {
+  const root = tempRoot(t);
+  const release = writeFoundationRelease(root);
+  const dshHome = join(root, 'dsh-home');
+  const target = join(dshHome, 'profiles', 'company');
+  mkdirSync(target, { recursive: true });
+  const userNote = join(target, 'keep.txt');
+  writeFileSync(userNote, 'employee-owned');
+  const calls = [];
+  const result = await runInit({
+    argv: ['--release', release.dir, '--profile', 'company', '--dsh', writeDsh(root), '--pnpm-from-host'],
+    env: { DSH_HOME: dshHome },
+    exec: async (_bin, args) => {
+      calls.push(args);
+      return { code: 0, stdout: DEFAULT_HOST_VERSION, stderr: '' };
+    },
+  });
+  assert.equal(result.result.error?.code, 'PROFILE_INVALID');
+  assert.deepEqual(calls, [['--version']]);
+  assert.equal(readFileSync(userNote, 'utf8'), 'employee-owned');
+  assert.equal(existsSync(join(dshHome, 'profiles', '.company.heluo-foundation-lock')), false);
+});
+
+test('foundation v1 refuses concurrent maintenance and direct private members before changes', async (t) => {
+  const fx = foundationFixture(t);
+  const release = writeFoundationRelease(fx.root);
+  const lock = join(dirname(fx.profileDir), '.web.heluo-foundation-lock');
+  mkdirSync(lock);
+  assert.equal((await fx.run(release)).result.error?.code, 'FOUNDATION_TRANSACTION_LOCKED');
+  assert.equal(existsSync(lock), true, 'do not release a lock owned by another process');
+  const ambiguous = foundationFixture(t, { manifestOptions: { dependencies: { '@heluo/forge-policy': '0.2.0' } } });
+  assert.equal((await ambiguous.run(release)).result.error?.code, 'FOUNDATION_MEMBER_CONFLICT');
+  assert.deepEqual(ambiguous.packageCalls, []);
+});
+
+test('foundation upgrades a disabled engineering suite with its pair without re-enabling it', async (t) => {
+  const fx = foundationFixture(t);
+  const old = writeFoundationRelease(join(fx.root, 'old'));
+  const newer = writeFoundationRelease(join(fx.root, 'new'), { version: '0.2.1' });
+  const makeSuite = (root, version) => {
+    const manifest = { name: ENGINEERING_PACKAGE, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const suite = writeEngineering(root, { version, bytes: writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]) });
+    fx.deliveries.set(suite.tarballPath, { manifest, members: ['devops', 'gitee'] });
+    return suite;
+  };
+  const oldSuite = makeSuite(join(fx.root, 'old'), '0.2.0');
+  const newSuite = makeSuite(join(fx.root, 'new'), '0.2.1');
+  const installed = join(fx.profileDir, 'node_modules', ...ENGINEERING_PACKAGE.split('/'));
+  let dump = foundationDump({ engineering: true });
+  for (const member of ['devops', 'gitee']) {
+    const path = join(realpathSync(fx.profileDir), 'node_modules', ...ENGINEERING_PACKAGE.split('/'), 'node_modules', '@heluo', `forge-${member}`, 'src', 'index.mjs');
+    dump = dump.replace(`'@heluo/forge-${member}'`, `>-\n        ${pathToFileURL(path).href}`);
+  }
+  fx.dump(dump);
+  assert.equal((await fx.run(old, '--engineering', oldSuite.dir)).code, 0);
+  const profile = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+  profile.dsh.profile.bundles = [ENTRY_PACKAGE];
+  writeFileSync(fx.manifestPath, JSON.stringify(profile));
+  fx.dump(foundationDump());
+  const refused = await fx.run(newer, '--maintenance');
+  assert.equal(refused.result.error?.code, 'ENGINEERING_RELEASE_REQUIRED');
+  const upgraded = await fx.run(newer, '--maintenance', '--engineering', newSuite.dir);
+  assert.equal(upgraded.code, 0, JSON.stringify(upgraded.result));
+  assert.equal(upgraded.result.engineering.selected, false);
+  assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, '0.2.1');
+  assert.deepEqual(JSON.parse(readFileSync(fx.manifestPath, 'utf8')).dsh.profile.bundles, [ENTRY_PACKAGE]);
+});
+
+test('foundation v1 refuses duplicate standalone DOP/Gitee while selecting engineering', async (t) => {
+  for (const standalone of ['@heluo/forge-devops', '@heluo/forge-gitee']) {
+    const fx = foundationFixture(t, { manifestOptions: { bundles: [standalone] } });
+    const release = writeFoundationRelease(fx.root);
+    const engineering = writeEngineering(fx.root, {
+      bytes: writeBundleTarball([{ path: 'package.json', body: JSON.stringify({ name: ENGINEERING_PACKAGE, version: '0.1.30', peerDependencies: { [ENTRY_PACKAGE]: '0.2.0' } }) }]),
+    });
+    const outcome = await fx.run(release, '--engineering', engineering.dir);
+    assert.equal(outcome.result.error?.code, 'ENGINEERING_SELECTION_CONFLICT');
+    assert.deepEqual(fx.packageCalls, []);
+  }
 });

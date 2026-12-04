@@ -345,7 +345,9 @@ export function createIamService(rawConfig, options = {}) {
     getSession() {
       ctx.recheckExclusive();
       const grant = ctx.lastGrant;
-      return sessionView(token.pendingRefused(grant) ? null : grant, ctx.state);
+      // Invalidate the identity immediately; the lifecycle still owns cleanup and status.
+      const unavailable = ctx.disposed || signout.signingOut || token.pendingRefused(grant);
+      return sessionView(unavailable ? null : grant, ctx.state);
     },
 
     hydrate: reconcile.hydrate,

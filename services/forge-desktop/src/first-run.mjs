@@ -19,6 +19,8 @@ const RELEASE_SIDECAR = 'enterprise-plugin/private-release.json';
 const ENGINEERING_MANIFEST = 'engineering-plugin/bundle-manifest.json';
 const MARKER_SCHEMA = 'heluo-first-run/1';
 const BACKUP_RECORD_SCHEMA = 'heluo-profile-backup/1';
+const ENTRY_PACKAGE = '@heluo/forge-enterprise';
+const INSTALL_RECORD = '.heluo-enterprise-install.json';
 
 const SUM_LINE = /^([0-9a-f]{64})  (.+)$/u;
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -230,6 +232,39 @@ export function locateEnterpriseAssets({ candidates = [] } = {}) {
   const inspected = inspectEmployeePackage(identified.directory);
   if (!inspected.ok) fail('ASSETS_INVALID', 'the employee package is not intact', { problems: inspected.problems });
   return { ...identified, ...inspected };
+}
+
+// A first-run marker is not a credential or proof of today's configuration.
+// For a managed install use the verified employee installer to re-read the
+// actual selected profile before the shell will spawn its web process.
+export async function verifyProfileForWorkspace({ profileDir, candidates, loadInstaller, profile, dsh, env, exec, runtimePatch }) {
+  try {
+    const root = JSON.parse(readFileSync(join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8'));
+    const profileManifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+    const bundles = profileManifest.dsh?.profile?.bundles;
+    if (root?.name !== ENTRY_PACKAGE || !Object.hasOwn(profileManifest.dependencies ?? {}, ENTRY_PACKAGE)
+      || !Array.isArray(bundles) || bundles.filter((name) => name === ENTRY_PACKAGE).length !== 1) throw new Error();
+    let receipt;
+    try {
+      receipt = JSON.parse(readFileSync(join(profileDir, INSTALL_RECORD), 'utf8'));
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
+    const identified = identifyEmployeePackage({ candidates });
+    if (identified === null || !regularFileWithin(identified.directory, INSTALLER_PATH)
+      || !regularFileWithin(identified.directory, SUMS_FILE)) throw new Error();
+    const expected = readFileSync(join(identified.directory, SUMS_FILE), 'utf8').split(/\r?\n/u)
+      .map((line) => SUM_LINE.exec(line)).filter((match) => match?.[2] === INSTALLER_PATH);
+    const path = join(identified.directory, INSTALLER_PATH);
+    if (expected.length !== 1 || expected[0][1] !== digestOf(readFileSync(path))) throw new Error();
+    const installer = await loadInstaller(path);
+    await installer.verifyInstalledFoundation({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
+    return { foundation: !allowLegacy };
+  } catch {
+    // Do not send raw dump/config/error details into the desktop logs.
+    fail('WORKSPACE_FOUNDATION_UNVERIFIED', 'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration');
+  }
 }
 
 /** Read the embedded dsh version from runtime-lock.json, or null when unavailable. */
@@ -498,6 +533,9 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     );
   }
   const flags = ['--pnpm-from-host'];
+  // The shell has not started its owned workspace yet (or has stopped it
+  // before retry/reset). Legacy installers never see the maintenance flag.
+  if (capabilities.has('maintenance')) flags.push('--maintenance');
   if (capabilities.has('reinstall-on-store-mismatch')) flags.push('--reinstall-on-store-mismatch');
   if (capabilities.has('pnpm-store') && typeof pnpmStore === 'string' && pnpmStore !== '') flags.push('--pnpm-store', pnpmStore);
   if (capabilities.has('engineering') && typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '') {
@@ -522,6 +560,16 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
       lines: Array.isArray(printed) ? printed : [],
       warnings: Array.isArray(outcome?.warnings) ? outcome.warnings : [],
     });
+  }
+  const result = outcome.result;
+  if (installer.FOUNDATION_CONTRACT_VERSION === 1 && result.foundationStatus !== 'legacy-release'
+    && (result.profile !== profile || !['installed', 'already-installed'].includes(result.status)
+      || result.artifact?.identity !== 'confirmed' || result.verified?.foundation !== true
+      || result.verified?.dumpConfig !== true || result.verified?.profileAligned !== true
+      || result.forgeEnterprise?.contractVersion !== 1 || typeof installer.DEFAULT_HOST_VERSION !== 'string'
+      || result.forgeEnterprise.verifiedDsh !== installer.DEFAULT_HOST_VERSION
+      || (assets.engineeringDirectory && result.engineering?.artifact?.identity !== 'confirmed'))) {
+    fail('FIRST_RUN_FOUNDATION_UNVERIFIED', 'the installer did not verify the selected Foundation, its artifact, and the pinned host; the first run is incomplete');
   }
   return outcome;
 }

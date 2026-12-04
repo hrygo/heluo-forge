@@ -342,11 +342,15 @@ export function buildEmployeePackage(input) {
         sha256: delivery.privateSha256,
       },
     ];
-    // The engineering extension declares no IAM row, so it carries no
-    // configuration: the neutral tarball is the whole of it.
+    // Engineering stays configuration-neutral, but its manifest and Loader
+    // gate must identify the exact private base shipped in this employee package.
     if (input.withEngineering === true) {
-      const engineering = buildPublic({ ...publicInput, entry: ENGINEERING_ENTRY, output: join(staging, 'engineering') });
+      const engineering = buildPublic({ ...publicInput, entry: ENGINEERING_ENTRY,
+        pairedEnterpriseVersion: delivery.privateVersion, output: join(staging, 'engineering') });
       const engineeringRelease = readReleaseManifest(engineering.manifest);
+      if (engineeringRelease.entry.name !== ENGINEERING_ENTRY || engineeringRelease.entry.version !== delivery.privateVersion) {
+        fail('SOURCE_INVALID', 'the engineering artifact does not match the private enterprise base version');
+      }
       const tarballName = basename(engineering.tarball);
       mkdirSync(join(content, 'engineering-plugin'));
       for (const name of [tarballName, 'bundle-manifest.json']) {

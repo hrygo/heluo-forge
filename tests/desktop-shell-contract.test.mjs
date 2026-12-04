@@ -257,6 +257,7 @@ test('every capability the installer lists is an argument it really parses', () 
     'reinstall-on-store-mismatch': [...base, '--reinstall-on-store-mismatch'],
     'pnpm-store': [...base, '--pnpm-store', '/store/v10'],
     engineering: [...base, '--engineering', '/engineering'],
+    maintenance: [...base, '--maintenance'],
   };
   assert.deepEqual([...CAPABILITIES], Object.keys(forms), 'the capabilities the shell may probe are all covered here');
   for (const [capability, argv] of Object.entries(forms)) {

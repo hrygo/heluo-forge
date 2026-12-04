@@ -72,7 +72,7 @@ if (-not ($rules | Where-Object { $_.IdentityReference.Value -eq $current })) { 
   return readFileSync(target, 'utf8');
 }
 
-export function packageSkillsManager({ configText, output, version, dryRun = false, root = repo } = {}) {
+export function packageSkillsManager({ configText, output, version, enterpriseBaseVersion, dryRun = false, root = repo } = {}) {
   const config = parsePackageConfig(configText);
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(version)) fail('VERSION_INVALID', 'provide an explicit private semver version');
   const destination = resolve(output);
@@ -83,7 +83,7 @@ export function packageSkillsManager({ configText, output, version, dryRun = fal
   let staging;
   let outputLock;
   try {
-    const neutral = buildBundle({ root, entry: ENTRY, destination: join(work, 'neutral') });
+    const neutral = buildBundle({ root, entry: ENTRY, destination: join(work, 'neutral'), enterpriseBaseVersion });
     if (version === neutral.manifest.version) fail('VERSION_UNCHANGED', 'private version must differ from the neutral version');
     const entries = readBundleEntries(neutral.tarball, { withContent: true });
     const findings = scanReleaseFiles(entries.map(e => ({ path: e.path, body: e.content })), { publicOnly: true });
@@ -144,8 +144,8 @@ function main(argv) {
   const options = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dry-run') { options.dryRun = true; continue; }
-    const key = { '--config': 'configPath', '--output': 'output', '--version': 'version' }[argv[i]];
-    if (!key || options[key] !== undefined || !argv[i + 1] || argv[i + 1].startsWith('--')) fail('BAD_ARGUMENT', 'usage: package.mjs --config <private.env> --version <private-semver> --output <new-directory> [--dry-run]');
+    const key = { '--config': 'configPath', '--output': 'output', '--version': 'version', '--enterprise-version': 'enterpriseBaseVersion' }[argv[i]];
+    if (!key || options[key] !== undefined || !argv[i + 1] || argv[i + 1].startsWith('--')) fail('BAD_ARGUMENT', 'usage: package.mjs --config <private.env> --version <private-semver> --output <new-directory> [--enterprise-version <base-semver>] [--dry-run]');
     options[key] = argv[++i];
   }
   if (!options.configPath || !options.output || !options.version) fail('BAD_ARGUMENT', '--config, --version and --output are required');

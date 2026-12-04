@@ -14,12 +14,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { apply } from '../src/index.mjs';
-import { createFakeHost, invokeTool, readPatch } from './helpers/fake-host.mjs';
-
-const PATCH_FILE = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
+import { createFakeHost, invokeTool, readGiteeRows } from './helpers/fake-host.mjs';
 
 /** 真仓库：一次提交，afile 已跟踪。git 的全局身份与本机配置不参与（全部走 -c）。 */
 function makeRepo() {
@@ -33,8 +30,7 @@ function makeRepo() {
 }
 
 async function mountWithRepo(repoDir) {
-  const rows = await readPatch(PATCH_FILE);
-  const [policyRow, pluginRow] = rows;
+  const { policyRow, pluginRow } = await readGiteeRows();
   const host = createFakeHost();
   const mountedPolicy = host.mountPolicy({ catalog: policyRow.catalog, audit: policyRow.audit });
   assert.equal(mountedPolicy.ok, true, `策略层挂载失败：${mountedPolicy.error?.message ?? ''}`);

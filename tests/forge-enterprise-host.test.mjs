@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
+import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
+import { ENGINEERING_INSTALL_RECORD_FILE, INSTALL_RECORD_FILE, runInit, verifyInstalledFoundation } from '../scripts/init-enterprise-plugin.mjs';
+import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
+
+const base = '@heluo/forge-enterprise';
+const consumers = ['forge-engineering', 'forge-devops', 'forge-gitee', 'forge-devops-workbench', 'forge-skills-manager', 'forge-experts'];
+const dsh = process.env.DSH_BIN ?? 'dsh';
+const requiredVersion = readFileSync(new URL('../.dsh-version', import.meta.url), 'utf8').trim();
+const hostVersion = spawnSync(dsh, ['--version'], { encoding: 'utf8', timeout: 5000 });
+const actualVersion = hostVersion.status === 0 ? hostVersion.stdout.trim() : null;
+if (process.env.DSH_HOST_PROBE_REQUIRED === '1') {
+  assert.ifError(hostVersion.error);
+  assert.equal(hostVersion.status, 0, `dsh --version failed (${hostVersion.signal ?? `exit ${hostVersion.status}`})`);
+  assert.equal(actualVersion, requiredVersion, 'required Forge Host probes must run with the locked DSH version');
+}
+const skip = actualVersion === requiredVersion ? false : `requires DSH_BIN on ${requiredVersion} (actual: ${actualVersion || 'unavailable'})`;
+const options = { skip, timeout: 90_000 };
+const runtimePatch = fileURLToPath(new URL('../services/forge-desktop/src/foundation-web.patch.yml', import.meta.url));
+const observerPatch = '- insert:\n    - id: probe-foundation\n      name: ./probe-foundation.mjs\n';
+
+let bundles;
+function setup(t, { installedBase = true, selectedBase = true, installed = consumers, selected = installed, oldBase = false, disabledIam = false, managed = false, disableHmr = false, existingHooks = false, shadowed = false, directInternal = false, hostProbe = true } = {}) {
+  bundles ??= (() => {
+    const output = mkdtempSync(join(tmpdir(), 'forge-host-artifacts-'));
+    process.on('exit', () => rmSync(output, { recursive: true, force: true }));
+    return Object.fromEntries([...consumers, 'forge-enterprise', 'older-enterprise', 'older-engineering', 'older-devops', 'older-gitee'].map((name) => [name, buildBundle({
+      entry: `@heluo/${name.replace(/^older-/u, 'forge-')}`, destination: join(output, name),
+      ...(name.startsWith('older-') ? { version: '0.0.9' } : {}),
+    })]));
+  })();
+  const root = mkdtempSync(join(tmpdir(), 'forge-foundation-host-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const profile = 'forgeharnessprobe';
+  const dir = join(home, 'profiles', profile);
+  mkdirSync(home);
+  const npmrc = join(root, 'npmrc');
+  writeFileSync(npmrc, '');
+  const env = {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
+    DSH_HOME: home, DSH_TELEMETRY_MODE: 'DISABLED', HELUO_FORGE_STORE_DIRECTORY: join(root, 'credentials'),
+    XDG_CONFIG_HOME: join(root, 'config'), XDG_CACHE_HOME: join(root, 'cache'), XDG_DATA_HOME: join(root, 'data'),
+    pnpm_config_registry: 'http://127.0.0.1:9', pnpm_config_store_dir: join(root, 'store'),
+    pnpm_config_userconfig: npmrc, pnpm_config_offline: 'true', pnpm_config_ignore_scripts: 'true',
+    FORGE_HOST_RESULT: join(root, 'result.json'),
+    FORGE_EXPECT_VERSION: bundles['forge-enterprise'].manifest.version,
+  };
+  function run(...args) {
+    const result = spawnSync(dsh, args, { env, cwd: root, encoding: 'utf8', timeout: 40_000 });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.error?.message ?? result.stderr}\n${result.stdout.slice(-3500)}`);
+    return result;
+  }
+  run('--profile', profile, '--from-default-profile', 'web', '--dump-config');
+  const path = join(dir, 'package.json');
+  const original = JSON.parse(readFileSync(path, 'utf8'));
+  const withBase = installedBase ? [bundles[oldBase ? 'older-enterprise' : 'forge-enterprise'].tarball] : [];
+  const initial = [...withBase, ...installed.map((name) => bundles[name].tarball)];
+  if (initial.length > 0) run('plugin', '--profile', profile, 'add', ...initial, '--offline', '--ignore-scripts');
+  if (shadowed) run('plugin', '--profile', profile, 'add', bundles['older-devops'].tarball, bundles['older-gitee'].tarball, '--offline', '--ignore-scripts');
+  if (directInternal) {
+    const name = '@heluo/forge-brand';
+    const source = join(dir, 'node_modules', '@heluo', 'forge-enterprise', 'node_modules', name);
+    const standalone = join(root, 'old-layout-brand.tgz');
+    const original = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
+    // The fixture models a previous direct dependency with the same Host
+    // surface, not a broken provider that would independently fail injection.
+    writeFileSync(standalone, writeBundleTarball(readBundleEntries(bundles['forge-enterprise'].tarball, { withContent: true })
+      .filter(({ path }) => path.startsWith(`node_modules/${name}/`))
+      .map(({ path, content, mode }) => ({ path: path.slice(`node_modules/${name}/`.length), body: content, mode: Number.parseInt(mode, 8) }))));
+    run('plugin', '--profile', profile, 'add', standalone, '--offline', '--ignore-scripts');
+    assert.equal(JSON.parse(readFileSync(join(dir, 'node_modules', name, 'package.json'), 'utf8')).version, original.version);
+  }
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  manifest.dsh.profile.bundles = [...original.dsh.profile.bundles, ...selectedBase ? [base] : [], ...selected.map((name) => `@heluo/${name}`)];
+  writeFileSync(path, JSON.stringify(manifest));
+  const patch = [
+    managed && '- id: plugin-manager\n  disabled: false\n',
+    disableHmr && '- id: hmr\n  disabled: true\n',
+    disabledIam && '- id: heluo-iam\n  disabled: true\n',
+    hostProbe && observerPatch,
+  ].filter(Boolean).join('');
+  writeFileSync(join(dir, 'cordis.patch.yml'), patch || '[]\n');
+  if (hostProbe) writeFileSync(join(dir, 'probe-foundation.mjs'), readFileSync(new URL('./support/forge-enterprise-host.mjs', import.meta.url)));
+  if (managed) {
+    const { manifest: pkg, tarball } = bundles['forge-enterprise'];
+    writeFileSync(join(dir, '.heluo-enterprise-install.json'), JSON.stringify({
+      schema: 1, package: base, version: pkg.version,
+      tarballSha256: createHash('sha256').update(readFileSync(tarball)).digest('hex'),
+      installedTreeSha256: 'a'.repeat(64),
+      ...(managed === 'unverified' ? {} : { forgeEnterprise: pkg.forgeEnterprise }),
+    }));
+  }
+  if (existingHooks) {
+    env.FORGE_FIXTURE_HOOK_LOG = join(root, 'hook.log');
+    const makeHook = (name) => `module.exports.hooks = {preResolution() { require('node:fs').appendFileSync(process.env.FORGE_FIXTURE_HOOK_LOG, '${name}\\n'); }};\n`;
+    const local = join(realpathSync(dir), '.pnpmfile.cjs');
+    if (existingHooks === 'shared') {
+      env.pnpm_config_global_pnpmfile = local;
+      writeFileSync(local, `module.exports.hooks = {afterAllResolved(lockfile) {
+        require('node:fs').appendFileSync(process.env.FORGE_FIXTURE_HOOK_LOG, 'shared\\n');
+        return lockfile;
+      }};\n`);
+    } else {
+      const previous = join(root, 'global-pnpmfile.cjs');
+      env.pnpm_config_global_pnpmfile = previous;
+      writeFileSync(previous, makeHook('global'));
+      writeFileSync(local, makeHook('local'));
+    }
+  }
+  return {
+    env, dir, root, profile, bundles, manifest,
+    dump: () => run('--profile', profile, '--dump-config').stdout,
+    boot(input = {}) {
+      env.FORGE_HOST_INPUT = JSON.stringify(input);
+      run('--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open');
+      assert.ok(existsSync(env.FORGE_HOST_RESULT), 'Host probe ran');
+      return JSON.parse(readFileSync(env.FORGE_HOST_RESULT, 'utf8'));
+    },
+  };
+}
+
+const pipelinePackages = consumers.map((name) => `@heluo/${name}`);
+const childIds = ['heluo-engineering-ui', 'heluo-issue-delivery-skill', 'forge-devops', 'heluo-gitee', 'heluo-devops-workbench', 'heluo-skills-manager', 'forge-experts'];
+
+test('strict native Host verification fails rather than skipping a wrong DSH executable', () => {
+  const env = { ...process.env, DSH_BIN: process.execPath };
+  // Invoke an independent runner rather than inheriting the outer test worker.
+  delete env.NODE_TEST_CONTEXT;
+  const run = (required) => spawnSync(process.execPath, [
+    '--test', '--test-reporter=tap', '--test-name-pattern=with no base package$', fileURLToPath(import.meta.url),
+  ], { encoding: 'utf8', timeout: 15_000, env: { ...env, DSH_HOST_PROBE_REQUIRED: required } });
+  const optional = run('0');
+  assert.ifError(optional.error);
+  assert.equal(optional.status, 0, optional.stdout);
+  assert.match(optional.stdout, /# SKIP requires DSH_BIN/u);
+  const required = run('1');
+  assert.ifError(required.error);
+  assert.equal(required.status, 1, required.stdout);
+  assert.match(required.stdout, /required Forge Host probes must run with the locked DSH version/u);
+});
+
+for (const [label, settings] of [
+  ['no base package', { installedBase: false, selectedBase: false }],
+  ['base installed but not selected', { selectedBase: false }],
+  ['base assembled for a different peer version', { oldBase: true }],
+  ['base selected but IAM disabled', { disabledIam: true }],
+]) {
+  test(`native Host suppresses downstream rows and Client paths with ${label}`, options, (t) => {
+    const { before } = setup(t, settings).boot();
+    assert.equal(before.policyRows, settings.installedBase === false || settings.selectedBase === false ? 0 : 1);
+    assert.deepEqual(before.clients.filter((name) => pipelinePackages.includes(name)), []);
+    assert.deepEqual(before.rows.filter(({ id }) => childIds.includes(id)), []);
+    assert.equal(Boolean(before.base), settings.oldBase === true, 'a different healthy base still waits for matching downstream peers');
+  });
+}
+
+test('one current base gates every downstream, deduplicates suite members, and withdraws on live dependency loss', options, (t) => {
+  const result = setup(t).boot({ reload: 'drop-iam' });
+  assert.equal(result.before.policyRows, 1);
+  assert.equal(result.before.base?.contractVersion, 1);
+  assert.equal(result.before.base?.profile, 'forgeharnessprobe');
+  for (const id of childIds) assert.equal(result.before.rows.filter((row) => row.id === id).length, 1, id);
+  assert.deepEqual(result.before.clients.filter((name) => pipelinePackages.includes(name)).sort(), pipelinePackages.slice().sort());
+  assert.equal(result.after.base, null);
+  assert.deepEqual(result.after.rows.filter(({ id }) => childIds.includes(id)), []);
+  assert.deepEqual(result.after.clients.filter((name) => pipelinePackages.includes(name)), []);
+});
+
+
+test('a verified managed base blocks native disable, removal and replacement, not optional enable/disable', options, (t) => {
+  const fixture = setup(t, { managed: true, installed: ['forge-engineering'], selected: [], existingHooks: true });
+  const privateMember = join(fixture.root, 'private-member.tgz');
+  writeFileSync(privateMember, writeBundleTarball([{ path: 'package.json', body: JSON.stringify({ name: '@heluo/forge-iam', version: '0.0.9' }) }]));
+  const { before, manager: observed } = fixture.boot({ manage: true, replacement: fixture.bundles['older-enterprise'].tarball, privateMember, editEngineering: true });
+  assert.equal(before.protection?.state, 'active', JSON.stringify({protection: before.protection, observed}));
+  assert.equal(before.base?.version, fixture.bundles['forge-enterprise'].manifest.version);
+  assert.equal(observed.reason, 'management-required');
+  assert.equal(observed.disable, 'management-required');
+  assert.equal(observed.remove, 'not-removable');
+  assert.equal(observed.rowDisable, 'management-required');
+  assert.equal(observed.official.length, 7);
+  for (const { patchId, enabled, readOnlyReason, reason } of observed.official) {
+    assert.equal(enabled, false, patchId);
+    assert.equal(readOnlyReason, 'management-required', patchId);
+    assert.equal(reason, 'management-required', patchId);
+  }
+  assert.match(observed.replacement?.diagnostic ?? '', /FORGE_MANAGED_PACKAGE/u);
+  assert.match(observed.privateMember?.diagnostic ?? '', /FORGE_INTERNAL_PACKAGE/u);
+  assert.equal(observed.installationUnchanged, true);
+  assert.equal(observed.engineeringInitiallyReadOnly, null);
+  assert.equal(observed.engineeringInitiallyEnabled, false);
+  assert.equal(observed.engineeringEnabled, true);
+  assert.equal(observed.engineeringDisabled, true);
+  assert.deepEqual(observed.engineeringOverrides, { 'forge-devops': 9000, 'heluo-gitee': 9000 });
+  const hooks = readFileSync(fixture.env.FORGE_FIXTURE_HOOK_LOG, 'utf8').split('\n');
+  assert.ok(hooks.includes('local'));
+  assert.ok(hooks.includes('global'));
+});
+
+test('managed protection and ordinary installation work from cold start without HMR or duplicate hooks', options, (t) => {
+  const fixture = setup(t, { managed: true, installed: [], disableHmr: true, existingHooks: 'shared' });
+  const name = 'fixture-personal-bundle';
+  const tarball = join(fixture.root, `${name}.tgz`);
+  writeFileSync(tarball, writeBundleTarball([
+    { path: 'package.json', body: JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }) },
+    { path: 'cordis.patch.yml', body: '[]\n' },
+  ]));
+  const { before, manager } = fixture.boot({ manage: true, replacement: fixture.bundles['older-enterprise'].tarball, personal: { name, tarball } });
+  assert.equal(before.hmr, false);
+  assert.equal(before.protection?.state, 'active');
+  assert.equal(manager.reason, 'management-required');
+  assert.equal(manager.disable, 'management-required');
+  assert.equal(manager.remove, 'not-removable');
+  assert.match(manager.replacement?.diagnostic ?? '', /FORGE_MANAGED_PACKAGE/u);
+  assert.equal(manager.installationUnchanged, true);
+  assert.deepEqual(manager.personalBundle, { error: null, installed: true, enabled: false, readOnlyReason: null, hooks: ['shared'] });
+  const installed = JSON.parse(readFileSync(join(fixture.dir, 'node_modules', name, 'package.json'), 'utf8'));
+  assert.equal(installed.version, '1.0.0');
+});
+
+test('old receipts cannot enable native management protection', options, (t) => {
+  const { before } = setup(t, { managed: 'unverified', installed: [], selected: [] }).boot();
+  assert.equal(before.protection?.state, 'unverified');
+  assert.equal(before.protection?.reason, 'receipt-not-verified');
+  assert.equal(before.base?.contractVersion, 1, 'management is not the base service owner');
+});
+
+test('exact-pinned suite cannot run mismatched unselected direct members', options, (t) => {
+  const fixture = setup(t, { installed: ['forge-engineering'], shadowed: true });
+  const { before } = fixture.boot();
+  assert.ok(before.base);
+  assert.ok(before.clients.includes('@heluo/forge-engineering'));
+  const { version } = fixture.bundles['forge-engineering'].manifest;
+  assert.equal(before.rows.find(({ id }) => id === 'forge-devops')?.version, version);
+  for (const [name, path] of [['forge-devops', before.devopsClient], ['forge-gitee', before.giteeClient]]) {
+    const direct = JSON.parse(readFileSync(join(fixture.dir, 'node_modules', '@heluo', name, 'package.json'), 'utf8'));
+    assert.equal(direct.version, '0.0.9');
+    assert.notEqual(path, null);
+    const embedded = realpathSync(join(fixture.dir, 'node_modules', '@heluo', 'forge-engineering', 'node_modules', '@heluo', name));
+    assert.ok(realpathSync(path).startsWith(`${embedded}${sep}`), path);
+  }
+});
+
+test('an unavailable pnpm guard does not drop native row and removal protection', options, (t) => {
+  const fixture = setup(t, { managed: true, installed: [], selected: [] });
+  fixture.env.FORGE_MANAGED_PROFILE_DIR = join(fixture.root, 'other-profile');
+  const { before, readOnly } = fixture.boot({ inspectProtection: true });
+  assert.equal(before.protection?.state, 'unavailable', 'never claim replacement is protected');
+  assert.deepEqual(readOnly, { base: 'management-required', official: 'management-required' });
+});
+
+test('base readiness refuses an independently installed private member', options, (t) => {
+  const { before } = setup(t, { installed: ['forge-engineering'], directInternal: true }).boot();
+  assert.equal(before.base, null);
+  assert.deepEqual(before.clients, []);
+});
+
+for (const disabledIam of [false, true]) {
+  test(`managed desktop startup ${disabledIam ? 'withholds URL without a mounted base' : 'announces URL without requiring IAM login'}`, options, async (t) => {
+    const fixture = setup(t, { installed: [], disabledIam, hostProbe: false });
+    const runtime = createRuntime({
+      beforeStart: async () => ({ foundation: true }),
+      spawn: (foundation) => {
+        const child = spawn(dsh, ['--profile', fixture.profile, ...(foundation ? ['--patch', runtimePatch] : []), '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+          env: fixture.env, cwd: fixture.root, stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        return {
+          kill: (signal) => child.kill(signal),
+          exited: new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal }))),
+          output: child.stdout, errors: child.stderr,
+        };
+      },
+    });
+    try {
+      if (disabledIam) {
+        await assert.rejects(runtime.start(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
+        assert.equal(runtime.snapshot().origin, null);
+      } else {
+        assert.match((await runtime.start()).origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
+      }
+    } finally {
+      await runtime.stop();
+    }
+  });
+}
+
+
+test('real offline v1 installer preserves optional suite state and a named policy audit override through rollback and upgrade', options, async (t) => {
+  const fixture = setup(t, { installedBase: false, selectedBase: false, installed: [] });
+  const { dir, root, profile, env } = fixture;
+  const launcher = process.env.DSH_BIN ?? dsh;
+  const materialize = (name, suite = false) => {
+    const { tarball, manifest } = fixture.bundles[name];
+    const directory = dirname(tarball);
+    const content = readFileSync(tarball);
+    writeFileSync(join(directory, suite ? 'bundle-manifest.json' : 'private-release.json'), JSON.stringify({
+      schema: 'heluo-private-release/1', entry: { name: manifest.name, version: manifest.version },
+      config: { secretEmbedded: false },
+      tarball: { name: basename(tarball), bytes: content.length, sha256: createHash('sha256').update(content).digest('hex') },
+    }));
+    return directory;
+  };
+  const older = materialize('older-enterprise');
+  const newer = materialize('forge-enterprise');
+  const oldSuite = materialize('older-engineering', true);
+  const newSuite = materialize('forge-engineering', true);
+  let refuseNextDump = false;
+  let injectAfterWrite = false;
+  const exec = async (bin, args, options) => {
+    const changesPackages = args[0] === 'plugin' && ['add', 'remove'].includes(args[3]);
+    if (args.includes('--dump-config') && refuseNextDump) {
+      refuseNextDump = false;
+      return { code: 1, stdout: '', stderr: 'synthetic verification failure after native add' };
+    }
+    const result = spawnSync(bin, changesPackages ? [...args, '--offline', '--ignore-scripts'] : args, {
+      env: options.env ?? env, cwd: root, encoding: 'utf8', timeout: 30_000, input: options.input,
+    });
+    if (result.status === 0 && changesPackages && injectAfterWrite) {
+      injectAfterWrite = false;
+      refuseNextDump = true;
+    }
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const run = (release, suite, ...flags) => runInit({
+    argv: ['--release', release, '--engineering', suite, '--profile', profile, '--json', ...flags], env, home: env.HOME, exec,
+  });
+  const assertReady = async () => verifyInstalledFoundation({ profile, dsh: launcher, env, exec, runtimePatch });
+  const fresh = await run(older, oldSuite);
+  assert.equal(fresh.result.status, 'installed', JSON.stringify(fresh.result));
+  assert.equal(fresh.result.mounted, 'unknown');
+  assert.equal((await run(older, oldSuite)).result.status, 'already-installed');
+  await assertReady();
+
+  const localFile = join(dir, 'cordis.patch.yml');
+  const oldGuard = '- id: heluo-gitee\n  name: "@heluo/forge-gitee"\n  config:\n    host: gitee.corp.example\n';
+  writeFileSync(localFile, oldGuard);
+  const guarded = await run(newer, newSuite, '--maintenance');
+  assert.equal(guarded.result.error?.code, 'VERIFY_FAILED', JSON.stringify(guarded.result));
+  assert.match(guarded.result.error.message, /不匹配的 name 守卫/u);
+  assert.equal(readFileSync(localFile, 'utf8'), oldGuard);
+  assert.equal(guarded.result.rollback?.status, 'restored');
+  writeFileSync(localFile, '[]\n');
+  await assertReady();
+
+  const suiteName = '@heluo/forge-engineering';
+  const profileFile = join(dir, 'package.json');
+  const manifest = JSON.parse(readFileSync(profileFile));
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => name !== suiteName);
+  writeFileSync(profileFile, JSON.stringify(manifest));
+  const policyOverride = `# employee settings stay unchanged
+- id: heluo-policy
+  name: '@heluo/forge-policy'
+  config:
+    audit:
+      sink: file
+      keepDays: 17
+`;
+  writeFileSync(localFile, `${policyOverride}${observerPatch}`);
+  const checkEffectiveAudit = () => {
+    const row = fixture.dump().split(/\r?\n(?=- id: |# == )/u).find(item => /^- id: heluo-policy\r?\n/u.test(item));
+    assert.match(row ?? '', /^ {4,}sink: file\r?$/mu);
+    assert.match(row ?? '', /^ {4,}keepDays: 17\r?$/mu);
+  };
+  checkEffectiveAudit();
+  const data = join(dir, 'user-fixture.txt');
+  writeFileSync(data, 'employee fixture');
+  const logs = join(env.DSH_HOME, 'logs');
+  mkdirSync(logs, { recursive: true });
+  const auditLog = join(logs, `forge-policy-${new Date().toISOString().slice(0, 10)}.jsonl`);
+  writeFileSync(auditLog, '{"action":"fixture-existing-audit-entry"}\n', { flag: 'wx' });
+  const userFiles = [localFile, data, auditLog];
+  const userSnapshot = userFiles.map(path => readFileSync(path));
+  const contents = () => [join(dir, INSTALL_RECORD_FILE), join(dir, ENGINEERING_INSTALL_RECORD_FILE), ...userFiles].map(path => readFileSync(path));
+  const snapshot = contents();
+  injectAfterWrite = true;
+  const failed = await run(newer, newSuite, '--maintenance');
+  assert.equal(failed.result.error?.code, 'VERIFY_FAILED');
+  assert.equal(failed.result.rollback?.status, 'restored', JSON.stringify(failed.result));
+  assert.deepEqual(JSON.parse(readFileSync(profileFile)), manifest);
+  assert.deepEqual(contents(), snapshot);
+  await assertReady();
+
+  const upgraded = await run(newer, newSuite, '--maintenance');
+  assert.equal(upgraded.result.status, 'installed', JSON.stringify(upgraded.result));
+  assert.ok(!JSON.parse(readFileSync(profileFile)).dsh.profile.bundles.includes(suiteName));
+  assert.equal(JSON.parse(readFileSync(join(dir, 'node_modules', suiteName, 'package.json'))).version, upgraded.result.entry.version);
+  await assertReady();
+  checkEffectiveAudit();
+  const { before: cold } = fixture.boot();
+  assert.equal(cold.base?.version, upgraded.result.entry.version);
+  assert.equal(cold.policyRows, 1);
+  assert.equal(cold.policyMounted, true);
+  assert.deepEqual(cold.policyAudit, { sink: 'file', keepDays: 17 });
+  assert.deepEqual(userFiles.map(path => readFileSync(path)), userSnapshot);
+});

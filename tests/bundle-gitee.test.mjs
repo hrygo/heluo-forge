@@ -13,7 +13,7 @@ import { auditTarball, npmLaunch, parsePackOutput } from '../scripts/lib/bundle-
 
 // 归属：docs/teamflow/20261029-r4-forge-gitee PRD AC-2 / AC-3 / AC-5（安装单元闭包、分发白名单、
 // 产物与工作区一致）与 AC-24 / AC-25（证据与登记是交付物的一部分）。
-// 规则本身由 scripts/lib/bundle-rules.mjs 提供，这里补的是"这个包作为单安装单元"的真实产物证据：
+// 规则本身由 scripts/lib/bundle-rules.mjs 提供，这里核对真实 Gitee 和企业底座的交付制品：
 // 真实 buildBundle、真实 npm pack、真实 tgz 字节，而不是清单里写了什么。
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,23 +53,24 @@ function readTarball(path) {
   return entries;
 }
 
-test('安装单元把 workspace 依赖闭包成真版本，产物里只有一个已声明的成员（AC-3）', () => {
+test('Gitee 产物将必选底座 peer 固定为真实发布版本，不带任何运行时副本（AC-3）', () => {
   const source = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
-  assert.equal(source.dependencies['@heluo/forge-policy'], 'workspace:*', '工作区只留源码清单');
+  assert.equal(source.peerDependencies['@heluo/forge-enterprise'], 'workspace:*');
+  assert.notEqual(source.peerDependenciesMeta?.['@heluo/forge-enterprise']?.optional, true);
 
   withTemp('gitee-bundle-', (dir) => {
-    const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir });
+    const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir, version: '2.3.4' });
     const artifact = readTarball(built.tarball);
     const manifest = JSON.parse(artifact.get('package/package.json').toString('utf8'));
 
     assert.equal(manifest.name, '@heluo/forge-gitee');
-    assert.match(manifest.dependencies['@heluo/forge-policy'], /^\d+\.\d+\.\d+$/u, '安装单元必须是真版本');
-    assert.deepEqual(manifest.bundledDependencies, ['@heluo/forge-policy'], '闭包成员必须声明为 bundled');
-    assert.deepEqual(manifest.peerDependencies, { react: '>=18' }, '宿主 peer 原样保留（不进闭包）');
-    assert.deepEqual(manifest.peerDependenciesMeta, { react: { optional: true } }, '宿主 peer 必须是 optional');
-    assert.equal(artifact.has('package/node_modules/react/package.json'), false, '宿主 peer 不得进包');
+    assert.equal(manifest.dependencies, undefined, '底座由目标 profile 提供');
+    assert.equal(manifest.bundledDependencies, undefined);
+    assert.deepEqual(manifest.peerDependencies, { '@heluo/forge-enterprise': '2.3.4', react: '>=18' });
+    assert.deepEqual(manifest.peerDependenciesMeta, { react: { optional: true } }, '只有宿主 React 是可选 peer');
     assert.equal(manifest.devDependencies, undefined);
-    assert.ok(artifact.has('package/node_modules/@heluo/forge-policy/package.json'), '被闭包成员必须真的进包');
+    assert.ok(![...artifact.keys()].some(path => path.startsWith('package/node_modules/')), '产物不得内嵌策略、底座或 React');
+    assert.match(artifact.get('package/cordis.patch.yml').toString('utf8'), /'forgeEnterpriseBase@2\.3\.4': true/u);
     assert.equal(JSON.stringify(manifest).includes('workspace:'), false, '产物里不许残留 workspace 协议');
     const packed = [...artifact.keys()].map((path) => ({ path: path.replace(/^package\//u, '') }));
     assert.deepEqual(auditTarball({ label: 'forge-gitee', manifest, packed }), []);
@@ -124,17 +125,15 @@ test('分发内容就是产物内容：源码、补丁层与 README，无测试�
     assert.equal(path.startsWith('lib/') || path.startsWith('dist/'), false, `分发内容不该含编译产物 ${path}`);
   }
 
-  // 声明与实际必须同一份：dry-run 的文件集 = 产物文件集（减掉闭包成员的 node_modules 部分）。
+  // 声明与实际必须同一份：本产物不带任何 node_modules。
   withTemp('gitee-pack-', (dir) => {
     const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir });
-    const shipped = [...readTarball(built.tarball).keys()]
-      .map((path) => path.replace(/^package\//u, ''))
-      .filter((path) => !path.startsWith('node_modules/'));
+    const shipped = [...readTarball(built.tarball).keys()].map((path) => path.replace(/^package\//u, ''));
     assert.deepEqual(shipped.sort(), [...paths].sort(), '分发清单与产物内容不一致');
   });
 });
 
-test('产物入口与工作区逐字节一致，缺失或被改动都能被测出来（AC-5）；补丁层随包分发且含受控写目录（AC-11）', () => {
+test('产物入口与工作区逐字节一致，缺失或被改动都能被测出来（AC-5）；业务补丁随包分发，受控写目录只在底座制品（AC-11）', () => {
   withTemp('gitee-artifact-', (dir) => {
     const built = buildBundle({ root, entry: '@heluo/forge-gitee', destination: dir });
     const artifact = readTarball(built.tarball);
@@ -149,20 +148,23 @@ test('产物入口与工作区逐字节一致，缺失或被改动都能被测�
     assert.equal(artifact.has('package/lib/index.mjs'), false, '不得有编译产物');
     assert.equal(artifact.has('package/dist/index.mjs'), false, '不得有编译产物');
 
-    // AC-11：受控面（补丁层）是交付物的一部分——它必须真的进包、与工作区逐字节一致，
-    // 且目录只有 6 条受控写（P0 起读动作不登记，按 out-of-scope 透传）。只在源码断言会漏掉
-    // `files` 白名单或打包遗漏：那种情况下用户装到的包与通过用例的树是两个东西。
+    // 两份制品分别承担业务门与唯一目录，源码断言不能代替归档里的实际字节。
     const patchPath = 'package/cordis.patch.yml';
-    assert.ok(artifact.has(patchPath), '产物里必须有补丁层（依赖它挂载策略与工具面）');
+    assert.ok(artifact.has(patchPath), '产物里必须有补丁层（依赖它按底座服务装配工具面）');
     const patchBytes = artifact.get(patchPath);
     assert.equal(
       sha256(patchBytes),
       sha256(readFileSync(join(packageDir, 'cordis.patch.yml'))),
       '产物补丁层必须与工作区逐字节一致（无构建期改写）',
     );
-    // 目录行用「行首 - { action:」定位：文件头注释里也提到动作名，按行取行才不会把散文当目录。
-    const catalogRows = patchBytes
-      .toString('utf8')
+    const patch = patchBytes.toString('utf8');
+    assert.match(patch, /^ {4}- id: heluo-gitee-gate$/mu);
+    assert.match(patch, /inject: \{ forgeEnterpriseBase: true,/u);
+    assert.doesNotMatch(patch, /@heluo\/forge-policy|^\s*catalog:/mu);
+    const baseBundle = buildBundle({ root, entry: '@heluo/forge-enterprise', destination: dir });
+    const basePatch = readTarball(baseBundle.tarball).get(patchPath);
+    assert.ok(basePatch, '底座产物必须包含共享策略层');
+    const catalogRows = basePatch.toString('utf8')
       .split('\n')
       .filter((line) => /^\s*-\s*\{\s*action:/u.test(line));
     assert.equal(

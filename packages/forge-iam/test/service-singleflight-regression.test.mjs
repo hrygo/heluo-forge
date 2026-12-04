@@ -109,6 +109,60 @@ test('signOut invalidates attempt synchronously before deferred work', async (t)
   assert.notEqual(next.authorizationUrl, first.authorizationUrl);
 });
 
+test('getSession withdraws identity as soon as sign-out starts and while cleanup is pending', async (t) => {
+  const credentials = new MemoryCredentials();
+  await seed(credentials);
+  const service = createService(credentials);
+  t.after(() => service.dispose());
+  await service.hydrate();
+  assert.equal(service.getSession().signedIn, true);
+
+  const entered = deferred();
+  const release = deferred();
+  const readRecord = credentials.readRecord.bind(credentials);
+  credentials.readRecord = async (key) => {
+    if (key === 'heluo-iam/session') {
+      entered.resolve();
+      await release.promise;
+    }
+    return readRecord(key);
+  };
+  const hidden = { status: 'ready', signedIn: false, principal: undefined, accessExpiresAt: null, scope: null };
+  const pending = service.signOut();
+  try {
+    assert.deepEqual(service.getSession(), hidden, 'the current login is withdrawn before storage work begins');
+    await entered.promise;
+    assert.deepEqual(service.getSession(), hidden, 'the identity is withheld without claiming sign-out completed');
+    assert.equal(service.getView().state, 'ready', 'the display state remains owned by the sign-out flow');
+  } finally {
+    release.resolve();
+    await pending;
+  }
+  assert.deepEqual(service.getSession(), { ...hidden, status: 'signed-out' });
+});
+
+test('getSession withdraws identity during disposal, before grant cleanup', async (t) => {
+  const credentials = new MemoryCredentials();
+  await seed(credentials);
+  let duringDispose;
+  const service = createService(credentials, {
+    logRenewal: (event, fields) => {
+      if (event === 'renewal-cancelled' && fields.reason === 'disposed') duringDispose = service.getSession();
+    },
+  });
+  t.after(() => service.dispose());
+  await service.hydrate();
+  assert.equal(service.getSession().signedIn, true);
+  const stored = await credentials.readRecord('heluo-iam/session');
+
+  await service.dispose();
+
+  const hidden = { status: 'ready', signedIn: false, principal: undefined, accessExpiresAt: null, scope: null };
+  assert.deepEqual(duringDispose, hidden, 'a disposed provider must not publish identity from its retained grant');
+  assert.deepEqual(service.getSession(), { ...hidden, status: 'signed-out' });
+  assert.deepEqual(await credentials.readRecord('heluo-iam/session'), stored, 'disposal is not logout');
+});
+
 test('trusted provider replacement invalidates the old authorization attempt', async (t) => {
   const a = new MemoryCredentials();
   const b = new MemoryCredentials();

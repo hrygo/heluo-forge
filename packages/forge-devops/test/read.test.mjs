@@ -169,9 +169,12 @@ test('只读 runner 两个动作、两条路由：change.read 走 readChange，c
       };
     },
   };
-  const iam = { getSession: () => ({
-    status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
-  }), getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }) };
+  const iam = {
+    getSession: () => ({
+      status: 'ready', signedIn: true, principal: { issuer: 'https://iam.example.invalid', subject: 'employee-1' },
+    }),
+    getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'login-1' }),
+  };
   const { service } = mount({ reader, iam });
   const listed = await service.read({ action: 'change.list', target: '@me', status: 'open' });
   assert.deepEqual(seen, [{ action: 'change.list', target: '@me', status: 'open' }]);

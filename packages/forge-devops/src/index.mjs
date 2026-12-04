@@ -35,7 +35,7 @@ import { writeArtifact } from './artifacts.mjs';
 import { CONTEXT_REASONS, cardReadyFor, displayableChange, normalizeChangeRecord } from './change-context.mjs';
 import { commandFaceStatus, registerEntry } from './entry.mjs';
 import { createDevopsFlow, requestedTargetOf } from './flow.mjs';
-import { withEmployeeSession } from './employee-session.mjs';
+import { requireEmployeeSession } from './employee-session.mjs';
 import { createPolicyGuard } from './policy-guard.mjs';
 import { CLI_FIELDS, CLI_ORIGINS, CLI_PAGE_HINT, CLI_REASONS, deriveSourceType } from './cli-config.mjs';
 import { DEFAULT_ENTRY_ID, createCliAccess } from './cli-access.mjs';
@@ -660,27 +660,33 @@ export function apply(ctx, rawConfig = {}) {
       // 先判动作与目标，再碰适配器：未登记动作不得产生任何调用。
       assertReadRequest(action, target);
       const requestedTarget = typeof target === 'string' ? target.trim() : target;
-      // 同一 admission：读也要经过策略门禁与必要审计，拒绝时适配器零调用。
-      const admitted = await policy.executeAction(
-        ctx,
-        action,
-        {
-          name: 'devops.read',
-          arguments: { target: requestedTarget },
-          agent: undefined,
-          callId: `devops-read-${(callSeq += 1)}`,
-          signal: undefined,
-        },
-        async () => {
-          const selectedReader = reader;
-          const read = () => selectedReader.read({ action, target: requestedTarget, status });
-          // The owned reader checks at the CLI dispatch boundary. Injected
-          // readers also need admission when called through the Forge service.
-          const requireSession = action === 'change.list' && !(ownedFlow && selectedReader === flow?.reader);
-          const result = await (requireSession ? withEmployeeSession(ctx, read) : read());
-          return normalizeReadResult({ action, target: requestedTarget, result });
-        },
-      );
+      const assertCurrent = action === 'change.list' ? requireEmployeeSession(ctx) : undefined;
+      // 同一 admission：策略等待不能把旧请求移交给新会话。
+      let admitted;
+      try {
+        admitted = await policy.executeAction(
+          ctx,
+          action,
+          {
+            name: 'devops.read',
+            arguments: { target: requestedTarget },
+            agent: undefined,
+            callId: `devops-read-${(callSeq += 1)}`,
+            signal: undefined,
+          },
+          async () => {
+            assertCurrent?.();
+            return normalizeReadResult({
+              action,
+              target: requestedTarget,
+              result: await reader.read({ action, target: requestedTarget, status }),
+            });
+          },
+        );
+      } finally {
+        // Covers policy settlement and the same service surface for injected readers.
+        assertCurrent?.();
+      }
       if (admitted !== null && typeof admitted === 'object' && admitted.kind === 'error') {
         throw new DevopsReadError(
           READ_REASONS.POLICY_DENIED,

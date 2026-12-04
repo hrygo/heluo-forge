@@ -3,9 +3,8 @@
  * #246 建包前宿主预检探针（docs/design/plugins/forge-experts.md §5.1–§5.2）。
  *
  * 在独立临时工作区生成仅供取证的 `@heluo/forge-experts` Host + Client 夹具，
- * 经 `scripts/build-enterprise-bundle.mjs --root` 走同一构建器产出独立 tarball，
- * 再在隔离的 `DSH_HOME` 中验证目标终端（web / desktop）的包体闭包、profile 补丁装配、
- * 同源路由与 SSE、Client 单 bundle 槽位注册、`storageDomain` 重启回读及单 Host 写入归属。
+ * 由真实构建器产出中性企业底座及精确匹配其版本的夹具 peer，在隔离的 DSH profile 离线安装并验证组合。
+ * 路由与 SSE、Client 单 bundle、storageDomain 重启回读是独立 SDK 接缝检查，不代表完整企业 Host 激活。
  *
  * 环境变量：
  *   DSH_BIN               目标 DSH CLI 路径（默认 `dsh`）
@@ -26,20 +25,29 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { auditReleaseClosure, execNpm, parsePatchLayer } from '../lib/bundle-rules.mjs';
+import { auditReleaseClosure, execNpm } from '../lib/bundle-rules.mjs';
+import { ENTERPRISE_BASE } from '../lib/forge-dependency-rules.mjs';
+import { enterpriseGroupErrors } from '../lib/forge-gate-rules.mjs';
+import { parsePatchBlocks } from '../lib/patch-layer-blocks.mjs';
 import { resolveDshProbeHost } from '../lib/dsh-probe-runtime.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const builderScript = resolve(repo, 'scripts/build-enterprise-bundle.mjs');
 const targetVersion = readFileSync(join(repo, '.dsh-version'), 'utf8').trim();
+const EXPERTS = '@heluo/forge-experts';
+const GATE = 'heluo-experts-preflight-gate';
+const CHILD = 'forge-experts-preflight';
+const readManifest = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+const baseVersion = readManifest(join(repo, 'packages', 'forge-enterprise')).version;
+const baseVersionKey = `forgeEnterpriseBase@${baseVersion}`;
 
 const VALID_TARGETS = new Set(['web', 'desktop']);
 const target = (process.env.FORGE_EXPERTS_TARGET ?? 'web').trim().toLowerCase();
 const dshBin = process.env.DSH_BIN ?? 'dsh';
 const dshApp = process.env.DSH_APP ?? '';
-const profile = process.env.FORGE_EXPERTS_PROFILE ?? target;
+const profile = (process.env.FORGE_EXPERTS_PROFILE ?? target).trim();
 
-const workDir = mkdtempSync(join(tmpdir(), 'forge-experts-preflight-'));
+const workDir = mkdtempSync(join(resolve(tmpdir()), 'forge-experts-preflight-'));
 const fixtureRoot = join(workDir, 'fixture-workspace');
 const artifactDir = join(workDir, 'artifacts');
 const installDir = join(workDir, 'installed-profile');
@@ -48,20 +56,29 @@ const storageRoot = join(workDir, 'storage-root');
 const evidencePath = join(tmpdir(), `forge-experts-host-preflight-${process.pid}-${Date.now()}.json`);
 
 const isolatedEnv = {
-  ...process.env,
+  PATH: process.env.PATH,
+  ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec } : {}),
+  HOME: dshHome,
+  USERPROFILE: dshHome,
   DSH_HOME: dshHome,
+  DSH_TELEMETRY_DISABLED: '1',
+  TMPDIR: workDir,
+  TMP: workDir,
+  TEMP: workDir,
+  XDG_CONFIG_HOME: join(workDir, 'config'),
+  XDG_CACHE_HOME: join(workDir, 'cache'),
+  XDG_DATA_HOME: join(workDir, 'data'),
   npm_config_cache: join(workDir, 'npm-cache'),
   npm_config_userconfig: join(workDir, 'empty-npmrc'),
   npm_config_registry: 'http://127.0.0.1:9',
+  pnpm_config_store_dir: join(workDir, 'pnpm-store'),
 };
-delete isolatedEnv.DSH_PROFILE;
-delete isolatedEnv.DSH_PROFILE_DIR;
 
 const evidence = {
   probe: 'forge-experts-host-preflight',
   issue: '#246',
   startedAt: new Date().toISOString(),
-  scope: 'pre-package synthetic Host + Client fixture via build-enterprise-bundle --root; NOT real Delegra enterprise auth evidence',
+  scope: 'real neutral base + synthetic Experts archive/profile composition; isolated SDK seam with substituted connection, web route and base services; NOT full enterprise Host or Delegra auth evidence',
   env: {
     target,
     profile,
@@ -91,7 +108,7 @@ function writeFixtureWorkspace() {
   mkdirSync(join(pkgDir, 'locale'), { recursive: true });
 
   const manifest = {
-    name: '@heluo/forge-experts',
+    name: EXPERTS,
     version: '0.0.0-preflight.1',
     private: true,
     type: 'module',
@@ -107,7 +124,7 @@ function writeFixtureWorkspace() {
       './icon': './icon.svg',
     },
     files: ['src', 'client.js', 'locale', 'icon.svg', 'cordis.patch.yml', 'README.md'],
-    peerDependencies: { react: '>=18' },
+    peerDependencies: { [ENTERPRISE_BASE]: 'workspace:*', react: '>=18' },
     peerDependenciesMeta: { react: { optional: true } },
     dsh: {
       client: { platform: 'web', immediately: true, inject: [] },
@@ -115,15 +132,25 @@ function writeFixtureWorkspace() {
     },
   };
 
+  // The fixture builder only reads the base's source pin here. The base archive
+  // itself is built separately from the repository, never from this metadata stub.
+  const baseDir = join(fixtureRoot, 'packages', 'forge-enterprise');
+  mkdirSync(baseDir, { recursive: true });
+  writeFileSync(join(baseDir, 'package.json'), JSON.stringify({ name: ENTERPRISE_BASE, version: baseVersion }));
   writeFileSync(join(pkgDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   writeFileSync(
     join(pkgDir, 'cordis.patch.yml'),
     [
       '# Preflight-only patch layer for @heluo/forge-experts (#246).',
       '- insert:',
-      '    - id: forge-experts-preflight',
-      "      name: '@heluo/forge-experts'",
-      '      config: {}',
+      `    - id: ${GATE}`,
+      '      name: cordis:group',
+      '      group: true',
+      `      inject: { forgeEnterpriseBase: true, '${baseVersionKey}': true }`,
+      '      config:',
+      `        - id: ${CHILD}`,
+      `          name: '${EXPERTS}'`,
+      '          config: {}',
       '',
     ].join('\n'),
   );
@@ -406,71 +433,75 @@ export async function apply(ctx, config = {}) {
   writeFileSync(join(pkgDir, 'client.js'), clientSource);
 }
 
-function buildPreflightTarball() {
-  mkdirSync(artifactDir, { recursive: true });
+function buildPreflightTarball(id, entry, source) {
+  const destination = join(artifactDir, entry.split('/')[1]);
   const run = spawnSync(
     process.execPath,
-    [builderScript, '--root', fixtureRoot, '--entry', '@heluo/forge-experts', artifactDir],
-    { cwd: repo, env: isolatedEnv, encoding: 'utf8' },
+    [builderScript, '--root', source, '--entry', entry, destination],
+    { cwd: workDir, env: { ...isolatedEnv, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }, encoding: 'utf8', timeout: 60_000 },
   );
   if (run.status !== 0) {
-    record('build-standalone-tarball', 'FAIL', {
+    record(id, 'FAIL', {
       exitCode: run.status,
+      error: run.error?.message,
       stderr: (run.stderr ?? '').trim(),
       stdout: (run.stdout ?? '').trim(),
     });
     return null;
   }
-  let parsed;
+  let built;
   try {
-    parsed = JSON.parse(run.stdout);
+    built = JSON.parse(run.stdout);
   } catch (error) {
-    record('build-standalone-tarball', 'FAIL', { error: `invalid builder JSON: ${error.message}` });
+    record(id, 'FAIL', { error: `invalid builder JSON: ${error.message}` });
     return null;
   }
-  const hasManifest = existsSync(parsed.manifest);
-  const hasSums = existsSync(parsed.sums);
-  const hasTarball = existsSync(parsed.tarball);
-  const ok = hasManifest && hasSums && hasTarball && sha256File(parsed.tarball) === parsed.sha256;
-  evidence.artifact = {
-    tarball: parsed.tarball,
-    sha256: parsed.sha256,
-    version: parsed.version,
-    files: parsed.files,
-    manifest: parsed.manifest,
-    sums: parsed.sums,
-  };
-  record('build-standalone-tarball', ok ? 'PASS' : 'FAIL', {
-    version: parsed.version,
-    files: parsed.files,
-    sha256: parsed.sha256,
-    hasManifest,
-    hasSums,
-  });
-  return ok ? parsed : null;
+  const ok = [built.manifest, built.sums, built.tarball].every((path) => typeof path === 'string' && existsSync(path))
+    && sha256File(built.tarball) === built.sha256;
+  record(id, ok ? 'PASS' : 'FAIL', { version: built.version, files: built.files, sha256: built.sha256 });
+  return ok ? built : null;
 }
 
-function installTarballOffline(built) {
+function buildPreflightPair() {
+  writeFixtureWorkspace();
+  writeFileSync(join(workDir, 'empty-npmrc'), '');
+  mkdirSync(dshHome, { recursive: true });
+  const enterpriseBase = buildPreflightTarball('build-enterprise-base-tarball', ENTERPRISE_BASE, repo);
+  if (!enterpriseBase) return null;
+  const experts = buildPreflightTarball('build-standalone-tarball', EXPERTS, fixtureRoot);
+  if (!experts) return null;
+  evidence.artifact = { ...experts, enterpriseBase };
+  return { experts, enterpriseBase };
+}
+
+function installTarballsOffline({ experts, enterpriseBase }) {
   mkdirSync(installDir, { recursive: true });
   writeFileSync(join(installDir, 'package.json'), '{"name":"forge-experts-preflight-profile","private":true}\n');
-  writeFileSync(join(workDir, 'empty-npmrc'), '');
   try {
     execNpm(
-      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', built.tarball],
-      { cwd: installDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', enterpriseBase.tarball, experts.tarball],
+      { cwd: installDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 },
     );
   } catch (error) {
     record('offline-tarball-install', 'FAIL', { error: error.message });
     return null;
   }
-  const installedPkgDir = join(installDir, 'node_modules', '@heluo', 'forge-experts');
-  const closureErrors = auditReleaseClosure(installedPkgDir, { allowInstalledBinLinks: true });
-  const ok = existsSync(join(installedPkgDir, 'package.json')) && closureErrors.length === 0;
-  record('offline-tarball-install', ok ? 'PASS' : 'FAIL', {
-    installed: existsSync(installedPkgDir),
-    closureErrors,
-  });
-  return ok ? installedPkgDir : null;
+  const expertsDir = join(installDir, 'node_modules', EXPERTS);
+  const baseDir = join(installDir, 'node_modules', ENTERPRISE_BASE);
+  const installed = [baseDir, expertsDir].every((dir) => existsSync(join(dir, 'package.json')));
+  const closureErrors = installed ? [baseDir, expertsDir].flatMap((dir) => auditReleaseClosure(dir, { allowInstalledBinLinks: true })) : [];
+  const base = installed ? readManifest(baseDir) : null;
+  const expert = installed ? readManifest(expertsDir) : null;
+  const exactBase = installed && base.name === ENTERPRISE_BASE && base.forgeEnterprise?.contractVersion === 1
+    && base.version === enterpriseBase.version && expert.name === EXPERTS && expert.version === experts.version
+    && expert.peerDependencies?.[ENTERPRISE_BASE] === base.version
+    && expert.peerDependenciesMeta?.[ENTERPRISE_BASE]?.optional !== true;
+  const gateErrors = installed
+    ? enterpriseGroupErrors(EXPERTS, readFileSync(join(expertsDir, 'cordis.patch.yml'), 'utf8'), base.version)
+    : [];
+  const ok = exactBase && closureErrors.length === 0 && gateErrors.length === 0;
+  record('offline-tarball-install', ok ? 'PASS' : 'FAIL', { installed, exactBase, closureErrors, gateErrors });
+  return ok ? expertsDir : null;
 }
 
 async function verifyClientSingleBundleContract(installedPkgDir) {
@@ -631,7 +662,7 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
 
   const [
     { Context },
-    { default: Loader },
+    { default: Loader, Group },
     { PluginPackages, createRuntimeResolution },
     storageHubModule,
     storageJsonModule,
@@ -652,13 +683,18 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     : module);
 
   const installedRealPath = realpathSync(installedPkgDir);
-  const patch = parsePatchLayer(readFileSync(join(installedRealPath, 'cordis.patch.yml'), 'utf8'));
+  const sdkRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-app-boot'));
+  const patch = sdkRequire('js-yaml').load(readFileSync(join(installedRealPath, 'cordis.patch.yml'), 'utf8'));
+  const gate = patch[0]?.insert?.find(({ id }) => id === GATE);
+  if (gate?.config?.length !== 1 || gate.config[0].id !== CHILD || gate.config[0].name !== EXPERTS) {
+    throw new Error('the installed fixture must carry its single real gated child');
+  }
   const pkgRequire = createRequire(pathToFileURL(join(installedRealPath, 'package.json')));
-  const entryPath = pkgRequire.resolve('@heluo/forge-experts');
+  const entryPath = pkgRequire.resolve(EXPERTS);
   const escaped = relative(installedRealPath, entryPath).startsWith('..') || isAbsolute(relative(installedRealPath, entryPath));
 
-  // Shared in-process storage domain adapter backed by atomic JSON in storageRoot to verify restart persistence.
-  const openHostOnce = async (label, { rejectAuth = false } = {}) => {
+  // Two isolated SDK contexts reopen the shipped JSON domain at the same storageRoot.
+  const openHostOnce = async () => {
     const ctx = new Context();
     const registeredRoutes = new Map();
     const resolution = await createRuntimeResolution({
@@ -666,15 +702,15 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
       home: dshHome,
       profile: {
         dir: installDir,
-        layers: [{ packageName: '@heluo/forge-experts', packageDir: installedRealPath }],
+        layers: [{ packageName: EXPERTS, packageDir: installedRealPath }],
         skippedBundles: [],
       },
     });
     await ctx.plugin(PluginPackages, { resolution }).await();
     await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(installedRealPath, 'cordis.patch.yml')).href }).await();
-    // The harness serves the same route/storage contracts the real host exposes;
-    // the storage adapter is explicitly labelled so evidence never claims the
-    // host's own storageDomain.
+    ctx.loader.builtins.group = Group;
+    // The SDK harness uses substitutes for routes, connection and base readiness.
+    // The enterprise runtime itself is not booted here.
     ctx.provide('webServer', {
       register(route) {
         if (!route || typeof route.path !== 'string' || typeof route.handler !== 'function') {
@@ -686,7 +722,7 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     });
     ctx.provide('connection', {
       requestRejection(request) {
-        if (rejectAuth || request?.headers?.['x-dsh-test-auth'] !== 'ok') return 401;
+        if (request?.headers?.['x-dsh-test-auth'] !== 'ok') return 401;
         return undefined;
       },
     });
@@ -699,23 +735,23 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     await ctx.plugin(asPlugin(storageJsonModule), { root: join(storageRoot, 'json') }).await();
     await ctx.plugin(asPlugin(storageDomainModule), { backend: 'json' }).await();
 
-    const ids = [];
-    for (const row of patch.inserted) {
-      ids.push(await ctx.loader.create({
-        id: row.id,
-        name: row.name,
-        config: { ...(row.config ?? {}), storageDir: storageRoot },
-      }));
-    }
+    const options = structuredClone(gate);
+    options.config[0].config = { ...options.config[0].config, storageDir: storageRoot };
+    const stubBase = Object.freeze({ contractVersion: 1, version: baseVersion });
+    ctx.provide('forgeEnterpriseBase', stubBase);
+    await ctx.loader.create(options);
     await ctx.loader.await();
-    const service = ctx.get('forgeExpertsPreflight');
-    return { ctx, ids, service, registeredRoutes, label };
+    const waitedForExactBase = ctx.get('forgeExpertsPreflight') === undefined && registeredRoutes.size === 0
+      && ![...ctx.loader.entries()].some((entry) => entry.options.id === CHILD);
+    ctx.provide(baseVersionKey, stubBase);
+    await ctx.loader.await();
+    return { ctx, registeredRoutes, waitedForExactBase };
   };
 
   let host1;
   let host2;
   try {
-    host1 = await openHostOnce('boot-1');
+    host1 = await openHostOnce();
     const handler = host1.registeredRoutes.get('/api/forge-experts-preflight');
     const unauth = await invokeMockHttp(handler, { method: 'GET', url: '/api/forge-experts-preflight/health' });
     const health = await invokeMockHttp(handler, { method: 'GET', url: '/api/forge-experts-preflight/health', headers: { 'x-dsh-test-auth': 'ok' } });
@@ -734,15 +770,20 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     });
     sse.close?.();
 
-    // Unload host1 cleanly and confirm routes are unregistered.
-    for (const id of host1.ids.reverse()) host1.ctx.loader.remove(id);
+    // Removed rows no longer appear in Loader.await(); drain their fibers explicitly.
+    const gateFiber = host1.ctx.loader.resolve(GATE).fiber;
+    const childFiber = host1.ctx.loader.resolve(CHILD).fiber;
+    host1.ctx.loader.remove(GATE);
+    await gateFiber.await();
+    await childFiber.await();
     await host1.ctx.loader.await();
     const unloadedCleanly = host1.registeredRoutes.size === 0 && host1.ctx.get('forgeExpertsPreflight') === undefined;
     await host1.ctx.fiber.dispose();
+    const host1Waited = host1.waitedForExactBase;
     host1 = null;
 
     // Boot fresh host2 pointing to the exact same storageRoot to prove restart readback.
-    host2 = await openHostOnce('boot-2');
+    host2 = await openHostOnce();
     const handler2 = host2.registeredRoutes.get('/api/forge-experts-preflight');
     const readback = await invokeMockHttp(handler2, {
       method: 'GET',
@@ -751,7 +792,7 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     });
     const parsedPut = JSON.parse(putOk.body);
     const parsedReadback = JSON.parse(readback.body);
-    const routesOk = !escaped
+    const routesOk = !escaped && host1Waited && host2.waitedForExactBase
       && unauth.statusCode === 401
       && health.statusCode === 200
       && sse.statusCode === 200
@@ -763,6 +804,8 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
       && unloadedCleanly;
 
     record('host-runtime-routes-sse-and-unload', routesOk ? 'PASS' : 'FAIL', {
+      scope: 'native SDK group with stand-ins for enterprise services, routes, and connection',
+      waitedForExactBase: host1Waited && host2.waitedForExactBase,
       unauthStatus: unauth.statusCode,
       healthStatus: health.statusCode,
       sseReadyFrame: sse.body.includes('"type":"ready"'),
@@ -777,6 +820,7 @@ async function verifyTargetHostActivation(installedPkgDir, hostLocation) {
     const readbackOk = readback.statusCode === 200 && parsedReadback.enabled === true && parsedReadback.revision === 1;
     if (hostStorageSeam) {
       record('host-storage-domain-restart-readback', readbackOk ? 'PASS' : 'FAIL', {
+        scope: 'sequential SDK fixture contexts in one process, not a full DSH restart',
         restartReadback: { enabled: parsedReadback.enabled, revision: parsedReadback.revision },
       });
     } else {
@@ -812,6 +856,68 @@ function readGitStatus() {
   }
 }
 
+function composeTargetProfile({ experts, enterpriseBase }) {
+  const run = (...args) => spawnSync(dshBin, args, {
+    cwd: workDir, env: isolatedEnv, encoding: 'utf8', timeout: 60_000,
+  });
+  const succeeded = (stage, result) => {
+    if (result.status === 0) return true;
+    record(stage, 'FAIL', { exitCode: result.status, error: result.error?.message, stderr: result.stderr?.trim() });
+    return false;
+  };
+  const template = profile === 'web' ? [] : ['--from-default-profile', 'web'];
+  if (!succeeded('target-profile-dump-config', run('--profile', profile, ...template, '--dump-config'))) return;
+  const dir = join(dshHome, 'profiles', profile);
+  const official = readManifest(dir).dsh?.profile?.bundles;
+  if (!Array.isArray(official) || official.length === 0 || official.some((name) => [ENTERPRISE_BASE, EXPERTS].includes(name))) {
+    record('target-profile-dump-config', 'FAIL', { reason: 'expected a fresh native template before installing Forge' });
+    return;
+  }
+  if (!succeeded('target-profile-offline-install', run('plugin', '--profile', profile, 'add', enterpriseBase.tarball, experts.tarball, '--offline', '--ignore-scripts'))) return;
+  const resolvedBaseVersion = readManifest(join(dir, 'node_modules', ENTERPRISE_BASE)).version;
+  const resolvedPeer = readManifest(join(dir, 'node_modules', EXPERTS)).peerDependencies?.[ENTERPRISE_BASE];
+  const exactBase = resolvedBaseVersion === enterpriseBase.version && resolvedPeer === resolvedBaseVersion;
+  record('target-profile-offline-install', exactBase ? 'PASS' : 'FAIL', { resolvedBaseVersion, resolvedPeer });
+  if (!exactBase) return;
+  const selected = readManifest(dir);
+  const bundles = [...official, ENTERPRISE_BASE, EXPERTS];
+  selected.dsh.profile.bundles = bundles;
+  writeFileSync(join(dir, 'package.json'), `${JSON.stringify(selected, null, 2)}\n`);
+  const result = run('--profile', profile, '--dump-config');
+  if (!succeeded('target-profile-dump-config', result)) return;
+
+  const text = result.stdout;
+  const tree = parsePatchBlocks(text);
+  const gates = tree.blocks.filter(({ id }) => id === GATE);
+  const [gate] = gates;
+  const gateText = gate ? tree.lines.slice(gate.start + 1, gate.end).join('\n') : '';
+  const children = parsePatchBlocks(gateText).blocks;
+  const gateComposed = gates.length === 1 && gate.name === 'cordis:group'
+    && gateText.includes('forgeEnterpriseBase: true') && gateText.includes(`${baseVersionKey}: true`)
+    && children.length === 1 && children[0].id === CHILD && children[0].name === EXPERTS
+    && !tree.blocks.some(({ id, name }) => id === CHILD || name === EXPERTS);
+  const baseComposed = tree.blocks.filter(({ id, name }) => id === 'heluo-enterprise-base' && name === ENTERPRISE_BASE).length === 1
+    && tree.blocks.filter(({ id, name }) => id === 'heluo-policy' && name === '@heluo/forge-policy').length === 1
+    && tree.blocks.filter(({ id, name }) => id === 'heluo-iam' && name === '@heluo/forge-iam').length === 1;
+  const observedHostServices = {
+    webServer: /dsh-host-webserver|^\s*- id: webserver$/mu.test(text),
+    connection: /dsh-client-connection|dsh-host-connection/u.test(text),
+    storageDomain: /dsh-storage-domain|dsh-storage-json/u.test(text),
+    uiSettings: /dsh-client-ui-settings/u.test(text),
+    uiInputTrigger: /dsh-client-ui-input-trigger/u.test(text),
+  };
+  const missingServices = Object.keys(observedHostServices).filter((name) => !observedHostServices[name]);
+  record('target-profile-dump-config', !gateComposed || !baseComposed ? 'FAIL' : missingServices.length > 0 ? 'BLOCKED' : 'PASS', {
+    scope: 'native CLI composition only; rows are not live services',
+    bundles,
+    gateComposed,
+    baseComposed,
+    observedHostServices,
+    missingServices,
+    stderr: result.stderr?.trim().slice(0, 500) || undefined,
+  });
+}
+
 async function main() {
   statusAtStart = { ...readGitStatus(), captured: true };
 
@@ -819,7 +925,10 @@ async function main() {
     record('target-selection', 'FAIL', { target, expected: [...VALID_TARGETS] });
     return;
   }
-  record('target-selection', 'PASS', { target, profile });
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/u.test(profile)) {
+    record('target-selection', 'FAIL', { reason: 'invalid profile name' });
+    return;
+  }
 
   // An Electron-based DSH keeps its SDK inside an ASAR that only the Electron
   // runtime can load. Re-enter before running any check so the parent neither
@@ -840,11 +949,15 @@ async function main() {
     // Unresolved host SDKs are reported by host-sdk-export-resolution below.
   }
 
+  // SDK modules loaded in this process must place their native cache in the same scratch area.
+  for (const key of ['TMPDIR', 'TMP', 'TEMP']) process.env[key] = workDir;
+  record('target-selection', 'PASS', { target, profile });
   if (target === 'desktop' && (!dshApp || !existsSync(dshApp))) {
     record('desktop-app-present', 'BLOCKED', {
       reason: 'FORGE_EXPERTS_TARGET=desktop requires DSH_APP pointing to an existing desktop distribution',
       dshApp: dshApp || null,
     });
+    return;
   } else if (target === 'desktop') {
     record('desktop-app-present', 'PASS', { dshApp });
     // `dsh --profile desktop` is rejected by the CLI ("managed exclusively by the
@@ -858,29 +971,27 @@ async function main() {
     record('host-sdk-export-resolution', 'NOT RUN', { reason: 'desktop activation not implemented' });
     record('host-runtime-routes-sse-and-unload', 'NOT RUN', { reason: 'desktop activation not implemented' });
     record('host-storage-domain-restart-readback', 'NOT RUN', { reason: 'desktop activation not implemented' });
-    writeFixtureWorkspace();
-    const desktopBuilt = buildPreflightTarball();
+    const desktopBuilt = buildPreflightPair();
     if (desktopBuilt) {
-      const desktopInstalled = installTarballOffline(desktopBuilt);
+      const desktopInstalled = installTarballsOffline(desktopBuilt);
       if (desktopInstalled) await verifyClientSingleBundleContract(desktopInstalled);
     }
     return;
   }
 
-  // Step 1: Generate isolated fixture workspace & build standalone tarball via real builder (--root)
-  writeFixtureWorkspace();
-  const built = buildPreflightTarball();
+  // Step 1: Build both archives via the release builder, only Experts is synthetic.
+  const built = buildPreflightPair();
   if (!built) return;
 
   // Step 2: Clean offline install & release closure audit
-  const installedPkgDir = installTarballOffline(built);
+  const installedPkgDir = installTarballsOffline(built);
   if (!installedPkgDir) return;
 
   // Step 3: Verify Client single bundle contract (settings.section + inputTriggers.registerSource)
   await verifyClientSingleBundleContract(installedPkgDir);
 
   // Step 4: Locate target DSH CLI & verify profile dump-config composition
-  const versionRun = spawnSync(dshBin, ['--version'], { env: isolatedEnv, encoding: 'utf8' });
+  const versionRun = spawnSync(dshBin, ['--version'], { cwd: workDir, env: isolatedEnv, encoding: 'utf8', timeout: 20_000 });
   if (versionRun.error || versionRun.status !== 0) {
     record('dsh-cli-available', 'BLOCKED', {
       dshBin,
@@ -896,7 +1007,7 @@ async function main() {
 
   const dshVersion = (versionRun.stdout ?? '').trim();
   evidence.env.dshVersion = dshVersion;
-  const versionMatches = dshVersion.includes(targetVersion);
+  const versionMatches = dshVersion === targetVersion;
   record('dsh-cli-available', 'PASS', {
     dshVersion,
     targetVersion,
@@ -929,42 +1040,9 @@ async function main() {
     record('host-sdk-export-resolution', 'BLOCKED', { error: error.message });
   }
 
-  // Dump target profile config with installed patch layer to inspect host services
-  const patchPath = join(installedPkgDir, 'cordis.patch.yml');
-  const dumpRun = spawnSync(dshBin, ['--profile', profile, '--patch', patchPath, '--dump-config'], {
-    env: isolatedEnv,
-    encoding: 'utf8',
-  });
-  const dumpStdout = String(dumpRun.stdout ?? '');
-  const hasPreflightRow = dumpStdout.includes('forge-experts-preflight');
-  // The shipped rows use `id: webserver` / `name: '@deepseek-ai/dsh-host-webserver'`,
-  // so a `webServer` camel-case probe never matches.
-  const observedHostServices = {
-    webServer: /dsh-host-webserver|^\s*- id: webserver$/mu.test(dumpStdout),
-    connection: /dsh-client-connection|dsh-host-connection/u.test(dumpStdout),
-    storageDomain: /dsh-storage-domain|dsh-storage-json/u.test(dumpStdout),
-    uiSettings: /dsh-client-ui-settings/u.test(dumpStdout),
-    uiInputTrigger: /dsh-client-ui-input-trigger/u.test(dumpStdout),
-  };
-  // `forge-iam` is a sibling bundle, not part of a standalone experts profile;
-  // record it for context but do not require it here (the design's IAM
-  // dependency is exercised by the IAM package's own gates).
-  const observedSiblingServices = { iam: /forge-iam/u.test(dumpStdout) };
-  const REQUIRED_HOST_SERVICES = ['webServer', 'connection', 'storageDomain', 'uiSettings', 'uiInputTrigger'];
-  const missingServices = REQUIRED_HOST_SERVICES.filter((name) => !observedHostServices[name]);
-  const dumpOk = dumpRun.status === 0 && hasPreflightRow;
-  record('target-profile-dump-config', dumpOk && missingServices.length === 0 ? 'PASS' : (dumpOk ? 'BLOCKED' : 'FAIL'), {
-    profile,
-    exitCode: dumpRun.status,
-    hasPreflightRow,
-    observedHostServices,
-    observedSiblingServices,
-    requiredHostServices: REQUIRED_HOST_SERVICES,
-    missingServices,
-    stderr: (dumpRun.stderr ?? '').trim().slice(0, 400) || undefined,
-  });
+  // Select the two actual installed bundles after all official template layers.
+  composeTargetProfile(built);
 
-  // Step 5: Real Cordis/Loader activation + route/SSE/storage restart readback
   if (hostLocation) {
     await verifyTargetHostActivation(installedPkgDir, hostLocation);
   } else {
@@ -981,26 +1059,21 @@ try {
 } catch (error) {
   record('preflight-exception', 'FAIL', { error: error?.stack ?? String(error) });
 } finally {
-  if (reentered) {
-    // The child run under the host runtime owns the evidence and the exit code.
-  } else {
-  // Always prove the run left the repository alone, including every early exit.
-  recordWorkingTree(statusAtStart);
-  evidence.finishedAt = new Date().toISOString();
-  const counts = { PASS: 0, FAIL: 0, BLOCKED: 0, 'NOT RUN': 0 };
-  for (const check of evidence.checks) {
-    counts[check.status] = (counts[check.status] ?? 0) + 1;
-  }
-  evidence.summary = counts;
-  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
-  // The workspace is disposable; the evidence file lives outside it.
-  try { rmSync(workDir, { recursive: true, force: true }); } catch { /* best effort */ }
-  console.log(
-    `preflight: PASS=${counts.PASS} FAIL=${counts.FAIL} BLOCKED=${counts.BLOCKED} NOT_RUN=${counts['NOT RUN']}`,
-  );
-  console.log(`preflight: evidence ${evidencePath}`);
-  if (counts.FAIL > 0) process.exitCode = 1;
-  else if (counts.BLOCKED > 0 || counts['NOT RUN'] > 0) process.exitCode = 2;
-  else process.exitCode = 0;
+  try {
+    if (!reentered) {
+      // The Electron child owns evidence and exit status, including early exits.
+      recordWorkingTree(statusAtStart);
+      evidence.finishedAt = new Date().toISOString();
+      const counts = { PASS: 0, FAIL: 0, BLOCKED: 0, 'NOT RUN': 0 };
+      for (const { status } of evidence.checks) counts[status] += 1;
+      evidence.summary = counts;
+      writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+      console.log(`preflight: PASS=${counts.PASS} FAIL=${counts.FAIL} BLOCKED=${counts.BLOCKED} NOT_RUN=${counts['NOT RUN']}`);
+      console.log(`preflight: evidence ${evidencePath}`);
+      process.exitCode = counts.FAIL > 0 ? 1 : counts.BLOCKED > 0 || counts['NOT RUN'] > 0 ? 2 : 0;
+    }
+  } finally {
+    // Each invocation owns its mkdtemp directory; the evidence lives outside it.
+    rmSync(workDir, { recursive: true, force: true });
   }
 }

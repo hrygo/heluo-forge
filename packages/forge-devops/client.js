@@ -435,6 +435,7 @@ window.__ModuleLoader__.load({
       'picker.loading': '正在读取变更…',
       'picker.empty': '没有可选的变更',
       'picker.failed': '变更清单读取失败',
+      'picker.iamRequired': '请在「设置 → 企业账号」登录，再查询我的变更。',
       'picker.unavailable': '服务尚未就绪，暂不能读取变更',
       'picker.unreachable': '无法连接本机端点',
       'picker.truncated': '仅显示前 {n} 条',
@@ -682,6 +683,7 @@ window.__ModuleLoader__.load({
       'picker.loading': 'Loading changes…',
       'picker.empty': 'No change to pick',
       'picker.failed': 'Could not load the change list',
+      'picker.iamRequired': 'Sign in in Settings → Enterprise account to see your changes.',
       'picker.unavailable': 'Service not ready, cannot list changes yet',
       'picker.unreachable': 'Cannot reach the local endpoint',
       'picker.truncated': 'Showing the first {n} only',
@@ -3110,6 +3112,9 @@ window.__ModuleLoader__.load({
       if (response.status === 503 && payload !== null && payload.code === 'PICKER_UNAVAILABLE') {
         return { ok: false, code: 'unavailable' };
       }
+      if (response.status === 403 && payload?.code === 'READ_FAILED' && payload.detail?.reason === 'IAM_SESSION_REQUIRED') {
+        return { ok: false, code: 'iam-session-required' };
+      }
       if (!response.ok) return { ok: false, code: 'failed', status: response.status };
       if (payload === null || typeof payload !== 'object' || payload.ok !== true || !Array.isArray(payload.items)) {
         return { ok: false, code: 'malformed' };
@@ -3172,6 +3177,7 @@ window.__ModuleLoader__.load({
 
     /** 原因词 → 页面文案（未知原因落到通用失败词，不把技术细节写给人看）。 */
     function pickerFailureText(code, t) {
+      if (code === 'iam-session-required') return t('picker.iamRequired');
       if (code === 'unavailable') return t('picker.unavailable');
       if (code === 'unreachable') return t('picker.unreachable');
       return t('picker.failed');

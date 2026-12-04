@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-010 |
 | 文档名称 | Gitee 接入详细设计 |
-| 版本 | V0.6.2 |
+| 版本 | V0.7.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -25,14 +25,14 @@
 
 ## 1. 结论
 
-用已有的 `gh` 兼容 CLI 查询 Gitee 的仓库、Issue 与合并请求，并在策略门禁之后提供默认禁用的受控写与交付判定；不自建 MCP，也不交叉编译。落地形态是**独立单安装单元** `@heluo/forge-gitee`：自带 `cordis.patch.yml` + 构建期闭包，装一个包即可挂载。
+用已有的 `gh` 兼容 CLI 查询 Gitee 的仓库、Issue 与合并请求，并在策略门禁之后提供受控写与交付判定；不自建 MCP，也不交叉编译。`@heluo/forge-gitee` 可独立打包，也可由研发套件随带；两种形态都必须使用同一 profile 内版本匹配且实际挂载的[企业底座](forge-enterprise.md)，不能在裸宿主单装运行。
 
 与 DevOps 面（`@heluo/forge-devops`）**按平台分流**，不是"同一个适配器换个字段名"：动作命名空间 `gitee.*`、字段表 `GITEE_*`（snake_case）、GitHub 语义字段进黑名单；两边不共享源码，只共享不变量与契约测试（§13）。
 
 四条决定性判断：
 
 1. **平台靠常量声明，不靠调用点推断**。`GITEE_PLATFORM='gitee'` 落在每个信封与返回体上；`gitee-guard` 在入口断言动作前缀，非 `gitee.*` 动作直接拒绝且**零子进程**。本包只服务 Gitee 一个平台，「结果来自别的 provider」不是可发生的事实，因此没有对应原因码，字段表也只有白名单一份。
-2. **共存 = 同一策略行单实例，不是服务域隔离**。两份补丁层写**同一个** `id: heluo-policy` 与**逐字相同**的六条写动作目录（读动作不登记）、两处都**不写** `isolate`——loader 按 id 覆盖 `config`，两处内容相同，幸存者就不取决于装配顺序；同装时工具面为 Gitee 11 个、DevOps 4 个，共 15 个。目录逐字一致由 `tests/plugin-patch-layers.test.mjs` 静态检查，`test/coexistence.test.mjs` 用真实策略服务及四个 DevOps 等价测试工具复现单实例、15 工具和卸载归零；这不是企业宿主联调证据。
+2. **共用底座策略，不按扩展分域**。唯一 `heluo-policy` 及六条写动作目录由企业底座持有。DevOps/Gitee 可各自选择，也可由套件一起装配；单装 Gitee 与套件中的 Gitee 共用 `heluo-gitee-gate` 及子行 `heluo-gitee`，不重复注册。受管安装不接受同一能力的双来源选中。
 3. **受控重复 + 静态门禁替代抽公共包**。唯一子进程出口、幂等键公式、审查渲染各自实现，用禁项扫描、枚举一致性、出口唯一性测试防漂移（§13）。
 4. **配置为 5 个扁平键**。设置页与配置端点见 §5.4；`host` 与 `authEnv` 可省略，未配 `authEnv` 时 `preflight()` 的 `tokenSource: 'none'` 只表明未从命名变量观察到令牌，不代表 CLI 无凭据或服务端允许访问。
 
@@ -69,7 +69,7 @@
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
 |---|---|---|---|
 | `gh` 兼容 CLI | 工具 | 由 Gitee 团队提供 | `SPAWN_FAILED` 明确失败；`preflight()` 不猜路径 |
-| `@heluo/forge-policy` | 包 | `workspace:*`（安装单元闭包成真版本） | 装配期抛 `GITEE_POLICY_UNAVAILABLE`，不降级只读 |
+| [企业底座](forge-enterprise.md) | 非可选 peer + 装配门，提供 `policy` | 源码 `workspace:*`；发布精确匹配同一 profile 底座版本 | 底座缺失不挂载；无共享策略不降级只读 |
 | 宿主 `tools` 服务 | 服务 | `engines.dsh: >=0.2.1-rc.2` | 装配期抛 `GITEE_HOST_UNAVAILABLE` |
 | 令牌环境变量 | 环境 | `authEnv` 默认空（不注入任何变量），需要时点名多个 | 缺令牌不拒绝：`ok:true`、`tokenSource:'none'`；`AUTH_MISSING` 由子进程 401/403 归一，有子进程且可能已产生副作用 |
 
@@ -176,7 +176,7 @@ PR 正文的关闭语义：合并时 Gitee 只认 `Closes #N` / `Fixes #N` / `�
 
 **读面重建**：`src/index.mjs` 用 `buildFaces()` 一次算出 `{resolved,runner,adapter,guard,git}` 并冻结，service 的每个方法都从 `faces.*` 取依赖（不在 `apply` 顶部解构）；`rebuildFaces()` 是唯一换页点，失败即 `degradeFaces()` 并把原因码报给页面。装配期的初始读面取自**配置面快照**（`mergedRuntimeOf(access.snapshot())`）而不是 loader 给的 `config`——否则页面上配的 `cliPath` 在运行期仍会走默认 `gh`。
 
-**分区**：`client.js` 导出 `{apply, inject, GiteeSection, StatusLine, Tag, LayerCell}`，`inject=['slots','locale']`；两段式挂载 `heluo.engineering.tab`（`order: 20`，容器缺席时回退 `settings.section` `id:'gitee', order:50`），并在 `GiteeSection` 底部直接内置 `GiteeCredentialItem`（当 `@heluo/forge-iam` 在场时经 `/api/forge-iam/ext-credentials` 管理独立 Token 与明文风险告警，独立 Gitee 面板无 IAM 时显示本机 CLI 凭据状态，不向 `设置 → 企业账号` 注槽）。`ensureStyle()` 必须返回 disposer（无 `document` 时返回 `null`）：返回元素会让整条 entry 抛 `Invalid effect`。主界面移除旧「高级」配置区块（`authEnv`/`persistentToken`），仅留 `cliPath`/`timeoutMs` 可编辑行与只读 `host` 行（相关策略与变量名收拢到诊断摘要，后端 `runtime-config.mjs` 契约与 `detectPersistentToken` 保持不变）；「检查」只给一个披露块，写明"未执行：本页不主动发起远端连通性请求"。
+**分区**：`client.js` 导出 `{apply, inject, GiteeSection, StatusLine, Tag, LayerCell}`，`inject=['slots','locale']`；两段式挂载 `heluo.engineering.tab`（`order: 20`，容器缺席时回退 `settings.section` `id:'gitee', order:50`），并在 `GiteeSection` 底部直接内置 `GiteeCredentialItem`（当 `@heluo/forge-iam` 在场时经 `/api/forge-iam/ext-credentials` 管理独立 Token 与明文风险告警，托管路由不可达不证明本机 CLI 已认证，不向 `设置 → 企业账号` 注槽）。`ensureStyle()` 必须返回 disposer（无 `document` 时返回 `null`）：返回元素会让整条 entry 抛 `Invalid effect`。主界面移除旧「高级」配置区块（`authEnv`/`persistentToken`），仅留 `cliPath`/`timeoutMs` 可编辑行与只读 `host` 行（相关策略与变量名收拢到诊断摘要，后端 `runtime-config.mjs` 契约与 `detectPersistentToken` 保持不变）；「检查」只给一个披露块，写明"未执行：本页不主动发起远端连通性请求"。
 
 ## 6. 权限、凭据与数据
 
@@ -190,9 +190,9 @@ PR 正文的关闭语义：合并时 Gitee 只认 `Closes #N` / `Fixes #N` / `�
 
 `gh` 配置目录可能存在明文令牌。默认 `warn` 仅提示，不删除或隔离文件，也不能保证 CLI 不会自行读取；要求硬拒绝时将 `persistentToken` 设为 `block`。Windows `gh` 1.0.6 的已记录顺序是环境变量 `GITEE_TOKEN` 优先于系统凭据库，其他目标环境仍须核验。
 
-IAM 与插件可能并发装载，broker 尚未就绪的窗口按 standalone 环境处理；补丁行顺序本身不证明就绪。不能仅凭已安装 IAM 宣称全程不会使用环境凭据，依赖该保证的部署须另行验证就绪与配置。
+底座装配与业务身份分开核对。CLI 可用的凭据传输方式不豁免企业目标限制、受控写 IAM 门禁或服务端授权。
 
-策略目录：补丁层预置**六条写动作**（`gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record`、`gitee.git.push`、`change.clarification.write`），与 devops 补丁层逐字相同；条目字段只有 `action`/`target`/`category`，类别与默认决策由内置词表给出，旧键 `enabled` 与其他未知字段在装载期拒绝。**读动作不登记**：本包 3 读与只读判定 `gitee.delivery.judge`（`target` 逐字 `change`）都按 out-of-scope 出闸、不读身份、不写审计，`denyUnknownAction` 开启后才硬拒。工具面 **11 个 = 3 读 + 1 只读判定 + 1 版本快照 + 4 受控写 + 2 git**；版本快照 `forge_gitee_delivery_snapshot` 是本地只读动作、不进策略目录（只读工作区版本，不碰远端也不写文件）；判定工具只判定不执行，返回体 `executed` 恒 `false`、`remote_calls` 恒 `0`。
+策略目录：底座的 `heluo-policy` 预置**六条写动作**（`gitee.issue.write`、`gitee.pr.write`、`gitee.review.publish`、`gitee.review.record`、`gitee.git.push`、`change.clarification.write`）；本包不复制目录。条目字段只有 `action`/`target`/`category`，类别与默认决策由内置词表给出，旧键 `enabled` 与其他未知字段在装载期拒绝。**读动作不登记**：本包 3 读与只读判定 `gitee.delivery.judge`（`target` 逐字 `change`）都按 out-of-scope 出闸、不读身份、不写审计，`denyUnknownAction` 开启后才硬拒。工具面 **11 个 = 3 读 + 1 只读判定 + 1 版本快照 + 4 受控写 + 2 git**；版本快照 `forge_gitee_delivery_snapshot` 是本地只读动作、不进策略目录（只读工作区版本，不碰远端也不写文件）；判定工具只判定不执行，返回体 `executed` 恒 `false`、`remote_calls` 恒 `0`。
 
 **六个**受控写随包登记，但**登记不等于放行**：默认决策来自内置分类，放行前还要解析 IAM 身份、先落一条前置执行记录并签发一次性收据，执行前复验、执行后结清；`gitee.review.record` 恒拒（人工留痕）。`gitee.git.push` 与 `change.clarification.write` 的确认卡片分别由 `confirmPush`/`confirmDopWrite` 控制，代码默认关闭，本阶段置真会在装载期 fail closed；内容与流程规则同属 P1–P3。否认语义：未登记只是"不归门禁管"（out-of-scope 放行），`denyUnknownAction` 开启后才得到 `unregistered-action`，拒绝时适配器 0 次调用。
 
@@ -268,24 +268,11 @@ flowchart LR
 
 ## 11. 打包、升级与回退
 
-形态为**单安装单元**：清单声明 `dsh.bundle.patch: ./cordis.patch.yml`、`files` 白名单（`src`/`client.js`/补丁层/README）、`engines.dsh: >=0.2.1-rc.2`，并把 `@heluo/forge-policy` 声明为 `workspace:*` 依赖；构建期 `buildBundle` 把它闭包成真版本并进 `bundledDependencies`，产物为 `heluo-forge-gitee-0.1.0.tgz`（无编译产物、无 `lib/`、不带测试文件；条目数随 `src` 白名单增减）。
+本包可单独发布，或作为研发套件的成员交付。清单声明自己的 `dsh.bundle.patch` 和非可选 `@heluo/forge-enterprise` peer；制品钉住精确底座版本。`react` 仍是可选宿主 peer，两项 peer 均不打入闭包。`policy` 与写动作目录由企业底座提供，不在本包中另装。
 
-浏览器半（r15）：`dsh.client = {platform:'web', immediately:true, inject:['slots','locale']}`，`exports['./client'] = './client.js'`，`peerDependencies = {react:'>=18'}` 且 `peerDependenciesMeta.react.optional = true`——react 由宿主 Web 外壳提供，写进 peer 是为了装错环境时立刻报错，而不是在页面里炸成 `Cannot find module`。构建期的 `HOST_PEERS` 规则只放行"键在白名单 + `optional:true` + 具体 semver 范围"的 peer，peer 不进闭包、不进 `bundledDependencies`、不出现在 tarball 的 `node_modules/` 里；其余 peer 仍是 `unclosed peerDependencies`。
+两种形态保留 `heluo-gitee-gate`、子行 `heluo-gitee` 与显式 `config: {}`。套件的 Host 与 Client 从套件内成员解析；单装从自身入口解析，不能用 profile 根目录中未选择的同名包替代套件内成员。缺少匹配底座时两类来源都不启用；兼容的重复来源按 ID 收敛，但受管安装不接受同时选择。DevOps 可与单装 Gitee 同装，共用底座提供的一份策略。
 
-补丁层两行、顺序即加载顺序：策略行（`id: heluo-policy`，**六条写动作目录**，与 devops 层逐字相同，审计落内存舱 `sink: memory`、缓冲 1000 条）在前，插件行（`id: heluo-gitee`、`name: '@heluo/forge-gitee'`，`config: {}` 显式空配置，避免宿主把"缺席"当 `undefined` 交给校验器）在后。两行的 `name` 都用**包根名**：写成子路径宿主会静默跳过该包。**两行都不写 `isolate`**：两个 bundle 同处 root 域、共用唯一一个策略实例（派生的策略行 id 与 `isolate` 一律不出现，验收用 grep 兜底）。同一行 `id` 与逐字相同的目录是与 devops 补丁层的硬约定——`tests/plugin-patch-layers.test.mjs` 静态比较两处原文。
-
-目录**随包分发**：六条写动作写在包内 `cordis.patch.yml`，由 `buildBundle` 原样打进 tgz（`tests/bundle-gitee.test.mjs` 解包断言目录恰为 6 条、读动作一律不出现、每行只含 `action`/`target`/`category`），装包即登记，不靠 profile 手改。
-
-共存形态：
-
-| 形态 | 结果 | 建议 |
-|---|---|---|
-| 只装一个 | 六条写动作目录 + 自己的插件行；本包工具 11 个，目录里的 `change.clarification.write` 供 devops 使用（登记只决定由谁负责，写仍受分类、身份与审计约束） | **推荐** |
-| 同 profile 叠加两层（默认） | 两行同 `id`，loader 留下**唯一**一个策略实例；两处目录逐字相同，幸存者不取决于装配顺序；本地共存夹具枚举 15 个工具、0 行激活失败 | **默认可行**（不改配置） |
-| 单边改过目录再叠加（反证） | 幸存配置取决于装配顺序：后装的那份若缺条目，本包插件按未登记 `GITEE_ACTION_UNREGISTERED` fail closed，先挂载方工具仍在 | 不采用（门禁会红） |
-| 想回到 r4 的隔离形态 | 需要 `isolate` + 另一个策略行 id，等于重新引入两份策略实例与两套读面事实 | 不采用（r10 已收敛） |
-
-升级：命令面只增不删；CLI 的输出形状（包裹层级、字段名、状态值写法）须在升级 CLI 前回归——r11 的投影表就是从 2026-11-03 实测反写出来的，字段名变化会直接表现为 `missing_fields` 变多或整条降级 `unknown`。回退：移除 profile 补丁层的**插件行**（`id: heluo-gitee`）→ 重载 → `dsh plugin --profile web remove @heluo/forge-gitee`；不写缓存或临时文件，卸载后无残留（步骤与复核命令写在包 README"回滚"一节，装在装之前可读）。**策略行 `heluo-policy` 与 devops 共用**：另一个包仍装着时不得删除它，只有两个包都卸载后才可整条移除。
+升级或回退时匹配底座版本，并对目标 `gh` 输出形状做回归。只撤销本包来源：单装维护清除 profile 中已确认的 `id: heluo-gitee` 本地覆盖，再移除/停用单装包；若由套件挂载，应通过套件选择处理，卸载单装包不会移除套件内的 Gitee。保留底座 `heluo-policy`，验证设置页、工具与路由的实际退出；配置、用户资料或包管理残留不据此推断为零。详见[包说明的回滚步骤](../../../packages/forge-gitee/README.md#回滚)。
 
 ## 12. 未决事项
 
@@ -339,7 +326,7 @@ flowchart LR
 
 **AI 评审发布去重**（[issue #343](https://github.com/hrygo/heluo-forge/issues/343)）：策略准入后、远端写入前，在本地 Git 仓库校验提交对象并解析唯一的完整 OID。策略拒绝时不运行本地 Git。台账按变更号、动作、对象类型、PR 与完整 OID 区分；对象缺失、歧义或不是提交时拒绝发布，Git 执行失败则返回对应的失败原因，两者均不发起远端写入。同一提交的短、长写法共享回执，未知结果阻断该提交的远端重放；不同提交独立发布和回读。短 SHA 仅用于评论展示，不作为去重依据。离线回归覆盖策略拒绝、解析失败分类、共用七位前缀的不同提交、同一提交重试及未知结果隔离；不据此认定企业 Gitee 评论回读已验收。
 
-**实现边界**：独立 CLI 接入包（单安装单元）：11 个 `forge_gitee_*` 工具（3 读 + 4 受控写 + 1 只读判定 + 1 版本快照 + 2 git；判定是读动作、按 out-of-scope 出闸可用，六条写随包登记但按分类受控（研发/评审写需身份与前置审计、push 与 DOP 回写在开关开启后弹卡片、review.record 恒拒））、`gitee.*` 动作命名空间、`GITEE_*` 白名单字段子集（`GITEE_PLATFORM`）、唯一 `execFile` 出口（`run()`/`runGit()` 共用）、幂等台账、`review.md` 渲染与关闭条件判定；14 个源模块 + `cordis.patch.yml`（策略行 `heluo-policy` + 插件行 `forge-gitee`，与 devops 补丁层同 id、目录逐字相同、无 `isolate`）。
+**实现边界**：Gitee 查询、受控写、评审、交付判定及本地版本快照由 11 个具名工具提供。工具经固定 argv、`gitee.*` 动作和白名单字段进入唯一 CLI 出口；共享策略由底座提供，单装与套件共用 `heluo-gitee-gate` 下的 `heluo-gitee`。
 
 **验证结果与限制**：2026-10-29 `node --test "packages/forge-gitee/test/*.test.mjs"` 171 例、`node --test tests/bundle-gitee.test.mjs tests/plugin-patch-layers.test.mjs` 8 例离线通过（覆盖只读信封降级、写动作四状态与回读、默认禁用零调用、宿主 `register()` 判据、真实补丁层装载、共存形态与跨包策略行一致性、`buildBundle` 闭包与产物逐字节一致）；**未验**企业 Gitee CLI 联调、aarch64 产物、真实 profile 装入与 `--json` 字段稳定性；r10 增删模块后的条数与结果以本需求 QA 实测为准，明细见包 README 证据表与 NOT RUN 清单。
 

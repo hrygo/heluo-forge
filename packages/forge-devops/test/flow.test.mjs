@@ -53,43 +53,122 @@ function fakeCli() {
 
 const now = () => '2026-10-28T12:00:00.000Z';
 
-test('流程读端口拒绝无 IAM 的清单，解析凭据时退出也不启动 DOP', async () => {
-  let iam;
-  let broker;
-  let calls = 0;
-  const flow = createDevopsFlow({
-    ctx: { get: key => key === 'iam' ? iam : key === 'forgeIamCredentialBroker' ? broker : undefined },
-    config: CONFIG,
-    execFile(_bin, _args, _options, callback) {
-      calls += 1;
-      callback(null, '[]', '');
+const MY_CHANGES = { action: 'change.list', target: '@me', status: 'open' };
+
+function employeeFlow({ resolveChildEnv, execFile, signedIn = true, now: clock = now }) {
+  let current = signedIn ? { subject: 'employee-1', binding: 'login-1' } : null;
+  const iam = {
+    getSession: () => current === null ? null : {
+      status: 'ready', signedIn: true, principal: { issuer: 'https://iam.example.invalid', subject: current.subject },
+    },
+    getView: () => current === null ? null : { state: 'ready', signedIn: true, sessionBinding: current.binding },
+  };
+  const broker = { resolveChildEnv };
+  const ctx = { get: (key) => key === 'iam' ? iam : key === 'forgeIamCredentialBroker' ? broker : undefined };
+  return {
+    flow: createDevopsFlow({ ctx, config: CONFIG, env: { DEVOPS_API_KEY: 'synthetic-env-key' }, execFile, now: clock }),
+    setSession: (next) => { current = next; },
+  };
+}
+
+test('DOP employee session: a key does not permit credential lookup or spawn without IAM', async () => {
+  let credentialReads = 0;
+  let spawns = 0;
+  const { flow } = employeeFlow({
+    signedIn: false,
+    resolveChildEnv: async () => { credentialReads += 1; return { env: {} }; },
+    execFile(_bin, _args, _options, callback) { spawns += 1; callback(null, '[]', ''); },
+  });
+  await assert.rejects(flow.reader.read(MY_CHANGES), { code: 'IAM_SESSION_REQUIRED' });
+  assert.equal(credentialReads, 0);
+  assert.equal(spawns, 0);
+});
+
+test('DOP employee session: a throwing IAM provider refuses before credential lookup or spawn', async () => {
+  const fault = new Error('synthetic IAM provider detail');
+  let credentialReads = 0;
+  let spawns = 0;
+  const broker = { resolveChildEnv() { credentialReads += 1; return { env: {} }; } };
+  for (const method of ['getSession', 'getView']) {
+    const iam = {
+      getSession: () => ({ status: 'ready', signedIn: true, principal: { issuer: 'https://iam.example.invalid', subject: 'employee-1' } }),
+      getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'login-1' }),
+      [method]: () => { throw fault; },
+    };
+    const flow = createDevopsFlow({
+      ctx: { get: key => key === 'iam' ? iam : key === 'forgeIamCredentialBroker' ? broker : undefined },
+      config: CONFIG,
+      execFile() { spawns += 1; },
+    });
+    await assert.rejects(flow.reader.read(MY_CHANGES), (error) => {
+      assert.equal(error.code, 'IAM_SESSION_REQUIRED');
+      assert.equal(error.cause, fault, 'internal diagnosis retains the actual provider failure');
+      assert.doesNotMatch(error.message, /synthetic IAM provider detail/u);
+      assert.doesNotMatch(JSON.stringify(error), /synthetic IAM provider detail/u);
+      return true;
+    });
+  }
+  assert.equal(credentialReads, 0);
+  assert.equal(spawns, 0);
+});
+
+test('DOP employee session: rechecks the binding immediately before resolving credentials', async () => {
+  let credentialReads = 0;
+  let spawns = 0;
+  const { flow, setSession } = employeeFlow({
+    // The adapter samples its clock after taking the session snapshot, before reaching the runner.
+    now: () => { setSession(null); return now(); },
+    resolveChildEnv: async () => { credentialReads += 1; return { env: {} }; },
+    execFile(_bin, _args, _options, callback) { spawns += 1; callback(null, '[]', ''); },
+  });
+  await assert.rejects(flow.reader.read(MY_CHANGES), { code: 'IAM_SESSION_REQUIRED' });
+  assert.equal(credentialReads, 0);
+  assert.equal(spawns, 0);
+});
+
+test('DOP employee session: account switch during credential lookup does not spawn DOP', async () => {
+  const reading = Promise.withResolvers();
+  const credentials = Promise.withResolvers();
+  let spawns = 0;
+  const { flow, setSession } = employeeFlow({
+    resolveChildEnv: () => { reading.resolve(); return credentials.promise; },
+    execFile(_bin, _args, _options, callback) { spawns += 1; callback(null, '[]', ''); },
+  });
+  const query = flow.reader.read(MY_CHANGES);
+  await reading.promise;
+  setSession({ subject: 'employee-2', binding: 'login-2' });
+  credentials.resolve({ state: 'HOSTED_ACTIVE', env: { DEVOPS_API_KEY: 'synthetic-hosted-key' } });
+  await assert.rejects(query, { code: 'IAM_SESSION_REQUIRED' });
+  assert.equal(spawns, 0);
+});
+
+test('DOP employee session: same employee re-login during DOP execution discards the old result', async () => {
+  const running = Promise.withResolvers();
+  const { flow, setSession } = employeeFlow({
+    resolveChildEnv: async () => ({ state: 'HOSTED_ACTIVE', env: { DEVOPS_API_KEY: 'synthetic-hosted-key' } }),
+    execFile(_bin, _args, _options, callback) { running.resolve(callback); },
+  });
+  const query = flow.reader.read(MY_CHANGES);
+  const finish = await running.promise;
+  setSession({ subject: 'employee-1', binding: 'login-2' });
+  finish(null, '[{"code":"CHG-1","summary":"old session response"}]', '');
+  await assert.rejects(query, { code: 'IAM_SESSION_REQUIRED' });
+});
+
+test('DOP employee session: matching IAM preserves the fixed read argv and DOP-reported account', async () => {
+  const { flow } = employeeFlow({
+    resolveChildEnv: async () => ({ state: 'HOSTED_ACTIVE', env: { DEVOPS_API_KEY: 'synthetic-hosted-key' } }),
+    execFile(bin, args, options, callback) {
+      assert.equal(bin, CONFIG.dopBin);
+      assert.deepEqual(args, ['change', 'list', '--json', '--state', 'open', '--api-endpoint', CONFIG.dopEndpoint]);
+      assert.equal(options.env.DEVOPS_API_KEY, 'synthetic-hosted-key');
+      callback(null, '{"user":"dop-fixture-account","changes":[{"code":"CHG-1"}]}', '');
     },
   });
-  const query = { action: 'change.list', target: '@me' };
-  await assert.rejects(flow.reader.read(query), { code: 'IAM_SESSION_REQUIRED' });
-  assert.equal(calls, 0);
-
-  iam = {
-    getSession: () => ({
-      status: 'ready', signedIn: true, principal: { issuer: 'https://iam.corp.example/oidc', subject: 'employee-1' },
-    }),
-    getView: () => ({ state: 'ready', signedIn: true, sessionBinding: 'session-1' }),
-  };
-  assert.equal((await flow.reader.read(query)).status, 'succeeded');
-  assert.equal(calls, 1);
-
-  const readingCredentials = Promise.withResolvers();
-  const credentials = Promise.withResolvers();
-  broker = { resolveChildEnv() {
-    readingCredentials.resolve();
-    return credentials.promise;
-  } };
-  const pending = flow.reader.read(query);
-  await readingCredentials.promise;
-  iam = undefined;
-  credentials.resolve({ state: 'HOSTED_ACTIVE', env: {} });
-  await assert.rejects(pending, { code: 'IAM_SESSION_REQUIRED' });
-  assert.equal(calls, 1);
+  const result = await flow.reader.read(MY_CHANGES);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.user, 'dop-fixture-account');
+  assert.deepEqual(result.items, [{ code: 'CHG-1' }]);
 });
 
 test('配置齐全时 startFromChange 产出卡：只取 dop 一条事实，承建仓库段是外部指引', async () => {

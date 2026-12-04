@@ -383,9 +383,12 @@ test('the required Linux x64 check runs the locked DSH host probe only when need
   assert.equal(stepField(probe, 'continue-on-error'), undefined);
   assert.match(probe, /dsh_version=\$\(node .*readDshVersion\(\)/u);
   assert.match(probe, /"@deepseek-ai\/dsh@\$dsh_version"/u);
+  assert.match(probe, /runtime-lock\.json"\)\.pnpm\.version/u);
+  assert.match(probe, /actual_pnpm=\$\([^\n]+ pnpm --version\)/u);
+  assert.match(probe, /\[ "pnpm@\$actual_pnpm" != "\$pnpm_spec" \]/u);
   assert.match(probe, /actual_version=\$\([^\n]*"\$dsh_bin" --version\)/u);
   assert.match(probe, /\n {10}if \[ "\$actual_version" != "\$dsh_version" \]; then\n[^\n]+\n {12}exit 1\n {10}fi\n/u);
-  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs tests\/integration\/managed-plugins-host\.test\.mjs/u);
+  assert.match(probe, /DSH_BIN="\$dsh_bin".* node --test tests\/host-probe\.test\.mjs tests\/forge-enterprise-host\.test\.mjs/u);
 
   for (const [job, definition] of jobs) {
     for (const step of stepBlocks(stepsOf(workflow, definition)).filter(isProbe)) {
@@ -412,6 +415,12 @@ test('the required Linux x64 probe fails when the test cannot query DSH after pr
 set -euo pipefail
 mkdir -p "$3/node_modules/.bin"
 cp "$(dirname "$0")/dsh-fixture" "$3/node_modules/.bin/dsh"
+cp "$(dirname "$0")/pnpm-fixture" "$3/node_modules/.bin/pnpm"
+`, { mode: 0o755 });
+  writeFileSync(join(fixture, 'pnpm-fixture'), `#!/bin/bash
+set -euo pipefail
+[[ "$*" == --version ]]
+node -p 'require("./services/forge-desktop/runtime-lock.json").pnpm.version'
 `, { mode: 0o755 });
   writeFileSync(join(fixture, 'dsh-fixture'), `#!/bin/bash
 set -euo pipefail

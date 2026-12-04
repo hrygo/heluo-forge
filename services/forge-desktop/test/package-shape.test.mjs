@@ -95,8 +95,13 @@ export function profileProblems(main) {
     if (problem !== null) problems.push(`the shell needs a fixed port of its own: ${problem}`);
   }
   // The profile starts on the loopback host, on the shell's own port, and opens no browser.
-  if (!/'--profile', PROFILE, '--host', BIND_HOST, '--port', PORT, '--no-open'/u.test(main)) {
+  if (!/'--profile', PROFILE, \.\.\.guard, '--host', BIND_HOST, '--port', PORT, '--no-open'/u.test(main)) {
     problems.push('the profile must start with --host BIND_HOST, --port PORT and --no-open');
+  }
+  if (!/const guard = foundation \? \['--patch', FOUNDATION_WEB_PATCH\] : \[\]/u.test(main)
+    || !/runtimePatch: FOUNDATION_WEB_PATCH/u.test(main)
+    || !/spawnProfile: \(foundation\) => spawnProfile\(requireResolvedEnv\(\)\)\(foundation\)/u.test(main)) {
+    problems.push('the verified desktop Foundation must use the same launch-only patch before the Web flags');
   }
   return problems;
 }
@@ -243,6 +248,9 @@ test('profile 契约反向：共用 web、占用 desktop、不声明 profile、�
     [main.replace(port[0], "const PORT = '3080';"), /fixed port of its own.*terminal's default/],
     [main.replace(port[0], ''), /must name the port it listens on/],
     [main.replace("'--host', BIND_HOST, '--port', PORT, '--no-open'", "'--host', BIND_HOST, '--no-open'"), /--host BIND_HOST, --port PORT/],
+    [main.replace("['--patch', FOUNDATION_WEB_PATCH]", '[]'), /must use the same launch-only patch/u],
+    [main.replace('runtimePatch: FOUNDATION_WEB_PATCH', 'runtimePatch: undefined'), /must use the same launch-only patch/u],
+    [main.replace('spawnProfile(requireResolvedEnv())(foundation)', 'spawnProfile(requireResolvedEnv())()'), /must use the same launch-only patch/u],
   ];
   for (const [variant, pattern] of variants) {
     const problems = profileProblems(variant);

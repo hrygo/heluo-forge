@@ -7,7 +7,6 @@
  * 不可用时它们的入口根本不存在。
  */
 import { installPolicy } from './installer.mjs';
-import { registerIfPossible } from './managed-plugins.mjs';
 
 export const name = 'forge-policy';
 export const inject = ['tools'];
@@ -55,9 +54,6 @@ export { installPolicy, registerCommand } from './installer.mjs';
 
 // Real native bridges; the shared installer never discovers IAM test sources.
 export function apply(ctx, rawConfig = {}) {
-  // 受管成员登记随策略行装载：策略行被移出补丁层时，成员锁仍由独立保护行完成；
-  // 两处都登记则是冗余，任一处存活即可保持受管。
-  registerIfPossible(ctx);
   return installPolicy(ctx, rawConfig, {
     guard: (callback) => ctx.tools.guard(callback),
     pre: (callback) => ctx.on('tools/pre-execute', callback),

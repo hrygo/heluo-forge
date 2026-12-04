@@ -51,6 +51,7 @@ const RETRYABLE_WORKSPACE_CODES = new Set([
   'LAUNCH_URL_INVALID',
   'LAUNCH_URL_REJECTED',
   'WORKSPACE_HTTP_ERROR',
+  'WORKSPACE_FOUNDATION_UNVERIFIED',
 ]);
 const WORKSPACE_CONNECTION_FAILURES = new Set([
   'ERR_CONNECTION_REFUSED',
@@ -68,6 +69,7 @@ const GUIDANCE = Object.freeze({
   ASSETS_NOT_FOUND: '未找到企业资产包。请确认员工包已随应用放置，然后从托盘菜单重试。',
   ASSETS_INVALID: '企业资产包不完整或已被改动。请重新放置完整的员工包，然后从托盘菜单重试。',
   FIRST_RUN_FAILED: '企业插件初始化失败。回到企业网络后从托盘菜单「重试企业配置」续跑；仍然失败时请联系管理员并提供错误码。',
+  FIRST_RUN_FOUNDATION_UNVERIFIED: '首次配置未能验证企业底座、选中的插件和内嵌宿主版本。请使用同批员工包并联系管理员。',
   FIRST_RUN_MARKER: '无法记录初始化结果。请检查应用数据目录是否可写后重新启动。',
   BAD_ARGUMENT: '应用的启动参数不完整。请重新安装应用。',
   BIND_HOST_REJECTED: '配置的监听地址不被允许。',
@@ -80,6 +82,7 @@ const GUIDANCE = Object.freeze({
   LAUNCH_URL_INVALID: '本机服务宣告的地址无法识别。请重新安装应用。',
   LAUNCH_URL_REJECTED: '本机服务宣告的地址不在允许的范围内。请重新安装应用。',
   WORKSPACE_HTTP_ERROR: '本机工作台页面暂时不可用。请点击「重新检查并启动」重试。',
+  WORKSPACE_FOUNDATION_UNVERIFIED: '企业底座的选择、安装证据或实际配置未通过核验。请由管理员检查企业配置；修复后点击「重新检查并启动」。',
   STOPPED: '本机服务在就绪前被停止。请重新启动应用。',
   STOPPING: '本机服务正在停止。请等它结束后重新启动应用。',
   EMBEDDED_RUNTIME_MISSING: '找不到内嵌运行时。请重新安装应用。',

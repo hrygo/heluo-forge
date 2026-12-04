@@ -111,7 +111,6 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 | 凭据存储 | 否 | 空 | 内置 SQLite 值级加密存储与文件 keyring；不需在 `.env` 中配置。目标平台权限、宿主兼容性与企业环境仍待实测 |
 | 回调端口 | 否 | `0` | `0`（系统分配）或 1024–65535 整数；固定端口只在 IAM 要求精确登记时使用 |
 | 回调地址 | 否 | `127.0.0.1` | `127.0.0.1` 或 `::1`，不接受 `localhost` 或 `[::1]`；须与 IAM 登记的回调前缀一致 |
-| Gitee host | 否 | 空 | 企业 Gitee 的**主机名**，可带端口，例如 `gitee.corp.example`；不接受 `https://` 前缀、路径或用户名密码（插件只认主机名，带协议会导致该能力无法加载）。没有就跳过 |
 | 版本号 | 是 | 公版版本 + `-corp.N`（默认 1） | 与公版不同，符合 semver；重建已发布版本时提高 N |
 | 输出目录 | 是 | — | 仓库外、不存在或为空 |
 
@@ -134,12 +133,11 @@ HELUO_IAM_MANAGED_MODELS_BASE_URL=<gateway baseURL>
 HELUO_IAM_DEFAULT_PROVIDER=<provider id>
 # HELUO_IAM_PROFILE_FIELDS=name=<claim>,workNo=<claim>  # 仅字段口径确认后填写
 HELUO_IAM_ALLOW_INSECURE_HTTP=<true 仅内网 http 且已确认>
-HELUO_GITEE_HOST=<gitee host>
 ```
 
 `HELUO_IAM_SCOPES` 显式写 `openid profile`：私版未设置该键时不写 scopes，插件默认值含 `offline_access`，而 6.0.3 换票直接返回刷新令牌、不要求该范围，多带只会扩大授权面。不要填写 `HELUO_IAM_GATEWAY_RESOURCE`：6.0.3 不支持 `resource` 参数，留空即不写该键。`HELUO_IAM_PROFILE_FIELDS` 只在 IAM 书面确认字段名后填写，未确认时删除该行，账户面板不显示姓名而登录不受影响。写成 `键=claim` 逗号分隔对，键只能是 `workNo`/`name`，claim 名只接受 token；键重复、缺 `=` 或 claim 非法时制包直接报 `CONFIG_INVALID`，不会静默丢弃映射。
 
-`HELUO_IAM_DEFAULT_PROVIDER` 使用企业网关的模型路由标识；不确定时向打包人员确认，不要编造。Gitee 未提供时删掉该行。使用 Discovery URL 时 issuer 由文档提供，私版不写入 `issuer`；未配置 Discovery 时，须同时提供 `HELUO_IAM_ISSUER`、`HELUO_IAM_AUTHORIZATION_ENDPOINT`、`HELUO_IAM_TOKEN_ENDPOINT` 和 `HELUO_IAM_JWKS_URI`。授权码换票和刷新使用同一个 `tokenEndpoint` 及登记的同一种认证方法；实际端点和方法须联调确认。仅兼容部署可用 `HELUO_IAM_AUTH_MODE=public`（或省略），方法省略或填 `none`，省略 `HELUO_IAM_CLIENT_SECRET_REF`。机密模式下，显式 `HELUO_IAM_ALLOW_INSECURE_HTTP=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
+`HELUO_IAM_DEFAULT_PROVIDER` 使用企业网关的模型路由标识；不确定时向打包人员确认，不要编造。`HELUO_GITEE_HOST` 仅支持有 Gitee 行的历史组合包。当前底座制包不填写；将实际主机名配置在目标 profile 的研发套件或单独 Gitee 行。使用 Discovery URL 时 issuer 由文档提供，私版不写入 `issuer`；未配置 Discovery 时，须同时提供 `HELUO_IAM_ISSUER`、`HELUO_IAM_AUTHORIZATION_ENDPOINT`、`HELUO_IAM_TOKEN_ENDPOINT` 和 `HELUO_IAM_JWKS_URI`。授权码换票和刷新使用同一个 `tokenEndpoint` 及登记的同一种认证方法；实际端点和方法须联调确认。仅兼容部署可用 `HELUO_IAM_AUTH_MODE=public`（或省略），方法省略或填 `none`，省略 `HELUO_IAM_CLIENT_SECRET_REF`。机密模式下，显式 `HELUO_IAM_ALLOW_INSECURE_HTTP=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
 
 提供现有文件路径给 `config`，并在 macOS 制包机上检查忽略规则、设置文件权限；检查失败时停止：
 
@@ -181,7 +179,7 @@ node scripts/release-delivery.mjs --public <tgz> --public-sha256 <hex> \
 - `INSTALL.md` — 安装前、安装、安装后、回滚；
 - `SHA256SUMS` — 整包校验和。
 
-员工安装 Node.js LTS 并运行对应启动器：缺官方 DSH 时启动器用 npm 自动安装并创建 web profile，再安装插件。装好后在终端运行 `dsh web` 打开本机地址确认（默认安装写入 web profile）；Desktop 是独立 profile，不能代替这一步。河洛 Forge 企业版桌面应用同样使用独立 profile（`heluo-desktop`），由应用首启自行安装企业插件，也不代替这一步；两者与 web profile 各自安装、各自升级。官方 Desktop 应用的 desktop profile 由 Electron 独占，命令行无法管理：Desktop 用户需在应用完全退出后于应用内插件设置中安装同一份 tgz，`--profile desktop --dump-config` 可能被拒绝；启动器在只有 Desktop profile 时明确拒绝，显式指定 desktop 时也会先探测核验能力、不支持就在写入前停止。终端管理员按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)预置密钥后，员工进行新登录并首次录入个人网关 Key。
+终端员工使用 Node.js LTS 与制品锁定的 pnpm；安装器通过目标 DSH 核对实际选用版本，不自动补装非锁定 pnpm。缺官方 DSH 时启动器安装锁定版本。安装、查验及后续 `dsh web` 都使用同一 profile 和锁定工具链。小原办公桌面应用自带运行时，首启使用独立 `heluo-desktop`，配置不与 web 共用。官方 Desktop 的 `desktop` 由原生应用独占，不是受管员工安装入口。受管替换须停止目标 Host，保留旧制品与回执，用匹配的底座与可选套件加 `--maintenance` 安装。终端管理员按 [SOP §5.1](references/sop.md#51-终端管理员预置与轮换)预置密钥后，员工进行新登录并录入个人网关 Key。
 
 ## 失败处理
 

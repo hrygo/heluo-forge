@@ -23,6 +23,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildEnterpriseBundle } from '../../../scripts/build-enterprise-bundle.mjs';
+import { readBundleEntries } from '../../../scripts/lib/bundle-archive.mjs';
 import { auditReleaseClosure, execNpm } from '../../../scripts/lib/bundle-rules.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -93,7 +95,7 @@ function createDiskJsonStorageDomain(storageFile) {
   };
 }
 
-test('standalone tarball installs offline, passes closure audit, survives reinstall/restart readback, and preserves unknown schema bytes', async () => {
+test('tarball with a separately installed base installs offline, passes closure audit, survives reinstall/restart readback, and preserves unknown schema bytes', async () => {
   const workDir = mkdtempSync(join(tmpdir(), 'forge-experts-host-install-'));
   const installDir = join(workDir, 'profile');
   const storageFile = join(workDir, 'storage', 'forge_experts.json');
@@ -106,12 +108,15 @@ test('standalone tarball installs offline, passes closure audit, survives reinst
   try {
     writeFileSync(join(workDir, 'empty-npmrc'), '');
     const artifact = resolveOrBuildTarball(workDir, isolatedEnv);
+    const manifest = JSON.parse(readBundleEntries(artifact.tarball, { withContent: true }).find(entry => entry.path === 'package.json').content);
+    const baseVersion = manifest.peerDependencies['@heluo/forge-enterprise'];
+    const base = buildEnterpriseBundle({ destination: join(workDir, 'base'), version: baseVersion });
 
     // 1. Clean offline installation into isolated profile directory.
     mkdirSync(installDir, { recursive: true });
     writeFileSync(join(installDir, 'package.json'), '{"name":"forge-experts-install-profile","private":true}\n');
     execNpm(
-      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', artifact.tarball],
+      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', base.tarball, artifact.tarball],
       { cwd: installDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
 
@@ -195,7 +200,7 @@ test('standalone tarball installs offline, passes closure audit, survives reinst
     // 3. Reinstall the same tarball cleanly and reopen against the same storage file (§5.2 rollback/reinstall).
     rmSync(join(installDir, 'node_modules'), { recursive: true, force: true });
     execNpm(
-      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', artifact.tarball],
+      ['--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--loglevel=error', 'install', base.tarball, artifact.tarball],
       { cwd: installDir, env: isolatedEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const reinstalledMod = await import(`${pathToFileURL(join(installedPkgDir, 'src', 'index.mjs')).href}?boot=2`);

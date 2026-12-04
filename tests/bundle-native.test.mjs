@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildBundle } from '../scripts/build-enterprise-bundle.mjs';
 import { auditStagedNativeResources, parseNativeChecksums } from '../scripts/lib/native-resources.mjs';
+import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { createReleaseTree, ENTRY, MEMBER, put, TRIPLES } from './fixtures/release-tree.mjs';
 
@@ -172,7 +173,7 @@ test('a defective record inside the artifact is a verdict, not an exception', (t
   );
 });
 
-for (const entry of [ENTRY, MEMBER]) {
+for (const entry of [ENTRY]) {
   test(`the verifier rejects ${entry} vendor resources without a record or sibling manifest`, (t) => {
     const { root, vendorDir } = release(t);
     rmSync(join(vendorDir, 'CHECKSUMS.json'));
@@ -184,6 +185,19 @@ for (const entry of [ENTRY, MEMBER]) {
     assert.match(verdict.errors.join('\n'), /vendor\/CHECKSUMS\.json.*missing/u);
   });
 }
+
+test('the verifier rejects an archive with an internal credential member presented as a release root', (t) => {
+  const { root } = release(t);
+  const outside = join(root, 'untrusted.tgz');
+  writeFileSync(outside, writeBundleTarball([
+    { path: 'package.json', body: JSON.stringify({ name: MEMBER, version: '1.0.0' }) },
+    { path: 'vendor/fixture/keyring.node', body: 'synthetic' },
+  ]));
+  const verdict = verifyBundle(outside);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.errors.some((error) => /internal.*release root/u.test(error)));
+  assert.ok(verdict.errors.some((error) => /native resource record missing/u.test(error)));
+});
 
 test('a vendor directory without the record is refused instead of packed blind', (t) => {
   const { root, vendorDir } = release(t);

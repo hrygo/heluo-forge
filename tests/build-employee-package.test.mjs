@@ -268,10 +268,9 @@ test('the package is complete, self-verifying and carries the configuration wher
       {
         role: 'engineering',
         name: ENGINEERING,
-        // Lockstep: the neutral engineering artifact carries the release version
-        // too, so its name@version still identifies the tag it came from.
-        version: '1.2.3',
-        file: 'engineering-plugin/heluo-forge-engineering-1.2.3.tgz',
+        // Configuration-neutral, paired to the exact private base.
+        version: '1.2.3-corp.1',
+        file: 'engineering-plugin/heluo-forge-engineering-1.2.3-corp.1.tgz',
         sha256: result.packages[1].sha256,
       },
     ],
@@ -359,6 +358,7 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.equal(binding.clientSecretRef, VALUES.HELUO_IAM_CLIENT_SECRET_REF);
   assert.equal(binding.clientAuthMethod, VALUES.HELUO_IAM_CLIENT_AUTH_METHOD);
   // The engineering extension ships neutral: no enterprise value of any kind.
+  assert.equal(calls[1].pairedEnterpriseVersion, manifest.packages[0].version);
   const engineeringPatch = readBundleEntries(join(output, manifest.packages[1].file), { withContent: true })
     .find((entry) => entry.path === 'cordis.patch.yml')
     .content.toString('utf8');
