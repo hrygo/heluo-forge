@@ -28,8 +28,9 @@ const usage = `用法：
   heluo-forge --help
   heluo-forge --version
 
-  auth 省略 --session 时固定选择 Web；HELUO_IAM_DESKTOP=1 时固定选择桌面版。
-  显式 --session 优先，所选会话不可用时不切换到另一端。
+  auth 自动选端时优先选通过安装与绑定校验的桌面版，否则检查 Web 版。
+  显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面版。
+  一旦选定会话，不因登录状态、环境冲突或调用失败切换到另一端。
   client-secret 从标准输入读取原始 UTF-8 字节。
 `
 
@@ -41,14 +42,14 @@ const (
 )
 
 type invocation struct {
-	session    string
+	session    string // Empty only for automatic auth session selection.
 	args       []string
 	json       bool
 	management bool
 }
 
 func parseInvocation(args []string) (invocation, bool) {
-	session := "web"
+	var session string
 	if os.Getenv(envDesktop) == "1" {
 		session = "desktop"
 	}
@@ -57,6 +58,9 @@ func parseInvocation(args []string) (invocation, bool) {
 			if arg == "--session" || strings.HasPrefix(arg, "--session=") {
 				return invocation{}, false
 			}
+		}
+		if session == "" {
+			session = "web"
 		}
 		return invocation{session: session, args: args, management: true}, true
 	}
@@ -118,7 +122,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return report(stderr, call.json, &targetUnavailable)
 	}
 	session := call.session
+	if session == "" {
+		session = "desktop"
+	}
 	target, failure := loadTarget(registryDir, session)
+	if failure != nil && call.session == "" {
+		web, webFailure := loadTarget(registryDir, "web")
+		// Only automatic selection may try Web, and only before invoking IAM.
+		// Keep the desktop diagnostic when there is no Web registration.
+		if webFailure != &targetNotRegistered {
+			session, target, failure = "web", web, webFailure
+		}
+	}
 	if failure != nil {
 		return report(stderr, call.json, failure)
 	}

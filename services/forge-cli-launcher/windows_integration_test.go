@@ -67,7 +67,7 @@ process.stdout.write(JSON.stringify({
 	writeFixtureFile(t, driver, []byte(`
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-const argv = ['--session', 'desktop', 'auth', 'whoami', '--json'];
+const argv = ['auth', 'whoami', '--json'];
 const { stdout, stderr } = await promisify(execFile)('heluo-forge', argv);
 process.stdout.write(stdout);
 process.stderr.write(stderr);

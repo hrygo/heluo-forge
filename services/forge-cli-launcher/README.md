@@ -2,7 +2,7 @@
 
 状态：可用（本地实现与离线验证，成品验收按平台记录）
 
-`heluo-forge auth` 默认固定选 Web，`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session` 优先。只校验并调用选定的安装，不因失败切换。启动器用所选目标的 Node 执行 IAM 读取入口。身份、令牌和 Host 桥接由 IAM 插件处理。
+`heluo-forge auth` 默认优先选择通过安装与凭据绑定校验的桌面版，否则检查 Web 版。`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session` 优先。选定后，不因未登录、调用失败或在途证据变化切换会话。启动器用所选目标的 Node 执行 IAM 读取入口。身份、令牌和 Host 桥接由 IAM 插件处理。
 
 ```sh
 heluo-forge --session web auth whoami --json

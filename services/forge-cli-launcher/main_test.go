@@ -68,9 +68,9 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 		args    []string
 		target  targetFixture
 	}{
-		{"default Web", "", []string{"auth", "whoami", "--json"}, web},
-		{"token also defaults to Web", "", []string{"auth", "token", "--json"}, web},
-		{"zero selects Web", "0", []string{"auth", "whoami", "--json"}, web},
+		{"default desktop", "", []string{"auth", "whoami", "--json"}, desktop},
+		{"token also defaults to desktop", "", []string{"auth", "token", "--json"}, desktop},
+		{"zero uses automatic selection", "0", []string{"auth", "whoami", "--json"}, desktop},
 		{"inherited desktop", "1", []string{"auth", "whoami", "--json"}, desktop},
 		{"explicit desktop", "0", []string{"--session", "desktop", "auth", "whoami", "--json"}, desktop},
 		{"explicit web", "1", []string{"--session", "web", "auth", "whoami", "--json"}, web},
@@ -101,18 +101,53 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 	}
 }
 
-func TestDesktopOnlyRequiresDesktopSelection(t *testing.T) {
+func TestDesktopOnlyUsesDesktopByDefault(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	desktop := newTarget(t, registry, "desktop")
 	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
-	code, stdout, stderr = invoke("--session", "desktop", "auth", "whoami", "--json")
 	if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != desktop.binding.AccountPrefix {
 		t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, desktop.binding.AccountPrefix)
 	}
+	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
 }
 
-func TestDefaultWebDoesNotSwitchToDesktop(t *testing.T) {
+func TestAutomaticSelectionUsesWebWhenDesktopIsNotReady(t *testing.T) {
+	tests := []struct {
+		name       string
+		invalidate func(*testing.T, targetFixture)
+	}{
+		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }},
+		{"stale binding receipt", func(t *testing.T, f targetFixture) {
+			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
+		}},
+		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := isolateLauncherEnv(t)
+			desktop := newTarget(t, registry, "desktop")
+			web := newTarget(t, registry, "web")
+			tt.invalidate(t, desktop)
+			for _, action := range []string{"whoami", "token"} {
+				code, stdout, stderr := invoke("auth", action, "--json")
+				if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != web.binding.AccountPrefix {
+					t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, web.binding.AccountPrefix)
+				}
+			}
+		})
+	}
+}
+
+func TestUnreadyDesktopOnlyReportsItsBindingFailure(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry, "desktop")
+	removeFixtureFile(t, desktop.receipt)
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+}
+
+func TestExplicitWebDoesNotSwitchToDesktop(t *testing.T) {
 	tests := []struct {
 		name       string
 		invalidate func(*testing.T, targetFixture)
@@ -131,7 +166,7 @@ func TestDefaultWebDoesNotSwitchToDesktop(t *testing.T) {
 			web := newTarget(t, registry, "web")
 			tt.invalidate(t, web)
 			for _, action := range []string{"whoami", "token"} {
-				code, stdout, stderr := invoke("auth", action, "--json")
+				code, stdout, stderr := invoke("--session", "web", "auth", action, "--json")
 				expectLauncherError(t, code, stdout, stderr, tt.diagnostic)
 			}
 		})
@@ -150,11 +185,11 @@ func TestPinnedDesktopRequiresItsBindingEvenWithWebAvailable(t *testing.T) {
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
 
-func TestDefaultWebDoesNotUseDesktopFromCredentialEnvironment(t *testing.T) {
+func TestAutomaticSelectionKeepsDesktopOnCredentialEnvironmentConflict(t *testing.T) {
 	registry := isolateLauncherEnv(t)
-	desktop := newTarget(t, registry, "desktop")
-	newTarget(t, registry, "web")
-	t.Setenv(envStore, desktop.binding.Directory)
+	newTarget(t, registry, "desktop")
+	web := newTarget(t, registry, "web")
+	t.Setenv(envStore, web.binding.Directory)
 	code, stdout, stderr := invoke("auth", "token", "--json")
 	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
@@ -368,7 +403,7 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 			fixture := newTarget(t, registry, "desktop")
 			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", tt.path(fixture))
 			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
-			code, stdout, stderr := invoke("--session", "desktop", "auth", "token", "--json")
+			code, stdout, stderr := invoke("auth", "token", "--json")
 			expectLauncherError(t, code, stdout, stderr, tt.code)
 			if strings.Contains(stderr, "synthetic child diagnostic") {
 				t.Errorf("retained stderr from discarded child result: %q", stderr)
@@ -404,7 +439,7 @@ func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
 	newTarget(t, registry, "web")
 	newTarget(t, registry, "desktop")
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "desktop signed-out")
-	code, stdout, stderr := invoke("--session", "desktop", "auth", "token", "--json")
+	code, stdout, stderr := invoke("auth", "token", "--json")
 	if code != 2 || stdout != "" || stderr != "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}\n" {
 		t.Fatalf("result = %d, %q, %q", code, stdout, stderr)
 	}

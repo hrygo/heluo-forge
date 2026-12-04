@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-002 |
 | 文档名称 | IAM 接入详细设计 |
-| 版本 | V3.15.1 |
+| 版本 | V3.15.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
@@ -487,7 +487,7 @@ export interface IamView {
 
 #### 5.5.2 CLI 访问规范与退出码
 
-- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先；省略时，`HELUO_IAM_DESKTOP=1` 固定选桌面，其余固定选 Web。账号状态、令牌与错误只来自所选端，不因证据缺失或失效而换端。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用所选端的 Host 桥接。
+- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先；省略时，`HELUO_IAM_DESKTOP=1` 固定选桌面，其余先校验桌面安装与绑定，未通过才检查 Web。选定后，账号状态、令牌与错误只来自该端；未登录、调用环境冲突或在途绑定失效也不换端。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用所选端的 Host 桥接。
 - **用户级安装**。命令调用所选安装登记的 Node 和 IAM 脚本。Host 按物理 profile 核对登记，激活时先使旧代号失效，启动就绪且生效策略来源与底座交付源码相符后，发布绑定回执。启动器核对安装、配置和策略指纹。所选端不可用或绑定与调用环境冲突时退出 4，stdout 为空。读取完成后再次校验，采用结果前在登记锁内复核安装与绑定代号，防止与安装器撤销交错。[分发与会话选择方案](../../plans/2026-12-04-iam-cli-distribution.md)
 - **绑定代号写入失败**。能证明旧绑定已不可用时，仅停用该端 CLI，不阻断 Host 凭据服务。旧绑定仍可被采纳时，先撤销由安装器写入的 profile 登记；若仍无法证明撤销，凭据插件以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断挂载。受影响的 CLI 退出 4，恢复时修复所选端的登记并重启 Host。修复撤销或不完整的登记时分配新的安装代号，旧回执不再可用。[模块验证](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-credentials-keychain/src/cli-binding.mjs)
 - **Host 桥接通道**：设置 `HELUO_FORGE_IAM_URL` 后，读取凭据库中的 `HELUO_IAM_BRIDGE_TOKEN` 能力值向 Host 请求令牌，共享 Host 刷新结果。Host 核验 issuer 信任上下文；CLI 回读会话并核对当前令牌与 Host 响应。缺少 `sessionInstanceId` 的会话不被采用；退出 pending、结果未确认或回读不匹配时拒绝返回令牌，Host 不可达不自动改走离线直读；

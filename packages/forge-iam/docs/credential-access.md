@@ -36,7 +36,7 @@ heluo-forge --session web auth whoami --json
 
 支持 CLI 分发的统一员工包会为 Web 安装登记命令。小原办公桌面版在首次初始化时登记桌面目标。先启动对应产品，使 Host 确认凭据绑定，再从新终端调用。命令未找到时可使用安装器给出的绝对路径，或从桌面托盘选择「修复命令行工具」。包装配和平台验收状态见[分发方案](../../../docs/plans/2026-12-04-iam-cli-distribution.md)。
 
-在独立终端中，省略 `--session` 固定读取 Web 会话；`HELUO_IAM_DESKTOP=1` 固定选桌面。即使只装桌面版，也用 `--session desktop` 显式选端。业务调用可用 `--session desktop` 或 `--session web` 固定账号来源，优先于环境变量。所选端不可用时直接报错，不换端。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host，不参与选端。
+在独立终端中，普通 `auth` 调用优先选通过安装和绑定校验的桌面版；桌面未通过校验才检查 Web。`HELUO_IAM_DESKTOP=1` 固定选桌面，显式 `--session desktop` 或 `--session web` 优先于环境变量。依赖固定账号的业务调用应显式选端。选定后，即使未登录、取票失败或绑定在调用中失效，也不会切换到另一端。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向所选形态的 Host，不参与选端。
 
 已安装插件、但交付物尚未分发用户级命令时，可由 Node 24 执行 profile 中的 IAM 脚本。以下 POSIX 示例适用于支持桌面会话环境变量的版本。桌面场景使用桌面所附 Node 或满足版本要求的独立 Node。
 

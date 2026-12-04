@@ -469,7 +469,8 @@ const EMPLOYEE_CLI_GUIDE = `
 
     heluo-forge --session desktop auth whoami --json
 
-省略 --session 时，命令选择 Web；仅当继承 HELUO_IAM_DESKTOP=1 时选择桌面。请先启动所选产品，使它确认本机凭据绑定。
+普通调用优先选择通过安装与绑定校验的桌面版；桌面未通过才检查 Web。显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面。
+选定后不因未登录或调用失败换端。请先启动对应产品，使它确认本机凭据绑定。
 命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可从托盘菜单选择「修复命令行工具」。
 修复需要重新确认绑定时，重启所选产品。
 `;

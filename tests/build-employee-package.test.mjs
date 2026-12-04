@@ -254,7 +254,9 @@ test('the package is complete, self-verifying and carries the configuration wher
   const cliGuide = guide.split('## 查询登录状态\n')[1].split('\n## ')[0];
   assert.match(cliGuide, /^    heluo-forge --session web auth whoami --json$/mu);
   assert.match(cliGuide, /^    heluo-forge --session desktop auth whoami --json$/mu);
-  assert.match(cliGuide, /省略 --session 时，命令选择 Web[\s\S]*HELUO_IAM_DESKTOP=1[\s\S]*选择桌面/u);
+  assert.match(cliGuide, /普通调用优先选择通过安装与绑定校验的桌面版；桌面未通过才检查 Web/u);
+  assert.match(cliGuide, /显式 --session 优先；省略时 HELUO_IAM_DESKTOP=1 固定选桌面/u);
+  assert.match(cliGuide, /选定后不因未登录或调用失败换端/u);
   assert.match(cliGuide, /托盘菜单[^\n]*修复命令行工具/u);
   assert.doesNotMatch(cliGuide, /帮助菜单/u);
   // A finished run leaves no staging directory behind.
