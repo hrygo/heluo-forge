@@ -238,6 +238,22 @@
       display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
       background: rgba(148, 163, 184, 0.16); color: var(--text-muted); margin-left: 6px;
     }
+    .comp-preview { display: flex; gap: 8px; flex-shrink: 0; }
+    .comp-swatch {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: 8px; border-radius: 12px; border: 1px solid var(--card-border);
+    }
+    .comp-swatch.dark { background: #090E1A; }
+    .comp-swatch.light { background: #F4F8FC; }
+    .comp-swatch img.lg { width: 48px; height: 48px; object-fit: contain; display: block; }
+    .comp-swatch img.sm { width: 16px; height: 16px; object-fit: contain; display: block; }
+    .comp-sheet-box {
+      background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 16px;
+      padding: 18px; margin-bottom: 24px; box-shadow: var(--shadow);
+    }
+    .comp-sheet-box h3 { font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+    .comp-sheet-box p { font-size: 13px; color: var(--text-muted); margin-bottom: 12px; }
+    .comp-sheet-box img { width: 100%; height: auto; border-radius: 10px; display: block; border: 1px solid var(--card-border); }
 
     /* Multi-size bench */
     .bench-box {
@@ -290,7 +306,7 @@
         <span class="brand-title brand-name">小原<small>办公</small></span>
         <span class="brand-sep">·</span>
         <span class="brand-subtitle">品牌视觉手册</span>
-        <span class="brand-tag">V2.8.0</span>
+        <span class="brand-tag">V2.9.0</span>
       </a>
       <nav>
         <a href="#lockups">双模式锁标</a>
@@ -701,152 +717,301 @@
     <!-- Component Family -->
     <section id="components">
       <div class="section-head">
-        <h2>工程子组件家族体系（小原办公 · 苍螭）</h2>
-        <p>小原苍螭统一曲率基因：现役组件按功能语义衍生变体，15 个现役组件锁标（<code>*-lockup</code>）已随 V2.8.0 升级；<code>forge-brand</code> 复用平台主标，<code>forge-desktop</code> 承载小原办公端侧入口，<code>forge-credentials-keychain</code> 归入身份安全底层。</p>
+        <h2>工程子组件家族体系（小原办公 · 苍螭 V2.9.0）</h2>
+        <p><code>forge-enterprise</code> 恢复复用 <code>primary/symbol-color.svg</code> 苍螭母形；其余 15 个组件以 <code>320×320</code> 原生手写贝塞尔塑造独立苍螭姿态变体，兼顾苍螭龙首与游带基因、16 px / 32 px 剪影可辨性与双底 ≥ 3:1 非文本对比度。</p>
+      </div>
+      <div class="comp-sheet-box">
+        <h3>苍螭家族 16 槽位全景对照（320 px / 32 px / 16 px / 16 px 放大 · 深浅双底）</h3>
+        <p>首槽为 <code>forge-enterprise</code> 复用苍螭母形，其余 15 槽为独立手写苍螭变体。<a href="reference/redesign-16plus1-comparison.png" target="_blank">打开原图（PNG）</a></p>
+        <img src="reference/redesign-16plus1-comparison.png" alt="苍螭家族 16 槽位全景对照图">
       </div>
       <div class="grid-2">
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-enterprise-symbol.svg" alt="forge-enterprise"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-enterprise-symbol.svg" alt="forge-enterprise 深底图标">
+              <img class="sm" src="components/forge-enterprise-symbol.svg" alt="forge-enterprise 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-enterprise-symbol-on-light.svg" alt="forge-enterprise 浅底图标">
+              <img class="sm" src="components/forge-enterprise-symbol-on-light.svg" alt="forge-enterprise 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>企业底座与组织 · 复用平台主标</h4>
+            <h4>企业底座 · 苍螭母形</h4>
             <code>@heluo/forge-enterprise</code>
-            <p>通用企业账号与模型底座</p>
-            <p><a href="components/forge-enterprise-symbol.svg" download>SVG</a> · <a href="components/forge-enterprise-symbol.png" download>PNG</a> · <a href="components/forge-enterprise-lockup.png" download>图文组合</a></p>
+            <p>企业账号、模型与安全策略的共同底座（复用苍螭母形）</p>
+            <p><a href="components/forge-enterprise-symbol.svg" download>深底 SVG</a> · <a href="components/forge-enterprise-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-enterprise-symbol.png" download>PNG</a> · <a href="components/forge-enterprise-app-icon.png" download>App Icon</a> · <a href="components/forge-enterprise-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-iam-symbol.svg" alt="forge-iam"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-iam-symbol.svg" alt="forge-iam 深底图标">
+              <img class="sm" src="components/forge-iam-symbol.svg" alt="forge-iam 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-iam-symbol-on-light.svg" alt="forge-iam 浅底图标">
+              <img class="sm" src="components/forge-iam-symbol-on-light.svg" alt="forge-iam 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>身份与凭据接入 · 盘龙护盾</h4>
+            <h4>企业账号 · 盘龙护盾</h4>
             <code>@heluo/forge-iam</code>
             <p>OAuth 2.1 + PKCE · 企业统一认证</p>
-            <p><a href="reference/concept-01-iam-v2.png">母图</a> · <a href="components/forge-iam-symbol.svg" download>SVG</a> · <a href="components/forge-iam-symbol.png" download>PNG</a> · <a href="components/forge-iam-app-icon.png" download>App Icon</a></p>
+            <p><a href="components/forge-iam-symbol.svg" download>深底 SVG</a> · <a href="components/forge-iam-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-iam-symbol.png" download>PNG</a> · <a href="components/forge-iam-app-icon.png" download>App Icon</a> · <a href="components/forge-iam-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-credentials-keychain-symbol.svg" alt="forge-credentials-keychain"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-credentials-keychain-symbol.svg" alt="forge-credentials-keychain 深底图标">
+              <img class="sm" src="components/forge-credentials-keychain-symbol.svg" alt="forge-credentials-keychain 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-credentials-keychain-symbol-on-light.svg" alt="forge-credentials-keychain 浅底图标">
+              <img class="sm" src="components/forge-credentials-keychain-symbol-on-light.svg" alt="forge-credentials-keychain 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>企业凭据保险箱 · 盘龙钥盾</h4>
+            <h4>凭据保险箱 · 衔尾锁螭</h4>
             <code>@heluo/forge-credentials-keychain</code>
-            <p>SQLite 加密凭据存储 · 不以明文落盘</p>
-            <p><a href="reference/concept-12-credentials-keychain.png">母图</a> · <a href="components/forge-credentials-keychain-symbol.svg" download>SVG</a> · <a href="components/forge-credentials-keychain-symbol.png" download>PNG</a> · <a href="components/forge-credentials-keychain-app-icon.png" download>App Icon</a> · <a href="components/forge-credentials-keychain-lockup.png" download>图文组合</a></p>
+            <p>本地加密凭据保险箱 · 零敏感信息落盘</p>
+            <p><a href="components/forge-credentials-keychain-symbol.svg" download>深底 SVG</a> · <a href="components/forge-credentials-keychain-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-credentials-keychain-symbol.png" download>PNG</a> · <a href="components/forge-credentials-keychain-app-icon.png" download>App Icon</a> · <a href="components/forge-credentials-keychain-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-gateway-symbol.svg" alt="forge-gateway"></div>
-          <div class="comp-info">
-            <h4>模型接入网关 · 四向汇流</h4>
-            <code>@heluo/forge-gateway</code>
-            <p>AI 网关路由与个人/团队配额收口</p>
-            <p><a href="reference/concept-02-gateway.png">母图</a> · <a href="components/forge-gateway-symbol.svg" download>SVG</a> · <a href="components/forge-gateway-symbol.png" download>PNG</a> · <a href="components/forge-gateway-app-icon.png" download>App Icon</a></p>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-policy-symbol.svg" alt="forge-policy 深底图标">
+              <img class="sm" src="components/forge-policy-symbol.svg" alt="forge-policy 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-policy-symbol-on-light.svg" alt="forge-policy 浅底图标">
+              <img class="sm" src="components/forge-policy-symbol-on-light.svg" alt="forge-policy 16px 浅底">
+            </div>
           </div>
-        </div>
-        <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-policy-symbol.svg" alt="forge-policy"></div>
           <div class="comp-info">
-            <h4>策略规则与审计 · 巡天浑仪</h4>
+            <h4>操作门禁 · 镇印判螭</h4>
             <code>@heluo/forge-policy</code>
-            <p>最小权限门禁、C3 确认与 OTel 决策审计</p>
-            <p><a href="reference/concept-05-policy.png">母图</a> · <a href="components/forge-policy-symbol.svg" download>SVG</a> · <a href="components/forge-policy-symbol.png" download>PNG</a> · <a href="components/forge-policy-app-icon.png" download>App Icon</a></p>
+            <p>高风险动作确认门禁与全链路审计</p>
+            <p><a href="components/forge-policy-symbol.svg" download>深底 SVG</a> · <a href="components/forge-policy-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-policy-symbol.png" download>PNG</a> · <a href="components/forge-policy-app-icon.png" download>App Icon</a> · <a href="components/forge-policy-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-devops-symbol.svg" alt="forge-devops"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-devops-symbol.svg" alt="forge-devops 深底图标">
+              <img class="sm" src="components/forge-devops-symbol.svg" alt="forge-devops 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-devops-symbol-on-light.svg" alt="forge-devops 浅底图标">
+              <img class="sm" src="components/forge-devops-symbol-on-light.svg" alt="forge-devops 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>研发工单与流水线 · 衔尾双环</h4>
+            <h4>DevOps 变更 · 衔尾双环</h4>
             <code>@heluo/forge-devops</code>
-            <p>企业 DevOps 变更与只读上下文接入</p>
-            <p><a href="reference/concept-04-devops.png">母图</a> · <a href="components/forge-devops-symbol.svg" download>SVG</a> · <a href="components/forge-devops-symbol.png" download>PNG</a> · <a href="components/forge-devops-app-icon.png" download>App Icon</a></p>
+            <p>企业 DevOps 变更与发布流水线</p>
+            <p><a href="components/forge-devops-symbol.svg" download>深底 SVG</a> · <a href="components/forge-devops-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-devops-symbol.png" download>PNG</a> · <a href="components/forge-devops-app-icon.png" download>App Icon</a> · <a href="components/forge-devops-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-gitee-symbol.svg" alt="forge-gitee"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-devops-workbench-symbol.svg" alt="forge-devops-workbench 深底图标">
+              <img class="sm" src="components/forge-devops-workbench-symbol.svg" alt="forge-devops-workbench 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-devops-workbench-symbol-on-light.svg" alt="forge-devops-workbench 浅底图标">
+              <img class="sm" src="components/forge-devops-workbench-symbol-on-light.svg" alt="forge-devops-workbench 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>企业代码源桥接 · 双歧流束</h4>
+            <h4>DOP 工作台 · 伏螭中枢</h4>
+            <code>@heluo/forge-devops-workbench</code>
+            <p>跨平台待办汇聚与研发进展看板</p>
+            <p><a href="components/forge-devops-workbench-symbol.svg" download>深底 SVG</a> · <a href="components/forge-devops-workbench-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-devops-workbench-symbol.png" download>PNG</a> · <a href="components/forge-devops-workbench-app-icon.png" download>App Icon</a> · <a href="components/forge-devops-workbench-lockup.png" download>图文组合</a></p>
+          </div>
+        </div>
+        <div class="comp-card">
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-engineering-symbol.svg" alt="forge-engineering 深底图标">
+              <img class="sm" src="components/forge-engineering-symbol.svg" alt="forge-engineering 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-engineering-symbol-on-light.svg" alt="forge-engineering 浅底图标">
+              <img class="sm" src="components/forge-engineering-symbol-on-light.svg" alt="forge-engineering 16px 浅底">
+            </div>
+          </div>
+          <div class="comp-info">
+            <h4>研发套件 · 折脊矩螭</h4>
+            <code>@heluo/forge-engineering</code>
+            <p>DevOps、Gitee 与 Issue 交付一站装配</p>
+            <p><a href="components/forge-engineering-symbol.svg" download>深底 SVG</a> · <a href="components/forge-engineering-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-engineering-symbol.png" download>PNG</a> · <a href="components/forge-engineering-app-icon.png" download>App Icon</a> · <a href="components/forge-engineering-lockup.png" download>图文组合</a></p>
+          </div>
+        </div>
+        <div class="comp-card">
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-gitee-symbol.svg" alt="forge-gitee 深底图标">
+              <img class="sm" src="components/forge-gitee-symbol.svg" alt="forge-gitee 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-gitee-symbol-on-light.svg" alt="forge-gitee 浅底图标">
+              <img class="sm" src="components/forge-gitee-symbol-on-light.svg" alt="forge-gitee 16px 浅底">
+            </div>
+          </div>
+          <div class="comp-info">
+            <h4>Gitee 代码托管 · 双歧游螭</h4>
             <code>@heluo/forge-gitee</code>
-            <p>Gitee CLI 仓库、Issue 与 PR 协同</p>
-            <p><a href="reference/concept-07-gitee.png">母图</a> · <a href="components/forge-gitee-symbol.svg" download>SVG</a> · <a href="components/forge-gitee-symbol.png" download>PNG</a> · <a href="components/forge-gitee-app-icon.png" download>App Icon</a></p>
+            <p>仓库、Issue 与 PR 协同桥接</p>
+            <p><a href="components/forge-gitee-symbol.svg" download>深底 SVG</a> · <a href="components/forge-gitee-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-gitee-symbol.png" download>PNG</a> · <a href="components/forge-gitee-app-icon.png" download>App Icon</a> · <a href="components/forge-gitee-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-market-symbol.svg" alt="forge-market"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-market-symbol.svg" alt="forge-market 深底图标">
+              <img class="sm" src="components/forge-market-symbol.svg" alt="forge-market 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-market-symbol-on-light.svg" alt="forge-market 浅底图标">
+              <img class="sm" src="components/forge-market-symbol-on-light.svg" alt="forge-market 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>插件与制品市场 · 衔晶凌虚</h4>
+            <h4>插件市场 · 凌虚晶螭</h4>
             <code>@heluo/forge-market</code>
-            <p>AIHUB 策展索引与企业制品发现</p>
-            <p><a href="reference/concept-03-market-v2.png">母图</a> · <a href="components/forge-market-symbol.svg" download>SVG</a> · <a href="components/forge-market-symbol.png" download>PNG</a> · <a href="components/forge-market-app-icon.png" download>App Icon</a></p>
+            <p>企业源插件发现、安装与策略管控</p>
+            <p><a href="components/forge-market-symbol.svg" download>深底 SVG</a> · <a href="components/forge-market-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-market-symbol.png" download>PNG</a> · <a href="components/forge-market-app-icon.png" download>App Icon</a> · <a href="components/forge-market-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-cli-symbol.svg" alt="forge-cli"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-skills-manager-symbol.svg" alt="forge-skills-manager 深底图标">
+              <img class="sm" src="components/forge-skills-manager-symbol.svg" alt="forge-skills-manager 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-skills-manager-symbol-on-light.svg" alt="forge-skills-manager 浅底图标">
+              <img class="sm" src="components/forge-skills-manager-symbol-on-light.svg" alt="forge-skills-manager 16px 浅底">
+            </div>
+          </div>
+          <div class="comp-info">
+            <h4>技能管理 · 展翼卷螭</h4>
+            <code>@heluo/forge-skills-manager</code>
+            <p>本机技能与企业公共技能库管理</p>
+            <p><a href="components/forge-skills-manager-symbol.svg" download>深底 SVG</a> · <a href="components/forge-skills-manager-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-skills-manager-symbol.png" download>PNG</a> · <a href="components/forge-skills-manager-app-icon.png" download>App Icon</a> · <a href="components/forge-skills-manager-lockup.png" download>图文组合</a></p>
+          </div>
+        </div>
+        <div class="comp-card">
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-experts-symbol.svg" alt="forge-experts 深底图标">
+              <img class="sm" src="components/forge-experts-symbol.svg" alt="forge-experts 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-experts-symbol-on-light.svg" alt="forge-experts 浅底图标">
+              <img class="sm" src="components/forge-experts-symbol-on-light.svg" alt="forge-experts 16px 浅底">
+            </div>
+          </div>
+          <div class="comp-info">
+            <h4>专家智能体 · 三螭协鸣</h4>
+            <code>@heluo/forge-experts</code>
+            <p>领域专家智能体发现与协同路由</p>
+            <p><a href="components/forge-experts-symbol.svg" download>深底 SVG</a> · <a href="components/forge-experts-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-experts-symbol.png" download>PNG</a> · <a href="components/forge-experts-app-icon.png" download>App Icon</a> · <a href="components/forge-experts-lockup.png" download>图文组合</a></p>
+          </div>
+        </div>
+        <div class="comp-card">
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-gateway-symbol.svg" alt="forge-gateway 深底图标">
+              <img class="sm" src="components/forge-gateway-symbol.svg" alt="forge-gateway 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-gateway-symbol-on-light.svg" alt="forge-gateway 浅底图标">
+              <img class="sm" src="components/forge-gateway-symbol-on-light.svg" alt="forge-gateway 16px 浅底">
+            </div>
+          </div>
+          <div class="comp-info">
+            <h4>模型接入网关 · 四向飞螭</h4>
+            <code>@heluo/forge-gateway</code>
+            <p>多模型出站路由与配额收口网关</p>
+            <p><a href="components/forge-gateway-symbol.svg" download>深底 SVG</a> · <a href="components/forge-gateway-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-gateway-symbol.png" download>PNG</a> · <a href="components/forge-gateway-app-icon.png" download>App Icon</a> · <a href="components/forge-gateway-lockup.png" download>图文组合</a></p>
+          </div>
+        </div>
+        <div class="comp-card">
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-cli-symbol.svg" alt="forge-cli 深底图标">
+              <img class="sm" src="components/forge-cli-symbol.svg" alt="forge-cli 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-cli-symbol-on-light.svg" alt="forge-cli 浅底图标">
+              <img class="sm" src="components/forge-cli-symbol-on-light.svg" alt="forge-cli 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
             <h4>开发者命令行 · 离弦破空</h4>
             <code>@heluo/forge-cli</code>
-            <p>终端脚手架与工具链入口</p>
-            <p><a href="reference/concept-09-cli.png">母图</a> · <a href="components/forge-cli-symbol.svg" download>SVG</a> · <a href="components/forge-cli-symbol.png" download>PNG</a> · <a href="components/forge-cli-app-icon.png" download>App Icon</a></p>
+            <p>终端脚手架与工具链命令入口</p>
+            <p><a href="components/forge-cli-symbol.svg" download>深底 SVG</a> · <a href="components/forge-cli-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-cli-symbol.png" download>PNG</a> · <a href="components/forge-cli-app-icon.png" download>App Icon</a> · <a href="components/forge-cli-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-skills-manager-symbol.svg" alt="forge-skills-manager"></div>
-          <div class="comp-info">
-            <h4>技能管理与公共库 · 藏卷衔珠</h4>
-            <code>@heluo/forge-skills-manager</code>
-            <p>本地技能资产管理与 Nacos 企业公共技能库</p>
-            <p><a href="components/forge-skills-manager-symbol.svg" download>SVG</a> · <a href="components/forge-skills-manager-symbol.png" download>PNG</a> · <a href="components/forge-skills-manager-app-icon.png" download>App Icon</a> · <a href="components/forge-skills-manager-lockup.png" download>图文组合</a></p>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/market-index-symbol.svg" alt="market-index 深底图标">
+              <img class="sm" src="components/market-index-symbol.svg" alt="market-index 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/market-index-symbol-on-light.svg" alt="market-index 浅底图标">
+              <img class="sm" src="components/market-index-symbol-on-light.svg" alt="market-index 16px 浅底">
+            </div>
           </div>
-        </div>
-        <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-devops-workbench-symbol.svg" alt="forge-devops-workbench"></div>
           <div class="comp-info">
-            <h4>DOP 研发工作台 · 玄螭中枢</h4>
-            <code>@heluo/forge-devops-workbench</code>
-            <p>跨平台待办汇聚与三大研发进展看板</p>
-            <p><a href="components/forge-devops-workbench-symbol.svg" download>SVG</a> · <a href="components/forge-devops-workbench-symbol.png" download>PNG</a> · <a href="components/forge-devops-workbench-app-icon.png" download>App Icon</a> · <a href="components/forge-devops-workbench-lockup.png" download>图文组合</a></p>
-          </div>
-        </div>
-        <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-engineering-symbol.svg" alt="forge-engineering"></div>
-          <div class="comp-info">
-            <h4>研发工程套件 · 玄螭矩尺</h4>
-            <code>@heluo/forge-engineering</code>
-            <p>全生命周期研发工程基座与多包编排入口</p>
-            <p><a href="components/forge-engineering-symbol.svg" download>SVG</a> · <a href="components/forge-engineering-symbol.png" download>PNG</a> · <a href="components/forge-engineering-app-icon.png" download>App Icon</a> · <a href="components/forge-engineering-lockup.png" download>图文组合</a></p>
-          </div>
-        </div>
-        <div class="comp-card">
-          <div class="comp-icon"><img src="components/forge-experts-symbol.svg" alt="forge-experts"></div>
-          <div class="comp-info">
-            <h4>专家智能体协同 · 群螭协鸣</h4>
-            <code>@heluo/forge-experts</code>
-            <p>领域专家智能体路由分发与多角色协同</p>
-            <p><a href="components/forge-experts-symbol.svg" download>SVG</a> · <a href="components/forge-experts-symbol.png" download>PNG</a> · <a href="components/forge-experts-app-icon.png" download>App Icon</a> · <a href="components/forge-experts-lockup.png" download>图文组合</a></p>
-          </div>
-        </div>
-        <div class="comp-card">
-          <div class="comp-icon"><img src="components/market-index-symbol.svg" alt="market-index"></div>
-          <div class="comp-info">
-            <h4>只读索引校验器 · 潜渊鸣声</h4>
+            <h4>只读索引校验器 · 探渊回螭</h4>
             <code>services/market-index</code>
             <p>Format-1 目录契约只读校验</p>
-            <p><a href="reference/concept-10-market-index.png">母图</a> · <a href="components/market-index-symbol.svg" download>SVG</a> · <a href="components/market-index-symbol.png" download>PNG</a> · <a href="components/market-index-app-icon.png" download>App Icon</a></p>
+            <p><a href="components/market-index-symbol.svg" download>深底 SVG</a> · <a href="components/market-index-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/market-index-symbol.png" download>PNG</a> · <a href="components/market-index-app-icon.png" download>App Icon</a> · <a href="components/market-index-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card">
-          <div class="comp-icon"><img src="components/devops-mcp-symbol.svg" alt="devops-mcp"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/devops-mcp-symbol.svg" alt="devops-mcp 深底图标">
+              <img class="sm" src="components/devops-mcp-symbol.svg" alt="devops-mcp 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/devops-mcp-symbol-on-light.svg" alt="devops-mcp 浅底图标">
+              <img class="sm" src="components/devops-mcp-symbol-on-light.svg" alt="devops-mcp 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>协议桥接（条件建设） · 双龙对榫</h4>
+            <h4>协议桥接（条件建设） · 双螭对榫</h4>
             <code>services/devops-mcp</code>
             <p>Model Context Protocol 条件桥接</p>
-            <p><a href="reference/concept-11-devops-mcp.png">母图</a> · <a href="components/devops-mcp-symbol.svg" download>SVG</a> · <a href="components/devops-mcp-symbol.png" download>PNG</a> · <a href="components/devops-mcp-app-icon.png" download>App Icon</a></p>
+            <p><a href="components/devops-mcp-symbol.svg" download>深底 SVG</a> · <a href="components/devops-mcp-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/devops-mcp-symbol.png" download>PNG</a> · <a href="components/devops-mcp-app-icon.png" download>App Icon</a> · <a href="components/devops-mcp-lockup.png" download>图文组合</a></p>
           </div>
         </div>
         <div class="comp-card retired">
-          <div class="comp-icon"><img src="components/forge-sdd-symbol.svg" alt="forge-sdd"></div>
+          <div class="comp-preview">
+            <div class="comp-swatch dark" title="深底 #090E1A（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-sdd-symbol.svg" alt="forge-sdd 深底图标">
+              <img class="sm" src="components/forge-sdd-symbol.svg" alt="forge-sdd 16px 深底">
+            </div>
+            <div class="comp-swatch light" title="浅底 #F4F8FC（48px + 16px 实寸）">
+              <img class="lg" src="components/forge-sdd-symbol-on-light.svg" alt="forge-sdd 浅底图标">
+              <img class="sm" src="components/forge-sdd-symbol-on-light.svg" alt="forge-sdd 16px 浅底">
+            </div>
+          </div>
           <div class="comp-info">
-            <h4>架构驱动设计 · 阶梯升腾<span class="tag-retired">已退役归档</span></h4>
+            <h4>架构驱动设计 · 三阶升龙<span class="tag-retired">已退役归档</span></h4>
             <code>@heluo/forge-sdd</code>
             <p>已于 2026-11-03 退役，仅保留历史视觉资产归档</p>
-            <p><a href="reference/concept-06-sdd.png">历史母图</a> · <a href="components/forge-sdd-symbol.svg" download>SVG</a></p>
+            <p><a href="components/forge-sdd-symbol.svg" download>深底 SVG</a> · <a href="components/forge-sdd-symbol-on-light.svg" download>浅底 SVG</a> · <a href="components/forge-sdd-symbol.png" download>PNG</a> · <a href="components/forge-sdd-app-icon.png" download>App Icon</a> · <a href="components/forge-sdd-lockup.png" download>图文组合</a></p>
           </div>
         </div>
       </div>
