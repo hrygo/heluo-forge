@@ -59,6 +59,7 @@ import {
 import { assertOutsideDirectory, sha256, zipDirectory } from './lib/release-support.mjs';
 
 const INSTALLER_SCRIPT = 'init-enterprise-plugin.mjs';
+const CLI_HELPER = 'cli-registration.mjs';
 
 function fail(code, message, details) {
   throw new PrivateBundleError(code, message, details);
@@ -203,10 +204,14 @@ function sumsOf(root, files) {
   return `${lines.join('\n')}\n`;
 }
 
-function installerSource(toolRoot) {
-  const path = join(toolRoot, 'scripts', INSTALLER_SCRIPT);
-  if (!existsSync(path)) fail('TOOLS_INCOMPLETE', `release toolchain is missing scripts/${INSTALLER_SCRIPT}`);
-  return path;
+function installerSources(toolRoot) {
+  // Both deliveries can withdraw an existing CLI registration. Only the unified
+  // employee package adds native binaries and opts in to installing the CLI.
+  return [INSTALLER_SCRIPT, `lib/${CLI_HELPER}`].map((file) => {
+    const source = join(toolRoot, 'scripts', file);
+    if (!existsSync(source)) fail('TOOLS_INCOMPLETE', `release toolchain is missing scripts/${file}`);
+    return { source, name: basename(source) };
+  });
 }
 
 const BRAND_DIR = join('docs', 'assets', 'branding', 'cyber-long');
@@ -351,22 +356,12 @@ pause
 `,
 };
 
-const STANDALONE_ROLLBACK = `回到旧版本：用旧交付包里的启动器重新运行，走同一条路。
-
-只卸载不重装：dsh plugin --profile <desktop|web> remove @heluo/forge-enterprise`;
-
 const EMPLOYEE_CLI_ROLLBACK = `回到不带 CLI 登记的旧版本时，先在当前员工包的目录中撤销对应登记。Web 版运行：
 
     node installer/init-enterprise-plugin.mjs --unregister-cli --profile web
 
-小原办公桌面版使用 --profile heluo-desktop。再运行旧交付包的安装入口。
-回到支持 CLI 登记的版本时，可以直接运行该版本的安装入口。
-
-只卸载 Web 插件时，先按上面步骤撤销 Web 登记，再运行：
-
-    dsh plugin --profile web remove @heluo/forge-enterprise
-
-手工移除小原办公桌面版时，可以用当前员工包撤销 heluo-desktop 登记。
+小原办公桌面版使用 --profile heluo-desktop。再由管理员使用匹配的旧交付和 --maintenance 按上面的受管步骤回退。目标版本支持 CLI 登记时，也按同样的受管步骤回退，由安装器更新登记。
+撤销 CLI 登记不卸载受管底座；仅需撤销命令行入口或手工移除小原办公桌面版后，同样可以从当前员工包执行撤销。
 使用自定义 DSH_HOME 安装时，撤销登记须使用同一个 DSH_HOME。撤销登记保留另一端和凭据资料。`;
 
 const employeeGuide = (withCliGuide) => `# ${APP_IDENTITY.displayName}安装说明
@@ -468,14 +463,14 @@ const EMPLOYEE_CLI_GUIDE = `
 
 用本包安装 Web 版后，启动 dsh web 并登录。打开新终端运行：
 
-    heluo-forge auth whoami --json
+    heluo-forge --session web auth whoami --json
 
 在小原办公桌面版完成首次初始化并登录后，查询桌面账号：
 
     heluo-forge --session desktop auth whoami --json
 
-在独立终端中省略 --session 时，命令选择 Web。请先启动所选产品，使它确认本机凭据绑定。
-命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可在帮助菜单修复命令行工具。
+省略 --session 时，命令选择 Web；仅当继承 HELUO_IAM_DESKTOP=1 时选择桌面。请先启动所选产品，使它确认本机凭据绑定。
+命令未找到时，重开终端，或使用安装器显示的完整路径。桌面版可从托盘菜单选择「修复命令行工具」。
 修复需要重新确认绑定时，重启所选产品。
 `;
 
@@ -543,7 +538,7 @@ export function buildDelivery(input) {
     fail('PUBLIC_DIGEST_MISMATCH', `public tarball digest ${publicInfo.sha256} does not match ${input.publicSha256}`);
   }
   const toolRoot = resolve(input.toolRoot ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
-  const installer = installerSource(toolRoot);
+  const installerFiles = installerSources(toolRoot);
   const previousIssuers = Array.isArray(input.previousIssuers) ? input.previousIssuers : [];
   const config = resolveBundleConfig({
     config: input.config,
@@ -660,7 +655,7 @@ export function buildDelivery(input) {
 
     const installerDir = join(content, 'installer');
     mkdirSync(installerDir, { recursive: true });
-    cpSync(installer, join(installerDir, INSTALLER_SCRIPT));
+    for (const { source, name } of installerFiles) cpSync(source, join(installerDir, name));
     for (const launcher of launcherFiles()) {
       const path = join(installerDir, launcher.name);
       const body = launcher.name.endsWith('.cmd') ? launcher.body.replace(/\n/gu, '\r\n') : launcher.body;

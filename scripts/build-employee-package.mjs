@@ -377,7 +377,6 @@ export function buildEmployeePackage(input) {
 
     const cli = assembleCliAssets({
       repoRoot: root,
-      toolRoot: repo,
       assetsRoot: content,
       enterpriseTarball: delivery.privateTarball,
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,

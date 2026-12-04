@@ -248,8 +248,15 @@ test('the package is complete, self-verifying and carries the configuration wher
   assert.equal(existsSync(`${output}.zip`), true);
   const guide = readFileSync(join(output, 'INSTALL.md'), 'utf8');
   const rollback = guide.split('## 换版本与回滚\n')[1].split('\n## ')[0];
-  assert.match(rollback, /回到不带 CLI 登记的旧版本[\s\S]*--unregister-cli --profile web[\s\S]*再运行旧交付包/u);
-  assert.doesNotMatch(rollback, /只卸载不重装：dsh plugin/u, 'the unified guide must not direct employees to bypass deregistration');
+  assert.match(rollback, /保留旧制品原路径和安装回执[\s\S]*--maintenance 原位替换/u);
+  assert.match(rollback, /回到不带 CLI 登记的旧版本[\s\S]*--unregister-cli --profile web[\s\S]*再[\s\S]*--maintenance/u);
+  assert.doesNotMatch(rollback, /dsh plugin.*remove/u, 'the managed rollback must retain the previous archive and install receipt');
+  const cliGuide = guide.split('## 查询登录状态\n')[1].split('\n## ')[0];
+  assert.match(cliGuide, /^    heluo-forge --session web auth whoami --json$/mu);
+  assert.match(cliGuide, /^    heluo-forge --session desktop auth whoami --json$/mu);
+  assert.match(cliGuide, /省略 --session 时，命令选择 Web[\s\S]*HELUO_IAM_DESKTOP=1[\s\S]*选择桌面/u);
+  assert.match(cliGuide, /托盘菜单[^\n]*修复命令行工具/u);
+  assert.doesNotMatch(cliGuide, /帮助菜单/u);
   // A finished run leaves no staging directory behind.
   assert.deepEqual(readdirSync(out).sort(), ['heluo-forge-employee-1.2.3-assets', 'heluo-forge-employee-1.2.3-assets.zip']);
 

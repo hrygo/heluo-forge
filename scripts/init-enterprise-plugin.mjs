@@ -2303,15 +2303,14 @@ async function loadCliTools(assetsRoot) {
   const bundled = new URL('./cli-registration.mjs', import.meta.url);
   const source = new URL('./lib/cli-registration.mjs', import.meta.url);
   if (basename(dirname(fileURLToPath(import.meta.url))) === 'scripts' && existsSync(source)) return import(source.href);
-  if (assetsRoot !== undefined) {
-    const root = resolve(assetsRoot);
-    if (realpathSync(join(root, 'installer')) !== realpathSync(dirname(fileURLToPath(import.meta.url)))) {
-      throw Object.assign(new Error('employee installer mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
-    }
-    const sums = readFileSync(join(root, 'SHA256SUMS'), 'utf8').split(/\r?\n/u);
-    if (!sums.includes(`${sha256File(fileURLToPath(bundled))}  installer/cli-registration.mjs`)) {
-      throw Object.assign(new Error('employee installer helper mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
-    }
+  const root = resolve(assetsRoot ?? employeeCliRoot());
+  if (realpathSync(join(root, 'installer')) !== realpathSync(dirname(fileURLToPath(import.meta.url)))) {
+    throw Object.assign(new Error('employee installer mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  }
+  const sums = readFileSync(join(root, 'SHA256SUMS'), 'utf8').split(/\r?\n/u);
+  const helper = fileURLToPath(bundled);
+  if (!lstatSync(helper).isFile() || !sums.includes(`${sha256File(helper)}  installer/cli-registration.mjs`)) {
+    throw Object.assign(new Error('employee installer helper mismatch'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
   }
   return import(bundled.href);
 }
@@ -2572,7 +2571,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
     let cliFailure;
     const unavailableCli = (error) => {
       const code = cliErrorCode(error);
-      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或在小原办公的帮助菜单修复命令行工具。`);
+      warnings.push(`命令行工具未启用（${code}）。请重跑员工安装器，或从小原办公的托盘菜单选择「修复命令行工具」。`);
       return { status: 'unavailable', code };
     };
     const withdrawCliForUpdate = async () => {
@@ -2601,7 +2600,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         const registered = await repairCli({ ...cliOptions, profileDir: profile.dir, env, home, leaseHeld: releaseCliLease !== undefined });
         if (registered.status === 'path-manual') warnings.push(registered.session === 'web'
           ? `命令行工具需手动加入 PATH，或使用绝对路径：${registered.commandPath}`
-          : '命令行工具需手动加入 PATH，请打开帮助菜单查看命令路径。');
+          : '命令行工具需手动加入 PATH，请从托盘菜单选择「修复命令行工具」查看完整路径。');
         else lines.push('命令行工具已登记。首次启动对应产品后，新终端可查询登录状态。');
         return { cli: registered };
       } catch (error) { return { cli: unavailableCli(error) }; }
@@ -2748,9 +2747,13 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         if (result.code !== 0 && pnpmErrorCode(result) === STORE_MISMATCH_CODE) throw storeFailure();
         return result;
       };
+      // Preserve the old target on failed preflight; no package write (including
+      // rollback) may start until the previous registration has been withdrawn.
+      await withdrawCliForUpdate();
       const installed = await installFoundation({
         activePlans, recovery, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
       });
+      const registration = await completeCli();
       lines.push('mounted=unknown（运行期挂载不在本脚本断言；启动宿主后在「设置 → 插件」确认）');
       lines.push(nextStepLine(profile.name));
       return {
@@ -2763,6 +2766,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
           verified: installed.verification.verified,
           forgeEnterprise: foundation,
           clientSecret: installed.secret.status,
+          ...registration,
           artifact: { ...artifact, identity: installed.identities.get(ENTRY_PACKAGE).identity },
           ...engineeringResultOf(installed.identities.get(ENGINEERING_PACKAGE)?.identity),
         },

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beginCliUpdate, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
+import { beginCliUpdate, cliLayout, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
 const posix = ['darwin', 'linux'].includes(process.platform);
@@ -19,7 +19,7 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   const home = mkdtempSync(join(tmpdir(), 'forge-cli-registration-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const win = process.platform === 'win32';
-  const env = win ? { ...process.env, LOCALAPPDATA: home, DSH_HOME: join(home, '.dsh') }
+  const env = win ? { LOCALAPPDATA: home, DSH_HOME: join(home, '.dsh') }
     : { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', DSH_HOME: join(home, '.dsh'), XDG_DATA_HOME: join(home, 'data') };
   const target = `${process.platform}-${process.arch}`;
   const file = `installer/cli/${target}/heluo-forge${win ? '.exe' : ''}`;
@@ -68,9 +68,9 @@ test('the managed command supports both installation orders and unregisters one 
     assert.equal(read(join(firstProfile.profileDir, '.heluo-iam-cli-target.json')), initial);
     assert.equal(registerCli(firstProfile).status, 'registered');
     assert.equal(read(record), initial);
-    rmSync(record);
+    rmSync(command.commandPath);
     assert.equal(registerCli(firstProfile).status, 'registered');
-    assert.equal(read(record), initial, 'repair preserves the profile generation and its valid Host receipt');
+    assert.equal(read(record), initial, 'repair of the shared launcher alone preserves matching registration evidence');
     assert.equal(read(rc).split('# >>> Heluo Forge CLI >>>').length, 2);
 
     const release = beginCliUpdate(firstProfile);
@@ -178,6 +178,68 @@ test('a process-only PATH entry is persisted for fresh bash and zsh terminals', 
   }
 });
 
+test('a fresh zsh using a user startup directory needs manual PATH without executing its startup files', { skip: !posix || !existsSync('/bin/zsh') }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const ZDOTDIR = join(f.home, '.config', 'zsh');
+  const started = join(f.home, 'shell-started');
+  mkdirSync(ZDOTDIR, { recursive: true });
+  writeFileSync(join(f.home, '.zshenv'), 'ZDOTDIR="$HOME/.config/zsh"\n: > "$HOME/shell-started"\n');
+  const env = { ...web.env, HOME: f.home, SHELL: '/bin/zsh', TERM: 'dumb' };
+  const { status, commandPath } = registerCli({ ...web, env });
+  assert.equal(status, 'path-manual');
+  assert.equal(existsSync(started), false, 'installer must not source the startup file itself');
+  assert.equal(existsSync(commandPath), true, 'the absolute entry remains usable');
+  assert.equal(existsSync(join(f.registry, 'web.json')), true);
+  for (const root of [f.home, ZDOTDIR]) {
+    assert.equal(existsSync(join(root, '.zprofile')), false);
+    assert.equal(existsSync(join(root, '.zshrc')), false);
+  }
+  const shell = spawnSync('/bin/zsh', ['-ilc', 'command -v heluo-forge'], { env, timeout: 5000, encoding: 'utf8' });
+  assert.ifError(shell.error);
+  assert.equal(existsSync(started), true, 'only the separate test shell ran the isolated startup file');
+  assert.notEqual(shell.stdout.trim(), commandPath, 'fresh shell did not discover the product command');
+});
+
+test('last unregister leaves user symlinks untouched and still removes owned state', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const { commandPath } = registerCli(web);
+  const dotfile = join(f.home, '.bashrc');
+  const userFile = join(f.home, 'user-bashrc');
+  const userCommand = join(f.home, 'user-command');
+  writeFileSync(userFile, '# user owns this configuration\n');
+  writeFileSync(userCommand, f.cli);
+  rmSync(dotfile);
+  rmSync(commandPath);
+  symlinkSync(userFile, dotfile);
+  symlinkSync(userCommand, commandPath);
+  unregisterCli(web);
+  assert.equal(lstatSync(dotfile).isSymbolicLink(), true);
+  assert.equal(lstatSync(commandPath).isSymbolicLink(), true);
+  assert.equal(read(userFile), '# user owns this configuration\n');
+  assert.deepEqual(readFileSync(userCommand), f.cli);
+  assert.equal(read(join(f.home, '.profile')), '', 'product block in the other startup file was removed');
+  assert.equal(existsSync(join(f.registry, 'launcher.json')), false);
+  assert.equal(existsSync(join(f.registry, 'web.json')), false);
+  assert.equal(existsSync(join(web.profileDir, '.heluo-iam-cli-target.json')), false);
+});
+
+test('repair cannot reuse the installId after either registration copy is lost or altered', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const registry = join(f.registry, 'web.json');
+  const target = join(web.profileDir, '.heluo-iam-cli-target.json');
+  registerCli(web);
+  for (const change of [() => rmSync(target), () => rmSync(registry), () => writeFileSync(target, `${read(target)}\n`)]) {
+    const previousId = JSON.parse(read(registry)).installId;
+    change();
+    assert.equal(registerCli(web).status, 'registered');
+    assert.equal(read(registry), read(target));
+    assert.notEqual(JSON.parse(read(registry)).installId, previousId);
+  }
+});
+
 test('another DSH home or a mismatched packaged binary cannot replace a working target', { skip: !posix }, (t) => {
   const f = fixture(t);
   const web = f.profile('web');
@@ -199,31 +261,61 @@ test('unregister rejects custom profiles and options belonging to installation',
   ]) assert.throws(() => parseArgs(argv), { code: 'BAD_ARGUMENT' });
 });
 
-test('Windows runner records the user Path entry, recovers interrupted ownership, and removes it on final uninstall', {
-  skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
+test('Windows launcher and Path use a sibling of the default credential root', () => {
+  const localAppData = 'C:\\Users\\Example User\\AppData\\Local';
+  assert.deepEqual(cliLayout({ LOCALAPPDATA: localAppData }, '', 'win32'), {
+    root: `${localAppData}\\HeluoForge\\cli`,
+    bin: `${localAppData}\\HeluoForge-CLI\\bin`,
+    commandPath: `${localAppData}\\HeluoForge-CLI\\bin\\heluo-forge.exe`,
+  });
+});
+
+test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {
+  skip: process.platform !== 'win32',
 }, (t) => {
   const f = fixture(t);
-  const web = f.profile('web');
-  const shell = join(f.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const userPath = () => execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command',
-    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($null -ne $key) { $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }"],
-  { encoding: 'utf8', windowsHide: true, timeout: 15000 }).replace(/\r?\n$/u, '');
-  const before = userPath();
-  try {
-    const result = registerCli(web);
-    assert.equal(result.status, 'registered');
-    const after = userPath();
-    assert.equal(after.split(';').at(-1) === dirname(result.commandPath), true, 'product directory was appended');
-    assert.equal(after.split(';').slice(0, -1).join(';') === before, true, 'retains all previous entries');
-    const ownerFile = join(f.registry, 'launcher.json');
-    const owner = JSON.parse(read(ownerFile));
-    assert.equal(owner.windowsPathOwned, true);
-    writeFileSync(ownerFile, json({ ...owner, windowsPathOwned: false, windowsPathPending: true }));
-    assert.equal(registerCli(web).status, 'registered');
-    assert.equal(JSON.parse(read(ownerFile)).windowsPathOwned, true);
-    assert.equal(userPath() === after, true, 'repair is idempotent');
-  } finally {
-    unregisterCli(web);
-  }
-  assert.equal(userPath() === before, true, 'final unregister restores the previous entries');
+  const bin = join(f.home, 'HeluoForge-CLI', 'bin');
+  const legacyBin = join(f.registry, 'bin');
+  const ownerFile = join(f.registry, 'launcher.json');
+  // In-memory CurrentUser Path adapter: no access to the real registry.
+  const path = ['%SystemRoot%\\System32'];
+  const updates = [];
+  const editPath = (directory, _env, action) => {
+    assert.equal(directory, bin);
+    const found = path.lastIndexOf(directory);
+    updates.push(action);
+    if (action === 'probe') return found < 0 ? 'missing' : 'exact';
+    if (action === 'add') { path.push(directory); return 'changed'; }
+    if (found < 0) return 'absent';
+    path.splice(found, 1);
+    return 'changed';
+  };
+  const web = { ...f.profile('web'), editPath };
+  const result = registerCli(web);
+  assert.equal(result.status, 'registered');
+  assert.equal(result.commandPath, join(bin, 'heluo-forge.exe'));
+  assert.deepEqual(path, ['%SystemRoot%\\System32', bin]);
+  const owner = JSON.parse(read(ownerFile));
+  assert.equal(owner.windowsPathOwned, true);
+  writeFileSync(ownerFile, json({ ...owner, windowsPathOwned: false, windowsPathPending: true }));
+  assert.equal(registerCli(web).status, 'registered');
+  assert.equal(JSON.parse(read(ownerFile)).windowsPathOwned, true);
+  assert.deepEqual(updates, ['probe', 'add', 'probe'], 'repair must not add a duplicate segment');
+  unregisterCli(web);
+  assert.deepEqual(path, ['%SystemRoot%\\System32']);
+  assert.equal(existsSync(result.commandPath), false);
+
+  path.push(bin);
+  writeFileSync(ownerFile, json({ ...owner, windowsPathBin: legacyBin }));
+  assert.equal(registerCli(web).status, 'registered');
+  assert.equal(JSON.parse(read(ownerFile)).windowsPathOwned, false);
+  unregisterCli(web);
+  assert.deepEqual(path, ['%SystemRoot%\\System32', bin], 'old ownership does not authorize removing a pre-existing new Path segment');
+
+  const redirected = join(f.home, 'redirected-appdata');
+  const credentialRoot = join(redirected, 'HeluoForge');
+  mkdirSync(credentialRoot, { recursive: true });
+  symlinkSync(credentialRoot, join(redirected, 'HeluoForge-CLI'), 'junction');
+  assert.throws(() => registerCli({ ...web, env: { ...web.env, LOCALAPPDATA: redirected } }), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  assert.equal(existsSync(join(credentialRoot, 'bin')), false, 'the private bin cannot be redirected into the credential root');
 });

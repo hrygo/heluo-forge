@@ -6,7 +6,7 @@ import {
   renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 
 const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
@@ -17,6 +17,9 @@ const MARK_START = '# >>> Heluo Forge CLI >>>';
 const MARK_END = '# <<< Heluo Forge CLI <<<';
 const PATH_FRAGMENT = `${MARK_START}\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="$PATH:$HOME/.local/bin" ;;\nesac\n${MARK_END}\n`;
 const PATH_FRAGMENT_BLOCK = `\n${PATH_FRAGMENT}`;
+const ZSH_STARTUP = ['.zprofile', '.zshrc'];
+const BASH_LOGIN = ['.bash_profile', '.bash_login', '.profile'];
+const STARTUP_FILES = new Set([...ZSH_STARTUP, ...BASH_LOGIN, '.bashrc']);
 
 function fail(code) {
   throw Object.assign(new Error(code), { code });
@@ -26,6 +29,13 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (record) => `${JSON.stringify(record)}\n`;
 const equalPath = (a, b) => process.platform === 'win32'
   ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
+
+function statIfPresent(path) {
+  try { return lstatSync(path); } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 function read(path) {
   try {
@@ -56,14 +66,20 @@ function publish(path, contents, mode = 0o600, expected = undefined) {
   }
 }
 
-function layout(env, home) {
+export function cliLayout(env, home, platform = process.platform) {
+  if (platform === 'win32') {
+    if (!win32.isAbsolute(env.LOCALAPPDATA ?? '')) fail('IAM_CLI_TARGET_UNAVAILABLE');
+    const root = win32.join(env.LOCALAPPDATA, 'HeluoForge', 'cli');
+    // Keep the executable outside the policy-protected default credential root.
+    const bin = win32.join(env.LOCALAPPDATA, 'HeluoForge-CLI', 'bin');
+    return { root, bin, commandPath: win32.join(bin, 'heluo-forge.exe') };
+  }
   let root;
-  if (process.platform === 'darwin') root = join(home, 'Library', 'Application Support', 'HeluoForge', 'cli');
-  else if (process.platform === 'win32' && isAbsolute(env.LOCALAPPDATA ?? '')) root = join(env.LOCALAPPDATA, 'HeluoForge', 'cli');
-  else if (process.platform === 'linux') root = join(home, '.local', 'share', 'heluo-forge', 'cli');
+  if (platform === 'darwin') root = join(home, 'Library', 'Application Support', 'HeluoForge', 'cli');
+  else if (platform === 'linux') root = join(home, '.local', 'share', 'heluo-forge', 'cli');
   else fail('IAM_CLI_TARGET_UNAVAILABLE');
-  const bin = process.platform === 'win32' ? join(root, 'bin') : join(home, '.local', 'bin');
-  return { root, bin, commandPath: join(bin, process.platform === 'win32' ? 'heluo-forge.exe' : 'heluo-forge') };
+  const bin = join(home, '.local', 'bin');
+  return { root, bin, commandPath: join(bin, 'heluo-forge') };
 }
 
 function processExists(pid) {
@@ -134,7 +150,7 @@ function withdraw(root, session, profileDir) {
 /** Withdraw only the selected target before profile writes. The returned lease spans the install. */
 export function beginCliUpdate({ session, profileDir, env, home = homedir() }) {
   assertSession({ session, profileDir });
-  const { root } = layout(env, home);
+  const { root } = cliLayout(env, home);
   const release = acquire(root, session);
   try {
     withRegistry(root, () => withdraw(root, session, profileDir));
@@ -234,30 +250,35 @@ function pathState(env, bin, commandPath) {
 function shellFiles(env, home) {
   switch (basename(env.SHELL ?? '')) {
     case 'zsh': {
-      const root = isAbsolute(env.ZDOTDIR ?? '') ? env.ZDOTDIR : home;
-      return [join(root, '.zprofile'), join(root, '.zshrc')];
+      // A fresh terminal can pick a different config directory: .zshenv can
+      // set ZDOTDIR without exporting it. Do not run startup files under the lock.
+      const zdotdir = env.ZDOTDIR;
+      if ((zdotdir !== undefined && (!isAbsolute(zdotdir) || !equalPath(zdotdir, home)))
+          || statIfPresent(join(home, '.zshenv')) !== null) return [];
+      return ZSH_STARTUP.map((file) => join(home, file));
     }
     case 'bash': {
-      const logon = ['.bash_profile', '.bash_login', '.profile'].map((name) => join(home, name));
-      return [logon.find((path) => {
-        try { lstatSync(path); return true; } catch (error) { if (error?.code === 'ENOENT') return false; throw error; }
-      }) ?? logon[2], join(home, '.bashrc')];
+      const logon = BASH_LOGIN.map((name) => join(home, name));
+      return [logon.find((path) => statIfPresent(path) !== null) ?? logon.at(-1), join(home, '.bashrc')];
     }
     default: return [];
   }
 }
 
 function editShellFile(path, remove) {
+  const stat = statIfPresent(path);
+  if (stat !== null && !stat.isFile()) return false;
   const original = read(path);
   const contents = original?.toString('utf8') ?? '';
   // Leave symlinked, encoded, and edited fragments under their existing owner.
   if (original !== null && !original.equals(Buffer.from(contents))) return false;
+  const mode = stat === null ? 0o600 : stat.mode & 0o777;
   if (contents.includes(PATH_FRAGMENT_BLOCK)) {
-    if (remove) publish(path, contents.replace(PATH_FRAGMENT_BLOCK, ''), lstatSync(path).mode & 0o777, original);
+    if (remove) publish(path, contents.replace(PATH_FRAGMENT_BLOCK, ''), mode, original);
     return true;
   }
   if (remove || contents.includes(MARK_START) || contents.includes(MARK_END)) return false;
-  publish(path, contents + PATH_FRAGMENT_BLOCK, original === null ? 0o600 : lstatSync(path).mode & 0o777, original);
+  publish(path, contents + PATH_FRAGMENT_BLOCK, mode, original);
   return true;
 }
 
@@ -316,12 +337,14 @@ function editWindowsPath(bin, env, operation) {
   }).trim();
 }
 
-function exposeCommand({ env, home, bin, commandPath, owner, saveOwner }) {
+function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath }) {
   const current = pathState(env, bin, commandPath);
   if (current === 'conflict') return false;
   if (process.platform === 'win32') {
+    // A raw Path value cannot round-trip a segment with separators or expansion.
+    if (/[;"%\x00-\x1f]/u.test(bin)) return false;
     try {
-      const probe = editWindowsPath(bin, env, 'probe');
+      const probe = editPath(bin, env, 'probe');
       if (probe === 'exact' || probe === 'present') {
         if (owner.windowsPathPending) owner.windowsPathOwned ||= probe === 'exact';
         owner.windowsPathPending = false;
@@ -330,7 +353,7 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner }) {
       if (probe !== 'missing') return false;
       owner.windowsPathPending = true;
       saveOwner();
-      const result = editWindowsPath(bin, env, 'add');
+      const result = editPath(bin, env, 'add');
       if (result === 'changed') owner.windowsPathOwned = true;
       owner.windowsPathPending = false;
       return result === 'changed' || result === 'present';
@@ -349,15 +372,19 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner }) {
   return changed.length > 0 && changed.every(Boolean);
 }
 
+function isPlainWindowsBin(bin) {
+  return [dirname(bin), bin].every((path) => statIfPresent(path)?.isDirectory() ?? true);
+}
+
 function checkedNode(node) {
   if (typeof node !== 'string' || !isAbsolute(node) || !canExecute(node)) fail('IAM_CLI_TARGET_UNAVAILABLE');
   return realpathSync(node);
 }
 
 /** Publish a target only after the employee manifest and installed entry match the install record. */
-export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false }) {
+export function registerCli({ assetsRoot, node, session, profileDir, expectedTarballSha256, env, home = homedir(), leaseHeld = false, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
-  const { root, bin, commandPath } = layout(env, home);
+  const { root, bin, commandPath } = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(root, session);
   try {
     const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
@@ -371,15 +398,18 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
     return withRegistry(root, () => {
       const path = registrationPath(root, session);
       const targetFile = join(profileDir, TARGET_FILE);
-      const current = objectOf(read(path));
+      const currentBytes = read(path);
+      const localBytes = read(targetFile);
+      const current = objectOf(currentBytes);
       assertSameProfile(current, profileDir, session);
-      const local = objectOf(read(targetFile));
-      assertSameProfile(local, profileDir, session);
+      assertSameProfile(objectOf(localBytes), profileDir, session);
       const ownerPath = join(root, 'launcher.json');
       const previous = objectOf(read(ownerPath));
       if (previous !== null && (previous.schema !== 1 || !SHA256.test(previous.sha256) || !Array.isArray(previous.shellFiles))) {
         fail('IAM_CLI_TARGET_INCOMPATIBLE');
       }
+      const windows = process.platform === 'win32';
+      if (windows && !isPlainWindowsBin(bin)) fail('IAM_CLI_TARGET_CONFLICT');
       const bytes = read(commandPath);
       const installedHash = bytes === null ? null : digest(bytes);
       const order = previous === null ? 1 : compareVersion(asset.version, previous.version);
@@ -392,22 +422,25 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       if (!retained && installedHash !== asset.sha256) {
         replaceLauncher(commandPath, asset.bytes);
       } else verifyLauncher(commandPath);
+      const sameBin = windows && previous?.windowsPathBin === bin;
       const owner = {
         schema: 1, sha256: retained ? installedHash : asset.sha256, version: retained ? previous.version : asset.version,
-        fileID: fileID(commandPath), windowsPathOwned: previous?.windowsPathOwned === true,
-        windowsPathPending: previous?.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
+        fileID: fileID(commandPath), ...(windows ? { windowsPathBin: bin } : {}),
+        windowsPathOwned: sameBin && previous.windowsPathOwned === true,
+        windowsPathPending: sameBin && previous.windowsPathPending === true, shellFiles: previous?.shellFiles ?? [],
       };
       const saveOwner = () => publish(ownerPath, json(owner));
       saveOwner();
-      const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner });
+      const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath });
       saveOwner();
       const registration = {
         schema: 1, session, profileDir, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
       };
-      // Reuse an existing generation on idempotent repair, including when only the binary was missing.
-      const previousTarget = current ?? local;
-      const unchanged = previousTarget !== null && Object.entries(registration).every(([key, value]) => previousTarget[key] === value);
-      registration.installId = unchanged && typeof previousTarget.installId === 'string' ? previousTarget.installId : randomUUID();
+      // Missing or divergent evidence may be a Host revocation. Do not revive
+      // the old receipt by reconstructing that generation from just one copy.
+      const unchanged = current !== null && localBytes !== null && currentBytes.equals(localBytes)
+        && Object.entries(registration).every(([key, value]) => current[key] === value);
+      registration.installId = unchanged && typeof current.installId === 'string' ? current.installId : randomUUID();
       const contents = json(registration);
       publish(targetFile, contents);
       publish(path, contents);
@@ -417,9 +450,9 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
 }
 
 /** Remove only this installation's registration and clean shared owned files after the last target. */
-export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode }) {
+export function unregisterCli({ session, profileDir, env, home = homedir(), expectedNode, editPath = editWindowsPath }) {
   assertSession({ session, profileDir });
-  const { root, bin, commandPath } = layout(env, home);
+  const { root, bin, commandPath } = cliLayout(env, home);
   const release = acquire(root, session);
   try {
     return withRegistry(root, () => {
@@ -434,11 +467,16 @@ export function unregisterCli({ session, profileDir, env, home = homedir(), expe
       const ownerPath = join(root, 'launcher.json');
       const owner = objectOf(read(ownerPath));
       if (owner?.schema !== 1 || !SHA256.test(owner.sha256) || !Array.isArray(owner.shellFiles)) return;
-      const bytes = read(commandPath);
-      if (bytes !== null && digest(bytes) === owner.sha256) rmSync(commandPath);
-      if ((owner.windowsPathOwned || owner.windowsPathPending) && editWindowsPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');
+      const windows = process.platform === 'win32';
+      if ((!windows || isPlainWindowsBin(bin)) && statIfPresent(commandPath)?.isFile()) {
+        const bytes = read(commandPath);
+        if (bytes !== null && digest(bytes) === owner.sha256) rmSync(commandPath);
+      }
+      if (windows && owner.windowsPathBin === bin && (owner.windowsPathOwned || owner.windowsPathPending)
+          && editPath(bin, env, 'remove') === null) fail('IAM_CLI_PATH_UPDATE_FAILED');
       for (const file of owner.shellFiles) {
-        if (read(file) !== null) editShellFile(file, true);
+        if (typeof file === 'string' && isAbsolute(file) && equalPath(dirname(file), home)
+            && STARTUP_FILES.has(basename(file))) editShellFile(file, true);
       }
       rmSync(ownerPath);
     });

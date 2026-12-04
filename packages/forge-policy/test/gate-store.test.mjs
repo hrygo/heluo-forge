@@ -139,6 +139,20 @@ test('公开 API 与无关读写照常放行；whoami 不被误伤', async () =>
   }
 });
 
+test('Windows 安装布局：绝对入口允许身份查询，不放宽取票或存档门禁', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'forge-windows-cli-layout-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const store = join(base, 'HeluoForge');
+  const launcher = join(base, 'HeluoForge-CLI', 'bin', 'heluo-forge.exe');
+  mkdirSync(store, { recursive: true });
+  const { gate } = gateWith(armed(storeRootsFrom({ directory: store, keyDirectory: `${store}.keys` })));
+  const decide = (command) => gate.preExecute({}, execOf('pwsh', { command }), async () => ({ kind: 'allow' }));
+  assert.equal((await decide(`& "${launcher}" --session desktop auth whoami --json`)).kind, 'allow');
+  assert.equal((await decide(`& "${launcher}" --session desktop auth token --json`)).code, 'POLICY_IAM_TOKEN_DENIED');
+  const read = await gate.preExecute({}, execOf('read', { file_path: join(store, 'credentials.sqlite') }), async () => ({ kind: 'allow' }));
+  assert.equal(read.code, 'POLICY_STORE_ACCESS_DENIED');
+});
+
 test('拒绝证据不写绝对路径、不写命令原文', async () => {
   const { base, storeDir, roots } = fixture();
   try {

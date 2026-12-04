@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { readBundleEntries } from './bundle-archive.mjs';
@@ -46,7 +46,7 @@ export function buildCliLaunchers({ repoRoot, assetsRoot }) {
 
 const launcherFile = (target) => `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
 
-export function assembleCliAssets({ repoRoot, toolRoot, assetsRoot, enterpriseTarball, buildCliLaunchersImpl = buildCliLaunchers }) {
+export function assembleCliAssets({ repoRoot, assetsRoot, enterpriseTarball, buildCliLaunchersImpl = buildCliLaunchers }) {
   const entry = readBundleEntries(enterpriseTarball).find(({ path }) => path === ENTRY_PATH);
   if (entry === undefined) {
     throw Object.assign(new Error('the private enterprise tarball has no bundled IAM CLI entry'), { code: 'CLI_ENTRY_MISSING' });
@@ -62,6 +62,5 @@ export function assembleCliAssets({ repoRoot, toolRoot, assetsRoot, enterpriseTa
     }
     return { target, file, sha256: sha256(bytes) };
   });
-  copyFileSync(join(toolRoot, 'scripts', 'lib', 'cli-registration.mjs'), join(assetsRoot, 'installer', 'cli-registration.mjs'));
   return { protocol: 1, entrySha256: entry.sha256, binaries };
 }
