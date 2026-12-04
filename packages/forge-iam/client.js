@@ -1122,88 +1122,132 @@ window.__ModuleLoader__.load({
         border-color: var(--dsw-alias-state-business-primary);
       }
 
-      /* Launcher in sidebar footArea */
+      /* Launcher in sidebar footArea — 小原守护底座与控制台菜单 */
+      @keyframes fiam-menu-in {
+        from { opacity: 0; transform: translateY(6px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
       .fiam-launcher-root {
         position: relative;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 6px;
+        gap: 4px;
         width: 100%;
         min-width: 0;
         box-sizing: border-box;
-        border-radius: var(--dsw-radius-sm);
-        padding: 2px;
+        border-radius: var(--dsw-radius-lg, 12px);
+        padding: 4px;
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 72%, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l3);
+        user-select: none;
+        -webkit-user-select: none;
+        transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+      }
+      .fiam-launcher-root:hover,
+      .fiam-launcher-root[data-menu-open='true'] {
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, var(--dsw-alias-state-business-primary) 4%);
+        border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, var(--dsw-alias-border-l2));
+        box-shadow: 0 4px 14px rgba(15, 46, 116, 0.08);
       }
       .fiam-launcher-btn {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
         flex: 1;
         min-width: 0;
         border: none;
         background: transparent;
-        padding: 4px 6px;
-        border-radius: var(--dsw-radius-sm);
+        padding: 3px 5px;
+        border-radius: var(--dsw-radius-md, 8px);
         color: var(--dsw-alias-label-primary);
         font: var(--dsw-font-xs-13);
         text-align: left;
         cursor: pointer;
-        transition: background-color 0.15s ease;
+        transition: background-color 160ms ease;
       }
       .fiam-launcher-btn:hover {
-        background-color: var(--dsw-alias-button-floating-hover, rgba(0,0,0,0.05));
+        background-color: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.04));
+      }
+      .fiam-launcher-btn:focus-visible,
+      .fiam-launcher-gear:focus-visible,
+      .fiam-launcher-menu-item:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 1px;
       }
       .fiam-launcher-rail {
         justify-content: center;
         padding: 0;
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
+      }
+      .fiam-launcher-rail:hover,
+      .fiam-launcher-rail[data-menu-open='true'] {
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
       }
       .fiam-launcher-rail .fiam-launcher-btn {
         justify-content: center;
         padding: 2px;
         flex: none;
-        width: 36px;
-        height: 36px;
+        width: 38px;
+        height: 38px;
+        border-radius: 11px;
       }
       .fiam-launcher-avatar-wrap {
         position: relative;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 50%;
-        background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,0.04));
-        border: 1px solid var(--dsw-alias-border-l1);
-        flex-shrink: 0;
-      }
-      .fiam-launcher-rail .fiam-launcher-avatar-wrap {
         width: 32px;
         height: 32px;
-        border-radius: var(--dsw-radius-md, 8px);
+        border-radius: 9px;
+        flex-shrink: 0;
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
+      }
+      .fiam-launcher-btn:hover .fiam-launcher-avatar-wrap {
+        transform: translateY(-0.5px) scale(1.04);
+      }
+      .fiam-launcher-rail .fiam-launcher-avatar-wrap {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
       }
       .fiam-launcher-account-avatar {
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
-        color: var(--dsw-alias-state-business-primary);
-        font-size: var(--dsw-font-xxs-11, 11px);
-        font-weight: 700;
-        line-height: 1;
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
+      }
+      .fiam-guard-icon {
+        display: block;
+        border-radius: 26%;
+        object-fit: cover;
+        transition: filter 220ms ease, opacity 220ms ease;
+      }
+      .fiam-guard-icon-muted {
+        filter: saturate(0.42) brightness(0.96);
+        opacity: 0.84;
+      }
+      .fiam-launcher-btn:hover .fiam-guard-icon-muted {
+        filter: none;
+        opacity: 1;
       }
       .fiam-launcher-dot {
         position: absolute;
-        bottom: -1px;
-        right: -1px;
-        width: 7px;
-        height: 7px;
+        bottom: -2px;
+        right: -2px;
+        width: 8px;
+        height: 8px;
         border-radius: 50%;
-        border: 1.5px solid var(--dsw-alias-bg-layer-1, #fff);
-        box-sizing: content-box;
+        border: 2px solid var(--dsw-alias-bg-layer-1, #fff);
+        box-sizing: border-box;
       }
       .fiam-launcher-dot.idle {
         background: var(--dsw-alias-label-tertiary, #9ca3af);
       }
       .fiam-launcher-dot.success {
         background: var(--dsw-alias-state-success-primary, #10b981);
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-success-primary) 28%, transparent);
       }
       .fiam-launcher-dot.warn {
         background: var(--dsw-alias-state-warn-primary, #f59e0b);
@@ -1220,67 +1264,85 @@ window.__ModuleLoader__.load({
         flex-direction: column;
         min-width: 0;
         flex: 1;
-        line-height: 1.25;
+        gap: 2px;
+        line-height: 1.2;
       }
       .fiam-launcher-title {
         font-weight: 600;
         font-size: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
+        letter-spacing: -0.01em;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .fiam-launcher-subtitle {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         font-size: var(--dsw-font-xxs-11, 11px);
         color: var(--dsw-alias-label-secondary);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        margin-top: 2px;
+      }
+      .fiam-launcher-sep {
+        width: 0.5px;
+        height: 18px;
+        background: var(--dsw-alias-border-l3);
+        flex-shrink: 0;
       }
       .fiam-launcher-gear {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
-        border-radius: var(--dsw-radius-sm);
+        width: 30px;
+        height: 30px;
+        border-radius: var(--dsw-radius-md, 8px);
         border: none;
         background: transparent;
         color: var(--dsw-alias-label-secondary);
         cursor: pointer;
         flex-shrink: 0;
-        transition: color 0.15s ease, background-color 0.15s ease;
+        transition: color 160ms ease, background-color 160ms ease;
+      }
+      .fiam-launcher-gear svg {
+        transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .fiam-launcher-gear:hover {
-        background: var(--dsw-alias-button-floating-hover, rgba(0,0,0,0.05));
+        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
         color: var(--dsw-alias-label-primary);
+      }
+      .fiam-launcher-gear:hover svg {
+        transform: rotate(30deg);
       }
       .fiam-launcher-menu {
         position: absolute;
-        bottom: calc(100% + 8px);
+        bottom: calc(100% + 10px);
         left: 0;
         right: 0;
         width: auto;
-        min-width: 250px;
+        min-width: 256px;
         max-width: 100%;
         box-sizing: border-box;
         background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l3);
         border-radius: var(--dsw-radius-xl, 14px);
-        box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 16px 36px -6px rgba(9, 25, 56, 0.2), 0 4px 12px rgba(9, 25, 56, 0.08);
         padding: 12px;
         z-index: 950;
         font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
         backdrop-filter: blur(20px);
+        transform-origin: bottom left;
+        animation: fiam-menu-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .fiam-launcher-rail .fiam-launcher-menu {
         left: calc(100% + 10px);
         right: auto;
         bottom: 0;
-        width: 260px;
-        max-width: 280px;
+        width: 266px;
+        max-width: 286px;
       }
       .fiam-launcher-menu-header {
         display: flex;
@@ -1294,25 +1356,23 @@ window.__ModuleLoader__.load({
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 36px;
-        height: 36px;
-        border-radius: 50%;
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
-        color: var(--dsw-alias-state-business-primary);
-        font-weight: 700;
-        font-size: 14px;
+        width: 38px;
+        height: 38px;
+        border-radius: 11px;
+        box-shadow: 0 4px 12px color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
         flex-shrink: 0;
       }
       .fiam-launcher-menu-userinfo {
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 3px;
         min-width: 0;
         flex: 1;
       }
       .fiam-launcher-menu-username {
         font-size: 14px;
-        font-weight: 600;
+        font-weight: 700;
+        letter-spacing: -0.01em;
         color: var(--dsw-alias-label-primary);
         line-height: 1.2;
         overflow: hidden;
@@ -1320,22 +1380,22 @@ window.__ModuleLoader__.load({
         white-space: nowrap;
       }
       .fiam-launcher-menu-subtitle {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
         font-size: 11px;
-        color: var(--dsw-alias-label-tertiary);
+        color: var(--dsw-alias-label-secondary);
         line-height: 1.2;
       }
       .fiam-launcher-card-section {
-        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.02));
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
         border: 0.5px solid var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.06));
-        border-radius: var(--dsw-radius-md, 8px);
-        padding: 8px 10px;
+        border-radius: var(--dsw-radius-md, 10px);
+        padding: 9px 11px;
         margin-bottom: 8px;
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: 7px;
       }
       .fiam-launcher-menu-section {
         padding-bottom: 8px;
@@ -1358,6 +1418,7 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-menu-value {
         font-weight: 500;
+        font-variant-numeric: tabular-nums;
         color: var(--dsw-alias-label-primary);
         text-align: right;
         min-width: 0;
@@ -1365,27 +1426,33 @@ window.__ModuleLoader__.load({
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .fiam-launcher-menu-divider {
+        height: 0.5px;
+        margin: 4px 2px;
+        background: var(--dsw-alias-border-l3);
+      }
       .fiam-launcher-menu-item {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 9px;
         width: 100%;
         box-sizing: border-box;
         padding: 8px 10px;
         border: none;
         background: transparent;
-        border-radius: var(--dsw-radius-sm, 6px);
+        border-radius: var(--dsw-radius-md, 8px);
         color: var(--dsw-alias-label-primary);
         font: var(--dsw-font-xs-13);
+        font-weight: 500;
         cursor: pointer;
         text-align: left;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        transition: all 0.15s ease;
+        transition: background-color 150ms ease, color 150ms ease;
       }
       .fiam-launcher-menu-item:hover {
-        background: var(--dsw-alias-button-floating-hover, rgba(0,0,0,0.05));
+        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
       }
       .fiam-launcher-menu-item.danger {
         color: var(--dsw-alias-state-error-primary);
@@ -1404,6 +1471,15 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-menu-item.danger .fiam-launcher-item-icon {
         color: var(--dsw-alias-state-error-primary);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fiam-launcher-menu {
+          animation: none;
+        }
+        .fiam-launcher-btn:hover .fiam-launcher-avatar-wrap,
+        .fiam-launcher-gear:hover svg {
+          transform: none;
+        }
       }
       .fiam-gateway-ready-bar {
         display: flex;
@@ -1434,11 +1510,109 @@ window.__ModuleLoader__.load({
     // §3 图标与纯工具
     const interactionStyle = () => h('style', null, interactionStyles);
 
-    const SHIELD_PATHS = [
-      'M3751 10793 c165 -368 440 -638 868 -852 296 -149 615 -246 1162 -355 475 -95 702 -193 875 -380 331 -356 228 -865 -246 -1216 -209 -154 -436 -267 -900 -445 -918 -353 -1453 -741 -1788 -1297 -186 -309 -267 -602 -266 -963 2 -1182 1042 -2453 2746 -3354 l117 -62 128 67 c1254 657 2030 1395 2364 2246 256 655 221 1252 -104 1773 -69 112 -143 202 -134 165 187 -771 -320 -1536 -1221 -1844 -688 -235 -1270 -115 -1931 398 -566 439 -843 994 -757 1517 118 715 858 1378 1601 1434 781 60 1105 162 1651 521 626 412 1049 538 1649 491 100 -8 100 -8 143 47 245 314 275 771 64 968 -76 71 -99 75 -282 43 -211 -36 -435 -44 -589 -21 -215 32 -335 83 -568 240 -447 301 -755 361 -1553 301 -1428 -107 -2307 69 -2987 597 -35 26 -65 48 -67 48 -3 0 8 -30 25 -67z m4081 -1089 c114 -27 237 -106 357 -227 34 -36 59 -67 54 -70 -23 -14 -228 -49 -319 -54 -181 -10 -295 31 -428 154 -91 84 -164 128 -258 153 -46 12 -84 23 -86 25 -4 3 291 35 363 39 99 5 256 -5 317 -20z',
-      'M4983 9385 c-976 -330 -1784 -897 -2438 -1710 -239 -298 -237 -293 -231 -590 23 -1192 449 -2283 1186 -3036 130 -133 135 -135 55 -19 -176 256 -326 587 -400 880 -248 980 248 1944 1335 2593 271 161 546 288 995 457 424 160 587 236 749 351 377 269 364 619 -29 816 -97 49 -193 80 -444 143 -130 32 -321 84 -424 114 -103 31 -189 56 -190 56 -1 0 -75 -25 -164 -55z',
-      'M9584 7936 c-797 -536 -1540 -786 -2454 -824 l-165 -7 145 -47 c80 -26 276 -85 435 -132 752 -220 1077 -392 1348 -715 676 -806 532 -1933 -377 -2951 -66 -74 -114 -130 -106 -124 735 552 1234 1222 1540 2069 254 701 311 1390 164 1993 -65 271 -299 865 -338 861 -6 -1 -92 -56 -192 -123z',
-    ];
+    // 小原守护（XiaoYuan Guard）子品牌图标，字节与品牌清单 sub-brands/guard/app-icon-64.png 一致。
+    const GUARD_AVATAR = 'data:image/png;base64,'
+      + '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';
 
     // 小原静态角色图标，字节与品牌清单 sizes/app-icon-32.png 一致。
     const ASSISTANT_AVATAR = 'data:image/png;base64,'
@@ -1481,30 +1655,16 @@ window.__ModuleLoader__.load({
       return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
     }
 
-    function IamShieldIcon({ size = 20, grayscale = false }) {
-      return h('svg', {
-        xmlns: 'http://www.w3.org/2000/svg',
-        viewBox: '0 0 320 320',
+    function IamShieldIcon({ size = 32, grayscale = false }) {
+      return h('img', {
+        src: GUARD_AVATAR,
+        alt: '',
         width: size,
         height: size,
-        role: 'img',
-        'aria-label': 'forge-iam 精炼盘龙护盾',
-        style: grayscale ? { filter: 'grayscale(1)', opacity: 0.55 } : undefined,
-      },
-        h('defs', null,
-          h('linearGradient', { id: 'iamLauncherGradient', x1: '15%', y1: '10%', x2: '85%', y2: '90%' },
-            h('stop', { offset: '0%', stopColor: '#1D4ED8' }),
-            h('stop', { offset: '35%', stopColor: '#2563EB' }),
-            h('stop', { offset: '70%', stopColor: '#00D2FE' }),
-            h('stop', { offset: '100%', stopColor: '#00F5FF' }),
-          )
-        ),
-        h('g', { transform: 'scale(0.2551834130781499)' },
-          h('g', { transform: 'translate(0.000000,1254.000000) scale(0.100000,-0.100000)', fill: 'url(#iamLauncherGradient)' },
-            ...SHIELD_PATHS.map((d, i) => h('path', { key: i, d }))
-          )
-        )
-      );
+        draggable: false,
+        'aria-hidden': 'true',
+        className: grayscale ? 'fiam-guard-icon fiam-guard-icon-muted' : 'fiam-guard-icon',
+      });
     }
 
     function GearIcon({ size = 16 }) {
@@ -5071,14 +5231,16 @@ window.__ModuleLoader__.load({
         onClick: (e) => e.stopPropagation(),
       },
         interactionStyle(),
-        // Refined User Card Header
+        // 小原守护身份卡头
         h('div', { className: 'fiam-launcher-menu-header' },
-          h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' }, accountInitials(principalName)),
+          h('div', { className: 'fiam-launcher-menu-avatar', 'aria-hidden': 'true' },
+            h(IamShieldIcon, { size: 38, grayscale: !isSignedIn }),
+          ),
           h('div', { className: 'fiam-launcher-menu-userinfo' },
             h('div', { className: 'fiam-launcher-menu-username', title: principalName }, principalName),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
-              h('span', null, isSignedIn ? '企业账号已登录' : '未登录企业账号'),
+              h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
           ),
         ),
@@ -5131,6 +5293,7 @@ window.__ModuleLoader__.load({
             className: 'fiam-launcher-menu-item',
             onClick: onCopyDiagnostics,
           }, copySvg, h('span', null, '复制排障诊断信息')),
+          isSignedIn ? h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }) : null,
           isSignedIn ? h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item danger',
@@ -5289,6 +5452,7 @@ window.__ModuleLoader__.load({
       return h('div', {
         ref: rootRef,
         className: rootClassName,
+        'data-menu-open': menuOpen ? 'true' : undefined,
       },
         interactionStyle(),
         h('button', {
@@ -5304,7 +5468,7 @@ window.__ModuleLoader__.load({
             className: `fiam-launcher-avatar-wrap${isSignedIn ? ' fiam-launcher-account-avatar' : ''}`,
             'aria-hidden': 'true',
           },
-            isSignedIn ? accountInitials(principalName) : h(IamShieldIcon, { size: wide ? 18 : 20, grayscale: true }),
+            h(IamShieldIcon, { size: wide ? 32 : 34, grayscale: !isSignedIn }),
             h('span', { className: `fiam-launcher-dot ${status.dotClass}` }),
           ),
           wide ? h('div', { className: 'fiam-launcher-details' },
@@ -5312,9 +5476,11 @@ window.__ModuleLoader__.load({
             h('span', { className: 'fiam-launcher-subtitle' }, status.label),
           ) : null,
         ),
+        wide ? h('span', { className: 'fiam-launcher-sep', 'aria-hidden': 'true' }) : null,
         wide ? h('button', {
           type: 'button',
           className: 'fiam-launcher-gear',
+          title: '设置',
           'aria-label': '设置',
           'aria-keyshortcuts': settingsShortcut?.aria,
           'aria-haspopup': 'dialog',
