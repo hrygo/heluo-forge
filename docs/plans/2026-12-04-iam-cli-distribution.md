@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-035 |
 | 文档名称 | 小原办公 IAM 命令行工具分发与会话选择方案 |
-| 版本 | V1.2 |
+| 版本 | V1.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -107,6 +107,23 @@ heluo-forge [--session web|desktop] auth token [--json]
 
 ### 4.2 选择必须在接触凭据之前确定
 
+```mermaid
+flowchart TD
+    Installer["Web 安装或桌面首启"] --> Registration["登记本端 profile、Node 与脚本摘要"]
+    Registration --> Activation["所选 Host 启动并写入当前绑定代号"]
+    Activation -->|写入失败| HostFailure["凭据插件挂载中断"]
+    Activation -->|Host 就绪且策略匹配| Receipt["发布对应代号的凭据绑定回执"]
+    Caller["终端或业务进程调用 heluo-forge"] --> Select["按参数和环境选择 Web 或桌面"]
+    Registration -.-> Verify
+    Receipt -.-> Verify
+    Select --> Verify{"所选端的安装、配置和回执匹配？"}
+    Verify -->|通过| IAM["用登记的 Node 执行 IAM 脚本"]
+    Verify -->|缺失或冲突| Reject["退出 4，stdout 为空"]
+    IAM --> Review{"返回前再次核对安装与绑定"}
+    Review -->|证据有效| Output["转交本次 IAM 结果"]
+    Review -->|证据变化| Reject
+```
+
 1. 构建端从最终企业 tarball 提取 IAM CLI 入口摘要，写入员工清单。前置选择语法由独立回归和成品双账号验收覆盖。安装器核对制品、安装证据及入口字节后写登记。启动器按 §3.1 选中登记，再核对实际 profile、运行时、安装证据与入口摘要。安装过程无需读取员工身份来判断版本。
 2. 使用已核验的 Host 回执中的目录和命名空间。调用方传入的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE`、`HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 与所选 Host 的有效绑定一致时继续，冲突时退出 4。账号登出、令牌续期和密钥轮换仍由 IAM 处理。
 3. 以核验过的 Node 和 IAM 脚本执行 `auth`，**始终把已选形态放在 `auth` 之前传给插件**，包括调用方没有显式选项的情况。新插件也严格解析同一前置语法。无法识别时在读取凭据前失败。禁止重试一次删去选项，或退化为仅设置旧环境变量再调用。
@@ -153,6 +170,8 @@ heluo-forge [--session web|desktop] auth token [--json]
 | 绑定切换与离线读取 | 冷安装无 Host 回执时退出 4。首次挂载发布后，关闭 Host 仍可离线读同一账号。编辑凭据目录或命名空间后旧回执失效，重启所选 Host 生效前退出 4 且 stdout 为空，重启后只返回新绑定的账号。另测启动期间改动配置、调用方传入冲突目录及来自另一 `DSH_HOME` 的登记 |
 | 令牌与 Host | 两端分别核对合成令牌。覆盖离线剩余 30 秒的拒绝、正确 Host 成功、桥接地址错配或不可达时失败，以及未确认的登出或刷新。成功 stdout 精确一行，失败 stdout 为空。Agent 身份自查和既有取票限制对新入口同样生效 |
 | 注册生命周期 | 两种安装顺序各验证一次重跑、升级和单端卸载。模拟注册中断后可修复，指定已卸载端明确失败，另一端仍可显式调用。保留第三方同名文件、用户配置与凭据库。登记或绑定变化过程中不输出旧目标的结果 |
+
+受管 profile 的绑定代号写入失败时，验收记录分别核对凭据插件挂载、Host 登录及恢复后的 CLI 结果。隔离探针已复现挂载中断，目标机的权限与文件占用场景仍待核验。[IAM 模块验证记录](../design/verification/forge-iam.md)
 
 ## 8. 待确认与放行
 
