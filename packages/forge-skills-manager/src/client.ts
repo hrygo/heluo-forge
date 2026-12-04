@@ -81,7 +81,8 @@ var DICT = {
         "group.hint": "在来源目录下按可核查的记录再分「仓库 → 仓库内目录」：安装记录 → 目录锁文件 → 技能元数据；没有记录的标为「来源未知」，不按目录名称猜测。",
         "group.provenanceCount": "{repos} 个来源仓库 · {unknown} 个技能来源未知", "group.unknownSource": "来源未知", "group.repoRoot": "仓库根目录（未分目录）",
         "group.evidence.install": "安装记录", "group.evidence.lock": "目录锁文件", "group.evidence.meta": "技能元数据", "group.evidence.root": "目录落点",
-        "group.openRepo": "打开 {repo}", "group.noRepo": "没有可核查的仓库记录，按来源目录归类。"
+        "group.openRepo": "打开 {repo}", "group.noRepo": "没有可核查的仓库记录，按来源目录归类。",
+        "locate.missingSource": "在来源「{source}」中未找到技能「{name}」（该来源或技能可能已移除）。", "locate.missing": "未找到目标技能「{name}」（该技能可能已移除）。"
       },
       en: {
         "summary.group.one": "{count} skill", "summary.group.other": "{count} skills", "format.locale": "en-US", "format.warningSeparator": "; ",
@@ -118,7 +119,8 @@ var DICT = {
         "group.hint": "Inside each source directory, verifiable records add a repository → directory hierarchy: install record → directory lock file → skill metadata; other sources are marked Unknown source. Directory names are not guessed.",
         "group.provenanceCount": "{repos} repositories · {unknown} skills with unknown source", "group.unknownSource": "Unknown source", "group.repoRoot": "Repository root (no category)",
         "group.evidence.install": "Install record", "group.evidence.lock": "Directory lock file", "group.evidence.meta": "Skill metadata", "group.evidence.root": "Directory fallback",
-        "group.openRepo": "Open {repo}", "group.noRepo": "No verifiable repository record; grouped by source directory."
+        "group.openRepo": "Open {repo}", "group.noRepo": "No verifiable repository record; grouped by source directory.",
+        "locate.missingSource": "Could not find “{name}” in source “{source}” (the source or skill may have been removed).", "locate.missing": "Could not find skill “{name}” (it may have been removed)."
       }
     };
 
@@ -1032,10 +1034,10 @@ function SkillManagerView(props: ViewProps) {
       function setSource(value: string) { updateFilter("source", value); }
       var selectedDetail = workspaceDetails[selectedWorkspace];
       var roots = scope === "trash" ? [] : scope === "project" ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
-      // 被定位的技能：限定当前页签；来源键存在时按来源匹配，否则取首个包含该名称的来源，保证只定位一处。
+      // 被定位的技能：限定当前页签；显式指定来源时只匹配该来源，不回退到其他来源的同名副本；未指定来源时取首个包含该名称的来源。
       var locateTargetRoot = (function () {
         if (!focusSkill || focusSkill.scope !== scope) return "";
-        var candidates = focusSkill.source && roots.some(function (r) { return r.key === focusSkill!.source; })
+        var candidates = focusSkill.source
           ? roots.filter(function (r) { return r.key === focusSkill!.source; })
           : roots;
         var matched = candidates.find(function (r) { return (r.skills || []).some(function (s) { return s.name === focusSkill!.name; }); });
@@ -1650,6 +1652,7 @@ function SkillManagerView(props: ViewProps) {
        */
       function locateSkill(target: { name: string; scope: "user" | "workspace"; workspace?: string; source?: string }) {
         var nextScope: "user" | "project" = target.scope === "workspace" ? "project" : "user";
+        rs[1](null);
         setSavedFilters(function (previous) {
           return Object.assign({}, previous, { [nextScope]: { query: "", source: "", status: "", group: "" } });
         });
@@ -1691,21 +1694,44 @@ function SkillManagerView(props: ViewProps) {
       };
       react.useEffect(function () { return clearLocatedHighlight; }, []);
       // 定位展开：全局页签只看全局来源（避开排在 allRoots 前面的项目根）；项目页签等解析后的工作区详情就绪再展开。
+      // 显式指定的来源或目标技能已不存在时，保留完整列表并给出提示，不把高亮落到其他来源的同名副本上。
       var revealedNonce = react.useRef(0);
       react.useEffect(function () {
         if (!focusSkill || revealedNonce.current === focusSkill.nonce) return;
         var project = focusSkill.scope === "project";
-        if (project && (workspaceList.loading || !selectedWorkspace || !selectedDetail || selectedDetail.loading)) return;
-        var targetRoots = project ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
+        if (project) {
+          if (workspaceList.loading) return;
+          if (workspaceList.error) return;
+          if (selectedWorkspace && (!selectedDetail || selectedDetail.loading)) return;
+          if (selectedDetail && selectedDetail.error) return;
+        } else {
+          if (snapshot.loading || !snapshot.data) return;
+          if (snapshot.error) return;
+        }
+        var targetRoots = project ? (selectedWorkspace ? visibleSkillRoots(selectedDetail?.roots || []) : []) : scopeSkillRoots(allRoots);
         var keys = locateExpansionKeys(focusSkill.scope, project ? selectedWorkspace + "|" : "", focusSkill.source, focusSkill.name, targetRoots);
-        if (!keys.length) return;
         revealedNonce.current = focusSkill.nonce;
+        if (!keys.length) {
+          var matchedRoot = focusSkill.source ? targetRoots.find(function (r) { return r.key === focusSkill!.source; }) : undefined;
+          var sourceName = matchedRoot ? rootDisplayName(t, matchedRoot) : translateOrFallback(t, "root." + focusSkill.source, focusSkill.source);
+          setFocusSkill(null);
+          rs[1]({
+            ok: false,
+            warning: true,
+            scope: focusSkill.scope,
+            text: focusSkill.source
+              ? t("locate.missingSource", { name: focusSkill.name, source: sourceName })
+              : t("locate.missing", { name: focusSkill.name }),
+          });
+          return;
+        }
+        rs[1](null);
         setExpanded(function (previous) {
           var next = Object.assign({}, previous);
           keys.forEach(function (key) { next[key] = true; });
           return next;
         });
-      }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading]);
+      }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading, workspaceList.error]);
       var ess = react.useState<{ query: string; nonce: number } | null>(null), enterpriseSearch = ess[0], setEnterpriseSearch = ess[1];
       function applyNavigation(request: ManagerNavigationRequest | null) {
         if (!request || request.seq === navigationSeq.current) return;
@@ -1718,10 +1744,11 @@ function SkillManagerView(props: ViewProps) {
           setEnterpriseSearch(plan.search);
           return;
         }
-        // 「打开技能管理」不带查询条件：页签不变，清掉企业库的搜索词和定位高亮。
+        // 「打开技能管理」不带查询条件：页签不变，清掉企业库的搜索词、定位高亮与缺失提示。
         if (plan.tab === "unchanged") {
           clearLocatedHighlight();
           setFocusSkill(null);
+          rs[1](null);
           setEnterpriseSearch({ query: "", nonce: plan.reset.nonce });
           return;
         }

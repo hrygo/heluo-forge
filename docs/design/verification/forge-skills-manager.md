@@ -4,7 +4,28 @@
 
 ## 当前实现
 
-本地技能管理与 Nacos 只读发现；Skill Manager 由自己的 TGZ 与补丁独立安装，enterprise 不依赖、捆绑或挂载它。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内提供 `skills_search` 与 `skills_detail` 两个只读 Agent 工具，覆盖本地各来源与企业公共库；`tools` 为必需注入，不注册写类工具。对话中每次查询在过程区有只读工具行，回答下方有回到技能管理的入口卡片：技能是可点的胶囊，企业库技能定位到「发现」页签的搜索结果，本地技能不做筛选，滚动到该技能并高亮；「打开技能管理」只打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
+本地技能管理与 Nacos 只读发现；Skill Manager 由自己的 TGZ 与补丁独立安装，enterprise 不依赖、捆绑或挂载它。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内提供 `skills_search` 与 `skills_detail` 两个只读 Agent 工具，覆盖本地各来源与企业公共库；`tools` 为必需注入，不注册写类工具。对话中每次查询在过程区有只读工具行，回答下方有回到技能管理的入口卡片：技能是可点的胶囊，企业库技能定位到「发现」页签的搜索结果（安装进行中不打断并在结束后补做最新定位），本地技能不做筛选、按显式来源精确匹配并滚动高亮（原来源或技能已移除时保留完整列表并给出提示，不误高亮其他来源的同名副本）；「打开技能管理」只打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、完整三包装卸及目标平台仍待验。
+
+## 2026-12-04 PR 657 评审意见修复
+
+针对 PR #657 的三条评审意见完成修复并补齐回归测试（基线提交 `3b03d3d7`）：
+
+- **会话实际预设与生效副本判定（`core.ts`、`workspace-scope.ts`、`query-tools.ts`、`types.ts`、`host-types.ts`）**：`core.state()` 在 `RootView` 中保留 `presetId`，并支持按 `ScopeOptions.activePresetId` 过滤当前会话实际候选集再执行 `markWinners`（未传时保持 HTTP `/state` 管理视图语义不变）；`activeSessionPreset` 优先读取宿主 `agentPresets.composedPreset(agentCtx)` 并回退到会话头 `agentPreset`；`query-tools` 将会话预设传入 `state` 与 `loadedByHostPredicate`，避免未激活预设副本被标成 `loadedByHost: true` 或遮蔽当前会话预设的同名技能。
+- **企业技能下载结束后补做等待中的定位搜索（`nacos-ui.ts`）**：定位搜索 `useEffect` 通过 `pendingSearch()` 与 `[searchRequest?.nonce, installing]` 协同，下载进行中不打断操作也不丢弃最新请求，安装结束重置状态后自动关闭弹窗并对最新目标发起一次 `/nacos/list?q=<name>&page=1`。
+- **历史胶囊显式来源精确匹配（`manager-navigation.ts`、`client.ts`）**：当胶囊携带显式 `source` 键时，`locateExpansionKeys` 与 `locateTargetRoot` 只在该来源内查找，不再回退到其他来源的同名副本；待数据就绪确认目标缺失后清除定位焦点、保留完整列表并显示警告提示（仅在未指定 `source` 时按名称匹配首个包含该技能的来源）。
+
+环境：macOS arm64，Node 24.22.3（受限沙盒，无法绑定 `127.0.0.1` 环回端口），验证对象为分支 `feat/skills-chat-query` 修复后的源码与重建 `lib/` 产物。三条新增/更新回归用例均先在未修复代码上复现原缺陷失败，修复后复测通过。
+
+| 命令与范围 | 结果与耗时 |
+|---|---|
+| `pnpm --filter @heluo/forge-skills-manager build`；`pnpm check:skills-manager` | 通过：27 个生成物与源码逐字节一致，`tsc --noEmit` 零错误 |
+| `node --test packages/forge-skills-manager/spec/query-tools.case.mjs packages/forge-skills-manager/spec/nacos.case.mjs packages/forge-skills-manager/spec/nacos-ui.case.mjs packages/forge-skills-manager/spec/query-tool-rows.case.mjs packages/forge-skills-manager/spec/route-lifecycle.case.mjs packages/forge-skills-manager/spec/sidebar-entry-lifecycle.case.mjs packages/forge-skills-manager/test/structure.test.mjs packages/forge-skills-manager/test/independent-package.test.mjs tests/skills-manager-iam.test.mjs` | 205/205 通过，约 11.5 秒（新增真实 `core.state()` 保留 `presetId` 与非激活/跨预设同名覆盖测试、下载中多次定位结束后补做最新 `/nacos/list` 测试、`locateExpansionKeys` 显式来源缺失返回空数组测试） |
+| `node packages/forge-skills-manager/spec/query-row-entry.case.mjs` | 通过（显式移除来源 `claude` 胶囊不误高亮 `dsh` 同名副本、保留完整列表并展示警告提示，随后无来源本地胶囊按名称定位并清除提示） |
+| 其余受影响离线单测（`categories-ui`、`client-scope`、`invocation-policy-ui`、`provenance-ui`、`settings-nav-icon`、`unified-filter-actions`、`workspace-project-page`、`project-root-skills`、`project-sources`、`host-fallback`、`host-fence` 及 `test/*.test.mjs` 非环回套件） | 通过（`core.case.mjs` 与 `preset-skills.case.mjs` 的状态/i18n/详情段通过，仅 HTTP 端到端段受沙盒环回限制；`build-output.test.mjs` 的异路径临时目录比对受沙盒 `/var/folders` 路径映射影响） |
+| `pnpm check:docs`、`pnpm check:repo`、`git diff --check` | 通过（255 文档、2333 本地链接、13 个包） |
+| `pnpm check:version` | 本次修改零告警；仅本机被忽略的 `.claude/settings.local.json` 报 2 项既有告警 |
+
+未验项：受限于沙盒无法绑定 `127.0.0.1` 环回端口，本轮修复后尚未在宿主机复跑依赖环回 HTTP 监听的既有测试（`core.case.mjs`、`preset-skills.case.mjs` 等）、`test:compat`、`verify-host.mjs` 及浏览器端实机验收。
 
 ## 2026-12-03 对话查询代码审查与缺陷修复
 

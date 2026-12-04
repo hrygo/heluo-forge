@@ -293,6 +293,12 @@ export interface ScopeOptions {
     signal?: AbortSignal;
     /** 宿主各 Agent 预设模式（内置创造模式与自定义模式）专属的技能根目录。 */
     presetRoots?: SkillRoot[];
+    /**
+     * 传入当前会话激活的预设 ID（`null` 表示无激活预设）时，快照按该会话实际生效的候选集
+     * （项目 + 全局非预设 + 匹配该预设的根）计算 `winner`，供对话查询准确反映 `loadedByHost`。
+     * 缺省（`undefined`）保持管理页按全局/项目分别计算覆盖的既有语义。
+     */
+    activePresetId?: string | null;
 }
 export interface RenameOptions {
     rename?: (source: string, destination: string) => Promise<void>;

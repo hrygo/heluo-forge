@@ -32,7 +32,7 @@ interface Sessions {
 }
 /** 一次工具调用的身份：发起调用的 Agent 以会话为标识，取消信号由调用方持有。 */
 export interface ToolRun {
-    agent?: { id?: unknown };
+    agent?: { id?: unknown; ctx?: unknown };
     signal: AbortSignal;
 }
 /** 宿主工具注册的最小契约；参数、输出与展示的完整形状由宿主工具文档约定。 */
@@ -66,6 +66,9 @@ interface Services {
     tools: Tools;
     agents: {
         list: () => Agent[];
+    };
+    agentPresets?: {
+        composedPreset?: (agentCtx: unknown) => unknown;
     };
     desktopProfiles: {
         current?: {

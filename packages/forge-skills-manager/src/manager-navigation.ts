@@ -51,7 +51,7 @@ export function navigationPlan(request: ManagerNavigationRequest | null): Manage
 /**
  * 让目标技能可见所需要展开的分组键，与页面渲染来源分组、分类分组时使用的键逐项对应。
  * 全局页签的来源与分类默认折叠，只有搜索时才自动展开；定位不搜索，所以必须显式展开。
- * 目标来源不在当前页签时按名称在各来源里找；数据还没到齐或目标不存在时返回空数组。
+ * 显式传入来源键时只在该来源内查找，不回退到其他来源的同名副本；未传来源时按名称在各来源里找。数据还没到齐或目标不存在时返回空数组。
  * @param scope - 目标所在页签的筛选键。
  * @param prefix - 项目页签的工作区前缀，全局页签为空串。
  * @param source - 目标来源键；可为空。
@@ -59,7 +59,7 @@ export function navigationPlan(request: ManagerNavigationRequest | null): Manage
  * @param roots - 该页签当前已加载的来源。
  */
 export function locateExpansionKeys(scope: "user" | "project", prefix: string, source: string, name: string, roots: readonly RootView[]): string[] {
-  const candidates = source && roots.some(root => root.key === source) ? roots.filter(root => root.key === source) : roots;
+  const candidates = source ? roots.filter(root => root.key === source) : roots;
   for (const root of candidates) {
     const skill = (root.skills || []).find(item => item.name === name);
     if (!skill) continue;

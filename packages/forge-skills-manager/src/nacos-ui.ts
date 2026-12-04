@@ -208,16 +208,16 @@ export function createNacosUI({ react, Modal, Input, Button, SourceSelect, desti
     }, [selected, active, detailRevision]);
 
     react.useEffect(() => { if (!active) operation.current?.abort(); }, [active]);
-    // 对话工具行的定位请求：nonce 变化就用指定名称搜索一次；安装进行中不打断当前操作，并推进序号防止锁死后续列表刷新。
+    // 对话工具行的定位请求：nonce 变化就用指定名称搜索一次；安装进行中暂存请求不打断当前操作，结束后补做最新一次定位。
     react.useEffect(() => {
-      if (!searchRequest || searchNonce.current === searchRequest.nonce) return;
-      searchNonce.current = searchRequest.nonce;
-      if (operation.current) return;
+      const pending = pendingSearch();
+      if (!pending) return;
+      searchNonce.current = pending.nonce;
       detailEpoch.current++;
       setSelected(null);
       setDetail(null);
-      search(searchRequest.query);
-    }, [searchRequest?.nonce]);
+      search(pending.query);
+    }, [searchRequest?.nonce, installing]);
     react.useEffect(() => { mounted.current = true; return () => { mounted.current = false; operation.current?.abort(); }; }, []);
 
     async function install() {

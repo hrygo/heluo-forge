@@ -407,7 +407,7 @@ function navigationPlan(request) {
   };
 }
 function locateExpansionKeys(scope, prefix, source, name2, roots) {
-  const candidates2 = source && roots.some((root4) => root4.key === source) ? roots.filter((root4) => root4.key === source) : roots;
+  const candidates2 = source ? roots.filter((root4) => root4.key === source) : roots;
   for (const root4 of candidates2) {
     const skill = (root4.skills || []).find((item) => item.name === name2);
     if (!skill) continue;
@@ -16578,14 +16578,14 @@ function createNacosUI({ react: react2, Modal: Modal2, Input: Input2, Button: Bu
       if (!active) operation.current?.abort();
     }, [active]);
     react2.useEffect(() => {
-      if (!searchRequest || searchNonce.current === searchRequest.nonce) return;
-      searchNonce.current = searchRequest.nonce;
-      if (operation.current) return;
+      const pending = pendingSearch();
+      if (!pending) return;
+      searchNonce.current = pending.nonce;
       detailEpoch.current++;
       setSelected(null);
       setDetail(null);
-      search2(searchRequest.query);
-    }, [searchRequest?.nonce]);
+      search2(pending.query);
+    }, [searchRequest?.nonce, installing]);
     react2.useEffect(() => {
       mounted.current = true;
       return () => {
@@ -18258,7 +18258,9 @@ var DICT = {
     "group.evidence.meta": "\u6280\u80FD\u5143\u6570\u636E",
     "group.evidence.root": "\u76EE\u5F55\u843D\u70B9",
     "group.openRepo": "\u6253\u5F00 {repo}",
-    "group.noRepo": "\u6CA1\u6709\u53EF\u6838\u67E5\u7684\u4ED3\u5E93\u8BB0\u5F55\uFF0C\u6309\u6765\u6E90\u76EE\u5F55\u5F52\u7C7B\u3002"
+    "group.noRepo": "\u6CA1\u6709\u53EF\u6838\u67E5\u7684\u4ED3\u5E93\u8BB0\u5F55\uFF0C\u6309\u6765\u6E90\u76EE\u5F55\u5F52\u7C7B\u3002",
+    "locate.missingSource": "\u5728\u6765\u6E90\u300C{source}\u300D\u4E2D\u672A\u627E\u5230\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6765\u6E90\u6216\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002",
+    "locate.missing": "\u672A\u627E\u5230\u76EE\u6807\u6280\u80FD\u300C{name}\u300D\uFF08\u8BE5\u6280\u80FD\u53EF\u80FD\u5DF2\u79FB\u9664\uFF09\u3002"
   },
   en: {
     "summary.group.one": "{count} skill",
@@ -18538,7 +18540,9 @@ var DICT = {
     "group.evidence.meta": "Skill metadata",
     "group.evidence.root": "Directory fallback",
     "group.openRepo": "Open {repo}",
-    "group.noRepo": "No verifiable repository record; grouped by source directory."
+    "group.noRepo": "No verifiable repository record; grouped by source directory.",
+    "locate.missingSource": "Could not find \u201C{name}\u201D in source \u201C{source}\u201D (the source or skill may have been removed).",
+    "locate.missing": "Could not find skill \u201C{name}\u201D (it may have been removed)."
   }
 };
 var ROOT_PATH_LOCALES = {
@@ -19696,9 +19700,7 @@ function SkillManagerView(props) {
   var roots = scope === "trash" ? [] : scope === "project" ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
   var locateTargetRoot = function() {
     if (!focusSkill || focusSkill.scope !== scope) return "";
-    var candidates2 = focusSkill.source && roots.some(function(r) {
-      return r.key === focusSkill.source;
-    }) ? roots.filter(function(r) {
+    var candidates2 = focusSkill.source ? roots.filter(function(r) {
       return r.key === focusSkill.source;
     }) : roots;
     var matched = candidates2.find(function(r) {
@@ -20521,6 +20523,7 @@ function SkillManagerView(props) {
   }
   function locateSkill(target) {
     var nextScope = target.scope === "workspace" ? "project" : "user";
+    rs[1](null);
     setSavedFilters(function(previous3) {
       return Object.assign({}, previous3, { [nextScope]: { query: "", source: "", status: "", group: "" } });
     });
@@ -20572,11 +20575,33 @@ function SkillManagerView(props) {
   react.useEffect(function() {
     if (!focusSkill || revealedNonce.current === focusSkill.nonce) return;
     var project = focusSkill.scope === "project";
-    if (project && (workspaceList.loading || !selectedWorkspace || !selectedDetail || selectedDetail.loading)) return;
-    var targetRoots = project ? visibleSkillRoots(selectedDetail?.roots || []) : scopeSkillRoots(allRoots);
+    if (project) {
+      if (workspaceList.loading) return;
+      if (workspaceList.error) return;
+      if (selectedWorkspace && (!selectedDetail || selectedDetail.loading)) return;
+      if (selectedDetail && selectedDetail.error) return;
+    } else {
+      if (snapshot.loading || !snapshot.data) return;
+      if (snapshot.error) return;
+    }
+    var targetRoots = project ? selectedWorkspace ? visibleSkillRoots(selectedDetail?.roots || []) : [] : scopeSkillRoots(allRoots);
     var keys2 = locateExpansionKeys(focusSkill.scope, project ? selectedWorkspace + "|" : "", focusSkill.source, focusSkill.name, targetRoots);
-    if (!keys2.length) return;
     revealedNonce.current = focusSkill.nonce;
+    if (!keys2.length) {
+      var matchedRoot = focusSkill.source ? targetRoots.find(function(r) {
+        return r.key === focusSkill.source;
+      }) : void 0;
+      var sourceName = matchedRoot ? rootDisplayName(t, matchedRoot) : translateOrFallback(t, "root." + focusSkill.source, focusSkill.source);
+      setFocusSkill(null);
+      rs[1]({
+        ok: false,
+        warning: true,
+        scope: focusSkill.scope,
+        text: focusSkill.source ? t("locate.missingSource", { name: focusSkill.name, source: sourceName }) : t("locate.missing", { name: focusSkill.name })
+      });
+      return;
+    }
+    rs[1](null);
     setExpanded(function(previous3) {
       var next = Object.assign({}, previous3);
       keys2.forEach(function(key) {
@@ -20584,7 +20609,7 @@ function SkillManagerView(props) {
       });
       return next;
     });
-  }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading]);
+  }, [focusSkill, snapshot, selectedDetail, selectedWorkspace, workspaceList.loading, workspaceList.error]);
   var ess = react.useState(null), enterpriseSearch = ess[0], setEnterpriseSearch = ess[1];
   function applyNavigation(request) {
     if (!request || request.seq === navigationSeq.current) return;
@@ -20600,6 +20625,7 @@ function SkillManagerView(props) {
     if (plan.tab === "unchanged") {
       clearLocatedHighlight();
       setFocusSkill(null);
+      rs[1](null);
       setEnterpriseSearch({ query: "", nonce: plan.reset.nonce });
       return;
     }

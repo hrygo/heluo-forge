@@ -368,7 +368,7 @@ export function queryRowMeta(tool: string, value: unknown): QueryRowMeta {
 }
 
 /** 按当前会话计算某份副本是否实际被宿主加载：排除被项目副本覆盖的全局副本及非当前激活预设。 */
-function loadedByHostPredicate(roots: readonly RootView[], activePreset?: string) {
+function loadedByHostPredicate(roots: readonly RootView[], activePreset?: string | null) {
   const projectWinners = new Set<string>();
   for (const root of roots) {
     if (root.scope !== "project") continue;
@@ -379,7 +379,10 @@ function loadedByHostPredicate(roots: readonly RootView[], activePreset?: string
   return (root: RootView, skill: SkillView): boolean => {
     if (skill.winner !== true) return false;
     if (root.scope !== "project" && projectWinners.has(skill.canonicalName ?? skill.name)) return false;
-    if (root.kind === "preset" && activePreset && root.presetId && root.presetId !== activePreset) return false;
+    if (root.kind === "preset") {
+      if (activePreset === null) return false;
+      if (activePreset !== undefined && root.presetId !== activePreset) return false;
+    }
     return true;
   };
 }
@@ -410,18 +413,19 @@ export function buildQueryTools(
   ports: QueryToolPorts,
   context: { projectCwds: (agent: ToolRun["agent"]) => string[]; activePreset?: (agent: ToolRun["agent"]) => string | undefined },
 ): ToolDefinition[] {
+  const resolvedPreset = (exec: ToolRun): string | null => context.activePreset?.(exec.agent) ?? null;
   async function scopeOptions(exec: ToolRun): Promise<ScopeOptions> {
     throwIfAborted(exec.signal);
     const presetRoots = await ports.presetRoots();
     throwIfAborted(exec.signal);
-    return { projectCwds: context.projectCwds(exec.agent), presetRoots };
+    return { projectCwds: context.projectCwds(exec.agent), presetRoots, activePresetId: resolvedPreset(exec) };
   }
 
   async function searchLocal(args: SearchArgs, exec: ToolRun): Promise<LocalResult> {
     throwIfAborted(exec.signal);
     const snapshot: { roots: RootView[]; warnings: Diagnostic[] } = await ports.local.state(await scopeOptions(exec));
     throwIfAborted(exec.signal);
-    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const hits: LocalHit[] = [];
     let sourceSeen = false;
     for (const root of snapshot.roots) {
@@ -481,7 +485,7 @@ export function buildQueryTools(
     const options = await scopeOptions(exec);
     const snapshot: { roots: RootView[] } = await ports.local.state(options);
     throwIfAborted(exec.signal);
-    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const copies = snapshot.roots.flatMap(root => root.skills.filter(skill => skill.name === args.name).map(skill => ({ root, skill, loaded: isLoaded(root, skill) })));
     // 未指定来源时取宿主实际加载的副本；没有生效副本时取优先级最高的命中。
     const requested = args.source === undefined
@@ -596,7 +600,7 @@ export function installQueryTools(ctx: HostContext, ports: QueryToolPorts): void
   if (!tools || typeof tools.register !== "function") throw new Error("skills-manager: host tools.register is required for chat skill queries");
   const definitions = buildQueryTools(ports, {
     projectCwds: agent => activeSessionCwds(ctx, agent?.id),
-    activePreset: agent => activeSessionPreset(ctx, agent?.id),
+    activePreset: agent => activeSessionPreset(ctx, agent),
   });
   ctx.effect(() => {
     const disposers: Array<() => void> = [];

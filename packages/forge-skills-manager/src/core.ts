@@ -4412,6 +4412,7 @@ export async function state(options: ScopeOptions = {}) {
       scope: root.scope || "user",
       ...(root.custom ? { custom: true } : {}),
       ...(root.group ? { group: root.group } : {}),
+      ...(root.presetId ? { presetId: root.presetId } : {}),
       ...(root.projectRoot
         ? {
             projectRoot: root.projectRoot,
@@ -4432,23 +4433,34 @@ export async function state(options: ScopeOptions = {}) {
       categoryOrder: policyResult.state.categoryOrder[root.key] || {},
     });
   }
-  const userItems = all.filter((item) => item.root.scope !== "project");
-  markWinners(userItems);
-  const projectGroups = new Map<string | undefined, ViewItem[]>();
-  for (const item of all.filter(
-    (candidate) => candidate.root.scope === "project",
-  )) {
-    const group = projectGroups.get(item.root.projectRoot) || [];
-    group.push(item);
-    projectGroups.set(item.root.projectRoot, group);
-  }
-  for (const projectItems of projectGroups.values()) {
-    // 用户级条目参与该 workspace 的优先级判定，但不把其全局视图标记为“被某项目覆盖”。
-    const userCopies = userItems.map((item) => ({
-      ...item,
-      view: { ...item.view },
-    }));
-    markWinners([...projectItems, ...userCopies]);
+  if (options.activePresetId !== undefined) {
+    // 按调用方会话实际生效的候选集（项目 + 非预设全局 + 当前激活预设）计算 winner，
+    // 既排除非当前预设，也让跨预设同名副本能正确选中当前预设的那一份。
+    const activeItems = all.filter(
+      (item) =>
+        item.root.kind !== "preset" ||
+        (options.activePresetId !== null && item.root.presetId === options.activePresetId),
+    );
+    markWinners(activeItems);
+  } else {
+    const userItems = all.filter((item) => item.root.scope !== "project");
+    markWinners(userItems);
+    const projectGroups = new Map<string | undefined, ViewItem[]>();
+    for (const item of all.filter(
+      (candidate) => candidate.root.scope === "project",
+    )) {
+      const group = projectGroups.get(item.root.projectRoot) || [];
+      group.push(item);
+      projectGroups.set(item.root.projectRoot, group);
+    }
+    for (const projectItems of projectGroups.values()) {
+      // 用户级条目参与该 workspace 的优先级判定，但不把其全局视图标记为“被某项目覆盖”。
+      const userCopies = userItems.map((item) => ({
+        ...item,
+        view: { ...item.view },
+      }));
+      markWinners([...projectItems, ...userCopies]);
+    }
   }
   const seenProjects = new Set();
   for (const root of result.roots.filter((item) => item.scope === "project")) {

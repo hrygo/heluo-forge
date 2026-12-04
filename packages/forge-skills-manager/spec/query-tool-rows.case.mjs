@@ -450,7 +450,7 @@ test('定位展开：键与页面渲染来源分组、分类分组时使用的�
   assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'b', roots), [JSON.stringify(['user', '', 'dsh', '', '', '']), JSON.stringify(['category', '', 'dsh', 'none'])], '未分类的技能落在未分类分组');
   assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'missing', roots), [], '目标不在指定来源里时不展开任何分组');
   assert.deepEqual(locateExpansionKeys('user', '', '', 'a', roots), locateExpansionKeys('user', '', 'dsh', 'a', roots), '没有来源时取第一个包含该技能的来源');
-  assert.deepEqual(locateExpansionKeys('user', '', 'claude', 'a', roots), locateExpansionKeys('user', '', 'dsh', 'a', roots), '来源不在这一页时同样退回按名称');
+  assert.deepEqual(locateExpansionKeys('user', '', 'claude', 'a', roots), [], '明确给出来源且该来源不在这一页时不回退到其他来源的同名副本');
   assert.deepEqual(locateExpansionKeys('project', '/work/demo|', 'codex', 'a', roots), [JSON.stringify(['project', '/work/demo|', 'codex', '', '', ''])], '项目页签带工作区前缀');
   for (const empty of [[], [rootView('dsh', [])]]) assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'a', empty), [], '数据没到齐时返回空');
   assert.deepEqual(locateExpansionKeys('user', '', 'dsh', 'a', [{ ...roots[0], categories: [{ id: 'c9', name: 'x' }] }]), [JSON.stringify(['user', '', 'dsh', '', '', '']), JSON.stringify(['category', '', 'dsh', 'none'])], '技能记着的分类已不存在时归入未分类');

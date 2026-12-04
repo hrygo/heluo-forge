@@ -645,3 +645,88 @@ test("loadedByHost reflects project shadowing and calling session active preset"
     ["dsh", false],
   ]);
 });
+
+test("real core.state preserves presetId and computes loadedByHost for non-active and cross-preset copies", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "dssm-preset-winner-"));
+  const prevEnv = {
+    DSH_HOME: process.env.DSH_HOME,
+    DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME,
+    DSH_CODEX_HOME: process.env.DSH_CODEX_HOME,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+  };
+  process.env.DSH_HOME = join(temporary, "dsh");
+  process.env.DSH_AGENTS_HOME = join(temporary, "agents");
+  process.env.DSH_CODEX_HOME = join(temporary, "codex");
+  process.env.HOME = process.env.USERPROFILE = join(temporary, "user");
+  const writeSkill = async (base, name, description, bodyText) => {
+    const dir = join(base, name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n${bodyText}\n`);
+  };
+  const otherDir = join(temporary, "preset-other-skills");
+  const cordisDir = join(temporary, "preset-cordis-skills");
+  await writeSkill(otherDir, "other-only", "Only in other preset", "Other body");
+  await writeSkill(otherDir, "cross-preset", "Other copy", "From other preset");
+  await writeSkill(cordisDir, "cross-preset", "Cordis copy", "From cordis preset");
+  const presetRoots = [
+    { key: "preset-other", path: otherDir, label: "预设: Other", rank: 10000, mutable: true, native: false, toggleable: true, kind: "preset", presetId: "other" },
+    { key: "preset-cordis", path: cordisDir, label: "预设: 创造模式", rank: 10010, mutable: false, native: true, toggleable: false, kind: "preset", presetId: "cordis" },
+  ];
+  const core = await import("../lib/core.js");
+  const { createNacosClient } = await import("../lib/nacos.js");
+  try {
+    const composedByCtx = new Map([[{ name: "ctx-other" }, "other"]]);
+    const otherAgentCtx = [...composedByCtx.keys()][0];
+    const cordisAgentCtx = { name: "ctx-cordis" };
+    composedByCtx.set(cordisAgentCtx, "cordis");
+    const registered = [];
+    const hostCtx = {
+      tools: { register(definition) { registered.push(definition); return () => {}; } },
+      effect(fn) { return fn(); },
+      logger: { warn() {} },
+      sessions: {
+        get: id => (id === "sess-standard" ? { header: { agentPreset: "standard" } } : id === "sess-cordis" ? { header: { agentPreset: "other" } } : undefined),
+      },
+      get(service) {
+        if (service === "agentPresets") return { composedPreset: agentCtx => composedByCtx.get(agentCtx) };
+        if (service === "agents") return { list: () => [{ id: "sess-cordis", ctx: cordisAgentCtx }, { id: "sess-other", ctx: otherAgentCtx }] };
+        return undefined;
+      },
+    };
+    installQueryTools(hostCtx, { local: core, nacos: createNacosClient(undefined), presetRoots: async () => presetRoots });
+    const search = registered.find(tool => tool.name === "skills_search");
+    const detail = registered.find(tool => tool.name === "skills_detail");
+
+    // 1. standard 会话：非当前预设 other 与 cordis 的技能均不得标为 loadedByHost
+    const standardSearch = await search.execute({}, exec({ id: "sess-standard" }));
+    const standardByKey = Object.fromEntries(standardSearch.scopes[0].items.map(item => [`${item.source}:${item.name}`, item.loadedByHost]));
+    assert.equal(standardByKey["preset-other:other-only"], false, "standard session does not load other preset skill");
+    assert.equal(standardByKey["preset-other:cross-preset"], false, "standard session does not load other cross-preset skill");
+    assert.equal(standardByKey["preset-cordis:cross-preset"], false, "standard session does not load cordis cross-preset skill");
+
+    // 2. cordis 会话（由宿主 agentPresets.composedPreset 决定，优先级高于陈旧 session header）：
+    //    尽管 preset-other 的 rank(10000) < preset-cordis(10010)，生效副本必须是 preset-cordis。
+    const cordisSearch = await search.execute({}, exec({ id: "sess-cordis" }));
+    const cordisByKey = Object.fromEntries(cordisSearch.scopes[0].items.map(item => [`${item.source}:${item.name}`, item.loadedByHost]));
+    assert.equal(cordisByKey["preset-other:other-only"], false, "cordis session does not load other-only");
+    assert.equal(cordisByKey["preset-other:cross-preset"], false, "cordis session does not load other copy");
+    assert.equal(cordisByKey["preset-cordis:cross-preset"], true, "cordis session loads cordis copy of cross-preset skill");
+
+    const cordisDetail = await detail.execute({ name: "cross-preset" }, exec({ id: "sess-cordis" }));
+    assert.equal(cordisDetail.ok, true);
+    assert.equal(cordisDetail.source, "preset-cordis", "skills_detail defaults to the copy loaded in the cordis session");
+    assert.equal(cordisDetail.loadedByHost, true);
+    assert.equal(cordisDetail.body, "From cordis preset");
+    assert.deepEqual(cordisDetail.copies.map(copy => [copy.source, copy.loadedByHost]), [
+      ["preset-other", false],
+      ["preset-cordis", true],
+    ]);
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await rm(temporary, { recursive: true, force: true });
+  }
+});

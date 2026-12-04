@@ -256,12 +256,13 @@ try {
     assert.equal(app.skillRows("weekly-report")[0]?.props["data-located"], "true", "挂载后补做挂载前登记的定位");
   }
 
-  // 3. 两个来源下有同名技能：按来源键与名称定位到入口指向的那一个；来源不在当前页签时退回按名称
+  // 3. 两个来源下有同名技能：按来源键定位到指定副本；明确来源已移除时不误高亮其他来源并提示用户；无来源键时才按名称查找
   {
     const app = boot();
     await tick();
     await app.settle();
     const located = () => app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true").map(node => node.props["data-root"]);
+    const feedbacks = () => app.nodes().filter(node => typeof node.props.className === "string" && node.props.className.includes("dssm-feedback")).map(node => app.text(node));
     const pillOf = (...events) => app.entryButtons(app.turnOf(events)).find(node => node.props.className === "dssm-qentry-skill");
     pillOf(app.call("c1", "skills_search", { query: "x" }), app.result("c1", rowMeta([LOCAL_HIT]))).props.onClick();
     await app.settle();
@@ -270,7 +271,16 @@ try {
     assert.equal(app.text(foreign), "weekly-reportClaude Code");
     foreign.props.onClick();
     await app.settle();
-    assert.deepEqual(located(), ["dsh"], "来源不在这一页时按名称取第一个包含它的来源，只展开并定位那一处");
+    assert.deepEqual(located(), [], "明确给出来源但来源已移除时，不得把同名副本 dsh 标为 data-located");
+    assert.deepEqual(app.nodes().filter(node => node.props["data-source-key"]).map(node => node.props["data-source-key"]), ["dsh", "codex"], "保留完整普通列表");
+    assert.ok(feedbacks().some(msg => msg.includes("Claude Code") && msg.includes("weekly-report")), "目标来源不可用时给出明确提示");
+
+    // 没有来源键的请求仍按名称定位第一个匹配来源并清除旧提示
+    const nameless = pillOf(app.call("c3", "skills_search", { query: "x" }), app.result("c3", rowMeta([{ name: "weekly-report", label: "本地", where: "local", state: "enabled" }])));
+    nameless.props.onClick();
+    await app.settle();
+    assert.deepEqual(located(), ["dsh"], "无来源键的请求按名称定位首个包含该技能的来源");
+    assert.deepEqual(feedbacks(), [], "成功定位后清除之前的不可用提示");
   }
 
   // 4. 这一轮没有查询技能：没有入口
@@ -356,12 +366,12 @@ try {
     await tick();
     await app.settle();
 
-    // 全局定位在来源不存在（回退按名称）时不能误命中排在 allRoots 前面的项目根，且回退只定位第一处
-    const foreignLocal = app.turnOf([app.call("c1", "skills_search", {}), app.result("c1", rowMeta([{ ...LOCAL_HIT, source: "claude", label: "Claude Code" }]))]);
-    app.entryButtons(foreignLocal).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
+    // 无来源键的全局定位避开排在 allRoots 前面的项目根，展开并定位 dsh
+    const namelessGlobal = app.turnOf([app.call("c1", "skills_search", {}), app.result("c1", rowMeta([{ name: "weekly-report", label: "本地", where: "local", state: "enabled" }]))]);
+    app.entryButtons(namelessGlobal).find(node => node.props.className === "dssm-qentry-skill").props.onClick();
     await app.settle();
     assert.equal(app.activeTab(), "user");
-    assert.deepEqual(app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true").map(node => node.props["data-root"]), ["dsh"], "全局定位避开 allRoots 里的项目根，展开并定位 dsh");
+    assert.deepEqual(app.skillRows("weekly-report").filter(node => node.props["data-located"] === "true").map(node => node.props["data-root"]), ["dsh"], "无来源键全局定位避开 allRoots 里的项目根，展开并定位 dsh");
 
     // 切到项目页签后，全局定位标记不能串到项目页签的同名行
     app.selectTab("project");

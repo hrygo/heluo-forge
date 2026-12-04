@@ -197,7 +197,10 @@ function loadedByHostPredicate(roots, activePreset) {
   return (root, skill) => {
     if (skill.winner !== true) return false;
     if (root.scope !== "project" && projectWinners.has(skill.canonicalName ?? skill.name)) return false;
-    if (root.kind === "preset" && activePreset && root.presetId && root.presetId !== activePreset) return false;
+    if (root.kind === "preset") {
+      if (activePreset === null) return false;
+      if (activePreset !== void 0 && root.presetId !== activePreset) return false;
+    }
     return true;
   };
 }
@@ -223,17 +226,18 @@ function localHit(root, skill, loadedByHost) {
   };
 }
 function buildQueryTools(ports, context) {
+  const resolvedPreset = (exec) => context.activePreset?.(exec.agent) ?? null;
   async function scopeOptions(exec) {
     throwIfAborted(exec.signal);
     const presetRoots = await ports.presetRoots();
     throwIfAborted(exec.signal);
-    return { projectCwds: context.projectCwds(exec.agent), presetRoots };
+    return { projectCwds: context.projectCwds(exec.agent), presetRoots, activePresetId: resolvedPreset(exec) };
   }
   async function searchLocal(args, exec) {
     throwIfAborted(exec.signal);
     const snapshot = await ports.local.state(await scopeOptions(exec));
     throwIfAborted(exec.signal);
-    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const hits = [];
     let sourceSeen = false;
     for (const root of snapshot.roots) {
@@ -291,7 +295,7 @@ function buildQueryTools(ports, context) {
     const options = await scopeOptions(exec);
     const snapshot = await ports.local.state(options);
     throwIfAborted(exec.signal);
-    const isLoaded = loadedByHostPredicate(snapshot.roots, context.activePreset?.(exec.agent));
+    const isLoaded = loadedByHostPredicate(snapshot.roots, resolvedPreset(exec));
     const copies = snapshot.roots.flatMap((root) => root.skills.filter((skill) => skill.name === args.name).map((skill) => ({ root, skill, loaded: isLoaded(root, skill) })));
     const requested = args.source === void 0 ? copies.find((hit) => hit.loaded) ?? copies[0] : copies.find((hit) => hit.root.key === args.source);
     const detail2 = await ports.local.skillDetail(requested?.root.key ?? args.source ?? "dsh", args.name, options);
@@ -406,7 +410,7 @@ function installQueryTools(ctx, ports) {
   if (!tools || typeof tools.register !== "function") throw new Error("skills-manager: host tools.register is required for chat skill queries");
   const definitions = buildQueryTools(ports, {
     projectCwds: (agent) => activeSessionCwds(ctx, agent?.id),
-    activePreset: (agent) => activeSessionPreset(ctx, agent?.id)
+    activePreset: (agent) => activeSessionPreset(ctx, agent)
   });
   ctx.effect(() => {
     const disposers = [];

@@ -20,7 +20,21 @@ function activeSessionCwds(ctx, sessionId) {
   const cwd = activeSession(ctx, sessionId)?.header?.cwd;
   return typeof cwd === "string" && cwd.trim() ? [cwd.trim()] : [];
 }
-function activeSessionPreset(ctx, sessionId) {
+function activeSessionPreset(ctx, agent) {
+  const agentRecord = agent && typeof agent === "object" ? agent : void 0;
+  const sessionId = typeof agent === "string" ? agent : agentRecord?.id;
+  const agentPresets = typeof ctx.get === "function" ? ctx.get("agentPresets") : void 0;
+  if (typeof agentPresets?.composedPreset === "function") {
+    let agentCtx = agentRecord?.ctx;
+    if (!agentCtx && typeof sessionId === "string" && sessionId.trim()) {
+      const agents = typeof ctx.get === "function" ? ctx.get("agents") : void 0;
+      agentCtx = typeof agents?.list === "function" ? agents.list().find((item) => item?.id === sessionId)?.ctx : void 0;
+    }
+    if (agentCtx) {
+      const composed = agentPresets.composedPreset(agentCtx);
+      if (typeof composed === "string" && composed.trim()) return composed.trim();
+    }
+  }
   const preset = activeSession(ctx, sessionId)?.header?.agentPreset;
   return typeof preset === "string" && preset.trim() ? preset.trim() : void 0;
 }
