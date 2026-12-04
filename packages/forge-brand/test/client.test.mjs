@@ -473,8 +473,9 @@ test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记�
   assert.match(css, /--heluo-sidebar-text:\s*var\(--dsw-alias-label-primary/u, '侧栏文字应绑定 DSH 主文本语义令牌');
   assert.doesNotMatch(css, /\.heluo-brand-name::before/u, '极简原生方案不叠加拟物胶囊或光晕底板');
   const reducedMotionRule = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]+?)\}\s*$/u.exec(css.trim());
-  assert.ok(reducedMotionRule, '品牌样式应包含减动效媒体查询');
-  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下星芒悬停应保持静止');
+  assert.ok(reducedMotionRule, '侧栏品牌样式应包含减动效媒体查询');
+  assert.match(reducedMotionRule[1], /button:has\(\.heluo-brand-name\):hover\s+\.heluo-brand-spark[\s\S]*transform:\s*none/u, '减动效模式下侧栏星芒悬停应保持静止');
+  assert.doesNotMatch(reducedMotionRule[1], /\.heluo-(?:hero|cangchi)-/u, '首页动效应在减动效模式下完整保留');
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');

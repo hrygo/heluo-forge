@@ -746,17 +746,6 @@ window.__ModuleLoader__.load({
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        .heluo-hero-frame-node,
-        .heluo-hero-badge-dot {
-          animation: none !important;
-        }
-        .heluo-hero-figure {
-          transition: none !important;
-        }
-        .heluo-hero-mark-btn:hover,
-        .heluo-hero-mark-btn:hover .heluo-hero-frame-svg,
-        .heluo-hero-char-btn:hover,
-        .heluo-hero-char-btn:active,
         button:has(.heluo-brand-name):hover .heluo-sidebar-mark,
         button:has(.heluo-brand-name):active .heluo-sidebar-mark,
         button:has(.heluo-brand-name):hover .heluo-brand-spark,
@@ -2601,7 +2590,6 @@ window.__ModuleLoader__.load({
       const currentTime = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
       const laidOut = () => !disposed && orbit !== null;
       const drawable = () => laidOut() && !(doc.hidden);
-      // 手动播放取决于画布可用性，减动效样式控制自动装饰和悬停位移。
       const syncReplayAvailability = () => seat.setAvailable(drawable());
 
       const refreshTheme = () => {
