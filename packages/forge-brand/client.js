@@ -50,15 +50,19 @@ window.__ModuleLoader__.load({
     const RIDER_PHYSICAL = Object.freeze({
       ink: '#152951', deep: '#183a72', blue: '#2e70be', light: '#90c9ed',
       edge: '#eac17c', seam: '#b58b55', shadow: '#182844', grip: '#ffe2a2',
-      paper: '#f6ddb0', paperInk: '#725132',
+      paper: '#f6ddb0', paperInk: '#4d6f9e',
+      cardBack: '#f2b857', cardGlass: 'rgba(222, 241, 255, 0.90)', cardCheck: '#2563eb',
+      scarf: '#c83424', scarfTrim: '#f7d07a', star: '#ffe694', spec: 'rgba(255, 250, 232, 0.42)',
     });
     const RIDER_DIGITAL = Object.freeze({
       ink: '#102959', deep: '#193d80', blue: '#2372c6', light: '#79d3fc',
       edge: '#78d9fc', seam: '#6489da', shadow: '#192953', grip: '#84efff',
-      paper: '#c3ebf8', paperInk: '#35599e',
+      paper: '#c3ebf8', paperInk: '#2f5f9e',
+      cardBack: '#67a6f8', cardGlass: 'rgba(202, 244, 255, 0.88)', cardCheck: '#0891b2',
+      scarf: '#1e63d6', scarfTrim: '#84efff', star: '#b8f7ff', spec: 'rgba(224, 252, 255, 0.44)',
     });
 
-    function paintRiderHead(ctx, faceImage, facing, forwardY, digital) {
+    function paintRiderHead(ctx, faceImage, facing, forwardY, digital, lod = 0, thrust = 0.5) {
       const yaw = facing * .78;
       const turn = Math.abs(facing);
       const direction = Math.sign(facing);
@@ -76,8 +80,8 @@ window.__ModuleLoader__.load({
       };
 
       ctx.save();
-      ctx.translate(3.5 * facing, -19.9 + .28 * forwardY);
-      ctx.rotate(.035 * facing * forwardY);
+      ctx.translate(3.5 * facing, -19.9 + .28 * forwardY - .32 * (thrust - .5));
+      ctx.rotate(.035 * facing * forwardY + .028 * facing * (thrust - .5));
 
       if (turn > .015) {
         const temple = project(facing > 0 ? 13 : 71, 42);
@@ -168,7 +172,7 @@ window.__ModuleLoader__.load({
       }
 
       // Map the brand mark over a curved front so the eyes, brow and horns turn together.
-      const stripCount = turn > .015 ? 9 : 1;
+      const stripCount = turn > .015 ? (lod > 0 ? 5 : 9) : 1;
       const stripWidth = 84 / stripCount;
       for (let index = 0; index < stripCount; index++) {
         const left = index * stripWidth;
@@ -204,6 +208,20 @@ window.__ModuleLoader__.load({
       tint.addColorStop(1, digital ? '#8ce5ff18' : '#ffe6a12b');
       ctx.fillStyle = tint;
       ctx.fill();
+      // 3D 玻璃面罩斜向高光扫带（严格裁剪在面罩内，保留原画笑脸清晰度）。
+      if (lod === 0) {
+        ctx.save();
+        ctx.clip();
+        ctx.beginPath();
+        ctx.moveTo(topLeft.x + (topRight.x - topLeft.x) * .08, topLeft.y - .3);
+        ctx.lineTo(topLeft.x + (topRight.x - topLeft.x) * .34, topLeft.y - .3);
+        ctx.lineTo(bottomLeft.x + (bottomRight.x - bottomLeft.x) * .18, bottomLeft.y + .7);
+        ctx.lineTo(bottomLeft.x - .4, bottomLeft.y + .7);
+        ctx.closePath();
+        ctx.fillStyle = digital ? 'rgba(224,252,255,0.24)' : 'rgba(255,253,242,0.22)';
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.restore();
     }
 
@@ -249,8 +267,18 @@ window.__ModuleLoader__.load({
       :root {
         --heluo-brand-accent: #2563eb;
         --heluo-brand-stem: #091938;
-        --heluo-sidebar-enamel: linear-gradient(105deg, #d5e8fc, #e9f2ff 62%, #dceafa);
-        --heluo-sidebar-edge: #6095c9;
+        --heluo-sidebar-stem-grad: linear-gradient(135deg, #091833 0%, #102a56 62%, #1d4ed8 100%);
+        --heluo-sidebar-enamel:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0 1px, transparent 1px),
+          radial-gradient(46px 30px at 20px 52%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
+          radial-gradient(rgba(37, 99, 235, 0.13) 0.75px, transparent 0.75px),
+          linear-gradient(108deg, #d7eafe 0%, #eff6ff 56%, #dff0ff 100%);
+        --heluo-sidebar-edge: #38bdf8;
+        --heluo-sidebar-shadow: drop-shadow(0 2px 6px rgba(15, 46, 116, 0.13));
+        --heluo-sidebar-pill-bg: linear-gradient(160deg, #2b6ee8 0%, #1d4ed8 58%, #1a3fa0 100%);
+        --heluo-sidebar-pill-border: rgba(191, 219, 254, 0.45);
+        --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 1px 3px rgba(15, 46, 116, 0.28);
+        --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 10px rgba(37, 99, 235, 0.34);
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
         --heluo-hero-emblem-shadow: 0 10px 24px rgba(37, 99, 235, 0.26), 0 2px 6px rgba(14, 165, 233, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(15, 23, 42, 0.16);
         --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
@@ -277,8 +305,18 @@ window.__ModuleLoader__.load({
       @media (prefers-color-scheme: dark) {
         :root:not([data-ds-theme-source='light']) {
           --heluo-brand-stem: #f8fafc;
-          --heluo-sidebar-enamel: linear-gradient(105deg, #1c3a62, #192f4c 62%, #1b3658);
-          --heluo-sidebar-edge: #5699d6;
+          --heluo-sidebar-stem-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 62%, #7dd3fc 100%);
+          --heluo-sidebar-enamel:
+            linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
+            radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
+            radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
+            linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
+          --heluo-sidebar-edge: #38bdf8;
+          --heluo-sidebar-shadow: drop-shadow(0 3px 8px rgba(2, 12, 32, 0.42));
+          --heluo-sidebar-pill-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 56%, #1d4ed8 100%);
+          --heluo-sidebar-pill-border: rgba(125, 211, 252, 0.42);
+          --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(0, 210, 254, 0.22);
+          --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.46), 0 0 12px rgba(56, 189, 248, 0.42);
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
           --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
           --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
@@ -305,8 +343,18 @@ window.__ModuleLoader__.load({
       }
       [data-ds-dark-theme] {
         --heluo-brand-stem: #f8fafc;
-        --heluo-sidebar-enamel: linear-gradient(105deg, #1c3a62, #192f4c 62%, #1b3658);
-        --heluo-sidebar-edge: #5699d6;
+        --heluo-sidebar-stem-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 62%, #7dd3fc 100%);
+        --heluo-sidebar-enamel:
+          linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
+          radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
+          radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
+          linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
+        --heluo-sidebar-edge: #38bdf8;
+        --heluo-sidebar-shadow: drop-shadow(0 3px 8px rgba(2, 12, 32, 0.42));
+        --heluo-sidebar-pill-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 56%, #1d4ed8 100%);
+        --heluo-sidebar-pill-border: rgba(125, 211, 252, 0.42);
+        --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(0, 210, 254, 0.22);
+        --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.46), 0 0 12px rgba(56, 189, 248, 0.42);
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
         --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
         --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
@@ -339,25 +387,42 @@ window.__ModuleLoader__.load({
       button:has(.heluo-brand-name) {
         min-block-size: 36px;
         isolation: isolate;
+        filter: var(--heluo-sidebar-shadow);
+        transition: filter 240ms ease;
       }
       button:has(.heluo-brand-name) .heluo-sidebar-mark {
         inline-size: 36px;
         block-size: 36px;
+        filter: drop-shadow(0 3px 5px rgba(9, 25, 56, 0.24));
+        transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      button:has(.heluo-brand-name):hover .heluo-sidebar-mark {
+        transform: translateY(-1px) scale(1.05);
+      }
+      button:has(.heluo-brand-name):active .heluo-sidebar-mark {
+        transform: translateY(0) scale(0.97);
       }
       .heluo-brand-name {
         position: relative;
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         box-sizing: border-box;
-        inline-size: 117px;
+        inline-size: 118px;
         block-size: 36px;
         padding-inline: 6px 14px;
         white-space: nowrap;
-        font-size: 20px;
+        font-size: 19.5px;
         line-height: 24px;
         font-weight: 800;
+        letter-spacing: -0.02em;
         color: var(--heluo-brand-stem);
+      }
+      .heluo-brand-name > span:first-child {
+        background: var(--heluo-sidebar-stem-grad);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
       }
       .heluo-brand-name::before,
       .heluo-brand-name::after {
@@ -371,27 +436,37 @@ window.__ModuleLoader__.load({
         inset-block: 3px 2px;
         inset-inline: -41px 0;
         background: var(--heluo-sidebar-enamel);
+        background-size: 100% 100%, 100% 100%, 7px 7px, 100% 100%;
         clip-path: polygon(0 76%, 14px 37%, 29px 7%, 42px 0, calc(100% - 13px) 0, 100% 43%, calc(100% - 9px) 100%, 6px 100%);
+        transition: filter 240ms ease;
+      }
+      button:has(.heluo-brand-name):hover .heluo-brand-name::before {
+        filter: brightness(1.04);
       }
       .heluo-brand-name::after {
         inset-block-end: 3px;
-        inset-inline: -33px 13px;
-        block-size: 1px;
-        background: linear-gradient(90deg, transparent, var(--heluo-sidebar-edge) 20% 78%, transparent);
+        inset-inline: -33px 11px;
+        block-size: 1.5px;
+        background: linear-gradient(90deg, transparent 0%, rgba(37, 99, 235, 0.55) 18%, var(--heluo-sidebar-edge) 56%, rgba(242, 184, 87, 0.52) 82%, transparent 100%);
       }
       .heluo-brand-name-suffix {
         display: inline-grid;
         place-items: center;
-        min-inline-size: 39px;
+        min-inline-size: 38px;
         block-size: 19px;
-        border-radius: 4px;
-        background: linear-gradient(165deg, #2563d4, #1b48a9);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 2px rgba(15, 46, 116, 0.26);
+        border-radius: 5px;
+        border: 0.5px solid var(--heluo-sidebar-pill-border);
+        background: var(--heluo-sidebar-pill-bg);
+        box-shadow: var(--heluo-sidebar-pill-shadow);
         color: #ffffff;
-        font-size: 11.5px;
+        font-size: 11px;
         line-height: 1;
         font-weight: 700;
-        letter-spacing: 0.035em;
+        letter-spacing: 0.05em;
+        transition: box-shadow 240ms ease;
+      }
+      button:has(.heluo-brand-name):hover .heluo-brand-name-suffix {
+        box-shadow: var(--heluo-sidebar-pill-hover);
       }
 
       /* 2 处：纯 CSS 相邻兄弟隐去宿主「探索未至之境 预览版」，不改写宿主节点 */
@@ -500,6 +575,7 @@ window.__ModuleLoader__.load({
         height: var(--heluo-hero-mark-size);
         transform: translate(var(--mascot-x, 0px), calc(10% + var(--mascot-y, 0px))) rotate(var(--mascot-tilt, 0deg));
         transform-origin: 50% 64%;
+        transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
       }
       .heluo-hero-figure .heluo-hero-mark-img { transform: none; }
       .heluo-checklist-spark, .heluo-hero-emblem::after {
@@ -525,6 +601,7 @@ window.__ModuleLoader__.load({
         background: #cfedff;
         clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
       }
+      [data-heluo-mascot='notice'] .heluo-hero-figure { transition: none; }
       [data-heluo-mascot='away'] .heluo-hero-figure { opacity: 0; }
       [data-heluo-mascot='away'] .heluo-hero-emblem::after { opacity: .76; }
       .heluo-cangchi-canvas.heluo-rider-flight { z-index: 1; }
@@ -668,8 +745,13 @@ window.__ModuleLoader__.load({
         .heluo-hero-badge-dot {
           animation: none !important;
         }
+        .heluo-hero-figure {
+          transition: none !important;
+        }
         .heluo-hero-mark-btn:hover,
-        .heluo-hero-mark-btn:hover .heluo-hero-frame-svg {
+        .heluo-hero-mark-btn:hover .heluo-hero-frame-svg,
+        button:has(.heluo-brand-name):hover .heluo-sidebar-mark,
+        button:has(.heluo-brand-name):active .heluo-sidebar-mark {
           transform: none;
         }
       }
@@ -1117,6 +1199,11 @@ window.__ModuleLoader__.load({
         ctx.quadraticCurveTo(ex+.045,ey+.155,ex-.065,ey+.237);
         ctx.quadraticCurveTo(ex-.184,ey+.04,ex-.07,ey-.122); ctx.closePath(); ctx.fill();
         ctx.fillStyle=isCodeMode ? '#ecfdff' : '#fffbed'; ctx.beginPath(); ctx.arc(ex+.072,ey-.087,.082,0,Math.PI*2); ctx.fill();
+        if (pose.eye > 0.15) {
+          ctx.globalAlpha = fade * Math.min(1, (pose.eye - 0.15) * 1.4) * 0.72;
+          ctx.beginPath(); ctx.arc(ex-.068,ey+.082,.036,0,Math.PI*2); ctx.fill();
+          ctx.globalAlpha = fade;
+        }
         ctx.restore();
         ctx.beginPath(); ctx.moveTo(.71,1.02+lift-far);
         ctx.bezierCurveTo(1.12,1.07+lift-far,1.68,.99+lift-far,2.16,.48);
@@ -1218,7 +1305,23 @@ window.__ModuleLoader__.load({
       return {edges,plates,count};
     })();
 
-    function paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode) {
+    const SCALE_WAVE_LUT_MAX = 3.2;
+    const SCALE_WAVE_LUT_SIZE = 64;
+    const SCALE_WAVE_LUT = new Float32Array(SCALE_WAVE_LUT_SIZE + 1);
+    for (let i = 0; i <= SCALE_WAVE_LUT_SIZE; i++) {
+      const d = (i / SCALE_WAVE_LUT_SIZE) * SCALE_WAVE_LUT_MAX;
+      SCALE_WAVE_LUT[i] = Math.exp(-d * d * 1.3);
+    }
+    function waveAlpha(distance) {
+      const abs = Math.abs(distance);
+      if (abs >= SCALE_WAVE_LUT_MAX) return 0;
+      const pos = (abs / SCALE_WAVE_LUT_MAX) * SCALE_WAVE_LUT_SIZE;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      return SCALE_WAVE_LUT[idx] + (SCALE_WAVE_LUT[idx + 1] - SCALE_WAVE_LUT[idx]) * frac;
+    }
+
+    function paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode, lod = 0) {
       if (fade <= 0 || !spine || spine.length < 47) return;
       const mesh=livingScaleMesh;
       const tone=Math.min(1,palette.alpha*2.35);
@@ -1276,89 +1379,177 @@ window.__ModuleLoader__.load({
           const t=k/4;
           const phase=(at-index-.5*t)*(fromTail?-1:1);
           const distance=(phase-(lead?0:heavy?1.1:.29))/width;
-          gradient.addColorStop(t,'rgba('+rgb+','+Math.exp(-distance*distance*1.3).toFixed(3)+')');
+          gradient.addColorStop(t,'rgba('+rgb+','+waveAlpha(distance).toFixed(3)+')');
         }
         return gradient;
       }
       ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
       for(const edge of mesh.edges) geometry(edge.base);
-      for(const plate of mesh.plates) {
-        const j=plate.row;
-        if(j>12)continue;
-        const exposure=Math.min(1,(j+.4)/2.5,(14-j)/4);
-        const first=plate.rim[0][0].base.xy[0];
-        const last=plate.rim[1][0].base.xy[mesh.count];
-        const grad=ctx.createLinearGradient(first[0],first[1],last[0],last[1]);
-        if(isCodeMode) {
-          grad.addColorStop(0,'rgba(79,94,188,.16)');grad.addColorStop(.69,'rgba(96,214,212,.08)');grad.addColorStop(1,'rgba(74,117,163,.14)');
-        } else {
-          grad.addColorStop(0,dark?'rgba(86,48,34,.30)':'rgba(125,67,42,.23)');
-          grad.addColorStop(.26,dark?'rgba(237,170,87,.12)':'rgba(244,175,99,.12)');
-          grad.addColorStop(.79,dark?'rgba(251,207,112,.22)':'rgba(255,240,197,.50)');
-          grad.addColorStop(1,dark?'rgba(148,85,48,.18)':'rgba(181,108,63,.18)');
-        }
-        ctx.beginPath();ctx.moveTo(first[0],first[1]);
-        for(const [edge,direction] of plate.rim) {
-          const xy=edge.base.xy;
-          for(let k=0;k<=mesh.count;k++) {
-            const p=xy[direction===1?k:mesh.count-k];ctx.lineTo(p[0],p[1]);
-          }
-        }
-        ctx.closePath();ctx.fillStyle=grad;ctx.globalAlpha=fade*tone*exposure*(plate.side===1?.84:1);ctx.fill();
-        if(plate.side || j<1 || j>10)continue;
-        // A pair of engraved filaments begins and ends at the actual shared tips of
-        // each plate. Successive plates therefore make a continuous woven watermark.
-        const lines=unit>=5.5 && j>1 && j<9 ? 2 : 1;
+
+      // code 模式：保留极轻的合批几何脊骨，仅在脉冲波峰处局部点亮，避免静态叠鳞遮盖数字字符纹理。
+      if (isCodeMode) {
         ctx.beginPath();
-        for(let lineIndex=0;lineIndex<lines;lineIndex++) {
-          for(let k=0;k<=2*mesh.count;k++) {
-            const t=k/(2*mesh.count), half=k<=mesh.count?0:1, at=k-half*mesh.count;
-            const a=plate.upper[half].base.xy[at], b=plate.lower[half].base.xy[at];
-            const weave=.50+.14*Math.sin(j*.88+t*4.35)+(lineIndex?1:-1)*.135*Math.cos(j*.59+t*5.7);
-            const x=a[0]+(b[0]-a[0])*weave, y=a[1]+(b[1]-a[1])*weave;
-            if(k)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+        for (const edge of mesh.edges) {
+          if (edge.row <= 12) path(edge.base.xy);
+        }
+        ink(line, Math.max(.52, unit * .082), tone * .22);
+        if (waveStrength > 0) {
+          const lag = fromTail ? -.14 : .14;
+          for (const edge of mesh.edges) {
+            const j = edge.row, outer = edge.zone === 1;
+            const index = j + edge.offset;
+            const at = front + (outer ? -lag : 0);
+            if (index < at - 1.5 || index > at + (edge.heavy ? 4.6 : 1.4)) continue;
+            const throat = .21 + .79 * Math.min(1, (Math.max(-.8, j) + 1.1) / 3.0);
+            const weight = throat * (.17 + .83 * Math.min(1, (16 - j) / 5)) * (outer ? .78 : 1);
+            const crest = edge.base.xy;
+            const edging = geometry(edge.under);
+            const width = Math.max(.54, unit * (outer ? .080 : .106)) * (edge.heavy ? 1.20 : 1);
+            const wash = movingTint(crest, index, at, cold, false, edge.heavy);
+            ctx.beginPath(); path(crest);
+            for (let k = mesh.count; k >= 0; k--) ctx.lineTo(edging[k][0], edging[k][1]);
+            ctx.closePath(); ctx.fillStyle = wash; ctx.globalAlpha = fade * waveStrength * weight * .29; ctx.fill();
+            ctx.beginPath(); path(crest);
+            ink(wash, Math.max(.78, width * 1.05), waveStrength * weight * (edge.heavy ? 1 : .76));
+            ctx.beginPath(); path(geometry(edge.lip));
+            ink(movingTint(crest, index, at, sharp, true), Math.max(.48, unit * .056), waveStrength * weight * .89);
           }
         }
-        ink(fineInk,Math.max(.36,unit*.052),tone*exposure*(isCodeMode?.23:.55));
+        ctx.restore();
+        return;
       }
-      for(const edge of mesh.edges) {
-        const j=edge.row, outer=edge.zone===1;
-        const throat=.21+.79*Math.min(1,(Math.max(-.8,j)+1.1)/3.0);
-        const weight=throat*(.17+.83*Math.min(1,(16-j)/5))*(outer?.78:1);
-        const crest=edge.base.xy;
-        const edging=geometry(edge.under);
-        ctx.beginPath();path(crest);
-        for(let i=mesh.count;i>=0;i--)ctx.lineTo(edging[i][0],edging[i][1]);
-        ctx.closePath();ctx.fillStyle=shadow;ctx.globalAlpha=fade*tone*weight*(isCodeMode?.105:.21);ctx.fill();
-        ctx.beginPath();path(crest);
-        const width=Math.max(.54,unit*(outer?.080:.106))*(edge.heavy?1.20:1);
-        ink(line,width,tone*weight*(isCodeMode?.38:edge.heavy?.85:.69));
-        if (j<11) {
-          ctx.beginPath();path(geometry(edge.lip));
-          ink(bevel,Math.max(.34,unit*.053),tone*weight*(isCodeMode?.24:.81));
+
+      // pixels 模式：沿龙身共享单次线性渐变，将鳞片、底影、高光脊与细刻纹按透明度分桶合批。
+      const bodyGrad = ctx.createLinearGradient(spine[42].x, spine[42].y, spine[1].x, spine[1].y);
+      bodyGrad.addColorStop(0, dark ? 'rgba(86,48,34,.30)' : 'rgba(125,67,42,.23)');
+      bodyGrad.addColorStop(.26, dark ? 'rgba(237,170,87,.12)' : 'rgba(244,175,99,.12)');
+      bodyGrad.addColorStop(.79, dark ? 'rgba(251,207,112,.22)' : 'rgba(255,240,197,.50)');
+      bodyGrad.addColorStop(1, dark ? 'rgba(148,85,48,.18)' : 'rgba(181,108,63,.18)');
+      ctx.fillStyle = bodyGrad;
+      for (let bucket = 0; bucket < 2; bucket++) {
+        let hasPlate = false;
+        ctx.beginPath();
+        for (const plate of mesh.plates) {
+          const j = plate.row;
+          if (j > 12) continue;
+          const exposure = Math.min(1, (j + .4) / 2.5, (14 - j) / 4);
+          if ((exposure >= .72 ? 1 : 0) !== bucket) continue;
+          hasPlate = true;
+          const first = plate.rim[0][0].base.xy[0];
+          ctx.moveTo(first[0], first[1]);
+          for (const [edge, direction] of plate.rim) {
+            const xy = edge.base.xy;
+            for (let k = 0; k <= mesh.count; k++) {
+              const p = xy[direction === 1 ? k : mesh.count - k]; ctx.lineTo(p[0], p[1]);
+            }
+          }
+          ctx.closePath();
         }
-        if (j>=1 && j<12 && (edge.zone===0 || j<8)) {
-          ctx.beginPath();path(geometry(edge.fine));
-          if (!outer && j>=2 && j<=8 && unit>5.3) path(geometry(edge.counter));
-          ink(fineInk,Math.max(.35,unit*.052),tone*weight*(isCodeMode?.24:.69));
+        if (hasPlate) {
+          ctx.globalAlpha = fade * tone * (bucket === 0 ? .52 : .92);
+          ctx.fill();
         }
-        if (waveStrength>0) {
-          const index=j+edge.offset;
-          // One pulse follows the pre-existing metal edges. The central wave forks into
-          // near and far flanks and recombines at the next real root of a scale.
-          const lag=fromTail ? -.14 : .14;
-          const at=front+(outer?-lag:0);
-          if(index>=at-1.5 && index<=at+(edge.heavy?4.6:1.4)) {
-            const wash=movingTint(crest,index,at,cold,false,edge.heavy);
-            ctx.beginPath();path(crest);
-            for(let k=mesh.count;k>=0;k--)ctx.lineTo(edging[k][0],edging[k][1]);
-            ctx.closePath();ctx.fillStyle=wash;ctx.globalAlpha=fade*waveStrength*weight*.29;ctx.fill();
-            ctx.beginPath();path(crest);
-            ink(wash,Math.max(.78,width*1.05),waveStrength*weight*(edge.heavy?1:.76));
-            ctx.beginPath();path(geometry(edge.lip));
-            ink(movingTint(crest,index,at,sharp,true),Math.max(.48,unit*.056),waveStrength*weight*.89);
+      }
+      if (lod === 0) {
+        ctx.beginPath();
+        for (const plate of mesh.plates) {
+          const j = plate.row;
+          if (plate.side || j < 1 || j > 10) continue;
+          const lines = unit >= 5.5 && j > 1 && j < 9 ? 2 : 1;
+          for (let lineIndex = 0; lineIndex < lines; lineIndex++) {
+            for (let k = 0; k <= 2 * mesh.count; k++) {
+              const t = k / (2 * mesh.count), half = k <= mesh.count ? 0 : 1, at = k - half * mesh.count;
+              const a = plate.upper[half].base.xy[at], b = plate.lower[half].base.xy[at];
+              const weave = .50 + .14 * Math.sin(j * .88 + t * 4.35) + (lineIndex ? 1 : -1) * .135 * Math.cos(j * .59 + t * 5.7);
+              const x = a[0] + (b[0] - a[0]) * weave, y = a[1] + (b[1] - a[1]) * weave;
+              if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+            }
           }
         }
+        ink(fineInk, Math.max(.36, unit * .052), tone * .52);
+      }
+
+      const bucketWeights = [.32, .62, .92];
+      const lag = fromTail ? -.14 : .14;
+      const shadowBuckets = [[], [], []];
+      const lineBuckets = [[], [], []];
+      const lipBuckets = [[], [], []];
+      const fineBuckets = [[], []];
+      const waveEdges = [];
+      for (const edge of mesh.edges) {
+        const j = edge.row, outer = edge.zone === 1;
+        const throat = .21 + .79 * Math.min(1, (Math.max(-.8, j) + 1.1) / 3.0);
+        const weight = throat * (.17 + .83 * Math.min(1, (16 - j) / 5)) * (outer ? .78 : 1);
+        const b = weight < .45 ? 0 : weight < .75 ? 1 : 2;
+        const edging = geometry(edge.under);
+        shadowBuckets[b].push({ edge, edging });
+        if (j < 11) lipBuckets[b].push(edge);
+        if (lod === 0 && j >= 1 && j < 12 && (edge.zone === 0 || j < 8)) {
+          fineBuckets[weight < .65 ? 0 : 1].push(edge);
+        }
+        let onWave = false;
+        if (waveStrength > 0) {
+          const index = j + edge.offset;
+          const at = front + (outer ? -lag : 0);
+          if (index >= at - 1.5 && index <= at + (edge.heavy ? 4.6 : 1.4)) {
+            onWave = true;
+            waveEdges.push({ edge, edging, weight, index, at, outer });
+          }
+        }
+        if (!onWave) lineBuckets[b].push(edge);
+      }
+
+      ctx.fillStyle = shadow;
+      for (let b = 0; b < 3; b++) {
+        if (!shadowBuckets[b].length) continue;
+        ctx.beginPath();
+        for (const { edge, edging } of shadowBuckets[b]) {
+          path(edge.base.xy);
+          for (let i = mesh.count; i >= 0; i--) ctx.lineTo(edging[i][0], edging[i][1]);
+          ctx.closePath();
+        }
+        ctx.globalAlpha = fade * tone * bucketWeights[b] * .21;
+        ctx.fill();
+      }
+      for (let b = 0; b < 3; b++) {
+        if (!lineBuckets[b].length) continue;
+        ctx.beginPath();
+        for (const edge of lineBuckets[b]) path(edge.base.xy);
+        ink(line, Math.max(.54, unit * .094), tone * bucketWeights[b] * .72);
+      }
+      for (let b = 0; b < 3; b++) {
+        if (!lipBuckets[b].length) continue;
+        ctx.beginPath();
+        for (const edge of lipBuckets[b]) path(geometry(edge.lip));
+        ink(bevel, Math.max(.34, unit * .053), tone * bucketWeights[b] * .81);
+      }
+      if (lod === 0) {
+        const fineAlphas = [.45, .86];
+        for (let b = 0; b < 2; b++) {
+          if (!fineBuckets[b].length) continue;
+          ctx.beginPath();
+          for (const edge of fineBuckets[b]) {
+            const j = edge.row, outer = edge.zone === 1;
+            path(geometry(edge.fine));
+            if (!outer && j >= 2 && j <= 8 && unit > 5.3) path(geometry(edge.counter));
+          }
+          ink(fineInk, Math.max(.35, unit * .052), tone * fineAlphas[b] * .69);
+        }
+      }
+      // 处于冷色脉冲波峰上的鳞缘逐条绘出底层金属线与流动光纹，保证光纹坐标与底层鳞缘几何 1:1 严格对齐。
+      for (const { edge, edging, weight, index, at, outer } of waveEdges) {
+        const crest = edge.base.xy;
+        const width = Math.max(.54, unit * (outer ? .080 : .106)) * (edge.heavy ? 1.20 : 1);
+        ctx.beginPath(); path(crest);
+        ink(line, width, tone * weight * (edge.heavy ? .85 : .69));
+        const wash = movingTint(crest, index, at, cold, false, edge.heavy);
+        ctx.beginPath(); path(crest);
+        for (let k = mesh.count; k >= 0; k--) ctx.lineTo(edging[k][0], edging[k][1]);
+        ctx.closePath(); ctx.fillStyle = wash; ctx.globalAlpha = fade * waveStrength * weight * .29; ctx.fill();
+        ctx.beginPath(); path(crest);
+        ink(wash, Math.max(.78, width * 1.05), waveStrength * weight * (edge.heavy ? 1 : .76));
+        ctx.beginPath(); path(geometry(edge.lip));
+        ink(movingTint(crest, index, at, sharp, true), Math.max(.48, unit * .056), waveStrength * weight * .89);
       }
       ctx.restore();
     }
@@ -1919,26 +2110,37 @@ window.__ModuleLoader__.load({
         mascotMark.style.setProperty('--mascot-star', (answer * .93).toFixed(2));
       }
 
-      function saddleOn(spine, unit) {
+      function saddleOn(spine, unit, thrust = 0.5, progress = 0) {
         const fore = spine[4];
         const aft = spine[5];
         const tx = (fore.tx + aft.tx) / 2;
         const ty = (fore.ty + aft.ty) / 2;
         const radius = (fore.r + aft.r) / 2;
         const x = (fore.x + aft.x) / 2 + .14 * radius * ty;
-        const y = (fore.y + aft.y) / 2 - radius * (.22 + .38 * Math.abs(tx));
+        const y = (fore.y + aft.y) / 2 - radius * (.22 + .38 * Math.abs(tx)) - (thrust - .5) * unit * .08;
         // Match the projected muzzle even when the last neck segments turn back to the badge.
         const head = spine[0];
         const aheadX = head.x + head.tx * unit * 1.4 - x;
         const aheadY = head.y + head.ty * unit * 1.4 - y;
         const distance = Math.hypot(aheadX, aheadY) || 1;
+        // 真实局部曲率驱动克制的离心倾侧，并将龙身逆向气流投影至骑手局部坐标系。
+        const turnRate = Math.max(-.35, Math.min(.35, fore.tx * aft.ty - fore.ty * aft.tx));
+        const bank = ty * .12 + (thrust - .5) * .045 + turnRate * .06;
+        const cosB = Math.cos(bank);
+        const sinB = Math.sin(bank);
+        const windX = -tx * cosB - ty * sinB;
+        const windY = tx * sinB - ty * cosB;
         return {
           x, y,
           size: Math.max(26, Math.min(49, unit * 4.85)),
-          bank: ty * .12,
+          bank,
           heading: Math.atan2(ty, tx),
           facing: aheadX / distance,
           forwardY: aheadY / distance,
+          thrust,
+          progress,
+          windX,
+          windY,
         };
       }
 
@@ -1949,6 +2151,109 @@ window.__ModuleLoader__.load({
         light.addColorStop(.84, pigment.deep);
         light.addColorStop(1, pigment.deep);
         return light;
+      }
+
+      function paintFourStar(ctx, cx, cy, r, color, alpha = 1) {
+        const inner = r * .34;
+        ctx.save();
+        ctx.globalAlpha *= alpha;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r);
+        ctx.quadraticCurveTo(cx + inner * .4, cy - inner * .4, cx + r, cy);
+        ctx.quadraticCurveTo(cx + inner * .4, cy + inner * .4, cx, cy + r);
+        ctx.quadraticCurveTo(cx - inner * .4, cy + inner * .4, cx - r, cy);
+        ctx.quadraticCurveTo(cx - inner * .4, cy - inner * .4, cx, cy - r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function paintRiderScarf(ctx, pigment, facing, forwardY, progress, thrust, windX, windY) {
+        const wLen = Math.hypot(windX, windY);
+        const ux = wLen > .15 ? windX / wLen : (facing >= 0 ? -1 : 1);
+        const uy = wLen > .15 ? Math.max(-.68, Math.min(.68, windY / wLen)) : 0;
+        const px = -uy;
+        const py = ux;
+        const anchorX = 1.8 * facing + ux * 1.9;
+        const anchorY = -10.85 + .25 * forwardY;
+        const flutter = progress * Math.PI * 24;
+        const amp = .62 + thrust * .82;
+
+        // 副尾带（下层相位滞后，营造真实双层织物立体飘动）
+        const subLen = 5.1 + thrust * 1.5;
+        const sW1 = Math.sin(flutter - .85) * amp * .85;
+        const sW2 = Math.sin(flutter - 2.35) * amp * 1.15;
+        const sMidX = anchorX + ux * (subLen * .52) + px * (sW1 + .55);
+        const sMidY = anchorY + uy * (subLen * .52) + py * (sW1 + .55);
+        const sTipX = anchorX + ux * subLen + px * (sW2 + .85);
+        const sTipY = anchorY + uy * subLen + py * (sW2 + .85);
+        ctx.save();
+        ctx.globalAlpha *= .82;
+        ctx.beginPath();
+        ctx.moveTo(anchorX + px * .2, anchorY + py * .2);
+        ctx.quadraticCurveTo(sMidX - px * .55, sMidY - py * .55, sTipX - px * .18, sTipY - py * .18);
+        ctx.lineTo(sTipX + px * .75, sTipY + py * .75);
+        ctx.quadraticCurveTo(sMidX + px * .82, sMidY + py * .82, anchorX + px * 1.15, anchorY + py * 1.15);
+        ctx.closePath();
+        ctx.fillStyle = pigment.scarf;
+        ctx.fill();
+        stroke(ctx, pigment.ink, .44);
+        ctx.restore();
+
+        // 主尾带（沿真实逆向气流向量舒展，速度越快张力越直）
+        const tailLen = 6.2 + thrust * 2.1;
+        const wave1 = Math.sin(flutter) * amp;
+        const wave2 = Math.sin(flutter - 1.55) * amp * 1.25;
+        const midX = anchorX + ux * (tailLen * .52) + px * wave1;
+        const midY = anchorY + uy * (tailLen * .52) + py * wave1;
+        const tipX = anchorX + ux * tailLen + px * wave2;
+        const tipY = anchorY + uy * tailLen + py * wave2;
+        ctx.beginPath();
+        ctx.moveTo(anchorX - px * .85, anchorY - py * .85);
+        ctx.quadraticCurveTo(midX - px * .82, midY - py * .82, tipX - px * .32, tipY - py * .32);
+        ctx.lineTo(tipX - ux * .75 + px * .25, tipY - uy * .75 + py * .25);
+        ctx.lineTo(tipX + px * .95, tipY + py * .95);
+        ctx.quadraticCurveTo(midX + px * .98, midY + py * .98, anchorX + px * .92, anchorY + py * .92);
+        ctx.closePath();
+        ctx.fillStyle = pigment.scarf;
+        ctx.fill();
+        stroke(ctx, pigment.ink, .52);
+
+        ctx.beginPath();
+        ctx.moveTo(anchorX + ux * .35 - px * .18, anchorY + uy * .35 - py * .18);
+        ctx.quadraticCurveTo(midX - px * .12, midY - py * .12, tipX - ux * .85 + px * .18, tipY - uy * .85 + py * .18);
+        stroke(ctx, pigment.scarfTrim, .46);
+      }
+
+      function paintRiderWind(ctx, pigment, facing, progress, thrust, windX, windY) {
+        const strength = smoothStep(.28, .85, thrust);
+        if (strength <= .02) return;
+        const wLen = Math.hypot(windX, windY);
+        const ux = wLen > .15 ? windX / wLen : (facing >= 0 ? -1 : 1);
+        const uy = wLen > .15 ? Math.max(-.68, Math.min(.68, windY / wLen)) : 0;
+        const px = -uy;
+        const py = ux;
+        const phase = (progress * 4.2) % 1;
+        ctx.save();
+        ctx.strokeStyle = pigment.spec;
+        ctx.lineWidth = .44;
+        for (let i = 0; i < 2; i++) {
+          const p = (phase + i * .5) % 1;
+          const env = Math.sin(p * Math.PI) * strength;
+          if (env < .05) continue;
+          const sx = (i === 0 ? 4.2 * facing : 1.5 * facing) + ux * (p * 3.8 - 1.2) + px * (i === 0 ? -1.4 : 1.6);
+          const sy = (i === 0 ? -22.2 : -11.4) + uy * (p * 3.8 - 1.2) + py * (i === 0 ? -1.4 : 1.6);
+          const seg = 4.6 + thrust * 2.4;
+          const ex = sx + ux * seg;
+          const ey = sy + uy * seg;
+          ctx.globalAlpha = env * .68;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo((sx + ex) * .5 + px * .55, (sy + ey) * .5 + py * .55, ex, ey);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
 
       function paintRiderLeg(ctx, pigment, hipX, kneeX, kneeY, heelX, heelY, facing, far) {
@@ -1985,6 +2290,10 @@ window.__ModuleLoader__.load({
           ctx.moveTo(heelX - 1.45, heelY + .42);
           ctx.quadraticCurveTo(heelX - .2, heelY - .1, heelX + 1.05, heelY + .15);
           stroke(ctx, pigment.edge, .46);
+          ctx.beginPath();
+          ctx.moveTo(heelX - .6, heelY + 1.05);
+          ctx.quadraticCurveTo(heelX + .25, heelY + .82, heelX + .95, heelY + 1.12);
+          stroke(ctx, pigment.spec, .42);
         }
       }
 
@@ -1997,6 +2306,19 @@ window.__ModuleLoader__.load({
         ctx.bezierCurveTo(armX + reach * .34, armY + .3, handX - reach * .38, cuff, handX, handY);
         stroke(ctx, pigment.ink, far ? 3.65 : 4.3);
         stroke(ctx, far ? pigment.deep : enamel, far ? 2.85 : 3.35);
+        if (!far) {
+          // 釉面上臂高光与袖口金/青环箍
+          ctx.beginPath();
+          ctx.moveTo(armX + reach * .12, armY - .75);
+          ctx.quadraticCurveTo(armX + reach * .45, armY - .45, handX - reach * .24, cuff - .95);
+          stroke(ctx, pigment.spec, .58);
+          const cuffX = handX - reach * .16;
+          const cuffY = handY + (cuff - handY) * .22;
+          ctx.beginPath();
+          ctx.moveTo(cuffX - .45, cuffY - 1.05);
+          ctx.quadraticCurveTo(cuffX + .15, cuffY, cuffX - .25, cuffY + 1.05);
+          stroke(ctx, pigment.edge, .52);
+        }
 
         ctx.beginPath();
         ctx.ellipse(handX, handY, far ? 1.65 : 2.25, far ? 1.15 : 1.42, 0, 0, Math.PI * 2);
@@ -2011,7 +2333,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function paintRiderCoat(ctx, pigment, facing) {
+      function paintRiderCoat(ctx, pigment, facing, progress = 0, thrust = 0.5, lod = 0) {
         const neck = 2.15 * facing;
         const chest = 3.05 * facing;
         const hip = -1.2 * facing;
@@ -2028,6 +2350,16 @@ window.__ModuleLoader__.load({
         ctx.fill();
         stroke(ctx, pigment.ink, .72);
 
+        // 3D 瓷釉胸甲高光弧 + 领口/腰带金边与腰扣光核
+        ctx.beginPath();
+        ctx.moveTo(neck - 2.1, -10.5);
+        ctx.quadraticCurveTo(chest - 2.7, -8.2, chest - 1.9, -5.6);
+        stroke(ctx, pigment.spec, .72);
+        // 领巾绕颈领环，让飘带与衣领自然衔接
+        ctx.beginPath();
+        ctx.moveTo(neck - 2.45, -11.55);
+        ctx.quadraticCurveTo(neck + .45, -9.25, neck + 2.95, -11.0);
+        stroke(ctx, pigment.scarf, 1.35);
         ctx.beginPath();
         ctx.moveTo(neck - 2.25, -11.35);
         ctx.quadraticCurveTo(neck + .45, -9.27, neck + 2.82, -10.88);
@@ -2036,44 +2368,86 @@ window.__ModuleLoader__.load({
         ctx.moveTo(hip - 3.42, -.82);
         ctx.quadraticCurveTo(hip + .62, .75, hip + 3.23, -1.02);
         stroke(ctx, pigment.edge, .51);
+        // 龙背鳞光反照到下摆的柔和底缘反光
+        ctx.beginPath();
+        ctx.moveTo(hip - 3.25, .15);
+        ctx.quadraticCurveTo(hip + .4, 1.15, hip + 3.15, -.15);
+        stroke(ctx, pigment.star, .42);
         ctx.beginPath();
         ctx.moveTo(hip - 3.15, -2.04);
         ctx.quadraticCurveTo(hip + .05, -.45, hip + 3.18, -2.14);
         stroke(ctx, pigment.shadow, .66);
+        ctx.beginPath();
+        ctx.moveTo(hip + .35 * facing, -1.85);
+        ctx.lineTo(hip + .35 * facing + .85, -1.25);
+        ctx.lineTo(hip + .35 * facing, -.65);
+        ctx.lineTo(hip + .35 * facing - .85, -1.25);
+        ctx.closePath();
+        ctx.fillStyle = pigment.star;
+        ctx.fill();
+        stroke(ctx, pigment.ink, .36);
 
-        // Curved brass-bound page carried on the outside of the jacket.
+        // 官方标志性双层清单板：底层暖金背卡 + 前层磨砂玻璃清单卡 + 复选勾标
         const page = chest - 1.4 - 1.7 * facing;
+        ctx.beginPath();
+        ctx.moveTo(page - .85, -8.45);
+        ctx.quadraticCurveTo(page - 1.4, -8.52, page - 1.25, -7.72);
+        ctx.lineTo(page - .65, -4.25);
+        ctx.quadraticCurveTo(page - .48, -3.65, page + .22, -3.78);
+        ctx.lineTo(page + 2.28, -4.22);
+        ctx.quadraticCurveTo(page + 2.95, -4.38, page + 2.8, -5.08);
+        ctx.lineTo(page + 2.08, -8.48);
+        ctx.quadraticCurveTo(page + 1.92, -9.02, page + 1.28, -8.88);
+        ctx.closePath();
+        ctx.fillStyle = pigment.cardBack;
+        ctx.fill();
+        stroke(ctx, pigment.seam, .46);
+
         ctx.beginPath();
         ctx.moveTo(page - 1.9, -7.8);
         ctx.quadraticCurveTo(page - 2.55, -7.74, page - 2.33, -6.82);
         ctx.lineTo(page - 1.6, -3.25);
-        ctx.quadraticCurveTo(page - 1.42, -2.63, page -.72, -2.79);
+        ctx.quadraticCurveTo(page - 1.42, -2.63, page - .72, -2.79);
         ctx.lineTo(page + 1.65, -3.35);
         ctx.quadraticCurveTo(page + 2.37, -3.53, page + 2.18, -4.26);
         ctx.lineTo(page + 1.34, -7.81);
         ctx.quadraticCurveTo(page + 1.21, -8.38, page + .57, -8.22);
         ctx.closePath();
-        ctx.fillStyle = pigment.paper;
+        ctx.fillStyle = pigment.cardGlass;
         ctx.fill();
-        stroke(ctx, pigment.seam, .62);
+        stroke(ctx, pigment.edge, .58);
+        // 复选框徽标 + 白色对勾 + 两条进度横杠
+        ctx.fillStyle = pigment.cardCheck;
+        ctx.fillRect(page - 1.52, -6.72, 1.22, 1.22);
         ctx.beginPath();
-        ctx.moveTo(page - 1.37, -5.83);
-        ctx.lineTo(page -.85, -5.5);
-        ctx.lineTo(page -.24, -6.55);
-        ctx.moveTo(page + .19, -5.97);
-        ctx.lineTo(page + 1.02, -6.15);
-        ctx.moveTo(page -.8, -4.46);
-        ctx.lineTo(page + 1.22, -4.9);
+        ctx.moveTo(page - 1.32, -6.12);
+        ctx.lineTo(page - .96, -5.78);
+        ctx.lineTo(page - .44, -6.48);
+        stroke(ctx, '#ffffff', .38);
+        ctx.beginPath();
+        ctx.moveTo(page + .05, -6.15);
+        ctx.lineTo(page + 1.18, -6.38);
+        ctx.moveTo(page - 1.05, -4.58);
+        ctx.lineTo(page + 1.26, -5.06);
         stroke(ctx, pigment.paperInk, .44);
+
+        // 官方标志性四角星光 ✦ 伴随小原肩侧轻呼吸
+        if (lod === 0) {
+          const twinkle = .72 + .28 * Math.sin(progress * Math.PI * 16);
+          const starX = page - 2.9 * Math.sign(facing || 1);
+          const starY = -8.65 - .45 * Math.sin(progress * Math.PI * 12) - .3 * (thrust - .5);
+          paintFourStar(ctx, starX, starY, 1.45 * twinkle, pigment.star, .92);
+        }
       }
 
-      function paintMounted(ctx, rider, code, layer) {
+      function paintMounted(ctx, rider, code, layer, lod = 0) {
         if (!rider) return;
-        const { bank, x, y, size, facing, forwardY } = rider;
+        const { bank, x, y, size, facing, forwardY, thrust = 0.5, progress = 0, windX = -facing, windY = 0 } = rider;
         const pigment = code ? RIDER_DIGITAL : RIDER_PHYSICAL;
         const profile = Math.abs(facing);
         const projection = .78 + .22 * profile;
         const drawingUnit = size / 32;
+        const brace = (thrust - .5) * .65;
         // Invert the bank/projection so the glove still reaches toward the real muzzle.
         const reachX = 10 * facing;
         const reachY = 5 * forwardY - 1.2;
@@ -2091,17 +2465,19 @@ window.__ModuleLoader__.load({
           // Draw the opposite limbs underneath the real shoulder before the dragon pass.
           ctx.globalAlpha = .86;
           paintRiderLeg(ctx, pigment, .9 * facing, 4.1 * facing + 1.25 * (1 - profile),
-            1.6 + forwardY * 1.1, 4.25 * facing + 1.75 * (1 - profile), 4.65 + forwardY * .7, facing, true);
+            1.6 + forwardY * 1.1 - brace * .4, 4.25 * facing + 1.75 * (1 - profile), 4.65 + forwardY * .7 - brace * .25, facing, true);
           paintRiderArm(ctx, pigment, 2.6 * facing + 1.1 * (1 - profile), -9.4,
             handX * .79 + 1.6 * (1 - profile), handY - 2.75, true);
           ctx.globalAlpha = 1;
         }
         if (layer !== 'far') {
+          paintRiderScarf(ctx, pigment, facing, forwardY, progress, thrust, windX, windY);
           paintRiderLeg(ctx, pigment, -1.2 * facing, 3.03 * facing - 1.1 * (1 - profile),
-            1.87 + forwardY * 1.1, -4.85 * facing - 1.7 * (1 - profile), 6.2 - forwardY * 1.05, facing, false);
-          paintRiderCoat(ctx, pigment, facing);
+            1.87 + forwardY * 1.1 - brace * .55, -4.85 * facing - 1.7 * (1 - profile), 6.2 - forwardY * 1.05 - brace * .35, facing, false);
+          paintRiderCoat(ctx, pigment, facing, progress, thrust, lod);
           paintRiderArm(ctx, pigment, 4.0 * facing - .85 * (1 - profile), -8.4, handX, handY, false);
-          paintRiderHead(ctx, faceImage, facing, forwardY, code);
+          paintRiderHead(ctx, faceImage, facing, forwardY, code, lod, thrust);
+          if (lod === 0) paintRiderWind(ctx, pigment, facing, progress, thrust, windX, windY);
         }
         ctx.restore();
       }
@@ -2116,14 +2492,15 @@ window.__ModuleLoader__.load({
         }
         ctx.translate(rider.x, rider.y + unit * .20);
         ctx.rotate(rider.heading);
-        const length = unit * .94;
-        const depth = unit * .46;
+        const press = .94 + (.5 - thrust) * .14;
+        const length = unit * .94 * press;
+        const depth = unit * .46 * press;
         ctx.scale(length, depth);
         const shadow = ctx.createRadialGradient(-.11, .12, .14, 0, 0, 1);
         shadow.addColorStop(0, code ? '#1c234d' : '#493336');
         shadow.addColorStop(.57, code ? '#273562aa' : '#624037ad');
         shadow.addColorStop(1, code ? '#27356200' : '#62403700');
-        ctx.globalAlpha = .72 * fade;
+        ctx.globalAlpha = (.70 + (.5 - thrust) * .08) * fade;
         ctx.fillStyle = shadow;
         ctx.beginPath();
         ctx.ellipse(0, 0, 1, 1, 0, 0, Math.PI * 2);
@@ -2135,20 +2512,40 @@ window.__ModuleLoader__.load({
         if (!flightCtx || !badgeOrigin) return;
         const { x, y, size } = badgeOrigin;
         const t = smoothStep(0, 1, fraction);
-        const remain = 1 - t;
         const ax = x - size * .96;
         const ay = Math.max(size * .80, y - size * 1.44);
         const bx = saddle.x + saddle.size * .27;
         const by = Math.max(saddle.size * .81, Math.min(y, saddle.y) - saddle.size * .62);
-        const fx = remain ** 3 * x + 3 * remain ** 2 * t * ax + 3 * remain * t ** 2 * bx + t ** 3 * saddle.x;
-        const fy = remain ** 3 * y + 3 * remain ** 2 * t * ay + 3 * remain * t ** 2 * by + t ** 3 * saddle.y;
+        const bezierPt = (u) => {
+          const r = 1 - u;
+          return [
+            r ** 3 * x + 3 * r ** 2 * u * ax + 3 * r * u ** 2 * bx + u ** 3 * saddle.x,
+            r ** 3 * y + 3 * r ** 2 * u * ay + 3 * r * u ** 2 * by + u ** 3 * saddle.y,
+          ];
+        };
+        const [fx, fy] = bezierPt(t);
         const zoom = size + (saddle.size - size) * t;
         const bank = saddle.bank * t - Math.sin(t * Math.PI) * .12;
         const changePoseAt = .27;
+
+        // 起跳与归位弧线尾随 3 枚四角星芒微粒，增强跃出与落位动势。
+        if (lodLevel === 0 && t > .08 && t < .96) {
+          const starColor = code ? '#a5f3fc' : '#ffe694';
+          for (let i = 1; i <= 3; i++) {
+            const u = t - i * .055;
+            if (u <= .02) continue;
+            const [sx, sy] = bezierPt(u);
+            const r = Math.max(1.8, zoom * (.11 - i * .022));
+            paintFourStar(flightCtx, sx, sy, r, starColor, (1 - i * .26) * .78);
+          }
+        }
+
         if (fraction < changePoseAt) {
+          const antic = Math.sin(Math.min(1, fraction / .16) * Math.PI);
           flightCtx.save();
           flightCtx.translate(fx, fy);
           flightCtx.rotate(bank);
+          flightCtx.scale(1 + .06 * antic, 1 - .07 * antic);
           flightCtx.drawImage(badgeSprite, -zoom * badgeAnchor.x, -zoom * badgeAnchor.y, zoom, zoom);
           flightCtx.restore();
         } else {
@@ -2157,7 +2554,7 @@ window.__ModuleLoader__.load({
           paintMounted(flightCtx, {
             ...saddle, x: fx - .13 * zoom * align * saddle.facing,
             y: fy + .28 * zoom * align, size: zoom, bank,
-          }, code, 'both');
+          }, code, 'both', lodLevel);
         }
       }
 
@@ -2292,15 +2689,44 @@ window.__ModuleLoader__.load({
         rafId = 0;
       };
 
+      let lodLevel = 0;
+      let slowFrameCount = 0;
+      let fastFrameCount = 0;
+      let pendingFullResize = false;
+
+      const ensureFlightCanvas = () => {
+        if (!flightCtx || !riderFlight || width <= 0 || height <= 0) return;
+        const pixelW = Math.round(width * dpr);
+        const pixelH = Math.round(height * dpr);
+        if (riderFlight.width !== pixelW || riderFlight.height !== pixelH) {
+          riderFlight.width = pixelW;
+          riderFlight.height = pixelH;
+        }
+        flightCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      };
+
+      const releaseFlightCanvas = () => {
+        if (!riderFlight) return;
+        if (riderFlight.width !== 0 || riderFlight.height !== 0) {
+          riderFlight.width = 0;
+          riderFlight.height = 0;
+        }
+      };
+
       const stop = () => {
         cancelTick();
         startedAt = null;
         pausedAt = null;
         riding = false;
+        slowFrameCount = 0;
+        fastFrameCount = 0;
         setPhase('');
         clearAttention();
         mainCtx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
-        flightCtx?.clearRect(0, 0, width, height);
+        if (flightCtx && riderFlight && riderFlight.width > 0 && riderFlight.height > 0) {
+          flightCtx.clearRect(0, 0, width, height);
+        }
+        releaseFlightCanvas();
       };
 
       /** 起势与收势处的龙印回响（实体神龙鎏金印 / 数字神龙 AI 极光印，复用 icon.svg 历史路径）。 */
@@ -2456,6 +2882,7 @@ window.__ModuleLoader__.load({
 
         // 5. 分层飘逸 S 形双长主龙须 + 细副须丝 + 双侧火焰腮鬃与颈鬣
         const whiskerWave = progress * Math.PI * 20;
+        const pulseNodes = isCodeMode ? [] : null;
         ctx.strokeStyle = primaryStroke;
         ctx.lineWidth = Math.max(0.9, unit * 0.15);
         ctx.globalAlpha = Math.min(1, palette.alpha * 1.35) * fade;
@@ -2478,8 +2905,36 @@ window.__ModuleLoader__.load({
           ctx.moveTo(wStartX, wStartY);
           ctx.quadraticCurveTo(cp1X, cp1Y, midX, midY);
           ctx.quadraticCurveTo(cp2X, cp2Y, endX, endY);
+          if (pulseNodes) {
+            const u = (progress * 3.6 + sIdx * 0.45) % 1;
+            const segT = u < 0.5 ? u * 2 : (u - 0.5) * 2;
+            const inv = 1 - segT;
+            const p0x = u < 0.5 ? wStartX : midX;
+            const p0y = u < 0.5 ? wStartY : midY;
+            const pcx = u < 0.5 ? cp1X : cp2X;
+            const pcy = u < 0.5 ? cp1Y : cp2Y;
+            const p1x = u < 0.5 ? midX : endX;
+            const p1y = u < 0.5 ? midY : endY;
+            pulseNodes.push(
+              inv * inv * p0x + 2 * inv * segT * pcx + segT * segT * p1x,
+              inv * inv * p0y + 2 * inv * segT * pcy + segT * segT * p1y,
+            );
+          }
         }
         ctx.stroke();
+        if (pulseNodes && pulseNodes.length) {
+          const dotR = Math.max(0.95, unit * 0.16);
+          ctx.fillStyle = palette.pulse;
+          ctx.globalAlpha = Math.min(1, palette.alpha * 1.9) * fade;
+          ctx.beginPath();
+          for (let i = 0; i < pulseNodes.length; i += 2) {
+            const px = pulseNodes[i];
+            const py = pulseNodes[i + 1];
+            ctx.moveTo(px + dotR, py);
+            ctx.arc(px, py, dotR, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
 
         // 副须丝 + 双层火焰腮鬃（更细更飘逸）
         ctx.strokeStyle = secondaryAccent;
@@ -2525,11 +2980,38 @@ window.__ModuleLoader__.load({
         ctx.restore();
       };
 
-      function paintBodyScales(ctx, bodyPath, spine, unit, progress, thrust, palette, fade, isCodeMode) {
+      function paintBodyScales(ctx, bodyPath, spine, unit, progress, thrust, palette, fade, isCodeMode, lod = 0) {
         ctx.save();
         if (bodyPath) ctx.clip(bodyPath);
         else ctx.clip();
-        paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode);
+        if (!isCodeMode && spine.length >= 42) {
+          // 背脊微金高光带 + 腹侧深朱砂明暗交界线，增强实体神龙柱状立体体积感。
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          for (let i = 2; i <= 40; i++) {
+            const p = spine[i];
+            const x = p.x - p.nx * p.r * 0.42;
+            const y = p.y - p.ny * p.r * 0.42;
+            if (i === 2) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = palette.shenlongBright;
+          ctx.lineWidth = Math.max(1.0, unit * 0.34);
+          ctx.globalAlpha = fade * palette.alpha * 0.22;
+          ctx.stroke();
+          ctx.beginPath();
+          for (let i = 2; i <= 40; i++) {
+            const p = spine[i];
+            const x = p.x + p.nx * p.r * 0.56;
+            const y = p.y + p.ny * p.r * 0.56;
+            if (i === 2) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = palette.shenlongInk;
+          ctx.lineWidth = Math.max(1.1, unit * 0.40);
+          ctx.globalAlpha = fade * palette.alpha * 0.18;
+          ctx.stroke();
+        }
+        paintLivingScales(ctx, spine, unit, progress, thrust, palette, fade, isCodeMode, lod);
         ctx.restore();
       }
 
@@ -2551,7 +3033,7 @@ window.__ModuleLoader__.load({
         }
 
         if (isCodeMode) {
-          // 2. 脊柱光脉（实体龙为鎏金龙脊 / 数字龙为 AI 极光紫青神经双脉）+ 4 枚游走菱形光核
+          // 2. 数字龙 AI 极光紫青神经双脉 + 4 枚游走菱形光核
           ctx.save();
           ctx.beginPath();
           ctx.moveTo(spine[1].x, spine[1].y);
@@ -2563,16 +3045,16 @@ window.__ModuleLoader__.load({
               (spine[i].y + spine[i + 1].y) * 0.5,
             );
           }
-          ctx.strokeStyle = isCodeMode ? palette.violet : palette.shenlongGold;
+          ctx.strokeStyle = palette.violet;
           ctx.lineWidth = Math.max(1.1, unit * 0.24);
-          ctx.globalAlpha = palette.alpha * (isCodeMode ? 0.9 : 0.95) * fade;
+          ctx.globalAlpha = palette.alpha * 0.9 * fade;
           ctx.stroke();
-          ctx.strokeStyle = isCodeMode ? palette.cyan : palette.shenlongBright;
+          ctx.strokeStyle = palette.cyan;
           ctx.lineWidth = Math.max(0.65, unit * 0.11);
           ctx.globalAlpha = palette.alpha * 0.85 * fade;
           ctx.stroke();
 
-          ctx.fillStyle = isCodeMode ? palette.pulse : palette.shenlongEye;
+          ctx.fillStyle = palette.pulse;
           ctx.globalAlpha = Math.min(1, palette.alpha * 1.95) * fade;
           const pulseLen = unit * (0.44 + thrust * 0.26);
           const pulseWid = pulseLen * 0.54;
@@ -2589,12 +3071,12 @@ window.__ModuleLoader__.load({
           }
           ctx.fill();
 
-          // 摆尾发力瞬间的细微能量波环（实体龙金光波纹 / 数字龙量子青波环）
+          // 摆尾发力瞬间的量子青波环
           if (thrust > 0.58) {
             const pulsePhase = (thrust - 0.58) / 0.42;
             const burst = spine[28];
             const ringR = Math.max(0, Math.min(unit * (1.6 + pulsePhase * 2.8), accentSpace(burst.x, burst.y) - 2));
-            ctx.strokeStyle = isCodeMode ? palette.pulse : palette.shenlongBright;
+            ctx.strokeStyle = palette.pulse;
             ctx.lineWidth = Math.max(0.75, unit * 0.12);
             ctx.globalAlpha = (1 - pulsePhase) * palette.alpha * 0.95 * fade;
             ctx.beginPath();
@@ -2676,7 +3158,9 @@ window.__ModuleLoader__.load({
 
       const paint = (now) => {
         mainCtx.clearRect(0, 0, width, height);
-        flightCtx?.clearRect(0, 0, width, height);
+        if (flightCtx && riderFlight && riderFlight.width > 0 && riderFlight.height > 0) {
+          flightCtx.clearRect(0, 0, width, height);
+        }
         if (startedAt === null) return;
         const elapsed = now - startedAt;
         const lapElapsed = riding ? elapsed - launchMs : elapsed;
@@ -2702,7 +3186,7 @@ window.__ModuleLoader__.load({
         let mounted = null;
         let fade = Math.min(1, progress * 16, (1 - progress) * 19);
         if (riding) {
-          const saddle = saddleOn(spine, unit);
+          const saddle = saddleOn(spine, unit, thrust, progress);
           if (launch) {
             fade = smoothStep(.05, .94, elapsed / launchMs);
             paintFlight(saddle, elapsed / launchMs, isCodeMode);
@@ -2716,7 +3200,8 @@ window.__ModuleLoader__.load({
         } else {
           noticeDragon(spine[0], progress);
         }
-        paintMounted(mainCtx, mounted, isCodeMode, 'far');
+        const depthFade = fade * (0.92 + 0.08 * smoothStep(-1, 1, (spine[0].y - cy) / (ry || 1)));
+        paintMounted(mainCtx, mounted, isCodeMode, 'far', lodLevel);
 
         // 起势（0..0.15）与潜龙归印收势（0.82..1）处的龙印回响
         if (progress < 0.16) {
@@ -2727,12 +3212,12 @@ window.__ModuleLoader__.load({
           paintEmblemEcho(mainCtx, spine[0].x, spine[0].y, outro, 0.9 + (progress - 0.82) * 1.8, palette, fade, isCodeMode);
         }
 
+        // 浏览器环境将龙身路径单次编译为 Path2D，两种模式共享，复用于填充、描边、鳞片裁剪与骑手接触影
+        const bodyPath = hasPath2DGeometry ? new Path2D() : null;
+        if (bodyPath) traceDragonBody(bodyPath, spine, unit, thrust);
+
         if (isCodeMode) {
           ensureCodeTexture();
-          // 浏览器环境将龙身路径单次编译为 Path2D，同时复用于离屏遮罩与主画布描边/底衬，省去一半路径构造成本
-          const bodyPath = hasPath2DGeometry ? new Path2D() : null;
-          if (bodyPath) traceDragonBody(bodyPath, spine, unit, thrust);
-
           maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
           maskCtx.clearRect(0, 0, width, height);
           maskCtx.save();
@@ -2761,30 +3246,30 @@ window.__ModuleLoader__.load({
 
           mainCtx.save();
           mainCtx.fillStyle = aiGrad;
-          mainCtx.globalAlpha = palette.alpha * 0.2 * fade;
+          mainCtx.globalAlpha = palette.alpha * 0.2 * depthFade;
           mainCtx.strokeStyle = palette.cyan;
           mainCtx.lineWidth = Math.max(0.75, unit * 0.12);
           if (bodyPath) {
             mainCtx.fill(bodyPath);
-            mainCtx.globalAlpha = palette.alpha * 0.64 * fade;
+            mainCtx.globalAlpha = palette.alpha * 0.64 * depthFade;
             mainCtx.stroke(bodyPath);
           } else {
             traceDragonBody(mainCtx, spine, unit, thrust);
             mainCtx.fill();
-            mainCtx.globalAlpha = palette.alpha * 0.64 * fade;
+            mainCtx.globalAlpha = palette.alpha * 0.64 * depthFade;
             mainCtx.stroke();
           }
           mainCtx.restore();
 
           mainCtx.save();
-          mainCtx.globalAlpha = Math.min(1, palette.alpha * 1.52) * fade;
+          mainCtx.globalAlpha = Math.min(1, palette.alpha * 1.52) * depthFade;
           mainCtx.drawImage(maskCanvas, 0, 0, width, height);
           mainCtx.restore();
 
-          paintBodyScales(mainCtx, bodyPath, spine, unit, progress, thrust, palette, fade, true);
-          paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, true, gaze);
-          paintContact(mainCtx, mounted, bodyPath, spine, unit, thrust, fade, true);
-          paintMounted(mainCtx, mounted, true, 'near');
+          paintBodyScales(mainCtx, bodyPath, spine, unit, progress, thrust, palette, depthFade, true, lodLevel);
+          paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, depthFade, true, gaze);
+          paintContact(mainCtx, mounted, bodyPath, spine, unit, thrust, depthFade, true);
+          paintMounted(mainCtx, mounted, true, 'near', lodLevel);
           return;
         }
 
@@ -2798,20 +3283,26 @@ window.__ModuleLoader__.load({
         grad.addColorStop(1, palette.shenlongBright);
 
         mainCtx.save();
-        traceDragonBody(mainCtx, spine, unit, thrust);
         mainCtx.fillStyle = grad;
-        mainCtx.globalAlpha = palette.alpha * 0.76 * fade;
-        mainCtx.fill();
+        mainCtx.globalAlpha = palette.alpha * 0.76 * depthFade;
         mainCtx.strokeStyle = palette.shenlongGold;
         mainCtx.lineWidth = Math.max(0.85, unit * 0.14);
-        mainCtx.globalAlpha = palette.alpha * 0.96 * fade;
-        mainCtx.stroke();
+        if (bodyPath) {
+          mainCtx.fill(bodyPath);
+          mainCtx.globalAlpha = palette.alpha * 0.96 * depthFade;
+          mainCtx.stroke(bodyPath);
+        } else {
+          traceDragonBody(mainCtx, spine, unit, thrust);
+          mainCtx.fill();
+          mainCtx.globalAlpha = palette.alpha * 0.96 * depthFade;
+          mainCtx.stroke();
+        }
         mainCtx.restore();
 
-        paintBodyScales(mainCtx, null, spine, unit, progress, thrust, palette, fade, false);
-        paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, fade, false, gaze);
-        paintContact(mainCtx, mounted, null, spine, unit, thrust, fade, false);
-        paintMounted(mainCtx, mounted, false, 'near');
+        paintBodyScales(mainCtx, bodyPath, spine, unit, progress, thrust, palette, depthFade, false, lodLevel);
+        paintDigitalAccents(mainCtx, spine, unit, progress, thrust, palette, depthFade, false, gaze);
+        paintContact(mainCtx, mounted, bodyPath, spine, unit, thrust, depthFade, false);
+        paintMounted(mainCtx, mounted, false, 'near', lodLevel);
       };
 
       const scheduleTick = () => {
@@ -2825,43 +3316,60 @@ window.__ModuleLoader__.load({
         if (!drawable()) return;
         if (!moving()) { stop(); return; }
         if (now - lastFrameAt + 0.5 >= CANGCHI_FRAME_MS) {
+          const t0 = currentTime();
           paint(now);
+          const dt = currentTime() - t0;
+          if (dt > 12) {
+            slowFrameCount += 1;
+            fastFrameCount = 0;
+            if (slowFrameCount >= 4 && lodLevel === 0) {
+              lodLevel = 1;
+              if (dpr > 1.5) scheduleResize();
+            }
+          } else if (dt < 6) {
+            fastFrameCount += 1;
+            slowFrameCount = 0;
+            if (fastFrameCount >= 16 && lodLevel > 0) {
+              lodLevel = 0;
+              scheduleResize();
+            }
+          } else {
+            slowFrameCount = 0;
+            fastFrameCount = 0;
+          }
           lastFrameAt = now;
         }
         scheduleTick();
       };
 
-      const resize = () => {
-        const nextW = canvas.clientWidth || 0;
-        const nextH = canvas.clientHeight || 0;
-        if (nextW <= 0 || nextH <= 0) {
+      const resize = ({ refreshCanvas = true, refreshStyle = true } = {}) => {
+        if (refreshCanvas || width <= 0 || height <= 0) {
+          const nextW = canvas.clientWidth || 0;
+          const nextH = canvas.clientHeight || 0;
+          if (nextW <= 0 || nextH <= 0) {
+            width = nextW;
+            height = nextH;
+            orbit = null;
+            if (riding) stop();
+            if (startedAt !== null) pausedAt ??= currentTime();
+            cancelTick();
+            syncReplayAvailability();
+            return;
+          }
+          const nextDpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, lodLevel > 0 ? 1.5 : 2);
+          const pixelW = Math.round(nextW * nextDpr);
+          const pixelH = Math.round(nextH * nextDpr);
+          if (nextW !== width || nextH !== height || nextDpr !== dpr) codeTextureDirty = true;
           width = nextW;
           height = nextH;
-          orbit = null;
-          if (riding) stop();
-          if (startedAt !== null) pausedAt ??= currentTime();
-          cancelTick();
-          syncReplayAvailability();
-          return;
-        }
-        const nextDpr = Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 2);
-        const pixelW = Math.round(nextW * nextDpr);
-        const pixelH = Math.round(nextH * nextDpr);
-        if (nextW !== width || nextH !== height || nextDpr !== dpr) codeTextureDirty = true;
-        width = nextW;
-        height = nextH;
-        dpr = nextDpr;
-        if (canvas.width !== pixelW || canvas.height !== pixelH) {
-          canvas.width = pixelW;
-          canvas.height = pixelH;
-        }
-        mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (flightCtx) {
-          if (riderFlight.width !== pixelW || riderFlight.height !== pixelH) {
-            riderFlight.width = pixelW;
-            riderFlight.height = pixelH;
+          dpr = nextDpr;
+          if (canvas.width !== pixelW || canvas.height !== pixelH) {
+            canvas.width = pixelW;
+            canvas.height = pixelH;
           }
-          flightCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (riding) ensureFlightCanvas();
+          else releaseFlightCanvas();
         }
         const brand = frame.querySelector(ORBIT_BRAND_SELECTOR);
         const mark = brand?.querySelector(ORBIT_TARGET_SELECTOR);
@@ -2873,7 +3381,7 @@ window.__ModuleLoader__.load({
         const wasLaidOut = laidOut();
         orbit = orbitLayout(canvas, width, height, view, brand, mark, composer);
         refreshMascot(mark);
-        refreshTheme();
+        if (refreshStyle) refreshTheme();
         if (riding && (!badgeOrigin || !drawable() || !moving())) stop();
         if (startedAt !== null) {
           const now = currentTime();
@@ -2894,16 +3402,31 @@ window.__ModuleLoader__.load({
         syncReplayAvailability();
       };
 
+      const flushLayout = () => {
+        layoutRaf = 0;
+        const full = pendingFullResize;
+        pendingFullResize = false;
+        resize({ refreshCanvas: full || width <= 0 || height <= 0, refreshStyle: full });
+      };
+
       const scheduleResize = () => {
+        if (disposed) return;
+        pendingFullResize = true;
+        if (layoutRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          layoutRaf = requestAnimationFrame(flushLayout);
+        } else {
+          flushLayout();
+        }
+      };
+
+      const scheduleLayout = () => {
         if (disposed) return;
         if (layoutRaf) return;
         if (typeof requestAnimationFrame === 'function') {
-          layoutRaf = requestAnimationFrame(() => {
-            layoutRaf = 0;
-            resize();
-          });
+          layoutRaf = requestAnimationFrame(flushLayout);
         } else {
-          resize();
+          flushLayout();
         }
       };
 
@@ -2948,6 +3471,7 @@ window.__ModuleLoader__.load({
           && badgeSprite.complete && badgeSprite.naturalWidth > 0
           && faceImage.complete && faceImage.naturalWidth > 0;
         if (riding) {
+          ensureFlightCanvas();
           mascotMark?.setAttribute('data-heluo-mascot', 'away');
           activeMode = nextRideMode;
           nextRideMode = nextRideMode === 'pixels' ? 'code' : 'pixels';
@@ -2990,10 +3514,10 @@ window.__ModuleLoader__.load({
       };
       for (const event of editingEvents) frame.addEventListener(event, onEdit, true);
       doc.addEventListener?.('visibilitychange', onVisibility);
-      doc.addEventListener?.('scroll', scheduleResize, true);
+      doc.addEventListener?.('scroll', scheduleLayout, true);
       view.addEventListener?.('resize', scheduleResize);
       view.visualViewport?.addEventListener('resize', scheduleResize);
-      view.visualViewport?.addEventListener('scroll', scheduleResize);
+      view.visualViewport?.addEventListener('scroll', scheduleLayout);
       media?.addEventListener?.('change', scheduleTheme);
       darkMedia?.addEventListener?.('change', scheduleTheme);
       resize();
@@ -3017,10 +3541,10 @@ window.__ModuleLoader__.load({
           layoutObserver?.disconnect();
           for (const event of editingEvents) frame.removeEventListener(event, onEdit, true);
           doc.removeEventListener?.('visibilitychange', onVisibility);
-          doc.removeEventListener?.('scroll', scheduleResize, true);
+          doc.removeEventListener?.('scroll', scheduleLayout, true);
           view.removeEventListener?.('resize', scheduleResize);
           view.visualViewport?.removeEventListener('resize', scheduleResize);
-          view.visualViewport?.removeEventListener('scroll', scheduleResize);
+          view.visualViewport?.removeEventListener('scroll', scheduleLayout);
           media?.removeEventListener?.('change', scheduleTheme);
           darkMedia?.removeEventListener?.('change', scheduleTheme);
         },

@@ -944,6 +944,7 @@ function mountCangchiFrame({
     plugin,
     drawCalls,
     offscreenCanvases,
+    flightCanvas: flightNode,
     replayBeforeAttach,
     replayButton,
     mascotDraws,
@@ -952,6 +953,7 @@ function mountCangchiFrame({
     standaloneReplayButton: () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0],
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
     styleReads: () => computedStyleCalls,
+    scroll() { fakeDoc.dispatchEvent(new Event('scroll')); },
     layoutReads: () => layoutReads,
     pendingFrames: () => rafQueue.size,
     observedElements: () => resizeObservers.reduce((total, observer) => total + observer.targets.size, 0),
@@ -1990,5 +1992,72 @@ test('品牌客户端不扫描、不改写页面正文（变异证明）', () =>
   ]) {
     assert.doesNotMatch(source, guard, label);
     assert.match(`${source}\n// ${label}: document.body querySelectorAll('*') alt*=`, guard, `守卫自身要能认出${label}`);
+  }
+});
+
+test('骑乘飞行画布按需分配显存，独游与收势后保持零尺寸释放', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  assert.ok(frame.flightCanvas, '帧层应挂载飞行画布');
+  frame.step(400);
+  assert.equal(frame.flightCanvas.width, 0, '首播独游期间不分配飞行画布像素缓冲');
+  assert.equal(frame.flightCanvas.height, 0);
+
+  frame.activateBadge();
+  frame.step(80);
+  assert.ok(frame.flightCanvas.width > 0 && frame.flightCanvas.height > 0, '进入驭龙模式后按需分配飞行画布');
+
+  frame.step(7000);
+  assert.equal(frame.flightCanvas.width, 0, '驭龙收势后即时释放飞行画布显存');
+  assert.equal(frame.flightCanvas.height, 0);
+});
+
+test('滚动事件只刷新轨道布局，不触发 getComputedStyle 样式重算', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  frame.step(300);
+  const stylesBefore = frame.styleReads();
+  const layoutsBefore = frame.layoutReads();
+  frame.scroll();
+  frame.step(20);
+  assert.ok(frame.layoutReads() > layoutsBefore, '滚动后应更新轨道几何布局');
+  assert.equal(frame.styleReads(), stylesBefore, '滚动事件不应触发 getComputedStyle');
+});
+
+test('鳞片合批显著压低单帧绘制指令数，数字模式仅在脉冲波峰局部点亮', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  // pixels 模式脉冲波峰帧（1050ms）与非波峰帧（3200ms）
+  frame.step(1050);
+  const pixelsWavePaints = frame.drawCalls.paints.length;
+  assert.ok(pixelsWavePaints < 180, `pixels 波峰帧绘制调用应受合批控制，实际 ${pixelsWavePaints}`);
+  frame.step(2150);
+  const pixelsCalmPaints = frame.drawCalls.paints.length;
+  assert.ok(pixelsCalmPaints < 60, `pixels 非波峰帧应高度合批，实际 ${pixelsCalmPaints}`);
+
+  // code 模式非波峰帧（3200ms）仅保留轻骨架，不堆叠静态鳞片
+  frame.step(2500);
+  frame.replay();
+  frame.step(3200);
+  assert.equal(frame.mode(), 'code');
+  const codeCalmPaints = frame.drawCalls.paints.length;
+  assert.ok(codeCalmPaints < 60, `code 非波峰帧应避免静态鳞片堆叠，实际 ${codeCalmPaints}`);
+});
+
+test('小原驭龙精雕：双模领巾、双层清单板与四角星光随形态换色', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const [mode, scarfColor, cardBack, starColor] of [
+    ['pixels', '#c83424', '#f2b857', '#ffe694'],
+    ['code', '#1e63d6', '#67a6f8', '#b8f7ff'],
+  ]) {
+    frame.activateBadge();
+    frame.step(1400);
+    assert.equal(frame.mode(), mode);
+    const colors = new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
+    assert.ok(colors.has(scarfColor), `${mode} 驭龙态应绘制对应色系的驭风领巾`);
+    assert.ok(colors.has(cardBack), `${mode} 驭龙态应绘制双层清单板的背卡`);
+    assert.ok(colors.has(starColor), `${mode} 驭龙态应绘制标志性四角星光`);
+    frame.step(6000);
   }
 });
