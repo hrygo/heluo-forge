@@ -24,7 +24,7 @@
 
 **受管目录、维护与撤销**（2026-12-04，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 在自定义目录且未设置 CLI 环境变量时发布有效回执，守卫在别名重指向后仍覆盖实际数据与密钥目录。等待 stdin 时删除安装回执或改动 IAM 入口，CLI 退出 4 且未写库。维护锁占用期间，桌面升级和托盘重置均保留旧 profile 与首启记录。模拟最后一端清理失败后，同一运行时入口可重试并还原 PATH。Windows 使用托管作业中的隔离 Path 适配器复测，图形卸载留在目标机验收范围。 [真实 Host](../../../tests/forge-enterprise-host.test.mjs) · [CLI 管理](../../../packages/forge-iam/test/cli-reader.test.mjs) · [桌面归档](../../../services/forge-desktop/test/shell.test.mjs) · [卸载重试](../../../tests/iam-cli-registration.test.mjs)
 
-**冷绑定故障和卸载终止**（2026-12-05，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 的 Web Host 在冷绑定锁被占用时仍提供凭据服务，且自定义目录别名改指后仍保护实际数据目录与密钥目录。离线用例确认这一路径保持惰性初始化。策略装配用例确认随包的直读 CLI 可能使用其他目录时仍保留实际目录的保护，并检查工具路径及命令参数中的存档指纹。Windows 安装器结构用例核对了已锁定的 electron-builder 模板和实际引用的 NSIS 回调，确认助手文件缺失会进入失败分支，助手无法启动或返回非零时，工作进程在删除文件前退出。图形与静默卸载过程仍待 Windows 目标机验收。 [真实 Host](../../../tests/forge-enterprise-host.test.mjs) · [冷启动故障用例](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [策略装配测试](../../../packages/forge-policy/test/installer-store.test.mjs) · [安装器回调测试](../../../tests/build-desktop-installer.test.mjs)
+**冷绑定故障和卸载终止**（2026-12-05，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 的 Web Host 在绑定代号路径被同名目录阻挡时仍提供凭据服务，且自定义目录别名改指后仍保护实际数据目录与密钥目录。离线用例确认无既有代号且无其他持锁进程时，建锁失败保留惰性初始化。策略装配用例确认随包的直读 CLI 可能使用其他目录时仍保留实际目录的保护，并检查工具路径及命令参数中的存档指纹。Windows 安装器结构用例核对了已锁定的 electron-builder 模板和实际引用的 NSIS 回调，确认助手文件缺失会进入失败分支，助手无法启动或返回非零时，工作进程在删除文件前退出。图形与静默卸载过程仍待 Windows 目标机验收。 [真实 Host](../../../tests/forge-enterprise-host.test.mjs) · [冷启动故障用例](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [策略装配测试](../../../packages/forge-policy/test/installer-store.test.mjs) · [安装器回调测试](../../../tests/build-desktop-installer.test.mjs)
 
 **写事务等待与目录别名回归**（2026-12-05，macOS arm64，Node.js 24.21.0）。在 `67c1b251` 上复现了 SQLite 等待写锁期间配置变化后仍写入、Host 运行期间直读目录别名改指导致漏判，以及安装目录别名改指后修复接管旧登记。修复后，实际写事务在证据失效时拒绝提交，原记录保留，恢复配置后可重试。存档守卫覆盖环境变量和默认目录两条别名路径的改指与恢复。安装登记持有原物理路径，改指后仍可从原安装撤销。旧格式的两个登记副本一致时可迁移，发布中断后可重试。 [写事务](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [策略装配](../../../packages/forge-policy/test/installer-store.test.mjs) · [登记迁移](../../../tests/iam-cli-registration.test.mjs)
 
@@ -35,6 +35,8 @@
 **撤销中断后的根目录大小写变化**（2026-12-05，macOS arm64 隔离验证）。在 `692b88ac` 上确认撤销中断后根目录仅改大小写会阻断原安装恢复。修复后的用例确认原物理根可继续撤销，新根无法凭改指的旧别名或替换原路径的链接接管登记。 [归属恢复](../../../tests/iam-cli-registration.test.mjs)
 
 **安装根目录身份**（2026-12-05，macOS arm64，Node.js 24.21.0、Go 1.27.4）。在 `7667323b` 上复现了同名替换根目录接管撤销中断后的登记、复制旧登记后经由改指的别名接管，以及启动器接受同名替换根目录。采用目录标识后，安装、修复和撤销拒绝不同根目录，原目录改大小写后仍可完成撤销。原生启动器和 Host 回执用例分别拒绝替换根目录。旧格式双副本一致且原路径可用时可迁移，升级共享启动器后仍可调用保留旧登记的另一端。 [安装与恢复](../../../tests/iam-cli-registration.test.mjs) · [启动器](../../../services/forge-cli-launcher/main_test.go) · [Host 回执](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs)
+
+**并发首次激活**（2026-12-05，macOS arm64 隔离验证）。在 `6ba0326a` 上，其他进程占用绑定锁且代号文件尚未出现时，凭据服务继续挂载。当前定向用例确认该次挂载中止，登记和原锁保留。DSH 0.2.2-rc.5 对同样的占锁状态返回启动失败，锁释放后可重新启动并发布回执。 [冷启动回归](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [真实 Host](../../../tests/forge-enterprise-host.test.mjs)
 
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 

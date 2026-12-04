@@ -301,6 +301,28 @@ test('a directory blocking the CLI activation preserves Host credentials and the
   assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
 });
 
+test('Host credentials stay offline while the first CLI activation is in progress', async (t) => {
+  const f = fixture(t);
+  const lock = join(f.profile.dir, '.heluo-iam-cli-write.lock');
+  const owner = join(lock, `${process.pid}-abcdef`);
+  mkdirSync(lock);
+  writeFileSync(owner, '');
+  const { ctx, services } = hostContext(f.profile);
+
+  assert.throws(() => apply(ctx, memoryConfig()), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+  assert.equal(services.has('credentials'), false);
+  assert.equal(existsSync(f.activation), false);
+  assert.equal(existsSync(f.target), true);
+  assert.equal(existsSync(owner), true);
+
+  rmSync(lock, { recursive: true });
+  const close = apply(ctx, memoryConfig());
+  try {
+    assert.equal(services.has('credentials'), true);
+    assert.equal(existsSync(f.activation), true);
+  } finally { await close(); }
+});
+
 test('a failed activation with a pending old generation withdraws the local registration before preserving Host credentials', async (t) => {
   const f = fixture(t);
   const late = prepareCliBinding(f.profile, f.options);

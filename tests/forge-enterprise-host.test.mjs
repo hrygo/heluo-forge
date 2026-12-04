@@ -386,8 +386,8 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
-  { name: 'Web with an unusable generation path', profile: 'web', obstruct: true, bound: false },
-  { name: 'Web with a busy cold binding and custom store', profile: 'web', busy: true, bound: false, verifyLocation: process.platform !== 'win32' },
+  { name: 'Web with an unusable generation path and custom store', profile: 'web', obstruct: true, bound: false, verifyLocation: process.platform !== 'win32' },
+  { name: 'Web retries after a busy first activation', profile: 'web', busy: true, bound: true },
 ]) {
   test(`real Host CLI binding: ${name}`, options, (t) => {
     const fixture = setup(t, { managed: true, installed: [], profile, disabledIam });
@@ -409,6 +409,12 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy
       const lock = join(dir, '.heluo-iam-cli-write.lock');
       mkdirSync(lock);
       writeFileSync(join(lock, `${process.pid}-abcdef`), '');
+      assert.throws(() => fixture.boot({ waitForReady: true }), {
+        actual: 1, message: /CLI credential binding could not be confirmed inactive/u,
+      });
+      assert.equal(existsSync(marker), true);
+      assert.equal(existsSync(activation), false);
+      rmSync(lock, { recursive: true });
     }
     const otherPatch = join(fixture.root, 'unrelated.patch.yml');
     if (overlay === 'other') writeFileSync(otherPatch, '- id: heluo-policy\n  config:\n    audit:\n      keepDays: 17\n');
@@ -436,8 +442,7 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy
       assert.equal(result.before.base?.profile, profile);
       assert.equal(result.iamSignedIn, false, 'publishing does not require a signed-in user');
     }
-    if (busy) assert.equal(existsSync(activation), false);
-    if (!obstruct && !busy) {
+    if (!obstruct) {
       const { bindingId } = JSON.parse(readFileSync(activation));
       const receipt = join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
       assert.equal(existsSync(receipt), bound);
