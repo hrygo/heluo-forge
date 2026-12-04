@@ -24,6 +24,7 @@ import {
   readEmbeddedDshVersion,
   readDesktopIamPolicy,
   readFirstRunMarker,
+  stageEnterpriseAssets,
   verifyProfileForWorkspace,
   writeFirstRunMarker,
 } from '../src/first-run.mjs';
@@ -624,4 +625,40 @@ test('desktop accepts preserved Engineering states only with a matching managed 
   await assert.rejects(run({ ...native, selected: 'true' }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await assert.rejects(run({ status: 'installed', selected: true }).outcome, { code: 'FIRST_RUN_FOUNDATION_UNVERIFIED' });
   await run({ status: 'installed', selected: true, artifact: { identity: 'confirmed' } }).outcome;
+});
+
+test('stageEnterpriseAssets persists archives outside the install dir and survives install directory replacement', (t) => {
+  const pkgDir = employeePackage(t, { engineering: true });
+  const assets = inspectEmployeePackage(pkgDir);
+  assert.equal(assets.ok, true);
+  const archiveRoot = join(mkdtempSync(join(tmpdir(), 'forge-archive-root-')), 'enterprise-archives');
+  t.after(() => rmSync(dirname(archiveRoot), { recursive: true, force: true }));
+
+  const staged = stageEnterpriseAssets({ assets, archiveRoot });
+  const key = assets.manifestDigest.slice(0, 12);
+  assert.equal(staged.pluginDirectory, join(archiveRoot, key, 'enterprise-plugin'));
+  assert.equal(staged.engineeringDirectory, join(archiveRoot, key, 'engineering-plugin'));
+
+  const stagedEnterpriseTgz = join(staged.pluginDirectory, 'heluo-forge-enterprise-1.2.3-corp.1.tgz');
+  const stagedEngineeringTgz = join(staged.engineeringDirectory, 'heluo-forge-engineering-1.2.3.tgz');
+  const expectedEnterpriseHash = sha256Of(readFileSync(join(pkgDir, TARBALL)));
+  const expectedEngineeringHash = sha256Of(readFileSync(join(pkgDir, ENGINEERING_TARBALL)));
+
+  // Simulate a desktop installer overwriting and removing the old install directory.
+  rmSync(pkgDir, { recursive: true, force: true });
+  assert.equal(sha256Of(readFileSync(stagedEnterpriseTgz)), expectedEnterpriseHash);
+  assert.equal(sha256Of(readFileSync(stagedEngineeringTgz)), expectedEngineeringHash);
+
+  // Idempotent retry on a fresh package with the same manifestDigest succeeds.
+  const retryPkg = employeePackage(t, { engineering: true });
+  const retryAssets = inspectEmployeePackage(retryPkg);
+  const retried = stageEnterpriseAssets({ assets: retryAssets, archiveRoot });
+  assert.equal(retried.pluginDirectory, staged.pluginDirectory);
+
+  // Reject symbolic links inside enterprise assets and missing arguments.
+  const linkedPkg = employeePackage(t);
+  const linkedAssets = inspectEmployeePackage(linkedPkg);
+  symlinkSync(join(linkedPkg, 'employee-manifest.json'), join(linkedAssets.pluginDirectory, 'evil-link.tgz'));
+  assert.throws(() => stageEnterpriseAssets({ assets: linkedAssets, archiveRoot }), { code: 'ASSETS_ARCHIVE_INVALID' });
+  assert.throws(() => stageEnterpriseAssets({ assets: { pluginDirectory: '' }, archiveRoot }), { code: 'BAD_ARGUMENT' });
 });
