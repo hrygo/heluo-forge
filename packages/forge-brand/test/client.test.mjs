@@ -543,6 +543,7 @@ function mountCangchiFrame({
   reducedMotion = false,
   titleReady = true,
   badgeReady = true,
+  faceReady = true,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
@@ -559,10 +560,7 @@ function mountCangchiFrame({
     bounds: null, paints: [],
   };
   const mascotDraws = { main: [], flight: [] };
-  const riderDetails = new Map([
-    ['#ffe2a2', { mode: 'pixels', part: 'hand' }], ['#fff5d4', { mode: 'pixels', part: 'visor' }],
-    ['#84efff', { mode: 'code', part: 'hand' }], ['#e1fbfe', { mode: 'code', part: 'visor' }],
-  ]);
+  const gloveMaterials = new Map([['#ffe2a2', 'pixels'], ['#84efff', 'code']]);
   const mascotStyles = new Map();
   const mascotAttrs = new Map();
 
@@ -581,6 +579,7 @@ function mountCangchiFrame({
     let matrix = [1, 0, 0, 1, 0, 0];
     let path = [];
     let lastPoint;
+    let ellipseCenter;
 
     function point(x, y) {
       const [a, b, c, d, e, f] = matrix;
@@ -664,7 +663,7 @@ function mountCangchiFrame({
         const [a, b, c, d, e, f] = matrix;
         matrix = [a * x, b * x, c * y, d * y, e, f];
       },
-      beginPath() { path = []; lastPoint = undefined; },
+      beginPath() { path = []; lastPoint = undefined; ellipseCenter = undefined; },
       closePath() {},
       moveTo(x, y) { this.lineTo(x, y); },
       lineTo(x, y) {
@@ -675,6 +674,7 @@ function mountCangchiFrame({
       bezierCurveTo(cx, cy, dx, dy, x, y) { curveTo([point(cx, cy), point(dx, dy)], point(x, y)); },
       arc(x, y, radius, start, end) { this.ellipse(x, y, radius, radius, 0, start, end); },
       ellipse(x, y, rx, ry, rotation = 0, start = 0, end = 2 * Math.PI) {
+        ellipseCenter = point(x, y);
         if (isMain && rx > 45 && ry > 20) drawCalls.orbit = { x, y, rx, ry };
         for (let step = 0; step <= 12; step++) {
           const angle = start + (end - start) * step / 12;
@@ -695,16 +695,15 @@ function mountCangchiFrame({
         drawCalls.fill += 1;
         if (isMain && pathObject && this.globalAlpha > 0) drawCalls.emblem += 1;
         if (!pathObject) paint(this, path, this.fillStyle);
+        if (layer && ellipseCenter && gloveMaterials.has(this.fillStyle) && this.globalAlpha > 0) {
+          mascotDraws[layer].push({ part: 'hand', mode: gloveMaterials.get(this.fillStyle), center: ellipseCenter, seat: point(0, 0) });
+        }
       },
       stroke(pathObject) {
         if (!pathObject) paint(this, path, this.strokeStyle, this.lineWidth);
       },
       fillRect(x, y, w, h) {
         paint(this, [point(x, y), point(x + w, y), point(x, y + h), point(x + w, y + h)], this.fillStyle);
-        const detail = riderDetails.get(this.fillStyle);
-        if (layer && detail && this.globalAlpha > 0) {
-          mascotDraws[layer].push({ ...detail, center: point(x + w / 2, y + h / 2), seat: point(0, 0) });
-        }
       },
       fillText(text, x, y) {
         if (isMain) {
@@ -716,10 +715,18 @@ function mountCangchiFrame({
         }
       },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
-      drawImage(image, x, y, width, height) {
+      drawImage(image, ...coords) {
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
         if (layer && image.tagName === 'IMG' && this.globalAlpha > 0) {
-          mascotDraws[layer].push({ src: image.src, center: point(x + width / 2, y + height / 2) });
+          const cropped = coords.length === 8;
+          const [sx, sy, sw, sh] = cropped ? coords.slice(0, 4) : [0, 0, image.naturalWidth, image.naturalHeight];
+          const [x, y, width = sw, height = sh] = cropped ? coords.slice(4) : coords;
+          const draw = { src: image.src, center: point(x + width / 2, y + height / 2) };
+          // The middle of the faceplate in the registered 84 px portrait.
+          if (image.naturalWidth === 84 && sx <= 42 && sx + sw > 42 && sy <= 50 && sy + sh > 50) {
+            draw.visor = point(x + width * (42 - sx) / sw, y + height * (50 - sy) / sh);
+          }
+          mascotDraws[layer].push(draw);
         }
       },
       createLinearGradient(_x0, _y0, x1, y1) {
@@ -784,7 +791,7 @@ function mountCangchiFrame({
     get src() { return this.uri; }
     get naturalWidth() {
       const width = this.bitmap?.readUInt32BE(16) ?? 0;
-      return badgeReady ? width : 0;
+      return (width === 84 ? faceReady : badgeReady) ? width : 0;
     }
     get naturalHeight() { return this.naturalWidth ? this.bitmap.readUInt32BE(20) : 0; }
     get complete() { return this.naturalWidth > 0; }
@@ -948,6 +955,7 @@ function mountCangchiFrame({
     layoutReads: () => layoutReads,
     pendingFrames: () => rafQueue.size,
     observedElements: () => resizeObservers.reduce((total, observer) => total + observer.targets.size, 0),
+    finishImages() { badgeReady = true; faceReady = true; },
     attachTitle,
     step(ms) {
       nowMs += ms;
@@ -1469,19 +1477,21 @@ test('第一次点击徽章骑实体金龙，空白处的独游重播不消耗�
   }
 });
 
-test('跃出徽章时小原化为所骑龙的像素材质，随龙环游再回到原图', async (t) => {
+test('跃出徽章后沿用品牌脸部原画，护甲随金龙和数字龙换色，归位时恢复徽章', async (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const { main, flight } = frame.mascotDraws;
   const badge = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
+  const portrait = await readFile(join(PRIMARY_BRAND_ASSETS, 'sidebar-mark.png'));
   function assertBadge(draws) {
     assert.equal(draws.length, 1, '起落交接只绘制一个徽章形象');
     assert.ok(decodePng(draws[0].src).equals(badge));
   }
   function assertRider(draws, mode) {
-    assert.ok(draws.some((draw) => draw.part === 'visor'), '面罩可见');
-    assert.ok(draws.some((draw) => draw.part === 'hand'), '扶住龙肩的手可见');
-    assert.ok(draws.every((draw) => draw.mode === mode), '角色材质与龙一致，原徽章图像已经隐去');
+    const images = draws.filter((draw) => draw.src);
+    assert.ok(images.some((draw) => draw.visor), '真正绘制已登记原画中的面罩');
+    assert.ok(images.every((draw) => decodePng(draw.src).equals(portrait)), '骑姿沿用官方双角和笑脸');
+    assert.ok(draws.some((draw) => draw.part === 'hand' && draw.mode === mode), '扶鳞的手背接到对应形态的反光');
   }
   for (const mode of ['pixels', 'code']) {
     frame.activateBadge();
@@ -1525,7 +1535,7 @@ test('骑手转向时两种材质的手都伸向真实龙头', (t) => {
       frame.step(150);
       const head = dragonBody(frame.drawCalls.paints, mode).gradientEnd;
       const hand = frame.mascotDraws.main.find((draw) => draw.part === 'hand' && draw.mode === mode);
-      const visor = frame.mascotDraws.main.find((draw) => draw.part === 'visor' && draw.mode === mode);
+      const visor = frame.mascotDraws.main.find((draw) => draw.visor)?.visor;
       assert.ok(hand, '两种龙都有可辨认的骑手');
       assert.ok(visor);
       const dx = head[0] - hand.seat[0];
@@ -1536,7 +1546,7 @@ test('骑手转向时两种材质的手都伸向真实龙头', (t) => {
       if (Math.abs(dx) > Math.abs(dy)) {
         const side = Math.sign(dx);
         assert.equal(Math.sign(gripX), side, '骑手的近手与龙头位于座心同侧');
-        assert.equal(Math.sign(visor.center[0] - hand.seat[0]), side, '面罩也朝向龙头');
+        assert.equal(Math.sign(visor[0] - hand.seat[0]), side, '原画面罩也朝向龙头');
         facing.add(side);
       }
     }
@@ -1545,15 +1555,22 @@ test('骑手转向时两种材质的手都伸向真实龙头', (t) => {
   }
 });
 
-test('起落所需的徽章图未就绪时可重播单龙动效', (t) => {
-  const frame = mountCangchiFrame({ badgeReady: false });
-  t.after(frame.dispose);
-  frame.activateBadge();
-  frame.step(1600);
-  const mode = frame.mode();
-  assert.ok(dragonBody(frame.drawCalls.paints, mode));
-  assert.equal(frame.mascotState(), null, '小原留在徽章内');
-  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+test('徽章或脸部原画未就绪时保留单龙，解码后仍可首次骑金龙', (t) => {
+  for (const image of ['badgeReady', 'faceReady']) {
+    const frame = mountCangchiFrame({ [image]: false });
+    t.after(frame.dispose);
+    frame.activateBadge();
+    frame.step(1600);
+    assert.ok(dragonBody(frame.drawCalls.paints, frame.mode()));
+    assert.equal(frame.mascotState(), null, '小原留在徽章内');
+    assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+    frame.finishImages();
+    frame.activateBadge();
+    frame.step(900);
+    assert.equal(frame.mode(), 'pixels');
+    assert.equal(frame.mascotState(), 'away');
+    assert.ok(frame.mascotDraws.main.some((draw) => draw.visor));
+  }
 });
 
 test('输入、减动效和卸载均能恢复中央小原并清除骑乘图像', (t) => {

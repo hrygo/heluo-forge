@@ -2,7 +2,7 @@
   "brand": "小原办公",
   "brandEn": "XiaoYuan Work",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.7.2",
+  "version": "V2.7.3",
   "date": "2026-12-04",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
@@ -931,7 +931,7 @@
     {
       "path": "index.html",
       "bytes": 50557,
-      "sha256": "af6cba1e34112b8750b09ace68a8d8fd5a92184444ba1a0ded5a419af8ef825c"
+      "sha256": "2fefef7bc297eb3797f5aa0d485ced1e60a5ad5bb25ada924e4e26786ddd9a12"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -2225,8 +2225,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 3626,
-      "sha256": "25b29f8aef483a0a6ebba879a6fe7a098f310076acc16a01101808ba19c67ab5"
+      "bytes": 3757,
+      "sha256": "109057a033f31d8d38132c81dbcb4c0e4032e175326d1d7ebb4be757e8798da6"
     }
   ],
   "componentRules": {
