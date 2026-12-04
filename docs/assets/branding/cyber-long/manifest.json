@@ -2,8 +2,8 @@
   "brand": "小原办公",
   "brandEn": "XiaoYuan Work",
   "theme": "河洛苍螭 / 潜龙出渊 (Cyber Long Unified Family)",
-  "version": "V2.7.0",
-  "date": "2026-12-03",
+  "version": "V2.7.3",
+  "date": "2026-12-04",
   "status": "已确认选型（方案 B · 螭龙变体族谱）",
   "palette": {
     "primaryDark": "#090E1A",
@@ -931,7 +931,7 @@
     {
       "path": "index.html",
       "bytes": 50557,
-      "sha256": "637fbee49b5deda722f813863da63447b201061752750afd0ccb94aefcc0bd72"
+      "sha256": "2fefef7bc297eb3797f5aa0d485ced1e60a5ad5bb25ada924e4e26786ddd9a12"
     },
     {
       "path": "primary/app-icon-white.png",
@@ -957,6 +957,11 @@
       "path": "primary/hero-mark-ai.png",
       "bytes": 25472,
       "sha256": "c0a4a9cfe8784ca186dcec930626767cccf385a71ac6c1ca4027f3e19f05b1b5"
+    },
+    {
+      "path": "primary/hero-rider.png",
+      "bytes": 35708,
+      "sha256": "43136430e4fe699615e8d6ccac84826b79415466ce2c6f21f2c329b45a2c7a90"
     },
     {
       "path": "primary/lockup-horizontal-dark.png",
@@ -2220,8 +2225,8 @@
     },
     {
       "path": "usage.txt",
-      "bytes": 3400,
-      "sha256": "06395f296293e64cd812a91ed6d247e0a26f6ea0da262c4f7a38d02196415706"
+      "bytes": 3757,
+      "sha256": "109057a033f31d8d38132c81dbcb4c0e4032e175326d1d7ebb4be757e8798da6"
     }
   ],
   "componentRules": {
