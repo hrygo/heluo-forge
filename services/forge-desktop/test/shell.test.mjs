@@ -576,7 +576,7 @@ function iamNavigation(contents, name, url, params = {}) {
   return event.prevented;
 }
 
-function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop' } = {}) {
+function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop', allowInsecureHttp = false } = {}) {
   const requests = [];
   return {
     requests,
@@ -584,7 +584,10 @@ function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, canc
       requests.push({ url: String(url), init });
       if (String(url).endsWith('/sign-in')) {
         return begin ?? Promise.resolve(Response.json({
-          view: { loginPresentation: presentation }, authorizationUrl, attemptExpiresAt: Date.now() + 300_000,
+          view: { loginPresentation: presentation },
+          authorizationUrl,
+          attemptExpiresAt: Date.now() + 300_000,
+          ...(allowInsecureHttp ? { allowInsecureHttp: true } : {}),
         }));
       }
       return cancel ?? Promise.resolve(Response.json({ view: { state: 'signed-out' } }));
@@ -873,6 +876,62 @@ test('desktop IAM accepts mock HTTP only by explicit opt-in and refuses arbitrar
     assert.deepEqual(fx.externals, []);
     modal.close();
     await tick();
+  }
+});
+
+test('desktop IAM allows intranet HTTP authorization when Host declares allowInsecureHttp and logs distinct failure stages', async (t) => {
+  // 1. Configured intranet HTTP IAM is allowed when Host explicitly declares allowInsecureHttp.
+  const intranetUrl = iamAuthorizationUrl('http://iam.corp.example');
+  const allowedIam = iamFetchFixture({ authorizationUrl: intranetUrl, allowInsecureHttp: true });
+  const allowedFx = world(t, { electron: { iamFetch: allowedIam.fetch } });
+  await allowedFx.shell.outcome;
+  iamNavigation(allowedFx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.deepEqual(allowedFx.windows[1].page.webContents.loads, [intranetUrl]);
+  assert.equal(allowedFx.windows[1].destroyed, false);
+  allowedFx.windows[1].close();
+  await tick();
+
+  // 2. Unmapped Host error code, target constraint failure, and page load failure each surface a distinct message and write a sanitized log entry.
+  const scenarios = [
+    {
+      name: 'host error',
+      iam: iamFetchFixture({ begin: Promise.resolve(Response.json({ error: { code: 'IAM_DISCOVERY_FAILED' } }, { status: 503 })) }),
+      trigger: () => {},
+      expectDialog: /Discovery 失败/,
+      expectLog: ['阶段：host-sign-in-response', '错误码：IAM_DISCOVERY_FAILED'],
+    },
+    {
+      name: 'target constraint',
+      iam: iamFetchFixture({ authorizationUrl: intranetUrl, allowInsecureHttp: false }),
+      trigger: () => {},
+      expectDialog: /AUTHORIZATION_INSECURE_HTTP/,
+      expectLog: ['阶段：target-validation', '错误码：AUTHORIZATION_INSECURE_HTTP'],
+    },
+    {
+      name: 'page load failure',
+      iam: iamFetchFixture(),
+      trigger: (modal) => modal.page.webContents.emit('did-fail-load', {}, -202, 'ERR_CERT_AUTHORITY_INVALID', 'https://iam.corp.example/auth?state=secret-state', true),
+      expectDialog: /NET_-202/,
+      expectLog: ['阶段：page-load', '错误码：NET_-202', 'https://iam.corp.example/auth?…'],
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const diagnosticLog = join(temp(t), 'logs', 'first-run.log');
+    const fx = world(t, { electron: { iamFetch: scenario.iam.fetch }, diagnosticLog });
+    await fx.shell.outcome;
+    iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+    await tick();
+    scenario.trigger(fx.windows[1]);
+    await tick();
+    const lastDialog = fx.messages.at(-1);
+    assert.match(lastDialog.message, scenario.expectDialog, `${scenario.name}: dialog message`);
+    const log = readFileSync(diagnosticLog, 'utf8');
+    for (const line of scenario.expectLog) {
+      assert.equal(log.includes(line), true, `${scenario.name}: log contains ${line}`);
+    }
+    assert.equal(log.includes('secret-state'), false, `${scenario.name}: query parameters are stripped`);
   }
 });
 

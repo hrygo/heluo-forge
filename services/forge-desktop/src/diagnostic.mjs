@@ -226,3 +226,19 @@ export function diagnosisRecord({ at, result }) {
     oneLine(result?.hint) === '' ? '' : `建议：${clipped(result.hint, REMEDY_LIMIT)}`,
   ].filter(Boolean).join('\n');
 }
+
+/**
+ * Format a desktop IAM sign-in failure for the local diagnostic log.
+ * `repeatable` strips any query parameters or tokens from URLs before writing.
+ *
+ * @param {{at: Date|string, stage?: string, code?: string, detail?: string}} input
+ */
+export function iamLoginRecord({ at, stage, code, detail }) {
+  const safeDetail = clipped(repeatable(detail ?? ''), REASON_LIMIT);
+  return [
+    `=== ${stamp(at)} 企业账号登录：失败 ===`,
+    `阶段：${oneLine(stage) || 'unknown'}`,
+    `错误码：${oneLine(code) || 'UNKNOWN'}`,
+    safeDetail === '' ? '' : `说明：${safeDetail}`,
+  ].filter(Boolean).join('\n');
+}

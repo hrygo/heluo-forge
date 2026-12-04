@@ -22,6 +22,7 @@ import {
   failureRecord,
   firstRunDone,
   firstRunStopped,
+  iamLoginRecord,
   installerVerdict,
   statusQuery,
 } from '../src/diagnostic.mjs';
@@ -436,5 +437,22 @@ test('diagnosisRecord: 诊断结论、三项检查与建议写入日志，超长
     '  ✕ 端口连通：ECONNREFUSED second line',
     '  – IAM 服务响应',
     '建议：IAM 端口拒绝连接，服务可能未运行，请联系管理员。',
+  ].join('\n'));
+});
+
+test('iamLoginRecord: 登录失败阶段与错误码写入日志，查询参数与令牌脱敏', () => {
+  const entry = iamLoginRecord({
+    at: AT,
+    stage: 'page-load',
+    code: 'NET_-202',
+    detail: 'ERR_CERT_AUTHORITY_INVALID https://iam.corp.example/auth?state=secret-state&code=secret-code',
+  });
+  assert.equal(entry.includes('secret-state'), false);
+  assert.equal(entry.includes('secret-code'), false);
+  assert.equal(entry, [
+    '=== 2026-11-25T12:00:00.000Z 企业账号登录：失败 ===',
+    '阶段：page-load',
+    '错误码：NET_-202',
+    '说明：ERR_CERT_AUTHORITY_INVALID https://iam.corp.example/auth?…',
   ].join('\n'));
 });
