@@ -374,3 +374,19 @@ services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shel
 
 2026-12-04 实测（macOS 15.7.3 arm64，Electron 44.7.0）：连续三次 25/25，退出码 0。Windows 与 Linux 未执行。
 探针里的工作台是按壳的选择器搭的合成页面：真实工作台页面上的避让不在这份证据之内。
+
+## DOP／Gitee 双入口权威关联与需求版本取证（#636）
+
+纯只读探针 `scripts/probe/verify-dual-entry-association.mjs` 区分合成回归与企业授权环境取证两条路径，不执行任何企业写命令，也不在核查失败时启动 Teamflow：
+
+```sh
+# 1. 离线合成回归（验证双入口一致、正文修改后内容版本可区分、缺口/冲突/权限/截断零副作用）
+node scripts/probe/verify-dual-entry-association.mjs --mode synthetic
+
+# 2. 企业授权环境只读取证（记录真实 CLI 版本、观测时间、顶层键审计与互证/阻塞结论）
+node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
+  --change <变更号> --issue <owner/repo#数字编号> \
+  [--dop-bin dop] [--gh-bin gh] [--gitee-host gitee.corp.example]
+```
+
+配套离线回归用例位于 `tests/dual-entry-association.test.mjs`。合成回归通过不代表企业内网联调通过；若供应方 CLI 尚未提供结构化关联字段，`--mode enterprise` 输出阻塞结论与所缺字段清单。

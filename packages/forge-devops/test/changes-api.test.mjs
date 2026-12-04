@@ -203,7 +203,7 @@ test('客户端：端点与读目标逐字对齐，模板与用户口径一致',
   assert.ok(CLIENT_SOURCE.includes(`'${CHANGES_ROUTE_PATH}'`), `client.js 必须请求 ${CHANGES_ROUTE_PATH}`);
   assert.equal(CLIENT_SOURCE.includes('target='), false, '客户端不传 target：清单范围由服务端固定为 @me');
   assert.ok(
-    CLIENT_SOURCE.includes('变更 {code}：用 forge_devops_change_context 读取详情，提炼需求与验收标准；'),
+    CLIENT_SOURCE.includes('变更 {code}：先做只读核查，用 forge_devops_change_context 读取变更详情，并用 forge_gitee_issue_read 核实已有关联 Issue、唯一仓库与需求版本（标明平台修订号或内容版本）；'),
     '默认模板首段必须与产品口径逐字一致',
   );
   assert.ok(CLIENT_SOURCE.includes('约束：提交说明不以 # 开头；不伪造验证结果。'), '默认模板末段必须与产品口径逐字一致');

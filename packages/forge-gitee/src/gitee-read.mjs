@@ -23,7 +23,15 @@
  * 恒为 `null`）误判成"缺事实版本"再降一级。
  */
 
-import { GITEE_LIST_LIMIT, GITEE_PLATFORM, STATE_DEFAULTS, STATE_VALUES } from './gitee-adapter.mjs';
+import {
+  GITEE_LIST_LIMIT,
+  GITEE_PLATFORM,
+  GITEE_REVISION_KINDS,
+  STATE_DEFAULTS,
+  STATE_VALUES,
+} from './gitee-adapter.mjs';
+
+const VALID_REVISION_KINDS = new Set(Object.values(GITEE_REVISION_KINDS));
 
 /** 只读动作（唯一真源）：入口 `readActions()`、补丁层目录与工具定义都从这里取。 */
 export const GITEE_READ_ACTIONS = Object.freeze([
@@ -315,6 +323,9 @@ export function failureEnvelope({ action, targetRef, reason, observedAt, message
 function payloadOf(facts) {
   const payload = {};
   if (facts.kind === 'object' || facts.kind === 'list') payload.kind = facts.kind;
+  if (typeof facts.source_revision_kind === 'string' && VALID_REVISION_KINDS.has(facts.source_revision_kind)) {
+    payload.source_revision_kind = facts.source_revision_kind;
+  }
   if (typeof facts.command === 'string' && facts.command !== '') payload.command = facts.command;
   if (isPlainObject(facts.object)) payload.object = facts.object;
   if (Array.isArray(facts.items)) payload.items = Object.freeze([...facts.items]);
@@ -693,7 +704,7 @@ const READ_TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'forge_gitee_issue_read',
     action: 'gitee.issue.read',
-    description: 'Read Gitee issues through the enterprise Gitee CLI (gh). One issue with target "group/repo#12" or an issue link; a list with target "group/repo" and list:true (state is one of created / processing / rejected / finished / all, omitted means the CLI default "created"; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read: status, source_revision, observed_at, result_refs, fixed error_code. The issue number comes from the CLI field id (the payload has no number field). Reads only; nothing is created, edited or closed.',
+    description: 'Read Gitee issues through the enterprise Gitee CLI (gh). One issue with target "group/repo#12" or an issue link; a list with target "group/repo" and list:true (state is one of created / processing / rejected / finished / all, omitted means the CLI default "created"; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read: status, source_revision, source_revision_kind ("platform_revision" when updated_at is present, or "content_digest" computed from the complete untruncated authoritative payload as a content version, never created_at), observed_at, result_refs, fixed error_code. The issue number comes from the CLI field id (the payload has no number field). Reads only; nothing is created, edited or closed.',
     parameters: listParameters('issueList'),
   }),
   Object.freeze({

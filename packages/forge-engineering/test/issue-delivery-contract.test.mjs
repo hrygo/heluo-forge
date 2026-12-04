@@ -101,3 +101,15 @@ test('AC-11/AC-14 证据章节把版本绑定写成 contentId，并声明旧证�
   assert.match(EVIDENCE, /unknown/u);
   assert.match(EVIDENCE, /企业[^\n]*NOT RUN|NOT RUN/u);
 });
+
+test('issue #636 契约：需求版本与代码版本分开传递，禁用 created_at，缺口时零启动零写入', () => {
+  assert.match(HANDOFF, /需求版本/u);
+  assert.match(HANDOFF, /代码版本/u);
+  assert.match(HANDOFF, /forge_gitee_delivery_snapshot/u);
+  assert.match(HANDOFF, /content_digest/u);
+  assert.match(HANDOFF, /created_at/u);
+  assert.match(HANDOFF, /启动 Teamflow 为 0 次、企业写入为 0 次/u);
+  assert.match(EVIDENCE, /需求版本/u);
+  assert.match(EVIDENCE, /代码版本/u);
+  assert.match(EVIDENCE, /source_revision_kind/u);
+});

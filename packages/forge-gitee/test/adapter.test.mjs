@@ -321,10 +321,10 @@ test('字段投影清单逐字为企业 CLI 实测字段名（AC-12 / r11 实测
   }
 });
 
-test('事实版本字段按对象类型分开：仓库没有 updated_at，取 last_activity_at', () => {
+test('事实版本字段按对象类型分开：仓库取 last_activity_at，Issue/PR 优先取 updated_at（不以 created_at 冒充版本）', () => {
   assert.deepEqual({ ...GITEE_REVISION_FIELDS }, {
     repositoryView: 'last_activity_at',
-    issueView: 'created_at',
+    issueView: 'updated_at',
     prView: 'updated_at',
   });
   // 仓库载荷确实没有 updated_at：这是"取哪个字段当版本"的事实依据，不是偏好。
@@ -586,12 +586,14 @@ test('实测载荷：{data:{…}} 会剥壳，opened 归一到既有词表的 op
   assert.equal(facts.object.id, 'I2N6', '详情里的 id 是字符串键（列表里才是数字 iid）');
   assert.equal('number' in facts.object, false);
   assert.equal(facts.object.state, 'open', 'opened 归一到信封词表的 open');
-  assert.equal(facts.source_revision, issueView.data.created_at, '详情载荷没有 updated_at，版本取 created_at');
+  assert.match(facts.source_revision, /^content:sha256:[0-9a-f]{16}$/u, '详情载荷没有 updated_at 时按完整权威载荷计算内容版本');
+  assert.equal(facts.source_revision_kind, 'content_digest');
+  assert.notEqual(facts.source_revision, issueView.data.created_at, '不得再拿 created_at 当需求版本');
   // 详情载荷没有 web_url：宁可 result_refs 为空，也不去猜一个链接出来。
   assert.deepEqual([...facts.result_refs], []);
   assert.deepEqual([...facts.missing_fields], []);
 
-  // 缺 updated_at：不编版本号，整条降级 unknown，并把缺失落进 missing_fields。
+  // 既缺 updated_at 又缺权威字段（载荷不完整）：不编版本号，整条降级 unknown，并把缺失落进 missing_fields。
   const { created_at: _drop, ...withoutRevision } = issueView.data;
   const noRevision = createGiteeAdapter({
     runner: fakeRunner(() => jsonOut({ data: withoutRevision })),
@@ -601,6 +603,7 @@ test('实测载荷：{data:{…}} 会剥壳，opened 归一到既有词表的 op
   assert.equal(degraded.status, 'unknown');
   assert.equal(degraded.error_code, ADAPTER_REASONS.MISSING_SOURCE_REVISION);
   assert.equal(degraded.source_revision, null);
+  assert.equal(degraded.source_revision_kind, null);
   assert.deepEqual([...degraded.missing_fields], ['created_at']);
   assert.equal(degraded.object.created_at, null);
   assert.equal(degraded.object.title, 'test001', '已取到的字段仍交付，只降级状态');
@@ -631,11 +634,14 @@ test('投影选择器只决定交付哪些键：事实版本与链接仍从原�
       title: 'test001',
     },
   };
+  const full = await createGiteeAdapter({ runner: fakeRunner(() => jsonOut(issueView)), env: SECRET_ENV })
+    .read('gitee.issue.read', ISSUE_TARGET);
   const single = await createGiteeAdapter({ runner: fakeRunner(() => jsonOut(issueView)), env: SECRET_ENV })
     .read('gitee.issue.read', ISSUE_TARGET, { json: ['id', 'title'] });
   assert.equal(single.status, 'succeeded');
   assert.deepEqual(Object.keys(single.object), ['id', 'title']);
-  assert.equal(single.source_revision, issueView.data.created_at, '版本从原始载荷取，不因投影缺席而丢');
+  assert.equal(single.source_revision, full.source_revision, '内容版本基于完整权威原始载荷计算，不因局部投影改变或丢失');
+  assert.equal(single.source_revision_kind, 'content_digest');
   // 详情载荷没有 web_url：result_refs 为空是事实，不去猜链接。
   assert.deepEqual([...single.result_refs], []);
 });
@@ -1059,4 +1065,77 @@ test('两处凭据失败文案都指向 gh auth login，不再要求必须在 au
   );
   assert.match(error.message, /gh auth login/);
   assert.doesNotMatch(error.message, /必须在 authEnv|改用环境变量注入/);
+});
+
+test('issue #636 回归：固定 created_at 修改正文后，Issue 需求版本必须可区分且标明为内容版本', async () => {
+  const baseIssue = {
+    author: '000002-示例审批人',
+    created_at: '2026-11-03T19:40:24.433000+08:00',
+    description: '<p>验收标准 V1：仅校验状态</p>',
+    id: 'I2N6',
+    labels: ['delivery'],
+    priority: 'medium',
+    state: 'opened',
+    title: '首单需求',
+  };
+  const editedIssue = {
+    ...baseIssue,
+    description: '<p>验收标准 V2：增加双入口核对与零写入约束</p>',
+  };
+  const reorderedSameIssue = {
+    title: baseIssue.title,
+    state: baseIssue.state,
+    priority: baseIssue.priority,
+    labels: [...baseIssue.labels],
+    id: baseIssue.id,
+    description: baseIssue.description,
+    created_at: baseIssue.created_at,
+    author: baseIssue.author,
+  };
+
+  const first = await createGiteeAdapter({
+    runner: fakeRunner(() => jsonOut({ data: baseIssue })),
+    env: SECRET_ENV,
+  }).read('gitee.issue.read', ISSUE_TARGET);
+
+  const reordered = await createGiteeAdapter({
+    runner: fakeRunner(() => jsonOut({ data: reorderedSameIssue })),
+    env: SECRET_ENV,
+  }).read('gitee.issue.read', ISSUE_TARGET);
+
+  const second = await createGiteeAdapter({
+    runner: fakeRunner(() => jsonOut({ data: editedIssue })),
+    env: SECRET_ENV,
+  }).read('gitee.issue.read', ISSUE_TARGET);
+
+  assert.equal(first.status, 'succeeded');
+  assert.equal(second.status, 'succeeded');
+  assert.equal(first.source_revision_kind, 'content_digest', '无平台修订字段时应标明为内容版本');
+  assert.equal(second.source_revision_kind, 'content_digest');
+  assert.equal(first.source_revision, reordered.source_revision, '同内容不同键序必须给出一致的内容版本');
+  assert.notEqual(
+    first.source_revision,
+    second.source_revision,
+    '固定 created_at 后修改正文验收内容，需求版本必须发生变化',
+  );
+  assert.notEqual(first.source_revision, baseIssue.created_at, '不得再以不可变的 created_at 冒充需求版本');
+
+  // 平台提供 updated_at 时优先使用平台修订号
+  const withPlatformRevision = await createGiteeAdapter({
+    runner: fakeRunner(() => jsonOut({ data: { ...baseIssue, updated_at: '2026-11-05T10:00:00+08:00' } })),
+    env: SECRET_ENV,
+  }).read('gitee.issue.read', ISSUE_TARGET);
+  assert.equal(withPlatformRevision.status, 'succeeded');
+  assert.equal(withPlatformRevision.source_revision, '2026-11-05T10:00:00+08:00');
+  assert.equal(withPlatformRevision.source_revision_kind, 'platform_revision');
+
+  // 截断载荷不得生成内容版本，必须降级为 unknown
+  const truncated = await createGiteeAdapter({
+    runner: fakeRunner(() => ({ exitCode: 0, stdout: JSON.stringify({ data: baseIssue }), stderr: '', truncated: true })),
+    env: SECRET_ENV,
+  }).read('gitee.issue.read', ISSUE_TARGET);
+  assert.equal(truncated.status, 'unknown');
+  assert.equal(truncated.source_revision, null);
+  assert.equal(truncated.source_revision_kind, null);
+  assert.equal(truncated.error_code, ADAPTER_REASONS.MISSING_SOURCE_REVISION);
 });

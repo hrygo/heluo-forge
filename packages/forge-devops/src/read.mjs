@@ -130,6 +130,8 @@ export function projectFacts(action, result) {
 const commandOf = (result) =>
   typeof result?.command === 'string' && result.command.trim().length > 0 ? result.command : null;
 
+const VALID_REVISION_KINDS = new Set(['platform_revision', 'content_digest']);
+
 export function normalizeReadResult({ action, target, result }) {
   assertReadRequest(action, target);
   if (result === null || typeof result !== 'object' || Array.isArray(result)) {
@@ -142,7 +144,7 @@ export function normalizeReadResult({ action, target, result }) {
   if (typeof result.source_revision !== 'string' || result.source_revision.trim().length === 0) {
     return unknownResult(action, target, READ_REASONS.MISSING_SOURCE_REVISION, result);
   }
-  return {
+  const normalized = {
     action,
     target_ref: typeof result.target_ref === 'string' && result.target_ref.trim().length > 0 ? result.target_ref : target,
     status: result.status,
@@ -156,6 +158,10 @@ export function normalizeReadResult({ action, target, result }) {
     facts: projectFacts(action, result),
     truncated: result.truncated === true,
   };
+  if (typeof result.source_revision_kind === 'string' && VALID_REVISION_KINDS.has(result.source_revision_kind)) {
+    normalized.source_revision_kind = result.source_revision_kind;
+  }
+  return normalized;
 }
 
 /**

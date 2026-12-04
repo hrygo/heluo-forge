@@ -1,11 +1,14 @@
 # 证据规则：版本、验证、审查与失效
 
-## 1. 版本绑定
+## 1. 版本绑定（需求版本与代码版本分轨记录）
 
-用 `forge_gitee_delivery_snapshot({})` 读取当前工作区版本。成功时至少记下：`workspaceId`、`commit`、`tree`、`contentId`、`dirty`、`observedAt`。
+交付证据必须**分别记录需求版本与代码版本**，两者各司其职、互不替代：
+
+- **需求版本**：来自 DOP / Gitee 只读信封的 `source_revision`、`source_revision_kind`（`platform_revision` 或 `content_digest`，后者标注“内容版本，非平台修订号”）与读取来源；禁止使用不可变的 `created_at` 作为需求版本。
+- **代码版本**：用 `forge_gitee_delivery_snapshot({})` 读取当前工作区版本，服务于测试、独立审查与用户验收。成功时至少记下：`workspaceId`、`commit`、`tree`、`contentId`、`dirty`、`observedAt`。
 
 - `contentId` 覆盖暂存、未暂存、删除、重命名、模式与未跟踪内容；它才是"这次验的是哪份代码"。
-- 只有分支名、runId、或一段无法复核的文字，**不构成版本**。
+- 只有分支名、runId、或一段无法复核的文字，**不构成代码版本**；只有 `created_at` 或截断输出，**不构成需求版本**。
 - 快照返回 `unknown`（截断、超时、采样期间发生变化）或 `failed`（非仓库、空 HEAD、未支持形态、拿不到调用根）时，不得把它写成"已绑定版本"。
 
 ## 2. 本地验证记录
@@ -48,6 +51,6 @@
 
 ## 6. 交付摘要
 
-一条摘要串联：变更、Issue、仓库、相关 run、实际 `commit`/已有 PR、验证、独立审查、依赖与未验项。分列**执行结果 / 候选交付 / 用户验收 / CI / 合入 / Issue 状态 / 业务结束状态**；未知保持未知。
+一条摘要串联：变更、Issue、仓库、相关 run、**需求版本**（含 `source_revision_kind` 与读取来源）、**代码版本**（实际 `commit`/`tree`/`contentId` 及已有 PR）、验证、独立审查、依赖与未验项。分列**执行结果 / 候选交付 / 用户验收 / CI / 合入 / Issue 状态 / 业务结束状态**；未知保持未知。
 
 "待验收"不代表可关闭，也不映射为关闭四项全通过；AI 只能提出"待用户验收"，用户对实际版本的明确结论才是人工意见。

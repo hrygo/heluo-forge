@@ -637,6 +637,7 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
   const repositoryEnvelope = parseBody(await repository.execute({ target: 'group/repo' }));
   assert.equal(repositoryEnvelope.status, 'succeeded');
   assert.equal(repositoryEnvelope.source_revision, REPO_JSON.last_activity_at);
+  assert.equal(repositoryEnvelope.source_revision_kind, 'platform_revision');
   assert.equal(runner.calls.length, 1);
 
   const listEnvelope = parseBody(await issue.execute({ target: 'group/repo', list: true, limit: 2 }));
@@ -646,7 +647,9 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
 
   const singleEnvelope = parseBody(await issue.execute({ target: 'group/repo#12' }));
   assert.equal(singleEnvelope.status, 'succeeded');
-  assert.equal(singleEnvelope.source_revision, ISSUE_JSON.created_at);
+  assert.match(singleEnvelope.source_revision, /^content:sha256:[0-9a-f]{16}$/u);
+  assert.equal(singleEnvelope.source_revision_kind, 'content_digest');
+  assert.notEqual(singleEnvelope.source_revision, ISSUE_JSON.created_at);
   // 详情载荷没有 web_url：宁可 result_refs 为空，也不猜链接。
   assert.deepEqual([...singleEnvelope.result_refs], []);
   assert.equal(runner.calls.length, 3);
@@ -659,4 +662,22 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
     assert.equal(envelope.retry_policy, 'read_recheck');
     assert.equal(envelope.error_code, null);
   }
+});
+
+test('issue #636 工具级回归：固定 created_at 修改验收正文后，forge_gitee_issue_read 返回不同内容版本', async () => {
+  let step = 0;
+  const payloads = [
+    { ...ISSUE_JSON, description: '<p>验收标准 V1</p>' },
+    { ...ISSUE_JSON, description: '<p>验收标准 V2（新增关联校验）</p>' },
+  ];
+  const runner = stubRunner(() => outcome({ stdout: JSON.stringify(payloads[step++]) }));
+  const [, issue] = readToolDefinitions(adapterService(makeAdapter({ runner, host: HOST })));
+
+  const before = parseBody(await issue.execute({ target: 'group/repo#12' }));
+  const after = parseBody(await issue.execute({ target: 'group/repo#12' }));
+  assert.equal(before.status, 'succeeded');
+  assert.equal(after.status, 'succeeded');
+  assert.equal(before.source_revision_kind, 'content_digest');
+  assert.equal(after.source_revision_kind, 'content_digest');
+  assert.notEqual(before.source_revision, after.source_revision);
 });
