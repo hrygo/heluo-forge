@@ -389,4 +389,4 @@ node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
   [--dop-bin dop] [--gh-bin gh] [--gitee-host gitee.corp.example]
 ```
 
-配套离线回归用例位于 `tests/dual-entry-association.test.mjs`。合成回归通过不代表企业内网联调通过；若供应方 CLI 尚未提供结构化关联字段，`--mode enterprise` 输出阻塞结论与所缺字段清单。
+配套离线回归用例位于 `tests/dual-entry-association.test.mjs`。合成回归通过不代表企业内网联调通过；若供应方 CLI 尚未提供结构化关联字段但 Issue 标题含变更号，探针按标题匹配分流并如实保留 `structuredGaps` 缺字段记录；多条候选、冲突、权限失败或版本不可核对时输出 `blocked` 结论与推荐处理建议。

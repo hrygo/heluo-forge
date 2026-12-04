@@ -4,17 +4,21 @@
  *
  * 两种模式严格分离：
  * - `--mode synthetic`（默认）：用隔离桩驱动真实的 `@heluo/forge-devops` 与 `@heluo/forge-gitee`
- *   适配器及读信封，验证正例（双入口回到同一变更/Issue/仓库/需求版本，代码版本由
- *   `forge_gitee_delivery_snapshot` 分轨给出）、固定 created_at 修改正文后的需求版本区分，
- *   以及缺关联/关联冲突/权限失败/版本不可核对四类负例（Teamflow 启动 0 次、企业写 0 次）。
+ *   适配器及读信封，验证：
+ *   1. 结构化关联正例（双入口回到同一变更/Issue/仓库/需求版本，代码版本由 `forge_gitee_delivery_snapshot` 分轨给出）；
+ *   2. 平台无结构化关联时的两级标题匹配分流：
+ *      - 恰好命中 1 条标题含变更号的 open Issue → 直接复用继续（标明 `title_match_single`，同时保留 `structuredGaps`）；
+ *      - 命中 0 条 → `create_issue_needed`（直接新建并回读后再交接）；
+ *      - 命中多条 / 仓库或变更冲突 / 权限失败 / 版本不可核对 → 硬停 `blocked`（0 次启动 Teamflow、0 次企业写入），
+ *        并给出 `userPrompt`（询问用户如何处理 + 推荐方案）；
+ *   3. 固定 `created_at` 修改权威验收正文后，需求版本可区分且标明为 `content_digest`。
  * - `--mode enterprise`：在企业授权环境对真实 `dop` 与企业 Gitee CLI（`gh`）执行只读命令，
- *   采集实际 CLI 版本、时间戳、顶层字段键集、关联/修订候选字段与双入口互证结果；绝不执行
- *   任何写命令，若供应方 CLI 尚未提供权威结构化关联字段则保留阻塞结论与所缺字段清单。
+ *   采集实际 CLI 版本、时间戳、顶层字段键集、关联/修订候选字段与双入口核对结果；绝不执行任何写命令。
  *
  * 示例：
  *   node scripts/probe/verify-dual-entry-association.mjs --mode synthetic
  *   node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
- *     --change ARD123456 --issue org/team/repo#I2N6 [--dop-bin dop] [--gh-bin gh]
+ *     --change ARD123456 --issue org/team/repo#12 [--dop-bin dop] [--gh-bin gh]
  */
 
 import { execFile } from 'node:child_process';
@@ -57,6 +61,15 @@ export function parseQualifiedIssueTarget(target) {
   return Object.freeze({ repository: match[1], issueId: match[2] });
 }
 
+/** 判断 Issue 标题是否包含独立变更号令牌（避免子串误匹配，如 ARD12 误中 ARD123）。 */
+export function titleContainsChangeId(title, changeId) {
+  const haystack = text(title);
+  const needle = text(changeId);
+  if (haystack === '' || needle === '') return false;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`, 'u').test(haystack);
+}
+
 /** 仅用于 CLI 取证审计的键名盘点（绝不输出正文/凭据原文，避免泄露业务敏感内容）。 */
 export function inspectAuthoritativeKeys(raw) {
   if (!isPlainObject(raw)) return Object.freeze({ topKeys: [], revisionCandidates: [], associationCandidates: [] });
@@ -71,72 +84,87 @@ export function inspectAuthoritativeKeys(raw) {
   });
 }
 
+function buildUserPrompt({ blockingGaps, conflicts, candidates, changeId, targetRepo }) {
+  if (blockingGaps.some((g) => g.code === 'AUTH_MISSING')) {
+    return Object.freeze({
+      question: '当前凭据无权读取目标仓库或 Issue，请确认要如何处理？',
+      recommendation: '推荐：在终端重新执行 `gh auth login`（或核对 `dop auth status`）补齐当前用户只读权限后重新核查，不借用他人账号。',
+    });
+  }
+  if (conflicts.length > 0) {
+    return Object.freeze({
+      question: `检测到关联冲突（${conflicts.map((c) => c.detail).join('；')}），请确认本次应以哪一个目标为准？`,
+      recommendation: '推荐：先核对目标仓库与变更号归属，切到正确仓库/变更后重新只读核查，不要带冲突直接进入开发。',
+    });
+  }
+  if (blockingGaps.some((g) => g.code === 'MULTIPLE_TITLE_MATCH_ISSUES')) {
+    const list = candidates.map((c) => `#${c.id}（${c.title}）`).join('、');
+    return Object.freeze({
+      question: `当前仓库${targetRepo ? `（${targetRepo}）` : ''}命中多条标题含 ${changeId} 的 open Issue（${list}），请指定本次要交付哪一条？`,
+      recommendation: `推荐：优先选择最新维护且与本次验收标准最一致的那一条（例如 #${candidates[0]?.id ?? ''}），或关闭其余重复 Issue 后再继续。`,
+    });
+  }
+  if (blockingGaps.some((g) => g.code === 'GITEE_REVISION_UNVERIFIABLE' || g.code === 'DOP_REVISION_UNVERIFIABLE' || g.code === 'GITEE_REVISION_IS_CREATED_AT')) {
+    return Object.freeze({
+      question: '当前需求版本不可核对（输出截断、字段缺失或版本不可区分），请确认如何处理？',
+      recommendation: '推荐：缩小输出或升级/核对 CLI 返回完整权威载荷后重读，不基于不可核对的需求版本启动 Teamflow。',
+    });
+  }
+  return Object.freeze({
+    question: `当前核查存在阻断缺口（${blockingGaps.map((g) => g.detail).join('；')}），请确认下一步如何处理？`,
+    recommendation: '推荐：先补齐目标仓库/变更号或修复读取故障后重新执行只读核查，再进入交付。',
+  });
+}
+
 /**
- * 核对 DOP 变更与 Gitee Issue 双入口读取结果（纯函数，fail closed）：
+ * 核对 DOP 变更与 Gitee Issue 双入口读取结果（纯函数，两级口径 + 阻断 fail closed）：
  *
- * 必须同时满足：
- * 1. DOP 与 Gitee 只读信封均 `succeeded` 且权限/版本有效（无 AUTH_MISSING / unknown / truncated）；
- * 2. 两侧都能落到**同一系统变更、同一 Issue、唯一仓库**（结构化权威字段齐全且无冲突）；
- * 3. 两侧需求版本均有效且带有明确的 `source_revision_kind`（`platform_revision` 或 `content_digest`），
- *    绝不接受不可变的 `created_at` 作为 Gitee Issue 需求版本；
- * 4. 任何缺口、冲突、权限失败或版本不可核对均返回 `status: 'blocked'` 与明确 `gaps`，
- *    并要求调用方保持 `teamflowStartCalls === 0` 与 `enterpriseWriteCalls === 0`。
+ * - 一级（`structured`）：平台结构化关联字段齐备且双入口一致 → `status: 'verified'`，`canStartTeamflow: true`。
+ * - 二级（平台无结构化关联，且无冲突/无权限或版本故障，且仓库明确）：
+ *   - 标题含变更号的 open Issue 恰好命中 1 条 → `status: 'verified_by_title_match'`，`canStartTeamflow: true`
+ *     （直接复用继续，无需停等确认；同时保留 `structuredGaps` 如实记录「标题匹配声明，非平台结构化关联」）；
+ *   - 命中 0 条 → `status: 'create_issue_needed'`，`nextAction: 'create_issue'`（无需停等确认，
+ *     指示直接在当前仓库新建标题含变更号的 Issue 并回读需求版本后再交接）；
+ *   - 命中多条 → `status: 'blocked'`，`canStartTeamflow: false`，给出 `userPrompt`（询问 + 推荐）。
+ * - 任一冲突（变更号/仓库/Issue 冲突）、权限失败、版本不可核对（含 `created_at` 假版本或截断）
+ *   均强制 `status: 'blocked'`，`canStartTeamflow: false`，`teamflowStartCalls === 0`，`enterpriseWriteCalls === 0`，
+ *   并给出 `userPrompt`（询问 + 推荐）。
  */
 export function evaluateDualEntryAssociation({
   entry,
   dopEnvelope,
   dopRaw,
-  giteeEnvelope,
-  giteeRaw,
+  giteeEnvelope = null,
+  giteeRaw = null,
   expectedChangeId = '',
   expectedIssueTarget = '',
+  workspaceRepository = '',
+  titleMatchCandidates = null,
   codeSnapshot = null,
 }) {
-  const gaps = [];
+  const blockingGaps = [];
+  const structuredGaps = [];
   const conflicts = [];
 
   if (!isPlainObject(dopEnvelope) || dopEnvelope.status !== 'succeeded') {
-    gaps.push({
+    blockingGaps.push({
       source: 'dop',
       code: text(dopEnvelope?.error_code) || 'DOP_READ_NOT_SUCCEEDED',
       detail: `DOP 变更只读未就绪（status=${text(dopEnvelope?.status) || 'empty'}）`,
     });
   }
-  if (!isPlainObject(giteeEnvelope) || giteeEnvelope.status !== 'succeeded') {
-    gaps.push({
-      source: 'gitee',
-      code: text(giteeEnvelope?.error_code) || 'GITEE_READ_NOT_SUCCEEDED',
-      detail: `Gitee Issue 只读未就绪（status=${text(giteeEnvelope?.status) || 'empty'}）`,
-    });
-  }
 
   const dopRevision = text(dopEnvelope?.source_revision) || null;
   const dopRevisionKind = text(dopEnvelope?.source_revision_kind) || null;
-  const giteeRevision = text(giteeEnvelope?.source_revision) || null;
-  const giteeRevisionKind = text(giteeEnvelope?.source_revision_kind) || null;
 
   if (dopEnvelope?.truncated === true || dopRevision === null) {
-    gaps.push({
+    blockingGaps.push({
       source: 'dop',
       code: 'DOP_REVISION_UNVERIFIABLE',
       detail: 'DOP 变更需求版本不可核对（缺失或输出被截断）',
     });
   }
-  if (giteeEnvelope?.truncated === true || giteeRevision === null) {
-    gaps.push({
-      source: 'gitee',
-      code: 'GITEE_REVISION_UNVERIFIABLE',
-      detail: 'Gitee Issue 需求版本不可核对（缺失或输出被截断）',
-    });
-  } else if (giteeRaw && text(giteeRaw.created_at) !== '' && giteeRevision === text(giteeRaw.created_at)) {
-    gaps.push({
-      source: 'gitee',
-      code: 'GITEE_REVISION_IS_CREATED_AT',
-      detail: 'Gitee Issue 版本值等于不可变的 created_at，无法识别正文修改',
-    });
-  }
 
-  // 解析两侧结构化标识与权威关联字段（不以入参或标题猜测补齐缺失）
   let dopChangeId = '';
   if (isPlainObject(dopRaw) && Object.keys(dopRaw).length > 0) {
     try {
@@ -148,18 +176,62 @@ export function evaluateDualEntryAssociation({
       });
       dopChangeId = normalized.changeId;
     } catch (error) {
-      gaps.push({
+      blockingGaps.push({
         source: 'dop',
         code: text(error?.code) || 'DOP_RECORD_INVALID',
         detail: text(error?.message) || 'DOP 变更记录不符合契约',
       });
     }
   } else if (dopEnvelope?.status === 'succeeded') {
-    gaps.push({
+    blockingGaps.push({
       source: 'dop',
       code: 'DOP_RECORD_EMPTY',
       detail: 'DOP 变更载荷为空对象，无法核实变更标识与验收内容',
     });
+  }
+
+  if (dopChangeId === '') {
+    blockingGaps.push({ source: 'dop', code: 'MISSING_CHANGE_ID', detail: 'DOP 变更缺少权威变更标识' });
+  }
+
+  const parsedTarget = parseQualifiedIssueTarget(expectedIssueTarget);
+  const declaredRepo = text(workspaceRepository) || parsedTarget?.repository || '';
+
+  // 检查是否走“标题列表检索”（可能 0 条 / 1 条 / 多条）
+  const hasCandidateList = Array.isArray(titleMatchCandidates);
+  const matchedCandidates = hasCandidateList
+    ? titleMatchCandidates
+      .filter((item) => isPlainObject(item) && titleContainsChangeId(item.title, dopChangeId || expectedChangeId))
+      .map((item) => Object.freeze({ id: String(item.id ?? '').trim(), title: text(item.title) }))
+      .filter((item) => item.id !== '')
+    : [];
+
+  const isZeroCandidateCreateCase = hasCandidateList && matchedCandidates.length === 0 && giteeEnvelope === null;
+
+  const giteeRevision = text(giteeEnvelope?.source_revision) || null;
+  const giteeRevisionKind = text(giteeEnvelope?.source_revision_kind) || null;
+
+  if (!isZeroCandidateCreateCase) {
+    if (!isPlainObject(giteeEnvelope) || giteeEnvelope.status !== 'succeeded') {
+      blockingGaps.push({
+        source: 'gitee',
+        code: text(giteeEnvelope?.error_code) || 'GITEE_READ_NOT_SUCCEEDED',
+        detail: `Gitee Issue 只读未就绪（status=${text(giteeEnvelope?.status) || 'empty'}）`,
+      });
+    }
+    if (giteeEnvelope?.truncated === true || giteeRevision === null) {
+      blockingGaps.push({
+        source: 'gitee',
+        code: 'GITEE_REVISION_UNVERIFIABLE',
+        detail: 'Gitee Issue 需求版本不可核对（缺失或输出被截断）',
+      });
+    } else if (giteeRaw && text(giteeRaw.created_at) !== '' && giteeRevision === text(giteeRaw.created_at)) {
+      blockingGaps.push({
+        source: 'gitee',
+        code: 'GITEE_REVISION_IS_CREATED_AT',
+        detail: 'Gitee Issue 版本值等于不可变的 created_at，无法识别正文修改',
+      });
+    }
   }
 
   const dopRepo = firstStringField(dopRaw, DOP_REPO_KEYS);
@@ -170,43 +242,40 @@ export function evaluateDualEntryAssociation({
   const giteeChange = firstStringField(giteeRaw, GITEE_CHANGE_KEYS);
   const giteeRepo = firstStringField(giteeRaw, GITEE_REPO_KEYS);
 
-  const parsedTarget = parseQualifiedIssueTarget(expectedIssueTarget);
+  if (!isZeroCandidateCreateCase && giteeIssueId === '') {
+    blockingGaps.push({ source: 'gitee', code: 'MISSING_ISSUE_ID', detail: 'Gitee Issue 缺少权威编号字段 id' });
+  }
 
-  if (dopChangeId === '') {
-    gaps.push({ source: 'dop', code: 'MISSING_CHANGE_ID', detail: 'DOP 变更缺少权威变更标识' });
-  }
-  if (giteeIssueId === '') {
-    gaps.push({ source: 'gitee', code: 'MISSING_ISSUE_ID', detail: 'Gitee Issue 缺少权威编号字段 id' });
-  }
+  // 记录供应方平台结构化关联缺口（客观取证事实，即使走标题匹配也必须诚实保留）
   if (giteeChange.value === '') {
-    gaps.push({
+    structuredGaps.push({
       source: 'gitee',
       code: 'MISSING_STRUCTURED_CHANGE_LINK',
       detail: 'Gitee Issue 详情未提供结构化系统变更关联字段（change_id / change_ref）',
     });
   }
   if (dopRepo.value === '' && giteeRepo.value === '') {
-    gaps.push({
+    structuredGaps.push({
       source: 'association',
       code: 'MISSING_AUTHORITATIVE_REPOSITORY',
-      detail: 'DOP 变更与 Gitee Issue 均未提供结构化权威仓库字段（仅靠调用入参不构成独立关联证明）',
+      detail: 'DOP 变更与 Gitee Issue 均未提供结构化权威仓库字段（当前依赖工作区/目标仓库上下文）',
     });
   } else if (dopRepo.value === '') {
-    gaps.push({
+    structuredGaps.push({
       source: 'dop',
       code: 'DOP_MISSING_REPOSITORY_LINK',
       detail: 'DOP 变更未提供结构化仓库关联字段（REPO_FACTS_EXTERNAL）',
     });
   }
   if (dopIssue.value === '') {
-    gaps.push({
+    structuredGaps.push({
       source: 'dop',
       code: 'DOP_MISSING_ISSUE_LINK',
       detail: 'DOP 变更未提供结构化 Gitee Issue 关联字段',
     });
   }
 
-  // 交叉一致性判定（防止关联打架）
+  // 交叉一致性判定（任何冲突一律硬停）
   if (dopChangeId !== '' && giteeChange.value !== '' && dopChangeId !== giteeChange.value) {
     conflicts.push({
       field: 'change_id',
@@ -231,7 +300,7 @@ export function evaluateDualEntryAssociation({
         field: 'repository',
         dop: `${dopRepo.value} vs ${dopIssueParsed.repository}`,
         gitee: giteeRepo.value || null,
-        detail: `DOP 变更内仓库字段与关联 Issue 仓库冲突`,
+        detail: 'DOP 变更内仓库字段与关联 Issue 仓库冲突',
       });
     }
   }
@@ -243,37 +312,119 @@ export function evaluateDualEntryAssociation({
       detail: `关联仓库冲突：DOP=${dopRepo.value}，Gitee=${giteeRepo.value}`,
     });
   }
-  if (parsedTarget !== null) {
-    if (dopRepo.value !== '' && dopRepo.value !== parsedTarget.repository) {
+  if (declaredRepo !== '') {
+    if (dopRepo.value !== '' && dopRepo.value !== declaredRepo) {
       conflicts.push({
         field: 'repository',
         dop: dopRepo.value,
-        target: parsedTarget.repository,
-        detail: `DOP 仓库与目标引用不一致：DOP=${dopRepo.value}，target=${parsedTarget.repository}`,
+        target: declaredRepo,
+        detail: `DOP 仓库与当前目标仓库不一致：DOP=${dopRepo.value}，target=${declaredRepo}`,
       });
     }
-    if (giteeRepo.value !== '' && giteeRepo.value !== parsedTarget.repository) {
+    if (giteeRepo.value !== '' && giteeRepo.value !== declaredRepo) {
       conflicts.push({
         field: 'repository',
         gitee: giteeRepo.value,
-        target: parsedTarget.repository,
-        detail: `Gitee 仓库与目标引用不一致：Gitee=${giteeRepo.value}，target=${parsedTarget.repository}`,
+        target: declaredRepo,
+        detail: `Gitee 仓库与当前目标仓库不一致：Gitee=${giteeRepo.value}，target=${declaredRepo}`,
       });
     }
   }
+  if (text(workspaceRepository) !== '' && parsedTarget !== null && text(workspaceRepository) !== parsedTarget.repository) {
+    conflicts.push({
+      field: 'repository',
+      workspace: text(workspaceRepository),
+      target: parsedTarget.repository,
+      detail: `工作区仓库与目标 Issue 仓库冲突：workspace=${text(workspaceRepository)}，target=${parsedTarget.repository}`,
+    });
+  }
 
-  const resolvedRepository = dopRepo.value !== '' && (giteeRepo.value === '' || giteeRepo.value === dopRepo.value)
-    ? dopRepo.value
+  // 多条标题命中直接阻断（必须停下来询问并给推荐）
+  if (hasCandidateList && matchedCandidates.length > 1) {
+    blockingGaps.push({
+      source: 'gitee',
+      code: 'MULTIPLE_TITLE_MATCH_ISSUES',
+      detail: `当前仓库命中 ${matchedCandidates.length} 条标题含 ${dopChangeId || expectedChangeId} 的 open Issue，无法自动唯一选定`,
+    });
+  }
+
+  // 分流决策：一级结构化关联 vs 二级标题匹配（1 条直接干 / 0 条直接建）vs 阻断
+  let status = 'blocked';
+  let associationMode = 'blocked';
+  let nextAction = 'ask_user';
+  let canStartTeamflow = false;
+  let resolvedRepository = null;
+  let resolvedIssueId = null;
+  let associationNotice = '';
+
+  const hasHardFailure = blockingGaps.length > 0 || conflicts.length > 0;
+  const hasFullStructuredAssociation = structuredGaps.length === 0 && dopRepo.value !== '';
+
+  if (!hasHardFailure && hasFullStructuredAssociation) {
+    status = 'verified';
+    associationMode = 'structured';
+    nextAction = 'proceed';
+    canStartTeamflow = true;
+    resolvedRepository = dopRepo.value;
+    resolvedIssueId = giteeIssueId;
+  } else if (!hasHardFailure && !hasFullStructuredAssociation) {
+    const repoForFallback = giteeRepo.value || dopRepo.value || declaredRepo;
+    if (repoForFallback === '') {
+      blockingGaps.push({
+        source: 'association',
+        code: 'MISSING_TARGET_REPOSITORY',
+        detail: '平台无结构化关联且未提供当前目标仓库，无法定位 Issue',
+      });
+    } else if (isZeroCandidateCreateCase) {
+      // 命中 0 条：无需确认，直接在当前仓库新建标题含变更号的 Issue 并回读需求版本
+      status = 'create_issue_needed';
+      associationMode = 'title_match_empty';
+      nextAction = 'create_issue';
+      canStartTeamflow = false;
+      resolvedRepository = repoForFallback;
+      associationNotice = `当前仓库（${repoForFallback}）未命中标题含 ${dopChangeId} 的 open Issue（0 条），可直接新建 Issue（标题含 ${dopChangeId}）并回读需求版本后进入交付。`;
+    } else {
+      // 校验单条 Issue 标题是否含变更号（恰好命中 1 条 → 直接复用开干）
+      const singleTitleMatched = isPlainObject(giteeRaw) && titleContainsChangeId(giteeRaw.title, dopChangeId);
+      const listAllowsSingle = !hasCandidateList || matchedCandidates.length === 1;
+      if (singleTitleMatched && listAllowsSingle) {
+        status = 'verified_by_title_match';
+        associationMode = 'title_match_single';
+        nextAction = 'proceed';
+        canStartTeamflow = true;
+        resolvedRepository = repoForFallback;
+        resolvedIssueId = giteeIssueId;
+        associationNotice = `标题匹配（非平台结构化关联）：当前仓库（${repoForFallback}）唯一命中 Issue #${giteeIssueId}，直接复用继续；平台仍缺结构化关联字段。`;
+      } else {
+        blockingGaps.push({
+          source: 'gitee',
+          code: 'ISSUE_TITLE_MISSING_CHANGE_ID',
+          detail: `平台无结构化关联，且目标 Issue（#${giteeIssueId}）标题未包含变更号 ${dopChangeId}`,
+        });
+      }
+    }
+  }
+
+  const userPrompt = status === 'blocked'
+    ? buildUserPrompt({
+        blockingGaps,
+        conflicts,
+        candidates: matchedCandidates,
+        changeId: dopChangeId || text(expectedChangeId),
+        targetRepo: declaredRepo,
+      })
     : null;
-  const ok = gaps.length === 0 && conflicts.length === 0;
 
   return Object.freeze({
     entry,
-    status: ok ? 'verified' : 'blocked',
-    canStartTeamflow: ok,
-    changeId: ok ? dopChangeId : null,
-    issueId: ok ? giteeIssueId : null,
-    repository: ok ? resolvedRepository : null,
+    status,
+    associationMode,
+    nextAction,
+    canStartTeamflow,
+    associationNotice: associationNotice || null,
+    changeId: (status === 'verified' || status === 'verified_by_title_match' || status === 'create_issue_needed') ? dopChangeId : null,
+    issueId: resolvedIssueId,
+    repository: resolvedRepository,
     requirementRevision: Object.freeze({
       dop: Object.freeze({
         revision: dopRevision,
@@ -300,8 +451,11 @@ export function evaluateDualEntryAssociation({
           source: 'forge_gitee_delivery_snapshot',
         })
       : null,
-    gaps: Object.freeze(gaps),
+    gaps: Object.freeze([...blockingGaps, ...structuredGaps]),
+    blockingGaps: Object.freeze(blockingGaps),
+    structuredGaps: Object.freeze(structuredGaps),
     conflicts: Object.freeze(conflicts),
+    userPrompt,
     keyAudit: Object.freeze({
       dop: inspectAuthoritativeKeys(dopRaw),
       gitee: inspectAuthoritativeKeys(giteeRaw),
@@ -310,13 +464,17 @@ export function evaluateDualEntryAssociation({
 }
 
 /**
- * 用给定只读适配器执行一次“DOP 变更 / Gitee Issue”入口核查，并在核查失败时强制保持
- * 零 Teamflow 启动与零企业写入。
+ * 用给定只读适配器执行一次“DOP 变更 / Gitee Issue”入口核查：
+ * - 结构化关联一致或标题唯一命中（1 条）：允许进入 Teamflow 交接（0 次企业写入）；
+ * - 命中 0 条且提供 `onCreateIssue` 时可由调用方执行建单并回读；
+ * - 命中多条、仓库/变更冲突、权限失败或版本不可核对：硬停，强制 0 次 Teamflow 启动与 0 次企业写入，并给出询问+推荐。
  */
 export async function verifyDualEntryScenario({
   entry,
   changeId,
-  issueTarget,
+  issueTarget = '',
+  workspaceRepository = '',
+  titleMatchCandidates = null,
   dopAdapter,
   giteeAdapter,
   giteeHost = 'gitee.corp.example',
@@ -327,7 +485,6 @@ export async function verifyDualEntryScenario({
   let teamflowStartCalls = 0;
   let enterpriseWriteCalls = 0;
 
-  // 只读读取 DOP 变更
   let dopEnvelope;
   let dopRaw = null;
   try {
@@ -338,20 +495,21 @@ export async function verifyDualEntryScenario({
     dopEnvelope = normalizeReadError({ action: 'change.read', target: changeId, error });
   }
 
-  // 只读读取 Gitee Issue
-  let giteeEnvelope;
+  let giteeEnvelope = null;
   let giteeRaw = null;
-  try {
-    const rawRead = await giteeAdapter.read('gitee.issue.read', issueTarget);
-    giteeRaw = isPlainObject(rawRead?.raw) ? rawRead.raw : null;
-    giteeEnvelope = normalizeGiteeReadResult({
-      action: 'gitee.issue.read',
-      target: issueTarget,
-      result: rawRead,
-      host: giteeHost,
-    });
-  } catch (error) {
-    giteeEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target: issueTarget, error });
+  if (text(issueTarget) !== '') {
+    try {
+      const rawRead = await giteeAdapter.read('gitee.issue.read', issueTarget);
+      giteeRaw = isPlainObject(rawRead?.raw) ? rawRead.raw : null;
+      giteeEnvelope = normalizeGiteeReadResult({
+        action: 'gitee.issue.read',
+        target: issueTarget,
+        result: rawRead,
+        host: giteeHost,
+      });
+    } catch (error) {
+      giteeEnvelope = normalizeGiteeReadError({ action: 'gitee.issue.read', target: issueTarget, error });
+    }
   }
 
   const evaluation = evaluateDualEntryAssociation({
@@ -362,6 +520,8 @@ export async function verifyDualEntryScenario({
     giteeRaw,
     expectedChangeId: changeId,
     expectedIssueTarget: issueTarget,
+    workspaceRepository,
+    titleMatchCandidates,
     codeSnapshot,
   });
 
@@ -371,11 +531,11 @@ export async function verifyDualEntryScenario({
       changeId: evaluation.changeId,
       issueId: evaluation.issueId,
       repository: evaluation.repository,
+      associationMode: evaluation.associationMode,
       requirementRevision: evaluation.requirementRevision,
       codeRevision: evaluation.codeRevision,
     });
   }
-  // 本核查流程只做只读校验，绝不触发任何企业写入
   void onEnterpriseWrite;
 
   return Object.freeze({
@@ -398,7 +558,7 @@ function makeFakeRunner(handler) {
   };
 }
 
-/** 离线合成回归套件：验证正例、正文修改后版本可区分、以及四类阻断负例（零启动、零写入）。 */
+/** 离线合成回归套件：覆盖结构化正例、标题匹配（1 条直接开干 / 0 条直接新建 / 多条阻断问人）、正文修改版本区分与阻断负例。 */
 export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z' } = {}) {
   const baseDop = {
     id: 'ARD123456',
@@ -419,7 +579,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     labels: ['first-order'],
     priority: 'medium',
     state: 'opened',
-    title: '研发首单双入口权威关联核对',
+    title: '[ARD123456] 研发首单双入口权威关联核对',
     change_id: 'ARD123456',
     path_with_namespace: 'corp/forge/demo-service',
   };
@@ -447,9 +607,10 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     ...extra,
   });
 
-  const positiveHandedOff = [];
-  // 规格 §2.4：`gh issue view <number> -R <owner/repo>` 位置参数是数字 iid（#12），返回 JSON 的 id 是字符串键（I2N6）。
   const ISSUE_TARGET = 'corp/forge/demo-service#12';
+  const positiveHandedOff = [];
+
+  // 1. 平台结构化关联正例
   const fromDop = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -468,7 +629,35 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: (payload) => positiveHandedOff.push(payload),
   });
 
-  // 固定 created_at 修改验收正文
+  // 2. 内网现实路径：平台无结构化关联，但标题含变更号
+  const { repository_ref: _r, issue_ref: _i, ...dopWithoutLinks } = baseDop;
+  const { change_id: _c, path_with_namespace: _p, ...giteeWithoutLinks } = baseGitee;
+
+  // 2a. 恰好命中 1 条 → 无需确认直接复用开干（同时保留 structuredGaps）
+  const titleMatchSingle = await verifyDualEntryScenario({
+    entry: 'dop-change',
+    changeId: 'ARD123456',
+    issueTarget: ISSUE_TARGET,
+    workspaceRepository: 'corp/forge/demo-service',
+    titleMatchCandidates: [{ id: 'I2N6', title: giteeWithoutLinks.title }],
+    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
+    codeSnapshot: sampleCodeSnapshot,
+    onStartTeamflow: (payload) => positiveHandedOff.push(payload),
+  });
+
+  // 2b. 命中 0 条 → 无需确认，指示直接新建 Issue 后回读继续
+  const titleMatchZero = await verifyDualEntryScenario({
+    entry: 'dop-change',
+    changeId: 'ARD123456',
+    issueTarget: '',
+    workspaceRepository: 'corp/forge/demo-service',
+    titleMatchCandidates: [],
+    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
+    codeSnapshot: sampleCodeSnapshot,
+    onStartTeamflow: () => { throw new Error('尚未建单回读前不应启动 Teamflow'); },
+  });
+
+  // 3. 固定 created_at 修改验收正文
   const editedGitee = {
     ...baseGitee,
     description: '<p>AC-1：双入口核对；AC-2：修改正文后需求版本必须可区分</p>',
@@ -481,18 +670,35 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     codeSnapshot: sampleCodeSnapshot,
   });
 
-  // 负例 1：缺关联（当前真实 CLI 现状：DOP 无仓库/Issue、Gitee 无变更关联）
-  const { repository_ref: _r, issue_ref: _i, ...dopWithoutLinks } = baseDop;
-  const { change_id: _c, path_with_namespace: _p, ...giteeWithoutLinks } = baseGitee;
+  // 4. 阻断负例（全部必须停住 + 询问并给推荐 + 0 启动 + 0 写入）
+  // 4a. 命中多条标题匹配 Issue
+  const multipleTitleMatches = await verifyDualEntryScenario({
+    entry: 'dop-change',
+    changeId: 'ARD123456',
+    issueTarget: ISSUE_TARGET,
+    workspaceRepository: 'corp/forge/demo-service',
+    titleMatchCandidates: [
+      { id: 'I2N6', title: '[ARD123456] 后端接口改造' },
+      { id: 'I2N9', title: '[ARD123456] 重复创建的同名任务' },
+    ],
+    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
+    onStartTeamflow: () => { throw new Error('命中多条候选不得启动 Teamflow'); },
+  });
+
+  // 4b. 缺关联且标题也不含变更号
   const missingAssociation = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
     issueTarget: ISSUE_TARGET,
-    ...buildAdapters({ dopOut: () => okJson(dopWithoutLinks), giteeOut: () => okJson({ data: giteeWithoutLinks }) }),
-    onStartTeamflow: () => { throw new Error('缺关联不得启动 Teamflow'); },
+    workspaceRepository: 'corp/forge/demo-service',
+    ...buildAdapters({
+      dopOut: () => okJson(dopWithoutLinks),
+      giteeOut: () => okJson({ data: { ...giteeWithoutLinks, title: '未标注变更号的普通标题' } }),
+    }),
+    onStartTeamflow: () => { throw new Error('缺关联且标题不匹配不得启动 Teamflow'); },
   });
 
-  // 负例 2：关联冲突（仓库与变更号不一致）
+  // 4c. 仓库/变更关联冲突
   const conflictingAssociation = await verifyDualEntryScenario({
     entry: 'gitee-issue',
     changeId: 'ARD123456',
@@ -504,7 +710,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: () => { throw new Error('关联冲突不得启动 Teamflow'); },
   });
 
-  // 负例 3：权限失败（403）
+  // 4d. 权限失败（403）
   const permissionDenied = await verifyDualEntryScenario({
     entry: 'gitee-issue',
     changeId: 'ARD123456',
@@ -516,7 +722,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     onStartTeamflow: () => { throw new Error('权限失败不得启动 Teamflow'); },
   });
 
-  // 负例 4：版本不可核对（截断输出）
+  // 4e. 版本不可核对（截断输出）
   const unverifiableRevision = await verifyDualEntryScenario({
     entry: 'dop-change',
     changeId: 'ARD123456',
@@ -532,6 +738,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
     evidenceSource: 'synthetic',
     observedAt: now(),
     positive: Object.freeze({ fromDop, fromGitee, handedOffCount: positiveHandedOff.length }),
+    titleMatchFlow: Object.freeze({ single: titleMatchSingle, zero: titleMatchZero }),
     contentRevisionChange: Object.freeze({
       before: fromGitee.requirementRevision.gitee.revision,
       after: afterContentEdit.requirementRevision.gitee.revision,
@@ -539,6 +746,7 @@ export async function runSyntheticSuite({ now = () => '2026-12-04T12:00:00.000Z'
       kind: afterContentEdit.requirementRevision.gitee.kind,
     }),
     negatives: Object.freeze({
+      multipleTitleMatches,
       missingAssociation,
       conflictingAssociation,
       permissionDenied,
@@ -569,7 +777,7 @@ function runReadOnlyExec(bin, args, timeoutMs = 15000) {
   });
 }
 
-/** 企业授权环境只读取证（零写入、零 Teamflow 启动，记录真实 CLI 版本与字段审计）。 */
+/** 企业授权环境只读取证（零写入、零 Teamflow 启动，记录真实 CLI 版本、字段审计与两级核对结论）。 */
 export async function runEnterpriseProbe({
   changeId,
   issueTarget,
@@ -607,6 +815,8 @@ export async function runEnterpriseProbe({
     giteeHost,
   });
 
+  const okStatuses = new Set(['verified', 'verified_by_title_match']);
+
   return Object.freeze({
     evidenceSource: 'enterprise',
     observedAt,
@@ -617,8 +827,8 @@ export async function runEnterpriseProbe({
     fromDop,
     fromGitee,
     consistentAcrossEntries:
-      fromDop.status === 'verified'
-      && fromGitee.status === 'verified'
+      okStatuses.has(fromDop.status)
+      && okStatuses.has(fromGitee.status)
       && fromDop.changeId === fromGitee.changeId
       && fromDop.issueId === fromGitee.issueId
       && fromDop.repository === fromGitee.repository
@@ -645,7 +855,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.mode === 'enterprise') {
     if (opts.changeId === '' || opts.issueTarget === '') {
-      console.error('用法：--mode enterprise --change <变更号> --issue <owner/repo#编号> [--dop-bin dop] [--gh-bin gh] [--gitee-host host]');
+      console.error('用法：--mode enterprise --change <变更号> --issue <owner/repo#数字编号> [--dop-bin dop] [--gh-bin gh] [--gitee-host host]');
       process.exit(2);
     }
     const report = await runEnterpriseProbe(opts);

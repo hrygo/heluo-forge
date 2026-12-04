@@ -23,14 +23,16 @@ import {
   validatePromptTemplate,
 } from '../src/prompt-template.mjs';
 
-test('默认模板：先只读核查并优先复用已有 Issue，缺口停住，需求版本与代码版本分开传递', () => {
+test('默认模板：先只读核查，单条标题匹配直接复用、0 条直接新建，仅多条/冲突/权限/版本不可核对时停住并给推荐', () => {
   assert.equal(PROMPT_PLACEHOLDER, '{code}');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('先做只读核查'), '必须先做只读核查');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('forge_devops_change_context'), '必须点名只读工具，避免 agent 手写 dop');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('forge_gitee_issue_read'), '必须点名 Gitee Issue 只读核查工具');
-  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('优先复用已有关联 Issue'), '必须优先复用已有关联 Issue，避免误建重复单');
-  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('列出具体缺口问我并停止'), '缺关联/冲突/验收/版本不可核对时必须停住并问人');
-  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('0 次企业写入，0 次启动 Teamflow'), '缺口硬停必须明示零写入与零启动');
+  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('恰好命中 1 条直接复用开干'), '唯一标题命中时无需停等确认，直接复用继续');
+  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('命中 0 条直接新建 Issue'), '0 条命中时可直接新建 Issue 并回读');
+  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('标题匹配，非平台结构化关联'), '标题匹配必须如实标注来源，不冒充平台结构化关联');
+  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('询问我怎么处理并给出推荐'), '多条/冲突/权限/版本不可核对时必须停住、询问处理并给推荐');
+  assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('0 次企业写入，0 次启动 Teamflow'), '阻断情形必须明示零写入与零启动');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('git status --short'), '动手前必须先查工作区');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('需求版本'), '必须显式传递需求版本');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('代码版本'), '必须显式传递代码版本');
@@ -39,7 +41,7 @@ test('默认模板：先只读核查并优先复用已有 Issue，缺口停住�
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('issue-delivery'), '必须点名交付规范');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.includes('不以 # 开头'), '提交纪律要写进模板');
   assert.ok(DEFAULT_PROMPT_TEMPLATE.trimEnd().endsWith('不伪造验证结果。'), '最后一句是验证纪律');
-  assert.equal(DEFAULT_PROMPT_TEMPLATE.split('{code}').length - 1, 2, '默认模板出现两次变更号（只读核查/PR 标题）');
+  assert.equal(DEFAULT_PROMPT_TEMPLATE.split('{code}').length - 1, 4, '默认模板出现四次变更号（只读核查/标题检索/新建标题/PR 标题）');
 });
 
 test('校验：非文本、空串、缺占位符、超长一律拒绝，并给中文原因', () => {

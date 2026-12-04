@@ -4,12 +4,15 @@
 
 无论从 **DOP 系统变更** 还是 **Gitee Issue** 进入，都先只读核实，每一步留下“读了什么、读到什么、实际 CLI 版本与时间”：
 
-1. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`。得到标题、正文、状态、`source_revision`、`source_revision_kind` 与 `result_refs`。从 DOP 变更进入时，优先复用已有关联 Issue，不要在核实前新建 Issue。
-2. 读变更：`forge_devops_change_context({target:'<变更号>'})` 或 `forge_devops_query({action:'change.read',target})`。得到变更号、验收标准、`source_revision`、`source_revision_kind`。
-3. 双入口交叉核对：从 DOP 与 Gitee 两侧读取必须回到**同一系统变更、同一 Issue、唯一仓库**；调用参数、标题相似度或口头补充只能标为声明，不能代替权威关联。
+1. 读变更：`forge_devops_change_context({target:'<变更号>'})` 或 `forge_devops_query({action:'change.read',target})`。得到变更号、验收标准、`source_revision`、`source_revision_kind`。
+2. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`（单条）或 `forge_gitee_issue_read({target:'<owner/repo>', list:true})`（按当前授权仓库检索）。得到标题、正文、状态、`source_revision`、`source_revision_kind` 与 `result_refs`。
+3. 双入口关联核对（两级口径）：
+   - **一级（平台结构化关联）**：DOP 与 Gitee 双方结构化字段互指**同一系统变更、同一 Issue、唯一仓库**，直接记为平台结构化关联。
+   - **二级（平台无结构化关联时的标题匹配路径）**：当 DOP 无法关联 Issue、仅在 Issue 标题中携带变更号时，在当前已授权的目标仓库只读检索标题含该变更号的 open Issue：
+     - **恰好命中 1 条**：无需停等二次确认，直接复用该 Issue 并继续（在交接记录中如实标注为「标题匹配声明，非平台结构化关联」）；
+     - **命中 0 条**：在当前授权仓库且变更验收条件齐备时，可直接新建标题含变更号的 Issue，并写后回读取得该 Issue 的需求版本再继续；
+     - **命中多条候选、仓库/变更冲突、权限失败或需求版本不可核对**：立即停止，**启动 Teamflow 为 0 次、企业写入为 0 次**，向用户列出具体缺口/候选，**询问如何处理并给出推荐方案**。
 4. 核对需求版本：优先采用平台真实修订字段（`source_revision_kind: 'platform_revision'`，如 `updated_at`）。平台未提供修订字段时，只能对**完整未截断的权威读取载荷**计算稳定内容摘要（`source_revision_kind: 'content_digest'`），并明确标注“内容版本，非平台修订号”；**禁止以不可变的 `created_at` 冒充需求版本**。
-
-缺关联、关联冲突、权限失败或版本不可核对（截断/残缺/`unknown`）时立即停止：向用户列出读到的候选、冲突字段、缺失字段与下一步线索，**启动 Teamflow 为 0 次、企业写入为 0 次**。
 
 ## 2. 已有 run 查询
 
