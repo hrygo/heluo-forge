@@ -551,6 +551,7 @@ function mountCangchiFrame({
   titleReady = true,
   badgeReady = true,
   faceReady = true,
+  selectedTextRects,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
@@ -929,6 +930,14 @@ function mountCangchiFrame({
     },
   });
   markNode.parentElement = frameNode;
+  if (selectedTextRects) {
+    sandbox.window.getSelection = () => ({
+      isCollapsed: false,
+      anchorNode: { parentElement: frameNode },
+      rangeCount: 1,
+      getRangeAt: () => ({ getClientRects: () => selectedTextRects }),
+    });
+  }
   fakeDoc.querySelector = (selector) => frameNode.querySelector(selector);
   const attachTitle = () => {
     titleReady = true;
@@ -980,11 +989,10 @@ function mountCangchiFrame({
       assert.ok(button, `字标触发按钮 ${trigger} 应已就绪`);
       button.props.onClick({ button: 0, target: new FakeElement('BUTTON'), currentTarget: frameNode });
     },
-    replay() {
+    replay(clientX = 0, clientY = 0) {
       element.props.onDoubleClick({
-        button: 0,
-        target: { closest: () => null },
-        currentTarget: { contains: () => false },
+        button: 0, clientX, clientY,
+        target: frameNode, currentTarget: frameNode,
       });
     },
     activateBadge() {
@@ -1118,6 +1126,19 @@ test('默认不自动播放，空白处双击循环触发实体金红龙与数�
   frame.replay();
   frame.step(400);
   assert.equal(frame.mode(), 'pixels', '第三次双击空白区域应循环回到实体神龙');
+});
+
+test('双击空白处绕过浏览器自动选中的附近文字，直接双击文字不出动', (t) => {
+  const frame = mountCangchiFrame({ selectedTextRects: [domRect(420, 296, 60, 18), domRect(420, 321, 80, 18)] });
+  t.after(frame.dispose);
+
+  frame.replay(430, 330);
+  assert.equal(frame.mode(), null, '双击选中文字应留在静止状态');
+
+  for (const mode of ['pixels', 'code', 'pixels']) {
+    frame.replay(490, 304);
+    assert.equal(frame.mode(), mode, '光标落在文字行的实际选区之外时应出动');
+  }
 });
 
 test('点击「原」触发实体神龙，点击「新」触发数字神龙，且不打乱空白双击循环与小原驭龙顺序', (t) => {

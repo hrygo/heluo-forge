@@ -3788,7 +3788,15 @@ window.__ModuleLoader__.load({
         if (!target || !frame || typeof target.closest !== 'function') return;
         if (target.closest(HERO_CONTROLS_SELECTOR)) return;
         const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
-        if (selection && !selection.isCollapsed && frame.contains?.(selection.anchorNode)) return;
+        if (selection && !selection.isCollapsed && frame.contains?.(selection.anchorNode)) {
+          // 双击空白也可能选中附近文字，只有落点命中实际选区才让位给选词。
+          const { clientX, clientY } = event;
+          for (let i = 0; i < selection.rangeCount; i++) {
+            for (const { left, top, right, bottom } of selection.getRangeAt(i).getClientRects()) {
+              if (left <= clientX && clientX <= right && top <= clientY && clientY <= bottom) return;
+            }
+          }
+        }
         seat.replay();
       };
 
