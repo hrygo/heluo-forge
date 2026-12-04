@@ -5,9 +5,10 @@ import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { matchesCliStore } from './cli-store-binding.mjs';
+import { directoryIdentity, matchesCliStore } from './cli-store-binding.mjs';
 
 const TARGET = '.heluo-iam-cli-target.json';
+const REGISTRATION_SCHEMA = 2;
 const ACTIVATION = '.heluo-iam-cli-binding.json';
 const PATCH = 'cordis.patch.yml';
 const ENTERPRISE = '@heluo/forge-enterprise';
@@ -33,6 +34,13 @@ const ownEntry = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const receiptPathOf = (dir, bindingId) => join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
 const pathKey = (path) => process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
 const samePath = (left, right) => pathKey(realpathSync.native(left)) === pathKey(realpathSync.native(right));
+
+function matchesRegisteredRoot(record) {
+  if (record.schema === 1) return true;
+  const root = dirname(dirname(record.profileDir));
+  return typeof record.profileRootIdentity === 'string'
+    && directoryIdentity(realpathSync.native(root)) === record.profileRootIdentity;
+}
 
 function isInside(directory, path) {
   const child = relative(realpathSync.native(directory), realpathSync.native(path));
@@ -152,7 +160,7 @@ export async function withCliManagement(context, { directory, service, accountPr
       const registration = metadata(registrationPath);
       const record = JSON.parse(registration);
       if (registration === null || sha256(registration) !== registrationSha256
-          || record?.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string'
+          || (record?.schema !== 1 && record?.schema !== REGISTRATION_SCHEMA) || record.session !== session || typeof record.profileDir !== 'string'
           || !SHA256.test(record.installRecordSha256) || !SHA256.test(record.entrySha256)
           || !isAbsolute(record.profileDir) || pathKey(record.profileDir) !== pathKey(join(dirname(dirname(record.profileDir)), 'profiles', profileName))) throw bindingChanged();
       const profile = record.profileDir;
@@ -173,7 +181,8 @@ export async function withCliManagement(context, { directory, service, accountPr
           const active = JSON.parse(metadata(join(profile, ACTIVATION)));
           if (active?.bindingId !== bindingId || !metadata(registrationPath)?.equals(registration)
               || !metadata(join(profile, TARGET))?.equals(registration) || !metadata(receiptPath)?.equals(receiptBytes)
-              || !matchesCliStore(receipt) || !matchesCliStore({ ...receipt, directory })) throw bindingChanged();
+              || !matchesRegisteredRoot(record) || !matchesCliStore(receipt)
+              || !matchesCliStore({ ...receipt, directory })) throw bindingChanged();
           for (const [path, digest] of inputs) {
             const bytes = input(path);
             if ((bytes === null ? null : sha256(bytes)) !== digest) throw bindingChanged();
@@ -401,14 +410,15 @@ export function prepareCliBinding(profile, {
   try {
     targetBytes = metadata(targetPath);
     target = JSON.parse(targetBytes);
-    if (target?.schema !== 1 || target.session !== session || typeof target.profileDir !== 'string' || !isAbsolute(target.profileDir)
+    if ((target?.schema !== 1 && target?.schema !== REGISTRATION_SCHEMA)
+        || target.session !== session || typeof target.profileDir !== 'string' || !isAbsolute(target.profileDir)
         || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
     // Resolve identity as DSH/Go do, but keep the registration spelling for
     // all evidence paths; the launcher checks exactly those keys.
     dir = normalize(target.profileDir);
     const root = dirname(dirname(dir));
     if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
-        || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory()) return null;
+        || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory() || !matchesRegisteredRoot(target)) return null;
   } catch { return null; } // Bad registration is not evidence to authorize this profile.
   // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();
@@ -450,7 +460,8 @@ export function prepareCliBinding(profile, {
   if (inputs === null) return null;
 
   const receiptPath = receiptPathOf(profile.dir, bindingId);
-  const isCurrent = () => metadata(activationPath)?.toString('utf8') === activation && metadata(targetPath)?.equals(targetBytes);
+  const isCurrent = () => matchesRegisteredRoot(target) && metadata(activationPath)?.toString('utf8') === activation
+    && metadata(targetPath)?.equals(targetBytes);
   return ({ directory, service, accountPrefix, policyDirectory, store }) => {
     try {
       const install = input(installPath);

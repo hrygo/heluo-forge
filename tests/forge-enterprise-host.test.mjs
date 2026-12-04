@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -398,8 +398,10 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, busy
     const marker = join(dir, '.heluo-iam-cli-target.json');
     const activation = join(dir, '.heluo-iam-cli-binding.json');
     const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const { dev, ino } = lstatSync(dirname(dirname(dir)), { bigint: true });
     writeFileSync(marker, JSON.stringify({
-      schema: 1, session: desktop ? 'desktop' : 'web', profileDir: dir, installId,
+      schema: 2, session: desktop ? 'desktop' : 'web', profileDir: dir, installId,
+      profileRootIdentity: `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`,
       installRecordSha256: hash(join(dir, INSTALL_RECORD_FILE)),
     }));
     if (obstruct) mkdirSync(activation);

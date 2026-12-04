@@ -2460,7 +2460,7 @@ test('the standalone installer withdraws CLI registrations only after managed ro
   const originalReceipt = readFileSync(receiptPath, 'utf8');
   const originalArchive = readFileSync(old.tarballPath);
   const seedCliRegistration = () => {
-    const record = JSON.stringify({ schema: 1, session: 'web', profileDir: fx.profileDir, node: process.execPath,
+    const record = JSON.stringify({ schema: 1, session: 'web', profileDir: realpathSync.native(fx.profileDir), node: process.execPath,
       installId: 'old-registration', installRecordSha256: sha256File(receiptPath) });
     mkdirSync(dirname(fx.cliRecords[0]), { recursive: true });
     for (const file of fx.cliRecords) writeFileSync(file, record);
@@ -2489,7 +2489,7 @@ test('the standalone installer withdraws CLI registrations only after managed ro
   fx.rejectNext.add(newer.tarballPath);
   const recovered = await fx.run(newer, '--maintenance');
   assert.equal(recovered.code, 1, 'rolling back still reports the failed upgrade');
-  assert.equal(recovered.result.rollback?.status, 'restored');
+  assert.equal(recovered.result.rollback?.status, 'restored', JSON.stringify(recovered.result));
   assert.ok(fx.packageCalls.some((args) => args[3] === 'add' && args[4] === old.tarballPath));
   assert.equal(readFileSync(receiptPath, 'utf8'), originalReceipt);
   assert.equal(readFileSync(userPatchPath, 'utf8'), '# employee-owned\n[]\n');
@@ -2532,8 +2532,11 @@ test('the unified installer registers the CLI after a successful managed first i
   assert.equal(outcome.result.cli?.status, 'registered');
   assert.equal(outcome.result.cli.session, 'web');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
-  assert.equal(JSON.parse(readFileSync(fx.cliRecords[0], 'utf8')).installRecordSha256,
-    sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
+  const record = JSON.parse(readFileSync(fx.cliRecords[0], 'utf8'));
+  const { dev, ino } = lstatSync(dirname(dirname(fx.profileDir)), { bigint: true });
+  assert.equal(record.schema, 2);
+  assert.equal(record.profileRootIdentity, `${BigInt.asUintN(64, dev)}:${BigInt.asUintN(64, ino)}`);
+  assert.equal(record.installRecordSha256, sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
 });
 
 const discoveryFixture = async () => ({

@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { createKeyPaths } from './key-paths.mjs';
 
-function directoryIdentity(path) {
+export function directoryIdentity(path) {
   const info = lstatSync(path, { bigint: true });
   if (!info.isDirectory() || info.ino === 0n) return null;
   return `${BigInt.asUintN(64, info.dev)}:${BigInt.asUintN(64, info.ino)}`;

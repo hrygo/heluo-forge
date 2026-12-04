@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { activeCliPolicyDirectory, prepareCliBinding } from '../src/cli-binding.mjs';
-import { prepareCliStore } from '../src/cli-store-binding.mjs';
+import { directoryIdentity, prepareCliStore } from '../src/cli-store-binding.mjs';
 import { apply, createMemoryBackend, setIamClientSecret, setManagedIamClientSecret } from '../src/index.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -82,7 +82,10 @@ function fixture(t, name = 'web') {
   const writeManifest = () => writeFileSync(join(dir, 'package.json'), JSON.stringify({ dsh: { profile: { bundles } } }));
   writeManifest();
   writeFileSync(join(dir, '.heluo-enterprise-install.json'), releaseRecord);
-  const registration = { schema: 1, session: name === 'web' ? 'web' : 'desktop', profileDir: dir, node: process.execPath, entrySha256: hash('fixture'), installId: 'fixture-install', installRecordSha256: hash(releaseRecord) };
+  const registration = {
+    schema: 2, session: name === 'web' ? 'web' : 'desktop', profileDir: dir, profileRootIdentity: directoryIdentity(home),
+    node: process.execPath, entrySha256: hash('fixture'), installId: 'fixture-install', installRecordSha256: hash(releaseRecord),
+  };
   writeFileSync(target, JSON.stringify(registration));
   const profile = { name, dir, home, patchPath, installAnchor, overlays: [], startedBundles: bundles };
   const binding = { directory: join(home, 'store'), service: 'fixture-service', accountPrefix: 'fixture-prefix', policyDirectory: writePolicy(enterprise) };
@@ -375,6 +378,17 @@ test('restarting Host after a case-only profiles rename withdraws its old store 
   const moved = join(f.home, 'moved-profiles');
   renameSync(renamed, moved);
   symlinkSync(moved, renamed, 'junction');
+  assert.equal(prepareCliBinding(f.profile, f.options), null);
+});
+
+test('a copied profile cannot publish a receipt for the original root registration', (t) => {
+  const f = fixture(t);
+  assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+  const saved = f.home + '-saved';
+  t.after(() => rmSync(saved, { recursive: true, force: true }));
+  renameSync(f.home, saved);
+  cpSync(saved, f.home, { recursive: true });
+  assert.notEqual(directoryIdentity(f.home), f.registration.profileRootIdentity);
   assert.equal(prepareCliBinding(f.profile, f.options), null);
 });
 

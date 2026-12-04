@@ -172,17 +172,17 @@ test('managed secret write verifies current binding and installation after readi
   const installRecord = '{}\n';
   const entry = await readFile(bin);
   await mkdir(dirname(entryPath), { recursive: true });
-  const registration = JSON.stringify({
-    schema: 1, profileDir, session: 'web', installId,
-    installRecordSha256: digest(installRecord), entrySha256: digest(entry),
-  });
-  const configPath = join(profileDir, 'cordis.patch.yml');
-  const config = '{}\n';
   const proof = async (placeholder) => {
     const path = await realpath(placeholder);
     const { dev, ino } = await lstat(path, { bigint: true });
     return { path, identity: BigInt.asUintN(64, dev) + ':' + BigInt.asUintN(64, ino) };
   };
+  const registration = JSON.stringify({
+    schema: 2, profileDir, profileRootIdentity: (await proof(home)).identity, session: 'web', installId,
+    installRecordSha256: digest(installRecord), entrySha256: digest(entry),
+  });
+  const configPath = join(profileDir, 'cordis.patch.yml');
+  const config = '{}\n';
   const binding = JSON.stringify({
     schema: 2, installId, bindingId, directory, service: 'heluo-forge', accountPrefix: 'iam',
     dataDirectory: await proof(directory), keyDirectory: await proof(directory + '.keys'),

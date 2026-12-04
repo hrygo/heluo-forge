@@ -248,6 +248,46 @@ func TestExplicitDSHHomeCaseVariantMustNameTheRegisteredRoot(t *testing.T) {
 	}
 }
 
+func TestMatchingReceiptsCannotEnrollAReplacementProfileRoot(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	original := newTarget(t, registry, "web")
+	target, failure := loadTarget(registry, "web")
+	if failure != nil {
+		t.Fatalf("could not load the original profile: %v", failure)
+	}
+	saved := original.root + "-saved"
+	if err := os.Rename(original.root, saved); err != nil {
+		t.Fatal(err)
+	}
+	newTarget(t, registry, "web")
+	original.publishTarget(t)
+	for _, directory := range []string{original.binding.Directory, original.binding.Directory + ".keys"} {
+		if err := os.Remove(directory); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(saved, filepath.Base(directory)), directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFixtureJSON(t, original.receipt, original.binding)
+	if failure := recheckGenerations(registry, "web", target); failure != &targetIncompatible {
+		t.Fatalf("locked result check accepted a replaced profile root: %v", failure)
+	}
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_INCOMPATIBLE")
+}
+
+func TestLegacyRegistrationRemainsUsableWhileAnotherTargetIsUpgraded(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	original := newTarget(t, registry, "web")
+	original.target.Schema = 1
+	original.target.ProfileRootIdentity = ""
+	original.publishTarget(t)
+	newTarget(t, registry, "desktop")
+	code, stdout, stderr := invoke("--session", "web", "auth", "whoami", "--json")
+	decodeChildResponse(t, code, stdout, stderr)
+}
+
 func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	target := newTarget(t, registry, "web")
@@ -323,7 +363,7 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 			writeFixtureFile(t, f.marker, append(readFixtureFile(t, f.marker), '\n', ' '))
 		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
 		{"unknown schema", func(t *testing.T, f targetFixture) {
-			f.target.Schema = 2
+			f.target.Schema = registrationSchema + 1
 			f.publishTarget(t)
 		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
 		{"relative runtime", func(t *testing.T, f targetFixture) {
@@ -663,8 +703,9 @@ func newTarget(t *testing.T, registry, session string) targetFixture {
 		t.Fatal(err)
 	}
 	fixture.target = registration{
-		Schema: 1, Session: session, InstallID: "test-install-" + session, ProfileDir: profile, Node: exec,
-		EntrySHA256: fmt.Sprintf("%x", sha256.Sum256(entryData)), InstallRecordSHA256: fmt.Sprintf("%x", sha256.Sum256(installData)),
+		Schema: registrationSchema, Session: session, InstallID: "test-install-" + session, ProfileDir: profile, Node: exec,
+		ProfileRootIdentity: newStoreDirectoryProof(t, root).Identity,
+		EntrySHA256:         fmt.Sprintf("%x", sha256.Sum256(entryData)), InstallRecordSHA256: fmt.Sprintf("%x", sha256.Sum256(installData)),
 	}
 	fixture.publishTarget(t)
 	writeFixtureFile(t, fixture.entry, entryData)

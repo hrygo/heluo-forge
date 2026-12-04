@@ -19,6 +19,7 @@ import (
 
 const maxMetadataSize = 256 << 10
 const bindingActivationFile = ".heluo-iam-cli-binding.json"
+const registrationSchema = 2
 
 var bindingIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
@@ -27,6 +28,7 @@ type registration struct {
 	Session             string `json:"session"`
 	InstallID           string `json:"installId"`
 	ProfileDir          string `json:"profileDir"`
+	ProfileRootIdentity string `json:"profileRootIdentity"`
 	Node                string `json:"node"`
 	EntrySHA256         string `json:"entrySha256"`
 	InstallRecordSHA256 string `json:"installRecordSha256"`
@@ -51,6 +53,7 @@ type bindingReceipt struct {
 
 type launchTarget struct {
 	profile, node, entry string
+	profileRootIdentity  string
 	nodeInfo             fs.FileInfo
 	registrationBytes    []byte
 	bindingBytes         []byte
@@ -87,7 +90,7 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		return target, &targetUnavailable
 	}
 	var record registration
-	if json.Unmarshal(registered, &record) != nil || record.Schema != 1 || record.Session != session ||
+	if json.Unmarshal(registered, &record) != nil || (record.Schema != 1 && record.Schema != registrationSchema) || record.Session != session ||
 		!validValue(record.InstallID) || !filepath.IsAbs(record.ProfileDir) || !filepath.IsAbs(record.Node) ||
 		!validDigest(record.EntrySHA256) || !validDigest(record.InstallRecordSHA256) {
 		return target, &targetIncompatible
@@ -109,6 +112,13 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil || pathKey(realProfile) != pathKey(filepath.Join(realRoot, "profiles", profileName)) {
 		return target, &targetIncompatible
+	}
+	var rootIdentity string
+	if record.Schema == registrationSchema {
+		rootIdentity = record.ProfileRootIdentity
+		if !matchesDirectoryIdentity(root, rootIdentity) {
+			return target, &targetIncompatible
+		}
 	}
 	if explicitRoot := strings.TrimSpace(os.Getenv("DSH_HOME")); explicitRoot != "" && !sameDirectory(explicitRoot, realRoot) {
 		return target, &targetIncompatible
@@ -150,7 +160,7 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 		return target, &bindingMismatch
 	}
 	return launchTarget{
-		profile: profile, node: node, entry: entry, nodeInfo: nodeInfo,
+		profile: profile, profileRootIdentity: rootIdentity, node: node, entry: entry, nodeInfo: nodeInfo,
 		registrationBytes: registered, bindingBytes: bindingBytes, binding: binding,
 	}, nil
 }
@@ -184,6 +194,9 @@ func commitAuthResult(directory, session string, target launchTarget) *diagnosti
 func recheckGenerations(directory, session string, target launchTarget) *diagnostic {
 	registered, err := readMetadata(filepath.Join(directory, session+".json"))
 	if err != nil || !bytes.Equal(target.registrationBytes, registered) {
+		return &targetIncompatible
+	}
+	if target.profileRootIdentity != "" && !matchesDirectoryIdentity(filepath.Dir(filepath.Dir(target.profile)), target.profileRootIdentity) {
 		return &targetIncompatible
 	}
 	marker, err := readMetadata(filepath.Join(target.profile, ".heluo-iam-cli-target.json"))
@@ -319,6 +332,15 @@ func verifyBinding(data []byte, installID string, requiredInputs []bindingInput)
 func (receipt bindingReceipt) matchesStore() bool {
 	return receipt.DataDirectory.matches(receipt.Directory) &&
 		receipt.KeyDirectory.matches(receipt.Directory+".keys", receipt.DataDirectory.Path+".keys")
+}
+
+func matchesDirectoryIdentity(path, expected string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	identity, ok := directoryIdentity(path, info)
+	return ok && identity == expected
 }
 
 func (proof storeDirectoryProof) matches(paths ...string) bool {

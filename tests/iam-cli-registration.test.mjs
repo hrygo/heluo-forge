@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -127,8 +127,8 @@ test('the older remaining installation restores a missing compatible launcher', 
   assert.deepEqual(readFileSync(commandPath), first.cli, 'restores the surviving installation');
 });
 
-test('repair replaces a launcher with an older binding or management interface at the same package version', { skip: !posix }, async (t) => {
-  for (const [capability, legacyValue] of [['bindingSchema', undefined], ['managedClientSecret', true]]) {
+test('repair replaces a launcher with older binding, registration or management capabilities at the same package version', { skip: !posix }, async (t) => {
+  for (const [capability, legacyValue] of [['bindingSchema', undefined], ['registrationSchema', 1], ['managedClientSecret', true]]) {
     await t.test(capability, (t) => {
       const f = fixture(t);
       const rebuilt = fixture(t, '0.1.0', 'current binding and managed writer');
@@ -143,6 +143,7 @@ test('repair replaces a launcher with an older binding or management interface a
       assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
       const repaired = JSON.parse(read(ownerPath));
       assert.equal(repaired.bindingSchema, 2);
+      assert.equal(repaired.registrationSchema, 2);
       assert.equal(repaired.managedClientSecret, 1);
     });
   }
@@ -431,13 +432,57 @@ test('repair and withdrawal cannot take over registration through a retargeted D
   const physicalRoot = original.env.DSH_HOME;
   const savedRoot = join(f.home, 'saved-original-root');
   renameSync(physicalRoot, savedRoot);
+  cpSync(savedRoot, replacement.env.DSH_HOME, { recursive: true });
   symlinkSync(replacement.env.DSH_HOME, physicalRoot, 'dir');
-  assert.throws(() => registerCli(replacement), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  for (const action of [registerCli, beginCliUpdate, unregisterCli]) {
+    assert.throws(() => action(replacement), { code: 'IAM_CLI_TARGET_CONFLICT' });
+    assert.equal(read(registry), before);
+  }
   rmSync(physicalRoot);
   renameSync(savedRoot, physicalRoot);
   assert.equal(unregisterCli(original), true);
+  rmSync(join(replacement.profileDir, marker));
   assert.equal(registerCli(viaAlias).status, 'registered');
   assert.equal(read(join(replacement.profileDir, marker)), read(registry));
+});
+
+test('a replacement root cannot claim the registration retained after last withdrawal fails', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const rootPath = join(f.home, 'OriginalRoot');
+  const original = f.profile('web', rootPath);
+  const { commandPath } = registerCli(original);
+  const registry = join(f.registry, 'web.json');
+  const marker = join(original.profileDir, '.heluo-iam-cli-target.json');
+  const before = read(registry);
+  const remove = fs.rmSync;
+  const interrupt = t.mock.method(fs, 'rmSync', (path, ...args) => {
+    if (path === commandPath) throw Object.assign(new Error('synthetic launcher removal failure'), { code: 'EACCES' });
+    return remove(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => unregisterCli(original), { code: 'EACCES' });
+  } finally {
+    interrupt.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(existsSync(marker), false);
+  assert.equal(read(registry), before);
+
+  const recased = join(f.home, 'originalroot');
+  const replacementRoot = existsSync(recased) ? recased : rootPath;
+  const savedRoot = join(f.home, 'saved-original-root');
+  renameSync(rootPath, savedRoot);
+  const replacement = f.profile('web', replacementRoot);
+  for (const action of [registerCli, beginCliUpdate, unregisterCli]) {
+    assert.throws(() => action(replacement), { code: 'IAM_CLI_TARGET_CONFLICT' });
+    assert.equal(read(registry), before);
+  }
+  renameSync(replacementRoot, join(f.home, 'saved-replacement-root'));
+  renameSync(savedRoot, replacementRoot);
+  assert.equal(unregisterCli(original), true);
+  assert.equal(existsSync(registry), false);
+  assert.equal(existsSync(commandPath), false);
 });
 
 test('registration refuses a redirected profiles subdirectory under the registered home', { skip: !posix }, (t) => {
@@ -450,6 +495,54 @@ test('registration refuses a redirected profiles subdirectory under the register
   assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_CONFLICT' });
   assert.equal(existsSync(join(f.registry, 'web.json')), false);
   assert.equal(existsSync(join(web.profileDir, '.heluo-iam-cli-target.json')), false);
+});
+
+test('repair verifies both copies and recovers an interrupted legacy registration migration', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  registerCli(web);
+  const registry = join(f.registry, 'web.json');
+  const marker = join(web.profileDir, '.heluo-iam-cli-target.json');
+  const issued = JSON.parse(read(registry));
+  const legacy = json({ ...issued, schema: 1, profileRootIdentity: undefined });
+  writeFileSync(registry, legacy);
+  rmSync(marker);
+  assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  assert.equal(read(registry), legacy);
+
+  const alias = join(f.home, 'legacy-alias');
+  symlinkSync(web.env.DSH_HOME, alias, 'dir');
+  const ambiguous = json({ ...JSON.parse(legacy), profileDir: join(alias, 'profiles', 'web') });
+  writeFileSync(registry, ambiguous);
+  writeFileSync(marker, ambiguous);
+  assert.throws(() => registerCli(web), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  assert.equal(read(registry), ambiguous);
+
+  writeFileSync(registry, legacy);
+  writeFileSync(marker, legacy);
+  const physicalMarker = realpathSync.native(marker);
+  const rename = fs.renameSync;
+  const interrupt = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === physicalMarker) throw Object.assign(new Error('synthetic profile receipt publication failure'), { code: 'EACCES' });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => registerCli(web), { code: 'EACCES' });
+    const pinned = JSON.parse(read(registry));
+    assert.equal(pinned.profileRootIdentity, issued.profileRootIdentity);
+    assert.equal(pinned.installId, issued.installId);
+    assert.equal(read(marker), legacy);
+  } finally {
+    interrupt.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(registerCli(web).status, 'registered');
+  const migrated = JSON.parse(read(registry));
+  assert.equal(migrated.schema, 2);
+  assert.equal(migrated.profileRootIdentity, issued.profileRootIdentity);
+  assert.notEqual(migrated.installId, issued.installId);
+  assert.equal(read(marker), read(registry));
 });
 
 test('unchanged desktop repair does not contend with an auth result commit', { skip: !posix }, (t) => {

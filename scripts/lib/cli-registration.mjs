@@ -13,8 +13,10 @@ const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
 const ENTRY = ['node_modules', '@heluo', 'forge-enterprise', 'node_modules', '@heluo', 'forge-iam', 'bin', 'heluo-forge.mjs'];
 const PROFILE_NAMES = Object.freeze({ web: 'web', desktop: 'heluo-desktop' });
+const REGISTRATION_SCHEMA = 2;
 const MANAGED_CLIENT_SECRET_PROTOCOL = 1;
 const SHA256 = /^[0-9a-f]{64}$/u;
+const DIRECTORY_ID = /^\d+:\d+$/u;
 const MARK_START = '# >>> Heluo Forge CLI >>>';
 const MARK_END = '# <<< Heluo Forge CLI <<<';
 const PATH_FRAGMENT = `${MARK_START}\ncase ":$PATH:" in\n  *":$HOME/.local/bin:"*) ;;\n  *) export PATH="$PATH:$HOME/.local/bin" ;;\nesac\n${MARK_END}\n`;
@@ -32,8 +34,8 @@ const json = (record) => `${JSON.stringify(record)}\n`;
 const equalPath = (a, b) => process.platform === 'win32'
   ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b);
 
-function statIfPresent(path) {
-  try { return lstatSync(path); } catch (error) {
+function statIfPresent(path, options) {
+  try { return lstatSync(path, options); } catch (error) {
     if (error?.code === 'ENOENT') return null;
     throw error;
   }
@@ -155,54 +157,58 @@ function physicalProfilePath(profileDir) {
   return physical;
 }
 
-function matchesPinnedProfile(recordedDir, profileDir) {
-  if (recordedDir === profileDir) return true;
-  // An old physical spelling can still name the directory after a case-only rename.
-  let ancestor = dirname(dirname(recordedDir));
-  while (true) {
-    if (statIfPresent(ancestor)?.isDirectory() !== true) return false;
-    const parent = dirname(ancestor);
-    if (parent === ancestor) break;
-    ancestor = parent;
-  }
-  return physicalProfilePath(recordedDir) === profileDir;
+function registrationProfile(session, requestedDir) {
+  const profileDir = physicalProfilePath(requestedDir);
+  const root = statIfPresent(dirname(dirname(profileDir)), { bigint: true });
+  if (root !== null && (!root.isDirectory() || root.ino === 0n)) fail('IAM_CLI_TARGET_CONFLICT');
+  const profileRootIdentity = root === null ? undefined
+    : `${BigInt.asUintN(64, root.dev)}:${BigInt.asUintN(64, root.ino)}`;
+  return { schema: REGISTRATION_SCHEMA, session, profileDir, profileRootIdentity };
 }
 
-function assertSameProfile(record, profileDir, session, hasLocalProof) {
+function assertSameProfile(record, { session, profileDir, profileRootIdentity }, hasLocalProof) {
   if (record === null) return false;
-  if (record.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
+  if (record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
     fail('IAM_CLI_TARGET_CONFLICT');
   }
-  const pinned = matchesPinnedProfile(record.profileDir, profileDir);
-  // An older record can contain an alias. Only a copy in the requested
-  // physical profile proves the alias still belongs to that installation.
-  if (!pinned && (!hasLocalProof || physicalProfilePath(record.profileDir) !== profileDir)) fail('IAM_CLI_TARGET_CONFLICT');
-  return pinned;
+  if (record.schema === 1 && hasLocalProof && record.profileDir === profileDir) return false;
+  if (record.schema === REGISTRATION_SCHEMA && typeof record.profileRootIdentity === 'string'
+      && DIRECTORY_ID.test(record.profileRootIdentity)
+      && (record.profileRootIdentity === profileRootIdentity
+        || (profileRootIdentity === undefined && record.profileDir === profileDir))) return true;
+  fail('IAM_CLI_TARGET_CONFLICT');
 }
 
-function readOwnedRegistration(currentBytes, localBytes, profileDir, session) {
+function readOwnedRegistration(currentBytes, localBytes, profile) {
   const current = objectOf(currentBytes);
   const local = objectOf(localBytes);
-  const pinned = assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
+  const pinned = assertSameProfile(current, profile, localBytes !== null && currentBytes?.equals(localBytes));
   // An interrupted migration leaves the original generation at the already pinned root.
-  const pinnedLegacyCopy = pinned
-    && typeof local?.profileDir === 'string' && isAbsolute(local.profileDir)
-    && isDeepStrictEqual(current, { ...local, profileDir: current.profileDir });
-  if (!pinnedLegacyCopy) assertSameProfile(local, profileDir, session, true);
+  const pinnedLegacyCopy = pinned && local?.schema === 1 && typeof local.profileDir === 'string' && isAbsolute(local.profileDir)
+    && isDeepStrictEqual(current, {
+      ...local, schema: current.schema, profileDir: current.profileDir, profileRootIdentity: current.profileRootIdentity,
+    });
+  if (!pinnedLegacyCopy) assertSameProfile(local, profile, true);
   return current;
 }
 
-function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}) {
-  profileDir = physicalProfilePath(profileDir);
+function pinRegistrationRoot(path, currentBytes, current, profile) {
+  if (current === null || profile.profileRootIdentity === undefined
+      || (current.schema === profile.schema && current.profileDir === profile.profileDir)) return currentBytes;
+  const pinned = Buffer.from(json({ ...current, ...profile }));
+  publish(path, pinned, 0o600, currentBytes);
+  return pinned;
+}
+
+function withdraw(root, session, requestedDir, { keepRegistryRecord = false } = {}) {
+  const profile = registrationProfile(session, requestedDir);
   const path = registrationPath(root, session);
-  const target = join(profileDir, TARGET_FILE);
+  const target = join(profile.profileDir, TARGET_FILE);
   const currentBytes = read(path);
   const localBytes = read(target);
-  const current = readOwnedRegistration(currentBytes, localBytes, profileDir, session);
+  const current = readOwnedRegistration(currentBytes, localBytes, profile);
   // Preserve the physical ownership proof until the local registration is gone.
-  if (current !== null && current.profileDir !== profileDir) {
-    publish(path, json({ ...current, profileDir }), 0o600, currentBytes);
-  }
+  pinRegistrationRoot(path, currentBytes, current, profile);
   if (localBytes !== null) rmSync(target);
   if (current !== null && !keepRegistryRecord) rmSync(path);
 }
@@ -449,13 +455,14 @@ function checkedNode(node) {
   return realpathSync(node);
 }
 
-function publishRegistration(root, registration) {
-  const { session, profileDir } = registration;
+function publishRegistration(root, profile, evidence) {
+  const { session, profileDir } = profile;
+  const registration = { ...profile, ...evidence };
   const path = registrationPath(root, session);
   const marker = join(profileDir, TARGET_FILE);
   const currentBytes = read(path);
   const localBytes = read(marker);
-  const current = readOwnedRegistration(currentBytes, localBytes, profileDir, session);
+  const current = readOwnedRegistration(currentBytes, localBytes, profile);
   // Never revive a generation from one copy alone.
   if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
       && localBytes !== null && currentBytes.equals(localBytes)
@@ -465,12 +472,9 @@ function publishRegistration(root, registration) {
   }
   const contents = json({ ...registration, installId: randomUUID() });
   withLock(root, 'registry', () => {
-    let expected = currentBytes;
-    if (current !== null && current.profileDir !== profileDir) {
-      // Preserve the proven generation until both copies can be replaced.
-      expected = Buffer.from(json({ ...current, profileDir }));
-      publish(path, expected, 0o600, currentBytes);
-    }
+    if (registrationProfile(session, profileDir).profileRootIdentity !== profile.profileRootIdentity) fail('IAM_CLI_TARGET_CONFLICT');
+    // Preserve the proven generation until both copies can be replaced.
+    const expected = pinRegistrationRoot(path, currentBytes, current, profile);
     publish(marker, contents, 0o600, localBytes);
     publish(path, contents, 0o600, expected);
   });
@@ -482,7 +486,9 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
   const { root, bin, commandPath } = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(root, session);
   try {
-    profileDir = physicalProfilePath(profileDir);
+    const profile = registrationProfile(session, profileDir);
+    if (profile.profileRootIdentity === undefined) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    profileDir = profile.profileDir;
     const asset = cliAsset({ assetsRoot, expectedTarballSha256 });
     const runtime = checkedNode(node);
     const entry = read(join(profileDir, ...ENTRY));
@@ -510,7 +516,8 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
         : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
       // Repair upgrades older binding and management protocols even when
       // the employee package version stays the same.
-      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === MANAGED_CLIENT_SECRET_PROTOCOL;
+      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === MANAGED_CLIENT_SECRET_PROTOCOL
+        && previous.registrationSchema === REGISTRATION_SCHEMA;
       const order = compatible ? compareVersion(asset.version, previous.version) : 1;
       const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
       if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
@@ -521,8 +528,8 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
       try {
         if (staged === null) verifyLauncher(commandPath);
-        publishRegistration(root, {
-          schema: 1, session, profileDir, node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
+        publishRegistration(root, profile, {
+          node: runtime, entrySha256: asset.entrySha256, installRecordSha256: digest(installed),
         });
 
         const binary = {
@@ -530,6 +537,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
           version: retained ? previous.version : asset.version,
           bindingSchema: 2,
           managedClientSecret: MANAGED_CLIENT_SECRET_PROTOCOL,
+          registrationSchema: REGISTRATION_SCHEMA,
           fileID: fileID(staged ?? commandPath),
         };
         const sameBin = windows && previous?.windowsPathBin === bin;
