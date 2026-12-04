@@ -445,7 +445,7 @@ function findNodes(node, predicate) {
   return hits;
 }
 
-test('占位组件按专区渲染手持清单的小原、同基线字标与首页苍螭帧层', async () => {
+test('侧栏横幅在展开时放大完整小原，收起时保留宿主标记尺寸，首页沿用苍螭帧层', async () => {
   const { facade } = applyWithUpstream();
 
   const mark = render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 }))[0];
@@ -456,6 +456,13 @@ test('占位组件按专区渲染手持清单的小原、同基线字标与首�
   assert.equal(mark.props['aria-hidden'], 'true', '品牌位是装饰图形，宿主容器已对读屏隐藏');
   assert.equal(mark.props.style.objectFit, 'contain');
   assert.match(mark.props.src, /^data:image\/png;base64,/u);
+  const document = makeDocument();
+  loadBrandClient({ globals: { document } }).plugin.apply({});
+  const { textContent: css } = document.getElementById('heluo-forge-brand-style');
+  const expandedRule = /button:has\(\.heluo-brand-name\)\s+\.heluo-sidebar-mark\s*\{([^}]+)\}/u.exec(css);
+  assert.ok(expandedRule, '角色放大只发生在带字标的展开按钮内');
+  assert.match(expandedRule[1], /inline-size:\s*36px/u);
+  assert.match(expandedRule[1], /block-size:\s*36px/u);
 
   const hero = render(seatRecord(facade, 'conversation.hero.brand.mark').component({ size: 34, className: 'host-hero-mark' }))[0];
   assert.equal(hero.type, 'span');
@@ -535,7 +542,7 @@ function mountCangchiFrame({
   composerRect,
   reducedMotion = false,
   titleReady = true,
-  riderReady = true,
+  badgeReady = true,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
@@ -552,6 +559,10 @@ function mountCangchiFrame({
     bounds: null, paints: [],
   };
   const mascotDraws = { main: [], flight: [] };
+  const riderDetails = new Map([
+    ['#ffe2a2', { mode: 'pixels', part: 'hand' }], ['#fff5d4', { mode: 'pixels', part: 'visor' }],
+    ['#84efff', { mode: 'code', part: 'hand' }], ['#e1fbfe', { mode: 'code', part: 'visor' }],
+  ]);
   const mascotStyles = new Map();
   const mascotAttrs = new Map();
 
@@ -690,6 +701,10 @@ function mountCangchiFrame({
       },
       fillRect(x, y, w, h) {
         paint(this, [point(x, y), point(x + w, y), point(x, y + h), point(x + w, y + h)], this.fillStyle);
+        const detail = riderDetails.get(this.fillStyle);
+        if (layer && detail && this.globalAlpha > 0) {
+          mascotDraws[layer].push({ ...detail, center: point(x + w / 2, y + h / 2), seat: point(0, 0) });
+        }
       },
       fillText(text, x, y) {
         if (isMain) {
@@ -769,7 +784,7 @@ function mountCangchiFrame({
     get src() { return this.uri; }
     get naturalWidth() {
       const width = this.bitmap?.readUInt32BE(16) ?? 0;
-      return riderReady || width === 144 ? width : 0;
+      return badgeReady ? width : 0;
     }
     get naturalHeight() { return this.naturalWidth ? this.bitmap.readUInt32BE(20) : 0; }
     get complete() { return this.naturalWidth > 0; }
@@ -1437,68 +1452,106 @@ test('品牌徽章只在帧层可以播放时提供原生驭龙按钮', (t) => {
   assert.equal(frame.replayButton(), undefined, '帧层卸载时撤销重放能力');
 });
 
-test('激活中央徽章后小原飞跃、驭龙并还位，数字与实体龙交替', async (t) => {
+test('第一次点击徽章骑实体金龙，空白处的独游重播不消耗骑乘顺序', (t) => {
+  for (const replayBlankFirst of [false, true]) {
+    const frame = mountCangchiFrame();
+    t.after(frame.dispose);
+    if (replayBlankFirst) frame.replay();
+    for (const mode of ['pixels', 'code']) {
+      frame.activateBadge();
+      frame.step(900);
+      assert.equal(frame.mode(), mode);
+      assert.equal(frame.mascotState(), 'away');
+      assert.ok(dragonBody(frame.drawCalls.paints, mode));
+      frame.step(6000);
+      frame.replay();
+    }
+  }
+});
+
+test('跃出徽章时小原化为所骑龙的像素材质，随龙环游再回到原图', async (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   const { main, flight } = frame.mascotDraws;
-  const centralBadge = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
-  const drawsAsset = (draws, asset) => draws.length > 0 && draws.every(({ src }) => decodePng(src).equals(asset));
+  const badge = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
+  function assertBadge(draws) {
+    assert.equal(draws.length, 1, '起落交接只绘制一个徽章形象');
+    assert.ok(decodePng(draws[0].src).equals(badge));
+  }
+  function assertRider(draws, mode) {
+    assert.ok(draws.some((draw) => draw.part === 'visor'), '面罩可见');
+    assert.ok(draws.some((draw) => draw.part === 'hand'), '扶住龙肩的手可见');
+    assert.ok(draws.every((draw) => draw.mode === mode), '角色材质与龙一致，原徽章图像已经隐去');
+  }
+  for (const mode of ['pixels', 'code']) {
+    frame.activateBadge();
+    frame.step(80);
+    assert.equal(frame.mode(), mode);
+    assert.equal(frame.mascotState(), 'away');
+    assert.equal(main.length, 0);
+    assertBadge(flight);
 
-  frame.activateBadge();
-  frame.step(80);
-  assert.equal(frame.mode(), 'code', '点击冒泡不应触发一次额外的空白处重播');
-  assert.equal(frame.mascotState(), 'away', '离开徽章后隐藏原位置的中央小原');
-  assert.equal(main.length, 0);
-  assert.equal(flight.length, 1, '离开徽章时只绘制一份中央小原');
-  assert.ok(drawsAsset(flight, centralBadge));
+    frame.step(310);
+    assert.equal(main.length, 0, '起跳时骑手只在飞行层');
+    assertRider(flight, mode);
+    frame.step(1200);
+    assert.equal(flight.length, 0);
+    assert.ok(dragonBody(frame.drawCalls.paints, mode));
+    assertRider(main, mode);
+    const mountedHand = main.find((draw) => draw.part === 'hand').center;
+    frame.step(260);
+    assert.notDeepEqual(main.find((draw) => draw.part === 'hand').center, mountedHand, '手与龙肩一起移动');
 
-  const rider = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-rider.png'));
-  const liftOff = flight[0].center;
-  frame.step(310);
-  assert.equal(flight.length, 1);
-  assert.ok(drawsAsset(flight, rider));
-  assert.notDeepEqual(flight[0].center, liftOff, '飞跃图像离开徽章的位置');
-  assert.equal(main.length, 0);
-
-  frame.step(1200);
-  assert.equal(flight.length, 0, '骑乘期间飞跃层不保留小原');
-  assert.ok(dragonBody(frame.drawCalls.paints, 'code'), '小原与数字龙同屏');
-  assert.ok(drawsAsset(main, rider), '骑手在龙身上绘制实际图像');
-  const distinctPositions = new Set(main.map(({ center }) => JSON.stringify(center)));
-  assert.equal(distinctPositions.size, 1, '同一骑手的遮挡分层位于同一处');
-  const mountedPosition = main[0].center;
-  frame.step(260);
-  assert.ok(drawsAsset(main, rider));
-  assert.notDeepEqual(main[0].center, mountedPosition, '骑手随龙身移动');
-  assert.equal(frame.mascotState(), 'away');
-
-  frame.step(4570);
-  assert.equal(main.length, 0, '还位时龙身不再保留骑手');
-  assert.equal(flight.length, 1);
-  assert.ok(drawsAsset(flight, rider));
-  frame.step(240);
-  assert.equal(flight.length, 1);
-  assert.ok(drawsAsset(flight, centralBadge), '还位前恢复徽章中的小原姿态');
-  assert.equal(frame.mascotState(), 'away');
-  frame.step(140);
-  assert.equal(frame.mascotState(), null, '徽章恢复静态小原');
-  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
-  assert.equal(frame.pendingFrames(), 0);
-
-  frame.activateBadge();
-  frame.step(1200);
-  assert.equal(frame.mode(), 'pixels');
-  assert.ok(dragonBody(frame.drawCalls.paints, 'pixels'));
-  assert.ok(drawsAsset(main, rider), '实体龙仍支持骑乘');
+    frame.step(4570);
+    assert.equal(main.length, 0, '还位时龙身上没有第二个骑手');
+    assertRider(flight, mode);
+    frame.step(240);
+    assertBadge(flight);
+    frame.step(140);
+    assert.equal(frame.mascotState(), null);
+    assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+    assert.equal(frame.pendingFrames(), 0);
+  }
 });
 
-test('骑乘图像未就绪时，徽章可重播原来的单龙动效', (t) => {
-  const frame = mountCangchiFrame({ riderReady: false });
+test('骑手转向时两种材质的手都伸向真实龙头', (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  for (const mode of ['pixels', 'code']) {
+    frame.activateBadge();
+    frame.step(580);
+    const facing = new Set();
+    for (let step = 0; step < 35; step++) {
+      frame.step(150);
+      const head = dragonBody(frame.drawCalls.paints, mode).gradientEnd;
+      const hand = frame.mascotDraws.main.find((draw) => draw.part === 'hand' && draw.mode === mode);
+      const visor = frame.mascotDraws.main.find((draw) => draw.part === 'visor' && draw.mode === mode);
+      assert.ok(hand, '两种龙都有可辨认的骑手');
+      assert.ok(visor);
+      const dx = head[0] - hand.seat[0];
+      const dy = head[1] - hand.seat[1];
+      const gripX = hand.center[0] - hand.seat[0];
+      const gripY = hand.center[1] - hand.seat[1];
+      assert.ok(dx * gripX + dy * gripY > 0, '转弯时扶手始终落在朝龙头的一侧');
+      if (Math.abs(dx) > Math.abs(dy)) {
+        const side = Math.sign(dx);
+        assert.equal(Math.sign(gripX), side, '骑手的近手与龙头位于座心同侧');
+        assert.equal(Math.sign(visor.center[0] - hand.seat[0]), side, '面罩也朝向龙头');
+        facing.add(side);
+      }
+    }
+    assert.deepEqual([...facing].sort(), [-1, 1], '完整经过向左和向右的路段');
+    frame.step(1000);
+  }
+});
+
+test('起落所需的徽章图未就绪时可重播单龙动效', (t) => {
+  const frame = mountCangchiFrame({ badgeReady: false });
   t.after(frame.dispose);
   frame.activateBadge();
   frame.step(1600);
-  assert.equal(frame.mode(), 'code');
-  assert.ok(dragonBody(frame.drawCalls.paints, 'code'));
+  const mode = frame.mode();
+  assert.ok(dragonBody(frame.drawCalls.paints, mode));
   assert.equal(frame.mascotState(), null, '小原留在徽章内');
   assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
 });
