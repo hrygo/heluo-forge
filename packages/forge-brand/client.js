@@ -2042,9 +2042,6 @@ window.__ModuleLoader__.load({
       const dragonEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_PATH) : null;
       const dragonEyeEmblemPath = typeof Path2D === 'function' ? new Path2D(CYBER_LONG_EYE_PATH) : null;
       const hasPath2DGeometry = typeof Path2D === 'function' && typeof Path2D.prototype?.quadraticCurveTo === 'function';
-      const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
-        : null;
       const darkMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-color-scheme: dark)')
         : null;
@@ -2602,10 +2599,10 @@ window.__ModuleLoader__.load({
       };
 
       const currentTime = () => typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const moving = () => !(media?.matches);
       const laidOut = () => !disposed && orbit !== null;
       const drawable = () => laidOut() && !(doc.hidden);
-      const syncReplayAvailability = () => seat.setAvailable(drawable() && moving());
+      // 手动播放取决于画布可用性，减动效样式控制自动装饰和悬停位移。
+      const syncReplayAvailability = () => seat.setAvailable(drawable());
 
       const refreshTheme = () => {
         if (typeof getComputedStyle !== 'function') return false;
@@ -3324,7 +3321,6 @@ window.__ModuleLoader__.load({
       const tick = (now) => {
         rafId = 0;
         if (!drawable()) return;
-        if (!moving()) { stop(); return; }
         if (now - lastFrameAt + 0.5 >= CANGCHI_FRAME_MS) {
           const t0 = currentTime();
           paint(now);
@@ -3392,10 +3388,10 @@ window.__ModuleLoader__.load({
         orbit = orbitLayout(canvas, width, height, view, brand, mark, composer);
         refreshMascot(mark);
         if (refreshStyle) refreshTheme();
-        if (riding && (!badgeOrigin || !drawable() || !moving())) stop();
+        if (riding && (!badgeOrigin || !drawable())) stop();
         if (startedAt !== null) {
           const now = currentTime();
-          if (drawable() && moving()) {
+          if (drawable()) {
             if (pausedAt !== null) {
               startedAt += now - pausedAt;
               pausedAt = null;
@@ -3445,8 +3441,6 @@ window.__ModuleLoader__.load({
         const run = () => {
           themeRaf = 0;
           if (disposed) return;
-          syncReplayAvailability();
-          if (!moving()) { stop(); return; }
           if (refreshTheme() && startedAt !== null && drawable()) {
             paint(currentTime());
           }
@@ -3468,7 +3462,7 @@ window.__ModuleLoader__.load({
       };
 
       const play = (kind = 'solo') => {
-        if (!moving() || !drawable() || (kind === 'ride' && riding)) return;
+        if (!drawable() || (kind === 'ride' && riding)) return;
         stop();
         const mark = frame.querySelector(ORBIT_BRAND_SELECTOR)?.querySelector(ORBIT_TARGET_SELECTOR);
         refreshMascot(mark);
@@ -3522,7 +3516,6 @@ window.__ModuleLoader__.load({
       view.addEventListener?.('resize', scheduleResize);
       view.visualViewport?.addEventListener('resize', scheduleResize);
       view.visualViewport?.addEventListener('scroll', scheduleLayout);
-      media?.addEventListener?.('change', scheduleTheme);
       darkMedia?.addEventListener?.('change', scheduleTheme);
       resize();
 
@@ -3549,7 +3542,6 @@ window.__ModuleLoader__.load({
           view.removeEventListener?.('resize', scheduleResize);
           view.visualViewport?.removeEventListener('resize', scheduleResize);
           view.visualViewport?.removeEventListener('scroll', scheduleLayout);
-          media?.removeEventListener?.('change', scheduleTheme);
           darkMedia?.removeEventListener?.('change', scheduleTheme);
         },
       };
