@@ -122,6 +122,8 @@ node node_modules/@heluo/forge-enterprise/node_modules/@heluo/forge-iam/bin/helu
 
 ## 9. GitHub Actions 私版制作方案
 
+公开源码仓的 tag 预检、全量与草稿终检、本机换版和 IAM 验收步骤见[统一构建验收与恢复](../SKILL.md#统一构建验收与恢复)。
+
 方案状态为代拟。当前工作流生成公版。私版工作流的接入输入为指定的私有发布仓库、获准的制品交付位置和终端密钥分发入口。 [release-bundle 工作流](https://github.com/hrygo/heluo-forge/blob/main/.github/workflows/release-bundle.yml)
 
 1. **准备本机配置。** 将企业发布输入维护在仓库外的专用 `.env`，以文件权限限制读取。非秘密配置使用本 SOP §2 的键名。发布工具按 `KEY=VALUE` 解析，并按明确的键清单同步到私有发布仓库的 Actions Secrets。若由 GitHub 管理真实 `client_secret`，独立使用仅向终端预置任务开放的凭据环境。

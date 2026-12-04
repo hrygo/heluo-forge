@@ -16,11 +16,29 @@ description: 供打包人员规划和制作企业 DSH 私版与员工包。公�
 
 ## 统一构建验收与恢复
 
-### 核对工作流
+### 推送 tag 前核对
 
-在已批准的 `v*` tag 上触发 `release-bundle`。记录仓库、tag、tag 指向的提交、运行 ID 与运行次数。先把 `headSha` 与远端 tag 的提交 SHA 比对。按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业、`site` 和 `verify-draft` 均成功。草稿取件和内网部署分别按各自的交付准入执行。CI 必需检查另按 [工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)核对。
+1. 确认仓库、发版授权与版本号。刷新远端 `main`，记录此次发版的完整提交 SHA。核对该提交的合并证据和 `repository checks` 在 `main` 上的成功运行，保留对应链接。签名校验针对引入变更的 PR 提交范围，远端 `main` 与发版目标相同时使用该提交的合并证据。
+2. 确认远端 tag 是否已存在。新 tag 指向已核对的提交，按批准的版本号打附注 tag 并推送完整 refspec。已有 tag 则核对实际提交，按批准的重建流程执行。附注 tag 取远端 `^{}` 行中的提交 SHA。
 
 ```sh
+git fetch origin refs/heads/main:refs/remotes/origin/main
+commit="$(git rev-parse 'refs/remotes/origin/main^{commit}')"
+gh run list --repo "$repo" --workflow check.yml --event push --branch main --commit "$commit" \
+  --json databaseId,headSha,status,conclusion,url
+git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
+# 仅在核对通过且获准创建新 tag 时执行
+git tag -a "$tag" "$commit" -m "$tag"
+git push origin "refs/tags/${tag}:refs/tags/${tag}"
+git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
+```
+
+### 核对工作流
+
+记录 `repository checks` 与 `release-bundle` 的运行 ID、次数和结论。两条运行的 `headSha` 均须等于远端 tag 解析后的提交。全量检查成功后，按批准记录和运行明细核对 `employee`、`plugin`、四个桌面作业、`site` 及 `verify-draft`。草稿取件和内网部署按各自的交付准入执行。CI 必需检查见[工程开发与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)。
+
+```sh
+gh run view "$checks_run_id" --repo "$repo" --json workflowName,headSha,attempt,status,conclusion,jobs
 gh run view "$run_id" --repo "$repo" --json workflowName,headSha,attempt,status,conclusion,jobs
 ```
 
@@ -62,8 +80,21 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 2. 单独记录 Gatekeeper 首开的提示、是否经该终端获准放行及操作结果。被终端策略拦截时记为 `BLOCKED` 并停止，保持系统全局安全设置。放行后继续验证首启。
 3. 在全新测试用户或隔离的测试数据目录观察首启初始化，直至打开工作区并能浏览工作区目录。按目标环境核对企业插件实际挂载；真实 IAM 登录另行留证。只打开首启页时仅记录安装和启动已通过。若停在 `IAM_DISCOVERY_FAILED`，记录 `BLOCKED` 和脱敏错误码，确认测试机有企业网络访问条件后，在应用内重试企业配置。其他首启错误按状态页与 `logs/first-run.log` 定位，保留现场和脱敏证据。用既有用户数据、预写首启标记、模拟 IAM 或 `--dir` 构建跑出的结果按各自范围记录。验收证据归 [#123](https://github.com/hrygo/heluo-forge/issues/123)，版本实测状态见 [CORP-DSH-PLAN-026 §4.0](../../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
+### 核对覆盖换版与旧版清理
+
+1. 先记录旧版、目标版和验收 profile。完全退出旧 App，停止本次验收所属的托盘保活或 mock 启动任务，确认工作台、IAM 与模拟网关所用的端口已释放。
+2. 在覆盖前对照旧 profile 的安装回执与 `file:` 依赖，确认底座及已装研发套件的旧归档可供回退。归档仍在旧 App 内时，须在旧位置可用时完成维护，或使用能够保留原归档引用的受控换版。保留旧安装物、回执和 profile，按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)核对。
+3. 使用已核验的新制品替换。确认新版工作台可用，并核对已有账号、设置及用户数据。触发 `ROLLBACK_UNAVAILABLE` 时保留现场，由管理员恢复原 App 或准备可核验的旧归档后再重试。确认升级通过后才清理可弃用的旧 App 和本次暂存。
+
+### 核对 IAM 登录与 AI 服务
+
+1. 取件前确认要验收真实企业配置还是隔离 mock，并核对随包 IAM 与网关地址。Mock 先用[目标机验证](../../../packages/forge-iam/docs/local-mock-testing.md#目标机验证已打包交付包)验证 Discovery、JWKS 与回调准备，使用合成身份和测试凭证。企业端使用获授权的企业账号与目标网关。
+2. 从普通员工入口完成授权回调，在工作台核对当前账号已登录。个人访问凭证在应用安全输入框录入。保存后核对目标网关返回的模型目录、选择受准入的模型，发送一条测试消息并确认收到有效回复。
+3. 分别记录工作台、IAM 登录、模型目录和首条回复的结果，附 tag、构建号、平台、测试环境和脱敏错误码。未带凭证的 `/v1/models` 返回 401 记为网关可达，目录和对话另以应用实际结果判定。隔离 mock 与真实企业结果分别留证。
+
 ### 恢复失败运行
 
+- `repository checks` 失败时先定位具体作业与原因。可恢复的运行故障使用同一运行 ID 重跑失败作业，核对重跑仍绑定原 tag 提交并记录首次失败、重跑次数和最终结论。需要修改源码时按下文发修正版本。
 - `employee` 已成功、同运行回执仍在 7 天保留期内且草稿仍匹配时，优先按运行 ID 重跑失败作业（`gh run rerun "$run_id" --repo "$repo" --failed`）。复用原员工 ZIP 字节、原 tag 提交、其检出声明的工具链和运行时锁，并再次完成草稿终检。部分作业补跑成功时仍按完整资产验收。获准手工补件时，只使用由原回执绑定的员工 ZIP 产生的制品和配套回执。核对草稿 ID、员工 ZIP 资产 ID 和 SHA-256 均一致，现存回执的 `employeeSource` 须指向同一份来源。Windows EXE 和 blockmap 成对核验，上传后按完整资产验收。
 - 回执过期、源 ZIP 已更换或草稿状态变化时，先停止重跑并确认当前草稿及资产。只有原回执、原始字节与草稿身份能一并核验时，才能沿用同一员工包。需重新生成员工包且字节可能变化时，在同一 tag 上以更高的 `private_build` 触发完整工作流（`gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`），经环境审批重新生成同运行回执。构建号只升不降。工作流或源码需修正时，为修正提交准备新的版本 tag，由负责人批准后触发。保留失败运行证据，不移动既有 tag。
 
