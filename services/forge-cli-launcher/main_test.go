@@ -68,8 +68,9 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 		args    []string
 		target  targetFixture
 	}{
-		{"default web", "", []string{"auth", "whoami", "--json"}, web},
-		{"only exact 1 selects desktop", "true", []string{"auth", "whoami", "--json"}, web},
+		{"default desktop", "", []string{"auth", "whoami", "--json"}, desktop},
+		{"token also defaults to desktop", "", []string{"auth", "token", "--json"}, desktop},
+		{"zero uses automatic selection", "0", []string{"auth", "whoami", "--json"}, desktop},
 		{"inherited desktop", "1", []string{"auth", "whoami", "--json"}, desktop},
 		{"explicit desktop", "0", []string{"--session", "desktop", "auth", "whoami", "--json"}, desktop},
 		{"explicit web", "1", []string{"--session", "web", "auth", "whoami", "--json"}, web},
@@ -83,7 +84,7 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 			t.Setenv("HELUO_FORGE_STORE_DIRECTORY", tt.target.binding.Directory)
 			code, stdout, stderr := invoke(tt.args...)
 			value := decodeChildResponse(t, code, stdout, stderr)
-			want := []string{"--session", tt.target.target.Session, "auth", "whoami", "--json"}
+			want := append([]string{"--session", tt.target.target.Session}, tt.args[len(tt.args)-3:]...)
 			if !reflect.DeepEqual(value.Args, want) {
 				t.Errorf("child args = %v, want %v", value.Args, want)
 			}
@@ -100,14 +101,72 @@ func TestSelectsOneTargetAndPinsChildArguments(t *testing.T) {
 	}
 }
 
-func TestMissingWebReportsDesktopSelectorWithoutFallback(t *testing.T) {
+func TestDesktopOnlyUsesDesktopByDefault(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry, "desktop")
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != desktop.binding.AccountPrefix {
+		t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, desktop.binding.AccountPrefix)
+	}
+	code, stdout, stderr = invoke("--session", "web", "auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
+	if strings.Contains(stderr, "--session desktop") {
+		t.Fatalf("explicit Web failure suggested another session: %q", stderr)
+	}
+}
+
+func TestAutomaticSelectionUsesWebWhenDesktopIsNotReady(t *testing.T) {
+	tests := []struct {
+		name       string
+		invalidate func(*testing.T, targetFixture)
+	}{
+		{"missing registration", func(t *testing.T, f targetFixture) { removeFixtureFile(t, f.registration) }},
+		{"stale binding receipt", func(t *testing.T, f targetFixture) {
+			writeFixtureJSON(t, f.activation, map[string]string{"bindingId": otherBindingID})
+		}},
+		{"changed IAM entry", func(t *testing.T, f targetFixture) { writeFixtureFile(t, f.entry, []byte("changed")) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := isolateLauncherEnv(t)
+			desktop := newTarget(t, registry, "desktop")
+			web := newTarget(t, registry, "web")
+			tt.invalidate(t, desktop)
+			code, stdout, stderr := invoke("auth", "whoami", "--json")
+			if value := decodeChildResponse(t, code, stdout, stderr); value.AccountPrefix != web.binding.AccountPrefix {
+				t.Fatalf("selected prefix = %q, want %q", value.AccountPrefix, web.binding.AccountPrefix)
+			}
+		})
+	}
+}
+
+func TestPinnedDesktopRequiresItsBindingEvenWithWebAvailable(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry, "desktop")
+	removeFixtureFile(t, desktop.receipt)
+	newTarget(t, registry, "web")
+	code, stdout, stderr := invoke("--session", "desktop", "auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+	t.Setenv(envDesktop, "1")
+	code, stdout, stderr = invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+}
+
+func TestUnreadyDesktopOnlyReportsItsBindingFailure(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	desktop := newTarget(t, registry, "desktop")
+	removeFixtureFile(t, desktop.receipt)
+	code, stdout, stderr := invoke("auth", "whoami", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
+}
+
+func TestAutomaticSelectionKeepsDesktopOnCredentialEnvironmentConflict(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	newTarget(t, registry, "desktop")
-	code, stdout, stderr := invoke("auth", "whoami", "--json")
-	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_UNAVAILABLE")
-	if !strings.Contains(stderr, "--session desktop auth whoami") {
-		t.Fatalf("expected desktop query hint, got %q", stderr)
-	}
+	web := newTarget(t, registry, "web")
+	t.Setenv(envStore, web.binding.Directory)
+	code, stdout, stderr := invoke("auth", "token", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_BINDING_MISMATCH")
 }
 
 func TestUsesPlatformRegistrationDirectory(t *testing.T) {
@@ -249,7 +308,7 @@ func TestRejectsInvalidInstallationOrBindingBeforeLaunching(t *testing.T) {
 			started := filepath.Join(registry, "started")
 			t.Setenv("FORGE_LAUNCHER_TEST_STARTED", started)
 			tt.invalidate(t, fixture)
-			code, stdout, stderr := invoke("auth", "token", "--json")
+			code, stdout, stderr := invoke("--session", "web", "auth", "token", "--json")
 			expectLauncherError(t, code, stdout, stderr, tt.code)
 			if _, err := os.Stat(started); !os.IsNotExist(err) {
 				t.Fatalf("a child ran for an invalid target: %v", err)
@@ -274,7 +333,8 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registry := isolateLauncherEnv(t)
-			fixture := newTarget(t, registry, "web")
+			newTarget(t, registry, "web")
+			fixture := newTarget(t, registry, "desktop")
 			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", tt.path(fixture))
 			t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "streams")
 			code, stdout, stderr := invoke("auth", "token", "--json")
@@ -289,7 +349,8 @@ func TestDiscardsBothAuthStreamsWhenEvidenceChangesDuringCall(t *testing.T) {
 func TestPreservesExistingChildErrorAndExitCode(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	newTarget(t, registry, "web")
-	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "signed-out")
+	newTarget(t, registry, "desktop")
+	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "desktop signed-out")
 	code, stdout, stderr := invoke("auth", "token", "--json")
 	if code != 2 || stdout != "" || stderr != "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}\n" {
 		t.Fatalf("result = %d, %q, %q", code, stdout, stderr)
@@ -312,23 +373,32 @@ func TestLimitsChildOutputAndSuppressesUnexpectedNodeDiagnostics(t *testing.T) {
 }
 
 func TestManagementPassesArgsAndStandardInputExactlyOnce(t *testing.T) {
-	registry := isolateLauncherEnv(t)
-	fixture := newTarget(t, registry, "desktop")
-	t.Setenv("HELUO_IAM_DESKTOP", "1")
-	file := filepath.Join(registry, "child invocation count")
-	t.Setenv("FORGE_LAUNCHER_TEST_STARTED", file)
-	t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", fixture.receipt)
 	args := []string{"client-secret", "replace", "--issuer=https://corp.example", "--client-id", "synthetic id", "--method", "client_secret_basic",
 		"--ref", "synthetic-ref", "--old-issuer", "https://corp.example", "--old-client-id", "old-id", "--old-method", "client_secret_post"}
 	const stdin = "\ufeffsynthetic management input\r\n"
-	var stdout, stderr bytes.Buffer
-	code := run(args, strings.NewReader(stdin), &stdout, &stderr)
-	value := decodeChildResponse(t, code, stdout.String(), stderr.String())
-	if !reflect.DeepEqual(value.Args, args) || value.Desktop != "1" || value.Input != stdin {
-		t.Fatalf("management invocation = %+v", value)
-	}
-	if got := string(readFixtureFile(t, file)); got != "called\n" {
-		t.Fatalf("child invocation count = %q", got)
+	for _, session := range []string{"web", "desktop"} {
+		t.Run(session, func(t *testing.T) {
+			registry := isolateLauncherEnv(t)
+			web := newTarget(t, registry, "web")
+			desktop := newTarget(t, registry, "desktop")
+			selected := web
+			if session == "desktop" {
+				t.Setenv(envDesktop, "1")
+				selected = desktop
+			}
+			file := filepath.Join(registry, "child invocation count")
+			t.Setenv("FORGE_LAUNCHER_TEST_STARTED", file)
+			t.Setenv("FORGE_LAUNCHER_TEST_CHANGE", selected.receipt)
+			var stdout, stderr bytes.Buffer
+			code := run(args, strings.NewReader(stdin), &stdout, &stderr)
+			value := decodeChildResponse(t, code, stdout.String(), stderr.String())
+			if !reflect.DeepEqual(value.Args, args) || value.AccountPrefix != selected.binding.AccountPrefix || value.Input != stdin {
+				t.Fatalf("management invocation = %+v", value)
+			}
+			if got := string(readFixtureFile(t, file)); got != "called\n" {
+				t.Fatalf("child invocation count = %q", got)
+			}
+		})
 	}
 }
 
@@ -525,9 +595,11 @@ func fixtureChild() int {
 		fmt.Fprintln(os.Stdout, "synthetic child token")
 		fmt.Fprintln(os.Stderr, "synthetic child diagnostic")
 		return 0
-	case "signed-out":
-		fmt.Fprintln(os.Stderr, "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}")
-		return 2
+	case "desktop signed-out":
+		if os.Getenv(envDesktop) == "1" {
+			fmt.Fprintln(os.Stderr, "{\"error\":{\"code\":\"IAM_NOT_SIGNED_IN\",\"message\":\"synthetic\"}}")
+			return 2
+		}
 	case "too much output":
 		fmt.Fprint(os.Stdout, strings.Repeat("x", 2<<20))
 		return 0

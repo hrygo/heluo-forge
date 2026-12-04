@@ -6,13 +6,15 @@
 
 **验证结果与限制**：本机合成测试不证明目标平台耐久提交、企业 IAM/UAG、真实授权或工具入口；未知 provider 不获写入信任，退出及远端撤销未知不报告成功。墓碑不等于物理删除；Client 走 interim route。
 
-**用户级 CLI 分发**（2026-12-04，macOS arm64 隔离环境）。用 Node 24.21.0、DSH 0.2.2-rc.5、Go 1.27.4 制作并解包合成员工 ZIP。Web 使用包内安装脚本，桌面 profile 使用桌面安装入口，两个真实 DSH Host 均生成凭据绑定回执。Host 正常退出后，新开的 zsh 登录环境按名称解析 `heluo-forge`，默认 Web、显式桌面和覆盖桌面环境的显式 Web 均读回预期的登录状态、issuer 和 subject。初次挂载前及离线修改 Web 配置后，Web 查询退出 4 且 stdout 为空，后者不影响桌面查询。Node 直接调用桌面取票，返回预期的合成字节。删除共享命令后可恢复，撤销一端保留另一端，撤销最后一端移除产品入口。
+**用户级 CLI 分发**（2026-12-04，方案 V1.3 的选择规则，macOS arm64 隔离环境）。用 Node 24.21.0、DSH 0.2.2-rc.5、Go 1.27.4 制作并解包合成员工 ZIP。Web 使用包内安装脚本，桌面 profile 使用桌面安装入口，两个真实 DSH Host 均生成凭据绑定回执。Host 正常退出后，新开的 zsh 登录环境按名称解析 `heluo-forge`，默认 Web、显式桌面和覆盖桌面环境的显式 Web 均读回预期的登录状态、issuer 和 subject。初次挂载前及离线修改 Web 配置后，Web 查询退出 4 且 stdout 为空，后者不影响桌面查询。Node 直接调用桌面取票，返回预期的合成字节。删除共享命令后可恢复，撤销一端保留另一端，撤销最后一端移除产品入口。
 
 四端启动器完成交叉构建。提交 `e6591f4a` 的 Windows x64 托管 runner 用 Node `execFile()` 从含空格的 PATH 目录直接调用原生启动器，并核验当前用户 Path 的登记、修复与撤销。Linux x64、ARM64 托管 runner 的启动器测试通过。图形安装包、Windows NSIS 实机卸载、Linux 目标机安装和企业 IAM 仍按平台验收。[托管检查](https://github.com/hrygo/heluo-forge/actions/runs/47260596445) · [方案与平台验收表](../../plans/2026-12-04-iam-cli-distribution.md#7-产品验收)
 
 **CLI 绑定与分发回归**（2026-12-04，`ea6aeee2`，macOS arm64 隔离验证）。DSH 0.2.2-rc.5 启动 Web 和 `heluo-desktop` 专用 profile。Host 正常退出后，启动器读取所选端的预期合成主体。绑定代号切换时保留旧回执，查询退出 4 且 stdout 为空。profile 的组合顺序为旧研发在前、新底座在后时，真实 Host 解析到旧策略，启动器拒绝读取并保持 stdout 为空。策略门禁用例使用 DSH 的 `pwsh` 工具名和命令字段，验证取票被拒、身份自查可执行。发布用例覆盖 SHA 一致但架构错误的资产。安装回归覆盖新版不能启动时保留共享命令、存活安装恢复入口、撤销失败时保留已装插件和新 bash、zsh 进程按名称解析命令。该提交的五项必需检查通过，Windows 作业验证了 `execFile()` 按名称调用和当前用户 Path 的登记、修复与清理。[绑定回归](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [策略回归](../../../packages/forge-policy/test/gate-store.test.mjs) · [安装回归](../../../tests/iam-cli-registration.test.mjs) · [产物回归](../../../tests/stage-desktop-payload.test.mjs) · [PR 检查](https://github.com/hrygo/heluo-forge/pull/659/checks)
 
 **CLI 参数兼容与 Host 挂载故障**（2026-12-04，`ea6aeee2`，Node.js 24.21.0，macOS arm64）。从工作区直接执行 IAM CLI 脚本并在 `auth whoami --json` 后附加 `--verbose`，实测退出 64。旧入口对这类额外参数未做校验。另以合成 Web profile、有效 CLI 登记和内存后端直接调用凭据插件 `apply()`。绑定代号路径被同名目录占用时抛出 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED`，`credentials` 服务未发布。对照组路径可写时服务挂载成功。目标机的真实权限、文件占用、Host 登录及恢复结果待验。[IAM CLI 解析](../../../packages/forge-iam/bin/heluo-forge.mjs) · [凭据插件挂载](../../../packages/forge-credentials-keychain/src/index.mjs)
+
+**默认优先桌面**（2026-12-04，macOS arm64，Go 1.27.4、Node 24.21.0）。本机编译的 `heluo-forge` 从隔离 PATH 启动，调用实际 IAM 脚本读取两个隔离 SQLite 库中的合成账号。10 项探针覆盖只装桌面、两端共存、显式 Web、默认取票、桌面回执切换后选择 Web、固定桌面失败、桌面恢复以及桌面退出后的身份与取票结果。安装登记与 Host 回执为测试夹具。启动器 `go test -count=1 ./...` 通过 67 项断言用例，覆盖冲突环境、运行期间绑定变更和密钥管理选端。桌面壳离线用例验证首启登记失败后重启修复，以及从托盘重新登记。新规则的成品安装包验收按平台记录。[启动器回归](../../../services/forge-cli-launcher/main_test.go) · [托盘修复回归](../../../services/forge-desktop/test/shell.test.mjs)
 
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 

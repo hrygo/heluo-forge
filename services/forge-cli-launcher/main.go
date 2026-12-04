@@ -28,7 +28,8 @@ const usage = `用法：
   heluo-forge --help
   heluo-forge --version
 
-  省略 --session 时，HELUO_IAM_DESKTOP=1 选择桌面版；其余选择 Web 版。
+  auth 省略 --session 时优先选通过安装与绑定校验的桌面版，否则检查 Web 版。
+  HELUO_IAM_DESKTOP=1 固定选择桌面版，显式 --session 优先。
   client-secret 从标准输入读取原始 UTF-8 字节。
 `
 
@@ -47,7 +48,7 @@ type invocation struct {
 }
 
 func parseInvocation(args []string) (invocation, bool) {
-	session := "web"
+	var session string
 	if os.Getenv(envDesktop) == "1" {
 		session = "desktop"
 	}
@@ -56,6 +57,9 @@ func parseInvocation(args []string) (invocation, bool) {
 			if arg == "--session" || strings.HasPrefix(arg, "--session=") {
 				return invocation{}, false
 			}
+		}
+		if session == "" {
+			session = "web"
 		}
 		return invocation{session: session, args: args, management: true}, true
 	}
@@ -70,7 +74,7 @@ func parseInvocation(args []string) (invocation, bool) {
 	if jsonOutput && args[2] != "--json" {
 		return invocation{}, false
 	}
-	return invocation{session: session, args: append([]string{"--session", session}, args...), json: jsonOutput}, true
+	return invocation{session: session, args: args, json: jsonOutput}, true
 }
 
 type diagnostic struct {
@@ -79,9 +83,10 @@ type diagnostic struct {
 }
 
 var (
-	targetUnavailable  = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "所选会话的命令行目标不可用，请检查对应安装或运行修复。"}
-	targetIncompatible = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "所选会话的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
-	bindingMismatch    = diagnostic{"IAM_CLI_BINDING_MISMATCH", "所选会话的凭据绑定尚未确认或已变化，请检查凭据环境变量并启动对应 Host。"}
+	targetUnavailable   = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "所选会话的命令行目标不可用，请检查对应安装或运行修复。"}
+	targetNotRegistered = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "所选会话的命令行目标尚未登记，请安装对应产品或运行修复。"}
+	targetIncompatible  = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "所选会话的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
+	bindingMismatch     = diagnostic{"IAM_CLI_BINDING_MISMATCH", "所选会话的凭据绑定尚未确认或已变化，请检查凭据环境变量并启动对应 Host。"}
 )
 
 func report(stderr io.Writer, jsonOutput bool, failure *diagnostic) int {
@@ -115,17 +120,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !ok {
 		return report(stderr, call.json, &targetUnavailable)
 	}
-	target, failure := loadTarget(registryDir, call.session)
+	session := call.session
+	if session == "" {
+		session = "desktop"
+	}
+	target, failure := loadTarget(registryDir, session)
+	if failure != nil && call.session == "" {
+		web, webFailure := loadTarget(registryDir, "web")
+		// Keep the desktop diagnostic when Web has no registration to use or repair.
+		if webFailure != &targetNotRegistered {
+			session, target, failure = "web", web, webFailure
+		}
+	}
 	if failure != nil {
 		return report(stderr, call.json, failure)
 	}
-	env, ok := resolvedEnvironment(call.session, target.binding)
+	env, ok := resolvedEnvironment(session, target.binding)
 	if !ok {
 		return report(stderr, call.json, &bindingMismatch)
 	}
 
 	var childOut, childErr limitedOutput
-	cmd := exec.Command(target.node, append([]string{target.entry}, call.args...)...)
+	childArgs := []string{target.entry}
+	if !call.management {
+		childArgs = append(childArgs, "--session", session)
+	}
+	cmd := exec.Command(target.node, append(childArgs, call.args...)...)
 	cmd.Env = env
 	cmd.Stdout = &childOut
 	cmd.Stderr = &childErr
@@ -136,7 +156,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	err := cmd.Run()
 
 	if !call.management {
-		current, failure := loadTarget(registryDir, call.session)
+		current, failure := loadTarget(registryDir, session)
 		if failure != nil {
 			return report(stderr, call.json, failure)
 		}

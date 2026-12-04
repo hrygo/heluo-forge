@@ -69,12 +69,8 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 	var target launchTarget
 	registered, err := readMetadata(filepath.Join(directory, session+".json"))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) && session == "web" {
-			if alternate, err := os.Stat(filepath.Join(directory, "desktop.json")); err == nil && alternate.Mode().IsRegular() {
-				missingWeb := targetUnavailable
-				missingWeb.Message = "Web 版命令行目标未登记。查询桌面版请运行 heluo-forge --session desktop auth whoami。"
-				return target, &missingWeb
-			}
+		if errors.Is(err, fs.ErrNotExist) {
+			return target, &targetNotRegistered
 		}
 		if errors.Is(err, errInvalidMetadata) {
 			return target, &targetIncompatible

@@ -487,9 +487,9 @@ export interface IamView {
 
 #### 5.5.2 CLI 访问规范与退出码
 
-- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先于 `HELUO_IAM_DESKTOP=1`，无选项且未继承该值时选择 Web。额外参数或非法选项在打开凭据库前返回 64。`whoami` 与取票共用选择规则。`whoami` 始终读取本地记录，取票可按配置使用 Host 桥接。
-- **用户级安装**：命令调用所选安装登记的 Node 和 IAM 脚本。Host 每次激活先更换绑定代号，启动就绪且生效的取票策略与底座交付物相符后，发布该代号对应的目录与命名空间回执。启动器核对安装、配置指纹和当前回执。缺失、混装或冲突时退出 4。读取完成前再次核对，期间证据发生变化时丢弃本次结果。[分发与会话选择方案](../../plans/2026-12-04-iam-cli-distribution.md)
-- **绑定代号写入失败**。受管 profile 已有安装登记时，凭据插件必须在挂载前更新当前代号，使上次绑定失效。更新失败以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断该插件挂载，可能影响依赖该凭据服务的 Host 登录。Host 已挂载但当前回执缺失时，CLI 返回 `IAM_CLI_BINDING_MISMATCH` 和退出码 4。[隔离复现](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-credentials-keychain/src/cli-binding.mjs)
+- **会话选择**。`heluo-forge [--session web|desktop] auth whoami|token [--json]`。前置选项优先，其次 `HELUO_IAM_DESKTOP=1` 固定选桌面。启动器自动选择时，先校验桌面安装与绑定，再检查 Web。选定后，从该端返回账号状态、令牌或错误。额外参数或非法选项在打开凭据库前返回 64。`whoami` 始终读取本地记录，取票可按配置使用 Host 桥接。
+- **用户级安装**。命令调用所选安装登记的 Node 和 IAM 脚本。Host 每次激活先更换绑定代号，启动就绪且生效的取票策略与底座交付物相符后，发布该代号对应的目录与命名空间回执。启动器核对安装、配置指纹和当前回执。指定端校验失败、自动选择时两端均无效或所选绑定与调用环境冲突时退出 4。读取完成前再次核对，期间证据发生变化时丢弃本次结果。[分发与会话选择方案](../../plans/2026-12-04-iam-cli-distribution.md)
+- **绑定代号写入失败**。受管 profile 已有安装登记时，凭据插件必须在挂载前更新当前代号，使上次绑定失效。更新失败以 `KEYCHAIN_CLI_BINDING_REVOKE_FAILED` 中断该插件挂载，可能影响依赖该凭据服务的 Host 登录。指定端的 Host 已挂载但当前回执缺失时，CLI 返回 `IAM_CLI_BINDING_MISMATCH` 和退出码 4。[隔离复现](../verification/forge-iam.md) · [凭据插件实现](../../../packages/forge-credentials-keychain/src/cli-binding.mjs)
 - **Host 桥接通道**：设置 `HELUO_FORGE_IAM_URL` 后，读取凭据库中的 `HELUO_IAM_BRIDGE_TOKEN` 能力值向 Host 请求令牌，共享 Host 刷新结果。Host 核验 issuer 信任上下文；CLI 回读会话并核对当前令牌与 Host 响应。缺少 `sessionInstanceId` 的会话不被采用；退出 pending、结果未确认或回读不匹配时拒绝返回令牌，Host 不可达不自动改走离线直读；
 - **能力值初始化**：Host 使用受信联合存储在同一条件提交中初始化能力引用和加密内部记录 `heluo-iam/bridge-capability`；并发冲突只允许读取已完成的结果。两者不一致、提交结果未知或凭据绑定失效时拒绝，未知提交不自动重发；
 - **离线直读通道**：未配置 Host 地址时，通过凭据包的只读入口读取有效令牌，不等待刷新，也不返回刷新 pending 的旧令牌；令牌临近过期或已过期时要求通过 Host 续期或重新认证；

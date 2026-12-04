@@ -45,7 +45,6 @@ func TestWindowsExecFileResolvesNativeLauncherByName(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	t.Setenv("PATH", launcherDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("ComSpec", filepath.Join(executables, "shell must not run.exe"))
-	t.Setenv("HELUO_IAM_DESKTOP", "0")
 	web := newTarget(t, registry, "web")
 	desktop := newTarget(t, registry, "desktop")
 	entry := []byte(`
@@ -68,7 +67,7 @@ process.stdout.write(JSON.stringify({
 	writeFixtureFile(t, driver, []byte(`
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-const argv = ['--session', 'desktop', 'auth', 'whoami', '--json'];
+const argv = ['auth', 'whoami', '--json'];
 const { stdout, stderr } = await promisify(execFile)('heluo-forge', argv);
 process.stdout.write(stdout);
 process.stderr.write(stderr);
