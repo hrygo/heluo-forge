@@ -325,20 +325,55 @@ test('repair and withdrawal accept aliases of the same physical DSH home', { ski
     interrupted.mock.restore();
     syncBuiltinESMExports();
   }
-  assert.equal(registerCli(viaAlias).status, 'registered');
+  const interruptedRecord = read(registry);
+  const other = f.profile('desktop', join(f.home, 'other-dsh'));
+  rmSync(alias);
+  symlinkSync(other.env.DSH_HOME, alias, 'dir');
+  assert.throws(() => registerCli(viaAlias), { code: 'IAM_CLI_TARGET_CONFLICT' });
+  assert.equal(registerCli(desktop).status, 'registered');
   assert.equal(JSON.parse(read(registry)).profileDir, realpathSync(desktop.profileDir));
   assert.equal(read(marker), read(registry));
   assert.notEqual(JSON.parse(read(registry)).installId, JSON.parse(legacy).installId);
 
-  const release = beginCliUpdate(viaAlias);
+  writeFileSync(registry, interruptedRecord);
+  writeFileSync(marker, legacy);
+  const release = beginCliUpdate(desktop);
   try {
     assert.equal(existsSync(registry), false);
-    assert.equal(existsSync(join(desktop.profileDir, '.heluo-iam-cli-target.json')), false);
+    assert.equal(existsSync(marker), false);
   } finally { release(); }
-  registerCli(viaAlias);
-  unregisterCli(desktop);
+
+  writeFileSync(registry, interruptedRecord);
+  writeFileSync(marker, legacy);
+  assert.equal(unregisterCli(desktop), true);
   assert.equal(existsSync(registry), false);
   assert.equal(existsSync(commandPath), false);
+});
+
+test('case variants share registration only if they name the same physical DSH home', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const original = f.profile('desktop', join(f.home, 'CapitalizedRoot'));
+  const alternate = join(f.home, 'capitalizedroot');
+  registerCli(original);
+  const registry = join(f.registry, 'desktop.json');
+  const before = read(registry);
+  const sameRoot = existsSync(alternate);
+  const request = f.profile('desktop', alternate);
+  if (sameRoot) {
+    assert.equal(registerCli(request).status, 'registered');
+    assert.equal(read(registry), before);
+    const release = beginCliUpdate(request);
+    release();
+    assert.equal(existsSync(registry), false);
+    assert.equal(registerCli(original).status, 'registered');
+    assert.equal(unregisterCli(request), true);
+    assert.equal(existsSync(registry), false);
+  } else {
+    for (const action of [registerCli, beginCliUpdate, unregisterCli]) {
+      assert.throws(() => action(request), { code: 'IAM_CLI_TARGET_CONFLICT' });
+      assert.equal(read(registry), before);
+    }
+  }
 });
 
 test('repair and withdrawal cannot take over registration through a retargeted DSH home alias', { skip: !posix }, (t) => {

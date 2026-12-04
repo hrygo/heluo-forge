@@ -110,15 +110,8 @@ func loadTarget(directory, session string) (launchTarget, *diagnostic) {
 	if err != nil || pathKey(realProfile) != pathKey(filepath.Join(realRoot, "profiles", profileName)) {
 		return target, &targetIncompatible
 	}
-	if explicitRoot := strings.TrimSpace(os.Getenv("DSH_HOME")); explicitRoot != "" {
-		absolute, err := filepath.Abs(explicitRoot)
-		if err != nil {
-			return target, &targetIncompatible
-		}
-		explicitReal, err := filepath.EvalSymlinks(absolute)
-		if err != nil || pathKey(explicitReal) != pathKey(realRoot) {
-			return target, &targetIncompatible
-		}
+	if explicitRoot := strings.TrimSpace(os.Getenv("DSH_HOME")); explicitRoot != "" && !sameDirectory(explicitRoot, realRoot) {
+		return target, &targetIncompatible
 	}
 
 	marker, err := readMetadata(filepath.Join(profile, ".heluo-iam-cli-target.json"))
@@ -361,12 +354,9 @@ func sameDirectory(first, second string) bool {
 	if err != nil {
 		return false
 	}
-	if pathKey(first) == pathKey(second) {
-		return true
-	}
-	firstReal, firstErr := filepath.EvalSymlinks(first)
-	secondReal, secondErr := filepath.EvalSymlinks(second)
-	return firstErr == nil && secondErr == nil && pathKey(firstReal) == pathKey(secondReal)
+	firstInfo, firstErr := os.Stat(first)
+	secondInfo, secondErr := os.Stat(second)
+	return firstErr == nil && secondErr == nil && firstInfo.IsDir() && secondInfo.IsDir() && os.SameFile(firstInfo, secondInfo)
 }
 
 func validValue(value string) bool {

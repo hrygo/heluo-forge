@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-036 |
 | 文档名称 | 小原办公 IAM 命令行工具分发与会话选择方案 |
-| 版本 | V1.13 |
+| 版本 | V1.14 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -90,7 +90,7 @@ heluo-forge [--session web|desktop] auth token [--json]
 | Linux | `$HOME/.local/bin/heluo-forge` | `$HOME/.local/share/heluo-forge/cli` |
 | Windows | `%LOCALAPPDATA%\HeluoForge-CLI\bin\heluo-forge.exe` | `%LOCALAPPDATA%\HeluoForge\cli` |
 
-标准 Web 员工安装器仅登记 `web`，小原办公桌面首启仅登记 `heluo-desktop`，对外选择值分别为 `web`、`desktop`。自有 App、临时 UAT 和自定义命名的 DSH profile 继续使用各自安装目录中的入口。调用方显式指定 `DSH_HOME` 时，登记必须属于同一个物理根目录。相对值按调用进程的工作目录解析；同一物理 profile 的路径别名不影响 Host 确认、修复或撤销。来自不同根目录的安装不得静默接管已有目标。Linux 的登记目录、共享入口和安装锁都以同一个用户主目录为基准，`XDG_DATA_HOME` 仍按凭据包规则参与凭据目录选择。
+标准 Web 员工安装器仅登记 `web`，小原办公桌面首启仅登记 `heluo-desktop`，对外选择值分别为 `web`、`desktop`。自有 App、临时 UAT 和自定义命名的 DSH profile 继续使用各自安装目录中的入口。调用方显式指定 `DSH_HOME` 时，登记必须属于同一个物理根目录。相对值按调用进程的工作目录解析。同一物理 profile 的路径别名可用于 Host 确认、修复或撤销，包括大小写不敏感卷上的大小写别名。来自不同根目录的安装不得静默接管已有目标。Linux 的登记目录、共享入口和安装锁都以同一个用户主目录为基准，`XDG_DATA_HOME` 仍按凭据包规则参与凭据目录选择。
 
 安装成功和凭据绑定生效分别取证。记录按职责归属安装器和 Host。
 
@@ -99,6 +99,8 @@ heluo-forge [--session web|desktop] auth token [--json]
 | 用户级安装登记 `web.json` 或 `desktop.json` | 安装器核验制品成功后原子发布，并在 profile 保存同一份 `.heluo-iam-cli-target.json` 供 Host 读取 | 协议版本、形态、安装代号、profile 的物理路径、Node 的绝对路径、安装证据文件及 IAM 入口摘要。脚本位置按固定包内相对路径推导 |
 | profile 内的当前绑定代号 `.heluo-iam-cli-binding.json` | 内置凭据插件每次激活时原子更新 | 唯一指定当前回执。更新代号后，旧激活只能写入自己的回执 |
 | profile 内的绑定回执 `.heluo-iam-cli-binding-<bindingId>.json` | 内置凭据插件在对应 Host 启动、企业 IAM 就绪且实际策略核验通过后原子写入 | 格式 `schema: 2`，含安装与绑定代号、凭据目录和密钥目录的规范路径及文件系统标识、service、account prefix、配置与生效策略指纹。回执缺失时本次绑定保持待定 |
+
+旧登记使用路径别名时，安装器核对原有两个副本后，先在用户级登记固定物理路径，保留旧安装代号及其他证据，再发布新代号的两个副本。迁移中断后，原物理 profile 可凭已固定的归属和同一代号的旧副本继续修复或撤销。缺少原物理归属且无法核对两个旧副本时保留登记，待恢复归属证明后处理。
 
 凭据插件激活受管 profile 时先更新绑定代号，再发布对应回执，正常退出时保留当前代号和回执。获取绑定锁或更新代号失败时，确认旧代号已经不可用即可继续挂载凭据服务。撤销有效的本地登记必须持绑定锁；无法证明旧绑定已停用时中止挂载。启动器核对绑定代号、回执、登记和配置指纹。指纹覆盖 profile 清单、DSH 生成的空根、profile 与 DSH 根的补丁层，以及实际载入的企业和研发组合包配置。官方组合须能确认来自锁定的宿主安装，不能仅凭作用域名称认定来源。
 

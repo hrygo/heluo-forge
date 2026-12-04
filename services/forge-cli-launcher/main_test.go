@@ -228,6 +228,26 @@ func TestExplicitDSHHomeCanUseSymlinkToRegisteredRoot(t *testing.T) {
 	decodeChildResponse(t, code, stdout, stderr)
 }
 
+func TestExplicitDSHHomeCaseVariantMustNameTheRegisteredRoot(t *testing.T) {
+	registry := isolateLauncherEnv(t)
+	target := newTarget(t, registry, "web")
+	alternate := filepath.Join(filepath.Dir(target.root), strings.ToLower(filepath.Base(target.root)))
+	t.Setenv("DSH_HOME", alternate)
+	if _, err := os.Stat(alternate); os.IsNotExist(err) {
+		if err := os.Mkdir(alternate, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		expectLauncherError(t, code, stdout, stderr, "IAM_CLI_TARGET_INCOMPATIBLE")
+	} else if err != nil {
+		t.Fatal(err)
+	} else {
+		t.Setenv(envStore, filepath.Join(alternate, filepath.Base(target.binding.Directory)))
+		code, stdout, stderr := invoke("auth", "whoami", "--json")
+		decodeChildResponse(t, code, stdout, stderr)
+	}
+}
+
 func TestRelativeDSHHomeAndCredentialDirectoryUseTheCallingDirectory(t *testing.T) {
 	registry := isolateLauncherEnv(t)
 	target := newTarget(t, registry, "web")

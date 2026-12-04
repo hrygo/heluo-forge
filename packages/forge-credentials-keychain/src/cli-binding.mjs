@@ -32,10 +32,10 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const ownEntry = fileURLToPath(new URL('./index.mjs', import.meta.url));
 const receiptPathOf = (dir, bindingId) => join(dir, `.heluo-iam-cli-binding-${bindingId}.json`);
 const pathKey = (path) => process.platform === 'win32' ? normalize(path).toLowerCase() : normalize(path);
-const samePath = (left, right) => pathKey(realpathSync(left)) === pathKey(realpathSync(right));
+const samePath = (left, right) => pathKey(realpathSync.native(left)) === pathKey(realpathSync.native(right));
 
 function isInside(directory, path) {
-  const child = relative(realpathSync(directory), realpathSync(path));
+  const child = relative(realpathSync.native(directory), realpathSync.native(path));
   return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
 }
 
@@ -408,7 +408,7 @@ export function prepareCliBinding(profile, {
     dir = normalize(target.profileDir);
     const root = dirname(dirname(dir));
     if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
-        || pathKey(realpathSync(dir)) !== pathKey(join(realpathSync(root), 'profiles', profile.name))) return null;
+        || pathKey(realpathSync.native(dir)) !== pathKey(join(realpathSync.native(root), 'profiles', profile.name))) return null;
   } catch { return null; } // Bad registration is not evidence to authorize this profile.
   // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();

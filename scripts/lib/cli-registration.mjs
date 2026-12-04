@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 const TARGET_FILE = '.heluo-iam-cli-target.json';
 const INSTALL_RECORD = '.heluo-enterprise-install.json';
@@ -145,8 +146,8 @@ function registrationPath(root, session) { return join(root, `${session}.json`);
 function physicalProfilePath(profileDir) {
   const root = dirname(dirname(profileDir));
   if (statIfPresent(root) === null) return profileDir;
-  const physical = join(realpathSync(root), 'profiles', basename(profileDir));
-  if (statIfPresent(profileDir) !== null && !equalPath(realpathSync(profileDir), physical)) {
+  const physical = join(realpathSync.native(root), 'profiles', basename(profileDir));
+  if (statIfPresent(profileDir) !== null && realpathSync.native(profileDir) !== physical) {
     fail('IAM_CLI_TARGET_CONFLICT');
   }
   return physical;
@@ -157,10 +158,22 @@ function assertSameProfile(record, profileDir, session, hasLocalProof) {
   if (record.schema !== 1 || record.session !== session || typeof record.profileDir !== 'string' || !isAbsolute(record.profileDir)) {
     fail('IAM_CLI_TARGET_CONFLICT');
   }
-  if (equalPath(record.profileDir, profileDir)) return;
+  if (record.profileDir === profileDir) return;
   // An older record can contain an alias. Only a copy in the requested
   // physical profile proves the alias still belongs to that installation.
-  if (!hasLocalProof || !equalPath(physicalProfilePath(record.profileDir), profileDir)) fail('IAM_CLI_TARGET_CONFLICT');
+  if (!hasLocalProof || physicalProfilePath(record.profileDir) !== profileDir) fail('IAM_CLI_TARGET_CONFLICT');
+}
+
+function readOwnedRegistration(currentBytes, localBytes, profileDir, session) {
+  const current = objectOf(currentBytes);
+  const local = objectOf(localBytes);
+  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
+  // An interrupted migration leaves the original generation at the already pinned root.
+  const pinnedLegacyCopy = current?.profileDir === profileDir
+    && typeof local?.profileDir === 'string' && isAbsolute(local.profileDir)
+    && isDeepStrictEqual(current, { ...local, profileDir });
+  if (!pinnedLegacyCopy) assertSameProfile(local, profileDir, session, true);
+  return current;
 }
 
 function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}) {
@@ -169,12 +182,10 @@ function withdraw(root, session, profileDir, { keepRegistryRecord = false } = {}
   const target = join(profileDir, TARGET_FILE);
   const currentBytes = read(path);
   const localBytes = read(target);
-  const current = objectOf(currentBytes);
-  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
-  assertSameProfile(objectOf(localBytes), profileDir, session, true);
+  const current = readOwnedRegistration(currentBytes, localBytes, profileDir, session);
   if (current !== null) {
     if (!keepRegistryRecord) rmSync(path);
-    else if (!equalPath(current.profileDir, profileDir)) {
+    else if (current.profileDir !== profileDir) {
       publish(path, json({ ...current, profileDir }), 0o600, currentBytes);
     }
   }
@@ -429,9 +440,7 @@ function publishRegistration(root, registration) {
   const marker = join(profileDir, TARGET_FILE);
   const currentBytes = read(path);
   const localBytes = read(marker);
-  const current = objectOf(currentBytes);
-  assertSameProfile(current, profileDir, session, localBytes !== null && currentBytes?.equals(localBytes));
-  assertSameProfile(objectOf(localBytes), profileDir, session, true);
+  const current = readOwnedRegistration(currentBytes, localBytes, profileDir, session);
   // Never revive a generation from one copy alone.
   if (typeof current?.installId === 'string' && current.installId.trim() !== '' && !current.installId.includes('\0')
       && localBytes !== null && currentBytes.equals(localBytes)
@@ -441,11 +450,14 @@ function publishRegistration(root, registration) {
   }
   const contents = json({ ...registration, installId: randomUUID() });
   withLock(root, 'registry', () => {
-    const migratingAlias = current !== null && !equalPath(current.profileDir, profileDir);
-    // Pin the global path before replacing the legacy copy that proved ownership.
-    if (migratingAlias) publish(path, contents, 0o600, currentBytes);
+    let expected = currentBytes;
+    if (current !== null && current.profileDir !== profileDir) {
+      // Preserve the proven generation until both copies can be replaced.
+      expected = Buffer.from(json({ ...current, profileDir }));
+      publish(path, expected, 0o600, currentBytes);
+    }
     publish(marker, contents, 0o600, localBytes);
-    if (!migratingAlias) publish(path, contents, 0o600, currentBytes);
+    publish(path, contents, 0o600, expected);
   });
 }
 

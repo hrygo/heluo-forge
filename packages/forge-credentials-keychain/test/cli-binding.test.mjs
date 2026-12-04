@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { activeCliPolicyDirectory, prepareCliBinding } from '../src/cli-binding.mjs';
@@ -339,6 +339,19 @@ test('equivalent DSH_HOME aliases publish using the registered Go input keys', (
     assert.ok(Object.hasOwn(inputs, path), path);
   }
   assert.equal(Object.hasOwn(inputs, f.profile.patchPath), false);
+});
+
+test('Host can publish for a registered root opened through an equivalent case variant', (t) => {
+  const f = fixture(t);
+  const home = join(dirname(f.home), basename(f.home).toUpperCase());
+  if (!existsSync(home)) return t.skip('case-sensitive fixture volume');
+  const dir = join(home, 'profiles', 'web');
+  const profile = { ...f.profile, home, dir, patchPath: join(dir, patch) };
+  const publish = prepareCliBinding(profile, f.options);
+  assert.equal(typeof publish, 'function');
+  assert.equal(publish(f.binding), true);
+  const { inputs } = JSON.parse(readFileSync(f.receiptPath(), 'utf8'));
+  assert.equal(Object.hasOwn(inputs, f.profile.patchPath), true);
 });
 
 test('the actual installation source must own a DSH bundle regardless of package scope', (t) => {
