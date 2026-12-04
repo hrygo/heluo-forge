@@ -41,6 +41,7 @@ const (
 	envService       = "HELUO_FORGE_KEYCHAIN_SERVICE"
 	envAccountPrefix = "HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX"
 	envManagement    = "HELUO_FORGE_CLI_MANAGEMENT"
+	managedSecretArg = "--managed-client-secret"
 )
 
 type invocation struct {
@@ -147,6 +148,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var childOut, childErr limitedOutput
 	childArgs := []string{target.entry}
 	if call.management {
+		// An older IAM entry must reject a managed write before reading stdin.
+		childArgs = append(childArgs, managedSecretArg)
 		proof, _ := json.Marshal(map[string]string{
 			"registry": registryDir, "session": session, "bindingId": target.binding.BindingID,
 			"registrationSha256": fmt.Sprintf("%x", sha256.Sum256(target.registrationBytes)),

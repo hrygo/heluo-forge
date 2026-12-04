@@ -38,6 +38,7 @@ const USAGE = `用法：
 `;
 
 const CLIENT_SECRET_CHANGED_MESSAGE = 'IAM 客户端密钥缺失或已变化，请核对本机预置后回到 DSH 重新登录';
+const MANAGED_SECRET_ARG = '--managed-client-secret';
 
 function fail(code, message, json) {
   if (json) process.stderr.write(`${JSON.stringify({ error: { code, message } })}\n`);
@@ -71,7 +72,7 @@ function storeOptions() {
   };
 }
 
-async function provisionClientSecret(operation, args) {
+async function provisionClientSecret(operation, args, managedInvocation) {
   const replacing = operation === 'replace';
   const stringOption = { type: 'string' };
   const options = { issuer: stringOption, 'client-id': stringOption, method: stringOption, ref: stringOption };
@@ -101,6 +102,13 @@ async function provisionClientSecret(operation, args) {
     return EXIT.USAGE;
   }
   try {
+    const management = process.env.HELUO_FORGE_CLI_MANAGEMENT;
+    const managed = managedInvocation || management !== undefined;
+    const keychain = await import('@heluo/forge-credentials-keychain');
+    const writeSecret = managed ? keychain.setManagedIamClientSecret : keychain.setIamClientSecret;
+    if (managed && (management === undefined || typeof writeSecret !== 'function')) {
+      throw Object.assign(new Error('the guarded IAM client secret writer is unavailable'), { code: 'IAM_CLI_BINDING_MISMATCH' });
+    }
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
     const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
@@ -108,11 +116,10 @@ async function provisionClientSecret(operation, args) {
       fail('IAM_CLIENT_SECRET_PROVISION_FAILED', '标准输入缺少密钥内容', false);
       return EXIT.UNAVAILABLE;
     }
-    const { setIamClientSecret } = await import('@heluo/forge-credentials-keychain');
-    await setIamClientSecret(scope, value, { ...storeOptions(), previousBinding, cliManagement: process.env.HELUO_FORGE_CLI_MANAGEMENT });
+    await writeSecret(scope, value, { ...storeOptions(), previousBinding }, management);
   } catch (error) {
     if (error.code === 'IAM_CLI_BINDING_MISMATCH') {
-      fail(error.code, '所选 Host 绑定已变化或正在维护，请检查绑定后重试。', false);
+      fail(error.code, '所选 Host 的绑定或管理入口不可用，请核对安装、绑定和维护状态后重试。', false);
     } else if (error.code === 'IAM_CLIENT_SECRET_BINDING_MISMATCH') {
       fail(error.code, replacing ? '未找到与旧绑定一致的 IAM 客户端密钥记录' : '该凭据引用已绑定其他 IAM 客户端配置', false);
     } else {
@@ -171,15 +178,16 @@ async function tokenFromHost(reader, baseUrl, bridgeRef) {
 }
 
 async function main(argv) {
-  const args = argv.slice(2);
+  const managedInvocation = argv[2] === MANAGED_SECRET_ARG;
+  const args = argv.slice(managedInvocation ? 3 : 2);
   if (args[0] === 'client-secret' && ['set', 'replace'].includes(args[1])) {
-    return provisionClientSecret(args[1], args.slice(2));
+    return provisionClientSecret(args[1], args.slice(2), managedInvocation);
   }
   const explicitSession = args[0] === '--session';
   const session = explicitSession ? args[1] : undefined;
   const authArgs = explicitSession ? args.slice(2) : args;
   const [command, action, format] = authArgs;
-  if ((explicitSession && session !== 'web' && session !== 'desktop')
+  if (managedInvocation || (explicitSession && session !== 'web' && session !== 'desktop')
     || command !== 'auth' || (action !== 'whoami' && action !== 'token')
     || authArgs.length > 3 || (format !== undefined && format !== '--json')) {
     process.stderr.write(USAGE);

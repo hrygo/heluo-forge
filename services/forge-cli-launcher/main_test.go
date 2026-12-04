@@ -540,7 +540,8 @@ func TestManagementPassesArgsAndStandardInputExactlyOnce(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := run(args, strings.NewReader(stdin), &stdout, &stderr)
 			value := decodeChildResponse(t, code, stdout.String(), stderr.String())
-			if !reflect.DeepEqual(value.Args, args) || value.AccountPrefix != selected.binding.AccountPrefix || value.Input != stdin {
+			if !reflect.DeepEqual(value.Args, append([]string{"--managed-client-secret"}, args...)) ||
+				value.AccountPrefix != selected.binding.AccountPrefix || value.Input != stdin {
 				t.Fatalf("management invocation = %+v", value)
 			}
 			var proof map[string]string
@@ -798,7 +799,7 @@ func fixtureChild() int {
 	}
 	args := os.Args[2:]
 	var input []byte
-	if len(args) > 0 && args[0] == "client-secret" {
+	if len(args) > 1 && args[0] == "--managed-client-secret" && args[1] == "client-secret" {
 		input, _ = io.ReadAll(os.Stdin)
 	}
 	json.NewEncoder(os.Stdout).Encode(childResponse{

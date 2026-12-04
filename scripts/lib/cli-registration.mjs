@@ -282,7 +282,7 @@ function shellFiles(env, home) {
   }
 }
 
-function editShellFile(path, remove) {
+function editShellFile(path, remove, recordOwnership) {
   const stat = statIfPresent(path);
   if (stat !== null && !stat.isFile()) return false;
   const original = read(path);
@@ -292,9 +292,11 @@ function editShellFile(path, remove) {
   const mode = stat === null ? 0o600 : stat.mode & 0o777;
   if (contents.includes(PATH_FRAGMENT_BLOCK)) {
     if (remove) publish(path, contents.replace(PATH_FRAGMENT_BLOCK, ''), mode, original);
+    else recordOwnership();
     return true;
   }
   if (remove || contents.includes(MARK_START) || contents.includes(MARK_END)) return false;
+  recordOwnership();
   publish(path, contents + PATH_FRAGMENT_BLOCK, mode, original);
   return true;
 }
@@ -381,9 +383,14 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath
   try { files = shellFiles(env, home); } catch { return false; }
   const changed = files.map((path) => {
     try {
-      if (!editShellFile(path, false)) return false;
-      if (!owner.shellFiles.includes(path)) owner.shellFiles.push(path);
-      return true;
+      return editShellFile(path, false, () => {
+        if (owner.shellFiles.includes(path)) return;
+        owner.shellFiles.push(path);
+        try { saveOwner(); } catch (error) {
+          owner.shellFiles.pop();
+          throw error;
+        }
+      });
     } catch { return false; } // Unwritable or managed startup files need manual PATH setup.
   });
   return changed.length > 0 && changed.every(Boolean);
@@ -455,9 +462,10 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
       const { pending, ...active } = ownership ?? {};
       const previous = ownership === null ? null
         : installedHash === pending?.sha256 ? { ...active, ...pending } : active;
-      // Receipt generations need the matching reader even if a prerelease was
-      // rebuilt without changing the employee package version.
-      const order = previous?.bindingSchema === 2 ? compareVersion(asset.version, previous.version) : 1;
+      // Repair upgrades older binding and management protocols even when
+      // the employee package version stays the same.
+      const compatible = previous?.bindingSchema === 2 && previous.managedClientSecret === true;
+      const order = compatible ? compareVersion(asset.version, previous.version) : 1;
       const ownedFile = bytes !== null && typeof previous?.fileID === 'string' && fileID(commandPath) === previous.fileID;
       if (installedHash !== null && installedHash !== previous?.sha256 && installedHash !== asset.sha256 && !ownedFile) {
         fail('IAM_CLI_TARGET_CONFLICT');
@@ -475,6 +483,7 @@ export function registerCli({ assetsRoot, node, session, profileDir, expectedTar
           sha256: retained ? installedHash : asset.sha256,
           version: retained ? previous.version : asset.version,
           bindingSchema: 2,
+          managedClientSecret: true,
           fileID: fileID(staged ?? commandPath),
         };
         const sameBin = windows && previous?.windowsPathBin === bin;

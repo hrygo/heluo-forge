@@ -213,7 +213,12 @@ export function installPolicy(ctx, rawConfig, native, owned, overrides = {}) {
     try {
       const declared = process.env[STORE_DIRECTORY_ENV];
       if (typeof declared === 'string' && declared.trim() !== '') {
-        if (canonicalize(declared) !== canonicalize(String(location.directory))) {
+        // The configured spelling can still match after an alias moves.
+        // Only the paths used by the mounted backend become guard roots.
+        const declaredRoot = canonicalize(declared);
+        const matchesStore = [location.directory, location.configuredDirectory]
+          .some((path) => typeof path === 'string' && canonicalize(path) === declaredRoot);
+        if (!matchesStore) {
           throw new PolicyCatalogError(
             'HELUO_FORGE_STORE_DIRECTORY disagrees with the keychain store location',
             'POLICY_STORE_DIRECTORY_CONFLICT',

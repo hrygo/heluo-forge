@@ -127,19 +127,25 @@ test('the older remaining installation restores a missing compatible launcher', 
   assert.deepEqual(readFileSync(commandPath), first.cli, 'restores the surviving installation');
 });
 
-test('repair replaces a launcher for legacy binding receipts at the same package version', { skip: !posix }, (t) => {
-  const f = fixture(t);
-  const rebuilt = fixture(t, '0.1.0', 'current binding format');
-  const web = f.profile('web');
-  const { commandPath } = registerCli(web);
-  const ownerPath = join(f.registry, 'launcher.json');
-  const { bindingSchema, ...legacyOwner } = JSON.parse(read(ownerPath));
-  assert.equal(bindingSchema, 2);
-  writeFileSync(ownerPath, json(legacyOwner));
+test('repair replaces a launcher missing a binding capability at the same package version', { skip: !posix }, async (t) => {
+  for (const capability of ['bindingSchema', 'managedClientSecret']) {
+    await t.test(capability, (t) => {
+      const f = fixture(t);
+      const rebuilt = fixture(t, '0.1.0', 'current binding and managed writer');
+      const web = f.profile('web');
+      const { commandPath } = registerCli(web);
+      const ownerPath = join(f.registry, 'launcher.json');
+      const owner = JSON.parse(read(ownerPath));
+      delete owner[capability];
+      writeFileSync(ownerPath, json(owner));
 
-  assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
-  assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
-  assert.equal(JSON.parse(read(ownerPath)).bindingSchema, 2);
+      assert.equal(registerCli({ ...web, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
+      assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+      const repaired = JSON.parse(read(ownerPath));
+      assert.equal(repaired.bindingSchema, 2);
+      assert.equal(repaired.managedClientSecret, true);
+    });
+  }
 });
 
 test('a replacement failing the version check leaves the other target and launcher usable', { skip: !posix }, (t) => {
@@ -404,6 +410,41 @@ test('replacement ownership survives interruption on either side of promotion', 
     assert.equal(existsSync(commandPath), false);
     assert.equal(existsSync(ownerPath), false);
   });
+});
+
+test('last unregister restores POSIX startup files after a failure saving PATH ownership', { skip: !posix }, (t) => {
+  const f = fixture(t);
+  const web = f.profile('web');
+  const ownerPath = join(f.registry, 'launcher.json');
+  const [login, interactive] = ['.profile', '.bashrc'].map((file) => join(f.home, file));
+  const existing = '# existing configuration\n';
+  for (const path of [login, interactive]) writeFileSync(path, existing);
+  const write = fs.writeFileSync;
+  let failures = 0;
+  const restore = t.mock.method(fs, 'writeFileSync', (path, content, options) => {
+    if (typeof path === 'string' && path.startsWith(ownerPath + '.')
+        && JSON.parse(content).shellFiles.includes(interactive)) {
+      failures += 1;
+      throw Object.assign(new Error('synthetic failure recording interactive-shell ownership'), { code: 'EACCES' });
+    }
+    return write(path, content, options);
+  });
+  syncBuiltinESMExports();
+  let status;
+  try {
+    try { status = registerCli(web).status; } catch (error) { assert.equal(error.code, 'EACCES'); }
+  } finally {
+    restore.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const configuredLogin = read(login);
+  const configuredInteractive = read(interactive);
+  assert.equal(unregisterCli(web), true);
+  for (const path of [login, interactive]) assert.equal(read(path), existing);
+  assert.equal(failures, 1);
+  assert.equal(status, 'path-manual');
+  assert.match(configuredLogin, /# >>> Heluo Forge CLI >>>/u);
+  assert.equal(configuredInteractive, existing);
 });
 
 test('guarded uninstall does not claim a different desktop runtime was unregistered', { skip: !posix }, async (t) => {

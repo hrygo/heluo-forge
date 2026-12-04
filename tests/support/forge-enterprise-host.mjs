@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const inject = ['loader'];
@@ -41,6 +41,13 @@ export function apply(ctx) {
       if (input.waitForReady) {
         result.credentialsMounted = Boolean(root.get('credentials'));
         result.iamSignedIn = root.get('iam')?.getSession().signedIn ?? null;
+      }
+      if (input.moveStoreAlias) {
+        const { alias, next } = input.moveStoreAlias;
+        await rename(alias, alias + '.previous');
+        await symlink(next, alias, 'dir');
+        const { directory, keyDirectory } = root.get('credentials-store-location');
+        result.storeLocation = await Promise.all([realpath(directory), realpath(keyDirectory)]);
       }
       if (input.reload === 'drop-iam') {
         const hmr = root.get('hmr');

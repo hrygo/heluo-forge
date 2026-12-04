@@ -191,19 +191,34 @@ test('managed secret write verifies current binding and installation after readi
   ]);
   const scope = { issuer: 'https://iam.corp.example', clientId: 'fixture', method: 'client_secret_post', ref: 'fixture-managed-secret' };
   const input = 'synthetic-management-fixture';
-  const signalInput = `const stdin = process.stdin;
+  const management = JSON.stringify({
+    registry, session: 'web', bindingId, registrationSha256: digest(registration), bindingSha256: digest(binding),
+  });
+  const legacySelected = join(home, 'legacy-selected');
+  const legacyCalled = join(home, 'legacy-called');
+  const legacy = `import { writeFileSync } from 'node:fs';
+    // The old interface accepts an options object without recognizing the managed proof.
+    export async function setIamClientSecret() { writeFileSync(${JSON.stringify(legacyCalled)}, 'called'); }`;
+  const signalInput = `import { existsSync } from 'node:fs';
+    import { registerHooks } from 'node:module';
+    registerHooks({ resolve(specifier, context, next) {
+      if (specifier === '@heluo/forge-credentials-keychain' && existsSync(${JSON.stringify(legacySelected)})) {
+        return { url: ${JSON.stringify('data:text/javascript,' + encodeURIComponent(legacy))}, shortCircuit: true };
+      }
+      return next(specifier, context);
+    } });
+    const stdin = process.stdin;
     const iterate = stdin[Symbol.asyncIterator].bind(stdin);
     stdin[Symbol.asyncIterator] = () => { process.send('reading'); return iterate(); };`;
-  async function submit(beforeInput) {
+  async function submit(beforeInput, { marked = false, includeProof = true } = {}) {
     const child = fork(bin, [
+      ...(marked ? ['--managed-client-secret'] : []),
       'client-secret', 'set', '--issuer', scope.issuer, '--client-id', scope.clientId,
       '--method', scope.method, '--ref', scope.ref,
     ], { execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(signalInput)], env: {
       SystemRoot: process.env.SystemRoot, HELUO_FORGE_STORE_DIRECTORY: directory,
       HELUO_FORGE_KEYCHAIN_SERVICE: 'heluo-forge', HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX: 'iam',
-      HELUO_FORGE_CLI_MANAGEMENT: JSON.stringify({
-        registry, session: 'web', bindingId, registrationSha256: digest(registration), bindingSha256: digest(binding),
-      }),
+      HELUO_FORGE_CLI_MANAGEMENT: includeProof ? management : undefined,
     }, silent: true });
     let stdout = '';
     let stderr = '';
@@ -211,16 +226,18 @@ test('managed secret write verifies current binding and installation after readi
     child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
     const closed = once(child, 'close');
     try {
-      await Promise.race([once(child, 'message'), closed.then(() => assert.fail('CLI exited before reading stdin'))]);
-      await beforeInput?.();
+      if (beforeInput !== undefined) {
+        await Promise.race([once(child, 'message'), closed.then(() => assert.fail('CLI exited before reading stdin'))]);
+        await beforeInput();
+      }
     } finally {
       child.stdin.end(input);
     }
     const [code] = await closed;
     return { code, stdout, stderr };
   }
-  const assertRefused = async (beforeInput) => {
-    const { code, stdout, stderr } = await submit(beforeInput);
+  const assertRefused = async (beforeInput, options) => {
+    const { code, stdout, stderr } = await submit(beforeInput, options);
     assert.equal(code, 4);
     assert.equal(stdout, '');
     assert.match(stderr, /IAM_CLI_BINDING_MISMATCH/u);
@@ -234,7 +251,23 @@ test('managed secret write verifies current binding and installation after readi
     await writeFile(join(installationLease, `${process.pid}-abcdef`), '');
   });
   await rm(installationLease, { recursive: true });
-  const provisioned = await submit();
+  await assertRefused(async () => {
+    await writeFile(legacySelected, '');
+    await rm(join(registry, 'web.json'));
+    await rm(join(profileDir, '.heluo-iam-cli-target.json'));
+  });
+  await assertRefused();
+  await assert.rejects(readFile(legacyCalled), { code: 'ENOENT' });
+  // An in-flight older CLI can resolve the upgraded keychain after withdrawal.
+  await assert.rejects(setIamClientSecret(scope, input, {
+    directory, service: 'heluo-forge', accountPrefix: 'iam', cliManagement: management,
+  }), { code: 'IAM_CLI_BINDING_MISMATCH' });
+  await assert.rejects(readFile(join(directory, 'credentials.sqlite')), { code: 'ENOENT' });
+  await rm(legacySelected);
+  await writeFile(join(registry, 'web.json'), registration);
+  await writeFile(join(profileDir, '.heluo-iam-cli-target.json'), registration);
+  await assertRefused(undefined, { marked: true, includeProof: false });
+  const provisioned = await submit(undefined, { marked: true });
   assert.equal(provisioned.code, 0, provisioned.stderr);
   assert.match(provisioned.stdout, /已预置/u);
   assert.doesNotMatch(provisioned.stdout + provisioned.stderr, /synthetic-management-fixture/u);

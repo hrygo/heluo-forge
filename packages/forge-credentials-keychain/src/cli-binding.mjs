@@ -196,7 +196,7 @@ function shippedManifest(path) {
   return bytes.length === info.size ? JSON.parse(bytes) : null;
 }
 
-function stopStaleBinding(activationPath, targetPath, targetBytes) {
+function stopStaleBinding(activationPath, targetPath, targetBytes, canWithdraw) {
   try {
     const state = lstatSync(activationPath, { throwIfNoEntry: false });
     // Neither is selectable by readMetadata. A prepared older Host can write
@@ -205,7 +205,7 @@ function stopStaleBinding(activationPath, targetPath, targetBytes) {
     // Never infer revocation from a missing receipt: an older Host may still publish it.
     const marker = metadata(targetPath);
     if (marker === null) return 'registration-withdrawn';
-    if (!marker.equals(targetBytes)) return null;
+    if (!canWithdraw || !marker.equals(targetBytes)) return null;
     try { unlinkSync(targetPath); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
     return lstatSync(targetPath, { throwIfNoEntry: false }) === undefined ? 'registration-withdrawn' : null;
   } catch {
@@ -407,17 +407,17 @@ export function prepareCliBinding(profile, {
     if (!metadata(targetPath)?.equals(targetBytes)) return null;
     let previous;
     try { previous = JSON.parse(metadata(activationPath))?.bindingId; } catch { /* Replace invalid state. */ }
-    try {
-      publishJSON(activationPath, activation);
-    } catch (cause) {
-      const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes);
-      if (unavailable === null) throw cause;
-      onUnavailable?.(unavailable);
-      return null;
-    }
+    publishJSON(activationPath, activation);
     if (typeof previous === 'string' && BINDING_ID.test(previous)) removeReceipt(receiptPathOf(profile.dir, previous));
   } catch (cause) {
-    throw Object.assign(new Error('previous CLI credential binding could not be revoked', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+    // A lock failure allows only read-only proof that the old binding is
+    // already unavailable. Withdrawing a live marker requires the lease.
+    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes, release !== undefined);
+    if (unavailable === null) {
+      throw Object.assign(new Error('previous CLI credential binding could not be revoked', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+    }
+    onUnavailable?.(unavailable);
+    return null;
   } finally {
     release?.();
   }

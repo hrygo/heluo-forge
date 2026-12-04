@@ -188,15 +188,38 @@ function hostContext(profile) {
 const memoryConfig = () => ({ backend: createMemoryBackend(), allowEphemeral: true });
 
 function refuseFileOperation(t, operation, blockedPath) {
+  const matches = typeof blockedPath === 'function' ? blockedPath : (path) => path === blockedPath;
   const original = fs[operation];
   t.mock.method(fs, operation, (...args) => {
-    if (args[operation === 'renameSync' ? 1 : 0] === blockedPath) {
+    if (matches(args[operation === 'renameSync' ? 1 : 0])) {
       throw Object.assign(new Error('fixture file operation unavailable'), { code: 'EACCES' });
     }
     return original(...args);
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+}
+
+for (const priorBinding of [false, true]) {
+  test(`CLI lock failure respects Host activation with ${priorBinding ? 'an existing' : 'no'} binding`, async (t) => {
+    const f = fixture(t);
+    if (priorBinding) assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+    const lock = join(f.profile.dir, '.heluo-iam-cli-write.lock.');
+    refuseFileOperation(t, 'mkdirSync', (path) => typeof path === 'string' && path.startsWith(lock));
+    const { services, ctx, warnings } = hostContext(f.profile);
+    if (priorBinding) {
+      assert.throws(() => apply(ctx, memoryConfig()), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+      assert.equal(services.has('credentials'), false);
+      assert.equal(f.hasReceipt(), true);
+    } else {
+      const close = apply(ctx, memoryConfig());
+      assert.ok(services.has('credentials'));
+      assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用')));
+      assert.equal(existsSync(f.activation), false);
+      await close();
+    }
+    assert.equal(existsSync(f.target), true);
+  });
 }
 
 test('a directory blocking the CLI activation preserves Host credentials and the repairable registration', async (t) => {

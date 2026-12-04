@@ -212,15 +212,25 @@ export async function openCredentialReader({ directory, service, accountPrefix }
 }
 
 /** Provision only the dedicated IAM client record in the built-in store. */
-export async function setIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding, cliManagement } = {}) {
-  const write = async (assertCurrent) => {
-    const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
-    try {
-      if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-      await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding, assertCurrent);
-    } finally { await backend.close(); }
-  };
-  return cliManagement === undefined ? write() : withCliManagement(cliManagement, { directory, service, accountPrefix }, write);
+export async function setIamClientSecret(scope, value, options) {
+  // Retain the fence for a previous CLI that resolves this package mid-upgrade.
+  if (options?.cliManagement !== undefined) {
+    return setManagedIamClientSecret(scope, value, options, options.cliManagement);
+  }
+  return writeIamClientSecret(scope, value, options);
+}
+
+/** The user-level launcher requires the guarded port, including during upgrades. */
+export function setManagedIamClientSecret(scope, value, options, context) {
+  return withCliManagement(context, options, (assertCurrent) => writeIamClientSecret(scope, value, options, assertCurrent));
+}
+
+async function writeIamClientSecret(scope, value, { directory, service, accountPrefix, previousBinding } = {}, assertCurrent) {
+  const { backend, iamClientSecretRecords } = createDefaultBackend({ directory: storeDirectory(directory) });
+  try {
+    if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
+    await storeIamClientSecret(iamClientSecretRecords, namespacePrefixes({ service, accountPrefix }), scope, value, previousBinding, assertCurrent);
+  } finally { await backend.close(); }
 }
 
 export const Config = {
@@ -279,9 +289,8 @@ export function apply(ctx, rawConfig = {}) {
     try { cliStore = prepareCliStore(resolvedDirectory); }
     catch { /* A store without a physical directory proof cannot be published for the CLI. */ }
   }
-  const registered = builtinBackend ? createDefaultBackend({
-    directory: cliStore?.dataDirectory.path ?? resolvedDirectory,
-  }) : undefined;
+  const backendDirectory = cliStore?.dataDirectory.path ?? resolvedDirectory;
+  const registered = builtinBackend ? createDefaultBackend({ directory: backendDirectory }) : undefined;
   const backend = registered?.backend ?? result.value.backend;
   if (backend.available === false) {
     throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', backend.reason ?? 'keychain backend is unavailable');
@@ -369,11 +378,12 @@ export function apply(ctx, rawConfig = {}) {
       if (trust) disposers.push(ctx.provide(JOINT_STORE_SERVICE, trust));
       if (clientSecretPort) disposers.push(ctx.provide('iam-client-secret-source', clientSecretPort));
       // 注入的测试后端没有稳定目录。内置后端最后发布位置，标志全部服务就绪。
-      if (resolvedDirectory !== undefined) {
+      if (backendDirectory !== undefined) {
         const isDefault = (result.value.storeDirectory ?? '') === '';
         disposers.push(ctx.provide('credentials-store-location', Object.freeze({
-          directory: resolvedDirectory,
-          keyDirectory: resolvedDirectory + '.keys',
+          directory: backendDirectory,
+          keyDirectory: backendDirectory + '.keys',
+          ...(cliStore === undefined ? {} : { configuredDirectory: resolvedDirectory }),
           isDefault,
           source: isDefault ? 'platform-default' : 'config',
         })));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -139,6 +139,28 @@ test('环境变量与位置服务一致：arm 两根', () => {
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('已装载的存储目录别名重指向后，策略初始化仍保护实际存储', async (t) => {
+  const { base, directory, keyDirectory } = fixture();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const parent = join(base, 'volume');
+  const replacement = join(base, 'replacement');
+  mkdirSync(join(replacement, 'store'), { recursive: true });
+  symlinkSync(replacement, parent, 'junction');
+  const configuredDirectory = join(parent, 'store');
+  await withEnv(configuredDirectory, async () => {
+    const { ctx, hooks, native } = host({ location: { directory, keyDirectory, configuredDirectory, isDefault: false } });
+    installPolicy(ctx, {}, native);
+    assert.deepEqual(ctx.get('policy').storeDirectories(), [directory, keyDirectory]);
+    for (const path of [directory, keyDirectory]) {
+      const decision = await hooks.pre(execOf('glob', { path, pattern: '*.txt' }), async () => ({ kind: 'allow' }));
+      assert.equal(decision.code, 'POLICY_STORE_ACCESS_DENIED');
+    }
+    const decision = await hooks.pre(execOf('glob', { path: configuredDirectory, pattern: '*.txt' }),
+      async () => ({ kind: 'allow' }));
+    assert.equal(decision.kind, 'allow');
+  });
 });
 
 test('装配后的 pre 钩子拒绝读库与取票，工具体不执行', async () => {

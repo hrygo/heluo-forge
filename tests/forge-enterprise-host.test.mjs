@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -381,8 +381,8 @@ test('real offline suite lifecycle: native uninstall is preserved by an automati
   await verifyInstalledFoundation({ profile: fixture.profile, dsh, env: fixture.env, runtimePatch });
 });
 
-for (const { name, profile, overlay, disabledIam = false, obstruct = false, bound } of [
-  { name: 'Web before sign-in', profile: 'web', bound: true },
+for (const { name, profile, overlay, disabledIam = false, obstruct = false, bound, verifyLocation = false } of [
+  { name: 'Web before sign-in', profile: 'web', bound: true, verifyLocation: process.platform !== 'win32' },
   { name: 'Web with IAM disabled', profile: 'web', disabledIam: true, bound: false },
   { name: 'managed desktop', profile: 'heluo-desktop', overlay: 'foundation', bound: true },
   { name: 'desktop with an unrelated overlay', profile: 'heluo-desktop', overlay: 'other', bound: false },
@@ -405,7 +405,19 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
     const otherPatch = join(fixture.root, 'unrelated.patch.yml');
     if (overlay === 'other') writeFileSync(otherPatch, '- id: heluo-policy\n  config:\n    audit:\n      keepDays: 17\n');
     const args = overlay ? ['--patch', overlay === 'foundation' ? runtimePatch : otherPatch] : [];
-    const result = fixture.boot({ waitForReady: true }, ...args);
+    const first = join(fixture.root, 'mounted volume');
+    const next = join(fixture.root, 'replacement volume');
+    const alias = join(fixture.root, 'credential volume');
+    const directory = join(alias, 'credentials');
+    if (verifyLocation) {
+      mkdirSync(first);
+      mkdirSync(join(next, 'credentials'), { recursive: true, mode: 0o700 });
+      mkdirSync(join(next, 'credentials.keys'), { mode: 0o700 });
+      symlinkSync(first, alias, 'dir');
+      fixture.env.HELUO_FORGE_STORE_DIRECTORY = directory;
+      appendFileSync(join(dir, 'cordis.patch.yml'), `- id: heluo-credentials-keychain\n  config:\n    storeDirectory: ${JSON.stringify(directory)}\n`);
+    }
+    const result = fixture.boot({ waitForReady: true, ...(verifyLocation ? { moveStoreAlias: { alias, next } } : {}) }, ...args);
     assert.equal(result.credentialsMounted, true);
     assert.equal(existsSync(marker), true);
     if (disabledIam) {
@@ -426,6 +438,10 @@ for (const { name, profile, overlay, disabledIam = false, obstruct = false, boun
         assert.equal(proof.installId, installId);
         assert.equal(proof.bindingId, bindingId);
         assert.equal(proof.inputs[pipeline], hash(pipeline));
+        if (verifyLocation) {
+          assert.equal(proof.directory, directory, 'the CLI receipt continues to validate the configured alias');
+          assert.deepEqual(result.storeLocation, ['credentials', 'credentials.keys'].map((name) => realpathSync(join(first, name))));
+        }
       }
     }
   });
