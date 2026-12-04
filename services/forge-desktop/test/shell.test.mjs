@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { EMPLOYEE_PACKAGE_SCHEMA, identifyEmployeePackage, readFirstRunMarker, writeFirstRunMarker } from '../src/first-run.mjs';
 import { probeIam } from '../src/iam-probe.mjs';
+import { LOG_LEVELS, createShellLog, shellLogFileName } from '../src/log.mjs';
 import { createRuntime } from '../src/runtime.mjs';
 import { guidanceFor, startShell } from '../src/shell.mjs';
 import { createUpdateNoticeState } from '../src/update-notice-state.mjs';
@@ -71,16 +72,16 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
   const views = [];
   const trays = [];
   const applicationMenus = [];
-  const menuPopups = [];
   const messages = [];
   const externals = [];
+  const opened = [];
   const ipc = {};
   let answers = [];
 
@@ -122,15 +123,6 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.destroyed = true;
       this.emit('destroyed');
     }
-    reload() {
-      this.reloaded = true;
-    }
-    reloadIgnoringCache() {
-      this.reloadedIgnoringCache = true;
-    }
-    toggleDevTools() {
-      this.devToolsOpen = !this.devToolsOpen;
-    }
     setWindowOpenHandler(handler) {
       this.open = handler;
     }
@@ -167,8 +159,8 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.destroyed = false;
       this.own = {};
       this.size = [options.width, options.height];
-      // The window's own page (the title bar, where there is one), and the views laid out over it.
-      this.webContents = new Page({ failFiles: titleBarFails, bridgeType: bridgeMissing ? 'undefined' : 'object' });
+      // The window's own page: nothing is ever loaded in it, and the tests say so.
+      this.webContents = new Page();
       this.contentView = { children: [], addChildView: (view) => this.contentView.children.push(view) };
     }
     on(event, handler) {
@@ -342,11 +334,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       },
     },
     Tray,
+    // The shell builds the tray's menu and sets no application menu; a test says so.
     Menu: {
-      buildFromTemplate: (template) => Object.defineProperties(template, {
-        getMenuItemById: { value: (id) => template.flatMap(({ submenu }) => submenu ?? []).find((item) => item.id === id) ?? null },
-        popup: { value: (options) => menuPopups.push({ template, ...options }) },
-      }),
+      buildFromTemplate: (template) => template,
       setApplicationMenu: (menu) => applicationMenus.push(menu),
     },
     nativeImage: { createFromPath: (path) => ({ path }) },
@@ -355,6 +345,10 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       openExternal: (url) => {
         externals.push(url);
         return Promise.resolve();
+      },
+      openPath: (path) => {
+        opened.push(path);
+        return Promise.resolve('');
       },
     },
     dialog: {
@@ -374,9 +368,9 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     views,
     trays,
     applicationMenus,
-    menuPopups,
     messages,
     externals,
+    opened,
     session,
     sessions,
     ipc,
@@ -471,10 +465,26 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
  */
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
+/**
+ * The shell's log as the tests hold it: every line it was told, with its level,
+ * in order. As the real log's, `level` is the lowest level kept.
+ */
+function recordingLog({ directory, level = 'info' } = {}) {
+  const entries = [];
+  const threshold = LOG_LEVELS.indexOf(level);
+  const told = (name) => (event, fields) => {
+    const kept = LOG_LEVELS.indexOf(name) >= threshold;
+    if (kept) entries.push([name, event, fields]);
+    return kept;
+  };
+  return { entries, directory, debug: told('debug'), info: told('info'), warn: told('warn'), error: told('error') };
+}
+
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, appVersion, log, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
+  const shellLog = log ?? recordingLog();
   // `assets` reuses a package that already exists (typically one a first run consumed).
   const pkg = assets === undefined ? employeePackage(join(root, 'assets'), { version }) : { directory: assets, consumeSecret() {} };
   const processes = [];
@@ -511,8 +521,8 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     updateStatePath,
     updateProcessRunning,
     applyZipUpdate,
-    titleBarPage: '/brand/titlebar.html',
-    titleBarPreload: '/apps/window-chrome.preload.cjs',
+    log: shellLog,
+    ...(appVersion === undefined ? {} : { appVersion }),
     ...(updater === undefined ? {} : { updater }),
     ...(resolveUpdater === undefined ? {} : { resolveUpdater }),
     ...(spawnInstaller === undefined ? {} : { spawnInstaller }),
@@ -523,11 +533,15 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(probeIam === undefined ? {} : { probeIam }),
     allowMockIam,
   });
-  return { ...fx, root, pkg, processes, installs, exec, shell };
+  return { ...fx, root, pkg, processes, installs, exec, shell, entries: shellLog.entries };
 }
 
 // What the user and the system browser were shown. The window's own load address is not part of it.
 const shownAndOpened = (fx) => JSON.stringify({ messages: fx.messages, externals: fx.externals, trays: fx.trays.map((tray) => tray.toolTip) });
+
+/** What the shell told its log, one string per line, so that a whole sequence can be read at once. */
+const told = (fx) => fx.entries.map(([level, event, fields]) => `${level} ${event}${fields === undefined ? '' : ` ${JSON.stringify(fields)}`}`);
+const toldOf = (fx, event) => told(fx).filter((line) => line.endsWith(` ${event}`) || line.includes(` ${event} `));
 
 const desktopLogin = `${ORIGIN}/__heluo_desktop_iam__/sign-in`;
 const iamCallback = 'http://127.0.0.1:43211/iam/callback';
@@ -1513,127 +1527,51 @@ test('a second copy of the app leaves at once: one process owns the profile', as
   assert.equal(fx.installs.length, 0);
 });
 
-test('closing the window hides it with a tray and asks before quitting without a tray', async (t) => {
+test('closing the window hides it with a tray; without a tray it quits, and nobody is asked first', async (t) => {
   const fx = world(t);
   await fx.shell.outcome;
   const [window] = fx.windows;
   assert.equal(window.close().prevented, true);
   assert.equal(window.destroyed, false);
   assert.equal(window.visible, false);
-  assert.deepEqual(fx.processes[0].kills, []);
+  assert.deepEqual(fx.processes[0].kills, [], 'closing is not quitting: the web profile keeps running');
+  assert.deepEqual(toldOf(fx, 'window.close'), ['info window.close {"action":"hide"}']);
+  assert.equal(told(fx).some((line) => line.includes('app.quit')), false);
   fx.trays[0].menu[0].click();
   assert.equal(window.visible, true);
 
-  // With no tray, cancelling the quit must leave a window to come back to.
+  // No tray to come back to: the close asks to quit without destroying the finishing window.
   const bare = world(t, { electron: { tray: false } });
   await bare.shell.outcome;
   assert.equal(bare.trays.length, 0);
   assert.equal(bare.windows[0].close().prevented, true);
   await tick();
-  assert.equal(bare.windows[0].visible, true);
-  assert.equal(bare.windows[0].destroyed, false);
-  assert.deepEqual(bare.processes[0].kills, []);
-  bare.answerNext(0);
-  bare.windows[0].close();
-  await tick();
-  await tick();
-  assert.equal(bare.messages.length, 2);
+  assert.equal(bare.messages.length, 0, 'quitting is not confirmed');
   assert.deepEqual(bare.processes[0].kills, ['SIGTERM']);
+  assert.deepEqual(toldOf(bare, 'window.close'), ['info window.close {"action":"quit"}']);
+  assert.deepEqual(toldOf(bare, 'app.quit'), ['info app.quit {"reason":"close","firstRun":false,"runtime":true}']);
+  bare.processes[0].exit();
+  await tick();
+  assert.equal(bare.log.includes('quit'), true);
 });
 
-test('macOS installs a native application menu with standard commands and keyboard help even without a tray', async (t) => {
-  const fx = world(t, { electron: { platform: 'darwin', tray: false } });
-  assert.equal((await fx.shell.outcome).started, true);
-  const [menu] = fx.applicationMenus;
-  assert.ok(menu, 'the macOS application menu must be installed independently of the tray');
-  assert.deepEqual(menu.map(({ label }) => label), ['小原办公', '文件', '编辑', '显示', '工具', '窗口', '帮助']);
-  assert.equal(menu[0].submenu.some(({ role }) => role === 'quit'), true);
-  assert.equal(menu[1].submenu.some(({ role }) => role === 'close'), true);
-  assert.equal(menu[2].submenu.some(({ role }) => role === 'paste'), true);
-  assert.equal(menu[5].role, 'windowMenu');
-  assert.equal(menu[6].role, 'help');
-  assert.equal(menu[4].submenu.find(({ id }) => id === 'developer-tools').accelerator, 'Alt+Command+I');
-  menu[6].submenu.find(({ label }) => label === '键盘快捷键').click();
-  assert.match(fx.messages[0].detail, /⌘W/u);
-  assert.deepEqual(fx.processes[0].kills, []);
-
-  const [window] = fx.windows;
-  const fullScreen = menu.getMenuItemById('full-screen');
-  assert.equal(fullScreen.label, '进入全屏幕');
-  window.fullscreen = true;
-  window.own['enter-full-screen']();
-  assert.equal(fullScreen.label, '退出全屏幕');
-  window.fullscreen = false;
-  window.own['leave-full-screen']();
-  assert.equal(fullScreen.label, '进入全屏幕');
-});
-
-test('Windows and Linux install command menus and keep developer tools scoped to the workbench', async (t) => {
-  for (const platform of ['win32', 'linux']) {
-    const startup = Promise.withResolvers();
-    const fx = world(t, {
-      electron: { platform, tray: false },
-      resolveEnv: () => startup.promise,
-      updater: readyUpdate('open-dmg'),
-      updatePage: '/brand/update.html',
-    });
-    await tick();
-    const [menu] = fx.applicationMenus;
-    assert.ok(menu, `${platform} needs a menu even without the tray`);
-    assert.deepEqual(menu.filter((item) => item.visible !== false).map(({ label }) => label),
-      ['文件(&F)', '编辑(&E)', '查看(&V)', '工具(&T)', '窗口(&W)', '帮助(&H)']);
-    const devTools = menu.getMenuItemById('developer-tools');
-    const reload = menu.getMenuItemById('reload-workspace');
-    const forceReload = menu.getMenuItemById('force-reload-workspace');
-    assert.equal(devTools.accelerator, 'Ctrl+Shift+I');
-    assert.equal(devTools.enabled, false);
-    assert.equal(reload.enabled, false);
-    devTools.click();
-    assert.equal(fx.views[0].webContents.devToolsOpen, undefined);
-
-    startup.resolve({});
+test('the shell sets no application menu of its own: the window is its content, and the tray is its only menu', async (t) => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    const fx = world(t, { electron: { platform, tray: false } });
     assert.equal((await fx.shell.outcome).started, true);
-    await tick();
-    const [workspace, overlay] = fx.views.map(({ webContents }) => webContents);
-    overlay.focus();
-    assert.equal(devTools.enabled, true);
-    devTools.click();
-    reload.click();
-    forceReload.click();
-    assert.equal(workspace.devToolsOpen, true);
-    assert.equal(workspace.reloaded, true);
-    assert.equal(workspace.reloadedIgnoringCache, true);
-    assert.equal(overlay.devToolsOpen, undefined);
-    assert.equal(overlay.reloaded, undefined);
-    assert.equal(overlay.reloadedIgnoringCache, undefined);
-    assert.deepEqual(fx.processes[0].kills, []);
+    assert.deepEqual(fx.applicationMenus, [], `${platform}: nothing is put in a menu bar`);
+    // The window's own page loads nothing: there is no title bar page, and no preload anywhere.
+    assert.deepEqual(fx.windows[0].webContents.fileLoads, undefined, `${platform}: the window itself is not a page`);
+    assert.deepEqual(fx.windows[0].webContents.loads, []);
+    assert.equal(Object.hasOwn(fx.windows[0].options.webPreferences, 'preload'), false);
+    assert.deepEqual(fx.views[0].options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
+    // No dialog explains shortcuts, and nothing was asked.
+    assert.deepEqual(fx.messages, []);
   }
 });
 
-test('the Windows menu button and F10 open the same native popup', async (t) => {
-  const fx = world(t, { electron: { platform: 'win32' } });
-  await fx.shell.outcome;
-  const [window] = fx.windows;
-  const [menu] = fx.applicationMenus;
-  assert.ok(menu);
-  const chrome = window.webContents;
-  const local = chrome.getURL();
-  assert.match(local, /\/windows-menu-bar\.html$/u);
-  const open = chrome.own['did-navigate-in-page'];
-  open({}, `${local}#open-application-menu`, false);
-  open({}, 'https://example.test/#open-application-menu', true);
-  open({}, `${local}?other=1#open-application-menu`, true);
-  assert.equal(fx.menuPopups.length, 0);
-  open({}, `${local}#open-application-menu`, true);
-  const shortcut = menu.getMenuItemById('show-application-menu');
-  assert.equal(shortcut.accelerator, 'F10');
-  shortcut.click();
-  assert.equal(fx.menuPopups.length, 2);
-  assert.ok(fx.menuPopups.every((popup) => popup.template === menu && popup.window === window && popup.y === OVERLAY_HEIGHT));
-});
-
-test('the macOS Dock and Window menu bring back a closed or minimized workspace without restarting its task', async (t) => {
-  const fx = world(t, { electron: { platform: 'darwin', tray: false } });
+test('the macOS Dock and the tray bring back a closed or minimized workspace without restarting its task', async (t) => {
+  const fx = world(t, { electron: { platform: 'darwin' } });
   await fx.shell.outcome;
   const [window] = fx.windows;
   assert.equal(window.close().prevented, true);
@@ -1641,46 +1579,308 @@ test('the macOS Dock and Window menu bring back a closed or minimized workspace 
   fx.handlers.activate[0]({}, false);
   assert.equal(window.visible, true);
   window.minimize();
-  fx.applicationMenus[0].getMenuItemById('show-main-window').click();
+  fx.trays[0].menu[0].click();
   assert.equal(window.isMinimized(), false);
   assert.equal(window.visible, true);
   assert.deepEqual(window.page.webContents.loads, [LAUNCH]);
   assert.deepEqual(fx.processes[0].kills, []);
 });
 
-test('quitting is confirmed first, then waits for the web profile to exit', async (t) => {
+test('quitting is not asked about: the web profile is stopped at once, and the app leaves once it has exited', async (t) => {
   const fx = world(t);
   await fx.shell.outcome;
   const beforeQuit = fx.handlers['before-quit'][0];
-  // Cancelled: nothing is stopped and the app stays.
-  fx.answerNext(1);
-  const cancelled = { prevented: false, preventDefault: () => { cancelled.prevented = true; } };
-  beforeQuit(cancelled);
+  // The system's own quit command is answered by stopping the web profile, not by a question.
+  const asked = { prevented: false, preventDefault: () => { asked.prevented = true; } };
+  beforeQuit(asked);
   await tick();
   await tick();
-  assert.equal(cancelled.prevented, true);
-  assert.equal(fx.messages.length, 1);
-  assert.equal(fx.messages[0].type, 'question');
-  assert.equal(fx.messages[0].title, '小原办公');
-  assert.match(fx.messages[0].message, /退出小原办公/u);
-  assert.deepEqual(fx.messages[0].buttons, ['退出', '取消']);
-  assert.deepEqual(fx.processes[0].kills, []);
-  assert.equal(fx.log.includes('quit'), false);
-  // Confirmed: the service is asked to exit, and the app leaves only once it has.
-  fx.answerNext(0);
-  const confirmed = { preventDefault: () => { confirmed.prevented = true; } };
-  beforeQuit(confirmed);
-  await tick();
-  await tick();
+  assert.equal(asked.prevented, true, 'the app stays until the web profile has left');
+  assert.equal(fx.messages.length, 0, 'nobody is asked to confirm');
   assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
   assert.equal(fx.log.includes('quit'), false);
+  // Confirmed by the exit, not by the user: the app leaves only once the service has.
   fx.processes[0].exit();
   await tick();
   assert.equal(fx.log.includes('quit'), true);
+  assert.deepEqual(toldOf(fx, 'app.quit'), ['info app.quit {"reason":"system","firstRun":false,"runtime":true}']);
   // The quit the shell started is let through when the app reports it back.
   const again = { prevented: false, preventDefault: () => { again.prevented = true; } };
   beforeQuit(again);
   assert.equal(again.prevented, false);
+});
+
+test('the tray is where quitting is spelled out, and it quits the same way', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  // Closed: hidden to the tray, with the web profile still running.
+  window.close();
+  assert.equal(window.visible, false);
+  assert.deepEqual(fx.processes[0].kills, []);
+  assert.equal(fx.log.includes('quit'), false);
+  const exit = fx.trays[0].menu.find((item) => item.label === '退出');
+  exit.click();
+  await tick();
+  assert.deepEqual(fx.messages, []);
+  assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
+  assert.equal(fx.log.includes('quit'), false, 'the app waits for the web profile');
+  fx.processes[0].exit();
+  await tick();
+  assert.equal(fx.log.includes('quit'), true);
+  assert.deepEqual(toldOf(fx, 'app.quit'), ['info app.quit {"reason":"tray","firstRun":false,"runtime":true}']);
+});
+
+test('the log follows the shell from start to leave — the first run, the runtime, the pages, the exit — and carries no address', async (t) => {
+  const fx = world(t, { appVersion: '0.1.0', dshVersion: '0.2.2-rc.5' });
+  assert.equal((await fx.shell.outcome).started, true);
+  fx.trays[0].menu.find((item) => item.label === '退出').click();
+  await tick();
+  fx.processes[0].exit({ code: 0, signal: 'SIGTERM' });
+  await tick();
+  assert.deepEqual(told(fx), [
+    'info app.start {"version":"0.1.0","platform":"linux","chrome":"system","dsh":"0.2.2-rc.5"}',
+    'info window.status {"state":"initializing"}',
+    'info first-run.begin {"package":"1.2.3"}',
+    'info first-run.done {"code":0,"status":"installed"}',
+    'info runtime.phase {"phase":"starting"}',
+    'info runtime.phase {"phase":"ready"}',
+    'info workspace.serving {"origin":"http://127.0.0.1:43210"}',
+    'info workspace.loaded {"origin":"http://127.0.0.1:43210","status":200}',
+    'info app.quit {"reason":"tray","firstRun":false,"runtime":true}',
+    'info runtime.phase {"phase":"stopping"}',
+    'info runtime.kill {"signal":"SIGTERM"}',
+    'info runtime.exit {"code":0,"signal":"SIGTERM"}',
+    'info runtime.phase {"phase":"stopped"}',
+  ]);
+  // The launch address carries the process token: the origin is the log's, never the address.
+  assert.equal(JSON.stringify(fx.entries).includes(TOKEN), false);
+});
+
+test('a failed start is one line with its code and stage; the first-run log keeps the whole account', async (t) => {
+  const root = temp(t);
+  const diagnosticLog = join(root, 'timeout.log');
+  const stuck = stuckProfile({ stderr: [`web-app (web-runtime): Error: could not reach ${LAUNCH}\n`] });
+  const fx = world(t, { diagnosticLog, runtimeOptions: { startTimeoutMs: 30 }, spawnProfile: () => stuck.handle });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT', retryable: true });
+  // The failed phase comes before the line that places it; the old process is then stopped.
+  assert.ok(toldOf(fx, 'runtime.phase').includes('info runtime.phase {"phase":"failed","code":"START_TIMEOUT"}'));
+  assert.deepEqual(toldOf(fx, 'runtime.kill'), ['info runtime.kill {"signal":"SIGKILL"}'], 'the deadline killed the process');
+  assert.equal(toldOf(fx, 'runtime.phase').at(-1), 'info runtime.phase {"phase":"stopped"}');
+  assert.deepEqual(toldOf(fx, 'shell.failure'),
+    ['error shell.failure {"code":"START_TIMEOUT","stage":"workspace","message":"the web profile did not announce its address within 30 ms"}']);
+  // What the service printed is the first-run log's alone.
+  assert.match(readFileSync(diagnosticLog, 'utf8'), /could not reach http:\/\/127\.0\.0\.1:43210\/\?…/u);
+  assert.equal(JSON.stringify(fx.entries).includes('could not reach'), false);
+
+  // A setup that stops before the service exists is placed at the first run.
+  const bare = world(t, { candidates: [join(root, 'nowhere')] });
+  assert.deepEqual(await bare.shell.outcome, { started: false, code: 'ASSETS_NOT_FOUND', retryable: true });
+  assert.deepEqual(toldOf(bare, 'shell.failure'),
+    ['error shell.failure {"code":"ASSETS_NOT_FOUND","stage":"first-run","message":"no employee package was found"}']);
+
+  // A boot that cannot happen at all is the last line.
+  const missing = world(t, {
+    preflight: () => { throw Object.assign(new Error('the embedded runtime entry is missing'), { code: 'EMBEDDED_RUNTIME_MISSING' }); },
+  });
+  assert.deepEqual(await missing.shell.outcome, { started: false, code: 'EMBEDDED_RUNTIME_MISSING' });
+  assert.deepEqual(told(missing), [
+    'info app.start {"version":null,"platform":"linux","chrome":"system"}',
+    'error app.fatal {"code":"EMBEDDED_RUNTIME_MISSING","message":"the embedded runtime entry is missing"}',
+  ]);
+});
+
+test('what the pages print wrong, and a renderer that is gone, reach the log; their ordinary output does not', async (t) => {
+  const fx = world(t);
+  await fx.shell.outcome;
+  const workspace = fx.windows[0].page.webContents;
+  const print = (details, level, message) => workspace.emit('console-message', details, level, message);
+  print({ level: 'error', message: 'Uncaught TypeError: boom' });
+  print({ level: 'warning', message: 'a deprecation' });
+  print({ level: 'info', message: 'chatter' });
+  print({ level: 'debug', message: 'chatter' });
+  print({ level: 'log', message: 'chatter' });
+  // An older Electron tells the level and the text in its positional arguments.
+  print({}, 3, 'from an older Electron');
+  print({}, 2, 'a deprecation from an older Electron');
+  print({}, 1, 'chatter');
+  print(undefined, undefined, 'no level at all');
+  workspace.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+  assert.deepEqual(told(fx).filter((line) => / renderer\./u.test(line)), [
+    'error renderer.console {"page":"workspace","text":"Uncaught TypeError: boom"}',
+    'warn renderer.console {"page":"workspace","text":"a deprecation"}',
+    'error renderer.console {"page":"workspace","text":"from an older Electron"}',
+    'warn renderer.console {"page":"workspace","text":"a deprecation from an older Electron"}',
+    'error renderer.gone {"page":"workspace","reason":"crashed","exitCode":5}',
+  ]);
+
+  // While the status page is what the view shows, it is the one named.
+  const startup = Promise.withResolvers();
+  const early = world(t, { resolveEnv: () => startup.promise });
+  await tick();
+  early.windows[0].page.webContents.emit('console-message', { level: 'error', message: 'a missing image' });
+  assert.deepEqual(toldOf(early, 'renderer.console'), ['error renderer.console {"page":"status","text":"a missing image"}']);
+  startup.resolve({});
+  assert.equal((await early.shell.outcome).started, true);
+});
+
+test('a workspace page that cannot be loaded is told by the error code alone: the address Electron repeats carries the token', async (t) => {
+  const startup = Promise.withResolvers();
+  const fx = world(t, { resolveEnv: () => startup.promise });
+  await tick();
+  // Electron's load error names the address it could not load — the launch address, token and all.
+  fx.windows[0].page.webContents.loadURL = () => Promise.reject(
+    Object.assign(new Error(`net::ERR_CONNECTION_REFUSED at ${LAUNCH}`), { code: 'ERR_CONNECTION_REFUSED', url: LAUNCH }),
+  );
+  startup.resolve({});
+  await fx.shell.outcome;
+  await tick();
+  assert.deepEqual(toldOf(fx, 'workspace.load-failed'), ['warn workspace.load-failed {"code":"ERR_CONNECTION_REFUSED","runtime":null}']);
+  const text = JSON.stringify(fx.entries);
+  assert.equal(text.includes(TOKEN), false, 'the token is not in the log');
+  assert.equal(text.includes('at http://127.0.0.1:43210'), false, 'nor the address, nor the message that repeats it');
+  // The old process is asked to leave; once it has, the failure is shown where it can be retried.
+  assert.deepEqual(fx.processes[0].kills, ['SIGTERM']);
+  fx.processes[0].exit();
+  await tick();
+  await tick();
+  assert.deepEqual(fx.views[0].webContents.fileLoads.at(-1).query.state, 'failed');
+});
+
+test('with a real log the same events are lines of the day\'s file, with the query of every address cut out', async (t) => {
+  const directory = join(temp(t), 'logs');
+  const at = new Date(Date.UTC(2026, 11, 4, 9, 0));
+  const fx = world(t, { log: createShellLog({ directory, now: () => at }) });
+  assert.equal((await fx.shell.outcome).started, true);
+  fx.windows[0].page.webContents.emit('console-message', { level: 'error', message: `Refused to load ${LAUNCH} token=${TOKEN}` });
+  // Each line is 29 characters of time and offset, a space, and what it says.
+  const said = readFileSync(join(directory, shellLogFileName(at)), 'utf8').split('\n').filter((line) => line !== '').map((line) => line.slice(30));
+  assert.equal(said[0], 'INFO  app.start version=null platform=linux chrome=system');
+  assert.ok(said.includes('INFO  first-run.done code=0 status=installed'));
+  assert.ok(said.includes('INFO  workspace.serving origin=http://127.0.0.1:43210'));
+  assert.ok(said.includes('INFO  workspace.loaded origin=http://127.0.0.1:43210 status=200'));
+  assert.equal(said.at(-1), 'ERROR renderer.console page=workspace text=Refused to load http://127.0.0.1:43210/?… token=…');
+  assert.equal(said.join('\n').includes(TOKEN), false, 'the query of the launch address and the value of a token are not in the file');
+  // The tray shows where that file is.
+  assert.equal(fx.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), true);
+});
+
+test('an enterprise sign-in is logged by how it ended, never by where it went', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  fx.windows[1].page.webContents.emit('did-navigate', {}, iamCallbackWithCode, 200);
+  await tick();
+  assert.deepEqual(toldOf(fx, 'iam.login'), [
+    'info iam.login {"event":"open"}',
+    'info iam.login {"event":"finish","reason":"success"}',
+  ]);
+
+  // A Host that refuses the sign-in with its own code is told by that code, and by nothing it said.
+  const refused = iamFetchFixture({ begin: Promise.resolve(Response.json({
+    error: { code: 'IAM_CALLBACK_PORT_UNAVAILABLE', message: 'synthetic local detail' },
+  }, { status: 503 })) });
+  const other = world(t, { electron: { iamFetch: refused.fetch } });
+  await other.shell.outcome;
+  iamNavigation(other.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.deepEqual(toldOf(other, 'iam.login'), [
+    'info iam.login {"event":"open"}',
+    'info iam.login {"event":"host-error","code":"IAM_CALLBACK_PORT_UNAVAILABLE"}',
+    'info iam.login {"event":"finish","reason":"failed"}',
+  ]);
+  // Dismissed by the user: the same two lines, with that reason.
+  const again = world(t, { electron: { iamFetch: iam.fetch } });
+  await again.shell.outcome;
+  iamNavigation(again.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  again.windows[1].close();
+  await tick();
+  assert.deepEqual(toldOf(again, 'iam.login'), [
+    'info iam.login {"event":"open"}',
+    'info iam.login {"event":"finish","reason":"cancelled"}',
+  ]);
+  for (const world_ of [fx, other, again]) {
+    const text = JSON.stringify(world_.entries);
+    assert.equal(text.includes('iam.corp.example'), false, 'the authorization address is not told');
+    assert.equal(text.includes(iamState), false, 'nor the state of the attempt');
+    assert.equal(text.includes('synthetic local detail'), false, 'nor what the Host said');
+  }
+});
+
+test('the tray shows the way to the logs when there are any, and says when they cannot be opened', async (t) => {
+  const logs = join(temp(t), 'logs');
+  const fx = world(t, { log: recordingLog({ directory: logs }) });
+  await fx.shell.outcome;
+  const menu = fx.trays[0].menu;
+  const item = menu.findIndex(({ label }) => label === '打开日志文件夹');
+  assert.ok(item > 0, 'the way to the logs is in the tray');
+  assert.deepEqual(menu[item - 1], { type: 'separator' }, 'after what the shell can do for the user');
+  assert.deepEqual(menu[item + 1], { type: 'separator' }, 'and before the way out');
+  assert.equal(menu.at(-1).label, '退出');
+  menu[item].click();
+  await tick();
+  assert.deepEqual(fx.opened, [logs]);
+  assert.deepEqual(toldOf(fx, 'log.open-failed'), []);
+  // Electron answers with why when the folder could not be opened.
+  fx.electron.shell.openPath = async () => 'The system cannot find the file specified. (0x2)';
+  menu[item].click();
+  await tick();
+  assert.deepEqual(toldOf(fx, 'log.open-failed'), ['warn log.open-failed {"message":"The system cannot find the file specified. (0x2)"}']);
+
+  // Without a log there is no way to show.
+  const silent = world(t);
+  await silent.shell.outcome;
+  assert.equal(silent.trays[0].menu.some(({ label }) => label === '打开日志文件夹'), false);
+});
+
+test('a second launch is told and brings the window back; a copy that cannot own the profile leaves, told too', async (t) => {
+  const fx = world(t, { electron: { platform: 'win32' } });
+  await fx.shell.outcome;
+  const [window] = fx.windows;
+  window.close();
+  assert.equal(window.visible, false);
+  fx.handlers['second-instance'][0]();
+  assert.equal(window.visible, true);
+  assert.deepEqual(toldOf(fx, 'app.launched-again'), ['info app.launched-again']);
+  assert.equal(fx.processes.length, 1, 'the same web profile keeps serving');
+
+  const other = world(t, { electron: { lock: false } });
+  assert.deepEqual(await other.shell.outcome, { started: false, code: 'ANOTHER_INSTANCE' });
+  assert.deepEqual(told(other), ['info app.another-instance']);
+});
+
+test('a link handed to the system browser is logged by its origin, and its failure by its code', async (t) => {
+  const fx = world(t);
+  await fx.shell.outcome;
+  const page = fx.windows[0].page.webContents;
+  page.open({ url: 'https://docs.corp.example/guide?token=one-time#section' });
+  assert.deepEqual(toldOf(fx, 'external.open'), ['info external.open {"origin":"https://docs.corp.example"}']);
+  assert.equal(JSON.stringify(fx.entries).includes('one-time'), false);
+  fx.electron.shell.openExternal = async () => { throw Object.assign(new Error('Failed to launch xdg-open'), { code: 'ENOENT' }); };
+  page.open({ url: 'https://docs.corp.example/other' });
+  await tick();
+  assert.deepEqual(toldOf(fx, 'external.open-failed'), ['warn external.open-failed {"origin":"https://docs.corp.example","code":"ENOENT"}']);
+});
+
+test('the update check and its download are logged by their result', async (t) => {
+  const fx = world(t, { updater: readyUpdate('open-dmg'), updatePage: '/brand/update.html' });
+  assert.equal((await fx.shell.outcome).started, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(toldOf(fx, 'update.check'), ['info update.check {"status":"available","version":"0.3.0"}']);
+  assert.deepEqual(toldOf(fx, 'update.download'), ['info update.download {"status":"ready","version":"0.3.0"}']);
+
+  const broken = {
+    ...readyUpdate('install-nsis'),
+    downloadUpdate: async () => { throw Object.assign(new Error('sha512 mismatch'), { code: 'UPDATE_SHA512_MISMATCH' }); },
+  };
+  const other = world(t, { updater: broken, updatePage: '/brand/update.html' });
+  assert.equal((await other.shell.outcome).started, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(toldOf(other, 'update.download'), ['info update.download {"status":"error","code":"UPDATE_SHA512_MISMATCH"}']);
+  assert.deepEqual(toldOf(other, 'update.download-failed'), ['warn update.download-failed {"code":"UPDATE_SHA512_MISMATCH"}']);
 });
 
 test('quitting during enterprise setup waits for the installer and records only a success before leaving', async (t) => {
@@ -1808,7 +2008,7 @@ test('activating the app from the macOS Dock restores the hidden finishing windo
 });
 
 for (const platform of ['darwin', 'win32']) {
-  test(`on ${platform} the workbench respects the native overlay and title bar layout`, async (t) => {
+  test(`on ${platform} the content fills the window with integrated overlay controls and injected drag/clearance CSS`, async (t) => {
     const fx = world(t, { electron: { platform } });
     assert.equal((await fx.shell.outcome).started, true);
     const [window] = fx.windows;
@@ -1819,6 +2019,7 @@ for (const platform of ['darwin', 'win32']) {
     if (platform === 'darwin') {
       assert.deepEqual(window.options.trafficLightPosition, { x: 14, y: 14 });
     } else {
+      // Minimize, maximize and close are the system's own, drawn over the top-right of the content.
       assert.deepEqual(window.options.titleBarOverlay, {
         color: '#00000000',
         symbolColor: LIGHT_SYMBOL_COLOR,
@@ -1829,12 +2030,13 @@ for (const platform of ['darwin', 'win32']) {
     assert.equal(Object.hasOwn(window.options.webPreferences, 'preload'), false);
     assert.deepEqual(content.options.webPreferences, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true });
     assert.deepEqual(content.webContents.loads, [LAUNCH]);
-    const offset = platform === 'win32' ? OVERLAY_HEIGHT : 0;
-    assert.deepEqual(content.webContents.insertedCss, platform === 'darwin' ? [chromeInjectionCss()] : undefined);
-    assert.deepEqual(content.bounds, { x: 0, y: offset, width: 1280, height: 800 - offset });
+    // No title bar of the shell's own: the content view is the whole window.
+    assert.deepEqual(window.webContents.fileLoads, undefined);
+    assert.deepEqual(content.webContents.insertedCss, [chromeInjectionCss({ platform })]);
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 1280, height: 800 });
     window.size = [900, 600];
     window.own.resize();
-    assert.deepEqual(content.bounds, { x: 0, y: offset, width: 900, height: 600 - offset });
+    assert.deepEqual(content.bounds, { x: 0, y: 0, width: 900, height: 600 });
     assert.equal(window.visible, true);
     assert.equal(content.webContents.focusCount, 2);
   });
@@ -1915,7 +2117,7 @@ function signalUpdate(fx, action, url) {
   webContents.emit('did-navigate-in-page', {}, target.href, true);
 }
 
-test('the macOS application menu enables Version and Updates only when it can open the existing notice', async (t) => {
+test('the update notice opens from the tray and from its shortcut, each only once it can be opened', async (t) => {
   const pending = Promise.withResolvers();
   const updater = {
     ...readyUpdate('open-dmg'),
@@ -1923,28 +2125,51 @@ test('the macOS application menu enables Version and Updates only when it can op
   };
   const fx = world(t, { electron: { platform: 'darwin' }, updater, updatePage: '/brand/update.html' });
   assert.equal((await fx.shell.outcome).started, true);
-  const [menu] = fx.applicationMenus;
-  assert.ok(menu, 'Version and Updates belongs to the macOS application menu');
-  const updates = menu.getMenuItemById('version-and-updates');
-  assert.equal(updates.enabled, false);
-  updates.click();
-  assert.equal(fx.views.length, 1, 'an unavailable menu entry cannot open the update view');
+  const [window] = fx.windows;
+  const workspace = window.page.webContents;
+  const press = (input) => {
+    const event = { prevented: false, preventDefault() { event.prevented = true; } };
+    workspace.emit('before-input-event', event, { type: 'keyDown', ...input });
+    return event.prevented;
+  };
+  // Still downloading: there is nothing to open, from the tray or from the keyboard.
+  assert.equal(press({ alt: true, meta: true, key: 'u' }), false);
+  assert.equal(fx.trays[0].menu.some(({ label }) => label === '版本与更新'), false);
+  assert.equal(fx.views.length, 1);
   pending.resolve({ status: 'ready', available: { version: '0.3.0', force: false } });
   await tick();
-  assert.equal(updates.enabled, true);
-  assert.equal(updates.accelerator, 'CommandOrControl+Alt+U');
-  assert.equal(fx.trays[0].menu.find(({ label }) => label === '版本与更新').accelerator, undefined);
-  fx.windows[0].close();
-  updates.click();
+  assert.equal(fx.trays[0].menu.find(({ label }) => label === '版本与更新').accelerator, 'CommandOrControl+Alt+U');
+
+  // From the tray: a closed window comes back with the notice expanded and focused.
+  window.close();
+  fx.trays[0].menu.find(({ label }) => label === '版本与更新').click();
   await tick();
-  assert.equal(fx.windows[0].visible, true);
+  assert.equal(window.visible, true);
   assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.expanded, '1');
   assert.equal(fx.views[1].webContents.focusCount, 1);
+
+  // From the keyboard: ⌥⌘U on macOS, and only that.
+  window.close();
+  assert.equal(press({ alt: true, control: true, key: 'u' }), false, 'Ctrl+Alt+U is the other platforms\' key');
+  assert.equal(press({ alt: true, meta: true, key: 'r' }), false);
+  assert.equal(press({ alt: true, meta: true, key: 'u', isAutoRepeat: true }), false, 'a held key does not open it again and again');
+  assert.equal(press({ type: 'keyUp', alt: true, meta: true, key: 'u' }), false);
+  assert.equal(window.visible, false);
+  assert.equal(press({ alt: true, meta: true, key: 'u' }), true);
+  await tick();
+  assert.equal(window.visible, true);
   assert.deepEqual(fx.processes[0].kills, []);
+
+  // A notice that cannot be loaded takes both entrances with it.
   fx.views[1].webContents.loadFile = async () => { throw new Error('notice unavailable'); };
   fx.emitThemeUpdated(true);
   await tick();
-  assert.equal(updates.enabled, false);
+  await tick();
+  assert.equal(fx.trays[0].menu.some(({ label }) => label === '版本与更新'), false);
+  window.close();
+  assert.equal(press({ alt: true, meta: true, key: 'u' }), false);
+  assert.equal(fx.views[1].visible, false);
+  assert.deepEqual(toldOf(fx, 'update.notice-load-failed'), ['error update.notice-load-failed']);
 });
 
 test('a ready update appears in the foreground without stealing focus and defers across relaunch', async (t) => {
@@ -2057,7 +2282,8 @@ test('a theme change during keyboard opening preserves the pending notice focus 
     return options.query.dark === '0' && options.query.expanded === '1' ? opened.promise : loaded;
   };
   const focusCount = notice.focusCount;
-  fx.applicationMenus[0].getMenuItemById('version-and-updates').click();
+  // Ctrl+Alt+U: this world runs on Linux.
+  fx.windows[0].page.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', alt: true, control: true, key: 'u' });
   fx.emitThemeUpdated(true);
   await tick();
   opened.resolve();

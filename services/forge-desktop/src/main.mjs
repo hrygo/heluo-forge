@@ -22,6 +22,7 @@ import { fail } from './errors.mjs';
 import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { readEmbeddedDshVersion } from './first-run.mjs';
 import { probeIam } from './iam-probe.mjs';
+import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
 import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, runCommand } from './process.mjs';
@@ -63,6 +64,20 @@ const RUNTIME_NODE = join(process.resourcesPath, ...primaryRuntimeNodeParts(proc
 const RUNTIME_PNPM = join(process.resourcesPath, ...PRIMARY_RUNTIME_PNPM_PARTS);
 const TRAY_ICON = join(process.resourcesPath, ...TRAY_ICON_PARTS);
 const RUNTIME_LOCK = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtime-lock.json');
+const USER_DATA = electron.app.getPath('userData');
+/**
+ * The shell's own log (`log.mjs`): a file per day under the user data, made
+ * before anything else so that whatever happens next has a place to be
+ * written. `HELUO_DESKTOP_LOG_LEVEL` names the lowest level kept; `debug` also
+ * repeats every line to the terminal, which is what a run from a script wants.
+ */
+const LOG_LEVEL = process.env.HELUO_DESKTOP_LOG_LEVEL;
+const SHELL_LOG = createShellLog({
+  directory: shellLogDirectory(USER_DATA),
+  level: LOG_LEVELS.includes(LOG_LEVEL) ? LOG_LEVEL : 'info',
+  echo: LOG_LEVEL === 'debug',
+});
+captureProcessFailures(SHELL_LOG);
 
 /** The user's login shell, asked for its environment the way a terminal has it. */
 async function environmentForChildren() {
@@ -76,8 +91,17 @@ async function environmentForChildren() {
   let loginEnv = {};
   if (primary !== null) {
     const asked = await ask(primary);
-    if (asked.code === 0) loginEnv = parseNulEnv(asked.stdout);
-    else loginEnv = parseShellEnv((await ask(fallback)).stdout);
+    if (asked.code === 0) {
+      loginEnv = parseNulEnv(asked.stdout);
+    } else {
+      // What the children then get is the GUI's environment alone; the log says why.
+      SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'primary', exit: asked.code, detail: asked.stderr });
+      const retried = await ask(fallback);
+      if (retried.code !== 0) SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'fallback', exit: retried.code, detail: retried.stderr });
+      loginEnv = parseShellEnv(retried.stdout);
+    }
+  } else {
+    SHELL_LOG.warn('shell-env.unavailable', { code: 'SHELL_ENV_UNAVAILABLE', step: 'none', detail: 'SHELL is not set' });
   }
   // The shell's own variables never reach a child; ELECTRON_RUN_AS_NODE is set per child.
   return {
@@ -142,12 +166,22 @@ async function main() {
     return resolvedEnv;
   };
   const assetsCandidates = [join(process.resourcesPath, ASSETS_DIR), join(dirname(process.execPath), ASSETS_DIR)];
+  SHELL_LOG.info('process.start', {
+    version: electron.app.getVersion(),
+    electron: process.versions.electron,
+    node: process.versions.node,
+    arch: process.arch,
+    log: SHELL_LOG.path(),
+  });
   await startShell(electron, {
     platform: process.platform,
     assetsCandidates,
-    markerPath: join(electron.app.getPath('userData'), 'first-run.json'),
+    markerPath: join(USER_DATA, 'first-run.json'),
     // The first run and every reported failure are written here; the status page names the file.
-    diagnosticLog: diagnosticLogPath(electron.app.getPath('userData')),
+    diagnosticLog: diagnosticLogPath(USER_DATA),
+    // What the shell did and when, beside that file.
+    log: SHELL_LOG,
+    appVersion: electron.app.getVersion(),
     profile: PROFILE,
     resolveProfileDir: profileDirectory,
     dshVersion: readEmbeddedDshVersion(RUNTIME_LOCK),
@@ -192,7 +226,7 @@ async function main() {
     trayIcon: TRAY_ICON,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
-    updateStatePath: join(electron.app.getPath('userData'), 'updates', 'notice.json'),
+    updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: (url) => probeIam(url, { lookup: dnsLookup, connect: netConnect, fetchImpl: globalThis.fetch }),
     resolveUpdater,
@@ -209,6 +243,7 @@ async function main() {
 }
 
 main().catch((error) => {
+  SHELL_LOG.error('process.launch-failed', error);
   process.stderr.write(`${typeof error?.code === 'string' ? error.code : 'FAILED'}: ${error?.message ?? error}\n`);
   electron.app.quit();
   process.exitCode = 1;

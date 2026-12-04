@@ -373,6 +373,39 @@ test('a process that ignores the request is forced after the grace period', asyn
   assert.equal(runtime.snapshot().phase, 'stopped');
 });
 
+test('each transition, each request to leave and the exit are told in order, and none of them carries the address', async () => {
+  const { runtime, fake, timers, events } = fixture({ stopGraceMs: 2_000 });
+  const ready = runtime.start();
+  fake.say(ANNOUNCE);
+  await ready;
+  assert.deepEqual(events, [{ type: 'phase', phase: 'starting' }, { type: 'phase', phase: 'ready' }]);
+  const stopping = runtime.stop();
+  timers.fire(2_000);
+  fake.exit({ code: null, signal: 'SIGKILL' });
+  await stopping;
+  // A stop that needed `SIGKILL` reads differently from one the process honoured.
+  assert.deepEqual(events.slice(2), [
+    { type: 'phase', phase: 'stopping' },
+    { type: 'kill', signal: 'SIGTERM' },
+    { type: 'kill', signal: 'SIGKILL' },
+    { type: 'exit', code: null, signal: 'SIGKILL' },
+    { type: 'phase', phase: 'stopped' },
+  ]);
+  assert.equal(JSON.stringify(events).includes(TOKEN), false);
+
+  // A failure is a phase with its code; the exit that explains it is its own event, before it.
+  const early = fixture();
+  const starting = early.runtime.start();
+  early.fake.exit({ code: 1, signal: null });
+  await rejectsCode(starting, 'EXITED_BEFORE_READY');
+  assert.deepEqual(early.events, [
+    { type: 'phase', phase: 'starting' },
+    { type: 'exit', code: 1, signal: null },
+    { type: 'phase', phase: 'failed', code: 'EXITED_BEFORE_READY' },
+  ]);
+  assert.deepEqual(early.fake.handle.kills, [], 'a process that left on its own was not asked to');
+});
+
 test('a process whose exit cannot be observed leaves the stop pending, never "stopped"', async () => {
   const { runtime, fake, timers } = fixture();
   const ready = runtime.start();

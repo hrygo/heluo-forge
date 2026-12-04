@@ -45,7 +45,8 @@ test('macOS and Windows integrate native overlay controls directly over content;
 
   const winLight = windowChrome({ platform: 'win32', dark: false });
   assert.equal(winLight.frameless, true);
-  assert.equal(winLight.barHeight, OVERLAY_HEIGHT);
+  // No title bar of the shell's own: the content is the whole window, and the caption buttons float over it.
+  assert.equal(winLight.barHeight, 0);
   assert.equal(winLight.controls, 'caption');
   assert.equal(winLight.hideSystemButtons, false);
   assert.deepEqual(winLight.window, {
@@ -102,11 +103,37 @@ test('content fills the entire window when barHeight is 0, and respects barHeigh
 });
 
 test('chromeInjectionCss sets drag region on macOS headers and clears the traffic lights', () => {
-  const macCss = chromeInjectionCss();
+  const macCss = chromeInjectionCss({ platform: 'darwin' });
   assert.match(macCss, /-webkit-app-region:\s*drag/u);
   assert.match(macCss, /-webkit-app-region:\s*no-drag/u);
   assert.match(macCss, /\[data-slot="sidebar"\]\s*>\s*:first-child\s*\{\s*padding-top:\s*38px\s*!important/u);
   assert.match(macCss, /\[data-slot="sidebar"\]\s+\[data-window-drag\]\s*\{\s*-webkit-app-region:\s*drag/u);
+  // The traffic lights are top-left: nothing is kept clear on the right for them.
+  assert.doesNotMatch(macCss, /padding-right/u);
+});
+
+test('on Windows the page keeps the corner of the caption buttons clear, by where the buttons begin', () => {
+  const winCss = chromeInjectionCss({ platform: 'win32' });
+  // The top of the page still moves the window, and what can be clicked in it still can.
+  assert.match(winCss, /-webkit-app-region:\s*drag/u);
+  assert.match(winCss, /-webkit-app-region:\s*no-drag/u);
+  // A header ends where the buttons begin: the start of the overlay is the page's to read.
+  assert.match(winCss, /header, \[role="banner"\], \[class\*="topbar" i\], \[class\*="titlebar" i\] \{/u);
+  assert.match(winCss, /padding-right:\s*max\(144px, calc\(100vw - env\(titlebar-area-x, 100vw\)\)\) !important;/u);
+  // Where the start cannot be read, the buttons' width at the smallest scale stands in.
+  assert.match(winCss, /padding-right:\s*144px !important;\n\s+padding-right:\s*max\(144px,/u);
+  assert.doesNotMatch(winCss, /titlebar-area-width/u,
+    'the width of the overlay is not the room it takes from a header: that is where the overlay starts');
+  // The traffic lights are macOS's: nothing is kept clear below for them.
+  assert.doesNotMatch(winCss, /padding-top:\s*38px/u);
+});
+
+test('a platform that keeps its system frame is given the drag rules and no clearance', () => {
+  for (const platform of ['linux', 'freebsd', undefined]) {
+    const css = chromeInjectionCss({ platform });
+    assert.match(css, /-webkit-app-region:\s*drag/u);
+    assert.doesNotMatch(css, /padding-right|padding-top/u);
+  }
 });
 
 test('status.html includes an integrated top drag region, shimmer progressbar, and in-page self-heal controls', () => {

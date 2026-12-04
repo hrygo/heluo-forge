@@ -33,6 +33,11 @@ const tailBox = () => {
  * of what the process printed is kept, because a start that failed is
  * explained by it.
  *
+ * What `onEvent` is told, in the order it happens: `{ type: 'phase', phase,
+ * code? }` for each transition, `{ type: 'kill', signal }` each time the
+ * process is asked to leave, and `{ type: 'exit', code, signal }` once its
+ * exit is seen. None of them carries an address.
+ *
  * @param {{ spawn: () => ProcessHandle, findLaunchUrl?: Function, startTimeoutMs?: number,
  *   stopGraceMs?: number, outputGraceMs?: number, setTimer?: Function, clearTimer?: Function, onEvent?: Function }} input
  *   Everything but `spawn` is an injection point for tests. `outputGraceMs`
@@ -67,6 +72,12 @@ export function createRuntime({
   function enter(next, code) {
     phase = next;
     onEvent({ type: 'phase', phase: next, ...(code === undefined ? {} : { code }) });
+  }
+
+  /** Asking the process to leave is told before it is done: a stop that ended with `SIGKILL` is then told apart from one the process honoured. */
+  function kill(handle, signal) {
+    onEvent({ type: 'kill', signal });
+    handle.kill(signal);
   }
 
   function failWith(code, message) {
@@ -139,7 +150,7 @@ export function createRuntime({
       } catch (error) {
         // An address the shell may not load is not waited out: the
         // service is stopped now, or it would keep listening where it is.
-        handle.kill('SIGKILL');
+        kill(handle, 'SIGKILL');
         retiring = handle;
         failStart(error?.code ?? 'LAUNCH_URL_REJECTED', error?.message ?? 'the web profile announced an address the shell may not load');
         return;
@@ -220,6 +231,7 @@ export function createRuntime({
 
     handle.exited.then((info = {}) => {
       lastExit = { code: info.code ?? null, signal: info.signal ?? null };
+      onEvent({ type: 'exit', ...lastExit });
       if (child === handle) child = null;
       if (retiring === handle) retiring = null;
       if (phase === 'stopping') {
@@ -244,7 +256,7 @@ export function createRuntime({
     const outputRead = Promise.all([watch(handle.output, out, true), watch(handle.errors, err, false)]);
     timer = setTimer(() => {
       // Past the deadline the process may not linger and announce later.
-      handle.kill('SIGKILL');
+      kill(handle, 'SIGKILL');
       retiring = handle;
       failAfterOutput(
         () => portConflictVerdict() ?? ['START_TIMEOUT', `the web profile did not announce its address within ${startTimeoutMs} ms`],
@@ -280,8 +292,8 @@ export function createRuntime({
     stopping = new Promise((resolve) => {
       finishStop = resolve;
     });
-    handle.kill('SIGTERM');
-    forceTimer = setTimer(() => handle.kill('SIGKILL'), stopGraceMs);
+    kill(handle, 'SIGTERM');
+    forceTimer = setTimer(() => kill(handle, 'SIGKILL'), stopGraceMs);
     return stopping;
   }
 

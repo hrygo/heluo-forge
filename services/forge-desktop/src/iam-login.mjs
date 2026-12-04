@@ -110,7 +110,14 @@ async function cancelHost({ session, origin }) {
   }
 }
 
-export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
+/**
+ * The enterprise sign-in of the shell. `onEvent` is told what came of an
+ * attempt and nothing of where it went: `{ type: 'open' }` when the window is
+ * made, `{ type: 'host-error', code }` when the Host refused the sign-in with
+ * its own code, and `{ type: 'finish', reason }` once, with the reason the
+ * user is told. The authorization address never reaches it.
+ */
+export function createDesktopIamLogin(electron, { allowMockIam = false, onEvent = () => {} } = {}) {
   let active = null;
   let unconfirmedCancellation = null;
 
@@ -141,6 +148,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
     function finish(outcome, message = REASONS[outcome]) {
       if (reason !== undefined) return;
       reason = outcome;
+      onEvent({ type: 'finish', reason: outcome });
       notice = message;
       clearTimeout(timer);
       finished.resolve();
@@ -261,6 +269,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
         const result = await response.json();
         if (reason !== undefined) return;
         if (!response.ok) {
+          onEvent({ type: 'host-error', code: typeof result?.error?.code === 'string' ? result.error.code : null });
           finish('failed', HOST_LOGIN_NOTICES.get(result?.error?.code));
           return;
         }
@@ -315,6 +324,7 @@ export function createDesktopIamLogin(electron, { allowMockIam = false } = {}) {
     }
 
     active = attempt;
+    onEvent({ type: 'open' });
     attempt.done = run();
   }
 
