@@ -1213,7 +1213,7 @@ window.__ModuleLoader__.load({
       if (state.phase === 'loading') {
         listBody = h('div', { 'data-testid': 'fexp-loading' }, '正在加载专家目录…');
       } else if (state.items.length === 0) {
-        const emptyText = view === 'callable' ? '暂无可调用专家。' : '暂无可见专家。';
+        const emptyText = view === 'callable' ? '暂无可用的专家。' : '暂无可见专家。';
         listBody = h('div', { 'data-testid': 'fexp-empty' }, emptyText);
       } else {
         listBody = h('ul', { className: 'fexp-list' },
@@ -1248,7 +1248,7 @@ window.__ModuleLoader__.load({
             : '聊天 @ 专家委派尚未开放，当前可在管理页提前维护个人启用列表。'),
         ),
         h('div', { className: 'fexp-toolbar' },
-          h('button', { type: 'button', onClick: () => setView('callable'), 'aria-pressed': view === 'callable' }, '可调用'),
+          h('button', { type: 'button', onClick: () => setView('callable'), 'aria-pressed': view === 'callable' }, '我的专家'),
           h('button', { type: 'button', onClick: () => setView('directory'), 'aria-pressed': view === 'directory' }, '专家目录'),
           h('input', {
             type: 'search',

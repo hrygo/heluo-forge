@@ -6,7 +6,7 @@
 
 ## 定位与当前范围
 
-- **当前阶段（Stage 3A-1/3A-2）**：提供「设置 → 专家智能体」浏览目录、「可调用」视图、个人手动启停（默认未启用）、同源 SSE 失效通知，以及隔离配置下的只读 `@` 候选投影（`GET /api/forge-experts/mentions`）。
+- **当前阶段（Stage 3A-1/3A-2）**：提供「设置 → 专家智能体」浏览目录、「我的专家」视图、个人手动启停（默认未启用）、同源 SSE 失效通知，以及隔离配置下的只读 `@` 候选投影（`GET /api/forge-experts/mentions`）。
 - **默认关闭（Fail-Closed）**：`cordis.patch.yml` 中 `managementEnabled`、`isolatedMentionsPreviewEnabled` 与 `dispatchEnabled` 默认均为 `false`。生产 `@` 点选与真实委派须待 [#244](https://github.com/hrygo/heluo-forge/issues/244)、[#245](https://github.com/hrygo/heluo-forge/issues/245)、[#247](https://github.com/hrygo/heluo-forge/issues/247) 准入通过后方可在后续批次开放。
 - **架构约束**：遵循 [DSH 插件高阶规范（P1–P9）](../../docs/engineering/dsh-plugin-conventions.md)：浏览器侧单 bundle `client.js`、Host 入口 `src/index.mjs` 仅做装配、业务轴间零互导、`storageDomain` 为唯一偏好真源。
 
