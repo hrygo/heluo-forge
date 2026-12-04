@@ -267,19 +267,10 @@ window.__ModuleLoader__.load({
       :root {
         --heluo-brand-accent: #2563eb;
         --heluo-brand-stem: #091938;
-        --heluo-sidebar-stem-grad: linear-gradient(135deg, #091833 0%, #102a56 62%, #1d4ed8 100%);
-        --heluo-sidebar-enamel:
-          linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0 1px, transparent 1px),
-          radial-gradient(46px 30px at 20px 52%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
-          radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.16) 0%, transparent 72%),
-          radial-gradient(rgba(37, 99, 235, 0.13) 0.75px, transparent 0.75px),
-          linear-gradient(108deg, #d7eafe 0%, #eff6ff 56%, #dff0ff 100%);
-        --heluo-sidebar-edge: #38bdf8;
-        --heluo-sidebar-shadow: drop-shadow(0 2px 6px rgba(15, 46, 116, 0.13));
-        --heluo-sidebar-pill-bg: linear-gradient(160deg, #2b6ee8 0%, #1d4ed8 58%, #1a3fa0 100%);
-        --heluo-sidebar-pill-border: rgba(191, 219, 254, 0.45);
-        --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 1px 3px rgba(15, 46, 116, 0.28);
-        --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 10px rgba(37, 99, 235, 0.34);
+        --heluo-sidebar-text: var(--dsw-alias-label-primary, #0f172a);
+        --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(15, 23, 42, 0.045));
+        --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #2563eb);
+        --heluo-sidebar-spark-sub: #38bdf8;
         --heluo-hero-emblem-bg: linear-gradient(155deg, #38bdf8 0%, #2563eb 52%, #1d4ed8 100%);
         --heluo-hero-emblem-shadow: 0 10px 24px rgba(37, 99, 235, 0.26), 0 2px 6px rgba(14, 165, 233, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(15, 23, 42, 0.16);
         --heluo-hero-divider: linear-gradient(180deg, rgba(37, 99, 235, 0) 0%, rgba(37, 99, 235, 0.26) 50%, rgba(0, 210, 254, 0) 100%);
@@ -306,19 +297,10 @@ window.__ModuleLoader__.load({
       @media (prefers-color-scheme: dark) {
         :root:not([data-ds-theme-source='light']) {
           --heluo-brand-stem: #f8fafc;
-          --heluo-sidebar-stem-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 62%, #7dd3fc 100%);
-          --heluo-sidebar-enamel:
-            linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
-            radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
-            radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
-            radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
-            linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
-          --heluo-sidebar-edge: #38bdf8;
-          --heluo-sidebar-shadow: drop-shadow(0 3px 8px rgba(2, 12, 32, 0.42));
-          --heluo-sidebar-pill-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 56%, #1d4ed8 100%);
-          --heluo-sidebar-pill-border: rgba(125, 211, 252, 0.42);
-          --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(0, 210, 254, 0.22);
-          --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.46), 0 0 12px rgba(56, 189, 248, 0.42);
+          --heluo-sidebar-text: var(--dsw-alias-label-primary, #f1f5f9);
+          --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.06));
+          --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #60a5fa);
+          --heluo-sidebar-spark-sub: #7dd3fc;
           --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
           --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
           --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
@@ -345,19 +327,10 @@ window.__ModuleLoader__.load({
       }
       [data-ds-dark-theme] {
         --heluo-brand-stem: #f8fafc;
-        --heluo-sidebar-stem-grad: linear-gradient(135deg, #ffffff 0%, #e0f2fe 62%, #7dd3fc 100%);
-        --heluo-sidebar-enamel:
-          linear-gradient(180deg, rgba(186, 230, 253, 0.22) 0 1px, transparent 1px),
-          radial-gradient(46px 32px at 20px 52%, rgba(14, 165, 233, 0.32) 0%, transparent 72%),
-          radial-gradient(64px 36px at 94% 50%, rgba(56, 189, 248, 0.24) 0%, transparent 72%),
-          radial-gradient(rgba(125, 211, 252, 0.16) 0.75px, transparent 0.75px),
-          linear-gradient(108deg, #1b3b68 0%, #152b49 58%, #1a3860 100%);
-        --heluo-sidebar-edge: #38bdf8;
-        --heluo-sidebar-shadow: drop-shadow(0 3px 8px rgba(2, 12, 32, 0.42));
-        --heluo-sidebar-pill-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 56%, #1d4ed8 100%);
-        --heluo-sidebar-pill-border: rgba(125, 211, 252, 0.42);
-        --heluo-sidebar-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(0, 210, 254, 0.22);
-        --heluo-sidebar-pill-hover: inset 0 1px 0 rgba(255, 255, 255, 0.46), 0 0 12px rgba(56, 189, 248, 0.42);
+        --heluo-sidebar-text: var(--dsw-alias-label-primary, #f1f5f9);
+        --heluo-sidebar-hover: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.06));
+        --heluo-sidebar-spark: var(--dsw-alias-state-business-primary, #60a5fa);
+        --heluo-sidebar-spark-sub: #7dd3fc;
         --heluo-hero-emblem-bg: linear-gradient(155deg, #0ea5e9 0%, #2563eb 54%, #1e3a8a 100%);
         --heluo-hero-emblem-shadow: 0 10px 28px rgba(0, 210, 254, 0.28), 0 0 0 1px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
         --heluo-hero-divider: linear-gradient(180deg, rgba(56, 189, 248, 0) 0%, rgba(125, 211, 252, 0.34) 50%, rgba(0, 245, 255, 0) 100%);
@@ -382,7 +355,7 @@ window.__ModuleLoader__.load({
         --heluo-cangchi-alpha: 0.44;
       }
 
-      /* 1 处：展开品牌签沿用插槽组合，折叠仍只显示 24px 标记。 */
+      /* 1 处：极简原生侧栏锁标（与 DSH 宿主融为一体），折叠仍只显示 24px 标记。 */
       .heluo-sidebar-mark {
         display: block;
         object-fit: contain;
@@ -391,12 +364,17 @@ window.__ModuleLoader__.load({
         flex: 1 1 auto;
         min-inline-size: 0;
         max-inline-size: 248px;
-        min-block-size: 38px;
+        min-block-size: 36px;
         margin-inline-end: 6px;
+        padding-inline: 4px 8px;
+        border-radius: var(--dsw-radius-md, 8px);
         justify-content: flex-start;
-        isolation: isolate;
-        filter: var(--heluo-sidebar-shadow);
-        transition: filter 240ms ease;
+        gap: 8px;
+        background: transparent;
+        transition: background-color 160ms ease;
+      }
+      button:has(.heluo-brand-name):hover {
+        background-color: var(--heluo-sidebar-hover);
       }
       button:has(.heluo-brand-name) > :has(.heluo-brand-name) {
         flex: 1 1 auto;
@@ -405,87 +383,54 @@ window.__ModuleLoader__.load({
       }
       button:has(.heluo-brand-name) .heluo-sidebar-mark {
         flex: 0 0 auto;
-        inline-size: 36px;
-        block-size: 36px;
-        filter: drop-shadow(0 3px 5px rgba(9, 25, 56, 0.24));
-        transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+        inline-size: 28px;
+        block-size: 28px;
+        border-radius: 7px;
+        transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       button:has(.heluo-brand-name):hover .heluo-sidebar-mark {
-        transform: translateY(-1px) scale(1.05);
+        transform: scale(1.04);
       }
       button:has(.heluo-brand-name):active .heluo-sidebar-mark {
-        transform: translateY(0) scale(0.97);
+        transform: scale(0.97);
       }
       .heluo-brand-name {
-        position: relative;
         flex: 1 1 auto;
         display: inline-flex;
         align-items: center;
-        gap: clamp(7px, 0.7vw, 11px);
+        gap: 5px;
         box-sizing: border-box;
         inline-size: 100%;
-        min-inline-size: 120px;
-        block-size: 38px;
-        padding-inline: 6px clamp(16px, 1.4vw, 22px);
+        min-inline-size: 0;
+        block-size: 36px;
         white-space: nowrap;
         user-select: none;
         -webkit-user-select: none;
-        font-size: clamp(19px, 1.45vw, 20.5px);
-        line-height: 24px;
-        font-weight: 800;
-        letter-spacing: 0.01em;
-        color: var(--heluo-brand-stem);
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: var(--heluo-sidebar-text);
       }
-      .heluo-brand-name > span:first-child {
-        background: var(--heluo-sidebar-stem-grad);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
+      .heluo-brand-name-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
-      .heluo-brand-name::before,
-      .heluo-brand-name::after {
-        content: '';
-        position: absolute;
-        z-index: -1;
-        pointer-events: none;
+      .heluo-brand-spark {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        color: var(--heluo-sidebar-spark);
+        opacity: 0.85;
+        transform-origin: center;
+        transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
       }
-      .heluo-brand-name::before {
-        /* 向左覆盖展开角色的 36px 及宿主两插槽间距，随侧栏宽度响应式延展。 */
-        inset-block: 3px 2px;
-        inset-inline: -41px 0;
-        background: var(--heluo-sidebar-enamel);
-        background-size: 100% 100%, 100% 100%, 100% 100%, 7px 7px, 100% 100%;
-        clip-path: polygon(0 76%, 14px 37%, 29px 7%, 42px 0, calc(100% - 14px) 0, 100% 46%, calc(100% - 10px) 100%, 6px 100%);
-        transition: filter 240ms ease;
+      button:has(.heluo-brand-name):hover .heluo-brand-spark {
+        opacity: 1;
+        transform: scale(1.08) rotate(8deg);
       }
-      button:has(.heluo-brand-name):hover .heluo-brand-name::before {
-        filter: brightness(1.04);
-      }
-      .heluo-brand-name::after {
-        inset-block-end: 3px;
-        inset-inline: -34px 12px;
-        block-size: 1.5px;
-        background: linear-gradient(90deg, transparent 0%, rgba(37, 99, 235, 0.55) 16%, var(--heluo-sidebar-edge) 54%, rgba(242, 184, 87, 0.55) 84%, transparent 100%);
-      }
-      .heluo-brand-name-suffix {
-        display: inline-grid;
-        place-items: center;
-        min-inline-size: 42px;
-        block-size: 20px;
-        padding-inline: 6px;
-        border-radius: 5px;
-        border: 0.5px solid var(--heluo-sidebar-pill-border);
-        background: var(--heluo-sidebar-pill-bg);
-        box-shadow: var(--heluo-sidebar-pill-shadow);
-        color: #ffffff;
-        font-size: 11.5px;
-        line-height: 1;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        transition: box-shadow 240ms ease;
-      }
-      button:has(.heluo-brand-name):hover .heluo-brand-name-suffix {
-        box-shadow: var(--heluo-sidebar-pill-hover);
+      button:has(.heluo-brand-name):active .heluo-brand-spark {
+        transform: scale(0.96);
       }
 
       /* 2 处：纯 CSS 相邻兄弟隐去宿主「探索未至之境 预览版」，不改写宿主节点 */
@@ -820,7 +765,9 @@ window.__ModuleLoader__.load({
         .heluo-hero-char-btn:hover,
         .heluo-hero-char-btn:active,
         button:has(.heluo-brand-name):hover .heluo-sidebar-mark,
-        button:has(.heluo-brand-name):active .heluo-sidebar-mark {
+        button:has(.heluo-brand-name):active .heluo-sidebar-mark,
+        button:has(.heluo-brand-name):hover .heluo-brand-spark,
+        button:has(.heluo-brand-name):active .heluo-brand-spark {
           transform: none;
         }
       }
@@ -3629,13 +3576,31 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** `sidebar.brand.name`：展开品牌签上的「小原」与蓝色「办公」铭牌。 */
+    /** `sidebar.brand.name`：极简原生「小原办公」字标 + 右侧 AI 智慧星芒。 */
     function SidebarBrandName() {
       return h(
         'span',
         { className: 'heluo-brand-name', role: 'img', 'aria-label': PRODUCT_NAME, title: PRODUCT_NAME },
-        h('span', null, PRODUCT_NAME_STEM),
-        h('span', { className: 'heluo-brand-name-suffix' }, PRODUCT_NAME_SUFFIX),
+        h('span', { className: 'heluo-brand-name-text' }, PRODUCT_NAME),
+        h(
+          'svg',
+          {
+            className: 'heluo-brand-spark',
+            viewBox: '0 0 16 16',
+            width: 13,
+            height: 13,
+            fill: 'none',
+            'aria-hidden': 'true',
+          },
+          h('path', {
+            d: 'M7.2 1.2C7.45 4.95 8.55 6.05 12.3 6.3C8.55 6.55 7.45 7.65 7.2 11.4C6.95 7.65 5.85 6.55 2.1 6.3C5.85 6.05 6.95 4.95 7.2 1.2Z',
+            fill: 'currentColor',
+          }),
+          h('path', {
+            d: 'M12.6 9.8C12.75 11.35 13.15 11.75 14.7 11.9C13.15 12.05 12.75 12.45 12.6 14C12.45 12.45 12.05 12.05 10.5 11.9C12.05 11.75 12.45 11.35 12.6 9.8Z',
+            fill: 'var(--heluo-sidebar-spark-sub)',
+          }),
+        ),
       );
     }
 
