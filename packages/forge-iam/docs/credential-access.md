@@ -9,7 +9,7 @@
 | 适用读者 | 开发 DSH Host 插件、同源页面或需要用户身份的 DevOps、Gitee 等命令行工具的开发者 |
 | 可读取的信息 | 发行者、用户标识、登录状态、访问令牌与过期时间 |
 | IAM 的职责 | 登录、会话保存、令牌刷新和退出 |
-| 最后更新 | 2026-11-20 |
+| 最后更新 | 2026-12-04 |
 
 先按代码的运行位置选择入口；身份接口返回的快照不含访问令牌。
 
@@ -34,6 +34,8 @@ heluo-forge auth token           # 访问令牌（stdout 只有令牌一行）
 ```
 
 命令需安装到 `PATH`。在已安装或链接工作区依赖的源码仓库内，也可用 `node packages/forge-iam/bin/heluo-forge.mjs` 代替 `heluo-forge`。
+
+小原办公的桌面 Host 和它启动的子进程以 `HELUO_IAM_DESKTOP=1` 读取 `heluo-iam/desktop-session`。独立终端默认读取 Web 版记录 `heluo-iam/session`。独立终端协助验证桌面时，使用桌面对应的凭据目录并显式设置 `HELUO_IAM_DESKTOP=1`。使用桥接时，`HELUO_FORGE_IAM_URL` 须指向对应形态的 Host。
 
 `whoami --json` 的身份快照示例：
 
@@ -174,7 +176,7 @@ async function readIamToken() {
 两点说明：
 
 - 这两个接口使用 DSH 的 Connection 鉴权；没有相应凭据的普通终端无法通过。`session` 返回 Host 的本地会话视图，不主动同步存储或刷新，可能与 CLI 的即时记录读取暂时不同。
-- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁；该入口检查回环来源和存储中的能力值，随后由 Host 解析令牌。同账户进程可读取本地密钥，能力值不构成同账户应用隔离。
+- 同机非浏览器进程可使用 loopback 接口 `POST /api/forge-iam/bridge/token`，以 `authorization: Bearer <能力值>` 通过门禁。桌面和 Web 各用独立能力值，Host 仅在匹配后解析令牌并按需刷新。同账户进程可以读取本地密钥，此门禁用于区分登录形态。
 
 ### 3.3 DSH Host 插件：宿主服务
 
@@ -212,7 +214,7 @@ export async function clearPluginCredential(ctx) {
 }
 ```
 
-凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token 及 `heluo-iam/session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
+凭据值由业务界面或其他受控输入提供，不写入日志或配置文件；未配置时读取返回 `undefined`。单引用写入不等于多个记录的联合提交。IAM 的 access/refresh token、`heluo-iam/session` 和 `heluo-iam/desktop-session` 由 IAM 管理，不通过该示例自行写入；网关个人 Key 使用 `ctx.iam.saveGatewayCredential()` 或企业账号页面，见 [IAM 开发者指南](<developer-guide.md>)。
 
 ### 3.5 存储与备份边界
 

@@ -39,6 +39,9 @@ async function startMock(t, overrides = {}) {
   const gatewayPort = await freePort();
   const env = { ...process.env };
   delete env.MOCK_IAM_HOSTNAME;
+  delete env.MOCK_IAM_INTERACTIVE;
+  delete env.MOCK_IAM_ACCESS_TTL_SECONDS;
+  delete env.MOCK_IAM_CLIENT_SECRET;
   const child = spawn(process.execPath, [SCRIPT], {
     env: {
       ...env,
@@ -157,4 +160,81 @@ test('模拟 IAM 与网关：Discovery、PKCE、ID Token 验签、模型列表�
   });
   assert.equal(refreshed.status, 200);
   assert.notEqual((await refreshed.json()).refresh_token, tokens.refresh_token);
+});
+
+test('模拟 IAM 交互登录与 MFA 完成后签发授权码，业务浏览器退出只结束自身会话', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t, {
+    MOCK_IAM_INTERACTIVE: '1', MOCK_IAM_ACCESS_TTL_SECONDS: '90', MOCK_IAM_CLIENT_SECRET: 'mock-local-secret',
+  });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  const discovery = await (await waitFor(`${issuer}/.well-known/openid-configuration`)).json();
+  const verifier = b64(randomBytes(32));
+  const authUrl = new URL(discovery.authorization_endpoint);
+  authUrl.search = new URLSearchParams({
+    response_type: 'code', client_id: CLIENT, redirect_uri: REDIRECT, state: 'desktop-state',
+    nonce: 'desktop-nonce', code_challenge: b64(createHash('sha256').update(verifier).digest()),
+    code_challenge_method: 'S256',
+  });
+  const post = (path, params, headers) => fetch(new URL(path, issuer), {
+    method: 'POST', body: new URLSearchParams(params), headers, redirect: 'manual',
+  });
+  async function login(start, verifyInvalid = false) {
+    const page = await fetch(start, { redirect: 'manual' });
+    assert.equal(page.status, 200);
+    const loginHtml = await page.text();
+    assert.match(loginHtml, /模拟 IAM 登录/u);
+    const flow = loginHtml.match(/name="flow" value="([\w-]+)"/u)?.[1];
+    assert.ok(flow);
+    if (verifyInvalid) {
+      assert.equal((await post('/mock/interaction', { flow, otp: '123456' })).status, 401);
+      assert.equal((await post('/mock/interaction', { flow, username: 'mock-user', password: 'wrong' })).status, 401);
+    }
+    const second = await post('/mock/interaction', { flow, username: 'mock-user', password: 'mock-password' });
+    assert.equal(second.status, 200);
+    assert.match(await second.text(), /模拟 IAM 多因素验证/u);
+    if (verifyInvalid) assert.equal((await post('/mock/interaction', { flow, otp: '000000' })).status, 401);
+    const completed = await post('/mock/interaction', { flow, otp: '123456' });
+    assert.equal(completed.status, 302);
+    if (verifyInvalid) assert.equal((await post('/mock/interaction', { flow, otp: '123456' })).status, 400);
+    return completed;
+  }
+
+  const desktop = await login(authUrl, true);
+  const callback = new URL(desktop.headers.get('location'));
+  assert.equal(callback.origin, new URL(REDIRECT).origin);
+  assert.equal(callback.pathname, new URL(REDIRECT).pathname);
+  assert.equal(callback.searchParams.get('state'), 'desktop-state');
+  const code = callback.searchParams.get('code');
+  assert.ok(code);
+  const desktopCookie = desktop.headers.get('set-cookie').split(';')[0];
+
+  const exchangeForm = { grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier };
+  const missingSecret = await post('/token', { ...exchangeForm, client_id: CLIENT });
+  assert.equal((await missingSecret.json()).error, 'invalid_client');
+  const basic = `Basic ${Buffer.from(`${CLIENT}:mock-local-secret`).toString('base64')}`;
+  const exchanged = await post('/token', exchangeForm, { authorization: basic });
+  assert.equal(exchanged.status, 200);
+  const tokens = await exchanged.json();
+  assert.equal(tokens.expires_in, 90);
+  const claims = JSON.parse(Buffer.from(tokens.id_token.split('.')[1], 'base64url'));
+  assert.equal(claims.sub, 'E9001');
+
+  const business = await login(`${issuer}/mock/business`);
+  const businessCookie = business.headers.get('set-cookie').split(';')[0];
+  assert.notEqual(businessCookie, desktopCookie);
+  const businessPage = (cookie) => fetch(`${issuer}/mock/business`, { headers: { cookie } });
+  assert.match(await (await businessPage(businessCookie)).text(), /业务浏览器已登录，身份 E9001/u);
+  const signedOut = await post('/mock/business/logout', {}, { cookie: businessCookie });
+  assert.equal(signedOut.status, 302);
+  assert.match(signedOut.headers.get('set-cookie'), /Max-Age=0/u);
+  assert.match(await (await businessPage(businessCookie)).text(), /模拟 IAM 登录/u);
+  assert.match(await (await businessPage(desktopCookie)).text(), /业务浏览器已登录，身份 E9001/u);
+
+  const renewed = await post('/token', {
+    grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: CLIENT, client_secret: 'mock-local-secret',
+  });
+  assert.equal(renewed.status, 200);
+  const renewedTokens = await renewed.json();
+  assert.notEqual(renewedTokens.refresh_token, tokens.refresh_token);
+  assert.equal(renewedTokens.expires_in, 90);
 });

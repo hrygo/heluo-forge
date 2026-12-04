@@ -162,6 +162,33 @@ test('CLI opens the shared reader with its namespace, preserves output and close
   assert.equal(calls.filter((x) => x.close).length, 2);
 });
 
+test('the product CLI reads only the IAM grant for the selected presentation', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'forge-cli-presentation-'));
+  const services = new Map();
+  const close = applyCredentials({
+    get: (name) => services.get(name),
+    provide(name, service) { services.set(name, service); return () => services.delete(name); },
+    effect: (activate) => activate(),
+  }, { storeDirectory: directory });
+  t.after(async () => {
+    try { await close(); }
+    finally { await rm(directory, { recursive: true, force: true }); }
+  });
+  const credentials = services.get('credentials');
+  await credentials.modifyRecord(SESSION_RECORD_KEY, () => grant);
+  const whoami = async (desktop) => {
+    const env = { HELUO_FORGE_STORE_DIRECTORY: directory, HELUO_IAM_DESKTOP: desktop ? '1' : '0', NODE_NO_WARNINGS: '1' };
+    const { stdout } = await run(process.execPath, [bin, 'auth', 'whoami', '--json'], { env });
+    return JSON.parse(stdout);
+  };
+  assert.equal((await whoami(true)).signedIn, false);
+  await credentials.modifyRecord('heluo-iam/desktop-session', () => ({
+    kind: 'grant', payload: { ...grant.payload, subject: 'desktop-fixture' },
+  }));
+  assert.equal((await whoami(true)).principal.subject, 'desktop-fixture');
+  assert.equal((await whoami(false)).principal.subject, grant.payload.subject);
+});
+
 test('offline key and decrypt errors preserve codes without exposing exception text', async (t) => {
   for (const [field, code] of [['TEST_OPEN_ERROR', 'CRED_KEY_UNAVAILABLE'], ['TEST_READ_ERROR', 'CRED_DECRYPT_FAILED'], ['TEST_READ_ERROR', 'SECRET_UNTRUSTED_CODE']]) {
     const f = await fixture(t, { [field]: code });

@@ -1,15 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { IamError } from './errors.mjs';
-import { BRIDGE_REF } from './bridge.mjs';
+import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from './bridge.mjs';
 import { assertClientAuthCurrent } from './client-auth.mjs';
 import { parseHttpUrl } from './http-url.mjs';
 import { revokeSessionToken } from './oidc.mjs';
 import { grantIdentity, REFRESH_TIMEOUT_MS, safeMessage } from './service-helpers.mjs';
 
-const BRIDGE_RECORD = 'heluo-iam/bridge-capability';
 const BRIDGE_VALUE_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-const BRIDGE_SCOPE = Object.freeze({ recordKey: BRIDGE_RECORD, ref: BRIDGE_REF });
+const BRIDGE_SCOPE = Object.freeze({ recordKey: 'heluo-iam/bridge-capability', ref: BRIDGE_REF });
+const DESKTOP_BRIDGE_SCOPE = Object.freeze({ recordKey: 'heluo-iam/desktop-bridge-capability', ref: DESKTOP_BRIDGE_REF });
 
 /**
  * Sign-out: one flight, registered before any work runs so that a provider that
@@ -21,9 +21,10 @@ const BRIDGE_SCOPE = Object.freeze({ recordKey: BRIDGE_RECORD, ref: BRIDGE_REF }
  */
 export function createSignOut(env) {
   const {
-    config, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
+    config, loginPresentation, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
     bumpAuthEpoch, clearObservation, clearAttempt, invalidateConsumption,
   } = env;
+  const bridgeScope = loginPresentation === 'desktop' ? DESKTOP_BRIDGE_SCOPE : BRIDGE_SCOPE;
 
   let signOutPromise = null;
   let signingOut = false;
@@ -269,7 +270,7 @@ export function createSignOut(env) {
     try { assertCurrent(); } catch { return unknownSignOut(); }
     checkDisposed();
     let logoutUrl = null;
-    if (config.logoutMode === 'rp' && grant?.idToken) {
+    if (loginPresentation !== 'desktop' && config.logoutMode === 'rp' && grant?.idToken) {
       try {
         const logoutMetadata = config.endSessionEndpoint ? null : await grants.metadata({ optional: 'endSessionEndpoint' });
         grants.assertGrantContext(grant, logoutMetadata?.issuer ?? expectedIssuer);
@@ -323,7 +324,7 @@ export function createSignOut(env) {
       try {
         adapter = getBridgeAtomicStore?.(credentials);
         if (adapter && typeof adapter.then === 'function') { Promise.resolve(adapter).catch(() => {}); throw unavailable(); }
-        verified = verifyBridgeAtomicStore?.(credentials, adapter, BRIDGE_SCOPE);
+        verified = verifyBridgeAtomicStore?.(credentials, adapter, bridgeScope);
         if (verified && typeof verified.then === 'function') { Promise.resolve(verified).catch(() => {}); throw unavailable(); }
       } catch { throw unavailable(); }
       if (verified !== true || typeof adapter?.snapshot !== 'function' || typeof adapter?.compareAndSwap !== 'function') throw unavailable();
@@ -353,7 +354,7 @@ export function createSignOut(env) {
       const adapter = requireAdapter();
       const snapshot = async () => {
         let pair;
-        try { pair = await adapter.snapshot(BRIDGE_SCOPE); } catch { throw unavailable(); }
+        try { pair = await adapter.snapshot(bridgeScope); } catch { throw unavailable(); }
         if (requireAdapter() !== adapter) throw unavailable();
         try { return structuredClone(pair); } catch { throw unavailable(); }
       };
@@ -373,7 +374,7 @@ export function createSignOut(env) {
         return true;
       };
       let receipt;
-      try { receipt = await adapter.compareAndSwap(BRIDGE_SCOPE, requestedExpected, requestedNext, guard); }
+      try { receipt = await adapter.compareAndSwap(bridgeScope, requestedExpected, requestedNext, guard); }
       catch { throw unavailable(); }
       if (requireAdapter() !== adapter) throw unavailable();
       if (receipt?.ok === false && calls === 0) {

@@ -119,6 +119,7 @@ export function createServiceState(env) {
       || (current === 'expired' && renewable);
     const snapshot = createView(current, {
       configured,
+      loginPresentation: options.loginPresentation,
       missing: isConfigured(config).missing,
       error: current === state ? error : null,
       exclusive: exclusive.ok ? 'ok' : (exclusive.reason ?? 'exclusive-violation'),

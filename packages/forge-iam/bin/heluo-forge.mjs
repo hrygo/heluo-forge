@@ -10,9 +10,10 @@ import { parseArgs } from 'node:util';
 import {
   accessTokenOf, classifySessionRecord, EXIT, isBridgeReadableSession, isSameBridgeSession, sessionFromRecord, SESSION_RECORD_KEY,
 } from '../src/cli-session.mjs';
-import { BRIDGE_REF } from '../src/bridge.mjs';
+import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { ERROR_STATUS } from '../src/error-contract.mjs';
 import { sessionView } from '../src/session-read.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const USAGE = `用法：
   heluo-forge auth whoami [--json]   输出当前身份与登录状态
@@ -28,6 +29,7 @@ const USAGE = `用法：
 环境变量：
   HELUO_FORGE_IAM_URL                 运行中的 DSH 地址（如 http://127.0.0.1:49196）；设置后
                                       auth token 经回环桥向 Host 取票，由 Host 按需刷新
+  HELUO_IAM_DESKTOP=1                 读取桌面会话与桥接能力，Host 地址须指向桌面 Host
   HELUO_FORGE_STORE_DIRECTORY         凭据存储目录（默认与插件一致）
   HELUO_FORGE_KEYCHAIN_SERVICE        凭据命名空间的 service，默认 heluo-forge
   HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX 凭据命名空间的 account 前缀，默认 iam
@@ -126,7 +128,7 @@ function sessionClientSecretBinding(record) {
 }
 
 /** Ask the running Host for a token through the loopback bridge. */
-async function tokenFromHost(reader, baseUrl) {
+async function tokenFromHost(reader, baseUrl, bridgeRef) {
   let url;
   try {
     url = new URL(baseUrl);
@@ -134,7 +136,7 @@ async function tokenFromHost(reader, baseUrl) {
       || url.username || url.password) return { ok: false, code: 'IAM_HOST_UNREACHABLE' };
   } catch { return { ok: false, code: 'IAM_HOST_UNREACHABLE' }; }
   let capability;
-  try { capability = (await reader.resolve(BRIDGE_REF))?.value; }
+  try { capability = (await reader.resolve(bridgeRef))?.value; }
   catch (error) { return { ok: false, code: credentialError(error).code }; }
   if (typeof capability !== 'string' || capability.length === 0) {
     return { ok: false, code: 'IAM_CREDENTIALS_UNAVAILABLE' };
@@ -185,10 +187,12 @@ async function main(argv) {
   try {
     const hostUrl = process.env.HELUO_FORGE_IAM_URL;
     const useBridge = args[1] === 'token' && Boolean(hostUrl);
+    const desktop = process.env.HELUO_IAM_DESKTOP === '1';
+    const recordKey = desktop ? DESKTOP_GRANT_KEY : SESSION_RECORD_KEY;
     let stored;
     try {
-      stored = useBridge ? { record: await reader.readRecord(SESSION_RECORD_KEY) }
-        : await reader.readIamSession(sessionClientSecretBinding);
+      stored = useBridge ? { record: await reader.readRecord(recordKey) }
+        : await reader.readIamSession(sessionClientSecretBinding, { desktop });
     } catch (error) {
       const failure = credentialError(error);
       fail(failure.code, failure.message, json);
@@ -211,11 +215,11 @@ async function main(argv) {
         fail(code, '当前没有可用的访问令牌', json);
         return code === 'IAM_NOT_SIGNED_IN' ? EXIT.NOT_SIGNED_IN : EXIT.REAUTH_REQUIRED;
       }
-      const fromHost = await tokenFromHost(reader, hostUrl);
+      const fromHost = await tokenFromHost(reader, hostUrl, desktop ? DESKTOP_BRIDGE_REF : BRIDGE_REF);
       if (fromHost.ok) {
         let confirmed;
         try {
-          confirmed = await reader.readIamSession(sessionClientSecretBinding);
+          confirmed = await reader.readIamSession(sessionClientSecretBinding, { desktop });
         } catch (error) {
           const failure = credentialError(error);
           fail(failure.code, failure.message, json);

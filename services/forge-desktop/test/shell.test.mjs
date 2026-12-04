@@ -71,7 +71,7 @@ function employeePackage(directory, { version = '1.2.3' } = {}) {
 }
 
 /** A stand-in for the Electron interface that records what the shell does with it. */
-function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true } = {}) {
+function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails = false, titleBarFails = false, bridgeMissing = false, workspaceLoad, workspaceStatus = () => 200, statusLoad, workAreaSize, foreground = true, iamFetch } = {}) {
   const log = [];
   const handlers = {};
   const windows = [];
@@ -92,7 +92,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.own = {};
       this.sent = [];
       this.loads = [];
-      this.mainFrame = { page: this };
+      this.mainFrame = { page: this, get url() { return this.page.getURL(); } };
     }
     /** What the shell asks the page directly, such as step updates on status.html. */
     executeJavaScript(expression) {
@@ -112,6 +112,13 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     }
     focus() {
       this.focusCount = (this.focusCount ?? 0) + 1;
+    }
+    isDestroyed() {
+      return this.destroyed === true;
+    }
+    close() {
+      this.destroyed = true;
+      this.emit('destroyed');
     }
     setWindowOpenHandler(handler) {
       this.open = handler;
@@ -162,6 +169,11 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     show() {
       this.visible = true;
     }
+    destroy() {
+      this.visible = false;
+      this.destroyed = true;
+      this.own.closed?.();
+    }
     hide() {
       this.visible = false;
       this.hidden += 1;
@@ -181,7 +193,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     close() {
       const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
       this.own.close?.(event);
-      if (!event.prevented) this.destroyed = true;
+      if (!event.prevented) this.destroy();
       return event;
     }
     getContentSize() {
@@ -222,6 +234,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     constructor(options) {
       this.options = options;
       this.webContents = new Page({ failLoads: loadFails });
+      this.webContents.session = options.webPreferences.session ?? session.defaultSession;
       views.push(this);
     }
     setBackgroundColor(color) {
@@ -252,14 +265,30 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
       this.own[event] = handler;
     }
   }
-  const session = {
-    defaultSession: {
+  const sessions = [];
+  const newSession = () => {
+    return Object.assign(new EventEmitter(), {
       setPermissionRequestHandler(handler) {
         this.request = handler;
       },
       setPermissionCheckHandler(handler) {
         this.check = handler;
       },
+      setDevicePermissionHandler(handler) {
+        this.device = handler;
+      },
+      clearStorageData: async function () { this.storageCleared = true; },
+      clearCache: async function () { this.cacheCleared = true; },
+      closeAllConnections: async function () { this.connectionsClosed = true; },
+      webRequest: { onBeforeRequest(handler) { this.beforeRequest = handler; } },
+    });
+  };
+  const session = {
+    defaultSession: Object.assign(newSession(), { fetch: iamFetch }),
+    fromPartition(partition, options) {
+      const isolated = Object.assign(newSession(), { partition, options });
+      sessions.push(isolated);
+      return isolated;
     },
   };
   const nativeThemeListeners = [];
@@ -324,6 +353,7 @@ function fakeElectron({ lock = true, tray = true, loadFails = false, dialogFails
     messages,
     externals,
     session,
+    sessions,
     ipc,
     emitThemeUpdated: (dark) => {
       nativeTheme.shouldUseDarkColors = dark;
@@ -417,7 +447,7 @@ function stuckProfile({ stdout = [], stderr = [] } = {}) {
 const asInstallerModule = (runInit) => ({ runInit, PNPM_FROM_HOST_LINE: '工具：pnpm 由宿主提供', REINSTALL_LINE: '修复：清空后重试' });
 
 /** A whole shell world: package, marker, installer, web profile and the Electron stand-in. */
-function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, makeRuntime = createRuntime } = {}) {
+function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath, profile = 'web', profileDir, dshVersion, version, spawnProfile, assets, candidates, preflight, failureStopWaitMs, loadInstaller, diagnosticLog, now, pnpmStore, runtimeOptions, updater, resolveUpdater, spawnInstaller, applyZipUpdate, resolveEnv, resolveProfileDir, probeIam, updatePage, updateStatePath, updateProcessRunning, allowMockIam, makeRuntime = createRuntime } = {}) {
   const fx = fakeElectron(electron);
   const root = temp(t);
   // `assets` reuses a package that already exists (typically one a first run consumed).
@@ -466,12 +496,346 @@ function world(t, { electron = {}, installer, bindHost = '127.0.0.1', markerPath
     ...(diagnosticLog === undefined ? {} : { diagnosticLog }),
     ...(now === undefined ? {} : { now }),
     ...(probeIam === undefined ? {} : { probeIam }),
+    allowMockIam,
   });
   return { ...fx, root, pkg, processes, installs, exec, shell };
 }
 
 // What the user and the system browser were shown. The window's own load address is not part of it.
 const shownAndOpened = (fx) => JSON.stringify({ messages: fx.messages, externals: fx.externals, trays: fx.trays.map((tray) => tray.toolTip) });
+
+const desktopLogin = `${ORIGIN}/__heluo_desktop_iam__/sign-in`;
+const iamCallback = 'http://127.0.0.1:43211/iam/callback';
+const iamState = 'test-oidc-state';
+const iamCallbackWithCode = `${iamCallback}?state=${iamState}&code=synthetic-code`;
+
+function iamAuthorizationUrl(origin = 'https://iam.corp.example') {
+  const url = new URL('/authorize', origin);
+  url.search = new URLSearchParams({
+    client_id: 'synthetic-client',
+    response_type: 'code',
+    redirect_uri: iamCallback,
+    state: iamState,
+    nonce: 'test-oidc-nonce',
+    code_challenge: 'test-code-challenge',
+    code_challenge_method: 'S256',
+  });
+  return url.href;
+}
+
+function iamNavigation(contents, name, url, params = {}) {
+  const event = {
+    url,
+    isMainFrame: true,
+    frame: contents.mainFrame,
+    initiator: contents.mainFrame,
+    prevented: false,
+    preventDefault() { this.prevented = true; },
+    ...params,
+  };
+  contents.emit(name, event, url);
+  return event.prevented;
+}
+
+function iamFetchFixture({ authorizationUrl = iamAuthorizationUrl(), begin, cancel, presentation = 'desktop' } = {}) {
+  const requests = [];
+  return {
+    requests,
+    fetch(url, init) {
+      requests.push({ url: String(url), init });
+      if (String(url).endsWith('/sign-in')) {
+        return begin ?? Promise.resolve(Response.json({
+          view: { loginPresentation: presentation }, authorizationUrl, attemptExpiresAt: Date.now() + 300_000,
+        }));
+      }
+      return cancel ?? Promise.resolve(Response.json({ view: { state: 'signed-out' } }));
+    },
+  };
+}
+
+test('desktop IAM sign-in passes only the workspace session to Host and accepts only a committed exact callback', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  assert.equal((await fx.shell.outcome).started, true);
+  const workspace = fx.windows[0].page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true, 'duplicate click is intercepted');
+  await tick();
+
+  const [owner, modal] = fx.windows;
+  assert.equal(modal.options.parent, owner);
+  assert.equal(modal.options.modal, true);
+  const login = modal.page.webContents;
+  assert.deepEqual(login.loads, [iamAuthorizationUrl()]);
+  const [partition] = fx.sessions;
+  assert.ok(!partition.partition.startsWith('persist:'));
+  assert.notEqual(login.session, workspace.session);
+  assert.deepEqual(modal.page.options.webPreferences, {
+    session: partition, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: false,
+  });
+  assert.equal(partition.check({}, 'camera'), false);
+  assert.equal(iam.requests.length, 1);
+  assert.equal(iam.requests[0].url, `${ORIGIN}/api/forge-iam/sign-in`);
+  assert.equal(iam.requests[0].init.credentials, 'include');
+  assert.equal(iam.requests[0].init.redirect, 'error');
+  assert.equal(iam.requests[0].init.method, 'POST');
+  assert.deepEqual(iam.requests[0].init.headers, {
+    'content-type': 'application/json',
+    'x-forge-iam-request': '1',
+    'x-forge-iam-desktop': '1',
+  });
+  for (const path of ['/login', '/mfa']) {
+    const url = `https://iam.corp.example${path}`;
+    assert.equal(iamNavigation(login, 'will-frame-navigate', url), false);
+    login.emit('did-navigate', {}, url, 401);
+    await tick();
+    assert.equal(modal.destroyed, false, `IAM can render a retry form for ${path}`);
+    assert.equal(iam.requests.length, 1, 'IAM form errors must preserve the original Host attempt');
+  }
+  assert.equal(iamNavigation(login, 'will-frame-navigate', 'https://iam.corp.example/mfa'), false);
+  login.emit('did-navigate', {}, 'https://iam.corp.example/mfa', 200);
+  assert.equal(modal.destroyed, false);
+  assert.equal(iamNavigation(login, 'will-redirect', iamCallbackWithCode), false);
+  const beforeRequest = (resourceType, method, url) => {
+    let decision;
+    partition.webRequest.beforeRequest({ resourceType, method, url }, (value) => { decision = value; });
+    return decision;
+  };
+  assert.deepEqual(beforeRequest('xhr', 'GET', iamCallbackWithCode), { cancel: true });
+  assert.deepEqual(beforeRequest('mainFrame', 'GET', iamCallbackWithCode), { cancel: false });
+  assert.equal(modal.destroyed, false, 'the callback must receive an HTTP answer before closing');
+  login.emit('did-navigate', {}, iamCallbackWithCode, 200);
+  await tick();
+  assert.equal(modal.destroyed, true);
+  assert.equal(partition.storageCleared, true);
+  assert.equal(partition.cacheCleared, true);
+  assert.equal(partition.connectionsClosed, true);
+  assert.equal(iam.requests.length, 1, 'a successful login must not cancel the Host attempt');
+  assert.deepEqual(fx.externals, []);
+});
+
+test('desktop IAM keeps the Host deadline after authorization preparation', async (t) => {
+  for (const duration of [10_000, 420_000]) {
+    await t.test(`${duration} ms after authorization is ready`, async (t) => {
+      const begin = Promise.withResolvers();
+      const iam = iamFetchFixture({ begin: begin.promise });
+      const fx = world(t, { electron: { iamFetch: iam.fetch } });
+      await fx.shell.outcome;
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      t.mock.timers.tick(20_000);
+      begin.resolve(Response.json({
+        view: { loginPresentation: 'desktop' },
+        authorizationUrl: iamAuthorizationUrl(),
+        attemptExpiresAt: Date.now() + duration,
+      }));
+      await tick();
+      const modal = fx.windows[1];
+      t.mock.timers.tick(duration - 1);
+      assert.equal(modal.destroyed, false);
+      t.mock.timers.tick(1);
+      await tick();
+      assert.equal(modal.destroyed, true);
+      assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), [
+        '/api/forge-iam/sign-in', '/api/forge-iam/cancel',
+      ]);
+      assert.match(fx.messages.at(-1).message, /登录已超时/u);
+    });
+  }
+});
+
+test('desktop IAM trusts the Host result when a completed callback arrives after the deadline', async (t) => {
+  for (const [view, guidance] of [
+    [{ state: 'ready' }, null],
+    [{ state: 'error', error: 'IAM_ID_TOKEN_NOT_BEFORE' }, /校准系统时间/u],
+  ]) {
+    await t.test(view.state, async (t) => {
+      const cancel = Promise.withResolvers();
+      const iam = iamFetchFixture({ cancel: cancel.promise });
+      const fx = world(t, { electron: { iamFetch: iam.fetch } });
+      await fx.shell.outcome;
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+      iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+      await tick();
+      const modal = fx.windows[1];
+      assert.equal(iamNavigation(modal.page.webContents, 'will-redirect', iamCallbackWithCode), false);
+      t.mock.timers.tick(300_000);
+      await tick();
+      assert.equal(modal.destroyed, true);
+      assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
+      cancel.resolve(Response.json({ view }));
+      await tick();
+      if (guidance) assert.match(fx.messages.at(-1).message, guidance);
+      else assert.deepEqual(fx.messages, [], 'the Host already completed this sign-in');
+    });
+  }
+});
+
+test('desktop IAM leaves the Host callback failure page visible until dismissal', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  const modal = fx.windows[1];
+  assert.equal(iamNavigation(modal.page.webContents, 'will-redirect', iamCallbackWithCode), false);
+  modal.page.webContents.emit('did-navigate', {}, iamCallbackWithCode, 401);
+  t.mock.timers.tick(300_000);
+  await tick();
+  assert.equal(modal.destroyed, false, 'the Host page contains the recovery instructions');
+  assert.deepEqual(fx.messages, []);
+  assert.equal(iam.requests.length, 1);
+  modal.close();
+  await tick();
+  assert.equal(iam.requests.at(-1).url, `${ORIGIN}/api/forge-iam/cancel`);
+});
+
+test('desktop IAM explains a Host sign-in failure without echoing its response message', async (t) => {
+  const iam = iamFetchFixture({ begin: Promise.resolve(Response.json({
+    error: { code: 'IAM_CALLBACK_PORT_UNAVAILABLE', message: 'synthetic local detail' },
+  }, { status: 503 })) });
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.equal(fx.windows[1].destroyed, true);
+  assert.deepEqual(fx.windows[1].page.webContents.loads, []);
+  assert.match(fx.messages.at(-1).message, /登录回调端口被占用/u);
+  assert.doesNotMatch(fx.messages.at(-1).message, /synthetic local detail/u);
+});
+
+test('desktop IAM refuses reserved URLs from subframes, other initiators, queries, redirects and popups', async (t) => {
+  const iam = iamFetchFixture();
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  const workspace = fx.windows[0].page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin, { isMainFrame: false }), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin, { initiator: { url: ORIGIN } }), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin, { initiator: null }), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', `${desktopLogin}?extra=1`), true);
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', `${desktopLogin}#after`), true);
+  assert.equal(iamNavigation(workspace, 'will-redirect', desktopLogin), true);
+  assert.deepEqual(workspace.open({ url: desktopLogin }), { action: 'deny' });
+  assert.equal(iamNavigation(workspace, 'will-navigate', iamAuthorizationUrl()), true);
+  assert.deepEqual(workspace.open({ url: iamAuthorizationUrl() }), { action: 'deny' });
+  assert.equal(iamNavigation(workspace, 'will-navigate', 'https://docs.corp.example/guide'), true);
+  assert.equal(iam.requests.length, 0);
+  assert.equal(fx.windows.length, 1);
+  assert.deepEqual(fx.externals, ['https://docs.corp.example/guide']);
+});
+
+test('desktop IAM rejects crossed callbacks, foreign login origins and new windows, then cancels the Host attempt', async (t) => {
+  const blockedNavigations = [
+    (login) => iamNavigation(login, 'will-redirect', `${iamCallback}?state=wrong&code=synthetic-code`),
+    (login) => iamNavigation(login, 'will-redirect', `${iamCallbackWithCode}&state=${iamState}`),
+    (login) => iamNavigation(login, 'will-redirect', `${iamCallbackWithCode}#`),
+    (login) => iamNavigation(login, 'will-frame-navigate', iamCallbackWithCode, { isMainFrame: false }),
+    (login) => iamNavigation(login, 'will-redirect', 'https://unapproved.corp.example/mfa'),
+    (login) => login.open({ url: 'https://iam.corp.example/mfa' }).action === 'deny',
+  ];
+  for (const blocked of blockedNavigations) {
+    const iam = iamFetchFixture();
+    const fx = world(t, { electron: { iamFetch: iam.fetch } });
+    await fx.shell.outcome;
+    const workspace = fx.windows[0].page.webContents;
+    iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+    await tick();
+    const modal = fx.windows[1];
+    assert.equal(blocked(modal.page.webContents), true);
+    await tick();
+    assert.equal(modal.destroyed, true);
+    assert.deepEqual(iam.requests.map(({ url }) => url), [`${ORIGIN}/api/forge-iam/sign-in`, `${ORIGIN}/api/forge-iam/cancel`]);
+    assert.deepEqual(fx.externals, []);
+  }
+});
+
+test('desktop IAM cancel stays single-flight until the Host answers, then the next click opens a fresh session', async (t) => {
+  const begin = Promise.withResolvers();
+  const cancel = Promise.withResolvers();
+  const iam = iamFetchFixture({ begin: begin.promise, cancel: cancel.promise });
+  const fx = world(t, { electron: { iamFetch: iam.fetch } });
+  await fx.shell.outcome;
+  const workspace = fx.windows[0].page.webContents;
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  const modal = fx.windows[1];
+  const toolbar = modal.webContents.loads[0];
+  assert.match(decodeURIComponent(toolbar), /取消登录/u);
+  modal.webContents.emit('did-navigate-in-page', {}, `${toolbar}#cancel`, true);
+  assert.equal(modal.destroyed, true, 'the app-level close is immediate');
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  begin.resolve(Response.json({
+    view: { loginPresentation: 'desktop' }, authorizationUrl: iamAuthorizationUrl(), attemptExpiresAt: Date.now() + 300_000,
+  }));
+  await tick();
+  assert.deepEqual(iam.requests.map(({ url }) => url), [`${ORIGIN}/api/forge-iam/sign-in`, `${ORIGIN}/api/forge-iam/cancel`]);
+  assert.deepEqual(modal.page.webContents.loads, []);
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  assert.equal(fx.windows.length, 2);
+  cancel.resolve(Response.json({ view: { state: 'signed-out' } }));
+  await tick();
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  assert.equal(fx.windows.length, 3);
+  assert.notEqual(fx.sessions[0].partition, fx.sessions[1].partition);
+  fx.windows[2].close();
+  await tick();
+});
+
+test('desktop IAM waits for Host to confirm a failed cancellation before sending another sign-in', async (t) => {
+  const iam = iamFetchFixture();
+  let cancellations = 0;
+  const fx = world(t, {
+    electron: { iamFetch(url, init) {
+      const response = iam.fetch(url, init);
+      if (String(url).endsWith('/cancel') && ++cancellations < 3) return Promise.resolve(new Response(null, { status: 503 }));
+      return response;
+    } },
+  });
+  await fx.shell.outcome;
+  const workspace = fx.windows[0].page.webContents;
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  fx.windows[1].close();
+  await tick();
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.equal(fx.windows[2].destroyed, true);
+  assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), [
+    '/api/forge-iam/sign-in', '/api/forge-iam/cancel', '/api/forge-iam/cancel',
+  ]);
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.deepEqual(fx.windows[3].page.webContents.loads, [iamAuthorizationUrl()]);
+  assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), [
+    '/api/forge-iam/sign-in', '/api/forge-iam/cancel', '/api/forge-iam/cancel', '/api/forge-iam/cancel', '/api/forge-iam/sign-in',
+  ]);
+  fx.windows[3].close();
+  await tick();
+});
+
+test('desktop IAM accepts mock HTTP only by explicit opt-in and refuses arbitrary HTTP, unsafe or non-desktop Host replies', async (t) => {
+  const credentialsInUrl = new URL('https://iam.corp.example');
+  credentialsInUrl.password = 'synthetic-password';
+  for (const [authorizationUrl, presentation, allowMockIam, allowed] of [
+    [iamAuthorizationUrl('http://127.0.0.1:5599'), 'desktop', false, false],
+    [iamAuthorizationUrl('http://127.0.0.1:5599'), 'desktop', true, true],
+    [iamAuthorizationUrl('http://iam.corp.example'), 'desktop', true, false],
+    [iamAuthorizationUrl(credentialsInUrl), 'desktop', false, false],
+    [iamAuthorizationUrl(), 'browser', false, false],
+  ]) {
+    const iam = iamFetchFixture({ authorizationUrl, presentation });
+    const fx = world(t, { electron: { iamFetch: iam.fetch }, allowMockIam });
+    await fx.shell.outcome;
+    iamNavigation(fx.windows[0].page.webContents, 'will-frame-navigate', desktopLogin);
+    await tick();
+    const modal = fx.windows[1];
+    assert.deepEqual(modal.page.webContents.loads, allowed ? [authorizationUrl] : []);
+    assert.equal(modal.destroyed, !allowed);
+    assert.deepEqual(fx.externals, []);
+    modal.close();
+    await tick();
+  }
+});
 
 test('the first run installs the package, then a window shows the local service and nothing else', async (t) => {
   const fx = world(t);
@@ -1620,6 +1984,7 @@ test('success waits for the matching version and a loaded workspace and appears 
 });
 
 test('a spawn failure after a confirmed stop restores the workspace with retry available', async (t) => {
+  const iam = iamFetchFixture();
   const updater = readyUpdate('install-nsis', {
     apply: async ({ stopRuntime, spawnInstaller }) => {
       await stopRuntime();
@@ -1627,6 +1992,7 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
     },
   });
   const fx = world(t, {
+    electron: { platform: 'win32', iamFetch: iam.fetch },
     updatePage: '/brand/update.html',
     updater,
     spawnInstaller: async () => { throw Object.assign(new Error('do not surface a local path'), { code: 'EACCES' }); },
@@ -1636,6 +2002,9 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
   fx.answerNext(0);
   signalUpdate(fx, 'primary');
   await tick();
+  const workspace = fx.windows[0].page.webContents;
+  assert.equal(iamNavigation(workspace, 'will-frame-navigate', desktopLogin), true);
+  assert.deepEqual(iam.requests, [], 'a workspace that is stopping must not begin authentication');
   fx.processes[0].exit();
   await tick();
   assert.equal(fx.processes.length, 2);
@@ -1645,6 +2014,11 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
   assert.equal(feedback.phase, 'apply-error');
   assert.equal(feedback.problem, 'permission');
   assert.equal(feedback.primary, 'retry-install');
+  iamNavigation(workspace, 'will-frame-navigate', desktopLogin);
+  await tick();
+  assert.deepEqual(iam.requests.map(({ url }) => new URL(url).pathname), ['/api/forge-iam/sign-in']);
+  fx.windows[1].close();
+  await tick();
 });
 
 test('a forced manual update shows the system action and waits for an explicit exit', async (t) => {

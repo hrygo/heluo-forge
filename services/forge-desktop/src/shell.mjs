@@ -13,10 +13,11 @@ import {
   readFirstRunMarker,
   writeFirstRunMarker,
 } from './first-run.mjs';
+import { createDesktopIamLogin } from './iam-login.mjs';
 import { probeIam as defaultProbeIam, readDiagnosisTarget } from './iam-probe.mjs';
 import { closeAction, quitConfirmation } from './lifecycle.mjs';
 import { assertBindHost } from './loopback.mjs';
-import { classifyTarget, permissionAllowed } from './navigation.mjs';
+import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from './navigation.mjs';
 import { createUpdateNoticeState } from './update-notice-state.mjs';
 import { createUpdateNoticeView } from './update-notice-view.mjs';
 import {
@@ -106,13 +107,14 @@ export function guidanceFor(code) {
  *   statusPage?: string, updatePage?: string, updateStatePath?: string, preflight?: Function,
  *   failureStopWaitMs?: number, diagnosticLog?: string, now?: Function, scriptExec?: Function,
  *   pnpmStore?: Function, profileDir?: string, resolveProfileDir?: Function, dshVersion?: string,
- *   probeIam?: Function}} options
+ *   probeIam?: Function, allowMockIam?: boolean}} options
  * @returns {{outcome: Promise<{started: boolean, origin?: string, code?: string, retryable?: boolean}>}}
  */
 export function startShell(electron, options) {
   const { app } = electron;
   const { platform, assetsCandidates, markerPath, profile, bindHost, embeddedCommand, exec, loadInstaller, createRuntime, spawnProfile } = options;
   const probeIam = options.probeIam ?? defaultProbeIam;
+  const iamLogin = createDesktopIamLogin(electron, { allowMockIam: options.allowMockIam });
   const context = {
     window: null,
     content: null,
@@ -306,7 +308,7 @@ export function startShell(electron, options) {
   function present() {
     if ((context.quitting && context.firstRunInstall === null) || context.window === null || context.window.isDestroyed?.()) return;
     context.window.show();
-    context.content?.webContents.focus();
+    if (!iamLogin.focus()) context.content?.webContents.focus();
   }
 
   /** The status page with what is known about the current state; nothing else is loaded before the workspace. */
@@ -314,6 +316,7 @@ export function startShell(electron, options) {
     if (context.quitting) return;
     context.workspaceLoaded = false;
     context.updateNotice?.hide();
+    void iamLogin.cancel();
     context.statusAction = query?.action ?? null;
     context.diagnosisTarget = diagnosisTarget;
     if (typeof options.statusPage !== 'string' || context.window === null) return;
@@ -868,6 +871,7 @@ export function startShell(electron, options) {
       updatePresentation({ allowAutomatic: false });
       const result = await context.updater.applyUpdate({
         stopRuntime: async () => {
+          await iamLogin.cancel();
           stopped = await stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
         },
@@ -1020,6 +1024,7 @@ export function startShell(electron, options) {
     // With the service's record when there is one: how it ended and what it printed.
     record(failureRecord({ at: now(), code, message: error?.message, service: context.runtime?.snapshot() }));
     context.quitting = true;
+    await iamLogin.cancel();
     // The service was asked to leave already, or it has left. The user is not
     // kept waiting on it: after `failureStopWaitMs` the failure is shown anyway.
     if (context.runtime !== null && context.runtimeStopAttempted !== context.runtime) {
@@ -1134,11 +1139,21 @@ export function startShell(electron, options) {
     window.webContents.on('will-navigate', stay);
     window.webContents.on('will-redirect', stay);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    // Only the local web profile loads in the content. A link or a script that navigates
-    // elsewhere, or asks for a new window, hands an http(s) address to the
-    // system browser; everything else is stopped before a loader sees it. The
-    // trusted origin is set when the workspace starts; until then only the
-    // shell's own status page has been loaded, and it links nowhere.
+    const workspace = content.webContents;
+    workspace.on('will-frame-navigate', (event) => {
+      if (!isDesktopIamTarget(event.url)) return;
+      event.preventDefault();
+      const origin = context.trustedOrigin;
+      if (context.quitting || context.updateFeedback?.phase === 'installing' || context.updateStopPending
+          || context.onStatusPage || origin === null
+          || event.url !== `${origin}${DESKTOP_IAM_SIGN_IN_PATH}` || event.isMainFrame !== true
+          || !event.frame || event.frame !== workspace.mainFrame || event.initiator !== event.frame
+          || classifyTarget(event.initiator.url, { origin }) !== 'load') return;
+      iamLogin.open({ owner: window, workspace, origin });
+    });
+    workspace.on('destroyed', () => void iamLogin.cancel());
+    // The local web profile loads in this view. Ordinary external web links
+    // go to the system browser and legacy IAM authorization links are blocked.
     const guard = (target) => {
       const action = classifyTarget(target, { origin: context.trustedOrigin ?? undefined });
       if (action === 'external') {
@@ -1167,6 +1182,7 @@ export function startShell(electron, options) {
     electron.session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permissionAllowed(permission)));
     electron.session.defaultSession.setPermissionCheckHandler(() => permissionAllowed());
     window.on('close', (event) => {
+      void iamLogin.cancel();
       const action = closeAction({ platform, trayAttached: context.tray !== null });
       if (context.firstRunInstall === null && (context.quitting || action === 'quit')) return;
       event.preventDefault();
@@ -1176,6 +1192,7 @@ export function startShell(electron, options) {
     });
     window.on('resize', layoutContent);
     window.on('focus', () => {
+      if (iamLogin.focus()) return;
       content.webContents.focus();
       if (context.updateForce && context.updateRequiredPhase === 'pending' && updateModel()?.phase !== 'pending') {
         updatePresentation();
@@ -1274,6 +1291,7 @@ export function startShell(electron, options) {
     const finishing = context.firstRunInstall;
     if (finishing !== null) showStatus({ state: 'finishing-setup' });
     context.quitting = true;
+    await iamLogin.cancel();
     if (finishing !== null) {
       try {
         await finishing;

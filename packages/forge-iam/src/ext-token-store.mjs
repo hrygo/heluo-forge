@@ -1,5 +1,5 @@
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { GATEWAY_RECORD_KEY, GRANT_KEY } from './store.mjs';
+import { DESKTOP_GRANT_KEY, GATEWAY_RECORD_KEY, GRANT_KEY } from './store.mjs';
 
 const EXT_TOKEN_TYPE = 'heluo-iam-ext-token';
 const EXT_TOKEN_VERSION = 1;
@@ -18,14 +18,14 @@ export class ExtTokenStoreError extends Error {
 /**
  * Derive the isolated Vault record key for an extension credential.
  * Uses `<scope>/<id>` grammar (`heluo-iam/ext-token-<id>`) so it stays strictly
- * isolated from `heluo-iam/session` and `heluo-iam/gateway-credential`.
+ * isolated from the IAM session and gateway records.
  */
 export function extTokenRecordKey(extensionId) {
   if (typeof extensionId !== 'string' || !EXTENSION_ID_PATTERN.test(extensionId)) {
     throw new ExtTokenStoreError('IAM_EXT_CREDENTIAL_INVALID', 'extensionId must match ^[a-z][a-z0-9-]*$');
   }
   const key = `heluo-iam/ext-token-${extensionId}`;
-  if (key === GRANT_KEY || key === GATEWAY_RECORD_KEY) {
+  if (key === GRANT_KEY || key === DESKTOP_GRANT_KEY || key === GATEWAY_RECORD_KEY) {
     throw new ExtTokenStoreError('IAM_EXT_CREDENTIAL_CONFLICT', 'derived record key collides with reserved IAM record');
   }
   return key;

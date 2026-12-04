@@ -14,6 +14,9 @@
  *   MOCK_GATEWAY_PORT 默认 5600（网关根路径 /v1）
  *   MOCK_CLIENT_ID    默认 heluo-local-uat
  *   MOCK_SUBJECT      默认 E1001
+ *   MOCK_IAM_INTERACTIVE        设为 1 时显示合成登录及 MFA 表单
+ *   MOCK_IAM_ACCESS_TTL_SECONDS 默认 3600
+ *   MOCK_IAM_CLIENT_SECRET      可选合成客户端凭据（Basic / POST）
  *
  * 能力：Discovery、授权码 + PKCE S256、RS256 ID Token 与 JWKS、刷新轮换、撤销
  * （POST 表单与 D1 的 GET ?access_token= 两种），以及 /v1/models、流式对话。
@@ -27,8 +30,14 @@ const GW_PORT = Number(process.env.MOCK_GATEWAY_PORT ?? 5600);
 const IAM_HOSTNAME = (process.env.MOCK_IAM_HOSTNAME ?? '127.0.0.1').toLowerCase();
 const CLIENT_ID = process.env.MOCK_CLIENT_ID ?? 'heluo-local-uat';
 const SUBJECT = process.env.MOCK_SUBJECT ?? 'E1001';
+const INTERACTIVE = process.env.MOCK_IAM_INTERACTIVE === '1';
+const CLIENT_SECRET = process.env.MOCK_IAM_CLIENT_SECRET;
+const ACCESS_TTL_SECONDS = Number(process.env.MOCK_IAM_ACCESS_TTL_SECONDS ?? 3600);
 if (!Number.isInteger(IAM_PORT) || !Number.isInteger(GW_PORT) || IAM_PORT < 1 || GW_PORT < 1) {
   throw new Error('MOCK_IAM_PORT / MOCK_GATEWAY_PORT 必须是 1-65535 的整数');
+}
+if (!Number.isInteger(ACCESS_TTL_SECONDS) || ACCESS_TTL_SECONDS < 1) {
+  throw new Error('MOCK_IAM_ACCESS_TTL_SECONDS 必须是正整数');
 }
 const hostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 if (IAM_HOSTNAME.length > 253 || !hostnamePattern.test(IAM_HOSTNAME) || !URL.canParse(`http://${IAM_HOSTNAME}`)) {
@@ -42,6 +51,9 @@ const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'mock-key-1', use: 's
 const codes = new Map();
 const access = new Map();
 const refresh = new Map();
+const interactions = new Map();
+const browserSessions = new Set();
+const cookieName = 'mock_iam_session';
 
 function signJwt(payload) {
   const header = { alg: 'RS256', kid: jwk.kid, typ: 'JWT' };
@@ -62,10 +74,10 @@ function idToken({ sub, nonce, accessToken }) {
 function tokenResponse({ sub, nonce }, form) {
   const at = `at-${b64(randomBytes(18))}`;
   const rt = `rt-${b64(randomBytes(18))}`;
-  access.set(at, { sub, exp: Date.now() + 3600_000 });
+  access.set(at, { sub, exp: Date.now() + ACCESS_TTL_SECONDS * 1000 });
   refresh.set(rt, { sub, nonce });
   const body = {
-    access_token: at, token_type: 'Bearer', expires_in: 3600,
+    access_token: at, token_type: 'Bearer', expires_in: ACCESS_TTL_SECONDS,
     refresh_token: rt, scope: form.get('scope') ?? 'openid profile offline_access',
     id_token: idToken({ sub, nonce, accessToken: at }),
   };
@@ -91,6 +103,93 @@ const readForm = (req) => new Promise((resolve, reject) => {
 });
 const pkce = (verifier) => b64(createHash('sha256').update(verifier).digest());
 
+function redirect(res, location) {
+  res.writeHead(302, { location });
+  return res.end();
+}
+
+function authorize(res, { redirectUri, state, challenge, nonce }) {
+  const code = b64(randomBytes(16));
+  codes.set(code, { challenge, redirectUri, nonce, sub: SUBJECT });
+  const location = new URL(redirectUri);
+  location.searchParams.set('code', code);
+  location.searchParams.set('state', state);
+  return redirect(res, location.toString());
+}
+
+function clientAuthenticated(req, form) {
+  const authorization = req.headers.authorization;
+  if (!authorization) return form.get('client_id') === CLIENT_ID && form.get('client_secret') === CLIENT_SECRET;
+  const encode = (value) => new URLSearchParams({ value }).toString().slice('value='.length);
+  const expected = Buffer.from(`${encode(CLIENT_ID)}:${encode(CLIENT_SECRET)}`).toString('base64');
+  const basic = authorization.match(/^Basic (\S+)$/iu);
+  return basic?.[1] === expected && !form.has('client_id') && !form.has('client_secret');
+}
+
+function browserSession(req) {
+  const cookies = (req.headers.cookie ?? '').split(';').map((cookie) => cookie.trim());
+  return cookies.find((cookie) => cookie.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+}
+
+function html(res, status, title, content) {
+  res.setHeader('cache-control', 'no-store');
+  return send(res, status, `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>body{font:1rem system-ui,sans-serif;max-width:24rem;margin:3rem auto;padding:0 1rem}label{display:block;margin-bottom:1rem}input{display:block;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .85rem}</style>
+<main><h1>${title}</h1>${content}</main></html>`, 'text/html; charset=utf-8');
+}
+
+function interactionForm(res, flow, step, status = 200) {
+  const login = step === 'login';
+  const fields = login
+    ? '<label>账号<input name="username" autocomplete="username" required></label><label>密码<input type="password" name="password" autocomplete="current-password" required></label>'
+    : '<label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" required></label>';
+  const error = status === 401 ? `<p role="alert">${login ? '账号或密码不正确' : '验证码不正确'}</p>` : '';
+  return html(res, status, login ? '模拟 IAM 登录' : '模拟 IAM 多因素验证', `${error}
+<form method="post" action="/mock/interaction"><input type="hidden" name="flow" value="${flow}">
+${fields}<button type="submit">${login ? '登录' : '验证'}</button></form>`);
+}
+
+function startInteraction(res, authorization) {
+  const flow = b64(randomBytes(16));
+  const now = Date.now();
+  for (const [id, entry] of interactions) {
+    if (entry.expires <= now) interactions.delete(id);
+  }
+  interactions.set(flow, { authorization, step: 'login', expires: now + 300_000 });
+  return interactionForm(res, flow, 'login');
+}
+
+async function advanceInteraction(req, res) {
+  const form = await readForm(req);
+  const flow = form.get('flow');
+  const entry = interactions.get(flow);
+  if (!entry || entry.expires <= Date.now()) {
+    interactions.delete(flow);
+    return send(res, 400, { error: 'invalid_request' });
+  }
+  if (entry.step === 'login') {
+    if (form.get('username') !== 'mock-user' || form.get('password') !== 'mock-password') {
+      return interactionForm(res, flow, 'login', 401);
+    }
+    entry.step = 'mfa';
+    return interactionForm(res, flow, 'mfa');
+  }
+  if (form.get('otp') !== '123456') return interactionForm(res, flow, 'mfa', 401);
+  interactions.delete(flow);
+  const session = b64(randomBytes(16));
+  browserSessions.delete(browserSession(req));
+  browserSessions.add(session);
+  res.setHeader('set-cookie', `${cookieName}=${session}; Path=/; HttpOnly; SameSite=Strict`);
+  if (entry.authorization) return authorize(res, entry.authorization);
+  return redirect(res, '/mock/business');
+}
+
+function clearBrowserSession(req, res) {
+  browserSessions.delete(browserSession(req));
+  res.setHeader('set-cookie', `${cookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+}
+
 const iam = createServer(async (req, res) => {
   const url = new URL(req.url, ISSUER);
   if (url.pathname === '/.well-known/openid-configuration') {
@@ -106,6 +205,7 @@ const iam = createServer(async (req, res) => {
       code_challenge_methods_supported: ['S256'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['RS256'],
+      token_endpoint_auth_methods_supported: CLIENT_SECRET ? ['client_secret_basic', 'client_secret_post'] : ['none'],
     });
   }
   if (url.pathname === '/jwks') return send(res, 200, { keys: [jwk] });
@@ -113,24 +213,38 @@ const iam = createServer(async (req, res) => {
     const redirectUri = url.searchParams.get('redirect_uri');
     const state = url.searchParams.get('state');
     const challenge = url.searchParams.get('code_challenge');
-    if (!redirectUri || !state || !challenge || url.searchParams.get('client_id') !== CLIENT_ID) {
+    if (!redirectUri || !URL.canParse(redirectUri) || !state || !challenge || url.searchParams.get('client_id') !== CLIENT_ID) {
       return send(res, 400, { error: 'invalid_request' });
     }
-    const code = b64(randomBytes(16));
-    codes.set(code, { challenge, redirectUri, nonce: url.searchParams.get('nonce'), sub: SUBJECT });
-    const location = new URL(redirectUri);
-    location.searchParams.set('code', code);
-    location.searchParams.set('state', state);
-    res.writeHead(302, { location: location.toString() });
-    return res.end();
+    const authorization = { redirectUri, state, challenge, nonce: url.searchParams.get('nonce') };
+    if (INTERACTIVE) {
+      const callback = new URL(redirectUri);
+      if (callback.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(callback.hostname)) {
+        return send(res, 400, { error: 'invalid_request' });
+      }
+      return startInteraction(res, authorization);
+    }
+    return authorize(res, authorization);
+  }
+  if (INTERACTIVE && url.pathname === '/mock/interaction' && req.method === 'POST') return advanceInteraction(req, res);
+  if (INTERACTIVE && url.pathname === '/mock/business' && req.method === 'GET') {
+    if (!browserSessions.has(browserSession(req))) return startInteraction(res);
+    const subject = SUBJECT.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    return html(res, 200, `业务浏览器已登录，身份 ${subject}`,
+      '<form method="post" action="/mock/business/logout"><button type="submit">退出业务会话</button></form>');
+  }
+  if (INTERACTIVE && url.pathname === '/mock/business/logout' && req.method === 'POST') {
+    clearBrowserSession(req, res);
+    return redirect(res, '/mock/business');
   }
   if (url.pathname === '/token' && req.method === 'POST') {
     const form = await readForm(req);
+    if (CLIENT_SECRET && !clientAuthenticated(req, form)) return send(res, 400, { error: 'invalid_client' });
     const grantType = form.get('grant_type');
     if (grantType === 'authorization_code') {
       const entry = codes.get(form.get('code'));
       if (!entry) return send(res, 400, { error: 'invalid_grant' });
-      if (form.get('client_id') !== CLIENT_ID) return send(res, 400, { error: 'invalid_client' });
+      if (!CLIENT_SECRET && form.get('client_id') !== CLIENT_ID) return send(res, 400, { error: 'invalid_client' });
       if (pkce(form.get('code_verifier') ?? '') !== entry.challenge) return send(res, 400, { error: 'invalid_grant' });
       codes.delete(form.get('code'));
       return send(res, 200, tokenResponse(entry, form));
@@ -151,6 +265,7 @@ const iam = createServer(async (req, res) => {
   }
   if (url.pathname === '/revoke' && req.method === 'POST') {
     const form = await readForm(req);
+    if (CLIENT_SECRET && !clientAuthenticated(req, form)) return send(res, 400, { error: 'invalid_client' });
     access.delete(form.get('token'));
     refresh.delete(form.get('token'));
     return send(res, 200, {});
@@ -158,12 +273,16 @@ const iam = createServer(async (req, res) => {
   if (url.pathname === '/userinfo') {
     const token = (req.headers.authorization ?? '').replace(/^Bearer /u, '');
     const entry = access.get(token);
-    if (!entry) return send(res, 401, { error: 'invalid_token' });
+    if (!entry || entry.exp <= Date.now()) {
+      access.delete(token);
+      return send(res, 401, { error: 'invalid_token' });
+    }
     return send(res, 200, { sub: entry.sub });
   }
   if (url.pathname === '/logout') {
+    if (INTERACTIVE) clearBrowserSession(req, res);
     const target = url.searchParams.get('post_logout_redirect_uri');
-    if (target) { res.writeHead(302, { location: target }); return res.end(); }
+    if (target) return redirect(res, target);
     return send(res, 200, 'logged out', 'text/plain');
   }
   send(res, 404, { error: 'not_found' });

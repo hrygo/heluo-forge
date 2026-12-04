@@ -2,6 +2,7 @@ import { decodeRecord as decodeCredentialRecord } from './provider.mjs';
 import { assertCredentialValue, IAM_CLIENT_SECRET_RECORD_SCOPE } from './text.mjs';
 
 const IAM_SESSION_RECORD_KEY = 'heluo-iam/session';
+const DESKTOP_IAM_SESSION_RECORD_KEY = 'heluo-iam/desktop-session';
 const METHOD = new Set(['client_secret_basic', 'client_secret_post']);
 const REF = /^[a-z][a-z0-9-]*$/u;
 const recordKey = (recordPrefix, ref) => `${recordPrefix}${IAM_CLIENT_SECRET_RECORD_SCOPE}/${ref}`;
@@ -29,9 +30,10 @@ function boundSecretValue(pinned, scope) {
 }
 
 /** `selectBinding` synchronously projects the binding of a usable confidential grant. */
-export function readIamSession(records, recordPrefix, selectBinding) {
-  return records.withRecordAndPin(`${recordPrefix}${IAM_SESSION_RECORD_KEY}`, (raw, readPin) => {
-    const record = raw === undefined ? undefined : decodeCredentialRecord(IAM_SESSION_RECORD_KEY, raw);
+export function readIamSession(records, recordPrefix, selectBinding, desktop) {
+  const key = desktop === true ? DESKTOP_IAM_SESSION_RECORD_KEY : IAM_SESSION_RECORD_KEY;
+  return records.withRecordAndPin(`${recordPrefix}${key}`, (raw, readPin) => {
+    const record = raw === undefined ? undefined : decodeCredentialRecord(key, raw);
     const binding = selectBinding(record);
     if (binding === undefined) return { record, clientSecretCurrent: true };
     if (!validBinding(binding)) return { record, clientSecretCurrent: false };

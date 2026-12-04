@@ -343,13 +343,13 @@ function connectionRejection(req, getConnection) {
  * DSH Connection's Host/Origin policy and browser/API authentication; the
  * custom header below only adds CSRF intent (a cross-site form cannot set it
  * without a preflight) and never substitutes for identity. The callback keeps
- * its own Host check and relies on state/PKCE instead: it opens in the system
- * browser, which holds no DSH browser cookie.
+ * its own Host check and relies on state/PKCE. The authorization browser or
+ * desktop login view has no DSH browser cookie.
  *
  * @param {{ getView: Function, startSignIn: Function, signOut: Function, handleCallback: Function }} service
- * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined }} [options]
+ * @param {{ callbackPath?: string, getOrigin?: () => string | undefined, getConnection?: () => object | undefined, loginPresentation?: 'desktop' }} [options]
  */
-export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret } = {}) {
+export function createIamRoutes(service, { callbackPath = '/iam/callback', getOrigin, getConnection, getBridgeSecret, loginPresentation } = {}) {
   return async function handle(req, res) {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -402,8 +402,8 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
 
       if (url.pathname === '/api/forge-iam/bridge/token') {
         // Exempt from the Connection guard on purpose: a local CLI cannot hold
-        // a browser credential. Loopback plus the store-backed capability are
-        // the whole admission rule, and the route only ever reads.
+        // a browser credential. Require the loopback peer and this Host mode's
+        // capability before token resolution, which may refresh the grant.
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
         let secret;
         try {
@@ -666,6 +666,9 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
       if (url.pathname === '/api/forge-iam/sign-in') {
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
         if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
+        if (loginPresentation === 'desktop' && req.headers?.['x-forge-iam-desktop'] !== '1') {
+          return sendJson(res, 403, { error: { code: 'IAM_DESKTOP_PRESENTATION_REQUIRED' } });
+        }
         try {
           return sendJson(res, 200, await service.startSignIn());
         } catch (error) {
