@@ -4,7 +4,7 @@
  * Pure, so each rule is tested without Electron; `shell.mjs` only applies it.
  */
 
-export const OVERLAY_HEIGHT = 36;
+export const OVERLAY_HEIGHT = 40;
 export const LIGHT_BACKGROUND = '#F4F8FC';
 export const DARK_BACKGROUND = '#090E1A';
 export const LIGHT_SYMBOL_COLOR = '#0E2A52';
@@ -107,27 +107,33 @@ export function contentBounds({ width, height, barHeight = 0, fullscreen = false
  * top header / sidebar header acts as a drag region while interactive controls
  * remain clickable, and the native overlay controls have clean clearance.
  *
- * The overlay controls are drawn by the system over whatever the page puts in
- * their corner, so the page's top row keeps that corner clear:
- *
  * - macOS: the traffic lights are top-left, over the sidebar's header, which
  *   is given the room below them;
- * - Windows: the caption buttons are top-right, so a header ends where they
- *   begin. The start of the buttons is the page's to read
- *   (`env(titlebar-area-x)`); where it cannot be read, the buttons' width at
- *   the smallest scale stands in, and it is the floor either way.
+ * - Windows: DSH's own layout already reserves the top caption row and creates
+ *   its drag strip when `data-windows-titlebar` and
+ *   `--dsh-windows-titlebar-height` are present on `<html>` (see
+ *   `chromeInjectionScript`). Injecting `padding-right` onto `header` or
+ *   forcing `drag` onto `.dcu-sb-root` / `header` would crush narrow settings
+ *   headers and block clicks on sidebar controls, so Windows only receives the
+ *   interactive `no-drag` guard here.
  *
  * @param {{platform: string}} options
  * @returns {string}
  */
 export function chromeInjectionCss({ platform } = {}) {
+  const noDragRule = [
+    'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="link"], [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
+    '  -webkit-app-region: no-drag;',
+    '}',
+  ];
+  if (platform === 'win32') {
+    return noDragRule.join('\n');
+  }
   const rules = [
     'header, [class*="topbar" i], [class*="titlebar" i], .dcu-sb-root > :first-child, .dcu-sidebar-nav-root > :first-child {',
     '  -webkit-app-region: drag;',
     '}',
-    'button, a, input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="link"], [contenteditable="true"], [tabindex]:not([tabindex="-1"]) {',
-    '  -webkit-app-region: no-drag;',
-    '}',
+    ...noDragRule,
   ];
   if (platform === 'darwin') {
     rules.push(
@@ -139,13 +145,28 @@ export function chromeInjectionCss({ platform } = {}) {
       '  -webkit-app-region: drag;',
       '}',
     );
-  } else if (platform === 'win32') {
-    rules.push(
-      'header, [role="banner"], [class*="topbar" i], [class*="titlebar" i] {',
-      '  padding-right: 144px !important;',
-      '  padding-right: max(144px, calc(100vw - env(titlebar-area-x, 100vw))) !important;',
-      '}',
-    );
   }
   return rules.join('\n');
+}
+
+/**
+ * Script injected into the content WebContentsView on Windows so DSH's
+ * built-in `[data-windows-titlebar]` layout reserves the top caption strip
+ * across all columns and clears it in fullscreen, without needing a preload.
+ *
+ * @param {{platform?: string, fullscreen?: boolean}} [options]
+ * @returns {string | null}
+ */
+export function chromeInjectionScript({ platform, fullscreen = false } = {}) {
+  if (platform !== 'win32') return null;
+  const isFullscreen = Boolean(fullscreen);
+  return [
+    '(() => {',
+    '  const root = document.documentElement;',
+    '  if (!root) return;',
+    "  root.dataset.windowsTitlebar = '';",
+    `  root.style.setProperty('--dsh-windows-titlebar-height', '${OVERLAY_HEIGHT}px');`,
+    `  root.toggleAttribute('data-fullscreen', ${isFullscreen});`,
+    '})();',
+  ].join('\n');
 }

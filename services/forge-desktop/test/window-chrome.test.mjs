@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   chromeInjectionCss,
+  chromeInjectionScript,
   contentBounds,
   DARK_BACKGROUND,
   DARK_SYMBOL_COLOR,
@@ -112,20 +113,26 @@ test('chromeInjectionCss sets drag region on macOS headers and clears the traffi
   assert.doesNotMatch(macCss, /padding-right/u);
 });
 
-test('on Windows the page keeps the corner of the caption buttons clear, by where the buttons begin', () => {
+test('on Windows injected CSS only keeps interactive controls no-drag without squeezing headers or dragging sidebar rows', () => {
   const winCss = chromeInjectionCss({ platform: 'win32' });
-  // The top of the page still moves the window, and what can be clicked in it still can.
-  assert.match(winCss, /-webkit-app-region:\s*drag/u);
   assert.match(winCss, /-webkit-app-region:\s*no-drag/u);
-  // A header ends where the buttons begin: the start of the overlay is the page's to read.
-  assert.match(winCss, /header, \[role="banner"\], \[class\*="topbar" i\], \[class\*="titlebar" i\] \{/u);
-  assert.match(winCss, /padding-right:\s*max\(144px, calc\(100vw - env\(titlebar-area-x, 100vw\)\)\) !important;/u);
-  // Where the start cannot be read, the buttons' width at the smallest scale stands in.
-  assert.match(winCss, /padding-right:\s*144px !important;\n\s+padding-right:\s*max\(144px,/u);
-  assert.doesNotMatch(winCss, /titlebar-area-width/u,
-    'the width of the overlay is not the room it takes from a header: that is where the overlay starts');
-  // The traffic lights are macOS's: nothing is kept clear below for them.
+  assert.doesNotMatch(winCss, /-webkit-app-region:\s*drag/u);
+  assert.doesNotMatch(winCss, /padding-right/u);
   assert.doesNotMatch(winCss, /padding-top:\s*38px/u);
+});
+
+test('chromeInjectionScript enables DSH Windows titlebar layout and fullscreen state only on win32', () => {
+  const winNormal = chromeInjectionScript({ platform: 'win32', fullscreen: false });
+  assert.match(winNormal, /dataset\.windowsTitlebar\s*=\s*''/u);
+  assert.match(winNormal, new RegExp(`--dsh-windows-titlebar-height',\\s*'${OVERLAY_HEIGHT}px'`, 'u'));
+  assert.match(winNormal, /toggleAttribute\('data-fullscreen',\s*false\)/u);
+
+  const winFull = chromeInjectionScript({ platform: 'win32', fullscreen: true });
+  assert.match(winFull, /toggleAttribute\('data-fullscreen',\s*true\)/u);
+
+  for (const platform of ['darwin', 'linux', 'freebsd', '', undefined]) {
+    assert.equal(chromeInjectionScript({ platform }), null);
+  }
 });
 
 test('a platform that keeps its system frame is given the drag rules and no clearance', () => {

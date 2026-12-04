@@ -25,6 +25,7 @@ import { createUpdateNoticeView } from './update-notice-view.mjs';
 import {
   OVERLAY_HEIGHT,
   chromeInjectionCss,
+  chromeInjectionScript,
   contentBounds,
   themeBackgroundColor,
   titleBarOverlayOptions,
@@ -1180,6 +1181,10 @@ export function startShell(electron, options) {
       const css = chromeInjectionCss({ platform });
       content.webContents.on('did-finish-load', () => {
         void Promise.resolve(content.webContents.insertCSS?.(css)).catch(() => {});
+        const script = chromeInjectionScript({ platform, fullscreen: window.isFullScreen() });
+        if (script !== null) {
+          void Promise.resolve(content.webContents.executeJavaScript?.(script)).catch(() => {});
+        }
       });
     }
     if (typeof electron.nativeTheme?.on === 'function') {
@@ -1321,8 +1326,13 @@ export function startShell(electron, options) {
     window.on('hide', () => context.updateNotice?.hide());
     window.on('closed', () => context.updateNotice?.close());
     const fullScreenChanged = () => {
-      log.debug('window.fullscreen', { on: window.isFullScreen() });
+      const fullscreen = window.isFullScreen();
+      log.debug('window.fullscreen', { on: fullscreen });
       layoutContent();
+      const script = chromeInjectionScript({ platform, fullscreen });
+      if (script !== null) {
+        void Promise.resolve(content.webContents.executeJavaScript?.(script)).catch(() => {});
+      }
     };
     window.on('enter-full-screen', fullScreenChanged);
     window.on('leave-full-screen', fullScreenChanged);
