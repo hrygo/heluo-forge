@@ -275,8 +275,8 @@ export const ARCHIVE_VERIFIED_PREFIX = 'heluo-archive-verified ';
 export const LICENCES_REMOVED_PREFIX = 'heluo-licences-removed ';
 
 export async function afterPack(context) {
+  const archive = verifyPackedRuntime(context);
   const { resourcesDir, resources } = packedResources(context);
-  const archive = verifyRuntimeArchive({ archivePath: join(resources, ...APP_ARCHIVE_PARTS), resourcesDir });
   const coremail = await verifyPackedCoremail(resourcesDir, resources, context.appOutDir);
   console.log(`${ARCHIVE_VERIFIED_PREFIX}${JSON.stringify(archive)}`);
   const licences = removeLicencesOutsideArchive(context.appOutDir, resources);
