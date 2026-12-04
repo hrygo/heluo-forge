@@ -48,6 +48,7 @@ import { FOUNDATION_VERIFIER_SOURCE } from './lib/desktop-archive.mjs';
 import { readManifest, readProductIcons } from './derive-brand-icons.mjs';
 import { readInstallerReceipt } from './lib/desktop-nsis-direct-extract.mjs';
 import { packDirectory, resolveSevenZip, WINDOWS_UNPACKED_DIR, zipArtifactName } from './lib/desktop-directory-zip.mjs';
+import { CLI_MAINTENANCE_DIR } from '../services/forge-desktop/src/layout.mjs';
 
 const WIN_ICON = 'app-icon.ico';
 const MAC_ICON = 'app-icon.icns';
@@ -235,6 +236,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
   const macArch = target === 'mac' || target === 'dir' ? resolvedArch : 'arm64';
   const linuxArch = target === 'linux' ? resolvedArch : 'x64';
   const macTargets = target === 'mac' ? ['dmg'] : ['dir'];
+  const windows = PLATFORM_OF_TARGET[target] === 'win';
   return {
     appId: identity.appId,
     productName: identity.productName,
@@ -254,12 +256,19 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
       { from: resolve(resourcesDir), to: '.', filter: payloadFilter() },
       ...trees.map((tree) => ({ from: tree.from, to: tree.to, filter: treeFilter() })),
     ],
-    // The staged resources minus that tree, as they were staged.
-    extraResources: [{ from: resolve(resourcesDir), to: '.', filter: resourcesFilter() }],
+    // The shell supplies matching cleanup code even if employee assets are optional or older.
+    extraResources: [
+      { from: resolve(resourcesDir), to: '.', filter: resourcesFilter() },
+      ...(windows ? [{
+        from: dirname(CLI_UNINSTALL_INCLUDE),
+        to: CLI_MAINTENANCE_DIR,
+        filter: ['cli-registration.mjs', 'desktop-cli-unregister.mjs'],
+      }] : []),
+    ],
     asar: true,
     asarUnpack: [...ASAR_UNPACK],
     // Both Windows forms come from this one configuration: the installer and the zip of a build differ only in where the command line stops.
-    compression: PLATFORM_OF_TARGET[target] === 'win' ? 'normal' : 'maximum',
+    compression: windows ? 'normal' : 'maximum',
     afterPack: afterPackPath,
     extraMetadata: {
       version,
@@ -270,7 +279,7 @@ export function builderConfig({ identity, version, resourcesDir, iconsDir, appDi
     electronLanguages: [...ELECTRON_LANGUAGES],
     win: { icon: join(iconsDir, WIN_ICON), target: [{ target: 'nsis', arch: ['x64'] }] },
     nsis: {
-      include: CLI_UNINSTALL_INCLUDE,
+      ...(windows ? { include: CLI_UNINSTALL_INCLUDE } : {}),
       guid: identity.upgradeGuid,
       artifactName: `${identity.executableName}-\${version}-setup-\${arch}.\${ext}`,
       shortcutName: identity.displayName,

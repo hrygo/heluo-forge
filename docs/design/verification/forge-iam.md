@@ -38,6 +38,8 @@
 
 **并发首次激活**（2026-12-05，macOS arm64 隔离验证）。在 `6ba0326a` 上，其他进程占用绑定锁且代号文件尚未出现时，凭据服务继续挂载。当前定向用例确认该次挂载中止，登记和原锁保留。DSH 0.2.2-rc.5 对同样的占锁状态返回启动失败，锁释放后可重新启动并发布回执。 [冷启动回归](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [真实 Host](../../../tests/forge-enterprise-host.test.mjs)
 
+**登记读取故障与旧包卸载**（2026-12-05，macOS arm64 隔离验证）。`4949e12a` 在登记首次读取失败时仍会保留已激活的旧回执并挂载凭据服务，Windows 安装配置也依赖员工包内的卸载入口。当前回归确认旧绑定无法证明停用时拒绝挂载，无代号且无持锁写入时仍可降级。按 Windows 构建配置复制助手后，以隔离 Node 进程验证没有员工资产、使用旧员工安装脚本、运行时归属匹配与归属不匹配时的清理结果。便携 ZIP 更新仍识别应用的资源目录并保存归档布局以便回退。Windows 图形与静默卸载待目标机验收。 [读取故障](../../../packages/forge-credentials-keychain/test/cli-binding.test.mjs) · [安装器配置与清理助手](../../../tests/build-desktop-installer.test.mjs) · [便携更新](../../../services/forge-desktop/test/updater.test.mjs)
+
 **企业模型保存票据**（2026-12-02，本机隔离验证）。Node 24.21.0 的环回 HTTP 路由、合成 IAM 与真实 SQLite 联合存储完成了领票、设置首选模型和结果核对。两个 Host 共用隔离的 SQLite 数据库。一个 Host 修改启用集、参数和手动模型后，另一个从旧视图设置首选，重新读库时保留了前者的修改。关闭原写入方后，用新存储实例仍可读回该首选项。本机 Chrome 158 使用合成 Host 验证了请求未送达、回执丢失和明确保存失败。另在保存回执丢失后撤下已选模型，核对完成后可直接选择替代模型；重载仍保留完成标记。
 
 **首次启用恢复**（2026-12-02，离线验证）。[向导行为](../../../packages/forge-iam/test/client-onboarding-behavior.test.mjs)覆盖选模型时退出后重登、凭证从待确认到丢失或已配置，以及保存途中换账号并收到旧请求回执。[浏览器登录窗口](../../../packages/forge-iam/test/client-login-window.test.mjs)覆盖剪贴板失败后的手动复制、授权过期时清除链接和忽略迟到的旧授权回执。目标终端与企业 IAM、网关的验收按 [PLAN-033](../../plans/2026-12-01-app-launch-journey-and-ux-upgrade.md) 执行。

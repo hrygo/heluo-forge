@@ -4,7 +4,7 @@
     ${If} $installMode == "CurrentUser"
     ${AndIfNot} ${UAC_IsAdmin}
       ClearErrors
-      ExecWait '"$INSTDIR\resources\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\resources\enterprise-assets\installer\init-enterprise-plugin.mjs" --unregister-cli --profile heluo-desktop --registration-node "$INSTDIR\resources\primary-runtime\dependencies\node\bin\node.exe"' $R0
+      ExecWait '"$INSTDIR\resources\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\resources\cli-maintenance\desktop-cli-unregister.mjs"' $R0
       ${If} ${Errors}
       ${OrIf} $R0 != 0
         DetailPrint "Heluo Forge CLI registration could not be removed."

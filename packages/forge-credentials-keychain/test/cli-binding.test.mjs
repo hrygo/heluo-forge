@@ -323,6 +323,29 @@ test('Host credentials stay offline while the first CLI activation is in progres
   } finally { await close(); }
 });
 
+for (const priorBinding of [false, true]) {
+  test(`an unreadable CLI registration with ${priorBinding ? 'an existing' : 'no'} activation preserves the binding boundary`, async (t) => {
+    const f = fixture(t);
+    if (priorBinding) assert.equal(prepareCliBinding(f.profile, f.options)(f.binding), true);
+    refuseFileOperation(t, 'openSync', f.target);
+    const { ctx, services, warnings } = hostContext(f.profile);
+
+    if (priorBinding) {
+      assert.throws(() => apply(ctx, memoryConfig()), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+      assert.equal(services.has('credentials'), false);
+      assert.equal(f.hasReceipt(), true);
+    } else {
+      const close = apply(ctx, memoryConfig());
+      try {
+        assert.ok(services.has('credentials'));
+        assert.ok(warnings.some((message) => message.includes('CLI 绑定未启用')));
+        assert.equal(existsSync(f.activation), false);
+      } finally { await close(); }
+    }
+    assert.equal(existsSync(f.target), true);
+  });
+}
+
 test('a failed activation with a pending old generation withdraws the local registration before preserving Host credentials', async (t) => {
   const f = fixture(t);
   const late = prepareCliBinding(f.profile, f.options);

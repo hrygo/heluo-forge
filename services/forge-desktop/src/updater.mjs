@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-import { ASSETS_DIR, BIN_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS } from './layout.mjs';
+import { ASSETS_DIR, BIN_DIR, CLI_MAINTENANCE_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS } from './layout.mjs';
 
 export const UPDATE_CONFIG_FILE = 'desktop-update.json';
 export const UPDATE_CONFIG_SCHEMA = 'heluo-desktop-update/1';
@@ -341,7 +341,7 @@ const KNOWN_RESOURCES_ENTRIES = new Set([
 
 const KNOWN_RESOURCES_DIRS = new Set([
   'app.asar.unpacked', 'dsh', 'dependencies', 'brand-icons', 'pnpm',
-  ASSETS_DIR, BIN_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS[0],
+  ASSETS_DIR, BIN_DIR, CLI_MAINTENANCE_DIR, PRIMARY_RUNTIME_DIR, TRAY_ICON_PARTS[0],
 ]);
 
 function isKnownResourcesEntry(name, isDir) {

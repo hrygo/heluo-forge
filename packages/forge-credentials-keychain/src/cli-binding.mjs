@@ -405,12 +405,22 @@ export function prepareCliBinding(profile, {
   if (session === null) return null;
   const targetPath = join(profile.dir, TARGET);
   const activationPath = join(profile.dir, ACTIVATION);
+  const lock = bindingLease(profile.dir);
   let targetBytes;
+  const handleBindingFailure = (cause, canWithdraw = false) => {
+    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw });
+    if (unavailable === null) {
+      throw Object.assign(new Error('CLI credential binding could not be confirmed inactive', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
+    }
+    onUnavailable?.(unavailable);
+    return null;
+  };
   let target;
   let dir;
   try {
     targetBytes = metadata(targetPath);
-    target = JSON.parse(targetBytes);
+    if (targetBytes === null) return null;
+    try { target = JSON.parse(targetBytes); } catch { return null; } // The launcher also rejects malformed JSON.
     if ((target?.schema !== 1 && target?.schema !== REGISTRATION_SCHEMA)
         || target.session !== session || typeof target.profileDir !== 'string' || !isAbsolute(target.profileDir)
         || typeof target.installId !== 'string' || !SHA256.test(target.installRecordSha256)) return null;
@@ -420,11 +430,12 @@ export function prepareCliBinding(profile, {
     const root = dirname(dirname(dir));
     if (pathKey(dir) !== pathKey(join(root, 'profiles', profile.name)) || !samePath(dir, profile.dir)
         || !lstatSync(dirname(dir)).isDirectory() || !lstatSync(dir).isDirectory() || !matchesRegisteredRoot(target)) return null;
-  } catch { return null; } // Bad registration is not evidence to authorize this profile.
+  } catch (cause) {
+    return handleBindingFailure(cause);
+  }
   // A slow older Host can only publish its own receipt, not select it again.
   const bindingId = randomUUID();
   const activation = JSON.stringify({ bindingId });
-  const lock = bindingLease(profile.dir);
   let release;
   try {
     release = acquireCliLease(lock);
@@ -436,12 +447,7 @@ export function prepareCliBinding(profile, {
   } catch (cause) {
     // A lock failure allows only read-only proof that the old binding is
     // already unavailable. Withdrawing a live marker requires the lease.
-    const unavailable = stopStaleBinding(activationPath, targetPath, targetBytes, { lock, canWithdraw: release !== undefined });
-    if (unavailable === null) {
-      throw Object.assign(new Error('CLI credential binding could not be confirmed inactive', { cause }), { code: 'KEYCHAIN_CLI_BINDING_REVOKE_FAILED' });
-    }
-    onUnavailable?.(unavailable);
-    return null;
+    return handleBindingFailure(cause, release !== undefined);
   } finally {
     release?.();
   }
