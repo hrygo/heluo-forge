@@ -2,14 +2,17 @@
 
 ## 1. 关联核实（只读）
 
-按顺序做，每一步都要留下"读了什么、读到什么"：
+无论从 **DOP 系统变更** 还是 **Gitee Issue** 进入，都先只读核实，每一步留下“读了什么、读到什么、实际 CLI 版本与时间”：
 
-1. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`。得到标题、正文、状态、`web_url`。
-2. 读变更：`forge_devops_change_context({target:'<变更号>'})` 或 `forge_devops_query({action:'change.read',target})`。
-3. 交叉核对：Issue 所属仓库、变更所属仓库、用户指定的仓库三者必须**同一个**。
-4. 取范围、验收、依赖与要求版本；要求版本优先用平台真实修订标识。平台没有修订字段时，只能对**完整的权威读取载荷**计算内容摘要，并明确标注"内容版本，非平台修订号"。
-
-不满足唯一性时停止，向用户列出：读到的候选、冲突字段、缺失字段，以及下一步需要补哪一条线索。
+1. 读变更：`forge_devops_change_context({target:'<变更号>'})` 或 `forge_devops_query({action:'change.read',target})`。得到变更号、验收标准、`source_revision`、`source_revision_kind`。
+2. 读 Issue：`forge_gitee_issue_read({target:'<owner/repo>#<编号>'})`（单条详情）或按变更号依次执行两次活跃态检索：`forge_gitee_issue_read({target:'<owner/repo>', list:true, state:'created', search:'<变更号>'})` 与 `forge_gitee_issue_read({target:'<owner/repo>', list:true, state:'processing', search:'<变更号>'})`。注意：企业 `issue list` 默认只查 `state:'created'` 且清单行**不含 `state`**、单次上限 100 条无分页；两次分状态检索可同时覆盖待处理与进行中存量并天然避开 `finished`/`rejected` 与大仓库满页问题；因 `--search` 为模糊搜索，合并去重后必须在本地按标题精确核对变更号，并对每条候选逐一用 `forge_gitee_issue_read({target:'<owner/repo>#<数字id>'})` 核实真实 `state` 与完整需求版本。
+3. 双入口关联核对（两级口径）：
+   - **一级（平台结构化关联）**：DOP 与 Gitee 双方结构化字段互指**同一系统变更、同一 Issue、唯一仓库**，直接记为平台结构化关联（以平台结构化关联为权威，不被同名标题候选覆盖）。
+   - **二级（平台无结构化关联时的标题匹配路径）**：当 DOP 无法关联 Issue、仅在 Issue 标题中携带变更号时，在当前已授权的目标仓库依次按 `state:'created'` 与 `state:'processing'` 配合 `search:'<变更号>'` 只读检索，合并去重后按标题精确过滤并逐条 `issue view` 核实 `state`（仅活跃态 `created` / `processing` / `open` 计入有效候选，`finished` / `rejected` 等关闭态一律不复用）：
+     - **恰好命中 1 条活跃 Issue**：无需停等二次确认，直接复用该 Issue 并继续（在交接记录中如实标注为「标题匹配声明，非平台结构化关联」）；
+     - **命中 0 条活跃 Issue（前提：两次检索均已全量覆盖，即各自 `count < 100` 且 `total_count <= count`）**：在当前授权仓库且变更验收条件齐备时，经 `@heluo/forge-policy` 门禁与当前用户 IAM 身份受控新建标题含变更号的 Issue，并写后回读取得该 Issue 的需求版本再继续；若任一次检索满页（达到 100 条上限）或 `total_count > count`（未查全），**不得下 0 条结论，也不得自动建单**，直接停住询问用户；
+     - **命中多条活跃候选、仅命中非活跃/已关闭 Issue、仓库/变更冲突、权限失败或需求版本不可核对**：立即停止，**启动 Teamflow 为 0 次、企业写入为 0 次**，向用户列出具体缺口/候选，**询问如何处理并给出推荐方案**。
+4. 核对需求版本：优先采用平台真实修订字段（`source_revision_kind: 'platform_revision'`，如 `updated_at`）。平台未提供修订字段时，只能对**完整未截断的权威读取载荷**计算稳定内容摘要（`source_revision_kind: 'content_digest'`），并明确标注“内容版本，非平台修订号”；**禁止以不可变的 `created_at` 冒充需求版本**。
 
 ## 2. 已有 run 查询
 
@@ -31,7 +34,12 @@
 
 ## 4. 交接内容
 
-交给原生 requirement 的内容：已核实的范围与验收、来源（Issue 链接、变更号、读取时间）、提交要求（首行为权威变更号）、企业约束。**不要**添加平台不存在的参数来"表达"这些要求，也不要用特殊模式假装跳过 PRD 或确认关卡。
+交给原生 requirement 的内容：已核实的范围与验收、来源（Issue 引用、变更号、读取来源与时间）、提交要求（首行为权威变更号）、企业约束，并**分别传递两轨版本**（互不混用）：
+
+- **需求版本**：DOP / Gitee 只读信封的 `source_revision`、`source_revision_kind`（`platform_revision` 或 `content_digest`，后者标明为内容版本、非平台修订号）与读取来源；
+- **代码版本**：由 `forge_gitee_delivery_snapshot({})` 给出的 `commit`、`tree`、`contentId`、`dirty`、`observedAt`，服务于后续测试、独立审查与验收对账。
+
+**不要**添加平台不存在的参数来"表达"这些要求，也不要用特殊模式假装跳过 PRD 或确认关卡。
 
 分支策略：只在用户已授权的 worktree 内沿用当前分支。宿主提出额外决策时如实转给用户，不代用户批准。
 

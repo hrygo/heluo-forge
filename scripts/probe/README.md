@@ -374,3 +374,21 @@ services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shel
 
 2026-12-04 实测（macOS 15.7.3 arm64，Electron 44.7.0）：连续三次 25/25，退出码 0。Windows 与 Linux 未执行。
 探针里的工作台是按壳的选择器搭的合成页面：真实工作台页面上的避让不在这份证据之内。
+
+## DOP／Gitee 双入口权威关联与需求版本取证（#636）
+
+纯只读探针 `scripts/probe/verify-dual-entry-association.mjs` 区分合成回归与企业授权环境取证两条路径，不执行任何企业写命令，也不在核查失败时启动 Teamflow：
+
+```sh
+# 1. 离线合成回归（验证双入口一致、正文修改后内容版本可区分、缺口/冲突/权限/截断零副作用）
+node scripts/probe/verify-dual-entry-association.mjs --mode synthetic
+
+# 2. 企业授权环境只读取证（记录真实 CLI 版本、观测时间、顶层键审计与双入口互证/分流结论）
+#    --workspace-repo 驱动入口 1（DOP 变更 → gh issue list --state created/processing --search <变更号> → 逐条 issue view 核状态）
+#    --issue          驱动入口 2（Gitee Issue → 核对 DOP 变更）
+node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
+  --change <变更号> --workspace-repo <owner/repo> [--issue <owner/repo#数字编号>] \
+  [--dop-bin dop] [--gh-bin gh] [--gitee-host gitee.corp.example]
+```
+
+配套离线回归用例位于 `tests/dual-entry-association.test.mjs`。合成回归通过不代表企业内网联调通过；若供应方 CLI 尚未提供结构化关联字段但当前仓库标题匹配唯一活跃 Issue（`state ∈ {created, processing, open}`），探针按标题匹配分流并如实保留 `structuredGaps` 缺字段记录；已关闭 Issue、清单未查全（满页或 `total_count > count`）、多条活跃候选、冲突、权限失败或版本不可核对时输出 `blocked` 结论与推荐处理建议。

@@ -28,6 +28,13 @@ const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta
 const ARD123456 = fixture('dop-change-ard123456.json');
 const ARD222222 = fixture('dop-change-ard222222.json');
 const sha12 = (value) => createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 12);
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+const canonicalSha12 = (jsonText) => sha12(stableStringify(JSON.parse(jsonText)));
 
 function fakeRunner(handler = null) {
   const calls = [];
@@ -66,7 +73,8 @@ test('readChange：argv 固定为 change view <id> --json，信封带 raw 记录
   assert.equal(result.status, 'succeeded');
   assert.equal(result.target_ref, 'ARD123456');
   assert.equal(result.change_id, 'ARD123456');
-  assert.equal(result.source_revision, `dop:${sha12(ARD123456)}`);
+  assert.equal(result.source_revision, `dop:${canonicalSha12(ARD123456)}`);
+  assert.equal(result.source_revision_kind, 'content_digest');
   assert.equal(result.observed_at, AT);
   assert.deepEqual(result.result_refs, []);
   assert.equal(result.command, 'dop change view ARD123456 --json');
@@ -459,8 +467,27 @@ test('创建适配器必须注入 runner：不允许在适配器内自建子进�
   assert.throws(() => createDopAdapter({ runner: {} }), /可注入的 runner/);
 });
 
-test('输出被截断时信封显式可见（不把截断当完整事实）', async () => {
+test('输出被截断时信封显式可见且不生成有效内容版本（fail closed）', async () => {
   const runner = fakeRunner(() => ({ exitCode: 0, stdout: ARD123456, stderr: '', durationMs: 1, timedOut: false, truncated: true }));
   const result = await adapterWith(runner).readChange({ changeId: 'ARD123456' });
   assert.equal(result.truncated, true);
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.source_revision, null);
+  assert.equal(result.source_revision_kind, null);
+  assert.equal(result.error_code, READ_REASONS.MISSING_SOURCE_REVISION);
+});
+
+test('issue #636 回归：dop change view 内容版本对键序稳定，且验收内容变化时必定改变', async () => {
+  const raw = JSON.parse(ARD123456);
+  const reordered = {};
+  for (const key of Object.keys(raw).reverse()) reordered[key] = raw[key];
+  const modified = { ...raw, acceptance_criteria: [...(raw.acceptance_criteria ?? []), '新增双入口核对约束'] };
+
+  const a = await adapterWith(fakeRunner(() => ({ exitCode: 0, stdout: JSON.stringify(raw), stderr: '', durationMs: 1, timedOut: false }))).readChange({ changeId: 'ARD123456' });
+  const b = await adapterWith(fakeRunner(() => ({ exitCode: 0, stdout: JSON.stringify(reordered), stderr: '', durationMs: 1, timedOut: false }))).readChange({ changeId: 'ARD123456' });
+  const c = await adapterWith(fakeRunner(() => ({ exitCode: 0, stdout: JSON.stringify(modified), stderr: '', durationMs: 1, timedOut: false }))).readChange({ changeId: 'ARD123456' });
+
+  assert.equal(a.source_revision_kind, 'content_digest');
+  assert.equal(a.source_revision, b.source_revision, '同内容换键序必须给出一致的内容版本');
+  assert.notEqual(a.source_revision, c.source_revision, '修改权威验收内容后，需求内容版本必须可区分');
 });

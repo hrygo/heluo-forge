@@ -39,6 +39,8 @@
  * （`MISSING_SOURCE_REVISION`），不编版本号。
  */
 
+import { createHash } from 'node:crypto';
+
 import {
   DEFAULT_PERSISTENT_TOKEN_POLICY,
   PERSISTENT_TOKEN_BLOCK_MESSAGE,
@@ -184,17 +186,26 @@ export const GITEE_PR_LIST_FIELDS = Object.freeze([
 /**
  * 单个对象读的**事实版本**字段（`source_revision`）。
  *
- * Issue/PR 取 `updated_at`；仓库实测没有 `updated_at`，CLI 给出的唯一时间事实是
- * `last_activity_at`，因此仓库以它作版本。这是一次有意的口径选择，不是补字段：如果为了
- * "取不到版本"就让仓库读永远 `unknown`，那份工具就没有可用状态；反过来也不能拿
- * `created_at` 之类冒充"最近更新"。真正取不到时才降级 `MISSING_SOURCE_REVISION`。
+ * Issue/PR 优先取平台修订字段 `updated_at`；仓库实测没有 `updated_at`，CLI 给出的唯一时间事实是
+ * `last_activity_at`，因此仓库以它作平台版本。绝不拿不可变的 `created_at` 冒充修订版本——
+ * 否则固定创建时间、修改正文/验收内容后版本值不变。
+ *
+ * 当企业 Gitee CLI 的 `issue view --json` 仅返回完整权威 8 字段而不含 `updated_at` 时，
+ * 对**完整未截断的权威载荷**计算稳定内容摘要（`content:sha256:<16hex>`），并显式标明
+ * `source_revision_kind: 'content_digest'`、`source_revision_field: 'content_digest'`
+ * （内容版本，非平台修订号）。截断或残缺载荷一律降级 `unknown`（适配器输出
+ * `MISSING_SOURCE_REVISION`，读层在 `truncated: true` 时归一为 `OUTPUT_TRUNCATED`），不编版本号。
  */
-// 每个载荷能证明"这份事实是哪个版本"的字段各不相同：详情载荷没有 `updated_at` 时
-// 不能拿它当版本（否则每次读都降级 unknown），用载荷里真实存在的时间事实。
 export const GITEE_REVISION_FIELDS = Object.freeze({
   repositoryView: 'last_activity_at',
-  issueView: 'created_at',
+  issueView: 'updated_at',
   prView: 'updated_at',
+});
+
+/** 事实版本来源类型：区分平台原生修订号与完整权威载荷计算出的内容版本。 */
+export const GITEE_REVISION_KINDS = Object.freeze({
+  PLATFORM: 'platform_revision',
+  CONTENT_DIGEST: 'content_digest',
 });
 
 /**
@@ -218,7 +229,7 @@ export const GITEE_ARGV_FLAGS = Object.freeze({
   repositoryView: Object.freeze(['--json']),
   repositoryList: Object.freeze(['--json', '--limit']),
   issueView: Object.freeze(['-R', '--json']),
-  issueList: Object.freeze(['-R', '--json', '--state', '--limit']),
+  issueList: Object.freeze(['-R', '--json', '--state', '--search', '--limit']),
   issueCreate: Object.freeze(['-R', '--title', '--body']),
   issueComment: Object.freeze(['-R', '--body']),
   prView: Object.freeze(['-R', '--json']),
@@ -511,6 +522,16 @@ function assertParamValue(command, flag, value) {
       }
       return state;
     }
+    case '--search': {
+      const keyword = typeof value === 'string' ? value.trim() : '';
+      if (keyword === '' || keyword.length > 128 || CONTROL_PATTERN.test(keyword) || /[\r\n]/u.test(keyword) || keyword.startsWith('-')) {
+        fail(ADAPTER_REASONS.ARG_INVALID, `${command} 的 search 必须是非空单行关键词（≤128 字符，不以 - 开头）`, {
+          command,
+          field,
+        });
+      }
+      return keyword;
+    }
     case '--limit': {
       const raw = typeof value === 'number' ? value : (typeof value === 'string' && /^\d{1,9}$/.test(value) ? Number(value) : NaN);
       if (!Number.isInteger(raw) || raw < 1 || raw > GITEE_LIST_LIMIT) {
@@ -783,6 +804,61 @@ function normalizeState(value) {
   return STATE_ALIASES[value.trim().toLowerCase()] ?? value;
 }
 
+/** 规范序列化：键按字母序递归排序，保证同内容不同键序算出完全一致的内容版本摘要。 */
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
+/**
+ * 校验 `issueView` 载荷是否构成“完整的权威读取载荷”：
+ * 必须未被截断、包含 `GITEE_ISSUE_FIELDS` 全部已声明权威键（不得有 undefined），
+ * 且具备有效标识（id）与标题（title）。残缺载荷不允许计算内容版本。
+ */
+function hasCompleteIssuePayload(raw) {
+  if (!isPlainObject(raw)) return false;
+  for (const field of GITEE_ISSUE_FIELDS) {
+    if (raw[field] === undefined) return false;
+  }
+  const hasId = (typeof raw.id === 'string' && raw.id.trim() !== '') || Number.isInteger(raw.id);
+  const hasTitle = typeof raw.title === 'string' && raw.title.trim() !== '';
+  return hasId && hasTitle;
+}
+
+/**
+ * 单对象事实版本解析（纯函数）：
+ * 1. 输出被截断时直接返回空版本（截断内容不可作为权威版本）；
+ * 2. 优先取平台修订字段（`updated_at` / `last_activity_at`），标注 `platform_revision`；
+ * 3. `issueView` 在平台未返回 `updated_at` 但给出完整权威载荷时，计算稳定 SHA-256 摘要，
+ *    标注 `content_digest`（内容版本，非平台修订号）；
+ * 4. 其余情况返回空，交由调用方降级 `unknown`（`MISSING_SOURCE_REVISION`）。
+ */
+export function resolveObjectRevision(command, raw, { truncated = false } = {}) {
+  if (truncated === true || !isPlainObject(raw)) {
+    return Object.freeze({ revision: null, kind: null, field: null });
+  }
+  const revisionField = GITEE_REVISION_FIELDS[command] ?? 'updated_at';
+  const platformRevision = text(raw[revisionField]);
+  if (platformRevision !== '') {
+    return Object.freeze({
+      revision: platformRevision,
+      kind: GITEE_REVISION_KINDS.PLATFORM,
+      field: revisionField,
+    });
+  }
+  if (command === 'issueView' && hasCompleteIssuePayload(raw)) {
+    const digest = createHash('sha256').update(stableStringify(raw), 'utf8').digest('hex').slice(0, 16);
+    return Object.freeze({
+      revision: `content:sha256:${digest}`,
+      kind: GITEE_REVISION_KINDS.CONTENT_DIGEST,
+      field: GITEE_REVISION_KINDS.CONTENT_DIGEST,
+    });
+  }
+  return Object.freeze({ revision: null, kind: null, field: null });
+}
+
 /**
  * 按投影清单逐字取；取不到的键置 `null` 并记进 `missing_fields`（不猜、不省略）。
  *
@@ -1007,11 +1083,11 @@ export function createGiteeAdapter({
       });
     }
     for (const key of Object.keys(options)) {
-      if (!['list', 'state', 'limit', 'json'].includes(key)) {
+      if (!['list', 'state', 'limit', 'search', 'json'].includes(key)) {
         fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `只读动作不接受参数 "${key}"`, {
           action: String(action),
           field: key,
-          allowed: ['list', 'state', 'limit', 'json'],
+          allowed: ['list', 'state', 'limit', 'search', 'json'],
         });
       }
     }
@@ -1024,6 +1100,7 @@ export function createGiteeAdapter({
     const projection = projectionFor(command, options.json);
     const argvParams = { target };
     const acceptsState = (GITEE_ARGV_FLAGS[command] ?? []).includes('--state');
+    const acceptsSearch = (GITEE_ARGV_FLAGS[command] ?? []).includes('--search');
     if (kind === 'list') {
       argvParams.limit = options.limit === undefined ? GITEE_LIST_LIMIT : options.limit;
       if (options.state !== undefined && !acceptsState) {
@@ -1033,14 +1110,23 @@ export function createGiteeAdapter({
           field: 'state',
         });
       }
+      if (options.search !== undefined && !acceptsSearch) {
+        fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 search`, {
+          action: actionKey,
+          command,
+          field: 'search',
+        });
+      }
       // 调用方不传就不发 `--state`：默认值归 CLI 自己（issue 默认 created、pr 默认 opened，
       // 规格 §2.4/§2.5）。替 CLI 填默认值等于把两份默认值抄进本包，CLI 一改这里就漂移。
       if (options.state !== undefined) argvParams.state = options.state;
-    } else if (options.state !== undefined || options.limit !== undefined) {
-      fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 state/limit（只有清单动作有这两个参数）`, {
+      if (options.search !== undefined) argvParams.search = options.search;
+    } else if (options.state !== undefined || options.limit !== undefined || options.search !== undefined) {
+      const rejectedField = options.state !== undefined ? 'state' : (options.search !== undefined ? 'search' : 'limit');
+      fail(ADAPTER_REASONS.ARG_NOT_WHITELISTED, `${command} 不接受 state/search/limit（只有清单动作有这些参数）`, {
         action: actionKey,
         command,
-        field: options.state !== undefined ? 'state' : 'limit',
+        field: rejectedField,
       });
     }
     // `--json` 永远显式给出：省略时 CLI 会输出人类文本，解析不出来就只能算畸形结果。
@@ -1069,6 +1155,8 @@ export function createGiteeAdapter({
         // 清单是查询快照，不冻结事实版本：`source_revision` 恒为 `null`，观测时间看 observed_at；
         // 列表不承诺单对象修订号，对象读才要求 created_at/updated_at/last_activity_at。
         source_revision: null,
+        source_revision_kind: null,
+        source_revision_field: null,
         observed_at: outcome.observedAt,
         result_refs: Object.freeze([]),
         command: outcome.label,
@@ -1083,8 +1171,7 @@ export function createGiteeAdapter({
     }
     const { value: raw } = unwrapOutput(parseJsonOutcome(outcome.stdout, outcome.label), 'object', outcome.label);
     const { object, missing } = pickFields(raw, projection);
-    const revisionField = GITEE_REVISION_FIELDS[command] ?? 'updated_at';
-    const revision = text(raw[revisionField]) || null;
+    const { revision, kind: revisionKind, field: revisionFieldUsed } = resolveObjectRevision(command, raw, { truncated: outcome.truncated });
     // 链接只认 `web_url`（实测字段名）；取不到就空 result_refs，不拿别的键拼一个像链接的东西。
     const link = text(raw.web_url) || null;
     // 唯一的降级理由：缺事实版本（不许编版本号）。投影清单之外的键本来就不进 object。
@@ -1096,11 +1183,14 @@ export function createGiteeAdapter({
       target_ref: text(target),
       status: errorCode === null ? 'succeeded' : 'unknown',
       source_revision: revision,
+      source_revision_kind: revisionKind,
+      source_revision_field: revisionFieldUsed,
       observed_at: outcome.observedAt,
       result_refs: Object.freeze(link === null ? [] : [link]),
       command: outcome.label,
       missing_fields: Object.freeze(missing),
       error_code: errorCode,
+      truncated: outcome.truncated,
       object: Object.freeze(object),
       raw,
     });

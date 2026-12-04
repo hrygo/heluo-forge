@@ -560,8 +560,9 @@ test('AC-9/14: 三个读工具名、顺序与参数面固定', async () => {
     assert.equal(typeof definition.output.render, 'function');
   }
   assert.deepEqual(Object.keys(definitions[0].parameters.properties), ['target']);
+  assert.deepEqual(Object.keys(definitions[1].parameters.properties), ['target', 'list', 'state', 'search', 'limit', 'json']);
+  assert.deepEqual(Object.keys(definitions[2].parameters.properties), ['target', 'list', 'state', 'limit', 'json']);
   for (const definition of definitions.slice(1)) {
-    assert.deepEqual(Object.keys(definition.parameters.properties), ['target', 'list', 'state', 'limit', 'json']);
     // D-1：参数面只能用宿主支持的子集（`minimum`/`maximum` 会被宿主判为不支持的关键字，
     // 取数边界由适配器 `ARG_INVALID` 强制）。范围仍要以文案写出来，模型看得见。
     assert.deepEqual(hostSchemaViolations(definition.parameters, 'parameters'), []);
@@ -637,6 +638,8 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
   const repositoryEnvelope = parseBody(await repository.execute({ target: 'group/repo' }));
   assert.equal(repositoryEnvelope.status, 'succeeded');
   assert.equal(repositoryEnvelope.source_revision, REPO_JSON.last_activity_at);
+  assert.equal(repositoryEnvelope.source_revision_kind, 'platform_revision');
+  assert.equal(repositoryEnvelope.source_revision_field, 'last_activity_at');
   assert.equal(runner.calls.length, 1);
 
   const listEnvelope = parseBody(await issue.execute({ target: 'group/repo', list: true, limit: 2 }));
@@ -646,7 +649,10 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
 
   const singleEnvelope = parseBody(await issue.execute({ target: 'group/repo#12' }));
   assert.equal(singleEnvelope.status, 'succeeded');
-  assert.equal(singleEnvelope.source_revision, ISSUE_JSON.created_at);
+  assert.match(singleEnvelope.source_revision, /^content:sha256:[0-9a-f]{16}$/u);
+  assert.equal(singleEnvelope.source_revision_kind, 'content_digest');
+  assert.equal(singleEnvelope.source_revision_field, 'content_digest');
+  assert.notEqual(singleEnvelope.source_revision, ISSUE_JSON.created_at);
   // 详情载荷没有 web_url：宁可 result_refs 为空，也不猜链接。
   assert.deepEqual([...singleEnvelope.result_refs], []);
   assert.equal(runner.calls.length, 3);
@@ -659,4 +665,22 @@ test('端到端主路径: 工具 → 装配端口 → 适配器 → 桩 CLI，�
     assert.equal(envelope.retry_policy, 'read_recheck');
     assert.equal(envelope.error_code, null);
   }
+});
+
+test('issue #636 工具级回归：固定 created_at 修改验收正文后，forge_gitee_issue_read 返回不同内容版本', async () => {
+  let step = 0;
+  const payloads = [
+    { ...ISSUE_JSON, description: '<p>验收标准 V1</p>' },
+    { ...ISSUE_JSON, description: '<p>验收标准 V2（新增关联校验）</p>' },
+  ];
+  const runner = stubRunner(() => outcome({ stdout: JSON.stringify(payloads[step++]) }));
+  const [, issue] = readToolDefinitions(adapterService(makeAdapter({ runner, host: HOST })));
+
+  const before = parseBody(await issue.execute({ target: 'group/repo#12' }));
+  const after = parseBody(await issue.execute({ target: 'group/repo#12' }));
+  assert.equal(before.status, 'succeeded');
+  assert.equal(after.status, 'succeeded');
+  assert.equal(before.source_revision_kind, 'content_digest');
+  assert.equal(after.source_revision_kind, 'content_digest');
+  assert.notEqual(before.source_revision, after.source_revision);
 });

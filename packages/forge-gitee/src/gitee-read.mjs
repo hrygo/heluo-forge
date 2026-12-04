@@ -23,7 +23,17 @@
  * 恒为 `null`）误判成"缺事实版本"再降一级。
  */
 
-import { GITEE_LIST_LIMIT, GITEE_PLATFORM, STATE_DEFAULTS, STATE_VALUES } from './gitee-adapter.mjs';
+import {
+  GITEE_ARGV_FLAGS,
+  GITEE_LIST_LIMIT,
+  GITEE_PLATFORM,
+  GITEE_REVISION_KINDS,
+  STATE_DEFAULTS,
+  STATE_VALUES,
+} from './gitee-adapter.mjs';
+
+const VALID_REVISION_KINDS = new Set(Object.values(GITEE_REVISION_KINDS));
+const VALID_REVISION_FIELDS = new Set(['updated_at', 'last_activity_at', 'content_digest']);
 
 /** 只读动作（唯一真源）：入口 `readActions()`、补丁层目录与工具定义都从这里取。 */
 export const GITEE_READ_ACTIONS = Object.freeze([
@@ -315,6 +325,12 @@ export function failureEnvelope({ action, targetRef, reason, observedAt, message
 function payloadOf(facts) {
   const payload = {};
   if (facts.kind === 'object' || facts.kind === 'list') payload.kind = facts.kind;
+  if (typeof facts.source_revision_kind === 'string' && VALID_REVISION_KINDS.has(facts.source_revision_kind)) {
+    payload.source_revision_kind = facts.source_revision_kind;
+  }
+  if (typeof facts.source_revision_field === 'string' && VALID_REVISION_FIELDS.has(facts.source_revision_field)) {
+    payload.source_revision_field = facts.source_revision_field;
+  }
   if (typeof facts.command === 'string' && facts.command !== '') payload.command = facts.command;
   if (isPlainObject(facts.object)) payload.object = facts.object;
   if (Array.isArray(facts.items)) payload.items = Object.freeze([...facts.items]);
@@ -524,7 +540,7 @@ export function normalizeGiteeReadResult(request = {}) {
       resultRefs,
       missingFields,
       payload,
-      message: '结果里取不到 updated_at：事实版本不可核对，降级 unknown（不编版本号）',
+      message: '结果里取不到修订字段或完整权威载荷：事实版本不可核对，降级 unknown（不编版本号）',
     });
   }
 
@@ -656,30 +672,38 @@ const TARGET_PROPERTY = Object.freeze({
  */
 function listParameters(command) {
   const states = STATE_VALUES[command];
-  return Object.freeze({
+  const acceptsSearch = (GITEE_ARGV_FLAGS[command] ?? []).includes('--search');
+  const properties = {
     list: Object.freeze({
       type: 'boolean',
-      description: 'Set true to list items instead of reading one; state/limit/json are only accepted in list mode.',
+      description: 'Set true to list items instead of reading one; state/search/limit/json are only accepted in list mode.',
     }),
     state: Object.freeze({
       type: 'string',
       enum: states,
       description: `List state filter: ${states.join(' / ')}. Omitted means the CLI default (${STATE_DEFAULTS[command]}); this tool does not inject a default.`,
     }),
-    limit: Object.freeze({
-      type: 'integer',
-      // D-1：`minimum`/`maximum` 不在宿主支持的 JSON Schema 子集内（只允许 type/oneOf/
-      // properties/required/additionalProperties/items/enum/const + annotations），写上去会让
-      // 参数面在宿主侧降级。1..GITEE_LIST_LIMIT 的边界由唯一校验点 `gitee-adapter.mjs`
-      // （`ARG_INVALID`）在运行期强制，工具面只声明类型与范围文案。
-      description: `List size (1-${GITEE_LIST_LIMIT}, default ${GITEE_LIST_LIMIT}); out-of-range is rejected as ARG_INVALID; the read never paginates.`,
-    }),
-    json: Object.freeze({
-      type: 'array',
-      items: Object.freeze({ type: 'string' }),
-      description: 'Optional subset of the declared Gitee field names to project into the result; defaults to the full declared set. Projection is local, after the read — the CLI has no field filtering. Undeclared names are rejected as JSON_FIELD_NOT_DECLARED.',
-    }),
+  };
+  if (acceptsSearch) {
+    properties.search = Object.freeze({
+      type: 'string',
+      description: 'Optional fuzzy keyword filter mapped to --search (list mode only; non-empty single line up to 128 chars, cannot start with "-").',
+    });
+  }
+  properties.limit = Object.freeze({
+    type: 'integer',
+    // D-1：`minimum`/`maximum` 不在宿主支持的 JSON Schema 子集内（只允许 type/oneOf/
+    // properties/required/additionalProperties/items/enum/const + annotations），写上去会让
+    // 参数面在宿主侧降级。1..GITEE_LIST_LIMIT 的边界由唯一校验点 `gitee-adapter.mjs`
+    // （`ARG_INVALID`）在运行期强制，工具面只声明类型与范围文案。
+    description: `List size (1-${GITEE_LIST_LIMIT}, default ${GITEE_LIST_LIMIT}); out-of-range is rejected as ARG_INVALID; the read never paginates.`,
   });
+  properties.json = Object.freeze({
+    type: 'array',
+    items: Object.freeze({ type: 'string' }),
+    description: 'Optional subset of the declared Gitee field names to project into the result; defaults to the full declared set. Projection is local, after the read — the CLI has no field filtering. Undeclared names are rejected as JSON_FIELD_NOT_DECLARED.',
+  });
+  return Object.freeze(properties);
 }
 
 /** 读工具声明：顺序与 `GITEE_READ_ACTIONS` 一致（仓库 → Issue → PR）。 */
@@ -693,7 +717,7 @@ const READ_TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'forge_gitee_issue_read',
     action: 'gitee.issue.read',
-    description: 'Read Gitee issues through the enterprise Gitee CLI (gh). One issue with target "group/repo#12" or an issue link; a list with target "group/repo" and list:true (state is one of created / processing / rejected / finished / all, omitted means the CLI default "created"; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read: status, source_revision, observed_at, result_refs, fixed error_code. The issue number comes from the CLI field id (the payload has no number field). Reads only; nothing is created, edited or closed.',
+    description: 'Read Gitee issues through the enterprise Gitee CLI (gh). One issue with target "group/repo#12" or an issue link; a list with target "group/repo" and list:true (state is one of created / processing / rejected / finished / all, omitted means the CLI default "created"; optional search keyword mapped to --search; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read: status, source_revision, source_revision_kind ("platform_revision" when updated_at is present, or "content_digest" computed from the complete untruncated authoritative payload as a content version, never created_at), source_revision_field, observed_at, result_refs, fixed error_code. The issue number comes from the CLI field id (the payload has no number field). Reads only; nothing is created, edited or closed.',
     parameters: listParameters('issueList'),
   }),
   Object.freeze({

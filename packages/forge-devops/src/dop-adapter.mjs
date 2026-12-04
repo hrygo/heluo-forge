@@ -114,11 +114,27 @@ function assertStatus(status) {
   return value;
 }
 
+/** 事实版本来源类型：区分平台原生修订号与完整权威载荷计算出的内容版本。 */
+export const DOP_REVISION_KINDS = Object.freeze({
+  PLATFORM: 'platform_revision',
+  CONTENT_DIGEST: 'content_digest',
+});
+
+/** 规范序列化：键按字母序递归排序，保证同内容不同键序算出一致的内容版本摘要。 */
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+}
+
 /**
  * 记录内容指纹：dop 不返回版本号，"事实冻结在哪一版"必须有一串可引用（TECHNICAL §4.1）。
- * 用原始 stdout 而不是重新序列化的对象：换一种键序不该被读成另一个版本。
+ * 单条变更记录按规范排序后的完整权威载荷计算，键序或缩进差异不会被读成另一个版本；
+ * 字符串入参仍按原文散列（兼容清单文本指纹）。
  */
-const digest = (stdout) => createHash('sha256').update(String(stdout ?? ''), 'utf8').digest('hex').slice(0, 12);
+const digest = (value) => createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex').slice(0, 12);
+const canonicalDigest = (record) => digest(stableStringify(record));
 
 /**
  * dop 的 JSON 解析：单条记录必须是对象；清单（`change list --json`）在真实 1.x 里是数组，
@@ -225,16 +241,22 @@ export function createDopAdapter({
       purpose: 'dop.change.view',
     });
     const raw = parseRecord(result.stdout, context);
+    const truncated = result.truncated === true;
+    // 输出被截断时无法构成完整权威载荷，不得生成有效内容版本，交由读层按 unknown 处理。
+    const sourceRevision = truncated ? null : `dop:${canonicalDigest(raw)}`;
+    const sourceRevisionKind = truncated ? null : DOP_REVISION_KINDS.CONTENT_DIGEST;
     return {
-      status: 'succeeded',
+      status: truncated ? 'unknown' : 'succeeded',
       target_ref: id,
-      source_revision: `dop:${digest(result.stdout)}`,
+      source_revision: sourceRevision,
+      source_revision_kind: sourceRevisionKind,
+      error_code: truncated ? READ_REASONS.MISSING_SOURCE_REVISION : null,
       observed_at: context.observedAt,
       result_refs: [],
       command: context.command,
       change_id: id,
       duration_ms: Number.isFinite(result.durationMs) ? result.durationMs : null,
-      truncated: result.truncated === true,
+      truncated,
       raw,
     };
   }

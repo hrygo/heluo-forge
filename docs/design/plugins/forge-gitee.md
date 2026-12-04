@@ -115,7 +115,7 @@
 | 仓库详情 | `repo view <仓库>` | `--json`（无值） | `name`、`path`、`path_with_namespace`、`description`、`default_branch`、`visibility`、`web_url`、`last_activity_at`、`archived`、`ssh_url_to_repo`、`http_url_to_repo` |
 | 仓库清单 | `repo list` | `--json`（无值）、`--limit` | `created_at`、`description`、`fork_from_path`、`http_url`、`id`、`last_activity_at`、`name`、`path_with_namespace`、`ssh_url` |
 | Issue 详情 | `issue view <编号> -R` | `--json`（无值）、`-R` | `author`、`created_at`、`description`、`id`、`labels`、`priority`、`state`、`title` |
-| Issue 清单 | `issue list` | `-R`、`--json`（无值）、`--state`、`--limit` | `description`、`id`、`labels`、`title`、`updated_at` |
+| Issue 清单 | `issue list` | `-R`、`--json`（无值）、`--state`、`--search`、`--limit` | `description`、`id`、`labels`、`title`、`updated_at` |
 | PR 详情 | `pr view <编号> -R` | `--json`（无值）、`-R` | `iid`、`title`、`state`、`web_url`、`updated_at`、`source_branch`、`target_branch`、`merge_status`、`merged_at`、`user_notes_count` |
 | PR 清单 | `pr list` | `-R`、`--json`（无值）、`--state`、`--limit` | `iid`、`title`、`state`、`web_url`、`source_branch`、`target_branch`、`merge_status` |
 | Issue 创建/评论 | `issue create` / `issue comment` | `-R`、`--title`、`--body` | —（人类文本，解析编号/链接） |
@@ -158,7 +158,7 @@
 PR 正文的关闭语义：合并时 Gitee 只认 `Closes #N` / `Fixes #N` / `关闭 #N`。`forge_gitee_pr_write(op=create)` 的 `closes` 参数会把这些关键字补到正文末尾（已存在则不重复追加），结果信封的 `closing` 字段回报 `issues`（正文最终声明的关闭列表）、`added`（本次补的编号）与可选的 `hint`（正文引用了 `#N` 却没有关闭关键字时提示"合并后不会自动关闭"）。
 | 判定 | 与写同形，另带 `executed`（仅在判定体显式声明时输出，当前只有 `gitee.delivery.judge` 声明 `executed: false`） | `done` / `failed` / `denied` / `unknown`；`executed` 恒 `false`、`remote_calls` 恒 `0`；`unknown` 不计入通过 |
 
-读载荷另带 `kind`/`command` 与 `object`（对象读）或 `items`/`count`/`total_count`（清单读，`total_count` 来自 CLI 的 `meta.total_count`；取不到时恒为 `null`，表示未知，不伪造 `0`）与 `truncated`；这些是载荷键，不占上述固定七项，也不冒充 `missing_fields`。清单读的 `source_revision` 恒为 `null`：列表是查询快照，不承诺单对象修订号，对象读才要求 `created_at`/`updated_at`/`last_activity_at`。
+读载荷另带 `kind`/`command`/`source_revision_kind`/`source_revision_field`（对象读区分 `platform_revision` 与 `content_digest`，并显式标明实际取用字段如 `updated_at` / `last_activity_at` / `content_digest`）与 `object`（对象读）或 `items`/`count`/`total_count`（清单读，`total_count` 来自 CLI 的 `meta.total_count`；取不到时恒为 `null`，表示未知，不伪造 `0`）与 `truncated`；这些是载荷键，不占上述固定七项，也不冒充 `missing_fields`。清单读的 `source_revision` 恒为 `null`：列表是查询快照，不承诺单对象修订号；对象读优先取平台修订字段（`updated_at` / `last_activity_at`），`issue view` 在平台未返回 `updated_at` 且载荷完整未截断时计算完整权威载荷的内容摘要并标明 `content_digest`（不以 `created_at` 充当修订版本）。
 
 固定原因枚举（自由文本只进 `message`/`detail`，不新增枚举值）：读侧 `AUTH_MISSING`、`GITEE_PERSISTENT_TOKEN`、`HOST_NOT_ENTERPRISE`、`SPAWN_FAILED`、`NONZERO_EXIT`、`ITEM_NOT_FOUND`、`UNSUPPORTED_FIELD`、`ARG_NOT_WHITELISTED`、`ARG_INVALID`、`JSON_FIELD_NOT_DECLARED`、`FORBIDDEN_ARGV`、`TIMEOUT`、`MALFORMED_RESULT`、`OUTPUT_TRUNCATED`、`NO_STRUCTURED_STATUS`、`MISSING_SOURCE_REVISION`、`POLICY_DENIED`、`GITEE_STATUS_DISPOSED`；写侧另有 `REPLAY_BLOCKED`、`READBACK_MISMATCH`、`READBACK_UNAVAILABLE`、`READBACK_PENDING`、`ITEM_NOT_FOUND`、`AUTH_TRANSPORT_UNAVAILABLE`、`HUMAN_CONFIRMATION_FORBIDDEN`、`COMMIT_MESSAGE_INVALID`、`REVIEW_INVALID`。没有「结果来自别的 provider」这类原因码：本包只服务 Gitee 一个平台，那不是可发生的事实。git 侧原因码由 `GIT_REASONS` 单列（提交信息不合规、argv 越界、非零退出、超时、认证传输不可用），不混进读侧枚举。`ITEM_NOT_FOUND` 只在服务端明确表达“对象不存在”（404 或 500 + 未找到文本）时出现；同样的 500 但无该文本仍归 `NONZERO_EXIT`，两者不能互借。
 
