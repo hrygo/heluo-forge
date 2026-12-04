@@ -38,11 +38,37 @@ function createElement(type, props, ...children) {
 const isElement = (value) => value !== null && typeof value === 'object' && 'type' in value && 'props' in value;
 const textOf = (node) =>
   Array.isArray(node) ? node.map(textOf).join('') : isElement(node) ? textOf(node.children) : typeof node === 'string' ? node : '';
+
+function makeReact() {
+  return {
+    createElement,
+    createContext(defaultValue) {
+      const context = { current: defaultValue };
+      context.Provider = { testContext: context };
+      return context;
+    },
+    useContext: (context) => context.current,
+    useId: () => ':r0:',
+    useRef: (initial) => ({ current: initial }),
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+  };
+}
+
 /** 把组件类型的元素逐层调用到底，得到一张只有宿主标签与文本的树。 */
 function render(node) {
   if (Array.isArray(node)) return node.flatMap(render);
   if (typeof node === 'string' || typeof node === 'number') return [String(node)];
   if (!isElement(node)) return [];
+  const context = node.type?.testContext;
+  if (context) {
+    const previous = context.current;
+    context.current = node.props.value;
+    try { return render(node.children); }
+    finally { context.current = previous; }
+  }
   if (typeof node.type === 'function') return render(node.type(node.props));
   return [{ ...node, children: render(node.children) }];
 }
@@ -59,13 +85,7 @@ function loadBrandClient({ globals = {} } = {}) {
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.ok(loaded, 'window.__ModuleLoader__.load 应被调用');
   assert.equal(loaded.id, CLIENT_ID);
-  const react = {
-    createElement,
-    useId: () => ':r0:',
-    useRef: (initial) => ({ current: initial }),
-    useCallback: (fn) => fn,
-    useEffect: () => {},
-  };
+  const react = makeReact();
   const required = [];
   const plugin = loaded.factory((dep) => {
     required.push(dep);
@@ -451,12 +471,12 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
 
   const content = createElement('section', { id: 'scroll' }, 'ok');
   const frame = seatRecord(facade, 'conversation.hero.frame').component;
-  const frameHero = frame({ hero: true, children: content });
+  const [frameHero] = findNodes(frame({ hero: true, children: content }), (n) => n.props?.className === 'heluo-hero-frame');
   assert.equal(frameHero.props.className, 'heluo-hero-frame');
   assert.equal(findNodes(frameHero, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 1);
   assert.equal(frameHero.children[2], content);
 
-  const frameChat = frame({ hero: false, children: content });
+  const [frameChat] = findNodes(frame({ hero: false, children: content }), (n) => n.props?.className === 'heluo-hero-frame');
   assert.equal(frameChat.type, frameHero.type, '切换首页与对话态时宿主子节点的父级保持稳定');
   assert.equal(frameChat.props.className, 'heluo-hero-frame');
   assert.equal(frameChat.props.onClick, undefined);
@@ -491,17 +511,34 @@ test('首页装饰脉冲在五秒内结束', () => {
   }
 });
 
-function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reducedMotion = false } = {}) {
+function domRect(left, top, width, height) {
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
+function mountCangchiFrame({
+  hidden = false,
+  width = 1200,
+  height = 720,
+  left = 0,
+  top = 40,
+  titleRect = domRect(left + width * 0.35, top + height * 0.34, width * 0.3, 50),
+  reducedMotion = false,
+  titleReady = true,
+} = {}) {
   const rafQueue = new Map();
+  const resizeObservers = [];
   let nextRaf = 0;
   let nowMs = 1000;
-  let onResize;
   let onTheme;
   let onMotionChange;
   let themeAttributes = [];
   let darkTheme = false;
   let computedStyleCalls = 0;
-  const drawCalls = { clear: 0, fill: 0, stroke: 0, fillRect: 0, measureText: 0, drawImage: 0, emblem: 0, mainMask: 0, codeColors: new Set(), texts: new Set(), codeTexts: new Set(), bounds: null };
+  let layoutReads = 0;
+  const drawCalls = {
+    clear: 0, fill: 0, measureText: 0, emblem: 0, mainMask: 0, texts: new Set(),
+    bounds: null, paints: [],
+  };
 
   function recordPoint(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -513,7 +550,49 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
   }
 
   function makeCtx(isMain) {
-    const compositeStack = [];
+    const stateStack = [];
+    let matrix = [1, 0, 0, 1, 0, 0];
+    let path = [];
+    let lastPoint;
+    let contours = [];
+
+    function point(x, y) {
+      const [a, b, c, d, e, f] = matrix;
+      return [a * x + c * y + e, b * x + d * y + f];
+    }
+
+    // 采样曲线本身，以免把路径外的贝塞尔控制点误判成已绘制像素。
+    function curveTo(controls, end) {
+      const points = [lastPoint ?? controls[0], ...controls, end];
+      for (let sample = 1; sample < 8; sample++) {
+        const t = sample / 8;
+        const interpolated = [...points];
+        for (let remaining = points.length - 1; remaining > 0; remaining--) {
+          for (let i = 0; i < remaining; i++) {
+            const [x, y] = interpolated[i];
+            const [nextX, nextY] = interpolated[i + 1];
+            interpolated[i] = [x + (nextX - x) * t, y + (nextY - y) * t];
+          }
+        }
+        path.push(interpolated[0]);
+      }
+      lastPoint = end;
+      path.push(end);
+    }
+
+    // 记录裁剪前的绘图范围，让遮挡用例也能发现被裁掉的龙身。
+    function paint(ctx, points, style, width = 0) {
+      if (!isMain || ctx.globalAlpha < 0.02 || !points.length) return;
+      const margin = width * Math.hypot(matrix[0], matrix[1]) / 2;
+      const minX = Math.min(...points.map(([x]) => x)) - margin;
+      const maxX = Math.max(...points.map(([x]) => x)) + margin;
+      const minY = Math.min(...points.map(([, y]) => y)) - margin;
+      const maxY = Math.max(...points.map(([, y]) => y)) + margin;
+      recordPoint(minX, minY);
+      recordPoint(maxX, maxY);
+      drawCalls.paints.push({ colors: style?.stops ?? [style], minX, maxX, minY, maxY, contours, width });
+    }
+
     return {
       globalAlpha: 1,
       globalCompositeOperation: 'source-over',
@@ -523,52 +602,84 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       font: '',
       textAlign: 'left',
       textBaseline: 'alphabetic',
-      setTransform() {},
+      setTransform(...values) { matrix = values; },
       clearRect() {
         if (isMain) {
           drawCalls.clear += 1;
           drawCalls.bounds = null;
+          drawCalls.paints.length = 0;
         }
       },
-      save() { compositeStack.push(this.globalCompositeOperation); },
-      restore() { this.globalCompositeOperation = compositeStack.pop(); },
-      translate() {},
-      rotate() {},
-      scale() {},
-      beginPath() {},
-      closePath() {},
-      moveTo(x, y) { if (isMain) recordPoint(x, y); },
-      lineTo(x, y) { if (isMain) recordPoint(x, y); },
-      quadraticCurveTo(_cx, _cy, x, y) { if (isMain) recordPoint(x, y); },
-      arc() {},
-      ellipse(x, y, rx, ry) { drawCalls.orbit = { x, y, rx, ry }; },
-      setLineDash() {},
-      fill(path) {
-        drawCalls.fill += 1;
-        if (isMain && path && this.globalAlpha > 0) drawCalls.emblem += 1;
+      save() {
+        const { globalAlpha, globalCompositeOperation, lineWidth, fillStyle, strokeStyle } = this;
+        stateStack.push({ matrix, globalAlpha, globalCompositeOperation, lineWidth, fillStyle, strokeStyle });
       },
-      stroke() { drawCalls.stroke += 1; },
-      fillRect() { drawCalls.fillRect += 1; },
+      restore() {
+        const { matrix: previous, ...style } = stateStack.pop();
+        matrix = previous;
+        Object.assign(this, style);
+      },
+      translate(x, y) {
+        const [a, b, c, d] = matrix;
+        matrix = [a, b, c, d, ...point(x, y)];
+      },
+      rotate(angle) {
+        const [a, b, c, d, e, f] = matrix;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        matrix = [a * cos + c * sin, b * cos + d * sin, c * cos - a * sin, d * cos - b * sin, e, f];
+      },
+      scale(x, y) {
+        const [a, b, c, d, e, f] = matrix;
+        matrix = [a * x, b * x, c * y, d * y, e, f];
+      },
+      beginPath() { path = []; lastPoint = undefined; contours = []; },
+      closePath() {},
+      moveTo(x, y) { contours.push([]); this.lineTo(x, y); },
+      lineTo(x, y) {
+        contours.at(-1)?.push([x, y]);
+        lastPoint = point(x, y);
+        path.push(lastPoint);
+      },
+      quadraticCurveTo(cx, cy, x, y) { curveTo([point(cx, cy)], point(x, y)); },
+      bezierCurveTo(cx, cy, dx, dy, x, y) { curveTo([point(cx, cy), point(dx, dy)], point(x, y)); },
+      arc(x, y, radius, start, end) { this.ellipse(x, y, radius, radius, 0, start, end); },
+      ellipse(x, y, rx, ry, rotation = 0, start = 0, end = 2 * Math.PI) {
+        if (isMain && rx > 45 && ry > 20) drawCalls.orbit = { x, y, rx, ry };
+        for (let step = 0; step <= 12; step++) {
+          const angle = start + (end - start) * step / 12;
+          const px = rx * Math.cos(angle);
+          const py = ry * Math.sin(angle);
+          this.lineTo(x + px * Math.cos(rotation) - py * Math.sin(rotation), y + px * Math.sin(rotation) + py * Math.cos(rotation));
+        }
+      },
+      rect(x, y, w, h) {
+        this.moveTo(x, y);
+        this.lineTo(x + w, y);
+        this.lineTo(x + w, y + h);
+        this.lineTo(x, y + h);
+      },
+      clip() {},
+      setLineDash() {},
+      fill(pathObject) {
+        drawCalls.fill += 1;
+        if (isMain && pathObject && this.globalAlpha > 0) drawCalls.emblem += 1;
+        if (!pathObject) paint(this, path, this.fillStyle);
+      },
+      stroke(pathObject) {
+        if (!pathObject) paint(this, path, this.strokeStyle, this.lineWidth);
+      },
+      fillRect(x, y, w, h) {
+        paint(this, [point(x, y), point(x + w, y), point(x, y + h), point(x + w, y + h)], this.fillStyle);
+      },
       fillText(text) {
         if (isMain) drawCalls.texts.add(String(text));
-        else {
-          drawCalls.codeColors.add(this.fillStyle);
-          drawCalls.codeTexts.add(String(text));
-        }
       },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
       drawImage() {
-        drawCalls.drawImage += 1;
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
       },
-      createLinearGradient(_tailX, _tailY, headX, headY) {
-        if (isMain) drawCalls.head = [headX, headY];
-        return {
-          addColorStop(offset, color) {
-            if (isMain && offset === 0) drawCalls.pixelInk = color;
-          },
-        };
-      },
+      createLinearGradient() { return { stops: [], addColorStop(_offset, color) { this.stops.push(color); } }; },
     };
   }
 
@@ -581,20 +692,48 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       width: 0,
       height: 0,
       ownerDocument: doc,
+      getBoundingClientRect() {
+        layoutReads += 1;
+        return domRect(left, top, this.clientWidth, this.clientHeight);
+      },
       setAttribute: (k, v) => attrs.set(k, String(v)),
       getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
       getContext: () => ctx,
     };
   }
 
-  const offscreenCanvases = [];
   const fakeDoc = Object.assign(new EventTarget(), {
     hidden,
     documentElement: {},
-    createElement: () => {
-      const offscreen = makeCanvas(fakeDoc);
-      offscreenCanvases.push(offscreen);
-      return offscreen;
+    activeElement: null,
+    createElement: () => makeCanvas(fakeDoc),
+  });
+
+  class FakeElement extends EventTarget {
+    constructor(tagName = 'DIV') {
+      super();
+      this.tagName = tagName;
+      this.ownerDocument = fakeDoc;
+    }
+    focus() { fakeDoc.activeElement = this; }
+    closest(selectors) {
+      const tag = this.tagName.toLowerCase();
+      const match = selectors.split(',').some((selector) => {
+        const prefix = selector.trim().split(':')[0];
+        return prefix === tag || (prefix === '[contenteditable]' && this.isContentEditable);
+      });
+      return match ? this : null;
+    }
+  }
+  const titleNode = Object.assign(new FakeElement('SPAN'), {
+    getBoundingClientRect() { layoutReads += 1; return titleRect; },
+    querySelector: (selector) => selector === '.heluo-hero-mark' ? badgeNode : null,
+  });
+  const badgeNode = Object.assign(new FakeElement('SPAN'), {
+    getBoundingClientRect() {
+      layoutReads += 1;
+      return domRect(titleRect.left, titleRect.top, 44, 44);
     },
   });
 
@@ -620,6 +759,17 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
           '--heluo-cangchi-violet': '#c084fc',
           '--heluo-cangchi-cyan': '#22d3ee',
           '--heluo-cangchi-pulse': '#e0f2fe',
+          '--heluo-cangchi-current': '#528fff',
+          '--heluo-cangchi-body': '#e47953',
+          '--heluo-cangchi-shadow': '#8c312f',
+          '--heluo-cangchi-edge': '#f8be78',
+          '--heluo-cangchi-gold': '#d99b55',
+          '--heluo-cangchi-light': '#ffdfa2',
+          '--heluo-cangchi-current-core': '#a8e3ff',
+          '--heluo-cangchi-digital': '#2c5cb0',
+          '--heluo-cangchi-digital-shadow': '#202b69',
+          '--heluo-cangchi-digital-edge': '#73d0ff',
+          '--heluo-cangchi-digital-light': '#c0f8ff',
           '--heluo-shenlong-body': '#dc2626',
           '--heluo-shenlong-gold': '#f59e0b',
         }
@@ -628,6 +778,17 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
           '--heluo-cangchi-violet': '#9333ea',
           '--heluo-cangchi-cyan': '#06b6d4',
           '--heluo-cangchi-pulse': '#22d3ee',
+          '--heluo-cangchi-current': '#2458ec',
+          '--heluo-cangchi-body': '#bd4734',
+          '--heluo-cangchi-shadow': '#75292a',
+          '--heluo-cangchi-edge': '#813e30',
+          '--heluo-cangchi-gold': '#a6612b',
+          '--heluo-cangchi-light': '#ffdc91',
+          '--heluo-cangchi-current-core': '#87c6ff',
+          '--heluo-cangchi-digital': '#204e8a',
+          '--heluo-cangchi-digital-shadow': '#192956',
+          '--heluo-cangchi-digital-edge': '#155a9f',
+          '--heluo-cangchi-digital-light': '#a3eaff',
           '--heluo-shenlong-body': '#b91c1c',
           '--heluo-shenlong-gold': '#d97706',
         };
@@ -643,10 +804,17 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       return id;
     },
     cancelAnimationFrame: (id) => rafQueue.delete(id),
+    Element: FakeElement,
+    HTMLElement: FakeElement,
     ResizeObserver: class {
-      constructor(callback) { onResize = callback; }
-      observe() {}
-      disconnect() { onResize = undefined; }
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = new Set();
+        resizeObservers.push(this);
+      }
+      observe(target) { this.targets.add(target); }
+      unobserve(target) { this.targets.delete(target); }
+      disconnect() { this.targets.clear(); }
     },
     MutationObserver: class {
       constructor(callback) { onTheme = callback; }
@@ -659,35 +827,43 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
     console,
   };
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
-  const react = {
-    createElement,
-    useId: () => ':r0:',
-    useRef: (initial) => ({ current: initial }),
-    useCallback: (fn) => fn,
-    useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
-  };
-  const plugin = loaded.factory(() => react);
+  const plugin = loaded.factory(makeReact);
   const core = new SlotCore();
   declareUpstreamSeats(core);
   const facade = createSlotsFacade(core);
   plugin.apply({ slots: facade });
 
   const heroMark = seatRecord(facade, 'conversation.hero.brand.mark').component;
-  const replayButton = () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0];
-  const replayBeforeAttach = replayButton();
-  const element = seatRecord(facade, 'conversation.hero.frame').component({ hero: true, children: null });
-  const canvas = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1')[0];
+  const replayBeforeAttach = findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0];
+  const frameTree = seatRecord(facade, 'conversation.hero.frame').component({
+    hero: true, children: createElement(heroMark, {}),
+  });
+  const [element] = render(frameTree);
+  const replayButton = () => findNodes(render(frameTree)[0], (node) => node.type === 'button')[0];
+  const [canvas] = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1');
+  const [brand] = findNodes(element, (n) => n.props?.['data-heluo-hero-brand'] === '1');
+  const [badge] = findNodes(brand, (n) => n.props?.className === 'heluo-hero-emblem');
+  const frameNode = Object.assign(new FakeElement(), { contains: (target) => target.parentElement === frameNode });
+  const attachTitle = () => {
+    badge.props.ref?.(badgeNode);
+    brand.props.ref?.(titleNode);
+  };
   const canvasNode = makeCanvas(fakeDoc, true);
+  if (titleReady) attachTitle();
   canvas.props.ref(canvasNode);
+  element.props.ref?.(frameNode);
 
   return {
-    plugin,
     drawCalls,
-    offscreenCanvases,
     replayBeforeAttach,
     replayButton,
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
+    stage: () => canvasNode.getAttribute('data-heluo-cangchi-stage'),
     styleReads: () => computedStyleCalls,
+    layoutReads: () => layoutReads,
+    pendingFrames: () => rafQueue.size,
+    observedElements: () => resizeObservers.reduce((total, observer) => total + observer.targets.size, 0),
+    attachTitle,
     step(ms) {
       nowMs += ms;
       for (const [id, callback] of [...rafQueue]) {
@@ -701,14 +877,37 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
         currentTarget: { contains: () => false },
       });
     },
+    focusEditor(contentEditable = false) {
+      const target = new FakeElement(contentEditable ? 'DIV' : 'TEXTAREA');
+      target.isContentEditable = contentEditable;
+      target.parentElement = frameNode;
+      target.focus();
+      return target;
+    },
+    activeElement: () => fakeDoc.activeElement,
+    edit(target, eventType) {
+      const event = new Event(eventType, { cancelable: true });
+      Object.defineProperty(event, 'target', { value: target });
+      if (eventType === 'beforeinput') {
+        Object.defineProperties(event, { inputType: { value: 'insertText' }, data: { value: '核对条目' } });
+        frameNode.dispatchEvent(event);
+        return event;
+      }
+      const handler = eventType === 'compositionstart' ? 'onCompositionStartCapture' : 'onInputCapture';
+      element.props[handler]?.(event);
+      return event;
+    },
     show(visible) {
       fakeDoc.hidden = !visible;
       fakeDoc.dispatchEvent(new Event('visibilitychange'));
     },
-    resize(nextWidth, nextHeight) {
+    resize(nextWidth, nextHeight, nextTitleRect = titleRect) {
+      titleRect = nextTitleRect;
       canvasNode.clientWidth = nextWidth;
       canvasNode.clientHeight = nextHeight;
-      onResize([{ target: canvasNode, contentRect: { width: nextWidth, height: nextHeight } }]);
+      for (const observer of resizeObservers.filter(({ targets }) => targets.has(canvasNode))) {
+        observer.callback([{ target: canvasNode, contentRect: { width: nextWidth, height: nextHeight } }]);
+      }
     },
     reduceMotion(enabled = true) {
       reducedMotion = enabled;
@@ -719,75 +918,44 @@ function mountCangchiFrame({ hidden = false, width = 1200, height = 720, reduced
       if (themeAttributes.includes('data-ds-dark-theme')) onTheme();
     },
     dispose() {
+      element.props.ref?.(null);
       canvas.props.ref(null);
+      brand.props.ref?.(null);
     },
   };
 }
 
-test('苍螭游动动力学与画布控制：蛇形发力、自动播放、点击切换代码模式、性能优化守卫及减动效抑制', (t) => {
+test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样式或布局', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  const { plugin, drawCalls } = frame;
-
-  // 游进曲线严格单调且具备明显的蓄力-发力波动
-  let prevS = -1;
-  let minThrust = 1;
-  let maxThrust = 0;
-  for (let p = 0; p <= 1; p += 0.02) {
-    const { s, thrust } = plugin.__test__.swimProgression(p);
-    assert.ok(s >= prevS, '苍螭游进曲线必须严格单调前行');
-    prevS = s;
-    minThrust = Math.min(minThrust, thrust);
-    maxThrust = Math.max(maxThrust, thrust);
-  }
-  assert.ok(maxThrust - minThrust > 0.5, '苍螭应具备蓄力到发力前冲的速度变化');
-
-  // 48 节脊柱随时间产生自身蛇形摆动，且传入复用缓冲时零分配且坐标等价
-  const spA = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540);
-  const spB = plugin.__test__.buildDragonSpine(0.32, 450, 260, 320, 180, 540);
-  const pool = Array.from({ length: 48 }, () => ({ x: 0, y: 0, u: 0, r: 0, tx: 1, ty: 0, nx: 0, ny: 1 }));
-  const spPooled = plugin.__test__.buildDragonSpine(0.25, 450, 260, 320, 180, 540, pool);
-  assert.equal(spA.spine.length, 48);
-  assert.notEqual(spA.spine[24].x, spB.spine[24].x);
-  assert.equal(spPooled.spine, pool, '复用缓冲模式应原地写入脊柱数组');
-  assert.deepEqual({ ...spPooled.spine[24] }, { ...spA.spine[24] }, '复用缓冲与纯函数结果应完全一致');
-
-  // 普通模式自动播放：绘制比特鳞甲与脊柱光脉，且不提前构建离屏代码纹理
+  frame.step(400);
   assert.equal(frame.mode(), 'pixels');
-  assert.ok(drawCalls.fill > 0 && drawCalls.fillRect > 0 && drawCalls.stroke > 0, '普通模式应自动绘制游动苍螭与数字元素');
-  assert.equal(drawCalls.measureText, 0, 'pixels 模式不应提前构建离屏代码纹理');
-  const styleCallsAfterInit = frame.styleReads();
-  for (let step = 0; step < 5; step++) {
-    frame.step(30);
-  }
-  assert.equal(frame.styleReads(), styleCallsAfterInit, '动画逐帧渲染不得重复调用 getComputedStyle');
+  assert.ok(frame.drawCalls.bounds, '金红龙应自动显现');
+  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#bd4734')), '首播采用朱红色板');
+  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#a6612b')), '首播带有金色描边');
+  const firstBounds = frame.drawCalls.bounds;
+  const reads = [frame.styleReads(), frame.layoutReads(), frame.drawCalls.measureText];
+  frame.drawCalls.texts.clear();
+  for (let step = 0; step < 8; step++) frame.step(140);
+  assert.notDeepEqual(frame.drawCalls.bounds, firstBounds, '纹理显现期间龙身继续游动');
+  assert.ok(!frame.drawCalls.texts.has('AI'), '金红首播在票纹阶段保持实体字形');
+  assert.deepEqual([frame.styleReads(), frame.layoutReads(), frame.drawCalls.measureText], reads);
 
-  assert.equal(drawCalls.orbit, undefined, '游动轨迹椭圆不应显示');
-  assert.equal(drawCalls.pixelInk, '#b91c1c', '实体中国神龙应采用典型朱砂赤红色板');
-
-  // 播放结束后点击重放：切换为 AI-Native 量化与 AI 符号矩阵模式，惰性构建且仅测量 32 条短语一次
-  frame.step(6000);
-  const drawImageBefore = drawCalls.drawImage;
+  frame.step(2600);
+  assert.equal(frame.stage(), null);
+  assert.equal(frame.drawCalls.bounds, null, '首播结束后应清屏');
   frame.replay();
+  frame.step(1600);
   assert.equal(frame.mode(), 'code');
-  frame.step(200);
-  assert.ok(drawCalls.drawImage > drawImageBefore, '播放结束后点击应切换至代码矩阵模式并重放');
-  assert.equal(drawCalls.measureText, 32, 'code 纹理惰性构建应缓存 32 条量化与 AI 符号短语宽度而非逐次测量');
-  assert.equal(drawCalls.orbit, undefined, 'code 模式也不应显示游动轨迹');
-  assert.ok(['¥', '$', '€', '₿', 'AI', 'LLM'].some((sym) => drawCalls.codeTexts.has(sym)), '数字化龙纹理应包含量化与 AI 符号');
-  assert.ok([...drawCalls.texts].some((t) => /[¥$€₿‰∑∇αβΔλ∞⊗]|AI/u.test(t)), '数字化神龙尾流应呈现量化与 AI 符号');
-  assert.ok(drawCalls.codeColors.has('#9333ea') && drawCalls.codeColors.has('#4f46e5'), '数字化神龙应采用 AI-Native 极光紫与电靛色板');
-
-  // 减少动态效果模式下不再触发绘制
-  frame.reduceMotion();
-  const fillsBefore = drawCalls.fill;
-  frame.replay();
-  assert.equal(drawCalls.fill, fillsBefore, 'prefers-reduced-motion: reduce 时不应启动动画绘制');
+  assert.ok(frame.drawCalls.bounds, '重放应重新出现完整数字龙');
+  assert.ok(frame.drawCalls.texts.has('AI'), '数字龙票纹应有可读 AI 字样');
+  assert.ok(frame.drawCalls.paints.some(({ colors }) => colors.includes('#204e8a')), '数字龙采用冷色色板');
 });
 
 test('首页首次可见且画布尺寸有效时自播一次，减动效模式保持静止', (t) => {
   const background = mountCangchiFrame({ hidden: true });
-  const zeroSize = mountCangchiFrame({ width: 0, height: 0 });
+  const visibleTitle = domRect(420, 285, 273, 50);
+  const zeroSize = mountCangchiFrame({ width: 0, height: 0, titleRect: visibleTitle });
   const reduced = mountCangchiFrame({ hidden: true, width: 0, height: 0, reducedMotion: true });
   for (const frame of [background, zeroSize, reduced]) {
     t.after(frame.dispose);
@@ -801,7 +969,9 @@ test('首页首次可见且画布尺寸有效时自播一次，减动效模式�
   assert.equal(zeroSize.mode(), 'pixels', '画布获得有效尺寸时应开始自播');
 
   for (const frame of [background, zeroSize]) {
-    frame.step(6000);
+    frame.step(4200);
+    assert.equal(frame.stage(), null, '约四秒后首播结束');
+    assert.equal(frame.drawCalls.bounds, null, '播放完后画布还原为空');
     const fills = frame.drawCalls.fill;
     frame.show(false);
     frame.show(true);
@@ -823,7 +993,7 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
   t.after(frame.dispose);
   for (const mode of ['pixels', 'code']) {
     assert.equal(frame.mode(), mode);
-    for (const [elapsed, phase] of [[500, '起势'], [4600, '收势']]) {
+    for (const [elapsed, phase] of [[400, '起势'], [3200, '收势']]) {
       const before = frame.drawCalls.emblem;
       frame.step(elapsed);
       assert.ok(frame.drawCalls.emblem > before, `${mode} 模式${phase}应绘制龙印`);
@@ -833,6 +1003,133 @@ test('点阵与代码模式的起势和收势均保留主画布龙印', (t) => {
     if (mode === 'pixels') frame.replay();
   }
 });
+
+test('一次首播绘出三枚票据团花，匹配两端后钴蓝脉冲沿龙脊抵达龙眼', (t) => {
+  const frame = mountCangchiFrame({ width: 390, height: 740, titleRect: domRect(64, 282, 255, 50) });
+  t.after(frame.dispose);
+  const paints = () => frame.drawCalls.paints;
+  const matches = () => paints().filter(({ colors, width }) => width === 2.5 && colors.includes('#2458ec'));
+  const pulse = () => paints().find(({ colors, width }) => width === 5.8 && colors.includes('#2458ec'));
+
+  frame.step(500);
+  assert.equal(frame.stage(), 'materialize');
+  assert.equal(pulse(), undefined);
+  frame.step(1450);
+  assert.equal(frame.stage(), 'ticket');
+  const rosettes = paints().filter(({ width, minX, maxX }) => width === 0.95 && maxX - minX > 8 && maxX - minX < 46);
+  const petals = rosettes.map(({ contours }) => {
+    assert.equal(contours.length, 2, '每枚团花由两条连续刻线组成');
+    const radii = contours[0].slice(0, -1).map(([x, y]) => Math.hypot(x, y));
+    return radii.filter((r, i) => r >= radii.at(i - 1) && r > radii[(i + 1) % radii.length]).length;
+  });
+  assert.deepEqual(petals, [6, 4, 6], '首尾团花相同，中间票纹有辨识差异');
+  assert.ok(frame.drawCalls.texts.has('¥'), '中间票纹标有币种识别符');
+  assert.equal(matches().length, 0);
+
+  frame.step(510);
+  assert.equal(frame.stage(), 'match');
+  assert.equal(matches().length, 1, '匹配先点亮近端');
+  frame.step(320);
+  assert.equal(matches().length, 2, '远端随后与近端形成匹配，中间节点保持低亮');
+  const startingPulse = pulse();
+  assert.ok(startingPulse, '两端匹配后，钴蓝沿龙脊启动');
+  frame.step(510);
+  const finishingPulse = pulse();
+  assert.ok(finishingPulse.maxX - finishingPulse.minX > startingPulse.maxX - startingPulse.minX + 35, '钴蓝脉冲沿脊线延伸');
+  assert.ok(paints().some(({ colors, width, minX, maxX }) => width === 0 && colors.includes('#87c6ff') && maxX - minX < 12), '龙眼有独立亮芯');
+
+  frame.step(330);
+  assert.equal(frame.stage(), 'settle');
+  frame.step(500);
+  assert.equal(frame.stage(), null);
+  assert.equal(frame.drawCalls.bounds, null);
+});
+
+// 画布与标题矩形取自 DSH 0.2.2-rc.5 的实际布局。
+for (const { viewport, width, height, left, titleRect } of [
+  { viewport: '390×780', width: 390, height: 740, left: 0, titleRect: domRect(64, 282, 255, 50) },
+  { viewport: '1280×800', width: 1000, height: 760, left: 280, titleRect: domRect(640, 292, 273, 50) },
+  { viewport: '320×600', width: 320, height: 560, left: 0, titleRect: domRect(29.516, 192, 253.953, 50) },
+]) {
+  test(`${viewport} 首页首播在标题上方留出 16px，各阶段保持可见`, (t) => {
+    const canvasTop = 40;
+    const frame = mountCangchiFrame({ width, height, left, top: canvasTop, titleRect });
+    t.after(frame.dispose);
+    const titleTop = titleRect.top - canvasTop;
+    let previous = 0;
+    for (const elapsed of [400, 1700, 2600, 3650]) {
+      frame.step(elapsed - previous);
+      previous = elapsed;
+      assert.ok(frame.drawCalls.bounds, `${elapsed}ms 应有可见的龙身`);
+      const { minX, maxX, minY, maxY } = frame.drawCalls.bounds;
+      assert.ok(maxY <= titleTop - 16, `${elapsed}ms 龙身下缘 ${maxY.toFixed(1)}px 应在标题顶缘 ${titleTop}px 之上留出 16px`);
+      assert.ok(minX >= 0 && maxX <= width && minY >= 0, `${elapsed}ms 龙身应留在画布内`);
+      assert.ok(maxX - minX >= 64 && maxY - minY >= 10, `${elapsed}ms 龙身应保有可辨识的体量`);
+    }
+  });
+}
+
+test('标题晚到或顶部余量不足时保持静态，余量恢复后首播', (t) => {
+  const frame = mountCangchiFrame({
+    width: 320, height: 400, titleReady: false, titleRect: domRect(32, 121, 255, 50),
+  });
+  t.after(frame.dispose);
+  frame.step(600);
+  assert.equal(frame.replayButton(), undefined);
+  assert.equal(frame.drawCalls.bounds, null);
+
+  frame.attachTitle();
+  frame.step(600);
+  assert.equal(frame.replayButton(), undefined);
+  assert.equal(frame.drawCalls.bounds, null);
+
+  frame.resize(320, 560, domRect(29.516, 192, 253.953, 50));
+  frame.step(30);
+  frame.step(500);
+  assert.equal(frame.mode(), 'pixels');
+  assert.ok(frame.replayButton());
+  assert.ok(frame.drawCalls.bounds?.maxY <= 192 - 40 - 16);
+});
+
+test('320×320 的实际首页保留静态品牌徽章，空白点击也不启播', (t) => {
+  const frame = mountCangchiFrame({ width: 320, height: 280, titleRect: domRect(29.516, 52, 253.953, 50) });
+  t.after(frame.dispose);
+  frame.step(2600);
+  assert.equal(frame.replayButton(), undefined);
+  assert.equal(frame.mode(), null);
+  frame.replay();
+  frame.step(500);
+  assert.equal(frame.mode(), null);
+  assert.equal(frame.drawCalls.fill, 0);
+});
+
+for (const { eventType, label } of [
+  { eventType: 'input', label: '实际输入' },
+  { eventType: 'compositionstart', label: '中文输入法组合' },
+  { eventType: 'beforeinput', label: 'Lexical 拦截的原生 beforeinput' },
+]) {
+  test(`${label}触发首播及时收势并保留编辑焦点`, (t) => {
+    const frame = mountCangchiFrame();
+    t.after(frame.dispose);
+    frame.step(550);
+    const editor = frame.focusEditor(eventType === 'beforeinput');
+    const beforeFocus = frame.drawCalls.bounds;
+    frame.step(300);
+    assert.notDeepEqual(frame.drawCalls.bounds, beforeFocus, '只获得焦点时龙身仍继续游动');
+    assert.equal(frame.stage(), 'ticket');
+
+    const event = frame.edit(editor, eventType);
+    frame.step(200);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(frame.activeElement(), editor);
+    assert.equal(frame.stage(), null, `${label}开始后需在 200ms 内收势`);
+    assert.equal(frame.drawCalls.bounds, null);
+    frame.show(false);
+    frame.show(true);
+    frame.step(500);
+    assert.equal(frame.drawCalls.bounds, null, '从后台恢复后不重新开始被输入打断的首播');
+  });
+}
 
 test('窄而高的画布为两种游动模式保留边距且不绘制游动轨迹', (t) => {
   const frame = mountCangchiFrame({ width: 320, height: 600 });
@@ -848,35 +1145,36 @@ test('窄而高的画布为两种游动模式保留边距且不绘制游动轨�
   }
 });
 
-test('宿主切换深色主题标记后更新中国神龙与 AI-Native 数字化双色板和离屏纹理', (t) => {
+test('宿主切换深色主题标记后更新金红龙与数字龙色板', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
-  assert.equal(frame.drawCalls.pixelInk, '#b91c1c');
+  const colors = () => new Set(frame.drawCalls.paints.flatMap(({ colors }) => colors));
+  frame.step(400);
+  assert.ok(colors().has('#bd4734'));
 
   frame.setDarkTheme(true);
   frame.step(500);
-  assert.equal(frame.drawCalls.pixelInk, '#dc2626');
+  assert.ok(colors().has('#e47953'));
+  assert.ok(!colors().has('#bd4734'));
 
   frame.replay();
+  frame.step(400);
   assert.equal(frame.mode(), 'code');
-  assert.ok(frame.drawCalls.codeColors.has('#818cf8'));
-  assert.ok(frame.drawCalls.codeColors.has('#c084fc'));
-  const measures = frame.drawCalls.measureText;
-  frame.drawCalls.codeColors.clear();
+  assert.ok(colors().has('#2c5cb0'));
+  assert.ok(colors().has('#73d0ff'));
 
   frame.setDarkTheme(false);
   frame.step(500);
-  assert.ok(frame.drawCalls.codeColors.has('#4f46e5'));
-  assert.ok(frame.drawCalls.codeColors.has('#9333ea'));
-  assert.ok(!frame.drawCalls.codeColors.has('#818cf8'));
-  assert.equal(frame.drawCalls.measureText, measures + 32, '主题切换时只重新构建一次代码纹理');
+  assert.ok(colors().has('#204e8a'));
+  assert.ok(colors().has('#155a9f'));
+  assert.ok(!colors().has('#2c5cb0'));
 });
 
 test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置继续', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   frame.step(1600);
-  const headBeforeCollapse = frame.drawCalls.head;
+  const boundsBeforeCollapse = frame.drawCalls.bounds;
   const clearsBeforeCollapse = frame.drawCalls.clear;
 
   frame.resize(0, 720);
@@ -888,18 +1186,17 @@ test('播放中的画布折叠为零尺寸时暂停，恢复后从同一位置�
   assert.equal(frame.drawCalls.clear, clearsBeforeCollapse, '折叠期间不绘制画布');
 
   frame.resize(1200, 720);
-  frame.step(30);
-  assert.deepEqual(frame.drawCalls.head, headBeforeCollapse, '折叠期间暂停播放进度');
+  assert.deepEqual(frame.drawCalls.bounds, boundsBeforeCollapse, '折叠期间暂停播放进度');
   assert.equal(frame.mode(), 'pixels');
   frame.step(40);
-  assert.notDeepEqual(frame.drawCalls.head, headBeforeCollapse, '尺寸恢复后继续播放');
+  assert.notDeepEqual(frame.drawCalls.bounds, boundsBeforeCollapse, '尺寸恢复后继续播放');
 });
 
-test('切屏隐藏页签时无缝暂停并原位续播，卸载时释放离屏显存', (t) => {
+test('切屏隐藏页签时无缝暂停并原位续播，卸载时停止绘制与布局观察', (t) => {
   const frame = mountCangchiFrame();
   t.after(frame.dispose);
   frame.step(1400);
-  const headBeforeHide = frame.drawCalls.head;
+  const boundsBeforeHide = frame.drawCalls.bounds;
   const clearsBeforeHide = frame.drawCalls.clear;
 
   frame.show(false);
@@ -907,16 +1204,21 @@ test('切屏隐藏页签时无缝暂停并原位续播，卸载时释放离屏�
   assert.equal(frame.drawCalls.clear, clearsBeforeHide, '页签隐藏期间应停止绘制');
 
   frame.show(true);
-  assert.deepEqual(frame.drawCalls.head, headBeforeHide, '回到前台时应从暂停时的精确位置续播而不跳帧');
+  assert.deepEqual(frame.drawCalls.bounds, boundsBeforeHide, '回到前台时应从暂停时的精确位置续播而不跳帧');
   frame.step(40);
-  assert.notDeepEqual(frame.drawCalls.head, headBeforeHide, '续播后继续平滑游进');
+  assert.notDeepEqual(frame.drawCalls.bounds, boundsBeforeHide, '续播后继续平滑游进');
 
-  // 切换至 code 模式构建离屏画布，再卸载验证显存释放
   frame.replay();
   assert.equal(frame.mode(), 'code');
-  assert.ok(frame.offscreenCanvases.length >= 2 && frame.offscreenCanvases.every((c) => c.width > 0 && c.height > 0));
+  assert.ok(frame.pendingFrames() > 0 && frame.observedElements() > 0);
   frame.dispose();
-  assert.ok(frame.offscreenCanvases.every((c) => c.width === 0 && c.height === 0), '卸载后应清空离屏画布尺寸以释放显存');
+  assert.equal(frame.pendingFrames(), 0);
+  assert.equal(frame.observedElements(), 0);
+  const clearsAfterDispose = frame.drawCalls.clear;
+  frame.show(false);
+  frame.show(true);
+  frame.step(200);
+  assert.equal(frame.drawCalls.clear, clearsAfterDispose, '卸载后页签变化不应再绘制');
 });
 
 test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
