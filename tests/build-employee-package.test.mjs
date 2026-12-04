@@ -250,6 +250,7 @@ test('the package is complete, self-verifying and carries the configuration wher
 
   // The manifest records where everything came from, by name and digest.
   const manifest = JSON.parse(readFileSync(join(output, EMPLOYEE_MANIFEST_FILE), 'utf8'));
+  const brandSource = JSON.parse(readFileSync(join(TOOL_ROOT, 'docs/assets/branding/cyber-long/manifest.json'), 'utf8'));
   assert.deepEqual(manifest, {
     schema: 'heluo-employee-package/1',
     tag: TAG,
@@ -275,7 +276,7 @@ test('the package is complete, self-verifying and carries the configuration wher
       },
     ],
     branding: {
-      manifestVersion: 'V2.7.0',
+      manifestVersion: brandSource.version,
       identity: {
         appId: 'com.heluo.forge.enterprise',
         upgradeGuid: '3fa730a8-e95c-45dc-9724-c525f3654136',

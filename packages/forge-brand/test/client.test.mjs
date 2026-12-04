@@ -18,8 +18,17 @@ import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots';
 const here = dirname(fileURLToPath(import.meta.url));
 const PKG_ROOT = join(here, '..');
 const REPO_ROOT = join(PKG_ROOT, '..', '..');
+const PRIMARY_BRAND_ASSETS = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary');
 const CLIENT_ID = '@heluo/forge-brand';
 const source = await readFile(join(PKG_ROOT, 'client.js'), 'utf8');
+
+function decodePng(uri) {
+  const encoded = /^data:image\/png;base64,(.+)$/u.exec(uri);
+  assert.ok(encoded, '图标必须是 base64 PNG data URI');
+  const buf = Buffer.from(encoded[1], 'base64');
+  assert.equal(buf.subarray(12, 16).toString('ascii'), 'IHDR');
+  return buf;
+}
 
 /** 上游 rc.5 声明的品牌位：侧栏两个、首页品牌标与首页帧 HOC 槽。 */
 const UPSTREAM_SEATS = Object.freeze({
@@ -436,7 +445,7 @@ function findNodes(node, predicate) {
   return hits;
 }
 
-test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧层', async () => {
+test('占位组件按专区渲染手持清单的小原、同基线字标与首页苍螭帧层', async () => {
   const { facade } = applyWithUpstream();
 
   const mark = render(seatRecord(facade, 'sidebar.brand.mark').component({ size: 24 }))[0];
@@ -474,13 +483,13 @@ test('占位组件按专区渲染小原变体、铭牌锁标与首页苍螭帧�
   const [frameHero] = findNodes(frame({ hero: true, children: content }), (n) => n.props?.className === 'heluo-hero-frame');
   assert.equal(frameHero.props.className, 'heluo-hero-frame');
   assert.equal(findNodes(frameHero, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1').length, 1);
-  assert.equal(frameHero.children[2], content);
+  assert.equal(frameHero.children.at(-1), content);
 
   const [frameChat] = findNodes(frame({ hero: false, children: content }), (n) => n.props?.className === 'heluo-hero-frame');
   assert.equal(frameChat.type, frameHero.type, '切换首页与对话态时宿主子节点的父级保持稳定');
   assert.equal(frameChat.props.className, 'heluo-hero-frame');
   assert.equal(frameChat.props.onClick, undefined);
-  assert.deepEqual(frameChat.children, [null, null, content], '只移除装饰层，宿主子节点保持位置');
+  assert.deepEqual(frameChat.children, [...frameHero.children.slice(0, -1).map(() => null), content], '只移除装饰层，宿主子节点保持位置');
 
   const iconSvg = await readFile(join(PKG_ROOT, 'icon.svg'), 'utf8');
   const svgPathMatch = iconSvg.match(/<path d="([^"]+)"/u);
@@ -526,6 +535,7 @@ function mountCangchiFrame({
   composerRect,
   reducedMotion = false,
   titleReady = true,
+  riderReady = true,
 } = {}) {
   const rafQueue = new Map();
   const resizeObservers = [];
@@ -541,6 +551,9 @@ function mountCangchiFrame({
     codeColors: new Set(), codeTexts: new Set(),
     bounds: null, paints: [],
   };
+  const mascotDraws = { main: [], flight: [] };
+  const mascotStyles = new Map();
+  const mascotAttrs = new Map();
 
   function recordPoint(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -551,7 +564,8 @@ function mountCangchiFrame({
     if (y > drawCalls.bounds.maxY) drawCalls.bounds.maxY = y;
   }
 
-  function makeCtx(isMain) {
+  function makeCtx(layer) {
+    const isMain = layer === 'main';
     const stateStack = [];
     let matrix = [1, 0, 0, 1, 0, 0];
     let path = [];
@@ -609,6 +623,7 @@ function mountCangchiFrame({
         matrix = [m0 * a + m2 * b, m1 * a + m3 * b, m0 * c + m2 * d, m1 * c + m3 * d, ...point(e, f)];
       },
       clearRect() {
+        if (layer) mascotDraws[layer].length = 0;
         if (isMain) {
           drawCalls.clear += 1;
           drawCalls.bounds = null;
@@ -686,18 +701,22 @@ function mountCangchiFrame({
         }
       },
       measureText(t) { drawCalls.measureText += 1; return { width: t.length * 5 }; },
-      drawImage() {
+      drawImage(image, x, y, width, height) {
         if (isMain && this.globalCompositeOperation === 'destination-in') drawCalls.mainMask += 1;
+        if (layer && image.tagName === 'IMG' && this.globalAlpha > 0) {
+          mascotDraws[layer].push({ src: image.src, center: point(x + width / 2, y + height / 2) });
+        }
       },
       createLinearGradient(_x0, _y0, x1, y1) {
         return { end: point(x1, y1), stops: [], addColorStop(_offset, color) { this.stops.push(color); } };
       },
+      createRadialGradient() { return this.createLinearGradient(0, 0, 0, 0); },
     };
   }
 
-  function makeCanvas(doc, isMain = false) {
+  function makeCanvas(doc, layer) {
     const attrs = new Map();
-    const ctx = makeCtx(isMain);
+    const ctx = makeCtx(layer);
     return {
       clientWidth: width,
       clientHeight: height,
@@ -720,7 +739,8 @@ function mountCangchiFrame({
     hidden,
     documentElement: {},
     activeElement: null,
-    createElement() {
+    createElement(tag) {
+      if (tag === 'img') return new FakeImage();
       const canvas = makeCanvas(fakeDoc);
       offscreenCanvases.push(canvas);
       return canvas;
@@ -743,14 +763,37 @@ function mountCangchiFrame({
       return match ? this : null;
     }
   }
+  class FakeImage extends FakeElement {
+    constructor() { super('IMG'); }
+    set src(uri) { this.bitmap = decodePng(uri); this.uri = uri; }
+    get src() { return this.uri; }
+    get naturalWidth() {
+      const width = this.bitmap?.readUInt32BE(16) ?? 0;
+      return riderReady || width === 144 ? width : 0;
+    }
+    get naturalHeight() { return this.naturalWidth ? this.bitmap.readUInt32BE(20) : 0; }
+    get complete() { return this.naturalWidth > 0; }
+  }
   const titleNode = Object.assign(new FakeElement('SPAN'), {
     getBoundingClientRect() { layoutReads += 1; return titleRect; },
-    querySelector: (selector) => selector === '.heluo-hero-mark' ? badgeNode : null,
+    querySelector: (selector) => selector === '.heluo-hero-mark' ? markNode : null,
   });
   const badgeNode = Object.assign(new FakeElement('SPAN'), {
     getBoundingClientRect() {
       layoutReads += 1;
       return badgeRect ?? domRect(titleRect.left, titleRect.top + 3, 44, 44);
+    },
+  });
+  const markNode = Object.assign(new FakeElement('BUTTON'), {
+    parentElement: null,
+    getBoundingClientRect: () => badgeNode.getBoundingClientRect(),
+    querySelector: (selector) => selector === '.heluo-hero-emblem' ? badgeNode : null,
+    setAttribute: (key, value) => mascotAttrs.set(key, value),
+    getAttribute: (key) => mascotAttrs.get(key) ?? null,
+    removeAttribute: (key) => mascotAttrs.delete(key),
+    style: {
+      setProperty: (key, value) => mascotStyles.set(key, value),
+      removeProperty: (key) => mascotStyles.delete(key),
     },
   });
 
@@ -841,18 +884,22 @@ function mountCangchiFrame({
   const [element] = render(frameTree);
   const replayButton = () => findNodes(render(frameTree)[0], (node) => node.type === 'button')[0];
   const [canvas] = findNodes(element, (n) => n.props?.['data-heluo-cangchi-canvas'] === '1');
+  const [flight] = findNodes(element, (n) => n.props?.['data-heluo-rider-flight'] === '1');
   const [brand] = findNodes(element, (n) => n.props?.['data-heluo-hero-brand'] === '1');
   const [badge] = findNodes(brand, (n) => n.props?.className === 'heluo-hero-emblem');
   const composerNode = { getBoundingClientRect() { layoutReads += 1; return composerRect; } };
+  const flightNode = flight ? makeCanvas(fakeDoc, 'flight') : null;
   const frameNode = Object.assign(new FakeElement(), {
     contains: (target) => target.parentElement === frameNode,
     querySelector(selector) {
       if (selector === '[data-composer-card]') return composerRect ? composerNode : null;
-      if (selector === '.heluo-hero-mark') return titleReady ? badgeNode : null;
+      if (selector === '.heluo-hero-mark') return titleReady ? markNode : null;
       if (selector === '[data-heluo-hero-brand]') return titleReady ? titleNode : null;
+      if (selector === '[data-heluo-rider-flight]') return flightNode;
       return null;
     },
   });
+  markNode.parentElement = frameNode;
   fakeDoc.querySelector = (selector) => frameNode.querySelector(selector);
   const attachTitle = () => {
     titleReady = true;
@@ -864,9 +911,10 @@ function mountCangchiFrame({
       }
     }
   };
-  const canvasNode = makeCanvas(fakeDoc, true);
+  const canvasNode = makeCanvas(fakeDoc, 'main');
   canvasNode.closest = (selector) => selector === '.heluo-hero-frame' ? frameNode : null;
   if (titleReady) attachTitle();
+  flight?.props.ref?.(flightNode);
   canvas.props.ref(canvasNode);
   element.props.ref?.(frameNode);
 
@@ -876,6 +924,9 @@ function mountCangchiFrame({
     offscreenCanvases,
     replayBeforeAttach,
     replayButton,
+    mascotDraws,
+    mascotState: () => markNode.getAttribute('data-heluo-mascot'),
+    mascotSignal: () => Number(mascotStyles.get('--mascot-star') ?? 0),
     standaloneReplayButton: () => findNodes(render(heroMark({}))[0], (node) => node.type === 'button')[0],
     mode: () => canvasNode.getAttribute('data-heluo-cangchi-mode'),
     styleReads: () => computedStyleCalls,
@@ -895,6 +946,13 @@ function mountCangchiFrame({
         target: { closest: () => null },
         currentTarget: { contains: () => false },
       });
+    },
+    activateBadge() {
+      const button = replayButton();
+      assert.ok(button, '徽章已就绪并提供原生按钮');
+      const event = { button: 0, target: markNode, currentTarget: markNode };
+      button.props.onClick(event);
+      element.props.onClick({ ...event, currentTarget: frameNode });
     },
     focusEditor(contentEditable = false) {
       const target = new FakeElement(contentEditable ? 'DIV' : 'TEXTAREA');
@@ -942,6 +1000,7 @@ function mountCangchiFrame({
     dispose() {
       element.props.ref?.(null);
       canvas.props.ref(null);
+      flight?.props.ref?.(null);
       brand.props.ref?.(null);
     },
   };
@@ -987,10 +1046,16 @@ test('首播金红龙，空白处点击重放数字龙，画布逐帧免读样�
   assert.equal(drawCalls.texts.size, 0, '实体龙不绘制数字尾流');
   assert.deepEqual([frame.styleReads(), frame.layoutReads(), drawCalls.measureText], reads);
 
-  frame.step(4060);
+  frame.step(3680);
+  assert.equal(frame.mascotState(), 'notice', '收势时龙回望，徽章内的小原作出回应');
+  assert.ok(frame.mascotSignal() > 0.5, '小原的清单星光出现');
+  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] }, '首播期间小原留在徽章内');
+  frame.step(380);
   assert.ok(drawCalls.bounds, '5580ms 时仍有可见龙身');
   frame.step(20);
   assert.equal(drawCalls.bounds, null, '5600ms 时清屏');
+  assert.equal(frame.mascotState(), null);
+  assert.equal(frame.mascotSignal(), 0);
   assert.equal(frame.pendingFrames(), 0, '播放结束后无待绘制帧');
   frame.replay();
   frame.step(1600);
@@ -1342,7 +1407,7 @@ test('页签隐藏时改变画布尺寸也保留暂停进度，卸载时释放�
   assert.equal(frame.drawCalls.clear, clearsAfterDispose, '卸载后页签变化不应再绘制');
 });
 
-test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
+test('品牌徽章只在帧层可以播放时提供原生驭龙按钮', (t) => {
   const frame = mountCangchiFrame();
   const reduced = mountCangchiFrame({ reducedMotion: true });
   for (const mounted of [frame, reduced]) t.after(mounted.dispose);
@@ -1353,9 +1418,8 @@ test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
   const button = frame.replayButton();
   assert.equal(button.type, 'button', '原生按钮支持 Enter 和空格激活');
   assert.equal(button.props.type, 'button');
-  assert.equal(button.props['aria-label'], '重放苍螭动效');
-  button.props.onClick();
-  assert.equal(frame.mode(), 'code', '徽章激活后切换模式重放');
+  assert.equal(button.props['aria-label'], '小原驭龙');
+  assert.equal(button.props.title, '小原驭龙');
 
   frame.reduceMotion();
   frame.step(40);
@@ -1371,6 +1435,97 @@ test('品牌徽章只在帧层可以播放时提供重放按钮', (t) => {
   assert.ok(frame.replayButton());
   frame.dispose();
   assert.equal(frame.replayButton(), undefined, '帧层卸载时撤销重放能力');
+});
+
+test('激活中央徽章后小原飞跃、驭龙并还位，数字与实体龙交替', async (t) => {
+  const frame = mountCangchiFrame();
+  t.after(frame.dispose);
+  const { main, flight } = frame.mascotDraws;
+  const centralBadge = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
+  const drawsAsset = (draws, asset) => draws.length > 0 && draws.every(({ src }) => decodePng(src).equals(asset));
+
+  frame.activateBadge();
+  frame.step(80);
+  assert.equal(frame.mode(), 'code', '点击冒泡不应触发一次额外的空白处重播');
+  assert.equal(frame.mascotState(), 'away', '离开徽章后隐藏原位置的中央小原');
+  assert.equal(main.length, 0);
+  assert.equal(flight.length, 1, '离开徽章时只绘制一份中央小原');
+  assert.ok(drawsAsset(flight, centralBadge));
+
+  const rider = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-rider.png'));
+  const liftOff = flight[0].center;
+  frame.step(310);
+  assert.equal(flight.length, 1);
+  assert.ok(drawsAsset(flight, rider));
+  assert.notDeepEqual(flight[0].center, liftOff, '飞跃图像离开徽章的位置');
+  assert.equal(main.length, 0);
+
+  frame.step(1200);
+  assert.equal(flight.length, 0, '骑乘期间飞跃层不保留小原');
+  assert.ok(dragonBody(frame.drawCalls.paints, 'code'), '小原与数字龙同屏');
+  assert.ok(drawsAsset(main, rider), '骑手在龙身上绘制实际图像');
+  const distinctPositions = new Set(main.map(({ center }) => JSON.stringify(center)));
+  assert.equal(distinctPositions.size, 1, '同一骑手的遮挡分层位于同一处');
+  const mountedPosition = main[0].center;
+  frame.step(260);
+  assert.ok(drawsAsset(main, rider));
+  assert.notDeepEqual(main[0].center, mountedPosition, '骑手随龙身移动');
+  assert.equal(frame.mascotState(), 'away');
+
+  frame.step(4570);
+  assert.equal(main.length, 0, '还位时龙身不再保留骑手');
+  assert.equal(flight.length, 1);
+  assert.ok(drawsAsset(flight, rider));
+  frame.step(240);
+  assert.equal(flight.length, 1);
+  assert.ok(drawsAsset(flight, centralBadge), '还位前恢复徽章中的小原姿态');
+  assert.equal(frame.mascotState(), 'away');
+  frame.step(140);
+  assert.equal(frame.mascotState(), null, '徽章恢复静态小原');
+  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+  assert.equal(frame.pendingFrames(), 0);
+
+  frame.activateBadge();
+  frame.step(1200);
+  assert.equal(frame.mode(), 'pixels');
+  assert.ok(dragonBody(frame.drawCalls.paints, 'pixels'));
+  assert.ok(drawsAsset(main, rider), '实体龙仍支持骑乘');
+});
+
+test('骑乘图像未就绪时，徽章可重播原来的单龙动效', (t) => {
+  const frame = mountCangchiFrame({ riderReady: false });
+  t.after(frame.dispose);
+  frame.activateBadge();
+  frame.step(1600);
+  assert.equal(frame.mode(), 'code');
+  assert.ok(dragonBody(frame.drawCalls.paints, 'code'));
+  assert.equal(frame.mascotState(), null, '小原留在徽章内');
+  assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+});
+
+test('输入、减动效和卸载均能恢复中央小原并清除骑乘图像', (t) => {
+  for (const [label, interrupt] of [
+    ['输入', (frame) => {
+      const editor = frame.focusEditor(true);
+      const event = frame.edit(editor, 'beforeinput');
+      assert.equal(event.defaultPrevented, false);
+      assert.equal(frame.activeElement(), editor);
+    }],
+    ['减动效', (frame) => frame.reduceMotion()],
+    ['卸载', (frame) => frame.dispose()],
+  ]) {
+    const frame = mountCangchiFrame();
+    t.after(frame.dispose);
+    frame.activateBadge();
+    frame.step(1200);
+    assert.ok(frame.mascotDraws.main.length > 0, `${label}前骑手已经上龙`);
+    assert.equal(frame.mascotState(), 'away');
+    interrupt(frame);
+    frame.step(200);
+    assert.equal(frame.mascotState(), null, `${label}后徽章恢复静态小原`);
+    assert.deepEqual(frame.mascotDraws, { main: [], flight: [] });
+    assert.equal(frame.pendingFrames(), 0);
+  }
 });
 
 test('声明稍后才到时某一席冲突：其余席位照常注册，页面身份不变，原因留在控制台', () => {
@@ -1457,14 +1612,6 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
   assert.equal(installIcon.type, 'image/png');
   assert.equal(installIcon.purpose, 'any');
 
-  const decodePng = (uri) => {
-    const encoded = /^data:image\/png;base64,(.+)$/u.exec(uri);
-    assert.ok(encoded, '图标必须是 base64 PNG data URI');
-    const buf = Buffer.from(encoded[1], 'base64');
-    assert.equal(buf.subarray(12, 16).toString('ascii'), 'IHDR');
-    return buf;
-  };
-
   const headUrls = [...iconLinks.map((link) => link.getAttribute('href')), installIcon.src];
   assert.equal(new Set(headUrls).size, 1, '页面标签、Apple 主屏与 Web 清单共用 192px 主图标');
   const productBuf = decodePng(headUrls[0]);
@@ -1473,12 +1620,11 @@ test('专区图标、浏览器图标与 Web 清单分别与登记品牌资产逐
   assert.equal(productBuf.readUInt32BE(20), 192);
 
   const sidebarBuf = decodePng(sidebar.props.src);
-  assert.equal(sidebarBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary', 'sidebar-mark.png'))), true);
-  assert.equal(sidebarBuf.readUInt32BE(16), 84);
-  assert.equal(sidebarBuf.readUInt32BE(20), 84);
+  const heroAsset = await readFile(join(PRIMARY_BRAND_ASSETS, 'hero-mark-ai.png'));
+  assert.ok(sidebarBuf.equals(heroAsset), '24px 侧栏槽完整缩放首页小原的清单图标');
 
   const heroBuf = decodePng(heroImg.props.src);
-  assert.equal(heroBuf.equals(await readFile(join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long', 'primary', 'hero-mark-ai.png'))), true);
+  assert.ok(heroBuf.equals(heroAsset));
   assert.equal(heroBuf.readUInt32BE(16), 144);
   assert.equal(heroBuf.readUInt32BE(20), 144);
 });
