@@ -568,6 +568,10 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  * the store the profile's `node_modules` records and acts before any package
  * operation, not after pnpm's refusal.
  *
+ * `desktopArchiveDigest` asks the installer to keep verified tarballs for rollback.
+ * The release and engineering arguments point to the original delivery.
+ * Older installers ignore this optional runInit field.
+ *
  * The installer's whole account travels with a failure (`details`: its code,
  * its reason and remedy, and what it printed), so the shell can show which of
  * several causes stopped the run instead of one text for all of them.
@@ -583,82 +587,6 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
  *   `exec` starts it.
  * @returns {Promise<{code: number, lines: string[], warnings: string[], result: object}>} the installer's outcome
  */
-/**
- * Copy regular files from a verified delivery subdirectory into a persistent
- * directory under `$DSH_HOME/enterprise-archives`, rejecting symbolic links.
- * Existing files whose bytes already match are kept untouched so retries and
- * existing `file:` references stay intact.
- */
-function copyVerifiedDirectory(sourceDir, targetDir) {
-  const sourceRoot = resolve(sourceDir);
-  const targetRoot = resolve(targetDir);
-  const sourceInfo = lstatSync(sourceRoot);
-  if (sourceInfo.isSymbolicLink() || !sourceInfo.isDirectory()) {
-    fail('ASSETS_ARCHIVE_INVALID', 'enterprise asset directory is missing or a symbolic link');
-  }
-  mkdirSync(targetRoot, { recursive: true });
-  const walk = (src, dst) => {
-    for (const entry of readdirSync(src, { withFileTypes: true })) {
-      const srcPath = join(src, entry.name);
-      const dstPath = join(dst, entry.name);
-      const info = lstatSync(srcPath);
-      if (info.isSymbolicLink()) {
-        fail('ASSETS_ARCHIVE_INVALID', `refusing symbolic link in enterprise assets: ${entry.name}`);
-      }
-      if (info.isDirectory()) {
-        mkdirSync(dstPath, { recursive: true });
-        walk(srcPath, dstPath);
-        continue;
-      }
-      if (!info.isFile()) continue;
-      const bytes = readFileSync(srcPath);
-      if (!absent(dstPath)) {
-        const dstInfo = lstatSync(dstPath);
-        if (dstInfo.isSymbolicLink() || !dstInfo.isFile()) {
-          fail('ASSETS_ARCHIVE_INVALID', `refusing non-regular target in enterprise archive: ${entry.name}`);
-        }
-        if (dstInfo.size === bytes.length && digestOf(readFileSync(dstPath)) === digestOf(bytes)) continue;
-      }
-      const temp = `${dstPath}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temp, bytes);
-        renameSync(temp, dstPath);
-      } finally {
-        if (existsSync(temp)) rmSync(temp, { force: true });
-      }
-    }
-  };
-  walk(sourceRoot, targetRoot);
-  return targetRoot;
-}
-
-/**
- * Persist verified enterprise and engineering plugin directories outside the
- * application install directory so future in-place desktop upgrades still find
- * the previous `.tgz` archive at the `file:` location recorded in the profile.
- *
- * @param {{assets: {pluginDirectory: string, engineeringDirectory?: string|null, manifestDigest?: string}, archiveRoot: string}} input
- * @returns {object} assets copy pointing to the staged directories
- */
-export function stageEnterpriseAssets({ assets, archiveRoot }) {
-  if (typeof assets?.pluginDirectory !== 'string' || assets.pluginDirectory === ''
-    || typeof archiveRoot !== 'string' || archiveRoot === '') {
-    fail('BAD_ARGUMENT', 'staging enterprise assets requires pluginDirectory and archiveRoot');
-  }
-  const key = SHA256.test(assets.manifestDigest ?? '') ? assets.manifestDigest.slice(0, 12) : 'default';
-  const versionRoot = join(resolve(archiveRoot), key);
-  const pluginDirectory = copyVerifiedDirectory(assets.pluginDirectory, join(versionRoot, 'enterprise-plugin'));
-  const hasEngineering = typeof assets.engineeringDirectory === 'string' && assets.engineeringDirectory !== '';
-  const engineeringDirectory = hasEngineering
-    ? copyVerifiedDirectory(assets.engineeringDirectory, join(versionRoot, 'engineering-plugin'))
-    : assets.engineeringDirectory ?? null;
-  return {
-    ...assets,
-    pluginDirectory,
-    ...(assets.engineeringDirectory === undefined ? {} : { engineeringDirectory }),
-  };
-}
-
 export async function initializeProfile({ assets, installer, env, exec, scriptExec, profile, dsh, pnpmStore, cliNode }) {
   if (typeof installer?.runInit !== 'function' || typeof dsh !== 'string' || dsh === '') {
     fail('BAD_ARGUMENT', 'initializing the profile needs the installer and the embedded runtime');
@@ -691,6 +619,7 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
     exec,
     ...(scriptExec === undefined ? {} : { scriptExec }),
     ...(cli === null ? {} : { cli }),
+    ...(assets.manifestDigest === undefined ? {} : { desktopArchiveDigest: assets.manifestDigest }),
   });
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';

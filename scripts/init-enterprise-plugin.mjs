@@ -2070,6 +2070,56 @@ function pathAbsent(path) {
   }
 }
 
+function checkDesktopSecretSource(secret) {
+  if (secret?.path == null) return;
+  try {
+    accessSync(dirname(secret.path), constants.W_OK);
+  } catch {
+    throw new InitError(
+      'IAM_SECRET_DELIVERY_NOT_WRITABLE',
+      'init: IAM 客户端密钥所在交付目录不可写，预置后无法删除原文件。',
+      '检查可写交付目录的权限后重试。系统只读安装请使用未内嵌 IAM 客户端密钥的制品，由管理员单独预置。',
+    );
+  }
+}
+
+// The persistent store is a rollback source for pnpm file: references.
+// Keep the release metadata and IAM secret in the original delivery directory.
+function stageDesktopArchive(dshHome, digest, component, bundle) {
+  try {
+    if (!bundle.tarballName.endsWith('.tgz') || !lstatSync(bundle.tarballPath).isFile()) throw new Error();
+    let directory = dshHome;
+    for (const segment of ['enterprise-archives', digest.slice(0, 12), component]) {
+      directory = join(directory, segment);
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      if (!lstatSync(directory).isDirectory()) throw new Error();
+    }
+
+    const target = join(directory, bundle.tarballName);
+    if (!pathAbsent(target)) {
+      const info = lstatSync(target);
+      if (!info.isFile()) throw new Error();
+      if (info.size === bundle.bytes && sha256File(target) === bundle.sha256) return target;
+    }
+    const bytes = readFileSync(bundle.tarballPath);
+    if (createHash('sha256').update(bytes).digest('hex') !== bundle.sha256) throw new Error();
+    const temp = `${target}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, bytes, { mode: 0o600, flag: 'wx' });
+      renameSync(temp, target);
+    } finally {
+      if (existsSync(temp)) unlinkSync(temp);
+    }
+    return target;
+  } catch {
+    throw new InitError(
+      'ASSETS_ARCHIVE_INVALID',
+      `init: 无法安全暂存企业插件归档 ${bundle.tarballName}`,
+      '请检查应用数据目录是否可写，且交付和暂存归档均为普通文件，然后重试企业配置。',
+    );
+  }
+}
+
 function installationAbsent(profile, selection, name) {
   return !Object.hasOwn(selection.dependencies, name) && !selection.bundles.includes(name)
     && pathAbsent(installedPackageDir(profile, name));
@@ -2273,17 +2323,6 @@ async function installFoundation({ activePlans, recovery, packageStep, profile, 
   }
 }
 
-/**
- * 执行一次初始化。
- *
- * 返回 `{ code, lines, warnings, result }`：`lines` 是要打到 stdout 的逐行回显，`result`
- * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
- * fail-closed 或核验失败。
- *
- * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function}} [input]
- *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
- *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
- */
 function employeeCliRoot() {
   return dirname(dirname(fileURLToPath(import.meta.url)));
 }
@@ -2338,7 +2377,19 @@ export async function repairCli({ assetsRoot, node, session, profileDir, env = p
   return registerCli({ assetsRoot, node, session, profileDir, env, home, leaseHeld, expectedTarballSha256: release.sha256 });
 }
 
-export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings } = {}) {
+/**
+ * 执行一次初始化。
+ *
+ * 返回 `{ code, lines, warnings, result }`：`lines` 是要打到 stdout 的逐行回显，`result`
+ * 是 `--json` 的结构化版本（与回显同一结论）。`code` 0 = 安装/已安装/演练完成，1 = 任何
+ * fail-closed 或核验失败。
+ *
+ * @param {{argv?: string[], env?: object, home?: string, exec?: Function|null, scriptExec?: Function, fetchImpl?: Function, cli?: object, desktopArchiveDigest?: string}} [input]
+ *   `scriptExec` 是运行已安装插件自带 CLI 的执行器（`args[0]` 为脚本路径）：桌面壳传入
+ *   （应用二进制以 Node 运行该脚本），终端形态缺省时等价于用 `exec` 运行 `process.execPath`。
+ *   `desktopArchiveDigest` 来自桌面壳已核对的员工清单。仅暂存回滚所需的插件归档。
+ */
+export async function runInit({ argv = [], env = process.env, home = homedir(), exec = null, scriptExec, fetchImpl = fetch, cli: cliSettings, desktopArchiveDigest } = {}) {
   const lines = [];
   const warnings = [];
   const requestedJson = argv.includes('--json');
@@ -2352,6 +2403,9 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
         'init: scriptExec 须为 (args, options) => Promise 的函数',
         '终端使用不需要它；桌面壳传入运行插件 CLI 的执行器。',
       );
+    }
+    if (desktopArchiveDigest !== undefined && (typeof desktopArchiveDigest !== 'string' || !SHA256.test(desktopArchiveDigest))) {
+      throw new InitError('BAD_ARGUMENT', 'init: desktopArchiveDigest 须为员工交付清单的 SHA-256 摘要');
     }
     const options = parseArgs(argv);
     if (options.help) {
@@ -2379,6 +2433,7 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       exec = (file, args, options) => run(file, args, { ...options, env: { ...env, ...options?.env, DSH_HOME: root } });
     }
     const release = readPrivateRelease(options.release);
+    if (desktopArchiveDigest !== undefined && !options.dryRun) checkDesktopSecretSource(release.secret);
     const engineering = options.engineering === undefined ? null : readEngineeringBundle(options.engineering);
     const digestSource = options.sha256 === undefined ? 'sidecar' : '--sha256';
     if (options.sha256 !== undefined && options.sha256 !== release.sha256) {
@@ -2468,6 +2523,12 @@ export async function runInit({ argv = [], env = process.env, home = homedir(), 
       }
     }
     if (!options.dryRun && foundation !== null) await verifyFoundationPnpm(cli, launch, env, profile, foundation, lines);
+    if (desktopArchiveDigest !== undefined && !options.dryRun) {
+      release.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'enterprise-plugin', release);
+      if (engineering !== null) {
+        engineering.tarballPath = stageDesktopArchive(dshHome, desktopArchiveDigest, 'engineering-plugin', engineering);
+      }
+    }
     const artifact = { name: release.tarballName, sha256: release.sha256, source: digestSource };
     const base = {
       ok: true,
