@@ -2,8 +2,7 @@
 
   <defs>
     <linearGradient id="cyberLongGrad" x1="15%" y1="90%" x2="85%" y2="10%">
-      <stop offset="0%" stop-color="#1D4ED8" />
-      <stop offset="35%" stop-color="#2563EB" />
+      <stop offset="0%" stop-color="#2563EB" />
       <stop offset="70%" stop-color="#0284C7" />
       <stop offset="100%" stop-color="#0891B2" />
     </linearGradient>
