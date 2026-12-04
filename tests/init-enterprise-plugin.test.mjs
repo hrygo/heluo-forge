@@ -14,6 +14,8 @@ import {
   InitError,
   CLIENT_SECRET_BINDING_FILE,
   CLIENT_SECRET_SCHEMA,
+  ENGINEERING_INSTALL_RECORD_FILE,
+  ENGINEERING_PACKAGE,
   METADATA_FILE,
   PROFILE_NAMES,
   PNPM_FROM_HOST_LINE,
@@ -34,6 +36,7 @@ import {
   probeStoreDirectory,
   provisionClientSecret,
   readEmbeddedClientSecret,
+  readEngineeringBundle,
   readPrivateRelease,
   recordedStoreDirectory,
   reasonTail,
@@ -799,10 +802,14 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.throws(() => parseArgs([...base, '--pnpm-store']), (error) => error.code === 'BAD_ARGUMENT' && /需要一个值/.test(error.message));
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
-  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store']);
+  assert.deepEqual([...CAPABILITIES], ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering']);
   for (const capability of CAPABILITIES) {
-    const argv = capability === 'pnpm-store' ? [...base, '--pnpm-store', '/store/v10'] : [...base, `--${capability}`];
-    assert.ok(parseArgs(argv) !== undefined, `${capability} 必须是安装器真实接受的参数`);
+    const argv = capability === 'pnpm-store'
+      ? [...base, '--pnpm-store', '/store/v10']
+      : capability === 'engineering'
+        ? [...base, '--engineering', '/eng']
+        : [...base, `--${capability}`];
+    assert.ok(parseArgs(argv) !== undefined, `${capability}必须是安装器真实接受的参数`);
   }
 });
 
@@ -2071,4 +2078,112 @@ test('readPrivateRelease accepts only the declared Nacos credential exception', 
     if (embeddedSecrets === undefined || (Array.isArray(embeddedSecrets) && embeddedSecrets.length === 0)) assert.ok(readPrivateRelease(dir));
     else assert.throws(() => readPrivateRelease(dir), { code: 'SECRET_EMBEDDED' });
   }
+});
+
+function writeEngineering(root, { version = '0.1.30', bytes = Buffer.from('engineering-tgz'), mutate } = {}) {
+  const dir = join(root, 'engineering-plugin');
+  mkdirSync(dir, { recursive: true });
+  const tarballName = `heluo-forge-engineering-${version}.tgz`;
+  const tarballPath = join(dir, tarballName);
+  writeFileSync(tarballPath, bytes);
+  const manifest = {
+    formatVersion: 1,
+    entry: { name: ENGINEERING_PACKAGE, version },
+    tarball: {
+      name: tarballName,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length,
+    },
+  };
+  if (mutate) mutate(manifest, dir, tarballPath);
+  writeFileSync(join(dir, 'bundle-manifest.json'), JSON.stringify(manifest, null, 2));
+  return { dir, tarballName, tarballPath, sha256: manifest.tarball.sha256, version };
+}
+
+test('readEngineeringBundle 核验 bundle-manifest.json 与 tgz，逐项 fail-closed', (t) => {
+  const okRoot = tempRoot(t);
+  const ok = writeEngineering(okRoot);
+  assert.equal(readEngineeringBundle(ok.dir).version, '0.1.30');
+
+  assert.throws(() => readEngineeringBundle(join(okRoot, 'absent')), { code: 'ENGINEERING_MISSING' });
+  const badManifest = writeEngineering(tempRoot(t), { mutate(meta) { meta.entry.name = '@heluo/other'; } });
+  assert.throws(() => readEngineeringBundle(badManifest.dir), { code: 'ENGINEERING_MANIFEST_INVALID' });
+  const badDigest = writeEngineering(tempRoot(t), { mutate(meta) { meta.tarball.sha256 = HEX('a'); } });
+  assert.throws(() => readEngineeringBundle(badDigest.dir), { code: 'ENGINEERING_DIGEST_MISMATCH' });
+});
+
+test('runInit --engineering：同时安装企业插件与研发扩展、记录证据并核验 --dump-config，重跑幂等', async (t) => {
+  const root = tempRoot(t);
+  const rel = writeRelease(root, { version: '0.1.30-corp.1' });
+  const eng = writeEngineering(root, { version: '0.1.30' });
+  const home = join(root, 'home');
+  const dshHome = join(home, '.dsh');
+  const profileDir = join(dshHome, 'profiles', 'web');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }));
+
+  const binDir = join(root, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  const dshBin = join(binDir, 'dsh');
+  writeFileSync(dshBin, '#!/bin/sh\nexit 0\n');
+  chmodSync(dshBin, 0o755);
+
+  const calls = [];
+  const exec = async (_file, args) => {
+    calls.push(args);
+    if (args[0] === 'plugin' && args[3] === 'add') {
+      const tarball = args[4];
+      const pkgName = tarball.includes('engineering') ? ENGINEERING_PACKAGE : ENTRY_PACKAGE;
+      const version = tarball.includes('engineering') ? '0.1.30' : '0.1.30-corp.1';
+      const modDir = join(profileDir, 'node_modules', ...pkgName.split('/'));
+      mkdirSync(modDir, { recursive: true });
+      writeFileSync(join(modDir, 'package.json'), JSON.stringify({ name: pkgName, version }));
+      const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+      manifest.dependencies[pkgName] = `file:${tarball}`;
+      manifest.dsh.profile.bundles.push(pkgName);
+      writeFileSync(join(profileDir, 'package.json'), JSON.stringify(manifest));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (args[2] === '--dump-config') {
+      const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+      return { code: 0, stdout: JSON.stringify(manifest), stderr: '' };
+    }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+
+  const dry = await runInit({
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--dry-run', '--json'],
+    env: { DSH_HOME: dshHome },
+    home,
+  });
+  assert.equal(dry.code, 0);
+  assert.equal(dry.result.status, 'dry-run');
+  assert.equal(dry.result.engineering.entry.name, ENGINEERING_PACKAGE);
+  assert.equal(calls.length, 0);
+
+  const first = await runInit({
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--json'],
+    env: { DSH_HOME: dshHome },
+    home,
+    exec,
+  });
+  assert.equal(first.code, 0);
+  assert.equal(first.result.status, 'installed');
+  assert.equal(first.result.engineering.status, 'installed');
+  assert.equal(first.result.engineering.artifact.identity, 'confirmed');
+  assert.equal(existsSync(join(profileDir, ENGINEERING_INSTALL_RECORD_FILE)), true);
+  assert.equal(calls.filter((a) => a[0] === 'plugin' && a[3] === 'add').length, 2);
+
+  calls.length = 0;
+  const second = await runInit({
+    argv: ['--release', rel.dir, '--engineering', eng.dir, '--profile', 'web', '--dsh', dshBin, '--pnpm-from-host', '--json'],
+    env: { DSH_HOME: dshHome },
+    home,
+    exec,
+  });
+  assert.equal(second.code, 0);
+  assert.equal(second.result.status, 'already-installed');
+  assert.equal(second.result.engineering.status, 'already-installed');
+  assert.equal(second.result.engineering.artifact.identity, 'confirmed');
+  assert.equal(calls.filter((a) => a[0] === 'plugin').length, 0);
 });

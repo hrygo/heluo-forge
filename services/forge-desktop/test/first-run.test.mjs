@@ -27,6 +27,7 @@ import {
 } from '../src/first-run.mjs';
 
 const TARBALL = 'enterprise-plugin/heluo-forge-enterprise-1.2.3-corp.1.tgz';
+const ENGINEERING_TARBALL = 'engineering-plugin/heluo-forge-engineering-1.2.3.tgz';
 const SECRET = CLIENT_SECRET_PATH;
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -37,7 +38,7 @@ function temp(t) {
 }
 
 /** An employee package in the shape the unified build writes. */
-function employeePackage(t, { beforeSums, secret = false } = {}) {
+function employeePackage(t, { beforeSums, secret = false, engineering = false } = {}) {
   const dir = temp(t);
   const put = (relative, content) => {
     mkdirSync(dirname(join(dir, relative)), { recursive: true });
@@ -48,13 +49,19 @@ function employeePackage(t, { beforeSums, secret = false } = {}) {
   put(TARBALL, 'tarball bytes');
   put('INSTALL.md', '# guide\n');
   if (secret) put(SECRET, 'synthetic client secret');
+  const packages = [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: '1.2.3-corp.1', file: TARBALL, sha256: sha256Of('tarball bytes') }];
+  if (engineering) {
+    put('engineering-plugin/bundle-manifest.json', '{"formatVersion":1}\n');
+    put(ENGINEERING_TARBALL, 'engineering tarball bytes');
+    packages.push({ role: 'engineering', name: '@heluo/forge-engineering', version: '1.2.3', file: ENGINEERING_TARBALL, sha256: sha256Of('engineering tarball bytes') });
+  }
   put('employee-manifest.json', `${JSON.stringify({
     schema: EMPLOYEE_PACKAGE_SCHEMA,
     tag: 'v1.2.3',
     version: '1.2.3',
     source: { commit: 'c'.repeat(40), dirty: false },
     host: { dshVersion: '0.0.0-fixture' },
-    packages: [{ role: 'enterprise', name: '@heluo/forge-enterprise', version: '1.2.3-corp.1', file: TARBALL, sha256: sha256Of('tarball bytes') }],
+    packages,
     configKeys: ['iam.clientId'],
     clientSecretEmbedded: false,
     discovery: { checked: false, reason: 'not-run' },
@@ -449,4 +456,44 @@ test('dshVersion mismatch triggers first run and archiveIncompatibleProfile only
   writeFileSync(lockPath, JSON.stringify({ dsh: { version: '0.2.2-rc.5' } }));
   assert.equal(readEmbeddedDshVersion(lockPath), '0.2.2-rc.5');
   assert.equal(readEmbeddedDshVersion(join(root, 'missing.json')), null);
+});
+
+test('an employee package with engineering-plugin is verified and handed to an installer that supports --engineering', async (t) => {
+  const without = inspectEmployeePackage(employeePackage(t));
+  assert.equal(without.ok, true);
+  assert.equal(without.engineeringDirectory, null);
+
+  const dir = employeePackage(t, { engineering: true });
+  const inspected = inspectEmployeePackage(dir);
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.engineeringDirectory, join(dir, 'engineering-plugin'));
+
+  const missingManifest = employeePackage(t, { engineering: true });
+  rmSync(join(missingManifest, 'engineering-plugin/bundle-manifest.json'));
+  assert.equal(inspectEmployeePackage(missingManifest).ok, false);
+
+  const calls = [];
+  await initializeProfile({
+    assets: inspected,
+    installer: {
+      CAPABILITIES: ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering'],
+      runInit: async (input) => {
+        calls.push(input.argv);
+        return { code: 0, lines: [], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    },
+    env: {},
+    exec: async () => ({ code: 0 }),
+    profile: 'heluo-desktop',
+    dsh: '/apps/electron',
+  });
+  assert.deepEqual(calls[0], [
+    '--release', inspected.pluginDirectory,
+    '--profile', 'heluo-desktop',
+    '--dsh', '/apps/electron',
+    '--pnpm-from-host',
+    '--reinstall-on-store-mismatch',
+    '--engineering', inspected.engineeringDirectory,
+    '--json',
+  ]);
 });
